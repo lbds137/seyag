@@ -139,6 +139,24 @@ expect_refused "$R2" "$WT2" "gitdir: " "rule 2: missing 'gitdir: ' prefix refuse
 printf 'gitdir: \n' >"$WT2/.git"
 expect_refused "$R2" "$WT2" "empty" "rule 2: empty 'gitdir: ' target refuses"
 
+# Builtin fast path vs byte-count fallback: oversize wins over NUL, an exactly-4096-byte
+# file stays under the cap, and an unreadable file refuses (same text as the wc/tr path).
+{ printf 'gitdir: %s\0\n' "$ENTRY2"; head -c 4200 /dev/zero | tr '\0' 'x'; } >"$WT2/.git"
+expect_refused "$R2" "$WT2" "4096" "rule 2: NUL and over 4096 bytes refuses as oversize"
+
+printf 'gitdir: %04088d' 0 >"$WT2/.git"
+[ "$(wc -c <"$WT2/.git")" -eq 4096 ] && ok "fixture: .git is exactly 4096 bytes" || bad "fixture: .git not 4096 bytes"
+expect_refused "$R2" "$WT2" "does not exist" "rule 2: exactly 4096 bytes passes the size cap, target missing refuses"
+
+if [ "$(id -u)" -eq 0 ]; then
+  ok "skipped: unreadable .git row (running as root)"
+else
+  printf 'gitdir: %s\n' "$ENTRY2" >"$WT2/.git"
+  chmod 000 "$WT2/.git"
+  expect_refused "$R2" "$WT2" "not readable" "rule 2: unreadable .git refuses"
+  chmod 644 "$WT2/.git"
+fi
+
 # 5. Rule 3: target path is a symlink, does not exist, or is not <common>/worktrees/<id>.
 mk_repo_with_wt r_rule3
 R3="$T/r_rule3"
@@ -275,6 +293,10 @@ printf 'gitdir: %s\n' "$ENTRY6/modules/oksub" >"$T/nested-valid.gitfile"
 ln -s "$T/nested-valid.gitfile" "$WT6/sub/.git"
 expect_refused "$R6" "$WT6" "symlink" "rule 6: symlinked nested .git refuses"
 rm -rf "$WT6/sub"
+
+mkdir -p "$WT6/sub"
+: >"$WT6/sub/.git"
+expect_refused "$R6" "$WT6" "sub/.git is empty" "rule 6: empty nested gitfile refuses"
 
 mkdir -p "$T/crafted-sub-gitdir" "$WT6/sub"
 printf 'gitdir: %s\n' "$T/crafted-sub-gitdir" >"$WT6/sub/.git"

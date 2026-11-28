@@ -18,9 +18,9 @@
 # Refuses on the first of:
 #   1. TREE/.git is a symlink, or is not a regular file (a real .git directory
 #      is refused: callers only pass linked worktrees).
-#   2. TREE/.git is over 4096 bytes, has more than one line, contains a NUL byte
-#      (`tr -d '\0'` byte count against `wc -c`, since bash `read` drops NULs
-#      while git stops at the first NUL), is empty, or lacks a `gitdir: ` prefix.
+#   2. TREE/.git is over 4096 bytes, has more than one line, contains a NUL byte,
+#      is empty, or lacks a `gitdir: ` prefix (one builtin `read -d ''` decides a
+#      clean file; oversize, NUL and unreadable go to a `wc -c` / `tr -d '\0'` check).
 #   3. The target path (relative resolves against TREE) is a symlink, does not
 #      exist, or is not a directory named `<common>/worktrees/<id>`.
 #   4. `<entry>/commondir` or `<entry>/gitdir` is a symlink, is not a regular
@@ -106,8 +106,30 @@ refuse() {
 read_single_line() {
   local file=$1 label=$2
   local -n out_var=$3
+  local LC_ALL=C content="" rrc=unset after
   local bytes no_nul_bytes nl_count line="" rest=""
-  bytes=$(wc -c <"$file" 2>/dev/null) || refuse "$label is not readable"
+  # Fast path: one builtin read; rc 1 means EOF with the whole file (<= 4096
+  # bytes, no NUL) in $content. Any other rc falls through to the slow path.
+  { IFS= read -r -d '' -n 4097 content; rrc=$?; } 2>/dev/null <"$file"
+  if [ "$rrc" = 1 ]; then
+    if [ "${#content}" -eq 0 ]; then
+      refuse "$label is empty"
+    fi
+    line=${content%%$'\n'*}
+    if [[ $content == *$'\n'* ]]; then
+      after=${content#*$'\n'}
+      if [ -n "$after" ]; then
+        refuse "$label has more than one line"
+      fi
+    fi
+    if [ -z "$line" ]; then
+      refuse "$label is empty"
+    fi
+    # shellcheck disable=SC2034 # out_var is a nameref (local -n) to the caller's variable
+    out_var=$line
+    return 0
+  fi
+  bytes=$(wc -c 2>/dev/null <"$file") || refuse "$label is not readable"
   bytes=$((bytes + 0))
   if [ "$bytes" -gt 4096 ]; then
     refuse "$label exceeds 4096 bytes ($bytes bytes)"
@@ -183,11 +205,20 @@ fi
 if [ ! -d "$entry_path" ]; then
   refuse "gitdir target is not a directory: $gitdir_target"
 fi
-entry_base=$(basename -- "$entry_path")
+if [ "$entry_path" = "/" ]; then
+  entry_base=/
+else
+  entry_base=${entry_path##*/}
+fi
 if [ -z "$entry_base" ] || [ "$entry_base" = "." ] || [ "$entry_base" = ".." ] || [ "$entry_base" = "/" ]; then
   refuse "gitdir target is not a <common>/worktrees/<id> directory: $gitdir_target"
 fi
-entry_parent_raw=$(dirname -- "$entry_path")
+if [[ $entry_path != */* ]]; then
+  entry_parent_raw=.
+else
+  entry_parent_raw=${entry_path%/*}
+  [ -n "$entry_parent_raw" ] || entry_parent_raw=/
+fi
 while [[ $entry_parent_raw == ?*/ ]]; do
   entry_parent_raw=${entry_parent_raw%/}
 done
@@ -199,11 +230,12 @@ entry_parent=$(realpath -e -- "$entry_parent_raw" 2>/dev/null) \
 if [ -L "$entry_parent/$entry_base" ]; then
   refuse "gitdir target is a symlink: $gitdir_target"
 fi
-if [ "$(basename -- "$entry_parent")" != "worktrees" ]; then
+if [ "${entry_parent##*/}" != "worktrees" ]; then
   refuse "gitdir target is not under <common>/worktrees/<id>: $gitdir_target"
 fi
 ENTRY="$entry_parent/$entry_base"
-COMMON=$(dirname -- "$entry_parent")
+COMMON=${entry_parent%/*}
+[ -n "$COMMON" ] || COMMON=/
 if [ -z "$COMMON" ] || [ ! -d "$COMMON" ]; then
   refuse "common gitdir is not a directory: $COMMON"
 fi
