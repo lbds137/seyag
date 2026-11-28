@@ -1,7 +1,7 @@
 ---
 id: TASK-277
 title: 'worktree-gitfile-check: replace per-file wc/tr/dirname/basename forks with builtins'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-28T17:49:44Z'
 labels:
@@ -27,8 +27,8 @@ Promote when: FASTER TESTS 6/N has merged (next in the series), or any PR that t
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 per-call forks measured before and after (strace -f -e execve), with the 105 ms baseline re-measured
-- [ ] #2 every refusal reason byte-identical; worktree-gitfile-check probe covers NUL, oversize, multi-line and empty gitfiles on both the old and new code
-- [ ] #3 interleaved serial A/B of the apply-hold probe, at least 3 runs per arm, recorded in the PR
-- [ ] #4 cross-family review before merge
+- [x] #1 per-call forks measured before and after (strace -f -e execve), with the 105 ms baseline re-measured
+- [x] #2 every refusal reason byte-identical; worktree-gitfile-check probe covers NUL, oversize, multi-line and empty gitfiles on both the old and new code
+- [x] #3 interleaved serial A/B of the apply-hold probe, at least 3 runs per arm, recorded in the PR
+- [x] #4 cross-family review before merge
 <!-- AC:END -->
