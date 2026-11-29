@@ -74,7 +74,7 @@ Applies when a change adds a mode, flag or entry point to code that already work
 
 ## 6. Tiers
 
-Which tier a test belongs to, what "contract test" means, the golden-fixture pattern, and the other test kinds (property, snapshot, smoke, human verification): see [references/test-tiers.md](references/test-tiers.md).
+Which tier a test belongs to, what "contract test" means, the golden-fixture pattern, and the other test kinds (property, snapshot, smoke, human verification): see [references/test-tiers.md](references/test-tiers.md); `test-tiers report` shows a project's per-package tier distribution.
 
 ## Trigger
 

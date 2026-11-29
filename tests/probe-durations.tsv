@@ -63,6 +63,7 @@ tests/claude-role-escapes.probe.sh	2.7
 tests/claude-role.probe.sh	36.9
 tests/claude-usage.probe.sh	74.8
 tests/cloud-gate.probe.sh	2.6
+tests/cloud-guard.probe.sh	16.2
 tests/commit-location.probe.sh	0.6
 tests/config-env.probe.sh	14.1
 tests/config-reference.probe.sh	2.9
