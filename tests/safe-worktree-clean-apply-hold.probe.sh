@@ -133,6 +133,28 @@ if [ "$rc_p1j" -eq 0 ] && [ "$rc_p1t" -eq 0 ] && [ -n "$PLAN_P1_TXT" ] && [ "$PL
 else
   bad "P1: dry run plan id (rc_j=$rc_p1j, rc_t=$rc_p1t, txt='$PLAN_P1_TXT', json='$PLAN_P1_JSON')"; printf '%s\n' "$out_p1"
 fi
+# TASK-94: held is commit-carrying, so the dry run prints a scoped dry run line (never an apply
+# line the tool would refuse); running it verbatim prints the apply line with the same id.
+want_p1s=$(printf 'scoped dry run first (the plan holds commit-carrying trees; the owner'\''s yes names each): safe-worktree-clean --repo %q --only %q' "$SW1" "$SW1W/held")
+if grep -qxF "$want_p1s" <<<"$out_p1" && ! grep -q "^apply on the owner's yes" <<<"$out_p1"; then
+  ok "P1: a commit-carrying plan prints the scoped dry run line, not an apply line (TASK-94)"
+else
+  bad "P1: scoped dry run line (want '$want_p1s')"; printf '%s\n' "$out_p1"
+fi
+line_p1s=$(grep -m1 '^scoped dry run first (' <<<"$out_p1")
+out_p1s=$(PATH="$(dirname "$TOOL"):$PATH" eval "${line_p1s#*: }" 2>&1)
+want_p1a=$(printf "apply on the owner's yes for plan %s: safe-worktree-clean --repo %q --only %q --apply-hold %s" "$PLAN_P1_JSON" "$SW1" "$SW1W/held" "$PLAN_P1_JSON")
+if [ -n "$line_p1s" ] && grep -qxF "$want_p1a" <<<"$out_p1s"; then
+  ok "P1: the printed scoped line runs verbatim and prints the apply line with the same id (TASK-94)"
+else
+  bad "P1: scoped line verbatim (line='$line_p1s', want '$want_p1a')"; printf '%s\n' "$out_p1s"
+fi
+want_p1r=$(printf 'remove the SAFE ones: safe-worktree-clean --repo %q --apply' "$SW1")
+if grep -qxF "$want_p1r" <<<"$out_p1" && [ "$(grep -c '^remove the SAFE ones: ' <<<"$out_p1")" = 1 ]; then
+  ok "P1: a dry run with a SAFE tree prints the remove-the-SAFE-ones line (TASK-94)"
+else
+  bad "P1: remove the SAFE ones line (want '$want_p1r')"; printf '%s\n' "$out_p1"
+fi
 
 }
 phase_17
@@ -239,7 +261,13 @@ add_tree sweepnoc onlynew && [ -d "$SW5W/onlynew" ] || bad "P5 setup: add_tree o
 echo u > "$SW5W/onlynew/only.txt" && [ -f "$SW5W/onlynew/only.txt" ] || bad "P5 setup: only.txt"
 PLAN_P5=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["hold_plan"] or "")' < <("$TOOL" --repo "$SW5" --json))
 [ -n "$PLAN_P5" ] || bad "P5 setup: PLAN_P5"
-SYG_WORKTREE_BACKUP_DIR="$T/bk5" "$TOOL" --repo "$SW5" --apply-hold "$PLAN_P5" >/dev/null; rc_p5=$?
+# TASK-94: apply with the dry run's printed line, run verbatim (bare tool name on PATH, as the
+# owner's allow rule matches it).
+out_p5d=$("$TOOL" --repo "$SW5")
+line_p5=$(grep -m1 "^apply on the owner's yes for plan " <<<"$out_p5d")
+want_p5=$(printf "apply on the owner's yes for plan %s: safe-worktree-clean --repo %q --apply-hold %s" "$PLAN_P5" "$SW5" "$PLAN_P5")
+[ "$line_p5" = "$want_p5" ] && ok "P5: the dry run prints the ready-to-run apply line (TASK-94)" || bad "P5: apply line (got '$line_p5', want '$want_p5')"
+SYG_WORKTREE_BACKUP_DIR="$T/bk5" PATH="$(dirname "$TOOL"):$PATH" eval "${line_p5#*: }" >/dev/null; rc_p5=$?
 shopt -s nullglob
 bk5_dirs=("$T/bk5"/*/sweepnoc--onlynew--[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
 shopt -u nullglob
@@ -301,6 +329,12 @@ if [ "$rc_p7f" -eq 0 ] && [ "$SWEEP_ID_FILE" = "$SWEEP_ID" ]; then
   ok "P7: --repos-file with comment, blank line, and ~/ gives the same sweep plan id"
 else
   bad "P7: --repos-file (rc=$rc_p7f, got '$SWEEP_ID_FILE', want '$SWEEP_ID')"
+fi
+want_p7s=$(printf "apply on the owner's yes for sweep plan %s: safe-worktree-clean --repo %q --repo %q --apply-hold %s" "$SWEEP_ID" "$SWA" "$SWB" "$SWEEP_ID")
+if grep -qxF "$want_p7s" <<<"$out_p7"; then
+  ok "P7: the sweep dry run prints the ready-to-run sweep apply line (TASK-94)"
+else
+  bad "P7: sweep apply line (want '$want_p7s')"; printf '%s\n' "$out_p7"
 fi
 
 J_P7=$("$TOOL" --repo "$SWA" --repo "$SWB" --json); rc_p7j=$?
@@ -373,8 +407,58 @@ SPA_W_SHA=$(git -C "$SPA" rev-parse refs/heads/worktree-agent-w 2>/dev/null)
 out_p9d=$("$TOOL" --repo "$SPA" --repo "$SPB"); rc_p9d=$?
 SWEEP_P9=$(sed -n 's/^sweep plan: \([0-9a-f]\{12\}\)$/\1/p' <<<"$out_p9d")
 [ "$rc_p9d" -eq 0 ] && [ -n "$SWEEP_P9" ] || bad "P9 setup: sweep plan id (rc=$rc_p9d, id='$SWEEP_P9')"
+# TASK-94: commit-carrying sweep: no sweep apply line, a pointer to the per-repo scoped lines,
+# and each scoped line (the repo path holds a space) runs verbatim.
+if grep -qxF 'sweep plan holds commit-carrying trees: apply each repo on its own (its scoped dry run line above, or its apply line below)' <<<"$out_p9d" \
+  && ! grep -q "^apply on the owner's yes for sweep plan" <<<"$out_p9d"; then
+  ok "P9: a commit-carrying sweep prints the per-repo pointer, not a sweep apply line (TASK-94)"
+else
+  bad "P9: sweep pointer line"; printf '%s\n' "$out_p9d"
+fi
+line_p9s=$(grep -m1 '^scoped dry run first (' <<<"$out_p9d")
+out_p9s=$(PATH="$(dirname "$TOOL"):$PATH" eval "${line_p9s#*: }" 2>&1)
+if [ -n "$line_p9s" ] && grep -qF -e 'safe-worktree-clean --repo' <<<"$line_p9s" && grep -qF -e 'my\ proj' <<<"$line_p9s" \
+  && grep -q "^apply on the owner's yes for plan [0-9a-f]\{12\}: .*--apply-hold [0-9a-f]\{12\}$" <<<"$out_p9s"; then
+  ok "P9: a scoped line with a space in the repo path is shell-quoted and runs verbatim (TASK-94)"
+else
+  bad "P9: quoted scoped line (line='$line_p9s')"; printf '%s\n' "$out_p9s"
+fi
 }
 phase_25
+phase_25b() {
+# TASK-94 mixed sweep: repo A holds a commit-carrying tree, repo B only an untracked-new one.
+# The parent points at the per-repo flow and still prints B's own apply line (sweep children never do).
+mk_repo mixa && [ -d "$T/mixa" ] || bad "mixed setup: mk_repo mixa"
+mk_repo mixb && [ -d "$T/mixb" ] || bad "mixed setup: mk_repo mixb"
+MXA="$T/mixa"
+MXB="$T/mixb"
+add_tree mixa ca && [ -d "$MXA/.claude/worktrees/ca" ] || bad "mixed setup: add_tree ca"
+add_tree mixb onlynew && [ -d "$MXB/.claude/worktrees/onlynew" ] || bad "mixed setup: add_tree onlynew"
+echo c > "$MXA/.claude/worktrees/ca/c.txt" \
+  && git -C "$MXA/.claude/worktrees/ca" add c.txt \
+  && git -C "$MXA/.claude/worktrees/ca" commit -qm "mixed work" || bad "mixed setup: commit in ca"
+echo u > "$MXB/.claude/worktrees/onlynew/only.txt" || bad "mixed setup: only.txt"
+out_mx=$("$TOOL" --repo "$MXA" --repo "$MXB"); rc_mx=$?
+mx_id_b=$("$TOOL" --repo "$MXB" | sed -n 's/^hold plan: \([0-9a-f]\{12\}\)$/\1/p')
+want_mxb=$(printf "apply on the owner's yes for plan %s: safe-worktree-clean --repo %q --apply-hold %s" "$mx_id_b" "$MXB" "$mx_id_b")
+if [ "$rc_mx" -eq 0 ] && [ -n "$mx_id_b" ] \
+  && grep -qxF 'sweep plan holds commit-carrying trees: apply each repo on its own (its scoped dry run line above, or its apply line below)' <<<"$out_mx" \
+  && ! grep -q "^apply on the owner's yes for sweep plan" <<<"$out_mx" \
+  && [ "$(grep -c "^apply on the owner's yes for plan " <<<"$out_mx")" = 1 ] \
+  && grep -qxF "$want_mxb" <<<"$out_mx"; then
+  ok "mixed sweep: pointer line, no sweep apply line, and exactly one apply line for the repo without commit-carrying trees (TASK-94)"
+else
+  bad "mixed sweep lines (rc=$rc_mx, B id='$mx_id_b')"; printf '%s\n' "$out_mx"
+fi
+line_mxb=$(grep -m1 "^apply on the owner's yes for plan " <<<"$out_mx")
+SYG_WORKTREE_BACKUP_DIR="$T/bkmx" PATH="$(dirname "$TOOL"):$PATH" eval "${line_mxb#*: }" >/dev/null 2>&1; rc_mxb=$?
+if [ -n "$line_mxb" ] && [ "$rc_mxb" -eq 0 ] && [ ! -e "$MXB/.claude/worktrees/onlynew" ] && [ -d "$MXA/.claude/worktrees/ca" ]; then
+  ok "mixed sweep: B's printed apply line runs verbatim and removes B's tree, leaving A's (TASK-94)"
+else
+  bad "mixed sweep: B apply verbatim (rc=$rc_mxb, line='$line_mxb')"
+fi
+}
+phase_25b
 phase_26() {
 local BK9_A BK9_B
 # P9 apply: each w tree is commit-carrying (a commit beyond base), so the bare sweep id refuses
@@ -945,7 +1029,14 @@ else
 fi
 # det25 is commit-carrying (detached-unreferenced): apply with the tree named via --only
 # (the approvable set is unchanged, so PLAN_P25 still matches).
-SYG_WORKTREE_BACKUP_DIR="$T/bk25" "$TOOL" --repo "$SW25" --apply-hold "$PLAN_P25" --only "$SW25W/det25" >/dev/null; rc_p25=$?
+# TASK-94: the command comes from the dry run's printed scoped line, then from the apply line that
+# scoped run prints, both run verbatim.
+out_p25d=$("$TOOL" --repo "$SW25")
+line_p25s=$(grep -m1 '^scoped dry run first (' <<<"$out_p25d")
+out_p25s=$(PATH="$(dirname "$TOOL"):$PATH" eval "${line_p25s#*: }" 2>&1)
+line_p25a=$(grep -m1 "^apply on the owner's yes for plan $PLAN_P25: " <<<"$out_p25s")
+[ -n "$line_p25a" ] && ok "P25: the scoped dry run prints the apply line for the same id (TASK-94)" || bad "P25: scoped/apply lines (scoped='$line_p25s', out='$out_p25s')"
+SYG_WORKTREE_BACKUP_DIR="$T/bk25" PATH="$(dirname "$TOOL"):$PATH" eval "${line_p25a#*: }" >/dev/null; rc_p25=$?
 sha_sw25=$(printf '%s\0%s' "$SW25" "$SW25W/det25" | sha256sum | cut -c1-8)
 shopt -s nullglob
 bk25_dirs=("$T/bk25"/*/"sweep25--det25--$sha_sw25")

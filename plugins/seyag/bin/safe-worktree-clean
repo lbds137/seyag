@@ -122,6 +122,19 @@
 # verified with `tar --quoting-style=literal -tzf`, `git bundle verify`, and `git index-pack` and
 # re-checked for cwd, state, and lock changes before unlock / `git worktree remove --force` /
 # `git branch -D`.
+# Ready-to-run lines (text dry run only; --json consumers build the command from `hold_plan` and
+# `hold_plan_trees`): each starts with the bare name `safe-worktree-clean`, arguments shell-quoted,
+# so a permission allow rule matches it, and each runs verbatim. `apply on the owner's yes for plan
+# <id>: <cmd>` ends in `--apply-hold <id>` (the dry run's own --repo, --base and --only; the sweep
+# form is `apply on the owner's yes for sweep plan <id>: <cmd>`); a plan with commit-carrying trees
+# prints `scoped dry run first (...): <cmd>` instead, naming every plan tree with --only, because
+# a bare apply would refuse (a sweep holding such a tree prints a pointer line instead of the sweep
+# line, then one `apply on the owner's yes for plan <id>: <cmd>` line per repo with a plan and no
+# commit-carrying tree);`remove the SAFE ones: <cmd>` ends in --apply; `remove SAFE plus
+# eligible HOLD trees (SYG_WORKTREE_ELIGIBLE_REASONS): <cmd>` ends in --apply-eligible (printed only
+# when that variable is set). With --all, apply-hold is refused and the line says so. A bad
+# argument prints a short usage (the usage line and `full help: safe-worktree-clean --help`), and
+# --dry-run (no such flag; the dry run is the default) gets a hint saying so.
 # --apply-eligible (no value; implies --apply; refuses with --apply-hold, --all, --base or
 # --locks-apply, exit 2, before judging anything; --only, --repo, --repos-file and --json stay
 # allowed, and SYG_WORKTREE_BASE from the environment still applies): removes SAFE trees and,
@@ -194,6 +207,18 @@ if [ -r "$_syg_bin_dir/../hooks/lib/config-env.sh" ] \
 fi
 
 usage() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; }
+# Argument errors print this, not the full header: the header's usage line (line 5), read from this file.
+short_usage() {
+  printf 'usage: %s\n' "$(sed -n '5s/^#   //p' "$0")"
+  echo "full help: safe-worktree-clean --help"
+}
+# A copy-paste command line: the literal bare name (a permission allow rule matches that prefix, never
+# a path) then each argument shell-quoted, single-space joined.
+cmd_line() {
+  local out=safe-worktree-clean a
+  for a in "$@"; do out+=" $(printf '%q' "$a")"; done
+  printf '%s' "$out"
+}
 trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
 
 # One summary line per plan id (see the header): the exact tree list the id would remove,
@@ -238,45 +263,48 @@ while [ $# -gt 0 ]; do
     --apply) APPLY=true ;;
     --apply-eligible) APPLY_ELIGIBLE=true; APPLY=true ;;
     --apply-hold)
-      [ $# -ge 2 ] || { usage >&2; exit 2; }
-      case "$2" in "" | -*) echo "safe-worktree-clean: --apply-hold needs a plan id" >&2; usage >&2; exit 2 ;; esac
+      [ $# -ge 2 ] || { short_usage >&2; exit 2; }
+      case "$2" in "" | -*) echo "safe-worktree-clean: --apply-hold needs a plan id" >&2; short_usage >&2; exit 2 ;; esac
       APPLY_HOLD=$2; APPLY=true; shift ;;
     --apply-hold=*)
       APPLY_HOLD=${1#--apply-hold=}
-      case "$APPLY_HOLD" in "" | -*) echo "safe-worktree-clean: --apply-hold needs a plan id" >&2; usage >&2; exit 2 ;; esac
+      case "$APPLY_HOLD" in "" | -*) echo "safe-worktree-clean: --apply-hold needs a plan id" >&2; short_usage >&2; exit 2 ;; esac
       APPLY=true ;;
     --all) ALL=true ;;
     --locks) LOCKS=true ;;
     --locks-apply) LOCKS=true; LOCKS_APPLY=true ;;
     --json) JSON=true ;;
     --repo)
-      [ $# -ge 2 ] || { usage >&2; exit 2; }
-      [ -n "$2" ] || { echo "safe-worktree-clean: --repo needs a path" >&2; usage >&2; exit 2; }
+      [ $# -ge 2 ] || { short_usage >&2; exit 2; }
+      [ -n "$2" ] || { echo "safe-worktree-clean: --repo needs a path" >&2; short_usage >&2; exit 2; }
       REPOS+=("$2"); shift ;;
     --repo=*)
-      [ -n "${1#--repo=}" ] || { echo "safe-worktree-clean: --repo needs a path" >&2; usage >&2; exit 2; }
+      [ -n "${1#--repo=}" ] || { echo "safe-worktree-clean: --repo needs a path" >&2; short_usage >&2; exit 2; }
       REPOS+=("${1#--repo=}") ;;
     --repos-file)
-      [ $# -ge 2 ] || { usage >&2; exit 2; }
+      [ $# -ge 2 ] || { short_usage >&2; exit 2; }
       add_repos_file "$2"; shift ;;
     --repos-file=*)
       add_repos_file "${1#--repos-file=}" ;;
     --only)
-      [ $# -ge 2 ] || { usage >&2; exit 2; }
-      [ -n "$2" ] || { echo "safe-worktree-clean: --only needs a path" >&2; usage >&2; exit 2; }
+      [ $# -ge 2 ] || { short_usage >&2; exit 2; }
+      [ -n "$2" ] || { echo "safe-worktree-clean: --only needs a path" >&2; short_usage >&2; exit 2; }
       ONLY_RAW+=("$2"); shift ;;
     --only=*)
-      [ -n "${1#--only=}" ] || { echo "safe-worktree-clean: --only needs a path" >&2; usage >&2; exit 2; }
+      [ -n "${1#--only=}" ] || { echo "safe-worktree-clean: --only needs a path" >&2; short_usage >&2; exit 2; }
       ONLY_RAW+=("${1#--only=}") ;;
     --base)
-      [ $# -ge 2 ] || { usage >&2; exit 2; }
-      [ -n "$2" ] || { echo "safe-worktree-clean: --base needs a ref" >&2; usage >&2; exit 2; }
+      [ $# -ge 2 ] || { short_usage >&2; exit 2; }
+      [ -n "$2" ] || { echo "safe-worktree-clean: --base needs a ref" >&2; short_usage >&2; exit 2; }
       BASE_ARG=$2; BASE_SRC="--base"; shift ;;
     --base=*)
       BASE_ARG=${1#--base=}
-      [ -n "$BASE_ARG" ] || { echo "safe-worktree-clean: --base needs a ref" >&2; usage >&2; exit 2; }
+      [ -n "$BASE_ARG" ] || { echo "safe-worktree-clean: --base needs a ref" >&2; short_usage >&2; exit 2; }
       BASE_SRC="--base" ;;
-    *) echo "safe-worktree-clean: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+    --dry-run | --dry-run=* | -n)
+      echo "safe-worktree-clean: there is no --dry-run flag: a run without --apply, --apply-hold or --apply-eligible is the dry run" >&2
+      short_usage >&2; exit 2 ;;
+    *) echo "safe-worktree-clean: unknown argument: $1" >&2; short_usage >&2; exit 2 ;;
   esac
   shift
 done
@@ -408,7 +436,7 @@ if [ ${#REPOS[@]} -gt 1 ]; then
   fi
   [ "$BASE_SRC" = "--base" ] && COMMON_ARGS+=(--base "$BASE_ARG")
 
-  R_MAINS=() R_PLANS=()
+  R_MAINS=() R_PLANS=() R_SCOPED=()
   has_hold_plan=false
   if [ -n "$APPLY_HOLD" ]; then
     DRY_ARGS=()
@@ -495,6 +523,7 @@ if refused:
   # plus the first display names, capped at three (JSON carries the full sweep_plan_trees).
   SWEEP_TXT_N=0
   SWEEP_TXT_NAMES=()
+  SWEEP_ANY_SCOPED=false SWEEP_ANY_SAFE=false
   for idx in "${!REPOS[@]}"; do
     r=${REPOS[$idx]}
     child_extra=()
@@ -537,6 +566,9 @@ if refused:
       fi
     else
       [ -z "$c_out" ] || printf '%s\n' "$c_out"
+      c_scoped=false
+      grep -q '^scoped dry run first (' <<<"$c_out" && { c_scoped=true; SWEEP_ANY_SCOPED=true; }
+      grep -q '^SAFE  ' <<<"$c_out" && SWEEP_ANY_SAFE=true
       if [ -z "$APPLY_HOLD" ]; then
         if [ -n "$c_out" ]; then
           first_line=${c_out%%$'\n'*}
@@ -561,9 +593,11 @@ if refused:
         else
           r_main=$(realpath -m -- "$r")
           r_plan=""
+          c_scoped=false
         fi
         R_MAINS+=("$r_main")
         R_PLANS+=("$r_plan")
+        R_SCOPED+=("$c_scoped")
         [ -n "$r_plan" ] && has_hold_plan=true
       fi
     fi
@@ -623,6 +657,33 @@ print(json.dumps({"repos": repos, "sweep_plan": sweep_plan,
         else
           printf 'sweep plan %s would remove %d tree(s): %s\n' "$SWEEP_PLAN" "$SWEEP_TXT_N" "$sw_out"
         fi
+      fi
+    fi
+    # Ready-to-run sweep lines (dry run, text only; see the header). The bare tool name leads;
+    # R_MAINS holds the repos in REPOS order, the order sweep_plan_of hashed.
+    if ! $APPLY; then
+      sw_repo_args=()
+      for sw_m in "${R_MAINS[@]}"; do sw_repo_args+=(--repo "$sw_m"); done
+      sw_base_arg=()
+      [ "$BASE_SRC" = "--base" ] && sw_base_arg=(--base "$BASE_ARG")
+      if [ -n "$SWEEP_PLAN" ]; then
+        if $ALL; then
+          echo "apply-hold refuses --all: re-run the dry run without --all for an appliable plan"
+        elif $SWEEP_ANY_SCOPED; then
+          echo "sweep plan holds commit-carrying trees: apply each repo on its own (its scoped dry run line above, or its apply line below)"
+          # Children never print their apply line; a repo with no commit-carrying tree gets its own here.
+          for sw_i in "${!R_MAINS[@]}"; do
+            [ -n "${R_PLANS[$sw_i]}" ] && [ "${R_SCOPED[$sw_i]}" = false ] || continue
+            echo "apply on the owner's yes for plan ${R_PLANS[$sw_i]}: $(cmd_line --repo "${R_MAINS[$sw_i]}" "${sw_base_arg[@]}" --apply-hold "${R_PLANS[$sw_i]}")"
+          done
+        else
+          echo "apply on the owner's yes for sweep plan $SWEEP_PLAN: $(cmd_line "${sw_repo_args[@]}" "${sw_base_arg[@]}" --apply-hold "$SWEEP_PLAN")"
+        fi
+      fi
+      if [ ${#FAILED_REPOS[@]} -eq 0 ] && $SWEEP_ANY_SAFE; then
+        sw_all_arg=()
+        $ALL && sw_all_arg=(--all)
+        echo "remove the SAFE ones: $(cmd_line "${sw_repo_args[@]}" "${sw_all_arg[@]}" "${sw_base_arg[@]}" --apply)"
       fi
     fi
   fi
@@ -1217,7 +1278,22 @@ if [ ${#ONLY_RAW[@]} -gt 0 ]; then
       fi
     done
     if ! $matched; then
-      echo "safe-worktree-clean: --only ${ONLY_RAW[$k]}: not a worktree this run judges in $MAIN (agent trees under .claude/worktrees/; --all widens)" >&2
+      only_hint="" only_hits=0
+      case ${ONLY_RAW[$k]} in
+        */*) ;;
+        *)
+          for i in "${TREES[@]}"; do
+            tp=$(realpath -m -- "${WT_PATH[$i]}")
+            if [ "${tp##*/}" = "${ONLY_RAW[$k]}" ]; then
+              only_hits=$((only_hits + 1))
+              printf -v tp_q '%q' "$tp"
+              only_hint="; did you mean --only $tp_q?"
+            fi
+          done
+          [ "$only_hits" -eq 1 ] || only_hint=""
+          ;;
+      esac
+      echo "safe-worktree-clean: --only ${ONLY_RAW[$k]}: not a worktree this run judges in $MAIN (agent trees under .claude/worktrees/; --all widens)$only_hint" >&2
       exit 2
     fi
   done
@@ -2175,12 +2251,20 @@ print(json.dumps(out, indent=2))
   exit $rc
 fi
 
+# Pieces of the printed command lines: MAIN is absolute (realpath, above), --only paths are the
+# realpaths the match above compares, --base only when it was given (not from the environment).
+LINE_REPO=(--repo "$MAIN") LINE_BASE=() LINE_ONLY=() LINE_COMMON=()
+[ "$BASE_SRC" = "--base" ] && LINE_BASE=(--base "$BASE_ARG")
+for p in "${ONLY_REAL[@]}"; do LINE_ONLY+=(--only "$p"); done
+LINE_COMMON=("${LINE_REPO[@]}" "${LINE_BASE[@]}")
 echo "repo: $MAIN  base: ${BASE:-none}  $($ALL && echo 'worktrees judged' || echo 'agent worktrees'): ${#V_IDX[@]}$($APPLY || echo '  (dry run; --apply removes the SAFE ones)')"
 nhold=0
 nhold_removed=0
+any_safe=false
 for k in "${!V_IDX[@]}"; do
   i=${V_IDX[$k]}
   if [ "${V_VERDICT[$k]}" = SAFE ]; then
+    any_safe=true
     printf 'SAFE  %s  [%s]%s\n' "$(rel "${WT_PATH[$i]}")" "${WT_BRANCH[$i]:-detached}" \
       "${V_ACTION[$k]:+  ${V_ACTION[$k]}}"
   elif ${V_HOLD_REMOVED[$k]}; then
@@ -2221,6 +2305,30 @@ if [ "$nhold" -gt 0 ]; then
     done
     [ ${#PLAN_TREES_REL[@]} -eq 0 ] || plan_summary_line "hold plan $HOLD_PLAN" "${PLAN_TREES_REL[@]}"
     echo "hold plan: $HOLD_PLAN"
+    # Ready-to-run lines (dry run, text only; see the header). The bare tool name leads so an
+    # allow rule matches it; no line starts with "hold plan" or "SAFE" (callers parse those).
+    if ! $APPLY && [ -n "$HOLD_PLAN" ]; then
+      if $ALL; then
+        [ -n "${SYG_WORKTREE_SWEEP_CHILD:-}" ] || echo "apply-hold refuses --all: re-run the dry run without --all for an appliable plan"
+      elif [ ${#ONLY_REAL[@]} -eq 0 ] && [ ${#PLAN_CC[@]} -gt 0 ]; then
+        scoped_args=("${LINE_COMMON[@]}")
+        for p in "${PLAN_TREES[@]}"; do scoped_args+=(--only "$(realpath -m -- "$p")"); done
+        echo "scoped dry run first (the plan holds commit-carrying trees; the owner's yes names each): $(cmd_line "${scoped_args[@]}")"
+      elif [ -z "${SYG_WORKTREE_SWEEP_CHILD:-}" ]; then
+        echo "apply on the owner's yes for plan $HOLD_PLAN: $(cmd_line "${LINE_COMMON[@]}" "${LINE_ONLY[@]}" --apply-hold "$HOLD_PLAN")"
+      fi
+    fi
+  fi
+fi
+if ! $APPLY && [ -z "${SYG_WORKTREE_SWEEP_CHILD:-}" ]; then
+  if $any_safe; then
+    all_arg=()
+    $ALL && all_arg=(--all)
+    echo "remove the SAFE ones: $(cmd_line "${LINE_REPO[@]}" "${all_arg[@]}" "${LINE_BASE[@]}" "${LINE_ONLY[@]}" --apply)"
+  fi
+  if [ -n "$(trim "${SYG_WORKTREE_ELIGIBLE_REASONS:-}")" ] && ! $ALL && [ "$BASE_SRC" != "--base" ] \
+    && { $any_safe || [ -n "$HOLD_PLAN" ]; }; then
+    echo "remove SAFE plus eligible HOLD trees (SYG_WORKTREE_ELIGIBLE_REASONS): $(cmd_line "${LINE_REPO[@]}" "${LINE_ONLY[@]}" --apply-eligible)"
   fi
 fi
 if [ -z "${SYG_WORKTREE_SWEEP_CHILD:-}" ] && [ "$backed_up" -gt 0 ]; then
