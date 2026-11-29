@@ -22,9 +22,11 @@ header names the owner by SYG_OWNER_NAME (default "The owner").
   --run CMD         the ready command for a destructive or gated step (delete, deploy, merge, force):
                     one line, no secret-shaped token (a git SHA or UUID is fine), the `cd` target a literal absolute
                     path to an existing directory (the cd takes no options such as -P or --), followed by
-                    exactly `&&` at the top level (not ; || | or a background &); after a cd, $( ), backticks,
-                    { }, backslashes, function definitions, if/while/time and similar are refused as too
-                    complex, and so is a second cd (the check guards the starting directory, not commands that
+                    exactly `&&` at the top level (not ; || | or a background &); after a cd, outside quotes
+                    only plain words (letters, digits, _ . / = : , @ + % -), quotes, the operators
+                    && || ; & | and redirections pass; $( ) and backticks are refused inside double quotes
+                    too; if/while/time, eval/source, builtin/command/trap, function definitions and a
+                    second cd are refused (the check guards the starting directory, not commands that
                     change their own). Every
                     command word (after ; & && | ||, past VAR= prefixes) found by the owner's login shell in
                     one `bash -lc` call: a typo guard, not a safety check. The relay then says it is not their
@@ -55,6 +57,7 @@ import os
 import re
 import secrets
 import shlex
+import string
 import subprocess
 import sys
 from datetime import datetime
@@ -281,6 +284,9 @@ def local_time(ts):
 # anywhere outside single quotes, the rest only outside all quotes (inside "..." they are literal text).
 COMPLEX_EXPANDING = ("$(", "`")
 COMPLEX = COMPLEX_EXPANDING + ("<(", ">(", "[[", ";;", "$'")
+# On a strict line only these characters may stand outside quotes besides the operators and redirections
+# the scan handles itself; any other character fails closed.
+PLAIN_CHARS = frozenset(string.ascii_letters + string.digits + " \t_./=:,@+%-<>#")
 # A segment starting with one of these is a compound command or wraps a pipeline: its inner ; and & are not
 # top-level operators, so the scan cannot follow it.
 RESERVED_WORDS = ("if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until", "do",
@@ -359,7 +365,9 @@ def scan_run(cmd, refuse_complex=False):
         elif c == ")":
             depth -= 1
             if depth < 0:
-                unparsed()
+                if refuse_complex:
+                    unparsed()
+                depth = 0
             if not "".join(cur).strip() and ops and ops[-1][0] in (";", "&"):
                 swallow = True
             cur.append(" ")
@@ -369,12 +377,18 @@ def scan_run(cmd, refuse_complex=False):
             end_seg(cmd[i:i + 2])
             i += 2
             continue
+        elif not refuse_complex and cmd[i:i + 2] == ";;":
+            end_seg(";;")
+            i += 2
+            continue
         elif c in ";&|":
             end_seg(c)
         else:
+            if refuse_complex and segs and c not in PLAIN_CHARS:
+                beyond(c)
             cur.append(c)
         i += 1
-    if mode or depth:
+    if mode or (depth and refuse_complex):
         unparsed()
     text = "".join(cur)
     if text.strip() or not ops or ops[-1][0] not in (";", "&"):

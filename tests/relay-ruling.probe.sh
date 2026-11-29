@@ -122,9 +122,14 @@ refuse_run "--run unknown command refuses" "not found by the owner's login shell
 refuse_run "--run two lines refuses" "one line" --run $'cd /tmp && ls\nrm x' --in delta
 refuse_run "--run secret-shaped token refuses" "secret-shaped" --run "cd /tmp && curl -H token:abcdefghijklmnopqrstuvwxyz0123456789ABCD x" --in delta
 refuse_run "--in without --run refuses" "--in goes with --run" --in delta
+refuse_run "--run: \${...} hides a ; from the scan, refused" "beyond this check" --run 'cd /tmp && echo ${x/; true /} & pwd' --in delta
+refuse_run "--run: \$[...] hides a ; from the scan, refused" "beyond this check" --run 'cd /tmp && echo $[1 ; true ] & pwd' --in delta
+refuse_run "--run: a glob after a cd is beyond the check" "beyond this check" --run 'cd /tmp && ls *' --in delta
 
 run --to alpha --quote "Ship it after the gate" --run "ls -la" --in delta --any-cwd --transcript "$T"
 [ "$rc" = 0 ] && has "! ls -la" && ok "--any-cwd allows a command without cd" || bad "--any-cwd (rc $rc: $out $err)"
+run --to alpha --quote "Ship it after the gate" --run 'case x in x) ls;; esac' --in delta --any-cwd --transcript "$T"
+[ "$rc" = 0 ] && ok "--run --any-cwd: a case pattern ) is not an unbalanced paren, accepted" || bad "--any-cwd case pattern (rc $rc: $out $err)"
 
 out=$(env -u CLAUDE_CODE_SESSION_ID "$RR" --to alpha --quote x 2>"$t/err"); rc=$?; err=$(cat "$t/err")
 [ "$rc" = 4 ] && [ -z "$out" ] && grep -qF "pass --transcript FILE" <<<"$err" && ok "no session id and no --transcript: exit 4" || bad "no transcript (rc $rc: $err)"
@@ -276,7 +281,8 @@ done
 # The converse: lines relay-ruling must refuse really would run a command outside /tmp under bash.
 oracle_bad=""; oracle_n=0
 for line in 'cd /tmp && echo \>& pwd' 'cd /tmp && echo x\ #tag & pwd' 'cd /tmp && if true; then pwd; fi & pwd' \
-            'cd /tmp && cd / && pwd' 'cd /tmp && pwd() ( cd / ; /bin/pwd ) ; pwd'; do
+            'cd /tmp && cd / && pwd' 'cd /tmp && pwd() ( cd / ; /bin/pwd ) ; pwd' \
+            'cd /tmp && echo ${x/; true /} & pwd' 'cd /tmp && echo $[1 ; true ] & pwd'; do
   run --to alpha --quote "Ship it after the gate" --run "$line" --in delta --transcript "$T"
   [ "$rc" = 2 ] || oracle_bad="$oracle_bad [accepted: $line]"
   [ -n "$(oracle_pwds "$line")" ] || oracle_bad="$oracle_bad [stays in /tmp: $line]"
