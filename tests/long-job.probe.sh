@@ -98,8 +98,8 @@ mkdir -p "$tmp/stub-sysctl-fail"; printf '#!/bin/sh\nexit 1\n' >"$tmp/stub-sysct
 out=$(timeout 5 env PATH="$tmp/stub-sysctl-fail:$PATH" "$LJ" wait own-cwd --poll --owner "" 2>&1); rc=$?
 [ "$rc" = 4 ] && [ "$(tail -n 1 <<<"$out")" = "long-job: state unknown: systemctl show failed for own-cwd; check again shortly (not an end)" ] && ! grep -q "ended" <<<"$out" \
   && ok "wait --poll with systemctl failing says unknown, exit 4, no ended line" || bad "poll unknown state (rc $rc: $out)"
-out=$(timeout 10 env PATH="$tmp/stub-sysctl-fail:$PATH" "$LJ" wait own-cwd --interval 1 --timeout 2 --owner "" 2>&1); rc=$?
-[ "$rc" = 4 ] && ! grep -q "^long-job: ended" <<<"$out" \
+out=$(timeout 10 env PATH="$tmp/stub-sysctl-fail:$PATH" "$LJ" wait own-cwd --interval 1 --timeout 1 --owner "" 2>&1); rc=$?
+[ "$rc" = 4 ] && grep -qF "still waiting" <<<"$out" && ! grep -q "^long-job: ended" <<<"$out" \
   && ok "a blocking wait with systemctl failing keeps waiting to its timeout, no ended line" || bad "blocking wait unknown state (rc $rc: $out)"
 out=$(timeout 5 "$LJ" cmd own-cwd); rc=$?
 [ "$rc" = 0 ] && [ "$out" = "$(cat "$XDG_STATE_HOME/long-job/own-cwd.cmd")" ] && [ "$out" = "true " ] \
@@ -152,11 +152,12 @@ modes=$(stat -c %a "$tmp/sd-keep" "$tmp/sd-keep/keep-job.cmd" "$tmp/sd-keep/new-
 # Per-NAME start lock: holding flock on $sd/x.lock makes run x exit 2 with the lock message and write no NAME.cmd.
 sd="$tmp/sd-lock"
 mkdir -p "$sd"
-( flock 9; sleep 3 ) 9>"$sd/x.lock" &
+# exec: the sleep itself holds fd 9, so killing $lpid below frees the lock at once.
+( flock 9; exec sleep 10 ) 9>"$sd/x.lock" &
 lpid=$!
 for _ in $(seq 20); do flock -n "$sd/x.lock" true 2>/dev/null || break; sleep 0.05; done
 out=$(timeout 5 env SYG_LONG_JOB_STATE_DIR="$sd" PATH="$tmp/stub:$PATH" "$LJ" run x --min-mb 0 -- true 2>&1); rc=$?
-wait "$lpid" 2>/dev/null
+kill "$lpid" 2>/dev/null; wait "$lpid" 2>/dev/null
 [ "$rc" = 2 ] && grep -qF "long-job: x is being started by another long-job run" <<<"$out" && [ ! -e "$sd/x.cmd" ] \
   && ok "run exits 2 when NAME.lock is held by another start and writes no NAME.cmd" \
   || bad "same-NAME start lock (rc=$rc: $out)"
@@ -479,7 +480,7 @@ timeout 10 "$LJ" run "$p-stop" --min-mb 0 --no-inhibit -- sleep 60 >/dev/null
 timeout 5 "$LJ" run "$p-stop" --min-mb 0 -- true >/dev/null 2>&1; rc=$?
 [ "$rc" = 2 ] && ok "run refuses a name that is already running" || bad "duplicate run (rc $rc)"
 out=$(timeout 5 "$LJ" status "$p-stop"); grep -q "running" <<<"$out" && ok "status shows running" || bad "status running ($out)"
-out=$(timeout 10 "$LJ" wait "$p-stop" --interval 1 --timeout 2 --owner ""); rc=$?
+out=$(timeout 10 "$LJ" wait "$p-stop" --interval 1 --timeout 1 --owner ""); rc=$?
 [ "$rc" = 4 ] && ok "wait times out with exit 4" || bad "wait timeout (rc $rc)"
 ! grep -q "^long-job: ended" <<<"$out" && ok "a timed-out wait prints no ended line (the wake rule then polls)" || bad "timed-out wait printed an ended line ($out)"
 sleep 0 & dead=$!; wait "$dead"
@@ -495,17 +496,18 @@ out=$(timeout 15 "$LJ" wait "$p-stop" --interval 1 --timeout 10 --owner ""); rc=
 out=$(timeout 5 "$LJ" wait "$p-stop" --poll --owner ""); rc=$?
 [ "$rc" = 1 ] && grep -q "without an exit record" <<<"$out" && grep -qxF "long-job: ended: act on the result above; if a cron tick ran this check, CronDelete it now (CronList shows its id)" <<<"$out" && ok "wait --poll on a stopped job exits 1 with the ended + CronDelete line" || bad "wait --poll stopped (rc $rc: $out)"
 
-timeout 10 "$LJ" run "$p-race" --min-mb 0 --no-inhibit -- sleep 2 >/dev/null
-out=$(timeout 10 "$LJ" wait "$p-race" --interval 4 --timeout 1 --owner ""); rc=$?
-[ "$rc" = 0 ] && grep -q "done, exit 0" <<<"$out" && [ "$(tail -n 1 <<<"$out")" = "long-job: ended: act on the result above" ] && ok "a job that ends during the last sleep is reported done with the ended line, not timed out" || bad "wait race (rc $rc: $out)"
+timeout 10 "$LJ" run "$p-race" --min-mb 0 --no-inhibit -- sleep 1 >/dev/null
+out=$(timeout 10 "$LJ" wait "$p-race" --interval 3 --timeout 1 --owner ""); rc=$?
+[ "$rc" = 0 ] && grep -qF "waiting for $p-race" <<<"$out" && grep -q "done, exit 0" <<<"$out" && [ "$(tail -n 1 <<<"$out")" = "long-job: ended: act on the result above" ] && ok "a job that ends during the last sleep is reported done with the ended line, not timed out" || bad "wait race (rc $rc: $out)"
 
 # --- long-job --wait-mem gate inside the unit
 printf 'MemTotal: 15000000 kB\nMemAvailable: 1048576 kB\nSwapTotal: 2097152 kB\nSwapFree: 1048576 kB\n' >"$tmp/meminfo-wait"
 export SYG_MEM_GATE_MEMINFO="$tmp/meminfo-wait"
 
-# A: fixture MemAvailable low (1 GB), --wait-mem 6 times out inside unit, CMD not run
+# A: fixture MemAvailable low (1 GB), --wait-mem 5 times out inside unit, CMD not run
+# (5 > the 3 s bound below, so a run that blocked on the gate would fail that check)
 s=$SECONDS
-timeout 10 "$LJ" run "$p-wq" --min-mb 4000 --wait-mem 6 --no-inhibit -- touch "$tmp/ran-wq" >/dev/null; rc=$?
+timeout 10 "$LJ" run "$p-wq" --min-mb 4000 --wait-mem 5 --no-inhibit -- touch "$tmp/ran-wq" >/dev/null; rc=$?
 elapsed=$((SECONDS - s))
 [ "$rc" = 0 ] && [ "$elapsed" -le 3 ] && ok "run --wait-mem returns 0 at once" || bad "run --wait-mem start (rc $rc in ${elapsed}s)"
 out=$(timeout 5 "$LJ" status "$p-wq")
@@ -516,9 +518,9 @@ out=$(timeout 25 "$LJ" wait "$p-wq" --interval 1 --timeout 20 --owner ""); rc=$?
 log=$(timeout 5 "$LJ" log "$p-wq")
 grep -q "timed out" <<<"$log" && ok "job log contains timed out" || bad "timed out not in log ($log)"
 
-# B: fixture low, --wait-mem 30, then raise MemAvailable > 4000 MB, CMD runs
+# B: fixture low, --wait-mem 5 (so the in-unit gate re-reads after 5 s), then raise MemAvailable > 4000 MB, CMD runs
 printf 'MemTotal: 15000000 kB\nMemAvailable: 1048576 kB\nSwapTotal: 2097152 kB\nSwapFree: 1048576 kB\n' >"$tmp/meminfo-wait"
-timeout 10 "$LJ" run "$p-wr" --min-mb 4000 --wait-mem 30 --no-inhibit -- touch "$tmp/ran-wr" >/dev/null; rc=$?
+timeout 10 "$LJ" run "$p-wr" --min-mb 4000 --wait-mem 5 --no-inhibit -- touch "$tmp/ran-wr" >/dev/null; rc=$?
 [ "$rc" = 0 ] && ok "run wr starts at once" || bad "run wr start (rc $rc)"
 # Raise memory only once the unit is waiting, and atomically, so its first read sees the low fixture.
 for _ in $(seq 20); do grep -q "mem-gate: waiting" "$XDG_STATE_HOME/long-job/$p-wr.log" 2>/dev/null && break; sleep 0.5; done
