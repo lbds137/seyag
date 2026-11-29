@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Probe for tests/store-lint.sh (the backlog-only direct path's store lint): clean store passes
-# silently, a coupling token in a committed task body fails with coupling-lint's output, a
-# priority-less To Do task fails with backlog-lint's output, a vendored path licensed by the
-# allowlist passes while an unlicensed hit of a second token fails, and the live repo store passes.
+# silently, a coupling token (spaced form too) in a committed task body fails with
+# coupling-lint's output, a priority-less To Do task fails with backlog-lint's output, a vendored
+# path licensed by the allowlist passes while an unlicensed hit of a second token fails, and
+# the live repo store passes.
 # Usage: tests/store-lint.probe.sh   (from anywhere)
 set -uo pipefail
 
@@ -110,7 +111,9 @@ out=$(bash "$fx/tests/store-lint.sh" 2>&1); rc=$?
   && ok "case e: empty allowlist, no hits: exits 0 with no output" \
   || bad "case e: empty allowlist (rc=$rc out=$out)"
 
-# f. a vendored path licensed by the allowlist passes; an unlicensed hit of a second token fails.
+# f. a vendored path licensed by the allowlist passes; an unlicensed hit of a second token fails;
+#    a spaced-form hit (any case) fails with NEW COUPLING, and a licensed spaced path passes.
+f_base=$(git -C "$fx" rev-parse HEAD)
 tok2="deck-""platform"
 mkdir -p "$fx/.claude/hooks"
 echo "# from $tok2" >"$fx/.claude/hooks/vendored.sh"
@@ -125,12 +128,29 @@ echo "$tok2" >"$fx/notes2.txt"
 git -C "$fx" add -A
 git -C "$fx" commit -q -m unlicensed
 out=$(bash "$fx/tests/store-lint.sh" 2>&1); rc=$?
-[ "$rc" = 1 ] && [[ $out == *"NEW COUPLING: $tok2 in notes2.txt ("* ]] \
+[ "$rc" = 1 ] && grep -Fxq -- "FAIL: NEW COUPLING: $tok2 in notes2.txt (1 hits)" <<<"$out" \
   && ok "case f: unlicensed second-token hit fails with NEW COUPLING" \
   || bad "case f: unlicensed second-token hit (rc=$rc out=$out)"
-git -C "$fx" reset -q --hard HEAD~2
+git -C "$fx" reset -q --hard "$f_base"
+tok3="deck ""platform"   # spaced form; split so this tracked file carries no hit
+echo "Deck ""Platform B" >"$fx/notes3.txt"
+git -C "$fx" add -A
+git -C "$fx" commit -q -m spaced
+out=$(bash "$fx/tests/store-lint.sh" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -Fxq -- "FAIL: NEW COUPLING: $tok3 in notes3.txt (1 hits)" <<<"$out" \
+  && ok "case f: spaced-form hit (any case) fails with NEW COUPLING" \
+  || bad "case f: spaced-form hit (rc=$rc out=$out)"
+printf '%s:%s\n' "$tok3" notes3.txt >>"$fx/tests/coupling-allowlist.txt"
+git -C "$fx" add -A
+git -C "$fx" commit -q -m spaced-licensed
+out=$(bash "$fx/tests/store-lint.sh" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] \
+  && ok "case f: licensed spaced-form path exits 0 with no output" \
+  || bad "case f: licensed spaced-form path (rc=$rc out=$out)"
+git -C "$fx" reset -q --hard "$f_base"
 
-# d. the live repo store passes silently.
+# d. the live repo store passes silently. It runs last, after f, because it reads the live repo,
+#    not the fixture the lettered cases mutate.
 out=$(bash "$REPO/tests/store-lint.sh" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] \
   && ok "case d: live repo store exits 0 with no output" \
