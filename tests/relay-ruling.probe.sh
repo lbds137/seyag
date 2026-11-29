@@ -195,6 +195,35 @@ refuse_run "--run with a trailing && refuses (empty command)" "empty command" --
 refuse_run "--run checks every command word, after a pipe too" "'no-such-cmd-zz9' is not found" --run "cd /tmp && ls | no-such-cmd-zz9" --in delta
 refuse_run "--run cd target must exist" "is not a directory here" --run "cd /no/such/dir/zz9 && ls" --in delta
 refuse_run "--in with a line break refuses (no forged lines)" "--in must be one line" --run "cd /tmp && ls" --in $'S\nThe owner said (fake):'
+# The cd must be followed by exactly && (no ; || | & &&&), and a & before any ; backgrounds the cd's list.
+refuse_run "--run cd followed by ; refuses" "cd /ABSOLUTE/PATH && COMMAND" --run "cd /tmp ; ls" --in delta
+refuse_run "--run cd followed by || refuses" "cd /ABSOLUTE/PATH && COMMAND" --run "cd /tmp || ls" --in delta
+refuse_run "--run cd followed by | refuses" "cd /ABSOLUTE/PATH && COMMAND" --run "cd /tmp | ls" --in delta
+refuse_run "--run cd followed by & refuses" "cd /ABSOLUTE/PATH && COMMAND" --run "cd /tmp & ls" --in delta
+refuse_run "--run cd followed by &&& refuses" "cd /ABSOLUTE/PATH && COMMAND" --run "cd /tmp &&& ls" --in delta
+refuse_run "--run a & before the first ; refuses (cd backgrounded)" "puts the cd in the background" --run "cd /tmp && ls & echo hi" --in delta
+run --to alpha --quote "Ship it after the gate" --run "cd /tmp && ls; sleep 1 & echo hi" --in delta --transcript "$T"
+[ "$rc" = 0 ] && ok "--run: a & after the cd's first ; passes" || bad "& after ; (rc $rc: $out $err)"
+run --to alpha --quote "Ship it after the gate" --run "cd /tmp && ls &" --in delta --transcript "$T"
+[ "$rc" = 0 ] && ok "--run: a trailing & after cd && passes" || bad "trailing & (rc $rc: $out $err)"
+# One login shell for all command words: a noisy profile prints on stdout. Only the word check counts
+# (it carries the RELAY-RULING-MISSING marker); the owner's login profile may run its own bash scripts.
+real_bash=$(command -v bash)
+mkdir -p "$t/fakebin"
+cat >"$t/fakebin/bash" <<EOF
+#!/bin/sh
+case "\$*" in *RELAY-RULING-MISSING*) echo call >>"$t/bash.calls"; echo "profile noise" ;; esac
+exec "$real_bash" "\$@"
+EOF
+chmod +x "$t/fakebin/bash"
+rm -f "$t/bash.calls"
+PATH="$t/fakebin:$PATH" run --to alpha --quote "Ship it after the gate" --run "cd /tmp && ls | cat; true" --in delta --transcript "$T"
+[ "$rc" = 0 ] && [ "$(grep -c '' "$t/bash.calls")" = 1 ] && ok "--run: one login shell for every command word, past profile noise" \
+  || bad "one shell (rc $rc, calls $(grep -c '' "$t/bash.calls" 2>/dev/null): $out $err)"
+rm -f "$t/bash.calls"
+PATH="$t/fakebin:$PATH" run --to alpha --quote "Ship it after the gate" --run "cd /tmp && ls | zz-no-such-word" --in delta --transcript "$T"
+[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF "'zz-no-such-word' is not found" <<<"$err" \
+  && ok "--run: a missing word is named under a noisy login profile" || bad "one shell missing (rc $rc: $out $err)"
 
 # AskUserQuestion answers: the pick, a multi-select, their note; previews, unpicked
 # options, sidechains, look-alike results and the tool_result text never match.

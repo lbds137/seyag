@@ -21,9 +21,9 @@ header names the owner by SYG_OWNER_NAME (default "The owner").
   --supersedes TEXT the earlier ruling this one replaces, verbatim (printed as its own line)
   --run CMD         the ready command for a destructive or gated step (delete, deploy, merge, force):
                     one line, no secret-shaped token (a git SHA or UUID is fine), the `cd` target an existing
-                    directory, and every command word (after ; & && | ||, past VAR= prefixes) found by
-                    the owner's login shell (`bash -lc 'command -v WORD'`): a typo guard, not a safety
-                    check. The relay then says it is not their
+                    directory and the cd followed by exactly `&&` (not ; || | or a background &), and every
+                    command word (after ; & && | ||, past VAR= prefixes) found by the owner's login shell in
+                    one `bash -lc` call: a typo guard, not a safety check. The relay then says it is not their
                     consent and the recipient puts the line in its needs-owner section (named by
                     SYG_NEEDS_OWNER_SECTION, default "Needs Owner"); a second block on
                     stderr is for your own reply to the owner, naming where they type it.
@@ -289,11 +289,14 @@ def check_run(cmd, any_cwd):
     except ValueError:
         die("--run does not parse as one shell line (unbalanced quotes?)")
     # Simple commands, split at ; & && | || (a typo guard on every command word, not a safety check).
-    cmds, cur, last_op = [], [], ""
+    # ops keeps every operator in order: a leading cd must be followed by exactly && (cmds[k] is followed by
+    # ops[k]), and no & before the first ; may background it.
+    cmds, cur, last_op, ops = [], [], "", []
     for t in toks:
         if t and all(ch in ";&|" for ch in t):
             cmds.append(cur)
             cur, last_op = [], t
+            ops.append(t)
         elif t in ("(", ")"):
             continue  # a subshell's parentheses are not command words
         else:
@@ -302,22 +305,41 @@ def check_run(cmd, any_cwd):
         cmds.append(cur)  # a trailing ; or & ends the line; a trailing && or | leaves an empty command
     first = cmds[0]
     if first[:1] == ["cd"]:
-        if len(first) != 2 or not first[1].startswith("/") or len(cmds) < 2 or not cmds[1]:
+        if len(first) != 2 or not first[1].startswith("/") or len(cmds) < 2 or not cmds[1] \
+                or not ops or ops[0] != "&&":
             die("--run starting with cd needs `cd /ABSOLUTE/PATH && COMMAND`")
         if not os.path.isdir(first[1]):
             die(f"--run: the cd target {first[1]} is not a directory here")
+        for i, op in enumerate(ops):
+            if op == ";":
+                break
+            # A & before any ; backgrounds the cd's list; a trailing & (no command after it) is fine.
+            if op == "&" and len(cmds) > i + 1:
+                die("--run: a & before the first ; puts the cd in the background, so what follows runs in the "
+                    "wrong directory (end the cd's list with ; first)")
         cmds = cmds[1:]
     elif not any_cwd:
         die("--run runs in the recipient session's directory: start it with `cd /ABSOLUTE/PATH && `, or pass --any-cwd")
+    names = []
     for words in cmds:
         while words and ASSIGN.match(words[0]):
             words = words[1:]
         if not words:
             die("--run has an empty command (a stray ; or && ?)")
-        r = subprocess.run(["bash", "-lc", 'command -v -- "$1"', "_", words[0]],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if r.returncode != 0:
-            die(f"--run: '{words[0]}' is not found by the owner's login shell (bash -lc 'command -v {words[0]}')")
+        names.append(words[0])
+    # One login shell checks every command word. A login profile may print to stdout, so the missing
+    # word is taken from the last RELAY-RULING-MISSING: line, not from the whole output.
+    marker = "RELAY-RULING-MISSING:"
+    r = subprocess.run(["bash", "-lc",
+                        'for w; do command -v -- "$w" >/dev/null 2>&1 || '
+                        '{ printf "\\nRELAY-RULING-MISSING:%s\\n" "$w"; exit 1; }; done',
+                        "_", *names],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    missing = [ln[len(marker):] for ln in r.stdout.splitlines() if ln.startswith(marker)]
+    if missing:
+        die(f"--run: '{missing[-1]}' is not found by the owner's login shell (bash -lc 'command -v {missing[-1]}')")
+    if r.returncode != 0:
+        die(f"--run: the owner's login shell check failed (bash -lc exited {r.returncode})")
     return cmd
 
 
