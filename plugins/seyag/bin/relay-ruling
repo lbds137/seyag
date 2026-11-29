@@ -21,8 +21,9 @@ header names the owner by SYG_OWNER_NAME (default "The owner").
   --supersedes TEXT the earlier ruling this one replaces, verbatim (printed as its own line)
   --run CMD         the ready command for a destructive or gated step (delete, deploy, merge, force):
                     one line, no secret-shaped token (a git SHA or UUID is fine), the `cd` target a literal absolute
-                    path to an existing directory, followed by exactly `&&` at the top level (not ; || | or a
-                    background &); after a cd, $( ), backticks, { }, backslashes, if/while/time and similar are refused as too
+                    path to an existing directory (the cd takes no options such as -P or --), followed by
+                    exactly `&&` at the top level (not ; || | or a background &); after a cd, $( ), backticks,
+                    { }, backslashes, function definitions, if/while/time and similar are refused as too
                     complex, and so is a second cd (the check guards the starting directory, not commands that
                     change their own). Every
                     command word (after ; & && | ||, past VAR= prefixes) found by the owner's login shell in
@@ -351,6 +352,8 @@ def scan_run(cmd, refuse_complex=False):
         elif c == "#" and (i == 0 or prev.isspace() or prev in ";&|()"):
             break  # a comment runs to the end of the line; x#y, ${x#y} and $# are word characters
         elif c == "(":
+            if refuse_complex and "".join(cur).strip():
+                beyond("a ( after a word (function definition or array)")
             depth += 1
             cur.append(" ")
         elif c == ")":
@@ -387,17 +390,24 @@ def seg_words(text):
 
 
 def has_unquoted(text, chars):
-    """True when one of chars occurs in text outside single and double quotes (no backslash handling: a
-    strict line has none outside quotes)."""
+    """True when one of chars occurs in text outside single and double quotes. Inside double quotes a
+    backslash skips the next character; backslashes outside quotes are not handled (a strict line is
+    refused for them in scan_run)."""
     mode = None
-    for c in text:
+    i = 0
+    while i < len(text):
+        c = text[i]
         if mode:
+            if mode == '"' and c == "\\":
+                i += 2
+                continue
             if c == mode:
                 mode = None
         elif c in "'\"":
             mode = c
         elif c in chars:
             return True
+        i += 1
     return False
 
 

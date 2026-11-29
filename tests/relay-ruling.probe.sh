@@ -227,6 +227,11 @@ refuse_run "--run: an escaped space before # is beyond the check" "beyond this c
 refuse_run "--run: if/fi hides its ; from the scan" "if is beyond this check" --run 'cd /tmp && if true; then pwd; fi & pwd' --in delta
 refuse_run "--run: while loop is beyond the check" "while is beyond this check" --run 'cd /tmp && while true; do pwd; done' --in delta
 refuse_run "--run: time wraps a pipeline, beyond the check" "time is beyond this check" --run 'cd /tmp && time ls' --in delta
+refuse_run "--run: a function definition hiding a cd refuses" "beyond this check" --run 'cd /tmp && pwd() ( cd / ; /bin/pwd ) ; pwd' --in delta
+mkdir -p "$t/a\"b>c"
+esc_line=$(printf 'cd "%s/a\\"b>c" && pwd' "$t")
+run --to alpha --quote "Ship it after the gate" --run "$esc_line" --in delta --transcript "$T"
+[ "$rc" = 0 ] && ok "--run: an escaped quote inside double quotes does not end the quote, accepted" || bad "escaped dq (rc $rc: $out $err)"
 refuse_run "--run: a second cd refuses" "a second cd" --run 'cd /tmp && cd / && pwd' --in delta
 refuse_run "--run: a second cd in a subshell refuses" "a second cd" --run 'cd /tmp && (cd /; pwd)' --in delta
 refuse_run "--run: pushd after the cd refuses" "a second cd" --run 'cd /tmp && pushd / && pwd' --in delta
@@ -271,7 +276,7 @@ done
 # The converse: lines relay-ruling must refuse really would run a command outside /tmp under bash.
 oracle_bad=""; oracle_n=0
 for line in 'cd /tmp && echo \>& pwd' 'cd /tmp && echo x\ #tag & pwd' 'cd /tmp && if true; then pwd; fi & pwd' \
-            'cd /tmp && cd / && pwd'; do
+            'cd /tmp && cd / && pwd' 'cd /tmp && pwd() ( cd / ; /bin/pwd ) ; pwd'; do
   run --to alpha --quote "Ship it after the gate" --run "$line" --in delta --transcript "$T"
   [ "$rc" = 2 ] || oracle_bad="$oracle_bad [accepted: $line]"
   [ -n "$(oracle_pwds "$line")" ] || oracle_bad="$oracle_bad [stays in /tmp: $line]"
