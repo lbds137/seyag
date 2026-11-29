@@ -1,8 +1,9 @@
 ---
 id: TASK-94
 title: 'safe-worktree-clean: the dry run prints the ready-to-run apply line; unknown flags list the accepted ones'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-22T17:10:00Z'
 labels:
   - worktrees
