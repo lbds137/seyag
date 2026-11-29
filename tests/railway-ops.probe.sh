@@ -479,11 +479,13 @@ grep -qF fake-dev-token "$REQ.all" && grep -qF fake-prod-token "$REQ.all" \
 # 18. the skill pins the refreshed facts (presence greps on SKILL.md)
 n=0
 for pin in '2026-12-01' 'railway deployment list --json' 'PRs deploy NOWHERE' 'no default timeout' \
-  'healthcheck.railway.app' 'railway config init'; do
+  'healthcheck.railway.app' 'railway config init' 'every service deploys independently' \
+  'Neither rolls back the schema' 'Private networking is runtime only' 'index_fallback' \
+  'Security headers come from the serving process' 'Full, not Full (Strict)'; do
   grep -qF -- "$pin" "$REPO/plugins/seyag/skills/railway-ops/SKILL.md" && n=$((n + 1)) || echo "18 miss: $pin"
 done
-[ $n = 6 ] && ok "18 the skill pins the IaC cutoff, the deployment-list id source, the PR-deploy rule, the pre-deploy and healthcheck semantics and the IaC init verb (6 of 6)" \
-  || bad "18 SKILL.md pins: $n of 6 present"
+[ $n = 12 ] && ok "18 the skill pins the IaC cutoff, the deployment-list id source, the PR-deploy rule, the pre-deploy and healthcheck semantics, the IaC init verb, and the release, layout, static, header and domain facts (12 of 12)" \
+  || bad "18 SKILL.md pins: $n of 12 present"
 
 kill "$SRV_PID" 2>/dev/null; wait "$SRV_PID" 2>/dev/null; SRV_PID=""
 echo "---"
