@@ -287,7 +287,7 @@ if wait_for exists "$t/r5-held"; then
   else
     bad "R5 fallback (h=$r5_h err=[$r5_err])"
   fi
-  # The transient race itself is load-dependent and not deterministically probeable; this pins that walker errors stay suppressed when a race does fire, and the field verification is the deck-platform probe re-run without its filter.
+  # The transient race itself is load-dependent and not deterministically probeable; this pins that walker errors stay suppressed when a race does fire, and the field verification is the canonical upstream's probe re-run without its filter.
   if [[ $r5_err != *"No such file or directory"* ]]; then
     ok "R5: open-fd fallback stderr contains no 'No such file or directory' walker error"
   else

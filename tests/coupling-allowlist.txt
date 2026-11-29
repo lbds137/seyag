@@ -22,3 +22,6 @@ Lila:plugins/seyag/skills/going-public/SKILL.md
 # deck-sessions
 deck-sessions:CLAUDE.md
 deck-sessions:plugins/seyag/hooks/session-start.sh
+# deck-platform (vendored byte-identical; license by path)
+deck-platform:.claude/hooks/cloud-gate.sh
+deck-platform:.claude/hooks/cloud-guard.sh

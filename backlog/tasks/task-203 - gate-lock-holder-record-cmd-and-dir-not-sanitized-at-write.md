@@ -23,5 +23,5 @@ Found by the claude-review of PR #449 (2026-11-26, low severity, security class)
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Done by Seyag B in the TASK-203 PR. Fix: `write_record` passes `cmd` and `dir` through `sanitize_val` after `base_of`, so every record value is stripped of control characters and capped at 120 bytes at write (the label already was; readers sanitize at read). Probe R8 pins it: a holder running from a directory named with newline/CR/BEL and a command named with newline/CR/ESC produces exactly the 7 `key=` lines with no control characters in the values. The same PR carries the other #449 review lows and the deck-platform raced-pid fix (walker ENOENT suppression, fallback skip instead of `? 0s`).
+Done by Seyag B in the TASK-203 PR. Fix: `write_record` passes `cmd` and `dir` through `sanitize_val` after `base_of`, so every record value is stripped of control characters and capped at 120 bytes at write (the label already was; readers sanitize at read). Probe R8 pins it: a holder running from a directory named with newline/CR/BEL and a command named with newline/CR/ESC produces exactly the 7 `key=` lines with no control characters in the values. The same PR carries the other #449 review lows and the canonical upstream's raced-pid fix (walker ENOENT suppression, fallback skip instead of `? 0s`).
 <!-- SECTION:NOTES:END -->

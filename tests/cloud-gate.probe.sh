@@ -2,8 +2,8 @@
 # Fixture check for .claude/hooks/cloud-gate.sh (the cloud session's usage gate) and its SessionStart hook line
 # in .claude/settings.json — run after ANY edit to either. A local bare repo stands in for GitHub: each case
 # writes a usage.json onto its usage-meter branch, or hands the gate a file with --file. Never touches the
-# network or the real branch. Also pins the vendored copy's body-sha256 marker against the deck-platform
-# canonical digest as the re-vendor guard.
+# network or the real branch. Also pins the vendored copy's body-sha256 marker against the canonical upstream's
+# digest as the re-vendor guard.
 #
 # Usage: tests/cloud-gate.probe.sh   (from anywhere)
 
@@ -35,17 +35,17 @@ meter() {
 }
 reading() { printf '{"as_of":%s,"verdict":"%s","week_pct":%s,"wind_down_pct":75}' $(($(date +%s) - $2)) "$1" "${3:-44}"; }
 
-# Re-vendor guard: the copy is byte-identical to deck-platform's canonical body. The marker line
-# pins the body digest (first 16 hex of sha256 over every line after the marker). deck-platform
+# Re-vendor guard: the copy is byte-identical to the canonical upstream's body. The marker line
+# pins the body digest (first 16 hex of sha256 over every line after the marker). The canonical upstream's
 # bin/cloud-gate changes first, this copy re-vendors after, and this constant moves in the same PR
-# as the re-copy (canonical also pins it as CLOUD_GATE_BODY_DIGEST in deck-platform bin/cloud-launch).
+# as the re-copy (canonical also pins it as CLOUD_GATE_BODY_DIGEST in the canonical upstream's bin/cloud-launch).
 want_digest=78ef44b1974c194e
 markers=$(grep -c '^# body-sha256: [0-9a-f]\{16\}' "$GATE")
 [ "$markers" = 1 ] && ok "the vendored copy carries exactly one body-sha256 marker" || bad "body-sha256 marker count: $markers"
 hdr=$(sed -n 's/^# body-sha256: \([0-9a-f]\{16\}\).*/\1/p' "$GATE")
 got=$(sed '1,/^# body-sha256:/d' "$GATE" | sha256sum | cut -c1-16)
 [ -n "$hdr" ] && [ "$hdr" = "$got" ] && ok "the vendored body hashes to its own marker ($hdr)" || bad "body/marker mismatch (marker '$hdr', body '$got')"
-[ "$hdr" = "$want_digest" ] && ok "the vendored body matches the canonical digest" || bad "stale vendor: body '$hdr' != canonical '$want_digest' (re-copy from deck-platform bin/cloud-gate)"
+[ "$hdr" = "$want_digest" ] && ok "the vendored body matches the canonical digest" || bad "stale vendor: body '$hdr' != canonical '$want_digest' (re-copy from the canonical upstream's bin/cloud-gate)"
 
 # Through git, as on the VM: a clone's origin carries the branch.
 git init -q "$t/vm" && git -C "$t/vm" remote add origin "$R"
