@@ -1664,9 +1664,45 @@ for bad_stop in abc 0 100 123456789012345678901234567890; do
         && [ "$err" = "claude-usage: CLAUDE_USAGE_WEEK_STOP=$bad_stop ignored: not an integer 1-99; using the default 80" ] \
         && ok "--posture: CLAUDE_USAGE_WEEK_STOP=$bad_stop ignored with one stderr note, stop 80" || bad "--posture stop $bad_stop: rc=$rc out=[$out] err=[$err]"
 done
+# The extra clause is --ok's extra-usage verdict, not a bare opt-in: "on" only where --ok would pass, else "off (<reason>)".
+fixture 10 50 0
 out=$(CLAUDE_USAGE_EXTRA_OK=1 run --posture 2>/dev/null)
-[ "$out" = "$(posture_line "" 75 80 50%) · extra pass on (past the wind-down while extra usage is under its limit)" ] \
-    && ok "--posture: CLAUDE_USAGE_EXTRA_OK=1 appends the extra-pass clause" || bad "--posture extra ok: out=[$out]"
+[ "$out" = "$(posture_line "" 75 80 50%) · extra pass off (disabled)" ] \
+    && ok "--posture: CLAUDE_USAGE_EXTRA_OK=1 with no extra_usage key → extra pass off (disabled)" || bad "--posture extra no key: out=[$out]"
+fixture_extra 10 98 0 false false out_of_credits
+out=$(CLAUDE_USAGE_EXTRA_OK=1 run --posture 2>/dev/null)
+[ "$out" = "$(posture_line "" 75 80 98%) · extra pass off (out_of_credits)" ] \
+    && ok "--posture: disabled_reason out_of_credits → extra pass off (out_of_credits)" || bad "--posture out_of_credits: out=[$out]"
+out=$(CLAUDE_USAGE_EXTRA_OK=1 run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "$wk98 extra=off (out_of_credits) source=api" ] \
+    && ok "--ok parity: the same out_of_credits cache FAILs with extra=off (out_of_credits)" || bad "--ok out_of_credits parity: rc=$rc out=[$out] err=[$err]"
+fixture_extra 10 98 0 true true null
+out=$(CLAUDE_USAGE_EXTRA_OK=1 run --posture 2>/dev/null)
+[ "$out" = "$(posture_line "" 75 80 98%) · extra pass off (spend_limit_reached)" ] \
+    && ok "--posture: spend_limit_reached → extra pass off (spend_limit_reached)" || bad "--posture spend limit: out=[$out]"
+fixture_extra 10 98 0 true false null '{"currency":"USD","amount_minor":1234,"exponent":2}'
+out=$(CLAUDE_USAGE_EXTRA_OK=1 SYG_EXTRA_USAGE_BUDGET_USD=100 run --posture 2>/dev/null)
+[ "$out" = "$(posture_line "" 75 80 98%) · extra pass on (past the wind-down while extra usage is under its limit)" ] \
+    && ok "--posture: enabled, under the budget → extra pass on" || bad "--posture under budget: out=[$out]"
+fixture_extra 10 98 0 true false null '{"currency":"USD","amount_minor":50000,"exponent":2}'
+out=$(CLAUDE_USAGE_EXTRA_OK=1 SYG_EXTRA_USAGE_BUDGET_USD=100 run --posture 2>/dev/null)
+[ "$out" = "$(posture_line "" 75 80 98%) · extra pass off (over budget)" ] \
+    && ok "--posture: \$500.00 used of \$100.00 → extra pass off (over budget)" || bad "--posture over budget: out=[$out]"
+# Stale (10m > 2 x 120 s) reads off (stale) and never forks the budget command.
+fixture_extra 10 98 0 true false null "$usd0"; touch -d "@$(($(date +%s) - 600))" "$tmp/claude-statusline/usage.json"
+rm -f "$tmp/budget-ran"
+out=$(CLAUDE_USAGE_EXTRA_OK=1 SYG_EXTRA_USAGE_BUDGET_CMD="touch $tmp/budget-ran; echo 100" run --posture 2>/dev/null)
+[ "$out" = "$(posture_line "" 75 80 '98% (cache 10m old)') · extra pass off (stale)" ] && [ ! -e "$tmp/budget-ran" ] \
+    && ok "--posture: a cache past two TTLs → extra pass off (stale), budget command not run" || bad "--posture stale: out=[$out] budget-ran=$([ -e "$tmp/budget-ran" ] && echo yes)"
+# Not opted in: an otherwise-on cache prints no clause and forks no budget command.
+fixture_extra 10 98 0 true false null "$usd0"
+out=$(SYG_EXTRA_USAGE_BUDGET_CMD="touch $tmp/budget-ran; echo 100" run --posture 2>/dev/null)
+[ "$out" = "$(posture_line "" 75 80 98%)" ] && [ ! -e "$tmp/budget-ran" ] \
+    && ok "--posture without CLAUDE_USAGE_EXTRA_OK: no clause, budget command not run" || bad "--posture opt-out: out=[$out]"
+rm -f "$tmp/claude-statusline/usage.json"
+out=$(CLAUDE_USAGE_EXTRA_OK=1 run --posture 2>/dev/null); rc=$?
+[ $rc = 0 ] && [ "$out" = "$(posture_line "" 75 80 '?') · extra pass off (no cache)" ] \
+    && ok "--posture: CLAUDE_USAGE_EXTRA_OK=1 with no cache → now ? and extra pass off (no cache)" || bad "--posture extra no cache: rc=$rc out=[$out]"
 # The stop is reported only: no --ok exit code or verdict moves with it.
 fixture 10 70 0
 CLAUDE_USAGE_WEEK_STOP=5 run --ok 90 2>/dev/null; [ $? = 0 ] && ok "CLAUDE_USAGE_WEEK_STOP=5 does not gate: --ok at week 70% still passes" || bad "WEEK_STOP gated --ok"

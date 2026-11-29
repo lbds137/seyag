@@ -34,7 +34,8 @@
 #                             1-99, default 80, reported only and read by no gate; W follows --ok's cache rules: ' (cache Nm old)'
 #                             past the TTL, 0% plus ' (week reset since cache)' after a passed reset (beside a figure only), '?'
 #                             (with the age tag once past the TTL) past the gate max age or with no weekly figure; ' · extra pass
-#                             on (…)' appended under CLAUDE_USAGE_EXTRA_OK=1); on the z.ai lane 'z.ai week posture: …' with the
+#                             on (…)' when --ok's extra-usage check would pass, else ' · extra pass off (<reason>)' with --ok's
+#                             reason, appended under CLAUDE_USAGE_EXTRA_OK=1); on the z.ai lane 'z.ai week posture: …' with the
 #                             z.ai reserve and z.ai's week %, rounded, tagged ' (cache Nm old)' past the TTL like --ok and '?'
 #                             with the age tag once over 30 minutes old, never the extra clause; other routed lanes print
 #                             '<lane> posture: no week gate (provider enforces its own cap)' and never run the reserve command
@@ -158,7 +159,7 @@ zai_five_cap=80
 # var, and non-gate runs never fork the command; the plan's own per-deployment command override
 # CLAUDE_USAGE_WEEK_RESERVE_CMD mirrors this block in the --ok plan branch.
 
-# The helper timeout in seconds for the three week-gate _CMD helpers and the gates file: a positive integer;
+# The helper timeout in seconds for the three week-gate _CMD helpers and the gates file: a positive integer of at most 8 digits;
 # anything else silently keeps 5, as SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT does. Env-only: the gates file cannot set it.
 cmd_timeout=5
 if [[ ${CLAUDE_USAGE_CMD_TIMEOUT:-} =~ ^[0-9]+$ ]] && [ "${#CLAUDE_USAGE_CMD_TIMEOUT}" -le 8 ] && [ "$((10#$CLAUDE_USAGE_CMD_TIMEOUT))" -gt 0 ]; then
@@ -317,11 +318,19 @@ apply_gates_file() {
 }
 
 # --posture's one stdout line: <prefix>week posture: wind-down R% … stop S% … now <W>[ · extra pass …].
-# $1 = "" or "z.ai ", $2 = reserve, $3 = the now token ("N%", "N% (cache Nm old)", "?"), $4 = non-empty
-# to append the extra-pass clause (the plan gate reads CLAUDE_USAGE_EXTRA_OK; the z.ai gate doesn't).
+# $1 = "" or "z.ai ", $2 = reserve, $3 = the now token ("N%", "N% (cache Nm old)", "?"), $4 = the extra state
+# from classify_extra_usage under CLAUDE_USAGE_EXTRA_OK=1: "ok" appends the extra-pass-on clause, "off:<reason>"
+# appends ' · extra pass off (<reason>)' (empty reason → disabled, as --ok), empty appends nothing (the plan gate
+# reads CLAUDE_USAGE_EXTRA_OK; the z.ai gate doesn't and passes nothing).
 posture_line() {
-    local line="${1}week posture: wind-down ${2}% (no new units) · stop ${week_stop}% (checkpoint, wake at reset) · now ${3}"
-    [ -n "${4:-}" ] && line="$line · extra pass on (past the wind-down while extra usage is under its limit)"
+    local line="${1}week posture: wind-down ${2}% (no new units) · stop ${week_stop}% (checkpoint, wake at reset) · now ${3}" reason
+    if [ "${4:-}" = ok ]; then
+        line="$line · extra pass on (past the wind-down while extra usage is under its limit)"
+    elif [ -n "${4:-}" ]; then
+        reason=${4#off:}
+        [ -n "$reason" ] || reason=disabled
+        line="$line · extra pass off ($reason)"
+    fi
     echo "$line"
 }
 
@@ -775,6 +784,52 @@ read_extra_budget() {
     fi
 }
 
+# Classify the plan's extra usage for the week pass (CLAUDE_USAGE_EXTRA_OK=1) into globals: extra_state
+# ("ok", or "off:<reason>"), extra_hint (--ok's budget hint, else "") and extra_used (the spend reading, else "").
+# Shared by --ok and --posture. Needs cache_clock's cache_age and ttl; with no cache file it is "off:no cache".
+# It calls read_extra_budget, so call it directly in the parent shell, never inside $(...).
+classify_extra_usage() {
+    local extra_max_age ex_json
+    extra_state=""; extra_hint=""; extra_used=""
+    if [ ! -s "$cache" ]; then
+        extra_state="off:no cache"
+        return 0
+    fi
+    # The reason is the API's own token, reduced to [A-Za-z0-9_.-] so it can't break the verdict line.
+    extra_state=$(jq -r '
+        (.extra_usage? // {}) as $x | if ($x | type) != "object" then "off:disabled"
+        elif $x.is_enabled == true and $x.spend_limit_reached == false then "ok"
+        elif $x.spend_limit_reached == true then "off:spend_limit_reached"
+        elif ($x.disabled_reason | type) == "string" and ($x.disabled_reason | length) > 0
+            then "off:\($x.disabled_reason | gsub("[^A-Za-z0-9_.-]"; "_"))"
+        else "off:disabled" end' "$cache" 2>/dev/null)
+    extra_max_age=$((2 * ttl)); [ "$extra_max_age" -gt 600 ] && extra_max_age=600
+    if [ "$extra_state" = ok ] && [ "$cache_age" -gt "$extra_max_age" ]; then
+        extra_state="off:stale"
+    fi
+    if [ "$extra_state" = ok ]; then
+        ex_json=$(extra_usage_field)
+        if [ -n "$ex_json" ] && [[ $ex_json != *$'\n'* ]]; then
+            extra_used=$(jq -r '.extra_usage.used_usd // empty' <<< "$ex_json" 2>/dev/null)
+        fi
+        if [ -z "$extra_used" ]; then
+            extra_state="off:no spend reading"
+        else
+            read_extra_budget
+            if [ -z "$extra_budget" ]; then
+                extra_state="off:no budget"
+                extra_hint=": no readable budget; set SYG_EXTRA_USAGE_BUDGET_CMD or SYG_EXTRA_USAGE_BUDGET_USD, or re-anchor what the command reads"
+            elif LC_ALL=C awk -v u="$extra_used" -v b="$extra_budget" 'BEGIN{exit !(u >= b)}'; then
+                extra_state="off:over budget"
+                extra_hint=$(LC_ALL=C awk -v u="$extra_used" -v b="$extra_budget" 'BEGIN{printf ": $%.2f used of $%.2f; re-anchor the budget source after a purchase", u, b}')
+            fi
+        fi
+    fi
+    # A failed jq read leaves the state empty; it reads as disabled, as the off: fallback does.
+    [ -n "$extra_state" ] || extra_state="off:disabled"
+    return 0
+}
+
 # The extra-usage figure the plain line's ` · extra …` and an extra-usage --ok pass's
 # ` extra=…` both end in, from global extra_budget (set by read_extra_budget in the parent
 # shell): "$X.XX over $B.BB" past it or "$X.XX left of $B.BB" under it, "$X.XX used"
@@ -844,36 +899,7 @@ case "${1:-}" in
             extra_note=""
             extra_hint=""
             if [ "$meter" = week ] && [ "${CLAUDE_USAGE_EXTRA_OK:-}" = 1 ]; then
-                # The reason is the API's own token, reduced to [A-Za-z0-9_.-] so it can't break the verdict line.
-                extra_state=$(jq -r '
-                    (.extra_usage? // {}) as $x | if ($x | type) != "object" then "off:disabled"
-                    elif $x.is_enabled == true and $x.spend_limit_reached == false then "ok"
-                    elif $x.spend_limit_reached == true then "off:spend_limit_reached"
-                    elif ($x.disabled_reason | type) == "string" and ($x.disabled_reason | length) > 0
-                        then "off:\($x.disabled_reason | gsub("[^A-Za-z0-9_.-]"; "_"))"
-                    else "off:disabled" end' "$cache" 2>/dev/null)
-                extra_max_age=$((2 * ttl)); [ "$extra_max_age" -gt 600 ] && extra_max_age=600
-                if [ "$extra_state" = ok ] && [ "$cache_age" -gt "$extra_max_age" ]; then
-                    extra_state="off:stale"
-                fi
-                if [ "$extra_state" = ok ]; then
-                    ex_json=$(extra_usage_field)
-                    if [ -n "$ex_json" ] && [[ $ex_json != *$'\n'* ]]; then
-                        extra_used=$(jq -r '.extra_usage.used_usd // empty' <<< "$ex_json" 2>/dev/null)
-                    fi
-                    if [ -z "$extra_used" ]; then
-                        extra_state="off:no spend reading"
-                    else
-                        read_extra_budget
-                        if [ -z "$extra_budget" ]; then
-                            extra_state="off:no budget"
-                            extra_hint=": no readable budget; set SYG_EXTRA_USAGE_BUDGET_CMD or SYG_EXTRA_USAGE_BUDGET_USD, or re-anchor what the command reads"
-                        elif LC_ALL=C awk -v u="$extra_used" -v b="$extra_budget" 'BEGIN{exit !(u >= b)}'; then
-                            extra_state="off:over budget"
-                            extra_hint=$(LC_ALL=C awk -v u="$extra_used" -v b="$extra_budget" 'BEGIN{printf ": $%.2f used of $%.2f; re-anchor the budget source after a purchase", u, b}')
-                        fi
-                    fi
-                fi
+                classify_extra_usage
                 if [ "$extra_state" = ok ]; then
                     extra_ok=1
                 else
@@ -956,7 +982,12 @@ case "${1:-}" in
         resolve_week_stop
         # "now" follows --ok's cache rules: the age tag, a week reset since the cache reads 0%, and
         # a cache past the gate's max age (or with no weekly figure) reads "?".
+        # The extra clause (under CLAUDE_USAGE_EXTRA_OK=1) is --ok's extra-usage verdict, classified only in
+        # the branch that clocked the cache, so a cache appearing mid-call never meets an unset cache_age.
+        # Like --ok, it may run SYG_EXTRA_USAGE_BUDGET_CMD.
         pnow="?"
+        pextra=""
+        [ "${CLAUDE_USAGE_EXTRA_OK:-}" = 1 ] && pextra="off:no cache"
         if [ -s "$cache" ]; then
             cache_clock
             cache_week_stale
@@ -966,8 +997,11 @@ case "${1:-}" in
                 stale_note=${stale_note%" (week reset since cache)"}
             fi
             pnow="$pnow$stale_note"
+            if [ "${CLAUDE_USAGE_EXTRA_OK:-}" = 1 ]; then
+                classify_extra_usage
+                pextra=$extra_state
+            fi
         fi
-        pextra=""; [ "${CLAUDE_USAGE_EXTRA_OK:-}" = 1 ] && pextra=1
         posture_line "" "$week_reserve" "$pnow" "$pextra"
         exit 0
         ;;
@@ -1025,7 +1059,7 @@ case "${1:-}" in
         echo "$note$(plan_line)$extra_tail$tail"
         ;;
     *)
-        sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,53p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
         ;;
 esac
