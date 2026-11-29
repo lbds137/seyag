@@ -1,10 +1,10 @@
 ---
 id: TASK-281
 title: 'testing-discipline: test-tier taxonomy and pyramid mechanisms'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-28T23:43:31Z'
-updated_date: '2026-11-29T08:48:00Z'
+updated_date: '2026-11-29T09:20:00Z'
 labels:
   - skills
 dependencies: []
@@ -52,15 +52,17 @@ Promote when: with or right after TASK-280, in the first A-lane batch after the 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 taxonomy, tier-for-logic guidance, contract disambiguation, golden-fixture pattern and flowchart are in the skill (or its reference file)
-- [ ] #2 the orthogonal kinds and per-tier triggers are covered, the mutation section cross-referenced, not duplicated
+- [x] #1 taxonomy, tier-for-logic guidance, contract disambiguation, golden-fixture pattern and flowchart are in the skill (or its reference file)
+- [x] #2 the orthogonal kinds and per-tier triggers are covered, the mutation section cross-referenced, not duplicated
 - [ ] #3 the suffix classifier, the doc/classifier sync guard and the distribution command ship generic, configurable and toggled, with probes
-- [ ] #4 probes green; coupling lint clean
-- [ ] #5 the requesting session is told the version it shipped in
+- [x] #4 probes green; coupling lint clean
+- [x] #5 the requesting session is told the version it shipped in
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-11-29: item 6 (classifier, sync guard, distribution command) split to TASK-283 (bin/**, lane B); AC #3 tracks there. Items 1-5 and 7 ship in the TASK-280 batch.
+
+Shipped 0.3.248 (#481); Tzurot told. AC #3 is carried by TASK-283.
 <!-- SECTION:NOTES:END -->
