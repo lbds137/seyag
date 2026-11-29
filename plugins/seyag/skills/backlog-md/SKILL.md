@@ -59,6 +59,7 @@ Ensure `example-app` bounds retry intervals when downstream endpoints return 503
 - **Prefer the CLI over hand-editing task files.** The CLI is the writer of record for `id` assignment, `ordinal` ordering and `status` moves.
 - Run commands through the project's own wiring (its pinned package and manifest scripts, such as a store validation or lint script), and run the project's lint gate after filing or updating entries.
 - **Every task carries a priority.** Creating a task, or moving one into To Do or In Progress, sets `--priority` (high, medium or low) unless its file already has one; a draft gets its priority (`backlog draft edit <id> --priority <p>`) before `backlog draft promote`. The backlog-priority-guard hook enforces it (statuses: `SYG_BACKLOG_PRIORITY_STATUSES`).
+- **Rank inside a bucket by ordinal.** The next unit comes from the first non-empty bucket of high, medium, low, listed with `backlog task list --plain --status "<todo status>" --priority <p> --sort ordinal`: lowest ordinal first, lowest numeric id on a tie. Never pick from the unfiltered list; its default sorts ordinal before priority. New tasks keep their CLI-assigned ordinal. A changed ordinal is a deliberate rank within its bucket, set with `backlog task edit <id> --ordinal <n>` only when the owner places the task, with the ruling quoted in its notes.
 - Direct file edits are reserved for cases the pinned CLI cannot express, and even then touch only markdown body text — never frontmatter fields owned by the CLI.
 
 ## 5. Session-side flows

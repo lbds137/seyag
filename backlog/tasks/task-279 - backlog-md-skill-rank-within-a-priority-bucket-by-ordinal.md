@@ -1,7 +1,7 @@
 ---
 id: TASK-279
 title: 'backlog-md skill: rank within a priority bucket by ordinal'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-28T18:06:24Z'
 labels:
@@ -29,8 +29,8 @@ Promote when: the next A-lane release batch after FASTER TESTS 6/N (alongside TA
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 the CLI flags are verified with --help, and the skill's command lines are run once as written
-- [ ] #2 the skill states the pick order, the meaning of a deliberate ordinal, and the default for new tasks
-- [ ] #3 backlog-md probe green
-- [ ] #4 the requesting session is told the version it shipped in
+- [x] #1 the CLI flags are verified with --help, and the skill's command lines are run once as written
+- [x] #2 the skill states the pick order, the meaning of a deliberate ordinal, and the default for new tasks
+- [x] #3 backlog-md probe green
+- [x] #4 the requesting session is told the version it shipped in
 <!-- AC:END -->
