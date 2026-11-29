@@ -3,7 +3,7 @@ id: TASK-290
 title: >-
   railway-ops: fold a mature project's generic Railway deploy practice into the
   skill; add static-site, security-header, domain and multi-service sections
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-29T17:31:00Z'
@@ -24,8 +24,14 @@ Owner ask 11-29 (via Deck): Railway hosting rules and procedures should live in 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Source deployment skill and Railway rule sections diffed against railway-ops; each generic item folded in or ruled out with a reason in the PR body
-- [ ] #2 New sections: static site/SPA serving, response security headers, custom domains + DNS, multi-service layout
-- [ ] #3 No project names, paths or private terms (coupling lint green); the skill stays generic
+- [x] #1 Source deployment skill and Railway rule sections diffed against railway-ops; each generic item folded in or ruled out with a reason in the PR body
+- [x] #2 New sections: static site/SPA serving, response security headers, custom domains + DNS, multi-service layout
+- [x] #3 No project names, paths or private terms (coupling lint green); the skill stays generic
 - [ ] #4 On ship, Deck is told the version and which sections a project can drop from its own docs
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+railway-ops gained §9 release flow (dev-deploy evidence limits, rollback), §10 several services in one project, §11 static sites and SPAs (Railpack's Caddy serving, `index_fallback`, root Caddyfile override, CDN), §12 response security headers (from the serving process; Railpack defaults; edge headers observed), §13 custom domains and DNS, plus folded §2/§6/§8 traps. The fold/rule-out ledger and council review dispositions are in the PR body. Probe case 18 pins 12 phrases. AC#4 (tell Deck the version and droppable sections) runs when the lane-A release carrying this ships; tracked on the Seyag B role file's Next.
+<!-- SECTION:FINAL_SUMMARY:END -->
