@@ -51,9 +51,9 @@
 # environment unchanged, with a note; a configured path that doesn't exist notes so, a missing
 # default path stays silent.
 #
-# The helper timeout's kill rule: TERM at the timeout, KILL 1 s later (-k 1), sent to the helper's whole
-# process group, so a TERM-trapping helper or a plain background child is cut too. A child that leaves the
-# group (setsid, a daemon) and keeps stdout open holds the $(...) capture until it exits: helpers must not.
+# The helper timeout's kill rule: TERM at the timeout to the helper's process group, then KILL 1 s later (-k 1)
+# to the helper itself (some coreutils versions also send it to the group). A child that ignores TERM, or leaves
+# the group (setsid, a daemon), and keeps stdout open holds the $(...) capture until it exits: helpers must not.
 #
 # Reads the statusline's cache of /api/oauth/usage (~/.cache/claude-statusline/usage.json)
 # and refreshes it when it is older than 2 minutes, under a lock, so any number of polling

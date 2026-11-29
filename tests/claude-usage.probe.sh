@@ -135,10 +135,12 @@ t1=${EPOCHREALTIME/./}; elapsed=$(( (t1 - t0) / 1000 )) # EPOCHREALTIME carries 
 [ $rc = 1 ] && [ "$elapsed" -ge 4500 ] && [ "$elapsed" -le 20000 ] && [ -z "$out" ] && [ "$err" = "$(wr_note 124 75 "$plan_fail75")" ] \
     && ok "plan CMD 'sleep 30': the default 5 s helper timeout cuts it (exit 124), verdict in ${elapsed}ms (4.5-20 s)" \
     || bad "plan CMD timeout: rc=$rc elapsed=${elapsed}ms err=[$err]"
-# CLAUDE_USAGE_CMD_TIMEOUT=1 (env-only knob): a helper that traps TERM survives the TERM, so the -k 1 KILL cuts it (exit 137).
+# CLAUDE_USAGE_CMD_TIMEOUT=1 (env-only knob): a helper that ignores TERM survives the TERM, so the -k 1 KILL cuts it (exit 137).
+# The helper execs its sleep so the TERM-ignoring process IS the monitored one: whether timeout's KILL also reaches
+# the process group varies by coreutils version (a forked, TERM-ignoring grandchild outlived it on a CI runner).
 fixture 10 85 0
 t0=${EPOCHREALTIME/./}
-out=$(CLAUDE_USAGE_CMD_TIMEOUT=1 CLAUDE_USAGE_WEEK_RESERVE_CMD='trap "" TERM; sleep 30; echo 99' run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+out=$(CLAUDE_USAGE_CMD_TIMEOUT=1 CLAUDE_USAGE_WEEK_RESERVE_CMD='trap "" TERM; exec sleep 30' run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 t1=${EPOCHREALTIME/./}; elapsed=$(( (t1 - t0) / 1000 ))
 [ $rc = 1 ] && [ "$elapsed" -le 20000 ] && [ -z "$out" ] && [ "$err" = "$(wr_note 137 75 "$plan_fail75")" ] \
     && ok "plan CMD traps TERM under CLAUDE_USAGE_CMD_TIMEOUT=1: the -k 1 KILL cuts it (exit 137), reserve falls back, in ${elapsed}ms" \
