@@ -206,6 +206,46 @@ run --to alpha --quote "Ship it after the gate" --run "cd /tmp && ls; sleep 1 & 
 [ "$rc" = 0 ] && ok "--run: a & after the cd's first ; passes" || bad "& after ; (rc $rc: $out $err)"
 run --to alpha --quote "Ship it after the gate" --run "cd /tmp && ls &" --in delta --transcript "$T"
 [ "$rc" = 0 ] && ok "--run: a trailing & after cd && passes" || bad "trailing & (rc $rc: $out $err)"
+# Quote- and paren-aware operator scan: a cd followed by && at the top level must really govern every later command.
+refuse_run "--run: cd && (pwd)& pwd backgrounds the cd's list" "puts the cd in the background" --run "cd /tmp && (pwd)& pwd" --in delta
+refuse_run "--run: cd && (pwd; pwd) & pwd backgrounds the cd's list" "puts the cd in the background" --run "cd /tmp && (pwd; pwd) & pwd" --in delta
+refuse_run "--run: a quoted ; does not end the cd's list" "puts the cd in the background" --run "cd /tmp && echo ';' true & pwd" --in delta
+refuse_run "--run: x#y is not a comment" "puts the cd in the background" --run "cd /tmp && echo x#y & pwd" --in delta
+refuse_run "--run: a quoted && is not the cd's operator" "cd /ABSOLUTE/PATH && COMMAND" --run "cd /tmp '&&' true; pwd" --in delta
+refuse_run "--run: a subshell cd does not count as the leading cd" "start it with" --run "(cd /tmp && ls); pwd" --in delta
+refuse_run "--run: a command substitution after a cd is beyond the check" "beyond this check" --run 'cd /tmp && $(echo ls)' --in delta
+refuse_run "--run: a backtick after a cd is beyond the check" "beyond this check" --run 'cd /tmp && echo `pwd`' --in delta
+refuse_run "--run: a { } group after a cd is beyond the check" "beyond this check" --run 'cd /tmp && { ls; }' --in delta
+refuse_run "--run: a command substitution inside double quotes is still beyond the check" "beyond this check" --run 'cd /tmp && echo "$(pwd)"' --in delta
+run --to alpha --quote "Ship it after the gate" --run 'cd /tmp && echo "fix [[x]] ;; <(y)"' --in delta --transcript "$T"
+[ "$rc" = 0 ] && ok "--run: [[ ;; <( inside double quotes are literal text, accepted" || bad "dq literals (rc $rc: $out $err)"
+refuse_run "--run: a cd target with a variable refuses" "literal absolute path" --run 'cd /tmp/$HOME && ls' --in delta
+refuse_run "--run: a cd target with a glob refuses" "literal absolute path" --run 'cd /tm* && ls' --in delta
+for line in "cd /tmp && ls; (pwd)& pwd" "cd /tmp && ls 2>&1; ls >&2" "cd /tmp && ls &>/dev/null" "cd /tmp && echo x#y" \
+            "cd /tmp && git log --format='%h;%s' | cat" 'cd /tmp && echo "a && b"; true' "cd /tmp && pwd |& cat" \
+            "cd /tmp && ls # trailing comment" "cd /tmp && (ls; true;) && pwd"; do
+  run --to alpha --quote "Ship it after the gate" --run "$line" --in delta --transcript "$T"
+  [ "$rc" = 0 ] && ok "--run accepts: $line" || bad "--run accepts: $line (rc $rc: $out $err)"
+done
+# Bash oracle: every pwd-only line relay-ruling accepts prints only /tmp from a start dir elsewhere (the control
+# line is the known bug shape, so the oracle can fail).
+oracle_start="$t/oracle-start"; mkdir -p "$oracle_start"
+oracle_pwds() { (cd "$oracle_start" && bash -c "$1"$'\n'wait 2>/dev/null) | grep '^/' | grep -vx "$(cd /tmp && pwd)"; }
+oracle_bad=""; oracle_n=0
+[ -n "$(oracle_pwds 'cd /tmp && (pwd)& pwd')" ] || oracle_bad="control line did not leave /tmp"
+for line in "cd /tmp && pwd" "cd /tmp && pwd; pwd" "cd /tmp && pwd | cat" "cd /tmp && pwd |& cat" "cd /tmp && (pwd) && pwd" \
+            "cd /tmp && (pwd; pwd); pwd" "cd /tmp && (pwd)& pwd" "cd /tmp && (pwd; pwd) & pwd" "cd /tmp && echo ';' true & pwd" \
+            "cd /tmp && echo x#y & pwd" "cd /tmp '&&' true; pwd" "(cd /tmp && pwd); pwd" "cd /tmp ; pwd" "cd /tmp || pwd" \
+            "cd /tmp & pwd" "cd /tmp && ls & pwd" "cd /tmp && ls; (pwd)& pwd" "cd /tmp && true; pwd & pwd" \
+            "cd /tmp && echo 'a;b' && pwd" 'cd /tmp && echo "a && b"; pwd' "cd /tmp && pwd 2>&1; pwd >&2" \
+            "cd /tmp && pwd &>/dev/null; pwd" "cd /tmp && echo x#y; pwd" "cd /tmp && pwd # c & pwd" \
+            "cd /tmp && (true;) && pwd" "cd /tmp && true || pwd; pwd" "cd /tmp && cat /dev/null | pwd & pwd"; do
+  run --to alpha --quote "Ship it after the gate" --run "$line" --in delta --transcript "$T"
+  [ "$rc" = 0 ] || continue
+  oracle_n=$((oracle_n + 1))
+  [ -z "$(oracle_pwds "$line")" ] || oracle_bad="$oracle_bad [$line]"
+done
+[ -z "$oracle_bad" ] && [ "$oracle_n" -gt 8 ] && ok "bash oracle: all $oracle_n accepted pwd lines run in /tmp" || bad "bash oracle (accepted $oracle_n):$oracle_bad"
 # One login shell for all command words: a noisy profile prints on stdout. Only the word check counts
 # (it carries the RELAY-RULING-MISSING marker); the owner's login profile may run its own bash scripts.
 real_bash=$(command -v bash)

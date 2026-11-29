@@ -20,8 +20,9 @@ header names the owner by SYG_OWNER_NAME (default "The owner").
                     "<owner> said". Keep the first relay's own "... said (...)" line inside TEXT.
   --supersedes TEXT the earlier ruling this one replaces, verbatim (printed as its own line)
   --run CMD         the ready command for a destructive or gated step (delete, deploy, merge, force):
-                    one line, no secret-shaped token (a git SHA or UUID is fine), the `cd` target an existing
-                    directory and the cd followed by exactly `&&` (not ; || | or a background &), and every
+                    one line, no secret-shaped token (a git SHA or UUID is fine), the `cd` target a literal absolute
+                    path to an existing directory, followed by exactly `&&` at the top level (not ; || | or a
+                    background &); after a cd, $( ), backticks, { } and similar are refused as too complex. Every
                     command word (after ; & && | ||, past VAR= prefixes) found by the owner's login shell in
                     one `bash -lc` call: a typo guard, not a safety check. The relay then says it is not their
                     consent and the recipient puts the line in its needs-owner section (named by
@@ -49,6 +50,7 @@ import glob
 import json
 import os
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -272,6 +274,110 @@ def local_time(ts):
     return t.strftime("%a %Y-%m-%d %H:%M %Z")
 
 
+# Constructs a line starting with cd cannot be followed through by the scan below: the expanding ones
+# anywhere outside single quotes, the rest only outside all quotes (inside "..." they are literal text).
+COMPLEX_EXPANDING = ("$(", "`")
+COMPLEX = COMPLEX_EXPANDING + ("<(", ">(", "[[", ";;", "$'")
+
+
+def scan_run(cmd, refuse_complex=False):
+    """Split a one-line shell command at its list operators, quote- and paren-aware (a raw scan: shlex
+    glues punctuation and strips quotes). Returns (segments, ops): segments[k] is the raw text of simple
+    command k, ops[k] = (op, depth) the operator after it (&& || ; & | |&) and the paren nesting there."""
+    def unparsed():
+        die("--run does not parse as one shell line (unbalanced quotes?)")
+
+    def beyond(what):
+        die(f"--run: {what} is beyond this check; simplify the line or pass --any-cwd")
+
+    segs, ops, cur = [], [], []
+    swallow = False
+    depth = i = 0
+    mode = None
+    n = len(cmd)
+
+    def end_seg(op):
+        nonlocal swallow
+        text = "".join(cur)
+        cur.clear()
+        if swallow and not text.strip() and ops:
+            ops[-1] = (op, depth)  # `(a;) && b`: the && follows a, not an empty command
+        else:
+            segs.append(text)
+            ops.append((op, depth))
+        swallow = False
+
+    while i < n:
+        c = cmd[i]
+        prev = cmd[i - 1] if i else " "
+        if mode == "'":
+            cur.append(c)
+            if c == "'":
+                mode = None
+            i += 1
+            continue
+        if refuse_complex:
+            for tok in (COMPLEX if mode is None else COMPLEX_EXPANDING):
+                if cmd.startswith(tok, i):
+                    beyond(tok)
+            if mode is None and c in "{}" and (i == 0 or prev.isspace() or prev in ";&|()") \
+                    and (i + 1 == n or cmd[i + 1].isspace() or cmd[i + 1] in ";&|()"):
+                beyond(c)
+        if mode == '"':
+            if c == "\\":
+                cur.append(cmd[i:i + 2])
+                i += 2
+                continue
+            cur.append(c)
+            if c == '"':
+                mode = None
+            i += 1
+            continue
+        if c in "'\"":
+            mode = c
+            cur.append(c)
+        elif c == "\\":
+            cur.append(cmd[i:i + 2])
+            i += 2
+            continue
+        elif c == "#" and (i == 0 or prev.isspace() or prev in ";&|()"):
+            break  # a comment runs to the end of the line; x#y, ${x#y} and $# are word characters
+        elif c == "(":
+            depth += 1
+            cur.append(" ")
+        elif c == ")":
+            depth -= 1
+            if depth < 0:
+                unparsed()
+            if not "".join(cur).strip() and ops and ops[-1][0] in (";", "&"):
+                swallow = True
+            cur.append(" ")
+        elif (c == "&" and (prev in "<>" or cmd[i + 1:i + 2] == ">")) or (c == "|" and prev == ">"):
+            cur.append(c)  # 2>&1, >&2, &>file, >|file: redirections, not list operators
+        elif cmd[i:i + 2] in ("&&", "||", "|&"):
+            end_seg(cmd[i:i + 2])
+            i += 2
+            continue
+        elif c in ";&|":
+            end_seg(c)
+        else:
+            cur.append(c)
+        i += 1
+    if mode or depth:
+        unparsed()
+    text = "".join(cur)
+    if text.strip() or not ops or ops[-1][0] not in (";", "&"):
+        segs.append(text)  # a trailing ; or & ends the line; a trailing && or | leaves an empty command
+    return segs, ops
+
+
+def seg_words(text):
+    try:
+        return shlex.split(text, comments=False, posix=True)
+    except ValueError:
+        die("--run does not parse as one shell line (unbalanced quotes?)")
+
+
 def check_run(cmd, any_cwd):
     if "\n" in cmd or "\r" in cmd:
         die("--run must be one line")
@@ -282,65 +388,55 @@ def check_run(cmd, any_cwd):
         die("--run is empty")
     if any(not GIT_SHA.fullmatch(m.group(0)) for m in SECRETISH.finditer(cmd)):
         die("--run holds a secret-shaped token (32+ key characters); never put a secret in a ! line")
-    try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        toks = list(lex)
-    except ValueError:
-        die("--run does not parse as one shell line (unbalanced quotes?)")
-    # Simple commands, split at ; & && | || (a typo guard on every command word, not a safety check).
-    # ops keeps every operator in order: a leading cd must be followed by exactly && (cmds[k] is followed by
-    # ops[k]), and no & before the first ; may background it.
-    cmds, cur, last_op, ops = [], [], "", []
-    for t in toks:
-        if t and all(ch in ";&|" for ch in t):
-            cmds.append(cur)
-            cur, last_op = [], t
-            ops.append(t)
-        elif t in ("(", ")"):
-            continue  # a subshell's parentheses are not command words
-        else:
-            cur.append(t)
-    if cur or last_op not in (";", "&"):
-        cmds.append(cur)  # a trailing ; or & ends the line; a trailing && or | leaves an empty command
-    first = cmds[0]
+    segs, ops = scan_run(cmd, refuse_complex=bool(re.match(r"cd(\s|$)", cmd)))
+    first = seg_words(segs[0]) if cmd[:1] != "(" else []
     if first[:1] == ["cd"]:
-        if len(first) != 2 or not first[1].startswith("/") or len(cmds) < 2 or not cmds[1] \
-                or not ops or ops[0] != "&&":
+        # The cd must be a literal absolute path followed by exactly && at the top level, and no top-level &
+        # before the first ; may background it.
+        if len(first) != 2 or not first[1].startswith("/"):
+            die("--run starting with cd needs `cd /ABSOLUTE/PATH && COMMAND`")
+        if any(ch in first[1] for ch in "$`~*?["):
+            die("--run: the cd target must be a literal absolute path (no $ ~ or glob)")
+        if len(segs) < 2 or not segs[1].strip() or not ops or ops[0] != ("&&", 0):
             die("--run starting with cd needs `cd /ABSOLUTE/PATH && COMMAND`")
         if not os.path.isdir(first[1]):
             die(f"--run: the cd target {first[1]} is not a directory here")
-        for i, op in enumerate(ops):
+        for i, (op, depth) in enumerate(ops):
+            if depth:
+                continue
             if op == ";":
                 break
             # A & before any ; backgrounds the cd's list; a trailing & (no command after it) is fine.
-            if op == "&" and len(cmds) > i + 1:
+            if op == "&" and len(segs) > i + 1:
                 die("--run: a & before the first ; puts the cd in the background, so what follows runs in the "
                     "wrong directory (end the cd's list with ; first)")
-        cmds = cmds[1:]
+        segs = segs[1:]
     elif not any_cwd:
         die("--run runs in the recipient session's directory: start it with `cd /ABSOLUTE/PATH && `, or pass --any-cwd")
     names = []
-    for words in cmds:
+    for text in segs:
+        words = seg_words(text)
         while words and ASSIGN.match(words[0]):
             words = words[1:]
         if not words:
             die("--run has an empty command (a stray ; or && ?)")
         names.append(words[0])
-    # One login shell checks every command word. A login profile may print to stdout, so the missing
-    # word is taken from the last RELAY-RULING-MISSING: line, not from the whole output.
-    marker = "RELAY-RULING-MISSING:"
-    r = subprocess.run(["bash", "-lc",
-                        'for w; do command -v -- "$w" >/dev/null 2>&1 || '
-                        '{ printf "\\nRELAY-RULING-MISSING:%s\\n" "$w"; exit 1; }; done',
-                        "_", *names],
+    # One login shell checks every command word. A login profile may print to stdout, so the verdict is a
+    # line carrying this call's nonce (a profile cannot forge it), not the whole output.
+    nonce = secrets.token_hex(8)
+    script = ('n=$1; shift; i=0\n'
+              'for w; do builtin command -v -- "$w" >/dev/null 2>&1 || '
+              '{ builtin printf \'\\nRELAY-RULING-MISSING:%s:%d\\n\' "$n" "$i"; exit 42; }; i=$((i+1)); done\n'
+              'builtin printf \'\\nRELAY-RULING-OK:%s:%d\\n\' "$n" "$i"\n')
+    r = subprocess.run(["bash", "-lc", script, "_", nonce, *names],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    missing = [ln[len(marker):] for ln in r.stdout.splitlines() if ln.startswith(marker)]
-    if missing:
-        die(f"--run: '{missing[-1]}' is not found by the owner's login shell (bash -lc 'command -v {missing[-1]}')")
-    if r.returncode != 0:
-        die(f"--run: the owner's login shell check failed (bash -lc exited {r.returncode})")
-    return cmd
+    verdict = re.findall(rf"^RELAY-RULING-(OK|MISSING):{nonce}:(\d+)$", r.stdout, re.M)
+    if r.returncode == 0 and verdict and verdict[-1] == ("OK", str(len(names))):
+        return cmd
+    if r.returncode == 42 and verdict and verdict[-1][0] == "MISSING" and int(verdict[-1][1]) < len(names):
+        missing = names[int(verdict[-1][1])]
+        die(f"--run: '{missing}' is not found by the owner's login shell (bash -lc 'command -v {missing}')")
+    die(f"--run: the owner's login shell check failed (bash -lc exited {r.returncode})")
 
 
 def main(argv):
