@@ -37,14 +37,21 @@ ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
 n=0
-fresh() { # fresh [public|private] -> $R: a repo with one pushed base commit
+fresh_tpl() { # builds $TMP/tpl and $TMP/tpl.git once: one pushed base commit, no publicRepo flag
+  [ -e "$TMP/tpl.ok" ] && return 0
+  { git init -q --bare "$TMP/tpl.git" && git init -q -b main "$TMP/tpl" \
+    && git -C "$TMP/tpl" remote add origin "$TMP/tpl.git" \
+    && git -C "$TMP/tpl" commit -q --allow-empty -m base \
+    && git -C "$TMP/tpl" push -q origin main 2>/dev/null && : >"$TMP/tpl.ok"; } \
+    || { echo "FAIL: fixture template build"; exit 1; }
+}
+fresh() { # fresh [public|private] -> $R: a repo with one pushed base commit (copies a one-time template)
   n=$((n + 1))
   R="$TMP/r$n"
-  git init -q --bare "$R.git"
-  git init -q -b main "$R"
-  git -C "$R" remote add origin "$R.git"
-  git -C "$R" commit -q --allow-empty -m base
-  git -C "$R" push -q origin main 2>/dev/null
+  fresh_tpl
+  # A copy left pointing at the template's remote would leak its pushes into every later fixture: fail loudly.
+  cp -a "$TMP/tpl" "$R" && cp -a "$TMP/tpl.git" "$R.git" && git -C "$R" remote set-url origin "$R.git" \
+    || { echo "FAIL: fixture copy $R"; exit 1; }
   [ "${1:-public}" = public ] && git -C "$R" config seyag.publicRepo true
   return 0
 }
