@@ -230,7 +230,9 @@ refuse_run "--run: time wraps a pipeline, beyond the check" "time is beyond this
 refuse_run "--run: a second cd refuses" "a second cd" --run 'cd /tmp && cd / && pwd' --in delta
 refuse_run "--run: a second cd in a subshell refuses" "a second cd" --run 'cd /tmp && (cd /; pwd)' --in delta
 refuse_run "--run: pushd after the cd refuses" "a second cd" --run 'cd /tmp && pushd / && pwd' --in delta
-refuse_run "--run: builtin cd after the cd refuses" "a second cd" --run 'cd /tmp && builtin cd / && pwd' --in delta
+refuse_run "--run: builtin cd after the cd is beyond the check" "builtin is beyond this check" --run 'cd /tmp && builtin cd / && pwd' --in delta
+refuse_run "--run: command -p cd after the cd is beyond the check" "command is beyond this check" --run 'cd /tmp && command -p cd / && pwd' --in delta
+refuse_run "--run: a trap after the cd is beyond the check" "trap is beyond this check" --run "cd /tmp && trap 'cd /' DEBUG && pwd" --in delta
 refuse_run "--run: eval after the cd is beyond the check" "eval is beyond this check" --run "cd /tmp && eval 'cd /'; pwd" --in delta
 refuse_run "--run: cd'' is a cd the raw match missed" "cd /ABSOLUTE/PATH" --run "cd'' /tmp && echo \"\$(cd /; pwd)\"" --in delta
 refuse_run "--run: a quoted cd word needs the plain form" "cd /ABSOLUTE/PATH" --run '"cd" /tmp && pwd' --in delta

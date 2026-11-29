@@ -446,10 +446,11 @@ def check_run(cmd, any_cwd):
             words = words[1:]
         if not words:
             die("--run has an empty command (a stray ; or && ?)")
-        if strict and words[0] in RESERVED_WORDS + ("eval", "source", "."):
+        # eval/source/. run text the scan never sees; builtin/command (with any options) can run a cd; trap
+        # can run one before the next command.
+        if strict and words[0] in RESERVED_WORDS + ("eval", "source", ".", "builtin", "command", "trap"):
             die(f"--run: {words[0]} is beyond this check; simplify the line or pass --any-cwd")
-        if strict and (words[0] in ("cd", "pushd", "popd")
-                       or (words[0] in ("builtin", "command") and words[1:2] == ["cd"])):
+        if strict and words[0] in ("cd", "pushd", "popd"):
             die("--run: a second cd moves the command out of the first cd's directory; use one cd")
         names.append(words[0])
     # One login shell checks every command word. A login profile may print to stdout, so the verdict is a
