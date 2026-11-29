@@ -101,8 +101,8 @@
 # `commit <sha> message`, `commit <sha> diff`. Then up to 5 context lines (160
 # characters each), one per kind, with every term match replaced by
 # `[private term #N]`. The term text and the matched span are never printed.
-# Matching that takes over 5 s (a catastrophic pattern) blocks with a message
-# naming the terms file.
+# Matching that takes over $SYG_PRIVATE_TERMS_MATCH_SECONDS (default 5) s (a
+# catastrophic pattern) blocks with a message naming the terms file.
 #
 # BYPASS: `SYG_ALLOW_PRIVATE_TERM=1` as an assignment in the matched command's
 # own prefix (`VAR=1 git commit …`, `env VAR=1 gh …`); a mention elsewhere in
@@ -180,7 +180,8 @@ sys.path.insert(0, os.environ["HOOK_LIB"])
 from outbound import bypass_block_message, outbound_items, prepush_bypasses
 from prepush_state import (enforcing_judge, global_install_present, public_judge,
                            text_owner_judge)
-from private_terms import compile_terms, context_line, masked, read_terms, spans
+from private_terms import (compile_terms, context_line, masked, match_seconds,
+                           read_terms, seconds_text, spans)
 
 cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
 payload_cwd = os.environ.get("CWD") or "."
@@ -190,7 +191,7 @@ BYPASS = "SYG_ALLOW_PRIVATE_TERM=1"
 MAX_CONTEXT = 5
 MAX_LINE = 160
 MAX_LABELS = 8
-MATCH_SECONDS = 5
+MATCH_SECONDS = match_seconds()
 
 terms = read_terms(terms_file)  # [(line number in the file, regex source)]
 if not terms:
@@ -258,7 +259,7 @@ keys = []        # kind keys in order of first hit
 body_files = set()
 context = []
 signal.signal(signal.SIGALRM, on_alarm)
-signal.alarm(MATCH_SECONDS)
+signal.setitimer(signal.ITIMER_REAL, MATCH_SECONDS)
 try:
     for it in items:
         found = spans(compiled, it.text)
@@ -275,11 +276,11 @@ try:
             shown_key = "a body file" if key == "file" else key
             context.append(f"  {shown_key}: {context_line(masked(it.text, found))}"[:MAX_LINE])
 except MatchTimeout:
-    print(f"private-term-guard: matching the terms took over {MATCH_SECONDS} s; "
+    print(f"private-term-guard: matching the terms took over {seconds_text(MATCH_SECONDS)} s; "
           f"simplify the patterns in {terms_file}")
     sys.exit(0)
 finally:
-    signal.alarm(0)
+    signal.setitimer(signal.ITIMER_REAL, 0)
 
 if not keys:
     sys.exit(0)

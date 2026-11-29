@@ -474,16 +474,17 @@ git -C "$R" push -q origin main >"$TMP/out" 2>&1
 [ $? -ne 0 ] && grep -qF "  message of" "$TMP/out" && ! grep -qF zorbleflux "$TMP/out" \
   && ok "an encoding header holding the term is refused (scanned with the message)" \
   || bad "encoding header: $(cat "$TMP/out")"
-# A catastrophic term against an added line: the 5 s time box refuses.
+# A catastrophic term against an added line: the time box refuses. The box is
+# shortened to 1 s here (SYG_PRIVATE_TERMS_MATCH_SECONDS; default 5 s).
 printf '%s\n' '(a+)+$' >"$TMP/redos"
 fresh public
 printf 'x\n%sb\n' "$(printf 'a%.0s' {1..40})" >"$R/doc"
 git -C "$R" add doc && git -C "$R" commit -q -m ok
 start=$(date +%s)
-SYG_PRIVATE_TERMS_FILE="$TMP/redos" timeout 60 git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+SYG_PRIVATE_TERMS_FILE="$TMP/redos" SYG_PRIVATE_TERMS_MATCH_SECONDS=1 timeout 60 git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
 secs=$(( $(date +%s) - start ))
 [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [ "$secs" -lt 30 ] \
-  && grep -qF "matching the terms took over 5 s; simplify the patterns in $TMP/redos" "$TMP/out" \
+  && grep -qF "matching the terms took over 1 s; simplify the patterns in $TMP/redos" "$TMP/out" \
   && ok "a catastrophic term on an added line refuses with the time-box message (${secs} s)" \
   || bad "time box: rc=$rc ${secs}s $(cat "$TMP/out")"
 # No python3 on PATH in a public repo: the pre-push refuses.
