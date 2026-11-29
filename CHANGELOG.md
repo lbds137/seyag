@@ -2,6 +2,16 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.249 - 2026-11-29
+
+### Improvements
+- **claude-usage:** new env-only `CLAUDE_USAGE_CMD_TIMEOUT` (default 5) bounds the week-gate helpers and the gates file; a helper that traps TERM is KILLed 1 s after the timeout (#480)
+- **delegation skill:** the reviewer brief, for a unit that adds a mode, flag or entry point to an existing pipeline, tells the reviewer to check the mode-contract table (seyag:testing-discipline §5); a missing table or row is a finding (TASK-280) (#482)
+
+### Tests
+- **claude-usage probe:** fixed waits cut (floor ~28 s to ~13 s by code reading, not measured), the plan-timeout load flake fixed, the exact helper-timeout argv pinned (FASTER TESTS 7/N) (#480)
+- **probe-durations:** serial refresh after #476 and #477; suite sum 1988.7 s to 1853.6 s (#483)
+
 ## 0.3.248 - 2026-11-29
 
 ### Features
