@@ -3,7 +3,7 @@
 
 Usage:
   relay-ruling --to SESSION --quote TEXT [--peer] [--supersedes TEXT]
-               [--run CMD --in SESSION [--any-cwd]] [--transcript FILE]
+               [--run CMD --in SESSION (--cwd DIR | --any-cwd)] [--transcript FILE]
 
 When to run it: before any SendMessage that carries the owner's words or a ruling of theirs, and
 before forwarding one a peer relayed to you. Paste its stdout into the message as printed. The
@@ -20,16 +20,19 @@ header names the owner by SYG_OWNER_NAME (default "The owner").
                     "<owner> said". Keep the first relay's own "... said (...)" line inside TEXT.
   --supersedes TEXT the earlier ruling this one replaces, verbatim (printed as its own line)
   --run CMD         the ready command for a destructive or gated step (delete, deploy, merge, force):
-                    one line, no secret-shaped token (a git SHA or UUID is fine), the `cd` target an existing
-                    directory, and every command word (after ; & && | ||, past VAR= prefixes) found by
-                    the owner's login shell (`bash -lc 'command -v WORD'`): a typo guard, not a safety
-                    check. The relay then says it is not their
-                    consent and the recipient puts the line in its needs-owner section (named by
+                    the command alone (no leading cd, no leading !), one line, no secret-shaped token (a
+                    git SHA or UUID is fine), and every literal command word (after ; & && | ||, past VAR=
+                    prefixes and redirections) found by the owner's login shell in one `bash -lc` call: a
+                    typo guard, not a safety check. The printed line is `cd DIR && eval CMD`, each part
+                    shell-quoted when needed (e.g. `eval 'ls -la'`), so the command runs only in DIR whatever
+                    operators it holds. The relay then says it is
+                    not their consent and the recipient puts the line in its needs-owner section (named by
                     SYG_NEEDS_OWNER_SECTION, default "Needs Owner"); a second block on
                     stderr is for your own reply to the owner, naming where they type it.
   --in SESSION      with --run: the session the owner types the `!` line in (required with --run)
-  --any-cwd         with --run: allow a command that does not start with `cd /ABS &&` (it runs in
-                    whatever directory that session is in; say so only when that is fine)
+  --cwd DIR         with --run: the directory the command runs in: absolute, an existing directory here
+  --any-cwd         with --run: print the command as given, with no directory (it runs in whatever
+                    directory that session is in; say so only when that is fine)
   --transcript FILE the transcript to search (default: this session's, found from
                     CLAUDE_CODE_SESSION_ID under CLAUDE_PROJECTS_DIR, else ${CLAUDE_CONFIG_DIR:-~/.claude}/projects)
 
@@ -44,11 +47,13 @@ says they picked it (or wrote it in a note) and prints each question it answers.
 tool results, task notifications and cron prompts never match. When the quote matches several
 turns or answers, the latest is used and the count is printed (turns and answers counted apart).
 Exit codes: 0 relay printed, 2 usage error or an unusable --run, 3 quote not found, 4 no transcript.
+SYG_RELAY_RULING_SHELL_TIMEOUT (seconds, default 20) is a test seam for the login-shell wait.
 """
 import glob
 import json
 import os
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -64,16 +69,18 @@ try:
 except Exception:
     pass
 
-USAGE = "usage: relay-ruling --to SESSION --quote TEXT [--peer] [--supersedes TEXT] [--run CMD --in SESSION [--any-cwd]] [--transcript FILE]"
+USAGE = "usage: relay-ruling --to SESSION --quote TEXT [--peer] [--supersedes TEXT] [--run CMD --in SESSION (--cwd DIR | --any-cwd)] [--transcript FILE]"
 # No '/' or '.': a long absolute path is not a secret. A run counts only with both a letter and a digit
 # (a key; a snake_case filename is not). A bare 40- or 64-hex run (a git SHA) is exempt.
 SECRETISH = re.compile(r"(?=[A-Za-z0-9_+=-]*[0-9])(?=[A-Za-z0-9_+=-]*[A-Za-z])(?<![A-Za-z0-9_+=-])[A-Za-z0-9_+=-]{32,}")
 GIT_SHA = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")  # SHA or UUID
 SYNTHETIC_HUMAN = {"compacted", "session cleared"}
-ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=")
 FROM_NAME = re.compile(r'<cross-session-message[^>]*\bfrom-name="([^"]*)"')
 FROM_ADDR = re.compile(r'<cross-session-message[^>]*\bfrom="([^"]*)"')
 PEER_WRAP = re.compile(r"^Another Claude session sent a message:\s*|</?cross-session-message[^>]*>")
+# Characters that would break a one-line value (a printed line or a forged header line).
+LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 
 
 def die(msg, code=2):
@@ -272,64 +279,168 @@ def local_time(ts):
     return t.strftime("%a %Y-%m-%d %H:%M %Z")
 
 
-def check_run(cmd, any_cwd):
-    if "\n" in cmd or "\r" in cmd:
+def secret_shaped(s):
+    return any(not GIT_SHA.fullmatch(m.group(0)) for m in SECRETISH.finditer(s))
+
+
+def odd_backslashes(s):
+    return (len(s) - len(s.rstrip("\\"))) % 2 == 1
+
+
+def is_redirect(t):
+    return all(ch in "<>&|" for ch in t) and any(ch in "<>" for ch in t)
+
+
+def check_cwd(d):
+    if any(c in LINE_BREAKS for c in d):
+        die("--cwd must be one line")
+    if not d.startswith("/"):
+        die("--cwd needs an absolute path")
+    if secret_shaped(d):
+        die("--cwd holds a secret-shaped token (32+ key characters); never put a secret in a ! line")
+    if not os.path.isdir(d):
+        die(f"--cwd: {d} is not a directory here")
+
+
+def shell_timeout():
+    # SYG_RELAY_RULING_SHELL_TIMEOUT is a test seam: the probe shortens the 20 s login-shell wait.
+    try:
+        v = float(os.environ.get("SYG_RELAY_RULING_SHELL_TIMEOUT") or 20)
+    except ValueError:
+        return 20.0
+    return v if v > 0 and v != float("inf") else 20.0
+
+
+def check_run(cmd, cwd, any_cwd):
+    if any(c in LINE_BREAKS for c in cmd):
         die("--run must be one line")
     cmd = cmd.strip()
     if cmd.startswith("!"):
-        cmd = cmd[1:].lstrip()
+        die("--run: drop the leading ! (the relay prints it; a ! in the command would negate it)")
     if not cmd:
         die("--run is empty")
-    if any(not GIT_SHA.fullmatch(m.group(0)) for m in SECRETISH.finditer(cmd)):
+    if secret_shaped(cmd):
         die("--run holds a secret-shaped token (32+ key characters); never put a secret in a ! line")
+    # A hint only: a cd in the command never decides the directory, so the old form is refused, not parsed.
+    if not any_cwd and re.match(r"cd\s", cmd):
+        if cwd is not None and re.match(r"cd\s+/", cmd):
+            die("--run starts with cd; --cwd already sets the directory, so drop the cd")
+        if cwd is not None:
+            die("--run starts with cd; put the subdirectory in --cwd (--cwd DIR/SUB) or wrap it: (cd SUB && ...)")
+        die("--run: pass the directory as --cwd, not a cd in the command: --cwd /ABSOLUTE/PATH --run 'COMMAND'")
+    if cwd is None and not any_cwd:
+        die("--run needs --cwd DIR (the directory it runs in) or --any-cwd")
     try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lex = shlex.shlex(cmd, posix=False, punctuation_chars=True)
         lex.whitespace_split = True
         toks = list(lex)
     except ValueError:
         die("--run does not parse as one shell line (unbalanced quotes?)")
+    # shlex keeps a run like `));` or `((` as one token: split the parentheses out, so `));` is `)`, `)`, `;`.
+    norm = []
+    for t in toks:
+        if t and all(ch in "();&|<>" for ch in t):
+            norm.extend(re.findall(r"[()]|[^()]+", t))
+        else:
+            norm.append(t)
+    toks = norm
     # Simple commands, split at ; & && | || (a typo guard on every command word, not a safety check).
     cmds, cur, last_op = [], [], ""
-    for t in toks:
-        if t and all(ch in ";&|" for ch in t):
-            cmds.append(cur)
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        # A `(` right after a token ending in `$` opens $( ) or $(( )): what is inside is not a command word of this
+        # line (a typo guard only), so skip to the `)` that brings the paren depth back to zero. The `$` token stays a word.
+        if t == "(" and i and toks[i - 1].endswith("$"):
+            depth = 0
+            while i < len(toks):
+                depth += {"(": 1, ")": -1}.get(toks[i], 0)
+                i += 1
+                if depth == 0:
+                    break
+            continue
+        # An operator right after an odd run of backslashes is escaped (find -exec ... \;): a word, not a split.
+        if t and all(ch in ";&|" for ch in t) and not (i and odd_backslashes(toks[i - 1])):
+            if cur or not (toks[i - 1] == ")" and last_op in (";", "&")):  # `(true;) && x`: the ; ended it
+                cmds.append(cur)
             cur, last_op = [], t
-        elif t in ("(", ")"):
-            continue  # a subshell's parentheses are not command words
+        elif t and all(ch in "()" for ch in t):
+            pass  # a subshell's parentheses are not command words (`(`, `((`, `))`, `)(`)
         else:
             cur.append(t)
+        i += 1
     if cur or last_op not in (";", "&"):
         cmds.append(cur)  # a trailing ; or & ends the line; a trailing && or | leaves an empty command
-    first = cmds[0]
-    if first[:1] == ["cd"]:
-        if len(first) != 2 or not first[1].startswith("/") or len(cmds) < 2 or not cmds[1]:
-            die("--run starting with cd needs `cd /ABSOLUTE/PATH && COMMAND`")
-        if not os.path.isdir(first[1]):
-            die(f"--run: the cd target {first[1]} is not a directory here")
-        cmds = cmds[1:]
-    elif not any_cwd:
-        die("--run runs in the recipient session's directory: start it with `cd /ABSOLUTE/PATH && `, or pass --any-cwd")
+    names = []
     for words in cmds:
-        while words and ASSIGN.match(words[0]):
-            words = words[1:]
+        # Leading VAR= assignments and redirections (`>f`, `2>&1`, `> f`) are not command words.
+        stripped = False
+        while words:
+            if ASSIGN.match(words[0]):
+                words = words[1:]
+            elif is_redirect(words[0]):
+                words = words[2:]
+            elif re.fullmatch(r"[0-9]+", words[0]) and len(words) > 1 and is_redirect(words[1]):
+                words = words[3:]
+            else:
+                break
+            stripped = True
         if not words:
+            if stripped:
+                continue  # an assignment-only or redirection-only segment (`A=1; ls`) runs no command word
             die("--run has an empty command (a stray ; or && ?)")
-        r = subprocess.run(["bash", "-lc", 'command -v -- "$1"', "_", words[0]],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if r.returncode != 0:
-            die(f"--run: '{words[0]}' is not found by the owner's login shell (bash -lc 'command -v {words[0]}')")
-    return cmd
+        # A word the shell expands is not a literal name, so it is not looked up (a typo guard only).
+        # Globs (`*`, `?`, `[`) are not expanded by command -v either, so they are skipped too.
+        raw = words[0]
+        if any(ch in raw for ch in "$`*?[") or raw.startswith("~"):
+            continue
+        try:
+            parts = shlex.split(raw)
+        except ValueError:
+            continue
+        if len(parts) == 1:
+            names.append(parts[0])
+    if not names:
+        return cmd
+    # One login shell checks every command word. A login profile may print to stdout, so the verdict is a
+    # line carrying this call's nonce (a profile cannot forge it), not the whole output.
+    nonce = secrets.token_hex(8)
+    script = ('n=$1; shift; i=0\n'
+              'for w; do builtin command -v -- "$w" >/dev/null 2>&1 || '
+              '{ builtin printf \'\\nRELAY-RULING-MISSING:%s:%d\\n\' "$n" "$i"; exit 42; }; i=$((i+1)); done\n'
+              'builtin printf \'\\nRELAY-RULING-OK:%s:%d\\n\' "$n" "$i"\n')
+    # Run in the --cwd directory, so a relative command (./x.sh) is looked up where the command will run.
+    try:
+        r = subprocess.run(["bash", "-lc", script, "_", nonce, *names], cwd=cwd, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", timeout=shell_timeout())
+    except subprocess.TimeoutExpired:
+        die(f"--run: the owner's login shell check timed out (bash -lc, {shell_timeout():g} s)")
+    except OSError as e:
+        die(f"--run: the owner's login shell check failed (bash not runnable: {e})")
+    verdict = re.findall(rf"^RELAY-RULING-(OK|MISSING):{nonce}:(\d+)$", r.stdout, re.M)
+    if r.returncode == 0 and verdict and verdict[-1] == ("OK", str(len(names))):
+        return cmd
+    if r.returncode == 42 and verdict and verdict[-1][0] == "MISSING" and int(verdict[-1][1]) < len(names):
+        missing = names[int(verdict[-1][1])]
+        die(f"--run: '{missing}' is not found by the owner's login shell (bash -lc 'command -v {missing}')")
+    die(f"--run: the owner's login shell check failed (bash -lc exited {r.returncode})")
 
 
 def main(argv):
     if len(argv) == 2 and argv[1] in ("-h", "--help"):
         print(__doc__.strip())
         return 0
-    opts = {"--to": None, "--quote": None, "--supersedes": None, "--run": None, "--in": None, "--transcript": None}
+    opts = {"--to": None, "--quote": None, "--supersedes": None, "--run": None, "--in": None, "--cwd": None,
+            "--transcript": None}
     flags = {"--peer": False, "--any-cwd": False}
     i = 1
+    seen = set()
     while i < len(argv):
         a = argv[i]
+        if a in flags or a in opts:
+            if a in seen:
+                die(f"{a} given twice")
+            seen.add(a)
         if a in flags:
             flags[a] = True
             i += 1
@@ -346,14 +457,25 @@ def main(argv):
         die("--quote is empty")
     if opts["--run"] is not None and not opts["--in"]:
         die("--run needs --in SESSION (where the owner types the ! line)")
-    if opts["--in"] and opts["--run"] is None:
+    if opts["--in"] is not None and opts["--run"] is None:
         die("--in goes with --run")
+    if opts["--cwd"] is not None and flags["--any-cwd"]:
+        die("--cwd and --any-cwd are exclusive")
+    if opts["--cwd"] is not None and opts["--run"] is None:
+        die("--cwd goes with --run")
     if flags["--any-cwd"] and opts["--run"] is None:
         die("--any-cwd goes with --run")
     for k in ("--to", "--in"):
-        if opts[k] is not None and ("\n" in opts[k] or "\r" in opts[k]):
+        if opts[k] is not None and any(c in LINE_BREAKS for c in opts[k]):
             die(f"{k} must be one line")
-    run = check_run(opts["--run"], flags["--any-cwd"]) if opts["--run"] is not None else None
+    run = None
+    if opts["--run"] is not None:
+        cwd = opts["--cwd"]
+        if cwd is not None:
+            check_cwd(cwd)
+        cmd = check_run(opts["--run"], cwd, flags["--any-cwd"])
+        # The printed line's start directory is set by construction: DIR and CMD are each one shell word.
+        run = cmd if cwd is None else f"cd {shlex.quote(cwd)} && eval {shlex.quote(cmd)}"
 
     path = find_transcript(opts["--transcript"])
     kind = "peer" if flags["--peer"] else "human"
