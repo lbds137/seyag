@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Probe for tests/store-lint.sh (the backlog-only direct path's store lint): clean store passes
 # silently, a coupling token in a committed task body fails with coupling-lint's output, a
-# priority-less To Do task fails with backlog-lint's output, and the live repo store passes.
+# priority-less To Do task fails with backlog-lint's output, a vendored path licensed by the
+# allowlist passes while an unlicensed hit of a second token fails, and the live repo store passes.
 # Usage: tests/store-lint.probe.sh   (from anywhere)
 set -uo pipefail
 
@@ -108,6 +109,26 @@ out=$(bash "$fx/tests/store-lint.sh" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] \
   && ok "case e: empty allowlist, no hits: exits 0 with no output" \
   || bad "case e: empty allowlist (rc=$rc out=$out)"
+
+# f. a vendored path licensed by the allowlist passes; an unlicensed hit of a second token fails.
+tok2="deck-""platform"
+mkdir -p "$fx/.claude/hooks"
+echo "# from $tok2" >"$fx/.claude/hooks/vendored.sh"
+echo "$tok2:.claude/hooks/vendored.sh" >>"$fx/tests/coupling-allowlist.txt"
+git -C "$fx" add -A
+git -C "$fx" commit -q -m vendored
+out=$(bash "$fx/tests/store-lint.sh" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] \
+  && ok "case f: licensed vendored path exits 0 with no output" \
+  || bad "case f: licensed vendored path (rc=$rc out=$out)"
+echo "$tok2" >"$fx/notes2.txt"
+git -C "$fx" add -A
+git -C "$fx" commit -q -m unlicensed
+out=$(bash "$fx/tests/store-lint.sh" 2>&1); rc=$?
+[ "$rc" = 1 ] && [[ $out == *"NEW COUPLING: $tok2 in notes2.txt ("* ]] \
+  && ok "case f: unlicensed second-token hit fails with NEW COUPLING" \
+  || bad "case f: unlicensed second-token hit (rc=$rc out=$out)"
+git -C "$fx" reset -q --hard HEAD~2
 
 # d. the live repo store passes silently.
 out=$(bash "$REPO/tests/store-lint.sh" 2>&1); rc=$?

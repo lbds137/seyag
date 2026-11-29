@@ -3,10 +3,10 @@ id: TASK-289
 title: >-
   coupling: scrub the private canonical-repo name from tracked text; add it to
   the coupling lint
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-29T16:32:00Z'
-updated_date: '2026-11-29T16:33:00Z'
+updated_date: '2026-11-29T17:22:00Z'
 labels:
   - coupling
 dependencies: []
@@ -22,7 +22,13 @@ PR #492 claude-review (medium) caught new tracked text naming the owner's privat
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every non-vendored tracked mention rewritten to 'the canonical upstream' (backlog titles/filenames renamed through the CLI)
-- [ ] #2 The coupling lint flags the token in new tracked text, positive-controlled on a fixture; vendored .claude/hooks files allowlisted by path
-- [ ] #3 bash tests/store-lint.sh and the coupling probe green
+- [x] #1 Every non-vendored tracked mention rewritten to 'the canonical upstream' (backlog titles/filenames renamed through the CLI)
+- [x] #2 The coupling lint flags the token in new tracked text, positive-controlled on a fixture; vendored .claude/hooks files allowlisted by path
+- [x] #3 bash tests/store-lint.sh and the coupling probe green
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped in the TASK-289 PR: 8 non-vendored files rewritten (263/285 renamed by git mv: the CLI edits titles but does not rename files), token added to coupling-lint TOKENS, the two vendored .claude/hooks files licensed by path, store-lint.probe case f positive-controls it on a fixture.
+<!-- SECTION:NOTES:END -->
