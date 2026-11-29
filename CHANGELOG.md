@@ -2,6 +2,25 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.250 - 2026-11-29
+
+### Features
+- **test-tiers:** suffix tier classifier, doc/tier-list sync check and per-package tier report (TASK-283) (#487)
+
+### Improvements
+- **claude-usage --posture:** the extra-pass clause follows `--ok`'s extra-usage verdict; it reads `off (<reason>)` unless the extra pass would apply, and under `CLAUDE_USAGE_EXTRA_OK=1` `--posture` may now run `SYG_EXTRA_USAGE_BUDGET_CMD` as `--ok` does (TASK-47) (#488)
+- **testing-discipline skill:** test-tiers.md names `test-tiers check` as the tier-table sync guard and `test-tiers classify`/`report` as the suffix-map tools; SKILL.md points at `test-tiers report`; README gains the test-tiers row and the corrected `--posture` extra clause (#487, #488)
+
+### Chores
+- **cloud-guard:** vendor the canonical cloud-guard into `.claude/hooks` for this repo's own sessions (repo-local, not part of the installed plugin) with SessionStart/UserPromptSubmit/PreToolUse registrations, no-ops off the VM (TASK-285) (#491)
+- **release fold:** TASK-285 Done with its AC naming upstream deck-platform d2887a5e; .claude/hooks/README.md says vendored task IDs point upstream; test-tiers.md's SKILL.md references become relative links (#492)
+
+### Tests
+- **fixup-push probe:** resets by snapshot restore (54.0 s → 35.2 s wall at load 8–10) (#485)
+- **long-job probe:** shorter timeout/sleep-bound waits (52.5 s → ~30–41 s; mutation canary identical FAIL sets) (#486)
+- **git-hooks probe:** copies a one-time template repo per case (CPU 44.9 s → 35.1 s at load 8–12) (#489)
+- **probe-durations:** cloud-guard probe row, 16.2 s (median of 3 serial runs at load1 ~10) (#492)
+
 ## 0.3.249 - 2026-11-29
 
 ### Improvements

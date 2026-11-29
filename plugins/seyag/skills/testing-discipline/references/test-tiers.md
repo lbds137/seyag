@@ -4,7 +4,7 @@ Reference for [SKILL.md](../SKILL.md) §6. A project maps these onto its own run
 
 ## 1. Tiers
 
-Toby Clemson's microservice testing taxonomy (https://martinfowler.com/articles/microservice-testing/). Five tiers, most isolated first. A later sync guard reads the table between the markers, so keep the markers on their own lines.
+Toby Clemson's microservice testing taxonomy (https://martinfowler.com/articles/microservice-testing/). Five tiers, most isolated first. `test-tiers check --doc FILE` reads column 1 of the table between the markers and fails when it and the tier list (`SYG_TEST_TIERS_LIST`, default these five) drift, so keep the markers on their own lines; tests/test-tiers.probe.sh runs it against this file.
 
 <!-- test-tiers:start -->
 | Tier | Scope | Real vs faked |
@@ -51,12 +51,12 @@ Name and place a test by its primary guarantee.
 
 ## 6. Naming tiers in files
 
-A project can name each tier by a file suffix (e.g. `.component.test`, `.integration.test`, `.contract.test`, plain `.test` for unit) so a pure suffix check classifies every file. The project owns the map.
+A project can name each tier by a file suffix (e.g. `.component.test`, `.integration.test`, `.contract.test`, plain `.test` for unit) so a pure suffix check classifies every file. The project owns the map. `test-tiers classify` and `test-tiers report` apply such a map (`SYG_TEST_TIERS_MAP`, opt-in, longest suffix wins; prefix names like `test_x.py` are out of scope); a path no suffix matches classifies as `-`, and `report` prints the per-package tier distribution of matched paths only, report-only.
 
 ## 7. Other test kinds (orthogonal to tier)
 
 - **Property-based:** generate inputs from arbitraries over real wire shapes at a boundary, and real domain types inside it, never toy types. Shrink a failure to a minimal case and commit it as an example test beside the property, not instead of it.
-- **Mutation testing:** see SKILL.md §4 (coverage vs mutation bullet).
+- **Mutation testing:** see [SKILL.md](../SKILL.md) §4 (coverage vs mutation bullet).
 - **Snapshot:** good for large stable structures (a generated command tree, a serialized envelope). It misleads when snapshots are updated in bulk without reading the diff, or when they capture volatile fields. Keep them small and stable-serialized, and review every snapshot diff like code.
 - **Smoke:** a few fast checks that the deployed thing starts and its main path answers. Not a substitute for the tiers above.
 - **Human verification, last resort:** only for what no test can reach (real-device rendering, feel, a third-party UI's truth). First check whether logs already prove it.
@@ -83,4 +83,4 @@ A checklist the project fills, framed as behaviour, not file counts. Example row
 | service behaviour | covered at the narrowest tier that can prove it (component for assembled behaviour) |
 | schema | its accept and reject rules are pinned by a unit (schema) test |
 | cross-service payload | a golden-fixture producer + consumer pair exists |
-| mode | the mode contract table, the real-chain test, and the recorded mutation (SKILL.md §5) |
+| mode | the mode contract table, the real-chain test, and the recorded mutation ([SKILL.md](../SKILL.md) §5) |
