@@ -252,7 +252,6 @@ printf 'a\nb\nc\nd\ne\nf\ng\n' > "$CLONE/ws.txt"
 git -C "$CLONE" add f1.txt f2.txt ctx.txt ws.txt
 git -C "$CLONE" commit -qm "initial base"
 git -C "$CLONE" push -q -u origin main
-MAIN_INIT=$(git -C "$CLONE" rev-parse HEAD)
 
 git -C "$CLONE" checkout -q -b feat
 printf 'feat1-v1\n' > "$CLONE/f1.txt"
@@ -262,39 +261,28 @@ git -C "$CLONE" commit -qam "second feat commit"
 printf 'feat1-v2\n' > "$CLONE/f1.txt"
 git -C "$CLONE" commit -qam "fixup! first feat commit"
 git -C "$CLONE" push -q -u origin feat
-FEAT_INIT=$(git -C "$CLONE" rev-parse HEAD)
+
+# Pristine fixture snapshot: reset_fixture restores these three repos wholesale, so
+# any config, hook, ref or tag a case adds is undone without a per-key cleanup line.
+git -C "$CLONE" fetch -q "$ORIGIN_URL" main feat
+SNAP="$WORK/snap"
+mkdir "$SNAP" \
+  && cp -a "$CLONE" "$SNAP/clone" \
+  && cp -a "$ORIGIN_PATH" "$SNAP/origin.git" \
+  && cp -a "$WORK/decoy.git" "$SNAP/decoy.git" \
+  || { echo "FAIL: fixture snapshot could not be taken" >&2; exit 1; }
 
 reset_fixture() {
   unset FAKE_DEFAULT FAKE_PR_STATE FAKE_PR_HEAD FAKE_CROSS FAKE_PROTECTED FAKE_RULES FAKE_GH_FAIL FAKE_HEAD_REPO FAKE_EXPECT_BRANCH FAKE_NWO FAKE_PR_CLOSE_ON FAKE_PR_COUNTER_FILE FAKE_PR_BASE FAKE_PR_BASE_ON2 FAKE_PROTECTED_ON2 FAKE_CHILD_PRS FAKE_DIRTY_ON2
-  rm -f "$CLONE/.git/hooks/pre-push" "$CLONE/.git/hooks/reference-transaction" "$WORK/race.sentinel" "$WORK/pr_counter" "$WORK/pr_view.count" "$WORK/branches_api.count"
-  git -C "$CLONE" update-index --no-skip-worktree f1.txt 2>/dev/null || true
-  git -C "$CLONE" update-index --no-assume-unchanged f1.txt 2>/dev/null || true
-  git -C "$CLONE" remote rename upstream origin 2>/dev/null || true
-  git -C "$CLONE" config --unset-all remote.origin.url 2>/dev/null || true
-  git -C "$CLONE" config remote.origin.url "$ORIGIN_URL"
-  git -C "$CLONE" config --unset-all remote.origin.pushurl 2>/dev/null || true
-  git -C "$CLONE" config --unset remote.origin.push 2>/dev/null || true
-  git -C "$CLONE" config --unset push.followTags 2>/dev/null || true
-  git -C "$CLONE" config --unset rebase.updateRefs 2>/dev/null || true
-  git -C "$CLONE" config --unset diff.context 2>/dev/null || true
-  git -C "$CLONE" config --unset-all url.ssh://git@github.com/.insteadOf 2>/dev/null || true
-  git -C "$CLONE" config --unset-all url.ssh://git@github.com/acme/decoy.git.insteadOf 2>/dev/null || true
-  git -C "$CLONE" config --unset-all url.ssh://git@github.com/acme/decoy.git.pushInsteadOf 2>/dev/null || true
-  git -C "$CLONE" tag -d feat >/dev/null 2>&1 || true
-  git -C "$WORK/decoy.git" branch -D feat >/dev/null 2>&1 || true
-  git -C "$CLONE" tag -d v-local >/dev/null 2>&1 || true
-  git -C "$ORIGIN" tag -d v-local >/dev/null 2>&1 || true
-  git -C "$ORIGIN" branch -D rel >/dev/null 2>&1 || true
-  git -C "$ORIGIN" branch -D elsewhere >/dev/null 2>&1 || true
-  git -C "$ORIGIN" branch -D "user/feat" >/dev/null 2>&1 || true
-  git -C "$CLONE" rebase --abort >/dev/null 2>&1 || true
-  git -C "$CLONE" checkout -q -f -B main "$MAIN_INIT"
-  git -C "$CLONE" checkout -q -f -B feat "$FEAT_INIT"
-  git -C "$CLONE" branch -D rel >/dev/null 2>&1 || true
-  git -C "$CLONE" branch -D "user/feat" >/dev/null 2>&1 || true
-  git -C "$CLONE" clean -fdq
-  git -C "$CLONE" push -q --force origin main feat
-  git -C "$CLONE" fetch -q "$ORIGIN_URL" main feat
+  rm -f "$WORK/race.sentinel" "$WORK/pr_counter" "$WORK/pr_view.count" "$WORK/branches_api.count"
+  # A half-restored fixture would fail later cases for the wrong reason: stop here instead.
+  rm -rf "$CLONE" "$ORIGIN_PATH" "$WORK/decoy.git" \
+    && cp -a "$SNAP/clone" "$CLONE" \
+    && cp -a "$SNAP/origin.git" "$ORIGIN_PATH" \
+    && cp -a "$SNAP/decoy.git" "$WORK/decoy.git" \
+    || { echo "FAIL: reset_fixture could not restore the snapshot" >&2; exit 1; }
+  # cp gives new inodes and ctimes; refresh the index so stat-only checks see a clean tree.
+  git -C "$CLONE" update-index -q --refresh
 }
 
 run_fp() {
