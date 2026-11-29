@@ -155,7 +155,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 
 | Name | Default | What it does | Found in | Config |
 | --- | --- | --- | --- | --- |
-| `CLAUDE_USAGE_CMD_TIMEOUT` | `5` | Timeout in seconds (positive integer) for the claude-usage week-gate helpers (the three _CMD variables and the gates overlay); anything else keeps 5. | `bin/claude-usage` | user + project |
+| `CLAUDE_USAGE_CMD_TIMEOUT` | `5` | Timeout in seconds (positive integer, at most 8 digits) for the claude-usage week-gate helpers (the three _CMD variables and the gates overlay); anything else keeps 5. Environment only (not config.toml). | `bin/claude-usage` | env only |
 | `CLAUDE_USAGE_EXTRA_OK` | unset | Set to 1 to let claude-usage --ok and --wait pass past the weekly reserve while extra usage is enabled and under budget. | `bin/claude-usage` | user + project |
 | `CLAUDE_USAGE_GATES_FILE` | `${XDG_CONFIG_HOME:-$HOME/.config}/claude-usage/gates` | Config-file-only path of an executable claude-usage runs per gate call; its KEY=VALUE stdout overrides the week gate env vars for that call. | `bin/claude-usage` | user only |
 | `CLAUDE_USAGE_GATE_MAX_AGE` | `21600` | Maximum age in seconds (integer >= TTL) of the OAuth usage cache before claude-usage --ok fails with meter=cache. | `bin/claude-usage` | user + project |

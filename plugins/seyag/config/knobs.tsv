@@ -12,7 +12,7 @@ CLAUDE_PLUGIN_REGISTRY	user	statusline	$HOME/.claude/plugins/installed_plugins.j
 CLAUDE_PROJECTS_DIR	user	session	~/.claude/projects	Transcript folders read by session-log, usage-sweep, price-table, classifier-denials, session-stalled, session-context, chrome-loss-scan, relay-ruling, driver-busy-hours, context-audit; unset: CLAUDE_CONFIG_DIR/projects.	path
 CLAUDE_SESSION_ARCHIVE	user	session	~/Documents/claude-session-archive	Directory holding exported cse_*.jsonl claude.ai session archives read by session-log.	path
 CLAUDE_USAGE_API_CREDIT	internal	usage	<script_dir>/api-credit	Test seam overriding the sibling api-credit binary path in claude-usage.	-
-CLAUDE_USAGE_CMD_TIMEOUT	user	usage	5	Timeout in seconds (positive integer) for the claude-usage week-gate helpers (the three _CMD variables and the gates overlay); anything else keeps 5.	-
+CLAUDE_USAGE_CMD_TIMEOUT	user	usage	5	Timeout in seconds (positive integer, at most 8 digits) for the claude-usage week-gate helpers (the three _CMD variables and the gates overlay); anything else keeps 5. Environment only (not config.toml).	envonly
 CLAUDE_USAGE_EXTRA_OK	user	usage	unset	Set to 1 to let claude-usage --ok and --wait pass past the weekly reserve while extra usage is enabled and under budget.	-
 CLAUDE_USAGE_GATE_MAX_AGE	user	usage	21600	Maximum age in seconds (integer >= TTL) of the OAuth usage cache before claude-usage --ok fails with meter=cache.	-
 CLAUDE_USAGE_GATES_FILE	user	usage	${XDG_CONFIG_HOME:-$HOME/.config}/claude-usage/gates	Config-file-only path of an executable claude-usage runs per gate call; its KEY=VALUE stdout overrides the week gate env vars for that call.	path
