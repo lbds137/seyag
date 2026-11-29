@@ -61,7 +61,7 @@ import session_link
 
 MAX_HITS = 5
 MAX_LINE = 160
-MATCH_SECONDS = 5
+MATCH_SECONDS = private_terms.match_seconds()
 ZERO = re.compile(r"^0+$")
 
 
@@ -124,12 +124,12 @@ class Matcher:
         a session link."""
         if self.full() or not text:
             return
-        signal.alarm(MATCH_SECONDS)
+        signal.setitimer(signal.ITIMER_REAL, MATCH_SECONDS)
         try:
             found = private_terms.spans(self.compiled, text)
             has_link = link and session_link.SECRET.search(text) is not None
         finally:
-            signal.alarm(0)
+            signal.setitimer(signal.ITIMER_REAL, 0)
         if not found and not has_link:
             return
         what = []
@@ -379,7 +379,8 @@ def scan(stdin_bytes, remote, terms_file):
         if order and not m.full():
             _scan_lines(m, order, notes)
     except MatchTimeout:
-        raise ScanError(f"matching the terms took over {MATCH_SECONDS} s; "
+        took = private_terms.seconds_text(MATCH_SECONDS)
+        raise ScanError(f"matching the terms took over {took} s; "
                         f"simplify the patterns in {terms_file}") from None
     if m.terms_hit:
         notice = f"#{min(m.terms_hit)} in $SYG_PRIVATE_TERMS_FILE"

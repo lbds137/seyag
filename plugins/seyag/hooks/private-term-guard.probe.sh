@@ -472,6 +472,14 @@ rm -f "$TMP/gitlog"
 run 2 "latency positive control: staged term in a public repo" "$STG" "${T[@]}" PATH="$GITSHIM:$PATH" -- \
   "git commit -m clean"
 diff_check ran "public repo: git diff ran (the shim sees diffs)"
+# One scanned call asks each git question once per directory (prepush_state caches).
+if [ -n "$(sort "$TMP/gitlog" | uniq -d)" ]; then
+  printf 'FAIL  (git shim)  no git command ran twice for one call\n'
+  sort "$TMP/gitlog" | uniq -d | sed 's/^/      /'
+  FAILURES=$((FAILURES + 1))
+else
+  printf 'PASS  (git shim)  no git command ran twice for one call\n'
+fi
 CHAIN60=$(printf 'cd m%d && x; ' $(seq 1 60))"git commit -m ok"
 rm -f "$TMP/gitlog"
 run 2 "latency: 60 missing-directory cds before git commit in public repo with staged term" "$STG" "${T[@]}" PATH="$GITSHIM:$PATH" -- \
@@ -519,10 +527,52 @@ fi
 # =============================================================================
 REDOS="$TMP/redos.txt"
 printf '%s\n' '(a+)+$' >"$REDOS"
-run 2 "catastrophic pattern blocks after the time box" "$PUB" SYG_PRIVATE_TERMS_FILE="$REDOS" -- \
+# The box is shortened to 1 s for this row only (never probe-wide: a short box
+# elsewhere would spuriously block at high load).
+run 2 "catastrophic pattern blocks after the time box" "$PUB" SYG_PRIVATE_TERMS_FILE="$REDOS" SYG_PRIVATE_TERMS_MATCH_SECONDS=1 -- \
   "git commit -m '$(printf 'a%.0s' {1..40})b'"
-assert_out "time-box message names the file" present "matching the terms took over 5 s; simplify the patterns in $REDOS"
+assert_out "time-box message names the file" present "matching the terms took over 1 s; simplify the patterns in $REDOS"
 assert_out "time-box message omits the pattern" absent "(a+)+"
+
+# The knob's default, fallbacks and cap, read in-process (no wait on a time
+# box). Each case is `<env value>=<expected seconds_text>` (<unset> drops the
+# variable); python compares match_seconds() as a string and prints one
+# `PASS|FAIL<TAB>got<TAB>expected` line per case.
+MS_CASES=('<unset>=5' '0.5=0.5' '0=5' '-1=5' 'abc=5' 'inf=5' 'nan=5' '=5' '1e300=5' '3600=3600' '3601=5')
+MS_PY='import os, sys
+sys.path.insert(0, sys.argv[1])
+from private_terms import match_seconds, seconds_text
+for case in sys.argv[2:]:
+    raw, _, want = case.partition("=")
+    if raw == "<unset>":
+        os.environ.pop("SYG_PRIVATE_TERMS_MATCH_SECONDS", None)
+    else:
+        os.environ["SYG_PRIVATE_TERMS_MATCH_SECONDS"] = raw
+    got = seconds_text(match_seconds())
+    verdict = "PASS" if got == want else "FAIL"
+    print(f"{verdict}\t{got}\t{want}")'
+python3 -I -B -c "$MS_PY" "$SCRIPT_DIR/lib" "${MS_CASES[@]}" >"$TMP/ms-out" 2>"$TMP/ms-err"
+ms_rc=$?
+if [ "$ms_rc" -ne 0 ]; then
+  printf 'FAIL  (knob)  match-seconds check: python exited %d\n' "$ms_rc"
+  sed 's/^/      /' "$TMP/ms-err"
+  FAILURES=$((FAILURES + 1))
+fi
+ms_i=0
+for case in "${MS_CASES[@]}"; do
+  ms_i=$((ms_i + 1))
+  raw=${case%%=*}
+  want=${case#*=}
+  line=$(sed -n "${ms_i}p" "$TMP/ms-out")
+  IFS=$'\t' read -r verdict got _ <<<"$line"
+  if [ "$verdict" = PASS ]; then
+    printf 'PASS  (knob)  SYG_PRIVATE_TERMS_MATCH_SECONDS=%s gives %s\n' "$raw" "$want"
+  else
+    printf 'FAIL  (knob)  SYG_PRIVATE_TERMS_MATCH_SECONDS=%s: got "%s", expected "%s"\n' "$raw" "$got" "$want"
+    sed 's/^/      /' "$TMP/ms-err"
+    FAILURES=$((FAILURES + 1))
+  fi
+done
 
 # =============================================================================
 # Terms file: CRLF, trailing whitespace, indented comments

@@ -4,7 +4,8 @@ by the outbound guards (which block the ways past the hook only where it is
 in force) and bin/seyag-git-hooks status.
 
 `hooks_state(d)` returns a dict:
-  - `repo`: `d` is inside a git repository (`git rev-parse --git-dir`).
+  - `repo`: `d` is inside a git repository (one `git rev-parse
+    --is-inside-work-tree --git-dir` probe, `_repo_probe`).
   - `value`, `scope`: the effective `core.hooksPath` for `d` and the config
     scope that set it (`git config --show-scope --type=path --get`, so a
     repo-local value overrides the global one, as git itself resolves it);
@@ -29,6 +30,8 @@ in force) and bin/seyag-git-hooks status.
     checks only a public repo, so this is when it really guards a push.
 
 Any git failure reads as "not set", so a doubt never reads as enforcing.
+Per-directory answers are cached for the process (every caller is a short-lived
+read-only process).
 
 `text_owner_judge(event_cwd, terms_file)`: enforcing AND the global
 `seyag.privateTermsFile` names that terms file, so the pre-push checks
@@ -103,15 +106,21 @@ def _git(d, *args):
     return r.stdout.decode("utf-8", "replace").rstrip("\n")
 
 
+_public = {}
+
+
 def public_flag(d):
     """True when `d`'s repo is marked public: `seyag.publicRepo` parses as a
     true boolean, or it is set but is not a boolean (fail closed, as
     git-hooks/pre-push and the dispatcher's pre-push stub judge it). Unset,
-    or a valid false: False."""
-    if _git(d, "config", "--get", "seyag.publicRepo") is None:
-        return False
-    parsed = _git(d, "config", "--type=bool", "--get", "seyag.publicRepo")
-    return parsed is None or parsed == "true"
+    or a valid false: False. Cached per directory."""
+    if d not in _public:
+        if _git(d, "config", "--get", "seyag.publicRepo") is None:
+            _public[d] = False
+        else:
+            parsed = _git(d, "config", "--type=bool", "--get", "seyag.publicRepo")
+            _public[d] = parsed is None or parsed == "true"
+    return _public[d]
 
 
 def bad_aliases(d):
@@ -127,7 +136,7 @@ def bad_aliases(d):
 def hooks_state(d):
     state = {"repo": False, "value": "", "scope": "", "resolved": "", "active": False,
              "public": False, "bad_aliases": [], "enforcing": False}
-    if _git(d, "rev-parse", "--git-dir") is None:
+    if not _repo_probe(d)[0]:
         return state
     state["repo"] = True
     state["public"] = public_flag(d)
@@ -152,8 +161,22 @@ def hooks_state(d):
     return state
 
 
+_rev = {}
+
+
+def _repo_probe(d):
+    """(is a repo, inside a work tree) for `d` from ONE `git rev-parse
+    --is-inside-work-tree --git-dir`, cached per directory: rc 0 means a
+    repository (a bare repo and a .git dir print `false`), and the first line
+    `true` means inside a work tree."""
+    if d not in _rev:
+        out = _git(d, "rev-parse", "--is-inside-work-tree", "--git-dir")
+        _rev[d] = (out is not None, (out or "").split("\n", 1)[0].strip() == "true")
+    return _rev[d]
+
+
 def _inside(d):
-    return (_git(d, "rev-parse", "--is-inside-work-tree") or "").strip() == "true"
+    return _repo_probe(d)[1]
 
 
 def public_judge(event_cwd):

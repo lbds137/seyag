@@ -41,7 +41,8 @@
 #
 # FAIL MODE: a missing or empty terms file means no term check (the session
 # link check still runs). In a public repo an internal error (no python3, a
-# git failure, an invalid term line, matching over 5 s) refuses the push
+# git failure, an invalid term line, matching over the time box, 5 s by
+# default: SYG_PRIVATE_TERMS_MATCH_SECONDS) refuses the push
 # (exit 1, the error on stderr); in any other repo nothing is checked.
 #
 # KNOWN GAPS (accepted):

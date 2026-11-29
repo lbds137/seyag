@@ -9,13 +9,37 @@ non-space character is `#` are ignored. Terms match case-INSENSITIVELY; a
 `(?-i:...)` term is case-sensitive. A term is named by its number `#N`: its
 1-based index among the term lines, comments and blanks not counted. Masking
 replaces every match with `[private term #N]`, so no part of a match survives.
+The time box on matching is `SYG_PRIVATE_TERMS_MATCH_SECONDS` (`match_seconds`).
 
 No top-level side effects: importing this module runs nothing.
 """
 
+import math
+import os
 import re
 
 PLACEHOLDER = "[private term #"
+MATCH_SECONDS_DEFAULT = 5
+MATCH_SECONDS_MAX = 3600
+
+
+def match_seconds():
+    """Seconds term matching may run before the caller's time box fires:
+    SYG_PRIVATE_TERMS_MATCH_SECONDS when it parses as a finite number in
+    (0, 3600], else MATCH_SECONDS_DEFAULT. Probes shorten it; a slow machine
+    or a big push may lengthen it."""
+    try:
+        value = float(os.environ.get("SYG_PRIVATE_TERMS_MATCH_SECONDS", ""))
+    except ValueError:
+        return MATCH_SECONDS_DEFAULT
+    if math.isfinite(value) and 0 < value <= MATCH_SECONDS_MAX:
+        return value
+    return MATCH_SECONDS_DEFAULT
+
+
+def seconds_text(seconds):
+    """`5` for 5, `0.5` for 0.5: the number as the time-box message prints it."""
+    return f"{seconds:g}"
 
 
 def read_terms(path):
