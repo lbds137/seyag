@@ -1,10 +1,11 @@
 ---
 id: TASK-288
 title: 'relay-ruling --run: set the directory at launch instead of validating a pasted cd line'
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-29T14:34:00Z'
+updated_date: '2026-11-29T20:03:00Z'
 labels:
   - bin
   - owner-decision
@@ -26,4 +27,6 @@ Structural fix: relay-ruling takes the directory and the command separately, and
 Deferred 2026-11-29 (Seyag B), filed with TASK-14's PR. Promote when: the owner wants the `!` line shape changed, or a real wrong-directory run is traced to a line the validator accepted.
 
 Promoted 2026-11-29 by the owner (AskUserQuestion, over "narrow and document" and "fresh implementer"), after PR #490's sixth review round. That round found the validator still bypassed: under bash 5.3, `"${ cd /; }"` runs a cd in the current shell, and `mapfile -C 'cd / #'` evaluates a quoted string (both reproduced locally on bash 5.3.15). Rework #490 (draft, branch worktree-agent-b14) so relay-ruling sets the directory by construction (e.g. `--run-in DIR -- CMD`, printing a line that cannot start elsewhere), keeping #490's reusable parts: one `bash -lc` word check with a nonce, and the bash oracles in the probe.
+
+Done 2026-11-29 in #495 (merge e5c5197): `--cwd DIR --run CMD` prints `cd DIR && eval CMD`, each part shlex-quoted; the old cd form is refused with migration text. Reviews: three same-family Sonnet rounds and claude-review PASS; a cross-family pass is still owed. The carried lows in #495's body, plus claude-review's two (help says "runs only in DIR" for "starts in DIR"; `--any-cwd` no longer checks a leading cd target), ride the next relay-ruling PR.
 <!-- SECTION:NOTES:END -->
