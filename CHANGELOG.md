@@ -2,6 +2,15 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.247 - 2026-11-29
+
+### Improvements
+- **security-sweep skill:** an asked dismissal quotes the flagged line and what makes it safe, file:line; an ask "same as #N" quotes both alerts' sink and taint sources and shows that #N's justifying fact still holds, otherwise it is a new alert
+- **backlog-md skill:** the next unit comes from the first non-empty priority bucket sorted by ordinal (the CLI's unfiltered default sorts ordinal first); a changed ordinal is an owner-placed rank
+
+### Chores
+- **CHANGELOG:** the 0.3.246 Tests line no longer claims the unreadable-`.git` row passes on the old code
+
 ## 0.3.246 - 2026-11-29
 
 ### Bug Fixes
@@ -11,7 +20,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **worktree-gitfile-check:** a clean gitfile is judged by one builtin `read -d ''` instead of `wc -c`/`wc -l`/`tr` forks, and rule 3's `dirname`/`basename` calls become parameter expansions; oversize, NUL and unreadable files still take the old path, so every refusal reason is unchanged (execs per call 23 → 7; one call 94–134 → 43–53 ms, 20-call batches; apply-hold probe 100.8 → 86.8 s, means of 3 alternating serial runs) (#478)
 
 ### Tests
-- **worktree-gitfile-check probe:** rows for NUL-plus-oversize, an exactly-4096-byte file, an unreadable `.git` and an empty nested gitfile, each passing on the old and new code (#478)
+- **worktree-gitfile-check probe:** rows for NUL-plus-oversize, an exactly-4096-byte file, an unreadable `.git` and an empty nested gitfile, each passing on the old and new code except the unreadable row, which pins the stderr fix (#478)
 
 ## 0.3.245 - 2026-11-28
 

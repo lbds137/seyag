@@ -1,7 +1,7 @@
 ---
 id: TASK-278
 title: 'security-sweep skill: asks by analogy quote sink and source beside the cited ruling'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-28T17:56:50Z'
 labels:
@@ -28,7 +28,7 @@ Promote when: the next PR that touches skills/security-sweep, or the next A-lane
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 §2 carries the asks-by-analogy check (sink + source quoted file:line beside #N's; any difference = new alert)
-- [ ] #2 the companion evidence wording is decided (adopted or ruled out with a reason)
-- [ ] #3 the requesting session is told the version it shipped in
+- [x] #1 §2 carries the asks-by-analogy check (sink + source quoted file:line beside #N's; any difference = new alert)
+- [x] #2 the companion evidence wording is decided (adopted or ruled out with a reason)
+- [x] #3 the requesting session is told the version it shipped in
 <!-- AC:END -->
