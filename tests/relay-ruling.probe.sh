@@ -102,25 +102,24 @@ run --to alpha --peer --quote "Ship it after the gate" --transcript "$T"
 run --to alpha --quote "Ship it after the gate" --supersedes "hold the ship" --transcript "$T"
 [ "$rc" = 0 ] && has 'This replaces the earlier ruling: "hold the ship"' && ok "--supersedes line" || bad "supersedes (rc $rc: $out)"
 
-run --to alpha --quote "Ship it after the gate" --run "cd /tmp && ls -la" --in delta --transcript "$T"
-[ "$rc" = 0 ] && has "this relay is not the owner's consent" && has "they type it in delta:" && has "! cd /tmp && ls -la" \
-  && grep -qF "In delta, type: ! cd /tmp && ls -la" <<<"$err" \
+run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "ls -la" --in delta --transcript "$T"
+[ "$rc" = 0 ] && has "this relay is not the owner's consent" && has "they type it in delta:" && has "! cd /tmp && eval 'ls -la'" \
+  && grep -qF "In delta, type: ! cd /tmp && eval 'ls -la'" <<<"$err" \
   && ok "--run: not-consent line, ! line in the relay, reply block on stderr" || bad "--run good (rc $rc: $out / $err)"
-
-run --to alpha --quote "Ship it after the gate" --run "! cd /tmp && ls" --in delta --transcript "$T"
-[ "$rc" = 0 ] && has "! cd /tmp && ls" && ! has "! ! cd" && ok "--run strips a leading !" || bad "leading ! (rc $rc: $out)"
 
 refuse_run() {
   local label=$1 needle=$2; shift 2
   run --to alpha --quote "Ship it after the gate" --transcript "$T" "$@"
   [ "$rc" = 2 ] && [ -z "$out" ] && grep -qF -- "$needle" <<<"$err" && ok "$label" || bad "$label (rc $rc: $out / $err)"
 }
-refuse_run "--run without --in refuses" "--run needs --in" --run "cd /tmp && ls"
-refuse_run "--run without cd /ABS refuses" "start it with" --run "ls -la" --in delta
-refuse_run "--run with a relative cd refuses" "cd /ABSOLUTE/PATH" --run "cd tmp && ls" --in delta
-refuse_run "--run unknown command refuses" "not found by the owner's login shell" --run "cd /tmp && no-such-cmd-zz9" --in delta
-refuse_run "--run two lines refuses" "one line" --run $'cd /tmp && ls\nrm x' --in delta
-refuse_run "--run secret-shaped token refuses" "secret-shaped" --run "cd /tmp && curl -H token:abcdefghijklmnopqrstuvwxyz0123456789ABCD x" --in delta
+refuse_run "--run with a leading ! refuses (it would negate)" "drop the leading !" --cwd /tmp --run "! ls" --in delta
+refuse_run "--run with a leading ! and a test refuses (it would negate)" "drop the leading !" --cwd /tmp --run '! test -f /nonexist && echo gone' --in delta
+refuse_run "--run without --in refuses" "--run needs --in" --cwd /tmp --run "ls"
+refuse_run "--run without --cwd or --any-cwd refuses" "needs --cwd DIR" --run "ls -la" --in delta
+refuse_run "--cwd with a relative path refuses" "needs an absolute path" --cwd tmp --run "ls" --in delta
+refuse_run "--run unknown command refuses" "not found by the owner's login shell" --cwd /tmp --run "no-such-cmd-zz9" --in delta
+refuse_run "--run two lines refuses" "one line" --cwd /tmp --run $'ls\nrm x' --in delta
+refuse_run "--run secret-shaped token refuses" "secret-shaped" --cwd /tmp --run "curl -H token:abcdefghijklmnopqrstuvwxyz0123456789ABCD x" --in delta
 refuse_run "--in without --run refuses" "--in goes with --run" --in delta
 
 run --to alpha --quote "Ship it after the gate" --run "ls -la" --in delta --any-cwd --transcript "$T"
@@ -160,7 +159,7 @@ run --to alpha --quote "fine by me" --transcript "$T"
 run --to alpha --quote "compacted" --transcript "$T"
 [ "$rc" = 3 ] && ok "the harness 'compacted' marker is not the owner's words" || bad "synthetic human (rc $rc: $out)"
 
-run --to alpha --quote "Ship it after the gate" --run "cd /tmp && echo 123e4567-e89b-12d3-a456-426614174000 0123456789ABCDEF0123456789ABCDEF01234567" --in delta --transcript "$T"
+run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "echo 123e4567-e89b-12d3-a456-426614174000 0123456789ABCDEF0123456789ABCDEF01234567" --in delta --transcript "$T"
 [ "$rc" = 0 ] && ok "--run: a UUID and an uppercase SHA are not secret-shaped" || bad "uuid/SHA (rc $rc: $err)"
 
 run --to alpha --quote "hold off" --transcript "$T"
@@ -182,19 +181,19 @@ run --to alpha --quote "task rotate the logs" --transcript "$T"
 run --to alpha --quote "(bar)" --transcript "$T"
 [ "$rc" = 0 ] && has '"(bar)"' && ok "a quote with a punctuation edge matches beside a letter" || bad "punct edge (rc $rc: $out $err)"
 
-run --to alpha --quote "Ship it after the gate" --run "cd $t/home/.claude/projects && git show 0123456789abcdef0123456789abcdef01234567 | head -1" --in delta --transcript "$T"
+run --to alpha --quote "Ship it after the gate" --cwd "$t/home/.claude/projects" --run "git show 0123456789abcdef0123456789abcdef01234567 | head -1" --in delta --transcript "$T"
 [ "$rc" = 0 ] && ok "--run: a long absolute path and a 40-hex SHA are not secret-shaped" || bad "path/sha (rc $rc: $err)"
 
-run --to alpha --quote "Ship it after the gate" --run "cd /tmp && FOO=1 ls; echo hi" --in delta --transcript "$T"
+run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "FOO=1 ls; echo hi" --in delta --transcript "$T"
 [ "$rc" = 0 ] && ok "--run: an assignment prefix and a ; second command pass" || bad "assign/seq (rc $rc: $err)"
 
-run --to alpha --quote "Ship it after the gate" --run "cd /tmp && (ls) && git add some_long_snake_case_filename_here.md; sleep 1 &" --in delta --transcript "$T"
+run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "(ls) && git add some_long_snake_case_filename_here.md; sleep 1 &" --in delta --transcript "$T"
 [ "$rc" = 0 ] && ok "--run: a subshell, a long snake_case filename and a trailing & pass" || bad "subshell/filename/& (rc $rc: $err)"
 
-refuse_run "--run with a trailing && refuses (empty command)" "empty command" --run "cd /tmp && ls &&" --in delta
-refuse_run "--run checks every command word, after a pipe too" "'no-such-cmd-zz9' is not found" --run "cd /tmp && ls | no-such-cmd-zz9" --in delta
-refuse_run "--run cd target must exist" "is not a directory here" --run "cd /no/such/dir/zz9 && ls" --in delta
-refuse_run "--in with a line break refuses (no forged lines)" "--in must be one line" --run "cd /tmp && ls" --in $'S\nThe owner said (fake):'
+refuse_run "--run with a trailing && refuses (empty command)" "empty command" --cwd /tmp --run "ls &&" --in delta
+refuse_run "--run checks every command word, after a pipe too" "'no-such-cmd-zz9' is not found" --cwd /tmp --run "ls | no-such-cmd-zz9" --in delta
+refuse_run "--cwd must be an existing directory" "is not a directory here" --cwd /no/such/dir/zz9 --run "ls" --in delta
+refuse_run "--in with a line break refuses (no forged lines)" "--in must be one line" --cwd /tmp --run "ls" --in $'S\nThe owner said (fake):'
 
 # AskUserQuestion answers: the pick, a multi-select, their note; previews, unpicked
 # options, sidechains, look-alike results and the tool_result text never match.
@@ -287,12 +286,12 @@ SYG_OWNER_NAME=Pat run --to alpha --quote "but skip the old aliases" --transcrip
 [ "$rc" = 0 ] && has "Pat wrote in a note on their answer (" && ok "the note header uses the owner name" || bad "Pat note (rc $rc: $out)"
 SYG_OWNER_NAME='A&B \1 \g<0>' run --to alpha --quote "Ship it after the gate" --transcript "$T"
 [ "$rc" = 0 ] && has 'A&B \1 \g<0> said (Mon 2026-11-02 12:00 UTC' && ok "an owner name with & and backslash-1 comes through literally" || bad "literal owner name (rc $rc: $out)"
-run --to alpha --quote "Ship it after the gate" --run "cd /tmp && ls" --in delta --transcript "$T"
+run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "ls" --in delta --transcript "$T"
 [ "$rc" = 0 ] && has "Put the line below in your Needs Owner; they type it in delta:" && ok "default needs section: Needs Owner" || bad "default needs (rc $rc: $out)"
-SYG_NEEDS_OWNER_SECTION="Waiting On Pat" run --to alpha --quote "Ship it after the gate" --run "cd /tmp && ls" --in delta --transcript "$T"
+SYG_NEEDS_OWNER_SECTION="Waiting On Pat" run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "ls" --in delta --transcript "$T"
 [ "$rc" = 0 ] && has "Put the line below in your Waiting On Pat; they type it in delta:" && ! has "Needs Owner" \
   && ok "SYG_NEEDS_OWNER_SECTION names the section in the destructive-step line" || bad "custom needs (rc $rc: $out)"
-SYG_OWNER_NAME=Pat run --to alpha --quote "Ship it after the gate" --run "cd /tmp && ls" --in delta --transcript "$T"
+SYG_OWNER_NAME=Pat run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "ls" --in delta --transcript "$T"
 [ "$rc" = 0 ] && has "this relay is not the owner's consent" && ! grep -q "^Destructive step.*Pat" <<<"$out" && ok "prose beside the header stays generic under SYG_OWNER_NAME" || bad "generic prose (rc $rc: $out)"
 
 # --help and the stderr reply block carry no machine- or person-specific names
@@ -300,12 +299,12 @@ run --help
 grep -q "SYG_OWNER_NAME" <<<"$out" && ok "--help names the owner-name knob" || bad "--help text"
 run --to alpha --quote "Ship it after the gate" --transcript "$T"
 [ "$rc" = 0 ] && grep -q "^The owner said (" <<<"$out" && ok "default header reads The owner said" || bad "default header (rc $rc: $out)"
-run --to alpha --quote "Ship it after the gate" --run "cd /tmp && ls" --in delta --transcript "$T"
+run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "ls" --in delta --transcript "$T"
 grep -qF "relay-ruling: for your reply to the owner, give them the same line and where to type it:" <<<"$err" && ok "stderr reply block says the owner" || bad "stderr block: $err"
 
 # --run command words are checked by a login shell: invented word refused, common tools found
-refuse_run "--run: an invented command word is not found" "'zz-no-such-word' is not found by the owner's login shell" --run "cd /tmp && zz-no-such-word" --in delta
-run --to alpha --quote "Ship it after the gate" --run "cd /tmp && true; git --version" --in delta --transcript "$T"
+refuse_run "--run: an invented command word is not found" "'zz-no-such-word' is not found by the owner's login shell" --cwd /tmp --run "zz-no-such-word" --in delta
+run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "true; git --version" --in delta --transcript "$T"
 [ "$rc" = 0 ] && ok "--run: true and git are found by the login shell" || bad "found words (rc $rc: $err)"
 
 # Default transcript root: CLAUDE_PROJECTS_DIR, else CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects.
@@ -366,5 +365,180 @@ EOF
 out=$(TZ=America/New_York "$RR" --to alpha --quote "Ship it after the year-one gate" --transcript "$year1" 2>"$t/err"); rc=$?
 [ "$rc" = 0 ] && grep -qF "The owner said (0001-01-01T00:00:00Z, in" <<<"$out" && ! grep -q Traceback "$t/err" \
   && ok "a year-1 stamp in a western zone is shown as stored, no traceback" || bad "year-1 stamp (rc $rc: $out $(cat "$t/err"))"
+
+# --cwd (TASK-288): the directory is its own flag; the printed line is `cd DIR && eval CMD`, each part one shell word.
+refuse_run "old form (a leading cd, no --cwd) gets the migration text" "pass the directory as --cwd" --run "cd /tmp && ls" --in delta
+refuse_run "--cwd plus a leading cd (half-migrated) gets the migration text" "--cwd already sets the directory" --cwd /tmp --run "cd /tmp && ls" --in delta
+refuse_run "--cwd secret-shaped token refuses" "--cwd holds a secret-shaped token" --cwd /tmp/abcdefghijklmnopqrstuvwxyz0123456789ABCD --run ls --in delta
+refuse_run "--cwd must be one line" "one line" --cwd $'/tmp\nx' --run ls --in delta
+refuse_run "--cwd and --any-cwd are exclusive" "exclusive" --cwd /tmp --any-cwd --run ls --in delta
+refuse_run "--cwd and --any-cwd are exclusive, without --run" "exclusive" --cwd /tmp --any-cwd
+refuse_run "--cwd without --run refuses" "--cwd goes with --run" --cwd /tmp
+
+# stdout and stderr carry the same printed line; the line runs the command in the directory.
+printed_line() { grep '^! ' <<<"$out" | sed 's/^! //'; }
+cmd_q=$(cat <<'EOF'
+echo "it's" ok
+EOF
+)
+run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "$cmd_q" --in delta --transcript "$T"
+line=$(printed_line)
+err_line=$(sed -n 's/^  In delta, type: ! //p' <<<"$err")
+oracle_start="$t/oracle-start"; mkdir -p "$oracle_start"
+[ "$rc" = 0 ] && [ -n "$line" ] && [ "$line" = "$err_line" ] && [ "$(cd "$oracle_start" && bash -c "$line")" = "it's ok" ] \
+  && ok "stdout and stderr print the same line, and it runs the command in the directory" || bad "stdout/stderr identity (rc $rc: $out / $err)"
+
+# Bash oracle: the printed line of every accepted command leaves /tmp, whatever operators the command holds.
+# Shells that check each accepted line: bash always, zsh when installed.
+oracle_shells="bash"; command -v zsh >/dev/null 2>&1 && oracle_shells="bash zsh"
+oracle_pwds() { (cd "$oracle_start" && "${2:-bash}" -c "$1"$'\n'wait 2>/dev/null) | grep '^/' | grep -vx "$(cd /tmp && pwd)"; }
+[ -n "$(oracle_pwds 'cd /tmp && (pwd)& pwd')" ] && ok "bash oracle control: the old cd form leaves /tmp" || bad "bash oracle control line did not leave /tmp"
+oracle_bad=""; oracle_n=0; oracle_refused=0
+oracle_case() {  # $1 CMD; $2 1: must be accepted; 0: a refusal (rc 2, no line printed) is also fine
+  local cmd=$1 line
+  run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "$cmd" --in delta --transcript "$T"
+  if [ "$rc" = 2 ] && [ -z "$out" ] && [ "$2" = 0 ]; then oracle_refused=$((oracle_refused + 1)); return; fi
+  line=$(printed_line)
+  if [ "$rc" != 0 ] || [ -z "$line" ]; then oracle_bad="$oracle_bad [rc $rc: $cmd]"; return; fi
+  oracle_n=$((oracle_n + 1))
+  for sh in $oracle_shells; do
+    [ -z "$(oracle_pwds "$line" "$sh")" ] || oracle_bad="$oracle_bad [$sh: $cmd]"
+  done
+}
+for line in "cd /tmp && pwd" "cd /tmp && pwd; pwd" "cd /tmp && pwd | cat" "cd /tmp && pwd |& cat" "cd /tmp && (pwd) && pwd" \
+            "cd /tmp && (pwd; pwd); pwd" "cd /tmp && (pwd)& pwd" "cd /tmp && (pwd; pwd) & pwd" "cd /tmp && echo ';' true & pwd" \
+            "cd /tmp && echo x#y & pwd" \
+            "cd /tmp && ls & pwd" "cd /tmp && ls; (pwd)& pwd" "cd /tmp && true; pwd & pwd" \
+            "cd /tmp && echo 'a;b' && pwd" 'cd /tmp && echo "a && b"; pwd' "cd /tmp && pwd 2>&1; pwd >&2" \
+            "cd /tmp && pwd &>/dev/null; pwd" "cd /tmp && echo x#y; pwd" "cd /tmp && pwd # c & pwd" \
+            "cd /tmp && (true;) && pwd" "cd /tmp && true || pwd; pwd" "cd /tmp && cat /dev/null | pwd & pwd"; do
+  cmd=${line#cd /tmp && }
+  oracle_case "$cmd" 1
+done
+for line in 'cd /tmp && echo \>& pwd' 'cd /tmp && echo x\ #tag & pwd' 'cd /tmp && if true; then pwd; fi & pwd' \
+            'cd /tmp && echo ${x/; true /} & pwd' 'cd /tmp && echo $[1 ; true ] & pwd'; do
+  cmd=${line#cd /tmp && }
+  oracle_case "$cmd" 0
+done
+# Break-out attempts: quoting tricks. Accepted ones must still leave /tmp; a refusal prints no line at all.
+for cmd in "x' ; pwd ; '" "'" '") ; pwd ; ("' 'pwd \`' 'pwd & pwd ; (pwd) & pwd'; do
+  oracle_case "$cmd" 0
+done
+[ -z "$oracle_bad" ] && [ "$oracle_n" -gt 15 ] && ok "oracle ($oracle_shells): all $oracle_n checked command lines leave /tmp ($oracle_refused refused, none printed)" \
+  || bad "oracle ($oracle_shells):$oracle_bad (checked $oracle_n)"
+
+# Byte round-trip: a recorder shadows eval; the text it receives must be the CMD, byte for byte.
+rt_check() {  # $1 label, $2 CMD
+  local f="$t/rt-$1" line
+  run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "$2" --in delta --transcript "$T"
+  line=$(printed_line)
+  if [ "$rc" != 0 ] || [ -z "$line" ]; then bad "round trip $1 (rc $rc: $err)"; return; fi
+  (cd "$oracle_start" && REC="$f" bash -c 'eval() { printf %s "$1" >"$REC"; }; '"$line")
+  printf '%s' "$2" >"$f.want"
+  cmp -s "$f" "$f.want" && ok "round trip $1: eval receives the CMD byte for byte" || bad "round trip $1 (got: $(cat "$f" 2>/dev/null))"
+}
+rt_check positive-control ls
+rt_q=$(cat <<'EOF'
+echo 'a'"b"\c $HOME \`x\` !x ${y} "it's"
+EOF
+)
+rt_check quoting "$rt_q"
+rt_u=$(cat <<'EOF'
+echo héllo ✓
+EOF
+)
+rt_check utf8 "$rt_u"
+
+# Word skipping: a word the shell expands is not looked up; a literal missing word still is.
+run --to alpha --quote "Ship it after the gate" --cwd /tmp --run '"$HOME/zz-not-there" x' --in delta --transcript "$T"
+[ "$rc" = 0 ] && ok "a command word the shell expands is skipped, not refused" || bad "expanded word (rc $rc: $err)"
+refuse_run "a literal missing command word is still refused" "'zz-no-such-word' is not found" --cwd /tmp --run zz-no-such-word --in delta
+
+# One login shell for all command words, past a noisy profile (a fake bash on PATH prints to stdout).
+real_bash=$(command -v bash)
+mkdir -p "$t/fakebin"
+cat >"$t/fakebin/bash" <<EOF
+#!/bin/sh
+case "\$*" in *RELAY-RULING-MISSING*) echo call >>"$t/bash.calls"; echo "profile noise" ;; esac
+exec "$real_bash" "\$@"
+EOF
+chmod +x "$t/fakebin/bash"
+: >"$t/bash.calls"
+PATH="$t/fakebin:$PATH" run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "ls | cat; true" --in delta --transcript "$T"
+[ "$rc" = 0 ] && [ "$(grep -c '' "$t/bash.calls")" = 1 ] && ok "--run: one login shell for every command word, past profile noise" \
+  || bad "one shell (rc $rc, calls $(grep -c '' "$t/bash.calls" 2>/dev/null): $out $err)"
+: >"$t/bash.calls"
+PATH="$t/fakebin:$PATH" run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "ls | zz-no-such-word" --in delta --transcript "$T"
+[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF "'zz-no-such-word' is not found" <<<"$err" \
+  && ok "--run: a missing word is named under a noisy login profile" || bad "one shell missing (rc $rc: $out $err)"
+
+# A directory with a space and a single quote: the printed line runs the command there.
+mkdir -p "$t/a b'c"
+run --to alpha --quote "Ship it after the gate" --cwd "$t/a b'c" --run pwd --in delta --transcript "$T"
+line=$(printed_line)
+got=$(cd "$oracle_start" && bash -c "$line" 2>/dev/null)
+want=$(cd "$t/a b'c" && pwd -P)
+[ "$rc" = 0 ] && [ -n "$got" ] && [ "$(cd "$got" && pwd -P)" = "$want" ] \
+  && ok "--cwd with a space and a quote: the printed line runs in that directory" || bad "dir with space and quote (rc $rc: $line / $got / $want)"
+
+# Review round 1 (TASK-288): a relative command is looked up in --cwd; typo-guard tokens (escaped operators, quoted
+# operators, leading redirections); repeated options and line breaks refuse.
+accept_run() { run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "$2" --in delta --transcript "$T"; [ "$rc" = 0 ] && ok "$1" || bad "$1 (rc $rc: $out $err)"; }
+mkdir -p "$t/rel"; printf '#!/bin/sh\necho hi\n' >"$t/rel/x.sh"; chmod +x "$t/rel/x.sh"
+run --to alpha --quote "Ship it after the gate" --cwd "$t/rel" --run ./x.sh --in delta --transcript "$T"
+[ "$rc" = 0 ] && ok "--run: a relative command is looked up in --cwd, not the caller's directory" || bad "relative command in cwd (rc $rc: $out $err)"
+refuse_run "--run: a missing relative command in --cwd is refused" "'./zz-missing.sh' is not found" --cwd "$t/rel" --run ./zz-missing.sh --in delta
+accept_run "--run: an escaped ; (find -exec) is a word, not a split" 'find . -name x -exec echo {} \; -print'
+accept_run "--run: a quoted ; is a word, not a split" "echo ';' zz-no-such-word"
+accept_run "--run: a quoted a;b is one word" 'echo "a;b" zz-no-such-word'
+accept_run "--run: an escaped & is a word" 'echo x\&zz-no-such-word'
+accept_run "--run: a leading > redirection is not a command word" '> /dev/null ls'
+accept_run "--run: a leading 2>/dev/null redirection is not a command word" '2>/dev/null ls'
+refuse_run "--run: a redirection target is not a command word; the command after it is still checked" "'zz-no-such-word' is not found" --cwd /tmp --run '2>/dev/null zz-no-such-word' --in delta
+refuse_run "--run: a command after ; is still checked" "'zz-no-such-word' is not found" --cwd /tmp --run 'echo hi; zz-no-such-word' --in delta
+refuse_run "--cwd given twice refuses" "--cwd given twice" --cwd /tmp --cwd /var --run ls --in delta
+refuse_run "--any-cwd given twice refuses" "--any-cwd given twice" --any-cwd --any-cwd --run ls --in delta
+refuse_run "--in '' without --run refuses (--in goes with --run)" "--in goes with --run" --in ''
+u2028=$(printf '\342\200\250')
+refuse_run "--in with a U+2028 line separator refuses" "--in must be one line" --cwd /tmp --run ls --in "S${u2028}! rm x"
+refuse_run "--run with a vertical tab refuses" "one line" --cwd /tmp --run $'ls\vrm x' --in delta
+
+# Review round 2 (TASK-288): parentheses-only tokens, assignment-only segments, += and array assignments, globs,
+# the relative-cd hint, and a login shell that times out.
+accept_run "--run: an arithmetic expansion assignment with a later word passes" 'n=$((1+2)); echo $n'
+accept_run "--run: a (( )) arithmetic test before && passes" '((x=1)) && ls'
+accept_run "--run: an assignment-only segment (A=1; ls) passes" 'A=1; ls'
+accept_run "--run: an += assignment prefix passes" 'A+=x ls'
+accept_run "--run: an array-element assignment prefix passes" 'a[0]=1 ls'
+accept_run "--run: a glob first word is not looked up literally" './zz*.sh'
+refuse_run "--run: an assignment-only segment does not hide a missing word after it" "'zz-no-such-word' is not found" --cwd /tmp --run 'A=1; zz-no-such-word' --in delta
+refuse_run "--run: an empty segment between two ; is still refused" "empty command" --cwd /tmp --run 'ls; ; ls' --in delta
+refuse_run "--run: a relative cd with --cwd gets the subdirectory hint" "put the subdirectory in --cwd" --cwd /tmp --run 'cd sub && ls' --in delta
+refuse_run "--run: an absolute cd with --cwd keeps the drop-the-cd hint" "--cwd already sets the directory" --cwd /tmp --run 'cd /tmp && ls' --in delta
+# Mixed punctuation tokens (`));`, `(ls);`) split at the parentheses; words inside $( ) or $(( )) are not looked up.
+accept_run "--run: an arithmetic expansion with a grouped operand before a word passes" 'x=$(( (1+2)*3 )) ls'
+accept_run "--run: a command substitution's word is not looked up" 'echo $(zz-no-such-word) ok'
+refuse_run "--run: a ; after a closing )) still splits, so the word after it is checked" "'zz-no-such-word' is not found" --cwd /tmp --run 'n=$((1+2)); zz-no-such-word' --in delta
+refuse_run "--run: a ); token still splits, so the word after it is checked" "'zz-no-such-word' is not found" --cwd /tmp --run '(ls); zz-no-such-word' --in delta
+refuse_run "--run: after (cmd;) the next command is still checked" "'zz-no-such-word' is not found" --cwd /tmp --run '(true;) && zz-no-such-word' --in delta
+refuse_run "--run: an empty command inside a subshell still refuses" "empty command" --cwd /tmp --run '(ls &&) && ls' --in delta
+
+# A login shell that never answers: the check is cut off at SYG_RELAY_RULING_SHELL_TIMEOUT (1 s here, not 20 s).
+# exec, so the timed-out process is the sleep itself and holds no pipe open.
+real_bash=$(command -v bash)
+mkdir -p "$t/slowbin"
+cat >"$t/slowbin/bash" <<EOF
+#!/bin/sh
+case "\$*" in *RELAY-RULING-MISSING*) exec sleep 30 ;; esac
+exec "$real_bash" "\$@"
+EOF
+chmod +x "$t/slowbin/bash"
+SYG_RELAY_RULING_SHELL_TIMEOUT=1 PATH="$t/slowbin:$PATH" refuse_run "--run: a login shell that times out is refused, not a traceback" "timed out" --cwd /tmp --run ls --in delta
+# A profile that prints non-UTF-8 bytes (a latin-1 motd) is noise, not a traceback.
+mkdir -p "$t/bytebin"
+printf '#!/bin/sh\nprintf '"'"'\\377\\376 motd\\n'"'"'\nexec "%s" "$@"\n' "$real_bash" >"$t/bytebin/bash"
+chmod +x "$t/bytebin/bash"
+PATH="$t/bytebin:$PATH" run --to alpha --quote "Ship it after the gate" --cwd /tmp --run ls --in delta --transcript "$T"
+[ "$rc" = 0 ] && ! grep -q Traceback <<<"$err" && ok "--run: a login profile printing non-UTF-8 bytes still passes" || bad "non-UTF-8 profile (rc $rc: $out $err)"
 
 exit $fail
