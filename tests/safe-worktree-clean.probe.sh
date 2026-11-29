@@ -979,6 +979,15 @@ phase_15() {
 # --- Usage and JSON shape. ---
 _pipe_out=$("$TOOL" --help) && grep -q 'safe-worktree-clean \[--apply\] \[--repo DIR\]' <<<"$_pipe_out" && ok "--help prints usage" || bad "--help"
 "$TOOL" --bogus >/dev/null 2>&1; [ $? = 2 ] && ok "unknown argument exits 2" || bad "unknown argument"
+err_dr=$("$TOOL" --dry-run 2>&1 >/dev/null); rc_dr=$?
+if [ "$rc_dr" = 2 ] && grep -q 'there is no --dry-run flag' <<<"$err_dr" && grep -q -e '--apply-hold ID' <<<"$err_dr" \
+  && [ "$(wc -l <<<"$err_dr")" -le 3 ]; then ok "--dry-run exits 2 with a hint and a short usage (TASK-94)"; else bad "--dry-run hint (rc $rc_dr): $err_dr"; fi
+err_bg=$("$TOOL" --bogus 2>&1 >/dev/null)
+if [ "$(wc -l <<<"$err_bg")" -le 3 ] && grep -q 'full help: safe-worktree-clean --help' <<<"$err_bg"; then
+  ok "an unknown argument prints a short usage, not the full header (TASK-94)"; else bad "short usage on an arg error: $err_bg"; fi
+err_ob=$("$TOOL" --repo "$T/judge" --only safe 2>&1 >/dev/null); rc_ob=$?
+if [ "$rc_ob" = 2 ] && grep -qF -e "did you mean --only $T/judge/.claude/worktrees/safe?" <<<"$err_ob"; then
+  ok "a bare-name --only suggests the tree's absolute path (TASK-94)"; else bad "--only basename hint (rc $rc_ob): $err_ob"; fi
 "$TOOL" --repo "$T" >/dev/null 2>&1; [ $? = 2 ] && ok "a non-repo --repo exits 2" || bad "non-repo"
 python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["base"]=="origin/main" and "locks" in d' \
   < <("$TOOL" --repo "$L" --json --locks) && ok "--json carries base and locks" || bad "--json shape"

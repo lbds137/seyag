@@ -151,7 +151,7 @@ else
           fi
         elif [ -n "$hold_lines" ]; then
           grep 'HOLD:' <<<"$swc_out"
-          grep '^hold plan: ' <<<"$swc_out" || true
+          grep -e '^hold plan: ' -e "^apply on the owner's yes" -e '^scoped dry run first (' <<<"$swc_out" || true
           LEFTOVER=1
         else
           echo "pr-closeout: safe-worktree-clean gave no SAFE or HOLD verdict for $wtpath — tree left in place"

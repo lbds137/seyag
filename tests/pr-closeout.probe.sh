@@ -158,6 +158,7 @@ out=$(run 8 2>&1); rc=$?
 [ $rc = 1 ] && ok "HOLD: exit 1" || bad "HOLD exit $rc (out: $out)"
 grep -q 'HOLD:' <<<"$out" && ok "HOLD: HOLD lines reported" || bad "HOLD lines (out: $out)"
 grep -q '^hold plan: ' <<<"$out" && ok "HOLD: hold plan id reported" || bad "hold plan (out: $out)"
+grep -q "^apply on the owner's yes for plan " <<<"$out" && ok "HOLD: ready-to-run apply line passed through (TASK-94)" || bad "apply line pass-through (out: $out)"
 wtl=$(git -C "$FIX" worktree list --porcelain)
 grep -qF "$WTB" <<<"$wtl" \
   && ok "HOLD: tree left in place" || bad "HOLD: tree removed"
