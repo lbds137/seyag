@@ -3,8 +3,9 @@ id: TASK-290
 title: >-
   railway-ops: fold a mature project's generic Railway deploy practice into the
   skill; add static-site, security-header, domain and multi-service sections
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-29T17:31:00Z'
 labels:
   - skills
