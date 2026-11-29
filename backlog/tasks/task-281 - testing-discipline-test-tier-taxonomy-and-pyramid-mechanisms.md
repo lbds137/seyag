@@ -4,6 +4,7 @@ title: 'testing-discipline: test-tier taxonomy and pyramid mechanisms'
 status: To Do
 assignee: []
 created_date: '2026-11-28T23:43:31Z'
+updated_date: '2026-11-29T08:48:00Z'
 labels:
   - skills
 dependencies: []
@@ -57,3 +58,9 @@ Promote when: with or right after TASK-280, in the first A-lane batch after the 
 - [ ] #4 probes green; coupling lint clean
 - [ ] #5 the requesting session is told the version it shipped in
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-11-29: item 6 (classifier, sync guard, distribution command) split to TASK-283 (bin/**, lane B); AC #3 tracks there. Items 1-5 and 7 ship in the TASK-280 batch.
+<!-- SECTION:NOTES:END -->

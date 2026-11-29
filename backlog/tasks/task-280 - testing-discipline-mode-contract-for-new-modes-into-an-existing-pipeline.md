@@ -4,10 +4,11 @@ title: 'testing-discipline: mode contract for a new mode into an existing pipeli
 status: To Do
 assignee: []
 created_date: '2026-11-28T23:39:58Z'
+updated_date: '2026-11-29T08:48:00Z'
 labels:
   - skills
 dependencies: []
-priority: medium
+priority: high
 ordinal: 280000
 ---
 
