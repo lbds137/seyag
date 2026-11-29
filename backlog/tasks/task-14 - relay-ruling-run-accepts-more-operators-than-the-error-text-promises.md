@@ -1,8 +1,9 @@
 ---
 id: TASK-14
 title: 'relay-ruling: --run accepts more operators than the error text promises'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-19T14:23:00Z'
 updated_date: '2026-11-20T02:21:00Z'
 labels:
