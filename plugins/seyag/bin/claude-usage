@@ -9,13 +9,13 @@
 #                             a disabled_reason while not enabled (enabled + reason + under the limit
 #                             passes the gate, so it shows the balance)
 #   claude-usage --ok [PCT]   exit 0 if the 5h window (when the plan has one) is below PCT% (default 90), the week is under 75% (the reserve from
-#                             CLAUDE_USAGE_WEEK_RESERVE_CMD, an integer 1-99 under a 5 s timeout that wins the slot in success and failure, or without it
+#                             CLAUDE_USAGE_WEEK_RESERVE_CMD, an integer 1-99 under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) that wins the slot in success and failure, or without it
 #                             the static CLAUDE_USAGE_WEEK_RESERVE, itself integer 1-99, else the default 75) and
 #                             the calling session's model (Fable) has its own weekly cap left, else 1 (a cache older than CLAUDE_USAGE_GATE_MAX_AGE seconds, default 21600, or with no weekly figure fails with meter=cache; a reading from before its own reset counts as 0 for the gate);
 #                             CLAUDE_USAGE_EXTRA_OK=1 passes past the weekly reserve while extra usage is on, under its spend limit,
 #                             and spend.used is under the budget from SYG_EXTRA_USAGE_BUDGET_CMD (timeout SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT, default 10 s) or SYG_EXTRA_USAGE_BUDGET_USD (cache at most 2 TTLs or 10 min old);
 #                             on the z.ai lane the same thresholds apply to z.ai's own quota, with the 5h one capped at 80% (Tzurot's
-#                             guests get the band above it), the week reserve overridable via CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD (integer 1-99 under a 5 s timeout that wins the slot in success and failure) or CLAUDE_USAGE_ZAI_WEEK_RESERVE (also integer 1-99), and a quota cache over 30 minutes old treated as unavailable;
+#                             guests get the band above it), the week reserve overridable via CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD (integer 1-99 under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) that wins the slot in success and failure) or CLAUDE_USAGE_ZAI_WEEK_RESERVE (also integer 1-99), and a quota cache over 30 minutes old treated as unavailable;
 #                             other routed lanes (OpenRouter, a Console API key) pass at once (see below);
 #                             prints one verdict line to stderr (lane, meter, value, threshold,
 #                             source=api|estimate|none; a plan with no 5h window names meter=week and has no 5h= token; says FAIL-OPEN when it passed on an estimate)
@@ -30,7 +30,7 @@
 #   claude-usage --posture    one line, exit 0: the configured week thresholds, so a session quotes them instead of inventing
 #                             them: 'week posture: wind-down R% (no new units) · stop S% (checkpoint, wake at reset) · now W%'
 #                             (R = the reserve --ok uses, resolved the same way; S = CLAUDE_USAGE_WEEK_STOP_CMD (integer 1-99
-#                             under a 5 s timeout, wins the slot in success and failure) else CLAUDE_USAGE_WEEK_STOP, integer
+#                             under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s), wins the slot in success and failure) else CLAUDE_USAGE_WEEK_STOP, integer
 #                             1-99, default 80, reported only and read by no gate; W follows --ok's cache rules: ' (cache Nm old)'
 #                             past the TTL, 0% plus ' (week reset since cache)' after a passed reset (beside a figure only), '?'
 #                             (with the age tag once past the TTL) past the gate max age or with no weekly figure; ' · extra pass
@@ -43,13 +43,17 @@
 # (--ok, --wait, --posture) in this order: the gates file > the env's _CMD > the env's static > the
 # default. The gates file is ${XDG_CONFIG_HOME:-~/.config}/claude-usage/gates (path settable only in
 # seyag's config.toml as claude_usage_gates_file: an absolute path; ~ is not expanded — the loader
-# exports values verbatim): an executable run under a 5 s timeout with the
+# exports values verbatim): an executable run under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) with the
 # caller's environment, whose stdout KEY=VALUE lines (gate keys only; one trailing \r and leading
 # spaces/tabs per line are tolerated) override the environment for
 # that call; setting either key of a slot drops the environment's other key of it; to keep an
 # explicit env override the file prints it back; a failure, timeout or malformed line uses the
 # environment unchanged, with a note; a configured path that doesn't exist notes so, a missing
 # default path stays silent.
+#
+# The helper timeout's kill rule: TERM at the timeout, KILL 1 s later (-k 1), sent to the helper's whole
+# process group, so a TERM-trapping helper or a plain background child is cut too. A child that leaves the
+# group (setsid, a daemon) and keeps stdout open holds the $(...) capture until it exits: helpers must not.
 #
 # Reads the statusline's cache of /api/oauth/usage (~/.cache/claude-statusline/usage.json)
 # and refreshes it when it is older than 2 minutes, under a lock, so any number of polling
@@ -147,15 +151,22 @@ zai_five_cap=80
 [[ ${CLAUDE_USAGE_ZAI_FIVE_CAP:-} =~ ^[0-9]+$ ]] && zai_five_cap=$((10#$CLAUDE_USAGE_ZAI_FIVE_CAP))
 # A deployment's z.ai weekly posture can differ from the shared week_reserve and change while the
 # machine runs (e.g. banked one-time quota resets lifting the weekly cap until spent), so the z.ai
-# --ok branch checks CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD (timeout 5 bash -c per gate check, trimmed
+# --ok branch checks CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD (bash -c under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) per gate check, trimmed
 # stdout integer 1-99; wins the slot in success and failure, falling back to week_reserve with a
 # stderr note when unusable) and static CLAUDE_USAGE_ZAI_WEEK_RESERVE (when CMD is unset/empty;
 # itself integer 1-99, anything else ignored with a stderr note). The plan lane never sees either
 # var, and non-gate runs never fork the command; the plan's own per-deployment command override
 # CLAUDE_USAGE_WEEK_RESERVE_CMD mirrors this block in the --ok plan branch.
 
+# The helper timeout in seconds for the three week-gate _CMD helpers and the gates file: a positive integer;
+# anything else silently keeps 5, as SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT does. Env-only: the gates file cannot set it.
+cmd_timeout=5
+if [[ ${CLAUDE_USAGE_CMD_TIMEOUT:-} =~ ^[0-9]+$ ]] && [ "${#CLAUDE_USAGE_CMD_TIMEOUT}" -le 8 ] && [ "$((10#$CLAUDE_USAGE_CMD_TIMEOUT))" -gt 0 ]; then
+    cmd_timeout=$((10#$CLAUDE_USAGE_CMD_TIMEOUT))
+fi
+
 # The plan week's reserve can follow a deployment command, the way the z.ai lane's can:
-# CLAUDE_USAGE_WEEK_RESERVE_CMD runs per gate check (--ok, --posture) under a 5 s timeout, stderr
+# CLAUDE_USAGE_WEEK_RESERVE_CMD runs per gate check (--ok, --posture) under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s), stderr
 # dropped so a chatty helper can't corrupt the value. A trimmed integer 1-99 on stdout becomes the
 # reserve; anything else — non-zero exit, timeout, empty, non-integer, over-length, out of
 # 1-99 — keeps $week_reserve (this static override's value, else the default 75) with one
@@ -166,7 +177,7 @@ zai_five_cap=80
 resolve_plan_week_reserve() {
     local wr_out wr_rc
     [ -n "${CLAUDE_USAGE_WEEK_RESERVE_CMD:-}" ] || return 0
-    wr_out=$(timeout 5 bash -c "$CLAUDE_USAGE_WEEK_RESERVE_CMD" 2>/dev/null); wr_rc=$?
+    wr_out=$(timeout -k 1 "$cmd_timeout" bash -c "$CLAUDE_USAGE_WEEK_RESERVE_CMD" 2>/dev/null); wr_rc=$?
     wr_out=${wr_out#"${wr_out%%[![:space:]]*}"}; wr_out=${wr_out%"${wr_out##*[![:space:]]}"}
     if [ "$wr_rc" -eq 0 ] && [[ "$wr_out" =~ ^[0-9]+$ ]] && [ "${#wr_out}" -le 8 ] \
         && [ "$wr_out" -ge 1 ] && [ "$wr_out" -le 99 ]; then
@@ -182,7 +193,7 @@ resolve_zai_week_reserve() {
     local zwr_out zwr_rc
     zai_week_reserve=$week_reserve
     if [ -n "${CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD:-}" ]; then
-        zwr_out=$(timeout 5 bash -c "$CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD" 2>/dev/null); zwr_rc=$?
+        zwr_out=$(timeout -k 1 "$cmd_timeout" bash -c "$CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD" 2>/dev/null); zwr_rc=$?
         zwr_out=${zwr_out#"${zwr_out%%[![:space:]]*}"}; zwr_out=${zwr_out%"${zwr_out##*[![:space:]]}"}
         if [ "$zwr_rc" -eq 0 ] && [[ "$zwr_out" =~ ^[0-9]+$ ]] && [ "${#zwr_out}" -le 8 ] && [ "$zwr_out" -ge 1 ] && [ "$zwr_out" -le 99 ]; then
             zai_week_reserve=$((10#$zwr_out))
@@ -199,7 +210,7 @@ resolve_zai_week_reserve() {
 
 # The week's hard stop can follow a deployment command the way the reserve can:
 # CLAUDE_USAGE_WEEK_STOP_CMD runs per gate check (--posture only — no gate reads the stop, so
-# --ok never forks it) under a 5 s timeout, stderr dropped so a chatty helper can't corrupt the
+# --ok never forks it) under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s), stderr dropped so a chatty helper can't corrupt the
 # value. A trimmed integer 1-99 on stdout becomes the stop; anything else — non-zero exit,
 # timeout, empty, non-integer, over-length, out of 1-99 — keeps $week_stop (the static override's
 # value, else the default 80) with one stderr note. The command wins the slot in success and
@@ -208,7 +219,7 @@ resolve_zai_week_reserve() {
 resolve_week_stop() {
     local ws_out ws_rc
     [ -n "${CLAUDE_USAGE_WEEK_STOP_CMD:-}" ] || return 0
-    ws_out=$(timeout 5 bash -c "$CLAUDE_USAGE_WEEK_STOP_CMD" 2>/dev/null); ws_rc=$?
+    ws_out=$(timeout -k 1 "$cmd_timeout" bash -c "$CLAUDE_USAGE_WEEK_STOP_CMD" 2>/dev/null); ws_rc=$?
     ws_out=${ws_out#"${ws_out%%[![:space:]]*}"}; ws_out=${ws_out%"${ws_out##*[![:space:]]}"}
     if [ "$ws_rc" -eq 0 ] && [[ "$ws_out" =~ ^[0-9]+$ ]] && [ "${#ws_out}" -le 8 ] \
         && [ "$ws_out" -ge 1 ] && [ "$ws_out" -le 99 ]; then
@@ -235,7 +246,7 @@ resolve_week_stop() {
 # until the whole output parsed, so a malformed file's note is the only one — while the rest
 # still apply. Accepted values are exported, so command children (week-burn-window and friends)
 # see them. A --posture call can run the gates file, WEEK_RESERVE_CMD and WEEK_STOP_CMD in
-# sequence, each under its own 5 s timeout, so a gate call's worst case is ~15 s before the usage
+# sequence, each under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s), so a gate call's worst case is three helper timeouts (~15 s at the default) before the usage
 # read.
 apply_gates_file() {
     local out rc line key val n gk i a b known
@@ -257,7 +268,7 @@ apply_gates_file() {
         echo "claude-usage: gates file $gates_file is not an executable file; using the environment's gates" >&2
         return 0
     fi
-    out=$(timeout 5 "$gates_file" </dev/null 2>/dev/null); rc=$?
+    out=$(timeout -k 1 "$cmd_timeout" "$gates_file" </dev/null 2>/dev/null); rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "claude-usage: gates file $gates_file failed (exit $rc); using the environment's gates" >&2
         return 0
