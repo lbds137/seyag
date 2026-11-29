@@ -35,6 +35,8 @@ Shipped in 0.3.232: items 1, 2 and 4. Item 4 is `SYG_TASK_CLAIM_CMD`, advertised
 
 Item 3 (a claims branch that readers overlay): **deferred**. Nobody consumes it yet, and it would need every store reader to apply the overlay. A project whose integration branch refuses direct pushes names its own path through `SYG_TASK_CLAIM_CMD`. Trigger: a consumer project with a push-closed integration branch asks for a shared claims-branch convention, or two projects build one each.
 
+2026-11-29 (relayed by the machine's platform session, `task-claim --help` probed here): a machine-local `task-claim` now implements steps 1-5 in the `SYG_TASK_CLAIM_CMD` shape. On a branch that refuses direct pushes it exits 11 and claims nothing (reported measured on this repo's main), so this repo does not set `SYG_TASK_CLAIM_CMD` yet. Its claims-branch path for protected repos is deferred on that side too. Item 3's "two projects build one each" trigger is close: when that path is scheduled, agree one claims-branch convention with it instead of building a second one.
+
 Protocol evidence (scratch bare repo, two clones on one tip, the steps run literally by a script, sed standing in for the CLI edit):
 - 8 fresh simultaneous runs: exactly one claim landed each time (origin held 2 commits, init and one claim), and the loser named the winner.
 - A truly simultaneous loser saw `cannot lock ref ... incorrect old value`, not a non-fast-forward. That is why step 4 keys on "the tip moved" after a re-fetch, not on the rejection text.
