@@ -3,8 +3,9 @@ id: TASK-47
 title: >-
   claude-usage --posture prints 'extra pass on' from CLAUDE_USAGE_EXTRA_OK
   alone, ignoring extra_usage state
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-21T01:17:00Z'
 labels: []
 dependencies: []
