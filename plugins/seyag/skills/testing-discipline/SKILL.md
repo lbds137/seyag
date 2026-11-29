@@ -1,6 +1,6 @@
 ---
 name: testing-discipline
-description: 'Measure-then-fix for slow test suites, and a checklist for writing tests well: time the suite and its slowest tests before any speed claim, fix in a fixed order, record before/after numbers under stated conditions. Use when a suite runs over its time budget (suite-time flags it), when someone asks why tests are slow or how to speed them up, and when writing a new test suite or test file.'
+description: 'Measure-then-fix for slow test suites and a checklist for writing tests: time the suite and its slowest tests before any speed claim, fix in a fixed order, record before/after numbers. Use when a suite runs over budget (suite-time flags it), when tests are slow, when writing a new test file, when a change adds a mode, flag or entry point to an existing pipeline, or when choosing a test tier.'
 ---
 
 # Testing discipline
@@ -55,6 +55,26 @@ One line each, with a short why:
 - Skip no test: fix it or delete it. Fix a flaky test now. Don't test trivial getters or a library's own behaviour.
 - Coverage shows what ran, not what was checked. Where it pays, mutation testing finds the gaps. A surviving mutant labelled "hard to test" is a gap, not an equivalent.
 - Speed is part of writing the test: start with fake clocks, shared fixtures and no network. Time a new test file once (the runner's report or `suite-time`) before calling it done.
+
+## 5. A new mode into an existing pipeline
+
+Applies when a change adds a mode, flag or entry point to code that already works for the default mode. Examples: an "as of an earlier time" run through code that assumed "as of now"; user-supplied text that can carry the app's own output back in. Per-module tests with neighbours mocked each pass, and the bug sits at the seam, where one module's assumption about the mode meets another's.
+
+- **Mode contract.** The spec or PR carries a table: one row per mode-sensitive input and per observable side effect, including stages the diff leaves unchanged whose assumptions the mode could break (DB writes and deletes, sync or reconcile passes, caches, derived data, history or context loading, external calls). Columns: the input or effect, the new mode's required semantics, the test that pins it. A row with no test is a known gap, stated as such: filed in the project's tracker, and the PR names it. A reconcile or delete pass always gets its own row: absence from a read is evidence for a delete only when that read is complete and authoritative for the scope. A narrowed window, a partial page or a failed fetch makes "missing" mean "not read".
+
+  | Input or effect | Required semantics in the new mode | Pinning test |
+  |---|---|---|
+  | fetch window | bounded by the as-of time, not now | `fetch_respects_as_of` |
+  | reconcile-deletes pass | deletes only rows inside the fetched scope, and none after an incomplete fetch | `reconcile_keeps_rows_outside_scope` |
+  | history load | bounded by the as-of time | `history_excludes_later_turns` |
+
+- **Real-chain test.** At least one per new mode, driving the real chain end to end: the production stages, their order and their handoffs run unchanged; only external services are stubbed (network, the model or API client). The datastore is real or in-process, and real when the invariant depends on production SQL, constraints or transactions. Before trusting it, mutate one row's semantics (e.g. drop the as-of bound from one stage; for a destructive path, mutate that path's own guard). It must go red at the assertion that guards the mutated row, not at setup or an unrelated error, and green before and after the revert. Record which mutation in the PR.
+- **Every arm.** §4's every-arm and in-order rules apply to the new mode's whole chain, and the default mode's behaviour stays pinned.
+- **Reviewing.** A reviewer of a change that adds a mode looks for the table first. No table, or a mode-sensitive input or side effect with no row (touched by the diff or not), is a finding. Challenge each row's test: does it exercise the real stages where the row's behaviour depends on them?
+
+## 6. Tiers
+
+Which tier a test belongs to, what "contract test" means, the golden-fixture pattern, and the other test kinds (property, snapshot, smoke, human verification): see [references/test-tiers.md](references/test-tiers.md).
 
 ## Trigger
 
