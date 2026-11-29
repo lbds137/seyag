@@ -130,11 +130,50 @@ out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="printf '99\n'; exit 3" run --ok 90 2>"$tmp/
     && ok "plan CMD exit 3 with output 99: notes (exit 3), falls back to week_reserve (75)" \
     || bad "plan CMD exit 3: rc=$rc out=[$out] err=[$err]"
 t0=${EPOCHREALTIME/./}
-out=$(timeout 9 env CLAUDE_USAGE_WEEK_RESERVE_CMD='sleep 30; echo 99' HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+out=$(timeout 25 env CLAUDE_USAGE_WEEK_RESERVE_CMD='sleep 30; echo 99' HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 t1=${EPOCHREALTIME/./}; elapsed=$(( (t1 - t0) / 1000 )) # EPOCHREALTIME carries microseconds
-[ $rc = 1 ] && [ "$elapsed" -le 6500 ] && [ -z "$out" ] && [ "$err" = "$(wr_note 124 75 "$plan_fail75")" ] \
-    && ok "plan CMD 'sleep 30': the 5 s timeout cuts it (exit 124), verdict in ${elapsed}ms" \
+[ $rc = 1 ] && [ "$elapsed" -ge 4500 ] && [ "$elapsed" -le 20000 ] && [ -z "$out" ] && [ "$err" = "$(wr_note 124 75 "$plan_fail75")" ] \
+    && ok "plan CMD 'sleep 30': the default 5 s helper timeout cuts it (exit 124), verdict in ${elapsed}ms (4.5-20 s)" \
     || bad "plan CMD timeout: rc=$rc elapsed=${elapsed}ms err=[$err]"
+# CLAUDE_USAGE_CMD_TIMEOUT=1 (env-only knob): a helper that traps TERM survives the TERM, so the -k 1 KILL cuts it (exit 137).
+fixture 10 85 0
+t0=${EPOCHREALTIME/./}
+out=$(CLAUDE_USAGE_CMD_TIMEOUT=1 CLAUDE_USAGE_WEEK_RESERVE_CMD='trap "" TERM; sleep 30; echo 99' run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+t1=${EPOCHREALTIME/./}; elapsed=$(( (t1 - t0) / 1000 ))
+[ $rc = 1 ] && [ "$elapsed" -le 20000 ] && [ -z "$out" ] && [ "$err" = "$(wr_note 137 75 "$plan_fail75")" ] \
+    && ok "plan CMD traps TERM under CLAUDE_USAGE_CMD_TIMEOUT=1: the -k 1 KILL cuts it (exit 137), reserve falls back, in ${elapsed}ms" \
+    || bad "plan CMD TERM trap: rc=$rc elapsed=${elapsed}ms err=[$err]"
+# The helper timeout's argv: a PATH timeout shim records each call's arguments, then runs the real
+# timeout. Each value pins the seconds the bin passes (-k 1 <seconds>); unset, empty, zero, non-integer
+# and over-length values keep the 5 s default.
+REAL_TIMEOUT=$(command -v timeout)
+timeoutstub="$tmp/timeoutstub"; mkdir -p "$timeoutstub"
+cat > "$timeoutstub/timeout" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$TIMEOUT_MARK"
+exec "$REAL_TIMEOUT" "$@"
+EOF
+chmod +x "$timeoutstub/timeout"
+# timeout_argv_case <knob value | unset> <expected seconds>: the plan CMD's helper runs under the shim;
+# the mark must hold the exact line "-k 1 <seconds> bash -c echo 95". unset = the knob is not passed.
+timeout_argv_case() {
+    local v=$1 want=$2 mark="$tmp/timeout-mark" knob=() label
+    rm -f "$mark"
+    if [ "$v" = unset ]; then label="unset"; else knob=(CLAUDE_USAGE_CMD_TIMEOUT="$v"); label=$(printf "'%s'" "$v"); fi
+    fixture 10 85 0
+    env PATH="$timeoutstub:$PATH" TIMEOUT_MARK="$mark" REAL_TIMEOUT="$REAL_TIMEOUT" "${knob[@]}" CLAUDE_USAGE_WEEK_RESERVE_CMD='echo 95' HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --ok 90 >/dev/null 2>&1
+    grep -qxF -- "-k 1 $want bash -c echo 95" "$mark" 2>/dev/null \
+        && ok "CLAUDE_USAGE_CMD_TIMEOUT=$label: the plan helper runs as timeout -k 1 $want" \
+        || bad "CLAUDE_USAGE_CMD_TIMEOUT=$label: expected timeout -k 1 $want, mark=[$(cat "$mark" 2>/dev/null)]"
+}
+timeout_argv_case unset 5
+timeout_argv_case '' 5
+timeout_argv_case abc 5
+timeout_argv_case 0 5
+timeout_argv_case 000 5
+timeout_argv_case 00000001 1
+timeout_argv_case 000000001 5
+timeout_argv_case 7 7
 out=$(CLAUDE_USAGE_WEEK_RESERVE=90 CLAUDE_USAGE_WEEK_RESERVE_CMD='echo 99' run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=anthropic meter=5h 5h=10%<90% week=85%<99% source=api" ] \
     && ok "plan CMD wins over static CLAUDE_USAGE_WEEK_RESERVE=90 on success" \
@@ -431,11 +470,44 @@ out=$(run --help); rc=$?
     && [ "$(tail -n 1 <<< "$out")" = "default path stays silent." ] \
     && ok "--help: exit 2 with the header's usage block, ending on its last line (the sed range tracks the header)" || bad "--help (rc $rc): $out"
 
+# --wait's retry sleep (the only sleep in the bin) is observed by a PATH stub: it records its PID and
+# argument, then runs the real sleep 30 so --wait stays parked until wait_reaches_sleep stops it.
+sleepstub="$tmp/sleepstub"; mkdir -p "$sleepstub"
+REAL_SLEEP=$(command -v sleep)
+cat > "$sleepstub/sleep" <<'EOF'
+#!/bin/bash
+printf '%s %s\n' "$$" "$*" >> "$SLEEP_MARK"
+exec "$REAL_SLEEP" 30
+EOF
+chmod +x "$sleepstub/sleep"
+# wait_reaches_sleep: runs --wait with the stub first on PATH, polls for the mark (0.1 s steps, 20 s
+# cap, the real sleep), then kills the stub and --wait by PID. Echoes the mark's argument field, empty
+# when no retry sleep was reached. --wait's stderr lands in $tmp/wait-sleep.err.
+wait_reaches_sleep() {
+    local mark="$tmp/sleep-mark" errf="$tmp/wait-sleep.err" pid spid arg=""
+    rm -f "$mark"
+    env PATH="$sleepstub:$PATH" SLEEP_MARK="$mark" REAL_SLEEP="$REAL_SLEEP" HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait >/dev/null 2>"$errf" &
+    pid=$!
+    for _ in $(seq 1 200); do
+        [ -s "$mark" ] && break
+        kill -0 "$pid" 2>/dev/null || break
+        "$REAL_SLEEP" 0.1
+    done
+    # --wait first, then its parked sleep: the other order wakes the loop into a second stub sleep.
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+    if [ -s "$mark" ]; then
+        read -r spid arg < "$mark"
+        kill "$spid" 2>/dev/null
+    fi
+    printf '%s' "$arg"
+}
 # The reported bug: at 95-99% of the week, --wait returned at once. It must block now, and silence inner --ok stderr.
 fixture 10 97 0
-timeout 5 env HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait >/dev/null 2>"$tmp/wait-block.err"; rc=$?
-[ $rc = 124 ] && [ ! -s "$tmp/wait-block.err" ] \
-    && ok "week 97%: --wait blocks and silences inner --ok stderr" || bad "week 97%: --wait returned (rc $rc, err [$(cat "$tmp/wait-block.err")])"
+sleep_arg=$(wait_reaches_sleep)
+[ "$sleep_arg" = 120 ] && [ ! -s "$tmp/wait-sleep.err" ] \
+    && ok "week 97%: --wait reaches its 120 s retry sleep (blocks) and silences inner --ok stderr" \
+    || bad "week 97%: --wait sleep arg [$sleep_arg] (empty = no retry sleep within 20 s), err [$(cat "$tmp/wait-sleep.err")]"
 fixture 10 50 0
 out=$(timeout 5 env HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait 2>"$tmp/wait-wake.err"); rc=$?
 [ $rc = 0 ] && grep -q "week 50%" <<< "$out" \
@@ -561,10 +633,10 @@ out=$(CLAUDE_USAGE_WEEK_RESERVE=7x run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "
     && ok "z.ai lane with a bad shared CLAUDE_USAGE_WEEK_RESERVE: the shared note then the z.ai verdict" \
     || bad "z.ai shared static 7x: rc=$rc out=[$out] err=[$err]"
 z0=${EPOCHREALTIME/./}
-out=$(timeout 9 env CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD='sleep 30; echo 99' HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --ok 90 2>"$tmp/err"); rc=$?
+out=$(timeout 25 env CLAUDE_USAGE_CMD_TIMEOUT=1 CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD='sleep 3; echo 99' HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --ok 90 2>"$tmp/err"); rc=$?
 z1=${EPOCHREALTIME/./}; zelapsed=$(( (z1 - z0) / 1000 )); err=$(cat "$tmp/err") # EPOCHREALTIME carries microseconds
-[ $rc = 1 ] && [ "$zelapsed" -le 6500 ] && [ -z "$out" ] && [ "$err" = "$(zwr_note 124 75 "$zai_fail75")" ] \
-    && ok "z.ai CMD 'sleep 30': the 5 s timeout cuts it (exit 124), verdict in ${zelapsed}ms" \
+[ $rc = 1 ] && [ "$zelapsed" -ge 900 ] && [ "$zelapsed" -le 20000 ] && [ -z "$out" ] && [ "$err" = "$(zwr_note 124 75 "$zai_fail75")" ] \
+    && ok "z.ai CMD 'sleep 3': CLAUDE_USAGE_CMD_TIMEOUT=1 cuts it (exit 124), verdict in ${zelapsed}ms" \
     || bad "z.ai CMD timeout: rc=$rc elapsed=${zelapsed}ms err=[$err]"
 out=$(CLAUDE_USAGE_WEEK_RESERVE=90 CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD='exit 3' run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "$(zwr_note 3 90 "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=85%<90% source=api")" ] \
@@ -1735,12 +1807,21 @@ gates_write 'echo "CLAUDE_USAGE_WEEK_RESERVE=$MY_KEEP"'
 out=$(MY_KEEP=88 run --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$(posture_line "" 88 80 50%)" ] \
     && ok "gates file sees the caller's environment (MY_KEEP=88)" || bad "gates env visible: rc=$rc out=[$out] err=[$err]"
-# Over the 5 s timeout: one failed note, and the environment's gates keep working.
-gates_write 'sleep 10'
-out=$(CLAUDE_USAGE_WEEK_RESERVE=85 run --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+# Over the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT=1): one failed note, and the environment's gates keep working.
+gates_write 'sleep 3'
+out=$(CLAUDE_USAGE_CMD_TIMEOUT=1 CLAUDE_USAGE_WEEK_RESERVE=85 run --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 0 ] && [ "$out" = "$(posture_line "" 85 80 50%)" ] \
     && grep -q 'gates file .* failed (exit 124)' <<< "$err" \
-    && ok "gates file 'sleep 10': exit 124 note, the env's reserve 85 still applies" || bad "gates timeout: rc=$rc out=[$out] err=[$err]"
+    && ok "gates file 'sleep 3' under CLAUDE_USAGE_CMD_TIMEOUT=1: exit 124 note, the env's reserve 85 still applies" || bad "gates timeout: rc=$rc out=[$out] err=[$err]"
+# The gates file's helper runs under the same knob: CLAUDE_USAGE_CMD_TIMEOUT=2 reaches its timeout argv.
+gates_write 'echo CLAUDE_USAGE_WEEK_RESERVE=95'
+fixture 10 50 0
+rm -f "$tmp/timeout-mark"
+env PATH="$timeoutstub:$PATH" TIMEOUT_MARK="$tmp/timeout-mark" REAL_TIMEOUT="$REAL_TIMEOUT" CLAUDE_USAGE_CMD_TIMEOUT=2 HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --posture >/dev/null 2>&1
+grep -qxF -- "-k 1 2 $gates_path" "$tmp/timeout-mark" 2>/dev/null \
+    && ok "gates file under CLAUDE_USAGE_CMD_TIMEOUT=2: the helper runs as timeout -k 1 2 <gates file>" \
+    || bad "gates file timeout argv: mark=[$(cat "$tmp/timeout-mark" 2>/dev/null)]"
+gates_rm
 # A non-zero exit applies nothing, whatever the file printed.
 gates_write 'echo CLAUDE_USAGE_WEEK_RESERVE=95' 'exit 3'
 out=$(run --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
@@ -1885,6 +1966,15 @@ out=$(CLAUDE_USAGE_WEEK_STOP_CMD='echo 0' CLAUDE_USAGE_WEEK_STOP=85 run --postur
 [ $rc = 0 ] && [ "$out" = "$(posture_line "" 75 85 50%)" ] \
     && [ "$err" = "claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit 0); week stop falls back to week_stop (85)" ] \
     && ok "CLAUDE_USAGE_WEEK_STOP_CMD='echo 0': unusable, notes and falls back to the static 85" || bad "WEEK_STOP_CMD 0: rc=$rc out=[$out] err=[$err]"
+# CLAUDE_USAGE_CMD_TIMEOUT=1: a stop helper slower than the knob is cut (exit 124); the default stop 80 applies.
+fixture 10 50 0
+t0=${EPOCHREALTIME/./}
+out=$(CLAUDE_USAGE_CMD_TIMEOUT=1 CLAUDE_USAGE_WEEK_STOP_CMD='sleep 3; echo 50' run --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+t1=${EPOCHREALTIME/./}; elapsed=$(( (t1 - t0) / 1000 ))
+[ $rc = 0 ] && [ "$elapsed" -le 20000 ] && [ "$out" = "$(posture_line "" 75 80 50%)" ] \
+    && [ "$err" = "claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit 124); week stop falls back to week_stop (80)" ] \
+    && ok "CLAUDE_USAGE_WEEK_STOP_CMD 'sleep 3' under CLAUDE_USAGE_CMD_TIMEOUT=1: exit 124 note, stop falls back to 80, in ${elapsed}ms" \
+    || bad "WEEK_STOP timeout: rc=$rc elapsed=${elapsed}ms out=[$out] err=[$err]"
 gates_rm
 # --wait follows the gates file (each inner --ok re-reads it): at week 85%, which fails the
 # default 75, the file's reserve 95 lets --wait return at once; without the file it blocks.
@@ -1894,8 +1984,9 @@ out=$(timeout 5 env HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-
 [ $rc = 0 ] && grep -q "week 85%" <<< "$out" \
     && ok "gates file reserve 95: --wait at week 85% returns at once (rc 0)" || bad "gates --wait: rc=$rc out=[$out]"
 gates_rm
-timeout 5 env HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait >/dev/null 2>&1; rc=$?
-[ $rc = 124 ] && ok "no gates file (control): --wait at week 85% blocks past 5 s (rc 124)" || bad "gates --wait control: rc=$rc"
+sleep_arg=$(wait_reaches_sleep)
+[ "$sleep_arg" = 120 ] && ok "no gates file (control): --wait at week 85% blocks: reaches the 120 s retry sleep" \
+    || bad "gates --wait control: sleep arg [$sleep_arg] (empty = no retry sleep within 20 s)"
 
 # z.ai lane: its own reserve resolver and week figure.
 route_zai
