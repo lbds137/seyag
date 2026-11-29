@@ -13,7 +13,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Chores
 - **cloud-guard:** vendor the canonical cloud-guard into `.claude/hooks` for this repo's own sessions (repo-local, not part of the installed plugin) with SessionStart/UserPromptSubmit/PreToolUse registrations, no-ops off the VM (TASK-285) (#491)
-- **release fold:** TASK-285 Done with its AC naming upstream deck-platform d2887a5e; .claude/hooks/README.md says vendored task IDs point upstream; test-tiers.md's SKILL.md references become relative links (#492)
+- **release fold:** TASK-285 Done with its AC naming the canonical upstream at d2887a5e; .claude/hooks/README.md says vendored task IDs point upstream; test-tiers.md's SKILL.md references become relative links (#492)
 
 ### Tests
 - **fixup-push probe:** resets by snapshot restore (54.0 s → 35.2 s wall at load 8–10) (#485)

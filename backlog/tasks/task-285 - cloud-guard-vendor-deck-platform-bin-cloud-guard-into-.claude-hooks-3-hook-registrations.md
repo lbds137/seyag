@@ -22,7 +22,7 @@ Peer ask 11-29 from the canonical repo (TASK-383 L3 upstream, deck-platform d288
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Vendored body byte-identical to upstream deck-platform d2887a5e (sha256 checked in a probe)
+- [x] #1 Vendored body byte-identical to the canonical upstream at d2887a5e (sha256 checked in a probe)
 - [x] #2 Three registrations wired; a local (non-remote) session runs no guard process
 - [x] #3 Probe covers deny on gate refusal, allow unlock, compact/resume keep grant
 - [x] #4 Docs note: a cloud session on a tree without the registrations runs unguarded
