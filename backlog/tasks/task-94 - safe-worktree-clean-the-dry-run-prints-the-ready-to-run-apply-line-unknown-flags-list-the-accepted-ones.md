@@ -1,10 +1,11 @@
 ---
 id: TASK-94
 title: 'safe-worktree-clean: the dry run prints the ready-to-run apply line; unknown flags list the accepted ones'
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-22T17:10:00Z'
+updated_date: '2026-11-29T23:58:00Z'
 labels:
   - worktrees
 dependencies: []
@@ -30,3 +31,9 @@ Probes:
 - the printed line, run verbatim, applies the same plan;
 - `--dry-run` exits 2 and names the accepted flags.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Done 2026-11-29 in #497 (merge 5945c0f). The text dry run prints ready-to-run `apply on the owner's yes for plan <id>: …`, `scoped dry run first (…)`, `remove the SAFE ones: …` and `--apply-eligible` lines, plus sweep forms; each starts with the bare tool name and every argument is %q-quoted. An arg error prints a 2-line usage instead of the accepted-flag list the fix asked for, and the usage line names them. `--dry-run` gets a hint, and a bare-name `--only` gets a did-you-mean. Reviews: council (openai) as the cross-family fallback (two fixes) and claude-review PASS. A cross-family pass is still owed. claude-review's six lows (probe gaps for the eligible, --all and --base lines; eligible-line wording; no sweep eligible line; header space at :131; short_usage keyed to line 5; sweep text coupling) ride the next safe-worktree-clean PR.
+<!-- SECTION:NOTES:END -->
