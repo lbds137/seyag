@@ -5,13 +5,13 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.246 - 2026-11-29
 
 ### Bug Fixes
-- **worktree-gitfile-check:** an unreadable `.git` refuses with its own "not readable" reason without also leaking bash's open-error line on stderr
+- **worktree-gitfile-check:** an unreadable `.git` refuses with its own "not readable" reason without also leaking bash's open-error line on stderr (#478)
 
 ### Improvements
-- **worktree-gitfile-check:** a clean gitfile is judged by one builtin `read -d ''` instead of `wc -c`/`wc -l`/`tr` forks, and rule 3's `dirname`/`basename` calls become parameter expansions; oversize, NUL and unreadable files still take the old path, so every refusal reason is unchanged (execs per call 23 → 7; one call 94–134 → 43–53 ms, 20-call batches; apply-hold probe 100.8 → 86.8 s, means of 3 alternating serial runs)
+- **worktree-gitfile-check:** a clean gitfile is judged by one builtin `read -d ''` instead of `wc -c`/`wc -l`/`tr` forks, and rule 3's `dirname`/`basename` calls become parameter expansions; oversize, NUL and unreadable files still take the old path, so every refusal reason is unchanged (execs per call 23 → 7; one call 94–134 → 43–53 ms, 20-call batches; apply-hold probe 100.8 → 86.8 s, means of 3 alternating serial runs) (#478)
 
 ### Tests
-- **worktree-gitfile-check probe:** rows for NUL-plus-oversize, an exactly-4096-byte file, an unreadable `.git` and an empty nested gitfile, each passing on the old and new code
+- **worktree-gitfile-check probe:** rows for NUL-plus-oversize, an exactly-4096-byte file, an unreadable `.git` and an empty nested gitfile, each passing on the old and new code (#478)
 
 ## 0.3.245 - 2026-11-28
 
