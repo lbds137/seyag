@@ -347,8 +347,10 @@ expect_opt 1 "$wk98 extra=off (stale) source=api" "extra-usage: TTL 3600, an 11m
 extra_raw 10 98 '{"is_enabled": true, "spend_limit_reached": false}' "$usd0"; touch -d "@$(($(date +%s) - 540))" "$tmp/claude-statusline/usage.json"
 expect_opt 0 "claude-usage: --ok pass lane=anthropic meter=plan 5h=10%<90% week=98%>=75% extra=\$100.00 left of \$100.00 (extra usage bills only at 100%) source=api" "extra-usage: TTL 3600, a 9m cache passes" CLAUDE_USAGE_TTL=3600 SYG_EXTRA_USAGE_BUDGET_USD=100
 # --wait inherits the opt-in: at week 98% with extra usage on it returns at once.
+# "Returns at once" --wait rows run under a 25 s watchdog: a blocked --wait parks in its 120 s retry sleep, so
+# 25 s still separates the two, where a 5 s watchdog times out under suite load (rc 124).
 extra_raw 10 98 '{"is_enabled": true, "spend_limit_reached": false}' "$usd0"
-out=$(timeout 5 env CLAUDE_USAGE_EXTRA_OK=1 SYG_EXTRA_USAGE_BUDGET_USD=100 HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait 2>/dev/null); rc=$?
+out=$(timeout 25 env CLAUDE_USAGE_EXTRA_OK=1 SYG_EXTRA_USAGE_BUDGET_USD=100 HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait 2>/dev/null); rc=$?
 [ $rc = 0 ] && grep -q "week 98%" <<< "$out" && ok "extra-usage: --wait returns at once when opted in" || bad "extra-usage --wait: rc=$rc out=[$out]"
 
 # The balance suffix and budget gate (SYG_EXTRA_USAGE_BUDGET_CMD / SYG_EXTRA_USAGE_BUDGET_USD):
@@ -511,7 +513,7 @@ sleep_arg=$(wait_reaches_sleep)
     && ok "week 97%: --wait reaches its 120 s retry sleep (blocks) and silences inner --ok stderr" \
     || bad "week 97%: --wait sleep arg [$sleep_arg] (empty = no retry sleep within 20 s), err [$(cat "$tmp/wait-sleep.err")]"
 fixture 10 50 0
-out=$(timeout 5 env HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait 2>"$tmp/wait-wake.err"); rc=$?
+out=$(timeout 25 env HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait 2>"$tmp/wait-wake.err"); rc=$?
 [ $rc = 0 ] && grep -q "week 50%" <<< "$out" \
     && [ "$(cat "$tmp/wait-wake.err")" = "claude-usage: --ok pass lane=anthropic meter=5h 5h=10%<50% week=50%<75% source=api" ] \
     && ok "week 50%: --wait returns with the line and one wake verdict on stderr" || bad "week 50%: --wait (rc $rc): out=[$out] err=[$(cat "$tmp/wait-wake.err")]"
@@ -663,7 +665,7 @@ for bad_zai_static in 0 100; do
         && ok "z.ai static CLAUDE_USAGE_ZAI_WEEK_RESERVE=$bad_zai_static: ignored with the note, week_reserve (75) gates" \
         || bad "z.ai static $bad_zai_static: rc=$rc out=[$out] err=[$err]"
 done
-out=$(timeout 5 env CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD='echo 98' HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait 2>"$tmp/wait-zai.err"); rc=$?
+out=$(timeout 25 env CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD='echo 98' HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait 2>"$tmp/wait-zai.err"); rc=$?
 [ $rc = 0 ] && grep -q "z.ai-routed" <<< "$out" \
     && [ "$(cat "$tmp/wait-zai.err")" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<50% week=85%<98% source=api" ] \
     && ok "z.ai --wait at week 85% with CMD='echo 98': returns at once with 98% wake verdict" \
@@ -690,7 +692,7 @@ out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 zai_stub api 10 10
 run --ok 90 2>/dev/null; [ $? = 0 ] && ok "z.ai-routed, week 99%: --ok passes" || bad "z.ai-routed, week 99%: --ok should pass"
 CLAUDE_USAGE_MODEL=claude-fable-5-1 HOME="$tmp" XDG_CACHE_HOME="$tmp" "$CU" --ok 90 2>/dev/null; [ $? = 0 ] && ok "z.ai-routed, Fable cap 100%: --ok passes" || bad "z.ai-routed, Fable cap: --ok should pass"
-out=$(timeout 5 env HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait 2>/dev/null); rc=$?
+out=$(timeout 25 env HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait 2>/dev/null); rc=$?
 [ $rc = 0 ] && grep -q "z.ai-routed" <<< "$out" && ok "z.ai-routed: --wait returns at once with the note" || bad "z.ai-routed: --wait (rc $rc): $out"
 out=$(run); grep -q "z.ai-routed" <<< "$out" && ok "z.ai-routed: plain line carries the note" || bad "z.ai-routed: plain line missing note: $out"
 run --json | jq -e '.routed == 1' >/dev/null && ok "z.ai-routed: --json reports routed:1" || bad "z.ai-routed: --json routed flag"
@@ -1982,7 +1984,7 @@ gates_rm
 # default 75, the file's reserve 95 lets --wait return at once; without the file it blocks.
 fixture 10 85 0
 gates_print 'CLAUDE_USAGE_WEEK_RESERVE=95'
-out=$(timeout 5 env HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait 2>/dev/null); rc=$?
+out=$(timeout 25 env HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --wait 2>/dev/null); rc=$?
 [ $rc = 0 ] && grep -q "week 85%" <<< "$out" \
     && ok "gates file reserve 95: --wait at week 85% returns at once (rc 0)" || bad "gates --wait: rc=$rc out=[$out]"
 gates_rm
