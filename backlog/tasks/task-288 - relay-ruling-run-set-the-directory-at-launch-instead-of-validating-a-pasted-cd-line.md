@@ -1,13 +1,13 @@
 ---
 id: TASK-288
 title: 'relay-ruling --run: set the directory at launch instead of validating a pasted cd line'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-29T14:34:00Z'
 labels:
   - bin
   - owner-decision
-  - deferred
 dependencies: []
 priority: medium
 ordinal: 288000
