@@ -5,8 +5,8 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.248 - 2026-11-29
 
 ### Features
-- **testing-discipline skill:** §5 "A new mode into an existing pipeline": the spec or PR carries a mode-contract table (one row per mode-sensitive input and side effect, the new mode's semantics, the pinning test; a reconcile or delete pass always gets a row), at least one real-chain test per new mode shown red at the guarding assertion under a deliberate mutation, and a reviewer check that a missing table or row is a finding (TASK-280) (#PRNUM)
-- **testing-discipline skill:** new `references/test-tiers.md`: Clemson's five tiers (table between `test-tiers` markers for a later sync guard), which tier suits which logic, "contract" means two parties, the golden-fixture producer/consumer pattern, a primary-guarantee tier list, and property, snapshot, smoke and human-verification kinds, per-tier triggers and a definition of done (TASK-281; the classifier, sync guard and distribution command are TASK-283) (#PRNUM)
+- **testing-discipline skill:** §5 "A new mode into an existing pipeline": the spec or PR carries a mode-contract table (one row per mode-sensitive input and side effect, the new mode's semantics, the pinning test; a reconcile or delete pass always gets a row), at least one real-chain test per new mode shown red at the guarding assertion under a deliberate mutation, and a reviewer check that a missing table or row is a finding (TASK-280) (#481)
+- **testing-discipline skill:** new `references/test-tiers.md`: Clemson's five tiers (table between `test-tiers` markers for a later sync guard), which tier suits which logic, "contract" means two parties, the golden-fixture producer/consumer pattern, a primary-guarantee tier list, and property, snapshot, smoke and human-verification kinds, per-tier triggers and a definition of done (TASK-281; the classifier, sync guard and distribution command are TASK-283) (#481)
 
 ## 0.3.247 - 2026-11-29
 
