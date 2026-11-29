@@ -22,7 +22,9 @@ header names the owner by SYG_OWNER_NAME (default "The owner").
   --run CMD         the ready command for a destructive or gated step (delete, deploy, merge, force):
                     one line, no secret-shaped token (a git SHA or UUID is fine), the `cd` target a literal absolute
                     path to an existing directory, followed by exactly `&&` at the top level (not ; || | or a
-                    background &); after a cd, $( ), backticks, { } and similar are refused as too complex. Every
+                    background &); after a cd, $( ), backticks, { }, backslashes, if/while/time and similar are refused as too
+                    complex, and so is a second cd (the check guards the starting directory, not commands that
+                    change their own). Every
                     command word (after ; & && | ||, past VAR= prefixes) found by the owner's login shell in
                     one `bash -lc` call: a typo guard, not a safety check. The relay then says it is not their
                     consent and the recipient puts the line in its needs-owner section (named by
@@ -278,6 +280,10 @@ def local_time(ts):
 # anywhere outside single quotes, the rest only outside all quotes (inside "..." they are literal text).
 COMPLEX_EXPANDING = ("$(", "`")
 COMPLEX = COMPLEX_EXPANDING + ("<(", ">(", "[[", ";;", "$'")
+# A segment starting with one of these is a compound command or wraps a pipeline: its inner ; and & are not
+# top-level operators, so the scan cannot follow it.
+RESERVED_WORDS = ("if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until", "do",
+                  "done", "function", "time", "coproc", "!", "{", "}", "[[", "]]")
 
 
 def scan_run(cmd, refuse_complex=False):
@@ -337,6 +343,8 @@ def scan_run(cmd, refuse_complex=False):
             mode = c
             cur.append(c)
         elif c == "\\":
+            if refuse_complex:
+                beyond("\\")  # an escaped & # ; > or space changes what the scan would read as an operator
             cur.append(cmd[i:i + 2])
             i += 2
             continue
@@ -378,6 +386,21 @@ def seg_words(text):
         die("--run does not parse as one shell line (unbalanced quotes?)")
 
 
+def has_unquoted(text, chars):
+    """True when one of chars occurs in text outside single and double quotes (no backslash handling: a
+    strict line has none outside quotes)."""
+    mode = None
+    for c in text:
+        if mode:
+            if c == mode:
+                mode = None
+        elif c in "'\"":
+            mode = c
+        elif c in chars:
+            return True
+    return False
+
+
 def check_run(cmd, any_cwd):
     if "\n" in cmd or "\r" in cmd:
         die("--run must be one line")
@@ -388,15 +411,18 @@ def check_run(cmd, any_cwd):
         die("--run is empty")
     if any(not GIT_SHA.fullmatch(m.group(0)) for m in SECRETISH.finditer(cmd)):
         die("--run holds a secret-shaped token (32+ key characters); never put a secret in a ! line")
-    segs, ops = scan_run(cmd, refuse_complex=bool(re.match(r"cd(\s|$)", cmd)))
+    strict = bool(re.match(r"cd[ \t]", cmd))
+    segs, ops = scan_run(cmd, refuse_complex=strict)
     first = seg_words(segs[0]) if cmd[:1] != "(" else []
     if first[:1] == ["cd"]:
+        if not strict:  # cd'' /x, "cd" /x, \cd /x: bash runs a cd, but the strict scan did not
+            die("--run starting with cd needs `cd /ABSOLUTE/PATH && COMMAND`")
         # The cd must be a literal absolute path followed by exactly && at the top level, and no top-level &
         # before the first ; may background it.
         if len(first) != 2 or not first[1].startswith("/"):
             die("--run starting with cd needs `cd /ABSOLUTE/PATH && COMMAND`")
-        if any(ch in first[1] for ch in "$`~*?["):
-            die("--run: the cd target must be a literal absolute path (no $ ~ or glob)")
+        if any(ch in first[1] for ch in "$`~*?[{}") or has_unquoted(segs[0], "<>"):
+            die("--run: the cd target must be a literal absolute path (no $ ~ glob, brace or redirect)")
         if len(segs) < 2 or not segs[1].strip() or not ops or ops[0] != ("&&", 0):
             die("--run starting with cd needs `cd /ABSOLUTE/PATH && COMMAND`")
         if not os.path.isdir(first[1]):
@@ -420,6 +446,11 @@ def check_run(cmd, any_cwd):
             words = words[1:]
         if not words:
             die("--run has an empty command (a stray ; or && ?)")
+        if strict and words[0] in RESERVED_WORDS + ("eval", "source", "."):
+            die(f"--run: {words[0]} is beyond this check; simplify the line or pass --any-cwd")
+        if strict and (words[0] in ("cd", "pushd", "popd")
+                       or (words[0] in ("builtin", "command") and words[1:2] == ["cd"])):
+            die("--run: a second cd moves the command out of the first cd's directory; use one cd")
         names.append(words[0])
     # One login shell checks every command word. A login profile may print to stdout, so the verdict is a
     # line carrying this call's nonce (a profile cannot forge it), not the whole output.

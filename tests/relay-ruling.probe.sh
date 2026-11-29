@@ -221,6 +221,26 @@ run --to alpha --quote "Ship it after the gate" --run 'cd /tmp && echo "fix [[x]
 [ "$rc" = 0 ] && ok "--run: [[ ;; <( inside double quotes are literal text, accepted" || bad "dq literals (rc $rc: $out $err)"
 refuse_run "--run: a cd target with a variable refuses" "literal absolute path" --run 'cd /tmp/$HOME && ls' --in delta
 refuse_run "--run: a cd target with a glob refuses" "literal absolute path" --run 'cd /tm* && ls' --in delta
+# Round 3 (council review 2): constructs the scan cannot follow, and cd forms the raw regex missed.
+refuse_run "--run: an escaped >& is beyond the check" "beyond this check" --run 'cd /tmp && echo \>& pwd' --in delta
+refuse_run "--run: an escaped space before # is beyond the check" "beyond this check" --run 'cd /tmp && echo x\ #tag & pwd' --in delta
+refuse_run "--run: if/fi hides its ; from the scan" "if is beyond this check" --run 'cd /tmp && if true; then pwd; fi & pwd' --in delta
+refuse_run "--run: while loop is beyond the check" "while is beyond this check" --run 'cd /tmp && while true; do pwd; done' --in delta
+refuse_run "--run: time wraps a pipeline, beyond the check" "time is beyond this check" --run 'cd /tmp && time ls' --in delta
+refuse_run "--run: a second cd refuses" "a second cd" --run 'cd /tmp && cd / && pwd' --in delta
+refuse_run "--run: a second cd in a subshell refuses" "a second cd" --run 'cd /tmp && (cd /; pwd)' --in delta
+refuse_run "--run: pushd after the cd refuses" "a second cd" --run 'cd /tmp && pushd / && pwd' --in delta
+refuse_run "--run: builtin cd after the cd refuses" "a second cd" --run 'cd /tmp && builtin cd / && pwd' --in delta
+refuse_run "--run: eval after the cd is beyond the check" "eval is beyond this check" --run "cd /tmp && eval 'cd /'; pwd" --in delta
+refuse_run "--run: cd'' is a cd the raw match missed" "cd /ABSOLUTE/PATH" --run "cd'' /tmp && echo \"\$(cd /; pwd)\"" --in delta
+refuse_run "--run: a quoted cd word needs the plain form" "cd /ABSOLUTE/PATH" --run '"cd" /tmp && pwd' --in delta
+mkdir -p "$t/ce/a>out" "$t/ce/{1..1}"
+refuse_run "--run: a redirect in the cd target refuses" "literal absolute path" --run "cd $t/ce/a>out && pwd" --in delta
+refuse_run "--run: a brace in the cd target refuses" "literal absolute path" --run "cd $t/ce/{1..1} && pwd" --in delta
+for line in 'cd /tmp && echo "a\"b"' "cd /tmp && echo 'a\\b'" 'cd "/tmp" && pwd'; do
+  run --to alpha --quote "Ship it after the gate" --run "$line" --in delta --transcript "$T"
+  [ "$rc" = 0 ] && ok "--run accepts: $line" || bad "--run accepts: $line (rc $rc: $out $err)"
+done
 for line in "cd /tmp && ls; (pwd)& pwd" "cd /tmp && ls 2>&1; ls >&2" "cd /tmp && ls &>/dev/null" "cd /tmp && echo x#y" \
             "cd /tmp && git log --format='%h;%s' | cat" 'cd /tmp && echo "a && b"; true' "cd /tmp && pwd |& cat" \
             "cd /tmp && ls # trailing comment" "cd /tmp && (ls; true;) && pwd"; do
@@ -246,6 +266,16 @@ for line in "cd /tmp && pwd" "cd /tmp && pwd; pwd" "cd /tmp && pwd | cat" "cd /t
   [ -z "$(oracle_pwds "$line")" ] || oracle_bad="$oracle_bad [$line]"
 done
 [ -z "$oracle_bad" ] && [ "$oracle_n" -gt 8 ] && ok "bash oracle: all $oracle_n accepted pwd lines run in /tmp" || bad "bash oracle (accepted $oracle_n):$oracle_bad"
+# The converse: lines relay-ruling must refuse really would run a command outside /tmp under bash.
+oracle_bad=""; oracle_n=0
+for line in 'cd /tmp && echo \>& pwd' 'cd /tmp && echo x\ #tag & pwd' 'cd /tmp && if true; then pwd; fi & pwd' \
+            'cd /tmp && cd / && pwd'; do
+  run --to alpha --quote "Ship it after the gate" --run "$line" --in delta --transcript "$T"
+  [ "$rc" = 2 ] || oracle_bad="$oracle_bad [accepted: $line]"
+  [ -n "$(oracle_pwds "$line")" ] || oracle_bad="$oracle_bad [stays in /tmp: $line]"
+  oracle_n=$((oracle_n + 1))
+done
+[ -z "$oracle_bad" ] && ok "bash oracle: all $oracle_n refused lines would leave /tmp" || bad "bash oracle refusals:$oracle_bad"
 # One login shell for all command words: a noisy profile prints on stdout. Only the word check counts
 # (it carries the RELAY-RULING-MISSING marker); the owner's login profile may run its own bash scripts.
 real_bash=$(command -v bash)
