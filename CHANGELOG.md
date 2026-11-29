@@ -5,11 +5,11 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.247 - 2026-11-29
 
 ### Improvements
-- **security-sweep skill:** an asked dismissal quotes the flagged line and what makes it safe, file:line; an ask "same as #N" quotes both alerts' sink and taint sources and shows that #N's justifying fact still holds, otherwise it is a new alert
-- **backlog-md skill:** the next unit comes from the first non-empty priority bucket sorted by ordinal (the CLI's unfiltered default sorts ordinal first); a changed ordinal is an owner-placed rank
+- **security-sweep skill:** an asked dismissal quotes the flagged line and what makes it safe, file:line; an ask "same as #N" quotes both alerts' sink and taint sources and shows that #N's justifying fact still holds, otherwise it is a new alert (#479)
+- **backlog-md skill:** the next unit comes from the first non-empty priority bucket sorted by ordinal (the CLI's unfiltered default sorts ordinal first); a changed ordinal is an owner-placed rank (#479)
 
 ### Chores
-- **CHANGELOG:** the 0.3.246 Tests line no longer claims the unreadable-`.git` row passes on the old code
+- **CHANGELOG:** the 0.3.246 Tests line no longer claims the unreadable-`.git` row passes on the old code (#479)
 
 ## 0.3.246 - 2026-11-29
 
