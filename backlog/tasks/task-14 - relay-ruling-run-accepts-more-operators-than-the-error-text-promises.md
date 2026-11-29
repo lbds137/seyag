@@ -22,3 +22,9 @@ prefix although the error text promises `&&`. The owner pastes the produced line
 shell, so `;`/`&` would run the command in the wrong directory. Require exactly ` && `. Fold
 in the review note about running in one login shell.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-11-29 (Seyag B): PR #490 hardened the cd-line validator over six review rounds; each found a new bypass class. The owner promoted TASK-288 (directory set by construction), which supersedes this fix; #490 is held as a draft and is reworked under TASK-288. Close this when that PR merges.
+<!-- SECTION:NOTES:END -->

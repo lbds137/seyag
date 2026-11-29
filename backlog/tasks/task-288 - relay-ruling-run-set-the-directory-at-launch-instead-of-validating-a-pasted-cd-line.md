@@ -1,7 +1,7 @@
 ---
 id: TASK-288
 title: 'relay-ruling --run: set the directory at launch instead of validating a pasted cd line'
-status: Deferred
+status: To Do
 assignee: []
 created_date: '2026-11-29T14:34:00Z'
 labels:
@@ -24,4 +24,6 @@ Structural fix: relay-ruling takes the directory and the command separately, and
 
 <!-- SECTION:NOTES:BEGIN -->
 Deferred 2026-11-29 (Seyag B), filed with TASK-14's PR. Promote when: the owner wants the `!` line shape changed, or a real wrong-directory run is traced to a line the validator accepted.
+
+Promoted 2026-11-29 by the owner (AskUserQuestion, over "narrow and document" and "fresh implementer"), after PR #490's sixth review round. That round found the validator still bypassed: under bash 5.3, `"${ cd /; }"` runs a cd in the current shell, and `mapfile -C 'cd / #'` evaluates a quoted string (both reproduced locally on bash 5.3.15). Rework #490 (draft, branch worktree-agent-b14) so relay-ruling sets the directory by construction (e.g. `--run-in DIR -- CMD`, printing a line that cannot start elsewhere), keeping #490's reusable parts: one `bash -lc` word check with a nonce, and the bash oracles in the probe.
 <!-- SECTION:NOTES:END -->
