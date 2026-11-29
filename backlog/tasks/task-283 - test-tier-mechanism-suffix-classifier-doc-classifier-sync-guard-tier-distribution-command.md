@@ -3,8 +3,9 @@ id: TASK-283
 title: >-
   test-tier mechanism: suffix classifier, doc/classifier sync guard,
   tier-distribution command
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-29T08:48:00Z'
 labels:
   - skills
