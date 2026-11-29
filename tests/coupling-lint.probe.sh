@@ -15,7 +15,7 @@ ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
 TOKENS=('gdrive' 'lbds137' 'Lila' \
-  'deck-sessions' 'deck-platform' 'deck-doctor' 'claude-attach-cmd')
+  'deck-sessions' 'deck-platform' 'deck platform' 'deck-doctor' 'claude-attach-cmd')
 PATHSPEC=(':(exclude)tests/coupling-lint.probe.sh' ":(exclude)$ALLOW")
 SEP=$'\x1f'   # token/path key separator; never occurs in a repo path
 
