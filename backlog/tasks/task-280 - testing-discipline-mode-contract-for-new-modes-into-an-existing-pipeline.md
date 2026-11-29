@@ -1,10 +1,10 @@
 ---
 id: TASK-280
 title: 'testing-discipline: mode contract for a new mode into an existing pipeline'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-28T23:39:58Z'
-updated_date: '2026-11-29T09:20:00Z'
+updated_date: '2026-11-29T10:40:00Z'
 labels:
   - skills
 dependencies: []
@@ -36,7 +36,7 @@ Promote when: the first A-lane batch after the 2026-11-29 01:00 reset, after TAS
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 the skill carries the mode-contract table rule, with the seam-not-module reason in one sentence
-- [ ] #2 the review agent's check challenges a new mode whose PR has no table or is missing rows
+- [x] #2 the review agent's check challenges a new mode whose PR has no table or is missing rows
 - [x] #3 the real-chain, mutation-shown-red test rule is in the skill
 - [x] #4 probes green; no project-specific text (coupling lint)
 - [x] #5 the requesting session is told the version it shipped in
@@ -46,4 +46,6 @@ Promote when: the first A-lane batch after the 2026-11-29 01:00 reset, after TAS
 
 <!-- SECTION:NOTES:BEGIN -->
 0.3.248 (#481) shipped §5; Tzurot told (with a paste line for its own CI review prompt). AC #2 waits on lane B's delegation reviewer-brief clause; close on its merge.
+
+AC 2 shipped in #482 (9406261, lane B): delegation reviewer brief checks the mode-contract table. Release line folds into the next lane-A release; tell Tzurot that version.
 <!-- SECTION:NOTES:END -->
