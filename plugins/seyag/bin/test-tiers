@@ -1,0 +1,300 @@
+#!/usr/bin/env -S python3 -I -B
+"""test-tiers: classify test files into tiers by filename suffix, report per-package tier counts, and check a doc's tier table against the tier list.
+
+  test-tiers classify [--map MAP] [--tiers LIST] PATH...
+      One line per PATH on stdout: TIER<TAB>PATH, or -<TAB>PATH when no suffix matches (not a test file). Exit 0.
+  test-tiers report [--map MAP] [--tiers LIST] [--repo DIR] [--stdin]
+      Per-package tier distribution, report only, exit 0. Paths come from `git -C DIR ls-files -z` (DIR
+      defaults to the current directory), or with --stdin from newline-separated paths on stdin (blank lines
+      ignored; --stdin wins over --repo). Only paths the classifier matches are counted. A git failure exits 2.
+  test-tiers check --doc FILE [--tiers LIST]
+      Compare the tier names in the doc's marker table with the tier list. The table is the rows between
+      <!-- test-tiers:start --> and <!-- test-tiers:end --> (each marker alone on its line); column 1 is the
+      tier name. Exit 0 in sync, 1 on drift, 2 on a usage, config or unreadable-doc error.
+
+Classification is a pure suffix match on the path (backslashes are not normalized). The longest matching
+suffix wins, so map order does not matter. Prefix conventions (test_foo.py) are out of scope: they classify as -.
+A path's package is D/child when it sits under a package directory D (longest D wins); otherwise its first
+path segment; a root-level file is (root).
+
+Limits: check compares column 1 as plain text (a backtick or an escaped pipe in it reads as a different name);
+marker lines inside fenced code blocks count; an empty --map or SYG_TEST_TIERS_MAP means not configured (it does
+not fall back to the other source), and an empty tier list is a config error.
+
+Knobs (read after config.toml is loaded; flags override them):
+  SYG_TEST_TIERS_MAP           SUFFIX=TIER entries, whitespace- or comma-separated (--map overrides). Unset or
+                               empty means not configured: classify and report say so and exit 0.
+  SYG_TEST_TIERS_LIST          Tier list in report-column order, whitespace- or comma-separated (--tiers
+                               overrides). Default: unit component integration contract e2e.
+  SYG_TEST_TIERS_PACKAGE_DIRS  Repo-relative directories whose immediate children are packages. Unset = none.
+Config errors (a bad tier name, a bad or duplicate map entry, an unknown tier) exit 2 on every subcommand.
+"""
+import os
+import re
+import subprocess
+import sys
+
+# config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
+try:
+    _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
+    import config_env
+
+    config_env.syg_config_env(_SYG_ROOT)
+except Exception:
+    pass
+
+DEFAULT_TIERS = "unit component integration contract e2e"
+NOT_CONFIGURED = "test-tiers: not configured: set SYG_TEST_TIERS_MAP or pass --map"
+START_MARKER = "<!-- test-tiers:start -->"
+END_MARKER = "<!-- test-tiers:end -->"
+TIER_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
+SEPARATOR_CELL_RE = re.compile(r":?-+:?")
+SUBCOMMANDS = {
+    "classify": {"--map", "--tiers"},
+    "report": {"--map", "--tiers", "--repo", "--stdin"},
+    "check": {"--doc", "--tiers"},
+}
+VALUE_OPTIONS = {"--map", "--tiers", "--repo", "--doc"}
+
+USAGE = """usage:
+  test-tiers classify [--map MAP] [--tiers LIST] PATH...
+  test-tiers report [--map MAP] [--tiers LIST] [--repo DIR] [--stdin]
+  test-tiers check --doc FILE [--tiers LIST]"""
+
+
+def warn(msg):
+    print(f"test-tiers: {msg}", file=sys.stderr)
+
+
+def usage_error(msg=None):
+    if msg:
+        warn(msg)
+    print(USAGE, file=sys.stderr)
+    sys.exit(2)
+
+
+def config_error(msg):
+    print(f"test-tiers: config: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def split_list(text):
+    return [part for part in re.split(r"[,\s]+", text) if part]
+
+
+def parse_args(argv):
+    if not argv or argv[0] not in SUBCOMMANDS:
+        usage_error(f"unknown subcommand '{argv[0]}'" if argv else None)
+    command, args = argv[0], argv[1:]
+    allowed = SUBCOMMANDS[command]
+    opts, positional = {}, []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            positional.extend(args[i + 1 :])
+            break
+        if arg in allowed and arg in VALUE_OPTIONS:
+            if i + 1 >= len(args):
+                usage_error(f"{arg} needs a value")
+            opts[arg] = args[i + 1]
+            i += 2
+            continue
+        if arg in allowed and arg == "--stdin":
+            opts[arg] = True
+            i += 1
+            continue
+        if arg.startswith("-"):
+            usage_error(f"unknown option '{arg}' for {command}")
+        positional.append(arg)
+        i += 1
+    if command == "classify" and not positional:
+        usage_error("classify needs at least one PATH")
+    if command != "classify" and positional:
+        usage_error(f"{command} takes no positional arguments")
+    if command == "check" and "--doc" not in opts:
+        usage_error("check needs --doc FILE")
+    return command, opts, positional
+
+
+def load_tiers(text):
+    names = [name.casefold() for name in split_list(text)]
+    if not names:
+        config_error("tier list is empty")
+    seen = set()
+    for name in names:
+        if not TIER_RE.fullmatch(name):
+            config_error(f"tier name '{name}' must match ^[a-z0-9][a-z0-9_-]*$")
+        if name in seen:
+            config_error(f"duplicate tier '{name}' in the tier list")
+        seen.add(name)
+    return names
+
+
+def load_map(text, tiers):
+    suffixes = {}
+    for entry in split_list(text):
+        if entry.count("=") != 1:
+            config_error(f"map entry '{entry}' must be SUFFIX=TIER")
+        suffix, tier = entry.split("=")
+        if not suffix or "/" in suffix:
+            config_error(f"map suffix '{suffix}' must be non-empty and contain no '/'")
+        tier = tier.casefold()
+        if tier not in tiers:
+            config_error(f"map tier '{tier}' is not in the tier list")
+        if suffix in suffixes:
+            config_error(f"duplicate map suffix '{suffix}'")
+        suffixes[suffix] = tier
+    return suffixes
+
+
+def classify_path(path, suffixes):
+    best = None
+    for suffix, tier in suffixes.items():
+        if path.endswith(suffix) and (best is None or len(suffix) > len(best)):
+            best = suffix
+    return suffixes[best] if best is not None else None
+
+
+def package_label(path, package_dirs):
+    best_dir = None
+    for directory in package_dirs:
+        if path.startswith(directory + "/"):
+            parts = path[len(directory) + 1 :].split("/", 1)
+            if len(parts) == 2 and parts[0] and (best_dir is None or len(directory) > len(best_dir)):
+                best_dir = directory
+                best_label = f"{directory}/{parts[0]}"
+    if best_dir is not None:
+        return best_label
+    if "/" in path:
+        return path.split("/", 1)[0]
+    return "(root)"
+
+
+def git_paths(repo):
+    try:
+        result = subprocess.run(["git", "-C", repo, "ls-files", "-z"], capture_output=True)
+    except OSError as err:
+        warn(f"cannot run git ls-files in {repo}: {err.strerror}")
+        sys.exit(2)
+    if result.returncode != 0:
+        warn(f"git ls-files failed in {repo}: {result.stderr.decode('utf-8', 'replace').strip()}")
+        sys.exit(2)
+    return [p.decode("utf-8", "surrogateescape") for p in result.stdout.split(b"\0") if p]
+
+
+def render_report(tiers, counts):
+    header = ["package", *tiers, "total"]
+    rows = []
+    for label in sorted(counts):
+        cells = [counts[label][tier] for tier in tiers]
+        rows.append([label, *map(str, cells), str(sum(cells))])
+    totals = [sum(counts[label][tier] for label in counts) for tier in tiers]
+    rows.append(["TOTAL", *map(str, totals), str(sum(totals))])
+    table = [header, *rows]
+    widths = [max(len(row[i]) for row in table) for i in range(len(header))]
+    lines = []
+    for row in table:
+        cells = [row[0].ljust(widths[0])] + [cell.rjust(widths[i]) for i, cell in enumerate(row[1:], 1)]
+        lines.append("  ".join(cells))
+    return lines
+
+
+def marker_findings(lines):
+    starts = [i for i, line in enumerate(lines) if line.strip() == START_MARKER]
+    ends = [i for i, line in enumerate(lines) if line.strip() == END_MARKER]
+    findings = []
+    if not starts:
+        findings.append("start marker missing")
+    elif len(starts) > 1:
+        findings.append(f"start marker appears {len(starts)} times")
+    if not ends:
+        findings.append("end marker missing")
+    elif len(ends) > 1:
+        findings.append(f"end marker appears {len(ends)} times")
+    if not findings and ends[0] < starts[0]:
+        findings.append("end marker comes before start marker")
+    return findings, (starts[0], ends[0]) if not findings else None
+
+
+def table_cells(line):
+    body = line.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|"):
+        body = body[:-1]
+    return [cell.strip() for cell in body.split("|")]
+
+
+def is_separator(cells):
+    return all(SEPARATOR_CELL_RE.fullmatch(cell) for cell in cells)
+
+
+def check_doc(doc, tiers):
+    try:
+        with open(doc, encoding="utf-8") as handle:
+            lines = handle.read().split("\n")
+    except (OSError, UnicodeDecodeError) as err:
+        reason = err.strerror if isinstance(err, OSError) and err.strerror else str(err)
+        warn(f"cannot read {doc}: {reason}")
+        sys.exit(2)
+    findings, span = marker_findings(lines)
+    if span is not None:
+        rows = [table_cells(line) for line in lines[span[0] + 1 : span[1]] if line.strip().startswith("|")]
+        if rows and (len(rows) < 2 or not is_separator(rows[1])):
+            findings.append("table has no header separator row after its first row")
+        else:
+            names = [cells[0].casefold() for cells in rows[2:] if not is_separator(cells)]
+            for name in sorted({n for n in names if names.count(n) > 1}, key=names.index):
+                findings.append(f"doc lists tier '{name}' twice")
+            for name in sorted({n for n in names if n not in tiers}, key=names.index):
+                findings.append(f"doc lists tier '{name}' that the tier list does not have")
+            for tier in tiers:
+                if tier not in names:
+                    findings.append(f"doc omits tier '{tier}'")
+    if findings:
+        for finding in findings:
+            print(f"test-tiers: check: {doc}: {finding}")
+        return 1
+    print(f"test-tiers: check: {doc}: in sync ({len(tiers)} tiers)")
+    return 0
+
+
+def main(argv):
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(errors="surrogateescape")
+    command, opts, positional = parse_args(argv)
+    tiers = load_tiers(opts["--tiers"] if "--tiers" in opts else os.environ.get("SYG_TEST_TIERS_LIST", DEFAULT_TIERS))
+    map_text = opts["--map"] if "--map" in opts else os.environ.get("SYG_TEST_TIERS_MAP", "")
+    suffixes = load_map(map_text, tiers) if map_text.strip() else None
+    if command == "check":
+        return check_doc(opts["--doc"], tiers)
+    if suffixes is None:
+        print(NOT_CONFIGURED, file=sys.stderr)
+        return 0
+    if command == "classify":
+        for path in positional:
+            tier = classify_path(path, suffixes)
+            print(f"{tier if tier is not None else '-'}\t{path}")
+        return 0
+    package_dirs = [d.rstrip("/") for d in split_list(os.environ.get("SYG_TEST_TIERS_PACKAGE_DIRS", ""))]
+    package_dirs = [d for d in package_dirs if d]
+    if opts.get("--stdin"):
+        paths = [line.removesuffix("\r") for line in sys.stdin.read().split("\n") if line.strip()]
+    else:
+        paths = git_paths(opts.get("--repo", "."))
+    counts = {}
+    for path in paths:
+        tier = classify_path(path, suffixes)
+        if tier is None:
+            continue
+        row = counts.setdefault(package_label(path, package_dirs), dict.fromkeys(tiers, 0))
+        row[tier] += 1
+    for line in render_report(tiers, counts):
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

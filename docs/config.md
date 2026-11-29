@@ -310,6 +310,9 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_SUITE_BUDGET_S` | unset | Per-suite wall-time budget in seconds for suite-time run; over it, suite-time prints a pointer to the testing-discipline skill. --budget overrides it. | `bin/suite-time` | user + project |
 | `SYG_SUITE_TIME_LOG` | the seyag state dir's suite-time.tsv (XDG_STATE_HOME, else ~/.local/state) | TSV log suite-time run appends to and suite-time log reads. | `bin/suite-time` | user only |
 | `SYG_SUITE_TIME_TOLERANCE` | `20` | Percent over the median of a suite's last 5 clean runs at which suite-time run reports a regression. | `bin/suite-time` | user + project |
+| `SYG_TEST_TIERS_LIST` | unit, component, integration, contract, e2e | Tier list test-tiers checks a doc against and reports columns for, in order; whitespace- or comma-separated. --tiers overrides it. | `bin/test-tiers` | user + project |
+| `SYG_TEST_TIERS_MAP` | unset | Opt-in suffix map for test-tiers classify and report: SUFFIX=TIER entries, whitespace- or comma-separated, longest suffix wins; unset means not configured. --map overrides it. | `bin/test-tiers` | user + project |
+| `SYG_TEST_TIERS_PACKAGE_DIRS` | unset | Repo-relative directories whose children test-tiers report counts as packages (D/child); other files group by their first path segment. | `bin/test-tiers` | user + project |
 
 ## Internal names
 
