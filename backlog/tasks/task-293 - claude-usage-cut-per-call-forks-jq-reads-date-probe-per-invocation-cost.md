@@ -1,5 +1,5 @@
 ---
-id: TASK-282
+id: TASK-293
 title: 'claude-usage: cut per-call forks (jq reads, date) — probe per-invocation cost'
 status: To Do
 assignee: []
@@ -12,6 +12,8 @@ dependencies: []
 priority: low
 ordinal: 282000
 ---
+
+Renumbered from a duplicate TASK-282 on 2026-11-29 (the security-sweep task filed 25 min earlier keeps 282). Session notes and PR bodies before this date that say "TASK-282 (claude-usage)" mean this task.
 
 ## Description
 
