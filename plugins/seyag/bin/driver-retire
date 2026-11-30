@@ -39,6 +39,7 @@ usage="usage: $me REPO LANE --archive DIR [--release-owner FOLDER] [--ref REF] [
   objects and submodule contents are out of scope. --yes and --cancel refuse while another run holds the
   journal lock (\$SYG_DRIVER_RETIRE_STATE_DIR/REPO-LANE.journal.lock).
   It never deletes. The role file, any names row and harness wiring are left for the caller.
+  It needs git >= 2.42.
   Exit codes: 0 ok, 1 refusal or stop, 2 usage."
 
 repo="" lane="" archive="" ref=refs/remotes/origin/HEAD owner="" yes="" yes_set=0 cancel=0
@@ -84,6 +85,18 @@ IFS=: read -ra regen_globs <<<"$regen"
 
 die() { echo "$me: $1" >&2; exit "${2:-1}"; }
 stop() { echo "$me: $1" >&2; exit 1; }
+# The git floor: off_remote feeds --not through rev-list --stdin, which git accepts only from 2.42.
+gitv=$(git version 2>&1) || die "needs git >= 2.42 (git version failed: $gitv)"
+if [[ $gitv =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]]; then
+  (( 10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 42) )) \
+    || die "needs git >= 2.42 (found ${gitv#git version })"
+else
+  die "needs git >= 2.42 (can't parse the git version '$gitv')"
+fi
+# err_tail TEXT: ': <line>' from a failed git's stderr: its last fatal:/error: line, else its last non-empty line
+# (git can end on a hint, e.g. "and the repository exists."), or nothing when TEXT is blank. The line lands in the
+# printed plan, so control characters go first, then a URL's userinfo (user:token@, up to its last @) and query string.
+err_tail() { local l; l=$(grep -E '^(fatal|error):' <<<"$1" | tail -n 1); [ -n "$l" ] || l=$(grep -v '^[[:space:]]*$' <<<"$1" | tail -n 1); l=$(sed -E "s/[[:cntrl:]]//g; s#(://)[^/[:space:]]*@#\1#g; s#(://[^[:space:]'\"?]*)[?][^[:space:]'\"]*#\1#g" <<<"$l"); [ -z "$l" ] || printf ': %s' "$l"; }
 inside() { [[ $1 == "$2" || $1 == "$2"/* ]]; }   # inside PATH ROOT: PATH is ROOT or below it
 
 jsteps() { [ -f "$journal" ] && awk '$1 == "archive" || $1 == "clone" { next } { printf "%s%s", (n++ ? " " : ""), $1 == "released" ? $1 " " $2 : $1 }' "$journal"; }
@@ -488,24 +501,31 @@ check_stash() {
 # deleted on the remote still has a tracking ref, so "on a remote" is judged against these instead. The fetch
 # never prunes (that would erase tracking refs and the commits refs.bundle carries through them) and keeps
 # refs/remotes/<r>/HEAD as it is.
+# It assumes each remote's standard fetch refspec (+refs/heads/*:refs/remotes/<r>/*): a tip ls-remote lists that
+# the fetch did not bring is either a push that landed between the two calls or a remote.<r>.fetch narrowed below
+# refs/heads/*, and both are refused (the tip's commits can't be judged without its objects).
 LIVE_SHAS=() LIVE_NAMES=()
 live_tips() {
-  local r rs line sha ref
+  local r rs line sha ref ferr
   LIVE_SHAS=() LIVE_NAMES=()
   rs=$(git -C "$dest" remote) || { refuse "can't list the remotes of $dest"; return 1; }
   for r in $rs; do
-    nolock git -C "$dest" -c "remote.$r.followRemoteHEAD=never" fetch -q --no-prune --no-auto-maintenance "$r" >/dev/null 2>&1 \
-      || { refuse "fetch failed in the clone (remote $r)"; return 1; }
+    ferr=$(nolock git -C "$dest" -c "remote.$r.followRemoteHEAD=never" fetch -q --no-prune --no-auto-maintenance "$r" 2>&1 >/dev/null) \
+      || { refuse "fetch failed in the clone (remote $r)$(err_tail "$ferr")"; return 1; }
     line=$(nolock git -C "$dest" ls-remote --heads "$r") || { refuse "can't list the branches of remote $r"; return 1; }
     while IFS=$'\t' read -r sha ref; do
       [ -n "$sha" ] || continue
-      git -C "$dest" cat-file -e "$sha^{commit}" 2>/dev/null || { refuse "remote $r moved during the check: rerun"; return 1; }
+      git -C "$dest" cat-file -e "$sha^{commit}" 2>/dev/null \
+        || { refuse "remote $r moved during the check, or its fetch refspec does not cover refs/heads/*: rerun, or widen remote.$r.fetch"; return 1; }
       LIVE_SHAS+=("$sha"); LIVE_NAMES+=("$r/${ref#refs/heads/}")
     done <<<"$line"
   done
   return 0
 }
-# off_remote REV-LIST-ARGS...: git rev-list of the arguments, minus whatever a live remote branch reaches
+# off_remote REV-LIST-ARGS...: git rev-list of the arguments, minus whatever a live remote branch reaches.
+# --not arrives through --stdin, which git takes only from 2.42 (Documentation/RelNotes/2.42.0: "allows feeding
+# options like --all and --not in the --stdin mode"; hence the floor checked at the top). An argv --not ahead of
+# --stdin does not negate the revs read from stdin, so the form stays.
 off_remote() { { echo --not; printf '%s\n' ${LIVE_SHAS[@]+"${LIVE_SHAS[@]}"}; } | git -C "$dest" rev-list "$@" --stdin; }
 
 check_unsaved() {
@@ -582,10 +602,12 @@ for e in d:
           # an upstream counts as pushed only while the remote still has that branch (a branch reaching here
           # with commits on no remote was refused above)
           up=${BRANCH_UP[$i]#refs/remotes/}
+          # A branch whose upstream is a local branch (refs/heads/*) is not listed: the R8 loop above has
+          # already proven its commits are on a remote.
           if printf '%s\n' ${LIVE_NAMES[@]+"${LIVE_NAMES[@]}"} | grep -qxF -- "$up"; then
             P_LIST+=("listed: $b (pushed, no open PR)")
           else
-            P_LIST+=("listed: $b (its upstream $up is gone from the remote)")
+            P_LIST+=("listed: $b (its upstream $up is not on the remote: gone or never pushed)")
           fi
         fi
       done
@@ -701,8 +723,9 @@ compute_plan() {
   check_unsaved
   [ ${#trash_argv[@]} -gt 0 ] || refuse "SYG_DRIVER_RETIRE_TRASH_CMD is unset (driver-retire never deletes)"
   # claims
-  if ! nolock git -C "$base" fetch -q origin 2>/dev/null; then
-    refuse "fetch failed in base"
+  local berr
+  if ! berr=$(nolock git -C "$base" fetch -q --no-auto-maintenance origin 2>&1 >/dev/null); then
+    refuse "fetch failed in base$(err_tail "$berr")"
   elif ! git -C "$base" rev-parse --verify -q "$ref^{commit}" >/dev/null 2>&1; then
     refuse "--ref $ref does not resolve in base"
   elif [ -n "$name" ]; then
