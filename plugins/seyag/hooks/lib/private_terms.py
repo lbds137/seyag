@@ -10,6 +10,9 @@ non-space character is `#` are ignored. Terms match case-INSENSITIVELY; a
 1-based index among the term lines, comments and blanks not counted. Masking
 replaces every match with `[private term #N]`, so no part of a match survives.
 The time box on matching is `SYG_PRIVATE_TERMS_MATCH_SECONDS` (`match_seconds`).
+private-term-guard also bounds its whole check (collection included) by the
+hook's own time limit less a headroom (`hook_limit_seconds`,
+`hook_budget_seconds`).
 
 No top-level side effects: importing this module runs nothing.
 """
@@ -21,6 +24,10 @@ import re
 PLACEHOLDER = "[private term #"
 MATCH_SECONDS_DEFAULT = 5
 MATCH_SECONDS_MAX = 3600
+# The `timeout` set on private-term-guard in hooks/hooks.json (the probe pins they agree).
+HOOK_TIMEOUT_SECONDS = 600
+# bash/jq work before python starts, and the block's print/exit after.
+HOOK_HEADROOM_SECONDS = 3
 
 
 def match_seconds():
@@ -37,9 +44,36 @@ def match_seconds():
     return MATCH_SECONDS_DEFAULT
 
 
+def hook_limit_seconds():
+    """The private-term-guard hook's own time limit in seconds. run.sh event
+    mode sets SYG_HOOK_TIMEOUT_SECONDS to the per-hook timeout it runs the hook
+    under; when that parses as a finite number > 0 the limit is the smaller of
+    it and HOOK_TIMEOUT_SECONDS. The min is there because event mode's own
+    dispatcher runs under the harness timeout, assumed to be the 600 s default.
+    Otherwise HOOK_TIMEOUT_SECONDS."""
+    try:
+        value = float(os.environ.get("SYG_HOOK_TIMEOUT_SECONDS", ""))
+    except ValueError:
+        return HOOK_TIMEOUT_SECONDS
+    if math.isfinite(value) and value > 0:
+        return min(value, HOOK_TIMEOUT_SECONDS)
+    return HOOK_TIMEOUT_SECONDS
+
+
+def hook_budget_seconds(limit):
+    """Seconds the hook's check may run: `limit` less HOOK_HEADROOM_SECONDS.
+    May be <= 0 (a limit at or under the headroom leaves no budget)."""
+    return limit - HOOK_HEADROOM_SECONDS
+
+
 def seconds_text(seconds):
-    """`5` for 5, `0.5` for 0.5: the number as the time-box message prints it."""
-    return f"{seconds:g}"
+    """`5` for 5, `0.5` for 0.5, `0.00001` for 0.00001: the number as a
+    message prints it, plain decimal, never scientific (`:g` only when the
+    fixed form rounds a positive number to zero)."""
+    text = f"{seconds:.6f}".rstrip("0").rstrip(".")
+    if seconds > 0 and text in ("0", ""):
+        return f"{seconds:g}"
+    return text
 
 
 def read_terms(path):

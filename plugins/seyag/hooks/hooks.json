@@ -87,7 +87,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" private-term-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" private-term-guard",
+            "timeout": 600
           },
           {
             "type": "command",
