@@ -124,6 +124,39 @@ FIELD_AWK_LIB='
         return line
     }
 '
+# FENCE_AWK_LIB: CommonMark fence tracking for the two shell readers of role sections, with exactly
+# the python scan() semantics below: up to 3 spaces of indent then a run of 3+ backticks or 3+
+# tildes; the run OPENS a fence when none is open, unless it is backticks and the rest of the line
+# holds a backtick (an inline span); it CLOSES an open fence of the same character when it is at
+# least as long and the rest of the line is blank. Fence lines and lines inside an open fence are
+# neither headings nor items. fence_skip() updates f_run and returns 1 for the lines a section
+# reader must not treat as a heading or item (a fence line, or a line inside an open fence); the
+# readers use it to gate headings and items only, so a fenced block inside the selected section
+# still prints with the section's content. fm_skip() returns 1 for the YAML frontmatter block
+# (FNR == 1 "---" through the closing "---"), which the readers skip FIRST so an unclosed fence in
+# a frontmatter block scalar opens nothing (python's scan() reads only the body). No interval
+# expressions: "```+" style runs keep this portable across awk implementations.
+# shellcheck disable=SC2016  # awk source: the single-quoted shell string is the point
+FENCE_AWK_LIB='
+    function fence_skip(line,    run, rest) {
+        if (match(line, /^ ? ? ?(```+|~~~+)/)) {
+            run = substr(line, RSTART, RLENGTH); sub(/^ +/, "", run)
+            rest = substr(line, RSTART + RLENGTH)
+            if (f_run == "") {
+                if (substr(run, 1, 1) == "`" && index(rest, "`")) return 0
+                f_run = run; return 1
+            }
+            if (substr(run, 1, 1) == substr(f_run, 1, 1) && length(run) >= length(f_run) && rest !~ /[^ \t]/) f_run = ""
+            return 1
+        }
+        return f_run != ""
+    }
+    function fm_skip(line) {
+        if (FNR == 1 && line == "---") { fm = 1; return 1 }
+        if (fm) { if (line == "---") fm = 0; return 1 }
+        return 0
+    }
+'
 field() {
     awk -v k="$2" "$FIELD_AWK_LIB"'
         { sub(/\r$/, "") } NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { exit }
@@ -141,8 +174,9 @@ flat() { local v; v=$(cat); v=${v//$'\t'/ }; printf '%s' "${v//$'\n'/ }"; }   # 
 # section_items <file> <heading>: the bullets of its "## <heading>" section, one per line, without
 # the "- ". A placeholder bullet for an empty section ("(none)", "none", "nothing", "-") isn't an item.
 section_items() {
-    awk -v h="## $2" '{ sub(/\r$/, "") } /^## / { t = $0; sub(/[ \t]+$/, "", t); s = (t == h); next }
-         s && /^- / { t = tolower(substr($0, 3)); gsub(/^[ \t_*(]+|[ \t_*.)]+$/, "", t)
+    awk -v h="## $2" "$FENCE_AWK_LIB"'{ sub(/\r$/, "") } fm_skip($0) { next } { fz = fence_skip($0) }
+         !fz && /^## / { t = $0; sub(/[ \t]+$/, "", t); s = (t == h); next }
+         s && !fz && /^- / { t = tolower(substr($0, 3)); gsub(/^[ \t_*(]+|[ \t_*.)]+$/, "", t)
                       if (t !~ /^(none|nothing|-|—)?$/) print substr($0, 3) }' "$1"
 }
 deck_items() { section_items "$1" "$INPERSON_SEC"; }   # needs the owner physically present
@@ -263,7 +297,7 @@ case "${1:-}" in
                   --arg holds "$(field "$f" holds)" --arg updated "$(field "$f" updated)" \
                   --arg status_at "$(field "$f" status_at)" \
                   --arg privacy "$(field "$f" privacy | flat)" --arg route "$(field "$f" route | flat)" \
-                  --arg next "$(awk '{ sub(/\r$/, "") } /^## / { s = ($0 ~ /^## Next[ \t]*$/); next } s' "$f" | sed '/./,$!d')" \
+                  --arg next "$(awk "$FENCE_AWK_LIB"'{ sub(/\r$/, "") } fm_skip($0) { next } { fz = fence_skip($0) } !fz && /^## / { s = ($0 ~ /^## Next[ \t]*$/); next } s' "$f" | sed '/./,$!d')" \
                   --argjson deck "$(deck_items "$f" | items_json deck)" \
                   --argjson needs "$(needs_items "$f" | items_json needs)" \
                   '{role: $role, file: $file, status: $status, holds: $holds, updated: $updated, status_at: $status_at,
@@ -598,8 +632,9 @@ is_handoff = re.compile(r"## Handoff(\s|\(|$)").match
 is_next = re.compile(r"## Next[ \t]*$").match
 
 # --handoff FILE: FILE (starting with its own `## Handoff` heading) replaces the Handoff section,
-# from its heading to the next `## ` heading; with none, it goes in before `## Next` (else last).
-# Headings inside fenced code blocks don't count; the file's trailing newlines are kept as they were.
+# from its heading to the next `## ` heading; with none, it goes in before the exact `## Next` heading
+# (else last). Headings inside fenced code blocks don't count; the file's trailing newlines are kept
+# as they were.
 if handoff_path:
     new = open(handoff_path, encoding="utf-8").read().rstrip("\n").split("\n")
     # Line-leading stamps only (the heading's parenthetical, a `- **MM-DD HH:MM` bullet): dated today
@@ -629,7 +664,9 @@ if handoff_path:
         start = hand[0]
         stop = next((i for i in heads if i > start), len(lines))
     else:
-        start = stop = next((i for i in heads if lines[i].startswith("## Next")), len(lines))
+        start = stop = next((i for i in heads if is_next(lines[i])), len(lines))
+        if start < len(lines) and lines[start - 1] != "":
+            new = [""] + new   # never fuse `## Handoff` with the previous section's last line
     if stop < len(lines):
         new = new + [""]
     elif start == len(lines) and lines[-1] != "":
@@ -671,7 +708,7 @@ if has_note:
         last_nb = max(i for i in range(start, stop) if lines[i].strip())
         lines.insert(last_nb + 1, note_line)
     else:
-        pos = next((i for i in heads if lines[i].startswith("## Next")), len(lines))
+        pos = next((i for i in heads if is_next(lines[i])), len(lines))
         new_sec = ["## Handoff", note_line]
         if pos < len(lines):
             new_sec = new_sec + [""]

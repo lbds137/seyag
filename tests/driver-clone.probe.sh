@@ -2,7 +2,8 @@
 # Hermetic probe for plugins/seyag/bin/driver-clone: a lane is cloned from the base's origin, gets a
 # role file stub (base route, Charter pointing at the base's split) and one in-person trust bullet;
 # with SYG_PROJECT_NAMES_FILE set it also gets a names row, without it the base short name is the
-# base role's role: field and no table is written. --dry-run and every refusal change nothing.
+# base role's role: field and no table is written. A quoted-empty value ("") strips like any other
+# quoted value. --dry-run and every refusal change nothing.
 # Runs against a throwaway projects dir (SYG_DRIVER_CLONE_PROJECTS), role dir (SYG_ROLE_DIR) and a
 # local bare repo as origin; claude-role is a stub (SYG_DRIVER_CLONE_ROLE_BIN). No network.
 # Usage: tests/driver-clone.probe.sh   (from anywhere)
@@ -160,6 +161,39 @@ git clone -q "$T/origin.git" "$P/slashn" 2>/dev/null; printf -- '---\nrole: Plai
 out=$("$DC" slashn b --name "Slashn B" 2>&1); rc=$?
 [ $rc != 0 ] && grep -qF "can't hold a quote, backslash" <<<"$out" && [ ! -e "$P/slashn-b" ] \
   && ok "a names-file short name with a backslash is refused, nothing cloned" || bad "backslash names row (rc $rc): $out"
+
+# A quoted-empty value ("") strips like any other quoted value: driver-clone writes route: "" itself
+# for a base with no route, so a lane with an empty route clones (plan says route: default) and a
+# second-generation lane (cloned from the lane) too. A role: of "" is the empty short name it is,
+# and a CR in --name is refused like the other control characters.
+git clone -q "$T/origin.git" "$P/emptyr" 2>/dev/null
+printf -- '---\nname: ""\nmetadata:\n  role: Emptyr\n  route: ""\n---\n' > "$R/emptyr.md"
+printf 'emptyr\tEmptyr Base\n' >> "$N"
+out=$("$DC" emptyr b --name "Emptyr B" 2>&1); rc=$?
+[ $rc = 0 ] && grep -q 'route: default' <<<"$out" && [ -d "$P/emptyr-b" ] \
+  && ok "a nested route: \"\" clones; the plan says route: default" || bad "empty route clone (rc $rc): $out"
+grep -qx '  route: ""' "$R/emptyr-b.md" && ok "the stub holds the empty route as route: \"\"" || bad "stub route: $(grep route "$R/emptyr-b.md" 2>&1)"
+out=$("$DC" emptyr-b c --name "Emptyr C" 2>&1); rc=$?
+[ $rc = 0 ] && [ -d "$P/emptyr-b-c" ] && grep -qx '  route: ""' "$R/emptyr-b-c.md" \
+  && ok "second generation: the lane's own \"\" route clones again" || bad "second generation (rc $rc): $out"
+git clone -q "$T/origin.git" "$P/noqname" 2>/dev/null
+printf -- '---\nrole: ""\n---\n' > "$R/noqname.md"
+out=$(SYG_PROJECT_NAMES_FILE='' "$DC" noqname b --name "No Q B" 2>&1); rc=$?
+[ $rc != 0 ] && grep -qF 'short name is empty' <<<"$out" && [ ! -e "$P/noqname-b" ] && [ ! -e "$R/noqname-b.md" ] \
+  && ok "a role: value of \"\" is refused as an empty short name, nothing cloned" || bad "empty role (rc $rc): $out"
+out=$("$DC" emptyr cr --name $'Wid\rget' 2>&1); rc=$?
+[ $rc != 0 ] && grep -qF 'tab, newline or CR' <<<"$out" && [ ! -e "$P/emptyr-cr" ] \
+  && ok "a CR in --name is refused, nothing cloned" || bad "CR in --name (rc $rc): $out"
+
+# A base role with CRLF line endings: the awk lookups strip the CR first, so its --- fences match,
+# the route is read, and the role: short name works with no names file.
+git clone -q "$T/origin.git" "$P/crlf" 2>/dev/null
+printf -- '---\r\nmetadata:\r\n  role: Crlf\r\n  route: "crlf-route"\r\n---\r\n' > "$R/crlf.md"
+printf 'crlf\tCrlf Base\n' >> "$N"
+out=$("$DC" crlf b --name "Crlf B" --dry-run 2>&1); rc=$?
+[ $rc = 0 ] && grep -q 'route: crlf-route' <<<"$out" && ok "a CRLF base role's route is read" || bad "CRLF route (rc $rc): $out"
+out=$(SYG_PROJECT_NAMES_FILE='' "$DC" crlf b --name "Crlf B" --dry-run 2>&1); rc=$?
+[ $rc = 0 ] && grep -qF 'Crlf' <<<"$out" && ok "a CRLF base role's role: short name works with no names file" || bad "CRLF role (rc $rc): $out"
 
 # With no seam the role bin is the sibling claude-role: run from a folder that has a role file, the
 # trust bullet lands in that role's own in-person section.
