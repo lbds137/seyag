@@ -236,8 +236,7 @@ A driver with more ready units than one worker slot can widen in three ways, and
   - Owned paths are disjoint and written down in one authoritative place; a shared file (a changelog-like list, an index) is edited only in the driver's own rows, and the later PR rebases.
   - One driver owns releases (version bump, release notes); the others never touch them and report each merge to it.
   - Each driver uses its own name prefix for worktrees, branches, jobs and specs, and cleans only its own prefix.
-  - A need inside another driver's area goes to that driver as a message, never as an edit.
-  - The area split prevents live collisions; it does not reserve work. While a sibling driver is parked, the running driver takes blocked work from the sibling's area, records the swap where the sibling's next session reads it (its handoff, or the running driver's when the sibling's file can't take it), and hands the area back when the sibling resumes.
+  - A need inside another driver's area goes to that driver as a message, never as an edit, unless that driver is parked: no session running for it and none due back before the need would be met. The area split prevents live collisions; it does not reserve work. While the sibling is parked, the running driver takes the items in the sibling's area that it is blocked on and that wait only on the parked driver (not on the owner or an outside dependency). It records the swap in the authoritative ownership record and in the sibling's handoff (or its own, when the sibling's file can't take it), finishes or hands off its own prefixed units there, and returns the area when the sibling resumes.
 
 ## Cloud units
 
