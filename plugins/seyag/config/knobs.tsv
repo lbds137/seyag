@@ -162,6 +162,7 @@ SYG_KEYS_CREDS_CMD	internal	misc	systemd-creds	Test seam replacing the systemd-c
 SYG_KEYS_LEGACY_FILE	user	misc	unset	Optional read-only plaintext NAME=value fallback file consulted by keys get after the encrypted store.	path
 SYG_KEYS_LOCK_WAIT_S	user	misc	15	Seconds keys waits for the store lock or the TPM lock before failing (finite number >= 0).	-
 SYG_KEYS_NAME	user	misc	keys	Credential --name passed to systemd-creds when encrypting and decrypting the key store.	-
+SYG_KEYS_RETRY_S	user	misc	1	Seconds keys waits before its one retry of a systemd-creds call that failed fast with the generic io.systemd.System error (finite number >= 0).	-
 SYG_KEYS_STALL_S	user	misc	300	Seconds a systemd-creds timeout marker keeps later keys calls failing fast instead of touching the TPM (finite number >= 0).	-
 SYG_KEYS_STORE	user	misc	${XDG_DATA_HOME:-~/.local/share}/keys/keys.cred	Path to the encrypted systemd-creds key store file used by keys.	path
 SYG_KEYS_TIMEOUT_S	user	misc	20	Seconds one systemd-creds call in keys may take before it is killed (finite number >= 0; an invalid value is a usage error).	-
