@@ -1,9 +1,12 @@
 ---
 id: TASK-298
-title: 'change-lanes skill: document the [ledger] lane-2 declaration (TASK-295 follow-up)'
+title: >-
+  change-lanes skill: document the [ledger] lane-2 declaration (TASK-295
+  follow-up)
 status: To Do
 assignee: []
 created_date: '2026-11-30T01:43:33Z'
+updated_date: '2026-11-30T14:38:00Z'
 labels:
   - docs
   - lane-a
@@ -52,3 +55,9 @@ TASK-295 (PR #499) adds a top-level `[ledger]` table and a `change-class ledger`
 - [ ] #2 The README change-lanes row names the `[ledger]` declaration
 - [ ] #3 Lands in or after the release that carries #499
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-11-30 from the downstream task-claim consumer of the ledger lane (now live). The doc must say: (1) an absent `bypass_rules` is FAIL-CLOSED: a [ledger] table without it bypasses nothing, so a claim on a protected branch exits 11. (2) The consumer's contract: the pre-write check classifies base..base and needs rc 1 with reason `empty-diff:`; the gate needs rc 0 + ledger=match, one parent equal to base, a raw delta of exactly the task file kept at 100644, a committed blob equal to the written bytes, and a clean tree; store_lint runs as argv in a scrubbed env and must exit 0 with no output; the push carries --force-with-lease=<branch>:<base>. change-class rejects a string bypass_rules as policy-invalid (rc 5). (3) Live: a seyag claim exits 11 no-policy (no repo declares [ledger] yet); the happy path has run only in fixtures.
+<!-- SECTION:NOTES:END -->
