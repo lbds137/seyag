@@ -207,10 +207,10 @@ if [ -r "$_syg_bin_dir/../hooks/lib/config-env.sh" ] \
 fi
 
 usage() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; }
-# Argument errors print this, not the full header: the header's usage line (line 5), read from this file.
+# Argument errors print this, not the full header: the header's usage line, read from this file and
+# found by content, not line number, so an edit above the Usage block cannot blank it.
 short_usage() {
-  # Found by content, not line number, so an edit above the Usage block cannot blank it.
-  printf 'usage: %s\n' "$(sed -n '/^#   safe-worktree-clean \[/{s/^#   //p;q}' "$0")"
+  printf 'usage: %s\n' "$(sed -n '/^#   safe-worktree-clean \[/{s/^#   //p;q;}' "$0")"
   echo "full help: safe-worktree-clean --help"
 }
 # A copy-paste command line: the literal bare name (a permission allow rule matches that prefix, never
