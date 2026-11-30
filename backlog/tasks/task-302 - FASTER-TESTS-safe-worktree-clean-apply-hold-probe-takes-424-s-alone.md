@@ -1,9 +1,11 @@
 ---
 id: TASK-302
 title: 'FASTER TESTS: safe-worktree-clean-apply-hold probe takes 424 s alone'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-30T02:06:00Z'
+updated_date: '2026-11-30T11:38:00Z'
 labels:
   - tests
   - faster-tests
