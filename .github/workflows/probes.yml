@@ -24,6 +24,12 @@ name: Probes
 #   same enumeration tests/shell-syntax.probe.sh parses);
 # - tests/hook-wiring.probe.sh (hook/probe/hooks.json/bin-tool parity) and
 #   tests/shell-syntax.probe.sh run with the rest of the suite;
+# - release-notes runs tests/release-notes-check.sh: when the plugin version
+#   changed, the newest CHANGELOG section must cite every PR merged since the
+#   previous release. It checks the base branch on a pull request, and the
+#   commits pushed to main on a push. Gap: the ruleset does not require
+#   up-to-date branches, so a PR merged after the release PR's last CI run
+#   escapes the PR run; the push-to-main run reports it after the fact (red main);
 # - fixup-check fails a pull request that still carries fixup!/squash!/amend!
 #   commits.
 
@@ -73,20 +79,52 @@ jobs:
         # An empty index would make every job run shard 1, so fail on it instead.
         run: bash tests/run-probes.sh -j 0 --shard "$((${JOB_INDEX:?} + 1))/${JOB_TOTAL:?}"
 
+  release-notes:
+    # The newest CHANGELOG section must cite every PR merged since the previous
+    # release (tests/release-notes-check.sh; it skips when the version did not
+    # change). On a pull request it checks against the PR's base commit (a release
+    # PR that carries code must cite itself). On a push it checks the commits
+    # since the pushed-before SHA.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Release notes cite every PR since the previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            bash tests/release-notes-check.sh --base "$BASE_SHA"
+          elif [ -n "$BEFORE" ] && [ -n "${BEFORE//0/}" ]; then
+            bash tests/release-notes-check.sh --base "$BEFORE"
+          else
+            bash tests/release-notes-check.sh
+          fi
+
   probes:
-    needs: [shellcheck, probe-shard]
+    needs: [shellcheck, probe-shard, release-notes]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require shellcheck and every probe shard
+      - name: Require shellcheck, every probe shard and release notes
         env:
           SC: ${{ needs.shellcheck.result }}
           PS: ${{ needs.probe-shard.result }}
+          RN: ${{ needs.release-notes.result }}
         run: |
           echo "shellcheck: $SC"
           echo "probe-shard: $PS"
-          if [ "$SC" != "success" ] || [ "$PS" != "success" ]; then
+          echo "release-notes: $RN"
+          if [ "$SC" != "success" ] || [ "$PS" != "success" ] || [ "$RN" != "success" ]; then
             exit 1
           fi
 

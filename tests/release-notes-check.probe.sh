@@ -1,0 +1,221 @@
+#!/bin/bash
+# Fixture check for tests/release-notes-check.sh. Each row builds an offline repo
+# in $T: release 0.1.0 (PR 10), a follow-up on PR 10 (README), code commit A
+# (PR 11), a backlog-only commit (PR 99), code commit B (PR 12), release 0.2.0
+# (PR 13). The PR lookup is a stub reading a map file (sha<TAB>pr rows; a row
+# sha<TAB>FAIL makes the stub exit 3). Each row asserts rc AND output text.
+# Usage: tests/release-notes-check.probe.sh   (from anywhere)
+
+set -uo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$REPO/tests/release-notes-check.sh"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+fail=0
+ok() { echo "ok:   $1"; }
+bad() { echo "FAIL: $1"; fail=1; }
+
+mkdir -p "$T/nohooks"
+STUB="$T/stub.sh"
+cat > "$STUB" <<'EOF'
+#!/bin/bash
+# Stub PR lookup. $1: map file (sha<TAB>pr rows); $2: commit sha.
+map=$1; sha=$2
+if awk -F'\t' -v s="$sha" '$1 == s && $2 == "FAIL" { hit = 1 } END { exit !hit }' "$map"; then
+  echo "stub: lookup failed for $sha" >&2
+  exit 3
+fi
+awk -F'\t' -v s="$sha" '$1 == s && $2 != "" { print $2 }' "$map"
+EOF
+chmod +x "$STUB"
+
+pjson() { printf '{\n  "name": "seyag",\n  "version": "%s"\n}\n' "$2" > "$1/plugins/seyag/.claude-plugin/plugin.json"; }
+commit() { git -C "$1" add -A && git -C "$1" commit -q -m "$2"; }
+
+# write_cl FILE ITEM...: a changelog whose newest section (0.2.0) holds ITEMs.
+write_cl() {
+  local f=$1; shift
+  {
+    printf '# Changelog\n\n## 0.2.0 - 2026-11-30\n\n### Features\n'
+    printf '%s\n' "$@"
+    printf '\n## 0.1.0 - 2026-11-29\n\n### Features\n- **old:** earlier change (#10)\n'
+  } > "$f"
+}
+
+# mkfix NAME CHANGELOG [backlog-src] [release-src] [extra-path]: builds the fixture
+# repo $T/NAME and sets SHA_P, SHA_F, SHA_A, SHA_BL, SHA_B, SHA_V (and SHA_X when an
+# extra-path commit is made, between B and the release; empty otherwise).
+mkfix() {
+  local d="$T/$1"
+  SHA_X=""
+  mkdir -p "$d/plugins/seyag/.claude-plugin" "$d/src"
+  git init -q "$d"
+  git -C "$d" config user.name "Fixture Bot"
+  git -C "$d" config user.email fixture@example.invalid
+  git -C "$d" config commit.gpgsign false
+  git -C "$d" config core.hooksPath "$T/nohooks"
+  pjson "$d" 0.1.0
+  printf '# Changelog\n\n## 0.1.0 - 2026-11-29\n\n### Features\n- **old:** earlier change (#10)\n' > "$d/CHANGELOG.md"
+  commit "$d" "release 0.1.0"; SHA_P=$(git -C "$d" rev-parse HEAD)
+  printf 'readme\n' > "$d/README.md"
+  commit "$d" "docs: readme follow-up"; SHA_F=$(git -C "$d" rev-parse HEAD)
+  printf 'a\n' > "$d/src/x"
+  commit "$d" "feat: a"; SHA_A=$(git -C "$d" rev-parse HEAD)
+  mkdir -p "$d/backlog"; printf 'x\n' > "$d/backlog/x.md"
+  if [ "${3:-}" = 1 ]; then printf 'y\n' > "$d/src/y"; fi
+  commit "$d" "backlog: x"; SHA_BL=$(git -C "$d" rev-parse HEAD)
+  printf 'b\n' > "$d/src/w"
+  commit "$d" "feat: b"; SHA_B=$(git -C "$d" rev-parse HEAD)
+  if [ -n "${5:-}" ]; then
+    printf 'n\n' > "$d/$5"
+    commit "$d" "chore: extra path"; SHA_X=$(git -C "$d" rev-parse HEAD)
+  fi
+  cp "$2" "$d/CHANGELOG.md"
+  pjson "$d" 0.2.0
+  if [ "${4:-}" = 1 ]; then printf 'z\n' > "$d/src/z"; fi
+  commit "$d" "release 0.2.0"; SHA_V=$(git -C "$d" rev-parse HEAD)
+}
+
+# write_map FILE [A_PR=11] [B_FAIL]: the stub's map for the current SHA_* values.
+write_map() {
+  {
+    printf '%s\t10\n' "$SHA_P" "$SHA_F"
+    printf '%s\t%s\n' "$SHA_A" "${2-11}"
+    printf '%s\t99\n' "$SHA_BL"
+    printf '%s\t12\n' "$SHA_B"
+    printf '%s\t13\n' "$SHA_V"
+    if [ -n "${3:-}" ]; then printf '%s\t%s\n' "$SHA_B" "$3"; fi
+    if [ -n "${SHA_X:-}" ]; then printf '%s\t14\n' "$SHA_X"; fi
+  } > "$1"
+}
+
+# run_rn DIR MAP ARGS...: runs the script from DIR; sets RC and OUT.
+run_rn() {
+  OUT=$(cd "$1" && SYG_RELEASE_NOTES_PR_CMD="$STUB $2" bash "$SCRIPT" "${@:3}" 2>&1)
+  RC=$?
+}
+
+# check LABEL WANT_RC TEXT: rc must equal WANT_RC and OUT must hold TEXT (fixed string).
+check() {
+  local label=$1 want=$2 text=$3
+  if [ "$RC" -ne "$want" ]; then bad "$label: rc=$RC want $want: $OUT"; return; fi
+  if [ -n "$text" ] && ! grep -qF -- "$text" <<< "$OUT"; then
+    bad "$label: output lacks '$text': $OUT"; return
+  fi
+  ok "$label"
+}
+
+# Changelog variants (newest section items).
+CL_ALL="$T/cl-all.md"; CL_ONLY11="$T/cl-11.md"; CL_BOTH="$T/cl-both.md"
+CL_BOUNDARY="$T/cl-boundary.md"; CL_PROSE="$T/cl-prose.md"; CL_13="$T/cl-13.md"
+write_cl "$CL_ALL" '- **alpha:** first change (#11)' '- **beta:** second change (TASK-1) (#12)'
+write_cl "$CL_ONLY11" '- **alpha:** first change (#11)'
+write_cl "$CL_BOTH" '- **both:** combined change (#11, #12)'
+write_cl "$CL_BOUNDARY" '- **big:** section change (#120)' '- **alpha:** first change (#11)'
+write_cl "$CL_PROSE" '- **alpha:** first change (#11)' '- **prose:** see #12 for context (#11)'
+write_cl "$CL_13" '- **alpha:** first change (#11)' '- **beta:** second change (TASK-1) (#12)' '- **gamma:** release change (#13)'
+
+# Row 1: every PR cited (TASK-1 item cites #12), follow-up/backlog/release exempt or excluded.
+mkfix r1 "$CL_ALL"; write_map "$T/r1.map"
+run_rn "$T/r1" "$T/r1.map"
+check "row 1: section cites (#11) and (TASK-1) (#12) passes" 0 "0.2.0 notes cite every PR merged since 0.1.0 (3 code commits, 2 PRs)"
+if grep -Eq '#(10|13)([^0-9]|$)' <<< "$OUT"; then
+  bad "row 5: row 1 output names #10 or #13: $OUT"
+else
+  ok "row 5: PR 10 (previous release follow-up) and PR 13 (release) uncited, rc 0 (excluded)"
+fi
+
+# Row 2: only #11 cited, so #12 is missing.
+mkfix r2 "$CL_ONLY11"; write_map "$T/r2.map"
+run_rn "$T/r2" "$T/r2.map"
+check "row 2: cites only #11 fails naming #12" 1 "0.2.0 notes miss #12 ("
+
+# Row 3: combined parenthetical cites both.
+mkfix r3 "$CL_BOTH"; write_map "$T/r3.map"
+run_rn "$T/r3" "$T/r3.map"
+check "row 3: combined (#11, #12) passes" 0 "notes cite every PR"
+
+# Row 4: positive control. The backlog-only commit also touches src/y, so PR 99 is required.
+mkfix r4 "$CL_ALL" 1; write_map "$T/r4.map"
+run_rn "$T/r4" "$T/r4.map"
+check "row 4: backlog commit touching src/y needs PR 99 (AC2 control)" 1 "0.2.0 notes miss #99 ("
+
+# Row 6: boundary. #120 is not #12; prose #12 outside the closing parenthetical is not a cite.
+mkfix r6a "$CL_BOUNDARY"; write_map "$T/r6a.map"
+run_rn "$T/r6a" "$T/r6a.map"
+check "row 6a: (#120) does not cite #12" 1 "0.2.0 notes miss #12 ("
+mkfix r6b "$CL_PROSE"; write_map "$T/r6b.map"
+run_rn "$T/r6b" "$T/r6b.map"
+check "row 6b: prose 'see #12' does not cite #12" 1 "0.2.0 notes miss #12 ("
+
+# Row 7: a code commit with an empty PR lookup.
+mkfix r7 "$CL_ALL"; write_map "$T/r7.map" ""
+short_a=$(git -C "$T/r7" log -1 --format=%h "$SHA_A")
+run_rn "$T/r7" "$T/r7.map"
+check "row 7: code commit with no PR fails" 1 "0.2.0 range has $short_a with no PR (feat: a)"
+
+# Row 8: the lookup fails for a range commit, so the script exits 2.
+mkfix r8 "$CL_ALL"; write_map "$T/r8.map" 11 FAIL
+run_rn "$T/r8" "$T/r8.map"
+check "row 8: lookup failure exits 2 naming the sha" 2 "PR lookup failed for $SHA_B"
+
+# Row 9: --base at commit B (version 0.1.0) runs the check; --base at release V skips.
+mkfix r9 "$CL_ALL"; write_map "$T/r9.map"
+run_rn "$T/r9" "$T/r9.map" --base "$SHA_B"
+check "row 9a: --base at commit B (0.1.0 != 0.2.0) runs the check" 0 "notes cite every PR"
+run_rn "$T/r9" "$T/r9.map" --base "$SHA_V"
+check "row 9b: --base at release V skips as not a release" 0 "not a release (version 0.2.0 unchanged since $SHA_V); skipping"
+
+# Row 10a: the release commit touches src/z, so it is not exempt by path; its PR 13 is
+# not excluded (only the previous release's PR is), so it must be cited.
+mkfix r10a "$CL_ALL" 0 1; write_map "$T/r10a.map"
+run_rn "$T/r10a" "$T/r10a.map"
+check "row 10a: release commit touching src/z, PR 13 uncited, fails naming #13" 1 "0.2.0 notes miss #13 ("
+# Row 10b: the same with the release notes citing (#13) passes.
+mkfix r10b "$CL_13" 0 1; write_map "$T/r10b.map"
+run_rn "$T/r10b" "$T/r10b.map"
+check "row 10b: release commit touching src/z, PR 13 cited, passes" 0 "(4 code commits, 3 PRs)"
+
+# Row 11: release commit exempt by path (CHANGELOG.md and plugin.json only).
+mkfix r11 "$CL_ALL"; write_map "$T/r11.map"
+run_rn "$T/r11" "$T/r11.map"
+check "row 11: release commit (CHANGELOG+plugin.json only) passes" 0 "notes cite every PR"
+
+# Row 12: literal exemption. CHANGELOGxmd is not CHANGELOG.md, so its commit needs PR 14.
+mkfix r12 "$CL_ALL" 0 0 CHANGELOGxmd; write_map "$T/r12.map"
+run_rn "$T/r12" "$T/r12.map"
+check "row 12: CHANGELOGxmd is not exempt (literal match), PR 14 uncited fails" 1 "0.2.0 notes miss #14 ("
+
+# Row 13: ancestry. The previous release's setter (0.1.5) is on a side branch that
+# is not an ancestor of the newest release. The side is merged (-s ours, keeping the
+# newest tree) into HEAD so the setter search, which walks from HEAD, can find it.
+mkfix r13 "$CL_ALL"
+git -C "$T/r13" checkout -q -b side "$SHA_P"
+pjson "$T/r13" 0.1.5
+commit "$T/r13" "release 0.1.5"
+git -C "$T/r13" checkout -q --detach "$SHA_V"
+git -C "$T/r13" merge -q -s ours --no-edit side >/dev/null
+CL_ANC="$T/cl-anc.md"
+printf '# Changelog\n\n## 0.2.0 - 2026-11-30\n\n### Features\n- **alpha:** first change (#11)\n\n## 0.1.5 - 2026-11-29\n\n### Features\n- **side:** side change (#15)\n' > "$CL_ANC"
+write_map "$T/r13.map"
+run_rn "$T/r13" "$T/r13.map" --changelog "$CL_ANC"
+check "row 13: previous release not an ancestor of the newest exits 2" 2 "is not an ancestor of"
+
+# Row 14: the newest changelog heading must match the work tree's plugin.json.
+CL_MISMATCH="$T/cl-mismatch.md"
+printf '# Changelog\n\n## 0.3.0 - 2026-12-01\n\n### Features\n- **alpha:** first change (#11)\n\n## 0.1.0 - 2026-11-29\n\n### Features\n- **old:** earlier change (#10)\n' > "$CL_MISMATCH"
+run_rn "$T/r1" "$T/r1.map" --changelog "$CL_MISMATCH"
+check "row 14: newest heading 0.3.0 vs plugin.json 0.2.0 exits 2" 2 "does not match plugin.json version 0.2.0"
+
+# Usage and data errors (exit 2).
+run_rn "$T/r1" "$T/r1.map" --bogus
+check "usage: unknown argument exits 2" 2 "unknown argument: --bogus"
+OUT=$(cd "$T" && bash "$SCRIPT" 2>&1); RC=$?
+check "usage: outside a git work tree exits 2" 2 "not inside a git work tree"
+ONE="$T/one.md"; printf '# Changelog\n\n## 0.2.0 - 2026-11-30\n\n- **x:** y (#11)\n' > "$ONE"
+run_rn "$T/r1" "$T/r1.map" --changelog "$ONE"
+check "usage: changelog with one release section exits 2" 2 "needs two '## <x.y.z>' sections"
+GONE="$T/gone.md"; printf '# Changelog\n\n## 0.2.0 - 2026-11-30\n\n- **x:** y (#11)\n\n## 9.9.9 - 2026-11-29\n' > "$GONE"
+run_rn "$T/r1" "$T/r1.map" --changelog "$GONE"
+check "usage: previous version with no setter exits 2 naming it" 2 "no commit in plugins/seyag/.claude-plugin/plugin.json sets previous version 9.9.9"
+
+exit "$fail"

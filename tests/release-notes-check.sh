@@ -1,0 +1,234 @@
+#!/bin/bash
+# release-notes-check: a release's newest CHANGELOG section must cite every PR
+# merged since the previous release. The range runs from the commit that set the
+# previous release's version to the commit that set the newest one. A commit whose
+# every changed path is exempt needs no citation, and the previous release's PR is
+# excluded (its follow-up commits land in this range). A release PR that carries
+# code must cite itself; a release commit that only touches the changelog and
+# plugin.json is exempt by path.
+# Linear history assumed (the ruleset requires it): a merge commit's own changes are not examined.
+#
+# Usage: tests/release-notes-check.sh [--base REF] [--changelog FILE] [--plugin-json FILE]
+#   Run from inside a git work tree. Defaults: --changelog <root>/CHANGELOG.md,
+#   --plugin-json <root>/plugins/seyag/.claude-plugin/plugin.json.
+#   --base REF    skip (exit 0) when the work-tree plugin.json version equals the
+#                 version at REF (not a release).
+# Exempt paths, default (literal match): backlog/*, CHANGELOG.md, the plugin.json path.
+# Knobs:
+#   SYG_RELEASE_NOTES_EXEMPT_RE  ERE of exempt paths; when set it replaces the literal default.
+#   SYG_RELEASE_NOTES_PR_CMD     command run as bash -c "$CMD \"\$1\"" _ <full sha>;
+#                                prints PR numbers, one per line. Unset: gh api
+#                                repos/{owner}/{repo}/commits/<sha>/pulls.
+# Citation: an item line (starts "- ") of the newest section whose closing
+# parenthetical "( ... )" holds no parentheses cites every #<digits> in it.
+# Exit codes: 0 pass or skip, 1 notes incomplete, 2 usage or data error.
+# Known gap: the ruleset does not require up-to-date branches, so a PR merged
+# after the release PR's last CI run escapes the PR run; the push-to-main run
+# reports it after the fact.
+
+set -uo pipefail
+
+ME=release-notes-check
+die() { echo "$ME: $1" >&2; exit 2; }
+
+BASE=""
+CHANGELOG=""
+PLUGIN_JSON=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --base) [ $# -ge 2 ] || die "--base needs a ref"; BASE=$2; shift 2 ;;
+    --changelog) [ $# -ge 2 ] || die "--changelog needs a file"; CHANGELOG=$2; shift 2 ;;
+    --plugin-json) [ $# -ge 2 ] || die "--plugin-json needs a file"; PLUGIN_JSON=$2; shift 2 ;;
+    *) die "unknown argument: $1 (usage: tests/release-notes-check.sh [--base REF] [--changelog FILE] [--plugin-json FILE])" ;;
+  esac
+done
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git work tree"
+G() { git -C "$ROOT" "$@"; }
+
+[ -n "$CHANGELOG" ] || CHANGELOG="$ROOT/CHANGELOG.md"
+if [ -n "$PLUGIN_JSON" ]; then
+  PLUGIN_REL=$(realpath -m --relative-to="$ROOT" -- "$PLUGIN_JSON")
+  case "$PLUGIN_REL" in ../* | /*) die "--plugin-json must be inside the repo: $PLUGIN_JSON" ;; esac
+else
+  PLUGIN_REL=plugins/seyag/.claude-plugin/plugin.json
+fi
+PLUGIN_FILE="$ROOT/$PLUGIN_REL"
+[ -f "$CHANGELOG" ] || die "no changelog at $CHANGELOG"
+if [ -n "$BASE" ]; then
+  G rev-parse --verify -q "$BASE^{commit}" >/dev/null || die "--base is not a commit: $BASE"
+fi
+if [ -n "${SYG_RELEASE_NOTES_EXEMPT_RE:-}" ]; then
+  grep -Eq -- "$SYG_RELEASE_NOTES_EXEMPT_RE" <<< "" ; [ $? -eq 2 ] && die "invalid SYG_RELEASE_NOTES_EXEMPT_RE: $SYG_RELEASE_NOTES_EXEMPT_RE"
+fi
+
+# version_of LINE: the x.y.z in a "## x.y.z ..." heading, or nothing.
+version_of() {
+  [[ $1 =~ ^'## '([0-9]+\.[0-9]+\.[0-9]+)([[:space:]]|$) ]] && printf '%s' "${BASH_REMATCH[1]}"
+}
+
+# Step 1: V (newest) and P (previous) from the first two "## " headings.
+HEADS=$(awk '/^## /{print; if (++n == 2) exit}' "$CHANGELOG")
+V_LINE=$(sed -n 1p <<< "$HEADS")
+P_LINE=$(sed -n 2p <<< "$HEADS")
+V=$(version_of "$V_LINE")
+P=$(version_of "$P_LINE")
+[ -n "$V" ] && [ -n "$P" ] || die "$CHANGELOG needs two '## <x.y.z>' sections (newest and previous release)"
+
+# Step 2: the newest section must match the work tree's plugin.json; a release skip
+# compares plugin.json's version at BASE with it.
+head_v=$(jq -er '.version | strings' "$PLUGIN_FILE" 2>/dev/null) || die "cannot read version from $PLUGIN_FILE"
+[ "$V" = "$head_v" ] || die "newest CHANGELOG section $V does not match plugin.json version $head_v"
+if [ -n "$BASE" ]; then
+  base_v=$(G show "$BASE:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from $BASE:$PLUGIN_REL"
+  if [ "$base_v" = "$head_v" ]; then
+    echo "$ME: not a release (version $V unchanged since $BASE); skipping"
+    exit 0
+  fi
+fi
+
+# setter VERSION: the newest commit whose plugin.json says VERSION and whose
+# first parent's does not. `git log -1 -S` alone names the NEXT release.
+# Prints the sha. Returns 0 found, 1 not found, 2 git failure.
+setter() {
+  local v=$1 log_out sha tv parent pv
+  log_out=$(G log --full-history --format=%H "-S\"$v\"" -- "$PLUGIN_REL") || return 2
+  while read -r sha; do
+    [ -n "$sha" ] || continue
+    tv=$(G show "$sha:$PLUGIN_REL" 2>/dev/null | jq -r '.version // empty' 2>/dev/null)
+    [ "$tv" = "$v" ] || continue
+    pv=""
+    if parent=$(G rev-parse -q --verify "$sha^1"); then
+      pv=$(G show "$parent:$PLUGIN_REL" 2>/dev/null | jq -r '.version // empty' 2>/dev/null)
+    fi
+    [ "$pv" = "$v" ] && continue
+    printf '%s\n' "$sha"
+    return 0
+  done <<< "$log_out"
+  return 1
+}
+
+P_SHA=$(setter "$P"); rc=$?
+[ "$rc" -ne 2 ] || die "cannot list commits that touched $PLUGIN_REL"
+[ "$rc" -eq 0 ] || die "no commit in $PLUGIN_REL sets previous version $P"
+V_SHA=$(setter "$V"); rc=$?
+[ "$rc" -ne 2 ] || die "cannot list commits that touched $PLUGIN_REL"
+if [ "$rc" -eq 0 ]; then
+  END=$V_SHA
+else
+  echo "$ME: note: no commit in $PLUGIN_REL sets $V; using HEAD as the range end" >&2
+  END=$(G rev-parse HEAD) || die "cannot resolve HEAD"
+fi
+G merge-base --is-ancestor "$P_SHA" "$END" \
+  || die "previous release $(G rev-parse --short "$P_SHA") is not an ancestor of $(G rev-parse --short "$END")"
+
+# lookup_prs SHA: sets PRS to the PR numbers for SHA. A failing lookup is exit 2.
+lookup_prs() {
+  local sha=$1 out rc n
+  if [ -n "${SYG_RELEASE_NOTES_PR_CMD:-}" ]; then
+    out=$(bash -c "$SYG_RELEASE_NOTES_PR_CMD \"\$1\"" _ "$sha")
+    rc=$?
+  else
+    out=$(gh api "repos/{owner}/{repo}/commits/$sha/pulls" --jq '.[].number')
+    rc=$?
+  fi
+  [ "$rc" -eq 0 ] || die "PR lookup failed for $sha (rc=$rc)"
+  PRS=()
+  while IFS= read -r n; do
+    [[ $n =~ ^[0-9]+$ ]] && PRS+=("$n")
+  done <<< "$out"
+  return 0
+}
+
+# Excluded PRs: only those of the previous release commit.
+lookup_prs "$P_SHA"
+EXCL=("${PRS[@]}")
+is_excluded() {
+  local e
+  for e in "${EXCL[@]}"; do
+    [ "$e" = "$1" ] && return 0
+  done
+  return 1
+}
+
+# is_exempt_path PATH: default is a literal match; SYG_RELEASE_NOTES_EXEMPT_RE replaces it whole.
+is_exempt_path() {
+  local p=$1
+  if [ -n "${SYG_RELEASE_NOTES_EXEMPT_RE:-}" ]; then
+    grep -Eq -- "$SYG_RELEASE_NOTES_EXEMPT_RE" <<< "$p"
+    return $?
+  fi
+  case $p in
+    backlog/*|CHANGELOG.md|"$PLUGIN_REL") return 0 ;;
+  esac
+  return 1
+}
+
+# is_exempt SHA: every changed path of SHA is exempt. A git failure is exit 2.
+is_exempt() {
+  local sha=$1 out p
+  out=$(G diff-tree --no-commit-id --name-only -r --root "$sha") || die "cannot list changed paths of $sha"
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    is_exempt_path "$p" || return 1
+  done <<< "$out"
+  return 0
+}
+
+range_out=$(G rev-list "$P_SHA..$END") || die "cannot list commits in $(G rev-parse --short "$P_SHA")..$(G rev-parse --short "$END")"
+CODE=()
+while read -r sha; do
+  [ -n "$sha" ] || continue
+  is_exempt "$sha" || CODE+=("$sha")
+done <<< "$range_out"
+
+# Citations: #N in the closing parenthetical of each "- " item of the newest section.
+declare -A CITED=()
+PAREN_RE='\(([^()]*)\)[[:space:]]*$'
+PR_RE='#([0-9]+)(.*)'
+while IFS= read -r line; do
+  [[ $line =~ $PAREN_RE ]] || continue
+  inner=${BASH_REMATCH[1]}
+  while [[ $inner =~ $PR_RE ]]; do
+    CITED[${BASH_REMATCH[1]}]=1
+    inner=${BASH_REMATCH[2]}
+  done
+done < <(awk '/^## /{n++; if (n == 2) exit; next} n == 1 && /^- / {print}' "$CHANGELOG")
+
+# Step 9: each code commit's PRs must include a cited one (after exclusion).
+FAILS=()
+declare -A MISSED=()
+declare -A COUNTED=()
+for sha in "${CODE[@]}"; do
+  short=$(G log -1 --format=%h "$sha")
+  subject=$(G log -1 --format=%s "$sha")
+  lookup_prs "$sha"
+  if [ "${#PRS[@]}" -eq 0 ]; then
+    FAILS+=("$ME: $V range has $short with no PR ($subject)")
+    continue
+  fi
+  remaining=()
+  for n in "${PRS[@]}"; do
+    is_excluded "$n" || remaining+=("$n")
+  done
+  [ "${#remaining[@]}" -gt 0 ] || continue
+  for n in "${remaining[@]}"; do COUNTED[$n]=1; done
+  satisfied=0
+  for n in "${remaining[@]}"; do
+    [ -z "${CITED[$n]:-}" ] || satisfied=1
+  done
+  [ "$satisfied" -eq 0 ] || continue
+  for n in "${remaining[@]}"; do
+    if [ -z "${MISSED[$n]:-}" ]; then
+      MISSED[$n]=1
+      FAILS+=("$ME: $V notes miss #$n ($short $subject)")
+    fi
+  done
+done
+
+if [ "${#FAILS[@]}" -gt 0 ]; then
+  printf '%s\n' "${FAILS[@]}"
+  exit 1
+fi
+echo "$ME: $V notes cite every PR merged since $P (${#CODE[@]} code commits, ${#COUNTED[@]} PRs)"
+exit 0
