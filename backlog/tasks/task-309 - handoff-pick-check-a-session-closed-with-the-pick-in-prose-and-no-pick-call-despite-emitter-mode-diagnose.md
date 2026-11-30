@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-30T04:23:00Z'
-updated_date: '2026-11-30T04:24:00Z'
+updated_date: '2026-11-30T04:37:00Z'
 labels:
   - hooks
   - stop-gates
@@ -32,4 +32,8 @@ Deck relay 11-29: a session ended with prose 'My pick is /compact', never ran th
 
 <!-- SECTION:NOTES:BEGIN -->
 Incident pointers (Deck 11-29): session Tzurot B 93b9dc08-b2a2-461a-a740-5cab505c28ea, transcript ~/.claude/projects/-home-deck-Projects-tzurot-b/93b9dc08-b2a2-461a-a740-5cab505c28ea.jsonl, its last turn (~23:0x local 11-29, ends 'My pick is /compact'); Anthropic direct, interactive tmux; fleet-health logged the prose pick at 23:20. Unknown: whether that turn wrote the handoff, and whether Tzurot's project settings change the profile. Start: tests/replay-stop-hook.sh on that transcript.
+
+Deck read (11-29, config + transcript, no replay): the last turn (transcript line 244 on) wrote only claude-role --set status=... (no --handoff, no Edit under roles/), so SYG_HANDOFF_CMDS (claude-role --set\b.*--handoff) never matched and the handoff trigger stayed silent. Open question for the fix: why the separate prose-pick trigger (component prose-pick, on in the full profile) did not fire on 'My pick is /compact'; check whether it runs in emitter mode and what SYG_PROSE_PICK_RE matches. Fix direction is ours: widen the trigger to any claude-role --set, and/or make a named pick in prose require the emitter call.
+
+Seyag 11-29: prose-pick shipped 0.3.231 (2026-11-26, #447), so 'old plugin' needs B's session to predate it without a reload; B's transcript has no 'seyag plugin <ver>' line (grep found the phrase only as 'is enabled'/'is not loaded'), version unknown. Further candidate: prose-pick defers while a background shell task is live (CHANGELOG 0.3.231) - check whether B had one live at its last Stop. replay-stop-hook on the transcript decides between: old version, deferral, regex miss (SYG_PROSE_PICK_RE vs 'My pick is /compact'), handoff-trigger gap.
 <!-- SECTION:NOTES:END -->
