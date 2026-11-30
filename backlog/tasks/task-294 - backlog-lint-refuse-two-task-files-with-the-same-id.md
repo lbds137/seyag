@@ -1,8 +1,9 @@
 ---
 id: TASK-294
 title: 'backlog-lint: refuse two task files with the same id'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-29T22:18:00Z'
 labels:
   - bin
