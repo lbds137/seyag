@@ -2,6 +2,22 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.255 - 2026-11-30
+
+### Bug Fixes
+- **private-term-guard, session-url-gate:** both now block when a git call they rely on times out, fails to start or is killed, instead of letting the command through unchecked. Each call is capped by the hook's remaining time budget, a circuit breaker skips later calls once one has not answered, and `git log -p` runs under a kill timer in its own process group. session-url-gate gains the "no time budget" block. New knob `SYG_HOOK_GIT_TIMEOUT_SECONDS` (TASK-305) (#517)
+- **driver-clone, claude-role:** driver-clone handles empty quoted route/role values and CRLF base role files; claude-role's `--json` readers ignore fenced headings, and `--handoff`/`--note` anchor on the exact `## Next` (TASK-15) (#516)
+
+### Improvements
+- **delegation:** the spec template and review brief say up front when a worker or reviewer cannot run Bash; the driver runs every check and the verdict comes back in the final message (TASK-111) (#518)
+
+### Chores
+- **ci:** bump anthropics/claude-code-action from 1.0.284 to 1.0.290 (#514)
+
+### Tests
+- **scope-drift probe:** FAIL lines print the last run's stderr, so a CI flake leaves its cause visible (TASK-312 step 1) (#515)
+- **safe-worktree-clean probes:** the apply-hold probe splits into four files (apply-hold, hold-refs, blast-radius, eligible): the longest takes 35 s under load, down from 108 s. The tool's short usage finds its line by content (TASK-302) (#513)
+
 ## 0.3.254 - 2026-11-30
 
 ### Tests
