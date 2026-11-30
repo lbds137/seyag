@@ -1127,6 +1127,174 @@ assert_out "path-qualified wrapper names a body file, not its path" present "mat
 run 0 "gh wrapper flag before anchored plain-form operation leaves command unscanned" "$PUB" "${T[@]}" SYG_GH_WRAPPERS=myops -- \
   "myops --verbose pr edit --body-file $TMP/files/body.txt"
 
+# =============================================================================
+# A git that does not answer (TASK-305): the guard blocks, it never reads the
+# silence as "nothing to check". A PATH-front git shim sleeps (its output and
+# stdin closed, so the timeout kill ends the call at once) when "$*" matches
+# $SHIM_SLOW, then runs the real git; SYG_HOOK_GIT_TIMEOUT_SECONDS=1 makes each
+# call give up after 1 s, the shim sleeps 3. Controls run a REAL git with the
+# knob at 3, so a loaded machine cannot time them out.
+# =============================================================================
+GSHIM="$TMP/gshim"
+mkdir -p "$GSHIM"
+REAL_GIT=$(command -v git)
+printf '#!/bin/bash\n[ -n "${SHIM_LOG:-}" ] && printf "%%s\\n" "$*" >>"$SHIM_LOG"\nif [ -n "${SHIM_SLOW:-}" ] && [[ "$*" =~ $SHIM_SLOW ]]; then sleep "${SHIM_SLEEP:-3}" </dev/null >/dev/null 2>&1; fi\nexec "%s" "$@"\n' \
+  "$REAL_GIT" >"$GSHIM/git"
+chmod +x "$GSHIM/git"
+mkdir -p "$STG/sub"
+GT=(SYG_PRIVATE_TERMS_FILE="$TERMS" SYG_HOOK_GIT_TIMEOUT_SECONDS=1 PATH="$GSHIM:$PATH")
+GC=(SYG_PRIVATE_TERMS_FILE="$TERMS" SYG_HOOK_GIT_TIMEOUT_SECONDS=3 PATH="$GSHIM:$PATH")
+GMSG="git did not answer (a timeout, start failure or signal;"
+PCLEAN="$TMP/pclean"; mkrepo "$PCLEAN" true
+printf 'plain\nnothing here\n' >"$PCLEAN/doc.md"
+git -C "$PCLEAN" add doc.md
+git -C "$PCLEAN" commit -q -m "add a clean doc"
+
+run 2 "slow git: public-flag read blocks" "$STG" "${GT[@]}" SHIM_SLOW='config --get seyag.publicRepo' -- \
+  "git commit -m x"
+assert_out "slow public-flag read: names git not answering" present "$GMSG"
+assert_out "slow public-flag read: names the raise knob" present "SYG_HOOK_GIT_TIMEOUT_SECONDS"
+assert_out "slow public-flag read: names the hook-limit cap" present "also capped by the hook's own time limit"
+run 2 "slow git: diff --cached blocks" "$STG" "${GT[@]}" SHIM_SLOW='diff --cached' -- \
+  "git commit -m x"
+assert_out "slow diff --cached: names git not answering" present "$GMSG"
+run 2 "slow git: log of pushed messages blocks" "$PMSG" "${GT[@]}" SHIM_SLOW='log --format' -- \
+  "git push origin main"
+assert_out "slow pushed-message log: names git not answering" present "$GMSG"
+# Exit level: the term is only in the command text, nothing staged matches. A
+# slow alias read reads as no bad alias, the pre-push looks in force and owns
+# the same terms, so the commit text is handed to it and nothing is left to
+# check: without the record the command exits 0.
+run 2 "slow git: alias read where the pre-push is in force blocks" "$PUB" "${GT[@]}" \
+  GIT_CONFIG_GLOBAL="$ACTIVE" SHIM_SLOW='--get-regexp' -- "git commit -m 'add zorbleflux'"
+assert_out "slow alias read: names git not answering" present "$GMSG"
+run 0 "slow git control: the same commit with a fast alias read is handed over" "$PUB" "${GC[@]}" \
+  GIT_CONFIG_GLOBAL="$ACTIVE" -- "git commit -m 'add zorbleflux'"
+# shell_state's toplevel read of a `cd` target (the payload cwd is not public,
+# so no other read can block first). The pattern is anchored to shell_state's
+# argv (`-C <dir> rev-parse --show-toplevel`, no `-c diff.` options, which
+# commit_diff's own toplevel call carries) and to that one directory.
+run 2 "slow git: toplevel read of a cd target blocks" "$PRIV" "${GT[@]}" \
+  SHIM_SLOW="^-C $STG/sub rev-parse --show-toplevel\$" -- "cd $STG/sub && cd \$(git rev-parse --show-toplevel) && git commit -m x"
+assert_out "slow show-toplevel: names git not answering" present "$GMSG"
+# `git log -p` of pushed commits: unbounded unarmed; the timer gives it the
+# knob's limit. The pushed commit is clean, so a read that finishes passes.
+run 2 "slow git: log -p of a clean pushed commit times out and blocks" "$PCLEAN" "${GT[@]}" SHIM_SLOW='log -p' -- \
+  "git push origin main"
+assert_out "slow log -p: names git not answering" present "$GMSG"
+run 0 "slow git control: log -p of a clean pushed commit, fast git, passes" "$PCLEAN" "${GC[@]}" -- \
+  "git push origin main"
+# The message names git subcommand words only, never user text.
+assert_out "slow git message carries no term text" absent "zorbleflux"
+
+# ONE DEADLINE: the knob (600) is above the hook's own limit (6 s, so the budget
+# is 3 s) and the shim sleeps 8 s. Every git call is capped by the time left in
+# the budget, so a slow call is recorded and the block comes before the hook's
+# own kill (which reads as allow); the whole case stays under limit + 1 s.
+elapsed_lt() { # elapsed_lt <label> <start SECONDS> <max seconds>
+  local took=$((SECONDS - $2))
+  if [ "$took" -lt "$3" ]; then
+    printf 'PASS  (elapsed)  %s: %ds, under %d s\n' "$1" "$took" "$3"
+  else
+    printf 'FAIL  (elapsed)  %s: %ds, expected under %d s\n' "$1" "$took" "$3"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+DT=(SYG_PRIVATE_TERMS_FILE="$TERMS" SYG_HOOK_TIMEOUT_SECONDS=6 SYG_HOOK_GIT_TIMEOUT_SECONDS=600 PATH="$GSHIM:$PATH" SHIM_SLEEP=8)
+T0=$SECONDS
+run 2 "deadline: knob 600 over a 6 s hook limit, a slow diff --cached blocks" "$STG" "${DT[@]}" \
+  SHIM_SLOW='diff --cached' -- "git commit -m x"
+elapsed_lt "deadline: diff --cached" "$T0" 7
+# The git deadline and the alarm both fall at the budget, so which of the two blocks
+# is a race (the alarm has won on every run so far); either message blocks.
+assert_out "deadline: blocked, not let through" present "blocked so the command does not run unchecked"
+# `git log -p` read in the middle when the deadline fires: the git is killed at
+# once (its whole process group), not waited for, so the block is not delayed
+# past the hook's kill.
+T0=$SECONDS
+run 2 "deadline: a slow log -p cut short by the deadline blocks inside the limit" "$PCLEAN" "${DT[@]}" \
+  SHIM_SLOW='log -p' -- "git push origin main"
+elapsed_lt "deadline: log -p" "$T0" 7
+
+# Controls: a fast git is unchanged, with the knob set.
+run 2 "slow git control: no slow pattern, the staged term still blocks as a term" "$STG" "${GC[@]}" -- \
+  "git commit -m x"
+assert_out "control: the staged lines matched" present "matched in: staged lines"
+assert_out "control: git did not answer is absent" absent "$GMSG"
+run 0 "slow git control: knob 3, fast git, commit in an unset-config repo is silent" "$PRIV" "${GC[@]}" -- \
+  "git commit -m x"
+run 0 "slow git control: knob 3, fast git, push from an unset-config repo is silent" "$PRIV" "${GC[@]}" -- \
+  "git push origin main"
+run 0 "slow git control: git status starts no git work (prefilter)" "$STG" "${GT[@]}" SHIM_SLOW='.' -- \
+  "git status"
+
+# SYG_HOOK_GIT_TIMEOUT_SECONDS: unarmed, the knob is ignored (every other
+# consumer of the libs keeps its own limit); armed, a positive plain number up
+# to 600 (int or decimal) is the per-call limit and anything else keeps the
+# call's own default.
+GT_PY='import os
+import sys
+sys.path.insert(0, sys.argv[1])
+import git_unanswered as g
+os.environ["SYG_HOOK_GIT_TIMEOUT_SECONDS"] = "1"
+print("unarmed:1", g.timeout(10))
+g.arm()
+for v in sys.argv[2:]:
+    if v == "UNSET":
+        os.environ.pop("SYG_HOOK_GIT_TIMEOUT_SECONDS", None)
+    else:
+        os.environ["SYG_HOOK_GIT_TIMEOUT_SECONDS"] = v
+    print(v, g.timeout(10))'
+GT_OUT=$(python3 -I -B -c "$GT_PY" "$SCRIPT_DIR/lib" UNSET 1 2.5 600 abc 0 -3 601 nan inf 1e2 2>"$TMP/gt-err")
+gt_row() { # gt_row <input> <expected result>
+  if grep -qFx -- "$1 $2" <<<"$GT_OUT"; then
+    printf 'PASS  (git timeout knob)  %s -> %s\n' "$1" "$2"
+  else
+    printf 'FAIL  (git timeout knob)  %s: expected %s\n' "$1" "$2"
+    sed 's/^/      /' "$TMP/gt-err"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+GD_PY='import os
+import sys
+sys.path.insert(0, sys.argv[1])
+import git_unanswered as g
+os.environ["SYG_HOOK_GIT_TIMEOUT_SECONDS"] = "600"
+g.arm(2)
+print("budget2:knob600", g.timeout(10) <= 2, g.remaining() <= 2, g.spent())
+g.arm(0)
+print("budget0", g.remaining() <= 0, g.spent(), g.timeout(10) <= 0)
+g.arm()
+print("nobudget", g.remaining(), g.spent(), g.timeout(10))
+g.reset()
+print("unarmed", g.remaining(), g.spent(), g.timeout(10))'
+GD_OUT=$(python3 -I -B -c "$GD_PY" "$SCRIPT_DIR/lib" 2>"$TMP/gd-err")
+gd_row() { # gd_row <name> <expected rest of the row>
+  if grep -qFx -- "$1 $2" <<<"$GD_OUT"; then
+    printf 'PASS  (git deadline)  %s -> %s\n' "$1" "$2"
+  else
+    printf 'FAIL  (git deadline)  %s: expected %s\n' "$1" "$2"
+    sed 's/^/      /' "$TMP/gd-err"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+gd_row budget2:knob600 "True True False"
+gd_row budget0 "True True True"
+gd_row nobudget "None False 600.0"
+gd_row unarmed "None False 10"
+gt_row unarmed:1 10
+gt_row UNSET 10
+gt_row 1 1.0
+gt_row 2.5 2.5
+gt_row 600 600.0
+gt_row abc 10
+gt_row 0 10
+gt_row -3 10
+gt_row 601 10
+gt_row nan 10
+gt_row inf 10
+gt_row 1e2 10
+
 # _repo_probe(d) from prepush_state: (is a repo, inside a work tree), one row per directory kind.
 RP_BARE="$TMP/rp-bare.git"
 git init -q --bare "$RP_BARE"

@@ -130,6 +130,26 @@
 # changed by an earlier `export` (only a push's own prefix is read); `git
 # update-ref --stdin`.
 #
+# GIT THAT DOES NOT ANSWER: a git call under lib/ that times out, cannot start
+# or is killed by a signal is recorded (lib/git_unanswered.py), and this hook
+# blocks (exit 2, naming the git subcommand words) instead of reading it as
+# "not public", "no items" or "no pre-push": a command with a private term must
+# not run unchecked because git was slow. No owner bypass waives it (the
+# deadline block has none either). This hook ARMS lib/git_unanswered.py (no
+# other consumer of those libs does): each call's limit is then
+# SYG_HOOK_GIT_TIMEOUT_SECONDS (positive, at most 600) where set, else its own
+# 5-30 s, and in both cases also capped by the time left in the hook's budget
+# (the limit less headroom, as above), so a call with no time left is recorded
+# and not run; `git log -p` of pushed commits gets a timer of the same limit
+# (30 s unset), kills its whole process group, and is killed at once when the
+# deadline cuts the read short; and once one call has not answered (a circuit
+# breaker) the later git calls are skipped, unrecorded, so hangs do not add up
+# and the message names only calls that did not answer. An ordinary error raised while
+# collecting or matching, with a git call already on the record, blocks on it
+# too. A git that answers with an error (an unset key, not a repo) still reads
+# as "not set", as before; `git log -p` stopped at its 4 MiB cap is not
+# recorded.
+#
 # FAIL-OPEN: no jq/python3/git, unparsable JSON or command, or an internal
 # python error → exit 0. The command goes to python on fd 3, never through the
 # environment (Linux caps one env string at 128 KiB). Python's stderr is
@@ -184,6 +204,7 @@ import time
 START = time.monotonic()
 # An import failure exits non-zero, which the caller treats as allow (fail-open).
 sys.path.insert(0, os.environ["HOOK_LIB"])
+import git_unanswered
 from outbound import bypass_block_message, outbound_items, prepush_bypasses
 from prepush_state import (enforcing_judge, global_install_present, public_judge,
                            text_owner_judge)
@@ -233,10 +254,22 @@ def deadline_block():
     sys.exit(0)
 
 
+def git_unanswered_block(calls):
+    what = ", ".join(dict.fromkeys(calls))
+    print(f"private-term-guard: git did not answer (a timeout, start failure or signal; {what}); "
+          "blocked so the command does not run unchecked. Retry; if git is just slow here, "
+          "raise SYG_HOOK_GIT_TIMEOUT_SECONDS (each call is also capped by the hook's own time limit).")
+    sys.exit(0)
+
+
 if BUDGET <= 0:
     print(f"private-term-guard: no time budget to check in (the hook's {seconds_text(LIMIT)} s limit is at most "
           f"the {HOOK_HEADROOM_SECONDS} s headroom); blocked so the command does not run unchecked.")
     sys.exit(0)
+
+# Arm the git record here, once the budget is known (nothing above ran git): the
+# knob, the circuit breaker and ONE deadline (the budget left) apply to this hook only.
+git_unanswered.arm(BUDGET - (time.monotonic() - START))
 
 
 def kind_key(it):
@@ -293,6 +326,13 @@ try:
 
     items = outbound_items(cmd, payload_cwd, BYPASS, dir_filter=is_public,
                            commit_text_owner=owner)
+    # Every git call has run by now (the list is materialized, and the repo-flag
+    # and pre-push reads above are in the record too). A git that did not answer
+    # says nothing about the repo, so the command is not let through unchecked.
+    silent = git_unanswered.unanswered()
+    if silent:
+        DONE[0] = True
+        git_unanswered_block(silent)
     if not items:
         sys.exit(0)
 
@@ -334,6 +374,14 @@ except MatchTimeout:
     print(f"private-term-guard: matching the terms took over {seconds_text(box)} s; "
           f"simplify the patterns in {terms_file}")
     sys.exit(0)
+except Exception:
+    # An ordinary error while collecting or matching: with a git call on the
+    # record the command is blocked on it; with none, it is re-raised (fail-open).
+    DONE[0] = True
+    silent = git_unanswered.unanswered()
+    if silent:
+        git_unanswered_block(silent)
+    raise
 finally:
     DONE[0] = True
     signal.setitimer(signal.ITIMER_REAL, 0)

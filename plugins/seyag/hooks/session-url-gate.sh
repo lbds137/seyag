@@ -109,9 +109,31 @@
 # diffs past 4 MiB of log output are not read. A link moved within one commit
 # (file move, delete+add) is carried and passes.
 #
+# GIT THAT DOES NOT ANSWER: a git call under lib/ that times out, cannot start
+# or is killed by a signal is recorded (lib/git_unanswered.py), and this hook
+# blocks (exit 2, naming the git subcommand words) instead of reading it as "no
+# items": a session link must not go out unchecked because git was slow. No
+# bypass waives it. This hook ARMS lib/git_unanswered.py (no other consumer of
+# those libs does): each call's limit is then SYG_HOOK_GIT_TIMEOUT_SECONDS
+# (positive, at most 600) where set, else its own 5-30 s, and in both cases also
+# capped by the time left in the hook's git budget, so a call with no time left
+# is recorded and not run; `git log -p` of pushed commits gets a timer of the
+# same limit (30 s unset), kills its whole process group, and is killed at once
+# when the read is cut short; and once one call has not answered (a circuit
+# breaker) the later git calls are skipped, unrecorded. This hook has no alarm
+# of its own and a hook killed at its limit reads as allow (in run.sh event
+# mode run.sh drops it, rc 124; hooks.json runs it under the harness timeout),
+# so the budget is the one deadline: the hook's limit (SYG_HOOK_TIMEOUT_SECONDS
+# when set, else 600 s, as lib/private_terms.py's `hook_limit_seconds`) less 3 s;
+# a limit of 3 s or less leaves no budget and always blocks. An ordinary error
+# while collecting or matching, with a git call already on the record, blocks
+# on it too. A git that answers with an error still reads as "not set", as
+# before; `git log -p` stopped at its 4 MiB cap is not recorded.
+#
 # FAIL-OPEN: no jq/python3, unparsable JSON or command, or an internal python
-# error → exit 0. Prefilter, in bash, before python spawns: a `gh` word always
-# goes through; a `git` word goes through only with a word-bounded `commit`,
+# error (an import failure included; the git record is read only after the
+# imports succeed) → exit 0. Prefilter, in bash, before python spawns: a `gh`
+# word always goes through; a `git` word goes through only with a word-bounded `commit`,
 # `tag`, `notes`, `push` or `config`, or `hookspath`, `include`, `alias`,
 # `update-ref` or `send-pack` in any case, in the text, so `git status` and
 # the like never start python.
@@ -158,8 +180,10 @@ import sys
 
 # An import failure exits non-zero, which the caller treats as allow (fail-open).
 sys.path.insert(0, os.environ["HOOK_LIB"])
+import git_unanswered
 from outbound import bypass_block_message, outbound_items, prepush_bypasses
 from prepush_state import enforcing_judge, global_install_present
+from private_terms import HOOK_HEADROOM_SECONDS, hook_budget_seconds, hook_limit_seconds, seconds_text
 from session_link import SECRET, mask, tokens
 
 cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
@@ -167,19 +191,58 @@ payload_cwd = os.environ.get("CWD") or "."
 
 BYPASS = "SYG_ALLOW_SESSION_URL=1"
 
-# The pre-push bypass shapes, where that hook is in force (this hook needs no
-# private-terms file, so they block with or without one).
-bypass_tokens = prepush_bypasses(cmd, payload_cwd, BYPASS,
-                                 dir_filter=enforcing_judge(payload_cwd),
-                                 global_filter=global_install_present)
-if bypass_tokens:
-    print(bypass_block_message(bypass_tokens, BYPASS))
+
+def git_unanswered_block(calls):
+    print("session-url-gate: git did not answer (a timeout, start failure or signal; "
+          + ", ".join(dict.fromkeys(calls))
+          + "); blocked so the command does not run unchecked. Retry; if git is just "
+          "slow here, raise SYG_HOOK_GIT_TIMEOUT_SECONDS (each call is also capped by "
+          "the hook's own time limit).")
     sys.exit(0)
 
 
-hits = [item for item in outbound_items(cmd, payload_cwd, BYPASS, net_tokens=tokens)
-        if SECRET.search(item.text)]
-findings = [mask(item.label) for item in hits]
+# ONE DEADLINE for the git work: this hook has no alarm of its own, and a hook
+# killed at its limit reads as allow, so the git calls get the hook's limit less
+# headroom. The limit is SYG_HOOK_TIMEOUT_SECONDS (run.sh event mode) when set,
+# else the harness timeout, 600 s (lib/private_terms.py, shared with
+# private-term-guard.sh). A limit at or under the headroom leaves no budget.
+LIMIT = hook_limit_seconds()
+BUDGET = hook_budget_seconds(LIMIT)
+if BUDGET <= 0:
+    print(f"session-url-gate: no time budget to check in (the hook's {seconds_text(LIMIT)} s limit is at most "
+          f"the {HOOK_HEADROOM_SECONDS} s headroom); blocked so the command does not run unchecked.")
+    sys.exit(0)
+git_unanswered.arm(BUDGET)  # the knob, the circuit breaker and the deadline apply to this hook only
+
+
+try:
+    # The pre-push bypass shapes, where that hook is in force (this hook needs no
+    # private-terms file, so they block with or without one).
+    bypass_tokens = prepush_bypasses(cmd, payload_cwd, BYPASS,
+                                     dir_filter=enforcing_judge(payload_cwd),
+                                     global_filter=global_install_present)
+    if bypass_tokens:
+        print(bypass_block_message(bypass_tokens, BYPASS))
+        sys.exit(0)
+
+    items = outbound_items(cmd, payload_cwd, BYPASS, net_tokens=tokens)
+
+    # Every git call has run by now (the list is materialized, and the pre-push
+    # reads above are in the record too). A git that did not answer says nothing
+    # about the repo, so the command is not let through unchecked.
+    silent = git_unanswered.unanswered()
+    if silent:
+        git_unanswered_block(silent)
+
+    hits = [item for item in items if SECRET.search(item.text)]
+    findings = [mask(item.label) for item in hits]
+except Exception:
+    # An ordinary error while collecting or matching: with a git call on the
+    # record the command is blocked on it; with none, it is re-raised (fail-open).
+    silent = git_unanswered.unanswered()
+    if silent:
+        git_unanswered_block(silent)
+    raise
 
 if findings:
     uniq = list(dict.fromkeys(findings))

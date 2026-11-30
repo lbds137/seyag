@@ -251,7 +251,8 @@ if command -v timeout >/dev/null 2>&1; then
 else
   echo "run.sh: no timeout binary on PATH; hooks run without a per-hook limit" >&2
 fi
-# Each hook learns its limit from SYG_HOOK_TIMEOUT_SECONDS; unset when no timeout runs it.
+# Each hook learns its limit from SYG_HOOK_TIMEOUT_SECONDS; set only when a timeout binary runs
+# the hooks, otherwise left as it was (the hook then falls back to its own default).
 if [ "${#TO[@]}" -gt 0 ]; then
   export SYG_HOOK_TIMEOUT_SECONDS=$T
 fi

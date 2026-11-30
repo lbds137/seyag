@@ -379,6 +379,110 @@ assert_out "staged-line message never echoes the id" absent "$ID"
 run 0 "bypass: staged link with the own-prefix token" "$STAGED" "${NOENV[@]}" -- \
   "SYG_ALLOW_SESSION_URL=1 git commit -m clean"
 
+# A git that does not answer (TASK-305): blocked, never read as "nothing staged".
+# A PATH-front git shim sleeps 3 s on a matching call, the knob gives each call 1 s;
+# controls run a real git with the knob at 3 (no flake on a loaded machine).
+GSHIM="$TMP/gshim"
+mkdir -p "$GSHIM"
+printf '#!/bin/bash\n[ -n "${SHIM_LOG:-}" ] && printf "%%s\\n" "$*" >>"$SHIM_LOG"\nif [ -n "${SHIM_SLOW:-}" ] && [[ "$*" =~ $SHIM_SLOW ]]; then sleep "${SHIM_SLEEP:-3}" </dev/null >/dev/null 2>&1; fi\nexec "%s" "$@"\n' \
+  "$(command -v git)" >"$GSHIM/git"
+chmod +x "$GSHIM/git"
+GT=(SYG_HOOK_GIT_TIMEOUT_SECONDS=1 PATH="$GSHIM:$PATH")
+GC=(SYG_HOOK_GIT_TIMEOUT_SECONDS=3 PATH="$GSHIM:$PATH")
+GMSG="git did not answer (a timeout, start failure or signal;"
+CLEANSTG="$TMP/clean_staged_repo"
+git init -q "$CLEANSTG"
+git -C "$CLEANSTG" commit -q --allow-empty -m "base"
+printf 'notes\nnothing to see\n' >"$CLEANSTG/notes.md"
+git -C "$CLEANSTG" add notes.md
+run 2 "slow git: diff --cached on a clean staged file blocks" "$CLEANSTG" "${GT[@]}" SHIM_SLOW='diff --cached' -- \
+  "git commit -m clean"
+assert_out "slow diff --cached: names git not answering" present "session-url-gate: $GMSG"
+assert_out "slow diff --cached: names the raise knob" present "SYG_HOOK_GIT_TIMEOUT_SECONDS"
+run 2 "slow git: diff --cached with a link staged blocks" "$STAGED" "${GT[@]}" SHIM_SLOW='diff --cached' -- \
+  "git commit -m clean"
+assert_out "slow diff --cached, link staged: names git not answering" present "$GMSG"
+assert_out "slow diff --cached, link staged: never echoes the id" absent "$ID"
+run 0 "slow git control: knob 3, fast git, clean staged file passes" "$CLEANSTG" "${GC[@]}" -- \
+  "git commit -m clean"
+run 2 "slow git control: knob 3, fast git, staged link still blocks as a link" "$STAGED" "${GC[@]}" -- \
+  "git commit -m clean"
+assert_out "control: names the staged path" present "staged notes.md"
+
+# The circuit breaker: this hook has no deadline of its own, so after one call
+# does not answer the later git calls are skipped. A push reads the pushed
+# messages first (`log --format`), then `log -p`; two slow patterns (both logs)
+# would each cost the 1 s limit. The shim log shows the `log -p` call never ran
+# and the whole hook stays near one limit.
+BLOG="$TMP/breaker.log"
+: >"$BLOG"
+T0=$SECONDS
+run 2 "breaker: a slow first call blocks and later git calls are skipped" "$WORK" "${GT[@]}" \
+  SHIM_SLOW='log --format|log -p' SHIM_LOG="$BLOG" -- "git push origin clean"
+ELAPSED=$((SECONDS - T0))
+assert_out "breaker: names git not answering" present "$GMSG"
+# A skipped call is not recorded: the message names the call that did not
+# answer (log) once, and no skipped subcommand.
+assert_out "breaker: names log once and no skipped subcommand" present "signal; log); blocked"
+if [ "$ELAPSED" -lt 6 ]; then
+  printf 'PASS  (elapsed)  breaker: hook wall time %ds, under 6 s\n' "$ELAPSED"
+else
+  printf 'FAIL  (elapsed)  breaker: hook wall time %ds, expected under 6 s\n' "$ELAPSED"
+  FAILURES=$((FAILURES + 1))
+fi
+if grep -qF ' log -p ' "$BLOG"; then
+  printf 'FAIL  (breaker)  a later git call (log -p) still ran:\n'
+  sed 's/^/      /' "$BLOG"
+  FAILURES=$((FAILURES + 1))
+elif grep -qF ' log --format' "$BLOG"; then
+  printf 'PASS  (breaker)  the first call ran and no later git call did\n'
+else
+  printf 'FAIL  (breaker)  the slow first call never ran (fixture drifted):\n'
+  sed 's/^/      /' "$BLOG"
+  FAILURES=$((FAILURES + 1))
+fi
+# A commit then a push: a slow staged diff trips the breaker, and the skipped log reads are
+# not named.
+run 2 "breaker: a slow staged diff blocks, the skipped log reads are not named" "$CLEANSTG" "${GT[@]}" \
+  SHIM_SLOW='diff --cached' -- "git commit -m clean && git push origin main"
+assert_out "breaker: names diff once and no skipped subcommand" present "signal; diff); blocked"
+# A slow `git log -p` of a pushed commit gets the knob's timer here too.
+run 2 "slow git: log -p of a pushed commit times out and blocks" "$WORK" "${GT[@]}" SHIM_SLOW='log -p' -- \
+  "git push origin clean"
+assert_out "slow log -p: names git not answering" present "$GMSG"
+
+# ONE DEADLINE: the knob (600) is above the hook's own limit (5 s here, so the
+# git budget is 2 s) and the shim sleeps 8 s. Without a deadline the call would
+# wait out the sleep and the hook would be killed at its limit (rc 124 = allow);
+# the budget caps each call, so the block comes first and well inside the limit.
+elapsed_lt() { # elapsed_lt <label> <start SECONDS> <max seconds>
+  local took=$((SECONDS - $2))
+  if [ "$took" -lt "$3" ]; then
+    printf 'PASS  (elapsed)  %s: %ds, under %d s\n' "$1" "$took" "$3"
+  else
+    printf 'FAIL  (elapsed)  %s: %ds, expected under %d s\n' "$1" "$took" "$3"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+DT=(SYG_HOOK_TIMEOUT_SECONDS=5 SYG_HOOK_GIT_TIMEOUT_SECONDS=600 PATH="$GSHIM:$PATH" SHIM_SLEEP=8)
+T0=$SECONDS
+run 2 "deadline: knob 600 over a 5 s hook limit, a slow diff --cached blocks" "$CLEANSTG" "${DT[@]}" \
+  SHIM_SLOW='diff --cached' -- "git commit -m clean"
+elapsed_lt "deadline: diff --cached" "$T0" 7
+assert_out "deadline: names git not answering" present "session-url-gate: $GMSG"
+assert_out "deadline: names the hook limit cap" present "also capped by the hook's own time limit"
+T0=$SECONDS
+run 2 "deadline: knob 600 over a 5 s hook limit, a slow log -p of a pushed commit blocks" "$WORK" "${DT[@]}" \
+  SHIM_SLOW='log -p' -- "git push origin clean"
+elapsed_lt "deadline: log -p" "$T0" 7
+assert_out "deadline log -p: names git not answering" present "$GMSG"
+# A limit at or under the 3 s headroom leaves no budget and blocks.
+run 2 "degenerate budget: SYG_HOOK_TIMEOUT_SECONDS=2 blocks before any check" "$CLEANSTG" \
+  SYG_HOOK_TIMEOUT_SECONDS=2 PATH="$GSHIM:$PATH" -- "git commit -m clean"
+assert_out "degenerate budget: names the missing budget" present "session-url-gate: no time budget to check in"
+run 0 "deadline control: a roomy hook limit and a fast git, a clean staged file passes" "$CLEANSTG" \
+  SYG_HOOK_TIMEOUT_SECONDS=60 PATH="$GSHIM:$PATH" -- "git commit -m clean"
+
 LOOSE="$TMP/loose_repo"
 git init -q "$LOOSE"
 git -C "$LOOSE" commit -q --allow-empty -m "base"

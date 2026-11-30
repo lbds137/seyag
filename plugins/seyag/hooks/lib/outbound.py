@@ -135,6 +135,21 @@ enforces (lib/prepush_state.py's `enforcing_judge`). Its KNOWN GAPS:
 `XDG_CONFIG_HOME` or `PATH` changed by an earlier `export` (only a push's own
 prefix is read); `git update-ref --stdin`.
 
+A git call that does not answer (timeout, start failure, kill by a signal) in
+this module, commit_diff, shell_state or prepush_state is recorded by
+lib/git_unanswered.py and returns what a failed call always returned (skipped,
+empty, "not set"). private-term-guard.sh and session-url-gate.sh `arm()` that
+module, read the record after `outbound_items` and block on it; armed, the
+knob SYG_HOOK_GIT_TIMEOUT_SECONDS sets each call's limit, every call's limit is
+also capped by the time left in the hook's budget (a call with no time left is
+recorded and not run), `git log -p` gets a timer, and after one call does not
+answer the later git calls are skipped (a circuit breaker). Every other caller
+never arms: it ignores the record and keeps its own limits. A git that answers
+with an error is not recorded; a `git log -p` read to its 4 MiB cap and then
+stopped is not recorded either (the documented gap). The helpers also catch
+ValueError now (an embedded NUL in a path or argument): an unarmed caller that
+used to crash on it reads it as "not set" instead, which allows either way.
+
 No top-level side effects: importing this module runs nothing.
 """
 
@@ -147,6 +162,7 @@ from shell_quotes import (command_pipelines, strip_redirections, substitution_sp
                           unwrap_runners)
 from shell_state import State, apply_dir_builtin, expand_vars, walk
 import commit_diff
+import git_unanswered
 from prepush_scan import short_ref
 
 Item = namedtuple("Item", "label text directory kind sha")
@@ -670,12 +686,21 @@ def pushed_messages(sources, directory):
     out = []
     seen = set()
     for src in dict.fromkeys(sources):
+        argv = ["git", "-C", directory, "log", "--format=%x01%h%x02%s%x02%B",
+                src, "--not", "--remotes"]
+        if git_unanswered.tripped():  # an earlier call did not answer: skip this one (already recorded)
+            continue
+        if git_unanswered.spent():  # no time left in the hook's budget: record, do not run
+            git_unanswered.note(argv)
+            continue
         try:
-            res = subprocess.run(
-                ["git", "-C", directory, "log", "--format=%x01%h%x02%s%x02%B",
-                 src, "--not", "--remotes"],
-                capture_output=True, timeout=20)
-        except (OSError, subprocess.SubprocessError):
+            res = subprocess.run(argv, capture_output=True,
+                                 timeout=git_unanswered.timeout(20))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            git_unanswered.note(argv)
+            continue
+        if res.returncode < 0:  # killed by a signal: git did not answer
+            git_unanswered.note(argv)
             continue
         if res.returncode != 0:
             continue
