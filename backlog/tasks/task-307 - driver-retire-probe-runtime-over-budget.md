@@ -22,7 +22,7 @@ tests/driver-retire.probe.sh (153 cases at #502) ran 52-140 s across the impleme
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Before/after timings recorded in the PR body (same machine state noted)
-- [x] #2 The probe runs under ~30 s wall on an idle box with every case kept
+- [x] #2 The probe runs under ~30 s wall on an idle box with every case kept (met at load 7-8 on 8 cores, 23 s; not measured on a fully idle box)
 <!-- AC:END -->
 
 ## Implementation Notes
