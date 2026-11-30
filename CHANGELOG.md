@@ -2,6 +2,26 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.251 - 2026-11-29
+
+### Breaking Changes
+- **relay-ruling:** `--run CMD --in S (--cwd DIR | --any-cwd)`; `--cwd` prints `cd DIR && eval CMD`, shlex-quoted per part, so the start directory is set by construction. The old `--run 'cd /ABS && CMD'` form and a leading `!` now refuse with migration text: callers move to `--cwd /ABS --run 'CMD'` (TASK-288, TASK-14) (#495)
+
+### Features
+- **private-term-guard:** `SYG_PRIVATE_TERMS_MATCH_SECONDS` sets the regex time box (default 5, a positive number at most 3600; anything else falls back to 5) for the guard and the git pre-push scan, through one helper; fractions work (FASTER TESTS 9/N) (#500)
+
+### Improvements
+- **railway-ops skill:** release flow, dev-deploy evidence limits, rollback, multi-service layout, static/SPA serving via Railpack Caddy, security headers, custom domains; folded generic deploy practice (TASK-290) (#496)
+- **safe-worktree-clean:** a text dry run prints ready-to-run command lines (`apply on the owner's yes for plan <id>: …`, a `scoped dry run first` line when the plan holds commit-carrying trees, `remove the SAFE ones`, `--apply-eligible` when SYG_WORKTREE_ELIGIBLE_REASONS is set, and sweep forms). Argument errors print a short usage; `--dry-run` gets a hint; a bare-name `--only` gets a did-you-mean. pr-closeout passes the new lines through (TASK-94) (#497)
+- **backlog-lint:** refuses duplicate task ids; reads the project config from the store root when CLAUDE_PROJECT_DIR is unset; refuses `--store=-X` (TASK-294) (#498)
+- **prepush_state:** one `rev-parse` per directory answers both repo and work-tree questions, cached per process with the public flag (FASTER TESTS 9/N) (#500)
+
+### Chores
+- **coupling:** scrub two private names from tracked text and add both as coupling-lint tokens (TASK-289, TASK-291) (#493, #494)
+
+### Tests
+- **private-term-guard probe:** time-box rows run at 1 s through the new knob; knob table covers fallbacks and the cap; asserts no duplicate git call on the public path (#500)
+
 ## 0.3.250 - 2026-11-29
 
 ### Features
