@@ -51,6 +51,7 @@ cat > "$T/stubs/extra" <<'EOF'
 #!/bin/bash
 echo "$*" >> "$EXTRA_LOG"
 echo "extra-data" > "$3/note.txt"
+[ "${EXTRA_STALE:-0}" != 1 ] || echo stale > "$3/stale.txt"
 exit "${EXTRA_RC:-0}"
 EOF
 chmod +x "$T"/stubs/*
@@ -340,11 +341,15 @@ dry; refused "a worktree whose gitdir is gone (unreadable work tree)" "$D/.claud
 # ---- extra seam ---------------------------------------------------------------------------------------
 mkcase x
 export SYG_DRIVER_RETIRE_ARCHIVE_EXTRA_CMD=$T/stubs/extra EXTRA_LOG=$C/extra.log
-dry; id=$(plan_id); EXTRA_RC=5 yes_run "$id"
+dry; id=$(plan_id); EXTRA_STALE=1 EXTRA_RC=5 yes_run "$id"
 [ "$RC" = 1 ] && grep -qF 'extra command failed (exit 5)' <<<"$OUT" && [ -d "$D" ] && ! grep -q '^archived' "$J" && ok "a failing archive extra command stops before 'archived'" || bad "extra fail (rc $RC): $OUT"
 yes_run "$id"
 [ "$RC" = 0 ] && [ "$(sed -n 1p "$EXTRA_LOG" | awk '{print $1}')" = widget-b ] && grep -q '/extra$' "$EXTRA_LOG" && grep -q 'extra/note.txt' "$AR/SHA256SUMS" \
   && ok "the extra command ran as <folder> <clone> <archive>/extra and its output is checksummed" || bad "extra resume (rc $RC): $OUT / $(cat "$EXTRA_LOG")"
+# E: a partial extra/ left by the failed attempt is moved aside, so SHA256SUMS never covers it
+[ ! -e "$AR/extra/stale.txt" ] && ! grep -q 'stale.txt' "$AR/SHA256SUMS" && [ -f "$(ls -d "$J".extra-stale-*/stale.txt 2>/dev/null | head -n 1)" ] \
+  && grep -qF 'moved a partial extra/ from an earlier attempt to' <<<"$OUT" \
+  && ok "a partial extra/ from an earlier attempt is moved aside, not archived" || bad "stale extra (ls: $(ls "$C/state" "$AR/extra" 2>&1)): $OUT"
 unset SYG_DRIVER_RETIRE_ARCHIVE_EXTRA_CMD
 
 # ---- j: --cancel --------------------------------------------------------------------------------------
@@ -585,6 +590,77 @@ run widget b --archive "$C/archive/other"
 run widget b --archive "$C/archive/other" --yes "$id"
 [ "$RC" = 0 ] && grep -qF "done. Archive $AR." <<<"$OUT" && [ ! -e "$J" ] && [ "$(ls "$J".done-* | wc -l)" = 2 ] \
   && ok "--yes on it moves the journal aside and prints done" || bad "trashed journal --yes (rc $RC): $OUT"
+
+# ---- t306: "on a remote" means a branch tip the remote has NOW; the #502 lows ------------------------------
+# lanex_make: a branch lanex holding one unique commit, pushed (with tracking) to origin, then HEAD back on main
+lanex_make() {
+  git -C "$D" checkout -q -b lanex; echo lx > "$D/lanex.txt"; git -C "$D" add lanex.txt; git -C "$D" commit -q -m lanex
+  git -C "$D" push -q -u origin lanex 2>/dev/null; git -C "$D" checkout -q main
+}
+tracking() { git -C "$D" rev-parse -q --verify "refs/remotes/$1" >/dev/null; }
+# A1: a branch pushed and then deleted on the remote is on no remote, whatever the clone's tracking ref says
+mkcase t306a; lanex_make; git -C "$D" config fetch.prune true   # a user's prune default must not reach the dry run
+git -C "$C/origin.git" update-ref -d refs/heads/lanex
+tracking origin/lanex && ok "A1 setup: the clone still has its tracking ref of the deleted branch" || bad "A1 setup: no refs/remotes/origin/lanex"
+dry; refused "a branch pushed and deleted on the remote (TASK-306)" "branch lanex has 1 commits on no remote"
+tracking origin/lanex && ok "the dry run never prunes the clone's tracking refs" || bad "tracking ref pruned by the dry run: $OUT"
+# A2: the clone's own fetch failing is its own refusal
+mkcase t306b; git -C "$D" remote set-url origin "$C/nope.git"
+dry; refused "a failed fetch in the clone" "fetch failed in the clone (remote origin)"
+! grep -qF 'fetch failed in base' <<<"$OUT" && ok "the clone's fetch failure is not reported as the base's" || bad "A2 base text: $OUT"
+# A3: a second remote counts, and its deleted branches too
+mkcase t306c; git init -q --bare -b main "$C/mirror.git"; git -C "$D" remote add mirror "$C/mirror.git"
+git -C "$D" checkout -q -b mx; echo mx > "$D/mx.txt"; git -C "$D" add mx.txt; git -C "$D" commit -q -m mx
+git -C "$D" push -q -u mirror mx 2>/dev/null; git -C "$D" checkout -q main
+git -C "$C/mirror.git" update-ref -d refs/heads/mx
+dry; refused "a branch pushed to a second remote and deleted there" "branch mx has 1 commits on no remote"
+mkcase t306c2; git init -q --bare -b main "$C/mirror.git"; git -C "$D" remote add mirror "$C/mirror.git"
+git -C "$D" checkout -q -b mx; echo mx > "$D/mx.txt"; git -C "$D" add mx.txt; git -C "$D" commit -q -m mx
+git -C "$D" push -q -u mirror mx 2>/dev/null; git -C "$D" push -q mirror main 2>/dev/null; git -C "$D" checkout -q main
+dry; [ "$RC" = 0 ] && ! grep -q 'mx has' <<<"$OUT" && grep -qx 'listed: mx (pushed, no open PR)' <<<"$OUT" \
+  && ok "a branch live on a second remote is listed as pushed, not refused" || bad "second remote live (rc $RC): $OUT"
+# A4: an upstream that is gone from the remote is listed as such, not as pushed
+mkcase t306d; git -C "$D" branch gone1; git -C "$D" push -q -u origin gone1 2>/dev/null
+git -C "$C/origin.git" update-ref -d refs/heads/gone1
+dry; [ "$RC" = 0 ] && grep -qx 'listed: gone1 (its upstream origin/gone1 is gone from the remote)' <<<"$OUT" && ! grep -q 'gone1 (pushed' <<<"$OUT" \
+  && ok "a branch whose upstream the remote dropped is listed as gone, not as pushed" || bad "gone upstream listing (rc $RC): $OUT"
+# A5: a tag whose commit only a deleted branch held
+mkcase t306e; lanex_make; git -C "$D" tag t1 lanex; git -C "$D" branch -D -q lanex
+git -C "$C/origin.git" update-ref -d refs/heads/lanex
+dry; refused "a tag on a commit only a deleted remote branch held" "tags on no remote: t1"
+# B: the state sums taken after the tar fail: a stop that names the checksum, not a changed state
+cat > "$T/stubs/sums2" <<'EOF2'
+#!/bin/bash
+case " $* " in *dispatch/s.md*) [ ! -e "$SUMS_SEEN" ] || exit 1; : > "$SUMS_SEEN" ;; esac
+exec /usr/bin/sha256sum "$@"
+EOF2
+mkdir -p "$T/stubs/sums2d"; mv "$T/stubs/sums2" "$T/stubs/sums2d/sha256sum"; chmod +x "$T/stubs/sums2d/sha256sum"
+mkcase t306f; mkdir -p "$D/.claude/dispatch"; echo s > "$D/.claude/dispatch/s.md"
+dry; id=$(plan_id)
+SUMS_SEEN=$C/sums.seen PATH=$T/stubs/sums2d:$PATH yes_run "$id"
+[ "$RC" = 1 ] && grep -qF "can't checksum the state set after the tar" <<<"$OUT" && ! grep -qx archived "$J" && [ -d "$D" ] \
+  && ok "a state checksum that fails after the tar is its own stop, before 'archived'" || bad "state_sums after the tar (rc $RC): $OUT"
+# C: a linked worktree inside the clone but outside .claude/worktrees is refused by name
+mkcase t306g; git -C "$D" worktree add -q -b inwt "$D/wt" 2>/dev/null
+dry; refused "a linked worktree inside the clone outside .claude/worktrees" "worktree $D/wt lies inside the clone outside .claude/worktrees: git worktree move it there, or remove it first"
+mkcase t306g2; git -C "$D" worktree add -q -b inwt "$D/wt" 2>/dev/null; echo '/wt/' >> "$D/.git/info/exclude"
+dry; refused "the same worktree with its dir ignored" "worktree $D/wt lies inside the clone outside .claude/worktrees: git worktree move it there, or remove it first"
+# D1: a file name holding the old delimiter byte is one state entry
+mkcase t306h; echo '/ctl*' >> "$D/.git/info/exclude"; echo s > "$D/ctl"$'\x01'x
+dry; [ "$RC" = 0 ] && grep -qxF "state: ctl"$'\x01'"x" <<<"$OUT" && [ "$(grep -c '^state: ' <<<"$OUT")" = 1 ] \
+  && ok "an ignored name holding \\x01 is one state entry, not split" || bad "x01 name (rc $RC): $OUT"
+# D2: a newline in an ignored path would corrupt the line-based plan: refused
+mkcase t306i; echo '/nl*' >> "$D/.git/info/exclude"; echo s > "$D/nl"$'\n'x
+dry; refused "an ignored path with a newline in its name" "$D has an ignored path with a newline in its name (rename it: the plan is line-based)"
+# D3: a task file whose name holds a newline: the backlog read stops with exit 8
+mkcase t306j
+git clone -q "$C/origin.git" "$C/seed5" 2>/dev/null
+( cd "$C/seed5" && task 5 "To Do" "Widget B" > "backlog/tasks/task-5"$'\n'" - nl.md" && git add -A && git commit -q -m nl && git push -q origin main )
+dry; refused "a task file name with a newline" "can't read the backlog at refs/remotes/origin/HEAD (exit 8)"
+# usage text
+help=$("$DR" --help 2>&1)
+grep -qF "never prunes" <<<"$help" && grep -qF "Linked worktrees must live under the clone's .claude/worktrees." <<<"$help" && ! grep -qF 'It writes nothing.' <<<"$help" \
+  && ok "usage says what the dry run writes and where linked worktrees must live" || bad "usage (t306): $help"
 
 # ---- l: the bin never deletes ---------------------------------------------------------------------------
 # Forbidden: rm, rmdir, git worktree remove, branch -d/-D, unlink, shred, find -delete, git clean, git reset.

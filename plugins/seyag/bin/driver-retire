@@ -19,7 +19,10 @@ me=driver-retire
 usage="usage: $me REPO LANE --archive DIR [--release-owner FOLDER] [--ref REF] [--yes PLAN_ID] [--cancel]
   Retires the lane clone \$SYG_DRIVER_CLONE_PROJECTS/REPO-LANE (default ~/Projects) that driver-clone made.
   Default is a dry run: it prints the plan, every refusal (one per line, 'refuse: ...') and 'plan id: X' as
-  the last line; exit 0 when the plan is runnable, 1 when anything is refused. It writes nothing.
+  the last line; exit 0 when the plan is runnable, 1 when anything is refused. It writes nothing but git's own
+  fetch results (remote-tracking refs and objects) in the base and the clone; it never prunes. A commit counts
+  as on a remote only when a branch tip the remote holds now reaches it (the clone is fetched and each remote's
+  branches listed), whatever a stale tracking ref says. Linked worktrees must live under the clone's .claude/worktrees.
   --yes PLAN_ID recomputes the plan and runs it only if the id still matches and nothing is refused:
   archive into DIR (refs bundle, ignored state, role file, checksums), verify it, release the lane's In
   Progress tasks (\$SYG_TASK_CLAIM_CMD release N --lane NAME --note TEXT), then run
@@ -266,6 +269,8 @@ check_identity() {
     scan_paths+=("$(realpath -- "$t")")
     if ! inside "$(realpath -- "$t")" "$dest_r"; then
       refuse "worktree $t lies outside the clone: move or remove it first"
+    elif [[ $(realpath -- "$t") != "$dest_r/.claude/worktrees"/* ]]; then
+      refuse "worktree $t lies inside the clone outside .claude/worktrees: git worktree move it there, or remove it first"
     fi
   done
   for t in ${MISSING[@]+"${MISSING[@]}"}; do refuse "worktree $t is missing (git worktree prune it first)"; done
@@ -380,7 +385,9 @@ expand_ancestor() {
     if [ "$c" = ".claude/worktrees" ]; then continue; fi
     if [[ ".claude/worktrees/" == "$c"/* ]]; then expand_ancestor "$c/"; continue; fi
     r=$c; [ ! -d "$child" ] || r=$c/
-    is_regen "$r" || P_STATE+=("state: $r")
+    is_regen "$r" && continue
+    if [[ $r == *$'\n'* ]]; then refuse "$dest has an ignored path with a newline in its name (rename it: the plan is line-based)"; continue; fi
+    P_STATE+=("state: $r")
   done
 }
 
@@ -388,11 +395,10 @@ expand_ancestor() {
 # failure returns non-zero, so a broken tree reads as an error and never as "nothing found")
 git_list() {
   local -n __arr=$1
-  local raw t=$2
+  local t=$2
   shift 2
-  raw=$(git -C "$t" "$@" | tr '\0' '\1'; exit "${PIPESTATUS[0]}") || return 1
-  __arr=()
-  [ -z "$raw" ] || mapfile -d $'\1' -t __arr < <(printf '%s' "$raw")
+  mapfile -d '' -t __arr < <(git -C "$t" "$@")
+  wait $! || return 1
 }
 
 # R5-R6 and the state set for one tree
@@ -430,6 +436,7 @@ check_tree() {
     fi
     is_regen "$x" && continue
     if [ "$is_dest" = 0 ] && [ -z "$prefix" ]; then continue; fi   # outside the clone: already refused
+    if [[ $x == *$'\n'* ]]; then refuse "$t has an ignored path with a newline in its name (rename it: the plan is line-based)"; continue; fi
     P_STATE+=("state: $prefix$x")
   done
 }
@@ -456,6 +463,7 @@ set_odef() {
 check_reflog() {
   local lost=() c last reflog
   [ -n "$odef" ] || set_odef || true
+  # (--remotes stays here: commits only a stale tracking ref holds are carried by refs.bundle --all, so they are not reflog-only)
   reflog=$(git -C "$dest" rev-list --reflog --not --branches --tags --remotes 2>/dev/null) || { refuse "can't list reflog commits"; reflog=""; }
   while IFS= read -r c; do
     [ -n "$c" ] || continue
@@ -475,6 +483,31 @@ check_stash() {
   [ -z "$sl" ] || refuse "$dest has $(wc -l <<<"$sl") stashes"
 }
 
+# live_tips: the branch tips every remote of the clone holds NOW, into LIVE_SHAS (commit ids) and LIVE_NAMES
+# (<remote>/<branch>). The clone's own refs/remotes/* is only what it last fetched: a branch pushed and later
+# deleted on the remote still has a tracking ref, so "on a remote" is judged against these instead. The fetch
+# never prunes (that would erase tracking refs and the commits refs.bundle carries through them) and keeps
+# refs/remotes/<r>/HEAD as it is.
+LIVE_SHAS=() LIVE_NAMES=()
+live_tips() {
+  local r rs line sha ref
+  LIVE_SHAS=() LIVE_NAMES=()
+  rs=$(git -C "$dest" remote) || { refuse "can't list the remotes of $dest"; return 1; }
+  for r in $rs; do
+    nolock git -C "$dest" -c "remote.$r.followRemoteHEAD=never" fetch -q --no-prune --no-auto-maintenance "$r" >/dev/null 2>&1 \
+      || { refuse "fetch failed in the clone (remote $r)"; return 1; }
+    line=$(nolock git -C "$dest" ls-remote --heads "$r") || { refuse "can't list the branches of remote $r"; return 1; }
+    while IFS=$'\t' read -r sha ref; do
+      [ -n "$sha" ] || continue
+      git -C "$dest" cat-file -e "$sha^{commit}" 2>/dev/null || { refuse "remote $r moved during the check: rerun"; return 1; }
+      LIVE_SHAS+=("$sha"); LIVE_NAMES+=("$r/${ref#refs/heads/}")
+    done <<<"$line"
+  done
+  return 0
+}
+# off_remote REV-LIST-ARGS...: git rev-list of the arguments, minus whatever a live remote branch reaches
+off_remote() { { echo --not; printf '%s\n' ${LIVE_SHAS[@]+"${LIVE_SHAS[@]}"}; } | git -C "$dest" rev-list "$@" --stdin; }
+
 check_unsaved() {
   local t first=1 x
   check_tree "$dest" 1
@@ -482,38 +515,42 @@ check_unsaved() {
   check_stash
   # R8
   set_odef || refuse "no origin/HEAD in dest (git remote set-head origin -a)"
+  local live=1
+  live_tips || live=0
   local refname up b tip nun rl
   BRANCHES=() BRANCH_UP=()
   while IFS=$'\t' read -r refname up; do
     [ -n "$refname" ] || continue
     BRANCHES+=("${refname#refs/heads/}"); BRANCH_UP+=("$up")
   done < <(git -C "$dest" for-each-ref --format='%(refname)%09%(upstream)' refs/heads)
-  local i
-  for i in "${!BRANCHES[@]}"; do
-    b=${BRANCHES[$i]}
-    rl=$(git -C "$dest" rev-list "refs/heads/$b" --not --remotes 2>/dev/null) || { refuse "can't list commits of $b"; continue; }
-    [ -n "$rl" ] || continue
-    nun=$(unpatched "refs/heads/$b" "$rl" | wc -l)
-    if [ "$nun" -gt 0 ]; then refuse "branch $b has $nun commits on no remote"
-    else P_LIST+=("listed: $b (gone upstream, patches on $odef_name)"); fi
-  done
-  for t in "$dest" ${TREES[@]+"${TREES[@]}"}; do
-    if ! git -C "$t" symbolic-ref -q HEAD >/dev/null 2>&1; then
-      tip=$(git -C "$t" rev-parse HEAD 2>/dev/null) || { refuse "can't read HEAD of $t"; continue; }
-      rl=$(git -C "$dest" rev-list "$tip" --not --remotes 2>/dev/null) || { refuse "can't list commits of HEAD of $t"; continue; }
-      nun=$(unpatched "$tip" "$rl" | wc -l)
-      [ "$nun" -eq 0 ] || refuse "branch (detached HEAD of $t) has $nun commits on no remote"
+  local i tagrl tags=() tg
+  # without the live tips (the refusal already says why) the three checks below would judge against stale data
+  if [ "$live" = 1 ]; then
+    for i in "${!BRANCHES[@]}"; do
+      b=${BRANCHES[$i]}
+      rl=$(off_remote "refs/heads/$b" 2>/dev/null) || { refuse "can't list commits of $b"; continue; }
+      [ -n "$rl" ] || continue
+      nun=$(unpatched "refs/heads/$b" "$rl" | wc -l)
+      if [ "$nun" -gt 0 ]; then refuse "branch $b has $nun commits on no remote"
+      else P_LIST+=("listed: $b (gone upstream, patches on $odef_name)"); fi
+    done
+    for t in "$dest" ${TREES[@]+"${TREES[@]}"}; do
+      if ! git -C "$t" symbolic-ref -q HEAD >/dev/null 2>&1; then
+        tip=$(git -C "$t" rev-parse HEAD 2>/dev/null) || { refuse "can't read HEAD of $t"; continue; }
+        rl=$(off_remote "$tip" 2>/dev/null) || { refuse "can't list commits of HEAD of $t"; continue; }
+        nun=$(unpatched "$tip" "$rl" | wc -l)
+        [ "$nun" -eq 0 ] || refuse "branch (detached HEAD of $t) has $nun commits on no remote"
+      fi
+    done
+    # tags on no remote
+    tagrl=$(off_remote --tags 2>/dev/null) || { refuse "can't list tag commits"; tagrl=""; }
+    if [ -n "$tagrl" ]; then
+      while IFS= read -r tg; do
+        x=$(off_remote -n 1 "refs/tags/$tg" 2>/dev/null) || { refuse "can't list commits of tag $tg"; continue; }
+        [ -z "$x" ] || tags+=("$tg")
+      done < <(git -C "$dest" for-each-ref --format='%(refname:strip=2)' refs/tags)
+      [ "${#tags[@]}" -eq 0 ] || refuse "tags on no remote: $(IFS=,; echo "${tags[*]}" | sed 's/,/, /g')"
     fi
-  done
-  # tags on no remote
-  local tagrl
-  tagrl=$(git -C "$dest" rev-list --tags --not --remotes 2>/dev/null) || { refuse "can't list tag commits"; tagrl=""; }
-  if [ -n "$tagrl" ]; then
-    local tags=() tg
-    while IFS= read -r tg; do
-      [ -z "$(git -C "$dest" rev-list -n 1 "refs/tags/$tg" --not --remotes 2>/dev/null)" ] || tags+=("$tg")
-    done < <(git -C "$dest" for-each-ref --format='%(refname:strip=2)' refs/tags)
-    [ "${#tags[@]}" -eq 0 ] || refuse "tags on no remote: $(IFS=,; echo "${tags[*]}" | sed 's/,/, /g')"
   fi
   check_reflog
   # R10 open PRs (the one place this tool changes directory: the identity scan has already run)
@@ -541,8 +578,15 @@ for e in d:
         b=${BRANCHES[$i]}
         if grep -qxF -- "$b" <<<"$heads"; then
           refuse "open PR from branch $b"
-        elif [ -n "${BRANCH_UP[$i]}" ] && git -C "$dest" rev-parse --verify -q "${BRANCH_UP[$i]}" >/dev/null; then
-          P_LIST+=("listed: $b (pushed, no open PR)")
+        elif [ "$live" = 1 ] && [[ ${BRANCH_UP[$i]} == refs/remotes/* ]]; then
+          # an upstream counts as pushed only while the remote still has that branch (a branch reaching here
+          # with commits on no remote was refused above)
+          up=${BRANCH_UP[$i]#refs/remotes/}
+          if printf '%s\n' ${LIVE_NAMES[@]+"${LIVE_NAMES[@]}"} | grep -qxF -- "$up"; then
+            P_LIST+=("listed: $b (pushed, no open PR)")
+          else
+            P_LIST+=("listed: $b (its upstream $up is gone from the remote)")
+          fi
         fi
       done
     else
@@ -567,6 +611,9 @@ if not paths:
     # ls-tree succeeds on a missing path: an absent backlog/tasks (or one with no task files) is "none"
     print("none")
     sys.exit(0)
+if any("\n" in p for p in paths):
+    sys.stderr.write("a task file name holds a newline\n")
+    sys.exit(8)
 cf = subprocess.run(["git", "-C", base, "cat-file", "--batch"],
                     input="".join(f"{ref}:{p}\n" for p in paths).encode("utf-8", "surrogateescape"),
                     capture_output=True)
@@ -741,7 +788,7 @@ archive_git_meta() {
 
 do_archive() {
   mkdir -p -- "$archive" || stop "can't create the archive dir $archive"
-  local x
+  local x after stale n stamp
   refs_snapshot > "$archive/refs.txt" || stop "can't snapshot the refs"
   nolock git -C "$dest" bundle create -q "$archive/refs.bundle" --all || stop "git bundle create failed"
   state_entries > "$archive/state.list" || stop "can't write the state list"
@@ -752,11 +799,21 @@ do_archive() {
     # --sort=name: the member order does not depend on the directory order of the moment (do_trash compares listings)
     tar -C "$dest_r" -czf "$archive/state.tar.gz" --sort=name --null -T "$archive/state.list" || stop "tar of the state set failed"
   fi
-  [ "$(state_sums)" = "$(cat "$archive/state.sums")" ] || stop "the ignored state changed while archiving: rerun --yes"
+  after=$(state_sums) || stop "can't checksum the state set after the tar"
+  [ "$after" = "$(cat "$archive/state.sums")" ] || stop "the ignored state changed while archiving: rerun --yes"
   archive_git_meta
   if [ -f "$role_file" ]; then cp -- "$role_file" "$archive/role.md" || stop "can't copy the role file"; fi
   printf '%s\n' "$PLAN" > "$archive/plan.txt"
   if [ ${#extra_argv[@]} -gt 0 ]; then
+    # an extra/ left by an earlier attempt that failed is moved aside (never deleted), so the command runs into a
+    # fresh dir and SHA256SUMS never covers leftovers
+    if [ -e "$archive/extra" ] && [ -n "$(ls -A -- "$archive/extra" 2>/dev/null)" ]; then
+      n=0 stamp=$(date -u +%Y%m%dT%H%M%SZ)
+      stale=$journal.extra-stale-$stamp
+      while [ -e "$stale" ]; do n=$((n + 1)); stale=$journal.extra-stale-$stamp.$n; done
+      { mv -n -- "$archive/extra" "$stale" && [ ! -e "$archive/extra" ]; } || stop "can't move the partial extra/ aside to $stale"
+      echo "$me: moved a partial extra/ from an earlier attempt to $stale" >&2
+    fi
     mkdir -p -- "$archive/extra"
     nolock "${extra_argv[@]}" "$folder" "$dest" "$archive/extra"
     x=$?
