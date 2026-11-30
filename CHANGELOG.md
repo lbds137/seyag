@@ -9,6 +9,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Features
 - **private-term-guard:** `SYG_PRIVATE_TERMS_MATCH_SECONDS` sets the regex time box (default 5, a positive number at most 3600; anything else falls back to 5) for the guard and the git pre-push scan, through one helper; fractions work (FASTER TESTS 9/N) (#500)
+- **change-class:** a `[ledger]` policy table (`paths`, `store_lint`, `allow_delete`, `bypass_rules`) declares a repo's backlog-only direct lane; a new `change-class ledger` subcommand reports it (exit 0 match, 1 no-match, 3 no table, 4 no policy, 5 error); `classify --json` carries the ledger fields, while classify's text output and exit 0 are unchanged. Upgrade order: a copy older than this release reads `[ledger]` as an unknown key (the whole policy goes invalid and CI runs full), so update every copy that reads a policy before adding the table (TASK-295) (#499)
 
 ### Improvements
 - **railway-ops skill:** release flow, dev-deploy evidence limits, rollback, multi-service layout, static/SPA serving via Railpack Caddy, security headers, custom domains; folded generic deploy practice (TASK-290) (#496)
