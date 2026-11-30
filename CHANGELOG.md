@@ -2,6 +2,19 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.252 - 2026-11-30
+
+### Features
+- **driver-retire (new):** retire a driver-clone lane without losing work. It runs as a dry run with a plan id by default. `--yes` archives with checksums, releases claims through `SYG_TASK_CLAIM_CMD release`, re-checks and trashes through `SYG_DRIVER_RETIRE_TRASH_CMD`, journaled and resumable, with `--cancel` before release. New knobs: `SYG_DRIVER_RETIRE_{TRASH_CMD,ARCHIVE_EXTRA_CMD,REGENERABLE,STATE_DIR}` (TASK-296) (#502)
+
+### Bug Fixes
+- **private-term-guard:** the whole check (terms read, item collection, matching) is bounded by the hook's own limit less 3 s and blocks when that runs out; before, only matching was boxed (up to 3600 s), and a guard killed by its outer timeout let the command run unchecked. hooks.json sets the guard's `timeout: 600` explicitly; run.sh event mode passes its per-hook limit as `SYG_HOOK_TIMEOUT_SECONDS`. `seconds_text` no longer prints scientific notation (TASK-299) (#506)
+- **driver-retire:** a branch deleted on the remote now counts as on no remote: "commits on no remote" is judged against live remote branch tips (`fetch --no-prune` + `ls-remote --heads`), and a dropped upstream is listed as gone; also #502 review lows (state checksums checked after tar, in-clone worktrees outside `.claude/worktrees` refused, newline names refused, a partial `extra/` moved aside) (TASK-306) (#505)
+- **pr-open:** the term-matching time box follows `SYG_PRIVATE_TERMS_MATCH_SECONDS` (was a fixed 5 s), and a late timer can no longer fail the check open (#503)
+
+### Tests
+- **private-term-guard probe:** event-mode, slow-collection and no-budget rows; hooks.json timeout pinned to the lib constant; the dup-git check narrowed to prepush_state's lines with a positive control; `_repo_probe` rows for a bare repo, a `.git` dir, a work tree and a non-repo (#506)
+
 ## 0.3.251 - 2026-11-29
 
 ### Breaking Changes
