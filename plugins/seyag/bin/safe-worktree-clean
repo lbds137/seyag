@@ -130,7 +130,7 @@
 # prints `scoped dry run first (...): <cmd>` instead, naming every plan tree with --only, because
 # a bare apply would refuse (a sweep holding such a tree prints a pointer line instead of the sweep
 # line, then one `apply on the owner's yes for plan <id>: <cmd>` line per repo with a plan and no
-# commit-carrying tree);`remove the SAFE ones: <cmd>` ends in --apply; `remove SAFE plus
+# commit-carrying tree); `remove the SAFE ones: <cmd>` ends in --apply; `remove SAFE plus
 # eligible HOLD trees (SYG_WORKTREE_ELIGIBLE_REASONS): <cmd>` ends in --apply-eligible (printed only
 # when that variable is set). With --all, apply-hold is refused and the line says so. A bad
 # argument prints a short usage (the usage line and `full help: safe-worktree-clean --help`), and
@@ -209,7 +209,8 @@ fi
 usage() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; }
 # Argument errors print this, not the full header: the header's usage line (line 5), read from this file.
 short_usage() {
-  printf 'usage: %s\n' "$(sed -n '5s/^#   //p' "$0")"
+  # Found by content, not line number, so an edit above the Usage block cannot blank it.
+  printf 'usage: %s\n' "$(sed -n '/^#   safe-worktree-clean \[/{s/^#   //p;q}' "$0")"
   echo "full help: safe-worktree-clean --help"
 }
 # A copy-paste command line: the literal bare name (a permission allow rule matches that prefix, never
@@ -1598,7 +1599,7 @@ batchable_path() {
 # runs, and the judge/backup layers are what catch content hidden that way.
 # The stream's field order and sentinels are pinned byte-for-byte by the P38
 # and P38b per-file reference formulas (defined and run in
-# tests/safe-worktree-clean-apply-hold.probe.sh):
+# tests/safe-worktree-clean-blast-radius.probe.sh):
 # reordering the stream changes this function and both formulas together.
 # SYG_WORKTREE_STATE_BATCH_FAIL=1 is a test seam (internal, ignored unless set to exactly 1):
 # it skips the hash-object batch child (batch_ok=false, rc_batch=1), forcing the per-file

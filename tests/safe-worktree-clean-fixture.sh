@@ -1,7 +1,8 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2034  # a sourced fixture: the two safe-worktree-clean probes read these globals by name
+# shellcheck disable=SC2034  # a sourced fixture: the safe-worktree-clean probes read these globals by name
 # Shared fixture and helpers for tests/safe-worktree-clean.probe.sh and
-# tests/safe-worktree-clean-apply-hold.probe.sh, sourced at their top (EXIT trap, hermetic env, cd into $T).
+# tests/safe-worktree-clean-{apply-hold,hold-refs,blast-radius,eligible}.probe.sh, sourced at their top
+# (EXIT trap, hermetic env, cd into $T).
 set -uo pipefail
 # Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
 export PYTHONDONTWRITEBYTECODE=1
