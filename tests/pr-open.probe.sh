@@ -232,22 +232,36 @@ run_open "Clean title" "$T/b12.md" "$R2"
   && ok "case12: embedded quote escaped in the arm line" \
   || bad "case12: arm line: $(printf '%s\n' "$out" | sed -n '2p')"
 
-# Case 13 — the 5 s time box: a catastrophic pattern blocks with a message
-# naming the terms file, the pattern text never printed (the hook's fixture).
+# Case 13 — the time box, shortened to 1 s (SYG_PRIVATE_TERMS_MATCH_SECONDS;
+# default 5 s): a catastrophic pattern blocks with a message naming the terms
+# file, the pattern text never printed (the hook's fixture).
 REDOS="$T/redos"
 printf '%s\n' '(a+)+$' > "$REDOS"
 printf '%s\n' "$(printf 'a%.0s' {1..40})b" > "$T/b13.md"
-OPEN_ENV=(SYG_PRIVATE_TERMS_FILE="$REDOS")
+OPEN_ENV=(SYG_PRIVATE_TERMS_FILE="$REDOS" SYG_PRIVATE_TERMS_MATCH_SECONDS=1)
 git -C "$R" config seyag.publicRepo true
 run_open "Clean title" "$T/b13.md"
 OPEN_ENV=()
 [ "$rc" -eq 1 ] \
-  && [[ "$out" == *"pr-open: BLOCK: matching the terms took over 5 s; simplify the patterns in $REDOS"* ]] \
+  && [[ "$out" == *"pr-open: BLOCK: matching the terms took over 1 s; simplify the patterns in $REDOS"* ]] \
   && ok "case13: time-box message names the terms file" \
   || bad "case13: rc $rc, out: $out"
 [[ "$out" != *"(a+)+"* ]] && ok "case13: pattern text never printed" \
   || bad "case13: pattern leaked: $out"
 [ ! -s "$GH_LOG" ] && ok "case13: gh never called" || bad "case13: gh called"
+
+# Case 13b — a tiny time box never fails open: with a 1 µs box and a body
+# that hits a plain term, pr-open blocks (timeout or hit message) and never calls gh.
+printf '%s\n' 'secretword' > "$T/plain13b"
+printf '%s\n' 'has secretword here' > "$T/b13b.md"
+OPEN_ENV=(SYG_PRIVATE_TERMS_FILE="$T/plain13b" SYG_PRIVATE_TERMS_MATCH_SECONDS=0.000001)
+git -C "$R" config seyag.publicRepo true
+run_open "Clean title" "$T/b13b.md"
+OPEN_ENV=()
+[ "$rc" -eq 1 ] && [[ "$out" == *"pr-open: BLOCK: "* ]] \
+  && ok "case13b: tiny box still blocks" \
+  || bad "case13b: rc $rc, out: $out"
+[ ! -s "$GH_LOG" ] && ok "case13b: gh never called" || bad "case13b: gh called"
 
 # Case 14 — every supported option forwards to gh in one call: the shim
 # logs the whole command line, so one positive control pins the five.

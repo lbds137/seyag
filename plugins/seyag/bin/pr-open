@@ -51,9 +51,10 @@
 # note. Two documented exceptions to the parity claim: (1) a body with a
 # UTF-8 BOM is scanned with the BOM stripped (utf-8-sig), so a
 # start-anchored term can block here where the hook passes —
-# over-blocking only, never under; (2) matching is time-boxed at 5 s like
-# private-term-guard's: a pathological terms pattern blocks with a
-# "took over 5 s" message instead of hanging.
+# over-blocking only, never under; (2) matching is time-boxed like
+# private-term-guard's (SYG_PRIVATE_TERMS_MATCH_SECONDS, default 5 s): a
+# pathological terms pattern blocks with a "took over N s" message instead
+# of hanging.
 #
 # No SYG_ALLOW_* waiver support on purpose: pr-open IS the preflight, and a
 # waiver inside it would defeat the chain — publish-worthy terms get edited
@@ -231,11 +232,12 @@ import sys
 import signal
 
 sys.path.insert(0, sys.argv[1])
-from private_terms import compile_terms, masked, read_terms, spans
+from private_terms import compile_terms, masked, match_seconds, read_terms, seconds_text, spans
 
-# The hook's time box (private-term-guard's MATCH_SECONDS): a pathological
-# pattern blocks with a message instead of hanging the preflight.
-MATCH_SECONDS = 5
+# The hook's time box (private-term-guard's MATCH_SECONDS, read from
+# SYG_PRIVATE_TERMS_MATCH_SECONDS): a pathological pattern blocks with a
+# message instead of hanging the preflight.
+MATCH_SECONDS = match_seconds()
 
 
 class MatchTimeout(Exception):
@@ -258,22 +260,35 @@ if compiled is None:
     print(f"pr-open: BLOCK: terms file line {bad_line} does not compile")
     sys.exit(0)
 
-signal.signal(signal.SIGALRM, on_alarm)
-signal.alarm(MATCH_SECONDS)
-try:
+def first_hit():
+    """The block line for the first private term in the title or body, or None."""
     for label, text in (("title", title), ("body", body)):
         for n, line in enumerate(text.split("\n"), 1):
             found = spans(compiled, line)
             if found:
-                print(f"pr-open: BLOCK: private term in {label} line {n}: "
-                      f"{masked(line, found)}")
-                sys.exit(0)
+                return (f"pr-open: BLOCK: private term in {label} line {n}: "
+                        f"{masked(line, found)}")
+    return None
+
+
+# The timer is armed and disarmed inside the inner try, so a SIGALRM landing
+# anywhere in the timed region (even in the inner finally) reaches the outer
+# except; printing and exiting happen after the timer is off. A MatchTimeout
+# escaping would exit 1, which the wrapper reads as clean (fail open).
+signal.signal(signal.SIGALRM, on_alarm)
+try:
+    try:
+        signal.setitimer(signal.ITIMER_REAL, MATCH_SECONDS)
+        message = first_hit()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
 except MatchTimeout:
-    print(f"pr-open: BLOCK: matching the terms took over {MATCH_SECONDS} s; "
-          f"simplify the patterns in {sys.argv[2]}")
+    message = (f"pr-open: BLOCK: matching the terms took over "
+               f"{seconds_text(MATCH_SECONDS)} s; "
+               f"simplify the patterns in {sys.argv[2]}")
+if message is not None:
+    print(message)
     sys.exit(0)
-finally:
-    signal.alarm(0)
 sys.exit(1)
 PYEOF
 )
