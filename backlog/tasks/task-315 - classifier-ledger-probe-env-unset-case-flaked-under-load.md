@@ -1,0 +1,21 @@
+---
+id: TASK-315
+title: 'classifier-ledger probe: "env unset exit 0 + silent" flaked once under CPU load'
+status: To Do
+assignee: []
+created_date: '2026-11-30T18:12:48Z'
+labels:
+  - probes
+  - flaky
+dependencies: []
+priority: medium
+ordinal: 315000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Seyag B, 11-30: the full gate (`bash tests/run-probes.sh -j 4`, deck-job b111-gate, worktree b111c at d31eb51, a delegation SKILL.md-only diff) went 143/144; the one FAIL was `classifier-ledger` → `FAIL: env unset exit 0 + silent` (plugins/seyag/hooks/classifier-ledger.probe.sh:88). That run was under load (`resource-profile: clamped jobs 4 -> 1 (auto: cpu some avg60 68.87 >= 50)`, about 66 min wall). Run alone right after on 78f8d39 (same hook and probe bytes) it passed 23/23. Cause unknown: the case asserts rc 0 AND empty combined stdout+stderr from the hook under `env -i`, and the FAIL line prints neither, so the run could not tell rc from stray output.
+
+First step (as TASK-312 did for scope-drift): make the bad line print `$RC` and `$OUT`, then look for any stderr the hook or run.sh can emit under load (a timeout or a slow-path message) when the ledger env is unset.
+<!-- SECTION:DESCRIPTION:END -->
