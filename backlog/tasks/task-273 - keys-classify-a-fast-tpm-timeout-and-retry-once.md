@@ -1,9 +1,11 @@
 ---
 id: TASK-273
 title: 'keys: classify a fast TPM device timeout as TPM busy and retry once'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-28T15:00:00Z'
+updated_date: '2026-11-30T10:21:00Z'
 labels:
   - bin
   - keys
