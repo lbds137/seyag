@@ -1,7 +1,7 @@
 ---
 id: TASK-302
 title: 'FASTER TESTS: safe-worktree-clean-apply-hold probe takes 424 s alone'
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-30T02:06:00Z'
@@ -23,8 +23,8 @@ Measured 2026-11-29 during the #500 gate: safe-worktree-clean-apply-hold.probe.s
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Profile recorded (wall vs CPU, spawn counts) before any change
-- [ ] #2 Probe well under the cap on a loaded machine
+- [x] #1 Profile recorded (wall vs CPU, spawn counts) before any change
+- [x] #2 Probe well under the cap on a loaded machine
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -34,4 +34,5 @@ Profile 2026-11-30 at base 7053149 (Seyag B), serial, load ~7: 113 s wall, 45 s 
 Under 4 CPU burners (load 7.9): 108 s, so CPU contention does not reproduce the 424 s; that run's cause stays unknown (not measured; memory pressure or a -j suite are untested candidates).
 Ruled out on merit: caching realpath in the tool (realpath is cheap, estimated ~5% of wall, not worth editing a safety tool for); disabling auto-maintenance in the fixture (290 short spawns, and the injected config would reach the tool under test).
 Fix: split by phase into four files over the shared fixture, groups closed under cross-phase globals and balanced on measured phase times.
+Result: apply-hold (P1-P20 minus P11), hold-refs (P11, P21-P34), blast-radius (P35-P47b), eligible (PM1-PM10, L7, P48). Under the same 4 burners (load 6.8): 27.4 / 20.9 / 35.1 / 23.0 s, so the longest file is 35 s against 108 s before (cap 600). Same 157 ok rows (sorted labels equal after normalizing plan ids and tmp paths), every phase block byte-identical; a hold() no-op mutation turns all four files red (39-52 FAIL each). Suite at -j 4: 144/144. The single-repo safe-worktree-clean.probe (63.8 s serial) is unchanged and out of scope.
 <!-- SECTION:NOTES:END -->
