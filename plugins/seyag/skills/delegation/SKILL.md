@@ -237,6 +237,7 @@ A driver with more ready units than one worker slot can widen in three ways, and
   - One driver owns releases (version bump, release notes); the others never touch them and report each merge to it.
   - Each driver uses its own name prefix for worktrees, branches, jobs and specs, and cleans only its own prefix.
   - A need inside another driver's area goes to that driver as a message, never as an edit.
+  - The area split prevents live collisions; it does not reserve work. While a sibling driver is parked, the running driver takes blocked work from the sibling's area, records the swap where the sibling's next session reads it (its handoff, or the running driver's when the sibling's file can't take it), and hands the area back when the sibling resumes.
 
 ## Cloud units
 
