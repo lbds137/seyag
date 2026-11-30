@@ -2,7 +2,9 @@
 # Probe for plugins/seyag/bin/backlog-lint: CLI flags and exit codes, store discovery and walk-up,
 # clean store pass, missing/empty/quoted/whitespace/body-only priority findings, quoted/casefolded
 # and default_status status forms, frontmatter-less file skip, SYG_BACKLOG_PRIORITY_STATUSES knob,
-# summary count, parity with plugins/seyag/hooks/backlog-priority-guard.sh, and live repo store.
+# summary count, parity with plugins/seyag/hooks/backlog-priority-guard.sh, live repo store,
+# --store=VAL with a leading -, store-root project config, custom default_status, missing tasks
+# dir, and duplicate task ids (any status, case-insensitive, quoted ids, frontmatter-less skip).
 # Usage: tests/backlog-lint.probe.sh   (from anywhere)
 set -uo pipefail
 
@@ -62,6 +64,14 @@ out=$("$LINT" --store -h 2>&1 >/dev/null); rc=$?
 [ "$rc" = 2 ] && [[ $out == *Usage:* ]] \
   && ok "case 1d: --store -h is a missing --store value (exit 2), not help" \
   || bad "case 1d: --store -h (rc=$rc err=$out)"
+
+# 1e. --store=-foo refuses a value starting with - the way --store -foo does: a valid store
+#     named -foo is linted at base (rc 0), refused with usage (exit 2) once fixed.
+mkdir -p "$t/-foo" && make_store "$t/-foo"
+out=$(cd "$t" && "$LINT" --store=-foo 2>&1 >/dev/null); rc=$?
+[ "$rc" = 2 ] && [[ $out == *Usage:* ]] \
+  && ok "case 1e: --store=-foo exits 2 with usage (a - value is refused like --store -foo)" \
+  || bad "case 1e: --store=-foo (rc=$rc err=$out)"
 
 # 2. No store (empty dir) -> exit 2, stderr names the dir.
 mkdir -p "$t/empty"
@@ -269,6 +279,21 @@ out7c=$(CLAUDE_PROJECT_DIR="$t/proj7" SYG_BACKLOG_PRIORITY_STATUSES="To Do" "$LI
   && ok "case 7c: environment knob wins over the config file" \
   || bad "case 7c: env over config (rc=$rc7c out=$out7c)"
 
+# 7d. Project config read from the store when CLAUDE_PROJECT_DIR is unset: the store's own
+#     .claude/seyag.toml sets the knob, linted from a cwd with no project config (red at base:
+#     the cwd is consulted, so the default To Do set applies).
+s7d="$t/store-env-root"
+make_store "$s7d"
+cp "$s7/backlog/tasks/task-1 - deferred-noprio.md" "$s7/backlog/tasks/task-2 - todo-noprio.md" "$s7d/backlog/tasks/"
+mkdir -p "$s7d/.claude"
+printf 'syg_backlog_priority_statuses = "Deferred"\n' >"$s7d/.claude/seyag.toml"
+out7d=$(cd "$t/empty" && env -u CLAUDE_PROJECT_DIR "$LINT" --store "$s7d"); rc7d=$?
+[ "$rc7d" = 1 ] \
+  && grep -qF 'task-1 - deferred-noprio.md' <<<"$out7d" \
+  && ! grep -qF 'task-2 - todo-noprio.md' <<<"$out7d" \
+  && ok "case 7d: project config is read from the store root when CLAUDE_PROJECT_DIR is unset" \
+  || bad "case 7d: store-root config (rc=$rc7d out=$out7d)"
+
 # 8. Walk-up: run from <store>/backlog/tasks with no --store -> finds the store.
 out8=$(cd "$s3/backlog/tasks" && "$LINT" 2>&1); rc8=$?
 [ "$rc8" = 0 ] && [ -z "$out8" ] \
@@ -291,7 +316,8 @@ finding_lines5=$(grep -c '^backlog-lint: backlog/tasks/' <<<"$out5")
   || bad "case 9: summary count mismatch (c4=$finding_lines4 c5=$finding_lines5)"
 
 # 10. Parity with the guard: for every fixture file from cases 3-5 (in one store with distinct N,
-#     with status: To Do where needed so every file is in a required status), run
+#     ids renumbered to TASK-N so the store has no duplicate ids, with status: To Do where needed
+#     so every file is in a required status), run
 #     plugins/seyag/hooks/backlog-priority-guard.sh with SYG_TRACKING_SURFACE=backlog-md and
 #     stdin {"tool_input":{"command":"backlog task edit <N> -s \"To Do\""},"cwd":"<store>"}
 #     and assert: guard exit 2 <=> lint lists that file.
@@ -317,7 +343,7 @@ else
     "$s5/backlog/tasks/task-3 - missing-status.md"; do
     idx=$((idx + 1))
     dst="$sp/backlog/tasks/task-$idx - x.md"
-    sed 's/^status: Done$/status: To Do/; s/^status: Deferred$/status: To Do/' "$src" >"$dst"
+    sed -e "s/^id: .*/id: TASK-$idx/" -e 's/^status: Done$/status: To Do/; s/^status: Deferred$/status: To Do/' "$src" >"$dst"
   done
   lint_out=$("$LINT" --store "$sp")
   parity_bad=0
@@ -368,5 +394,112 @@ out12=$("$LINT" --store "$s12"); rc12=$?
   && ! grep -qF 'need a priority' <<<"$out12" \
   && ok "case 12: unreadable file reported with its own summary, no priority advice" \
   || bad "case 12: unreadable file (rc=$rc12 out=$out12)"
+
+# 13. backlog/config.yml present but no backlog/tasks directory -> exit 2, stderr says cannot read.
+s13="$t/store-notasks"
+mkdir -p "$s13/backlog" && printf 'default_status: "To Do"\n' >"$s13/backlog/config.yml"
+err13=$("$LINT" --store "$s13" 2>&1 >/dev/null); rc13=$?
+[ "$rc13" = 2 ] && [[ $err13 == *"cannot read"* ]] \
+  && ok "case 13: missing backlog/tasks exits 2 with cannot read on stderr" \
+  || bad "case 13: missing tasks dir (rc=$rc13 err=$err13)"
+
+# 14. Custom default_status: Backlog (in statuses): a status-less file without priority is not a
+#     finding (Backlog is not a required status); a status: To Do file without priority is (control).
+s14="$t/store-custom-default"
+mkdir -p "$s14/backlog/tasks"
+cat >"$s14/backlog/config.yml" <<'EOF'
+project: fixture-app
+default_status: "Backlog"
+statuses:
+  - Backlog
+  - To Do
+EOF
+cat >"$s14/backlog/tasks/task-1 - statusless.md" <<'EOF'
+---
+id: TASK-1
+title: No status line, falls back to Backlog
+---
+EOF
+cat >"$s14/backlog/tasks/task-2 - todo-control.md" <<'EOF'
+---
+id: TASK-2
+title: To Do control without priority
+status: To Do
+---
+EOF
+out14=$("$LINT" --store "$s14"); rc14=$?
+[ "$rc14" = 1 ] \
+  && grep -qF 'task-2 - todo-control.md' <<<"$out14" \
+  && ! grep -qF 'task-1 - statusless.md' <<<"$out14" \
+  && ok "case 14: custom default_status Backlog is not required; To Do control is a finding" \
+  || bad "case 14: custom default_status (rc=$rc14 out=$out14)"
+
+# 15a. Two task files share id TASK-7 (all Done, so no priority finding): exit 1, the duplicate line
+#      names both files in sorted order, TASK-8 (distinct) is not named, no priority advice.
+s15a="$t/store-dup-done"
+make_store "$s15a"
+for f in "task-7 - a.md:TASK-7:A" "task-7 - b.md:TASK-7:B" "task-8 - c.md:TASK-8:C"; do
+  name=${f%%:*}; rest=${f#*:}; id=${rest%%:*}; title=${rest#*:}
+  printf -- '---\nid: %s\ntitle: %s\nstatus: Done\n---\n' "$id" "$title" >"$s15a/backlog/tasks/$name"
+done
+out15a=$("$LINT" --store "$s15a"); rc15a=$?
+[ "$rc15a" = 1 ] \
+  && grep -qxF 'backlog-lint: duplicate id TASK-7: backlog/tasks/task-7 - a.md, backlog/tasks/task-7 - b.md' <<<"$out15a" \
+  && grep -q '^backlog-lint: 1 id(s) carried by more than one task file: ' <<<"$out15a" \
+  && ! grep -qF 'TASK-8' <<<"$out15a" \
+  && ! grep -qF 'need a priority' <<<"$out15a" \
+  && ok "case 15a: duplicate id on Done files is refused, both files named, no priority advice" \
+  || bad "case 15a: duplicate id on Done files (rc=$rc15a out=$out15a)"
+
+# 15b. Positive control (two lanes filing the same next id): two To Do files with priorities share
+#      TASK-282, one with a quoted id: exit 1, both file names on the duplicate line.
+s15b="$t/store-dup-todo"
+make_store "$s15b"
+cat >"$s15b/backlog/tasks/task-282 - security-sweep-x.md" <<'EOF'
+---
+id: TASK-282
+title: Security sweep
+status: To Do
+priority: high
+---
+EOF
+cat >"$s15b/backlog/tasks/task-282 - claude-usage-y.md" <<'EOF'
+---
+id: 'TASK-282'
+title: Claude usage
+status: To Do
+priority: medium
+---
+EOF
+out15b=$("$LINT" --store "$s15b"); rc15b=$?
+[ "$rc15b" = 1 ] \
+  && grep -qF 'backlog-lint: duplicate id TASK-282: backlog/tasks/task-282 - claude-usage-y.md, backlog/tasks/task-282 - security-sweep-x.md' <<<"$out15b" \
+  && ok "case 15b: two To Do files with priorities sharing TASK-282 (one quoted) are refused" \
+  || bad "case 15b: To Do duplicate (rc=$rc15b out=$out15b)"
+
+# 15c. Ids compare case-insensitively (task-9 vs TASK-9); a frontmatter-less file whose body says
+#      id: TASK-9 is not a carrier and is not named.
+s15c="$t/store-dup-case"
+make_store "$s15c"
+printf -- '---\nid: task-9\ntitle: Lower\nstatus: Done\n---\n' >"$s15c/backlog/tasks/task-9 - lower.md"
+printf -- '---\nid: TASK-9\ntitle: Upper\nstatus: Done\n---\n' >"$s15c/backlog/tasks/task-9 - upper.md"
+printf -- 'Notes, not a task.\nid: TASK-9\n' >"$s15c/backlog/tasks/task-9 - notes.md"
+out15c=$("$LINT" --store "$s15c"); rc15c=$?
+[ "$rc15c" = 1 ] \
+  && grep -qF 'backlog-lint: duplicate id task-9: backlog/tasks/task-9 - lower.md, backlog/tasks/task-9 - upper.md' <<<"$out15c" \
+  && ! grep -qF 'task-9 - notes.md' <<<"$out15c" \
+  && ok "case 15c: ids compare case-insensitively; frontmatter-less file is not a carrier" \
+  || bad "case 15c: case-insensitive duplicate (rc=$rc15c out=$out15c)"
+
+# 15d. Distinct ids pass: TASK-1, TASK-2, TASK-10 (Done) -> exit 0, empty stdout.
+s15d="$t/store-dup-none"
+make_store "$s15d"
+for n in 1 2 10; do
+  printf -- '---\nid: TASK-%s\ntitle: Distinct %s\nstatus: Done\n---\n' "$n" "$n" >"$s15d/backlog/tasks/task-$n - d.md"
+done
+out15d=$("$LINT" --store "$s15d" 2>&1); rc15d=$?
+[ "$rc15d" = 0 ] && [ -z "$out15d" ] \
+  && ok "case 15d: distinct ids pass (exit 0, empty stdout)" \
+  || bad "case 15d: distinct ids (rc=$rc15d out=$out15d)"
 
 exit "$fail"
