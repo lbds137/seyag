@@ -3,9 +3,11 @@ id: TASK-296
 title: >-
   driver-retire: spin down a driver clone safely (refuse on live or unsaved
   work, archive with checksums, release claims, remove via a trash seam)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-30T00:21:00Z'
+updated_date: '2026-11-30T01:56:00Z'
 labels:
   - bin
   - lane-b
