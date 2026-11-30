@@ -113,9 +113,14 @@ SYG_DISPATCH_ACK_FILE	internal	guards	/tmp/claude-<uid>/dispatch-posture-ack	Tes
 SYG_DISPATCH_SPEC_INLINE	user	guards	0	Set to 1 to require a ## Premise ledger section on inline isolation: "worktree" Agent prompts.	-
 SYG_DISPATCH_SPEC_RE	user	guards	[A-Za-z0-9._~/-]*\.claude/dispatch/[A-Za-z0-9._-]+\.md	Extended regex extracting the spec file path from Agent prompts in dispatch-spec-ledger-gate.	-
 SYG_DISPATCH_SRC_RE	user	guards	unset	Extended regex of source paths opting in dispatch-posture-gate to block >5-line inline edits.	-
-SYG_DRIVER_CLONE_PROJECTS	user	session	`$HOME/Projects`	Directory holding the base checkout and the new lane clone driver-clone creates.	path
+SYG_DRIVER_CLONE_PROJECTS	user	session	`$HOME/Projects`	Directory holding the base checkout and the lane clone: driver-clone creates the clone there, driver-retire retires it.	path
 SYG_DRIVER_CLONE_ROLE_BIN	internal	misc	prose:the claude-role beside driver-clone	Test seam: the claude-role binary driver-clone calls to file the folder-trust bullet.	-
 SYG_DRIVER_CLONE_START_HINT	user	session	prose:start a session in the clone	Text driver-clone prints after "then:" as the last step once the lane exists.	-
+SYG_DRIVER_RETIRE_ARCHIVE_EXTRA_CMD	user	session	unset	Optional command driver-retire runs as `<cmd> <folder> <clone> <archive>/extra` while archiving, before checksums; non-zero stops, resumable. Split on whitespace, no quoting: wrap spaces in a script.	-
+SYG_DRIVER_RETIRE_GH	internal	misc	gh	Test seam: the gh binary driver-retire runs in the clone to list open pull requests.	-
+SYG_DRIVER_RETIRE_REGENERABLE	user	session	`node_modules:__pycache__:*.pyc:.venv:.pytest_cache:.mypy_cache:.ruff_cache:dist:build:.cache`	Colon-separated basename globs: an ignored path whose last component matches one is regenerable and not archived. Untracked files git does not ignore are always refused.	-
+SYG_DRIVER_RETIRE_STATE_DIR	user	session	`${XDG_STATE_HOME:-$HOME/.local/state}/seyag/driver-retire`	Directory of driver-retire's per-lane journals (<folder>.journal), one line per completed step, so a stopped retirement resumes.	path
+SYG_DRIVER_RETIRE_TRASH_CMD	user	session	unset	Command driver-retire runs as `<cmd> <clone path>` to remove the lane clone recoverably (it never deletes). Split on whitespace, no quoting: wrap spaces in a script. Unset: the plan refuses.	-
 SYG_ENABLE	user	session	unset	Whitespace- or comma-separated components or hook names to enable on top of SYG_PROFILE.	-
 SYG_EPG_BATCH	internal	guards	unset	Internal env variable enabling NDJSON batch verdict-record mode in env-print-guard.sh for probes and tooling.	-
 SYG_EPG_CWD	internal	guards	unset	Internal env variable passing the payload cwd from env-print-guard.sh to its embedded Python helper.	-
@@ -207,7 +212,7 @@ SYG_PIN_ACTIONS_GH	internal	misc	gh	Test seam naming the gh binary pin-actions c
 SYG_PLUGIN_MANIFEST	internal	statusline	<script_dir>/../.claude-plugin/plugin.json	Test seam overriding the plugin.json path read by statusline for the SYG version segment.	-
 SYG_PRIVATE_TERMS_FILE	user	guards	unset	Path to a local file of Python regexes, one per line, blocked from public repos by private-term-guard and pre-push; pre-push also falls back to global git config seyag.privateTermsFile.	path
 SYG_PROFILE	user	session	full	Base component profile (full, guards, or none) before SYG_ENABLE and SYG_DISABLE are applied.	-
-SYG_PROJECT_NAMES_FILE	user	session	unset	Optional tab-separated table of folder and short name that driver-clone reads for the base short name and appends the new lane to. Unset means the base role file role: field is the short name and no row is written.	path
+SYG_PROJECT_NAMES_FILE	user	session	unset	Optional tab-separated table of folder and short name: driver-clone reads the base name and appends the lane, driver-retire reads the lane's. Unset: the role file role: field is the name; no row is written.	path
 SYG_PROSE_PICK_RE	user	stop-gates	prose:the built-in present-pick pattern in the hook	Case-insensitive Python regex replacing the per-sentence pattern of the prose-pick trigger in handoff-pick-check; an invalid regex falls back to the default.	-
 SYG_PR_BODY_ACK_FILE	internal	pr	${XDG_STATE_HOME:-$HOME/.local/state}/seyag/pr-body-claim-ack	Test seam overriding the path to pr-body-ref-gate's per-UTC-day claim-scan acknowledgement file.	-
 SYG_PR_BODY_BASE_REF	user	pr	origin/main	Git ref on which TASK-N and doc-N references in a PR body must resolve in pr-body-ref-gate.	-
@@ -229,7 +234,7 @@ SYG_RESOURCE_PROFILE	user	misc	unset	Host resource profile for resource-profile 
 SYG_RESOURCE_PSI_CPU	internal	misc	/proc/pressure/cpu	Test seam overriding the CPU pressure file resource-profile reads.	-
 SYG_ROLE_CONTEXT_CMD	user	session	unset	Command (bash -c) claude-role --board runs for session context sizes: prints a JSON array of {folder, tokens, flagged, flag_at}. Unset means no context lines; a failing one prints an unavailable line.	-
 SYG_ROLE_CONTEXT_LINE	user	session	unset	One line claude-role prints first at session start (hook mode), before the role file and even for a headless or task run. Empty prints nothing.	-
-SYG_ROLE_DIR	user	session	`${XDG_DATA_HOME:-$HOME/.local/share}/seyag/roles`	Directory of role files (one <project folder>.md each) read and written by claude-role and driver-clone.	path
+SYG_ROLE_DIR	user	session	`${XDG_DATA_HOME:-$HOME/.local/share}/seyag/roles`	Directory of role files (one <project folder>.md each) read and written by claude-role and driver-clone; driver-retire reads the lane's file and archives it.	path
 SYG_ROLE_HEADLESS	internal	misc	unset	Set to 1 by a launcher of headless runs: claude-role hook mode then prints a "not a role session" line and never the role file.	-
 SYG_ROLE_HEADLESS_ROUTES	user	session	unset	Whitespace- or comma-separated route preset names that only headless runs may use; claude-role --set route=NAME refuses them for a role session.	-
 SYG_ROLE_NOW_EPOCH	internal	misc	unset	Test seam overriding the clock (epoch seconds) claude-role uses to decide which Next items are due.	-
@@ -274,7 +279,7 @@ SYG_SWEEP	user	guards	1	Set to 0 to silence removed-identifier-sweep without edi
 SYG_SWEEP_EXCLUDE_PATHS	user	guards	unset	Whitespace-separated awk regex fragments added to removed-identifier-sweep's path exclusions.	path
 SYG_SWEEP_FRAG	internal	guards	unset	Internal env variable passing one fragment to awk for regex validation inside removed-identifier-sweep.	-
 SYG_SWEEP_VALID_FRAGMENTS	internal	guards	unset	Internal env variable exporting validated SYG_SWEEP_EXCLUDE_PATHS fragments to awk in removed-identifier-sweep.	-
-SYG_TASK_CLAIM_CMD	user	session	unset	Single-line command advertised at SessionStart that claims a backlog task as `<cmd> <task id>` (exit 0 claimed, else no claim); backlog-md runs it instead of its push-based claim protocol.	-
+SYG_TASK_CLAIM_CMD	user	session	unset	Single-line command, advertised at SessionStart, that claims a task as `<cmd> <task id>` (exit 0 claimed). driver-retire also runs `<cmd> release <N> --lane <name> --note <text>`: idempotent, split on whitespace.	-
 SYG_TEST_TIERS_LIST	user	misc	prose:unit, component, integration, contract, e2e	Tier list test-tiers checks a doc against and reports columns for, in order; whitespace- or comma-separated. --tiers overrides it.	-
 SYG_TEST_TIERS_MAP	user	misc	unset	Opt-in suffix map for test-tiers classify and report: SUFFIX=TIER entries, whitespace- or comma-separated, longest suffix wins; unset means not configured. --map overrides it.	-
 SYG_TEST_TIERS_PACKAGE_DIRS	user	misc	unset	Repo-relative directories whose children test-tiers report counts as packages (D/child); other files group by their first path segment.	-
