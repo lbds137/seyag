@@ -102,7 +102,12 @@
 # characters each), one per kind, with every term match replaced by
 # `[private term #N]`. The term text and the matched span are never printed.
 # Matching that takes over $SYG_PRIVATE_TERMS_MATCH_SECONDS (default 5) s (a
-# catastrophic pattern) blocks with a message naming the terms file.
+# catastrophic pattern) blocks with a message naming the terms file. The whole
+# check (reading the terms, collecting items through git, and matching) is also
+# bounded by the hook's own limit less 3 s: the limit is the hooks.json
+# `timeout` (600), or in run.sh event mode SYG_EVENT_HOOK_TIMEOUT (run.sh sets
+# SYG_HOOK_TIMEOUT_SECONDS to it), capped at 600. Either bound blocks with its
+# message; a limit of 3 s or less leaves no budget and always blocks.
 #
 # BYPASS: `SYG_ALLOW_PRIVATE_TERM=1` as an assignment in the matched command's
 # own prefix (`VAR=1 git commit …`, `env VAR=1 gh …`); a mention elsewhere in
@@ -174,14 +179,17 @@ RESULT=$(CWD="$CWD" HOOK_LIB="$HOOK_LIB" TERMS_FILE="$TERMS_FILE" \
 import os
 import signal
 import sys
+import time
 
+START = time.monotonic()
 # An import failure exits non-zero, which the caller treats as allow (fail-open).
 sys.path.insert(0, os.environ["HOOK_LIB"])
 from outbound import bypass_block_message, outbound_items, prepush_bypasses
 from prepush_state import (enforcing_judge, global_install_present, public_judge,
                            text_owner_judge)
-from private_terms import (compile_terms, context_line, masked, match_seconds,
-                           read_terms, seconds_text, spans)
+from private_terms import (HOOK_HEADROOM_SECONDS, compile_terms, context_line,
+                           hook_budget_seconds, hook_limit_seconds, masked,
+                           match_seconds, read_terms, seconds_text, spans)
 
 cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
 payload_cwd = os.environ.get("CWD") or "."
@@ -192,42 +200,42 @@ MAX_CONTEXT = 5
 MAX_LINE = 160
 MAX_LABELS = 8
 MATCH_SECONDS = match_seconds()
+# The whole check's limit: the hook's own timeout (hooks.json, or run.sh event
+# mode's per-hook timeout) less the headroom. Every bound blocks.
+LIMIT = hook_limit_seconds()
+BUDGET = hook_budget_seconds(LIMIT)
 
-terms = read_terms(terms_file)  # [(line number in the file, regex source)]
-if not terms:
+
+class MatchTimeout(BaseException):
+    """The matching time box fired. BaseException, so no `except Exception` in
+    the collection code can swallow it."""
+
+
+class HookDeadline(BaseException):
+    """The check's budget ran out. BaseException, for the same reason."""
+
+
+ARMED = [HookDeadline]  # what the alarm raises: MatchTimeout while the knob box is the shorter bound
+DONE = [False]  # set once the check has left its try body, so a late alarm cannot raise outside the handlers
+
+
+def on_alarm(_signum, _frame):
+    # A late alarm after the check finished must not raise outside the handlers (that would crash, and a crash allows).
+    if not DONE[0]:
+        raise ARMED[0]()
+
+
+def deadline_block():
+    print(f"private-term-guard: checking took longer than its {seconds_text(BUDGET)} s budget "
+          f"(the hook's {seconds_text(LIMIT)} s limit less {HOOK_HEADROOM_SECONDS} s); "
+          "blocked so the command does not run unchecked. Retry; if it recurs, the staged diff "
+          "or body files may be too large to scan in time.")
     sys.exit(0)
 
 
-# The repo flag of a directory; one outside any git work tree is judged by the
-# event cwd's repo (fail closed on a tracking miss).
-is_public = public_judge(payload_cwd)
-in_force = enforcing_judge(payload_cwd)
-
-# The ways past the pre-push block only where that hook is in force.
-bypass_tokens = prepush_bypasses(cmd, payload_cwd, BYPASS,
-                                 dir_filter=in_force,
-                                 global_filter=global_install_present)
-if bypass_tokens:
-    print(bypass_block_message(bypass_tokens, BYPASS))
-    sys.exit(0)
-
-# Same-text push shapes (the prepush review's MUST-FIX 1): a bypass token in
-# the text that the owner's bypass waives (SYG_ALLOW_PRIVATE_TERM=1 git push
-# --no-verify beside the commit) leaves what the push sends uncovered, so the
-# commit text stays with this hook: no hand-over while any token would count.
-owner = None if prepush_bypasses(cmd, payload_cwd, None,
-                                 dir_filter=in_force,
-                                 global_filter=global_install_present) \
-    else text_owner_judge(payload_cwd, terms_file)
-
-items = outbound_items(cmd, payload_cwd, BYPASS, dir_filter=is_public,
-                       commit_text_owner=owner)
-if not items:
-    sys.exit(0)
-
-compiled, bad_line = compile_terms(terms)  # [(term number, regex)]
-if compiled is None:
-    print(f"private-term-guard: {terms_file} line {bad_line} is not a valid regex; fix it")
+if BUDGET <= 0:
+    print(f"private-term-guard: no time budget to check in (the hook's {seconds_text(LIMIT)} s limit is at most "
+          f"the {HOOK_HEADROOM_SECONDS} s headroom); blocked so the command does not run unchecked.")
     sys.exit(0)
 
 
@@ -246,21 +254,63 @@ def kind_key(it):
     return "outbound text"
 
 
-class MatchTimeout(Exception):
-    pass
-
-
-def on_alarm(_signum, _frame):
-    raise MatchTimeout()
-
-
 hit_terms = set()
 keys = []        # kind keys in order of first hit
 body_files = set()
 context = []
+box = MATCH_SECONDS
 signal.signal(signal.SIGALRM, on_alarm)
-signal.setitimer(signal.ITIMER_REAL, MATCH_SECONDS)
 try:
+    first = BUDGET - (time.monotonic() - START)
+    if first <= 0:
+        raise HookDeadline()
+    signal.setitimer(signal.ITIMER_REAL, first)
+    terms = read_terms(terms_file)  # [(line number in the file, regex source)]
+    if not terms:
+        sys.exit(0)
+
+    # The repo flag of a directory; one outside any git work tree is judged by the
+    # event cwd's repo (fail closed on a tracking miss).
+    is_public = public_judge(payload_cwd)
+    in_force = enforcing_judge(payload_cwd)
+
+    # The ways past the pre-push block only where that hook is in force.
+    bypass_tokens = prepush_bypasses(cmd, payload_cwd, BYPASS,
+                                     dir_filter=in_force,
+                                     global_filter=global_install_present)
+    if bypass_tokens:
+        print(bypass_block_message(bypass_tokens, BYPASS))
+        sys.exit(0)
+
+    # Same-text push shapes (the prepush review's MUST-FIX 1): a bypass token in
+    # the text that the owner's bypass waives (SYG_ALLOW_PRIVATE_TERM=1 git push
+    # --no-verify beside the commit) leaves what the push sends uncovered, so the
+    # commit text stays with this hook: no hand-over while any token would count.
+    owner = None if prepush_bypasses(cmd, payload_cwd, None,
+                                     dir_filter=in_force,
+                                     global_filter=global_install_present) \
+        else text_owner_judge(payload_cwd, terms_file)
+
+    items = outbound_items(cmd, payload_cwd, BYPASS, dir_filter=is_public,
+                           commit_text_owner=owner)
+    if not items:
+        sys.exit(0)
+
+    compiled, bad_line = compile_terms(terms)  # [(term number, regex)]
+    if compiled is None:
+        print(f"private-term-guard: {terms_file} line {bad_line} is not a valid regex; fix it")
+        sys.exit(0)
+
+    # Matching gets the shorter of the knob's box and what the budget has left;
+    # the alarm raises the exception of the bound that is shorter.
+    left = BUDGET - (time.monotonic() - START)
+    if MATCH_SECONDS < left:
+        ARMED[0], box = MatchTimeout, MATCH_SECONDS
+    else:
+        ARMED[0], box = HookDeadline, left
+    if box <= 0:
+        raise HookDeadline()
+    signal.setitimer(signal.ITIMER_REAL, box)
     for it in items:
         found = spans(compiled, it.text)
         if not found:
@@ -275,11 +325,17 @@ try:
         if len(context) < MAX_CONTEXT:
             shown_key = "a body file" if key == "file" else key
             context.append(f"  {shown_key}: {context_line(masked(it.text, found))}"[:MAX_LINE])
+    DONE[0] = True
+except HookDeadline:
+    DONE[0] = True
+    deadline_block()
 except MatchTimeout:
-    print(f"private-term-guard: matching the terms took over {seconds_text(MATCH_SECONDS)} s; "
+    DONE[0] = True
+    print(f"private-term-guard: matching the terms took over {seconds_text(box)} s; "
           f"simplify the patterns in {terms_file}")
     sys.exit(0)
 finally:
+    DONE[0] = True
     signal.setitimer(signal.ITIMER_REAL, 0)
 
 if not keys:

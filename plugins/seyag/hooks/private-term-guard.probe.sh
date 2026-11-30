@@ -472,13 +472,20 @@ rm -f "$TMP/gitlog"
 run 2 "latency positive control: staged term in a public repo" "$STG" "${T[@]}" PATH="$GITSHIM:$PATH" -- \
   "git commit -m clean"
 diff_check ran "public repo: git diff ran (the shim sees diffs)"
-# One scanned call asks each git question once per directory (prepush_state caches).
-if [ -n "$(sort "$TMP/gitlog" | uniq -d)" ]; then
-  printf 'FAIL  (git shim)  no git command ran twice for one call\n'
-  sort "$TMP/gitlog" | uniq -d | sed 's/^/      /'
+# One scanned call asks each git question once per directory. Only prepush_state's
+# per-directory questions are cached (rev-parse and config), so only those lines count.
+DUPQ='(^| )(rev-parse --is-inside-work-tree --git-dir|config )'
+QLINES=$(grep -E "$DUPQ" "$TMP/gitlog" || true)
+if [ -z "$QLINES" ]; then
+  printf 'FAIL  (git shim)  the rev-parse/config filter matched no line (positive control)\n'
+  FAILURES=$((FAILURES + 1))
+elif [ -n "$(printf '%s\n' "$QLINES" | sort | uniq -d)" ]; then
+  printf 'FAIL  (git shim)  no rev-parse or config git command ran twice for one call\n'
+  printf '%s\n' "$QLINES" | sort | uniq -d | sed 's/^/      /'
   FAILURES=$((FAILURES + 1))
 else
-  printf 'PASS  (git shim)  no git command ran twice for one call\n'
+  printf 'PASS  (git shim)  no rev-parse or config git command ran twice for one call (checked %s lines)\n' \
+    "$(printf '%s\n' "$QLINES" | wc -l)"
 fi
 CHAIN60=$(printf 'cd m%d && x; ' $(seq 1 60))"git commit -m ok"
 rm -f "$TMP/gitlog"
@@ -534,11 +541,141 @@ run 2 "catastrophic pattern blocks after the time box" "$PUB" SYG_PRIVATE_TERMS_
 assert_out "time-box message names the file" present "matching the terms took over 1 s; simplify the patterns in $REDOS"
 assert_out "time-box message omits the pattern" absent "(a+)+"
 
+# The whole check is bounded by the hook's own limit less 3 s (SYG_HOOK_TIMEOUT_SECONDS,
+# which run.sh event mode sets to its per-hook timeout). ms_since START_NS prints the
+# milliseconds since a `date +%s%N` reading.
+ms_since() { echo $(( ($(date +%s%N) - $1) / 1000000 )); }
+
+# a. Event mode: a copy of the hooks dir whose hooks.json wires only this guard, with
+# SYG_PRIVATE_TERMS_MATCH_SECONDS at its max. run.sh sets the guard's limit to 4 s
+# (budget 1 s); the catastrophic pattern must still block inside the event limit.
+EVG="$TMP/evg"
+mkdir -p "$EVG/hooks"
+cp "$SCRIPT_DIR/run.sh" "$EVG/hooks/run.sh"
+cp -r "$SCRIPT_DIR/lib" "$EVG/hooks/lib"
+cp "$SCRIPT_DIR/components.tsv" "$HOOK" "$EVG/hooks/"
+printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" private-term-guard"}]}]}}' \
+  >"$EVG/hooks/hooks.json"
+EVPAY=$(jq -nc --arg c "git commit -m '$(printf 'a%.0s' {1..40})b'" --arg d "$PUB" \
+  '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
+printf '%s' "$EVPAY" >"$TMP/evg-payload"
+EV_T0=$(date +%s%N)
+env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT -u SYG_HOOK_TIMEOUT_SECONDS \
+  SYG_CONFIG=0 CLAUDE_PROJECT_DIR="$TMP/proj-none" SYG_EVENT_HOOK_TIMEOUT=4 \
+  SYG_PRIVATE_TERMS_MATCH_SECONDS=3600 SYG_PRIVATE_TERMS_FILE="$REDOS" \
+  timeout 30 bash "$EVG/hooks/run.sh" --event PreToolUse <"$TMP/evg-payload" >"$TMP/evg-out" 2>"$TMP/evg-err"
+evrc=$?
+EV_MS=$(ms_since "$EV_T0")
+if [ "$evrc" -eq 2 ] && grep -qF "private-term-guard:" "$TMP/evg-err" \
+  && grep -qF "checking took longer than its 1 s budget" "$TMP/evg-err" && [ "$EV_MS" -lt 4000 ]; then
+  printf 'PASS  (event)  knob at max still blocks inside the event limit (exit 2, %s ms, under 4000)\n' "$EV_MS"
+else
+  printf 'FAIL  (event)  knob at max: exit %s, %s ms (want exit 2, the 1 s budget message, under 4000 ms)\n' "$evrc" "$EV_MS"
+  sed 's/^/      /' "$TMP/evg-err"
+  FAILURES=$((FAILURES + 1))
+fi
+
+# b. Collection is bounded too: git diff sleeps 6 s, the guard's limit is 4 s (budget 1 s).
+GITSLOW="$TMP/gitslow"
+mkdir -p "$GITSLOW"
+printf '#!/bin/bash\ncase " $* " in *" diff "*) sleep 6 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" >"$GITSLOW/git"
+chmod +x "$GITSLOW/git"
+CLEANSTG="$TMP/cleanstg"; mkrepo "$CLEANSTG" true
+printf 'plain text\n' >"$CLEANSTG/clean.md"
+git -C "$CLEANSTG" add clean.md
+B_T0=$(date +%s%N)
+run 2 "collection bounded: a git diff slower than the budget blocks" "$CLEANSTG" \
+  SYG_HOOK_TIMEOUT_SECONDS=4 PATH="$GITSLOW:$PATH" "${T[@]}" -- \
+  "git commit -m ok"
+B_MS=$(ms_since "$B_T0")
+assert_out "collection budget message names the 1 s budget" present "checking took longer than its 1 s budget"
+if [ "$B_MS" -lt 5000 ]; then
+  printf 'PASS  (timing)  collection budget run finished in %s ms (under 5000)\n' "$B_MS"
+else
+  printf 'FAIL  (timing)  collection budget run took %s ms (want under 5000)\n' "$B_MS"
+  FAILURES=$((FAILURES + 1))
+fi
+
+# c. Degenerate budget: limit 2 s less 3 s leaves -1 s; blocks before any check runs.
+C_T0=$(date +%s%N)
+run 2 "degenerate budget: SYG_HOOK_TIMEOUT_SECONDS=2 blocks before any check" "$PUB" \
+  SYG_HOOK_TIMEOUT_SECONDS=2 "${T[@]}" -- \
+  "git commit -m ok"
+C_MS=$(ms_since "$C_T0")
+assert_out "degenerate budget message names the no-budget case" present \
+  "no time budget to check in (the hook's 2 s limit is at most the 3 s headroom)"
+if [ "$C_MS" -lt 2000 ]; then
+  printf 'PASS  (timing)  degenerate budget decided in %s ms (under 2000)\n' "$C_MS"
+else
+  printf 'FAIL  (timing)  degenerate budget took %s ms (want under 2000)\n' "$C_MS"
+  FAILURES=$((FAILURES + 1))
+fi
+
+# d. hooks.json's private-term-guard timeout and the python constant agree, and both
+# are above the headroom.
+HJ_T=$(jq -r '([.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[]
+  | select(.command | endswith(" private-term-guard")) | .timeout] | .[0]) // "missing"' \
+  "$SCRIPT_DIR/hooks.json")
+PIN=$(python3 -I -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import private_terms as p
+hj = sys.argv[2]
+ok = hj.isdigit() and int(hj) == p.HOOK_TIMEOUT_SECONDS and p.HOOK_TIMEOUT_SECONDS > p.HOOK_HEADROOM_SECONDS
+print("yes" if ok else f"no: hooks.json {hj}, HOOK_TIMEOUT_SECONDS {p.HOOK_TIMEOUT_SECONDS}, headroom {p.HOOK_HEADROOM_SECONDS}")
+' "$SCRIPT_DIR/lib" "$HJ_T" 2>&1)
+if [ "$PIN" = yes ]; then
+  printf 'PASS  (pin)  hooks.json timeout %s = private_terms.HOOK_TIMEOUT_SECONDS, above the headroom\n' "$HJ_T"
+else
+  printf 'FAIL  (pin)  %s\n' "$PIN"
+  FAILURES=$((FAILURES + 1))
+fi
+
+# e. In-process arithmetic for the hook limit and the seconds text (no hook run).
+ARITH_CASES=('limit:<unset>=600' 'limit:45=45' 'limit:1000=600' 'limit:0=600' 'limit:abc=600' 'limit:nan=600'
+  'text:5=5' 'text:0.5=0.5' 'text:0.00001=0.00001' 'text:3600=3600' 'text:597=597')
+ARITH_PY='import os, sys
+sys.path.insert(0, sys.argv[1])
+from private_terms import hook_limit_seconds, seconds_text
+for case in sys.argv[2:]:
+    kind, _, rest = case.partition(":")
+    raw, _, want = rest.partition("=")
+    if kind == "limit":
+        if raw == "<unset>":
+            os.environ.pop("SYG_HOOK_TIMEOUT_SECONDS", None)
+        else:
+            os.environ["SYG_HOOK_TIMEOUT_SECONDS"] = raw
+        got = seconds_text(hook_limit_seconds())
+    else:
+        got = seconds_text(float(raw))
+    verdict = "PASS" if got == want else "FAIL"
+    print(f"{verdict}\t{got}\t{want}")'
+python3 -I -B -c "$ARITH_PY" "$SCRIPT_DIR/lib" "${ARITH_CASES[@]}" >"$TMP/ar-out" 2>"$TMP/ar-err"
+ar_rc=$?
+if [ "$ar_rc" -ne 0 ]; then
+  printf 'FAIL  (arithmetic)  python exited %d\n' "$ar_rc"
+  sed 's/^/      /' "$TMP/ar-err"
+  FAILURES=$((FAILURES + 1))
+fi
+ar_i=0
+for case in "${ARITH_CASES[@]}"; do
+  ar_i=$((ar_i + 1))
+  line=$(sed -n "${ar_i}p" "$TMP/ar-out")
+  IFS=$'\t' read -r verdict got _ <<<"$line"
+  want=${case#*=}  # from the case, so a python crash still prints what was expected
+  if [ "$verdict" = PASS ]; then
+    printf 'PASS  (arithmetic)  %s gives %s\n' "$case" "$got"
+  else
+    printf 'FAIL  (arithmetic)  %s: got "%s", expected "%s"\n' "$case" "$got" "$want"
+    FAILURES=$((FAILURES + 1))
+  fi
+done
+
 # The knob's default, fallbacks and cap, read in-process (no wait on a time
 # box). Each case is `<env value>=<expected seconds_text>` (<unset> drops the
 # variable); python compares match_seconds() as a string and prints one
 # `PASS|FAIL<TAB>got<TAB>expected` line per case.
-MS_CASES=('<unset>=5' '0.5=0.5' '0=5' '-1=5' 'abc=5' 'inf=5' 'nan=5' '=5' '1e300=5' '3600=3600' '3601=5')
+MS_CASES=('<unset>=5' '0.5=0.5' '0=5' '-1=5' 'abc=5' 'inf=5' 'nan=5' '=5' '1e300=5' '3600=3600' '3601=5' '0.00001=0.00001')
 MS_PY='import os, sys
 sys.path.insert(0, sys.argv[1])
 from private_terms import match_seconds, seconds_text
@@ -989,6 +1126,35 @@ assert_out "path-qualified wrapper masks the term as #2" present "[private term 
 assert_out "path-qualified wrapper names a body file, not its path" present "matched in: a body file."
 run 0 "gh wrapper flag before anchored plain-form operation leaves command unscanned" "$PUB" "${T[@]}" SYG_GH_WRAPPERS=myops -- \
   "myops --verbose pr edit --body-file $TMP/files/body.txt"
+
+# _repo_probe(d) from prepush_state: (is a repo, inside a work tree), one row per directory kind.
+RP_BARE="$TMP/rp-bare.git"
+git init -q --bare "$RP_BARE"
+RP_WT="$TMP/rp-wt"
+git init -q "$RP_WT"
+RP_NONE="$TMP/rp-none"
+mkdir -p "$RP_NONE"
+RP_PY='import sys
+sys.path.insert(0, sys.argv[1])
+from prepush_state import _repo_probe
+for d in sys.argv[2:]:
+    print(*_repo_probe(d))'
+RP_OUT=$(python3 -I -B -c "$RP_PY" "$SCRIPT_DIR/lib" "$RP_BARE" "$RP_WT/.git" "$RP_WT" "$RP_NONE" 2>"$TMP/rp-err")
+rp_row() { # rp_row <row number> <label> <expected "True False" text>
+  local got
+  got=$(sed -n "${1}p" <<<"$RP_OUT")
+  if [ "$got" = "$3" ]; then
+    printf 'PASS  (repo probe)  %s: (%s)\n' "$2" "$3"
+  else
+    printf 'FAIL  (repo probe)  %s: got "(%s)", expected "(%s)"\n' "$2" "$got" "$3"
+    sed 's/^/      /' "$TMP/rp-err"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+rp_row 1 "a bare repo" "True False"
+rp_row 2 "a repo's .git dir" "True False"
+rp_row 3 "a work tree" "True True"
+rp_row 4 "a non-repo directory" "False False"
 
 if [ "$FAILURES" -ne 0 ]; then
   printf '\n%d probe case(s) FAILED\n' "$FAILURES"
