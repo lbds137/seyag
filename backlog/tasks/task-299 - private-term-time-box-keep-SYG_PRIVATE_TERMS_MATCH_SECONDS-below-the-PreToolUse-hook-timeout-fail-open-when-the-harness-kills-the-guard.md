@@ -3,9 +3,10 @@ id: TASK-299
 title: >-
   private-term time box: keep SYG_PRIVATE_TERMS_MATCH_SECONDS below the
   PreToolUse hook timeout (fail-open when the harness kills the guard)
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-30T02:06:00Z'
+updated_date: '2026-11-30T03:08:00Z'
 labels:
   - security
   - hooks
