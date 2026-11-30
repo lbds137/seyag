@@ -27,7 +27,7 @@ Owner ask 11-29 (via Deck): Railway hosting rules and procedures should live in 
 - [x] #1 Source deployment skill and Railway rule sections diffed against railway-ops; each generic item folded in or ruled out with a reason in the PR body
 - [x] #2 New sections: static site/SPA serving, response security headers, custom domains + DNS, multi-service layout
 - [x] #3 No project names, paths or private terms (coupling lint green); the skill stays generic
-- [ ] #4 On ship, Deck is told the version and which sections a project can drop from its own docs
+- [x] #4 On ship, Deck is told the version and which sections a project can drop from its own docs
 <!-- AC:END -->
 
 ## Final Summary
