@@ -1,0 +1,857 @@
+#!/bin/bash
+# driver-retire: spin a parallel driver lane down, the twin of driver-clone. It retires the lane clone
+# $projects/REPO-LANE only when nothing unsaved lives in it: it plans (a dry run with a plan id),
+# archives refs, state and the role file with checksums, releases the lane's In Progress claims through
+# SYG_TASK_CLAIM_CMD, and moves the clone away through SYG_DRIVER_RETIRE_TRASH_CMD. It never deletes
+# anything itself. Every step is journaled before the next starts, so a stop resumes where it left off.
+set -uo pipefail
+
+# Optional config files (the config.toml loader) fill in knobs the environment
+# left unset before any knob below is read; the environment still wins.
+bin_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+if [ -r "$bin_dir/../hooks/lib/config-env.sh" ] \
+    && source "$bin_dir/../hooks/lib/config-env.sh" 2>/dev/null \
+    && declare -F syg_config_env >/dev/null; then
+    syg_config_env "$(readlink -f "$bin_dir/..")"
+fi
+
+me=driver-retire
+usage="usage: $me REPO LANE --archive DIR [--release-owner FOLDER] [--ref REF] [--yes PLAN_ID] [--cancel]
+  Retires the lane clone \$SYG_DRIVER_CLONE_PROJECTS/REPO-LANE (default ~/Projects) that driver-clone made.
+  Default is a dry run: it prints the plan, every refusal (one per line, 'refuse: ...') and 'plan id: X' as
+  the last line; exit 0 when the plan is runnable, 1 when anything is refused. It writes nothing.
+  --yes PLAN_ID recomputes the plan and runs it only if the id still matches and nothing is refused:
+  archive into DIR (refs bundle, ignored state, role file, checksums), verify it, release the lane's In
+  Progress tasks (\$SYG_TASK_CLAIM_CMD release N --lane NAME --note TEXT), then run
+  \$SYG_DRIVER_RETIRE_TRASH_CMD on the clone. Each step is journaled in \$SYG_DRIVER_RETIRE_STATE_DIR; a stop
+  is resumed by running --yes with the same plan id again.
+  --cancel moves the journal aside; allowed only before the first claim release.
+  --archive DIR  absolute path, outside the clone; in a fresh run absent or an empty directory.
+  --ref REF      ref of the base checkout whose backlog is read for claims (default refs/remotes/origin/HEAD).
+  --release-owner FOLDER  the folder that owns releases (default REPO); the target may not be it.
+  The claim command must make a release idempotent: it exits 0 and changes nothing when the task is no longer
+  In Progress under the lane (a resume may repeat a release). The trash, claim and archive-extra commands are
+  split on whitespace with no quoting: point a knob at a wrapper script when a path holds a space.
+  The archive keeps refs, the ignored state, the role file and .git config, hooks and info (git-meta); git LFS
+  objects and submodule contents are out of scope. --yes and --cancel refuse while another run holds the
+  journal lock (\$SYG_DRIVER_RETIRE_STATE_DIR/REPO-LANE.journal.lock).
+  It never deletes. The role file, any names row and harness wiring are left for the caller.
+  Exit codes: 0 ok, 1 refusal or stop, 2 usage."
+
+repo="" lane="" archive="" ref=refs/remotes/origin/HEAD owner="" yes="" yes_set=0 cancel=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h|--help) echo "$usage"; exit 0 ;;
+    --archive) [ $# -ge 2 ] || { echo "$me: --archive needs a value" >&2; exit 2; }; archive=$2; shift 2 ;;
+    --release-owner) [ $# -ge 2 ] || { echo "$me: --release-owner needs a value" >&2; exit 2; }; owner=$2; shift 2 ;;
+    --ref) [ $# -ge 2 ] || { echo "$me: --ref needs a value" >&2; exit 2; }; ref=$2; shift 2 ;;
+    --yes) [ $# -ge 2 ] || { echo "$me: --yes needs a plan id" >&2; exit 2; }; yes=$2; yes_set=1; shift 2 ;;
+    --cancel) cancel=1; shift ;;
+    -*) echo "$me: unknown option $1" >&2; echo "$usage" >&2; exit 2 ;;
+    *) if [ -z "$repo" ]; then repo=$1; elif [ -z "$lane" ]; then lane=$1
+       else echo "$me: unexpected argument $1" >&2; exit 2; fi; shift ;;
+  esac
+done
+[ -n "$repo" ] && [ -n "$lane" ] && [ -n "$archive" ] || { echo "$usage" >&2; exit 2; }
+[[ $lane =~ ^[a-z0-9]+$ ]] || { echo "$me: LANE '$lane' must be lowercase letters and digits" >&2; exit 2; }
+[[ $repo =~ ^[A-Za-z0-9._-]+$ && $repo != .* ]] || { echo "$me: REPO '$repo' must be a folder name under the projects dir" >&2; exit 2; }
+[ "$yes_set" = 0 ] || [ "$cancel" = 0 ] || { echo "$me: --yes and --cancel exclude each other" >&2; exit 2; }
+[[ $archive == /* ]] || { echo "$me: --archive must be an absolute path" >&2; exit 2; }
+# DIR goes into the claim release note, which rejects control bytes.
+[[ $archive != *[[:cntrl:]]* ]] || { echo "$me: --archive can't hold a control character (newline, tab, CR, ...)" >&2; exit 2; }
+[[ $ref != -* && $ref != *[[:cntrl:]]* ]] || { echo "$me: --ref '$ref' is not a ref name" >&2; exit 2; }
+[[ $owner == "" || ( $owner =~ ^[A-Za-z0-9._-]+$ && $owner != .* ) ]] || { echo "$me: --release-owner must be a folder name" >&2; exit 2; }
+[[ $yes_set = 0 || $yes =~ ^[0-9a-f]{12}$ ]] || { echo "$me: --yes takes the 12-hex plan id of the dry run" >&2; exit 2; }
+[ -n "$owner" ] || owner=$repo
+
+projects=${SYG_DRIVER_CLONE_PROJECTS:-$HOME/Projects}
+roles=${SYG_ROLE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/seyag/roles}
+names=${SYG_PROJECT_NAMES_FILE:-}   # optional short-name table: folder<TAB>short name
+state_dir=${SYG_DRIVER_RETIRE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/seyag/driver-retire}
+regen=${SYG_DRIVER_RETIRE_REGENERABLE:-node_modules:__pycache__:*.pyc:.venv:.pytest_cache:.mypy_cache:.ruff_cache:dist:build:.cache}
+gh=${SYG_DRIVER_RETIRE_GH:-gh}
+folder=$repo-$lane
+base=$projects/$repo dest=$projects/$folder
+role_file=$roles/$folder.md
+journal=$state_dir/$folder.journal
+read -ra trash_argv <<<"${SYG_DRIVER_RETIRE_TRASH_CMD:-}"
+read -ra claim_argv <<<"${SYG_TASK_CLAIM_CMD:-}"
+read -ra extra_argv <<<"${SYG_DRIVER_RETIRE_ARCHIVE_EXTRA_CMD:-}"
+IFS=: read -ra regen_globs <<<"$regen"
+
+die() { echo "$me: $1" >&2; exit "${2:-1}"; }
+stop() { echo "$me: $1" >&2; exit 1; }
+inside() { [[ $1 == "$2" || $1 == "$2"/* ]]; }   # inside PATH ROOT: PATH is ROOT or below it
+
+jsteps() { [ -f "$journal" ] && awk '$1 == "archive" || $1 == "clone" { next } { printf "%s%s", (n++ ? " " : ""), $1 == "released" ? $1 " " $2 : $1 }' "$journal"; }
+jhas() { [ -f "$journal" ] && grep -qxF -- "$1" "$journal"; }
+jlog() { printf '%s\n' "$1" >> "$journal" || stop "can't write the journal $journal"; }
+done_msg() { echo "$me: done. Archive $archive. Left for the caller: the role file $role_file (archived as role.md), any names row, harness/session wiring."; }
+# aside KIND: move the journal to <journal>.KIND-<UTC stamp> (never over an existing file); prints the new path
+aside() {
+  local dst n=0 stamp
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  dst=$journal.$1-$stamp
+  while [ -e "$dst" ]; do n=$((n + 1)); dst=$journal.$1-$stamp.$n; done
+  mv -n -- "$journal" "$dst" || stop "can't move the journal aside to $dst"
+  printf '%s\n' "$dst"
+}
+# verify_archive: checksums, the refs bundle (from the clone, or from the base once the clone has moved) and
+# the tar listings; every resume runs it again
+verify_archive() {
+  local repo_dir=$dest f
+  [ -d "$repo_dir" ] || repo_dir=$base
+  [ -f "$archive/SHA256SUMS" ] || stop "archive verification failed: no SHA256SUMS in $archive"
+  (cd "$archive" && sha256sum -c --quiet SHA256SUMS >/dev/null 2>&1) || stop "archive verification failed: checksums"
+  git -C "$repo_dir" bundle verify -q "$archive/refs.bundle" >/dev/null 2>&1 || stop "archive verification failed: refs.bundle"
+  for f in state.tar.gz git-meta.tar.gz; do
+    if [ -f "$archive/$f" ]; then
+      tar -tzf "$archive/$f" >/dev/null 2>&1 || stop "archive verification failed: $f"
+    fi
+  done
+}
+# release_list: the journaled plan's task ids (digits, dotted for a subtask: 12.1), from the checksummed copy in
+# the archive. A missing plan.txt is a stop: an empty list would pass for "nothing to release".
+release_list() {
+  [ -f "$archive/plan.txt" ] || return 1
+  sed -n 's/^release: \([0-9][0-9]*\(\.[0-9][0-9]*\)*\)$/\1/p' "$archive/plan.txt"
+}
+
+# do_release: the claim release for each id still owed (the claim command runs from the base checkout); the
+# lane's branch names come from the archived refs.txt, so a clone already moved away still resolves
+do_release() {
+  local n nre branches note b x ids
+  [ -n "$name" ] || stop "$name_err"
+  [ -f "$archive/plan.txt" ] || stop "no plan.txt in $archive: can't read the releases to make"
+  ids=$(release_list) || stop "can't read the releases from $archive/plan.txt"
+  for n in $ids; do
+    [[ $n =~ ^[0-9]+(\.[0-9]+)*$ ]] || stop "release id '$n' is not a task number"
+    jhas "released $n" && continue
+    [ ${#claim_argv[@]} -gt 0 ] || stop "SYG_TASK_CLAIM_CMD is unset: can't release task $n"
+    branches="" nre=${n//./\\.}
+    while IFS= read -r b; do
+      [[ $b =~ (^|[^0-9.])$nre(\.?[^0-9.]|\.?$) ]] && branches=${branches:+$branches,}$b
+    done < <(sed -n 's/^[0-9a-f][0-9a-f]* refs\/heads\///p' "$archive/refs.txt" | LC_ALL=C sort)
+    note="driver-retire: archive $archive; branches: ${branches:-none}"
+    (cd "$base" && nolock "${claim_argv[@]}" release "$n" --lane "$name" --note "$note")
+    x=$?
+    [ "$x" -eq 0 ] || stop "claim release for $n failed (exit $x): rerun --yes to resume"
+    jlog "released $n"
+  done
+  jhas release-done || jlog release-done
+}
+# take_lock: an exclusive lock on <journal>.lock for the rest of this run (--yes and --cancel only)
+take_lock() {
+  mkdir -p -- "$state_dir" || stop "can't create the state dir $state_dir"
+  exec {lockfd}>>"$journal.lock" || stop "can't open the lock $journal.lock"
+  flock -n "$lockfd" || { echo "refuse: another $me run holds $journal.lock"; exit 1; }
+}
+# nolock CMD...: run CMD without the lock fd, so a child that outlives this run (a daemonized helper, a
+# background process of a stub) can't keep the journal lock held
+nolock() { if [ -n "${lockfd:-}" ]; then "$@" {lockfd}>&-; else "$@"; fi; }
+
+# ---- the lane's short name: names table row for the folder, else the role file's role: field -------------
+name="" name_err=""
+if [ -n "$names" ] && [ ! -f "$names" ]; then
+  name_err="no names table at $names"
+else
+  [ -z "$names" ] || name=$(awk -F'\t' -v f="$folder" '$1 == f { print $2; exit }' "$names")
+  if [ -z "$name" ] && [ -f "$role_file" ]; then
+    name=$(awk '/^---$/ { n++; next } n == 1 && /^[[:space:]]*role:/ { sub(/^[[:space:]]*role:[[:space:]]*/, ""); print; exit }' "$role_file")
+  fi
+  name=${name%$'\r'}
+  case $name in
+    \"?*\" | \'?*\') name=${name:1:${#name}-2} ;;
+  esac
+  [ -n "$name" ] || name_err="no short name for $folder (a names row in SYG_PROJECT_NAMES_FILE, or a role: field in $role_file)"
+  [[ $name != *'"'* && $name != *'\'* && $name != *[[:cntrl:]]* ]] || { name_err="the short name '$name' can't hold a quote, backslash or control character"; name=""; }
+fi
+
+# ---- --cancel ----------------------------------------------------------------------------------------------
+if [ "$cancel" = 1 ]; then
+  take_lock
+  [ -f "$journal" ] || stop "no journal at $journal: nothing to cancel"
+  # a 'trashed' journal beside a clone at the path again is a stale one (the lane was cloned anew): it can go
+  if jhas trashed && [ -e "$dest" ]; then :
+  elif grep -qE '^(released |release-done$|trashed$)' "$journal"; then
+    stop "past the claim release: finish with --yes"
+  fi
+  dst=$(aside cancelled) || exit 1
+  echo "$me: cancelled: journal moved to $dst; the archive dir $archive (if any) is left in place for you."
+  exit 0
+fi
+[ "$yes_set" = 0 ] || take_lock
+
+# ---- a journal is a run in progress: resume rules -----------------------------------------------------------
+resume=0 jid="" jarch="" jclone=""
+if [ -f "$journal" ] && jhas trashed; then
+  # a finished run's journal: with the clone gone the run is done (a crash can land between 'trashed' and
+  # the move aside); with a clone at the path again it is stale, and the lane starts afresh
+  if [ ! -e "$dest" ]; then
+    jarch=$(awk '$1 == "archive" { sub(/^archive /, ""); print; exit }' "$journal")
+    [ -z "$jarch" ] || archive=$jarch
+    if [ "$yes_set" = 0 ]; then echo "journal: $journal (steps: $(jsteps))"; else aside "done" >/dev/null || exit 1; fi
+    done_msg; exit 0
+  fi
+  [ "$yes_set" = 0 ] || aside "done" >/dev/null || exit 1
+elif [ -f "$journal" ]; then
+  resume=1
+  jid=$(awk '$1 == "planid" { print $2; exit }' "$journal")
+  jarch=$(awk '$1 == "archive" { sub(/^archive /, ""); print; exit }' "$journal")
+  if [ -n "$jarch" ] && [ "$jarch" != "$archive" ]; then
+    echo "refuse: the journal's archive is $jarch: rerun with that --archive (or --cancel before the first release)"; exit 1
+  fi
+  # the clone at the path must be the one the run started on (a new clone at the same path would be trashed
+  # on the strength of the old one's archive)
+  jclone=$(awk '$1 == "clone" { print $2; exit }' "$journal")
+  if [ -n "$jclone" ] && [ -e "$dest" ] && [ "$(stat -c '%d:%i' -- "$dest/.git" 2>/dev/null)" != "$jclone" ]; then
+    echo "refuse: $dest is not the clone the journal started on (a new clone at the same path): --cancel before the first release, or past it move the journal aside by hand: $journal"; exit 1
+  fi
+  if [ "$yes_set" = 0 ]; then
+    echo "journal: $journal (steps: $(jsteps))"
+    echo "resume: $me $repo $lane --archive $archive --yes $jid"
+    exit 0
+  fi
+  [ "$yes" = "$jid" ] || { echo "refuse: a journal exists with plan id $jid: rerun with --yes $jid (or --cancel before the first release)"; exit 1; }
+  # archived and the clone already moved (a trash command that moved it and then failed, or a clone moved by
+  # hand): verify the archive, finish the releases still owed, and close the run; there is nothing left to trash
+  if jhas archived && [ ! -e "$dest" ]; then
+    verify_archive
+    jhas verified || jlog verified
+    do_release
+    jlog trashed
+    aside "done" >/dev/null || exit 1
+    done_msg; exit 0
+  fi
+fi
+
+[ -d "$dest" ] || die "no lane clone at $dest"
+[ -d "$base" ] || die "no base checkout at $base"
+dest_r=$(realpath -- "$dest") base_r=$(realpath -- "$base")
+arch_r=$(realpath -m -- "$archive")
+
+# ---- the plan -------------------------------------------------------------------------------------------------
+P_REL=() P_STATE=() P_LIST=() REFS=()
+refuse() { REFS+=("refuse: $1"); }
+
+# tree paths: dest first, then each linked worktree (path as git lists it)
+TREES=() MISSING=()
+list_trees() {
+  local tok first=1 t
+  TREES=() MISSING=()
+  while IFS= read -r -d '' tok; do
+    case $tok in
+      "worktree "*)
+        t=${tok#worktree }
+        if [ "$first" = 1 ]; then first=0
+        elif [ -d "$t" ]; then TREES+=("$t")
+        else MISSING+=("$t"); fi ;;
+    esac
+  done < <(git -C "$dest" worktree list --porcelain -z 2>/dev/null)
+}
+
+# R1-R4: identity, liveness, worktree placement
+check_identity() {
+  local t
+  if [ "$dest_r" = "$base_r" ] || [ "$folder" = "$owner" ]; then
+    refuse "$folder is the base or the release owner"
+  fi
+  local cwd_r; cwd_r=$(pwd -P)
+  if inside "$cwd_r" "$dest_r" || { [ -n "${CLAUDE_PROJECT_DIR:-}" ] && inside "$(realpath -m -- "$CLAUDE_PROJECT_DIR")" "$dest_r"; }; then
+    refuse "the caller runs inside $dest"
+  fi
+  list_trees
+  local scan_paths=("$dest_r")
+  for t in ${TREES[@]+"${TREES[@]}"}; do
+    scan_paths+=("$(realpath -- "$t")")
+    if ! inside "$(realpath -- "$t")" "$dest_r"; then
+      refuse "worktree $t lies outside the clone: move or remove it first"
+    fi
+  done
+  for t in ${MISSING[@]+"${MISSING[@]}"}; do refuse "worktree $t is missing (git worktree prune it first)"; done
+  # every child of .claude/worktrees must be exactly a registered tree: the archive and the trash would
+  # otherwise carry away work git does not know about
+  local wt_dir=$dest_r/.claude/worktrees ch rp known frc
+  if [ -d "$wt_dir" ]; then
+    while IFS= read -r -d '' ch; do
+      rp=$(realpath -- "$ch") known=0
+      for t in "${scan_paths[@]:1}"; do [ "$t" != "$rp" ] || known=1; done
+      [ "$known" = 1 ] || refuse "$dest/.claude/worktrees/${ch##*/} under .claude/worktrees is not a registered worktree"
+    done < <(find "$wt_dir" -mindepth 1 -maxdepth 1 -print0)
+    wait $! || { frc=$?; refuse "can't list $dest/.claude/worktrees (exit $frc)"; }
+  fi
+  proc_cwds "${scan_paths[@]}"
+}
+
+# R3: every process whose cwd lies inside a given path, except this tool and its own subprocesses.
+# The scan is safe-worktree-clean's proc_scan, cwd mode only.
+proc_cwds() {
+  if ! readlink /proc/self/cwd >/dev/null 2>&1; then refuse "cannot read /proc"; return; fi
+  local p pid prc end=0
+  while IFS= read -r -d '' p && IFS= read -r -d '' pid; do
+    # the scan's last record is the end marker (an empty path and the word END): proof it ran to its end
+    if [ -z "$p" ] && [ "$pid" = END ]; then end=1; continue; fi
+    refuse "pid $pid has its cwd in $p"
+  done < <(python3 -I -B - cwd "$$" "$@" <<'PYEOF'
+import os, sys
+
+mode, me, paths = sys.argv[1], int(sys.argv[2]), [os.path.realpath(p) for p in sys.argv[3:]]
+try:
+    os.readlink("/proc/self/cwd")
+except OSError:
+    sys.exit(3)
+
+
+def inside(p, root):
+    return p == root or p.startswith(root.rstrip("/") + "/")
+
+
+_parents = {}
+
+
+def ppid(d):
+    if d not in _parents:
+        try:
+            with open(f"/proc/{d}/stat", "rb") as f:
+                _parents[d] = int(f.read().rsplit(b")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            _parents[d] = 0
+    return _parents[d]
+
+
+def mine(d):
+    # this tool or anything it started: walk the parent chain up to it
+    seen = 0
+    while d > 1 and seen < 64:
+        if d == me:
+            return True
+        d = ppid(d)
+        seen += 1
+    return False
+
+
+out = sys.stdout.buffer
+for d in os.listdir("/proc"):
+    if not d.isdigit():
+        continue
+    try:
+        cwd = os.readlink(f"/proc/{d}/cwd")
+    except OSError:
+        continue
+    hits = [p for p in paths if inside(cwd, p)]
+    if hits and not mine(int(d)):
+        for p in hits:
+            out.write(os.fsencode(p) + b"\0" + d.encode() + b"\0")
+out.write(b"\0END\0")
+out.flush()
+PYEOF
+)
+  wait $!; prc=$?
+  if [ "$prc" -ne 0 ]; then refuse "cannot scan /proc (exit $prc)"
+  elif [ "$end" -eq 0 ]; then refuse "cannot scan /proc (no end marker)"; fi
+}
+
+# is_regen PATH: the LAST component of an ignored entry (git's collapsed form: node_modules/, sub/node_modules/,
+# x.pyc) matches one of the regenerable basename globs. Only ignored entries are ever asked: an untracked
+# file git does not ignore is unsaved work whatever its name.
+is_regen() {
+  local -
+  set -f   # a glob character in a path or a pattern is never expanded; restored on return
+  local comp=${1%/} g
+  comp=${comp##*/}
+  [ -n "$comp" ] || return 1
+  for g in ${regen_globs[@]+"${regen_globs[@]}"}; do
+    [ -n "$g" ] || continue
+    # shellcheck disable=SC2053
+    [[ $comp == $g ]] && return 0
+  done
+  return 1
+}
+
+# expand_ancestor REL: REL (a dir with a trailing slash, relative to dest) is wholly ignored and holds the
+# worktrees dir: archive its other children, never the worktrees themselves (those are trees of their own).
+expand_ancestor() {
+  local rel=${1%/} child c r kids=()
+  # the listing is read whole first: a find that failed part-way would otherwise drop entries silently
+  mapfile -d '' -t kids < <(find "$dest_r/$rel" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+  wait $! || { refuse "can't list $dest/$rel (exit $?)"; return; }
+  for child in ${kids[@]+"${kids[@]}"}; do
+    c=${child#"$dest_r"/}
+    if [ "$c" = ".claude/worktrees" ]; then continue; fi
+    if [[ ".claude/worktrees/" == "$c"/* ]]; then expand_ancestor "$c/"; continue; fi
+    r=$c; [ ! -d "$child" ] || r=$c/
+    is_regen "$r" || P_STATE+=("state: $r")
+  done
+}
+
+# git_list ARRAY TREE GIT-ARGS...: git's NUL-delimited output into the global array ARRAY (a git
+# failure returns non-zero, so a broken tree reads as an error and never as "nothing found")
+git_list() {
+  local -n __arr=$1
+  local raw t=$2
+  shift 2
+  raw=$(git -C "$t" "$@" | tr '\0' '\1'; exit "${PIPESTATUS[0]}") || return 1
+  __arr=()
+  [ -z "$raw" ] || mapfile -d $'\1' -t __arr < <(printf '%s' "$raw")
+}
+
+# R5-R6 and the state set for one tree
+check_tree() {
+  local t=$1 is_dest=$2 prefix="" tr_ x n shown
+  if [ "$(git -C "$t" rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
+    refuse "$t is not a readable git work tree"; return
+  fi
+  tr_=$(realpath -- "$t")
+  if [ "$is_dest" = 0 ] && inside "$tr_" "$dest_r"; then prefix=${tr_#"$dest_r"/}/; fi
+  git_list LS_LIST "$t" status --porcelain=v1 -z --untracked-files=no || { refuse "$t is not a readable git work tree"; return; }
+  [ ${#LS_LIST[@]} -eq 0 ] || refuse "$t has uncommitted changes"
+  # untracked and not ignored: always unsaved work (the worktrees dir's children are checked on their own)
+  local un=()
+  git_list LS_LIST "$t" ls-files -o --exclude-standard -z || { refuse "$t is not a readable git work tree"; return; }
+  for x in ${LS_LIST[@]+"${LS_LIST[@]}"}; do
+    if [ "$is_dest" = 1 ] && [[ $x == .claude/worktrees/* ]]; then continue; fi
+    un+=("$x")
+  done
+  n=${#un[@]}
+  if [ "$n" -gt 0 ]; then
+    shown=0
+    for x in "${un[@]}"; do
+      [ "$shown" -lt 5 ] || break
+      refuse "$t has untracked $x"; shown=$((shown + 1))
+    done
+    [ "$n" -le 5 ] || refuse "$t has untracked paths and $((n - 5)) more"
+  fi
+  # ignored, not regenerable: the archive's state set
+  git_list LS_LIST "$t" ls-files -o -i --exclude-standard --directory -z || { refuse "$t is not a readable git work tree"; return; }
+  for x in ${LS_LIST[@]+"${LS_LIST[@]}"}; do
+    if [ "$is_dest" = 1 ]; then
+      if [[ $x == .claude/worktrees/* ]]; then continue; fi
+      if [[ ".claude/worktrees/" == "$x"* && $x == */ ]]; then expand_ancestor "$x"; continue; fi
+    fi
+    is_regen "$x" && continue
+    if [ "$is_dest" = 0 ] && [ -z "$prefix" ]; then continue; fi   # outside the clone: already refused
+    P_STATE+=("state: $prefix$x")
+  done
+}
+
+# upstream-by-patch helpers (R8, R9)
+odef="" odef_name=""
+# unpatched TIP RL: of the commits RL (one per line, the commits of TIP on no remote), those that git
+# cherry does not mark upstream by patch
+unpatched() {
+  [ -n "$2" ] || return 0
+  if [ -z "$odef" ]; then printf '%s\n' "$2"; return 0; fi
+  local minus; minus=$(git -C "$dest" cherry "$odef" "$1" 2>/dev/null | awk '$1 == "-" { print $2 }')
+  comm -23 <(printf '%s\n' "$2" | sort) <(printf '%s\n' "$minus" | sort)
+}
+
+# set_odef: the default-branch ref the "upstream by patch" checks compare against (fails when it is absent)
+set_odef() {
+  git -C "$dest" rev-parse --verify -q refs/remotes/origin/HEAD >/dev/null || return 1
+  odef=refs/remotes/origin/HEAD
+  odef_name=$(git -C "$dest" symbolic-ref --short -q refs/remotes/origin/HEAD || echo refs/remotes/origin/HEAD)
+}
+
+# R9 reflog-only commits (also re-run just before the trash)
+check_reflog() {
+  local lost=() c last reflog
+  [ -n "$odef" ] || set_odef || true
+  reflog=$(git -C "$dest" rev-list --reflog --not --branches --tags --remotes 2>/dev/null) || { refuse "can't list reflog commits"; reflog=""; }
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    if [ -n "$odef" ]; then
+      last=$(git -C "$dest" cherry "$odef" "$c" 2>/dev/null | tail -n 1)
+      [ "$last" != "- $c" ] || continue
+    fi
+    lost+=("$c")
+  done <<<"$reflog"
+  [ "${#lost[@]}" -eq 0 ] || refuse "${#lost[@]} reflog-only commits (e.g. ${lost[0]:0:9})"
+}
+
+# R7 stashes
+check_stash() {
+  local sl
+  sl=$(git -C "$dest" stash list) || { refuse "can't list the stashes of $dest"; return; }
+  [ -z "$sl" ] || refuse "$dest has $(wc -l <<<"$sl") stashes"
+}
+
+check_unsaved() {
+  local t first=1 x
+  check_tree "$dest" 1
+  for t in ${TREES[@]+"${TREES[@]}"}; do check_tree "$t" 0; done
+  check_stash
+  # R8
+  set_odef || refuse "no origin/HEAD in dest (git remote set-head origin -a)"
+  local refname up b tip nun rl
+  BRANCHES=() BRANCH_UP=()
+  while IFS=$'\t' read -r refname up; do
+    [ -n "$refname" ] || continue
+    BRANCHES+=("${refname#refs/heads/}"); BRANCH_UP+=("$up")
+  done < <(git -C "$dest" for-each-ref --format='%(refname)%09%(upstream)' refs/heads)
+  local i
+  for i in "${!BRANCHES[@]}"; do
+    b=${BRANCHES[$i]}
+    rl=$(git -C "$dest" rev-list "refs/heads/$b" --not --remotes 2>/dev/null) || { refuse "can't list commits of $b"; continue; }
+    [ -n "$rl" ] || continue
+    nun=$(unpatched "refs/heads/$b" "$rl" | wc -l)
+    if [ "$nun" -gt 0 ]; then refuse "branch $b has $nun commits on no remote"
+    else P_LIST+=("listed: $b (gone upstream, patches on $odef_name)"); fi
+  done
+  for t in "$dest" ${TREES[@]+"${TREES[@]}"}; do
+    if ! git -C "$t" symbolic-ref -q HEAD >/dev/null 2>&1; then
+      tip=$(git -C "$t" rev-parse HEAD 2>/dev/null) || { refuse "can't read HEAD of $t"; continue; }
+      rl=$(git -C "$dest" rev-list "$tip" --not --remotes 2>/dev/null) || { refuse "can't list commits of HEAD of $t"; continue; }
+      nun=$(unpatched "$tip" "$rl" | wc -l)
+      [ "$nun" -eq 0 ] || refuse "branch (detached HEAD of $t) has $nun commits on no remote"
+    fi
+  done
+  # tags on no remote
+  local tagrl
+  tagrl=$(git -C "$dest" rev-list --tags --not --remotes 2>/dev/null) || { refuse "can't list tag commits"; tagrl=""; }
+  if [ -n "$tagrl" ]; then
+    local tags=() tg
+    while IFS= read -r tg; do
+      [ -z "$(git -C "$dest" rev-list -n 1 "refs/tags/$tg" --not --remotes 2>/dev/null)" ] || tags+=("$tg")
+    done < <(git -C "$dest" for-each-ref --format='%(refname:strip=2)' refs/tags)
+    [ "${#tags[@]}" -eq 0 ] || refuse "tags on no remote: $(IFS=,; echo "${tags[*]}" | sed 's/,/, /g')"
+  fi
+  check_reflog
+  # R10 open PRs (the one place this tool changes directory: the identity scan has already run)
+  local json grc gerr
+  json=$( (cd "$dest" && nolock "$gh" pr list --state open --json headRefName --limit 500) 2>/dev/null ); grc=$?
+  if [ "$grc" -ne 0 ]; then
+    gerr=$( (cd "$dest" && nolock "$gh" pr list --state open --json headRefName --limit 500) 2>&1 >/dev/null | head -n 1 )
+    refuse "gh failed: ${gerr:-exit $grc}"
+  else
+    local heads=""
+    # an empty list needs no parser; anything else must parse as a list of {headRefName} and name at least one
+    # head (a parser that exits 0 and prints nothing proves nothing)
+    if [[ $json =~ ^[[:space:]]*\[[[:space:]]*\][[:space:]]*$ ]] || { heads=$(python3 -I -B -c '
+import json, sys
+d = json.load(sys.stdin)
+assert isinstance(d, list)
+for e in d:
+    print(e["headRefName"])
+' <<<"$json" 2>/dev/null) && [ -n "$heads" ]; }; then
+      # gh stopped at its --limit: a PR from this clone may lie beyond it
+      if [ -n "$heads" ] && [ "$(grep -c '' <<<"$heads")" -ge 500 ]; then
+        refuse "more than 500 open PRs: can't prove none is from this clone"
+      fi
+      for i in "${!BRANCHES[@]}"; do
+        b=${BRANCHES[$i]}
+        if grep -qxF -- "$b" <<<"$heads"; then
+          refuse "open PR from branch $b"
+        elif [ -n "${BRANCH_UP[$i]}" ] && git -C "$dest" rev-parse --verify -q "${BRANCH_UP[$i]}" >/dev/null; then
+          P_LIST+=("listed: $b (pushed, no open PR)")
+        fi
+      done
+    else
+      refuse "gh failed: unparseable output"
+    fi
+  fi
+}
+
+# In Progress tasks under $name on REF of base: the task numbers, one per line
+claimed_tasks() {
+  python3 -I -B - "$base" "$1" "$name" <<'PYEOF'
+import re, subprocess, sys
+
+base, ref, name = sys.argv[1:4]
+ls = subprocess.run(["git", "-C", base, "ls-tree", "--name-only", "-z", ref, "backlog/tasks/"],
+                    capture_output=True)
+if ls.returncode != 0:
+    sys.stderr.write(f"git ls-tree exit {ls.returncode}\n")
+    sys.exit(4)
+paths = [p.decode("utf-8", "surrogateescape") for p in ls.stdout.split(b"\0") if p.endswith(b".md")]
+if not paths:
+    # ls-tree succeeds on a missing path: an absent backlog/tasks (or one with no task files) is "none"
+    print("none")
+    sys.exit(0)
+cf = subprocess.run(["git", "-C", base, "cat-file", "--batch"],
+                    input="".join(f"{ref}:{p}\n" for p in paths).encode("utf-8", "surrogateescape"),
+                    capture_output=True)
+if cf.returncode != 0:
+    sys.stderr.write(f"git cat-file exit {cf.returncode}\n")
+    sys.exit(5)
+batch = cf.stdout
+ids = set()
+pos = 0
+seen = 0
+while pos < len(batch):
+    nl = batch.index(b"\n", pos)
+    head = batch[pos:nl].split()
+    if len(head) < 3 or head[1] != b"blob":
+        sys.stderr.write("git cat-file: " + batch[pos:nl].decode("utf-8", "replace") + "\n")
+        sys.exit(6)
+    seen += 1
+    size = int(head[2])
+    body = batch[nl + 1:nl + 1 + size].decode("utf-8", "replace")
+    pos = nl + 1 + size + 1
+    lines = body.replace("\r", "").split("\n")
+    if not lines or lines[0].strip() != "---":
+        continue
+    fm = []
+    for ln in lines[1:]:
+        if ln.strip() == "---":
+            break
+        fm.append(ln)
+    status = tid = None
+    assignees = []
+    i = 0
+
+    def unq(s):
+        s = s.strip()
+        if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
+            s = s[1:-1]
+        return s.strip()
+
+    while i < len(fm):
+        m = re.match(r"^(\w+):\s*(.*)$", fm[i])
+        i += 1
+        if not m:
+            continue
+        k, v = m.group(1), m.group(2).strip()
+        if k == "status":
+            status = unq(v)
+        elif k == "id":
+            mm = re.match(r"\D*(\d+(?:\.\d+)*)", v)   # TASK-12.1 -> "12.1": ids stay strings
+            tid = mm.group(1) if mm else None
+        elif k == "assignee":
+            if v.startswith("["):
+                assignees += [unq(x) for x in v.strip("[]").split(",") if x.strip()]
+            elif v:
+                assignees.append(unq(v))
+            else:
+                while i < len(fm) and re.match(r"^\s*-\s", fm[i]):
+                    assignees.append(unq(re.sub(r"^\s*-\s*", "", fm[i])))
+                    i += 1
+    if tid is None:   # no usable id: field, so the file name (task-<id> - title.md) names the task
+        fm_ = re.match(r"task-(\d+(?:\.\d+)*)", paths[seen - 1].rsplit("/", 1)[-1], re.I)
+        tid = fm_.group(1) if fm_ else None
+    if status == "In Progress" and name in assignees and tid:
+        ids.add(tid)
+if seen != len(paths):
+    sys.stderr.write(f"git cat-file answered {seen} of {len(paths)} files\n")
+    sys.exit(7)
+if not ids:
+    print("-")   # a successful read with no claims: never an empty output (an empty output is a failed read)
+for n in sorted(ids, key=lambda s: [int(x) for x in s.split(".")]):
+    print(n)
+PYEOF
+}
+
+compute_plan() {
+  P_REL=() P_STATE=() P_LIST=() REFS=()
+  [ -z "$name_err" ] || refuse "$name_err"
+  check_identity
+  # the archive dir
+  if inside "$arch_r" "$dest_r"; then refuse "archive $archive is inside the clone"; fi
+  if [ "$resume" = 0 ] && [ -e "$archive" ]; then
+    if [ ! -d "$archive" ] || [ -n "$(ls -A -- "$archive" 2>/dev/null)" ]; then
+      refuse "archive $archive exists and is not an empty directory"
+    fi
+  fi
+  check_unsaved
+  [ ${#trash_argv[@]} -gt 0 ] || refuse "SYG_DRIVER_RETIRE_TRASH_CMD is unset (driver-retire never deletes)"
+  # claims
+  if ! nolock git -C "$base" fetch -q origin 2>/dev/null; then
+    refuse "fetch failed in base"
+  elif ! git -C "$base" rev-parse --verify -q "$ref^{commit}" >/dev/null 2>&1; then
+    refuse "--ref $ref does not resolve in base"
+  elif [ -n "$name" ]; then
+    local line out crc
+    out=$(claimed_tasks "$ref"); crc=$?
+    if [ "$crc" -ne 0 ] || [ -z "$out" ]; then
+      refuse "can't read the backlog at $ref (exit $crc)"
+    else
+      while IFS= read -r line; do
+        case $line in
+          none) P_REL+=("release: none (no backlog/tasks)") ;;
+          "" | -) ;;
+          *) P_REL+=("release: $line") ;;
+        esac
+      done <<<"$out"
+    fi
+    if [ ${#claim_argv[@]} -eq 0 ] && printf '%s\n' "${P_REL[@]}" | grep -q '^release: [0-9]'; then
+      refuse "In Progress tasks under $name and no SYG_TASK_CLAIM_CMD"
+    fi
+  fi
+}
+
+emit_plan() {
+  local role=none
+  [ -f "$role_file" ] && role=$role_file
+  PLAN=$(
+    echo "clone: $dest"
+    echo "archive: $archive"
+    echo "role file: $role"
+    echo "trash: $dest"
+    echo "claims ref: $ref"
+    echo "git meta: config hooks info"
+    [ ${#P_REL[@]} -eq 0 ] || printf '%s\n' "${P_REL[@]}" | LC_ALL=C sort -t: -k2 -V -u
+    [ ${#P_STATE[@]} -eq 0 ] || printf '%s\n' "${P_STATE[@]}" | LC_ALL=C sort -u
+    [ ${#P_LIST[@]} -eq 0 ] || printf '%s\n' "${P_LIST[@]}" | LC_ALL=C sort -u
+    [ ${#REFS[@]} -eq 0 ] || printf '%s\n' "${REFS[@]}"
+  )
+  plan_id=$(printf '%s\n' "$PLAN" | sha256sum | cut -c1-12)
+}
+
+# ---- execute --------------------------------------------------------------------------------------------------
+# state_entries: the plan's state entries, deduped, none nested under another listed dir (NUL-delimited)
+state_entries() {
+  local s lastdir=""
+  [ ${#P_STATE[@]} -gt 0 ] || return 0
+  while IFS= read -r s; do
+    s=${s#state: }
+    [ -z "$lastdir" ] || [[ $s != "$lastdir"* ]] || continue
+    [[ $s != */ ]] || lastdir=$s
+    printf '%s\0' "$s"
+  done < <(printf '%s\n' "${P_STATE[@]}" | LC_ALL=C sort -u)
+}
+
+# state_sums: sha256 of every regular file of the archived state set (state.list), relative to the clone, sorted
+state_sums() {
+  local e
+  [ -s "$archive/state.list" ] || return 0
+  (
+    cd "$dest_r" || exit 1
+    while IFS= read -r -d '' e; do find "./$e" -type f -print0 || exit 1; done < "$archive/state.list" \
+      | LC_ALL=C sort -z -u | xargs -0 -r sha256sum
+  )
+}
+
+# refs_snapshot: every ref, then the HEAD commit of the clone and of each linked tree
+refs_snapshot() {
+  local t sha
+  git -C "$dest" for-each-ref --format='%(objectname) %(refname)' || return 1
+  for t in "$dest" ${TREES[@]+"${TREES[@]}"}; do
+    sha=$(git -C "$t" rev-parse HEAD) || return 1
+    printf 'HEAD %s %s\n' "$sha" "$t"
+  done
+}
+
+# archive_git_meta: .git/config, hooks/, info/ and the linked worktrees' admin config, as git-meta.tar.gz
+archive_git_meta() {
+  local gd x list=()
+  gd=$(git -C "$dest" rev-parse --absolute-git-dir) || stop "can't find the git dir of $dest"
+  for x in config config.worktree hooks info; do [ ! -e "$gd/$x" ] || list+=("$x"); done
+  for x in "$gd"/worktrees/*/config "$gd"/worktrees/*/config.worktree; do [ ! -e "$x" ] || list+=("${x#"$gd"/}"); done
+  tar -C "$gd" -czf "$archive/git-meta.tar.gz" -- "${list[@]}" || stop "tar of the git metadata failed"
+}
+
+do_archive() {
+  mkdir -p -- "$archive" || stop "can't create the archive dir $archive"
+  local x
+  refs_snapshot > "$archive/refs.txt" || stop "can't snapshot the refs"
+  nolock git -C "$dest" bundle create -q "$archive/refs.bundle" --all || stop "git bundle create failed"
+  state_entries > "$archive/state.list" || stop "can't write the state list"
+  # the content sums are taken before and after the tar: a file written while it ran would otherwise sit in the
+  # archive as a torn copy under a sum of one of its states
+  state_sums > "$archive/state.sums" || stop "can't checksum the state set"
+  if [ -s "$archive/state.list" ]; then
+    # --sort=name: the member order does not depend on the directory order of the moment (do_trash compares listings)
+    tar -C "$dest_r" -czf "$archive/state.tar.gz" --sort=name --null -T "$archive/state.list" || stop "tar of the state set failed"
+  fi
+  [ "$(state_sums)" = "$(cat "$archive/state.sums")" ] || stop "the ignored state changed while archiving: rerun --yes"
+  archive_git_meta
+  if [ -f "$role_file" ]; then cp -- "$role_file" "$archive/role.md" || stop "can't copy the role file"; fi
+  printf '%s\n' "$PLAN" > "$archive/plan.txt"
+  if [ ${#extra_argv[@]} -gt 0 ]; then
+    mkdir -p -- "$archive/extra"
+    nolock "${extra_argv[@]}" "$folder" "$dest" "$archive/extra"
+    x=$?
+    [ "$x" -eq 0 ] || stop "archive extra command failed (exit $x): rerun --yes to resume"
+  fi
+  (cd "$archive" && find . -type f ! -path ./SHA256SUMS -printf '%P\0' | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS) \
+    || stop "can't write SHA256SUMS"
+  jlog archived
+}
+
+do_trash() {
+  local snap x t
+  # nothing new may have appeared since the archive: identity and liveness, dirty or untracked trees,
+  # stashes, and the ignored state set (which must equal the archived one)
+  P_REL=() P_STATE=() P_LIST=() REFS=()
+  check_identity
+  check_tree "$dest" 1
+  for t in ${TREES[@]+"${TREES[@]}"}; do check_tree "$t" 0; done
+  check_stash
+  check_reflog
+  if [ ${#REFS[@]} -eq 0 ]; then
+    local now was
+    now=$( [ ${#P_STATE[@]} -eq 0 ] || printf '%s\n' "${P_STATE[@]}" | LC_ALL=C sort -u )
+    was=$(grep '^state: ' "$archive/plan.txt" | LC_ALL=C sort -u)
+    [ "$now" = "$was" ] || REFS+=("refuse: the ignored state set differs from the archived one")
+  fi
+  if [ ${#REFS[@]} -eq 0 ] && [ -f "$archive/state.tar.gz" ]; then
+    # same entries, but a file may have been added or changed inside an archived directory: compare the
+    # members (name, size, full-resolution mtime) and then the content sums with what the archive holds
+    local cur_l was_l cur_s was_s
+    # (a directory's own mtime moves whenever a file in it is added or removed: its listing drops owner, size
+    # and time, since a changed member list and the file lines already show real changes)
+    local dirsed='/^d/ s/^(d[^ ]*) +[^ ]+ +[0-9]+ +[0-9-]+ +[0-9:]+ +/\1 /'
+    # (both listings are sorted by name and printed in UTC, whatever the directory order or the zone of the moment)
+    cur_l=$(tar -C "$dest_r" --sort=name --null -T "$archive/state.list" -cf - 2>/dev/null | TZ=UTC tar -tv --full-time -f - 2>/dev/null | sed -E "$dirsed")
+    was_l=$(TZ=UTC tar -tvz --full-time -f "$archive/state.tar.gz" 2>/dev/null | sed -E "$dirsed")
+    cur_s=$(state_sums) || cur_s="unreadable"
+    was_s=$(cat "$archive/state.sums" 2>/dev/null || echo "missing")
+    { [ "$cur_l" = "$was_l" ] && [ "$cur_s" = "$was_s" ]; } || REFS+=("refuse: the ignored state changed since the archive")
+  fi
+  [ ${#REFS[@]} -eq 0 ] || stop "unsaved work appeared since the archive: ${REFS[0]#refuse: }; commit/push or move it, then rerun --yes (or re-archive)"
+  snap=$(refs_snapshot) || stop "can't read the refs of $dest"
+  was=$(cat "$archive/refs.txt")
+  [ "$(grep -v '^HEAD ' <<<"$snap")" = "$(grep -v '^HEAD ' <<<"$was")" ] || stop "refs moved since the archive: re-archive needed"
+  [ "$(grep '^HEAD ' <<<"$snap")" = "$(grep '^HEAD ' <<<"$was")" ] || stop "HEAD moved since the archive (a commit or checkout in the clone or a worktree): re-archive needed"
+  [ ${#trash_argv[@]} -gt 0 ] || stop "SYG_DRIVER_RETIRE_TRASH_CMD is unset (driver-retire never deletes)"
+  nolock "${trash_argv[@]}" "$dest"
+  x=$?
+  [ "$x" -eq 0 ] || stop "trash command failed (exit $x): rerun --yes to resume"
+  [ ! -e "$dest" ] || stop "trash command exited 0 but $dest still exists"
+  jlog trashed
+  aside "done" >/dev/null || exit 1   # the folder name is free for the next lane
+}
+
+# ---- main -------------------------------------------------------------------------------------------------------
+if [ "$resume" = 1 ] && jhas archived; then
+  # resume past the archive: claims legitimately changed, so only identity and the archive are re-checked
+  P_REL=() P_STATE=() P_LIST=() REFS=()
+  check_identity
+  if [ ${#REFS[@]} -gt 0 ]; then printf '%s\n' "${REFS[@]}"; exit 1; fi
+  verify_archive
+  jhas verified || jlog verified
+  do_release
+  do_trash
+  done_msg
+  exit 0
+fi
+
+compute_plan
+emit_plan
+
+if [ "$yes_set" = 0 ]; then
+  printf '%s\n' "$PLAN"
+  echo "plan id: $plan_id"
+  if [ ${#REFS[@]} -eq 0 ]; then exit 0; else exit 1; fi
+fi
+
+# --yes
+if [ "$resume" = 1 ]; then
+  # the archive never completed: the plan must still be the journaled one
+  [ "$plan_id" = "$jid" ] || stop "plan changed since the journal was started: --cancel, then dry-run again"
+elif [ "$plan_id" != "$yes" ]; then
+  [ ${#REFS[@]} -eq 0 ] || printf '%s\n' "${REFS[@]}"
+  stop "plan changed since the dry run: run it again"
+fi
+if [ ${#REFS[@]} -gt 0 ]; then printf '%s\n' "${REFS[@]}"; exit 1; fi
+mkdir -p -- "$state_dir" || stop "can't create the state dir $state_dir"
+if [ "$resume" = 0 ]; then
+  cid=$(stat -c '%d:%i' -- "$dest/.git") || stop "can't read the identity of $dest/.git"
+  jlog "planid $plan_id"; jlog "archive $archive"; jlog "clone $cid"
+fi
+do_archive
+verify_archive
+jlog verified
+do_release
+do_trash
+done_msg
+exit 0
