@@ -3,10 +3,12 @@
 # in $T: release 0.1.0 (PR 10), a follow-up on PR 10 (README), code commit A
 # (PR 11), a backlog-only commit (PR 99), code commit B (PR 12), release 0.2.0
 # (PR 13). The PR lookup is a stub reading a map file (sha<TAB>pr rows; a row
-# sha<TAB>FAIL makes the stub exit 3). Each row asserts rc AND output text.
+# sha<TAB>FAIL makes the stub exit 3; a row sha<TAB>LAG:n makes the first lookup of
+# that sha print nothing and later lookups print n). Each row asserts rc AND output text.
 # Usage: tests/release-notes-check.probe.sh   (from anywhere)
 
 set -uo pipefail
+export SYG_RELEASE_NOTES_RETRY_S=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="$REPO/tests/release-notes-check.sh"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -23,6 +25,15 @@ map=$1; sha=$2
 if awk -F'\t' -v s="$sha" '$1 == s && $2 == "FAIL" { hit = 1 } END { exit !hit }' "$map"; then
   echo "stub: lookup failed for $sha" >&2
   exit 3
+fi
+lag=$(awk -F'\t' -v s="$sha" '$1 == s && $2 ~ /^LAG:/ { sub(/^LAG:/, "", $2); print $2; exit }' "$map")
+if [ -n "$lag" ]; then
+  if [ ! -e "$map.lag.$sha" ]; then
+    : > "$map.lag.$sha"
+    exit 0
+  fi
+  echo "$lag"
+  exit 0
 fi
 awk -F'\t' -v s="$sha" '$1 == s && $2 != "" { print $2 }' "$map"
 EOF
@@ -116,6 +127,8 @@ write_cl "$CL_13" '- **alpha:** first change (#11)' '- **beta:** second change (
 
 # Row 1: every PR cited (TASK-1 item cites #12), follow-up/backlog/release exempt or excluded.
 mkfix r1 "$CL_ALL"; write_map "$T/r1.map"
+R1_V=$SHA_V
+R1_A=$SHA_A
 run_rn "$T/r1" "$T/r1.map"
 check "row 1: section cites (#11) and (TASK-1) (#12) passes" 0 "0.2.0 notes cite every PR merged since 0.1.0 (3 code commits, 2 PRs)"
 if grep -Eq '#(10|13)([^0-9]|$)' <<< "$OUT"; then
@@ -206,6 +219,60 @@ printf '# Changelog\n\n## 0.3.0 - 2026-12-01\n\n### Features\n- **alpha:** first
 run_rn "$T/r1" "$T/r1.map" --changelog "$CL_MISMATCH"
 check "row 14: newest heading 0.3.0 vs plugin.json 0.2.0 exits 2" 2 "does not match plugin.json version 0.2.0"
 
+# Row 15: range end. On a --base run the range runs through HEAD, so a commit after the
+# version-bump commit is checked; without --base it ends at the bump commit and is excluded.
+mkfix r15 "$CL_ALL"; write_map "$T/r15.map"
+printf 'p\n' > "$T/r15/src/post"; commit "$T/r15" "fix: after bump"; SHA_POST=$(git -C "$T/r15" rev-parse HEAD)
+printf '%s\t13\n' "$SHA_POST" >> "$T/r15.map"
+run_rn "$T/r15" "$T/r15.map" --base "$SHA_B"
+check "row 15a: --base run checks a commit after the bump through HEAD, PR 13 uncited fails" 1 "0.2.0 notes miss #13 ("
+run_rn "$T/r15" "$T/r15.map"
+check "row 15b: no --base ends at the bump commit, so the post-bump commit is excluded" 0 "notes cite every PR"
+mkfix r15c "$CL_13"; write_map "$T/r15c.map"
+printf 'p\n' > "$T/r15c/src/post"; commit "$T/r15c" "fix: after bump"; SHA_POST=$(git -C "$T/r15c" rev-parse HEAD)
+printf '%s\t13\n' "$SHA_POST" >> "$T/r15c.map"
+run_rn "$T/r15c" "$T/r15c.map" --base "$SHA_B"
+check "row 15c: --base run with PR 13 cited passes" 0 "(4 code commits, 3 PRs)"
+
+# Row 16: a non-release --base run skips before the heading check, so the mismatched
+# 0.3.0 heading does not fail it (row 14 without --base still exits 2).
+run_rn "$T/r1" "$T/r1.map" --changelog "$CL_MISMATCH" --base "$R1_V"
+check "row 16: --base run with version unchanged skips before the heading check" 0 "not a release (version 0.2.0 unchanged since"
+
+# Row 17: two PRs on one commit. Any cited PR satisfies the commit; each uncited PR is
+# named once even when several commits carry it.
+CL_16="$T/cl-16.md"; write_cl "$CL_16" '- **alpha:** first change (#11)' '- **delta:** other change (#16)'
+mkfix r17a "$CL_16"; write_map "$T/r17a.map" 11 16
+run_rn "$T/r17a" "$T/r17a.map"
+check "row 17a: commit with PRs 12 and 16 passes when 16 is cited (any-of)" 0 "notes cite every PR"
+mkfix r17b "$CL_ONLY11"; write_map "$T/r17b.map" 12 16
+run_rn "$T/r17b" "$T/r17b.map"
+c12=$(grep -cF "notes miss #12 (" <<< "$OUT"); c16=$(grep -cF "notes miss #16 (" <<< "$OUT")
+if [ "$RC" -ne 1 ]; then bad "row 17b: rc=$RC want 1: $OUT"
+elif [ "$c12" -ne 1 ] || [ "$c16" -ne 1 ]; then bad "row 17b: miss #12 x$c12, miss #16 x$c16, want 1 each: $OUT"
+else ok "row 17b: PRs 12 and 16 uncited, each named once (MISSED dedupe)"; fi
+
+# Row 19: a synthetic merge commit in the range (the CI pull_request checkout shape). Its
+# own diff prints no paths, so it is exempt; the side commit it brings in is checked.
+mkfix r19 "$CL_ALL"; write_map "$T/r19.map"
+git -C "$T/r19" checkout -q -b side "$SHA_B"
+printf 's\n' > "$T/r19/src/side"; commit "$T/r19" "feat: side"; SHA_S=$(git -C "$T/r19" rev-parse HEAD)
+git -C "$T/r19" checkout -q --detach "$SHA_V"
+git -C "$T/r19" merge -q --no-ff --no-edit side
+printf '%s\t11\n' "$SHA_S" >> "$T/r19.map"
+run_rn "$T/r19" "$T/r19.map" --base "$SHA_B"
+check "row 19: merge commit exempt, cited side commit passes" 0 "notes cite every PR"
+if grep -qF "with no PR" <<< "$OUT"; then bad "row 19: merge commit reported with no PR: $OUT"; fi
+
+# Row 18: an empty first PR lookup is retried, so a lagging association still passes;
+# with SYG_RELEASE_NOTES_RETRIES=0 the same empty lookup is not retried and fails.
+mkfix r18 "$CL_ALL"; write_map "$T/r18.map" LAG:11
+run_rn "$T/r18" "$T/r18.map"
+check "row 18a: empty first lookup is retried and passes" 0 "notes cite every PR"
+mkfix r18b "$CL_ALL"; write_map "$T/r18b.map" LAG:11
+SYG_RELEASE_NOTES_RETRIES=0 run_rn "$T/r18b" "$T/r18b.map"
+check "row 18b: RETRIES=0 does not retry, so feat: a reports no PR" 1 "with no PR (feat: a)"
+
 # Usage and data errors (exit 2).
 run_rn "$T/r1" "$T/r1.map" --bogus
 check "usage: unknown argument exits 2" 2 "unknown argument: --bogus"
@@ -217,5 +284,12 @@ check "usage: changelog with one release section exits 2" 2 "needs two '## <x.y.
 GONE="$T/gone.md"; printf '# Changelog\n\n## 0.2.0 - 2026-11-30\n\n- **x:** y (#11)\n\n## 9.9.9 - 2026-11-29\n' > "$GONE"
 run_rn "$T/r1" "$T/r1.map" --changelog "$GONE"
 check "usage: previous version with no setter exits 2 naming it" 2 "no commit in plugins/seyag/.claude-plugin/plugin.json sets previous version 9.9.9"
+SYG_RELEASE_NOTES_RETRIES=x run_rn "$T/r1" "$T/r1.map"
+check "usage: non-numeric SYG_RELEASE_NOTES_RETRIES exits 2 naming it" 2 "invalid SYG_RELEASE_NOTES_RETRIES: x"
+SYG_RELEASE_NOTES_RETRY_S=-1 run_rn "$T/r1" "$T/r1.map"
+check "usage: negative SYG_RELEASE_NOTES_RETRY_S exits 2 naming it" 2 "invalid SYG_RELEASE_NOTES_RETRY_S: -1"
+cp "$T/r1.map" "$T/r1abc.map"; printf '%s\tabc\n' "$R1_A" >> "$T/r1abc.map"
+run_rn "$T/r1" "$T/r1abc.map"
+check "usage: PR lookup printing a non-number exits 2 naming it" 2 "printed a non-number: abc"
 
 exit "$fail"

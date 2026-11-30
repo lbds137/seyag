@@ -1,30 +1,35 @@
 #!/bin/bash
 # release-notes-check: a release's newest CHANGELOG section must cite every PR
 # merged since the previous release. The range runs from the commit that set the
-# previous release's version to the commit that set the newest one. A commit whose
-# every changed path is exempt needs no citation, and the previous release's PR is
-# excluded (its follow-up commits land in this range). A release PR that carries
-# code must cite itself; a release commit that only touches the changelog and
-# plugin.json is exempt by path.
+# previous release's version to the commit that set the newest one, or to HEAD on a
+# --base run (so a release PR's commits after its version-bump commit are checked
+# too). A commit whose every changed path is exempt needs no citation, and the
+# previous release's PR is excluded (its follow-up commits land in this range). A
+# release PR that carries code must cite itself; a release commit that only touches
+# the changelog and plugin.json is exempt by path.
 # Linear history assumed (the ruleset requires it): a merge commit's own changes are not examined.
 #
 # Usage: tests/release-notes-check.sh [--base REF] [--changelog FILE] [--plugin-json FILE]
 #   Run from inside a git work tree. Defaults: --changelog <root>/CHANGELOG.md,
 #   --plugin-json <root>/plugins/seyag/.claude-plugin/plugin.json.
 #   --base REF    skip (exit 0) when the work-tree plugin.json version equals the
-#                 version at REF (not a release).
+#                 version at REF (not a release). A run that does not skip checks
+#                 the range through HEAD.
 # Exempt paths, default (literal match): backlog/*, CHANGELOG.md, the plugin.json path.
 # Knobs:
 #   SYG_RELEASE_NOTES_EXEMPT_RE  ERE of exempt paths; when set it replaces the literal default.
 #   SYG_RELEASE_NOTES_PR_CMD     command run as bash -c "$CMD \"\$1\"" _ <full sha>;
 #                                prints PR numbers, one per line. Unset: gh api
 #                                repos/{owner}/{repo}/commits/<sha>/pulls.
+#   SYG_RELEASE_NOTES_RETRIES    retries of an empty PR lookup (default 2)
+#   SYG_RELEASE_NOTES_RETRY_S    seconds before each retry (default 5)
 # Citation: an item line (starts "- ") of the newest section whose closing
 # parenthetical "( ... )" holds no parentheses cites every #<digits> in it.
 # Exit codes: 0 pass or skip, 1 notes incomplete, 2 usage or data error.
 # Known gap: the ruleset does not require up-to-date branches, so a PR merged
 # after the release PR's last CI run escapes the PR run; the push-to-main run
-# reports it after the fact.
+# reports it after the fact. A commit the PR lookup still associates with no PR
+# after the retries reports "no PR" (exit 1).
 
 set -uo pipefail
 
@@ -61,6 +66,10 @@ fi
 if [ -n "${SYG_RELEASE_NOTES_EXEMPT_RE:-}" ]; then
   grep -Eq -- "$SYG_RELEASE_NOTES_EXEMPT_RE" <<< "" ; [ $? -eq 2 ] && die "invalid SYG_RELEASE_NOTES_EXEMPT_RE: $SYG_RELEASE_NOTES_EXEMPT_RE"
 fi
+RETRIES=${SYG_RELEASE_NOTES_RETRIES:-2}
+[[ $RETRIES =~ ^[0-9]{1,3}$ ]] || die "invalid SYG_RELEASE_NOTES_RETRIES: $RETRIES"
+RETRY_S=${SYG_RELEASE_NOTES_RETRY_S:-5}
+[[ $RETRY_S =~ ^[0-9]{1,3}$ ]] || die "invalid SYG_RELEASE_NOTES_RETRY_S: $RETRY_S"
 
 # version_of LINE: the x.y.z in a "## x.y.z ..." heading, or nothing.
 version_of() {
@@ -75,17 +84,17 @@ V=$(version_of "$V_LINE")
 P=$(version_of "$P_LINE")
 [ -n "$V" ] && [ -n "$P" ] || die "$CHANGELOG needs two '## <x.y.z>' sections (newest and previous release)"
 
-# Step 2: the newest section must match the work tree's plugin.json; a release skip
-# compares plugin.json's version at BASE with it.
+# Step 2: a --base run whose plugin.json version is unchanged since BASE is not a
+# release and skips; otherwise the newest section must match plugin.json.
 head_v=$(jq -er '.version | strings' "$PLUGIN_FILE" 2>/dev/null) || die "cannot read version from $PLUGIN_FILE"
-[ "$V" = "$head_v" ] || die "newest CHANGELOG section $V does not match plugin.json version $head_v"
 if [ -n "$BASE" ]; then
   base_v=$(G show "$BASE:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from $BASE:$PLUGIN_REL"
   if [ "$base_v" = "$head_v" ]; then
-    echo "$ME: not a release (version $V unchanged since $BASE); skipping"
+    echo "$ME: not a release (version $head_v unchanged since $BASE); skipping"
     exit 0
   fi
 fi
+[ "$V" = "$head_v" ] || die "newest CHANGELOG section $V does not match plugin.json version $head_v"
 
 # setter VERSION: the newest commit whose plugin.json says VERSION and whose
 # first parent's does not. `git log -1 -S` alone names the NEXT release.
@@ -111,32 +120,48 @@ setter() {
 P_SHA=$(setter "$P"); rc=$?
 [ "$rc" -ne 2 ] || die "cannot list commits that touched $PLUGIN_REL"
 [ "$rc" -eq 0 ] || die "no commit in $PLUGIN_REL sets previous version $P"
-V_SHA=$(setter "$V"); rc=$?
-[ "$rc" -ne 2 ] || die "cannot list commits that touched $PLUGIN_REL"
-if [ "$rc" -eq 0 ]; then
-  END=$V_SHA
+# A --base run checks through HEAD and does not look up the newest version's setter.
+if [ -n "$BASE" ]; then
+  END=$(G rev-parse --verify HEAD) || die "cannot resolve HEAD"
 else
-  echo "$ME: note: no commit in $PLUGIN_REL sets $V; using HEAD as the range end" >&2
-  END=$(G rev-parse HEAD) || die "cannot resolve HEAD"
+  V_SHA=$(setter "$V"); rc=$?
+  [ "$rc" -ne 2 ] || die "cannot list commits that touched $PLUGIN_REL"
+  # setter's git log (line 104) names no revision, so it walks from HEAD.
+  if [ "$rc" -eq 0 ]; then
+    END=$V_SHA
+  else
+    echo "$ME: note: no commit in $PLUGIN_REL sets $V; using HEAD as the range end" >&2
+    END=$(G rev-parse --verify HEAD) || die "cannot resolve HEAD"
+  fi
 fi
 G merge-base --is-ancestor "$P_SHA" "$END" \
   || die "previous release $(G rev-parse --short "$P_SHA") is not an ancestor of $(G rev-parse --short "$END")"
 
 # lookup_prs SHA: sets PRS to the PR numbers for SHA. A failing lookup is exit 2.
+# An empty lookup is retried up to RETRIES times, RETRY_S seconds apart; a commit
+# whose PR is still missing after that is reported by the caller.
 lookup_prs() {
-  local sha=$1 out rc n
-  if [ -n "${SYG_RELEASE_NOTES_PR_CMD:-}" ]; then
-    out=$(bash -c "$SYG_RELEASE_NOTES_PR_CMD \"\$1\"" _ "$sha")
-    rc=$?
-  else
-    out=$(gh api "repos/{owner}/{repo}/commits/$sha/pulls" --jq '.[].number')
-    rc=$?
-  fi
-  [ "$rc" -eq 0 ] || die "PR lookup failed for $sha (rc=$rc)"
-  PRS=()
-  while IFS= read -r n; do
-    [[ $n =~ ^[0-9]+$ ]] && PRS+=("$n")
-  done <<< "$out"
+  local sha=$1 out rc n tries=0
+  while :; do
+    if [ -n "${SYG_RELEASE_NOTES_PR_CMD:-}" ]; then
+      out=$(bash -c "$SYG_RELEASE_NOTES_PR_CMD \"\$1\"" _ "$sha")
+      rc=$?
+    else
+      out=$(gh api "repos/{owner}/{repo}/commits/$sha/pulls" --jq '.[].number')
+      rc=$?
+    fi
+    [ "$rc" -eq 0 ] || die "PR lookup failed for $sha (rc=$rc)"
+    PRS=()
+    while IFS= read -r n; do
+      [ -n "$n" ] || continue
+      [[ $n =~ ^[0-9]+$ ]] || die "PR lookup for $sha printed a non-number: $n"
+      PRS+=("$n")
+    done <<< "$out"
+    [ "${#PRS[@]}" -eq 0 ] || break
+    [ "$tries" -lt "$RETRIES" ] || break
+    tries=$((tries + 1))
+    sleep "$RETRY_S"
+  done
   return 0
 }
 
@@ -195,7 +220,7 @@ while IFS= read -r line; do
   done
 done < <(awk '/^## /{n++; if (n == 2) exit; next} n == 1 && /^- / {print}' "$CHANGELOG")
 
-# Step 9: each code commit's PRs must include a cited one (after exclusion).
+# Step 3: each code commit's PRs must include a cited one (after exclusion).
 FAILS=()
 declare -A MISSED=()
 declare -A COUNTED=()
