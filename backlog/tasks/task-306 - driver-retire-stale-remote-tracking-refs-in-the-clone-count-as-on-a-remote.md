@@ -3,8 +3,9 @@ id: TASK-306
 title: >-
   driver-retire: stale remote-tracking refs in the clone count as "on a remote"
   (fetch --prune the clone before the R8 checks)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-30T04:22:00Z'
 labels:
   - bin
