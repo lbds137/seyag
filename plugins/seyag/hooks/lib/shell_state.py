@@ -21,6 +21,8 @@ import re
 import shlex
 import subprocess
 
+import git_unanswered
+
 # The underscored names are the splitter's own pieces behind simple_commands
 # (see pipelines_of): used so wrapper and substitution commands can be placed
 # in execution order, which simple_commands' appended output loses.
@@ -74,13 +76,23 @@ def _git_toplevel(cwd):
 def _read_toplevel(cwd):
     if not cwd or not posixpath.isdir(cwd):
         return None
+    argv = ["git", "-C", cwd, "rev-parse", "--show-toplevel"]
+    if git_unanswered.tripped():  # an earlier call did not answer: skip this one (already recorded)
+        return None
+    if git_unanswered.spent():  # no time left in the hook's budget: record, do not run
+        git_unanswered.note(argv)
+        return None
     try:
         res = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+            argv,
             capture_output=True,
-            timeout=5,
+            timeout=git_unanswered.timeout(5),
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
+        git_unanswered.note(argv)
+        return None
+    if res.returncode < 0:  # killed by a signal: git did not answer
+        git_unanswered.note(argv)
         return None
     if res.returncode != 0:
         return None

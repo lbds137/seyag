@@ -38,7 +38,11 @@ No top-level side effects: importing this module runs nothing.
 
 from collections import Counter
 import os
+import signal
 import subprocess
+import threading
+
+import git_unanswered
 
 COMMIT_VAL_SHORT = set("mFcCt")
 COMMIT_VAL_LONG = {
@@ -144,9 +148,19 @@ def _git_argv(d, *args):
 
 
 def git(d, *args):
+    argv = _git_argv(d, *args)
+    if git_unanswered.tripped():  # an earlier call did not answer: skip this one (already recorded)
+        return None
+    if git_unanswered.spent():  # no time left in the hook's budget: record, do not run
+        git_unanswered.note(argv)
+        return None
     try:
-        r = subprocess.run(_git_argv(d, *args), capture_output=True, timeout=30)
+        r = subprocess.run(argv, capture_output=True, timeout=git_unanswered.timeout(30))
     except Exception:
+        git_unanswered.note(argv)
+        return None
+    if r.returncode < 0:  # killed by a signal: git did not answer
+        git_unanswered.note(argv)
         return None
     if r.returncode != 0:
         return None
@@ -277,18 +291,67 @@ def commit_lines(d, spec, adds):
 
 def _log_patch(d, src):
     """At most MAX_LOG_BYTES of `git log -p <src> --not --remotes`, or ""."""
-    try:
-        p = subprocess.Popen(
-            _git_argv(d, "log", "-p", "--format=%x01%h%x02%s", *DIFF_OPTS,
-                      src, "--not", "--remotes"),
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
+    argv = _git_argv(d, "log", "-p", "--format=%x01%h%x02%s", *DIFF_OPTS,
+                     src, "--not", "--remotes")
+    if git_unanswered.tripped():  # an earlier call did not answer: skip this one (already recorded)
         return ""
+    if git_unanswered.spent():  # no time left in the hook's budget: record, do not run
+        git_unanswered.note(argv)
+        return ""
+    armed = git_unanswered.armed()
+    try:
+        # Armed, git runs in its own process group so a kill ends it and its
+        # children; unarmed it starts exactly as it always did.
+        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             start_new_session=armed)
+    except (OSError, ValueError):
+        git_unanswered.note(argv)
+        return ""
+
+    def kill():
+        if armed:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+                return
+            except OSError:
+                pass
+        p.kill()
+
+    # Armed, the read is bounded: a timer kills a git that has not finished by
+    # then (the guards block on the record). Unarmed it has no bound, as before.
+    fired = threading.Event()
+    timer = None
+    if armed:
+        def expire():
+            fired.set()
+            kill()
+        timer = threading.Timer(git_unanswered.timeout(30), expire)
+        timer.daemon = True
+        timer.start()
+    data = b""
+    done = False
     try:
         data = p.stdout.read(MAX_LOG_BYTES)
+        done = True
     finally:
-        if p.poll() is None:
-            p.kill()
+        if timer is not None:
+            timer.cancel()
+        if not done or len(data) >= MAX_LOG_BYTES:
+            # The read was cut short (a deadline or another interruption) or hit
+            # the cap (the documented 4 MiB gap): nothing is left to wait for, so
+            # this kill is ours, not a git that did not answer.
+            kill()
+        else:
+            try:
+                p.wait(timeout=5)
+            except subprocess.SubprocessError:
+                git_unanswered.note(argv)  # EOF but no exit within 5 s
+                kill()
+            else:
+                if p.returncode is not None and p.returncode < 0 and not fired.is_set():
+                    git_unanswered.note(argv)  # killed by a signal: git did not answer
+        if fired.is_set():
+            git_unanswered.note(argv)
         p.stdout.close()
         try:
             p.wait(timeout=5)

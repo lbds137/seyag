@@ -45,7 +45,9 @@ def match_seconds():
 
 
 def hook_limit_seconds():
-    """The private-term-guard hook's own time limit in seconds. run.sh event
+    """The hook's own time limit in seconds (private-term-guard.sh's; session-url-gate.sh
+    reuses it, its hooks.json entry having no timeout of its own, so the
+    harness default applies, assumed to be 600 s). run.sh event
     mode sets SYG_HOOK_TIMEOUT_SECONDS to the per-hook timeout it runs the hook
     under; when that parses as a finite number > 0 the limit is the smaller of
     it and HOOK_TIMEOUT_SECONDS. The min is there because event mode's own
@@ -68,8 +70,9 @@ def hook_budget_seconds(limit):
 
 def seconds_text(seconds):
     """`5` for 5, `0.5` for 0.5, `0.00001` for 0.00001: the number as a
-    message prints it, plain decimal, never scientific (`:g` only when the
-    fixed form rounds a positive number to zero)."""
+    message prints it, plain decimal to six places; scientific notation (`:g`)
+    appears only for a positive number the six-place form rounds to zero, i.e.
+    at or below 5e-7 (5e-7 prints as 5e-07; 0.0000008 prints as `0.000001`)."""
     text = f"{seconds:.6f}".rstrip("0").rstrip(".")
     if seconds > 0 and text in ("0", ""):
         return f"{seconds:g}"

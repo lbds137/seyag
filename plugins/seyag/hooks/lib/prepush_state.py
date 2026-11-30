@@ -29,9 +29,15 @@ in force) and bin/seyag-git-hooks status.
   - `enforcing`: `active` and `public` and no `bad_aliases`; the pre-push
     checks only a public repo, so this is when it really guards a push.
 
-Any git failure reads as "not set", so a doubt never reads as enforcing.
-Per-directory answers are cached for the process (every caller is a short-lived
-read-only process).
+A git that answers with an error reads as "not set", so a doubt never reads as
+enforcing. A git that does not answer (a timeout, a start failure, a kill by a
+signal) also reads as "not set" here, EXCEPT that `bad_aliases` then reads as
+none, which leans toward enforcing; that is why private-term-guard.sh and
+session-url-gate.sh block on the record in lib/git_unanswered.py, which every
+other caller ignores. In those two guards SYG_HOOK_GIT_TIMEOUT_SECONDS sets
+each call's limit (10 s otherwise), also capped by the time left in the hook's
+budget. Per-directory answers are cached for the
+process (every caller is a short-lived read-only process).
 
 `text_owner_judge(event_cwd, terms_file)`: enforcing AND the global
 `seyag.privateTermsFile` names that terms file, so the pre-push checks
@@ -44,6 +50,8 @@ No top-level side effects: importing this module runs nothing.
 import os
 import re
 import subprocess
+
+import git_unanswered
 
 HOOKS_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                           "..", "..", "git-hooks"))
@@ -97,9 +105,19 @@ def seyag_prepush(d):
 
 
 def _git(d, *args):
+    argv = ["git", "-C", d, *args]
+    if git_unanswered.tripped():  # an earlier call did not answer: skip this one (already recorded)
+        return None
+    if git_unanswered.spent():  # no time left in the hook's budget: record, do not run
+        git_unanswered.note(argv)
+        return None
     try:
-        r = subprocess.run(["git", "-C", d, *args], capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
+        r = subprocess.run(argv, capture_output=True, timeout=git_unanswered.timeout(10))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        git_unanswered.note(argv)
+        return None
+    if r.returncode < 0:  # killed by a signal: git did not answer
+        git_unanswered.note(argv)
         return None
     if r.returncode != 0:
         return None
