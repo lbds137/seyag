@@ -3,9 +3,11 @@ id: TASK-305
 title: >-
   private-term-guard: a git call hitting _git's 10 s subprocess timeout may read
   as no outbound items (fail open)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag
 created_date: '2026-11-30T03:28:00Z'
+updated_date: '2026-11-30T12:28:00Z'
 labels:
   - security
   - hooks
