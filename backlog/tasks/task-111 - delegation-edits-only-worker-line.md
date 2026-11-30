@@ -1,9 +1,11 @@
 ---
 id: TASK-111
 title: 'delegation: dispatch template says when a worker cannot run Bash'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-23T03:31:00Z'
+updated_date: '2026-11-30T17:03:29Z'
 labels:
   - mining
   - delegation
