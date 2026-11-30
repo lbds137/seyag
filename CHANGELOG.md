@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.254 - 2026-11-30
+
+### Tests
+- **release-notes-check:** a `--base` run that does not skip now checks through HEAD, so code committed to a release PR after its version-bump commit is checked too; the not-a-release skip runs before the heading check; an empty PR lookup is retried (`SYG_RELEASE_NOTES_RETRIES`, default 2; `SYG_RELEASE_NOTES_RETRY_S`, default 5), and lookup output that is not a number is exit 2 (TASK-311) (#511)
+
 ## 0.3.253 - 2026-11-30
 
 ### Bug Fixes
