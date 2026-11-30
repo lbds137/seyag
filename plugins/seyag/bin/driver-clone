@@ -42,7 +42,7 @@ done
 [ -n "$repo" ] && [ -n "$lane" ] && [ -n "$name" ] || { echo "$usage" >&2; exit 2; }
 [[ $lane =~ ^[a-z0-9]+$ ]] || { echo "$me: LANE '$lane' must be lowercase letters and digits" >&2; exit 2; }
 [[ $repo =~ ^[A-Za-z0-9._-]+$ && $repo != .* ]] || { echo "$me: REPO '$repo' must be a folder name under the projects dir" >&2; exit 2; }
-[[ $name != *'"'* && $name != *'\'* && $name != *$'\t'* && $name != *$'\n'* ]] || { echo "$me: --name can't hold a quote, backslash, tab or newline" >&2; exit 2; }
+[[ $name != *'"'* && $name != *'\'* && $name != *$'\t'* && $name != *$'\n'* && $name != *$'\r'* ]] || { echo "$me: --name can't hold a quote, backslash, tab, newline or CR" >&2; exit 2; }
 
 projects=${SYG_DRIVER_CLONE_PROJECTS:-$HOME/Projects}
 roles=${SYG_ROLE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/seyag/roles}
@@ -68,23 +68,23 @@ if [ -n "$names" ]; then
   [ -n "$base_name" ] || die "$names has no row for $repo, so the base role has no short name"
 else
   # no names table: the base role's own role: field is its short name
-  base_name=$(awk '/^---$/ { n++; next } n == 1 && /^[[:space:]]*role:/ { sub(/^[[:space:]]*role:[[:space:]]*/, ""); print; exit }' "$base_role")
+  base_name=$(awk '{ sub(/\r$/, "") } /^---$/ { n++; next } n == 1 && /^[[:space:]]*role:/ { sub(/^[[:space:]]*role:[[:space:]]*/, ""); print; exit }' "$base_role")
   [ -n "$base_name" ] || die "$base_role has no role: field, so the base role has no short name (set SYG_PROJECT_NAMES_FILE or fill role:)"
 fi
 # The base short name lands in a quoted frontmatter value: strip a CR and one layer of quotes, then
 # hold it to the same rule as --name.
 base_name=${base_name%$'\r'}
 case $base_name in
-  \"?*\" | \'?*\') base_name=${base_name:1:${#base_name}-2} ;;
+  \"*\" | \'*\') base_name=${base_name:1:${#base_name}-2} ;;
 esac
 [ -n "$base_name" ] || die "the base role's short name is empty (set SYG_PROJECT_NAMES_FILE or fill role:)"
 [[ $base_name != *'"'* && $base_name != *'\'* && $base_name != *$'\t'* && $base_name != *$'\n'* && $base_name != *$'\r'* ]] \
   || die "the base role's short name '$base_name' can't hold a quote, backslash, tab, newline or CR"
 # route: read from the base role's frontmatter (nested under metadata: or flat); empty = the launcher's default
-route=$(awk '/^---$/ { n++; next } n == 1 && /^[[:space:]]*route:/ { sub(/^[[:space:]]*route:[[:space:]]*/, ""); print; exit }' "$base_role")
+route=$(awk '{ sub(/\r$/, "") } /^---$/ { n++; next } n == 1 && /^[[:space:]]*route:/ { sub(/^[[:space:]]*route:[[:space:]]*/, ""); print; exit }' "$base_role")
 route=${route%$'\r'}
 case $route in
-  \"?*\" | \'?*\') route=${route:1:${#route}-2} ;;
+  \"*\" | \'*\') route=${route:1:${#route}-2} ;;
 esac
 [[ $route != *'"'* && $route != *'\'* ]] || die "the base role's route: value '$route' can't hold a quote or backslash"
 [[ $dest != *'"'* && $dest != *'\'* && $dest != *$'\t'* && $dest != *$'\n'* && $dest != *$'\r'* ]] \

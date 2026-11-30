@@ -196,6 +196,93 @@ out=$("$CR" --in-person)
 grep -q "Read the report" <<< "$out" && bad "--in-person leaked a Needs Owner bullet" || ok "--in-person stays in-person only"
 rm "$roles/iota.md"
 
+# --json's shell readers must not see headings or bullets inside code fences (the python writer and
+# lib/next_due.py already don't): a Handoff holding a fenced `## Next` / `## Needs Owner` and a
+# tilde-fenced `## In Person` leaks nothing into .next/.needs/.deck.
+cat > "$roles/fencejson.md" <<'EOF'
+---
+role: "Fence role"
+---
+
+## Handoff
+```
+## Next
+- fenced next
+
+## Needs Owner
+- fenced need
+```
+
+~~~~
+## In Person
+- fenced deck
+~~~~
+
+## Next
+- real next
+
+## Needs Owner
+- real need
+
+## In Person
+- real deck
+EOF
+json=$(SYG_NEEDS_OWNER_SECTION="Needs Owner" SYG_IN_PERSON_SECTION="In Person" "$CR" --json)
+got=$(jq -r '.roles[] | select(.file == "fencejson.md") | .next' <<< "$json")
+[ "$got" = "- real next" ] && ok "--json .next ignores headings inside code fences" || bad "--json fenced next: '$got'"
+got=$(jq -c '.roles[] | select(.file == "fencejson.md") | .needs' <<< "$json")
+[ "$got" = '[{"what":"real need","unblocks":"","added":"","due":""}]' ] \
+  && ok "--json .needs ignores bullets inside code fences" || bad "--json fenced needs: $got"
+got=$(jq -c '.roles[] | select(.file == "fencejson.md") | [.deck[].what]' <<< "$json")
+[ "$got" = '["real deck"]' ] && ok "--json .deck ignores tilde-fenced bullets" || bad "--json fenced deck: $got"
+rm "$roles/fencejson.md"
+# An inline code span at line start (```x``` text) opens no fence, so the ## Next under it is still read.
+printf -- '---\nrole: "Span role"\n---\n\n## Charter\n- charter bit\n```x``` text\n## Next\n- span real next\n\n## Needs Owner\n- keep too\n' > "$roles/span.md"
+json=$(SYG_NEEDS_OWNER_SECTION="Needs Owner" SYG_IN_PERSON_SECTION="In Person" "$CR" --json)
+got=$(jq -r '.roles[] | select(.file == "span.md") | .next' <<< "$json")
+[ "$got" = "- span real next" ] && ok "--json .next: an inline span at line start opens no fence" || bad "--json inline span: '$got'"
+rm "$roles/span.md"
+# Fence state gates headings and items, not a section's own content: a fenced block INSIDE ## Next
+# stays in .next (fake heading and all), and a fenced bullet is no item of the next section.
+cat > "$roles/fencein.md" <<'EOF'
+---
+role: "Fencein role"
+---
+
+## Next
+- do x
+```
+cmd --flag
+## Not a heading
+```
+- do y
+
+## Needs Owner
+- n1
+EOF
+json=$(SYG_NEEDS_OWNER_SECTION="Needs Owner" SYG_IN_PERSON_SECTION="In Person" "$CR" --json)
+got=$(jq -r '.roles[] | select(.file == "fencein.md") | .next' <<< "$json")
+want=$(printf -- '- do x\n```\ncmd --flag\n## Not a heading\n```\n- do y')
+[ "$got" = "$want" ] && ok "--json .next keeps a fenced block inside the Next section" || bad "--json fenced-inside next: '$got'"
+got=$(jq -c '.roles[] | select(.file == "fencein.md") | [.needs[].what]' <<< "$json")
+[ "$got" = '["n1"]' ] && ok "--json .needs after a fenced Next block holds only its own bullet" || bad "--json fenced-inside needs: $got"
+rm "$roles/fencein.md"
+# Frontmatter is skipped before fence tracking: an unclosed fence inside a block scalar hides nothing.
+cat > "$roles/fmfence.md" <<'EOF'
+---
+role: "Fm role"
+description: |
+  ```
+---
+
+## Next
+- fm next
+EOF
+json=$(SYG_NEEDS_OWNER_SECTION="Needs Owner" SYG_IN_PERSON_SECTION="In Person" "$CR" --json)
+got=$(jq -r '.roles[] | select(.file == "fmfence.md") | .next' <<< "$json")
+[ "$got" = "- fm next" ] && ok "--json .next: an unclosed fence in frontmatter hides no section" || bad "--json frontmatter fence: '$got'"
+rm "$roles/fmfence.md"
+
 # --set refuses a status led by today's date and a guessed clock time in the future.
 today=$(date +%F); fut=$(date -d '+30 min' +%H:%M); past=$(date -d '-30 min' +%H:%M)
 if [ "$(date -d '+30 min' +%F)" = "$today" ] && [ "$(date -d '-30 min' +%F)" = "$today" ]; then
@@ -503,6 +590,14 @@ before=$(cat "$roles/mu.md")
 [ "$(cat "$roles/mu.md")" = "$before" ] && ok "two-Handoff refusal leaves the file alone" || bad "two-Handoff file changed"
 "$CR" --set --handoff "$home/absent.md" --file "$roles/mu.md" 2>/dev/null && bad "--handoff took a missing file" || ok "--handoff refuses a missing file"
 "$CR" --set --file "$roles/mu.md" --handoff 2>/dev/null && bad "--handoff with no FILE was accepted" || ok "--handoff needs a FILE"
+# `## Next steps` is not `## Next`: with no Handoff section the handoff goes in before the exact
+# heading, and when the line above it is not blank a blank line goes in too, so `## Handoff` never
+# fuses with the previous section's last line.
+printf -- '---\nrole: "Nextsteps"\n---\n\n## Charter\nc\n\n## Next steps\n- step one\n## Next\n- real next\n' > "$roles/nextsteps.md"
+"$CR" --set --handoff "$home/h.md" --file "$roles/nextsteps.md" >/dev/null
+[ "$(sed -n '/^## Next steps/,$p' "$roles/nextsteps.md")" = "$(printf '## Next steps\n- step one\n\n## Handoff (new)\n- new line\n\n## Next\n- real next')" ] \
+    && ok "--handoff inserts before the exact ## Next, one blank line on each side" || bad "--handoff ## Next steps: $(sed -n '/^## Next steps/,$p' "$roles/nextsteps.md")"
+rm "$roles/nextsteps.md"
 rm "$roles/kappa.md" "$roles/lambda.md" "$roles/mu.md"
 
 # Hook mode prints its guidance literally: a `command` in the text must not run inside the heredoc.
@@ -808,6 +903,14 @@ before_note=$(cat "$roles/note.md")
 [ $rc = 1 ] && [ "$(cat "$roles/note.md")" = "$before_note" ] \
   && ok "--note refuses a file with two Handoff sections" || bad "--note two Handoff: rc=$rc"
 rm "$roles/note.md"
+# --note with no Handoff section creates `## Handoff` before the exact `## Next` too: `## Next steps`
+# doesn't take it (and the blank-line rule above applies here as it does for --handoff).
+printf -- '---\nrole: "Note steps"\n---\n\n## Charter\nc\n\n## Next steps\n- step one\n\n## Next\n- real next\n' > "$roles/notesteps.md"
+"$CR" --note "steps note" --file "$roles/notesteps.md" >/dev/null
+note_line=$(grep -oE '^- \*\*[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:\*\* steps note$' "$roles/notesteps.md")
+[ "$(sed -n '/^## Next steps/,$p' "$roles/notesteps.md")" = "$(printf '## Next steps\n- step one\n\n## Handoff\n%s\n\n## Next\n- real next' "$note_line")" ] \
+    && ok "--note creates ## Handoff before the exact ## Next" || bad "--note ## Next steps: $(sed -n '/^## Next steps/,$p' "$roles/notesteps.md")"
+rm "$roles/notesteps.md"
 
 # 8. Combination: --set status= with --need and --note is one write; a refusal of any part writes nothing.
 printf -- '---\nrole: "Combo role"\nstatus: "old"\n---\n\n## Handoff\n- start\n\n## Next\n1. go\n' > "$roles/combo.md"
