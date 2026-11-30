@@ -294,6 +294,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_KEYS_LEGACY_FILE` | unset | Optional read-only plaintext NAME=value fallback file consulted by keys get after the encrypted store. | `bin/keys` | user only |
 | `SYG_KEYS_LOCK_WAIT_S` | `15` | Seconds keys waits for the store lock or the TPM lock before failing (finite number >= 0). | `bin/keys`, `bin/zai-usage` | user + project |
 | `SYG_KEYS_NAME` | `keys` | Credential --name passed to systemd-creds when encrypting and decrypting the key store. | `bin/keys`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
+| `SYG_KEYS_RETRY_S` | `1` | Seconds keys waits before its one retry of a systemd-creds call that failed fast with the generic io.systemd.System error (finite number >= 0). | `bin/keys` | user + project |
 | `SYG_KEYS_STALL_S` | `300` | Seconds a systemd-creds timeout marker keeps later keys calls failing fast instead of touching the TPM (finite number >= 0). | `bin/keys` | user + project |
 | `SYG_KEYS_STORE` | `${XDG_DATA_HOME:-~/.local/share}/keys/keys.cred` | Path to the encrypted systemd-creds key store file used by keys. | `bin/keys` | user only |
 | `SYG_KEYS_TIMEOUT_S` | `20` | Seconds one systemd-creds call in keys may take before it is killed (finite number >= 0; an invalid value is a usage error). | `bin/keys`, `bin/zai-usage` | user + project |

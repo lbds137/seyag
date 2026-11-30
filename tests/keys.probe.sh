@@ -12,7 +12,10 @@ bad() { echo "FAIL: $1"; fail=1; }
 # The mock "encrypts" to a header line plus the plaintext. It logs each call's argv
 # with every element bracketed, then whether its stdin was /dev/null.
 # MOCK_MODE: fail (rc 1, a TPM error), sleep (outlives the timeout), slow (0.5 s per
-# call, then works), corrupt (the encrypted file decrypts to something else).
+# call, then works), corrupt (the encrypted file decrypts to something else),
+# generic (every call fails with systemd-creds' generic io.systemd.System error),
+# generic1 (that error once, for verb MOCK_FAIL_VERB or any verb, then works),
+# slowgeneric (the generic error after 1.6 s).
 MOCK="$T/mock-creds"
 cat > "$MOCK" <<'EOF'
 #!/bin/bash
@@ -21,6 +24,12 @@ case "${MOCK_MODE:-}" in
   fail) echo "TPM2 not available" >&2; exit 1 ;;
   sleep) exec sleep 5 ;;
   slow) sleep 0.5 ;;
+  generic) echo "Failed to $1: io.systemd.System" >&2; exit 1 ;;
+  generic1)
+    if [ "$1" = "${MOCK_FAIL_VERB:-$1}" ] && [ ! -e "$MOCK_LOG.generic1" ]; then
+      : > "$MOCK_LOG.generic1"; echo "Failed to $1: io.systemd.System" >&2; exit 1
+    fi ;;
+  slowgeneric) sleep 1.6; echo "Failed to $1: io.systemd.System" >&2; exit 1 ;;
 esac
 name=; for a in "$@"; do case "$a" in --name=*) name=${a#--name=} ;; esac; done
 case "$1" in
@@ -44,7 +53,7 @@ run() { env -i HOME="$T/home" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$T/run" \
 # --- usage ---
 h=$(run "$K" --help); rc=$?
 [ $rc = 0 ] && grep -qF 'keys set NAME          prompts; input is hidden' <<<"$h" \
-  && grep -qF 'SYG_KEYS_LEGACY_FILE' <<<"$h" && ok "--help prints the usage block" || bad "--help (rc $rc)"
+  && grep -qF 'SYG_KEYS_LEGACY_FILE' <<<"$h" && grep -qF 'SYG_KEYS_RETRY_S' <<<"$h" && ok "--help prints the usage block" || bad "--help (rc $rc)"
 run "$K" >/dev/null 2>&1; rc=$?
 [ $rc = 2 ] && ok "no verb -> exit 2" || bad "no verb rc $rc"
 e=$(run "$K" get lower_name 2>&1 >/dev/null); rc=$?
@@ -163,6 +172,53 @@ e=$(printf 'fixture-key-value-4' | run MOCK_MODE=corrupt "$K" set BETA_KEY 2>&1)
   && ok "a store that doesn't verify is not swapped in, and its temp file is removed" || bad "corrupt rc $rc: $e"
 e=$(run SYG_KEYS_CREDS_CMD="$T/no-such-creds" "$K" get BETA_KEY 2>&1); rc=$?
 [ $rc = 1 ] && grep -qF 'not found: keys needs systemd-creds' <<<"$e" && ok "a missing systemd-creds is named" || bad "no creds rc $rc: $e"
+
+# --- a fast generic systemd-creds failure is retried once ---
+MK="$T/run/seyag-keys/tpm-stalled"
+rm -f "$LOG.generic1"
+lines=$(wc -l < "$LOG")
+o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=generic1 "$K" get BETA_KEY 2>"$T/err"); rc=$?
+[ $rc = 0 ] && [ "$o" = fixture-key-value-2 ] && [ "$(( $(wc -l < "$LOG") - lines ))" = 2 ] \
+  && ok "a fast generic failure is retried once and the retry's value is returned" \
+  || bad "generic retry rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - lines )): $(cat "$T/err")"
+lines=$(wc -l < "$LOG")
+o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=generic "$K" get BETA_KEY 2>"$T/err"); rc=$?
+[ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - lines ))" = 2 ] && [ ! -e "$MK" ] \
+  && grep -qF 'failed twice (exit 1): Failed to decrypt: io.systemd.System' "$T/err" \
+  && grep -qF 'TPM busy/timed out' "$T/err" && grep -qF 'journalctl -k' "$T/err" \
+  && grep -qF "With no such kernel line: $DECRYPT_HINT" "$T/err" \
+  && ok "a second generic failure names the TPM timeout and leaves no stall marker" \
+  || bad "generic twice rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - lines )): $(cat "$T/err")"
+lines=$(wc -l < "$LOG")
+o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=fail "$K" get BETA_KEY 2>"$T/err"); rc=$?
+[ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - lines ))" = 1 ] \
+  && grep -qF "failed (exit 1): TPM2 not available. $DECRYPT_HINT" "$T/err" && ! grep -qF 'failed twice' "$T/err" \
+  && ok "a specific failure (TPM2 not available) is not retried" \
+  || bad "specific not retried rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - lines )): $(cat "$T/err")"
+rm -f "$LOG.generic1"
+names_before=$(run "$K" names)
+enc_before=$(grep -c '^\[encrypt\]' "$LOG")
+printf 'fixture-key-value-2' | run MOCK_MODE=generic1 MOCK_FAIL_VERB=encrypt SYG_KEYS_RETRY_S=0 "$K" set BETA_KEY >/dev/null 2>"$T/err"; rc=$?
+[ $rc = 0 ] && [ "$(run "$K" get BETA_KEY)" = fixture-key-value-2 ] && [ "$(run "$K" names)" = "$names_before" ] \
+  && [ "$(( $(grep -c '^\[encrypt\]' "$LOG") - enc_before ))" = 2 ] \
+  && ok "a fast generic encrypt failure is retried and set lands the key" \
+  || bad "encrypt retry rc $rc: $(cat "$T/err")"
+lines=$(wc -l < "$LOG")
+o=$(run MOCK_MODE=slowgeneric SYG_KEYS_TIMEOUT_S=3 SYG_KEYS_RETRY_S=0 "$K" get BETA_KEY 2>"$T/err"); rc=$?
+[ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - lines ))" = 1 ] \
+  && grep -qF 'failed (exit 1)' "$T/err" && ! grep -qF 'failed twice' "$T/err" \
+  && ok "a slow generic failure (1.6 s of a 3 s timeout) is not retried" \
+  || bad "slow not retried rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - lines )): $(cat "$T/err")"
+rm -f "$LOG.generic1"
+t0=$(date +%s%N)
+o=$(run SYG_KEYS_RETRY_S=0.6 MOCK_MODE=generic1 "$K" get BETA_KEY 2>"$T/err"); rc=$?
+t1=$(date +%s%N)
+[ $rc = 0 ] && [ "$o" = fixture-key-value-2 ] && [ "$(( (t1 - t0) / 1000000 ))" -ge 600 ] \
+  && ok "the retry waits SYG_KEYS_RETRY_S before the second attempt" \
+  || bad "backoff rc $rc out '$o' elapsed $(( (t1 - t0) / 1000000 )) ms: $(cat "$T/err")"
+e=$(run SYG_KEYS_RETRY_S=nan "$K" get BETA_KEY 2>&1); rc=$?
+[ $rc = 2 ] && [ "$e" = "keys: SYG_KEYS_RETRY_S='nan' is not a finite, non-negative number of seconds (keys --help for usage)" ] \
+  && ok "a non-finite retry wait is a usage error" || bad "nan retry rc $rc: $e"
 
 # --- the stall marker and the lock ---
 M="$T/run/seyag-keys/tpm-stalled"
