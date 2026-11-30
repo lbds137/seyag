@@ -30,3 +30,9 @@ The consumer's fix: drop the cloud-gate SessionStart entry and leave enforcement
 - [ ] #2 One usage-meter fetch per session start, not two
 - [ ] #3 The cloud-gate / cloud-guard probes cover the chosen shape
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-11-29 ~20:15 EST, upstream ruling relayed by the consumer project session (from the machine platform session's lane A via its lane B; relayed, not given here): DROP the cloud-gate SessionStart entry; do not soften the stop text. The `--session-start` mode stays in the gate body. Upstream drops its own copy after its TASK-211 slice 5a lands. So AC #1 means deleting the `.claude/settings.json` SessionStart entry that runs `cloud-gate.sh --session-start`, with the vendored gate body left byte-identical.
+<!-- SECTION:NOTES:END -->
