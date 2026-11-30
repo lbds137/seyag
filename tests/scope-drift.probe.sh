@@ -25,7 +25,13 @@ cd "$tmp" || exit 1
 
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); echo "PASS  $1"; }
-bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
+# A FAIL also prints the stderr of the probe's most recent run() call (a case that ran several
+# shows only its last; a case that fails before any run() must truncate err first), so an exit-2
+# flake names its cause.
+bad() {
+  fail=$((fail + 1)); echo "FAIL  $1"
+  if [ -s err ]; then sed 's/^/      last run stderr: /' err; fi
+}
 
 unset SYG_SCOPE_DRIFT_MANIFESTS SYG_CONFIG
 export XDG_CONFIG_HOME="$tmp/xdg-config" CLAUDE_PROJECT_DIR="$tmp/no-project"
@@ -677,6 +683,7 @@ if git -C "$tmp/shallow" merge-base origin/main HEAD >/dev/null 2>&1; then
   reset_wt
   git -C "$wt" branch -q -D side
   rm -rf "$tmp/shallow"
+  : > err  # no run() yet in this case; keep bad() from showing case 35's stderr
   bad "case 36: git merge-base origin/main HEAD unexpectedly succeeded in shallow clone"
 else
   run 5 "$SD" --spec "$tmp/spec1.md" --base origin/main --worktree "$tmp/shallow"
