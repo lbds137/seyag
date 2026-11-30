@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-30T03:07:00Z'
+updated_date: '2026-11-30T09:42:00Z'
 labels:
   - security
   - hooks
@@ -27,3 +28,9 @@ From TASK-299 grounding. Claude Code docs (hooks.md: timeout default 600 s; a ti
 - [ ] #2 run.sh event mode blocks on timeout/crash of a hook marked fail-closed; probe pins it
 - [ ] #3 The fail-closed set is a toggle, documented in knobs.tsv / docs
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+#506 review low 1 (security-touching, so filed here, not carried): in private-term-guard, an early sys.exit(0) inside the try (no terms, no items, bypass message, invalid regex) unwinds into finally; a one-shot alarm landing before finally's DONE[0]=True raises HookDeadline out of finally -> python exit 1 -> wrapper allows (on bypass/invalid-regex the block text is already printed). Microsecond window. Fix: set DONE / disarm before each early exit, or make on_alarm check a flag set before any exit. Folds into this task's fail-closed work (a python crash = allow is the class).
+<!-- SECTION:NOTES:END -->
