@@ -3,11 +3,11 @@ id: TASK-296
 title: >-
   driver-retire: spin down a driver clone safely (refuse on live or unsaved
   work, archive with checksums, release claims, remove via a trash seam)
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-30T00:21:00Z'
-updated_date: '2026-11-30T01:56:00Z'
+updated_date: '2026-11-30T04:22:00Z'
 labels:
   - bin
   - lane-b
@@ -33,9 +33,9 @@ Dry run by default; --yes re-plans and refuses if the plan changed; every step i
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each refusal in steps 1-2 has a probe case; a pushed branch with no PR is listed, not refused
-- [ ] #2 Archive checksums verified before any release or removal; a corrupt archive stops the run
-- [ ] #3 Claim release goes through the configured claim command's release verb; push failure stops resumably
-- [ ] #4 Removal only via the configured trash seam; no rm path exists in the bin
-- [ ] #5 Dry run default; --yes refuses on a changed plan; journal resume and --cancel probed; ships with its knobs.tsv rows
+- [x] #1 Each refusal in steps 1-2 has a probe case; a pushed branch with no PR is listed, not refused
+- [x] #2 Archive checksums verified before any release or removal; a corrupt archive stops the run
+- [x] #3 Claim release goes through the configured claim command's release verb; push failure stops resumably
+- [x] #4 Removal only via the configured trash seam; no rm path exists in the bin
+- [x] #5 Dry run default; --yes refuses on a changed plan; journal resume and --cancel probed; ships with its knobs.tsv rows
 <!-- AC:END -->
