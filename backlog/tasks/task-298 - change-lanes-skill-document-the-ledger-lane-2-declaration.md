@@ -38,6 +38,8 @@ TASK-295 (PR #499) adds a top-level `[ledger]` table and a `change-class ledger`
      - Pin base, head and the policy ref to the object ids you push.
      - Run the lint as argv, with no bypass credentials in its environment.
      - Treat every non-zero exit as no lane.
+     - A push guard calls `ledger --policy-ref <trusted ref>`, never `--policy FILE`. A working-tree file is something a pushed commit can control. (This is #499 review low 3.)
+     - The `store_lint[0]` checks (no leading `/`, no `..`, no leading whitespace) are not a sandbox: `["sh", "-c", "…"]` passes them, and a bare `[0]` resolves on the consumer's PATH. The real control is that the policy is read at a trusted ref under the hard-denied `.github/**`. (This is #499 review low 2.)
    - The ledger lane is independent of `verdict`: a match can come with `verdict=full`, and push CI still runs. `[limits]` doesn't apply to the ledger.
 3. § 3 policy example: append a `[ledger]` block (`paths`, `store_lint`, `allow_delete`, `bypass_rules`, each with a one-line comment). Add one line under it: "`[ledger]` is a top-level table, unrelated to a class named `ledger` (`[class.ledger]`), which only feeds the exempt verdict."
 4. § 4 trust rules: add an upgrade-order bullet. A `change-class` older than the table reads `[ledger]` as an unknown key, so the whole policy is `policy-invalid` and CI runs full. Update every copy that reads the policy, vendored CI copies included, before adding `[ledger]`.
