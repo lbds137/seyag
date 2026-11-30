@@ -1,0 +1,52 @@
+---
+id: TASK-298
+title: 'change-lanes skill: document the [ledger] lane-2 declaration (TASK-295 follow-up)'
+status: To Do
+assignee: []
+created_date: '2026-11-30T01:43:33Z'
+labels:
+  - docs
+  - lane-a
+dependencies:
+  - TASK-295
+priority: medium
+ordinal: 298000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+TASK-295 (PR #499) adds a top-level `[ledger]` table and a `change-class ledger` subcommand. `plugins/seyag/skills/change-lanes/SKILL.md` belongs to lane A, so lane B drafted the text below. The shape is frozen and has been sent to the consumer platform session; the wording is open. Land it with the release that carries #499, and fold in #499's release lines.
+
+1. § "Lane 2 boundaries": replace the first and third bullets.
+   - First bullet: "A repo declares lane 2 with a `[ledger]` table in its tracked policy (§3). Consumers (a claim tool, a push guard) read it at a trusted ref with `change-class ledger --policy-ref REF`. The pre-push lane guard itself is still deferred (backlog), so until it lands a repo keeps its own direct-push hook."
+   - Third bullet: "`[ledger]` requires `store_lint`, so no repo opens lane 2 without one. The consumer runs that argv from the classified tree's root. A temp worktree has no installed dependencies, so the lint must be dependency-free. A pass is exit 0 with no output. `change-class` reports the argv and never runs it."
+2. § 2, after the classify usage block: add `change-class ledger [--repo DIR] --base REV --head REV (--policy FILE | --policy-ref REV) [--policy-path PATH] [--json] [--timeout SECS]`.
+   - Output: it prints `ledger=`, `policy=` and `reason=` lines. `--json` prints the classify object.
+   - Exit codes:
+     - `match` 0: every changed path is a `100644` file under a `[ledger].paths` glob, isn't hard-denied or policy-denied, is valid UTF-8 with no control characters, and isn't binary. A delete matches only with `allow_delete`.
+     - `no-match` 1: the reasons are `unledgered:`, `mode:`, `denied:`, `binary:`, `path-encoding:` and `empty-diff:`.
+     - usage 2: `ledger --help` also exits 2.
+     - `no-table` 3.
+     - `no-policy` 4: only when no policy file exists at that path or ref.
+     - `error` 5: an invalid or unreadable policy, a policy ref that can't be resolved, an unknown base or head, a git error or a timeout.
+   - `classify --json` also carries `ledger`, `ledger_reason`, `store_lint` and `bypass_rules`.
+   - Consumer contract:
+     - `match` means eligible for the store lint, not authorized to push.
+     - Require exit 0 AND a `ledger=match` line.
+     - Classify each pushed commit against its parent.
+     - Pin base, head and the policy ref to the object ids you push.
+     - Run the lint as argv, with no bypass credentials in its environment.
+     - Treat every non-zero exit as no lane.
+   - The ledger lane is independent of `verdict`: a match can come with `verdict=full`, and push CI still runs. `[limits]` doesn't apply to the ledger.
+3. § 3 policy example: append a `[ledger]` block (`paths`, `store_lint`, `allow_delete`, `bypass_rules`, each with a one-line comment). Add one line under it: "`[ledger]` is a top-level table, unrelated to a class named `ledger` (`[class.ledger]`), which only feeds the exempt verdict."
+4. § 4 trust rules: add an upgrade-order bullet. A `change-class` older than the table reads `[ledger]` as an unknown key, so the whole policy is `policy-invalid` and CI runs full. Update every copy that reads the policy, vendored CI copies included, before adding `[ledger]`.
+5. README skill row for change-lanes: add "the `[ledger]` lane-2 declaration".
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 SKILL.md carries items 1–4 (wording may change; the exit map and consumer contract must not)
+- [ ] #2 The README change-lanes row names the `[ledger]` declaration
+- [ ] #3 Lands in or after the release that carries #499
+<!-- AC:END -->

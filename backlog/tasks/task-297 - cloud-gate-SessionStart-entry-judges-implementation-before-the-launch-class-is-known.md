@@ -35,4 +35,5 @@ The consumer's fix: drop the cloud-gate SessionStart entry and leave enforcement
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-11-29 ~20:15 EST, upstream ruling relayed by the consumer project session (from the machine platform session's lane A via its lane B; relayed, not given here): DROP the cloud-gate SessionStart entry; do not soften the stop text. The `--session-start` mode stays in the gate body. Upstream drops its own copy after its TASK-211 slice 5a lands. So AC #1 means deleting the `.claude/settings.json` SessionStart entry that runs `cloud-gate.sh --session-start`, with the vendored gate body left byte-identical.
+2026-11-29 ~20:45 EST, the platform session confirmed directly: upstream dropped its own entry in its commit 535bc10b (pushing once green), and cloud-guard's PreToolUse stays the real judge.
 <!-- SECTION:NOTES:END -->
