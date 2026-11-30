@@ -4,8 +4,8 @@
 # each tree breaks exactly one criterion. Also covers --base, --apply, --locks, check 4/5, --all,
 # submodules, gitfile, --only, the rm guards, and the usage/JSON shape. The multi-repo sweep,
 # --apply-hold, --apply-eligible (P1-P48) and pr-merged (PM1-PM10, L7) checks live in
-# tests/safe-worktree-clean-apply-hold.probe.sh. The tool always runs with --repo into the fixture,
-# never the real repo.
+# tests/safe-worktree-clean-{apply-hold,hold-refs,blast-radius,eligible}.probe.sh. The tool always runs
+# with --repo into the fixture, never the real repo.
 # Usage: tests/safe-worktree-clean.probe.sh   (from anywhere)
 
 REPO_TESTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

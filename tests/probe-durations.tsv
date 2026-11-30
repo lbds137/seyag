@@ -112,7 +112,10 @@ tests/resource-profile.probe.sh	1.7
 tests/review-workflow-draft.probe.sh	0.2
 tests/run-probes-runner.probe.sh	5.5
 tests/safe-clean.probe.sh	0.4
-tests/safe-worktree-clean-apply-hold.probe.sh	106.4
+tests/safe-worktree-clean-apply-hold.probe.sh	29.0
+tests/safe-worktree-clean-blast-radius.probe.sh	34.0
+tests/safe-worktree-clean-eligible.probe.sh	25.0
+tests/safe-worktree-clean-hold-refs.probe.sh	21.0
 tests/safe-worktree-clean.probe.sh	63.8
 tests/scanner-parity.probe.sh	0.2
 tests/scope-drift.probe.sh	10.2
