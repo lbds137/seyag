@@ -1,7 +1,7 @@
 ---
 id: TASK-294
 title: 'backlog-lint: refuse two task files with the same id'
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-29T22:18:00Z'
@@ -21,6 +21,12 @@ Fix: backlog-lint collects each `id:` across `backlog/tasks/*.md` (the only dir 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 backlog-lint fails on a duplicate id, naming every file that carries it
-- [ ] #2 probe covers duplicate (fail) and distinct (pass); positive control: the 2026-11-29 store shape
+- [x] #1 backlog-lint fails on a duplicate id, naming every file that carries it
+- [x] #2 probe covers duplicate (fail) and distinct (pass); positive control: the 2026-11-29 store shape
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in #498 (4cacc30): duplicate ids (case-insensitive, quotes stripped, every status) fail with every carrying file named; probe cases 15a-d (15b is the 2026-11-29 two-file shape). Also folded #441 lows 1, 2, 5. claude-review lows carried on the Seyag B handoff surface.
+<!-- SECTION:FINAL_SUMMARY:END -->
