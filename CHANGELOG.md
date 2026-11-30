@@ -2,6 +2,15 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.253 - 2026-11-30
+
+### Bug Fixes
+- **keys:** a fast, generic systemd-creds failure (`io.systemd.System`, the client-side form of a TPM device timeout) is retried once after `SYG_KEYS_RETRY_S` (new knob, default 1 s); a second one names TPM busy/timed out and points at `journalctl -k`. Specific errors are not retried (TASK-273) (#509)
+
+### Tests
+- **release-notes-check (new):** CI's required `probes` check now fails a release whose newest CHANGELOG section omits a PR merged since the previous release, naming the PR. PR numbers come from GitHub's commit→PR association; backlog-, CHANGELOG- and plugin.json-only commits are exempt; it runs on release PRs and on pushes to main, and skips non-releases (TASK-303) (#508)
+- **driver-retire probe:** split into four probe files over a shared fixture (65 s → 23 s); folds the #505 review lows: git >= 2.42 is required, and a failed fetch reports its last stderr line with URL userinfo and query strings stripped (TASK-307) (#507)
+
 ## 0.3.252 - 2026-11-30
 
 ### Features
