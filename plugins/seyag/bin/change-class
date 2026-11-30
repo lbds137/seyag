@@ -2,17 +2,26 @@
 """change-class: classify a git tree diff (base..head) as exempt or full against a TOML policy.
 
   change-class classify [--repo DIR] --base REV --head REV (--policy FILE | --policy-ref REV) [--policy-path PATH] [--json] [--timeout SECS]
+  change-class ledger [same arguments as classify]
   change-class replay [--repo DIR] --policy FILE [--timeout SECS]
 
 classify prints six key=value lines (verdict, classes, skip, mode, policy, reason) for
 GITHUB_OUTPUT, or one JSON object with --json. replay reads tab-separated ID, BASE, HEAD lines
 from stdin, prints one TSV row per pair (ID, verdict, classes, files, lines, reason), and writes
 a reason-prefix summary to stderr.
-Exit 0 for any verdict (full included), 2 on a usage error.
+An optional top-level [ledger] table (paths, store_lint, allow_delete, bypass_rules) gates the
+diff on its own: every path must be ledgered and plain. ledger prints ledger=, policy= and reason=
+lines (or the JSON object with --json, which also carries the ledger, ledger_reason, store_lint and
+bypass_rules keys classify --json has). Its exit code is the state: 0 match, 1 no-match, 2 usage,
+3 no-table, 4 no-policy, 5 error. Hard-deny and policy deny globs apply to ledger paths too. Exit 4
+means no policy file at that path only; an unreadable file or an unresolvable ref is 5.
+ledger --help exits 2 (exit 0 is reserved for a match).
+Exit 0 for any verdict (full included) from classify and replay, 2 on a usage error.
 """
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -51,9 +60,13 @@ HARD_DENY = (
 )
 
 CLASS_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
-ALLOWED_TOP_KEYS = {"version", "mode", "deny", "limits", "class"}
+ALLOWED_TOP_KEYS = {"version", "mode", "deny", "limits", "class", "ledger"}
 ALLOWED_LIMIT_KEYS = {"max_files", "max_lines", "max_file_lines"}
 ALLOWED_CLASS_KEYS = {"paths", "allow_delete"}
+ALLOWED_LEDGER_KEYS = {"paths", "store_lint", "allow_delete", "bypass_rules"}
+# GitHub ruleset rule type names (e.g. pull_request). \Z, not $: a trailing newline must not match.
+BYPASS_RULE_RE = re.compile(r"[a-z][a-z_]{0,63}\Z")
+LEDGER_EXIT = {"match": 0, "no-match": 1, "no-table": 3, "no-policy": 4, "error": 5}
 
 
 class _TimeoutError(Exception):
@@ -135,6 +148,66 @@ def _display_path(path_bytes):
         return path_bytes.decode("utf-8")
     except UnicodeDecodeError:
         return ascii(path_bytes)
+
+
+def _parse_ledger(ledger_raw):
+    if type(ledger_raw) is not dict:
+        return None, "policy-invalid: ledger must be a table"
+    unknown_led = set(ledger_raw.keys()) - ALLOWED_LEDGER_KEYS
+    if unknown_led:
+        k = sorted(unknown_led)[0]
+        return None, f"policy-invalid: unknown key {k!r} in ledger"
+
+    if "paths" not in ledger_raw:
+        return None, "policy-invalid: ledger missing paths"
+    lpaths = ledger_raw["paths"]
+    if type(lpaths) is not list or len(lpaths) == 0:
+        return None, "policy-invalid: ledger.paths must be a non-empty list"
+    compiled_led = []
+    for g in lpaths:
+        if type(g) is not str:
+            return None, "policy-invalid: ledger.paths entries must be strings"
+        try:
+            compiled_led.append(compile_glob(g, ignore_case=False))
+        except ValueError as e:
+            return None, _one_line(f"policy-invalid: {e}")
+
+    if "store_lint" not in ledger_raw:
+        return None, "policy-invalid: ledger missing store_lint"
+    store_lint = ledger_raw["store_lint"]
+    if (
+        type(store_lint) is not list
+        or len(store_lint) == 0
+        or any(type(a) is not str or a == "" for a in store_lint)
+    ):
+        return None, "policy-invalid: ledger.store_lint must be a non-empty list of non-empty strings"
+    if store_lint[0].startswith("/"):
+        return None, "policy-invalid: ledger.store_lint[0] must not be an absolute path"
+    if store_lint[0][0].isspace() or ".." in store_lint[0].split("/"):
+        return None, "policy-invalid: ledger.store_lint[0] must be a relative path inside the tree"
+
+    allow_del = ledger_raw.get("allow_delete", False)
+    if type(allow_del) is not bool:
+        return None, "policy-invalid: ledger.allow_delete must be a boolean"
+
+    bypass_rules = None
+    if "bypass_rules" in ledger_raw:
+        bypass_raw = ledger_raw["bypass_rules"]
+        if (
+            type(bypass_raw) is not list
+            or len(bypass_raw) == 0
+            or any(type(r) is not str or not BYPASS_RULE_RE.match(r) for r in bypass_raw)
+            or len(set(bypass_raw)) != len(bypass_raw)
+        ):
+            return None, "policy-invalid: ledger.bypass_rules must be a non-empty list of distinct rule type names"
+        bypass_rules = list(bypass_raw)
+
+    return {
+        "paths": compiled_led,
+        "store_lint": list(store_lint),
+        "allow_delete": allow_del,
+        "bypass_rules": bypass_rules,
+    }, None
 
 
 def _parse_policy(policy_bytes):
@@ -220,11 +293,18 @@ def _parse_policy(policy_bytes):
             return None, f"policy-invalid: class.{cname}.allow_delete must be a boolean"
         classes.append((cname, compiled_paths, allow_del))
 
+    ledger = None
+    if "ledger" in raw:
+        ledger, err_led = _parse_ledger(raw["ledger"])
+        if err_led is not None:
+            return None, err_led
+
     return {
         "mode": mode,
         "deny": deny_patterns,
         "limits": limits,
         "classes": classes,
+        "ledger": ledger,
     }, None
 
 
@@ -269,8 +349,76 @@ def _load_policy_source(repo, policy_file, policy_ref, policy_path, deadline):
     return res.stdout
 
 
+def _new_ledger():
+    # state None: the policy has [ledger] and the diff has not been evaluated yet.
+    return {"state": None, "reason": None, "store_lint": None, "bypass_rules": None}
+
+
+def _ledger_fields(led, reason):
+    """The four ledger keys for a result. A pending state (None) means the run stopped before the
+    ledger was evaluated, so the ledger is in error with the result's own reason."""
+    if led is None:
+        return {"ledger": "error", "ledger_reason": _one_line(reason), "store_lint": None, "bypass_rules": None}
+    if led["state"] is None:
+        return {
+            "ledger": "error",
+            "ledger_reason": _one_line(reason),
+            "store_lint": led["store_lint"],
+            "bypass_rules": led["bypass_rules"],
+        }
+    return {
+        "ledger": led["state"],
+        "ledger_reason": _one_line(led["reason"]),
+        "store_lint": led["store_lint"],
+        "bypass_rules": led["bypass_rules"],
+    }
+
+
+def _ledger_eval(ledger, raw_entries, numstat_by_path, deny_patterns):
+    """Evaluate the [ledger] table over every raw entry; the first failure in diff order wins."""
+    if not raw_entries:
+        return "no-match", "empty-diff: no changed paths"
+    for path_b, status, old_mode, new_mode in raw_entries:
+        disp = _display_path(path_b)
+        if (
+            status not in ("A", "M", "D")
+            or (status in ("A", "M") and new_mode != "100644")
+            or (status in ("M", "D") and old_mode != "100644")
+        ):
+            return "no-match", _one_line(f"mode: {disp}")
+        try:
+            path_str = path_b.decode("utf-8")
+        except UnicodeDecodeError:
+            return "no-match", _one_line(f"path-encoding: {disp}")
+        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in path_str):
+            return "no-match", _one_line(f"path-encoding: {disp}")
+        if any(seg in ("", ".", "..") for seg in path_str.split("/")):
+            return "no-match", _one_line(f"path-encoding: {disp}")
+        if _is_hard_denied(path_str) or any(p.match(path_str) for p in deny_patterns):
+            return "no-match", _one_line(f"denied: {path_str}")
+        if not any(p.match(path_str) for p in ledger["paths"]):
+            return "no-match", _one_line(f"unledgered: {path_str}")
+        if status == "D" and not ledger["allow_delete"]:
+            return "no-match", _one_line(f"mode: {path_str}")
+        is_bin, _flines = numstat_by_path[path_b]
+        if is_bin:
+            return "no-match", _one_line(f"binary: {disp}")
+    return "match", "ledger"
+
+
+def _ref_resolves(repo, ref, deadline):
+    if not ref or ref.startswith("-"):
+        return False
+    try:
+        res = _run_git(repo, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], deadline)
+    except (_TimeoutError, _GitError):
+        # Cannot verify that the ref exists (timeout or git failure): the caller reports an error, not a missing ref.
+        return False
+    return res.returncode == 0
+
+
 def classify(repo, base, head, policy_bytes_or_error, timeout):
-    known = {"mode": "none", "policy": "none"}
+    known = {"mode": "none", "policy": "none", "led": None}
     try:
         return _classify(repo, base, head, policy_bytes_or_error, timeout, known)
     except (_TimeoutError, _GitError) as e:
@@ -284,6 +432,8 @@ def classify(repo, base, head, policy_bytes_or_error, timeout):
         "mode": known["mode"],
         "policy": known["policy"],
         "reason": _one_line(reason),
+        # A run that raised is never a ledger match, even when the ledger was evaluated first.
+        **_ledger_fields(dict(known["led"], state=None) if known["led"] else None, reason),
         "paths": [],
         "files": None,
         "lines": None,
@@ -292,6 +442,8 @@ def classify(repo, base, head, policy_bytes_or_error, timeout):
 
 def _classify(repo, base, head, policy_bytes_or_error, timeout, known):
     deadline = time.monotonic() + timeout
+    led = _new_ledger()
+    known["led"] = led
 
     def full_result(reason, mode="none", policy_sha="none", paths=None, files=None, lines=None):
         return {
@@ -301,6 +453,7 @@ def _classify(repo, base, head, policy_bytes_or_error, timeout, known):
             "mode": mode,
             "policy": policy_sha,
             "reason": _one_line(reason),
+            **_ledger_fields(led, reason),
             "paths": paths if paths is not None else [],
             "files": files,
             "lines": lines,
@@ -308,6 +461,8 @@ def _classify(repo, base, head, policy_bytes_or_error, timeout, known):
 
     # 1. policy-missing (or early git-error / timeout reading policy-ref)
     if isinstance(policy_bytes_or_error, str):
+        led["state"] = "no-policy" if policy_bytes_or_error.startswith("policy-missing:") else "error"
+        led["reason"] = policy_bytes_or_error
         return full_result(policy_bytes_or_error, mode="none", policy_sha="none")
 
     policy_sha = _blob_sha(policy_bytes_or_error)
@@ -316,10 +471,20 @@ def _classify(repo, base, head, policy_bytes_or_error, timeout, known):
     # 2. policy-invalid
     policy, err = _parse_policy(policy_bytes_or_error)
     if err is not None or policy is None:
+        led["state"] = "error"
+        led["reason"] = err or "policy-invalid: invalid policy"
         return full_result(err or "policy-invalid: invalid policy", mode="none", policy_sha=policy_sha)
 
     mode = policy["mode"]
     known["mode"] = mode
+
+    # [ledger]: absent -> no-table; present -> pending until the diff is parsed (see _ledger_eval)
+    if policy["ledger"] is None:
+        led["state"] = "no-table"
+        led["reason"] = "no-table: policy has no [ledger] table"
+    else:
+        led["store_lint"] = policy["ledger"]["store_lint"]
+        led["bypass_rules"] = policy["ledger"]["bypass_rules"]
 
     try:
         # 3. unknown-base / unknown-head
@@ -421,6 +586,12 @@ def _classify(repo, base, head, policy_bytes_or_error, timeout, known):
 
     if set(raw_paths) != set(numstat_by_path):
         return full_result("git-error: raw/numstat mismatch", mode=mode, policy_sha=policy_sha)
+
+    # The ledger is evaluated here, before any early return below, and never looks at [limits].
+    if led["state"] is None:
+        led["state"], led["reason"] = _ledger_eval(
+            policy["ledger"], raw_entries, numstat_by_path, policy["deny"]
+        )
 
     n_files = len(raw_entries)
 
@@ -624,6 +795,7 @@ def _classify(repo, base, head, policy_bytes_or_error, timeout, known):
         "mode": mode,
         "policy": policy_sha,
         "reason": "exempt",
+        **_ledger_fields(led, "exempt"),
         "paths": path_results,
         "files": n_files,
         "lines": total_lines,
@@ -640,7 +812,27 @@ def _parse_timeout(val):
     return min(t, 86400.0)
 
 
-def _cmd_classify(argv):
+def _json_obj(res):
+    return {
+        "verdict": res["verdict"],
+        "classes": res["classes"],
+        "skip": res["skip"],
+        "mode": res["mode"],
+        "policy": res["policy"],
+        "reason": res["reason"],
+        "ledger": res["ledger"],
+        "ledger_reason": res["ledger_reason"],
+        "store_lint": res["store_lint"],
+        "bypass_rules": res["bypass_rules"],
+        "paths": res["paths"],
+    }
+
+
+def _cmd_ledger(argv):
+    return _cmd_classify(argv, prog="ledger")
+
+
+def _cmd_classify(argv, prog="classify"):
     repo = "."
     base = None
     head = None
@@ -659,7 +851,7 @@ def _cmd_classify(argv):
             continue
         if arg in ("--repo", "--base", "--head", "--policy", "--policy-ref", "--policy-path", "--timeout"):
             if len(argv) <= i + 1:
-                print(f"change-class classify: {arg} requires a value", file=sys.stderr)
+                print(f"change-class {prog}: {arg} requires a value", file=sys.stderr)
                 return 2
             val = argv[i + 1]
             i += 2
@@ -675,7 +867,7 @@ def _cmd_classify(argv):
             arg, val = arg.split("=", 1)
             i += 1
         else:
-            print(f"change-class classify: unknown argument {arg!r}", file=sys.stderr)
+            print(f"change-class {prog}: unknown argument {arg!r}", file=sys.stderr)
             return 2
 
         if arg == "--repo":
@@ -693,15 +885,15 @@ def _cmd_classify(argv):
         elif arg == "--timeout":
             t = _parse_timeout(val)
             if t is None:
-                print(f"change-class classify: invalid --timeout {val!r}", file=sys.stderr)
+                print(f"change-class {prog}: invalid --timeout {val!r}", file=sys.stderr)
                 return 2
             timeout = t
 
     if base is None or head is None:
-        print("change-class classify: --base and --head are required", file=sys.stderr)
+        print(f"change-class {prog}: --base and --head are required", file=sys.stderr)
         return 2
     if (policy_file is None) == (policy_ref is None):
-        print("change-class classify: specify exactly one of --policy or --policy-ref", file=sys.stderr)
+        print(f"change-class {prog}: specify exactly one of --policy or --policy-ref", file=sys.stderr)
         return 2
 
     try:
@@ -714,28 +906,42 @@ def _cmd_classify(argv):
             rem = 0.001
 
         res = classify(repo, base, head, policy_source, max(0.001, rem))
+        # A --policy-ref that cannot be resolved to a commit (absent, or the check itself failed) is
+        # an error, not a missing policy file.
+        if policy_ref is not None and res["ledger"] == "no-policy" and not _ref_resolves(repo, policy_ref, deadline):
+            res["ledger"] = "error"
+            res["ledger_reason"] = _one_line(f"policy-unreadable: cannot resolve policy ref {policy_ref}")
+        # A --policy FILE that exists but cannot be read (a directory, no permission) is an error, not a missing file.
+        if policy_file is not None and res["ledger"] == "no-policy" and os.path.lexists(policy_file):
+            res["ledger"] = "error"
+            res["ledger_reason"] = _one_line(f"policy-unreadable: {policy_file}")
     except (Exception, RecursionError, MemoryError) as e:
+        fallback_reason = _one_line(f"git-error: internal: {type(e).__name__}")
         res = {
             "verdict": "full",
             "classes": "",
             "skip": False,
             "mode": "none",
             "policy": "none",
-            "reason": _one_line(f"git-error: internal: {type(e).__name__}"),
+            "reason": fallback_reason,
+            "ledger": "error",
+            "ledger_reason": fallback_reason,
+            "store_lint": None,
+            "bypass_rules": None,
             "paths": [],
         }
 
+    if prog == "ledger":
+        if as_json:
+            print(json.dumps(_json_obj(res)))
+        else:
+            print(f"ledger={res['ledger']}")
+            print(f"policy={res['policy']}")
+            print(f"reason={res['ledger_reason']}")
+        return LEDGER_EXIT[res["ledger"]]
+
     if as_json:
-        out_obj = {
-            "verdict": res["verdict"],
-            "classes": res["classes"],
-            "skip": res["skip"],
-            "mode": res["mode"],
-            "policy": res["policy"],
-            "reason": res["reason"],
-            "paths": res["paths"],
-        }
-        print(json.dumps(out_obj))
+        print(json.dumps(_json_obj(res)))
     else:
         skip_str = "true" if res["skip"] else "false"
         print(f"verdict={res['verdict']}")
@@ -836,6 +1042,9 @@ def main(argv):
             stream.reconfigure(errors="replace")
         except (AttributeError, ValueError, OSError):
             pass
+    if len(argv) > 1 and argv[0] == "ledger" and argv[1] in ("-h", "--help"):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
     if argv and (argv[0] in ("-h", "--help") or (len(argv) > 1 and argv[1] in ("-h", "--help"))):
         print(__doc__.strip())
         return 0
@@ -845,6 +1054,8 @@ def main(argv):
     sub = argv[0]
     if sub == "classify":
         return _cmd_classify(argv[1:])
+    if sub == "ledger":
+        return _cmd_ledger(argv[1:])
     if sub == "replay":
         return _cmd_replay(argv[1:])
     print(f"change-class: unknown subcommand {sub!r}", file=sys.stderr)
