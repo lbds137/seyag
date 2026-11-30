@@ -1,11 +1,11 @@
 ---
 id: TASK-15
 title: 'claude-role/driver-clone: route-empty-string and parsing fixes'
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-19T14:23:00Z'
-updated_date: '2026-11-30T14:49:45Z'
+updated_date: '2026-11-30T16:55:01Z'
 labels:
   - bin
   - probes
@@ -23,3 +23,9 @@ ordinal: 60
 - CRLF base file plus a --name value carrying CR.
 - --handoff replacement can lose the blank line and mismatches the `## Next` prefix check.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped in #516 (5d98f88): all four items, plus a CRLF base-file fix in driver-clone and frontmatter skipping in the fence-aware readers (council review). claude-review PASS with three lows, carried on the Seyag B handoff surface.
+<!-- SECTION:NOTES:END -->
