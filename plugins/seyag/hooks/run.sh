@@ -162,7 +162,8 @@ fi
 # Selects every hook under .hooks[EVENT] in hooks.json whose matcher matches the
 # payload, applies syg_hook_ready to each, runs the survivors in parallel (each
 # with the payload on stdin, under a SYG_EVENT_HOOK_TIMEOUT-second limit, default
-# 45) (a missing timeout binary degrades loudly: one stderr note, hooks unbounded),
+# 45, which each hook sees as SYG_HOOK_TIMEOUT_SECONDS) (a missing timeout binary
+# degrades loudly: one stderr note, hooks unbounded, that variable left as it was),
 # and merges in hooks.json order:
 # - A hook blocks on exit 2 (text: its stderr), or on exit 0 with JSON holding
 #   hookSpecificOutput.permissionDecision "deny" or decision "block" (text: the
@@ -249,6 +250,10 @@ if command -v timeout >/dev/null 2>&1; then
   TO=(timeout -k 2 "$T")
 else
   echo "run.sh: no timeout binary on PATH; hooks run without a per-hook limit" >&2
+fi
+# Each hook learns its limit from SYG_HOOK_TIMEOUT_SECONDS; unset when no timeout runs it.
+if [ "${#TO[@]}" -gt 0 ]; then
+  export SYG_HOOK_TIMEOUT_SECONDS=$T
 fi
 for name in "${SELECTED[@]}"; do
   syg_hook_ready "$name" 2>>"$WORK/notes" || continue
