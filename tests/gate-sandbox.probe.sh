@@ -362,11 +362,20 @@ out=$(GATE_SANDBOX_ENV=FOO_Z FOO_Z=x "$B/gate-sandbox" "$R" -- sh -c 'echo "${FO
 
 # 7c. Inherited FDs > 2 are closed before entering the sandbox, while stderr stays intact
 echo fd9-secret >"$T/fd9-host"
-out=$("$B/gate-sandbox" "$R" -- sh -c 'if [ -e /proc/self/fd/9 ] || [ -e /proc/self/fd/15 ]; then echo leaked; else echo closed; fi; echo err-ok >&2' 9<"$T/fd9-host" 15<"$T/fd9-host" 2>"$T/fd9-err"); rc=$?
+out=$("$B/gate-sandbox" "$R" -- sh -c '[ -L /proc/self/fd/2 ] || { echo no-proc >&2; exit 1; }; if [ -L /proc/self/fd/9 ] || [ -L /proc/self/fd/15 ]; then echo leaked; else echo closed; fi; echo err-ok >&2' 9<"$T/fd9-host" 15<"$T/fd9-host" 2>"$T/fd9-err"); rc=$?
 err=$(cat "$T/fd9-err")
 [ "$rc" = 0 ] && [ "$out" = closed ] && [ "$err" = err-ok ] \
   && ok "inherited FDs 9 and 15 are closed on default-profile gate-sandbox while stderr remains intact" \
   || bad "inherited FDs 9/15: rc=$rc out=[$out] err=[$err]"
+
+# 7d. Same FD closure holds on the have_vite_tmp=1 subshell path (symlinked node_modules)
+ln -s "$T/deps/node_modules" "$R/node_modules"
+out=$("$B/gate-sandbox" "$R" -- sh -c '[ -L /proc/self/fd/2 ] || { echo no-proc >&2; exit 1; }; if [ -L /proc/self/fd/9 ] || [ -L /proc/self/fd/15 ]; then echo leaked; else echo closed; fi; echo err-ok >&2' 9<"$T/fd9-host" 15<"$T/fd9-host" 2>"$T/fd9-vite-err"); rc=$?
+rm -f "$R/node_modules"
+err=$(cat "$T/fd9-vite-err")
+[ "$rc" = 0 ] && [ "$out" = closed ] && [ "$err" = err-ok ] \
+  && ok "inherited FDs 9 and 15 are closed on have_vite_tmp subshell path while stderr remains intact" \
+  || bad "inherited FDs 9/15 (vite subshell): rc=$rc out=[$out] err=[$err]"
 
 # 8. vite's scratch dir is removed when gate-sandbox is signalled mid-run (a pin: bash runs the EXIT
 # trap on an untrapped fatal signal, and bwrap dies with its parent), and fast

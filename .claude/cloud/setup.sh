@@ -90,8 +90,8 @@ write_env_exports() {
 }
 
 tmp=$(mktemp "$envf.XXXXXX") || { echo "cloud setup: can't create a temp file beside $envf" >&2; exit 1; }
-{ echo "# written by .claude/cloud/setup.sh; source before running repo tools"
-  write_env_exports
+{ echo "# written by .claude/cloud/setup.sh; source before running repo tools" \
+  && write_env_exports
 } > "$tmp" && mv -fT -- "$tmp" "$envf" || { rm -f "$tmp"; echo "cloud setup: can't write $envf" >&2; exit 1; }
 echo "== env file $envf"; cat "$envf"
 echo "user $(id -un) (uid $(id -u))"
@@ -144,11 +144,10 @@ twork="$thome/cloud"; trepo="$twork/repo"   # fixed names, so a checkout called 
 rm -rf -- "$trepo" && mkdir -p "$trepo" && cp -a -- "$src/." "$trepo/" || user_fail "copy into $twork"
 chown -R "$tuser:" "$twork" || user_fail "chown $twork"
 uenv="$envf.user"
-{ echo "# written by .claude/cloud/setup.sh for $tuser; source before running repo tools"
-  write_env_exports
-  # runuser keeps root's PATH; an entry this user can't search turns a missing command's ENOENT into
-  # EACCES. Keep only the entries it can search.
-  echo '_p=; IFS=: read -ra _ds <<< "$PATH"; for _d in "${_ds[@]}"; do [ -n "$_d" ] && [ -x "$_d" ] && _p="${_p:+$_p:}$_d"; done; PATH=$_p; unset _p _d _ds'
-} > "$uenv" && chmod 644 "$uenv" || user_fail "write $uenv"
+utmp=$(mktemp "$uenv.XXXXXX") || user_fail "create temp file for $uenv"
+{ echo "# written by .claude/cloud/setup.sh for $tuser; source before running repo tools" \
+  && write_env_exports \
+  && echo '_p=; IFS=: read -ra _ds <<< "$PATH"; for _d in "${_ds[@]}"; do [ -n "$_d" ] && [ -d "$_d" ] && [ -x "$_d" ] && _p="${_p:+$_p:}$_d"; done; PATH=$_p; unset _p _d _ds'
+} > "$utmp" && chmod 644 "$utmp" && mv -fT -- "$utmp" "$uenv" || { rm -f "$utmp"; user_fail "write $uenv"; }
 sandbox_line "$tuser" "$trepo" "$uenv"
 printf 'suite as %s: runuser -u %q -- bash -c %q\n' "$tuser" "$tuser" "cd $(printf %q "$trepo") && . $(printf %q "$uenv") && bash tests/run-probes.sh -j 0"
