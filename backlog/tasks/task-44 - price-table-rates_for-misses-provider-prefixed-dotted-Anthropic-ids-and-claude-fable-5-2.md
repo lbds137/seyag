@@ -3,9 +3,11 @@ id: TASK-44
 title: >-
   price-table: rates_for misses provider-prefixed dotted Anthropic ids and
   claude-fable-5-2
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-20T17:54:00Z'
+updated_date: '2026-12-01T22:11:00Z'
 labels:
   - bug
 dependencies: []
