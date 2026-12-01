@@ -1,0 +1,1123 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-extract
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-escapes
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+FAIL  fixup-push (exit 1)
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone2': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone2': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone2': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone2': No such file or directory
+      /home/cloudtest/cloud/repo/tests/fixup-push.probe.sh: line 248: /tmp/tmp.38PUcwuNzZ/clone/f1.txt: No such file or directory
+      /home/cloudtest/cloud/repo/tests/fixup-push.probe.sh: line 249: /tmp/tmp.38PUcwuNzZ/clone/f2.txt: No such file or directory
+      /home/cloudtest/cloud/repo/tests/fixup-push.probe.sh: line 250: /tmp/tmp.38PUcwuNzZ/clone/ctx.txt: No such file or directory
+      /home/cloudtest/cloud/repo/tests/fixup-push.probe.sh: line 251: /tmp/tmp.38PUcwuNzZ/clone/ws.txt: No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      /home/cloudtest/cloud/repo/tests/fixup-push.probe.sh: line 257: /tmp/tmp.38PUcwuNzZ/clone/f1.txt: No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      /home/cloudtest/cloud/repo/tests/fixup-push.probe.sh: line 259: /tmp/tmp.38PUcwuNzZ/clone/f2.txt: No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      /home/cloudtest/cloud/repo/tests/fixup-push.probe.sh: line 261: /tmp/tmp.38PUcwuNzZ/clone/f1.txt: No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      fatal: cannot change to '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      cp: cannot stat '/tmp/tmp.38PUcwuNzZ/clone': No such file or directory
+      FAIL: fixture snapshot could not be taken
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+PASS  lines-check
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+FAIL  mutation-canary (exit 1)
+      ok:   1. caught: exit 0
+      ok:   1. caught: baseline green
+      ok:   1. caught: verdict line
+      ok:   1. caught: new label echoed
+      ok:   1. caught: restore line
+      ok:   1. caught: final line
+      ok:   1. caught: subject byte-identical, mode 755, no journal
+      ok:   2. survived: exit 1
+      ok:   2. survived: verdict line
+      ok:   2. survived: final line
+      ok:   2. survived: subject byte-identical, mode 755, no journal
+      ok:   3. inconclusive: exit 2
+      ok:   3. inconclusive: verdict line
+      ok:   3. inconclusive: tail shown
+      ok:   3. inconclusive: final line
+      ok:   3. inconclusive: subject byte-identical, mode 755, no journal
+      ok:   4. baseline red: exit 2
+      ok:   4. baseline red: verdict line
+      ok:   4. baseline red: tail shows unmutated subject
+      ok:   4. baseline red: no journal created
+      ok:   4. baseline red: final line
+      ok:   4. baseline red: subject byte-identical, mode 755, no journal
+      ok:   5. old absent: refused exit 2
+      ok:   5. old absent: subject byte-identical, mode 755, no journal
+      ok:   6a. old non-unique (non-overlapping): refused exit 2
+      ok:   6b. old non-unique (overlapping aa in aaa): refused exit 2
+      ok:   6. old non-unique: subject byte-identical, mode 755, no journal
+      ok:   7a. old == new: refused exit 2
+      ok:   7b. old empty: refused exit 2
+      ok:   7. old == new / empty: subject byte-identical, mode 755, no journal
+      ok:   8. symlink target: refused exit 2
+      ok:   8. symlink target: subject byte-identical, mode 755, no journal
+      ok:   9. path outside repo: refused exit 2
+      ok:   9. path outside repo: subject byte-identical, mode 755, no journal
+      ok:   10. --old-file/--new-file multi-line with trailing newline: caught exit 0
+      ok:   10. --old-file/--new-file: subject byte-identical, mode 755, no journal
+      ok:   11. --fail-pattern '^not ok': caught exit 0
+      ok:   11. --fail-pattern: subject byte-identical, mode 755, no journal
+      ok:   12. baseline label filtering: caught with K=1 and baseline FAIL excluded
+      ok:   12. baseline label filtering: subject byte-identical, mode 755, no journal
+      ok:   13. --no-baseline: no baseline line, caught verdict from mutant run
+      ok:   13. --no-baseline: subject byte-identical, mode 755, no journal
+      ok:   14. timeout: exit 2 in 1s (<15s)
+      ok:   14. timeout: subject byte-identical, mode 755, no journal
+      ok:   15. TERM mid-run: exit 143 in 50ms (<3000ms)
+      FAIL: 15. TERM mid-run: probe child (32368) still alive
+      ok:   15. TERM mid-run: subject byte-identical, mode 755, no journal
+      ok:   16a. leftover journal exists after SIGKILL
+      ok:   16b. new run with leftover journal: refused exit 2 with --restore message
+      ok:   16c. --restore: exit 0, restored
+      ok:   16c. --restore: subject byte-identical, mode 755, no journal
+      ok:   16d. --restore again: no journal, exit 0
+      ok:   17. concurrent edit: exit 3
+      ok:   17. concurrent edit: changed message printed
+      ok:   17. concurrent edit: verdict lines still printed
+      ok:   17. concurrent edit: subject left as the probe wrote it
+      ok:   17. concurrent edit: journal kept with .orig byte-identical to original
+      ok:   17. post-cleanup: subject byte-identical, mode 755, no journal
+      ok:   18a. patch mode modification: caught exit 0
+      ok:   18a. patch mode modification: subject byte-identical, mode 755, no journal
+      ok:   18b. patch creating a new file: refused exit 2
+      ok:   18b. patch creating new file: subject byte-identical, mode 755, no journal
+      ok:   19a. --help: usage on stdout, exit 0
+      ok:   19b. no args: usage on stderr, exit 2
+      ok:   20. --timeout 0 TERM: exit 143
+      ok:   20. --timeout 0 TERM: grandchild (744) gone
+      ok:   20. --timeout 0 TERM: subject byte-identical, mode 755, no journal
+      ok:   21. exit 137 with FAIL line: CAUGHT exit 0, no TIMEOUT
+      ok:   21. exit 137: subject byte-identical, mode 755, no journal
+      ok:   22. NUL in output: CAUGHT exit 0
+      ok:   22. NUL in output: subject byte-identical, mode 755, no journal
+      ok:   23. --restore without 0.mutant: exit 3, subject still mutated, journal kept
+      ok:   23. --restore without 0.mutant: subject byte-identical, mode 755, no journal
+      ok:   24. --restore while journal pid alive: refused exit 2, subject still mutated
+      ok:   24. --restore while journal pid alive: subject byte-identical, mode 755, no journal
+      ok:   25. multi-file patch: CAUGHT exit 0 on second file, both files byte-identical
+      ok:   25. multi-file patch: subject byte-identical, mode 755, no journal
+      ok:   26. self-restoring probe: SURVIVED exit 1 (not 3), no changed line
+      ok:   26. self-restoring probe: subject byte-identical, mode 755, no journal
+      ok:   27. double TERM during cleanup: exit 143
+      FAIL: 27. double TERM during cleanup: stubborn probe (1940) still alive
+      ok:   27. double TERM during cleanup: subject byte-identical, mode 755, no journal
+      ok:   28. --timeout 08: refused exit 2
+      ok:   28. --timeout 08: subject byte-identical, mode 755, no journal
+      ok:   29. --timeout 1234567890: refused exit 2
+      ok:   29. --timeout 1234567890: subject byte-identical, mode 755, no journal
+      ok:   30. apply-time recount: exit 2, journal gone, post-baseline subject preserved
+      ok:   30. apply-time recount: subject byte-identical, mode 755, no journal
+      ok:   31. no-op patch: refused exit 2 with did not change
+      ok:   31. no-op patch: subject byte-identical, mode 755, no journal
+      ok:   32. manual --restore with drifted subject: exit 3, subject left as is, journal kept
+      ok:   32. manual --restore with drifted subject: subject byte-identical, mode 755, no journal
+      ok:   33. HUP mid-run: exit 129 in 43ms (<3000ms)
+      ok:   33. HUP mid-run: probe child (5392) gone
+      ok:   33. HUP mid-run: subject byte-identical, mode 755, no journal
+      ok:   34. --restore --force without 0.mutant: exit 0, restored
+      ok:   34. --restore --force without 0.mutant: subject byte-identical, mode 755, no journal
+      ok:   35. --restore --force with drifted subject: exit 0, restored
+      ok:   35. --restore --force with drifted subject: subject byte-identical, mode 755, no journal
+      ok:   36. --force without --restore: refused exit 2
+      ok:   36. --force without --restore: subject byte-identical, mode 755, no journal
+      ok:   37. --restore with reused non-mutation-canary pid: exit 0, restored
+      ok:   37. --restore with reused non-mutation-canary pid: subject byte-identical, mode 755, no journal
+      ok:   38. --restore without pid file: exit 0 after 1094ms (>=900ms), restored
+      ok:   38. --restore without pid file: subject byte-identical, mode 755, no journal
+      ok:   39. --restore with pid appearing during retry window: refused exit 2, subject still mutated, journal kept
+      ok:   39. --restore with pid appearing during retry window: subject byte-identical, mode 755, no journal
+      ok:   40. default --fail-pattern: two-space FAIL line caught exit 0
+      ok:   40. default --fail-pattern two-space: subject byte-identical, mode 755, no journal
+      ok:   41. --fail-pattern '^FAIL:' opt-out: two-space line inconclusive exit 2
+      ok:   41. --fail-pattern opt-out: subject byte-identical, mode 755, no journal
+      ok:   42. mtime restore: baseline build holds the original token
+      ok:   42. mtime restore: canary ran (survived, as expected)
+      ok:   42. mtime restore: make -q exits 1 (rebuild pending after restore)
+      ok:   42. mtime restore: make -s rc 0, rebuilt out.txt holds the original and no mutant token
+      ok:   43. mtime restore (cmd-restore): baseline build holds the original token
+      ok:   43. mtime restore (cmd-restore): canary ran (survived, as expected)
+      ok:   43. mtime restore (cmd-restore): make -q exits 1 (rebuild pending after stale-mtime restore)
+      ok:   43. mtime restore (cmd-restore): make -s rc 0, rebuilt out.txt holds the original and no mutant token
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+FAIL  safe-worktree-clean (exit 1)
+      ok:   porcelain shows 'locked' for a reasonless lock (positive control)
+      ok:   dry run exits 0 with holds present
+      ok:   safe: SAFE (clean tree at base)
+      ok:   dirtysame: SAFE (dirty file equal to base (criterion 4 positive))
+      ok:   untrackedsame: SAFE (untracked file equal to base's blob)
+      ok:   ignoredcache: SAFE (ignored __pycache__ is a safe-clean cache name)
+      ok:   squashed: SAFE (cherry + but base contains the branch's changes (squash merge))
+      ok:   netempty: SAFE (cherry + but net branch change is empty (added then removed))
+      ok:   lockdead: SAFE (lock pid dead)
+      ok:   detachedok: SAFE (detached HEAD reachable from base)
+      ok:   locklive: HOLD:locked-live (criterion 1)
+      ok:   locknopid: HOLD:lock-unparsable (criterion 1, fails closed)
+      ok:   livecwd: HOLD:live-cwd (criterion 2)
+      ok:   unmerged: HOLD:unmerged (criterion 3)
+      ok:   subjdiff: HOLD:unmerged (subject on base but content differs)
+      ok:   generic: HOLD:unmerged (generic subject that is a substring of a base message)
+      ok:   drvours: HOLD:unmerged (criterion 3, working-tree .gitattributes merge=ours driver ignored)
+      ok:   dirty: HOLD:dirty (criterion 4, worktree content)
+      ok:   stagedonly: HOLD:dirty (criterion 4, index content)
+      ok:   untrackednew: HOLD:untracked-new (criterion 4, new untracked file)
+      ok:   untrackeddiff: HOLD:untracked-differs (criterion 4, untracked differs from base)
+      ok:   ignored: HOLD:ignored (criterion 5)
+      ok:   oddbranch: HOLD:branch-name (criterion 6)
+      ok:   detachedunref: HOLD:detached-unreferenced (criterion 7)
+      ok:   oddbranch: SAFE (SYG_WORKTREE_BRANCH_RE override)
+      ok:   safe: HOLD:branch-name (the override replaces the default pattern)
+      ok:   safe: HOLD:branch-name (an invalid regex fails closed)
+      ok:   text dry run: SAFE lines, one batched HOLD report, nothing removed
+      ok:   infoattr: HOLD:unmerged (criterion 3, info/attributes merge=ours holds)
+      ok:   mergedefault: HOLD:unmerged (criterion 3, merge.default ours driver holds)
+      ok:   n: HOLD:no-base (no origin: fails closed)
+      ok:   merged: HOLD:unmerged (flow default: merged unmerged against origin/main)
+      ok:   dirtydev: HOLD:untracked-new (flow default: dirtydev untracked-new against origin/main)
+      ok:   regen: HOLD:unmerged,ignored (flow default: develop commits not on main, regenerable file only on develop)
+      ok:   detdev: HOLD:detached-unreferenced (flow default: detdev detached-unreferenced against origin/main)
+      ok:   merged: SAFE (flow SYG_WORKTREE_BASE: merged SAFE)
+      ok:   dirtydev: SAFE (flow SYG_WORKTREE_BASE: dirtydev SAFE)
+      ok:   regen: SAFE (flow SYG_WORKTREE_BASE: regen SAFE)
+      ok:   detdev: SAFE (flow SYG_WORKTREE_BASE: detdev SAFE)
+      ok:   merged: SAFE (flow --base: merged SAFE)
+      ok:   dirtydev: SAFE (flow --base: dirtydev SAFE)
+      ok:   regen: SAFE (flow --base: regen SAFE)
+      ok:   detdev: SAFE (flow --base: detdev SAFE)
+      ok:   merged: SAFE (flow --base= wins over SYG_WORKTREE_BASE)
+      ok:   merged: HOLD:unmerged (flow SYG_WORKTREE_BASE empty counts as unset)
+      ok:   merged: HOLD:no-base (SYG_WORKTREE_BASE unresolvable ref fails closed)
+      ok:   reason message: base ref origin/nope (from SYG_WORKTREE_BASE) does not resolve to a commit
+      ok:   merged: HOLD:no-base (--base unresolvable ref fails closed)
+      ok:   reason message: base ref origin/nope (from --base) does not resolve to a commit
+      ok:   --base --apply exits 2 (the flag is not swallowed as the ref)
+      ok:   SYG_WORKTREE_BASE=-x exits 2
+      ok:   --base as the last argument exits 2
+      ok:   --base= exits 2 with '--base needs a ref'
+      ok:   --base '' exits 2 with '--base needs a ref'
+      ok:   text mode with --base: first line contains base: origin/develop
+      ok:   --apply removes SAFE trees (locked one unlocked), deletes branches, prunes; the HOLD tree stays
+      ok:   --apply with zero SAFE trees removes nothing, exits 1, prints the HOLD report
+      ok:   --locks lists stale, fresh and non-empty locks, deletes nothing
+      ok:   --locks-apply deletes only the stale lock
+      ok:   SYG_WORKTREE_LOCK_AGE_MIN raises the age floor
+      ok:   a non-numeric SYG_WORKTREE_LOCK_AGE_MIN falls back to 10
+      ok:   a live git process in the repo holds an otherwise stale lock
+      ok:   subset: SAFE (4: base subsumes the worker's edit plus a later driver edit)
+      ok:   extrahunk: HOLD:dirty (4: a worker hunk the base lacks)
+      ok:   conflict: HOLD:dirty (4: worker and base edit the same line differently)
+      ok:   stagedsubset: SAFE (4: staged-only subset of the base)
+      ok:   stagedextra: HOLD:dirty (4: staged-only hunk the base lacks)
+      ok:   untrackedsubset: SAFE (4: untracked prefix of base's file)
+      ok:   untrackedinterleaved: SAFE (4: untracked file, base adds a line between its lines)
+      ok:   untrackedempty: SAFE (4: an empty untracked file is subsumed by base's file)
+      ok:   untrackedextra: HOLD:untracked-differs (4: untracked file with a line base lacks)
+      ok:   untrackedreorder: HOLD:untracked-differs (4: untracked file, base has the same lines reordered)
+      ok:   untrackednlok: SAFE (4: untracked prefix of a base file without a final newline)
+      ok:   untrackednl: HOLD:untracked-differs (4: base's last shared line lacks the tree's trailing newline)
+      ok:   untrackedbinary: HOLD:untracked-differs (4: untracked binary prefix of base's file)
+      ok:   deletion: HOLD:dirty (4: a deletion the base doesn't have)
+      ok:   binary: HOLD:dirty (4: the subset change in a binary file)
+      ok:   modechmod: HOLD:dirty (4: a worktree mode change the base lacks (content subsumed))
+      ok:   modestaged: HOLD:dirty (4: a staged mode change the base lacks (content subsumed))
+      ok:   modetype: HOLD:dirty (4: a staged file-to-symlink type change, blob unchanged)
+      ok:   hiddenassume: HOLD:hidden (4: an edit hidden by assume-unchanged)
+      ok:   hiddenskip: HOLD:hidden (4: an edit hidden by skip-worktree)
+      ok:   hiddenboth: HOLD:hidden (4: an edit hidden by skip-worktree and assume-unchanged)
+      ok:   reason message: f.txt is marked skip-worktree and assume-unchanged; its edits are not visible
+      ok:   untrackedexec: HOLD:untracked-differs (4: untracked file with base's bytes but the executable bit base lacks)
+      ok:   modeonly: HOLD:dirty (4: chmod +x at base, blob equal to base's)
+      ok:   modeonlystaged: HOLD:dirty (4: staged chmod +x at base, blob equal to base's)
+      ok:   modecontrol: SAFE (4: dirty and staged file equal to base's blob and mode)
+      ok:   nofile: HOLD:ignored (5: no .claude/worktree-regenerable on base: dist/ holds)
+      ok:   nofile: SAFE (5: the nofile twin once base lists dist)
+      ok:   regenok: SAFE (5: base lists dist and .husky/_ (after a malformed line))
+      ok:   regenother: HOLD:ignored (5: other/ is not listed on base (main's working copy is not read))
+      ok:   widened: HOLD:dirty,ignored (5: the tree's own widened list is not honoured)
+      ok:   envfiles: HOLD:ignored (5: files/ without the env)
+      ok:   envok: SAFE (5: .env byte-equal to base's .env.example)
+      ok:   envdiff: HOLD:ignored (5: .env differs from its template)
+      ok:   tmplmissing: HOLD:ignored (5: the declared template is absent on base)
+      ok:   5: each malformed line warns once on stderr
+      ok:   envfiles: SAFE (5: SYG_WORKTREE_REGENERABLE='files')
+      ok:   envfiles: SAFE (5: SYG_WORKTREE_REGENERABLE entries after a newline are honoured)
+      ok:   5: the template reason names paths only, never the file's content
+      ok:   5: --json for a regenerable-SAFE tree has the shape of a plain SAFE tree
+      ok:   secret: HOLD:ignored (5: base lists *, .* and **: an ignored .env still holds)
+      ok:   5: each match-all glob warns once on stderr
+      ok:   secret: HOLD:ignored (5: SYG_WORKTREE_REGENERABLE='**' is refused too)
+      ok:   5: the env's match-all glob warns
+      ok:   secret: HOLD:ignored (5: '*/' is still match-all once its trailing / is dropped)
+      ok:   5: '*/' warns
+      ok:   inside: SAFE (without --all: inside agent tree judged SAFE)
+      ok:   agent-x:  (without --all: outside agent tree absent from JSON)
+      ok:   feature-y:  (without --all: outside non-agent tree absent from JSON)
+      ok:   det:  (without --all: outside detached tree absent from JSON)
+      ok:   inside: SAFE (--all: inside agent tree SAFE)
+      ok:   agent-x: SAFE (--all: outside agent tree SAFE)
+      ok:   feature-y: HOLD:branch-name (--all: outside non-agent tree HOLD:branch-name)
+      ok:   det: HOLD:detached-outside (--all: outside detached tree HOLD:detached-outside)
+      ok:   allrepo:  (--all: main checkout is never listed)
+      ok:   --all text: summary counts 4, inside relative, outside absolute
+      ok:   --all --apply removes outside SAFE agent tree and its branch; feature-y and det stay
+      ok:   pytestcache: git status --ignored=matching lists .pytest_cache/README.md individually
+      ok:   lockrapid: HOLD:lock-unparsable (lock reason 'rapid 99999' does not parse as a dead pid)
+      ok:   cachenotes: HOLD:ignored (node_modules/mine/notes.log holds (leaf is not cache name))
+      ok:   cachehand: HOLD:ignored (data/node_modules/hand-written.log holds (leaf is not cache name))
+      ok:   midrebase: HOLD:in-progress (mid-rebase worktree holds)
+      ok:   midmerge: HOLD:in-progress (mid-merge worktree holds)
+      ok:   midcherry: HOLD:in-progress (mid-cherry-pick worktree holds)
+      ok:   midseq: HOLD:in-progress (sequencer with no CHERRY_PICK_HEAD holds)
+      ok:   pytestcache: SAFE (.pytest_cache self-ignored stays SAFE)
+      ok:   cleanlinked: SAFE (main-tree rebase does not hold a linked tree)
+      ok:   midrebase: HOLD:in-progress (batched --git-path with a wrong line count falls back to the per-op loop (mid-rebase))
+      ok:   midmerge: HOLD:in-progress (batched --git-path with a wrong line count falls back to the per-op loop (mid-merge))
+      ok:   pytestcache: SAFE (batched --git-path fallback keeps a clean tree SAFE)
+      ok:   midrebase: HOLD:in-progress (batched --git-path fast path detects mid-rebase)
+      ok:   midmerge: HOLD:in-progress (batched --git-path fast path detects mid-merge)
+      ok:   pytestcache: SAFE (batched --git-path fast path keeps a clean tree SAFE)
+      ok:   batched --git-path fast path: 9 multi calls, no per-op single calls
+      ok:   midrebase: HOLD:in-progress (batched --git-path with rc 1 and absent paths falls back (mid-rebase))
+      ok:   midmerge: HOLD:in-progress (batched --git-path with rc 1 and absent paths falls back (mid-merge))
+      ok:   pytestcache: SAFE (batched --git-path rc 1 fallback keeps a clean tree SAFE)
+      warning: re-init: ignored --initial-branch=main
+      ok:   subclean: SAFE (clean initialised submodule at recorded commit with remote stays SAFE)
+      ok:   subuntracked: HOLD:submodule (untracked file in initialised submodule holds)
+      ok:   subbranch: HOLD:submodule (submodule branch commit with gitlink unchanged holds)
+      ok:   substash: HOLD:submodule (stash in submodule holds)
+      ok:   subcustomref: HOLD:submodule (custom ref commit in submodule holds)
+      ok:   subreflog: HOLD:submodule (reflog-only commit in submodule holds)
+      ok:   subnogit: HOLD:submodule (populated gitlink directory with no .git holds)
+      ok:   subnested: HOLD:submodule (nested submodule stash holds)
+      ok:   subuntracked: HOLD:submodule (status.showUntrackedFiles=no in global config with untracked file in submodule still holds)
+      ok:   subbranch: --apply keeps tree with submodule branch commit while removing clean sibling
+      ok:   fsmbad: HOLD:gitfile (repointed .git with core.fsmonitor holds as gitfile)
+      ok:   fsmclean: SAFE (clean sibling alongside repointed tree is still SAFE)
+      ok:   safe-worktree-clean dry run did not fire core.fsmonitor marker
+      ok:   safe-worktree-clean --apply keeps held gitfile tree without firing core.fsmonitor and removes SAFE sibling
+      ok:   positive control: direct git -C status on repointed tree fires core.fsmonitor marker
+      ok:   fsmnestbad: HOLD:gitfile (nested real .git with core.fsmonitor holds as gitfile)
+      ok:   safe-worktree-clean dry run did not fire nested core.fsmonitor marker
+      ok:   safe-worktree-clean --apply keeps held nested-gitfile tree without firing core.fsmonitor
+      ok:   positive control: direct git -C status on staged nested repo fires core.fsmonitor marker
+      ok:   fsmplantbad: HOLD:gitfile (planted repo at sub/ (no .git) holds as gitfile)
+      ok:   safe-worktree-clean dry run did not fire planted repo core.fsmonitor marker
+      ok:   safe-worktree-clean --apply keeps held planted-repo tree without firing core.fsmonitor
+      ok:   positive control: direct git -C sub status on planted repo fires core.fsmonitor marker
+      warning: Empty last update token.
+      ok:   fsmsymbad: gitlink at a symlink to a repo outside the tree holds as gitfile ('HOLD:dirty,dirty,gitfile')
+      FAIL: safe-worktree-clean dry run fired symlinked-gitlink core.fsmonitor marker
+      warning: Empty last update token.
+      FAIL: safe-worktree-clean --apply on symlinked-gitlink tree (rc=1, marker=present)
+      repo: /tmp/tmp.L31JNjKSZj/fsmsym  base: origin/main  agent worktrees: 1
+      HOLD report: 1 tree(s) left in place
+        .claude/worktrees/fsmsymbad  [worktree-agent-fsmsymbad]
+          HOLD:dirty  sub differs from origin/main
+          HOLD:dirty  sub (staged) differs from origin/main
+          HOLD:gitfile  submodule sub is a symlink or resolves outside the tree; git -C would run there
+      nothing removed: no SAFE tree
+      ok:   positive control: direct git -C sub status through the symlink fires core.fsmonitor marker
+      ok:   fsmsymdirbad: gitlink under a symlink that resolves outside the tree holds as gitfile ('HOLD:dirty,untracked-new,gitfile')
+      ok:   safe-worktree-clean dry run did not fire symlinked-parent core.fsmonitor marker
+      ok:   safe-worktree-clean --apply keeps the held symlinked-parent tree without firing core.fsmonitor (rc=1)
+      ok:   positive control: direct git -C a/crafted status through the symlink fires core.fsmonitor marker
+      ok:   fsmsyminnerbad: gitlink at a symlink to an in-tree directory holds as gitfile ('HOLD:dirty,dirty,untracked-new,gitfile')
+      ok:   --only <tree1> dry run lists only tree1
+      ok:   --only relative path from repo root works
+      ok:   --only=<tree2> dry run lists only tree2
+      ok:   --only <nonexistent path> exits 2 with message and removes nothing
+      ok:   --only <tree1> --apply removes tree1 and its branch, tree2 and its branch still exist
+      ok:   --only <tree3> --apply on HOLD tree exits 1, keeps tree3 and branch, reports HOLD:lock-unparsable
+      ok:   two --only flags dry run lists both tree2 and tree3 as SAFE
+      ok:   --json --only <tree2> has one worktrees entry ending with /tree2 and verdict SAFE
+      ok:   --only <tree2> --locks still lists tree3's stale index.lock
+      ok:   --only <nosuch> --locks-apply exits 2 before --locks runs and leaves the lock in place
+      ok:   --only <outside-tree> without --all exits 2 with not-judged message
+      ok:   --all --only <outside-tree> dry run names outside-tree and no other tree
+      ok:   recursive-rm-guard passes: safe-worktree-clean --repo /srv/team/myrepo --apply
+      ok:   cache-rm-redirect passes: safe-worktree-clean --repo /srv/team/myrepo --apply
+      ok:   recursive-rm-guard passes: safe-worktree-clean --repo ~/src/node_modules-demo --apply
+      ok:   cache-rm-redirect passes: safe-worktree-clean --repo ~/src/node_modules-demo --apply
+      ok:   recursive-rm-guard passes: safe-worktree-clean --repo /srv/myrepo --locks-apply --apply
+      ok:   cache-rm-redirect passes: safe-worktree-clean --repo /srv/myrepo --locks-apply --apply
+      ok:   recursive-rm-guard passes: cd /srv/myrepo && safe-worktree-clean --apply --repo .
+      ok:   cache-rm-redirect passes: cd /srv/myrepo && safe-worktree-clean --apply --repo .
+      ok:   --help prints usage
+      ok:   unknown argument exits 2
+      ok:   --dry-run exits 2 with a hint and a short usage (TASK-94)
+      ok:   an unknown argument prints a short usage, not the full header (TASK-94)
+      ok:   a bare-name --only suggests the tree's absolute path (TASK-94)
+      ok:   a non-repo --repo exits 2
+      ok:   --json carries base and locks
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+FAIL  session-context (exit 1)
+      ok:   --json exits 0
+      ok:   newest reply's input + cache read + cache write; sidechain skipped
+      ok:   Opus over 500k flagged
+      ok:   folder = cwd basename outside git
+      ok:   synthetic + malformed newest lines skipped
+      ok:   Fable flag threshold 200k, flagged at 250k
+      ok:   no capacity-looking limit key (a flag threshold is not the window)
+      ok:   odd-shaped newest lines skipped, row kept
+      ok:   no transcript: 0 tokens, not flagged
+      ok:   sorted largest first
+      /home/cloudtest/cloud/repo/plugins/seyag/bin/session-context: line 156: column: command not found
+      FAIL: --flagged: 
+      /home/cloudtest/cloud/repo/plugins/seyag/bin/session-context: line 156: column: command not found
+      FAIL: table: 
+      ok:   limits overridable by SYG_SESSION_CONTEXT_THRESHOLD(_FABLE)
+      ok:   unknown argument exits 2
+      ok:   agents failure exits 1 and says so
+      ok:   a non-list agents reply exits 1, not an empty table
+      ok:   a non-object agents entry is skipped with a warn, the object keeps its row
+      ok:   [null] agents entry: no phantom row, the all-skipped alarm, exit 1
+      ok:   [null, "x"] agents (all non-object): the alarm, no table, exit 1
+      ok:   [] agents: empty report, exit 0, no warn
+      ok:   worktree cwd counts as its main checkout
+      ok:   EXTRA_CMD unset: only the Claude rows
+      ok:   EXTRA_CMD ok: exit 0, nothing on stderr
+      ok:   extra row: default model other, default flag line 150k, flagged over it
+      ok:   extra row with missing fields gets defaults, under the line
+      ok:   extra rows sort in with the Claude rows by tokens
+      ok:   EXTRA_MODEL and EXTRA_THRESHOLD override the label and the flag line
+      /home/cloudtest/cloud/repo/plugins/seyag/bin/session-context: line 156: column: command not found
+      FAIL: extra --flagged: 
+      ok:   EXTRA_CMD stdin is /dev/null
+      ok:   EXTRA_CMD 'fail': stderr names the knob, Claude rows kept, exit 0
+      ok:   EXTRA_CMD 'obj': stderr names the knob, Claude rows kept, exit 0
+      ok:   EXTRA_CMD 'junk': stderr names the knob, Claude rows kept, exit 0
+      FAIL: extra missing: rc 127, bash: line 1: /tmp/tmp.m1Wk3HM6Yy/no-such-command: No such file or directory
+      session-context: SYG_SESSION_CONTEXT_EXTRA_CMD failed; its sessions are missing
+      /home/cloudtest/cloud/repo/plugins/seyag/bin/session-context: line 156: column: command not found
+      ok:   EXTRA_CMD all-scalar entries: failure line, Claude rows kept, exit 0
+      ok:   EXTRA_CMD partial skip: warn for the scalar, the object keeps its row, exit 0
+      ok:   extra row with tokens "170000": failure line, Claude rows kept, exit 0
+      ok:   extra row with tokens true: failure line, Claude rows kept, exit 0
+      ok:   extra row with tokens {"n":1}: failure line, Claude rows kept, exit 0
+      ok:   extra row with tokens [5]: failure line, Claude rows kept, exit 0
+      ok:   extra row with null tokens counts as 0
+      ok:   extra row with non-string name, folder, status: defaults, no failure line
+      ok:   EXTRA_CMD [null] entry: failure line, no phantom row, exit 0
+      ok:   SYG_SESSION_CONTEXT_THRESHOLD=12k exits 2 with the message
+      ok:   SYG_SESSION_CONTEXT_THRESHOLD=-1 exits 2 with the message
+      ok:   SYG_SESSION_CONTEXT_THRESHOLD=5e5 exits 2 with the message
+      ok:   SYG_SESSION_CONTEXT_THRESHOLD=1.5 exits 2 with the message
+      ok:   SYG_SESSION_CONTEXT_THRESHOLD_FABLE=12k exits 2 with the message
+      ok:   SYG_SESSION_CONTEXT_THRESHOLD_FABLE=-1 exits 2 with the message
+      ok:   SYG_SESSION_CONTEXT_THRESHOLD_FABLE=5e5 exits 2 with the message
+      ok:   SYG_SESSION_CONTEXT_THRESHOLD_FABLE=1.5 exits 2 with the message
+      ok:   SYG_SESSION_CONTEXT_EXTRA_THRESHOLD=12k exits 2 with the message
+      ok:   SYG_SESSION_CONTEXT_EXTRA_THRESHOLD=-1 exits 2 with the message
+      ok:   SYG_SESSION_CONTEXT_EXTRA_THRESHOLD=5e5 exits 2 with the message
+      ok:   SYG_SESSION_CONTEXT_EXTRA_THRESHOLD=1.5 exits 2 with the message
+      ok:   a 20-digit threshold exits 2 with the 15-digit message
+      ok:   a 15-digit threshold is accepted
+      ok:   SYG_CONTEXT_THRESHOLD(_FABLE) are not read (flag_at stays 500000)
+      ok:   SYG_CONTEXT_THRESHOLD_FABLE is not read (flag_at stays 200000)
+      ok:   CLAUDE_PROJECTS_DIR wins over CLAUDE_CONFIG_DIR/projects
+      ok:   an empty CLAUDE_PROJECTS_DIR falls back to CLAUDE_CONFIG_DIR/projects
+      ok:   a string token count skips that reply; the older reply counts
+      ok:   a numeric model is left blank; the row keeps its tokens and flag
+      ok:   a session with no cwd has an empty folder, even inside a repo
+      ok:   non-string agent fields become blanks; the row is kept, the normal row unchanged
+      ok:   --help runs through the extra-knob block's last line
+      ok:   --help starts with session-context
+      ok:   usage error names session-context
+      ok:   '--json --flagged' exits 2: one mode at most
+      ok:   '--flagged --json' exits 2: one mode at most
+      ok:   '--json extra' exits 2: one mode at most
+      FAILURES above
+PASS  session-extract
+FAIL  session-log (exit 1)
+      ok:   list exits 0
+      ok:   list header names the local zone
+      ok:   list summary groups A+B by bridge id; archive dir absent is never silent
+      ok:   A: later custom-title beats ai-title; first prompt
+      ok:   A first/last in local time
+      ok:   C shows app=local
+      ok:   A turn count ignores the nested "type":"user" inside a tool input
+      ok:   list title masks a full uuid embedded in message-derived text
+      ok:   non-mineable-only transcript has no list row
+      ok:   malformed line warned once, not fatal
+      ok:   --since 2026-09-24 is local midnight (03:30Z out, 04:30Z in)
+      ok:   --since minute precision
+      ok:   --until rounds up through the stated minute (B's 05:00Z entry is in)
+      ok:   --since today (fixtures are dated)
+      ok:   --since yesterday --until yesterday
+      ok:   --project substring, case-insensitive
+      ok:   --app prefix
+      ok:   bad time exits 2 naming the forms
+      ok:   grep default role finds owner text
+      ok:   grep skips <system-reminder> text
+      ok:   grep --raw searches reminder text
+      ok:   grep matches decoded text (— written as \u2014 on disk)
+      ok:   queue enqueue hit is user[mid-turn]
+      ok:   --role agent finds assistant text
+      ok:   --role agent skips user text and thinking
+      ok:   type and timestamp come from the parsed entry, not the first raw token
+      ok:   nested "type":"user" does not make the entry a user turn
+      ok:   --max 0 exits 2
+      ok:   --role tool finds a Bash command
+      ok:   --role tool finds an errored tool result
+      ok:   no hits exits 1
+      ok:   -i ignores case
+      ok:   --max reports the hidden remainder
+      ok:   subagent files skipped by default
+      ok:   --subagents reads them as project/sub
+      ok:   subagent hits inherit the parent's bridge id for --app
+      ok:   --app still filters subagent hits
+      ok:   grep honours --since
+      ok:   grep snippet masks a full bridge id and uuid embedded in message text
+      ok:   grep snippet widens past a window boundary that lands mid-id
+      ok:   ledger appends archive: none too, never silent, before the archive dir exists
+      ok:   list summary counts a cloud-only and a partial (deduped) archive row
+      ok:   partial archive row's entries are exactly the 2 undeduped extras
+      ok:   archive row title is the file's own _title
+      ok:   index.tsv's title column is never shown, even though it has an entry for this cse id
+      ok:   duplicated archive event (same uuid as A's) is dropped: still 1 hit, the local one
+      ok:   duplicated archive event (same uuid as B's) is dropped too
+      ok:   grep finds the undeduped archive-only user event
+      ok:   grep finds the undeduped archive-only assistant event (timestamp from _created_at)
+      ok:   an event with only _created_at passes a --since its _created_at satisfies
+      ok:   --no-archive: no suffix at all
+      ok:   --no-archive: grep excludes archive hits
+      ok:   --project claude keeps archive rows only
+      ok:   --project claude still dedups using the FULL local uuid set, not a project-filtered one
+      ok:   --project alpha drops archive rows
+      ok:   a window matching the real timestamp still finds a row whose index is skewed 10 days later
+      ok:   a window matching only the skewed index (not the real timestamp) correctly excludes it
+      ok:   prefilter equivalence: fix the parser (1 hits)
+      ok:   prefilter equivalence: -i FIX THE PARSER (1 hits)
+      ok:   prefilter equivalence: dash — phrase (2 hits)
+      ok:   prefilter equivalence: foo\s+bar (1 hits)
+      ok:   prefilter equivalence: alpha beta (1 hits)
+      ok:   prefilter equivalence: (?i)kelvin (2 hits)
+      ok:   prefilter equivalence: -i risk (2 hits)
+      ok:   prefilter equivalence: joinedword (1 hits)
+      ok:   prefilter equivalence: multijoined (1 hits)
+      ok:   prefilter equivalence: (?:abc|xyz)def (1 hits)
+      ok:   prefilter equivalence: (ghi)?jkl (1 hits)
+      ok:   prefilter equivalence: mno(?=pqr) (1 hits)
+      ok:   prefilter equivalence: visible text (1 hits)
+      ok:   prefilter equivalence: "quoted" (1 hits)
+      ok:   pool path (POOL_MIN_BYTES=0) gives the same output as the in-process path
+      ok:   --raw keeps the reminder block, so joinedword is not found
+      ok:   fold self-check: exactly four non-ASCII codepoints fold onto [A-Za-z0-9] under IGNORECASE
+      ok:   prefilter: --scan-stats decodes fewer lines (4) than it reads (33)
+      ok:   --no-prefilter decodes every known-type (and untyped) line: 31
+      ok:   prefilter keeps the bridge line: --app still finds the hit
+      ok:   --app with another id finds nothing
+      ok:   history-only phrase is found (default role), role history, project slug maps every non-alnum char to -
+      ok:   --no-history finds nothing
+      ok:   SYG_SESSION_LOG_HISTORY=off finds nothing
+      ok:   SYG_SESSION_LOG_HISTORY reads another file
+      ok:   the knob replaces the default history file
+      ok:   text only in pastedContents.1.content is found (a contentHash-only entry is skipped)
+      ok:   history is searched only for --role user or all
+      ok:   --role all searches history
+      ok:   --app excludes history
+      ok:   --project matches the history slug
+      ok:   --project filters history
+      ok:   --until uses the history timestamp
+      ok:   an unparseable history line that passes the prefilter is counted and warned
+      ok:   an unparseable line the prefilter skips is not counted
+      ok:   history dedup: same session 1 s from a transcript hit is dropped; 10 s away, no transcript hit, or another session is reported
+      ok:   corpus-only phrase found, labelled mined-corpus with <path in root>:<line>; a symlinked file is not followed
+      ok:   a per-project mined-corpus root is labelled <project>/mined-corpus
+      ok:   corpus is searched for every --role
+      ok:   --no-corpus excludes the corpus
+      ok:   SYG_SESSION_LOG_CORPUS=off excludes the corpus
+      ok:   --app excludes the corpus
+      ok:   a corpus file with a NUL byte in its first 8 KB is skipped
+      ok:   --project filters corpus roots by label
+      ok:   --until uses the corpus file's mtime
+      ok:   SYG_SESSION_LOG_CORPUS: colon-separated glob entries, labelled by their last two path parts
+      ok:   the corpus knob replaces the default roots
+      ok:   final line: history: not found and corpus: no roots
+      ok:   final line: today's exact form with both sources excluded
+      ok:   final line: an enabled source with no hits reports 0
+      ok:   ambiguous prefix exits 2 listing candidates
+      ok:   ambiguous mark wrote nothing
+      ok:   8-char prefix resolves; start/end are the first/last entries
+      ok:   ledger created with its header
+      ok:   ledger row has full ids and ISO UTC
+      ok:   minute-precision mark accepted
+      ok:   note tabs/newlines become spaces
+      ok:   minute-precision TO covers the entry at HH:MM:30
+      ok:   a filtered-out on-disk transcript's mark is not an orphan
+      ok:   unknown full id exits 2 with id8 only
+      ok:   malformed cse_ id exits 2 naming the shape
+      ok:   note form feed becomes a space
+      ok:   FROM > TO exits 2
+      ok:   unknown lens exits 2
+      ok:   mark FROM > TO catches start vs an early TO
+      ok:   start/end refused for a cse_ target
+      ok:   unknown transcript exits 2
+      ok:   --lens owner,agent writes and echoes two rows
+      ok:   cse_ target records transcript -
+      ok:   ledger exits 0
+      ok:   ledger header says UTC
+      ok:   A owner: mined
+      ok:   B owner: gaps with exact entry bounds
+      ok:   A, B, C, and all three archive rows agent: unmined
+      ok:   groups: app header and local header
+      ok:   BRIDGE's archive row joins A/B's app group, deduped entries only
+      ok:   the cloud-only archive row gets its own app group
+      ok:   aged-out transcript mark shown
+      ok:   cloud mark shown under its app group
+      ok:   malformed ledger line warned, rest rendered; a form feed inside a row does not split it
+      ok:   the hand row with a form feed is applied
+      ok:   non-mineable-only transcript has no ledger row
+      ok:   ledger summary counts include archive rows (SKEW's own group too)
+      ok:   --app shows the matching cloud mark only
+      ok:   --since hides marks that end before the window, and the archive rows too (dated before it)
+      ok:   an on-disk transcript outside the window is not an orphan even when its mark overlaps the window (SKEW's real timestamp is inside this window too)
+      ok:   --unmined --lens owner hides A and other lenses
+      ok:   ledger honours --project (archive rows excluded too)
+      ok:   filtered-out on-disk transcripts' marks are not orphans
+      ok:   cloud-only archive row starts unmined in its own app group
+      ok:   start/end resolve to the archive row's first/last event (after dedup)
+      ok:   the cse mark is applied as coverage, not shown as an orphan
+      ok:   stats --json parses
+      ok:   four lanes keyed by (model, id prefix); <synthetic> and the subagent file are not groups
+      ok:   replies per lane; the split gen- reply counts once; an assistant entry after --until is not counted
+      ok:   split reply tokens deduped by (id, requestId): out 40, not 45
+      ok:   input and cache fields are per-key maxima, not sums
+      ok:   errors follow their tool_use's driver (run.sh-form hook, classifier denial, edit-miss on opus though an openrouter reply came last); a uuid in a classifier reason is masked to 8 chars
+      ok:   classifier-unavailable and Exit code land on the openrouter lane
+      ok:   project-hook-form block names the hook (pr-body-ref-gate) on the zai lane
+      ok:   an error whose tool_use predates --since goes to that tool_use's driver (not the zai reply before it); a result with no tool_use_id is not matched to an id-less tool_use (previous driver)
+      ok:   owner turns (text and a <command-name> slash command, not the <task-notification> user entry) count under the next reply's driver (glm)
+      ok:   task-notification enqueue is tagged, plain enqueue is plain
+      ok:   SYG_ALLOW_RM= prefix counted once under its driver
+      ok:   hook block then the same tool in the next reply = retried; a different tool = moved_on (a same-name sibling call in the blocked message does not count); all three keys always present
+      ok:   --subagents adds the subagent file under a /sub key
+      ok:   a subagent file's user entries (dispatch prompts) are not owner turns
+      ok:   text table: opus row, a class row, a retry row and the summary
+      ok:   --by session shows the 8-char id, never the full id
+      ok:   --by slug groups by project and driver
+      ok:   --by slug with a 2-char project keeps header and data aligned (min width = header word)
+      ok:   command hook <N> blocks are named by banner title (rule lines skipped, em dash, colon and dash cuts, underscores to dashes); a rules-only body falls back to the index
+      ok:   retries keys carry the same names as the error classes
+      ok:   a shared (message.id, requestId) under two drivers counts each driver's output_tokens separately (7 and 9)
+      ok:   an empty window exits 1 with 0 groups, 0 transcripts
+      ok:   list --paths-to writes the full paths, and prints the paths: line after the summary
+      ok:   paths count matches the summary's transcript count (archive rows excluded)
+      ok:   an unwritable --paths-to exits 2 with a one-line message, no traceback
+      ok:   no full transcript id, message id or uuid fragment past id8 in any stats output
+      ok:   (leak check positive control: the masked uuid does appear)
+      ok:   extract-due: default 30d window, fresh mtimes exit 0 with header only
+      ok:   extract-due: transcript at age >= window-7 with no extract exits 1 with owner+agent missing rows only
+      ok:   extract-due purpose canary: same transcript mutated to age < window-7 exits 0 printing no rows
+      ok:   extract-due --within N widens the edge
+      ok:   extract-due --within < 0 exits 2
+      ok:   extract-due reads cleanupPeriodDays from settings.json (25d < 45-7 exits 0)
+      ok:   extract-due with settings window 45d prints row at 40d
+      ok:   extract-due honors CLAUDE_CONFIG_DIR over HOME/.claude (40d < 50-7 exits 0)
+      ok:   extract-due cleanupPeriodDays=true falls back to window 30d (default)
+      ok:   extract-due cleanupPeriodDays=false falls back to window 30d (default)
+      ok:   extract-due cleanupPeriodDays=0 falls back to window 30d (default)
+      ok:   extract-due cleanupPeriodDays=-5 falls back to window 30d (default)
+      ok:   extract-due hides fresh owner (<1h gap) and reports stale agent (stale by 2d)
+      ok:   extract-due reports hours when gap is in [1h, 24h) (stale by 5h)
+      ok:   extract-due exits 0 when both extracts are fresh
+      ok:   extract-due groups rows by slug
+      ok:   extract-due --lens owner filters to owner
+      ok:   extract-due --since exits 2
+      ok:   extract-due --until exits 2
+      ok:   extract-due --unmined exits 2
+      ok:   ledger --within without --extract-due exits 2
+      ok:   extract-due --lens procedure exits 2
+      ok:   extract-due skips owner lens when transcript holds only assistant entries
+      ok:   extract-due: trailing tool_result user entry does not make owner stale; agent evaluated per its own predicate
+      ok:   extract-due: tool_use-only assistant tail with --- <ts> stub after last === keeps agent fresh
+      ok:   extract-due: extract file with no === or --- headers is still missing
+      ok:   claim canary: default ledger output is byte-identical
+      ok:   asks exits 0 and emits 15 deduped rows across local + archive
+      ok:   asks --rows matches default row output
+      ok:   asks auq row: joins questions with ' | ', classifies prod-deploy, skips non-owner entries for wait_s=60
+      ok:   asks bang row: bang takes precedence over proseask on same block, pairs with mid-turn enqueue (wait_s=45)
+      ok:   asks deny row: strips reminder, masks ids, classifies scratch-delete; a deny is a block event, not a waiting ask - even followed by an owner turn it carries no wait_s and expired=0
+      ok:   asks proseask row: unanswered in same transcript has empty wait_s and expired=1 (no cross-transcript pairing)
+      ok:   asks auq row: input.question fallback (no questions list) emits one row with the question text
+      ok:   asks auq row: tool_result answer with the matching tool_use id resolves at the answer (wait_s=40), not the later plain owner turn (would be 60)
+      ok:   asks auq row: ERROR tool_result for the same tool_use id does not resolve - the owner never answered (empty wait_s, expired=1)
+      FAIL: asks row 8: pre=Projects-beta	cccccccc	2026-09-25 03:00	proseask	other	120	0	text len=402
+      ok:   asks second force-push proseask row (wait_s=30)
+      ok:   asks archive row: _created_at-only ask carries no real clock, is never paired (empty wait_s, expired=1); archive dup of a local uuid stays suppressed
+      ok:   asks archive row: locally-duplicated owner turn still resolves the ask (wait_s=30) while the duplicate event itself stays suppressed
+      ok:   asks archive row answered by a _created_at-only owner entry: no real clock on the answer, the ask stays pending with no later real-clock event to pair (empty wait_s, expired=1; not the clock-mixed 30)
+      ok:   asks deny row: a genuine denial whose text mentions 'rate limited' in the COMMAND still emits (the availability guard needs 'temporarily unavailable' first) and stays wait-less even with an owner turn right after
+      ok:   asks proseask row: an isCompactSummary user entry between ask and owner turn is not an owner turn - the wait resolves at the real turn (360), not at the summary (would be 300)
+      ok:   asks proseask row: an ask followed only by a compaction summary never resolves (empty wait_s, expired=1)
+      ok:   asks ignores thinking blocks, >600-char deny tail, non-error tool_result, and subagent files
+      ok:   asks proseask needs a destructive/cleanup/merge keyword: 'Shall I reword the paragraph?' is an ordinary question and emits no row
+      ok:   asks proseask word boundaries: 'Can you confirm the plan?' matches no keyword ('rm' inside 'confirm' has no word boundary) and emits no row
+      ok:   asks proseask word boundaries: 'Should I perform the migration?' matches no keyword ('rm' inside 'perform') and emits no row
+      ok:   asks proseask word boundaries: 'Is this an emergency?' matches no keyword ('merge' inside 'emergency') and emits no row
+      ok:   asks proseask word boundaries: 'Want me to inform the team?' matches no keyword ('rm' inside 'inform') and emits no row
+      ok:   asks deny skips classifier-availability retry noise and bare-classifier echo text
+      ok:   asks --raw keeps <system-reminder> text while still masking ids
+      ok:   asks --no-text sets privacy=structural, empties text column, preserves categories
+      ok:   asks --no-archive drops archive rows
+      ok:   asks --project claude keeps archive rows only and still dedups against full local uuid set
+      ok:   asks --summary prints sorted kind*category aggregate table plus TOTAL instead of rows; deny rows carry no wait so they sit out unanswered/expired/median/max entirely
+      ok:   asks --summary with only unanswered rows leaves median_wait/max_wait empty
+      ok:   asks --json emits rows, summary and total with null for unknown wait_s
+      ok:   asks --json --no-text sets text=null and unknown median_wait/max_wait=null
+      ok:   asks --kinds filters comma-separated kinds
+      ok:   asks --category filters comma-separated categories
+      ok:   asks --max caps printed rows and warns 'N more suppressed' to stderr
+      ok:   asks --max never caps --summary and emits no suppression warning
+      ok:   asks --max --json caps rows only, leaving summary and total uncapped
+      ok:   asks with no matching rows exits 1
+      ok:   asks unknown --kinds exits 2
+      ok:   asks unknown --category exits 2
+      ok:   asks --summary --json conflict: the output flags are mutually exclusive, exit 2
+      ok:   asks --rows alone stays valid (the explicit default form)
+      ok:   asks --max 0 exits 2
+      ok:   no full transcript/bridge/archive id in any output
+      ok:   (leak check positive control: the short app id does appear)
+      ok:   (leak check positive control: the short archive cse id does appear)
+      ok:   --help exits 0 with Usage, asks and --extract-due notes, mutually exclusive asks output flags
+      ok:   verb -h exits 0 with Usage
+      ok:   unknown verb exits 2
+      ok:   grep without a pattern exits 2
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-name-lint
+FAIL  statusline (exit 1)
+      ok:   routed: z.ai segment renders api pcts + reset arrows
+      ok:   routed: 5h pct is red at 95
+      ok:   routed: wk pct is yellow at 59
+      ok:   routed: z.ai label wears the brand blue (#0B7FFF)
+      ok:   routed, api dead: local-est fallback renders
+      ok:   unrouted: same template, both reset arrows
+      ok:   unrouted: same traffic lights (red 83, yellow 56)
+      ok:   unrouted: fable cap from the oauth cache
+      ok:   no rate_limits: no window segment
+      ok:   sanity: model name renders
+      ok:   effort: exact modelSettings match renders, no drift hint
+      ok:   effort: [1m] suffix matches LONGEST prefix (glm-5.3-flash, not glm-5.3)
+      ok:   effort: drift vs stored intent is red with →hint
+      ok:   effort: model absent from map = no opinion, plain render
+      ok:   effort: xhigh boost renders magenta, never flagged drift
+      ok:   cost: yellow from $50 (color on the dollars)
+      ok:   cost: session keyword labeled $60.00
+      ok:   cost: yellow carries the keyword too
+      ok:   cost: session keyword present, base renders plain, not bold
+      ok:   gradient: glm-5.3 opens gold
+      ok:   gradient: glm flash opens lime
+      ok:   gradient: Sonnet 5.5 opens 223;120;90
+      ok:   gradient: Mistral Large opens 255;112;0
+      ok:   gradient: gemini-2.5-pro opens 140;180;250
+      ok:   gradient: GPT-5 opens 16;163;127
+      ok:   gradient: deepseek-v3 opens 77;107;254
+      ok:   gradient: kimi-k2 opens 120;100;250
+      ok:   gradient: qwen-3 opens 120;100;250
+      ok:   gradient: SomeModel opens 255;255;255
+      ok:   syg: newer manifest renders yellow ⬆
+      ok:   syg: any seyag@<marketplace> registry key reads
+      ok:   syg: a registry holding only a non-seyag key hides the segment
+      ok:   syg: equal renders plain gray, no nudge
+      ok:   syg: unreadable manifest hides the segment
+      ok:   syg: directory-marketplace mode renders plain at repo version
+      ok:   syg: directory-marketplace path with a trailing slash still matches
+      ok:   syg: a string-valued source entry does not break directory mode
+      ok:   syg: a symlinked marketplace path matches
+      ok:   syg: a marketplace path with a .. segment matches
+      ok:   syg: string-prefix directory marketplace (no / boundary) keeps the nudge
+      ok:   syg: unrelated directory marketplace keeps the nudge
+      ok:   syg: no override resolves the manifest next to the script
+      ok:   cc: newer staged version escalates the whole block, arrow attached
+      ok:   cc: running newest renders the calm gray form, no arrow
+      ok:   ctx: fresh session renders honest 0
+      ok:   ctx: desync zero renders cached last-known-good
+      ok:   order: vendor -> cost -> work-state -> SYG tail
+      ok:   openrouter cold: plain gray host label, no dollars, no quota
+      ok:   openrouter warm: brand-yellow label, $15.23 from the pinned shape, no pct in segment
+      ok:   openrouter malformed: degrade to the plain gray label
+      ok:   openrouter zero: degrade, no fake balance
+      ok:   openrouter negative: degrade, no fake balance
+      ok:   openrouter sub-cent: degrade, no fake $0.00
+      ok:   openrouter no-token: warm cache degrades to gray, stale balance hidden
+      ok:   breadth: evil-z.ai.example.com renders the honest host label
+      ok:   breadth: api.anthropic.com.evil.com renders the honest host label
+      ok:   breadth: empty base_url falls through to the Anthropic windows
+      ok:   host: api.anthropic.com:443 routes to the Anthropic lane, plan segment present
+      ok:   host: HTTPS://API.Z.AI routes to the z.ai lane
+      ok:   host: userinfo stripped, label unknown.host, credential absent
+      ok:   cwd: $HOME-prefixed sibling ($HOME + 2) keeps its full path, no ~
+      ok:   cwd: a path under $HOME/ shortens to ~/x/
+      ok:   join: CC and SYG nudges render yellow ⬆ in one line
+      ok:   git: statusline exports GIT_OPTIONAL_LOCKS=0 (3 git calls recorded)
+      ok:   api-key lane: SYG_CREDIT_LEDGER unset -> 'platform.claude.com' label alone, no ledger
+      ok:   api-key lane: grants -> ivory label, green '$199.00 est (exp 10-21, 13d)', no px, no meters, no fleet segment
+      ok:   api-key lane: <=2 days left -> '1d' in red
+      ok:   api-key lane: no grants -> gray 'platform.claude.com $12.30 spent est'
+      ok:   api-key lane: spend beyond grants -> magenta 'over $3.00 est'
+      ok:   api-key lane: grant without expiry -> '$48.00 est', no (exp text
+      ok:   api-key lane: exhausted expiring grant + non-expiring remainder -> no (exp text
+      ok:   lane: API key, no base URL -> ivory 'platform.claude.com', no plan meters
+      ok:   lane: no API key -> ivory 'claude.ai' label then plan meters
+      ok:   lane: plan lane without rate_limits -> the 'claude.ai' label alone
+      ok:   lane: env OpenRouter URL + empty API key -> openrouter label, no Anthropic labels, no meters
+      ok:   lane: process-env base URL (openrouter) wins over settings.json (z.ai)
+      ok:   lane: API key set but env base URL is z.ai -> z.ai lane, no Anthropic label
+      ok:   z.ai lane: zai-usage silent -> the z.ai label alone
+      ok:   z.ai lane, no override: the sibling zai-usage runs, not $HOME/.local/bin's
+      ok:   z.ai lane: SYG_STATUSLINE_ZAI_USAGE decides which zai-usage runs
+      ok:   z.ai lane: the statusline calls 'zai-usage --json --bg'
+      ok:   lane: SYG_CREDIT_WHEN matches -> 'platform.claude.com', no plan meters
+      ok:   lane: SYG_CREDIT_WHEN mismatch with a non-empty key -> plan lane 'claude.ai'
+      ok:   fleet row 1 (dust hidden): $0.05 at week 20 / 30d and at week 80 / 3d -> no segment
+      ok:   fleet row 2 (zero and negative hidden): $0.00, -$0.06 and cached -$3.21 under week 80 -> no segment
+      ok:   fleet row 3 (direct-low shown): $187.50, 13d expiry, week 75 -> gray 'platform.claude.com $187.50 est' after claude.ai, before session
+      ok:   fleet: z.ai lane + both vars + week 75 -> segment after the z.ai segment
+      ok:   fleet row 4 (near-expiry shown): $187.50, week 20, days_left 7 -> gray 'platform.claude.com $187.50 est'
+      ok:   fleet row 5 (healthy-with-direct-open hidden): $187.50, week 74, days 8 -> no segment
+      ok:   fleet purpose canary: $187.50 with SYG_CREDIT_DUST_FLOOR_USD=200 (week 74, days 8) -> no segment
+      ok:   fleet row 6 (stale/missing/corrupt usage cache hidden): week 80 past 120s TTL, missing or unparseable -> no segment
+      ok:   fleet row 6b (unrefreshed stale cache stays stale): stale week 80 re-rendered after a no-op refresh -> no segment
+      ok:   fleet row 6c (failed refresh stays debounced): 1 curl call across 2 renders inside TTL, segment stays hidden
+      ok:   fleet floor env: SYG_CREDIT_DUST_FLOOR_USD=0.25 hides $0.20, =0.05 shows $0.10, invalid falls back to 0.15
+      ok:   fleet: expired-only grants -> no segment
+      ok:   fleet: SYG_CREDIT_GRANTS unset -> no segment
+      ok:   balance cache: written on a miss, reused on a key match, missed after the ledger mtime changes
+      ok:   balance cache: older than 60s -> recomputed despite a matching key
+      ok:   balance cache: an anchor file written or removed inside 60 s is a miss ('$187.50 est' -> '$77.00 est' -> '$187.50 est')
+      ok:   fleet provider-exact: admin key in the render env -> gray 'platform.claude.com $190.71', no est, no px
+      ok:   fleet settle window (default): ledger $12.50 > provider $9.29 on as_of -> gray 'platform.claude.com $187.50 est', not cached '$190.71'
+      ok:   balance cache: keyed and keyless renders keep separate entries (keyless -> '$187.50 est', keyed -> '$190.71')
+      ok:   balance cache: SYG_CREDIT_ADMIN_KEY_CMD and keyless renders use different cache keys (line 1 differs, '$187.50 est' vs '$190.71')
+      ok:   balance cache: another SYG_CREDIT_ADMIN_URL keeps a separate entry
+      ok:   balance cache: a failing SYG_CREDIT_ADMIN_KEY_CMD renders the ledger estimate ('$187.50 est'), caches the estimate JSON, and a succeeding command after it is provider-exact again
+      ok:   api-key lane provider-exact: '$189.71 (exp 10-21, 13d)', no est, no px
+      ok:   api-key lane provider-exact overage: magenta 'over $12.29', no est, no px
+      ok:   api-key lane provider-exact zero: red '$0.00', no est, no px
+      ok:   provider failure: the fetch is attempted and both lanes fall back to the estimate ('$187.50 est', '$199.00 est (exp 10-21, 13d)')
+      ok:   precedence: env OpenRouter URL beats settings.json z.ai with both set, no rate_limits
+      ok:   env token: OpenRouter balance renders from the process-env token
+      ok:   wrap W1: COLUMNS under the setting -> rows, context leads row 1, dir on a later row, none empty, rows fit the budget
+      ok:   wrap W2: COLUMNS above the setting -> one line
+      ok:   wrap W3: setting unset -> one line
+      ok:   wrap W4: width unset -> one line
+      ok:   wrap W5: width between the line and the setting -> one line
+      FAIL: wrap W6: 0% (1k) · X · claude.ai 5h: 83% (→17:49) wk: 56% (→Sun 06:00) fable: 89% · session $0.00 · /tmp/
+      ▲0/▼0 · SYG: 0.3.19⬆
+      ok:   wrap W7: a segment wider than the budget keeps its own overflowing row, untruncated
+      FAIL: wrap W8: width 226: 0% (1k) · X · claude.ai 5h: 83% (→17:49) wk: 56% (→Sun 06:00) fable: 89% · session $0.00 · /tmp/a-directory-name-long-enough-to-push-the-whole-statusline-past-two-hundred-visible-columns/ · ▲0/▼0
+      SYG: 0.3.19⬆
+      ok:   wrap W9: a line within the budget, COLUMNS over the setting -> one line
+      ok:   wrap W10: setting unset, line over the budget -> one line (opt-in kept)
+      ok:   wrap W11: LC_ALL=C, a fitting line -> one row (codepoints, not bytes)
+      ok:   debug D1: flag on, nothing set -> cols= and wrap=off
+      ok:   debug D2: the suffix reports cols, fit and the setting
+      ok:   debug D3: flag unset -> no suffix
+      ok:   extra: SYG_STATUSLINE_EXTRA_USAGE=0 -> segment absent, plan windows intact
+      ok:   extra: the same cache without the toggle still renders the segment
+      ok:   extra: $12.34 of a $50 budget -> green 'extra: $37.66 left'
+      ok:   extra: $60 over a $50 budget -> red 'extra: over $10.00'
+      ok:   extra: no budget -> gray 'extra: $7.50 used'
+      ok:   extra: spend_limit_reached at week >= 100 -> red 'extra: off'
+      ok:   extra: disabled_reason at week >= 100 -> red 'extra: off' even with is_enabled false
+      ok:   extra: the gate passes enabled+reason under the limit, so the display shows the balance, not off
+      ok:   extra: enabled with spend_limit_reached missing -> segment absent (fail-closed)
+      ok:   extra: disabled with no spend -> segment absent, plan windows intact
+      ok:   extra: an invalid budget falls back to the used-only shape
+      ok:   extra: malformed cache -> segment absent, exit 0, no stderr
+      ok:   extra: enabled with spend at week < 100 -> shown (the OR arm)
+      ok:   extra: the segment renders before the plan windows (offset of 'extra:' < offset of '5h:')
+      ok:   extra: a toml budget read fresh wins over the stale env (200 - 12.34, not 150 - 12.34)
+      ok:   extra: used_usd_at_anchor anchors the spend (200 - (62.34 - 50) = 187.66)
+      ok:   extra: an invalid toml number falls through to the env budget
+      ok:   extra: a missing toml file falls back to the env budget, not used-only
+      ok:   extra: used below the anchor drops the budget to used-only, env not consulted (stale toml)
+      ok:   extra: budget 0 with spend -> the over shape wins at b=0
+      ok:   extra: 62% of the budget left-shape renders yellow
+      ok:   extra: 82% of the budget left-shape renders red
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+FAIL  worker-sandbox (exit 1)
+      ok:   a bad tree mode refuses (125) naming the rule, nothing runs
+      ok:   a tree with a forged gitfile refuses (125) via worker-tree-check; nothing ran
+      ok:   W1 control: no-flag worker-tree-check passes swapped sibling and git status runs its fsmonitor
+      ok:   W1: SYG_WORKER_SANDBOX_REPO refuses swapped sibling (125), fake claude never starts
+      ok:   W2: SYG_WORKER_SANDBOX_REPO naming a missing directory refuses (125)
+      ok:   W2b: legitimate linked worktree passes SYG_WORKER_SANDBOX_REPO=$M tree check
+      ok:   W2c: linked worktree of M refused when SYG_WORKER_SANDBOX_REPO names another repo (125)
+      ok:   W2d: inherited SYG_GATE_SANDBOX_REPO refuses swapped sibling before host git runs (125)
+      ok:   W2e: inherited SYG_GATE_SANDBOX_REPO naming a missing directory refuses (125) naming SYG_GATE_SANDBOX_REPO
+      ok:   W3: --settings path containing '->' refuses (125) naming colon or '->'
+      ok:   no pasta: the worker profile refuses (125)
+      ok:   no ip: the worker profile refuses (125)
+      ok:   no bwrap: the worker profile refuses (125) naming bwrap
+      ok:   --print-wall: fixture host gives exactly the expected wall (12 prefixes)
+      ok:   --print-wall: SYG_GATE_SANDBOX_WALL extras are in the set
+      ok:   --print-wall refuses (125) a keyword in SYG_GATE_SANDBOX_WALL, printing nothing
+      ok:   --print-wall accepts v4 and v6 CIDRs and a bare address (the prefix length's range is the kernel's)
+      ok:   --print-wall refuses (125) the malformed wall entry [a.b.c.d]
+      ok:   --print-wall refuses (125) the malformed wall entry [10.0.0.0/8;x]
+      ok:   --print-wall refuses (125) the malformed wall entry [1.2.3]
+      ok:   --print-wall refuses (125) the malformed wall entry [fd00::g]
+      ok:   --print-wall refuses (125) when ip fails on [route show]
+      ok:   --print-wall refuses (125) when ip fails on [-6 route show table all]
+      ok:   --print-wall refuses (125) when ip fails on [-4 route show table local]
+      ok:   a worker launch refuses (125) when the host's routes can't be read
+      ok:   --print-wall refuses (125) when the local table lacks 127.0.0.1
+      ok:   a worker launch refuses (125) when the local table lacks 127.0.0.1
+      ok:   a bwrap without --size refuses (125) naming >= 0.10
+      ok:   tun missing: the worker profile refuses (125) before pasta runs
+      ok:   tun dir: the worker profile refuses (125) before pasta runs
+      ok:   a read-writable tun passes the check and pasta runs
+      FAIL: bad wall entry: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: malformed wall entry: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: --check failed: gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it
+      FAIL: pasta dns warning: rc=125 err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: W4 legit worktree with repo anchor: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: exit or argv: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: inherited fd: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: write walls: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: ro tree: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      note: /home/cloudtest/.claude/settings.json isn't on this host, so its row is only the fixture's
+      note: /run/user/30033 isn't on this host, so its row is only the fixture's
+      FAIL: hidden: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: masking: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: symlinked .claude: rc=125 err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      ok:   a symlinked .git refuses (125) via worker-tree-check
+      FAIL: symlinked .git in gate-sandbox: rc=125 out=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: planted node_modules: rc=125 out=[]
+      FAIL: planted node_modules in main checkout: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: main checkout node_modules: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: inner PATH: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it] ran=
+      Traceback (most recent call last):
+        File "<string>", line 3, in <module>
+          s = socket.socket(socket.AF_INET6); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        File "/usr/local/lib/python3.13/socket.py", line 233, in __init__
+          _socket.socket.__init__(self, family, type, proto, fileno)
+          ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      OSError: [Errno 97] Address family not supported by protocol
+      /home/cloudtest/cloud/repo/tests/worker-sandbox.probe.sh: line 484: ip: command not found
+      FAIL: host addresses: control=[] rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: wall knob live: rc=125 ms=117 out=[] ctl=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it
+      gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it
+      FAIL: wall routes: rc=125 missing=[] expected=[] out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: undo the wall: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: worker env knob: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: old worker env name: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: empty worker PATH: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: custom worker PATH: rc=125 out=[] want=[/run/worker/bin:/opt/x:/usr/bin:/bin] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      SKIP: this host is offline, so internet from inside wasn't checked
+      FAIL: gate-lock free: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: gate-lock shared: rc=125 out=[]
+      FAIL: light gate-lock free under heavy lock: host_light=[/tmp/tmp.jomigFDkuH/gate.light.lock] rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      FAIL: light gate-lock shared: rc=125 out=[] err=[gate-sandbox: ip (iproute2) not found; the worker profile walls host addresses with it]
+      pass=32 fail=29
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+FAIL  zai-usage (exit 1)
+      ok:   api: --sweep caches source=api with rounded pcts
+      ok:   api: --json prints the cache
+      ok:   api: --line prints '5h: N% (→HH:MM) wk: N% (→Ddd HH:MM)'
+      ok:   alias: bin/zai-spend is a relative symlink to zai-usage and prints the same --line
+      ok:   key: key file beats a z.ai env and z.ai settings -> fixture-keyfile
+      ok:   key: the template's PASTE- placeholder is skipped -> fixture-env
+      ok:   key: key file beats the keys store -> fixture-keyfile
+      ok:   key: no key file: the keys store beats a z.ai env -> fixture-store
+      ok:   key: no key file, no env: the keys store beats z.ai settings -> fixture-store
+      ok:   key: a failing keys store falls through to the z.ai env -> fixture-env
+      ok:   key: a keys store answering exit 0 with nothing falls through -> fixture-env
+      ok:   key: a stalled keys store is killed and falls through -> fixture-env
+      ok:   key: a stalled keys store's grandchild is killed with it -> fixture-env
+      FAIL: key: grandchild 22463 still running
+      ok:   key: a grandchild escaping the kill and holding stdout does not hang the lookup -> fixture-env
+      ok:   key: an escaped stdout-holder was alive yet zai-usage finished in 1085 ms
+      ok:   key: a non-UTF-8 keys answer falls through -> fixture-env
+      ok:   key: keys gets its own lock-wait and decrypt budgets -> fixture-budgeted
+      ok:   key: a malformed ZAI_USAGE_KEYS_KILL_S keeps the default -> fixture-store
+      ok:   key: a nan ZAI_USAGE_KEYS_KILL_S keeps the default -> fixture-store
+      ok:   key: an ambient ZAI_AUTH_TOKEN reaches keys get and wins there -> fixture-ambient
+      ok:   key: the PASTE- placeholder key file falls through to the store -> fixture-store
+      ok:   key: key file present: the store is not asked -> fixture-keyfile
+      ok:   key: the key file path never runs keys
+      ok:   key: default keys path resolves beside the real script through a symlink
+      ok:   key: no key file: a z.ai-routed env beats settings -> fixture-env
+      ok:   key: no key file, no env: z.ai settings -> fixture-settings
+      ok:   key: an env token routed to openrouter.ai is not sent; z.ai settings' is -> fixture-settings
+      ok:   key: openrouter.ai env and openrouter.ai settings -> nothing sent, local fallback
+      ok:   key: a lookalike z.ai.evil.invalid env -> nothing sent, local fallback
+      ok:   key: no openrouter token in the last request log
+      ok:   key: anthropic-direct (no route env, empty settings): the keys store still answers -> fixture-store
+      ok:   --json --bg: a stale cache prints at once (58 ms), not waiting on a slow keys store
+      ok:   --json --bg: the detached sweep refreshed the cache after printing
+      ok:   --bg --json: the flag works in either order (110 ms)
+      ok:   --json (no --bg): a stale cache refreshes in the foreground (2087 ms)
+      ok:   --models: 'name: NM tok' per model, then the total line
+      ok:   local: unreachable API on an empty dir caches source=local
+      ok:   local: line tagged 'local est', exit 0
+      ok:   state: v3 -> v4, calW anchor kept, old file entries dropped
+      ok:   state: stale cache rebuilt, the kept anchor still yields week_pct
+      ok:   scan: glm-5.3 x2 (500 tok) main, glm-5.3-flash x1 (35 tok) flash, 1 prompt, Claude skipped
+      ok:   scan: off-peak weights 1.0/0.4 -> 2.4 winv
+      ok:   scan: peak weights 3.0/1.2 -> 7.2 winv
+      ok:   peak: Beijing weekday 14:30 is peak -> 3 winv
+      ok:   peak: Beijing weekday 22:00 (14:00 UTC) is off-peak -> 1 winv
+      ok:   calibrate: calW/cal5 anchor the scan's winv, --reset lands in state
+      ok:   calibrate: cache gains week_pct/five_hour_pct derived from winv
+      ok:   calibrate: no calW while another holder has the sweep lock
+      ok:   calibrate: lock released -> calibrate completes, calW lands
+      ok:   bad shape (percentage missing): exits 0 with no traceback, no earlier cache falls to local
+      ok:   bad shape (percentage null): exits 0 with no traceback, no earlier cache falls to local
+      ok:   bad shape (percentage string): exits 0 with no traceback, no earlier cache falls to local
+      ok:   bad shape (JSON list reply): exits 0 with no traceback, no earlier cache falls to local
+      ok:   bad shape (nextResetTime null): succeeds with source=api and reset 0, no traceback
+      ok:   bad poll after 95/96: keeps source=api, 95/96 and old as_of, and cache mtime moves
+      ok:   bad poll with API cache > 1800s old: falls to local
+      ok:   bad shape (400-digit percentage): exits 0 with no traceback, falls to local
+      ok:   bad shape (400-digit nextResetTime): source=api, reset 0, and --line exits 0 with no traceback
+      ok:   bad shape (percentage -5): exits 0 with no traceback, falls to local
+      ok:   bad shape (400-digit as_of in API cache with failing poll): exits 0 with no traceback, falls to local
+      ok:   --calibrate 0: rc 2, usage line, state unwritten
+      ok:   --calibrate 40 0: rc 2, usage line, existing state unchanged
+      ok:   state with calW.pct 0: --sweep and --json exit 0 without ZeroDivisionError
+      ok:   --calibrate 40 with a prior cal5 in state: exits 0
+      ok:   --calibrate 40 with live API answering: rc 2, message printed, state unwritten
+      ok:   --calibrate 40 with 10m-old API cache and failing API: exits 0, calW lands with numeric winv, cache source is local
+---
+137 passed, 8 failed (of 145)
