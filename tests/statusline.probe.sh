@@ -20,6 +20,7 @@ SL="${STATUSLINE_BIN:-$REPO/plugins/seyag/bin/statusline}"
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
+char_len() { local -x LC_ALL=C.UTF-8; printf '%s' "${#1}"; }
 
 h=$(mktemp -d)
 trap 'rm -rf "$h"' EXIT
@@ -993,7 +994,7 @@ jq 'del(.env.ANTHROPIC_BASE_URL)' "$h/.claude/settings.json" > "$h/.claude/setti
 out=$(strip <<< "$(PROBE_COLUMNS=90 PROBE_WRAP=120 render "$lane_in")")
 rest=$(tail -n +2 <<< "$out")
 wide=0
-while IFS= read -r r; do [ "${#r}" -le 90 ] || wide=1; done <<< "$out"
+while IFS= read -r r; do [ "$(char_len "$r")" -le 90 ] || wide=1; done <<< "$out"
 [ "$(wc -l <<< "$out")" -ge 2 ] && grep -Eq '^[0-9]+%' <<< "$(head -n 1 <<< "$out")" \
     && grep -qF '/tmp/' <<< "$rest" && ! grep -q '^$' <<< "$out" && [ "$wide" = 0 ] \
     && ok "wrap W1: COLUMNS under the setting -> rows, context leads row 1, dir on a later row, none empty, rows fit the budget" || bad "wrap W1: $out"
@@ -1014,14 +1015,14 @@ out=$(strip <<< "$(PROBE_COLUMNS=125 PROBE_WRAP=150 render "$lane_in")")
 out=$(strip <<< "$(PROBE_COLUMNS=103 PROBE_WRAP=120 render "$lane_in")")
 row1=$(head -n 1 <<< "$out"); row2=$(tail -n 1 <<< "$out")
 [ "$(wc -l <<< "$out")" = 2 ] && [[ "$row1" == *' · /tmp/' ]] && [[ "$row2" == '▲0/▼0'* ]] \
-    && [ "${#row1}" -le 98 ] && [ "${#row2}" -le 98 ] \
+    && [ "$(char_len "$row1")" -le 98 ] && [ "$(char_len "$row2")" -le 98 ] \
     && ok "wrap W6: greedy split at a fit budget of 98 columns" || bad "wrap W6: $out"
 # W7: a cwd far wider than the budget keeps its own row, untruncated.
 long_dir=a-really-long-directory-name-that-exceeds-any-reasonable-budget
 long_cwd_in='{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp/a-really-long-directory-name-that-exceeds-any-reasonable-budget"}'
 out=$(strip <<< "$(PROBE_COLUMNS=40 PROBE_WRAP=120 render "$long_cwd_in")")
 long_row=$(grep -F -- "$long_dir" <<< "$out" | head -n 1)
-[ "$(wc -l <<< "$out")" -ge 2 ] && grep -qF -- "$long_dir" <<< "$out" && [ "${#long_row}" -gt 40 ] \
+[ "$(wc -l <<< "$out")" -ge 2 ] && grep -qF -- "$long_dir" <<< "$out" && [ "$(char_len "$long_row")" -gt 40 ] \
     && ok "wrap W7: a segment wider than the budget keeps its own overflowing row, untruncated" || bad "wrap W7: $out"
 # W8-W10: wrap on overflow. COLUMNS 200 is above the setting (160), yet a line wider
 # than the fit budget (195) still wraps, so its tail (SYG, the last segment) is not
@@ -1030,11 +1031,12 @@ wide_in=$(jq -c --arg d "/tmp/a-directory-name-long-enough-to-push-the-whole-sta
 one=$(strip <<< "$(render "$wide_in")")
 out=$(strip <<< "$(PROBE_COLUMNS=200 PROBE_WRAP=160 render "$wide_in")")
 wide=0
-while IFS= read -r r; do [ "${#r}" -le 195 ] || wide=1; done <<< "$out"
-[ "$(wc -l <<< "$one")" = 1 ] && [ "${#one}" -gt 195 ] && [ "$(wc -l <<< "$out")" -ge 2 ] \
+while IFS= read -r r; do [ "$(char_len "$r")" -le 195 ] || wide=1; done <<< "$out"
+one_len=$(char_len "$one")
+[ "$(wc -l <<< "$one")" = 1 ] && [ "$one_len" -gt 195 ] && [ "$(wc -l <<< "$out")" -ge 2 ] \
     && [[ "$(tail -n 1 <<< "$out")" == *'SYG: '* ]] && [ "$wide" = 0 ] \
-    && ok "wrap W8: a ${#one}-column line with COLUMNS 200 over the setting 160 -> rows within the 195 budget, SYG on the last row" \
-    || bad "wrap W8: width ${#one}: $out"
+    && ok "wrap W8: a ${one_len}-column line with COLUMNS 200 over the setting 160 -> rows within the 195 budget, SYG on the last row" \
+    || bad "wrap W8: width ${one_len}: $out"
 out=$(strip <<< "$(PROBE_COLUMNS=200 PROBE_WRAP=160 render "$lane_in")")
 [ "$(wc -l <<< "$out")" = 1 ] && ok "wrap W9: a line within the budget, COLUMNS over the setting -> one line" || bad "wrap W9: $out"
 out=$(strip <<< "$(PROBE_COLUMNS=200 render "$wide_in")")

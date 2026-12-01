@@ -140,10 +140,22 @@ key_case "a stalled keys store is killed and falls through" fixture-env SEYAG_KE
 printf '#!/bin/sh\nsleep 30 &\necho $! > "%s/grandchild.pid"\nwait\n' "$tmp" > "$tmp/keys-grandchild"
 printf '#!/bin/sh\nprintf "\\377\\376"\n' > "$tmp/keys-binary"
 chmod +x "$tmp/keys-grandchild" "$tmp/keys-binary"
+pid_gone() {
+  local p=$1 w=0 st
+  [ -n "$p" ] || return 1
+  while [ "$w" -lt 40 ]; do
+    kill -0 "$p" 2>/dev/null || return 0
+    st=$(awk '/^State:/{print $2; exit}' "/proc/$p/status" 2>/dev/null || true)
+    [ "$st" = Z ] && return 0
+    sleep 0.05
+    w=$((w + 1))
+  done
+  ! kill -0 "$p" 2>/dev/null
+}
 key_case "a stalled keys store's grandchild is killed with it" fixture-env SEYAG_KEYS_BIN="$tmp/keys-grandchild" ZAI_USAGE_KEYS_KILL_S=1 "${ZENV[@]}"
 gc=$(cat "$tmp/grandchild.pid" 2>/dev/null)
-[ -n "$gc" ] && ! kill -0 "$gc" 2>/dev/null && ok "key: no grandchild left running after the kill" \
-    || { bad "key: grandchild ${gc:-?} still running"; kill "$gc" 2>/dev/null; }
+pid_gone "$gc" && ok "key: no grandchild left running after the kill" \
+    || { bad "key: grandchild ${gc:-?} still running"; [ -n "$gc" ] && kill "$gc" 2>/dev/null; }
 # A descendant that escaped the group (its own session) and keeps the stdout pipe open: the kill
 # can't reach it, and zai-usage must not wait on the pipe (a bare communicate() would hang ~30 s).
 printf '#!/bin/sh\nsetsid sh -c '"'"'echo $$ > "%s/escaped.pid"; exec sleep 30'"'"' &\nwhile [ ! -s "%s/escaped.pid" ]; do sleep 0.05; done\nsleep 30\n' "$tmp" "$tmp" > "$tmp/keys-escaped"

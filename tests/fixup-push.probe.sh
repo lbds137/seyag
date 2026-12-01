@@ -6,7 +6,7 @@
 # Usage: tests/fixup-push.probe.sh   (from anywhere)
 
 set -uo pipefail
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_REPLACE_REF_BASE GIT_DIFF_OPTS GIT_EXTERNAL_DIFF GIT_ALLOW_PROTOCOL GIT_SSH GIT_SSH_VARIANT GIT_PROXY_COMMAND
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -231,8 +231,8 @@ export GIT_SSH_COMMAND="$WORK/fakessh"
 
 git init -q --bare "$ORIGIN_PATH"
 git init -q --bare "$WORK/decoy.git"
-git clone -q "$ORIGIN_URL" "$CLONE" 2>/dev/null
-git clone -q "$ORIGIN_URL" "$CLONE2" 2>/dev/null
+git clone -q "$ORIGIN_URL" "$CLONE" || { echo "FAIL: initial clone failed" >&2; exit 1; }
+git clone -q "$ORIGIN_URL" "$CLONE2" || { echo "FAIL: initial clone2 failed" >&2; exit 1; }
 
 git -C "$CLONE" checkout -q -b main
 git -C "$CLONE" config user.email t@example.invalid

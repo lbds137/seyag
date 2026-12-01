@@ -25,7 +25,7 @@ check "CLAUDE_CODE_REMOTE=false: exit 2, no env file" '[ $rc -eq 2 ] && [ ! -e "
 
 # Shared tool stubs (no real apt-get calls)
 stub="$T/stub"; mkdir -p "$stub"
-for t in jq python3 bwrap pasta flock script; do printf '#!/bin/sh\nexit 0\n' > "$stub/$t"; chmod +x "$stub/$t"; done
+for t in jq python3 bwrap pasta ip column flock script; do printf '#!/bin/sh\nexit 0\n' > "$stub/$t"; chmod +x "$stub/$t"; done
 cat > "$stub/apt-get" <<EOF
 #!/bin/sh
 echo called > "$T/apt3.called"

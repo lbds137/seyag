@@ -24,12 +24,12 @@ envf=${CLOUD_ENV_FILE:-/tmp/cloud-env.sh}
 echo "== host"
 uname -n; nproc; . /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-unknown}"
 echo "bash: $BASH_VERSION"
-for t in jq python3 git grep bwrap pasta timeout flock script; do
+for t in jq python3 git grep bwrap pasta ip column timeout flock script; do
   printf '%s: %s\n' "$t" "$(command -v "$t" || echo MISSING)"
 done
 
 # command:package pairs the suite calls. Re-checked after the installs below.
-pairs="jq:jq python3:python3 bwrap:bubblewrap pasta:passt flock:util-linux script:bsdutils"
+pairs="jq:jq python3:python3 bwrap:bubblewrap pasta:passt ip:iproute2 column:bsdextrautils flock:util-linux script:bsdutils"
 echo "== installs (best effort)"
 need=()
 for cp in $pairs; do
@@ -86,6 +86,7 @@ tmp=$(mktemp "$envf.XXXXXX") || { echo "cloud setup: can't create a temp file be
 { echo "# written by .claude/cloud/setup.sh; source before running repo tools"
   echo 'export SYG_PROBE_REQUIRE_SANDBOX=1'
   echo 'export PYTHONDONTWRITEBYTECODE=1'
+  echo 'export LC_ALL=C.UTF-8'
 } > "$tmp" && mv -fT -- "$tmp" "$envf" || { rm -f "$tmp"; echo "cloud setup: can't write $envf" >&2; exit 1; }
 echo "== env file $envf"; cat "$envf"
 echo "user $(id -un) (uid $(id -u))"
@@ -129,6 +130,7 @@ uenv="$envf.user"
 { echo "# written by .claude/cloud/setup.sh for $tuser; source before running repo tools"
   echo 'export SYG_PROBE_REQUIRE_SANDBOX=1'
   echo 'export PYTHONDONTWRITEBYTECODE=1'
+  echo 'export LC_ALL=C.UTF-8'
   # runuser keeps root's PATH; an entry this user can't search turns a missing command's ENOENT into
   # EACCES. Keep only the entries it can search.
   echo '_p=; IFS=: read -ra _ds <<< "$PATH"; for _d in "${_ds[@]}"; do [ -n "$_d" ] && [ -x "$_d" ] && _p="${_p:+$_p:}$_d"; done; PATH=$_p; unset _p _d _ds'

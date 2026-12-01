@@ -265,6 +265,19 @@ fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
+pid_gone() {
+  local p=$1 w=0 st
+  [ -n "$p" ] || return 1
+  while [ "$w" -lt 40 ]; do
+    kill -0 "$p" 2>/dev/null || return 0
+    st=$(awk '/^State:/{print $2; exit}' "/proc/$p/status" 2>/dev/null || true)
+    [ "$st" = Z ] && return 0
+    sleep 0.05
+    w=$((w + 1))
+  done
+  ! kill -0 "$p" 2>/dev/null
+}
+
 check_intact() {
   local label=$1
   local mode
@@ -434,7 +447,7 @@ kill_ms=$(( (t_kill1 - t_kill0) / 1000000 ))
 [ "$trc" -eq 143 ] && [ "$kill_ms" -lt 3000 ] \
   && ok "15. TERM mid-run: exit 143 in ${kill_ms}ms (<3000ms)" \
   || bad "15. TERM mid-run: exit $trc in ${kill_ms}ms (out: $(cat "$T/term.out"))"
-if [ -n "$spid" ] && ! kill -0 "$spid" 2>/dev/null; then
+if pid_gone "$spid"; then
   ok "15. TERM mid-run: probe child ($spid) gone"
 else
   [ -n "$spid" ] && kill -KILL "$spid" 2>/dev/null || true
@@ -666,7 +679,7 @@ wait "$tpid"
 trc=$?
 [ "$trc" -eq 143 ] && ok "27. double TERM during cleanup: exit 143" \
   || bad "27. double TERM during cleanup: exit $trc (out: $(cat "$T/stubborn.out"))"
-if [ -n "$stpid" ] && ! kill -0 "$stpid" 2>/dev/null; then
+if pid_gone "$stpid"; then
   ok "27. double TERM during cleanup: stubborn probe ($stpid) gone"
 else
   [ -n "$stpid" ] && kill -KILL "$stpid" 2>/dev/null || true
@@ -753,7 +766,7 @@ kill_ms=$(( (t_kill1 - t_kill0) / 1000000 ))
 [ "$hrc" -eq 129 ] && [ "$kill_ms" -lt 3000 ] \
   && ok "33. HUP mid-run: exit 129 in ${kill_ms}ms (<3000ms)" \
   || bad "33. HUP mid-run: exit $hrc in ${kill_ms}ms (out: $(cat "$T/hup.out"))"
-if [ -n "$spid" ] && ! kill -0 "$spid" 2>/dev/null; then
+if pid_gone "$spid"; then
   ok "33. HUP mid-run: probe child ($spid) gone"
 else
   [ -n "$spid" ] && kill -KILL "$spid" 2>/dev/null || true

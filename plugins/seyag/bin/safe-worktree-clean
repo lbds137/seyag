@@ -1090,7 +1090,7 @@ judge_git() {
   local -a changed=() staged=() untracked=() ignored=() status=()
   local theirs rv entry
   local -a flagged=()
-  if ! z_list changed git -C "$t" diff --name-only -z --no-renames HEAD ||
+  if ! z_list changed git -C "$t" diff --ignore-submodules=all --name-only -z --no-renames HEAD ||
     ! z_list staged git -C "$t" diff --cached --name-only -z --no-renames HEAD; then
     hold git-error "git diff in the tree failed"
   fi
@@ -1147,7 +1147,7 @@ judge_git() {
   # --ignored=matching lists each path an ignore rule matched (pkg/__pycache__/, dist/), where
   # ls-files --directory would collapse it into pkg/; a matched directory passes as a whole.
   # --no-renames: a rename record's extra NUL field would read as an entry.
-  if ! z_list status git -C "$t" status --porcelain=v1 -z --no-renames --ignored=matching --untracked-files=all; then
+  if ! z_list status git -C "$t" status --ignore-submodules=all --porcelain=v1 -z --no-renames --ignored=matching --untracked-files=all; then
     hold git-error "git status --ignored in the tree failed"
   fi
   for p in "${status[@]}"; do
@@ -1218,7 +1218,7 @@ judge_git() {
 }
 
 judge_submodules() {
-  local root=$1 prefix=$2 entry sub rel full sub_status sub_unpushed escaped full_real root_real
+  local root=$1 prefix=$2 entry sub rel full sub_status sub_unpushed escaped full_real root_real sub_sha sub_head
   local -a sub_entries=()
   if ! z_list sub_entries git -C "$root" ls-files -s -z; then
     hold git-error "git ls-files -s in ${prefix:-the tree} failed"
@@ -1226,6 +1226,7 @@ judge_submodules() {
   fi
   for entry in "${sub_entries[@]}"; do
     case "$entry" in "160000 "*) ;; *) continue ;; esac
+    sub_sha=${entry#160000 }; sub_sha=${sub_sha%% *}
     sub=${entry#*$'\t'}
     rel=${prefix:+$prefix/}$sub
     full="$root/$sub"
@@ -1247,7 +1248,7 @@ judge_submodules() {
       fi
       continue
     fi
-    if ! sub_status=$(git -C "$full" status --porcelain --ignored --untracked-files=all 2>&1); then
+    if ! sub_status=$(git -C "$full" status --ignore-submodules=all --porcelain --ignored --untracked-files=all 2>&1); then
       hold git-error "git status in submodule $rel failed: ${sub_status//$'\n'/ }"
     elif ! sub_unpushed=$(git -C "$full" rev-list --max-count=1 --all --reflog HEAD --not --remotes 2>&1); then
       hold git-error "git rev-list in submodule $rel failed: ${sub_unpushed//$'\n'/ }"
@@ -1255,6 +1256,10 @@ judge_submodules() {
       hold submodule "submodule $rel has uncommitted, untracked, or ignored content"
     elif [ -n "$sub_unpushed" ]; then
       hold submodule "submodule $rel has commit(s) not on any remote (${sub_unpushed:0:12})"
+    elif ! sub_head=$(git -C "$full" rev-parse --verify 'HEAD^{commit}' 2>&1); then
+      hold git-error "cannot resolve HEAD in submodule $rel: ${sub_head//$'\n'/ }"
+    elif [ -z "$sub_sha" ] || [ "$sub_head" != "$sub_sha" ]; then
+      hold submodule "submodule $rel HEAD differs from recorded gitlink"
     fi
     judge_submodules "$full" "$rel"
   done
