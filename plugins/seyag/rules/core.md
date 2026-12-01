@@ -51,14 +51,14 @@ On the Anthropic lane she drives from her phone, often by voice (Remote Control)
 
 ### Fix what you touch, file what you find
 - Inside the change, fix missing tests, unclear names, stale comments and smells in the lines you edit. Beyond it, file a task in the project's tracking surface (backlog, board, TODO file, the report, or the skill named by settings env `SYG_TRACKING_SURFACE`); never silently do it or drop it.
-- A low or nit finding from a PR review is the filing exception: it is not filed — it rides the next PR in the same area, carried as one line on the session's handoff surface (role-file Next or the project status file) naming the source PR and its area, and listed in the fixing PR's body. Still filed as before: medium and above, user-visible, security- or data-touching, cannot-fit-same-area, and flaky-probe or incident findings (those are not review lows).
-- Before pushing a PR, check the tracking surface and the handoff surface's carried lows for items in the same files or area and fold the easy ones in under that PR's own review and gate, closing each citing the PR. Never widen the PR into unrelated areas, and never let the fold delay a high-priority item.
+- A low or nit finding from a PR review isn't filed — it rides the next PR in the same area, carried as one line in the repo's carried-lows file (configurable path, e.g. `docs/local/next-pr-lows.md`) naming the source PR and area, and listed in the fixing PR's body. Still filed: medium+, user-visible, security- or data-touching, cannot-fit-same-area, and flaky-probe or incident findings (not review lows).
+- Before pushing a PR, check the tracking surface and the repo's carried-lows file for items in the same files or area and fold the easy ones in under that PR's own review and gate, closing each citing the PR. Never widen the PR into unrelated areas, and never let the fold delay a high-priority item.
 - Never dismiss a problem as "pre-existing". That explains how it got there; it is not a reason to ignore it.
 - A deliberate design choice you decline to refactor needs no entry. A known defect you are not fixing now always needs one (except review lows, carried per above). When unsure which it is, file it.
 
 ### Everything not done gets a disposition when you decide
 - "Not doing this" has four honest states: **shipped**, **obsolete** (checked against the code, not assumed), **ruled out** (reason recorded where the next session will look), or **deferred** (with a trigger that promotes it).
-- Write the disposition to the tracking surface in the same session as the decision (review lows: carried on the handoff surface, see above); a promise that only exists in chat doesn't survive compaction.
+- Write the disposition to the tracking surface in the same session as the decision (review lows: repo carried-lows file, see above); a promise that only exists in chat doesn't survive compaction.
 - A code comment like `TODO: later` doesn't count as tracking.
 - Rule items out on merit, never on cost; "it would take a while" is a reason to schedule, not to drop. Anything with user-visible, taste, security or data impact is her call. If you aren't sure something is a nit, it isn't one.
 - Nothing leaves a backlog because of its age. Stale items get a conscious decision, not deletion.
@@ -158,7 +158,7 @@ These add to the global ask-first list in `~/.claude/CLAUDE.md`.
 
 ## Sessions and handoffs
 
-- Before any boundary (a refresh, `/clear`, `/compact`, the end of a session), write the handoff to disk (the role file's Handoff and Next, or the project's own status file) and say that it's written.
+- Before any boundary (refresh, `/clear`, `/compact`, session end), write the handoff to disk (role file Handoff/Next or project status file) and say it's written. Role files hold handoff + queue only; standing rulings/traps live in a linked reference file.
 - Before a session ends or the machine restarts, move recovery-critical files out of job tmp (`$CLAUDE_JOB_DIR/tmp` — it dies with the job) and `/tmp`.
 - Past about a week in one session, name it at a clean boundary and suggest a refresh; summaries of summaries drift from disk.
 - At each finished unit, handoff on disk, name one pick: `/clear` (unrelated next unit), `/compact` (same thread) or keep (reply due within the hour; warm cache); big-picture leans `/clear`. She runs it, unless SessionStart names a pick command (then run it last, no pick in the reply). Never schedule wakeups to keep the cache warm.
