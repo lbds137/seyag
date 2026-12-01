@@ -472,10 +472,22 @@ rm -rf "${W:?}/bin"
 # 7. Host loopback: reachable on the host and under bare --share-net (the control), refused here.
 # Every other address the host has right now goes through the same listener, IPv6 too.
 python3 -c '
-import socket, sys
-s = socket.socket(socket.AF_INET6); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-s.bind(("::", 0)); s.listen(16); print(s.getsockname()[1], flush=True)
+import errno, socket
+s = None
+try:
+    s = socket.socket(socket.AF_INET6)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    s.bind(("::", 0))
+except OSError as e:
+    if s is not None:
+        s.close()
+    if e.errno not in (errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT):
+        raise
+    s = socket.socket(socket.AF_INET)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("0.0.0.0", 0))
+s.listen(16); print(s.getsockname()[1], flush=True)
 while True: s.accept()[0].close()
 ' >"$T/port" &
 listener=$!
