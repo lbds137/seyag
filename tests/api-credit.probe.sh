@@ -1249,10 +1249,22 @@ if [ "$kf59" = 1 ] && [ "$kf61" = 2 ] \
   && jq -e '.source=="ledger" and .estimate==true' <<< "$bf61" > /dev/null; then
   ok "SYG_CREDIT_ADMIN_KEY_CMD failure TTL: cached at +59 s (1 run), retried at +61 s (2 runs, not 300 s)"
 else bad "SYG_CREDIT_ADMIN_KEY_CMD failure TTL: kf59=$kf59 kf61=$kf61 / $bf59 / $bf61"; fi
+pid_gone() {
+  local p=$1 w=0 st
+  [[ $p =~ ^[1-9][0-9]*$ ]] || return 1
+  while [ "$w" -lt 40 ]; do
+    kill -0 "$p" 2>/dev/null || return 0
+    st=$(awk '/^State:/{print $2; exit}' "/proc/$p/status" 2>/dev/null || true)
+    [ "$st" = Z ] && return 0
+    sleep 0.05
+    w=$((w + 1))
+  done
+  ! kill -0 "$p" 2>/dev/null
+}
 t0=$SECONDS
 bh=$(lv khang balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-hang.sh" SYG_CREDIT_KEY_CMD_TIMEOUT=1)
 elapsed=$(( SECONDS - t0 ))
-if [ "$elapsed" -lt 8 ] && ! kill -0 "$(cat "$T/key-hang.pid")" 2>/dev/null && jq -e '.source=="ledger" and .estimate==true and .provider_as_of==null and .ledger_bridge_days==null' <<< "$bh" > /dev/null; then
+if [ "$elapsed" -lt 8 ] && pid_gone "$(cat "$T/key-hang.pid" 2>/dev/null)" && jq -e '.source=="ledger" and .estimate==true and .provider_as_of==null and .ledger_bridge_days==null' <<< "$bh" > /dev/null; then
   ok "SYG_CREDIT_ADMIN_KEY_CMD timeout: background child holding stdout killed with process group (elapsed ${elapsed}s < 8s) -> source ledger"
 else bad "SYG_CREDIT_ADMIN_KEY_CMD timeout: elapsed=${elapsed}s / $bh"; fi
 : > "$T/key-calls"
