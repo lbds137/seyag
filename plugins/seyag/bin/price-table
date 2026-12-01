@@ -22,8 +22,10 @@ Usage:
   price-table --audit [--since Nd]
                                 sweep ~/.claude/projects (CLAUDE_PROJECTS_DIR)
                                 transcripts for assistant model ids with no table
-                                row (exact, or after stripping a trailing [x]-style
-                                bracket suffix); exit 1 if any uncovered id.
+                                row (exact, bracket-stripped, or for claude-* /
+                                anthropic/claude-* also prefix-, dotted-version-
+                                and dated-snapshot-normalized); exit 1 if any
+                                uncovered id.
                                 Default window: the last 30 days; --since overrides.
   price-table --json            machine-readable table + OR key list + long cards
 
@@ -90,6 +92,7 @@ TABLE = {
     # Anthropic direct ids: list price (claude-api skill cache 2026-09-25).
     # cacheWrite = the 5-min 1.25x rate (the setting cannot express the TTL split).
     # Haiku 5.5 has two rate cards split at a 100K-token prompt ($0.50/$2.50 above, cache rates scaling with input); the table carries the <=100K card only; the >100K card is in LONG_CARDS (api-credit only).
+    "claude-fable-5-2":     (8, 40, 0.20, 10),        # OR models live 2026-12-01 (anthropic/claude-fable-5.2; ~anthropic/claude-fable-latest alias row not yet synced)
     "claude-fable-5-1":     (10, 50, 0.25, 12.5),     # list price 2026-09-25
     "claude-opus-5-5":      (4, 20, 0.20, 5),         # list price 2026-09-25
     "claude-sonnet-5-5":    (2, 10, 0.10, 2.5),       # list price 2026-09-25; cacheRead 0.10 measured from the provider cost_report 2026-10-21
@@ -139,19 +142,37 @@ OR_KEYS = [k for k in TABLE if k.startswith(("~z-ai/", "z-ai/", "~anthropic/", "
 BRACKET_SUFFIX = re.compile(r"\[[^\]]*\]$")
 MARKER_ID = re.compile(r"^<[^>]*>$")  # CC's <synthetic>-style non-API marker entries
 DATED_SNAPSHOT = re.compile(r"-\d{8}$")
+DOTTED_VERSION = re.compile(r"(?<=\d)\.(?=\d)")
 
 
 def covered(model):
-    """Does CC price this id from a table row? Exact, bracket-stripped, or —
-    claude-* only — a dated snapshot of a bare row (a bare claude-haiku-4-5 row
-    applies to claude-haiku-4-5-20251001 per CC's documented row semantics).
-    Dated OR permaslugs (z-ai/glm-*-20260826-class) are NOT stripped: CC prices
-    those per-exact-id, so flagging one means a real row is missing."""
-    stems = [model, BRACKET_SUFFIX.sub("", model)]
-    if model.startswith("claude-"):
-        # strip sequence: bracket first, then the date — a combined
-        # claude-opus-4-8-20251001[1m] form lands on the bare row.
-        stems.append(DATED_SNAPSHOT.sub("", BRACKET_SUFFIX.sub("", model)))
+    """Does a table row cover this id for CC or api-credit? Exact,
+    bracket-stripped, or — claude-* and anthropic/claude-* only — provider
+    prefix stripped, dotted version normalized (5.5 -> 5-5), and/or a dated
+    snapshot stripped (a bare claude-haiku-4-5 row applies to
+    claude-haiku-4-5-20251001 per CC's documented row semantics; OpenRouter
+    transcripts log resolved anthropic/claude-x.y ids that api-credit
+    rates_for() resolves to the dashed key). Non-Claude ids (dated OR
+    permaslugs like z-ai/glm-*-20260826) and variant suffixes (:batch, :nitro)
+    are NOT stripped, so flagging one means a real row is missing."""
+    base = BRACKET_SUFFIX.sub("", model)
+    stems = [model, base]
+    if base.startswith("anthropic/claude-"):
+        stripped = base[len("anthropic/"):]
+        dashed = DOTTED_VERSION.sub("-", stripped)
+        stems.extend((
+            stripped,
+            dashed,
+            DATED_SNAPSHOT.sub("", stripped),
+            DATED_SNAPSHOT.sub("", dashed),
+        ))
+    elif base.startswith("claude-"):
+        dashed = DOTTED_VERSION.sub("-", base)
+        stems.extend((
+            dashed,
+            DATED_SNAPSHOT.sub("", base),
+            DATED_SNAPSHOT.sub("", dashed),
+        ))
     return any(s in TABLE for s in stems)
 
 

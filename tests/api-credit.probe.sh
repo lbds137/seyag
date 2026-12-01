@@ -1965,6 +1965,40 @@ jq -e '.source=="ledger" and .estimate==true and .spent_usd==7.5 and .remaining_
   && ok "provider pages: has_more true with empty next_page -> labeled ledger fallback" \
   || bad "provider pages truncempty: $b"
 
-exit $fail
 }
 phase_99
+phase_100() {
+# 41. Provider-prefixed + dotted Anthropic ids and claude-fable-5-2: normalize
+#     anthropic/claude-* and digit.digit -> digit-digit (preserving long cards),
+#     without matching unknown ids or silently stripping :batch variants.
+cat > "$T/prices-41.json" <<'EOF'
+{"or_keys":[],"table":{
+ "claude-haiku-5-5":{"input":0.1,"output":0.5,"cacheRead":0.01,"cacheWrite":0.125},
+ "claude-fable-5-2":{"input":8,"output":40,"cacheRead":0.2,"cacheWrite":10}
+},"long":{
+ "claude-haiku-5-5":{"above":100000,"input":0.5,"output":2.5,"cacheRead":0.05,"cacheWrite":0.625}
+}}
+EOF
+printf '#!/bin/bash\n[ "$1" = --json ] || exit 9\ncat %q\n' "$T/prices-41.json" > "$T/pt-41.sh"
+chmod +x "$T/pt-41.sh"
+{
+  uline msg-n1 req-n1 'anthropic/claude-haiku-5.5' "${D1}T10:00:00Z" 10000 2000
+  uline msg-n2 req-n2 'anthropic/claude-haiku-5.5' "${D1}T10:01:00Z" 100001 0
+  uline msg-n3 req-n3 'anthropic/claude-fable-5.2[1m]' "${D1}T10:02:00Z" 10000 1000
+  uline msg-n4 req-n4 'claude-fable-5-2' "${D1}T10:03:00Z" 10000 1000
+  uline msg-n5 req-n5 'anthropic/claude-unknown-9.9' "${D1}T10:04:00Z" 1000 500
+  uline msg-n6 req-n6 'anthropic/claude-haiku-5.5:batch' "${D1}T10:05:00Z" 1000 500
+} > "$P/P41.jsonl"
+hk P41 "$T/p41/l.jsonl" SYG_CREDIT_PRICE_TABLE_CMD="$T/pt-41.sh"
+e41=$(cat "$T/p41/l.jsonl")
+if near "$(jq '.models["anthropic/claude-haiku-5.5"].cost_usd' <<< "$e41")" 0.0520005 \
+  && near "$(jq '.models["anthropic/claude-fable-5.2[1m]"].cost_usd' <<< "$e41")" 0.12 \
+  && near "$(jq '.models["claude-fable-5-2"].cost_usd' <<< "$e41")" 0.12 \
+  && near "$(jq '.cost_usd' <<< "$e41")" 0.2920005 \
+  && jq -e '.models["anthropic/claude-unknown-9.9"].cost_usd==null and .models["anthropic/claude-haiku-5.5:batch"].cost_usd==null and .unpriced_models==["anthropic/claude-haiku-5.5:batch","anthropic/claude-unknown-9.9"]' <<< "$e41" > /dev/null; then
+  ok "41: anthropic/claude-* dotted ids resolve (incl. >100k long card and [1m]); bare claude-fable-5-2 priced; unknown and :batch unpriced"
+else bad "41 anthropic/claude-* normalization: $e41"; fi
+
+exit $fail
+}
+phase_100

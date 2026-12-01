@@ -36,7 +36,7 @@ if python3 - "$emit" <<'PY'
 import json, sys
 o = json.loads(sys.argv[1])["modelPricing"]["overrides"]
 rows = list(o.items())
-assert len(rows) == 34, f"row count {len(rows)}"
+assert len(rows) == 35, f"row count {len(rows)}"
 for k, v in rows:
     assert set(v) == {"input", "output", "cacheRead", "cacheWrite"}, f"{k}: fields {sorted(v)}"
     assert all(isinstance(v[f], (int, float)) and 0 <= v[f] <= 10000 for f in v), f"{k}: {v}"
@@ -57,7 +57,7 @@ assert o["~google/gemini-flash-latest"]["cacheWrite"] == 0.0416666666666667, "ge
 assert o["google/gemini-3.1-flash-lite"]["cacheWrite"] == 0.0833333333333333, "gemini-lite cacheWrite"
 assert o["~anthropic/claude-fable-latest"]["cacheWrite"] == 12.5, "anthropic alias cacheWrite changed"
 PY
-then ok "--emit: 34 rows, four fields each in range, positive-control keys + corrected rates"
+then ok "--emit: 35 rows, four fields each in range, positive-control keys + corrected rates"
 else bad "--emit: candidate shape"; fi
 if echo "$emit" | python3 -c '
 import json,sys
@@ -71,13 +71,13 @@ if python3 - "$PT" <<'PY'
 import json, subprocess, sys
 o = json.loads(subprocess.run([sys.argv[1], "--json"], capture_output=True, text=True).stdout)
 assert set(o) == {"table", "or_keys", "long"}, f"keys {sorted(o)}"
-assert len(o["table"]) == 34, "row count"
+assert len(o["table"]) == 35, "row count"
 assert len(o["or_keys"]) == 18, f"or_keys count {len(o['or_keys'])}"
 assert "~z-ai/glm-flash-latest:nitro" in o["or_keys"], "nitro not an or_key"
 assert "glm-5.3-flash" not in o["or_keys"], "z.ai-direct key is not an or_key"
 assert set(o["long"]) <= set(o["table"]), f"long keys not in table: {set(o['long']) - set(o['table'])}"
 PY
-then ok "--json: table + or_keys + long, 34 rows, 18 OR keys"; else bad "--json: shape"; fi
+then ok "--json: table + or_keys + long, 35 rows, 18 OR keys"; else bad "--json: shape"; fi
 "$PT" --json | jq -e '.table["claude-haiku-5-5"] == {input:0.1,output:0.5,cacheRead:0.01,cacheWrite:0.125}' >/dev/null \
   && ok "--json: claude-haiku-5-5 priced (0.1 / 0.5 / 0.01 / 0.125)" || bad "--json: claude-haiku-5-5 row"
 "$PT" --json | jq -e '.long["claude-haiku-5-5"] == {above:100000,input:0.5,output:2.5,cacheRead:0.05,cacheWrite:0.625}
@@ -87,6 +87,8 @@ then ok "--json: table + or_keys + long, 34 rows, 18 OR keys"; else bad "--json:
 "$PT" --json | jq -e '.table["google/gemini-3.8-flash"].input == 0.75 and .table["google/gemini-3.1-pro-preview"] == {input:2,output:12,cacheRead:0.2,cacheWrite:0.375}
     and (.or_keys | index("google/gemini-3.8-flash")) != null and (.or_keys | index("google/gemini-3.1-pro-preview")) != null' >/dev/null \
   && ok "--json: gemini-3.8-flash and gemini-3.1-pro-preview priced and OR-checked" || bad "--json: new gemini rows"
+"$PT" --json | jq -e '.table["claude-fable-5-2"] == {input:8,output:40,cacheRead:0.2,cacheWrite:10}' >/dev/null \
+  && ok "--json: claude-fable-5-2 priced (8 / 40 / 0.2 / 10)" || bad "--json: claude-fable-5-2 row"
 
 # --merge: foreign key survives, modelPricing replaced wholesale
 mg="$T/managed.json"
@@ -97,7 +99,7 @@ import json, sys
 m = json.load(open(sys.argv[1]))
 assert m["permissions"] == {"deny": ["Bash(rm)"]}, "foreign key lost"
 assert "stale" not in m["modelPricing"]["overrides"], "stale row survived"
-assert len(m["modelPricing"]["overrides"]) == 34, "merge did not replace wholesale"
+assert len(m["modelPricing"]["overrides"]) == 35, "merge did not replace wholesale"
 PY
 then ok "--merge: foreign key kept, stale modelPricing replaced wholesale"; else bad "--merge"; fi
 if PRICE_TABLE_MANAGED_FILE="$T/absent.json" "$PT" --merge | python3 -c '
@@ -143,6 +145,10 @@ printf '%s\n' \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"glm-5.3-flash[1m]\"},\"timestamp\":\"$recent\"}" \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"~z-ai/glm-flash-latest:nitro\"},\"timestamp\":\"$recent\"}" \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-4-8-20251001[1m]\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-fable-5-2\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"anthropic/claude-haiku-5.5\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"anthropic/claude-fable-5.2[1m]\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"anthropic/claude-opus-5.5-20261101\"},\"timestamp\":\"$recent\"}" \
   > "$T/proj/main.jsonl"
 printf '%s\n' \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"brand-new-model\"},\"timestamp\":\"$recent\"}" \
@@ -150,6 +156,8 @@ printf '%s\n' \
   '{"type":"assistant","message":{"model":"also-uncovered"},"timestamp":"not-a-timestamp"}' \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-haiku-4-5-20251001\"},\"timestamp\":\"$recent\"}" \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"z-ai/glm-5.3-flash-20260826\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"anthropic/claude-unknown-9.9\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"anthropic/claude-haiku-5.5:batch\"},\"timestamp\":\"$recent\"}" \
   > "$T/proj/subagents/agent-1.jsonl"
 printf '%s\n' "{\"type\":\"assistant\",\"message\":{\"model\":\"naive-model\"},\"timestamp\":\"$naive\"}" \
   > "$T/proj/extra.jsonl"
@@ -184,6 +192,15 @@ grep -q 'z-ai/glm-5.3-flash-20260826' <<<"$aout" && ok "--audit: OR permaslug fl
 grep -E 'uncovered: (glm-5\.3-flash|z-ai/glm-5\.3-flash|glm-5\.3-flash\[1m\]|~z-ai/glm-flash-latest:nitro)( |$)' <<<"$aout" \
   && bad "--audit: covered id flagged: $aout" \
   || ok "--audit: covered ids (bare, slug, [1m], nitro alias) not flagged"
+grep -E 'uncovered: (claude-fable-5-2|anthropic/claude-haiku-5\.5|anthropic/claude-fable-5\.2\[1m\]|anthropic/claude-opus-5\.5-20261101)( |$)' <<<"$aout" \
+  && bad "--audit: covered claude-fable-5-2 or anthropic/claude-* dotted id flagged: $aout" \
+  || ok "--audit: claude-fable-5-2 and anthropic/claude-* dotted ids (bare, [1m], dated) not flagged"
+grep -qF 'uncovered: anthropic/claude-unknown-9.9 ' <<<"$aout" \
+  && ok "--audit: unknown anthropic/claude-* id flagged" \
+  || bad "--audit: unknown anthropic/claude-* id not flagged: $aout"
+grep -qF 'uncovered: anthropic/claude-haiku-5.5:batch ' <<<"$aout" \
+  && ok "--audit: anthropic/claude-* :batch variant flagged (suffix not stripped)" \
+  || bad "--audit: anthropic/claude-* :batch variant not flagged: $aout"
 
 # --since 90d: window mechanism in the other direction.
 aout90=$(CLAUDE_PROJECTS_DIR="$T" "$PT" --audit --since 90d 2>&1); rc90=$?
@@ -294,7 +311,7 @@ else
     bad "--apply: line shape wrong: $line"
 fi
 [ -f "$tmp" ] || bad "--apply: tmpfile missing"
-if jq -e '.permissions == {"deny":["Bash(rm)"]} and (.modelPricing.overrides | length == 34)' "$tmp" >/dev/null 2>&1; then
+if jq -e '.permissions == {"deny":["Bash(rm)"]} and (.modelPricing.overrides | length == 35)' "$tmp" >/dev/null 2>&1; then
     ok "--apply: existing managed file's foreign keys survive into the tmpfile"
 else
     bad "--apply: tmpfile did not merge the existing managed content: $(cat "$tmp")"
@@ -308,7 +325,7 @@ if [ "$line2" = "! sudo install -D -m 644 $tmp2 $T/absent.json" ]; then
 else
     bad "--apply: absent-file line shape wrong: $line2"
 fi
-if jq -e 'keys == ["modelPricing"] and (.modelPricing.overrides | length == 34)' "$tmp2" >/dev/null 2>&1; then
+if jq -e 'keys == ["modelPricing"] and (.modelPricing.overrides | length == 35)' "$tmp2" >/dev/null 2>&1; then
     ok "--apply: absent managed file -> bare candidate in tmpfile"
 else
     bad "--apply: absent-file tmpfile wrong: $(cat "$tmp2")"
