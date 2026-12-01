@@ -362,8 +362,9 @@ for v in LC_ALL LANGUAGE SYG_GATE_SANDBOX_RO_BINDS ${envnames[@]+"${envnames[@]}
   [ -n "${!v+x}" ] && args+=(--setenv "$v" "${!v}")
 done
 [ "$profile" != worker ] || args+=(--setenv SYG_GATE_LOCK_FILE /run/worker/gate.lock)
-# Close caller-inherited descriptors above stderr before entering the sandbox (older pasta
-# versions do not close them before exec'ing bwrap).
+# Sandbox hardening policy: close all caller-inherited descriptors above stderr before entering
+# the sandbox so leaked directory, lock, or socket FDs cannot cross the boundary regardless of
+# pasta version (callers must not pass custom FDs > 2 into sandboxed commands).
 run_sandbox() {
   if [ -d /proc/self/fd ]; then
     local _fd

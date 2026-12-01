@@ -762,6 +762,7 @@ arun asks --rows && [ "$(wc -l < "$T/out")" = 15 ] && ok "asks --rows matches de
 [ "$(sed -n 7p "$T/out")" = "$(printf 'Projects-alpha\taaaaaaaa\t2026-09-25 02:05\tauq\tother\t\t1\ttext\tProceed with the retry?')" ] \
   && ok "asks auq row: ERROR tool_result for the same tool_use id does not resolve - the owner never answered (empty wait_s, expired=1)" \
   || bad "asks row 7: $(sed -n 7p "$T/out")"
+# Requires a C.UTF-8 locale on the host (present on glibc/Ubuntu) so ${#1}/${1:399:1} count codepoints.
 _r8=$(sed -n 8p "$T/out") && _r8_pre=$(printf '%s' "$_r8" | cut -f1-8) && _r8_txt=$(printf '%s' "$_r8" | cut -f9) \
   && _r8_len=$(LC_ALL=C.UTF-8 bash -c 'printf %s "${#1}"' _ "$_r8_txt") \
   && _r8_last=$(LC_ALL=C.UTF-8 bash -c 'printf %s "${1:399:1}"' _ "$_r8_txt") \

@@ -13,7 +13,7 @@
 #   <tool>: <path|MISSING>; installed <pkg>; install FAILED: <pkg> (status N) and apt's last lines;
 #   apt-get update failed (status N), retrying in <S> s; apt-get update failed again (status N);
 #   no apt-get; still missing: <pkgs>; <tool>: STILL MISSING after installs;
-#   sandbox prep: <what changed>; sandbox prep FAILED: <what>; test user FAILED: <why>;
+#   sandbox prep: <what changed>; sandbox prep FAILED: <what>; test user note: <info>; test user FAILED: <why>;
 #   sandbox as <user>: bwrap=ok|no|timeout|? pasta=ok|no|timeout|?; tun: MISSING (or the ls -l line);
 #   suite as <user>: runuser -u <user> -- bash -c <command>
 set -u
@@ -82,11 +82,16 @@ else
   echo "sandbox prep: skipped (not root)"
 fi
 
+write_env_exports() {
+  printf '%s\n' \
+    'export SYG_PROBE_REQUIRE_SANDBOX=1' \
+    'export PYTHONDONTWRITEBYTECODE=1' \
+    'export LC_ALL=C.UTF-8'
+}
+
 tmp=$(mktemp "$envf.XXXXXX") || { echo "cloud setup: can't create a temp file beside $envf" >&2; exit 1; }
 { echo "# written by .claude/cloud/setup.sh; source before running repo tools"
-  echo 'export SYG_PROBE_REQUIRE_SANDBOX=1'
-  echo 'export PYTHONDONTWRITEBYTECODE=1'
-  echo 'export LC_ALL=C.UTF-8'
+  write_env_exports
 } > "$tmp" && mv -fT -- "$tmp" "$envf" || { rm -f "$tmp"; echo "cloud setup: can't write $envf" >&2; exit 1; }
 echo "== env file $envf"; cat "$envf"
 echo "user $(id -un) (uid $(id -u))"
@@ -119,18 +124,28 @@ fi
 echo "== test user"
 tuser=${CLOUD_TEST_USER:-cloudtest}
 user_fail() { echo "test user FAILED: $1; run the suite as root"; sandbox_line "$(id -un)" "$src"; exit 0; }
-id "$tuser" >/dev/null 2>&1 || useradd -m "$tuser" >/dev/null 2>&1 || user_fail "useradd $tuser"
-thome=$(getent passwd "$tuser" | cut -d: -f6); [ -n "$thome" ] && [ -d "$thome" ] || user_fail "no home for $tuser"
+[[ $tuser =~ ^[a-z_][a-z0-9_-]*$ ]] || user_fail "invalid user name: $tuser"
+existed=0
+if id "$tuser" >/dev/null 2>&1; then
+  existed=1
+else
+  useradd -m "$tuser" >/dev/null 2>&1 || user_fail "useradd $tuser"
+fi
+tpasswd=$(getent passwd "$tuser") || tpasswd=
+tuid=; thome=
+IFS=: read -r _ _ tuid _ _ thome _ <<< "$tpasswd"
+[[ $tuid =~ ^[0-9]+$ ]] && [ "$((10#$tuid))" -ne 0 ] || user_fail "refusing uid ${tuid:-unknown} for $tuser"
+[ -n "$thome" ] && [ "$thome" != / ] && [ -d "$thome" ] && [ ! -L "$thome" ] || user_fail "invalid home for $tuser"
 twork="$thome/cloud"; trepo="$twork/repo"   # fixed names, so a checkout called anything can't collide
+[ ! -L "$twork" ] && [ ! -L "$trepo" ] || user_fail "refusing symlinked workspace under $thome"
+[ "$existed" = 1 ] && echo "test user note: $tuser already existed (uid $tuid); replacing $trepo"
 # cp -a, not rsync (rsync can be one of the failed installs). A re-run clears stale files first.
 [ -n "$src" ] && [ "$src" != / ] || user_fail "copy into $twork (no source dir)"
 rm -rf -- "$trepo" && mkdir -p "$trepo" && cp -a -- "$src/." "$trepo/" || user_fail "copy into $twork"
 chown -R "$tuser:" "$twork" || user_fail "chown $twork"
 uenv="$envf.user"
 { echo "# written by .claude/cloud/setup.sh for $tuser; source before running repo tools"
-  echo 'export SYG_PROBE_REQUIRE_SANDBOX=1'
-  echo 'export PYTHONDONTWRITEBYTECODE=1'
-  echo 'export LC_ALL=C.UTF-8'
+  write_env_exports
   # runuser keeps root's PATH; an entry this user can't search turns a missing command's ENOENT into
   # EACCES. Keep only the entries it can search.
   echo '_p=; IFS=: read -ra _ds <<< "$PATH"; for _d in "${_ds[@]}"; do [ -n "$_d" ] && [ -x "$_d" ] && _p="${_p:+$_p:}$_d"; done; PATH=$_p; unset _p _d _ds'

@@ -14,6 +14,8 @@ ZS=${ZAI_SPEND_BIN:-"$REPO/plugins/seyag/bin/zai-usage"} # override: test anothe
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
+# shellcheck source=tests/pid-gone.sh
+. "$REPO/tests/pid-gone.sh"
 
 tmp=$(mktemp -d)
 SRV_PID=""
@@ -140,18 +142,6 @@ key_case "a stalled keys store is killed and falls through" fixture-env SEYAG_KE
 printf '#!/bin/sh\nsleep 30 &\necho $! > "%s/grandchild.pid"\nwait\n' "$tmp" > "$tmp/keys-grandchild"
 printf '#!/bin/sh\nprintf "\\377\\376"\n' > "$tmp/keys-binary"
 chmod +x "$tmp/keys-grandchild" "$tmp/keys-binary"
-pid_gone() {
-  local p=$1 w=0 st
-  [ -n "$p" ] || return 1
-  while [ "$w" -lt 40 ]; do
-    kill -0 "$p" 2>/dev/null || return 0
-    st=$(awk '/^State:/{print $2; exit}' "/proc/$p/status" 2>/dev/null || true)
-    [ "$st" = Z ] && return 0
-    sleep 0.05
-    w=$((w + 1))
-  done
-  ! kill -0 "$p" 2>/dev/null
-}
 key_case "a stalled keys store's grandchild is killed with it" fixture-env SEYAG_KEYS_BIN="$tmp/keys-grandchild" ZAI_USAGE_KEYS_KILL_S=1 "${ZENV[@]}"
 gc=$(cat "$tmp/grandchild.pid" 2>/dev/null)
 pid_gone "$gc" && ok "key: no grandchild left running after the kill" \
