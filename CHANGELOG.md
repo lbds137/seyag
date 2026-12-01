@@ -2,6 +2,21 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.256 - 2026-12-01
+
+### Breaking Changes
+- **gate-sandbox:** closes all caller-inherited file descriptors above stderr (`fd > 2`) before entering the sandbox so leaked directory, lock, or socket descriptors cannot cross the boundary regardless of `pasta` version. Callers can no longer pass custom FDs > 2 into sandboxed commands (for example, GNU `make -jN` jobserver FDs are closed and `make` falls back to serial) (TASK-316) (#521)
+
+### Bug Fixes
+- **safe-worktree-clean:** superproject `diff`/`status` and inner submodule `status` pass `--ignore-submodules=all` so a symlink replacing a gitlink cannot abort judgement under Git 2.43; `judge_submodules` holds non-directory gitlink paths and checks `HEAD^{commit}` against the recorded gitlink SHA (TASK-316) (#521)
+
+### Improvements
+- **delegation, driver-clone:** an area split between parallel drivers prevents live collisions but does not reserve work. While a sibling driver is parked, the running driver takes the work it is blocked on from the sibling's area, records the swap, and hands the area back on resume. The generated Charter carries the same exception, and existing lane role files need the sentence patched by hand (#520)
+- **cloud suite:** adopt `.claude/cloud/{setup.sh,step0.md,suite.md}` and document a recorded green cloud run on `cloud-test/*` in `CLAUDE.md` Gate (TASK-316) (#521)
+
+### Tests
+- **cloud-setup, gate-sandbox, safe-worktree-clean, portability probes:** add `tests/cloud-setup.probe.sh` and `tests/pid-gone.sh` (zombie-aware `/proc` polling shared by `api-credit`, `mutation-canary`, and `zai-usage`); add `gate-sandbox` FD 9/15 closure probes and `safe-worktree-clean` moved-HEAD/staged/non-directory gitlink fixtures; make `fixup-push`, `session-log`, `statusline` (`C.UTF-8` precheck), and `worker-sandbox` (`AF_INET` fallback) pass 145/145 on Ubuntu 24.04.5 LTS with `SYG_PROBE_REQUIRE_SANDBOX=1` (TASK-316) (#521)
+
 ## 0.3.255 - 2026-11-30
 
 ### Bug Fixes
