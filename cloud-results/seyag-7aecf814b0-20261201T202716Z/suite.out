@@ -1,0 +1,352 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-extract
+FAIL  api-credit (exit 1)
+      ok:   route: SYG_CREDIT_WHEN matches -> ledger written, no output
+      ok:   route: SYG_CREDIT_WHEN mismatch -> nothing, even with an API key
+      ok:   route: malformed SYG_CREDIT_WHEN (no '=') matches nothing
+      ok:   route: 'NAME=' matches a set-but-empty var, not an unset one
+      ok:   route: SYG_CREDIT_WHEN unset or empty -> the API-key test (key set: written)
+      ok:   not metered (no key, empty key, gateway hosts, ledger unset): no ledger, no output
+      ok:   metered: empty base URL and first-party hosts all record
+      ok:   entry: one line, cost 1.00, all documented fields
+      ok:   streaming dedupe: 3 lines, output 2/2/6 -> one request, output 6, cost 1.000012
+      ok:   subagent transcripts included: 3 requests, cost 1 + 1 + 3 = 5
+      ok:   day split: one entry per UTC day of the requests (1.00 on 2026-10-10, 2.00 on 2026-10-11)
+      ok:   idempotent: second hook call, ledger bytes unchanged
+      ok:   missing transcript_path: ledger bytes unchanged (entries kept)
+      ok:   grown transcript: entries recomputed (total 4.00, not added to 3.00)
+      ok:   cross-session dedupe: B's copy of A's request skipped; 3 requests, 3.00 total
+      ok:   pricing: 5m write 1.25 + read 0.50 + 1h write 2.00 (2x input) + legacy write 1.25 + m-b[1m] 18.00 = 23.00
+      ok:   pricing: m-a-20251001 and m-a-20251001[1m] priced as m-a
+      ok:   sources_sig: unchanged files -> price-table not run (1, 1); price stub touched -> run again (2); after an append -> run again (3), cost 2.00
+      ok:   sources_sig: override "sh SCRIPT" -> script watched: unchanged -> not run (1, 1); touched -> run again (2)
+      ok:   ledger mode: new ledger 644 (0644 & ~umask); chmod 640 survives a rewrite
+      ok:   unpriced model: tokens recorded, cost null and not added (1.00), listed in unpriced_models
+      ok:   synthetic and zero-token requests skipped; unparsable line counted on stderr; search/fetch/fast counted, unpriced
+      ok:   price table failure: exit 0, one stderr line, no ledger write
+      ok:   unparsable hook input: exit 0, silent, no write
+      ok:   old-format entry and garbage line kept verbatim; balance and daily sum old + new (3.50)
+      ok:   daily text row format
+      ok:   balance without the ledger var: exit 2 naming it
+      ok:   statusline --json: read-only balance without a route test; no write; nothing when the ledger var is unset
+      ok:   balance: 12 spent draws the 10 expiring first, then 2: remaining 48 (invalid grants skipped, exhausted grant has no expiry to warn about)
+      ok:   balance: next_expiry is the soonest live grant with credit left; days_left floors (3.25 days -> 3)
+      ok:   balance: a grant without expiry -> remaining 46, next_expiry and days_left null
+      ok:   balance: spend 4 before expiry forfeits 6; later spend 3 leaves 47
+      ok:   overage: 70 against 60 granted -> overage 10, text 'api credit over $10.00 est'
+      ok:   no usable grants file: 'api $12.00 spent est', remaining null
+      ok:   date-only expiry lapses at 00:00:00 in the grant tz (UTC lapsed, 1s earlier live, New_York still live)
+      ok:   20 parallel hook calls: 20 valid lines, 20 distinct sessions
+      ok:   no stray *.tmp files after the parallel and sequential writes
+      ok:   provider: no key (or an empty one) -> today's ledger output byte for byte, no new fields, no request
+      ok:   provider: live ok -> spent 16.20289 (13.70289 provider + 2.50 today), remaining 83.79711, source provider, as of 2026-10-08
+      ok:   provider: text 'api credit $83.80 (exp 10-21, 11d)' (exact: no est, no as-of day)
+      ok:   provider: request window [earliest live grant day, start of today), group_by description, x-api-key and anthropic-version headers
+      ok:   provider: one request (the statusline call reused the cache); key absent from curl argv and from the cache (cache key holds its SHA-256); every URL loopback
+      ok:   provider: balance text second line names the provider basis
+      ok:   provider TTL: second call at +299 s -> no request (1); at +300 s -> refetch (2); corrupt cache -> refetch (3)
+      ok:   provider failure cache: 401 then +60 s -> no request (hits 1), labeled ledger fallback; +300 s -> refetch, success overwrites (hits 2, then reused)
+      ok:   provider bridge: no ledger spend today -> spent 13.70289, bridge days 0 (today's 2.50 is added only when present)
+      ok:   provider bridge: last bucket 10-07 -> spent 10.00 + 10-08's 5.00 + 10-09's 2.50 (10-07's ledger 4.00 not added), bridge days 2
+      ok:   provider bridge: no dated bucket -> as of 10-04 (the day before the window), the whole window bridged (spent 7.50, bridge days 2)
+      ok:   provider window: lapsed 10-01..10-05 grant + live 10-06 grant -> starting_at 10-06, spent 10.00 + 2.50 (no 10-05 bucket), remaining 87.50 of the live 100
+      ok:   provider window: a 2026-10-05 America/New_York grant (04:00Z) -> starting_at floored to 2026-10-05T00:00:00Z
+      ok:   provider: a key containing LF or CR -> today's no-key output byte for byte, no request
+      ok:   provider overage: spent 10002.50 against 100 -> remaining 0, overage 9902.50, labeled text
+      ok:   provider pages: next_page followed (2 requests), sum 13.70289 + 2.50
+      ok:   provider pages: the same next_page again -> stop after 2 requests (not 20), labeled ledger fallback
+      ok:   provider fallback: 401, non-JSON, no data array, bad amount, a non-finite sum, a bucket with amounts but no starting_at, refused connection -> ledger estimate (spent 7.50, remaining 92.50), source ledger, exit 0
+      ok:   provider: hook, daily, no live grant and a grant from today make no request and add no fields
+      ok:   calibrate: anchor at 12:00 -> same-day spend before it $1.00 (the 10:00 request only), record appended, balance line 'api credit $48.00 est'
+      ok:   anchor balance: 50 - (14:00 $2 + 15:00 $4) = 44, spent since the anchor 6, basis names the anchor
+      ok:   SYG_CREDIT_ANCHOR: the anchor goes to that path (10 at 15:30, all 7 of the day's spend before it -> 10.00); the default file is untouched
+      ok:   calibrate without --at: defaults to now (records anchor at now, balance line 'api credit $50.00 est')
+      ok:   anchor + post-anchor grant: 20 granted at 13:00 adds to 44 -> 64 (live total 50 + 20)
+      ok:   anchor absorption: A=30 within remainder 80 -> one pool of 30 expiring 10-17 (cash pool 0); after 10-17 it lapses -> 'api credit $0.00 est'
+      ok:   anchor absorption: A=120 over remainder 80 -> pool 80 expiring 10-17 + cash 40; the pool lapses, 5 spent after it -> 35
+      ok:   anchor + provider: 50 - (5.00 - 1.00) - 3.00 - 1.50 bridged = 41.50, window from the anchor's day, source provider, text without est
+      ok:   anchor + provider: basis names today and lapsed as ledger-supplied
+      ok:   anchor + provider failure: the anchored ledger estimate 50 - (3 - 1) - 2.50 - 1.50 = 44, labeled ledger, 'est'
+      ok:   anchor + provider: a dayless bucket with amounts -> labeled ledger fallback (44), not a figure missing its spend
+      ok:   calibrate usage: date-only --at, no offset, future --at, negative, nan, inf AMOUNT -> exit 2, no anchor file
+      ok:   calibrate: a session with no transcript straddling --at -> exit 1, named on stderr, anchor file unchanged (before it: exit 0)
+      ok:   calibrate: after the session's last request it counts whole (3.00); history kept (2 records); file mode 640 survives the rewrite
+      ok:   calibrate: a failing price table -> exit 1, nothing written
+      ok:   unparsable anchor file: calibrate refuses (exit 1, file kept); balance ignores it with one stderr line; statusline silent
+      ok:   calibrate: a request the entry does not hold yet (unhooked turn) counts before the anchor (S 3.00); after the hook, remaining 47, spent 0
+      ok:   calibrate: a request another session's entry holds is not counted twice (S 1 + 2 = 3.00, not 4.00)
+      ok:   calibrate: a session whose only entry is the day before -> its unhooked turn on the anchor's day counts (S 2.00); after the hook, remaining 47
+      ok:   calibrate: a transcript older than the anchor's day is skipped unread (no price-table run); the day's entry counts whole ($2.00)
+      ok:   anchor pools: A=60 over 50 (exp 10-17) + 50 (exp 10-20) -> the later grant's pool is filled first; after 10-17: remaining 50, lapsed 10
+      ok:   governing anchor: the backdated 99 (appended later) and the future 5 lose to 30 at 12:00; once now passes 10-20, the 5 governs
+      ok:   calibrate -0 -> 'anchored $0.00', stored 0.0 (no -0)
+      ok:   anchor day event: an entry with an unparsable last_ts is skipped -> remaining 20, no overage
+      ok:   provider FIFO closure: overlapping lapsed grant A absorbs 10-03's $30 -> remaining 100.00, lapsed 70.00, window starts 2026-10-01
+      ok:   provider FIFO closure control: non-overlapping grant B (10-05) -> window starts 2026-10-05, remaining 100.00
+      ok:   provider non-overlapping prior grant: window starts 2026-03-01, remaining 95.00, estimate false
+      ok:   provider unclamped pre-grant ledger entry ignored: overage 0, spent 10.00, remaining 90.00, estimate false
+      ok:   provider clamped closure: window starts at 2025-11-30 (now - 366d), pre-clamp $40 replayed (spent 70, lapsed 60, remaining 170), estimate true, basis names 2025-11-30
+      ok:   provider sub-day grant times in window (06:00Z expiry, 12:00Z grant on 10-03) -> source provider, estimate true, provider_subday true, basis names mid-day
+      ok:   provider fetch failure (nodata): provider_window_start set to 2026-10-05 alongside provider_as_of null
+      ok:   provider sub-day expiry trigger only (G expires 10-03T06:00:00Z, L date-only) -> estimate true
+      ok:   provider sub-day grant trigger only (G date-only, L granted 10-03T12:00:00Z) -> estimate true
+      ok:   provider sub-day grant time today (10-09T09:00:00Z, after provider_as_of) -> estimate false, provider_subday false
+      ok:   provider per-grant lapse split: O (30 from ledger) + A (70 from provider) = 100 lapsed, ledger_lapsed_usd 30, basis names lapses before 2026-10-01
+      ok:   provider clamped + pre-chain lapse: lapsed 90 (30 pre-chain + 60 in-chain), provider_chain_start 2025-01-01, three-part basis join
+      ok:   SYG_CREDIT_ADMIN_KEY_CMD: matches env-key provider balance, runs once across TTL cache hit (1 call), cache keyed by cmd hash
+      ok:   SYG_CREDIT_ADMIN_KEY_CMD shlex: quoted 'two words' argument passed as one token -> source provider (invalid timeout falls back to 15)
+      ok:   SYG_CREDIT_ADMIN_KEY_CMD failure (exit 1) and embedded newline -> labeled ledger fallback
+      ok:   SYG_CREDIT_ADMIN_KEY_CMD failure TTL: cached at +59 s (1 run), retried at +61 s (2 runs, not 300 s)
+      FAIL: SYG_CREDIT_ADMIN_KEY_CMD timeout: elapsed=1s / {"currency": "USD", "days_left": 11, "estimate": true, "granted_total_live": 100.0, "lapsed_usd": 0.0, "ledger_bridge_days": null, "live_grants": 1, "next_expiry": "2026-10-21T00:00:00Z", "overage_usd": 0.0, "provider_as_of": null, "provider_window_start": "2026-10-05", "remaining_by_kind": {"unspecified": 92.5}, "remaining_usd": 92.5, "source": "ledger", "spent_usd": 7.5}
+      ok:   SYG_CREDIT_ADMIN_KEY_CMD with ANTHROPIC_ADMIN_API_KEY set: env wins, command never run
+      ok:   CR/LF env key + command: the command source wins -> provider balance, command run once
+      ok:   cold-fetch lock: lock held -> no key command, no fetch, ledger estimate, nothing cached; released -> provider fetch
+      ok:   balance --json without --month: no month_* keys and no month-window request
+      ok:   balance --month mid-month with admin key: window [2026-10-01, 2026-10-09), month_spend_usd 20.20289 (17.70289 provider + 2.50 today), both windows cached across follow-up balance call, text appends ' · month $20.20'
+      ok:   balance --month without admin key: ledger-only (6 + 5 + 1 + 2.5 = 14.50, 09-30 excluded; the 10-08 entry sits on the provider as_of day in 32b and must not be double-counted there), month_source ledger, month_as_of null, text appends ' · month $14.50 est'
+      ok:   balance --month on the 1st of the month: no month-window fetch (only balance window fetched), month_spend_usd 3.00 from ledger, month_source ledger
+      ok:   balance --month fetch failure: falls back to ledger (14.50), month_source ledger, month_as_of null
+      ok:   balance --month with no provider bucket this month: all-ledger 14.50 labelled month_source ledger, month_as_of null
+      ok:   balance --month with anchor: remaining 41.50 and spent 8.50 from anchor, month_spend_usd 9.50 (5.00 + 3.00 + 1.50) independent of anchor
+      ok:   cache: old 2-line format treated as a miss and overwritten with JSON object
+      ok:   cache cap: 5 windows fetched -> at most 4 kept, oldest evicted
+      ok:   settle window: ledger (15.00) > provider (10.00) on as_of -> spent 21.20289, remaining 78.79711, estimate true, unsettled 1, text has est
+      ok:   settle window: provider (10.00) > ledger (6.00) on as_of -> provider amount used, estimate false, unsettled 0
+      ok:   settle window: ledger > provider on days older than N (10-05, 10-06 with as_of 10-08, N=2) -> provider amount used
+      ok:   SYG_CREDIT_SETTLE_DAYS=0: identical to provider-only output on the ledger > provider fixture
+      ok:   SYG_CREDIT_SETTLE_DAYS=bogus (and empty/-1): behaves as 2 (10-07 +4 and 10-08 +5 settled, 10-06 ignored -> unsettled 2; N=1 -> unsettled 1)
+      ok:   anchor + settle window: 10-12 ledger 8.00 > provider 5.00 -> (8.00 - 1.00 pre) + 3.00 + 1.50 = 11.50 spent, remaining 38.50, estimate true, unsettled 1
+      ok:   balance --month + settle window: provider 17.70289 + excess 9.00 (10-07 +4, 10-08 +5; 10-06 excluded) + 2.50 today = 29.20289, month_source provider, month_estimate true, text ' · month $29.20 est'
+      ok:   long card: prompt 1000 (== above) -> base rates (0.002); prompt 1001 (> above) -> long rates incl. 2x long input on 1h write (0.02001)
+      ok:   long card validation: orphan long card (no table row) and malformed card (missing cacheWrite) ignored -> base pricing 1.00, no crash
+      ok:   long card absent: stub without 'long' key prices m-a (1M in + 0.5M out = 2.00) unchanged
+      ok:   long card float above: integral 1000.0 prices prompt 1001 on long card (0.02001); non-integral 1000.5 ignored -> base rates (0.002001)
+      ok:   settle window + clamped provider window: pre-clamp 40 + settled 45 (vs 30) + bridged 5 = 90 spent, remaining 150, clamped true, unsettled 1 (N=0 -> 75 spent, unsettled 0)
+      ok:   settle window + no dated bucket (as_of 2026-10-04 before window 2026-10-05): settle rows empty, provider_unsettled_days 0, estimate false, in-window 7.50 bridged
+      ok:   35a: remaining_by_kind and 'by kind:' line (spend 4 -> promo 6, paid 5, unspecified 3; spend 12 -> promo omitted, paid 3, unspecified 3; no-kind grants -> 2 lines)
+      ok:   35b: calibrate 12 without --kind -> no 'kinds' key in record, pools carry kinds (paid 5 latest-first, promo 7)
+      ok:   35c: calibrate 12 --kind paid=2 -> kinds {"paid":2}, promo 10 + paid 2; $3 post-anchor spend -> promo 7, paid 2; stated + unstated uncapped with --kind, replay-capped without --kind (promo 6, paid 5, unspecified 1)
+      ok:   35d: calibrate --kind errors (no '=', negative, empty kind, duplicate 'duplicate --kind', > AMOUNT -> exit 2; unknown kind 'matches no grant' -> exit 1), anchor file absent/unchanged
+      ok:   35e: malformed anchor kinds ({paid:'x'} and sum > amount) -> anchor still governs (anchor_usd 12) with the no-kinds split (promo 7, paid 5)
+      ok:   35f: provider path with kinds -> remaining_by_kind promo 3.79711 (20 - 16.20289), paid 80.00
+      ok:   35h: stated kind > grant amount (calibrate 14 --kind paid=7 over $5 paid grant) -> promo 7, paid 7 (2 excess keeps 10-25 expiry); after 10-25 -> paid omitted, lapsed_usd 14 (covering 7 paid + 7 promo)
+      ok:   35i: lapsed kind refused (calibrate 5 --at 10-15 --kind promo=1 when promo expired 10-10) -> exit 1, stderr names promo, anchor file absent
+      ok:   35j: grant granted after an anchor with kinds (+50 promo on 10-16) enters unchanged -> promo 60, paid 2
+      ok:   36: suffixed ids m-long-20261006 and m-long[1m] at prompt 1001 price on m-long's long card (0.02001 each)
+      ok:   anchored SYG_CREDIT_ADMIN_KEY_CMD: command key -> the 41.50 provider figure, window from the anchor's day, run once across the TTL hit
+      ok:   anchored clamp: anchor 100 at 2025-06-01 -> window starts 2025-11-30 (now - 366d), 40 pre-clamp ledger + 30 provider = spent 70, remaining 30, estimate true, basis names the clamp
+      ok:   anchored sub-day grant: a 10-13T12:00 grant on the 10-13 bucket day -> estimate true, provider_subday true (the anchor's own mid-day instant exempt)
+      ok:   provider pages: has_more true with next_page null -> labeled ledger fallback
+      ok:   provider pages: has_more true with empty next_page -> labeled ledger fallback
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-escapes
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+PASS  lines-check
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-name-lint
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+FAIL  worker-sandbox (exit 1)
+      ok:   a bad tree mode refuses (125) naming the rule, nothing runs
+      ok:   a tree with a forged gitfile refuses (125) via worker-tree-check; nothing ran
+      ok:   W1 control: no-flag worker-tree-check passes swapped sibling and git status runs its fsmonitor
+      ok:   W1: SYG_WORKER_SANDBOX_REPO refuses swapped sibling (125), fake claude never starts
+      ok:   W2: SYG_WORKER_SANDBOX_REPO naming a missing directory refuses (125)
+      ok:   W2b: legitimate linked worktree passes SYG_WORKER_SANDBOX_REPO=$M tree check
+      ok:   W2c: linked worktree of M refused when SYG_WORKER_SANDBOX_REPO names another repo (125)
+      ok:   W2d: inherited SYG_GATE_SANDBOX_REPO refuses swapped sibling before host git runs (125)
+      ok:   W2e: inherited SYG_GATE_SANDBOX_REPO naming a missing directory refuses (125) naming SYG_GATE_SANDBOX_REPO
+      ok:   W3: --settings path containing '->' refuses (125) naming colon or '->'
+      ok:   no pasta: the worker profile refuses (125)
+      ok:   no ip: the worker profile refuses (125)
+      ok:   no bwrap: the worker profile refuses (125) naming bwrap
+      ok:   --print-wall: fixture host gives exactly the expected wall (12 prefixes)
+      ok:   --print-wall: SYG_GATE_SANDBOX_WALL extras are in the set
+      ok:   --print-wall refuses (125) a keyword in SYG_GATE_SANDBOX_WALL, printing nothing
+      ok:   --print-wall accepts v4 and v6 CIDRs and a bare address (the prefix length's range is the kernel's)
+      ok:   --print-wall refuses (125) the malformed wall entry [a.b.c.d]
+      ok:   --print-wall refuses (125) the malformed wall entry [10.0.0.0/8;x]
+      ok:   --print-wall refuses (125) the malformed wall entry [1.2.3]
+      ok:   --print-wall refuses (125) the malformed wall entry [fd00::g]
+      ok:   --print-wall refuses (125) when ip fails on [route show]
+      ok:   --print-wall refuses (125) when ip fails on [-6 route show table all]
+      ok:   --print-wall refuses (125) when ip fails on [-4 route show table local]
+      ok:   a worker launch refuses (125) when the host's routes can't be read
+      ok:   --print-wall refuses (125) when the local table lacks 127.0.0.1
+      ok:   a worker launch refuses (125) when the local table lacks 127.0.0.1
+      ok:   a bwrap without --size refuses (125) naming >= 0.10
+      ok:   tun missing: the worker profile refuses (125) before pasta runs
+      ok:   tun dir: the worker profile refuses (125) before pasta runs
+      ok:   a read-writable tun passes the check and pasta runs
+      ok:   a kernel-invalid SYG_WORKER_SANDBOX_WALL entry refuses the launch (125), nothing runs
+      ok:   a malformed SYG_WORKER_SANDBOX_WALL entry refuses the launch (125) naming it, nothing runs
+      ok:   --check builds the sandbox on this host
+      ok:   a worker run prints no pasta nameserver warning
+      ok:   W4: legitimate worktree with SYG_WORKER_SANDBOX_REPO=$M runs fake claude normally (rc 0)
+      ok:   claude's exit code and argv pass through pasta and bwrap; settings at the bound path, bypass set here
+      FAIL: inherited fd: rc=0 out=[fd-inherited
+      done] err=[Failed to send 55 bytes to syslog
+      No routable interface for IPv6: IPv6 is disabled]
+      ok:   tree writable; .git, .claude and the git dir refuse writes; git still reads
+      ok:   SYG_WORKER_SANDBOX_TREE=ro: the tree refuses writes, the scratch takes them
+      note: /home/cloudtest/.claude/settings.json isn't on this host, so its row is only the fixture's
+      note: /run/user/30033 isn't on this host, so its row is only the fixture's
+      ok:   home, main checkout, host sockets and caller env hidden; runs as the real uid (bypass mode refuses root)
+      ok:   untracked .env, nested .env.local, .pem and a .env seven levels deep read as empty inside, unchanged on the host; a venv CA bundle and tracked .env.test read
+      ok:   a symlinked .claude refuses (125)
+      ok:   a symlinked .git refuses (125) via worker-tree-check
+      ok:   gate-sandbox itself refuses a symlinked .git (125)
+      ok:   a planted node_modules symlink isn't followed or written through
+      ok:   a planted node_modules symlink in the main checkout isn't followed or written through
+      ok:   a node_modules link to this repo's main checkout resolves, read-only, with vite's private scratch
+      ok:   a bin/ in the tree is on the inner PATH only: gate-lock found, a planted git doesn't run on the host
+      ok:   every host address unreachable from inside (2); all 2 open to bare --share-net (control)
+      ok:   SYG_WORKER_SANDBOX_WALL=192.0.2.0/24: 'No route to host' in 258 ms (startup included, not asserted); without it: [192.0.2.1 error timed out]
+      ok:   every host-side wall prefix is an unreachable route inside (1)
+      ok:   the worker can't delete or flush routes or add rules; CapEff is zero
+      ok:   SYG_WORKER_SANDBOX_ENV passes the named variable and no other
+      ok:   the old WORKER_SANDBOX_ENV name passes nothing
+      ok:   an empty SYG_WORKER_SANDBOX_PATH gives the default tail, no empty entry
+      ok:   a custom SYG_WORKER_SANDBOX_PATH follows the bin directory
+      SKIP: this host is offline, so internet from inside wasn't checked
+      ok:   gate-lock runs inside when the lock is free
+      ok:   a lock held on the host is busy inside: workers queue with every other gate
+      ok:   light gate lock is bound from gate-lock --light-path and runs inside while the heavy lock is held on the host
+      ok:   a light lock held on the host (gate-lock --light-path) is busy inside at /run/worker/gate.light.lock
+      pass=60 fail=1
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+143 passed, 2 failed (of 145)
