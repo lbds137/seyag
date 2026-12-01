@@ -11,7 +11,7 @@
 # warning wording, failed ls-files/numstat/-U0 reads (fake git on PATH), index-deleted and tracked
 # nested manifests, the extended manifest and lockfile list, case-insensitive `## files` heading,
 # leading `./` entries, the user config file, binary manifests (untracked-copy and non-lockfile),
-# and the default-base hint.
+# the default-base hint, and monitor-mode (`SHELLOPTS=monitor`) execution of the `lastpipe` pipelines.
 # Usage: tests/scope-drift.probe.sh   (from anywhere)
 
 set -uo pipefail
@@ -85,7 +85,7 @@ run 5 "$SD" --spec "$tmp/spec1.md" --base "$base" --worktree "$wt"
 want_clean0="scope-drift: clean (0 changed paths, all in scope; no manifest changes) vs $short"
 [ "$rc" = 0 ] && [ "$(out)" = "$want_clean0" ] \
   && ok "case 1: nothing changed exits 0 with clean (0 changed paths)" \
-  || bad "case 1: rc=$rc out=$(out) err=$(err)"
+  || bad "case 1: rc=$rc out=$(out)"
 
 # 2 & 19a. In-scope modify of src/a.sh listed as - src/a.sh -> exit 0, exact clean line pinned.
 echo "a2" > wt/src/a.sh
@@ -358,31 +358,31 @@ run 5 "$SD" --help
 run 5 "$SD" --spec "$tmp/no-such-spec.md" --base "$base" --worktree "$wt"
 [ "$rc" = 2 ] && grep -q "^scope-drift:" err \
   && ok "case 17b: missing spec file exits 2" \
-  || bad "case 17b: rc=$rc err=$(err)"
+  || bad "case 17b: rc=$rc"
 
 echo "# No files section here" > no-heading.md
 run 5 "$SD" --spec "$tmp/no-heading.md" --base "$base" --worktree "$wt"
 [ "$rc" = 2 ] && grep -qF "scope-drift: $tmp/no-heading.md has no \"## Files in scope\" section" err \
   && ok "case 17c: spec without heading exits 2 with exact message" \
-  || bad "case 17c: rc=$rc err=$(err)"
+  || bad "case 17c: rc=$rc"
 
 mkdir -p "$tmp/not-a-repo"
 run 5 "$SD" --spec "$tmp/spec1.md" --base "$base" --worktree "$tmp/not-a-repo"
 [ "$rc" = 2 ] && grep -q "^scope-drift:" err \
   && ok "case 17d: --worktree outside a git tree exits 2" \
-  || bad "case 17d: rc=$rc err=$(err)"
+  || bad "case 17d: rc=$rc"
 
 run 5 "$SD" --spec "$tmp/spec1.md" --base nosuchref --worktree "$wt"
 [ "$rc" = 2 ] && grep -q "^scope-drift:" err \
   && ok "case 17e: --base nosuchref exits 2" \
-  || bad "case 17e: rc=$rc err=$(err)"
+  || bad "case 17e: rc=$rc"
 
 for bad_args in "--bogus" "" "--spec" "--base" "--worktree"; do
   # shellcheck disable=SC2086
   run 5 "$SD" $bad_args
   [ "$rc" = 2 ] && grep -q "^scope-drift:" err \
     && ok "case 17f: '$bad_args' exits 2" \
-    || bad "case 17f: '$bad_args' rc=$rc err=$(err)"
+    || bad "case 17f: '$bad_args' rc=$rc"
 done
 
 # 18. Read-only: after a drift run, git status --porcelain and git diff --cached --name-only are byte-identical.
@@ -487,7 +487,7 @@ if [ "$rc" = 1 ] \
   && grep -qxF "    + flask==2.0" out; then
   ok "case 24: --worktree subdir lists untracked top-level x.sh and requirements.txt"
 else
-  bad "case 24: rc=$rc out=$(out) err=$(err)"
+  bad "case 24: rc=$rc out=$(out)"
 fi
 reset_wt
 
@@ -499,8 +499,9 @@ err25=$(err)
 rm -f "$wt/.git/index"
 git -C "$wt" read-tree "$base"
 reset_wt
-if [ "$rc25" = 2 ] && grep -qF "git diff failed" <<<"$err25"; then
-  ok "case 25: corrupt .git/index exits 2 and stderr names git diff failed"
+if [ "$rc25" = 2 ] && grep -qF "git diff failed" <<<"$err25" \
+  && grep -qE 'git diff failed.*\(exit [0-9]+\)' <<<"$err25"; then
+  ok "case 25: corrupt .git/index exits 2 and stderr names git diff failed with exit code"
 else
   bad "case 25: rc=$rc25 err=$err25"
 fi
@@ -592,7 +593,7 @@ run 5 "$SD" --spec "$tmp/spec30.md" --base "$base" --worktree "$wt"
 if [ "$rc" = 0 ] && [ "$(out)" = "$want_clean1" ]; then
   ok "case 30: spec with CRLF and trailing spaces on '## Files in scope   ' parses cleanly"
 else
-  bad "case 30: rc=$rc out=$(out) err=$(err)"
+  bad "case 30: rc=$rc out=$(out)"
 fi
 reset_wt
 
@@ -602,7 +603,7 @@ run 5 "$SD" --spec "$tmp/spec1.md" --spec "$tmp/nosection.md" --base "$base" --w
 if [ "$rc" = 2 ] && grep -qF "nosection.md" err; then
   ok "case 31: --spec good.md --spec nosection.md exits 2 naming nosection.md"
 else
-  bad "case 31: rc=$rc err=$(err)"
+  bad "case 31: rc=$rc"
 fi
 
 # 32. -h -> exit 0, same text as --help.
@@ -664,7 +665,7 @@ run 5 "$SD" --spec "$tmp/spec1.md" --base "$orphan" --worktree "$wt"
 if [ "$rc" = 2 ] && [ ! -s out ] && grep -qF "scope-drift: base '$orphan' shares no history with HEAD" err; then
   ok "case 35: unrelated history --base orphan commit exits 2 with 'shares no history'"
 else
-  bad "case 35: rc=$rc out=$(out) err=$(err)"
+  bad "case 35: rc=$rc out=$(out)"
 fi
 
 # 36. Shallow fallback: depth-1 clone where merge-base origin/main HEAD fails falls back to REF as given.
@@ -735,13 +736,13 @@ run 5 env -u SYG_SCOPE_DRIFT_MANIFESTS CLAUDE_PROJECT_DIR="$tmp/proj38" "$SD" --
 if [ "$rc" = 1 ] && grep -qxF "  x.gemspec (+1 -1)" out; then
   ok "case 38: project .claude/seyag.toml syg_scope_drift_manifests loads when env is unset"
 else
-  bad "case 38: rc=$rc out=$(out) err=$(err)"
+  bad "case 38: rc=$rc out=$(out)"
 fi
 run 5 env SYG_SCOPE_DRIFT_MANIFESTS='' CLAUDE_PROJECT_DIR="$tmp/proj38" "$SD" --spec "$tmp/spec15.md" --base "$base" --worktree "$wt"
 if [ "$rc" = 0 ] && [ "$(out)" = "$want_clean1" ]; then
   ok "case 38b: empty SYG_SCOPE_DRIFT_MANIFESTS='' in env overrides config file and exits 0"
 else
-  bad "case 38b: rc=$rc out=$(out) err=$(err)"
+  bad "case 38b: rc=$rc out=$(out)"
 fi
 reset_wt
 
@@ -749,10 +750,11 @@ reset_wt
 # 'needs bash >= 4.4' guard must sit before the first mapfile line.
 # It does not run the version compare itself (no old bash here); it pins only the guard's position.
 guard_ln=$(awk 'index($0, "needs bash >= 4.4") { print NR; exit }' "$SD")
-mapfile_ln=$(awk '/^mapfile/ { print NR; exit }' "$SD")
+mapfile_ln=$(awk '/(^|[[:space:]|])mapfile([[:space:]]|$)/ { print NR; exit }' "$SD")
 if [ -n "$guard_ln" ] && [ -n "$mapfile_ln" ] && [ "$guard_ln" -lt "$mapfile_ln" ]; then
   ok "case 39: bash >= 4.4 guard (line $guard_ln) precedes the first mapfile (line $mapfile_ln) [static check]"
 else
+  : > err  # static check: no run() in this case
   bad "case 39: guard_ln=$guard_ln mapfile_ln=$mapfile_ln"
 fi
 
@@ -812,13 +814,13 @@ exec "$REAL_GIT" "\$@"
 EOF
 chmod +x "$tmp/gitbin/git"
 
-# 42. Only ls-files fails (fake git, FAKE_GIT_FAIL=ls-files) -> exit 2 naming 'git ls-files failed'.
+# 42. Only ls-files fails (fake git, FAKE_GIT_FAIL=ls-files) -> exit 2 naming 'git ls-files failed' and exit code.
 run 5 env PATH="$tmp/gitbin:$PATH" FAKE_GIT_FAIL=ls-files "$SD" --spec "$tmp/spec1.md" --base "$base" --worktree "$wt"
 rc42=$rc
-if [ "$rc42" = 2 ] && grep -qF "git ls-files failed" err; then
-  ok "case 42: fake git failing only ls-files exits 2 with 'git ls-files failed'"
+if [ "$rc42" = 2 ] && grep -qF "git ls-files failed" err && grep -qF "(exit 128)" err; then
+  ok "case 42: fake git failing only ls-files exits 2 with 'git ls-files failed' and (exit 128)"
 else
-  bad "case 42: rc=$rc42 out=$(out) err=$(err)"
+  bad "case 42: rc=$rc42 out=$(out)"
 fi
 
 # 43. A listed tracked manifest with only the --numstat read failing -> '  package.json (+? -?)' with
@@ -886,7 +888,7 @@ run 5 "$SD" --spec "$tmp/spec46.md" --base "$base" --worktree "$wt"
 if [ "$rc" = 0 ] && [ "$(out)" = "$want_clean1" ]; then
   ok "case 46: scope entry '- ./src/a.sh' matches src/a.sh"
 else
-  bad "case 46: rc=$rc out=$(out) err=$(err)"
+  bad "case 46: rc=$rc out=$(out)"
 fi
 reset_wt
 
@@ -1048,6 +1050,40 @@ if [ "$rc53" = 1 ] && grep -qxF "  pom.xml (binary)" <<<"$out53" \
   ok "case 53: binary non-lockfile pom.xml prints (binary) only; the -U0 read was skipped (fake git log)"
 else
   bad "case 53: rc=$rc53 out=$out53 log53_nonempty=$log53_nonempty"
+fi
+
+# 54. Monitor mode (SHELLOPTS=monitor): scope-drift enables set +m and shopt -s lastpipe so all three
+# lastpipe pipelines (diff_paths, untracked_paths, -U0 while loop) work even with monitor inherited.
+mkdir -p "$wt/sub/dir"
+printf '{\n  "name": "subpkg"\n}\n' > wt/sub/dir/package.json
+printf '# sub lock\nv = 1\n' > wt/sub/Cargo.lock
+run 5 env SHELLOPTS=monitor "$SD" --spec "$tmp/spec27.md" --base "$base" --worktree "$wt"
+rc54a=$rc
+out54a=$(out)
+err54a=$(err)
+reset_wt
+printf '{\n  "name": "demo",\n  "dependencies": {\n    "x": "2.0.0"\n  }\n}\n' > wt/package.json
+run 5 env SHELLOPTS=monitor "$SD" --spec "$tmp/spec13.md" --base "$base" --worktree "$wt"
+rc54b=$rc
+out54b=$(out)
+err54b=$(err)
+reset_wt
+if [ "$rc54a" = 1 ] \
+  && ! grep -q "out of scope" <<<"$out54a" \
+  && grep -qxF "scope-drift: manifests changed (2):" <<<"$out54a" \
+  && grep -qxF "  sub/Cargo.lock (+2 -0)" <<<"$out54a" \
+  && grep -qxF "  sub/dir/package.json (+3 -0)" <<<"$out54a" \
+  && grep -qxF '    +   "name": "subpkg"' <<<"$out54a" \
+  && ! grep -q "sub lock" <<<"$out54a" \
+  && [ "$rc54b" = 1 ] \
+  && ! grep -q "out of scope" <<<"$out54b" \
+  && grep -qxF "scope-drift: manifests changed (1):" <<<"$out54b" \
+  && grep -qxF "  package.json (+1 -1)" <<<"$out54b" \
+  && grep -qE '^    - .*"x": "1\.0\.0"' <<<"$out54b" \
+  && grep -qE '^    \+ .*"x": "2\.0\.0"' <<<"$out54b"; then
+  ok "case 54: SHELLOPTS=monitor still runs all three lastpipe pipelines (untracked nested manifests and tracked -U0 diff)"
+else
+  bad "case 54: a=($rc54a/$err54a) out=$out54a | b=($rc54b/$err54b) out=$out54b"
 fi
 
 echo "scope-drift probe: $pass passed, $fail failed"

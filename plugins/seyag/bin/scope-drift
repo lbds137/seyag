@@ -10,6 +10,9 @@ if [ "${BASH_VERSINFO[0]}" -lt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${
   exit 2
 fi
 
+set +m
+shopt -s lastpipe
+
 _syg_bin_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 if [ -r "$_syg_bin_dir/../hooks/lib/config-env.sh" ] \
     && source "$_syg_bin_dir/../hooks/lib/config-env.sh" 2>/dev/null \
@@ -303,18 +306,20 @@ is_lockfile() {
 }
 
 diff_paths=()
-mapfile -d '' diff_paths < <(git -C "$top" diff --name-only --no-renames --no-relative --ignore-submodules=none -z "$base_sha")
-wait $! || {
-  echo "scope-drift: git diff failed in $top" >&2
+git -C "$top" diff --name-only --no-renames --no-relative --ignore-submodules=none -z "$base_sha" | mapfile -d '' diff_paths
+diff_rc=$?
+if [ "$diff_rc" -ne 0 ]; then
+  echo "scope-drift: git diff failed in $top (exit $diff_rc)" >&2
   exit 2
-}
+fi
 
 untracked_paths=()
-mapfile -d '' untracked_paths < <(git -C "$top" ls-files --others --exclude-standard --full-name -z)
-wait $! || {
-  echo "scope-drift: git ls-files failed in $top" >&2
+git -C "$top" ls-files --others --exclude-standard --full-name -z | mapfile -d '' untracked_paths
+ls_rc=$?
+if [ "$ls_rc" -ne 0 ]; then
+  echo "scope-drift: git ls-files failed in $top (exit $ls_rc)" >&2
   exit 2
-}
+fi
 
 declare -A is_untracked=()
 for p in "${untracked_paths[@]+"${untracked_paths[@]}"}"; do
@@ -397,7 +402,7 @@ if [ "${#manifests_changed[@]}" -gt 0 ]; then
       fi
       if [ "$binary" -eq 0 ] && ! is_lockfile "$p"; then
         in_hunk=0
-        while IFS= read -r dline; do
+        git -C "$top" diff -U0 --no-color --no-ext-diff --no-renames --no-relative --ignore-submodules=none "$base_sha" -- ":(top,literal)$p" | while IFS= read -r dline; do
           case "$dline" in
             "@@ "*)
               in_hunk=1
@@ -408,9 +413,8 @@ if [ "${#manifests_changed[@]}" -gt 0 ]; then
               fi
               ;;
           esac
-        done < <(git -C "$top" diff -U0 --no-color --no-ext-diff --no-renames --no-relative --ignore-submodules=none "$base_sha" -- ":(top,literal)$p")
-        wait $!
-        dash_rc=$?
+        done
+        dash_rc=${PIPESTATUS[0]}
         if [ "$dash_rc" -ne 0 ]; then
           clines=("    (git diff failed; lines not shown)")
         fi
