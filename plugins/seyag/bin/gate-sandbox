@@ -362,8 +362,20 @@ for v in LC_ALL LANGUAGE SYG_GATE_SANDBOX_RO_BINDS ${envnames[@]+"${envnames[@]}
   [ -n "${!v+x}" ] && args+=(--setenv "$v" "${!v}")
 done
 [ "$profile" != worker ] || args+=(--setenv SYG_GATE_LOCK_FILE /run/worker/gate.lock)
-if [ "${have_vite_tmp:-}" = 1 ]; then
-  "${launcher[@]}" bwrap "${args[@]}" -- "$@"
-else
+# Close caller-inherited descriptors above stderr before entering the sandbox (older pasta
+# versions do not close them before exec'ing bwrap).
+run_sandbox() {
+  if [ -d /proc/self/fd ]; then
+    local _fd
+    for _fd in /proc/self/fd/*; do
+      _fd=${_fd##*/}
+      [[ $_fd =~ ^[0-9]+$ ]] && [ "$_fd" -gt 2 ] && exec {_fd}>&-
+    done
+  fi
   exec "${launcher[@]}" bwrap "${args[@]}" -- "$@"
+}
+if [ "${have_vite_tmp:-}" = 1 ]; then
+  ( run_sandbox "$@" )
+else
+  run_sandbox "$@"
 fi
