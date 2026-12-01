@@ -597,10 +597,29 @@ def load_prices():
 def rates_for(prices, model):
     """Rates for a model id: the exact id, else with a trailing [...] suffix
     stripped, else with a trailing -YYYYMMDD date stripped (after the bracket
-    strip too)."""
+    strip too), else — for claude-* and anthropic/claude-* only — with the
+    anthropic/ prefix stripped and dotted versions normalized (5.5 -> 5-5),
+    with or without a trailing -YYYYMMDD date. Variant suffixes (:batch,
+    :nitro) are never stripped."""
     base = re.sub(r"\[[^\]]*\]$", "", model)
+    cands = [model, base, re.sub(r"-\d{8}$", "", model), re.sub(r"-\d{8}$", "", base)]
+    if base.startswith("anthropic/claude-"):
+        stripped = base[len("anthropic/"):]
+        dashed = re.sub(r"(?<=\d)\.(?=\d)", "-", stripped)
+        cands.extend((
+            stripped,
+            dashed,
+            re.sub(r"-\d{8}$", "", stripped),
+            re.sub(r"-\d{8}$", "", dashed),
+        ))
+    elif base.startswith("claude-"):
+        dashed = re.sub(r"(?<=\d)\.(?=\d)", "-", base)
+        cands.extend((
+            dashed,
+            re.sub(r"-\d{8}$", "", dashed),
+        ))
     row = None
-    for cand in (model, base, re.sub(r"-\d{8}$", "", model), re.sub(r"-\d{8}$", "", base)):
+    for cand in cands:
         row = prices.get(cand)
         if row is not None:
             break
