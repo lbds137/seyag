@@ -1,0 +1,233 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+FAIL  context-block-gate (exit 1)
+      ok: no armed marker anywhere for this session: rm passes untouched
+      ok: armed, uncleared: rm blocked with the pinned text
+      ok: tier off (SYG_CONTEXT_BLOCK unset) releases an armed session
+      ok: both clear lists empty releases an armed session
+      ok: armed: Read passes
+      ok: armed: Grep passes
+      ok: armed: Glob passes
+      ok: unknown tool_name is blocked
+      ok: armed: allowlisted reader passes: cat /tmp/probe-fixture
+      ok: armed: allowlisted reader passes: ls -la
+      ok: armed: allowlisted reader passes: pwd
+      ok: armed: allowlisted reader passes: date
+      ok: armed: allowlisted reader passes: wc -l /tmp/x
+      ok: armed: allowlisted reader passes: head -n 5 /tmp/x
+      ok: armed: allowlisted reader passes: tail /tmp/x
+      ok: armed: allowlisted reader passes: grep foo /tmp/x
+      ok: armed: allowlisted reader passes: rg foo
+      ok: armed: allowlisted reader passes: find . -name "*.md"
+      ok: compound Bash (pipe) blocked even with reader halves
+      ok: pipe character inside quotes still blocks (no shell parser)
+      ok: unknown first word (sudo) blocked
+      ok: compound shape blocked: cat\ /tmp/a\ \|\ head\ -1
+      ok: compound shape blocked: cat\ /tmp/a\ \&\&\ head\ -1
+      ok: compound shape blocked: cat\ /tmp/a\ \|\|\ head\ -1
+      ok: compound shape blocked: cat\ /tmp/a\;\ head\ -1
+      ok: compound shape blocked: cat\ /tmp/a\ \>\ /tmp/y
+      ok: compound shape blocked: cat\ /tmp/a\ \<\ /tmp/y
+      ok: compound shape blocked: cat\ \$\(which\ cat\)
+      ok: compound shape blocked: cat\ \`which\ cat\`
+      ok: compound shape blocked: $'cat /tmp/a\nhead -1'
+      ok: armed: allowlisted git passes: git status
+      ok: armed: allowlisted git passes: git log --oneline -5
+      ok: armed: allowlisted git passes: git diff
+      ok: armed: allowlisted git passes: git show HEAD
+      ok: armed: allowlisted git passes: git branch
+      ok: armed: allowlisted git passes: git branch -a
+      ok: armed: allowlisted git passes: git branch -vv
+      ok: armed: allowlisted git passes: git stash list
+      ok: armed: allowlisted git passes: git worktree list
+      ok: git push blocked (arguments changed the verb)
+      ok: git diff --output blocked (a reader writing a file)
+      ok: rg --pre blocked (pre-processor runs a command)
+      ok: git branch -D blocked (writing verb)
+      ok: git branch -m blocked (writing verb)
+      ok: git branch --edit-description blocked (writing verb)
+      ok: git branch --contains blocked (value-taking flag)
+      ok: git stash push blocked
+      ok: compound git blocked
+      ok: find -delete blocked (acting flag)
+      ok: find -exec blocked (acting flag)
+      ok: find -execdir blocked (acting flag)
+      ok: find -ok blocked (acting flag)
+      ok: find -okdir blocked (acting flag)
+      ok: find -fls blocked (acting flag)
+      ok: find -fprint blocked (acting flag)
+      ok: find -fprint0 blocked (acting flag)
+      ok: find -fprintf blocked (acting flag)
+      ok: find -exec blocked
+      ok: a * word in a find command is not pathname-expanded (file named -delete in cwd)
+      ok: Bash starting with a CMDS prefix clears and allows
+      ok: CMDS clear wrote the done marker
+      ok: prefix must sit at the start of the command
+      ok: non-matching command wrote no done marker
+      ok: prefix inside the command is not the first word
+      ok: echo-wrapped command wrote no done marker
+      ok: Write file_path matching a PATHS glob clears and allows
+      ok: PATHS clear wrote the done marker
+      ok: Edit to a non-matching path blocked
+      ok: non-matching Edit wrote no done marker
+      ok: NotebookEdit matching notebook_path clears and allows
+      ok: MultiEdit matching file_path clears and allows
+      ok: MultiEdit to a non-matching path blocked
+      ok: non-matching MultiEdit wrote no done marker
+      ok: a /../ path is blocked even when the glob would match
+      ok: dotdot path wrote no done marker
+      ok: a tilde in the pattern is NOT expanded (literal glob match)
+      ok: tilde-pattern write wrote no done marker
+      FAIL [exit=2 want=0]: done marker newer than armed: gate lifted
+           stderr: context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it)
+      ok: stale done marker older than a re-armed marker blocks again
+      ok: gate honors SYG_STATE_DIR (an armed marker in the overridden dir blocks)
+      ok: no jq on PATH: fail open, exit 0
+      ok: payload without session_id: fail open
+      ok: unparseable payload: fail open
+      ok: Bash payload without a command: fail open
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-extract
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-escapes
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+PASS  lines-check
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-name-lint
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+144 passed, 1 failed (of 145)
