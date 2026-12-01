@@ -1,9 +1,11 @@
 ---
 id: TASK-312
 title: 'scope-drift probe case 27: rc=2 with empty stdout on CI (flake)'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-30T12:16:00Z'
+updated_date: '2026-12-01T21:35:00Z'
 labels:
   - probes
   - flaky
