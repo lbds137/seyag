@@ -20,6 +20,7 @@ SL="${STATUSLINE_BIN:-$REPO/plugins/seyag/bin/statusline}"
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
+# Requires a C.UTF-8 locale on the host (present on glibc/Ubuntu) so ${#1} counts codepoints.
 char_len() { local -x LC_ALL=C.UTF-8; printf '%s' "${#1}"; }
 
 h=$(mktemp -d)

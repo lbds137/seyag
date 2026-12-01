@@ -619,6 +619,12 @@ git -C "$T/sub-seed" push -q origin main 2>/dev/null
 git -C "$SM" -c protocol.file.allow=always submodule add -q "$T/sub-origin.git" sub 2>/dev/null
 git -C "$SM" commit -qm "add submodule"
 git -C "$SM" push -q origin main 2>/dev/null
+echo "nested-second-content" > "$T/nested-seed/n.txt"
+git -C "$T/nested-seed" commit -qam "nested second"
+git -C "$T/nested-seed" push -q origin main 2>/dev/null
+echo "sub-second-content" > "$T/sub-seed/s.txt"
+git -C "$T/sub-seed" commit -qam "sub second"
+git -C "$T/sub-seed" push -q origin main 2>/dev/null
 add_tree submod subclean
 git -C "$SMW/subclean" -c protocol.file.allow=always submodule update --init -q 2>/dev/null
 add_tree submod subuntracked
@@ -653,6 +659,15 @@ add_tree submod subnested
 git -C "$SMW/subnested" -c protocol.file.allow=always submodule update --init --recursive -q 2>/dev/null
 echo "nested-stash-content" > "$SMW/subnested/sub/nested/n.txt"
 git -C "$SMW/subnested/sub/nested" stash push -q -m "nested stash"
+add_tree submod subhead
+git -C "$SMW/subhead" -c protocol.file.allow=always submodule update --init -q 2>/dev/null
+{ git -C "$SMW/subhead/sub" fetch -q origin && git -C "$SMW/subhead/sub" checkout -q --detach origin/main; } || bad "subhead setup failed"
+add_tree submod subnestedhead
+git -C "$SMW/subnestedhead" -c protocol.file.allow=always submodule update --init --recursive -q 2>/dev/null
+{ git -C "$SMW/subnestedhead/sub/nested" fetch -q origin && git -C "$SMW/subnestedhead/sub/nested" checkout -q --detach origin/main; } || bad "subnestedhead setup failed"
+add_tree submod substaged
+git -C "$SMW/substaged" -c protocol.file.allow=always submodule update --init -q 2>/dev/null
+{ git -C "$SMW/substaged/sub" fetch -q origin && git -C "$SMW/substaged/sub" checkout -q --detach origin/main && git -C "$SMW/substaged" add sub; } || bad "substaged setup failed"
 J=$("$TOOL" --repo "$SM" --json)
 expect "$J" subclean SAFE "clean initialised submodule at recorded commit with remote stays SAFE"
 expect "$J" subuntracked HOLD:submodule "untracked file in initialised submodule holds"
@@ -662,14 +677,28 @@ expect "$J" subcustomref HOLD:submodule "custom ref commit in submodule holds"
 expect "$J" subreflog HOLD:submodule "reflog-only commit in submodule holds"
 expect "$J" subnogit HOLD:submodule "populated gitlink directory with no .git holds"
 expect "$J" subnested HOLD:submodule "nested submodule stash holds"
+expect "$J" subhead HOLD:submodule "clean pushed submodule detached at different commit than gitlink holds"
+if jq -e '.worktrees[] | select(.path | endswith("/subhead")) | any(.reasons[]; .detail | contains("HEAD differs from recorded gitlink"))' <<<"$J" >/dev/null; then
+  ok "subhead: hold reason names HEAD differs from recorded gitlink"
+else
+  bad "subhead: expected HEAD differs from recorded gitlink reason, got: $(reason_msg "$J" subhead)"
+fi
+expect "$J" subnestedhead HOLD:submodule "nested clean pushed submodule detached at different commit than gitlink holds"
+if jq -e '.worktrees[] | select(.path | endswith("/subnestedhead")) | any(.reasons[]; .detail | contains("sub/nested HEAD differs from recorded gitlink"))' <<<"$J" >/dev/null; then
+  ok "subnestedhead: hold reason names sub/nested HEAD differs from recorded gitlink"
+else
+  bad "subnestedhead: expected sub/nested HEAD differs from recorded gitlink reason, got: $(reason_msg "$J" subnestedhead)"
+fi
+expect "$J" substaged HOLD:dirty "staged submodule gitlink bump still holds as dirty via diff --cached"
 GCFG="$T/global-untracked-no.gitconfig"
 git config --file "$GCFG" status.showUntrackedFiles no
 J_GCFG=$(GIT_CONFIG_GLOBAL="$GCFG" "$TOOL" --repo "$SM" --json)
 expect "$J_GCFG" subuntracked HOLD:submodule "status.showUntrackedFiles=no in global config with untracked file in submodule still holds"
 out=$("$TOOL" --repo "$SM" --apply); rc=$?
 if [ "$rc" -eq 0 ] && [ ! -e "$SMW/subclean" ] && [ -d "$SMW/subbranch/sub" ] \
+  && [ -d "$SMW/subhead/sub" ] && [ -d "$SMW/subnestedhead/sub/nested" ] && [ -d "$SMW/substaged/sub" ] \
   && git -C "$SMW/subbranch/sub" rev-parse --verify -q refs/heads/sub-wip >/dev/null; then
-  ok "subbranch: --apply keeps tree with submodule branch commit while removing clean sibling"
+  ok "subbranch: --apply keeps trees with submodule holds while removing clean sibling"
 else
   bad "subbranch --apply (rc $rc)"; printf '%s\n' "$out"
 fi

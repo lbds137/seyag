@@ -67,13 +67,17 @@ else
 case "\${1:-}" in
   -u) echo 0 ;;
   -un) echo root ;;
-  probeuser) exit 0 ;;
+  probeuser|root) exit 0 ;;
   *) exec "$real_id" "\$@" ;;
 esac
 EOF
   cat > "$rs/getent" <<EOF
 #!/bin/sh
-printf 'probeuser:x:1:1::%s:/bin/sh\n' "$T/uhome"
+case "\${2:-}" in
+  root) printf 'root:x:0:0::%s:/bin/sh\n' "$T/roothome" ;;
+  probeuser) printf 'probeuser:x:1001:1001::%s:/bin/sh\n' "$T/uhome" ;;
+  *) exit 2 ;;
+esac
 EOF
   cat > "$rs/chown" <<EOF
 #!/bin/sh
@@ -99,8 +103,8 @@ EOF
   want_suite="suite as probeuser: runuser -u probeuser -- bash -c $(printf %q "cd $(printf %q "$T/uhome/cloud/repo") && . $(printf %q "$T/env4.sh.user") && bash tests/run-probes.sh -j 0")"
   check "root happy path: exit 0, env.user mode 644 and exports SYG_PROBE_REQUIRE_SANDBOX=1" \
     '[ $rc -eq 0 ] && [ "$mode4" = 644 ] && [ "$got4" = 1 ]'
-  check "root happy path: checkout copied, chown logged, sandbox and suite lines exact" \
-    '[ -f "$T/uhome/cloud/repo/.claude/cloud/setup.sh" ] && grep -qxF -- "-R probeuser: $T/uhome/cloud" "$T/chown.log" && grep -q "^sandbox as probeuser: bwrap=ok pasta=ok$" <<<"$out" && grep -qxF -- "$want_suite" <<<"$out"'
+  check "root happy path: checkout copied, chown logged, existing-user note, sandbox and suite lines exact" \
+    '[ -f "$T/uhome/cloud/repo/.claude/cloud/setup.sh" ] && grep -qxF -- "-R probeuser: $T/uhome/cloud" "$T/chown.log" && grep -q "^test user note: probeuser already existed" <<<"$out" && grep -q "^sandbox as probeuser: bwrap=ok pasta=ok$" <<<"$out" && grep -qxF -- "$want_suite" <<<"$out"'
 
   # 4b. User env PATH filtering
   mkdir -p "$T/pclosed" "$T/popen"
@@ -124,6 +128,25 @@ EOF
   rm -f "$rs/cp"
   check "root user_fail: exit 0, test user FAILED, sandbox as root, no suite line, env file written" \
     '[ $rc -eq 0 ] && grep -q "^test user FAILED: copy into" <<<"$out" && grep -q "^sandbox as root: bwrap=ok pasta=ok$" <<<"$out" && ! grep -q "^suite as " <<<"$out" && [ -f "$T/env5.sh" ]'
+
+  # 5b. Root uid-0 guard: CLOUD_TEST_USER=root is refused before touching its home dir
+  mkdir -p "$T/roothome/cloud/repo"
+  echo keep > "$T/roothome/cloud/repo/keep"
+  out=$(PATH="$rs:$stub:$PATH" CLAUDE_CODE_REMOTE=true CLOUD_ENV_FILE="$T/env5b.sh" CLOUD_TEST_USER=root \
+    bash "$fx/.claude/cloud/setup.sh" 2>&1); rc=$?
+  check "root uid-0 guard: exit 0, refusing uid 0, sandbox as root, no suite line, home untouched" \
+    '[ $rc -eq 0 ] && grep -q "^test user FAILED: refusing uid 0 for root" <<<"$out" && grep -q "^sandbox as root: bwrap=ok pasta=ok$" <<<"$out" && ! grep -q "^suite as " <<<"$out" && [ -f "$T/roothome/cloud/repo/keep" ]'
+
+  # 5c. Symlinked workspace guard: symlinked $T/uhome/cloud is refused and target sentinel stays untouched
+  rm -rf "$T/uhome/cloud"
+  mkdir -p "$T/symtarget/repo"
+  echo keep-sym > "$T/symtarget/repo/keep"
+  ln -s "$T/symtarget" "$T/uhome/cloud"
+  out=$(PATH="$rs:$stub:$PATH" CLAUDE_CODE_REMOTE=true CLOUD_ENV_FILE="$T/env5c.sh" CLOUD_TEST_USER=probeuser \
+    bash "$fx/.claude/cloud/setup.sh" 2>&1); rc=$?
+  rm -f "$T/uhome/cloud"
+  check "root symlink guard: exit 0, refusing symlinked workspace, sandbox as root, no suite line, target untouched" \
+    '[ $rc -eq 0 ] && grep -q "^test user FAILED: refusing symlinked workspace" <<<"$out" && grep -q "^sandbox as root: bwrap=ok pasta=ok$" <<<"$out" && ! grep -q "^suite as " <<<"$out" && [ -f "$T/symtarget/repo/keep" ]'
 fi
 
 # 6. apt retry, failure reporting, and STILL MISSING re-check

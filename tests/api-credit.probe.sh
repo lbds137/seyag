@@ -20,6 +20,8 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
+# shellcheck source=tests/pid-gone.sh
+. "$REPO/tests/pid-gone.sh"
 
 export PYTHONDONTWRITEBYTECODE=1
 G="$T/grants.json"
@@ -1249,18 +1251,6 @@ if [ "$kf59" = 1 ] && [ "$kf61" = 2 ] \
   && jq -e '.source=="ledger" and .estimate==true' <<< "$bf61" > /dev/null; then
   ok "SYG_CREDIT_ADMIN_KEY_CMD failure TTL: cached at +59 s (1 run), retried at +61 s (2 runs, not 300 s)"
 else bad "SYG_CREDIT_ADMIN_KEY_CMD failure TTL: kf59=$kf59 kf61=$kf61 / $bf59 / $bf61"; fi
-pid_gone() {
-  local p=$1 w=0 st
-  [[ $p =~ ^[1-9][0-9]*$ ]] || return 1
-  while [ "$w" -lt 40 ]; do
-    kill -0 "$p" 2>/dev/null || return 0
-    st=$(awk '/^State:/{print $2; exit}' "/proc/$p/status" 2>/dev/null || true)
-    [ "$st" = Z ] && return 0
-    sleep 0.05
-    w=$((w + 1))
-  done
-  ! kill -0 "$p" 2>/dev/null
-}
 t0=$SECONDS
 bh=$(lv khang balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-hang.sh" SYG_CREDIT_KEY_CMD_TIMEOUT=1)
 elapsed=$(( SECONDS - t0 ))

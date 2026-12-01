@@ -264,19 +264,8 @@ PROBE
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
-
-pid_gone() {
-  local p=$1 w=0 st
-  [ -n "$p" ] || return 1
-  while [ "$w" -lt 40 ]; do
-    kill -0 "$p" 2>/dev/null || return 0
-    st=$(awk '/^State:/{print $2; exit}' "/proc/$p/status" 2>/dev/null || true)
-    [ "$st" = Z ] && return 0
-    sleep 0.05
-    w=$((w + 1))
-  done
-  ! kill -0 "$p" 2>/dev/null
-}
+# shellcheck source=tests/pid-gone.sh
+. "$SCRIPT_DIR/pid-gone.sh"
 
 check_intact() {
   local label=$1
