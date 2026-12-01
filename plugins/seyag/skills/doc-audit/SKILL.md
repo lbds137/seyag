@@ -17,7 +17,7 @@ Checks that what every session loads is accurate and worth its cost, and that th
 | memory files | when recalled | any session; deletion needs the owner's yes |
 | a project's `CLAUDE.md` and `.claude/rules/` | sessions in that project | that project's session (send it the proposal) |
 | plugin skills, project skills | their descriptions every session, the body on invoke | their repo |
-| role files `claude-memory/roles/<folder>.md` | every session in that folder (the `claude-role` SessionStart hook) | that role's session; checkpoints via `claude-role --set` |
+| role files `$SYG_ROLE_DIR/<folder>.md` (handoff + queue only) | every session in that folder (the `claude-role` SessionStart hook) | that role's session; checkpoints via `claude-role --set` |
 | other SessionStart hook output | every session | the hook's repo (`context-audit weigh` counts it from the newest transcript) |
 | `~/Documents/dev-docs` env doc | on purpose | Deck management role |
 
@@ -66,6 +66,12 @@ A "yes" to 1, 3 or 4, or a "no" to 2, is a cut. Cut text goes nowhere: git keeps
 
 **This pass defaults to cutting, and the owner sees the list.** The agent that has been adding rules is a biased judge of what's excess, and the corpus only ever grows otherwise. When a passage is genuinely contested, cut it and say so in the report: the owner restoring one line is cheaper than the corpus keeping ten.
 
+**Role-file hygiene.** Role files load at every session start under a 10,000-character render cap and hold **handoff + queue only**:
+- **Standing rulings and traps** move to a separate reference file linked from the role file (read on demand, not paid on every session start).
+- **Carried PR review lows** live in the repo's carried-lows file (configurable path, e.g. `docs/local/next-pr-lows.md`), not in role-file `Next`.
+- **Old timestamped Handoff notes** archive beside the role file via `claude-role` instead of accumulating in `## Handoff`.
+- When an audit spots standing rulings, traps, or carried lows inside a role file, propose moving them out: write the destination file first, link it from the role file, then trim the role file.
+
 ## Step 4: accuracy spot-checks
 
 For each plugin skill and each always-loaded file changed since the last audit: every path it names exists, every command block still runs as written (run it in the state it's written for), and every tool it names is on PATH.
@@ -86,3 +92,4 @@ Lead with the numbers (bytes per surface before and after, findings per category
 | Move cut text to an archive file | Git holds it |
 | Trim without numbers | `context-audit weigh` before and after |
 | Call a memory stale from its wording | Check the file, flag or unit it names |
+| Keep standing rulings, traps or carried lows in a role file | Link a reference file for rulings/traps; put carried lows in the repo's carried-lows file |
