@@ -763,13 +763,17 @@ arun asks --rows && [ "$(wc -l < "$T/out")" = 15 ] && ok "asks --rows matches de
   && ok "asks auq row: ERROR tool_result for the same tool_use id does not resolve - the owner never answered (empty wait_s, expired=1)" \
   || bad "asks row 7: $(sed -n 7p "$T/out")"
 # Requires a C.UTF-8 locale on the host (present on glibc/Ubuntu) so ${#1}/${1:399:1} count codepoints.
-_r8=$(sed -n 8p "$T/out") && _r8_pre=$(printf '%s' "$_r8" | cut -f1-8) && _r8_txt=$(printf '%s' "$_r8" | cut -f9) \
-  && _r8_len=$(LC_ALL=C.UTF-8 bash -c 'printf %s "${#1}"' _ "$_r8_txt") \
-  && _r8_last=$(LC_ALL=C.UTF-8 bash -c 'printf %s "${1:399:1}"' _ "$_r8_txt") \
-  && [ "$_r8_pre" = "$(printf 'Projects-beta\tcccccccc\t2026-09-25 03:00\tproseask\tother\t120\t0\ttext')" ] \
-  && [ "$_r8_len" = 400 ] && [ "$_r8_last" = "…" ] \
-  && ok "asks other category and 400-char text cut with ellipsis" \
-  || bad "asks row 8: pre=$_r8_pre len=${_r8_len:-?}"
+if [ "$(LC_ALL=C.UTF-8 bash -c 'printf %s "${#1}"' _ 'é')" != 1 ]; then
+  bad "asks row 8: C.UTF-8 locale unavailable (required for codepoint length assertions)"
+else
+  _r8=$(sed -n 8p "$T/out") && _r8_pre=$(printf '%s' "$_r8" | cut -f1-8) && _r8_txt=$(printf '%s' "$_r8" | cut -f9) \
+    && _r8_len=$(LC_ALL=C.UTF-8 bash -c 'printf %s "${#1}"' _ "$_r8_txt") \
+    && _r8_last=$(LC_ALL=C.UTF-8 bash -c 'printf %s "${1:399:1}"' _ "$_r8_txt") \
+    && [ "$_r8_pre" = "$(printf 'Projects-beta\tcccccccc\t2026-09-25 03:00\tproseask\tother\t120\t0\ttext')" ] \
+    && [ "$_r8_len" = 400 ] && [ "$_r8_last" = "…" ] \
+    && ok "asks other category and 400-char text cut with ellipsis" \
+    || bad "asks row 8: pre=$_r8_pre len=${_r8_len:-?}"
+fi
 [ "$(sed -n 9p "$T/out")" = "$(printf 'Projects-beta\tcccccccc\t2026-09-25 03:05\tproseask\tforce-push\t30\t0\ttext\tHistory rewritten. Ok to force-push now?')" ] \
   && ok "asks second force-push proseask row (wait_s=30)" \
   || bad "asks row 9: $(sed -n 9p "$T/out")"

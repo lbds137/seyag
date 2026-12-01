@@ -22,6 +22,10 @@ ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 # Requires a C.UTF-8 locale on the host (present on glibc/Ubuntu) so ${#1} counts codepoints.
 char_len() { local -x LC_ALL=C.UTF-8; printf '%s' "${#1}"; }
+if [ "$(char_len 'é')" != 1 ]; then
+  echo "FAIL: C.UTF-8 locale unavailable (required for codepoint length assertions)"
+  exit 1
+fi
 
 h=$(mktemp -d)
 trap 'rm -rf "$h"' EXIT

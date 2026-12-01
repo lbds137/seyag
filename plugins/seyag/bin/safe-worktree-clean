@@ -1242,6 +1242,10 @@ judge_submodules() {
       hold gitfile "submodule $rel is a symlink or resolves outside the tree; git -C would run there"
       continue
     fi
+    if [ -e "$full" ] && [ ! -d "$full" ]; then
+      hold submodule "submodule $rel path is not a directory"
+      continue
+    fi
     if [ ! -e "$full/.git" ] && [ ! -L "$full/.git" ]; then
       if [ -d "$full" ] && [ -n "$(ls -A -- "$full" 2>/dev/null)" ]; then
         hold submodule "submodule $rel is not initialised but its directory is not empty"

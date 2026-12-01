@@ -149,11 +149,19 @@ EOF
     '[ $rc -eq 0 ] && grep -q "^test user FAILED: refusing symlinked workspace" <<<"$out" && grep -q "^sandbox as root: bwrap=ok pasta=ok$" <<<"$out" && ! grep -q "^suite as " <<<"$out" && [ -f "$T/symtarget/repo/keep" ]'
 fi
 
-# 6. apt retry, failure reporting, and STILL MISSING re-check
+# 6. apt retry, failure reporting, and STILL MISSING re-check (hermetic non-root id stub)
 minbin="$T/minbin"; mkdir -p "$minbin"
-for c in bash sh uname nproc git grep mktemp mv cat id sed cut tail timeout sleep rm dirname env chmod stat ls; do
+for c in bash sh uname nproc git grep mktemp mv cat sed cut tail timeout sleep rm dirname env chmod stat ls; do
   cp_bin=$(type -P "$c") && ln -s "$cp_bin" "$minbin/$c"
 done
+cat > "$minbin/id" <<'EOF'
+#!/bin/sh
+case "${1:-}" in
+  -u) echo 1000 ;;
+  -un) echo nonroot ;;
+  *) echo 1000 ;;
+esac
+EOF
 cat > "$minbin/sudo" <<'EOF'
 #!/bin/sh
 [ "${1:-}" = -n ] && shift
@@ -178,7 +186,7 @@ case "\$1" in
     ;;
 esac
 EOF
-chmod +x "$minbin/sudo" "$minbin/apt-get"
+chmod +x "$minbin/id" "$minbin/sudo" "$minbin/apt-get"
 
 out=$(env PATH="$minbin" CLAUDE_CODE_REMOTE=true CLOUD_APT_RETRY_SLEEP=0 CLOUD_ENV_FILE="$T/env6.sh" \
   bash "$fx/.claude/cloud/setup.sh" 2>&1); rc=$?
@@ -189,9 +197,10 @@ check "apt retry: exit 0, 2 update calls, both failure messages and apt tails pr
 check "apt install: installed jq cleared from STILL MISSING; failed bubblewrap reported and STILL MISSING" \
   'grep -qxF "installed jq" <<<"$out" && grep -qxF "install FAILED: bubblewrap (status 100)" <<<"$out" && grep -qxF "  apt: E: Unable to locate package bubblewrap" <<<"$out" && grep -qxF "bwrap: STILL MISSING after installs" <<<"$out" && ! grep -qxF "jq: STILL MISSING after installs" <<<"$out"'
 
-# 7. Existing directory as CLOUD_ENV_FILE: exit 1 and no leftover temp file
-mkdir -p "$T/envdir"
-(PATH="$stub:$PATH" CLAUDE_CODE_REMOTE=true CLOUD_ENV_FILE="$T/envdir" bash "$fx/.claude/cloud/setup.sh" >/dev/null 2>&1); rc=$?
+# 7. Existing directory as CLOUD_ENV_FILE: exit 1 and no leftover temp file (hermetic non-root id stub)
+mkdir -p "$T/envdir" "$T/nrid"
+cp "$minbin/id" "$T/nrid/id"
+(PATH="$T/nrid:$stub:$PATH" CLAUDE_CODE_REMOTE=true CLOUD_ENV_FILE="$T/envdir" bash "$fx/.claude/cloud/setup.sh" >/dev/null 2>&1); rc=$?
 leftover=$(compgen -G "$T/envdir.*" || true)
 check "CLOUD_ENV_FILE is an existing directory: exit 1, no temp file left behind" \
   '[ $rc -eq 1 ] && [ -d "$T/envdir" ] && [ -z "$leftover" ]'

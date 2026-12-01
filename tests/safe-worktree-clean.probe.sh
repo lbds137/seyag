@@ -668,6 +668,8 @@ git -C "$SMW/subnestedhead" -c protocol.file.allow=always submodule update --ini
 add_tree submod substaged
 git -C "$SMW/substaged" -c protocol.file.allow=always submodule update --init -q 2>/dev/null
 { git -C "$SMW/substaged/sub" fetch -q origin && git -C "$SMW/substaged/sub" checkout -q --detach origin/main && git -C "$SMW/substaged" add sub; } || bad "substaged setup failed"
+add_tree submod subfile
+rm -rf "$SMW/subfile/sub" && echo "file-replacing-gitlink" > "$SMW/subfile/sub"
 J=$("$TOOL" --repo "$SM" --json)
 expect "$J" subclean SAFE "clean initialised submodule at recorded commit with remote stays SAFE"
 expect "$J" subuntracked HOLD:submodule "untracked file in initialised submodule holds"
@@ -690,13 +692,19 @@ else
   bad "subnestedhead: expected sub/nested HEAD differs from recorded gitlink reason, got: $(reason_msg "$J" subnestedhead)"
 fi
 expect "$J" substaged HOLD:dirty "staged submodule gitlink bump still holds as dirty via diff --cached"
+expect "$J" subfile HOLD:submodule "regular file replacing gitlink path holds"
+if jq -e '.worktrees[] | select(.path | endswith("/subfile")) | any(.reasons[]; .detail | contains("path is not a directory"))' <<<"$J" >/dev/null; then
+  ok "subfile: hold reason names path is not a directory"
+else
+  bad "subfile: expected path is not a directory reason, got: $(reason_msg "$J" subfile)"
+fi
 GCFG="$T/global-untracked-no.gitconfig"
 git config --file "$GCFG" status.showUntrackedFiles no
 J_GCFG=$(GIT_CONFIG_GLOBAL="$GCFG" "$TOOL" --repo "$SM" --json)
 expect "$J_GCFG" subuntracked HOLD:submodule "status.showUntrackedFiles=no in global config with untracked file in submodule still holds"
 out=$("$TOOL" --repo "$SM" --apply); rc=$?
 if [ "$rc" -eq 0 ] && [ ! -e "$SMW/subclean" ] && [ -d "$SMW/subbranch/sub" ] \
-  && [ -d "$SMW/subhead/sub" ] && [ -d "$SMW/subnestedhead/sub/nested" ] && [ -d "$SMW/substaged/sub" ] \
+  && [ -d "$SMW/subhead/sub" ] && [ -d "$SMW/subnestedhead/sub/nested" ] && [ -d "$SMW/substaged/sub" ] && [ -f "$SMW/subfile/sub" ] \
   && git -C "$SMW/subbranch/sub" rev-parse --verify -q refs/heads/sub-wip >/dev/null; then
   ok "subbranch: --apply keeps trees with submodule holds while removing clean sibling"
 else
