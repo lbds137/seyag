@@ -14,7 +14,7 @@
 #   apt-get update failed (status N), retrying in <S> s; apt-get update failed again (status N);
 #   no apt-get; still missing: <pkgs>; <tool>: STILL MISSING after installs;
 #   sandbox prep: <what changed>; sandbox prep FAILED: <what>; test user FAILED: <why>;
-#   sandbox as <user>: bwrap=ok|no|? pasta=ok|no|timeout|?; tun: MISSING (or the ls -l line);
+#   sandbox as <user>: bwrap=ok|no|timeout|? pasta=ok|no|timeout|?; tun: MISSING (or the ls -l line);
 #   suite as <user>: runuser -u <user> -- bash -c <command>
 set -u
 cd "$(dirname "$0")"/../.. || exit 1
@@ -22,7 +22,7 @@ cd "$(dirname "$0")"/../.. || exit 1
 envf=${CLOUD_ENV_FILE:-/tmp/cloud-env.sh}
 
 echo "== host"
-uname -n; nproc; . /etc/os-release 2>/dev/null && echo "$PRETTY_NAME"
+uname -n; nproc; . /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-unknown}"
 echo "bash: $BASH_VERSION"
 for t in jq python3 git grep bwrap pasta timeout flock script; do
   printf '%s: %s\n' "$t" "$(command -v "$t" || echo MISSING)"
@@ -36,19 +36,19 @@ for cp in $pairs; do
   command -v "${cp%%:*}" >/dev/null || need+=("${cp#*:}")
 done
 if [ ${#need[@]} -gt 0 ]; then
-  sudo=; [ "$(id -u)" = 0 ] || sudo=sudo
+  sudo=; [ "$(id -u)" = 0 ] || sudo="sudo -n"
   if command -v apt-get >/dev/null; then
     # apt's own error is kept and its last lines printed on failure. The update gets one retry.
     alog=$(mktemp) || alog=/dev/null
     apt_tail() { tail -n 3 "$alog" | cut -c1-200 | sed 's/^/  apt: /'; }
     wait_s=${CLOUD_APT_RETRY_SLEEP:-15}   # a probe sets this to 0
     for try in 1 2; do   # each failure line carries the status: a timeout (124) prints nothing else
-      if timeout 120 $sudo apt-get update -qq >"$alog" 2>&1; then break; else rc=$?; fi
+      if timeout -k 10 120 $sudo apt-get update -qq >"$alog" 2>&1; then break; else rc=$?; fi
       if [ "$try" = 1 ]; then echo "apt-get update failed (status $rc), retrying in $wait_s s:"; apt_tail; sleep "$wait_s"
       else echo "apt-get update failed again (status $rc):"; apt_tail; fi
     done
     for p in "${need[@]}"; do
-      if timeout 180 $sudo apt-get install -y -qq "$p" >"$alog" 2>&1; then echo "installed $p"
+      if timeout -k 10 180 $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$p" >"$alog" 2>&1; then echo "installed $p"
       else rc=$?; echo "install FAILED: $p (status $rc)"; apt_tail; fi
     done
     [ "$alog" = /dev/null ] || rm -f "$alog"
@@ -86,19 +86,23 @@ tmp=$(mktemp "$envf.XXXXXX") || { echo "cloud setup: can't create a temp file be
 { echo "# written by .claude/cloud/setup.sh; source before running repo tools"
   echo 'export SYG_PROBE_REQUIRE_SANDBOX=1'
   echo 'export PYTHONDONTWRITEBYTECODE=1'
-} > "$tmp" && mv -f "$tmp" "$envf" || { rm -f "$tmp"; echo "cloud setup: can't write $envf" >&2; exit 1; }
+} > "$tmp" && mv -fT -- "$tmp" "$envf" || { rm -f "$tmp"; echo "cloud setup: can't write $envf" >&2; exit 1; }
 echo "== env file $envf"; cat "$envf"
 echo "user $(id -un) (uid $(id -u))"
 
-# sandbox_line USER DIR: bwrap and pasta verdicts for USER in the checkout at DIR, then the tun device.
+# sandbox_line USER DIR [ENVFILE]: bwrap and pasta verdicts for USER in the checkout at DIR, then the tun device.
 sandbox_line() {
-  local u=$1 d=$2 out rc b p
+  local u=$1 d=$2 uenv=${3:-} out rc b p
   local probe='. tests/sandbox-capable.sh && { syg_can_bwrap && echo bwrap=ok || echo bwrap=no; } && { syg_can_pasta && echo pasta=ok || echo pasta=no; }'
+  [ -n "$uenv" ] && probe=". $(printf %q "$uenv") && $probe"
   local runner=()
   [ "$(id -u)" = 0 ] && runner=(runuser -u "$u" --)
   out=$(cd "$d" && timeout 30 "${runner[@]}" bash -c "$probe" 2>/dev/null); rc=$?
   b=$(sed -n 's/^bwrap=//p' <<<"$out"); p=$(sed -n 's/^pasta=//p' <<<"$out")
-  [ "$rc" = 124 ] && [ -z "$p" ] && p=timeout
+  if [ "$rc" = 124 ]; then
+    if [ -z "$b" ]; then b=timeout
+    elif [ -z "$p" ]; then p=timeout; fi
+  fi
   echo "sandbox as $u: bwrap=${b:-?} pasta=${p:-?}"
   ls -l /dev/net/tun 2>/dev/null || echo "tun: MISSING"
 }
@@ -113,13 +117,13 @@ if [ "$(id -u)" != 0 ]; then
 fi
 echo "== test user"
 tuser=${CLOUD_TEST_USER:-cloudtest}
-user_fail() { echo "test user FAILED: $1; run the suite as root"; exit 0; }
+user_fail() { echo "test user FAILED: $1; run the suite as root"; sandbox_line "$(id -un)" "$src"; exit 0; }
 id "$tuser" >/dev/null 2>&1 || useradd -m "$tuser" >/dev/null 2>&1 || user_fail "useradd $tuser"
 thome=$(getent passwd "$tuser" | cut -d: -f6); [ -n "$thome" ] && [ -d "$thome" ] || user_fail "no home for $tuser"
 twork="$thome/cloud"; trepo="$twork/repo"   # fixed names, so a checkout called anything can't collide
-# cp -a, not rsync (rsync can be one of the failed installs). A re-run copies over the last copy.
+# cp -a, not rsync (rsync can be one of the failed installs). A re-run clears stale files first.
 [ -n "$src" ] && [ "$src" != / ] || user_fail "copy into $twork (no source dir)"
-mkdir -p "$trepo" && cp -a -- "$src/." "$trepo/" || user_fail "copy into $twork"
+rm -rf -- "$trepo" && mkdir -p "$trepo" && cp -a -- "$src/." "$trepo/" || user_fail "copy into $twork"
 chown -R "$tuser:" "$twork" || user_fail "chown $twork"
 uenv="$envf.user"
 { echo "# written by .claude/cloud/setup.sh for $tuser; source before running repo tools"
@@ -129,5 +133,5 @@ uenv="$envf.user"
   # EACCES. Keep only the entries it can search.
   echo '_p=; IFS=: read -ra _ds <<< "$PATH"; for _d in "${_ds[@]}"; do [ -n "$_d" ] && [ -x "$_d" ] && _p="${_p:+$_p:}$_d"; done; PATH=$_p; unset _p _d _ds'
 } > "$uenv" && chmod 644 "$uenv" || user_fail "write $uenv"
-sandbox_line "$tuser" "$trepo"
+sandbox_line "$tuser" "$trepo" "$uenv"
 printf 'suite as %s: runuser -u %q -- bash -c %q\n' "$tuser" "$tuser" "cd $(printf %q "$trepo") && . $(printf %q "$uenv") && bash tests/run-probes.sh -j 0"
