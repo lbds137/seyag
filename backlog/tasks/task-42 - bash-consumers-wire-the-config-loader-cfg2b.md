@@ -1,9 +1,11 @@
 ---
 id: TASK-42
 title: 'bash consumers: wire the config loader (cfg2b)'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-20T03:08:00Z'
+updated_date: '2026-12-02T11:26:00Z'
 labels:
   - bin
 dependencies: []
