@@ -59,8 +59,9 @@ tests/change-class.probe.sh	5.0
 tests/changelog-format.probe.sh	0.1
 tests/chrome-loss-scan.probe.sh	2.4
 tests/classifier-denials.probe.sh	0.8
+tests/claude-role-archive.probe.sh	15.1
 tests/claude-role-escapes.probe.sh	2.7
-tests/claude-role.probe.sh	36.9
+tests/claude-role.probe.sh	21.8
 tests/claude-usage.probe.sh	74.8
 tests/cloud-gate.probe.sh	2.6
 tests/cloud-guard.probe.sh	16.2

@@ -393,7 +393,7 @@ fi
 
 # (18) shellcheck-gate takes the light lock (with label=shellcheck-gate; the shared env runs the
 # first half at SYG_SHELLCHECK_PEAK_MB=0 while the heavy lock is held, and the second half clears
-# SYG_SHELLCHECK_PEAK_MB='' to pin the 874 default on the floor + SYG_SHELLCHECK_PEAK_MB bar)
+# SYG_SHELLCHECK_PEAK_MB='' to pin the 981 default on the floor + SYG_SHELLCHECK_PEAK_MB bar)
 lock18="$t/case18.lock"
 mkfifo "$t/release18"
 ( exec 8>>"$lock18"; flock 8; : >"$t/held18"; read -r _ <"$t/release18" ) &
@@ -416,8 +416,8 @@ EOF
   echo go >"$t/release18"
   wait "$holder18" 2>/dev/null
   wait "$sg18"; rc18=$?
-  # Default peak 874 + floor 2048 = 2922 MB; at 2921 MB (2991104 kB) it waits and names floor 2048 + peak 874
-  printf 'MemTotal: 8388608 kB\nMemAvailable: 2991104 kB\n' >"$t/meminfo-18"
+  # Default peak 981 + floor 2048 = 3029 MB; at 3028 MB (3100672 kB) it waits and names floor 2048 + peak 981
+  printf 'MemTotal: 8388608 kB\nMemAvailable: 3100672 kB\n' >"$t/meminfo-18"
   out18_peak=$(SYG_GATE_LOCK_FILE="$lock18" SYG_MEM_GATE_MEMINFO="$t/meminfo-18" SYG_MEM_GATE_MIN_MB=2048 \
     SYG_SHELLCHECK_PEAK_MB='' SYG_GATE_LOCK_MEM_WAIT_S=1 SYG_GATE_LOCK_MEM_POLL_S=1 ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" \
     "$SG" -S warning 2>&1)
@@ -425,8 +425,8 @@ EOF
   if [ "$ran18" = 1 ] && [ "$rc18" = 0 ] && [ ! -s "$t/case18.err" ] \
     && grep -qxF "label=shellcheck-gate" "$t/case18.rec" 2>/dev/null \
     && [ "$rc18_peak" = 125 ] \
-    && [[ $out18_peak == *"need 2922 MB (floor 2048 + peak 874)"* ]]; then
-    ok "light lock: shellcheck-gate runs while heavy lock is held (label=shellcheck-gate, default peak 874 MB)"
+    && [[ $out18_peak == *"need 3029 MB (floor 2048 + peak 981)"* ]]; then
+    ok "light lock: shellcheck-gate runs while heavy lock is held (label=shellcheck-gate, default peak 981 MB)"
   else
     bad "light lock (ran=$ran18 rc=$rc18 err=[$(cat "$t/case18.err" 2>/dev/null)] rec=[$(cat "$t/case18.rec" 2>/dev/null)] peak_rc=$rc18_peak peak_out=[$out18_peak])"
   fi
