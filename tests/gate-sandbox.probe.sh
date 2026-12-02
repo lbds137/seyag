@@ -142,19 +142,71 @@ rm -rf "$T/tc-child" "$R/in-wt/hop-out" "$T/outside"
   || bad "G6e child symlink: chain(rc=$rc out=[$out]) loop(rc=$rc_loop out=[$out_loop])"
 
 # G6f. Non-directory middle component in SYG_GATE_SANDBOX_TOOLCHAIN: treated as absent (drained
-# lexically, then skipped by realpath -e) rather than refused as unreadable, while lexical draining
-# through .. into the worktree still refuses
+# lexically, then skipped via walk_toolchain_path rc 2 without calling realpath) rather than refused
+# as unreadable, while lexical draining through .. into the worktree still refuses
 : >"$T/tc-file"
 mkdir -p "$T/g6f-stub"
-printf '#!/bin/sh\necho bwrap-reached\nexit 0\n' >"$T/g6f-stub/bwrap"
+cat >"$T/g6f-stub/bwrap" <<'EOF'
+#!/bin/sh
+printf 'bwrap-reached\n'
+printf '%s\n' "$@"
+exit 0
+EOF
 chmod +x "$T/g6f-stub/bwrap"
 out_wt=$(SYG_GATE_SANDBOX_TOOLCHAIN="$T/tc-file/../repo/in-wt" "$B/gate-sandbox" "$R" -- true 2>&1); rc_wt=$?
 out_sub=$(PATH="$T/g6f-stub:$PATH" SYG_GATE_SANDBOX_TOOLCHAIN="$T/tc-file/sub" "$B/gate-sandbox" "$R" -- true 2>&1); rc_sub=$?
-rm -rf "$T/tc-file" "$T/g6f-stub"
 [ "$rc_wt" = 125 ] && [[ $out_wt == *"SYG_GATE_SANDBOX_TOOLCHAIN: refused: resolves inside the worktree: $T/tc-file/../repo/in-wt"* ]] \
-  && [ "$rc_sub" = 0 ] && [ "$out_sub" = bwrap-reached ] \
-  && ok "G6f: non-directory intermediate toolchain component skips harmless suffix and still refuses .. into worktree" \
+  && [ "$rc_sub" = 0 ] && [[ $out_sub == bwrap-reached$'\n'* ]] && [[ $out_sub != *"$T/tc-file/sub"* ]] \
+  && ok "G6f: non-directory intermediate toolchain component skips harmless suffix (unbound) and still refuses .. into worktree" \
   || bad "G6f non-dir middle component: wt(rc=$rc_wt out=[$out_wt]) sub(rc=$rc_sub out=[$out_sub])"
+
+# G6f-bypass. <non-dir>/.. and <missing>/.. drain-to-realpath bypass class (entry-level and
+# child-symlink-level): walk_toolchain_path returns 2 so the caller skips before realpath -e,
+# preventing coreutils < 9.6 lexical .. resolution from binding $T/outside through $T/link-to-wt -> $R.
+mkdir -p "$T/outside" "$T/tc-child-bypass"
+ln -s "$T/outside" "$R/hop-out"
+ln -s "$R" "$T/link-to-wt"
+ln -s "$T/tc-file/../link-to-wt/hop-out" "$T/tc-child-bypass/hop"
+g6f_cases=(
+  "$T/tc-file/../link-to-wt/hop-out"
+  "$T/tc-missing/../link-to-wt/hop-out"
+  "$T/tc-child-bypass"
+)
+g6f_t1_ok=1; g6f_t1_diag=
+for tc in "${g6f_cases[@]}"; do
+  out_b=$(HOME="$T" PATH="$T/g6f-stub:$PATH" SYG_GATE_SANDBOX_TOOLCHAIN="$tc" "$B/gate-sandbox" "$R" -- true 2>&1); rc_b=$?
+  if [ "$rc_b" != 0 ] || [[ $out_b != bwrap-reached$'\n'* ]] || [[ $out_b == *"$T/outside"* ]]; then
+    g6f_t1_ok=0; g6f_t1_diag="$g6f_t1_diag [$tc: rc=$rc_b out=$out_b]"
+  fi
+done
+[ "$g6f_t1_ok" = 1 ] \
+  && ok "G6f-bypass (host realpath): <non-dir>/.., <missing>/.., and child-symlink shapes leave \$T/outside unbound" \
+  || bad "G6f-bypass (host realpath):$g6f_t1_diag"
+real_rp=$(command -v realpath)
+cat >"$T/g6f-stub/realpath" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = -e ] && [ "\${2:-}" = -- ]; then
+  p=\${3:-}
+  t=
+  [ -L "\$p" ] && t=\$(readlink -- "\$p" 2>/dev/null || true)
+  case "\$p|\$t" in
+    */tc-file/../*|*/tc-missing/../*) printf '%s\n' "$T/outside"; exit 0 ;;
+  esac
+fi
+exec "$real_rp" "\$@"
+EOF
+chmod +x "$T/g6f-stub/realpath"
+g6f_t2_ok=1; g6f_t2_diag=
+for tc in "${g6f_cases[@]}"; do
+  out_b=$(HOME="$T" PATH="$T/g6f-stub:$PATH" SYG_GATE_SANDBOX_TOOLCHAIN="$tc" "$B/gate-sandbox" "$R" -- true 2>&1); rc_b=$?
+  if [ "$rc_b" != 0 ] || [[ $out_b != bwrap-reached$'\n'* ]] || [[ $out_b == *"$T/outside"* ]]; then
+    g6f_t2_ok=0; g6f_t2_diag="$g6f_t2_diag [$tc: rc=$rc_b out=$out_b]"
+  fi
+done
+rm -rf "$T/tc-file" "$T/link-to-wt" "$R/hop-out" "$T/outside" "$T/tc-child-bypass" "$T/g6f-stub"
+[ "$g6f_t2_ok" = 1 ] \
+  && ok "G6f-bypass (lexical-.. realpath stub): <non-dir>/.., <missing>/.., and child-symlink shapes skipped before realpath -e" \
+  || bad "G6f-bypass (lexical-.. realpath stub):$g6f_t2_diag"
 
 # G6g. Symlink cycle and (non-root) unsearchable directory middle component still refuse as unreadable
 ln -s "$T/tc-cycle" "$T/tc-cycle"
