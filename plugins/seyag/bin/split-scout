@@ -1,0 +1,998 @@
+#!/usr/bin/env -S python3 -I -B
+"""split-scout: rank directory trees as split candidates from git and size signals.
+
+History model: walks first-parent linear history (`--first-parent --diff-merges=first-parent --find-renames`)
+from HEAD with exact time bounds applied in Python after path-lineage updates (requires git >= 2.43 for
+`show-ref --exists` and `--diff-merges=first-parent`).
+
+Usage:
+  split-scout [REPO_DIR] [--top N] [--json]
+              [--churn-days D] [--coupling-days D]
+              [--min-lines N] [--min-files N]
+              [--min-support N] [--min-jaccard F]
+              [--max-commit-files N]
+              [--collapse-ratio R] [--no-collapse]
+              [--junk-names LIST] [--junk-min-lines N]
+              [--ext LIST] [--all-files]
+              [--include-tests] [--test-pattern REGEX]
+              [--import-graph FILE] [--now TIMESTAMP]
+              [-h|--help]
+
+Exit codes:
+  0  Success (including unborn HEAD or 0 qualifying candidates).
+  2  Invalid arguments, non-git dir, bad --now/--test-pattern/--import-graph, or git error.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+import math
+import os
+import posixpath
+import re
+import stat
+import subprocess
+import sys
+from typing import Any
+
+# config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
+try:
+    _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
+    import config_env
+
+    config_env.syg_config_env(_SYG_ROOT)
+except Exception:
+    pass
+
+SCHEMA_VERSION = 1
+DEFAULT_JUNK_NAMES = "utils,util,helpers,helper,common,shared,misc"
+DEFAULT_TEST_DIRS = frozenset({"test", "tests", "__tests__", "__mocks__", "fixtures", "testdata"})
+DEFAULT_TEST_BASE_RE = re.compile(r"(?:^test_|[._-](?:test|spec|probe|tests)\.)")
+NON_CODE_BASENAMES = frozenset({
+    "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "cargo.lock", "go.sum",
+    "poetry.lock", "composer.lock", "gemfile.lock", "bun.lockb", "bun.lock",
+    "readme", "license", "licence", "copying", "changelog", "authors", "notice",
+})
+VALID_GIT_STATUS_RE = re.compile(r"^(?:[AMDTUXB]|[RC](?:[0-9]{1,3})?)$")
+WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+NON_CODE_EXTS = frozenset({
+    ".md", ".markdown", ".txt", ".rst", ".adoc", ".json", ".jsonc", ".yaml", ".yml",
+    ".toml", ".ini", ".cfg", ".lock", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp",
+    ".ico", ".pdf", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".map", ".csv", ".tsv",
+    ".log", ".snap",
+})
+NON_CODE_SUFFIXES = (".min.js", ".min.css")
+ISO_NOW_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?$"
+)
+
+
+class ScoutError(Exception):
+    """User or environment error that maps to exit code 2."""
+
+
+@dataclass
+class FileStats:
+    counted_files: dict[str, int]
+    dir_lines: defaultdict[str, int]
+    dir_files: defaultdict[str, int]
+    direct_lines: defaultdict[str, int]
+    direct_files: defaultdict[str, int]
+    dir_sub_files: defaultdict[str, list[str]]
+    dir_children: defaultdict[str, set[str]]
+    all_dirs: set[str]
+    skipped_test_files: int
+    skipped_non_code_files: int
+    skipped_binary_files: int
+
+
+@dataclass
+class HistoryStats:
+    file_churn: defaultdict[str, int]
+    file_commits: defaultdict[str, int]
+    dir_coupling_commits: defaultdict[str, int]
+    pair_commits: defaultdict[tuple[str, str], int]
+    churn_commits: int
+    coupling_commits: int
+    skipped_mass_commits: int
+
+
+def positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid positive integer: {value!r}") from exc
+    if parsed < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {parsed}")
+    return parsed
+
+
+def non_negative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid non-negative integer: {value!r}") from exc
+    if parsed < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {parsed}")
+    return parsed
+
+
+def unit_interval_float(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid float: {value!r}") from exc
+    if not math.isfinite(parsed) or parsed <= 0.0 or parsed > 1.0:
+        raise argparse.ArgumentTypeError(f"must be in (0.0, 1.0], got {value!r}")
+    return parsed
+
+
+def parse_now(value: str) -> float:
+    """Parse Unix epoch (>= 0, finite) or ISO-8601 date/timestamp into UTC epoch."""
+    raw = value.strip()
+    if not raw:
+        raise ScoutError("invalid --now value: empty timestamp")
+    if ISO_NOW_RE.match(raw):
+        iso = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
+        if re.search(r"[+-]\d{4}$", iso):
+            iso = iso[:-2] + ":" + iso[-2:]
+        try:
+            dt = datetime.fromisoformat(iso)
+        except ValueError as exc:
+            raise ScoutError(f"invalid --now ISO-8601 timestamp {value!r}: {exc}") from exc
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        epoch = dt.timestamp()
+        if not math.isfinite(epoch) or epoch < 0.0:
+            raise ScoutError(f"invalid --now timestamp before Unix epoch: {value!r}")
+        return epoch
+    try:
+        epoch = float(raw)
+    except ValueError as exc:
+        raise ScoutError(f"invalid --now value {value!r}: expected Unix epoch or ISO-8601") from exc
+    if not math.isfinite(epoch) or epoch < 0.0:
+        raise ScoutError(f"invalid --now epoch {value!r}: must be finite and >= 0")
+    return epoch
+
+
+def parse_ext_list(value: str) -> set[str]:
+    exts: set[str] = set()
+    for part in value.split(","):
+        item = part.strip().lower()
+        if not item:
+            continue
+        if not item.startswith("."):
+            item = "." + item
+        if item != ".":
+            exts.add(item)
+    if not exts:
+        raise ScoutError(f"invalid --ext list {value!r}: no valid extensions")
+    return exts
+
+
+def parse_junk_names(value: str) -> set[str]:
+    return {part.strip().lower() for part in value.split(",") if part.strip()}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="split-scout",
+        description="Rank directory trees as split candidates from size, churn, coupling, imports, and junk-drawer signals.",
+        allow_abbrev=False,
+    )
+    p.add_argument("repo_dir", nargs="?", default=".", metavar="REPO_DIR", help="Git repo directory (default: .).")
+    p.add_argument("--top", type=positive_int, default=15, metavar="N", help="Max candidates/hidden units (default: 15).")
+    p.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON report to stdout.")
+    p.add_argument("--churn-days", type=non_negative_int, default=30, metavar="D", help="Churn window in days (default: 30).")
+    p.add_argument("--coupling-days", type=non_negative_int, default=180, metavar="D", help="Co-change window in days (default: 180).")
+    p.add_argument("--min-lines", type=non_negative_int, default=500, metavar="N", help="Min total lines per candidate (default: 500).")
+    p.add_argument("--min-files", type=positive_int, default=5, metavar="N", help="Min total files per candidate (default: 5).")
+    p.add_argument("--min-support", type=positive_int, default=3, metavar="N", help="Min commits for cohesion and cross-dir pairs (default: 3).")
+    p.add_argument("--min-jaccard", type=unit_interval_float, default=0.25, metavar="F", help="Min Jaccard in (0, 1] for cross-dir pairs (default: 0.25).")
+    p.add_argument("--max-commit-files", type=positive_int, default=50, metavar="N", help="Skip commits touching > N files (default: 50).")
+    p.add_argument("--collapse-ratio", type=unit_interval_float, default=0.80, metavar="R", help="Nesting collapse threshold in (0, 1] (default: 0.80).")
+    p.add_argument("--no-collapse", action="store_true", help="Disable nesting collapse.")
+    p.add_argument("--junk-names", default=DEFAULT_JUNK_NAMES, metavar="LIST", help=f"Junk-drawer dir basenames (default: {DEFAULT_JUNK_NAMES}).")
+    p.add_argument("--junk-min-lines", type=non_negative_int, default=500, metavar="N", help="Min lines to flag a junk-drawer dir (default: 500).")
+    p.add_argument("--ext", default=None, metavar="LIST", help="Only count files matching these extensions (e.g. ts,tsx).")
+    p.add_argument("--all-files", action="store_true", help="Disable default non-code filter.")
+    p.add_argument("--include-tests", action="store_true", help="Include test files instead of skipping them.")
+    p.add_argument("--test-pattern", default=None, metavar="REGEX", help="Custom regex on repo-relative path for test files.")
+    p.add_argument("--import-graph", default=None, metavar="FILE", help="Optional JSON file with file-level import edges.")
+    p.add_argument("--now", default=None, metavar="TIMESTAMP", help="Reference UTC timestamp (Unix epoch or ISO-8601).")
+    return p
+
+
+def run_git(repo_dir: str, args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+    try:
+        proc = subprocess.run(["git", "-C", repo_dir, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    except OSError as exc:
+        raise ScoutError(f"failed to run git: {exc}") from exc
+    if check and proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise ScoutError(f"git {' '.join(args[:2])} failed: {err or f'exit {proc.returncode}'}")
+    return proc
+
+
+def resolve_repo_root(repo_dir: str) -> str:
+    if not os.path.isdir(repo_dir):
+        raise ScoutError(f"not a directory: {repo_dir}")
+    proc = run_git(repo_dir, ["rev-parse", "--show-toplevel"], check=False)
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise ScoutError(f"not a git repository: {repo_dir} ({err or f'exit {proc.returncode}'})")
+    root = proc.stdout.decode("utf-8", errors="replace").strip()
+    if not root or not os.path.isdir(root):
+        raise ScoutError(f"unable to resolve git top-level directory for {repo_dir}")
+    return root
+
+
+def list_tracked_files(repo_root: str) -> list[str]:
+    proc = run_git(repo_root, ["ls-files", "-s", "-z"])
+    if not proc.stdout:
+        return []
+    if not proc.stdout.endswith(b"\x00"):
+        raise ScoutError("truncated git ls-files output")
+    seen: set[str] = set()
+    files: list[str] = []
+    for rec in proc.stdout[:-1].split(b"\x00"):
+        if b"\t" not in rec:
+            raise ScoutError("malformed git ls-files record")
+        raw_meta, raw_path = rec.split(b"\t", 1)
+        if not raw_path:
+            raise ScoutError("malformed git ls-files record")
+        meta = raw_meta.decode("utf-8", errors="replace")
+        parts = meta.split(" ")
+        if len(parts) != 3 or not parts[0] or not parts[1] or parts[2] not in ("0", "1", "2", "3"):
+            raise ScoutError("malformed git ls-files record")
+        if parts[0] not in ("100644", "100755") or parts[2] != "0":
+            continue
+        path = os.fsdecode(raw_path)
+        if path in seen:
+            continue
+        seen.add(path)
+        files.append(path)
+    return files
+
+
+def list_head_files(repo_root: str, head_ref: str = "HEAD") -> set[str]:
+    proc = run_git(repo_root, ["ls-tree", "-r", "--name-only", "-z", head_ref])
+    if not proc.stdout:
+        return set()
+    if not proc.stdout.endswith(b"\x00"):
+        raise ScoutError("truncated git ls-tree output")
+    head_paths: set[str] = set()
+    for raw_path in proc.stdout[:-1].split(b"\x00"):
+        if not raw_path:
+            raise ScoutError("malformed git ls-tree record")
+        head_paths.add(os.fsdecode(raw_path))
+    return head_paths
+
+
+def is_test_file(relpath: str, test_regex: re.Pattern[str] | None) -> bool:
+    if test_regex is not None:
+        return test_regex.search(relpath) is not None
+    parts = relpath.split("/")
+    if any(component.lower() in DEFAULT_TEST_DIRS for component in parts[:-1]):
+        return True
+    return DEFAULT_TEST_BASE_RE.search(parts[-1].lower()) is not None
+
+
+def is_non_code_file(relpath: str, ext_set: set[str] | None, all_files: bool) -> bool:
+    if ext_set is not None:
+        return os.path.splitext(relpath)[1].lower() not in ext_set
+    if all_files:
+        return False
+    basename = relpath.rsplit("/", 1)[-1].lower()
+    if basename in NON_CODE_BASENAMES or basename.endswith(NON_CODE_SUFFIXES):
+        return True
+    return os.path.splitext(basename)[1] in NON_CODE_EXTS
+
+
+def ancestors(relpath: str) -> list[str]:
+    """Return immediate directory and all ancestor directories up to '.'."""
+    cur = os.path.dirname(relpath)
+    if not cur:
+        return ["."]
+    result: list[str] = []
+    while cur:
+        result.append(cur)
+        nxt = os.path.dirname(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    result.append(".")
+    return result
+
+
+def in_dir(path: str, directory: str) -> bool:
+    return True if directory == "." else path.startswith(directory + "/")
+
+
+def collect_files(
+    repo_root: str,
+    *,
+    include_tests: bool,
+    test_regex: re.Pattern[str] | None,
+    ext_set: set[str] | None,
+    all_files: bool,
+) -> FileStats:
+    counted_files: dict[str, int] = {}
+    dir_lines: defaultdict[str, int] = defaultdict(int)
+    dir_files: defaultdict[str, int] = defaultdict(int)
+    direct_lines: defaultdict[str, int] = defaultdict(int)
+    direct_files: defaultdict[str, int] = defaultdict(int)
+    dir_sub_files: defaultdict[str, list[str]] = defaultdict(list)
+    dir_children: defaultdict[str, set[str]] = defaultdict(set)
+    all_dirs: set[str] = set()
+    skipped_test = skipped_non_code = skipped_binary = 0
+    repo_real = os.path.realpath(repo_root)
+    repo_prefix = repo_real if repo_real.endswith(os.sep) else repo_real + os.sep
+
+    for relpath in list_tracked_files(repo_root):
+        full = os.path.join(repo_root, relpath)
+        try:
+            st = os.lstat(full)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        if not os.path.realpath(full).startswith(repo_prefix):
+            continue
+        if not include_tests and is_test_file(relpath, test_regex):
+            skipped_test += 1
+            continue
+        if is_non_code_file(relpath, ext_set, all_files):
+            skipped_non_code += 1
+            continue
+        try:
+            with open(full, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            continue
+        if b"\x00" in data[:8192]:
+            skipped_binary += 1
+            continue
+
+        lines = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+        counted_files[relpath] = lines
+        chain = ancestors(relpath)
+        direct_lines[chain[0]] += lines
+        direct_files[chain[0]] += 1
+        for idx, d in enumerate(chain):
+            all_dirs.add(d)
+            dir_lines[d] += lines
+            dir_files[d] += 1
+            dir_sub_files[d].append(relpath)
+            if idx + 1 < len(chain):
+                dir_children[chain[idx + 1]].add(d)
+
+    return FileStats(
+        counted_files, dir_lines, dir_files, direct_lines, direct_files,
+        dir_sub_files, dir_children, all_dirs, skipped_test, skipped_non_code, skipped_binary,
+    )
+
+
+def parse_git_log_z(raw_bytes: bytes) -> list[tuple[str, int, list[tuple[str, str, str | None]]]]:
+    """Parse NUL-delimited `git log --name-status -z --format=COMMIT%x1f%H%x1f%ct`."""
+    if not raw_bytes:
+        return []
+    if not raw_bytes.endswith(b"\x00"):
+        raise ScoutError("truncated git log output")
+    tokens = raw_bytes[:-1].split(b"\x00")
+    commits: list[tuple[str, int, list[tuple[str, str, str | None]]]] = []
+    current: tuple[str, int, list[tuple[str, str, str | None]]] | None = None
+    after_header = False
+    i, n = 0, len(tokens)
+
+    while i < n:
+        tok = tokens[i]
+        i += 1
+        if not tok:
+            continue
+        if after_header and tok.startswith(b"\n"):
+            tok = tok[1:]
+            after_header = False
+            if not tok:
+                continue
+        if tok.startswith(b"COMMIT\x1f"):
+            parts = tok.decode("utf-8", errors="replace").split("\x1f")
+            if len(parts) != 3 or not parts[1]:
+                raise ScoutError("malformed git log commit header")
+            try:
+                ct = int(parts[2])
+            except ValueError as exc:
+                raise ScoutError("malformed git log commit header") from exc
+            if current is not None:
+                commits.append(current)
+            current = (parts[1], ct, [])
+            after_header = True
+            continue
+        after_header = False
+        if current is None:
+            raise ScoutError(f"unexpected git log status token: {tok.decode('utf-8', errors='replace')!r}")
+        status = tok.decode("utf-8", errors="replace")
+        if not VALID_GIT_STATUS_RE.fullmatch(status):
+            raise ScoutError(f"unexpected git log status token: {status!r}")
+        if status[0] in ("R", "C"):
+            if i + 1 >= n or not tokens[i] or not tokens[i + 1]:
+                raise ScoutError("truncated git log rename/copy record")
+            current[2].append((status, os.fsdecode(tokens[i]), os.fsdecode(tokens[i + 1])))
+            i += 2
+        else:
+            if i >= n or not tokens[i]:
+                raise ScoutError("truncated git log path record")
+            current[2].append((status, os.fsdecode(tokens[i]), None))
+            i += 1
+
+    if current is not None:
+        commits.append(current)
+    return commits
+
+
+def walk_history(
+    repo_root: str,
+    counted_files: dict[str, int],
+    *,
+    now_epoch: float,
+    churn_days: int,
+    coupling_days: int,
+    max_commit_files: int,
+) -> HistoryStats:
+    file_churn: defaultdict[str, int] = defaultdict(int)
+    file_commits: defaultdict[str, int] = defaultdict(int)
+    dir_coupling_commits: defaultdict[str, int] = defaultdict(int)
+    pair_commits: defaultdict[tuple[str, str], int] = defaultdict(int)
+    churn_commits = coupling_commits = skipped_mass_commits = 0
+
+    head_proc = run_git(repo_root, ["show-ref", "--verify", "--hash", "HEAD"], check=False)
+    if head_proc.returncode != 0:
+        sym_proc = run_git(repo_root, ["symbolic-ref", "-q", "HEAD"], check=False)
+        symref = os.fsdecode(sym_proc.stdout).rstrip("\r\n")
+        if sym_proc.returncode == 0 and symref.startswith("refs/heads/"):
+            exists_proc = run_git(repo_root, ["show-ref", "--exists", symref], check=False)
+            if exists_proc.returncode == 2:
+                return HistoryStats(file_churn, file_commits, dir_coupling_commits, pair_commits, 0, 0, 0)
+        raise ScoutError("failed to resolve HEAD commit")
+    try:
+        head_oid = head_proc.stdout.decode("ascii", errors="strict").strip()
+    except UnicodeDecodeError as exc:
+        raise ScoutError("failed to resolve HEAD commit") from exc
+    if not head_oid or len(head_oid.splitlines()) != 1:
+        raise ScoutError("failed to resolve HEAD commit")
+    type_proc = run_git(repo_root, ["cat-file", "-t", head_oid], check=False)
+    if type_proc.returncode != 0 or type_proc.stdout.strip() != b"commit":
+        raise ScoutError("HEAD does not point to a commit")
+    if churn_days == 0 and coupling_days == 0:
+        return HistoryStats(file_churn, file_commits, dir_coupling_commits, pair_commits, 0, 0, 0)
+
+    churn_start = now_epoch - churn_days * 86400.0
+    coupling_start = now_epoch - coupling_days * 86400.0
+
+    # Walk first-parent linear history (--first-parent --diff-merges=first-parent --find-renames;
+    # requires git >= 2.43 for show-ref --exists and --diff-merges=first-parent) without a Git-side
+    # date cutoff so merge-only and arbitrarily old/skewed bridge renames stay intact; exact time
+    # bounds are applied in Python after path-lineage updates.
+    log_args = [
+        "log", "--first-parent", "--diff-merges=first-parent", "--find-renames",
+        "--no-show-signature", "--no-notes", "--no-color",
+        "--root", "--no-follow", "--name-status", "-z",
+        "--format=COMMIT%x1f%H%x1f%ct", head_oid,
+    ]
+    log_proc = run_git(repo_root, log_args)
+
+    head_paths = list_head_files(repo_root, head_oid)
+    live_paths: dict[str, str] = {p: p for p in head_paths if p in counted_files}
+
+    for _sha, ct, entries in parse_git_log_z(log_proc.stdout):
+        resolved_touched: list[str] = []
+        removals: set[str] = set()
+        additions: dict[str, str] = {}
+        for status, p1, p2 in entries:
+            code = status[0]
+            if code == "R" and p2 is not None:
+                target = live_paths.get(p2)
+                if target is not None:
+                    resolved_touched.append(target)
+                    removals.add(p2)
+                    additions[p1] = target
+            elif code == "C" and p2 is not None:
+                target = live_paths.get(p2)
+                if target is not None:
+                    resolved_touched.append(target)
+                    removals.add(p2)
+            elif code == "A":
+                target = live_paths.get(p1)
+                if target is not None:
+                    resolved_touched.append(target)
+                    removals.add(p1)
+            else:
+                target = live_paths.get(p1)
+                if target is not None:
+                    resolved_touched.append(target)
+        for k in removals:
+            live_paths.pop(k, None)
+        live_paths.update(additions)
+
+        in_churn = churn_days > 0 and churn_start <= ct <= now_epoch
+        in_coupling = coupling_days > 0 and coupling_start <= ct <= now_epoch
+        if not (in_churn or in_coupling):
+            continue
+        if len(entries) > max_commit_files:
+            skipped_mass_commits += 1
+            continue
+        live_touched = sorted(set(resolved_touched))
+        if not live_touched:
+            continue
+
+        if in_churn:
+            churn_commits += 1
+            for f in live_touched:
+                file_churn[f] += 1
+        if in_coupling:
+            coupling_commits += 1
+            touched_dirs: set[str] = set()
+            for f in live_touched:
+                file_commits[f] += 1
+                touched_dirs.update(ancestors(f))
+            for d in touched_dirs:
+                dir_coupling_commits[d] += 1
+            for idx_a, file_a in enumerate(live_touched):
+                for idx_b in range(idx_a + 1, len(live_touched)):
+                    pair_commits[(file_a, live_touched[idx_b])] += 1
+
+    return HistoryStats(
+        file_churn, file_commits, dir_coupling_commits, pair_commits,
+        churn_commits, coupling_commits, skipped_mass_commits,
+    )
+
+
+def _norm_graph_path(path: str) -> str:
+    norm = path.replace("\\", "/")
+    if not norm or norm.startswith("/") or WIN_DRIVE_RE.match(norm):
+        return ""
+    norm = posixpath.normpath(norm)
+    if norm in (".", "..") or norm.startswith(("/", "../")) or WIN_DRIVE_RE.match(norm):
+        return ""
+    return norm
+
+
+def _is_ignored_graph_path(path: str) -> bool:
+    return not path or "node_modules" in path.split("/")
+
+
+def _parse_edge_list(edge_list: list[object], filepath: str) -> set[tuple[str, str]]:
+    edges: set[tuple[str, str]] = set()
+    for item in edge_list:
+        if not isinstance(item, dict) or not isinstance(item.get("from"), str) or not isinstance(item.get("to"), str):
+            raise ScoutError(f"invalid --import-graph {filepath}: edge items must be {{\"from\": str, \"to\": str}}")
+        src, dst = _norm_graph_path(item["from"]), _norm_graph_path(item["to"])
+        if not (_is_ignored_graph_path(src) or _is_ignored_graph_path(dst) or src == dst):
+            edges.add((src, dst))
+    return edges
+
+
+def load_import_graph(filepath: str) -> set[tuple[str, str]]:
+    try:
+        with open(filepath, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ScoutError(f"failed to load --import-graph {filepath}: {exc}") from exc
+
+    if isinstance(data, list):
+        return _parse_edge_list(data, filepath)
+    if isinstance(data, dict) and "modules" in data:
+        modules = data["modules"]
+        if not isinstance(modules, list):
+            raise ScoutError(f"invalid --import-graph {filepath}: 'modules' must be a list")
+        edges: set[tuple[str, str]] = set()
+        for mod in modules:
+            if not isinstance(mod, dict) or not isinstance(mod.get("source"), str):
+                raise ScoutError(f"invalid --import-graph {filepath}: each module needs string 'source'")
+            src = _norm_graph_path(mod["source"])
+            deps = mod.get("dependencies", [])
+            if not isinstance(deps, list):
+                raise ScoutError(f"invalid --import-graph {filepath}: module 'dependencies' must be a list")
+            if _is_ignored_graph_path(src):
+                continue
+            for dep in deps:
+                if not isinstance(dep, dict):
+                    raise ScoutError(f"invalid --import-graph {filepath}: dependency entry must be an object")
+                if dep.get("coreModule") or dep.get("couldNotResolve"):
+                    continue
+                resolved = dep.get("resolved")
+                if isinstance(resolved, str):
+                    dst = _norm_graph_path(resolved)
+                    if not (_is_ignored_graph_path(dst) or src == dst):
+                        edges.add((src, dst))
+        return edges
+    if isinstance(data, dict) and "edges" in data:
+        if not isinstance(data["edges"], list):
+            raise ScoutError(f"invalid --import-graph {filepath}: 'edges' must be a list")
+        return _parse_edge_list(data["edges"], filepath)
+    raise ScoutError(f"invalid --import-graph {filepath}: expected 'modules', 'edges', or edge list")
+
+
+def compute_cohesion(
+    sub_files: list[str],
+    d_commits: int,
+    file_commits: dict[str, int],
+    pair_adj: dict[str, list[str]],
+    min_support: int,
+) -> tuple[str, float | None, int | None]:
+    active = sorted(f for f in sub_files if file_commits.get(f, 0) >= 1)
+    if len(active) < 2 or d_commits < min_support:
+        return "unmeasured", None, None
+
+    count = len(active)
+    active_index = {f: idx for idx, f in enumerate(active)}
+    parent = list(range(count))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    cochanged_pairs = 0
+    for idx_a, fa in enumerate(active):
+        for fb in pair_adj.get(fa, ()):
+            idx_b = active_index.get(fb)
+            if idx_b is not None and idx_a < idx_b:
+                cochanged_pairs += 1
+                rx, ry = find(idx_a), find(idx_b)
+                if rx != ry:
+                    parent[rx] = ry
+
+    raw_cohesion = cochanged_pairs / (count * (count - 1) // 2)
+    clusters = len({find(i) for i in range(count)})
+    state = "low" if (raw_cohesion < 0.25 or clusters >= 2) else "cohesive"
+    return state, raw_cohesion, clusters
+
+
+def compute_qualifying_pairs(
+    pair_commits: dict[tuple[str, str], int],
+    file_commits: dict[str, int],
+    *,
+    min_support: int,
+    min_jaccard: float,
+) -> list[tuple[str, str, int, float]]:
+    qualifying: list[tuple[str, str, int, float]] = []
+    for (a, b), co in pair_commits.items():
+        if co < min_support:
+            continue
+        denom = file_commits[a] + file_commits[b] - co
+        if denom > 0 and (co / denom) >= min_jaccard:
+            qualifying.append((a, b, co, co / denom))
+    return qualifying
+
+
+def compute_external_coupling(
+    directory: str,
+    qualifying_pairs: list[tuple[str, str, int, float]],
+) -> tuple[int, list[dict[str, object]]]:
+    if directory == ".":
+        return 0, []
+    by_partner: dict[str, list[tuple[int, float]]] = defaultdict(list)
+    total = 0
+    for a, b, co, jaccard in qualifying_pairs:
+        a_in, b_in = in_dir(a, directory), in_dir(b, directory)
+        if a_in == b_in:
+            continue
+        total += 1
+        outside = b if a_in else a
+        by_partner[os.path.dirname(outside) or "."].append((co, jaccard))
+
+    rows = [
+        {
+            "dir": partner,
+            "pairs": len(items),
+            "max_jaccard": round(max(j for _, j in items), 3),
+            "cochanges": sum(c for c, _ in items),
+        }
+        for partner, items in by_partner.items()
+    ]
+    rows.sort(key=lambda r: (-int(r["pairs"]), -float(r["max_jaccard"]), -int(r["cochanges"]), str(r["dir"])))
+    return total, rows[:5]
+
+
+def compute_hidden_units(qualifying_pairs: list[tuple[str, str, int, float]], top: int) -> list[dict[str, object]]:
+    grouped: dict[tuple[str, str], list[tuple[str, str, int, float]]] = defaultdict(list)
+    for a, b, co, jaccard in qualifying_pairs:
+        dir_a, dir_b = os.path.dirname(a) or ".", os.path.dirname(b) or "."
+        if dir_a != dir_b:
+            grouped[(dir_a, dir_b) if dir_a < dir_b else (dir_b, dir_a)].append((a, b, co, jaccard))
+
+    units: list[dict[str, object]] = []
+    for (dir_a, dir_b), items in grouped.items():
+        best_a, best_b, _, _ = max(items, key=lambda it: (it[2], it[3], it[0], it[1]))
+        units.append({
+            "dir_a": dir_a,
+            "dir_b": dir_b,
+            "pairs": len(items),
+            "max_jaccard": round(max(it[3] for it in items), 3),
+            "cochanges": sum(it[2] for it in items),
+            "top_file_pair": [best_a, best_b],
+        })
+    units.sort(key=lambda u: (-int(u["pairs"]), -float(u["max_jaccard"]), -int(u["cochanges"]), str(u["dir_a"]), str(u["dir_b"])))
+    return units[:top]
+
+
+def compute_import_fan(directory: str, import_edges: set[tuple[str, str]] | None) -> tuple[int | None, int | None]:
+    if import_edges is None:
+        return None, None
+    if directory == ".":
+        return 0, 0
+    fan_in = fan_out = 0
+    for src, dst in import_edges:
+        src_in, dst_in = in_dir(src, directory), in_dir(dst, directory)
+        if src_in and not dst_in:
+            fan_out += 1
+        elif dst_in and not src_in:
+            fan_in += 1
+    return fan_in, fan_out
+
+
+def collapse_candidates(
+    files: FileStats,
+    eligible: set[str],
+    *,
+    collapse_ratio: float,
+    no_collapse: bool,
+) -> set[str]:
+    if no_collapse:
+        return set(eligible)
+    kept: set[str] = set()
+    covered: dict[str, int] = {}
+    has_kept_any: dict[str, bool] = {}
+
+    for d in sorted(files.all_dirs, key=lambda p: (-(0 if p == "." else p.count("/") + 1), p)):
+        children = files.dir_children.get(d, set())
+        child_cov = [covered.get(c, 0) for c in children]
+        covered_by_children = sum(child_cov)
+        any_kept_child = any(has_kept_any.get(c, False) for c in children)
+        if d not in eligible:
+            covered[d] = covered_by_children
+            has_kept_any[d] = any_kept_child
+            continue
+        total = files.dir_lines[d]
+        if total == 0:
+            suppress = files.direct_files.get(d, 0) == 0 and any_kept_child
+        else:
+            rule_a = any(cov >= collapse_ratio * total - 1e-9 for cov in child_cov)
+            rule_b = (
+                files.direct_lines.get(d, 0) <= (1.0 - collapse_ratio) * total + 1e-9
+                and covered_by_children >= collapse_ratio * total - 1e-9
+            )
+            suppress = rule_a or rule_b
+        if not suppress:
+            kept.add(d)
+            covered[d] = total
+            has_kept_any[d] = True
+        else:
+            covered[d] = covered_by_children
+            has_kept_any[d] = any_kept_child
+    return kept
+
+
+def score_candidate(
+    lines: int, files: int, churn: int, cohesion_state: str, raw_cohesion: float | None,
+    clusters: int | None, external_coupling_pairs: int, fan_in: int | None,
+    fan_out: int | None, junk_drawer: bool,
+) -> float:
+    size_score = math.log2(lines / 100.0 + 1.0) * 10.0 + math.log2(files + 1.0) * 4.0
+    churn_score = math.log2(churn + 1.0) * 8.0
+    cohesion_score = 0.0
+    if cohesion_state == "low" and raw_cohesion is not None:
+        cohesion_score = (1.0 - raw_cohesion) * 15.0 + (5.0 if (clusters or 0) >= 2 else 0.0)
+    ext_score = min(15.0, external_coupling_pairs * 3.0)
+    import_score = math.log2(fan_in + fan_out + 1.0) * 5.0 if (fan_in is not None and fan_out is not None) else 0.0
+    junk_score = 15.0 if junk_drawer else 0.0
+    return round(size_score + churn_score + cohesion_score + ext_score + import_score + junk_score, 1)
+
+
+def build_signals(
+    lines: int, files: int, churn: int, min_lines: int, min_files: int, junk_drawer: bool,
+    cohesion_state: str, clusters: int | None, external_coupling_pairs: int,
+    fan_in: int | None, fan_out: int | None,
+) -> list[str]:
+    signals: list[str] = []
+    if lines >= max(min_lines, 1000) or files >= max(min_files, 20):
+        signals.append("size")
+    if churn >= 10:
+        signals.append("churn")
+    if junk_drawer:
+        signals.append("junk-drawer")
+    if cohesion_state == "low":
+        signals.append("low-cohesion")
+    if cohesion_state == "low" and (clusters or 0) >= 2:
+        signals.append("split-clusters")
+    if external_coupling_pairs > 0:
+        signals.append("cross-dir-coupling")
+    if fan_in is not None and fan_in >= 10:
+        signals.append("high-fan-in")
+    if fan_out is not None and fan_out >= 10:
+        signals.append("high-fan-out")
+    return signals
+
+
+def format_cohesion_cell(cohesion: float | None, clusters: int | None) -> str:
+    if cohesion is None:
+        return "-"
+    return f"{cohesion:.2f}({clusters}c)" if (clusters is not None and clusters >= 2) else f"{cohesion:.2f}"
+
+
+def format_table(report: dict[str, Any]) -> str:
+    params: dict[str, Any] = report["params"]
+    summary: dict[str, Any] = report["summary"]
+    candidates: list[dict[str, Any]] = report["candidates"]
+    hidden_units: list[dict[str, Any]] = report["hidden_units"]
+
+    header_bits = [f"now={report['now']}", f"churn={params['churn_days']}d", f"coupling={params['coupling_days']}d"]
+    if int(summary["skipped_mass_commits"]) > 0:
+        header_bits.append(f"skipped_mass_commits={summary['skipped_mass_commits']}")
+    out_lines = [f"split-scout: {report['repo']} ({', '.join(header_bits)})"]
+
+    has_imports = bool(params["import_graph"])
+    if not candidates:
+        out_lines.append(
+            f"No directories met the split-candidate thresholds (min_lines={params['min_lines']}, min_files={params['min_files']})."
+        )
+    else:
+        headers = ["RANK", "SCORE", "LINES", "FILES", "CHURN", "COHESION", "EXT"]
+        right_align = [True] * 7
+        if has_imports:
+            headers.extend(["FAN_IN", "FAN_OUT"])
+            right_align.extend([True, True])
+        headers.extend(["SIGNALS", "DIRECTORY"])
+        right_align.extend([False, False])
+
+        rows: list[list[str]] = []
+        for c in candidates:
+            row = [
+                str(c["rank"]), f"{float(c['score']):.1f}", str(c["lines"]), str(c["files"]),
+                str(c["churn"]), format_cohesion_cell(c["cohesion"], c["clusters"]), str(c["external_coupling_pairs"]),
+            ]
+            if has_imports:
+                row.extend([str(c["fan_in"]), str(c["fan_out"])])
+            row.extend([",".join(c["signals"]) if c["signals"] else "-", str(c["dir"])])
+            rows.append(row)
+
+        widths = [max(len(headers[i]), *(len(r[i]) for r in rows)) for i in range(len(headers))]
+
+        def render_row(cells: list[str]) -> str:
+            last = len(cells) - 1
+            return "  ".join(
+                cell if idx == last else (cell.rjust(widths[idx]) if right_align[idx] else cell.ljust(widths[idx]))
+                for idx, cell in enumerate(cells)
+            )
+
+        out_lines.append(render_row(headers))
+        out_lines.extend(render_row(r) for r in rows)
+
+    if hidden_units:
+        out_lines.append("")
+        out_lines.append(f"Hidden units (cross-dir co-change, min_support={params['min_support']}):")
+        for u in hidden_units:
+            fa, fb = u["top_file_pair"]
+            out_lines.append(
+                f"  {u['dir_a']} <-> {u['dir_b']}  pairs={u['pairs']}  "
+                f"max_jaccard={float(u['max_jaccard']):.2f}  cochanges={u['cochanges']}  top={fa}+{fb}"
+            )
+
+    out_lines.append("Note: top candidates go to the owning repo's design session, never straight to a refactor.")
+    return "\n".join(out_lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        now_epoch = parse_now(args.now) if args.now is not None else datetime.now(timezone.utc).timestamp()
+        now_iso = datetime.fromtimestamp(int(now_epoch), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ext_set = parse_ext_list(args.ext) if args.ext is not None else None
+        junk_names = parse_junk_names(args.junk_names)
+
+        test_regex: re.Pattern[str] | None = None
+        if args.test_pattern is not None:
+            try:
+                test_regex = re.compile(args.test_pattern)
+            except re.error as exc:
+                raise ScoutError(f"invalid --test-pattern regex {args.test_pattern!r}: {exc}") from exc
+
+        import_edges = load_import_graph(args.import_graph) if args.import_graph is not None else None
+        repo_root = resolve_repo_root(args.repo_dir)
+        files = collect_files(
+            repo_root, include_tests=args.include_tests, test_regex=test_regex,
+            ext_set=ext_set, all_files=args.all_files,
+        )
+        hist = walk_history(
+            repo_root, files.counted_files, now_epoch=now_epoch, churn_days=args.churn_days,
+            coupling_days=args.coupling_days, max_commit_files=args.max_commit_files,
+        )
+
+        eligible = {d for d in files.all_dirs if files.dir_lines[d] >= args.min_lines and files.dir_files[d] >= args.min_files}
+        kept = collapse_candidates(files, eligible, collapse_ratio=args.collapse_ratio, no_collapse=args.no_collapse)
+        qualifying_pairs = compute_qualifying_pairs(
+            hist.pair_commits, hist.file_commits, min_support=args.min_support, min_jaccard=args.min_jaccard,
+        )
+        hidden_units = compute_hidden_units(qualifying_pairs, args.top)
+
+        pair_adj: defaultdict[str, list[str]] = defaultdict(list)
+        for (fa, fb), co in hist.pair_commits.items():
+            if co >= 1:
+                pair_adj[fa].append(fb)
+                pair_adj[fb].append(fa)
+
+        candidates: list[dict[str, object]] = []
+        for d in kept:
+            lines, fcount, sub_files = files.dir_lines[d], files.dir_files[d], files.dir_sub_files[d]
+            churn = sum(hist.file_churn.get(f, 0) for f in sub_files)
+            cohesion_state, raw_cohesion, clusters = compute_cohesion(
+                sub_files, hist.dir_coupling_commits.get(d, 0), hist.file_commits, pair_adj, args.min_support,
+            )
+            cohesion = round(raw_cohesion, 3) if raw_cohesion is not None else None
+            ext_pairs, ext_dirs = compute_external_coupling(d, qualifying_pairs)
+            fan_in, fan_out = compute_import_fan(d, import_edges)
+            junk_drawer = d != "." and os.path.basename(d).lower() in junk_names and lines >= args.junk_min_lines
+            score = score_candidate(
+                lines, fcount, churn, cohesion_state, raw_cohesion, clusters, ext_pairs, fan_in, fan_out, junk_drawer,
+            )
+            signals = build_signals(
+                lines, fcount, churn, args.min_lines, args.min_files, junk_drawer,
+                cohesion_state, clusters, ext_pairs, fan_in, fan_out,
+            )
+            candidates.append({
+                "dir": d, "score": score, "lines": lines, "direct_lines": files.direct_lines.get(d, 0),
+                "files": fcount, "direct_files": files.direct_files.get(d, 0), "churn": churn,
+                "cohesion": cohesion, "cohesion_state": cohesion_state, "clusters": clusters,
+                "external_coupling_pairs": ext_pairs, "external_coupled_dirs": ext_dirs,
+                "fan_in": fan_in, "fan_out": fan_out, "junk_drawer": junk_drawer, "signals": signals,
+            })
+
+        candidates.sort(key=lambda c: (-float(c["score"]), -int(c["lines"]), -int(c["churn"]), str(c["dir"])))
+        candidates = candidates[: args.top]
+        for idx, cand in enumerate(candidates, start=1):
+            cand["rank"] = idx
+
+        report: dict[str, object] = {
+            "schema_version": SCHEMA_VERSION,
+            "repo": repo_root,
+            "now": now_iso,
+            "params": {
+                "top": args.top, "churn_days": args.churn_days, "coupling_days": args.coupling_days,
+                "min_lines": args.min_lines, "min_files": args.min_files, "min_support": args.min_support,
+                "min_jaccard": args.min_jaccard, "max_commit_files": args.max_commit_files,
+                "collapse_ratio": args.collapse_ratio, "collapse": not args.no_collapse,
+                "junk_names": sorted(junk_names), "junk_min_lines": args.junk_min_lines,
+                "ext": sorted(ext_set) if ext_set is not None else None,
+                "all_files": args.all_files, "include_tests": args.include_tests,
+                "test_pattern": args.test_pattern, "import_graph": import_edges is not None,
+            },
+            "summary": {
+                "counted_files": len(files.counted_files),
+                "counted_lines": sum(files.counted_files.values()),
+                "skipped_test_files": files.skipped_test_files,
+                "skipped_non_code_files": files.skipped_non_code_files,
+                "skipped_binary_files": files.skipped_binary_files,
+                "churn_commits": hist.churn_commits,
+                "coupling_commits": hist.coupling_commits,
+                "skipped_mass_commits": hist.skipped_mass_commits,
+                "candidates_before_collapse": len(eligible),
+                "candidates_after_collapse": len(kept),
+            },
+            "candidates": candidates,
+            "hidden_units": hidden_units,
+        }
+        print(json.dumps(report, indent=2) if args.as_json else format_table(report))
+        return 0
+    except ScoutError as exc:
+        print(f"split-scout: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
