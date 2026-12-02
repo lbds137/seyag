@@ -2,13 +2,14 @@
 # bin/shellcheck-gate runs shellcheck -x over the run root's shell files (tests/shell-files.sh) in
 # sequential chunks under gate-lock's light lock (SYG_GATE_LOCK_CLASS=light,
 # SYG_GATE_LOCK_LABEL=shellcheck-gate; re-entering itself in an argv-authenticated inner mode
-# "--inner=$$" checked against $PPID), so one invocation never holds every file in memory at once,
+# "--inner=$$" checked against $PPID), so chunks cap cross-file accumulation rather than holding
+# every file in one invocation (a single large script still sets its own RSS),
 # sourced files across chunk boundaries are followed (-x), and shellcheck does not queue behind
 # heavy test suites. Run root: ROOT when set (must contain tests/shell-files.sh), else the caller's
 # git toplevel when it has tests/shell-files.sh, else this script's own repo; the pipeline cds to
 # the run root so the enumerator's relative paths resolve.
 # Knobs: SYG_SHELLCHECK_CHUNK (default 20), SYG_SHELLCHECK_BIN (default shellcheck, uvx fallback),
-# SYG_SHELLCHECK_PEAK_MB (default 874, passed as SYG_GATE_LOCK_PEAK_MB).
+# SYG_SHELLCHECK_PEAK_MB (default 981, passed as SYG_GATE_LOCK_PEAK_MB).
 # Exit: 0 clean; 1 findings or an invocation that died (the pipeline's xargs 123/125 mapped to 1);
 # 128+N on a forwarded TERM/INT/HUP; other codes propagate; 125 for own errors (bad knob, no
 # binary, a missing or failing file enumerator, gate-lock not found).
@@ -66,7 +67,7 @@ else
     exit 125
   fi
   export SYG_GATE_LOCK_CLASS=light SYG_GATE_LOCK_LABEL=shellcheck-gate \
-    SYG_GATE_LOCK_PEAK_MB=${SYG_SHELLCHECK_PEAK_MB:-874}
+    SYG_GATE_LOCK_PEAK_MB=${SYG_SHELLCHECK_PEAK_MB:-981}
   exec "$gl" bash "$0" "--inner=$$" "$@"
 fi
 

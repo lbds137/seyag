@@ -267,8 +267,8 @@ SYG_SESSION_LOG_CORPUS	user	session	prose:the mined-corpus dir in the Claude con
 SYG_SESSION_LOG_HISTORY	user	session	prose:the history.jsonl in the Claude config dir	Prompt-history file (one JSON object per line) session-log grep searches; the value off excludes it.	path
 SYG_SESSION_LOG_POOL_MIN_BYTES	internal	session	33554432	Test seam and tuning: total input bytes below which session-log grep scans files in-process instead of in a fork pool.	-
 SYG_SHELLCHECK_BIN	user	worktrees	shellcheck	Binary bin/shellcheck-gate invokes; a name on PATH or a path, with a `uvx --from shellcheck-py shellcheck` fallback.	path
-SYG_SHELLCHECK_CHUNK	user	worktrees	20	Scripts per shellcheck invocation in bin/shellcheck-gate; bounds one invocation's memory (shellcheck follows sources), chunks run sequentially under the gate lock.	-
-SYG_SHELLCHECK_PEAK_MB	user	worktrees	874	The gate's measured peak RSS (874 MB on 233 scripts with -x, measured 2026-11-26); re-measure when the script set grows.	-
+SYG_SHELLCHECK_CHUNK	user	worktrees	20	Scripts per shellcheck invocation in bin/shellcheck-gate; caps scripts per invocation and serializes chunks under the light lock (cannot bound a single large script's RSS).	-
+SYG_SHELLCHECK_PEAK_MB	user	worktrees	981	The gate's measured peak RSS (981 MB on 255 scripts with -x in 20-script chunks, measured 2026-12-02); re-measure when the script set grows.	-
 SYG_STALLED_NOW	internal	misc	unset	Test seam: ISO-8601 timestamp with a UTC offset that session-stalled uses as the current time; a value without an offset is a usage error.	-
 SYG_STALLED_ZAI_TZ	user	session	Asia/Shanghai	IANA time zone in which session-stalled reads the z.ai quota-reset stamp (`Your limit will reset at YYYY-MM-DD HH:MM:SS`); an unknown zone leaves the reset unparsed.	-
 SYG_STATE_DIR	internal	session	/tmp/claude-<uid>	Test seam overriding the directory session-start prunes and the prompt hooks (queued-message-receipt, context-size-reminder, context-block-gate) write their per-session state into.	-
