@@ -1,8 +1,15 @@
 #!/bin/bash
-# PreToolUse hook (matcher: Bash) — blocks an inline interpreter script (a
-# `python3 -c`/heredoc invocation, or `node -e`/`--eval`) that EDITS a file,
-# in favor of the Edit tool or a dispatched worker
-# (the seyag rules, rules/core.md).
+# PreToolUse hook (matcher: Bash) — blocks an interpreter script that EDITS a
+# file, in favor of the Edit tool or a dispatched worker (the seyag rules,
+# rules/core.md). Two script shapes are checked:
+#
+#   inline — the body is on the command line (a `python3 -c`/heredoc
+#   invocation, or `node -e`/`--eval`), caught by checks 1+2+3 below;
+#
+#   written-then-run — the body lives in a script file that the same command
+#   or a later one feeds to an interpreter, caught by the two halves described
+#   further down (added for TASK-275: a worker wrote `cat > /tmp/x.mjs <<EOF
+#   ... EOF` and then ran `node /tmp/x.mjs`, slipping past check 1).
 #
 # A fresh rewrite-script pays its whole body as output tokens on every edit
 # and bypasses edit tracking, unlike the Edit tool's diff-only cost. Plain
@@ -27,18 +34,51 @@
 #      dumps, staged copies, generated docs). An edit that reaches the same
 #      file through two different expressions is a known accepted miss.
 #
+# The two written-then-run halves run the same check 2 + check 3 on the body
+# or the file's content, and only when the inline checks did not already
+# block (an inline PASS falls through to them: an inline script's body is
+# part of the command text check 3 inspects, but a script file's content in
+# the same command is not):
+#
+#   A. same command: a heredoc or redirect writes a script file ending in
+#      .py/.mjs/.js/.cjs/.pl — the shapes `cat > P <<H`, `cat <<H > P`,
+#      `tee P <<H`, or a plain `> P` on a heredoc line — and an interpreter
+#      (python/python3/python3.N/node/perl) later in the command runs that
+#      same path P. Checks 2+3 run on the heredoc BODY, not the whole
+#      command.
+#   B. later command: check 1 did not match, but the command runs an
+#      interpreter whose first non-option argument starts with /tmp or
+#      $TMPDIR (the literal, or this process's expanded TMPDIR) and ends in
+#      a listed extension. The file is read from disk and checks 2+3 run on
+#      its content; the read reaches python on an fd, never through argv or
+#      env. Files missing, unreadable, or over 262144 bytes are skipped
+#      silently (fail-open); the cap stays clear of the 128 KiB
+#      MAX_ARG_STRLEN exec limit documented at the check-3 comment below.
+#
+# Accepted misses: script files under the session scratch dir (only /tmp and
+# $TMPDIR are checked); unlisted extensions (.sh, .rb, ...); a write-then-run
+# split across two commands where the written file sits outside /tmp/$TMPDIR;
+# an interpreter run of the written path before the heredoc writes it; a
+# quoted script path in the interpreter run (the path is matched after
+# whitespace-stripping only). Half A's producer check takes cat/tee at its
+# word: a cat WITH file arguments (cat f > P <<H) never consumes the heredoc,
+# yet the body is still what gets judged — a false-block risk in a shape
+# nobody writes.
+#
 # Checks 1 and 2 are `grep -P` (PCRE), so the common case never spawns python;
-# check 3 runs python only when both match. Fail-open on any internal error
-# (grep -P or python3 unavailable, empty input, etc.) — a broken gate must not
-# block real work. Checks 1 and 3 are linear-time (a 200 KB command costs
-# milliseconds; before, a long space, dotted or other whitespace run stalled it).
+# check 3 and the halves run python only when their cheap pre-filter greps
+# match. Fail-open on any internal error (grep -P or python3 unavailable,
+# empty input, etc.) — a broken gate must not block real work. Checks 1 and 3
+# are linear-time (a 200 KB command costs milliseconds; before, a long space,
+# dotted or other whitespace run stalled it).
 #
 # Bypass for deliberate bulk generation:
 #
 #   SYG_ALLOW_HEREDOC_EDIT=1 <command>
 #
 # The older legacy name TZUROT_ALLOW_HEREDOC_EDIT=1 is still accepted
-# (Tzurot compatibility).
+# (Tzurot compatibility). It is checked before everything, so it covers both
+# the inline shape and both written-then-run halves.
 #
 # Fixture check: run hooks/python-heredoc-edit-guard.probe.sh after
 # ANY edit to this hook.
@@ -80,24 +120,30 @@ NODE_OPTS="node(?:\s++(?:(?:-r|--require|--import|--loader|--experimental-loader
 INTERP_RE="${PY_OPTS}\s++(?:-[bBdEiIOPqRsSuvx]*c\b|-(?:\s|$))|${PY_OPTS}\s*+(?:-\s*+)?<<|${NODE_OPTS}\s++(?:-pe|-e|--eval|-p|--print)\b"
 WRITE_RE="open\([^)]*,\s*['\"][wa]|\.open\(\s*['\"][wa]|mode\s*=\s*['\"][wa]|write_text\(|write_bytes\(|writeFileSync\(|appendFileSync\("
 
+# Interpreter names and script extensions for the written-then-run halves
+# (word-boundary name match, never part of a longer word).
+SCRIPT_NAME_RE='(?<![\w.])(python3(?:\.\d+t?)?|python|node|perl)(?![\w.])'
+SCRIPT_EXT_RE='\.(py|mjs|js|cjs|pl)\b'
+
 grep -Pq "$INTERP_RE" <<<"$GUARD_CMD" 2>/dev/null
 INTERP_RC=$?
-grep -Pq "$WRITE_RE" <<<"$GUARD_CMD" 2>/dev/null
-WRITE_RC=$?
 
-# grep exit codes: 0 = match, 1 = no match, 2 = error (bad pattern, no PCRE
-# support). Only a clean double-match (both 0) blocks; anything else,
-# including a grep error on either side, falls through to allow.
-if [ "$INTERP_RC" -ne 0 ] || [ "$WRITE_RC" -ne 0 ]; then
-  exit 0
-fi
-
-# Check 3. Prints the edited target(s) on a read-modify-write, nothing
-# otherwise; any python failure leaves EDITED empty, which allows.
-# The command goes to python on fd 3, never through the environment: Linux
-# caps one env string at 128 KiB (MAX_ARG_STRLEN), and python failing to
-# exec would fail open.
-EDITED=$(python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$GUARD_CMD" 2>/dev/null <<'PYEOF'
+# ---- Check 2 + check 3, shared verbatim by the inline path and both halves.
+# The text to inspect arrives on stdin (the whole command, a heredoc body, or
+# a script file's content): exit 2 with the banner on a read-modify-write
+# edit, 0 otherwise — every internal failure returns 0 (fail-open). grep exit
+# codes: 0 = match, 1 = no match, 2 = error (bad pattern, no PCRE support);
+# only a clean match proceeds, anything else falls through to allow.
+rmw_block() {
+  local text
+  text=$(cat) || return 0
+  grep -Pq "$WRITE_RE" <<<"$text" 2>/dev/null || return 0
+  # Check 3. Prints the edited target(s) on a read-modify-write, nothing
+  # otherwise; any python failure leaves EDITED empty, which allows.
+  # The text goes to python on fd 3, never through the environment or argv:
+  # Linux caps one env string at 128 KiB (MAX_ARG_STRLEN), and python failing
+  # to exec would fail open.
+  EDITED=$(python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$text" 2>/dev/null <<'PYEOF'
 import os, re
 
 cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
@@ -130,10 +176,8 @@ def targets(patterns):
 print("\n".join(sorted(targets(WRITES) & targets(READS))))
 PYEOF
 )
-
-[ -n "$EDITED" ] || exit 0
-
-cat >&2 <<'EOF'
+  [ -n "$EDITED" ] || return 0
+  cat >&2 <<'EOF'
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 PYTHON-HEREDOC EDIT GUARD — inline script rewrites a file it reads
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -146,4 +190,175 @@ Deliberate bulk generation: prefix the command with
 SYG_ALLOW_HEREDOC_EDIT=1 to pass this gate.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 EOF
-exit 2
+  return 2
+}
+
+if [ "$INTERP_RC" -eq 0 ]; then
+  if rmw_block <<<"$GUARD_CMD"; then
+    : # An inline PASS does not end the check: a written-then-run shape later
+      # in the same command may still match (its script file's content is not
+      # part of the command text), so fall through to the halves below.
+  else
+    exit $?
+  fi
+fi
+
+# ---- The two written-then-run halves. Cheap pre-filter greps keep every
+# ordinary command (and the adversarial long-input rows of the probe) from
+# spawning python; the helper script below does the precise extraction and
+# empty output means no match. All failures fail open.
+
+TWOSTEP_HELPER=$(cat <<'PYHELP'
+import os, re, sys
+
+# Extraction for the two written-then-run halves of
+# python-heredoc-edit-guard.sh. The command arrives on fd 3. Mode "a"
+# (Half A): print the heredoc BODY of the first same-command
+# write-then-run, or nothing. Mode "b" (Half B): print every interpreter
+# script argument that points at a /tmp or $TMPDIR script file with a listed
+# extension. Any internal failure exits nonzero; empty output means no match.
+mode = sys.argv[1] if len(sys.argv) > 1 else ""
+cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
+
+EXTS = (".py", ".mjs", ".js", ".cjs", ".pl")
+NAME_RE = re.compile(r"(?<![\w.])(?:python3(?:\.\d+t?)?|python|node|perl)(?![\w.])")
+NODE_VALUE_OPTS = {"-r", "--require", "--import", "--loader",
+                   "--experimental-loader", "-C", "--conditions",
+                   "--input-type", "--env-file"}
+MAX_OPTS = 16
+
+def norm(s):
+    return re.sub(r"\s+", "", s)
+
+def is_inline_marker(tok):
+    # -c / -e / heredoc shapes are check 1's; a script-file run never starts
+    # with one, so such an occurrence is not a file run.
+    return (tok == "-"
+            or re.match(r"^-[bBdEiIOPqRsSuvx]*c(?:=|$)", tok) is not None
+            or re.match(r"^-(?:pe|e|p)$", tok) is not None
+            or re.match(r"^--(?:eval|print)(?:=.*)?$", tok) is not None)
+
+def takes_value(tok, nxt):
+    if tok in ("-X", "-W") or tok in NODE_VALUE_OPTS:
+        return True
+    return tok.startswith("--") and nxt.isdigit()
+
+def script_arg(rest):
+    # First non-option token after an interpreter name, mirroring the hook's
+    # PY_OPTS/NODE_OPTS pattern: at most 16 options are consumed
+    # possessively, a value-taking option consumes its value, and an inline
+    # marker disqualifies the occurrence.
+    toks = rest.split()
+    opts = 0
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        if not tok.startswith("-"):
+            return tok
+        if is_inline_marker(tok) or opts >= MAX_OPTS:
+            return None
+        opts += 1
+        nxt = toks[i + 1] if i + 1 < len(toks) else ""
+        if takes_value(tok, nxt) and nxt and not nxt.startswith("-"):
+            i += 2
+        else:
+            i += 1
+    return None
+
+def run_matches(text, path):
+    t = norm(path)
+    for n in NAME_RE.finditer(text):
+        arg = script_arg(text[n.end():])
+        if arg is not None and norm(arg) == t:
+            return True
+    return False
+
+def half_a_body():
+    lines = cmd.split("\n")
+    for idx, line in enumerate(lines):
+        h = re.search(r"<<-?\s*[\"']?([A-Za-z_]\w*)[\"']?", line)
+        if h is None:
+            continue
+        term = None
+        for j in range(idx + 1, len(lines)):
+            if lines[j].strip() == h.group(1):
+                term = j
+                break
+        if term is None:
+            continue
+        head = re.match(r"\s*(?:\w+=\S+\s+)*([\w./-]+)", line)
+        producer = (head is not None
+                    and head.group(1).rsplit("/", 1)[-1] in ("cat", "tee"))
+        after = "\n".join(lines[term + 1:])
+        cands = [(m.group(2), m.start())
+                 for m in re.finditer(r"(?<![0-9])(>>?)\s*(\S+)", line)]
+        tm = re.search(r"\btee\s+(?:-\w+\s+)?(\S+)", line)
+        if tm is not None:
+            cands.append((tm.group(1), tm.start()))
+        for p, pos in cands:
+            if not (producer or pos > h.start()):
+                continue
+            if p.endswith(EXTS) and run_matches(after, p):
+                return "\n".join(lines[idx + 1:term])
+    return None
+
+def half_b_paths():
+    prefixes = ("/tmp", "$TMPDIR")
+    tmpdir = os.environ.get("TMPDIR", "")
+    if tmpdir and tmpdir not in prefixes:
+        prefixes = prefixes + (tmpdir,)
+    seen = set()
+    out = []
+    for n in NAME_RE.finditer(cmd):
+        arg = script_arg(cmd[n.end():])
+        if arg is None or arg in seen:
+            continue
+        seen.add(arg)
+        if arg.endswith(EXTS) and arg.startswith(prefixes):
+            out.append(arg)
+    return out
+
+if mode == "a":
+    body = half_a_body()
+    if body is not None:
+        print(body)
+elif mode == "b":
+    for p in half_b_paths():
+        print(p)
+PYHELP
+) || TWOSTEP_HELPER=""
+
+# Half A: a script file written by a heredoc/redirect, run later in the SAME
+# command. Checks 2+3 run on the heredoc BODY alone.
+if grep -qF -- '<<' <<<"$GUARD_CMD" 2>/dev/null \
+   && grep -Pq "$SCRIPT_NAME_RE" <<<"$GUARD_CMD" 2>/dev/null \
+   && grep -Pq "$SCRIPT_EXT_RE" <<<"$GUARD_CMD" 2>/dev/null; then
+  HALF_A_BODY=$(printf '%s' "$TWOSTEP_HELPER" | python3 -I "${SYG_PY_CACHE_ARG:--B}" - a \
+    3<<<"$GUARD_CMD" 2>/dev/null) || HALF_A_BODY=""
+  if [ -n "$HALF_A_BODY" ]; then
+    rmw_block <<<"$HALF_A_BODY" || exit $?
+  fi
+fi
+
+# Half B: a later command running an already-written temp script. Check 1 did
+# not match (the inline block above would have handled the command), the
+# interpreter's first non-option argument starts with /tmp or $TMPDIR and
+# ends in a listed extension, and the file content goes through the same
+# rmw_block on stdin — never through argv or env. Missing, unreadable or
+# oversized files are skipped silently (fail-open).
+if grep -Pq "$SCRIPT_NAME_RE" <<<"$GUARD_CMD" 2>/dev/null \
+   && grep -qE '/tmp|\$TMPDIR' <<<"$GUARD_CMD" 2>/dev/null \
+   && grep -Pq "$SCRIPT_EXT_RE" <<<"$GUARD_CMD" 2>/dev/null; then
+  HALF_B_PATHS=$(printf '%s' "$TWOSTEP_HELPER" | python3 -I "${SYG_PY_CACHE_ARG:--B}" - b \
+    3<<<"$GUARD_CMD" 2>/dev/null) || HALF_B_PATHS=""
+  while IFS= read -r SCRIPT_F; do
+    [ -n "$SCRIPT_F" ] || continue
+    [ -f "$SCRIPT_F" ] && [ -r "$SCRIPT_F" ] || continue
+    SCRIPT_SIZE=$(wc -c <"$SCRIPT_F" 2>/dev/null) || continue
+    case "$SCRIPT_SIZE" in ''|*[!0-9]*) continue ;; esac
+    [ "$SCRIPT_SIZE" -le 262144 ] || continue
+    rmw_block <"$SCRIPT_F" || exit $?
+  done <<<"$HALF_B_PATHS"
+fi
+
+exit 0
