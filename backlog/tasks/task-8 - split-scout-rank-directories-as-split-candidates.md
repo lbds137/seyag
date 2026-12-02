@@ -1,11 +1,11 @@
 ---
 id: TASK-8
 title: 'split-scout: rank directories as split candidates'
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-19T14:23:00Z'
-updated_date: '2026-12-02T12:40:00Z'
+updated_date: '2026-12-02T15:12:00Z'
 labels:
   - bin
   - skills
