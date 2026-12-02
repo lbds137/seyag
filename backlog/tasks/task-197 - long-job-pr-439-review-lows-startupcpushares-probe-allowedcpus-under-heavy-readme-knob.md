@@ -3,11 +3,11 @@ id: TASK-197
 title: >-
   long-job #439 review lows: StartupCPUShares probe, AllowedCPUs under --heavy,
   README knob list
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-26T08:40:00Z'
-updated_date: '2026-12-02T09:56:00Z'
+updated_date: '2026-12-02T11:11:00Z'
 labels:
   - long-job
   - review-followup
@@ -25,3 +25,9 @@ The Claude review lows from PR #439 (TASK-177), which landed as 943ba4f..dea8810
 (3) `-p AllowedCPUs`/`StartupAllowedCPUs` still reach a --heavy unit, and pinning the job to a CPU subset recreates the starvation the drop prevents. CPUQuotaPeriodSec does nothing without the dropped quota. Either add AllowedCPUs|StartupAllowedCPUs to the drop with a probe case (preferred), or document in --help that only weight, share and quota properties are dropped.
 (4) The "Knobs" sentence in README.md's long-job entry lists SYG_LONG_JOB_STATE_DIR and SYG_LONG_JOB_UNIT_PREFIX but not SYG_LONG_JOB_AS. Add it.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Folded into PR #535 (d3e3c55): added AllowedCPUs and StartupAllowedCPUs to long-job --heavy drop list and usage(), updated tests/long-job.probe.sh header/S12/ok-label for all seven dropped CPU properties (including StartupCPUShares), and added AllowedCPUs/StartupAllowedCPUs and SYG_LONG_JOB_AS to README.md:80.
+<!-- SECTION:FINAL_SUMMARY:END -->
