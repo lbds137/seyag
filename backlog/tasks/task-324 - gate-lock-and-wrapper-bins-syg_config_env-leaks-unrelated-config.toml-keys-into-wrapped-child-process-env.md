@@ -3,9 +3,11 @@ id: TASK-324
 title: >-
   gate-lock (and wrapper bins): syg_config_env leaks unrelated config.toml keys
   into wrapped child process env
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-12-02T14:11:00Z'
+updated_date: '2026-12-02T15:22:00Z'
 labels:
   - bin
   - lane-b
