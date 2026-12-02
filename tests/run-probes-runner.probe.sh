@@ -406,6 +406,9 @@ fi
 # runner is invoked from the repo root, so the polluter's cwd-relative mkdir
 # lands there. Case order matters: the polluter's dirs must still exist for
 # the pre-existing case, so that runs before the opt-out case removes them.
+# Untested branch: the commitless-empty-baseline skip (empty listing, no HEAD)
+# has no fixture — a git fixture's own tests/ is untracked, so its baseline is
+# never empty without a commit, and committing would stop it being commitless.
 PL="$T/pollrepo"
 mkdir -p "$PL/tests" "$PL/plugins/seyag/hooks"
 git -C "$PL" init -q
