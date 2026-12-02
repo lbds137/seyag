@@ -90,16 +90,40 @@ jobs:
       - name: Verify the review passed
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE: ${{ github.event.repository.default_branch }}
           SINCE: ${{ steps.review-start.outputs.ts }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100
           COMMENTS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments?per_page=100
         run: |
-          git fetch --quiet --depth=1 origin "$BASE"
-          if ! git diff --quiet FETCH_HEAD -- .github/workflows/claude-code-review.yml; then
-            echo "::error::This PR changes the review workflow, so no review ran (the action skips itself). Merge it manually after reading it."
-            exit 1
-          fi
+          # Check the PR's own changed files via the API rather than diffing against the
+          # default branch's tip: a PR branched before an unrelated workflow update on the
+          # default branch must not false-positive here.
+          files=$(gh api "$FILES" --paginate --slurp)
+          wf_state=$(jq -r '
+            if (type != "array") or (length == 0)
+                or (any(.[]; type != "array"))
+                or (any(.[][];
+                  (type != "object")
+                  or ((.filename | type) != "string")
+                  or ((.filename | length) == 0)
+                  or (.status == "renamed" and (((.previous_filename | type) != "string") or ((.previous_filename | length) == 0)))
+                  or (has("previous_filename") and .previous_filename != null and ((.previous_filename | type) != "string")))) then "invalid"
+            elif any(.[][]; .filename == ".github/workflows/claude-code-review.yml"
+                or .previous_filename == ".github/workflows/claude-code-review.yml") then "changed"
+            elif ([.[][]] | length) >= 3000 then "truncated"
+            else "unchanged" end' <<< "$files")
+          case "$wf_state" in
+            changed)
+              echo "::error::This PR changes the review workflow, so no review ran (the action skips itself). Merge it manually after reading it."
+              exit 1 ;;
+            truncated)
+              echo "::error::PR file list hit the 3000-file API limit; cannot verify the review workflow is unchanged. Merge it manually after reading it."
+              exit 1 ;;
+            unchanged) ;;
+            *)
+              echo "::error::Could not inspect the PR's changed files (got '$wf_state')."
+              exit 1 ;;
+          esac
           comments=$(gh api "$COMMENTS" --paginate --slurp)
           # One line per claude[bot] comment from $1 on: its LAST non-empty line, where the prompt
           # puts the verdict. A VERDICT quoted mid-comment (an @claude reply, a code block) never
