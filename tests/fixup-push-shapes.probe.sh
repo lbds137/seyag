@@ -264,6 +264,16 @@ first_subj=$(git -C "$ORIGIN" log -1 --format=%s "${LAST_REM_AFTER}~1")
 [ "$rem_tree" = "$old_tree" ] && [ "$cnt" -eq 2 ] && [ "$first_subj" = "first feat chained" ] \
   && ok "s3. both folded, amended message kept, tree matches" || bad "s3. cnt=$cnt subj=[$first_subj]"
 
+# s3b. prefix-only amend! target must not match fixup! amend! (exact match required).
+reset_fixture
+printf 'feat1-prefix-1\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qa -m "amend! first feat commit extra" -m "replacement body"
+printf 'feat1-prefix-2\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qam "fixup! amend! first feat commit"
+assert_refusal "s3b. prefix-only amend! does not match fixup! amend!" \
+  "fixup! amend! has no earlier amend! commit" \
+  run_fp
+
 # s4. amend! with whitespace-only body -> refused + manual:.
 reset_fixture
 printf 'feat1-ws-body\n' > "$CLONE/f1.txt"
@@ -410,13 +420,13 @@ mb_s16=$(git -C "$CLONE" merge-base HEAD origin/main)
 old_s16=$(git -C "$CLONE" rev-parse HEAD)
 assert_refusal_manual "s16a. cross-commit pushed fixup!" \
   "autosquash failed" \
-  "git rebase -i --autosquash --keep-base $mb_s16 && git diff --quiet $old_s16 HEAD && fixup-push --resolved" \
+  "GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash --keep-base $mb_s16; # resolve conflicts, run GIT_EDITOR=true git rebase --continue, then: git diff --quiet $old_s16 HEAD && fixup-push --resolved" \
   run_fp
 
 git -C "$CLONE" push -q --force origin "HEAD~1:refs/heads/feat"
 assert_refusal_manual "s16b. cross-commit local-only fixup!" \
   "autosquash failed" \
-  "git push origin feat && git rebase -i --autosquash --keep-base $mb_s16 && git diff --quiet $old_s16 HEAD && fixup-push --resolved" \
+  "git push origin feat && GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash --keep-base $mb_s16; # resolve conflicts, run GIT_EDITOR=true git rebase --continue, then: git diff --quiet $old_s16 HEAD && fixup-push --resolved" \
   run_fp
 
 git -C "$CLONE" push -q --force origin feat
@@ -467,8 +477,8 @@ old_tree=$(git -C "$CLONE" rev-parse "HEAD^{tree}")
 mb_s19=$(git -C "$CLONE" merge-base HEAD origin/main)
 old_s19=$(git -C "$CLONE" rev-parse HEAD)
 assert_refusal_manual "s19a. squash! prints exact manual sequence" \
-  "squash! commits need a message edit" \
-  "git rebase -i --autosquash --keep-base $mb_s19 && git diff --quiet $old_s19 HEAD && fixup-push" \
+  "squash! commits need a message edit (set GIT_EDITOR)" \
+  "GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash --keep-base $mb_s19 && git diff --quiet $old_s19 HEAD && fixup-push" \
   run_fp
 
 cat > "$WORK/s19_ed.sh" <<'ED'
@@ -476,7 +486,7 @@ cat > "$WORK/s19_ed.sh" <<'ED'
 printf 'first feat squashed via manual\n' > "$1"
 ED
 chmod +x "$WORK/s19_ed.sh"
-out=$(cd "$CLONE" && env PATH="$FAKE_BIN:$BIN_DIR:$PATH" TMPDIR="$WT_TMP" GIT_SEQUENCE_EDITOR=true GIT_EDITOR="$WORK/s19_ed.sh" bash -c "$LAST_MANUAL" 2>&1); rc=$?
+out=$(cd "$CLONE" && env PATH="$FAKE_BIN:$BIN_DIR:$PATH" TMPDIR="$WT_TMP" GIT_EDITOR="$WORK/s19_ed.sh" bash -c "$LAST_MANUAL" 2>&1); rc=$?
 rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
 loc_after=$(git -C "$CLONE" rev-parse HEAD)
 rem_tree=$(git -C "$ORIGIN" rev-parse "refs/heads/feat^{tree}")

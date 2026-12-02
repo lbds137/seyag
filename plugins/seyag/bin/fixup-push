@@ -47,6 +47,8 @@
 # Notes:
 #   patch-ids ignore line numbers, so the proof shows the same hunks at possibly shifted positions;
 #   rebased and --onto-base proofs compare diffs only: a reworded or re-authored commit passes and replaces the remote's message.
+#   squashed accepts a single-commit full fold of >= 2 remote commits (including non-fixup commits) with a byte-identical tip tree.
+#   manual: hints pin editors (`GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true` for conflicting autosquashes; `GIT_SEQUENCE_EDITOR=true` with a message editor for `squash!`/bodyless `amend!`), and on an already-diverged branch end in a pinned-lease push to the verified URL (which skips step-13 re-checks of branch protection and child PRs).
 #   --resolved proves where the change can be, not what the resolution is: re-review the listed files in each rewritten commit.
 #   --resolved checks against the local merge-base; with --onto-base, files the base changed after the local merge-base are covered only by the onto-base patch-id proof.
 #   the --onto-base local move (`checkout -B`) has no compare-and-swap; HEAD is re-read just before it, and a commit made in that window stays in the reflog.
@@ -104,18 +106,29 @@ refuse_manual() {
 manual_rebase_cmd() {
   local need_resolved=$1
   local fp_cmd="fixup-push"
+  local rebase_prefix="GIT_SEQUENCE_EDITOR=true"
+  local sep=" && "
+  local onto_step=""
   if [ "$need_resolved" = "true" ]; then
     fp_cmd+=" --resolved"
+    rebase_prefix="GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true"
+    sep="; # resolve conflicts, run GIT_EDITOR=true git rebase --continue, then: "
   fi
   if $ONTO_BASE; then
     fp_cmd+=" --onto-base"
+    if [ "$mb" != "$B" ]; then
+      onto_step="GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git rebase $B && "
+    fi
   fi
   if $rebased; then
-    printf 'git rebase -i --autosquash --keep-base %s && git diff --quiet %s HEAD && git push --force-with-lease=refs/heads/%s:%s origin HEAD:refs/heads/%s' "$mb" "$OLD" "$b" "$R" "$b"
+    printf '%s git rebase -i --autosquash --keep-base %s%sgit diff --quiet %s HEAD && %sgit push --force-with-lease=refs/heads/%s:%s %s HEAD:refs/heads/%s' \
+      "$rebase_prefix" "$mb" "$sep" "$OLD" "$onto_step" "$b" "$R" "$origin_url" "$b"
   elif [ "$ahead" -gt 0 ]; then
-    printf 'git push origin %s && git rebase -i --autosquash --keep-base %s && git diff --quiet %s HEAD && %s' "$b" "$mb" "$OLD" "$fp_cmd"
+    printf 'git push origin %s && %s git rebase -i --autosquash --keep-base %s%sgit diff --quiet %s HEAD && %s' \
+      "$b" "$rebase_prefix" "$mb" "$sep" "$OLD" "$fp_cmd"
   else
-    printf 'git rebase -i --autosquash --keep-base %s && git diff --quiet %s HEAD && %s' "$mb" "$OLD" "$fp_cmd"
+    printf '%s git rebase -i --autosquash --keep-base %s%sgit diff --quiet %s HEAD && %s' \
+      "$rebase_prefix" "$mb" "$sep" "$OLD" "$fp_cmd"
   fi
 }
 
@@ -704,18 +717,17 @@ merges=$(git rev-list --merges "$mb..$OLD" 2>/dev/null) || refuse "git rev-list 
 range_commits=$(git rev-list --reverse "$mb..$OLD" 2>/dev/null) || refuse "git rev-list failed"
 nfix=0
 amend_targets=()
-orphan_fixup_amend=false
 while IFS= read -r c; do
   [ -n "$c" ] || continue
   subj=$(git log -1 --format=%s "$c" 2>/dev/null) || refuse "git log failed"
   case "$subj" in
     "squash! "*)
-      refuse_manual "squash! commits need a message edit" "$(manual_rebase_cmd false)"
+      refuse_manual "squash! commits need a message edit (set GIT_EDITOR)" "$(manual_rebase_cmd false)"
       ;;
     "amend! "*)
       body=$(git log -1 --format=%b "$c" 2>/dev/null) || refuse "git log failed"
       if [ -z "${body//[[:space:]]/}" ]; then
-        refuse_manual "amend! commit has no replacement message body (use git commit --fixup=amend:<target> with a body, or squash interactively)" "$(manual_rebase_cmd false)"
+        refuse_manual "amend! commit has no replacement message body (use git commit --fixup=amend:<target> with a body, or squash interactively with GIT_EDITOR set)" "$(manual_rebase_cmd false)"
       fi
       amend_targets+=("$subj")
       nfix=$((nfix + 1))
@@ -724,13 +736,13 @@ while IFS= read -r c; do
       need_amend=${subj#fixup! }
       found_amend=false
       for t in "${amend_targets[@]+"${amend_targets[@]}"}"; do
-        if [[ "$t" == "$need_amend"* ]]; then
+        if [ "$t" = "$need_amend" ]; then
           found_amend=true
           break
         fi
       done
       if ! $found_amend; then
-        orphan_fixup_amend=true
+        refuse "fixup! amend! has no earlier amend! commit"
       fi
       nfix=$((nfix + 1))
       ;;
@@ -764,9 +776,6 @@ if [ "$nfix" -gt 0 ]; then
   mid_tree=$(git -C "$T/wt" rev-parse --verify -q "$MID^{tree}" 2>/dev/null) || refuse "squash proof failed"
   old_tree=$(git rev-parse --verify -q "$OLD^{tree}" 2>/dev/null) || refuse "squash proof failed"
   [ "$mid_tree" = "$old_tree" ] || refuse "squash proof failed"
-  if $orphan_fixup_amend; then
-    refuse "squash proof failed"
-  fi
   mid_commits=$(git -C "$T/wt" rev-list "$mb..$MID" 2>/dev/null) || refuse "squash proof failed"
   [ -n "$mid_commits" ] || refuse "squash proof failed"
   while IFS= read -r c; do
