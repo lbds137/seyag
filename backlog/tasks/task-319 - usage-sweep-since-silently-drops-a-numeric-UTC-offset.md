@@ -1,9 +1,11 @@
 ---
 id: TASK-319
 title: usage-sweep --since silently drops a numeric UTC offset
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-30T21:55:00Z'
+updated_date: '2026-12-02T01:39:00Z'
 labels:
   - bug
   - bin
