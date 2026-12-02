@@ -72,6 +72,7 @@ SYG_ASK_PRETEXT_MIN_CHARS	user	guards	200	Minimum characters of same-message tex
 SYG_BACKLOG_PRIORITY_STATUSES	user	guards	To Do,In Progress	Comma-separated backlog.md statuses (case-insensitive) a task may not land in without a priority; read by backlog-priority-guard and backlog-lint.	-
 SYG_BQ_NO_RC_LANES	user	stop-gates	unset	Extended regex matched against ANTHROPIC_BASE_URL for lanes without Remote Control, routing asks to SendMessage.	-
 SYG_BQ_PENDING_MARKERS	user	stop-gates	say the word\b|waiting on you\b|needs? your (yes|go|call|input)\b|for you to (decide|test|check)\b	Case-insensitive Python regex matching pending-ask phrases in the final paragraph; empty disables the pass.	-
+SYG_CARRIED_LOWS_FILE	user	session	docs/local/next-pr-lows.md	Repo-relative path to the carried PR review lows file announced at SessionStart when set; unset defaults to docs/local/next-pr-lows.md per core.md.	path
 SYG_CHECK_LIB	internal	guards	unset	The hooks/lib directory the hook passes to its python child for shared target/owner resolution in the --check preflight.	-
 SYG_CHECK_TARGET	internal	guards	unset	The target argument the hook passes to its python child in the --check preflight.	-
 SYG_CI_ANCHOR	user	pr	unset	Workflow name whose completion (with nothing pending) settles pr-ci-wait; unset uses the quiet-window rule.	-
