@@ -124,17 +124,55 @@ rm -rf "$T/stow-mise" "$R/mise" "$T/outside"
   && ok "G6d-relative: SYG_GATE_SANDBOX_TOOLCHAIN relative-target stow chain through worktree refused (exit 125)" \
   || bad "G6d-relative relative stow: rc=$rc out=[$out]"
 
-# G6e. Child-symlink loop uses the same hop-by-hop walk: an outside toolchain entry with a child
-# symlink whose chain passes through the worktree ($T/tc-child/cfg -> $R/in-wt/hop-out -> $T/outside)
-# refuses the whole entry with exit 125
+# G6e. Child-symlink loop uses the same hop-by-hop walk and names the offending child: an outside
+# toolchain entry with a child symlink whose chain passes through the worktree
+# ($T/tc-child/cfg -> $R/in-wt/hop-out -> $T/outside) refuses naming $T/tc-child/cfg, and a cyclic
+# child symlink ($T/tc-child/loop -> loop) refuses with unreadable naming $T/tc-child/loop
 mkdir -p "$T/tc-child" "$T/outside"
 ln -s "$T/outside" "$R/in-wt/hop-out"
 ln -s "$R/in-wt/hop-out" "$T/tc-child/cfg"
 out=$(SYG_GATE_SANDBOX_TOOLCHAIN="$T/tc-child" "$B/gate-sandbox" "$R" -- true 2>&1); rc=$?
+rm -f "$T/tc-child/cfg"
+ln -s loop "$T/tc-child/loop"
+out_loop=$(SYG_GATE_SANDBOX_TOOLCHAIN="$T/tc-child" "$B/gate-sandbox" "$R" -- true 2>&1); rc_loop=$?
 rm -rf "$T/tc-child" "$R/in-wt/hop-out" "$T/outside"
-[ $rc = 125 ] && [[ $out == *"SYG_GATE_SANDBOX_TOOLCHAIN: refused: resolves inside the worktree: $T/tc-child"* ]] \
-  && ok "G6e: SYG_GATE_SANDBOX_TOOLCHAIN child symlink chain through worktree refuses entry (exit 125)" \
-  || bad "G6e child chain through wt: rc=$rc out=[$out]"
+[ $rc = 125 ] && [[ $out == *"SYG_GATE_SANDBOX_TOOLCHAIN: refused: resolves inside the worktree: $T/tc-child/cfg"* ]] \
+  && [ $rc_loop = 125 ] && [[ $out_loop == *"SYG_GATE_SANDBOX_TOOLCHAIN: refused: unreadable: $T/tc-child/loop"* ]] \
+  && ok "G6e: SYG_GATE_SANDBOX_TOOLCHAIN child symlink refusals name the offending child (cfg and loop, exit 125)" \
+  || bad "G6e child symlink: chain(rc=$rc out=[$out]) loop(rc=$rc_loop out=[$out_loop])"
+
+# G6f. Non-directory middle component in SYG_GATE_SANDBOX_TOOLCHAIN: treated as absent (drained
+# lexically, then skipped by realpath -e) rather than refused as unreadable, while lexical draining
+# through .. into the worktree still refuses
+: >"$T/tc-file"
+mkdir -p "$T/g6f-stub"
+printf '#!/bin/sh\necho bwrap-reached\nexit 0\n' >"$T/g6f-stub/bwrap"
+chmod +x "$T/g6f-stub/bwrap"
+out_wt=$(SYG_GATE_SANDBOX_TOOLCHAIN="$T/tc-file/../repo/in-wt" "$B/gate-sandbox" "$R" -- true 2>&1); rc_wt=$?
+out_sub=$(PATH="$T/g6f-stub:$PATH" SYG_GATE_SANDBOX_TOOLCHAIN="$T/tc-file/sub" "$B/gate-sandbox" "$R" -- true 2>&1); rc_sub=$?
+rm -rf "$T/tc-file" "$T/g6f-stub"
+[ "$rc_wt" = 125 ] && [[ $out_wt == *"SYG_GATE_SANDBOX_TOOLCHAIN: refused: resolves inside the worktree: $T/tc-file/../repo/in-wt"* ]] \
+  && [ "$rc_sub" = 0 ] && [ "$out_sub" = bwrap-reached ] \
+  && ok "G6f: non-directory intermediate toolchain component skips harmless suffix and still refuses .. into worktree" \
+  || bad "G6f non-dir middle component: wt(rc=$rc_wt out=[$out_wt]) sub(rc=$rc_sub out=[$out_sub])"
+
+# G6g. Symlink cycle and (non-root) unsearchable directory middle component still refuse as unreadable
+ln -s "$T/tc-cycle" "$T/tc-cycle"
+out_cyc=$(SYG_GATE_SANDBOX_TOOLCHAIN="$T/tc-cycle/sub" "$B/gate-sandbox" "$R" -- true 2>&1); rc_cyc=$?
+rm -f "$T/tc-cycle"
+[ "$rc_cyc" = 125 ] && [[ $out_cyc == *"SYG_GATE_SANDBOX_TOOLCHAIN: refused: unreadable: $T/tc-cycle/sub"* ]] \
+  && ok "G6g (cycle): SYG_GATE_SANDBOX_TOOLCHAIN symlink cycle middle component refuses as unreadable (exit 125)" \
+  || bad "G6g cycle: rc=$rc_cyc out=[$out_cyc]"
+if [ "$(id -u)" != 0 ]; then
+  mkdir "$T/tc-locked"
+  chmod 000 "$T/tc-locked"
+  out_lk=$(SYG_GATE_SANDBOX_TOOLCHAIN="$T/tc-locked/sub" "$B/gate-sandbox" "$R" -- true 2>&1); rc_lk=$?
+  chmod 755 "$T/tc-locked"
+  rmdir "$T/tc-locked"
+  [ "$rc_lk" = 125 ] && [[ $out_lk == *"SYG_GATE_SANDBOX_TOOLCHAIN: refused: unreadable: $T/tc-locked/sub"* ]] \
+    && ok "G6g (unsearchable dir): SYG_GATE_SANDBOX_TOOLCHAIN unsearchable directory middle component refuses as unreadable (exit 125)" \
+    || bad "G6g unsearchable dir: rc=$rc_lk out=[$out_lk]"
+fi
 
 # G4. A pre-launch 125 after vite_tmp mktemp cleans up gate-sandbox-vitetemp.*
 mkdir -p "$T/g4-deps/node_modules" "$T/g4-tmp"
