@@ -4,7 +4,8 @@
 # process-group cleanup of a leaked background child, SIGTERM propagation,
 # resource-profile clamping and -j 1 skip, -j / --jobs option parsing (including
 # leading zeros and the 9-digit cap), --shard partitioning and balance,
-# longest-first launch order, and --durations-out.
+# longest-first launch order, --durations-out, and the untracked-dirs pollution
+# check.
 # Usage: tests/run-probes-runner.probe.sh   (from anywhere; never recurses into real probes)
 
 set -uo pipefail
@@ -396,6 +397,57 @@ if [ "$rc" -eq 2 ] && [ -z "$out" ] && [ "$err" = "$want_usage" ] && [ ! -e "$T/
   ok "--shard 1/2 with --durations-out: exit 2 with usage line on stderr, no file"
 else
   bad "--shard with --durations-out: rc=$rc out=[$out] err=[$err] file=$([ -e "$T/dur3.tsv" ] && echo present || echo absent)"
+fi
+
+# --- untracked-dirs pollution check: run-probes.sh baselines the repo's
+# untracked listing before the run and reports only root-level dirs that are
+# new afterwards, failing the run when any appear. The fixture repo is git
+# initialized (its own untracked files give a non-empty baseline) and the
+# runner is invoked from the repo root, so the polluter's cwd-relative mkdir
+# lands there. Case order matters: the polluter's dirs must still exist for
+# the pre-existing case, so that runs before the opt-out case removes them.
+PL="$T/pollrepo"
+mkdir -p "$PL/tests" "$PL/plugins/seyag/hooks"
+git -C "$PL" init -q
+cp "$REPO/tests/run-probes.sh" "$PL/tests/run-probes.sh"
+printf '#!/bin/bash\nexit 0\n' >"$PL/tests/clean.probe.sh"
+printf '#!/bin/bash\nmkdir -p .cache/mise .local/state/mise\nexit 0\n' >"$PL/tests/dirty.probe.sh"
+POLL_RUNNER="$PL/tests/run-probes.sh"
+want_pl=$'PASS  clean\nPASS  dirty\n---\n2 passed, 0 failed (of 2)'
+
+# New untracked root dirs: the block prints after the summary and rc is 1.
+out=$(cd "$PL" && env -u SYG_PROBE_TIMEOUT -u SYG_PROBE_POLLUTION_CHECK bash "$POLL_RUNNER" -j 1)
+rc=$?
+if [ "$rc" -eq 1 ] \
+  && grep -qF 'UNTRACKED-DIRS: the probe run left new untracked dirs at the repo root:' <<<"$out" \
+  && grep -qF '      .cache/' <<<"$out" \
+  && grep -qF '      .local/' <<<"$out" \
+  && grep -qF 'rerun with -j 1 to attribute the polluter' <<<"$out" \
+  && grep -qF '(SYG_PROBE_POLLUTION_CHECK=0 skips this check)' <<<"$out" \
+  && grep -q '^PASS  clean$' <<<"$out" && grep -q '^PASS  dirty$' <<<"$out" \
+  && grep -q '^---$' <<<"$out" && grep -q '^2 passed, 0 failed (of 2)$' <<<"$out"; then
+  ok "pollution check: new untracked root dirs reported after the summary, exit 1"
+else
+  bad "pollution check (rc=$rc): [$out]"
+fi
+
+# Dirs already present before the run are in the baseline: no block, rc 0.
+out=$(cd "$PL" && env -u SYG_PROBE_TIMEOUT -u SYG_PROBE_POLLUTION_CHECK bash "$POLL_RUNNER" -j 1)
+rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = "$want_pl" ]; then
+  ok "pollution check: pre-existing untracked root dirs do not fire (rc 0, no UNTRACKED-DIRS)"
+else
+  bad "pollution check pre-existing dirs (rc=$rc): [$out]"
+fi
+
+# SYG_PROBE_POLLUTION_CHECK=0 disables the check entirely: clean run, rc 0.
+rm -rf "$PL/.cache" "$PL/.local"
+out=$(cd "$PL" && env -u SYG_PROBE_TIMEOUT SYG_PROBE_POLLUTION_CHECK=0 bash "$POLL_RUNNER" -j 1)
+rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = "$want_pl" ]; then
+  ok "pollution check opt-out: SYG_PROBE_POLLUTION_CHECK=0 exits 0 with no UNTRACKED-DIRS"
+else
+  bad "pollution check opt-out (rc=$rc): [$out]"
 fi
 
 mkdir -p "$RS/tests" "$RS/plugins/seyag/hooks"
