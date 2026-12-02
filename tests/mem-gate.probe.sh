@@ -8,6 +8,7 @@
 # Usage: tests/mem-gate.probe.sh   (from anywhere)
 
 set -uo pipefail
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MG="$REPO/plugins/seyag/bin/mem-gate"
 [ -x "$MG" ] || { echo "FAIL  $MG is not executable (chmod +x it)"; exit 1; }
@@ -205,6 +206,17 @@ run 5 env PATH="$tmp/psbin:$PATH" SYG_MEM_GATE_MEMINFO="$tmp/low" "$MG" --ok
 [ "$rc" = 1 ] && [[ $(out) == *"; top 3 RSS: 123 Web Content 2000 MB, 7 bash 100 MB, 9 sleep 10 MB" ]] \
   && ok "spaced comm keeps top 3 RSS columns intact (123 Web Content 2000 MB)" \
   || bad "spaced comm top3 rc=$rc out=$(out) err=$(err)"
+
+# config.toml sets SYG_MEM_GATE_MIN_MB; environment overrides it.
+mkdir -p "$tmp/cfg-xdg/seyag" "$tmp/cfg-proj"
+printf 'syg_mem_gate_min_mb = 999999\n' >"$tmp/cfg-xdg/seyag/config.toml"
+run 5 env -u SYG_CONFIG -u SYG_MEM_GATE_MIN_MB XDG_CONFIG_HOME="$tmp/cfg-xdg" CLAUDE_PROJECT_DIR="$tmp/cfg-proj" SYG_MEM_GATE_MEMINFO="$tmp/high" "$MG" --ok
+cfg_rc=$rc; cfg_out=$(out); cfg_err=$(err)
+run 5 env -u SYG_CONFIG SYG_MEM_GATE_MIN_MB=1024 XDG_CONFIG_HOME="$tmp/cfg-xdg" CLAUDE_PROJECT_DIR="$tmp/cfg-proj" SYG_MEM_GATE_MEMINFO="$tmp/high" "$MG" --ok
+env_rc=$rc; env_out=$(out); env_err=$(err)
+[ "$cfg_rc" = 1 ] && [ "$env_rc" = 0 ] \
+  && ok "config.toml sets SYG_MEM_GATE_MIN_MB and env overrides it" \
+  || bad "config.toml SYG_MEM_GATE_MIN_MB cfg(rc=$cfg_rc out=[$cfg_out] err=[$cfg_err]) env(rc=$env_rc out=[$env_out] err=[$env_err])"
 
 echo "mem-gate probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

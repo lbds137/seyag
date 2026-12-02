@@ -66,13 +66,15 @@
 # Usage: tests/removed-identifier-sweep.probe.sh   (from anywhere)
 
 set -uo pipefail
+export SYG_CONFIG=0
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOK="$REPO/plugins/seyag/bin/removed-identifier-sweep"
 unset SYG_SWEEP_EXCLUDE_PATHS
 
 REPO=$(mktemp -d)
-cleanup() { rm -rf "$REPO"; }
+CFG_TMP=""
+cleanup() { rm -rf "$REPO" ${CFG_TMP:+"$CFG_TMP"}; }
 trap cleanup EXIT
 
 git init -q -b main "$REPO" >/dev/null 2>&1 || {
@@ -580,6 +582,30 @@ printf '// delegates to fooFn\n' >"$REPO/src/keepnote.ts"
 git -C "$REPO" add src/keepnote.ts >/dev/null 2>&1
 check 0 fire "true removal: surviving comment inside a staged file fires" \
     "src/keepnote.ts:1: fooFn"
+
+# (ac) project .claude/seyag.toml at repo root sets syg_sweep = 0: silences the
+# staged removal even when invoked from a subdirectory with CLAUDE_PROJECT_DIR
+# unset or pointing at another repo; env SYG_SWEEP=1 overrides config and prints the banner.
+CFG_TMP=$(mktemp -d)
+mkdir -p "$CFG_TMP/xdg" "$CFG_TMP/other-main/.claude" "$REPO/.claude" "$REPO/sub/dir"
+printf 'syg_sweep = 0\n' >"$REPO/.claude/seyag.toml"
+printf 'syg_sweep = 1\n' >"$CFG_TMP/other-main/.claude/seyag.toml"
+cfg_out=$(cd "$REPO/sub/dir" && env -u SYG_CONFIG -u SYG_SWEEP -u CLAUDE_PROJECT_DIR XDG_CONFIG_HOME="$CFG_TMP/xdg" bash "$HOOK" 2>/dev/null)
+cfg_rc=$?
+cpd_out=$(cd "$REPO/sub/dir" && env -u SYG_CONFIG -u SYG_SWEEP CLAUDE_PROJECT_DIR="$CFG_TMP/other-main" XDG_CONFIG_HOME="$CFG_TMP/xdg" bash "$HOOK" 2>/dev/null)
+cpd_rc=$?
+env_out=$(cd "$REPO/sub/dir" && env -u SYG_CONFIG -u CLAUDE_PROJECT_DIR SYG_SWEEP=1 XDG_CONFIG_HOME="$CFG_TMP/xdg" bash "$HOOK" 2>/dev/null)
+env_rc=$?
+rm -rf "$CFG_TMP" "$REPO/.claude/seyag.toml" "$REPO/sub"
+if [ "$cfg_rc" = 0 ] && [ -z "${cfg_out//[[:space:]]/}" ] \
+  && [ "$cpd_rc" = 0 ] && [ -z "${cpd_out//[[:space:]]/}" ] \
+  && [ "$env_rc" = 0 ] && grep -qF "src/keepnote.ts:1: fooFn" <<<"$env_out"; then
+    echo "ok   [exit=$cfg_rc/$cpd_rc/$env_rc | silent/silent/fire]: project .claude/seyag.toml syg_sweep=0 from subdir wins over unset or foreign CLAUDE_PROJECT_DIR; SYG_SWEEP=1 overrides"
+    pass=$((pass + 1))
+else
+    echo "FAIL [cfg_rc=$cfg_rc cpd_rc=$cpd_rc env_rc=$env_rc]: project .claude/seyag.toml syg_sweep=0 from subdir (cfg_out=[$cfg_out] cpd_out=[$cpd_out] env_out=[$env_out])"
+    fail=1
+fi
 
 [ "$fail" -eq 0 ] || exit 1
 echo "PASS: removed-identifier-sweep ($pass cases)"

@@ -16,6 +16,7 @@
 # Usage: tests/week-burn-window.probe.sh   (from anywhere)
 
 set -uo pipefail
+export SYG_CONFIG=0
 # Hermetic against the host: machine deployments legitimately set these knobs (a capacity
 # floor or rate override while a slope fix ships, a NOW for a paused clock), so clear what the
 # rows don't set themselves — a host-exported NOW would also redden the crash-class rows with
@@ -270,5 +271,21 @@ out=$(env XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" SYG_WEEK_BURN_MARGI
 [ $rc = 1 ] && [ -z "$out" ] && grep -q "SYG_WEEK_BURN_MARGIN_MIN='123456789012345678901234567890' is not an integer >= 0" "$tmp/err" \
     && ok "30-digit SYG_WEEK_BURN_MARGIN_MIN (past bash arithmetic): crash-class exit 1" \
     || bad "30-digit MARGIN: rc=$rc out=[$out] err=[$(cat "$tmp/err")]"
+
+# config.toml sets syg_week_burn_rate=10 and syg_week_burn_margin_min=60:
+# slope 20 %/h + default 30m margin gives 3600s window (< 6000s -> 75), while
+# rate 10 + margin 60 gives 7200s window (>= 6000s -> 99); env SYG_WEEK_BURN_RATE=20 overrides back to 75.
+{ rd $((T - 3600)) 70 $((T + 6000)); rd "$T" 90 $((T + 6000)); } > "$log"
+mkdir -p "$tmp/cfg-xdg/seyag" "$tmp/cfg-proj"
+printf 'syg_week_burn_rate = 10\nsyg_week_burn_margin_min = 60\n' >"$tmp/cfg-xdg/seyag/config.toml"
+cfg_out=$(env -u SYG_CONFIG -u SYG_WEEK_BURN_RATE -u SYG_WEEK_BURN_MARGIN_MIN \
+  XDG_CONFIG_HOME="$tmp/cfg-xdg" CLAUDE_PROJECT_DIR="$tmp/cfg-proj" \
+  XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW"); cfg_rc=$?
+env_out=$(env -u SYG_CONFIG -u SYG_WEEK_BURN_MARGIN_MIN SYG_WEEK_BURN_RATE=20 \
+  XDG_CONFIG_HOME="$tmp/cfg-xdg" CLAUDE_PROJECT_DIR="$tmp/cfg-proj" \
+  XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW"); env_rc=$?
+[ "$cfg_rc" = 0 ] && [ "$cfg_out" = 99 ] && [ "$env_rc" = 0 ] && [ "$env_out" = 75 ] \
+    && ok "config.toml sets syg_week_burn_rate=10 and syg_week_burn_margin_min=60 (99) and env rate overrides (75)" \
+    || bad "config.toml week-burn-window: cfg(rc=$cfg_rc out=[$cfg_out]) env(rc=$env_rc out=[$env_out])"
 
 exit $fail

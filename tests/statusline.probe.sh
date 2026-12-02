@@ -14,6 +14,7 @@
 # Usage: tests/statusline.probe.sh
 
 set -uo pipefail
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SL="${STATUSLINE_BIN:-$REPO/plugins/seyag/bin/statusline}"
 [ -f "$SL" ] || { echo "statusline.probe: no statusline at $SL"; exit 2; }
@@ -1216,5 +1217,21 @@ grep -qF $'\x1b[33m$7.66 left' <<< "$raw" \
 raw=$(PROBE_EXTRA_BUDGET=15 render "$extra_wk"); out=$(strip <<< "$raw")
 grep -qF $'\x1b[31m$2.66 left' <<< "$raw" \
     && ok "extra: 82% of the budget left-shape renders red" || bad "extra red left: $out"
+
+# Config loader: (a) user config.toml sets syg_statusline_debug=1 (env 0 overrides);
+# (b) project .claude/seyag.toml resolves via JSON cwd when CLAUDE_PROJECT_DIR is unset.
+mkdir -p "$h/cfg-xdg/seyag" "$h/cfg-empty" "$h/cfg-empty-xdg" "$h/cfg-cwd/.claude"
+printf 'syg_statusline_debug = 1\n' > "$h/cfg-xdg/seyag/config.toml"
+printf 'syg_statusline_debug = 1\n' > "$h/cfg-cwd/.claude/seyag.toml"
+cfg_u=$(printf '%s' '{"model":{"display_name":"Sonnet"},"cwd":"/tmp"}' | env -u SYG_CONFIG -u SYG_STATUSLINE_DEBUG XDG_CONFIG_HOME="$h/cfg-xdg" CLAUDE_PROJECT_DIR="$h/cfg-empty" bash "$SL" | strip)
+cfg_e=$(printf '%s' '{"model":{"display_name":"Sonnet"},"cwd":"/tmp"}' | env -u SYG_CONFIG SYG_STATUSLINE_DEBUG=0 XDG_CONFIG_HOME="$h/cfg-xdg" CLAUDE_PROJECT_DIR="$h/cfg-empty" bash "$SL" | strip)
+cfg_p=$(cd "$h/cfg-empty" && printf '{"model":{"display_name":"Sonnet"},"cwd":"%s"}' "$h/cfg-cwd" | env -u SYG_CONFIG -u SYG_STATUSLINE_DEBUG -u CLAUDE_PROJECT_DIR XDG_CONFIG_HOME="$h/cfg-empty-xdg" bash "$SL" | strip)
+cfg_cpd=$(cd "$h/cfg-empty" && printf '{"model":{"display_name":"Sonnet"},"cwd":"%s"}' "$h/cfg-cwd" | env -u SYG_CONFIG -u SYG_STATUSLINE_DEBUG CLAUDE_PROJECT_DIR="$h/cfg-empty" XDG_CONFIG_HOME="$h/cfg-empty-xdg" bash "$SL" | strip)
+grep -qF 'cols=' <<< "$cfg_u" && ! grep -qF 'cols=' <<< "$cfg_e" \
+    && ok "config.toml: user syg_statusline_debug=1 shows cols= and env=0 overrides" \
+    || bad "config.toml user debug: u=[$cfg_u] e=[$cfg_e]"
+grep -qF 'cols=' <<< "$cfg_p" && ! grep -qF 'cols=' <<< "$cfg_cpd" \
+    && ok "config.toml: project .claude/seyag.toml resolves via JSON cwd when CLAUDE_PROJECT_DIR is unset (explicit CLAUDE_PROJECT_DIR wins)" \
+    || bad "config.toml project cwd debug: p=[$cfg_p] cpd=[$cfg_cpd]"
 
 exit $fail

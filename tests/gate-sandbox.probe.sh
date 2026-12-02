@@ -4,6 +4,7 @@
 # C2 ro-binds colon-separated SRC or SRC->DST entries from SYG_GATE_SANDBOX_RO_BINDS outside $wt;
 # worker profile binds both the heavy gate lock and the light gate lock (gate-lock --light-path).
 set -u
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 B="$REPO/plugins/seyag/bin"
 pass=0; fail=0
@@ -323,6 +324,26 @@ if [ "$g7_rc" = 0 ] && [ -n "$g7_want_light" ] && [ -f "$g7_want_light" ] \
   ok "G7: worker profile creates and binds gate-lock --light-path to /run/worker/gate.light.lock (125 if unopenable)"
 else
   bad "G7 worker light lock: rc=$g7_rc want=[$g7_want_light] bound=[$g7_bound_src] bad_rc=$g7_bad_rc bad_out=[$g7_bad_out]"
+fi
+
+# (cfg) user config.toml sets SYG_GATE_SANDBOX_ENV (refused with 125 naming BAD-NAME);
+# project .claude/seyag.toml setting SYG_GATE_SANDBOX_ENV is refused as a host knob and not applied.
+mkdir -p "$T/cfg-xdg/seyag" "$T/cfg-empty" "$T/cfg-empty-xdg" "$T/cfg-proj/.claude" "$T/cfg-stub"
+printf 'syg_gate_sandbox_env = "BAD-NAME"\n' >"$T/cfg-xdg/seyag/config.toml"
+printf 'syg_gate_sandbox_env = "BAD-NAME"\n' >"$T/cfg-proj/.claude/seyag.toml"
+cat >"$T/cfg-stub/bwrap" <<'EOF'
+#!/usr/bin/env bash
+printf 'bwrap-reached\n'
+exit 0
+EOF
+chmod +x "$T/cfg-stub/bwrap"
+cfg_u_out=$(env -u SYG_CONFIG -u SYG_GATE_SANDBOX_ENV XDG_CONFIG_HOME="$T/cfg-xdg" CLAUDE_PROJECT_DIR="$T/cfg-empty" "$B/gate-sandbox" "$R" -- true 2>&1); cfg_u_rc=$?
+cfg_p_out=$(env -u SYG_CONFIG -u SYG_GATE_SANDBOX_ENV PATH="$T/cfg-stub:$PATH" XDG_CONFIG_HOME="$T/cfg-empty-xdg" CLAUDE_PROJECT_DIR="$T/cfg-proj" SYG_GATE_SANDBOX_TOOLCHAIN="" "$B/gate-sandbox" "$R" -- true 2>&1); cfg_p_rc=$?
+if [ "$cfg_u_rc" = 125 ] && [[ $cfg_u_out == *BAD-NAME* ]] \
+  && [ "$cfg_p_rc" = 0 ] && [[ $cfg_p_out == *bwrap-reached* ]] && [[ $cfg_p_out == *"host knob"* ]]; then
+  ok "config.toml loads SYG_GATE_SANDBOX_ENV from user scope and refuses it from project scope (host knob)"
+else
+  bad "config.toml SYG_GATE_SANDBOX_ENV: user(rc=$cfg_u_rc out=[$cfg_u_out]) project(rc=$cfg_p_rc out=[$cfg_p_out])"
 fi
 
 # The rest need a real sandbox.

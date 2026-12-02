@@ -19,6 +19,7 @@
 # Usage: tests/pr-open.probe.sh   (from anywhere)
 
 set -uo pipefail
+export SYG_CONFIG=0
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BIN="$SCRIPT_DIR/../plugins/seyag/bin/pr-open"
@@ -500,6 +501,24 @@ else
   bad "case28: no python3-free PATH available (case20 built none)"
 fi
 git -C "$R" remote set-url origin https://github.com/fixowner/fixrepo.git
+
+# Case 29 — user config.toml sets syg_private_terms_file: blocks a PR body
+# containing a term from that file before gh is called.
+git -C "$R" config seyag.publicRepo true
+mkdir -p "$T/cfg-xdg/seyag" "$T/cfg-proj"
+printf 'cobalt-zephyr\n' > "$T/cfg-terms"
+printf 'syg_private_terms_file = "%s/cfg-terms"\n' "$T" > "$T/cfg-xdg/seyag/config.toml"
+printf 'Body mentioning cobalt-zephyr.\n' > "$T/b29.md"
+: > "$GH_LOG"
+out=$(cd "$R" && env -i \
+  HOME="$T/home" XDG_CONFIG_HOME="$T/cfg-xdg" CLAUDE_PROJECT_DIR="$T/cfg-proj" \
+  PATH="$T/bin:$PATH" TERM=dumb FAKE_GH_LOG="$GH_LOG" \
+  SYG_PR_BODY_BASE_REF=no-such-ref SYG_OWN_OWNERS=fixowner \
+  "$BIN" --title "Clean title" --body-file "$T/b29.md" 2>&1)
+rc=$?
+[ "$rc" -ne 0 ] && [ ! -s "$GH_LOG" ] && [[ "$out" == *cobalt-zephyr* || "$out" == *private* ]] \
+  && ok "case29: config.toml syg_private_terms_file blocks matching PR body before gh" \
+  || bad "case29: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
 
 echo "---"
 if [ "$fail" -eq 0 ]; then

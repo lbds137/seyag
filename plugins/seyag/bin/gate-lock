@@ -26,6 +26,16 @@ if [ $# = 0 ] || [ "$1" = -h ] || [ "$1" = --help ]; then
   [ $# = 0 ] && exit 125 || exit 0
 fi
 
+# Optional config files (config.toml) fill in knobs the environment left unset
+# before any knob below is read; the environment still wins.
+_syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+_syg_root=${_syg_self%/*/*}
+if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
+  && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
+  && declare -F syg_config_env >/dev/null; then
+  syg_config_env "$_syg_root"
+fi
+
 # Inside a --heavy long-job, SYG_GATE_LOCK_FILE is the per-job NAME@gate.lock, so a nested light
 # gate derives NAME@gate.light.lock; that is intended.
 heavy_lock=${SYG_GATE_LOCK_FILE:-/tmp/gate.lock}

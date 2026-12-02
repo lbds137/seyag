@@ -77,8 +77,7 @@ set -uo pipefail
 # never from the environment.
 unset CLAUDE_USAGE_GATES_FILE
 # Optional config files (the config.toml loader) fill in knobs the environment
-# left unset before any knob below is read; the environment still wins. This bin
-# is the wiring pattern example; the other bins adopt it later.
+# left unset before any knob below is read; the environment still wins.
 bin_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 if [ -r "$bin_dir/../hooks/lib/config-env.sh" ] \
     && source "$bin_dir/../hooks/lib/config-env.sh" 2>/dev/null \

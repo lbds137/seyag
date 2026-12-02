@@ -6,6 +6,7 @@
 # Usage: tests/seyag-git-hooks.probe.sh   (from anywhere)
 
 set -uo pipefail
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO/plugins/seyag/bin/seyag-git-hooks"
 HOOKS=$(cd "$REPO/plugins/seyag/git-hooks" && pwd -P)
@@ -257,5 +258,13 @@ mkdir -p "$TMP/other-hooks"; git config --global core.hooksPath "$TMP/other-hook
 [ "$(git config --global --get core.hooksPath)" = "$TMP/other-hooks" ] \
   && has "uninstall leaves another global hooksPath alone" "left the global core.hooksPath alone" \
   || bad "uninstall touched another hooksPath"
+
+# --- config.toml integration ----------------------------------------------------------
+mkdir -p "$TMP/cfg-xdg/seyag" "$TMP/cfg-proj"
+printf 'sample-term\n' >"$TMP/cfg-terms"
+printf 'syg_private_terms_file = "%s/cfg-terms"\n' "$TMP" >"$TMP/cfg-xdg/seyag/config.toml"
+env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_FILE XDG_CONFIG_HOME="$TMP/cfg-xdg" CLAUDE_PROJECT_DIR="$TMP/cfg-proj" \
+  "$BIN" status "$TMP/acme" >"$TMP/out" 2>&1
+has "config.toml sets SYG_PRIVATE_TERMS_FILE in status" "terms file: $TMP/cfg-terms (from SYG_PRIVATE_TERMS_FILE)"
 
 [ "$fail" -eq 0 ]

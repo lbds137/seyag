@@ -98,6 +98,23 @@ else
     cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
 fi
 
+# Optional config files (config.toml) fill in knobs the environment left unset
+# before any knob below is read; the environment still wins.
+_syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+_syg_root=${_syg_self%/*/*}
+if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
+  && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
+  && declare -F syg_config_env >/dev/null; then
+  if [ -n "$REPO" ]; then
+    CLAUDE_PROJECT_DIR=$PWD syg_config_env "$_syg_root"
+  else
+    syg_config_env "$_syg_root"
+  fi
+fi
+if [ "${SYG_SWEEP:-1}" = "0" ]; then
+    exit 0
+fi
+
 # The declaration shapes as one sed program, shared by both sides of the
 # diff so a new shape lands on removed and added lines alike. The type arm
 # takes an optional generic parameter list (`type Foo<T> =`), the class arm

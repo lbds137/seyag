@@ -6,6 +6,7 @@
 # Usage: tests/plugin-release-check.probe.sh   (from anywhere; never touches real claude or ~/.claude)
 
 set -uo pipefail
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PRC=${PLUGIN_RELEASE_CHECK_BIN:-"$REPO/plugins/seyag/bin/plugin-release-check"}
 [ -x "$PRC" ] || chmod +x "$PRC" 2>/dev/null || true
@@ -559,6 +560,24 @@ if [ "$rc" -eq 3 ] \
   ok "upstream (g) PLUGIN_RELEASE_UPSTREAM_REF honored: custom branch ref exits 3"
 else
   bad "upstream (g) PLUGIN_RELEASE_UPSTREAM_REF: rc=$rc out=[$(tr '\n' '|' <<<"$out")]"
+fi
+
+# (h) config.toml sets plugin_release_fetch=0 and plugin_release_upstream_ref:
+# compares against the configured ref without fetching (broken origin URL stays quiet).
+mkdir -p "$T/cfg-xdg/seyag" "$T/cfg-proj"
+printf 'plugin_release_fetch = 0\nplugin_release_upstream_ref = "origin/next-release"\n' >"$T/cfg-xdg/seyag/config.toml"
+git -C "$R" remote set-url origin "$T/no-such-origin.git"
+out=$(env -u SYG_CONFIG -u PLUGIN_RELEASE_FETCH -u PLUGIN_RELEASE_UPSTREAM_REF \
+  XDG_CONFIG_HOME="$T/cfg-xdg" CLAUDE_PROJECT_DIR="$T/cfg-proj" \
+  PLUGIN_RELEASE_AGENTS_CMD="echo '[]'" PLUGIN_RELEASE_PROJECTS="$T/projects" \
+  "$PRC" --plugin-json "$PJSON" 2>&1); rc=$?
+git -C "$R" remote set-url origin "$T/origin.git"
+if [ "$rc" -eq 3 ] \
+  && grep -qF "checkout behind upstream (0.4.1 < 0.5.0 at origin/next-release); pull the checkout and re-run" <<<"$out" \
+  && ! grep -qF "fetch failed" <<<"$out"; then
+  ok "upstream (h) config.toml sets plugin_release_fetch=0 and plugin_release_upstream_ref without fetching"
+else
+  bad "upstream (h) config.toml: rc=$rc out=[$(tr '\n' '|' <<<"$out")]"
 fi
 
 # ==============================================================================
