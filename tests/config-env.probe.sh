@@ -642,6 +642,28 @@ else
   fail "(p2) host refusal: proj=($OUT_P2 / $(cat "$TMP/err.p2")) user=($OUT_P2U / $(cat "$TMP/err.p2u"))"
 fi
 
+# (p2b) SYG_FAIL_CLOSED_HOOKS is host-flagged: refused from project scope so a
+# repo cannot weaken fail-closed guards, and allowed from user config.toml.
+PP2B="$TMP/proj-p2b"
+mkdir -p "$PP2B/.claude"
+printf 'syg_fail_closed_hooks = "none"\n' >"$PP2B/.claude/seyag.toml"
+OUT_P2B=$("${CFG_ENV[@]}" XDG_CONFIG_HOME="$TMP/no-xdg" CLAUDE_PROJECT_DIR="$PP2B" \
+  bash "$TMP/report" "$LIB" SYG_FAIL_CLOSED_HOOKS 2>"$TMP/err.p2b")
+WANT_ERR_P2B="seyag config: $PP2B/.claude/seyag.toml: line 1: 'SYG_FAIL_CLOSED_HOOKS' cannot be set from project scope (host knob)"
+UP2B="$TMP/xdg-p2b"
+mkdir -p "$UP2B/seyag"
+printf 'syg_fail_closed_hooks = "publish-gate"\n' >"$UP2B/seyag/config.toml"
+OUT_P2BU=$("${CFG_ENV[@]}" XDG_CONFIG_HOME="$UP2B" CLAUDE_PROJECT_DIR="$TMP/proj-none" \
+  bash "$TMP/report" "$LIB" SYG_FAIL_CLOSED_HOOKS 2>"$TMP/err.p2bu")
+if [ "$OUT_P2B" = "SYG_FAIL_CLOSED_HOOKS=UNSET" ] \
+  && [ "$(cat "$TMP/err.p2b")" = "$WANT_ERR_P2B" ] \
+  && [ "$OUT_P2BU" = "SYG_FAIL_CLOSED_HOOKS=[publish-gate]" ] \
+  && [ ! -s "$TMP/err.p2bu" ]; then
+  ok "(p2b) SYG_FAIL_CLOSED_HOOKS refused from project scope (host knob) and allowed from user scope"
+else
+  fail "(p2b) SYG_FAIL_CLOSED_HOOKS host refusal: proj=($OUT_P2B / $(cat "$TMP/err.p2b")) user=($OUT_P2BU / $(cat "$TMP/err.p2bu"))"
+fi
+
 # (q) envonly refusal: refused from both user and project files with the exact warning.
 UQ="$TMP/xdg-q"
 mkdir -p "$UQ/seyag"
@@ -713,7 +735,7 @@ R3_BAD=$(awk -F'\t' -v req="$R3_REQ" '
   $2 == "user" && (" " $6 " ") ~ / path / { delete need[$1] }
   END { for (k in need) print "missing-r3:" k }
 ' "$KNOBS")
-R4_REQ="SYG_MEM_GATE_MIN_MB SYG_RESOURCE_PROFILE SYG_MAX_PARALLEL SYG_RESOURCE_JOB_MB SYG_RESOURCE_CPU_PSI_MAX SYG_GATE_SANDBOX_ENV SYG_GATE_SANDBOX_PROFILE SYG_GATE_SANDBOX_TREE SYG_GATE_SANDBOX_WALL SYG_WORKER_SANDBOX_ENV SYG_WORKER_SANDBOX_TREE SYG_WORKER_SANDBOX_WALL SYG_EXTRA_USAGE_BUDGET_USD SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_MEM_PRESSURE_MAX_BYTES SYG_SHELLCHECK_CHUNK SYG_SHELLCHECK_PEAK_MB"
+R4_REQ="SYG_MEM_GATE_MIN_MB SYG_RESOURCE_PROFILE SYG_MAX_PARALLEL SYG_RESOURCE_JOB_MB SYG_RESOURCE_CPU_PSI_MAX SYG_GATE_SANDBOX_ENV SYG_GATE_SANDBOX_PROFILE SYG_GATE_SANDBOX_TREE SYG_GATE_SANDBOX_WALL SYG_WORKER_SANDBOX_ENV SYG_WORKER_SANDBOX_TREE SYG_WORKER_SANDBOX_WALL SYG_EXTRA_USAGE_BUDGET_USD SYG_FAIL_CLOSED_HOOKS SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_MEM_PRESSURE_MAX_BYTES SYG_SHELLCHECK_CHUNK SYG_SHELLCHECK_PEAK_MB"
 R4_BAD=$(awk -F'\t' -v req="$R4_REQ" '
   BEGIN { n = split(req, arr, " "); for (i = 1; i <= n; i++) need[arr[i]] = 1 }
   !/^#/ && NF > 0 && (" " $6 " ") ~ / host / {

@@ -67,12 +67,31 @@ check_root() {
     done
     while IFS= read -r ev; do
       want=$(jq -r --arg ev "$ev" '.hooks[$ev][].hooks[].command? // empty' "$hooks/hooks.json" | parse_names | sed '$!G')
-      got=$(env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT CLAUDE_PROJECT_DIR="$st/proj" \
+      got=$(env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT CLAUDE_PROJECT_DIR="$st/proj" \
         bash "$st/hooks/run.sh" --event "$ev" <<<'{}' 2>&1 >/dev/null)
       [ "$got" = "$want" ] \
         || report "run.sh --event $ev runs [$(tr '\n' ' ' <<<"$got")] but hooks.json wires [$(tr '\n' ' ' <<<"$want")]"
     done < <(jq -r '.hooks | keys[]' "$hooks/hooks.json")
   fi
+
+  # Fail-closed parity: every onFailure field in hooks.json must be "block",
+  # and the exact set of hooks carrying it must match the 9 ruled PreToolUse guards.
+  local bad_onfail fc_got fc_want
+  bad_onfail=$(jq -r '.hooks[][]?.hooks[]? | select(has("onFailure") and .onFailure != "block") | "\(.command // ""):\(.onFailure)"' "$hooks/hooks.json")
+  [ -z "$bad_onfail" ] || report "hooks.json has non-block onFailure value(s): $(tr '\n' ' ' <<<"$bad_onfail")"
+  fc_got=$(jq -r '.hooks[][]?.hooks[]? | select(.onFailure == "block") | .command? // empty' "$hooks/hooks.json" | parse_names | LC_ALL=C sort)
+  fc_want=$(printf '%s\n' \
+    env-print-guard \
+    pr-body-ref-gate \
+    pr-merge-review-check \
+    private-term-guard \
+    publish-gate \
+    push-tree-guard \
+    recursive-rm-guard \
+    session-url-gate \
+    upstream-submission-guard | LC_ALL=C sort)
+  [ "$fc_got" = "$fc_want" ] \
+    || report "hooks.json onFailure:block set [$(tr '\n' ' ' <<<"$fc_got")] differs from ruled set [$(tr '\n' ' ' <<<"$fc_want")]"
 
   for f in "$hooks"/*.sh; do
     [ -e "$f" ] || continue
@@ -296,6 +315,16 @@ expect headless-drift "SYG_HEADLESS_OFF_HOOKS differs from the components.tsv ho
 mutant headless-moved; sed 's/^turn-end-shape-gate\tturn-shape/turn-end-shape-gate\tguards-shell/' "$REPO/plugins/seyag/hooks/components.tsv" > "$TMP/headless-moved/plugins/seyag/hooks/components.tsv"
 expect headless-moved "SYG_HEADLESS_OFF_HOOKS differs from the components.tsv hooks of: turn-shape context"
 
+mutant onfail-dropped
+jq '(.. | select(type == "object" and ((.command? // "") | tostring | endswith("run.sh\" publish-gate")))) |= del(.onFailure)' \
+  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/onfail-dropped/plugins/seyag/hooks/hooks.json"
+expect onfail-dropped "hooks.json onFailure:block set"
+
+mutant onfail-invalid
+jq '(.. | select(type == "object" and ((.command? // "") | tostring | endswith("run.sh\" publish-gate"))) | .onFailure) = "warn"' \
+  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/onfail-invalid/plugins/seyag/hooks/hooks.json"
+expect onfail-invalid "hooks.json has non-block onFailure value(s)"
+
 # Event-mode degradations. A stub tree in which the first PreToolUse hook asks
 # with no reason and every other hook is silent.
 hooks="$REPO/plugins/seyag/hooks"
@@ -312,7 +341,7 @@ for f in "$hooks"/*.sh; do
 done
 printf '#!/bin/bash\necho %s\nexit 0\n' \
   "'{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\"}}'" > "$em/hooks/$asker.sh"
-em_run() { env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT CLAUDE_PROJECT_DIR="$em/proj" \
+em_run() { env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT CLAUDE_PROJECT_DIR="$em/proj" \
   bash "$em/hooks/run.sh" --event PreToolUse <<<'{}'; }
 
 # A reason-less ask is merged with a filled reason, as a reason-less block is.
@@ -357,11 +386,11 @@ sy_tree() { # sy_tree DIR: run.sh, its registry, and an exit-0 stub for every ho
 sy_run() { # sy_run DIR CACHE [ARG...]: a single-hook run, payload {} on stdin
   local t=$1 c=$2
   shift 2
-  env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT \
+  env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT \
     XDG_CACHE_HOME="$c" CLAUDE_PROJECT_DIR="$t/proj" bash "$t/hooks/run.sh" "$@" <<<'{}'
 }
 sy_nocache() { # sy_nocache DIR: no HOME and no XDG_CACHE_HOME, so no cache dir
-  env -u HOME -u XDG_CACHE_HOME -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT \
+  env -u HOME -u XDG_CACHE_HOME -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT \
     CLAUDE_PROJECT_DIR="$1/proj" bash "$1/hooks/run.sh" "$SY" <<<'{}'
 }
 sy_stamp() { echo "$2/seyag/syntax-ok$1/hooks/$SY.sh"; } # sy_stamp DIR CACHE
@@ -417,7 +446,7 @@ err2=$(sy_nocache "$t" 2>&1 >/dev/null); rc2=$?
 
 # f. a relative invocation (cd into hooks/) still runs a valid hook
 t="$TMP/sy-f"; c="$TMP/cache-f"; sy_tree "$t"; printf 'echo ran >&2\nexit 0\n' > "$t/hooks/$SY.sh"
-err=$(cd "$t/hooks" && env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT \
+err=$(cd "$t/hooks" && env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT \
   XDG_CACHE_HOME="$c" CLAUDE_PROJECT_DIR="$t/proj" bash run.sh "$SY" <<<'{}' 2>&1 >/dev/null); rc=$?
 # A relative invocation keys the stamp by `$PWD/./hooks/NAME.sh`. Without the
 # `[[ $DIR == /* ]]` line it would key by the relative `./NAME.sh`, so this row goes red.
@@ -428,7 +457,7 @@ err=$(cd "$t/hooks" && env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE
 
 # g. event mode from a relative invocation still runs its hooks ($SY is a PreToolUse hook)
 t="$TMP/sy-g"; c="$TMP/cache-g"; sy_tree "$t"; printf 'echo ran >&2\nexit 0\n' > "$t/hooks/$SY.sh"
-err=$(cd "$t/hooks" && env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT \
+err=$(cd "$t/hooks" && env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT \
   XDG_CACHE_HOME="$c" CLAUDE_PROJECT_DIR="$t/proj" bash run.sh --event PreToolUse <<<'{}' 2>&1 >/dev/null); rc=$?
 [ "$rc" -eq 0 ] && grep -qxF ran <<<"$err" \
   && ok "event mode from a relative invocation runs its hooks" \
@@ -447,7 +476,7 @@ err2=$(sy_run "$t" "$c" "$SY" 2>&1 >/dev/null); rc2=$?
 
 # i. a hook path with a `..` component takes the plain bash -n branch: no stamp dir.
 t="$TMP/sy-i"; c="$TMP/cache-i"; sy_tree "$t"; printf 'echo ran >&2\nexit 0\n' > "$t/hooks/$SY.sh"
-err=$(env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT \
+err=$(env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT \
   XDG_CACHE_HOME="$c" CLAUDE_PROJECT_DIR="$t/proj" bash "$t/hooks/../hooks/run.sh" "$SY" <<<'{}' 2>&1 >/dev/null); rc=$?
 [ "$rc" -eq 0 ] && [ "$err" = ran ] && [ ! -e "$c/seyag/syntax-ok" ] \
   && ok "syntax-ok stamp: a .. hook path runs and writes no stamp dir" \
