@@ -224,6 +224,24 @@ else
 fi
 
 TMP=$(mktemp -d) || exit 1
+
+# Probes run with the caller's cwd, so one that writes cwd-relative paths (a
+# shim with HOME unset, say) can leave untracked dirs at the repo root. Capture
+# the untracked listing now and diff it against the same listing after the run;
+# only root-level dirs new since this baseline are reported below. No git, a
+# failing listing, or an empty listing in a repo with no commits skips the
+# check silently; SYG_PROBE_POLLUTION_CHECK=0 disables it.
+polluted=""
+poll_delta=""
+poll_base_ok=""
+if [ "${SYG_PROBE_POLLUTION_CHECK-}" != "0" ]; then
+  if base=$(git -C "$REPO" ls-files --others --exclude-standard --directory 2>/dev/null); then
+    if [ -n "$base" ] || git -C "$REPO" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+      poll_base_ok=1
+      poll_base=$(LC_ALL=C sort <<<"$base")
+    fi
+  fi
+fi
 # Probes call hooks directly, so SYG_PY_CACHE_ARG would be unset and every call
 # recompiles hooks/lib. Give them a bytecode cache in this run's TMP (it dies
 # with the run); run.sh-routed probes set their own value. A caller's value wins;
@@ -357,6 +375,20 @@ elif [ -n "$DUR_OUT" ]; then
   } >"$DUR_OUT" || echo "run-probes: could not write $DUR_OUT" >&2
 fi
 
+# Same listing as the baseline; a failing capture skips the check silently.
+if [ -n "$poll_base_ok" ]; then
+  if post=$(git -C "$REPO" ls-files --others --exclude-standard --directory 2>/dev/null); then
+    poll_delta=$(comm -13 <(printf '%s\n' "$poll_base") <(LC_ALL=C sort <<<"$post") \
+      | grep '^[^/]*/$')
+    [ -n "$poll_delta" ] && polluted=1
+  fi
+fi
+
 echo "---"
 echo "$pass passed, ${#failed[@]} failed (of ${#PROBES[@]})"
-[ ${#failed[@]} -eq 0 ]
+if [ -n "$polluted" ]; then
+  echo "UNTRACKED-DIRS: the probe run left new untracked dirs at the repo root:"
+  printf '%s\n' "$poll_delta" | sed 's/^/      /'
+  echo "rerun with -j 1 to attribute the polluter (SYG_PROBE_POLLUTION_CHECK=0 skips this check)"
+fi
+[ ${#failed[@]} -eq 0 ] && [ -z "$polluted" ]
