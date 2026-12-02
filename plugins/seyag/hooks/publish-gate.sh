@@ -96,7 +96,7 @@
 # the env's list, and EVERY target of the command must be covered. For a gist
 # (no repo target) any non-empty env value unblocks. No other unblock exists,
 # by design — a gate is satisfied or escalated; the owner can always run the
-# command herself via `!`. Known publish paths the gate does NOT see are
+# command herself (`!` where supported, or in a separate terminal). Known publish paths the gate does NOT see are
 # listed under KNOWN GAPS below.
 #
 # KNOWN GAPS (accepted, not fixed here):

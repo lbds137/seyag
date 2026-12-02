@@ -3,11 +3,11 @@ id: TASK-321
 title: >-
   Harness-aware shell-escape wording and check for clients without bang-command
   support
-status: In Progress
+status: Done
 assignee:
   - Seyag
 created_date: '2026-12-02T01:24:00Z'
-updated_date: '2026-12-02T02:38:00Z'
+updated_date: '2026-12-02T04:18:00Z'
 labels:
   - rules
   - skills

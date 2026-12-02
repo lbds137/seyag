@@ -21,6 +21,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 export XDG_STATE_HOME="$TMP/state"
 export XDG_CACHE_HOME="$TMP/cache"
+unset SYG_HARNESS_SHELL_ESCAPE
 
 TICK=$(printf '\140')
 FENCE="${TICK}${TICK}${TICK}"
@@ -261,5 +262,51 @@ else
   echo "FAIL [prune]: stale present=$([ -e "$PDIR/stale-sess" ] && echo y || echo n) fresh present=$([ -e "$PDIR/fresh-sess" ] && echo y || echo n)"
   fail=1
 fi
+
+# 16. SYG_HARNESS_SHELL_ESCAPE=0: rule (a2) blocks `!` commands in asks, no state
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks '! git push' in question" "$TMP/clean.jsonl" \
+  "Ready to push? Run: ! git push" "[]" "" \
+  "UNSUPPORTED '!' COMMAND IN ASK — blocked" 'SYG_HARNESS_SHELL_ESCAPE=0' '  ! git push'
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks '! git push' in option label" "$TMP/clean.jsonl" \
+  "Which action?" '[{"label":"Run ! git push","description":"Push the branch"}]' "" \
+  "UNSUPPORTED '!' COMMAND IN ASK — blocked" '  ! git push'
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks '! git push' in option description" "$TMP/clean.jsonl" \
+  "Which action?" '[{"label":"Push","description":"Run ! git push from chat"}]' "" \
+  "UNSUPPORTED '!' COMMAND IN ASK — blocked" '  ! git push'
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 works with missing transcript" "$TMP/no-such-file.jsonl" \
+  "Run ! git push now?" "[]" "" \
+  "UNSUPPORTED '!' COMMAND IN ASK — blocked" '  ! git push'
+SID=sess-bang-retry SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks on first attempt" "$TMP/clean.jsonl" \
+  "Run ! git push?" "[]" "" \
+  "UNSUPPORTED '!' COMMAND IN ASK — blocked"
+SID=sess-bang-retry SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks every time on identical retry (no state)" "$TMP/clean.jsonl" \
+  "Run ! git push?" "[]" "" \
+  "UNSUPPORTED '!' COMMAND IN ASK — blocked"
+SYG_HARNESS_SHELL_ESCAPE=0 check 0 "SYG_HARNESS_SHELL_ESCAPE=0 allows plain command without '!'" "$TMP/clean.jsonl" \
+  "Run git push in a separate terminal?"
+SYG_HARNESS_SHELL_ESCAPE=0 check 0 "SYG_HARNESS_SHELL_ESCAPE=0 allows prose '! line'" "$TMP/clean.jsonl" \
+  "Shall I hand you the ! line next?"
+SYG_HARNESS_SHELL_ESCAPE=0 check 0 "SYG_HARNESS_SHELL_ESCAPE=0 allows shell negation 'if ! grep -q x f' in preview" "$TMP/clean.jsonl" \
+  "Pick one" '[{"label":"A","preview":"if ! grep -q x f; then echo missing; fi"}]'
+SYG_HARNESS_SHELL_ESCAPE=0 check 0 "SYG_HARNESS_SHELL_ESCAPE=0 allows test negation '[ ! -f /tmp/x ]' in preview" "$TMP/clean.jsonl" \
+  "Pick one" '[{"label":"A","preview":"[ ! -f /tmp/x ] && touch /tmp/x"}]'
+SYG_HARNESS_SHELL_ESCAPE=0 check 0 "SYG_HARNESS_SHELL_ESCAPE=0 allows JS negation '{ ok: ! flag }' in preview" "$TMP/clean.jsonl" \
+  "Pick one" '[{"label":"A","preview":"const res = { ok: ! flag };"}]'
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks numbered list '1. ! git push'" "$TMP/clean.jsonl" \
+  "$(printf 'Steps:\n1. ! git push')" "[]" "" \
+  "UNSUPPORTED '!' COMMAND IN ASK — blocked" '  ! git push'
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks bold '**! git push**'" "$TMP/clean.jsonl" \
+  "**! git push**" "[]" "" \
+  "UNSUPPORTED '!' COMMAND IN ASK — blocked" '  ! git push'
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks inline backtick '! git push'" "$TMP/clean.jsonl" \
+  "Next step is ${TICK}! git push${TICK} from chat." "[]" "" \
+  "UNSUPPORTED '!' COMMAND IN ASK — blocked" '  ! git push'
+check 0 "SYG_HARNESS_SHELL_ESCAPE unset allows '! git push' in ask" "$TMP/clean.jsonl" \
+  "Ready to push? Run: ! git push"
+SYG_HARNESS_SHELL_ESCAPE=1 check 0 "SYG_HARNESS_SHELL_ESCAPE=1 allows '! git push' in ask" "$TMP/clean.jsonl" \
+  "Ready to push? Run: ! git push"
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 omits '! ' prefix in rule (b) banner" "$TMP/cmd.jsonl" \
+  "Did you merge it?" "[]" "" \
+  'ASK AFTER HIDDEN CODE — blocked once' "  $CMD" "!  ! $CMD"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

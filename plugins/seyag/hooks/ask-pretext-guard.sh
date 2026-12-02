@@ -25,6 +25,11 @@
 # Rules:
 #   (a) Pointer: any judged field matching the calibrated case-insensitive
 #       pointer regex blocks EVERY time (exit 2, stderr), with no state.
+#   (a2) Unsupported `!` shell-escape: when `SYG_HARNESS_SHELL_ESCAPE=0`, any
+#       judged field carrying a `!` command handoff (`bang_handoffs_in`) blocks
+#       EVERY time (exit 2, stderr), with no state, even when no transcript is
+#       present. Unset or any other value keeps `!` supported (behavior
+#       unchanged).
 #   (b) Readable pre-ask code: tail-reads the transcript (4 MB), finds the
 #       strict turn boundary (`is_genuine_user`; a "Stop hook feedback:" user
 #       entry is not a boundary), skips sidechain records, and collects every
@@ -68,11 +73,11 @@ INPUT=$(cat 2>/dev/null) || exit 0
 HOOKS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK_LIB="$HOOKS_DIR/lib"
 
-VERDICT=$(HOOK_LIB="$HOOK_LIB" python3 -I "${SYG_PY_CACHE_ARG:--B}" 3<<<"$INPUT" << 'PYEOF' 2>/dev/null
+VERDICT=$(HOOK_LIB="$HOOK_LIB" SYG_HARNESS_SHELL_ESCAPE="${SYG_HARNESS_SHELL_ESCAPE:-}" python3 -I "${SYG_PY_CACHE_ARG:--B}" 3<<<"$INPUT" << 'PYEOF' 2>/dev/null
 import hashlib, json, os, re, sys
 
 sys.path.insert(0, os.environ["HOOK_LIB"])
-from ask_detect import ask_fields, commands_in, fenced_blocks  # noqa: E402
+from ask_detect import ask_fields, bang_handoffs_in, commands_in, fenced_blocks  # noqa: E402
 
 POINTER_RE = re.compile(
     r"\b(?:(?:see|shown|listed|described|written|explained|outlined|noted|quoted|posted|given|mentioned|detailed|pasted)\s+(?:it\s+)?above"
@@ -113,6 +118,13 @@ def judge():
         if m:
             phrase = re.sub(r"\s+", " ", m.group(0)).strip()
             return "ptr:" + phrase
+
+    # Rule (a2): when the harness does not support `!` shell-escape, block any
+    # `!` command handoff in any judged field every time, with no state.
+    if os.environ.get("SYG_HARNESS_SHELL_ESCAPE") == "0":
+        bangs = list(dict.fromkeys(k for f in raw_fields for k in bang_handoffs_in(f)))
+        if bangs:
+            return "bang:" + "\n".join(c[:200] for c in bangs)
 
     # Rule (b): readable earlier-message pre-ask code in this turn.
     path = payload.get("transcript_path")
@@ -255,6 +267,29 @@ for the user to run: plain-text turn end, no ask).
 EOF
     exit 2
     ;;
+  bang:*)
+    BANGS=${VERDICT#bang:}
+    cat >&2 <<'MSG'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+UNSUPPORTED '!' COMMAND IN ASK — blocked
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SYG_HARNESS_SHELL_ESCAPE=0: this client does not support `!`
+shell-escape commands, so the user cannot run `!`-prefixed lines
+from chat.
+
+Found in the ask:
+MSG
+    while IFS= read -r CMD; do
+      [ -n "$CMD" ] && printf >&2 '  ! %s\n' "$CMD"
+    done <<<"$BANGS"
+    cat >&2 <<'MSG'
+
+Hand a plain one-line command (no leading '!') for a separate
+terminal, or satisfy the gate another way.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MSG
+    exit 2
+    ;;
   code:*) ;;
   *) exit 0 ;;
 esac
@@ -305,7 +340,13 @@ Not inside the ask:
 MSG
 while IFS=$'\t' read -r KIND KEY; do
   case $KIND in
-    C) printf >&2 '  ! %s\n' "$KEY" ;;
+    C)
+      if [ "${SYG_HARNESS_SHELL_ESCAPE:-}" = "0" ]; then
+        printf >&2 '  %s\n' "$KEY"
+      else
+        printf >&2 '  ! %s\n' "$KEY"
+      fi
+      ;;
     F) printf >&2 '  fenced block: %s\n' "$KEY" ;;
   esac
 done <<<"$BODY"

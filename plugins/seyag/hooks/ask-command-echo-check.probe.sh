@@ -22,6 +22,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # Hermetic state: the hook remembers the ask it blocked on under XDG_STATE_HOME.
 export XDG_STATE_HOME="$TMP/state"
+unset SYG_HARNESS_SHELL_ESCAPE
 
 TICK=$(printf '\140')
 FENCE="${TICK}${TICK}${TICK}"
@@ -257,5 +258,182 @@ mkseq "$TMP/t262c.jsonl" "u:go" "ask:$Q1" "a:Checking the branch first." "est"
 check 0 "LAM-absent: visible text before a signed-empty closing is not the closing (policy pin)" "$TMP/t262c.jsonl"
 mkseq "$TMP/t262b.jsonl" "u:go" "ask:$Q1"
 check 2 "LAM-absent: nothing after the ask is still judged and blocks" "$TMP/t262b.jsonl" "" 'ASK-DIALOG COMMAND' "$CMD"
+
+# 23. SYG_HARNESS_SHELL_ESCAPE=0: blocks `!` command handoffs in closing replies (even with no ask)
+mkplain() {
+  OUT="$1" CLOSE="$2" UUID="${UUID:-u-plain-1}" python3 -I -B - << 'PY'
+import json, os
+rows = [
+    {"type": "user", "uuid": os.environ["UUID"], "isMeta": None, "message": {"content": "go"}},
+    {"type": "assistant", "message": {"content": [{"type": "text", "text": os.environ["CLOSE"]}]}},
+]
+with open(os.environ["OUT"], "w") as f:
+    for r in rows:
+        f.write(json.dumps(r) + "\n")
+PY
+}
+
+mkplain "$TMP/bang-line.jsonl" "Run this next:
+! git status"
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks line-start '! git status' with no ask" "$TMP/bang-line.jsonl" "" \
+  "UNSUPPORTED '!' COMMAND — blocked once" 'SYG_HARNESS_SHELL_ESCAPE=0' '  ! git status'
+
+mkplain "$TMP/bang-fence.jsonl" "Clean it:
+${FENCE}bash
+! rm -rf build
+${FENCE}"
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks fenced '! rm -rf build' with no ask" "$TMP/bang-fence.jsonl" "" \
+  "UNSUPPORTED '!' COMMAND — blocked once" '  ! rm -rf build'
+
+mkplain "$TMP/bang-list.jsonl" "Steps:
+- ! git push"
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks list-item '- ! git push' with no ask" "$TMP/bang-list.jsonl" "" \
+  "UNSUPPORTED '!' COMMAND — blocked once" '  ! git push'
+
+mkplain "$TMP/bang-inline.jsonl" "Check with ${TICK}! git diff${TICK} before committing."
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks inline backtick '! git diff' with no ask" "$TMP/bang-inline.jsonl" "" \
+  "UNSUPPORTED '!' COMMAND — blocked once" '  ! git diff'
+
+# Block-once state allows identical retry on the same turn
+SID=sess-bang-once SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks first sight of '! git status'" "$TMP/bang-line.jsonl" false \
+  "UNSUPPORTED '!' COMMAND — blocked once"
+SID=sess-bang-once SYG_HARNESS_SHELL_ESCAPE=0 check 0 "SYG_HARNESS_SHELL_ESCAPE=0 block-once state allows identical retry" "$TMP/bang-line.jsonl" true
+
+# LAM-only without transcript (no session_id): blocks when stop_hook_active=false, passes when true
+for active_want in "false:2" "true:0"; do
+  act=${active_want%%:*}
+  want=${active_want#*:}
+  printf '{"stop_hook_active":%s,"last_assistant_message":"Run this:\\n! git status"}' "$act" \
+    | SYG_HARNESS_SHELL_ESCAPE=0 "$HOOK" >/dev/null 2>"$TMP/stderr.out"
+  got=$?
+  if [ "$got" != "$want" ]; then
+    echo "FAIL [$got≠$want]: SYG_HARNESS_SHELL_ESCAPE=0 LAM-only without transcript (stop_hook_active=$act)"
+    fail=1
+  elif [ "$want" = "2" ] && ! grep -qE -e "UNSUPPORTED '!' COMMAND — blocked once" "$TMP/stderr.out"; then
+    echo "FAIL [stderr misses banner]: SYG_HARNESS_SHELL_ESCAPE=0 LAM-only without transcript"
+    fail=1
+  else
+    echo "ok   [$got]: SYG_HARNESS_SHELL_ESCAPE=0 LAM-only without transcript (stop_hook_active=$act)"
+  fi
+done
+
+# Non-handoff shell negation, flags, and prose must not false-positive
+mkplain "$TMP/bang-fp-if.jsonl" "${FENCE}bash
+if ! grep -q x f; then echo missing; fi
+${FENCE}"
+SYG_HARNESS_SHELL_ESCAPE=0 check 0 "SYG_HARNESS_SHELL_ESCAPE=0 ignores 'if ! grep -q x f'" "$TMP/bang-fp-if.jsonl"
+
+mkplain "$TMP/bang-fp-test.jsonl" "${FENCE}bash
+[ ! -f /tmp/x ] && touch /tmp/x
+${FENCE}"
+SYG_HARNESS_SHELL_ESCAPE=0 check 0 "SYG_HARNESS_SHELL_ESCAPE=0 ignores '[ ! -f /tmp/x ]'" "$TMP/bang-fp-test.jsonl"
+
+mkplain "$TMP/bang-fp-neg.jsonl" "Check !flag before continuing."
+SYG_HARNESS_SHELL_ESCAPE=0 check 0 "SYG_HARNESS_SHELL_ESCAPE=0 ignores '!flag'" "$TMP/bang-fp-neg.jsonl"
+
+mkplain "$TMP/bang-fp-prose.jsonl" "! line is only supported on some clients."
+SYG_HARNESS_SHELL_ESCAPE=0 check 0 "SYG_HARNESS_SHELL_ESCAPE=0 ignores prose '! line'" "$TMP/bang-fp-prose.jsonl"
+
+mkplain "$TMP/bang-fp-flag.jsonl" "Test with ${TICK}! -f x${TICK} inside brackets."
+SYG_HARNESS_SHELL_ESCAPE=0 check 0 "SYG_HARNESS_SHELL_ESCAPE=0 ignores inline '! -f x'" "$TMP/bang-fp-flag.jsonl"
+
+# Unset and =1 keep `!` supported (behavior unchanged)
+check 0 "SYG_HARNESS_SHELL_ESCAPE unset passes line-start '! git status' with no ask" "$TMP/bang-line.jsonl"
+SYG_HARNESS_SHELL_ESCAPE=1 check 0 "SYG_HARNESS_SHELL_ESCAPE=1 passes line-start '! git status' with no ask" "$TMP/bang-line.jsonl"
+
+# miss: banner omits `! ` prefix and notes no leading '!' when SYG_HARNESS_SHELL_ESCAPE=0
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 omits '! ' prefix in miss: banner" "$TMP/1.jsonl" "" \
+  'ASK-DIALOG COMMAND' "  $CMD" "!  ! $CMD" "without a leading '!'"
+
+# Round-1 review coverage for SYG_HARNESS_SHELL_ESCAPE=0
+check_lam() { # $1=expected_exit $2=label $3=transcript $4=lam $5=stop_active $6+=stderr regexes
+  NCASE=$((NCASE + 1))
+  local payload got pat
+  payload=$(SID="${SID:-case-$NCASE}" ACT="${5:-false}" TX="$3" LAM="$4" python3 -I -B - << 'PY'
+import json, os
+obj = {
+    "session_id": os.environ["SID"],
+    "stop_hook_active": os.environ["ACT"] == "true",
+    "transcript_path": os.environ["TX"],
+    "last_assistant_message": os.environ["LAM"],
+}
+print(json.dumps(obj))
+PY
+)
+  printf '%s' "$payload" | "$HOOK" >/dev/null 2>"$TMP/stderr.out"
+  got=$?
+  if [ "$got" != "$1" ]; then echo "FAIL [$got≠$1]: $2 (stderr: $(tr '\n' ' ' <"$TMP/stderr.out"))"; fail=1; return; fi
+  for pat in "${@:6}"; do
+    if [ "${pat#!}" != "$pat" ]; then
+      if grep -qE -e "${pat#!}" "$TMP/stderr.out"; then
+        echo "FAIL [stderr matches /${pat#!}/ but must not]: $2"; fail=1; return
+      fi
+    elif ! grep -qE -e "$pat" "$TMP/stderr.out"; then
+      echo "FAIL [stderr misses /$pat/]: $2 (stderr: $(tr '\n' ' ' <"$TMP/stderr.out"))"; fail=1; return
+    fi
+  done
+  echo "ok   [$got]: $2"
+}
+
+# 24a. LAM together with a transcript blocks on `!` handoff in LAM
+mkplain "$TMP/bang-clean.jsonl" "All done."
+SYG_HARNESS_SHELL_ESCAPE=0 check_lam 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks '! git status' in LAM with transcript" \
+  "$TMP/bang-clean.jsonl" "$(printf 'Run next:\n! git status')" false \
+  "UNSUPPORTED '!' COMMAND — blocked once" '  ! git status'
+
+# 24b. Signed-empty closing with blank LAM -> exits 0 (fail-open)
+mkseq "$TMP/bang-est.jsonl" "u:go" "est"
+SYG_HARNESS_SHELL_ESCAPE=0 check_lam 0 "SYG_HARNESS_SHELL_ESCAPE=0 signed-empty closing with blank LAM passes" \
+  "$TMP/bang-est.jsonl" "" false
+
+# 24c. Unreadable transcript with LAM -> falls back to LAM and blocks
+if [ "$(id -u)" != 0 ]; then
+  cp "$TMP/bang-clean.jsonl" "$TMP/bang-unreadable.jsonl"
+  chmod 000 "$TMP/bang-unreadable.jsonl"
+  SYG_HARNESS_SHELL_ESCAPE=0 check_lam 2 "SYG_HARNESS_SHELL_ESCAPE=0 unreadable transcript falls back to LAM and blocks" \
+    "$TMP/bang-unreadable.jsonl" "$(printf 'Run next:\n! git status')" false \
+    "UNSUPPORTED '!' COMMAND — blocked once" '  ! git status'
+  chmod 644 "$TMP/bang-unreadable.jsonl"
+fi
+
+# 24d. Numbered list, bold, and prose-plus-inline handoffs
+mkplain "$TMP/bang-numlist.jsonl" "Steps:
+1. ! git push"
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks numbered list '1. ! git push'" "$TMP/bang-numlist.jsonl" "" \
+  "UNSUPPORTED '!' COMMAND — blocked once" '  ! git push'
+
+mkplain "$TMP/bang-bold.jsonl" "**! git push**"
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks bold '**! git push**'" "$TMP/bang-bold.jsonl" "" \
+  "UNSUPPORTED '!' COMMAND — blocked once" '  ! git push'
+
+mkplain "$TMP/bang-prose-inline.jsonl" "! line such as ${TICK}! git status${TICK} is unsupported."
+SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 blocks prose-plus-inline '! line such as \`! git status\`'" "$TMP/bang-prose-inline.jsonl" "" \
+  "UNSUPPORTED '!' COMMAND — blocked once" '  ! git status'
+
+# 24e. Combined bang: + URL miss: in the same turn (same SID):
+# 1st stop blocks on bang:; 2nd stop with same closing falls through and blocks on URL miss:; 3rd stop passes.
+mktx "$TMP/bang-and-url.jsonl" "Open $URL and tell me." "Run this next:
+! git status"
+SID=sess-bang-url SYG_HARNESS_SHELL_ESCAPE=0 check 2 \
+  "SYG_HARNESS_SHELL_ESCAPE=0 combined bang+URL: 1st stop blocks on bang:" "$TMP/bang-and-url.jsonl" false \
+  "UNSUPPORTED '!' COMMAND — blocked once" '  ! git status' '!ASK-DIALOG COMMAND'
+SID=sess-bang-url SYG_HARNESS_SHELL_ESCAPE=0 check 2 \
+  "SYG_HARNESS_SHELL_ESCAPE=0 combined bang+URL: 2nd stop falls through and blocks on URL miss:" "$TMP/bang-and-url.jsonl" true \
+  'ASK-DIALOG COMMAND' "$URL" "!UNSUPPORTED '!' COMMAND"
+SID=sess-bang-url SYG_HARNESS_SHELL_ESCAPE=0 check 0 \
+  "SYG_HARNESS_SHELL_ESCAPE=0 combined bang+URL: 3rd stop passes" "$TMP/bang-and-url.jsonl" true
+
+# 24f. Unwritable state dir on the bang path: blocks when stop_hook_active=false, passes when true
+if [ "$(id -u)" != 0 ]; then
+  mkdir -p "$TMP/ro-state"
+  chmod 555 "$TMP/ro-state"
+  XDG_STATE_HOME="$TMP/ro-state" SYG_HARNESS_SHELL_ESCAPE=0 check 2 \
+    "SYG_HARNESS_SHELL_ESCAPE=0 unwritable state dir on bang path: stop_hook_active=false blocks" \
+    "$TMP/bang-line.jsonl" false "UNSUPPORTED '!' COMMAND — blocked once"
+  XDG_STATE_HOME="$TMP/ro-state" SYG_HARNESS_SHELL_ESCAPE=0 check 0 \
+    "SYG_HARNESS_SHELL_ESCAPE=0 unwritable state dir on bang path: stop_hook_active=true passes" \
+    "$TMP/bang-line.jsonl" true
+  chmod 755 "$TMP/ro-state"
+fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
