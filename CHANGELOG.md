@@ -2,6 +2,20 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.257 - 2026-12-01
+
+### Features
+- **claude-role:** check-in and body writes (`status=`, `holds=`, `--note`, `--next`, `--need`, `--need-done`) auto-archive dated stamped Handoff notes older than `SYG_ROLE_NOTE_MAX_AGE_DAYS` days (default `7`; `0` or empty disables) into `archive/<stem>-handoff-archive-<YYYY-MM-DD>.md` before the 10000-unit cap pass, and every write path whose resulting render exceeds 10000 units emits an actionable stderr warning naming the largest sections (TASK-318) (#526)
+- **session-start, rules, skills:** scope role files to handoff and queue only (standing rulings and traps move to a linked reference file) and route carried PR review lows to the main checkout's carried-lows file via new knob `SYG_CARRIED_LOWS_FILE` (default `docs/local/next-pr-lows.md`, user + project settable, announced at `SessionStart` resolved to the main checkout root via `git worktree list --porcelain` with path validation); align `doc-audit`, `pr-monitoring`, and `review-response` skills and `README.md` (TASK-318) (#524)
+
+### Bug Fixes
+- **price-table, api-credit:** add `claude-fable-5-2` and normalize `anthropic/claude-*` provider-prefixed dotted model IDs (e.g. `anthropic/claude-haiku-5.5` -> `claude-haiku-5-5`, preserving long-prompt rate cards) while leaving non-Claude IDs and `:batch`/`:nitro` variants unstripped (TASK-44) (#525)
+- **claude-role, next_due:** tighten closing-fence whitespace check to match CommonMark (`[ \t]` only, rejecting `\f`/`\v`/NBSP), consistent with awk `FENCE_AWK_LIB` (#526)
+- **ci (claude-code-review):** check the PR's own changed files via GitHub's paginated PR-files API (validating page/record shapes, renames via `previous_filename`, and failing closed at the 3,000-file API cap) instead of diffing against the default branch's tip, eliminating false-positive self-edit blocks on stale-base PRs (TASK-313) (#527)
+
+### Tests
+- **review-workflow-guard (new):** add hermetic fixture probe `tests/review-workflow-guard.probe.sh` pinning the PR-files API check, zero `git` calls, pagination, renames, 2,999/3,000 cap boundaries, and fail-closed error handling under `bash -e` (TASK-313) (#527)
+
 ## 0.3.256 - 2026-12-01
 
 ### Breaking Changes
