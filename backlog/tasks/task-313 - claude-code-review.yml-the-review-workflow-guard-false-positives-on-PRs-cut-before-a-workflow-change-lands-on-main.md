@@ -3,9 +3,11 @@ id: TASK-313
 title: >-
   claude-code-review.yml: the review-workflow guard false-positives on PRs cut
   before a workflow change lands on main
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag
 created_date: '2026-11-30T14:37:00Z'
+updated_date: '2026-12-02T01:08:00Z'
 labels:
   - ci
   - review
