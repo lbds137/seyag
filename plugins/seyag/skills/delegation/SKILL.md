@@ -45,10 +45,12 @@ Every dispatch carries these sections by name; a missing one is a gap the worker
 
 <When the worker's route cannot run Bash (an edits-only headless worker or reviewer), say so
 here, first, and move every command to the driver: Step 0 and any red-first red run on the
-base before dispatch, their results pasted here, and the worker skips both; every Verification
-gates command (canaries included) is marked "driver runs after the report"; the Report's gate
-tails and git state are the driver's; and the report or verdict goes in the worker's final
-message, never a file (a gated write loses it).>
+base before dispatch (the driver writes the failing case too — the Task section's red-first
+floor assumes a worker that can run commands), their results pasted here, and the worker skips
+both; every Verification gates command (canaries included) is marked "driver runs after the
+report", along with the project's own test/lint/typecheck commands the implementer contract
+falls back to; the Report's gate tails and git state are the driver's; and the report or
+verdict goes in the worker's final message, never a file (a gated write loses it).>
 
 ## Task
 <The design decisions already made. The worker executes; it never designs.>
@@ -111,8 +113,10 @@ never an interpreter rewrite script.>
 
 ## Step 0
 <PROJECT: install + build a bare worktree needs>, then the base check below
-with base `<sha> <subject>`: a full SHA the driver read with `git rev-parse`
-this turn, never a branch name (a branch moves under the worker). Its
+with base `<sha> <subject>` — a full SHA the driver read with `git rev-parse`
+this turn, never a branch name (a branch moves under the worker) — and `WT`
+— the unit worktree's absolute path whenever the dispatcher knows it
+(hand-made tree, nested orchestrator's tree); empty for an isolation tree. Its
 `git reset --hard` is pre-authorized by the driver under exactly its four
 conditions; it is the one exception to the ask-first rule.
 
@@ -128,11 +132,18 @@ A claim with no canary is unverified: give it one or scope the sentence down (co
 
 ## Worktree contract
 
-**The base is stale by default.** With `worktree.baseRef: "head"` Claude Code cuts the worktree from the MAIN checkout's HEAD at spawn time, not from the branch you intend: park the main checkout on the target branch at the spec's SHA BEFORE the Agent call, because a branch hop between two dispatches silently moves the next worktree's base (when the project's main checkout is live (`live-checkout-guard` active), never park it; hand-make the unit worktree from the default branch's remote ref (`origin/<default>`) after `git fetch` and dispatch without the isolation flag). Other settings cut from the default branch or a stale HEAD. A worker that stops on a bare mismatch wastes the dispatch: Claude Code auto-removes a worktree whose worker changed nothing, so it cannot be resumed into it, and a mid-run `SendMessage` loses the race to the check. So step 0 authorizes a self-heal. Put this block in the spec verbatim with `<sha>` filled (a local-only commit is a valid base; the object store is shared):
+**The base is stale by default.** With `worktree.baseRef: "head"` Claude Code cuts the worktree from the MAIN checkout's HEAD at spawn time, not from the branch you intend: park the main checkout on the target branch at the spec's SHA BEFORE the Agent call, because a branch hop between two dispatches silently moves the next worktree's base (when the project's main checkout is live (`live-checkout-guard` active), never park it; hand-make the unit worktree from the default branch's remote ref (`origin/<default>`) after `git fetch` and dispatch without the isolation flag). Other settings cut from the default branch or a stale HEAD. A worker that stops on a bare mismatch wastes the dispatch: Claude Code auto-removes a worktree whose worker changed nothing, so it cannot be resumed into it, and a mid-run `SendMessage` loses the race to the check. So step 0 authorizes a self-heal. Put this block in the spec verbatim with `<sha>` filled always and `WT` filled with the unit worktree's absolute path whenever the dispatcher knows it — a hand-made tree, or a nested orchestrator's own tree — left empty only for a harness-cut `isolation: "worktree"` tree, where a linked-worktree check replaces the exact-tree guard and the base self-heal still runs (a local-only commit is a valid base; the object store is shared):
 
 ```bash
 REQ=<sha>   # <subject>
-pwd | grep -q '/\.claude/worktrees/' || { echo 'STOP: not in an agent worktree'; exit 1; }
+WT='<repo>/.claude/worktrees/<unit>'   # the unit worktree's absolute path whenever the dispatcher knows it; empty for a harness-cut isolation tree
+if [ -n "$WT" ]; then
+  case "$WT" in /*) ;; *) echo "STOP: WT must be an absolute path (got: $WT)"; exit 1 ;; esac
+  WT_REAL=$(cd "$WT" 2>/dev/null && pwd -P)
+  { [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; } || { echo "STOP: not in the unit worktree ($WT) - a missing or mismatched worktree is STOP-and-report, never git worktree add"; exit 1; }
+else
+  [ "$(cd "$(git rev-parse --git-dir)" && pwd -P)" != "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)" ] || { echo 'STOP: not in a linked worktree - isolation was lost; stop and report'; exit 1; }
+fi
 if [ "$(git rev-parse HEAD)" != "$(git rev-parse --verify -q "$REQ^{commit}")" ]; then
   git cat-file -e "$REQ^{commit}" 2>/dev/null \
     && [ -z "$(git status --porcelain)" ] \
@@ -144,7 +155,7 @@ fi
 git log -1 --format='%h %s'
 ```
 
-It resets only when the SHA exists, the tree is clean, the branch is the agent's own `worktree-agent-*`, and no commits sit past the SHA; otherwise it stops. Run in a scratch repo, it healed a stale base and stopped on each failing condition (commits past the SHA, dirty tree, wrong branch, unreachable SHA, not a worktree). This is the ONE sanctioned `git reset --hard`, and an adopting project must record that exception in its own rules next to its ask-first list.
+It runs only in the unit's own worktree, and a worker never creates the worktree — in a hand-made dispatch that is the driver's job, in an isolation dispatch the harness cuts the tree. A filled `WT` stops a sibling tree, a missing tree, a relative path — any tree other than `WT` itself. An empty `WT` (isolation dispatch) stops any cwd that is not a linked worktree; it checks linkedness, not identity, so a lost-isolation resume stops when the driver's tree is the main checkout, while a driver running inside a linked worktree relies on the right-after-dispatch `git worktree list` check below for identity. The base self-heal runs in both modes. It resets only when the SHA exists, the tree is clean, the branch is the agent's own `worktree-agent-*`, and no commits sit past the SHA; otherwise it stops. tests/delegation-step0.probe.sh runs the block in a scratch repo: it healed a stale base and stopped on each failing condition (wrong sibling tree, missing unit tree, commits past the SHA, dirty tree, wrong branch, unreachable SHA, driver's tree). This is the ONE sanctioned `git reset --hard`, and an adopting project must record that exception in its own rules next to its ask-first list.
 
 - **Right after dispatch**, run `git worktree list`: a new tree must be listed. Only the main tree listed means the worker shares your tree; freeze your own checkout/pull/rebase/merge until it reports.
 - **A `SendMessage` resume can silently drop isolation.** Before resuming, confirm the worker's tree still exists (a no-edit worker's tree is gone: dispatch fresh). As soon as the resume returns, re-run `git worktree list` and `git branch --show-current`, and treat the diff as suspect until both look right.
@@ -160,7 +171,9 @@ Read the FULL diff yourself, in the worktree, never through a verifier subagent:
 - **Scope drift.** Run `scope-drift --spec <spec> [--spec <earlier round's spec>...] --worktree <worktree>` (plugin bin; `--base <dispatch base>` (any `--base` is reduced to its fork point with HEAD) when the base is not the merge-base with origin). Exit 1 lists paths outside `## Files in scope` and changed dependency manifests: amend the spec (and re-read the diff against the amendment) or record a named reviewer sign-off per entry in the PR body before landing.
 - Check each reported deviation against the spec's intent, not just its letter.
 - **Sweep outward from the diff**: name the prose, prompts and constants outside the diff that DESCRIBE the changed behavior, and read each (core rules § A changed premise sweeps its prose). Neither the worker nor a diff-only reviewer can see these. For a review round, the per-finding class sweep is seyag:review-response rule 2a: the spec carries the sweep command and its defective sites, and the command is re-run against the worker's worktree before the push.
-- **Then a fresh-context review agent** (core rules § Subagents by default) from a different model family than the worker where one is reachable (when `$SYG_CROSS_REVIEW_CMD` is set, run it for the route; a same-family review is labelled as the fallback), given the spec and the worktree path (for a cloud unit, the `origin/<base>...origin/<branch>` range), with `model` passed: an independent read finds what a driver checking the diff against its own spec can't. Seed the reviewer with the driver's own diff-read hazards (the assumptions you checked and what could still be wrong) and tell it to attack the spec's premise ledger, each row a claim to falsify against the code (a review that only checks the diff against the spec inherits the spec's wrong premises), and to check scope drift: new dependencies, out-of-scope files, interface or data-model changes the spec never named; when the unit adds a mode, flag or entry point to an existing pipeline, tell the reviewer to check the mode-contract table (seyag:testing-discipline §5): no table, or a mode-sensitive input or side effect with no row, is a finding; on a routed lane the reviewer runs on the strongest model the lane reaches — never the driver's own alias. The brief names the reviewer's scratch: anything it writes goes under the dir `scratch-dir <unit>-review` prints in its own session, and deletes strictly inside it need no approval (recursive-rm-guard exempts them); a reviewer on a route without Bash is told so first in the brief and returns its verdict in its final message, never a file, naming what it could not check. Its findings go back to the worker as one review round.
+- **Then a fresh-context review agent** (core rules § Subagents by default) from a different model family than the worker where one is reachable (when `$SYG_CROSS_REVIEW_CMD` is set, run it for the route; a same-family review is labelled as the fallback), given the spec and the worktree path (for a cloud unit, the `origin/<base>...origin/<branch>` range), with `model` passed: an independent read finds what a driver checking the diff against its own spec can't.
+- Seed the reviewer with the driver's own diff-read hazards (the assumptions you checked and what could still be wrong) and tell it to attack the spec's premise ledger, each row a claim to falsify against the code (a review that only checks the diff against the spec inherits the spec's wrong premises), and to check scope drift: new dependencies, out-of-scope files, interface or data-model changes the spec never named; when the unit adds a mode, flag or entry point to an existing pipeline, tell the reviewer to check the mode-contract table (seyag:testing-discipline §5): no table, or a mode-sensitive input or side effect with no row, is a finding; on a routed lane the reviewer runs on the strongest model the lane reaches — never the driver's own alias.
+- The brief names the reviewer's scratch: anything it writes goes under the dir `scratch-dir <unit>-review` prints in its own session, and deletes strictly inside it need no approval (recursive-rm-guard exempts them); a reviewer on a route without Bash is told so first in the brief and returns its verdict in its final message, never a file, naming what it could not check. Its findings go back to the worker as one review round.
 
 **Transfer**, from the main tree on the unit's branch. When the project's main checkout is a live plugin checkout (`live-checkout-guard` active), skip the transfer: the worker edits the unit's branch worktree and the driver commits there. The main tree must ignore `.claude/worktrees/` (`.gitignore` or `.git/info/exclude`), or the clean-tree check stops on it. Primary form: `worktree-transfer --base <base sha> <worktree path>` (plugin bin, on PATH) — it pins the dispatch base, runs the fixed-order checks (main tree identity and cleanliness, registered agent branch matching `SYG_WORKTREE_BRANCH_RE`, worktree `.git` gitfile pointing to its registered entry under the main `.git/worktrees/` and no nested `.git` other than the tree's own submodules and no directory below it that git would take as a repo, the worktree HEAD equals the main tree's HEAD (ahead is as wrong as behind — diagnosed before the patch is built), non-empty `--binary` patch, nothing outside the patch, `git apply --index`, staged byte-identity) and refuses `STOP: <check>: <reason>` on the first failure, removing the worktree and its branch only after every check passed. When main moved since dispatch (a merge landed), rerun with `--rebase-base` instead of hand-copying: it transfers onto the current main HEAD only after proving every path the transfer depends on is unchanged, and refuses naming the paths otherwise. Fallback when the bin is not on PATH — the block this tool mechanizes, tested in a scratch repo: byte-identical on a clean modify+new+delete transfer; stops on an empty patch, a worker commit, a moved or detached main branch, and a dirty main tree (unstaged edit, untracked file). The fallback makes neither `.git` check:
 

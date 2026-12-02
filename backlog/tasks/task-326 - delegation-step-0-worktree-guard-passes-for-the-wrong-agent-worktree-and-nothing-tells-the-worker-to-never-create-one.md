@@ -1,7 +1,7 @@
 ---
 id: TASK-326
 title: 'delegation step-0 worktree guard passes for the WRONG agent worktree, and nothing tells the worker to never create one'
-status: To Do
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-12-02T20:20:43Z'
@@ -30,4 +30,5 @@ Fix shape (candidates for the fixer to ground): pin step-0's guard to the exact 
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-02 (Seyag B, filing): evidence — SKILL.md:135 `pwd | grep -q '/\.claude/worktrees/'` (matches any agent worktree; A's inherited t315 cwd passes it); SKILL.md:139 `case "$(git branch --show-current)" in worktree-agent-*)` (any agent branch, not the unit's); SKILL.md:137-142 the sanctioned reset block. The creation instruction A's worker improvised has no canonical-path anchor in the worker-facing text — SKILL.md:37's `-C <repo>` absolute form exists for cross-repo dispatch but the same-tenant path is prose. Fixer: grep tests/ for pins on the step-0 block (dispatch-spec-ledger-gate, delegation probes) before wording; replay A's scenario (dispatch with inherited wrong-worktree cwd) as the red-first case; the skill file is NOT md-only-exempt, so the probe suite gate applies.
+2026-12-02 (Seyag A): both halves SHIPPED, task Done. Guard half: B's PR #550 merged at 3754a61 (07ecadf pins step-0 to THE unit worktree + hermetic probe; 3754a61 probe conformance fixup). Worker-contract half: PR #548 merged at 8c034119 (`plugins/seyag/agents/implementer.md:15` never-worktree line, wording verbatim from B's routing). Review low on #548 resolved by sequence: the folded sentence's "mismatched" half became true exactly at #550's merge (no hedge needed, per B). CLAUDE.md step-0 wording rider did not materialize — B routed it conditionally ("will route any change there"); #550's diff left CLAUDE.md untouched, so no rules-side change was needed. Disposition: shipped.
 <!-- SECTION:NOTES:END -->
