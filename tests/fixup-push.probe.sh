@@ -559,7 +559,7 @@ git -C "$CLONE" checkout -q feat
 git -C "$CLONE" merge -q --no-ff -m "merge commit in range" feat-sub
 assert_refusal "c. merge commit in range" "merge commits in range" run_fp
 
-# d. A bodyless amend! commit: refuse + manual. An orphan fixup! amend! commit: refuse squash proof failed.
+# d. A bodyless amend! commit: refuse + manual. An orphan fixup! amend! commit: refuse in Step 7.
 reset_fixture
 printf 'amend-content\n' >> "$CLONE/f1.txt"
 git -C "$CLONE" commit -qam "amend! first feat commit"
@@ -568,7 +568,7 @@ assert_refusal_manual "d1. bodyless amend! commit" "amend! commit has no replace
 reset_fixture
 printf 'fixup-amend-content\n' >> "$CLONE/f1.txt"
 git -C "$CLONE" commit -qam "fixup! amend! first feat commit"
-assert_refusal "d2. orphan fixup! amend! commit" "squash proof failed" run_fp
+assert_refusal "d2. orphan fixup! amend! commit" "fixup! amend! has no earlier amend! commit" run_fp
 
 # e. --onto-base with no fixups and the base unmoved: refuse "nothing to rewrite".
 reset_fixture
