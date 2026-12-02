@@ -2,15 +2,18 @@
 """usage-sweep: weighted Claude Code token spend from the local session logs.
 
 Sweeps every project folder under ~/.claude/projects (or CLAUDE_PROJECTS_DIR),
-main-loop session files and subagents/ files alike, and prints weighted totals
+main-loop session files and subagents/ files alike (following symlinked
+transcript directories with cycle protection), and prints weighted totals
 per model, per project folder and main-vs-subagent, plus the live plan meter
 from `claude-usage --json` when it is on PATH.
 
 Usage:
   usage-sweep                      since the current weekly window opened
   usage-sweep --since 2026-09-24T01:15Z
-  usage-sweep --since 2026-09-24T01:15Z --until 2026-09-24T12:00Z
+  usage-sweep --since 2026-09-24T01:15-05:00 --until 2026-09-24T12:00Z
+                                   (--since/--until/--probe accept Z or numeric UTC offsets, normalized to UTC)
   usage-sweep --slug -home-deck-Projects-tzurot   (repeatable; default: all)
+  usage-sweep --session ID         only sessions whose id starts with ID (repeatable; default: all)
   usage-sweep --points             also convert each folder's share into meter points,
                                    priced by claude-usage's readings log
   usage-sweep --by-session         attribute per session (slug/session) instead of per folder
@@ -56,6 +59,8 @@ import argparse
 import json
 import os
 import random
+import re
+import stat
 import subprocess
 import sys
 from collections import defaultdict
@@ -87,14 +92,39 @@ def family(model):
     return "claude-other"
 
 
+_ISO_TS_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}(?::\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:[Zz]|[+-]\d{2}(?::?\d{2}(?::?\d{2}(?:\.\d+)?)?)?)?)?$"
+)
+
+
 def parse_ts(s):
+    if not isinstance(s, str):
+        raise ValueError(f"expected string timestamp, got {type(s).__name__}")
     s = s.strip()
-    if s.endswith("Z"):
+    if not _ISO_TS_RE.match(s):
+        raise ValueError(f"invalid ISO timestamp: {s!r}")
+    if s.endswith(("Z", "z")):
         s = s[:-1] + "+00:00"
     dt = datetime.fromisoformat(s)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        try:
+            dt = dt.astimezone(timezone.utc)
+        except OverflowError as exc:
+            raise ValueError(f"timestamp out of UTC range: {s!r}") from exc
     return dt
+
+
+def parse_cli_ts(ap, flag, val):
+    try:
+        return parse_ts(val)
+    except ValueError:
+        ap.error(f"invalid {flag} timestamp: {val!r}")
+
+
+def session_matches(session, prefixes):
+    return not prefixes or any(session.startswith(p) for p in prefixes)
 
 
 def meter():
@@ -405,7 +435,8 @@ def fit_meter_rates(intervals, boot_n=1000):
     return rates, ci90, r2, boot_samples, thin, k
 
 
-def probe_window(start_str, end_str, readings, meter_field, replies, fit_rates, boot_samples, slug_filter=None):
+def probe_window(start_str, end_str, readings, meter_field, replies, fit_rates, boot_samples,
+                 slug_filter=None, session_filter=None, run_replies=None):
     start_dt = parse_ts(start_str)
     end_dt = parse_ts(end_str)
     start_ts = start_dt.timestamp()
@@ -453,6 +484,8 @@ def probe_window(start_str, end_str, readings, meter_field, replies, fit_rates, 
         "ci90": all_ci90,
     }
 
+    # Offsets in start_str/end_str are normalized to UTC for computation above;
+    # endpoint labels preserve the caller's input strings.
     probe_result = {
         "start": start_str,
         "end": end_str,
@@ -461,10 +494,16 @@ def probe_window(start_str, end_str, readings, meter_field, replies, fit_rates, 
         "unexplained": round(observed - all_est, 2),
     }
 
-    if slug_filter:
-        run_replies = [r for r in span_replies if r[0] in slug_filter]
+    if run_replies is not None or slug_filter or session_filter:
+        if run_replies is not None:
+            scoped_replies = list(run_replies.values())
+        else:
+            scoped_replies = [
+                r for r in span_replies
+                if (not slug_filter or r[0] in slug_filter) and session_matches(r[2], session_filter)
+            ]
         run_spend = {f: 0.0 for f in FITTED_FAMILIES}
-        for r in run_replies:
+        for r in scoped_replies:
             f = family(r[3])
             if f in run_spend:
                 run_spend[f] += weigh(r[4])
@@ -526,14 +565,65 @@ def meter_points(readings, x, y):
     }
 
 
+def _walk_jsonl(root_dir, base_ancestors):
+    def _scan(d):
+        try:
+            with os.scandir(d) as it:
+                return iter(sorted(it, key=lambda e: e.name))
+        except OSError:
+            return None
+
+    first = _scan(root_dir)
+    if first is None:
+        return
+    stack = [(base_ancestors, first)]
+    while stack:
+        ancestors, it = stack[-1]
+        entry = next(it, None)
+        if entry is None:
+            stack.pop()
+            continue
+        if entry.name == "mined-corpus":
+            continue
+        try:
+            st = entry.stat(follow_symlinks=True)
+        except OSError:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            key = (st.st_dev, st.st_ino)
+            if key in ancestors:
+                continue
+            sub = _scan(entry.path)
+            if sub is not None:
+                stack.append((ancestors | {key}, sub))
+        elif stat.S_ISREG(st.st_mode) and entry.name.endswith(".jsonl"):
+            yield Path(entry.path)
+
+
 def files(root, slugs):
-    for proj in sorted(p for p in root.iterdir() if p.is_dir()):
+    try:
+        root_st = os.stat(root)
+        projs = sorted(root.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return
+    root_key = (root_st.st_dev, root_st.st_ino)
+    for proj in projs:
+        if proj.name == "mined-corpus":
+            continue
+        try:
+            proj_st = os.stat(proj)
+        except OSError:
+            continue
+        if not stat.S_ISDIR(proj_st.st_mode):
+            continue
+        proj_key = (proj_st.st_dev, proj_st.st_ino)
+        if proj_key == root_key:
+            continue
         if slugs and proj.name not in slugs:
             continue
-        for f in proj.rglob("*.jsonl"):
-            if "mined-corpus" in f.parts:
-                continue
-            yield proj.name, ("subagent" if "subagents" in f.parts else "main"), f
+        for f in _walk_jsonl(proj, frozenset({root_key, proj_key})):
+            rel = f.relative_to(proj)
+            yield proj.name, ("subagent" if "subagents" in rel.parts else "main"), f
 
 
 def main():
@@ -541,6 +631,8 @@ def main():
     ap.add_argument("--since", help="ISO timestamp (UTC if no offset); default: start of the weekly window")
     ap.add_argument("--until", help="ISO timestamp (UTC if no offset); default: now")
     ap.add_argument("--slug", action="append", default=[], help="project folder name under ~/.claude/projects")
+    ap.add_argument("--session", action="append", default=[], metavar="ID",
+                    help="only sessions whose id starts with ID (repeatable; default: all)")
     ap.add_argument("--points", action="store_true",
                     help="convert each folder's share of the window into meter points from claude-usage's readings log; unbilled-family (non-Anthropic) weight is excluded from the split")
     ap.add_argument("--by-session", action="store_true",
@@ -566,6 +658,15 @@ def main():
         argv.append(f"--slug={rest.pop(0)}" if arg == "--slug" and rest else arg)
     a = ap.parse_args(argv)
 
+    if any(p == "" for p in a.session):
+        ap.error("--session cannot be empty")
+    since_cli = parse_cli_ts(ap, "--since", a.since) if a.since is not None else None
+    until_cli = parse_cli_ts(ap, "--until", a.until) if a.until is not None else None
+    probe_dts = (
+        (parse_cli_ts(ap, "--probe", a.probe[0]), parse_cli_ts(ap, "--probe", a.probe[1]))
+        if a.probe else None
+    )
+
     if a.probe:
         a.fit = True
     if a.boot < 1:
@@ -573,14 +674,14 @@ def main():
 
     m = meter()
     assumed_window = False
-    if a.since:
-        since = parse_ts(a.since)
+    if since_cli is not None:
+        since = since_cli
     elif m and m.get("weekly_resets_at"):
         since = datetime.fromtimestamp(m["weekly_resets_at"], timezone.utc) - timedelta(days=7)
         assumed_window = True
     else:
         sys.exit("usage-sweep: no --since given and claude-usage --json gave no weekly_resets_at")
-    until = parse_ts(a.until) if a.until else datetime.now(timezone.utc)
+    until = until_cli if until_cli is not None else datetime.now(timezone.utc)
 
     root = Path(os.environ.get("CLAUDE_PROJECTS_DIR", Path.home() / ".claude/projects"))
     if not root.is_dir():
@@ -598,21 +699,25 @@ def main():
     until_ts = until.timestamp()
     sweep_since_ts = since_ts
     sweep_until_ts = until_ts
-    if a.probe:
-        p_start_ts = parse_ts(a.probe[0]).timestamp()
-        p_end_ts = parse_ts(a.probe[1]).timestamp()
+    p_start_ts = p_end_ts = None
+    if probe_dts is not None:
+        p_start_ts = probe_dts[0].timestamp()
+        p_end_ts = probe_dts[1].timestamp()
         sweep_since_ts = min(since_ts, min(p_start_ts, p_end_ts))
         sweep_until_ts = max(until_ts, max(p_start_ts, p_end_ts))
+    probe_run_replies = {} if (a.probe and (slug_set or a.session)) else None
 
-    # The meter is global, so --fit sweeps every folder; --slug then filters only the report.
+    # The meter is global, so --fit sweeps every folder and session; --slug/--session then filter only the report.
     for slug, scope, f in files(root, set() if a.fit else slug_set):
-        is_report_folder = (not slug_set or slug in slug_set)
-        if is_report_folder:
-            files_read += 1
         rel = f.relative_to(root / slug)
         # A session is the first path segment under the project folder: s1.jsonl is
         # s1, anything under s1/subagents/ is also s1.
         session = rel.parts[0] if len(rel.parts) > 1 else rel.stem
+        is_report_target = (not slug_set or slug in slug_set) and session_matches(session, a.session)
+        if not a.fit and not is_report_target:
+            continue
+        if is_report_target:
+            files_read += 1
         with open(f, errors="replace") as fh:
             for raw in fh:
                 if '"usage"' not in raw:
@@ -620,19 +725,38 @@ def main():
                 try:
                     e = json.loads(raw)
                 except ValueError:
-                    if is_report_folder:
+                    if is_report_target:
                         skipped += 1  # a live session's half-written last line
                     continue
-                msg = e.get("message") or {}
-                u = msg.get("usage")
-                if e.get("type") != "assistant" or not u or not e.get("timestamp"):
+                if not isinstance(e, dict):
+                    if is_report_target:
+                        skipped += 1
                     continue
-                ts_dt = parse_ts(e["timestamp"])
+                msg = e.get("message")
+                if not isinstance(msg, dict):
+                    continue
+                u = msg.get("usage")
+                if e.get("type") != "assistant" or not isinstance(u, dict) or not u:
+                    continue
+                ts_raw = e.get("timestamp")
+                if ts_raw is None:
+                    continue
+                try:
+                    ts_dt = parse_ts(ts_raw)
+                except ValueError:
+                    if is_report_target:
+                        skipped += 1
+                    continue
                 rep_epoch = ts_dt.timestamp()
                 if not (sweep_since_ts <= rep_epoch <= sweep_until_ts):
                     continue
                 in_report_window = since_ts < rep_epoch < until_ts  # strict, as the report always was
-                if is_report_folder and in_report_window:
+                in_probe_run = (
+                    probe_run_replies is not None
+                    and is_report_target
+                    and p_start_ts <= rep_epoch <= p_end_ts
+                )
+                if is_report_target and in_report_window:
                     lines += 1
                 if a.no_dedupe or not msg.get("id"):
                     anon += 1
@@ -644,10 +768,15 @@ def main():
                 if prev is None or usage["output_tokens"] > prev[4]["output_tokens"]:
                     replies[key] = (slug, scope, session, msg.get("model") or "?", usage, rep_epoch)
 
-                if is_report_folder and in_report_window:
+                if is_report_target and in_report_window:
                     prev_rep = report_replies.get(key)
                     if prev_rep is None or usage["output_tokens"] > prev_rep[4]["output_tokens"]:
                         report_replies[key] = (slug, scope, session, msg.get("model") or "?", usage, rep_epoch)
+
+                if in_probe_run:
+                    prev_pr = probe_run_replies.get(key)
+                    if prev_pr is None or usage["output_tokens"] > prev_pr[4]["output_tokens"]:
+                        probe_run_replies[key] = (slug, scope, session, msg.get("model") or "?", usage, rep_epoch)
 
                 # Advisor-tool sub-inference rides usage.iterations[] (type
                 # "advisor_message"), each entry with its own model and token
@@ -660,10 +789,14 @@ def main():
                     prev_it = replies.get(it_key)
                     if prev_it is None or it_usage["output_tokens"] > prev_it[4]["output_tokens"]:
                         replies[it_key] = (slug, scope, session, it.get("model") or "?", it_usage, rep_epoch)
-                    if is_report_folder and in_report_window:
+                    if is_report_target and in_report_window:
                         prev_it_rep = report_replies.get(it_key)
                         if prev_it_rep is None or it_usage["output_tokens"] > prev_it_rep[4]["output_tokens"]:
                             report_replies[it_key] = (slug, scope, session, it.get("model") or "?", it_usage, rep_epoch)
+                    if in_probe_run:
+                        prev_it_pr = probe_run_replies.get(it_key)
+                        if prev_it_pr is None or it_usage["output_tokens"] > prev_it_pr[4]["output_tokens"]:
+                            probe_run_replies[it_key] = (slug, scope, session, it.get("model") or "?", it_usage, rep_epoch)
 
     by_model = defaultdict(lambda: defaultdict(float))
     by_slug = defaultdict(float)
@@ -786,7 +919,9 @@ def main():
 
         if a.probe:
             probe_obj = probe_window(
-                a.probe[0], a.probe[1], readings, meter_field, replies, rates, boot_samples, slug_filter=slug_set
+                a.probe[0], a.probe[1], readings, meter_field, replies, rates, boot_samples,
+                slug_filter=slug_set, session_filter=a.session,
+                run_replies=probe_run_replies,
             )
 
     result = {
@@ -895,6 +1030,8 @@ def main():
 
     if a.slug and (a.fit or a.probe):
         print("note: --fit uses all project folders (ignoring --slug for the fit)")
+    if a.session and (a.fit or a.probe):
+        print("note: --fit uses all sessions (ignoring --session for the fit)")
 
 
 if __name__ == "__main__":
