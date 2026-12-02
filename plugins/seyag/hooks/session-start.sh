@@ -188,18 +188,49 @@ case "$SOURCE" in
 }Task claims: claim a backlog task by running \`$SYG_TASK_CLAIM_CMD <task id>\` from the repository instead of a CLI edit; exit 0 is the claim, any other exit is no claim."
         ;;
     esac
-    case "${SYG_CARRIED_LOWS_FILE:-}" in
-      '' | /* | *$'\n'* | *$'\r'* | *'`'*) ;;
-      *[![:space:]]*)
-        case "/$SYG_CARRIED_LOWS_FILE/" in
-          */../*) ;;
-          *)
-            TEXT="${TEXT:+$TEXT
-}Carried review lows: record and fold low/nit PR review findings in \`$SYG_CARRIED_LOWS_FILE\`."
-            ;;
-        esac
-        ;;
-    esac
+    if [ -n "${SYG_CARRIED_LOWS_FILE:-}" ]; then
+      _syg_lows="$SYG_CARRIED_LOWS_FILE"
+      case "$_syg_lows" in
+        /* | *[[:cntrl:]]* | *'`'* | [[:space:]]* | *[[:space:]])
+          _syg_lows=""
+          ;;
+        *)
+          case "/$_syg_lows/" in
+            */../*) _syg_lows="" ;;
+          esac
+          ;;
+      esac
+      if [ -n "$_syg_lows" ]; then
+        _syg_lows_dir=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null || echo "")
+        [ -n "$_syg_lows_dir" ] || _syg_lows_dir="${CLAUDE_PROJECT_DIR:-$PWD}"
+        _syg_main_root=""
+        _syg_wt_first=""
+        _syg_wt_bare=0
+        while IFS= read -r _syg_wt_line; do
+          case "$_syg_wt_line" in
+            '') break ;;
+            'worktree '*) _syg_wt_first="${_syg_wt_line#worktree }" ;;
+            bare) _syg_wt_bare=1 ;;
+          esac
+        done < <(git -C "$_syg_lows_dir" worktree list --porcelain 2>/dev/null)
+        if [ "$_syg_wt_bare" -eq 0 ] && [ -n "$_syg_wt_first" ]; then
+          case "$_syg_wt_first" in
+            *[[:cntrl:]]* | *'`'*) ;;
+            *) _syg_main_root="$_syg_wt_first" ;;
+          esac
+        fi
+        if [ -n "$_syg_main_root" ]; then
+          TEXT="${TEXT:+$TEXT
+}Carried review lows: record and fold low/nit PR review findings in \`$_syg_main_root/$_syg_lows\` (main checkout)."
+        else
+          TEXT="${TEXT:+$TEXT
+}Carried review lows: record and fold low/nit PR review findings in \`$_syg_lows\` (relative to the main checkout)."
+        fi
+      else
+        TEXT="${TEXT:+$TEXT
+}SYG_CARRIED_LOWS_FILE ignored (must be a single-line repo-relative path with no .. segments, control chars, leading/trailing spaces, or backticks); using default \`docs/local/next-pr-lows.md\` relative to the main checkout."
+      fi
+    fi
     case "${SYG_PICK_CMD:-}" in
       '' | *$'\n'* | *$'\r'*) ;;
       *[![:space:]]*)

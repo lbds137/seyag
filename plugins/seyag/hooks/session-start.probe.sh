@@ -302,87 +302,106 @@ else
 fi
 
 # SYG_CARRIED_LOWS_FILE (the carried review lows file) appends before SYG_PICK_CMD, on startup, clear and compact.
-LOWS_LINE='Carried review lows: record and fold low/nit PR review findings in `docs/local/custom-lows.md`.'
-runenv startup "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md"
+LOWS_LINE='Carried review lows: record and fold low/nit PR review findings in `docs/local/custom-lows.md` (relative to the main checkout).'
+LOWS_DOTS_LINE='Carried review lows: record and fold low/nit PR review findings in `docs/lows..md` (relative to the main checkout).'
+LOWS_WARN='SYG_CARRIED_LOWS_FILE ignored (must be a single-line repo-relative path with no .. segments, control chars, leading/trailing spaces, or backticks); using default `docs/local/next-pr-lows.md` relative to the main checkout.'
+runenv startup "$TMP/rules-linked" CLAUDE_PROJECT_DIR="$TMP" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md"
 if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$LOWS_LINE")" ]; then
   ok "startup with SYG_CARRIED_LOWS_FILE set: version line, then the lows line"
 else
   bad "startup with SYG_CARRIED_LOWS_FILE set: expected version line + lows line" "$OUT"
 fi
-runenv clear "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md"
+runenv clear "$TMP/rules-linked" CLAUDE_PROJECT_DIR="$TMP" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md"
 if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$LOWS_LINE")" ]; then
   ok "clear with SYG_CARRIED_LOWS_FILE set: version line, then the lows line"
 else
   bad "clear with SYG_CARRIED_LOWS_FILE set: expected version line + lows line" "$OUT"
 fi
-runenv compact "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md"
+runenv compact "$TMP/rules-linked" CLAUDE_PROJECT_DIR="$TMP" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md"
 if [ "$RC" = 0 ] && valid && grep -q '^POST-COMPACTION RECOVERY' <<<"$(ctx)" \
   && [ "$(ctx | tail -1)" = "$LOWS_LINE" ]; then
   ok "compact with SYG_CARRIED_LOWS_FILE set: checklist then the lows line last"
 else
   bad "compact with SYG_CARRIED_LOWS_FILE set: expected checklist + lows line last" "$OUT"
 fi
-runenv startup "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md" SYG_PICK_CMD="pick-note"
+runenv startup "$TMP/rules-linked" CLAUDE_PROJECT_DIR="$TMP" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md" SYG_PICK_CMD="pick-note"
 if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s\n%s' "$LOWS_LINE" "$PICK_LINE")" ] \
   && [ "$(ctx | tail -1)" = "$PICK_LINE" ]; then
   ok "startup with SYG_CARRIED_LOWS_FILE and SYG_PICK_CMD set: lows line immediately before pick line, pick line last"
 else
   bad "startup with SYG_CARRIED_LOWS_FILE and SYG_PICK_CMD set: expected version + lows + pick lines" "$OUT"
 fi
-LOWS_DOTS_LINE='Carried review lows: record and fold low/nit PR review findings in `docs/lows..md`.'
-runenv startup "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE="docs/lows..md"
+runenv startup "$TMP/rules-linked" CLAUDE_PROJECT_DIR="$TMP" SYG_CARRIED_LOWS_FILE="docs/lows..md"
 if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$LOWS_DOTS_LINE")" ]; then
   ok "SYG_CARRIED_LOWS_FILE with .. inside a filename: accepted"
 else
   bad "SYG_CARRIED_LOWS_FILE with .. inside a filename: expected version line + lows line" "$OUT"
 fi
-runenv startup "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE="/tmp/lows.md"
-if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
-  ok "SYG_CARRIED_LOWS_FILE with absolute path: ignored (no lows line)"
-else
-  bad "SYG_CARRIED_LOWS_FILE with absolute path: expected no lows line" "$OUT"
-fi
-runenv startup "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE="../lows.md"
-if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
-  ok "SYG_CARRIED_LOWS_FILE with leading .. segment: ignored (no lows line)"
-else
-  bad "SYG_CARRIED_LOWS_FILE with leading .. segment: expected no lows line" "$OUT"
-fi
-runenv startup "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE="docs/../lows.md"
-if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
-  ok "SYG_CARRIED_LOWS_FILE with interior .. segment: ignored (no lows line)"
-else
-  bad "SYG_CARRIED_LOWS_FILE with interior .. segment: expected no lows line" "$OUT"
-fi
-runenv startup "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE='docs/`lows`.md'
-if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
-  ok "SYG_CARRIED_LOWS_FILE with backticks: ignored (no lows line)"
-else
-  bad "SYG_CARRIED_LOWS_FILE with backticks: expected no lows line" "$OUT"
-fi
-runenv startup "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md${NL}evil"
-if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
-  ok "SYG_CARRIED_LOWS_FILE with an embedded newline: ignored (no lows line)"
-else
-  bad "SYG_CARRIED_LOWS_FILE with an embedded newline: expected no lows line" "$OUT"
-fi
-runenv startup "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md"$'\r'
-if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
-  ok "SYG_CARRIED_LOWS_FILE with a carriage return: ignored (no lows line)"
-else
-  bad "SYG_CARRIED_LOWS_FILE with a carriage return: expected no lows line" "$OUT"
-fi
-runenv startup "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE="   "
-if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
-  ok "whitespace-only SYG_CARRIED_LOWS_FILE: ignored (no lows line)"
-else
-  bad "whitespace-only SYG_CARRIED_LOWS_FILE: expected no lows line" "$OUT"
-fi
-runenv startup "$TMP/rules-linked" SYG_CARRIED_LOWS_FILE=""
+runenv startup "$TMP/rules-linked" CLAUDE_PROJECT_DIR="$TMP" SYG_CARRIED_LOWS_FILE=""
 if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
   ok "SYG_CARRIED_LOWS_FILE set to empty: no lows line"
 else
   bad "SYG_CARRIED_LOWS_FILE empty: expected version line only" "$OUT"
+fi
+for _lows_case in \
+  "absolute path|/tmp/lows.md" \
+  "leading .. segment|../lows.md" \
+  "interior .. segment|docs/../lows.md" \
+  "trailing .. segment|docs/.." \
+  "bare .. segment|.." \
+  'backticks|docs/`lows`.md' \
+  "embedded newline|docs/local/custom-lows.md${NL}evil" \
+  "carriage return|docs/local/custom-lows.md"$'\r' \
+  "tab control char|docs/local/a"$'\t'"b.md" \
+  "whitespace-only|   " \
+  "leading space| docs/x.md" \
+  "trailing space|docs/x.md "; do
+  _lows_label=${_lows_case%%|*}
+  _lows_val=${_lows_case#*|}
+  runenv startup "$TMP/rules-linked" CLAUDE_PROJECT_DIR="$TMP" SYG_CARRIED_LOWS_FILE="$_lows_val"
+  if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$LOWS_WARN")" ]; then
+    ok "SYG_CARRIED_LOWS_FILE rejected ($_lows_label): emits warning"
+  else
+    bad "SYG_CARRIED_LOWS_FILE rejected ($_lows_label): expected warning" "$OUT"
+  fi
+done
+
+# Linked-worktree fixture: SYG_CARRIED_LOWS_FILE resolves against the main checkout root,
+# whether invoked from the main checkout, from a linked worktree via CLAUDE_PROJECT_DIR,
+# or from a linked worktree via hook JSON .cwd with CLAUDE_PROJECT_DIR unset.
+git init -q "$TMP/lows-main"
+git -C "$TMP/lows-main" -c user.name=Test -c user.email=t@example.com commit -q --allow-empty -m "init"
+git -C "$TMP/lows-main" worktree add -q -b wt-branch "$TMP/lows-wt" HEAD
+LOWS_MAIN_REAL=$(cd "$TMP/lows-main" && pwd -P)
+LOWS_MAIN_LINE="Carried review lows: record and fold low/nit PR review findings in \`$LOWS_MAIN_REAL/docs/local/custom-lows.md\` (main checkout)."
+runenv startup "$TMP/rules-linked" CLAUDE_PROJECT_DIR="$TMP/lows-main" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$LOWS_MAIN_LINE")" ]; then
+  ok "SYG_CARRIED_LOWS_FILE in main checkout: resolves to main checkout root"
+else
+  bad "SYG_CARRIED_LOWS_FILE in main checkout: expected main checkout path" "$OUT"
+fi
+runenv startup "$TMP/rules-linked" CLAUDE_PROJECT_DIR="$TMP/lows-wt" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$LOWS_MAIN_LINE")" ]; then
+  ok "SYG_CARRIED_LOWS_FILE in linked worktree (CLAUDE_PROJECT_DIR): resolves to main checkout root"
+else
+  bad "SYG_CARRIED_LOWS_FILE in linked worktree (CLAUDE_PROJECT_DIR): expected main checkout path" "$OUT"
+fi
+OUT=$(jq -nc --arg cwd "$TMP/lows-wt" '{session_id: "probe", source: "startup", cwd: $cwd}' \
+  | env -u CLAUDE_PROJECT_DIR -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_TASK_CLAIM_CMD -u SYG_PICK_CMD \
+    CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
+    SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md" bash "$HOOK" 2>/dev/null)
+RC=$?
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$LOWS_MAIN_LINE")" ]; then
+  ok "SYG_CARRIED_LOWS_FILE in linked worktree (hook JSON .cwd, CLAUDE_PROJECT_DIR unset): resolves to main checkout root"
+else
+  bad "SYG_CARRIED_LOWS_FILE in linked worktree (hook JSON .cwd): expected main checkout path" "$OUT"
+fi
+git init --bare -q "$TMP/bare-parent/.git"
+runenv startup "$TMP/rules-linked" CLAUDE_PROJECT_DIR="$TMP/bare-parent/.git" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$LOWS_LINE")" ]; then
+  ok "SYG_CARRIED_LOWS_FILE in bare repo named .git: falls back to relative wording"
+else
+  bad "SYG_CARRIED_LOWS_FILE in bare repo named .git: expected relative fallback" "$OUT"
 fi
 
 # Output must stay far below Claude Code's ~10 KB hook-output preview cliff.
