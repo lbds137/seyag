@@ -2,6 +2,25 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.259 - 2026-12-02
+
+### Breaking Changes
+- **config-env:** mark 13 sandbox, host-resource, and billing-cap knobs `host`-only in `plugins/seyag/config/knobs.tsv` (`SYG_GATE_SANDBOX_{ENV,PROFILE,TREE,WALL}`, `SYG_WORKER_SANDBOX_{ENV,TREE,WALL}`, `SYG_GATE_LOCK_CLASS`, `SYG_GATE_LOCK_PEAK_MB`, `SYG_SHELLCHECK_CHUNK`, `SYG_SHELLCHECK_PEAK_MB`, `SYG_MEM_PRESSURE_MAX_BYTES`, and `SYG_EXTRA_USAGE_BUDGET_USD`; rendered `user only` in `docs/config.md`), so a repo's project `.claude/seyag.toml` can no longer set them (the loader warns and ignores the line; set them in the environment or user `config.toml`) (TASK-42) (#536)
+
+### Features
+- **config-env, bin:** wire absolute-path-guarded `syg_config_env` loading into all 15 remaining `scope=user`-reading bash bins under `plugins/seyag/bin/` (`gate-lock`, `gate-sandbox` including `--print-wall`, `load-gate`, `mem-gate`, `mem-pressure-log`, `mem-watch`, `plugin-release-check`, `pr-open`, `removed-identifier-sweep` scoped to the repo's worktree `CLAUDE_PROJECT_DIR`, `seyag-git-hooks`, `shellcheck-gate`, `statusline` falling back to absolute JSON `cwd`, `week-burn-window`, `worker-sandbox`, and `worker-tree-check`) and sweep the stale comment in `claude-usage` (TASK-42) (#536)
+- **fixup-push:** in `squash` mode, accept `amend!` commits with a non-empty replacement message body (including `--fixup=amend:` and `--fixup=reword:`) and `fixup! amend!` chains, refusing bodyless/whitespace-only `amend!` and orphan `fixup! amend!`; prove same-base `reworded` and locally `squashed` shapes (including single-commit full folds of `>= 2` remote commits); support `--resolved` for same-base cross-commit fixup conflicts (printing `fixup-push: resolved, re-review: <path>` for differing intermediate-commit paths); print executable `fixup-push: manual:` commands with pinned editors to stderr on `squash!`, bodyless `amend!`, and conflicting-autosquash refusals; update `README.md` and the `review-response` skill (TASK-85) (#534)
+
+### Improvements
+- **long-job:** `--heavy` now also drops `-p AllowedCPUs` and `-p StartupAllowedCPUs` (with the existing ignore note) alongside `CPUWeight`, `StartupCPUWeight`, `CPUShares`, `StartupCPUShares`, and `CPUQuota`; list `AllowedCPUs`/`StartupAllowedCPUs` and `SYG_LONG_JOB_AS` in `README.md` (TASK-197) (#535)
+- **shellcheck-gate:** update `SYG_SHELLCHECK_PEAK_MB` default from `874` to `981` (measured across 255 scripts with `-x` in 20-script chunks) and clarify `SYG_SHELLCHECK_CHUNK` prose across `shellcheck-gate`, `knobs.tsv`, `docs/config.md`, and `README.md` so it states chunking caps scripts per invocation and cross-file accumulation under the light lock rather than bounding a single large script's RSS (TASK-30) (#533)
+
+### Tests
+- **claude-role, shellcheck-gate probes:** split `tests/claude-role.probe.sh` into `tests/claude-role.probe.sh` and `tests/claude-role-archive.probe.sh` (bringing the observed 20-script `shellcheck -x` chunk peak under 1 GB), update `tests/probe-durations.tsv`, and update `tests/shellcheck-gate.probe.sh` case 18 for the `981` MB default (TASK-30) (#533)
+- **config-env, bin probes:** isolate all 15 bin probes with `SYG_CONFIG=0` and add end-to-end `config.toml` / `.claude/seyag.toml` cases (including `host`-knob project-scope refusals and worktree/JSON-`cwd` precedence), plus add `(w2)` bash-bin adoption and `R4_REQ` `host`-knob pins in `tests/config-env.probe.sh` (TASK-42) (#536)
+- **fixup-push-shapes (new):** add standalone hermetic probe `tests/fixup-push-shapes.probe.sh` covering `amend!`, `fixup! amend!`, same-base `reworded`/`squashed`/`--resolved`, and `manual:` hints, and fold `#485` cleanup into `tests/fixup-push.probe.sh` (drop redundant post-case undo lines and fail fast on `git update-index -q --refresh`) (TASK-85) (#534)
+- **long-job probe:** synchronize the wait-race case on a sentinel handshake after confirming `long-job wait` entered `sleep` (addressing the `-j 4` startup timing race), track and kill background lock-holder and waiter PIDs in both exit traps, widen lock-acquisition polling and tighten Case B's log-wait poll, and assert all seven `--heavy`-dropped CPU properties in S12 (TASK-322, TASK-197) (#535)
+
 ## 0.3.258 - 2026-12-02
 
 ### Features
