@@ -10,6 +10,8 @@ syg_can_bwrap() {
 
 # Can pasta give a bwrap namespace a network here (false inside a nested sandbox)? A tun device the
 # user can't open read-write hangs pasta, so that is checked first, the way gate-sandbox does.
+# Checking /dev/net/tun directly (not SYG_GATE_SANDBOX_TUN) is intentional: pasta always opens the
+# real /dev/net/tun device, while SYG_GATE_SANDBOX_TUN is a gate-sandbox test seam only.
 syg_can_pasta() {
   [ -e /dev/net/tun ] && ( exec 3<>/dev/net/tun ) 2>/dev/null || return 1
   pasta --config-net --quiet --no-map-gw -t none -u none -T none -U none -- \

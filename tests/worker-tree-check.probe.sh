@@ -139,6 +139,20 @@ echo garbage >"$T/main/.git/worktrees/good/gitdir.bak"
 mkdir -p "$T/main/.git/worktrees/broken"; ln -s /nonexistent "$T/main/.git/worktrees/broken/gitdir"
 out=$("$C" "$T/main" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "another entry's bad pointer must stay silent: rc $rc: $out"
+rm -f "$T/main/.git/worktrees/broken/gitdir"
+{ head -c 5000 /dev/zero | tr '\0' a; echo; } >"$T/main/.git/worktrees/broken/gitdir"
+out=$("$C" "$T/main" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "another entry's oversized pointer must stay silent: rc $rc: $out"
+printf '%s\0/extra\n' "$T/nowhere" >"$T/main/.git/worktrees/broken/gitdir"
+out=$("$C" "$T/main" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "another entry's NUL pointer must stay silent: rc $rc: $out"
+if [ "$(id -u)" != 0 ]; then
+  echo "$T/nowhere" >"$T/main/.git/worktrees/broken/gitdir"
+  chmod 000 "$T/main/.git/worktrees/broken/gitdir"
+  out=$("$C" "$T/main" 2>&1); rc=$?
+  chmod 644 "$T/main/.git/worktrees/broken/gitdir"
+  [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "another entry's unreadable pointer must stay silent: rc $rc: $out"
+fi
 rm -rf "$T/main/.git/worktrees/broken" "$T/main/.git/worktrees/good/gitdir.bak" "$T/main/.git/worktrees/good/gitdir.orig"
 
 # A NUL: bash's read drops it while git stops at it, so the check would judge the real entry's path
@@ -175,6 +189,10 @@ fi
 out=$("$C" --linked --repo "$T/main" "$T/nul" 2>&1); rc=$?
 echo ../.. >"$T/main/.git/worktrees/nul/commondir"
 [ "$rc" = 1 ] && [[ $out == *"the entry's commondir is over 4096 bytes"* ]] && ok || bad "T4 oversized entry commondir with late NUL: rc $rc: $out"
+{ printf '.'; head -c 4969 /dev/zero | tr '\0' /; printf '%s\0/../nul/.git\n' "$T/nowhere"; } >"$T/main/.git/worktrees/nul/gitdir"
+out=$("$C" --linked --repo "$T/main" "$T/nul" 2>&1); rc=$?
+git -C "$T/main" worktree repair "$T/nul" >/dev/null 2>&1
+[ "$rc" = 1 ] && [[ $out == *"the entry's gitdir is over 4096 bytes"* ]] && ok || bad "T4b oversized entry gitdir with late NUL: rc $rc: $out"
 # Each back-pointer alone, in a gitdir outside the location rule's reach: only that pointer can refuse
 newtree ptr
 mkdir -p "$T/ptrcommon/worktrees/x"

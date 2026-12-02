@@ -89,13 +89,20 @@ refuse() { # REASON [WHAT TO LOOK AT AND HOW TO RESTORE, default: the tree's own
   } >&2
   exit 1
 }
+# Judge a regular, non-symlink pointer file for read/size/NUL hazards; prints the reason phrase
+# and returns 1 on failure, else 0. Shared by pointer() and the own-entry loop so they never drift.
+pointer_problem() { # FILE
+  [ -r "$1" ] || { echo "is unreadable"; return 1; }
+  [ "$(wc -c <"$1")" -le 4096 ] || { echo "is over 4096 bytes"; return 1; }
+  [ "$(head -c 4096 -- "$1" | tr -d '\0' | wc -c)" = "$(head -c 4096 -- "$1" | wc -c)" ] \
+    || { echo "holds a NUL byte"; return 1; }
+}
 # A pointer file's value resolved against the directory holding it; fails on a symlink, a non-file,
 # an unreadable, oversized or empty file, or a NUL byte. Fails rather than refuses: it runs in a
 # command substitution, and a refuse in there would print and exit only the subshell.
 pointer() { # FILE
-  [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || return 1
-  [ "$(wc -c <"$1")" -le 4096 ] || return 1
-  [ "$(head -c 4096 -- "$1" | tr -d '\0' | wc -c)" = "$(head -c 4096 -- "$1" | wc -c)" ] || return 1
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  pointer_problem "$1" >/dev/null || return 1
   local v
   IFS= read -r v <"$1" || [ -n "$v" ] || return 1
   case $v in /*) ;; *) v=$(dirname -- "$1")/$v ;; esac
@@ -177,11 +184,7 @@ wgit=$(realpath -e -- "$p" 2>/dev/null) && [ -d "$wgit" ] || refuse "its gitdir 
 common=$(dirname -- "$(dirname -- "$wgit")")
 for pf in commondir gitdir; do
   if [ -f "$wgit/$pf" ] && [ ! -L "$wgit/$pf" ]; then
-    [ -r "$wgit/$pf" ] || refuse "the entry's $pf is unreadable"
-    [ "$(wc -c <"$wgit/$pf")" -le 4096 ] || refuse "the entry's $pf is over 4096 bytes"
-    if [ "$(head -c 4096 -- "$wgit/$pf" | tr -d '\0' | wc -c)" != "$(head -c 4096 -- "$wgit/$pf" | wc -c)" ]; then
-      refuse "the entry's $pf holds a NUL byte"
-    fi
+    prob=$(pointer_problem "$wgit/$pf") || refuse "the entry's $pf $prob"
   fi
 done
 v=$(pointer "$wgit/commondir") && [ "$v" = "$common" ] || refuse "the entry's commondir does not point back at $common"

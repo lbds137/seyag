@@ -163,7 +163,7 @@ exec "$@"'
     # with no child (seen on a VM with a root-only crw------- /dev/net/tun), so refuse before launch.
     # A real O_RDWR open, not permission bits (ACLs and LSMs make those lie); -e first, since <> creates.
     tun=${SYG_GATE_SANDBOX_TUN:-/dev/net/tun}
-    [ -e "$tun" ] || { echo "$me: $tun is missing; pasta needs it to give the worker sandbox a network" >&2; exit 125; }
+    [ -e "$tun" ] || { echo "$me: $tun is missing or a dangling link; pasta needs it to give the worker sandbox a network" >&2; exit 125; }
     ( exec 3<>"$tun" ) 2>/dev/null \
       || { echo "$me: $tun cannot be opened read-write; pasta needs it to give the worker sandbox a network" >&2; exit 125; }
     # --dns none: pasta only uses its DNS list for its own DNS mapping; the namespace reads the
@@ -203,7 +203,9 @@ done
 # path, the destination is the configured one, so a symlinked entry is reachable where it is named.
 # Walk PATH_TO_CHECK hop by hop (no realpath in the loop) and refuse with 125 naming ENTRY if any
 # lexical or symlink-hop prefix enters $wt, or if a prefix cannot be resolved (cycle or non-ENOENT
-# readlink/traversal failure). An absent component drains the remaining suffix lexically.
+# readlink/traversal failure). An absent or non-directory intermediate component drains the
+# remaining suffix lexically (and realpath -e then skips it); an unsearchable directory or symlink
+# cycle/readlink failure still refuses with unreadable.
 walk_toolchain_path() { # PATH_TO_CHECK ENTRY
   local rest=$1 entry=$2 acc='' part target parent resolved=0 absent=0 hops=0
   case $rest in /*) ;; *) rest=$PWD/$rest ;; esac
@@ -213,8 +215,11 @@ walk_toolchain_path() { # PATH_TO_CHECK ENTRY
     [ -n "$part" ] || continue
     if [ "$absent" = 0 ]; then
       parent=${acc:-/}
-      [ -d "$parent" ] && [ -x "$parent" ] \
-        || { echo "$me: SYG_GATE_SANDBOX_TOOLCHAIN: refused: unreadable: $entry" >&2; exit 125; }
+      if [ ! -d "$parent" ]; then
+        absent=1
+      elif [ ! -x "$parent" ]; then
+        echo "$me: SYG_GATE_SANDBOX_TOOLCHAIN: refused: unreadable: $entry" >&2; exit 125
+      fi
     fi
     case $part in
       .)  resolved=1; continue ;;
@@ -256,11 +261,11 @@ for p in "${toolchain[@]}"; do
   args+=(--ro-bind "$rp" "$p")
   for f in "$p"/*; do
     [ -L "$f" ] || continue
-    walk_toolchain_path "$f" "$p"
+    walk_toolchain_path "$f" "$f"
     t=$(realpath -e -- "$f" 2>/dev/null) || continue
     case $t in
       "$wt"|"$wt"/*)
-        echo "$me: SYG_GATE_SANDBOX_TOOLCHAIN: refused: resolves inside the worktree: $p" >&2; exit 125 ;;
+        echo "$me: SYG_GATE_SANDBOX_TOOLCHAIN: refused: resolves inside the worktree: $f" >&2; exit 125 ;;
       "$HOME"/*) args+=(--ro-bind "$t" "$t") ;;
     esac
   done
