@@ -1,0 +1,333 @@
+#!/bin/bash
+# PreToolUse:Bash hook (seyag plugin): in a repo that adopted cloud-first tests
+# (.claude/cloud/suite.md exists above the runner's repo root), refuse to run
+# the full test suite on the local machine. The ruling it enforces is the
+# adopter's: once a repo's suite is cloud-green, full suites and gate runs go
+# through the repo's cloud-test entry point (where a green run becomes the
+# push-gate stamp), and the local machine stops loading for nothing. Single
+# probes stay local by design.
+#
+# WHAT IT BLOCKS (exit 2, message on stderr), per command:
+#   - the suite runner with no probe-name arguments — the full suite. The
+#     runner word is matched as `tests/run` (any spelling that ends in a
+#     runner path: `./tests/run`, `<abs>/tests/run`), behind VAR=val
+#     assignments or runner prefixes (env, nice, sudo, timeout, xargs — lib
+#     unwrap_runners), behind a file-form shell (`bash tests/run`; option
+#     words skipped, `-c` strings the walker judges itself), in any chain or
+#     pipeline position. Redirections are stripped before judging, so
+#     `tests/run >/tmp/out` is the full suite, not a probe named /tmp/out.
+#     Adoption is judged on the RUNNER's repo root — the runner word is
+#     resolved against the command's effective cwd and the marker is looked
+#     up above that — so `/other/repo/tests/run` from inside an adopted repo
+#     is allowed and an absolute runner path from outside it is not.
+#   - a job-runner `run` payload mentioning the runner at all (`<wrapper>
+#     run NAME -- tests/run …`): a job payload is suite-shaped by intent and
+#     its inner text is not lexed, so any mention blocks (an echo mentioning
+#     the runner in a payload is an accepted over-block; the bypass covers
+#     it). Wrappers: `long-job` by default — seyag's own job runner; extend
+#     with SYG_LOCAL_SUITE_JOB_WRAPPERS (e.g. a repo's own job runner).
+#
+# ALLOWED: the runner WITH probe names or globs (`tests/run fleet-check`,
+# `tests/run 'cloud-*'`) — the local single-probe canary; a SUBSET selection —
+# a known selector flag (`--class`, `--shard`, `--only`, `--filter`, `--grep`,
+# `--for-diff`) or a no-op flag (`-h`, `--help`, `--dry-run`, `--list`);
+# value-taking non-selectors (`-j 4`, `--timeout 30`) are consumed and leave
+# the run full; any command in a repo without the adoption marker; the cloud
+# entry point itself.
+#
+# RUNNERS: `tests/run` and `tests/run-probes.sh` by default; SYG_LOCAL_SUITE_RUNNERS
+# EXTENDS the set per repo (colon- or comma-separated, repo-root-relative
+# paths). Deliberately NOT matched: bare program names from other ecosystems
+# (`pytest`, `vitest`, `make test`, `pnpm test` — lossy-pipe-guard already
+# treats those as suites for pipe truncation); a variable-held runner and a
+# runner path assembled by substitution are not judged.
+#
+# ACTIVATION: per repo, by the marker file — nothing to configure, and the
+# guard is inert everywhere else.
+#
+# BYPASS: SYG_ALLOW_LOCAL_FULL_SUITE=1 anywhere in the command text (the
+# bare name counts, so a job runner can carry it through its env passthrough,
+# e.g. `RUNNER run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- …`).
+#
+# WHERE COMMANDS ARE FOUND: lib/shell_state.walk, the same execution-order
+# walker as publish-gate and backlog-priority-guard (`cd X && tests/run`,
+# newlines, `bash -c '…'` and `$(…)` included; cd/pushd/popd tracked). A
+# `$(…)`/backtick span the walker could not place at a command is judged
+# against every state the text passes through, as in backlog-priority-guard.
+# A relative or unresolvable payload cwd allows everything, and a `cd` whose
+# target the walker cannot resolve leaves the command running at the payload
+# cwd — judged there, which may block an adopted-repo command whose cd went
+# elsewhere; fail-open beats fail-closed on uncertainty. Quoted prose is
+# skipped when shell_quotes.prose_skip_safe holds, decided once per command;
+# ACCEPTED OVER-BLOCK, as in backlog-priority-guard: a single-quoted span
+# that holds a shell word elsewhere in the command (a commit subject like
+# `git commit -m 'bash: run tests/run first'` next to any shell word) is
+# still judged and can block; the usual heredoc commit and PR-body shapes
+# pass.
+#
+# FAIL-OPEN (exit 0): no jq/python3, unparsable JSON or empty command, lib
+# import failure, any python exception, a relative or missing cwd. The
+# command reaches python on fd 3, never through the environment (Linux caps
+# one env string at 128 KiB).
+#
+# ACCEPTED GAPS (not fixed here):
+#   - suite runners the runner list does not name: extend
+#     SYG_LOCAL_SUITE_RUNNERS per repo;
+#   - names fed to the runner on stdin (`… | xargs tests/run`) are judged as
+#     a full run: the stdin words are not lexed;
+#   - `cd tests && ./run` (a runner the list does not name under another
+#     path), and a glob-only selection that still runs everything
+#     (`tests/run '*'`) reads as a named canary;
+#   - job-runner-shaped wrappers other than the wrapper list's names, wrapper
+#     scripts and child processes running the suite out of sight of the
+#     command text, suite invocations inside `script -c` / `flock -c` /
+#     `systemd-run` / `tmux new -d` / `ssh` / `printf … | bash` (the
+#     delegation skill's wrapper caveat applies);
+#   - the CLI's MCP/browser surfaces.
+#
+# Fixture check: run hooks/local-suite-guard.probe.sh after ANY edit.
+
+set -uo pipefail
+command -v jq >/dev/null 2>&1 || exit 0
+command -v python3 >/dev/null 2>&1 || exit 0
+
+INPUT=$(cat)
+CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || CMD=""
+[ -n "$CMD" ] || exit 0
+
+# Bypass: a cloud outage, or a deliberate local full run. The bare name
+# counts so a job runner can carry it with --env.
+case "$CMD" in *SYG_ALLOW_LOCAL_FULL_SUITE*) exit 0 ;; esac
+# Cheap prefilter: nothing to judge without a default-runner mention. A
+# session whose SYG_LOCAL_SUITE_RUNNERS names other runners skips the
+# shortcut (the python judges every command then).
+if [ -z "${SYG_LOCAL_SUITE_RUNNERS:-}" ]; then
+  case "$CMD" in *tests/run*) ;; *) exit 0 ;; esac
+fi
+
+CWD=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || CWD=""
+[ -n "$CWD" ] || CWD=$PWD
+
+HOOK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+# Python prints one line per violation; an empty body (or any python failure)
+# allows.
+RESULT=$(CWD="$CWD" HOOK_LIB="$HOOK_LIB" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$CMD" <<'PYEOF' 2>/dev/null
+import os
+import posixpath
+import re
+import sys
+
+# An import failure exits non-zero, which the caller treats as allow (fail-open).
+sys.path.insert(0, os.environ["HOOK_LIB"])
+from shell_quotes import prose_skip_safe, strip_redirections, unwrap_runners
+from shell_state import State, apply_dir_builtin, walk
+
+cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
+payload_cwd = os.environ.get("CWD") or os.getcwd()
+
+# Suite runner paths, repo-root-relative; the env knob EXTENDS the defaults.
+RUNNERS = ["tests/run", "tests/run-probes.sh"]
+RUNNERS += [w for w in re.split(r"[:,]", os.environ.get("SYG_LOCAL_SUITE_RUNNERS")
+                                or "") if w]
+
+# Job runners whose `run` payload is judged as text; the env knob extends.
+JOB_WRAPPERS = {"long-job"}
+JOB_WRAPPERS.update(w for w in re.split(r"[:,\s]+",
+                  os.environ.get("SYG_LOCAL_SUITE_JOB_WRAPPERS") or "") if w)
+
+# File-form shell interpreters: `bash tests/run …` runs the runner file. `-c`
+# strings are the walker's job and are not stripped.
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "source", "."}
+# Informational commands: they report on the runner, they do not run it.
+INFO_CMDS = {"command", "builtin", "type", "which"}
+# A subset selection: any of these makes the run not-full.
+SELECTORS = {"--class", "--shard", "--only", "--filter", "--grep", "--for-diff"}
+# No-op flags: the runner would not run the suite at all.
+NOOPS = {"-h", "--help", "--dry-run", "--list", "--version"}
+# Value-taking flags that do NOT select a subset; their value word is
+# consumed (`-j 4` stays a full run).
+VALUE_FLAGS = {"-j", "--jobs", "--timeout", "--durations-out", "--out",
+               "--report", "--output", "--json"}
+
+MARKER = posixpath.join(".claude", "cloud", "suite.md")
+_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def adopted(root):
+    """True when root or an ancestor holds the adoption marker. A relative
+    root (a relative payload cwd) is unresolvable: fail open."""
+    if not root or not root.startswith("/"):
+        return False
+    d = posixpath.normpath(root)
+    while True:
+        if os.path.isfile(posixpath.join(d, MARKER)):
+            return True
+        if d == "/":
+            return False
+        d = posixpath.dirname(d)
+
+
+def runner_root(word, cwd):
+    """The directory the runner path resolves against: dirname of the word
+    resolved against cwd (absolute words ignore cwd), or None when that is
+    not a usable absolute path."""
+    p = word if word.startswith("/") else posixpath.join(cwd or "/", word)
+    p = posixpath.normpath(p)
+    return posixpath.dirname(p) if p.startswith("/") else None
+
+
+def runner_word(word):
+    return any(word == r or word.endswith("/" + r) for r in RUNNERS)
+
+
+def mention(words):
+    """True when any word names a runner outright or merely mentions one (a
+    quoted `bash -c` payload is a single word)."""
+    return any(runner_word(w) or any(r in w for r in RUNNERS) for w in words)
+
+
+def full_run(words):
+    """(is_full, detail) for the words after the runner: a subset selection,
+    a no-op flag, or probe names make it not-full; words running out with
+    none of those is the full suite."""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w in NOOPS:
+            return False, ""
+        if w.startswith("-") and w != "-":
+            base = w.split("=", 1)[0]
+            if base in SELECTORS:
+                return False, ""
+            if base in VALUE_FLAGS and "=" not in w:
+                i += 1  # consume the value word
+            i += 1
+            continue
+        if _ASSIGN.match(w):
+            i += 1
+            continue
+        return False, w[:40]  # a probe name: the local canary
+    return True, ""
+
+
+def judge(argv, state, ctx):
+    if not argv:
+        return
+    if argv[0].rsplit("/", 1)[-1] in INFO_CMDS:
+        return
+    unwrapped, info = unwrap_runners(argv)
+    if not unwrapped:
+        return
+    # Redirections are not arguments: `tests/run >/tmp/out` is the full suite
+    # with its output redirected, not a probe named /tmp/out.
+    a = strip_redirections(list(unwrapped))
+    if not a:
+        return
+    name = a[0].rsplit("/", 1)[-1]
+
+    if name in JOB_WRAPPERS:
+        rest = a[1:]
+        i = 0
+        while i < len(rest) and rest[i].startswith("-") and rest[i] != "-":
+            # --env NAME and other value-taking wrapper options are skipped
+            # with their value; every unknown option consumes one word too
+            # (conservative: an unknown value would become the subcommand).
+            i += 2 if rest[i] in ("--env", "--nice", "--min-mb", "--wait-mem",
+                                  "--wait-cpu", "--mem-max") else 1
+        if i >= len(rest) or rest[i] != "run":
+            return
+        payload = []
+        for j in range(i + 1, len(rest)):
+            if rest[j] == "--":
+                payload = rest[j + 1:]
+                break
+        if payload and mention(payload) and adopted(state.cwd or ""):
+            shown = payload[0][:40]
+            ctx.add(f"{name} run … -- {shown}…: the payload runs the suite locally")
+        return
+
+    # A file-form shell prefix: `bash -eu tests/run` runs the runner file;
+    # option words are skipped, `-o`/`--rcfile` consume a value, `--` ends
+    # them. (`bash -c '…'` strings the walker judges as child shells, and a
+    # runner word right after `-c` is judged here too — both block.)
+    if name in SHELLS:
+        i = 1
+        while i < len(a) and a[i].startswith("-") and a[i] not in ("--", "-c"):
+            i += 2 if a[i] in ("-o", "--rcfile", "--init-file") else 1
+        if i < len(a) and a[i] == "--":
+            i += 1
+        if i < len(a) and runner_word(a[i]):
+            a = a[i:]
+
+    if not runner_word(a[0]):
+        return
+    if not adopted(runner_root(a[0], state.cwd or "")):
+        return
+    is_full, _detail = full_run(a[1:])
+    if not is_full:
+        return
+    ctx.add(f"full suite: {a[0]} with no probe names")
+
+
+class Context:
+    def __init__(self):
+        self.lines = []
+        self.seen = set()
+        self.visited = set()
+        self.leftovers = []
+        self.leftover_mode = False
+
+    def add(self, line):
+        if line not in self.seen:
+            self.seen.add(line)
+            self.lines.append(line)
+
+
+def run_command(argv, state, ctx):
+    if apply_dir_builtin(argv, state):
+        return
+    judge(list(argv), state, ctx)
+
+
+ctx = Context()
+# Decided once on the whole command; nested and leftover walks inherit it.
+prose_gate = prose_skip_safe(cmd)
+walk(cmd, 0, State(payload_cwd, payload_cwd=payload_cwd), ctx, run_command,
+     skip_single_quoted_spans=prose_gate)
+
+# A substitution span the walk couldn't place at a command is judged against
+# EVERY state the text passed through; block if any resolves.
+ctx.leftover_mode = True
+states = sorted(ctx.visited)
+done = set()
+while ctx.leftovers:
+    span, depth = ctx.leftovers.pop(0)
+    if (span, depth) in done:
+        continue
+    done.add((span, depth))
+    for cwd, env in states:
+        walk(span, depth, State(cwd, dict(env), payload_cwd), ctx, run_command,
+             skip_single_quoted_spans=prose_gate)
+
+if not ctx.lines:
+    sys.exit(0)
+
+for line in ctx.lines:
+    print(f"  - {line}")
+PYEOF
+) || exit 0
+
+[ -n "$RESULT" ] || exit 0
+
+cat >&2 <<EOF
+LOCAL SUITE GUARD — full suite on the local machine
+$RESULT
+This repo adopted cloud-first tests (.claude/cloud/suite.md): the full suite runs on the cloud VM, not here.
+  cloud-test              # run the suite at HEAD on the VM
+  cloud-test record RUN   # a green run becomes the push-gate stamp
+Single probes stay local: tests/run <probe-name> (--class/--shard-style subset selections too).
+If the cloud lane is down, prefix the command with SYG_ALLOW_LOCAL_FULL_SUITE=1
+(behind a job runner, pass the bare name through, e.g. its --env flag:
+RUNNER run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- …).
+EOF
+exit 2
