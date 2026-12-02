@@ -282,7 +282,7 @@ reset_fixture() {
     && cp -a "$SNAP/decoy.git" "$WORK/decoy.git" \
     || { echo "FAIL: reset_fixture could not restore the snapshot" >&2; exit 1; }
   # cp gives new inodes and ctimes; refresh the index so stat-only checks see a clean tree.
-  git -C "$CLONE" update-index -q --refresh
+  git -C "$CLONE" update-index -q --refresh || { echo "FAIL: reset_fixture could not refresh index" >&2; exit 1; }
 }
 
 run_fp() {
@@ -317,6 +317,28 @@ assert_refusal() {
   [ "$rc" -eq 1 ] && ok "$label: exit 1" || bad "$label: exit $rc (out: $out err: $err)"
   [ -z "$out" ] && [[ "$err" != *$'\n'* ]] && grep -qF "fixup-push: refused: $expected_msg" <<<"$err" \
     && ok "$label: refusal message on stderr ($expected_msg)" \
+    || bad "$label: message (out: [$out] err: [$err])"
+  [ "$rem_after" = "$rem_before" ] && [ "$loc_after" = "$loc_before" ] \
+    && ok "$label: remote and local unchanged" \
+    || bad "$label: refs changed (rem $rem_before -> $rem_after, loc $loc_before -> $loc_after)"
+}
+
+assert_refusal_manual() {
+  local label=$1 expected_msg=$2
+  shift 2
+  local rem_before loc_before out err rc rem_after loc_after line1 line2 lines
+  rem_before=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
+  loc_before=$(git -C "$CLONE" rev-parse HEAD)
+  out=$("$@" 2>"$WORK/err"); rc=$?
+  err=$(cat "$WORK/err")
+  rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
+  loc_after=$(git -C "$CLONE" rev-parse HEAD)
+  lines=$(wc -l < "$WORK/err")
+  line1=$(sed -n '1p' <<<"$err")
+  line2=$(sed -n '2p' <<<"$err")
+  [ "$rc" -eq 1 ] && ok "$label: exit 1" || bad "$label: exit $rc (out: $out err: $err)"
+  [ -z "$out" ] && [ "$lines" -eq 2 ] && grep -qF "fixup-push: refused: $expected_msg" <<<"$line1" && [[ "$line2" == "fixup-push: manual: "* ]] \
+    && ok "$label: refusal + manual message on stderr ($expected_msg)" \
     || bad "$label: message (out: [$out] err: [$err])"
   [ "$rem_after" = "$rem_before" ] && [ "$loc_after" = "$loc_before" ] \
     && ok "$label: remote and local unchanged" \
@@ -422,7 +444,7 @@ assert_refusal "12. no fixups and no --onto-base" "no fixup! commits to squash" 
 reset_fixture
 printf 'squash-line\n' >> "$CLONE/f1.txt"
 git -C "$CLONE" commit -qam "squash! first feat commit"
-assert_refusal "13. squash! commit in range" "squash!/amend! commits need a message edit" run_fp
+assert_refusal_manual "13. squash! commit in range" "squash! commits need a message edit" run_fp
 
 # 14. --onto-base with main moved by an unrelated file, plus one fixup.
 reset_fixture
@@ -537,16 +559,16 @@ git -C "$CLONE" checkout -q feat
 git -C "$CLONE" merge -q --no-ff -m "merge commit in range" feat-sub
 assert_refusal "c. merge commit in range" "merge commits in range" run_fp
 
-# d. An amend! commit: refuse. Also a fixup! amend! commit: refuse.
+# d. A bodyless amend! commit: refuse + manual. An orphan fixup! amend! commit: refuse squash proof failed.
 reset_fixture
 printf 'amend-content\n' >> "$CLONE/f1.txt"
 git -C "$CLONE" commit -qam "amend! first feat commit"
-assert_refusal "d1. amend! commit" "squash!/amend! commits need a message edit" run_fp
+assert_refusal_manual "d1. bodyless amend! commit" "amend! commit has no replacement message body" run_fp
 
 reset_fixture
 printf 'fixup-amend-content\n' >> "$CLONE/f1.txt"
 git -C "$CLONE" commit -qam "fixup! amend! first feat commit"
-assert_refusal "d2. fixup! amend! commit" "squash!/amend! commits need a message edit" run_fp
+assert_refusal "d2. orphan fixup! amend! commit" "squash proof failed" run_fp
 
 # e. --onto-base with no fixups and the base unmoved: refuse "nothing to rewrite".
 reset_fixture
@@ -660,7 +682,6 @@ out=$(run_fp 2>&1); rc=$?
 rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
 loc_after=$(git -C "$CLONE" rev-parse HEAD)
 race_sha=$(git -C "$CLONE2" rev-parse HEAD)
-rm -f "$CLONE/.git/hooks/reference-transaction" "$WORK/race.sentinel"
 [ "$rc" -eq 3 ] && ok "h. lease race: exit 3" || bad "h. lease race exit $rc (out: $out)"
 grep -qF "fixup-push: push failed; local feat moved ${loc_before:0:7}..${loc_after:0:7}; remote feat at ${race_sha:0:7}; old head $loc_before" <<<"$out" \
   && ok "h. lease race: message names actual remote head and old head" \
@@ -689,22 +710,17 @@ grep -qxF "fixup-push: pushed feat ${rem_before:0:7}..${loc_after:0:7} (squash),
 reset_fixture
 git -C "$CLONE" remote set-url --push origin "ssh://git@github.com/acme/widget-push.git"
 assert_refusal "j. separate pushurl" "origin push URL differs from its fetch URL" run_fp
-git -C "$CLONE" remote set-url --push origin "$ORIGIN_URL"
 
 # k. An unsupported branch name (feat#x): refuse "unsupported branch name".
 reset_fixture
 git -C "$CLONE" checkout -q -b "feat#x"
 assert_refusal "k. unsupported branch name" "unsupported branch name" run_fp
-git -C "$CLONE" checkout -q feat
-git -C "$CLONE" branch -q -D "feat#x"
 
 # l. A skip-worktree file with a local edit: refuse "hidden tracked changes".
 reset_fixture
 git -C "$CLONE" update-index --skip-worktree f1.txt
 printf 'hidden-edit\n' >> "$CLONE/f1.txt"
 assert_refusal "l. skip-worktree file" "hidden tracked changes (assume-unchanged/skip-worktree)" run_fp
-git -C "$CLONE" update-index --no-skip-worktree f1.txt 2>/dev/null || true
-git -C "$CLONE" checkout -q -- f1.txt
 
 # m. --remote origin is now an unknown argument: exit 2.
 reset_fixture
@@ -787,8 +803,6 @@ stack_after=$(git -C "$CLONE" rev-parse feat-stack)
 [ "$rem_after" = "$loc_after" ] && [ "$rem_after" != "$rem_before" ] \
   && ok "t. updateRefs config: remote equals local and moved" \
   || bad "t. updateRefs config refs"
-git -C "$CLONE" branch -q -D feat-stack
-git -C "$CLONE" config --unset rebase.updateRefs
 
 # u. Run from a subdirectory with skip-worktree file at root: refuse "hidden tracked changes".
 reset_fixture
@@ -800,8 +814,6 @@ loc_before=$(git -C "$CLONE" rev-parse HEAD)
 out=$(cd "$CLONE/sub" && env PATH="$FAKE_BIN:$PATH" TMPDIR="$WT_TMP" bash "$BIN" 2>&1); rc=$?
 rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
 loc_after=$(git -C "$CLONE" rev-parse HEAD)
-git -C "$CLONE" update-index --no-skip-worktree f1.txt 2>/dev/null || true
-git -C "$CLONE" checkout -q -- f1.txt
 [ "$rc" -eq 1 ] && ok "u. subdir run: exit 1" || bad "u. subdir run exit $rc (out: $out)"
 grep -qF "fixup-push: refused: hidden tracked changes (assume-unchanged/skip-worktree)" <<<"$out" \
   && ok "u. subdir run: refusal message" || bad "u. subdir run message (out: $out)"
@@ -813,14 +825,11 @@ reset_fixture
 git -C "$CLONE" update-index --assume-unchanged f1.txt
 printf 'assume-edit\n' >> "$CLONE/f1.txt"
 assert_refusal "v. assume-unchanged file" "hidden tracked changes (assume-unchanged/skip-worktree)" run_fp
-git -C "$CLONE" update-index --no-assume-unchanged f1.txt 2>/dev/null || true
-git -C "$CLONE" checkout -q -- f1.txt
 
 # w. No origin remote: refuse "origin must have exactly one URL".
 reset_fixture
 git -C "$CLONE" remote rename origin upstream
 assert_refusal "w. no origin remote" "origin must have exactly one URL" run_fp
-git -C "$CLONE" remote rename upstream origin
 
 # x. --dry-run --onto-base with base moved: exit 0, squash+onto-base shape, refs unchanged.
 reset_fixture
@@ -850,7 +859,6 @@ export FAKE_PR_COUNTER_FILE="$WORK/pr_counter"
 export FAKE_PR_CLOSE_ON=2
 rm -f "$FAKE_PR_COUNTER_FILE"
 assert_refusal "y. PR state flips to closed" "no open PR for feat" run_fp
-unset FAKE_PR_COUNTER_FILE FAKE_PR_CLOSE_ON
 
 # z. diff.context=0 in clone config: case g2 setup still refuses "rebase proof failed".
 reset_fixture
@@ -866,7 +874,6 @@ git -C "$CLONE" push -q origin main
 git -C "$CLONE" checkout -q feat
 
 assert_refusal "z. diff.context=0" "rebase proof failed" run_fp --onto-base
-git -C "$CLONE" config --unset diff.context
 
 # --- Round 4 new cases aa-ah ---
 
@@ -887,9 +894,6 @@ rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
 loc_after=$(git -C "$CLONE" rev-parse HEAD)
 origin_tag=$(git -C "$ORIGIN" tag -l v-local)
 
-git -C "$CLONE" config --unset push.followTags
-git -C "$CLONE" tag -d v-local >/dev/null 2>&1 || true
-
 [ "$rc" -eq 0 ] && ok "aa. followTags=true: exit 0" || bad "aa. followTags exit $rc (out: $out)"
 [ -z "$origin_tag" ] \
   && ok "aa. followTags=true: tag v-local was not pushed to origin" \
@@ -906,12 +910,10 @@ assert_refusal "ab. ssh port refused" "origin URL is not a supported host URL" r
 reset_fixture
 export FAKE_CHILD_PRS=1
 assert_refusal "ac1. child PR exists" "another open PR is based on feat" run_fp
-unset FAKE_CHILD_PRS
 
 reset_fixture
 export FAKE_GH_FAIL=prlist
 assert_refusal "ac2. prlist fails" "another open PR is based on feat" run_fp
-unset FAKE_GH_FAIL
 
 # ad. PR base differs from default: base=rel on origin, onto-base rebase onto rel.
 reset_fixture
@@ -932,9 +934,6 @@ rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
 loc_after=$(git -C "$CLONE" rev-parse HEAD)
 origin_rel=$(git -C "$CLONE" rev-parse refs/remotes/origin/rel)
 mb_rel=$(git -C "$CLONE" merge-base "$rem_after" "$origin_rel")
-unset FAKE_PR_BASE FAKE_DEFAULT
-git -C "$CLONE" push -q origin --delete rel >/dev/null 2>&1 || true
-git -C "$CLONE" branch -q -D rel >/dev/null 2>&1 || true
 [ "$rc" -eq 0 ] && ok "ad. PR base differs from default: exit 0" || bad "ad. exit $rc (out: $out)"
 grep -qxF "fixup-push: pushed feat ${rem_before:0:7}..${loc_after:0:7} (squash+onto-base ${rel7}), lease ${rem_before:0:7}; local was ${loc_before:0:7}, 0 local-only commit(s) included" <<<"$out" \
   && ok "ad. PR base differs from default: pushed line with squash+onto-base ${rel7}" \
@@ -947,13 +946,11 @@ grep -qxF "fixup-push: pushed feat ${rem_before:0:7}..${loc_after:0:7} (squash+o
 reset_fixture
 export FAKE_PR_BASE_ON2="other"
 assert_refusal "ae. PR base changed" "PR base changed during the run" run_fp
-unset FAKE_PR_BASE_ON2
 
 # af. FAKE_PROTECTED_ON2=true: refuse "branch is protected or protection is unknown".
 reset_fixture
 export FAKE_PROTECTED_ON2="true"
 assert_refusal "af. branch protected on 2nd read" "branch is protected or protection is unknown" run_fp
-unset FAKE_PROTECTED_ON2
 
 # ag. scp-like origin and slashed branch name user/feat: squash exits 0.
 reset_fixture
@@ -968,10 +965,6 @@ export FAKE_PR_HEAD="user/feat"
 out=$(run_fp 2>&1); rc=$?
 rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/user/feat)
 loc_after=$(git -C "$CLONE" rev-parse HEAD)
-unset FAKE_EXPECT_BRANCH FAKE_PR_HEAD
-git -C "$CLONE" checkout -q feat
-git -C "$CLONE" push -q origin --delete "user/feat" >/dev/null 2>&1 || true
-git -C "$CLONE" branch -q -D "user/feat" >/dev/null 2>&1 || true
 [ "$rc" -eq 0 ] && ok "ag. scp-like with slashed branch: exit 0" || bad "ag. exit $rc (out: $out)"
 grep -qxF "fixup-push: pushed user/feat ${rem_before:0:7}..${loc_after:0:7} (squash), lease ${rem_before:0:7}; local was ${loc_before:0:7}, 0 local-only commit(s) included" <<<"$out" \
   && ok "ag. scp-like with slashed branch: pushed line" || bad "ag. line (out: $out)"
@@ -987,7 +980,6 @@ out=$(run_fp 2>&1); rc=$?
 rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
 loc_after=$(git -C "$CLONE" rev-parse HEAD)
 has_elsewhere=$(git -C "$ORIGIN" rev-parse --verify -q refs/heads/elsewhere 2>/dev/null || true)
-git -C "$CLONE" config --unset remote.origin.push
 [ "$rc" -eq 0 ] && ok "ah. remote-config redirect: exit 0" || bad "ah. exit $rc (out: $out)"
 [ "$rem_after" = "$loc_after" ] && [ "$rem_after" != "$rem_before" ] \
   && ok "ah. remote-config redirect: remote feat updated" || bad "ah. remote feat not updated"
@@ -1095,8 +1087,6 @@ loc_before=$(git -C "$CLONE" rev-parse HEAD)
 out=$(run_fp 2>&1); rc=$?
 rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
 loc_after=$(git -C "$CLONE" rev-parse HEAD)
-rm -f "$CLONE/.git/hooks/reference-transaction" "$WORK/race.sentinel"
-git -C "$CLONE" config remote.origin.url "$ORIGIN_URL"
 has_decoy_feat=$(git -C "$WORK/decoy.git" rev-parse --verify -q refs/heads/feat 2>/dev/null || true)
 [ "$rc" -eq 0 ] && ok "ak. remote URL changed: exit 0" || bad "ak. exit $rc (out: $out)"
 [ "$rem_after" = "$loc_after" ] && [ "$rem_after" != "$rem_before" ] \
@@ -1114,10 +1104,6 @@ git -C "$CLONE" remote set-url --push origin "ssh://git@gh-alias.example/acme/wi
 git -C "$CLONE" config url.ssh://git@github.com/.insteadOf "ssh://git@gh-alias.example/"
 git -C "$CLONE" config url.ssh://git@github.com/acme/decoy.git.insteadOf "ssh://git@github.com/acme/widget.git"
 assert_refusal "al. insteadOf chain" "origin URL is rewritten again by url.insteadOf" run_fp
-git -C "$CLONE" config --unset url.ssh://git@github.com/.insteadOf
-git -C "$CLONE" config --unset url.ssh://git@github.com/acme/decoy.git.insteadOf
-git -C "$CLONE" remote set-url origin "$ORIGIN_URL"
-git -C "$CLONE" remote set-url --push origin "$ORIGIN_URL"
 has_decoy_feat=$(git -C "$WORK/decoy.git" rev-parse --verify -q refs/heads/feat 2>/dev/null || true)
 [ -z "$has_decoy_feat" ] \
   && ok "al. decoy.git untouched" \
@@ -1128,7 +1114,6 @@ reset_fixture
 printf 'staged-only-edit\n' >> "$CLONE/f1.txt"
 git -C "$CLONE" add f1.txt
 assert_refusal "am. staged-only change" "uncommitted changes" run_fp
-git -C "$CLONE" checkout -q -- f1.txt
 
 # an. GIT_DIFF_OPTS=-u0 in the bin's env, on case g2's setup: refuse "rebase proof failed".
 reset_fixture
@@ -1155,7 +1140,6 @@ loc_before=$(git -C "$CLONE" rev-parse HEAD)
 out=$(run_fp 2>&1); rc=$?
 rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
 loc_after=$(git -C "$CLONE" rev-parse HEAD)
-git -C "$CLONE" tag -d feat >/dev/null 2>&1 || true
 [ "$rc" -eq 0 ] && ok "ao. tag named feat: exit 0" || bad "ao. exit $rc (out: $out)"
 [ "$rem_after" = "$loc_after" ] && [ "$rem_after" != "$rem_before" ] \
   && ok "ao. tag named feat: origin feat moved to local head" \
@@ -1168,7 +1152,6 @@ reset_fixture
 git init -q --bare "$WORK/decoy.git" 2>/dev/null || true
 git -C "$CLONE" config url.ssh://git@github.com/acme/decoy.git.pushInsteadOf "ssh://git@github.com/acme/widget.git"
 assert_refusal "ap. pushInsteadOf" "url.pushInsteadOf is set; the push could go elsewhere" run_fp
-git -C "$CLONE" config --unset url.ssh://git@github.com/acme/decoy.git.pushInsteadOf
 has_decoy_feat=$(git -C "$WORK/decoy.git" rev-parse --verify -q refs/heads/feat 2>/dev/null || true)
 [ -z "$has_decoy_feat" ] \
   && ok "ap. decoy.git untouched" \
@@ -1186,9 +1169,6 @@ push_premise=$(git -C "$CLONE" remote get-url --push origin)
   && ok "ap2. premise: fetch and push URLs both resolve to ssh://git@github.com/acme/widget.git" \
   || bad "ap2. premise failed (fetch: $fetch_premise, push: $push_premise)"
 assert_refusal "ap2. pushInsteadOf with aliased origin" "url.pushInsteadOf is set; the push could go elsewhere" run_fp
-git -C "$CLONE" config remote.origin.url "$ORIGIN_URL"
-git -C "$CLONE" config --unset url.ssh://git@github.com/.insteadOf
-git -C "$CLONE" config --unset url.ssh://git@github.com/acme/decoy.git.pushInsteadOf
 has_decoy_feat=$(git -C "$WORK/decoy.git" rev-parse --verify -q refs/heads/feat 2>/dev/null || true)
 [ -z "$has_decoy_feat" ] \
   && ok "ap2. decoy.git untouched" \
@@ -1227,13 +1207,11 @@ assert_refusal "aq. whitespace change across rebase" "rebase proof failed" run_f
 reset_fixture
 export FAKE_DIRTY_ON2=staged
 assert_refusal "ar. staged change on 2nd pr view" "worktree changed during the run" run_fp
-unset FAKE_DIRTY_ON2
 
 # as. Unstaged change lands on the second pr view: refuse "worktree changed during the run".
 reset_fixture
 export FAKE_DIRTY_ON2=unstaged
 assert_refusal "as. unstaged change on 2nd pr view" "worktree changed during the run" run_fp
-unset FAKE_DIRTY_ON2
 
 # at. Empty commit in range: refuse "rebase proof failed".
 reset_fixture
@@ -1481,12 +1459,14 @@ grep -qxF "fixup-push: push failed; local feat unchanged at ${loc_before:0:7}; r
   && ok "r10. push failure with NEW == OLD: remote and local unchanged" \
   || bad "r10. refs changed (rem=$rem_after loc=$loc_after)"
 
-# r11. --help prints the new shape line and the exit-4 line, and its last line is the last header line (no code).
+# r11. --help prints the shape lines and the exit-4 line, and its last line is the last header line (no code).
 help_out=$(run_fp --help 2>&1); rc=$?
 help_last=$(tail -n 1 <<<"$help_out")
 [ "$rc" -eq 0 ] && ok "r11. --help: exit 0" || bad "r11. --help exit $rc"
 grep -qF "rebased" <<<"$help_out" && grep -qF "patch-identical and in order" <<<"$help_out" \
   && ok "r11. --help: prints rebased shape line" || bad "r11. --help shape line (out: $help_out)"
+grep -qF "reworded" <<<"$help_out" && grep -qF "squashed" <<<"$help_out" && grep -qF "amend!" <<<"$help_out" \
+  && ok "r11. --help: prints reworded, squashed, and amend!" || bad "r11. --help new shapes (out: $help_out)"
 grep -qF -- "--resolved" <<<"$help_out" \
   && ok "r11. --help: prints --resolved" || bad "r11. --help --resolved (out: $help_out)"
 grep -qxF "  4  push failed or not attempted; this run did not move the local branch" <<<"$help_out" \
@@ -1510,12 +1490,23 @@ git -C "$CLONE" push -q --force origin feat
 git -C "$CLONE" reset -q --hard "$old_feat"
 assert_refusal "r12. stale local behind rebased remote" "remote branch has commits not in local (local is not on a later base point than the remote)" run_fp
 
-# r14. Same base point, message-only reword on the tip -> refused with (same base point: not a rebase).
+# r14. Same base point, message-only reword on the tip -> exit 0, pushed (reworded), remote message updated.
 reset_fixture
 git -C "$CLONE" reset -q --hard HEAD~1
 git -C "$CLONE" push -q --force origin feat
 git -C "$CLONE" commit -q --amend -m "reworded"
-assert_refusal "r14. same base point message-only reword" "remote branch has commits not in local (same base point: not a rebase)" run_fp
+rem_before=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
+loc_before=$(git -C "$CLONE" rev-parse HEAD)
+out=$(run_fp 2>&1); rc=$?
+rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
+loc_after=$(git -C "$CLONE" rev-parse HEAD)
+rem_subj=$(git -C "$ORIGIN" log -1 --format=%s "$rem_after")
+[ "$rc" -eq 0 ] && ok "r14. same base point message-only reword: exit 0" || bad "r14. exit $rc (out: $out)"
+grep -qxF "fixup-push: pushed feat ${rem_before:0:7}..${loc_after:0:7} (reworded), lease ${rem_before:0:7}; local was ${loc_before:0:7}, 0 local-only commit(s) included" <<<"$out" \
+  && ok "r14. same base point message-only reword: pushed line (reworded)" || bad "r14. pushed line (out: $out)"
+[ "$rem_after" = "$loc_after" ] && [ "$rem_after" != "$rem_before" ] && [ "$rem_subj" = "reworded" ] \
+  && ok "r14. same base point message-only reword: remote equals local with message 'reworded'" \
+  || bad "r14. refs/msg (rem_after=$rem_after loc_after=$loc_after subj=$rem_subj)"
 
 # --- Resolved rebase cases v1-v19 ---
 
