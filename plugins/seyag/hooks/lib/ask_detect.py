@@ -79,3 +79,59 @@ def fenced_blocks(text: str) -> list[list[str]]:
         if in_fence and s:
             cur.append(s)
     return blocks
+
+
+_BANG_LINE_RE = re.compile(
+    r"^\s*(?:(?:[-*+>]|[0-9]+[.)])\s+)*(?:\*\*\s*)?!\s+([A-Za-z0-9~./$_][^\s`*]*)"
+)
+_BANG_INLINE_RE = re.compile(r"`!\s+([A-Za-z0-9~./$_][^\s`]*)([^`]*)`")
+_BANG_BOLD_RE = re.compile(r"\*\*!\s+([A-Za-z0-9~./$_][^\s`*]*)([^*]*)\*\*")
+_BANG_PROSE_RE = re.compile(
+    r"(?i)\b(?:run|type|execute|use|try)\s*:?\s+!\s+([A-Za-z0-9~./$_][^\s`]*)([^\n`]*)"
+)
+
+
+def bang_handoffs_in(text: str) -> list[str]:
+    """Extract `!` shell-escape command handoffs without false-positiving on
+    shell/code negation (`if ! grep`, `[ ! -f x ]`, `{ ok: ! flag }`,
+    `return ! ready`, `&& ! cmd`). Accepted trade-off: a standalone line-leading
+    `! cmd` inside a fenced code block matches line-start (block-once on Stop so
+    an illustrative retry passes)."""
+    out: list[str] = []
+    for line in text.splitlines():
+        m = _BANG_LINE_RE.match(line)
+        if m:
+            first = m.group(1).lower().rstrip(string.punctuation)
+            key = re.sub(r"\s+", " ", line[m.start(1):]).rstrip(" .,;:?!)*")
+            if first not in prose_tokens and len(key) >= 2:
+                out.append(key)
+                continue
+        covered: list[tuple[int, int]] = []
+        for im in _BANG_INLINE_RE.finditer(line):
+            covered.append((im.start(), im.end()))
+            first = im.group(1).lower().rstrip(string.punctuation)
+            if first in prose_tokens:
+                continue
+            key = re.sub(r"\s+", " ", im.group(1) + im.group(2)).rstrip(" .,;:?!)")
+            if len(key) >= 2:
+                out.append(key)
+        for bm in _BANG_BOLD_RE.finditer(line):
+            if any(s <= bm.start(1) < e for s, e in covered):
+                continue
+            covered.append((bm.start(), bm.end()))
+            first = bm.group(1).lower().rstrip(string.punctuation)
+            if first in prose_tokens:
+                continue
+            key = re.sub(r"\s+", " ", bm.group(1) + bm.group(2)).rstrip(" .,;:?!)*")
+            if len(key) >= 2:
+                out.append(key)
+        for pm in _BANG_PROSE_RE.finditer(line):
+            if any(s <= pm.start(1) < e for s, e in covered):
+                continue
+            first = pm.group(1).lower().rstrip(string.punctuation)
+            if first in prose_tokens:
+                continue
+            key = re.sub(r"\s+", " ", pm.group(1) + pm.group(2)).rstrip(" .,;:?!)*")
+            if len(key) >= 2:
+                out.append(key)
+    return out

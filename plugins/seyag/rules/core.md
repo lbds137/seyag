@@ -136,7 +136,7 @@ These add to the global ask-first list in `~/.claude/CLAUDE.md`.
 - In repos other sessions also write (claude-memory, dev-docs), stage explicit paths and read `git status --short` (untracked files included) before committing; never `git add -A` or `commit -a` blind. The `claude-memory-backup` job commits everything in the memory repo by design.
 - Before querying configs or API objects that can embed secrets (Discord webhook URLs carry the token; so do git remotes with tokens), select the safe fields (id, name, events, `last_response`, host) in the first call instead of printing the object.
 - **Never kill by pattern.** List, then kill by PID; stop a background waiter by its exact PID or a sentinel file it polls. A `ps | grep` liveness probe matches itself and reports the work as running forever.
-- **A permission gate or classifier block is satisfied or escalated, never routed around.** Change the action so it meets the gate's intent, or hand her a ready `!`-prefixed command with one line on what it does. Never rephrase the same action until the check stops matching.
+- **A permission gate or classifier block is satisfied or escalated, never routed around.** Meet the gate's intent, or hand her a ready command (`!`-prefixed only where supported, else plain for a separate terminal) with one line on what it does. Never rephrase the same action to pass the check.
 - A classifier availability error — not a denial — on a gated action (e.g. "temporarily unavailable", "rate-limited", "Stage 2 classifier error"): retry once after ~30 s; if the retry also fails, stop retrying that action, checkpoint to disk, do ungated work, and escalate to her. A policy denial — the action itself refused — is never retried.
 - Never modify a test, lint rule or guard just to get past it. Conform to the gate, or flag the conflict.
 
@@ -153,7 +153,7 @@ These add to the global ask-first list in `~/.claude/CLAUDE.md`.
 ### Command blocks are code
 - A command block in a rule, skill or doc is code that a future session will run verbatim. It ships only after it has been run in the state it's written for, including the failure state it exists to detect. The prose beside it records what that run showed, not what you expected.
 - Example commit messages, branch names and config snippets count as commands: run them past the hook or validator that will judge them.
-- A `!` line, recipe or URL handed to her counts as a command too: check it against her login shell (a plugin bin may not be on her PATH), open a URL in the environment she will open it in, keep it one short line or a script, and never put a secret in a `!` line.
+- Any command (`!`-prefixed only where supported), recipe or URL handed to her is code too: test it in her login shell (plugin bins may not be on PATH), open URLs where she will, keep it one short line or a script, and never embed a secret.
 - Rules and skills carry constraints and at most a one-sentence why; incident stories and dates belong in git.
 
 ## Sessions and handoffs

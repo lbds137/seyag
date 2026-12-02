@@ -53,6 +53,17 @@
 # cwd-drift-guard).
 # A "Stop hook feedback:" user entry is not a turn boundary.
 #
+# Harness shell-escape guard (`SYG_HARNESS_SHELL_ESCAPE=0`): on clients without
+# `!` shell-escape support, also scans the turn's closing text (even with no
+# AskUserQuestion, and using `last_assistant_message` alone when no transcript
+# is present or readable) for `!` command handoffs via `bang_handoffs_in` and
+# blocks once per turn (same per-session state file, or `stop_hook_active` when
+# both `session_id` and `transcript_path` are empty), and omits the leading `! `
+# in the ask-echo `miss:` banner. On the no-transcript path (`turn_id == "lam"`),
+# identical bang text is suppressed once per session key (or once per stop chain
+# when `session_id` is also empty). Unset or any other value keeps `!` supported
+# (behavior unchanged).
+#
 # Pinned by ask-command-echo-check.probe.sh.
 
 set -uo pipefail
@@ -62,89 +73,166 @@ INPUT=$(cat)
 ACTIVE=$(jq -r '.stop_hook_active // false' <<<"$INPUT" 2>/dev/null || echo "false")
 
 TRANSCRIPT=$(jq -r '.transcript_path // empty' <<<"$INPUT" 2>/dev/null || echo "")
-[ -z "$TRANSCRIPT" ] || [ ! -f "$TRANSCRIPT" ] && exit 0
 # Stop envelope's last_assistant_message: closing text before the async transcript catches up.
 LAM=$(jq -r '.last_assistant_message // empty' <<<"$INPUT" 2>/dev/null || echo "")
+if [ -z "$TRANSCRIPT" ] || [ ! -f "$TRANSCRIPT" ]; then
+  if [ "${SYG_HARNESS_SHELL_ESCAPE:-}" != "0" ] || [ -z "$LAM" ]; then
+    exit 0
+  fi
+fi
 
 HOOKS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK_LIB="$HOOKS_DIR/lib"
 
-VERDICT=$(HOOK_LIB="$HOOK_LIB" TRANSCRIPT="$TRANSCRIPT" LAM="$LAM" python3 -I "${SYG_PY_CACHE_ARG:--B}" << 'PYEOF'
+SESSION_ID=$(jq -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || echo "")
+STATE_DIR=""
+STATE_FILE=""
+PREV_IDENT=""
+if [ -n "$SESSION_ID" ] || [ -n "$TRANSCRIPT" ]; then
+  SKEY=${SESSION_ID:-$(basename "$TRANSCRIPT")}
+  SKEY=$(printf '%s' "$SKEY" | tr -c 'A-Za-z0-9._-' '_')
+  STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/seyag/ask-command-echo-check"
+  STATE_FILE="$STATE_DIR/$SKEY"
+  if [ -f "$STATE_FILE" ]; then
+    PREV_IDENT=$(head -n 2 "$STATE_FILE" 2>/dev/null || echo "")
+  fi
+fi
+
+VERDICT=$(HOOK_LIB="$HOOK_LIB" TRANSCRIPT="$TRANSCRIPT" LAM="$LAM" PREV_IDENT="$PREV_IDENT" SYG_HARNESS_SHELL_ESCAPE="${SYG_HARNESS_SHELL_ESCAPE:-}" python3 -I "${SYG_PY_CACHE_ARG:--B}" << 'PYEOF'
 import hashlib, json, os, re, sys
 
 sys.path.insert(0, os.environ["HOOK_LIB"])
-from ask_detect import ask_fields, commands_in  # noqa: E402
+from ask_detect import ask_fields, bang_handoffs_in, commands_in  # noqa: E402
 from turn_scan import is_signed_empty  # noqa: E402
 
 
 def judge():
-    path = os.environ["TRANSCRIPT"]
-    # Tail read: a long session's transcript can be hundreds of MB and this runs
-    # at every turn end.
-    tail_bytes = 4_000_000
-    with open(path, "rb") as f:
-        f.seek(0, os.SEEK_END)
-        size = f.tell()
-        f.seek(max(0, size - tail_bytes))
-        data = f.read()
-    lines = data.decode("utf-8", "replace").splitlines()
-    if size > tail_bytes and lines:
-        lines = lines[1:]  # the first line is cut mid-record
+    no_bang = os.environ.get("SYG_HARNESS_SHELL_ESCAPE") == "0"
+    lam = os.environ.get("LAM", "")
+    path = os.environ.get("TRANSCRIPT", "")
 
-    records = []
-    for ln in lines:
-        ln = ln.strip()
-        if not ln:
-            continue
-        try:
-            rec = json.loads(ln)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(rec, dict):
-            records.append(rec)
-
-    # A user entry carrying real text, not a tool_result envelope: the turn boundary.
-    def is_genuine_user(entry):
-        if entry.get("type") != "user" or entry.get("isMeta"):
-            return False
-        content = entry.get("message", {}).get("content")
-        fb = "Stop hook feedback:"
-        if isinstance(content, str):
-            return len(content.strip()) > 0 and not content.lstrip().startswith(fb)
-        if isinstance(content, list):
-            for b in content:
-                if isinstance(b, dict) and b.get("type") == "text":
-                    return not str(b.get("text") or "").lstrip().startswith(fb)
-        return False
-
-    turn_start = None
-    for i in range(len(records) - 1, -1, -1):
-        if not records[i].get("isSidechain") and is_genuine_user(records[i]):
-            turn_start = i
-            break
-    if turn_start is None:
-        return "ok"  # strict: only judge asks known to be in this turn
-    turn = [e for e in records[turn_start:] if not e.get("isSidechain")]
-
-    # Walk the turn's assistant blocks in order: asks, and the last text after the last ask.
     ask_inputs = []
     last_ask_id = ""
     text_after_ask = ""
-    for entry in turn:
-        if entry.get("type") != "assistant":
-            continue
-        content = entry.get("message", {}).get("content", []) or []
-        if not isinstance(content, list):
-            continue
-        for block in content:
-            if not isinstance(block, dict):
-                continue
-            if block.get("type") == "tool_use" and block.get("name") == "AskUserQuestion":
-                ask_inputs.append(block.get("input") or {})
-                last_ask_id = block.get("id") if isinstance(block.get("id"), str) else ""
-                text_after_ask = ""
-            elif block.get("type") == "text":
-                text_after_ask = block.get("text", "") or ""
+    last_text = ""
+    turn_id = "lam"
+    closing_any = ""
+
+    if path and os.path.isfile(path):
+        # Tail read: a long session's transcript can be hundreds of MB and this runs
+        # at every turn end.
+        tail_bytes = 4_000_000
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                f.seek(max(0, size - tail_bytes))
+                data = f.read()
+        except OSError:
+            if no_bang and lam.strip():
+                closing_any = lam
+                turn_id = "lam"
+                ask_inputs = []
+            else:
+                return "ok"
+        else:
+            lines = data.decode("utf-8", "replace").splitlines()
+            if size > tail_bytes and lines:
+                lines = lines[1:]  # the first line is cut mid-record
+
+            records = []
+            for ln in lines:
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    rec = json.loads(ln)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(rec, dict):
+                    records.append((rec, ln))
+
+            # A user entry carrying real text, not a tool_result envelope: the turn boundary.
+            def is_genuine_user(entry):
+                if entry.get("type") != "user" or entry.get("isMeta"):
+                    return False
+                content = entry.get("message", {}).get("content")
+                fb = "Stop hook feedback:"
+                if isinstance(content, str):
+                    return len(content.strip()) > 0 and not content.lstrip().startswith(fb)
+                if isinstance(content, list):
+                    for b in content:
+                        if isinstance(b, dict) and b.get("type") == "text":
+                            return not str(b.get("text") or "").lstrip().startswith(fb)
+                return False
+
+            turn_start = None
+            for i in range(len(records) - 1, -1, -1):
+                if not records[i][0].get("isSidechain") and is_genuine_user(records[i][0]):
+                    turn_start = i
+                    break
+            if turn_start is None:
+                if no_bang and lam.strip():
+                    closing_any = lam
+                    turn_id = "lam"
+                    ask_inputs = []
+                else:
+                    return "ok"  # strict: only judge asks known to be in this turn
+            else:
+                turn_rec, turn_raw = records[turn_start]
+                turn_uuid = turn_rec.get("uuid")
+                if isinstance(turn_uuid, str) and turn_uuid.strip():
+                    turn_id = re.sub(r"\s+", "", turn_uuid.strip())
+                else:
+                    turn_id = hashlib.sha1(turn_raw.encode("utf-8", "replace")).hexdigest()
+                turn = [rec for rec, _ in records[turn_start:] if not rec.get("isSidechain")]
+
+                # Walk the turn's assistant blocks in order: asks, the last text after
+                # the last ask, and the last text block in the turn overall.
+                for entry in turn:
+                    if entry.get("type") != "assistant":
+                        continue
+                    content = entry.get("message", {}).get("content", []) or []
+                    if not isinstance(content, list):
+                        continue
+                    for block in content:
+                        if not isinstance(block, dict):
+                            continue
+                        if block.get("type") == "tool_use" and block.get("name") == "AskUserQuestion":
+                            ask_inputs.append(block.get("input") or {})
+                            last_ask_id = block.get("id") if isinstance(block.get("id"), str) else ""
+                            text_after_ask = ""
+                        elif block.get("type") == "text":
+                            t = block.get("text", "") or ""
+                            text_after_ask = t
+                            last_text = t
+
+                # Empty-closing disposition (TASK-262): blank LAM and a turn ending on a
+                # signed-empty thinking entry means a closing exists that the transcript
+                # does not carry, so pass (fail open) rather than demand a repeat that
+                # may have been written. Visible text before that entry is not the closing
+                # (the closing is the entry whose prose is missing), so it is not judged
+                # either. A turn with nothing after the ask is still judged.
+                assistant_entries = [e for e in turn if e.get("type") == "assistant"]
+                if not lam.strip() and assistant_entries and is_signed_empty(assistant_entries[-1]):
+                    return "ok"
+                closing_any = lam if lam.strip() else (text_after_ask if ask_inputs else last_text)
+    elif no_bang and lam.strip():
+        closing_any = lam
+        turn_id = "lam"
+        ask_inputs = []
+    else:
+        return "ok"
+
+    prev_idents = {ln for ln in os.environ.get("PREV_IDENT", "").splitlines() if ln}
+    if no_bang:
+        bangs = list(dict.fromkeys(bang_handoffs_in(closing_any)))
+        if bangs:
+            b_sha = hashlib.sha1("\n".join(sorted(bangs)).encode("utf-8", "replace")).hexdigest()
+            ident = f"bang:{turn_id}:{b_sha}"
+            if ident not in prev_idents:
+                return "bang:" + ident + "\n" + "\n".join(c[:200] for c in bangs)
+
     if not ask_inputs:
         return "ok"
 
@@ -182,17 +270,7 @@ def judge():
     if not keys:
         return "ok"
 
-    lam = os.environ.get("LAM", "")
-    # Empty-closing disposition (TASK-262): blank LAM and a turn ending on a
-    # signed-empty thinking entry means a closing exists that the transcript
-    # does not carry, so pass (fail open) rather than demand a repeat that
-    # may have been written. Visible text before that entry is not the closing
-    # (the closing is the entry whose prose is missing), so it is not judged
-    # either. A turn with nothing after the ask is still judged.
-    assistant_entries = [e for e in turn if e.get("type") == "assistant"]
-    if not lam.strip() and assistant_entries and is_signed_empty(assistant_entries[-1]):
-        return "ok"
-    closing = lam if lam.strip() else text_after_ask
+    closing = closing_any
 
     fenced = []
     in_fence = False
@@ -243,39 +321,84 @@ except Exception:
 PYEOF
 ) || exit 0
 
+KIND_TAG=""
 case $VERDICT in
-  miss:*) ;;
+  miss:*)
+    KIND_TAG="miss"
+    IDENT=${VERDICT%%$'\n'*}
+    IDENT=${IDENT#miss:}
+    ;;
+  bang:*)
+    KIND_TAG="bang"
+    IDENT=${VERDICT%%$'\n'*}
+    IDENT=${IDENT#bang:}
+    ;;
   *) exit 0 ;;
 esac
-IDENT=${VERDICT%%$'\n'*}
-IDENT=${IDENT#miss:}
 BODY=${VERDICT#*$'\n'}
 
-# Block once per ask: skip when the state file already holds this ask's identity.
-SESSION_ID=$(jq -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || echo "")
-SKEY=${SESSION_ID:-$(basename "$TRANSCRIPT")}
-SKEY=$(printf '%s' "$SKEY" | tr -c 'A-Za-z0-9._-' '_')
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/seyag/ask-command-echo-check"
-STATE_FILE="$STATE_DIR/$SKEY"
-if [ -f "$STATE_FILE" ] && [ "$(head -n 1 "$STATE_FILE" 2>/dev/null)" = "$IDENT" ]; then
-  exit 0
-fi
-write_state() {
-  local tmp
-  mkdir -p "$STATE_DIR" || return 1
-  # Prune regular files (not symlinks) older than 7 days; errors ignored.
-  find "$STATE_DIR" -maxdepth 1 -type f -mtime +7 -exec rm -f -- {} + 2>/dev/null || true
-  # Atomic write: temp file in the state dir, then rename onto the state file.
-  tmp=$(mktemp "$STATE_DIR/.tmp.XXXXXX") || return 1
-  if printf '%s\n' "$IDENT" >"$tmp" && mv -f "$tmp" "$STATE_FILE"; then
-    return 0
-  fi
-  rm -f -- "$tmp"
-  return 1
-}
-if ! write_state 2>/dev/null; then
-  # State unwritable: fall back to the native once-per-stop-chain rule, never fail closed.
+# Block once per ask/turn: skip when the state file already holds this identity.
+if [ -z "$STATE_FILE" ]; then
+  # LAM-only call without session_id: skip shared state file, use native once-per-stop-chain rule.
   [ "$ACTIVE" = "true" ] && exit 0
+else
+  if [ -n "$PREV_IDENT" ] && printf '%s\n' "$PREV_IDENT" | grep -Fxq -- "$IDENT"; then
+    exit 0
+  fi
+  write_state() {
+    local tmp line
+    mkdir -p "$STATE_DIR" || return 1
+    # Prune regular files (not symlinks) older than 7 days; errors ignored.
+    find "$STATE_DIR" -maxdepth 1 -type f -mtime +7 -exec rm -f -- {} + 2>/dev/null || true
+    # Atomic write: keep at most one line per kind (bang: vs miss:) so an
+    # illustrative bang retry falling through to miss: does not forget bang:.
+    tmp=$(mktemp "$STATE_DIR/.tmp.XXXXXX") || return 1
+    if {
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        if [ "$KIND_TAG" = "bang" ]; then
+          case $line in bang:*) continue ;; esac
+        else
+          case $line in bang:*) ;; *) continue ;; esac
+        fi
+        printf '%s\n' "$line"
+      done <<<"$PREV_IDENT"
+      printf '%s\n' "$IDENT"
+    } >"$tmp" && mv -f "$tmp" "$STATE_FILE"; then
+      return 0
+    fi
+    rm -f -- "$tmp"
+    return 1
+  }
+  if ! write_state 2>/dev/null; then
+    # State unwritable: fall back to the native once-per-stop-chain rule, never fail closed.
+    [ "$ACTIVE" = "true" ] && exit 0
+  fi
+fi
+
+if [ "$KIND_TAG" = "bang" ]; then
+  cat >&2 << 'MSG'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+UNSUPPORTED '!' COMMAND — blocked once
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SYG_HARNESS_SHELL_ESCAPE=0: this client does not support `!`
+shell-escape commands, so the user cannot run `!`-prefixed lines
+from chat.
+
+Found in the closing message:
+MSG
+  while IFS= read -r CMD; do
+    [ -n "$CMD" ] && printf >&2 '  ! %s\n' "$CMD"
+  done <<<"$BODY"
+  cat >&2 << 'MSG'
+
+Replace each one with a plain command (no leading '!') in a fenced
+code block for a separate terminal, then end the turn. If a line was
+illustrative, say so in one line and stop again (this gate fires
+only once per turn).
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MSG
+  exit 2
 fi
 
 cat >&2 << 'MSG'
@@ -290,11 +413,27 @@ Missing from the closing message:
 MSG
 while IFS=$'\t' read -r KIND KEY; do
   case $KIND in
-    C) printf >&2 '  ! %s\n' "$KEY" ;;
+    C)
+      if [ "${SYG_HARNESS_SHELL_ESCAPE:-}" = "0" ]; then
+        printf >&2 '  %s\n' "$KEY"
+      else
+        printf >&2 '  ! %s\n' "$KEY"
+      fi
+      ;;
     U) printf >&2 '  %s\n' "$KEY" ;;
   esac
 done <<<"$BODY"
-cat >&2 << 'MSG'
+if [ "${SYG_HARNESS_SHELL_ESCAPE:-}" = "0" ]; then
+  cat >&2 << 'MSG'
+
+Repeat each one now in a fenced code block (without a leading '!';
+a link may instead stand alone on its own line), then end the turn.
+If a line was illustrative (nothing the user runs or opens), say so
+in one line and stop again (this gate fires only once per ask).
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MSG
+else
+  cat >&2 << 'MSG'
 
 Repeat each one now in a fenced code block (a link may instead stand
 alone on its own line), then end the turn. If a line was illustrative
@@ -302,4 +441,5 @@ alone on its own line), then end the turn. If a line was illustrative
 gate fires only once per ask).
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MSG
+fi
 exit 2
