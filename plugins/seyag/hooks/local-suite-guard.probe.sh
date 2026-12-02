@@ -1,0 +1,131 @@
+#!/bin/bash
+# Fixture check for local-suite-guard.sh: exit-code table over the command
+# shapes that matter, in an adopted fixture repo and an unadopted one, plus
+# fail-open cases, the block message, and the env knobs.
+# Usage: hooks/local-suite-guard.probe.sh   (from anywhere)
+
+set -uo pipefail
+# Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
+export PYTHONDONTWRITEBYTECODE=1
+HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local-suite-guard.sh"
+fail=0
+[ -f "$HOOK" ] || { echo "FAIL hook missing: $HOOK"; exit 1; }
+
+fx=$(mktemp -d)
+trap 'rm -rf "$fx"' EXIT
+rep="$fx/repo"; mkdir -p "$rep/.claude/cloud" "$rep/sub/deep" "$rep/scripts"
+: > "$rep/.claude/cloud/suite.md"   # the adoption marker
+: > "$rep/scripts/suite"            # a custom runner for the knob cases
+plain="$fx/plain"; mkdir -p "$plain"
+
+run() { # $1 want-rc, $2 command, $3 cwd (default the adopted repo), $4 env
+  local rc want=$1 shown=$2 dir=${3:-$rep} envs=${4:-} msg
+  # cwd rides in the JSON: the guard resolves the runner's root from it.
+  msg=$(jq -nc --arg c "$2" --arg d "$dir" '{tool_input: {command: $c}, cwd: $d}' \
+    | env $envs bash "$HOOK" 2>&1 >/dev/null)
+  rc=$?
+  [ ${#shown} -gt 120 ] && shown="${shown:0:40}...[${#2} bytes]...${shown: -30}"
+  if [ "$rc" = "$want" ]; then echo "ok   [$rc]: $shown"; else
+    echo "FAIL [$rc want $want]: $shown${msg:+ — msg: ${msg%%$'\n'*}}"; fail=1
+  fi
+}
+
+# Blocked: the full suite in the adopted repo.
+run 2 'tests/run'
+run 2 'tests/run -j4'
+run 2 'tests/run -j 4'
+run 2 'tests/run --jobs 4'
+run 2 'tests/run --quiet'
+run 2 'tests/run --durations-out /tmp/d'
+run 2 'FOO=1 tests/run'
+run 2 'env FOO=1 tests/run'
+run 2 'timeout 60 tests/run'
+run 2 'nice -n 5 tests/run'
+run 2 'bash tests/run'
+run 2 'bash -eu tests/run'
+run 2 'bash -o vi tests/run'
+run 2 '/bin/bash tests/run'
+run 2 'zsh tests/run'
+run 2 'sh ./tests/run'
+run 2 './tests/run'
+run 2 "$rep/tests/run"
+run 2 'cd sub && tests/run'
+run 2 'cd sub/deep && bash ../../tests/run'
+run 2 'tests/run >/tmp/out 2>&1'
+run 2 'tests/run 2>/dev/null'
+run 2 'tests/run-probes.sh'
+run 2 $'repjob run j -- tests/run\necho done' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+run 2 'repjob run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+run 2 'repjob run j -- bash -c "cd /srv && tests/run"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+run 2 'long-job run j -- tests/run -j4'
+run 2 'repjob run j -- '"$rep"'/tests/run' "$plain" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # a payload's marker lookup from a cwd outside the adopted repo
+run 2 'echo x | xargs tests/run'          # stdin names are not lexed: full run
+run 2 "bash -c 'tests/run'"
+run 2 'echo $(tests/run)'                 # a substitution leftover
+run 2 'echo `tests/run`'                  # a backtick leftover
+run 2 'source tests/run'
+run 2 '. ./tests/run'
+run 2 'sudo tests/run'
+run 2 'tests/run --jobs=4'
+run 2 'pushd sub && tests/run' "$rep/sub"
+# Allowed: the local single-probe canary (names, globs, subset selections).
+run 0 'tests/run fleet-check'
+run 0 'tests/run fleet-check.probe.sh'
+run 0 "tests/run 'cloud-*'"
+run 0 'tests/run -j4 fleet-check'
+run 0 'TESTS_RUN_HOST_ONLY=list tests/run fleet-check'
+run 0 'cd sub && tests/run fleet-check'
+run 0 'bash tests/run fleet-check'
+run 0 'tests/run --class fast'
+run 0 'tests/run --for-diff'
+run 0 'tests/run --shard 2/4'
+run 0 'tests/run --dry-run'
+run 0 'tests/run --help'
+run 0 'tests/run --shard=2/4'
+run 0 'tests/run --json fleet-check'      # an unknown flag no longer swallows the probe name
+run 0 'tests/run-probes.sh hooks/x.probe.sh'
+run 0 'python3 pytests/runner.py'         # a runner-like word that is not a runner
+run 0 'tests/run_helpers'                 # ditto: no path boundary
+run 0 'repjob run j -- tests/run fleet-check' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # a named probe through a wrapper
+run 0 'long-job run j -- bash tests/run-probes.sh hooks/x.probe.sh'
+                                          # ditto, behind a file-form shell
+run 0 'repjob run j -- /tmp/other/repo/tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # the payload's runner lives in a non-adopted repo
+# Allowed: elsewhere, informational, or not a suite run at all.
+run 0 'tests/run' "$plain"
+run 0 'tests/run -j4' "$plain"
+run 0 'cd /tmp && tests/run'   # the cd leaves the adopted repo
+run 0 '/tmp/other/repo/tests/run'   # the runner's root is not adopted
+run 0 'cloudrun --label x'
+run 0 'cloudrun record dp-x'
+run 0 'echo tests/run is the runner'
+run 0 "grep -rn 'tests/run' docs/"
+run 0 'cat .claude/cloud/suite.md | head'
+run 0 'command -v tests/run'
+run 0 'which tests/run'
+run 0 'repjob run j -- tests/run'   # not a wrapper until the env names it
+run 0 'long-job wait j'
+# Knob: SYG_LOCAL_SUITE_RUNNERS extends the defaults (both runners judged).
+run 2 'scripts/suite' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
+run 2 'tests/run' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
+run 0 'scripts/suite fast' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
+# Bypass.
+run 0 'SYG_ALLOW_LOCAL_FULL_SUITE=1 tests/run'
+run 0 'SYG_ALLOW_LOCAL_FULL_SUITE=1 repjob run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+run 0 'repjob run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+# Fail-open: an empty command, garbage JSON, a relative cwd, an absolute but missing cwd.
+run 0 ''
+printf 'x{{ not json' | bash "$HOOK" >/dev/null 2>&1; [ "$?" = 0 ] \
+  && echo "ok   [0]: garbage JSON" || { echo "FAIL [rc]: garbage JSON"; fail=1; }
+run 0 'tests/run' 'rel/path'
+run 0 'tests/run' "$fx/nowhere"
+# The block message names the guard and the cloud path (first blocked case).
+msg=$(jq -nc --arg c 'tests/run' --arg d "$rep" '{tool_input: {command: $c}, cwd: $d}' \
+  | bash "$HOOK" 2>&1 >/dev/null)
+case "$msg" in
+  LOCAL\ SUITE\ GUARD*cloud\ entry\ point*) echo "ok   [msg]: guard name + generic cloud-entry-point pointer" ;;
+  *) echo "FAIL [msg]: unexpected block message: ${msg%%$'\n'*}"; fail=1 ;;
+esac
+exit $fail
