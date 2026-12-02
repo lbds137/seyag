@@ -3,11 +3,11 @@ id: TASK-323
 title: >-
   git-hooks/pre-push: wire syg_config_env so config-set SYG_PRIVATE_TERMS_FILE
   reaches terminal pushes
-status: In Progress
+status: Done
 assignee:
   - Seyag
 created_date: '2026-12-02T12:24:00Z'
-updated_date: '2026-12-02T16:32:00Z'
+updated_date: '2026-12-02T19:45:00Z'
 labels:
   - git-hooks
   - lane-a
