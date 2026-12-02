@@ -55,10 +55,20 @@ run 2 'tests/run >/tmp/out 2>&1'
 run 2 'tests/run 2>/dev/null'
 run 2 'tests/run-probes.sh'
 run 2 $'repjob run j -- tests/run\necho done' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+run 2 'repjob run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
 run 2 'repjob run j -- bash -c "cd /srv && tests/run"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
 run 2 'long-job run j -- tests/run -j4'
-run 2 'long-job run j -- bash tests/run-probes.sh hooks/x.probe.sh'
+run 2 'repjob run j -- '"$rep"'/tests/run' "$plain" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # a payload's marker lookup from a cwd outside the adopted repo
 run 2 'echo x | xargs tests/run'          # stdin names are not lexed: full run
+run 2 "bash -c 'tests/run'"
+run 2 'echo $(tests/run)'                 # a substitution leftover
+run 2 'echo `tests/run`'                  # a backtick leftover
+run 2 'source tests/run'
+run 2 '. ./tests/run'
+run 2 'sudo tests/run'
+run 2 'tests/run --jobs=4'
+run 2 'pushd sub && tests/run' "$rep/sub"
 # Allowed: the local single-probe canary (names, globs, subset selections).
 run 0 'tests/run fleet-check'
 run 0 'tests/run fleet-check.probe.sh'
@@ -72,14 +82,24 @@ run 0 'tests/run --for-diff'
 run 0 'tests/run --shard 2/4'
 run 0 'tests/run --dry-run'
 run 0 'tests/run --help'
+run 0 'tests/run --shard=2/4'
+run 0 'tests/run --json fleet-check'      # an unknown flag no longer swallows the probe name
 run 0 'tests/run-probes.sh hooks/x.probe.sh'
+run 0 'python3 pytests/runner.py'         # a runner-like word that is not a runner
+run 0 'tests/run_helpers'                 # ditto: no path boundary
+run 0 'repjob run j -- tests/run fleet-check' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # a named probe through a wrapper
+run 0 'long-job run j -- bash tests/run-probes.sh hooks/x.probe.sh'
+                                          # ditto, behind a file-form shell
+run 0 'repjob run j -- /tmp/other/repo/tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # the payload's runner lives in a non-adopted repo
 # Allowed: elsewhere, informational, or not a suite run at all.
 run 0 'tests/run' "$plain"
 run 0 'tests/run -j4' "$plain"
 run 0 'cd /tmp && tests/run'   # the cd leaves the adopted repo
 run 0 '/tmp/other/repo/tests/run'   # the runner's root is not adopted
-run 0 'cloud-test --label x'
-run 0 'cloud-test record dp-x'
+run 0 'cloudrun --label x'
+run 0 'cloudrun record dp-x'
 run 0 'echo tests/run is the runner'
 run 0 "grep -rn 'tests/run' docs/"
 run 0 'cat .claude/cloud/suite.md | head'
@@ -93,10 +113,10 @@ run 2 'tests/run' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
 run 0 'scripts/suite fast' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
 # Bypass.
 run 0 'SYG_ALLOW_LOCAL_FULL_SUITE=1 tests/run'
-run 0 'SYG_ALLOW_LOCAL_FULL_SUITE=1 repjob run j -- tests/run'
+run 0 'SYG_ALLOW_LOCAL_FULL_SUITE=1 repjob run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
 run 0 'repjob run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+# Fail-open: an empty command, garbage JSON, a relative cwd, an absolute but missing cwd.
 run 0 ''
-# Fail-open: garbage JSON, a relative cwd, an absolute but missing cwd.
 printf 'x{{ not json' | bash "$HOOK" >/dev/null 2>&1; [ "$?" = 0 ] \
   && echo "ok   [0]: garbage JSON" || { echo "FAIL [rc]: garbage JSON"; fail=1; }
 run 0 'tests/run' 'rel/path'
@@ -105,7 +125,7 @@ run 0 'tests/run' "$fx/nowhere"
 msg=$(jq -nc --arg c 'tests/run' --arg d "$rep" '{tool_input: {command: $c}, cwd: $d}' \
   | bash "$HOOK" 2>&1 >/dev/null)
 case "$msg" in
-  LOCAL\ SUITE\ GUARD*cloud-test\ record*) echo "ok   [msg]: guard name + cloud-test record pointer" ;;
+  LOCAL\ SUITE\ GUARD*cloud\ entry\ point*) echo "ok   [msg]: guard name + generic cloud-entry-point pointer" ;;
   *) echo "FAIL [msg]: unexpected block message: ${msg%%$'\n'*}"; fail=1 ;;
 esac
 exit $fail

@@ -3,9 +3,9 @@
 # (.claude/cloud/suite.md exists above the runner's repo root), refuse to run
 # the full test suite on the local machine. The ruling it enforces is the
 # adopter's: once a repo's suite is cloud-green, full suites and gate runs go
-# through the repo's cloud-test entry point (where a green run becomes the
-# push-gate stamp), and the local machine stops loading for nothing. Single
-# probes stay local by design.
+# through the repo's cloud entry point (see .claude/cloud/suite.md; a green
+# run there becomes the push-gate stamp), and the local machine stops loading
+# for nothing. Single probes stay local by design.
 #
 # WHAT IT BLOCKS (exit 2, message on stderr), per command:
 #   - the suite runner with no probe-name arguments — the full suite. The
@@ -20,12 +20,15 @@
 #     resolved against the command's effective cwd and the marker is looked
 #     up above that — so `/other/repo/tests/run` from inside an adopted repo
 #     is allowed and an absolute runner path from outside it is not.
-#   - a job-runner `run` payload mentioning the runner at all (`<wrapper>
-#     run NAME -- tests/run …`): a job payload is suite-shaped by intent and
-#     its inner text is not lexed, so any mention blocks (an echo mentioning
-#     the runner in a payload is an accepted over-block; the bypass covers
-#     it). Wrappers: `long-job` by default — seyag's own job runner; extend
-#     with SYG_LOCAL_SUITE_JOB_WRAPPERS (e.g. a repo's own job runner).
+#   - a job-runner `run` payload (`<wrapper> run NAME -- tests/run …`),
+#     judged with the same full-vs-named rule: the payload's own runner word
+#     resolves the repo root adoption is judged on (not the session cwd), a
+#     single named probe through the wrapper stays ALLOWED, and a full run
+#     blocks. A runner mention inside a payload word (a `bash -c` string the
+#     lexer cannot open) is judged as text against the wrapper's own cwd and
+#     can over-block (an echo naming the runner inside one word; the bypass
+#     covers it). Wrappers: `long-job` by default — seyag's own job runner;
+#     extend with SYG_LOCAL_SUITE_JOB_WRAPPERS (e.g. a repo's own job runner).
 #
 # ALLOWED: the runner WITH probe names or globs (`tests/run fleet-check`,
 # `tests/run 'cloud-*'`) — the local single-probe canary; a SUBSET selection —
@@ -36,8 +39,9 @@
 # entry point itself.
 #
 # RUNNERS: `tests/run` and `tests/run-probes.sh` by default; SYG_LOCAL_SUITE_RUNNERS
-# EXTENDS the set per repo (colon- or comma-separated, repo-root-relative
-# paths). Deliberately NOT matched: bare program names from other ecosystems
+# names extra runner paths (repo-root-relative or absolute, colon- or comma-
+# separated) that join the set, read wherever the variable is set (user
+# scope). Deliberately NOT matched: bare program names from other ecosystems
 # (`pytest`, `vitest`, `make test`, `pnpm test` — lossy-pipe-guard already
 # treats those as suites for pipe truncation); a variable-held runner and a
 # runner path assembled by substitution are not judged.
@@ -45,9 +49,10 @@
 # ACTIVATION: per repo, by the marker file — nothing to configure, and the
 # guard is inert everywhere else.
 #
-# BYPASS: SYG_ALLOW_LOCAL_FULL_SUITE=1 anywhere in the command text (the
-# bare name counts, so a job runner can carry it through its env passthrough,
-# e.g. `RUNNER run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- …`).
+# BYPASS: SYG_ALLOW_LOCAL_FULL_SUITE anywhere in the command text (the bare
+# name counts — even as NAME=0 or inside another value, a plain substring
+# match by intent, so a job runner can carry the name through its env
+# passthrough, e.g. `RUNNER run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- …`).
 #
 # WHERE COMMANDS ARE FOUND: lib/shell_state.walk, the same execution-order
 # walker as publish-gate and backlog-priority-guard (`cd X && tests/run`,
@@ -71,8 +76,8 @@
 # one env string at 128 KiB).
 #
 # ACCEPTED GAPS (not fixed here):
-#   - suite runners the runner list does not name: extend
-#     SYG_LOCAL_SUITE_RUNNERS per repo;
+#   - suite runners the runner list does not name: add them to
+#     SYG_LOCAL_SUITE_RUNNERS;
 #   - names fed to the runner on stdin (`… | xargs tests/run`) are judged as
 #     a full run: the stdin words are not lexed;
 #   - `cd tests && ./run` (a runner the list does not name under another
@@ -96,14 +101,17 @@ CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || CMD=""
 [ -n "$CMD" ] || exit 0
 
 # Bypass: a cloud outage, or a deliberate local full run. The bare name
-# counts so a job runner can carry it with --env.
+# counts — even as NAME=0 or inside another value, a plain substring match
+# by intent — so a job runner can carry it with --env.
 case "$CMD" in *SYG_ALLOW_LOCAL_FULL_SUITE*) exit 0 ;; esac
-# Cheap prefilter: nothing to judge without a default-runner mention. A
-# session whose SYG_LOCAL_SUITE_RUNNERS names other runners skips the
-# shortcut (the python judges every command then).
-if [ -z "${SYG_LOCAL_SUITE_RUNNERS:-}" ]; then
-  case "$CMD" in *tests/run*) ;; *) exit 0 ;; esac
-fi
+# Cheap prefilter: nothing to judge without a runner mention. The runners
+# SYG_LOCAL_SUITE_RUNNERS names join the default token, so the shortcut
+# survives the knob; a command mentioning none of them exits 0 before python.
+hit=
+for t in tests/run $(printf %s "${SYG_LOCAL_SUITE_RUNNERS:-}" | tr ',:' '  '); do
+  case "$CMD" in *"$t"*) hit=1; break ;; esac
+done
+[ -n "$hit" ] || exit 0
 
 CWD=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || CWD=""
 [ -n "$CWD" ] || CWD=$PWD
@@ -145,9 +153,10 @@ SELECTORS = {"--class", "--shard", "--only", "--filter", "--grep", "--for-diff"}
 # No-op flags: the runner would not run the suite at all.
 NOOPS = {"-h", "--help", "--dry-run", "--list", "--version"}
 # Value-taking flags that do NOT select a subset; their value word is
-# consumed (`-j 4` stays a full run).
-VALUE_FLAGS = {"-j", "--jobs", "--timeout", "--durations-out", "--out",
-               "--report", "--output", "--json"}
+# consumed (`-j 4` stays a full run). Only flags the default runners define:
+# a flag here swallows the following word, so anything else (an unknown
+# option, or a probe named after one) must not be listed.
+VALUE_FLAGS = {"-j", "--jobs", "--durations-out"}
 
 MARKER = posixpath.join(".claude", "cloud", "suite.md")
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -182,8 +191,13 @@ def runner_word(word):
 
 def mention(words):
     """True when any word names a runner outright or merely mentions one (a
-    quoted `bash -c` payload is a single word)."""
-    return any(runner_word(w) or any(r in w for r in RUNNERS) for w in words)
+    quoted `bash -c` payload is a single word). Path-boundary matching: a
+    shared prefix that is not a path or flag boundary does not count, so
+    `pytests/runner.py` and `tests/run_helpers` do not mention `tests/run`,
+    while `tests/run-probes.sh` mentions `tests/run`."""
+    return any(w == r or w.startswith(r + "/") or w.startswith(r + "-")
+               or ("/" + r + "/") in w or w.endswith("/" + r)
+               for w in words for r in RUNNERS)
 
 
 def full_run(words):
@@ -241,9 +255,30 @@ def judge(argv, state, ctx):
             if rest[j] == "--":
                 payload = rest[j + 1:]
                 break
-        if payload and mention(payload) and adopted(state.cwd or ""):
-            shown = payload[0][:40]
-            ctx.add(f"{name} run … -- {shown}…: the payload runs the suite locally")
+        if not payload:
+            return
+        # The payload is judged like a command line: its own runner word
+        # resolves the repo root adoption is judged on (not the session
+        # cwd), and the same full-vs-named rule applies — a single named
+        # probe through the wrapper stays local, a full run blocks. Fail
+        # open when the payload's root or marker cannot be resolved.
+        for j, w in enumerate(payload):
+            if runner_word(w):
+                root = runner_root(w, state.cwd or "")
+                if root is None or not adopted(root):
+                    return
+                is_full, _detail = full_run(payload[j + 1:])
+                if is_full:
+                    ctx.add(f"{name} run … -- {w[:40]}…: "
+                            "the payload runs the full suite locally")
+                return
+        # The runner only appears inside a payload word (a `bash -c` string
+        # the lexer cannot open): judged as text against the wrapper's own
+        # cwd — an accepted over-block, the bypass covers it.
+        tokens = [t for w in payload for t in w.split()]
+        if mention(tokens) and adopted(state.cwd or ""):
+            shown = next(t for t in tokens if mention([t]))[:40]
+            ctx.add(f"{name} run … -- {shown}…: the payload mentions the runner")
         return
 
     # A file-form shell prefix: `bash -eu tests/run` runs the runner file;
@@ -322,9 +357,9 @@ PYEOF
 cat >&2 <<EOF
 LOCAL SUITE GUARD — full suite on the local machine
 $RESULT
-This repo adopted cloud-first tests (.claude/cloud/suite.md): the full suite runs on the cloud VM, not here.
-  cloud-test              # run the suite at HEAD on the VM
-  cloud-test record RUN   # a green run becomes the push-gate stamp
+This repo adopted cloud-first tests (.claude/cloud/suite.md): the full suite runs on the repo's cloud runner, not here.
+  run the suite through this repo's cloud entry point (see .claude/cloud/suite.md)
+  a green run there becomes the push-gate stamp
 Single probes stay local: tests/run <probe-name> (--class/--shard-style subset selections too).
 If the cloud lane is down, prefix the command with SYG_ALLOW_LOCAL_FULL_SUITE=1
 (behind a job runner, pass the bare name through, e.g. its --env flag:
