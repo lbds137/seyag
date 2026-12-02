@@ -1,10 +1,11 @@
 ---
 id: TASK-13
 title: 'worker-sandbox/gate-sandbox: four non-blocking review lows'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-19T14:23:00Z'
-updated_date: '2026-11-20T02:21:00Z'
+updated_date: '2026-12-02T04:05:00Z'
 labels:
   - bin
 dependencies: []
