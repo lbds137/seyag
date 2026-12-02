@@ -671,4 +671,326 @@ j_one_null=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/week-pr
   && ok "one-reading null window: --points --json has five_hour_usable false and five_hour_absent true" \
   || bad "one-reading null window failed: $(jq -c '.points | {readings_used, five_hour_usable, five_hour_absent}' <<<"$j_one_null")"
 
+# --- Numeric UTC offsets + invalid timestamps (TASK-319) ---
+mkdir -p "$T/tz-projects/slugA"
+{ line tz1 2026-09-24T19:00:00Z 100 0 0
+  line tz2 2026-09-24T21:00:00Z 200 0 0
+} > "$T/tz-projects/slugA/s1.jsonl"
+run_tz() { env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/tz-projects" "$US" "$@"; }
+
+tz_txt=$(run_tz --since '2026-09-24T15:00-05:00')
+grep -qF "window: since 2026-09-24 20:00Z" <<<"$tz_txt" \
+  && ! grep -qF "15:00Z" <<<"$tz_txt" \
+  && ok "numeric UTC offset text output prints true UTC (20:00Z, not 15:00Z)" \
+  || bad "numeric UTC offset text output: $tz_txt"
+
+tz_json=$(run_tz --since '2026-09-24T15:00-05:00' --json)
+[ "$(jq -r '.since' <<<"$tz_json")" = "2026-09-24T20:00:00+00:00" ] \
+  && [ "$(jq -r '.total_weighted' <<<"$tz_json")" = "200" ] \
+  && ok "numeric UTC offset JSON since is canonical +00:00 and filters at 20:00Z (200)" \
+  || bad "numeric UTC offset JSON: $(jq -c '{since, total_weighted}' <<<"$tz_json")"
+
+tz_excl=$(run_tz --since '2026-09-24T15:00-05:00' --until '2026-09-24T22:30+02:00' --json | jq -r .total_weighted)
+tz_incl=$(run_tz --since '2026-09-24T15:00-05:00' --until '2026-09-24T23:30+02:00' --json | jq -r .total_weighted)
+[ "$tz_excl" = "0" ] && [ "$tz_incl" = "200" ] \
+  && ok "--until numeric UTC offset normalizes to UTC (22:30+02:00 excludes 21:00Z; 23:30+02:00 includes it)" \
+  || bad "--until numeric UTC offset failed: excl=$tz_excl incl=$tz_incl"
+
+tz_lowerz=$(run_tz --since '2026-09-24T20:00z' --json)
+[ "$(jq -r '.since' <<<"$tz_lowerz")" = "2026-09-24T20:00:00+00:00" ] \
+  && [ "$(jq -r '.total_weighted' <<<"$tz_lowerz")" = "200" ] \
+  && ok "lowercase trailing z timestamp parses cleanly to UTC" \
+  || bad "lowercase z failed: $(jq -c '{since, total_weighted}' <<<"$tz_lowerz")"
+
+err_bad_since=$(run_tz --since not-a-date 2>&1); rc=$?
+[ "$rc" = 2 ] && ! grep -q "Traceback" <<<"$err_bad_since" && grep -q "invalid --since timestamp" <<<"$err_bad_since" \
+  && ok "invalid --since exits 2 with clean stderr (no Traceback)" \
+  || bad "invalid --since failed (rc $rc): $err_bad_since"
+
+err_bad_until=$(run_tz --since 2026-09-24T20:00Z --until not-a-date 2>&1); rc=$?
+[ "$rc" = 2 ] && ! grep -q "Traceback" <<<"$err_bad_until" && grep -q "invalid --until timestamp" <<<"$err_bad_until" \
+  && ok "invalid --until exits 2 with clean stderr (no Traceback)" \
+  || bad "invalid --until failed (rc $rc): $err_bad_until"
+
+err_bad_probe=$(run_tz --since 2026-09-24T20:00Z --probe bad 2026-09-24T21:00Z 2>&1); rc=$?
+[ "$rc" = 2 ] && ! grep -q "Traceback" <<<"$err_bad_probe" && grep -q "invalid --probe timestamp" <<<"$err_bad_probe" \
+  && ok "invalid --probe exits 2 with clean stderr (no Traceback)" \
+  || bad "invalid --probe failed (rc $rc): $err_bad_probe"
+
+printf '{"type":"assistant","timestamp":"not-a-ts","requestId":"r-bad","message":{"id":"m-bad","model":"claude-sonnet-4-6","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n' >> "$T/tz-projects/slugA/s1.jsonl"
+printf '{"type":"assistant","timestamp":12345,"requestId":"r-bad2","message":{"id":"m-bad2","model":"claude-sonnet-4-6","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n' >> "$T/tz-projects/slugA/s1.jsonl"
+tz_badline=$(run_tz --since '2026-09-24T20:00Z' --json)
+[ "$(jq -r '[.total_weighted, .unparseable_lines] | join(",")' <<<"$tz_badline")" = "200,2" ] \
+  && ok "malformed JSONL timestamps are skipped and counted in unparseable_lines without crashing" \
+  || bad "malformed JSONL timestamps: $(jq -c '{total_weighted, unparseable_lines}' <<<"$tz_badline")"
+
+# --- --session ID prefix filter (TASK-319) ---
+mkdir -p "$T/sess-projects/slugA/s1/subagents" "$T/sess-projects/slugA/s0/subagents" \
+         "$T/sess-projects/slugA/sess-abc123/subagents" "$T/sess-projects/slugA/sess-xyz999" \
+         "$T/sess-projects/slugB/s1"
+line ss_s1_m 2026-09-24T02:00:00Z 50 0 0 > "$T/sess-projects/slugA/s1.jsonl"
+line ss_s1_sub 2026-09-24T02:01:00Z 0 2 0 > "$T/sess-projects/slugA/s1/subagents/agent-1.jsonl"
+line ss_s0_sub 2026-09-24T02:02:00Z 40 0 0 > "$T/sess-projects/slugA/s0/subagents/agent-0.jsonl"
+line ss_ab_m 2026-09-24T02:03:00Z 100 0 0 > "$T/sess-projects/slugA/sess-abc123.jsonl"
+line ss_ab_sub 2026-09-24T02:04:00Z 0 4 0 > "$T/sess-projects/slugA/sess-abc123/subagents/agent-a.jsonl"
+line ss_xy_m 2026-09-24T02:05:00Z 300 0 0 > "$T/sess-projects/slugA/sess-xyz999.jsonl"
+line ss_b_s1 2026-09-24T02:06:00Z 70 0 0 > "$T/sess-projects/slugB/s1.jsonl"
+line ss_b_s2 2026-09-24T02:07:00Z 90 0 0 > "$T/sess-projects/slugB/s2.jsonl"
+
+mkdir -p "$T/sess-state/claude-usage"
+{ rd 10.0 1790208000 10.0
+  rd 40.0 1790229600 40.0
+} > "$T/sess-state/claude-usage/readings.jsonl"
+run_sess() { env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/sess-projects" XDG_STATE_HOME="$T/sess-state" "$US" "$@"; }
+
+js_s1=$(run_sess --since 2026-09-24T01:00Z --session s1 --json)
+[ "$(jq -r '[.total_weighted, .main_weighted, .subagent_weighted, .files] | join(",")' <<<"$js_s1")" = "130,120,10,3" ] \
+  && ok "--session s1 counts s1.jsonl + s1/subagents across folders, excludes s0/s2/sess-*" \
+  || bad "--session s1 failed: $(jq -c '{total_weighted, main_weighted, subagent_weighted, files}' <<<"$js_s1")"
+
+js_pref=$(run_sess --since 2026-09-24T01:00Z --session sess-ab --json)
+[ "$(jq -r '[.total_weighted, .main_weighted, .subagent_weighted, .files] | join(",")' <<<"$js_pref")" = "120,100,20,2" ] \
+  && ok "--session sess-ab matches sess-abc123 main + subagents and excludes sess-xyz999" \
+  || bad "--session sess-ab failed: $(jq -c '{total_weighted, main_weighted, subagent_weighted, files}' <<<"$js_pref")"
+
+js_rep=$(run_sess --since 2026-09-24T01:00Z --session sess-ab --session sess-xy --json)
+[ "$(jq -r '[.total_weighted, .files] | join(",")' <<<"$js_rep")" = "420,3" ] \
+  && ok "repeatable --session sess-ab --session sess-xy counts both" \
+  || bad "repeatable --session failed: $(jq -c '{total_weighted, files}' <<<"$js_rep")"
+
+js_and=$(run_sess --since 2026-09-24T01:00Z --slug slugA --session s1 --json)
+[ "$(jq -r '[.total_weighted, .main_weighted, .subagent_weighted, .files] | join(",")' <<<"$js_and")" = "60,50,10,2" ] \
+  && ok "--slug slugA --session s1 intersects both filters" \
+  || bad "--slug + --session failed: $(jq -c '{total_weighted, main_weighted, subagent_weighted, files}' <<<"$js_and")"
+
+js_pts=$(run_sess --since 2026-09-24T01:00Z --until 2026-09-24T05:30Z --points --by-session --session s1 --json)
+[ "$(jq -r '(.points.by_session | keys | sort | join(",")) == "slugA/s1,slugB/s1"' <<<"$js_pts")" = true ] \
+  && [ "$(jq -r '([.points.by_session[]] | add) - 30 | if . < 0 then -. else . end < 0.05' <<<"$js_pts")" = true ] \
+  && ok "--points --by-session --session s1 reports only matching sessions summing to delta" \
+  || bad "--points --by-session --session s1 failed: $(jq -c .points.by_session <<<"$js_pts")"
+
+err_empty_sess=$(run_sess --since 2026-09-24T01:00Z --session "" 2>&1); rc=$?
+[ "$rc" = 2 ] && ! grep -q "Traceback" <<<"$err_empty_sess" && grep -q -- "--session cannot be empty" <<<"$err_empty_sess" \
+  && ok "empty --session exits 2 with clean stderr" \
+  || bad "empty --session failed (rc $rc): $err_empty_sess"
+
+# --session with --fit and --probe (reuses $RLOG_FIT 8-interval readings)
+mkdir -p "$T/sess-fit-projects/slugA/sess-abc123/subagents" "$T/sess-fit-projects/slugB"
+{ line o1 "$(iso 1790300400)" 2000000 0 0 text claude-opus-4-6
+  line h2 "$(iso 1790300700)" 10000000 0 0 text claude-haiku-4
+  line o4 "$(iso 1790301300)" 4000000 0 0 text claude-opus-4-6
+} > "$T/sess-fit-projects/slugA/sess-abc123.jsonl"
+line o3 "$(iso 1790301000)" 1000000 0 0 text claude-opus-4-6 > "$T/sess-fit-projects/slugA/sess-abc123/subagents/agent-1.jsonl"
+{ line h5 "$(iso 1790301600)" 10000000 0 0 text claude-haiku-4
+  line o8 "$(iso 1790302500)" 3000000 0 0 text claude-opus-4-6
+  line h8 "$(iso 1790302500)" 5000000 0 0 text claude-haiku-4
+} > "$T/sess-fit-projects/slugA/sess-xyz999.jsonl"
+{ line g1 "$(iso 1790300400)" 1000000 0 0 text glm-x
+  line h3 "$(iso 1790301000)" 5000000 0 0 text claude-haiku-4
+  line h4 "$(iso 1790301300)" 10000000 0 0 text claude-haiku-4
+} > "$T/sess-fit-projects/slugB/sess-abc999.jsonl"
+{ line o5 "$(iso 1790301600)" 2000000 0 0 text claude-opus-4-6
+  line o6 "$(iso 1790301900)" 6000000 0 0 text claude-opus-4-6
+  line h7 "$(iso 1790302200)" 20000000 0 0 text claude-haiku-4
+} > "$T/sess-fit-projects/slugB/sess-other.jsonl"
+
+run_sfit() { env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/sess-fit-projects" XDG_STATE_HOME="$T/fit-state" "$US" "$@"; }
+jsf_all=$(run_sfit --since "$START_WIN" --until "$END_WIN" --fit --json)
+jsf_sess=$(run_sfit --since "$START_WIN" --until "$END_WIN" --session sess-abc123 --fit --json)
+jsf_nofit=$(run_sfit --since "$START_WIN" --until "$END_WIN" --session sess-abc123 --json)
+[ "$(jq -S .fit <<<"$jsf_all")" = "$(jq -S .fit <<<"$jsf_sess")" ] \
+  && [ "$(jq -S '{total_weighted, files, usage_lines}' <<<"$jsf_sess")" = "$(jq -S '{total_weighted, files, usage_lines}' <<<"$jsf_nofit")" ] \
+  && ok "--session with --fit: fit is byte-identical to unfiltered --fit; report fields match non---fit" \
+  || bad "--session with --fit mismatch"
+
+jsf_probe=$(run_sfit --since "$START_WIN" --until "$END_WIN" --probe "$P_START" "$P_END" --session sess-abc123 --json)
+s_run_est=$(jq -r '.probe.run.estimate_total' <<<"$jsf_probe")
+jsf_probe_both=$(run_sfit --since "$START_WIN" --until "$END_WIN" --probe "$P_START" "$P_END" --session sess-abc --json)
+sb_run_est=$(jq -r '.probe.run.estimate_total' <<<"$jsf_probe_both")
+jsf_probe_and=$(run_sfit --since "$START_WIN" --until "$END_WIN" --probe "$P_START" "$P_END" --slug slugA --session sess-abc --json)
+sand_run_est=$(jq -r '.probe.run.estimate_total' <<<"$jsf_probe_and")
+awk -v e1="$s_run_est" -v e2="$sb_run_est" -v e3="$sand_run_est" \
+  'BEGIN { exit !(e1 >= 4.05 && e1 <= 4.95 && e2 >= 5.5 && e2 <= 6.5 && e3 >= 4.05 && e3 <= 4.95) }' \
+  && ok "--probe with --session (and --slug + --session) scopes probe.run accurately (4.5 / 6.0 / 4.5 pts)" \
+  || bad "--probe with --session failed: e1=$s_run_est e2=$sb_run_est e3=$sand_run_est"
+
+out_sfit_only=$(run_sfit --since "$START_WIN" --until "$END_WIN" --session sess-abc123 --fit)
+grep -qF "note: --fit uses all sessions (ignoring --session for the fit)" <<<"$out_sfit_only" \
+  && ! grep -qF "ignoring --slug for the fit" <<<"$out_sfit_only" \
+  && ok "--session with --fit prints the --session note" \
+  || bad "--session --fit text note failed: $out_sfit_only"
+
+out_sfit_both=$(run_sfit --since "$START_WIN" --until "$END_WIN" --slug slugA --session sess-abc123 --probe "$P_START" "$P_END")
+grep -qF "note: --fit uses all sessions (ignoring --session for the fit)" <<<"$out_sfit_both" \
+  && grep -qF "note: --fit uses all project folders (ignoring --slug for the fit)" <<<"$out_sfit_both" \
+  && ok "--slug + --session with --probe preserves both fit notes" \
+  || bad "--slug + --session --probe notes failed: $out_sfit_both"
+
+# --- Symlinked transcript dirs + cycle safety (TASK-319) ---
+EXT="$T/ext-store"
+PSYM="$T/sym-projects"
+mkdir -p "$EXT/ext-proj" "$EXT/ext-sess/subagents" "$EXT/ext-sub" "$EXT/ext-mined" "$EXT/shared-sess/subagents"
+mkdir -p "$PSYM/slugSym/s_real" "$PSYM/slugSym/cycA" "$PSYM/slugSym/cycB" "$PSYM/slugDia"
+
+line sm1 2026-09-24T02:00:00Z 10 0 0 > "$EXT/ext-proj/s_ext.jsonl"
+line sm2 2026-09-24T02:01:00Z 20 0 0 > "$EXT/ext-sess/subagents/agent-s.jsonl"
+line sm3 2026-09-24T02:02:00Z 30 0 0 > "$EXT/ext-sub/agent-sub.jsonl"
+line sm4 2026-09-24T02:03:00Z 40 0 0 > "$EXT/ext-file.jsonl"
+line sm_mined 2026-09-24T02:04:00Z 9999 0 0 > "$EXT/ext-mined/ignored.jsonl"
+line sm5 2026-09-24T02:05:00Z 50 0 0 > "$EXT/shared-sess/subagents/agent-d.jsonl"
+
+ln -s "$EXT/ext-proj" "$PSYM/projLink"
+ln -s "$EXT/ext-sess" "$PSYM/slugSym/slink"
+ln -s "$EXT/ext-sub" "$PSYM/slugSym/s_real/subagents"
+ln -s "$EXT/ext-file.jsonl" "$PSYM/slugSym/sfile.jsonl"
+ln -s "$EXT/ext-mined" "$PSYM/slugSym/mined-corpus"
+ln -s "$PSYM/slugSym" "$PSYM/slugSym/loop_parent"
+ln -s "$PSYM/slugSym/cycB" "$PSYM/slugSym/cycA/to_b"
+ln -s "$PSYM/slugSym/cycA" "$PSYM/slugSym/cycB/to_a"
+ln -s "$T/no-such-dir" "$PSYM/slugSym/dangling_dir"
+ln -s "$T/no-such-file.jsonl" "$PSYM/slugSym/dangling_file.jsonl"
+ln -s "$T/no-such-proj" "$PSYM/danglingProj"
+ln -s "$EXT/shared-sess" "$PSYM/slugDia/d1"
+ln -s "$EXT/shared-sess" "$PSYM/slugDia/d2"
+
+run_sym() { env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$PSYM" "$US" "$@"; }
+jsym=$(run_sym --since 2026-09-24T01:00Z --json); rc=$?
+[ "$rc" = 0 ] \
+  && [ "$(jq -r '[.total_weighted, .main_weighted, .subagent_weighted, .by_slug.projLink, .by_slug.slugSym, .by_slug.slugDia] | join(",")' <<<"$jsym")" = "150,50,100,10,90,50" ] \
+  && ok "symlinked project/session/subagents/file swept with right scope & slug, mined-corpus skipped, cycles & dangling safe" \
+  || bad "symlink sweep failed (rc $rc): $(jq -c '{total_weighted, main_weighted, subagent_weighted, by_slug}' <<<"$jsym")"
+
+jsym_slink=$(run_sym --since 2026-09-24T01:00Z --session slink --json)
+jsym_sreal=$(run_sym --since 2026-09-24T01:00Z --session s_real --json)
+jsym_sfile=$(run_sym --since 2026-09-24T01:00Z --session sfile --json)
+jsym_sext=$(run_sym --since 2026-09-24T01:00Z --session s_ext --json)
+jsym_d2=$(run_sym --since 2026-09-24T01:00Z --slug slugDia --session d2 --json)
+[ "$(jq -r '[.total_weighted, .subagent_weighted] | join(",")' <<<"$jsym_slink")" = "20,20" ] \
+  && [ "$(jq -r '[.total_weighted, .subagent_weighted] | join(",")' <<<"$jsym_sreal")" = "30,30" ] \
+  && [ "$(jq -r '[.total_weighted, .main_weighted] | join(",")' <<<"$jsym_sfile")" = "40,40" ] \
+  && [ "$(jq -r '[.total_weighted, .main_weighted] | join(",")' <<<"$jsym_sext")" = "10,10" ] \
+  && [ "$(jq -r '[.total_weighted, .subagent_weighted] | join(",")' <<<"$jsym_d2")" = "50,50" ] \
+  && ok "symlinked entries attribute to exact lexical session & scope (including sibling diamond d2)" \
+  || bad "symlink session attribution failed"
+
+# --- Timestamp, mode-contract, and symlink hardening probes ---
+# 1. Timestamp overflow, date+offset ambiguity, falsey timestamps, non-dict JSONL lines
+err_ovf_since=$(run_tz --since '9999-12-31T23:59:59-01:00' 2>&1); rc=$?
+[ "$rc" = 2 ] && ! grep -q "Traceback" <<<"$err_ovf_since" && grep -q "invalid --since timestamp" <<<"$err_ovf_since" \
+  && ok "overflow --since (9999-12-31T23:59:59-01:00) exits 2 with clean stderr" \
+  || bad "overflow --since failed (rc $rc): $err_ovf_since"
+
+err_date_off=$(run_tz --since '2026-09-24+02:00' 2>&1); rc=$?
+[ "$rc" = 2 ] && ! grep -q "Traceback" <<<"$err_date_off" && grep -q "invalid --since timestamp" <<<"$err_date_off" \
+  && ok "date-only + offset --since (2026-09-24+02:00) exits 2 with clean stderr" \
+  || bad "date-only + offset --since failed (rc $rc): $err_date_off"
+
+err_double_tz=$(run_tz --since '2026-09-24T20:00+02:00Z' 2>&1); rc=$?
+[ "$rc" = 2 ] && ! grep -q "Traceback" <<<"$err_double_tz" && grep -q "invalid --since timestamp" <<<"$err_double_tz" \
+  && ok "double offset --since (2026-09-24T20:00+02:00Z) exits 2 with clean stderr" \
+  || bad "double offset --since failed (rc $rc): $err_double_tz"
+
+err_basic_off=$(run_tz --since '20260924+02:00' 2>&1); rc=$?
+[ "$rc" = 2 ] && ! grep -q "Traceback" <<<"$err_basic_off" && grep -q "invalid --since timestamp" <<<"$err_basic_off" \
+  && ok "basic date + offset --since (20260924+02:00) exits 2 with clean stderr" \
+  || bad "basic date + offset --since failed (rc $rc): $err_basic_off"
+
+err_date_z=$(run_tz --since '2026-09-24Z' 2>&1); rc=$?
+[ "$rc" = 2 ] && ! grep -q "Traceback" <<<"$err_date_z" && grep -q "invalid --since timestamp" <<<"$err_date_z" \
+  && ok "date-only + Z --since (2026-09-24Z) exits 2 with clean stderr" \
+  || bad "date-only + Z --since failed (rc $rc): $err_date_z"
+
+mkdir -p "$T/tz-edge-projects/slugA"
+{ line tze1 2026-09-24T21:00:00Z 200 0 0
+  printf '{"type":"assistant","timestamp":"0001-01-01T00:00:00+01:00","requestId":"r-ovf","message":{"id":"m-ovf","model":"claude-sonnet-4-6","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n'
+  printf '{"type":"assistant","timestamp":"","requestId":"r-empty","message":{"id":"m-empty","model":"claude-sonnet-4-6","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n'
+  printf '{"type":"assistant","timestamp":0,"requestId":"r-zero","message":{"id":"m-zero","model":"claude-sonnet-4-6","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n'
+  printf '{"type":"assistant","timestamp":false,"requestId":"r-false","message":{"id":"m-false","model":"claude-sonnet-4-6","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n'
+  printf '{"type":"assistant","timestamp":"20260924+02:00","requestId":"r-basic-off","message":{"id":"m-basic-off","model":"claude-sonnet-4-6","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n'
+  printf '{"type":"assistant","timestamp":"2026-09-24Z","requestId":"r-date-z","message":{"id":"m-date-z","model":"claude-sonnet-4-6","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n'
+  printf '["usage"]\n'
+} > "$T/tz-edge-projects/slugA/s1.jsonl"
+tz_edge=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/tz-edge-projects" "$US" --since '2026-09-24T20:00Z' --json)
+[ "$(jq -r '[.total_weighted, .unparseable_lines] | join(",")' <<<"$tz_edge")" = "200,7" ] \
+  && ok "JSONL overflow, empty/zero/false/malformed-shape timestamps, and non-dict lines count in unparseable_lines without crashing (200,7)" \
+  || bad "JSONL timestamp/non-dict edge cases failed: $(jq -c '{total_weighted, unparseable_lines}' <<<"$tz_edge")"
+
+# 2. Mode-contract gaps: --no-dedupe --session, plain --points --session, --session=-dash, --session --json, --probe --session cross-session dup
+mkdir -p "$T/nd-sess-projects/slugA"
+{ line nd_dup 2026-09-24T02:00:00Z 100 0 0
+  line nd_dup 2026-09-24T02:00:00Z 100 0 0
+} > "$T/nd-sess-projects/slugA/s0.jsonl"
+{ line nd_dup 2026-09-24T02:00:00Z 10 2 0
+  line nd_dup 2026-09-24T02:00:00Z 10 6 0
+} > "$T/nd-sess-projects/slugA/s1.jsonl"
+js_nd=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/nd-sess-projects" "$US" --since 2026-09-24T01:00Z --no-dedupe --session s1 --json)
+[ "$(jq -r '[.total_weighted, .usage_lines, .messages_counted, .files] | join(",")' <<<"$js_nd")" = "60,2,2,1" ] \
+  && ok "--no-dedupe --session s1 counts exact raw total for s1 only (60, 2 lines, 1 file)" \
+  || bad "--no-dedupe --session s1 failed: $(jq -c '{total_weighted, usage_lines, messages_counted, files}' <<<"$js_nd")"
+
+js_pts_plain=$(run_sess --since 2026-09-24T01:00Z --until 2026-09-24T05:30Z --points --session s1 --json)
+[ "$(jq -r '(.points | has("by_session") | not) and ((.points.by_slug | keys | sort | join(",")) == "slugA,slugB") and ((([.points.by_slug[]] | add) - .points.weekly_delta | if . < 0 then -. else . end) < 0.05)' <<<"$js_pts_plain")" = true ] \
+  && ok "plain --points --session s1: .points.by_slug shares sum to weekly_delta without by_session" \
+  || bad "plain --points --session s1 failed: $(jq -c '.points | {weekly_delta, by_slug, has_by_session: has("by_session")}' <<<"$js_pts_plain")"
+
+mkdir -p "$T/dash-sess-projects/slugA"
+line dm1 2026-09-24T02:00:00Z 33 0 0 > "$T/dash-sess-projects/slugA/-dash-1.jsonl"
+line dm2 2026-09-24T02:00:00Z 99 0 0 > "$T/dash-sess-projects/slugA/other.jsonl"
+js_dash=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/dash-sess-projects" "$US" --since 2026-09-24T01:00Z --session=-dash --json)
+[ "$(jq -r '[.total_weighted, .files] | join(",")' <<<"$js_dash")" = "33,1" ] \
+  && ok "--session=-dash matches dash-leading session id -dash-1 (33, 1 file)" \
+  || bad "--session=-dash failed: $(jq -c '{total_weighted, files}' <<<"$js_dash")"
+
+err_sess_missing=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/dash-sess-projects" "$US" --since 2026-09-24T01:00Z --session --json 2>&1); rc=$?
+[ "$rc" = 2 ] && ! grep -q "Traceback" <<<"$err_sess_missing" && grep -q -- "--session" <<<"$err_sess_missing" \
+  && ok "--session --json exits 2 (does not swallow --json as session value)" \
+  || bad "--session --json failed (rc $rc): $err_sess_missing"
+
+mkdir -p "$T/probe-dup-projects/slugA" "$T/probe-dup-projects/slugB"
+{ line o1 "$(iso 1790300400)" 2000000 0 0 text claude-opus-4-6
+  line h2 "$(iso 1790300700)" 10000000 0 0 text claude-haiku-4
+  line h5 "$(iso 1790301600)" 10000000 0 0 text claude-haiku-4
+  line o8 "$(iso 1790302500)" 3000000 0 0 text claude-opus-4-6
+  line h8 "$(iso 1790302500)" 5000000 0 0 text claude-haiku-4
+} > "$T/probe-dup-projects/slugA/s0.jsonl"
+{ line o1 "$(iso 1790300400)" 2000000 0 0 text claude-opus-4-6
+  line o3 "$(iso 1790301000)" 1000000 0 0 text claude-opus-4-6
+  line o4 "$(iso 1790301300)" 4000000 0 0 text claude-opus-4-6
+} > "$T/probe-dup-projects/slugA/s1.jsonl"
+cp "$PF/slugB/s.jsonl" "$T/probe-dup-projects/slugB/s.jsonl"
+jp_dup=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/probe-dup-projects" XDG_STATE_HOME="$T/fit-state" \
+         "$US" --since "$START_WIN" --until "$END_WIN" --probe "$P_START" "$P_END" --session s1 --json)
+dup_all_opus=$(jq -r '.probe.all.spend_M.opus' <<<"$jp_dup")
+dup_run_opus=$(jq -r '.probe.run.spend_M.opus' <<<"$jp_dup")
+dup_run_est=$(jq -r '.probe.run.estimate_total' <<<"$jp_dup")
+dup_tw=$(jq -r '.total_weighted' <<<"$jp_dup")
+awk -v a="$dup_all_opus" -v r="$dup_run_opus" -v e="$dup_run_est" -v tw="$dup_tw" \
+  'BEGIN { exit !(a == 7.0 && r == 7.0 && tw == 7000000 && e >= 3.15 && e <= 3.85) }' \
+  && ok "--probe --session s1 cross-session dup: probe.all dedupes globally (7.0M) while probe.run still includes s1 reply (7.0M, ~3.5 pts)" \
+  || bad "--probe --session cross-session dup failed (all_opus=$dup_all_opus run_opus=$dup_run_opus run_est=$dup_run_est tw=$dup_tw)"
+
+# 3. Symlink hardening: .files count, top-level mined-corpus (real dir + symlink), back_to_root & self_root under timeout 10
+[ "$(jq -r '.files' <<<"$jsym")" = "6" ] \
+  && ok "symlink sweep reports exact pre-dedupe .files count (6)" \
+  || bad "symlink sweep .files count: $(jq -r '.files' <<<"$jsym")"
+
+mkdir -p "$PSYM/mined-corpus"
+line sm_top_mined 2026-09-24T02:06:00Z 8888 0 0 > "$PSYM/mined-corpus/ignored.jsonl"
+ln -s "$PSYM" "$PSYM/slugSym/back_to_root"
+ln -s "$PSYM" "$PSYM/self_root"
+jsym_hard=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$PSYM" "$US" --since 2026-09-24T01:00Z --json); rc=$?
+[ "$rc" = 0 ] \
+  && [ "$(jq -r '[.files, .total_weighted, .main_weighted, .subagent_weighted, .by_slug.projLink, .by_slug.slugSym, .by_slug.slugDia, (.by_slug | has("mined-corpus")), (.by_slug | has("self_root"))] | join(",")' <<<"$jsym_hard")" = "6,150,50,100,10,90,50,false,false" ] \
+  && ok "symlink hardening (timeout 10): top-level mined-corpus dir, back_to_root, and self_root skipped with exact .files=6 and no cross-attribution" \
+  || bad "symlink hardening failed (rc $rc): $(jq -c '{files, total_weighted, main_weighted, subagent_weighted, by_slug}' <<<"$jsym_hard")"
+
+mkdir -p "$T/sym-mined-link"
+ln -s "$EXT/ext-proj" "$T/sym-mined-link/projLink"
+ln -s "$EXT/ext-mined" "$T/sym-mined-link/mined-corpus"
+jsym_mlink=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/sym-mined-link" "$US" --since 2026-09-24T01:00Z --json); rc=$?
+[ "$rc" = 0 ] \
+  && [ "$(jq -r '[.files, .total_weighted, (.by_slug | has("mined-corpus"))] | join(",")' <<<"$jsym_mlink")" = "1,10,false" ] \
+  && ok "symlink hardening: top-level mined-corpus symlink skipped (files=1, total=10)" \
+  || bad "top-level mined-corpus symlink failed (rc $rc): $(jq -c '{files, total_weighted, by_slug}' <<<"$jsym_mlink")"
+
 exit $fail
