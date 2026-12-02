@@ -253,6 +253,30 @@ if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
 else
   bad "whitespace-only SYG_PICK_CMD: expected no pick line" "$OUT"
 fi
+runenv startup "$TMP/rules-linked" SYG_PICK_CMD=$' \t\v\f'
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "ASCII-whitespace-only SYG_PICK_CMD: ignored (matches handoff-pick-check)"
+else
+  bad "ASCII-whitespace-only SYG_PICK_CMD: expected no pick line" "$OUT"
+fi
+EM_SPACE=$(printf '\xe2\x80\x83')
+EM_PICK_LINE='Pick command: at a finished unit, once the handoff is on disk, run `'"$EM_SPACE"' clear|compact|keep` as the last Bash call and leave the pick out of the reply (mention it only if the command fails).'
+runenv startup "$TMP/rules-linked" LC_ALL=C SYG_PICK_CMD="$EM_SPACE"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$EM_PICK_LINE")" ]; then
+  ok "SYG_PICK_CMD U+2003 under LC_ALL=C: not treated as blank, advertises pick line"
+else
+  bad "SYG_PICK_CMD U+2003 under LC_ALL=C: expected version line + pick line" "$OUT"
+fi
+if LC_ALL=C.UTF-8 bash -c 'case "$1" in *[![:space:]]*) exit 1 ;; *) exit 0 ;; esac' _ "$EM_SPACE" 2>/dev/null; then
+  runenv startup "$TMP/rules-linked" LC_ALL=C.UTF-8 SYG_PICK_CMD="$EM_SPACE"
+  if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$EM_PICK_LINE")" ]; then
+    ok "SYG_PICK_CMD U+2003 under LC_ALL=C.UTF-8: not treated as blank, advertises pick line"
+  else
+    bad "SYG_PICK_CMD U+2003 under LC_ALL=C.UTF-8: expected version line + pick line" "$OUT"
+  fi
+else
+  ok "SYG_PICK_CMD U+2003 under LC_ALL=C.UTF-8 (skipped: C.UTF-8 does not classify U+2003 as [:space:])"
+fi
 
 # SYG_TASK_CLAIM_CMD (the backlog task-claim command) appends before SYG_PICK_CMD, on startup and compact.
 CLAIM_LINE='Task claims: claim a backlog task by running `claim-task <task id>` from the repository instead of a CLI edit; exit 0 is the claim, any other exit is no claim.'

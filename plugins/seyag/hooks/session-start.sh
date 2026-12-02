@@ -231,9 +231,10 @@ case "$SOURCE" in
 }SYG_CARRIED_LOWS_FILE ignored (must be a single-line repo-relative path with no .. segments, control chars, leading/trailing spaces, or backticks); using default \`docs/local/next-pr-lows.md\` relative to the main checkout."
       fi
     fi
+    # Matches handoff-pick-check's ASCII whitespace set (strip(" \t\n\r\v\f")).
     case "${SYG_PICK_CMD:-}" in
       '' | *$'\n'* | *$'\r'*) ;;
-      *[![:space:]]*)
+      *[!' '$'\t'$'\v'$'\f']*)
         TEXT="${TEXT:+$TEXT
 }Pick command: at a finished unit, once the handoff is on disk, run \`$SYG_PICK_CMD clear|compact|keep\` as the last Bash call and leave the pick out of the reply (mention it only if the command fails)."
         ;;
