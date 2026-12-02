@@ -5,9 +5,9 @@ title: >-
   move out)
 status: In Progress
 assignee:
-  - Seyag A
+  - Seyag
 created_date: '2026-11-30T21:47:00Z'
-updated_date: '2026-12-01T22:51:00Z'
+updated_date: '2026-12-02T00:22:00Z'
 labels:
   - claude-role
   - rules
