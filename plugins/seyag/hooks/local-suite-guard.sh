@@ -1,11 +1,16 @@
 #!/bin/bash
-# PreToolUse:Bash hook (seyag plugin): in a repo that adopted cloud-first tests
-# (.claude/cloud/suite.md exists above the runner's repo root), refuse to run
-# the full test suite on the local machine. The ruling it enforces is the
+# PreToolUse:Bash hook (seyag plugin): refuse to run the full test suite on
+# the local machine in a repo that adopted cloud-first tests. The presence of
+# .claude/cloud/suite.md above the runner's repo root MEANS the repo adopted
+# cloud-first — full local runs are refused; the marker is the only
+# configuration. The ruling it enforces is the
 # adopter's: once a repo's suite is cloud-green, full suites and gate runs go
 # through the repo's cloud entry point (see .claude/cloud/suite.md; a green
 # run there becomes the push-gate stamp), and the local machine stops loading
-# for nothing. Single probes stay local by design.
+# for nothing. Single probes stay local by design, and a cloud VM session is
+# exempt (CLAUDE_CODE_REMOTE=true, the repo's established cloud-session
+# signal): the ruling bans LOCAL suite loading, so the cloud VM's own suite
+# launch must not block itself.
 #
 # WHAT IT BLOCKS (exit 2, message on stderr), per command:
 #   - the suite runner with no probe-name arguments — the full suite. The
@@ -24,10 +29,13 @@
 #     judged with the same full-vs-named rule: the payload's own runner word
 #     resolves the repo root adoption is judged on (not the session cwd), a
 #     single named probe through the wrapper stays ALLOWED, and a full run
-#     blocks. A runner mention inside a payload word (a `bash -c` string the
-#     lexer cannot open) is judged as text against the wrapper's own cwd and
-#     can over-block (an echo naming the runner inside one word; the bypass
-#     covers it). Wrappers: `long-job` by default — seyag's own job runner;
+#     blocks. A runner mention inside a payload can OVER-BLOCK, and the
+#     bypass covers it: a runner word at any payload position, even as an
+#     argument to another command (`run j -- echo tests/run` — the runner
+#     word reads as the payload's runner with nothing named after it), and
+#     a runner inside one payload word (a `bash -c` string the lexer
+#     cannot open), judged as text against the wrapper's own cwd.
+#     Wrappers: `long-job` by default — seyag's own job runner;
 #     extend with SYG_LOCAL_SUITE_JOB_WRAPPERS (e.g. a repo's own job runner).
 #
 # ALLOWED: the runner WITH probe names or globs (`tests/run fleet-check`,
@@ -81,8 +89,9 @@
 #   - names fed to the runner on stdin (`… | xargs tests/run`) are judged as
 #     a full run: the stdin words are not lexed;
 #   - `cd tests && ./run` (a runner the list does not name under another
-#     path), and a glob-only selection that still runs everything
-#     (`tests/run '*'`) reads as a named canary;
+#     path), a glob-only selection that still runs everything
+#     (`tests/run '*'`), and `--shard 1/1` (a subset flag whose value is
+#     the whole suite) each read as a named canary / subset;
 #   - job-runner-shaped wrappers other than the wrapper list's names, wrapper
 #     scripts and child processes running the suite out of sight of the
 #     command text, suite invocations inside `script -c` / `flock -c` /
@@ -104,6 +113,12 @@ CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || CMD=""
 # counts — even as NAME=0 or inside another value, a plain substring match
 # by intent — so a job runner can carry it with --env.
 case "$CMD" in *SYG_ALLOW_LOCAL_FULL_SUITE*) exit 0 ;; esac
+# Cloud sessions are exempt: the ruling bans LOCAL suite loading, and the
+# cloud VM's own suite launch (which loads this plugin like any session)
+# must not block itself. CLAUDE_CODE_REMOTE=true is the repo's established
+# cloud-session signal (.claude/cloud/setup.sh refuses without it;
+# .claude/hooks/cloud-gate.sh no-ops without it).
+[ "${CLAUDE_CODE_REMOTE:-}" = true ] && exit 0
 # Cheap prefilter: nothing to judge without a runner mention. The runners
 # SYG_LOCAL_SUITE_RUNNERS names join the default token, so the shortcut
 # survives the knob; a command mentioning none of them exits 0 before python.
@@ -360,7 +375,7 @@ $RESULT
 This repo adopted cloud-first tests (.claude/cloud/suite.md): the full suite runs on the repo's cloud runner, not here.
   run the suite through this repo's cloud entry point (see .claude/cloud/suite.md)
   a green run there becomes the push-gate stamp
-Single probes stay local: tests/run <probe-name> (--class/--shard-style subset selections too).
+Single probes stay local: run the probe file directly, or through the runner's subset selection (--class/--shard-style).
 If the cloud lane is down, prefix the command with SYG_ALLOW_LOCAL_FULL_SUITE=1
 (behind a job runner, pass the bare name through, e.g. its --env flag:
 RUNNER run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- …).
