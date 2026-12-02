@@ -129,6 +129,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_ROLE_CONTEXT_LINE` | unset | One line claude-role prints first at session start (hook mode), before the role file and even for a headless or task run. Empty prints nothing. | `bin/claude-role` | user + project |
 | `SYG_ROLE_DIR` | ``${XDG_DATA_HOME:-$HOME/.local/share}/seyag/roles`` | Directory of role files (one <project folder>.md each) read and written by claude-role and driver-clone; driver-retire reads the lane's file and archives it. | `bin/claude-role`, `bin/driver-clone`, `bin/driver-retire` | user only |
 | `SYG_ROLE_HEADLESS_ROUTES` | unset | Whitespace- or comma-separated route preset names that only headless runs may use; claude-role --set route=NAME refuses them for a role session. | `bin/claude-role` | user + project |
+| `SYG_ROLE_NOTE_MAX_AGE_DAYS` | `7` | Age threshold in days (non-negative integer; 0 or empty disables) past which claude-role writes auto-archive dated Handoff --note bullets into archive/<stem>-handoff-archive-<date>.md. | `bin/claude-role` | user + project |
 | `SYG_ROLE_PREAMBLE_FILE` | unset | Template file for the instruction block claude-role prints at session start; the placeholders {role}, {path}, {needs} and {in_person} are replaced literally. Unset, empty or unreadable means the built-in text. | `bin/claude-role` | user only |
 | `SYG_ROLE_WORKER_BRANCHES` | ``worktree-agent-*`` | Comma- or whitespace-separated branch name patterns (shell wildcards): claude-role hook mode skips the role in a linked worktree on a matching branch. Unset is the default; set to the empty string, never skip. | `bin/claude-role` | user + project |
 | `SYG_ROUTE_SHOW_CMD` | unset | Command (bash -c, the name as its argument) claude-role --set route=NAME runs to check a route preset exists; nonzero refuses the route. Unset means only the name shape is checked. | `bin/claude-role` | user only |
@@ -384,7 +385,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_RELAY_RULING_SHELL_TIMEOUT` | `bin/relay-ruling` | Test seam: seconds relay-ruling waits for its bash -lc command-word check before refusing (a non-positive or non-number value means 20). |
 | `SYG_RESOURCE_PSI_CPU` | `bin/resource-profile` | Test seam overriding the CPU pressure file resource-profile reads. |
 | `SYG_ROLE_HEADLESS` | `bin/claude-role` | Set to 1 by a launcher of headless runs: claude-role hook mode then prints a "not a role session" line and never the role file. |
-| `SYG_ROLE_NOW_EPOCH` | `bin/claude-role` | Test seam overriding the clock (epoch seconds) claude-role uses to decide which Next items are due. |
+| `SYG_ROLE_NOW_EPOCH` | `bin/claude-role` | Test seam overriding the clock (epoch seconds) claude-role uses for due Next items and Handoff note age. |
 | `SYG_ROLE_TASK` | `bin/claude-role` | Set by a launcher of a named task session: claude-role hook mode then prints the task name and a "not a role session" line and never the role file. |
 | `SYG_ROUTE_CHECK_TIMEOUT` | `hooks/route-check.sh` | Test seam overriding the timeout in seconds (positive integer) for SYG_ROUTE_CHECK_CMD in route-check. |
 | `SYG_SESSION_LOG_POOL_MIN_BYTES` | `bin/session-log` | Test seam and tuning: total input bytes below which session-log grep scans files in-process instead of in a fork pool. |

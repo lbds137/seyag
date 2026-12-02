@@ -187,14 +187,16 @@ out=$("$DC" emptyr cr --name $'Wid\rget' 2>&1); rc=$?
   && ok "a CR in --name is refused, nothing cloned" || bad "CR in --name (rc $rc): $out"
 
 # A base role with CRLF line endings: the awk lookups strip the CR first, so its --- fences match,
-# the route is read, and the role: short name works with no names file.
+# the route is read, and the role: short name (distinct from --name) lands in the cloned role stub
+# when no names file is set.
 git clone -q "$T/origin.git" "$P/crlf" 2>/dev/null
-printf -- '---\r\nmetadata:\r\n  role: Crlf\r\n  route: "crlf-route"\r\n---\r\n' > "$R/crlf.md"
+printf -- '---\r\nmetadata:\r\n  role: CrlfBaseOnly\r\n  route: "crlf-route"\r\n---\r\n' > "$R/crlf.md"
 printf 'crlf\tCrlf Base\n' >> "$N"
-out=$("$DC" crlf b --name "Crlf B" --dry-run 2>&1); rc=$?
+out=$("$DC" crlf b --name "Other Lane" --dry-run 2>&1); rc=$?
 [ $rc = 0 ] && grep -q 'route: crlf-route' <<<"$out" && ok "a CRLF base role's route is read" || bad "CRLF route (rc $rc): $out"
-out=$(SYG_PROJECT_NAMES_FILE='' "$DC" crlf b --name "Crlf B" --dry-run 2>&1); rc=$?
-[ $rc = 0 ] && grep -qF 'Crlf' <<<"$out" && ok "a CRLF base role's role: short name works with no names file" || bad "CRLF role (rc $rc): $out"
+out=$(SYG_PROJECT_NAMES_FILE='' "$DC" crlf b --name "Other Lane" 2>&1); rc=$?
+[ $rc = 0 ] && grep -qF 'new lane of CrlfBaseOnly:' "$R/crlf-b.md" \
+  && ok "a CRLF base role's role: short name works with no names file" || bad "CRLF role (rc $rc): $out / $(cat "$R/crlf-b.md" 2>/dev/null)"
 
 # With no seam the role bin is the sibling claude-role: run from a folder that has a role file, the
 # trust bullet lands in that role's own in-person section.

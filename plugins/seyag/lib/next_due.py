@@ -27,7 +27,7 @@ def due_items(raw, now_ep):
         m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", lines[i])
         if m and not fence and not (m[1][0] == "`" and "`" in m[2]):
             fence = m[1]
-        elif m and fence and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not m[2].strip():
+        elif m and fence and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not m[2].strip(" \t"):
             fence = ""
         elif not fence:
             unfenced.add(i)

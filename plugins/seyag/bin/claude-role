@@ -40,11 +40,15 @@
 #   claude-role --next "TEXT" [--due DATE[ HH:MM]] [--file F]
 #                          # append "- TEXT" (or "- TEXT (due …)") to "## Next"
 #                          # Write verbs combine atomically, stamp updated, print N/10000 chars at
-#                          # session start (UTF-16 units), and past 10000 move the oldest stamped
-#                          # Handoff notes to archive/<stem>-handoff-archive-<YYYY-MM-DD>.md beside the role
-#                          # file (refusing --handoff FILE or when no notes are left).
-#                          # A stamped note is a bullet opening with a time stamp: bold **HH:MM:** or
-#                          # **MM-DD HH:MM:**, or the same without the ** and/or the MM-DD date.
+#                          # session start (UTF-16 units) with a stderr warning whenever the render
+#                          # exceeds 10000, auto-archive dated stamped Handoff notes older than
+#                          # $SYG_ROLE_NOTE_MAX_AGE_DAYS days (default 7; 0 or empty disables) on
+#                          # check-in/body writes (except --handoff FILE), and past 10000 move the
+#                          # oldest stamped Handoff notes to
+#                          # archive/<stem>-handoff-archive-<YYYY-MM-DD>.md beside the role file
+#                          # (refusing --handoff FILE or when no notes are left).
+#                          # A stamped note is a bullet opening with a time stamp: bold **HH:MM:**,
+#                          # **MM-DD HH:MM:**, or **YYYY-MM-DD HH:MM:**, or the same without **.
 #
 # Role files are $SYG_ROLE_DIR/<folder>.md (default ${XDG_DATA_HOME:-~/.local/share}/seyag/roles),
 # named after the project folder (the main checkout's name, so agent worktrees find it too).
@@ -53,10 +57,12 @@
 # start), SYG_ROLE_PREAMBLE_FILE (template for the instruction block; {role} {path} {needs}
 # {in_person} are replaced), SYG_NEEDS_OWNER_SECTION, SYG_IN_PERSON_SECTION, SYG_ROLE_CONTEXT_CMD
 # (prints [{folder,tokens,flagged,flag_at}] JSON for the board), SYG_ROUTE_SHOW_CMD,
-# SYG_ROLE_HEADLESS_ROUTES, SYG_ROLE_WORKER_BRANCHES (comma- or whitespace-separated branch globs;
-# a session in a linked worktree on a matching branch is not a role session; default
-# worktree-agent-*; set to the empty string to never skip). A launcher of headless runs sets
-# SYG_ROLE_HEADLESS=1; a launcher of a named task session sets SYG_ROLE_TASK=<name>.
+# SYG_ROLE_HEADLESS_ROUTES, SYG_ROLE_NOTE_MAX_AGE_DAYS (age threshold in days past which check-in
+# and body writes auto-archive dated Handoff notes; default 7, 0 or empty disables),
+# SYG_ROLE_WORKER_BRANCHES (comma- or whitespace-separated branch globs; a session in a linked
+# worktree on a matching branch is not a role session; default worktree-agent-*; set to the empty
+# string to never skip). A launcher of headless runs sets SYG_ROLE_HEADLESS=1; a launcher of a
+# named task session sets SYG_ROLE_TASK=<name>.
 
 set -u
 
@@ -134,8 +140,10 @@ FIELD_AWK_LIB='
 # readers use it to gate headings and items only, so a fenced block inside the selected section
 # still prints with the section's content. fm_skip() returns 1 for the YAML frontmatter block
 # (FNR == 1 "---" through the closing "---"), which the readers skip FIRST so an unclosed fence in
-# a frontmatter block scalar opens nothing (python's scan() reads only the body). No interval
-# expressions: "```+" style runs keep this portable across awk implementations.
+# a frontmatter block scalar opens nothing (python's scan() reads only the body). On unclosed
+# frontmatter, fm_skip() intentionally runs to EOF for read paths (returning no body sections),
+# whereas Python write paths refuse unclosed frontmatter. No interval expressions: "```+" style
+# runs keep this portable across awk implementations.
 # shellcheck disable=SC2016  # awk source: the single-quoted shell string is the point
 FENCE_AWK_LIB='
     function fence_skip(line,    run, rest) {
@@ -208,7 +216,7 @@ context_line() {
 IFS= read -r -d '' DEFAULT_PREAMBLE <<'EOF'
 [Role] You are the "{role}" session. Your role file is {path}; its contents follow.
 - At each checkpoint, run: claude-role --set status="…" holds="…" (stamps updated; never edit the frontmatter by hand). claude-role --note "…" adds a time-stamped Handoff line. Any clock time you write comes from `date`, never a guess.
-- Before a /clear, or when your context is getting large: rewrite Handoff and Next so a fresh session could continue from them alone (`claude-role --set --handoff FILE` swaps in a Handoff section you wrote to FILE). Every write prints the size against the 10000-character session-start limit; past it, the oldest time-stamped Handoff notes move to archive/<name>-handoff-archive-<date>.md beside the role file (a --handoff FILE rewrite is refused instead). `claude-role --size` shows headroom; `claude-role --next "…"` (`--due "YYYY-MM-DD HH:MM"`) appends a Next bullet.
+- Before a /clear, or when your context is getting large: rewrite Handoff and Next so a fresh session could continue from them alone (`claude-role --set --handoff FILE` swaps in a Handoff section you wrote to FILE). Every write prints the size against the 10000-character session-start limit; dated Handoff notes older than `$SYG_ROLE_NOTE_MAX_AGE_DAYS` days (default 7), or the oldest stamped notes past the limit, auto-archive to archive/<name>-handoff-archive-<date>.md beside the role file (a --handoff FILE rewrite over the limit is refused instead). `claude-role --size` shows headroom; `claude-role --next "…"` (`--due "YYYY-MM-DD HH:MM"`) appends a Next bullet.
 - After a fresh start or /clear, open with one line: your role and the next task. Then continue.
 - `claude-role --board` shows every role's status.
 - Anything waiting on the owner gets one bullet the turn it arises: `claude-role --need "what they do — what it unblocks"` (stamps the date; `--due YYYY-MM-DD` optional) writes "## {needs}"; add `--in-person` when they must be physically present, which writes "## {in_person}". `claude-role --need-done "words from the bullet"` deletes it once done.
@@ -600,23 +608,27 @@ if m and future_today(*m.groups()):
 
 # CommonMark fences: up to 3 spaces of indent, 3+ backticks or tildes. A backtick opener has no
 # backtick later on its line (else it's an inline span); a fence closes on a bare run of the
-# same character, at least as long as its opener. Returns (headings, unfenced_indices, unclosed).
+# same character, at least as long as its opener. Returns (headings, unfenced_indices, unclosed, fence_ends).
 def scan(seq):
-    found, unfenced, fence = [], set(), ""
+    found, unfenced, fence, fence_open, fence_ends = [], set(), "", None, {}
     for i, line in seq:
         m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
         if m and not fence and not (m[1][0] == "`" and "`" in m[2]):
             fence = m[1]
-        elif m and fence and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not m[2].strip():
+            fence_open = i
+        elif m and fence and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not m[2].strip(" \t"):
             fence = ""
+            fence_ends[fence_open] = i + 1
+            fence_open = None
         elif not fence:
             unfenced.add(i)
             if line.startswith("## "):
                 found.append(i)
-    return found, unfenced, bool(fence)
+    return found, unfenced, bool(fence), fence_ends
 
-def body_scan():
-    return scan((i, lines[i]) for i in range(end + 1, len(lines)))
+def body_scan(cur_lines=None):
+    src = lines if cur_lines is None else cur_lines
+    return scan((i, src[i]) for i in range(end + 1, len(src)))
 
 # Only writes that find a section need this; a checkpoint or a park must still get through.
 if (handoff_path or has_need or has_need_done or has_note or has_next) and body_scan()[2]:
@@ -640,7 +652,7 @@ if handoff_path:
     # Line-leading stamps only (the heading's parenthetical, a `- **MM-DD HH:MM` bullet): dated today
     # and later than now, they're guessed. A dated schedule mid-line ("opens 11-11 06:43") is fine.
     # Lines inside code fences are examples, not stamps.
-    _, new_unfenced, _ = scan(enumerate(new))
+    _, new_unfenced, _, _ = scan(enumerate(new))
     for k, l in enumerate(new):
         if k not in new_unfenced:
             continue
@@ -656,7 +668,7 @@ if handoff_path:
         sys.exit(f"claude-role --set: {handoff_path} holds a second `## ` section; the handoff is one section")
     if scan(enumerate(new))[2]:
         sys.exit(f"claude-role --set: {handoff_path} has an unclosed code fence, which would hide later sections; close it first")
-    heads, _, _ = body_scan()
+    heads, _, _, _ = body_scan()
     hand = [i for i in heads if is_handoff(lines[i])]
     if len(hand) > 1:
         sys.exit(f"claude-role --set: {path} has {len(hand)} Handoff sections; merge them by hand first")
@@ -674,7 +686,7 @@ if handoff_path:
     lines[start:stop] = new
 
 if has_next:
-    heads, _, _ = body_scan()
+    heads, _, _, _ = body_scan()
     nxt = [i for i in heads if is_next(lines[i])]
     next_line = f"- {next_text} (due {due_date})" if has_due else f"- {next_text}"
     if nxt:
@@ -697,7 +709,7 @@ if has_next:
         lines[pos:pos] = new_sec
 
 if has_note:
-    heads, _, _ = body_scan()
+    heads, _, _, _ = body_scan()
     hand = [i for i in heads if is_handoff(lines[i])]
     if len(hand) > 1:
         sys.exit(f"claude-role --note: {path} has {len(hand)} Handoff sections; merge them by hand first")
@@ -747,7 +759,7 @@ if has_need:
     else:
         bullet = f"- {need_text} (added {stamp[:10]})"
     target_hdr = inperson_hdr if has_deck else needs_hdr
-    heads, unfenced, _ = body_scan()
+    heads, unfenced, _, _ = body_scan()
     sec_hits = [i for i in heads if lines[i].rstrip(" \t") == target_hdr]
     if sec_hits:
         start = sec_hits[0]
@@ -787,7 +799,7 @@ if has_need:
         need_added = True
 
 if has_need_done:
-    heads, unfenced, _ = body_scan()
+    heads, unfenced, _, _ = body_scan()
     candidates = []
     for sec_hdr in (needs_hdr, inperson_hdr):
         for start in (i for i in heads if lines[i].rstrip(" \t") == sec_hdr):
@@ -864,6 +876,20 @@ stamp_growth = sum(u16(l) + 1 for l in stamp_inserts)
 
 now_ep = int(os.environ["SYG_ROLE_NOW_EPOCH"]) if os.environ.get("SYG_ROLE_NOW_EPOCH") else int(time.time())
 
+raw_max_age = os.environ.get("SYG_ROLE_NOTE_MAX_AGE_DAYS")
+if raw_max_age is None:
+    max_age_days = 7
+elif raw_max_age == "":
+    max_age_days = 0
+elif re.fullmatch(r"[0-9]{1,9}", raw_max_age):
+    max_age_days = int(raw_max_age)
+else:
+    preview = raw_max_age if len(raw_max_age) <= 40 else raw_max_age[:40] + "..."
+    sys.stderr.write(
+        f"claude-role: invalid SYG_ROLE_NOTE_MAX_AGE_DAYS {preview!r}; using default 7\n"
+    )
+    max_age_days = 7
+
 def rendered_u16(s):   # what the hook renders: the head, the "Due now" block, then the file
     return u16(head + due_lines(s, now_ep) + s)
 
@@ -871,67 +897,148 @@ text = "\n".join(lines)
 old_size = rendered_u16(raw)
 new_size = rendered_u16(text)
 guarded = bool({"status", "holds"} & values.keys() or handoff_path or has_need or has_note or has_next)
-NOTE_RE = re.compile(r"^- (?:\*\*)?(?:\d{2}-\d{2} )?\d{2}:\d{2}:(?:\*\*)?")   # bold/plain, dated or bare time; document order is age order (the tool appends) — never sort by the stamp
-arch_write = None
-if guarded and new_size > cap and new_size > old_size + stamp_growth and not handoff_path:
-    heads, unfenced, _ = body_scan()
-    hand = [i for i in heads if is_handoff(lines[i])]
-    if len(hand) == 1:
-        h_start = hand[0]
-        h_stop = next((i for i in heads if i > h_start), len(lines))
-        notes = []
-        i = h_start + 1
-        while i < h_stop:
-            if i in unfenced and NOTE_RE.match(lines[i]):
-                j = i + 1
-                while j < h_stop and lines[j][:1] in (" ", "\t") and lines[j].strip():
-                    j += 1
-                notes.append((i, j))
-                i = j
-            else:
-                i += 1
-        # Never move the note this call adds (--note inserts it last; compare the line, don't assume).
-        if has_note and notes and lines[notes[-1][0]] == note_line:
-            notes = notes[:-1]
-        cand_lines = list(lines)
-        moved_lines = []
-        moved_count = 0
-        offset = 0
-        for s_i, e_i in notes:
-            moved_lines.extend(lines[s_i:e_i])
-            del cand_lines[s_i - offset : e_i - offset]
-            offset += e_i - s_i
-            moved_count += 1
-            cand_text = "\n".join(cand_lines)
-            cand_size = rendered_u16(cand_text)
-            if cand_size <= cap:
-                lines = cand_lines
-                text = cand_text
-                new_size = cand_size
-                base = os.path.basename(path)
-                stem = base[:-3] if base.endswith(".md") else base
-                arch_base = f"{stem}-handoff-archive-{stamp[:10]}.md"
-                arch_path = os.path.join(os.path.dirname(path), "archive", arch_base)
-                arch_hdr = f"## Moved by claude-role {stamp} (oldest Handoff notes, verbatim, to fit the 10000 cap)"
-                if os.path.exists(arch_path):
-                    prev = open(arch_path, encoding="utf-8").read()
-                    prefix = prev.rstrip("\n") + "\n\n" if prev.strip() else ""
-                    arch_text = prefix + "\n".join([arch_hdr] + moved_lines) + "\n"
-                else:
-                    arch_text = "\n".join([f"# {stem} Handoff archive", "", arch_hdr] + moved_lines) + "\n"
-                arch_write = (arch_path, arch_text)
-                out_msgs.append(f"archived {moved_count} oldest Handoff notes to archive/{arch_base}")
-                break
+NOTE_RE = re.compile(
+    r"^- (?:\*\*)?(?:(?:(\d{4})-)?(\d{2})-(\d{2}) )?(\d{2}):(\d{2}):(?:\*\*)?"
+)   # bold/plain, YYYY-MM-DD/MM-DD or bare time; document order is age order (the tool appends) — never sort by the stamp
 
-if guarded and new_size > cap and new_size > old_size + stamp_growth:
-    heads, _, _ = body_scan()
+def parse_note_dt(m, now_dt):
+    if m.group(2) is None:
+        return None
+    yr = int(m.group(1)) if m.group(1) else None
+    mo, day, hh, mm = int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5))
+    if yr is not None:
+        try:
+            return datetime.datetime(yr, mo, day, hh, mm)
+        except ValueError:
+            return None
+    limit = now_dt + datetime.timedelta(days=1)
+    for y in range(now_dt.year + 1, max(0, now_dt.year - 9), -1):
+        try:
+            dt = datetime.datetime(y, mo, day, hh, mm)
+        except ValueError:
+            continue
+        if dt <= limit:
+            return dt
+    return None
+
+def handoff_notes(cur_lines):
+    heads, unfenced, unclosed, fence_ends = body_scan(cur_lines)
+    if unclosed:
+        return []
+    hand = [i for i in heads if is_handoff(cur_lines[i])]
+    if len(hand) != 1:
+        return []
+    h_start = hand[0]
+    h_stop = next((i for i in heads if i > h_start), len(cur_lines))
+    notes = []
+    i = h_start + 1
+    while i < h_stop:
+        if i in unfenced and NOTE_RE.match(cur_lines[i]):
+            j = i + 1
+            while j < h_stop:
+                if j in fence_ends:
+                    # Indented fence opening inside this note: consume exactly THIS fenced block
+                    # (opening fence, body incl. blank lines, closing fence). An immediately adjacent
+                    # 0-space top-level fence is checked on the next iteration and stops the note.
+                    if cur_lines[j][:1] in (" ", "\t"):
+                        j = fence_ends[j]
+                        continue
+                    break
+                if j not in unfenced:
+                    break
+                if cur_lines[j][:1] in (" ", "\t") and cur_lines[j].strip():
+                    j += 1
+                    continue
+                if not cur_lines[j].strip():
+                    # Consume blank line(s) only when followed by an indented continuation (text or indented fence).
+                    k = j
+                    while k < h_stop and not cur_lines[k].strip():
+                        k += 1
+                    if k < h_stop and cur_lines[k][:1] in (" ", "\t"):
+                        j = k
+                        continue
+                break
+            notes.append((i, j))
+            i = j
+        else:
+            i += 1
+    # Never move the note this call adds (--note inserts it last; compare the line, don't assume).
+    if has_note and notes and cur_lines[notes[-1][0]] == note_line:
+        notes = notes[:-1]
+    return notes
+
+def largest_sections_str():
+    heads, _, _, _ = body_scan()
     secs = []
     for idx, start in enumerate(heads):
         stop = heads[idx + 1] if idx + 1 < len(heads) else len(lines)
         name = lines[start][3:].strip()
         sec_text = "\n".join(lines[start:stop]).rstrip("\n")
         secs.append((name, u16(sec_text)))
-    top = ", ".join(f"{n} {sz}" for n, sz in sorted(secs, key=lambda x: -x[1])[:3])
+    return ", ".join(f"{n} {sz}" for n, sz in sorted(secs, key=lambda x: -x[1])[:3])
+
+base = os.path.basename(path)
+stem = base[:-3] if base.endswith(".md") else base
+arch_base = f"{stem}-handoff-archive-{stamp[:10]}.md"
+arch_path = os.path.join(os.path.dirname(path), "archive", arch_base)
+arch_blocks = []
+
+if max_age_days > 0 and not handoff_path and (guarded or has_need_done):
+    now_dt = datetime.datetime.fromtimestamp(now_ep)
+    cutoff = datetime.timedelta(days=max_age_days)
+    aged_spans = []
+    for s_i, e_i in handoff_notes(lines):
+        m = NOTE_RE.match(lines[s_i])
+        dt = parse_note_dt(m, now_dt) if m else None
+        if dt is not None and now_dt - dt > cutoff:
+            aged_spans.append((s_i, e_i))
+    if aged_spans:
+        aged_lines = []
+        cand_lines = list(lines)
+        offset = 0
+        for s_i, e_i in aged_spans:
+            aged_lines.extend(lines[s_i:e_i])
+            del cand_lines[s_i - offset : e_i - offset]
+            offset += e_i - s_i
+        lines = cand_lines
+        text = "\n".join(lines)
+        new_size = rendered_u16(text)
+        aged_count = len(aged_spans)
+        arch_blocks.append((
+            f"## Moved by claude-role {stamp} (Handoff notes older than {max_age_days}d, verbatim)",
+            aged_lines,
+        ))
+        out_msgs.append(
+            f"archived {aged_count} Handoff {'note' if aged_count == 1 else 'notes'} "
+            f"older than {max_age_days}d to archive/{arch_base}"
+        )
+
+if guarded and new_size > cap and new_size > old_size + stamp_growth and not handoff_path:
+    notes = handoff_notes(lines)
+    cand_lines = list(lines)
+    moved_lines = []
+    moved_count = 0
+    offset = 0
+    for s_i, e_i in notes:
+        moved_lines.extend(lines[s_i:e_i])
+        del cand_lines[s_i - offset : e_i - offset]
+        offset += e_i - s_i
+        moved_count += 1
+        cand_text = "\n".join(cand_lines)
+        cand_size = rendered_u16(cand_text)
+        if cand_size <= cap:
+            lines = cand_lines
+            text = cand_text
+            new_size = cand_size
+            arch_blocks.append((
+                f"## Moved by claude-role {stamp} (oldest Handoff notes, verbatim, to fit the 10000 cap)",
+                moved_lines,
+            ))
+            out_msgs.append(f"archived {moved_count} oldest Handoff notes to archive/{arch_base}")
+            break
+
+if guarded and new_size > cap and new_size > old_size + stamp_growth:
+    top = largest_sections_str()
     sys.exit(
         f"claude-role: refused, nothing written: {os.path.basename(path)} would render "
         f"{new_size}/{cap} chars at session start (over by {new_size - cap}). "
@@ -940,21 +1047,36 @@ if guarded and new_size > cap and new_size > old_size + stamp_growth:
 
 # Archive first: a failure between the two writes leaves the notes in both files (a retry archives
 # them again, a duplicate), never in neither.
-if arch_write is not None:
-    arch_path, arch_text = arch_write
+if arch_blocks:
+    rendered_blocks = "\n\n".join(
+        "\n".join([hdr] + blines) for hdr, blines in arch_blocks
+    )
+    if os.path.exists(arch_path):
+        prev = open(arch_path, encoding="utf-8").read()
+        prefix = prev.rstrip("\n") + "\n\n" if prev.strip() else ""
+        arch_text = prefix + rendered_blocks + "\n"
+    else:
+        arch_text = f"# {stem} Handoff archive\n\n" + rendered_blocks + "\n"
     os.makedirs(os.path.dirname(arch_path), exist_ok=True)
-    arch_tmp = arch_path + ".tmp"
+    arch_tmp = f"{arch_path}.{os.getpid()}.tmp"
     with open(arch_tmp, "w", encoding="utf-8") as f:
         f.write(arch_text)
     os.replace(arch_tmp, arch_path)
 if text != raw:
-    tmp = path + ".tmp"
+    tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
     os.replace(tmp, path)
 for msg in out_msgs:
     print(msg)
 print(f"{os.path.basename(path)}: {new_size}/{cap} chars at session start (rendered, not wc bytes)")
+if new_size > cap:
+    top = largest_sections_str()
+    top_part = f" Largest sections: {top}." if top else ""
+    sys.stderr.write(
+        f"claude-role: warning: {os.path.basename(path)} renders {new_size}/{cap} chars at session start "
+        f"(over by {new_size - cap}).{top_part} Trim it before next session start.\n"
+    )
 PYEOF
         exit 0 ;;
     "") ;;
