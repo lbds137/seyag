@@ -1,9 +1,11 @@
 ---
 id: TASK-315
 title: 'classifier-ledger probe: "env unset exit 0 + silent" flaked once under CPU load'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag
 created_date: '2026-11-30T18:12:48Z'
+updated_date: '2026-12-02T19:59:05Z'
 labels:
   - probes
   - flaky
