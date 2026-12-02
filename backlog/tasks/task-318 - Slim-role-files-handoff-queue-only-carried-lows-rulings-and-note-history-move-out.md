@@ -3,11 +3,11 @@ id: TASK-318
 title: >-
   Slim role files: handoff + queue only (carried lows, rulings and note history
   move out)
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-30T21:47:00Z'
-updated_date: '2026-12-02T00:56:00Z'
+updated_date: '2026-12-02T01:23:00Z'
 labels:
   - claude-role
   - rules
@@ -28,4 +28,6 @@ Owner ruling 2026-11-30 (relayed): slim role files. Measured on one machine: rol
 Lane A claimed pieces (1) core.md carried-lows wording + (3) slim role-file rulings/traps convention and doc-audit skill; piece (2) claude-role + pr-monitoring/review-response wording updates reserved for Lane B.
 
 Lane A pieces (1)+(3) + SYG_CARRIED_LOWS_FILE knob + pr-monitoring/review-response wording alignment merged in PR #524 (4f8d0d8); handing assignee to Seyag B for piece (2) bin/claude-role.
+
+Lane B piece (2) bin/claude-role age-based Handoff note auto-archive (SYG_ROLE_NOTE_MAX_AGE_DAYS) + over-cap stderr warning on all write paths + #516 lows merged in PR #526 (b0c4fd0). All three pieces landed; marking Done.
 <!-- SECTION:NOTES:END -->
