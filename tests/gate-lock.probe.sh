@@ -630,4 +630,33 @@ env_out=$(env -u SYG_CONFIG SYG_GATE_LOCK_FILE="$t/env.lock" XDG_CONFIG_HOME="$t
   && ok "config.toml sets SYG_GATE_LOCK_FILE and env overrides it" \
   || bad "config.toml SYG_GATE_LOCK_FILE (cfg: rc=$cfg_rc out=[$cfg_out]; env: rc=$env_rc out=[$env_out])"
 
+# (cfg-noleak) config.toml knobs do not leak into the wrapped child's env while gate-lock honors its own knobs
+mkdir -p "$t/cfg-nl-xdg/seyag" "$t/cfg-nl-proj"
+cat >"$t/cfg-nl-xdg/seyag/config.toml" <<EOF
+syg_role_dir = "/tmp/leaked-role-dir"
+syg_gate_lock_file = "$t/cfg-noleak.lock"
+syg_gate_lock_report_s = 123
+EOF
+nl_out=$(env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_GATE_LOCK_FILE -u SYG_GATE_LOCK_REPORT_S \
+  XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" \
+  "$GL" bash -c 'printf "%s|%s|%s\n" "${SYG_ROLE_DIR-UNSET}" "${SYG_GATE_LOCK_FILE-UNSET}" "${SYG_GATE_LOCK_REPORT_S-UNSET}"' 2>&1)
+nl_rc=$?
+nl_lock1=0; [ -e "$t/cfg-noleak.lock" ] && nl_lock1=1
+nl_pos=$(env -u SYG_CONFIG -u SYG_GATE_LOCK_FILE -u SYG_GATE_LOCK_REPORT_S \
+  SYG_ROLE_DIR=/tmp/caller-role XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" \
+  "$GL" bash -c 'printf "%s\n" "${SYG_ROLE_DIR-UNSET}"' 2>&1)
+nl_pos_rc=$?
+rm -f "$t/cfg-noleak.lock"
+nl_ae=$(env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_GATE_LOCK_FILE -u SYG_GATE_LOCK_REPORT_S \
+  SHELLOPTS=allexport _k=keep-k _v=keep-v XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" \
+  "$GL" bash -c 'printf "%s|%s|%s|%s|%s\n" "${SYG_ROLE_DIR-UNSET}" "${SYG_GATE_LOCK_FILE-UNSET}" "${SYG_GATE_LOCK_REPORT_S-UNSET}" "${_k-UNSET}" "${_v-UNSET}"' 2>&1)
+nl_ae_rc=$?
+if [ "$nl_rc" = 0 ] && [ "$nl_out" = "UNSET|UNSET|UNSET" ] && [ "$nl_lock1" = 1 ] \
+  && [ "$nl_pos_rc" = 0 ] && [ "$nl_pos" = "/tmp/caller-role" ] \
+  && [ "$nl_ae_rc" = 0 ] && [ "$nl_ae" = "UNSET|UNSET|UNSET|keep-k|keep-v" ] && [ -e "$t/cfg-noleak.lock" ]; then
+  ok "config.toml keys do not leak to gate-lock child (even under allexport) while own lock knob is honored and caller env/_k/_v pass through"
+else
+  bad "config.toml non-leakage (rc=$nl_rc out=[$nl_out] lock1=$nl_lock1 pos_rc=$nl_pos_rc pos=[$nl_pos] ae_rc=$nl_ae_rc ae=[$nl_ae] ae_lock=$([ -e "$t/cfg-noleak.lock" ] && echo 1 || echo 0))"
+fi
+
 exit "$fail"

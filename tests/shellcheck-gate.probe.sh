@@ -462,4 +462,34 @@ else
   bad "config.toml shellcheck-gate (bad: rc=$cfg_bad_rc out=[$cfg_bad_out]; bin: rc=$cfg_bin_rc ran=$cfg_bin_ran out=[$cfg_bin_out]; proj: rc=$cfg_proj_rc ran=$([ -e "$t/cfg-sc-ran" ] && echo 1 || echo 0) out=[$cfg_proj_out])"
 fi
 
+# (cfg-noleak) config.toml keys do not leak to SYG_SHELLCHECK_BIN while own bin knob is honored and caller env passes through
+mkdir -p "$t/cfg-nl-xdg/seyag" "$t/cfg-nl-proj"
+CFG_SC_NL="$t/cfg-sc-noleak"
+cat >"$CFG_SC_NL" <<EOF
+#!/usr/bin/env bash
+printf '%s|%s\n' "\${SYG_ROLE_DIR-UNSET}" "\${SYG_SHELLCHECK_BIN-UNSET}" >"$t/cfg-nl.out"
+exit 0
+EOF
+chmod +x "$CFG_SC_NL"
+cat >"$t/cfg-nl-xdg/seyag/config.toml" <<EOF
+syg_role_dir = "/tmp/leaked-role-dir"
+syg_shellcheck_bin = "$CFG_SC_NL"
+EOF
+rm -f "$t/cfg-nl.out"
+env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_SHELLCHECK_BIN \
+  XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" ROOT="$t/fx" \
+  "$SG" -S warning >/dev/null 2>&1; nl_rc=$?
+nl_out=$(cat "$t/cfg-nl.out" 2>/dev/null)
+rm -f "$t/cfg-nl.out"
+env -u SYG_CONFIG -u SYG_SHELLCHECK_BIN SYG_ROLE_DIR=/tmp/caller-role \
+  XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" ROOT="$t/fx" \
+  "$SG" -S warning >/dev/null 2>&1; nl_pos_rc=$?
+nl_pos=$(cat "$t/cfg-nl.out" 2>/dev/null)
+if [ "$nl_rc" = 0 ] && [ "$nl_out" = "UNSET|UNSET" ] \
+  && [ "$nl_pos_rc" = 0 ] && [ "$nl_pos" = "/tmp/caller-role|UNSET" ]; then
+  ok "config.toml keys do not leak to shellcheck-gate child while own bin knob is honored and caller env passes through"
+else
+  bad "config.toml non-leakage (rc=$nl_rc out=[$nl_out] pos_rc=$nl_pos_rc pos=[$nl_pos])"
+fi
+
 exit "$fail"

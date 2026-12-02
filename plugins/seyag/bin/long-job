@@ -98,13 +98,37 @@ here=$(dirname "$(readlink -f "$0")")
 lib="$here/../lib/owner.sh"
 # shellcheck source=/dev/null
 . "$lib" || { echo "long-job: cannot load $lib" >&2; exit 2; }
-# config.toml knobs (hooks/lib/config-env.sh) fill unset SYG_LONG_JOB_* before they are read; the
-# environment still wins, and a wiring error proceeds env-only (as in long-job-chain-check).
-if [ -r "$here/../hooks/lib/config-env.sh" ] \
-    && source "$here/../hooks/lib/config-env.sh" 2>/dev/null \
-    && declare -F syg_config_env >/dev/null; then
-  syg_config_env "$(readlink -f "$here/..")"
+# Optional config files (config.toml) fill in only this tool's unset knobs via
+# a subshell so unrelated keys (and unexported knobs) never leak to the child.
+_syg_cfg_load() {
+  local _ae=0 _self _root _k _v
+  local -a _need=()
+  _self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+  _root=${_self%/*/*}
+  [[ $_self == /*/*/* ]] && [ -r "$_root/hooks/lib/config-env.sh" ] || return 0
+  for _k in SYG_LONG_JOB_STATE_DIR SYG_LONG_JOB_UNIT_PREFIX SYG_GATE_LOCK_FILE; do
+    [ -z "${!_k+x}" ] && _need+=("$_k")
+  done
+  [[ $- == *a* ]] && { _ae=1; set +a; }
+  while IFS= read -r -d '' _k && IFS= read -r -d '' _v; do
+    printf -v "$_k" '%s' "$_v"
+  done < <(
+    # shellcheck source=/dev/null
+    if source "$_root/hooks/lib/config-env.sh" 2>/dev/null \
+      && declare -F syg_config_env >/dev/null; then
+      syg_config_env "$_root"
+      for _k in ${_need[@]+"${_need[@]}"}; do
+        [ -n "${!_k+x}" ] && printf '%s\0%s\0' "$_k" "${!_k}"
+      done
+    fi
+  )
+  [ "$_ae" = 1 ] && set -a
+  return 0
+}
+if [ "${SYG_CONFIG:-}" != 0 ]; then
+  _syg_cfg_load
 fi
+unset -f _syg_cfg_load
 
 # An exec wrapper over long-job sets SYG_LONG_JOB_AS to the runner as its callers type it (a
 # name, or an absolute path when it is off PATH): messages and the ended sentinel use its

@@ -15,6 +15,7 @@ ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+export SYG_CONFIG=0
 export XDG_STATE_HOME="$t/state"
 unset SYG_SUITE_BUDGET_S SYG_SUITE_TIME_LOG SYG_SUITE_TIME_TOLERANCE
 
@@ -210,6 +211,29 @@ if [ "$rc15" = 0 ] && [ "$(grep -c '^suite-time:' <<<"$err15")" = 3 ] \
   ok "read and write both fail: two warnings, read error first, exit 0"
 else
   bad "read and write both fail (rc $rc15: $err15)"
+fi
+
+# 16. config.toml non-leakage: config.toml knobs do not leak into the wrapped child's env while
+#     suite-time honors its own knobs (log path) and passes caller env through.
+mkdir -p "$t/cfg-nl/seyag" "$t/cfg-nl-proj"
+cat >"$t/cfg-nl/seyag/config.toml" <<EOF
+syg_role_dir = "/tmp/leaked-role-dir"
+syg_suite_time_log = "$t/cfg-noleak.tsv"
+syg_suite_budget_s = 999
+EOF
+out16=$(env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_SUITE_TIME_LOG -u SYG_SUITE_BUDGET_S \
+  XDG_CONFIG_HOME="$t/cfg-nl" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" \
+  "$ST" run -- bash -c 'printf "%s|%s|%s\n" "${SYG_ROLE_DIR-UNSET}" "${SYG_SUITE_TIME_LOG-UNSET}" "${SYG_SUITE_BUDGET_S-UNSET}"' 2>/dev/null); rc16=$?
+rows16=$(awk -F'\t' '$1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:/ {n++} END {print n+0}' "$t/cfg-noleak.tsv" 2>/dev/null)
+pos16=$(env -u SYG_CONFIG -u SYG_SUITE_TIME_LOG -u SYG_SUITE_BUDGET_S \
+  SYG_ROLE_DIR=/tmp/caller-role XDG_CONFIG_HOME="$t/cfg-nl" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" \
+  "$ST" run -- bash -c 'printf "%s|%s|%s\n" "${SYG_ROLE_DIR-UNSET}" "${SYG_SUITE_TIME_LOG-UNSET}" "${SYG_SUITE_BUDGET_S-UNSET}"' 2>/dev/null); pos16_rc=$?
+rows16b=$(awk -F'\t' '$1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:/ {n++} END {print n+0}' "$t/cfg-noleak.tsv" 2>/dev/null)
+if [ "$rc16" = 0 ] && [ "$out16" = "UNSET|UNSET|UNSET" ] && [ "$rows16" = 1 ] \
+  && [ "$pos16_rc" = 0 ] && [ "$pos16" = "/tmp/caller-role|UNSET|UNSET" ] && [ "$rows16b" = 2 ]; then
+  ok "config.toml keys do not leak to suite-time child while own log knob is honored and caller env passes through"
+else
+  bad "config.toml non-leakage (rc=$rc16 out=[$out16] rows=[$rows16] pos_rc=$pos16_rc pos=[$pos16] rows2=[$rows16b])"
 fi
 
 [ "$fail" = 0 ]

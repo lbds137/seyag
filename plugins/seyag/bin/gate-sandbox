@@ -93,15 +93,43 @@ case "${1:-}" in
     exit 0 ;;
 esac
 
-# Optional config files (config.toml) fill in knobs the environment left unset
-# before any knob below is read; the environment still wins.
-_syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
-_syg_root=${_syg_self%/*/*}
-if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
-  && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
-  && declare -F syg_config_env >/dev/null; then
-  syg_config_env "$_syg_root"
+# Optional config files (config.toml) fill in only this tool's unset knobs via
+# a subshell so unrelated keys (and unexported knobs) never leak to the child.
+# Note: project .claude/seyag.toml currently resolves against caller
+# CLAUDE_PROJECT_DIR/$PWD rather than the sandboxed CWD (inert today because
+# all SYG_GATE_SANDBOX_* knobs carry host/path flags in knobs.tsv and are
+# refused from project scope).
+declare -A _syg_from_cfg=()
+_syg_cfg_load() {
+  local _ae=0 _self _root _k _v
+  local -a _need=()
+  _self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+  _root=${_self%/*/*}
+  [[ $_self == /*/*/* ]] && [ -r "$_root/hooks/lib/config-env.sh" ] || return 0
+  for _k in SYG_GATE_LOCK_FILE SYG_GATE_SANDBOX_ENV SYG_GATE_SANDBOX_PATH SYG_GATE_SANDBOX_PROFILE SYG_GATE_SANDBOX_REPO SYG_GATE_SANDBOX_RO_BINDS SYG_GATE_SANDBOX_SCRATCH SYG_GATE_SANDBOX_TOOLCHAIN SYG_GATE_SANDBOX_TREE SYG_GATE_SANDBOX_WALL; do
+    [ -z "${!_k+x}" ] && _need+=("$_k")
+  done
+  [[ $- == *a* ]] && { _ae=1; set +a; }
+  while IFS= read -r -d '' _k && IFS= read -r -d '' _v; do
+    printf -v "$_k" '%s' "$_v"
+    _syg_from_cfg[$_k]=1
+  done < <(
+    # shellcheck source=/dev/null
+    if source "$_root/hooks/lib/config-env.sh" 2>/dev/null \
+      && declare -F syg_config_env >/dev/null; then
+      syg_config_env "$_root"
+      for _k in ${_need[@]+"${_need[@]}"}; do
+        [ -n "${!_k+x}" ] && printf '%s\0%s\0' "$_k" "${!_k}"
+      done
+    fi
+  )
+  [ "$_ae" = 1 ] && set -a
+  return 0
+}
+if [ "${SYG_CONFIG:-}" != 0 ]; then
+  _syg_cfg_load
 fi
+unset -f _syg_cfg_load
 
 if [ "${1:-}" = --print-wall ]; then
   ipbin=$(command -v ip) || { echo "$me: ip (iproute2) not found; the worker profile walls host addresses with it" >&2; exit 125; }
@@ -204,9 +232,9 @@ exec "$@"'
 esac
 # SYG_GATE_SANDBOX_ENV: space-separated variable names; checked before the toolchain and the binds
 read -r -a envnames <<<"${SYG_GATE_SANDBOX_ENV:-}"
-for v in ${envnames[@]+"${envnames[@]}"}; do
-  [[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] \
-    || { echo "$me: SYG_GATE_SANDBOX_ENV: not a variable name: $v" >&2; exit 125; }
+for _syg_v in ${envnames[@]+"${envnames[@]}"}; do
+  [[ $_syg_v =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] \
+    || { echo "$me: SYG_GATE_SANDBOX_ENV: not a variable name: $_syg_v" >&2; exit 125; }
 done
 # the toolchain, read-only (a symlinked config is bound at its target too)
 # SYG_GATE_SANDBOX_TOOLCHAIN: colon-separated paths; unset = mise and the pnpm store, empty = none.
@@ -380,8 +408,11 @@ if [ -n "${SYG_GATE_SANDBOX_RO_BINDS:-}" ]; then
 fi
 args+=(--chdir "$cwd" --clearenv
        --setenv PATH "${SYG_GATE_SANDBOX_PATH:-$PATH}" --setenv HOME "$HOME" --setenv LANG "${LANG:-C.UTF-8}")
-for v in LC_ALL LANGUAGE SYG_GATE_SANDBOX_RO_BINDS ${envnames[@]+"${envnames[@]}"}; do
-  [ -n "${!v+x}" ] && args+=(--setenv "$v" "${!v}")
+for _syg_v in LC_ALL LANGUAGE; do
+  [ -n "${!_syg_v+x}" ] && args+=(--setenv "$_syg_v" "${!_syg_v}")
+done
+for _syg_v in SYG_GATE_SANDBOX_RO_BINDS ${envnames[@]+"${envnames[@]}"}; do
+  [ -n "${!_syg_v+x}" ] && [ -z "${_syg_from_cfg[$_syg_v]+x}" ] && args+=(--setenv "$_syg_v" "${!_syg_v}")
 done
 [ "$profile" != worker ] || args+=(--setenv SYG_GATE_LOCK_FILE /run/worker/gate.lock)
 # Sandbox hardening policy: close all caller-inherited descriptors above stderr before entering
