@@ -16,15 +16,16 @@
 # In --both mode, --expect applies to every named probe, and "here" runs in the
 # current working tree (not the committed HEAD) so an uncommitted fix counts.
 #
-# A FAIL line is one starting "FAIL:" or "FAIL" plus two spaces, at column 0.
+# A FAIL line is one starting "FAIL:" or "FAIL" plus two spaces, or "FAIL [" (one space
+# plus a square bracket — the assertion-detail family), at column 0.
 #
 # Exit-code inversion, the pr-ci-wait precedent (plugins/seyag/bin/pr-ci-wait exits
 # 0 only on its good sentinel):
 #   Single mode:
 #     0  RED CONFIRMED (failed at base with >= 1 FAIL line, and matching --expect)
 #     1  NOT RED (passed at base, rc 0)
-#     2  INCONCLUSIVE (died before any assertion: an error from a name only the fix
-#        adds is not the behavior's red), or usage/refusal
+#     2  INCONCLUSIVE (nonzero exit with no recognizable FAIL line: an error from a
+#        name only the fix adds is not the behavior's red), or usage/refusal
 #     3  WRONG REASON (failed at base with >= 1 FAIL line, none containing --expect TEXT)
 #   --both mode:
 #     0  every probe is base RED and here PASS
@@ -40,7 +41,7 @@
 # assertion failure — every FAIL line is echoed, so judge which kind ran.
 
 set -uo pipefail
-FAIL_RE='^FAIL(:|  )'   # a probe's failing line: "FAIL: x" or "FAIL  x", column 0
+FAIL_RE='^FAIL(:|  | \[)'   # a probe's failing line: "FAIL: x", "FAIL  x", or the "FAIL [" prefix, column 0
 usage() { awk 'NR > 1 { if (/^#/) { sub(/^# ?/, ""); print } else exit }' "$0"; }
 
 BOTH_MODE=0
@@ -265,7 +266,7 @@ if [ "$BOTH_MODE" -eq 0 ]; then
       exit "$BASE_EXIT"
       ;;
     *)
-      echo "INCONCLUSIVE: $REL died before any assertion (rc $BASE_RC)"
+      echo "INCONCLUSIVE: $REL exited rc $BASE_RC with no recognizable FAIL line"
       tail -n 15 <<<"$BASE_OUT"
       echo "probe-red-check: inconclusive"
       exit "$BASE_EXIT"
@@ -298,14 +299,16 @@ for i in "${!PROBES[@]}"; do
     HERE_VERDICT="FAIL (rc $HERE_RC)"
   fi
 
-  echo "$REL: base $BASE $BASE_VERDICT | here $HERE_VERDICT"
+  echo "$REL: base $BASE $BASE_VERDICT (rc $BASE_RC) | here $HERE_VERDICT"
 
   case "$BASE_VERDICT" in
     "WRONG REASON")
+      echo "  base FAIL lines:"
       grep -E "$FAIL_RE" <<<"$BASE_OUT" | sed 's/^/  /'
       ;;
     "INCONCLUSIVE")
       if [ -n "$BASE_OUT" ]; then
+        echo "  base output tail:"
         tail -n 15 <<<"$BASE_OUT" | sed 's/^/  /'
       fi
       ;;
@@ -313,8 +316,10 @@ for i in "${!PROBES[@]}"; do
 
   if [ "$HERE_RC" -ne 0 ]; then
     if grep -q -E "$FAIL_RE" <<<"$HERE_OUT"; then
+      echo "  here FAIL lines:"
       grep -E "$FAIL_RE" <<<"$HERE_OUT" | sed 's/^/  /'
     elif [ -n "$HERE_OUT" ]; then
+      echo "  here output tail:"
       tail -n 15 <<<"$HERE_OUT" | sed 's/^/  /'
     fi
   fi
