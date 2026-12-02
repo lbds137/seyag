@@ -46,14 +46,17 @@
 #      (python/python3/python3.N/node/perl) later in the command runs that
 #      same path P. Checks 2+3 run on the heredoc BODY, not the whole
 #      command.
-#   B. later command: check 1 did not match, but the command runs an
-#      interpreter whose first non-option argument starts with /tmp or
-#      $TMPDIR (the literal, or this process's expanded TMPDIR) and ends in
-#      a listed extension. The file is read from disk and checks 2+3 run on
-#      its content; the read reaches python on an fd, never through argv or
-#      env. Files missing, unreadable, or over 262144 bytes are skipped
-#      silently (fail-open); the cap stays clear of the 128 KiB
-#      MAX_ARG_STRLEN exec limit documented at the check-3 comment below.
+#   B. later command: reached on an inline PASS or when check 1 did not
+#      match (an inline BLOCK exits before the halves run), the command
+#      runs an interpreter whose first non-option argument starts with
+#      /tmp or $TMPDIR (the literal, or this process's expanded TMPDIR)
+#      and ends in a listed extension. The file is read from disk and
+#      checks 2+3 run on its content; the read reaches python on an fd,
+#      never through argv or env. Files missing, unreadable, or over
+#      262144 bytes are skipped silently (fail-open). The cap bounds the
+#      python-side work only; the fd handoff is what keeps the 128 KiB
+#      MAX_ARG_STRLEN exec limit documented at the check-3 comment below
+#      from ever applying.
 #
 # Accepted misses: script files under the session scratch dir (only /tmp and
 # $TMPDIR are checked); unlisted extensions (.sh, .rb, ...); a write-then-run
@@ -208,15 +211,26 @@ fi
 # spawning python; the helper script below does the precise extraction and
 # empty output means no match. All failures fail open.
 
-TWOSTEP_HELPER=$(cat <<'PYHELP'
+# The helper python is built lazily: an ordinary command (neither half's
+# pre-filter matched) must not pay the cat fork an unconditional build
+# costs on every Bash call (review round 1). One build, shared by both
+# halves; the guard makes whichever branch fires first build it.
+TWOSTEP_HELPER=""
+HALF_A_PATHS=""
+twostep_helper() {
+  [ -n "$TWOSTEP_HELPER" ] && return 0
+  TWOSTEP_HELPER=$(cat <<'PYHELP'
 import os, re, sys
 
 # Extraction for the two written-then-run halves of
 # python-heredoc-edit-guard.sh. The command arrives on fd 3. Mode "a"
 # (Half A): print the heredoc BODY of the first same-command
-# write-then-run, or nothing. Mode "b" (Half B): print every interpreter
-# script argument that points at a /tmp or $TMPDIR script file with a listed
-# extension. Any internal failure exits nonzero; empty output means no match.
+# write-then-run, or nothing. Mode "aw": print every path the command
+# writes through a heredoc/redirect shape (Half B's same-command skip set).
+# Mode "b" (Half B): print every interpreter
+# script argument that points at a /tmp, $TMPDIR or ${TMPDIR} script file
+# with a listed extension. Any internal failure exits nonzero; empty output
+# means no match.
 mode = sys.argv[1] if len(sys.argv) > 1 else ""
 cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
 
@@ -273,37 +287,71 @@ def run_matches(text, path):
             return True
     return False
 
+# The `(?<!<)` lookbehind keeps a here-string `<<<word` from matching as a
+# heredoc opener (the second/third `<` are preceded by `<`; matching from the
+# first `<` dies on the third, which is no name character).
+HEREDOC_RE = re.compile(r"(?<!<)<<-?\s*[\"']?([A-Za-z_]\w*)[\"']?")
+
+def heredoc_terminator(lines, idx, name):
+    for j in range(idx + 1, len(lines)):
+        if lines[j].strip() == name:
+            return j
+    return None
+
+def heredoc_line_writes(line, h):
+    # Paths this heredoc line writes through its redirect/tee shapes, under
+    # the producer/post-marker qualifier — the candidates half_a_body and
+    # written_paths both consider, shared so the two never drift. Producer:
+    # cat/tee as a word anywhere BEFORE the heredoc marker (`cd repo &&
+    # cat > P <<H`, `set -e; cat > P <<H`), never inside a longer name
+    # (mycat) or a path (bin/cat is excluded by the `.` lookahead refusal).
+    producer = re.search(r"(?<![\w.])(?:cat|tee)(?![\w.])",
+                         line[:h.start()]) is not None
+    cands = [(m.group(2), m.start())
+             for m in re.finditer(r"(?<![0-9])(>>?)\s*(\S+)", line)]
+    tm = re.search(r"\btee\s+(?:-\w+\s+)?(\S+)", line)
+    if tm is not None:
+        cands.append((tm.group(1), tm.start()))
+    return [p for p, pos in cands
+            if (producer or pos > h.start()) and p.endswith(EXTS)]
+
+def written_paths():
+    # Every candidate path the command's heredoc/redirect shapes write — the
+    # same candidates half_a_body considers, WITHOUT the run_matches
+    # requirement. Mode "aw" hands these to the bash Half B loop, which
+    # skips them: a path written by this same command holds the (already
+    # judged) heredoc body at run time, never a stale disk file left by an
+    # earlier command.
+    paths = []
+    lines = cmd.split("\n")
+    for idx, line in enumerate(lines):
+        h = HEREDOC_RE.search(line)
+        if h is None or heredoc_terminator(lines, idx, h.group(1)) is None:
+            continue
+        for p in heredoc_line_writes(line, h):
+            if p not in paths:
+                paths.append(p)
+    return paths
+
 def half_a_body():
     lines = cmd.split("\n")
     for idx, line in enumerate(lines):
-        h = re.search(r"<<-?\s*[\"']?([A-Za-z_]\w*)[\"']?", line)
+        h = HEREDOC_RE.search(line)
         if h is None:
             continue
-        term = None
-        for j in range(idx + 1, len(lines)):
-            if lines[j].strip() == h.group(1):
-                term = j
-                break
+        term = heredoc_terminator(lines, idx, h.group(1))
         if term is None:
             continue
-        head = re.match(r"\s*(?:\w+=\S+\s+)*([\w./-]+)", line)
-        producer = (head is not None
-                    and head.group(1).rsplit("/", 1)[-1] in ("cat", "tee"))
-        after = "\n".join(lines[term + 1:])
-        cands = [(m.group(2), m.start())
-                 for m in re.finditer(r"(?<![0-9])(>>?)\s*(\S+)", line)]
-        tm = re.search(r"\btee\s+(?:-\w+\s+)?(\S+)", line)
-        if tm is not None:
-            cands.append((tm.group(1), tm.start()))
-        for p, pos in cands:
-            if not (producer or pos > h.start()):
-                continue
-            if p.endswith(EXTS) and run_matches(after, p):
+        # The remainder of the opener line counts too: the one-liner form
+        # `cat > P <<'E' && python3 P` runs P on the line that opens it.
+        after = lines[idx][h.end():] + "\n" + "\n".join(lines[term + 1:])
+        for p in heredoc_line_writes(line, h):
+            if run_matches(after, p):
                 return "\n".join(lines[idx + 1:term])
     return None
 
 def half_b_paths():
-    prefixes = ("/tmp", "$TMPDIR")
+    prefixes = ("/tmp", "$TMPDIR", "${TMPDIR}")
     tmpdir = os.environ.get("TMPDIR", "")
     if tmpdir and tmpdir not in prefixes:
         prefixes = prefixes + (tmpdir,)
@@ -322,37 +370,60 @@ if mode == "a":
     body = half_a_body()
     if body is not None:
         print(body)
+elif mode == "aw":
+    for p in written_paths():
+        print(p)
 elif mode == "b":
     for p in half_b_paths():
         print(p)
 PYHELP
 ) || TWOSTEP_HELPER=""
+}
 
 # Half A: a script file written by a heredoc/redirect, run later in the SAME
 # command. Checks 2+3 run on the heredoc BODY alone.
 if grep -qF -- '<<' <<<"$GUARD_CMD" 2>/dev/null \
    && grep -Pq "$SCRIPT_NAME_RE" <<<"$GUARD_CMD" 2>/dev/null \
    && grep -Pq "$SCRIPT_EXT_RE" <<<"$GUARD_CMD" 2>/dev/null; then
+  twostep_helper
   HALF_A_BODY=$(printf '%s' "$TWOSTEP_HELPER" | python3 -I "${SYG_PY_CACHE_ARG:--B}" - a \
     3<<<"$GUARD_CMD" 2>/dev/null) || HALF_A_BODY=""
   if [ -n "$HALF_A_BODY" ]; then
     rmw_block <<<"$HALF_A_BODY" || exit $?
   fi
+  # Paths this same command writes through a heredoc/redirect (collected
+  # only after the body passed, so a block pays no extra spawn): Half B
+  # must skip them — the file's content at run time is the body judged
+  # above, never a stale disk file left by an earlier command.
+  HALF_A_PATHS=$(printf '%s' "$TWOSTEP_HELPER" | python3 -I "${SYG_PY_CACHE_ARG:--B}" - aw \
+    3<<<"$GUARD_CMD" 2>/dev/null) || HALF_A_PATHS=""
 fi
 
-# Half B: a later command running an already-written temp script. Check 1 did
-# not match (the inline block above would have handled the command), the
-# interpreter's first non-option argument starts with /tmp or $TMPDIR and
-# ends in a listed extension, and the file content goes through the same
-# rmw_block on stdin — never through argv or env. Missing, unreadable or
-# oversized files are skipped silently (fail-open).
+# Half B: a later command running an already-written temp script. Reached on
+# an inline PASS or when check 1 did not match (an inline BLOCK exits above);
+# the interpreter's first non-option argument starts with /tmp, $TMPDIR or
+# ${TMPDIR} (or the process's expanded TMPDIR) and ends in a listed
+# extension, and the file content goes through the same rmw_block on stdin —
+# never through argv or env. Missing, unreadable or oversized files are
+# skipped silently (fail-open). A path the same command writes through a
+# heredoc/redirect is skipped: its content at run time is the (already
+# judged) heredoc body, not a stale disk file.
 if grep -Pq "$SCRIPT_NAME_RE" <<<"$GUARD_CMD" 2>/dev/null \
-   && grep -qE '/tmp|\$TMPDIR' <<<"$GUARD_CMD" 2>/dev/null \
+   && grep -qF -e '/tmp' -e '$TMPDIR' -e '${TMPDIR}' ${TMPDIR:+-e "$TMPDIR"} <<<"$GUARD_CMD" 2>/dev/null \
    && grep -Pq "$SCRIPT_EXT_RE" <<<"$GUARD_CMD" 2>/dev/null; then
+  twostep_helper
   HALF_B_PATHS=$(printf '%s' "$TWOSTEP_HELPER" | python3 -I "${SYG_PY_CACHE_ARG:--B}" - b \
     3<<<"$GUARD_CMD" 2>/dev/null) || HALF_B_PATHS=""
   while IFS= read -r SCRIPT_F; do
     [ -n "$SCRIPT_F" ] || continue
+    # Written by this same command: skip before the TMPDIR expansion, so the
+    # literal forms in HALF_A_PATHS match verbatim.
+    grep -qFx -- "$SCRIPT_F" <<<"$HALF_A_PATHS" 2>/dev/null && continue
+    # A leading literal $TMPDIR or ${TMPDIR} expands only when TMPDIR is
+    # set; unset, the path stays literal, fails the file test, and passes
+    # (fail-open).
+    [ -n "${TMPDIR:-}" ] && SCRIPT_F="${SCRIPT_F/#\$TMPDIR/$TMPDIR}"
+    [ -n "${TMPDIR:-}" ] && SCRIPT_F="${SCRIPT_F/#\$\{TMPDIR\}/$TMPDIR}"
     [ -f "$SCRIPT_F" ] && [ -r "$SCRIPT_F" ] || continue
     SCRIPT_SIZE=$(wc -c <"$SCRIPT_F" 2>/dev/null) || continue
     case "$SCRIPT_SIZE" in ''|*[!0-9]*) continue ;; esac
