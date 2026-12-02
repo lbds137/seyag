@@ -72,6 +72,28 @@ out=$(bash "$D/tools/subject.sh")
 [ "$out" = "old" ] && echo "ok:   subject unfixed" || { echo "FAIL  subject printed: $out"; fail=1; }
 exit $fail
 PROBE
+# Bracket FAIL form ("FAIL [ ... ]", one space + square bracket at column 0).
+cat > "$FIX/tests/redbrk.probe.sh" <<'PROBE'
+#!/bin/bash
+set -uo pipefail
+D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+fail=0
+out=$(bash "$D/tools/subject.sh")
+[ "$out" = "new" ] && echo "ok:   subject fixed" || { echo "FAIL [exit=1 want=0]: subject printed: $out"; fail=1; }
+exit $fail
+PROBE
+# Here-side unrecognized failure: passes at base (subject "old"), fails on the
+# fix with a bare one-space FAIL line the checker does not recognize — the
+# here evidence must print the labeled tail, not FAIL lines.
+cat > "$FIX/tests/unrec.probe.sh" <<'PROBE'
+#!/bin/bash
+set -uo pipefail
+D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+fail=0
+out=$(bash "$D/tools/subject.sh")
+[ "$out" = "old" ] && echo "ok:   subject unfixed" || { echo "FAIL one-space subject printed: $out"; fail=1; }
+exit $fail
+PROBE
 # Dies at base: it sources a helper file only the fix adds, under set -e, so
 # the missing name kills it before any assertion — the INCONCLUSIVE class
 # (an error from a name only the fix adds is not the behavior's red).
@@ -113,6 +135,28 @@ grep -qF "RED: tests/red2sp.probe.sh fails at main (rc 1, 1 FAIL lines)" <<<"$ou
 grep -qF "FAIL  subject printed: old" <<<"$out" \
   && ok "RED two-space FAIL: the FAIL line is echoed" || bad "RED two-space FAIL line (out: $out)"
 
+# RED with the bracket FAIL form ("FAIL [ ... ]"; the assertion-detail family).
+out=$( (cd "$FIX" && bash "$TOOL" tests/redbrk.probe.sh main) 2>&1 ); rc=$?
+[ $rc = 0 ] && ok "RED bracket FAIL: exit 0" || bad "RED bracket exit $rc (out: $out)"
+grep -qF "RED: tests/redbrk.probe.sh fails at main (rc 1, 1 FAIL lines)" <<<"$out" \
+  && ok "RED bracket FAIL: summary line counts the line" || bad "RED bracket summary (out: $out)"
+grep -qF "FAIL [exit=1 want=0]: subject printed: old" <<<"$out" \
+  && ok "RED bracket FAIL: the FAIL line is echoed" || bad "RED bracket FAIL line (out: $out)"
+grep -qF "probe-red-check: red confirmed" <<<"$out" \
+  && ok "RED bracket FAIL: confirmation line" || bad "RED bracket confirm (out: $out)"
+
+# --expect matches a bracket FAIL line: exit 0.
+out=$( (cd "$FIX" && bash "$TOOL" --expect 'subject printed' tests/redbrk.probe.sh main) 2>&1 ); rc=$?
+[ $rc = 0 ] && grep -qF "probe-red-check: red confirmed (expected text found)" <<<"$out" \
+  && ok "--expect on bracket FAIL line: exit 0" \
+  || bad "--expect bracket match (rc $rc; out: $out)"
+
+# --expect missing from the bracket FAIL line: exit 3 (WRONG REASON).
+out=$( (cd "$FIX" && bash "$TOOL" --expect 'no such text' tests/redbrk.probe.sh main) 2>&1 ); rc=$?
+[ $rc = 3 ] && grep -qF "WRONG REASON: tests/redbrk.probe.sh fails at main" <<<"$out" \
+  && ok "--expect miss on bracket FAIL line: exit 3" \
+  || bad "--expect miss bracket (rc $rc; out: $out)"
+
 # --expect matches a two-space FAIL line: exit 0.
 out=$( (cd "$FIX" && bash "$TOOL" --expect 'subject printed' tests/red2sp.probe.sh main) 2>&1 ); rc=$?
 [ $rc = 0 ] && grep -qF "probe-red-check: red confirmed (expected text found)" <<<"$out" \
@@ -141,7 +185,7 @@ grep -qF "probe-red-check: no red" <<<"$out" && ok "NOT RED: no-red line" || bad
 # INCONCLUSIVE: the probe dies before any assertion; exit 2, last lines shown.
 out=$( (cd "$FIX" && bash "$TOOL" tests/dies.probe.sh main) 2>&1 ); rc=$?
 [ $rc = 2 ] && ok "INCONCLUSIVE: exit 2" || bad "INCONCLUSIVE exit $rc (out: $out)"
-grep -qF "INCONCLUSIVE: tests/dies.probe.sh died before any assertion (rc " <<<"$out" \
+grep -qF "INCONCLUSIVE: tests/dies.probe.sh exited rc " <<<"$out" \
   && ok "INCONCLUSIVE: summary line" || bad "INCONCLUSIVE summary (out: $out)"
 grep -qF "probe-red-check: inconclusive" <<<"$out" \
   && ok "INCONCLUSIVE: line" || bad "INCONCLUSIVE line (out: $out)"
@@ -225,7 +269,7 @@ out=$( (cd "$FIX" && bash "$TOOL" --expect marker-text tests/okline.probe.sh mai
 
 # 4. --expect on dies.probe.sh: exit 2, INCONCLUSIVE summary (TEXT not consulted).
 out=$( (cd "$FIX" && bash "$TOOL" --expect anything tests/dies.probe.sh main) 2>&1 ); rc=$?
-[ $rc = 2 ] && grep -qF "INCONCLUSIVE: tests/dies.probe.sh died before any assertion" <<<"$out" \
+[ $rc = 2 ] && grep -qF "INCONCLUSIVE: tests/dies.probe.sh exited rc " <<<"$out" \
   && ok "--expect on INCONCLUSIVE probe: exit 2, INCONCLUSIVE summary" \
   || bad "--expect dies (rc $rc; out: $out)"
 
@@ -249,38 +293,69 @@ out=$( (cd "$FIX" && bash "$TOOL" --help) 2>&1 ); rc=$?
 git -C "$FIX" checkout -q fix
 both_rg_out=$( (cd "$FIX" && bash "$TOOL" --both --base main tests/red.probe.sh tests/green.probe.sh) 2>&1 ); rc=$?
 [ $rc = 1 ] \
-  && grep -qxF "tests/red.probe.sh: base main RED | here PASS" <<<"$both_rg_out" \
-  && grep -q '^tests/green\.probe\.sh: base main NOT RED | here FAIL' <<<"$both_rg_out" \
+  && grep -qxF "tests/red.probe.sh: base main RED (rc 1) | here PASS" <<<"$both_rg_out" \
+  && grep -q '^tests/green\.probe\.sh: base main NOT RED (rc 0) | here FAIL' <<<"$both_rg_out" \
   && ok "--both red+green on fix: exit 1 with RED|PASS and NOT RED|FAIL lines" \
   || bad "--both red+green (rc $rc; out: $both_rg_out)"
 # --both with the two-space FAIL form on both sides: red2sp RED on base and PASS
 # here, green2sp NOT RED on base and FAIL here (the indented echo shows it).
 out=$( (cd "$FIX" && bash "$TOOL" --both --base main tests/red2sp.probe.sh tests/green2sp.probe.sh) 2>&1 ); rc=$?
 [ $rc = 1 ] \
-  && grep -qxF "tests/red2sp.probe.sh: base main RED | here PASS" <<<"$out" \
-  && grep -q '^tests/green2sp\.probe\.sh: base main NOT RED | here FAIL' <<<"$out" \
+  && grep -qxF "tests/red2sp.probe.sh: base main RED (rc 1) | here PASS" <<<"$out" \
+  && grep -qxF "  here FAIL lines:" <<<"$out" \
+  && grep -q '^tests/green2sp\.probe\.sh: base main NOT RED (rc 0) | here FAIL' <<<"$out" \
   && grep -qxF "  FAIL  subject printed: new" <<<"$out" \
   && ok "--both two-space red+green on fix: exit 1, RED|PASS, NOT RED|FAIL, indented FAIL echo" \
   || bad "--both two-space red+green (rc $rc; out: $out)"
 out=$( (cd "$FIX" && bash "$TOOL" --both --base main tests/red.probe.sh) 2>&1 ); rc=$?
-[ $rc = 0 ] && grep -qxF "tests/red.probe.sh: base main RED | here PASS" <<<"$out" \
+[ $rc = 0 ] && grep -qxF "tests/red.probe.sh: base main RED (rc 1) | here PASS" <<<"$out" \
   && ok "--both red alone on fix: exit 0" \
   || bad "--both red alone (rc $rc; out: $out)"
 
 # 8. --both --base main tests/dies.probe.sh on fix branch: base INCONCLUSIVE, here PASS, exit 2.
 both_dies_out=$( (cd "$FIX" && bash "$TOOL" --both --base main tests/dies.probe.sh) 2>&1 ); rc=$?
-[ $rc = 2 ] && grep -qxF "tests/dies.probe.sh: base main INCONCLUSIVE | here PASS" <<<"$both_dies_out" \
+[ $rc = 2 ] && grep -qxF "tests/dies.probe.sh: base main INCONCLUSIVE (rc 1) | here PASS" <<<"$both_dies_out" \
+  && grep -qxF "  base output tail:" <<<"$both_dies_out" \
   && ok "--both dies on fix: base INCONCLUSIVE, here PASS, exit 2" \
   || bad "--both dies (rc $rc; out: $both_dies_out)"
+
+# 8b. --both on the bracket FAIL form: redbrk is RED at base (its FAIL [ ... ] line
+# is recognized now) and PASS here on the fix branch.
+out=$( (cd "$FIX" && bash "$TOOL" --both --base main tests/redbrk.probe.sh) 2>&1 ); rc=$?
+[ $rc = 0 ] && grep -qxF "tests/redbrk.probe.sh: base main RED (rc 1) | here PASS" <<<"$out" \
+  && ok "--both redbrk on fix: exit 0" \
+  || bad "--both redbrk (rc $rc; out: $out)"
+
+# 8c. --both --expect miss on the bracket form: base WRONG REASON (the probe's
+# own rc 1), exit 1, with the labeled base FAIL-lines evidence block (heading
+# pinned contiguously before its evidence line).
+out=$( (cd "$FIX" && bash "$TOOL" --both --expect 'no such text' --base main tests/redbrk.probe.sh) 2>&1 ); rc=$?
+brk_block=$'  base FAIL lines:\n  FAIL [exit=1 want=0]: subject printed: old'
+[ $rc = 1 ] \
+  && grep -qxF "tests/redbrk.probe.sh: base main WRONG REASON (rc 1) | here PASS" <<<"$out" \
+  && [[ $out == *"$brk_block"* ]] \
+  && ok "--both redbrk --expect miss: exit 1, WRONG REASON|PASS, labeled base FAIL lines" \
+  || bad "--both redbrk --expect miss (rc $rc; out: $out)"
+
+# 8d. --both here-side unrecognized failure: unrec passes at base (NOT RED, rc 0)
+# and fails here with a bare one-space FAIL line, so the here evidence prints the
+# labeled tail instead of FAIL lines.
+out=$( (cd "$FIX" && bash "$TOOL" --both --base main tests/unrec.probe.sh) 2>&1 ); rc=$?
+[ $rc = 1 ] \
+  && grep -qxF "tests/unrec.probe.sh: base main NOT RED (rc 0) | here FAIL (rc 1)" <<<"$out" \
+  && grep -qxF "  here output tail:" <<<"$out" \
+  && grep -qxF "  FAIL one-space subject printed: new" <<<"$out" \
+  && ok "--both here unrecognized failure: exit 1, labeled here output tail" \
+  || bad "--both here unrecognized (rc $rc; out: $out)"
 git -C "$FIX" checkout -q main
 
 # 9. Verdict parity: --both base verdict word equals single-mode verdict for red, green, dies.
 s_red=$( (cd "$FIX" && bash "$TOOL" tests/red.probe.sh main) 2>&1 ); s_red=${s_red%%:*}
 s_green=$( (cd "$FIX" && bash "$TOOL" tests/green.probe.sh main) 2>&1 ); s_green=${s_green%%:*}
 s_dies=$( (cd "$FIX" && bash "$TOOL" tests/dies.probe.sh main) 2>&1 ); s_dies=${s_dies%%:*}
-b_red=$(sed -n 's/^tests\/red\.probe\.sh: base main \(.*\) | here .*/\1/p' <<<"$both_rg_out")
-b_green=$(sed -n 's/^tests\/green\.probe\.sh: base main \(.*\) | here .*/\1/p' <<<"$both_rg_out")
-b_dies=$(sed -n 's/^tests\/dies\.probe\.sh: base main \(.*\) | here .*/\1/p' <<<"$both_dies_out")
+b_red=$(sed -n 's/^tests\/red\.probe\.sh: base main \(.*\) (rc [0-9]*) | here .*/\1/p' <<<"$both_rg_out")
+b_green=$(sed -n 's/^tests\/green\.probe\.sh: base main \(.*\) (rc [0-9]*) | here .*/\1/p' <<<"$both_rg_out")
+b_dies=$(sed -n 's/^tests\/dies\.probe\.sh: base main \(.*\) (rc [0-9]*) | here .*/\1/p' <<<"$both_dies_out")
 [ "$b_red" = "RED" ] && [ "$b_red" = "$s_red" ] \
   && [ "$b_green" = "NOT RED" ] && [ "$b_green" = "$s_green" ] \
   && [ "$b_dies" = "INCONCLUSIVE" ] && [ "$b_dies" = "$s_dies" ] \
