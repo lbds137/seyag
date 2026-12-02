@@ -2,6 +2,26 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.260 - 2026-12-02
+
+### Features
+- **split-scout:** add `plugins/seyag/bin/split-scout` to rank directory trees as split candidates from size, first-parent windowed churn, co-change coupling/hidden units, optional import fan-in/fan-out (`--import-graph`), and junk-drawer signals with covered-mass nesting collapse and `--now` clock determinism (TASK-8) (#539)
+- **hooks:** fail the 9 ruled PreToolUse security guards closed on hook timeout or crash — `onFailure: "block"` on `recursive-rm-guard`, `upstream-submission-guard`, `publish-gate`, `session-url-gate`, `private-term-guard`, `push-tree-guard`, `env-print-guard`, `pr-merge-review-check`, and `pr-body-ref-gate` (requires Claude Code >= 2.1.295; verified on host 2.1.334); `run.sh` converts rc 124/137 and other non-0/non-2 crashes of fail-closed hooks to exit-2 blocks, with `SYG_FAIL_CLOSED_HOOKS` overriding per hook in single-hook mode (`""`/`none` disables all); `private-term-guard`/`session-url-gate` propagate Python crashes so they block, and `session-url-gate` pins `timeout: 600` (TASK-304) (#540)
+- **git-hooks:** wire `syg_config_env` into `plugins/seyag/git-hooks/pre-push` so user `config.toml` can arm `SYG_PRIVATE_TERMS_FILE`/`SYG_PRIVATE_TERMS_MATCH_SECONDS` on terminal pushes with loader exports confined to the scan subshell; project scope is granted only where the toplevel verifiably resolves to the git dir, and an unreadable configured terms path warns and falls back to the global `seyag.privateTermsFile` (TASK-323) (#542)
+
+### Bug Fixes
+- **handoff-pick-check:** catch direct present-tense prose picks (`pick`/`recommendation is|stays`, `I recommend|suggest`, `<tok> is my|the pick`) and widened `My`/`The`/`Boundary pick:` labels bound to the `/clear`|`/compact` token, with rationale-scoped future/conditional vetoes and no match on hyphenated paths like `/clear-cache`; align `session-start`'s `SYG_PICK_CMD` match to the same ASCII-whitespace check (TASK-309, folds `#378`) (#538)
+- **config env leaks:** stop command-wrapping bins (`gate-lock`, `gate-sandbox`, `worker-sandbox`, `long-job`, `suite-time`, `shellcheck-gate`) from leaking user `config.toml` keys into wrapped child environments; each wrapper now loads only its own knobs into unexported variables with `allexport`/`SYG_CONFIG` guards, `gate-sandbox` forwards `SYG_GATE_SANDBOX_ENV`/`_RO_BINDS` only when caller-set, and `(cfg-noleak)` probes pin the boundary (TASK-324) (#541)
+
+### Improvements
+- **design-boulder:** add a `split-scout` trigger to the grounding step (#543)
+
+### Tests
+- **handoff-pick-check, session-start probes:** add 37 prose-pick regression cases (direct declarations, rationale scoping, widened-label ownership, negations, questions, hyphenated tokens) and pin the ASCII-whitespace check with U+2003 cases under `LC_ALL` variants (#538)
+- **split-scout (new):** add standalone hermetic probe `tests/split-scout.probe.sh` (52 assertions across 22 cases) covering the five signals, nesting collapse, skewed/merge/mass/future renames, strict git parsing and `HEAD` verification, and table/`--json` contracts (#539)
+- **hooks probes:** add 18 fail-closed cases to `run.probe.sh` (rc 124/137, crash with/without stderr, merge order, `jq`-merge fallback, `SYG_FAIL_CLOSED_HOOKS` overrides), pin the 9-hook `onFailure` parity with dropped/invalid mutants in `hook-wiring`, add `SYG_FAIL_CLOSED_HOOKS` to config-env `R4_REQ` + a `(p2b)` project-scope refusal case, pin the `session-url-gate` timeout parity + crash propagation, and add private-term-guard disarm and unarmed `_log_patch` probes (folds `#506` low 1, `#517` lows 1–4) (#540)
+- **git-hooks probe:** add `SYG_CONFIG=0` host isolation and 9 config cases (arming/control, empty-env precedence, project path-knob refusal, repo time box, bare/non-bare `--git-dir` isolation, chained-hook invariant, stale-path fallback, linked-worktree grant); rename the fixture template and capture its build stderr in FAIL lines (#542)
+
 ## 0.3.259 - 2026-12-02
 
 ### Breaking Changes
