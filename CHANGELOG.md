@@ -2,6 +2,17 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.261 - 2026-12-02
+
+### Improvements
+
+- **probe-red-check:** recognize the `FAIL [` assertion-detail bracket family (35 probe files) so a healthy red no longer reads INCONCLUSIVE — the deliberate TASK-155 carve — and `--both` carries the base rc with labeled per-side evidence blocks; the per-probe summary line now inserts `(rc N)` before ` | here`, so external exact-matchers of the old shape need updating (#545)
+
+### Tests
+
+- **classifier-ledger probe:** FAIL diagnostics now print the last captured RC and the first 200 chars of OUT alongside the failing assertion (#544)
+- **run-probes:** the run fails when the suite leaves new untracked root dirs at the repo root — the TASK-195 recurrence catcher (`SYG_PROBE_POLLUTION_CHECK=0` disables; `-j 1` bisects the polluter; runner probe gains fires/pre-existing/opt-out cases) (#546)
+
 ## 0.3.260 - 2026-12-02
 
 ### Features
