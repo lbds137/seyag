@@ -1,8 +1,9 @@
 #!/bin/bash
 # Fixture check for python-heredoc-edit-guard.sh — run after ANY edit to the
-# hook. This hook reads no repo state — it decides purely from the command
-# text — so the probe needs no fixture repo, only the JSON payload shape
-# the PreToolUse hook receives on stdin.
+# hook. The hook reads no repo state — it decides purely from the command
+# text and (for the written-then-run halves) from temp script files it is
+# pointed at — so the probe needs only the JSON payload shape the PreToolUse
+# hook receives on stdin, plus a mktemp fixture dir for those files.
 #
 # Usage: hooks/python-heredoc-edit-guard.probe.sh   (from anywhere)
 
@@ -14,6 +15,14 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/python-heredoc-edit-guard.sh"
 
 FAILURES=0
+
+# Fixture dirs for the two-step (written-then-run) cases, removed on exit.
+PROBE_TMP=$(mktemp -d)
+# A second fixture dir OUTSIDE /tmp: the Half B scope pin says scripts there
+# are not detected, and this probe must prove it. Not under TMPDIR either, so
+# the expanded-TMPDIR prefix cannot accidentally match.
+NOTMP_DIR=$(mktemp -d "$HOME/t275-probe-notmp-XXXXXX")
+trap 'rm -rf "$PROBE_TMP" "$NOTMP_DIR"' EXIT
 
 # run <expected-exit> <label> <tool_name> <command>
 run() {
@@ -287,5 +296,130 @@ CHAIN_PY=$(printf 'python -X %.0s' $(seq 1 20000))
 CHAIN_NODE=$(printf 'node -r %.0s' $(seq 1 25000))
 RUN_TIMEOUT=5 run 0 "chain row: 200 KB of 'python -X ' then x: fast" "Bash" "${CHAIN_PY}x"
 RUN_TIMEOUT=5 run 0 "chain row: 200 KB of 'node -r ' then x: fast" "Bash" "${CHAIN_NODE}x"
+
+# --- cases 16-: written-then-run scripts (TASK-275) ---------------------------
+# Half A: the command text is only INSPECTED by the hook, never executed, so
+# these cases need no fixture files. Half B cases pre-create their script
+# files in $PROBE_TMP (mktemp dirs under /tmp, so the /tmp scope rule holds).
+
+# --- case 16: Half A blocks — heredoc writes /tmp/x.py, python3 runs it ------
+CMD16=$(cat <<'CMDEOF'
+cat > /tmp/x.py <<'EOF'
+p = "/tmp/data.txt"
+s = open(p).read()
+open(p, 'w').write(s.replace("a", "b"))
+EOF
+python3 /tmp/x.py
+CMDEOF
+)
+run 2 "Half A: cat > /tmp/x.py heredoc, RMW body, python3 run" "Bash" "$CMD16"
+
+# --- case 17: Half A blocks — heredoc writes /tmp/x.mjs, node runs it --------
+CMD17=$(cat <<'CMDEOF'
+cat > /tmp/x.mjs <<'EOF'
+import fs from 'fs';
+fs.writeFileSync('f.txt', fs.readFileSync('f.txt', 'utf8').replace('a', 'b'));
+EOF
+node /tmp/x.mjs
+CMDEOF
+)
+run 2 "Half A: cat > /tmp/x.mjs heredoc, RMW body, node run" "Bash" "$CMD17"
+
+# --- case 18: Half A blocks — the other listed heredoc shapes ----------------
+CMD18A=$(cat <<'CMDEOF'
+tee /tmp/x.py <<'EOF'
+p = "y.txt"
+open(p, 'w').write(open(p).read().upper())
+EOF
+python3 /tmp/x.py
+CMDEOF
+)
+run 2 "Half A: tee /tmp/x.py heredoc, RMW body" "Bash" "$CMD18A"
+
+CMD18B=$(cat <<'CMDEOF'
+cat <<'EOF' > /tmp/x.py
+p = "y.txt"
+open(p, 'w').write(open(p).read().upper())
+EOF
+python3 /tmp/x.py
+CMDEOF
+)
+run 2 "Half A: cat <<H > /tmp/x.py heredoc, RMW body" "Bash" "$CMD18B"
+
+# --- case 19: Half A passes — generator body (reads A, writes B) -------------
+CMD19=$(cat <<'CMDEOF'
+cat > /tmp/x.py <<'EOF'
+import json
+rows = json.load(open('/tmp/in.json'))
+open('/tmp/out.json', 'w').write(json.dumps(rows))
+EOF
+python3 /tmp/x.py
+CMDEOF
+)
+run 0 "Half A passes: generator body (reads one file, writes another)" "Bash" "$CMD19"
+
+# --- case 20: Half A passes — the run names a different path ------------------
+run 0 "Half A passes: interpreter runs a different path than written" "Bash" \
+  "$(printf "cat > /tmp/x.py <<'E'\np = 'f.txt'\nopen(p, 'w').write(open(p).read().upper())\nE\npython3 /tmp/OTHER.py")"
+
+# --- case 21: Half B blocks — existing temp script with RMW content -----------
+RMW_F="$PROBE_TMP/b-rmw-$$.py"
+cat > "$RMW_F" <<'EOF'
+p = "f.txt"
+s = open(p).read()
+open(p, 'w').write(s.replace("a", "b"))
+EOF
+run 2 "Half B: run of an existing temp script with RMW content" "Bash" "python3 $RMW_F"
+
+# --- case 22: Half B blocks — node on an existing .mjs ------------------------
+MJS_F="$PROBE_TMP/b-rmw-$$.mjs"
+printf "const fs = require('fs'); fs.writeFileSync('f.txt', fs.readFileSync('f.txt', 'utf8').replace('a', 'b'));\n" > "$MJS_F"
+run 2 "Half B: node run of an existing temp .mjs with RMW content" "Bash" "node $MJS_F"
+
+# --- case 23: Half B passes — generator script --------------------------------
+GEN_F="$PROBE_TMP/b-gen-$$.py"
+cat > "$GEN_F" <<'EOF'
+import json
+rows = json.load(open('/tmp/in.json'))
+open('/tmp/out.json', 'w').write(json.dumps(rows))
+EOF
+run 0 "Half B passes: generator script" "Bash" "python3 $GEN_F"
+
+# --- case 24: Half B passes — missing file ------------------------------------
+run 0 "Half B passes: missing file path" "Bash" "python3 /tmp/t275-no-such-script-$$.py"
+
+# --- case 25: Half B passes — unreadable (chmod 000) file ---------------------
+UNREADABLE_F="$PROBE_TMP/b-unreadable-$$.py"
+printf 'p = "f.txt"\nopen(p, "w").write(open(p).read())\n' > "$UNREADABLE_F"
+chmod 000 "$UNREADABLE_F"
+run 0 "Half B passes: unreadable file" "Bash" "python3 $UNREADABLE_F"
+
+# --- case 26: Half B passes — file over the 262144-byte cap -------------------
+# The content IS a read-modify-write edit, so rc 0 can only mean the size cap
+# skipped it — not that the content passed on its own merits.
+OVERSIZED_F="$PROBE_TMP/b-oversized-$$.py"
+{ printf 'p = "f.txt"\nopen(p, "w").write(open(p).read())\n'; head -c 262145 /dev/zero | tr '\0' 'a'; } > "$OVERSIZED_F"
+run 0 "Half B passes: file larger than 262144 bytes" "Bash" "python3 $OVERSIZED_F"
+
+# --- case 27: Half B passes — unlisted extension ------------------------------
+SH_F="$PROBE_TMP/b-edit-$$.sh"
+printf 'open("f.txt", "w").write(open("f.txt").read())\n' > "$SH_F"
+run 0 "Half B passes: .sh extension is not checked" "Bash" "python3 $SH_F"
+
+# --- case 28: Half B passes — script outside /tmp -----------------------------
+OUT_F="$NOTMP_DIR/rewrites.py"
+printf 'p = "f.txt"\nopen(p, "w").write(open(p).read())\n' > "$OUT_F"
+run 0 "Half B passes: script outside /tmp and TMPDIR" "Bash" "python3 $OUT_F"
+
+# --- case 29: bypass env var still covers a written-then-run ------------------
+run 0 "SYG_ALLOW_HEREDOC_EDIT=1 bypasses a Half B run" "Bash" "SYG_ALLOW_HEREDOC_EDIT=1 python3 $RMW_F"
+
+# --- case 30: an inline PASS falls through — a Half B run later in the same
+# command still blocks (the inline -c body is clean; the file's RMW content
+# is on disk, invisible to the whole-command scan) -----------------------------
+COMPOUND_F="$PROBE_TMP/b-compound-$$.py"
+printf 'p = "f.txt"\nopen(p, "w").write(open(p).read())\n' > "$COMPOUND_F"
+run 2 "inline pass then Half B run in the same command" "Bash" \
+  "python3 -c 'print(1)' && python3 $COMPOUND_F"
 
 exit $FAILURES
