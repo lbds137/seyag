@@ -1,8 +1,9 @@
 ---
 id: TASK-275
 title: 'python-heredoc-edit-guard: misses a script file written then run'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag
 created_date: '2026-11-28T16:07:00Z'
 labels:
   - hooks
