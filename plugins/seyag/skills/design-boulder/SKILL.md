@@ -39,6 +39,9 @@ default — not code.
 - Agents return structured reports; the grounding output that matters most is
   the table nobody can argue with (exact orders, scoping matrices, traced
   wires).
+- **Split-scoping**: when the boulder's subject is splitting a repo or
+  subsystem, rank candidate directories first with `split-scout`
+  (`plugins/seyag/bin/split-scout`) and feed the ranked table into grounding.
 
 ### 2. Draft (decision table + open calls)
 
