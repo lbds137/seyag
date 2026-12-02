@@ -1,0 +1,1 @@
+run-probes: probe timeout: 600s per probe (default)
