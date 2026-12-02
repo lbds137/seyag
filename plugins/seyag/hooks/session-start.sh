@@ -17,9 +17,10 @@
 #   keep recurring; component `rules`). Adapted from Tzurot's session-start.sh.
 # - startup / clear / compact: appends the memory-gate (SYG_MEM_GATE_CMD),
 #   long-job runner (SYG_LONG_JOB_CMD), cross-family reviewer route
-#   (SYG_CROSS_REVIEW_CMD), task-claim command (SYG_TASK_CLAIM_CMD) and
-#   boundary-pick command (SYG_PICK_CMD) lines when set (single-line values
-#   only; not gated by `rules`).
+#   (SYG_CROSS_REVIEW_CMD), task-claim command (SYG_TASK_CLAIM_CMD),
+#   carried-lows file (SYG_CARRIED_LOWS_FILE) and boundary-pick command
+#   (SYG_PICK_CMD) lines when set (single-line values only; not gated by
+#   `rules`).
 # - resume: outputs nothing.
 # - every source: deletes prompt-hook state files older than 7 days (below),
 #   and runs `seyag-git-hooks relink` (adds one line only when it rewrote
@@ -185,6 +186,18 @@ case "$SOURCE" in
       *[![:space:]]*)
         TEXT="${TEXT:+$TEXT
 }Task claims: claim a backlog task by running \`$SYG_TASK_CLAIM_CMD <task id>\` from the repository instead of a CLI edit; exit 0 is the claim, any other exit is no claim."
+        ;;
+    esac
+    case "${SYG_CARRIED_LOWS_FILE:-}" in
+      '' | /* | *$'\n'* | *$'\r'* | *'`'*) ;;
+      *[![:space:]]*)
+        case "/$SYG_CARRIED_LOWS_FILE/" in
+          */../*) ;;
+          *)
+            TEXT="${TEXT:+$TEXT
+}Carried review lows: record and fold low/nit PR review findings in \`$SYG_CARRIED_LOWS_FILE\`."
+            ;;
+        esac
         ;;
     esac
     case "${SYG_PICK_CMD:-}" in

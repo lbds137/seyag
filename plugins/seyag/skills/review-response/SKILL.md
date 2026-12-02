@@ -105,7 +105,7 @@ Compare the reviewer's severity label against the edit shape from rule 1:
 | Nothing — taste, or a self-dismissal ("actually fine", "could be cleaner someday")                           | **Dismissed**                                                                                                |
 | **A low or nit** left open after the rows above                                                              | **Rides the next same-area PR** — the lows-carry disposition (the ruling's still-filed cases file as before) |
 
-**Lows and nits ride the next PR in their area — the lows-carry disposition** (owner ruling 2026-11-26, core.md § Fix what you touch). A low/nit this PR leaves open is never filed as a task: carry it as ONE line on the session's handoff surface naming the source PR, mirror it under Carried lows in the round report, and list it in the fixing PR's body. The rows above keep their destinations at every severity — a low fixed now never carries, a named batch files its one entry with the low as a member, a low resting on nothing still dismisses; the carry replaces only the never-fixed destination. The next PR in the area folds easy carried lows in before it pushes (the pre-PR fold, seyag:pr-monitoring). Medium+ and the ruling's still-filed cases file as before.
+**Lows and nits ride the next PR in their area — the lows-carry disposition** (owner ruling 2026-11-26, core.md § Fix what you touch). A low/nit this PR leaves open is never filed as a task: carry it as ONE line in the repo's carried-lows file (settings env `SYG_CARRIED_LOWS_FILE`, default `docs/local/next-pr-lows.md`) naming the source PR, mirror it under Carried lows in the round report, and list it in the fixing PR's body. The rows above keep their destinations at every severity — a low fixed now never carries, a named batch files its one entry with the low as a member, a low resting on nothing still dismisses; the carry replaces only the never-fixed destination. The next PR in the area folds easy carried lows in before it pushes (the pre-PR fold, seyag:pr-monitoring). Medium+ and the ruling's still-filed cases file as before.
 
 **Do it now** is the disposition that defaults wrong without this rule. The finding is also, by construction, **small and colocated** — the reviewer named this PR's own code — so the file is already open and the fix is usually smaller than the row describing it. Fix it here.
 
@@ -119,7 +119,7 @@ Do-it-now sends the finding back through **rule 1**, not around it: a trivial-sh
 
 **Backlog candidate** is the honest deferral at medium+ — a low/nit rides the next same-area PR instead (the lows-carry disposition). File it on the project's tracking surface at the granularity-appropriate destination, capturing both the concern and the criterion. (A promote-when trigger is optional metadata on the item, never a filing gate — the disposition is honest because the criterion is written down, not because a date was promised.)
 
-**On a process-work PR, a low-priority backlog candidate is not filed as a task.** The residue of hook, skill, rule, tooling, and CI PRs (substance under `.claude/`, scripts, workflows, bookkeeping riding along, no runtime or test-infra file touched) can carry its disposition in the PR body instead — fixed here, declined with the technical reason, or filed only when it is one of the ruling's still-filed cases (medium and above, user-visible, security- or data-touching, or cannot-fit-same-area — core.md § Fix what you touch); a low/nit that is not still-filed carries instead. In the round summary it lands under Backlog candidates tagged `[residue]` with that disposition, so the routing stays checkable; the fails-closed owner-call boundary from core.md § Everything not done gets a disposition applies unchanged, and "if declining feels wrong, file it" is the signal to file for the ruling's still-filed cases only. This is the process-work face of the lows-carry disposition (above): the PR-body disposition covers review lows too, the handoff-surface carry line is its not-fixed-now case between PRs, and the fixing PR's body lists what it folded in. A process-work review low reports `[residue]` when this PR's body disposition closes it, `[carried #<N>]` when it stays open for the next PR in the area.
+**On a process-work PR, a low-priority backlog candidate is not filed as a task.** The residue of hook, skill, rule, tooling, and CI PRs (substance under `.claude/`, scripts, workflows, bookkeeping riding along, no runtime or test-infra file touched) can carry its disposition in the PR body instead — fixed here, declined with the technical reason, or filed only when it is one of the ruling's still-filed cases (medium and above, user-visible, security- or data-touching, or cannot-fit-same-area — core.md § Fix what you touch); a low/nit that is not still-filed carries instead. In the round summary it lands under Backlog candidates tagged `[residue]` with that disposition, so the routing stays checkable; the fails-closed owner-call boundary from core.md § Everything not done gets a disposition applies unchanged, and "if declining feels wrong, file it" is the signal to file for the ruling's still-filed cases only. This is the process-work face of the lows-carry disposition (above): the PR-body disposition covers review lows too, the carried-lows file line is its not-fixed-now case between PRs, and the fixing PR's body lists what it folded in. A process-work review low reports `[residue]` when this PR's body disposition closes it, `[carried #<N>]` when it stays open for the next PR in the area.
 
 **Dismissed** closes the matter; note it in the summary and move on. A reviewer self-dismissal ("non-issue," "current is correct") that the agent agrees with has no trigger, and neither does a vague preference with no named event.
 
@@ -266,7 +266,7 @@ After processing all review items in a round, present one consolidated message t
 
 ### Carried lows
   [carried #<N>]  backlog-lint: --store=-foo accepted, --store -foo refused
-                  → one line on the handoff surface; rides the next backlog-lint PR
+                  → one line in the repo's carried-lows file; rides the next backlog-lint PR
 ```
 
 The five sections (Auto-applied / Asks / Dismissed / Backlog candidates / Carried lows) MUST appear even when empty, so the round structure is consistent and round count is visibly mechanical. The dispositions added by rules 1 and 2 report inside these sections, not beside them, and each is **tagged so the routing is checkable rather than asserted**:
@@ -276,7 +276,7 @@ The five sections (Auto-applied / Asks / Dismissed / Backlog candidates / Carrie
 - A **do-it-now** item lands under Auto-applied or Asks depending on its shape, tagged `[do-it-now:trivial]` / `[do-it-now:semantic]` with the reviewer's deferral quoted — that pairing is the whole justification for fixing it here instead of filing it, so it belongs in the report.
 - A **file-the-batch** item lands under Backlog candidates tagged `[batch]`, naming which batch entry now owns the pass.
 - A **residue** item (process-work PR, low priority) lands under Backlog candidates tagged `[residue]` with its PR-body disposition — declined with the reason, or filed with the sentence that earns it.
-- A **carried low** (the lows-carry disposition, rule 2) lands under Carried lows tagged `[carried #<N>]`, one line naming the source PR and the area — the same line the session's handoff surface carries.
+- A **carried low** (the lows-carry disposition, rule 2) lands under Carried lows tagged `[carried #<N>]`, one line naming the source PR and the area — the same line the repo's carried-lows file carries.
 
 Every Auto-applied and Asks item carries its `sweep:` line from rule 2a, as `command → N sites, M defective` or `n/a` with rule 2a's checkable reason.
 
@@ -381,7 +381,7 @@ Before each round's consolidated message:
 - [ ] Every auto-applied fix commit has a green package-level test run (rule 3)
 - [ ] Automerge repo: the round's fixes are plain commits, held for one final gate and one push (rule 3)
 - [ ] Round-N message contains all five sections, even empty ones (rule 4)
-- [ ] Every low/nit left open is carried: ONE line on the session's handoff surface naming the source PR, mirrored under Carried lows (rule 2's lows-carry row); the ruling's still-filed cases file as before (core.md § Fix what you touch)
+- [ ] Every low/nit left open is carried: ONE line in the repo's carried-lows file naming the source PR, mirrored under Carried lows (rule 2's lows-carry row); the ruling's still-filed cases file as before (core.md § Fix what you touch)
 - [ ] If this is round 4+, consolidated status menu presented instead of another iteration (rule 5)
 - [ ] If this is round 7+, findings handed off to a fresh-context implementer or the owner instead of fixed directly (rule 5a)
 
@@ -389,6 +389,6 @@ Before each round's consolidated message:
 
 - **The merge gate is the project's own ship flow.** This procedure governs iteration _before_ that gate; nothing here loosens it. The moment a push creates or updates a PR, arm its CI+review watcher (`pr-ci-wait <PR> --sha <head-sha>`, a seyag-shipped bin on PATH, under the Monitor/background pattern) — never a hand-rolled sleep/poll loop.
 - **seyag core.md § Safety** ("Never modify a test, lint rule or guard just to get past it") remains in force. The test-suite gate in rule 3 fails closed — a trivial-shape edit that breaks tests is escalated, not covered up by modifying tests.
-- **seyag core.md § Fix what you touch, file what you find / Everything not done gets a disposition** governs where every deferred, rejected or dismissed finding lands — this skill's dispositions route into that surface (Carried lows onto the session's handoff surface, per the lows-carry disposition), and none of them may end in _neither_.
+- **seyag core.md § Fix what you touch, file what you find / Everything not done gets a disposition** governs where every deferred, rejected or dismissed finding lands — this skill's dispositions route into that surface (Carried lows into the repo's carried-lows file, per the lows-carry disposition), and none of them may end in _neither_.
 - **seyag:delegation** owns the dispatch of review-round fixes (rule 3a) and the fresh-context handoff at the hard cap (rule 5a).
 - **The quota-wall substitute (rule 0) is the owner's standing ruling**: the substitute verdict substitutes the reviewer, never the merge gate.

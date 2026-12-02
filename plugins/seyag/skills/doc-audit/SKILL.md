@@ -68,8 +68,8 @@ A "yes" to 1, 3 or 4, or a "no" to 2, is a cut. Cut text goes nowhere: git keeps
 
 **Role-file hygiene.** Role files load at every session start under a 10,000-character render cap and hold **handoff + queue only**:
 - **Standing rulings and traps** move to a separate reference file linked from the role file (read on demand, not paid on every session start).
-- **Carried PR review lows** live in the repo's carried-lows file (configurable path, e.g. `docs/local/next-pr-lows.md`), not in role-file `Next`.
-- **Old timestamped Handoff notes** archive beside the role file via `claude-role` instead of accumulating in `## Handoff`.
+- **Carried PR review lows** live in the repo's carried-lows file (settings env `SYG_CARRIED_LOWS_FILE`, default `docs/local/next-pr-lows.md`), not in role-file `Next`.
+- **Old timestamped Handoff notes** archive beside the role file via `claude-role` (moves the oldest stamped notes once a write passes the cap) rather than accumulating in `## Handoff`.
 - When an audit spots standing rulings, traps, or carried lows inside a role file, propose moving them out: write the destination file first, link it from the role file, then trim the role file.
 
 ## Step 4: accuracy spot-checks
