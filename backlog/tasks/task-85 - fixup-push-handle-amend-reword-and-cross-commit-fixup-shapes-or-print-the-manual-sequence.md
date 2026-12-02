@@ -1,10 +1,13 @@
 ---
 id: TASK-85
-title: 'fixup-push: handle amend!, reword and cross-commit fixup shapes or print the manual sequence'
-status: To Do
-assignee: []
+title: >-
+  fixup-push: handle amend!, reword and cross-commit fixup shapes or print the
+  manual sequence
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-22T16:45:00Z'
-updated_date: '2026-11-25T14:58:12Z'
+updated_date: '2026-12-02T07:50:00Z'
 labels:
   - pr
 dependencies: []
