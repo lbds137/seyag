@@ -1,6 +1,7 @@
 #!/bin/bash
 # Run every probe (plugins/seyag/hooks/*.probe.sh and tests/*.probe.sh).
-# Prints PASS/FAIL per probe in suite order; exits non-zero if any probe fails.
+# Prints PASS/FAIL per probe in suite order; exits non-zero if any probe fails,
+# or if the run leaves new untracked root dirs at the repo root (pollution check).
 # On failure the probe's own output is shown.
 #
 # Usage: tests/run-probes.sh [-j N | --jobs N] [--shard I/N] [--durations-out FILE]   (from anywhere)
@@ -230,7 +231,10 @@ TMP=$(mktemp -d) || exit 1
 # the untracked listing now and diff it against the same listing after the run;
 # only root-level dirs new since this baseline are reported below. No git, a
 # failing listing, or an empty listing in a repo with no commits skips the
-# check silently; SYG_PROBE_POLLUTION_CHECK=0 disables it.
+# check silently; SYG_PROBE_POLLUTION_CHECK=0 disables it. The listing is
+# REPO-scoped: pollution is caught when the run starts at the repo root (the
+# gate's invocation); a caller inside a subdir has a cwd-relative polluter land
+# under that subdir, where the root-level filter does not look.
 polluted=""
 poll_delta=""
 poll_base_ok=""
@@ -378,7 +382,10 @@ fi
 # Same listing as the baseline; a failing capture skips the check silently.
 if [ -n "$poll_base_ok" ]; then
   if post=$(git -C "$REPO" ls-files --others --exclude-standard --directory 2>/dev/null); then
-    poll_delta=$(comm -13 <(printf '%s\n' "$poll_base") <(LC_ALL=C sort <<<"$post") \
+    # comm under LC_ALL=C: both inputs are C-sorted, and GNU comm's strcoll
+    # would misalign them under a locale collation (CI's uutils comm compares
+    # bytes, so CI cannot catch the divergence).
+    poll_delta=$(LC_ALL=C comm -13 <(printf '%s\n' "$poll_base") <(LC_ALL=C sort <<<"$post") \
       | grep '^[^/]*/$')
     [ -n "$poll_delta" ] && polluted=1
   fi
