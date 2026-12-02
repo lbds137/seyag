@@ -22,8 +22,20 @@ ok() {
   pass=$((pass + 1))
 }
 
+# A FAIL also prints the most recent run()'s RC and the first 200 chars of its
+# captured output, so the combined "[ rc ] && [ -z "$OUT" ]" FAIL lines name
+# which half tripped (TASK-315; same shape as TASK-312's scope-drift bad()).
 bad() {
   echo "FAIL: $1" >&2
+  {
+    printf '      last run RC=%s' "${RC:-unset}"
+    if [ -n "${OUT:-}" ]; then
+      printf ', first 200 chars of OUT:\n'
+      printf '%s\n' "${OUT:0:200}" | sed 's/^/      /'
+    else
+      printf ', OUT empty\n'
+    fi
+  } >&2
   fail=$((fail + 1))
 }
 
