@@ -5,7 +5,7 @@ status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-25T03:50:00Z'
-updated_date: '2026-11-25T06:42:00Z'
+updated_date: '2026-12-02T20:30:11Z'
 labels:
   - bin
   - tests
@@ -28,4 +28,6 @@ Fix: accept both formats everywhere the bin reads a failing line, e.g. `^[[:spac
 
 <!-- SECTION:NOTES:BEGIN -->
 Shipped: `FAIL_RE='^FAIL(:|  )'` at every site where the bin reads a failing line (the count, the `--expect` match, the echoes). It is anchored at column 0 on purpose, unlike the suggested `^[[:space:]]*`, because the bin indents its own evidence echoes with two spaces and no probe prints an indented FAIL line. A negative fixture case (`  FAIL:` indented, `FAILED`, `FAIL` with one space) pins that choice: those lines read as INCONCLUSIVE. Red-checked: the new probe cases fail against origin/main, where the old bin read the two-space line as INCONCLUSIVE. Inventory re-taken 2026-11-25 on a fresh fetch: 32 probe files contain `FAIL  ` and 107 match `FAIL(:|  )`. Council gpt-5.5 review found no blocker. Its other lows (helper functions, `grep -E --`, the `[ ][ ]` spelling) were ruled out as style with no behaviour change.
+
+Carve recorded 2026-12-02 (#545, merged b7294175, TASK-261): the column-0 contract deliberately widens to `^FAIL(:|  | \[)` — the `FAIL [exit=... want=...]: label` assertion-detail family (35 probe files at the 11-27 inventory) now counts as FAIL lines; the three negatives above still read INCONCLUSIVE and remain pinned in tests/probe-red-check.probe.sh.
 <!-- SECTION:NOTES:END -->

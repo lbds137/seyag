@@ -3,7 +3,7 @@ id: TASK-261
 title: >-
   probe-red-check cannot see the FAIL-bracket failure-line family: 35 probe
   files' real reds classify INCONCLUSIVE
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-27T06:16:00Z'
 labels:
@@ -25,3 +25,9 @@ This extends (or carves an exception from) TASK-155's deliberate contract — a 
 
 Related: TASK-260 (same tool, different half — TASK-260's part-1 'non-deterministic base-run death under load' is now suspected to be this same shape misclassification, not a load death; its body was corrected in the same store commit).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped 2026-12-02 in #545 (merged b7294175, Seyag B) — option (a), the deliberate carve: FAIL_RE widened to `^FAIL(:|  | \[)` (column 0, one space + square bracket). TASK-155's negatives (indented `  FAIL:`, `FAILED`, bare one-space `FAIL label`) stay unrecognized and remain pinned in tests/probe-red-check.probe.sh. Option (b) dropped: no probe migration, the bracket family keeps its form. Runtime-confirmed pre-fix (a bracket-family red against origin/main classified INCONCLUSIVE, exit 2, zero recognized FAIL lines) and mutation-canaried post-fix (reverting the widen is CAUGHT, restore byte-identical). Contract writeback recorded in TASK-155's notes.
+<!-- SECTION:NOTES:END -->
