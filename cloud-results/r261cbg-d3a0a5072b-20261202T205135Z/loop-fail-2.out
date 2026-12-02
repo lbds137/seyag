@@ -1,0 +1,85 @@
+ok: no armed marker anywhere for this session: rm passes untouched
+ok: armed, uncleared: rm blocked with the pinned text
+ok: tier off (SYG_CONTEXT_BLOCK unset) releases an armed session
+ok: both clear lists empty releases an armed session
+ok: armed: Read passes
+ok: armed: Grep passes
+ok: armed: Glob passes
+ok: unknown tool_name is blocked
+ok: armed: allowlisted reader passes: cat /tmp/probe-fixture
+ok: armed: allowlisted reader passes: ls -la
+ok: armed: allowlisted reader passes: pwd
+ok: armed: allowlisted reader passes: date
+ok: armed: allowlisted reader passes: wc -l /tmp/x
+ok: armed: allowlisted reader passes: head -n 5 /tmp/x
+ok: armed: allowlisted reader passes: tail /tmp/x
+ok: armed: allowlisted reader passes: grep foo /tmp/x
+ok: armed: allowlisted reader passes: rg foo
+ok: armed: allowlisted reader passes: find . -name "*.md"
+ok: compound Bash (pipe) blocked even with reader halves
+ok: pipe character inside quotes still blocks (no shell parser)
+ok: unknown first word (sudo) blocked
+ok: compound shape blocked: cat\ /tmp/a\ \|\ head\ -1
+ok: compound shape blocked: cat\ /tmp/a\ \&\&\ head\ -1
+ok: compound shape blocked: cat\ /tmp/a\ \|\|\ head\ -1
+ok: compound shape blocked: cat\ /tmp/a\;\ head\ -1
+ok: compound shape blocked: cat\ /tmp/a\ \>\ /tmp/y
+ok: compound shape blocked: cat\ /tmp/a\ \<\ /tmp/y
+ok: compound shape blocked: cat\ \$\(which\ cat\)
+ok: compound shape blocked: cat\ \`which\ cat\`
+ok: compound shape blocked: $'cat /tmp/a\nhead -1'
+ok: armed: allowlisted git passes: git status
+ok: armed: allowlisted git passes: git log --oneline -5
+ok: armed: allowlisted git passes: git diff
+ok: armed: allowlisted git passes: git show HEAD
+ok: armed: allowlisted git passes: git branch
+ok: armed: allowlisted git passes: git branch -a
+ok: armed: allowlisted git passes: git branch -vv
+ok: armed: allowlisted git passes: git stash list
+ok: armed: allowlisted git passes: git worktree list
+ok: git push blocked (arguments changed the verb)
+ok: git diff --output blocked (a reader writing a file)
+ok: rg --pre blocked (pre-processor runs a command)
+ok: git branch -D blocked (writing verb)
+ok: git branch -m blocked (writing verb)
+ok: git branch --edit-description blocked (writing verb)
+ok: git branch --contains blocked (value-taking flag)
+ok: git stash push blocked
+ok: compound git blocked
+ok: find -delete blocked (acting flag)
+ok: find -exec blocked (acting flag)
+ok: find -execdir blocked (acting flag)
+ok: find -ok blocked (acting flag)
+ok: find -okdir blocked (acting flag)
+ok: find -fls blocked (acting flag)
+ok: find -fprint blocked (acting flag)
+ok: find -fprint0 blocked (acting flag)
+ok: find -fprintf blocked (acting flag)
+ok: find -exec blocked
+ok: a * word in a find command is not pathname-expanded (file named -delete in cwd)
+ok: Bash starting with a CMDS prefix clears and allows
+ok: CMDS clear wrote the done marker
+ok: prefix must sit at the start of the command
+ok: non-matching command wrote no done marker
+ok: prefix inside the command is not the first word
+ok: echo-wrapped command wrote no done marker
+ok: Write file_path matching a PATHS glob clears and allows
+ok: PATHS clear wrote the done marker
+ok: Edit to a non-matching path blocked
+ok: non-matching Edit wrote no done marker
+ok: NotebookEdit matching notebook_path clears and allows
+ok: MultiEdit matching file_path clears and allows
+ok: MultiEdit to a non-matching path blocked
+ok: non-matching MultiEdit wrote no done marker
+ok: a /../ path is blocked even when the glob would match
+ok: dotdot path wrote no done marker
+ok: a tilde in the pattern is NOT expanded (literal glob match)
+ok: tilde-pattern write wrote no done marker
+FAIL [exit=2 want=0]: done marker newer than armed: gate lifted
+     stderr: context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it)
+ok: stale done marker older than a re-armed marker blocks again
+ok: gate honors SYG_STATE_DIR (an armed marker in the overridden dir blocks)
+ok: no jq on PATH: fail open, exit 0
+ok: payload without session_id: fail open
+ok: unparseable payload: fail open
+ok: Bash payload without a command: fail open
