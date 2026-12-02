@@ -76,6 +76,15 @@ SELF=$(readlink -f "${BASH_SOURCE[0]}")
 HOOKS_DIR=$(cd "$(dirname "$SELF")/../git-hooks" 2>/dev/null && pwd -P) \
   || die "hooks directory not found next to $SELF"
 PLUGIN_ROOT=${HOOKS_DIR%/*}
+
+# Optional config files (config.toml) fill in knobs the environment left unset
+# before any knob below is read; the environment still wins.
+if [[ $PLUGIN_ROOT == /* ]] && [ -r "$PLUGIN_ROOT/hooks/lib/config-env.sh" ] \
+  && source "$PLUGIN_ROOT/hooks/lib/config-env.sh" 2>/dev/null \
+  && declare -F syg_config_env >/dev/null; then
+  syg_config_env "$PLUGIN_ROOT"
+fi
+
 LIB="$PLUGIN_ROOT/hooks/lib"
 DATA=${XDG_DATA_HOME:-}
 case $DATA in /*) ;; *) DATA="$HOME/.local/share" ;; esac

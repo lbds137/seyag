@@ -7,6 +7,7 @@
 # Usage: tests/mem-pressure-log.probe.sh   (from anywhere)
 
 set -uo pipefail
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MP="$REPO/plugins/seyag/bin/mem-pressure-log"
 [ -x "$MP" ] || { echo "FAIL  $MP is not executable (chmod +x it)"; exit 1; }
@@ -138,6 +139,16 @@ cmp -s "$tmp/rotate.expected" "$state/log.jsonl.1" \
   && ok "old content moved to log.jsonl.1 (stale .1 replaced)" || bad "log.jsonl.1: $(cat "$state/log.jsonl.1" 2>/dev/null)"
 [ "$(wc -l < "$state/log.jsonl" 2>/dev/null || echo 0)" = 1 ] && jq -e '.avail_mb == 12056' "$state/log.jsonl" >/dev/null 2>&1 \
   && ok "log.jsonl holds exactly the one new line" || bad "log.jsonl: $(cat "$state/log.jsonl" 2>/dev/null)"
+
+# 7. config.toml sets SYG_MEM_PRESSURE_STATE_DIR.
+mkdir -p "$tmp/cfg-xdg/seyag" "$tmp/cfg-proj"
+printf 'syg_mem_pressure_state_dir = "%s/cfg-state"\n' "$tmp" >"$tmp/cfg-xdg/seyag/config.toml"
+env -u SYG_CONFIG -u SYG_MEM_PRESSURE_STATE_DIR XDG_CONFIG_HOME="$tmp/cfg-xdg" CLAUDE_PROJECT_DIR="$tmp/cfg-proj" \
+  SYG_MEM_PRESSURE_MEMINFO="$tmp/fix/meminfo" SYG_MEM_PRESSURE_PSI="$tmp/fix/psi" "$MP"
+cfg_rc=$?
+[ "$cfg_rc" = 0 ] && [ -s "$tmp/cfg-state/log.jsonl" ] \
+  && ok "config.toml sets SYG_MEM_PRESSURE_STATE_DIR and writes log.jsonl" \
+  || bad "config.toml SYG_MEM_PRESSURE_STATE_DIR rc=$cfg_rc file=$(ls -la "$tmp/cfg-state/log.jsonl" 2>&1)"
 
 echo "---"
 echo "mem-pressure-log probe: $pass passed, $fail failed"

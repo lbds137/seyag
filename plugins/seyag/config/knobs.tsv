@@ -129,26 +129,26 @@ SYG_EPG_TRUSTED_VARS	user	guards	unset	Space-separated variable names trusted as
 SYG_EVENT_HOOK_TIMEOUT	user	session	45	Per-hook timeout in seconds when run.sh --event runs hooks in parallel; keep it below the dispatcher's own harness timeout.	-
 SYG_EXTRA_USAGE_BUDGET_CMD	user	usage	unset	Shell command printing the extra-usage USD budget as a non-negative decimal for claude-usage.	-
 SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT	user	usage	10	Timeout in seconds (positive integer) for SYG_EXTRA_USAGE_BUDGET_CMD in claude-usage.	-
-SYG_EXTRA_USAGE_BUDGET_USD	user	usage	unset	Static extra-usage budget in USD (non-negative decimal) for claude-usage and statusline.	-
+SYG_EXTRA_USAGE_BUDGET_USD	user	usage	unset	Static extra-usage budget in USD (non-negative decimal) for claude-usage and statusline.	host
 SYG_EXTRA_USAGE_TOML	user	statusline	unset	Path to a TOML file with bought_usd and optional used_usd_at_anchor read on each statusline render.	path
-SYG_GATE_LOCK_CLASS	user	worktrees	heavy	Lock class for gate-lock: heavy queues on the main gate lock; light (requires SYG_GATE_LOCK_PEAK_MB, else runs as heavy) queues on the light lock and waits for floor + peak MB. Unset before the child runs.	-
+SYG_GATE_LOCK_CLASS	user	worktrees	heavy	Lock class for gate-lock: heavy queues on the main gate lock; light (requires SYG_GATE_LOCK_PEAK_MB, else runs as heavy) queues on the light lock and waits for floor + peak MB. Unset before the child runs.	host
 SYG_GATE_LOCK_FILE	user	worktrees	/tmp/gate.lock	Lock file gate-lock holds: heavy suites one at a time; light gates on .light.lock after memory wait. Default is shared /tmp: another user can hold it (and read its holder record) on a multi-user host; set a private path.	path
 SYG_GATE_LOCK_HOLD_CAP_S	user	worktrees	3600	Hold-time warning cap in seconds for gate-lock (0 disables): when a verified or unverified holder record is at or past this age, waiter reports append a past-the-hold-cap warning (never signals or breaks the lock).	host
 SYG_GATE_LOCK_LABEL	user	worktrees	unset	Optional label gate-lock writes into the holder record so waiters see a caller name (for example shellcheck-gate or long-job NAME) instead of the raw command name. Unset before the child runs.	-
 SYG_GATE_LOCK_MEM_POLL_S	internal	worktrees	5	Test seam overriding the memory-wait polling interval in seconds for a light gate-lock run.	-
 SYG_GATE_LOCK_MEM_WAIT_S	user	worktrees	900	Maximum seconds a light gate-lock run waits for MemAvailable >= SYG_MEM_GATE_MIN_MB + SYG_GATE_LOCK_PEAK_MB after acquiring the light lock before exiting 125 (0 waits forever).	host
-SYG_GATE_LOCK_PEAK_MB	user	worktrees	unset	Measured peak RSS in MB of a light gate-lock command: required for SYG_GATE_LOCK_CLASS=light (without a non-negative integer it runs as heavy) and added to SYG_MEM_GATE_MIN_MB for the memory bar. Unset before the child.	-
+SYG_GATE_LOCK_PEAK_MB	user	worktrees	unset	Measured peak RSS in MB of a light gate-lock command: required for SYG_GATE_LOCK_CLASS=light (without a non-negative integer it runs as heavy) and added to SYG_MEM_GATE_MIN_MB for the memory bar. Unset before the child.	host
 SYG_GATE_LOCK_REPORT_S	user	worktrees	300	Seconds between periodic still-waiting holder reports on stderr while gate-lock waits for a busy lock (0 disables periodic lines; the initial holder line still prints).	host
-SYG_GATE_SANDBOX_ENV	user	worktrees	unset	Space-separated variable names gate-sandbox passes into the sandbox's otherwise cleared environment. Each must be a variable name, or the launch refuses with 125.	-
+SYG_GATE_SANDBOX_ENV	user	worktrees	unset	Space-separated variable names gate-sandbox passes into the sandbox's otherwise cleared environment. Each must be a variable name, or the launch refuses with 125.	host
 SYG_GATE_SANDBOX_PATH	user	worktrees	prose:the caller's PATH	PATH inside gate-sandbox.	path
-SYG_GATE_SANDBOX_PROFILE	user	worktrees	unset	gate-sandbox profile: unset for a one-gate sandbox, worker for a whole headless worker (set by worker-sandbox).	-
+SYG_GATE_SANDBOX_PROFILE	user	worktrees	unset	gate-sandbox profile: unset for a one-gate sandbox, worker for a whole headless worker (set by worker-sandbox).	host
 SYG_GATE_SANDBOX_REPO	user	worktrees	unset	Main checkout top directory CWD's tree belongs to; when set, gate-sandbox runs worker-tree-check --repo on CWD before its first host git call; worker-sandbox inherits it when its own knob is unset.	path
 SYG_GATE_SANDBOX_RO_BINDS	user	worktrees	unset	Colon-separated SRC or SRC->DST read-only binds added to gate-sandbox; entries resolving inside the worktree are refused.	path
 SYG_GATE_SANDBOX_SCRATCH	user	worktrees	unset	Worker profile only: host directory bound writable at ~/.claude inside the sandbox (required).	path
 SYG_GATE_SANDBOX_TOOLCHAIN	user	worktrees	$HOME/.local/bin/mise:$HOME/.local/share/mise:$HOME/.local/state/mise:$HOME/.config/mise:$HOME/.local/share/pnpm	Colon-separated read-only toolchain paths; entries or non-hidden child symlinks (prefix inside or resolving in/through the worktree or cyclic/unresolvable) refuse 125; absent-outside skips. $HOME widens; empty: none.	path
-SYG_GATE_SANDBOX_TREE	user	worktrees	rw	Worker profile only: rw or ro mount of the worktree.	-
+SYG_GATE_SANDBOX_TREE	user	worktrees	rw	Worker profile only: rw or ro mount of the worktree.	host
 SYG_GATE_SANDBOX_TUN	internal	worktrees	/dev/net/tun	Test seam overriding the tun device path gate-sandbox's worker profile opens read-write before launching pasta (missing or unopenable: 125).	-
-SYG_GATE_SANDBOX_WALL	user	worktrees	unset	Worker profile only: extra space-separated CIDRs or addresses gate-sandbox walls off with unreachable routes, on top of every host address and every route (any routing table) through an interface with no default route.	-
+SYG_GATE_SANDBOX_WALL	user	worktrees	unset	Worker profile only: extra space-separated CIDRs or addresses gate-sandbox walls off with unreachable routes, on top of every host address and every route (any routing table) through an interface with no default route.	host
 SYG_GH_WRAPPERS	user	guards	unset	Whitespace-separated wrapper command prefix tokens scanned as gh invocations by session-url-gate and private-term-guard.	-
 SYG_HANDBACK_GATE_MAX_DENIES	user	guards	3	Positive integer: how many times handback-live-task-gate refuses one agent's hand-back while its background tasks run, before the hand-back passes.	-
 SYG_HANDOFF_CMDS	user	stop-gates	unset	Python regex matching Bash commands that write a handoff (replaces built-in HANDOFF.md/handoff.md path defaults).	-
@@ -199,7 +199,7 @@ SYG_MAX_PARALLEL	user	misc	unset	Host cap on parallel jobs, applied by resource-
 SYG_MEM_GATE_CMD	user	session	unset	Single-line command advertised at SessionStart to check free memory before launching workers or test suites. The plugin's own mem-gate (`mem-gate --ok`) is one such command.	-
 SYG_MEM_GATE_MEMINFO	internal	misc	/proc/meminfo	Test seam overriding the meminfo file mem-gate and resource-profile read (long-job forwards it into the unit).	-
 SYG_MEM_GATE_MIN_MB	user	misc	2048	Default MemAvailable floor in MB for mem-gate --ok/--wait; an explicit MB argument wins.	host
-SYG_MEM_PRESSURE_MAX_BYTES	user	misc	5242880	Size in bytes past which mem-pressure-log rotates log.jsonl to log.jsonl.1 (one generation kept).	-
+SYG_MEM_PRESSURE_MAX_BYTES	user	misc	5242880	Size in bytes past which mem-pressure-log rotates log.jsonl to log.jsonl.1 (one generation kept).	host
 SYG_MEM_PRESSURE_MEMINFO	internal	misc	/proc/meminfo	Test seam overriding the meminfo file mem-pressure-log reads.	-
 SYG_MEM_PRESSURE_PSI	internal	misc	/proc/pressure/memory	Test seam overriding the PSI memory file mem-pressure-log reads.	-
 SYG_MEM_PRESSURE_STATE_DIR	user	misc	$HOME/.local/state/mem-pressure	Directory holding mem-pressure-log's log.jsonl.	path
@@ -267,8 +267,8 @@ SYG_SESSION_LOG_CORPUS	user	session	prose:the mined-corpus dir in the Claude con
 SYG_SESSION_LOG_HISTORY	user	session	prose:the history.jsonl in the Claude config dir	Prompt-history file (one JSON object per line) session-log grep searches; the value off excludes it.	path
 SYG_SESSION_LOG_POOL_MIN_BYTES	internal	session	33554432	Test seam and tuning: total input bytes below which session-log grep scans files in-process instead of in a fork pool.	-
 SYG_SHELLCHECK_BIN	user	worktrees	shellcheck	Binary bin/shellcheck-gate invokes; a name on PATH or a path, with a `uvx --from shellcheck-py shellcheck` fallback.	path
-SYG_SHELLCHECK_CHUNK	user	worktrees	20	Scripts per shellcheck invocation in bin/shellcheck-gate; caps scripts per invocation and serializes chunks under the light lock (cannot bound a single large script's RSS).	-
-SYG_SHELLCHECK_PEAK_MB	user	worktrees	981	The gate's measured peak RSS (981 MB on 255 scripts with -x in 20-script chunks, measured 2026-12-02); re-measure when the script set grows.	-
+SYG_SHELLCHECK_CHUNK	user	worktrees	20	Scripts per shellcheck invocation in bin/shellcheck-gate; caps scripts per invocation and serializes chunks under the light lock (cannot bound a single large script's RSS).	host
+SYG_SHELLCHECK_PEAK_MB	user	worktrees	981	The gate's measured peak RSS (981 MB on 255 scripts with -x in 20-script chunks, measured 2026-12-02); re-measure when the script set grows.	host
 SYG_STALLED_NOW	internal	misc	unset	Test seam: ISO-8601 timestamp with a UTC offset that session-stalled uses as the current time; a value without an offset is a usage error.	-
 SYG_STALLED_ZAI_TZ	user	session	Asia/Shanghai	IANA time zone in which session-stalled reads the z.ai quota-reset stamp (`Your limit will reset at YYYY-MM-DD HH:MM:SS`); an unknown zone leaves the reset unparsed.	-
 SYG_STATE_DIR	internal	session	/tmp/claude-<uid>	Test seam overriding the directory session-start prunes and the prompt hooks (queued-message-receipt, context-size-reminder, context-block-gate) write their per-session state into.	-
@@ -297,13 +297,13 @@ SYG_WEEK_BURN_MARGIN_MIN	user	usage	30	Margin in minutes (integer >= 0) added to
 SYG_WEEK_BURN_NOW	internal	usage	unset	Test clock (epoch seconds) overriding current time in week-burn-window.	-
 SYG_WEEK_BURN_RATE	user	usage	unset	Override burn rate in %/h (number > 0) for week-burn-window, replacing the 6-hour log slope.	-
 SYG_WORKER_SANDBOX_CLAUDE	internal	worktrees	prose:claude on PATH	Test seam naming the program worker-sandbox binds and runs as claude.	-
-SYG_WORKER_SANDBOX_ENV	user	worktrees	unset	Extra space-separated variable names worker-sandbox passes into the worker (DISABLE_AUTOUPDATER always passes).	-
+SYG_WORKER_SANDBOX_ENV	user	worktrees	unset	Extra space-separated variable names worker-sandbox passes into the worker (DISABLE_AUTOUPDATER always passes).	host
 SYG_WORKER_SANDBOX_PATH	user	worktrees	$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/bin:/bin	Inner PATH tail worker-sandbox appends after its bin directory; empty means the default.	path
 SYG_WORKER_SANDBOX_REPO	user	worktrees	unset	Main checkout top directory the worker's tree belongs to; when set, worker-sandbox passes --repo to worker-tree-check and exports SYG_GATE_SANDBOX_REPO (refusal or missing directory exits 125).	path
 SYG_WORKER_SANDBOX_RO_BINDS	user	worktrees	unset	More read-only binds for the worker, in SYG_GATE_SANDBOX_RO_BINDS' format.	path
 SYG_WORKER_SANDBOX_SCRATCH	user	worktrees	unset	Host directory worker-sandbox binds writable at ~/.claude, where claude keeps its transcripts (required; the caller copies out what it wants and deletes it).	path
-SYG_WORKER_SANDBOX_TREE	user	worktrees	rw	rw or ro mount of the worker's tree.	-
-SYG_WORKER_SANDBOX_WALL	user	worktrees	unset	Extra space-separated CIDRs or addresses worker-sandbox walls off (passed as SYG_GATE_SANDBOX_WALL); a bad entry fails the launch.	-
+SYG_WORKER_SANDBOX_TREE	user	worktrees	rw	rw or ro mount of the worker's tree.	host
+SYG_WORKER_SANDBOX_WALL	user	worktrees	unset	Extra space-separated CIDRs or addresses worker-sandbox walls off (passed as SYG_GATE_SANDBOX_WALL); a bad entry fails the launch.	host
 SYG_WORKER_TREE_CHECK_UNTRUSTED	user	worktrees	/tmp:/var/tmp:/dev/shm	Colon-separated directories a worker can write; worker-tree-check refuses a gitdir under them when no --repo anchor is given.	path
 SYG_WORKTREE_BACKUP_ALLOW_VOLATILE	user	worktrees	unset	Set to 1 to allow safe-worktree-clean --apply-hold backups on tmpfs or ramfs.	-
 SYG_WORKTREE_BACKUP_DIR	user	worktrees	${XDG_STATE_HOME:-$HOME/.local/state}/seyag/worktree-backups	Directory where safe-worktree-clean --apply-hold writes HOLD worktree backup bundles.	path

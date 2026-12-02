@@ -713,7 +713,7 @@ R3_BAD=$(awk -F'\t' -v req="$R3_REQ" '
   $2 == "user" && (" " $6 " ") ~ / path / { delete need[$1] }
   END { for (k in need) print "missing-r3:" k }
 ' "$KNOBS")
-R4_REQ="SYG_MEM_GATE_MIN_MB SYG_RESOURCE_PROFILE SYG_MAX_PARALLEL SYG_RESOURCE_JOB_MB SYG_RESOURCE_CPU_PSI_MAX"
+R4_REQ="SYG_MEM_GATE_MIN_MB SYG_RESOURCE_PROFILE SYG_MAX_PARALLEL SYG_RESOURCE_JOB_MB SYG_RESOURCE_CPU_PSI_MAX SYG_GATE_SANDBOX_ENV SYG_GATE_SANDBOX_PROFILE SYG_GATE_SANDBOX_TREE SYG_GATE_SANDBOX_WALL SYG_WORKER_SANDBOX_ENV SYG_WORKER_SANDBOX_TREE SYG_WORKER_SANDBOX_WALL SYG_EXTRA_USAGE_BUDGET_USD SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_MEM_PRESSURE_MAX_BYTES SYG_SHELLCHECK_CHUNK SYG_SHELLCHECK_PEAK_MB"
 R4_BAD=$(awk -F'\t' -v req="$R4_REQ" '
   BEGIN { n = split(req, arr, " "); for (i = 1; i <= n; i++) need[arr[i]] = 1 }
   !/^#/ && NF > 0 && (" " $6 " ") ~ / host / {
@@ -1162,6 +1162,63 @@ PYEOF
     fail "(w) python bins not adopting the loader:$ADOPT_BAD"
   fi
 fi
+
+# (w2) Every bash bin in bin/ that references a scope=user non-harness,
+# non-envonly knob from knobs.tsv must call syg_config_env.
+BASH_BINS=()
+for b in "$PLUGIN"/bin/*; do
+  [ -f "$b" ] || continue
+  first=$(head -1 "$b" 2>/dev/null)
+  case $first in '#!/bin/bash'*|'#!/usr/bin/env bash'*) BASH_BINS+=("$b") ;; esac
+done
+BASH_ADOPT_OUT=$(awk '
+  FNR == 1 { fidx++ }
+  fidx == 1 {
+    if ($0 ~ /^_SYG_CFG_HARNESS=\(/) { in_h = 1; next }
+    if (in_h && $0 ~ /^\)/) { in_h = 0; next }
+    if (in_h) {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
+      if ($0 ~ /^[A-Z][A-Z0-9_]+$/) harness[$0] = 1
+    }
+    next
+  }
+  fidx == 2 {
+    if ($0 ~ /^#/) next
+    n = split($0, cols, "\t")
+    if (n >= 6 && cols[2] == "user" && ((" " cols[6] " ") !~ / envonly /) && !(cols[1] in harness)) {
+      eligible[cols[1]] = 1
+      elig_n++
+    }
+    next
+  }
+  {
+    if ($0 !~ /^[[:space:]]*#/ && index($0, "syg_config_env") > 0) wired[FILENAME] = 1
+    line = $0
+    while (match(line, /[A-Z][A-Z0-9_]+/)) {
+      tok = substr(line, RSTART, RLENGTH)
+      if (tok in eligible) uses[FILENAME] = 1
+      line = substr(line, RSTART + RLENGTH)
+    }
+  }
+  END {
+    if (elig_n == 0) { print "FAIL:no-eligible-knobs"; exit }
+    bad = ""; count = 0
+    for (f in uses) {
+      if (f in wired) { count++ }
+      else {
+        bn = f; sub(/^.*\//, "", bn)
+        bad = (bad == "" ? bn : bad " " bn)
+      }
+    }
+    if (bad != "") print "FAIL:" bad
+    else if (count == 0) print "FAIL:zero-wired"
+    else print "OK:" count
+  }
+' "$LIB" "$KNOBS" "${BASH_BINS[@]}")
+case $BASH_ADOPT_OUT in
+  OK:*) ok "(w2) every bash bin in bin/ reading user knobs calls syg_config_env (${BASH_ADOPT_OUT#OK:} bins)" ;;
+  *)    fail "(w2) bash bins reading user knobs without syg_config_env: $BASH_ADOPT_OUT" ;;
+esac
 
 echo ""
 if [ "$FAILURES" -gt 0 ]; then

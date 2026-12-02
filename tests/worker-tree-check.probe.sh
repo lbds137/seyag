@@ -2,6 +2,7 @@
 # Probe for bin/worker-tree-check: a repointed gitfile runs a crafted core.fsmonitor on the host at
 # git status, and the check must refuse the tree before that happens.
 set -u
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 C="$REPO/plugins/seyag/bin/worker-tree-check"
 T=$(realpath "$(mktemp -d)"); trap 'rm -rf "$T"' EXIT
@@ -312,6 +313,16 @@ expect 0 "a linked tree beside it is unaffected" "$C" "$T/sub8"
 rm -rf "$T/main/vendored"
 echo 'not a repo' >"$T/sub8/.gitkeep"; mkdir "$T/sub8/.github"; echo x >"$T/sub8/.github/.gitkeep"
 expect 0 "names that only start with .git" "$C" "$T/sub8"
+
+# config.toml sets SYG_WORKER_TREE_CHECK_UNTRUSTED -> refuses a worktree gitdir under it.
+mkdir -p "$T/cfg-untrusted" "$T/cfg-xdg/seyag" "$T/cfg-proj"
+printf 'syg_worker_tree_check_untrusted = "%s/cfg-untrusted"\n' "$T" >"$T/cfg-xdg/seyag/config.toml"
+newtree cfgwt
+craft "$T/cfg-untrusted/common" "$T/cfgwt" >"$T/cfg-entry"
+echo "gitdir: $(cat "$T/cfg-entry")" >"$T/cfgwt/.git"
+expect 0 "config.toml control: gitdir under cfg-untrusted passes when not listed" "$C" "$T/cfgwt"
+expect 1 "config.toml sets SYG_WORKER_TREE_CHECK_UNTRUSTED and refuses gitdir under it" \
+  env -u SYG_CONFIG -u SYG_WORKER_TREE_CHECK_UNTRUSTED XDG_CONFIG_HOME="$T/cfg-xdg" CLAUDE_PROJECT_DIR="$T/cfg-proj" "$C" "$T/cfgwt"
 
 echo "worker-tree-check.probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

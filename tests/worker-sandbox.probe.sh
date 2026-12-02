@@ -4,6 +4,7 @@
 # cases run anywhere; the rest skip where pasta+bwrap can't build a sandbox
 # (SYG_PROBE_REQUIRE_SANDBOX=1 makes that a failure).
 set -u
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 B="$REPO/plugins/seyag/bin"
 pass=0; fail=0
@@ -288,6 +289,27 @@ done
 : >"$T/tun-ok"; rm -f "$T/tun-ran"
 PATH=$T/tunstub:$SB:$T/ipstub:$PATH TUN_PASTA_RAN=$T/tun-ran SYG_GATE_SANDBOX_TUN=$T/tun-ok SYG_GATE_SANDBOX_PROFILE=worker SYG_GATE_SANDBOX_SCRATCH=$SYG_WORKER_SANDBOX_SCRATCH "$B/gate-sandbox" "$W" -- /usr/bin/true >/dev/null 2>&1
 [ -e "$T/tun-ran" ] && ok "a read-writable tun passes the check and pasta runs" || bad "usable tun: pasta never ran"
+
+# (cfg) user config.toml sets syg_worker_sandbox_tree="bogus" -> refuses exit 125;
+# project .claude/seyag.toml setting syg_worker_sandbox_tree="bogus" is refused as a host knob and not applied.
+mkdir -p "$T/cfg-xdg/seyag" "$T/cfg-empty" "$T/cfg-empty-xdg" "$T/cfg-proj/.claude"
+printf 'syg_worker_sandbox_tree = "bogus"\n' >"$T/cfg-xdg/seyag/config.toml"
+printf 'syg_worker_sandbox_tree = "bogus"\n' >"$T/cfg-proj/.claude/seyag.toml"
+fake 'exit 0'
+cfg_u_out=$(cd "$W" && env -u SYG_CONFIG -u SYG_WORKER_SANDBOX_TREE -u SYG_GATE_SANDBOX_TREE \
+  XDG_CONFIG_HOME="$T/cfg-xdg" CLAUDE_PROJECT_DIR="$T/cfg-empty" \
+  SYG_WORKER_SANDBOX_CLAUDE="$T/fake-claude" "$B/worker-sandbox" --settings "$T/overlay.json" 2>&1); cfg_u_rc=$?
+rm -f "$T/cfg-pasta-ran"
+cfg_p_out=$(cd "$W" && env -u SYG_CONFIG -u SYG_WORKER_SANDBOX_TREE -u SYG_GATE_SANDBOX_TREE \
+  PATH="$T/tunstub:$SB:$T/ipstub:$PATH" TUN_PASTA_RAN="$T/cfg-pasta-ran" SYG_GATE_SANDBOX_TUN="$T/tun-ok" \
+  SYG_GATE_SANDBOX_TOOLCHAIN="" XDG_CONFIG_HOME="$T/cfg-empty-xdg" CLAUDE_PROJECT_DIR="$T/cfg-proj" \
+  SYG_WORKER_SANDBOX_CLAUDE="$T/fake-claude" "$B/worker-sandbox" --settings "$T/overlay.json" 2>&1); cfg_p_rc=$?
+if [ "$cfg_u_rc" = 125 ] && [[ $cfg_u_out == *"must be rw or ro"* ]] \
+  && [ "$cfg_p_rc" = 0 ] && [ -e "$T/cfg-pasta-ran" ] && [[ $cfg_p_out == *"host knob"* ]] && [[ $cfg_p_out != *"must be rw or ro"* ]]; then
+  ok "config.toml loads SYG_WORKER_SANDBOX_TREE from user scope (125 on bogus) and refuses it from project scope (host knob)"
+else
+  bad "config.toml SYG_WORKER_SANDBOX_TREE: user(rc=$cfg_u_rc out=[$cfg_u_out]) project(rc=$cfg_p_rc ran=$([ -e "$T/cfg-pasta-ran" ] && echo y || echo n) out=[$cfg_p_out])"
+fi
 
 # The rest build a real sandbox, with pasta for the network.
 # shellcheck source=tests/sandbox-capable.sh

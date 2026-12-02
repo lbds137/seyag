@@ -10,6 +10,7 @@
 # Usage: tests/mem-watch.probe.sh   (from anywhere)
 
 set -uo pipefail
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MW="$REPO/plugins/seyag/bin/mem-watch"
 [ -x "$MW" ] || { echo "FAIL  $MW is not executable (chmod +x it)"; exit 1; }
@@ -213,6 +214,15 @@ for args in "--interval abc" "--interval" "--threshold-gb" "--threshold-gb abc" 
   run 5 "$MW" $args
   [ "$rc" = 2 ] && ok "'$args' exits 2" || bad "'$args' exits 2 (got rc $rc, 124 = hung)"
 done
+
+# config.toml sets SYG_MEM_WATCH_CGROUP_ROOT -> mem-watch --once reports oom_kill 3.
+mkdir -p "$tmp/cfg-cg/app.slice" "$tmp/cfg-xdg/seyag" "$tmp/cfg-proj"
+mkoom "$tmp/cfg-cg/app.slice/memory.events" 3
+printf 'syg_mem_watch_cgroup_root = "%s/cfg-cg"\n' "$tmp" >"$tmp/cfg-xdg/seyag/config.toml"
+run 5 env -u SYG_CONFIG -u SYG_MEM_WATCH_CGROUP_ROOT XDG_CONFIG_HOME="$tmp/cfg-xdg" CLAUDE_PROJECT_DIR="$tmp/cfg-proj" "$MW" --once --threshold-gb 1
+[ "$rc" = 0 ] && grep -q "oom_kill 3," "$tmp/out" && grep -qF "oom counter $tmp/cfg-cg/app.slice/memory.events" "$tmp/out" \
+  && ok "config.toml sets SYG_MEM_WATCH_CGROUP_ROOT and --once prints oom_kill 3" \
+  || bad "config.toml SYG_MEM_WATCH_CGROUP_ROOT rc=$rc out=$(out) err=$(err)"
 
 echo "mem-watch probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

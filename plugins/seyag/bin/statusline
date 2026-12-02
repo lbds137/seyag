@@ -69,6 +69,20 @@ else
     rl_7d_reset=""
 fi
 
+# Optional config files (config.toml) fill in knobs the environment left unset
+# before any knob below is read; the environment still wins.
+_syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+_syg_root=${_syg_self%/*/*}
+if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
+  && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
+  && declare -F syg_config_env >/dev/null; then
+  if [ -z "${CLAUDE_PROJECT_DIR:-}" ] && [[ "${cwd:-}" == /* ]] && [ -d "$cwd" ]; then
+    CLAUDE_PROJECT_DIR=$cwd syg_config_env "$_syg_root"
+  else
+    syg_config_env "$_syg_root"
+  fi
+fi
+
 # Context percentage: prefer the harness's own number (it understands the 1M
 # window and overflow states); fall back to the token-sum computation.
 if [ -n "$native_percent" ]; then

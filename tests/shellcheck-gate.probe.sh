@@ -6,6 +6,7 @@
 # is held, with label=shellcheck-gate), empty file list, and clean env -i execution.
 # Usage: tests/shellcheck-gate.probe.sh   (from anywhere)
 set -u
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO/plugins/seyag/bin"
 SG="$BIN/shellcheck-gate"
@@ -433,6 +434,32 @@ EOF
 else
   bad "light lock: heavy holder never took lock"
   echo go >"$t/release18" 2>/dev/null
+fi
+
+# (cfg) config.toml sets SYG_SHELLCHECK_CHUNK (bad -> 125 from user scope; refused as host knob from project scope)
+# and SYG_SHELLCHECK_BIN (valid -> invoked)
+mkdir -p "$t/cfg-xdg1/seyag" "$t/cfg-xdg2/seyag" "$t/cfg-proj" "$t/cfg-bad-proj/.claude"
+printf 'syg_shellcheck_chunk = "bad"\n' >"$t/cfg-xdg1/seyag/config.toml"
+printf 'syg_shellcheck_chunk = "bad"\n' >"$t/cfg-bad-proj/.claude/seyag.toml"
+cfg_bad_out=$(env -u SYG_CONFIG -u SYG_SHELLCHECK_CHUNK XDG_CONFIG_HOME="$t/cfg-xdg1" CLAUDE_PROJECT_DIR="$t/cfg-proj" "$SG" -S warning 2>&1); cfg_bad_rc=$?
+CFG_SC="$t/cfg-sc-stub"
+cat >"$CFG_SC" <<EOF
+#!/usr/bin/env bash
+: >"$t/cfg-sc-ran"
+exit 0
+EOF
+chmod +x "$CFG_SC"
+printf 'syg_shellcheck_bin = "%s"\n' "$CFG_SC" >"$t/cfg-xdg2/seyag/config.toml"
+cfg_bin_out=$(env -u SYG_CONFIG -u SYG_SHELLCHECK_BIN XDG_CONFIG_HOME="$t/cfg-xdg2" CLAUDE_PROJECT_DIR="$t/cfg-proj" ROOT="$t/fx" "$SG" -S warning 2>&1); cfg_bin_rc=$?
+cfg_bin_ran=0; [ -e "$t/cfg-sc-ran" ] && cfg_bin_ran=1
+rm -f "$t/cfg-sc-ran"
+cfg_proj_out=$(env -u SYG_CONFIG -u SYG_SHELLCHECK_CHUNK -u SYG_SHELLCHECK_BIN XDG_CONFIG_HOME="$t/cfg-xdg2" CLAUDE_PROJECT_DIR="$t/cfg-bad-proj" ROOT="$t/fx" "$SG" -S warning 2>&1); cfg_proj_rc=$?
+if [ "$cfg_bad_rc" = 125 ] && [[ $cfg_bad_out == *SYG_SHELLCHECK_CHUNK* ]] \
+  && [ "$cfg_bin_rc" = 0 ] && [ "$cfg_bin_ran" = 1 ] \
+  && [ "$cfg_proj_rc" = 0 ] && [ -e "$t/cfg-sc-ran" ] && [[ $cfg_proj_out == *"host knob"* ]]; then
+  ok "config.toml loads SYG_SHELLCHECK_CHUNK (125 on bad from user, host-knob refused from project) and SYG_SHELLCHECK_BIN (invoked)"
+else
+  bad "config.toml shellcheck-gate (bad: rc=$cfg_bad_rc out=[$cfg_bad_out]; bin: rc=$cfg_bin_rc ran=$cfg_bin_ran out=[$cfg_bin_out]; proj: rc=$cfg_proj_rc ran=$([ -e "$t/cfg-sc-ran" ] && echo 1 || echo 0) out=[$cfg_proj_out])"
 fi
 
 exit "$fail"

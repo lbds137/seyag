@@ -5,6 +5,7 @@
 # Usage: tests/load-gate.probe.sh   (from anywhere)
 
 set -uo pipefail
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LG="$REPO/plugins/seyag/bin/load-gate"
 [ -x "$LG" ] || { echo "FAIL  $LG is not executable (chmod +x it)"; exit 1; }
@@ -327,6 +328,18 @@ run 5 env PATH="$tmp/psbin:$PATH" SYG_LOAD_GATE_LOADAVG="$tmp/over1" "$LG" --ok
 [ "$rc" = 1 ] && [[ $(out) == *"; top 3 CPU: 123 Web Content 45.6%, 7 bash 3.0%, 9 sleep 1.0%" ]] \
   && ok "28e. spaced comm keeps top 3 CPU columns intact" \
   || bad "28e. spaced comm rc=$rc out=$(out) err=$(err)"
+
+# 28f. config.toml sets SYG_LOAD_GATE_1M; environment overrides it.
+mkload "$tmp/cfg-load" 1.00 1.00
+mkdir -p "$tmp/cfg-xdg/seyag" "$tmp/cfg-proj"
+printf 'syg_load_gate_1m = 0.01\n' >"$tmp/cfg-xdg/seyag/config.toml"
+run 5 env -u SYG_CONFIG -u SYG_LOAD_GATE_1M XDG_CONFIG_HOME="$tmp/cfg-xdg" CLAUDE_PROJECT_DIR="$tmp/cfg-proj" SYG_LOAD_GATE_LOADAVG="$tmp/cfg-load" "$LG" --ok
+cfg_rc=$rc; cfg_out=$(out); cfg_err=$(err)
+run 5 env -u SYG_CONFIG SYG_LOAD_GATE_1M=99 XDG_CONFIG_HOME="$tmp/cfg-xdg" CLAUDE_PROJECT_DIR="$tmp/cfg-proj" SYG_LOAD_GATE_LOADAVG="$tmp/cfg-load" "$LG" --ok
+env_rc=$rc; env_out=$(out); env_err=$(err)
+[ "$cfg_rc" = 1 ] && [ "$env_rc" = 0 ] \
+  && ok "28f. config.toml sets SYG_LOAD_GATE_1M and env overrides it" \
+  || bad "28f. config.toml SYG_LOAD_GATE_1M cfg(rc=$cfg_rc out=[$cfg_out] err=[$cfg_err]) env(rc=$env_rc out=[$env_out] err=[$env_err])"
 
 echo "load-gate probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

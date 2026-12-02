@@ -12,6 +12,7 @@
 # during the light memory wait).
 # Usage: tests/gate-lock.probe.sh   (from anywhere)
 set -u
+export SYG_CONFIG=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO/plugins/seyag/bin"
 GL="$BIN/gate-lock"
@@ -618,5 +619,15 @@ if [ "$l8_term_waited" = 1 ] && [ "$l8_term_rc" = 143 ] && [ "$l8_term_empty" = 
 else
   bad "L8 signal in mem wait (term: waited=$l8_term_waited rc=$l8_term_rc empty=$l8_term_empty ran=$([ -e "$t/l8-term-ran" ] && echo 1 || echo 0) err=[$(cat "$t/l8-term.err" 2>/dev/null)]; int: waited=$l8_int_waited rc=$l8_int_rc empty=$l8_int_empty ran=$([ -e "$t/l8-int-ran" ] && echo 1 || echo 0) err=[$(cat "$t/l8-int.err" 2>/dev/null)])"
 fi
+
+# (cfg) config.toml sets SYG_GATE_LOCK_FILE; environment overrides it
+mkdir -p "$t/cfg-xdg/seyag" "$t/cfg-proj"
+printf 'syg_gate_lock_file = "%s/cfg.lock"\n' "$t" >"$t/cfg-xdg/seyag/config.toml"
+cfg_out=$(env -u SYG_CONFIG -u SYG_GATE_LOCK_FILE XDG_CONFIG_HOME="$t/cfg-xdg" CLAUDE_PROJECT_DIR="$t/cfg-proj" "$GL" --light-path 2>&1); cfg_rc=$?
+env_out=$(env -u SYG_CONFIG SYG_GATE_LOCK_FILE="$t/env.lock" XDG_CONFIG_HOME="$t/cfg-xdg" CLAUDE_PROJECT_DIR="$t/cfg-proj" "$GL" --light-path 2>&1); env_rc=$?
+[ "$cfg_rc" = 0 ] && [ "$cfg_out" = "$t/cfg.light.lock" ] \
+  && [ "$env_rc" = 0 ] && [ "$env_out" = "$t/env.light.lock" ] \
+  && ok "config.toml sets SYG_GATE_LOCK_FILE and env overrides it" \
+  || bad "config.toml SYG_GATE_LOCK_FILE (cfg: rc=$cfg_rc out=[$cfg_out]; env: rc=$env_rc out=[$env_out])"
 
 exit "$fail"
