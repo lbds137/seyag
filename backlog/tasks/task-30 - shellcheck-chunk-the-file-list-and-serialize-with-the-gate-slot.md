@@ -1,11 +1,11 @@
 ---
 id: TASK-30
 title: 'shellcheck: chunk the file list and serialize with the gate slot'
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-19T14:24:00Z'
-updated_date: '2026-12-02T06:08:00Z'
+updated_date: '2026-12-02T07:33:00Z'
 labels:
   - probes
   - perf
@@ -32,4 +32,6 @@ NEXT (bisect the cliff, then fix the construct — do not gate-dodge):
 
 <!-- SECTION:NOTES:BEGIN -->
 Released 2026-11-20 local time (the claimant session was retired; no branch carries the work). Prior work, gitignored in the main checkout: the retired claimant's archive folder under .claude/dispatch/, files b-t30sc-* (spec, apply/blocks/namecheck/verify scripts, blocks.tsv/txt, 11-19) and the profile table .claude/dispatch/b-t30-profile.tsv. The 3.7 GB outlier, tests/safe-worktree-clean.probe.sh, is the probe TASK-49 saw time out under suite load.
+
+Shipped in PR #533 (bf0b596, 2026-12-02, Seyag B). Re-profiled all 254 shell files in 20-file chunks: original safe-worktree-clean.probe.sh spike was already down to 196.4 MB after #513, while chunk 05 peaked at 1,368.8 MB (claude-role.probe.sh 988.8 MB + claude-usage.probe.sh 817.9 MB) and chunk 11 at 943.0 MB (safe-worktree-clean). Split tests/claude-role.probe.sh into tests/claude-role.probe.sh (289.6 MB, 213 assertions, 21.8 s) and tests/claude-role-archive.probe.sh (399.9 MB, 129 assertions, 15.1 s; 342 total preserved). Re-measured all 255 files across 13 20-file chunks: 0 warnings, 165.9 s total, peak 981.0 MB (chunk 05; chunk 11 at 920.2 MB; all 13 chunks < 1 GB). Corrected SYG_SHELLCHECK_CHUNK prose and updated SYG_SHELLCHECK_PEAK_MB default 874 -> 981 in shellcheck-gate, knobs.tsv, docs/config.md, README.md, and shellcheck-gate.probe.sh case 18. Deck notified for WATCH re-measure.
 <!-- SECTION:NOTES:END -->
