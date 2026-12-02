@@ -3,9 +3,11 @@ id: TASK-197
 title: >-
   long-job #439 review lows: StartupCPUShares probe, AllowedCPUs under --heavy,
   README knob list
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-26T08:40:00Z'
+updated_date: '2026-12-02T09:56:00Z'
 labels:
   - long-job
   - review-followup

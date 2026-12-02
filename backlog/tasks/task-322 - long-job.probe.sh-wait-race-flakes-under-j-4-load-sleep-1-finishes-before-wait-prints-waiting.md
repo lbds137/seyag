@@ -3,9 +3,11 @@ id: TASK-322
 title: >-
   long-job.probe.sh: wait race flakes under -j 4 load (sleep 1 finishes before
   wait prints waiting)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-12-02T09:00:00Z'
+updated_date: '2026-12-02T09:56:00Z'
 labels:
   - tests
   - flaky
