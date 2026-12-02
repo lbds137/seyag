@@ -3,10 +3,11 @@ id: TASK-304
 title: >-
   Fail-closed guards on hook timeout: onFailure block in hooks.json and run.sh
   event mode rc 124
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag
 created_date: '2026-11-30T03:07:00Z'
-updated_date: '2026-12-02T12:08:00Z'
+updated_date: '2026-12-02T14:31:00Z'
 labels:
   - security
   - hooks
