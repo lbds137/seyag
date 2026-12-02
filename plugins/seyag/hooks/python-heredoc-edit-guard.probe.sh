@@ -302,17 +302,18 @@ RUN_TIMEOUT=5 run 0 "chain row: 200 KB of 'node -r ' then x: fast" "Bash" "${CHA
 # these cases need no fixture files. Half B cases pre-create their script
 # files in $PROBE_TMP (mktemp dirs under /tmp, so the /tmp scope rule holds).
 
-# --- case 16: Half A blocks — heredoc writes /tmp/x.py, python3 runs it ------
-CMD16=$(cat <<'CMDEOF'
-cat > /tmp/x.py <<'EOF'
+# --- case 16: Half A blocks — heredoc writes a temp .py, python3 runs it -----
+P16="$PROBE_TMP/a16-$$.py"
+CMD16=$(cat <<CMDEOF
+cat > $P16 <<'EOF'
 p = "/tmp/data.txt"
 s = open(p).read()
 open(p, 'w').write(s.replace("a", "b"))
 EOF
-python3 /tmp/x.py
+python3 $P16
 CMDEOF
 )
-run 2 "Half A: cat > /tmp/x.py heredoc, RMW body, python3 run" "Bash" "$CMD16"
+run 2 "Half A: cat > temp .py heredoc, RMW body, python3 run" "Bash" "$CMD16"
 
 # --- case 17: Half A blocks — heredoc writes /tmp/x.mjs, node runs it --------
 CMD17=$(cat <<'CMDEOF'
@@ -326,34 +327,37 @@ CMDEOF
 run 2 "Half A: cat > /tmp/x.mjs heredoc, RMW body, node run" "Bash" "$CMD17"
 
 # --- case 18: Half A blocks — the other listed heredoc shapes ----------------
-CMD18A=$(cat <<'CMDEOF'
-tee /tmp/x.py <<'EOF'
+P18A="$PROBE_TMP/a18a-$$.py"
+CMD18A=$(cat <<CMDEOF
+tee $P18A <<'EOF'
 p = "y.txt"
 open(p, 'w').write(open(p).read().upper())
 EOF
-python3 /tmp/x.py
+python3 $P18A
 CMDEOF
 )
-run 2 "Half A: tee /tmp/x.py heredoc, RMW body" "Bash" "$CMD18A"
+run 2 "Half A: tee temp .py heredoc, RMW body" "Bash" "$CMD18A"
 
-CMD18B=$(cat <<'CMDEOF'
-cat <<'EOF' > /tmp/x.py
+P18B="$PROBE_TMP/a18b-$$.py"
+CMD18B=$(cat <<CMDEOF
+cat <<'EOF' > $P18B
 p = "y.txt"
 open(p, 'w').write(open(p).read().upper())
 EOF
-python3 /tmp/x.py
+python3 $P18B
 CMDEOF
 )
-run 2 "Half A: cat <<H > /tmp/x.py heredoc, RMW body" "Bash" "$CMD18B"
+run 2 "Half A: cat <<H > temp .py heredoc, RMW body" "Bash" "$CMD18B"
 
 # --- case 19: Half A passes — generator body (reads A, writes B) -------------
-CMD19=$(cat <<'CMDEOF'
-cat > /tmp/x.py <<'EOF'
+P19="$PROBE_TMP/a19-$$.py"
+CMD19=$(cat <<CMDEOF
+cat > $P19 <<'EOF'
 import json
 rows = json.load(open('/tmp/in.json'))
 open('/tmp/out.json', 'w').write(json.dumps(rows))
 EOF
-python3 /tmp/x.py
+python3 $P19
 CMDEOF
 )
 run 0 "Half A passes: generator body (reads one file, writes another)" "Bash" "$CMD19"
@@ -421,5 +425,54 @@ COMPOUND_F="$PROBE_TMP/b-compound-$$.py"
 printf 'p = "f.txt"\nopen(p, "w").write(open(p).read())\n' > "$COMPOUND_F"
 run 2 "inline pass then Half B run in the same command" "Bash" \
   "python3 -c 'print(1)' && python3 $COMPOUND_F"
+
+# --- case 31: Half B passes — the run's path is written by this same command,
+# so a stale RMW disk file at that path must not block (the heredoc body —
+# here a clean generator — is what the file holds at run time) ---------------
+STALE_F="$PROBE_TMP/stale-$$.py"
+printf 'p = "f.txt"\nopen(p, "w").write(open(p).read())\n' > "$STALE_F"
+CMD31=$(cat <<CMDEOF
+cat > $STALE_F <<'EOF'
+import json
+rows = json.load(open('/tmp/in.json'))
+open('/tmp/out.json', 'w').write(json.dumps(rows))
+EOF
+python3 $STALE_F
+CMDEOF
+)
+run 0 "Half B passes: path written same-command, stale RMW disk file ignored" "Bash" "$CMD31"
+
+# --- case 32: Half A blocks — the run sits on the OPENER line (one-liner
+# write-then-run); run_matches must see the remainder of the opener line ------
+P32="$PROBE_TMP/oneliner-$$.py"
+CMD32=$(cat <<CMDEOF
+cat > $P32 <<'E' && python3 $P32
+p = "f.txt"
+s = open(p).read()
+open(p, 'w').write(s.replace("a", "b"))
+E
+CMDEOF
+)
+run 2 "Half A: one-liner write-then-run (run on the heredoc opener line)" "Bash" "$CMD32"
+
+# --- case 33: Half B blocks — a literal $TMPDIR path expands when TMPDIR is
+# set in the hook's environment (the run helper passes its env through) -------
+LIT_F="$PROBE_TMP/b-lit-$$.py"
+printf 'p = "f.txt"\nopen(p, "w").write(open(p).read())\n' > "$LIT_F"
+TMPDIR=$PROBE_TMP run 2 "Half B: literal \$TMPDIR path expands when TMPDIR is set" "Bash" \
+  "python3 \$TMPDIR/b-lit-$$.py"
+
+# --- case 35: Half B blocks — the ${TMPDIR} spelling expands the same way ----
+LIT2_F="$PROBE_TMP/b-lit2-$$.py"
+printf 'p = "f.txt"\nopen(p, "w").write(open(p).read())\n' > "$LIT2_F"
+TMPDIR=$PROBE_TMP run 2 "Half B: literal \${TMPDIR} spelling expands when TMPDIR is set" "Bash" \
+  'python3 ${TMPDIR}/b-lit2-'"$$"'.py'
+
+# --- case 34: Half B blocks — a value-taking option consumes its value and
+# the script path is still found ---------------------------------------------
+OPTS_F="$PROBE_TMP/b-opts-$$.js"
+printf "const fs = require('fs'); fs.writeFileSync('f.txt', fs.readFileSync('f.txt', 'utf8').replace('a', 'b'));\n" > "$OPTS_F"
+run 2 "Half B: node --require value consumed, script path still found" "Bash" \
+  "node --require /nonexistent.js $OPTS_F"
 
 exit $FAILURES
