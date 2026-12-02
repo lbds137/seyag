@@ -2,6 +2,19 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.258 - 2026-12-02
+
+### Features
+- **ask-pretext-guard, ask-command-echo-check, rules:** qualify `!` shell-escape command handoffs as harness-dependent across `core.md`, `going-public`, `session-mining`, and `publish-gate.sh`, and add knob `SYG_HARNESS_SHELL_ESCAPE` (default `1`; set `0` to enable the guard) gating `bang_handoffs_in()` detection in `ask-pretext-guard` (Rule a2) and `ask-command-echo-check` for clients without `!` shell-escape support (TASK-321) (#531)
+- **usage-sweep:** add repeatable `--session ID` prefix filter across report, `--points`, and `--by-session` modes (scoping report fields while `--fit` still fits all sessions, and scoping only the `run` estimate under `--probe`), and follow symlinked transcript directories and `.jsonl` files with branch-local inode cycle protection (TASK-319) (#529)
+
+### Bug Fixes
+- **gate-sandbox:** treat absent and non-directory intermediate components in `SYG_GATE_SANDBOX_TOOLCHAIN` as absent (draining the remaining suffix lexically and returning 2 so callers skip before `realpath -e` instead of refusing as `unreadable` or relying on version-dependent lexical `..` resolution), keep unsearchable directories and symlink cycles refused as `unreadable`, name the offending child symlink instead of the parent entry in child-symlink refusals, and clarify the missing-tun refusal wording to `is missing or a dangling link` (TASK-13) (#530)
+- **usage-sweep:** normalize numeric UTC offsets on `--since`, `--until`, and `--probe` to UTC for filtering and on `--since` for display (`window: since ...Z` and JSON `"since"`, preserving caller endpoint labels in `--probe`), reject malformed or out-of-range CLI timestamps with exit 2, count malformed or non-dict JSONL timestamp records in `unparseable_lines` instead of crashing, and scope `--probe` `run` estimates before global cross-session deduplication so duplicates in excluded sessions cannot undercount selected runs (TASK-319) (#529)
+
+### Improvements
+- **worker-tree-check:** factor the duplicated unreadable, >4096-byte (`the entry's <pf> is over 4096 bytes`), and NUL-byte checks shared by `pointer()` and the own-entry `commondir`/`gitdir` loop into `pointer_problem()` so both call sites stay aligned (TASK-13) (#530)
+
 ## 0.3.257 - 2026-12-01
 
 ### Features
