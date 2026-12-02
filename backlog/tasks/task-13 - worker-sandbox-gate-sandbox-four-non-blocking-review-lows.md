@@ -1,11 +1,11 @@
 ---
 id: TASK-13
 title: 'worker-sandbox/gate-sandbox: four non-blocking review lows'
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-19T14:23:00Z'
-updated_date: '2026-12-02T04:05:00Z'
+updated_date: '2026-12-02T05:44:00Z'
 labels:
   - bin
 dependencies: []
@@ -29,3 +29,9 @@ Also from the merge follow-up (host-side, tracked here so it is not lost): host 
 should set the main-checkout repo knob explicitly, and the sibling deployment lane's wrapper
 makes the same no-flag pre-launch check — both are host-config actions recorded privately.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped in PR #530 (24f7bf5, d37e433): gate-sandbox non-directory/absent intermediate toolchain drain returns 2 so callers skip before realpath -e (closing <non-dir>/.. and <missing>/.. lexical-.. bypass class on coreutils < 9.6), child-symlink refusals name offending child $f, worker-tree-check pointer_problem() helper extracted, #450 tun lows folded; CHANGELOG oversize-pointer bullet handed to Lane A for release fold.
+<!-- SECTION:NOTES:END -->
