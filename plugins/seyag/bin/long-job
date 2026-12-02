@@ -30,8 +30,8 @@ longer than ~10 minutes (a miner, a full suite, an extract, an OCR pass).
       -p, --property KEY=VALUE
                        repeatable; passed to systemd-run as -p; StandardInput*, StandardOutput,
                        StandardError and Slice refused; applies to --heavy too, except CPUWeight,
-                       StartupCPUWeight, CPUShares, StartupCPUShares and CPUQuota (dropped with
-                       a note there)
+                       StartupCPUWeight, CPUShares, StartupCPUShares, CPUQuota, AllowedCPUs and
+                       StartupAllowedCPUs (dropped with a note there)
       --env NAME       also pass the caller's NAME into the unit (repeatable)
       --heavy          for a suite, gate or e2e run: inside the unit, first queue for the
                        machine-wide gate lock (${SYG_GATE_LOCK_FILE:-/tmp/gate.lock}, the one
@@ -203,14 +203,14 @@ case "$cmd" in
     fi
     if [ "$heavy" = 1 ]; then
       # Like --slice above, dropped after the option loop (--heavy may come after the -p options):
-      # a CPU weight or quota would throttle the one job the gate lock lets run. Other props
-      # (MemoryMax, Nice, MemoryHigh, ...) stay.
+      # CPU weight, share, quota or affinity settings would throttle or pin the one job the gate
+      # lock lets run. Other props (MemoryMax, Nice, MemoryHigh, ...) stay.
       keep_props=()
       for ((_pi = 0; _pi < ${#props[@]}; _pi += 2)); do
         _pv=${props[_pi + 1]}
         _pk=${_pv%%=*}
         case $_pk in
-          CPUWeight|StartupCPUWeight|CPUShares|StartupCPUShares|CPUQuota)
+          CPUWeight|StartupCPUWeight|CPUShares|StartupCPUShares|CPUQuota|AllowedCPUs|StartupAllowedCPUs)
             echo "$disp: -p $_pv is ignored for a --heavy job: it would throttle the one job the gate lock lets run" >&2 ;;
           *) keep_props+=("${props[_pi]}" "$_pv") ;;
         esac
