@@ -3,10 +3,11 @@ id: TASK-309
 title: >-
   handoff-pick-check: a session closed with the pick in prose and no pick call
   despite emitter mode (diagnose)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag
 created_date: '2026-11-30T04:23:00Z'
-updated_date: '2026-11-30T04:37:00Z'
+updated_date: '2026-12-02T13:15:00Z'
 labels:
   - hooks
   - stop-gates
