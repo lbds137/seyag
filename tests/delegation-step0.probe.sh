@@ -57,8 +57,8 @@ printf '%s\n' "$block" > "$TMP/block.sh"
 
 # positive controls: the extraction caught the real self-heal block, not a
 # stranger (else the scenarios below would be vacuous)
-if printf '%s\n' "$block" | grep -q 'git reset --hard' \
-   && printf '%s\n' "$block" | grep -q '^REQ='; then
+if grep -q 'git reset --hard' <<<"$block" \
+   && grep -q '^REQ=' <<<"$block"; then
   ok "positive controls: extracted block holds the self-heal block (git reset --hard + REQ=)"
 else
   bad "positive controls: extraction broke - block lacks 'git reset --hard' or 'REQ='"
@@ -66,27 +66,27 @@ else
 fi
 
 # --- structure pins on the block ------------------------------------------------
-printf '%s\n' "$block" | grep -q '^WT=' \
+grep -q '^WT=' <<<"$block" \
   && ok "structure: block carries a WT= line" \
   || bad "structure: block has no WT= line"
 
-printf '%s\n' "$block" | grep -qF 'if [ -n "$WT" ]; then' \
+grep -qF 'if [ -n "$WT" ]; then' <<<"$block" \
   && ok "structure: block's guard is conditional on WT" \
   || bad "structure: block lacks the conditional 'if [ -n \"\$WT\" ]; then'"
 
-printf '%s\n' "$block" | grep -q 'not in the unit worktree' \
+grep -q 'not in the unit worktree' <<<"$block" \
   && ok "structure: block pins 'not in the unit worktree'" \
   || bad "structure: block lacks 'not in the unit worktree'"
 
-printf '%s\n' "$block" | grep -q 'never git worktree add' \
+grep -q 'never git worktree add' <<<"$block" \
   && ok "structure: block pins 'never git worktree add'" \
   || bad "structure: block lacks 'never git worktree add'"
 
-printf '%s\n' "$block" | grep -q 'STOP: not in a linked worktree' \
+grep -q 'STOP: not in a linked worktree' <<<"$block" \
   && ok "structure: empty-WT branch pins the linked-worktree STOP" \
   || bad "structure: block lacks 'STOP: not in a linked worktree'"
 
-printf '%s\n' "$block" | grep -q 'WT must be an absolute path' \
+grep -q 'WT must be an absolute path' <<<"$block" \
   && ok "structure: filled-WT branch refuses a relative path" \
   || bad "structure: block lacks 'WT must be an absolute path'"
 
@@ -174,7 +174,7 @@ run_scenario "$unit" "$unit" "$req"
 [ "$(git -C "$unit" rev-parse HEAD)" = "$req" ] \
   && ok "case 1b: unit HEAD == REQ after the heal" \
   || bad "case 1b: unit HEAD $(git -C "$unit" rev-parse HEAD) != REQ"
-printf '%s\n' "$OUT" | grep -q "c1 second commit" \
+grep -q "c1 second commit" <<<"$OUT" \
   && ok "case 1c: output carries the git log -1 line" \
   || bad "case 1c: no log line in output: $OUT"
 clean_tree "$unit" "case 1d"
@@ -184,10 +184,10 @@ run_scenario "$unit" "$sibling" "$req"
 [ "$RC" != 0 ] \
   && ok "case 2a: wrong sibling stops (rc=$RC)" \
   || bad "case 2a: wrong sibling PASSED the guard (rc=0, out=$OUT)"
-printf '%s\n' "$OUT" | grep -q 'not in the unit worktree' \
+grep -q 'not in the unit worktree' <<<"$OUT" \
   && ok "case 2b: STOP message carries the pinned token" \
   || bad "case 2b: message lacks 'not in the unit worktree': $OUT"
-printf '%s\n' "$OUT" | grep -Fq "$unit" \
+grep -Fq "$unit" <<<"$OUT" \
   && ok "case 2c: STOP names the unit path" \
   || bad "case 2c: message does not name the unit path: $OUT"
 [ "$(git -C "$sibling" rev-parse HEAD)" = "$c0" ] \
@@ -200,7 +200,7 @@ run_scenario "$absent" "$sibling" "$req"
 [ "$RC" != 0 ] \
   && ok "case 3a: missing unit tree stops (rc=$RC)" \
   || bad "case 3a: missing unit tree PASSED the guard (rc=0, out=$OUT)"
-printf '%s\n' "$OUT" | grep -Fq "$absent" \
+grep -Fq "$absent" <<<"$OUT" \
   && ok "case 3b: STOP names the absent path" \
   || bad "case 3b: message does not name the absent path: $OUT"
 [ "$(git -C "$sibling" rev-parse HEAD)" = "$c0" ] \
@@ -216,7 +216,7 @@ run_scenario "$committed" "$committed" "$req"
 [ "$RC" != 0 ] \
   && ok "case 4a: worker commit stops (rc=$RC)" \
   || bad "case 4a: worker commit passed (rc=0, out=$OUT)"
-printf '%s\n' "$OUT" | grep -q 'base differs and a self-heal condition fails' \
+grep -q 'base differs and a self-heal condition fails' <<<"$OUT" \
   && ok "case 4b: STOP carries the self-heal message" \
   || bad "case 4b: message lacks the self-heal STOP: $OUT"
 [ "$(git -C "$committed" rev-parse HEAD)" = "$committed_head" ] \
@@ -229,7 +229,7 @@ run_scenario "$dirty" "$dirty" "$req"
 [ "$RC" != 0 ] \
   && ok "case 5a: dirty tree stops (rc=$RC)" \
   || bad "case 5a: dirty tree passed (rc=0, out=$OUT)"
-printf '%s\n' "$OUT" | grep -q 'base differs' \
+grep -q 'base differs' <<<"$OUT" \
   && ok "case 5b: STOP carries the base-differs message" \
   || bad "case 5b: message lacks 'base differs': $OUT"
 [ "$(git -C "$dirty" rev-parse HEAD)" = "$c0" ] \
@@ -244,7 +244,7 @@ run_scenario "$wrongbranch" "$wrongbranch" "$req"
 [ "$RC" != 0 ] \
   && ok "case 6a: wrong branch stops (rc=$RC)" \
   || bad "case 6a: wrong branch passed (rc=0, out=$OUT)"
-printf '%s\n' "$OUT" | grep -q 'base differs' \
+grep -q 'base differs' <<<"$OUT" \
   && ok "case 6b: STOP carries the base-differs message" \
   || bad "case 6b: message lacks 'base differs': $OUT"
 [ "$(git -C "$wrongbranch" rev-parse HEAD)" = "$c0" ] \
@@ -257,7 +257,7 @@ run_scenario "$sibling" "$sibling" "$req_unreach"
 [ "$RC" != 0 ] \
   && ok "case 7a: unreachable SHA stops (rc=$RC)" \
   || bad "case 7a: unreachable SHA passed (rc=0, out=$OUT)"
-printf '%s\n' "$OUT" | grep -q 'base differs' \
+grep -q 'base differs' <<<"$OUT" \
   && ok "case 7b: STOP carries the base-differs message" \
   || bad "case 7b: message lacks 'base differs': $OUT"
 [ "$(git -C "$sibling" rev-parse HEAD)" = "$c0" ] \
@@ -270,7 +270,7 @@ run_scenario "$unit" "$repo" "$req"
 [ "$RC" != 0 ] \
   && ok "case 8a: the driver's own tree stops (rc=$RC)" \
   || bad "case 8a: driver's tree PASSED the guard (rc=0, out=$OUT)"
-printf '%s\n' "$OUT" | grep -Fq "$unit" \
+grep -Fq "$unit" <<<"$OUT" \
   && ok "case 8b: STOP names the unit path" \
   || bad "case 8b: message does not name the unit path: $OUT"
 clean_tree "$repo" "case 8c"
@@ -280,7 +280,7 @@ run_scenario "$atbase" "$atbase" "$req"
 [ "$RC" = 0 ] \
   && ok "case 9a: at-base clean tree exits 0 (guard passes, heal skips)" \
   || bad "case 9a: at-base clean tree failed (rc=$RC, out=$OUT)"
-printf '%s\n' "$OUT" | grep -q "c1 second commit" \
+grep -q "c1 second commit" <<<"$OUT" \
   && ok "case 9b: output carries the git log -1 line" \
   || bad "case 9b: no log line in output: $OUT"
 clean_tree "$atbase" "case 9c"
@@ -303,7 +303,7 @@ run_scenario "$atbase" "$atbase/subdir" "$req"
 [ "$RC" != 0 ] \
   && ok "case 11a: a cwd inside a WT subdirectory stops (rc=$RC)" \
   || bad "case 11a: WT-subdirectory cwd PASSED the guard (rc=0, out=$OUT)"
-printf '%s\n' "$OUT" | grep -Fq "$atbase" \
+grep -Fq "$atbase" <<<"$OUT" \
   && ok "case 11b: STOP names the worktree path" \
   || bad "case 11b: message does not name the worktree path: $OUT"
 rmdir "$atbase/subdir"
@@ -314,10 +314,10 @@ run_scenario "" "$repo2" "$req"
 [ "$RC" != 0 ] \
   && ok "case 12a: empty WT in a main checkout stops (rc=$RC)" \
   || bad "case 12a: empty WT in a main checkout PASSED (rc=0, out=$OUT)"
-printf '%s\n' "$OUT" | grep -q 'not in a linked worktree' \
+grep -q 'not in a linked worktree' <<<"$OUT" \
   && ok "case 12b: STOP carries the linked-worktree token" \
   || bad "case 12b: message lacks 'not in a linked worktree': $OUT"
-if printf '%s\n' "$OUT" | grep -q 'not in the unit worktree'; then
+if grep -q 'not in the unit worktree' <<<"$OUT"; then
   bad "case 12c: the exact-tree guard fired despite empty WT: $OUT"
 else
   ok "case 12c: empty WT skips the exact-tree guard"
@@ -329,7 +329,7 @@ run_scenario "" "$repo" "$req"
 [ "$RC" != 0 ] \
   && ok "case 13a: empty WT at base in the main checkout stops (rc=$RC)" \
   || bad "case 13a: lost-isolation resume at base PASSED silently (rc=0, out=$OUT)"
-printf '%s\n' "$OUT" | grep -q 'not in a linked worktree' \
+grep -q 'not in a linked worktree' <<<"$OUT" \
   && ok "case 13b: STOP carries the linked-worktree token" \
   || bad "case 13b: message lacks 'not in a linked worktree': $OUT"
 clean_tree "$repo" "case 13c"
@@ -339,7 +339,7 @@ run_scenario "." "$repo2" "$req_unreach"
 [ "$RC" != 0 ] \
   && ok "case 14a: a relative WT stops (rc=$RC)" \
   || bad "case 14a: relative WT PASSED the guard (rc=0, out=$OUT)"
-printf '%s\n' "$OUT" | grep -q 'WT must be an absolute path' \
+grep -q 'WT must be an absolute path' <<<"$OUT" \
   && ok "case 14b: STOP carries the absolute-path token" \
   || bad "case 14b: message lacks 'WT must be an absolute path': $OUT"
 
@@ -351,7 +351,7 @@ run_scenario "" "$isotree" "$req"
 [ "$(git -C "$isotree" rev-parse HEAD)" = "$req" ] \
   && ok "case 15b: isotree HEAD healed to REQ" \
   || bad "case 15b: isotree HEAD $(git -C "$isotree" rev-parse HEAD) != REQ"
-printf '%s\n' "$OUT" | grep -q "c1 second commit" \
+grep -q "c1 second commit" <<<"$OUT" \
   && ok "case 15c: output carries the git log -1 line" \
   || bad "case 15c: no log line in output: $OUT"
 clean_tree "$isotree" "case 15d"
@@ -363,10 +363,10 @@ nowcount=$(git -C "$repo" worktree list | wc -l)
   || bad "never-create: worktree count moved $wtcount -> $nowcount"
 
 # --- prose pins on the extracted section (relocation-proof) ----------------------------------
-printf '%s\n' "$section" | grep -q 'a worker never creates the worktree' \
+grep -q 'a worker never creates the worktree' <<<"$section" \
   && ok "prose: section carries 'a worker never creates the worktree'" \
   || bad "prose: section has no 'a worker never creates the worktree' sentence"
-printf '%s\n' "$section" | grep -q 'tests/delegation-step0.probe.sh' \
+grep -q 'tests/delegation-step0.probe.sh' <<<"$section" \
   && ok "prose: section names tests/delegation-step0.probe.sh" \
   || bad "prose: section does not name tests/delegation-step0.probe.sh"
 if grep -Fq "pwd | grep -q" "$SKILL"; then
