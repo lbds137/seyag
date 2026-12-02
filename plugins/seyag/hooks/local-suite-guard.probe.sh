@@ -16,13 +16,14 @@ trap 'rm -rf "$fx"' EXIT
 rep="$fx/repo"; mkdir -p "$rep/.claude/cloud" "$rep/sub/deep" "$rep/scripts"
 : > "$rep/.claude/cloud/suite.md"   # the adoption marker
 : > "$rep/scripts/suite"            # a custom runner for the knob cases
+: > "$rep/scripts/absolute"         # ditto, named by an absolute knob entry
 plain="$fx/plain"; mkdir -p "$plain"
 
 run() { # $1 want-rc, $2 command, $3 cwd (default the adopted repo), $4 env
   local rc want=$1 shown=$2 dir=${3:-$rep} envs=${4:-} msg
   # cwd rides in the JSON: the guard resolves the runner's root from it.
   msg=$(jq -nc --arg c "$2" --arg d "$dir" '{tool_input: {command: $c}, cwd: $d}' \
-    | env $envs bash "$HOOK" 2>&1 >/dev/null)
+    | env ${envs:+"$envs"} bash "$HOOK" 2>&1 >/dev/null)
   rc=$?
   [ ${#shown} -gt 120 ] && shown="${shown:0:40}...[${#2} bytes]...${shown: -30}"
   if [ "$rc" = "$want" ]; then echo "ok   [$rc]: $shown"; else
@@ -111,6 +112,27 @@ run 0 'long-job wait j'
 run 2 'scripts/suite' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
 run 2 'tests/run' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
 run 0 'scripts/suite fast' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
+run 2 "$rep/scripts/absolute" "$rep" "SYG_LOCAL_SUITE_RUNNERS=$rep/scripts/absolute"
+                                          # an absolute knob entry judges too
+run 0 "$rep/scripts/absolute fast" "$rep" "SYG_LOCAL_SUITE_RUNNERS=$rep/scripts/absolute"
+# Prefilter with the knob set: the token above is judged (two cases up), and
+# a command mentioning none of the tokens (default or knob) exits 0.
+run 0 'ls tests/fixtures' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
+# Knob separators for SYG_LOCAL_SUITE_JOB_WRAPPERS: space, colon, comma.
+run 2 'wcolon run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcomma wcolon'
+run 2 'wcomma run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcolon:wcomma'
+run 2 'wspace run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcolon,wcomma,wspace'
+run 0 'wcolon run j -- tests/run fleet-check' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcomma:wcolon'
+                                          # a named probe through a comma-listed wrapper
+# Cloud-session exemption (CLAUDE_CODE_REMOTE=true, the repo's cloud-session
+# signal): it precedes every judgment.
+run 0 'tests/run' "$rep" 'CLAUDE_CODE_REMOTE=true'
+run 0 'long-job run j -- tests/run' "$rep" 'CLAUDE_CODE_REMOTE=true'
+# A heredoc body fed to a shell (the cloud suite launch's own shape) is
+# judged — blocked locally, and exempt on a cloud session (positive and
+# negative control for the exemption).
+run 2 $'bash <<\'EOF\'\ntests/run\nEOF'
+run 0 $'bash <<\'EOF\'\ntests/run\nEOF' "$rep" 'CLAUDE_CODE_REMOTE=true'
 # Bypass.
 run 0 'SYG_ALLOW_LOCAL_FULL_SUITE=1 tests/run'
 run 0 'SYG_ALLOW_LOCAL_FULL_SUITE=1 repjob run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
@@ -127,5 +149,11 @@ msg=$(jq -nc --arg c 'tests/run' --arg d "$rep" '{tool_input: {command: $c}, cwd
 case "$msg" in
   LOCAL\ SUITE\ GUARD*cloud\ entry\ point*) echo "ok   [msg]: guard name + generic cloud-entry-point pointer" ;;
   *) echo "FAIL [msg]: unexpected block message: ${msg%%$'\n'*}"; fail=1 ;;
+esac
+case "$msg" in
+  *"tests/run <probe-name>"*)
+    echo "FAIL [msg]: stale single-probe hint (this repo's runner takes no positional names)"; fail=1 ;;
+  *"probe file directly"*) echo "ok   [msg]: generic single-probe hint" ;;
+  *) echo "FAIL [msg]: no single-probe hint"; fail=1 ;;
 esac
 exit $fail
