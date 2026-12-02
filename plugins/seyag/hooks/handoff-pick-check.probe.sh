@@ -958,6 +958,138 @@ tx_text "$f" "$PROSE_S1"
 XDG_STATE_HOME="$TMP/state19-16" SYG_HANDOFF_CMDS='myrole --set' check 2 "prose-pick: case 16 handoff turn uses missing:emitter message, not prose" "$f" "" \
   'handoff written without running the pick command' '!pick named in prose'
 
+# Case 17: direct present-tense declarations and widened leading Pick: labels block.
+f="$TMP/s19-17a.jsonl"; mktx_prose "$f" '**My pick is `/compact`**, because the next step continues this same unit.'
+XDG_STATE_HOME="$TMP/state19-17a" check 2 "prose-pick: case 17a incident shape (**My pick is /compact**) blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17b.jsonl"; mktx_prose "$f" 'The pick is `/clear` — the next unit is unrelated.'
+XDG_STATE_HOME="$TMP/state19-17b" check 2 "prose-pick: case 17b 'The pick is /clear' blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17c.jsonl"; mktx_prose "$f" '**My pick** is `/compact`.'
+XDG_STATE_HOME="$TMP/state19-17c" check 2 "prose-pick: case 17c '**My pick** is /compact' blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17d.jsonl"; mktx_prose "$f" 'The pick stays `/compact`.'
+XDG_STATE_HOME="$TMP/state19-17d" check 2 "prose-pick: case 17d 'The pick stays /compact' blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17e.jsonl"; mktx_prose "$f" 'This is the clean break, and I recommend **/clear**.'
+XDG_STATE_HOME="$TMP/state19-17e" check 2 "prose-pick: case 17e 'I recommend **/clear**' blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17f.jsonl"; mktx_prose "$f" 'My recommendation is `/clear`, unrelated thread.'
+XDG_STATE_HOME="$TMP/state19-17f" check 2 "prose-pick: case 17f 'My recommendation is /clear' blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17g.jsonl"; mktx_prose "$f" 'Unrelated unit, so `/clear` is the pick.'
+XDG_STATE_HOME="$TMP/state19-17g" check 2 "prose-pick: case 17g '/clear is the pick' blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17h.jsonl"; mktx_prose "$f" '**Boundary pick: `/compact`** — continues this thread.'
+XDG_STATE_HOME="$TMP/state19-17h" check 2 "prose-pick: case 17h '**Boundary pick: /compact**' blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17i.jsonl"; mktx_prose "$f" '**My pick:** `/clear`.'
+XDG_STATE_HOME="$TMP/state19-17i" check 2 "prose-pick: case 17i '**My pick:** /clear' blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17j.jsonl"; mktx_prose "$f" '__My pick__ is `/compact`.'
+XDG_STATE_HOME="$TMP/state19-17j" check 2 "prose-pick: case 17j '__My pick__ is /compact' blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17k.jsonl"; mktx_prose "$f" 'I suggest `/compact`.'
+XDG_STATE_HOME="$TMP/state19-17k" check 2 "prose-pick: case 17k 'I suggest /compact' blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17l.jsonl"; mktx_prose "$f" 'My pick is `/compact` because the earlier checks were inconclusive.'
+XDG_STATE_HOME="$TMP/state19-17l" check 2 "prose-pick: case 17l rationale containing 'were' does not veto _DECL" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17m.jsonl"; mktx_prose "$f" 'Pick: `/compact` — preserve the notes from the decision at that point.'
+XDG_STATE_HOME="$TMP/state19-17m" check 2 "prose-pick: case 17m legacy Pick: label is not vetoed by _BOUND_FUT" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17n.jsonl"; mktx_prose "$f" '__My pick__: `/compact`.'
+XDG_STATE_HOME="$TMP/state19-17n" check 2 "prose-pick: case 17n '__My pick__: /compact' (underscore bold on widened label) blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17o.jsonl"; mktx_prose "$f" 'My pick is `/compact` because we could reuse the existing context.'
+XDG_STATE_HOME="$TMP/state19-17o" check 2 "prose-pick: case 17o _COND word ('could') inside because rationale does not veto" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17p.jsonl"; mktx_prose "$f" 'My pick is `/compact` because the notes saved at that point are relevant.'
+XDG_STATE_HOME="$TMP/state19-17p" check 2 "prose-pick: case 17p _BOUND_FUT phrase ('at that point') inside because rationale does not veto" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17q.jsonl"; mktx_prose "$f" 'My pick is `/compact` because the smoke test passed after the retry.'
+XDG_STATE_HOME="$TMP/state19-17q" check 2 "prose-pick: case 17q _FUT word ('after') inside because rationale does not veto" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17r.jsonl"; mktx_prose "$f" $'My pick is `/compact`\nSecond line.'
+XDG_STATE_HOME="$TMP/state19-17r" check 2 "prose-pick: case 17r newline-terminated direct declaration without period blocks" "$f" "" \
+  'pick named in prose, not run'
+
+f="$TMP/s19-17s.jsonl"; mktx_prose "$f" 'My pick is `/clear` because the context is stale; the handoff is on disk.'
+XDG_STATE_HOME="$TMP/state19-17s" check 2 "prose-pick: case 17s post-semicolon clause without veto still blocks" "$f" "" \
+  'pick named in prose, not run'
+
+# Case 18: negative controls for direct declarations (forecasts, conditionals, past, negation, question, command binding, token boundary) pass.
+f="$TMP/s19-18a.jsonl"; mktx_prose "$f" 'That is an unrelated unit, so `/clear` is the pick at that point.'
+XDG_STATE_HOME="$TMP/state19-18a" check 0 "prose-pick: case 18a boundary forecast ('at that point') passes" "$f"
+
+f="$TMP/s19-18b.jsonl"; mktx_prose "$f" 'At that boundary, my pick is `/clear`.'
+XDG_STATE_HOME="$TMP/state19-18b" check 0 "prose-pick: case 18b boundary forecast ('At that boundary') passes" "$f"
+
+f="$TMP/s19-18c.jsonl"; mktx_prose "$f" 'My pick is `/clear` at the next clean boundary.'
+XDG_STATE_HOME="$TMP/state19-18c" check 0 "prose-pick: case 18c boundary forecast ('next clean boundary') passes" "$f"
+
+f="$TMP/s19-18d.jsonl"; mktx_prose "$f" 'If the gate fails, my pick is `/compact`.'
+XDG_STATE_HOME="$TMP/state19-18d" check 0 "prose-pick: case 18d conditional ('If ...') passes" "$f"
+
+f="$TMP/s19-18e.jsonl"; mktx_prose "$f" 'My pick was `/clear`.'
+XDG_STATE_HOME="$TMP/state19-18e" check 0 "prose-pick: case 18e past tense ('was') pins present-tense _DECL (not _COND)" "$f"
+
+f="$TMP/s19-18f.jsonl"; mktx_prose "$f" 'My pick is not `/clear`.'
+XDG_STATE_HOME="$TMP/state19-18f" check 0 "prose-pick: case 18f negation ('is not') passes" "$f"
+
+f="$TMP/s19-18g.jsonl"; mktx_prose "$f" 'My pick is `/clear`?'
+XDG_STATE_HOME="$TMP/state19-18g" check 0 "prose-pick: case 18g question ('?') vetoes _DECL" "$f"
+
+f="$TMP/s19-18h.jsonl"; mktx_prose "$f" 'My pick: `/clear`?'
+XDG_STATE_HOME="$TMP/state19-18h" check 0 "prose-pick: case 18h question ('?') vetoes widened Pick: label" "$f"
+
+f="$TMP/s19-18i.jsonl"; mktx_prose "$f" 'I recommend against `/clear`.'
+XDG_STATE_HOME="$TMP/state19-18i" check 0 "prose-pick: case 18i 'I recommend against /clear' passes (command binding)" "$f"
+
+f="$TMP/s19-18j.jsonl"; mktx_prose "$f" 'I recommend keeping this session, not `/clear`.'
+XDG_STATE_HOME="$TMP/state19-18j" check 0 "prose-pick: case 18j 'I recommend keeping this session, not /clear' passes (command binding)" "$f"
+
+f="$TMP/s19-18k.jsonl"; mktx_prose "$f" 'My pick is **not** `/clear`.'
+XDG_STATE_HOME="$TMP/state19-18k" check 0 "prose-pick: case 18k Markdown-wrapped negation ('**not**') passes" "$f"
+
+f="$TMP/s19-18l.jsonl"; mktx_prose "$f" 'My pick is `/clear-cache`.'
+XDG_STATE_HOME="$TMP/state19-18l" check 0 "prose-pick: case 18l hyphenated token ('/clear-cache') passes" "$f"
+
+f="$TMP/s19-18m.jsonl"; mktx_prose "$f" 'My pick: keep this session, not `/clear`.'
+XDG_STATE_HOME="$TMP/state19-18m" check 0 "prose-pick: case 18m widened Pick: label bound to token passes" "$f"
+
+f="$TMP/s19-18n.jsonl"; mktx_prose "$f" 'Once the PR merges, my pick is `/clear`.'
+XDG_STATE_HOME="$TMP/state19-18n" check 0 "prose-pick: case 18n _FUT before _DECL still vetoes" "$f"
+
+f="$TMP/s19-18o.jsonl"; mktx_prose "$f" 'My pick: keep this session; I still want to retain the context, so do not run `/clear`.'
+XDG_STATE_HOME="$TMP/state19-18o" check 0 "prose-pick: case 18o widened label exclusive ownership blocks still heuristic bypass" "$f"
+
+f="$TMP/s19-18p.jsonl"; mktx_prose "$f" 'My pick: should we still run `/clear`?'
+XDG_STATE_HOME="$TMP/state19-18p" check 0 "prose-pick: case 18p widened label exclusive ownership blocks still + ? bypass" "$f"
+
+f="$TMP/s19-18q.jsonl"; mktx_prose "$f" "Don't assume my pick is \`/clear\`."
+XDG_STATE_HOME="$TMP/state19-18q" check 0 "prose-pick: case 18q embedded rejected declaration passes via clause anchoring" "$f"
+
+f="$TMP/s19-18r.jsonl"; mktx_prose "$f" 'My pick is `/clear` because the context is stale; run it only if the PR merges.'
+XDG_STATE_HOME="$TMP/state19-18r" check 0 "prose-pick: case 18r veto resumes after semicolon following because rationale" "$f"
+
 unset SYG_PICK_CMD
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

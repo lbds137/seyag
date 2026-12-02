@@ -51,9 +51,9 @@
 # any directory's `<cmd>` counts, and a bare-name call counts when the value is
 # a path. Order inside one record is not checked: `<cmd> keep && <handoff>` and
 # an emitter block placed before the handoff block in the same record both
-# count. A whitespace-only value is unset in both hooks; any
-# other single-line value turns emitter mode on (an unbalanced quote falls back
-# to a whitespace split; an empty first word matches no call).
+# count. An ASCII-whitespace-only (` \t\n\r\v\f`) value is unset in both
+# hooks; any other single-line value turns emitter mode on (an unbalanced quote
+# falls back to a whitespace split; an empty first word matches no call).
 #
 # Stale-pick trigger (component `stale-pick`, on in `full`; `SYG_DISABLE=stale-pick`
 # turns it off). Emitter mode only, and only when the turn wrote no handoff. It
@@ -80,9 +80,15 @@
 # turn's last text block for `/clear` or `/compact` named as a present pick — near a
 # claim word (`stands`, `queued`, `recorded`, `scheduled`) or `now`, or, in a sentence
 # with no future marker, paired with `still`/`already`/`now` and a
-# `pick`/`recommend`/`suggest` word or a leading `Pick:` label (`SYG_PROSE_PICK_RE`
-# replaces the per-sentence case-insensitive Python regex; an invalid regex falls
-# back to the default). If a background shell task is still live
+# `pick`/`recommend`/`suggest` word or a non-question leading `Pick:`/
+# `Next-session pick:`/`Context pick:` label; a non-question `My`/`The`/`Boundary pick:`
+# label bound directly to the token (taking exclusive ownership of sentences with that
+# heading); or a non-question clause-start direct present-tense declaration bound
+# directly to the token (`pick`/`recommendation is|stays <tok>`,
+# `I recommend|suggest <tok>`, or `<tok> is my|the pick|recommendation`, excluding
+# future, conditional, and boundary-forecast markers outside `;`-bounded `because`/
+# `since` rationales) (`SYG_PROSE_PICK_RE` replaces the per-sentence case-insensitive
+# Python regex; an invalid regex falls back to the default). If a background shell task is still live
 # (`handback_tasks.live_task_ids`), the stop passes and records the turn start's byte
 # offset in `<transcript basename>.prose-owed`; a later no-handoff turn without an
 # emitter call carries the obligation forward and fires `prose:owed` once live work
@@ -544,21 +550,46 @@ def stale_pick_verdict():
     print("stale:emitter"); sys.exit()
 
 
-_TOK = r"(?<![\w/])/(?:clear|compact)\b"
+_TOK = r"(?<![\w/])/(?:clear|compact)(?![\w/-])"
 _CLAIM = r"(?:stands|queued|recorded|scheduled)"
 _FUT = r"(?:\b(?:once|after|when|then|there|will|later|until|before)\b|'ll\b)"
+_BOUND_FUT = r"(?:\bat\s+(?:that|either)\s+(?:point|boundary)\b|\bnext\s+clean\s+boundary\b)"
+_COND = r"(?:\b(?:if|would|could|might|whether|unless)\b)"
+_VETO = r"(?:" + _FUT + r"|" + _BOUND_FUT + r"|" + _COND + r")"
+_WRAP = r"[*_` \t:]*"
+_NEW_LABEL_HEAD = r"[\s*_>-]*(?:my|the|boundary)\s+pick[*_]*[ \t]*:"
+_NEW_LABEL = _NEW_LABEL_HEAD + _WRAP + _TOK
+_CLAUSE = r"(?:\A[\s*_>-]*|(?:[,;—–]|--|\b(?:so|and|but))\s+[*_`]*)"
+_SUBJ = r"(?:(?:my|the|next(?:-session)?|context|boundary)\s+)?"
+_DECL = (
+    _CLAUSE + r"(?:" + _SUBJ + r"(?:pick|recommendation)[*_]*\s+(?:is|stays)\b" + _WRAP + _TOK
+    + r"|i\s+(?:recommend|suggest)\b" + _WRAP + _TOK
+    + r"|" + _TOK + r"[*_` \t]+is\s+(?:my|the)\s+(?:pick|recommendation)\b)"
+)
 _GAP4 = r"[^\w/]+(?:\w+[^\w/]+){0,4}?"
 _GAP2 = r"[^\w/]+(?:\w+[^\w/]+){0,2}?"
 _GAP6 = r"[^\w/]+(?:\w+[^\w/]+){0,6}?"
-DEFAULT_PROSE_RE = (
-    r"\b" + _CLAIM + r"\b" + _GAP4 + _TOK
+_NON_NEW_LABEL = (
+    r"\A(?!" + _NEW_LABEL_HEAD + r")(?:"
+    + r"[^\n]*(?:"
+    + r"\b" + _CLAIM + r"\b" + _GAP4 + _TOK
     + r"|" + _TOK + _GAP4 + _CLAIM + r"\b"
     + r"|" + _TOK + _GAP2 + r"now\b"
     + r"|\bnow\b" + _GAP4 + _TOK
-    + r"|\A[\s*_>-]*now\b" + _GAP6 + _TOK  # sentence-initial "Now is a good time to /compact"
-    + r"|\A(?=[^\n]*" + _TOK + r")(?![^\n]*" + _FUT + r")"
+    + r")"
+    + r"|[\s*_>-]*now\b" + _GAP6 + _TOK  # sentence-initial "Now is a good time to /compact"
+    + r"|(?=[^\n]*" + _TOK + r")(?![^\n]*" + _FUT + r")"
     r"(?:(?=[^\n]*\b(?:still|already|now)\b)(?=[^\n]*\b(?:pick|picks|picked|recommend\w*|suggest\w*)\b)"
-    r"|[\s*_>-]*(?:next-session\s+|context\s+)?pick\s*\**\s*:)"
+    r"|(?![^\n]*\?)[\s*_>-]*(?:next-session\s+|context\s+)?pick\s*\**\s*:)"
+    + r"|(?![^\n]*\?)(?=[^\n]*" + _DECL + r")"
+    r"(?:(?!" + _VETO + r")[^\n])*?" + _DECL
+    + r"(?:(?!" + _VETO + r"|\b(?:because|since)\b)[^\n])*"
+    r"(?:\b(?:because|since)\b[^;\n]*(?:;\s*(?:(?!" + _VETO + r")[^\n])*)?)?(?:\n|\Z)"
+    + r")"
+)
+DEFAULT_PROSE_RE = (
+    r"\A(?![^\n]*\?)(?![^\n]*" + _FUT + r")" + _NEW_LABEL
+    + r"|" + _NON_NEW_LABEL
 )
 SENT = re.compile(r"[^.!?\n]*(?:[.!?]+|\n|$)")
 
