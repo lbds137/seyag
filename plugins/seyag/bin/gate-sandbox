@@ -204,8 +204,10 @@ done
 # Walk PATH_TO_CHECK hop by hop (no realpath in the loop) and refuse with 125 naming ENTRY if any
 # lexical or symlink-hop prefix enters $wt, or if a prefix cannot be resolved (cycle or non-ENOENT
 # readlink/traversal failure). An absent or non-directory intermediate component drains the
-# remaining suffix lexically (and realpath -e then skips it); an unsearchable directory or symlink
-# cycle/readlink failure still refuses with unreadable.
+# remaining suffix lexically (refusing 125 if any lexical prefix enters $wt) and then returns 2 so
+# the caller skips the entry without calling realpath (avoiding version-dependent lexical ..
+# resolution past non-directory or absent components in realpath -e); an unsearchable directory or
+# symlink cycle/readlink failure still refuses with unreadable (exit 125).
 walk_toolchain_path() { # PATH_TO_CHECK ENTRY
   local rest=$1 entry=$2 acc='' part target parent resolved=0 absent=0 hops=0
   case $rest in /*) ;; *) rest=$PWD/$rest ;; esac
@@ -248,12 +250,14 @@ walk_toolchain_path() { # PATH_TO_CHECK ENTRY
       absent=1
     fi
   done
+  [ "$absent" = 0 ] || return 2
 }
 IFS=: read -r -a toolchain <<<"${SYG_GATE_SANDBOX_TOOLCHAIN-$HOME/.local/bin/mise:$HOME/.local/share/mise:$HOME/.local/state/mise:$HOME/.config/mise:$HOME/.local/share/pnpm}"
 for p in "${toolchain[@]}"; do
   [ -n "$p" ] || continue
   # every prefix of the entry, lexical or through a symlink hop, must stay out of the worktree
-  walk_toolchain_path "$p" "$p"
+  wrc=0; walk_toolchain_path "$p" "$p" || wrc=$?
+  [ "$wrc" -eq 0 ] || continue
   rp=$(realpath -e -- "$p" 2>/dev/null) || continue
   case $rp in "$wt"|"$wt"/*)
     echo "$me: SYG_GATE_SANDBOX_TOOLCHAIN: refused: resolves inside the worktree: $p" >&2; exit 125 ;;
@@ -261,7 +265,8 @@ for p in "${toolchain[@]}"; do
   args+=(--ro-bind "$rp" "$p")
   for f in "$p"/*; do
     [ -L "$f" ] || continue
-    walk_toolchain_path "$f" "$f"
+    wrc=0; walk_toolchain_path "$f" "$f" || wrc=$?
+    [ "$wrc" -eq 0 ] || continue
     t=$(realpath -e -- "$f" 2>/dev/null) || continue
     case $t in
       "$wt"|"$wt"/*)
