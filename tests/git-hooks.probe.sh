@@ -12,6 +12,7 @@
 # The term is an invented word. Usage: tests/git-hooks.probe.sh (from anywhere)
 
 set -uo pipefail
+export SYG_CONFIG=0   # the host's config.toml must not leak into the fixtures
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOKS="$REPO/plugins/seyag/git-hooks"
 export PYTHONDONTWRITEBYTECODE=1
@@ -37,20 +38,23 @@ ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
 n=0
-fresh_tpl() { # builds $TMP/tpl and $TMP/tpl.git once: one pushed base commit, no publicRepo flag
-  [ -e "$TMP/tpl.ok" ] && return 0
-  { git init -q --bare "$TMP/tpl.git" && git init -q -b main "$TMP/tpl" \
-    && git -C "$TMP/tpl" remote add origin "$TMP/tpl.git" \
-    && git -C "$TMP/tpl" commit -q --allow-empty -m base \
-    && git -C "$TMP/tpl" push -q origin main 2>/dev/null && : >"$TMP/tpl.ok"; } \
-    || { echo "FAIL: fixture template build"; exit 1; }
+fresh_tpl() { # builds $TMP/fixture-tpl and $TMP/fixture-tpl.git once: one pushed base commit, no publicRepo flag
+  # Every fresh copy below shares this template's one base commit SHA: safe
+  # because each copy gets its own bare remote ($R.git) and no case assumes
+  # distinct base SHAs across repos.
+  [ -e "$TMP/fixture-tpl.ok" ] && return 0
+  { git init -q --bare "$TMP/fixture-tpl.git" && git init -q -b main "$TMP/fixture-tpl" \
+    && git -C "$TMP/fixture-tpl" remote add origin "$TMP/fixture-tpl.git" \
+    && git -C "$TMP/fixture-tpl" commit -q --allow-empty -m base \
+    && git -C "$TMP/fixture-tpl" push -q origin main && : >"$TMP/fixture-tpl.ok"; } 2>"$TMP/fixture-tpl.err" \
+    || { echo "FAIL: fixture template build: $(cat "$TMP/fixture-tpl.err" 2>/dev/null)"; exit 1; }
 }
 fresh() { # fresh [public|private] -> $R: a repo with one pushed base commit (copies a one-time template)
   n=$((n + 1))
   R="$TMP/r$n"
   fresh_tpl
   # A copy left pointing at the template's remote would leak its pushes into every later fixture: fail loudly.
-  cp -a "$TMP/tpl" "$R" && cp -a "$TMP/tpl.git" "$R.git" && git -C "$R" remote set-url origin "$R.git" \
+  cp -a "$TMP/fixture-tpl" "$R" && cp -a "$TMP/fixture-tpl.git" "$R.git" && git -C "$R" remote set-url origin "$R.git" \
     || { echo "FAIL: fixture copy $R"; exit 1; }
   [ "${1:-public}" = public ] && git -C "$R" config seyag.publicRepo true
   return 0
@@ -538,6 +542,191 @@ git -C "$R" push -q origin main >"$TMP/out" 2>&1
   && ! grep -qF FIXTUREID "$TMP/out" \
   && ok "session link: merge commit adding a link line of its own is refused" \
   || bad "session link merge: $(cat "$TMP/out")"
+# --- config.toml loading (syg_config_env) ------------------------------------------
+# The pre-push loads the optional config files inside its scan subshell: the
+# user config.toml and the repo .claude/seyag.toml can arm the term list and
+# the time box, and nothing the loader exports may reach the repo's own
+# chained pre-push (the chained-hook invariant, pinned by the last two cases).
+# The probe exports SYG_CONFIG=0 up top; each case unsets it for the one push
+# that must load, and points XDG_CONFIG_HOME at scratch config dirs so the
+# host's own config never leaks in.
+CFG="$TMP/cfg-xdg" CFGE="$TMP/cfg-empty"
+mkdir -p "$CFG/seyag"
+printf 'syg_private_terms_file = "%s"\n' "$TMP/terms" >"$CFG/seyag/config.toml"
+mkdir -p "$TMP/foreign-proj/.claude"
+printf 'syg_private_terms_match_seconds = 999\nbogus_foreign_key = 1\n' >"$TMP/foreign-proj/.claude/seyag.toml"
+
+# 1: the user config.toml arms the term list; the refusal masks the term.
+fresh public
+printf 'x\nsee zorbleflux\n' >"$R/doc" && git -C "$R" add doc && git -C "$R" commit -q -m ok
+env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_FILE XDG_CONFIG_HOME="$CFG" \
+  git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked" "$TMP/out" && grep -qF "private term" "$TMP/out" \
+  && ! grep -qF zorbleflux "$TMP/out" \
+  && ok "config: the user config.toml arms the term list (refused, masked)" \
+  || bad "config terms file: rc=$rc $(cat "$TMP/out")"
+
+# 2: control — the same push with the loader off passes, so the config armed it;
+# the remote ref really advanced, so a passing push is not a silent no-op.
+env -u SYG_PRIVATE_TERMS_FILE SYG_CONFIG=0 XDG_CONFIG_HOME="$CFG" \
+  git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && [ "$(git -C "$R" rev-parse main)" = "$(git -C "$R.git" rev-parse main)" ] \
+  && ok "config control: with the loader off the same push passes" || bad "config control: $(cat "$TMP/out")"
+
+# 3: the environment wins over config.toml even when set to the empty string
+# (fresh repo so case 2's push does not leave origin/main already up to date).
+# Its own config dir holds the real terms list plus an unknown key: the
+# unknown-key warning proves the loader ran, so the passing push proves the
+# empty environment value really beat the armed config (the case fails if the
+# loader is removed or if config ever overrides the empty env).
+CFG3="$TMP/cfg3"; mkdir -p "$CFG3/seyag"
+printf 'syg_private_terms_file = "%s"\nunknown_case3_key = 1\n' "$TMP/terms" >"$CFG3/seyag/config.toml"
+fresh public
+printf 'x\nsee zorbleflux\n' >"$R/doc" && git -C "$R" add doc && git -C "$R" commit -q -m ok
+env -u SYG_CONFIG SYG_PRIVATE_TERMS_FILE= XDG_CONFIG_HOME="$CFG3" \
+  git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && grep -qF "unknown key 'unknown_case3_key'" "$TMP/out" \
+  && ok "config: an empty SYG_PRIVATE_TERMS_FILE in the environment beats config.toml" \
+  || bad "config empty env: $(cat "$TMP/out")"
+
+# 4: the project seyag.toml cannot set the path knob; the user value stands.
+fresh public
+printf 'x\nsee zorbleflux\n' >"$R/doc" && git -C "$R" add doc && git -C "$R" commit -q -m ok
+mkdir -p "$R/.claude" && printf 'syg_private_terms_file = "%s"\n' "$TMP/empty-terms" >"$R/.claude/seyag.toml"
+env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_FILE XDG_CONFIG_HOME="$CFG" \
+  git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked" "$TMP/out" \
+  && grep -qF "cannot be set from project scope (path knob)" "$TMP/out" \
+  && ok "config: the project seyag.toml cannot set the terms path (warned, push still blocked)" \
+  || bad "config project scope: rc=$rc $(cat "$TMP/out")"
+
+# 5: the repo's seyag.toml sets the time box; a foreign CLAUDE_PROJECT_DIR is
+# overridden by the repo toplevel, so its seyag.toml is never read.
+fresh public
+mkdir -p "$R/.claude" && printf 'syg_private_terms_match_seconds = 1\n' >"$R/.claude/seyag.toml"
+printf 'x\n%sb\n' "$(printf 'a%.0s' {1..40})" >"$R/doc"
+git -C "$R" add doc && git -C "$R" commit -q -m ok
+env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_MATCH_SECONDS SYG_PRIVATE_TERMS_FILE="$TMP/redos" \
+  CLAUDE_PROJECT_DIR="$TMP/foreign-proj" XDG_CONFIG_HOME="$CFGE" \
+  timeout 60 git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && grep -qF "matching the terms took over 1 s" "$TMP/out" \
+  && ! grep -qF foreign-proj "$TMP/out" && ! grep -qF bogus_foreign_key "$TMP/out" \
+  && ok "config: the repo seyag.toml sets the time box (1 s); the foreign project file is not read" \
+  || bad "config time box: rc=$rc $(cat "$TMP/out")"
+
+# 6: a bare repo pushed with `--git-dir` from a foreign cwd has no toplevel:
+# the hook gives the loader no project scope at all (CLAUDE_PROJECT_DIR=/dev/null:
+# a bare push has no work tree to own a project file), the user
+# config.toml still arms the term list (the seeded commit holds the term, so
+# the refusal proves the scan ran in bare mode), and neither CLAUDE_PROJECT_DIR
+# nor $PWD leaks the foreign directory's seyag.toml.
+git init -q -b main "$TMP/bare-src" && git init -q --bare "$TMP/bare-push.git" \
+  && git init -q --bare "$TMP/bare-dst.git" \
+  && GIT_CONFIG_GLOBAL="$TMP/gbase" git -C "$TMP/bare-src" commit -q --allow-empty -m "add zorbleflux" \
+  && GIT_CONFIG_GLOBAL="$TMP/gbase" git -C "$TMP/bare-src" push -q "$TMP/bare-push.git" main \
+  && git -C "$TMP/bare-push.git" config seyag.publicRepo true \
+  || bad "bare push fixture: setup failed"
+(cd "$TMP/foreign-proj" && env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_FILE \
+  CLAUDE_PROJECT_DIR="$TMP/foreign-proj" XDG_CONFIG_HOME="$CFG" \
+  git --git-dir="$TMP/bare-push.git" push "$TMP/bare-dst.git" main) >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked" "$TMP/out" && grep -qF "private term" "$TMP/out" \
+  && ! grep -qF foreign-proj "$TMP/out" && ! grep -qF bogus_foreign_key "$TMP/out" \
+  && ok "config: a bare-repo --git-dir push from a foreign cwd scans with the user config and reads no project file" \
+  || bad "bare push: rc=$rc $(cat "$TMP/out")"
+
+# 6b: the non-bare twin of case 6, which is the trap the scope check exists
+# for: `git --git-dir` on a normal repo from a foreign cwd makes git report
+# the foreign cwd itself as the toplevel (the implicit work-tree) while the
+# git dir stays in the pushed repo — so the toplevel must not be taken at
+# face value. The push is still blocked (the user config.toml armed the term
+# list) and the foreign directory's seyag.toml is never read.
+fresh public
+git -C "$R" commit -q --allow-empty -m "add zorbleflux"
+(cd "$TMP/foreign-proj" && env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_FILE \
+  CLAUDE_PROJECT_DIR="$TMP/foreign-proj" XDG_CONFIG_HOME="$CFG" \
+  git --git-dir="$R/.git" push -q origin main) >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked" "$TMP/out" && grep -qF "private term" "$TMP/out" \
+  && ! grep -qF foreign-proj "$TMP/out" && ! grep -qF bogus_foreign_key "$TMP/out" \
+  && ok "config: a non-bare --git-dir push from a foreign cwd scans with the user config and reads no project file" \
+  || bad "non-bare --git-dir push: rc=$rc $(cat "$TMP/out")"
+
+# 7: the chained-hook invariant — nothing the loader exports reaches the
+# repo's own chained pre-push, through the public chain or the private exec,
+# and both paths hand the hook the exact ref-update line git sent (the
+# public path re-feeds the buffered copy, the private path execs with the
+# stdin bytes straight through). The unknown key makes the env half
+# non-vacuous both ways: its warning proves the loader ran on the public
+# push, and its absence proves the private path never loads at all.
+rec_hook() { # <repo> <marker> <stdin-file>: a chained pre-push recording the
+  # loader's env names and the stdin bytes it was handed
+  cat >"$1/.git/hooks/pre-push" <<EOF
+#!/bin/sh
+printf '%s|%s\n' "\${SYG_ROLE_DIR-UNSET}" "\${SYG_PRIVATE_TERMS_FILE-UNSET}" >'$2'
+cat >'$3'
+exit 0
+EOF
+  chmod +x "$1/.git/hooks/pre-push"
+}
+printf 'syg_role_dir = "%s"\nsyg_private_terms_file = "%s"\nunknown_chain_probe_key = 1\n' \
+  "$TMP/leaked-roles" "$TMP/terms" >"$CFG/seyag/config.toml"
+fresh public
+rec_hook "$R" "$TMP/marker-pub" "$TMP/stdin-pub"
+before=$(git -C "$R.git" rev-parse main)
+git -C "$R" commit -q --allow-empty -m clean
+after=$(git -C "$R" rev-parse main)
+env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_PRIVATE_TERMS_FILE XDG_CONFIG_HOME="$CFG" \
+  git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && grep -qF "unknown key 'unknown_chain_probe_key'" "$TMP/out" \
+  && [ "$(cat "$TMP/marker-pub")" = "UNSET|UNSET" ] \
+  && [ "$(cat "$TMP/stdin-pub")" = "refs/heads/main $after refs/heads/main $before" ] \
+  && ok "config: a public repo's chained pre-push sees no loader-exported env, gets the ref-update line" \
+  || bad "config chain public: $(cat "$TMP/out") marker $(cat "$TMP/marker-pub" 2>/dev/null) stdin $(cat "$TMP/stdin-pub" 2>/dev/null)"
+fresh private
+rec_hook "$R" "$TMP/marker-priv" "$TMP/stdin-priv"
+before_priv=$(git -C "$R.git" rev-parse main)
+git -C "$R" commit -q --allow-empty -m clean
+after_priv=$(git -C "$R" rev-parse main)
+env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_PRIVATE_TERMS_FILE XDG_CONFIG_HOME="$CFG" \
+  git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && ! grep -qF "unknown_chain_probe_key" "$TMP/out" \
+  && [ "$(cat "$TMP/marker-priv")" = "UNSET|UNSET" ] \
+  && [ "$(cat "$TMP/stdin-priv")" = "refs/heads/main $after_priv refs/heads/main $before_priv" ] \
+  && ok "config: a private repo's chained pre-push sees no loader-exported env, gets the ref-update line" \
+  || bad "config chain private: $(cat "$TMP/out") marker $(cat "$TMP/marker-priv" 2>/dev/null) stdin $(cat "$TMP/stdin-priv" 2>/dev/null)"
+
+# 8: a configured terms path that is not readable warns and falls back to the
+# global seyag.privateTermsFile: a stale config.toml entry must not silently
+# disarm the check the install recorded. The refusal proves the fallback
+# armed the scan; the warning names the stale path. Without the fallback the
+# push would pass unscanned (rc=0); without the warning the refusal would
+# come with no mention of the stale path.
+fresh public
+printf 'x\nsee zorbleflux\n' >"$R/doc" && git -C "$R" add doc && git -C "$R" commit -q -m ok
+printf 'syg_private_terms_file = "%s"\n' "$TMP/no-such-terms" >"$CFG/seyag/config.toml"
+cp "$TMP/ghook" "$TMP/gfallback"
+printf '[seyag]\n\tprivateTermsFile = %s\n' "$TMP/terms" >>"$TMP/gfallback"
+env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_FILE XDG_CONFIG_HOME="$CFG" \
+  GIT_CONFIG_GLOBAL="$TMP/gfallback" git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked" "$TMP/out" && grep -qF "private term" "$TMP/out" \
+  && grep -qF "is not readable" "$TMP/out" && grep -qF "$TMP/no-such-terms" "$TMP/out" \
+  && ok "config: a stale configured terms path warns and falls back to the global value" \
+  || bad "config stale path: rc=$rc $(cat "$TMP/out")"
+
+# 9: a linked-worktree push is granted project scope: the worktree's own
+# seyag.toml sets the time box, so an over-tightened ownership check that
+# refused worktrees would drop to the default 5 s box and let this push pass.
+fresh public
+printf 'x\nsee zorbleflux\n' >"$R/doc" && git -C "$R" add doc && git -C "$R" commit -q -m ok
+git -C "$R" worktree add -q "$TMP/wt9" -b wt9
+printf 'x\n%sb\n' "$(printf 'a%.0s' {1..40})" >"$TMP/wt9/doc"
+git -C "$TMP/wt9" add doc && git -C "$TMP/wt9" commit -q -m ok
+mkdir -p "$TMP/wt9/.claude" && printf 'syg_private_terms_match_seconds = 1\n' >"$TMP/wt9/.claude/seyag.toml"
+env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_MATCH_SECONDS SYG_PRIVATE_TERMS_FILE="$TMP/redos" \
+  XDG_CONFIG_HOME="$CFGE" timeout 60 git -C "$TMP/wt9" push -q origin wt9 >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && grep -qF "matching the terms took over 1 s" "$TMP/out" \
+  && ok "config: a linked-worktree push is granted project scope (time box from the worktree)" \
+  || bad "config worktree scope: rc=$rc $(cat "$TMP/out")"
+
 # python3 -I ignores PYTHONDONTWRITEBYTECODE, so the hook must pass -B itself.
 if [ "$PYC_BEFORE" = absent ] && [ -e "$REPO/plugins/seyag/hooks/lib/__pycache__" ]; then
   bad "the pre-push left a __pycache__ beside hooks/lib"

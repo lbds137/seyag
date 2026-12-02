@@ -16,9 +16,13 @@
 # whether the hook is in force in a repo: a repo-local core.hooksPath, as
 # husky sets, wins.
 #
-# TERMS: SYG_PRIVATE_TERMS_FILE, else the GLOBAL `git config --global --get
-# seyag.privateTermsFile` (install records it), so a push from a terminal
-# outside a session is checked too. A repo-local value is ignored.
+# TERMS: SYG_PRIVATE_TERMS_FILE — from the environment or the user's
+# `config.toml` (loaded via syg_config_env inside the scan subshell below, so
+# config keys do not leak to the chained repo hook; the project
+# `.claude/seyag.toml` cannot set this path knob) — else the GLOBAL
+# `git config --global --get seyag.privateTermsFile` (install records it), so
+# a push from a terminal outside a session is checked too. A repo-local value
+# is ignored.
 #
 # PUBLIC: `git config --type=bool --get seyag.publicRepo` prints `true`, or
 # the value is set but is not a boolean (fail closed, with a message naming
@@ -55,8 +59,8 @@
 #   - A submodule is its own repo: its pushes are judged by its own
 #     seyag.publicRepo flag, not the superproject's.
 #   - A push run before the install (or with no terms source) gets no term
-#     check; a terminal push uses the global seyag.privateTermsFile only if
-#     install recorded it.
+#     check; a terminal push gets its terms from the user's config.toml, or
+#     from the global seyag.privateTermsFile only if install recorded it.
 #   - A commit whose `encoding` header is not UTF-8 is read as UTF-8 with
 #     replacement.
 #   - Tools that manage .git/hooks themselves: the pre-commit framework
@@ -124,12 +128,52 @@ BUF=$(mktemp) || refuse "mktemp failed"
 trap 'rm -f "$BUF"' EXIT
 cat >"$BUF" || refuse "reading the pushed refs failed"
 
-TERMS=${SYG_PRIVATE_TERMS_FILE:-}
-# The global value only: a repo's own config must not point the check at an
-# empty list.
-[ -n "$TERMS" ] || TERMS=$(git config --global --type=path --get seyag.privateTermsFile 2>/dev/null)
+(
+  # Optional config files (config.toml) fill in the knobs the environment left
+  # unset before TERMS is read; the environment still wins. The load runs
+  # inside this subshell, so nothing the loader exports leaks into the repo's
+  # own chained pre-push below, and the parent's EXIT trap keeps $BUF alive
+  # for it. (The heredoc stays at column 0: its body is Python.)
+  _syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+  _syg_root=${_syg_self%/*/*}
+  if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
+    && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
+    && declare -F syg_config_env >/dev/null; then
+    # Project scope only where the toplevel verifiably resolves to this git
+    # dir. A foreign `git --git-dir=<repo>/.git push` run inside another
+    # (non-bare) checkout makes git report that foreign directory as the
+    # toplevel — the implicit work-tree — while the git dir stays in <repo>:
+    # trusting the toplevel at face value would load the foreign cwd's
+    # .claude/seyag.toml. So the claimed toplevel and git dir must repeat
+    # themselves exactly when re-run from the toplevel with GIT_DIR,
+    # GIT_WORK_TREE and GIT_COMMON_DIR cleared; a directory whose .git file
+    # points at this git dir passes that check too — git treats it as a
+    # work-tree of the repo, so its own seyag.toml loads (the pointer is
+    # one-way, but the association is git's own). Anything else — a bare
+    # push, a foreign --git-dir push on a non-bare repo, a failed rev-parse —
+    # gets CLAUDE_PROJECT_DIR=/dev/null: that disables the project file and
+    # the loader's $PWD fallback with it, while the user config.toml still
+    # loads.
+    _syg_gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null || true)
+    _syg_top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+    _syg_pdir=/dev/null
+    if [ -n "$_syg_top" ] && [ -n "$_syg_gitdir" ] \
+      && [ "$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$_syg_top" rev-parse --show-toplevel --absolute-git-dir 2>/dev/null || true)" = "$(printf '%s\n%s' "$_syg_top" "$_syg_gitdir")" ]; then
+      _syg_pdir=$_syg_top
+    fi
+    CLAUDE_PROJECT_DIR=$_syg_pdir syg_config_env "$_syg_root"
+  fi
+  TERMS=${SYG_PRIVATE_TERMS_FILE:-}
+  # The global value only: a repo's own config must not point the check at an
+  # empty list. A configured or exported path that is unreadable (stale, or an
+  # unexpanded ~) warns and falls back to the global value: a silently
+  # disarmed fallback would end the term check without a message.
+  if [ -z "$TERMS" ] || [ ! -r "$TERMS" ]; then
+    [ -n "$TERMS" ] && printf 'seyag pre-push: warning: terms file "%s" is not readable; using the global seyag.privateTermsFile instead.\n' "$TERMS" >&2
+    TERMS=$(git config --global --type=path --get seyag.privateTermsFile 2>/dev/null)
+  fi
 
-python3 -I -B - "$LIB" "$BUF" "${1:-}" "$TERMS" <<'PYEOF'
+  python3 -I -B - "$LIB" "$BUF" "${1:-}" "$TERMS" <<'PYEOF'
 import sys
 
 lib, buf, remote, terms_file = sys.argv[1:5]
@@ -164,6 +208,7 @@ print("Rewrite what matched (amend or rebase the commit; recreate the tag or not
       "rename the new ref) and push again.", file=sys.stderr)
 sys.exit(1)
 PYEOF
+)
 rc=$?
 [ "$rc" -eq 0 ] || exit 1
 

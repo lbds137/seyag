@@ -1,6 +1,6 @@
 #!/bin/bash
-# Optional config files for seyag. Sourced (by hooks/run.sh and bin/claude-usage),
-# never executed. Defines:
+# Optional config files for seyag. Sourced (by hooks/run.sh, git-hooks/pre-push
+# and the bash bins under bin/), never executed. Defines:
 #   syg_config_env <plugin_dir>   fill in unset env knobs from the config files
 #
 # Scope: user file ${XDG_CONFIG_HOME:-$HOME/.config}/seyag/config.toml, then
