@@ -26,15 +26,37 @@ if [ $# = 0 ] || [ "$1" = -h ] || [ "$1" = --help ]; then
   [ $# = 0 ] && exit 125 || exit 0
 fi
 
-# Optional config files (config.toml) fill in knobs the environment left unset
-# before any knob below is read; the environment still wins.
-_syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
-_syg_root=${_syg_self%/*/*}
-if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
-  && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
-  && declare -F syg_config_env >/dev/null; then
-  syg_config_env "$_syg_root"
+# Optional config files (config.toml) fill in only this tool's unset knobs via
+# a subshell so unrelated keys (and unexported knobs) never leak to the child.
+_syg_cfg_load() {
+  local _ae=0 _self _root _k _v
+  local -a _need=()
+  _self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+  _root=${_self%/*/*}
+  [[ $_self == /*/*/* ]] && [ -r "$_root/hooks/lib/config-env.sh" ] || return 0
+  for _k in SYG_GATE_LOCK_FILE SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_GATE_LOCK_REPORT_S SYG_GATE_LOCK_HOLD_CAP_S SYG_GATE_LOCK_MEM_WAIT_S SYG_GATE_LOCK_LABEL SYG_MEM_GATE_MIN_MB; do
+    [ -z "${!_k+x}" ] && _need+=("$_k")
+  done
+  [[ $- == *a* ]] && { _ae=1; set +a; }
+  while IFS= read -r -d '' _k && IFS= read -r -d '' _v; do
+    printf -v "$_k" '%s' "$_v"
+  done < <(
+    # shellcheck source=/dev/null
+    if source "$_root/hooks/lib/config-env.sh" 2>/dev/null \
+      && declare -F syg_config_env >/dev/null; then
+      syg_config_env "$_root"
+      for _k in ${_need[@]+"${_need[@]}"}; do
+        [ -n "${!_k+x}" ] && printf '%s\0%s\0' "$_k" "${!_k}"
+      done
+    fi
+  )
+  [ "$_ae" = 1 ] && set -a
+  return 0
+}
+if [ "${SYG_CONFIG:-}" != 0 ]; then
+  _syg_cfg_load
 fi
+unset -f _syg_cfg_load
 
 # Inside a --heavy long-job, SYG_GATE_LOCK_FILE is the per-job NAME@gate.lock, so a nested light
 # gate derives NAME@gate.light.lock; that is intended.

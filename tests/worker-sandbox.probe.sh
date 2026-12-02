@@ -311,6 +311,47 @@ else
   bad "config.toml SYG_WORKER_SANDBOX_TREE: user(rc=$cfg_u_rc out=[$cfg_u_out]) project(rc=$cfg_p_rc ran=$([ -e "$T/cfg-pasta-ran" ] && echo y || echo n) out=[$cfg_p_out])"
 fi
 
+# (cfg-noleak) config.toml keys do not leak to pasta/bwrap env or --setenv;
+# own worker-sandbox knobs (tree=ro, env=...) are honored and caller env passes through.
+mkdir -p "$T/cfg-nl-xdg/seyag" "$T/cfg-nl-empty" "$T/cfg-nl-pasta"
+cat >"$T/cfg-nl-xdg/seyag/config.toml" <<'EOF'
+syg_role_dir = "/tmp/leaked-role-dir"
+syg_worker_sandbox_tree = "ro"
+syg_worker_sandbox_env = "SYG_ROLE_DIR SYG_WORKER_SANDBOX_TREE"
+EOF
+cat >"$T/cfg-nl-pasta/pasta" <<'EOF'
+#!/usr/bin/env bash
+printf 'ENV=%s|%s\n' "${SYG_ROLE_DIR-UNSET}" "${SYG_WORKER_SANDBOX_TREE-UNSET}"
+printf 'ARGV:'
+printf ' %s' "$@"
+printf '\n'
+exit 0
+EOF
+chmod +x "$T/cfg-nl-pasta/pasta"
+fake 'exit 0'
+nl_out=$(cd "$W" && env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_WORKER_SANDBOX_TREE -u SYG_GATE_SANDBOX_TREE \
+  -u SYG_WORKER_SANDBOX_ENV -u SYG_GATE_SANDBOX_ENV \
+  PATH="$T/cfg-nl-pasta:$SB:$T/ipstub:$PATH" SYG_GATE_SANDBOX_TUN="$T/tun-ok" \
+  SYG_GATE_SANDBOX_TOOLCHAIN="" XDG_CONFIG_HOME="$T/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$T/cfg-nl-empty" \
+  SYG_WORKER_SANDBOX_CLAUDE="$T/fake-claude" "$B/worker-sandbox" --settings "$T/overlay.json" 2>&1); nl_rc=$?
+nl_pos=$(cd "$W" && env -u SYG_CONFIG -u SYG_WORKER_SANDBOX_TREE -u SYG_GATE_SANDBOX_TREE \
+  -u SYG_WORKER_SANDBOX_ENV -u SYG_GATE_SANDBOX_ENV \
+  SYG_ROLE_DIR=/tmp/caller-role PATH="$T/cfg-nl-pasta:$SB:$T/ipstub:$PATH" SYG_GATE_SANDBOX_TUN="$T/tun-ok" \
+  SYG_GATE_SANDBOX_TOOLCHAIN="" XDG_CONFIG_HOME="$T/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$T/cfg-nl-empty" \
+  SYG_WORKER_SANDBOX_CLAUDE="$T/fake-claude" "$B/worker-sandbox" --settings "$T/overlay.json" 2>&1); nl_pos_rc=$?
+if [ "$nl_rc" = 0 ] \
+  && grep -qxF 'ENV=UNSET|UNSET' <<<"$nl_out" \
+  && grep -qF -- "--ro-bind $W $W" <<<"$nl_out" \
+  && ! grep -qF -- '--setenv SYG_ROLE_DIR' <<<"$nl_out" \
+  && ! grep -qF -- '--setenv SYG_WORKER_SANDBOX_TREE' <<<"$nl_out" \
+  && [ "$nl_pos_rc" = 0 ] \
+  && grep -qF -- '--setenv SYG_ROLE_DIR /tmp/caller-role' <<<"$nl_pos" \
+  && ! grep -qF -- '--setenv SYG_WORKER_SANDBOX_TREE' <<<"$nl_pos"; then
+  ok "config.toml keys do not leak through worker-sandbox; own tree=ro and env forwarding for caller vars work"
+else
+  bad "config.toml non-leakage: base(rc=$nl_rc out=[$nl_out]) pos(rc=$nl_pos_rc out=[$nl_pos])"
+fi
+
 # The rest build a real sandbox, with pasta for the network.
 # shellcheck source=tests/sandbox-capable.sh
 . "$REPO/tests/sandbox-capable.sh"

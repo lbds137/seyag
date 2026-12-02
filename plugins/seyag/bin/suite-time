@@ -25,6 +25,8 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
+_CALLER_ENV = dict(os.environ)
+
 # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
 try:
     _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -160,7 +162,7 @@ def prior_walls(rows, name, cmd):
 def spawn(cmd):
     """Run cmd with inherited stdio; return its exit code (128+signum when signal-killed)."""
     try:
-        proc = subprocess.Popen(cmd)
+        proc = subprocess.Popen(cmd, env=_CALLER_ENV)
     except FileNotFoundError:
         warn(f"command not found: {cmd[0]}")
         return 127

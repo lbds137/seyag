@@ -390,6 +390,57 @@ out=$(timeout 5 env SYG_LONG_JOB_UNIT_PREFIX=envp XDG_CONFIG_HOME="$tmp/cfg-lj" 
   && ok "env SYG_LONG_JOB_UNIT_PREFIX=envp overrides config.toml syg_long_job_unit_prefix" \
   || bad "env overrides config.toml unit prefix (rc=$rc, argv=$(tr '\n' ' ' <"$tmp/argv" 2>/dev/null))"
 
+# Config non-leakage: config.toml knobs do not leak into systemd-run's env (so --env NAME cannot
+# copy them into the unit), own knobs (unit prefix, gate lock file) are honored, SYG_LOAD_GATE_1M/5M
+# from config.toml are not forwarded via --setenv, and caller-exported --env vars still pass through.
+# Deliberate transmission, not leakage: SYG_GATE_LOCK_FILE is placed INTO the unit env explicitly
+# (--setenv) while staying out of systemd-run's own inherited environment; config knobs are never
+# inherited, only explicitly applied.
+mkdir -p "$tmp/cfg-nl/seyag" "$tmp/stub-nl"
+cat >"$tmp/cfg-nl/seyag/config.toml" <<EOF
+syg_role_dir = "/tmp/leaked-role-dir"
+syg_long_job_unit_prefix = "cfgnl"
+syg_gate_lock_file = "$tmp/cfg-noleak.lock"
+syg_load_gate_1m = 99
+syg_load_gate_5m = 88
+EOF
+cat >"$tmp/stub-nl/systemd-run" <<EOF
+#!/bin/sh
+printf '%s\n' "\$@" >"$tmp/nl-argv"
+printf '%s|%s|%s|%s|%s\n' "\${SYG_ROLE_DIR-UNSET}" "\${SYG_LONG_JOB_UNIT_PREFIX-UNSET}" "\${SYG_GATE_LOCK_FILE-UNSET}" "\${SYG_LOAD_GATE_1M-UNSET}" "\${SYG_LOAD_GATE_5M-UNSET}" >"$tmp/nl-env"
+exit 0
+EOF
+chmod +x "$tmp/stub-nl/systemd-run"
+rm -f "$tmp/nl-argv" "$tmp/nl-env"
+out=$(timeout 5 env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_LONG_JOB_UNIT_PREFIX -u SYG_GATE_LOCK_FILE -u SYG_LOAD_GATE_1M -u SYG_LOAD_GATE_5M \
+  XDG_CONFIG_HOME="$tmp/cfg-nl" PATH="$tmp/stub-nl:$tmp/stub-rec:$PATH" \
+  "$LJ" run nljob --min-mb 0 --heavy --env SYG_ROLE_DIR --env SYG_LONG_JOB_UNIT_PREFIX -- true 2>&1); rc=$?
+nl_env=$(cat "$tmp/nl-env" 2>/dev/null)
+nl_argv=$(cat "$tmp/nl-argv" 2>/dev/null)
+rm -f "$tmp/nl-argv" "$tmp/nl-env"
+pos_out=$(timeout 5 env -u SYG_CONFIG -u SYG_LONG_JOB_UNIT_PREFIX -u SYG_GATE_LOCK_FILE -u SYG_LOAD_GATE_1M -u SYG_LOAD_GATE_5M \
+  SYG_ROLE_DIR=/tmp/caller-role XDG_CONFIG_HOME="$tmp/cfg-nl" PATH="$tmp/stub-nl:$tmp/stub-rec:$PATH" \
+  "$LJ" run nljob-pos --min-mb 0 --heavy --env SYG_ROLE_DIR --env SYG_LONG_JOB_UNIT_PREFIX -- true 2>&1); pos_rc=$?
+nl_pos_env=$(cat "$tmp/nl-env" 2>/dev/null)
+if [ "$rc" = 0 ] \
+  && grep -qxF -- "--unit=cfgnl-nljob.service" <<<"$nl_argv" \
+  && grep -qxF -- "--setenv=SYG_GATE_LOCK_FILE=$tmp/cfg-noleak.lock" <<<"$nl_argv" \
+  && grep -qxF -- "--setenv=SYG_ROLE_DIR" <<<"$nl_argv" \
+  && grep -qxF -- "--setenv=SYG_LONG_JOB_UNIT_PREFIX" <<<"$nl_argv" \
+  && ! grep -qF -- "--setenv=SYG_ROLE_DIR=" <<<"$nl_argv" \
+  && ! grep -qF -- "--setenv=SYG_LONG_JOB_UNIT_PREFIX=" <<<"$nl_argv" \
+  && ! grep -qF -- "--setenv=SYG_LOAD_GATE_1M=" <<<"$nl_argv" \
+  && ! grep -qF -- "--setenv=SYG_LOAD_GATE_5M=" <<<"$nl_argv" \
+  && [ "$nl_env" = "UNSET|UNSET|UNSET|UNSET|UNSET" ] \
+  && [ "$pos_rc" = 0 ] \
+  && grep -qxF -- "--setenv=SYG_ROLE_DIR" "$tmp/nl-argv" \
+  && ! grep -qF -- "--setenv=SYG_ROLE_DIR=" "$tmp/nl-argv" \
+  && [ "$nl_pos_env" = "/tmp/caller-role|UNSET|UNSET|UNSET|UNSET" ]; then
+  ok "config.toml keys do not leak to systemd-run env; own prefix/gate-lock honored, --env names stay bare lines, SYG_LOAD_GATE_1M/5M not forwarded, caller --env passes"
+else
+  bad "config.toml non-leakage (rc=$rc env=[$nl_env] argv=[$(tr '\n' ' ' <<<"$nl_argv")] out=[$out]; pos_rc=$pos_rc pos_env=[$nl_pos_env] pos_argv=[$(tr '\n' ' ' <"$tmp/nl-argv" 2>/dev/null)] pos_out=[$pos_out])"
+fi
+
 # && refusal through SYG_LONG_JOB_PARENT_CMD with SYG_LONG_JOB_CMD='jobrun run' alias.
 err=$(timeout 5 env SYG_LONG_JOB_CMD='jobrun run' SYG_LONG_JOB_PARENT_CMD='jobrun run x --min-mb 0 -- true && echo after' PATH="$tmp/stub:$PATH" "$LJ" run x --min-mb 0 -- true 2>&1 >/dev/null); rc=$?
 [ "$rc" = 2 ] && grep -q "^jobrun: refusing:" <<<"$err" && [ ! -e "$XDG_STATE_HOME/long-job/x.cmd" ] \

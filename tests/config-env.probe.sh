@@ -13,7 +13,9 @@
 # message, malformed tab-less knobs.tsv row warning), the skip-list and
 # flags-coverage parity with tests/config-reference.py and knobs.tsv, and both
 # integrations. The (o1)-(o6) battery pins the round-2 behaviours and (p)-(v)
-# pin the cfg2 security refusals and parser hardenings.
+# pin the cfg2 security refusals and parser hardenings. The (x) case pins the
+# shared _syg_cfg_load bootstrap byte-identical across the five bash wrapper
+# bins and suite-time's _CALLER_ENV snapshot.
 
 set -uo pipefail
 
@@ -1192,7 +1194,7 @@ BASH_ADOPT_OUT=$(awk '
     next
   }
   {
-    if ($0 !~ /^[[:space:]]*#/ && index($0, "syg_config_env") > 0) wired[FILENAME] = 1
+    if ($0 ~ /^[[:space:]]+(CLAUDE_PROJECT_DIR=[^[:space:]]+[[:space:]]+)?syg_config_env[[:space:]]+[^#[:space:]()]/) wired[FILENAME] = 1
     line = $0
     while (match(line, /[A-Z][A-Z0-9_]+/)) {
       tok = substr(line, RSTART, RLENGTH)
@@ -1219,6 +1221,79 @@ case $BASH_ADOPT_OUT in
   OK:*) ok "(w2) every bash bin in bin/ reading user knobs calls syg_config_env (${BASH_ADOPT_OUT#OK:} bins)" ;;
   *)    fail "(w2) bash bins reading user knobs without syg_config_env: $BASH_ADOPT_OUT" ;;
 esac
+
+# (x) The shared _syg_cfg_load bootstrap is carried byte-identically by the five
+# bash wrapper bins once each bin's own knob-list line is dropped and
+# gate-sandbox's alone from-cfg marker is dropped; each bin unsets the function
+# behind a SYG_CONFIG gate that calls it, gate-sandbox alone keeps the
+# _syg_from_cfg map, and suite-time's python twin snapshots the caller env
+# before its loader call and spawns with it.
+CFG5=(gate-lock gate-sandbox worker-sandbox long-job shellcheck-gate)
+X_BAD=""
+X_FIRST=""
+X_FIRST_NAME=""
+for bn in "${CFG5[@]}"; do
+  bin="$PLUGIN/bin/$bn"
+  awk '/^_syg_cfg_load\(\) \{$/ { on = 1 }
+       on { print }
+       on && /^}$/ { exit }' "$bin" >"$TMP/cfg5-$bn"
+  sed -e '/^  for _k in SYG_.*; do$/d' \
+      -e '/^[[:space:]]*_syg_from_cfg\[$_k\]=1$/d' \
+      "$TMP/cfg5-$bn" >"$TMP/cfg5-$bn.norm"
+  if [ ! -s "$TMP/cfg5-$bn" ]; then
+    X_BAD="$X_BAD $bn: no _syg_cfg_load function"
+    continue
+  fi
+  if [ -z "$X_FIRST" ]; then
+    X_FIRST="$TMP/cfg5-$bn.norm"
+    X_FIRST_NAME="$bn"
+  elif ! cmp -s "$X_FIRST" "$TMP/cfg5-$bn.norm"; then
+    X_BAD="$X_BAD drift: $bn vs $X_FIRST_NAME"
+  fi
+  grep -q '^unset -f _syg_cfg_load$' "$bin" \
+    || X_BAD="$X_BAD $bn: no unset -f _syg_cfg_load"
+  gn=$(sed -n '/^if \[ "${SYG_CONFIG:-}" != 0 \]; then$/{n;p}' "$bin") \
+    && [ "$gn" = '  _syg_cfg_load' ] \
+    || X_BAD="$X_BAD $bn: no SYG_CONFIG gate calling _syg_cfg_load"
+  case "$bn" in
+    gate-lock)       x_exp='SYG_GATE_LOCK_FILE SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_GATE_LOCK_REPORT_S SYG_GATE_LOCK_HOLD_CAP_S SYG_GATE_LOCK_MEM_WAIT_S SYG_GATE_LOCK_LABEL SYG_MEM_GATE_MIN_MB' ;;
+    gate-sandbox)    x_exp='SYG_GATE_LOCK_FILE SYG_GATE_SANDBOX_ENV SYG_GATE_SANDBOX_PATH SYG_GATE_SANDBOX_PROFILE SYG_GATE_SANDBOX_REPO SYG_GATE_SANDBOX_RO_BINDS SYG_GATE_SANDBOX_SCRATCH SYG_GATE_SANDBOX_TOOLCHAIN SYG_GATE_SANDBOX_TREE SYG_GATE_SANDBOX_WALL' ;;
+    worker-sandbox)  x_exp='SYG_WORKER_SANDBOX_SCRATCH SYG_WORKER_SANDBOX_REPO SYG_GATE_SANDBOX_REPO SYG_WORKER_SANDBOX_RO_BINDS SYG_WORKER_SANDBOX_TREE SYG_WORKER_SANDBOX_ENV SYG_WORKER_SANDBOX_WALL SYG_WORKER_SANDBOX_PATH' ;;
+    long-job)        x_exp='SYG_LONG_JOB_STATE_DIR SYG_LONG_JOB_UNIT_PREFIX SYG_GATE_LOCK_FILE' ;;
+    shellcheck-gate) x_exp='SYG_SHELLCHECK_CHUNK SYG_SHELLCHECK_BIN SYG_SHELLCHECK_PEAK_MB' ;;
+  esac
+  x_got=$(sed -n 's/^  for _k in \(SYG_[^;]*\); do$/\1/p' "$bin")
+  [ "$x_got" = "$x_exp" ] || X_BAD="$X_BAD $bn: knob-list mismatch (got: $x_got)"
+  x_fc=$(grep -cF '_syg_from_cfg[$_k]=1' "$bin")
+  case "$bn" in
+    gate-sandbox)
+      [ "$x_fc" = 1 ] || X_BAD="$X_BAD gate-sandbox: _syg_from_cfg assignment count $x_fc"
+      grep -F -q 'declare -A _syg_from_cfg=()' "$bin" \
+        || X_BAD="$X_BAD gate-sandbox: missing declare -A _syg_from_cfg=()" ;;
+    *)
+      [ "$x_fc" = 0 ] || X_BAD="$X_BAD $bn: unexpected _syg_from_cfg assignment"
+      grep -F -q 'declare -A _syg_from_cfg=()' "$bin" \
+        && X_BAD="$X_BAD $bn: unexpected declare -A _syg_from_cfg=()" ;;
+  esac
+done
+SU_STAMP=$(awk '
+  /^_CALLER_ENV = dict\(os.environ\)$/ && snap == 0 { snap = FNR }
+  /config_env\.syg_config_env\(/ && call == 0 { call = FNR }
+  END { printf "%d %d", snap, call }
+' "$PLUGIN/bin/suite-time")
+SU_SNAP=${SU_STAMP% *}
+SU_CALL=${SU_STAMP#* }
+if [ "$SU_SNAP" -gt 0 ] && [ "$SU_CALL" -gt "$SU_SNAP" ] \
+  && grep -F -q 'subprocess.Popen(cmd, env=_CALLER_ENV)' "$PLUGIN/bin/suite-time"; then
+  :
+else
+  X_BAD="$X_BAD suite-time: python pin (snapshot line $SU_SNAP, loader call line $SU_CALL, Popen match $(grep -c 'subprocess.Popen(cmd, env=_CALLER_ENV)' "$PLUGIN/bin/suite-time"))"
+fi
+if [ -z "$X_BAD" ]; then
+  ok "(x) _syg_cfg_load byte-identical across gate-lock/gate-sandbox/worker-sandbox/long-job/shellcheck-gate after per-bin normalization; wiring pins hold; suite-time snapshots _CALLER_ENV"
+else
+  fail "(x) _syg_cfg_load bootstrap drift or missing pin:$X_BAD"
+fi
 
 echo ""
 if [ "$FAILURES" -gt 0 ]; then
