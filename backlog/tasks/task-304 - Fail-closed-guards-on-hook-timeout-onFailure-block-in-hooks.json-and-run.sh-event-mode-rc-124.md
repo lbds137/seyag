@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-30T03:07:00Z'
-updated_date: '2026-11-30T16:28:00Z'
+updated_date: '2026-12-02T12:08:00Z'
 labels:
   - security
   - hooks
@@ -35,4 +35,6 @@ From TASK-299 grounding. Claude Code docs (hooks.md: timeout default 600 s; a ti
 #506 review low 1 (security-touching, so filed here, not carried): in private-term-guard, an early sys.exit(0) inside the try (no terms, no items, bypass message, invalid regex) unwinds into finally; a one-shot alarm landing before finally's DONE[0]=True raises HookDeadline out of finally -> python exit 1 -> wrapper allows (on bypass/invalid-regex the block text is already printed). Microsecond window. Fix: set DONE / disarm before each early exit, or make on_alarm check a flag set before any exit. Folds into this task's fail-closed work (a python crash = allow is the class).
 
 2026-11-30 from TASK-305 council round 3 (in scope here, not there): TASK-305 caps every git call in private-term-guard and session-url-gate by one deadline, but (a) session-url-gate's deadline covers only git calls, not bypass evaluation or matching after the last call, so a kill by the run.sh event-mode timeout (rc 124 = allow) is still possible in principle; (b) a git log -p read stopped at the 4 MiB cap is scanned as a prefix (documented gap); (c) an uncaught python error with an empty git record still allows. A fail-closed marker (this task) is the structural answer to all three.
+
+2026-12-02 owner ruling (default fail-closed set, overrideable via toggle knob): 9 PreToolUse hooks — `private-term-guard`, `session-url-gate`, `publish-gate`, `upstream-submission-guard`, `env-print-guard`, `recursive-rm-guard`, `push-tree-guard`, `pr-merge-review-check`, and `pr-body-ref-gate`. Host floor probe verified Claude Code `2.1.334` (>= `2.1.295`) supports `"onFailure": "block"` on individual command hooks in `hooks.json`.
 <!-- SECTION:NOTES:END -->
