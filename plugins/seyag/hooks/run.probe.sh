@@ -44,7 +44,7 @@ runsh() {
   local -a set=()
   while [[ "${1:-}" == *=* ]]; do set+=("$1"); shift; done
   env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
-    -u PYTHONPYCACHEPREFIX -u PYTHONDONTWRITEBYTECODE -u XDG_CACHE_HOME \
+    -u SYG_FAIL_CLOSED_HOOKS -u PYTHONPYCACHEPREFIX -u PYTHONDONTWRITEBYTECODE -u XDG_CACHE_HOME \
     HOME="$TMP/home" "${set[@]+"${set[@]}"}" bash "$RUN" "$@"
 }
 
@@ -352,6 +352,7 @@ evstub warn-json-two "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreTool
 evstub warn-plain   'echo WARN-PLAIN'
 evstub block-with-out 'echo OUT-IGNORED; echo BLOCK-C >&2; exit 2'
 evstub hang         'exec sleep 30'
+evstub hang-ign     "trap '' TERM; exec sleep 30"
 evstub ask-json     "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"ASK-WHY\"}}'"
 evstub allow-json   "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"allow\"}}'"
 evstub approve-json "echo '{\"decision\":\"approve\"}'"
@@ -364,6 +365,7 @@ evstub sys-only     "echo '{\"systemMessage\":\"SYS-ONLY\"}'"
 evstub odd-key      "echo '{\"continue\":false,\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"ODD-CTX\"}}'"
 evstub odd-nested   "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{}}}'"
 evstub exit-one     'echo OUT-ONE; echo ERR-ONE >&2; exit 1'
+evstub exit-one-quiet 'exit 1'
 evstub note-err     'echo NOTE-ERR >&2; exit 0'
 mkdir -p "$TMP/ev-rdv"
 evstub sleeper-one  ": > \"$TMP/ev-rdv/one\"; for ((i=0; i<100; i++)); do [ -f \"$TMP/ev-rdv/two\" ] && { echo SLEPT-ONE; exit 0; }; sleep 0.1; done; echo NO-PEER-ONE; exit 0"
@@ -394,6 +396,20 @@ evplug() {
           + {hooks: [$e.names[] | {type: "command", command: ("bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" " + .)}]}])' \
     > "$d/hooks.json"
 }
+# ev_mark_fc PLUGIN HOOK...: add "onFailure": "block" to the named hooks in PLUGIN's hooks.json.
+ev_mark_fc() {
+  local p=$1 f names_json
+  shift
+  f="$TMP/$p/hooks/hooks.json"
+  names_json=$(printf '%s\n' "$@" | jq -R . | jq -s .)
+  jq --argjson ns "$names_json" '
+    .hooks |= map_values(map(.hooks |= map(
+      . as $h | if any($ns[]; . as $n | ($h.command | endswith(" " + $n)))
+      then . + {onFailure: "block"}
+      else .
+      end
+    )))' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+}
 pl() { jq -nc --arg t "$1" '{tool_name: $t, tool_input: {command: "x"}, cwd: "/tmp"}'; }
 NOTOOL='{"hook_event_name":"Stop","session_id":"probe"}'
 STARTUP='{"hook_event_name":"SessionStart","source":"startup","session_id":"probe"}'
@@ -407,7 +423,7 @@ ev() {
   # writer would then die of SIGPIPE (rc 141 under pipefail).
   printf '%s' "$payload" > "$TMP/ev-payload"
   EVOUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_PROFILE \
-    -u SYG_ENABLE -u SYG_DISABLE CLAUDE_PROJECT_DIR="${EV_PROJ:-$TMP/proj-without}" "$@" \
+    -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="${EV_PROJ:-$TMP/proj-without}" "$@" \
     bash "$TMP/$p/hooks/run.sh" --event "$evn" <"$TMP/ev-payload" 2>"$TMP/ev-err")
   EVRC=$?
   EVERR=$(cat "$TMP/ev-err")
@@ -612,9 +628,104 @@ else
   fail=1
 fi
 
+# --- 8b. fail-closed guards on timeout & crash (TASK-304) ----------------------
+# 1. Event mode: onFailure: "block" hook timing out -> rc 2, exit 124 message, temp dir removed;
+#    control: unmarked hang alone still exits 0.
+evplug ev-fc-hang "PreToolUse;Bash;hang"
+ev_mark_fc ev-fc-hang hang
+mkdir -p "$TMP/ev-tmpdir-fc-hang"
+ev ev-fc-hang PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=1 TMPDIR="$TMP/ev-tmpdir-fc-hang"
+if [ "$EVRC" = 2 ] && [ "$EVOUT" = "" ] \
+  && [ "$EVERR" = "run.sh: fail-closed hook 'hang' timed out (exit 124); blocked" ] \
+  && [ -z "$(ls -A "$TMP/ev-tmpdir-fc-hang")" ]; then
+  echo "ok   [2]: event fail-closed: onFailure:block hang times out (exit 124) -> rc 2, temp dir removed"
+else
+  echo "FAIL [rc $EVRC, out '$EVOUT', err '$EVERR', left '$(ls -A "$TMP/ev-tmpdir-fc-hang" | tr '\n' ' ')']: event fail-closed hang"
+  fail=1
+fi
+evplug ev-unmarked-hang "PreToolUse;Bash;hang"
+ev ev-unmarked-hang PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=1
+check "event fail-closed control: unmarked hang still exits 0" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
+
+# 2. Event mode: onFailure: "block" hook ignoring SIGTERM -> SIGKILL (exit 137) -> rc 2.
+evplug ev-fc-ign "PreToolUse;Bash;hang-ign"
+ev_mark_fc ev-fc-ign hang-ign
+ev ev-fc-ign PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=1
+check "event fail-closed: SIGTERM-ignoring hook killed (exit 137) -> rc 2" \
+  2 "$EVRC" "" "$EVOUT" "run.sh: fail-closed hook 'hang-ign' timed out or was killed (exit 137); blocked" "$EVERR"
+
+# 3. Event mode: onFailure: "block" hook exiting 1 (with stderr, and quiet).
+evplug ev-fc-crash "PreToolUse;Bash;exit-one"
+ev_mark_fc ev-fc-crash exit-one
+ev ev-fc-crash PreToolUse "$(pl Bash)"
+check "event fail-closed: onFailure:block hook exiting 1 with stderr -> rc 2 + header + stderr" \
+  2 "$EVRC" "" "$EVOUT" $'run.sh: fail-closed hook \'exit-one\' failed (exit 1); blocked\nERR-ONE' "$EVERR"
+
+evplug ev-fc-quiet "PreToolUse;Bash;exit-one-quiet"
+ev_mark_fc ev-fc-quiet exit-one-quiet
+ev ev-fc-quiet PreToolUse "$(pl Bash)"
+check "event fail-closed: onFailure:block hook exiting 1 with empty stderr -> single line" \
+  2 "$EVRC" "" "$EVOUT" "run.sh: fail-closed hook 'exit-one-quiet' failed (exit 1); blocked" "$EVERR"
+
+# 4. Event mode: fail-closed crash merges in hooks.json order with exit-2 blocker and warn-json.
+evplug ev-fc-merge "PreToolUse;Bash;exit-one warn-json block-b"
+ev_mark_fc ev-fc-merge exit-one
+ev ev-fc-merge PreToolUse "$(pl Bash)"
+check "event fail-closed: crash merges in hooks.json order with exit-2 blocker and warn-json" \
+  2 "$EVRC" "" "$EVOUT" $'run.sh: fail-closed hook \'exit-one\' failed (exit 1); blocked\nERR-ONE\n\nBLOCK-B\n\nAlso from seyag hooks:\nWARN-JSON' "$EVERR"
+
+# 5. Event mode: failed jq merge still blocks on a fail-closed hook crash.
+ev ev-fc-crash PreToolUse "$(pl Bash)" PATH="$TMP/jqshim:$PATH"
+check "event fail-closed: failed jq merge still blocks naming hook and stderr" \
+  2 "$EVRC" "" "$EVOUT" $'run.sh: fail-closed hook \'exit-one\' failed (exit 1); blocked\nERR-ONE' "$EVERR"
+
+# 6. SYG_FAIL_CLOSED_HOOKS=none and "" disable fail-closed for an onFailure: "block" hook.
+ev ev-fc-crash PreToolUse "$(pl Bash)" SYG_FAIL_CLOSED_HOOKS=none
+check "event fail-closed: SYG_FAIL_CLOSED_HOOKS=none disables onFailure:block on crash" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
+ev ev-fc-crash PreToolUse "$(pl Bash)" SYG_FAIL_CLOSED_HOOKS=
+check "event fail-closed: SYG_FAIL_CLOSED_HOOKS='' disables onFailure:block on crash" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
+ev ev-fc-hang PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=1 SYG_FAIL_CLOSED_HOOKS=none
+check "event fail-closed: SYG_FAIL_CLOSED_HOOKS=none disables onFailure:block on timeout" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
+
+# 7. SYG_FAIL_CLOSED_HOOKS promotes unmarked hooks and drops unlisted onFailure:block hooks;
+#    supports comma/whitespace separators.
+evplug ev-fc-ovr "PreToolUse;Bash;exit-one exit-one-quiet"
+ev_mark_fc ev-fc-ovr exit-one-quiet
+ev ev-fc-ovr PreToolUse "$(pl Bash)" SYG_FAIL_CLOSED_HOOKS=exit-one
+check "event fail-closed: SYG_FAIL_CLOSED_HOOKS=exit-one promotes unmarked and drops unlisted onFailure:block" \
+  2 "$EVRC" "" "$EVOUT" $'run.sh: fail-closed hook \'exit-one\' failed (exit 1); blocked\nERR-ONE' "$EVERR"
+ev ev-fc-ovr PreToolUse "$(pl Bash)" SYG_FAIL_CLOSED_HOOKS="exit-one,exit-one-quiet"
+check "event fail-closed: comma-separated SYG_FAIL_CLOSED_HOOKS matches both" \
+  2 "$EVRC" "" "$EVOUT" $'run.sh: fail-closed hook \'exit-one\' failed (exit 1); blocked\nERR-ONE\n\nrun.sh: fail-closed hook \'exit-one-quiet\' failed (exit 1); blocked' "$EVERR"
+ev ev-fc-ovr PreToolUse "$(pl Bash)" SYG_FAIL_CLOSED_HOOKS="exit-one  exit-one-quiet"
+check "event fail-closed: whitespace-separated SYG_FAIL_CLOSED_HOOKS matches both" \
+  2 "$EVRC" "" "$EVOUT" $'run.sh: fail-closed hook \'exit-one\' failed (exit 1); blocked\nERR-ONE\n\nrun.sh: fail-closed hook \'exit-one-quiet\' failed (exit 1); blocked' "$EVERR"
+
+# 8. Single-hook mode with SYG_FAIL_CLOSED_HOOKS.
+cp "$TMP/ev-stubs/exit-one.sh" "$TMP/plugin/hooks/exit-one.sh"
+OUT=$(printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" runsh SYG_FAIL_CLOSED_HOOKS=exit-one exit-one 2>"$TMP/err")
+RC=$?
+check "single-hook fail-closed: SYG_FAIL_CLOSED_HOOKS=exit-one converts rc 1 to rc 2" \
+  2 "$RC" "OUT-ONE" "$OUT" $'ERR-ONE\nrun.sh: fail-closed hook \'exit-one\' failed (exit 1); blocked' "$(cat "$TMP/err")"
+OUT=$(printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" runsh SYG_FAIL_CLOSED_HOOKS=none exit-one 2>"$TMP/err")
+RC=$?
+check "single-hook fail-closed: SYG_FAIL_CLOSED_HOOKS=none converts rc 1 to rc 0" \
+  0 "$RC" "OUT-ONE" "$OUT" "ERR-ONE" "$(cat "$TMP/err")"
+OUT=$(printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" runsh exit-one 2>"$TMP/err")
+RC=$?
+check "single-hook fail-closed: SYG_FAIL_CLOSED_HOOKS unset passes rc 1 through directly" \
+  1 "$RC" "OUT-ONE" "$OUT" "ERR-ONE" "$(cat "$TMP/err")"
+
+# 9. Disabled or project-overridden fail-closed hook stays skipped (rc 0, never blocks).
+ev ev-fc-crash PreToolUse "$(pl Bash)" SYG_DISABLE=exit-one
+check "event fail-closed: SYG_DISABLE=exit-one skips fail-closed hook (rc 0)" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
+echo '#!/bin/bash' > "$TMP/ev-proj-ovr/.claude/hooks/exit-one.sh"
+EV_PROJ="$TMP/ev-proj-ovr" ev ev-fc-crash PreToolUse "$(pl Bash)"
+check "event fail-closed: project-overridden fail-closed hook stays skipped (rc 0)" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
+
 # The real hooks: SessionStart in event mode still prints the version line first.
 mkdir -p "$TMP/ev-rules" "$TMP/ev-state"
-OUT=$(printf '%s' "$STARTUP" | env -u CLAUDE_CODE_ENTRYPOINT -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_PLUGIN_ROOT \
+OUT=$(printf '%s' "$STARTUP" | env -u CLAUDE_CODE_ENTRYPOINT -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_PLUGIN_ROOT \
   -u SYG_ROUTE_REQUIRED -u SYG_ROUTE_MARKER_FILE -u SYG_ROUTE_MARKER_FIELD \
   CLAUDE_PROJECT_DIR="$TMP/proj-without" SYG_USER_RULES_DIR="$TMP/ev-rules" SYG_STATE_DIR="$TMP/ev-state" \
   bash "$SCRIPT_DIR/run.sh" --event SessionStart 2>/dev/null)

@@ -301,7 +301,12 @@ def _log_patch(d, src):
     armed = git_unanswered.armed()
     try:
         # Armed, git runs in its own process group so a kill ends it and its
-        # children; unarmed it starts exactly as it always did.
+        # children; unarmed it starts exactly as it always did. Accepted
+        # residual: if an outer harness sends SIGKILL directly to Python
+        # (bypassing `finally`), the start_new_session child runs in its own
+        # process group and is not reaped by that outer kill (it finishes or
+        # exits once its pipe closes), while the hook still fails closed via
+        # hooks.json onFailure: "block" / run.sh rc 124/137.
         p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              start_new_session=armed)
     except (OSError, ValueError):
@@ -336,7 +341,10 @@ def _log_patch(d, src):
     finally:
         if timer is not None:
             timer.cancel()
-        if not done or len(data) >= MAX_LOG_BYTES:
+        if not armed:
+            if p.poll() is None:
+                p.kill()
+        elif not done or len(data) >= MAX_LOG_BYTES:
             # The read was cut short (a deadline or another interruption) or hit
             # the cap (the documented 4 MiB gap): nothing is left to wait for, so
             # this kill is ours, not a git that did not answer.

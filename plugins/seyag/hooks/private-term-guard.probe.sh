@@ -1324,6 +1324,67 @@ rp_row 2 "a repo's .git dir" "True False"
 rp_row 3 "a work tree" "True True"
 rp_row 4 "a non-repo directory" "False False"
 
+# =============================================================================
+# except Exception propagation (#517 low 4, R3 c) & unarmed _log_patch (#517 low 2)
+# =============================================================================
+EXC_DIR="$TMP/exc_copy"
+mkdir -p "$EXC_DIR/lib"
+cp "$HOOK" "$EXC_DIR/private-term-guard.sh"
+cp "$SCRIPT_DIR"/lib/*.py "$EXC_DIR/lib/"
+cat >"$EXC_DIR/lib/outbound.py" <<'PYEOF'
+import os
+import git_unanswered
+
+def prepush_bypasses(*_a, **_kw):
+    return []
+
+def bypass_block_message(*_a, **_kw):
+    return ""
+
+def outbound_items(*_a, **_kw):
+    if os.environ.get("SHIM_RECORD") == "1":
+        git_unanswered.note(["git", "diff"])
+    raise RuntimeError("injected")
+PYEOF
+ORIG_HOOK="$HOOK"
+HOOK="$EXC_DIR/private-term-guard.sh"
+run 2 "except Exception with non-empty git record blocks on git did not answer" "$PUB" \
+  SYG_PRIVATE_TERMS_FILE="$TERMS" SHIM_RECORD=1 -- "git commit -m clean"
+assert_out "except Exception (non-empty record): names git did not answer" present "git did not answer"
+assert_out "except Exception (non-empty record): names diff" present "diff"
+run 1 "except Exception with empty git record propagates non-zero exit (1)" "$PUB" \
+  SYG_PRIVATE_TERMS_FILE="$TERMS" SHIM_RECORD=0 -- "git commit -m clean"
+HOOK="$ORIG_HOOK"
+
+# Unarmed commit_diff._log_patch: a fake git that writes a small patch, closes
+# stdout (EOF), then sleeps 6 s must return under 2 s and leave git_unanswered empty.
+UNARMED_BIN="$TMP/unarmed_git"
+mkdir -p "$UNARMED_BIN"
+cat >"$UNARMED_BIN/git" <<'EOF'
+#!/bin/bash
+printf '\x01abc1234\x02sub\ndiff --git a/f b/f\n+++ b/f\n@@ -0,0 +1 @@\n+hello\n'
+exec >&-
+exec sleep 6
+EOF
+chmod +x "$UNARMED_BIN/git"
+LP_OUT=$(PATH="$UNARMED_BIN:$PATH" python3 -I -B -c '
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import commit_diff, git_unanswered
+git_unanswered.reset()
+t0 = time.monotonic()
+patch = commit_diff._log_patch(sys.argv[2], "HEAD")
+elapsed = time.monotonic() - t0
+print("OK" if ("+hello" in patch and elapsed < 2.0 and not git_unanswered.unanswered())
+      else f"BAD elapsed={elapsed:.2f}s unanswered={git_unanswered.unanswered()} patch={patch!r}")
+' "$SCRIPT_DIR/lib" "$PUB" 2>&1)
+if [ "$LP_OUT" = OK ]; then
+  printf 'PASS  (unarmed _log_patch)  returned patch under 2 s without post-EOF wait and empty git_unanswered\n'
+else
+  printf 'FAIL  (unarmed _log_patch)  %s\n' "$LP_OUT"
+  FAILURES=$((FAILURES + 1))
+fi
+
 if [ "$FAILURES" -ne 0 ]; then
   printf '\n%d probe case(s) FAILED\n' "$FAILURES"
   exit 1

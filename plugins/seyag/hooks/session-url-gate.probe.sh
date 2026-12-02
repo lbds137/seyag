@@ -778,6 +778,56 @@ assert_out "path-qualified wrapper write masks the session id" absent "$ID"
 run 0 "gh wrapper flag before anchored plain-form operation leaves command unscanned" "$WORK" SYG_GH_WRAPPERS=myops -- \
   "myops --verbose pr edit --body-file $TMP/files/leaky.txt"
 
+# =============================================================================
+# Group 13: hooks.json timeout pin (#517 low 1) & except Exception propagation (#517 low 4, R3 c)
+# =============================================================================
+HJ_T=$(jq -r '([.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[]
+  | select(.command | endswith(" session-url-gate")) | .timeout] | .[0]) // "missing"' \
+  "$SCRIPT_DIR/hooks.json")
+PIN=$(python3 -I -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import private_terms as p
+hj = sys.argv[2]
+ok = hj.isdigit() and int(hj) == p.HOOK_TIMEOUT_SECONDS and p.HOOK_TIMEOUT_SECONDS > p.HOOK_HEADROOM_SECONDS
+print("yes" if ok else f"no: hooks.json {hj}, HOOK_TIMEOUT_SECONDS {p.HOOK_TIMEOUT_SECONDS}, headroom {p.HOOK_HEADROOM_SECONDS}")
+' "$SCRIPT_DIR/lib" "$HJ_T" 2>&1)
+if [ "$PIN" = yes ]; then
+  printf 'PASS  (pin)  hooks.json timeout %s = private_terms.HOOK_TIMEOUT_SECONDS, above the headroom\n' "$HJ_T"
+else
+  printf 'FAIL  (pin)  %s\n' "$PIN"
+  FAILURES=$((FAILURES + 1))
+fi
+
+EXC_DIR="$TMP/exc_copy"
+mkdir -p "$EXC_DIR/lib"
+cp "$HOOK" "$EXC_DIR/session-url-gate.sh"
+cp "$SCRIPT_DIR"/lib/*.py "$EXC_DIR/lib/"
+cat >"$EXC_DIR/lib/outbound.py" <<'PYEOF'
+import os
+import git_unanswered
+
+def prepush_bypasses(*_a, **_kw):
+    return []
+
+def bypass_block_message(*_a, **_kw):
+    return ""
+
+def outbound_items(*_a, **_kw):
+    if os.environ.get("SHIM_RECORD") == "1":
+        git_unanswered.note(["git", "diff"])
+    raise RuntimeError("injected")
+PYEOF
+ORIG_HOOK="$HOOK"
+HOOK="$EXC_DIR/session-url-gate.sh"
+run 2 "except Exception with non-empty git record blocks on git did not answer" "$WORK" SHIM_RECORD=1 -- \
+  "git commit -m clean"
+assert_out "except Exception (non-empty record): names git did not answer" present "git did not answer"
+assert_out "except Exception (non-empty record): names diff" present "diff"
+run 1 "except Exception with empty git record propagates non-zero exit (1)" "$WORK" SHIM_RECORD=0 -- \
+  "git commit -m clean"
+HOOK="$ORIG_HOOK"
+
 if [ "$FAILURES" -ne 0 ]; then
   printf '\n%d probe case(s) FAILED\n' "$FAILURES"
   exit 1

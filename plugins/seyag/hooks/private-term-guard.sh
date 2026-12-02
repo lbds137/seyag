@@ -150,10 +150,11 @@
 # as "not set", as before; `git log -p` stopped at its 4 MiB cap is not
 # recorded.
 #
-# FAIL-OPEN: no jq/python3/git, unparsable JSON or command, or an internal
-# python error → exit 0. The command goes to python on fd 3, never through the
-# environment (Linux caps one env string at 128 KiB). Python's stderr is
-# discarded.
+# FAIL-OPEN / FAIL-CLOSED: no jq/python3/git or unparsable JSON → exit 0. An
+# internal python error (import failure included) exits non-zero (blocking
+# under hooks.json onFailure: "block" and run.sh fail-closed). The command goes
+# to python on fd 3, never through the environment (Linux caps one env string
+# at 128 KiB). Python's stderr is discarded so tracebacks cannot leak terms.
 #
 # Fixture check: run hooks/private-term-guard.probe.sh after ANY edit here.
 
@@ -194,6 +195,7 @@ fi
 CWD=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || CWD=""
 
 HOOK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+PY_RC=0
 RESULT=$(CWD="$CWD" HOOK_LIB="$HOOK_LIB" TERMS_FILE="$TERMS_FILE" \
   python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$CMD" <<'PYEOF' 2>/dev/null
 import os
@@ -202,7 +204,8 @@ import sys
 import time
 
 START = time.monotonic()
-# An import failure exits non-zero, which the caller treats as allow (fail-open).
+# An import failure exits non-zero, which propagates out so hooks.json
+# onFailure: "block" and run.sh fail-closed block the tool call.
 sys.path.insert(0, os.environ["HOOK_LIB"])
 import git_unanswered
 from outbound import bypass_block_message, outbound_items, prepush_bypasses
@@ -241,25 +244,35 @@ DONE = [False]  # set once the check has left its try body, so a late alarm cann
 
 
 def on_alarm(_signum, _frame):
-    # A late alarm after the check finished must not raise outside the handlers (that would crash, and a crash allows).
+    # A late alarm after the check finished must not raise outside the handlers.
     if not DONE[0]:
         raise ARMED[0]()
 
 
+def done_exit():
+    DONE[0] = True
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    sys.exit(0)
+
+
 def deadline_block():
+    DONE[0] = True
+    signal.setitimer(signal.ITIMER_REAL, 0)
     print(f"private-term-guard: checking took longer than its {seconds_text(BUDGET)} s budget "
           f"(the hook's {seconds_text(LIMIT)} s limit less {HOOK_HEADROOM_SECONDS} s); "
           "blocked so the command does not run unchecked. Retry; if it recurs, the staged diff "
           "or body files may be too large to scan in time.")
-    sys.exit(0)
+    done_exit()
 
 
 def git_unanswered_block(calls):
+    DONE[0] = True
+    signal.setitimer(signal.ITIMER_REAL, 0)
     what = ", ".join(dict.fromkeys(calls))
     print(f"private-term-guard: git did not answer (a timeout, start failure or signal; {what}); "
           "blocked so the command does not run unchecked. Retry; if git is just slow here, "
           "raise SYG_HOOK_GIT_TIMEOUT_SECONDS (each call is also capped by the hook's own time limit).")
-    sys.exit(0)
+    done_exit()
 
 
 if BUDGET <= 0:
@@ -300,7 +313,7 @@ try:
     signal.setitimer(signal.ITIMER_REAL, first)
     terms = read_terms(terms_file)  # [(line number in the file, regex source)]
     if not terms:
-        sys.exit(0)
+        done_exit()
 
     # The repo flag of a directory; one outside any git work tree is judged by the
     # event cwd's repo (fail closed on a tracking miss).
@@ -312,8 +325,9 @@ try:
                                      dir_filter=in_force,
                                      global_filter=global_install_present)
     if bypass_tokens:
+        DONE[0] = True
         print(bypass_block_message(bypass_tokens, BYPASS))
-        sys.exit(0)
+        done_exit()
 
     # Same-text push shapes (the prepush review's MUST-FIX 1): a bypass token in
     # the text that the owner's bypass waives (SYG_ALLOW_PRIVATE_TERM=1 git push
@@ -331,15 +345,15 @@ try:
     # says nothing about the repo, so the command is not let through unchecked.
     silent = git_unanswered.unanswered()
     if silent:
-        DONE[0] = True
         git_unanswered_block(silent)
     if not items:
-        sys.exit(0)
+        done_exit()
 
     compiled, bad_line = compile_terms(terms)  # [(term number, regex)]
     if compiled is None:
+        DONE[0] = True
         print(f"private-term-guard: {terms_file} line {bad_line} is not a valid regex; fix it")
-        sys.exit(0)
+        done_exit()
 
     # Matching gets the shorter of the knob's box and what the budget has left;
     # the alarm raises the exception of the bound that is shorter.
@@ -373,10 +387,11 @@ except MatchTimeout:
     DONE[0] = True
     print(f"private-term-guard: matching the terms took over {seconds_text(box)} s; "
           f"simplify the patterns in {terms_file}")
-    sys.exit(0)
+    done_exit()
 except Exception:
     # An ordinary error while collecting or matching: with a git call on the
-    # record the command is blocked on it; with none, it is re-raised (fail-open).
+    # record the command is blocked on it; with none, it is re-raised (non-zero
+    # exit, blocking under hooks.json onFailure: "block" and run.sh fail-closed).
     DONE[0] = True
     silent = git_unanswered.unanswered()
     if silent:
@@ -406,7 +421,11 @@ print("Retry with the term reworded to a generic description (the masked lines a
       "for a body file, edit the file first). "
       "Only on the owner's word: prefix the command itself with SYG_ALLOW_PRIVATE_TERM=1.")
 PYEOF
-) || exit 0
+) || PY_RC=$?
+if [ "$PY_RC" -ne 0 ]; then
+  [ "$PY_RC" -eq 2 ] && exit 1
+  exit "$PY_RC"
+fi
 
 [ -n "$RESULT" ] || exit 0
 printf '%s\n' "$RESULT" >&2

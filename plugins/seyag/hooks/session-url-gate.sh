@@ -121,18 +121,20 @@
 # same limit (30 s unset), kills its whole process group, and is killed at once
 # when the read is cut short; and once one call has not answered (a circuit
 # breaker) the later git calls are skipped, unrecorded. This hook has no alarm
-# of its own and a hook killed at its limit reads as allow (in run.sh event
-# mode run.sh drops it, rc 124; hooks.json runs it under the harness timeout),
-# so the budget is the one deadline: the hook's limit (SYG_HOOK_TIMEOUT_SECONDS
-# when set, else 600 s, as lib/private_terms.py's `hook_limit_seconds`) less 3 s;
-# a limit of 3 s or less leaves no budget and always blocks. An ordinary error
-# while collecting or matching, with a git call already on the record, blocks
-# on it too. A git that answers with an error still reads as "not set", as
-# before; `git log -p` stopped at its 4 MiB cap is not recorded.
+# of its own, so the budget keeps a clean diagnostic block ahead of the outer
+# timeout (hooks.json sets "timeout": 600 and "onFailure": "block", and run.sh
+# event mode also fails closed on timeout/crash): the hook's limit
+# (SYG_HOOK_TIMEOUT_SECONDS when set, else 600 s, as lib/private_terms.py's
+# `hook_limit_seconds`) less 3 s; a limit of 3 s or less leaves no budget and
+# always blocks. An ordinary error while collecting or matching, with a git
+# call already on the record, blocks on it too. A git that answers with an
+# error still reads as "not set", as before; `git log -p` stopped at its 4 MiB
+# cap is not recorded.
 #
-# FAIL-OPEN: no jq/python3, unparsable JSON or command, or an internal python
-# error (an import failure included; the git record is read only after the
-# imports succeed) → exit 0. Prefilter, in bash, before python spawns: a `gh`
+# FAIL-OPEN / FAIL-CLOSED: no jq/python3 or unparsable JSON → exit 0. An
+# internal python error (an import failure included; the git record is read
+# only after the imports succeed) exits non-zero so hooks.json "onFailure":
+# "block" and run.sh fail-closed block the tool call. Prefilter, in bash, before python spawns: a `gh`
 # word always goes through; a `git` word goes through only with a word-bounded `commit`,
 # `tag`, `notes`, `push` or `config`, or `hookspath`, `include`, `alias`,
 # `update-ref` or `send-pack` in any case, in the text, so `git status` and
@@ -174,11 +176,13 @@ fi
 CWD=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || CWD=""
 
 HOOK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+PY_RC=0
 RESULT=$(CWD="$CWD" HOOK_LIB="$HOOK_LIB" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$CMD" <<'PYEOF' 2>/dev/null
 import os
 import sys
 
-# An import failure exits non-zero, which the caller treats as allow (fail-open).
+# An import failure exits non-zero, which propagates out so hooks.json
+# onFailure: "block" and run.sh fail-closed block the tool call.
 sys.path.insert(0, os.environ["HOOK_LIB"])
 import git_unanswered
 from outbound import bypass_block_message, outbound_items, prepush_bypasses
@@ -201,10 +205,11 @@ def git_unanswered_block(calls):
     sys.exit(0)
 
 
-# ONE DEADLINE for the git work: this hook has no alarm of its own, and a hook
-# killed at its limit reads as allow, so the git calls get the hook's limit less
-# headroom. The limit is SYG_HOOK_TIMEOUT_SECONDS (run.sh event mode) when set,
-# else the harness timeout, 600 s (lib/private_terms.py, shared with
+# ONE DEADLINE for the git work: this hook has no alarm of its own, so the git
+# calls get the hook's limit less headroom to produce a clean diagnostic block
+# ahead of the outer timeout (hooks.json also sets "timeout": 600 and
+# "onFailure": "block"). The limit is SYG_HOOK_TIMEOUT_SECONDS (run.sh event
+# mode) when set, else 600 s (lib/private_terms.py, shared with
 # private-term-guard.sh). A limit at or under the headroom leaves no budget.
 LIMIT = hook_limit_seconds()
 BUDGET = hook_budget_seconds(LIMIT)
@@ -238,7 +243,8 @@ try:
     findings = [mask(item.label) for item in hits]
 except Exception:
     # An ordinary error while collecting or matching: with a git call on the
-    # record the command is blocked on it; with none, it is re-raised (fail-open).
+    # record the command is blocked on it; with none, it is re-raised (non-zero
+    # exit, blocking under hooks.json onFailure: "block" and run.sh fail-closed).
     silent = git_unanswered.unanswered()
     if silent:
         git_unanswered_block(silent)
@@ -264,7 +270,11 @@ if findings:
     print(advice)
     print("Only on the owner's word: prefix the command itself with SYG_ALLOW_SESSION_URL=1.")
 PYEOF
-)
+) || PY_RC=$?
+if [ "$PY_RC" -ne 0 ]; then
+  [ "$PY_RC" -eq 2 ] && exit 1
+  exit "$PY_RC"
+fi
 [ -z "$RESULT" ] && exit 0
 printf '%s\n' "$RESULT" >&2
 exit 2

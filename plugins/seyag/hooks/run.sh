@@ -8,8 +8,12 @@
 # If the project ships its own copy (.claude/hooks/<name>.sh under
 # CLAUDE_PROJECT_DIR, else the cwd), the hook is skipped silently: the project's
 # copy wins and is wired by the project's own settings, so running both would
-# double-fire. Otherwise, in single-hook mode, exec the plugin's copy with stdin
-# passed through; its exit code, stdout and stderr reach Claude Code unchanged.
+# double-fire. Otherwise, in single-hook mode with SYG_FAIL_CLOSED_HOOKS unset,
+# exec the plugin's copy with stdin passed through; its exit code, stdout and
+# stderr reach Claude Code unchanged (which enforces hooks.json "onFailure":
+# "block"). When SYG_FAIL_CLOSED_HOOKS is set, non-0/non-2 exits block with
+# exit 2 for listed hooks and fail open with exit 0 for unlisted hooks (empty
+# or "none" disables all).
 
 DIR=""
 SYG_LIB=""
@@ -153,9 +157,50 @@ syg_hook_ready() {
 # to EOF.
 syg_drain_stdin() { IFS= read -r -d '' _SYG_DRAINED_ || true; }
 
+# syg_is_fail_closed NAME [HJ_FLAG]: 0 when NAME should fail closed on timeout
+# or crash (non-0, non-2 exit). Unset SYG_FAIL_CLOSED_HOOKS honors hooks.json's
+# "onFailure": "block" (HJ_FLAG=1); set SYG_FAIL_CLOSED_HOOKS overrides it
+# (empty or "none" disables all). Builtins only (no forks, no globbing).
+syg_is_fail_closed() {
+  if [ -z "${SYG_FAIL_CLOSED_HOOKS+x}" ]; then
+    [ "${2:-0}" = 1 ]
+    return
+  fi
+  local list=" ${SYG_FAIL_CLOSED_HOOKS//[$',\t\r\n']/ } "
+  local trimmed=${list#"${list%%[![:space:]]*}"}
+  trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+  if [ -z "$trimmed" ] || [ "$trimmed" = none ]; then
+    return 1
+  fi
+  case "$list" in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
+
+syg_fc_msg() {
+  case "$2" in
+    124) printf "run.sh: fail-closed hook '%s' timed out (exit 124); blocked\n" "$1" ;;
+    137) printf "run.sh: fail-closed hook '%s' timed out or was killed (exit 137); blocked\n" "$1" ;;
+    *)   printf "run.sh: fail-closed hook '%s' failed (exit %s); blocked\n" "$1" "$2" ;;
+  esac
+}
+
 if [ "${1:-}" != --event ]; then
   syg_hook_ready "${1:-}" || { syg_drain_stdin; exit 0; }
-  exec bash "$SYG_HOOK"
+  if [ -z "${SYG_FAIL_CLOSED_HOOKS+x}" ]; then
+    exec bash "$SYG_HOOK"
+  fi
+  rc=0
+  bash "$SYG_HOOK" || rc=$?
+  case "$rc" in
+    0 | 2) exit "$rc" ;;
+  esac
+  if syg_is_fail_closed "${1:-}" 0; then
+    syg_fc_msg "${1:-}" "$rc" >&2
+    exit 2
+  fi
+  exit 0
 fi
 
 # --- Event mode ------------------------------------------------------------------
@@ -178,9 +223,13 @@ fi
 # - Every exit-0 hook's stderr passes through to stderr. A JSON key or value this
 #   merge does not forward is named on stderr, never dropped silently. Skip
 #   notices (missing hook, syntax error) print last, so block text leads.
-# - Any other exit code (a timeout included) is ignored (fail open), and so is the
-#   whole event when jq or hooks.json is missing, or the event is unknown. An
-#   unparsable hooks.json says so on stderr.
+# - For fail-closed hooks (hooks marked "onFailure": "block" in hooks.json, or
+#   the explicit list in SYG_FAIL_CLOSED_HOOKS; empty or "none" disables), any
+#   other exit code (timeout rc 124, kill rc 137, or crash) blocks with exit 2
+#   and a diagnostic line (plus any hook stderr). For other hooks, any other
+#   exit code is ignored (fail open), and so is the whole event when jq or
+#   hooks.json is missing, or the event is unknown. An unparsable hooks.json
+#   says so on stderr.
 EVENT=${2:-}
 command -v jq >/dev/null 2>&1 || { syg_drain_stdin; exit 0; }
 syg_dir
@@ -190,7 +239,7 @@ PAYLOAD=$(cat)
 # The payload goes to jq on stdin from the printf builtin (a Write payload can
 # exceed the per-argument limit). The hook name is the word after `hooks/run.sh"`,
 # the parse tests/hook-wiring.probe.sh uses; that probe pins that they agree.
-HAVE_TOOL=0 TOOL="" MATCHERS=() NAMES=()
+HAVE_TOOL=0 TOOL="" MATCHERS=() NAMES=() ONFAIL=()
 if ! SEL=$(printf '%s' "$PAYLOAD" | jq -rRs --arg ev "$EVENT" --slurpfile hj "$DIR/hooks.json" '
   ((try fromjson catch null) as $p
    | if ($p | type) == "object" and ($p.tool_name | type) == "string"
@@ -200,7 +249,8 @@ if ! SEL=$(printf '%s' "$PAYLOAD" | jq -rRs --arg ev "$EVENT" --slurpfile hj "$D
    | (.hooks // [])[]
    | (((.command // "") | tostring | capture("hooks/run\\.sh\" *(?<n>[A-Za-z0-9._-]+)") | .n) // "") as $n
    | select($n != "")
-   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n))")' 2>/dev/null); then
+   | (if .onFailure == "block" then "1" else "0" end) as $fc
+   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc))")' 2>/dev/null); then
   echo "run.sh: hooks.json unparsable; event mode ran nothing" >&2
   exit 0
 fi
@@ -225,14 +275,17 @@ syg_matches() {
   [[ $TOOL =~ $m ]]
 }
 
-SELECTED=()
+SELECTED=() SELECTED_FC=()
 for i in "${!NAMES[@]}"; do
-  syg_matches "${MATCHERS[i]}" && SELECTED+=("${NAMES[i]}")
+  if syg_matches "${MATCHERS[i]}"; then
+    SELECTED+=("${NAMES[i]}")
+    SELECTED_FC+=("${ONFAIL[i]}")
+  fi
 done
 [ "${#SELECTED[@]}" -gt 0 ] || exit 0
 
 WORK=$(mktemp -d) || exit 0
-RUN=() PIDS=()
+RUN=() RUN_FC=() PIDS=()
 # No hook outlives the dispatcher: on any exit the still-running ones are killed.
 trap 'kill "${PIDS[@]}" 2>/dev/null; rm -rf "$WORK"' EXIT
 trap 'exit 143' TERM INT HUP
@@ -256,12 +309,18 @@ fi
 if [ "${#TO[@]}" -gt 0 ]; then
   export SYG_HOOK_TIMEOUT_SECONDS=$T
 fi
-for name in "${SELECTED[@]}"; do
+for i in "${!SELECTED[@]}"; do
+  name=${SELECTED[i]}
   syg_hook_ready "$name" 2>>"$WORK/notes" || continue
   n=${#RUN[@]}
   "${TO[@]+"${TO[@]}"}" bash "$SYG_HOOK" <"$WORK/payload" >"$WORK/$n.out" 2>"$WORK/$n.err" &
   PIDS[n]=$!
   RUN[n]=$name
+  if syg_is_fail_closed "$name" "${SELECTED_FC[i]}"; then
+    RUN_FC[n]=1
+  else
+    RUN_FC[n]=0
+  fi
 done
 if [ "${#RUN[@]}" -eq 0 ]; then
   cat "$WORK/notes" >&2
@@ -271,9 +330,9 @@ fi
 RCS=()
 ARGS=(--arg ev "$EVENT" --arg count "${#RUN[@]}")
 for n in "${!RUN[@]}"; do
-  wait "${PIDS[n]}"
+  wait "${PIDS[n]}" 2>/dev/null
   RCS[n]=$?
-  ARGS+=(--arg "n$n" "${RUN[n]}" --arg "r$n" "${RCS[n]}" --rawfile "o$n" "$WORK/$n.out" --rawfile "e$n" "$WORK/$n.err")
+  ARGS+=(--arg "n$n" "${RUN[n]}" --arg "r$n" "${RCS[n]}" --arg "fc$n" "${RUN_FC[n]}" --rawfile "o$n" "$WORK/$n.out" --rawfile "e$n" "$WORK/$n.err")
 done
 
 ARGS+=(--arg sq "'")
@@ -285,10 +344,21 @@ MERGED=$(jq -rn "${ARGS[@]}" '
   | ($ev | IN("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse")) as $ctxok
   | [range(0; $count | tonumber) as $i
    | {name: $ARGS.named["n\($i)"], rc: $ARGS.named["r\($i)"],
+      fc: ($ARGS.named["fc\($i)"] == "1"),
       out: $ARGS.named["o\($i)"], err: $ARGS.named["e\($i)"]}
-   | select(.rc == "0" or .rc == "2")
+   | select(.rc == "0" or .rc == "2" or .fc)
    | .name as $name
    | if .rc == "2" then {block: (.err | chomp), notes: []}
+     elif .rc != "0" then
+       ((if .rc == "124" then
+           "run.sh: fail-closed hook \($sq)\($name)\($sq) timed out (exit 124); blocked"
+         elif .rc == "137" then
+           "run.sh: fail-closed hook \($sq)\($name)\($sq) timed out or was killed (exit 137); blocked"
+         else
+           "run.sh: fail-closed hook \($sq)\($name)\($sq) failed (exit \(.rc)); blocked"
+         end) as $hdr
+        | (.err | chomp) as $e
+        | {block: (if ($e | length) > 0 then $hdr + "\n" + $e else $hdr end), notes: []})
      else
        (.out | try fromjson catch null | if type == "object" then . else null end) as $j
        | ($j.hookSpecificOutput?) as $h
@@ -353,14 +423,20 @@ if [ -n "$MERGED" ] && eval "$MERGED"; then
   cat "$WORK/notes" >&2
   exit "$RC"
 fi
-# The merge itself failed: keep the exit-2 blocks rather than fail open on them,
-# joined by a blank line as the merge would join them.
+# The merge itself failed: keep the exit-2 and fail-closed blocks rather than
+# fail open on them, joined by a blank line as the merge would join them.
 blocked=0 text=""
 for n in "${!RUN[@]}"; do
   if [ "${RCS[n]}" = 2 ]; then
     blocked=1
     t=$(cat "$WORK/$n.err")
     [ -z "$t" ] || text+="${text:+$'\n\n'}$t"
+  elif [ "${RUN_FC[n]}" = 1 ] && [ "${RCS[n]}" != 0 ]; then
+    blocked=1
+    msg=$(syg_fc_msg "${RUN[n]}" "${RCS[n]}")
+    t=$(cat "$WORK/$n.err")
+    [ -z "$t" ] || msg+=$'\n'"$t"
+    text+="${text:+$'\n\n'}$msg"
   fi
 done
 [ -z "$text" ] || printf '%s\n' "$text" >&2
