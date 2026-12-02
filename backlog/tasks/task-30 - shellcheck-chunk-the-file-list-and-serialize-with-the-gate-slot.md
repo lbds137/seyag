@@ -1,10 +1,11 @@
 ---
 id: TASK-30
 title: 'shellcheck: chunk the file list and serialize with the gate slot'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-19T14:24:00Z'
-updated_date: '2026-11-21T03:21:00Z'
+updated_date: '2026-12-02T06:08:00Z'
 labels:
   - probes
   - perf
