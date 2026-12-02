@@ -4,7 +4,7 @@
 # permissions, SYG_LONG_JOB_STATE_DIR, SYG_LONG_JOB_UNIT_PREFIX, SYG_LONG_JOB_PARENT_CMD and
 # SYG_LONG_JOB_CMD chain refusals/warnings, the SYG_LONG_JOB_AS marker display name (message
 # prefix, hints, ended sentinel; empty, invalid or unset keeps long-job), --slice and
-# -p/--property forwarding (CPUWeight/StartupCPUWeight/CPUQuota dropped under --heavy), --wait-mem
+# -p/--property forwarding (CPUWeight/StartupCPUWeight/CPUShares/StartupCPUShares/CPUQuota/AllowedCPUs/StartupAllowedCPUs dropped under --heavy), --wait-mem
 # gate forwarding, --heavy (gate lock with label=long-job <NAME> in the lock record, memory and load
 # waits, nested lock), missing lib/owner.sh,
 # and real transient user units when a user systemd manager is available (explicit SKIP count
@@ -18,7 +18,14 @@ MG="$REPO/plugins/seyag/bin/mem-gate"
 [ -x "$LJ" ] || { echo "FAIL  $LJ is not executable (chmod +x it)"; exit 1; }
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/long-job-probe.XXXXXX")
-cleanup() { rm -rf "$tmp"; }
+bg_pids=()
+kill_bg() {
+  local pid
+  for pid in "${bg_pids[@]}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null; done
+  for pid in "${bg_pids[@]}"; do [ -n "$pid" ] && wait "$pid" 2>/dev/null; done
+  bg_pids=()
+}
+cleanup() { kill_bg; rm -rf "$tmp"; }
 trap cleanup EXIT
 
 pass=0; fail=0
@@ -154,10 +161,10 @@ sd="$tmp/sd-lock"
 mkdir -p "$sd"
 # exec: the sleep itself holds fd 9, so killing $lpid below frees the lock at once.
 ( flock 9; exec sleep 10 ) 9>"$sd/x.lock" &
-lpid=$!
-for _ in $(seq 20); do flock -n "$sd/x.lock" true 2>/dev/null || break; sleep 0.05; done
+lpid=$!; bg_pids+=("$lpid")
+for _ in $(seq 100); do flock -n "$sd/x.lock" true 2>/dev/null || break; sleep 0.05; done
 out=$(timeout 5 env SYG_LONG_JOB_STATE_DIR="$sd" PATH="$tmp/stub:$PATH" "$LJ" run x --min-mb 0 -- true 2>&1); rc=$?
-kill "$lpid" 2>/dev/null; wait "$lpid" 2>/dev/null
+kill_bg
 [ "$rc" = 2 ] && grep -qF "long-job: x is being started by another long-job run" <<<"$out" && [ ! -e "$sd/x.cmd" ] \
   && ok "run exits 2 when NAME.lock is held by another start and writes no NAME.cmd" \
   || bad "same-NAME start lock (rc=$rc: $out)"
@@ -309,17 +316,31 @@ for pv in StandardInputText=hi StandardInputData=aGk=; do
     || bad "-p $pv (rc=$rc, out=[$out], argv=$(av))"
 done
 
-# S12: --heavy drops -p CPUWeight/CPUQuota/StartupCPUWeight with a note; other props stay.
+# S12: --heavy drops -p CPUWeight/StartupCPUWeight/CPUShares/StartupCPUShares/CPUQuota/AllowedCPUs/StartupAllowedCPUs with a note; other props stay.
 # The -p options come before --heavy, so the drop must happen after the option loop.
 rm -f "$tmp/argv"
-err=$(timeout 5 env SYG_LONG_JOB_LOAD_GATE='' SYG_GATE_LOCK_FILE="$tmp/gl.lock" PATH="$tmp/stub-rec:$PATH" "$LJ" run hv-cpu -p CPUWeight=20 -p CPUQuota=50% --property StartupCPUWeight=5 -p CPUShares=64 -p MemoryHigh=1G --heavy --min-mb 0 --no-inhibit -- true 2>&1 >/dev/null); rc=$?
+err=$(timeout 5 env SYG_LONG_JOB_LOAD_GATE='' SYG_GATE_LOCK_FILE="$tmp/gl.lock" PATH="$tmp/stub-rec:$PATH" \
+  "$LJ" run hv-cpu \
+    -p CPUWeight=20 -p CPUQuota=50% --property StartupCPUWeight=5 \
+    -p CPUShares=64 --property StartupCPUShares=64 \
+    -p AllowedCPUs=0 --property StartupAllowedCPUs=0 \
+    -p MemoryHigh=1G --heavy --min-mb 0 --no-inhibit -- true 2>&1 >/dev/null); rc=$?
 [ "$rc" = 0 ] && grep -qxF -- "MemoryHigh=1G" "$tmp/argv" \
-  && ! grep -qF -- "CPUWeight=20" "$tmp/argv" && ! grep -qF -- "CPUQuota=50%" "$tmp/argv" && ! grep -qF -- "StartupCPUWeight=5" "$tmp/argv" \
+  && ! grep -qxF -- "CPUWeight=20" "$tmp/argv" \
+  && ! grep -qxF -- "StartupCPUWeight=5" "$tmp/argv" \
+  && ! grep -qxF -- "CPUShares=64" "$tmp/argv" \
+  && ! grep -qxF -- "StartupCPUShares=64" "$tmp/argv" \
+  && ! grep -qxF -- "CPUQuota=50%" "$tmp/argv" \
+  && ! grep -qxF -- "AllowedCPUs=0" "$tmp/argv" \
+  && ! grep -qxF -- "StartupAllowedCPUs=0" "$tmp/argv" \
   && grep -qF -- "-p CPUWeight=20 is ignored for a --heavy job" <<<"$err" \
-  && grep -qF -- "-p CPUQuota=50% is ignored for a --heavy job" <<<"$err" \
   && grep -qF -- "-p StartupCPUWeight=5 is ignored for a --heavy job" <<<"$err" \
-  && ! grep -qF -- "CPUShares=64" "$tmp/argv" && grep -qF -- "-p CPUShares=64 is ignored for a --heavy job" <<<"$err" \
-  && ok "run --heavy drops -p CPUWeight/CPUQuota/StartupCPUWeight/CPUShares with a note while -p MemoryHigh=1G stays" \
+  && grep -qF -- "-p CPUShares=64 is ignored for a --heavy job" <<<"$err" \
+  && grep -qF -- "-p StartupCPUShares=64 is ignored for a --heavy job" <<<"$err" \
+  && grep -qF -- "-p CPUQuota=50% is ignored for a --heavy job" <<<"$err" \
+  && grep -qF -- "-p AllowedCPUs=0 is ignored for a --heavy job" <<<"$err" \
+  && grep -qF -- "-p StartupAllowedCPUs=0 is ignored for a --heavy job" <<<"$err" \
+  && ok "run --heavy drops -p CPUWeight/StartupCPUWeight/CPUShares/StartupCPUShares/CPUQuota/AllowedCPUs/StartupAllowedCPUs with a note while -p MemoryHigh=1G stays" \
   || bad "run --heavy CPU props (rc=$rc, err=[$err], argv=$(av))"
 
 # SYG_LONG_JOB_UNIT_PREFIX='a b' exits 2 naming the knob; leading '-' exits 2 saying it must start with a letter or digit.
@@ -430,7 +451,7 @@ if ! systemctl --user show-environment >/dev/null 2>&1; then
   exit $?
 fi
 p=probe-$$
-cleanup_units() { for s in ok bad stop gate race wq wr dollar heavy heavyq heavymem heavyld heavylf heavyln plainld disp heavydisp; do systemctl --user stop "long-job-$p-$s.service" 2>/dev/null; systemctl --user reset-failed "long-job-$p-$s.service" 2>/dev/null; done; rm -rf "$tmp"; }
+cleanup_units() { for s in ok bad stop gate race wq wr dollar heavy heavyq heavymem heavyld heavylf heavyln plainld disp heavydisp; do systemctl --user stop "long-job-$p-$s.service" 2>/dev/null; systemctl --user reset-failed "long-job-$p-$s.service" 2>/dev/null; done; cleanup; }
 trap cleanup_units EXIT
 
 timeout 10 "$LJ" run "$p-gate" --min-mb 99999999 -- true >/dev/null 2>&1; rc=$?
@@ -496,9 +517,37 @@ out=$(timeout 15 "$LJ" wait "$p-stop" --interval 1 --timeout 10 --owner ""); rc=
 out=$(timeout 5 "$LJ" wait "$p-stop" --poll --owner ""); rc=$?
 [ "$rc" = 1 ] && grep -q "without an exit record" <<<"$out" && grep -qxF "long-job: ended: act on the result above; if a cron tick ran this check, CronDelete it now (CronList shows its id)" <<<"$out" && ok "wait --poll on a stopped job exits 1 with the ended + CronDelete line" || bad "wait --poll stopped (rc $rc: $out)"
 
-timeout 10 "$LJ" run "$p-race" --min-mb 0 --no-inhibit -- sleep 1 >/dev/null
-out=$(timeout 10 "$LJ" wait "$p-race" --interval 3 --timeout 1 --owner ""); rc=$?
-[ "$rc" = 0 ] && grep -qF "waiting for $p-race" <<<"$out" && grep -q "done, exit 0" <<<"$out" && [ "$(tail -n 1 <<<"$out")" = "long-job: ended: act on the result above" ] && ok "a job that ends during the last sleep is reported done with the ended line, not timed out" || bad "wait race (rc $rc: $out)"
+timeout 10 "$LJ" run "$p-race" --min-mb 0 --no-inhibit -- bash -c 'i=0; while [ ! -e "$1" ] && [ "$i" -lt 400 ]; do sleep 0.05; i=$((i + 1)); done' _ "$tmp/race-go" >/dev/null
+timeout 20 "$LJ" wait "$p-race" --interval 3 --timeout 1 --owner "" >"$tmp/race.out" 2>&1 &
+race_wpid=$!; bg_pids+=("$race_wpid")
+race_ljpid=""
+for _ in $(seq 200); do
+  race_line=$(grep -m1 -F "waiting for $p-race; pid " "$tmp/race.out" 2>/dev/null)
+  if [ -n "$race_line" ]; then
+    race_ljpid=${race_line##*pid }
+    race_ljpid=${race_ljpid%%,*}
+    break
+  fi
+  kill -0 "$race_wpid" 2>/dev/null || break
+  sleep 0.05
+done
+saw_sleep=0
+if [[ ${race_ljpid:-} =~ ^[0-9]+$ ]]; then
+  for _ in $(seq 100); do
+    race_kids=$(ps --ppid "$race_ljpid" -o comm= 2>/dev/null)
+    if grep -qxE '[[:space:]]*sleep[[:space:]]*' <<<"$race_kids"; then
+      saw_sleep=1
+      break
+    fi
+    kill -0 "$race_ljpid" 2>/dev/null || break
+    sleep 0.05
+  done
+fi
+touch "$tmp/race-go"
+wait "$race_wpid"; rc=$?
+bg_pids=()
+out=$(cat "$tmp/race.out" 2>/dev/null)
+[ "$saw_sleep" = 1 ] && [ "$rc" = 0 ] && grep -qF "waiting for $p-race" <<<"$out" && grep -q "done, exit 0" <<<"$out" && [ "$(tail -n 1 <<<"$out")" = "long-job: ended: act on the result above" ] && ok "a job that ends during the last sleep is reported done with the ended line, not timed out" || bad "wait race (saw_sleep=$saw_sleep rc=$rc: $out)"
 
 # --- long-job --wait-mem gate inside the unit
 printf 'MemTotal: 15000000 kB\nMemAvailable: 1048576 kB\nSwapTotal: 2097152 kB\nSwapFree: 1048576 kB\n' >"$tmp/meminfo-wait"
@@ -523,7 +572,7 @@ printf 'MemTotal: 15000000 kB\nMemAvailable: 1048576 kB\nSwapTotal: 2097152 kB\n
 timeout 10 "$LJ" run "$p-wr" --min-mb 4000 --wait-mem 5 --no-inhibit -- touch "$tmp/ran-wr" >/dev/null; rc=$?
 [ "$rc" = 0 ] && ok "run wr starts at once" || bad "run wr start (rc $rc)"
 # Raise memory only once the unit is waiting, and atomically, so its first read sees the low fixture.
-for _ in $(seq 20); do grep -q "mem-gate: waiting" "$XDG_STATE_HOME/long-job/$p-wr.log" 2>/dev/null && break; sleep 0.5; done
+for _ in $(seq 100); do grep -q "mem-gate: waiting" "$XDG_STATE_HOME/long-job/$p-wr.log" 2>/dev/null && break; sleep 0.1; done
 printf 'MemTotal: 15000000 kB\nMemAvailable: 5242880 kB\nSwapTotal: 2097152 kB\nSwapFree: 1048576 kB\n' >"$tmp/meminfo-wait.new"
 mv "$tmp/meminfo-wait.new" "$tmp/meminfo-wait"
 out=$(timeout 45 "$LJ" wait "$p-wr" --interval 1 --timeout 40 --owner ""); rc=$?
