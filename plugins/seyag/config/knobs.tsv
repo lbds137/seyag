@@ -15,7 +15,7 @@ CLAUDE_USAGE_API_CREDIT	internal	usage	<script_dir>/api-credit	Test seam overrid
 CLAUDE_USAGE_CMD_TIMEOUT	user	usage	5	Timeout in seconds (positive integer, at most 8 digits) for the claude-usage week-gate helpers (the three _CMD variables and the gates overlay); anything else keeps 5. Environment only (not config.toml).	envonly
 CLAUDE_USAGE_EXTRA_OK	user	usage	unset	Set to 1 to let claude-usage --ok and --wait pass past the weekly reserve while extra usage is enabled and under budget.	-
 CLAUDE_USAGE_GATE_MAX_AGE	user	usage	21600	Maximum age in seconds (integer >= TTL) of the OAuth usage cache before claude-usage --ok fails with meter=cache.	-
-CLAUDE_USAGE_GATES_FILE	user	usage	${XDG_CONFIG_HOME:-$HOME/.config}/claude-usage/gates	Config-file-only path of an executable whose KEY=VALUE stdout overrides the week gates on each call. User-owned, not group/world-writable (skipped); a failed file-set _CMD falls back to the default, not the env static.	path
+CLAUDE_USAGE_GATES_FILE	user	usage	${XDG_CONFIG_HOME:-$HOME/.config}/claude-usage/gates	Config-file-only path of an executable overriding the week gates per call; user-owned, not group/world-writable (skipped); a failed file-set _CMD falls back to the file's static, else the default — never the env static.	path
 CLAUDE_USAGE_MODEL	user	usage	unset	Model name override for claude-usage --ok per-model weekly cap checks when not reading a session transcript.	-
 CLAUDE_USAGE_TTL	user	usage	120	Refresh TTL in seconds (integer >= 30) for the OAuth usage cache in claude-usage.	-
 CLAUDE_USAGE_WEEK_RESERVE	user	usage	75	Weekly usage percentage threshold (integer 1-99) at which claude-usage --ok blocks new work; week-burn-window also uses it as its hold threshold.	-

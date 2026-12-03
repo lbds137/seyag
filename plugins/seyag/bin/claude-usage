@@ -52,12 +52,13 @@
 # environment unchanged, with a note; a configured path that doesn't exist notes so, a missing
 # default path stays silent. The file must be owned by the current user and not group- or
 # world-writable (a symlink judged by its target); anything else is skipped with a note, like the
-# other unusable shapes.
+# other unusable shapes — the check guards the file's own ownership and mode, not replaceable
+# path components, so keep the gates file's directory trusted.
 #
 # Worked pairing example: a gates file may print
-# CLAUDE_USAGE_WEEK_RESERVE_CMD=/path/reserve-helper and CLAUDE_USAGE_WEEK_RESERVE=61 together,
-# because a file-set _CMD that fails falls back to the default (75), not the environment's static —
-# the slot rule already dropped it — so printing the static in the file makes it the fallback.
+# CLAUDE_USAGE_WEEK_RESERVE_CMD=/path/reserve-helper and CLAUDE_USAGE_WEEK_RESERVE=61 together:
+# a file-set _CMD that fails falls back to the file's own static when the file prints one, else
+# the default — never the environment's static, which the slot rule already dropped.
 #
 # The helper timeout's kill rule: TERM at the timeout to the helper's process group, then KILL 1 s later (-k 1)
 # to the helper itself (some coreutils versions also send it to the group). A child that ignores TERM, or leaves
@@ -246,8 +247,8 @@ resolve_week_stop() {
 # Slot rule: the three slots are (static, _CMD) pairs — the plan reserve, the stop, the z.ai
 # reserve; setting either key of a pair drops the environment's other key of it unless the file sets it too
 # (a file printing only the static beats a stale inherited _CMD; printing KEY_CMD= clears the
-# command; a file-set _CMD that fails falls back to the default, not the environment's static —
-# the slot rule dropped it — so pair the static in the file when it is the wanted fallback).
+# command; a file-set _CMD that fails falls back to the file's own static when the file prints
+# one, else the default — never the environment's static, which the slot rule dropped).
 # A missing file applies nothing quietly at the default path, while a configured path
 # ($gates_file_from_config: CLAUDE_USAGE_GATES_FILE from config.toml) that doesn't exist notes so
 # once per gate call; a failed run (timeout included) or malformed line keeps the environment
@@ -258,30 +259,35 @@ resolve_week_stop() {
 # sequence, each under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s), so a gate call's worst case is three helper timeouts (~15 s at the default) before the usage
 # read.
 apply_gates_file() {
-    local out rc line key val n gk i a b known
+    local out rc line key val n gk i a b known path gout grc
     local -a gate_keys=(CLAUDE_USAGE_WEEK_RESERVE CLAUDE_USAGE_WEEK_RESERVE_CMD
         CLAUDE_USAGE_WEEK_STOP CLAUDE_USAGE_WEEK_STOP_CMD
         CLAUDE_USAGE_ZAI_WEEK_RESERVE CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD)
     local -A kv=()
     local -a skipped=()
+    # A bare-relative path is anchored to ./ so the checks and the timeout execution see the same
+    # file from the caller's cwd; the notes keep printing the caller's spelling ($gates_file).
+    path=$gates_file
+    case $path in /*) ;; *) path=./$path ;; esac
     # The fallback notes' source set (gates_keys_applied above) resets per call: an early return
     # below applies nothing and must not carry any keys.
     gates_keys_applied=" "
-    if [ ! -e "$gates_file" ]; then
+    if [ ! -e "$path" ]; then
         if [ "$gates_file_from_config" = 1 ]; then
             echo "claude-usage: gates file $gates_file (from config) does not exist; using the environment's gates" >&2
         fi
         return 0
     fi
-    if ! [ -f "$gates_file" ] || ! [ -x "$gates_file" ]; then
+    if ! [ -f "$path" ] || ! [ -x "$path" ]; then
         echo "claude-usage: gates file $gates_file is not an executable file; using the environment's gates" >&2
         return 0
     fi
-    if ! [ -O "$gates_file" ] || [ -n "$(find -L "$gates_file" -maxdepth 0 \( -perm -g+w -o -perm -o+w \))" ]; then
-        echo "claude-usage: gates file $gates_file is not owned by the current user or is group- or world-writable; using the environment's gates" >&2
+    gout=$(find -L "$path" -maxdepth 0 \( -perm -g+w -o -perm -o+w \) 2>/dev/null); grc=$?
+    if ! [ -O "$path" ] || [ "$grc" -ne 0 ] || [ -n "$gout" ]; then
+        echo "claude-usage: gates file $gates_file is not owned by the current user, is group- or world-writable, or could not be checked; using the environment's gates" >&2
         return 0
     fi
-    out=$(timeout -k 1 "$cmd_timeout" "$gates_file" </dev/null 2>/dev/null); rc=$?
+    out=$(timeout -k 1 "$cmd_timeout" "$path" </dev/null 2>/dev/null); rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "claude-usage: gates file $gates_file failed (exit $rc); using the environment's gates" >&2
         return 0
@@ -1072,7 +1078,7 @@ case "${1:-}" in
         echo "$note$(plan_line)$extra_tail$tail"
         ;;
     *)
-        sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,61p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
         ;;
 esac
