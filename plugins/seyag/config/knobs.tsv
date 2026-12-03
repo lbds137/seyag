@@ -198,6 +198,7 @@ SYG_LONG_JOB_STATE_DIR	user	misc	prose:XDG_STATE_HOME/long-job (XDG_STATE_HOME h
 SYG_LONG_JOB_UNIT_PREFIX	user	misc	long-job	Prefix of the transient systemd user unit long-job starts (PREFIX-NAME.service); must start with a letter or digit and hold only letters, digits, '.', '_' and '-'.	host
 SYG_LOSSY_PIPE_GH_WRAPPERS	user	guards	unset	Whitespace-separated read-wrapper command tokens guarded against head/tail/sed truncation in lossy-pipe-guard.	-
 SYG_LOSSY_PIPE_JOBS	user	guards	1	Set to 0 to disable lossy-pipe-guard on long-job runner run commands piped into any filter.	-
+SYG_LOSSY_PIPE_STATE_CMDS	user	guards	unset	Whitespace-separated state-changing command words that lossy-pipe-guard treats like git commit/push: any filter piped off a listed word blocks; unset or empty leaves only git commit/push.	-
 SYG_LOSSY_PIPE_SUITES	user	guards	1	Set to 0 to disable lossy-pipe-guard on test and probe suite commands piped into head/tail/sed.	-
 SYG_MAX_PARALLEL	user	misc	unset	Host cap on parallel jobs, applied by resource-profile on top of any profile.	host
 SYG_MEM_GATE_CMD	user	session	unset	Single-line command advertised at SessionStart to check free memory before launching workers or test suites. The plugin's own mem-gate (`mem-gate --ok`) is one such command.	-
