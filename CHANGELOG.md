@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.265 - 2026-12-03
+
+### Features
+- **lossy-pipe-guard:** rule 1 widens to project-listed state-changing non-git commands — `SYG_LOSSY_PIPE_STATE_CMDS`, a whitespace-separated token list (space/tab/newline separators matching the pre-filter; off when unset or empty), treats a listed word's piped output like `git commit`/`git push`: any filter blocks, with its own banner; token matching mirrors the gh wrappers (exact word boundaries, case-insensitive, anywhere in the stage, span scan covered); documented accepted over-blocks (unquoted prose mentions beside a filtered pipeline, one-character tokens colliding with the quote placeholder); probe 228 green, including whitespace-only-list and banner exit-2 pins (#559)
+
 ## 0.3.264 - 2026-12-02
 
 ### Features
