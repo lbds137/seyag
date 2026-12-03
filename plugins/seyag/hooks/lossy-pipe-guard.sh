@@ -68,10 +68,10 @@
 # a whitespace-separated list of command WORDS (separated by spaces, tabs, or
 # newlines — the same separators the fast path splits on; any other character,
 # a non-breaking space included, joins entries into one dead token that matches
-# nothing — pinned by the probe), each matched exactly as one
-# command word anywhere in the target's pipeline stage (case-insensitive, not
-# preceded or followed by `-` or a word character), like the gh wrapper tokens
-# above. A listed word piped into ANY filter (rule 1's lossy set) blocks.
+# nothing — pinned by the probe), each matched exactly as one command word
+# anywhere in the target's pipeline stage (case-insensitive, not preceded or
+# followed by `-` or a word character), like the gh wrapper tokens above.
+# A listed word piped into ANY filter (rule 1's lossy set) blocks.
 # One word per entry: a two-word entry parses as two tokens and a bare
 # subcommand word (`apply`) over-blocks far beyond the tool meant, so a tool
 # mixing read and write subcommands cannot be listed whole — list a wholly
@@ -79,9 +79,9 @@
 # textual, not shell parsing: `stamp-cli.log` matches the token `stamp-cli`
 # (`.` is not a boundary), a QUOTED `"stamp-cli"` spelling is inert data (the
 # quote strip erases it before the scan), and the substitution-span scan is
-# command-wide like every rule's. List
-# STATE-CHANGING words only: a read-only command is simply not listed and its
-# filtered output passes. Unset or empty means the widening is off and only
+# command-wide like every rule's.
+# List STATE-CHANGING words only: a read-only command is simply not listed and
+# its filtered output passes. Unset or empty means the widening is off and only
 # `git commit`/`git push` block. Why: a state-changing CLI's usage error or
 # refusal piped through a filter reads as success — observed (TASK-328): a
 # config-stamping CLI piped through `tail -1` hid an unknown-argument error
