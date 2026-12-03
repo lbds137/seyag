@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I -B
 """backlog-lint: scan a backlog.md store and refuse priority-required tasks without a priority,
-and two task files sharing an id.
+deferred tasks carrying priority high, and two task files sharing an id.
 
 Usage:
   backlog-lint [--store DIR]
@@ -11,6 +11,10 @@ whose frontmatter status (defaulting to backlog/config.yml default_status, else
 "To Do") is in the required set (SYG_BACKLOG_PRIORITY_STATUSES, comma-separated,
 case-insensitive; default "To Do,In Progress") carries a non-empty priority: key
 in its YAML frontmatter (same has_priority rule as hooks/backlog-priority-guard.sh).
+A task whose frontmatter status is in the deferred set (SYG_BACKLOG_DEFERRED_STATUSES,
+comma-separated, case-insensitive; default "Deferred") and whose priority: value is
+high (quotes stripped, case-insensitive) is also refused: high means scheduled for
+work now, so a deferred task drops to medium or lower, or is scheduled instead.
 Two task files whose frontmatter id: values match (case-insensitively, any status)
 are refused, each duplicated id printed with every file carrying it.
 Files without YAML frontmatter are skipped; unreadable task files are reported
@@ -26,8 +30,8 @@ Options:
 Exit codes:
   0  No findings (stdout is empty).
   1  One or more task files in a required status lack a priority (or cannot be
-     read), or two task files share an id; findings and summary lines are printed
-     to stdout.
+     read), a task in a deferred status carries priority high, or two task files
+     share an id; findings and summary lines are printed to stdout.
   2  Usage error, no backlog/config.yml found, or backlog/tasks/ is missing or
      unreadable (message on stderr).
 """
@@ -157,6 +161,12 @@ def main(argv):
                   or "To Do,In Progress").split(",")
         if w.strip()
     }
+    deferred = {
+        w.strip().casefold()
+        for w in (os.environ.get("SYG_BACKLOG_DEFERRED_STATUSES")
+                  or "Deferred").split(",")
+        if w.strip()
+    }
     tasks_dir = posixpath.join(store, "backlog", "tasks")
     try:
         names = sorted(n for n in os.listdir(tasks_dir) if n.endswith(".md"))
@@ -167,6 +177,7 @@ def main(argv):
     default_status = config_value(store, "default_status") or "To Do"
     findings = []
     unprioritized = 0
+    deferred_high = 0
     unreadable = 0
     # casefolded id -> [(first-seen spelling, name), ...] in sorted file-name order
     ids = {}
@@ -206,10 +217,28 @@ def main(argv):
         if not status:
             status = default_status
 
+        priority = None
+        for line in lines[1:]:
+            if line.strip() == "---":
+                break
+            m = re.match(r"^priority:\s*(.*?)\s*$", line)
+            if m:
+                priority = m.group(1).strip().strip("\"'")
+                break
+
         if status.strip().casefold() in required and not has_priority(path):
             unprioritized += 1
             findings.append(
                 f'backlog-lint: backlog/tasks/{name}: status "{status}" has no priority'
+            )
+
+        if status.strip().casefold() in deferred and priority \
+                and priority.casefold() == "high":
+            deferred_high += 1
+            findings.append(
+                f'backlog-lint: backlog/tasks/{name}: status "{status}" must not '
+                'carry priority "high" — drop to medium (or lower), or schedule '
+                "the task"
             )
 
     # Duplicate ids are their own list: they hold for every status, not only the
@@ -234,6 +263,11 @@ def main(argv):
         print(
             f"backlog-lint: {unprioritized} task file(s) need a priority: "
             "backlog task edit <ID> --priority high|medium|low"
+        )
+    if deferred_high:
+        print(
+            f"backlog-lint: {deferred_high} task file(s) deferred with priority high: "
+            "backlog task edit <ID> --priority medium|low (or schedule the task)"
         )
     if unreadable:
         print(f"backlog-lint: {unreadable} task file(s) could not be read")

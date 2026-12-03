@@ -4,7 +4,8 @@
 # and default_status status forms, frontmatter-less file skip, SYG_BACKLOG_PRIORITY_STATUSES knob,
 # summary count, parity with plugins/seyag/hooks/backlog-priority-guard.sh, live repo store,
 # --store=VAL with a leading -, store-root project config, custom default_status, missing tasks
-# dir, and duplicate task ids (any status, case-insensitive, quoted ids, frontmatter-less skip).
+# dir, and duplicate task ids (any status, case-insensitive, quoted ids, frontmatter-less skip),
+# deferred-status tasks carrying priority high (SYG_BACKLOG_DEFERRED_STATUSES knob).
 # Usage: tests/backlog-lint.probe.sh   (from anywhere)
 set -uo pipefail
 
@@ -28,6 +29,7 @@ trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/xdg" "$t/noproj"
 export XDG_CONFIG_HOME="$t/xdg" CLAUDE_PROJECT_DIR="$t/noproj"
 unset SYG_BACKLOG_PRIORITY_STATUSES
+unset SYG_BACKLOG_DEFERRED_STATUSES
 
 make_store() {
   local dir=$1
@@ -501,5 +503,110 @@ out15d=$("$LINT" --store "$s15d" 2>&1); rc15d=$?
 [ "$rc15d" = 0 ] && [ -z "$out15d" ] \
   && ok "case 15d: distinct ids pass (exit 0, empty stdout)" \
   || bad "case 15d: distinct ids (rc=$rc15d out=$out15d)"
+
+# 16a. Deferred + high is a finding: exit 1, the finding line names the file with its actual
+#      status spelling, and the summary line counts 1.
+s16="$t/store-deferred-high"
+make_store "$s16"
+cat >"$s16/backlog/tasks/task-1 - deferred-high.md" <<'EOF'
+---
+id: TASK-1
+title: Deferred with high priority
+status: Deferred
+priority: high
+---
+EOF
+out16=$("$LINT" --store "$s16"); rc16=$?
+[ "$rc16" = 1 ] \
+  && grep -qF 'backlog-lint: backlog/tasks/task-1 - deferred-high.md: status "Deferred" must not carry priority "high"' <<<"$out16" \
+  && grep -qF 'backlog-lint: 1 task file(s) deferred with priority high' <<<"$out16" \
+  && ok "case 16a: Deferred + high exits 1 with its own finding and summary count" \
+  || bad "case 16a: deferred-high (rc=$rc16 out=$out16)"
+
+# 16b. Deferred + medium and Deferred + low are clean.
+s16b="$t/store-deferred-lowprio"
+make_store "$s16b"
+cat >"$s16b/backlog/tasks/task-1 - deferred-medium.md" <<'EOF'
+---
+id: TASK-1
+title: Deferred with medium priority
+status: Deferred
+priority: medium
+---
+EOF
+cat >"$s16b/backlog/tasks/task-2 - deferred-low.md" <<'EOF'
+---
+id: TASK-2
+title: Deferred with low priority
+status: Deferred
+priority: low
+---
+EOF
+out16b=$("$LINT" --store "$s16b" 2>&1); rc16b=$?
+[ "$rc16b" = 0 ] && [ -z "$out16b" ] \
+  && ok "case 16b: Deferred + medium and Deferred + low exit 0 with empty stdout" \
+  || bad "case 16b: deferred medium/low (rc=$rc16b out=$out16b)"
+
+# 16c. SYG_BACKLOG_DEFERRED_STATUSES="someday" replaces the default set: a status: Someday +
+#      high file fires (named with its actual spelling) while a status: Deferred + high file
+#      in the same store is clean.
+s16c="$t/store-deferred-knob"
+make_store "$s16c"
+cat >"$s16c/backlog/tasks/task-1 - someday-high.md" <<'EOF'
+---
+id: TASK-1
+title: Someday with high priority
+status: Someday
+priority: high
+---
+EOF
+cat >"$s16c/backlog/tasks/task-2 - deferred-high.md" <<'EOF'
+---
+id: TASK-2
+title: Deferred with high priority
+status: Deferred
+priority: high
+---
+EOF
+out16c=$(SYG_BACKLOG_DEFERRED_STATUSES="someday" "$LINT" --store "$s16c"); rc16c=$?
+[ "$rc16c" = 1 ] \
+  && grep -qF 'backlog-lint: backlog/tasks/task-1 - someday-high.md: status "Someday" must not carry priority "high"' <<<"$out16c" \
+  && ! grep -qF 'task-2 - deferred-high.md' <<<"$out16c" \
+  && ok "case 16c: the knob replaces the default set (Someday fires, Deferred is clean)" \
+  || bad "case 16c: custom deferred statuses (rc=$rc16c out=$out16c)"
+
+# 16d. A lowercase deferred status spelling fires (case-insensitive), named with its own spelling.
+s16d="$t/store-deferred-lower"
+make_store "$s16d"
+cat >"$s16d/backlog/tasks/task-1 - lower-deferred-high.md" <<'EOF'
+---
+id: TASK-1
+title: Lowercase deferred with high priority
+status: deferred
+priority: high
+---
+EOF
+out16d=$("$LINT" --store "$s16d"); rc16d=$?
+[ "$rc16d" = 1 ] \
+  && grep -qF 'backlog-lint: backlog/tasks/task-1 - lower-deferred-high.md: status "deferred" must not carry priority "high"' <<<"$out16d" \
+  && ok "case 16d: lowercase deferred status spelling is a finding" \
+  || bad "case 16d: lowercase deferred (rc=$rc16d out=$out16d)"
+
+# 16e. A quoted priority value "high" fires (quotes stripped).
+s16e="$t/store-deferred-quoted"
+make_store "$s16e"
+cat >"$s16e/backlog/tasks/task-1 - quoted-high.md" <<'EOF'
+---
+id: TASK-1
+title: Quoted high priority
+status: Deferred
+priority: "high"
+---
+EOF
+out16e=$("$LINT" --store "$s16e"); rc16e=$?
+[ "$rc16e" = 1 ] \
+  && grep -qF 'backlog-lint: backlog/tasks/task-1 - quoted-high.md: status "Deferred" must not carry priority "high"' <<<"$out16e" \
+  && ok "case 16e: quoted priority \"high\" on a Deferred task is a finding" \
+  || bad "case 16e: quoted priority (rc=$rc16e out=$out16e)"
 
 exit "$fail"
