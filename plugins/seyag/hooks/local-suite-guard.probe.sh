@@ -80,6 +80,14 @@ run 2 'repjob run j -- bash -c "tests/run probe-a && tests/run"' "$rep" 'SYG_LOC
                                           # a canary segment plus a full segment: the full one blocks
 run 0 'repjob run j -- bash -c "tests/run probe-a && notify"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
                                           # every segment canary or runner-free: stays local
+run 2 'repjob run j -- bash -c "tests/run -j 4 && echo done"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # a full run followed by a bare && cuts cleanly: blocks
+run 2 'repjob run j -- bash -c "tests/run || true"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # ditto with ||
+run 2 'repjob run j -- bash -c "tests/run |& tee log"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # ditto with |&
+run 0 'repjob run j -- bash -c "tests/run probe-a || true"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # a canary segment followed by || true stays local
 run 2 "repjob run j -- env -C $rep tests/run" "$plain" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
                                           # the payload's own chdir prefix moves where its runner resolves
 run 0 'repjob run j -- env -C /definitely/not/here tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
@@ -151,6 +159,10 @@ run 0 'repjob run j -- /tmp/other/repo/tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WR
                                           # the payload's runner lives in a non-adopted repo
 # Allowed: elsewhere, informational, or not a suite run at all.
 run 2 'command tests/run'                 # command runs its argument unless -v/-V
+run 2 'command -p tests/run'
+                                          # command's -p path option is skipped: the runner is judged
+run 0 'command -p -v tests/run'
+                                          # ...and -p -v still reports
 run 2 'builtin tests/run'                 # ditto through builtin
 run 0 'command -V tests/run'              # informational reporting form
 run 0 'tests/run' "$plain"

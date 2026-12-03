@@ -113,6 +113,11 @@
 #     map (`env -C` and `sudo -D` are mapped; `distrobox-enter` and a
 #     wrapper script's own cd are not): the runner then resolves against
 #     the session cwd;
+#   - inside a job-runner payload string: a `cd` (the payload's adoption is
+#     judged at the wrapper's cwd, not at a cd inside the string), an
+#     operator glued into a word whose left side ends on an operator
+#     character (`tests/run&&echo` as one word), chained chdir prefixes
+#     keeping only the last one, and a `~` chdir value joining literally;
 #   - the CLI's MCP/browser surfaces.
 #
 # Fixture check: run hooks/local-suite-guard.probe.sh after ANY edit.
@@ -210,9 +215,12 @@ _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # the last quarter).
 SHARD_FULL = re.compile(r"^(\d+)/(\d+)$")
 # Shell control operators that end a command inside a payload string: the
-# standalone words, and the same glued onto a word's tail (`4;`).
-_CTRL_TAIL = re.compile(r"^(.*\S)(&&|\|\||[;|&])$")
-_CTRL = re.compile(r"^(?:&&|\|\||[;|&])$")
+# standalone words, and the same glued onto a word's tail (`4;`). The tail
+# group cannot end on an operator character, so a standalone `&&` stays
+# whole here and cuts at the standalone test below, instead of splitting
+# into `&` + `&` and reading the leftover as a probe name.
+_CTRL_TAIL = re.compile(r"^(.*[^\s;&|])(&&|\|\||\|&|[;|&])$")
+_CTRL = re.compile(r"^(?:&&|\|\||\|&|[;|&])$")
 
 
 def shard_full(v):
@@ -228,6 +236,11 @@ def _segments(tokens):
     segs, cur = [], []
     for t in tokens:
         while True:
+            if _CTRL.fullmatch(t):   # a bare operator cuts cleanly — testing it
+                segs.append(cur)     # first keeps `&&` from splitting into `&`+`&`
+                cur = []
+                t = ""
+                break
             m = _CTRL_TAIL.match(t)
             if m:
                 cur.append(m.group(1))
@@ -236,11 +249,8 @@ def _segments(tokens):
                 t = m.group(2)
             else:
                 break
-        if _CTRL.fullmatch(t):
-            segs.append(cur)
-            cur = []
-            continue
-        cur.append(t)
+        if t:
+            cur.append(t)
     segs.append(cur)
     return segs
 
@@ -326,11 +336,16 @@ def judge(argv, state, ctx):
     if not argv:
         return
     # `command`/`builtin` run what follows unless reporting (-v/-V): strip
-    # them and judge the rest; bare, or before -v/-V, they are informational.
+    # them (and command's -p path option) and judge the rest; bare, or
+    # before -v/-V, they are informational.
     while argv and argv[0].rsplit("/", 1)[-1] in ("command", "builtin"):
         if len(argv) > 1 and argv[1] in ("-v", "-V"):
             return
         argv = argv[1:]
+        if argv and argv[0] == "-p":
+            if len(argv) > 1 and argv[1] in ("-v", "-V"):
+                return
+            argv = argv[1:]
     if not argv:
         return
     # type/which report on their argument in any form; they never run it.
