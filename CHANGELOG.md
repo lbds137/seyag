@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.262 - 2026-12-02
+
+### Features
+- **python-heredoc-edit-guard:** catch a script file written then run — a heredoc/redirect writing a .py/.mjs/.js/.cjs/.pl file that an interpreter runs later in the same command now goes through the read-modify-write check on the heredoc body, and a later-command interpreter run of an existing `/tmp`/`$TMPDIR` script is checked on its file content (fd handoff, 262144-byte cap, fail-open); same-command-written paths are skipped so a stale disk file cannot block, `$TMPDIR`/`${TMPDIR}` literals expand when TMPDIR is set, the extraction helper builds lazily so ordinary commands pay no fork, and the probe gained hermetic fixture paths plus the new shapes (74 rows) (#551)
+
 ## 0.3.261 - 2026-12-02
 
 ### Improvements
