@@ -64,6 +64,10 @@ run 2 'tests/run-probes.sh'
 run 2 $'repjob run j -- tests/run\necho done' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
 run 2 'repjob run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
 run 2 'repjob run j -- bash -c "cd /srv && tests/run"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+run 0 'repjob run j -- bash -c "tests/run probe-a"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # a bash -c string the lexer cannot open: its named canary stays allowed
+run 2 'repjob run j -- bash -c "tests/run --shard 1/1"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # ditto, a full run through the string blocks
 run 2 'long-job run j -- tests/run -j4'
 run 2 'myjob run j -- tests/run' "$rep" 'SYG_LONG_JOB_CMD=myjob --something'
                                           # SYG_LONG_JOB_CMD's first word is a wrapper alias
@@ -80,6 +84,10 @@ run 2 'echo `tests/run`'                  # a backtick leftover
 run 2 'source tests/run'
 run 2 '. ./tests/run'
 run 2 'sudo tests/run'
+run 2 "env -C $rep tests/run" "$plain"   # the chdir names the adopted repo: judged there, not here
+run 0 'env -C /definitely/not/here tests/run'
+                                          # the chdir names an unadopted dir: allowed
+run 2 "sudo -D $rep tests/run" "$plain"   # sudo -D ditto
 run 2 'tests/run --jobs=4'
 run 2 'pushd sub && tests/run' "$rep/sub"
 # The adoption walk stops at a .git DIRECTORY (an independent nested repo is
@@ -87,11 +95,14 @@ run 2 'pushd sub && tests/run' "$rep/sub"
 # pointer: a worktree of an adopted repo stays adopted).
 run 0 'tests/run' "$nested"
 run 2 'tests/run' "$wt"
-# A --shard naming equal numbers selects every shard: that is the full suite.
+# A --shard naming one shard of one (N == 1) is the whole suite; leading
+# zeros drop on the runner side, so 1/01 is 1/1 and blocks too.
 run 2 'tests/run --shard 1/1'
 run 2 'tests/run --shard=1/1'
-run 2 'tests/run --shard 4/4'
-# Unequal numbers are a real subset slice.
+run 2 'tests/run --shard 1/01'
+# Any N > 1 is a real subset slice — 4/4 is the last quarter, not the suite.
+run 0 'tests/run --shard 4/4'
+run 0 'tests/run --shard 2/2'
 run 0 'tests/run --shard 1/8'
 run 0 'tests/run --shard 2/8'
 run 0 'tests/run --shard=2/8'

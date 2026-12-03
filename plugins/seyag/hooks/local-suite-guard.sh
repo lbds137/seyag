@@ -34,7 +34,8 @@
 #     argument to another command (`run j -- echo tests/run` — the runner
 #     word reads as the payload's runner with nothing named after it), and
 #     a runner inside one payload word (a `bash -c` string the lexer
-#     cannot open), judged as text against the wrapper's own cwd.
+#     cannot open) gets the same full-vs-named rule on its whitespace
+#     tokens, judged as text against the wrapper's own cwd.
 #     Wrappers: `long-job` by default — seyag's own job runner — plus the
 #     basename of SYG_LONG_JOB_CMD's first word (the alias lossy-pipe-guard
 #     and long-job-chain-guard already refuse); extend with
@@ -43,8 +44,10 @@
 # ALLOWED: the runner WITH probe names or globs (`tests/run probe-a`,
 # `tests/run 'probe-*'`) — the local single-probe canary; a SUBSET selection —
 # a known selector flag (`--class`, `--shard`, `--only`, `--filter`, `--grep`,
-# `--for-diff`; a `--shard` whose two numbers are equal is the exception —
-# `--shard 1/1` selects the whole suite and reads as a full run) or a no-op flag (`-h`, `--help`, `--dry-run`, `--list`);
+# `--for-diff`; `--shard I/1` is the exception — one shard of one, leading
+# zeros included: N == 1 selects the whole suite and reads as a full run,
+# while I/N with N > 1 is a slice) or a no-op flag
+# (`-h`, `--help`, `--dry-run`, `--list`, `--version`);
 # value-taking non-selectors (`-j 4`, `--timeout 30`) are consumed and leave
 # the run full; an informational mention (`type`/`which`, or
 # `command`/`builtin` reporting with `-v`/`-V` — otherwise they run what
@@ -54,7 +57,8 @@
 # RUNNERS: `tests/run` and `tests/run-probes.sh` by default; SYG_LOCAL_SUITE_RUNNERS
 # names extra runner paths (repo-root-relative or absolute, colon- or comma-
 # separated) that join the set, read wherever the variable is set (user
-# scope). Deliberately NOT matched: bare program names from other ecosystems
+# scope). An absolute entry must live inside the repo it gates: the adoption
+# walk starts at the entry's own directory, so an entry outside never adopts. Deliberately NOT matched: bare program names from other ecosystems
 # (`pytest`, `vitest`, `make test`, `pnpm test` — lossy-pipe-guard already
 # treats those as suites for pipe truncation); a variable-held runner and a
 # runner path assembled by substitution are not judged.
@@ -101,6 +105,10 @@
 #     command text, suite invocations inside `script -c` / `flock -c` /
 #     `systemd-run` / `tmux new -d` / `ssh` / `printf … | bash` (the
 #     delegation skill's wrapper caveat applies);
+#   - a directory change carried by a prefix the runner unwrapper does not
+#     map (`env -C` and `sudo -D` are mapped; `distrobox-enter` and a
+#     wrapper script's own cd are not): the runner then resolves against
+#     the session cwd;
 #   - the CLI's MCP/browser surfaces.
 #
 # Fixture check: run hooks/local-suite-guard.probe.sh after ANY edit.
@@ -179,9 +187,9 @@ SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "source", "."}
 # (`command`/`builtin` are pass-through prefixes, stripped in judge.)
 INFO_CMDS = {"type", "which"}
 # A subset selection: any of these makes the run not-full. Exception: a
-# --shard whose value names equal numbers (N/N, e.g. --shard 1/1) selects
-# every shard — that is the full suite, and the run stays full (SHARD_FULL
-# below).
+# --shard naming one shard of one (I/1 — N == 1, leading zeros included:
+# 1/01 is 1/1) selects the whole suite — that is a full run (shard_full
+# below); I/N with N > 1 runs only shard I of N and stays a subset.
 SELECTORS = {"--class", "--shard", "--only", "--filter", "--grep", "--for-diff"}
 # No-op flags: the runner would not run the suite at all.
 NOOPS = {"-h", "--help", "--dry-run", "--list", "--version"}
@@ -193,9 +201,16 @@ VALUE_FLAGS = {"-j", "--jobs", "--durations-out"}
 
 MARKER = posixpath.join(".claude", "cloud", "suite.md")
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-# A --shard value naming equal numbers (1/1, 4/4) selects every shard: that
-# is the whole suite, not a subset.
-SHARD_FULL = re.compile(r"^(\d+)/\1$")
+# A --shard value selecting one shard of one (I/N with N == 1) is the whole
+# suite, not a subset; N > 1 runs only shard I of N, whatever I is (4/4 is
+# the last quarter).
+SHARD_FULL = re.compile(r"^(\d+)/(\d+)$")
+
+
+def shard_full(v):
+    """True for a --shard value that selects the whole suite (N == 1)."""
+    m = SHARD_FULL.match(v)
+    return bool(m) and int(m.group(2)) == 1
 
 
 def adopted(root):
@@ -232,17 +247,6 @@ def runner_word(word):
     return any(word == r or word.endswith("/" + r) for r in RUNNERS)
 
 
-def mention(words):
-    """True when any word names a runner outright or merely mentions one (a
-    quoted `bash -c` payload is a single word). Path-boundary matching: a
-    shared prefix that is not a path or flag boundary does not count, so
-    `pytests/runner.py` and `tests/run_helpers` do not mention `tests/run`,
-    while `tests/run-probes.sh` mentions `tests/run`."""
-    return any(w == r or w.startswith(r + "/") or w.startswith(r + "-")
-               or ("/" + r + "/") in w or w.endswith("/" + r)
-               for w in words for r in RUNNERS)
-
-
 def full_run(words):
     """(is_full, detail) for the words after the runner: a subset selection,
     a no-op flag, or probe names make it not-full; words running out with
@@ -259,7 +263,7 @@ def full_run(words):
                 # judging (a later probe name still makes it a canary).
                 if base == "--shard":
                     v = val if eq else (words[i + 1] if i + 1 < len(words) else "")
-                    if not SHARD_FULL.match(v):
+                    if not shard_full(v):
                         return False, ""
                     if not eq:
                         i += 1  # consume the value word
@@ -298,6 +302,13 @@ def judge(argv, state, ctx):
     a = strip_redirections(list(unwrapped))
     if not a:
         return
+    # A runner prefix that changed directory (`env -C DIR`, `sudo -D DIR`)
+    # moves where the runner resolves: judge adoption there, not on the
+    # session cwd. A relative DIR resolves against it.
+    cwd = state.cwd or ""
+    d = info.get("chdir_dir")
+    if d:
+        cwd = posixpath.join(cwd or "/", d)
     name = a[0].rsplit("/", 1)[-1]
 
     if name in JOB_WRAPPERS:
@@ -330,7 +341,7 @@ def judge(argv, state, ctx):
         # open when the payload's root or marker cannot be resolved.
         for j, w in enumerate(payload):
             if runner_word(w):
-                root = runner_root(w, state.cwd or "")
+                root = runner_root(w, cwd)
                 if root is None or not adopted(root):
                     return
                 is_full, _detail = full_run(payload[j + 1:])
@@ -339,12 +350,22 @@ def judge(argv, state, ctx):
                             "the payload runs the full suite locally")
                 return
         # The runner only appears inside a payload word (a `bash -c` string
-        # the lexer cannot open): judged as text against the wrapper's own
-        # cwd — an accepted over-block, the bypass covers it.
+        # the lexer cannot open): its whitespace tokens get the same
+        # full-vs-named rule, judged as text against the wrapper's own cwd.
+        # A runner word whose tail holds nothing (`echo tests/run`) still
+        # reads as a full run — the accepted over-block, the bypass covers
+        # it.
         tokens = [t for w in payload for t in w.split()]
-        if mention(tokens) and adopted(state.cwd or ""):
-            shown = next(t for t in tokens if mention([t]))[:40]
-            ctx.add(f"{name} run … -- {shown}…: the payload mentions the runner")
+        if adopted(cwd or ""):
+            for j, t in enumerate(tokens):
+                if runner_word(t):
+                    is_full, _detail = full_run(tokens[j + 1:])
+                    if is_full:
+                        why = ("the payload mentions the runner"
+                               if not tokens[j + 1:]
+                               else "the payload runs the full suite locally")
+                        ctx.add(f"{name} run … -- {t[:40]}…: {why}")
+                        break
         return
 
     # A file-form shell prefix: `bash -eu tests/run` runs the runner file;
@@ -362,7 +383,7 @@ def judge(argv, state, ctx):
 
     if not runner_word(a[0]):
         return
-    if not adopted(runner_root(a[0], state.cwd or "")):
+    if not adopted(runner_root(a[0], cwd)):
         return
     is_full, _detail = full_run(a[1:])
     if not is_full:
@@ -427,7 +448,7 @@ This repo adopted cloud-first tests (.claude/cloud/suite.md): the full suite run
   run the suite through this repo's cloud entry point (see .claude/cloud/suite.md)
   a green run there becomes the push-gate stamp
 Single probes stay local: run the probe file directly, e.g. bash tests/<name>.probe.sh.
---shard is a suite slice, not a canary: --shard 1/1 (equal numbers) runs the whole suite.
+--shard is a suite slice, not a canary: --shard 1/1 (one shard of one) runs the whole suite.
 If the cloud lane is down, prefix the command with SYG_ALLOW_LOCAL_FULL_SUITE=1
 (behind a job runner, pass the bare name through, e.g. its --env flag:
 RUNNER run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- …).
