@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.263 - 2026-12-02
+
+### Bug Fixes
+- **heredoc-edit-guard:** the bypass regex accepts `VAR=1;` / `export VAR=1;` statement forms — the trailing anchor widens to whitespace/`;`/`&`/`|`/end with an optional `export ` joining the prefix, unblocking the four statement forms the TASK-275 replay hit while following the documented contract; a mid-string mention of the bare statement literal still blocks, and a string quoting the full `export VAR=1;` statement still bypasses (documented, deliberately accepted residual, probe-pinned); probe gains 10 rows (85 green), README/docs/knobs.tsv synced (#557)
+
 ## 0.3.262 - 2026-12-02
 
 ### Features
