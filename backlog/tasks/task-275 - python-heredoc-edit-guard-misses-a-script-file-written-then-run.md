@@ -1,7 +1,7 @@
 ---
 id: TASK-275
 title: 'python-heredoc-edit-guard: misses a script file written then run'
-status: In Progress
+status: Done
 assignee:
   - Seyag
 created_date: '2026-11-28T16:07:00Z'
@@ -27,8 +27,14 @@ Keep check 3's read-modify-write test, so generators that write derived output s
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Same-command write-then-run of a read-modify-write script blocks; probe cases for node and python
-- [ ] #2 Later-command run of a temp/scratch script whose content is read-modify-write blocks; a generator script (reads A, writes B) passes
-- [ ] #3 Fail-open on an unreadable, oversized or missing file; the override env var still bypasses
-- [ ] #4 Replay over 7 days of session logs, blocked set sampled and recorded in the PR
+- [x] #1 Same-command write-then-run of a read-modify-write script blocks; probe cases for node and python
+- [x] #2 Later-command run of a temp/scratch script whose content is read-modify-write blocks; a generator script (reads A, writes B) passes
+- [x] #3 Fail-open on an unreadable, oversized or missing file; the override env var still bypasses
+- [x] #4 Replay over 7 days of session logs, blocked set sampled and recorded in the PR
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Landed in PR #551 (51dcd21 + review-round commit 54f4b55, merge 52a5ae6). Both halves shipped per the Description's shape: same-command (heredoc/redirect body through checks 2+3) and later-command (existing /tmp/$TMPDIR script read on an fd, 262144-byte cap, fail-open), with check 3's RMW carve intact and the bypass env covering both. One review round (claude-review BLOCK, 9 findings) fixed same-command-written-path skips, one-liner opener runs, $TMPDIR/${TMPDIR} expansion, a lazy helper build, and probe hermeticity; 74 probe rows green. AC #4 replay of the final bytes ran post-merge — see the PR body's AC line for the numbers.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->
