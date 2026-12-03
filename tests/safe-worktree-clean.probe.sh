@@ -430,7 +430,7 @@ assert a["reasons"] == b["reasons"] == [] and a["action"] is b["action"] is None
 # root) so dist/ stays wholly ignored; gen/ is ignored the same way for the dir-glob row.
 mk_repo regen2
 G2="$T/regen2"
-printf 'dist/\ngen/\n' > "$G2/.gitignore"
+printf 'dist/\ngen/\nnode_modules/\n' > "$G2/.gitignore"
 mkdir -p "$G2/.claude"
 printf 'dist/cache/\ngen/\ndist/secrets.env=secrets.example\n' > "$G2/.claude/worktree-regenerable"
 printf 'API_KEY=\n' > "$G2/secrets.example"
@@ -455,6 +455,11 @@ echo m > "$G2W/cregenpycache/dist/pkg/__pycache__/m.pyc"
 add_tree regen2 cregenfifo; mkdir -p "$G2W/cregenfifo/dist/cache"
 mkfifo "$G2W/cregenfifo/dist/pipe"
 ln -s x.log "$G2W/cregenfifo/dist/cache/link.lnk"
+add_tree regen2 cregennm; mkdir -p "$G2W/cregennm/node_modules/a/b/c"
+echo i > "$G2W/cregennm/node_modules/a/b/c/i.js"
+add_tree regen2 cregenfail; mkdir -p "$G2W/cregenfail/dist/sub"
+echo z > "$G2W/cregenfail/dist/sub/h.log"
+chmod 000 "$G2W/cregenfail/dist/sub"
 J2=$("$TOOL" --repo "$G2" --json)
 expect "$J2" cregensafe SAFE "5: collapsed dist/ passes when every inner path is declared (dist/cache/)"
 expect "$J2" cregenother HOLD:ignored "5: collapsed dist/ holds an undeclared inner path"
@@ -465,10 +470,14 @@ expect "$J2" cregentmplsame SAFE "5: a template key under a collapsed dir, byte-
 expect "$J2" cregentmpldiff HOLD:ignored "5: a template key under a collapsed dir, differing bytes"
 expect "$J2" cregenpycache SAFE "5: a cache-named ancestor dir passes under a collapsed entry"
 expect "$J2" cregenfifo SAFE "5: a fifo and a symlink inner path pass under a collapsed entry (files+symlinks are the content model)"
+expect "$J2" cregennm SAFE "5: a cache-named collapsed entry passes as a whole without enumeration (node_modules)"
+expect "$J2" cregenfail HOLD:gitfile "5: an unreadable inner directory holds via the whole-tree gitfile guard before check 5"
 out2=$("$TOOL" --repo "$G2" 2>/dev/null)
+chmod 755 "$G2W/cregenfail/dist/sub"
 grep -q '^    HOLD:ignored  dist holds an undeclared ignored path: dist/other.log (not a safe-clean cache name or a declared regenerable path)$' <<<"$out2" \
   && ! grep -q 'dist/cache/x.log' <<<"$out2" \
   && grep -q '^    HOLD:ignored  dist holds dist/secrets.env, which differs from its declared template secrets.example$' <<<"$out2" \
+  && grep -q '^    HOLD:gitfile  find failed while scanning .*/cregenfail (an unreadable directory, or a find error): fix it or remove the tree by hand$' <<<"$out2" \
   && ok "5: collapsed-entry hold messages name the failing inner path and its template" \
   || { bad "5: collapsed-entry hold messages"; printf '%s\n' "$out2"; }
 
