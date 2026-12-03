@@ -1983,9 +1983,10 @@ out=$(run --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
     && ok "config.toml pointing at a nonexistent path: one note, the environment's gates (defaults)" || bad "gates config missing: rc=$rc out=[$out] err=[$err]"
 rm -f "$tmp/.config/seyag/config.toml" "$tmp/elsewhere"
 # A bare-relative config path is honoured end to end, anchored to the caller's cwd: the file at
-# that name in the cwd (755, prints RESERVE=95) passes --ok at week 85% with empty stderr (the
-# full-equality assert — any note would fail it). The cd rides the command substitution, so the
-# caller's cwd never matters and nothing leaks outside the fixture tree.
+# that name in the cwd (755, prints RESERVE=95) passes --ok at week 85% with empty stdout and
+# stderr exactly the pass verdict (the full-equality asserts — any note would fail it). The cd
+# rides the command substitution, so the caller's cwd never matters and nothing leaks outside
+# the fixture tree.
 printf '#!/bin/bash\necho CLAUDE_USAGE_WEEK_RESERVE=95\n' > "$tmp/relgates"
 chmod 755 "$tmp/relgates"
 mkdir -p "$tmp/.config/seyag"
@@ -1993,7 +1994,7 @@ printf 'claude_usage_gates_file = "relgates"\n' > "$tmp/.config/seyag/config.tom
 fixture 10 85 0
 out=$(cd "$tmp" && run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=anthropic meter=5h 5h=10%<90% week=85%<95% source=api" ] \
-    && ok "bare-relative config path: resolved from the caller's cwd and honoured (95), empty stderr" \
+    && ok "bare-relative config path: resolved from the caller's cwd and honoured (95), empty stdout, stderr exactly the pass verdict" \
     || bad "gates bare-relative: rc=$rc out=[$out] err=[$err]"
 rm -f "$tmp/.config/seyag/config.toml" "$tmp/relgates"
 fixture 10 50 0 # the row's week-85 fixture is its own; the rows below expect the 50% one
@@ -2146,20 +2147,29 @@ rm -f "$tmp/gates-real"
 # Inspection failure is refused too (the fail-closed arm): the file itself is clean here (755,
 # owned), but a scoped find shim answers the bin's exact inspection signature (-L <gates path>)
 # with exit 7 and no stdout, passing every other find through to the real one — the env is empty,
-# so rc 1 with the note and the FAIL verdict proves the reserve stayed at the default 75.
+# so rc 1 with the note and the FAIL verdict proves the reserve stayed at the default 75. The
+# shim reads the path and its marker location from its own environment (a single-quoted heredoc,
+# never interpolated source), and the marker file proves the matched branch actually ran: a shim
+# that dies before matching (a stray quote in a fixture path, say) exits nonzero too, so without
+# the marker the row would false-pass.
 mkdir -p "$tmp/bin"
-printf '#!/bin/bash\nif [ "$1" = "-L" ] && [ "$2" = "%s" ]; then exit 7; fi\nexec /usr/bin/find "$@"\n' "$gates_path" > "$tmp/bin/find"
+cat > "$tmp/bin/find" <<'SH'
+#!/bin/bash
+if [ "${1-}" = "-L" ] && [ "${2-}" = "$GATES_PROBE_EXPECTED" ]; then : > "$GATES_PROBE_MARKER"; exit 7; fi
+exec /usr/bin/find "$@"
+SH
 chmod 755 "$tmp/bin/find"
 gates_print 'CLAUDE_USAGE_WEEK_RESERVE=95'
 fixture 10 85 0
-out=$(PATH="$tmp/bin:$PATH" run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+out=$(PATH="$tmp/bin:$PATH" GATES_PROBE_EXPECTED="$gates_path" GATES_PROBE_MARKER="$tmp/bin/matched" run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 1 ] \
+    && [ -f "$tmp/bin/matched" ] \
     && [ "$(grep -cF "claude-usage: gates file $gates_path is not owned by the current user, is group- or world-writable, or could not be checked; using the environment's gates" <<< "$err")" = 1 ] \
     && grep -qF 'week=85%>=75%' <<< "$err" \
     && ok "gates file whose inspection fails (find exit 7): refused by the fail-closed arm, the reserve stayed 75" \
     || bad "gates inspection failure: rc=$rc out=[$out] err=[$err]"
 gates_rm
-rm -f "$tmp/bin/find"
+rm -f "$tmp/bin/find" "$tmp/bin/matched"
 # A file-set _CMD that fails falls back to the DEFAULT (75), not the env's static (the slot rule
 # dropped it): the env static is 95 here, so rc 1 proves it was dropped — kept, 95 would pass.
 gates_print 'CLAUDE_USAGE_WEEK_RESERVE_CMD=exit 7'
