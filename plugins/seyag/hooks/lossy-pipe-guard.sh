@@ -774,7 +774,7 @@ what it discarded.
 Truncation is blocked; SELECTION is not. Pipe into a predicate, or
 redirect to a file and read it whole:
 
-  bash tests/run-probes.sh -j 4 | grep -E '^(PASS|FAIL)'
+  pytest -q | grep -E '^(FAILED|ERROR)'
   pytest -q > "${CLAUDE_JOB_DIR:-/tmp}/suite-$$.out" 2>&1; rc=$?; cat "${CLAUDE_JOB_DIR:-/tmp}/suite-$$.out"; echo "rc=$rc"
 
 Or run the suite unfiltered. A project that does not want this family

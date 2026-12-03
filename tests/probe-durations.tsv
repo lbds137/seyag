@@ -24,6 +24,7 @@ plugins/seyag/hooks/handoff-pick-check.probe.sh	21.8
 plugins/seyag/hooks/launch-record.probe.sh	0.6
 plugins/seyag/hooks/lesson-claim-check.probe.sh	9.3
 plugins/seyag/hooks/live-checkout-guard.probe.sh	15.6
+plugins/seyag/hooks/local-suite-guard.probe.sh	10.6
 plugins/seyag/hooks/long-job-chain-guard.probe.sh	0.4
 plugins/seyag/hooks/lossy-pipe-guard.probe.sh	10.6
 plugins/seyag/hooks/memory-route-gate.probe.sh	2.6
