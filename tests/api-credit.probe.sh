@@ -81,6 +81,9 @@ lv() {
     SYG_CREDIT_LEDGER="$T/lv.jsonl" SYG_CREDIT_GRANTS="$T/g-live.json" SYG_CREDIT_NOW="$LNOW" \
     ANTHROPIC_ADMIN_API_KEY=fixture-admin-key SYG_CREDIT_ADMIN_URL="$CR" "$@" python3 -B "$AC" "${args[@]}"
 }
+# HMAC ident the live-cache key uses for a raw id on stdin (label must match
+# _CACHE_ID_KEY in bin/api-credit).
+cache_ident() { python3 -I -B -c 'import hmac,sys; print(hmac.new(b"seyag api-credit live-cache", sys.stdin.buffer.read(), "sha256").hexdigest())'; }
 fresh() { touch -d "${AD}T23:00:00Z" "$@"; }
 ab() { ac SYG_CREDIT_LEDGER="$T/anc/$1.jsonl" SYG_CREDIT_GRANTS="$T/g-abs.json" SYG_CREDIT_NOW="$2" -- "${@:3}"; }
 pv() { lv "$1" "${@:2}" SYG_CREDIT_LEDGER="$T/anc/pv.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=$PNOW; }
@@ -586,7 +589,7 @@ req=$(head -n 1 "$T/cr/hits.log")
   && ok "provider: request window [earliest live grant day, start of today), group_by description, x-api-key and anthropic-version headers" || bad "provider request: '$req'"
 cf="$T/cache-ok/claude-statusline/api-credit-live.json"
 if [ "$(hits)" = 1 ] && ! grep -q fixture-admin-key "$T/cr/argv.log" && ! grep -q fixture-admin-key "$cf" \
-  && [ "$(jq -r 'keys[0]' "$cf" | cut -d' ' -f1)" = "$(printf '%s' fixture-admin-key | python3 -I -B -c 'import hmac,sys; print(hmac.new(b"seyag api-credit live-cache", sys.stdin.buffer.read(), "sha256").hexdigest())')" ] \
+  && [ "$(jq -r 'keys[0]' "$cf" | cut -d' ' -f1)" = "$(printf '%s' fixture-admin-key | cache_ident)" ] \
   && { _pipe_out=$(grep -v "http://127.0.0.1:" "$T/cr/argv.log"); [ $? -le 1 ] && ! grep -q . <<<"$_pipe_out"; }; then
   ok "provider: one request (the statusline call reused the cache); key absent from curl argv and from the cache (cache key holds an HMAC of the id); every URL loopback"
 else bad "provider key hygiene: hits $(hits) / argv $(cat "$T/cr/argv.log") / cache $(cat "$cf")"; fi
@@ -618,7 +621,7 @@ phase_26b() {
 lv legacy balance --json > /dev/null
 okf="$T/cache-legacy/claude-statusline/api-credit-live.json"
 ck=$(jq -r 'keys[0]' "$okf"); rec=$(jq -c '.[keys[0]]' "$okf")
-want_hmac=$(printf '%s' fixture-admin-key | python3 -I -B -c 'import hmac,sys; print(hmac.new(b"seyag api-credit live-cache", sys.stdin.buffer.read(), "sha256").hexdigest())')
+want_hmac=$(printf '%s' fixture-admin-key | cache_ident)
 oldk=$(printf 'a%.0s' $(seq 64))" $(cut -d' ' -f2- <<< "$ck")"
 jq -c --arg k "$oldk" --argjson r "$rec" '{$k: $r}' "$okf" > "$okf.new" && mv "$okf.new" "$okf"
 : > "$T/cr/hits.log"; : > "$T/cr/argv.log"
@@ -1243,7 +1246,7 @@ ref_env=$(lv kref balance --json)
 b1=$(lv kcmd balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh")
 b2=$(lv kcmd balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
 kcf="$T/cache-kcmd/claude-statusline/api-credit-live.json"
-want_kid=$(printf 'cmd\0%s' "$T/key-ok.sh" | python3 -I -B -c 'import hmac,sys; print(hmac.new(b"seyag api-credit live-cache", sys.stdin.buffer.read(), "sha256").hexdigest())')
+want_kid=$(printf 'cmd\0%s' "$T/key-ok.sh" | cache_ident)
 if [ "$(jq -c '[.remaining_usd, .source]' <<< "$b1")" = "$(jq -c '[.remaining_usd, .source]' <<< "$ref_env")" ] \
   && [ "$(jq -c '[.remaining_usd, .source]' <<< "$b2")" = "$(jq -c '[.remaining_usd, .source]' <<< "$ref_env")" ] \
   && [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 1 ] \
