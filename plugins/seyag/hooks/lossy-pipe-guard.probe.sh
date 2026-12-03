@@ -706,7 +706,7 @@ SUITE_ERR=$(printf '%s' 'bash tests/run-probes.sh -j 4 | tail -30' \
   | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
   | "$HOOK" 2>&1 >/dev/null)
 if grep -qF "LOSSY PIPE GUARD — check-suite output truncated" <<<"$SUITE_ERR" \
-  && grep -qF "grep -E '^(PASS|FAIL)'" <<<"$SUITE_ERR" \
+  && grep -qF "grep -E '^(FAILED|ERROR)'" <<<"$SUITE_ERR" \
   && grep -qF "redirect to a file and read it whole" <<<"$SUITE_ERR" \
   && grep -qF 'pytest -q > "${CLAUDE_JOB_DIR:-/tmp}/suite-$$.out" 2>&1; rc=$?; cat "${CLAUDE_JOB_DIR:-/tmp}/suite-$$.out"; echo "rc=$rc"' <<<"$SUITE_ERR" \
   && ! grep -qF "&& cat" <<<"$SUITE_ERR" \

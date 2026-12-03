@@ -2582,7 +2582,8 @@ def unwrap_runners(argv):
     `info` holds: `runners` (names stripped, in order); `stdin` (True when the
     command's trailing arguments also come from stdin — xargs, or parallel
     without `:::`); `arg_file` (xargs/parallel `-a FILE`: they come from a
-    file); `chdir` (a runner changed the directory: `env -C`, `sudo -D`);
+    file); `chdir` (a runner changed the directory: `env -C`, `sudo -D`), with
+    `chdir_dir` (the directory that chdir flag named, when captured);
     `fanout` (xargs or parallel runs the command once per input); `watch_exec`
     (watch was given `-x`/`--exec`, so it runs argv directly instead of joining
     it into an `sh -c` string).
@@ -2594,8 +2595,8 @@ def unwrap_runners(argv):
     and trailing backticks on the outer words are stripped: this reads
     delimiters `_tokens` leaves glued, and bash's own argv has none.
     """
-    info = {"runners": [], "stdin": False, "arg_file": False, "chdir": False, "fanout": False,
-            "watch_exec": False}
+    info = {"runners": [], "stdin": False, "arg_file": False, "chdir": False, "chdir_dir": None,
+            "fanout": False, "watch_exec": False}
     argv = strip_backtick_glue(argv)
     while argv:
         if _REDIRECT_OPERATOR.match(argv[0]):
@@ -2637,6 +2638,8 @@ def unwrap_runners(argv):
                 value = flag.split("=", 1)[1] if has_value else None
                 if takes and not has_value and argv:
                     value = argv.pop(0)
+                if key in chdirs and value is not None:
+                    info["chdir_dir"] = value
                 if key == "--split-string" and value is not None:
                     argv = [w for w in _words(value) if w is not None] + argv
                 continue
@@ -2652,6 +2655,8 @@ def unwrap_runners(argv):
                 value = argv.pop(0)
             elif short in short_values and len(flag) > 2:
                 value = flag[2:]
+            if short in chdirs and value is not None:
+                info["chdir_dir"] = value
             if name == "env" and short == "-S" and value is not None:
                 argv = [w for w in _words(value) if w is not None] + argv
         if name == "timeout" and argv:
