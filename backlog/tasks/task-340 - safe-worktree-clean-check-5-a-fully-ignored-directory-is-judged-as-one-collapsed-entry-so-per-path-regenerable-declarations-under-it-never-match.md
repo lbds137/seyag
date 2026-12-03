@@ -4,13 +4,26 @@ title: >-
   safe-worktree-clean check 5: a fully-ignored directory is judged as one
   collapsed entry, so per-path regenerable declarations under it never match
 status: To Do
-assignee: []
+assignee:
+  - Seyag
 created_date: '2026-12-03T16:51:00Z'
-labels: []
+labels:
+  - bin
+  - tests
 dependencies: []
-priority: medium
+priority: high
 ordinal: 340000
 ---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Owner ruling via Deck (AskUserQuestion 12-03 ~12:07 EST): Seyag owns it; machloket
+TASK-181 resumes its own queue and re-proves once this lands. Raised to high by the same
+ruling (it blocks machloket TASK-181): when the release carrying the fix ships, Seyag
+messages Machloket Server with that release. Unit assigned to whichever Seyag lane frees
+first — lane A took it (B mid-unit, 12-03 12:0x).
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
