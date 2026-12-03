@@ -96,7 +96,7 @@
 # the env's list, and EVERY target of the command must be covered. For a gist
 # (no repo target) any non-empty env value unblocks. No other unblock exists,
 # by design — a gate is satisfied or escalated; the owner can always run the
-# command herself (`!` where supported, or in a separate terminal). Known publish paths the gate does NOT see are
+# command themselves (`!` where supported, or in a separate terminal). Known publish paths the gate does NOT see are
 # listed under KNOWN GAPS below.
 #
 # KNOWN GAPS (accepted, not fixed here):
@@ -969,7 +969,7 @@ fi
 if [ "$CREATE_UNRES" = 1 ] && [ "$OTHER_UNRES" = 0 ] && [ -z "$SLUGS" ] && [ "$GIST" = 0 ]; then
 echo "blocked: $KIND would make $DISPLAYS public. Run the going-public checklist (seyag:going-public) for it first."
 else
-echo "blocked: $KIND would make $DISPLAYS public. Run the going-public checklist (seyag:going-public) for it first; on pass set SYG_PUBLISH_CHECKED=$SLUG_HINT (colon-list ok; any non-empty value for a gist) (it is read from the session's environment at start: the owner restarts the session with it exported, or runs the command herself with \`!\`)."
+echo "blocked: $KIND would make $DISPLAYS public. Run the going-public checklist (seyag:going-public) for it first; on pass set SYG_PUBLISH_CHECKED=$SLUG_HINT (colon-list ok; any non-empty value for a gist) (it is read from the session's environment at start: the owner restarts the session with it exported, or runs the command themselves with \`!\`)."
 fi
 if [ "$CREATE_UNRES" = 1 ]; then
 cat <<'EOF'

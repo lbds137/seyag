@@ -38,7 +38,7 @@ The recommendation is one line with its numbers, and it ends the turn as a block
 
 > Next unit "<name>" is <class>; <why the cheaper lane would be clearly worse, or suffices>. Meter: week <N>% (wind-down <threshold>). Recommend `/clear` then `/model <lane's model, from the memory>`; handoff written.
 
-Then stop. The owner types `/model`; a session never switches itself. If she declines, that is session state: don't re-raise it in this session unless the unit class changes or the meter crosses the wind-down threshold.
+Then stop. The owner types `/model`; a session never switches itself. If the owner declines, that is session state: don't re-raise it in this session unless the unit class changes or the meter crosses the wind-down threshold.
 
 ## After a switch
 

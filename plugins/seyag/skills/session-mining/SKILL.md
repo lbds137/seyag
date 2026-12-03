@@ -5,7 +5,7 @@ description: 'Extract learnings from Claude Code session logs across every proje
 
 # Session Mining: extracting learnings
 
-Extracts learnings from session JSONLs and turns them into structure. Learnings come from three sources: wins worth repeating, misses and friction worth preventing, and procedures worth automating. The three lenses read for them: the OWNER lens reads user turns for friction and for choices she endorsed; the AGENT lens reads the assistant's own record for moves that worked and for misses nobody remarked on; the PROCEDURE lens reads for repeated manual work that is tedious and automatable. A friction-only run produces a refit that dismantles what was working; a positives-only run papers over misses. So every run carries all three lenses, and every learning, win or miss, ends with a disposition. The pipeline is **extract → mine → synthesize → operationalize**. The deliverable is the structural fix at the end, never the report (core rules § Fix recurring failures structurally).
+Extracts learnings from session JSONLs and turns them into structure. Learnings come from three sources: wins worth repeating, misses and friction worth preventing, and procedures worth automating. The three lenses read for them: the OWNER lens reads user turns for friction and for choices the owner endorsed; the AGENT lens reads the assistant's own record for moves that worked and for misses nobody remarked on; the PROCEDURE lens reads for repeated manual work that is tedious and automatable. A friction-only run produces a refit that dismantles what was working; a positives-only run papers over misses. So every run carries all three lenses, and every learning, win or miss, ends with a disposition. The pipeline is **extract → mine → synthesize → operationalize**. The deliverable is the structural fix at the end, never the report (core rules § Fix recurring failures structurally).
 
 ## When to run
 
@@ -27,7 +27,7 @@ Session logs live per project folder under `~/.claude/projects/<slug>/`, where t
 
 Tzurot's slug already holds a long mining history in this layout; its `reports/README.md` is authoritative for dispositions and guard ledgers there (mined ranges live in the machine-wide ledger — `session-log ledger`). Slugs under `-tmp*` are scratchpad sessions, usually noise.
 
-The owner's claude.ai export archive (`~/Documents/claude-session-archive/cse_*.jsonl`, written by dev-docs' export script — which she runs herself in the page console — and its splitter) holds cloud sessions and history older than the local ~30-day window. `session-log` reads it as a second source, local transcripts winning on overlap by event uuid; `session-extract` reads its files directly (same line shape), but events lacking `timestamp` fall outside a `--since` filter (confirmed: with `--since` every block count on such a file drops to 0), so extract archive files without `--since`. Mark archive ranges with the `cse_` id.
+The owner's claude.ai export archive (`~/Documents/claude-session-archive/cse_*.jsonl`, written by dev-docs' export script — which the owner runs in the page console — and its splitter) holds cloud sessions and history older than the local ~30-day window. `session-log` reads it as a second source, local transcripts winning on overlap by event uuid; `session-extract` reads its files directly (same line shape), but events lacking `timestamp` fall outside a `--since` filter (confirmed: with `--since` every block count on such a file drops to 0), so extract archive files without `--since`. Mark archive ranges with the `cse_` id.
 
 **Privacy boundary:** extracts and reports hold verbatim user quotes and session content. They are machine-local working material: never commit them, reference them from a tracked doc, or paste them into PR bodies or commit messages. Only the operationalized outcomes (a rule line, a skill step, a hook) enter a repo, carrying the invariant without the archaeology. Session ids are secrets.
 
@@ -95,7 +95,7 @@ Mining a delta costs one agent per corpus file per lens: two per session plus on
 | PREFERENCE | A durable working-style preference |
 | DECISION | An owner directive that should be durable session state |
 | RATIFIED | Owner endorses a behavior in so many words, or accepts a non-obvious recommendation unchanged |
-| TEDIUM | Owner does, or asks the agent for, the same multi-step manual work again (a request matching an earlier one, or manual steps she reports doing herself) |
+| TEDIUM | Owner does, or asks the agent for, the same multi-step manual work again (a request matching an earlier one, or manual steps the owner reports doing) |
 
 Per item: `#` · timestamp · **verbatim quote** (never paraphrase; mark compaction-recovered quotes `[via summary]`) · 1-2 sentences of context · **Before?** (seen earlier in this corpus, with the tell, such as the owner's own "again"). Trailing sections: `RECURRING WITHIN THIS FILE` (2+ hits) and `TOP 10 LOAD-BEARING QUOTES`.
 
