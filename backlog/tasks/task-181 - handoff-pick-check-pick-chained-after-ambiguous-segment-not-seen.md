@@ -5,9 +5,9 @@ title: >-
   seen (false block)
 status: In Progress
 assignee:
-  - seyag-a
+  - Seyag
 created_date: '2026-11-25T19:20:00Z'
-updated_date: '2026-12-03T08:11:00Z'
+updated_date: '2026-12-03T12:58:00Z'
 labels:
   - hooks
   - stop-gate

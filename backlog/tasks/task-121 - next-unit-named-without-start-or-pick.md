@@ -5,9 +5,9 @@ title: >-
   (deferred, measure-only)
 status: In Progress
 assignee:
-  - seyag-a
+  - Seyag
 created_date: '2026-11-23T14:28:00Z'
-updated_date: '2026-12-03T08:11:00Z'
+updated_date: '2026-12-03T12:58:00Z'
 labels:
   - hooks
   - stop-gate
