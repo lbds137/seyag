@@ -1,9 +1,13 @@
 ---
 id: TASK-181
-title: 'handoff-pick-check: a pick chained after an ambiguous command segment is not seen (false block)'
-status: To Do
-assignee: []
+title: >-
+  handoff-pick-check: a pick chained after an ambiguous command segment is not
+  seen (false block)
+status: In Progress
+assignee:
+  - seyag-a
 created_date: '2026-11-25T19:20:00Z'
+updated_date: '2026-12-03T08:11:00Z'
 labels:
   - hooks
   - stop-gate

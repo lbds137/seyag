@@ -1,9 +1,13 @@
 ---
 id: TASK-108
-title: 'handoff-pick-check: SYG_HANDOFF_CMDS matches a command that only mentions the pattern'
-status: To Do
-assignee: []
+title: >-
+  handoff-pick-check: SYG_HANDOFF_CMDS matches a command that only mentions the
+  pattern
+status: In Progress
+assignee:
+  - seyag-a
 created_date: '2026-11-23T03:00:00Z'
+updated_date: '2026-12-03T08:11:00Z'
 labels:
   - hooks
 dependencies: []

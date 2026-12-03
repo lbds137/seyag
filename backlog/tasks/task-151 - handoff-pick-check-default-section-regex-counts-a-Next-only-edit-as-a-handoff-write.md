@@ -3,9 +3,11 @@ id: TASK-151
 title: >-
   handoff-pick-check: default section regex counts a ## Next-only edit as a
   handoff write
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag-a
 created_date: '2026-11-25T02:10:00Z'
+updated_date: '2026-12-03T08:11:00Z'
 labels:
   - hooks
 dependencies: []

@@ -1,11 +1,13 @@
 ---
 id: TASK-121
-title: 'handoff-pick-check part 2b: the "X is next, nothing started" trigger (deferred, measure-only)'
-status: To Do
+title: >-
+  handoff-pick-check part 2b: the "X is next, nothing started" trigger
+  (deferred, measure-only)
+status: In Progress
 assignee:
-  - Seyag
+  - seyag-a
 created_date: '2026-11-23T14:28:00Z'
-updated_date: '2026-11-28T04:45:00Z'
+updated_date: '2026-12-03T08:11:00Z'
 labels:
   - hooks
   - stop-gate

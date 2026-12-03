@@ -3,9 +3,11 @@ id: TASK-271
 title: >-
   handoff-pick-check: LAM-absent closing fallback reads mid-turn text before the
   last tool call
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag-a
 created_date: '2026-11-28T08:00:00Z'
+updated_date: '2026-12-03T08:11:00Z'
 labels:
   - hooks
 dependencies: []
