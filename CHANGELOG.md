@@ -7,6 +7,13 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ### Features
 - **python-heredoc-edit-guard:** catch a script file written then run — a heredoc/redirect writing a .py/.mjs/.js/.cjs/.pl file that an interpreter runs later in the same command now goes through the read-modify-write check on the heredoc body, and a later-command interpreter run of an existing `/tmp`/`$TMPDIR` script is checked on its file content (fd handoff, 262144-byte cap, fail-open); same-command-written paths are skipped so a stale disk file cannot block, `$TMPDIR`/`${TMPDIR}` literals expand when TMPDIR is set, the extraction helper builds lazily so ordinary commands pay no fork, and the probe gained hermetic fixture paths plus the new shapes (74 rows) (#551)
 
+### Improvements
+- **implementer contract:** never `git worktree add`/`git worktree remove` — worktree creation and removal are the driver's job, and the delegation step-0 block's stop on a missing or mismatched unit worktree is a report, not something to fix in the tree (TASK-326 forward) (#548)
+
+### Tests
+- **delegation-step0 probe:** pin the pipe-early-exit lint conformance hermetically, so the block's early-exit contract stays pinned independent of any repo layout (TASK-326) (#550)
+- **probe-durations.tsv:** refresh from a serial cloud run — 149 rows, serial total 1951s → 1307s (−33%), `--shard` balancing now weights by cloud-VM-proven numbers (ft8) (#549)
+
 ## 0.3.261 - 2026-12-02
 
 ### Improvements
