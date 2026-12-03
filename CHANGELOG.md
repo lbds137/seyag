@@ -8,6 +8,8 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **doc-lint:** owner-narration scan for tracked `*.md` (TASK-342 part B) — word-bounded gendered pronouns including self-forms per line, `path:line:word` findings with a summary count; built-in excludes (CHANGELOG*, backlog/**, tests/**, CLAUDE.md, generated-marker first-5-lines); `SYG_DOC_LINT_EXCLUDES` adds globs, `SYG_DOC_LINT=0` disables; listing failures and NUL-bearing files exit 2 so a scan that could not see never passes silently (#574)
 
 ### Improvements
+- **claude-usage:** a pre-tap burn pair waives the z.ai `--ok` 5h gate (TASK-339) — the burn-pair reading anchors on the last tap instead, and the gates-file mention of the pre-tap LANE knob is allowlisted in config-env (r1) (#571)
+- **claude-usage:** the pre-tap token renders as ISO or the raw epoch rather than failing on either shape (TASK-339 round 2) (#571)
 - **rules:** the always-loaded rules, README and six skill docs address a generic reader instead of narrating a specific person (TASK-342 part A) — gendered pronouns 81 → 0 across the in-scope set (README, core.md, skills, publish-gate hook pair); the public-docs writing standard (voice, scope, portability, redirect) ships in going-public; review-round restorations of four meanings the rewrite dropped: "not a stopping point", "both", a generic git-remotes secrets example (the vendor webhook example stays dropped), and voice-dictated wording (#573)
 
 ### Tests
