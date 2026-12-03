@@ -48,10 +48,12 @@
 #   PostToolUse follow-up).
 # - Every other tool_name, including unknown ones, is blocked.
 #
-# Known bound: the armed/cleared decision compares marker mtimes, so on a
-# filesystem with 1-second mtime granularity a done marker written within the
-# same second as the armed marker can read as not-newer (ns-granularity
-# timestamps on modern Linux tmpfs/ext4, the real environment, do not).
+# Known bound: the armed/cleared decision compares marker mtimes, and two
+# rapid writes can land identical mtime stamps (one kernel tick) that read as
+# not-newer — a done marker tied with the armed marker leaves the gate armed
+# (the probe stamps its markers out-of-band to keep the ordering strict; a
+# production handoff write in the same kernel tick as the armed marker would
+# re-block once — TASK-338: compare the markers' content epochs instead).
 #
 # Fail-open everywhere: no jq, no session_id or tool_name in the payload, a
 # state dir that is not this user's, an unparsable payload — exit 0. A gate

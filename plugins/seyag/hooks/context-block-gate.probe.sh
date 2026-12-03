@@ -287,7 +287,11 @@ assert_no_done "tilde-pattern write" "paths3"
 
 # ---- Case 9: done marker newer than armed lifts the gate ----------------------
 arm cleared
-arm cleared2 && touch "$(done_file cleared2)"
+# Deterministic lift: two rapid writes can land identical mtime stamps (one
+# kernel tick), and an equal stamp reads as not-newer, so a natural arm+touch
+# ties and reddens this row. Stamp done ahead instead.
+arm cleared2
+touch -d 'now + 1 hour' "$(done_file cleared2)"
 run_gate cleared2 Bash "$RMJSON"
 assert_allow "done marker newer than armed: gate lifted"
 
