@@ -1,0 +1,237 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-extract
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+FAIL  config-env (exit 1)
+      === config-env probe ===
+      ok: (a) no files: exit 0, empty stderr, no vars exported
+      ok: (b) user file sets a knob (both key forms) with env unset
+      ok: (c) env set to empty wins over the file
+      ok: (d) project overwrites user for the same key (literal-string form)
+      ok: (e) unknown key warns exactly once; valid keys still applied
+      ok: (e2) unknown key in a section warns with the dotted path
+      ok: (f) malformed/unsupported battery: one warning per line, exit 0, good lines applied
+      ok: (f2) L1 multiline-string opener skips body lines to closing delimiter (mid-file, EOF, single-line)
+      ok: (f2d) unknown-key multiline opener warns once, skips body (SYG_ENABLE=UNSET), resumes after closer
+      ok: (f2e) project-scope path-knob multiline opener emits multiline warning and skips body (SYG_CLOCK_STAMP_HINT=UNSET)
+      ok: (g) SYG_CONFIG=0 ignores the files silently
+      ok: (h) harness-owned name refused with the unknown-key warning; CLAUDE_USAGE_WEEK_RESERVE applies
+      ok: (i1) a _CMD key applies from user scope
+      ok: (i2) a _CMD key is refused from project scope with the exact warning
+      ok: (i3a) SYG_CROSS_REVIEW_CMD applies from user scope
+      ok: (i3b) SYG_CROSS_REVIEW_CMD is refused from project scope with the exact warning
+      ok: (j) loader skip list == knobs.tsv user rows ∩ SCAN_EXACT_NAMES (8 names)
+      ok: (k1) run.sh passes the config value to the hook's env
+      ok: (k2) run.sh control: no config file, nothing injected, stderr empty
+      ok: (l1) claude-usage --posture shows the config's week reserve (61)
+      ok: (l2) claude-usage control: no config file, default reserve 75, stderr empty
+      ok: (m) booleans: true exports 1, false exports 0
+      ok: (n1) an unreadable config file warns once and is skipped
+      ok: (n2) an unreadable knobs.tsv warns once and the load is skipped
+      ok: (o1a) event mode kills a hook past the config-set SYG_EVENT_HOOK_TIMEOUT (marker absent, fail-open exit 0)
+      ok: (o1b) control: a generous config timeout lets the hook finish and block
+      ok: (o2a) config-set SYG_PROFILE=bare skips the hook (component outside the profile)
+      ok: (o2b) control: a config profile including the component runs the hook
+      ok: (o3) duplicate section: new message byte-exact, keys merge, first value per key wins
+      ok: (o4) a top-level dotted key applies (claude_usage.week_reserve = 61)
+      ok: (o5) every 'invoked by' user knob is project-refused (positive control: SEYAG_KEYS_BIN SYG_STATUSLINE_ZAI_USAGE )
+      ok: (o6) SYG_STATUSLINE_ZAI_USAGE refused from project scope with the exact warning
+      ok: (p) path knobs refused from project scope (top-level and sectioned) and allowed from user scope
+      ok: (p2) host knobs refused from project scope (top-level and sectioned) and allowed from user scope
+      ok: (p2b) SYG_FAIL_CLOSED_HOOKS refused from project scope (host knob) and allowed from user scope
+      ok: (q) envonly knob refused from both user and project config files
+      FAIL: (r) flags coverage: r1=[missing-path:CLAUDE_USAGE_PRE_TAP_BURN_LANE] r2=[] r3=[] r4=[]
+      ok: (s) content-free raw warnings (=-less line, invalid section, invalid key) and 40-char bounded unknown-key name echo
+      ok: (s2) M4 invalid section header resets the section so subsequent keys do not inherit it
+      ok: (s3) symlinked project config emits content-free warnings (zero file bytes on stderr, rc 0)
+      ok: (s3b) symlinked .claude directory resolving outside the project emits content-free warnings (zero file bytes on stderr, rc 0)
+      ok: (s4) regular project file keeps the 40-char bounded unknown-key echo for padded-base64 and JWT lines
+      ok: (u) L4 numeric-shaped bare tokens (+5, 1e3) emit the dedicated number-form warning
+      ok: (v) L3b tab-less row and 5-field user row warn once; 6-field, 5-field internal, comment and blank rows stay silent
+      ok: (w) parity valid (user): same exports (5 names), byte-equal stderr (174 bytes)
+      ok: (w) parity valid (project): same exports (5 names), byte-equal stderr (170 bytes)
+      ok: (w) parity refuse (user): same exports (7 names), byte-equal stderr (489 bytes)
+      ok: (w) parity refuse (project): same exports (4 names), byte-equal stderr (952 bytes)
+      ok: (w) parity malformed (user): same exports (5 names), byte-equal stderr (1693 bytes)
+      ok: (w) parity malformed (project): same exports (5 names), byte-equal stderr (1649 bytes)
+      ok: (w) parity multiline (user): same exports (5 names), byte-equal stderr (755 bytes)
+      ok: (w) parity multiline_eof (project): same exports (5 names), byte-equal stderr (296 bytes)
+      ok: (w) parity duplicates (user): same exports (5 names), byte-equal stderr (613 bytes)
+      ok: (w) parity numbers (project): same exports (6 names), byte-equal stderr (262 bytes)
+      ok: (w) parity escapes (user): same exports (6 names), byte-equal stderr (139 bytes)
+      ok: (w) parity trailing (project): same exports (6 names), byte-equal stderr (284 bytes)
+      ok: (w) parity bad_section (user): same exports (5 names), byte-equal stderr (288 bytes)
+      ok: (w) parity crlf (user): same exports (6 names), byte-equal stderr (0 bytes)
+      ok: (w) parity long_name (user): same exports (4 names), byte-equal stderr (199 bytes)
+      ok: (w) parity ctrl (user): same exports (5 names), byte-equal stderr (116 bytes)
+      ok: (w) parity no_newline (user): same exports (5 names), byte-equal stderr (0 bytes)
+      ok: (w) parity empty_val (project): same exports (5 names), byte-equal stderr (132 bytes)
+      ok: (w) parity dotted (user): same exports (4 names), byte-equal stderr (156 bytes)
+      ok: (w) parity foreign (project): same exports (5 names), byte-equal stderr (2442 bytes)
+      ok: (w) parity sys_config_off (user): same exports (5 names), byte-equal stderr (0 bytes)
+      ok: (w) parity nul (user): same exports (5 names), byte-equal stderr (146 bytes)
+      ok: (w) parity secure (project): same exports (4 names), byte-equal stderr (810 bytes)
+      ok: (w) parity secure (user): same exports (9 names), byte-equal stderr (0 bytes)
+      ok: (w) NUL in a value: both loaders warn unterminated and still export SYG_ENABLE=1
+      ok: (w) security-material knobs: project file refused, user file exports all five
+      ok: (w) parity wt_secure (project): same exports (4 names), byte-equal stderr (172 bytes)
+      ok: (w) parity wt_secure (user): same exports (5 names), byte-equal stderr (0 bytes)
+      ok: (w) worktree project-secure knob (syg_worktree_branch_re): project file refused, user file exported
+      ok: (w) parity wt_elig_secure (project): same exports (4 names), byte-equal stderr (184 bytes)
+      ok: (w) parity wt_elig_secure (user): same exports (5 names), byte-equal stderr (0 bytes)
+      ok: (w) worktree project-secure knob (syg_worktree_eligible_reasons): project file refused, user file exported
+      ok: (w) harness and project-exec lists equal in config-env.sh and config_env.py
+      ok: (w) every python bin in bin/ has the -I -B shebang and calls config_env.syg_config_env (exempt: change-class )
+      ok: (w2) every bash bin in bin/ reading user knobs calls syg_config_env (27 bins)
+      ok: (x) _syg_cfg_load byte-identical across gate-lock/gate-sandbox/worker-sandbox/long-job/shellcheck-gate after per-bin normalization; wiring pins hold; suite-time snapshots _CALLER_ENV
+      
+      FAILED (1 failure(s))
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  delegation-step0
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+PASS  lines-check
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+150 passed, 1 failed (of 151)
