@@ -43,8 +43,10 @@
 # a known selector flag (`--class`, `--shard`, `--only`, `--filter`, `--grep`,
 # `--for-diff`) or a no-op flag (`-h`, `--help`, `--dry-run`, `--list`);
 # value-taking non-selectors (`-j 4`, `--timeout 30`) are consumed and leave
-# the run full; any command in a repo without the adoption marker; the cloud
-# entry point itself.
+# the run full; an informational mention (`type`/`which`, or
+# `command`/`builtin` reporting with `-v`/`-V` — otherwise they run what
+# follows and are judged); any command in a repo without the adoption marker;
+# the cloud entry point itself.
 #
 # RUNNERS: `tests/run` and `tests/run-probes.sh` by default; SYG_LOCAL_SUITE_RUNNERS
 # names extra runner paths (repo-root-relative or absolute, colon- or comma-
@@ -123,9 +125,12 @@ case "$CMD" in *SYG_ALLOW_LOCAL_FULL_SUITE*) exit 0 ;; esac
 # SYG_LOCAL_SUITE_RUNNERS names join the default token, so the shortcut
 # survives the knob; a command mentioning none of them exits 0 before python.
 hit=
+# Knob entries are matched literally: no pathname expansion against the cwd.
+set -f
 for t in tests/run $(printf %s "${SYG_LOCAL_SUITE_RUNNERS:-}" | tr ',:' '  '); do
   case "$CMD" in *"$t"*) hit=1; break ;; esac
 done
+set +f
 [ -n "$hit" ] || exit 0
 
 CWD=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || CWD=""
@@ -162,7 +167,8 @@ JOB_WRAPPERS.update(w for w in re.split(r"[:,\s]+",
 # strings are the walker's job and are not stripped.
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "source", "."}
 # Informational commands: they report on the runner, they do not run it.
-INFO_CMDS = {"command", "builtin", "type", "which"}
+# (`command`/`builtin` are pass-through prefixes, stripped in judge.)
+INFO_CMDS = {"type", "which"}
 # A subset selection: any of these makes the run not-full.
 SELECTORS = {"--class", "--shard", "--only", "--filter", "--grep", "--for-diff"}
 # No-op flags: the runner would not run the suite at all.
@@ -242,6 +248,15 @@ def full_run(words):
 def judge(argv, state, ctx):
     if not argv:
         return
+    # `command`/`builtin` run what follows unless reporting (-v/-V): strip
+    # them and judge the rest; bare, or before -v/-V, they are informational.
+    while argv and argv[0].rsplit("/", 1)[-1] in ("command", "builtin"):
+        if len(argv) > 1 and argv[1] in ("-v", "-V"):
+            return
+        argv = argv[1:]
+    if not argv:
+        return
+    # type/which report on their argument in any form; they never run it.
     if argv[0].rsplit("/", 1)[-1] in INFO_CMDS:
         return
     unwrapped, info = unwrap_runners(argv)
@@ -259,8 +274,9 @@ def judge(argv, state, ctx):
         i = 0
         while i < len(rest) and rest[i].startswith("-") and rest[i] != "-":
             # --env NAME and other value-taking wrapper options are skipped
-            # with their value; every unknown option consumes one word too
-            # (conservative: an unknown value would become the subcommand).
+            # with their value; an unknown option consumes only itself, so if
+            # it takes a value that value lands where `run` is expected, the
+            # wrapper is not judged, and the hook fails open.
             i += 2 if rest[i] in ("--env", "--nice", "--min-mb", "--wait-mem",
                                   "--wait-cpu", "--mem-max") else 1
         if i >= len(rest) or rest[i] != "run":
@@ -375,7 +391,7 @@ $RESULT
 This repo adopted cloud-first tests (.claude/cloud/suite.md): the full suite runs on the repo's cloud runner, not here.
   run the suite through this repo's cloud entry point (see .claude/cloud/suite.md)
   a green run there becomes the push-gate stamp
-Single probes stay local: run the probe file directly, or through the runner's subset selection (--class/--shard-style).
+Single probes stay local: run the probe file directly, or through the runner's subset selection (--shard-style).
 If the cloud lane is down, prefix the command with SYG_ALLOW_LOCAL_FULL_SUITE=1
 (behind a job runner, pass the bare name through, e.g. its --env flag:
 RUNNER run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- …).

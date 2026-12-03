@@ -239,11 +239,7 @@ The prompt hooks keep one small state file per session in `/tmp/claude-<uid>/` (
 
 ## Tests
 
-```bash
-tests/run-probes.sh -j 4
-```
-
-`--shard I/N` runs one slice of the suite (CI splits it this way, balanced by `tests/probe-durations.tsv`), and `--durations-out FILE` refreshes that table from a full passing run, e.g. with `-j 1`.
+The suite runs through `.claude/cloud/suite.md`: a recorded green run there is the gate, and local full runs are refused by `local-suite-guard` in this adopted repo (`SYG_ALLOW_LOCAL_FULL_SUITE=1` bypasses the guard for a cloud outage). Single probes stay local (run the probe file directly). `--shard I/N` runs one slice of the suite (CI splits it this way, balanced by `tests/probe-durations.tsv`, which `--durations-out FILE` refreshes from a full cloud run or a bypassed local run).
 
 `tests/replay-hook.sh <hook-name> [--since N]` replays one Bash-matching hook against the Bash commands recorded in local Claude Code session logs and reports what it would have blocked, without changing anything. `tests/replay-stop-hook.sh <hook-name> [--since N]` does the same for a Stop hook: it rebuilds the transcript as it stood at every turn end and reports which turn ends the hook would have blocked, next to the blocks the logs actually record.
 
