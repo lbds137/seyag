@@ -118,8 +118,8 @@ SYG_DISPATCH_ACK_FILE	internal	guards	/tmp/claude-<uid>/dispatch-posture-ack	Tes
 SYG_DISPATCH_SPEC_INLINE	user	guards	0	Set to 1 to require a ## Premise ledger section on inline isolation: "worktree" Agent prompts.	-
 SYG_DISPATCH_SPEC_RE	user	guards	[A-Za-z0-9._~/-]*\.claude/dispatch/[A-Za-z0-9._-]+\.md	Extended regex extracting the spec file path from Agent prompts in dispatch-spec-ledger-gate.	-
 SYG_DISPATCH_SRC_RE	user	guards	unset	Extended regex of source paths opting in dispatch-posture-gate to block >5-line inline edits.	-
-SYG_DOC_LINT	user	misc	unset	Set to 0 to disable doc-lint (the owner-narration check over a repo's tracked *.md); unset or any other value keeps it on.	envonly
-SYG_DOC_LINT_EXCLUDES	user	misc	unset	Whitespace-separated glob patterns (matched against repo-relative paths) added to doc-lint's built-in excludes (CHANGELOG*, backlog/**, tests/**, CLAUDE.md, generated-marker files).	envonly
+SYG_DOC_LINT	user	misc	unset	Set to 0 to disable doc-lint (the owner-narration check over a repo's tracked *.md); unset or any other value keeps it on. Environment only (not config.toml).	envonly
+SYG_DOC_LINT_EXCLUDES	user	misc	unset	Whitespace-separated glob patterns (matched against repo-relative paths) added to doc-lint's built-in excludes (CHANGELOG*, backlog/**, tests/**, CLAUDE.md, generated-marker files). Environment only (not config.toml).	envonly
 SYG_DRIVER_CLONE_PROJECTS	user	session	`$HOME/Projects`	Directory holding the base checkout and the lane clone: driver-clone creates the clone there, driver-retire retires it.	path
 SYG_DRIVER_CLONE_ROLE_BIN	internal	misc	prose:the claude-role beside driver-clone	Test seam: the claude-role binary driver-clone calls to file the folder-trust bullet.	-
 SYG_DRIVER_CLONE_START_HINT	user	session	prose:start a session in the clone	Text driver-clone prints after "then:" as the last step once the lane exists.	-
