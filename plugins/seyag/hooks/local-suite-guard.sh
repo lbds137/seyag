@@ -8,8 +8,8 @@
 # through the repo's cloud entry point (see .claude/cloud/suite.md; a green
 # run there becomes the push-gate stamp), and the local machine stops loading
 # for nothing. Single probes stay local by design, and a cloud VM session is
-# exempt (CLAUDE_CODE_REMOTE=true, the repo's established cloud-session
-# signal): the ruling bans LOCAL suite loading, so the cloud VM's own suite
+# exempt (CLAUDE_CODE_REMOTE=true, Claude Code's cloud-session environment
+# variable): the ruling bans LOCAL suite loading, so the cloud VM's own suite
 # launch must not block itself.
 #
 # WHAT IT BLOCKS (exit 2, message on stderr), per command:
@@ -35,13 +35,16 @@
 #     word reads as the payload's runner with nothing named after it), and
 #     a runner inside one payload word (a `bash -c` string the lexer
 #     cannot open), judged as text against the wrapper's own cwd.
-#     Wrappers: `long-job` by default — seyag's own job runner;
-#     extend with SYG_LOCAL_SUITE_JOB_WRAPPERS (e.g. a repo's own job runner).
+#     Wrappers: `long-job` by default — seyag's own job runner — plus the
+#     basename of SYG_LONG_JOB_CMD's first word (the alias lossy-pipe-guard
+#     and long-job-chain-guard already refuse); extend with
+#     SYG_LOCAL_SUITE_JOB_WRAPPERS (e.g. a repo's own job runner).
 #
-# ALLOWED: the runner WITH probe names or globs (`tests/run fleet-check`,
-# `tests/run 'cloud-*'`) — the local single-probe canary; a SUBSET selection —
+# ALLOWED: the runner WITH probe names or globs (`tests/run probe-a`,
+# `tests/run 'probe-*'`) — the local single-probe canary; a SUBSET selection —
 # a known selector flag (`--class`, `--shard`, `--only`, `--filter`, `--grep`,
-# `--for-diff`) or a no-op flag (`-h`, `--help`, `--dry-run`, `--list`);
+# `--for-diff`; a `--shard` whose two numbers are equal is the exception —
+# `--shard 1/1` selects the whole suite and reads as a full run) or a no-op flag (`-h`, `--help`, `--dry-run`, `--list`);
 # value-taking non-selectors (`-j 4`, `--timeout 30`) are consumed and leave
 # the run full; an informational mention (`type`/`which`, or
 # `command`/`builtin` reporting with `-v`/`-V` — otherwise they run what
@@ -91,9 +94,8 @@
 #   - names fed to the runner on stdin (`… | xargs tests/run`) are judged as
 #     a full run: the stdin words are not lexed;
 #   - `cd tests && ./run` (a runner the list does not name under another
-#     path), a glob-only selection that still runs everything
-#     (`tests/run '*'`), and `--shard 1/1` (a subset flag whose value is
-#     the whole suite) each read as a named canary / subset;
+#     path) and a glob-only selection that still runs everything
+#     (`tests/run '*'`) read as a named canary / subset;
 #   - job-runner-shaped wrappers other than the wrapper list's names, wrapper
 #     scripts and child processes running the suite out of sight of the
 #     command text, suite invocations inside `script -c` / `flock -c` /
@@ -117,9 +119,10 @@ CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || CMD=""
 case "$CMD" in *SYG_ALLOW_LOCAL_FULL_SUITE*) exit 0 ;; esac
 # Cloud sessions are exempt: the ruling bans LOCAL suite loading, and the
 # cloud VM's own suite launch (which loads this plugin like any session)
-# must not block itself. CLAUDE_CODE_REMOTE=true is the repo's established
-# cloud-session signal (.claude/cloud/setup.sh refuses without it;
-# .claude/hooks/cloud-gate.sh no-ops without it).
+# must not block itself. CLAUDE_CODE_REMOTE=true is Claude Code's
+# cloud-session environment variable (set in Claude Code cloud/remote
+# sessions); the plugin loads in repos with no cloud setup of their own, so
+# the signal is read from the environment, never from a repo file.
 [ "${CLAUDE_CODE_REMOTE:-}" = true ] && exit 0
 # Cheap prefilter: nothing to judge without a runner mention. The runners
 # SYG_LOCAL_SUITE_RUNNERS names join the default token, so the shortcut
@@ -158,8 +161,14 @@ RUNNERS = ["tests/run", "tests/run-probes.sh"]
 RUNNERS += [w for w in re.split(r"[:,]", os.environ.get("SYG_LOCAL_SUITE_RUNNERS")
                                 or "") if w]
 
-# Job runners whose `run` payload is judged as text; the env knob extends.
+# Job runners whose `run` payload is judged as text: long-job by default,
+# plus the basename of SYG_LONG_JOB_CMD's first word (the alias
+# lossy-pipe-guard and long-job-chain-guard already refuse, so a renamed
+# runner is judged here too), plus the env knob's entries.
 JOB_WRAPPERS = {"long-job"}
+_lj_words = os.environ.get("SYG_LONG_JOB_CMD", "").split()
+if _lj_words:
+    JOB_WRAPPERS.add(posixpath.basename(_lj_words[0]))
 JOB_WRAPPERS.update(w for w in re.split(r"[:,\s]+",
                   os.environ.get("SYG_LOCAL_SUITE_JOB_WRAPPERS") or "") if w)
 
@@ -169,7 +178,10 @@ SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "source", "."}
 # Informational commands: they report on the runner, they do not run it.
 # (`command`/`builtin` are pass-through prefixes, stripped in judge.)
 INFO_CMDS = {"type", "which"}
-# A subset selection: any of these makes the run not-full.
+# A subset selection: any of these makes the run not-full. Exception: a
+# --shard whose value names equal numbers (N/N, e.g. --shard 1/1) selects
+# every shard — that is the full suite, and the run stays full (SHARD_FULL
+# below).
 SELECTORS = {"--class", "--shard", "--only", "--filter", "--grep", "--for-diff"}
 # No-op flags: the runner would not run the suite at all.
 NOOPS = {"-h", "--help", "--dry-run", "--list", "--version"}
@@ -181,6 +193,9 @@ VALUE_FLAGS = {"-j", "--jobs", "--durations-out"}
 
 MARKER = posixpath.join(".claude", "cloud", "suite.md")
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# A --shard value naming equal numbers (1/1, 4/4) selects every shard: that
+# is the whole suite, not a subset.
+SHARD_FULL = re.compile(r"^(\d+)/\1$")
 
 
 def adopted(root):
@@ -192,6 +207,13 @@ def adopted(root):
     while True:
         if os.path.isfile(posixpath.join(d, MARKER)):
             return True
+        # The walk stops at a .git DIRECTORY — an independent repo nested
+        # inside an adopted one is its own boundary, unadopted — but
+        # continues past a .git FILE: a linked worktree's .git is a pointer
+        # into its parent repo, and a worktree of an adopted repo stays
+        # adopted.
+        if os.path.isdir(posixpath.join(d, ".git")):
+            return False
         if d == "/":
             return False
         d = posixpath.dirname(d)
@@ -231,10 +253,19 @@ def full_run(words):
         if w in NOOPS:
             return False, ""
         if w.startswith("-") and w != "-":
-            base = w.split("=", 1)[0]
+            base, eq, val = w.partition("=")
             if base in SELECTORS:
-                return False, ""
-            if base in VALUE_FLAGS and "=" not in w:
+                # A --shard value of equal numbers is the full suite: keep
+                # judging (a later probe name still makes it a canary).
+                if base == "--shard":
+                    v = val if eq else (words[i + 1] if i + 1 < len(words) else "")
+                    if not SHARD_FULL.match(v):
+                        return False, ""
+                    if not eq:
+                        i += 1  # consume the value word
+                else:
+                    return False, ""
+            elif base in VALUE_FLAGS and not eq:
                 i += 1  # consume the value word
             i += 1
             continue
@@ -273,12 +304,16 @@ def judge(argv, state, ctx):
         rest = a[1:]
         i = 0
         while i < len(rest) and rest[i].startswith("-") and rest[i] != "-":
-            # --env NAME and other value-taking wrapper options are skipped
-            # with their value; an unknown option consumes only itself, so if
-            # it takes a value that value lands where `run` is expected, the
-            # wrapper is not judged, and the hook fails open.
+            # long-job itself takes no options before `run` (its run options
+            # come after `run NAME`); this loop serves knob-named wrappers of
+            # other repos, which may take pre-run options. The list mirrors
+            # long-job's own value-taking options as the closest default:
+            # those are skipped with their value; an unknown option consumes
+            # only itself, so if it takes a value that value lands where
+            # `run` is expected, the wrapper is not judged, and the hook
+            # fails open.
             i += 2 if rest[i] in ("--env", "--nice", "--min-mb", "--wait-mem",
-                                  "--wait-cpu", "--mem-max") else 1
+                                  "--mem-max", "--slice", "-p", "--property") else 1
         if i >= len(rest) or rest[i] != "run":
             return
         payload = []
@@ -391,7 +426,8 @@ $RESULT
 This repo adopted cloud-first tests (.claude/cloud/suite.md): the full suite runs on the repo's cloud runner, not here.
   run the suite through this repo's cloud entry point (see .claude/cloud/suite.md)
   a green run there becomes the push-gate stamp
-Single probes stay local: run the probe file directly, or through the runner's subset selection (--shard-style).
+Single probes stay local: run the probe file directly, e.g. bash tests/<name>.probe.sh.
+--shard is a suite slice, not a canary: --shard 1/1 (equal numbers) runs the whole suite.
 If the cloud lane is down, prefix the command with SYG_ALLOW_LOCAL_FULL_SUITE=1
 (behind a job runner, pass the bare name through, e.g. its --env flag:
 RUNNER run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- …).
