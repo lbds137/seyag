@@ -139,12 +139,15 @@ REQ=<sha>   # <subject>
 WT='<repo>/.claude/worktrees/<unit>'   # the unit worktree's absolute path whenever the dispatcher knows it; empty for a harness-cut isolation tree
 if [ -n "$WT" ]; then
   case "$WT" in /*) ;; *) echo "STOP: WT must be an absolute path (got: $WT)"; exit 1 ;; esac
-  WT_REAL=$(cd "$WT" 2>/dev/null && pwd -P)
+  WT_REAL=$(cd "$WT" 2>/dev/null && pwd -P) || WT_REAL=
   { [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; } || { echo "STOP: not in the unit worktree ($WT) - a missing or mismatched worktree is STOP-and-report, never git worktree add"; exit 1; }
 else
-  [ "$(cd "$(git rev-parse --git-dir)" && pwd -P)" != "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)" ] || { echo 'STOP: not in a linked worktree - isolation was lost; stop and report'; exit 1; }
+  gd=$(cd "$(git rev-parse --git-dir 2>/dev/null)" 2>/dev/null && pwd -P) || gd=
+  gcd=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || gcd=
+  [ -n "$gd" ] && [ -n "$gcd" ] && [ "$gd" != "$gcd" ] || { echo 'STOP: not in a linked worktree - isolation was lost; stop and report'; exit 1; }
 fi
-if [ "$(git rev-parse HEAD)" != "$(git rev-parse --verify -q "$REQ^{commit}")" ]; then
+head_sha=$(git rev-parse HEAD 2>/dev/null) || { echo 'STOP: git rev-parse HEAD failed (not a git repository, or an unborn/corrupt HEAD) - STOP-and-report'; exit 1; }
+if [ "$head_sha" != "$(git rev-parse --verify -q "$REQ^{commit}")" ]; then
   git cat-file -e "$REQ^{commit}" 2>/dev/null \
     && [ -z "$(git status --porcelain)" ] \
     && case "$(git branch --show-current)" in worktree-agent-*) true ;; *) false ;; esac \
@@ -155,7 +158,7 @@ fi
 git log -1 --format='%h %s'
 ```
 
-It runs only in the unit's own worktree, and a worker never creates the worktree — in a hand-made dispatch that is the driver's job, in an isolation dispatch the harness cuts the tree. A filled `WT` stops a sibling tree, a missing tree, a relative path — any tree other than `WT` itself. An empty `WT` (isolation dispatch) stops any cwd that is not a linked worktree; it checks linkedness, not identity, so a lost-isolation resume stops when the driver's tree is the main checkout, while a driver running inside a linked worktree relies on the right-after-dispatch `git worktree list` check below for identity. The base self-heal runs in both modes. It resets only when the SHA exists, the tree is clean, the branch is the agent's own `worktree-agent-*`, and no commits sit past the SHA; otherwise it stops. tests/delegation-step0.probe.sh runs the block in a scratch repo: it healed a stale base and stopped on each failing condition (wrong sibling tree, missing unit tree, commits past the SHA, dirty tree, wrong branch, unreachable SHA, driver's tree). This is the ONE sanctioned `git reset --hard`, and an adopting project must record that exception in its own rules next to its ask-first list.
+It runs only in the unit's own worktree, and a worker never creates the worktree — in a hand-made dispatch that is the driver's job, in an isolation dispatch the harness cuts the tree. A filled `WT` stops a sibling tree, a missing tree, a relative path — any tree other than `WT` itself. An empty `WT` (isolation dispatch) stops any cwd that is not a linked worktree; it checks linkedness, not identity, so a lost-isolation resume stops when the driver's tree is the main checkout, while a driver running inside a linked worktree relies on the right-after-dispatch `git worktree list` check below for identity. The base self-heal runs in both modes. It resets only when the SHA exists, the tree is clean, the branch is the agent's own `worktree-agent-*`, and no commits sit past the SHA; otherwise it stops. tests/delegation-step0.probe.sh runs the block in a scratch repo: it healed a stale base and stopped on each failing condition (wrong sibling tree, missing unit tree, commits past the SHA, dirty tree, wrong branch, unreachable SHA, driver's tree, a non-repo cwd with a filled WT (a proper STOP), a non-repo cwd with an empty WT (the linked-worktree STOP, no git noise)). This is the ONE sanctioned `git reset --hard`, and an adopting project must record that exception in its own rules next to its ask-first list.
 
 - **Right after dispatch**, run `git worktree list`: a new tree must be listed. Only the main tree listed means the worker shares your tree; freeze your own checkout/pull/rebase/merge until it reports.
 - **A `SendMessage` resume can silently drop isolation.** Before resuming, confirm the worker's tree still exists (a no-edit worker's tree is gone: dispatch fresh). As soon as the resume returns, re-run `git worktree list` and `git branch --show-current`, and treat the diff as suspect until both look right.

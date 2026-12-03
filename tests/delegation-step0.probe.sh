@@ -14,6 +14,7 @@
 #     at-base tree passes clean or dirty; a worker commit, a stale dirty
 #     tree, a wrong branch and an unreachable SHA all stop with rc != 0, the
 #     worker's tree untouched;
+#   - a FILLED WT at a non-repo directory and an EMPTY WT outside any repo both stop with their proper STOP token and no git fatal or cd noise on the output, and the block stays set-e-safe (a set -euo pipefail wrapper still prints both STOPs);
 #   - prose: the extracted section says a worker never creates the worktree
 #     and names this probe, and the file carries no copy of the OLD
 #     "pwd | grep -q" guard.
@@ -355,6 +356,61 @@ grep -q "c1 second commit" <<<"$OUT" \
   && ok "case 15c: output carries the git log -1 line" \
   || bad "case 15c: no log line in output: $OUT"
 clean_tree "$isotree" "case 15d"
+
+# --- 16. filled WT at a NON-REPO directory: proper STOP, no git noise (TASK-329 R3) ----------
+plain="$TMP/plain"
+mkdir -p "$plain"
+run_scenario "$plain" "$plain" "$req"
+[ "$RC" != 0 ] \
+  && ok "case 16a: filled WT at a non-repo directory stops (rc=$RC)" \
+  || bad "case 16a: non-repo WT PASSED the guard (rc=0, out=$OUT)"
+grep -q 'STOP: git rev-parse HEAD failed' <<<"$OUT" \
+  && ok "case 16b: STOP carries the rev-parse-failure token" \
+  || bad "case 16b: message lacks 'STOP: git rev-parse HEAD failed': $OUT"
+if grep -qE 'fatal:|cd:' <<<"$OUT"; then
+  bad "case 16c: git noise reached the output: $OUT"
+else
+  ok "case 16c: no git fatal or cd noise on a non-repo WT"
+fi
+[ ! -e "$plain/.git" ] \
+  && ok "case 16d: the non-repo dir was never turned into a repo" \
+  || bad "case 16d: something created $plain/.git"
+
+# --- 17. empty WT outside ANY repo: linked-worktree STOP, zero noise (TASK-329 R4) ----------
+run_scenario "" "$plain" "$req"
+[ "$RC" != 0 ] \
+  && ok "case 17a: empty WT outside any repo stops (rc=$RC)" \
+  || bad "case 17a: empty WT outside any repo PASSED (rc=0, out=$OUT)"
+grep -q 'not in a linked worktree' <<<"$OUT" \
+  && ok "case 17b: STOP carries the linked-worktree token" \
+  || bad "case 17b: message lacks 'not in a linked worktree': $OUT"
+if grep -qE 'fatal:|cd:' <<<"$OUT"; then
+  bad "case 17c: git noise reached the output: $OUT"
+else
+  ok "case 17c: no git fatal or cd noise outside any repo"
+fi
+
+# --- 18. set -euo pipefail wrapper, empty WT outside a repo: the captures stay set-e-safe (TASK-329 R1 review S2) ----------
+sed -e "s|^REQ=.*|REQ=$req|" -e "s|^WT=.*|WT=''|" "$TMP/block.sh" > "$TMP/step0-se.sh"
+OUT=$(cd "$plain" && bash -euo pipefail "$TMP/step0-se.sh" 2>&1)
+RC=$?
+[ "$RC" != 0 ] \
+  && ok "case 18a: set-e wrapper, empty WT non-repo stops (rc=$RC)" \
+  || bad "case 18a: set-e wrapper PASSED the guard (rc=0, out=$OUT)"
+grep -q 'not in a linked worktree' <<<"$OUT" \
+  && ok "case 18b: set-e wrapper still prints the linked-worktree STOP" \
+  || bad "case 18b: set-e wrapper exited with no STOP (silent set -e death): $OUT"
+
+# --- 19. set -euo pipefail wrapper, filled WT at a MISSING path: WT_REAL capture set-e-safe (TASK-329 R1 review S2 sweep) ----------
+sed -e "s|^REQ=.*|REQ=$req|" -e "s|^WT=.*|WT='$plain/nope'|" "$TMP/block.sh" > "$TMP/step0-se2.sh"
+OUT=$(cd "$plain" && bash -euo pipefail "$TMP/step0-se2.sh" 2>&1)
+RC=$?
+[ "$RC" != 0 ] \
+  && ok "case 19a: set-e wrapper, missing WT path stops (rc=$RC)" \
+  || bad "case 19a: set-e missing-WT PASSED the guard (rc=0, out=$OUT)"
+grep -q 'not in the unit worktree' <<<"$OUT" \
+  && ok "case 19b: set-e wrapper still prints the exact-tree STOP" \
+  || bad "case 19b: set-e wrapper exited with no STOP (silent set -e death): $OUT"
 
 # --- never-create, asserted directly --------------------------------------------------------
 nowcount=$(git -C "$repo" worktree list | wc -l)
