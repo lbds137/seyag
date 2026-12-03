@@ -5,8 +5,8 @@
 # Usage: hooks/local-suite-guard.probe.sh   (from anywhere)
 
 set -uo pipefail
-# Judge every case under the venue's own stripped environment (the hook reads these five; the exemption cases set CLAUDE_CODE_REMOTE explicitly).
-unset CLAUDE_CODE_REMOTE SYG_LOCAL_SUITE_RUNNERS SYG_LOCAL_SUITE_JOB_WRAPPERS SYG_ALLOW_LOCAL_FULL_SUITE SYG_LONG_JOB_CMD
+# Judge every case under the venue's own stripped environment (the hook reads these six; the exemption cases set CLAUDE_CODE_REMOTE explicitly).
+unset CLAUDE_CODE_REMOTE SYG_LOCAL_SUITE_RUNNERS SYG_LOCAL_SUITE_JOB_WRAPPERS SYG_LOCAL_SUITE_SELECTION_FLAGS SYG_ALLOW_LOCAL_FULL_SUITE SYG_LONG_JOB_CMD
 # Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
 export PYTHONDONTWRITEBYTECODE=1
 HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local-suite-guard.sh"
@@ -198,6 +198,39 @@ run 2 'wcomma run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcolon:wc
 run 2 'wspace run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcolon,wcomma,wspace'
 run 0 'wcolon run j -- tests/run probe-a' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcomma:wcolon'
                                           # a named probe through a comma-listed wrapper
+# Knob: SYG_LOCAL_SUITE_SELECTION_FLAGS extends the selector set (a repo pins
+# its own runner's subset vocabulary).
+run 2 'tests/run --host-only'             # default, knob unset: an unknown flag leaves the run full
+run 0 'tests/run --host-only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only'
+                                          # the knob names the flag: a subset run
+run 0 'tests/run --host-only probe-a' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only'
+                                          # a knob selector next to a probe name
+run 0 'tests/run --host-only=probe-a' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only'
+                                          # a =value command form matches by flag name
+run 0 'tests/run --host-only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only=x'
+                                          # a =value knob entry matches by flag name too
+run 0 'tests/run --host-only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--quick --host-only,x'
+                                          # comma- and whitespace-delimited entries both select (dropping either delimiter reddens this)
+run 0 'tests/run --only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only,x --only'
+                                          # a built-in selector still works with the knob set
+run 0 'tests/run --only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only'
+                                          # a built-in selector still applies with a NONEMPTY knob (a knob that replaces the built-ins reddens this)
+run 0 'tests/run --quick' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only --quick'
+                                          # a space-separated second entry selects too (a comma-only split would miss it)
+run 2 'tests/run --host-only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS='
+                                          # set-but-empty is the default (no disable path)
+run 0 'tests/run --only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS='
+                                          # a built-in selector survives the knob set-but-empty
+run 0 'long-job run j -- tests/run --host-only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only'
+                                          # the knob applies in a job-runner payload too
+run 2 'long-job run j -- tests/run --host-only'
+                                          # ...and without the knob the payload blocks
+run 2 'tests/run --shard 1/1' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only'
+                                          # the one-shard-of-one exception is orthogonal to the knob
+run 2 'tests/run' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only'
+                                          # the knob alone does not make a bare run a subset
+run 0 'tests/run' "$plain" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only'
+                                          # adoption gates first: the same bare run stays allowed unadopted
 # Cloud-session exemption (CLAUDE_CODE_REMOTE=true, Claude Code's cloud-session
 # environment variable): it precedes every judgment.
 run 0 'tests/run' "$rep" 'CLAUDE_CODE_REMOTE=true'
