@@ -32,7 +32,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_ALLOW_CACHE_RM` | unset | Set to 1 in the command text to bypass cache-rm-redirect for an owner-approved cache deletion. | `hooks/cache-rm-redirect.sh` | user + project |
 | `SYG_ALLOW_ENV_PRINT` | unset | Set to 1 in a pipeline segment's words in the command text to bypass env-print-guard for an owner-approved dump. | `hooks/env-print-guard.sh` | user + project |
 | `SYG_ALLOW_GREP_DOLLAR` | unset | Set to 1 in the command text to bypass grep-escaped-dollar-guard. | `hooks/grep-escaped-dollar-guard.sh` | user + project |
-| `SYG_ALLOW_HEREDOC_EDIT` | unset | Set to 1 in the command text to bypass python-heredoc-edit-guard. | `hooks/python-heredoc-edit-guard.sh` | user + project |
+| `SYG_ALLOW_HEREDOC_EDIT` | unset | Set to 1 in the command text — prefixing the command, or as a SYG_ALLOW_HEREDOC_EDIT=1; statement (optionally with export) before it — to bypass python-heredoc-edit-guard. | `hooks/python-heredoc-edit-guard.sh` | user + project |
 | `SYG_ALLOW_LIVE_CHECKOUT` | unset | Set to 1 in the command text (git prefix or export) or in the environment to bypass live-checkout-guard. | `hooks/lib/live_checkout.py`, `hooks/live-checkout-guard.sh` | user + project |
 | `SYG_ALLOW_NO_PRIORITY` | unset | Set to 1 in the command text to bypass backlog-priority-guard for an owner-approved priority-less task. | `hooks/backlog-priority-guard.sh` | user + project |
 | `SYG_ALLOW_PRIVATE_TERM` | unset | Set to 1 in the command's own prefix in the command text to bypass private-term-guard on the owner's word. | `hooks/lib/outbound.py`, `hooks/private-term-guard.sh` | user + project |

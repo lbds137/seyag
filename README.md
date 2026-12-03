@@ -128,7 +128,7 @@ This pair keeps the install record, and so the statusline's SYG version, current
 
 **Fail-open:** `run.sh` skips a hook that has a syntax error instead of letting bash's exit 2 block every Bash call.
 
-**Heredoc edit guard:** `python-heredoc-edit-guard.sh` blocks an inline `python3`/`node -e` script only when it writes a target it also reads (a read-modify-write edit). A script that reads inputs and writes a different output, which is routine in data-processing projects, passes. Bypass: `SYG_ALLOW_HEREDOC_EDIT=1`.
+**Heredoc edit guard:** `python-heredoc-edit-guard.sh` blocks an inline `python3`/`node -e` script only when it writes a target it also reads (a read-modify-write edit). A script that reads inputs and writes a different output, which is routine in data-processing projects, passes. Bypass: `SYG_ALLOW_HEREDOC_EDIT=1`, as a command prefix or a SYG_ALLOW_HEREDOC_EDIT=1; statement (optionally with export) before the command.
 
 ## Project overrides
 
