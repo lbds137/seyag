@@ -4,7 +4,8 @@ title: >-
   claude-usage/deck-gate: pre-tap burn mode — the 5h gate waives when burn aims
   at a banked reset
 status: To Do
-assignee: []
+assignee:
+  - Seyag B
 created_date: '2026-12-03T16:19:00Z'
 labels: []
 dependencies: []
