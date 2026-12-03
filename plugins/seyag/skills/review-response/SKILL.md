@@ -39,12 +39,12 @@ substitute, don't loop.
   (SHOULD-FIX reads as "medium / blocking" in rule 2's table, NIT as
   "nit"), and the substitute verdict counts as a round under rules 5/5a.
 - **Merge stays gated on the owner's explicit word.** A clean substitute
-  review lets her override the block early; it never satisfies an automerge
+  review lets the owner override the block early; it never satisfies an automerge
   "review passed" condition on its own.
 - **Never re-trigger the failing check in a loop.** After the weekly reset
   (~Sun 02:00 ET) the dispatching session re-runs the failed claude-review
   job exactly once (`gh run rerun --failed`); if it walls again, the
-  substitute verdict plus her word is the ship path — with one substitute
+  substitute verdict plus the owner's word is the ship path — with one substitute
   re-run on the new tip first if commits landed after the reviewed SHA.
 
 ### 1. Classify the edit shape first

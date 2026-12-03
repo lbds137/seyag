@@ -67,7 +67,7 @@ It ranks where the calls are rather than partitioning the total: a reply's outpu
 - Compare it with the prior rows in this ledger. Flag drift over ~15% as "limits may have moved" and say so, but never adopt a new capacity from one reading: a wrong window start looks identical.
 - **Don't divide one model's spend by its scoped meter.** Anthropic's per-model weighting differs from ours, and per-model division has given inconsistent answers from same-day readings. For per-model questions (is Fable tight?), read the `scoped` percentage directly.
 - **The meter is the instrument for pace.** Compare `weekly_pct` and the scoped percentage with pro-rata (days elapsed ÷ 7):
-  - Ahead of pro-rata: name the project's lever, such as a cheaper driver model, lighter days or boundary compaction, and recommend it to the owner at the moment of the reading. That's her call.
+  - Ahead of pro-rata: name the project's lever, such as a cheaper driver model, lighter days or boundary compaction, and recommend it to the owner at the moment of the reading. That's the owner's call.
   - Comfortably under: say so and change nothing. The audit also licenses normal pace.
 
 ## Step 4: append the ledger row
