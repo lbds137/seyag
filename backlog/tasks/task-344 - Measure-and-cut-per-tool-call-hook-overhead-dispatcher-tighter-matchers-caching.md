@@ -16,7 +16,7 @@ ordinal: 344000
 
 ## Why now (owner ask, priority high)
 
-Lila ruled (2026-12-03 ~17:15, relayed by Deck): "these are the kinds of things that I'd consider high priority, because they affect the entire fleet and slow down work across the board." Deck slotted it as Seyag's next unit after TASK-342 Part A (hooks are Seyag's territory).
+the owner ruled (2026-12-03 ~17:15, relayed by Deck): "these are the kinds of things that I'd consider high priority, because they affect the entire fleet and slow down work across the board." Deck slotted it as Seyag's next unit after TASK-342 Part A (hooks are Seyag's territory).
 
 ## Measured baseline (Deck, 2026-12-03 17:10)
 
