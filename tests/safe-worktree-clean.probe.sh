@@ -369,7 +369,7 @@ expect "$J" modecontrol SAFE "4: dirty and staged file equal to base's blob and 
 }
 phase_08
 phase_09() {
-local G GW g
+local G GW g G2 G2W
 # --- Check 5: repo-declared regenerable ignored paths. ---
 mk_repo regen
 G="$T/regen"
@@ -423,6 +423,63 @@ a, b = d["regenok"], d["plain"]
 assert a["verdict"] == b["verdict"] == "SAFE" and sorted(a) == sorted(b)
 assert a["reasons"] == b["reasons"] == [] and a["action"] is b["action"] is None
 ' "$J" && ok "5: --json for a regenerable-SAFE tree has the shape of a plain SAFE tree" || bad "5: --json shape"
+
+# A wholly-ignored directory is ONE collapsed entry (!! dist/): the per-path declarations
+# under it must still cover it (every inner path verdicted), and undeclared content holds
+# naming the inner path. Nothing is ever committed under dist/ (the template lives at the
+# root) so dist/ stays wholly ignored; gen/ is ignored the same way for the dir-glob row.
+mk_repo regen2
+G2="$T/regen2"
+printf 'dist/\ngen/\nnode_modules/\n' > "$G2/.gitignore"
+mkdir -p "$G2/.claude"
+printf 'dist/cache/\ngen/\ndist/secrets.env=secrets.example\n' > "$G2/.claude/worktree-regenerable"
+printf 'API_KEY=\n' > "$G2/secrets.example"
+git -C "$G2" add .gitignore secrets.example \
+  && git -C "$G2" add -f .claude/worktree-regenerable \
+  && git -C "$G2" commit -qm collapsed && git -C "$G2" push -q origin main 2>/dev/null
+G2W="$G2/.claude/worktrees"
+add_tree regen2 cregensafe; mkdir -p "$G2W/cregensafe/dist/cache/deep"
+echo x > "$G2W/cregensafe/dist/cache/x.log"; echo y > "$G2W/cregensafe/dist/cache/deep/y.log"
+add_tree regen2 cregenother; mkdir -p "$G2W/cregenother/dist/cache"
+echo x > "$G2W/cregenother/dist/cache/x.log"; echo o > "$G2W/cregenother/dist/other.log"
+add_tree regen2 cregenempty; mkdir -p "$G2W/cregenempty/dist"
+add_tree regen2 cregengen; mkdir -p "$G2W/cregengen/gen"; echo a > "$G2W/cregengen/gen/a.txt"
+add_tree regen2 cregendeep; mkdir -p "$G2W/cregendeep/dist/cache/deep"
+echo y > "$G2W/cregendeep/dist/cache/deep/y.log"
+add_tree regen2 cregentmplsame; mkdir -p "$G2W/cregentmplsame/dist"
+cp "$G2/secrets.example" "$G2W/cregentmplsame/dist/secrets.env"
+add_tree regen2 cregentmpldiff; mkdir -p "$G2W/cregentmpldiff/dist"
+printf 'API_KEY=OTHER\n' > "$G2W/cregentmpldiff/dist/secrets.env"
+add_tree regen2 cregenpycache; mkdir -p "$G2W/cregenpycache/dist/pkg/__pycache__"
+echo m > "$G2W/cregenpycache/dist/pkg/__pycache__/m.pyc"
+add_tree regen2 cregenfifo; mkdir -p "$G2W/cregenfifo/dist/cache"
+mkfifo "$G2W/cregenfifo/dist/pipe"
+ln -s x.log "$G2W/cregenfifo/dist/cache/link.lnk"
+add_tree regen2 cregennm; mkdir -p "$G2W/cregennm/node_modules/a/b/c"
+echo i > "$G2W/cregennm/node_modules/a/b/c/i.js"
+add_tree regen2 cregenfail; mkdir -p "$G2W/cregenfail/dist/sub"
+echo z > "$G2W/cregenfail/dist/sub/h.log"
+chmod 000 "$G2W/cregenfail/dist/sub"
+J2=$("$TOOL" --repo "$G2" --json)
+expect "$J2" cregensafe SAFE "5: collapsed dist/ passes when every inner path is declared (dist/cache/)"
+expect "$J2" cregenother HOLD:ignored "5: collapsed dist/ holds an undeclared inner path"
+expect "$J2" cregenempty SAFE "5: an empty ignored dist/ is listed collapsed but has no inner path to fail"
+expect "$J2" cregengen SAFE "5: a glob naming the collapsed directory itself covers its subtree"
+expect "$J2" cregendeep SAFE "5: a dir-glob covers deeper inner paths (ancestor match)"
+expect "$J2" cregentmplsame SAFE "5: a template key under a collapsed dir, byte-equal"
+expect "$J2" cregentmpldiff HOLD:ignored "5: a template key under a collapsed dir, differing bytes"
+expect "$J2" cregenpycache SAFE "5: a cache-named ancestor dir passes under a collapsed entry"
+expect "$J2" cregenfifo SAFE "5: a fifo and a symlink inner path pass under a collapsed entry (files+symlinks are the content model)"
+expect "$J2" cregennm SAFE "5: a cache-named collapsed entry passes as a whole without enumeration (node_modules)"
+expect "$J2" cregenfail HOLD:gitfile "5: an unreadable inner directory holds via the whole-tree gitfile guard before check 5"
+out2=$("$TOOL" --repo "$G2" 2>/dev/null)
+chmod 755 "$G2W/cregenfail/dist/sub"
+grep -q '^    HOLD:ignored  dist holds an undeclared ignored path: dist/other.log (not a safe-clean cache name or a declared regenerable path)$' <<<"$out2" \
+  && ! grep -q 'dist/cache/x.log' <<<"$out2" \
+  && grep -q '^    HOLD:ignored  dist holds dist/secrets.env, which differs from its declared template secrets.example$' <<<"$out2" \
+  && grep -q '^    HOLD:gitfile  find failed while scanning .*/cregenfail (an unreadable directory, or a find error): fix it or remove the tree by hand$' <<<"$out2" \
+  && ok "5: collapsed-entry hold messages name the failing inner path and its template" \
+  || { bad "5: collapsed-entry hold messages"; printf '%s\n' "$out2"; }
 
 # A glob that matches every path would wave .env secrets through: refused with a warning.
 mk_repo broad

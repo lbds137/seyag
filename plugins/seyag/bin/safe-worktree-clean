@@ -754,6 +754,10 @@ fi
 REGEN_FILE=.claude/worktree-regenerable
 REGEN_GLOBS=()
 declare -A REGEN_TEMPLATE=()
+# Set by regen_verdict's directory branch to the first failing inner path (rv 1 or 2) and its
+# rv, or "__find_failed__"/1 when enumeration itself failed; cleared on every pass path.
+REGEN_FAIL_PATH=
+REGEN_FAIL_RV=
 # A glob of only *s, optionally after one dot (*, **, .*), matches every path or every dotfile,
 # .env secrets included: refused. $1 the glob, $2 where it came from (for the warning).
 # A trailing / (gitignore's directory form) is dropped: ignored paths are matched without it.
@@ -914,8 +918,25 @@ subsumed_by_base() {
 # Check 5's repo-declared entries. Prints nothing; returns 0 when the ignored entry $2 (a
 # directory with a trailing /) in tree $1 passes, 1 when no entry names it, 2 when it is a
 # declared template path whose bytes differ from BASE's template (or the template is absent).
+# A cache-named entry (leaf or ignore-rule dir, when the cache list was read) returns 0 above
+# the directory branch, whole, as it did before that branch existed. A directory entry — git's
+# --ignored=matching collapses a wholly-ignored directory into ONE
+# entry, so per-path declarations under it never match the entry — passes only when every
+# regular file and symlink under it passes (an empty directory has none and passes), judged
+# by its repo-relative inner path: a glob matching the path or any ancestor directory of it
+# strictly below the entry root (dir-globs declare subtrees), an exact template key with
+# byte-equal content, or (when the cache list was read) is_cache_path accepting the path, an
+# ancestor directory of it, or the entry root itself (the entry-level leaf check it replaces
+# passed a wholly-ignored cache directory as a whole). The first failing inner path is left
+# in REGEN_FAIL_PATH with its rv (1 or 2) in REGEN_FAIL_RV for the hold message, or
+# "__find_failed__"/1 when enumeration or its ordering pipeline failed (fail-safe hold,
+# status-checked end to end); both are cleared on every pass path, so a later file entry
+# never sees a stale one.
 regen_verdict() {
-  local t=$1 q=${2%/} g tmpl_blob file_blob
+  local t=$1 q=${2%/} g tmpl_blob file_blob full rest hit leaf n
+  local -a inner=()
+  REGEN_FAIL_PATH=
+  REGEN_FAIL_RV=
   if [ -n "${REGEN_TEMPLATE[$q]+set}" ]; then
     [ "$q" = "$2" ] || return 2
     tmpl_blob=$(git -C "$MAIN" rev-parse -q --verify "$BASE:${REGEN_TEMPLATE[$q]}" 2>/dev/null) || return 2
@@ -927,7 +948,84 @@ regen_verdict() {
     # shellcheck disable=SC2053 # the entry is a pattern by design
     [[ $q == $g ]] && return 0
   done
-  return 1
+  # A cache-named entry passed as a whole before the directory branch existed (the
+  # caller's leaf-name fallback in judge_git); keep that — enumerating a
+  # big cache tree (node_modules) would cost one git check-ignore per inner file per
+  # level. Template and glob still win above this line, matching the caller's order.
+  if [ ${#CACHE_NAMES[@]} -gt 0 ] && is_cache_path "$t" "$q/"; then
+    return 0
+  fi
+  [ -d "$t/$q" ] && [ ! -L "$t/$q" ] || return 1
+  # Directory entry: verdict every inner path, in sorted order so the reported failure is
+  # deterministic. The one status-checked pipeline makes a failed find OR sort a fail-safe
+  # hold, never a silent pass on a partly-read directory.
+  if ! z_list inner enum_sorted "$t/$q"; then
+    REGEN_FAIL_PATH=__find_failed__
+    REGEN_FAIL_RV=1
+    return 1
+  fi
+  for full in "${inner[@]}"; do
+    full=$q/$full
+    if [ -n "${REGEN_TEMPLATE[$full]+set}" ]; then
+      tmpl_blob=$(git -C "$MAIN" rev-parse -q --verify "$BASE:${REGEN_TEMPLATE[$full]}" 2>/dev/null)
+      file_blob=$(git -C "$t" hash-object --no-filters -- "$full" 2>/dev/null)
+      if [ -n "$tmpl_blob" ] && [ -n "$file_blob" ] && [ "$file_blob" = "$tmpl_blob" ]; then
+        continue
+      fi
+      REGEN_FAIL_PATH=$full
+      REGEN_FAIL_RV=2
+      return 2
+    fi
+    hit=
+    rest=$full
+    while [ "$rest" != "$q" ]; do
+      for g in "${REGEN_GLOBS[@]}"; do
+        # shellcheck disable=SC2053 # the entry is a pattern by design
+        [[ $rest == $g ]] && { hit=1; break; }
+      done
+      [ -n "$hit" ] && break
+      rest=${rest%/*}
+    done
+    [ -n "$hit" ] && continue
+    if [ ${#CACHE_NAMES[@]} -gt 0 ]; then
+      # The cache walk includes the entry root itself: today's entry-level leaf check passed a
+      # wholly-ignored cache directory (pkg/__pycache__/) as a whole, and the directory branch
+      # replaces that check, so an inner path under a cache-named entry must still pass.
+      # Stage 1 first, leaf names only: a leaf hit decides without spawning git check-ignore;
+      # only a path no leaf name covers falls through to the check-ignore walk (stage 2).
+      rest=$full
+      while :; do
+        leaf=${rest##*/}
+        for n in "${CACHE_NAMES[@]}"; do [ "$leaf" = "$n" ] && { hit=1; break; }; done
+        [ -n "$hit" ] && break
+        [ "$rest" = "$q" ] && break
+        rest=${rest%/*}
+      done
+      if [ -z "$hit" ]; then
+        rest=$full
+        while :; do
+          is_cache_path "$t" "$rest/" && { hit=1; break; }
+          [ "$rest" = "$q" ] && break
+          rest=${rest%/*}
+        done
+      fi
+      [ -n "$hit" ] && continue
+    fi
+    REGEN_FAIL_PATH=$full
+    REGEN_FAIL_RV=1
+    return 1
+  done
+  return 0
+}
+
+# Check 5's directory enumeration: inner files and symlinks, LC_ALL=C sorted (regen_verdict
+# reports the first failure, so order must be deterministic). One pipeline whose rc — read
+# through z_list's sentinel — aggregates find and sort, so any failure is a fail-safe hold.
+# pipefail is set here because this only ever runs inside z_list's process-substitution
+# subshell; the option dies with it.
+enum_sorted() { # $1 = dir; NUL-list inner files+symlinks, LC_ALL=C sorted; rc aggregates find and sort
+  set -o pipefail
+  find "$1" \( -type f -o -type l \) -printf '%P\0' 2>/dev/null | LC_ALL=C sort -z
 }
 
 is_cache_path() { # the entry's own last path component, or its ignore rule's containing dir's, is a cache name
@@ -1144,8 +1242,11 @@ judge_git() {
     fi
   done
   # 5: ignored files: only safe-clean cache names and repo-declared regenerable paths.
-  # --ignored=matching lists each path an ignore rule matched (pkg/__pycache__/, dist/), where
-  # ls-files --directory would collapse it into pkg/; a matched directory passes as a whole.
+  # --ignored=matching lists a wholly-ignored directory as ONE collapsed entry (dist/), and a
+  # wholly-ignored dir under a partially-tracked parent the same way (dist/cache/); contents that
+  # individually match ignore patterns (a nested .gitignore's *) list individually
+  # (.pytest_cache/README.md). A collapsed entry passes only when every path under it passes:
+  # regen_verdict's directory branch enumerates and verdicts each inner path.
   # --no-renames: a rename record's extra NUL field would read as an entry.
   if ! z_list status git -C "$t" status --ignore-submodules=all --porcelain=v1 -z --no-renames --ignored=matching --untracked-files=all; then
     hold git-error "git status --ignored in the tree failed"
@@ -1158,6 +1259,17 @@ judge_git() {
     rv=$?
     if [ "$rv" -eq 0 ]; then
       continue
+    elif [ -n "${REGEN_FAIL_PATH:-}" ]; then
+      # A collapsed directory entry: the hold names the failing inner path regen_verdict found.
+      if [ "$REGEN_FAIL_PATH" = "__find_failed__" ]; then
+        hold ignored "${p%/}: cannot enumerate contents (enumeration failed)"
+      elif [ "${REGEN_FAIL_RV:-1}" -eq 2 ]; then
+        hold ignored "${p%/} holds ${REGEN_FAIL_PATH}, which differs from its declared template ${REGEN_TEMPLATE[${REGEN_FAIL_PATH}]}"
+      elif [ ${#CACHE_NAMES[@]} -eq 0 ]; then
+        hold ignored "${p%/} holds ${REGEN_FAIL_PATH} which is ignored, and safe-clean's cache list could not be read"
+      else
+        hold ignored "${p%/} holds an undeclared ignored path: ${REGEN_FAIL_PATH} (not a safe-clean cache name or a declared regenerable path)"
+      fi
     elif [ "$rv" -eq 2 ]; then
       hold ignored "ignored ${p%/} differs from its declared template ${REGEN_TEMPLATE[${p%/}]}"
     elif [ ${#CACHE_NAMES[@]} -eq 0 ]; then
