@@ -21,8 +21,10 @@ rep="$fx/repo"; mkdir -p "$rep/.claude/cloud" "$rep/sub/deep" "$rep/scripts"
 : > "$rep/scripts/absolute"         # ditto, named by an absolute knob entry
 # A nested repo of its own (.git DIRECTORY): an independent boundary, unadopted.
 nested="$rep/nested"; mkdir -p "$nested/.git"
-# A linked worktree of the adopted repo (.git FILE, a gitdir pointer): still adopted.
-wt="$rep/wtree"; mkdir -p "$wt"; printf 'gitdir: %s/.git\n' "$rep" > "$wt/.git"
+# A linked worktree of the adopted repo (.git FILE pointing into .git/worktrees/): still adopted.
+wt="$rep/wtree"; mkdir -p "$wt"; printf 'gitdir: %s/.git/worktrees/wtree\n' "$rep" > "$wt/.git"
+# A submodule (.git FILE pointing into .git/modules/): its own boundary, unadopted.
+sm="$rep/submodule"; mkdir -p "$sm"; printf 'gitdir: %s/.git/modules/sm\n' "$rep" > "$sm/.git"
 plain="$fx/plain"; mkdir -p "$plain"
 
 run() { # $1 want-rc, $2 command, $3 cwd (default the adopted repo), $4 env
@@ -68,6 +70,20 @@ run 0 'repjob run j -- bash -c "tests/run probe-a"' "$rep" 'SYG_LOCAL_SUITE_JOB_
                                           # a bash -c string the lexer cannot open: its named canary stays allowed
 run 2 'repjob run j -- bash -c "tests/run --shard 1/1"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
                                           # ditto, a full run through the string blocks
+run 2 'repjob run j -- bash -c "tests/run-probes.sh -j 4 > suite.log 2>&1"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # a string full run behind redirections still blocks
+run 2 'repjob run j -- bash -c "tests/run-probes.sh -j 4; echo rc=$?"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # ditto: a glued trailing `;` cuts the segment
+run 2 'repjob run j -- bash -c "tests/run-probes.sh | tee log"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # ditto, piped
+run 2 'repjob run j -- bash -c "tests/run probe-a && tests/run"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # a canary segment plus a full segment: the full one blocks
+run 0 'repjob run j -- bash -c "tests/run probe-a && notify"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # every segment canary or runner-free: stays local
+run 2 "repjob run j -- env -C $rep tests/run" "$plain" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # the payload's own chdir prefix moves where its runner resolves
+run 0 'repjob run j -- env -C /definitely/not/here tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+                                          # ...out of the adoption: allowed
 run 2 'long-job run j -- tests/run -j4'
 run 2 'myjob run j -- tests/run' "$rep" 'SYG_LONG_JOB_CMD=myjob --something'
                                           # SYG_LONG_JOB_CMD's first word is a wrapper alias
@@ -91,10 +107,12 @@ run 2 "sudo -D $rep tests/run" "$plain"   # sudo -D ditto
 run 2 'tests/run --jobs=4'
 run 2 'pushd sub && tests/run' "$rep/sub"
 # The adoption walk stops at a .git DIRECTORY (an independent nested repo is
-# its own boundary) but continues past a .git FILE (a linked worktree's
-# pointer: a worktree of an adopted repo stays adopted).
+# its own boundary), continues past a .git FILE pointing into .git/worktrees/
+# (a linked worktree of an adopted repo stays adopted), and stops at one
+# pointing into .git/modules/ (a submodule is its own boundary).
 run 0 'tests/run' "$nested"
 run 2 'tests/run' "$wt"
+run 0 'tests/run' "$sm"
 # A --shard naming one shard of one (N == 1) is the whole suite; leading
 # zeros drop on the runner side, so 1/01 is 1/1 and blocks too.
 run 2 'tests/run --shard 1/1'
@@ -155,7 +173,11 @@ run 0 'scripts/suite fast' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
 run 2 "$rep/scripts/absolute" "$rep" "SYG_LOCAL_SUITE_RUNNERS=$rep/scripts/absolute"
                                           # an absolute knob entry judges too
 run 0 "$rep/scripts/absolute fast" "$rep" "SYG_LOCAL_SUITE_RUNNERS=$rep/scripts/absolute"
-# Prefilter with the knob set: the token above is judged (two cases up), and
+run 2 'scripts/suite' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite, scripts/absolute'
+                                          # whitespace after the comma: the python side splits it too
+run 2 'scripts/absolute' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite, scripts/absolute'
+                                          # the second entry, whose leading space used to hide it
+# Prefilter with the knob set: the knob cases above show each token judged, and
 # a command mentioning none of the tokens (default or knob) exits 0.
 run 0 'ls tests/fixtures' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
 # Knob separators for SYG_LOCAL_SUITE_JOB_WRAPPERS: space, colon, comma.

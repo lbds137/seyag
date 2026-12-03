@@ -35,7 +35,8 @@
 #     word reads as the payload's runner with nothing named after it), and
 #     a runner inside one payload word (a `bash -c` string the lexer
 #     cannot open) gets the same full-vs-named rule on its whitespace
-#     tokens, judged as text against the wrapper's own cwd.
+#     tokens — shell operators cut the segments, redirections are
+#     stripped — judged as text against the wrapper's own cwd.
 #     Wrappers: `long-job` by default — seyag's own job runner — plus the
 #     basename of SYG_LONG_JOB_CMD's first word (the alias lossy-pipe-guard
 #     and long-job-chain-guard already refuse); extend with
@@ -48,17 +49,20 @@
 # zeros included: N == 1 selects the whole suite and reads as a full run,
 # while I/N with N > 1 is a slice) or a no-op flag
 # (`-h`, `--help`, `--dry-run`, `--list`, `--version`);
-# value-taking non-selectors (`-j 4`, `--timeout 30`) are consumed and leave
+# value-taking non-selectors (`-j 4`, `--durations-out FILE`) are consumed and leave
 # the run full; an informational mention (`type`/`which`, or
 # `command`/`builtin` reporting with `-v`/`-V` — otherwise they run what
 # follows and are judged); any command in a repo without the adoption marker;
 # the cloud entry point itself.
 #
 # RUNNERS: `tests/run` and `tests/run-probes.sh` by default; SYG_LOCAL_SUITE_RUNNERS
-# names extra runner paths (repo-root-relative or absolute, colon- or comma-
-# separated) that join the set, read wherever the variable is set (user
-# scope). An absolute entry must live inside the repo it gates: the adoption
-# walk starts at the entry's own directory, so an entry outside never adopts. Deliberately NOT matched: bare program names from other ecosystems
+# names extra runner paths (repo-root-relative or absolute, colon-, comma- or
+# whitespace-separated) that join the set, read wherever the variable is set
+# (user scope). An absolute entry must live inside the repo it gates: the
+# adoption walk starts at the entry's own directory, so an entry outside
+# never adopts.
+#
+# Deliberately NOT matched: bare program names from other ecosystems
 # (`pytest`, `vitest`, `make test`, `pnpm test` — lossy-pipe-guard already
 # treats those as suites for pipe truncation); a variable-held runner and a
 # runner path assembled by substitution are not judged.
@@ -166,7 +170,7 @@ payload_cwd = os.environ.get("CWD") or os.getcwd()
 
 # Suite runner paths, repo-root-relative; the env knob EXTENDS the defaults.
 RUNNERS = ["tests/run", "tests/run-probes.sh"]
-RUNNERS += [w for w in re.split(r"[:,]", os.environ.get("SYG_LOCAL_SUITE_RUNNERS")
+RUNNERS += [w for w in re.split(r"[:,\s]+", os.environ.get("SYG_LOCAL_SUITE_RUNNERS")
                                 or "") if w]
 
 # Job runners whose `run` payload is judged as text: long-job by default,
@@ -205,12 +209,40 @@ _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # suite, not a subset; N > 1 runs only shard I of N, whatever I is (4/4 is
 # the last quarter).
 SHARD_FULL = re.compile(r"^(\d+)/(\d+)$")
+# Shell control operators that end a command inside a payload string: the
+# standalone words, and the same glued onto a word's tail (`4;`).
+_CTRL_TAIL = re.compile(r"^(.*\S)(&&|\|\||[;|&])$")
+_CTRL = re.compile(r"^(?:&&|\|\||[;|&])$")
 
 
 def shard_full(v):
     """True for a --shard value that selects the whole suite (N == 1)."""
     m = SHARD_FULL.match(v)
     return bool(m) and int(m.group(2)) == 1
+
+
+def _segments(tokens):
+    """A token stream cut at shell control operators into segments; a
+    trailing operator glued onto a word (`4;`) cuts too. Redirections stay
+    in, for strip_redirections."""
+    segs, cur = [], []
+    for t in tokens:
+        while True:
+            m = _CTRL_TAIL.match(t)
+            if m:
+                cur.append(m.group(1))
+                segs.append(cur)
+                cur = []
+                t = m.group(2)
+            else:
+                break
+        if _CTRL.fullmatch(t):
+            segs.append(cur)
+            cur = []
+            continue
+        cur.append(t)
+    segs.append(cur)
+    return segs
 
 
 def adopted(root):
@@ -223,12 +255,22 @@ def adopted(root):
         if os.path.isfile(posixpath.join(d, MARKER)):
             return True
         # The walk stops at a .git DIRECTORY — an independent repo nested
-        # inside an adopted one is its own boundary, unadopted — but
-        # continues past a .git FILE: a linked worktree's .git is a pointer
-        # into its parent repo, and a worktree of an adopted repo stays
-        # adopted.
+        # inside an adopted one is its own boundary, unadopted. A .git FILE
+        # is a gitdir pointer: a linked worktree's points into the parent's
+        # .git/worktrees/ and stays adopted; a submodule's points into
+        # .git/modules/ — its own tree, unadopted; any other or unreadable
+        # pointer stops the walk (unadopted).
         if os.path.isdir(posixpath.join(d, ".git")):
             return False
+        gp = posixpath.join(d, ".git")
+        if os.path.isfile(gp):
+            try:
+                with open(gp, encoding="utf-8", errors="replace") as fh:
+                    m = re.search(r"gitdir:\s*(\S+)", fh.read(4096))
+            except OSError:
+                return False
+            if not m or "/worktrees/" not in m.group(1):
+                return False
         if d == "/":
             return False
         d = posixpath.dirname(d)
@@ -259,8 +301,8 @@ def full_run(words):
         if w.startswith("-") and w != "-":
             base, eq, val = w.partition("=")
             if base in SELECTORS:
-                # A --shard value of equal numbers is the full suite: keep
-                # judging (a later probe name still makes it a canary).
+                # A --shard value naming one shard of one is the full suite:
+                # keep judging (a later probe name still makes it a canary).
                 if base == "--shard":
                     v = val if eq else (words[i + 1] if i + 1 < len(words) else "")
                     if not shard_full(v):
@@ -334,17 +376,24 @@ def judge(argv, state, ctx):
                 break
         if not payload:
             return
-        # The payload is judged like a command line: its own runner word
-        # resolves the repo root adoption is judged on (not the session
-        # cwd), and the same full-vs-named rule applies — a single named
-        # probe through the wrapper stays local, a full run blocks. Fail
-        # open when the payload's root or marker cannot be resolved.
-        for j, w in enumerate(payload):
+        # The payload is judged like a command line: its own runner prefixes
+        # are unwrapped the same way (a payload `env -C DIR` moves where its
+        # runner resolves), its runner word resolves the repo root adoption
+        # is judged on (not the session cwd), and the same full-vs-named
+        # rule applies — a single named probe through the wrapper stays
+        # local, a full run blocks. Fail open when the payload's root or
+        # marker cannot be resolved.
+        pargv, pinfo = unwrap_runners(list(payload))
+        pcwd = cwd
+        pd = pinfo.get("chdir_dir")
+        if pd:
+            pcwd = posixpath.join(cwd or "/", pd)
+        for j, w in enumerate(pargv):
             if runner_word(w):
-                root = runner_root(w, cwd)
+                root = runner_root(w, pcwd)
                 if root is None or not adopted(root):
                     return
-                is_full, _detail = full_run(payload[j + 1:])
+                is_full, _detail = full_run(pargv[j + 1:])
                 if is_full:
                     ctx.add(f"{name} run … -- {w[:40]}…: "
                             "the payload runs the full suite locally")
@@ -352,26 +401,34 @@ def judge(argv, state, ctx):
         # The runner only appears inside a payload word (a `bash -c` string
         # the lexer cannot open): its whitespace tokens get the same
         # full-vs-named rule, judged as text against the wrapper's own cwd.
-        # A runner word whose tail holds nothing (`echo tests/run`) still
-        # reads as a full run — the accepted over-block, the bypass covers
-        # it.
-        tokens = [t for w in payload for t in w.split()]
-        if adopted(cwd or ""):
-            for j, t in enumerate(tokens):
-                if runner_word(t):
-                    is_full, _detail = full_run(tokens[j + 1:])
-                    if is_full:
-                        why = ("the payload mentions the runner"
-                               if not tokens[j + 1:]
-                               else "the payload runs the full suite locally")
-                        ctx.add(f"{name} run … -- {t[:40]}…: {why}")
+        # Shell operators cut the segments (`;`, `&&`, `||`, `|`, `&`, and a
+        # trailing one glued onto a word) and redirections are stripped
+        # first, as on the direct path. A runner word whose tail holds
+        # nothing (`echo tests/run`) still reads as a full run — the
+        # accepted over-block, the bypass covers it.
+        tokens = [t for w in pargv for t in w.split()]
+        if adopted(pcwd or ""):
+            done = False
+            for seg in _segments(tokens):
+                a2 = strip_redirections(seg)
+                for j, t in enumerate(a2):
+                    if runner_word(t):
+                        is_full, _detail = full_run(a2[j + 1:])
+                        if is_full:
+                            why = ("the payload mentions the runner"
+                                   if not a2[j + 1:]
+                                   else "the payload runs the full suite locally")
+                            ctx.add(f"{name} run … -- {t[:40]}…: {why}")
+                            done = True
                         break
+                if done:
+                    break
         return
 
     # A file-form shell prefix: `bash -eu tests/run` runs the runner file;
     # option words are skipped, `-o`/`--rcfile` consume a value, `--` ends
-    # them. (`bash -c '…'` strings the walker judges as child shells, and a
-    # runner word right after `-c` is judged here too — both block.)
+    # them, and the loop stops at `-c`: `bash -c '…'` strings are the
+    # walker's child shells (its walk judges them there), not this branch.
     if name in SHELLS:
         i = 1
         while i < len(a) and a[i].startswith("-") and a[i] not in ("--", "-c"):
