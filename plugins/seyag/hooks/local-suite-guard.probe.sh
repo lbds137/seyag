@@ -5,8 +5,8 @@
 # Usage: hooks/local-suite-guard.probe.sh   (from anywhere)
 
 set -uo pipefail
-# Judge every case under the venue's own stripped environment (the hook reads these four; the exemption cases set CLAUDE_CODE_REMOTE explicitly).
-unset CLAUDE_CODE_REMOTE SYG_LOCAL_SUITE_RUNNERS SYG_LOCAL_SUITE_JOB_WRAPPERS SYG_ALLOW_LOCAL_FULL_SUITE
+# Judge every case under the venue's own stripped environment (the hook reads these five; the exemption cases set CLAUDE_CODE_REMOTE explicitly).
+unset CLAUDE_CODE_REMOTE SYG_LOCAL_SUITE_RUNNERS SYG_LOCAL_SUITE_JOB_WRAPPERS SYG_ALLOW_LOCAL_FULL_SUITE SYG_LONG_JOB_CMD
 # Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
 export PYTHONDONTWRITEBYTECODE=1
 HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local-suite-guard.sh"
@@ -19,6 +19,10 @@ rep="$fx/repo"; mkdir -p "$rep/.claude/cloud" "$rep/sub/deep" "$rep/scripts"
 : > "$rep/.claude/cloud/suite.md"   # the adoption marker
 : > "$rep/scripts/suite"            # a custom runner for the knob cases
 : > "$rep/scripts/absolute"         # ditto, named by an absolute knob entry
+# A nested repo of its own (.git DIRECTORY): an independent boundary, unadopted.
+nested="$rep/nested"; mkdir -p "$nested/.git"
+# A linked worktree of the adopted repo (.git FILE, a gitdir pointer): still adopted.
+wt="$rep/wtree"; mkdir -p "$wt"; printf 'gitdir: %s/.git\n' "$rep" > "$wt/.git"
 plain="$fx/plain"; mkdir -p "$plain"
 
 run() { # $1 want-rc, $2 command, $3 cwd (default the adopted repo), $4 env
@@ -61,6 +65,12 @@ run 2 $'repjob run j -- tests/run\necho done' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPE
 run 2 'repjob run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
 run 2 'repjob run j -- bash -c "cd /srv && tests/run"' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
 run 2 'long-job run j -- tests/run -j4'
+run 2 'myjob run j -- tests/run' "$rep" 'SYG_LONG_JOB_CMD=myjob --something'
+                                          # SYG_LONG_JOB_CMD's first word is a wrapper alias
+run 2 'jobrun run j -- tests/run' "$rep" 'SYG_LONG_JOB_CMD=/usr/local/bin/jobrun run'
+                                          # ditto, an absolute alias: basename judged
+run 0 'otherjob run j -- tests/run' "$rep" 'SYG_LONG_JOB_CMD=myjob --something'
+                                          # a name the alias does not cover stays unjudged
 run 2 'repjob run j -- '"$rep"'/tests/run' "$plain" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
                                           # a payload's marker lookup from a cwd outside the adopted repo
 run 2 'echo x | xargs tests/run'          # stdin names are not lexed: full run
@@ -72,25 +82,39 @@ run 2 '. ./tests/run'
 run 2 'sudo tests/run'
 run 2 'tests/run --jobs=4'
 run 2 'pushd sub && tests/run' "$rep/sub"
+# The adoption walk stops at a .git DIRECTORY (an independent nested repo is
+# its own boundary) but continues past a .git FILE (a linked worktree's
+# pointer: a worktree of an adopted repo stays adopted).
+run 0 'tests/run' "$nested"
+run 2 'tests/run' "$wt"
+# A --shard naming equal numbers selects every shard: that is the full suite.
+run 2 'tests/run --shard 1/1'
+run 2 'tests/run --shard=1/1'
+run 2 'tests/run --shard 4/4'
+# Unequal numbers are a real subset slice.
+run 0 'tests/run --shard 1/8'
+run 0 'tests/run --shard 2/8'
+run 0 'tests/run --shard=2/8'
 # Allowed: the local single-probe canary (names, globs, subset selections).
-run 0 'tests/run fleet-check'
-run 0 'tests/run fleet-check.probe.sh'
-run 0 "tests/run 'cloud-*'"
-run 0 'tests/run -j4 fleet-check'
-run 0 'TESTS_RUN_HOST_ONLY=list tests/run fleet-check'
-run 0 'cd sub && tests/run fleet-check'
-run 0 'bash tests/run fleet-check'
+run 0 'tests/run probe-a'
+run 0 'tests/run probe-a.probe.sh'
+run 0 "tests/run 'probe-*'"
+run 0 'tests/run -j4 probe-a'
+run 0 'PROBE_ENV=list tests/run probe-a'
+run 0 'cd sub && tests/run probe-a'
+run 0 'bash tests/run probe-a'
 run 0 'tests/run --class fast'
 run 0 'tests/run --for-diff'
 run 0 'tests/run --shard 2/4'
 run 0 'tests/run --dry-run'
 run 0 'tests/run --help'
 run 0 'tests/run --shard=2/4'
-run 0 'tests/run --json fleet-check'      # an unknown flag no longer swallows the probe name
+run 0 'tests/run --json probe-a'          # an unknown flag no longer swallows the probe name
 run 0 'tests/run-probes.sh hooks/x.probe.sh'
+                                          # positional names are for knob-named runners of other repos; seyag's own runner rejects them
 run 0 'python3 pytests/runner.py'         # a runner-like word that is not a runner
 run 0 'tests/run_helpers'                 # ditto: no path boundary
-run 0 'repjob run j -- tests/run fleet-check' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+run 0 'repjob run j -- tests/run probe-a' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
                                           # a named probe through a wrapper
 run 0 'long-job run j -- bash tests/run-probes.sh hooks/x.probe.sh'
                                           # ditto, behind a file-form shell
@@ -104,8 +128,8 @@ run 0 'tests/run' "$plain"
 run 0 'tests/run -j4' "$plain"
 run 0 'cd /tmp && tests/run'   # the cd leaves the adopted repo
 run 0 '/tmp/other/repo/tests/run'   # the runner's root is not adopted
-run 0 'cloudrun --label x'
-run 0 'cloudrun record dp-x'
+run 0 'suite-check --label x'
+run 0 'suite-check record run-x'
 run 0 'echo tests/run is the runner'
 run 0 "grep -rn 'tests/run' docs/"
 run 0 'cat .claude/cloud/suite.md | head'
@@ -127,10 +151,10 @@ run 0 'ls tests/fixtures' "$rep" 'SYG_LOCAL_SUITE_RUNNERS=scripts/suite'
 run 2 'wcolon run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcomma wcolon'
 run 2 'wcomma run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcolon:wcomma'
 run 2 'wspace run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcolon,wcomma,wspace'
-run 0 'wcolon run j -- tests/run fleet-check' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcomma:wcolon'
+run 0 'wcolon run j -- tests/run probe-a' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=wcomma:wcolon'
                                           # a named probe through a comma-listed wrapper
-# Cloud-session exemption (CLAUDE_CODE_REMOTE=true, the repo's cloud-session
-# signal): it precedes every judgment.
+# Cloud-session exemption (CLAUDE_CODE_REMOTE=true, Claude Code's cloud-session
+# environment variable): it precedes every judgment.
 run 0 'tests/run' "$rep" 'CLAUDE_CODE_REMOTE=true'
 run 0 'long-job run j -- tests/run' "$rep" 'CLAUDE_CODE_REMOTE=true'
 # A heredoc body fed to a shell (the cloud suite launch's own shape) is
@@ -142,6 +166,18 @@ run 0 $'bash <<\'EOF\'\ntests/run\nEOF' "$rep" 'CLAUDE_CODE_REMOTE=true'
 run 0 'SYG_ALLOW_LOCAL_FULL_SUITE=1 tests/run'
 run 0 'SYG_ALLOW_LOCAL_FULL_SUITE=1 repjob run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
 run 0 'repjob run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+# Component toggle: the guard owns the `local-suite` component in
+# components.tsv, so SYG_DISABLE=local-suite skips it — judged through run.sh
+# (the direct calls above bypass the component gate by design).
+RUN_SH="$(dirname "$HOOK")/run.sh"
+dis=$(jq -nc --arg c 'tests/run' --arg d "$rep" '{tool_input: {command: $c}, cwd: $d}' \
+  | env -u SYG_PROFILE -u SYG_ENABLE SYG_DISABLE=local-suite bash "$RUN_SH" local-suite-guard 2>&1 >/dev/null); rc=$?
+[ "$rc" = 0 ] && echo "ok   [0]: SYG_DISABLE=local-suite via run.sh" \
+  || { echo "FAIL [$rc want 0]: SYG_DISABLE=local-suite via run.sh${dis:+ — msg: ${dis%%$'\n'*}}"; fail=1; }
+dis=$(jq -nc --arg c 'tests/run' --arg d "$rep" '{tool_input: {command: $c}, cwd: $d}' \
+  | env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE bash "$RUN_SH" local-suite-guard 2>&1 >/dev/null); rc=$?
+[ "$rc" = 2 ] && echo "ok   [2]: enabled guard via run.sh blocks" \
+  || { echo "FAIL [$rc want 2]: run.sh without SYG_DISABLE should block${dis:+ — msg: ${dis%%$'\n'*}}"; fail=1; }
 # Fail-open: an empty command, garbage JSON, a relative cwd, an absolute but missing cwd.
 run 0 ''
 printf 'x{{ not json' | bash "$HOOK" >/dev/null 2>&1; [ "$?" = 0 ] \
@@ -163,7 +199,8 @@ case "$msg" in
 esac
 case "$msg" in
   *--class*) echo "FAIL [msg]: stale --class mention (this repo's runner selects with --shard)"; fail=1 ;;
-  *"--shard-style"*) echo "ok   [msg]: --shard-style subset hint, no --class" ;;
-  *) echo "FAIL [msg]: no --shard-style subset hint"; fail=1 ;;
+  *"--shard-style"*) echo "FAIL [msg]: stale --shard-style canary hint (shards are suite slices, not canaries)"; fail=1 ;;
+  *"suite slice"*) echo "ok   [msg]: shard-is-a-slice note, no --class" ;;
+  *) echo "FAIL [msg]: no shard-is-a-slice note"; fail=1 ;;
 esac
 exit $fail
