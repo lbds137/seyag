@@ -586,9 +586,9 @@ req=$(head -n 1 "$T/cr/hits.log")
   && ok "provider: request window [earliest live grant day, start of today), group_by description, x-api-key and anthropic-version headers" || bad "provider request: '$req'"
 cf="$T/cache-ok/claude-statusline/api-credit-live.json"
 if [ "$(hits)" = 1 ] && ! grep -q fixture-admin-key "$T/cr/argv.log" && ! grep -q fixture-admin-key "$cf" \
-  && [ "$(jq -r 'keys[0]' "$cf" | cut -d' ' -f1)" = "$(printf '%s' fixture-admin-key | sha256sum | cut -d' ' -f1)" ] \
+  && [ "$(jq -r 'keys[0]' "$cf" | cut -d' ' -f1)" = "$(printf '%s' fixture-admin-key | python3 -I -B -c 'import hmac,sys; print(hmac.new(b"seyag api-credit live-cache", sys.stdin.buffer.read(), "sha256").hexdigest())')" ] \
   && { _pipe_out=$(grep -v "http://127.0.0.1:" "$T/cr/argv.log"); [ $? -le 1 ] && ! grep -q . <<<"$_pipe_out"; }; then
-  ok "provider: one request (the statusline call reused the cache); key absent from curl argv and from the cache (cache key holds its SHA-256); every URL loopback"
+  ok "provider: one request (the statusline call reused the cache); key absent from curl argv and from the cache (cache key holds an HMAC of the id); every URL loopback"
 else bad "provider key hygiene: hits $(hits) / argv $(cat "$T/cr/argv.log") / cache $(cat "$cf")"; fi
 b=$(lv ok balance)
 [ "$b" = $'api credit $83.80 (exp 10-21, 11d)\nspent $16.20, lapsed $0.00, overage $0.00 (provider through 2026-10-08; today from the ledger)' ] \
@@ -609,6 +609,27 @@ b=$(lv ttl balance --json SYG_CREDIT_NOW=2026-10-09T15:05:00Z); t3=$(hits)
 
 }
 phase_26
+phase_26b() {
+# 19b3. Migration: a live cache whose only entry is an old-format ident (a bare
+#       64-hex key digest, the pre-HMAC shape) with a valid record is a miss:
+#       the window refetches and the file gains the HMAC ident key (the stale
+#       old-format entry may remain; eviction is not asserted here).
+: > "$T/cr/hits.log"; : > "$T/cr/argv.log"
+lv legacy balance --json > /dev/null
+okf="$T/cache-legacy/claude-statusline/api-credit-live.json"
+ck=$(jq -r 'keys[0]' "$okf"); rec=$(jq -c '.[keys[0]]' "$okf")
+want_legacy=$(printf '%s' fixture-admin-key | python3 -I -B -c 'import hmac,sys; print(hmac.new(b"seyag api-credit live-cache", sys.stdin.buffer.read(), "sha256").hexdigest())')
+oldk=$(printf 'a%.0s' $(seq 64))" $(cut -d' ' -f2- <<< "$ck")"
+jq -c --arg k "$oldk" --argjson r "$rec" '{$k: $r}' "$okf" > "$okf.new" && mv "$okf.new" "$okf"
+: > "$T/cr/hits.log"; : > "$T/cr/argv.log"
+b=$(lv legacy balance --json); m1=$(hits)
+if [ "$m1" = 1 ] && jq -e '.source=="provider"' <<< "$b" > /dev/null \
+  && jq -e --arg w "$want_legacy" 'any(keys[]; startswith($w + " "))' "$okf" > /dev/null; then
+  ok "live-cache migration: an old-format ident (bare key digest) with a valid record is a miss -> refetch (1) and the HMAC ident key written; stale entry may remain"
+else bad "live-cache migration: hits $m1 / $b / cache $(cat "$okf" 2>/dev/null)"; fi
+
+}
+phase_26b
 phase_27() {
 # 19b2. A failure is cached too: a 401, then +60 s -> no request, still the labeled
 #       fallback; past 300 s -> refetch, and a success overwrites the failed record.
@@ -1222,13 +1243,13 @@ ref_env=$(lv kref balance --json)
 b1=$(lv kcmd balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh")
 b2=$(lv kcmd balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
 kcf="$T/cache-kcmd/claude-statusline/api-credit-live.json"
-want_kid=$(printf 'cmd\0%s' "$T/key-ok.sh" | sha256sum | cut -d' ' -f1)
+want_kid=$(printf 'cmd\0%s' "$T/key-ok.sh" | python3 -I -B -c 'import hmac,sys; print(hmac.new(b"seyag api-credit live-cache", sys.stdin.buffer.read(), "sha256").hexdigest())')
 if [ "$(jq -c '[.remaining_usd, .source]' <<< "$b1")" = "$(jq -c '[.remaining_usd, .source]' <<< "$ref_env")" ] \
   && [ "$(jq -c '[.remaining_usd, .source]' <<< "$b2")" = "$(jq -c '[.remaining_usd, .source]' <<< "$ref_env")" ] \
   && [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 1 ] \
   && [ "$(jq -r 'keys[0]' "$kcf" | cut -d' ' -f1)" = "$want_kid" ] \
   && ! grep -q fixture-admin-key "$kcf" && [ -s "$T/cr/argv.log" ] && ! grep -q fixture-admin-key "$T/cr/argv.log"; then
-  ok "SYG_CREDIT_ADMIN_KEY_CMD: matches env-key provider balance, runs once across TTL cache hit (1 call), cache keyed by cmd hash"
+  ok "SYG_CREDIT_ADMIN_KEY_CMD: matches env-key provider balance, runs once across TTL cache hit (1 call), cache keyed by cmd HMAC"
 else bad "SYG_CREDIT_ADMIN_KEY_CMD ok/lazy: b1=$b1 / b2=$b2 / calls=$(nlines "$T/key-calls") / hits=$(hits)"; fi
 ba=$(lv karg balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-arg.sh 'two words'" SYG_CREDIT_KEY_CMD_TIMEOUT=invalid)
 if [ "$(jq -c '[.remaining_usd, .source]' <<< "$ba")" = "$(jq -c '[.remaining_usd, .source]' <<< "$ref_env")" ] \
