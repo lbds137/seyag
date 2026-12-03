@@ -865,6 +865,7 @@ fi
 # repo; never name a real machine-local tool here.
 run 0 "state: var unset, listed-shape command passes" 'stamp-cli init --force | tail -5'
 run_state '' 0 "state: empty list passes" 'stamp-cli init --force | tail -5'
+run_state $'\t\n  ' 0 "state: whitespace-only list passes (both layers collapse to no list)" 'stamp-cli init --force | tail -5'
 run_state 'stamp-cli' 2 "state: listed command piped to tail blocks" 'stamp-cli init --force | tail -5'
 run_state 'stamp-cli' 2 "state: grep selection blocks too (rule 1 ANY-filter family)" 'stamp-cli init | grep -i error'
 run_state 'stamp-cli' 2 "state: filter behind a pass-through stage" 'stamp-cli init | cat | tail -5'
