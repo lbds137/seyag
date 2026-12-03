@@ -151,9 +151,13 @@ run 0 "SYG_ALLOW_HEREDOC_EDIT=1 bypasses" "Bash" "$CMD4"
 run 0 "legacy TZUROT_ALLOW_HEREDOC_EDIT=1 bypasses" "Bash" "${CMD4/SYG_/TZUROT_}"
 
 # --- case 4b: quote-adjacent mention of the bypass literal does NOT bypass -----
-# The anchor requires whitespace after `=1`, so a mention hugged by quotes or
-# punctuation cannot bypass. (A prose mention with spaces on both sides still
-# would — inherent to flat-string matching; the anchor narrows, not perfects.)
+# The anchor requires statement position before the name (start, whitespace,
+# `;`, `&`, `|`; optional `export `) and whitespace/`;`/`&`/`|`/end after
+# `=1`, so a bare-name mention hugged by quotes or punctuation cannot
+# bypass. (A prose mention with spaces on both sides still would, as would a
+# string quoting the full `export VAR=1;` statement — closing those needs a
+# stricter statement-prefix grammar that false-blocks other deliberate
+# bypass prefixes; the anchor narrows, not perfects.)
 CMD4B=$(cat <<'CMDEOF'
 python3 - <<'EOF'
 s = open("x.txt").read()
@@ -162,6 +166,108 @@ EOF
 CMDEOF
 )
 run 2 "quote-adjacent bypass literal still blocks" "Bash" "$CMD4B"
+
+# --- case 4c-4f: bypass statement forms (TASK-330) — `VAR=1;` and
+# `export VAR=1;` before the command, SYG and legacy TZUROT spellings ------
+CMD4C=$(cat <<'CMDEOF'
+SYG_ALLOW_HEREDOC_EDIT=1; python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "hello")
+EOF
+CMDEOF
+)
+run 0 "SYG_ALLOW_HEREDOC_EDIT=1; statement bypasses" "Bash" "$CMD4C"
+
+CMD4D=$(cat <<'CMDEOF'
+export SYG_ALLOW_HEREDOC_EDIT=1; cd /tmp && python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "hello")
+EOF
+CMDEOF
+)
+run 0 "export SYG_ALLOW_HEREDOC_EDIT=1; statement bypasses a compound" "Bash" "$CMD4D"
+
+CMD4E=$(cat <<'CMDEOF'
+TZUROT_ALLOW_HEREDOC_EDIT=1; python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "hello")
+EOF
+CMDEOF
+)
+run 0 "legacy TZUROT_ALLOW_HEREDOC_EDIT=1; statement bypasses" "Bash" "$CMD4E"
+
+CMD4F=$(cat <<'CMDEOF'
+export TZUROT_ALLOW_HEREDOC_EDIT=1; python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "hello")
+EOF
+CMDEOF
+)
+run 0 "legacy export TZUROT_ALLOW_HEREDOC_EDIT=1; statement bypasses" "Bash" "$CMD4F"
+
+# --- case 4g: the bare statement literal quoted mid-string does NOT bypass ---
+# The name is preceded by `"` (not in the anchor class), so the block must
+# hold. Residual (flat-string matching, the same class as whitespace-hugged
+# prose): a string quoting the full `export SYG_ALLOW_HEREDOC_EDIT=1;`
+# statement still bypasses — the space after `export ` anchors the name.
+CMD4G=$(cat <<'CMDEOF'
+python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "\"SYG_ALLOW_HEREDOC_EDIT=1;\"")
+EOF
+CMDEOF
+)
+run 2 "quoted statement form mid-string still blocks" "Bash" "$CMD4G"
+
+# --- case 4h: a different value (=10, =1x) is not a bypass -------------------
+CMD4H1=$(cat <<'CMDEOF'
+SYG_ALLOW_HEREDOC_EDIT=10; python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "hello")
+EOF
+CMDEOF
+)
+run 2 "SYG_ALLOW_HEREDOC_EDIT=10; statement does not bypass" "Bash" "$CMD4H1"
+
+CMD4H2=$(cat <<'CMDEOF'
+SYG_ALLOW_HEREDOC_EDIT=1x; python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "hello")
+EOF
+CMDEOF
+)
+run 2 "SYG_ALLOW_HEREDOC_EDIT=1x; statement does not bypass" "Bash" "$CMD4H2"
+
+# --- case 4i: the trailing anchor covers && and | after =1 -------------------
+CMD4I1=$(cat <<'CMDEOF'
+SYG_ALLOW_HEREDOC_EDIT=1 && python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "hello")
+EOF
+CMDEOF
+)
+run 0 "SYG_ALLOW_HEREDOC_EDIT=1 && statement bypasses" "Bash" "$CMD4I1"
+
+CMD4I2=$(cat <<'CMDEOF'
+SYG_ALLOW_HEREDOC_EDIT=1 | python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "hello")
+EOF
+CMDEOF
+)
+run 0 "SYG_ALLOW_HEREDOC_EDIT=1 | statement bypasses" "Bash" "$CMD4I2"
+
+# --- case 4j: pins the documented residual — a string quoting the full
+# export statement BYPASSES (rc 0). Known gap, deliberately accepted; flip
+# this row when a statement-prefix grammar ever closes it. -------------------
+CMD4J=$(cat <<'CMDEOF'
+python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "\"export SYG_ALLOW_HEREDOC_EDIT=1;\"")
+EOF
+CMDEOF
+)
+run 0 "residual: string quoting the export statement bypasses (known gap)" "Bash" "$CMD4J"
 
 # --- case 5: plain shell redirect → passes (not this hook's business) --------
 run 0 "echo > file redirect passes" "Bash" "echo hi > /tmp/x"
@@ -417,6 +523,10 @@ run 0 "Half B passes: script outside /tmp and TMPDIR" "Bash" "python3 $OUT_F"
 
 # --- case 29: bypass env var still covers a written-then-run ------------------
 run 0 "SYG_ALLOW_HEREDOC_EDIT=1 bypasses a Half B run" "Bash" "SYG_ALLOW_HEREDOC_EDIT=1 python3 $RMW_F"
+
+# --- case 29b: the statement form covers a written-then-run too --------------
+run 0 "export SYG_ALLOW_HEREDOC_EDIT=1; statement bypasses a Half B run" "Bash" \
+  "export SYG_ALLOW_HEREDOC_EDIT=1; python3 $RMW_F"
 
 # --- case 30: an inline PASS falls through — a Half B run later in the same
 # command still blocks (the inline -c body is clean; the file's RMW content

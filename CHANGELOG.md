@@ -4,6 +4,11 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ## 0.3.263 - 2026-12-02
 
+### Bug Fixes
+- **heredoc-edit-guard:** the bypass regex accepts `VAR=1;` / `export VAR=1;` statement forms — the trailing anchor widens to whitespace/`;`/`&`/`|`/end with an optional `export ` joining the prefix, unblocking the four statement forms the TASK-275 replay hit while following the documented contract; a mid-string mention of the bare statement literal still blocks, and a string quoting the full `export VAR=1;` statement still bypasses (documented, deliberately accepted residual, probe-pinned); probe gains 10 rows (85 green), README/docs/knobs.tsv synced (#557)
+
+## 0.3.264 - 2026-12-02
+
 ### Features
 - **local-suite-guard:** new PreToolUse hook: in a repo that adopted cloud-first tests — the presence of `.claude/cloud/suite.md` above the runner's repo root is the adoption — full local suite runs and long-job-style `run` payloads are refused so the suite goes through the repo's cloud entry point; named probes stay local; `CLAUDE_CODE_REMOTE=true` (a Claude Code cloud session) is exempt, `SYG_ALLOW_LOCAL_FULL_SUITE=1` bypasses for a cloud outage, the guard owns the `local-suite` component, and the job-runner set follows `SYG_LONG_JOB_CMD` plus `SYG_LOCAL_SUITE_JOB_WRAPPERS` (#556)
 
