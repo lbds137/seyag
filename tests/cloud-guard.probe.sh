@@ -10,7 +10,7 @@ pass=0; fail=0
 ok() { pass=$((pass + 1)); echo "ok:   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL: $1"; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
-want_sha=84ea73ce82c621103cca677b39d863bb00deef0ff43177568778081db8a5e651
+want_sha=7163e7553dd6d1e902dc84ce9ce76fa4320b45f76e96d4c01b34abfabe44996b
 check "vendored body is byte-identical to the canonical (sha256 pinned)" '[ "$(sha256sum <"$G" | cut -d" " -f1)" = "$want_sha" ]'
 
 mkdir -p "$T/stub" "$T/proj"
@@ -171,6 +171,16 @@ sleep 1
 printf '{"session_id":"c5","source":"compact"}' | CLAUDE_CODE_REMOTE=true bash "$G" --session-start 2>/dev/null; rc=$?
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 check "SessionStart with the session lock held: exit 2, nothing recorded" '[ $rc -eq 2 ] && [ ! -e "$CLOUD_GUARD_STATE/c5.decision" ]'
+
+# --- SessionStart clear: a /clear starts a new unit on the cloud too — the sentinel is recorded, the
+# --- launch class resets with it, and the session's next tool call judges afresh
+fresh
+printf '{"session_id":"k1","prompt":"Launch class: test-only"}' | CLAUDE_CODE_REMOTE=true bash "$G" --user-prompt-submit >/dev/null
+printf '{"session_id":"k1","source":"clear"}' | CLAUDE_CODE_REMOTE=true bash "$G" --session-start >/dev/null; rc=$?
+check "SessionStart clear: sentinel recorded, stale launch class reset" \
+  '[ $rc -eq 0 ] && grep -q "^needs-judgment	" "$CLOUD_GUARD_STATE/k1.decision" && [ ! -e "$CLOUD_GUARD_STATE/k1.class" ] && [ ! -e "$CLOUD_GUARD_STATE/k1.pending" ]'
+pre k1 >/dev/null
+check "the next tool call after the clear judges implementation" '[ "$(tail -n1 "$GATE_LOG")" = "--class implementation" ] && grep -q "^allow	" "$CLOUD_GUARD_STATE/k1.decision"'
 
 # --- --status (run by the launcher prompt as an ordinary command)
 fresh
