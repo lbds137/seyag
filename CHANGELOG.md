@@ -7,6 +7,9 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ### Features
 - **python-heredoc-edit-guard:** catch a script file written then run — a heredoc/redirect writing a .py/.mjs/.js/.cjs/.pl file that an interpreter runs later in the same command now goes through the read-modify-write check on the heredoc body, and a later-command interpreter run of an existing `/tmp`/`$TMPDIR` script is checked on its file content (fd handoff, 262144-byte cap, fail-open); same-command-written paths are skipped so a stale disk file cannot block, `$TMPDIR`/`${TMPDIR}` literals expand when TMPDIR is set, the extraction helper builds lazily so ordinary commands pay no fork, and the probe gained hermetic fixture paths plus the new shapes (74 rows) (#551)
 
+### Bug Fixes
+- **delegation step-0:** pin THE unit worktree — the self-heal block matches `worktree-agent-<x>` by absolute path, stops fail-closed on a missing or mismatched tree (a worker can no longer heal a sibling worktree or nest one inside it), and falls back to a linked-worktree check when the path is unknown; folds #518's three carried lows (#550)
+
 ### Improvements
 - **implementer contract:** never `git worktree add`/`git worktree remove` — worktree creation and removal are the driver's job, and the delegation step-0 block's stop on a missing or mismatched unit worktree is a report, not something to fix in the tree (TASK-326 forward) (#548)
 
