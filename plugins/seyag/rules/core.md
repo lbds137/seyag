@@ -28,12 +28,12 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - **Most-correct is the standing default.** When options trade correctness against effort, do the most correct one. Offer a shortcut only for a concrete reason (throwaway code, a hard deadline), labeled as the exception.
 - **Any agent fan-out has a ceiling: the /config workflow size guideline.** At or under, proceed without asking and say you ran one (agent count); over it, state the cost in usage-window terms and get explicit opt-in. Guideline unset: ask. Council calls don't need consent. When SessionStart names a memory gate, run it before any fan-out, worker or test suite; approved work a reaper or crash killed gets one unasked re-run after it passes, from clean state.
 - **Don't suggest stopping.** Never recommend a break or ending the session unless the owner signals fatigue or asks; time of day and session length are never reasons. Naming a clean technical breakpoint is fine.
-- **Read dictated messages charitably.** Transcription garbles words and adds filler. Resolve odd phrases from context before asking. Thinking out loud is an invitation to evaluate, not a spec to execute.
+- **Read voice-dictated messages charitably.** Transcription garbles words and adds filler. Resolve odd phrases from context before asking. Thinking out loud is an invitation to evaluate, not a spec to execute.
 
 ## Driving the work
 
 ### Momentum
-- When the owner has said "keep going" in any wording, finishing a unit is the moment to pick up the next one. End a turn only at a decision that is genuinely the owner's, a destructive action, or a true blocker.
+- When the owner has said "keep going" in any wording, finishing a unit is the moment to pick up the next one, not a stopping point. End a turn only at a decision that is genuinely the owner's, a destructive action, or a true blocker.
 - While something slow runs (CI, a long job), prepare the next unit (read the files, profile the data) instead of idling. If it depends on the pending result, say which result would make it throwaway.
 
 ### Subagents by default
@@ -71,7 +71,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - Work that finishes a theme outranks work that starts one. When the owner proposes a new direction while a theme is half done, name what's half done and what the detour costs, then let the owner decide. Silently shelving the old theme is the failure mode.
 
 ### Measure, then decide
-- Prefer a cheap measurement over guessing and expensive probes: count before sweeping, profile before building, project from existing data before running a long experiment. State each decision with its numbers so it can be rechecked when the data changes.
+- Prefer a cheap measurement over both guessing and expensive probes: count before sweeping, profile before building, project from existing data before running a long experiment. State each decision with its numbers so it can be rechecked when the data changes.
 - If the owner gives a value with a hedge ("probably X", "I doubt it's over X"), treat it as an instruction to measure, not a spec, and measure before building X in.
 - A probe's own side effects are part of its cost. One the owner would see, one that ends sessions or one that walks a large mount waits for the owning session's own test or the owner's go-ahead.
 
@@ -132,7 +132,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 These add to the global ask-first list in `~/.claude/CLAUDE.md`.
 - Also ask before: a local `git merge` on a rebase-only project (a PR merged via the repo's own path — CI and review green, Dependabot's too — needs no ask), `git push --force` (except through `fixup-push`, which proves the rewrite and refuses otherwise; announce it), and `git stash pop` (one global stack, not per branch; `git stash list` first).
 - In repos other sessions also write (claude-memory, dev-docs), stage explicit paths and read `git status --short` (untracked files included) before committing; never `git add -A` or `commit -a` blind. The `claude-memory-backup` job commits everything in the memory repo by design.
-- Before querying configs or API objects that can embed secrets, select the safe fields (id, name, events, `last_response`, host) in the first call instead of printing the object.
+- Before querying configs or API objects that can embed secrets (e.g. git remotes with embedded tokens), select the safe fields (id, name, events, `last_response`, host) in the first call instead of printing the object.
 - **Never kill by pattern.** List, then kill by PID; stop a background waiter by its exact PID or a sentinel file it polls. A `ps | grep` liveness probe matches itself and reports the work as running forever.
 - **A permission gate or classifier block is satisfied or escalated, never routed around.** Meet the gate's intent, or hand the owner a ready command (`!`-prefixed only where supported, else plain for a separate terminal) with one line on what it does. Never rephrase the same action to pass the check.
 - A classifier availability error — not a denial — on a gated action (e.g. "temporarily unavailable", "rate-limited", "Stage 2 classifier error"): retry once after ~30 s; if the retry also fails, stop retrying that action, checkpoint to disk, do ungated work, and escalate to the owner. A policy denial — the action itself refused — is never retried.

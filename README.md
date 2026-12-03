@@ -2,7 +2,7 @@
 
 A Claude Code plugin marketplace with one plugin, `seyag`. The plugin is the portable "how to work honestly and well" layer, first built inside the Tzurot repo. It gives every Claude Code session on this machine the same working rules, shell-safety guards and turn-shape checks, whatever project the session is in.
 
-It assumes you do not review diffs by hand: agent review and automated checks are the quality gate, and blocking questions — and non-blocking decisions that belong to the owner and already carry a recommendation — go through the harness's ask tool (`AskUserQuestion`) so they rise above the transcript.
+It assumes the owner does not review diffs by hand: agent review and automated checks are the quality gate, and blocking questions — and non-blocking decisions that belong to the owner and already carry a recommendation — go through the harness's ask tool (`AskUserQuestion`; agy: `ask_question`) so they rise above the transcript.
 
 Every environment setting seyag's plugin code mentions, with its default and the files that mention it: [docs/config.md](docs/config.md) (generated from `plugins/seyag/config/knobs.tsv`; `tests/config-reference.probe.sh` keeps it in step with the code).
 
