@@ -38,7 +38,7 @@ Open design points, for whoever builds it:
 - **What the host-side companion covers.** The fleet runner is getting an idle-nudge, filed separately on the host side.
 
 Gate it with `tests/replay-stop-hook.sh` and sample its blocked set before it ships.
-Ruling pass 2026-12-03 (a high must be scheduled for ASAP work, per Lila via Deck Platform B): priority stays high — this task is scheduled and in flight as the lane-A handoff-pick-check class batch (claimed 12-03 under seyag-a/Seyag, worker dispatched; flips Done with that batch PR).
+Ruling pass 2026-12-03 (a high must be scheduled for ASAP work, per the 2026-12-03 owner ruling): priority stays high — this task is scheduled and in flight as the lane-A handoff-pick-check class batch (claimed 12-03 under seyag-a/Seyag, worker dispatched; flips Done with that batch PR).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Notes
