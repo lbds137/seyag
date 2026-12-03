@@ -5,6 +5,8 @@
 # Usage: hooks/local-suite-guard.probe.sh   (from anywhere)
 
 set -uo pipefail
+# Judge every case under the venue's own stripped environment (the hook reads these four; the exemption cases set CLAUDE_CODE_REMOTE explicitly).
+unset CLAUDE_CODE_REMOTE SYG_LOCAL_SUITE_RUNNERS SYG_LOCAL_SUITE_JOB_WRAPPERS SYG_ALLOW_LOCAL_FULL_SUITE
 # Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
 export PYTHONDONTWRITEBYTECODE=1
 HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local-suite-guard.sh"
@@ -95,6 +97,9 @@ run 0 'long-job run j -- bash tests/run-probes.sh hooks/x.probe.sh'
 run 0 'repjob run j -- /tmp/other/repo/tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
                                           # the payload's runner lives in a non-adopted repo
 # Allowed: elsewhere, informational, or not a suite run at all.
+run 2 'command tests/run'                 # command runs its argument unless -v/-V
+run 2 'builtin tests/run'                 # ditto through builtin
+run 0 'command -V tests/run'              # informational reporting form
 run 0 'tests/run' "$plain"
 run 0 'tests/run -j4' "$plain"
 run 0 'cd /tmp && tests/run'   # the cd leaves the adopted repo
@@ -155,5 +160,10 @@ case "$msg" in
     echo "FAIL [msg]: stale single-probe hint (this repo's runner takes no positional names)"; fail=1 ;;
   *"probe file directly"*) echo "ok   [msg]: generic single-probe hint" ;;
   *) echo "FAIL [msg]: no single-probe hint"; fail=1 ;;
+esac
+case "$msg" in
+  *--class*) echo "FAIL [msg]: stale --class mention (this repo's runner selects with --shard)"; fail=1 ;;
+  *"--shard-style"*) echo "ok   [msg]: --shard-style subset hint, no --class" ;;
+  *) echo "FAIL [msg]: no --shard-style subset hint"; fail=1 ;;
 esac
 exit $fail
