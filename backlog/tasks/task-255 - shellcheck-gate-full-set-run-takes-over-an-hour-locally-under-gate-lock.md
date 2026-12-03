@@ -4,11 +4,12 @@ title: 'shellcheck-gate: full-set run takes over an hour locally under gate-lock
 status: Deferred
 assignee: []
 created_date: '2026-11-26T16:15:00Z'
+updated_date: '2026-12-03T13:12:00Z'
 labels:
   - bin
   - lane-b
 dependencies: []
-priority: high
+priority: medium
 ordinal: 255000
 ---
 
@@ -29,6 +30,7 @@ Fix shape: measure first (time per chunk; `uvx` resolve versus shellcheck itself
 So shellcheck-gate itself costs about 3–4 min, not an hour. A likely confound: `fuser` on the lock lists the holder and every waiter alike, and a process's age includes its time in the queue, so an hour-old shellcheck-gate process may have spent most of that hour waiting. At 11:22 the real holder, read from `/proc/locks` (the entry without `->`; the pid shown can be an exited flock child, so map it through `fuser`), was a gate-lock running another project's full test suite, about 70 min old, with three waiters. Re-scope: the drag is the long suites serialized under one machine-wide lock, which TASK-256 covers. What is left here: confirm, at the next report, whether any shellcheck-gate run held (not waited on) the lock for more than ~10 min. If none did, close this as obsolete with these numbers.
 
 Counter data point (the machine-management session's 11:07 read; the holder mapping is its inference from pid adjacency, not checked): the `/proc/locks` holder was an exited flock child, probably of a gate-lock whose shellcheck child had then been running for 28 min, after about 50 min of waiting. If that mapping is right, one shellcheck phase did hold the lock for 28+ min, against 3 min unlocked. A candidate cause is swap pressure (about 6.8 GB of swap in use that morning). Before closing, reproduce under memory pressure, or time the next real run's shellcheck phase while it holds the lock.
+Priority high→medium 2026-12-03 (ruling: a Deferred task never carries priority high — high means scheduled for work now). Promotes when a shellcheck-gate run is observed holding (not waiting on) the gate lock for over ~10 min.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Notes

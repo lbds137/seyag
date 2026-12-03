@@ -4,11 +4,11 @@ title: 'Edit not-found PostToolUse hint: re-Read the exact range'
 status: Deferred
 assignee: []
 created_date: '2026-11-22T16:45:00Z'
-updated_date: '2026-11-28T01:55:00Z'
+updated_date: '2026-12-03T13:12:00Z'
 labels:
   - hooks
 dependencies: []
-priority: high
+priority: medium
 ordinal: 89000
 ---
 
@@ -16,6 +16,7 @@ ordinal: 89000
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Mining row w1115-16 (counts 39/30: items/sessions). After an Edit fails with string-not-found, a PostToolUse hint tells the session to re-Read the exact line range before retrying, instead of guessing the text again.
+Priority high→medium 2026-12-03 (ruling: a Deferred task never carries priority high). Promotes when the next edit-not-found friction report or mining pass names this hint again.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Disposition
