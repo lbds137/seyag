@@ -205,9 +205,10 @@ SYG_CREDIT_ADMIN_KEY_CMD, or an env key containing CR or LF with no command),
 no live grant, no closed day; a missing source means
 ledger. The sum is cached at
 ${XDG_CACHE_HOME:-~/.cache}/claude-statusline/api-credit-live.json (a JSON
-object keyed by an HMAC-SHA256 (fixed label) of the key id, the origin
-and the window, at most 4
-entries; each value holds the sum, the as-of day and the per-UTC-day sums) and
+object keyed by an ident, the origin and the window — the ident is an
+HMAC-SHA256 (fixed label) of the admin key value (env source) or the key
+command's text prefixed with "cmd\0" (cmd source); at most 4 entries, each
+holding the sum, the as-of day and the per-UTC-day sums) and
 reused for 300 s; a failure is cached the same way (as "failed") for 300 s (60 s
 with "kind": "key-cmd" when SYG_CREDIT_ADMIN_KEY_CMD fails), so a broken
 endpoint is not re-asked on every render; a corrupt or old-format cache, or one
@@ -1051,10 +1052,14 @@ def resolve_admin_key(src):
 
 
 MAX_CACHE_ENTRIES = 4   # cached cost_report windows kept in live_cache_path()
-# Fixed HMAC label for live-cache idents: keeps the key source's env name or
-# command text out of the shared cache file verbatim (public label, so this is
-# not confidentiality); a bare digest of key-flow data reads as password
-# hashing to CodeQL (see backlog TASK-201).
+# Fixed HMAC label for live-cache idents: the ident input is the admin key
+# value itself for the env source ("cmd\0" plus the key command's text for
+# the cmd source); the ident stores neither verbatim. The label is public,
+# so the ident carries no confidentiality — anyone holding it can test
+# candidate inputs offline; only a high-entropy admin key makes that
+# guessing impractical (a property of the key, not of this code). The HMAC
+# form (vs a bare digest) is chosen because a bare digest of key-flow data
+# reads as password hashing to CodeQL (see backlog TASK-201).
 _CACHE_ID_KEY = b"seyag api-credit live-cache"
 DEFAULT_SETTLE_DAYS = 2
 
@@ -1106,9 +1111,10 @@ def settled_days(got, entries, start, end):
 
 def provider_spend(src, start, end, now):
     """The closed-day provider spend, from the TTL cache (a JSON object keyed by
-    an HMAC-SHA256 (fixed label) of the key's or command's identifier, the admin
-    origin and the window, at most
-    MAX_CACHE_ENTRIES entries) when it is under LIVE_TTL old, else fetched
+    an ident, the admin origin and the window — the ident is an HMAC-SHA256
+    (fixed label) of the admin key value (env source) or the key command's
+    text prefixed with "cmd\0" (cmd source); at most MAX_CACHE_ENTRIES
+    entries) when it is under LIVE_TTL old, else fetched
     (resolving a command key on demand) and cached. One miss at a time: the
     fetch holds a non-blocking flock at live_lock_path(), and a caller that
     finds it held gets None (the labeled ledger fallback), not a queue; the
