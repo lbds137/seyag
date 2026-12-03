@@ -8,12 +8,24 @@
 #       `.input.notebook_path`) matches SYG_HANDOFF_PATHS (a Python regex) and,
 #       on the wired SYG_HANDOFF_PATHS branch, whose `.input` strings or
 #       resolved file section matches SYG_HANDOFF_SECTIONS (a multiline Python
-#       regex, default `^##[ \t]*(?:Handoff|Next)\b`), or a Bash tool_use whose
+#       regex, default `^##[ \t]*Handoff\b` — Handoff only, TASK-151: a
+#       `## Next`-only edit queues work, it is not a unit-closing handoff), or a
+#       Bash tool_use whose
 #       `.input.command` matches SYG_HANDOFF_CMDS (a Python regex, e.g.
-#       `myrole --set`).
-#   (b) The turn's final assistant text contains none of the pick tokens:
-#       `/clear`, `/compact`, or the standalone word `keep` (case-insensitive,
-#       word-bounded).
+#       `myrole --set`): on the wired branch the match runs against each
+#       executed simple command's argv joined back with single spaces
+#       (`command_argvs`), so a command carrying the pattern only as data (an
+#       env-assignment prefix, a heredoc body) is not a handoff write; when the
+#       command is too ambiguous to split into argvs, the raw command text is
+#       searched, as before (TASK-108).
+#   (b) The turn's closing text — the Stop envelope's last_assistant_message
+#       when non-blank, else the last assistant text written after the turn's
+#       last tool_use ("" when none follows it; `turn_scan.closing_text`) —
+#       contains none of the pick tokens: `/clear`, `/compact`, or the
+#       standalone word `keep` (case-insensitive, word-bounded). A pick claim
+#       in mid-turn narration followed by a later tool call is not a closing
+#       claim, and a closing the transcript does not carry yields "" (the same
+#       fail-closed block-once as a signed-empty closing).
 #
 # Toggle: when SYG_HANDOFF_PATHS or SYG_HANDOFF_CMDS is set, matches those
 # patterns (replacing the built-in path defaults); when both are unset or empty
@@ -23,9 +35,13 @@
 # silencing the hint) so an unwired deployment is visible rather than silently
 # inert. On the wired SYG_HANDOFF_PATHS branch, SYG_HANDOFF_SECTIONS narrows
 # file-tool matches to inputs carrying a matching section heading (unset uses
-# the case-sensitive default `^##[ \t]*(?:Handoff|Next)\b`; set-but-empty `""`
+# the case-sensitive default `^##[ \t]*Handoff\b`, Handoff only, TASK-151: a
+# `## Next`-only edit queues work, it is not a unit-closing handoff;
+# set-but-empty `""`
 # disables narrowing for path-only matching; the built-in default paths, even
-# when wired, and SYG_HANDOFF_CMDS Bash writes are not narrowed).
+# when wired, and SYG_HANDOFF_CMDS Bash writes are not narrowed). SYG_HANDOFF_CMDS
+# matches executed argvs joined with single spaces, with a raw-text fallback for
+# ambiguous commands (trigger (a), TASK-108).
 # SYG_DISABLE=handoff-pick-check turns the component off.
 #
 # SYG_PICK_CMD (emitter mode): a single-line command the machine names for
@@ -38,11 +54,16 @@
 # later one (`<handoff> && <cmd> clear` passes), and its tool_result must not
 # carry is_error (a result not yet written counts). Pick words in the closing
 # text do not count in this mode; a mention (`grep <cmd>`, `echo <cmd> clear`,
-# `<cmd> --help`) is not a call, because argv[0] must be the command. Unset,
-# empty or multi-line keeps the text-match behaviour above, unchanged. Known
-# residual, accepted: a Bash command turn_scan reads as ambiguous (a backslash,
-# `$'`, a quoted `#`) yields no argv, so an emitter call chained into one is not
-# seen and the gate blocks once (fail-closed); run the pick as its own call.
+# `<cmd> --help`) is not a call, because argv[0] must be the command. An
+# ambiguous Bash command (a backslash, `$'`, a quoted `#`) yields no argvs from
+# the strict reader, so its LAST top-level statement is recovered conservatively
+# (`turn_scan.tail_command_argvs`, TASK-181) and an emitter call chained after
+# the ambiguous part (`sed 's/a\./b/' f; grep -c x f; <cmd> keep`) counts.
+# Residual, accepted: a pick inside an unbalanced quote, a heredoc body, a
+# wrapper body (`bash -c`, `eval`, `xargs`, `watch`, …) or a command
+# substitution in such a command is still not seen and the gate blocks once
+# (fail-closed); run the pick as its own call. Unset,
+# empty or multi-line keeps the text-match behaviour above, unchanged.
 # Reminder, not proof, accepted: like the text mode, this is a block-once
 # reminder. A matched argv inside a short-circuited chain (`true || <cmd>
 # clear`) counts, `is_error` describes the whole Bash call, the last-call
@@ -76,8 +97,9 @@
 # turns it off). Emitter mode only, and only when the turn wrote no handoff; when the
 # stale-pick trigger's preconditions (a)-(c) apply, stale-pick takes precedence and
 # this trigger does not run. Otherwise, if the turn ran no pick command, it scans
-# each sentence (capped at 2000 chars) of `last_assistant_message` and the transcript
-# turn's last text block for `/clear` or `/compact` named as a present pick — near a
+# each sentence (capped at 2000 chars) of the closing text (the same selection as
+# the handoff pick: `last_assistant_message` when non-blank, else the last text
+# after the turn's last tool_use) for `/clear` or `/compact` named as a present pick — near a
 # claim word (`stands`, `queued`, `recorded`, `scheduled`) or `now`, or, in a sentence
 # with no future marker, paired with `still`/`already`/`now` and a
 # `pick`/`recommend`/`suggest` word or a non-question leading `Pick:`/
@@ -99,6 +121,35 @@
 # accepted: a forecast without a future marker can fire (block-once bounds it), a
 # pick named only as `keep` is not detected, and the live-task check is blind to
 # Monitor and async-Agent tasks (TASK-254).
+#
+# Next-unit trigger (component `next-unit`, on in `full`; `SYG_DISABLE=next-unit`
+# turns it off). Emitter mode only, only when the turn wrote no handoff (the
+# handoff trigger owns handoff turns), and checked after stale-pick and
+# prose-pick — a closing naming a pick token belongs to prose-pick, and the
+# first fire wins (verdicts exit). It blocks once when the turn ran no pick
+# command and the closing text (the same closing selection as the handoff pick,
+# TASK-271) names the next unit without starting it: a line that, after leading
+# bullets or markup, starts with `next` or `next up` followed by `:`, `=` or
+# ` is` and the named unit ("Next: TASK-95", "Next up: TASK-95", "Next is
+# TASK-95"), or a closing-final `<X> is next` / `<X> are next` tail
+# ("config2-fix is next", "the sweep and the flip are next")
+# (`SYG_NEXT_UNIT_RE` replaces the line-anchored default regex; an invalid
+# regex falls back to it; the closing-final tail shape is always the built-in
+# one). Vetoed: a `/clear` or `/compact` token anywhere in the closing, or a
+# `?` in the matching line. Future-marker phrases are NOT vetoed (a stated
+# intention with no work after it is exactly the idle shape this trigger
+# exists for), and the naming must sit in the CLOSING, so work started after
+# the naming (a later tool call) structurally excludes it; pick-label closings
+# ("Next-session pick: /clear") stay prose-pick's — the pick-token veto keeps
+# this trigger out of their way. If a background shell task is still live
+# (`handback_tasks.live_task_ids`), the stop passes and records the turn
+# start's byte offset in `<transcript basename>.next-owed` (same cancel rules
+# as `.prose-owed`: an emitter call, a genuine owner turn, a `compact_boundary`
+# past that offset, or aging out of the 4 MB tail); a later no-handoff,
+# no-emitter turn carries the obligation and fires `next:owed` once live work
+# has ended. Fire-once memory: `<transcript basename>.next` holds the turn
+# start's byte offset once `next:emitter` or `next:owed` has fired (the same
+# fail-open rules as `.prose`), so the next stop of that turn proceeds.
 #
 # Known false negative, accepted: a closing using `keep` in an ordinary sense
 # (e.g. "I will keep the old flag") counts as a pick under the word-bounded
@@ -176,17 +227,20 @@ case "$PICK_CMD" in *$'\n'* | *$'\r'*) PICK_CMD="" ;; esac
 HOOKS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK_LIB="$HOOKS_DIR/lib"
 
-# The stale-pick and prose-pick triggers (see the header) are their own components;
-# the same guarded source as context-size-reminder.sh. Unreadable components.sh leaves them on.
+# The stale-pick, prose-pick and next-unit triggers (see the header) are their own
+# components; the same guarded source as context-size-reminder.sh. Unreadable
+# components.sh leaves them on.
 STALE_ON=1
 PROSE_ON=1
+NEXT_ON=1
 if [ -r "$HOOKS_DIR/lib/components.sh" ] && source "$HOOKS_DIR/lib/components.sh" 2>/dev/null \
     && declare -F syg_enabled >/dev/null; then
     syg_enabled stale-pick || STALE_ON=0
     syg_enabled prose-pick || PROSE_ON=0
+    syg_enabled next-unit || NEXT_ON=0
 fi
 
-VERDICT=$(PICK_CMD="$PICK_CMD" STALE_ON="$STALE_ON" PROSE_ON="$PROSE_ON" PROSE_RE="${SYG_PROSE_PICK_RE:-}" HOOK_LIB="$HOOK_LIB" TRANSCRIPT="$TRANSCRIPT" LAM="$LAM" python3 -I "${SYG_PY_CACHE_ARG:--B}" << 'PYEOF'
+VERDICT=$(PICK_CMD="$PICK_CMD" STALE_ON="$STALE_ON" PROSE_ON="$PROSE_ON" NEXT_ON="$NEXT_ON" PROSE_RE="${SYG_PROSE_PICK_RE:-}" NEXT_RE="${SYG_NEXT_UNIT_RE:-}" HOOK_LIB="$HOOK_LIB" TRANSCRIPT="$TRANSCRIPT" LAM="$LAM" python3 -I "${SYG_PY_CACHE_ARG:--B}" << 'PYEOF'
 import json, os, re, shlex, sys
 
 
@@ -204,7 +258,7 @@ DEFAULT_HANDOFF_PATHS = re.compile(
     r"(^|/)(?:HANDOFF\.md|handoff\.md)$"
 )
 DEFAULT_HANDOFF_SECTIONS = re.compile(
-    r"^##[ \t]*(?:Handoff|Next)\b", re.MULTILINE
+    r"^##[ \t]*Handoff\b", re.MULTILINE
 )
 raw_paths = os.environ.get("SYG_HANDOFF_PATHS", "")
 raw_cmds = os.environ.get("SYG_HANDOFF_CMDS", "")
@@ -299,6 +353,12 @@ if turn_start is None:
     print("ok"); sys.exit()
 turn = records[turn_start:]
 
+# Shared lib (both emitter and text modes): the closing selection (TASK-271) and
+# the Bash argv reader. A failed import still dies into the hook's `|| exit 0`
+# fail-open, in either mode.
+sys.path.insert(0, os.environ["HOOK_LIB"])
+from turn_scan import closing_text, command_argvs, tail_command_argvs  # noqa: E402
+
 # Emitter mode (SYG_PICK_CMD): the pick is the recorded call, not a text token.
 # Parsed here so both triggers (the handoff pick and the stale pick) share it.
 emitter_words = None
@@ -316,9 +376,6 @@ if raw_pick_cmd.strip(" \t\n\r\v\f"):
         emitter_words = [""]
 
 if emitter_words is not None:
-    sys.path.insert(0, os.environ["HOOK_LIB"])
-    from turn_scan import command_argvs  # noqa: E402
-
     E = emitter_words
     n = len(E)
 
@@ -361,7 +418,14 @@ if emitter_words is not None:
                 cmd = inp.get("command") if isinstance(inp, dict) else None
                 if not isinstance(cmd, str):
                     continue
-                matches = [a[n] for a in command_argvs(cmd) if is_emitter_argv(a)]
+                argvs = command_argvs(cmd)
+                if not argvs:
+                    # TASK-181: an ambiguous command (a backslash, `$'`, a quoted
+                    # `#`) yields no argvs; recover its LAST top-level statement
+                    # conservatively (turn_scan.tail_command_argvs), so an
+                    # emitter call chained after the ambiguous part still counts.
+                    argvs = tail_command_argvs(cmd)
+                matches = [a[n] for a in argvs if is_emitter_argv(a)]
                 if not matches:
                     continue
                 tid = block.get("id")
@@ -441,7 +505,16 @@ def is_handoff_write(block):
         return any(item_fires(it, text) for it in items)
     if name == "Bash" and cmds_re is not None:
         cmd = inp.get("command")
-        return isinstance(cmd, str) and bool(cmds_re.search(cmd))
+        if not isinstance(cmd, str):
+            return False
+        # TASK-108: match the EXECUTED argvs, not the raw text, so a command that
+        # only carries the pattern as data (an env prefix, a heredoc body) is not
+        # a handoff write; an ambiguous command (no argvs) falls back to the raw
+        # text search, as before.
+        argvs = command_argvs(cmd)
+        if argvs:
+            return any(cmds_re.search(" ".join(a)) for a in argvs)
+        return bool(cmds_re.search(cmd))
     return False
 
 
@@ -619,11 +692,13 @@ def fire_once_prose(marker):
 
 
 def prose_pick_verdict():
-    """Print the prose-pick verdict and exit. See the hook header."""
+    """Print the prose-pick verdict and exit; RETURNS (falling through to the
+    next-unit trigger) when the turn ran a pick command or the closing names
+    no prose pick. See the hook header."""
     owed_file = os.path.join(state_dir, os.path.basename(path) + ".prose-owed")
     if any(True for _ in emitter_calls(turn)):
         unlink_quiet(owed_file)
-        print("ok"); sys.exit()
+        return
     marker = str(records[turn_start][0])
     owed_off = None
     try:
@@ -657,9 +732,11 @@ def prose_pick_verdict():
             prose_re = re.compile(override, re.I)
         except (re.error, TypeError, ValueError, RecursionError, OverflowError):
             pass
-    scan_text = lam + "\n" + turn_last_text
+    # TASK-271: the closing-derived value only — mid-turn narration is not a
+    # closing claim.
+    scan_text = final_text
     if not any(prose_re.search(s[:2000]) for s in SENT.findall(scan_text)):
-        print("ok"); sys.exit()
+        return
     if live_tasks():
         try:
             os.makedirs(state_dir, exist_ok=True)
@@ -673,20 +750,115 @@ def prose_pick_verdict():
     print("prose:emitter"); sys.exit()
 
 
-# Closing text: the Stop envelope's last_assistant_message when present, else
-# the turn's last text block from the transcript.
-turn_last_text = ""
-for _, entry in turn:
-    if entry.get("type") != "assistant":
-        continue
-    for block in entry.get("message", {}).get("content", []) or []:
-        if isinstance(block, dict) and block.get("type") == "text":
-            turn_last_text = block.get("text", "")
+# TASK-121: the next-unit trigger's patterns. Line form: after leading bullets or
+# markup, `next` or `next up` followed by `:`, `=` or ` is` and the named unit.
+# Tail form: a closing-final `<X> is/are next` line.
+_NEXT_TOK_RE = re.compile(r"(?<![\w/])/(?:clear|compact)(?![\w/-])")
+DEFAULT_NEXT_RE = (
+    r"^[ \t]*[-*>~]*[ \t]*next(?:[ \t]+up)?[ \t]*[:=][ \t]*\S+"
+    r"|^[ \t]*[-*>~]*[ \t]*next(?:[ \t]+up)?[ \t]+is[ \t]+\S+"
+)
+_NEXT_TAIL_RE = re.compile(r"\S[^\n]*\b(?:is|are)[ \t]+next\b[ \t]*[.!]*[ \t]*$")
+
+
+def fire_once_next(marker):
+    next_file = os.path.join(state_dir, os.path.basename(path) + ".next")
+    try:
+        with open(next_file) as f:
+            if f.read().strip() == marker:
+                return False
+    except OSError:
+        pass
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+        with open(next_file, "w") as f:
+            f.write(marker)
+    except OSError:
+        pass
+    return True
+
+
+def next_unit_line(closing, line_re):
+    """The matching line when the closing names the next unit, else None.
+    Vetoed by a /clear or /compact token anywhere in the closing (that closing
+    belongs to prose-pick) or a `?` in the matching line (the owner is being
+    asked, not told)."""
+    if _NEXT_TOK_RE.search(closing):
+        return None
+    for ln in closing.splitlines():
+        if line_re.search(ln) and "?" not in ln:
+            return ln
+    stripped = closing.rstrip()
+    last = stripped.rsplit("\n", 1)[-1] if stripped else ""
+    if _NEXT_TAIL_RE.search(last) and "?" not in last:
+        return last
+    return None
+
+
+def next_unit_verdict():
+    """Print the next-unit verdict and exit; return (pass) otherwise. See the
+    hook header: emitter mode, no handoff write, after stale-pick and
+    prose-pick."""
+    owed_file = os.path.join(state_dir, os.path.basename(path) + ".next-owed")
+    if any(True for _ in emitter_calls(turn)):
+        unlink_quiet(owed_file)
+        return
+    marker = str(records[turn_start][0])
+    owed_off = None
+    try:
+        with open(owed_file) as f:
+            owed_off = int(f.read().strip())
+    except (OSError, ValueError):
+        owed_off = None
+    if owed_off is not None:
+        has_owed = any(off == owed_off for off, _ in records)
+        cancelled = not has_owed or any(
+            off > owed_off
+            and (
+                is_owner_turn(e)
+                or (e.get("type") == "system" and e.get("subtype") == "compact_boundary")
+            )
+            for off, e in records
+        )
+        if cancelled:
+            unlink_quiet(owed_file)
+        elif live_tasks():
+            return
+        else:
+            if fire_once_next(marker):
+                unlink_quiet(owed_file)
+                print("next:owed"); sys.exit()
+            return
+    next_re = re.compile(DEFAULT_NEXT_RE, re.I | re.M)
+    override = os.environ.get("NEXT_RE", "")
+    if override:
+        try:
+            next_re = re.compile(override, re.I | re.M)
+        except (re.error, TypeError, ValueError, RecursionError, OverflowError):
+            pass
+    if next_unit_line(final_text, next_re) is None:
+        return
+    if live_tasks():
+        try:
+            os.makedirs(state_dir, exist_ok=True)
+            with open(owed_file, "w") as f:
+                f.write(marker)
+        except OSError:
+            pass
+        return
+    if not fire_once_next(marker):
+        return
+    print("next:emitter"); sys.exit()
+
+
+# Closing text (TASK-271): turn_scan.closing_text — the Stop envelope's
+# last_assistant_message when non-blank, else the last assistant text written
+# after the turn's last tool_use ("" when none follows it). A pick claim in
+# mid-turn narration followed by a later tool call is not a closing claim; a
+# signed-empty closing yields "", which fails PICK_RE — the same fail-closed
+# block-once the header pins.
 lam = os.environ.get("LAM", "")
-if lam.strip():
-    final_text = lam
-else:
-    final_text = turn_last_text
+final_text = closing_text([entry for _, entry in turn], lam)
 
 if newest_write_off is None:
     if emitter_words is not None:
@@ -694,6 +866,8 @@ if newest_write_off is None:
             stale_pick_verdict()
         if os.environ.get("PROSE_ON") == "1":
             prose_pick_verdict()
+        if os.environ.get("NEXT_ON") == "1":
+            next_unit_verdict()
     print("ok"); sys.exit()
 
 state_file = os.path.join(state_dir, os.path.basename(path) + ".offset")
@@ -732,7 +906,7 @@ PYEOF
 ) || exit 0
 
 case "$VERDICT" in
-  missing | missing:unwired | missing:emitter | stale:emitter | prose:emitter | prose:owed) ;;
+  missing | missing:unwired | missing:emitter | stale:emitter | prose:emitter | prose:owed | next:emitter | next:owed) ;;
   *) exit 0 ;;
 esac
 
@@ -793,6 +967,46 @@ notify again), say so in one line and stop again (this gate fires only
 once per turn — the next stop proceeds). Off switch: SYG_DISABLE=stale-pick.
 (the seyag rules, rules/core.md § "Sessions and handoffs")
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MSG2
+  exit 2
+fi
+
+if [ "$VERDICT" = "next:emitter" ]; then
+  cat >&2 << 'MSG'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+HANDOFF PICK — the next unit is named, not started
+The closing message names the next unit and the turn stops there:
+no pick command ran and no work started after the naming, so the
+session sits idle until the next prompt. Start the unit now, or
+record the boundary pick as the turn's last Bash call:
+MSG
+  printf '  %s clear|compact|keep\n' "$PICK_CMD" >&2
+  cat >&2 << 'MSG2'
+If you are waiting on owner input or the unit is finished, say so in
+one line and stop again (this gate fires only once per turn — the
+next stop proceeds). Off switch: SYG_DISABLE=next-unit.
+(the seyag rules, rules/core.md § "Sessions and handoffs")
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MSG2
+  exit 2
+fi
+
+if [ "$VERDICT" = "next:owed" ]; then
+  cat >&2 << 'MSG'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+HANDOFF PICK — a named next unit is still owed
+An earlier turn named the next unit while background work was still
+running; that work has ended, and no pick command or new work has
+started since. Start the unit now, or record the boundary pick as
+the turn's last Bash call:
+MSG
+  printf '  %s clear|compact|keep\n' "$PICK_CMD" >&2
+  cat >&2 << 'MSG2'
+If you are waiting on owner input or the unit is finished, say so in
+one line and stop again (this gate fires only once per turn — the
+next stop proceeds). Off switch: SYG_DISABLE=next-unit.
+(the seyag rules, rules/core.md § "Sessions and handoffs")
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MSG2
   exit 2
 fi
