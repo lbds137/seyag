@@ -155,7 +155,7 @@ SYG_GH_WRAPPERS	user	guards	unset	Whitespace-separated wrapper command prefix to
 SYG_HANDBACK_GATE_MAX_DENIES	user	guards	3	Positive integer: how many times handback-live-task-gate refuses one agent's hand-back while its background tasks run, before the hand-back passes.	-
 SYG_HANDOFF_CMDS	user	stop-gates	unset	Python regex matching Bash commands that write a handoff (replaces built-in HANDOFF.md/handoff.md path defaults).	-
 SYG_HANDOFF_PATHS	user	stop-gates	(^|/)(?:HANDOFF\.md|handoff\.md)$	Python regex matching file paths whose Edit/Write counts as a handoff write (replaces built-in defaults when set).	-
-SYG_HANDOFF_SECTIONS	user	stop-gates	^##[ \t]*(?:Handoff|Next)\b	Multiline Python regex narrowing wired SYG_HANDOFF_PATHS writes to matching markdown sections; empty disables narrowing.	-
+SYG_HANDOFF_SECTIONS	user	stop-gates	^##[ \t]*Handoff\b	Multiline Python regex narrowing wired SYG_HANDOFF_PATHS writes to matching markdown sections; empty disables narrowing.	-
 SYG_HARNESS_SHELL_ESCAPE	user	guards	1	Set to 0 on clients without `!` shell-escape support so ask-pretext-guard blocks `!` commands in asks and ask-command-echo-check flags `!` handoffs in closing replies (unset or any other value keeps `!` supported).	host
 SYG_HEADLESS_OFF	internal	session	turn-shape context handoff-pick-check ask-command-echo ask-pretext ask-pretext-reminder lesson-claim security	Internal constant listing components disabled automatically in headless (sdk-*) runs.	-
 SYG_HEADLESS_OFF_HOOKS	internal	session	blocking-question-channel-check turn-end-shape-gate promise-ledger-check queued-message-receipt bare-token-binding-reminder handoff-pick-check ask-command-echo-check ask-pretext-guard ask-pretext-reminder lesson-claim-check context-size-reminder	Internal fallback list of hooks disabled in headless runs when components.tsv cannot be read.	-
@@ -225,6 +225,7 @@ SYG_PRIVATE_TERMS_MATCH_SECONDS	user	guards	5	Matching seconds (max 3600) in pri
 SYG_PROFILE	user	session	full	Base component profile (full, guards, or none) before SYG_ENABLE and SYG_DISABLE are applied.	-
 SYG_PROJECT_NAMES_FILE	user	session	unset	Optional tab-separated table of folder and short name: driver-clone reads the base name and appends the lane, driver-retire reads the lane's. Unset: the role file role: field is the name; no row is written.	path
 SYG_PROSE_PICK_RE	user	stop-gates	prose:the built-in present-pick pattern in the hook	Case-insensitive Python regex replacing the per-sentence pattern of the prose-pick trigger in handoff-pick-check; an invalid regex falls back to the default.	-
+SYG_NEXT_UNIT_RE	user	stop-gates	prose:the built-in next-unit pattern in the hook	Case-insensitive Python regex replacing the line-anchored pattern of the next-unit trigger in handoff-pick-check; an invalid regex falls back to the default.	-
 SYG_PR_BODY_ACK_FILE	internal	pr	${XDG_STATE_HOME:-$HOME/.local/state}/seyag/pr-body-claim-ack	Test seam overriding the path to pr-body-ref-gate's per-UTC-day claim-scan acknowledgement file.	-
 SYG_PR_BODY_BASE_REF	user	pr	origin/main	Git ref on which TASK-N and doc-N references in a PR body must resolve in pr-body-ref-gate.	-
 SYG_PR_BODY_CLAIM_SCAN	user	pr	1	Set to 0 to disable pr-body-ref-gate rule 2 (uncited claim-shaped lines) while keeping tracker-reference checks.	-

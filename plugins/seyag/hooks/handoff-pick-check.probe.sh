@@ -348,16 +348,20 @@ mktx_file "$TMP/sec-edit-new-handoff.jsonl" "Edit" "/tmp/fixture/team-roles/widg
 check 2 "wired Edit with ## Handoff in new_string + no pick blocks" \
   "$TMP/sec-edit-new-handoff.jsonl"
 
-mktx_file "$TMP/sec-edit-old-next.jsonl" "Edit" "/tmp/fixture/team-roles/widget.md" \
+mkfile "$TMP/team-roles/nextonly.md" $'# Widget\n\n## Needs Owner\n- a\n\n## Next\n- ship unit 4\n'
+mktx_file "$TMP/sec-edit-old-next.jsonl" "Edit" "$TMP/team-roles/nextonly.md" \
   "Cleared the next steps section." \
   "- done" $'## Next\n- ship unit 4'
-check 2 "wired Edit with ## Next in old_string (section rewrite) + no pick blocks" \
+# TASK-151: ## Next left the default sections regex — a Next-only section
+# rewrite queues work, it is not a unit-closing handoff.
+check 0 "wired Edit with ## Next in old_string (section rewrite) + no pick passes (TASK-151)" \
   "$TMP/sec-edit-old-next.jsonl"
 
 mktx_file "$TMP/sec-write-next.jsonl" "Write" "/tmp/fixture/team-roles/widget.md" \
   "Wrote the role file." \
   $'# Widget\n\n## Next\n- ship unit 4'
-check 2 "wired Write with ## Next in content + no pick blocks" \
+# TASK-151: ## Next left the default sections regex (Next-only queues work).
+check 0 "wired Write with ## Next in content + no pick passes (TASK-151)" \
   "$TMP/sec-write-next.jsonl"
 
 mktx_file "$TMP/sec-write-nohead.jsonl" "Write" "/tmp/fixture/team-roles/widget.md" \
@@ -366,12 +370,16 @@ mktx_file "$TMP/sec-write-nohead.jsonl" "Write" "/tmp/fixture/team-roles/widget.
 check 0 "wired Write with heading-free content + no pick passes" \
   "$TMP/sec-write-nohead.jsonl"
 
+mkfile "$TMP/team-roles/multiedit-next.md" $'# Widget\n\n## Needs Owner\n- a\nold\n'
 {
   echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
-  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"MultiEdit","input":{"file_path":"/tmp/fixture/team-roles/widget.md","edits":[{"old_string":"- a","new_string":"- b"},{"old_string":"old","new_string":"## Next\n- ship unit 4"}]}}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"MultiEdit","input":{"file_path":%s,"edits":[{"old_string":"- a","new_string":"- b"},{"old_string":"old","new_string":"## Next\\n- ship unit 4"}]}}]}}\n' \
+    "$(jsonstr "$TMP/team-roles/multiedit-next.md")"
   echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Applied multi-edit."}]}}'
 } > "$TMP/sec-multiedit-hit.jsonl"
-check 2 "wired MultiEdit with one edits[] item carrying ## Next + no pick blocks" \
+# TASK-151: ## Next left the default sections regex; both items resolve under
+# ## Needs Owner on disk, so the MultiEdit does not fire.
+check 0 "wired MultiEdit with one edits[] item carrying ## Next + no pick passes (TASK-151)" \
   "$TMP/sec-multiedit-hit.jsonl"
 
 mkfile "$TMP/team-roles/widget.md" $'# Widget\n\n## Needs Owner\n- a\n- b\n- c\n- d\n'
@@ -484,7 +492,9 @@ mkfile "$TMP/team-roles/widget.md" $'# Widget\n\n## Needs Owner\n- b1\n\n## Next
 mktx_file "$TMP/r3-insection.jsonl" "Edit" "$TMP/team-roles/widget.md" \
   "Updated handoff bullet." \
   "- unit 4 shipped; next: unit 5" "- ship unit 4"
-check 2 "r3-insection: deliberate old_string-fallback pin (pre-edit file: old_string present, new_string absent)" \
+# TASK-151: ## Next left the default sections regex — the in-section Edit under
+# ## Next no longer fires (Next-only queues work, not a unit-closing handoff).
+check 0 "r3-insection: in-section Edit under ## Next passes (TASK-151; old_string-fallback no longer fires)" \
   "$TMP/r3-insection.jsonl"
 unset SYG_HANDOFF_PATHS
 
@@ -494,7 +504,8 @@ mkfile "$TMP/r4-roles/widget.md" $'# Widget\n\n## Needs Owner\n- b1\n\n## Next\n
 mktx_file "$TMP/r4-locator-fire.jsonl" "Edit" "$TMP/r4-roles/widget.md" \
   "Updated handoff bullet." \
   "- unit 4 shipped; next: unit 5" "- ship unit 4"
-check 2 "r4-locator-fire: in-section Edit under ## Next on disk + no pick blocks" \
+# TASK-151: ## Next left the default sections regex — the locator no longer fires there.
+check 0 "r4-locator-fire: in-section Edit under ## Next on disk + no pick passes (TASK-151)" \
   "$TMP/r4-locator-fire.jsonl"
 
 mkfile "$TMP/r4-roles/widget.md" $'# Widget\n\n## Needs Owner\n- b1 confirmed\n\n## Next\n- ship unit 4\n'
@@ -503,6 +514,14 @@ mktx_file "$TMP/r4-locator-pass.jsonl" "Edit" "$TMP/r4-roles/widget.md" \
   "- b1 confirmed" "- b1"
 check 0 "r4-locator-pass: in-section Edit under ## Needs Owner on disk + no pick passes" \
   "$TMP/r4-locator-pass.jsonl"
+
+# TASK-151 control: the narrowed default still fires on ## Handoff on disk.
+mkfile "$TMP/r4-roles/handoff.md" $'# Widget\n\n## Needs Owner\n- b1\n\n## Handoff\n- ship unit 4\n'
+mktx_file "$TMP/r4-locator-handoff.jsonl" "Edit" "$TMP/r4-roles/handoff.md" \
+  "Updated handoff bullet." \
+  "- unit 4 shipped" "- ship unit 4"
+check 2 "r4-locator-handoff: in-section Edit under ## Handoff on disk + no pick blocks (TASK-151 control)" \
+  "$TMP/r4-locator-handoff.jsonl"
 
 mktx_file "$TMP/r4-missing-file.jsonl" "Edit" "$TMP/r4-roles/missing.md" \
   "Edited a file no longer on disk." \
@@ -520,7 +539,9 @@ check 2 "r4-not-found: wired Edit whose old/new strings are absent from disk fai
 mktx_file "$TMP/r4-short-circuit.jsonl" "Edit" "$TMP/r4-roles/widget.md" \
   "Updated next section with heading." \
   $'## Next\n- ship unit 5' "- ship unit 4"
-check 2 "r4-short-circuit: wired Edit carrying ## Next in new_string blocks via short-circuit" \
+# TASK-151: ## Next left the default sections regex — the input-string
+# short-circuit no longer fires; on disk the old_string resolves under ## Next.
+check 0 "r4-short-circuit: wired Edit carrying ## Next in new_string passes (TASK-151)" \
   "$TMP/r4-short-circuit.jsonl"
 
 mkfile "$TMP/r4-roles/widget.md" $'# Widget\n\n## Needs Owner\n- b1 confirmed\n\n## Next\n- unit 4 shipped; next: unit 5\n'
@@ -530,14 +551,17 @@ mkfile "$TMP/r4-roles/widget.md" $'# Widget\n\n## Needs Owner\n- b1 confirmed\n\
     "$(jsonstr "$TMP/r4-roles/widget.md")"
   echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Applied multi-edit to role file."}]}}'
 } > "$TMP/r4-multiedit.jsonl"
-check 2 "r4-multiedit: wired MultiEdit with one in-section item under ## Next on disk + no pick blocks" \
+# TASK-151: ## Next left the default sections regex — the in-section item no longer fires.
+check 0 "r4-multiedit: wired MultiEdit with one in-section item under ## Next on disk passes (TASK-151)" \
   "$TMP/r4-multiedit.jsonl"
 
 mkfile "$TMP/r4-roles/priority.md" $'# Widget\n\n## Needs Owner\n- ship unit 4\n\n## Next\n- unit 4 shipped\n'
 mktx_file "$TMP/r4-priority.jsonl" "Edit" "$TMP/r4-roles/priority.md" \
   "Moved the bullet between sections." \
   "- unit 4 shipped" "- ship unit 4"
-check 2 "r4-priority: both strings on disk under different sections resolve new_string first" \
+# TASK-151: ## Next left the default sections regex; new_string still resolves
+# first (under ## Next here), and that no longer fires either.
+check 0 "r4-priority: both strings on disk resolve new_string first; under ## Next it passes (TASK-151)" \
   "$TMP/r4-priority.jsonl"
 
 mkfile "$TMP/r4-roles/delete-pass.md" $'# Widget\n\n## Needs Owner\n'
@@ -551,7 +575,9 @@ mkfile "$TMP/r4-roles/delete-fire.md" $'# Widget\n\n## Needs Owner\n- b1\n\n## N
 mktx_file "$TMP/r4-delete-fire.jsonl" "Edit" "$TMP/r4-roles/delete-fire.md" \
   "Removed duplicate bullet." \
   "" "- duplicated line"
-check 2 "r4-delete-fire: deletion whose old_string still appears under ## Next on disk blocks" \
+# TASK-151: ## Next left the default sections regex — the deletion resolves under
+# ## Next and no longer fires.
+check 0 "r4-delete-fire: deletion whose old_string still appears under ## Next on disk passes (TASK-151)" \
   "$TMP/r4-delete-fire.jsonl"
 
 mkfile "$TMP/r4-roles/newstring-pass.md" $'# Widget\n\n## Needs Owner\n- b1 confirmed\n\n## Next\n- ship unit 4\n'
@@ -903,8 +929,9 @@ XDG_STATE_HOME="$TMP/state19-11" check 0 "prose-pick: case 11 stop_hook_active t
 f="$TMP/s19-12a.jsonl"; mktx_prose "$f" "Done."
 XDG_STATE_HOME="$TMP/state19-12a" CHECK_LAM="$PROSE_S1" check 2 "prose-pick: case 12a LAM has prose pick while transcript has Done. -> blocks" "$f" "" \
   'pick named in prose, not run'
-XDG_STATE_HOME="$TMP/state19-12b" CHECK_LAM="Done." check 2 "prose-pick: case 12b transcript has prose pick while LAM has Done. -> blocks" "$S19_1" "" \
-  'pick named in prose, not run'
+# TASK-271: the closing is the LAM when non-blank (turn_scan.closing_text), so the
+# transcript's prose pick is mid-turn narration here, no longer scanned.
+XDG_STATE_HOME="$TMP/state19-12b" CHECK_LAM="Done." check 0 "prose-pick: case 12b LAM 'Done.' shadows the transcript's prose pick -> passes" "$S19_1"
 
 # Case 13: carry-forward across live background work.
 f="$TMP/s19-13ab.jsonl"; : > "$f"; tx_human "$f"
@@ -1090,6 +1117,288 @@ XDG_STATE_HOME="$TMP/state19-18q" check 0 "prose-pick: case 18q embedded rejecte
 f="$TMP/s19-18r.jsonl"; mktx_prose "$f" 'My pick is `/clear` because the context is stale; run it only if the PR merges.'
 XDG_STATE_HOME="$TMP/state19-18r" check 0 "prose-pick: case 18r veto resumes after semicolon following because rationale" "$f"
 
+# --- 20. TASK-271: closing selection via turn_scan.closing_text ----------------
+# The closing is the LAM when non-blank, else the last text AFTER the turn's
+# last tool_use; a pick claim in mid-turn narration followed by a later tool
+# call is not a closing claim, and a turn whose text all precedes the last
+# tool_use has no closing ("" fails the pick check fail-closed).
+unset SYG_PICK_CMD SYG_HANDOFF_CMDS SYG_HANDOFF_PATHS SYG_HANDOFF_SECTIONS CHECK_LAM
+export SYG_HANDOFF_CMDS='myrole --set'
+
+# Narration pick in TEXT mode: pick text, then another tool call, no closing text.
+f="$TMP/s20-text-narration.jsonl"; : > "$f"; tx_user "$f"
+tx_bash "$f" t1 "$HANDOFF_CALL"; tx_result "$f" t1
+tx_text "$f" "Pick: /clear."
+tx_bash "$f" t2 "git status --short"; tx_result "$f" t2
+XDG_STATE_HOME="$TMP/state20-1" check 2 "271: text mode, pick in mid-turn narration before a later tool call blocks" "$f" "" \
+  'handoff written without a next-session pick'
+
+# Control: the same narration pick with no tool call after it still passes.
+f="$TMP/s20-text-final.jsonl"; : > "$f"; tx_user "$f"
+tx_bash "$f" t1 "$HANDOFF_CALL"; tx_result "$f" t1
+tx_text "$f" "Pick: /clear."
+XDG_STATE_HOME="$TMP/state20-2" check 0 "271: text mode, pick in the closing after the last tool call passes" "$f"
+
+# Narration pick in PROSE mode: prose claim, then a tool call, no closing text.
+# (SYG_HANDOFF_CMDS stays set; the prose rows run no handoff write.)
+export SYG_PICK_CMD='pick-note'
+f="$TMP/s20-prose-narration.jsonl"; : > "$f"; tx_human "$f"
+tx_text "$f" "The handoff is on disk, so **/clear** is still my pick here."
+tx_bash "$f" t1 "git status --short"; tx_result "$f" t1
+XDG_STATE_HOME="$TMP/state20-3" check 0 "271: prose claim in mid-turn narration before a later tool call passes" "$f"
+
+# Control: the same prose claim as the closing (no tool call after) still blocks.
+f="$TMP/s20-prose-final.jsonl"; : > "$f"; tx_human "$f"
+tx_text "$f" "The handoff is on disk, so **/clear** is still my pick here."
+XDG_STATE_HOME="$TMP/state20-4" check 2 "271: prose claim as the closing still blocks" "$f" "" \
+  'pick named in prose, not run'
+
+# A non-blank LAM is the closing even when the transcript's own last text differs.
+f="$TMP/s20-lam-wins.jsonl"; : > "$f"; tx_user "$f"
+tx_bash "$f" t1 "$HANDOFF_CALL"; tx_result "$f" t1
+tx_text "$f" "Pick: /clear."
+XDG_STATE_HOME="$TMP/state20-5" CHECK_LAM="Unit landed; see you next session." check 2 \
+  "271: non-blank LAM without a pick shadows the transcript's narration pick and blocks" "$f" "" \
+  'handoff written without running the pick command'
+unset SYG_PICK_CMD SYG_HANDOFF_CMDS CHECK_LAM
+
+# --- 21. TASK-108: SYG_HANDOFF_CMDS matches executed argvs, not raw text -------
+# A command that only carries the pattern as data (an env-assignment prefix, a
+# heredoc body) is not a handoff write; a command whose argvs join to the
+# pattern still is, quoting variance included.
+export SYG_HANDOFF_CMDS='myrole --set'
+
+mktx_bash "$TMP/s21-envprefix.jsonl" "SYG_HANDOFF_CMDS='myrole --set' bash tests/replay-stop-hook.sh handoff-pick-check" \
+  "Replayed the hook fixtures with the pattern exported as data."
+check 0 "108: pattern as an env-assignment prefix (data) passes" "$TMP/s21-envprefix.jsonl"
+
+mktx_bash "$TMP/s21-heredoc.jsonl" "cat <<'EOF'
+myrole --set widget --handoff 'unit 7 done'
+EOF" \
+  "Printed the wiring notes; nothing was written."
+check 0 "108: pattern only inside a heredoc body (data) passes" "$TMP/s21-heredoc.jsonl"
+
+# The widening direction: quoting variance that hides the pattern from a raw
+# search still matches once the argvs are joined.
+mktx_bash "$TMP/s21-quoted-arg.jsonl" "myrole '--set' widget --handoff 'unit 8 done'" \
+  "Handoff recorded via CLI."
+check 2 "108: quoted argument ('myrole --set' split by quotes) still blocks" "$TMP/s21-quoted-arg.jsonl" "" \
+  'HANDOFF PICK'
+
+# Control: the plain real command still blocks (argv join keeps the match).
+mktx_bash "$TMP/s21-plain.jsonl" "myrole --set widget --handoff 'unit 9 done'" \
+  "Handoff recorded via CLI."
+check 2 "108: plain real handoff command still blocks via argv join" "$TMP/s21-plain.jsonl" "" \
+  'HANDOFF PICK'
+unset SYG_HANDOFF_CMDS
+
+# --- 22. TASK-181: tail-parse rescue for chained emitter calls -----------------
+# An ambiguous command (backslash, $', quoted #) yields no argvs from the strict
+# reader; the LAST top-level statement is recovered conservatively, so an
+# emitter call chained after the ambiguous part counts. Wrapper-embedded,
+# substitution-embedded, heredoc-embedded and unbalanced-quote picks still do not.
+chain_tx() { # $1=out $2=chained command
+  : > "$1"; tx_user "$1"
+  tx_bash "$1" t1 "$HANDOFF_CALL"; tx_result "$1" t1
+  tx_bash "$1" t2 "$2"; tx_result "$1" t2
+  tx_text "$1" "Handoff on disk."
+}
+export SYG_PICK_CMD='pick-note' SYG_HANDOFF_CMDS='myrole --set'
+
+chain_tx "$TMP/s22-chain-keep.jsonl" "sed 's/a\\./b/' role.md; grep -c x role.md; pick-note keep"
+check 0 "181: chained 'sed ..; grep; pick-note keep' after the ambiguous head counts" "$TMP/s22-chain-keep.jsonl"
+
+chain_tx "$TMP/s22-chain-clear.jsonl" "sed 's/a\\./b/' role.md; grep -c x role.md; pick-note clear"
+check 0 "181: chained 'pick-note clear' after the ambiguous head counts" "$TMP/s22-chain-clear.jsonl"
+
+chain_tx "$TMP/s22-chain-newline.jsonl" "sed 's/a\\./b/' f
+grep -c x f
+pick-note keep"
+check 0 "181: newline-separated chain ending in 'pick-note keep' counts" "$TMP/s22-chain-newline.jsonl"
+
+chain_tx "$TMP/s22-chain-ansic.jsonl" "sed \$'s/a\\tb/' f; pick-note keep"
+check 0 "181: \$'-quoted ambiguous head; chained 'pick-note keep' counts" "$TMP/s22-chain-ansic.jsonl"
+
+chain_tx "$TMP/s22-chain-escsemi.jsonl" "echo a\\;b; pick-note compact"
+check 0 "181: escaped-semicolon ambiguous head; chained 'pick-note compact' counts" "$TMP/s22-chain-escsemi.jsonl"
+
+chain_tx "$TMP/s22-chain-hash.jsonl" "grep 'x #y' f; pick-note keep"
+check 0 "181: quoted-# ambiguous head; chained 'pick-note keep' counts" "$TMP/s22-chain-hash.jsonl"
+
+chain_tx "$TMP/s22-wrap-quoted.jsonl" "sed 's/a\\./b/' f; bash -c 'pick-note keep'"
+check 2 "181: pick inside a quoted 'bash -c' body in the tail does not count" "$TMP/s22-wrap-quoted.jsonl" "" \
+  'handoff written without running the pick command'
+
+chain_tx "$TMP/s22-wrap-unquoted.jsonl" "sed 's/a\\./b/' f; bash -c pick-note keep"
+check 2 "181: pick inside an unquoted 'bash -c' tail (wrapper rejection) does not count" "$TMP/s22-wrap-unquoted.jsonl" "" \
+  'handoff written without running the pick command'
+
+# The runner rejection is the load-bearing half: unwrap_runners strips xargs
+# (likewise parallel/watch), which rewrites argv[0] to the pick command itself.
+chain_tx "$TMP/s22-wrap-xargs.jsonl" "sed 's/a\\./b/' f; xargs pick-note keep"
+check 2 "181: pick inside an 'xargs' tail (runner rejection) does not count" "$TMP/s22-wrap-xargs.jsonl" "" \
+  'handoff written without running the pick command'
+
+chain_tx "$TMP/s22-subst.jsonl" "sed 's/a\\./b/' f; echo \$(pick-note keep)"
+check 2 "181: pick inside an unquoted \$(...) in the tail does not count" "$TMP/s22-subst.jsonl"
+
+chain_tx "$TMP/s22-backtick.jsonl" "sed 's/a\\./b/' f; echo \`pick-note keep\`"
+check 2 "181: pick inside a backtick span in the tail does not count" "$TMP/s22-backtick.jsonl"
+
+chain_tx "$TMP/s22-heredoc.jsonl" "sed 's/a\\./b/' f; cat <<'EOF'
+pick-note keep
+EOF"
+check 2 "181: pick only inside a heredoc body does not count" "$TMP/s22-heredoc.jsonl"
+
+chain_tx "$TMP/s22-unbalanced.jsonl" "sed 's/a\\./b/' f; echo \"unterminated; pick-note keep"
+check 2 "181: unbalanced quote in the command refuses the tail" "$TMP/s22-unbalanced.jsonl"
+
+chain_tx "$TMP/s22-quoted-data.jsonl" "sed 's/a\\./b/' f; echo 'pick-note keep'"
+check 2 "181: pick as quoted data (one argv word) does not count" "$TMP/s22-quoted-data.jsonl"
+
+# Normal path unchanged (TASK-181): a quoted 'bash -c' body is one argv word
+# ('pick-note keep') and does not count on the unambiguous path either — the
+# strict reader never split it (verified at base), and this change keeps that.
+chain_tx "$TMP/s22-plain-wrap.jsonl" "bash -c 'pick-note keep'"
+check 2 "181: unambiguous quoted 'bash -c' wrapper body stays one argv word and does not count" "$TMP/s22-plain-wrap.jsonl"
+unset SYG_PICK_CMD SYG_HANDOFF_CMDS
+
+# --- 23. TASK-121: next-unit trigger: closing names the next unit -------------
+# Emitter mode, no handoff write, after stale-pick and prose-pick. A closing
+# line naming the next unit without starting it blocks once; a /clear or
+# /compact token anywhere in the closing or a ? in the matching line vetoes;
+# the tail form must be closing-final.
+export SYG_PICK_CMD='pick-note'
+unset SYG_HANDOFF_CMDS SYG_HANDOFF_PATHS SYG_HANDOFF_SECTIONS SYG_NEXT_UNIT_RE CHECK_LAM
+
+# Line forms block once.
+f="$TMP/s23-1.jsonl"; mktx_prose "$f" 'Next: TASK-95 (config2 hardening).'
+XDG_STATE_HOME="$TMP/state23-1" check 2 "121: 'Next: X' closing blocks once" "$f" "" \
+  'the next unit is named, not started' 'pick-note clear\|compact\|keep' 'SYG_DISABLE=next-unit'
+
+f="$TMP/s23-2.jsonl"; mktx_prose "$f" 'Next up: config2-fix.'
+XDG_STATE_HOME="$TMP/state23-2" check 2 "121: 'Next up: X' closing blocks" "$f" "" \
+  'the next unit is named, not started'
+
+f="$TMP/s23-3.jsonl"; mktx_prose "$f" 'Next is TASK-95.'
+XDG_STATE_HOME="$TMP/state23-3" check 2 "121: 'Next is X' closing blocks" "$f" "" \
+  'the next unit is named, not started'
+
+f="$TMP/s23-4.jsonl"; mktx_prose "$f" 'Next up is the port of the r4 locator.'
+XDG_STATE_HOME="$TMP/state23-4" check 2 "121: 'Next up is X' closing blocks" "$f" "" \
+  'the next unit is named, not started'
+
+f="$TMP/s23-5.jsonl"; mktx_prose "$f" 'Next = the r4 port.'
+XDG_STATE_HOME="$TMP/state23-5" check 2 "121: 'Next = X' closing blocks" "$f" "" \
+  'the next unit is named, not started'
+
+f="$TMP/s23-6.jsonl"; mktx_prose "$f" '- Next: TASK-95'
+XDG_STATE_HOME="$TMP/state23-6" check 2 "121: bulleted '- Next: X' closing blocks" "$f" "" \
+  'the next unit is named, not started'
+
+# Tail forms: a closing-final 'X is/are next' line.
+f="$TMP/s23-7.jsonl"; mktx_prose "$f" 'Landed the batch.
+The sweep and the flip are next.'
+XDG_STATE_HOME="$TMP/state23-7" check 2 "121: closing-final 'X are next.' tail blocks" "$f" "" \
+  'the next unit is named, not started'
+
+f="$TMP/s23-8.jsonl"; mktx_prose "$f" 'config2-fix is next'
+XDG_STATE_HOME="$TMP/state23-8" check 2 "121: closing-final 'X is next' tail blocks" "$f" "" \
+  'the next unit is named, not started'
+
+# Vetoes pass: ? in the matching line; a /clear or /compact token anywhere.
+f="$TMP/s23-9.jsonl"; mktx_prose "$f" 'Next: should I take TASK-95, or park it?'
+XDG_STATE_HOME="$TMP/state23-9" check 0 "121: ? in the matching line vetoes the block" "$f"
+
+f="$TMP/s23-10.jsonl"; mktx_prose "$f" '`/clear` remains undecided; Next: TASK-95.'
+XDG_STATE_HOME="$TMP/state23-10" check 0 "121: /clear token anywhere in the closing vetoes the block" "$f"
+
+# Anchor negatives: the naming must sit at the line start, the tail at the end.
+f="$TMP/s23-11.jsonl"; mktx_prose "$f" 'The next unit is TASK-95.'
+XDG_STATE_HOME="$TMP/state23-11" check 0 "121: mid-line 'next unit is X' (not line-anchored) passes" "$f"
+
+f="$TMP/s23-12.jsonl"; mktx_prose "$f" 'TASK-95 is next on the list after the sweep.'
+XDG_STATE_HOME="$TMP/state23-12" check 0 "121: 'is next' not closing-final passes" "$f"
+
+# Interplay: pick-label closings stay prose-pick's; narration before a later
+# tool call is not a closing claim (TASK-271); handoff turns use missing:emitter.
+f="$TMP/s23-13.jsonl"; mktx_prose "$f" 'Next-session pick: `/clear`.'
+XDG_STATE_HOME="$TMP/state23-13" SYG_DISABLE=prose-pick check 0 "121: pick-label closing does not fire next-unit" "$f"
+
+f="$TMP/s23-14.jsonl"; : > "$f"; tx_human "$f"
+tx_text "$f" 'Next: TASK-95.'
+tx_bash "$f" t1 "git status --short"; tx_result "$f" t1
+XDG_STATE_HOME="$TMP/state23-14" check 0 "121: naming in mid-turn narration before a later tool call passes" "$f"
+
+f="$TMP/s23-15.jsonl"; : > "$f"; tx_human "$f"
+tx_bash "$f" t1 "$HANDOFF_CALL"; tx_result "$f" t1
+tx_text "$f" 'Next: TASK-95.'
+XDG_STATE_HOME="$TMP/state23-15" SYG_HANDOFF_CMDS='myrole --set' check 2 "121: handoff turn uses missing:emitter, not next-unit" "$f" "" \
+  'handoff written without running the pick command' '!the next unit is named'
+unset SYG_HANDOFF_CMDS
+
+# An emitter call in the same turn passes.
+f="$TMP/s23-16.jsonl"; : > "$f"; tx_human "$f"
+tx_bash "$f" t1 "pick-note keep"; tx_result "$f" t1
+tx_text "$f" 'Next: TASK-95.'
+XDG_STATE_HOME="$TMP/state23-16" check 0 "121: pick command in the same turn passes" "$f"
+
+# Toggles, fire-once, override.
+f="$TMP/s23-17.jsonl"; mktx_prose "$f" 'Next: TASK-95.'
+XDG_STATE_HOME="$TMP/state23-17" SYG_DISABLE=next-unit check 0 "121: SYG_DISABLE=next-unit passes" "$f"
+
+unset SYG_PICK_CMD
+XDG_STATE_HOME="$TMP/state23-18" check 0 "121: SYG_PICK_CMD unset (emitter mode off) passes" "$f"
+export SYG_PICK_CMD='pick-note'
+
+XDG_STATE_HOME="$TMP/state23-1" check 0 "121: fire-once same transcript and state dir passes" "$TMP/s23-1.jsonl"
+
+XDG_STATE_HOME="$TMP/state23-19" check 0 "121: stop_hook_active true passes" "$TMP/s23-1.jsonl" true
+
+XDG_STATE_HOME="$TMP/state23-20a" SYG_NEXT_UNIT_RE='zzz-never' check 0 "121: SYG_NEXT_UNIT_RE override replaces default" "$f"
+XDG_STATE_HOME="$TMP/state23-20b" SYG_NEXT_UNIT_RE='(' check 2 "121: invalid SYG_NEXT_UNIT_RE falls back to default" "$f" "" \
+  'the next unit is named, not started'
+
+# Carry-forward across live background work (.next-owed mirrors .prose-owed).
+f="$TMP/s23-21ab.jsonl"; : > "$f"; tx_human "$f"
+tx_bash "$f" t9 "sleep 999"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t9","content":"started"}]},"toolUseResult":{"backgroundTaskId":"b9"}}' >> "$f"
+tx_text "$f" 'Next: TASK-95.'
+XDG_STATE_HOME="$TMP/state23-21ab" check 0 "121: live background task b9 defers the next-unit block" "$f"
+
+tx_notif "$f" b9
+tx_text "$f" "b9 finished."
+XDG_STATE_HOME="$TMP/state23-21ab" check 2 "121: b9 notification ends live work and blocks with owed message" "$f" "" \
+  'a named next unit is still owed' 'pick-note clear\|compact\|keep' 'SYG_DISABLE=next-unit'
+
+f="$TMP/s23-21c.jsonl"; : > "$f"; tx_human "$f"
+tx_bash "$f" t9 "sleep 999"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t9","content":"started"}]},"toolUseResult":{"backgroundTaskId":"b9"}}' >> "$f"
+tx_text "$f" 'Next: TASK-95.'
+XDG_STATE_HOME="$TMP/state23-21c" check 0 "121: setup (records .next-owed)" "$f"
+tx_notif "$f" b9
+tx_bash "$f" t10 "pick-note clear"; tx_result "$f" t10
+tx_text "$f" "b9 finished."
+XDG_STATE_HOME="$TMP/state23-21c" check 0 "121: notification turn runs pick-note clear -> passes" "$f"
+
+f="$TMP/s23-21d.jsonl"; : > "$f"; tx_human "$f"
+tx_bash "$f" t9 "sleep 999"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t9","content":"started"}]},"toolUseResult":{"backgroundTaskId":"b9"}}' >> "$f"
+tx_text "$f" 'Next: TASK-95.'
+XDG_STATE_HOME="$TMP/state23-21d" check 0 "121: setup (records .next-owed)" "$f"
+tx_human "$f"; tx_text "$f" "ok."
+tx_notif "$f" b9; tx_text "$f" "b9 finished."
+XDG_STATE_HOME="$TMP/state23-21d" check 0 "121: intervening human turn cancels .next-owed -> passes" "$f"
+
+# Case 21e: a compact_boundary after the owed turn cancels .next-owed the same way.
+f="$TMP/s23-21e.jsonl"; : > "$f"; tx_human "$f"
+tx_bash "$f" t9 "sleep 999"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t9","content":"started"}]},"toolUseResult":{"backgroundTaskId":"b9"}}' >> "$f"
+tx_text "$f" 'Next: TASK-95.'
+XDG_STATE_HOME="$TMP/state23-21e" check 0 "121: setup (records .next-owed)" "$f"
+printf '%s\n' '{"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}' >> "$f"
+tx_notif "$f" b9; tx_text "$f" "b9 finished."
+XDG_STATE_HOME="$TMP/state23-21e" check 0 "121: compact boundary after the owed turn cancels .next-owed -> passes" "$f"
 unset SYG_PICK_CMD
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

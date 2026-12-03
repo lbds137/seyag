@@ -13,6 +13,7 @@ Public functions:
     tool_uses(turn)             yield assistant tool_use blocks in the turn
     bash_write_targets(cmd)     strict list of paths a Bash command writes
     command_argvs(cmd)          argv of each simple command, runners unwrapped
+    tail_command_argvs(cmd)     argv of the LAST statement of an ambiguous cmd
 """
 
 import json
@@ -448,6 +449,67 @@ def command_argvs(cmd):
         argv, _ = unwrap_runners(raw)
         if argv:
             out.append([_resolve(w, values) for w in argv])
+    return out
+
+
+# The tail fallback (tail_command_argvs): statement separators at top level of
+# the quote-tagged view, and the constructs whose presence refuses the tail.
+_TAIL_SPLIT_RE = re.compile(r";|&&|\|\||\n")
+_TAIL_REFUSE_SUBSTRINGS = ("$(", "`", "<(", ">(", "\\")
+_TAIL_WRAPPER_BASENAMES = ("bash", "sh", "zsh", "dash", "ksh", "eval")
+_TAIL_WRAPPER_RUNNERS = ("xargs", "parallel", "watch")
+
+
+def tail_command_argvs(cmd):
+    """argv lists (word values, runner prefixes unwrapped) of the LAST top-level
+    statement of `cmd`, or `[]` — the fallback for a caller whose strict
+    `command_argvs` read returned `[]` because an EARLIER part of the command is
+    ambiguous (a backslash, `$'`, a quoted `#`), so a real command chained after
+    it would otherwise go unseen. Additive: `command_argvs` and its other callers
+    are unchanged.
+
+    Conservative on purpose:
+    - `[]` when `strip_quoted_indexed(cmd)` is None (an unbalanced quote — the
+      quote structure is unreadable);
+    - the scan runs on the quote-tagged view of `strip_heredoc_bodies(cmd)`, so
+      a quoted separator never splits, a pick inside a quoted span stays one
+      opaque argv word (never a word match), and a heredoc body is unreachable;
+    - the tail is everything after the LAST top-level `;`, `&&`, `||` or
+      newline in that view, parsed with `simple_commands` + `unwrap_runners`
+      exactly as `command_argvs` does;
+    - `[]` when the tail view still holds `$(`, a backtick, `<(`, `>(` or a
+      raw `\\` (a substitution or escape this fallback refuses to read);
+    - `[]` when the tail's command word is an exec wrapper (`bash`, `sh`, `zsh`,
+      `dash`, `ksh`, `eval`) or a runner `unwrap_runners` stripped (`xargs`,
+      `parallel`, `watch`): a pick inside a wrapper body must not count in this
+      fallback. On unambiguous commands the strict reader already unwraps
+      wrappers, and its behaviour there is unchanged.
+    """
+    if not cmd or not cmd.strip():
+        return []
+    if strip_quoted_indexed(cmd) is None:
+        return []
+    text, values = _tagged(strip_heredoc_bodies(cmd))
+    if values is None:
+        return []
+    last = None
+    for m in _TAIL_SPLIT_RE.finditer(text):
+        last = m
+    tail = text[last.end():] if last is not None else text
+    if any(s in tail for s in _TAIL_REFUSE_SUBSTRINGS):
+        return []
+    out = []
+    for raw in simple_commands(tail):
+        if not raw:
+            continue
+        argv, info = unwrap_runners(raw)
+        if not argv:
+            continue
+        if os.path.basename(argv[0]) in _TAIL_WRAPPER_BASENAMES:
+            return []
+        if any(r in info["runners"] for r in _TAIL_WRAPPER_RUNNERS):
+            return []
+        out.append([_resolve(w, values) for w in argv])
     return out
 
 
