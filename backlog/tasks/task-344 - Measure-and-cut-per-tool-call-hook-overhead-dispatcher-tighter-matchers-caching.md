@@ -1,0 +1,38 @@
+---
+id: TASK-344
+title: >-
+  Measure and cut per-tool-call hook overhead (dispatcher, tighter matchers,
+  caching)
+status: To Do
+assignee: []
+created_date: '2026-12-03T22:16:00Z'
+labels: []
+dependencies: []
+priority: high
+ordinal: 344000
+---
+
+
+
+## Why now (owner ask, priority high)
+
+Lila ruled (2026-12-03 ~17:15, relayed by Deck): "these are the kinds of things that I'd consider high priority, because they affect the entire fleet and slow down work across the board." Deck slotted it as Seyag's next unit after TASK-342 Part A (hooks are Seyag's territory).
+
+## Measured baseline (Deck, 2026-12-03 17:10)
+
+Load ~20 on 8 threads with 11 z.ai sessions active. Deck sampled R-state processes every 0.5 s (60 samples over 30 s, then 40 more broken down by script):
+
+- seyag hooks/run.sh: runnable in 39/40 samples; ~1.3 runnable processes on average — the largest single class.
+- statusline_core.py: 15/40 samples.
+- shellcheck (a unit gate run): ~1.0.
+- claude itself: ~0.6.
+
+Harness overhead (hooks + statusline) exceeds the sessions' own CPU. hooks.json registers 32 PreToolUse hooks; every tool call in every session pays the matching ones as separate bash/python processes through run.sh.
+
+## Ask
+
+1. Measure per-tool-call hook wall and CPU time (Bash, Edit, Read, SendMessage), record before numbers.
+2. Cut the overhead; record after numbers. Candidate shapes (keep generic for the public plugin):
+   - one dispatcher process per event that runs all matching checks in-process;
+   - tighter matchers so Read/Grep calls skip Bash-only guards;
+   - caching of whatever each hook re-sources on every call.
