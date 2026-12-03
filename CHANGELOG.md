@@ -2,6 +2,20 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.267 - 2026-12-03
+
+### Bug Fixes
+- **safe-worktree-clean:** check 5 judges a collapsed wholly-ignored directory (git `--ignored=matching` emits it as one entry) by enumerating its contents, so per-path regenerable declarations under it work; a failed `find` or `sort` is a fail-safe hold, and collapsed-entry hold messages name the first failing inner path (#570)
+- **safe-worktree-clean:** cache-named collapsed entries (`node_modules/` and friends) pass as a whole again, without enumerating their contents — the directory branch initially cost one `git` subprocess per inner file per level (measured 0.34s → 16.6s → 0.53s on a 400-file fixture); the inner cache walk also checks ancestor leaf names before spawning `git check-ignore` (#570)
+- **claude-usage:** the gates file is refused when it is not owned by the current user, is group- or world-writable, or cannot be inspected — fail-closed, symlinks judged by target mode; bare-relative paths are anchored to `./` so the mode checks and the execution see the same file (#569)
+
+### Improvements
+- **claude-usage:** the file-set `_CMD` fallback is documented precisely — a failed `_CMD` falls back to the file's own static when it prints one, else the default, never the env static — in the bin header, the slot-rule comment, and the `CLAUDE_USAGE_GATES_FILE` knobs row (#569)
+
+### Tests
+- **safe-worktree-clean:** the regen2 fixture grows to twelve rows — declared-subtree pass, undeclared-inner hold, empty directory, entry-level dir-glob, ancestor-glob depth, template match/mismatch, cache-named ancestor, fifo+symlink content model, cache-named whole-entry pass, unreadable-inner-directory gitfile-guard precedence, collapsed-entry hold messages pinned (#570)
+- **claude-usage:** nine gates-file rows over the 377 baseline (386 ok / 0 FAIL, red-first at `98792d6`) — refusal modes, symlink targets, skip-preserves-env, inspection-failure find-shim with marker assert, exit-7 fallback pairings, bare-relative end-to-end (#569)
+
 ## 0.3.266 - 2026-12-03
 
 ### Breaking Changes
