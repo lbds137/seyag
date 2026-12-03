@@ -451,11 +451,29 @@ if [ "$vendor_lane" = unknown ]; then
     [ -n "$vendor" ] && output="$output${sep}${gray}${vendor}${reset}"
 elif [ "$vendor_lane" = zai ]; then
     # z.ai segment: same traffic-light colors as the Anthropic one (pct_color), built here from
-    # zai-usage's --json so presentation stays in the statusline. Falls back to the plain
+    # zai-usage's cache so presentation stays in the statusline. Falls back to the plain
     # --line text (gray) when the json lacks percentages (local-est/uncal modes).
-    # --bg: a stale cache refreshes detached, so a stalled key lookup never blocks a render.
+    # --bg's contract, inlined. Default path: the cache file is read directly
+    # (its --json prints exactly these bytes) and zai-usage only starts to
+    # refresh a stale cache — no python per tick on the warm path. Staleness
+    # mirrors zai-usage's own TTL = 120 (the constant in bin/zai-usage). A
+    # stale or missing cache spawns one detached --json --bg (whose main()
+    # forks the flock-deduped sweep before reporting), and the render still
+    # reads the possibly-stale bytes — what --bg would have printed. A set,
+    # non-empty SYG_STATUSLINE_ZAI_USAGE keeps the legacy data path instead:
+    # the override binary is asked for --json --bg on every tick.
     zai_usage=${SYG_STATUSLINE_ZAI_USAGE:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/zai-usage}
-    zai_json=$("$zai_usage" --json --bg 2>/dev/null)
+    if [ -n "${SYG_STATUSLINE_ZAI_USAGE:-}" ]; then
+        zai_json=$("$zai_usage" --json --bg 2>/dev/null)
+    else
+        zai_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/zai-usage.json"
+        zai_age=$(( $(date +%s) - $(stat -c %Y "$zai_cache" 2>/dev/null || echo 0) ))
+        if [ "$zai_age" -ge 120 ]; then
+            setsid "$zai_usage" --json --bg </dev/null >/dev/null 2>&1 &
+            disown 2>/dev/null
+        fi
+        zai_json=$(cat "$zai_cache" 2>/dev/null)
+    fi
     # shellcheck disable=SC2154 # z5hr/zwk/zwkr are assigned by the eval on this line
     if [ -n "$zai_json" ] && eval "$(jq -r '@sh "z5h=\(.five_hour_pct // "") zwk=\(.week_pct // "") z5hr=\(.five_hour_reset_at // 0) zwkr=\(.week_reset_at // 0)"' <<< "$zai_json" 2>/dev/null)" && [ -n "$z5h" ]; then
         output="$output${sep}${zai_brand}z.ai${reset} $(render_windows "$z5h" "$z5hr" "$zwk" "$zwkr")"

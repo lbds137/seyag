@@ -15,6 +15,11 @@
 
 set -uo pipefail
 export SYG_CONFIG=0
+# CI parity: the render's date-derived reset arrows follow the host LC_TIME, so a
+# Hebrew shell broke the weekday-abbrev regexes in cases 1-2 (reproduced on the
+# pre-TASK-545 probe). Pin what CI runs; char_len below still overrides to
+# C.UTF-8 locally for its codepoint assertions.
+export TZ=UTC LC_ALL=C
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SL="${STATUSLINE_BIN:-$REPO/plugins/seyag/bin/statusline}"
 [ -f "$SL" ] || { echo "statusline.probe: no statusline at $SL"; exit 2; }
@@ -34,26 +39,48 @@ mkdir -p "$h/.claude" "$h/.local/bin" "$h/cache/claude-statusline" "$h/projects/
 # zai-usage: a fixture stub, not the real tool (plugins/seyag/bin/zai-usage, pinned by
 # tests/zai-usage.probe.sh), so this probe tests the statusline alone — except
 # case 45a, which runs the real sibling under the fixture HOME.
-# Same output shapes the statusline consumes: --json percentages from
-# $ZAI_SPEND_QUOTA_URL (file://, unit 3 = 5h window, unit 6 = week),
-# --line falls back to a 'local est' text when the quota is unreadable.
+# Models zai-usage's cache contract, not its internals: --json prints the cache
+# file's bytes (the non-JSON "no data yet" line, rc 2, when absent), --line
+# renders from the same cache, and a stale or missing cache is refreshed from
+# the quota fixture ($ZAI_SPEND_QUOTA_URL, file://, unit 3 = 5h window,
+# unit 6 = week; an unreadable quota leaves a local-est shape without
+# percentages). The refresh lands a beat later, like the real detached sweep:
+# the render that found no cache still renders the fallback; the next one sees
+# the refreshed bytes.
 if [ -n "${ZAI_SPEND_BIN:-}" ]; then
     ln -sf "$(readlink -f "$ZAI_SPEND_BIN")" "$h/.local/bin/zai-usage"
 else
     cat > "$h/.local/bin/zai-usage" <<'STUB'
 #!/bin/bash
-case "$1" in
---json)
-    f=${ZAI_SPEND_QUOTA_URL#file://}
-    [ -n "$f" ] && [ -r "$f" ] || exit 0
-    jq -c '{five_hour_pct:(.data.limits[]|select(.unit==3).percentage),week_pct:(.data.limits[]|select(.unit==6).percentage),five_hour_reset_at:(.data.limits[]|select(.unit==3).nextResetTime/1000|floor),week_reset_at:(.data.limits[]|select(.unit==6).nextResetTime/1000|floor)}' "$f" 2>/dev/null
-    ;;
---line)
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/zai-usage.json"
+refresh() {
     f=${ZAI_SPEND_QUOTA_URL#file://}
     if [ -n "$f" ] && [ -r "$f" ]; then
-        jq -r '"\(.data.limits[]|select(.unit==3).percentage)% / \(.data.limits[]|select(.unit==6).percentage)%"' "$f" 2>/dev/null
+        jq -c '{five_hour_pct:(.data.limits[]|select(.unit==3).percentage),week_pct:(.data.limits[]|select(.unit==6).percentage),five_hour_reset_at:(.data.limits[]|select(.unit==3).nextResetTime/1000|floor),week_reset_at:(.data.limits[]|select(.unit==6).nextResetTime/1000|floor)}' "$f" > "$cache" 2>/dev/null
     else
-        echo "local est (stub: quota unreadable)"
+        printf '{"as_of":1,"source":"local","five_hour_winv":0.0,"five_hour_inv":0,"five_hour_wtok":0.0,"week_winv":0.0,"week_inv":0,"week_wtok":0.0,"week_reset_at":0}' > "$cache"
+    fi
+}
+sweep_soon() { ( sleep 0.4; refresh ) >/dev/null 2>&1 & }
+stale() { [ $(( $(date +%s) - $(stat -c %Y "$cache" 2>/dev/null || echo 0) )) -ge 120 ]; }
+case "$1" in
+--json)
+    old=""
+    [ -s "$cache" ] && old=$(cat "$cache")
+    { [ -z "$old" ] || stale; } && sweep_soon
+    if [ -n "$old" ]; then printf '%s\n' "$old"; else echo "zai-usage: no data yet (run a sweep first)"; exit 2; fi
+    ;;
+--line)
+    if [ ! -s "$cache" ]; then
+        sweep_soon
+        echo "…"
+    else
+        stale && sweep_soon
+        if jq -e 'has("five_hour_pct") and has("week_pct")' "$cache" >/dev/null 2>&1; then
+            jq -r '"\(.five_hour_pct)% / \(.week_pct)%"' "$cache"
+        else
+            echo "local est (stub: quota unreadable)"
+        fi
     fi
     ;;
 esac
@@ -112,13 +139,21 @@ strip() { sed 's/\x1b\[[0-9;]*m//g'; }
 
 # 1-2. Routed: the z.ai segment comes from the quota API, colored and with reset arrows.
 route_zai
-# The statusline asks the real zai-usage for --json --bg: a cold cache refreshes detached and
-# renders the plain --line text that once. Against the real binary (ZAI_SPEND_BIN) the cases that
-# drop the cache therefore warm it synchronously after, so a detached sweep never races a render.
-warm() { [ -z "${ZAI_SPEND_BIN:-}" ] || "$SYG_STATUSLINE_ZAI_USAGE" --sweep; }
+# A cold cache refreshes detached and renders the fallback text that once; warm
+# makes the cache exist and be fresh so a case starts from known bytes. The real
+# binary (ZAI_SPEND_BIN) sweeps synchronously; the stub's refresh is deferred a
+# beat, so warm polls (bounded) for the file.
+warm() {
+    if [ -n "${ZAI_SPEND_BIN:-}" ]; then
+        "$SYG_STATUSLINE_ZAI_USAGE" --sweep
+    else
+        "$SYG_STATUSLINE_ZAI_USAGE" --json --bg >/dev/null 2>&1 || true
+        for _w in $(seq 50); do [ -s "$h/cache/claude-statusline/zai-usage.json" ] && return 0; sleep 0.1; done
+    fi
+}
 warm
 out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GLM-5.3-Flash"},"cwd":"/tmp"}')
-_pipe_out=$(strip <<< "$out") && grep -Eq 'z\.ai 5h: 95% \(→[0-9:]+\) wk: 59% \(→[A-Za-z0-9 :]+\)' <<<"$_pipe_out" \
+_pipe_out=$(strip <<< "$out") && grep -Eq 'z\.ai 5h: 95% \(→[0-9:]+\) wk: 59% \(→[^)]+\)' <<<"$_pipe_out" \
     && ok "routed: z.ai segment renders api pcts + reset arrows" || bad "routed text: $(strip <<< "$out" | grep -o 'z.ai.*')"
 grep -q $'\x1b\\[31m95%' <<< "$out" && ok "routed: 5h pct is red at 95" || bad "routed red: $out"
 grep -q $'\x1b\\[33m59%' <<< "$out" && ok "routed: wk pct is yellow at 59" || bad "routed yellow: $out"
@@ -145,7 +180,7 @@ printf '{"limits":[{"kind":"weekly_scoped","percent":89,"scope":{"model":{"displ
     > "$h/cache/claude-statusline/usage.json"
 touch "$h/cache/claude-statusline/usage.json" # fresh mtime: the background curl stays asleep
 out=$(render '{"rate_limits":{"five_hour":{"used_percentage":83,"resets_at":1790790548},"seven_day":{"used_percentage":56,"resets_at":1791093600}},"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp"}')
-_pipe_out=$(strip <<< "$out") && grep -Eq '5h: 83% \(→[0-9:]+\) wk: 56% \(→[A-Za-z0-9 :]+\)' <<<"$_pipe_out" \
+_pipe_out=$(strip <<< "$out") && grep -Eq '5h: 83% \(→[0-9:]+\) wk: 56% \(→[^)]+\)' <<<"$_pipe_out" \
     && ok "unrouted: same template, both reset arrows" || bad "unrouted text: $(strip <<< "$out" | grep -o '5h:.*')"
 grep -q $'\x1b\\[31m83%' <<< "$out" && grep -q $'\x1b\\[33m56%' <<< "$out" \
     && ok "unrouted: same traffic lights (red 83, yellow 56)" || bad "unrouted colors: $out"
@@ -607,10 +642,12 @@ raw=$(lane ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic ANTHROPIC_API_KEY=s
 grep -q 'z.ai' <<< "$out" && ! grep -qE 'platform.claude.com|claude.ai' <<< "$out" \
     && ok "lane: API key set but env base URL is z.ai -> z.ai lane, no Anthropic label" || bad "lane key+zai: $out"
 
-# 45. z.ai lane with zai-usage silent (no quota, empty --line): the label alone.
+# 45. z.ai lane with zai-usage silent AND no cache: the label alone (with a
+# cache present the render reads it directly and the segment renders from it).
 mv "$h/.local/bin/zai-usage" "$h/.local/bin/zai-usage.keep"
 printf '#!/bin/bash\nexit 0\n' > "$h/.local/bin/zai-usage"; chmod +x "$h/.local/bin/zai-usage"
 route_zai
+rm -f "$h/cache/claude-statusline/zai-usage.json"
 raw=$(render "$lane_in"); out=$(strip <<< "$raw")
 grep -qF $'\x1b[38;2;11;127;255mz.ai\x1b[0m' <<< "$raw" && ! grep -qE '5h:|claude' <<< "$out" \
     && ok "z.ai lane: zai-usage silent -> the z.ai label alone" || bad "zai silent: $out"
@@ -635,27 +672,88 @@ export SYG_STATUSLINE_ZAI_USAGE="$h/.local/bin/zai-usage"
 rm -f "$h/cache/claude-statusline/zai-usage.json"
 mv "$h/.local/bin/zai-usage.keep" "$h/.local/bin/zai-usage"
 
-# 45b. The override decides when set: $HOME/.local/bin has no zai-usage, the override's stub
-# percentages render.
+# 45b. The override decides when set: $HOME/.local/bin has no zai-usage; the
+# override's stub writes and answers its own cache (as the real tool's sweep
+# does), and the render shows its percentages.
 route_zai
 mkdir -p "$h/override"
-printf '#!/bin/bash\n[ "$1" = --json ] && echo %s\nexit 0\n' "'{\"five_hour_pct\":12,\"week_pct\":34}'" > "$h/override/zai-usage"
+cat > "$h/override/zai-usage" <<'OS'
+#!/bin/bash
+[ "$1" = --json ] || exit 0
+printf '%s\n' '{"five_hour_pct":12,"week_pct":34}' > "${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/zai-usage.json"
+printf '%s\n' '{"five_hour_pct":12,"week_pct":34}'
+OS
 chmod +x "$h/override/zai-usage"
 mv "$h/.local/bin/zai-usage" "$h/.local/bin/zai-usage.keep"
+rm -f "$h/cache/claude-statusline/zai-usage.json"
+SYG_STATUSLINE_ZAI_USAGE="$h/override/zai-usage" render "$lane_in" >/dev/null
+for _w in $(seq 50); do [ -s "$h/cache/claude-statusline/zai-usage.json" ] && break; sleep 0.1; done
 raw=$(SYG_STATUSLINE_ZAI_USAGE="$h/override/zai-usage" render "$lane_in"); out=$(strip <<< "$raw")
-grep -q 'z\.ai 5h: 12%.* wk: 34%' <<< "$out" \
-    && ok "z.ai lane: SYG_STATUSLINE_ZAI_USAGE decides which zai-usage runs" || bad "zai override: $out"
+grep -q 'z\.ai 5h: 12%.* wk: 34%' <<< "$out" && grep -qF '"five_hour_pct":12' "$h/cache/claude-statusline/zai-usage.json" \
+    && ok "z.ai lane: SYG_STATUSLINE_ZAI_USAGE decides which zai-usage refreshes the cache" || bad "zai override: $out"
 mv "$h/.local/bin/zai-usage.keep" "$h/.local/bin/zai-usage"
 
-# 45c. The render path asks for --json --bg, so a stalled key lookup never blocks a render: a
-# recording stub (own temp bin, this case only) logs its argv.
+# 45c. Override set = the legacy data path: the override binary is asked for
+# --json --bg on EVERY tick (the pre-TASK-545 contract). Override unset (45c2)
+# = the default path: the cache file is read directly, so a stalled key lookup
+# can neither block nor cost a render. The wrapper logs argv and defers to the
+# main stub; section 60 reuses it for the legacy half of its matrix.
 mkdir -p "$h/argv-bin"
-printf '#!/bin/bash\necho "$*" >> "%s/argv.log"\n[ "$1" = --json ] && echo %s\nexit 0\n' "$h" "'{\"five_hour_pct\":12,\"week_pct\":34}'" > "$h/argv-bin/zai-usage"
+printf '#!/bin/bash\necho "$*" >> "%s/argv.log"\nexec "%s/.local/bin/zai-usage" "$@"\n' "$h" "$h" > "$h/argv-bin/zai-usage"
 chmod +x "$h/argv-bin/zai-usage"
+route_zai
+warm
 : > "$h/argv.log"
 SYG_STATUSLINE_ZAI_USAGE="$h/argv-bin/zai-usage" render "$lane_in" >/dev/null
-grep -qxF -- '--json --bg' "$h/argv.log" \
-    && ok "z.ai lane: the statusline calls 'zai-usage --json --bg'" || bad "zai argv: $(tr '\n' '|' < "$h/argv.log")"
+SYG_STATUSLINE_ZAI_USAGE="$h/argv-bin/zai-usage" render "$lane_in" >/dev/null
+[ "$(grep -cx -- '--json --bg' "$h/argv.log" 2>/dev/null || true)" = 2 ] \
+    && ok "z.ai lane, override set: --json --bg invoked once per render (legacy path)" \
+    || bad "zai legacy per-render: $(tr '\n' '|' < "$h/argv.log")"
+warm
+route_anthropic
+
+# 45c2. Default path (override unset): the real sibling zai-usage runs under
+# the fixture HOME (quota from the file:// fixture, key file and keys store
+# pointed at missing fixtures, cache and state under $h — as in 45a). Its
+# starts are counted by a python3 PATH shim: nothing else on this lane starts
+# python, and the sibling's own detached sweep re-execs the real interpreter,
+# so the shim sees exactly the render's invocations. Fresh cache: read
+# straight from the file — zero python starts, and the quota fixture is never
+# consulted. Stale: exactly one detached --json --bg while the render still
+# shows the (stale) cache bytes; the follow-up render starts nothing.
+mkdir -p "$h/pyshim"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/py.log"\nexec "%s" "$@"\n' "$h" "$(command -v python3)" > "$h/pyshim/python3"
+chmod +x "$h/pyshim/python3"
+zai_py() { grep -c -- 'zai-usage --json --bg' "$h/py.log" 2>/dev/null || true; }
+zreal="$(dirname "$(readlink -f "$SL")")/zai-usage"
+unset SYG_STATUSLINE_ZAI_USAGE
+pysave=$PATH
+export PATH="$h/pyshim:$PATH"
+route_zai
+"$zreal" --sweep 2>/dev/null || true
+[ -s "$h/cache/claude-statusline/zai-usage.json" ] || { echo "statusline.probe: real zai-usage sweep failed (45c2)"; exit 2; }
+: > "$h/py.log"
+out=$(strip <<< "$(render "$lane_in")")
+grep -q 'z\.ai 5h: 95%.* wk: 59%' <<< "$out" && [ "$(zai_py)" = 0 ] \
+    && ok "z.ai lane, no override: fresh cache read directly, zero zai-usage starts" \
+    || bad "zai default fresh: starts=$(zai_py) log=[$(tr '\n' '|' < "$h/py.log")] out=$out"
+touch -d '10 minutes ago' "$h/cache/claude-statusline/zai-usage.json"
+: > "$h/py.log"
+out=$(strip <<< "$(render "$lane_in")")
+grep -q 'z\.ai 5h: 95%.* wk: 59%' <<< "$out" \
+    && ok "z.ai lane, no override: stale cache bytes still render" || bad "zai default stale render: $out"
+for _w in $(seq 100); do [ "$(zai_py)" -ge 1 ] && break; sleep 0.1; done
+[ "$(zai_py)" = 1 ] \
+    && ok "z.ai lane, no override: stale cache -> exactly one detached --json --bg" \
+    || bad "zai default stale spawn: $(zai_py) log=[$(tr '\n' '|' < "$h/py.log")]"
+for _w in $(seq 100); do [ $(( $(date +%s) - $(stat -c %Y "$h/cache/claude-statusline/zai-usage.json" 2>/dev/null || echo 0) )) -lt 60 ] && break; sleep 0.1; done
+: > "$h/py.log"
+render "$lane_in" >/dev/null
+[ "$(zai_py)" = 0 ] \
+    && ok "z.ai lane, no override: refreshed cache -> no new start on the next render" \
+    || bad "zai default follow-up: $(zai_py) log=[$(tr '\n' '|' < "$h/py.log")]"
+export SYG_STATUSLINE_ZAI_USAGE="$h/.local/bin/zai-usage"
+export PATH="$pysave"
 route_anthropic
 
 # 46. SYG_CREDIT_WHEN decides the API-key lane when set: match -> platform.claude.com
@@ -1233,5 +1331,137 @@ grep -qF 'cols=' <<< "$cfg_u" && ! grep -qF 'cols=' <<< "$cfg_e" \
 grep -qF 'cols=' <<< "$cfg_p" && ! grep -qF 'cols=' <<< "$cfg_cpd" \
     && ok "config.toml: project .claude/seyag.toml resolves via JSON cwd when CLAUDE_PROJECT_DIR is unset (explicit CLAUDE_PROJECT_DIR wins)" \
     || bad "config.toml project cwd debug: p=[$cfg_p] cpd=[$cfg_cpd]"
+
+# 60. Golden identity for the z.ai data path: fresh / stale / missing /
+# pct-less zai caches and the Anthropic lane must render byte-identically to
+# the pre-change render, on BOTH paths — the legacy one (override set: the
+# override binary answers --json --bg per tick, the pre-TASK-545 contract) and
+# the default one (override unset: the cache read directly, the real sibling
+# zai-usage refreshing a stale cache detached; its cache bytes differ from the
+# stub's formatting, the rendered line does not). Goldens live under
+# tests/fixtures/statusline-zai-cache/, captured under this section's exact env
+# (TZ=UTC, C locale, fixed fixture epochs — the reset arrows must not drift
+# with the host). T545_CAPTURE_GOLDENS=1 rewrites the goldens from the current
+# tree; run it only against a pre-change checkout, never as part of the suite.
+export TZ=UTC LC_ALL=C
+gold="${T545_GOLDEN_DIR:-$REPO/tests/fixtures/statusline-zai-cache}"
+gcache="$h/g-cache/claude-statusline"
+mkdir -p "$gcache"
+export XDG_CACHE_HOME="$h/g-cache"
+export ZAI_SPEND_QUOTA_URL="file://$h/g-quota.json"
+printf '{"code":200,"success":true,"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":%s,"nextResetTime":%s},{"type":"TOKENS_LIMIT","unit":6,"number":1,"percentage":%s,"nextResetTime":%s}]},"level":"max"}\n' \
+    20 1790003600000 40 1790400000000 > "$h/g-quota.json"
+gin='{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp","session_id":"t545"}'
+ain='{"rate_limits":{"five_hour":{"used_percentage":83,"resets_at":1790790548},"seven_day":{"used_percentage":56,"resets_at":1791093600}},"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp","session_id":"t545a"}'
+grender() { # payload: render under the matrix env with the counting wrapper
+    printf '%s' "$1" | env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u SYG_CREDIT_DUST_FLOOR_USD -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE \
+        SYG_STATUSLINE_ZAI_USAGE="$h/argv-bin/zai-usage" bash "$SL"
+}
+gcheck() { # name out: compare against the golden (or capture it)
+    if [ "${T545_CAPTURE_GOLDENS:-}" = 1 ]; then
+        mkdir -p "$gold"
+        printf '%s\n' "$2" > "$gold/$1.golden"
+        ok "golden captured: $1"
+    else
+        printf '%s\n' "$2" | cmp -s - "$gold/$1.golden" \
+            && ok "golden $1: byte-identical to the pre-change render" \
+            || bad "golden $1 differs: $(strip <<< "$2" | grep -o 'z\.ai.*\|claude.ai.*' || true)"
+    fi
+}
+gseed() { # make the zai cache exist, fresh, in the stub's own refresh bytes
+    "$h/.local/bin/zai-usage" --json --bg >/dev/null 2>&1 || true
+    for _w in $(seq 50); do [ -s "$gcache/zai-usage.json" ] && return 0; sleep 0.1; done
+}
+gfresh() { # bounded wait for the deferred refresh to land
+    for _w in $(seq 100); do [ -s "$gcache/zai-usage.json" ] && [ $(( $(date +%s) - $(stat -c %Y "$gcache/zai-usage.json" 2>/dev/null || echo 0) )) -lt 60 ] && return 0; sleep 0.1; done
+}
+route_zai
+gseed
+# a-d. Legacy matrix, override set (the pre-TASK-545 data path): bytes pinned
+# against the same goldens; the per-render --json --bg invocation is 45c's,
+# not repeated here.
+out=$(grender "$gin")
+gcheck zai-fresh "$out"
+# b. stale cache: the stale bytes still render (same golden); the detached
+# refresh lands and the follow-up render (cache fresh again, same fixture
+# values) renders the fresh golden.
+touch -d '10 minutes ago' "$gcache/zai-usage.json"
+out=$(grender "$gin")
+gcheck zai-stale "$out"
+gfresh
+out=$(grender "$gin")
+gcheck zai-fresh "$out"
+# c. missing cache: the --line fallback on an empty cache (the detached refresh
+# lands right after; the next render shows the fresh segment).
+rm -f "$gcache/zai-usage.json"
+out=$(grender "$gin")
+gcheck zai-missing "$out"
+gfresh
+out=$(grender "$gin")
+gcheck zai-fresh "$out"
+# d. pct-less (local-est) cache: the json eval yields no percentages, the gray
+# --line fallback renders.
+printf '{"as_of":1,"source":"local","five_hour_winv":0.0,"five_hour_inv":0,"five_hour_wtok":0.0,"week_winv":0.0,"week_inv":0,"week_wtok":0.0,"week_reset_at":0}' > "$gcache/zai-usage.json"
+out=$(grender "$gin")
+gcheck zai-nopct "$out"
+# e. Anthropic lane: unchanged bytes (no cross-lane drift).
+route_anthropic
+printf '{"limits":[{"kind":"weekly_scoped","percent":89,"scope":{"model":{"display_name":"Fable"}}}]}' > "$gcache/usage.json"
+touch "$gcache/usage.json"
+out=$(grender "$ain")
+gcheck anthropic "$out"
+
+# f-i. The same matrix on the DEFAULT path (override unset): the real sibling
+# zai-usage supplies the data, its starts counted by 45c2's python shim
+# (drender pins the shim onto PATH). Fresh: zero sibling starts and the quota
+# fixture untouched. Stale: exactly one detached --json --bg, the cache
+# rewritten inside the bounded wait, nothing new on the follow-up render.
+# Missing: the --line fallback renders the same "…" bytes while the refresh
+# lands. Pct-less: the real --line text renders, no refresh start.
+drender() { # payload: default-path render — no override, the counting shim on PATH
+    printf '%s' "$1" | env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u SYG_CREDIT_DUST_FLOOR_USD -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_ZAI_USAGE \
+        PATH="$h/pyshim:$PATH" bash "$SL"
+}
+unset SYG_STATUSLINE_ZAI_USAGE
+route_zai
+gseed_real() { "$zreal" --sweep 2>/dev/null || true; }
+gseed_real
+[ -s "$gcache/zai-usage.json" ] || { echo "statusline.probe: real zai-usage sweep failed (60f)"; exit 2; }
+quota_touch=$(stat -c %Y "$h/g-quota.json")
+: > "$h/py.log"
+out=$(drender "$gin")
+gcheck zai-fresh "$out"
+[ "$(zai_py)" = 0 ] && [ "$(stat -c %Y "$h/g-quota.json")" = "$quota_touch" ] \
+    && ok "matrix default zai-fresh: cache read directly — zero sibling starts, quota fixture untouched" \
+    || bad "matrix default zai-fresh: starts=$(zai_py) log=[$(tr '\n' '|' < "$h/py.log")]"
+touch -d '10 minutes ago' "$gcache/zai-usage.json"
+: > "$h/py.log"
+out=$(drender "$gin")
+gcheck zai-stale "$out"
+for _w in $(seq 100); do [ "$(zai_py)" -ge 1 ] && break; sleep 0.1; done
+[ "$(zai_py)" = 1 ] \
+    && ok "matrix default zai-stale: exactly one detached --json --bg, stale bytes still golden" \
+    || bad "matrix default zai-stale: starts=$(zai_py) log=[$(tr '\n' '|' < "$h/py.log")]"
+for _w in $(seq 100); do [ $(( $(date +%s) - $(stat -c %Y "$gcache/zai-usage.json" 2>/dev/null || echo 0) )) -lt 60 ] && break; sleep 0.1; done
+: > "$h/py.log"
+out=$(drender "$gin")
+gcheck zai-fresh "$out"
+[ "$(zai_py)" = 0 ] && ok "matrix default zai-stale: follow-up render started nothing new" \
+    || bad "matrix default follow-up: $(zai_py) log=[$(tr '\n' '|' < "$h/py.log")]"
+rm -f "$gcache/zai-usage.json"
+out=$(drender "$gin")
+gcheck zai-missing "$out"
+gfresh
+out=$(drender "$gin")
+gcheck zai-fresh "$out"
+# i. pct-less cache, fresh: the real --line text (uncal / local est) renders
+# and no refresh starts; the +Ns staleness suffix is kept off by seeding now.
+printf '{"as_of":%s,"source":"local","five_hour_winv":0.0,"five_hour_inv":0,"five_hour_wtok":0.0,"week_winv":0.0,"week_inv":0,"week_wtok":0.0,"week_reset_at":0}' "$(date +%s)" > "$gcache/zai-usage.json"
+: > "$h/py.log"
+out=$(strip <<< "$(drender "$gin")")
+grep -q 'uncal' <<< "$out" && grep -q 'local est' <<< "$out" && [ "$(zai_py)" = 0 ] \
+    && ok "matrix default zai-nopct: real --line fallback renders, no refresh start" \
+    || bad "matrix default zai-nopct: starts=$(zai_py) out=$out"
+unset TZ LC_ALL
 
 exit $fail
