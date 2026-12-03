@@ -1,10 +1,11 @@
 ---
 id: TASK-329
 title: 'step-0 block fails closed by accident on a non-repo WT (rc 128, no STOP); else branch prints git noise outside any repo'
-status: To Do
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-12-02T22:19:48Z'
+updated_date: '2026-12-03T07:31:00Z'
 labels:
   - skill
   - lane-b
@@ -52,3 +53,9 @@ edges), so the fix must not regress those — the probe's 15 scenarios are the f
 line cites checked on the merged tree (3754a61): case-10a pin at :291, worktree-count
 baseline/assertion at :147/:360, extraction at :48.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Fixed by #560 (merge 04ffb085), shipping in 0.3.265 (#561): the step-0 self-heal stops deliberately on a filled WT at a non-repo directory and outside any repo — proper STOP text, no git fatal noise — with new probe cases pinning both STOPs, the noise absence, and set -e safety. Flipped Done on the fleet WORK-UNTRACKED check.
+<!-- SECTION:FINAL_SUMMARY:END -->
