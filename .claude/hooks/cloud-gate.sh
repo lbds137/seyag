@@ -2,6 +2,7 @@
 # cloud-gate: the cloud session's `claude-usage --ok` (ages a usage reading fetched from this repo's
 # usage-meter branch; run with --help for the full usage). VENDORED: the body below the marker is kept
 # byte-identical to deck-platform's bin/cloud-gate — its header names seyag as a vendoring consumer;
+# change it there first, then copy the body and keep this marker digest current.
 # body-sha256: e8c39f09cdb4cf01 (first 16 hex of sha256 over every line after this one; tests/cloud-gate.probe.sh checks it)
 set -u
 

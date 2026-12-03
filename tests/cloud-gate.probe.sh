@@ -77,6 +77,9 @@ out=$(tier go -86400); rc=$?; [ $rc = 1 ] && grep -q "in the future" <<<"$out" &
 printf '{"as_of":%s,"verdict":"go","week_pct":63,"wind_down_pct":61}' "$(($(date +%s) - 60))" >"$j"
 out=$("$GATE" --file "$j" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "week=63% over the published gate 61%" <<<"$out" && ok "a fresh go at the reading's own gate still refuses" || bad "impl gate seam (rc $rc: $out)"
+printf '{"as_of":%s,"verdict":"go","week_pct":61,"wind_down_pct":61}' "$(($(date +%s) - 60))" >"$j"
+out=$("$GATE" --file "$j" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "week=61% over the published gate 61%" <<<"$out" && ok "a fresh go AT the reading's own gate refuses (equality included)" || bad "impl gate equality (rc $rc: $out)"
 printf '{"as_of":%s,"verdict":"go","week_pct":44,"wind_down_pct":75}' "$(($(date +%s) - 60))" >"$j"
 out=$("$GATE" --file "$j" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "go week=44%" <<<"$out" && ok "a fresh go under the reading's own gate passes" || bad "impl under gate (rc $rc: $out)"
