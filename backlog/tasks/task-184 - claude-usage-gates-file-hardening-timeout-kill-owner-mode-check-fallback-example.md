@@ -3,10 +3,11 @@ id: TASK-184
 title: >-
   claude-usage gates file: hardening from #436 review (timeout -k, owner/mode
   check, fallback example)
-status: To Do
+status: In Progress
 assignee:
   - Seyag B
 created_date: '2026-11-26T01:50:00Z'
+updated_date: '2026-12-03T14:53:00Z'
 labels:
   - claude-usage
   - bin
