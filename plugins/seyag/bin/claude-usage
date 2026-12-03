@@ -63,7 +63,8 @@
 # window sits at 100% until the tap (on z.ai, Tzurot moves guests off GLM at 90%; the 80 cap
 # exists to protect that headroom and burn deliberately spends it). Owner decision 2026-12-03.
 # Live means both keys set, the lane zai, and the host clock not past UNTIL: a pass line then
-# appends ' (pre-tap burn until <ISO UTC>)'. The week-reserve leg never waives (it fails as
+# appends ' (pre-tap burn until <ISO UTC>)', or '<epoch>' raw where the host's date refuses
+# far-future epochs. The week-reserve leg never waives (it fails as
 # today, meter=week). An expired or malformed entry (not an integer, over 12 digits, lane not
 # zai, exactly one of the pair set) is ignored with one stderr note per gate call; a live entry
 # prints no note, and no other mode reads the pair.
@@ -594,8 +595,13 @@ if [ "${1:-}" = --ok ] && [ "$routed" = 1 ]; then
         exit 1
     fi
     # A live pre-tap burn entry names itself on the pass line (today's bytes, then the token).
+    # The token is ISO UTC, or the raw epoch when the host's date cannot render it: some
+    # coreutils builds refuse far-future epochs, and the raw epoch is the honest fallback there.
     pt_note=""
-    [ "$pre_tap_live" = 1 ] && pt_note=" (pre-tap burn until $(date -u -d @"$pre_tap_until" '+%Y-%m-%dT%H:%MZ'))"
+    if [ "$pre_tap_live" = 1 ]; then
+        pt_iso=$(date -u -d @"$pre_tap_until" '+%Y-%m-%dT%H:%MZ' 2>/dev/null) || pt_iso="$pre_tap_until"
+        pt_note=" (pre-tap burn until $pt_iso)"
+    fi
     echo "claude-usage: --ok pass lane=zai meter=zai-5h 5h=${zfive}%<${zlimit}% week=${zweek}%<${zai_week_reserve}% source=api${zstale_note}${pt_note}" >&2
     exit 0
 fi
