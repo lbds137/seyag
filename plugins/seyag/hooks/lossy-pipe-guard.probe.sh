@@ -30,7 +30,7 @@ HOOK="$SCRIPT_DIR/lossy-pipe-guard.sh"
 
 # Hermetic by default: a wrapper list, suite/job toggle or runner alias set in
 # the caller's environment would change the verdicts below.
-unset SYG_LOSSY_PIPE_GH_WRAPPERS SYG_LOSSY_PIPE_SUITES SYG_LONG_JOB_CMD SYG_LOSSY_PIPE_JOBS
+unset SYG_LOSSY_PIPE_GH_WRAPPERS SYG_LOSSY_PIPE_STATE_CMDS SYG_LOSSY_PIPE_SUITES SYG_LONG_JOB_CMD SYG_LOSSY_PIPE_JOBS
 
 FAILURES=0
 
@@ -87,6 +87,21 @@ run_jobs() {
   local ljc="$1" expected="$2" label="$3" cmd="$4"
   jq -n --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}' \
     | SYG_LONG_JOB_CMD="$ljc" "$HOOK" >/dev/null 2>&1
+  local actual=$?
+  if [ "$actual" -eq "$expected" ]; then
+    printf 'PASS  (exit %d)  %s\n' "$actual" "$label"
+  else
+    printf 'FAIL  (exit %d, expected %d)  %s\n' "$actual" "$expected" "$label"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+
+# run_state <list> <expected-exit> <label> <command> — the same check with
+# SYG_LOSSY_PIPE_STATE_CMDS set to <list> for this call.
+run_state() {
+  local toks="$1" expected="$2" label="$3" cmd="$4"
+  jq -n --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}' \
+    | SYG_LOSSY_PIPE_STATE_CMDS="$toks" "$HOOK" >/dev/null 2>&1
   local actual=$?
   if [ "$actual" -eq "$expected" ]; then
     printf 'PASS  (exit %d)  %s\n' "$actual" "$label"
@@ -840,6 +855,50 @@ if [ $? -eq 2 ]; then
   printf 'PASS  (exit 2)  SYG_LOSSY_PIPE_JOBS=0 keeps the git rule blocking\n'
 else
   printf 'FAIL  SYG_LOSSY_PIPE_JOBS=0 must not disable the git rule\n'
+  FAILURES=$((FAILURES + 1))
+fi
+
+# --- rule 1 widen: listed state-changing commands × ANY filter -------------
+# A listed word is treated exactly like git commit/push: any filter
+# downstream blocks. Off by default: unset or empty leaves only git.
+# Fixture tokens are INVENTED (`stamp-cli`, `db:seed`) — this is a public
+# repo; never name a real machine-local tool here.
+run 0 "state: var unset, listed-shape command passes" 'stamp-cli init --force | tail -5'
+run_state '' 0 "state: empty list passes" 'stamp-cli init --force | tail -5'
+run_state 'stamp-cli' 2 "state: listed command piped to tail blocks" 'stamp-cli init --force | tail -5'
+run_state 'stamp-cli' 2 "state: grep selection blocks too (rule 1 ANY-filter family)" 'stamp-cli init | grep -i error'
+run_state 'stamp-cli' 2 "state: filter behind a pass-through stage" 'stamp-cli init | cat | tail -5'
+run_state 'stamp-cli' 2 "state: pipe-amp shorthand" 'stamp-cli init |& grep fatal'
+run_state 'stamp-cli' 2 "state: uppercase target and filter" 'STAMP-CLI INIT | TAIL -5'
+run_state 'stamp-cli' 0 "state: unlisted sibling token passes (exact tokens)" 'stamp-cli-edit config | tail -5'
+run_state 'stamp-cli' 0 "state: word-prefixed token passes (exact tokens)" 'pstamp-cli init | tail -5'
+run_state 'stamp-cli' 0 "state: unlisted read-only command piped passes" 'cat notes.txt | tail -5'
+run_state 'stamp-cli' 2 "state: git rule still armed with the list set" 'git push | tail'
+run_state 'stamp-cli' 0 "state: filter on a different segment passes" 'stamp-cli init && ls -la | head -3'
+run_state 'stamp-cli db:seed' 2 "state: multi-entry list, first entry blocks" 'stamp-cli init | tail -5'
+run_state 'stamp-cli db:seed' 2 "state: multi-entry list, second entry blocks" 'pnpm ops db:seed | tail -3'
+run_state $'stamp-cli\tdb:seed' 2 "state: tab-separated list" 'db:seed x | tail -3'
+run_state $'stamp-cli\ndb:seed' 2 "state: newline-separated list" 'stamp-cli init | tail -5'
+run_state $'stamp-cli\xc2\xa0db:seed' 0 "state: NBSP is not a separator (one dead token, documented)" 'stamp-cli init | tail -5'
+run_state 'stamp-cli' 0 "state: listed command unpiped passes" 'stamp-cli init --force'
+run_state 'a.b-cli wxyz' 2 "state: regex metachar in token matches literally" 'a.b-cli x | tail -5'
+run_state 'a.b-cli wxyz' 0 "state: re.escape holds: dot does not match another char" 'wxyz; aXb-cli x | tail -5'
+run_state 's' 2 "state: one-char token collides with the quote placeholder (accepted, documented)" 'echo "notes" | tail -5'
+run_state 'db:seed' 2 "state: wrapper-style token mid-invocation" 'pnpm ops db:seed | tail -3'
+run_state 'db:seed' 2 "state: quoted substitution carries the token" 'echo "$(pnpm ops db:seed)" | tail -5'
+run_state 'db:seed' 0 "state: quoted prose mentioning the token is data" 'echo "run db:seed after migrate" | tail -3'
+run_state 'db:seed' 2 "state: unquoted prose mention blocks (accepted over-block)" 'echo run db:seed then verify | tail -3'
+STATE_ERR=$(printf '%s' 'stamp-cli init | tail' \
+  | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
+  | SYG_LOSSY_PIPE_STATE_CMDS="stamp-cli" "$HOOK" 2>&1 >/dev/null); STATE_RC=$?
+if [ "$STATE_RC" -eq 2 ] \
+  && grep -qF "LOSSY PIPE GUARD — state-changing command output filtered" <<<"$STATE_ERR" \
+  && grep -qF "Run it UNFILTERED" <<<"$STATE_ERR" \
+  && grep -qF "SYG_LOSSY_PIPE_STATE_CMDS" <<<"$STATE_ERR" \
+  && grep -qF "stopped the WHOLE command" <<<"$STATE_ERR"; then
+  printf 'PASS  (banner)  state block prints the state-command banner and remedies\n'
+else
+  printf 'FAIL  (banner missing state header/remedies)  state block banner\n'
   FAILURES=$((FAILURES + 1))
 fi
 
