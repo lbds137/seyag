@@ -17,8 +17,13 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Bug Fixes
 - **handoff-pick-check:** prose-pick reads the shared `closing_text()` view (TASK-271) — a pick in mid-turn narration followed by more tool calls no longer counts; a pick in the actual closing does; the shared `turn_scan` import costs ~35-40 ms per invocation (probe 34→49-75 s), accepted with numbers (#567)
-- **context-block-gate:** the probe's case 9 stamps the done marker out-of-band — two rapid marker writes can land identical mtime stamps (one kernel tick) that read as not-newer and left the gate armed; the hook header's bound note is corrected; content-epoch comparison follow-up filed as TASK-338 (#567)
+
+### Chores
 - **cloud-guard:** re-vendor cloud-gate + cloud-guard from the canonical upstream as a fresh-only implementation (/clear judged); the vendoring instruction line restored and the fresh-only gate's week == wind_down_pct equality boundary pinned (repo-local, not part of the installed plugin) (#563, #565)
+
+### Tests
+- **context-block-gate:** the probe's case 9 stamps the done marker out-of-band — two rapid marker writes can land identical mtime stamps (one kernel tick) that read as not-newer and left the gate armed; the hook header's bound note is corrected; content-epoch comparison follow-up filed as TASK-338 (#567)
+- **release-notes-check:** the path listing is core.quotePath-immune — git quotes a non-ASCII backlog filename (an em dash in a task slug) by default, and the quote-prefixed line escaped the literal `backlog/*` exemption match, failing the check as a code commit with no PR; probe row pins the shape (#568)
 
 ## 0.3.265 - 2026-12-03
 
