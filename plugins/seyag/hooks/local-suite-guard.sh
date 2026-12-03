@@ -45,9 +45,10 @@
 # ALLOWED: the runner WITH probe names or globs (`tests/run probe-a`,
 # `tests/run 'probe-*'`) — the local single-probe canary; a SUBSET selection —
 # a known selector flag (`--class`, `--shard`, `--only`, `--filter`, `--grep`,
-# `--for-diff`; `--shard I/1` is the exception — one shard of one, leading
-# zeros included: N == 1 selects the whole suite and reads as a full run,
-# while I/N with N > 1 is a slice) or a no-op flag
+# `--for-diff`, plus a repo's own selection flags named by
+# SYG_LOCAL_SUITE_SELECTION_FLAGS; `--shard I/1` is the exception — one shard
+# of one, leading zeros included: N == 1 selects the whole suite and reads as
+# a full run, while I/N with N > 1 is a slice) or a no-op flag
 # (`-h`, `--help`, `--dry-run`, `--list`, `--version`);
 # value-taking non-selectors (`-j 4`, `--durations-out FILE`) are consumed and leave
 # the run full; an informational mention (`type`/`which`, or
@@ -61,6 +62,13 @@
 # (user scope). An absolute entry must live inside the repo it gates: the
 # adoption walk starts at the entry's own directory, so an entry outside
 # never adopts.
+#
+# SELECTORS: `--class`, `--shard`, `--only`, `--filter`, `--grep`,
+# `--for-diff` by default; SYG_LOCAL_SUITE_SELECTION_FLAGS names extra flags
+# a repo's own runner uses to mark a subset run, joined to the set (colon-,
+# comma- or whitespace-separated, read wherever the variable is set, user
+# scope; unset or empty leaves the built-ins — no disable path). A knob entry
+# or a command word may carry a `=value` suffix; matching is by flag name.
 #
 # Deliberately NOT matched: bare program names from other ecosystems
 # (`pytest`, `vitest`, `make test`, `pnpm test` — lossy-pipe-guard already
@@ -200,6 +208,13 @@ INFO_CMDS = {"type", "which"}
 # 1/01 is 1/1) selects the whole suite — that is a full run (shard_full
 # below); I/N with N > 1 runs only shard I of N and stays a subset.
 SELECTORS = {"--class", "--shard", "--only", "--filter", "--grep", "--for-diff"}
+# A repo's own runner may select a subset with a flag of its own: the env knob
+# EXTENDS the built-in set (unset or empty leaves it — no disable path).
+# Matching is by flag name: an entry (like a command word) may carry a =value
+# suffix, so normalize each entry to its bare flag here.
+for _w in re.split(r"[:,\s]+", os.environ.get("SYG_LOCAL_SUITE_SELECTION_FLAGS") or ""):
+    if _w:
+        SELECTORS.add(_w.partition("=")[0])
 # No-op flags: the runner would not run the suite at all.
 NOOPS = {"-h", "--help", "--dry-run", "--list", "--version"}
 # Value-taking flags that do NOT select a subset; their value word is
