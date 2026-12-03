@@ -39,7 +39,7 @@ reading() { printf '{"as_of":%s,"verdict":"%s","week_pct":%s,"wind_down_pct":75}
 # pins the body digest (first 16 hex of sha256 over every line after the marker). The canonical upstream's
 # bin/cloud-gate changes first, this copy re-vendors after, and this constant moves in the same PR
 # as the re-copy (canonical also pins it as CLOUD_GATE_BODY_DIGEST in the canonical upstream's bin/cloud-launch).
-want_digest=78ef44b1974c194e
+want_digest=3801deb85b7fe732
 markers=$(grep -c '^# body-sha256: [0-9a-f]\{16\}' "$GATE")
 [ "$markers" = 1 ] && ok "the vendored copy carries exactly one body-sha256 marker" || bad "body-sha256 marker count: $markers"
 hdr=$(sed -n 's/^# body-sha256: \([0-9a-f]\{16\}\).*/\1/p' "$GATE")
@@ -65,12 +65,24 @@ out=$(cd "$t/empty" && "$GATE" 2>&1); rc=$?
 j=$t/u.json
 tier() { reading "$1" "$2" >"$j"; "$GATE" --file "$j" 2>&1; }
 out=$(tier go 60); rc=$?; [ $rc = 0 ] && ok "fresh go passes" || bad "fresh go (rc $rc: $out)"
-out=$(tier stop 60); rc=$?; [ $rc = 1 ] && grep -q "stop: week=44% gate 75%" <<<"$out" && ok "fresh stop fails" || bad "fresh stop (rc $rc: $out)"
-out=$(tier go 3000); rc=$?; [ $rc = 0 ] && grep -q "meter stale since" <<<"$out" && ok "30 min-2 h go passes with a stale warning" || bad "stale go (rc $rc: $out)"
-out=$(tier stop 3000); rc=$?; [ $rc = 1 ] && grep -q "its last verdict was stop" <<<"$out" && ok "30 min-2 h stop fails" || bad "stale stop (rc $rc: $out)"
+out=$(tier stop 60); rc=$?; [ $rc = 1 ] && grep -q "the published verdict was stop (week=44% gate 75%" <<<"$out" && ok "fresh stop fails" || bad "fresh stop (rc $rc: $out)"
+# The implementation class judges fresh-only: past the 30 min bound refuses whatever the verdict says.
+out=$(tier go 3000); rc=$?; [ $rc = 1 ] && grep -q "past the 30 min implementation bound" <<<"$out" && ok "past 30 min refuses even on go (fresh-only)" || bad "stale go (rc $rc: $out)"
+out=$(tier stop 3000); rc=$?; [ $rc = 1 ] && grep -q "past the 30 min implementation bound" <<<"$out" && ok "past 30 min refuses a stop the same way (staleness judged first)" || bad "stale stop (rc $rc: $out)"
 out=$(tier go 8000); rc=$?; [ $rc = 1 ] && grep -q "past the 120 min limit" <<<"$out" && ok "over 2 h refuses even on go" || bad "over 2 h (rc $rc: $out)"
 out=$(tier go -120); rc=$?; [ $rc = 0 ] && ok "a reading 2 min in the future (skew) passes" || bad "small skew (rc $rc: $out)"
 out=$(tier go -86400); rc=$?; [ $rc = 1 ] && grep -q "in the future" <<<"$out" && ok "a reading a day in the future fails closed" || bad "future (rc $rc: $out)"
+# Implementation re-derives the gate from the reading's own wind_down_pct: a go verdict can't wave a
+# week through at or over that gate; a reading with no gate judges by the verdict alone.
+printf '{"as_of":%s,"verdict":"go","week_pct":63,"wind_down_pct":61}' "$(($(date +%s) - 60))" >"$j"
+out=$("$GATE" --file "$j" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "week=63% over the published gate 61%" <<<"$out" && ok "a fresh go at the reading's own gate still refuses" || bad "impl gate seam (rc $rc: $out)"
+printf '{"as_of":%s,"verdict":"go","week_pct":44,"wind_down_pct":75}' "$(($(date +%s) - 60))" >"$j"
+out=$("$GATE" --file "$j" 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "go week=44%" <<<"$out" && ok "a fresh go under the reading's own gate passes" || bad "impl under gate (rc $rc: $out)"
+printf '{"as_of":%s,"verdict":"go","week_pct":63,"wind_down_pct":null}' "$(($(date +%s) - 60))" >"$j"
+out=$("$GATE" --file "$j" 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "go week=63%" <<<"$out" && ok "a reading with no gate judges by the verdict alone" || bad "impl null wind (rc $rc: $out)"
 reading go 60 >"$j"; out=$("$GATE" --quiet --file "$j" 2>&1); rc=$?
 [ $rc = 0 ] && [ -z "$out" ] && ok "--quiet prints nothing on go" || bad "--quiet (rc $rc: $out)"
 now=$(date +%s)
@@ -103,7 +115,8 @@ CLOUD_GATE_WEEK_STOP=100 "$GATE" --file "$j" >/dev/null 2>&1; [ $? = 2 ] && ok "
 # displayed; the displayed stop is always the effective stop.
 printf '{"as_of":%s,"verdict":"go","week_pct":88,"wind_down_pct":75,"stop_pct":80}' "$(($(date +%s) - 60))" >"$j"
 out=$(CLOUD_GATE_WEEK_STOP=50 "$GATE" --class test-only --file "$j" 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "week=88% stop 50%, test-only" <<<"$out" && ok "test-only refuses a go reading over the seam" || bad "test-only over (rc $rc: $out)"
+[ $rc = 1 ] && grep -q "week=88% stop 50%, test-only" <<<"$out" && ! grep -q "80%" <<<"$out" \
+  && ok "test-only refuses a go reading over the seam (the reading's stop_pct never displays)" || bad "test-only over (rc $rc: $out)"
 printf '{"as_of":%s,"verdict":"stop","week_pct":40,"wind_down_pct":75,"stop_pct":90}' "$(($(date +%s) - 60))" >"$j"
 out=$(CLOUD_GATE_WEEK_STOP=50 "$GATE" --class test-only --file "$j" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "go week=40% stop 50%, test-only" <<<"$out" && ok "test-only passes under the seam, ignoring a stop verdict" || bad "test-only under (rc $rc: $out)"
@@ -126,27 +139,41 @@ printf '{"as_of":%s,"verdict":"go","week_pct":40,"wind_down_pct":75,"stop_pct":8
 err=$t/stale-under.err
 out=$(CLOUD_GATE_WEEK_STOP=50 "$GATE" --class test-only --file "$j" 2>"$err"); rc=$?
 [ $rc = 0 ] && grep -q "go (stale) week=40% stop 50%, test-only" <<<"$out" && grep -q "week under the test-only stop" "$err" \
+  && ! grep -q "meter stale" <<<"$out" \
   && ok "test-only stale under the seam passes, warning on stderr only" || bad "test-only stale under (rc $rc: $out / stderr: $(cat "$err"))"
 printf '{"as_of":%s,"verdict":"go","week_pct":60,"wind_down_pct":75}' "$(($(date +%s) - 2400))" >"$j"
 out=$(CLOUD_GATE_WEEK_STOP=50 "$GATE" --class test-only --file "$j" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "is over the test-only stop 50%" <<<"$out" && grep -q "meter stale since" <<<"$out" \
   && ok "test-only stale over the seam still refuses" || bad "test-only stale over (rc $rc: $out)"
 
-# --session-start: silent off the VM, an instruction on stop on the VM, exit 0 either way.
+# --session-start: silent off the VM, an instruction on stop on the VM, exit 0 either way. stdin is
+# /dev/null everywhere: the hook reads stdin when it isn't a tty, and a held-open runner stdin would
+# stall these cases (or swallow the runner's input).
 reading stop 60 >"$j"
-out=$(env -u CLAUDE_CODE_REMOTE "$GATE" --session-start --file "$j" 2>&1); rc=$?
+out=$(env -u CLAUDE_CODE_REMOTE "$GATE" --session-start --file "$j" </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && [ -z "$out" ] && ok "--session-start is silent without CLAUDE_CODE_REMOTE" || bad "session-start local (rc $rc: $out)"
-out=$(CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" 2>&1); rc=$?
+out=$(CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "USAGE GATE STOP" <<<"$out" && ok "--session-start on the VM tells a stopped session not to start" || bad "session-start remote stop (rc $rc: $out)"
 reading go 60 >"$j"
-out=$(CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" 2>&1); rc=$?
+out=$(CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "cloud-gate: go" <<<"$out" && ! grep -q "USAGE GATE STOP" <<<"$out" && ok "--session-start on the VM passes a go quietly" || bad "session-start remote go (rc $rc: $out)"
-out=$(CLAUDE_CODE_REMOTE=true CLOUD_GATE_WARN_S=x "$GATE" --session-start --file "$j" 2>&1); rc=$?
+out=$(CLAUDE_CODE_REMOTE=true CLOUD_GATE_WARN_S=x "$GATE" --session-start --file "$j" </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "USAGE GATE STOP" <<<"$out" && ok "--session-start exits 0 and stops the session on a bad setting" || bad "session-start bad env (rc $rc: $out)"
 cp "$GATE" "$t/cg-noexec" && chmod 644 "$t/cg-noexec"
-out=$(CLAUDE_CODE_REMOTE=true bash "$t/cg-noexec" --session-start --file "$j" 2>&1); rc=$?
+out=$(CLAUDE_CODE_REMOTE=true bash "$t/cg-noexec" --session-start --file "$j" </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "cloud-gate: go" <<<"$out" && ! grep -q "USAGE GATE STOP" <<<"$out" \
   && ok "--session-start works from a copy without the exec bit (the hook runs bash FILE)" || bad "session-start noexec (rc $rc: $out)"
+# The continuing-session skip: compact and resume are continuing units and judge nothing; clear and a
+# missing source are not (a clear starts a new unit) — judged against the stop reading, they instruct.
+reading stop 60 >"$j"
+out=$(printf '{"source":"compact"}' | CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" 2>&1); rc=$?
+[ $rc = 0 ] && [ -z "$out" ] && ok "session-start compact skips the judgment (silent)" || bad "compact skip (rc $rc: $out)"
+out=$(printf '{"source":"resume"}' | CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" 2>&1); rc=$?
+[ $rc = 0 ] && [ -z "$out" ] && ok "session-start resume skips the judgment (silent)" || bad "resume skip (rc $rc: $out)"
+out=$(printf '{"source":"clear"}' | CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" 2>&1); rc=$?
+grep -q "USAGE GATE STOP" <<<"$out" && ok "session-start clear is judged (a clear starts a new unit)" || bad "clear judged (rc $rc: $out)"
+out=$(printf '{}' | CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" 2>&1); rc=$?
+grep -q "USAGE GATE STOP" <<<"$out" && ok "session-start with no source is judged" || bad "no-source judged (rc $rc: $out)"
 
 # The hook line itself, read from settings.json: no process and no output off the VM, exit 0 on the VM even
 # when the script is missing (an older checkout), and a STOP on the VM with no reading.
