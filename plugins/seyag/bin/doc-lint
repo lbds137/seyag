@@ -1,0 +1,237 @@
+#!/bin/bash
+# doc-lint: scan a repository's tracked *.md for third-person owner
+# narration — gendered pronouns for the maintainer — under the public-docs
+# writing standard (a public doc is written for a stranger who finds the
+# repo; nothing in it assumes the reader knows the maintainer). Standalone
+# bin, no hook wiring; run it before a publish audit or on a hygiene pass.
+#
+# Usage:
+#   doc-lint [--root DIR] [--verbose] [-h]
+#
+# Exit codes:
+#   0  pass (no findings, or disabled via SYG_DOC_LINT=0)
+#   1  findings (narration hits reported)
+#   2  usage or environment error (invalid flags, --root missing or not a
+#      git repository, a file that cannot be read)
+
+set -uo pipefail
+export LC_ALL=C
+
+# GNU grep -E is leftmost-longest, so the self-forms beat their her/his
+# prefixes whatever the alternation order.
+PATTERN='\b(she|he|her|hers|him|his|herself|himself)\b'
+
+usage() {
+  cat <<'EOF'
+Usage:
+  doc-lint [--root DIR] [--verbose] [-h]
+
+Scans the repository's tracked *.md files for third-person owner narration
+(word-bounded she|he|her|hers|him|his|herself|himself, case-insensitive).
+--root DIR may be a repo toplevel, or a subdirectory of one (paths print
+DIR-relative); the default is the toplevel of the working directory.
+Built-in excludes: CHANGELOG* (append-only history), backlog/** (task
+tracker), tests/** (fixtures), CLAUDE.md (machine operating file), and any
+file whose first 5 lines match "generated (from|by|file)"
+case-insensitively. Findings print as <path>:<line>: <word>, then one
+summary count line; --verbose also prints the matched line,
+whitespace-trimmed, after each finding.
+Text policy: a file containing NUL bytes is not text; the scan fails on it
+(exit 2).
+
+Environment:
+  SYG_DOC_LINT=0            disable the check (exit 0, one stderr note)
+  SYG_DOC_LINT_EXCLUDES     whitespace-separated glob patterns matched against
+                            repo-relative paths, added to the built-in excludes
+EOF
+}
+
+ROOT=""
+VERBOSE=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --root)
+      if [ $# -lt 2 ] || [ -z "$2" ]; then
+        echo "doc-lint: --root requires a directory path" >&2
+        usage >&2
+        exit 2
+      fi
+      ROOT="$2"
+      shift 2
+      ;;
+    --root=*)
+      ROOT="${1#--root=}"
+      if [ -z "$ROOT" ]; then
+        echo "doc-lint: --root requires a directory path" >&2
+        usage >&2
+        exit 2
+      fi
+      shift
+      ;;
+    --verbose)
+      VERBOSE=1
+      shift
+      ;;
+    *)
+      echo "doc-lint: unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+# Component toggle: exactly 0 disables the check. Runs before any
+# environment validation: a disabled check must not demand a git repo.
+if [ "${SYG_DOC_LINT:-}" = "0" ]; then
+  echo "doc-lint: disabled (SYG_DOC_LINT=0)" >&2
+  exit 0
+fi
+
+if [ -z "$ROOT" ]; then
+  ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
+    echo "doc-lint: not a git repository: $(pwd)" >&2
+    exit 2
+  }
+fi
+if [ ! -d "$ROOT" ]; then
+  echo "doc-lint: --root directory does not exist: $ROOT" >&2
+  exit 2
+fi
+if ! git -C "$ROOT" rev-parse --show-toplevel >/dev/null 2>&1; then
+  echo "doc-lint: --root is not a git repository: $ROOT" >&2
+  exit 2
+fi
+
+# Parse SYG_DOC_LINT_EXCLUDES once: set -f keeps the globs literal, so
+# pathname expansion against the caller's cwd cannot rewrite them before the
+# match.
+extra_globs=()
+if [ -n "${SYG_DOC_LINT_EXCLUDES:-}" ]; then
+  set -f
+  # shellcheck disable=SC2086,SC2206  # the value is a whitespace-separated glob list by contract; splitting (not quoting) is the parse
+  extra_globs=(${SYG_DOC_LINT_EXCLUDES})
+  set +f
+fi
+
+# Built-in excludes (repo-relative): a basename prefix, two directory globs,
+# one exact machine operating file, plus the caller's extra globs.
+is_excluded() {
+  local path=$1 glob
+  case "${path##*/}" in
+    CHANGELOG*) return 0 ;;
+  esac
+  case "$path" in
+    backlog/* | tests/*) return 0 ;;
+    CLAUDE.md) return 0 ;;
+  esac
+  for glob in ${extra_globs[@]+"${extra_globs[@]}"}; do
+    # shellcheck disable=SC2254  # each value is a glob by contract
+    case "$path" in
+      $glob) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# A generated file skips whole: any of the first 5 lines matching the
+# marker. The prefix is captured before grepping so an unreadable file (head
+# failing) is not silently judged not-generated.
+is_generated() {
+  local prefix
+  # tr strips NULs so bash's command substitution never warns on a binary
+  # file; pipefail keeps a failed head as the failure (tr always succeeds).
+  prefix=$(head -n 5 "$1" 2>/dev/null | tr -d '\0') || return 1
+  grep -Eiq 'generated (from|by|file)' <<<"$prefix"
+}
+
+findings=0
+scanned=0
+
+# Explicit manifest: the listing's rc is checked, so a failed listing cannot
+# read as a false-clean pass; -z keeps filenames with tabs, newlines or
+# backslashes intact (quotePath=false alone does not).
+manifest=$(mktemp) || {
+  echo "doc-lint: cannot create the temporary manifest" >&2
+  exit 2
+}
+grep_err=$(mktemp) || {
+  echo "doc-lint: cannot create the temporary grep stderr capture" >&2
+  exit 2
+}
+trap 'rm -f "$manifest" "$grep_err"' EXIT
+if ! git -C "$ROOT" -c core.quotePath=false ls-files -z -- '*.md' >"$manifest"; then
+  echo "doc-lint: cannot list tracked Markdown files: $ROOT" >&2
+  exit 2
+fi
+
+while IFS= read -r -d '' rel; do
+  [ -n "$rel" ] || continue
+  is_excluded "$rel" && continue
+  file="$ROOT/$rel"
+  if [ ! -r "$file" ]; then
+    echo "doc-lint: cannot read: $rel" >&2
+    exit 2
+  fi
+  if is_generated "$file"; then
+    continue
+  fi
+  scanned=$((scanned + 1))
+  hits=$(grep -Ein -- "$PATTERN" "$file" 2>"$grep_err")
+  grc=$?
+  if [ "$grc" -ge 2 ]; then
+    echo "doc-lint: grep failed on: $rel" >&2
+    exit 2
+  fi
+  # Binary policy, decided by SHAPE (records vs no-records), not by a
+  # message's exact spelling: grep dialects emit their binary notice
+  # differently (classic builds print "Binary file X matches" on stdout,
+  # others report on stderr), so the records side of stdout decides.
+  if [ -n "$hits" ]; then
+    case "$hits" in
+      "Binary file "*)
+        # LC_ALL=C keeps the marker's spelling stable; a NUL-bearing md is
+        # not text, so it fails the scan instead of passing silently.
+        echo "doc-lint: binary file skipped, not text: $rel" >&2
+        exit 2
+        ;;
+    esac
+  else
+    # No records on stdout: a genuine no-match, or a binary file the engine
+    # reported out-of-band.
+    if grep -q 'binary file' "$grep_err"; then
+      echo "doc-lint: binary file skipped, not text: $rel" >&2
+      exit 2
+    fi
+    if [ "$grc" -eq 0 ] || [ -s "$grep_err" ]; then
+      # A match that produced no records, or an unexplained grep complaint.
+      echo "doc-lint: grep failed on: $rel" >&2
+      exit 2
+    fi
+  fi
+  while IFS= read -r hit; do
+    [ -n "$hit" ] || continue
+    lineno=${hit%%:*}
+    content=${hit#*:}
+    while IFS= read -r word; do
+      [ -n "$word" ] || continue
+      printf '%s:%s: %s\n' "$rel" "$lineno" "$word"
+      findings=$((findings + 1))
+      if [ "$VERBOSE" -eq 1 ]; then
+        trimmed=${content#"${content%%[![:space:]]*}"}
+        trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+        printf '  %s\n' "$trimmed"
+      fi
+    done < <(grep -Eio -- "$PATTERN" <<<"$content")
+  done <<<"$hits"
+done <"$manifest"
+
+echo "doc-lint: $findings narration finding(s) across $scanned file(s)"
+if [ "$findings" -gt 0 ]; then
+  exit 1
+fi
+exit 0
