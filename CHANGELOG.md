@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.265 - 2026-12-03
+
+### Bug Fixes
+- **delegation step-0:** deliberate fail-closed on two non-repo-cwd states — a filled `WT` at a non-repo directory now stops with `STOP: git rev-parse HEAD failed (not a git repository, or an unborn/corrupt HEAD)` before the base compare instead of dying at rc 128 with git fatal noise and no STOP line, and an empty `WT` outside any repo reuses the filled branch's `cd`/guard idiom so its linked-worktree STOP prints without the git fatal and `cd: null directory` noise, with the `-n` guards also closing the half-failure state that used to pass empty != non-empty; all three assignment captures (`WT_REAL`, `gd`, `gcd`) are set-e-safe so a `set -euo pipefail` wrapper still prints the STOP instead of dying silently; probe grows 15 to 19 cases pinning rc/token/noise and the set-e wrapper shapes, red-then-green at each step (TASK-329) (#560)
+
 ## 0.3.264 - 2026-12-02
 
 ### Features
