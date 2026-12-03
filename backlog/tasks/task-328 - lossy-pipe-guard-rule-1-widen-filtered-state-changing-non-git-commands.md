@@ -1,9 +1,10 @@
 ---
 id: TASK-328
 title: 'lossy-pipe-guard rule 1 widen: filtered state-changing non-git commands'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-02T21:42:00Z'
+updated_date: '2026-12-03T07:35:00Z'
 labels:
   - hooks
 dependencies: []
@@ -20,3 +21,9 @@ What: widen rule 1 (the ANY-filter family) to state-changing non-git commands. S
 
 Acceptance: a listed state-changing command piped into tail is blocked with a message naming the rule; a read-only command piped the same way passes; the probe suite covers both cases; a note records that the Tzurot .claude/hooks/lossy-pipe-guard.sh port needs the same widening after this lands.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped by #559 (merge 19b6a58b, released in 0.3.265 #561 merge da085a35): `SYG_LOSSY_PIPE_STATE_CMDS` widens rule 1 to project-listed state-changing non-git commands — a listed word's piped output blocks with its own banner (`block:state`), unset/empty is byte-identical to before; a read-only command piped the same way passes (probe-pinned both directions). Probe 228 green incl. whitespace-only-list and banner exit-2 pins; red-first 9 at base; both token-boundary mutations canaried; replay over 7 days of logs: 1,516 blocks, 0 state-family (off by default, list unset fleet-wide). Two claude-review rounds PASS; review lows carried in docs/local/next-pr-lows.md. NOTE (acceptance): the Tzurot `.claude/hooks/lossy-pipe-guard.sh` port needs the same widening — the Tzurot session was pinged on 2026-12-03 when this landed.
+<!-- SECTION:FINAL_SUMMARY:END -->
