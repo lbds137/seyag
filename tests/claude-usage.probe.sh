@@ -14,7 +14,10 @@
 # gate's cache-age / missing-weekly-figure stop (meter=cache) and passed-reset rows, the per-call
 # gates file (an executable whose KEY=VALUE stdout overrides the week gate env vars for one call,
 # default ${XDG_CONFIG_HOME:-$HOME/.config}/claude-usage/gates, its path settable only in
-# config.toml as claude_usage_gates_file: the env var is dropped, inherited envs go stale) and
+# config.toml as claude_usage_gates_file: the env var is dropped, inherited envs go stale; the
+# file must be owned by the caller and not group- or world-writable — a symlink is judged by its
+# target's mode — or it is skipped with one note, and a file-set _CMD that fails falls back to
+# the default, not the env's static) and
 # CLAUDE_USAGE_WEEK_STOP_CMD (a dynamic stop for --posture, wins the slot in success and failure).
 # Usage: tests/claude-usage.probe.sh   (from anywhere; never touches the real cache, settings or API)
 
@@ -471,7 +474,7 @@ out=$(run --help); rc=$?
     && grep -q '^ *claude-usage --json' <<< "$out" && grep -q '^ *claude-usage --all' <<< "$out" \
     && grep -q 'api_credit_remaining_usd' <<< "$out" && grep -q 'CLAUDE_USAGE_EXTRA_OK=1' <<< "$out" \
     && grep -q 'always exits 0$' <<< "$out" \
-    && [ "$(tail -n 1 <<< "$out")" = "default path stays silent." ] \
+    && [ "$(tail -n 1 <<< "$out")" = "the slot rule already dropped it — so printing the static in the file makes it the fallback." ] \
     && ok "--help: exit 2 with the header's usage block, ending on its last line (the sed range tracks the header)" || bad "--help (rc $rc): $out"
 
 # --wait's retry sleep (the only sleep in the bin) is observed by a PATH stub: it records its PID and
@@ -1780,12 +1783,12 @@ gates_path="$tmp/.config/claude-usage/gates"
 gates_write() { # gates_write <script line...>: an executable gates file running the arguments as its body
     mkdir -p "${gates_path%/*}"
     { printf '#!/bin/bash\n'; printf '%s\n' "$@"; } > "$gates_path"
-    chmod +x "$gates_path"
+    chmod 755 "$gates_path"
 }
 gates_print() { # gates_print <output line...>: a gates file echoing each argument's verbatim text
     mkdir -p "${gates_path%/*}"
     { printf '#!/bin/bash\n'; printf "echo '%s'\n" "$@"; } > "$gates_path"
-    chmod +x "$gates_path"
+    chmod 755 "$gates_path"
 }
 gates_rm() { rm -f "$gates_path"; }
 gates_rm
@@ -2068,6 +2071,55 @@ out=$(run --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
     && ok "--posture (z.ai): the gates file sets the z.ai reserve and the stop CMD" || bad "--posture z.ai gates: rc=$rc out=[$out] err=[$err]"
 gates_rm
 route_anthropic
+# Trust check: the gates file must be owned by the current user and not group- or world-writable,
+# or it is skipped with one note and the environment's gates apply (here the env is empty, so the
+# default 75 fails --ok at week 85% — rc 1 proves the reserve stayed 75).
+gates_print 'CLAUDE_USAGE_WEEK_RESERVE=95'
+chmod g+w "$gates_path"
+fixture 10 85 0
+out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] \
+    && grep -qF "claude-usage: gates file $gates_path is not owned by the current user or is group- or world-writable; using the environment's gates" <<< "$err" \
+    && grep -qF 'week=85%>=75%' <<< "$err" \
+    && ok "gates file group-writable: one trust note, the reserve stayed 75 (FAIL verdict at week 85%)" \
+    || bad "gates g+w: rc=$rc out=[$out] err=[$err]"
+chmod o+w "$gates_path"
+out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] \
+    && grep -qF "claude-usage: gates file $gates_path is not owned by the current user or is group- or world-writable; using the environment's gates" <<< "$err" \
+    && grep -qF 'week=85%>=75%' <<< "$err" \
+    && ok "gates file world-writable: one trust note, the reserve stayed 75 (FAIL verdict at week 85%)" \
+    || bad "gates o+w: rc=$rc out=[$out] err=[$err]"
+gates_rm
+# A symlink is judged by its target's mode, not the link's own (always 777): a 755 target passes.
+printf '#!/bin/bash\necho CLAUDE_USAGE_WEEK_RESERVE=95\n' > "$tmp/gates-real"
+chmod 755 "$tmp/gates-real"
+ln -sf "$tmp/gates-real" "$gates_path"
+fixture 10 50 0
+out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=anthropic meter=5h 5h=10%<90% week=50%<95% source=api" ] \
+    && ok "gates file symlink to a 755 target: judged by the target and honoured (95)" || bad "gates symlink pass: rc=$rc out=[$out] err=[$err]"
+chmod 774 "$tmp/gates-real"
+fixture 10 85 0
+out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] \
+    && grep -qF "claude-usage: gates file $gates_path is not owned by the current user or is group- or world-writable; using the environment's gates" <<< "$err" \
+    && grep -qF 'week=85%>=75%' <<< "$err" \
+    && ok "gates file symlink to a group-writable (774) target: judged by the target and refused" \
+    || bad "gates symlink 774: rc=$rc out=[$out] err=[$err]"
+gates_rm
+rm -f "$tmp/gates-real"
+# A file-set _CMD that fails falls back to the DEFAULT (75), not the env's static (the slot rule
+# dropped it): pairing the static in the file is what makes it the fallback.
+gates_print 'CLAUDE_USAGE_WEEK_RESERVE_CMD=exit 7'
+fixture 10 85 0
+out=$(CLAUDE_USAGE_WEEK_RESERVE=85 run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] \
+    && grep -qF "claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); plan week reserve falls back to week_reserve (75) (from the gates file)" <<< "$err" \
+    && grep -qF 'week=85%>=75%' <<< "$err" \
+    && ok "gates file RESERVE_CMD exit 7: falls back to the default 75, not the env static 85 the slot rule dropped" \
+    || bad "gates CMD exit 7: rc=$rc out=[$out] err=[$err]"
+gates_rm
 
 # --json as_of and source (plan cache): as_of is the cache's mtime, source is --ok's verdict on it.
 # The cache is only touched, never refreshed: no credentials under this HOME, so refresh is a no-op.
