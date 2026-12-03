@@ -3,11 +3,11 @@ id: TASK-108
 title: >-
   handoff-pick-check: SYG_HANDOFF_CMDS matches a command that only mentions the
   pattern
-status: In Progress
+status: Done
 assignee:
   - Seyag
 created_date: '2026-11-23T03:00:00Z'
-updated_date: '2026-12-03T12:58:00Z'
+updated_date: '2026-12-03T16:15:00Z'
 labels:
   - hooks
 dependencies: []

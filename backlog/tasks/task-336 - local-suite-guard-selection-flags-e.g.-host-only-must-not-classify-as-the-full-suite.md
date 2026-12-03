@@ -3,11 +3,11 @@ id: TASK-336
 title: >-
   local-suite-guard: selection flags (e.g. --host-only) must not classify as the
   full suite
-status: In Progress
+status: Done
 assignee:
   - Seyag
 created_date: '2026-12-03T14:09:00Z'
-updated_date: '2026-12-03T14:13:00Z'
+updated_date: '2026-12-03T16:15:00Z'
 labels: []
 dependencies: []
 priority: high
