@@ -26,6 +26,6 @@ The owner approved (via Deck, 2026-12-03 17:25): "Yes, draft the table (Recommen
 
 ## Inventory (Deck, 2026-12-03 17:25)
 
-Deck's message carries the per-project inventory (installed version + tag count for each project, read from package.json/pyproject/plugin.json and git tags). Private project names stay out of this public store: read the data from Deck's message or the dev-docs draft table; this task tracks the work, not the data.
+Inventory + owner context live in the private dev-docs repo: `plans/versioning-table-draft.md` (commit f8b1e7a6; Deck syncs origin). Private project names stay out of this public store; this task tracks the work, not the data.
 
 Priority: medium, after TASK-344 (or during a 342A PR-wait gap).
