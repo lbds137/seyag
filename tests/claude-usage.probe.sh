@@ -2211,10 +2211,13 @@ out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T
 [ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=10%<75% source=api (pre-tap burn until $(pt_iso $((pt_T + 600))))" ] \
     && ok "pre-tap burn live entry, 5h under the cap: today's pass bytes + the token" \
     || bad "pre-tap live low 5h: rc=$rc out=[$out] err=[$err]"
-# A 12-digit UNTIL is accepted (the length bound): live into the far future, the token renders it.
+# A 12-digit UNTIL is accepted (the length bound): live into the far future. The token's
+# rendering is host-dependent (some coreutils builds refuse far-future epochs), so the expected
+# bytes are computed the same way the bin renders them: ISO, else the raw epoch.
+pt_want_iso=$(date -u -d @999999999999 '+%Y-%m-%dT%H:%MZ' 2>/dev/null) || pt_want_iso=999999999999
 out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=999999999999 run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
-[ $rc = 0 ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=10%<75% source=api (pre-tap burn until $(pt_iso 999999999999))" ] \
-    && ok "pre-tap burn 12-digit UNTIL: accepted and live" \
+[ $rc = 0 ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=10%<75% source=api (pre-tap burn until $pt_want_iso)" ] \
+    && ok "pre-tap burn 12-digit UNTIL: accepted and live (token ISO, or the raw epoch when the host's date refuses it)" \
     || bad "pre-tap 12-digit: rc=$rc out=[$out] err=[$err]"
 # A FAIL-OPEN pass never evaluates the 5h leg, so no waive fires there: the FAIL-OPEN line is
 # byte-identical with a live entry (no token, no note).
