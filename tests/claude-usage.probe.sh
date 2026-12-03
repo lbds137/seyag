@@ -20,7 +20,11 @@
 # mode, not replaceable path components, so keep its directory trusted. A file-set _CMD that
 # fails falls back to the file's own static when the file prints one, else the
 # default, never the env's static) and
-# CLAUDE_USAGE_WEEK_STOP_CMD (a dynamic stop for --posture, wins the slot in success and failure).
+# CLAUDE_USAGE_WEEK_STOP_CMD (a dynamic stop for --posture, wins the slot in success and failure)
+# and the pre-tap burn pair (CLAUDE_USAGE_PRE_TAP_BURN_LANE / _UNTIL: while a live zai entry
+# stands the z.ai 5h gate waives onto a pass line with the burn token, the week-reserve leg
+# never does, an expired or malformed entry is ignored with one stderr note, and the plan
+# branch and every other mode stay byte-identical).
 # Usage: tests/claude-usage.probe.sh   (from anywhere; never touches the real cache, settings or API)
 
 set -uo pipefail
@@ -475,6 +479,8 @@ out=$(run --help); rc=$?
 [ $rc = 2 ] && grep -q '^ *claude-usage --ok \[PCT\]' <<< "$out" && grep -q 'prints one verdict line to stderr' <<< "$out" \
     && grep -q '^ *claude-usage --json' <<< "$out" && grep -q '^ *claude-usage --all' <<< "$out" \
     && grep -q 'api_credit_remaining_usd' <<< "$out" && grep -q 'CLAUDE_USAGE_EXTRA_OK=1' <<< "$out" \
+    && grep -q 'CLAUDE_USAGE_PRE_TAP_BURN_LANE (only value today: zai)' <<< "$out" \
+    && grep -q '(pre-tap burn until' <<< "$out" && grep -q 'Owner decision 2026-12-03' <<< "$out" \
     && grep -q 'always exits 0$' <<< "$out" \
     && [ "$(tail -n 1 <<< "$out")" = "the default — never the environment's static, which the slot rule already dropped." ] \
     && ok "--help: exit 2 with the header's usage block, ending on its last line (the sed range tracks the header)" || bad "--help (rc $rc): $out"
@@ -2088,6 +2094,162 @@ out=$(run --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$(posture_line "z.ai " 92 98 61%)" ] \
     && ok "--posture (z.ai): the gates file sets the z.ai reserve and the stop CMD" || bad "--posture z.ai gates: rc=$rc out=[$out] err=[$err]"
 gates_rm
+
+# --- pre-tap burn (z.ai --ok only): the CLAUDE_USAGE_PRE_TAP_BURN_LANE / _UNTIL pair ---
+# While a live entry (both keys set, lane zai, host clock not past UNTIL — the gates file wins
+# per key over the environment) is readable, the z.ai 5h leg waives and the pass line gains
+# ' (pre-tap burn until <ISO UTC>'; the week-reserve leg NEVER waives; an expired or malformed
+# entry (non-integer, over 12 digits, lane not zai, exactly one of the pair set) is treated as
+# absent plus ONE stderr note per gate call; a live entry notes nothing; the plan branch and
+# every other mode stay byte-identical.
+pt_T=$(date +%s)
+pt_iso() { date -u -d "@$1" '+%Y-%m-%dT%H:%MZ'; }
+zai_stub api 95 10
+# (1) live env entry: the 5h 95%>=80% fail waives into today's pass shape + the burn token.
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=95%<80% week=10%<75% source=api (pre-tap burn until $(pt_iso $((pt_T + 600))))" ] \
+    && ok "pre-tap burn (1) live env entry: the 5h fail waives, pass line gains the burn token" \
+    || bad "pre-tap (1) live waive: rc=$rc out=[$out] err=[$err]"
+# (2) live entry, week leg binds: it never waives — today's exact FAIL, meter=week, no token.
+zai_stub api 10 85
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok FAIL lane=zai meter=week 5h=10%<80% week=85%>=75% source=api" ] \
+    && ok "pre-tap burn (2) live entry: the week-reserve leg never waives (exact FAIL, meter=week)" \
+    || bad "pre-tap (2) week binds: rc=$rc out=[$out] err=[$err]"
+# (2b) live entry, both legs bind: the waived 5h leg is not the cause — meter=week, no token.
+zai_stub api 95 85
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok FAIL lane=zai meter=week 5h=95%>=80% week=85%>=75% source=api" ] \
+    && ok "pre-tap burn (2b) live entry, both legs binding: the waived 5h leg is not named — meter=week" \
+    || bad "pre-tap (2b) both bind: rc=$rc out=[$out] err=[$err]"
+# (3) expired entry: fail-closed to today's 5h FAIL, plus one ignored note.
+zai_stub api 95 10
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T - 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: pre-tap burn entry ignored (expired (until $((pt_T - 600))))
+claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
+    && ok "pre-tap burn (3) expired entry: fail-closed (the 5h 95% gates) with the ignored note" \
+    || bad "pre-tap (3) expired: rc=$rc out=[$out] err=[$err]"
+# (3b) UNTIL=0 (the accepted lower bound) is always expired: same note shape, verdict unchanged.
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=0 run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: pre-tap burn entry ignored (expired (until 0))
+claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
+    && ok "pre-tap burn (3b) UNTIL=0: expired note, verdict unchanged" \
+    || bad "pre-tap (3b) UNTIL 0: rc=$rc out=[$out] err=[$err]"
+# (4) malformed: a non-integer and a 13-digit value both note 'not an integer' and never waive.
+for pt_bad in soon 1234567890123; do
+    out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$pt_bad run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+    [ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: pre-tap burn entry ignored (not an integer)
+claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
+        && ok "pre-tap burn (4) malformed UNTIL ($pt_bad): 'not an integer' note, verdict unchanged" \
+        || bad "pre-tap (4) $pt_bad: rc=$rc out=[$out] err=[$err]"
+done
+# Leading zeros: accepted and parsed base-10 (the 10# guard), the note echoes the raw value.
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=000000000099 run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: pre-tap burn entry ignored (expired (until 000000000099))
+claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
+    && ok "pre-tap burn leading-zero UNTIL: 12 digits with zeros accepted, raw value echoed in the note" \
+    || bad "pre-tap leading zero: rc=$rc out=[$out] err=[$err]"
+# (5) lane not zai: noted and ignored, whatever UNTIL says.
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=anthropic CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: pre-tap burn entry ignored (lane anthropic not supported)
+claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
+    && ok "pre-tap burn (5) lane anthropic: 'not supported' note, verdict unchanged" \
+    || bad "pre-tap (5) lane: rc=$rc out=[$out] err=[$err]"
+# (5b) exactly one of the pair (env): 'missing partner key' note, verdict unchanged.
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: pre-tap burn entry ignored (missing partner key)
+claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
+    && ok "pre-tap burn (5b) env UNTIL alone: 'missing partner key' note, verdict unchanged" \
+    || bad "pre-tap (5b) missing partner: rc=$rc out=[$out] err=[$err]"
+# Set-but-empty is unset here (the week statics' own culture), as contract: a LANE set to the
+# empty string beside a live UNTIL is exactly one of the pair — the missing-partner note.
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE='' CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: pre-tap burn entry ignored (missing partner key)
+claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
+    && ok "pre-tap burn set-but-empty LANE: empty=unset, 'missing partner key' note, verdict unchanged" \
+    || bad "pre-tap empty LANE: rc=$rc out=[$out] err=[$err]"
+# Both keys set-but-empty: no entry at all — verdict byte-identical to no-entry, no note.
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE='' CLAUDE_USAGE_PRE_TAP_BURN_UNTIL='' run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
+    && ok "pre-tap burn both keys set-but-empty: no entry, byte-identical verdict, no note" \
+    || bad "pre-tap both empty: rc=$rc out=[$out] err=[$err]"
+# (6) gates-file source: a live entry in the file waives too, and the file beats the env per
+# key (the env's expired UNTIL loses to the file's live one — pass, no note).
+gates_print "CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai" "CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600))"
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T - 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=95%<80% week=10%<75% source=api (pre-tap burn until $(pt_iso $((pt_T + 600))))" ] \
+    && ok "pre-tap burn (6) file entry beats the env's expired one: live waive from the file, no note" \
+    || bad "pre-tap (6) file beats env: rc=$rc out=[$out] err=[$err]"
+# A file-sourced ignored note names the gates file: it ends with the same ' (from the gates
+# file)' suffix the other gates-file fallback notes carry.
+gates_print "CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai" "CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=soon"
+out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: pre-tap burn entry ignored (not an integer) (from the gates file)
+claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
+    && ok "pre-tap burn: a file-sourced malformed entry's note ends ' (from the gates file)'" \
+    || bad "pre-tap file note suffix: rc=$rc out=[$out] err=[$err]"
+# Slot rule: a file setting only LANE drops the env's partner (they are one pair), which
+# leaves exactly one of the pair set — one note naming the file, verdict unchanged.
+gates_print "CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai"
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: pre-tap burn entry ignored (missing partner key) (from the gates file)
+claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
+    && ok "pre-tap burn slot rule: a file LANE-only drops the env UNTIL — 'missing partner key' note naming the file" \
+    || bad "pre-tap slot rule: rc=$rc out=[$out] err=[$err]"
+# Mirror: a file printing only UNTIL (a valid live value) drops the env's LANE — exactly one
+# of the pair set, and the note's ' (from the gates file)' suffix resolves from UNTIL.
+gates_print "CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600))"
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: pre-tap burn entry ignored (missing partner key) (from the gates file)
+claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
+    && ok "pre-tap burn mirror slot rule: a file UNTIL-only drops the env LANE — note suffix resolves from UNTIL" \
+    || bad "pre-tap mirror slot: rc=$rc out=[$out] err=[$err]"
+gates_rm
+# Live entry with 5h already under the cap: the pass line is today's bytes + the token.
+zai_stub api 10 10
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=10%<75% source=api (pre-tap burn until $(pt_iso $((pt_T + 600))))" ] \
+    && ok "pre-tap burn live entry, 5h under the cap: today's pass bytes + the token" \
+    || bad "pre-tap live low 5h: rc=$rc out=[$out] err=[$err]"
+# A 12-digit UNTIL is accepted (the length bound): live into the far future, the token renders it.
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=999999999999 run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=10%<75% source=api (pre-tap burn until $(pt_iso 999999999999))" ] \
+    && ok "pre-tap burn 12-digit UNTIL: accepted and live" \
+    || bad "pre-tap 12-digit: rc=$rc out=[$out] err=[$err]"
+# A FAIL-OPEN pass never evaluates the 5h leg, so no waive fires there: the FAIL-OPEN line is
+# byte-identical with a live entry (no token, no note).
+zai_stub local 10 308
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h source=estimate FAIL-OPEN: z.ai quota API unavailable, local estimate never blocks; gate passes" ] \
+    && ok "pre-tap burn live entry on the FAIL-OPEN path: byte-identical FAIL-OPEN line, no token" \
+    || bad "pre-tap FAIL-OPEN inert: rc=$rc out=[$out] err=[$err]"
+# Expired entry on the FAIL-OPEN path: the ignored note still prints at the gate head and the
+# FAIL-OPEN line stays byte-identical, exit 0.
+zai_stub local 10 308
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T - 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: pre-tap burn entry ignored (expired (until $((pt_T - 600))))
+claude-usage: --ok pass lane=zai meter=zai-5h source=estimate FAIL-OPEN: z.ai quota API unavailable, local estimate never blocks; gate passes" ] \
+    && ok "pre-tap burn expired entry on the FAIL-OPEN path: ignored note at the gate head, FAIL-OPEN line unchanged" \
+    || bad "pre-tap FAIL-OPEN expired: rc=$rc out=[$out] err=[$err]"
+# The pair is dead off the z.ai --ok branch: the z.ai --posture, the plan --ok and the plain
+# line are byte-identical with a live entry set.
+zai_stub api 10 61
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$(posture_line "z.ai " 75 80 61%)" ] \
+    && ok "pre-tap burn: z.ai --posture ignores the pair (line and stderr unchanged)" \
+    || bad "pre-tap posture inert: rc=$rc out=[$out] err=[$err]"
+route_anthropic
+fixture 10 50 0
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=anthropic meter=5h 5h=10%<90% week=50%<75% source=api" ] \
+    && ok "pre-tap burn plan-inert: the plan --ok branch never reads the pair (byte-identical)" \
+    || bad "pre-tap plan inert: rc=$rc out=[$out] err=[$err]"
+route_zai
+zai_stub api 10 10
+out=$(CLAUDE_USAGE_PRE_TAP_BURN_LANE=zai CLAUDE_USAGE_PRE_TAP_BURN_UNTIL=$((pt_T + 600)) run 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+grep -q 'z.ai-routed' <<< "$out" && [ ! -s "$tmp/err" ] \
+    && ok "pre-tap burn: the plain line ignores the pair" \
+    || bad "pre-tap plain inert: rc=$rc out=[$out] err=[$err]"
 route_anthropic
 # Trust check: the gates file must be owned by the current user and not group- or world-writable
 # (fail-closed: a file the check cannot inspect is refused too), or it is skipped with one note
@@ -2146,22 +2308,25 @@ gates_rm
 rm -f "$tmp/gates-real"
 # Inspection failure is refused too (the fail-closed arm): the file itself is clean here (755,
 # owned), but a scoped find shim answers the bin's exact inspection signature (-L <gates path>)
-# with exit 7 and no stdout, passing every other find through to the real one — the env is empty,
-# so rc 1 with the note and the FAIL verdict proves the reserve stayed at the default 75. The
-# shim reads the path and its marker location from its own environment (a single-quoted heredoc,
-# never interpolated source), and the marker file proves the matched branch actually ran: a shim
-# that dies before matching (a stray quote in a fixture path, say) exits nonzero too, so without
-# the marker the row would false-pass.
+# with exit 7 and no stdout, passing every other find through to the real one (its path captured
+# before the PATH prefix and read from the shim's environment — an `exec find` inside the shim
+# would recurse into itself; a hardcoded /usr/bin would not survive a host without it) — the env
+# is empty, so rc 1 with the note and the FAIL verdict proves the reserve stayed at the default
+# 75. The shim reads the path and its marker location from its own environment (a single-quoted
+# heredoc, never interpolated source), and the marker file proves the matched branch actually
+# ran: a shim that dies before matching (a stray quote in a fixture path, say) exits nonzero
+# too, so without the marker the row would false-pass.
+REAL_FIND=$(type -P find)
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/find" <<'SH'
 #!/bin/bash
 if [ "${1-}" = "-L" ] && [ "${2-}" = "$GATES_PROBE_EXPECTED" ]; then : > "$GATES_PROBE_MARKER"; exit 7; fi
-exec /usr/bin/find "$@"
+exec "${REAL_FIND:?}" "$@"
 SH
 chmod 755 "$tmp/bin/find"
 gates_print 'CLAUDE_USAGE_WEEK_RESERVE=95'
 fixture 10 85 0
-out=$(PATH="$tmp/bin:$PATH" GATES_PROBE_EXPECTED="$gates_path" GATES_PROBE_MARKER="$tmp/bin/matched" run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+out=$(PATH="$tmp/bin:$PATH" REAL_FIND="$REAL_FIND" GATES_PROBE_EXPECTED="$gates_path" GATES_PROBE_MARKER="$tmp/bin/matched" run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 1 ] \
     && [ -f "$tmp/bin/matched" ] \
     && [ "$(grep -cF "claude-usage: gates file $gates_path is not owned by the current user, is group- or world-writable, or could not be checked; using the environment's gates" <<< "$err")" = 1 ] \

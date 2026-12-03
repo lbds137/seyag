@@ -55,10 +55,24 @@
 # other unusable shapes — the check guards the file's own ownership and mode, not replaceable
 # path components, so keep the gates file's directory trusted.
 #
+# Pre-tap burn (z.ai --ok only): the gates file (winning per key over the environment) or the
+# environment may set the pair CLAUDE_USAGE_PRE_TAP_BURN_LANE (only value today: zai) and
+# CLAUDE_USAGE_PRE_TAP_BURN_UNTIL (a planned tap time, epoch seconds UTC, integer >= 0, at most
+# 12 digits). While the entry is live the 5h gate waives so a lane can burn to a planned tap of
+# a banked weekly reset. Cost: free-tier consumers on the same lane lose access while the 5h
+# window sits at 100% until the tap (on z.ai, Tzurot moves guests off GLM at 90%; the 80 cap
+# exists to protect that headroom and burn deliberately spends it). Owner decision 2026-12-03.
+# Live means both keys set, the lane zai, and the host clock not past UNTIL: a pass line then
+# appends ' (pre-tap burn until <ISO UTC>)'. The week-reserve leg never waives (it fails as
+# today, meter=week). An expired or malformed entry (not an integer, over 12 digits, lane not
+# zai, exactly one of the pair set) is ignored with one stderr note per gate call; a live entry
+# prints no note, and no other mode reads the pair.
+#
 # Worked pairing example: a gates file may print
 # CLAUDE_USAGE_WEEK_RESERVE_CMD=/path/reserve-helper and CLAUDE_USAGE_WEEK_RESERVE=61 together:
 # a file-set _CMD that fails falls back to the file's own static when the file prints one, else
 # the default — never the environment's static, which the slot rule already dropped.
+# END-OF-HELP (the --help block ends on the line above; grow the help above this marker)
 #
 # The helper timeout's kill rule: TERM at the timeout to the helper's process group, then KILL 1 s later (-k 1)
 # to the helper itself (some coreutils versions also send it to the group). A child that ignores TERM, or leaves
@@ -244,8 +258,8 @@ resolve_week_stop() {
 # call. Never sourced or eval'd: each line must match ^([A-Z][A-Z0-9_]*)=(.*)$ (split at the first
 # '=', after one trailing \r and leading spaces/tabs are stripped — CRLF files and indented lines
 # parse), the key is checked against the fixed gate-key list, and the value is exported verbatim.
-# Slot rule: the three slots are (static, _CMD) pairs — the plan reserve, the stop, the z.ai
-# reserve; setting either key of a pair drops the environment's other key of it unless the file sets it too
+# Slot rule: the keys form four pairs — the three (static, _CMD) slots (the plan reserve, the
+# stop, the z.ai reserve) and the pre-tap burn (lane, until) pair; setting either key of a pair drops the environment's other key of it unless the file sets it too
 # (a file printing only the static beats a stale inherited _CMD; printing KEY_CMD= clears the
 # command; a file-set _CMD that fails falls back to the file's own static when the file prints
 # one, else the default — never the environment's static, which the slot rule dropped).
@@ -262,7 +276,8 @@ apply_gates_file() {
     local out rc line key val n gk i a b known path gout grc
     local -a gate_keys=(CLAUDE_USAGE_WEEK_RESERVE CLAUDE_USAGE_WEEK_RESERVE_CMD
         CLAUDE_USAGE_WEEK_STOP CLAUDE_USAGE_WEEK_STOP_CMD
-        CLAUDE_USAGE_ZAI_WEEK_RESERVE CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD)
+        CLAUDE_USAGE_ZAI_WEEK_RESERVE CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD
+        CLAUDE_USAGE_PRE_TAP_BURN_LANE CLAUDE_USAGE_PRE_TAP_BURN_UNTIL)
     local -A kv=()
     local -a skipped=()
     # A bare-relative path is anchored to ./ so the checks and the timeout execution see the same
@@ -517,6 +532,39 @@ if [ "${1:-}" = --ok ] && [ "$routed" = 1 ]; then
         echo "claude-usage: --ok pass lane=$vendor_lane gate=pass-through source=none (provider enforces its own cap)" >&2
         exit 0
     fi
+    # Pre-tap burn (owner decision 2026-12-03, z.ai --ok only — see the header's paragraph):
+    # while a valid pre-tap burn pair (lane zai, unexpired; the gates file wins per
+    # key over the environment, and the slot rule applies to the pair like any other) is
+    # readable, the 5h leg waives below; the week-reserve leg never does. An expired or
+    # malformed entry is ignored with one stderr note here, at the gate head; a live entry
+    # prints no note. No other mode reads the pair.
+    pre_tap_live=0
+    pre_tap_until=0
+    pt_lane=${CLAUDE_USAGE_PRE_TAP_BURN_LANE:-}
+    pt_until=${CLAUDE_USAGE_PRE_TAP_BURN_UNTIL:-}
+    pt_reason=""
+    if [ -n "$pt_lane" ] || [ -n "$pt_until" ]; then
+        if [ -z "$pt_lane" ] || [ -z "$pt_until" ]; then
+            pt_reason="missing partner key"
+        elif [ "$pt_lane" != zai ]; then
+            pt_reason="lane $pt_lane not supported"
+        elif [[ ! $pt_until =~ ^[0-9]+$ ]] || [ "${#pt_until}" -gt 12 ]; then
+            pt_reason="not an integer"
+        fi
+        if [ -z "$pt_reason" ]; then
+            pre_tap_until=$((10#$pt_until))
+            if [ "$(date +%s)" -le "$pre_tap_until" ]; then
+                pre_tap_live=1
+            else
+                pt_reason="expired (until $pt_until)"
+            fi
+        fi
+        if [ -n "$pt_reason" ]; then
+            pt_src_note=$(gates_note_suffix CLAUDE_USAGE_PRE_TAP_BURN_LANE)
+            [ -n "$pt_src_note" ] || pt_src_note=$(gates_note_suffix CLAUDE_USAGE_PRE_TAP_BURN_UNTIL)
+            echo "claude-usage: pre-tap burn entry ignored ($pt_reason)$pt_src_note" >&2
+        fi
+    fi
     # No --bg: the gate refreshes in the foreground on purpose, bounded by ZAI_USAGE_KEYS_KILL_S.
     zai=$("$zai_usage" --json 2>/dev/null)
     if [ "$(jq -r '.source // empty' <<< "$zai" 2>/dev/null)" != api ]; then
@@ -536,14 +584,19 @@ if [ "${1:-}" = --ok ] && [ "$routed" = 1 ]; then
     zfive=$(jq -r '.five_hour_pct // 0' <<< "$zai"); zweek=$(jq -r '.week_pct // 0' <<< "$zai")
     resolve_zai_week_reserve
     zlimit=${2:-90}; [ "$zlimit" -gt "$zai_five_cap" ] 2>/dev/null && zlimit=$zai_five_cap
-    if ! { [ "$zfive" -lt "$zlimit" ] && [ "$zweek" -lt "$zai_week_reserve" ]; } 2>/dev/null; then
+    if ! { { [ "$pre_tap_live" = 1 ] || [ "$zfive" -lt "$zlimit" ]; } && [ "$zweek" -lt "$zai_week_reserve" ]; } 2>/dev/null; then
         zfive_op=">="; [ "$zfive" -lt "$zlimit" ] 2>/dev/null && zfive_op="<"
         zweek_op=">="; [ "$zweek" -lt "$zai_week_reserve" ] 2>/dev/null && zweek_op="<"
-        zmeter="zai-5h"; [ "$zfive" -lt "$zlimit" ] 2>/dev/null && zmeter="week"
+        # The meter names the binding leg: with a live pre-tap entry the 5h leg is waived, so a
+        # FAIL here is always the week leg's; without one, today's precedence stands.
+        zmeter="week"; [ "$pre_tap_live" = 1 ] || { zmeter="zai-5h"; [ "$zfive" -lt "$zlimit" ] 2>/dev/null && zmeter="week"; }
         echo "claude-usage: --ok FAIL lane=zai meter=$zmeter 5h=${zfive}%${zfive_op}${zlimit}% week=${zweek}%${zweek_op}${zai_week_reserve}% source=api${zstale_note}" >&2
         exit 1
     fi
-    echo "claude-usage: --ok pass lane=zai meter=zai-5h 5h=${zfive}%<${zlimit}% week=${zweek}%<${zai_week_reserve}% source=api${zstale_note}" >&2
+    # A live pre-tap burn entry names itself on the pass line (today's bytes, then the token).
+    pt_note=""
+    [ "$pre_tap_live" = 1 ] && pt_note=" (pre-tap burn until $(date -u -d @"$pre_tap_until" '+%Y-%m-%dT%H:%MZ'))"
+    echo "claude-usage: --ok pass lane=zai meter=zai-5h 5h=${zfive}%<${zlimit}% week=${zweek}%<${zai_week_reserve}% source=api${zstale_note}${pt_note}" >&2
     exit 0
 fi
 
@@ -1078,7 +1131,7 @@ case "${1:-}" in
         echo "$note$(plan_line)$extra_tail$tail"
         ;;
     *)
-        sed -n '2,61p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,/^# END-OF-HELP/{/^# END-OF-HELP/d; p}' "$0" | sed 's/^# \{0,1\}//'
         exit 2
         ;;
 esac
