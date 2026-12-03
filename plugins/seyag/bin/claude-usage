@@ -50,7 +50,14 @@
 # that call; setting either key of a slot drops the environment's other key of it; to keep an
 # explicit env override the file prints it back; a failure, timeout or malformed line uses the
 # environment unchanged, with a note; a configured path that doesn't exist notes so, a missing
-# default path stays silent.
+# default path stays silent. The file must be owned by the current user and not group- or
+# world-writable (a symlink judged by its target); anything else is skipped with a note, like the
+# other unusable shapes.
+#
+# Worked pairing example: a gates file may print
+# CLAUDE_USAGE_WEEK_RESERVE_CMD=/path/reserve-helper and CLAUDE_USAGE_WEEK_RESERVE=61 together,
+# because a file-set _CMD that fails falls back to the default (75), not the environment's static —
+# the slot rule already dropped it — so printing the static in the file makes it the fallback.
 #
 # The helper timeout's kill rule: TERM at the timeout to the helper's process group, then KILL 1 s later (-k 1)
 # to the helper itself (some coreutils versions also send it to the group). A child that ignores TERM, or leaves
@@ -239,7 +246,9 @@ resolve_week_stop() {
 # Slot rule: the three slots are (static, _CMD) pairs — the plan reserve, the stop, the z.ai
 # reserve; setting either key of a pair drops the environment's other key of it unless the file sets it too
 # (a file printing only the static beats a stale inherited _CMD; printing KEY_CMD= clears the
-# command). A missing file applies nothing quietly at the default path, while a configured path
+# command; a file-set _CMD that fails falls back to the default, not the environment's static —
+# the slot rule dropped it — so pair the static in the file when it is the wanted fallback).
+# A missing file applies nothing quietly at the default path, while a configured path
 # ($gates_file_from_config: CLAUDE_USAGE_GATES_FILE from config.toml) that doesn't exist notes so
 # once per gate call; a failed run (timeout included) or malformed line keeps the environment
 # unchanged with one stderr note; a key outside the gate list is skipped with a note — buffered
@@ -266,6 +275,10 @@ apply_gates_file() {
     fi
     if ! [ -f "$gates_file" ] || ! [ -x "$gates_file" ]; then
         echo "claude-usage: gates file $gates_file is not an executable file; using the environment's gates" >&2
+        return 0
+    fi
+    if ! [ -O "$gates_file" ] || [ -n "$(find -L "$gates_file" -maxdepth 0 \( -perm -g+w -o -perm -o+w \))" ]; then
+        echo "claude-usage: gates file $gates_file is not owned by the current user or is group- or world-writable; using the environment's gates" >&2
         return 0
     fi
     out=$(timeout -k 1 "$cmd_timeout" "$gates_file" </dev/null 2>/dev/null); rc=$?
@@ -785,7 +798,8 @@ read_extra_budget() {
 
 # Classify the plan's extra usage for the week pass (CLAUDE_USAGE_EXTRA_OK=1) into globals: extra_state
 # ("ok", or "off:<reason>"), extra_hint (--ok's budget hint, else "") and extra_used (the spend reading, else "").
-# Shared by --ok and --posture. Needs cache_clock's cache_age and ttl; with no cache file it is "off:no cache".
+# Shared by --ok and --posture. Needs cache_clock's cache_age and ttl; with no cache file it is "off:no cache";
+# --ok never reaches that state (a missing or figureless cache exits at meter=cache first), so only --posture surfaces it.
 # It calls read_extra_budget, so call it directly in the parent shell, never inside $(...).
 classify_extra_usage() {
     local extra_max_age ex_json
@@ -1058,7 +1072,7 @@ case "${1:-}" in
         echo "$note$(plan_line)$extra_tail$tail"
         ;;
     *)
-        sed -n '2,53p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
         ;;
 esac
