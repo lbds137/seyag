@@ -61,7 +61,7 @@ SYG_ALLOW_CACHE_RM	user	guards	unset	Set to 1 in the command text to bypass cach
 SYG_ALLOW_COMMIT_BRANCH	internal	guards	unset	Example per-command bypass assignment in the command text mentioned in lib/branch_switch.py docstring; not read by a hook.	-
 SYG_ALLOW_ENV_PRINT	user	guards	unset	Set to 1 in a pipeline segment's words in the command text to bypass env-print-guard for an owner-approved dump.	-
 SYG_ALLOW_GREP_DOLLAR	user	guards	unset	Set to 1 in the command text to bypass grep-escaped-dollar-guard.	-
-SYG_ALLOW_HEREDOC_EDIT	user	guards	unset	Set to 1 in the command text to bypass python-heredoc-edit-guard.	-
+SYG_ALLOW_HEREDOC_EDIT	user	guards	unset	Set to 1 in the command text — prefixing the command, or as a SYG_ALLOW_HEREDOC_EDIT=1; statement (optionally with export) before it — to bypass python-heredoc-edit-guard.	-
 SYG_ALLOW_LIVE_CHECKOUT	user	guards	unset	Set to 1 in the command text (git prefix or export) or in the environment to bypass live-checkout-guard.	-
 SYG_ALLOW_NO_PRIORITY	user	guards	unset	Set to 1 in the command text to bypass backlog-priority-guard for an owner-approved priority-less task.	-
 SYG_ALLOW_PRIVATE_TERM	user	guards	unset	Set to 1 in the command's own prefix in the command text to bypass private-term-guard on the owner's word.	-

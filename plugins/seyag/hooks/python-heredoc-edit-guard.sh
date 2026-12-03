@@ -78,10 +78,13 @@
 # Bypass for deliberate bulk generation:
 #
 #   SYG_ALLOW_HEREDOC_EDIT=1 <command>
+#   SYG_ALLOW_HEREDOC_EDIT=1; <command>
+#   export SYG_ALLOW_HEREDOC_EDIT=1; <command>
 #
-# The older legacy name TZUROT_ALLOW_HEREDOC_EDIT=1 is still accepted
-# (Tzurot compatibility). It is checked before everything, so it covers both
-# the inline shape and both written-then-run halves.
+# (each in the older legacy TZUROT_ALLOW_HEREDOC_EDIT=1 spelling too, still
+# accepted for Tzurot compatibility — kept literal: the config-reference
+# scanner greps this file for each knobs.tsv name). It is checked before
+# everything, so it covers the inline shape and both written-then-run halves.
 #
 # Fixture check: run hooks/python-heredoc-edit-guard.probe.sh after
 # ANY edit to this hook.
@@ -96,11 +99,19 @@ TOOL_NAME=$(jq -r '.tool_name // empty' <<<"$INPUT" 2>/dev/null || echo "")
 GUARD_CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || echo "")
 [ -z "$GUARD_CMD" ] && exit 0
 
-# Anchored to an assignment position (start of string, or after whitespace,
-# `;`, `&`, `|`) and followed by whitespace — a quote- or punctuation-adjacent
-# mention of the literal cannot bypass. A prose mention with whitespace on both
-# sides still can; flat-string matching cannot close that, only narrow it.
-BYPASS_RE='(^|[[:space:];&|])(SYG|TZUROT)_ALLOW_HEREDOC_EDIT=1[[:space:]]'
+# Anchored to a statement position (start of string, or after whitespace,
+# `;`, `&`, `|`), with an optional `export ` before the name, and followed by
+# whitespace, `;`, `&`, `|` or end of string — a quote- or punctuation-adjacent
+# mention of the literal cannot bypass. (TASK-330: the statement forms a shell
+# session naturally writes — `VAR=1;` / `export VAR=1;` — were still blocked.)
+# A prose mention with whitespace on both sides still can, as does a string
+# quoting the full `export VAR=1;` statement (the space after `export `
+# anchors the name). ERE could close these by anchoring the whole statement
+# prefix (leading context plus any VAR=value words before the name), but
+# that false-blocks deliberate bypasses carrying other prefixes (env, then,
+# subshells, bare multi-line statements) — a trade this gate declines; it
+# narrows rather than closes.
+BYPASS_RE='(^|[[:space:];&|])(export[[:space:]]+)?(SYG|TZUROT)_ALLOW_HEREDOC_EDIT=1($|[[:space:];&|])'
 if [[ "$GUARD_CMD" =~ $BYPASS_RE ]]; then
   exit 0
 fi
