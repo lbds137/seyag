@@ -2,6 +2,24 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.266 - 2026-12-03
+
+### Breaking Changes
+- **handoff-pick-check:** `SYG_HANDOFF_CMDS` patterns match the unwrapped argv join when the command parses (TASK-108) — runner prefixes (sudo/env/xargs/parallel/watch), quoting and env-assignment prefixes are stripped before the regex runs, so patterns anchored on runner prefixes or embedded quotes stop matching; raw text stays the fallback where the strict reader refuses, and quoted bodies that never parsed keep not counting (#567)
+- **handoff-pick-check:** `SYG_HANDOFF_SECTIONS` default narrows from `(?:Handoff|Next)` to `^##[ \t]*Handoff\b` (TASK-151) — a Next-only write no longer counts as a handoff write; restore the old shape with an explicit `SYG_HANDOFF_SECTIONS` override (#567)
+
+### Features
+- **handoff-pick-check:** next-unit trigger (TASK-121) — a closing that names the next unit blocks a pick-less `/clear`/`/compact` once; `.next-owed` mirrors `.prose-owed`'s four cancels (`compact_boundary` cancel pinned by probe case 21e); component `next-unit` under `@profile full`; `SYG_NEXT_UNIT_RE` override (#567)
+- **handoff-pick-check:** closing-tail pick counting (TASK-181) — `turn_scan.tail_command_argvs()`: quote-tagged view of the heredoc-stripped command split at the last top-level `;|&&`, refusing `$(`/backtick/process-substitution/unbalanced quotes and wrapper basenames (bash/sh/zsh/dash/ksh/eval plus runner-stripped xargs/parallel/watch; identity runners pass), wired as the emitter fallback after `command_argvs()` (#567)
+- **local-suite-guard:** `SYG_LOCAL_SUITE_SELECTION_FLAGS` extends the built-in selector set with a repo's own runner's subset flags (TASK-336) — colon/comma/whitespace-separated, matched by flag name with `=value` forms normalized on both sides; unset/empty leaves the built-ins byte-identical; `--shard I/1` exception, adoption gating and the block message untouched (#566)
+- **api-credit:** live-cache idents via fixed-label HMAC-SHA256 (TASK-201) — truthful ident rationale and probe `cache_ident()` dedupe folded in (#555)
+- **backlog-lint:** refuse Deferred tasks carrying priority high, with the backlog-md skill convention updated (owner ruling 2026-12-03); new knob row and probe rows (#564)
+
+### Bug Fixes
+- **handoff-pick-check:** prose-pick reads the shared `closing_text()` view (TASK-271) — a pick in mid-turn narration followed by more tool calls no longer counts; a pick in the actual closing does; the shared `turn_scan` import costs ~35-40 ms per invocation (probe 34→49-75 s), accepted with numbers (#567)
+- **context-block-gate:** the probe's case 9 stamps the done marker out-of-band — two rapid marker writes can land identical mtime stamps (one kernel tick) that read as not-newer and left the gate armed; the hook header's bound note is corrected; content-epoch comparison follow-up filed as TASK-338 (#567)
+- **cloud-guard:** re-vendor cloud-gate + cloud-guard from the canonical upstream as a fresh-only implementation (/clear judged); the vendoring instruction line restored and the fresh-only gate's week == wind_down_pct equality boundary pinned (repo-local, not part of the installed plugin) (#563, #565)
+
 ## 0.3.265 - 2026-12-03
 
 ### Features
