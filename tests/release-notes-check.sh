@@ -49,7 +49,10 @@ while [ $# -gt 0 ]; do
 done
 
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git work tree"
-G() { git -C "$ROOT" "$@"; }
+# -c core.quotePath=false on every git call: path listings must come back unquoted,
+# or a non-ASCII path (git quotes it by default, prefixing the line with `"`) escapes
+# the literal exemption match and the commit is misreported as code.
+G() { git -C "$ROOT" -c core.quotePath=false "$@"; }
 
 [ -n "$CHANGELOG" ] || CHANGELOG="$ROOT/CHANGELOG.md"
 if [ -n "$PLUGIN_JSON" ]; then

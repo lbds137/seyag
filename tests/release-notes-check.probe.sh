@@ -273,6 +273,18 @@ mkfix r18b "$CL_ALL"; write_map "$T/r18b.map" LAG:11
 SYG_RELEASE_NOTES_RETRIES=0 run_rn "$T/r18b" "$T/r18b.map"
 check "row 18b: RETRIES=0 does not retry, so feat: a reports no PR" 1 "with no PR (feat: a)"
 
+# Row 20: a backlog-only commit whose file name is non-ASCII. git quotePath wraps
+# such paths in quotes in diff-tree output, and the quote-prefixed line broke the
+# literal backlog/* match, so the commit fell out of the exemption and was reported
+# as a code commit with no PR (seen live: an em dash in a task slug).
+mkfix r20 "$CL_ALL"; write_map "$T/r20.map"
+printf 'x\n' > "$T/r20/backlog/task-20 — slug.md"; commit "$T/r20" "backlog: em dash name"
+run_rn "$T/r20" "$T/r20.map" --base "$SHA_B"
+check "row 20: backlog commit with a non-ASCII name is exempt (quotePath)" 0 "notes cite every PR"
+if grep -qF "with no PR (backlog: em dash" <<< "$OUT"; then
+  bad "row 20: the em-dash backlog commit was treated as code: $OUT"
+fi
+
 # Usage and data errors (exit 2).
 run_rn "$T/r1" "$T/r1.map" --bogus
 check "usage: unknown argument exits 2" 2 "unknown argument: --bogus"
