@@ -9,6 +9,9 @@
 #      pre-push gate) and let dead commits flow into "Everything up-to-date"
 #      pushes or empty-branch PRs. ANY filter blocks: the output is short when
 #      it works and essential when it doesn't, so there is nothing to select.
+#      The target widens: the project-listed state-changing command words in
+#      SYG_LOSSY_PIPE_STATE_CMDS (see STATE COMMANDS below) get the same
+#      treatment — same ANY-filter lossy set, same reasoning.
 #
 #   2. gh READ commands  ×  head|tail|sed (any sed, not only -n windowing)
 #      `gh pr checks 2000 | tail -30` cut a red `lint` row off the TOP of the
@@ -57,8 +60,52 @@
 # gh:pr-conversation gh:pr-info gh:pr-reviews gh:ci-gate.) A wrapper that is
 # not listed is simply not a rule-2 target, so its truncated output passes.
 #
-# No bypass token: to run a filtered commit/push or a truncated gh read on
-# purpose, drop the pipe, or select with a predicate as the block message says.
+# STATE COMMANDS. Rule 1's git coverage is fixed; a project whose OTHER
+# state-changing CLIs get piped through filters opts them in with
+#
+#   SYG_LOSSY_PIPE_STATE_CMDS="stamp-cli db:seed"
+#
+# a whitespace-separated list of command WORDS (separated by spaces, tabs, or
+# newlines — the same separators the fast path splits on; any other character,
+# a non-breaking space included, joins entries into one dead token that matches
+# nothing — pinned by the probe), each matched exactly as one
+# command word anywhere in the target's pipeline stage (case-insensitive, not
+# preceded or followed by `-` or a word character), like the gh wrapper tokens
+# above. A listed word piped into ANY filter (rule 1's lossy set) blocks.
+# One word per entry: a two-word entry parses as two tokens and a bare
+# subcommand word (`apply`) over-blocks far beyond the tool meant, so a tool
+# mixing read and write subcommands cannot be listed whole — list a wholly
+# mutating wrapper-style token instead, or leave the tool out. The match is
+# textual, not shell parsing: `stamp-cli.log` matches the token `stamp-cli`
+# (`.` is not a boundary), a QUOTED `"stamp-cli"` spelling is inert data (the
+# quote strip erases it before the scan), and the substitution-span scan is
+# command-wide like every rule's. List
+# STATE-CHANGING words only: a read-only command is simply not listed and its
+# filtered output passes. Unset or empty means the widening is off and only
+# `git commit`/`git push` block. Why: a state-changing CLI's usage error or
+# refusal piped through a filter reads as success — observed (TASK-328): a
+# config-stamping CLI piped through `tail -1` hid an unknown-argument error
+# and the caller hand-edited the file the tool owns, the exact drift the tool
+# exists to prevent.
+#
+# Accepted over-block: a listed token in UNQUOTED prose beside a filtered
+# pipeline blocks (`echo run db:seed then verify | tail`); a QUOTED mention is
+# inert data and passes. The cost is one re-run without the pipe. DRIFT RISK,
+# the same one the wrapper list carries: nothing ties the variable to the
+# project's actual tool registry, so a new state-changing CLI is unprotected
+# until the project lists it.
+#
+# Never list a ONE-CHARACTER command word: the quote strip collapses every
+# quoted argument to the placeholder letter `S`, which a one-letter token then
+# matches — `s` listed plus `echo "notes" | tail` would block every quoted
+# piped command (pinned as accepted behaviour). Tokens match case-insensitively;
+# spell them as invoked — the fast path keys on the literal spelling, so exotic
+# case variants of non-ASCII names can slip past it, the same accepted
+# fast-path caveat the wrapper list carries.
+#
+# No bypass token: to run a filtered commit/push, a filtered listed state
+# command, or a truncated gh read on purpose, drop the pipe, or select with a
+# predicate as the block message says.
 #
 # Scope is deliberately narrow: only a PIPE attached to the TARGET's own
 # pipeline segment blocks. `&&` chaining, heredoc -m bodies, redirections, and
@@ -161,6 +208,9 @@ esac
 GH_WRAPPERS=()
 read -r -d '' -a GH_WRAPPERS <<<"${SYG_LOSSY_PIPE_GH_WRAPPERS:-}" || true
 
+STATE_CMDS=()
+read -r -d '' -a STATE_CMDS <<<"${SYG_LOSSY_PIPE_STATE_CMDS:-}" || true
+
 mentions_target() { # <text> — 0 when the text could carry a rule's target
   case "$1" in
     *git*commit*|*git*push*|*gh*pr*|*gh*run*|*gh*api*) return 0 ;;
@@ -186,6 +236,10 @@ mentions_target() { # <text> — 0 when the text could carry a rule's target
   local w
   for w in "${GH_WRAPPERS[@]}"; do
     [[ "$1" == *"$w"* ]] && return 0
+  done
+  local s
+  for s in "${STATE_CMDS[@]}"; do
+    [[ "$1" == *"$s"* ]] && return 0
   done
   return 1
 }
@@ -559,6 +613,23 @@ if re.search(r"(?i)\bcomments?\b|\breviews?\b", raw_cmd):
     GH_READ_PARTS.append(r"\bgh" + GH_FLAGS + r"\s+api(?![-\w])")
 GH_READ_TARGET = re.compile("(?i)" + "|".join(GH_READ_PARTS))
 
+# Rule 1's widened targets: the project's state-changing command words
+# (SYG_LOSSY_PIPE_STATE_CMDS, see the header). Same token-boundary shape as
+# the wrapper arms above — lookarounds rather than \b so a token that starts
+# or ends with a non-word character still anchors on the whole token — and
+# compiled only when the list is non-empty: an empty alternation would match
+# everything and block every piped command. The split is restricted to
+# space/tab/newline because the bash pre-filter's `read -a` parses the same
+# value on IFS — python's `.split()` would also divide on Unicode whitespace
+# (NBSP and friends), and a list separated that way would disagree between the
+# layers: python sees two tokens, the fast path sees one dead blob.
+_state_parts = [
+    r"(?<![-\w])" + re.escape(_tok) + r"(?![-\w])"
+    for _tok in re.split(r"[ \t\n]+", os.environ.get("SYG_LOSSY_PIPE_STATE_CMDS", ""))
+    if _tok
+]
+STATE_TARGET = re.compile("(?i)" + "|".join(_state_parts)) if _state_parts else None
+
 # Rule 3's targets: project check/probe suites and test runners, anchored at an
 # invocation position in the stage (stage start, after [;&|\n(] + whitespace, or
 # after an env/runner prefix) so a token mentioned in argument position (after
@@ -629,11 +700,19 @@ SPAN_CARRIES_JOB_TARGET = (
     if JOBS_ENABLED
     else False
 )
+SPAN_CARRIES_STATE_TARGET = (
+    substitution_spans_matching(
+        raw_cmd, lambda span: STATE_TARGET.search(span) is not None
+    )
+    if STATE_TARGET is not None
+    else False
+)
 SPAN_TARGET_HITS = {
     "git": SPAN_CARRIES_GIT_TARGET,
     "gh": SPAN_CARRIES_GH_TARGET,
     "suite": SPAN_CARRIES_SUITE_TARGET,
     "job": SPAN_CARRIES_JOB_TARGET,
+    "state": SPAN_CARRIES_STATE_TARGET,
 }
 
 # (target, lossy-stage, rule-name). Different lossy sets and banners are why
@@ -644,6 +723,8 @@ if SUITES_ENABLED:
     RULES.append((SUITE_TARGET, TRUNCATORS, "suite"))
 if JOBS_ENABLED:
     RULES.append((JOB_TARGET, FILTERS, "job"))
+if STATE_TARGET is not None:
+    RULES.append((STATE_TARGET, FILTERS, "state"))
 
 # A leading REDIRECT does not stop a stage from being a filter. `git push |
 # 2>&1 tail -20` is valid bash and identical in effect to putting the redirect
@@ -737,7 +818,7 @@ PYEOF
 ) || exit 0
 
 case "$VERDICT" in
-  block:git | block:gh | block:suite | block:job) ;;
+  block:git | block:gh | block:suite | block:job | block:state) ;;
   *) exit 0 ;;
 esac
 
@@ -801,6 +882,25 @@ then reads as "running fine".
 This block stopped the WHOLE command: nothing in its && chain ran.
 A project that does not want this family sets SYG_LOSSY_PIPE_JOBS=0
 in settings.json env.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MSG
+elif [ "$VERDICT" = "block:state" ]; then
+  cat >&2 << 'MSG'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+LOSSY PIPE GUARD — state-changing command output filtered
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+This pipes a LISTED state-changing command (SYG_LOSSY_PIPE_STATE_CMDS)
+through a filter (tail/head/grep/sed/awk). A state-changing CLI prints
+its refusals — a usage error, a gate, a dry-run verdict — into output
+that is short when it works and essential when it doesn't; a filter can
+turn that failure into "no output", which reads as success.
+
+  - Run it UNFILTERED and read the whole output.
+  - A command that is not state-changing does not belong in the list;
+    remove its token from SYG_LOSSY_PIPE_STATE_CMDS instead of piping.
+
+This block stopped the WHOLE command: nothing in its && chain ran.
+Re-run the full chain with no pipe after the state-changing step.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MSG
 else
