@@ -21,11 +21,13 @@ Usage:
                                 report + updated candidate on drift; read-only
   price-table --audit [--since Nd]
                                 sweep ~/.claude/projects (CLAUDE_PROJECTS_DIR)
-                                transcripts for assistant model ids with no table
-                                row (exact, bracket-stripped, or for claude-* /
-                                anthropic/claude-* also prefix-, dotted-version-
-                                and dated-snapshot-normalized); exit 1 if any
-                                uncovered id.
+                                transcripts for assistant model ids the table
+                                does not cover — cover is the covered()
+                                matching rules, which api-credit's rates_for()
+                                mirrors: exact, bracket-stripped, or for
+                                claude-* / anthropic/claude-* also prefix-,
+                                dotted-version- and dated-snapshot-normalized;
+                                exit 1 if any uncovered id.
                                 Default window: the last 30 days; --since overrides.
   price-table --json            machine-readable table + OR key list + long cards
 

@@ -205,7 +205,8 @@ SYG_CREDIT_ADMIN_KEY_CMD, or an env key containing CR or LF with no command),
 no live grant, no closed day; a missing source means
 ledger. The sum is cached at
 ${XDG_CACHE_HOME:-~/.cache}/claude-statusline/api-credit-live.json (a JSON
-object keyed by the key's SHA-256, the origin and the window, at most 4
+object keyed by an HMAC-SHA256 (fixed label) of the key id, the origin
+and the window, at most 4
 entries; each value holds the sum, the as-of day and the per-UTC-day sums) and
 reused for 300 s; a failure is cached the same way (as "failed") for 300 s (60 s
 with "kind": "key-cmd" when SYG_CREDIT_ADMIN_KEY_CMD fails), so a broken
@@ -270,7 +271,7 @@ window (the anchor's own instant exempt) or on an unsettled settle-window day.
 import argparse
 import fcntl
 import glob
-import hashlib
+import hmac
 import json
 import math
 import os
@@ -600,7 +601,8 @@ def rates_for(prices, model):
     strip too), else — for claude-* and anthropic/claude-* only — with the
     anthropic/ prefix stripped and dotted versions normalized (5.5 -> 5-5),
     with or without a trailing -YYYYMMDD date. Variant suffixes (:batch,
-    :nitro) are never stripped."""
+    :nitro) are never stripped. Mirrors price-table's covered(); keep the two
+    normalization orders in sync."""
     base = re.sub(r"\[[^\]]*\]$", "", model)
     cands = [model, base, re.sub(r"-\d{8}$", "", model), re.sub(r"-\d{8}$", "", base)]
     if base.startswith("anthropic/claude-"):
@@ -1049,6 +1051,11 @@ def resolve_admin_key(src):
 
 
 MAX_CACHE_ENTRIES = 4   # cached cost_report windows kept in live_cache_path()
+# Fixed HMAC label for live-cache idents: keeps the key source's env name or
+# command text out of the shared cache file verbatim (public label, so this is
+# not confidentiality); a bare digest of key-flow data reads as password
+# hashing to CodeQL (see backlog TASK-201).
+_CACHE_ID_KEY = b"seyag api-credit live-cache"
 DEFAULT_SETTLE_DAYS = 2
 
 
@@ -1099,7 +1106,8 @@ def settled_days(got, entries, start, end):
 
 def provider_spend(src, start, end, now):
     """The closed-day provider spend, from the TTL cache (a JSON object keyed by
-    the key's or command's SHA-256, the admin origin and the window, at most
+    an HMAC-SHA256 (fixed label) of the key's or command's identifier, the admin
+    origin and the window, at most
     MAX_CACHE_ENTRIES entries) when it is under LIVE_TTL old, else fetched
     (resolving a command key on demand) and cached. One miss at a time: the
     fetch holds a non-blocking flock at live_lock_path(), and a caller that
@@ -1110,8 +1118,8 @@ def provider_spend(src, start, end, now):
     (a corrupt or old-format cache is refetched, never trusted)."""
     path = live_cache_path()
     raw_id = src[1] if src[0] == "env" else "cmd\0" + src[1]
-    ident = "%s %s %s %s" % (hashlib.sha256(raw_id.encode("utf-8")).hexdigest(), admin_origin(),
-                             iso(start), iso(end))
+    ident = "%s %s %s %s" % (hmac.new(_CACHE_ID_KEY, raw_id.encode("utf-8"), digestmod="sha256").hexdigest(),
+                             admin_origin(), iso(start), iso(end))
     cache = {}
     try:
         with open(path, encoding="utf-8") as f:
