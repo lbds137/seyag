@@ -618,13 +618,13 @@ phase_26b() {
 lv legacy balance --json > /dev/null
 okf="$T/cache-legacy/claude-statusline/api-credit-live.json"
 ck=$(jq -r 'keys[0]' "$okf"); rec=$(jq -c '.[keys[0]]' "$okf")
-want_legacy=$(printf '%s' fixture-admin-key | python3 -I -B -c 'import hmac,sys; print(hmac.new(b"seyag api-credit live-cache", sys.stdin.buffer.read(), "sha256").hexdigest())')
+want_hmac=$(printf '%s' fixture-admin-key | python3 -I -B -c 'import hmac,sys; print(hmac.new(b"seyag api-credit live-cache", sys.stdin.buffer.read(), "sha256").hexdigest())')
 oldk=$(printf 'a%.0s' $(seq 64))" $(cut -d' ' -f2- <<< "$ck")"
 jq -c --arg k "$oldk" --argjson r "$rec" '{$k: $r}' "$okf" > "$okf.new" && mv "$okf.new" "$okf"
 : > "$T/cr/hits.log"; : > "$T/cr/argv.log"
 b=$(lv legacy balance --json); m1=$(hits)
 if [ "$m1" = 1 ] && jq -e '.source=="provider"' <<< "$b" > /dev/null \
-  && jq -e --arg w "$want_legacy" 'any(keys[]; startswith($w + " "))' "$okf" > /dev/null; then
+  && jq -e --arg w "$want_hmac" 'any(keys[]; startswith($w + " "))' "$okf" > /dev/null; then
   ok "live-cache migration: an old-format ident (bare key digest) with a valid record is a miss -> refetch (1) and the HMAC ident key written; stale entry may remain"
 else bad "live-cache migration: hits $m1 / $b / cache $(cat "$okf" 2>/dev/null)"; fi
 
