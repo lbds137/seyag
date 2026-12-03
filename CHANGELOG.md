@@ -7,6 +7,9 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ### Features
 - **lossy-pipe-guard:** rule 1 widens to project-listed state-changing non-git commands — `SYG_LOSSY_PIPE_STATE_CMDS`, a whitespace-separated token list (space/tab/newline separators matching the pre-filter; off when unset or empty), treats a listed word's piped output like `git commit`/`git push`: any filter blocks, with its own banner; token matching mirrors the gh wrappers (exact word boundaries, case-insensitive, anywhere in the stage, span scan covered); documented accepted over-blocks (unquoted prose mentions beside a filtered pipeline, one-character tokens colliding with the quote placeholder); probe 228 green, including whitespace-only-list and banner exit-2 pins (#559)
 
+### Bug Fixes
+- **delegation step-0:** the self-heal block stops deliberately (fail-closed) when a filled `WT` names a non-repo directory and when it runs outside any repo — both states previously failed closed by accident while printing git fatal noise; new probe cases pin both STOPs, the noise absence, and `set -e` safety (#560)
+
 ## 0.3.264 - 2026-12-02
 
 ### Features
