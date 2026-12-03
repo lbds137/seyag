@@ -3,9 +3,11 @@ id: TASK-342
 title: >-
   Public-docs writing standard: general-audience principle, voice, scope,
   portability, and a mechanical owner-narration check
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-03T17:45:00Z'
+updated_date: '2026-12-03T21:54:00Z'
 labels:
   - skills
   - probes
@@ -56,3 +58,7 @@ Repos adopting the standard re-check their docs on their periodic hygiene pass.
 - [ ] #2 The mechanical check runs green on this repo's tracked docs and fails red-first on a fixture carrying third-person maintainer narration
 - [ ] #3 The check carries its own toggle and probe rows per the component rule
 <!-- AC:END -->
+
+## Split handoff (2026-12-03, Seyag lane)
+
+Two-part split, disjoint files, separate PRs. Spec: `.claude/dispatch/t342-spec.md` (gitignored — read by absolute path). Part A (Seyag, claim holder): README lines 5/14, rules/core.md pronoun sweep (byte-neutral), rewords in six skills, going-public "The writing standard" section. Part B (Seyag B): `bin/doc-lint` + `tests/doc-lint.probe.sh` + knobs.tsv rows + docs/config.md regen — spec § Task Part B. Ordering: Part A PR lands first; Part B repo-green probe row (R6) goes green on rebase. Done flips only after BOTH parts merge (Seyag flips at the release sweep).
