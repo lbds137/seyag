@@ -1,0 +1,231 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-extract
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+FAIL  config-reference (exit 1)
+      === config-reference probe ===
+      ok: (a1) --write succeeds on valid fixture
+      ok: (a2) --write created docs/config.md
+      ok: (a3) --check passes immediately after --write
+      ok: (a4) docs/config.md carries generator header
+      ok: (a5) SYG_ALPHA row escapes pipe and sorts multi-file readers
+      ok: (a6) unset default stays plain (un-backticked)
+      ok: (a7) internal row renders in Internal names table
+      ok: (a8) .md and .probe.sh names excluded from scan
+      ok: (b) undocumented name in code fails --check naming SYG_UNDOCUMENTED and hooks/sample.sh
+      ok: (c) stale row in knobs.tsv fails --check naming SYG_STALE_ROW
+      ok: (d) hand-edited docs/config.md fails --check naming docs/config.md
+      ok: (e1) invalid scope fails --check naming SYG_ALPHA and bogus_scope
+      ok: (e2) invalid group fails --check naming SYG_ALPHA and bogus_group
+      ok: (f) duplicate row in knobs.tsv fails --check naming SYG_ALPHA
+      ok: (g) bare $SYG_INDIA passes --check with a row and fails naming SYG_INDIA without it
+      ok: (h) awk ENVIRON["SYG_JULIET"] passes --check with a row and fails naming SYG_JULIET without it
+      ok: (i) user row with empty description fails --check
+      ok: (j) row with empty default fails --check
+      ok: (k) row with 4 fields fails --check
+      ok: (l) description of 221 characters fails --check
+      ok: (m) knobs.tsv itself is not scanned when a row description mentions SYG_KILO
+      ok: (n) SYG_LIMA in a non-UTF-8 file is found (no row fails) and the file is warned about
+      ok: (n) with a knobs row for SYG_LIMA the check passes and the warning still prints
+      ok: (o) CRLF-converted docs/config.md fails --check
+      ok: (p) prose: default renders as plain text without backticks or the prefix, | escaped
+      ok: (q) bare prose: default fails validation naming SYG_ALPHA
+      ok: (x1) unknown flags token fails --check naming SYG_ALPHA and bogus_flag
+      ok: (x2) path flag on internal row fails --check naming SYG_CHARLIE
+      ok: (x3) Config column renders user + project, user only (path and exec), and env only (envonly and SCAN_EXACT_NAMES)
+      ok: (x4) SYG_AGY_BRAIN_DIR: path row without envonly, docs/config.md says user only
+      ok: (x4) SYG_AGY_SUMMARIES_DB: path row without envonly, docs/config.md says user only
+      ok: (x5) SYG_KEYS_NAME: docs/config.md says user only
+      ok: (x5) SYG_KEYS_WITH_KEY: docs/config.md says user only
+      ok: (x5) ZAI_AUTH_TOKEN: docs/config.md says user only
+      ok: (x5) SYG_CREDIT_WHEN: docs/config.md says user only
+      ok: (x5) SYG_CREDIT_ROUTE: docs/config.md says user only
+      FAIL: (live) repo check failed: config-reference: docs/config.md is out of date with plugins/seyag/config/knobs.tsv; regenerate with python3 tests/config-reference.py --write
+      
+      FAILED (1 failure(s))
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  delegation-step0
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+FAIL  lines-check (exit 1)
+      FAIL: live repo --check (rc=1)
+            got: instructions_total: 38047 code points (decoded code points across rules + claude-md + descriptions; approximates UTF-16 code units; warn threshold: 60000)
+      surface rules: lines 171/181 (baseline 166, delta +5, grace +15, gap 10), bytes 22936/22957 (baseline 21457, delta +1479, grace +1500, gap 21)
+      surface claude-md: lines 23/31 (baseline 23, delta +0, grace +8, gap 8), bytes 5562/5498 (baseline 4698, delta +864, grace +800, gap -64)
+      lines-check: FAIL: surface 'claude-md' over budget on bytes (5562 > 5498: baseline 4698 + grace 800, +64 over limit); run 'lines-check update-baseline --surface claude-md'
+      surface descriptions: lines 24/24 (baseline 22, delta +2, grace +2, gap 0), bytes 9601/9666 (baseline 9066, delta +535, grace +600, gap 65)
+      ok:   fixture baseline passes --check and prints instructions_total and all three surfaces
+      ok:   positive scalar extraction: plain (40B), single-quoted ''->' (37B), double-quoted \" and \u0041 (29B), agent plain (33B)
+      ok:   D3 line arithmetic: newline-terminated plus final unterminated line counts 2 lines / 11 bytes
+      ok:   canary 1a: lines-only breach exits 1 naming surface + lines dimension
+      ok:   breakdown prints after an exit-1 outcome too
+      ok:   canary 1b: bytes-only breach exits 1 naming surface + bytes dimension
+      ok:   canary 2: hollow surface (0 matched files) fails --check with exit 1
+      ok:   canary 2: update-baseline refuses hollow measurement with exit 3
+      ok:   canary 3: missing baseline exits 3 with refresh instruction
+      ok:   canary 4a: baseline missing a canonical surface exits 3 via union iteration
+      ok:   canary 4b: stray baseline entry exits 3 via union iteration
+      ok:   canary 5: grace inflation passes --check and delta/gap output quantifies the gap
+      ok:   canary 6a: folded multi-line description refuses with exit 1
+      ok:   canary 6b: missing description: key refuses with exit 1
+      ok:   canary 6c: malformed frontmatter refuses with exit 1
+      ok:   canary 7: @-import in measured file exits 1 while inline backtick tokens in base fixture pass
+      ok:   canary 8: subdirectory under measured glob exits 1
+      ok:   skill-internal directories (references/) stay out of the nested-dir guard
+      ok:   skill directory without SKILL.md fails with its own reason
+      ok:   missing agents directory fails loud instead of silently shrinking descriptions
+      ok:   canary 9: tests/ paths never enter measurement (0 hits, exit 0) and linked leak fails (exit 1)
+      ok:   canary 10a: negative grace and unknown baseline keys fail schema validation with exit 3
+      ok:   canary 10b: failed refresh exits 3 and leaves existing baseline untouched with no temp files
+      ok:   scoped refresh updates target surface and preserves other surface entries verbatim
+      ok:   scoped refresh warns when another canonical surface is missing from baseline
+      ok:   scoped refresh rejects stray entries (exit 3); unscoped refresh prunes strays and restores canonical set
+      ok:   shrink guard warns when a surface drops by more than half without an impl_version bump
+      ok:   drift check exits 3 with 'the measurement changed; refresh the baseline'
+      ok:   scoped refresh refuses a drifted baseline (exit 3, baseline untouched)
+      ok:   tripwire WARNs non-gating at >=60000 and --breakdown prints after both pass and broken-state exits
+      ok:   missing jq or python3 fails loud with a one-line error and non-zero exit
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+149 passed, 2 failed (of 151)
