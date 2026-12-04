@@ -3,11 +3,11 @@ id: TASK-342
 title: >-
   Public-docs writing standard: general-audience principle, voice, scope,
   portability, and a mechanical owner-narration check
-status: In Progress
+status: Done
 assignee:
   - seyag
 created_date: '2026-12-03T17:45:00Z'
-updated_date: '2026-12-03T21:54:00Z'
+updated_date: '2026-12-04T00:02:00Z'
 labels:
   - skills
   - probes
@@ -52,12 +52,17 @@ Repos adopting the standard re-check their docs on their periodic hygiene pass.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
 <!-- AC:BEGIN -->
-- [ ] #1 The standard ships as a going-public section (or sibling skill) with the general-audience principle as its headline, covering voice, scope, portability and redirect
-- [ ] #2 The mechanical check runs green on this repo's tracked docs and fails red-first on a fixture carrying third-person maintainer narration
-- [ ] #3 The check carries its own toggle and probe rows per the component rule
+- [x] #1 The standard ships as a going-public section (or sibling skill) with the general-audience principle as its headline, covering voice, scope, portability and redirect
+- [x] #2 The mechanical check runs green on this repo's tracked docs and fails red-first on a fixture carrying third-person maintainer narration
+- [x] #3 The check carries its own toggle and probe rows per the component rule
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in three PRs: Part A #573 (merged fa645b19; one claude-review round - 5 findings fixed, the 6th resolved by Part B), Part B doc-lint #574 (merged a3f7796), release 0.3.268 #575 (merged 41eaf3e1).
+<!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Split handoff (2026-12-03, Seyag lane)
 
