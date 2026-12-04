@@ -32,8 +32,8 @@
 #                          # (which starts with its own `## Handoff` heading).
 #   claude-role --stamp [--holds "…"] [--file F]
 #                          # checkpoint: the status is derived from the file's first `## Next`
-#                          # bullet (verbatim, leading "- " and padding stripped, cut at 120
-#                          # chars on a word boundary with `…` appended), so keep the live task
+#                          # bullet (verbatim, "- " and padding stripped both ends, cut at 120
+#                          # chars on a whitespace boundary with `…` appended), so keep the live task
 #                          # first there; --holds TEXT sets holds like holds=; refused (exit 1)
 #                          # with no Next bullet (use claude-role --set status=…) or alongside
 #                          # an explicit status=
@@ -680,9 +680,9 @@ def is_filler(line):
         s = s[:-1].strip()
     return s.lower() in {"none", "nothing", "nothing open", "nothing pending", "-", "—"}
 
-# --stamp: the status text is derived from the file's first `## Next` bullet — leading "- " and
-# padding stripped, otherwise verbatim (bold markers and (due …) suffixes stay), cut at 120 chars
-# on a word boundary with `…` appended — so a checkpoint never hand-composes a status. Derived
+# --stamp: the status text is derived from the file's first `## Next` bullet — "- " and padding
+# stripped both ends, otherwise verbatim (bold markers and (due …) suffixes stay), cut at 120 chars
+# on a whitespace boundary with `…` appended — so a checkpoint never hand-composes a status. Derived
 # before this call's own section edits: it reports the file as it stands on disk.
 stamp_text = ""
 if os.environ.get("CR_HAS_STAMP") == "1":
@@ -693,16 +693,21 @@ if os.environ.get("CR_HAS_STAMP") == "1":
         start = nxt0[0]
         stop = next((i for i in heads0 if i > start), len(lines))
         for i in range(start + 1, stop):
-            if i not in unfenced0 or not lines[i].startswith("- ") or not lines[i][2:].strip() or is_filler(lines[i]):
+            if i not in unfenced0 or not lines[i].startswith("- "):
                 continue
-            derived = lines[i][2:].lstrip()
+            candidate = lines[i][2:].strip()
+            if not candidate or is_filler(lines[i]):
+                continue
+            derived = candidate
             break
     if derived is None:
         sys.exit("claude-role --stamp: no Next bullet to derive status from; use claude-role --set status=…")
     if len(derived) > 120:
         head = derived[:120]
-        if derived[120] != " " and " " in head:
-            head = head[: head.rfind(" ")]
+        if not derived[120].isspace():
+            boundary = next((j for j in range(len(head) - 1, -1, -1) if head[j].isspace()), None)
+            if boundary is not None:
+                head = head[:boundary]
         derived = head.rstrip() + "…"
     stamp_text = derived
     values["status"] = derived
