@@ -5,8 +5,9 @@ title: >-
   checkpoints
 status: In Progress
 assignee:
-  - deck-platform-a
+  - deck-platform
 created_date: '2026-12-04T02:51:00Z'
+updated_date: '2026-12-04T02:59:00Z'
 labels: []
 dependencies: []
 priority: high
