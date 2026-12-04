@@ -34,7 +34,8 @@
 #                          # checkpoint: the status is derived from the file's first `## Next`
 #                          # bullet (verbatim, "- " and padding stripped both ends, cut at 120
 #                          # chars on a whitespace boundary with `…` appended), so keep the live task
-#                          # first there; --holds TEXT sets holds like holds=; refused (exit 1)
+#                          # first there; --holds TEXT sets holds like holds= (--holds and holds=
+#                          # ride a write verb: --set or --stamp); refused (exit 1)
 #                          # with no Next bullet (use claude-role --set status=…) or alongside
 #                          # an explicit status=
 #   claude-role --need "TEXT" [--in-person] [--due YYYY-MM-DD] [--file F]
@@ -222,7 +223,7 @@ context_line() {
 # The built-in instruction block (the template when SYG_ROLE_PREAMBLE_FILE is unset); it ends in one blank line.
 IFS= read -r -d '' DEFAULT_PREAMBLE <<'EOF'
 [Role] You are the "{role}" session. Your role file is {path}; its contents follow.
-- At each checkpoint, run: claude-role --stamp (status is derived from your first `## Next` bullet — keep the live task first there; `--holds "…"` sets holds; stamps updated; never edit the frontmatter by hand). claude-role --set status="…" holds="…" is for a status that is not a Next item. claude-role --note "…" adds a time-stamped Handoff line. Any clock time you write comes from `date`, never a guess. Never commit role-file stamps yourself; the roles directory's periodic backup commits them.
+- At each checkpoint, run: claude-role --stamp (status is derived from your first `## Next` bullet — keep the live task first there; never edit the frontmatter by hand). claude-role --set status="…" holds="…" is for a status that is not a Next item. claude-role --note "…" adds a time-stamped Handoff line. Any clock time you write comes from `date`, never a guess.
 - Before a /clear, or when your context is getting large: rewrite Handoff and Next so a fresh session could continue from them alone (`claude-role --set --handoff FILE` swaps in a Handoff section you wrote to FILE). Every write prints the size against the 10000-character session-start limit; dated Handoff notes older than `$SYG_ROLE_NOTE_MAX_AGE_DAYS` days (default 7), or the oldest stamped notes past the limit, auto-archive to archive/<name>-handoff-archive-<date>.md beside the role file (a --handoff FILE rewrite over the limit is refused instead). `claude-role --size` shows headroom; `claude-role --next "…"` (`--due "YYYY-MM-DD HH:MM"`) appends a Next bullet.
 - After a fresh start or /clear, open with one line: your role and the next task. Then continue.
 - `claude-role --board` shows every role's status.
@@ -410,7 +411,7 @@ PYEOF
         fi
         file="$ROLES/$(folder_of "$home_dir").md"
         pairs=(); handoff=""
-        has_set=0; has_stamp=0; has_holds=0; has_handoff=0; has_need=0; has_need_done=0; has_note=0; has_next=0; has_due=0; has_deck=0; deck_flag=--in-person; has_file=0
+        has_set=0; has_stamp=0; has_holds=0; has_holds_eq=0; has_handoff=0; has_need=0; has_need_done=0; has_note=0; has_next=0; has_due=0; has_deck=0; deck_flag=--in-person; has_file=0
         need_text=""; need_done_match=""; note_text=""; next_text=""; due_date=""
         while [ $# -gt 0 ]; do
             case "$1" in
@@ -456,6 +457,7 @@ PYEOF
                     [ $# -ge 2 ] || { echo "claude-role: --next needs TEXT" >&2; exit 2; }
                     has_next=1; next_text=$2; shift 2 ;;
                 status=* | holds=* | route=* | parked=* | week-exempt=*)
+                    case "$1" in holds=*) has_holds_eq=1 ;; esac
                     pairs+=("$1"); shift ;;
                 *)
                     echo "claude-role --set: unknown argument '$1'" >&2
@@ -484,6 +486,13 @@ PYEOF
                         exit 1 ;;
                 esac
             done
+        fi
+        # --holds TEXT and holds= set the same field, so giving both is a contradiction (the value
+        # map would keep the last one silently), refused like the status= one above. --holds itself
+        # carries its value in has_holds; has_holds_eq counts only the literal holds= form.
+        if [ "$has_holds" -eq 1 ] && [ "$has_holds_eq" -eq 1 ]; then
+            echo "claude-role: --holds TEXT and holds=… set the same field; use one of them" >&2
+            exit 1
         fi
         # route: empty (no route of its own), not a headless-only preset (SYG_ROLE_HEADLESS_ROUTES:
         # role sessions run in the background, headless runs only take those), a preset-shaped name,
@@ -684,14 +693,16 @@ def is_filler(line):
     return s.lower() in {"none", "nothing", "nothing open", "nothing pending", "-", "—"}
 
 # --stamp: the status text is derived from the file's first `## Next` bullet — "- " and padding
-# stripped both ends, otherwise verbatim (bold markers and (due …) suffixes stay), cut at 120 chars
-# on a whitespace boundary with `…` appended — so a checkpoint never hand-composes a status. Derived
+# stripped both ends, a trailing "(added YYYY-MM-DD)" tag dropped (bookkeeping, not status content;
+# a (due …) suffix stays), otherwise verbatim (bold markers stay), cut at 120 chars on a whitespace
+# boundary with `…` appended — so a checkpoint never hand-composes a status. Derived
 # before this call's own section edits: it reports the file as it stands on disk. A bullet that
 # carries a future clock time (e.g. tonight's call as the live task) stays a valid status
 # DELIBERATELY: the future-time guard above only covers hand-set statuses, and a Next item's
 # due time is legitimate content, not a mistaken timestamp.
+ADDED_TAG_RE = re.compile(r"\s*\(added \d{4}-\d{2}-\d{2}\)\s*$")
 stamp_text = ""
-if os.environ.get("CR_HAS_STAMP") == "1":
+if has_stamp:
     heads0, unfenced0, _, _ = body_scan()
     nxt0 = [i for i in heads0 if is_next(lines[i])]
     derived = None
@@ -708,10 +719,13 @@ if os.environ.get("CR_HAS_STAMP") == "1":
             break
     if derived is None:
         sys.exit("claude-role --stamp: no Next bullet to derive status from; use claude-role --set status=…")
+    derived = ADDED_TAG_RE.sub("", derived).rstrip()
     if len(derived) > 120:
-        cut = derived[:120]  # not `head`: that name is the module-global CR_HEAD preamble that
-        if not derived[120].isspace():  # rendered_u16() prepends — clobbering it silently
-            boundary = next((j for j in range(len(cut) - 1, -1, -1) if cut[j].isspace()), None)  # corrupts every size check below
+        # Not `head`: that name is the module-global CR_HEAD preamble that rendered_u16()
+        # prepends — clobbering it would corrupt every size check below.
+        cut = derived[:120]
+        if not derived[120].isspace():
+            boundary = next((j for j in range(len(cut) - 1, -1, -1) if cut[j].isspace()), None)
             if boundary is not None:
                 cut = cut[:boundary]
         derived = cut.rstrip() + "…"
