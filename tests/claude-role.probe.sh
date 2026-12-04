@@ -1,6 +1,6 @@
 #!/bin/bash
-# Hermetic probe for plugins/seyag/bin/claude-role (sections 1-12): read/write verbs (--in-person,
-# --json, --list, --set, --need, --need-done, --note, --size, --next), hook mode and cap refusal.
+# Hermetic probe for plugins/seyag/bin/claude-role (sections 1-13): read/write verbs (--in-person,
+# --json, --list, --set, --stamp, --need, --need-done, --note, --size, --next), hook mode and cap refusal.
 # Archive, config-knob, due-time and age-archive cases live in tests/claude-role-archive.probe.sh.
 # Every run points SYG_ROLE_DIR at a temp dir, with SYG_CONFIG=0 so no user config leaks in.
 # Usage: tests/claude-role.probe.sh   (from anywhere)
@@ -1032,6 +1032,83 @@ before_next=$(cat "$roles/next.md")
   && grep -q '^- paired next bullet$' "$roles/next.md" \
   && ok "--next combines with --note in one call" || bad "--next + --note: $(cat "$roles/next.md")"
 rm "$roles/next.md"
+
+# 13. --stamp: status derived from the first ## Next bullet (verbatim, both stamps bumped, derived
+# text echoed); placeholder bullets skipped; 120-char word-boundary truncation; refusals (no Next
+# bullet, status= on the same call) leave the file unchanged; --holds combines in one write.
+printf -- '---\nmetadata:\n  role: "Stamp role"\n  status: "old"\n  updated: 2026-01-01 00:00\n  status_at: 2026-01-01 00:00\n---\n\n## Charter\n- charter bit\n\n## Handoff\n- note\n\n## Next\n- **WIP:** finishing the parser (due 2026-12-05)\n- second, not first\n' > "$roles/stamp.md"
+out=$("$CR" --stamp --file "$roles/stamp.md"); rc=$?
+[ $rc = 0 ] && ok "--stamp exits 0" || bad "--stamp rc: $rc ($out)"
+grep -qxF '  status: "**WIP:** finishing the parser (due 2026-12-05)"' "$roles/stamp.md" \
+  && ok "--stamp writes the first Next bullet verbatim (bold and (due …) stay, second bullet ignored)" \
+  || bad "--stamp status: $(grep '^  status:' "$roles/stamp.md")"
+[ "$(grep -c 'second, not first' "$roles/stamp.md")" = 1 ] \
+  && ok "--stamp leaves the Next bullets in place, deriving only the first" || bad "--stamp changed the Next section"
+stamp_upd=$(sed -n 's/^  updated: //p' "$roles/stamp.md"); stamp_at=$(sed -n 's/^  status_at: //p' "$roles/stamp.md")
+[ "$stamp_upd" != "2026-01-01 00:00" ] && [ "$stamp_at" = "$stamp_upd" ] \
+  && grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$' <<< "$stamp_at" \
+  && ok "--stamp bumps updated and status_at to the same stamp" || bad "--stamp stamps: updated=$stamp_upd status_at=$stamp_at"
+grep -q 'status set from Next: \*\*WIP:\*\* finishing the parser (due 2026-12-05)' <<< "$out" \
+  && ok "--stamp echoes the derived text on the size line" || bad "--stamp output line: $out"
+# A placeholder first bullet is skipped, not derived ("(none)" is not a status).
+printf -- '---\nrole: "Stamp ph"\nstatus: "old"\n---\n\n## Next\n- (none)\n- the live task\n' > "$roles/stamp-ph.md"
+"$CR" --stamp --file "$roles/stamp-ph.md" >/dev/null
+grep -qx 'status: "the live task"' "$roles/stamp-ph.md" \
+  && ok "--stamp skips a placeholder first bullet" || bad "--stamp placeholder: $(grep '^status:' "$roles/stamp-ph.md")"
+rm "$roles/stamp-ph.md"
+# Truncation: >120 chars cut on a word boundary with `…` ("word " * 30 = 150 chars; 24 whole words fit).
+printf -- '---\nrole: "Stamp trunc"\n---\n\n## Next\n- %s\n' "$(printf 'word %.0s' $(seq 30))tail" > "$roles/stamp-trunc.md"
+out=$("$CR" --stamp --file "$roles/stamp-trunc.md")
+want_trunc="$(printf 'word %.0s' $(seq 24))"; want_trunc="${want_trunc% }…"
+grep -qx "status: \"$want_trunc\"" "$roles/stamp-trunc.md" \
+  && ok "--stamp truncates past 120 chars on a word boundary with …" || bad "--stamp truncation: $(grep '^status:' "$roles/stamp-trunc.md")"
+rm "$roles/stamp-trunc.md"
+# A padded 130-char first word: leading padding is stripped at derivation, so the cut keeps the
+# word and the ellipsis — never a bare "…" (the word-boundary back-off finds only padding spaces).
+printf -- '---\nrole: "Stamp pad"\n---\n\n## Next\n-   %s\n' "$(printf 'x%.0s' $(seq 130))" > "$roles/stamp-pad.md"
+"$CR" --stamp --file "$roles/stamp-pad.md" >/dev/null
+want_pad="$(printf 'x%.0s' $(seq 120))…"
+grep -qx "status: \"$want_pad\"" "$roles/stamp-pad.md" \
+  && ok "--stamp strips leading padding before the word-boundary cut (no bare-… status)" || bad "--stamp padding: $(grep '^status:' "$roles/stamp-pad.md")"
+rm "$roles/stamp-pad.md"
+# Refusals: no ## Next section, an empty Next, and a placeholder-only Next each exit 1 unchanged.
+printf -- '---\nrole: "Stamp none"\nstatus: "keep"\n---\n\n## Charter\nc\n' > "$roles/stamp-none.md"
+before_stamp=$(cat "$roles/stamp-none.md")
+err=$("$CR" --stamp --file "$roles/stamp-none.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'no Next bullet to derive status from' <<< "$err" && grep -q 'use claude-role --set status=' <<< "$err" \
+  && [ "$(cat "$roles/stamp-none.md")" = "$before_stamp" ] \
+  && ok "--stamp refuses a file with no ## Next section (exit 1, names --set status=, file unchanged)" \
+  || bad "--stamp no-Next: rc=$rc err=[$err] file=$(cat "$roles/stamp-none.md")"
+printf -- '---\nrole: "Stamp empty"\n---\n\n## Next\n' > "$roles/stamp-empty.md"
+err=$("$CR" --stamp --file "$roles/stamp-empty.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'no Next bullet' <<< "$err" \
+  && ok "--stamp refuses an empty ## Next" || bad "--stamp empty Next: rc=$rc err=[$err]"
+printf -- '---\nrole: "Stamp fill"\n---\n\n## Next\n- (none)\n' > "$roles/stamp-fill.md"
+err=$("$CR" --stamp --file "$roles/stamp-fill.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'no Next bullet' <<< "$err" \
+  && ok "--stamp refuses a placeholder-only ## Next" || bad "--stamp placeholder-only: rc=$rc err=[$err]"
+rm "$roles/stamp-none.md" "$roles/stamp-empty.md" "$roles/stamp-fill.md"
+# Mutual exclusion with an explicit status=: refused before anything is written.
+before_stamp=$(cat "$roles/stamp.md")
+err=$("$CR" --stamp status="x" --file "$roles/stamp.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'claude-role --set status=' <<< "$err" && [ "$(cat "$roles/stamp.md")" = "$before_stamp" ] \
+  && ok "--stamp + status= refuses (exit 1, file unchanged)" || bad "--stamp status=: rc=$rc err=[$err]"
+rm "$roles/stamp.md"
+# --holds combines atomically with --stamp in one write.
+printf -- '---\nrole: "Stamp holds"\nstatus: "old"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-h.md"
+out=$("$CR" --stamp --holds "held thing" --file "$roles/stamp-h.md"); rc=$?
+[ $rc = 0 ] && grep -qx 'status: "the live task"' "$roles/stamp-h.md" && grep -qx 'holds: "held thing"' "$roles/stamp-h.md" \
+  && ok "--stamp --holds writes status and holds in one pass" || bad "--stamp --holds: rc=$rc out=$out $(cat "$roles/stamp-h.md")"
+rm "$roles/stamp-h.md"
+# The rendered preamble (hook output) carries the new sentences: --stamp first, --set status= as the
+# named fallback, and the no-per-stamp-commit rule.
+out=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/alpha"}' | "$CR")
+grep -qF 'claude-role --stamp (status is derived from your first `## Next` bullet' <<< "$out" \
+  && ok "hook preamble leads the checkpoint bullet with claude-role --stamp" || bad "preamble --stamp: $(grep -F 'At each checkpoint' <<< "$out")"
+grep -qF 'claude-role --set status="…" holds="…" is for a status that is not a Next item' <<< "$out" \
+  && ok "hook preamble keeps --set status= as the non-Next fallback" || bad "preamble --set fallback missing"
+grep -qF 'Never commit role-file stamps yourself; the roles directory' <<< "$out" \
+  && ok "hook preamble carries the no-per-stamp-commit rule" || bad "preamble commit rule missing"
 
 echo "claude-role probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]
