@@ -10,6 +10,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ### Improvements
 - **claude-role:** the default preamble's checkpoint bullet leads with `--stamp` and keeps `--set status=` as the non-Next fallback, and stays generic — no backup wiring in the default (a probe pins the absence; the owner's periodic-backup note lives in `SYG_ROLE_PREAMBLE_FILE`) (#577)
 - **claude-role:** the `--stamp` usage documents the `(added …)` strip and the first-line-only derivation — wrapped continuation lines are not joined and only `- ` bullets count (#578)
+- **statusline:** the zai segment reads the zai-usage cache directly on warm ticks instead of forking `zai-usage` on every render — the same detached refresh only runs when the cache is stale or missing (#576)
 
 ## 0.3.268 - 2026-12-03
 
