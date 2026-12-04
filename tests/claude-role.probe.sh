@@ -1150,7 +1150,7 @@ err=$("$CR" --stamp --file "$roles/stamp-fence.md" 2>&1); rc=$?
   && ok "--stamp names an unclosed fence instead of a missing bullet" || bad "--stamp fence: rc=$rc err=[$err]"
 rm "$roles/stamp-fence.md"
 # The --set usage line documents --holds TEXT as the flag shorthand for holds=.
-"$CR" --help | grep -qF '[holds="…"|--holds TEXT]' \
+out=$("$CR" --help) && grep -qF '[holds="…"|--holds TEXT]' <<< "$out" \
   && ok "--set usage documents --holds TEXT alongside holds=" || bad "--set usage --holds missing"
 # The rendered preamble (hook output) carries the new sentences: --stamp first, --set status= as the
 # named fallback, and the no-per-stamp-commit rule.
