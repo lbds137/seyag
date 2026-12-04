@@ -1,5 +1,5 @@
 ---
-id: TASK-347
+id: TASK-348
 title: >-
   claude-role: role files identified by a positive template marker, not suffix
   blocklists
