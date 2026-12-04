@@ -1,0 +1,229 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-extract
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+FAIL  coupling-lint (exit 1)
+      FAIL: NEW COUPLING: deck-platform in backlog/tasks/task-350 - claude-role-stamp-derive-status-from-the-first-Next-bullet-at-checkpoints.md (1 hits)
+PASS  delegation-step0
+PASS  doc-lint
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+FAIL  driver-retire (exit 1)
+      PASS  dry run: exit 0, plan id last, release: 7 only, nothing written
+      PASS  plan names the clone, archive, role file, trash and claims ref
+      PASS  plan id is 12 hex and deterministic
+      PASS  a pushed branch with no PR is listed
+      PASS  an empty archive dir is accepted
+      PASS  refuses an archive dir that is not empty
+      PASS  short name from the names table
+      PASS  without the names row the role field Zed owns no tasks
+      PASS  --ref origin/develop lists release: 12 and not 7
+      PASS  refuses --ref that does not resolve
+      PASS  a newline in --archive exits 2
+      PASS  a tab in --archive exits 2
+      PASS  a relative --archive exits 2
+      PASS  no --archive exits 2
+      PASS  --yes with --cancel exits 2
+      PASS  an uppercase lane exits 2
+      PASS  a missing clone dies naming it
+      PASS  refuses an archive inside the clone
+      PASS  refuses the release owner as the target (R1)
+      PASS  refuses a caller running inside the clone (R2)
+      PASS  refuses CLAUDE_PROJECT_DIR inside the clone (R2)
+      PASS  refuses a live process with its cwd in a worktree (R3)
+      PASS  refuses a worktree outside the clone (R4)
+      PASS  refuses a missing worktree directory (R4)
+      PASS  refuses tracked changes (R5)
+      PASS  refuses tracked changes in a worktree (R5)
+      PASS  refuses an untracked file (R6)
+      PASS  untracked paths: 5 listed, then 'and N more'
+      PASS  refuses stashes (R7)
+      PASS  refuses an unpushed commit (R8)
+      PASS  refuses a tag on no remote (R8)
+      PASS  refuses no origin/HEAD (R8)
+      PASS  refuses a reflog-only commit (R9)
+      PASS  refuses an open PR from a local branch (R10)
+      PASS  refuses a gh failure (R10), first stderr line only
+      PASS  gh failure shows only the first stderr line
+      PASS  refuses unparseable gh output (R10)
+      PASS  refuses an unset trash command (R11)
+      PASS  refuses claims with no claim command
+      PASS  every refusal is printed, not just the first
+      PASS  refuses a failed fetch in base
+      PASS  no role file and no names row: role file none, refused for want of a short name
+      PASS  gone-upstream (patch on origin/HEAD) and pushed branches are listed, not refused
+      PASS  refuses an open PR from a pushed branch
+      PASS  ignored regenerable paths: no refusal, not in the state set; ignored .claude/dispatch/ is
+      PASS  node_modules joins the state set once it is no longer regenerable
+      PASS  a wholly ignored .claude/ is expanded around the worktrees dir
+      PASS  --yes with the dry run's id exits 0 and prints done
+      PASS  claim release called once with the exact argv
+      PASS  trash command named the clone and the clone is gone
+      PASS  archive holds refs.bundle, refs.txt, state.tar.gz, role.md, SHA256SUMS
+      PASS  the archive's SHA256SUMS verify
+      PASS  state.tar.gz carries the ignored .claude/dispatch/s.md
+      PASS  refs.bundle verifies
+      PASS  journal has the step kinds in order
+      PASS  a finished run moves its journal to <journal>.done-<stamp>
+      PASS  a re-run after done stops at 'no lane clone' and calls no stub
+      PASS  --yes with a wrong id: plan changed, nothing written
+      PASS  a plan changed after the dry run is not executed
+      PASS  a plan carrying a refusal is not executed even with its own id
+      FAIL  claim stop (rc 1, journal ''): driver-retire: plan changed since the dry run: run it again
+      FAIL  corrupt resume (rc 1): driver-retire: plan changed since the dry run: run it again
+      driver-retire probe: 60 passed, 2 failed (8 s)
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+PASS  lines-check
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline
+FAIL  store-lint (exit 1)
+      ok:   case a: clean store exits 0 with no output
+      ok:   case b: coupling token fails with coupling-lint output and the task path
+      ok:   case c: priority-less task fails with backlog-lint output
+      ok:   case e: empty allowlist, no hits: exits 0 with no output
+      ok:   case f: licensed vendored path exits 0 with no output
+      ok:   case f: unlicensed second-token hit fails with NEW COUPLING
+      ok:   case f: spaced-form hit (any case) fails with NEW COUPLING
+      ok:   case f: licensed spaced-form path exits 0 with no output
+      FAIL: case d: live repo store (rc=1 out=store-lint: coupling-lint failed (rc 1)
+      FAIL: NEW COUPLING: deck-platform in backlog/tasks/task-350 - claude-role-stamp-derive-status-from-the-first-Next-bullet-at-checkpoints.md (1 hits))
+PASS  suite-time
+PASS  test-tiers
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+149 passed, 3 failed (of 152)
