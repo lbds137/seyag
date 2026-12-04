@@ -1152,6 +1152,10 @@ rm "$roles/stamp-fence.md"
 # The --set usage line documents --holds TEXT as the flag shorthand for holds=.
 out=$("$CR" --help) && grep -qF '[holds="…"|--holds TEXT]' <<< "$out" \
   && ok "--set usage documents --holds TEXT alongside holds=" || bad "--set usage --holds missing"
+# The --stamp usage documents the (added …) strip and the first-line-only derivation.
+out=$("$CR" --help) && grep -qF 'a trailing "(added' <<< "$out" && grep -qF 'wrapped continuation lines are not' <<< "$out" \
+  && ok "--stamp usage documents the added-tag strip and first-line-only derivation" \
+  || bad "--stamp usage notes missing"
 # The rendered preamble (hook output) leads the checkpoint bullet with --stamp and keeps --set
 # status= as the named fallback, and it stays generic: the owner's periodic-backup wiring lives in
 # SYG_ROLE_PREAMBLE_FILE, never as a claim in the default every adopter gets.
