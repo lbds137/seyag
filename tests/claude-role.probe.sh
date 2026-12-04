@@ -1152,15 +1152,64 @@ rm "$roles/stamp-fence.md"
 # The --set usage line documents --holds TEXT as the flag shorthand for holds=.
 out=$("$CR" --help) && grep -qF '[holds="…"|--holds TEXT]' <<< "$out" \
   && ok "--set usage documents --holds TEXT alongside holds=" || bad "--set usage --holds missing"
-# The rendered preamble (hook output) carries the new sentences: --stamp first, --set status= as the
-# named fallback, and the no-per-stamp-commit rule.
+# The rendered preamble (hook output) leads the checkpoint bullet with --stamp and keeps --set
+# status= as the named fallback, and it stays generic: the owner's periodic-backup wiring lives in
+# SYG_ROLE_PREAMBLE_FILE, never as a claim in the default every adopter gets.
 out=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/alpha"}' | "$CR")
 grep -qF 'claude-role --stamp (status is derived from your first `## Next` bullet' <<< "$out" \
   && ok "hook preamble leads the checkpoint bullet with claude-role --stamp" || bad "preamble --stamp: $(grep -F 'At each checkpoint' <<< "$out")"
 grep -qF 'claude-role --set status="…" holds="…" is for a status that is not a Next item' <<< "$out" \
   && ok "hook preamble keeps --set status= as the non-Next fallback" || bad "preamble --set fallback missing"
-grep -qF 'Never commit role-file stamps yourself; the roles directory' <<< "$out" \
-  && ok "hook preamble carries the no-per-stamp-commit rule" || bad "preamble commit rule missing"
+grep -qF 'Never commit role-file stamps yourself' <<< "$out" \
+  && bad "default preamble claims machine backup wiring (adopters have no such backup)" \
+  || ok "default preamble stays generic (no backup-commit sentence)"
+# A fenced line that looks like a bullet is not a Next bullet; the real bullet after the fence is.
+printf -- '---\nrole: "Stamp fence2"\n---\n\n## Next\n```sh\n- fenced example\n```\n\n- the real live task\n' > "$roles/stamp-f2.md"
+"$CR" --stamp --file "$roles/stamp-f2.md" >/dev/null
+grep -qx 'status: "the real live task"' "$roles/stamp-f2.md" \
+  && ok "--stamp skips a fenced bullet-lookalike and takes the bullet after the fence" \
+  || bad "--stamp fenced: $(grep '^status:' "$roles/stamp-f2.md")"
+rm "$roles/stamp-f2.md"
+# A trailing (added YYYY-MM-DD) tag is bookkeeping, dropped from the derived status; (due …) stays.
+printf -- '---\nrole: "Stamp added"\n---\n\n## Next\n- write the spec (added 2026-12-01)\n' > "$roles/stamp-add.md"
+"$CR" --stamp --file "$roles/stamp-add.md" >/dev/null
+grep -qx 'status: "write the spec"' "$roles/stamp-add.md" \
+  && ok "--stamp drops a trailing (added …) tag from the derived status" \
+  || bad "--stamp added-tag: $(grep '^status:' "$roles/stamp-add.md")"
+rm "$roles/stamp-add.md"
+printf -- '---\nrole: "Stamp adddue"\n---\n\n## Next\n- review the draft (due 2026-12-05) (added 2026-12-01)\n' > "$roles/stamp-ad.md"
+"$CR" --stamp --file "$roles/stamp-ad.md" >/dev/null
+grep -qx 'status: "review the draft (due 2026-12-05)"' "$roles/stamp-ad.md" \
+  && ok "--stamp keeps (due …) while dropping the (added …) tag" \
+  || bad "--stamp add+due: $(grep '^status:' "$roles/stamp-ad.md")"
+rm "$roles/stamp-ad.md"
+# Duplicate write flags refuse with the file untouched (--stamp twice, --holds twice).
+printf -- '---\nrole: "Stamp dup"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-dup.md"
+before_dup=$(cat "$roles/stamp-dup.md")
+err=$("$CR" --stamp --stamp --file "$roles/stamp-dup.md" 2>&1); rc=$?
+[ $rc = 2 ] && grep -q -- '--stamp given more than once' <<< "$err" && [ "$(cat "$roles/stamp-dup.md")" = "$before_dup" ] \
+  && ok "--stamp given twice refuses (exit 2, file unchanged)" || bad "--stamp dup: rc=$rc err=[$err]"
+err=$("$CR" --stamp --holds a --holds b --file "$roles/stamp-dup.md" 2>&1); rc=$?
+[ $rc = 2 ] && grep -q -- '--holds given more than once' <<< "$err" && [ "$(cat "$roles/stamp-dup.md")" = "$before_dup" ] \
+  && ok "--holds given twice refuses (exit 2, file unchanged)" || bad "--holds dup: rc=$rc err=[$err]"
+err=$("$CR" --stamp --holds 2>&1); rc=$?
+[ $rc = 2 ] && grep -q -- '--holds needs TEXT' <<< "$err" \
+  && ok "--holds without TEXT refuses (exit 2)" || bad "--holds no-operand: rc=$rc err=[$err]"
+rm "$roles/stamp-dup.md"
+# --holds TEXT and holds= on one call set the same field: contradiction, refused (exit 1), file untouched.
+printf -- '---\nrole: "Stamp clash"\nholds: "old"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-clash.md"
+before_clash=$(cat "$roles/stamp-clash.md")
+err=$("$CR" --stamp holds="x" --holds "y" --file "$roles/stamp-clash.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'set the same field' <<< "$err" && [ "$(cat "$roles/stamp-clash.md")" = "$before_clash" ] \
+  && ok "--holds TEXT + holds= refuse as one field twice (exit 1, file unchanged)" \
+  || bad "--holds clash: rc=$rc err=[$err] file=$(cat "$roles/stamp-clash.md")"
+rm "$roles/stamp-clash.md"
+# --set --holds TEXT without --stamp is the documented combination: holds set, exit 0.
+printf -- '---\nrole: "Stamp seth"\n---\n\n## Charter\nbit\n' > "$roles/stamp-seth.md"
+out=$("$CR" --set --holds "the holds text" --file "$roles/stamp-seth.md"); rc=$?
+[ $rc = 0 ] && grep -qx 'holds: "the holds text"' "$roles/stamp-seth.md" \
+  && ok "--set --holds TEXT (no --stamp) writes holds alone" || bad "--set --holds: rc=$rc out=$out $(cat "$roles/stamp-seth.md")"
+rm "$roles/stamp-seth.md"
 
 echo "claude-role probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]
