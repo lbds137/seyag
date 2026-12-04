@@ -32,8 +32,11 @@
 #                          # (which starts with its own `## Handoff` heading).
 #   claude-role --stamp [--holds "…"] [--file F]
 #                          # checkpoint: the status is derived from the file's first `## Next`
-#                          # bullet (verbatim, "- " and padding stripped both ends, cut at 120
-#                          # chars on a whitespace boundary with `…` appended), so keep the live task
+#                          # bullet ("- " and padding stripped both ends, a trailing "(added
+#                          # YYYY-MM-DD)" tag dropped; (due …) suffixes and bold markers stay;
+#                          # the bullet's first line only — wrapped continuation lines are not
+#                          # joined, and only "- " bullets count; cut at 120 chars on a
+#                          # whitespace boundary with `…` appended), so keep the live task
 #                          # first there; --holds TEXT sets holds like holds= (--holds and holds=
 #                          # ride a write verb: --set or --stamp); refused (exit 1)
 #                          # with no Next bullet (use claude-role --set status=…) or alongside
