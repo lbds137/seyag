@@ -3,16 +3,16 @@ id: TASK-344
 title: >-
   Measure and cut per-tool-call hook overhead (dispatcher, tighter matchers,
   caching)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-03T22:16:00Z'
+updated_date: '2026-12-04T07:36:00Z'
 labels: []
 dependencies: []
 priority: high
 ordinal: 344000
 ---
-
-
 
 ## Why now (owner ask, priority high)
 
