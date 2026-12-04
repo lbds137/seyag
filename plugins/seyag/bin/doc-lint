@@ -107,10 +107,10 @@ if ! git -C "$ROOT" rev-parse --show-toplevel >/dev/null 2>&1; then
   exit 2
 fi
 
-# The tool never flags itself: its own narration-shaped PATTERN/usage lines
-# are exempt, suffix-independent (a renamed or extensionless copy is exempt
-# too; a tracked symlink alias is a distinct path and stays in the scan).
-# readlink failing only turns the exclusion off — the documented
+# The tool never flags itself: whichever path the running script resolves
+# to is exempt, regardless of suffix (its own narration-shaped PATTERN/usage
+# lines would match; a tracked symlink alias is a distinct path and stays in
+# the scan). readlink failing only turns the exclusion off — the documented
 # fallback.
 self_abs=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null) || self_abs=""
 ROOT=$(cd "$ROOT" && pwd -P)
