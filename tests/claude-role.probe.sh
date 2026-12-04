@@ -1034,7 +1034,7 @@ before_next=$(cat "$roles/next.md")
 rm "$roles/next.md"
 
 # 13. --stamp: status derived from the first ## Next bullet (verbatim, both stamps bumped, derived
-# text echoed); placeholder bullets skipped; 120-char word-boundary truncation; refusals (no Next
+# text echoed); placeholder bullets skipped; 120-char whitespace-boundary truncation; refusals (no Next
 # bullet, status= on the same call) leave the file unchanged; --holds combines in one write.
 printf -- '---\nmetadata:\n  role: "Stamp role"\n  status: "old"\n  updated: 2026-01-01 00:00\n  status_at: 2026-01-01 00:00\n---\n\n## Charter\n- charter bit\n\n## Handoff\n- note\n\n## Next\n- **WIP:** finishing the parser (due 2026-12-05)\n- second, not first\n' > "$roles/stamp.md"
 out=$("$CR" --stamp --file "$roles/stamp.md"); rc=$?
@@ -1056,21 +1056,36 @@ printf -- '---\nrole: "Stamp ph"\nstatus: "old"\n---\n\n## Next\n- (none)\n- the
 grep -qx 'status: "the live task"' "$roles/stamp-ph.md" \
   && ok "--stamp skips a placeholder first bullet" || bad "--stamp placeholder: $(grep '^status:' "$roles/stamp-ph.md")"
 rm "$roles/stamp-ph.md"
-# Truncation: >120 chars cut on a word boundary with `…` ("word " * 30 = 150 chars; 24 whole words fit).
+# Truncation: >120 chars cut on a whitespace boundary with `…` ("word " * 30 = 150 chars; 24 whole words fit).
 printf -- '---\nrole: "Stamp trunc"\n---\n\n## Next\n- %s\n' "$(printf 'word %.0s' $(seq 30))tail" > "$roles/stamp-trunc.md"
 out=$("$CR" --stamp --file "$roles/stamp-trunc.md")
 want_trunc="$(printf 'word %.0s' $(seq 24))"; want_trunc="${want_trunc% }…"
 grep -qx "status: \"$want_trunc\"" "$roles/stamp-trunc.md" \
-  && ok "--stamp truncates past 120 chars on a word boundary with …" || bad "--stamp truncation: $(grep '^status:' "$roles/stamp-trunc.md")"
+  && ok "--stamp truncates past 120 chars on a whitespace boundary with …" || bad "--stamp truncation: $(grep '^status:' "$roles/stamp-trunc.md")"
 rm "$roles/stamp-trunc.md"
 # A padded 130-char first word: leading padding is stripped at derivation, so the cut keeps the
-# word and the ellipsis — never a bare "…" (the word-boundary back-off finds only padding spaces).
+# word and the ellipsis — never a bare "…" (the whitespace-boundary back-off finds only padding spaces).
 printf -- '---\nrole: "Stamp pad"\n---\n\n## Next\n-   %s\n' "$(printf 'x%.0s' $(seq 130))" > "$roles/stamp-pad.md"
 "$CR" --stamp --file "$roles/stamp-pad.md" >/dev/null
 want_pad="$(printf 'x%.0s' $(seq 120))…"
 grep -qx "status: \"$want_pad\"" "$roles/stamp-pad.md" \
-  && ok "--stamp strips leading padding before the word-boundary cut (no bare-… status)" || bad "--stamp padding: $(grep '^status:' "$roles/stamp-pad.md")"
+  && ok "--stamp strips leading padding before the whitespace-boundary cut (no bare-… status)" || bad "--stamp padding: $(grep '^status:' "$roles/stamp-pad.md")"
 rm "$roles/stamp-pad.md"
+# Trailing padding is stripped with the leading: the derived status is the trimmed text.
+printf -- '---\nrole: "Stamp trail"\n---\n\n## Next\n- the live task   \n' > "$roles/stamp-t.md"
+"$CR" --stamp --file "$roles/stamp-t.md" >/dev/null
+grep -qx 'status: "the live task"' "$roles/stamp-t.md" \
+  && ok "--stamp strips trailing padding from the derived status" || bad "--stamp trailing: $(grep '^status:' "$roles/stamp-t.md")"
+rm "$roles/stamp-t.md"
+# A tab counts as a boundary like a space: the 120-char cut keeps whole words on both sides of it
+# ("first " + 114 x's = 120 chars, tab at the cut, "more" is not partially kept).
+bullet_tab="first $(printf 'x%.0s' $(seq 114))"$'\t'"more"
+printf -- '---\nrole: "Stamp tab"\n---\n\n## Next\n- %s\n' "$bullet_tab" > "$roles/stamp-tab.md"
+"$CR" --stamp --file "$roles/stamp-tab.md" >/dev/null
+want_tab="first $(printf 'x%.0s' $(seq 114))"
+grep -qx "status: \"$want_tab…\"" "$roles/stamp-tab.md" \
+  && ok "--stamp treats a tab as a truncation boundary (whole words both sides)" || bad "--stamp tab: $(grep '^status:' "$roles/stamp-tab.md")"
+rm "$roles/stamp-tab.md"
 # Refusals: no ## Next section, an empty Next, and a placeholder-only Next each exit 1 unchanged.
 printf -- '---\nrole: "Stamp none"\nstatus: "keep"\n---\n\n## Charter\nc\n' > "$roles/stamp-none.md"
 before_stamp=$(cat "$roles/stamp-none.md")
@@ -1094,12 +1109,30 @@ err=$("$CR" --stamp status="x" --file "$roles/stamp.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'claude-role --set status=' <<< "$err" && [ "$(cat "$roles/stamp.md")" = "$before_stamp" ] \
   && ok "--stamp + status= refuses (exit 1, file unchanged)" || bad "--stamp status=: rc=$rc err=[$err]"
 rm "$roles/stamp.md"
+# Mutual exclusion is order-independent, and the conflict is refused before the file is resolved
+# (a missing file still names the conflict, not file-not-found).
+printf -- '---\nrole: "Stamp rev"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-r.md"
+err=$("$CR" --set status="x" --stamp --file "$roles/stamp-r.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'drop status=, or drop --stamp' <<< "$err" \
+  && ok "--stamp + status= refuses in either argument order" || bad "--stamp reverse order: rc=$rc err=[$err]"
+rm "$roles/stamp-r.md"
+err=$("$CR" --stamp status="x" --file "$roles/absent-stamp.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'drop status=, or drop --stamp' <<< "$err" \
+  && ok "--stamp + status= is refused before the file is resolved" || bad "--stamp conflict ordering: rc=$rc err=[$err]"
 # --holds combines atomically with --stamp in one write.
 printf -- '---\nrole: "Stamp holds"\nstatus: "old"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-h.md"
 out=$("$CR" --stamp --holds "held thing" --file "$roles/stamp-h.md"); rc=$?
 [ $rc = 0 ] && grep -qx 'status: "the live task"' "$roles/stamp-h.md" && grep -qx 'holds: "held thing"' "$roles/stamp-h.md" \
   && ok "--stamp --holds writes status and holds in one pass" || bad "--stamp --holds: rc=$rc out=$out $(cat "$roles/stamp-h.md")"
 rm "$roles/stamp-h.md"
+# --stamp --next: derivation reads the on-disk Next (the bullet as it stands on disk), and the
+# --next edit still applies in the same write.
+printf -- '---\nrole: "Stamp nx"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-nx.md"
+out=$("$CR" --stamp --next "newer task" --file "$roles/stamp-nx.md"); rc=$?
+grep -qx 'status: "the live task"' "$roles/stamp-nx.md" && grep -q -- '- newer task' "$roles/stamp-nx.md" \
+  && ok "--stamp --next stamps the on-disk bullet and still appends the new one" \
+  || bad "--stamp --next: rc=$rc out=$out $(cat "$roles/stamp-nx.md")"
+rm "$roles/stamp-nx.md"
 # The rendered preamble (hook output) carries the new sentences: --stamp first, --set status= as the
 # named fallback, and the no-per-stamp-commit rule.
 out=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/alpha"}' | "$CR")
