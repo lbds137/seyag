@@ -1133,6 +1133,25 @@ grep -qx 'status: "the live task"' "$roles/stamp-nx.md" && grep -q -- '- newer t
   && ok "--stamp --next stamps the on-disk bullet and still appends the new one" \
   || bad "--stamp --next: rc=$rc out=$out $(cat "$roles/stamp-nx.md")"
 rm "$roles/stamp-nx.md"
+# A truncating stamp still reports the true rendered size: the size line's N equals --size's N
+# (the truncation block must not clobber the module-global preamble `head` the accounting reads;
+# no due markers on the bullet, so the two measures agree exactly).
+printf -- '---\nrole: "Stamp size"\n---\n\n## Next\n- %s\n' "$(printf 'word %.0s' $(seq 30))tail" > "$roles/stamp-size.md"
+n_stamp=$(out=$("$CR" --stamp --file "$roles/stamp-size.md"); sed -E 's/^[^:]*: ([0-9]+)\/10000.*/\1/' <<< "$out")
+n_size=$("$CR" --size --file "$roles/stamp-size.md" | sed -E 's/^[^:]*: ([0-9]+)\/10000.*/\1/')
+[ -n "$n_stamp" ] && [ "$n_stamp" = "$n_size" ] \
+  && ok "--stamp with a >120-char bullet reports the same size as --size (no head clobber)" \
+  || bad "--stamp size accounting: stamp=[$n_stamp] size=[$n_size]"
+rm "$roles/stamp-size.md"
+# An unclosed fence above ## Next is refused by name, not as a missing bullet.
+printf -- '---\nrole: "Stamp fence"\n---\n\n## Charter\n```\nunclosed\n\n## Next\n- the live task\n' > "$roles/stamp-fence.md"
+err=$("$CR" --stamp --file "$roles/stamp-fence.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'unclosed code fence' <<< "$err" \
+  && ok "--stamp names an unclosed fence instead of a missing bullet" || bad "--stamp fence: rc=$rc err=[$err]"
+rm "$roles/stamp-fence.md"
+# The --set usage line documents --holds TEXT as the flag shorthand for holds=.
+"$CR" --help | grep -qF '[holds="…"|--holds TEXT]' \
+  && ok "--set usage documents --holds TEXT alongside holds=" || bad "--set usage --holds missing"
 # The rendered preamble (hook output) carries the new sentences: --stamp first, --set status= as the
 # named fallback, and the no-per-stamp-commit rule.
 out=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/alpha"}' | "$CR")

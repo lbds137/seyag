@@ -19,7 +19,7 @@
 #   claude-role --path     # the role file for the current folder
 #   claude-role --size [--file F]
 #                          # rendered session-start size (N/10000 UTF-16 units) and headroom
-#   claude-role --set status="…" [holds="…"] [route=PRESET] [parked="…"] [week-exempt=true|false] [--handoff FILE] [--file F]
+#   claude-role --set status="…" [holds="…"|--holds TEXT] [route=PRESET] [parked="…"] [week-exempt=true|false] [--handoff FILE] [--file F]
 #                          # checkpoint: set fields in the calling session's role file (its start
 #                          # folder via CLAUDE_PID, else the current folder); status/holds
 #                          # stamp updated; status= also stamps status_at (same text too). route=
@@ -551,6 +551,7 @@ need_done_match = os.environ.get("CR_NEED_DONE", "")
 has_note = os.environ.get("CR_HAS_NOTE") == "1"
 note_text = os.environ.get("CR_NOTE", "")
 has_next = os.environ.get("CR_HAS_NEXT") == "1"
+has_stamp = os.environ.get("CR_HAS_STAMP") == "1"
 next_text = os.environ.get("CR_NEXT", "")
 head = os.environ.get("CR_HEAD", "")
 needs_hdr = "## " + os.environ["CR_NEEDS_SEC"]
@@ -656,8 +657,10 @@ def body_scan(cur_lines=None):
     src = lines if cur_lines is None else cur_lines
     return scan((i, src[i]) for i in range(end + 1, len(src)))
 
-# Only writes that find a section need this; a checkpoint or a park must still get through.
-if (handoff_path or has_need or has_need_done or has_note or has_next) and body_scan()[2]:
+# Only writes that find a section need this; a park must still get through. --stamp needs it too:
+# its derivation reads sections, so an unclosed fence would surface as a misleading "no Next
+# bullet" instead of the real cause.
+if (handoff_path or has_need or has_need_done or has_note or has_next or has_stamp) and body_scan()[2]:
     sys.exit(f"claude-role --set: {path} has an unclosed code fence, which would hide its later sections; close it first")
 
 final = 0
@@ -683,7 +686,10 @@ def is_filler(line):
 # --stamp: the status text is derived from the file's first `## Next` bullet — "- " and padding
 # stripped both ends, otherwise verbatim (bold markers and (due …) suffixes stay), cut at 120 chars
 # on a whitespace boundary with `…` appended — so a checkpoint never hand-composes a status. Derived
-# before this call's own section edits: it reports the file as it stands on disk.
+# before this call's own section edits: it reports the file as it stands on disk. A bullet that
+# carries a future clock time (e.g. tonight's call as the live task) stays a valid status
+# DELIBERATELY: the future-time guard above only covers hand-set statuses, and a Next item's
+# due time is legitimate content, not a mistaken timestamp.
 stamp_text = ""
 if os.environ.get("CR_HAS_STAMP") == "1":
     heads0, unfenced0, _, _ = body_scan()
@@ -703,12 +709,12 @@ if os.environ.get("CR_HAS_STAMP") == "1":
     if derived is None:
         sys.exit("claude-role --stamp: no Next bullet to derive status from; use claude-role --set status=…")
     if len(derived) > 120:
-        head = derived[:120]
-        if not derived[120].isspace():
-            boundary = next((j for j in range(len(head) - 1, -1, -1) if head[j].isspace()), None)
+        cut = derived[:120]  # not `head`: that name is the module-global CR_HEAD preamble that
+        if not derived[120].isspace():  # rendered_u16() prepends — clobbering it silently
+            boundary = next((j for j in range(len(cut) - 1, -1, -1) if cut[j].isspace()), None)  # corrupts every size check below
             if boundary is not None:
-                head = head[:boundary]
-        derived = head.rstrip() + "…"
+                cut = cut[:boundary]
+        derived = cut.rstrip() + "…"
     stamp_text = derived
     values["status"] = derived
 
