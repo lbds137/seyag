@@ -36,3 +36,22 @@ Harness overhead (hooks + statusline) exceeds the sessions' own CPU. hooks.json 
    - one dispatcher process per event that runs all matching checks in-process;
    - tighter matchers so Read/Grep calls skip Bash-only guards;
    - caching of whatever each hook re-sources on every call.
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: deck-platform-a
+created: 2026-12-04T09:22:00Z
+
+---
+
+Baseline data point for this audit: a consumer repo's PostToolUse cap-guard hook (Edit|Write
+guard that measures with `claude-role --size --file`, shipped 2026-12-04) probe-prints its own
+per-call costs on every suite run, so the audit can diff them over time: fast path (non-role
+edit - one bash startup plus one string match, no python) 10.2 ms/call over 20 runs; slow path
+(role-file edit only - python plus a 4-process claude-role chain) 232 ms/call over 5 runs. The
+dispatcher shape above would fold such a hook's bash prefilter in as one more in-process
+check; its python slow path already only pays on role-file paths.
+
+---
+<!-- COMMENTS:END -->
