@@ -30,6 +30,12 @@
 #                          # week-exempt: true (false or empty removes the line; other values are
 #                          # refused). --handoff FILE replaces the `## Handoff` section with FILE
 #                          # (which starts with its own `## Handoff` heading).
+#   claude-role --stamp [--holds "…"] [--file F]
+#                          # checkpoint: the status is derived from the file's first `## Next`
+#                          # bullet (verbatim, leading "- " stripped, cut to 120 chars on a word
+#                          # boundary with `…`), so keep the live task first there; --holds TEXT
+#                          # sets holds like holds=; refused (exit 1) with no Next bullet (use
+#                          # claude-role --set status=…) or alongside an explicit status=
 #   claude-role --need "TEXT" [--in-person] [--due YYYY-MM-DD] [--file F]
 #                          # append a dated bullet to the needs section (default "## Needs Owner"), or
 #                          # to the in-person section with --in-person (--deck is an alias)
@@ -215,7 +221,7 @@ context_line() {
 # The built-in instruction block (the template when SYG_ROLE_PREAMBLE_FILE is unset); it ends in one blank line.
 IFS= read -r -d '' DEFAULT_PREAMBLE <<'EOF'
 [Role] You are the "{role}" session. Your role file is {path}; its contents follow.
-- At each checkpoint, run: claude-role --set status="…" holds="…" (stamps updated; never edit the frontmatter by hand). claude-role --note "…" adds a time-stamped Handoff line. Any clock time you write comes from `date`, never a guess.
+- At each checkpoint, run: claude-role --stamp (status is derived from your first `## Next` bullet — keep the live task first there; `--holds "…"` sets holds; stamps updated; never edit the frontmatter by hand). claude-role --set status="…" holds="…" is for a status that is not a Next item. claude-role --note "…" adds a time-stamped Handoff line. Any clock time you write comes from `date`, never a guess. Never commit role-file stamps yourself; the roles directory's periodic backup commits them.
 - Before a /clear, or when your context is getting large: rewrite Handoff and Next so a fresh session could continue from them alone (`claude-role --set --handoff FILE` swaps in a Handoff section you wrote to FILE). Every write prints the size against the 10000-character session-start limit; dated Handoff notes older than `$SYG_ROLE_NOTE_MAX_AGE_DAYS` days (default 7), or the oldest stamped notes past the limit, auto-archive to archive/<name>-handoff-archive-<date>.md beside the role file (a --handoff FILE rewrite over the limit is refused instead). `claude-role --size` shows headroom; `claude-role --next "…"` (`--due "YYYY-MM-DD HH:MM"`) appends a Next bullet.
 - After a fresh start or /clear, open with one line: your role and the next task. Then continue.
 - `claude-role --board` shows every role's status.
@@ -387,7 +393,7 @@ PYEOF
         exit $? ;;
     -h|--help)
         usage; exit 0 ;;
-    --set|--handoff|--need|--need-done|--note|--next|--due|--in-person|--deck)
+    --set|--stamp|--handoff|--need|--need-done|--note|--next|--due|--in-person|--deck)
         # Edits the frontmatter by KEY in whichever layout the file has (top-level, or nested under
         # `metadata:` by the memory system), so a checkpoint never depends on line numbers or on a
         # `^status:` anchor. Values are written as double-quoted YAML strings. `updated` is stamped
@@ -403,13 +409,20 @@ PYEOF
         fi
         file="$ROLES/$(folder_of "$home_dir").md"
         pairs=(); handoff=""
-        has_set=0; has_handoff=0; has_need=0; has_need_done=0; has_note=0; has_next=0; has_due=0; has_deck=0; deck_flag=--in-person; has_file=0
+        has_set=0; has_stamp=0; has_holds=0; has_handoff=0; has_need=0; has_need_done=0; has_note=0; has_next=0; has_due=0; has_deck=0; deck_flag=--in-person; has_file=0
         need_text=""; need_done_match=""; note_text=""; next_text=""; due_date=""
         while [ $# -gt 0 ]; do
             case "$1" in
                 --set)
                     [ "$has_set" -eq 0 ] || { echo "claude-role: --set given more than once" >&2; exit 2; }
                     has_set=1; shift ;;
+                --stamp)
+                    [ "$has_stamp" -eq 0 ] || { echo "claude-role: --stamp given more than once" >&2; exit 2; }
+                    has_stamp=1; shift ;;
+                --holds)
+                    [ "$has_holds" -eq 0 ] || { echo "claude-role: --holds given more than once" >&2; exit 2; }
+                    [ $# -ge 2 ] || { echo "claude-role: --holds needs TEXT" >&2; exit 2; }
+                    has_holds=1; pairs+=("holds=$2"); shift 2 ;;
                 --file)
                     [ "$has_file" -eq 0 ] || { echo "claude-role: --file given more than once" >&2; exit 2; }
                     [ $# -ge 2 ] && [ -n "$2" ] || { echo "claude-role: --file needs a FILE" >&2; exit 2; }
@@ -458,8 +471,19 @@ PYEOF
         if [ "$has_due" -eq 1 ] && [ "$has_need" -eq 1 ] && [ "$has_next" -eq 1 ]; then
             echo "claude-role: --due cannot combine with both --need and --next" >&2; exit 2
         fi
-        [ ${#pairs[@]} -gt 0 ] || [ "$has_handoff" -eq 1 ] || [ "$has_need" -eq 1 ] || [ "$has_need_done" -eq 1 ] || [ "$has_note" -eq 1 ] || [ "$has_next" -eq 1 ] \
-            || { echo "claude-role --set: nothing to set (use status=… holds=… route=… parked=… week-exempt=true|false --handoff FILE --need TEXT --need-done MATCH --note TEXT --next TEXT)" >&2; exit 2; }
+        [ ${#pairs[@]} -gt 0 ] || [ "$has_handoff" -eq 1 ] || [ "$has_need" -eq 1 ] || [ "$has_need_done" -eq 1 ] || [ "$has_note" -eq 1 ] || [ "$has_next" -eq 1 ] || [ "$has_stamp" -eq 1 ] \
+            || { echo "claude-role --set: nothing to set (use status=… holds=… route=… parked=… week-exempt=true|false --handoff FILE --need TEXT --need-done MATCH --note TEXT --next TEXT, or --stamp)" >&2; exit 2; }
+        # --stamp derives the status itself, so an explicit status= on the same invocation is a
+        # contradiction, refused before anything is read or written.
+        if [ "$has_stamp" -eq 1 ]; then
+            for p in "${pairs[@]}"; do
+                case "$p" in
+                    status=*)
+                        echo "claude-role: --stamp derives the status from the first ## Next bullet; drop status=, or drop --stamp and use claude-role --set status=…" >&2
+                        exit 1 ;;
+                esac
+            done
+        fi
         # route: empty (no route of its own), not a headless-only preset (SYG_ROLE_HEADLESS_ROUTES:
         # role sessions run in the background, headless runs only take those), a preset-shaped name,
         # and, when SYG_ROUTE_SHOW_CMD is set, one that command accepts.
@@ -503,6 +527,7 @@ PYEOF
         CR_HAS_NEED_DONE="$has_need_done" CR_NEED_DONE="$need_done_match" \
         CR_HAS_NOTE="$has_note" CR_NOTE="$note_text" \
         CR_HAS_NEXT="$has_next" CR_NEXT="$next_text" CR_HEAD="$head" CR_LIB="$CR_LIB" \
+        CR_HAS_STAMP="$has_stamp" \
         CR_NEEDS_SEC="$NEEDS_SEC" CR_INPERSON_SEC="$INPERSON_SEC" \
         python3 -I -B - "$file" "$(date '+%F %H:%M')" "$SESSION_START_CAP" "${pairs[@]}" <<'PYEOF' || exit $?
 import datetime, json, os, re, sys, time
@@ -643,6 +668,44 @@ is_handoff = re.compile(r"## Handoff(\s|\(|$)").match
 # Exactly `## Next` (trailing blanks allowed), the heading --json/--board read; `## Next steps` is another section.
 is_next = re.compile(r"## Next[ \t]*$").match
 
+def is_filler(line):
+    s = line.strip()
+    if not s:
+        return False
+    if s.startswith("- "):
+        s = s[2:].strip()
+    s = re.sub(r"[_*()]", "", s).strip()
+    if s.endswith("."):
+        s = s[:-1].strip()
+    return s.lower() in {"none", "nothing", "nothing open", "nothing pending", "-", "—"}
+
+# --stamp: the status text is derived from the file's first `## Next` bullet — leading "- " stripped,
+# otherwise verbatim (bold markers and (due …) suffixes stay), cut to 120 chars on a word boundary
+# with `…` — so a checkpoint never hand-composes a status. Derived before this call's own section
+# edits: it reports the file as it stands on disk.
+stamp_text = ""
+if os.environ.get("CR_HAS_STAMP") == "1":
+    heads0, unfenced0, _, _ = body_scan()
+    nxt0 = [i for i in heads0 if is_next(lines[i])]
+    derived = None
+    if nxt0:
+        start = nxt0[0]
+        stop = next((i for i in heads0 if i > start), len(lines))
+        for i in range(start + 1, stop):
+            if i not in unfenced0 or not lines[i].startswith("- ") or not lines[i][2:].strip() or is_filler(lines[i]):
+                continue
+            derived = lines[i][2:]
+            break
+    if derived is None:
+        sys.exit("claude-role --stamp: no Next bullet to derive status from; use claude-role --set status=…")
+    if len(derived) > 120:
+        head = derived[:120]
+        if derived[120] != " " and " " in head:
+            head = head[: head.rfind(" ")]
+        derived = head.rstrip() + "…"
+    stamp_text = derived
+    values["status"] = derived
+
 # --handoff FILE: FILE (starting with its own `## Handoff` heading) replaces the Handoff section,
 # from its heading to the next `## ` heading; with none, it goes in before the exact `## Next` heading
 # (else last). Headings inside fenced code blocks don't count; the file's trailing newlines are kept
@@ -731,17 +794,6 @@ if has_note:
         lines[pos:pos] = new_sec
 
 TAG_RE = re.compile(r"(\s*\((?:added|due) \d{4}-\d{2}-\d{2}\)){1,2}\s*$")
-
-def is_filler(line):
-    s = line.strip()
-    if not s:
-        return False
-    if s.startswith("- "):
-        s = s[2:].strip()
-    s = re.sub(r"[_*()]", "", s).strip()
-    if s.endswith("."):
-        s = s[:-1].strip()
-    return s.lower() in {"none", "nothing", "nothing open", "nothing pending", "-", "—"}
 
 def bare_bullet(line):
     s = line.strip()
@@ -1069,7 +1121,8 @@ if text != raw:
     os.replace(tmp, path)
 for msg in out_msgs:
     print(msg)
-print(f"{os.path.basename(path)}: {new_size}/{cap} chars at session start (rendered, not wc bytes)")
+stamp_tail = f"; status set from Next: {stamp_text}" if stamp_text else ""
+print(f"{os.path.basename(path)}: {new_size}/{cap} chars at session start (rendered, not wc bytes){stamp_tail}")
 if new_size > cap:
     top = largest_sections_str()
     top_part = f" Largest sections: {top}." if top else ""
