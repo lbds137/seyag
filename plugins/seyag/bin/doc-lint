@@ -1,5 +1,5 @@
 #!/bin/bash
-# doc-lint: scan a repository's tracked *.md for third-person owner
+# doc-lint: scan a repository's tracked *.md and *.sh for third-person owner
 # narration — gendered pronouns for the maintainer — under the public-docs
 # writing standard (a public doc is written for a stranger who finds the
 # repo; nothing in it assumes the reader knows the maintainer). Standalone
@@ -26,16 +26,16 @@ usage() {
 Usage:
   doc-lint [--root DIR] [--verbose] [-h]
 
-Scans the repository's tracked *.md files for third-person owner narration
-(word-bounded she|he|her|hers|him|his|herself|himself, case-insensitive).
---root DIR may be a repo toplevel, or a subdirectory of one (paths print
-DIR-relative); the default is the toplevel of the working directory.
-Built-in excludes: CHANGELOG* (append-only history), backlog/** (task
-tracker), tests/** (fixtures), CLAUDE.md (machine operating file), and any
-file whose first 5 lines match "generated (from|by|file)"
-case-insensitively. Findings print as <path>:<line>: <word>, then one
-summary count line; --verbose also prints the matched line,
-whitespace-trimmed, after each finding.
+Scans the repository's tracked *.md and *.sh files for third-person owner
+narration (word-bounded she|he|her|hers|him|his|herself|himself,
+case-insensitive). --root DIR may be a repo toplevel, or a subdirectory of
+one (paths print DIR-relative); the default is the toplevel of the working
+directory. Built-in excludes: CHANGELOG* (append-only history), backlog/**
+(task tracker), tests/** (fixtures), CLAUDE.md (machine operating file),
+the doc-lint script itself, and any file whose first 5 lines match
+"generated (from|by|file)" case-insensitively. Findings print as
+<path>:<line>: <word>, then one summary count line; --verbose also prints
+the matched line, whitespace-trimmed, after each finding.
 Text policy: a file containing NUL bytes is not text; the scan fails on it
 (exit 2).
 
@@ -107,6 +107,16 @@ if ! git -C "$ROOT" rev-parse --show-toplevel >/dev/null 2>&1; then
   exit 2
 fi
 
+# The tool never flags itself: its own narration-shaped PATTERN/usage lines
+# are exempt, suffix-independent (a renamed or extensionless copy is exempt
+# too; a tracked symlink alias is a distinct path and stays in the scan).
+# readlink failing only turns the exclusion off — the documented
+# fallback.
+self_abs=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null) || self_abs=""
+ROOT=$(cd "$ROOT" && pwd -P)
+self_rel=${self_abs#"$ROOT"/}
+[ "$self_rel" = "$self_abs" ] && self_rel=""
+
 # Parse SYG_DOC_LINT_EXCLUDES once: set -f keeps the globs literal, so
 # pathname expansion against the caller's cwd cannot rewrite them before the
 # match.
@@ -164,13 +174,14 @@ grep_err=$(mktemp) || {
   exit 2
 }
 trap 'rm -f "$manifest" "$grep_err"' EXIT
-if ! git -C "$ROOT" -c core.quotePath=false ls-files -z -- '*.md' >"$manifest"; then
-  echo "doc-lint: cannot list tracked Markdown files: $ROOT" >&2
+if ! git -C "$ROOT" -c core.quotePath=false ls-files -z -- '*.md' '*.sh' >"$manifest"; then
+  echo "doc-lint: cannot list tracked files: $ROOT" >&2
   exit 2
 fi
 
 while IFS= read -r -d '' rel; do
   [ -n "$rel" ] || continue
+  [ -n "$self_rel" ] && [ "$rel" = "$self_rel" ] && continue
   is_excluded "$rel" && continue
   file="$ROOT/$rel"
   if [ ! -r "$file" ]; then
@@ -179,6 +190,13 @@ while IFS= read -r -d '' rel; do
   fi
   if is_generated "$file"; then
     continue
+  fi
+  # A NUL byte makes the file not text whether or not anything in it
+  # matches (the grep-shape branches below only fire on a match), so the
+  # byte counts decide first.
+  if [ "$(wc -c <"$file")" != "$(tr -d '\0' <"$file" | wc -c)" ]; then
+    echo "doc-lint: binary file skipped, not text: $rel" >&2
+    exit 2
   fi
   scanned=$((scanned + 1))
   hits=$(grep -Ein -- "$PATTERN" "$file" 2>"$grep_err")

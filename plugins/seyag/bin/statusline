@@ -261,7 +261,7 @@ wrap_rows() {
 }
 
 # render_windows 5H_PCT 5H_RESET_EPOCH WK_PCT WK_RESET_EPOCH — the one window-segment template
-# both providers use (her hybrid: colon + space, arrow parens). Empty pct omits that half; a
+# both providers use (the hybrid: colon + space, arrow parens). Empty pct omits that half; a
 # zero/missing epoch omits its arrow. Colors come from pct_color; formatting changes happen here
 # and nowhere else.
 render_windows() {
