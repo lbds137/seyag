@@ -3,10 +3,10 @@ id: TASK-350
 title: >-
   claude-role --stamp: derive status from the first ## Next bullet at
   checkpoints
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-04T02:51:00Z'
-updated_date: '2026-12-04T03:15:00Z'
+updated_date: '2026-12-04T13:01:00Z'
 labels: []
 dependencies: []
 priority: high
@@ -20,3 +20,9 @@ Status text is hand-composed at every checkpoint via claude-role --set status=..
 <!-- SECTION:DESCRIPTION:END -->
 
 Claim working branch: worktree-a-task-350-sy.
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+12-04 (claude-role lane): Shipped in 0.3.269 — feature PR #577 (merged bfb6a48e; verify: `gh pr view 577 --json state,mergeCommit`), round-4 docs residue #578 (merged 61a33508), release PR #580 (plugin.json + CHANGELOG, merged ec824aa3). Beyond the spec: status also derives through bold-label bullets verbatim; a trailing "(added YYYY-MM-DD)" tag is stripped before the 120-char word-boundary cut; --holds/--file ride --stamp; --stamp+status=, duplicate --stamp, and --holds/holds= collisions refused (exit 1); rendered DEFAULT_PREAMBLE checkpoint bullet teaches --stamp and keeps --set status= for non-Next statuses. 246-row probe suite green on the shipped trees (task-350-r7 tree 467f6a25af, r8 tree 81897f5d91, both recorded; release tree run task-269-r10 on tree 0df574d8bb recorded before the release push). The "never commit role-file stamps yourself; the roles directory's periodic backup commits them" sentence is host-specific (backup mechanism differs per host) and ships in the host's role-preamble override rather than the plugin default.
+<!-- SECTION:NOTES:END -->
