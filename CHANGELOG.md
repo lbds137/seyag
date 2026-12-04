@@ -2,6 +2,15 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.269 - 2026-12-04
+
+### Features
+- **claude-role:** `--stamp` derives status from the file's first `## Next` bullet (TASK-350) — checkpoint without hand-composed status: `- ` and padding strip both ends, a trailing `(added YYYY-MM-DD)` tag drops (`(due …)` suffixes and bold markers stay), cut at 120 chars on a whitespace boundary with `…`; refuses before any write when there is no derivable first bullet (stderr names `claude-role --set status=…` as the fallback), when `--stamp` combines with an explicit `status=`, or when `--holds TEXT` lands beside `holds=` (#577)
+
+### Improvements
+- **claude-role:** the default preamble's checkpoint bullet leads with `--stamp` and keeps `--set status=` as the non-Next fallback, and stays generic — no backup wiring in the default (a probe pins the absence; the owner's periodic-backup note lives in `SYG_ROLE_PREAMBLE_FILE`) (#577)
+- **claude-role:** the `--stamp` usage documents the `(added …)` strip and the first-line-only derivation — wrapped continuation lines are not joined and only `- ` bullets count (#578)
+
 ## 0.3.268 - 2026-12-03
 
 ### Features
