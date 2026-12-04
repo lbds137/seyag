@@ -3,10 +3,14 @@
 # and the summary count, --verbose matched-line echo (R1); clean fixture (R2);
 # built-in excludes plus the SYG_DOC_LINT_EXCLUDES knob (R3); the
 # SYG_DOC_LINT=0 toggle and its exact stderr note (R4); the generated-marker
-# skip over the first 5 lines (R5); the repo scan, state-consistent until the
-# going-public writing standard lands (R6); usage and environment errors (R7);
+# skip over the first 5 lines (R5); the repo scan over tracked *.md and *.sh,
+# state-consistent until the going-public writing standard lands and the
+# hooks' narration is fixed (R6); usage and environment errors (R7);
 # a listing failure exiting 2 with no clean summary (R8); a NUL-bearing md
-# rejected as not text with its stderr note and no findings (R9).
+# rejected as not text with its stderr note and no findings (R9); narration
+# in a tracked .sh scanned like .md (R-sh1) with a clean .sh control (R-sh2);
+# the running doc-lint script itself never flagged, a tracked copy included
+# (R-self); a NUL-bearing .sh rejected as not text (R-bin9).
 # Usage: bash tests/doc-lint.probe.sh   (from anywhere)
 set -uo pipefail
 
@@ -149,7 +153,7 @@ if need_bin; then
   err8=$("$BIN" --root "$r8" 2>&1 1>/dev/null); rc8b=$?
   [ "$rc8" = 2 ] && [ "$rc8b" = 2 ] \
     && ! grep -qF 'narration finding(s)' <<<"$out8" \
-    && grep -qF 'cannot list tracked Markdown files' <<<"$err8" \
+    && grep -qF 'cannot list tracked files' <<<"$err8" \
     && ok "R8: corrupt-index listing failure exits 2 with the note and no clean summary" \
     || bad "R8: listing failure (rc=$rc8 rc2=$rc8b out=$out8 err=$err8)"
 fi
@@ -214,15 +218,97 @@ if need_bin; then
     || bad "R5: generated-marker skip (rc=$rc5 out=$out5)"
 fi
 
+# R-sh1: narration in a tracked .sh is scanned like .md: an echo line and a
+# comment line each yield a path:line:word finding, with the summary count.
+rsh="$t/rsh"
+fixture_repo "$rsh"
+printf '#!/bin/bash\necho "so it can reach her"\n# and the guard waits for him\n' >"$rsh/hook.sh"
+if need_bin; then
+  track_fixtures "$rsh"
+  outsh=$("$BIN" --root "$rsh"); rcsh=$?
+  [ "$rcsh" = 1 ] \
+    && grep -qxF 'hook.sh:2: her' <<<"$outsh" \
+    && grep -qxF 'hook.sh:3: him' <<<"$outsh" \
+    && grep -qxF 'doc-lint: 2 narration finding(s) across 1 file(s)' <<<"$outsh" \
+    && ok "R-sh1: narration in a tracked .sh is scanned like .md (echo line and comment line both flagged)" \
+    || bad "R-sh1: narration .sh (rc=$rcsh out=$outsh)"
+fi
+
+# R-sh2: clean .sh control — shell identifiers that merely contain pronoun
+# substrings must not match (word-boundary behavior over .sh).
+rsh2="$t/rsh2"
+fixture_repo "$rsh2"
+printf 'this=1\nhead -n 1 "$0" | shift 0\nlocal history=()\n# audit note\n' >"$rsh2/tool.sh"
+if need_bin; then
+  track_fixtures "$rsh2"
+  outsh2=$("$BIN" --root "$rsh2"); rcsh2=$?
+  [ "$rcsh2" = 0 ] \
+    && [ -z "$(grep -E ':[0-9]+: ' <<<"$outsh2")" ] \
+    && grep -q 'doc-lint: 0 narration finding(s)' <<<"$outsh2" \
+    && ok "R-sh2: clean .sh control exits 0 (this/head/shift/history/audit note not matched)" \
+    || bad "R-sh2: clean .sh control (rc=$rcsh2 out=$outsh2)"
+fi
+
+# R-self: the running doc-lint script never flags itself. A tracked .sh copy
+# of the bin sits in the fixture repo alongside one narration .sh and one
+# narration .md: the .sh suffix puts the copy in the scan universe, so this
+# row discriminates self-exclusion — without it the copy's own PATTERN/usage
+# lines would match. Both narration files are flagged (exactly 2 findings
+# across 2 files), and no finding names the copy.
+rself="$t/rself"
+fixture_repo "$rself"
+mkdir -p "$rself/tools"
+cp "$BIN" "$rself/tools/doc-lint.sh"
+chmod +x "$rself/tools/doc-lint.sh"
+printf 'she signs the release\n' >"$rself/notes.md"
+printf '# runs after her review\n' >"$rself/run.sh"
+if need_bin; then
+  track_fixtures "$rself"
+  outself=$("$rself/tools/doc-lint.sh" --root "$rself" 2>/dev/null); rcself=$?
+  [ "$rcself" = 1 ] \
+    && grep -qxF 'notes.md:1: she' <<<"$outself" \
+    && grep -qxF 'run.sh:1: her' <<<"$outself" \
+    && ! grep -qF 'tools/doc-lint.sh' <<<"$outself" \
+    && grep -qxF 'doc-lint: 2 narration finding(s) across 2 file(s)' <<<"$outself" \
+    && ok "R-self: the running doc-lint copy is not flagged while both narration files are" \
+    || bad "R-self: self-exclusion (rc=$rcself out=$outself)"
+fi
+
+# R-bin9: a NUL-bearing .sh is not text: the scan fails on it (exit 2) with
+# its stderr note naming the file, no findings and no summary on stdout.
+rb="$t/rb9"
+fixture_repo "$rb"
+printf 'echo ok\n\x00trailer\n' >"$rb/kill.sh"
+if need_bin; then
+  track_fixtures "$rb"
+  outb=$("$BIN" --root "$rb" 2>/dev/null); rcb=$?
+  errb=$("$BIN" --root "$rb" 2>&1 1>/dev/null); rcbb=$?
+  [ "$rcb" = 2 ] && [ "$rcbb" = 2 ] \
+    && [ -z "$(grep -E ':[0-9]+: ' <<<"$outb")" ] \
+    && ! grep -qF 'narration finding(s)' <<<"$outb" \
+    && grep -qF 'doc-lint: binary file skipped, not text:' <<<"$errb" \
+    && grep -qF 'kill.sh' <<<"$errb" \
+    && ok "R-bin9: NUL-bearing .sh exits 2 with the binary-skip note and no findings or summary" \
+    || bad "R-bin9: binary .sh (rc=$rcb rc2=$rcbb out=$outb err=$errb)"
+fi
+
 # R6: the repo scan. The writing standard (Part A) lands before this unit's
 # PR, so the row is state-consistent: with 'general audience' present in the
 # going-public standard the scan must be green; without it the repo knowingly
 # carries narration and the scan must still find it (exit 1). After Part A
-# merges the green assertion is the standing gate.
+# merges the green assertion is the standing gate. The .sh state branch leads:
+# while plugins/seyag/hooks carries narration the scan must report it (exit 1);
+# once the hooks are fixed it must be green again and the md marker branch
+# below governs.
 if need_bin; then
   marker=$(grep -c 'general audience' "$STANDARD")
+  hook_hits=$(git -C "$REPO" grep -Ein '\b(she|he|her|hers|him|his|herself|himself)\b' -- 'plugins/seyag/hooks' || true)
   out6=$("$BIN" --root "$REPO" 2>/dev/null); rc6=$?
-  if [ "$marker" -ge 1 ]; then
+  if [ -n "$hook_hits" ]; then
+    [ "$rc6" = 1 ] \
+      && ok "R6: repo scan still finds the known narration while the hooks carry it (pre-fix .sh state)" \
+      || bad "R6: repo scan should report the hooks' narration (rc=$rc6 out=$out6)"
+  elif [ "$marker" -ge 1 ]; then
     [ "$rc6" = 0 ] && [ -z "$(grep -E ':[0-9]+: ' <<<"$out6")" ] \
       && ok "R6: repo scan is green over tracked docs (writing standard present)" \
       || bad "R6: repo scan should be green (rc=$rc6 out=$out6)"
