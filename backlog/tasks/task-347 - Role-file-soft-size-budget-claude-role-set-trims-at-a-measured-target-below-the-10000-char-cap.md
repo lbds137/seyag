@@ -3,8 +3,8 @@ id: TASK-347
 title: >-
   Role-file soft size budget: claude-role --set trims at a measured target below
   the 10000-char cap
-status: To Do
-assignee: []
+status: In Progress
+assignee: [Seyag B]
 created_date: '2026-12-04T00:03:00Z'
 labels:
   - claude-role
@@ -23,7 +23,7 @@ Ask:
 - When a --set write crosses the target, archive the oldest Handoff notes and stamped Next lines down to the target - a trim lands with headroom left, not at the wall.
 - The 10000-char rendered cap stays the hard limit; the target is a soft budget that trims early.
 - Expose the target as a generic env knob.
-- Coordinate with the machine's role-file PostToolUse cap guard effort (a separate private-repo task, in flight elsewhere) so both mechanisms read ONE shared threshold - no diverging constants.
+- Coordinate with the machine's role-file PostToolUse cap guard (shipped: a separate private-repo task) so both mechanisms read ONE shared threshold - no diverging constants.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
