@@ -1,7 +1,8 @@
 #!/bin/bash
-# Hermetic probe for plugins/seyag/bin/claude-role (sections 13-19): cap auto-archive, unknown arg,
+# Hermetic probe for plugins/seyag/bin/claude-role (sections 13-20): cap auto-archive, unknown arg,
 # due-time Next items, config knobs, age-based auto-archive, over-cap stderr warnings, fence lows,
-# and review regressions. Read/write verb and hook-mode cases live in tests/claude-role.probe.sh.
+# review regressions, and the SYG_ROLE_SOFT_TARGET soft trim. Read/write verb and hook-mode cases
+# live in tests/claude-role.probe.sh.
 # Every run points SYG_ROLE_DIR at a temp dir, with SYG_CONFIG=0 so no user config leaks in.
 # Usage: tests/claude-role-archive.probe.sh   (from anywhere)
 
@@ -17,7 +18,7 @@ bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
 unset CLAUDE_PID CLAUDE_ROLE_HEADLESS CLAUDE_ROLE_TASK CLAUDE_ROLE_NOW_EPOCH XDG_DATA_HOME \
       SYG_ROLE_CONTEXT_LINE SYG_ROLE_PREAMBLE_FILE SYG_NEEDS_OWNER_SECTION SYG_IN_PERSON_SECTION \
       SYG_ROLE_CONTEXT_CMD SYG_ROUTE_SHOW_CMD SYG_ROLE_HEADLESS_ROUTES SYG_ROLE_HEADLESS SYG_ROLE_TASK \
-      SYG_ROLE_NOW_EPOCH SYG_ROLE_NOTE_MAX_AGE_DAYS SYG_ROLE_WORKER_BRANCHES
+      SYG_ROLE_NOW_EPOCH SYG_ROLE_NOTE_MAX_AGE_DAYS SYG_ROLE_SOFT_TARGET SYG_ROLE_WORKER_BRANCHES
 export SYG_CONFIG=0
 
 home=$(mktemp -d "${TMPDIR:-/tmp}/claude-role-archive-probe.XXXXXX")
@@ -1205,6 +1206,231 @@ SYG_ROLE_NOW_EPOCH="$age_now" SYG_ROLE_NOTE_MAX_AGE_DAYS=999999999 "$CR" --set s
   && ok "SYG_ROLE_NOTE_MAX_AGE_DAYS=999999999: exits 0 with empty stderr and keeps old notes" \
   || bad "max 999999999: rc=$rc err=$(cat "$home/m999.err") role=$(cat "$roles/max999.md")"
 rm -f "$roles/max999.md" "$max999_arch"
+
+# 20. SYG_ROLE_SOFT_TARGET (TASK-347): opt-in soft render target. Unset (or empty/0) keeps today's
+# behavior byte-for-byte; 1-9999 activates a best-effort oldest-notes trim toward the target on a
+# growth-guarded write; a digits-only value at or above the 10000 cap, or a non-numeric one, warns
+# once on stderr and disables for the invocation. The hard-cap paths stay byte-identical.
+soft_note() {   # soft_note FILE BODY-PAD D2 D1: Charter + two stamped Handoff notes fixture
+    python3 - "$1" "$2" "$3" "$4" <<'PY'
+import sys
+path, pad, d2, d1 = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+open(path, "w").write(
+    '---\nrole: "Soft role"\nstatus: "busy"\n---\n\n'
+    f'## Charter\n{"x" * 400}\n\n'
+    '## Handoff\n'
+    f'- **{d2} 09:00:** soft note one {"a" * pad}\n'
+    f'- **{d1} 10:00:** soft note two {"b" * pad}\n\n'
+    '## Next\n- step\n'
+)
+PY
+}
+
+# 20.1 Opt-in default (r1): knob unset, a write landing past a would-be 7000 target (the fixture
+# is padded over it; the trigger is the post-write size) neither trims nor warns; a write crossing
+# 10000 still trims at the cap with the hard header (old behavior, pinned twice: here and section
+# 13's arch.md case).
+soft_note "$roles/softoff.md" 300 "$d2" "$d1"
+pad_under_cap "$roles/softoff.md" 7500
+out=$("$CR" --note "crosses a would-be soft target $(printf '%0150d' 0)" --file "$roles/softoff.md" 2>"$home/softoff.err"); rc=$?
+[ $rc = 0 ] && [ ! -s "$home/softoff.err" ] && [ ! -e "$roles/archive/softoff-handoff-archive-$today.md" ] \
+  && grep -q 'soft note one' "$roles/softoff.md" && grep -q 'soft note two' "$roles/softoff.md" \
+  && ! grep -q '^archived' <<< "$out" \
+  && ok "soft target unset: a write crossing a would-be target trims nothing, warns nothing" \
+  || bad "soft unset: rc=$rc out=$out err=$(cat "$home/softoff.err")"
+rm -f "$roles/softoff.md"
+soft_note "$roles/softhard.md" 300 "$d2" "$d1"
+pad_under_cap "$roles/softhard.md" 9990
+softhard_arch="$roles/archive/softhard-handoff-archive-$today.md"
+out=$("$CR" --note "crosses the hard cap $(printf '%0150d' 0)" --file "$roles/softhard.md"); rc=$?
+[ $rc = 0 ] && grep -q '^archived 1 oldest Handoff notes' <<< "$out" \
+  && grep -Eq '^## Moved by claude-role [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} \(oldest Handoff notes, verbatim, to fit the 10000 cap\)$' "$softhard_arch" \
+  && ! grep -q 'soft target' "$softhard_arch" && ! grep -q 'soft note one' "$roles/softhard.md" \
+  && grep -q 'soft note two' "$roles/softhard.md" \
+  && ok "soft target unset: a write crossing 10000 still trims at the cap (hard header, no soft header)" \
+  || bad "soft unset hard trim: rc=$rc out=$out arch=$(cat "$softhard_arch" 2>/dev/null)"
+rm -f "$roles/softhard.md" "$softhard_arch"
+
+# 20.2 Trim to the target (r2): knob=7000, fixture padded over it, a growing --note archives the
+# oldest stamped notes until the render is <= 7000, with the soft header and the existing out-msg.
+soft_note "$roles/softtrim.md" 300 "$d2" "$d1"
+pad_under_cap "$roles/softtrim.md" 7400
+softtrim_arch="$roles/archive/softtrim-handoff-archive-$today.md"
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "crosses the soft target $(printf '%0150d' 0)" --file "$roles/softtrim.md" 2>"$home/softtrim.err"); rc=$?
+softtrim_n=$(sed -n 's/^softtrim\.md: \([0-9]*\)\/10000 chars at session start.*/\1/p' <<< "$out")
+[ $rc = 0 ] && [ ! -s "$home/softtrim.err" ] \
+  && grep -qF "archived 2 oldest Handoff notes to archive/softtrim-handoff-archive-$today.md" <<< "$out" \
+  && [ -n "$softtrim_n" ] && [ "$softtrim_n" -le 7000 ] \
+  && grep -Eq '^## Moved by claude-role [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} \(oldest Handoff notes, verbatim, toward the soft target 7000\)$' "$softtrim_arch" \
+  && grep -q 'soft note one' "$softtrim_arch" && grep -q 'soft note two' "$softtrim_arch" \
+  && ! grep -q 'soft note one' "$roles/softtrim.md" && ! grep -q 'soft note two' "$roles/softtrim.md" \
+  && grep -q 'crosses the soft target' "$roles/softtrim.md" \
+  && ok "SYG_ROLE_SOFT_TARGET=7000: crossing write archives 2 oldest notes to <= 7000, soft header, no warning" \
+  || bad "soft trim: rc=$rc n=$softtrim_n out=$out err=$(cat "$home/softtrim.err") arch=$(cat "$softtrim_arch" 2>/dev/null)"
+rm -f "$roles/softtrim.md" "$softtrim_arch"
+
+# 20.3 Under the target untouched (r3): a write landing <= 7000 archives nothing and says nothing.
+soft_note "$roles/softunder.md" 300 "$d2" "$d1"
+pad_under_cap "$roles/softunder.md" 6500
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "lands under the soft target $(printf '%0150d' 0)" --file "$roles/softunder.md" 2>"$home/softunder.err"); rc=$?
+[ $rc = 0 ] && [ ! -s "$home/softunder.err" ] && [ ! -e "$roles/archive/softunder-handoff-archive-$today.md" ] \
+  && ! grep -q '^archived' <<< "$out" \
+  && grep -q 'soft note one' "$roles/softunder.md" && grep -q 'lands under the soft target' "$roles/softunder.md" \
+  && ok "SYG_ROLE_SOFT_TARGET=7000: a write landing under the target is untouched" \
+  || bad "soft under: rc=$rc out=$out err=$(cat "$home/softunder.err")"
+rm -f "$roles/softunder.md"
+
+# 20.4 No stamped notes left (r4): above the target with nothing to archive, the write lands with
+# ONE warning; above 10000 with the knob set, the hard refusal still fires.
+python3 - "$roles/softwarn.md" <<'PY'
+import sys
+open(sys.argv[1], "w").write(
+    '---\nrole: "Softwarn role"\nstatus: "busy"\n---\n\n'
+    f'## Charter\n{"x" * 400}\n\n'
+    '## Handoff\n- Curated bullet without a stamp stays\n\n'
+    '## Next\n- step\n'
+)
+PY
+pad_under_cap "$roles/softwarn.md" 7500
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "pushes past the target with no stamps $(printf '%0150d' 0)" --file "$roles/softwarn.md" 2>"$home/softwarn.err"); rc=$?
+[ $rc = 0 ] \
+  && grep -Eq '^claude-role: warning: softwarn\.md still renders [0-9]+/10000, above soft target 7000 \(no stamped Handoff notes left to archive\)$' "$home/softwarn.err" \
+  && [ "$(grep -c 'above soft target' "$home/softwarn.err")" = 1 ] \
+  && [ ! -e "$roles/archive/softwarn-handoff-archive-$today.md" ] \
+  && grep -q 'Curated bullet without a stamp stays' "$roles/softwarn.md" \
+  && grep -q 'pushes past the target with no stamps' "$roles/softwarn.md" \
+  && ok "no stamped notes: write lands above the target with exactly one soft warning" \
+  || bad "soft warn: rc=$rc out=$out err=$(cat "$home/softwarn.err")"
+rm -f "$roles/softwarn.md"
+# 20.4b Partial trim (driver row): notes exist but archiving ALL of them still leaves the render
+# above the target — the soft path commits what it archived (unlike the hard path's
+# all-or-nothing), the write lands, and the still-above-target warning fires once.
+soft_note "$roles/softpart.md" 475 "$d2" "$d1"
+pad_under_cap "$roles/softpart.md" 8900
+softpart_arch="$roles/archive/softpart-handoff-archive-$today.md"
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "crosses the target, notes cannot reach it $(printf '%0150d' 0)" --file "$roles/softpart.md" 2>"$home/softpart.err"); rc=$?
+[ $rc = 0 ] \
+  && grep -Eq '^claude-role: warning: softpart\.md still renders [0-9]+/10000, above soft target 7000 \(no stamped Handoff notes left to archive\)$' "$home/softpart.err" \
+  && [ "$(grep -c 'above soft target' "$home/softpart.err")" = 1 ] \
+  && grep -qF "archived 2 oldest Handoff notes to archive/softpart-handoff-archive-$today.md" <<< "$out" \
+  && grep -q 'soft note one' "$softpart_arch" && grep -q 'soft note two' "$softpart_arch" \
+  && ! grep -q 'soft note one' "$roles/softpart.md" && ! grep -q 'soft note two' "$roles/softpart.md" \
+  && grep -q 'crosses the target, notes cannot reach it' "$roles/softpart.md" \
+  && ok "partial trim: all notes archived, write lands above target with one warning" \
+  || bad "soft partial: rc=$rc out=$out err=$(cat "$home/softpart.err")"
+rm -f "$roles/softpart.md" "$softpart_arch"
+python3 - "$roles/softref.md" <<'PY'
+import sys
+open(sys.argv[1], "w").write(
+    '---\nrole: "Softref role"\nstatus: "busy"\n---\n\n'
+    f'## Charter\n{"x" * 400}\n\n'
+    '## Handoff\n- Curated bullet without a stamp stays\n\n'
+    '## Next\n- step\n'
+)
+PY
+pad_under_cap "$roles/softref.md" 9990
+err=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "$(printf '%0150d' 0)" --file "$roles/softref.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'refused, nothing written' <<< "$err" && [ ! -e "$roles/archive/softref-handoff-archive-$today.md" ] \
+  && ok "knob set: a write pushing above 10000 with no notes still refuses (hard path intact)" \
+  || bad "soft hard-refusal: rc=$rc err=$err"
+rm -f "$roles/softref.md"
+
+# 20.5 Knob validation (r5): non-numeric and at-cap values warn once and disable; 0 disables
+# silently; 7000 is active (a crossing write archives).
+for bad_soft in abc 20000; do
+    soft_note "$roles/softbad-$bad_soft.md" 300 "$d2" "$d1"
+    pad_under_cap "$roles/softbad-$bad_soft.md" 7500
+    out=$(SYG_ROLE_SOFT_TARGET="$bad_soft" "$CR" --note "grows past a would-be target $(printf '%0150d' 0)" --file "$roles/softbad-$bad_soft.md" 2>"$home/softbad-$bad_soft.err"); rc=$?
+    [ $rc = 0 ] && [ "$(grep -c 'claude-role: invalid SYG_ROLE_SOFT_TARGET' "$home/softbad-$bad_soft.err")" = 1 ] \
+      && ! grep -q 'above soft target' "$home/softbad-$bad_soft.err" \
+      && [ ! -e "$roles/archive/softbad-$bad_soft-handoff-archive-$today.md" ] \
+      && grep -q 'soft note one' "$roles/softbad-$bad_soft.md" \
+      && ok "SYG_ROLE_SOFT_TARGET=$bad_soft: warns once, disabled, no trim, no soft warning" \
+      || bad "soft bad '$bad_soft': rc=$rc err=$(cat "$home/softbad-$bad_soft.err")"
+done
+grep -qF "claude-role: invalid SYG_ROLE_SOFT_TARGET 'abc'; disabled" "$home/softbad-abc.err" \
+  && ok "non-numeric soft value warning names the value (disabled)" || bad "soft abc warning: $(cat "$home/softbad-abc.err")"
+grep -qF 'claude-role: invalid SYG_ROLE_SOFT_TARGET 20000; at or above the 10000-char hard cap, disabled' "$home/softbad-20000.err" \
+  && ok "at-cap soft value warning names the value and the 10000 cap" || bad "soft 20000 warning: $(cat "$home/softbad-20000.err")"
+rm -f "$roles"/softbad-*.md
+soft_note "$roles/softzero.md" 300 "$d2" "$d1"
+pad_under_cap "$roles/softzero.md" 7500
+out=$(SYG_ROLE_SOFT_TARGET=0 "$CR" --note "grows past a would-be target $(printf '%0150d' 0)" --file "$roles/softzero.md" 2>"$home/softzero.err"); rc=$?
+[ $rc = 0 ] && [ ! -s "$home/softzero.err" ] && [ ! -e "$roles/archive/softzero-handoff-archive-$today.md" ] \
+  && grep -q 'soft note one' "$roles/softzero.md" \
+  && ok "SYG_ROLE_SOFT_TARGET=0: disabled silently (no warning, no trim)" \
+  || bad "soft zero: rc=$rc err=$(cat "$home/softzero.err")"
+rm -f "$roles/softzero.md"
+python3 - "$roles/softlive.md" "$d2" <<'PY'
+import sys
+path, d2 = sys.argv[1:3]
+open(path, "w").write(
+    '---\nrole: "Softlive role"\nstatus: "busy"\n---\n\n'
+    f'## Charter\n{"x" * 400}\n\n'
+    '## Handoff\n'
+    f'- **{d2} 09:00:** soft live note {"a" * 500}\n\n'
+    '## Next\n- step\n'
+)
+PY
+pad_under_cap "$roles/softlive.md" 7200
+softlive_arch="$roles/archive/softlive-handoff-archive-$today.md"
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "proves the knob is live $(printf '%0150d' 0)" --file "$roles/softlive.md" 2>"$home/softlive.err"); rc=$?
+[ $rc = 0 ] && [ ! -s "$home/softlive.err" ] && grep -q '^archived 1 oldest Handoff notes' <<< "$out" \
+  && [ -e "$softlive_arch" ] \
+  && ok "SYG_ROLE_SOFT_TARGET=7000: the knob is active (a crossing write archives)" \
+  || bad "soft live: rc=$rc out=$out err=$(cat "$home/softlive.err")"
+rm -f "$roles/softlive.md" "$softlive_arch"
+
+# 20.6 Growth guard (r6): re-setting an identical status above the target does not grow the render,
+# so nothing trims and no warning prints.
+soft_now=$(date '+%F %H:%M')
+python3 - "$roles/softstill.md" "$soft_now" "$d2" "$d1" <<'PY'
+import sys
+path, now, d2, d1 = sys.argv[1:5]
+open(path, "w").write(
+    f'---\nrole: "Softstill role"\nstatus: "steady"\nupdated: {now}\nstatus_at: {now}\n---\n\n'
+    f'## Charter\n{"x" * 400}\n\n'
+    '## Handoff\n'
+    f'- **{d2} 09:00:** soft still note one {"a" * 300}\n'
+    f'- **{d1} 10:00:** soft still note two {"b" * 300}\n\n'
+    '## Next\n- step\n'
+)
+PY
+pad_under_cap "$roles/softstill.md" 7500
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --set status="steady" --file "$roles/softstill.md" 2>"$home/softstill.err"); rc=$?
+[ $rc = 0 ] && [ ! -s "$home/softstill.err" ] && [ ! -e "$roles/archive/softstill-handoff-archive-$today.md" ] \
+  && ! grep -q '^archived' <<< "$out" \
+  && grep -q 'soft still note one' "$roles/softstill.md" && grep -q 'soft still note two' "$roles/softstill.md" \
+  && ok "growth guard: an identical status above the target trims nothing, warns nothing" \
+  || bad "soft growth guard: rc=$rc out=$out err=$(cat "$home/softstill.err")"
+rm -f "$roles/softstill.md"
+
+# 20.7 Refusal preserved under the knob (H1 regression): with the knob set, an already-over-cap
+# file whose single stamped note cannot reach the cap used to land silently above the cap — the
+# soft trim shrank new_size, and the hard-cap predicate recomputed its growth half from the
+# shrunk size, so the refusal skipped. The growth half is now captured before the soft trim
+# (hard_growth), so the write is refused, nothing lands, nothing archives, byte-identical file.
+python3 - "$roles/softcap.md" "$d2" <<'PY'
+import sys
+path, d2 = sys.argv[1:3]
+open(path, "w").write(
+    '---\nrole: "Softcap role"\nstatus: "busy"\n---\n\n'
+    '## Charter\n' + 'x' * 9000 + '\n\n'
+    '## Handoff\n'
+    f'- **{d2} 09:00:** soft cap note ' + 'a' * 300 + '\n\n'
+    '## Next\n- step\n'
+)
+PY
+cp "$roles/softcap.md" "$home/softcap-before.md"
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "grows an already-over-cap file $(printf '%0150d' 0)" --file "$roles/softcap.md" 2>"$home/softcap.err"); rc=$?
+[ $rc = 1 ] \
+  && grep -q 'refused, nothing written' "$home/softcap.err" \
+  && cmp -s "$home/softcap-before.md" "$roles/softcap.md" \
+  && [ ! -e "$roles/archive/softcap-handoff-archive-$today.md" ] \
+  && [ -z "$out" ] \
+  && ok "over-cap file + knob: soft trim cannot turn the refusal into a silent above-cap write" \
+  || bad "soft refusal preserve: rc=$rc out=$out err=$(cat "$home/softcap.err")"
+rm -f "$roles/softcap.md" "$home/softcap-before.md"
 
 echo "claude-role-archive probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

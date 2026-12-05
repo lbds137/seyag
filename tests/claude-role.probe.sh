@@ -17,7 +17,7 @@ bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
 unset CLAUDE_PID CLAUDE_ROLE_HEADLESS CLAUDE_ROLE_TASK CLAUDE_ROLE_NOW_EPOCH XDG_DATA_HOME \
       SYG_ROLE_CONTEXT_LINE SYG_ROLE_PREAMBLE_FILE SYG_NEEDS_OWNER_SECTION SYG_IN_PERSON_SECTION \
       SYG_ROLE_CONTEXT_CMD SYG_ROUTE_SHOW_CMD SYG_ROLE_HEADLESS_ROUTES SYG_ROLE_HEADLESS SYG_ROLE_TASK \
-      SYG_ROLE_NOW_EPOCH SYG_ROLE_NOTE_MAX_AGE_DAYS SYG_ROLE_WORKER_BRANCHES
+      SYG_ROLE_NOW_EPOCH SYG_ROLE_NOTE_MAX_AGE_DAYS SYG_ROLE_SOFT_TARGET SYG_ROLE_WORKER_BRANCHES
 export SYG_CONFIG=0
 
 home=$(mktemp -d "${TMPDIR:-/tmp}/claude-role-probe.XXXXXX")
@@ -604,6 +604,13 @@ rm "$roles/kappa.md" "$roles/lambda.md" "$roles/mu.md"
 out=$(echo '{"source":"clear","cwd":"'"$home"'/Projects/alpha"}' | "$CR")
 grep -qF 'comes from `date`, never a guess' <<< "$out" && ok "hook text keeps \`date\` literal" || bad "hook text: $(grep -F 'comes from' <<< "$out")"
 grep -qF '"## Needs Owner"' <<< "$out" && ok "hook text names the Needs Owner section" || bad "hook text lacks Needs Owner"
+# Carried low #526(3): the built-in preamble no longer spells the note-age default inline (session-start
+# chars); the knob name stays in the text, and usage/knobs docs keep documenting the default.
+grep -qF 'older than `$SYG_ROLE_NOTE_MAX_AGE_DAYS` days, or the oldest stamped notes past the limit' <<< "$out" \
+  && ! grep -qF '(default 7)' <<< "$out" \
+  && ok "preamble names the note-age knob without the (default 7) parenthetical" || bad "preamble default 7: $(grep -F 'NOTE_MAX_AGE' <<< "$out")"
+grep -qF 'days (default 7; 0 or empty disables)' <<< "$("$CR" --help)" \
+  && ok "--help keeps documenting the note-age default 7" || bad "--help default 7 missing"
 # A headless run (a launcher sets SYG_ROLE_HEADLESS=1) in a role's folder gets no role identity:
 # a worker in a repo worktree was told it was that repo's session and trimmed its role file.
 out=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/alpha"}' | SYG_ROLE_CONTEXT_LINE='[Ctx] machine line' SYG_ROLE_HEADLESS=1 "$CR")
