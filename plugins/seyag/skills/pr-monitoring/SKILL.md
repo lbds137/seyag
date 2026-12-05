@@ -18,7 +18,7 @@ findings).
 - **Opening a PR:** `pr-open` (plugin bin) runs the preflight chain — the
   upstream-submission-guard --check, the session-link and private-term
   scans, and the body ref gate — creates the PR, and prints the arm line.
-- **The pre-PR fold, before `pr-open`** (owner ruling 2026-11-26): check
+- **The pre-PR fold, before pushing** (owner ruling 2026-11-26): check
   the tracking surface and the main checkout's carried-lows file (settings env `SYG_CARRIED_LOWS_FILE`, default `docs/local/next-pr-lows.md`) for low items
   in the same files or area this PR touches and fold the easy ones in,
   under core.md § Fix what you touch's constraints. A carried low folds
@@ -26,14 +26,18 @@ findings).
 - **Verify the push landed first** (the `-> <branch>` ref-update line, or
   `git status -sb` showing the branch in sync with its upstream) — a watcher
   armed on a push that never landed reports a stale run as fresh.
-- **One Monitor per PR: `TaskStop` this PR's previous watcher before arming a
-  new one** (a release PR alongside a feature PR keeps one each). The review
-  fetch is not SHA-pinned, so a stale watcher reports current state under an
-  older push's label. **If the task id is gone** (compaction): `TaskList`
-  cannot enumerate monitors, so `TaskStop` the `task-id` carried by the next
-  event that fires for a PR already reported at this SHA.
+- **One watcher per PR: stop this PR's previous watcher (`TaskStop` in Claude
+  Code, or the harness's background-task manager, e.g. `manage_task` `kill`)
+  before arming a new one** (a release PR alongside a feature PR keeps one
+  each). The review fetch is not SHA-pinned, so a stale watcher reports
+  current state under an older push's label. **If the task id is gone**
+  (compaction): `TaskList` cannot enumerate Claude Code monitors, so
+  `TaskStop` the `task-id` carried by the next event that fires for a PR
+  already reported at this SHA.
 - **Arm command.** The `pr-monitor-reminder` hook output is the canonical
-  template (`Monitor` when available, or a background `Bash` task otherwise).
+  template (`Monitor` when available, or a background shell task with
+  completion notification — e.g. a background `Bash` task or `run_command`
+  with async wait — otherwise).
   Run `pr-ci-wait` from a checkout that holds the branch and survives the
   unit, keeping the command substitution unresolved — never transcribe or
   hand-extend a SHA:
@@ -63,8 +67,14 @@ cd '<toplevel>' && pr-ci-wait <N> --sha $(git rev-parse 'refs/heads/<branch>')
   job under `$SYG_LONG_JOB_CMD`, a test suite) follows the scheduled-tick
   bullet in `seyag:delegation` § Concurrency and economy, which bans
   hand-written `Monitor` loops.
+- **Other harnesses (without `Monitor` / `TaskStop` / `PushNotification`):**
+  run the same `pr-ci-wait` arm command as a background shell command with
+  completion notification (e.g. `run_command` with async wait), stop a
+  superseded watcher through the harness's background-task manager (e.g.
+  `manage_task` `kill`) instead of `TaskStop`, and omit `PushNotification`
+  where the toolset lacks one.
 
-## When the Monitor fires
+## When the Monitor (or background watcher) fires
 
 `"Monitor script failed (exit 1)"` can be cosmetic: `pr-ci-wait` exits 1 on
 every non-`CI_COMPLETE` sentinel, and a standalone `gh pr checks` exits
@@ -88,7 +98,7 @@ stop after step 1 even if every check is green:
 | `CI_GATE_STARTUP_FAILURE` | A workflow died before dispatch (`startup_failure`) or failed with zero jobs; either is invisible in `gh pr checks`. | Run `gh run rerun <run-id>`, then re-arm; a zero-job failure that repeats points at the workflow file (check the run page). |
 | `CI_GATE_REVIEW_MISSING` | CI settled, but no review workflow run appeared within the 5-min grace window. | Re-query the run list; if still absent, the workflow never dispatched (`gh run rerun` has nothing to rerun and re-pushing is not a reliable lever) — check its `on:` filter against the PR event. |
 | `CI_GATE_AUTOMERGE_SKIPPED` | CI is green and the review run is green, but the review run's automerge job (`SYG_CI_AUTOMERGE_JOB`) was skipped on an open non-draft PR authored by the authenticated gh user, so it will not merge itself. | Re-trigger with `gh pr close <N> && gh pr reopen <N>` and re-arm; never merge by hand over the gate. |
-| _(none printed)_ | The Monitor's own 30-min `timeout_ms` killed the process first. | Re-arm. |
+| _(none printed)_ | The watcher's own timeout (e.g. Monitor's 30-min `timeout_ms`) killed the process first. | Re-arm. |
 
    When CI is complete with no automerge job, the output also carries the
    merge gate's own block (the latest review, after a `🔓 priming the merge
@@ -148,7 +158,7 @@ gh api "repos/{owner}/{repo}/actions/runs?head_sha=$(gh pr view <N> --json headR
    **Read every `###` section of each review body — do not rely on the
    trailing Summary** — and every `claude[bot]` entry when there are several.
    If CI fails or CodeQL flags a new alert, surface it via
-   `PushNotification`. Applying feedback is `seyag:review-response`'s job:
+   `PushNotification` (where the harness provides one). Applying feedback is `seyag:review-response`'s job:
    **invoke `/review-response` (`seyag:review-response`) first, before
    touching anything**.
 
@@ -175,7 +185,7 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
   sitting on the branch after a local review.
 - **Merge gate is green-only.** Every check must be green before
   `gh pr merge`, release PRs included; infrastructure-shaped failures get
-  `gh run rerun <run-id> --failed` and a re-armed Monitor, never a merge
+  `gh run rerun <run-id> --failed` and a re-armed watcher, never a merge
   through red. A check that cannot be rerun (some default-setup scans) needs
   a fresh event: amend the single unmerged commit or push a content-free
   trigger commit, then re-arm.
