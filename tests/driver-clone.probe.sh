@@ -60,6 +60,8 @@ done
 grep -q 'authoritative in widget.md' "$f" && ok "Charter points at the split in widget.md" || bad "Charter pointer: $(grep -A1 '## Charter' "$f")"
 grep -qF 'seyag skills/delegation § "Parallel work: three tiers", tier 3' "$f" && ok "Charter keeps the delegation skill pointer" || bad "delegation pointer: $(grep -A1 '## Charter' "$f")"
 grep -qF 'never as an edit, unless that lane is parked' "$f" && ok "Charter carries the parked-lane exception" || bad "parked exception: $(grep -A1 '## Charter' "$f")"
+grep -qF 'goes to that lane by peer message, never as an edit' "$f" && grep -qF 'ask Widget by peer message before any edit.' "$f" && ! grep -qF 'SendMessage' "$f" \
+  && ok "Charter and Next use harness-neutral peer message wording (no SendMessage)" || bad "peer message wording: $(cat "$f")"
 grep -qE '^  updated: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$' "$f" && ok "updated is stamped" || bad "updated: $(grep updated "$f")"
 grep -qF 'new lane of Widget:' "$f" && ok "names set: the short name comes from the table" || bad "status line: $(grep status "$f")"
 [ "$(grep -c "^widget-b	Widget B$" "$N")" = 1 ] && ok "one names row widget-b → Widget B" || bad "names: $(cat "$N")"

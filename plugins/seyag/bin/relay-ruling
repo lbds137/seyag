@@ -5,7 +5,7 @@ Usage:
   relay-ruling --to SESSION --quote TEXT [--peer] [--supersedes TEXT]
                [--run CMD --in SESSION (--cwd DIR | --any-cwd)] [--transcript FILE]
 
-When to run it: before any SendMessage that carries the owner's words or a ruling of theirs, and
+When to run it: before any peer message that carries the owner's words or a ruling of theirs, and
 before forwarding one a peer relayed to you. Paste its stdout into the message as printed. The
 header names the owner by SYG_OWNER_NAME (default "The owner").
 
@@ -24,7 +24,7 @@ header names the owner by SYG_OWNER_NAME (default "The owner").
                     git SHA or UUID is fine), and every literal command word (after ; & && | ||, past VAR=
                     prefixes and redirections) found by the owner's login shell in one `bash -lc` call: a
                     typo guard, not a safety check. The printed line is `cd DIR && eval CMD`, each part
-                    shell-quoted when needed (e.g. `eval 'ls -la'`), so the command runs only in DIR whatever
+                    shell-quoted when needed (e.g. `eval 'ls -la'`), so the command starts in DIR whatever
                     operators it holds. The relay then says it is
                     not their consent and the recipient puts the line in its needs-owner section (named by
                     SYG_NEEDS_OWNER_SECTION, default "Needs Owner"); a second block on
@@ -33,19 +33,25 @@ header names the owner by SYG_OWNER_NAME (default "The owner").
   --cwd DIR         with --run: the directory the command runs in: absolute, an existing directory here
   --any-cwd         with --run: print the command as given, with no directory (it runs in whatever
                     directory that session is in; say so only when that is fine)
-  --transcript FILE the transcript to search (default: this session's, found from
-                    CLAUDE_CODE_SESSION_ID under CLAUDE_PROJECTS_DIR, else ${CLAUDE_CONFIG_DIR:-~/.claude}/projects)
+  --transcript FILE the transcript to search (default: this session's, found from SYG_SESSION_ID,
+                    else CLAUDE_CODE_SESSION_ID under CLAUDE_PROJECTS_DIR or ${CLAUDE_CONFIG_DIR:-~/.claude}/projects,
+                    else ANTIGRAVITY_CONVERSATION_ID under SYG_AGY_BRAIN_DIR or ${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/brain)
 
-The owner's turns are transcript entries with origin.kind "human"; a queued turn is stamped with the time
-they sent it (its enqueue entry), not when it was dequeued. A peer message is origin.kind "peer",
-delivered as a user entry or, mid-turn, as a queued_command attachment; a subagent's hand-back
-(also "peer", with handback) never counts. The owner's AskUserQuestion answers count as their words too
-(a result whose tool_use_id is an AskUserQuestion call of this session), stamped when the answer
-was logged: the picked label or their free-text "Other" answer, quoted whole (one label of a
-multi-select, or all of them joined by "; "), and any note they added, quoted like a turn. The relay
-says they picked it (or wrote it in a note) and prints each question it answers. Summaries, other
-tool results, task notifications and cron prompts never match. When the quote matches several
-turns or answers, the latest is used and the count is printed (turns and answers counted apart).
+The owner's turns in Claude Code transcripts are entries with origin.kind "human"; a queued turn is
+stamped with the time they sent it (its enqueue entry), not when it was dequeued. A peer message is
+origin.kind "peer", delivered as a user entry or, mid-turn, as a queued_command attachment; a
+subagent's hand-back (also "peer", with handback) never counts. The owner's AskUserQuestion answers
+count as their words too (a result whose tool_use_id is an AskUserQuestion call of this session),
+stamped when the answer was logged: the picked label or their free-text "Other" answer, quoted whole
+(one label of a multi-select, or all of them joined by "; "), and any note they added, quoted like a
+turn. In Antigravity (agy) transcripts (transcript_full.jsonl or transcript.jsonl), owner turns are
+USER_INPUT entries (source "USER_EXPLICIT", <USER_REQUEST> body, excluding [PEER MAIL wakeup nudges);
+ask_question calls (PLANNER_RESPONSE) and their GENERIC A1: results count like AskUserQuestion
+answers; peer messages are <peer_message> blocks preceded by [Cross-session message from ...] in
+SYSTEM_MESSAGE entries. The relay says they picked it (or wrote it in a note) and prints each question
+it answers. Summaries, other tool results, task notifications and cron prompts never match. When the
+quote matches several turns or answers, the latest is used and the count is printed (turns and answers
+counted apart).
 Exit codes: 0 relay printed, 2 usage error or an unusable --run, 3 quote not found, 4 no transcript.
 SYG_RELAY_RULING_SHELL_TIMEOUT (seconds, default 20) is a test seam for the login-shell wait.
 """
@@ -79,6 +85,17 @@ ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=")
 FROM_NAME = re.compile(r'<cross-session-message[^>]*\bfrom-name="([^"]*)"')
 FROM_ADDR = re.compile(r'<cross-session-message[^>]*\bfrom="([^"]*)"')
 PEER_WRAP = re.compile(r"^Another Claude session sent a message:\s*|</?cross-session-message[^>]*>")
+SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+AGY_A1_RE = re.compile(r"^A1:\s*")
+AGY_ANS_LINE_RE = re.compile(r"^A(\d+):\s*(.*)")
+AGY_PEER_RE = re.compile(
+    r"(?:^|\n)\[Cross-session message from\s+([^\]\r\n]+)\]\r?\n<peer_message>\s*(.*?)\s*</peer_message>",
+    re.S,
+)
+AGY_PEER_HDR_ISO_RE = re.compile(
+    r"^(?P<sender>.+?)\s+at\s+(?P<ts>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)(?:\s|[,;—–(]|$)"
+)
+AGY_PEER_HDR_FALLBACK_RE = re.compile(r"^(?P<sender>.+?)\s+at\s+(?P<ts>\d\S*)(?:\s|$)")
 # Characters that would break a one-line value (a printed line or a forged header line).
 LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 
@@ -114,19 +131,83 @@ def entry_text(e):
     return ""
 
 
+def validate_sid(sid, env_name):
+    if not SID_RE.fullmatch(sid):
+        die(f"invalid {env_name} (expected 1-128 characters of A-Za-z0-9_-); pass --transcript FILE", 4)
+    return sid
+
+
+def agy_brain_dir():
+    d = os.environ.get("SYG_AGY_BRAIN_DIR")
+    if d:
+        return d
+    app_data = os.environ.get("ANTIGRAVITY_APP_DATA_DIR") or os.path.join(
+        os.path.expanduser("~"), ".gemini", "antigravity-cli"
+    )
+    return os.path.join(app_data, "brain")
+
+
+def find_agy_transcript(cid):
+    logs_dir = os.path.join(agy_brain_dir(), cid, ".system_generated", "logs")
+    for name in ("transcript_full.jsonl", "transcript.jsonl"):
+        candidate = os.path.join(logs_dir, name)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def find_claude_transcript(sid):
+    root = os.environ.get("CLAUDE_PROJECTS_DIR") or os.path.join(
+        os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects"
+    )
+    return glob.glob(os.path.join(glob.escape(root), "*", f"{glob.escape(sid)}.jsonl"))
+
+
+def agy_cid_from_path(path):
+    parts = os.path.abspath(path).split(os.sep)
+    if (
+        len(parts) >= 4
+        and parts[-1] in ("transcript.jsonl", "transcript_full.jsonl")
+        and parts[-2] == "logs"
+        and parts[-3] == ".system_generated"
+        and SID_RE.fullmatch(parts[-4])
+    ):
+        return parts[-4]
+    return ""
+
+
 def find_transcript(path):
     if path:
         if not os.path.isfile(path):
             die(f"no transcript at {path}", 4)
         return path
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    if not sid:
-        die("CLAUDE_CODE_SESSION_ID is not set; pass --transcript FILE", 4)
-    root = os.environ.get("CLAUDE_PROJECTS_DIR") or os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
-    hits = glob.glob(os.path.join(glob.escape(root), "*", f"{glob.escape(sid)}.jsonl"))
-    if len(hits) != 1:
-        die(f"found {len(hits)} transcripts for session {sid[:8]}; pass --transcript FILE", 4)
-    return hits[0]
+    syg_sid = os.environ.get("SYG_SESSION_ID", "")
+    if syg_sid:
+        validate_sid(syg_sid, "SYG_SESSION_ID")
+        hits = find_claude_transcript(syg_sid)
+        if len(hits) == 1:
+            return hits[0]
+        if len(hits) > 1:
+            die(f"found {len(hits)} transcripts for session {syg_sid[:8]}; pass --transcript FILE", 4)
+        agy_hit = find_agy_transcript(syg_sid)
+        if agy_hit:
+            return agy_hit
+        die(f"found 0 transcripts for session {syg_sid[:8]}; pass --transcript FILE", 4)
+    cc_sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if cc_sid:
+        validate_sid(cc_sid, "CLAUDE_CODE_SESSION_ID")
+        hits = find_claude_transcript(cc_sid)
+        if len(hits) != 1:
+            die(f"found {len(hits)} transcripts for session {cc_sid[:8]}; pass --transcript FILE", 4)
+        return hits[0]
+    agy_cid = os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "")
+    if agy_cid:
+        validate_sid(agy_cid, "ANTIGRAVITY_CONVERSATION_ID")
+        agy_hit = find_agy_transcript(agy_cid)
+        if agy_hit:
+            return agy_hit
+        die(f"found 0 transcripts for conversation {agy_cid[:8]}; pass --transcript FILE", 4)
+    die("no session id set (SYG_SESSION_ID, CLAUDE_CODE_SESSION_ID, or ANTIGRAVITY_CONVERSATION_ID); pass --transcript FILE", 4)
 
 
 def quote_pattern(q):
@@ -208,14 +289,118 @@ def answers(e, asked):
     return out
 
 
+def extract_agy_user_body(raw):
+    start = raw.find("<USER_REQUEST>")
+    if start != -1:
+        end = raw.rfind("</USER_REQUEST>")
+        if end > start:
+            return raw[start + len("<USER_REQUEST>"):end].strip()
+        if raw.lstrip().startswith("<USER_REQUEST>"):
+            raw = raw[start + len("<USER_REQUEST>"):]
+    meta = raw.find("<ADDITIONAL_METADATA>")
+    if meta != -1:
+        raw = raw[:meta]
+    return raw.strip()
+
+
+def agy_ask_calls(e):
+    """Question lists from ask_question tool calls in an agy PLANNER_RESPONSE entry."""
+    if e.get("type") != "PLANNER_RESPONSE":
+        return []
+    tcs = e.get("tool_calls")
+    if not isinstance(tcs, list):
+        return []
+    out = []
+    for tc in tcs:
+        if not isinstance(tc, dict) or tc.get("name") != "ask_question":
+            continue
+        args = tc.get("args")
+        if not isinstance(args, dict):
+            continue
+        qs = args.get("questions")
+        if isinstance(qs, str):
+            try:
+                qs = json.loads(qs)
+            except ValueError:
+                continue
+        if not isinstance(qs, list):
+            continue
+        parsed = [
+            (
+                q["question"],
+                q["options"] if isinstance(q.get("options"), list) else [],
+                bool(q.get("is_multi_select")),
+            )
+            for q in qs
+            if isinstance(q, dict) and isinstance(q.get("question"), str)
+        ]
+        if parsed:
+            out.append(parsed)
+    return out
+
+
+def parse_agy_ask_result(content):
+    """If content is an agy ask_question GENERIC result, return (completed_at, [(k, ans_text), ...]), else None."""
+    lines = content.splitlines()
+    created_at = ""
+    completed_at = ""
+    idx = 0
+    while idx < len(lines):
+        ln = lines[idx]
+        if AGY_A1_RE.match(ln):
+            break
+        if ln.strip() == "":
+            idx += 1
+        elif ln.startswith("Created At:"):
+            created_at = ln[len("Created At:"):].strip()
+            idx += 1
+        elif ln.startswith("Completed At:"):
+            completed_at = ln[len("Completed At:"):].strip()
+            idx += 1
+        else:
+            return None
+    else:
+        return None
+    if not created_at or not completed_at:
+        return None
+    entries = []
+    cur_k = None
+    cur_lines = []
+    for ln in lines[idx:]:
+        m = AGY_ANS_LINE_RE.match(ln)
+        if m:
+            if cur_k is not None:
+                entries.append((cur_k, "\n".join(cur_lines).strip()))
+            cur_k = int(m.group(1))
+            cur_lines = [m.group(2)]
+        elif cur_k is not None:
+            cur_lines.append(ln)
+    if cur_k is not None:
+        entries.append((cur_k, "\n".join(cur_lines).strip()))
+    return completed_at, entries
+
+
+def parse_agy_peer_header(hdr):
+    hdr = squash(hdr)
+    m = AGY_PEER_HDR_ISO_RE.match(hdr)
+    if m:
+        return squash(m.group("sender")), squash(m.group("ts"))
+    m = AGY_PEER_HDR_FALLBACK_RE.match(hdr)
+    if m:
+        return squash(m.group("sender")), squash(m.group("ts").rstrip(",;"))
+    return hdr, ""
+
+
 def matches(path, want_kind, quote):
     """Hits in file order: (ts, body, sessionId, sender, asked); asked is None for a turn or message,
-    else (how, [questions]) for one answer entry ("picked" if any pick in it matched, else "noted")."""
+    else (how, [questions], tool_name) for one answer entry ("picked" if any pick in it matched, else "noted")."""
     sq = squash(quote)
     pat = quote_pattern(sq)
     out = []
     asked = set()
     enqueued = {}  # squashed text -> when it was sent; a queued turn's own entry is stamped when dequeued
+    agy_sid = agy_cid_from_path(path)
+    pending_agy_asks = []
     try:
         fh = open(path, encoding="utf-8", errors="replace")
     except OSError as err:
@@ -228,7 +413,8 @@ def matches(path, want_kind, quote):
                 continue
             if not isinstance(e, dict):
                 continue
-            if e.get("type") == "queue-operation" and isinstance(e.get("content"), str):
+            t = e.get("type")
+            if t == "queue-operation" and isinstance(e.get("content"), str):
                 # Per-text FIFO: enqueue appends; remove (a queued message that never became a turn)
                 # drops the oldest; a queued turn pops the oldest below.
                 k = squash(e["content"])
@@ -236,6 +422,62 @@ def matches(path, want_kind, quote):
                     enqueued.setdefault(k, []).append(str_or_empty(e.get("timestamp")))
                 elif e.get("operation") == "remove" and enqueued.get(k):
                     enqueued[k].pop(0)
+                continue
+            if t == "USER_INPUT":
+                pending_agy_asks.clear()
+                if want_kind == "human" and e.get("source") == "USER_EXPLICIT":
+                    body = extract_agy_user_body(str_or_empty(e.get("content")))
+                    sb = squash(body)
+                    if sb and sb not in SYNTHETIC_HUMAN and not body.lstrip().startswith("[PEER MAIL"):
+                        if pat.search(sb):
+                            out.append((str_or_empty(e.get("created_at")), sb, agy_sid, None, None))
+                continue
+            if t == "PLANNER_RESPONSE":
+                pending_agy_asks = agy_ask_calls(e) if want_kind == "human" else []
+                continue
+            if t == "GENERIC":
+                if want_kind == "human" and pending_agy_asks:
+                    parsed = parse_agy_ask_result(str_or_empty(e.get("content")))
+                    if parsed is not None:
+                        completed_at, ans_entries = parsed
+                        q_list = pending_agy_asks[0]
+                        if (
+                            ans_entries
+                            and ans_entries[0][0] == 1
+                            and all(1 <= k <= len(q_list) for k, _ in ans_entries)
+                        ):
+                            pending_agy_asks.pop(0)
+                            ans_ts = completed_at or str_or_empty(e.get("created_at"))
+                            matched = []
+                            for k, ans_val in ans_entries:
+                                if not ans_val or ans_val == "User Skipped":
+                                    continue
+                                q_text, opts, is_multi = q_list[k - 1]
+                                ans_sq = squash(ans_val)
+                                labels = {ans_sq}
+                                if is_multi and opts:
+                                    opt_set = {squash(o) for o in opts if isinstance(o, str)}
+                                    for sep in ("; ", ", "):
+                                        if sep in ans_val:
+                                            parts = [squash(p) for p in ans_val.split(sep)]
+                                            if parts and all(p in opt_set for p in parts):
+                                                labels.update(parts)
+                                                break
+                                if sq in labels:
+                                    matched.append((squash(q_text), ans_sq))
+                            if matched:
+                                out.append((ans_ts, None, agy_sid, None, ("picked", matched, "ask_question")))
+                continue
+            if t == "SYSTEM_MESSAGE":
+                if want_kind == "peer":
+                    content = str_or_empty(e.get("content"))
+                    fallback_ts = squash(str_or_empty(e.get("created_at")))
+                    for m in AGY_PEER_RE.finditer(content):
+                        sender, hdr_ts = parse_agy_peer_header(m.group(1))
+                        body = m.group(2).replace(r"<\/peer_message>", "</peer_message>")
+                        sb = squash(body)
+                        if sb and pat.search(sb):
+                            out.append((hdr_ts or fallback_ts, sb, agy_sid, sender or None, None))
                 continue
             if want_kind == "human":
                 asked.update(asked_ids(e))
@@ -248,7 +490,7 @@ def matches(path, want_kind, quote):
                     # questions can match one quote with different whole answers).
                     how = "picked" if any(g[0] == "picked" for g in got) else "noted"
                     out.append((str_or_empty(e.get("timestamp")), None, str_or_empty(e.get("sessionId")), None,
-                                (how, [(g[1], g[2]) for g in got if g[0] == how])))
+                                (how, [(g[1], g[2]) for g in got if g[0] == how], "AskUserQuestion")))
             c = candidates(e)
             if not c:
                 continue
@@ -322,7 +564,9 @@ def check_run(cmd, cwd, any_cwd):
     if secret_shaped(cmd):
         die("--run holds a secret-shaped token (32+ key characters); never put a secret in a ! line")
     # A hint only: a cd in the command never decides the directory, so the old form is refused, not parsed.
-    if not any_cwd and re.match(r"cd\s", cmd):
+    if re.match(r"cd\s", cmd):
+        if any_cwd:
+            die("--run starts with cd; use --cwd DIR instead of --any-cwd and drop the cd")
         if cwd is not None and re.match(r"cd\s+/", cmd):
             die("--run starts with cd; --cwd already sets the directory, so drop the cd")
         if cwd is not None:
@@ -492,7 +736,9 @@ def main(argv):
         many = f"; {'picked or noted' if n_ans else 'said'} {len(hits)} times, latest shown"
     else:
         times = "once" if n_said == 1 else f"{n_said} times"
-        many = f"; said {times} and in {n_ans} AskUserQuestion answer{'s' if n_ans > 1 else ''}, latest shown"
+        ans_tools = {h[4][2] for h in hits if h[4]}
+        ans_label = next(iter(ans_tools)) if len(ans_tools) == 1 else "AskUserQuestion/ask_question"
+        many = f"; said {times} and in {n_ans} {ans_label} answer{'s' if n_ans > 1 else ''}, latest shown"
     quote = squash(opts["--quote"])
     owner = os.environ.get("SYG_OWNER_NAME") or "The owner"
     needs = os.environ.get("SYG_NEEDS_OWNER_SECTION") or "Needs Owner"
@@ -503,7 +749,7 @@ def main(argv):
                      f"received in {src}{many}):")
     elif asked:
         what = "picked" if asked[0] == "picked" else "wrote in a note on their answer"
-        lines.append(f"{owner} {what} ({local_time(ts)}, answering an AskUserQuestion in {src}{many}):")
+        lines.append(f"{owner} {what} ({local_time(ts)}, answering an {asked[2]} in {src}{many}):")
     else:
         lines.append(f"{owner} said ({local_time(ts)}, in {src}{many}):")
     if asked:

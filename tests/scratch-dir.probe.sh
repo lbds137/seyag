@@ -13,7 +13,8 @@ bad() { echo "FAIL: $1"; fail=1; }
 sd() { # $1 job dir, $2 session id, $3 scratch root, rest: args
   local j=$1 s=$2 r=$3
   shift 3
-  SYG_CONFIG=0 CLAUDE_JOB_DIR="$j" CLAUDE_CODE_SESSION_ID="$s" SYG_SCRATCH_ROOT="$r" "$SD" "$@"
+  env -u SYG_SESSION_ID -u ANTIGRAVITY_CONVERSATION_ID \
+    SYG_CONFIG=0 CLAUDE_JOB_DIR="$j" CLAUDE_CODE_SESSION_ID="$s" SYG_SCRATCH_ROOT="$r" "$SD" "$@"
 }
 mode() { stat -c %a "$1"; }
 
@@ -54,7 +55,7 @@ out=$(sd "" sess-1 "$R" --help 2>&1); [ $? = 0 ] && case "$out" in 'scratch-dir 
   && ok "--help prints the whole usage header" || bad "--help: $out"
 for s in '' 'bad sid' 'a/b' '..' "$(printf 'x%.0s' $(seq 129))"; do
   msg=$(sd "" "$s" "$T/r1" 2>&1); rc=$?
-  [ $rc = 1 ] && [ "$msg" = "scratch-dir: no usable session id (CLAUDE_CODE_SESSION_ID)" ] && [ ! -e "$T/r1" ] \
+  [ $rc = 1 ] && [ "$msg" = "scratch-dir: no usable session id (SYG_SESSION_ID, CLAUDE_CODE_SESSION_ID, or ANTIGRAVITY_CONVERSATION_ID)" ] && [ ! -e "$T/r1" ] \
     && ok "sid '${s:0:12}' refused exit 1, nothing created" || bad "sid '${s:0:12}' rc=$rc msg=$msg"
 done
 
@@ -86,11 +87,32 @@ msg=$(sd "" sess-1 "relative/root" 2>&1); rc=$?
 # The config.toml loader supplies the root when the environment leaves it unset; the environment wins.
 mkdir -p "$T/xdg/seyag"
 printf 'syg_scratch_root = "%s/cfgroot"\n' "$T" > "$T/xdg/seyag/config.toml"
-out=$(env -u SYG_SCRATCH_ROOT -u SYG_CONFIG XDG_CONFIG_HOME="$T/xdg" CLAUDE_PROJECT_DIR="$T" CLAUDE_JOB_DIR="" CLAUDE_CODE_SESSION_ID=sess-1 "$SD" 2>&1); rc=$?
+out=$(env -u SYG_SCRATCH_ROOT -u SYG_CONFIG -u SYG_SESSION_ID -u ANTIGRAVITY_CONVERSATION_ID XDG_CONFIG_HOME="$T/xdg" CLAUDE_PROJECT_DIR="$T" CLAUDE_JOB_DIR="" CLAUDE_CODE_SESSION_ID=sess-1 "$SD" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$out" = "$T/cfgroot/sess-1" ] && [ -d "$T/cfgroot/sess-1" ] \
   && ok "the config.toml root is honored" || bad "config root: rc=$rc out=$out"
-out=$(env -u SYG_CONFIG XDG_CONFIG_HOME="$T/xdg" CLAUDE_PROJECT_DIR="$T" SYG_SCRATCH_ROOT="$R" CLAUDE_JOB_DIR="" CLAUDE_CODE_SESSION_ID=sess-1 "$SD" 2>&1)
+out=$(env -u SYG_CONFIG -u SYG_SESSION_ID -u ANTIGRAVITY_CONVERSATION_ID XDG_CONFIG_HOME="$T/xdg" CLAUDE_PROJECT_DIR="$T" SYG_SCRATCH_ROOT="$R" CLAUDE_JOB_DIR="" CLAUDE_CODE_SESSION_ID=sess-1 "$SD" 2>&1)
 [ "$out" = "$R/sess-1" ] && ok "the environment root beats config.toml" || bad "env beats config: $out"
 : > "$R/sess-1/afile"
 sd "" sess-1 "$R" afile >/dev/null 2>&1; [ $? = 1 ] && ok "an existing NAME file is refused" || bad "NAME file"
+
+# Cross-vendor session id precedence: SYG_SESSION_ID > CLAUDE_CODE_SESSION_ID > ANTIGRAVITY_CONVERSATION_ID.
+out=$(env -u SYG_SESSION_ID SYG_CONFIG=0 CLAUDE_JOB_DIR="" CLAUDE_CODE_SESSION_ID="" ANTIGRAVITY_CONVERSATION_ID="agy-conv-1" SYG_SCRATCH_ROOT="$R" "$SD" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$out" = "$R/agy-conv-1" ] && [ "$(mode "$R/agy-conv-1")" = 700 ] \
+  && ok "ANTIGRAVITY_CONVERSATION_ID fallback when CLAUDE_CODE_SESSION_ID is empty" || bad "agy fallback: rc=$rc out=$out"
+
+out=$(SYG_CONFIG=0 CLAUDE_JOB_DIR="" SYG_SESSION_ID="syg-win-1" CLAUDE_CODE_SESSION_ID="cc-lose-1" ANTIGRAVITY_CONVERSATION_ID="agy-lose-1" SYG_SCRATCH_ROOT="$R" "$SD" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$out" = "$R/syg-win-1" ] && [ "$(mode "$R/syg-win-1")" = 700 ] \
+  && ok "SYG_SESSION_ID beats CLAUDE_CODE_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID" || bad "SYG_SESSION_ID precedence: rc=$rc out=$out"
+
+out=$(env -u SYG_SESSION_ID SYG_CONFIG=0 CLAUDE_JOB_DIR="" CLAUDE_CODE_SESSION_ID="cc-win-1" ANTIGRAVITY_CONVERSATION_ID="agy-lose-2" SYG_SCRATCH_ROOT="$R" "$SD" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$out" = "$R/cc-win-1" ] && [ "$(mode "$R/cc-win-1")" = 700 ] \
+  && ok "CLAUDE_CODE_SESSION_ID beats ANTIGRAVITY_CONVERSATION_ID" || bad "CLAUDE_CODE_SESSION_ID precedence: rc=$rc out=$out"
+
+msg=$(SYG_CONFIG=0 CLAUDE_JOB_DIR="" SYG_SESSION_ID="../escape" CLAUDE_CODE_SESSION_ID="cc-valid" ANTIGRAVITY_CONVERSATION_ID="agy-valid" SYG_SCRATCH_ROOT="$T/r-bad-syg" "$SD" 2>&1); rc=$?
+[ $rc = 1 ] && [ "$msg" = "scratch-dir: no usable session id (SYG_SESSION_ID, CLAUDE_CODE_SESSION_ID, or ANTIGRAVITY_CONVERSATION_ID)" ] && [ ! -e "$T/r-bad-syg" ] \
+  && ok "invalid SYG_SESSION_ID fails closed without falling back to CLAUDE_CODE_SESSION_ID, nothing created" || bad "invalid SYG_SESSION_ID: rc=$rc msg=$msg"
+
+msg=$(env -u SYG_SESSION_ID SYG_CONFIG=0 CLAUDE_JOB_DIR="" CLAUDE_CODE_SESSION_ID="" ANTIGRAVITY_CONVERSATION_ID="../escape" SYG_SCRATCH_ROOT="$T/r-bad-agy" "$SD" 2>&1); rc=$?
+[ $rc = 1 ] && [ "$msg" = "scratch-dir: no usable session id (SYG_SESSION_ID, CLAUDE_CODE_SESSION_ID, or ANTIGRAVITY_CONVERSATION_ID)" ] && [ ! -e "$T/r-bad-agy" ] \
+  && ok "invalid ANTIGRAVITY_CONVERSATION_ID refused exit 1, nothing created" || bad "invalid ANTIGRAVITY_CONVERSATION_ID: rc=$rc msg=$msg"
 exit $fail

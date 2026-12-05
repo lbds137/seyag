@@ -115,12 +115,12 @@ metadata:
 ---
 
 ## Charter
-Parallel driver for $repo, lane $lane (seyag skills/delegation § "Parallel work: three tiers", tier 3). Checkout: its own clone \`$dest\`, never a worktree of another lane's checkout. The split (owned paths, which lane owns releases, each lane's name prefix for worktrees, branches, jobs and specs) is authoritative in $repo.md: read it at start; this file never copies it. A need inside another lane's area goes to that lane by SendMessage, never as an edit, unless that lane is parked (the tier 3 contract in that skill section says when and how).
+Parallel driver for $repo, lane $lane (seyag skills/delegation § "Parallel work: three tiers", tier 3). Checkout: its own clone \`$dest\`, never a worktree of another lane's checkout. The split (owned paths, which lane owns releases, each lane's name prefix for worktrees, branches, jobs and specs) is authoritative in $repo.md: read it at start; this file never copies it. A need inside another lane's area goes to that lane by peer message, never as an edit, unless that lane is parked (the tier 3 contract in that skill section says when and how).
 
 ## Handoff
 
 ## Next
-- Read the split in $repo.md. If it isn't written yet, ask $base_name by SendMessage before any edit.
+- Read the split in $repo.md. If it isn't written yet, ask $base_name by peer message before any edit.
 
 ## $needs_sec
 
