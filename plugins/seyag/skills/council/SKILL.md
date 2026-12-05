@@ -5,7 +5,7 @@ description: 'How to use the council MCP server (mcp__council__* tools) for a se
 
 # Council MCP Procedures
 
-Use this skill whenever you call the `mcp__council__*` tools. The council server is installed machine-wide; the global CLAUDE.md lists when to reach for it.
+Use this skill whenever you call the council MCP tools (either direct `mcp__council__*` tool names or via a generic MCP call tool passing the server name and bare tool name). The council server is installed machine-wide; see below for when to reach for it.
 
 ## When to Consult Council
 
@@ -117,7 +117,7 @@ End the failed session, call `list_models` to find a replacement with similar ca
 | Vision/Images    | `~google/gemini-pro-latest`, `qwen/qwen3.8-max-0902`, `~moonshotai/kimi-latest`                         | Re-resolve the Qwen pin via `list_models`   |
 | Long Documents   | `~google/gemini-pro-latest`, `~z-ai/glm-latest`, `~deepseek/deepseek-pro-latest`                        | All 1M context                              |
 
-**No Anthropic models**: the owner's policy is that council supplies other families' perspectives, because Claude Code already spawns its own independent Claude reviewers. An explicit `~anthropic/...` override works but is never the recommendation. When a listed model is unavailable, fall back to another listed family (or the same family's cheaper tier, e.g. `~deepseek/deepseek-flash-latest`).
+**No Anthropic models**: the owner's policy is that council supplies other families' perspectives, because Claude sessions already spawn their own independent Claude reviewers. An explicit `~anthropic/...` override works but is never the recommendation. When a listed model is unavailable, fall back to another listed family (or the same family's cheaper tier, e.g. `~deepseek/deepseek-flash-latest`).
 
 **Cost**: the default and active model is `~openai/gpt-sol-latest`. GLM calls route to the flat-rate Z.ai coding plan (one retry on OpenRouter), so GLM is nearly free and cheap to run wide; every other family bills per token on OpenRouter.
 
@@ -189,7 +189,7 @@ stronger and why, and if it finds neither decisive, say so and hand the owner th
 two positions rather than a manufactured winner. The majority-shaped outcomes
 (3-1, 4-0) are read the same as before.
 
-## When Council and Claude Disagree
+## When Council and Local Rules Disagree
 
 **Evaluate the tension on its merits — do NOT auto-resolve with "our rules always
 win."** The user's standing position: if the council proposes something genuinely
@@ -200,7 +200,7 @@ case is weak or the rule encodes a hard safety constraint.
 
 ## Available Tools
 
-All tools are `mcp__council__<name>`; `server_info` lists the live set.
+Tools are invoked as `mcp__council__<name>` (or via a generic MCP call tool passing the server name and the bare tool name below); `server_info` lists the live set.
 
 | Tool                       | Purpose                                       |
 | -------------------------- | --------------------------------------------- |

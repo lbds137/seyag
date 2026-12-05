@@ -11,14 +11,14 @@ Checks that what every session loads is accurate and worth its cost, and that th
 
 | Layer | Loads | Who may change it |
 |---|---|---|
-| `~/.claude/CLAUDE.md` | every session | only the owner approves edits |
-| seyag `rules/core.md` (via `~/.claude/rules/seyag-core.md`) | every session | seyag repo; probes green before push |
+| `~/.claude/CLAUDE.md` (or harness global rules, e.g. `~/.gemini/config/GEMINI.md`) | every session | only the owner approves edits |
+| seyag `rules/core.md` (via `~/.claude/rules/seyag-core.md`, user rule, or SessionStart hook) | every session | seyag repo; probes green before push |
 | shared memory index `MEMORY.md` (`autoMemoryDirectory`) | every session | any session, one line per memory |
 | memory files | when recalled | any session; deletion needs the owner's yes |
-| a project's `CLAUDE.md` and `.claude/rules/` | sessions in that project | that project's session (send it the proposal) |
+| a project's `CLAUDE.md`, `.claude/rules/`, `GEMINI.md`, or `AGENTS.md` | sessions in that project | that project's session (send it the proposal) |
 | plugin skills, project skills | their descriptions every session, the body on invoke | their repo |
 | role files `$SYG_ROLE_DIR/<folder>.md` (handoff + queue only) | every session in that folder (the `claude-role` SessionStart hook) | that role's session; checkpoints via `claude-role --set` |
-| other SessionStart hook output | every session | the hook's repo (`context-audit weigh` counts it from the newest transcript) |
+| other SessionStart hook output | every session | the hook's repo (`context-audit weigh` inspects Claude always-loaded files and transcripts when present) |
 | `~/Documents/dev-docs` env doc | on purpose | Deck management role |
 
 Pick a destination by audience: every session on the machine (seyag rule, skill or env doc), one project's contributors (that project's rules), one person's context (memory).
@@ -55,7 +55,7 @@ Before calling an entry stale, check it against the code or the machine (the fil
 
 ## Step 3: economy pass
 
-Take the `weigh` ranking for the busiest project, and work the top 3 always-loaded files the audit may change (skip `~/.claude/CLAUDE.md` unless the owner asked). For each passage ask:
+Take the `weigh` ranking for the busiest project, and work the top 3 always-loaded files the audit may change (skip the global user rules file, e.g. `~/.claude/CLAUDE.md`, unless the owner asked). When no Claude transcript exists for `weigh`, inventory the active harness's always-loaded rule files and SessionStart output directly, and note what could not be measured. For each passage ask:
 
 1. **Is it narrative rather than a constraint?** Incident stories, dates and "this happened twice" belong in git, not in always-loaded text.
 2. **Would a reader act differently without it?** If not, it costs tokens to be agreed with.
