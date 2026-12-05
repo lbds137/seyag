@@ -1,0 +1,660 @@
+#!/bin/bash
+# Probe for generic Antigravity (agy) harness adapter and --only/--exclude
+# hook subset filtering in plugins/seyag/hooks/run.sh (lib/agy_adapter.py).
+#
+# Usage: tests/agy-adapter.probe.sh   (from anywhere)
+
+set -uo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+REAL_HOOKS="$REPO/plugins/seyag/hooks"
+
+TMP=$(cd "$(mktemp -d)" && pwd -P)
+trap 'rm -rf "$TMP"' EXIT
+export XDG_CACHE_HOME="$TMP/xdg-cache"
+
+mkdir -p "$TMP/plugin/hooks/lib" "$TMP/proj" "$TMP/work-a" "$TMP/work-b" "$TMP/home" "$TMP/xdg-config" "$TMP/xdg-state"
+cp "$REAL_HOOKS/run.sh" "$TMP/plugin/hooks/run.sh"
+cp "$REAL_HOOKS/components.tsv" "$TMP/plugin/hooks/components.tsv"
+cp "$REAL_HOOKS/lib/components.sh" "$TMP/plugin/hooks/lib/components.sh"
+if [ -f "$REAL_HOOKS/lib/agy_adapter.py" ]; then
+  cp "$REAL_HOOKS/lib/agy_adapter.py" "$TMP/plugin/hooks/lib/agy_adapter.py"
+fi
+
+RUN="$TMP/plugin/hooks/run.sh"
+
+fail=0
+pass_msg() { echo "ok   $1"; }
+fail_msg() { echo "FAIL $1"; fail=1; }
+
+run_stub() {
+  local -a extra=()
+  while [[ "${1:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do extra+=("$1"); shift; done
+  env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED \
+    -u CLAUDE_PROJECT_DIR -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
+    -u SYG_FAIL_CLOSED_HOOKS -u SYG_EVENT_HOOK_TIMEOUT -u SYG_CONFIG \
+    -u SYG_CLOCK_STAMP_PATHS_FILE -u SYG_HARNESS_SHELL_ESCAPE \
+    -u PYTHONPYCACHEPREFIX -u PYTHONDONTWRITEBYTECODE \
+    HOME="$TMP/home" XDG_CACHE_HOME="$TMP/xdg-cache" \
+    XDG_CONFIG_HOME="$TMP/xdg-config" XDG_STATE_HOME="$TMP/xdg-state" \
+    "${extra[@]+"${extra[@]}"}" bash "$RUN" "$@"
+}
+
+run_real() {
+  local -a extra=()
+  while [[ "${1:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do extra+=("$1"); shift; done
+  env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED \
+    -u CLAUDE_PROJECT_DIR -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
+    -u SYG_FAIL_CLOSED_HOOKS -u SYG_EVENT_HOOK_TIMEOUT -u SYG_CONFIG \
+    -u SYG_CLOCK_STAMP_PATHS_FILE -u SYG_HARNESS_SHELL_ESCAPE \
+    -u PYTHONPYCACHEPREFIX -u PYTHONDONTWRITEBYTECODE \
+    HOME="$TMP/home" XDG_CACHE_HOME="$TMP/xdg-cache" \
+    XDG_CONFIG_HOME="$TMP/xdg-config" XDG_STATE_HOME="$TMP/xdg-state" \
+    "${extra[@]+"${extra[@]}"}" bash "$REAL_HOOKS/run.sh" "$@"
+}
+
+# Build stub hooks inside $TMP/plugin/hooks
+cat >"$TMP/plugin/hooks/stub-bash-deny.sh" <<'EOF'
+#!/bin/bash
+payload=$(cat)
+cmd=$(printf '%s' "$payload" | jq -r '.tool_input.command // ""')
+if [ "$cmd" = "bad-cmd" ] || [ "$cmd" = "both-cmd" ]; then
+  echo "denied $cmd by stub" >&2
+  exit 2
+fi
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-bash-ask.sh" <<'EOF'
+#!/bin/bash
+payload=$(cat)
+cmd=$(printf '%s' "$payload" | jq -r '.tool_input.command // ""')
+if [ "$cmd" = "ask-cmd" ] || [ "$cmd" = "both-cmd" ]; then
+  jq -nc '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:"confirm ask-cmd"}}'
+fi
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-record.sh" <<'EOF'
+#!/bin/bash
+payload=$(cat)
+if [ -n "${RECORD_FILE:-}" ]; then
+  printf '%s' "$payload" >"$RECORD_FILE"
+fi
+if [ -n "${RECORD_ENV:-}" ]; then
+  printf 'PWD=%s\nCLAUDE_PROJECT_DIR=%s\n' "$PWD" "${CLAUDE_PROJECT_DIR:-}" >"$RECORD_ENV"
+fi
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-fc-crash.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+echo "crash detail" >&2
+exit 1
+EOF
+
+cat >"$TMP/plugin/hooks/stub-fc-timeout.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+sleep 5
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-session-ctx.sh" <<'EOF'
+#!/bin/bash
+payload=$(cat)
+if [ -n "${RECORD_FILE:-}" ]; then
+  printf '%s' "$payload" >"$RECORD_FILE"
+fi
+jq -nc '{systemMessage:"sys-banner",hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:"ctx-line"}}'
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-session-silent.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-prompt.sh" <<'EOF'
+#!/bin/bash
+payload=$(cat)
+prompt=$(printf '%s' "$payload" | jq -r '.prompt // ""')
+printf 'prompt-ctx:%s\n' "$prompt"
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-post-ok.sh" <<'EOF'
+#!/bin/bash
+payload=$(cat)
+if [ -n "${POST_OK_FILE:-}" ]; then
+  printf '%s' "$payload" >"$POST_OK_FILE"
+fi
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-post-fail.sh" <<'EOF'
+#!/bin/bash
+payload=$(cat)
+if [ -n "${POST_FAIL_FILE:-}" ]; then
+  printf '%s' "$payload" >"$POST_FAIL_FILE"
+fi
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-stop-block.sh" <<'EOF'
+#!/bin/bash
+payload=$(cat)
+if [ -n "${RECORD_FILE:-}" ]; then
+  printf '%s' "$payload" >"$RECORD_FILE"
+fi
+if [ "${STOP_BLOCK:-0}" = 1 ]; then
+  echo "finish pending checks" >&2
+  exit 2
+fi
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-only-a.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+echo "ran-a" >>"${FILTER_LOG:-/dev/null}"
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-only-b.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+echo "ran-b" >>"${FILTER_LOG:-/dev/null}"
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/stub-only-c.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+echo "ran-c" >>"${FILTER_LOG:-/dev/null}"
+exit 0
+EOF
+
+cat >"$TMP/plugin/hooks/hooks.json" <<'EOF'
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-bash-deny"},
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-bash-ask"},
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-fc-crash", "onFailure": "block"},
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-fc-timeout", "onFailure": "block"}
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-record"},
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-only-a"},
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-only-b"},
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-only-c"}
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-session-ctx"},
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-session-silent"}
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-prompt"}
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-post-ok"}
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-post-fail"}
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-stop-block"}
+        ]
+      }
+    ]
+  }
+}
+EOF
+
+# --- 1. PreToolUse run_command -> Bash block -> rc 0 + deny JSON --------------
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c1","transcriptPath":"/tmp/t.jsonl","cwd":"'"$TMP/proj"'","toolCall":{"id":"id1","name":"run_command","args":{"CommandLine":"bad-cmd"}}}' \
+  | run_stub --event PreToolUse --harness agy --only stub-bash-deny 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ] \
+  && printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null | grep -q "denied bad-cmd by stub"; then
+  pass_msg "1. PreToolUse run_command block -> rc 0 + decision=deny + reason"
+else
+  fail_msg "1. PreToolUse run_command block (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
+fi
+
+# --- 2. PreToolUse run_command allow -> rc 0 + allow JSON ---------------------
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c1","cwd":"'"$TMP/proj"'","toolCall":{"id":"id2","name":"run_command","args":{"CommandLine":"good-cmd"}}}' \
+  | run_stub --event PreToolUse --harness agy --only stub-bash-deny 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "allow" ]; then
+  pass_msg "2. PreToolUse run_command allow -> rc 0 + decision=allow"
+else
+  fail_msg "2. PreToolUse run_command allow (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
+fi
+
+# --- 3. PreToolUse permissionDecision ask -> rc 0 + force_ask -----------------
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c1","cwd":"'"$TMP/proj"'","toolCall":{"id":"id3","name":"run_command","args":{"CommandLine":"ask-cmd"}}}' \
+  | run_stub --event PreToolUse --harness agy --only stub-bash-ask 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "force_ask" ] \
+  && [ "$(printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null)" = "confirm ask-cmd" ]; then
+  pass_msg "3. PreToolUse ask -> rc 0 + decision=force_ask + reason"
+else
+  fail_msg "3. PreToolUse ask (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
+fi
+
+# --- 4a. edit_file (single Target/Replacement -> Edit) ------------------------
+REC="$TMP/rec-edit.json"
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c4","cwd":"'"$TMP/proj"'","toolCall":{"id":"id4a","name":"edit_file","args":{"Path":"/tmp/foo.txt","Target":"old","Replacement":"new"}}}' \
+  | run_stub RECORD_FILE="$REC" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] && [ -f "$REC" ] \
+  && jq -e '.tool_name == "Edit" and .tool_use_id == "id4a" and .tool_input.file_path == "/tmp/foo.txt" and .tool_input.old_string == "old" and .tool_input.new_string == "new"' "$REC" >/dev/null 2>&1; then
+  pass_msg "4a. edit_file single -> Edit with file_path/old_string/new_string"
+else
+  fail_msg "4a. edit_file single (rc=$RC out='$OUT' rec='$(cat "$REC" 2>/dev/null || true)')"
+fi
+
+# --- 4b. edit_file (Edits[] -> MultiEdit) -------------------------------------
+REC="$TMP/rec-multiedit.json"
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c4","cwd":"'"$TMP/proj"'","toolCall":{"id":"id4b","name":"edit_file","args":{"Path":"/tmp/bar.txt","Edits":[{"Target":"a","Replacement":"b"},{"Target":"c","Replacement":"d"}]}}}' \
+  | run_stub RECORD_FILE="$REC" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] && [ -f "$REC" ] \
+  && jq -e '.tool_name == "MultiEdit" and .tool_input.file_path == "/tmp/bar.txt" and (.tool_input.edits | length) == 2 and .tool_input.edits[0].old_string == "a" and .tool_input.edits[1].new_string == "d"' "$REC" >/dev/null 2>&1; then
+  pass_msg "4b. edit_file Edits[] -> MultiEdit with edits[]"
+else
+  fail_msg "4b. edit_file MultiEdit (rc=$RC out='$OUT' rec='$(cat "$REC" 2>/dev/null || true)')"
+fi
+
+# --- 4c. write_file (Path/Content and TargetFile/CodeContent -> Write) --------
+REC="$TMP/rec-write1.json"
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c4","cwd":"'"$TMP/proj"'","toolCall":{"name":"write_file","args":{"Path":"/tmp/w1.txt","Content":"hello"}}}' \
+  | run_stub RECORD_FILE="$REC" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC=$?
+REC2="$TMP/rec-write2.json"
+OUT2=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c4","cwd":"'"$TMP/proj"'","toolCall":{"name":"write_file","args":{"TargetFile":"/tmp/w2.txt","CodeContent":"world"}}}' \
+  | run_stub RECORD_FILE="$REC2" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC2=$?
+if [ "$RC" -eq 0 ] && [ "$RC2" -eq 0 ] && [ -f "$REC" ] && [ -f "$REC2" ] \
+  && jq -e '.tool_name == "Write" and .tool_input.file_path == "/tmp/w1.txt" and .tool_input.content == "hello"' "$REC" >/dev/null 2>&1 \
+  && jq -e '.tool_name == "Write" and .tool_input.file_path == "/tmp/w2.txt" and .tool_input.content == "world"' "$REC2" >/dev/null 2>&1; then
+  pass_msg "4c. write_file -> Write (Path/Content and TargetFile/CodeContent)"
+else
+  fail_msg "4c. write_file (rc=$RC/$RC2 rec1='$(cat "$REC" 2>/dev/null || true)' rec2='$(cat "$REC2" 2>/dev/null || true)')"
+fi
+
+# --- 4d. read_file -> Read and unknown tool passthrough -----------------------
+REC="$TMP/rec-read.json"
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c4","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/tmp/r.txt"}}}' \
+  | run_stub RECORD_FILE="$REC" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC=$?
+REC2="$TMP/rec-other.json"
+OUT2=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c4","cwd":"'"$TMP/proj"'","toolCall":{"name":"custom_tool","args":{"k":"v"}}}' \
+  | run_stub RECORD_FILE="$REC2" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC2=$?
+if [ "$RC" -eq 0 ] && [ "$RC2" -eq 0 ] && [ -f "$REC" ] && [ -f "$REC2" ] \
+  && jq -e '.tool_name == "Read" and .tool_input.file_path == "/tmp/r.txt"' "$REC" >/dev/null 2>&1 \
+  && jq -e '.tool_name == "custom_tool" and .tool_input.k == "v"' "$REC2" >/dev/null 2>&1; then
+  pass_msg "4d. read_file -> Read and unknown tool passthrough"
+else
+  fail_msg "4d. read_file/passthrough (rc=$RC/$RC2)"
+fi
+
+# --- 5. ask_question with string options[] normalized to {"label": s} ---------
+REC="$TMP/rec-ask.json"
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c5","cwd":"'"$TMP/proj"'","toolCall":{"name":"ask_question","args":{"questions":[{"header":"Choice","question":"Which step?","options":["Run the command above",{"label":"Skip","description":"Do nothing"}]}]}}}' \
+  | run_stub RECORD_FILE="$REC" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] && [ -f "$REC" ] \
+  && jq -e '.tool_name == "AskUserQuestion" and .tool_input.questions[0].header == "Choice" and .tool_input.questions[0].options[0] == {"label":"Run the command above"} and .tool_input.questions[0].options[1].description == "Do nothing"' "$REC" >/dev/null 2>&1; then
+  pass_msg "5. ask_question string options[] normalized to {label: s}, dict options preserved"
+else
+  fail_msg "5. ask_question normalization (rc=$RC rec='$(cat "$REC" 2>/dev/null || true)')"
+fi
+
+# --- 6. invoke_subagent -> Agent & send_message -> SendMessage ----------------
+REC="$TMP/rec-agent.json"
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c6","cwd":"'"$TMP/proj"'","toolCall":{"name":"invoke_subagent","args":{"Prompt":"do work","TypeName":"implementer","Role":"coder","Model":"model-x","Workspace":"branch"}}}' \
+  | run_stub RECORD_FILE="$REC" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC=$?
+REC2="$TMP/rec-send.json"
+OUT2=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c6","cwd":"'"$TMP/proj"'","toolCall":{"name":"send_message","args":{"Recipient":"agent-2","Message":"done"}}}' \
+  | run_stub RECORD_FILE="$REC2" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC2=$?
+if [ "$RC" -eq 0 ] && [ "$RC2" -eq 0 ] && [ -f "$REC" ] && [ -f "$REC2" ] \
+  && jq -e '.tool_name == "Agent" and .tool_input.prompt == "do work" and .tool_input.subagent_type == "implementer" and .tool_input.description == "coder" and .tool_input.model == "model-x" and .tool_input.isolation == "worktree"' "$REC" >/dev/null 2>&1 \
+  && jq -e '.tool_name == "SendMessage" and .tool_input.to == "agent-2" and .tool_input.message == "done"' "$REC2" >/dev/null 2>&1; then
+  pass_msg "6. invoke_subagent -> Agent (isolation=worktree) & send_message -> SendMessage"
+else
+  fail_msg "6. invoke_subagent/send_message (rc=$RC/$RC2 rec1='$(cat "$REC" 2>/dev/null || true)' rec2='$(cat "$REC2" 2>/dev/null || true)')"
+fi
+
+# --- 7. cwd chdir + CLAUDE_PROJECT_DIR propagation (+ workspacePaths fallback)
+ENV_OUT="$TMP/rec-env1.txt"
+OUT=$(cd "$TMP/proj" && printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c7","cwd":"'"$TMP/work-a"'","toolCall":{"name":"run_command","args":{"CommandLine":"true"}}}' \
+  | run_stub RECORD_ENV="$ENV_OUT" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC=$?
+ENV_OUT2="$TMP/rec-env2.txt"
+OUT2=$(cd "$TMP/proj" && printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c7","workspacePaths":["'"$TMP/work-b"'"],"toolCall":{"name":"run_command","args":{"CommandLine":"true"}}}' \
+  | run_stub RECORD_ENV="$ENV_OUT2" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC2=$?
+if [ "$RC" -eq 0 ] && [ "$RC2" -eq 0 ] && [ -f "$ENV_OUT" ] && [ -f "$ENV_OUT2" ] \
+  && grep -qxF "PWD=$TMP/work-a" "$ENV_OUT" \
+  && grep -qxF "CLAUDE_PROJECT_DIR=$TMP/work-a" "$ENV_OUT" \
+  && grep -qxF "PWD=$TMP/work-b" "$ENV_OUT2" \
+  && grep -qxF "CLAUDE_PROJECT_DIR=$TMP/work-b" "$ENV_OUT2"; then
+  pass_msg "7. cwd + workspacePaths chdir and CLAUDE_PROJECT_DIR propagation"
+else
+  fail_msg "7. cwd propagation (rc=$RC/$RC2 env1='$(cat "$ENV_OUT" 2>/dev/null || true)' env2='$(cat "$ENV_OUT2" 2>/dev/null || true)')"
+fi
+
+# --- 8a. fail-closed hook crash (onFailure: block) -> rc 0 + deny JSON --------
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c8","cwd":"'"$TMP/proj"'","toolCall":{"name":"run_command","args":{"CommandLine":"x"}}}' \
+  | run_stub --event PreToolUse --harness agy --only stub-fc-crash 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ] \
+  && printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null | grep -q "fail-closed hook 'stub-fc-crash' failed"; then
+  pass_msg "8a. fail-closed crash -> rc 0 + decision=deny (never fails open)"
+else
+  fail_msg "8a. fail-closed crash (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
+fi
+
+# --- 8b. fail-closed hook timeout (onFailure: block) -> rc 0 + deny JSON ------
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c8","cwd":"'"$TMP/proj"'","toolCall":{"name":"run_command","args":{"CommandLine":"x"}}}' \
+  | run_stub SYG_EVENT_HOOK_TIMEOUT=1 --event PreToolUse --harness agy --only stub-fc-timeout 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ] \
+  && printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null | grep -q "fail-closed hook 'stub-fc-timeout' timed out"; then
+  pass_msg "8b. fail-closed timeout -> rc 0 + decision=deny (never fails open)"
+else
+  fail_msg "8b. fail-closed timeout (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
+fi
+
+# --- 9a. SessionStart -> injectSteps[0].systemMessage.systemMessage -----------
+REC="$TMP/rec-ss.json"
+OUT=$(printf '%s' '{"hookEventName":"SessionStart","conversationId":"c9","cwd":"'"$TMP/proj"'"}' \
+  | run_stub RECORD_FILE="$REC" --event SessionStart --harness agy --only stub-session-ctx 2>"$TMP/err")
+RC=$?
+INJ=$(printf '%s' "$OUT" | jq -r '.injectSteps[0].systemMessage.systemMessage // ""' 2>/dev/null)
+if [ "$RC" -eq 0 ] && [ -f "$REC" ] \
+  && jq -e '.source == "startup" and .hook_event_name == "SessionStart"' "$REC" >/dev/null 2>&1 \
+  && printf '%s' "$INJ" | grep -q "ctx-line" \
+  && printf '%s' "$INJ" | grep -q "sys-banner"; then
+  pass_msg "9a. SessionStart -> injectSteps[0].systemMessage.systemMessage + source=startup"
+else
+  fail_msg "9a. SessionStart (rc=$RC out='$OUT' rec='$(cat "$REC" 2>/dev/null || true)')"
+fi
+
+# --- 9b. SessionStart silent -> {} --------------------------------------------
+OUT=$(printf '%s' '{"hookEventName":"SessionStart","conversationId":"c9","cwd":"'"$TMP/proj"'"}' \
+  | run_stub --event SessionStart --harness agy --only stub-session-silent 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(printf '%s' "$OUT" | jq -c '.' 2>/dev/null)" = "{}" ]; then
+  pass_msg "9b. SessionStart silent -> {}"
+else
+  fail_msg "9b. SessionStart silent (rc=$RC out='$OUT')"
+fi
+
+# --- 9c. PreInvocation -> UserPromptSubmit -> injectSteps ---------------------
+OUT=$(printf '%s' '{"hookEventName":"PreInvocation","conversationId":"c9","cwd":"'"$TMP/proj"'","lastUserInput":"hello world"}' \
+  | run_stub --harness agy --only stub-prompt 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT" | jq -r '.injectSteps[0].systemMessage.systemMessage // ""' 2>/dev/null)" = "prompt-ctx:hello world" ]; then
+  pass_msg "9c. PreInvocation -> UserPromptSubmit with lastUserInput -> injectSteps"
+else
+  fail_msg "9c. PreInvocation (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
+fi
+
+# --- 10. PostToolUse with non-empty error -> inferred PostToolUseFailure ------
+PF="$TMP/post-fail.json"
+PO="$TMP/post-ok1.json"
+OUT=$(printf '%s' '{"hookEventName":"PostToolUse","conversationId":"c10","cwd":"'"$TMP/proj"'","error":"exit status 1","toolCall":{"id":"id10","name":"run_command","args":{"CommandLine":"false"}}}' \
+  | run_stub POST_FAIL_FILE="$PF" POST_OK_FILE="$PO" --harness agy 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT" | jq -c '.' 2>/dev/null)" = "{}" ] \
+  && [ -f "$PF" ] && [ ! -e "$PO" ] \
+  && jq -e '.hook_event_name == "PostToolUseFailure" and .error == "exit status 1" and .is_interrupt == false and .tool_name == "Bash" and .tool_input.command == "false"' "$PF" >/dev/null 2>&1; then
+  pass_msg "10. PostToolUse with error -> inferred PostToolUseFailure + emits {}"
+else
+  fail_msg "10. PostToolUse with error (rc=$RC out='$OUT' pf='$(cat "$PF" 2>/dev/null || true)' po_exists=$([ -e "$PO" ] && echo 1 || echo 0))"
+fi
+
+# --- 11. PostToolUse without error -> PostToolUse only, not Failure -----------
+PF2="$TMP/post-fail2.json"
+PO2="$TMP/post-ok2.json"
+OUT=$(printf '%s' '{"hookEventName":"PostToolUse","conversationId":"c11","cwd":"'"$TMP/proj"'","toolCall":{"id":"id11","name":"run_command","args":{"CommandLine":"true"}}}' \
+  | run_stub POST_FAIL_FILE="$PF2" POST_OK_FILE="$PO2" --harness agy 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT" | jq -c '.' 2>/dev/null)" = "{}" ] \
+  && [ -f "$PO2" ] && [ ! -e "$PF2" ] \
+  && jq -e '.hook_event_name == "PostToolUse" and .tool_name == "Bash"' "$PO2" >/dev/null 2>&1; then
+  pass_msg "11. PostToolUse without error -> runs PostToolUse, skips PostToolUseFailure"
+else
+  fail_msg "11. PostToolUse without error (rc=$RC out='$OUT' po_exists=$([ -e "$PO2" ] && echo 1 || echo 0) pf_exists=$([ -e "$PF2" ] && echo 1 || echo 0))"
+fi
+
+# --- 12a. Stop blocking -> rc 0 + continue + stop_hook_active=false -----------
+REC="$TMP/rec-stop1.json"
+OUT=$(printf '%s' '{"hookEventName":"Stop","conversationId":"c12","cwd":"'"$TMP/proj"'","continuationActive":false,"executionNum":0}' \
+  | run_stub RECORD_FILE="$REC" STOP_BLOCK=1 --event Stop --harness agy --only stub-stop-block 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] && [ -f "$REC" ] \
+  && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "continue" ] \
+  && [ "$(printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null)" = "finish pending checks" ] \
+  && jq -e '.stop_hook_active == false' "$REC" >/dev/null 2>&1; then
+  pass_msg "12a. Stop block -> rc 0 + decision=continue + stop_hook_active=false"
+else
+  fail_msg "12a. Stop block (rc=$RC out='$OUT' rec='$(cat "$REC" 2>/dev/null || true)')"
+fi
+
+# --- 12b. Stop clean + continuationActive/executionNum -> stop_hook_active=true
+REC="$TMP/rec-stop2.json"
+OUT=$(printf '%s' '{"hookEventName":"Stop","conversationId":"c12","cwd":"'"$TMP/proj"'","executionNum":2}' \
+  | run_stub RECORD_FILE="$REC" STOP_BLOCK=0 --event Stop --harness agy --only stub-stop-block 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] && [ -f "$REC" ] \
+  && [ "$(printf '%s' "$OUT" | jq -c '.' 2>/dev/null)" = "{}" ] \
+  && jq -e '.stop_hook_active == true' "$REC" >/dev/null 2>&1; then
+  pass_msg "12b. Stop clean -> rc 0 + {} + executionNum=2 sets stop_hook_active=true"
+else
+  fail_msg "12b. Stop clean (rc=$RC out='$OUT' rec='$(cat "$REC" 2>/dev/null || true)')"
+fi
+
+# --- 13a. --only and --exclude in claude mode ---------------------------------
+FLOG="$TMP/filter-claude.log"
+: >"$FLOG"
+printf '%s' '{"tool_name":"Read","tool_input":{"file_path":"/tmp/x"}}' \
+  | run_stub FILTER_LOG="$FLOG" --event PreToolUse --only " stub-only-a , stub-only-b , stub-only-c " --exclude stub-only-b >/dev/null 2>"$TMP/err"
+RC=$?
+GOT=$(sort "$FLOG" | tr '\n' ',')
+if [ "$RC" -eq 0 ] && [ "$GOT" = "ran-a,ran-c," ]; then
+  pass_msg "13a. --only + --exclude filtering in claude mode (whitespace trimmed)"
+else
+  fail_msg "13a. claude filter (rc=$RC got='$GOT' err='$(cat "$TMP/err")')"
+fi
+
+# --- 13b. --only= and --exclude= in agy mode + empty selection emits allow ----
+FLOG="$TMP/filter-agy.log"
+: >"$FLOG"
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/tmp/x"}}}' \
+  | run_stub FILTER_LOG="$FLOG" --event=PreToolUse --harness=agy --only=stub-only-b,stub-only-c --exclude=stub-only-c 2>"$TMP/err")
+RC=$?
+GOT=$(tr '\n' ',' <"$FLOG")
+OUT_EMPTY=$(printf '%s' '{"hookEventName":"PreToolUse","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/tmp/x"}}}' \
+  | run_stub --event PreToolUse --harness agy --only nonexistent-hook 2>"$TMP/err")
+RC_EMPTY=$?
+if [ "$RC" -eq 0 ] && [ "$GOT" = "ran-b," ] \
+  && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "allow" ] \
+  && [ "$RC_EMPTY" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT_EMPTY" | jq -r '.decision // ""' 2>/dev/null)" = "allow" ]; then
+  pass_msg "13b. --only=/--exclude= in agy mode + empty selection emits allow"
+else
+  fail_msg "13b. agy filter (rc=$RC got='$GOT' out='$OUT' rc_empty=$RC_EMPTY out_empty='$OUT_EMPTY')"
+fi
+
+# --- 13c. unknown option and invalid --harness exit 2 -------------------------
+printf '{}' | run_stub --bogus >/dev/null 2>"$TMP/err1"
+RC1=$?
+printf '{}' | run_stub --event PreToolUse --harness bogus >/dev/null 2>"$TMP/err2"
+RC2=$?
+if [ "$RC1" -eq 2 ] && [ "$RC2" -eq 2 ] && [ -s "$TMP/err1" ] && [ -s "$TMP/err2" ]; then
+  pass_msg "13c. unknown option and invalid --harness exit 2 with stderr error"
+else
+  fail_msg "13c. bad flags (rc1=$RC1 rc2=$RC2)"
+fi
+
+# --- 14. malformed stdin JSON in agy mode -> rc 0 + valid JSON ----------------
+OUT1=$(printf '{not-json' | run_stub --event PreToolUse --harness agy 2>"$TMP/err1")
+RC1=$?
+OUT2=$(printf '[]' | run_stub --event Stop --harness agy 2>"$TMP/err2")
+RC2=$?
+if [ "$RC1" -eq 0 ] && [ "$(printf '%s' "$OUT1" | jq -r '.decision // ""' 2>/dev/null)" = "allow" ] \
+  && [ "$RC2" -eq 0 ] && [ "$(printf '%s' "$OUT2" | jq -c '.' 2>/dev/null)" = "{}" ]; then
+  pass_msg "14. malformed/non-object stdin JSON in agy mode -> rc 0 + valid JSON"
+else
+  fail_msg "14. malformed stdin (rc1=$RC1 out1='$OUT1' rc2=$RC2 out2='$OUT2')"
+fi
+
+# --- 15a. real plugin integration: env-print-guard via run_command ------------
+OUT_DENY=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"real1","cwd":"'"$TMP/proj"'","toolCall":{"id":"r1","name":"run_command","args":{"CommandLine":"env"}}}' \
+  | run_real --event PreToolUse --harness agy --only env-print-guard 2>"$TMP/err")
+RC_DENY=$?
+OUT_ALLOW=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"real1","cwd":"'"$TMP/proj"'","toolCall":{"id":"r2","name":"run_command","args":{"CommandLine":"echo hello"}}}' \
+  | run_real --event PreToolUse --harness agy --only env-print-guard 2>"$TMP/err")
+RC_ALLOW=$?
+if [ "$RC_DENY" -eq 0 ] && [ "$(printf '%s' "$OUT_DENY" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ] \
+  && [ "$RC_ALLOW" -eq 0 ] && [ "$(printf '%s' "$OUT_ALLOW" | jq -r '.decision // ""' 2>/dev/null)" = "allow" ]; then
+  pass_msg "15a. real env-print-guard via agy run_command (env->deny, echo->allow)"
+else
+  fail_msg "15a. real env-print-guard (rc_deny=$RC_DENY out_deny='$OUT_DENY' rc_allow=$RC_ALLOW out_allow='$OUT_ALLOW')"
+fi
+
+# --- 15b. real plugin integration: clock-stamp-guard via edit_file ------------
+printf '%s\n' "$TMP/proj/*.md" >"$TMP/clock-paths"
+printf '## Log\nold line\n' >"$TMP/proj/notes.md"
+OUT_CS=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"real2","cwd":"'"$TMP/proj"'","toolCall":{"id":"r3","name":"edit_file","args":{"Path":"'"$TMP/proj/notes.md"'","Target":"old line","Replacement":"- 11-02 23:3x guessed"}}}' \
+  | run_real SYG_CLOCK_STAMP_PATHS_FILE="$TMP/clock-paths" --event PreToolUse --harness agy --only clock-stamp-guard 2>"$TMP/err")
+RC_CS=$?
+if [ "$RC_CS" -eq 0 ] && [ "$(printf '%s' "$OUT_CS" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ]; then
+  pass_msg "15b. real clock-stamp-guard denies placeholder stamp via agy edit_file"
+else
+  fail_msg "15b. real clock-stamp-guard (rc=$RC_CS out='$OUT_CS' err='$(cat "$TMP/err")')"
+fi
+
+# --- 15c. real plugin integration: ask-pretext-guard via ask_question ---------
+OUT_ASK=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"real3","cwd":"'"$TMP/proj"'","toolCall":{"id":"r4","name":"ask_question","args":{"questions":[{"header":"Action","question":"Which option?","options":["Run the command above","Skip"]}]}}}' \
+  | run_real --event PreToolUse --harness agy --only ask-pretext-guard 2>"$TMP/err")
+RC_ASK=$?
+if [ "$RC_ASK" -eq 0 ] && [ "$(printf '%s' "$OUT_ASK" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ]; then
+  pass_msg "15c. real ask-pretext-guard denies pretext in bare string option via agy ask_question"
+else
+  fail_msg "15c. real ask-pretext-guard (rc=$RC_ASK out='$OUT_ASK' err='$(cat "$TMP/err")')"
+fi
+
+# --- 15d. no __pycache__ written inside plugin checkout -----------------------
+PYC_FOUND=$(find "$TMP/plugin" -name '*.pyc' 2>/dev/null)
+if [ -z "$PYC_FOUND" ]; then
+  pass_msg "15d. zero .pyc files created inside plugin tree"
+else
+  fail_msg "15d. unexpected .pyc files inside plugin tree: $PYC_FOUND"
+fi
+
+# --- 16a. multi-hook precedence: deny wins over ask ---------------------------
+OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c16","cwd":"'"$TMP/proj"'","toolCall":{"id":"id16a","name":"run_command","args":{"CommandLine":"both-cmd"}}}' \
+  | run_stub --event PreToolUse --harness agy --only stub-bash-ask,stub-bash-deny 2>"$TMP/err")
+RC=$?
+if [ "$RC" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ] \
+  && printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null | grep -q "denied both-cmd by stub"; then
+  pass_msg "16a. multi-hook precedence: deny wins over ask"
+else
+  fail_msg "16a. multi-hook precedence (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
+fi
+
+# --- 16b. explicit --event PreInvocation & --event PostToolUse normalize ------
+OUT_PI=$(printf '%s' '{"conversationId":"c16b","cwd":"'"$TMP/proj"'","lastUserInput":"explicit pre"}' \
+  | run_stub --event PreInvocation --harness agy --only stub-prompt 2>"$TMP/err")
+RC_PI=$?
+PF3="$TMP/post-fail3.json"
+PO3="$TMP/post-ok3.json"
+OUT_PT=$(printf '%s' '{"conversationId":"c16b","cwd":"'"$TMP/proj"'","error":"explicit boom","toolCall":{"id":"id16b","name":"run_command","args":{"CommandLine":"false"}}}' \
+  | run_stub POST_FAIL_FILE="$PF3" POST_OK_FILE="$PO3" --event PostToolUse --harness agy 2>"$TMP/err")
+RC_PT=$?
+if [ "$RC_PI" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT_PI" | jq -r '.injectSteps[0].systemMessage.systemMessage // ""' 2>/dev/null)" = "prompt-ctx:explicit pre" ] \
+  && [ "$RC_PT" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT_PT" | jq -c '.' 2>/dev/null)" = "{}" ] \
+  && [ -f "$PF3" ] && [ ! -e "$PO3" ] \
+  && jq -e '.hook_event_name == "PostToolUseFailure" and .error == "explicit boom"' "$PF3" >/dev/null 2>&1; then
+  pass_msg "16b. explicit --event PreInvocation and --event PostToolUse (with error) normalize"
+else
+  fail_msg "16b. explicit event normalization (rc_pi=$RC_PI out_pi='$OUT_PI' rc_pt=$RC_PT out_pt='$OUT_PT' pf3='$(cat "$PF3" 2>/dev/null || true)')"
+fi
+
+# --- 16c. type safety: string "false"/empty executionNum & null Content -------
+REC_S="$TMP/rec-stop-types.json"
+OUT_S=$(printf '%s' '{"hookEventName":"Stop","conversationId":"c16c","cwd":"'"$TMP/proj"'","continuationActive":"false","executionNum":""}' \
+  | run_stub RECORD_FILE="$REC_S" STOP_BLOCK=0 --event Stop --harness agy --only stub-stop-block 2>"$TMP/err")
+RC_S=$?
+REC_W="$TMP/rec-write-null.json"
+OUT_W=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c16c","cwd":"'"$TMP/proj"'","toolCall":{"name":"write_file","args":{"Path":"/tmp/wn.txt","Content":null,"CodeContent":"ok"}}}' \
+  | run_stub RECORD_FILE="$REC_W" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC_W=$?
+REC_E="$TMP/rec-edit-nondict.json"
+OUT_E=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c16c","cwd":"'"$TMP/proj"'","toolCall":{"name":"edit_file","args":{"Path":"/tmp/en.txt","Target":"a","Replacement":"b","Edits":["not-a-dict"]}}}' \
+  | run_stub RECORD_FILE="$REC_E" --event PreToolUse --harness agy --only stub-record 2>"$TMP/err")
+RC_E=$?
+if [ "$RC_S" -eq 0 ] && [ -f "$REC_S" ] \
+  && [ "$(printf '%s' "$OUT_S" | jq -c '.' 2>/dev/null)" = "{}" ] \
+  && jq -e '.stop_hook_active == false' "$REC_S" >/dev/null 2>&1 \
+  && [ "$RC_W" -eq 0 ] && [ -f "$REC_W" ] \
+  && [ "$(printf '%s' "$OUT_W" | jq -r '.decision // ""' 2>/dev/null)" = "allow" ] \
+  && jq -e '.tool_name == "Write" and .tool_input.content == "ok"' "$REC_W" >/dev/null 2>&1 \
+  && [ "$RC_E" -eq 0 ] && [ -f "$REC_E" ] \
+  && [ "$(printf '%s' "$OUT_E" | jq -r '.decision // ""' 2>/dev/null)" = "allow" ] \
+  && jq -e '.tool_name == "Edit" and .tool_input.old_string == "a"' "$REC_E" >/dev/null 2>&1; then
+  pass_msg "16c. type safety: string false/empty executionNum, Content:null fallback, non-dict Edits fallback"
+else
+  fail_msg "16c. type safety (rc=$RC_S/$RC_W/$RC_E out='$OUT_S'|'$OUT_W'|'$OUT_E' s='$(cat "$REC_S" 2>/dev/null || true)' w='$(cat "$REC_W" 2>/dev/null || true)' e='$(cat "$REC_E" 2>/dev/null || true)')"
+fi
+
+[ "$fail" -eq 0 ]

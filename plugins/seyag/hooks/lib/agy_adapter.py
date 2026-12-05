@@ -1,0 +1,327 @@
+"""Generic Antigravity (agy) hook payload/response adapter for hooks/run.sh.
+
+Translates native Antigravity hook stdin JSON into Claude Code's normalized
+hook payload shape (`in`), and translates run.sh's merged event-mode output
+back into Antigravity's JSON hook response contract (`out`).
+
+Pure Python 3 standard library; no third-party dependencies.
+"""
+
+import argparse
+import json
+import sys
+
+
+def _resolve_event(data, explicit_event):
+    raw = (
+        explicit_event
+        if isinstance(explicit_event, str) and explicit_event
+        else data.get("hookEventName")
+    )
+    if not isinstance(raw, str) or not raw:
+        return ""
+    if raw == "PreToolUse":
+        return "PreToolUse"
+    if raw == "PostToolUse":
+        err = data.get("error")
+        if isinstance(err, str) and err.strip():
+            return "PostToolUseFailure"
+        return "PostToolUse"
+    if raw == "SessionStart":
+        return "SessionStart"
+    if raw == "PreInvocation":
+        return "UserPromptSubmit"
+    if raw == "Stop":
+        return "Stop"
+    return raw
+
+
+def _resolve_cwd(data):
+    cwd = data.get("cwd")
+    if isinstance(cwd, str) and cwd:
+        return cwd
+    wp = data.get("workspacePaths")
+    if isinstance(wp, list):
+        for entry in wp:
+            if isinstance(entry, str) and entry:
+                return entry
+    return ""
+
+
+def _normalize_questions(raw):
+    if not isinstance(raw, list):
+        return []
+    normalized = []
+    for q in raw:
+        if not isinstance(q, dict):
+            normalized.append(q)
+            continue
+        nq = dict(q)
+        opts = nq.get("options")
+        if isinstance(opts, list):
+            nq["options"] = [
+                {"label": opt} if isinstance(opt, str) else opt
+                for opt in opts
+            ]
+        normalized.append(nq)
+    return normalized
+
+
+def _map_tool_call(tc):
+    name = tc.get("name") if isinstance(tc.get("name"), str) else ""
+    args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+
+    if name == "run_command":
+        return "Bash", {"command": args.get("CommandLine", "")}
+
+    if name == "edit_file":
+        edits = args.get("Edits")
+        if isinstance(edits, list):
+            dict_edits = [e for e in edits if isinstance(e, dict)]
+            if dict_edits:
+                return "MultiEdit", {
+                    "file_path": args.get("Path", ""),
+                    "edits": [
+                        {
+                            "old_string": e.get("Target", ""),
+                            "new_string": e.get("Replacement", ""),
+                        }
+                        for e in dict_edits
+                    ],
+                }
+        return "Edit", {
+            "file_path": args.get("Path", ""),
+            "old_string": args.get("Target", ""),
+            "new_string": args.get("Replacement", ""),
+        }
+
+    if name == "write_file":
+        file_path = args.get("Path") or args.get("TargetFile") or ""
+        content = (
+            args["Content"]
+            if isinstance(args.get("Content"), str)
+            else (
+                args["CodeContent"]
+                if isinstance(args.get("CodeContent"), str)
+                else ""
+            )
+        )
+        return "Write", {"file_path": file_path, "content": content}
+
+    if name == "read_file":
+        return "Read", {"file_path": args.get("Path", "")}
+
+    if name == "ask_question":
+        return "AskUserQuestion", {
+            "questions": _normalize_questions(args.get("questions")),
+        }
+
+    if name == "invoke_subagent":
+        tool_input = {
+            "prompt": args.get("Prompt", ""),
+            "subagent_type": args.get("TypeName", ""),
+            "description": args.get("Role", ""),
+        }
+        model = args.get("Model")
+        if isinstance(model, str) and model:
+            tool_input["model"] = model
+        if args.get("Workspace") in ("branch", "share"):
+            tool_input["isolation"] = "worktree"
+        return "Agent", tool_input
+
+    if name == "send_message":
+        return "SendMessage", {
+            "to": args.get("Recipient", ""),
+            "message": args.get("Message", ""),
+        }
+
+    return name, args
+
+
+def translate_in(data, explicit_event=""):
+    event = _resolve_event(data, explicit_event)
+    cwd = _resolve_cwd(data)
+
+    conv_id = data.get("conversationId")
+    transcript = data.get("transcriptPath")
+    payload = {
+        "session_id": conv_id if isinstance(conv_id, str) else "",
+        "transcript_path": transcript if isinstance(transcript, str) else "",
+        "cwd": cwd,
+        "hook_event_name": event,
+    }
+
+    tc = data.get("toolCall")
+    if isinstance(tc, dict):
+        if isinstance(tc.get("id"), str):
+            payload["tool_use_id"] = tc["id"]
+        tool_name, tool_input = _map_tool_call(tc)
+        payload["tool_name"] = tool_name
+        payload["tool_input"] = tool_input
+
+    if event == "PostToolUseFailure":
+        payload["error"] = data.get("error", "")
+        payload["is_interrupt"] = False
+    elif event == "SessionStart":
+        payload["source"] = "startup"
+    elif event == "UserPromptSubmit":
+        last_input = data.get("lastUserInput")
+        payload["prompt"] = last_input if isinstance(last_input, str) else ""
+    elif event == "Stop":
+        cont = data.get("continuationActive") is True
+        exec_num = data.get("executionNum")
+        exec_active = (
+            isinstance(exec_num, int)
+            and not isinstance(exec_num, bool)
+            and exec_num > 0
+        ) or (
+            isinstance(exec_num, str)
+            and exec_num.strip().isdigit()
+            and int(exec_num.strip()) > 0
+        )
+        payload["stop_hook_active"] = cont or exec_active
+
+    return {"event": event, "cwd": cwd, "payload": payload}
+
+
+def _first_non_blank(*values):
+    for val in values:
+        if isinstance(val, str):
+            stripped = val.strip()
+            if stripped:
+                return stripped
+    return None
+
+
+def _read_optional_file(path):
+    if not path:
+        return ""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def translate_out(event, rc, out_text, err_text):
+    j = None
+    if isinstance(out_text, str) and out_text.strip():
+        try:
+            parsed = json.loads(out_text)
+            if isinstance(parsed, dict):
+                j = parsed
+        except json.JSONDecodeError:
+            j = None
+
+    hso_raw = j.get("hookSpecificOutput") if j else None
+    hso = hso_raw if isinstance(hso_raw, dict) else {}
+    pd = hso.get("permissionDecision")
+
+    if event == "PreToolUse":
+        if rc == 2 or pd == "deny" or (j and j.get("decision") == "block"):
+            reason = (
+                _first_non_blank(
+                    hso.get("permissionDecisionReason"),
+                    j.get("reason") if j else None,
+                    err_text,
+                    out_text,
+                )
+                or "blocked by seyag hook"
+            )
+            return {"decision": "deny", "reason": reason}
+        if pd == "ask":
+            reason = (
+                _first_non_blank(
+                    hso.get("permissionDecisionReason"),
+                    err_text,
+                )
+                or "confirmation required by seyag hook"
+            )
+            return {"decision": "force_ask", "reason": reason}
+        return {"decision": "allow"}
+
+    if event in ("SessionStart", "UserPromptSubmit"):
+        if rc != 0:
+            return {}
+        parts = []
+        if j is not None:
+            ctx = hso.get("additionalContext")
+            if isinstance(ctx, str) and ctx.strip():
+                parts.append(ctx.strip())
+            sys_msg = j.get("systemMessage")
+            if isinstance(sys_msg, str) and sys_msg.strip():
+                parts.append(sys_msg.strip())
+        else:
+            if isinstance(out_text, str) and out_text.strip():
+                parts.append(out_text.strip())
+        if parts:
+            text = "\n\n".join(parts)
+            return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
+        return {}
+
+    if event == "Stop":
+        if rc == 2 or (j and j.get("decision") == "block"):
+            reason = (
+                _first_non_blank(
+                    err_text,
+                    j.get("reason") if j else None,
+                    out_text,
+                )
+                or "stopped by seyag hook"
+            )
+            return {"decision": "continue", "reason": reason}
+        return {}
+
+    return {}
+
+
+def _cmd_in(args):
+    raw = sys.stdin.read()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        sys.stderr.write(f"agy_adapter: invalid JSON input: {exc}\n")
+        return 1
+    if not isinstance(data, dict):
+        sys.stderr.write("agy_adapter: input JSON must be an object\n")
+        return 1
+    result = translate_in(data, args.event or "")
+    sys.stdout.write(json.dumps(result) + "\n")
+    return 0
+
+
+def _cmd_out(args):
+    try:
+        rc = int(args.rc)
+    except (TypeError, ValueError):
+        rc = 0
+    out_text = _read_optional_file(args.out_file)
+    err_text = _read_optional_file(args.err_file)
+    result = translate_out(args.event or "", rc, out_text, err_text)
+    sys.stdout.write(json.dumps(result) + "\n")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="agy_adapter.py")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_in = sub.add_parser("in")
+    p_in.add_argument("--event", default="")
+
+    p_out = sub.add_parser("out")
+    p_out.add_argument("--event", default="")
+    p_out.add_argument("--rc", default="0")
+    p_out.add_argument("--out-file", default="")
+    p_out.add_argument("--err-file", default="")
+
+    args = parser.parse_args(argv)
+    if args.cmd == "in":
+        return _cmd_in(args)
+    if args.cmd == "out":
+        return _cmd_out(args)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

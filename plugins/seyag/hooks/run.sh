@@ -1,9 +1,11 @@
 #!/bin/bash
 # Seyag hook dispatcher.
 #   run.sh <hook-name>          run one hook (how hooks.json wires the plugin)
-#   run.sh --event <EventName>  run every hook hooks.json wires for that event and
+#   run.sh --event <EventName> [--harness claude|agy] [--only <csv>] [--exclude <csv>]
+#                               run every hook hooks.json wires for that event and
 #                               merge their results (for a project that keeps the
-#                               plugin disabled; see the README)
+#                               plugin disabled, or another harness such as
+#                               Antigravity via --harness agy; see the README)
 #
 # If the project ships its own copy (.claude/hooks/<name>.sh under
 # CLAUDE_PROJECT_DIR, else the cwd), the hook is skipped silently: the project's
@@ -41,6 +43,27 @@ syg_cfg_load() {
     _SYG_CFG_LOADED=1
   fi
 }
+# syg_py_cache_setup: export PYTHONPYCACHEPREFIX/PYTHONDONTWRITEBYTECODE and
+# SYG_PY_CACHE_ARG so python3 -I never writes __pycache__ into the plugin tree.
+syg_py_cache_setup() {
+  local cache=${XDG_CACHE_HOME:-}
+  [[ $cache == /* ]] || cache=${HOME:+$HOME/.cache}
+  if [ -z "${PYTHONPYCACHEPREFIX:-}" ]; then
+    if [[ $cache == /* ]]; then
+      export PYTHONPYCACHEPREFIX="$cache/seyag/pycache"
+    else
+      export PYTHONDONTWRITEBYTECODE=1
+    fi
+  fi
+  if [ -n "${PYTHONDONTWRITEBYTECODE:-}" ]; then
+    export SYG_PY_CACHE_ARG=-B
+  elif [[ ${PYTHONPYCACHEPREFIX:-} == /* ]]; then
+    export SYG_PY_CACHE_ARG="-Xpycache_prefix=$PYTHONPYCACHEPREFIX"
+  else
+    export SYG_PY_CACHE_ARG=-B
+  fi
+}
+
 # syg_hook_ready NAME: the per-hook checks both modes share, in this order: name,
 # project copy, existence, components, syntax; then the exports every hook gets.
 # Returns 0 with SYG_HOOK set when the hook should run, 1 when it is skipped.
@@ -131,20 +154,7 @@ syg_hook_ready() {
   # Hooks run whatever bytecode the prefix holds, so it must be private to the
   # user (the default is under the user's own cache dir). The cache is never pruned
   # and is safe to delete at any time, syntax-ok stamps included.
-  if [ -z "${PYTHONPYCACHEPREFIX:-}" ]; then
-    if [[ $cache == /* ]]; then
-      export PYTHONPYCACHEPREFIX="$cache/seyag/pycache"
-    else
-      export PYTHONDONTWRITEBYTECODE=1
-    fi
-  fi
-  if [ -n "${PYTHONDONTWRITEBYTECODE:-}" ]; then
-    export SYG_PY_CACHE_ARG=-B
-  elif [[ ${PYTHONPYCACHEPREFIX:-} == /* ]]; then
-    export SYG_PY_CACHE_ARG="-Xpycache_prefix=$PYTHONPYCACHEPREFIX"
-  else
-    export SYG_PY_CACHE_ARG=-B
-  fi
+  syg_py_cache_setup
   # Hooks only read git; a hook killed mid-index-refresh, or one racing the
   # session's own git command, would leave or collide with index.lock.
   export GIT_OPTIONAL_LOCKS=0
@@ -186,22 +196,25 @@ syg_fc_msg() {
   esac
 }
 
-if [ "${1:-}" != --event ]; then
-  syg_hook_ready "${1:-}" || { syg_drain_stdin; exit 0; }
-  if [ -z "${SYG_FAIL_CLOSED_HOOKS+x}" ]; then
-    exec bash "$SYG_HOOK"
-  fi
-  rc=0
-  bash "$SYG_HOOK" || rc=$?
-  case "$rc" in
-    0 | 2) exit "$rc" ;;
-  esac
-  if syg_is_fail_closed "${1:-}" 0; then
-    syg_fc_msg "${1:-}" "$rc" >&2
-    exit 2
-  fi
-  exit 0
-fi
+case "${1:-}" in
+  --*) ;;
+  *)
+    syg_hook_ready "${1:-}" || { syg_drain_stdin; exit 0; }
+    if [ -z "${SYG_FAIL_CLOSED_HOOKS+x}" ]; then
+      exec bash "$SYG_HOOK"
+    fi
+    rc=0
+    bash "$SYG_HOOK" || rc=$?
+    case "$rc" in
+      0 | 2) exit "$rc" ;;
+    esac
+    if syg_is_fail_closed "${1:-}" 0; then
+      syg_fc_msg "${1:-}" "$rc" >&2
+      exit 2
+    fi
+    exit 0
+    ;;
+esac
 
 # --- Event mode ------------------------------------------------------------------
 # Selects every hook under .hooks[EVENT] in hooks.json whose matcher matches the
@@ -230,11 +243,160 @@ fi
 #   exit code is ignored (fail open), and so is the whole event when jq or
 #   hooks.json is missing, or the event is unknown. An unparsable hooks.json
 #   says so on stderr.
-EVENT=${2:-}
-command -v jq >/dev/null 2>&1 || { syg_drain_stdin; exit 0; }
+EVENT=""
+HARNESS="claude"
+ONLY_SET=0 ONLY_LIST=""
+EXCLUDE_SET=0 EXCLUDE_LIST=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --event)
+      if [ $# -lt 2 ]; then
+        echo "run.sh: --event requires a value" >&2
+        syg_drain_stdin
+        exit 2
+      fi
+      EVENT=$2
+      shift 2
+      ;;
+    --event=*)
+      EVENT=${1#--event=}
+      shift
+      ;;
+    --harness)
+      if [ $# -lt 2 ]; then
+        echo "run.sh: --harness requires a value" >&2
+        syg_drain_stdin
+        exit 2
+      fi
+      HARNESS=$2
+      shift 2
+      ;;
+    --harness=*)
+      HARNESS=${1#--harness=}
+      shift
+      ;;
+    --only)
+      if [ $# -lt 2 ]; then
+        echo "run.sh: --only requires a value" >&2
+        syg_drain_stdin
+        exit 2
+      fi
+      ONLY_SET=1
+      ONLY_LIST=$2
+      shift 2
+      ;;
+    --only=*)
+      ONLY_SET=1
+      ONLY_LIST=${1#--only=}
+      shift
+      ;;
+    --exclude)
+      if [ $# -lt 2 ]; then
+        echo "run.sh: --exclude requires a value" >&2
+        syg_drain_stdin
+        exit 2
+      fi
+      EXCLUDE_SET=1
+      EXCLUDE_LIST=$2
+      shift 2
+      ;;
+    --exclude=*)
+      EXCLUDE_SET=1
+      EXCLUDE_LIST=${1#--exclude=}
+      shift
+      ;;
+    *)
+      echo "run.sh: unknown option '$1'" >&2
+      syg_drain_stdin
+      exit 2
+      ;;
+  esac
+done
+
+case "$HARNESS" in
+  claude | agy) ;;
+  *)
+    echo "run.sh: invalid --harness '$HARNESS' (expected claude or agy)" >&2
+    syg_drain_stdin
+    exit 2
+    ;;
+esac
+
+syg_agy_allow() {
+  if [ "$EVENT" = PreToolUse ]; then
+    printf '{"decision":"allow"}\n'
+  else
+    printf '{}\n'
+  fi
+}
+
+syg_agy_fallback() {
+  if [ "${1:-0}" = 2 ] && [ "$EVENT" = PreToolUse ]; then
+    printf '{"decision":"deny","reason":"blocked by seyag hook"}\n'
+  else
+    syg_agy_allow
+  fi
+}
+
+# syg_csv_has CSV NAME: 0 when NAME matches an entry in comma-separated CSV
+# (whitespace trimmed around each item). Builtins only, no globbing.
+syg_csv_has() {
+  local csv=$1 target=$2 item
+  local -a items=()
+  IFS=',' read -r -a items <<<"$csv"
+  for item in "${items[@]+"${items[@]}"}"; do
+    item=${item#"${item%%[![:space:]]*}"}
+    item=${item%"${item##*[![:space:]]}"}
+    [ -n "$item" ] && [ "$item" = "$target" ] && return 0
+  done
+  return 1
+}
+
+if ! command -v jq >/dev/null 2>&1; then
+  syg_drain_stdin
+  [ "$HARNESS" = agy ] && syg_agy_allow
+  exit 0
+fi
 syg_dir
-[ -r "$DIR/hooks.json" ] || { syg_drain_stdin; exit 0; }
+if [ ! -r "$DIR/hooks.json" ]; then
+  syg_drain_stdin
+  [ "$HARNESS" = agy ] && syg_agy_allow
+  exit 0
+fi
 PAYLOAD=$(cat)
+
+if [ "$HARNESS" = agy ]; then
+  syg_py_cache_setup
+  if ! command -v python3 >/dev/null 2>&1 || [ ! -r "$DIR/lib/agy_adapter.py" ]; then
+    echo "run.sh: agy adapter unavailable (missing python3 or lib/agy_adapter.py)" >&2
+    syg_agy_allow
+    exit 0
+  fi
+  AGY_EV_ARGS=()
+  [ -n "$EVENT" ] && AGY_EV_ARGS=(--event "$EVENT")
+  AGY_IN=""
+  if ! AGY_IN=$(printf '%s' "$PAYLOAD" | python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/agy_adapter.py" in "${AGY_EV_ARGS[@]+"${AGY_EV_ARGS[@]}"}") || [ -z "$AGY_IN" ]; then
+    echo "run.sh: agy adapter failed to translate stdin payload" >&2
+    syg_agy_allow
+    exit 0
+  fi
+  AGY_CWD=""
+  if ! AGY_PARSED=$(printf '%s' "$AGY_IN" | jq -r '
+    if type == "object" and (.event | type) == "string" and (.cwd | type) == "string" and (.payload | type) == "object" then
+      @sh "EVENT=\(.event) AGY_CWD=\(.cwd) PAYLOAD=\(.payload | tojson)"
+    else
+      error("bad adapter output")
+    end' 2>/dev/null) || ! eval "$AGY_PARSED"; then
+    echo "run.sh: agy adapter returned unusable translation" >&2
+    syg_agy_allow
+    exit 0
+  fi
+  if [ -n "$AGY_CWD" ] && [ -d "$AGY_CWD" ] && cd "$AGY_CWD" 2>/dev/null; then
+    if [ -z "${CLAUDE_PROJECT_DIR:-}" ]; then
+      export CLAUDE_PROJECT_DIR="$AGY_CWD"
+    fi
+  fi
+fi
 
 # The payload goes to jq on stdin from the printf builtin (a Write payload can
 # exceed the per-argument limit). The hook name is the word after `hooks/run.sh"`,
@@ -252,10 +414,12 @@ if ! SEL=$(printf '%s' "$PAYLOAD" | jq -rRs --arg ev "$EVENT" --slurpfile hj "$D
    | (if .onFailure == "block" then "1" else "0" end) as $fc
    | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc))")' 2>/dev/null); then
   echo "run.sh: hooks.json unparsable; event mode ran nothing" >&2
+  [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
 fi
 if ! eval "$SEL"; then
   echo "run.sh: could not apply the hook selection; event mode ran nothing" >&2
+  [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
 fi
 
@@ -282,9 +446,31 @@ for i in "${!NAMES[@]}"; do
     SELECTED_FC+=("${ONFAIL[i]}")
   fi
 done
-[ "${#SELECTED[@]}" -gt 0 ] || exit 0
+if [ "$ONLY_SET" = 1 ] || [ "$EXCLUDE_SET" = 1 ]; then
+  FILTERED=() FILTERED_FC=()
+  for i in "${!SELECTED[@]}"; do
+    name=${SELECTED[i]}
+    if [ "$ONLY_SET" = 1 ] && ! syg_csv_has "$ONLY_LIST" "$name"; then
+      continue
+    fi
+    if [ "$EXCLUDE_SET" = 1 ] && syg_csv_has "$EXCLUDE_LIST" "$name"; then
+      continue
+    fi
+    FILTERED+=("$name")
+    FILTERED_FC+=("${SELECTED_FC[i]}")
+  done
+  SELECTED=("${FILTERED[@]+"${FILTERED[@]}"}")
+  SELECTED_FC=("${FILTERED_FC[@]+"${FILTERED_FC[@]}"}")
+fi
+if [ "${#SELECTED[@]}" -eq 0 ]; then
+  [ "$HARNESS" = agy ] && syg_agy_allow
+  exit 0
+fi
 
-WORK=$(mktemp -d) || exit 0
+if ! WORK=$(mktemp -d); then
+  [ "$HARNESS" = agy ] && syg_agy_allow
+  exit 0
+fi
 RUN=() RUN_FC=() PIDS=()
 # No hook outlives the dispatcher: on any exit the still-running ones are killed.
 trap 'kill "${PIDS[@]}" 2>/dev/null; rm -rf "$WORK"' EXIT
@@ -324,6 +510,7 @@ for i in "${!SELECTED[@]}"; do
 done
 if [ "${#RUN[@]}" -eq 0 ]; then
   cat "$WORK/notes" >&2
+  [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
 fi
 
@@ -418,6 +605,16 @@ MERGED=$(jq -rn "${ARGS[@]}" '
   | @sh "RC=\(.rc) MERGED_ERR=\(.err) MERGED_OUT=\(.out)"' 2>/dev/null) || MERGED=""
 
 if [ -n "$MERGED" ] && eval "$MERGED"; then
+  if [ "$HARNESS" = agy ]; then
+    printf '%s' "$MERGED_OUT" >"$WORK/merged.out"
+    printf '%s' "$MERGED_ERR" >"$WORK/merged.err"
+    cat "$WORK/notes" >&2
+    if ! python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/agy_adapter.py" out \
+      --event "$EVENT" --rc "$RC" --out-file "$WORK/merged.out" --err-file "$WORK/merged.err"; then
+      syg_agy_fallback "$RC"
+    fi
+    exit 0
+  fi
   [ -z "$MERGED_ERR" ] || printf '%s\n' "$MERGED_ERR" >&2
   [ -z "$MERGED_OUT" ] || printf '%s\n' "$MERGED_OUT"
   cat "$WORK/notes" >&2
@@ -439,6 +636,18 @@ for n in "${!RUN[@]}"; do
     text+="${text:+$'\n\n'}$msg"
   fi
 done
+if [ "$HARNESS" = agy ]; then
+  FINAL_RC=0
+  [ "$blocked" = 0 ] || FINAL_RC=2
+  : >"$WORK/merged.out"
+  printf '%s' "$text" >"$WORK/merged.err"
+  cat "$WORK/notes" >&2
+  if ! python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/agy_adapter.py" out \
+    --event "$EVENT" --rc "$FINAL_RC" --out-file "$WORK/merged.out" --err-file "$WORK/merged.err"; then
+    syg_agy_fallback "$FINAL_RC"
+  fi
+  exit 0
+fi
 [ -z "$text" ] || printf '%s\n' "$text" >&2
 cat "$WORK/notes" >&2
 [ "$blocked" = 0 ] || exit 2
