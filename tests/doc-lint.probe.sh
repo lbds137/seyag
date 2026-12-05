@@ -97,14 +97,16 @@ if need_bin; then
     || bad "R2: clean fixture (rc=$rc2 out=$out2)"
 fi
 
-# R3: built-in excludes honored (CHANGELOG* basename prefix, backlog/**,
-# tests/**, CLAUDE.md exact) and SYG_DOC_LINT_EXCLUDES adds a glob on top.
+# R3: built-in excludes honored (CHANGELOG* and *.probe.sh basenames,
+# backlog/**, tests/**, CLAUDE.md exact) and SYG_DOC_LINT_EXCLUDES adds a glob
+# on top.
 r3="$t/r3"
 fixture_repo "$r3"
-mkdir -p "$r3/backlog/tasks" "$r3/tests"
+mkdir -p "$r3/backlog/tasks" "$r3/tests" "$r3/plugins/hooks"
 printf 'she approved this entry\n' >"$r3/CHANGELOG.md"
 printf 'he said so\n' >"$r3/backlog/tasks/old.md"
 printf 'her call\n' >"$r3/tests/fixture.md"
+printf 'she triggers the probe\n' >"$r3/plugins/hooks/sample.probe.sh"
 printf 'his deck\n' >"$r3/CLAUDE.md"
 printf 'The project reads its own reports.\n' >"$r3/README.md"
 if need_bin; then
@@ -114,9 +116,10 @@ if need_bin; then
     && ! grep -qF 'CHANGELOG.md' <<<"$out3" \
     && ! grep -qF 'backlog/tasks/old.md' <<<"$out3" \
     && ! grep -qF 'tests/fixture.md' <<<"$out3" \
+    && ! grep -qF 'sample.probe.sh' <<<"$out3" \
     && ! grep -qF 'CLAUDE.md' <<<"$out3" \
     && grep -qxF 'doc-lint: 0 narration finding(s) across 1 file(s)' <<<"$out3" \
-    && ok "R3: CHANGELOG*, backlog/**, tests/** and CLAUDE.md are skipped" \
+    && ok "R3: CHANGELOG*, *.probe.sh, backlog/**, tests/** and CLAUDE.md are skipped" \
     || bad "R3: built-in excludes (rc=$rc3 out=$out3)"
 fi
 
@@ -257,12 +260,12 @@ fi
 # across 2 files), and no finding names the copy.
 rself="$t/rself"
 fixture_repo "$rself"
-mkdir -p "$rself/tools"
-cp "$BIN" "$rself/tools/doc-lint.sh"
-chmod +x "$rself/tools/doc-lint.sh"
 printf 'she signs the release\n' >"$rself/notes.md"
 printf '# runs after her review\n' >"$rself/run.sh"
 if need_bin; then
+  mkdir -p "$rself/tools"
+  cp "$BIN" "$rself/tools/doc-lint.sh"
+  chmod +x "$rself/tools/doc-lint.sh"
   track_fixtures "$rself"
   outself=$("$rself/tools/doc-lint.sh" --root "$rself" 2>/dev/null); rcself=$?
   [ "$rcself" = 1 ] \
@@ -296,20 +299,28 @@ fi
 # PR, so the row is state-consistent: with 'general audience' present in the
 # going-public standard the scan must be green; without it the repo knowingly
 # carries narration and the scan must still find it (exit 1). After Part A
-# merges the green assertion is the standing gate. The .sh state branch leads:
-# while plugins/seyag/hooks carries narration the scan must report it (exit 1);
-# once the hooks are fixed it must be green again and the md marker branch
-# below governs.
+# merges the green assertion is the standing gate. The hooks-state branch
+# leads using an independent git-grep oracle scoped to doc-lint's exact
+# universe and excludes under plugins/seyag/hooks/ (avoiding a circular check
+# on doc-lint's own output), then splits doc-lint's findings into hook_hits
+# and non_hook_hits: while the hooks carry narration the scan must exit 1 with
+# non-empty hook_hits and zero findings outside plugins/seyag/hooks/ (holding
+# the rest of the repo to green); once the hooks are fixed it must be green
+# again and the md marker branch below governs.
 if need_bin; then
   marker=$(grep -c 'general audience' "$STANDARD")
-  hook_hits=$(git -C "$REPO" grep -Ein '\b(she|he|her|hers|him|his|herself|himself)\b' -- 'plugins/seyag/hooks' || true)
+  repo_hook_hits=$(git -C "$REPO" grep -Ein '\b(she|he|her|hers|him|his|herself|himself)\b' -- 'plugins/seyag/hooks/*.sh' 'plugins/seyag/hooks/*.md' ':(exclude)*.probe.sh' || true)
   out6=$("$BIN" --root "$REPO" 2>/dev/null); rc6=$?
-  if [ -n "$hook_hits" ]; then
-    [ "$rc6" = 1 ] \
-      && ok "R6: repo scan still finds the known narration while the hooks carry it (pre-fix .sh state)" \
-      || bad "R6: repo scan should report the hooks' narration (rc=$rc6 out=$out6)"
+  finding_lines=$(grep -E '^.+:[0-9]+: ' <<<"$out6" || true)
+  hook_hits=$(grep -E '^plugins/seyag/hooks/' <<<"$finding_lines" || true)
+  non_hook_hits=$(grep -Ev '^plugins/seyag/hooks/' <<<"$finding_lines" || true)
+  if [ -n "$repo_hook_hits" ]; then
+    [ "$rc6" = 1 ] && [ -n "$hook_hits" ] && [ -z "$non_hook_hits" ] \
+      && ok "R6: repo scan finds only plugins/seyag/hooks narration while the hooks carry it (rest of repo green)" \
+      || bad "R6: repo scan should report only plugins/seyag/hooks narration (rc=$rc6 non_hook_hits=$non_hook_hits out=$out6)"
   elif [ "$marker" -ge 1 ]; then
-    [ "$rc6" = 0 ] && [ -z "$(grep -E ':[0-9]+: ' <<<"$out6")" ] \
+    [ "$rc6" = 0 ] && [ -z "$finding_lines" ] \
+      && grep -qF 'doc-lint: 0 narration finding(s)' <<<"$out6" \
       && ok "R6: repo scan is green over tracked docs (writing standard present)" \
       || bad "R6: repo scan should be green (rc=$rc6 out=$out6)"
   else

@@ -31,9 +31,9 @@ narration (word-bounded she|he|her|hers|him|his|herself|himself,
 case-insensitive). --root DIR may be a repo toplevel, or a subdirectory of
 one (paths print DIR-relative); the default is the toplevel of the working
 directory. Built-in excludes: CHANGELOG* (append-only history), backlog/**
-(task tracker), tests/** (fixtures), CLAUDE.md (machine operating file),
-the doc-lint script itself, and any file whose first 5 lines match
-"generated (from|by|file)" case-insensitively. Findings print as
+(task tracker), tests/** and *.probe.sh (fixtures), CLAUDE.md (machine
+operating file), the doc-lint script itself, and any file whose first 5
+lines match "generated (from|by|file)" case-insensitively. Findings print as
 <path>:<line>: <word>, then one summary count line; --verbose also prints
 the matched line, whitespace-trimmed, after each finding.
 Text policy: a file containing NUL bytes is not text; the scan fails on it
@@ -113,7 +113,11 @@ fi
 # the scan). readlink failing only turns the exclusion off — the documented
 # fallback.
 self_abs=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null) || self_abs=""
-ROOT=$(cd "$ROOT" && pwd -P)
+resolved_root=$(CDPATH='' cd -- "$ROOT" && pwd -P) || {
+  echo "doc-lint: cannot resolve --root: $ROOT" >&2
+  exit 2
+}
+ROOT=$resolved_root
 self_rel=${self_abs#"$ROOT"/}
 [ "$self_rel" = "$self_abs" ] && self_rel=""
 
@@ -128,12 +132,13 @@ if [ -n "${SYG_DOC_LINT_EXCLUDES:-}" ]; then
   set +f
 fi
 
-# Built-in excludes (repo-relative): a basename prefix, two directory globs,
-# one exact machine operating file, plus the caller's extra globs.
+# Built-in excludes (repo-relative): basename globs (CHANGELOG*, *.probe.sh),
+# two directory globs, one exact machine operating file, plus the caller's
+# extra globs.
 is_excluded() {
   local path=$1 glob
   case "${path##*/}" in
-    CHANGELOG*) return 0 ;;
+    CHANGELOG* | *.probe.sh) return 0 ;;
   esac
   case "$path" in
     backlog/* | tests/*) return 0 ;;
