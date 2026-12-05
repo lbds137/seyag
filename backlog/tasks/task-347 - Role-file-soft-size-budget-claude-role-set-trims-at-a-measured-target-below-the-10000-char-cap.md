@@ -3,9 +3,10 @@ id: TASK-347
 title: >-
   Role-file soft size budget: claude-role --set trims at a measured target below
   the 10000-char cap
-status: In Progress
-assignee: [Seyag B]
+status: Done
+assignee: []
 created_date: '2026-12-04T00:03:00Z'
+updated_date: '2026-12-05T02:36:21Z'
 labels:
   - claude-role
 dependencies: []
