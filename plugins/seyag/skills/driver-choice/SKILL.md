@@ -22,7 +22,7 @@ Ambiguous class → the lane you are already in. Half design, half drain → spl
 
 ## The meter
 
-The plan meter (`claude-usage` here; the memory names it) prints the weekly usage. Read it before the recommendation; never quote an old reading. `claude-usage --posture` prints the configured wind-down and stop thresholds beside the week's usage; quote them from it, never from memory. The LARGE-unit hold lives in the memory.
+The plan meter (`claude-usage` on Claude lanes, or the configured meter command; the memory names it) prints the weekly usage. Read it before the recommendation; never quote an old reading. The posture check (`claude-usage --posture` on Claude lanes, or the configured posture command) prints the configured wind-down and stop thresholds beside the week's usage; quote them from it, never from memory. The LARGE-unit hold lives in the memory.
 
 1. **Drain units** always go to the orchestrator lane (recommend a switch if you are the big-picture driver).
 2. **A big-picture unit** goes to the big-picture lane only when the orchestrator lane would do it clearly worse, and the recommendation names why. Otherwise it goes to the orchestrator.
@@ -32,17 +32,17 @@ For "will the next units fit the week" questions, run usage-sweep --since <sessi
 
 ## When to say it
 
-Only at a clean boundary: gates green, no agent or worktree in flight, and the handoff (the role file's Handoff and Next, or the project's status file) written to disk and said to be written. A switch is `/clear`, not `/compact`: the new driver must start from the disk handoff, not a summary. Then `/model`. At session start, `/model` alone.
+Only at a clean boundary: gates green, no agent or worktree in flight, and the handoff (the role file's Handoff and Next, or the project's status file) written to disk and said to be written. A switch starts a fresh session (never a summary/compact): the new driver must start from the disk handoff. Where the harness supports in-session switching (Claude Code), the owner uses `/clear` then `/model` (at session start, `/model` alone); otherwise they start a fresh session on the target model.
 
-The recommendation is one line with its numbers, and it ends the turn as a blocking question (`AskUserQuestion`, two options: switch now, or stay):
+The recommendation is one line with its numbers, and it ends the turn as a blocking question (`AskUserQuestion`; agy: `ask_question`; plain text if the harness has no ask tool; two options: switch now, or stay):
 
-> Next unit "<name>" is <class>; <why the cheaper lane would be clearly worse, or suffices>. Meter: week <N>% (wind-down <threshold>). Recommend `/clear` then `/model <lane's model, from the memory>`; handoff written.
+> Next unit "<name>" is <class>; <why the cheaper lane would be clearly worse, or suffices>. Meter: week <N>% (wind-down <threshold>). Recommend switching to `<lane's model, from the memory>` in a fresh session (`/clear` then `/model` where supported); handoff written.
 
-Then stop. The owner types `/model`; a session never switches itself. If the owner declines, that is session state: don't re-raise it in this session unless the unit class changes or the meter crosses the wind-down threshold.
+Then stop. The owner switches the model or session; a session never switches itself. If the owner declines, that is session state: don't re-raise it in this session unless the unit class changes or the meter crosses the wind-down threshold.
 
 ## After a switch
 
-The status line flags a session whose effort differs from its model's intended level (a switch can leave the old effort behind). The value is the owner's `/effort`, so name the flag if it shows and don't suggest a setting.
+Where the harness has a status line and `/effort` setting, a switch can leave the old effort behind; name the mismatch flag if it shows and don't suggest a setting.
 
 ## Boundary
 

@@ -61,7 +61,7 @@ default — not code.
 
 ### 3. Council (full panel, adversarial)
 
-- **Load the `council` skill (`seyag:council`, `mcp__council__*`) first**
+- **Load the `council` skill (`seyag:council`, council MCP tools) first**
   and use its CURRENT roster + model IDs — a from-memory roster runs short and
   wastes the pass. Never state a panel SIZE here: the roster is that skill's to
   change, and a number written down in this file is a number that silently
@@ -84,7 +84,7 @@ default — not code.
 
 ### 4. Owner pass (batched)
 
-- One `AskUserQuestion` batch: the genuinely-owner calls as separate questions
+- One ask-tool batch (`AskUserQuestion`; agy: `ask_question`): the genuinely-owner calls as separate questions
   (council splits, taste calls), everything council-unanimous as a single
   "Confirm all (Recommended)" with a Hold option that names the doc path.
 - Owner answers that are new design input (not just confirm/deny) get folded
