@@ -17,7 +17,7 @@ ordinal: 176000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Disposition: deferred. Trigger: the non-Anthropic audit is finished.
 
-The branch-commit guard design was accepted on 10-29; slice A shipped as 6c57d0c. Slice B (`commit-branch-guard.sh`, its probe and `lib/commit_branch_guard.py`) sits uncommitted in the `guardB` agent worktree. Its round-3 review (11-01) left about a dozen bypass findings open; the findings live in the driver's gitignored dispatch folder as `branch-commit-unitB-round3-review.md`.
+The branch-commit guard design was accepted on 10-29; slice A shipped as 6c57d0c. Slice B (`commit-branch-guard.sh`, its probe and `lib/commit_branch_guard.py`) sat uncommitted in the `guardB` agent worktree. Its round-3 review (11-01) left about a dozen bypass findings open; the findings live in the main checkout's gitignored dispatch folder as `branch-commit-unitB-round3-review.md`.
 
-Until now this deferral was recorded only in that gitignored file. Keep the guardB worktree until this task is picked up or ruled out. When picked up, start from the round-3 findings and rebase the worktree onto current main.
+Until 12-04 this deferral was recorded only in that gitignored file. The WIP was preserved 2026-12-04 as ab4b720 on branch `worktree-agent-guardB` (base d41779df, seyag 0.3.110; unpushed - WIP against a stale base, push gate not run), so the guardB worktree itself is now clean and removable by the normal hold process; the work lives on the branch. When picked up, start from the round-3 findings and rebase the branch onto current main.
 <!-- SECTION:DESCRIPTION:END -->
