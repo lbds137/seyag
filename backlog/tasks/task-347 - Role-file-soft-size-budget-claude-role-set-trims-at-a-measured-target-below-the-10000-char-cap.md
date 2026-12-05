@@ -33,3 +33,21 @@ Ask:
 - [ ] #3 10000-char hard cap unchanged; probe pins crossing-trims, under-target-untouched and cap behavior
 - [ ] #4 One shared threshold agreed with the machine's role-file PostToolUse cap guard effort
 <!-- AC:END -->
+
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-12-05T02:31:01Z
+
+---
+
+The task's ask text named archiving "stamped Next lines" alongside the Handoff notes; ruled
+out for v1 (shipped in PR #581): the trim machinery moves Handoff-note stamps, and the first
+`## Next` bullet is the live status `claude-role --stamp` derives its STATUS frontmatter from,
+so auto-archiving Next lines would silently break checkpoint derivation for every session
+stamped from the file. AC #2 as listed (oldest-first Handoff notes, under-target untouched)
+ships as-is; Next archiving would need a stamp-aware carve-out and its own task.
+
+---
+<!-- COMMENTS:END -->
