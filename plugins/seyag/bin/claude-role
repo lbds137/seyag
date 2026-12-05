@@ -57,7 +57,11 @@
 #                          # check-in/body writes (except --handoff FILE), and past 10000 move the
 #                          # oldest stamped Handoff notes to
 #                          # archive/<stem>-handoff-archive-<YYYY-MM-DD>.md beside the role file
-#                          # (refusing --handoff FILE or when no notes are left).
+#                          # (refusing --handoff FILE or when no notes are left). With
+#                          # $SYG_ROLE_SOFT_TARGET set (1-9999), a growing guarded write past
+#                          # that target archives the oldest stamped Handoff notes the same way,
+#                          # down to the target (one stderr warning when no notes are left and
+#                          # it still renders above the target).
 #                          # A stamped note is a bullet opening with a time stamp: bold **HH:MM:**,
 #                          # **MM-DD HH:MM:**, or **YYYY-MM-DD HH:MM:**, or the same without **.
 #
@@ -70,6 +74,8 @@
 # (prints [{folder,tokens,flagged,flag_at}] JSON for the board), SYG_ROUTE_SHOW_CMD,
 # SYG_ROLE_HEADLESS_ROUTES, SYG_ROLE_NOTE_MAX_AGE_DAYS (age threshold in days past which check-in
 # and body writes auto-archive dated Handoff notes; default 7, 0 or empty disables),
+# SYG_ROLE_SOFT_TARGET (soft render target; a growing guarded write past it archives the
+# oldest stamped Handoff notes down to the target; unset, 0 or >= 10000 disables),
 # SYG_ROLE_WORKER_BRANCHES (comma- or whitespace-separated branch globs; a session in a linked
 # worktree on a matching branch is not a role session; default worktree-agent-*; set to the empty
 # string to never skip). A launcher of headless runs sets SYG_ROLE_HEADLESS=1; a launcher of a
@@ -227,7 +233,7 @@ context_line() {
 IFS= read -r -d '' DEFAULT_PREAMBLE <<'EOF'
 [Role] You are the "{role}" session. Your role file is {path}; its contents follow.
 - At each checkpoint, run: claude-role --stamp (status is derived from your first `## Next` bullet — keep the live task first there; never edit the frontmatter by hand). claude-role --set status="…" holds="…" is for a status that is not a Next item. claude-role --note "…" adds a time-stamped Handoff line. Any clock time you write comes from `date`, never a guess.
-- Before a /clear, or when your context is getting large: rewrite Handoff and Next so a fresh session could continue from them alone (`claude-role --set --handoff FILE` swaps in a Handoff section you wrote to FILE). Every write prints the size against the 10000-character session-start limit; dated Handoff notes older than `$SYG_ROLE_NOTE_MAX_AGE_DAYS` days (default 7), or the oldest stamped notes past the limit, auto-archive to archive/<name>-handoff-archive-<date>.md beside the role file (a --handoff FILE rewrite over the limit is refused instead). `claude-role --size` shows headroom; `claude-role --next "…"` (`--due "YYYY-MM-DD HH:MM"`) appends a Next bullet.
+- Before a /clear, or when your context is getting large: rewrite Handoff and Next so a fresh session could continue from them alone (`claude-role --set --handoff FILE` swaps in a Handoff section you wrote to FILE). Every write prints the size against the 10000-character session-start limit; dated Handoff notes older than `$SYG_ROLE_NOTE_MAX_AGE_DAYS` days, or the oldest stamped notes past the limit, auto-archive to archive/<name>-handoff-archive-<date>.md beside the role file (a --handoff FILE rewrite over the limit is refused instead). `claude-role --size` shows headroom; `claude-role --next "…"` (`--due "YYYY-MM-DD HH:MM"`) appends a Next bullet.
 - After a fresh start or /clear, open with one line: your role and the next task. Then continue.
 - `claude-role --board` shows every role's status.
 - Anything waiting on the owner gets one bullet the turn it arises: `claude-role --need "what they do — what it unblocks"` (stamps the date; `--due YYYY-MM-DD` optional) writes "## {needs}"; add `--in-person` when they must be physically present, which writes "## {in_person}". `claude-role --need-done "words from the bullet"` deletes it once done.
@@ -971,6 +977,29 @@ else:
     )
     max_age_days = 7
 
+# SYG_ROLE_SOFT_TARGET: soft render target (same digits-only + warn shape). Disabled (0) when
+# unset, empty, `0` (silently) or invalid; a digits-only value at or above the hard cap warns
+# once naming the value and the cap, then disables for this invocation.
+raw_soft = os.environ.get("SYG_ROLE_SOFT_TARGET")
+soft_target = 0
+if raw_soft is not None and raw_soft != "":
+    if re.fullmatch(r"[0-9]{1,9}", raw_soft):
+        t = int(raw_soft)
+        if t == 0:
+            pass
+        elif t < cap:
+            soft_target = t
+        else:
+            sys.stderr.write(
+                f"claude-role: invalid SYG_ROLE_SOFT_TARGET {raw_soft}; "
+                f"at or above the {cap}-char hard cap, disabled\n"
+            )
+    else:
+        preview = raw_soft if len(raw_soft) <= 40 else raw_soft[:40] + "..."
+        sys.stderr.write(
+            f"claude-role: invalid SYG_ROLE_SOFT_TARGET {preview!r}; disabled\n"
+        )
+
 def rendered_u16(s):   # what the hook renders: the head, the "Due now" block, then the file
     return u16(head + due_lines(s, now_ep) + s)
 
@@ -993,6 +1022,7 @@ def parse_note_dt(m, now_dt):
         except ValueError:
             return None
     limit = now_dt + datetime.timedelta(days=1)
+    # A yearless MM-DD stamp resolves to the LATEST year (searched newest-first) whose date+time is <= tomorrow, so one dated within the year AHEAD reads as ~1 year old, never future; write YYYY-MM-DD when the year matters.
     for y in range(now_dt.year + 1, max(0, now_dt.year - 9), -1):
         try:
             dt = datetime.datetime(y, mo, day, hh, mm)
@@ -1094,7 +1124,43 @@ if max_age_days > 0 and not handoff_path and (guarded or has_need_done):
             f"older than {max_age_days}d to archive/{arch_base}"
         )
 
-if guarded and new_size > cap and new_size > old_size + stamp_growth and not handoff_path:
+# The growth half of the hard-cap predicate, captured BEFORE the soft trim: the soft path
+# shrinks new_size, and recomputing growth after it would let an already-over-cap file whose
+# notes cannot reach the cap land silently above the cap (the refusal would skip on a
+# non-growing post-soft size) instead of refusing as it does with the knob disabled.
+hard_growth = guarded and new_size > old_size + stamp_growth
+
+# Soft target (SYG_ROLE_SOFT_TARGET): same guarded-write trigger as the hard cap (growth-guarded,
+# never --handoff FILE), but the trim aims at the target and is best-effort — when the notes run
+# out above it the write still lands (the warning below), instead of refusing.
+soft_over = False
+if soft_target and hard_growth and new_size > soft_target and not handoff_path:
+    soft_over = True
+    notes = handoff_notes(lines)
+    if notes:
+        cand_lines = list(lines)
+        moved_lines = []
+        moved_count = 0
+        offset = 0
+        for s_i, e_i in notes:
+            moved_lines.extend(lines[s_i:e_i])
+            del cand_lines[s_i - offset : e_i - offset]
+            offset += e_i - s_i
+            moved_count += 1
+            cand_text = "\n".join(cand_lines)
+            cand_size = rendered_u16(cand_text)
+            if cand_size <= soft_target:
+                break
+        lines = cand_lines
+        text = cand_text
+        new_size = cand_size
+        arch_blocks.append((
+            f"## Moved by claude-role {stamp} (oldest Handoff notes, verbatim, toward the soft target {soft_target})",
+            moved_lines,
+        ))
+        out_msgs.append(f"archived {moved_count} oldest Handoff notes to archive/{arch_base}")
+
+if hard_growth and new_size > cap and not handoff_path:
     notes = handoff_notes(lines)
     cand_lines = list(lines)
     moved_lines = []
@@ -1118,12 +1184,19 @@ if guarded and new_size > cap and new_size > old_size + stamp_growth and not han
             out_msgs.append(f"archived {moved_count} oldest Handoff notes to archive/{arch_base}")
             break
 
-if guarded and new_size > cap and new_size > old_size + stamp_growth:
+if hard_growth and new_size > cap:
     top = largest_sections_str()
     sys.exit(
         f"claude-role: refused, nothing written: {os.path.basename(path)} would render "
         f"{new_size}/{cap} chars at session start (over by {new_size - cap}). "
         f"Largest sections: {top}. Trim one (rewrite Handoff, don't append), then rerun."
+    )
+
+# The soft path ran, the write lands (<= cap), but the render is still above the target: one warning.
+if soft_over and new_size > soft_target and new_size <= cap:
+    sys.stderr.write(
+        f"claude-role: warning: {os.path.basename(path)} still renders {new_size}/{cap}, "
+        f"above soft target {soft_target} (no stamped Handoff notes left to archive)\n"
     )
 
 # Archive first: a failure between the two writes leaves the notes in both files (a retry archives
