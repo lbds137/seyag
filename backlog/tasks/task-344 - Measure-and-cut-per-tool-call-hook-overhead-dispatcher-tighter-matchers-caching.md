@@ -40,7 +40,6 @@ Harness overhead (hooks + statusline) exceeds the sessions' own CPU. hooks.json 
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
-author: deck-platform-a
 created: 2026-12-04T09:22:00Z
 
 ---
