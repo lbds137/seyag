@@ -246,9 +246,10 @@ EOF
 OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c1","transcriptPath":"/tmp/t.jsonl","cwd":"'"$TMP/proj"'","toolCall":{"id":"id1","name":"run_command","args":{"CommandLine":"bad-cmd"}}}' \
   | run_stub --event PreToolUse --harness agy --only stub-bash-deny 2>"$TMP/err")
 RC=$?
+REASON=$(printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null)
 if [ "$RC" -eq 0 ] \
   && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ] \
-  && printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null | grep -q "denied bad-cmd by stub"; then
+  && grep -q "denied bad-cmd by stub" <<<"$REASON"; then
   pass_msg "1. PreToolUse run_command block -> rc 0 + decision=deny + reason"
 else
   fail_msg "1. PreToolUse run_command block (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
@@ -386,9 +387,10 @@ fi
 OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c8","cwd":"'"$TMP/proj"'","toolCall":{"name":"run_command","args":{"CommandLine":"x"}}}' \
   | run_stub --event PreToolUse --harness agy --only stub-fc-crash 2>"$TMP/err")
 RC=$?
+REASON=$(printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null)
 if [ "$RC" -eq 0 ] \
   && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ] \
-  && printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null | grep -q "fail-closed hook 'stub-fc-crash' failed"; then
+  && grep -q "fail-closed hook 'stub-fc-crash' failed" <<<"$REASON"; then
   pass_msg "8a. fail-closed crash -> rc 0 + decision=deny (never fails open)"
 else
   fail_msg "8a. fail-closed crash (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
@@ -398,9 +400,10 @@ fi
 OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c8","cwd":"'"$TMP/proj"'","toolCall":{"name":"run_command","args":{"CommandLine":"x"}}}' \
   | run_stub SYG_EVENT_HOOK_TIMEOUT=1 --event PreToolUse --harness agy --only stub-fc-timeout 2>"$TMP/err")
 RC=$?
+REASON=$(printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null)
 if [ "$RC" -eq 0 ] \
   && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ] \
-  && printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null | grep -q "fail-closed hook 'stub-fc-timeout' timed out"; then
+  && grep -q "fail-closed hook 'stub-fc-timeout' timed out" <<<"$REASON"; then
   pass_msg "8b. fail-closed timeout -> rc 0 + decision=deny (never fails open)"
 else
   fail_msg "8b. fail-closed timeout (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
@@ -414,8 +417,8 @@ RC=$?
 INJ=$(printf '%s' "$OUT" | jq -r '.injectSteps[0].systemMessage.systemMessage // ""' 2>/dev/null)
 if [ "$RC" -eq 0 ] && [ -f "$REC" ] \
   && jq -e '.source == "startup" and .hook_event_name == "SessionStart"' "$REC" >/dev/null 2>&1 \
-  && printf '%s' "$INJ" | grep -q "ctx-line" \
-  && printf '%s' "$INJ" | grep -q "sys-banner"; then
+  && grep -q "ctx-line" <<<"$INJ" \
+  && grep -q "sys-banner" <<<"$INJ"; then
   pass_msg "9a. SessionStart -> injectSteps[0].systemMessage.systemMessage + source=startup"
 else
   fail_msg "9a. SessionStart (rc=$RC out='$OUT' rec='$(cat "$REC" 2>/dev/null || true)')"
@@ -602,9 +605,10 @@ fi
 OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c16","cwd":"'"$TMP/proj"'","toolCall":{"id":"id16a","name":"run_command","args":{"CommandLine":"both-cmd"}}}' \
   | run_stub --event PreToolUse --harness agy --only stub-bash-ask,stub-bash-deny 2>"$TMP/err")
 RC=$?
+REASON=$(printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null)
 if [ "$RC" -eq 0 ] \
   && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ] \
-  && printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null | grep -q "denied both-cmd by stub"; then
+  && grep -q "denied both-cmd by stub" <<<"$REASON"; then
   pass_msg "16a. multi-hook precedence: deny wins over ask"
 else
   fail_msg "16a. multi-hook precedence (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
