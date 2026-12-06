@@ -65,7 +65,13 @@ def local_branch_exists(eff_dir, branch):
         env = {
             k: v
             for k, v in os.environ.items()
-            if k not in ("GIT_DIR", "GIT_WORK_TREE")
+            if k not in (
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_COMMON_DIR",
+                "GIT_INDEX_FILE",
+                "GIT_CEILING_DIRECTORIES",
+            )
         }
         r = subprocess.run(
             ["git", "-C", eff_dir, "show-ref", "--verify", "-q", f"refs/heads/{branch}"],

@@ -39,10 +39,12 @@
 #   Matched in bash with `[[ $branch =~ $RE ]]` so the ERE dialect equals
 #   `safe-worktree-clean`'s:
 #     - rc 0: allowed.
-#     - rc 1: denied (exit 2) with a Fix line suggesting
-#       `worktree-agent-<slug>` when that candidate matches `SYG_WORKTREE_BRANCH_RE`,
-#       or `use a branch name matching <re>` when a custom pattern does not
-#       match `worktree-agent-<slug>`. Every denied add in the command is listed.
+#     - rc 1: denied (exit 2) with a Fix line suggesting a sanitized git-ref
+#       candidate: `worktree-agent-<slug>` when it matches `SYG_WORKTREE_BRANCH_RE`,
+#       otherwise `<prefix><slug>` derived from a literal anchored prefix (plain
+#       `^<lit>` or first alternative of `^(<lit>|...)`) when that candidate is
+#       a valid ref matching `SYG_WORKTREE_BRANCH_RE`, or `use a branch name
+#       matching <re>` for non-prefix patterns. Every denied add is listed.
 #     - rc 2 (invalid extended regex): allowed (exit 0) with one non-blocking
 #       `hookSpecificOutput.additionalContext` warning on stdout noting that
 #       `safe-worktree-clean` will HOLD every tree as `branch-name` until fixed.
@@ -114,6 +116,53 @@ RESULT=$(CWD="$CWD" python3 -I "${SYG_PY_CACHE_ARG:--B}" -c 'import sys; sys.pat
 RE=${SYG_WORKTREE_BRANCH_RE:-}
 [ -n "$RE" ] || RE='^worktree-agent-'
 
+syg_sanitize_slug() {
+  local s prev
+  s=${1//[^A-Za-z0-9._-]/-}
+  while [[ $s == *..* ]]; do
+    s=${s//../-}
+  done
+  while :; do
+    prev=$s
+    s=${s%.lock}
+    s=${s#.}
+    s=${s#-}
+    s=${s%.}
+    s=${s%-}
+    [ "$s" = "$prev" ] && break
+  done
+  printf '%s' "$s"
+}
+
+syg_valid_ref() {
+  local ref="$1"
+  [ -n "$ref" ] || return 1
+  case "$ref" in
+    .*|/*|-*|*.|*/|*.lock|*..*|*//*|*/.*|*.lock/*) return 1 ;;
+  esac
+  return 0
+}
+
+syg_extract_prefix() {
+  local re="$1" pfx="" next=""
+  local pat_plain='^\^([A-Za-z0-9._/-]+)(.*)$'
+  local pat_alt='^\^\(([A-Za-z0-9._/-]+)([?*{+][^|]*)?\|'
+  if [[ $re =~ $pat_plain ]]; then
+    pfx="${BASH_REMATCH[1]-}"
+    next="${BASH_REMATCH[2]-}"
+    next="${next:0:1}"
+  elif [[ $re =~ $pat_alt ]]; then
+    pfx="${BASH_REMATCH[1]-}"
+    next="${BASH_REMATCH[2]-}"
+    next="${next:0:1}"
+  fi
+  case "$next" in
+    '?'|'*'|'{') pfx="${pfx%?}" ;;
+    '+') [ "${pfx%.}" != "$pfx" ] && pfx="${pfx%?}" ;;
+  esac
+  printf '%s' "$pfx"
+}
+
 denied=0
 TAB=$(printf '\t')
 while IFS="$TAB" read -r kind branch wt_path; do
@@ -131,13 +180,25 @@ while IFS="$TAB" read -r kind branch wt_path; do
   esac
 
   base=${wt_path##*/}
-  slug=${base//[^A-Za-z0-9._-]/-}
+  slug=$(syg_sanitize_slug "$base")
+  [ -n "$slug" ] || slug="branch"
   case "$slug" in
     worktree-agent-*) cand="$slug" ;;
     *) cand="worktree-agent-$slug" ;;
   esac
 
-  if [[ $cand =~ $RE ]] 2>/dev/null; then
+  if ! syg_valid_ref "$cand" || ! [[ $cand =~ $RE ]] 2>/dev/null; then
+    pfx=$(syg_extract_prefix "$RE")
+    cand=""
+    if [ -n "$pfx" ]; then
+      case "$slug" in
+        "$pfx"*) cand="$slug" ;;
+        *) cand="$pfx$slug" ;;
+      esac
+    fi
+  fi
+
+  if [ -n "$cand" ] && syg_valid_ref "$cand" && [[ $cand =~ $RE ]] 2>/dev/null; then
     fix="name the branch $cand: git worktree add -b $cand $wt_path <base>"
   else
     fix="use a branch name matching $RE"
