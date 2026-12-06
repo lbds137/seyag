@@ -34,6 +34,7 @@ run_stub() {
     -u CLAUDE_PROJECT_DIR -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
     -u SYG_FAIL_CLOSED_HOOKS -u SYG_EVENT_HOOK_TIMEOUT -u SYG_CONFIG \
     -u SYG_CLOCK_STAMP_PATHS_FILE -u SYG_HARNESS_SHELL_ESCAPE \
+    -u SYG_SESSION_ID -u ANTIGRAVITY_CONVERSATION_ID -u CLAUDE_CODE_SESSION_ID \
     -u PYTHONPYCACHEPREFIX -u PYTHONDONTWRITEBYTECODE \
     HOME="$TMP/home" XDG_CACHE_HOME="$TMP/xdg-cache" \
     XDG_CONFIG_HOME="$TMP/xdg-config" XDG_STATE_HOME="$TMP/xdg-state" \
@@ -47,6 +48,7 @@ run_real() {
     -u CLAUDE_PROJECT_DIR -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
     -u SYG_FAIL_CLOSED_HOOKS -u SYG_EVENT_HOOK_TIMEOUT -u SYG_CONFIG \
     -u SYG_CLOCK_STAMP_PATHS_FILE -u SYG_HARNESS_SHELL_ESCAPE \
+    -u SYG_SESSION_ID -u ANTIGRAVITY_CONVERSATION_ID -u CLAUDE_CODE_SESSION_ID \
     -u PYTHONPYCACHEPREFIX -u PYTHONDONTWRITEBYTECODE \
     HOME="$TMP/home" XDG_CACHE_HOME="$TMP/xdg-cache" \
     XDG_CONFIG_HOME="$TMP/xdg-config" XDG_STATE_HOME="$TMP/xdg-state" \
@@ -177,6 +179,13 @@ echo "ran-c" >>"${FILTER_LOG:-/dev/null}"
 exit 0
 EOF
 
+cat >"$TMP/plugin/hooks/stub-warn.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+echo "hook-stderr-note" >&2
+exit 0
+EOF
+
 cat >"$TMP/plugin/hooks/hooks.json" <<'EOF'
 {
   "hooks": {
@@ -196,7 +205,8 @@ cat >"$TMP/plugin/hooks/hooks.json" <<'EOF'
           {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-record"},
           {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-only-a"},
           {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-only-b"},
-          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-only-c"}
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-only-c"},
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stub-warn"}
         ]
       }
     ],
@@ -659,6 +669,55 @@ if [ "$RC_S" -eq 0 ] && [ -f "$REC_S" ] \
   pass_msg "16c. type safety: string false/empty executionNum, Content:null fallback, non-dict Edits fallback"
 else
   fail_msg "16c. type safety (rc=$RC_S/$RC_W/$RC_E out='$OUT_S'|'$OUT_W'|'$OUT_E' s='$(cat "$REC_S" 2>/dev/null || true)' w='$(cat "$REC_W" 2>/dev/null || true)' e='$(cat "$REC_E" 2>/dev/null || true)')"
+fi
+
+# --- 16d. session_id resolution precedence: conversationId -> SYG_SESSION_ID -> ANTIGRAVITY_CONVERSATION_ID
+REC_1="$TMP/rec-sid-1.json"
+printf '%s' '{"hookEventName":"PreToolUse","conversationId":"conv-1","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/tmp/s1.txt"}}}' \
+  | run_stub RECORD_FILE="$REC_1" SYG_SESSION_ID="syg-1" ANTIGRAVITY_CONVERSATION_ID="agy-1" --event PreToolUse --harness agy --only stub-record >/dev/null 2>"$TMP/err"
+RC_1=$?
+REC_2="$TMP/rec-sid-2.json"
+printf '%s' '{"hookEventName":"PreToolUse","conversationId":"   ","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/tmp/s2.txt"}}}' \
+  | run_stub RECORD_FILE="$REC_2" SYG_SESSION_ID="syg-2" ANTIGRAVITY_CONVERSATION_ID="agy-2" --event PreToolUse --harness agy --only stub-record >/dev/null 2>"$TMP/err"
+RC_2=$?
+REC_3="$TMP/rec-sid-3.json"
+printf '%s' '{"hookEventName":"PreToolUse","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/tmp/s3.txt"}}}' \
+  | run_stub RECORD_FILE="$REC_3" ANTIGRAVITY_CONVERSATION_ID="agy-3" --event PreToolUse --harness agy --only stub-record >/dev/null 2>"$TMP/err"
+RC_3=$?
+REC_4="$TMP/rec-sid-4.json"
+printf '%s' '{"hookEventName":"PreToolUse","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/tmp/s4.txt"}}}' \
+  | run_stub RECORD_FILE="$REC_4" CLAUDE_CODE_SESSION_ID="claude-ignored" --event PreToolUse --harness agy --only stub-record >/dev/null 2>"$TMP/err"
+RC_4=$?
+if [ "$RC_1" -eq 0 ] && [ -f "$REC_1" ] && jq -e '.session_id == "conv-1"' "$REC_1" >/dev/null 2>&1 \
+  && [ "$RC_2" -eq 0 ] && [ -f "$REC_2" ] && jq -e '.session_id == "syg-2"' "$REC_2" >/dev/null 2>&1 \
+  && [ "$RC_3" -eq 0 ] && [ -f "$REC_3" ] && jq -e '.session_id == "agy-3"' "$REC_3" >/dev/null 2>&1 \
+  && [ "$RC_4" -eq 0 ] && [ -f "$REC_4" ] && jq -e '.session_id == ""' "$REC_4" >/dev/null 2>&1; then
+  pass_msg "16d. session_id precedence: conversationId > SYG_SESSION_ID > ANTIGRAVITY_CONVERSATION_ID > empty"
+else
+  fail_msg "16d. session_id precedence (rc=$RC_1/$RC_2/$RC_3/$RC_4 s1='$(cat "$REC_1" 2>/dev/null || true)' s2='$(cat "$REC_2" 2>/dev/null || true)' s3='$(cat "$REC_3" 2>/dev/null || true)' s4='$(cat "$REC_4" 2>/dev/null || true)')"
+fi
+
+# --- 16e. agy mode RC=0 with non-empty hook stderr forwards stderr and keeps valid allow JSON
+OUT_W=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c16e","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/tmp/w.txt"}}}' \
+  | run_stub --event PreToolUse --harness agy --only stub-warn 2>"$TMP/err16e")
+RC_W=$?
+if [ "$RC_W" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT_W" | jq -c '.' 2>/dev/null)" = '{"decision":"allow"}' ] \
+  && grep -q "hook-stderr-note" "$TMP/err16e"; then
+  pass_msg "16e. agy RC=0 forwards hook stderr while keeping valid allow JSON on stdout"
+else
+  fail_msg "16e. agy RC=0 stderr forwarding (rc=$RC_W out='$OUT_W' err='$(cat "$TMP/err16e" 2>/dev/null || true)')"
+fi
+
+# --- 16f. agy mode with omitted --event and malformed stdin JSON -> rc 0, {} stdout, diagnostic stderr
+OUT_M=$(printf '{not-json' | run_stub --harness agy 2>"$TMP/err16f")
+RC_M=$?
+if [ "$RC_M" -eq 0 ] \
+  && [ "$(printf '%s' "$OUT_M" | jq -c '.' 2>/dev/null)" = "{}" ] \
+  && [ -s "$TMP/err16f" ]; then
+  pass_msg "16f. agy omitted --event + malformed stdin -> rc 0, {} stdout, diagnostic stderr"
+else
+  fail_msg "16f. agy omitted --event malformed stdin (rc=$RC_M out='$OUT_M' err='$(cat "$TMP/err16f" 2>/dev/null || true)')"
 fi
 
 [ "$fail" -eq 0 ]
