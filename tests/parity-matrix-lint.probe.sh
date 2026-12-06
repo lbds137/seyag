@@ -10,6 +10,9 @@
 #   - round-1 edge cases (dirty tree, HEAD vs SHA, diverged base merge-base,
 #     --no-renames, malformed glob, nested 4-backtick fence, malformed base
 #     matrix, escaped-pipe normalization, subdirectory --root)
+#   - round-2 edge cases (--harness-columns & <!-- parity-harnesses: ... -->,
+#     4-space indented fence line, POSIX [[:class:]] glob rejection, PR body +
+#     commit message citation union, parity (<note>) state error text)
 #   - usage/missing-file/non-git errors (exit 2)
 #   - live repo docs/harness-parity.md check
 # Usage: bash tests/parity-matrix-lint.probe.sh   (from anywhere)
@@ -556,6 +559,136 @@ if [ "$jrc" -eq 0 ] \
   ok "edge 9: subdirectory --root normalizes to repo toplevel and exits 0"
 else
   bad "edge 9 subdir root (rc=$jrc): $jout"
+fi
+
+# 10j. Round-2 review edge cases.
+
+# edge 10: --harness-columns and <!-- parity-harnesses: ... --> validate
+# non-Claude/non-agy matrices and reject missing configured harness columns.
+r_hc="$TMP/r2-harness-cols"
+init_repo "$r_hc"
+mkdir -p "$r_hc/docs" "$r_hc/src"
+printf 'x\n' >"$r_hc/src/a.sh"
+cat >"$r_hc/docs/harness-parity.md" <<'EOF'
+| Row | Surface | Files | ToolA | ToolB | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO-01 | App | `src/a.sh` | Impl A | Impl B | `src/a.sh` | parity |
+EOF
+commit_all "$r_hc" "custom harness columns via cli"
+out_hc_ok=$(run_lint --root "$r_hc" --harness-columns "ToolA, ToolB" 2>&1); rc_hc_ok=$?
+out_hc_miss=$(run_lint --root "$r_hc" --harness-columns "ToolA, ToolC" 2>&1); rc_hc_miss=$?
+out_hc_empty=$(run_lint --root "$r_hc" --harness-columns "" 2>&1); rc_hc_empty=$?
+
+cat >"$r_hc/docs/harness-parity.md" <<'EOF'
+<!-- parity-harnesses: ToolA, ToolB -->
+
+| Row | Surface | Files | ToolA | ToolB | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO-01 | App | `src/a.sh` | Impl A | Impl B | `src/a.sh` | parity |
+EOF
+out_hc_cmt=$(run_lint --root "$r_hc" 2>&1); rc_hc_cmt=$?
+
+cat >"$r_hc/docs/harness-parity.md" <<'EOF'
+<!-- parity-harnesses: ToolA, ToolB -->
+
+| Row | Surface | Files | ToolA | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- |
+| DEMO-01 | App | `src/a.sh` | Impl A | `src/a.sh` | parity |
+EOF
+out_hc_cmt_miss=$(run_lint --root "$r_hc" 2>&1); rc_hc_cmt_miss=$?
+
+if [ "$rc_hc_ok" -eq 0 ] && [ "$rc_hc_miss" -eq 1 ] && [ "$rc_hc_empty" -eq 2 ] \
+  && [ "$rc_hc_cmt" -eq 0 ] && [ "$rc_hc_cmt_miss" -eq 1 ]; then
+  ok "edge 10: --harness-columns and <!-- parity-harnesses: ... --> validate custom matrices and reject missing columns"
+else
+  bad "edge 10 harness columns (rc_ok=$rc_hc_ok rc_miss=$rc_hc_miss rc_empty=$rc_hc_empty rc_cmt=$rc_hc_cmt rc_cmt_miss=$rc_hc_cmt_miss out=$out_hc_ok|$out_hc_miss|$out_hc_empty|$out_hc_cmt|$out_hc_cmt_miss)"
+fi
+
+# edge 11: 4-space indented ``` line does NOT open a fence and hide the matrix.
+r_indent="$TMP/r2-indent-fence"
+init_repo "$r_indent"
+mkdir -p "$r_indent/docs" "$r_indent/src"
+printf 'x\n' >"$r_indent/src/a.sh"
+cat >"$r_indent/docs/harness-parity.md" <<'EOF'
+# Indented Code Block Example
+
+    ```
+    not a fenced code block opener
+
+| Row | Surface | Files | Claude | agy | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO-01 | Real | `src/a.sh` | C | A | M | parity |
+EOF
+commit_all "$r_indent" "4-space indented backticks"
+jout=$(run_lint --root "$r_indent" --json 2>&1); jrc=$?
+if [ "$jrc" -eq 0 ] \
+  && jq -e '.ok == true and .rows == 1' <<<"$jout" >/dev/null 2>&1; then
+  ok "edge 11: 4-space indented backtick line does not open a fence or hide the matrix"
+else
+  bad "edge 11 4-space fence (rc=$jrc): $jout"
+fi
+
+# edge 12: POSIX character class [[:alpha:]]*.sh exits 1 with structured error naming DEMO-01 and POSIX.
+r_posix="$TMP/r2-posix-glob"
+init_repo "$r_posix"
+mkdir -p "$r_posix/docs" "$r_posix/src"
+printf 'x\n' >"$r_posix/src/a.sh"
+cat >"$r_posix/docs/harness-parity.md" <<'EOF'
+| Row | Surface | Files | Claude | agy | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO-01 | POSIX glob | `src/[[:alpha:]]*.sh` | C | A | M | parity |
+EOF
+commit_all "$r_posix" "posix character class glob"
+jout=$(run_lint --root "$r_posix" --json 2>&1); jrc=$?
+if [ "$jrc" -eq 1 ] \
+  && jq -e '.ok == false and (.errors | length >= 1)' <<<"$jout" >/dev/null 2>&1 \
+  && grep -qF "DEMO-01" <<<"$jout" \
+  && grep -qF "POSIX" <<<"$jout"; then
+  ok "edge 12: POSIX character class [[:alpha:]]*.sh exits 1 naming DEMO-01 and POSIX"
+else
+  bad "edge 12 posix glob (rc=$jrc): $jout"
+fi
+
+# edge 13: with BOTH empty --pr-body AND a commit message citing DEMO-01, drift passes (union).
+r_union="$TMP/r2-citation-union"
+init_repo "$r_union"
+mkdir -p "$r_union/docs" "$r_union/src"
+printf 'v1\n' >"$r_union/src/app.sh"
+cat >"$r_union/docs/harness-parity.md" <<'EOF'
+| Row | Surface | Files | Claude | agy | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO-01 | App | `src/app.sh` | C | A | M | parity |
+EOF
+commit_all "$r_union" "base union test"
+union_base=$(git -C "$r_union" rev-parse HEAD)
+printf 'v2\n' >"$r_union/src/app.sh"
+commit_all "$r_union" "update app (reviewed DEMO-01)"
+pr_blank="$TMP/pr-blank.md"
+: >"$pr_blank"
+out_f=$(run_lint --root "$r_union" --diff-base "$union_base" --pr-body "$pr_blank" 2>&1); rc_f=$?
+out_t=$(run_lint --root "$r_union" --diff-base "$union_base" --pr-body-text "" 2>&1); rc_t=$?
+if [ "$rc_f" -eq 0 ] && [ "$rc_t" -eq 0 ]; then
+  ok "edge 13: empty --pr-body / --pr-body-text unions with commit message citing DEMO-01 (exit 0)"
+else
+  bad "edge 13 citation union (rc_f=$rc_f rc_t=$rc_t out_f=$out_f out_t=$out_t)"
+fi
+
+# edge 14: validate_state error text mentions 'parity (<note>)'.
+r_stnote="$TMP/r2-state-note"
+init_repo "$r_stnote"
+mkdir -p "$r_stnote/docs" "$r_stnote/src"
+printf 'x\n' >"$r_stnote/src/a.sh"
+cat >"$r_stnote/docs/harness-parity.md" <<'EOF'
+| Row | Surface | Files | Claude | agy | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO-01 | App | `src/a.sh` | C | A | M | wip |
+EOF
+commit_all "$r_stnote" "invalid state error text"
+out=$(run_lint --root "$r_stnote" 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && grep -qF "parity (<note>)" <<<"$out"; then
+  ok "edge 14: validate_state error text mentions parity (<note>)"
+else
+  bad "edge 14 state error text (rc=$rc): $out"
 fi
 
 # 11. Usage / missing file / non-git errors -> exit 2.

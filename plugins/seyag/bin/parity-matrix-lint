@@ -3,36 +3,46 @@
 
 Usage:
   parity-matrix-lint [--root DIR] [--file PATH] [--allowed-layers CSV]
-                     [--diff-base REF] [--diff-head REF]
-                     [--pr-body FILE] [--pr-body-text TEXT] [--json]
+                     [--harness-columns CSV] [--diff-base REF]
+                     [--diff-head REF] [--pr-body FILE]
+                     [--pr-body-text TEXT] [--json]
   parity-matrix-lint -h | --help
 
 Validates the first GitHub-Flavored Markdown pipe table containing the required
-columns (Row, Surface, Files, Claude, agy, Shared mechanism, State), checks
-row IDs, required non-empty cells, State syntax, optional Layer values, and
-live Files globs against the repository file list. With --diff-base, also
-verifies that every row whose Files globs match changed files was either
-updated in the matrix or cited by Row ID in the PR body / commit messages.
+columns (Row, Surface, Files, <harness columns>, Shared mechanism, State;
+default harness columns: Claude, agy), checks row IDs, required non-empty
+cells, State syntax ('parity', 'parity (<note>)', 'gap: <TASK-N|#N>', or
+'by-design: <reason>'), optional Layer values, and live Files globs.
+
+Standalone Files glob validation checks tracked plus non-ignored working-tree
+files (`git ls-files --cached --others --exclude-standard`) so local pre-commit
+checks work before staging. With --diff-base, drift checking compares committed
+merge-base..--diff-head snapshots and verifies that every row whose Files globs
+match changed files was either updated in the matrix or cited by Row ID in the
+PR body or commit messages.
 
 Options:
-  --root DIR            Repository root or subdirectory inside a git repo
-                        (normalized to git toplevel; default: git toplevel).
-  --file PATH           Matrix file path, relative to normalized repo root
-                        unless absolute (default: docs/harness-parity.md).
-  --allowed-layers CSV  Comma-separated allowed values for optional Layer
-                        column (overrides <!-- parity-layers: ... -->).
-  --diff-base REF       Enable drift check over files changed from
-                        merge-base(REF, --diff-head) to --diff-head.
-  --diff-head REF       Head commit ref for drift check (default: HEAD;
-                        applies only with --diff-base).
-  --pr-body FILE        File containing PR body text to scan for row IDs
-                        (applies only with --diff-base; overrides commit
-                        messages even when empty).
-  --pr-body-text TEXT   Inline PR body text to scan for row IDs (applies
-                        only with --diff-base; overrides commit messages
-                        even when empty).
-  --json                Emit structured JSON to stdout.
-  -h, --help            Show this help message and exit 0.
+  --root DIR             Repository root or subdirectory inside a git repo
+                         (normalized to git toplevel; default: git toplevel).
+  --file PATH            Matrix file path, relative to normalized repo root
+                         unless absolute (default: docs/harness-parity.md).
+  --allowed-layers CSV   Comma-separated allowed values for optional Layer
+                         column (overrides <!-- parity-layers: ... -->).
+  --harness-columns CSV  Comma-separated required harness column names
+                         (overrides <!-- parity-harnesses: ... -->;
+                         default: Claude,agy).
+  --diff-base REF        Enable drift check over files changed from
+                         merge-base(REF, --diff-head) to --diff-head.
+  --diff-head REF        Head commit ref for drift check (default: HEAD;
+                         applies only with --diff-base).
+  --pr-body FILE         File containing PR body text to scan for row IDs
+                         (applies only with --diff-base; unioned with commit
+                         messages over merge-base..--diff-head).
+  --pr-body-text TEXT    Inline PR body text to scan for row IDs (applies
+                         only with --diff-base; unioned with commit messages
+                         over merge-base..--diff-head).
+  --json                 Emit structured JSON to stdout.
+  -h, --help             Show this help message and exit 0.
 
 Exit codes:
   0  Clean (no lint or drift violations).
@@ -47,15 +57,14 @@ import re
 import subprocess
 import sys
 
-REQUIRED_COLUMNS = (
+BASE_REQUIRED_COLUMNS = (
     "row",
     "surface",
     "files",
-    "claude",
-    "agy",
     "shared mechanism",
     "state",
 )
+DEFAULT_HARNESS_COLUMNS = ("Claude", "agy")
 
 ROW_ID_RE = re.compile(r"^[A-Z][A-Z0-9_-]*-[0-9]+$")
 STATE_PARITY_RE = re.compile(r"^parity(\s+\(.*\))?$")
@@ -64,6 +73,9 @@ STATE_GAP_REF_RE = re.compile(r"(\bTASK-[0-9]+\b|#[0-9]+)")
 STATE_BY_DESIGN_RE = re.compile(r"^by-design:\s*(.*)$")
 LAYERS_COMMENT_RE = re.compile(
     r"<!--\s*parity-layers\s*:\s*(.*?)\s*-->", re.IGNORECASE | re.DOTALL
+)
+HARNESSES_COMMENT_RE = re.compile(
+    r"<!--\s*parity-harnesses\s*:\s*(.*?)\s*-->", re.IGNORECASE | re.DOTALL
 )
 SEP_CELL_RE = re.compile(r"^:?-{1,}:?$")
 
@@ -151,6 +163,11 @@ def glob_to_regex(pattern):
                 i += 1
             else:
                 body = pat[i + 1:j]
+                if "[:" in body:
+                    raise re.error(
+                        "POSIX character classes ([:...:]) are not supported "
+                        "in Files globs"
+                    )
                 if body.startswith("!"):
                     body = "^" + body[1:]
                 if body.startswith("^") and "/" not in body:
@@ -197,9 +214,8 @@ def iter_non_fenced_lines(text):
     fence_char = None
     fence_len = 0
     for lineno, line in enumerate(text.splitlines(), 1):
-        stripped = line.lstrip()
         if fence_char is None:
-            m = re.match(r"^(`{3,}|~{3,})(.*)$", stripped)
+            m = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
             if m:
                 token, info = m.group(1), m.group(2)
                 if token[0] == "~" or "`" not in info:
@@ -209,14 +225,14 @@ def iter_non_fenced_lines(text):
             yield lineno, line
         else:
             if re.match(
-                rf"^{re.escape(fence_char)}{{{fence_len},}}\s*$", stripped
+                rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_len},}}\s*$", line
             ):
                 fence_char = None
                 fence_len = 0
 
 
-def extract_comment_layers(text):
-    """Parse optional <!-- parity-layers: a, b --> comment outside code fences."""
+def extract_comment_csv(text, pattern):
+    """Parse a comma-separated HTML comment directive outside code fences."""
     chunks = []
     cur = []
     prev_lineno = 0
@@ -229,11 +245,47 @@ def extract_comment_layers(text):
     if cur:
         chunks.append("\n".join(cur))
     for chunk in chunks:
-        m = LAYERS_COMMENT_RE.search(chunk)
+        m = pattern.search(chunk)
         if m:
-            layers = [item.strip() for item in m.group(1).split(",") if item.strip()]
-            return layers if layers else None
+            items = [item.strip() for item in m.group(1).split(",") if item.strip()]
+            return items if items else None
     return None
+
+
+def extract_comment_layers(text):
+    """Parse optional <!-- parity-layers: a, b --> comment outside code fences."""
+    return extract_comment_csv(text, LAYERS_COMMENT_RE)
+
+
+def extract_comment_harnesses(text):
+    """Parse optional <!-- parity-harnesses: A, B --> comment outside code fences."""
+    return extract_comment_csv(text, HARNESSES_COMMENT_RE)
+
+
+def resolve_harness_columns(cli_arg, text):
+    """Resolve harness column display names from CLI arg, comment, or default."""
+    if cli_arg is not None:
+        parsed = [item.strip() for item in cli_arg.split(",") if item.strip()]
+        if not parsed:
+            raise UsageError(
+                "--harness-columns must contain at least one harness column name"
+            )
+        return tuple(parsed)
+    comment_harnesses = extract_comment_harnesses(text)
+    if comment_harnesses is not None:
+        return tuple(comment_harnesses)
+    return DEFAULT_HARNESS_COLUMNS
+
+
+def build_required_columns(harness_columns):
+    """Return tuple of lowercase required column names."""
+    seen = set()
+    cols = []
+    for name in BASE_REQUIRED_COLUMNS + tuple(h.lower() for h in harness_columns):
+        if name not in seen:
+            seen.add(name)
+            cols.append(name)
+    return tuple(cols)
 
 
 def normalize_row(cells, col_map):
@@ -247,8 +299,10 @@ def normalize_row(cells, col_map):
     )
 
 
-def parse_matrix_table(text):
-    """Find and parse the first GFM pipe table with all 7 required columns."""
+def parse_matrix_table(text, required_columns=None):
+    """Find and parse the first GFM pipe table containing all required columns."""
+    if required_columns is None:
+        required_columns = build_required_columns(DEFAULT_HARNESS_COLUMNS)
     non_fenced = list(iter_non_fenced_lines(text))
     total = len(non_fenced)
     i = 0
@@ -268,7 +322,7 @@ def parse_matrix_table(text):
                         key = h.strip().lower()
                         if key and key not in col_map:
                             col_map[key] = idx
-                    if all(req in col_map for req in REQUIRED_COLUMNS):
+                    if all(req in col_map for req in required_columns):
                         rows = []
                         j = i + 2
                         prev_ln = next_lineno
@@ -318,8 +372,8 @@ def validate_state(val):
             "(at least 3 non-whitespace characters)"
         )
     return (
-        f"invalid State '{val}': must be 'parity', 'gap: <TASK-N|#N>', "
-        "or 'by-design: <reason>'"
+        f"invalid State '{val}': must be 'parity', 'parity (<note>)', "
+        "'gap: <TASK-N|#N>', or 'by-design: <reason>'"
     )
 
 
@@ -444,7 +498,9 @@ def get_diff_files(root, baseline, head_sha):
     return [os.fsdecode(p) for p in proc.stdout.split(b"\0") if p]
 
 
-def read_matrix_snapshot(root, ref, rel_matrix):
+def read_matrix_snapshot(
+    root, ref, rel_matrix, required_columns, cli_harness_override=False
+):
     """Read and parse the committed matrix at ref:rel_matrix.
 
     Returns None when the file does not exist at ref; raises UsageError when
@@ -473,7 +529,18 @@ def read_matrix_snapshot(root, ref, rel_matrix):
             f"matrix file at {spec} is not valid UTF-8: {exc}"
         ) from exc
 
-    table = parse_matrix_table(content)
+    snap_required = required_columns
+    hist_harnesses = None
+    if not cli_harness_override:
+        hist_harnesses = extract_comment_harnesses(content)
+        if hist_harnesses is not None:
+            snap_required = build_required_columns(hist_harnesses)
+
+    table = parse_matrix_table(content, snap_required)
+    if table is None and not cli_harness_override and hist_harnesses is None:
+        default_required = build_required_columns(DEFAULT_HARNESS_COLUMNS)
+        if snap_required != default_required:
+            table = parse_matrix_table(content, default_required)
     if table is None:
         raise UsageError(
             f"matrix file at {spec} has no valid parity matrix table"
@@ -535,22 +602,20 @@ def build_snapshot_rows(table, display_file, errors):
 
 
 def get_citation_text(root, baseline, head_sha, pr_body_path, pr_body_text):
-    """Load citation text from PR body args (takes precedence even when empty)
-    or commit messages over baseline..head_sha.
+    """Load citation text from PR body args unioned with commit messages
+    over baseline..head_sha.
     """
-    if pr_body_path is not None or pr_body_text is not None:
-        parts = []
-        if pr_body_path is not None:
-            try:
-                with open(pr_body_path, encoding="utf-8", errors="replace") as fh:
-                    parts.append(fh.read())
-            except OSError as exc:
-                raise UsageError(
-                    f"cannot read --pr-body file '{pr_body_path}': {exc}"
-                ) from exc
-        if pr_body_text is not None:
-            parts.append(pr_body_text)
-        return "\n".join(parts)
+    parts = []
+    if pr_body_path is not None:
+        try:
+            with open(pr_body_path, encoding="utf-8", errors="replace") as fh:
+                parts.append(fh.read())
+        except OSError as exc:
+            raise UsageError(
+                f"cannot read --pr-body file '{pr_body_path}': {exc}"
+            ) from exc
+    if pr_body_text is not None:
+        parts.append(pr_body_text)
 
     proc = run_git(
         root,
@@ -560,7 +625,8 @@ def get_citation_text(root, baseline, head_sha, pr_body_path, pr_body_text):
     if proc.returncode != 0:
         err = proc.stderr.strip() or proc.stdout.strip()
         raise UsageError(f"git log failed for {baseline}..{head_sha}: {err}")
-    return proc.stdout
+    parts.append(proc.stdout)
+    return "\n".join(parts)
 
 
 def build_parser():
@@ -573,6 +639,7 @@ def build_parser():
     parser.add_argument("--root", dest="root", default=None)
     parser.add_argument("--file", dest="file", default="docs/harness-parity.md")
     parser.add_argument("--allowed-layers", dest="allowed_layers", default=None)
+    parser.add_argument("--harness-columns", dest="harness_columns", default=None)
     parser.add_argument("--diff-base", dest="diff_base", default=None)
     parser.add_argument("--diff-head", dest="diff_head", default="HEAD")
     parser.add_argument("--pr-body", dest="pr_body", default=None)
@@ -617,14 +684,29 @@ def lint_matrix(args):
         if comment_layers is not None:
             allowed_layers = set(comment_layers)
 
+    harness_columns = resolve_harness_columns(args.harness_columns, text)
+    required_columns = build_required_columns(harness_columns)
+    display_cols_list = []
+    seen_disp = set()
+    for name in (
+        ("Row", "Surface", "Files")
+        + tuple(harness_columns)
+        + ("Shared mechanism", "State")
+    ):
+        key = name.lower()
+        if key not in seen_disp:
+            seen_disp.add(key)
+            display_cols_list.append(name)
+    display_cols_str = ", ".join(display_cols_list)
+
     errors = []
     drift_missing = []
 
-    table = parse_matrix_table(text)
+    table = parse_matrix_table(text, required_columns)
     if table is None:
         errors.append(
             f"{display_file}: no parity matrix table found containing required "
-            "columns (Row, Surface, Files, Claude, agy, Shared mechanism, State)"
+            f"columns ({display_cols_str})"
         )
         return {
             "ok": False,
@@ -655,11 +737,13 @@ def lint_matrix(args):
     req_display = {
         "surface": "Surface",
         "files": "Files",
-        "claude": "Claude",
-        "agy": "agy",
-        "shared mechanism": "Shared mechanism",
-        "state": "State",
     }
+    for h_name in harness_columns:
+        key = h_name.lower()
+        if key not in BASE_REQUIRED_COLUMNS and key not in req_display:
+            req_display[key] = h_name
+    req_display["shared mechanism"] = "Shared mechanism"
+    req_display["state"] = "State"
 
     for entry in raw_rows:
         lineno = entry["line"]
@@ -756,8 +840,13 @@ def lint_matrix(args):
                 f"no common ancestor between {args.diff_base} and {args.diff_head}"
             )
 
-        base_table = read_matrix_snapshot(root, baseline, rel_matrix)
-        head_table = read_matrix_snapshot(root, head_sha, rel_matrix)
+        cli_harness_override = args.harness_columns is not None
+        base_table = read_matrix_snapshot(
+            root, baseline, rel_matrix, required_columns, cli_harness_override
+        )
+        head_table = read_matrix_snapshot(
+            root, head_sha, rel_matrix, required_columns, cli_harness_override
+        )
 
         changed = get_diff_files(root, baseline, head_sha)
         changed_non_matrix = [p for p in changed if p != rel_matrix]
@@ -805,7 +894,7 @@ def lint_matrix(args):
                     "files": matched,
                     "hint": (
                         f"update row {rid} in {display_file} or cite {rid} "
-                        "in the PR body"
+                        "in the PR body or commit message"
                     ),
                 })
 
