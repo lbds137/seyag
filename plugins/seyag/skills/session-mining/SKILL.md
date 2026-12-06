@@ -80,7 +80,7 @@ Positive-control it: without `--subagents`, the top-level `tool_errors` total sh
 
 ## Step 2: mine (parallel reader agents)
 
-Mining a delta costs one agent per corpus file per lens: two per session plus one procedure miner per run. Before a fan-out over the ceiling (core rules § Any agent fan-out has a ceiling), state the expected cost in usage-window terms and get the owner's opt-in. Each miner writes its own report file (two miners on one file is a write race): `reports/<session-prefix>-<daterange>-report.md` and `...-agent-report.md`. When a run must read every extract in full, each miner's report ends with one `COVERED <extract path> <first>-<last>` line per range it read, and before synthesis `mining-coverage --extracts LIST REPORT...` (LIST names the window's extracts, one per line) must exit 0; re-dispatch only the `HOLE` ranges it prints.
+Mining a delta costs one agent per corpus file per lens: two per session plus one procedure miner per run. Before a fan-out over the ceiling (core rules § Any agent fan-out has a ceiling), state the expected cost in usage-window terms and get the owner's opt-in. Each miner writes its own report file (two miners on one file is a write race): `reports/<session-prefix>-<daterange>-report.md` and `...-agent-report.md`. Every miner and labeller brief names the run's scratch dir (from `scratch-dir`) for any temporary files so workers stay inside scratch. When a run must read every extract in full, each miner's report ends with one `COVERED <extract path> <first>-<last>` line per range it read, and before synthesis `mining-coverage --extracts LIST REPORT...` (LIST names the window's extracts, one per line) must exit 0; re-dispatch only the `HOLE` ranges it prints.
 
 **Owner-lens taxonomy** (every item in exactly one):
 
@@ -116,8 +116,9 @@ A hook block is filed once, as TOOL-MISUSE, and also counts in its hook's GUARD 
 | Category | Captures |
 |---|---|
 | PROCEDURE | The same multi-step tool-call sequence (3+ calls toward one goal) hand-built in 2+ sessions, or 3+ times in one |
+| LOOKUP | Discovery calls preceding an action on an existing tool (`--help` reads, `which`/`type` misses, transcript greps for a command, a flag refused and retried, or a messaging call to a non-existent name), grouped by the tool finally used |
 
-Per item: `#` · the sequence normalized, one line per step · occurrences (session prefix + timestamp each) · cost (calls per occurrence × occurrences) · **Covered?** (an existing script, plugin `bin/`, `~/.local/bin` tool or skill step that already does it; a yes makes it a `DISCOVERABILITY` item: the fix is a trigger sentence at the moment of need, not a new tool) · proposed disposition. Reading order: group stubs by tool and command head (first command word, jq filter shape, script path), then look for recurring sequences. Trailing section: `TOP PROCEDURES` by occurrences × cost.
+Per item: `#` · the sequence normalized, one line per step (or for `LOOKUP`, the tool finally used and the discovery calls) · occurrences (session prefix + timestamp each) · cost (calls per occurrence × occurrences) · **Covered?** (an existing script, plugin `bin/`, `~/.local/bin` tool or skill step that already does it; a yes makes it a `DISCOVERABILITY` item: the fix is a trigger sentence at the moment of need, not a new tool) · proposed disposition. `session-extract`'s agent-lens stubs (`--help` calls and tool errors) carry these `LOOKUP` signals: group them by the tool finally used, and a tool looked up in 2+ sessions becomes a `DISCOVERABILITY` item whose fix is a trigger line where the session will see it at the moment of need (an always-read rule/card, a skill step, or a hook hint), not a new tool. Reading order: group stubs by tool and command head (first command word, jq filter shape, script path), then look for recurring sequences and lookup clusters. Trailing section: `TOP PROCEDURES` by occurrences × cost.
 
 Report file: `reports/procedures-<daterange>-report.md`.
 
@@ -138,7 +139,7 @@ One pass, inline or one agent, reading every report of the run:
    - No rule exists: a missing-structure finding (write one).
    - **A rule exists and is still violated:** a compliance finding. Another rule restating it is worthless; look for a hook, a decision-point trigger sentence in the existing rule, or a workflow change that removes the opportunity to fail.
 3. **Harvest positives with the same bar.** Rank GOOD-MOVE and RATIFIED by recurrence. A guard with trips and zero escapes is recorded as load-bearing, so a later economy pass can't cut it on cost alone. A guard with zero trips across three or more runs is a retirement question for the owner, never kept by reflex. The cross-lens link happens here: an owner RATIFIED item names the adjacent agent move as a GOOD-MOVE candidate.
-4. **Rank PROCEDURE and TEDIUM by occurrences, and link them across lenses:** a TEDIUM request whose steps match a PROCEDURE item is one finding with both counts, the same way RATIFIED links to GOOD-MOVE.
+4. **Rank PROCEDURE, LOOKUP and TEDIUM by occurrences, and link them across lenses:** a TEDIUM request whose steps match a PROCEDURE item is one finding with both counts, the same way RATIFIED links to GOOD-MOVE; a LOOKUP tool seen in 2+ sessions enters synthesis as a DISCOVERABILITY item.
 5. Write `SYNTHESIS-<date>.md` with the ranking, numbered proposals and an execution plan. A cross-slug run writes it under `~/.claude/mined-corpus/`.
 
 ## Step 4: operationalize (the deliverable)
