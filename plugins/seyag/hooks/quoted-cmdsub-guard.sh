@@ -5,11 +5,17 @@
 # and mangles or drops the message text.
 #
 # Built-in targets (matched by command basename, past leading env assignments
-# and common runners such as env, timeout, nice, command, nohup):
-#   - git commit: -m, --message, --message=<val>, -m<val>, and short option
-#     clusters ending in m (e.g. -am, -sm, -asm, -am<val>)
-#   - gh pr|issue create|comment|edit: -b, --body, --body=<val>, -b<val>,
-#     -t, --title, --title=<val>, -t<val>
+# and unwrapped runners: env, timeout, nice, command, nohup, exec, time, sudo;
+# out-of-scope wrappers such as bash -c, sh -c, xargs, and stdbuf are not
+# unwrapped):
+#   - git commit: -m, --message, --message=<val>, -m<val>, short option
+#     clusters ending in m (e.g. -am, -sm, -asm, -am<val>), --trailer, and
+#     --trailer=<val>
+#   - gh (separate, --flag=<val>, attached -f<val>, and short-flag clusters):
+#       pr create|edit (-b/--body, -t/--title), pr comment|review (-b/--body),
+#       pr merge (-b/--body, -t/--subject), pr close (-c/--comment),
+#       issue create|edit (-b/--body, -t/--title), issue comment (-b/--body),
+#       issue close (-c/--comment), release create|edit (-n/--notes, -t/--title)
 #   - claude-role: --note, --next, --need, --set (separate arg, --flag=<val>,
 #     and multi-word key=val arguments following --set)
 #   - SYG_QUOTED_CMDSUB_CMDS (whitespace- or comma-separated extra command
@@ -46,13 +52,7 @@ fi
 
 command -v jq >/dev/null 2>&1 || { syg_drain_stdin; exit 0; }
 
-INPUT=$(cat 2>/dev/null) || exit 0
-TOOL_NAME=$(jq -r '.tool_name // empty' <<<"$INPUT" 2>/dev/null || echo "")
-if [ -n "$TOOL_NAME" ] && [ "$TOOL_NAME" != "Bash" ]; then
-  exit 0
-fi
-
-CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || echo "")
+CMD=$(jq -r 'if ((.tool_name // "") | (. != "" and . != "Bash")) then empty else (.tool_input.command // empty) end' 2>/dev/null || { syg_drain_stdin; true; })
 [ -n "$CMD" ] || exit 0
 
 # Fast prefilter: no backtick and no $( anywhere -> nothing to inspect.
@@ -92,18 +92,97 @@ GIT_VAL_GLOBAL = frozenset((
 GIT_COMMIT_VAL_LONG = frozenset((
     "--file", "--reuse-message", "--reedit-message", "--fixup",
     "--squash", "--author", "--date", "--template", "--cleanup",
-    "--pathspec-from-file", "--trailer",
+    "--pathspec-from-file",
 ))
-GH_SUBCMDS = frozenset(("pr", "issue"))
-GH_VERBS = frozenset(("create", "comment", "edit"))
-GH_NON_MSG_VAL_FLAGS = frozenset((
-    "-R", "--repo", "-F", "--body-file", "-B", "--base", "-H", "--head",
-    "-T", "--template", "-a", "--assignee", "-l", "--label", "-m", "--milestone",
-    "-p", "--project", "-r", "--reviewer", "-e", "--editor",
-    "--add-assignee", "--add-label", "--add-project", "--add-reviewer",
-    "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer",
-    "--jq",
-))
+GH_SPECS = {
+    ("pr", "create"): (
+        frozenset(("b", "t")),
+        frozenset(("--body", "--title")),
+        frozenset((
+            "-R", "--repo", "-F", "--body-file", "-B", "--base", "-H", "--head",
+            "-T", "--template", "-a", "--assignee", "-l", "--label", "-m", "--milestone",
+            "-p", "--project", "-r", "--reviewer", "--attach", "--recover",
+        )),
+    ),
+    ("pr", "edit"): (
+        frozenset(("b", "t")),
+        frozenset(("--body", "--title")),
+        frozenset((
+            "-R", "--repo", "-F", "--body-file", "-B", "--base", "-m", "--milestone",
+            "--attach", "--add-assignee", "--add-label", "--add-project", "--add-reviewer",
+            "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer",
+        )),
+    ),
+    ("pr", "comment"): (
+        frozenset(("b",)),
+        frozenset(("--body",)),
+        frozenset(("-R", "--repo", "-F", "--body-file", "--attach")),
+    ),
+    ("pr", "review"): (
+        frozenset(("b",)),
+        frozenset(("--body",)),
+        frozenset(("-R", "--repo", "-F", "--body-file")),
+    ),
+    ("pr", "merge"): (
+        frozenset(("b", "t")),
+        frozenset(("--body", "--subject")),
+        frozenset((
+            "-R", "--repo", "-F", "--body-file", "-A", "--author-email",
+            "--match-head-commit",
+        )),
+    ),
+    ("pr", "close"): (
+        frozenset(("c",)),
+        frozenset(("--comment",)),
+        frozenset(("-R", "--repo")),
+    ),
+    ("issue", "create"): (
+        frozenset(("b", "t")),
+        frozenset(("--body", "--title")),
+        frozenset((
+            "-R", "--repo", "-F", "--body-file", "-T", "--template", "-a", "--assignee",
+            "-l", "--label", "-m", "--milestone", "-p", "--project", "--attach",
+            "--blocked-by", "--blocking", "--parent", "--recover", "--type",
+        )),
+    ),
+    ("issue", "edit"): (
+        frozenset(("b", "t")),
+        frozenset(("--body", "--title")),
+        frozenset((
+            "-R", "--repo", "-F", "--body-file", "-m", "--milestone", "--attach",
+            "--parent", "--type", "--add-assignee", "--add-blocked-by", "--add-blocking",
+            "--add-label", "--add-project", "--add-sub-issue", "--remove-assignee",
+            "--remove-blocked-by", "--remove-blocking", "--remove-label",
+            "--remove-project", "--remove-sub-issue",
+        )),
+    ),
+    ("issue", "comment"): (
+        frozenset(("b",)),
+        frozenset(("--body",)),
+        frozenset(("-R", "--repo", "-F", "--body-file", "--attach")),
+    ),
+    ("issue", "close"): (
+        frozenset(("c",)),
+        frozenset(("--comment",)),
+        frozenset(("-R", "--repo", "--duplicate-of", "-r", "--reason")),
+    ),
+    ("release", "create"): (
+        frozenset(("n", "t")),
+        frozenset(("--notes", "--title")),
+        frozenset((
+            "-R", "--repo", "-F", "--notes-file", "--discussion-category",
+            "--notes-start-tag", "--target",
+        )),
+    ),
+    ("release", "edit"): (
+        frozenset(("n", "t")),
+        frozenset(("--notes", "--title")),
+        frozenset((
+            "-R", "--repo", "-F", "--notes-file", "--discussion-category",
+            "--tag", "--target",
+        )),
+    ),
+}
 CLAUDE_ROLE_MSG_FLAGS = frozenset(("--note", "--next", "--need", "--set"))
 
 
@@ -1048,12 +1127,12 @@ def git_commit_args(args):
             s = w.decoded
             if s == "--":
                 break
-            if s in ("-m", "--message"):
+            if s in ("-m", "--message", "--trailer"):
                 if j + 1 < m:
                     targets.append(rest[j + 1])
                 j += 2
                 continue
-            if s.startswith("--message="):
+            if s.startswith("--message=") or s.startswith("--trailer="):
                 targets.append(w)
                 j += 1
                 continue
@@ -1102,8 +1181,6 @@ def gh_msg_args(args):
     if i >= n:
         return None, []
     sub = args[i].decoded
-    if sub not in GH_SUBCMDS:
-        return None, []
     i += 1
     while i < n:
         a = args[i].decoded
@@ -1117,8 +1194,10 @@ def gh_msg_args(args):
     if i >= n:
         return None, []
     verb = args[i].decoded
-    if verb not in GH_VERBS:
+    spec = GH_SPECS.get((sub, verb))
+    if spec is None:
         return None, []
+    msg_shorts, msg_longs, non_msg_val_flags = spec
     rest = args[i + 1 :]
     targets = []
     i = 0
@@ -1128,21 +1207,37 @@ def gh_msg_args(args):
         s = w.decoded
         if s == "--":
             break
-        if s in ("-b", "--body", "-t", "--title"):
+        if s in msg_longs:
             if i + 1 < n:
                 targets.append(rest[i + 1])
             i += 2
             continue
-        if s.startswith("--body=") or s.startswith("--title="):
+        if any(s.startswith(f + "=") for f in msg_longs):
             targets.append(w)
             i += 1
             continue
-        if (s.startswith("-b") or s.startswith("-t")) and len(s) > 2:
-            targets.append(w)
-            i += 1
-            continue
-        if s in GH_NON_MSG_VAL_FLAGS:
+        if s in non_msg_val_flags:
             i += 2
+            continue
+        if s.startswith("--"):
+            i += 1
+            continue
+        if s.startswith("-") and len(s) > 1:
+            consumed_next = False
+            for k, ch in enumerate(s[1:]):
+                if ch in msg_shorts:
+                    if k == len(s) - 2:
+                        if i + 1 < n:
+                            targets.append(rest[i + 1])
+                        consumed_next = True
+                    else:
+                        targets.append(w)
+                    break
+                if ("-" + ch) in non_msg_val_flags:
+                    if k == len(s) - 2:
+                        consumed_next = True
+                    break
+            i += 2 if consumed_next else 1
             continue
         i += 1
     return f"gh {sub} {verb}", targets
