@@ -2,8 +2,8 @@
 # PreToolUse:Bash hook (seyag plugin): block recursive and mass deletes that lack the owner's
 # approval.
 #
-# The File Deletion Protocol (global CLAUDE.md: list what goes, check gitignored, wait for her
-# yes; never `rm -rf` without approval) was prose only, and prose did not hold: 119 recursive rm
+# The File Deletion Protocol (global CLAUDE.md: list what goes, check gitignored, wait for the
+# owner's yes; never `rm -rf` without approval) was prose only, and prose did not hold: 119 recursive rm
 # commands in 7 days of session logs, drivers and workers alike, in every project.
 #
 # Blocks (exit 2) a Bash command in which any simple command
@@ -194,6 +194,6 @@ owner's approval, scratch included. Instead:
   - anywhere else, leave scratch where it is or make a NEW directory rather than emptying one;
   - regenerable caches: safe-clean <path> (safe-clean --dry-run shows what would go).${WORKTREE_HINT}
 Prefix SYG_ALLOW_RM=1 ONLY for a deletion the owner approved in this conversation
-(File Deletion Protocol: list what goes, check gitignored, wait for her yes).
+(File Deletion Protocol: list what goes, check gitignored, wait for the owner's yes).
 EOF
 exit 2

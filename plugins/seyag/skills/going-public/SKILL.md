@@ -31,7 +31,7 @@ Public docs in a repo are written for a general audience — a stranger who find
 - **Scope.** Docs cover what the project does and how to install, configure and use it. The maintainer's personal workflow, private rulings, hardware, model lanes and fleet details stay out of public docs; what a reader needs moves into the doc itself, the rest into private notes.
 - **Portability.** Wording stays hardware- and vendor-agnostic wherever the project itself is portable: describe interfaces, not one machine's setup.
 - **Redirect.** Stripped detail is never deleted into silence: the public doc points at the capability; the detail lives on a private surface the doc does not leak.
-- **Check.** Before a flip and on periodic hygiene passes, run the mechanical narration check (`doc-lint`) over tracked `*.md` — built-in excludes: changelogs, task trackers, `CLAUDE.md`, generated files, test fixtures; `SYG_DOC_LINT_EXCLUDES` extends them; `SYG_DOC_LINT=0` turns the check off. The check is mechanical and partial — it does not clear the whole standard; review voice and scope beyond it by hand.
+- **Check.** Before a flip and on periodic hygiene passes, run the mechanical narration check (`doc-lint`) over tracked `*.md` and `*.sh` — built-in excludes: changelogs, task trackers, `CLAUDE.md`, generated files, test fixtures (`tests/**`, `*.probe.sh`), and `doc-lint` itself; `SYG_DOC_LINT_EXCLUDES` extends them; `SYG_DOC_LINT=0` turns the check off. The check is mechanical and partial — it does not clear the whole standard; review voice and scope beyond it by hand.
 
 ## Record the verdict
 

@@ -281,7 +281,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/claim-shapes.sh" || exit 0
 # still catches that case regardless of what this function extracts.
 #
 # Known limitation: the inline-value patterns below do not handle an
-# escaped quote embedded in the value (`--body "she said \"hi\""`) — the
+# escaped quote embedded in the value (`--body "they said \"hi\""`) — the
 # regex stops at the first literal quote character, the same imprecision as
 # any non-tokenizing shell scan of --body text.
 # Simple-command prefix anchoring `-b` and `-F` to the `gh … pr create|edit`

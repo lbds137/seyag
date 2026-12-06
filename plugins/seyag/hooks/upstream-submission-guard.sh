@@ -326,9 +326,9 @@ Before anything goes upstream, check the project's stance on AI-assisted work:
   AI|LLM|machine-generated|Copilot|ChatGPT, and search its issues and
   discussions for "AI".
 - Hostile to AI contributions: don't submit. Tell the owner it was skipped
-  and why. Never suggest she reword or re-file it as her own work.
+  and why. Never suggest the owner reword or re-file it as their own work.
 - A security vulnerability is the exception: draft a PRIVATE report, openly
-  labelled as AI-found, and bring it to the owner; she decides and files it.
+  labelled as AI-found, and bring it to the owner to decide and file.
 EOF
         printf 'Preflight: bash %s --check [<owner/repo>] before composing the publish command.\n' "${BASH_SOURCE[0]}"
       } >&2
@@ -864,9 +864,9 @@ Before anything goes upstream, check the project's stance on AI-assisted work:
   AI|LLM|machine-generated|Copilot|ChatGPT, and search its issues and
   discussions for "AI".
 - Hostile to AI contributions: don't submit. Tell the owner it was skipped
-  and why. Never suggest she reword or re-file it as her own work.
+  and why. Never suggest the owner reword or re-file it as their own work.
 - A security vulnerability is the exception: draft a PRIVATE report, openly
-  labelled as AI-found, and bring it to the owner; she decides and files it.
+  labelled as AI-found, and bring it to the owner to decide and file.
 - Stance checked and fine: record the check in the project's notes, then
   re-run with the prefix on the gh command itself:
     $BYPASS_PREFIX gh …
