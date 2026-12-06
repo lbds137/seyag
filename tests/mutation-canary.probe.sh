@@ -44,6 +44,10 @@
 # 41. the same probe with the opt-out --fail-pattern '^FAIL:' -> INCONCLUSIVE, exit 2, subject intact
 # 42. mtime restore over a Makefile fixture -> restored src.txt is newer than out.txt (make -q exits 1), rebuild output holds no mutant token
 # 43. mtime restore on the already-restored path: CMD rebuilds mutant output then restores the original with cp -p (stale mtime, bytes equal) -> make -q exits 1, rebuild holds the original token only
+# 44. default --fail-pattern with a bracket "FAIL [" probe line (tests/bracket.probe.sh) -> caught, exit 0, subject intact
+# 45. opt-out --fail-pattern '^FAIL:' with tests/bracket.probe.sh -> INCONCLUSIVE, exit 2, subject intact
+# 46. default --fail-pattern negative pins (indented '  FAIL:', 'FAILED:', bare one-space 'FAIL ') -> INCONCLUSIVE, exit 2, subject intact
+# 47. live no-op patch does not bump target mtime when mutation was never applied -> rc 2, did not change, mtime unchanged
 #
 # Usage: tests/mutation-canary.probe.sh   (from anywhere)
 
@@ -138,6 +142,32 @@ if [ "$out" = "old" ]; then
   exit 0
 fi
 echo "FAIL  subject printed $out instead of old"
+exit 1
+PROBE
+
+cat >"$FIX/tests/bracket.probe.sh" <<'PROBE'
+#!/bin/bash
+set -uo pipefail
+D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+out=$("$D/tools/subject.sh")
+if [ "$out" = "old" ]; then
+  echo "ok:   subject prints old"
+  exit 0
+fi
+echo "FAIL [exit=1 want=0]: subject printed $out instead of old"
+exit 1
+PROBE
+
+cat >"$FIX/tests/neg-fail.probe.sh" <<'PROBE'
+#!/bin/bash
+set -uo pipefail
+D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+out=$("$D/tools/subject.sh")
+if [ "$out" = "old" ]; then
+  echo "ok:   subject prints old"
+  exit 0
+fi
+printf '%s\n' "${NEG_LINE:-}"
 exit 1
 PROBE
 
@@ -304,7 +334,7 @@ check_intact "2. survived"
 # 3. inconclusive
 out=$( (cd "$FIX" && bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/inconclusive.probe.sh) 2>&1 ); rc=$?
 [ "$rc" -eq 2 ] && ok "3. inconclusive: exit 2" || bad "3. inconclusive: exit $rc (out: $out)"
-grep -qF "INCONCLUSIVE: bash tests/inconclusive.probe.sh failed (rc 1) with no new line matching ^FAIL(:|  ); it may have died before any assertion" <<<"$out" \
+grep -qF "INCONCLUSIVE: bash tests/inconclusive.probe.sh failed (rc 1) with no new line matching ^FAIL(:|  | \[); it may have died before any assertion" <<<"$out" \
   && ok "3. inconclusive: verdict line" || bad "3. inconclusive: verdict line (out: $out)"
 grep -qF "fatal: died before any assertion" <<<"$out" \
   && ok "3. inconclusive: tail shown" || bad "3. inconclusive: tail (out: $out)"
@@ -873,73 +903,131 @@ out=$( (cd "$FIX" && bash "$TOOL" --fail-pattern '^FAIL:' --file tools/subject.s
   && ok "41. --fail-pattern '^FAIL:' opt-out: two-space line inconclusive exit 2" || bad "41. opt-out: rc=$rc (out: $out)"
 check_intact "41. --fail-pattern opt-out"
 
-# 42. mtime restore: a canary run over a Makefile project must leave the restored src.txt newer than any output built during the run, so make rebuilds instead of serving mutant output
-MFIX="$T/mtime-fixture"
-git init -q -b main "$MFIX"
-git -C "$MFIX" config user.email t@t
-git -C "$MFIX" config user.name t
-SRC_TOKEN="b253-source-token-original"
-MUT_TOKEN="b253-source-token-mutant"
-printf '%s\n' "$SRC_TOKEN" >"$MFIX/src.txt"
-printf 'out.txt: src.txt\n\t@cp src.txt out.txt\n' >"$MFIX/Makefile"
-git -C "$MFIX" add -A
-git -C "$MFIX" commit -qm "base make fixture"
-make -s -C "$MFIX"
-grep -qF "$SRC_TOKEN" "$MFIX/out.txt" \
-  && ok "42. mtime restore: baseline build holds the original token" \
-  || bad "42. mtime restore: baseline build failed (out.txt: $(cat "$MFIX/out.txt" 2>/dev/null))"
-out=$( (cd "$MFIX" && bash "$TOOL" --file src.txt --old "$SRC_TOKEN" --new "$MUT_TOKEN" -- make -s) 2>&1 ); rc=$?
-grep -q '^mutation-canary: survived$' <<<"$out" \
-  && ok "42. mtime restore: canary ran (survived, as expected)" \
-  || bad "42. mtime restore: canary verdict rc=$rc (out: $out)"
-make -q -C "$MFIX"; qrc=$?
-[ "$qrc" -eq 1 ] \
-  && ok "42. mtime restore: make -q exits 1 (rebuild pending after restore)" \
-  || bad "42. mtime restore: make -q rc=$qrc expected 1 (rebuild pending); src mtime $(stat -c %y "$MFIX/src.txt" 2>/dev/null) vs out $(stat -c %y "$MFIX/out.txt" 2>/dev/null)"
-make -s -C "$MFIX"; mrc=$?
-if [ "$mrc" -eq 0 ] && grep -qF "$SRC_TOKEN" "$MFIX/out.txt" && ! grep -qF "$MUT_TOKEN" "$MFIX/out.txt"; then
-  ok "42. mtime restore: make -s rc 0, rebuilt out.txt holds the original and no mutant token"
+# 42-43. mtime restore over Makefile fixtures (guarded on make availability)
+if ! command -v make >/dev/null 2>&1; then
+  bad "42-43. mtime restore: make not found on PATH"
 else
-  bad "42. mtime restore: make -s rc=$mrc, rebuilt out.txt: $(cat "$MFIX/out.txt" 2>/dev/null)"
-fi
+  # 42. mtime restore: a canary run over a Makefile project must leave the restored src.txt newer than any output built during the run, so make rebuilds instead of serving mutant output
+  MFIX="$T/mtime-fixture"
+  git init -q -b main "$MFIX"
+  git -C "$MFIX" config user.email t@t
+  git -C "$MFIX" config user.name t
+  SRC_TOKEN="b253-source-token-original"
+  MUT_TOKEN="b253-source-token-mutant"
+  printf '%s\n' "$SRC_TOKEN" >"$MFIX/src.txt"
+  printf 'out.txt: src.txt\n\t@cp src.txt out.txt\n' >"$MFIX/Makefile"
+  git -C "$MFIX" add -A
+  git -C "$MFIX" commit -qm "base make fixture"
+  make -s -C "$MFIX"
+  grep -qF "$SRC_TOKEN" "$MFIX/out.txt" \
+    && ok "42. mtime restore: baseline build holds the original token" \
+    || bad "42. mtime restore: baseline build failed (out.txt: $(cat "$MFIX/out.txt" 2>/dev/null))"
+  out=$( (cd "$MFIX" && bash "$TOOL" --file src.txt --old "$SRC_TOKEN" --new "$MUT_TOKEN" -- make -s) 2>&1 ); rc=$?
+  grep -q '^mutation-canary: survived$' <<<"$out" \
+    && ok "42. mtime restore: canary ran (survived, as expected)" \
+    || bad "42. mtime restore: canary verdict rc=$rc (out: $out)"
+  make -q -C "$MFIX"; qrc=$?
+  [ "$qrc" -eq 1 ] \
+    && ok "42. mtime restore: make -q exits 1 (rebuild pending after restore)" \
+    || bad "42. mtime restore: make -q rc=$qrc expected 1 (rebuild pending); src mtime $(stat -c %y "$MFIX/src.txt" 2>/dev/null) vs out $(stat -c %y "$MFIX/out.txt" 2>/dev/null)"
+  make -s -C "$MFIX"; mrc=$?
+  if [ "$mrc" -eq 0 ] && grep -qF "$SRC_TOKEN" "$MFIX/out.txt" && ! grep -qF "$MUT_TOKEN" "$MFIX/out.txt"; then
+    ok "42. mtime restore: make -s rc 0, rebuilt out.txt holds the original and no mutant token"
+  else
+    bad "42. mtime restore: make -s rc=$mrc, rebuilt out.txt: $(cat "$MFIX/out.txt" 2>/dev/null)"
+  fi
 
-
-# 43. mtime restore on the already-restored path: the probe builds mutant output, then restores the original bytes with cp -p (stale mtime, bytes and mode equal) -> the early-continue restore path must still touch the file
-MFIX2="$T/mtime-fixture-cmd-restore"
-git init -q -b main "$MFIX2"
-git -C "$MFIX2" config user.email t@t
-git -C "$MFIX2" config user.name t
-SRC_TOKEN2="b253-cmd-restore-token-original"
-MUT_TOKEN2="b253-cmd-restore-token-mutant"
-printf '%s\n' "$SRC_TOKEN2" >"$MFIX2/src.txt"
-printf 'out.txt: src.txt\n\t@cp src.txt out.txt\n' >"$MFIX2/Makefile"
-cp -p "$MFIX2/src.txt" "$MFIX2/src.orig"
-cat >"$MFIX2/runner.sh" <<'RUNNER'
+  # 43. mtime restore on the already-restored path: the probe builds mutant output, then restores the original bytes with cp -p (stale mtime, bytes and mode equal) -> the early-continue restore path must still touch the file
+  MFIX2="$T/mtime-fixture-cmd-restore"
+  git init -q -b main "$MFIX2"
+  git -C "$MFIX2" config user.email t@t
+  git -C "$MFIX2" config user.name t
+  SRC_TOKEN2="b253-cmd-restore-token-original"
+  MUT_TOKEN2="b253-cmd-restore-token-mutant"
+  printf '%s\n' "$SRC_TOKEN2" >"$MFIX2/src.txt"
+  printf 'out.txt: src.txt\n\t@cp src.txt out.txt\n' >"$MFIX2/Makefile"
+  cp -p "$MFIX2/src.txt" "$MFIX2/src.orig"
+  cat >"$MFIX2/runner.sh" <<'RUNNER'
 #!/bin/bash
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 make -s
 cp -p src.orig src.txt
 RUNNER
-git -C "$MFIX2" add -A
-git -C "$MFIX2" commit -qm "base make fixture"
-make -s -C "$MFIX2"
-grep -qF "$SRC_TOKEN2" "$MFIX2/out.txt" \
-  && ok "43. mtime restore (cmd-restore): baseline build holds the original token" \
-  || bad "43. mtime restore (cmd-restore): baseline build failed (out.txt: $(cat "$MFIX2/out.txt" 2>/dev/null))"
-out=$( (cd "$MFIX2" && bash "$TOOL" --file src.txt --old "$SRC_TOKEN2" --new "$MUT_TOKEN2" -- bash runner.sh) 2>&1 ); rc=$?
-grep -q '^mutation-canary: survived$' <<<"$out" \
-  && ok "43. mtime restore (cmd-restore): canary ran (survived, as expected)" \
-  || bad "43. mtime restore (cmd-restore): canary verdict rc=$rc (out: $out)"
-make -q -C "$MFIX2"; qrc=$?
-[ "$qrc" -eq 1 ] \
-  && ok "43. mtime restore (cmd-restore): make -q exits 1 (rebuild pending after stale-mtime restore)" \
-  || bad "43. mtime restore (cmd-restore): make -q rc=$qrc expected 1 (rebuild pending); src mtime $(stat -c %y "$MFIX2/src.txt" 2>/dev/null) vs out $(stat -c %y "$MFIX2/out.txt" 2>/dev/null)"
-make -s -C "$MFIX2"; mrc=$?
-if [ "$mrc" -eq 0 ] && grep -qF "$SRC_TOKEN2" "$MFIX2/out.txt" && ! grep -qF "$MUT_TOKEN2" "$MFIX2/out.txt"; then
-  ok "43. mtime restore (cmd-restore): make -s rc 0, rebuilt out.txt holds the original and no mutant token"
+  git -C "$MFIX2" add -A
+  git -C "$MFIX2" commit -qm "base make fixture"
+  make -s -C "$MFIX2"
+  grep -qF "$SRC_TOKEN2" "$MFIX2/out.txt" \
+    && ok "43. mtime restore (cmd-restore): baseline build holds the original token" \
+    || bad "43. mtime restore (cmd-restore): baseline build failed (out.txt: $(cat "$MFIX2/out.txt" 2>/dev/null))"
+  out=$( (cd "$MFIX2" && bash "$TOOL" --file src.txt --old "$SRC_TOKEN2" --new "$MUT_TOKEN2" -- bash runner.sh) 2>&1 ); rc=$?
+  grep -q '^mutation-canary: survived$' <<<"$out" \
+    && ok "43. mtime restore (cmd-restore): canary ran (survived, as expected)" \
+    || bad "43. mtime restore (cmd-restore): canary verdict rc=$rc (out: $out)"
+  make -q -C "$MFIX2"; qrc=$?
+  [ "$qrc" -eq 1 ] \
+    && ok "43. mtime restore (cmd-restore): make -q exits 1 (rebuild pending after stale-mtime restore)" \
+    || bad "43. mtime restore (cmd-restore): make -q rc=$qrc expected 1 (rebuild pending); src mtime $(stat -c %y "$MFIX2/src.txt" 2>/dev/null) vs out $(stat -c %y "$MFIX2/out.txt" 2>/dev/null)"
+  make -s -C "$MFIX2"; mrc=$?
+  if [ "$mrc" -eq 0 ] && grep -qF "$SRC_TOKEN2" "$MFIX2/out.txt" && ! grep -qF "$MUT_TOKEN2" "$MFIX2/out.txt"; then
+    ok "43. mtime restore (cmd-restore): make -s rc 0, rebuilt out.txt holds the original and no mutant token"
+  else
+    bad "43. mtime restore (cmd-restore): make -s rc=$mrc, rebuilt out.txt: $(cat "$MFIX2/out.txt" 2>/dev/null)"
+  fi
+fi
+
+# 44. default --fail-pattern with a bracket "FAIL [" line -> caught
+out=$( (cd "$FIX" && bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/bracket.probe.sh) 2>&1 ); rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qF "CAUGHT: bash tests/bracket.probe.sh fails under the mutation (rc 1, 1 new failing lines)" <<<"$out" \
+  && grep -qF "FAIL [exit=1 want=0]: subject printed new instead of old" <<<"$out" \
+  && grep -q '^mutation-canary: caught$' <<<"$out" \
+  && ok "44. default --fail-pattern: bracket FAIL line caught exit 0" \
+  || bad "44. default --fail-pattern bracket: rc=$rc (out: $out)"
+check_intact "44. default --fail-pattern bracket"
+
+# 45. opt-out: --fail-pattern '^FAIL:' does not read the bracket line -> inconclusive
+out=$( (cd "$FIX" && bash "$TOOL" --fail-pattern '^FAIL:' --file tools/subject.sh --old old --new new -- bash tests/bracket.probe.sh) 2>&1 ); rc=$?
+[ "$rc" -eq 2 ] \
+  && grep -qF "INCONCLUSIVE: bash tests/bracket.probe.sh failed (rc 1) with no new line matching ^FAIL:;" <<<"$out" \
+  && ok "45. --fail-pattern '^FAIL:' opt-out: bracket line inconclusive exit 2" \
+  || bad "45. --fail-pattern opt-out bracket: rc=$rc (out: $out)"
+check_intact "45. --fail-pattern opt-out bracket"
+
+# 46. default --fail-pattern negative pins (TASK-155's three negatives stay unrecognized -> inconclusive exit 2)
+out=$( (cd "$FIX" && NEG_LINE='  FAIL: indented' bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/neg-fail.probe.sh) 2>&1 ); rc=$?
+[ "$rc" -eq 2 ] && grep -q '^mutation-canary: inconclusive$' <<<"$out" \
+  && ok "46a. default --fail-pattern negative (indented FAIL:): inconclusive exit 2" \
+  || bad "46a. default --fail-pattern negative (indented FAIL:): rc=$rc (out: $out)"
+out=$( (cd "$FIX" && NEG_LINE='FAILED: prefix' bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/neg-fail.probe.sh) 2>&1 ); rc=$?
+[ "$rc" -eq 2 ] && grep -q '^mutation-canary: inconclusive$' <<<"$out" \
+  && ok "46b. default --fail-pattern negative (FAILED: prefix): inconclusive exit 2" \
+  || bad "46b. default --fail-pattern negative (FAILED: prefix): rc=$rc (out: $out)"
+out=$( (cd "$FIX" && NEG_LINE='FAIL one space' bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/neg-fail.probe.sh) 2>&1 ); rc=$?
+[ "$rc" -eq 2 ] && grep -q '^mutation-canary: inconclusive$' <<<"$out" \
+  && ok "46c. default --fail-pattern negative (bare one-space FAIL): inconclusive exit 2" \
+  || bad "46c. default --fail-pattern negative (bare one-space FAIL): rc=$rc (out: $out)"
+check_intact "46. default --fail-pattern negatives"
+
+# 47. live no-op patch does not bump target mtime when mutation was never applied
+MFIX3="$T/mtime-noop"
+git init -q -b main "$MFIX3"
+git -C "$MFIX3" config user.email t@t
+git -C "$MFIX3" config user.name t
+printf 'line-one\n' >"$MFIX3/src.txt"
+git -C "$MFIX3" add -A
+git -C "$MFIX3" commit -qm "base noop mtime fixture"
+printf 'line-two\n' >"$MFIX3/src.txt"
+git -C "$MFIX3" diff | sed 's/^+line-two$/+line-one/' >"$T/mtime-noop.patch"
+printf 'line-one\n' >"$MFIX3/src.txt"
+touch -d '2020-01-01 00:00:00 UTC' "$MFIX3/src.txt"
+before=$(stat -c %Y "$MFIX3/src.txt")
+out=$( (cd "$MFIX3" && bash "$TOOL" --patch "$T/mtime-noop.patch" -- true) 2>&1 ); rc=$?
+after=$(stat -c %Y "$MFIX3/src.txt")
+if [ "$rc" -eq 2 ] && grep -qF "did not change" <<<"$out" && [ "$after" = "$before" ]; then
+  ok "47. live no-op patch: exit 2, did not change, mtime unchanged ($before)"
 else
-  bad "43. mtime restore (cmd-restore): make -s rc=$mrc, rebuilt out.txt: $(cat "$MFIX2/out.txt" 2>/dev/null)"
+  bad "47. live no-op patch: rc=$rc before=$before after=$after (out: $out)"
 fi
 
 exit "$fail"
