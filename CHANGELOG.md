@@ -2,6 +2,24 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.272 - 2026-12-06
+
+### Breaking Changes
+- **hooks:** untimed hooks in consolidated events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`) now run under `SYG_EVENT_HOOK_TIMEOUT` (default 45 s) rather than Claude Code's default hook timeout, and non-fail-closed exit-1 hook failures are suppressed when `run.sh --event` merges hook outputs (#599)
+
+### Features
+- **hooks:** consolidate multi-hook events (`SessionStart`, `UserPromptSubmit`, `PreToolUse` with `onFailure: "block"`, `Stop`) in `hooks.json` onto `run.sh --event <EventName>` (`timeout: 615`, 50 -> 8 entries) backed by `events.json`, with per-hook timeouts (`<= 86400` s) exported as `SYG_HOOK_TIMEOUT_SECONDS` and fail-closed `PreToolUse` on manifest errors (TASK-344 Phase 1) (#599)
+- **doc-lint:** widen narration scan to regular extensionless tracked `#!` scripts alongside `*.md` and `*.sh` (skipping symlinks, gitlinks, dotfiles, binaries, and non-shebang files) (TASK-354) (#597)
+
+### Bug Fixes
+- **claude-role:** harden `--list` against relative `name=value` paths and check-to-open vanished-file races in its single `awk` pass (TASK-198), and normalize relative `{path}` values in `preamble()` so `--size --file` and write verbs match SessionStart (TASK-105) (#598)
+- **quoted-cmdsub-guard:** drop boolean `-e`/`--editor` from value-taking `gh` flags via per-`(subcommand, verb)` `GH_SPECS` with short-flag cluster parsing, scan `git commit --trailer`, widen `gh` targets (`pr review|merge|close`, `issue close`, `release create|edit`), and combine `jq` calls (#596)
+- **mutation-canary:** widen default `--fail-pattern` from `^FAIL(:|  )` to `^FAIL(:|  | \[)` so column-0 `FAIL [...]` probe failures register as `CAUGHT`, and avoid bumping target mtimes on live never-mutated exits (TASK-325) (#595)
+
+### Improvements
+- **hooks:** emit merged hook stderr before dispatcher notes in `run.sh --harness agy` exit-0 output to match Claude mode ordering (#599)
+- **doc-lint:** switch NUL detection to single-pass `tr -dc '\0' | wc -c`, preserve caller `--root` in errors, retire the temporary `R6` hooks carve-out, and add `R-subdir`/`R-symlink-root` probes (#597)
+
 ## 0.3.271 - 2026-12-06
 
 ### Features
