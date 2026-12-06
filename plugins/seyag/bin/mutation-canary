@@ -9,7 +9,7 @@
 #   mutation-canary -h|--help
 #
 # OPTIONS:
-#   --fail-pattern ERE   (a matching output line is a failing case label; default ^FAIL(:|  ))
+#   --fail-pattern ERE   (a matching output line is a failing case label; default ^FAIL(:|  | \[))
 #   --no-baseline        (skip the unmutated run)
 #   --timeout SECS       (per probe run; default 600; 0 = none; whole number, no leading zeros, at most 9 digits)
 #
@@ -49,7 +49,7 @@ NEW_VAL=""
 SEEN_PATCH=0
 PATCH_ARG=""
 SEEN_FAIL_PATTERN=0
-FAIL_PATTERN='^FAIL(:|  )'
+FAIL_PATTERN='^FAIL(:|  | \[)'
 SEEN_NO_BASELINE=0
 NO_BASELINE=0
 SEEN_TIMEOUT=0
@@ -228,6 +228,7 @@ check_existing_journal_and_die() {
 RESTORED=0
 RESTORE_RC=0
 JOURNAL_ACTIVE=0
+MUTATION_APPLIED=0
 PENDING_SIG=""
 IN_CLEANUP=0
 
@@ -254,6 +255,14 @@ finish_exit() {
   fi
 }
 
+touch_restored() {
+  local tpath=$1
+  if ! touch -- "$tpath" 2>/dev/null; then
+    echo "mutation-canary: failed to set a fresh mtime on $tpath after restore; mtime-keyed build caches may serve stale mutant output" >&2
+    RESTORE_RC=3
+  fi
+}
+
 restore_targets() {
   local rmode=$1
   defer_signal_traps
@@ -277,9 +286,13 @@ restore_targets() {
       # The touch costs one unnecessary rebuild in the rare path where the mtime
       # was already fresh.
       echo "restore: byte-identical $tpath"
-      if ! touch -- "$tpath" 2>/dev/null; then
-        echo "mutation-canary: failed to set a fresh mtime on $tpath after restore; mtime-keyed build caches may serve stale mutant output" >&2
-        RESTORE_RC=3
+      if [ "$rmode" != "live" ] || [ "$MUTATION_APPLIED" -eq 1 ]; then
+        touch_restored "$tpath"
+      elif [ "$tpath" -nt "$orig" ] || [ "$tpath" -ot "$orig" ]; then
+        # A live never-mutated exit (e.g. a no-op --patch rewritten in place by
+        # git apply) never ran the mutant probe, so restore the backed-up mtime
+        # instead of bumping it to now.
+        touch -r "$orig" -- "$tpath" 2>/dev/null || true
       fi
       i=$((i + 1))
       continue
@@ -322,10 +335,7 @@ restore_targets() {
       # mtime-keyed incremental builds (make, tsc -b) rebuild instead of serving
       # output built from the mutant. Verified branch only: a failed verification
       # means wrong content, which is the bigger problem.
-      if ! touch -- "$tpath" 2>/dev/null; then
-        echo "mutation-canary: failed to set a fresh mtime on $tpath after restore; mtime-keyed build caches may serve stale mutant output" >&2
-        RESTORE_RC=3
-      fi
+      touch_restored "$tpath"
     else
       echo "mutation-canary: restore of $tpath is not byte-identical; original kept at $orig" >&2
       RESTORE_RC=3
@@ -734,6 +744,13 @@ for tpath in "${TARGETS[@]}"; do
   fi
   idx=$((idx + 1))
 done
+
+# Gates the early-continue touch_restored on live runs so never-mutated exits
+# (no-op refusal, git apply failure, pre-apply signal/recount) do not bump target
+# mtimes; any file that actually changed fails cmp -s and still takes the full
+# restore + touch_restored branch. Manual --restore ($rmode != "live") keeps
+# unconditional touch_restored because the flag is not journaled.
+MUTATION_APPLIED=1
 
 # Mutant run
 run_probe "$MUT_OUT"
