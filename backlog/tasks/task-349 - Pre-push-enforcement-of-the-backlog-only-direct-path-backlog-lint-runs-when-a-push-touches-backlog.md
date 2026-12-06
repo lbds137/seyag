@@ -3,9 +3,11 @@ id: TASK-349
 title: >-
   Pre-push enforcement of the backlog-only direct path: backlog-lint runs when a
   push touches backlog/**
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag
 created_date: '2026-12-04T02:49:00Z'
+updated_date: '2026-12-06T17:02:00Z'
 labels:
   - hooks
   - probes
