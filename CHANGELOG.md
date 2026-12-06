@@ -2,6 +2,21 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.270 - 2026-12-05
+
+### Features
+- **quoted-cmdsub-guard:** PreToolUse (`Bash`) hook blocking unescaped backticks and `$(...)` inside double-quoted message arguments to `git commit`, `gh pr|issue create|comment|edit`, `claude-role`, and extra basenames listed in `SYG_QUOTED_CMDSUB_CMDS`, while exempting single-quoted spans, backslash escapes, canonical `$(cat <<'DELIM')` heredocs, bare static single-quoted `$(printf ...)`, and bare read-only `$(date ...)` (bypass `SYG_ALLOW_QUOTED_CMDSUB=1`; component `quoted-cmdsub` in `full` and `guards` profiles) (#588)
+- **hooks:** generic Antigravity (`agy`) harness adapter (`plugins/seyag/hooks/lib/agy_adapter.py`) and `run.sh --harness agy --only/--exclude` event filtering so portable Bash hooks run across both Claude Code and `agy` (#585)
+- **parity-matrix-lint:** harness parity matrix linter (`plugins/seyag/bin/parity-matrix-lint`), 13-row `docs/harness-parity.md` matrix tracking Claude Code / `agy` parity across hooks, rules, skills, and bins, and CI `Probes/parity-drift` enforcement reading the live PR body via `gh pr view` (#586)
+- **session-log:** Antigravity (`agy`) transcript search in `session-log grep` under `SYG_AGY_BRAIN_DIR` with `--no-agy`, `SYG_AGY_SUMMARIES_DB`, `ask_question` matching, and `CLAUDE_PROJECTS_DIR` hermeticity (#587)
+- **claude-role:** soft size budget (`SYG_ROLE_SOFT_TARGET`) for `--set` so role files auto-archive older stamped Handoff notes ahead of the 10,000-char session-start render cap (TASK-347) (#581)
+
+### Improvements
+- **doc-lint:** widen the narration scan to tracked `*.sh` files, exclude `*.probe.sh`, scope self-exclusion to the running script, harden `--root`, and reject NUL-bearing `.sh` files (#579)
+- **rules:** cross-vendor harness parity across `plugins/seyag/rules/core.md` and six skills (`doc-audit`, `driver-choice`, `going-public`, `session-mining`, `testing-discipline`, `usage-audit`) so guidance applies across Claude Code and `agy` (#582)
+- **skills:** cross-vendor harness parity and carried-low folds across `delegation`, `pr-monitoring`, and `review-response` (#584)
+- **bin:** cross-vendor harness parity for `scratch-dir`, `relay-ruling`, and `driver-clone` (#583)
+
 ## 0.3.269 - 2026-12-04
 
 ### Features
