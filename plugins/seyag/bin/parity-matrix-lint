@@ -1,0 +1,872 @@
+#!/usr/bin/env -S python3 -I -B
+"""parity-matrix-lint: validate a harness parity matrix and check PR/diff drift.
+
+Usage:
+  parity-matrix-lint [--root DIR] [--file PATH] [--allowed-layers CSV]
+                     [--diff-base REF] [--diff-head REF]
+                     [--pr-body FILE] [--pr-body-text TEXT] [--json]
+  parity-matrix-lint -h | --help
+
+Validates the first GitHub-Flavored Markdown pipe table containing the required
+columns (Row, Surface, Files, Claude, agy, Shared mechanism, State), checks
+row IDs, required non-empty cells, State syntax, optional Layer values, and
+live Files globs against the repository file list. With --diff-base, also
+verifies that every row whose Files globs match changed files was either
+updated in the matrix or cited by Row ID in the PR body / commit messages.
+
+Options:
+  --root DIR            Repository root or subdirectory inside a git repo
+                        (normalized to git toplevel; default: git toplevel).
+  --file PATH           Matrix file path, relative to normalized repo root
+                        unless absolute (default: docs/harness-parity.md).
+  --allowed-layers CSV  Comma-separated allowed values for optional Layer
+                        column (overrides <!-- parity-layers: ... -->).
+  --diff-base REF       Enable drift check over files changed from
+                        merge-base(REF, --diff-head) to --diff-head.
+  --diff-head REF       Head commit ref for drift check (default: HEAD;
+                        applies only with --diff-base).
+  --pr-body FILE        File containing PR body text to scan for row IDs
+                        (applies only with --diff-base; overrides commit
+                        messages even when empty).
+  --pr-body-text TEXT   Inline PR body text to scan for row IDs (applies
+                        only with --diff-base; overrides commit messages
+                        even when empty).
+  --json                Emit structured JSON to stdout.
+  -h, --help            Show this help message and exit 0.
+
+Exit codes:
+  0  Clean (no lint or drift violations).
+  1  Lint or drift violation found.
+  2  Usage, missing file, or git error.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+REQUIRED_COLUMNS = (
+    "row",
+    "surface",
+    "files",
+    "claude",
+    "agy",
+    "shared mechanism",
+    "state",
+)
+
+ROW_ID_RE = re.compile(r"^[A-Z][A-Z0-9_-]*-[0-9]+$")
+STATE_PARITY_RE = re.compile(r"^parity(\s+\(.*\))?$")
+STATE_GAP_RE = re.compile(r"^gap:\s*(.+)$")
+STATE_GAP_REF_RE = re.compile(r"(\bTASK-[0-9]+\b|#[0-9]+)")
+STATE_BY_DESIGN_RE = re.compile(r"^by-design:\s*(.*)$")
+LAYERS_COMMENT_RE = re.compile(
+    r"<!--\s*parity-layers\s*:\s*(.*?)\s*-->", re.IGNORECASE | re.DOTALL
+)
+SEP_CELL_RE = re.compile(r"^:?-{1,}:?$")
+
+
+class UsageError(Exception):
+    """Raised on CLI usage, missing file, or git errors (exit 2)."""
+
+
+class LintArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser that raises UsageError instead of exiting directly."""
+
+    def error(self, message):
+        raise UsageError(message)
+
+
+def clean_cell(value):
+    """Strip outer whitespace and surrounding backticks from a table cell."""
+    val = value.strip()
+    if len(val) >= 2 and val.startswith("`") and val.endswith("`"):
+        val = val[1:-1].strip()
+    elif val == "`":
+        val = ""
+    return val
+
+
+def parse_file_globs(raw_cell):
+    """Split a Files cell on commas and clean each entry."""
+    cleaned = clean_cell(raw_cell)
+    if cleaned == "-":
+        return ["-"]
+    entries = []
+    for part in raw_cell.split(","):
+        item = part.strip()
+        while len(item) >= 2 and item.startswith("`") and item.endswith("`"):
+            item = item[1:-1].strip()
+        if item == "`":
+            item = ""
+        if item:
+            entries.append(item)
+    return entries
+
+
+def glob_to_regex(pattern):
+    """Compile a POSIX path glob supporting *, ?, [...], and recursive **."""
+    pat = pattern.strip()
+    while pat.startswith("./"):
+        pat = pat[2:]
+    while pat.startswith("**/**/"):
+        pat = pat[3:]
+    while "/**/**/" in pat:
+        pat = pat.replace("/**/**/", "/**/")
+
+    out = [r"\A"]
+    i = 0
+    n = len(pat)
+    while i < n:
+        if pat[i:i + 4] == "/**/":
+            out.append(r"(?:/(?:.+/)?)")
+            i += 4
+        elif i == 0 and pat[i:i + 3] == "**/":
+            out.append(r"(?:.+/)?")
+            i += 3
+        elif pat[i:] == "/**":
+            out.append(r"/.*")
+            i += 3
+        elif pat[i:i + 2] == "**":
+            out.append(r".*")
+            i += 2
+        elif pat[i] == "*":
+            out.append(r"[^/]*")
+            i += 1
+        elif pat[i] == "?":
+            out.append(r"[^/]")
+            i += 1
+        elif pat[i] == "[":
+            j = i + 1
+            if j < n and pat[j] in ("!", "^"):
+                j += 1
+            if j < n and pat[j] == "]":
+                j += 1
+            while j < n and pat[j] != "]":
+                j += 1
+            if j >= n:
+                out.append(r"\[")
+                i += 1
+            else:
+                body = pat[i + 1:j]
+                if body.startswith("!"):
+                    body = "^" + body[1:]
+                if body.startswith("^") and "/" not in body:
+                    if (
+                        body.endswith("-")
+                        and len(body) > 1
+                        and not body.endswith(r"\-")
+                    ):
+                        body = body[:-1] + r"\-/"
+                    else:
+                        body += "/"
+                out.append("[" + body + "]")
+                i = j + 1
+        else:
+            out.append(re.escape(pat[i]))
+            i += 1
+    out.append(r"\Z")
+    return re.compile("".join(out))
+
+
+def split_pipe_row(line):
+    """Split a GFM pipe table line into stripped cell strings."""
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith(r"\|"):
+        s = s[:-1]
+    parts = re.split(r"(?<!\\)\|", s)
+    return [p.replace(r"\|", "|").strip() for p in parts]
+
+
+def is_separator_row(line):
+    """True when line is a GFM table delimiter row (e.g. | --- | :---: |)."""
+    if "|" not in line:
+        return False
+    cells = split_pipe_row(line)
+    if not cells:
+        return False
+    return all(bool(SEP_CELL_RE.match(c)) for c in cells)
+
+
+def iter_non_fenced_lines(text):
+    """Yield (1-based lineno, line) for lines outside fenced code blocks."""
+    fence_char = None
+    fence_len = 0
+    for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.lstrip()
+        if fence_char is None:
+            m = re.match(r"^(`{3,}|~{3,})(.*)$", stripped)
+            if m:
+                token, info = m.group(1), m.group(2)
+                if token[0] == "~" or "`" not in info:
+                    fence_char = token[0]
+                    fence_len = len(token)
+                    continue
+            yield lineno, line
+        else:
+            if re.match(
+                rf"^{re.escape(fence_char)}{{{fence_len},}}\s*$", stripped
+            ):
+                fence_char = None
+                fence_len = 0
+
+
+def extract_comment_layers(text):
+    """Parse optional <!-- parity-layers: a, b --> comment outside code fences."""
+    chunks = []
+    cur = []
+    prev_lineno = 0
+    for lineno, line in iter_non_fenced_lines(text):
+        if prev_lineno and lineno != prev_lineno + 1:
+            chunks.append("\n".join(cur))
+            cur = []
+        cur.append(line)
+        prev_lineno = lineno
+    if cur:
+        chunks.append("\n".join(cur))
+    for chunk in chunks:
+        m = LAYERS_COMMENT_RE.search(chunk)
+        if m:
+            layers = [item.strip() for item in m.group(1).split(",") if item.strip()]
+            return layers if layers else None
+    return None
+
+
+def normalize_row(cells, col_map):
+    """Return a boundary-safe canonical tuple of (column, cleaned_value) pairs."""
+    return tuple(
+        sorted(
+            (col_name, clean_cell(cells[idx]))
+            for col_name, idx in col_map.items()
+            if idx < len(cells)
+        )
+    )
+
+
+def parse_matrix_table(text):
+    """Find and parse the first GFM pipe table with all 7 required columns."""
+    non_fenced = list(iter_non_fenced_lines(text))
+    total = len(non_fenced)
+    i = 0
+    while i < total:
+        lineno, line = non_fenced[i]
+        if i + 1 < total:
+            next_lineno, next_line = non_fenced[i + 1]
+            if (
+                next_lineno == lineno + 1
+                and "|" in line
+                and is_separator_row(next_line)
+            ):
+                headers = split_pipe_row(line)
+                if len(split_pipe_row(next_line)) == len(headers):
+                    col_map = {}
+                    for idx, h in enumerate(headers):
+                        key = h.strip().lower()
+                        if key and key not in col_map:
+                            col_map[key] = idx
+                    if all(req in col_map for req in REQUIRED_COLUMNS):
+                        rows = []
+                        j = i + 2
+                        prev_ln = next_lineno
+                        while j < total:
+                            row_ln, row_line = non_fenced[j]
+                            if row_ln != prev_ln + 1:
+                                break
+                            row_stripped = row_line.strip()
+                            if not row_stripped or "|" not in row_stripped:
+                                break
+                            cells = split_pipe_row(row_line)
+                            rows.append({
+                                "line": row_ln,
+                                "cells": cells,
+                                "normalized": normalize_row(cells, col_map),
+                            })
+                            prev_ln = row_ln
+                            j += 1
+                        return {
+                            "headers": headers,
+                            "col_map": col_map,
+                            "rows": rows,
+                        }
+        i += 1
+    return None
+
+
+def validate_state(val):
+    """Validate State cell syntax. Returns error string or None."""
+    if STATE_PARITY_RE.match(val):
+        return None
+    m = STATE_GAP_RE.match(val)
+    if m:
+        if STATE_GAP_REF_RE.search(m.group(1)):
+            return None
+        return (
+            f"invalid State '{val}': gap state must include a task or issue "
+            "reference (TASK-N or #N)"
+        )
+    m = STATE_BY_DESIGN_RE.match(val)
+    if m:
+        reason = re.sub(r"\s+", "", m.group(1))
+        if len(reason) >= 3:
+            return None
+        return (
+            f"invalid State '{val}': by-design state requires a reason "
+            "(at least 3 non-whitespace characters)"
+        )
+    return (
+        f"invalid State '{val}': must be 'parity', 'gap: <TASK-N|#N>', "
+        "or 'by-design: <reason>'"
+    )
+
+
+def run_git(root, args, check=True):
+    """Run git -C <root> with quotePath disabled."""
+    cmd = ["git", "-C", root, "-c", "core.quotePath=false"] + list(args)
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError as exc:
+        raise UsageError(f"failed to run git: {exc}") from exc
+    if check and proc.returncode != 0:
+        msg = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+        raise UsageError(f"git {' '.join(args)} failed: {msg}")
+    return proc
+
+
+def resolve_root(root_arg):
+    """Resolve and normalize repository root directory to git toplevel."""
+    try:
+        if root_arg is not None:
+            if not os.path.isdir(root_arg):
+                raise UsageError(f"--root directory does not exist: {root_arg}")
+            target = os.path.abspath(root_arg)
+        else:
+            target = os.path.abspath(".")
+        proc = subprocess.run(
+            ["git", "-C", target, "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError as exc:
+        raise UsageError(f"failed to resolve git root: {exc}") from exc
+
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise UsageError(f"not a git repository: {target}")
+    return os.path.abspath(proc.stdout.strip())
+
+
+def resolve_commit(root, ref):
+    """Resolve a git ref to its commit SHA, raising UsageError on failure."""
+    proc = run_git(
+        root,
+        ["rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],
+    )
+    sha = proc.stdout.strip()
+    if not sha:
+        raise UsageError(f"cannot resolve commit ref: {ref}")
+    return sha
+
+
+def list_repo_files(root):
+    """List tracked plus untracked non-ignored files existing in the repo."""
+    cmd = [
+        "git",
+        "-C",
+        root,
+        "-c",
+        "core.quotePath=false",
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True)
+    except OSError as exc:
+        raise UsageError(f"failed to run git ls-files: {exc}") from exc
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise UsageError(f"git ls-files failed: {err}")
+
+    seen = set()
+    files = []
+    for raw in proc.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = os.fsdecode(raw)
+        if rel in seen:
+            continue
+        seen.add(rel)
+        if os.path.lexists(os.path.join(root, rel)):
+            files.append(rel)
+    return files
+
+
+def get_diff_files(root, baseline, head_sha):
+    """Return changed file paths between baseline and head_sha."""
+    cmd = [
+        "git",
+        "-C",
+        root,
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-renames",
+        "--name-only",
+        "-z",
+        baseline,
+        head_sha,
+        "--",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True)
+    except OSError as exc:
+        raise UsageError(f"failed to run git diff: {exc}") from exc
+    if proc.returncode != 0:
+        err = (
+            proc.stderr.decode("utf-8", errors="replace").strip()
+            or proc.stdout.decode("utf-8", errors="replace").strip()
+            or f"exit {proc.returncode}"
+        )
+        raise UsageError(f"git diff failed for {baseline}..{head_sha}: {err}")
+    return [os.fsdecode(p) for p in proc.stdout.split(b"\0") if p]
+
+
+def read_matrix_snapshot(root, ref, rel_matrix):
+    """Read and parse the committed matrix at ref:rel_matrix.
+
+    Returns None when the file does not exist at ref; raises UsageError when
+    the file exists at ref but cannot be read/decoded or lacks a valid table.
+    """
+    if not rel_matrix or rel_matrix.startswith("../") or rel_matrix == "..":
+        return None
+    spec = f"{ref}:{rel_matrix}"
+    probe = run_git(root, ["cat-file", "-e", spec], check=False)
+    if probe.returncode != 0:
+        return None
+
+    cmd = ["git", "-C", root, "-c", "core.quotePath=false", "show", spec]
+    try:
+        proc = subprocess.run(cmd, capture_output=True)
+    except OSError as exc:
+        raise UsageError(f"failed to run git show {spec}: {exc}") from exc
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise UsageError(f"git show {spec} failed: {err}")
+
+    try:
+        content = proc.stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise UsageError(
+            f"matrix file at {spec} is not valid UTF-8: {exc}"
+        ) from exc
+
+    table = parse_matrix_table(content)
+    if table is None:
+        raise UsageError(
+            f"matrix file at {spec} has no valid parity matrix table"
+        )
+    return table
+
+
+def snapshot_row_map(table):
+    """Return {row_id: normalized_row} for a parsed matrix table."""
+    row_idx = table["col_map"]["row"]
+    result = {}
+    for entry in table["rows"]:
+        cells = entry["cells"]
+        if row_idx < len(cells):
+            rid = clean_cell(cells[row_idx])
+            if rid:
+                result[rid] = entry["normalized"]
+    return result
+
+
+def build_snapshot_rows(table, display_file, errors):
+    """Build row descriptors with compiled globs from a parsed snapshot table."""
+    col_map = table["col_map"]
+    row_idx = col_map["row"]
+    surface_idx = col_map["surface"]
+    files_idx = col_map["files"]
+    rows = []
+    for entry in table["rows"]:
+        lineno = entry["line"]
+        cells = entry["cells"]
+        rid = clean_cell(cells[row_idx]) if row_idx < len(cells) else ""
+        surface = clean_cell(cells[surface_idx]) if surface_idx < len(cells) else ""
+        raw_files = cells[files_idx] if files_idx < len(cells) else ""
+        label = rid if rid else f"line {lineno}"
+
+        globs = parse_file_globs(raw_files)
+        compiled_globs = []
+        if globs != ["-"]:
+            for pattern in globs:
+                try:
+                    rx = glob_to_regex(pattern)
+                except re.error as exc:
+                    msg = (
+                        f"{display_file}:{lineno} ({label}): invalid Files "
+                        f"glob '{pattern}': {exc}"
+                    )
+                    if msg not in errors:
+                        errors.append(msg)
+                    continue
+                compiled_globs.append((pattern, rx))
+
+        rows.append({
+            "row": rid,
+            "surface": surface,
+            "globs": compiled_globs,
+            "normalized": entry["normalized"],
+        })
+    return rows
+
+
+def get_citation_text(root, baseline, head_sha, pr_body_path, pr_body_text):
+    """Load citation text from PR body args (takes precedence even when empty)
+    or commit messages over baseline..head_sha.
+    """
+    if pr_body_path is not None or pr_body_text is not None:
+        parts = []
+        if pr_body_path is not None:
+            try:
+                with open(pr_body_path, encoding="utf-8", errors="replace") as fh:
+                    parts.append(fh.read())
+            except OSError as exc:
+                raise UsageError(
+                    f"cannot read --pr-body file '{pr_body_path}': {exc}"
+                ) from exc
+        if pr_body_text is not None:
+            parts.append(pr_body_text)
+        return "\n".join(parts)
+
+    proc = run_git(
+        root,
+        ["log", "--format=%B", f"{baseline}..{head_sha}"],
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.strip() or proc.stdout.strip()
+        raise UsageError(f"git log failed for {baseline}..{head_sha}: {err}")
+    return proc.stdout
+
+
+def build_parser():
+    parser = LintArgumentParser(
+        prog="parity-matrix-lint",
+        description="Validate a harness parity matrix and check PR/diff drift.",
+        add_help=False,
+    )
+    parser.add_argument("-h", "--help", action="store_true")
+    parser.add_argument("--root", dest="root", default=None)
+    parser.add_argument("--file", dest="file", default="docs/harness-parity.md")
+    parser.add_argument("--allowed-layers", dest="allowed_layers", default=None)
+    parser.add_argument("--diff-base", dest="diff_base", default=None)
+    parser.add_argument("--diff-head", dest="diff_head", default="HEAD")
+    parser.add_argument("--pr-body", dest="pr_body", default=None)
+    parser.add_argument("--pr-body-text", dest="pr_body_text", default=None)
+    parser.add_argument("--json", dest="as_json", action="store_true")
+    return parser
+
+
+def lint_matrix(args):
+    """Execute matrix validation and optional drift check."""
+    root = resolve_root(args.root)
+
+    if os.path.isabs(args.file):
+        matrix_path = os.path.abspath(args.file)
+    else:
+        matrix_path = os.path.abspath(os.path.join(root, args.file))
+
+    if not os.path.isfile(matrix_path):
+        raise UsageError(f"matrix file not found: {matrix_path}")
+
+    try:
+        with open(matrix_path, encoding="utf-8") as fh:
+            text = fh.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise UsageError(f"cannot read matrix file '{matrix_path}': {exc}") from exc
+
+    rel_matrix = os.path.relpath(
+        os.path.realpath(matrix_path), os.path.realpath(root)
+    ).replace(os.sep, "/")
+    display_file = rel_matrix if not rel_matrix.startswith("../") else args.file
+
+    allowed_layers = None
+    if args.allowed_layers is not None:
+        parsed_layers = [
+            item.strip() for item in args.allowed_layers.split(",") if item.strip()
+        ]
+        if not parsed_layers:
+            raise UsageError("--allowed-layers must contain at least one layer value")
+        allowed_layers = set(parsed_layers)
+    else:
+        comment_layers = extract_comment_layers(text)
+        if comment_layers is not None:
+            allowed_layers = set(comment_layers)
+
+    errors = []
+    drift_missing = []
+
+    table = parse_matrix_table(text)
+    if table is None:
+        errors.append(
+            f"{display_file}: no parity matrix table found containing required "
+            "columns (Row, Surface, Files, Claude, agy, Shared mechanism, State)"
+        )
+        return {
+            "ok": False,
+            "file": display_file,
+            "rows": 0,
+            "errors": errors,
+            "drift_missing": drift_missing,
+        }
+
+    headers = table["headers"]
+    col_map = table["col_map"]
+    raw_rows = table["rows"]
+
+    if not raw_rows:
+        errors.append(f"{display_file}: parity matrix table has no data rows")
+        return {
+            "ok": False,
+            "file": display_file,
+            "rows": 0,
+            "errors": errors,
+            "drift_missing": drift_missing,
+        }
+
+    repo_files = list_repo_files(root)
+    has_layer_col = "layer" in col_map
+    seen_ids = {}
+
+    req_display = {
+        "surface": "Surface",
+        "files": "Files",
+        "claude": "Claude",
+        "agy": "agy",
+        "shared mechanism": "Shared mechanism",
+        "state": "State",
+    }
+
+    for entry in raw_rows:
+        lineno = entry["line"]
+        cells = list(entry["cells"])
+        if len(cells) > len(headers):
+            errors.append(
+                f"{display_file}:{lineno}: row has {len(cells)} cells, "
+                f"expected {len(headers)}"
+            )
+        while len(cells) < len(headers):
+            cells.append("")
+
+        raw_row_id = cells[col_map["row"]]
+        row_id = clean_cell(raw_row_id)
+        label = row_id if row_id else f"line {lineno}"
+
+        if not row_id:
+            errors.append(f"{display_file}:{lineno}: Row cell is empty")
+        elif not ROW_ID_RE.match(row_id):
+            errors.append(
+                f"{display_file}:{lineno}: invalid Row ID '{row_id}' "
+                "(must match ^[A-Z][A-Z0-9_-]*-[0-9]+$)"
+            )
+        elif row_id in seen_ids:
+            errors.append(
+                f"{display_file}:{lineno}: duplicate Row ID '{row_id}' "
+                f"(first seen at line {seen_ids[row_id]})"
+            )
+        else:
+            seen_ids[row_id] = lineno
+
+        for col_key, col_name in req_display.items():
+            val = clean_cell(cells[col_map[col_key]])
+            if not val:
+                errors.append(
+                    f"{display_file}:{lineno} ({label}): required column "
+                    f"'{col_name}' is empty"
+                )
+
+        state_val = clean_cell(cells[col_map["state"]])
+        if state_val:
+            state_err = validate_state(state_val)
+            if state_err:
+                errors.append(f"{display_file}:{lineno} ({label}): {state_err}")
+
+        if has_layer_col:
+            layer_val = clean_cell(cells[col_map["layer"]])
+            if not layer_val:
+                errors.append(
+                    f"{display_file}:{lineno} ({label}): Layer column is empty"
+                )
+            elif allowed_layers is not None and layer_val not in allowed_layers:
+                allowed_str = ", ".join(sorted(allowed_layers))
+                errors.append(
+                    f"{display_file}:{lineno} ({label}): Layer '{layer_val}' "
+                    f"is not in allowed layers ({allowed_str})"
+                )
+
+        raw_files_cell = cells[col_map["files"]]
+        globs = parse_file_globs(raw_files_cell)
+        if globs == ["-"]:
+            pass
+        elif not globs:
+            # Already reported if clean_cell was empty; cover punctuation-only like ","
+            if clean_cell(raw_files_cell):
+                errors.append(
+                    f"{display_file}:{lineno} ({label}): Files cell contains "
+                    "no valid file paths or globs"
+                )
+        else:
+            for pattern in globs:
+                try:
+                    rx = glob_to_regex(pattern)
+                except re.error as exc:
+                    errors.append(
+                        f"{display_file}:{lineno} ({label}): invalid Files "
+                        f"glob '{pattern}': {exc}"
+                    )
+                    continue
+                if not any(rx.match(f) for f in repo_files):
+                    errors.append(
+                        f"{display_file}:{lineno} ({label}): Files glob "
+                        f"'{pattern}' matched 0 files"
+                    )
+
+    if args.diff_base is not None:
+        base_sha = resolve_commit(root, args.diff_base)
+        head_sha = resolve_commit(root, args.diff_head)
+        baseline = run_git(
+            root, ["merge-base", base_sha, head_sha]
+        ).stdout.strip()
+        if not baseline:
+            raise UsageError(
+                f"no common ancestor between {args.diff_base} and {args.diff_head}"
+            )
+
+        base_table = read_matrix_snapshot(root, baseline, rel_matrix)
+        head_table = read_matrix_snapshot(root, head_sha, rel_matrix)
+
+        changed = get_diff_files(root, baseline, head_sha)
+        changed_non_matrix = [p for p in changed if p != rel_matrix]
+
+        if changed_non_matrix and head_table is not None:
+            base_rows = (
+                snapshot_row_map(base_table) if base_table is not None else None
+            )
+            head_rows = build_snapshot_rows(head_table, display_file, errors)
+
+            citation_text = get_citation_text(
+                root,
+                baseline,
+                head_sha,
+                args.pr_body,
+                args.pr_body_text,
+            )
+
+            for r in head_rows:
+                rid = r["row"]
+                if not rid or not r["globs"]:
+                    continue
+                matched = sorted({
+                    path
+                    for path in changed_non_matrix
+                    if any(rx.match(path) for _, rx in r["globs"])
+                })
+                if not matched:
+                    continue
+
+                if base_rows is None:
+                    continue
+                if rid not in base_rows or base_rows[rid] != r["normalized"]:
+                    continue
+
+                cite_re = re.compile(
+                    rf"(?<![A-Za-z0-9_-]){re.escape(rid)}(?![A-Za-z0-9_-])"
+                )
+                if cite_re.search(citation_text):
+                    continue
+
+                drift_missing.append({
+                    "row": rid,
+                    "surface": r["surface"],
+                    "files": matched,
+                    "hint": (
+                        f"update row {rid} in {display_file} or cite {rid} "
+                        "in the PR body"
+                    ),
+                })
+
+    ok = not errors and not drift_missing
+    return {
+        "ok": ok,
+        "file": display_file,
+        "rows": len(raw_rows),
+        "errors": errors,
+        "drift_missing": drift_missing,
+    }
+
+
+def main(argv):
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except UsageError as exc:
+        print(f"parity-matrix-lint: {exc}", file=sys.stderr)
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+
+    if args.help:
+        print(__doc__.strip())
+        return 0
+
+    # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh);
+    # a wiring error proceeds env-only.
+    try:
+        _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
+        import config_env
+
+        config_env.syg_config_env(_SYG_ROOT)
+    except Exception:
+        pass
+
+    try:
+        result = lint_matrix(args)
+    except UsageError as exc:
+        print(f"parity-matrix-lint: {exc}", file=sys.stderr)
+        return 2
+
+    if args.as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        for err in result["errors"]:
+            print(f"error: {err}")
+        for item in result["drift_missing"]:
+            files_str = ", ".join(item["files"])
+            print(
+                f"drift: {item['row']} ({item['surface']}) impacted by "
+                f"[{files_str}] — {item['hint']}"
+            )
+        if result["ok"]:
+            print(
+                f"parity-matrix-lint: ok ({result['rows']} rows, {result['file']})"
+            )
+
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
