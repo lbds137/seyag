@@ -22,7 +22,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 REPO="$TMP/repo"
 OTHER="$TMP/other"
-mkdir -p "$REPO" "$OTHER"
+mkdir -p "$REPO/sub" "$OTHER"
 
 git -C "$REPO" init -q -b main >/dev/null 2>&1 || {
   git -C "$REPO" init -q >/dev/null 2>&1
@@ -162,16 +162,80 @@ check_deny "implied branch with no existing local branch foo denies with implied
   "without -b, git names the new branch after the directory (foo); name the branch worktree-agent-foo: git worktree add -b worktree-agent-foo $REPO/.claude/worktrees/foo <base>" \
   "does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)"
 
-check_deny "custom knob ^feat- with -b worktree-agent-x falls back to matching pattern message" \
+check_deny "custom knob ^feat- with -b worktree-agent-x derives compliant feat-x retry" \
   "git worktree add -b worktree-agent-x .claude/worktrees/x HEAD" "$REPO" \
   "does not match SYG_WORKTREE_BRANCH_RE (^feat-)" \
-  "Fix: use a branch name matching ^feat-" \
+  "Fix: name the branch feat-x: git worktree add -b feat-x $REPO/.claude/worktrees/x <base>" \
   '^feat-'
 
 check_deny "tracked variable B=bad in -b \"\$B\" expands and denies naming bad" \
   "B=bad; git worktree add -b \"\$B\" .claude/worktrees/x HEAD" "$REPO" \
   "branch bad for $REPO/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
   "name the branch worktree-agent-x"
+
+check_deny "custom alternation knob ^(wt-|cmp-) derives compliant wt-x retry" \
+  "git worktree add -b bad .claude/worktrees/x HEAD" "$REPO" \
+  "does not match SYG_WORKTREE_BRANCH_RE (^(wt-|cmp-))" \
+  "Fix: name the branch wt-x: git worktree add -b wt-x $REPO/.claude/worktrees/x <base>" \
+  '^(wt-|cmp-)'
+
+check_deny "non-prefix regex ^[a-z]+-[0-9]+\$ falls back to matching pattern message" \
+  "git worktree add -b bad .claude/worktrees/x HEAD" "$REPO" \
+  "does not match SYG_WORKTREE_BRANCH_RE (^[a-z]+-[0-9]+\$)" \
+  "Fix: use a branch name matching ^[a-z]+-[0-9]+\$" \
+  '^[a-z]+-[0-9]+$'
+
+check_deny "non-prefix regex ^[a-z]+-[0-9]+\$ on implied branch includes -b hint" \
+  "git worktree add .claude/worktrees/x" "$REPO" \
+  "does not match SYG_WORKTREE_BRANCH_RE (^[a-z]+-[0-9]+\$)" \
+  "Fix: without -b, git names the new branch after the directory (x); use a branch name matching ^[a-z]+-[0-9]+\$ (git worktree add -b <branch> $REPO/.claude/worktrees/x <base>)" \
+  '^[a-z]+-[0-9]+$'
+
+check_deny "custom knob ^feat-.* drops quantified wildcard and derives feat-x" \
+  "git worktree add -b bad .claude/worktrees/x HEAD" "$REPO" \
+  "does not match SYG_WORKTREE_BRANCH_RE (^feat-.*)" \
+  "Fix: name the branch feat-x: git worktree add -b feat-x $REPO/.claude/worktrees/x <base>" \
+  '^feat-.*'
+
+check_deny "ref sanitization strips trailing .lock from basename" \
+  "git worktree add -b bad .claude/worktrees/foo.lock HEAD" "$REPO" \
+  "does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "Fix: name the branch worktree-agent-foo: git worktree add -b worktree-agent-foo $REPO/.claude/worktrees/foo.lock <base>"
+
+check_deny "ref sanitization strips chained .lock.lock from basename" \
+  "git worktree add -b bad .claude/worktrees/foo.lock.lock HEAD" "$REPO" \
+  "does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "Fix: name the branch worktree-agent-foo: git worktree add -b worktree-agent-foo $REPO/.claude/worktrees/foo.lock.lock <base>"
+
+check_deny "ref sanitization collapses .. in basename" \
+  "git worktree add -b bad .claude/worktrees/a..b HEAD" "$REPO" \
+  "does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "Fix: name the branch worktree-agent-a-b: git worktree add -b worktree-agent-a-b $REPO/.claude/worktrees/a..b <base>"
+
+check_deny "ref sanitization falls back to branch when basename sanitizes empty (...)" \
+  "git worktree add -b bad .claude/worktrees/... HEAD" "$REPO" \
+  "does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "Fix: name the branch worktree-agent-branch: git worktree add -b worktree-agent-branch $REPO/.claude/worktrees/... <base>"
+
+check_deny "--orphan without -b denies implied branch" \
+  "git worktree add --orphan .claude/worktrees/orph-full" "$REPO" \
+  "branch orph-full for $REPO/.claude/worktrees/orph-full does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "without -b, git names the new branch after the directory (orph-full); name the branch worktree-agent-orph-full"
+
+check_deny "unique prefix --orph without -b denies implied branch" \
+  "git worktree add --orph .claude/worktrees/orph-pfx" "$REPO" \
+  "branch orph-pfx for $REPO/.claude/worktrees/orph-pfx does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "without -b, git names the new branch after the directory (orph-pfx); name the branch worktree-agent-orph-pfx"
+
+check_deny "unique prefix --reas consumes reason arg and still denies implied branch" \
+  "git worktree add --lock --reas \"why\" .claude/worktrees/reas1" "$REPO" \
+  "branch reas1 for $REPO/.claude/worktrees/reas1 does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "without -b, git names the new branch after the directory (reas1); name the branch worktree-agent-reas1"
+
+check_deny "--detach followed by --no-detach cancels detach and denies implied branch" \
+  "git worktree add --detach --no-detach .claude/worktrees/nodet" "$REPO" \
+  "branch nodet for $REPO/.claude/worktrees/nodet does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "without -b, git names the new branch after the directory (nodet); name the branch worktree-agent-nodet"
 
 # --- 2. Pass cases ------------------------------------------------------------
 check_pass "matching -b worktree-agent-x passes" \
@@ -188,11 +252,31 @@ git -C "$REPO" branch foo
 check_pass "implied branch where local branch foo already exists passes" \
   "git worktree add .claude/worktrees/foo" "$REPO"
 
+check_pass "git -C <repo> implied branch where local branch foo already exists passes" \
+  "git -C $REPO worktree add .claude/worktrees/foo" "$OTHER"
+
+GIT_COMMON_DIR="$OTHER"
+GIT_INDEX_FILE="$OTHER/idx"
+GIT_CEILING_DIRECTORIES="$REPO"
+export GIT_COMMON_DIR GIT_INDEX_FILE GIT_CEILING_DIRECTORIES
+check_pass "GIT_COMMON_DIR/GIT_CEILING_DIRECTORIES/GIT_INDEX_FILE do not break local_branch_exists for git -C <repo>/sub" \
+  "git -C $REPO/sub worktree add ../.claude/worktrees/foo" "$OTHER"
+GIT_CEILING_DIRECTORIES="$TMP"
+check_pass "GIT_COMMON_DIR/GIT_CEILING_DIRECTORIES/GIT_INDEX_FILE do not break local_branch_exists for git -C <repo>" \
+  "git -C $REPO worktree add .claude/worktrees/foo" "$OTHER"
+unset GIT_COMMON_DIR GIT_INDEX_FILE GIT_CEILING_DIRECTORIES
+
 check_pass "--detach passes" \
   "git worktree add --detach .claude/worktrees/d" "$REPO"
 
+check_pass "unique prefix --det passes" \
+  "git worktree add --det .claude/worktrees/d" "$REPO"
+
 check_pass "-d passes" \
   "git worktree add -d .claude/worktrees/d" "$REPO"
+
+check_pass "clustered -fd passes" \
+  "git worktree add -fd .claude/worktrees/d" "$REPO"
 
 check_pass "path outside .claude/worktrees/ with bad -b passes" \
   "git worktree add -b bad $TMP/outside-wt HEAD" "$REPO"
@@ -202,6 +286,9 @@ check_pass "git worktree list passes" \
 
 check_pass "git worktree add -h passes" \
   "git worktree add -h -b bad .claude/worktrees/x" "$REPO"
+
+check_pass "git worktree add --he (unique prefix of --help) passes" \
+  "git worktree add --he -b bad .claude/worktrees/x" "$REPO"
 
 check_pass "path with unexpanded \$VAR passes" \
   "git worktree add -b bad .claude/worktrees/\$UNSET_X HEAD" "$REPO"
@@ -256,6 +343,44 @@ else
   echo "FAIL [drift]: default pattern mismatch (knobs.tsv='$KNOB_DEF')"
   fail=1
 fi
+
+# --- 5. Direct parse_worktree_add unit checks ---------------------------------
+if py_out=$(python3 -I -B - "$SCRIPT_DIR/lib" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from worktree_add import parse_worktree_add
+
+cases = [
+    ("--orph sets orphan", ["add", "--orph", "wt"], lambda r: r is not None and r["orphan"] is True and r["path"] == "wt"),
+    ("--orph --no-orphan clears orphan", ["add", "--orph", "--no-orphan", "wt"], lambda r: r is not None and r["orphan"] is False and r["path"] == "wt"),
+    ("--det sets detach", ["add", "--det", "wt"], lambda r: r is not None and r["detach"] is True and r["path"] == "wt"),
+    ("--det --no-det clears detach", ["add", "--det", "--no-det", "wt"], lambda r: r is not None and r["detach"] is False and r["path"] == "wt"),
+    ("--reas consumes reason arg", ["add", "--reas", "why", "wt"], lambda r: r is not None and r["path"] == "wt"),
+    ("--reas=why does not consume next arg", ["add", "--reas=why", "wt"], lambda r: r is not None and r["path"] == "wt"),
+    ("ambiguous --re does not consume wt", ["add", "--re", "wt"], lambda r: r is not None and r["path"] == "wt"),
+    ("--he returns None", ["add", "--he", "wt"], lambda r: r is None),
+    ("-- --help treats --help as path", ["add", "--", "--help"], lambda r: r is not None and r["path"] == "--help"),
+    ("-- -h treats -h as path", ["add", "--", "-h"], lambda r: r is not None and r["path"] == "-h"),
+    ("--reason --help treats --help as reason arg", ["add", "--reason", "--help", "wt"], lambda r: r is not None and r["path"] == "wt"),
+]
+
+bad = 0
+for label, argv, pred in cases:
+    got = parse_worktree_add(argv)
+    if pred(got):
+        print(f"ok   [parse]: {label}")
+    else:
+        print(f"FAIL [parse]: {label} (got {got!r})")
+        bad = 1
+sys.exit(bad)
+PY
+); then
+  printf '%s\n' "$py_out"
+else
+  printf '%s\n' "$py_out"
+  fail=1
+fi
+count=$((count + 11))
 
 echo "---"
 echo "$count cases"
