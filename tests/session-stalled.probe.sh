@@ -837,6 +837,68 @@ out=$(PATH="$tmp/noclau-bin" HOME="$tmp/nohome" SYG_AGY_PRESENCE_DIR="$AGY_SH/pr
 [ "$rc" = 0 ] && [ -z "$out" ] \
   && ok || bad "agy shared LOCK_SH lock is not treated as live (rc=$rc out=$out)"
 
+# TASK-355: re.finditer prose-before-duration, >4300-digit guard, and live headless agy filtering
+printf '%s\n' "{\"type\":\"ERROR_MESSAGE\",\"status\":\"DONE\",\"created_at\":\"$agy_ts_now\",\"error\":\"HTTP 429: Quota resets in (soon); Resets in 44m54s\"}" > "$tmp/agy_prose_reset.jsonl"
+out=$("$STALLED" --file "$tmp/agy_prose_reset.jsonl" AGY 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 0m rate_limit reset $r44_hm (in 44m)" ] \
+  && ok || bad "agy prose before Resets in parses later compact duration: rc=$rc out=$out"
+out=$("$STALLED" --due --file "$tmp/agy_prose_reset.jsonl" AGY 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] \
+  && ok || bad "agy prose before Resets in hidden under --due: rc=$rc out=$out"
+
+python3 -I -B - "$tmp/agy_huge_digits.jsonl" "$agy_ts_now" <<'PY'
+import json, sys
+path, ts_now = sys.argv[1], sys.argv[2]
+with open(path, "w", encoding="utf-8") as fh:
+    fh.write(json.dumps({
+        "type": "ERROR_MESSAGE",
+        "status": "DONE",
+        "created_at": ts_now,
+        "error": "HTTP 429 Resets in " + ("9" * 4500) + "m",
+    }) + "\n")
+PY
+out=$("$STALLED" --file "$tmp/agy_huge_digits.jsonl" AGY 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 0m rate_limit" ] \
+  && ok || bad "agy >4300-digit Resets in degrades cleanly without crashing: rc=$rc out=$out"
+out=$("$STALLED" --due --file "$tmp/agy_huge_digits.jsonl" AGY 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] \
+  && ok || bad "agy >4300-digit Resets in fails closed under --due: rc=$rc out=$out"
+
+AGY_HEAD="$tmp/agy-headless"
+mkdir -p "$AGY_HEAD/presence" "$AGY_HEAD/brain/agy-hd-usage/.system_generated/logs" \
+  "$AGY_HEAD/brain/agy-hd-tui/.system_generated/logs" "$AGY_HEAD/scripts"
+cat > "$AGY_HEAD/scripts/usage" <<'PY'
+import fcntl, os, signal, sys, time
+ready, path = sys.argv[1], sys.argv[2]
+fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+with open(ready, "w", encoding="utf-8") as fh:
+    fh.write("ok\n")
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+while True:
+    time.sleep(60)
+PY
+cp "$AGY_HEAD/scripts/usage" "$AGY_HEAD/scripts/live_tui.py"
+cp "$tmp/agy_429.jsonl" "$AGY_HEAD/brain/agy-hd-usage/.system_generated/logs/transcript.jsonl"
+cp "$tmp/agy_503.jsonl" "$AGY_HEAD/brain/agy-hd-tui/.system_generated/logs/transcript.jsonl"
+hold_agy_named_lock() { # script_name lock_file
+  local script_name=$1 lock_file=$2
+  local ready="$tmp/lock-ready.${#LOCK_PIDS[@]}"
+  (cd "$AGY_HEAD/scripts" && exec -a agy python3 -I -B "$script_name" "$ready" "$lock_file") &
+  LOCK_PIDS+=("$!")
+  local tries=0
+  while [ ! -f "$ready" ] && [ "$tries" -lt 100 ]; do
+    sleep 0.05
+    tries=$((tries + 1))
+  done
+  [ -f "$ready" ] || bad "fixture: agy-named lock holder did not become ready for $script_name"
+}
+hold_agy_named_lock usage "$AGY_HEAD/presence/agy-hd-usage.lock"
+hold_agy_named_lock live_tui.py "$AGY_HEAD/presence/agy-hd-tui.lock"
+out=$(PATH="$tmp/noclau-bin" HOME="$tmp/nohome" SYG_AGY_PRESENCE_DIR="$AGY_HEAD/presence" SYG_AGY_BRAIN_DIR="$AGY_HEAD/brain" SYG_AGY_SUMMARIES_DB="$tmp/no-hd.db" "$STALLED" 2>"$tmp/hd.err"); rc=$?
+[ "$rc" = 1 ] && [ ! -s "$tmp/hd.err" ] && [ "$out" = "agy:scripts stalled 30m overloaded" ] \
+  && ok || bad "live headless agy usage skipped while interactive agy reported: rc=$rc err=$(cat "$tmp/hd.err") out=$out"
+
 [ "$fail" = 0 ] && echo "ok:   session-stalled: $pass cases passed"
 echo "session-stalled probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

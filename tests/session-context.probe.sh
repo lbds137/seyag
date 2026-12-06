@@ -4,7 +4,8 @@
 # Usage: tests/session-context.probe.sh   (from anywhere)
 
 set -uo pipefail
-BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/seyag/bin"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN="$REPO/plugins/seyag/bin"
 [ -x "$BIN/session-context" ] || { echo "FAIL: $BIN/session-context is not executable (chmod +x it)"; exit 1; }
 fail=0
 ok() { echo "ok:   $1"; }
@@ -614,6 +615,148 @@ jq -e '(.[] | select(.sessionId == "agy-u2028")) | .tokens == 40000' <<< "$json"
     && ok "agy U+2028 inside JSON string parses cleanly without splitting line" || bad "agy u2028: $json"
 jq -e 'all(.[]; .sessionId != "agy-shlock")' <<< "$json" >/dev/null \
     && ok "agy shared LOCK_SH lock is not listed as a live session" || bad "agy shared lock: $json"
+
+# --- TASK-355: agy_discovery unit probes, headless agy filtering, call-ID ask_question, terminal ERROR/CANCELED ---
+if [ -f "$REPO/plugins/seyag/lib/agy_discovery.py" ]; then
+    BTRFS_DIR="$TMP/agy-btrfs"
+    mkdir -p "$BTRFS_DIR/presence"
+    hold_lock "$BTRFS_DIR/presence/agy-btrfs.lock"
+    hold_shared_lock "$BTRFS_DIR/presence/agy-btrfs-sh.lock"
+    : > "$BTRFS_DIR/presence/agy-btrfs-stale.lock"
+    printf '1: FLOCK  ADVISORY  WRITE 999999 ff:ff:1 0 EOF\n' > "$BTRFS_DIR/fake-proc-locks"
+
+    out=$(python3 -I -B - "$REPO/plugins/seyag/lib" "$BTRFS_DIR/presence" "$BTRFS_DIR/fake-proc-locks" "$TMP/no-btrfs.db" <<'PY'
+import json, sys
+lib_dir, pres_dir, proc_locks_path, db_path = sys.argv[1:5]
+sys.path.insert(0, lib_dir)
+import agy_discovery
+sessions = agy_discovery.discover_agy_sessions(pres_dir, db_path, proc_locks_path=proc_locks_path)
+print(json.dumps([{"cid": s["cid"], "pid": s["pid"]} for s in sessions]))
+PY
+    )
+    [ "$out" = '[{"cid": "agy-btrfs", "pid": null}]' ] \
+        && ok "agy_discovery: /proc/locks mismatch falls back to flock (LOCK_EX kept with pid=None; LOCK_SH/unlocked skipped)" \
+        || bad "agy_discovery /proc/locks mismatch fallback: $out"
+
+    err=$(python3 -I -B - "$REPO/plugins/seyag/lib" "$TMP/fake-proc" <<'PY' 2>&1
+import os, sys
+lib_dir, proc_root = sys.argv[1:3]
+sys.path.insert(0, lib_dir)
+import agy_discovery
+
+cases = [
+    (101, ["agy", "-p", "hi"], (True, True)),
+    (102, ["agy", "--print"], (True, True)),
+    (103, ["agy", "--prompt=hi"], (True, True)),
+    (104, ["agy", "--model", "gemini", "-p"], (True, True)),
+    (105, ["agy", "usage"], (True, True)),
+    (106, ["agy", "--model", "usage"], (True, False)),
+    (107, ["agy", "--", "-p"], (True, False)),
+    (108, ["agy"], (True, False)),
+    (109, ["python3", "script.py"], (False, False)),
+]
+for pid, argv, want in cases:
+    pdir = os.path.join(proc_root, str(pid))
+    os.makedirs(pdir, exist_ok=True)
+    with open(os.path.join(pdir, "cmdline"), "wb") as fh:
+        fh.write(b"\x00".join(a.encode("utf-8") for a in argv) + b"\x00")
+    got = agy_discovery.inspect_proc(pid, proc_root=proc_root)
+    if got != want:
+        raise AssertionError(f"pid {pid} {argv}: got {got}, want {want}")
+PY
+    ); rc=$?
+    [ "$rc" = 0 ] && ok "agy_discovery: inspect_proc synthetic /proc fixture classifies headless vs interactive agy" \
+        || bad "agy_discovery inspect_proc: rc $rc, $err"
+else
+    bad "agy_discovery.py missing"
+fi
+
+# Live headless agy subcommand filtering: exec -a agy python3 -I -B usage vs live_tui.py
+AGY_HEAD="$TMP/agy-headless"
+mkdir -p "$AGY_HEAD/presence" "$AGY_HEAD/brain/agy-hd-usage/.system_generated/logs" \
+    "$AGY_HEAD/brain/agy-hd-tui/.system_generated/logs" "$AGY_HEAD/scripts"
+cat > "$AGY_HEAD/scripts/usage" <<'PY'
+import fcntl, os, signal, sys, time
+ready, path = sys.argv[1], sys.argv[2]
+fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+with open(ready, "w", encoding="utf-8") as fh:
+    fh.write("ok\n")
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+while True:
+    time.sleep(60)
+PY
+cp "$AGY_HEAD/scripts/usage" "$AGY_HEAD/scripts/live_tui.py"
+printf '{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":50000,"cache_read_tokens":0,"status":"DONE"}\n' \
+    > "$AGY_HEAD/brain/agy-hd-usage/.system_generated/logs/transcript.jsonl"
+printf '{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":45000,"cache_read_tokens":0,"status":"DONE"}\n' \
+    > "$AGY_HEAD/brain/agy-hd-tui/.system_generated/logs/transcript.jsonl"
+
+hold_agy_named_lock() { # hold_agy_named_lock <script_name> <lock_file>
+    local script_name=$1 lock_file=$2
+    local ready="$TMP/lock-ready.${#LOCK_PIDS[@]}"
+    (cd "$AGY_HEAD/scripts" && exec -a agy python3 -I -B "$script_name" "$ready" "$lock_file") &
+    LOCK_PIDS+=("$!")
+    local tries=0
+    while [ ! -f "$ready" ] && [ "$tries" -lt 100 ]; do
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+    [ -f "$ready" ] || bad "fixture: agy-named lock holder did not become ready for $script_name"
+}
+hold_agy_named_lock usage "$AGY_HEAD/presence/agy-hd-usage.lock"
+hold_agy_named_lock live_tui.py "$AGY_HEAD/presence/agy-hd-tui.lock"
+
+json=$(SYG_AGY_PRESENCE_DIR="$AGY_HEAD/presence" SYG_AGY_BRAIN_DIR="$AGY_HEAD/brain" SYG_AGY_SUMMARIES_DB="$TMP/no-hd.db" "$BIN/session-context" --json 2>"$TMP/hd.err"); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$TMP/hd.err" ] \
+    && jq -e 'all(.[]; .sessionId != "agy-hd-usage") and any(.[]; .sessionId == "agy-hd-tui" and .tokens == 45000)' <<< "$json" >/dev/null \
+    && ok "live headless agy usage lock skipped while interactive agy lock kept" \
+    || bad "live headless agy filter: rc $rc, err '$(cat "$TMP/hd.err")', json $json"
+
+# has_pending_ask_question call-ID matching & derive_status terminal ERROR/CANCELED with tool_calls
+AGY_STATUS="$TMP/agy-status"
+mkdir -p "$AGY_STATUS/presence" \
+    "$AGY_STATUS/brain/agy-ask-pend/.system_generated/logs" \
+    "$AGY_STATUS/brain/agy-ask-ans/.system_generated/logs" \
+    "$AGY_STATUS/brain/agy-pr-err/.system_generated/logs" \
+    "$AGY_STATUS/brain/agy-pr-can/.system_generated/logs"
+cat > "$AGY_STATUS/brain/agy-ask-pend/.system_generated/logs/transcript.jsonl" <<'J'
+{"type":"USER_INPUT","content":"go"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":1000,"cache_read_tokens":4000,"tool_calls":[{"id":"c1","name":"ask_question"},{"id":"c2","name":"read_file"}],"status":"DONE"}
+{"type":"GENERIC","call_id":"c2","status":"DONE"}
+J
+cat > "$AGY_STATUS/brain/agy-ask-ans/.system_generated/logs/transcript.jsonl" <<'J'
+{"type":"USER_INPUT","content":"go"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":1000,"cache_read_tokens":4000,"tool_calls":[{"id":"c1","name":"ask_question"},{"id":"c2","name":"read_file"}],"status":"DONE"}
+{"type":"GENERIC","call_id":"c1","status":"DONE"}
+J
+cat > "$AGY_STATUS/brain/agy-pr-err/.system_generated/logs/transcript.jsonl" <<'J'
+{"type":"USER_INPUT","content":"go"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":1000,"cache_read_tokens":4000,"tool_calls":[{"name":"run_command"}],"status":"ERROR"}
+J
+cat > "$AGY_STATUS/brain/agy-pr-can/.system_generated/logs/transcript.jsonl" <<'J'
+{"type":"USER_INPUT","content":"go"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":1000,"cache_read_tokens":4000,"tool_calls":[{"name":"run_command"}],"status":"CANCELED"}
+J
+hold_lock "$AGY_STATUS/presence/agy-ask-pend.lock"
+hold_lock "$AGY_STATUS/presence/agy-ask-ans.lock"
+hold_lock "$AGY_STATUS/presence/agy-pr-err.lock"
+hold_lock "$AGY_STATUS/presence/agy-pr-can.lock"
+
+json=$(SYG_AGY_PRESENCE_DIR="$AGY_STATUS/presence" SYG_AGY_BRAIN_DIR="$AGY_STATUS/brain" SYG_AGY_SUMMARIES_DB="$TMP/no-st.db" "$BIN/session-context" --json 2>"$TMP/st.err"); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$TMP/st.err" ] \
+    && jq -e '(.[] | select(.sessionId == "agy-ask-pend")) | .status == "idle"' <<< "$json" >/dev/null \
+    && ok "ask_question call_id c1 still pending after sibling c2 DONE -> idle" \
+    || bad "agy-ask-pend: rc $rc, err '$(cat "$TMP/st.err")', json $json"
+jq -e '(.[] | select(.sessionId == "agy-ask-ans")) | .status == "busy"' <<< "$json" >/dev/null \
+    && ok "ask_question call_id c1 answered while sibling c2 still running -> busy" \
+    || bad "agy-ask-ans: $json"
+jq -e '(.[] | select(.sessionId == "agy-pr-err")) | .status == "idle"' <<< "$json" >/dev/null \
+    && ok "PLANNER_RESPONSE with tool_calls and status ERROR -> idle" \
+    || bad "agy-pr-err: $json"
+jq -e '(.[] | select(.sessionId == "agy-pr-can")) | .status == "idle"' <<< "$json" >/dev/null \
+    && ok "PLANNER_RESPONSE with tool_calls and status CANCELED -> idle" \
+    || bad "agy-pr-can: $json"
 
 [ $fail = 0 ] && echo "all ok" || echo "FAILURES above"
 exit $fail
