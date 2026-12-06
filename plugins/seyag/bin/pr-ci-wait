@@ -2,7 +2,7 @@
 """pr-ci-wait: wait for a PR's CI (and, where configured, its review run) to settle.
 
 Usage:
-  pr-ci-wait N [--sha FULL40]
+  pr-ci-wait N [--sha SHA]
 
 Ported from Tzurot's `gh:ci-gate` (packages/tooling/src/gh/ci-gate.ts): the same
 release condition, argument validation, head-drift check, startup-failure early
@@ -11,12 +11,13 @@ script any project's Monitor can arm. Runs the real `gh`/`git` on PATH; every
 `gh` call is bounded, so a hang reads as a bounded failure, never as a silent
 wait.
 
-`N` is the PR number. `--sha` is the full 40-hex commit SHA to watch — pass
-`$(git rev-parse HEAD)` right after pushing, UNRESOLVED, so it resolves when
-this command actually runs rather than at arm time. If omitted, the PR's
-current head (`head.sha`) is read and used instead, and a log line says so
-(after the always-first "Waiting for CI..." line and the anchor/review
-config lines).
+`N` is the PR number. `--sha` is the commit SHA to watch — a full 40-hex SHA
+(prefer `$(git rev-parse HEAD)` right after pushing, UNRESOLVED, so it resolves
+when this command actually runs rather than at arm time) or an unambiguous
+abbreviated 4-39 hex commit SHA in this repo (resolved to 40 hex via
+`git rev-parse`). If omitted, the PR's current head (`head.sha`) is read and
+used instead, and a log line says so (after the always-first "Waiting for CI..."
+line and the anchor/review config lines).
 
 Sentinels (printed on their own line, exactly, once): CI_COMPLETE,
 CI_GATE_TIMEOUT, CI_GATE_STARTUP_FAILURE, CI_GATE_REVIEW_MISSING,
@@ -122,6 +123,7 @@ except Exception:
     pass
 
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$", re.I)
+SHORT_SHA = re.compile(r"^[0-9a-f]{4,39}$", re.I)
 
 # gh substitutes these literal placeholders from the repo the command runs
 # in (or --repo), so no separate owner/repo lookup is needed.
@@ -221,6 +223,51 @@ def git_has_commit(sha):
     return result.returncode == 0
 
 
+def git_resolve_short_sha(sha):
+    """Resolve an abbreviated hex commit SHA via `git rev-parse`.
+    Returns (kind, detail) where kind is one of:
+      "ok"            -> detail is the resolved lowercase 40-char SHA
+      "ref-collision" -> resolved commit SHA does not start with `sha`
+      "ambiguous"     -> short SHA is ambiguous in this repo
+      "not-found"     -> does not name a local commit
+      "timeout"       -> git rev-parse timed out
+      "oserror"       -> could not execute git
+    """
+    sha_lower = sha.lower()
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "--end-of-options", f"{sha_lower}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            timeout=COMMIT_CHECK_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return "timeout", f"timed out after {COMMIT_CHECK_TIMEOUT_S}s"
+    except OSError as exc:
+        return "oserror", str(exc)
+    if result.returncode == 0:
+        resolved = result.stdout.strip().lower()
+        if FULL_SHA.match(resolved) and resolved.startswith(sha_lower):
+            return "ok", resolved
+        return "ref-collision", resolved
+    stderr = (result.stderr or "").strip()
+    if "ambiguous" in stderr.lower():
+        return "ambiguous", stderr.splitlines()[0]
+    return "not-found", stderr.splitlines()[0] if stderr else ""
+
+
+def find_prefix_match(full_sha):
+    """For a well-formed 40-char SHA missing locally (e.g. hand-completed from
+    a real prefix), probe prefixes of lengths (12, 10, 8, 7) in descending order
+    and return (prefix, resolved) on the first unambiguous commit match."""
+    for length in (12, 10, 8, 7):
+        prefix = full_sha[:length]
+        kind, detail = git_resolve_short_sha(prefix)
+        if kind == "ok":
+            return prefix, detail
+    return None
+
+
 def fetch_pr_head_sha(pr):
     """The PR's current head SHA, or None when it cannot be read at all."""
     try:
@@ -260,22 +307,62 @@ def describe_head_mismatch(pr, sha, pr_head):
 def resolve_sha(pr, sha_arg):
     """Validate an explicit --sha, or resolve one from the PR head when omitted.
     Returns (sha, was_omitted). Exits 2 on any validation failure."""
-    if sha_arg:
+    if sha_arg is not None:
+        if sha_arg == "":
+            die(
+                '--sha was passed an empty value (likely a failed command substitution such as '
+                '`$(git rev-parse ...)`). Pass a full 40-character SHA or omit --sha to use the PR head.'
+            )
         sha = sha_arg.lower()
-        if not FULL_SHA.match(sha):
+        if FULL_SHA.match(sha):
+            if not git_has_commit(sha):
+                match = find_prefix_match(sha)
+                hint = f" Local commit matching prefix {match[0]}: {match[1]}." if match else ""
+                die(
+                    f"--sha {sha} is well-formed but does not name a commit in this repo.{hint} "
+                    "The runs API will never match it, so the gate would wait out its full "
+                    "timeout. Use `$(git rev-parse HEAD)` rather than completing an abbreviated "
+                    "SHA by hand."
+                )
+            return sha, False
+        if SHORT_SHA.match(sha):
+            kind, detail = git_resolve_short_sha(sha)
+            if kind == "ok":
+                log(f"resolved abbreviated --sha {sha} -> {detail}")
+                return detail, False
+            if kind == "ambiguous":
+                die(
+                    f'--sha "{sha}" ({len(sha)} chars) is an ambiguous short SHA in this repo ({detail}). '
+                    "Pass a longer prefix or the full 40-character SHA via `$(git rev-parse HEAD)`."
+                )
+            if kind == "ref-collision":
+                die(
+                    f'--sha "{sha}" resolved to {detail or "<empty>"}, which does not start with "{sha}" '
+                    "(it may name a branch or tag rather than a commit SHA). "
+                    "Pass a full 40-character SHA via `$(git rev-parse HEAD)`."
+                )
+            if kind == "timeout":
+                die(
+                    f'--sha "{sha}" is abbreviated and `git rev-parse` {detail}; '
+                    "pass the full 40-character SHA via `$(git rev-parse HEAD)`."
+                )
+            if kind == "oserror":
+                die(
+                    f'--sha "{sha}" is abbreviated and could not run git ({detail}); '
+                    "pass the full 40-character SHA."
+                )
             die(
-                f'--sha must be the full 40-character SHA, got "{sha}" ({len(sha)} chars). '
-                "The runs API matches nothing on an abbreviated SHA, so the gate would wait "
-                "forever. Use `git rev-parse HEAD`."
+                f'--sha must be a full 40-character SHA or an unambiguous abbreviated commit SHA in this repo, '
+                f'got "{sha}" ({len(sha)} chars, does not name a local commit). '
+                "The runs API matches nothing on an unresolved abbreviated SHA, so the gate would wait forever. "
+                "Use `$(git rev-parse HEAD)`."
             )
-        if not git_has_commit(sha):
-            die(
-                f"--sha {sha} is well-formed but does not name a commit in this repo. "
-                "The runs API will never match it, so the gate would wait out its full "
-                "timeout. Use `$(git rev-parse HEAD)` rather than completing an abbreviated "
-                "SHA by hand."
-            )
-        return sha, False
+        die(
+            f'--sha must be a full 40-character SHA or an unambiguous abbreviated commit SHA (4-39 hex chars), '
+            f'got "{sha}" ({len(sha)} chars). '
+            "The runs API matches nothing on an invalid SHA, so the gate would wait forever. "
+            "Use `$(git rev-parse HEAD)`."
+        )
 
     log(f"--sha omitted; resolving PR #{pr}'s current head…")
     head = fetch_pr_head_sha(pr)
@@ -774,7 +861,10 @@ def main():
         prog="pr-ci-wait", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("pr", type=int, help="PR number")
-    parser.add_argument("--sha", help="full 40-hex commit SHA; omit to use the PR's current head")
+    parser.add_argument(
+        "--sha",
+        help="full 40-hex or unambiguous abbreviated (4-39 hex) commit SHA; omit to use the PR's current head",
+    )
     args = parser.parse_args()
 
     if args.pr < 1:
