@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.275 - 2026-12-06
 
 ### Breaking Changes
-- **session-log:** `session-log stats` now excludes expected non-zero Bash exits (exit 1 from `grep`/`rg`/`diff`/`cmp`/`test`/`[`, plus configured overrides) from `tool_errors`, `err%`, and `## error classes`, reporting them separately under `expected_nonzero` / `## expected non-zero` unless `SYG_SESSION_LOG_EXPECTED_EXITS=off` (#615)
+- **session-log:** `session-log stats` now excludes expected non-zero Bash exits (defaults: exit 1 from `grep -c`/`grep -q`/`diff`/`test`/`[`, plus configured `SYG_SESSION_LOG_EXPECTED_EXITS` entries) from `tool_errors`, `err%`, and `## error classes`, reporting them separately under `expected_nonzero` / `## expected non-zero` unless `SYG_SESSION_LOG_EXPECTED_EXITS=off` (#615)
 
 ### Features
 - **pr-ci-wait:** resolve unambiguous abbreviated commit SHAs (4–39 hex chars) via `git rev-parse --verify --end-of-options <sha>^{commit}`, reject explicit empty `--sha ""`, ref-name collisions, ambiguous prefixes, and non-commit objects with exit 2 and no network calls, and surface local prefix-match hints when a 40-char SHA does not match a local commit (#614)
