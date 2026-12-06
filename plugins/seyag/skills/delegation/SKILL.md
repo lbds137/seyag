@@ -24,7 +24,7 @@ The context that wrote a diff cannot see its own assumptions; a fresh reader can
 | **Driver** (orchestrator model) | Grounds the unit, re-verifies the premise ledger, writes the spec, dispatches; keeps everything needing secrets, `.env`, a local DB or live services; reads the FULL diff itself; transfers; runs main-tree gates; commits, pushes, opens PRs. | Delegates the diff read to a verifier subagent. |
 | **Worker** (`seyag:implementer`) | Executes the spec in its own worktree, runs the gates, reports. Contract: `plugins/seyag/agents/implementer.md`. | Commits, designs, spawns subagents. |
 
-In Claude Code, every single-hop dispatch passes `subagent_type: "seyag:implementer"`, `isolation: "worktree"`, and `model` explicitly (the agent's own default is the most expensive tier). On harnesses without built-in worktree isolation (or when crossing lanes), hand-make the unit worktree and dispatch via the harness's subagent tool or a configured first-party worker CLI, passing the target model explicitly where supported:
+In Claude Code, every single-hop dispatch passes `subagent_type: "seyag:implementer"`, `isolation: "worktree"`, and `model` explicitly (the agent's own default is the most expensive tier). On harnesses without built-in worktree isolation (or when crossing lanes), hand-make the unit worktree on a `worktree-agent-<unit>` branch under `<repo>/.claude/worktrees/<unit>` (matching the Step 0 self-heal and cleanup layout below) and dispatch via the harness's subagent tool or a configured first-party worker CLI, passing the target model explicitly where supported:
 
 - **Worker tier (`model: "sonnet"`)** is the default for units whose spec describes the edit precisely: renames, sweeps, fixture updates, applying a settled pattern.
 - **Strongest tier (`model: "opus"`)** for semantic or risky units: design judgment inside the diff, concurrency, security, data migrations, large-context semantic edits.
@@ -60,12 +60,12 @@ A name only the fix adds fails before any assertion runs (raises, or does not co
 error is not the behavior's red, so reach the behavior through names that exist before the
 fix where it can. Where the new name is itself the fix, its absence is the red: confirm the
 error names that missing name and nothing else. When a probe row's expected text is itself
-changing in the unit (so the updated assertion reddens at base), name that row in a red-row
-exemption or sequence its edit after the at-base red run so a letter-following worker does not
-stop mid-unit. The
+changing in the unit (so the updated assertion reddens at base), list that row under the spec's
+Verification gates as exempt from the at-base red run, or sequence its edit after the at-base red
+run so a letter-following worker does not stop mid-unit. The
 `probe-red-check [--expect TEXT] <probe> [base]` (or `--both [--expect TEXT] [--base REF] <probe>...`) plugin bin runs the probe against a
 temp worktree at the base and classifies red / not-red /
-died-before-assertion (`--expect TEXT` checks that a FAIL line (`FAIL:` or `FAIL  `, column 0) names the stated reason; `--both` checks red at base and green here in one run). After the fix is green, the `mutation-canary` plugin bin re-breaks it on purpose (a literal old/new swap or a patch, restored byte-identical) and reports caught / survived (a vacuous canary) / inconclusive.>
+died-before-assertion (`--expect TEXT` checks that a FAIL line (`FAIL:`, `FAIL  `, or `FAIL [`, column 0) names the stated reason; `--both` checks red at base and green here in one run). After the fix is green, the `mutation-canary` plugin bin re-breaks it on purpose (a literal old/new swap or a patch, restored byte-identical) and reports caught / survived (a vacuous canary) / inconclusive.>
 
 ## Premise ledger
 > A premise about a value's form or state at a pipeline stage cites the producer line that establishes it AT that stage, never a similar-looking site elsewhere — the form at the stage is exactly what the spec's next step consumes.
@@ -112,7 +112,9 @@ never an interpreter rewrite script.>
   The harness can background a long foreground call (seen at 180 s), which
   ends a worker's turn mid-gate>
 - Claim canaries: <for every behavior the PR will claim, the mutation that
-  falsifies it, cut strictly inside the fixture, never on the boundary tested>
+  falsifies it, cut strictly inside the fixture, never on the boundary tested.
+  When a canary mutation can hang or spin, wrap the runner with the recipe in
+  `### Hang canaries` below>
 
 ## Step 0
 <PROJECT: install + build a bare worktree needs>, then the base check below
@@ -133,6 +135,21 @@ worktree could not reach, gitignored artifacts to leave behind).
 
 A claim with no canary is unverified: give it one or scope the sentence down (core rules § Hedges and fixtures are priors). A purpose canary whose failure count is low against the code paths the purpose spans is a coverage gap to close before proceeding.
 
+### Hang canaries
+
+Whenever a canary mutation can hang or spin (for example, removing a timeout, loop exit, or retry cap), wrap the runner with this portable process-group kill recipe:
+
+```bash
+bash -c 'set -m; "$@" & p=$!; (sleep 60; kill -KILL -- -$p) </dev/null >/dev/null 2>&1 & w=$!; wait $p; rc=$?; kill -- -$w 2>/dev/null; wait $w 2>/dev/null; exit $rc' _ <runner cmd...>
+```
+
+Replace `60` with a budget longer than a clean run and shorter than the harness foreground timeout.
+
+Tested in `tests/delegation-hang-canary.probe.sh`: a hang exits `137` (`SIGKILL` to the runner's whole process group `-$p`, leaving no survivors in that group, including TERM-ignoring busy-looping children); a normal pass exits `0` and a normal fail exits `1` immediately without waiting for the timer (`kill -- -$w 2>/dev/null; wait $w 2>/dev/null` stops and reaps the timer's own process group, and `</dev/null >/dev/null 2>&1` keeps the timer from holding stdio pipes open).
+
+- **Do not use `timeout -s KILL` or `timeout -k`.** GNU `timeout -k` misses busy-looping children when the parent exits on `TERM` (observed on GNU coreutils 9.11: the busy child kept spinning and held capture pipes open), and uutils `timeout -s KILL` does not signal the process group.
+- **Detached-child caveat:** children that detach into their own process group (for example, via `setsid`) escape `-$p`; prevent detachment in the fixture or clean them up separately.
+
 ## Worktree contract
 
 **The base is stale by default.** With `worktree.baseRef: "head"` Claude Code cuts the worktree from the MAIN checkout's HEAD at spawn time, not from the branch you intend: park the main checkout on the target branch at the spec's SHA BEFORE the Agent call, because a branch hop between two dispatches silently moves the next worktree's base (when the project's main checkout is live (`live-checkout-guard` active), never park it; hand-make the unit worktree from the default branch's remote ref (`origin/<default>`) after `git fetch` and dispatch without the isolation flag). Other settings cut from the default branch or a stale HEAD. A worker that stops on a bare mismatch wastes the dispatch: Claude Code auto-removes a worktree whose worker changed nothing, so it cannot be resumed into it, and a mid-run `SendMessage` loses the race to the check. So step 0 authorizes a self-heal. Put this block in the spec verbatim with `<sha>` filled always and `WT` filled with the unit worktree's absolute path whenever the dispatcher knows it — a hand-made tree, or a nested orchestrator's own tree — left empty only for a harness-cut `isolation: "worktree"` tree, where a linked-worktree check replaces the exact-tree guard and the base self-heal still runs (a local-only commit is a valid base; the object store is shared):
@@ -152,16 +169,16 @@ fi
 head_sha=$(git rev-parse HEAD 2>/dev/null) || { echo 'STOP: git rev-parse HEAD failed (not a git repository, or an unborn/corrupt HEAD) - STOP-and-report'; exit 1; }
 if [ "$head_sha" != "$(git rev-parse --verify -q "$REQ^{commit}")" ]; then
   git cat-file -e "$REQ^{commit}" 2>/dev/null \
-    && [ -z "$(git status --porcelain)" ] \
+    && st_out=$(git status --porcelain 2>/dev/null) && [ -z "$st_out" ] \
     && case "$(git branch --show-current)" in worktree-agent-*) true ;; *) false ;; esac \
-    && [ -z "$(git log --oneline "$REQ..HEAD")" ] \
+    && log_out=$(git log --oneline "$REQ..HEAD" 2>/dev/null) && [ -z "$log_out" ] \
     && git reset --hard "$REQ" \
     || { echo 'STOP: base differs and a self-heal condition fails'; exit 1; }
 fi
 git log -1 --format='%h %s'
 ```
 
-It runs only in the unit's own worktree, and a worker never creates the worktree — in a hand-made dispatch that is the driver's job, in an isolation dispatch the harness cuts the tree. A filled `WT` stops a sibling tree, a missing tree, a relative path — any tree other than `WT` itself. An empty `WT` (isolation dispatch) stops any cwd that is not a linked worktree; it checks linkedness, not identity, so a lost-isolation resume stops when the driver's tree is the main checkout, while a driver running inside a linked worktree relies on the right-after-dispatch `git worktree list` check below for identity. The base self-heal runs in both modes. It resets only when the SHA exists, the tree is clean, the branch is the agent's own `worktree-agent-*`, and no commits sit past the SHA; otherwise it stops. tests/delegation-step0.probe.sh runs the block in a scratch repo: it healed a stale base and stopped on each failing condition (wrong sibling tree, missing unit tree, commits past the SHA, dirty tree, wrong branch, unreachable SHA, driver's tree, a non-repo cwd with a filled WT (a proper STOP), a non-repo cwd with an empty WT (the linked-worktree STOP, no git noise)). This is the ONE sanctioned `git reset --hard`, and an adopting project must record that exception in its own rules next to its ask-first list.
+It runs only in the unit's own worktree, and a worker never creates the worktree — in a hand-made dispatch that is the driver's job, in an isolation dispatch the harness cuts the tree. A filled `WT` stops a sibling tree, a missing tree, a relative path — any tree other than `WT` itself. An empty `WT` (isolation dispatch) stops any cwd that is not a linked worktree; it checks linkedness, not identity, so a lost-isolation resume stops when the driver's tree is the main checkout, while a driver running inside a linked worktree relies on the right-after-dispatch `git worktree list` check below for identity. The base self-heal runs in both modes. It resets only when the SHA exists, the tree is clean, the branch is the agent's own `worktree-agent-*`, and no commits sit past the SHA; otherwise it stops. tests/delegation-step0.probe.sh runs the block in a scratch repo: it healed a stale base and stopped on each failing condition (wrong sibling tree, missing unit tree, commits past the SHA, dirty tree, wrong branch, unreachable SHA, driver's tree, a non-repo cwd with a filled WT (a proper STOP), a non-repo cwd with an empty WT (the linked-worktree STOP, no git noise), and a failing `git log` or `git status` during heal). This is the ONE sanctioned `git reset --hard`, and an adopting project must record that exception in its own rules next to its ask-first list.
 
 - **Right after dispatch**, run `git worktree list`: a new tree must be listed. Only the main tree listed means the worker shares your tree; freeze your own checkout/pull/rebase/merge until it reports.
 - **A subagent resume (`SendMessage` in Claude Code, or an equivalent harness subagent resume) can silently drop isolation.** Before resuming, confirm the worker's tree still exists (a no-edit worker's tree is gone: dispatch fresh). As soon as the resume returns, re-run `git worktree list` and `git branch --show-current`, and treat the diff as suspect until both look right.
