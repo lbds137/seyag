@@ -5,7 +5,10 @@
 #                               run every hook hooks.json wires for that event and
 #                               merge their results (for a project that keeps the
 #                               plugin disabled, or another harness such as
-#                               Antigravity via --harness agy; see the README)
+#                               Antigravity via --harness agy; --harness agy callers
+#                               should pass --event <EventName> so pre-translation
+#                               failure paths know whether to emit {"decision":"allow"}
+#                               for PreToolUse or {} for other events; see the README)
 #
 # If the project ships its own copy (.claude/hooks/<name>.sh under
 # CLAUDE_PROJECT_DIR, else the cwd), the hook is skipped silently: the project's
@@ -247,6 +250,8 @@ EVENT=""
 HARNESS="claude"
 ONLY_SET=0 ONLY_LIST=""
 EXCLUDE_SET=0 EXCLUDE_LIST=""
+# Invalid CLI flags or values deliberately exit 2 without JSON (config-typo
+# fail-loud, even under --harness agy).
 while [ $# -gt 0 ]; do
   case "$1" in
     --event)
@@ -609,6 +614,7 @@ if [ -n "$MERGED" ] && eval "$MERGED"; then
     printf '%s' "$MERGED_OUT" >"$WORK/merged.out"
     printf '%s' "$MERGED_ERR" >"$WORK/merged.err"
     cat "$WORK/notes" >&2
+    [ "$RC" = 0 ] && [ -n "$MERGED_ERR" ] && printf '%s\n' "$MERGED_ERR" >&2
     if ! python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/agy_adapter.py" out \
       --event "$EVENT" --rc "$RC" --out-file "$WORK/merged.out" --err-file "$WORK/merged.err"; then
       syg_agy_fallback "$RC"

@@ -9,6 +9,7 @@ Pure Python 3 standard library; no third-party dependencies.
 
 import argparse
 import json
+import os
 import sys
 
 
@@ -138,14 +139,24 @@ def _map_tool_call(tc):
     return name, args
 
 
+def _resolve_session_id(data):
+    conv_id = data.get("conversationId")
+    if isinstance(conv_id, str) and conv_id.strip():
+        return conv_id.strip()
+    for env_key in ("SYG_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
+        val = os.environ.get(env_key, "")
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
 def translate_in(data, explicit_event=""):
     event = _resolve_event(data, explicit_event)
     cwd = _resolve_cwd(data)
 
-    conv_id = data.get("conversationId")
     transcript = data.get("transcriptPath")
     payload = {
-        "session_id": conv_id if isinstance(conv_id, str) else "",
+        "session_id": _resolve_session_id(data),
         "transcript_path": transcript if isinstance(transcript, str) else "",
         "cwd": cwd,
         "hook_event_name": event,
@@ -261,6 +272,11 @@ def translate_out(event, rc, out_text, err_text):
 
     if event == "Stop":
         if rc == 2 or (j and j.get("decision") == "block"):
+            # Stop prefers err_text ahead of j.reason: run.sh event mode turns any
+            # blocking Stop hook (exit 2 or JSON decision:"block") into rc=2 with
+            # MERGED_OUT="" and block text in MERGED_ERR (keeping j.reason as a
+            # fallback for direct callers), whereas PreToolUse checks structured
+            # permissionDecisionReason / j.reason first.
             reason = (
                 _first_non_blank(
                     err_text,
