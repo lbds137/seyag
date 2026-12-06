@@ -1,5 +1,5 @@
 #!/bin/bash
-# mem-gate: the shared memory gate. Call it before launching a worker, a test suite or any
+# mem-gate: the shared RAM gate. Call it before launching a worker, a test suite or any
 # fan-out, the way `claude-usage --ok` gates on plan usage. See usage() for the flags.
 # Probe: tests/mem-gate.probe.sh.
 
@@ -17,7 +17,7 @@ fi
 
 usage() {
   cat <<'EOF'
-mem-gate: the shared memory gate. Call it before launching a worker, a test suite or any
+mem-gate: the shared RAM gate. Call it before launching a worker, a test suite or any
 fan-out, the way `claude-usage --ok` gates on plan usage.
 
   mem-gate [--ok [MB]]                  exit 0 if MemAvailable >= MB now, else 1

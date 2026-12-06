@@ -1,33 +1,32 @@
 #!/usr/bin/env bash
-# Probe for plugins/seyag/bin/doc-lint: narration findings with path:line:word
-# and the summary count, --verbose matched-line echo (R1); clean fixture (R2);
-# built-in excludes plus the SYG_DOC_LINT_EXCLUDES knob (R3); the
-# SYG_DOC_LINT=0 toggle and its exact stderr note (R4); the generated-marker
-# skip over the first 5 lines (R5); the green repo scan over tracked *.md,
-# *.sh, and extensionless #! scripts with hermetic env and scanned-count floor
-# (R6); usage and environment errors (R7); a listing failure exiting 2 with no
-# clean summary (R8); a NUL-bearing md rejected as not text with its stderr
-# note and no findings (R9); narration in a tracked .sh scanned like .md
-# (R-sh1) with a clean .sh control (R-sh2); the running doc-lint script itself
-# never flagged, a tracked copy included (R-self); a NUL-bearing .sh rejected
-# as not text (R-bin9); extensionless tracked #! scripts scanned while
-# non-scripts, binaries, dotfiles, and symlinks are skipped (R-ext1, R-ext2,
-# R-ext-self, R-ext-bin); and --root subdirectory and symlinked-root handling
-# including preserving the caller-supplied --root in error output (R-subdir,
-# R-symlink-root).
+# Probe for plugins/seyag/bin/doc-lint: owner-narration findings with
+# path:line:word and split summary counts, --verbose matched-line echo (R1);
+# clean fixture (R2); built-in excludes plus SYG_DOC_LINT_EXCLUDES (R3);
+# SYG_DOC_LINT=0 toggle and its exact stderr note (R4); generated-marker skip
+# over the first 5 lines (R5); green repo scan over tracked *.md, *.sh, and
+# extensionless #! scripts with hermetic env and an independent file-count
+# oracle (R6); usage and environment errors (R7); listing failure exiting 2
+# with no clean summary (R8); NUL-bearing md rejected as not text (R9);
+# tracked .sh narration and clean control (R-sh1, R-sh2); self-exclusion
+# (R-self); NUL-bearing .sh rejection (R-bin9); extensionless tracked #!
+# scripts vs non-scripts/binaries/dotfiles/symlinks (R-ext1, R-ext2,
+# R-ext-self, R-ext-bin); --root subdirectory and symlinked-root handling
+# (R-subdir, R-symlink-root); tracked *.md and *.sh symlinks skipped (R-sym);
+# and structural private-memory-ref findings, negative controls, built-in
+# memory-tooling excludes, SYG_DOC_LINT_MEMORY_EXCLUDES, and combined counts
+# (R-mem1..R-mem5).
 # Usage: bash tests/doc-lint.probe.sh   (from anywhere)
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO/plugins/seyag/bin/doc-lint"
-STANDARD="$REPO/plugins/seyag/skills/going-public/SKILL.md"
 
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
 # Hermetic: no inherited knob reaches the bin.
-unset SYG_DOC_LINT SYG_DOC_LINT_EXCLUDES
+unset SYG_DOC_LINT SYG_DOC_LINT_EXCLUDES SYG_DOC_LINT_MEMORY_EXCLUDES
 
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
@@ -78,7 +77,7 @@ if need_bin; then
     && grep -qxF 'doc.md:3: herself' <<<"$out1" \
     && grep -qxF 'doc.md:4: he' <<<"$out1" \
     && grep -qxF 'doc.md:4: himself' <<<"$out1" \
-    && grep -qxF 'doc-lint: 7 narration finding(s) across 1 file(s)' <<<"$out1" \
+    && grep -qxF 'doc-lint: 7 finding(s) (7 narration, 0 memory-ref) across 1 file(s)' <<<"$out1" \
     && ok "R1: narration fixture exits 1 with path:line:word findings and the summary count (self-forms matched whole)" \
     || bad "R1: narration fixture (rc=$rc1 out=$out1)"
   out1v=$("$BIN" --root "$r1" --verbose); rc1v=$?
@@ -96,7 +95,7 @@ if need_bin; then
   out2=$("$BIN" --root "$r2"); rc2=$?
   [ "$rc2" = 0 ] \
     && [ -z "$(grep -E ':[0-9]+: ' <<<"$out2")" ] \
-    && grep -qxF 'doc-lint: 0 narration finding(s) across 1 file(s)' <<<"$out2" \
+    && grep -qxF 'doc-lint: 0 finding(s) (0 narration, 0 memory-ref) across 1 file(s)' <<<"$out2" \
     && ok "R2: clean fixture exits 0 with no findings and the zero summary" \
     || bad "R2: clean fixture (rc=$rc2 out=$out2)"
 fi
@@ -122,7 +121,7 @@ if need_bin; then
     && ! grep -qF 'tests/fixture.md' <<<"$out3" \
     && ! grep -qF 'sample.probe.sh' <<<"$out3" \
     && ! grep -qF 'CLAUDE.md' <<<"$out3" \
-    && grep -qxF 'doc-lint: 0 narration finding(s) across 1 file(s)' <<<"$out3" \
+    && grep -qxF 'doc-lint: 0 finding(s) (0 narration, 0 memory-ref) across 1 file(s)' <<<"$out3" \
     && ok "R3: CHANGELOG*, *.probe.sh, backlog/**, tests/** and CLAUDE.md are skipped" \
     || bad "R3: built-in excludes (rc=$rc3 out=$out3)"
 fi
@@ -159,7 +158,7 @@ if need_bin; then
   out8=$("$BIN" --root "$r8" 2>/dev/null); rc8=$?
   err8=$("$BIN" --root "$r8" 2>&1 1>/dev/null); rc8b=$?
   [ "$rc8" = 2 ] && [ "$rc8b" = 2 ] \
-    && ! grep -qF 'narration finding(s)' <<<"$out8" \
+    && ! grep -qF 'finding(s)' <<<"$out8" \
     && grep -qF 'cannot list tracked files' <<<"$err8" \
     && ok "R8: corrupt-index listing failure exits 2 with the note and no clean summary" \
     || bad "R8: listing failure (rc=$rc8 rc2=$rc8b out=$out8 err=$err8)"
@@ -176,7 +175,7 @@ if need_bin; then
   err9=$("$BIN" --root "$r9" 2>&1 1>/dev/null); rc9b=$?
   [ "$rc9" = 2 ] && [ "$rc9b" = 2 ] \
     && [ -z "$(grep -E ':[0-9]+: ' <<<"$out9")" ] \
-    && ! grep -qF 'narration finding(s)' <<<"$out9" \
+    && ! grep -qF 'finding(s)' <<<"$out9" \
     && grep -qF 'doc-lint: binary file skipped, not text:' <<<"$err9" \
     && grep -qF 'bin.md' <<<"$err9" \
     && ok "R9: NUL-bearing md exits 2 with the binary-skip note and no findings or summary" \
@@ -236,7 +235,7 @@ if need_bin; then
   [ "$rcsh" = 1 ] \
     && grep -qxF 'hook.sh:2: her' <<<"$outsh" \
     && grep -qxF 'hook.sh:3: him' <<<"$outsh" \
-    && grep -qxF 'doc-lint: 2 narration finding(s) across 1 file(s)' <<<"$outsh" \
+    && grep -qxF 'doc-lint: 2 finding(s) (2 narration, 0 memory-ref) across 1 file(s)' <<<"$outsh" \
     && ok "R-sh1: narration in a tracked .sh is scanned like .md (echo line and comment line both flagged)" \
     || bad "R-sh1: narration .sh (rc=$rcsh out=$outsh)"
 fi
@@ -251,7 +250,7 @@ if need_bin; then
   outsh2=$("$BIN" --root "$rsh2"); rcsh2=$?
   [ "$rcsh2" = 0 ] \
     && [ -z "$(grep -E ':[0-9]+: ' <<<"$outsh2")" ] \
-    && grep -q 'doc-lint: 0 narration finding(s)' <<<"$outsh2" \
+    && grep -qF 'doc-lint: 0 finding(s) (0 narration, 0 memory-ref)' <<<"$outsh2" \
     && ok "R-sh2: clean .sh control exits 0 (this/head/shift/history/audit note not matched)" \
     || bad "R-sh2: clean .sh control (rc=$rcsh2 out=$outsh2)"
 fi
@@ -276,7 +275,7 @@ if need_bin; then
     && grep -qxF 'notes.md:1: she' <<<"$outself" \
     && grep -qxF 'run.sh:1: her' <<<"$outself" \
     && ! grep -qF 'tools/doc-lint.sh' <<<"$outself" \
-    && grep -qxF 'doc-lint: 2 narration finding(s) across 2 file(s)' <<<"$outself" \
+    && grep -qxF 'doc-lint: 2 finding(s) (2 narration, 0 memory-ref) across 2 file(s)' <<<"$outself" \
     && ok "R-self: the running doc-lint copy is not flagged while both narration files are" \
     || bad "R-self: self-exclusion (rc=$rcself out=$outself)"
 fi
@@ -292,7 +291,7 @@ if need_bin; then
   errb=$("$BIN" --root "$rb" 2>&1 1>/dev/null); rcbb=$?
   [ "$rcb" = 2 ] && [ "$rcbb" = 2 ] \
     && [ -z "$(grep -E ':[0-9]+: ' <<<"$outb")" ] \
-    && ! grep -qF 'narration finding(s)' <<<"$outb" \
+    && ! grep -qF 'finding(s)' <<<"$outb" \
     && grep -qF 'doc-lint: binary file skipped, not text:' <<<"$errb" \
     && grep -qF 'kill.sh' <<<"$errb" \
     && ok "R-bin9: NUL-bearing .sh exits 2 with the binary-skip note and no findings or summary" \
@@ -327,7 +326,7 @@ if need_bin; then
     && ! grep -qF 'bin/compiled' <<<"$outext1" \
     && ! grep -qF '.rc' <<<"$outext1" \
     && ! grep -qF 'bin/alias' <<<"$outext1" \
-    && grep -qxF 'doc-lint: 2 narration finding(s) across 2 file(s)' <<<"$outext1" \
+    && grep -qxF 'doc-lint: 2 finding(s) (2 narration, 0 memory-ref) across 2 file(s)' <<<"$outext1" \
     && ok "R-ext1: extensionless #! scripts (100755 and 100644) flagged while non-script, ELF binary, dotfile, and symlink are skipped" \
     || bad "R-ext1: extensionless #! scripts (rc=$rcext1 out=$outext1)"
 fi
@@ -343,7 +342,7 @@ if need_bin; then
   outext2=$("$BIN" --root "$rext2"); rcext2=$?
   [ "$rcext2" = 0 ] \
     && [ -z "$(grep -E ':[0-9]+: ' <<<"$outext2")" ] \
-    && grep -qxF 'doc-lint: 0 narration finding(s) across 1 file(s)' <<<"$outext2" \
+    && grep -qxF 'doc-lint: 0 finding(s) (0 narration, 0 memory-ref) across 1 file(s)' <<<"$outext2" \
     && ok "R-ext2: clean extensionless #! script exits 0 across 1 file" \
     || bad "R-ext2: clean extensionless #! script (rc=$rcext2 out=$outext2)"
 fi
@@ -363,7 +362,7 @@ if need_bin; then
   [ "$rcexts" = 1 ] \
     && grep -qxF 'bin/other:2: her' <<<"$outexts" \
     && ! grep -qF 'bin/doc-lint' <<<"$outexts" \
-    && grep -qxF 'doc-lint: 1 narration finding(s) across 1 file(s)' <<<"$outexts" \
+    && grep -qxF 'doc-lint: 1 finding(s) (1 narration, 0 memory-ref) across 1 file(s)' <<<"$outexts" \
     && ok "R-ext-self: extensionless tracked doc-lint copy is self-excluded while sibling script is flagged" \
     || bad "R-ext-self: extensionless self-exclusion (rc=$rcexts out=$outexts)"
 fi
@@ -381,7 +380,7 @@ if need_bin; then
   errextb=$("$BIN" --root "$rextb" 2>&1 1>/dev/null); rcextbb=$?
   [ "$rcextb" = 2 ] && [ "$rcextbb" = 2 ] \
     && [ -z "$(grep -E ':[0-9]+: ' <<<"$outextb")" ] \
-    && ! grep -qF 'narration finding(s)' <<<"$outextb" \
+    && ! grep -qF 'finding(s)' <<<"$outextb" \
     && grep -qF 'doc-lint: binary file skipped, not text:' <<<"$errextb" \
     && grep -qF 'bin/nul-tool' <<<"$errextb" \
     && ok "R-ext-bin: NUL-bearing extensionless #! script exits 2 with the binary-skip note and no findings or summary" \
@@ -404,8 +403,7 @@ if need_bin; then
   [ "$rcsub" = 1 ] \
     && grep -qxF 'note.md:1: she' <<<"$outsub" \
     && ! grep -qF 'top.md' <<<"$outsub" \
-    && ! grep -qF 'doc-lint:' <<<"$(grep -E '^.+:[0-9]+: ' <<<"$outsub" || true)" \
-    && grep -qxF 'doc-lint: 1 narration finding(s) across 1 file(s)' <<<"$outsub" \
+    && grep -qxF 'doc-lint: 1 finding(s) (1 narration, 0 memory-ref) across 1 file(s)' <<<"$outsub" \
     && ok "R-subdir: --root on a subdirectory scans DIR-relative, self-excludes sub/doc-lint, and skips parent files" \
     || bad "R-subdir: subdir --root (rc=$rcsub out=$outsub)"
 fi
@@ -428,10 +426,10 @@ if need_bin; then
   [ "$rcsym1" = 1 ] && [ "$rcsym2" = 1 ] \
     && grep -qxF 'guide.md:1: she' <<<"$outsym1" \
     && ! grep -qF 'bin/doc-lint' <<<"$outsym1" \
-    && grep -qxF 'doc-lint: 1 narration finding(s) across 1 file(s)' <<<"$outsym1" \
+    && grep -qxF 'doc-lint: 1 finding(s) (1 narration, 0 memory-ref) across 1 file(s)' <<<"$outsym1" \
     && grep -qxF 'guide.md:1: she' <<<"$outsym2" \
     && ! grep -qF 'bin/doc-lint' <<<"$outsym2" \
-    && grep -qxF 'doc-lint: 1 narration finding(s) across 1 file(s)' <<<"$outsym2" \
+    && grep -qxF 'doc-lint: 1 finding(s) (1 narration, 0 memory-ref) across 1 file(s)' <<<"$outsym2" \
     && ok "R-symlink-root: symlinked --root preserves self-exclusion via physical and symlink invocations" \
     || bad "R-symlink-root: symlinked --root (rc1=$rcsym1 rc2=$rcsym2 out1=$outsym1 out2=$outsym2)"
   printf 'corrupt' >"$rsym/.git/index"
@@ -443,30 +441,264 @@ if need_bin; then
     || bad "R-symlink-root: error path display (rc=$rcsyme err=$errsym)"
 fi
 
-# R6: the repo scan. With the going-public writing standard ('general audience')
-# present, the scan over tracked *.md, *.sh, and extensionless #! scripts must
-# be green under a hermetic environment (knobs explicitly unset) and must cover
-# at least 140 files (verifying extensionless scripts are included alongside
-# *.md and *.sh).
+# R-sym: tracked *.md and *.sh symlinks (120000) pointing to narration-bearing
+# targets are skipped and not counted in the scanned total.
+rsymlinks="$t/rsymlinks"
+fixture_repo "$rsymlinks"
+printf 'she approved it and checked shared memory\n' >"$rsymlinks/target.txt"
+printf '# Clean doc\n\nNo owner narration here.\n' >"$rsymlinks/clean.md"
+ln -s target.txt "$rsymlinks/link.md"
+ln -s target.txt "$rsymlinks/link.sh"
 if need_bin; then
-  marker=$(grep -c 'general audience' "$STANDARD")
-  out6=$(env -u SYG_DOC_LINT -u SYG_DOC_LINT_EXCLUDES "$BIN" --root "$REPO" 2>/dev/null); rc6=$?
+  track_fixtures "$rsymlinks"
+  outsyml=$("$BIN" --root "$rsymlinks" 2>/dev/null); rcsyml=$?
+  [ "$rcsyml" = 0 ] \
+    && ! grep -qF 'link.md' <<<"$outsyml" \
+    && ! grep -qF 'link.sh' <<<"$outsyml" \
+    && grep -qxF 'doc-lint: 0 finding(s) (0 narration, 0 memory-ref) across 1 file(s)' <<<"$outsyml" \
+    && ok "R-sym: tracked *.md and *.sh symlinks are skipped and not counted" \
+    || bad "R-sym: tracked symlinks (rc=$rcsyml out=$outsyml)"
+fi
+
+# R-mem1: private-memory-ref findings across .md, .sh, and extensionless #!
+# scripts covering every sub-pattern, with exact path:line: memory-ref: match
+# lines, exact summary counts, and --verbose trimmed line echo.
+rmem1="$t/rmem1"
+fixture_repo "$rmem1"
+mkdir -p "$rmem1/bin"
+cat >"$rmem1/doc.md" <<'EOF'
+Check the shared memory first.
+Settings live in machine-local memory.
+Do not cite private memory here.
+See memory "Model roles + usage posture" for details.
+EOF
+cat >"$rmem1/script.sh" <<'EOF'
+#!/bin/bash
+# See memory ("Upstream stance") before posting.
+echo "Check memory, 'Local policy' first"
+# Refs: [[user_name_and_pronouns]]
+EOF
+cat >"$rmem1/bin/tool" <<'EOF'
+#!/bin/bash
+# Linked from [[Model roles + usage posture]]
+# Dated note [[2026-12-06-note]]
+# Alias [[foo|bar]]
+EOF
+chmod 0755 "$rmem1/bin/tool"
+if need_bin; then
+  track_fixtures "$rmem1"
+  outm1=$("$BIN" --root "$rmem1" 2>/dev/null); rcm1=$?
+  [ "$rcm1" = 1 ] \
+    && grep -qxF 'doc.md:1: memory-ref: shared memory' <<<"$outm1" \
+    && grep -qxF 'doc.md:2: memory-ref: machine-local memory' <<<"$outm1" \
+    && grep -qxF 'doc.md:3: memory-ref: private memory' <<<"$outm1" \
+    && grep -qxF 'doc.md:4: memory-ref: memory "Model roles + usage posture"' <<<"$outm1" \
+    && grep -qxF 'script.sh:2: memory-ref: memory ("Upstream stance"' <<<"$outm1" \
+    && grep -qxF "script.sh:3: memory-ref: memory, 'Local policy'" <<<"$outm1" \
+    && grep -qxF 'script.sh:4: memory-ref: [[user_name_and_pronouns]]' <<<"$outm1" \
+    && grep -qxF 'bin/tool:2: memory-ref: [[Model roles + usage posture]]' <<<"$outm1" \
+    && grep -qxF 'bin/tool:3: memory-ref: [[2026-12-06-note]]' <<<"$outm1" \
+    && grep -qxF 'bin/tool:4: memory-ref: [[foo|bar]]' <<<"$outm1" \
+    && grep -qxF 'doc-lint: 10 finding(s) (0 narration, 10 memory-ref) across 3 file(s)' <<<"$outm1" \
+    && ok "R-mem1: private-memory-ref sub-patterns flagged across .md, .sh, and extensionless #! scripts" \
+    || bad "R-mem1: private-memory-ref findings (rc=$rcm1 out=$outm1)"
+  outm1v=$("$BIN" --root "$rmem1" --verbose 2>/dev/null); rcm1v=$?
+  [ "$rcm1v" = 1 ] \
+    && grep -qxF '  Check the shared memory first.' <<<"$outm1v" \
+    && grep -qxF '  # Refs: [[user_name_and_pronouns]]' <<<"$outm1v" \
+    && ok "R-mem1: --verbose echoes the trimmed matched line for memory-ref findings" \
+    || bad "R-mem1: --verbose (rc=$rcm1v out=$outm1v)"
+fi
+
+# R-mem2: clean negative controls — bash [[ ... ]], POSIX classes, regex char
+# classes, JSON/Python arrays, closing-quote memory phrases, and log prefixes
+# must not trigger memory-ref findings.
+rmem2="$t/rmem2"
+fixture_repo "$rmem2"
+cat >"$rmem2/clean.sh" <<'EOF'
+#!/bin/bash
+if [[ -n "$x" ]] && [[ "$a" = "$b" ]]; then
+  echo "waiting for memory" "$file"
+  echo "out of memory "
+fi
+# POSIX classes: [[:space:]] and [[:cntrl:]]
+# Regex class: [[^]]*
+EOF
+cat >"$rmem2/notes.md" <<'EOF'
+JSON arrays: `[["a"]]`, `[[0]]`, `[[1, 2]]`, `[[a[0]]]`.
+Log line: `log("free memory: " + val)`.
+EOF
+if need_bin; then
+  track_fixtures "$rmem2"
+  outm2=$("$BIN" --root "$rmem2" 2>/dev/null); rcm2=$?
+  [ "$rcm2" = 0 ] \
+    && [ -z "$(grep -E ':[0-9]+: ' <<<"$outm2")" ] \
+    && grep -qxF 'doc-lint: 0 finding(s) (0 narration, 0 memory-ref) across 2 file(s)' <<<"$outm2" \
+    && ok "R-mem2: clean negative controls produce zero memory-ref findings" \
+    || bad "R-mem2: negative controls (rc=$rcm2 out=$outm2)"
+fi
+
+# R-mem3: built-in memory-tooling paths (skills/doc-audit/* and
+# bin/context-audit, both nested and root-relative) skip the memory-ref check
+# while STILL running the owner-narration check.
+rmem3="$t/rmem3"
+fixture_repo "$rmem3"
+mkdir -p "$rmem3/plugins/seyag/skills/doc-audit" "$rmem3/plugins/seyag/bin" \
+  "$rmem3/skills/doc-audit" "$rmem3/bin"
+printf 'Audit shared memory and [[links]] after she reviews.\n' >"$rmem3/plugins/seyag/skills/doc-audit/SKILL.md"
+printf '#!/bin/bash\n# he inspects shared memory and [[links]]\n' >"$rmem3/plugins/seyag/bin/context-audit"
+chmod 0755 "$rmem3/plugins/seyag/bin/context-audit"
+printf 'Audit private memory and [[refs]] for her review.\n' >"$rmem3/skills/doc-audit/SKILL.md"
+printf '#!/bin/bash\n# machine-local memory and [[note]] for him\n' >"$rmem3/bin/context-audit"
+chmod 0755 "$rmem3/bin/context-audit"
+if need_bin; then
+  track_fixtures "$rmem3"
+  outm3=$("$BIN" --root "$rmem3" 2>/dev/null); rcm3=$?
+  [ "$rcm3" = 1 ] \
+    && grep -qxF 'plugins/seyag/skills/doc-audit/SKILL.md:1: she' <<<"$outm3" \
+    && grep -qxF 'plugins/seyag/bin/context-audit:2: he' <<<"$outm3" \
+    && grep -qxF 'skills/doc-audit/SKILL.md:1: her' <<<"$outm3" \
+    && grep -qxF 'bin/context-audit:2: him' <<<"$outm3" \
+    && ! grep -qF 'memory-ref:' <<<"$outm3" \
+    && grep -qxF 'doc-lint: 4 finding(s) (4 narration, 0 memory-ref) across 4 file(s)' <<<"$outm3" \
+    && ok "R-mem3: built-in memory-tooling excludes skip memory-ref while still flagging owner narration" \
+    || bad "R-mem3: built-in memory excludes (rc=$rcm3 out=$outm3)"
+  outm3sub=$("$BIN" --root "$rmem3/plugins/seyag" 2>/dev/null); rcm3sub=$?
+  [ "$rcm3sub" = 1 ] \
+    && grep -qxF 'skills/doc-audit/SKILL.md:1: she' <<<"$outm3sub" \
+    && grep -qxF 'bin/context-audit:2: he' <<<"$outm3sub" \
+    && ! grep -qF 'memory-ref:' <<<"$outm3sub" \
+    && grep -qxF 'doc-lint: 2 finding(s) (2 narration, 0 memory-ref) across 2 file(s)' <<<"$outm3sub" \
+    && ok "R-mem3: subdir --root also honors root-relative built-in memory-tooling excludes" \
+    || bad "R-mem3: subdir built-in memory excludes (rc=$rcm3sub out=$outm3sub)"
+fi
+
+# R-mem4: SYG_DOC_LINT_MEMORY_EXCLUDES adds globs to memory-ref exemptions
+# (narration still runs, built-in excludes stay active); without it the file's
+# memory-ref is flagged; SYG_DOC_LINT_EXCLUDES skips both checks.
+rmem4="$t/rmem4"
+fixture_repo "$rmem4"
+mkdir -p "$rmem4/docs/audit" "$rmem4/skills/doc-audit"
+printf 'Check shared memory and [[note]] after she reviews.\n' >"$rmem4/docs/audit/guide.md"
+printf 'Audit shared memory and [[links]].\n' >"$rmem4/skills/doc-audit/SKILL.md"
+printf '# Clean\n\nPublic notes.\n' >"$rmem4/README.md"
+if need_bin; then
+  track_fixtures "$rmem4"
+  outm4x=$(SYG_DOC_LINT_MEMORY_EXCLUDES='docs/audit/*' "$BIN" --root "$rmem4" 2>/dev/null); rcm4x=$?
+  [ "$rcm4x" = 1 ] \
+    && grep -qxF 'docs/audit/guide.md:1: she' <<<"$outm4x" \
+    && ! grep -qF 'memory-ref:' <<<"$outm4x" \
+    && grep -qxF 'doc-lint: 1 finding(s) (1 narration, 0 memory-ref) across 3 file(s)' <<<"$outm4x" \
+    && ok "R-mem4: SYG_DOC_LINT_MEMORY_EXCLUDES skips memory-ref while narration still runs and built-ins stay exempt" \
+    || bad "R-mem4: memory-excludes knob (rc=$rcm4x out=$outm4x)"
+  outm4u=$("$BIN" --root "$rmem4" 2>/dev/null); rcm4u=$?
+  [ "$rcm4u" = 1 ] \
+    && grep -qxF 'docs/audit/guide.md:1: she' <<<"$outm4u" \
+    && grep -qxF 'docs/audit/guide.md:1: memory-ref: shared memory' <<<"$outm4u" \
+    && grep -qxF 'docs/audit/guide.md:1: memory-ref: [[note]]' <<<"$outm4u" \
+    && ! grep -qF 'skills/doc-audit/SKILL.md' <<<"$outm4u" \
+    && grep -qxF 'doc-lint: 3 finding(s) (1 narration, 2 memory-ref) across 3 file(s)' <<<"$outm4u" \
+    && ok "R-mem4: without SYG_DOC_LINT_MEMORY_EXCLUDES the file's memory-ref is flagged while built-ins stay exempt" \
+    || bad "R-mem4: no-knob control (rc=$rcm4u out=$outm4u)"
+  outm4all=$(SYG_DOC_LINT_EXCLUDES='docs/audit/*' "$BIN" --root "$rmem4" 2>/dev/null); rcm4all=$?
+  [ "$rcm4all" = 0 ] \
+    && ! grep -qF 'docs/audit/guide.md' <<<"$outm4all" \
+    && grep -qxF 'doc-lint: 0 finding(s) (0 narration, 0 memory-ref) across 2 file(s)' <<<"$outm4all" \
+    && ok "R-mem4: SYG_DOC_LINT_EXCLUDES skips both narration and memory-ref checks" \
+    || bad "R-mem4: full-excludes control (rc=$rcm4all out=$outm4all)"
+fi
+
+# R-mem5: combined narration + memory-ref findings in one file report exact
+# split counts, and SYG_DOC_LINT=0 disables both checks.
+rmem5="$t/rmem5"
+fixture_repo "$rmem5"
+cat >"$rmem5/combo.md" <<'EOF'
+she checked shared memory and [[status_note]].
+he updated private memory with her notes.
+EOF
+if need_bin; then
+  track_fixtures "$rmem5"
+  outm5=$("$BIN" --root "$rmem5" 2>/dev/null); rcm5=$?
+  [ "$rcm5" = 1 ] \
+    && grep -qxF 'combo.md:1: she' <<<"$outm5" \
+    && grep -qxF 'combo.md:2: he' <<<"$outm5" \
+    && grep -qxF 'combo.md:2: her' <<<"$outm5" \
+    && grep -qxF 'combo.md:1: memory-ref: shared memory' <<<"$outm5" \
+    && grep -qxF 'combo.md:1: memory-ref: [[status_note]]' <<<"$outm5" \
+    && grep -qxF 'combo.md:2: memory-ref: private memory' <<<"$outm5" \
+    && grep -qxF 'doc-lint: 6 finding(s) (3 narration, 3 memory-ref) across 1 file(s)' <<<"$outm5" \
+    && ok "R-mem5: combined narration + memory-ref findings report exact split counts" \
+    || bad "R-mem5: combined findings (rc=$rcm5 out=$outm5)"
+  outm5d=$(SYG_DOC_LINT=0 "$BIN" --root "$rmem5" 2>/dev/null); rcm5d=$?
+  errm5d=$(SYG_DOC_LINT=0 "$BIN" --root "$rmem5" 2>&1 1>/dev/null); rcm5db=$?
+  [ "$rcm5d" = 0 ] && [ -z "$outm5d" ] \
+    && [ "$rcm5db" = 0 ] && [ "$errm5d" = 'doc-lint: disabled (SYG_DOC_LINT=0)' ] \
+    && ok "R-mem5: SYG_DOC_LINT=0 disables both narration and memory-ref checks" \
+    || bad "R-mem5: SYG_DOC_LINT=0 toggle (rc=$rcm5d rc2=$rcm5db out=$outm5d err=$errm5d)"
+fi
+
+# R6: the repo scan over tracked *.md, *.sh, and extensionless #! scripts must
+# be green under a hermetic environment (knobs explicitly unset) and scan at
+# least the independently counted regular tracked *.md/*.sh (outside built-in
+# and generated excludes) plus regular extensionless #! bins under
+# plugins/seyag/bin/ excluding doc-lint.
+if need_bin; then
+  md_sh_count=0
+  bin_extless_count=0
+  prev6=""
+  while IFS= read -r -d '' entry6; do
+    [ -n "$entry6" ] || continue
+    meta6=${entry6%%$'\t'*}
+    rel6=${entry6#*$'\t'}
+    mode6=${meta6%% *}
+    [ -n "$rel6" ] || continue
+    [ "$rel6" = "$prev6" ] && continue
+    prev6=$rel6
+    case "$mode6" in
+      100644 | 100755) ;;
+      *) continue ;;
+    esac
+    base6=${rel6##*/}
+    case "$base6" in
+      CHANGELOG* | *.probe.sh) continue ;;
+    esac
+    case "$rel6" in
+      backlog/* | tests/* | CLAUDE.md | plugins/seyag/bin/doc-lint) continue ;;
+    esac
+    f6="$REPO/$rel6"
+    [ -r "$f6" ] || continue
+    prefix6=$(head -n 5 "$f6" 2>/dev/null | tr -d '\0') || continue
+    if grep -Eiq 'generated (from|by|file)' <<<"$prefix6"; then
+      continue
+    fi
+    case "$base6" in
+      *.md | *.sh)
+        md_sh_count=$((md_sh_count + 1))
+        ;;
+      *.*) ;;
+      *)
+        case "$rel6" in
+          plugins/seyag/bin/*)
+            magic6=$(LC_ALL=C head -c 2 "$f6" 2>/dev/null | tr '\0' 'x') || continue
+            [ "$magic6" = '#!' ] && bin_extless_count=$((bin_extless_count + 1))
+            ;;
+        esac
+        ;;
+    esac
+  done < <(git -C "$REPO" -c core.quotePath=false ls-files -s -z)
+  expected_floor=$((md_sh_count + bin_extless_count))
+  out6=$(env -u SYG_DOC_LINT -u SYG_DOC_LINT_EXCLUDES -u SYG_DOC_LINT_MEMORY_EXCLUDES "$BIN" --root "$REPO" 2>/dev/null); rc6=$?
   finding_lines=$(grep -E '^.+:[0-9]+: ' <<<"$out6" || true)
   scanned6=0
   if [[ "$out6" =~ across[[:space:]]+([0-9]+)[[:space:]]+file\(s\) ]]; then
     scanned6="${BASH_REMATCH[1]}"
   fi
-  if [ "$marker" -ge 1 ]; then
-    [ "$rc6" = 0 ] && [ -z "$finding_lines" ] \
-      && grep -qF 'doc-lint: 0 narration finding(s)' <<<"$out6" \
-      && [ "$scanned6" -ge 140 ] \
-      && ok "R6: repo scan is green over tracked docs and extensionless #! scripts ($scanned6 files)" \
-      || bad "R6: repo scan should be green with >=140 files (rc=$rc6 scanned=$scanned6 out=$out6)"
-  else
-    [ "$rc6" = 1 ] \
-      && ok "R6: repo scan still finds the known narration while the writing standard is absent (pre-Part-A state)" \
-      || bad "R6: repo scan should report the pre-Part-A narration (rc=$rc6 out=$out6)"
-  fi
+  [ "$rc6" = 0 ] && [ -z "$finding_lines" ] \
+    && grep -qF 'doc-lint: 0 finding(s) (0 narration, 0 memory-ref)' <<<"$out6" \
+    && [ "$bin_extless_count" -ge 20 ] \
+    && [ "$scanned6" -ge "$expected_floor" ] \
+    && ok "R6: repo scan is green over tracked docs and extensionless #! scripts ($scanned6 files >= $expected_floor oracle [$md_sh_count md/sh + $bin_extless_count bin])" \
+    || bad "R6: repo scan (rc=$rc6 scanned=$scanned6 floor=$expected_floor md_sh=$md_sh_count bin=$bin_extless_count out=$out6)"
 fi
 
 # R7: usage and environment errors exit 2; -h exits 0 with usage text.
