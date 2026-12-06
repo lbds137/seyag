@@ -3,9 +3,11 @@ id: TASK-38
 title: >-
   replay-hook probe: two-var summary case flakes — an unarmed fixture hook is
   rarely counted as blocked (1/25 observed)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-11-20T01:13:00Z'
+updated_date: '2026-12-06T13:48:00Z'
 labels:
   - probes
 dependencies: []
