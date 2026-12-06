@@ -1,10 +1,14 @@
 #!/bin/bash
-# doc-lint: scan a repository's tracked *.md, *.sh, and extensionless #!
-# scripts (regular tracked files whose basename has no '.' and starts with
-# '#!', skipping symlinks, compiled binaries, and plain non-script files) for
-# third-person owner narration — gendered pronouns for the maintainer — under
-# the public-docs writing standard (a public doc is written for a stranger who
-# finds the repo; nothing in it assumes the reader knows the maintainer).
+# doc-lint: scan a repository's regular tracked *.md, *.sh, and extensionless
+# #! scripts (mode 100644/100755; symlinks, gitlinks, compiled binaries, and
+# plain non-script files are skipped) for:
+#   1. third-person owner narration — gendered pronouns for the maintainer —
+#      under the public-docs writing standard (a public doc is written for a
+#      stranger who finds the repo; nothing in it assumes the reader knows the
+#      maintainer);
+#   2. structural private-memory references (shared/machine-local/private
+#      memory, memory "..." / memory ("..." / memory, '...', and [[wiki-links]])
+#      outside built-in and configured memory-tooling paths.
 # Standalone bin, no hook wiring; run it before a publish audit or on a
 # hygiene pass.
 #
@@ -13,9 +17,10 @@
 #
 # Exit codes:
 #   0  pass (no findings, or disabled via SYG_DOC_LINT=0)
-#   1  findings (narration hits reported)
+#   1  findings (narration and/or memory-ref hits reported)
 #   2  usage or environment error (invalid flags, --root missing or not a
-#      git repository, a file that cannot be read)
+#      git repository, a tracked deleted/sparse or unreadable file, binary
+#      file, or grep error)
 
 set -uo pipefail
 export LC_ALL=C
@@ -24,31 +29,58 @@ export LC_ALL=C
 # prefixes whatever the alternation order.
 PATTERN='\b(she|he|her|hers|him|his|herself|himself)\b'
 
+# Structural private-memory-ref pattern (case-insensitive):
+# - (shared|machine-local|private) memory (word-bounded)
+# - memory "..." / '...' / ("..." / , "..." where the quoted string starts with
+#   [A-Za-z0-9_] (avoids closing-quote false positives like "waiting for memory"
+#   "$file" or "out of memory ", and excludes "memory: " log prefixes)
+# - [[wiki-links]] containing at least one ASCII letter and only title chars
+#   (excludes bash [[ ... ]], POSIX [[:space:]], regex [[^]], JSON/Python
+#   [["a"]]/[[0]]/[[1, 2]]/[[a[0]]])
+MEMORY_PATTERN='\b(shared|machine-local|private)[[:space:]]+memory\b|\bmemory([[:space:]]+|[[:space:]]*[,(][[:space:]]*)("[A-Za-z0-9_][^"]*"?|'\''[A-Za-z0-9_][^'\'']*'\''?)|\[\[([A-Za-z]|[A-Za-z0-9_][A-Za-z0-9_ .|+/'\''-]*[A-Za-z])[A-Za-z0-9_ .|+/'\''-]*\]\]'
+
 usage() {
   cat <<'EOF'
 Usage:
   doc-lint [--root DIR] [--verbose] [-h]
 
-Scans the repository's tracked *.md, *.sh, and extensionless #! scripts
-(regular tracked files whose basename has no '.' and starts with '#!',
-skipping symlinks, compiled binaries, and plain non-script files) for
-third-person owner narration (word-bounded
-she|he|her|hers|him|his|herself|himself, case-insensitive). --root DIR may be
-a repo toplevel, or a subdirectory of one (paths print DIR-relative); the
-default is the toplevel of the working directory. Built-in excludes:
-CHANGELOG* (append-only history), backlog/** (task tracker), tests/** and
-*.probe.sh (fixtures), CLAUDE.md (machine operating file), the doc-lint
-script itself, and any file whose first 5 lines match
-"generated (from|by|file)" case-insensitively. Findings print as
-<path>:<line>: <word>, then one summary count line; --verbose also prints
-the matched line, whitespace-trimmed, after each finding.
-Text policy: a file containing NUL bytes is not text; the scan fails on it
-(exit 2).
+Scans regular tracked *.md, *.sh, and extensionless #! scripts (mode 100644
+or 100755; symlinks, gitlinks, compiled binaries, and plain non-script files
+are skipped) for two classes of public-repo leakage:
+  1. Owner narration: word-bounded she|he|her|hers|him|his|herself|himself
+     (case-insensitive).
+  2. Private-memory references: (shared|machine-local|private) memory,
+     memory "..." / '...' / ("..." / , "...", and [[wiki-links]] containing
+     at least one ASCII letter (case-insensitive).
+
+--root DIR may be a repo toplevel or a subdirectory of one (paths print
+DIR-relative); the default is the toplevel of the working directory.
+
+Built-in excludes (skip both checks): CHANGELOG* (append-only history),
+backlog/** (task tracker), tests/** and *.probe.sh (fixtures), CLAUDE.md
+(machine operating file), the doc-lint script itself, and any file whose
+first 5 lines match "generated (from|by|file)" case-insensitively.
+
+Built-in memory-tooling excludes (skip private-memory-ref check only; owner
+narration still runs): skills/doc-audit/* (and */skills/doc-audit/*) and
+bin/context-audit (and */bin/context-audit).
+
+Output: narration findings print as <path>:<line>: <word>, memory-ref
+findings print as <path>:<line>: memory-ref: <match>, followed by one
+summary count line; --verbose prints the whitespace-trimmed matched line
+after each finding.
+
+Text and read policy: a file containing NUL bytes is not text and fails the
+scan (exit 2). Tracked deleted, sparse, or unreadable files fail [ -r ]
+with exit 2.
 
 Environment:
-  SYG_DOC_LINT=0            disable the check (exit 0, one stderr note)
-  SYG_DOC_LINT_EXCLUDES     whitespace-separated glob patterns matched against
-                            repo-relative paths, added to the built-in excludes
+  SYG_DOC_LINT=0                  disable both checks (exit 0, stderr note)
+  SYG_DOC_LINT_EXCLUDES           whitespace-separated repo-relative globs
+                                  added to built-in excludes (both checks)
+  SYG_DOC_LINT_MEMORY_EXCLUDES    whitespace-separated repo-relative globs
+                                  added to built-in memory-tooling excludes
+                                  (memory-ref check only; narration runs)
 EOF
 }
 
@@ -114,10 +146,10 @@ if ! git -C "$ROOT" rev-parse --show-toplevel >/dev/null 2>&1; then
 fi
 
 # The tool never flags itself: whichever path the running script resolves
-# to is exempt, regardless of suffix (its own narration-shaped PATTERN/usage
-# lines would match; a tracked symlink alias is a distinct path and stays in
-# the scan). readlink failing only turns the exclusion off — the documented
-# fallback.
+# to is exempt, regardless of suffix (its own narration-shaped and
+# memory-ref-shaped PATTERN/usage lines would match; tracked symlinks are
+# skipped uniformly by the regular-file mode gate). readlink failing only
+# turns the exclusion off — the documented fallback.
 self_abs=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null) || self_abs=""
 ROOT_DISPLAY="$ROOT"
 resolved_root=$(CDPATH='' cd -- "$ROOT" && pwd -P) || {
@@ -128,9 +160,9 @@ ROOT=$resolved_root
 self_rel=${self_abs#"$ROOT"/}
 [ "$self_rel" = "$self_abs" ] && self_rel=""
 
-# Parse SYG_DOC_LINT_EXCLUDES once: set -f keeps the globs literal, so
-# pathname expansion against the caller's cwd cannot rewrite them before the
-# match.
+# Parse SYG_DOC_LINT_EXCLUDES and SYG_DOC_LINT_MEMORY_EXCLUDES once: set -f
+# keeps the globs literal, so pathname expansion against the caller's cwd
+# cannot rewrite them before the match.
 extra_globs=()
 if [ -n "${SYG_DOC_LINT_EXCLUDES:-}" ]; then
   set -f
@@ -138,10 +170,17 @@ if [ -n "${SYG_DOC_LINT_EXCLUDES:-}" ]; then
   extra_globs=(${SYG_DOC_LINT_EXCLUDES})
   set +f
 fi
+extra_memory_globs=()
+if [ -n "${SYG_DOC_LINT_MEMORY_EXCLUDES:-}" ]; then
+  set -f
+  # shellcheck disable=SC2086,SC2206  # the value is a whitespace-separated glob list by contract; splitting (not quoting) is the parse
+  extra_memory_globs=(${SYG_DOC_LINT_MEMORY_EXCLUDES})
+  set +f
+fi
 
 # Built-in excludes (repo-relative): basename globs (CHANGELOG*, *.probe.sh),
 # two directory globs, one exact machine operating file, plus the caller's
-# extra globs.
+# extra globs. Skips both narration and private-memory-ref checks.
 is_excluded() {
   local path=$1 glob
   case "${path##*/}" in
@@ -160,26 +199,104 @@ is_excluded() {
   return 1
 }
 
+# Built-in memory-tooling excludes (repo-relative), plus caller's
+# SYG_DOC_LINT_MEMORY_EXCLUDES. Exempts the file from the private-memory-ref
+# check ONLY; owner-narration check still runs.
+is_memory_excluded() {
+  local path=$1 glob
+  case "$path" in
+    skills/doc-audit/* | */skills/doc-audit/*) return 0 ;;
+    bin/context-audit | */bin/context-audit) return 0 ;;
+  esac
+  for glob in ${extra_memory_globs[@]+"${extra_memory_globs[@]}"}; do
+    # shellcheck disable=SC2254  # each value is a glob by contract
+    case "$path" in
+      $glob) return 0 ;;
+    esac
+  done
+  return 1
+}
+
 # Regular extensionless files qualify only when they begin with '#!';
 # tr maps NUL so bash command substitution never warns or drops a leading NUL.
+# Returns 0 on '#!', 1 on non-shebang, 2 on read error.
 is_shebang() {
   local magic
-  magic=$(LC_ALL=C head -c 2 "$1" 2>/dev/null | tr '\0' 'x') || return 1
+  magic=$(LC_ALL=C head -c 2 "$1" 2>/dev/null | tr '\0' 'x') || return 2
   [ "$magic" = '#!' ]
 }
 
 # A generated file skips whole: any of the first 5 lines matching the
 # marker. The prefix is captured before grepping so an unreadable file (head
-# failing) is not silently judged not-generated.
+# failing) is distinguished from not-generated.
+# Returns 0 on generated, 1 on not-generated, 2 on read error.
 is_generated() {
   local prefix
   # tr strips NULs so bash's command substitution never warns on a binary
   # file; pipefail keeps a failed head as the failure (tr always succeeds).
-  prefix=$(head -n 5 "$1" 2>/dev/null | tr -d '\0') || return 1
+  prefix=$(head -n 5 "$1" 2>/dev/null | tr -d '\0') || return 2
   grep -Eiq 'generated (from|by|file)' <<<"$prefix"
 }
 
-findings=0
+# Scan one file against one extended regex, enforcing binary/grep error
+# handling and printing findings with an optional prefix ("" for narration,
+# "memory-ref: " for private-memory-ref). Sets scan_hits to the match count.
+scan_hits=0
+scan_pattern() {
+  local file=$1 rel=$2 pat=$3 prefix=$4
+  local hits grc hit lineno content match trimmed
+  scan_hits=0
+  hits=$(grep -Ein -- "$pat" "$file" 2>"$grep_err")
+  grc=$?
+  if [ "$grc" -ge 2 ]; then
+    echo "doc-lint: grep failed on: $rel" >&2
+    exit 2
+  fi
+  # Defensive fallback behind the single-pass NUL check below: if grep still
+  # classifies a file as binary, decide by SHAPE (records vs no-records), not
+  # by a message's exact spelling (classic builds print "Binary file X matches"
+  # on stdout, others report on stderr), so the records side of stdout decides.
+  if [ -n "$hits" ]; then
+    case "$hits" in
+      "Binary file "*)
+        # LC_ALL=C keeps the marker's spelling stable; a NUL-bearing file is
+        # not text, so it fails the scan instead of passing silently.
+        echo "doc-lint: binary file skipped, not text: $rel" >&2
+        exit 2
+        ;;
+    esac
+  else
+    # No records on stdout: a genuine no-match, or a binary file the engine
+    # reported out-of-band.
+    if grep -q 'binary file' "$grep_err"; then
+      echo "doc-lint: binary file skipped, not text: $rel" >&2
+      exit 2
+    fi
+    if [ "$grc" -eq 0 ] || [ -s "$grep_err" ]; then
+      # A match that produced no records, or an unexplained grep complaint.
+      echo "doc-lint: grep failed on: $rel" >&2
+      exit 2
+    fi
+  fi
+  while IFS= read -r hit; do
+    [ -n "$hit" ] || continue
+    lineno=${hit%%:*}
+    content=${hit#*:}
+    while IFS= read -r match; do
+      [ -n "$match" ] || continue
+      printf '%s:%s: %s%s\n' "$rel" "$lineno" "$prefix" "$match"
+      scan_hits=$((scan_hits + 1))
+      if [ "$VERBOSE" -eq 1 ]; then
+        trimmed=${content#"${content%%[![:space:]]*}"}
+        trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+        printf '  %s\n' "$trimmed"
+      fi
+    done < <(grep -Eio -- "$pat" <<<"$content")
+  done <<<"$hits"
+}
+
+narration_findings=0
+memory_findings=0
 scanned=0
 
 # Explicit manifest: the listing's rc is checked, so a failed listing cannot
@@ -210,16 +327,15 @@ while IFS= read -r -d '' entry; do
   [ -n "$rel" ] || continue
   [ "$rel" = "$prev_rel" ] && continue
   prev_rel=$rel
+  case "$mode" in
+    100644 | 100755) ;;
+    *) continue ;;
+  esac
   base=${rel##*/}
   case "$base" in
     *.md | *.sh) kind=ext ;;
     *.*) continue ;;
-    *)
-      case "$mode" in
-        100644 | 100755) kind=extless ;;
-        *) continue ;;
-      esac
-      ;;
+    *) kind=extless ;;
   esac
   [ -n "$self_rel" ] && [ "$rel" = "$self_rel" ] && continue
   is_excluded "$rel" && continue
@@ -228,15 +344,27 @@ while IFS= read -r -d '' entry; do
     echo "doc-lint: cannot read: $rel" >&2
     exit 2
   fi
-  if [ "$kind" = "extless" ] && ! is_shebang "$file"; then
-    continue
+  if [ "$kind" = "extless" ]; then
+    is_shebang "$file"
+    rc=$?
+    if [ "$rc" -eq 2 ]; then
+      echo "doc-lint: cannot read: $rel" >&2
+      exit 2
+    elif [ "$rc" -ne 0 ]; then
+      continue
+    fi
   fi
-  if is_generated "$file"; then
+  is_generated "$file"
+  rc=$?
+  if [ "$rc" -eq 2 ]; then
+    echo "doc-lint: cannot read: $rel" >&2
+    exit 2
+  elif [ "$rc" -eq 0 ]; then
     continue
   fi
   # A NUL byte makes the file not text whether or not anything in it
-  # matches (the grep-shape branches below only fire on a match), so the
-  # single-pass NUL count decides first (wc -c drains tr to EOF: no SIGPIPE).
+  # matches (the grep-shape branches in scan_pattern only fire on a match), so
+  # the single-pass NUL count decides first (wc -c drains tr to EOF: no SIGPIPE).
   if ! nul_count=$(LC_ALL=C tr -dc '\0' <"$file" | wc -c); then
     echo "doc-lint: cannot read: $rel" >&2
     exit 2
@@ -246,56 +374,16 @@ while IFS= read -r -d '' entry; do
     exit 2
   fi
   scanned=$((scanned + 1))
-  hits=$(grep -Ein -- "$PATTERN" "$file" 2>"$grep_err")
-  grc=$?
-  if [ "$grc" -ge 2 ]; then
-    echo "doc-lint: grep failed on: $rel" >&2
-    exit 2
+  scan_pattern "$file" "$rel" "$PATTERN" ""
+  narration_findings=$((narration_findings + scan_hits))
+  if ! is_memory_excluded "$rel"; then
+    scan_pattern "$file" "$rel" "$MEMORY_PATTERN" "memory-ref: "
+    memory_findings=$((memory_findings + scan_hits))
   fi
-  # Defensive fallback behind the single-pass NUL check above: if grep still
-  # classifies a file as binary, decide by SHAPE (records vs no-records), not
-  # by a message's exact spelling (classic builds print "Binary file X matches"
-  # on stdout, others report on stderr), so the records side of stdout decides.
-  if [ -n "$hits" ]; then
-    case "$hits" in
-      "Binary file "*)
-        # LC_ALL=C keeps the marker's spelling stable; a NUL-bearing md is
-        # not text, so it fails the scan instead of passing silently.
-        echo "doc-lint: binary file skipped, not text: $rel" >&2
-        exit 2
-        ;;
-    esac
-  else
-    # No records on stdout: a genuine no-match, or a binary file the engine
-    # reported out-of-band.
-    if grep -q 'binary file' "$grep_err"; then
-      echo "doc-lint: binary file skipped, not text: $rel" >&2
-      exit 2
-    fi
-    if [ "$grc" -eq 0 ] || [ -s "$grep_err" ]; then
-      # A match that produced no records, or an unexplained grep complaint.
-      echo "doc-lint: grep failed on: $rel" >&2
-      exit 2
-    fi
-  fi
-  while IFS= read -r hit; do
-    [ -n "$hit" ] || continue
-    lineno=${hit%%:*}
-    content=${hit#*:}
-    while IFS= read -r word; do
-      [ -n "$word" ] || continue
-      printf '%s:%s: %s\n' "$rel" "$lineno" "$word"
-      findings=$((findings + 1))
-      if [ "$VERBOSE" -eq 1 ]; then
-        trimmed=${content#"${content%%[![:space:]]*}"}
-        trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
-        printf '  %s\n' "$trimmed"
-      fi
-    done < <(grep -Eio -- "$PATTERN" <<<"$content")
-  done <<<"$hits"
 done <"$manifest"
 
-echo "doc-lint: $findings narration finding(s) across $scanned file(s)"
+findings=$((narration_findings + memory_findings))
+echo "doc-lint: $findings finding(s) ($narration_findings narration, $memory_findings memory-ref) across $scanned file(s)"
 if [ "$findings" -gt 0 ]; then
   exit 1
 fi
