@@ -1,0 +1,196 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  delegation-step0
+PASS  doc-lint
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+FAIL  driver-retire-review (exit 1)
+      PASS  refuses an untracked build/notes.txt: regenerable names only excuse ignored paths
+      PASS  an ignored file listed under a build/ dir is archived, not dropped
+      PASS  refuses an unregistered dir under .claude/worktrees
+      PASS  a commit on a worktree's detached HEAD after the archive stops the trash step
+      PASS  git-meta.tar.gz carries a linked worktree's admin config
+      PASS  a worktree HEAD moved to another remote commit after the archive stops the trash step
+      PASS  a reflog-only commit after the archive stops the trash step
+      PASS  a clone already moved by a failing trash command: the rerun verifies, journals trashed and finishes
+      PASS  a lane cloned again at the same path dry-runs a fresh plan
+      PASS  a dry run beside a stale trashed journal plans afresh and writes nothing
+      PASS  --yes moves the stale journal aside, runs the new lane and moves its journal aside too
+      PASS  the journal's second line names the archive
+      PASS  refuses a resume whose --archive differs
+      PASS  refuses a dry run beside a journal with another --archive
+      PASS  refuses a /proc scan whose python fails
+      PASS  a backlog read whose python fails is refused
+      PASS  refuses a backlog read that prints nothing
+      PASS  a ref with no backlog/tasks stays 'none', not a refusal
+      PASS  late work (t6): the trash step stops, resumable, nothing trashed
+      PASS  late work (t6): once it is gone the rerun finishes
+      PASS  usage says the claim release must be idempotent
+      PASS  usage says commands split on whitespace and that LFS/submodules are out of scope
+      PASS  knob SYG_DRIVER_RETIRE_TRASH_CMD says it is split on whitespace
+      PASS  knob SYG_DRIVER_RETIRE_ARCHIVE_EXTRA_CMD says it is split on whitespace
+      PASS  knob SYG_TASK_CLAIM_CMD says it is split on whitespace
+      PASS  the plan names the git metadata it archives
+      PASS  git-meta.tar.gz holds .git/config and hooks/ and is checksummed
+      PASS  refuses 500 open PRs (gh's limit)
+      PASS  499 open PRs from other branches are fine
+      PASS  an ignored file named * is archived, its name never glob-expanded
+      FAIL  state.list: data/| / data/
+      data/build/
+      data/build/important.db
+      PASS  refuses --yes while another run holds the lock
+      PASS  the refused --yes wrote nothing
+      PASS  refuses --cancel while another run holds the lock
+      PASS  once the lock is free --yes runs
+      driver-retire-review probe: 34 passed, 1 failed (10 s)
+PASS  driver-retire
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+PASS  lines-check
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+154 passed, 1 failed (of 155)
