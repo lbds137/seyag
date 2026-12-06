@@ -3,14 +3,18 @@
 # and the summary count, --verbose matched-line echo (R1); clean fixture (R2);
 # built-in excludes plus the SYG_DOC_LINT_EXCLUDES knob (R3); the
 # SYG_DOC_LINT=0 toggle and its exact stderr note (R4); the generated-marker
-# skip over the first 5 lines (R5); the repo scan over tracked *.md and *.sh,
-# state-consistent until the going-public writing standard lands and the
-# hooks' narration is fixed (R6); usage and environment errors (R7);
-# a listing failure exiting 2 with no clean summary (R8); a NUL-bearing md
-# rejected as not text with its stderr note and no findings (R9); narration
-# in a tracked .sh scanned like .md (R-sh1) with a clean .sh control (R-sh2);
-# the running doc-lint script itself never flagged, a tracked copy included
-# (R-self); a NUL-bearing .sh rejected as not text (R-bin9).
+# skip over the first 5 lines (R5); the green repo scan over tracked *.md,
+# *.sh, and extensionless #! scripts with hermetic env and scanned-count floor
+# (R6); usage and environment errors (R7); a listing failure exiting 2 with no
+# clean summary (R8); a NUL-bearing md rejected as not text with its stderr
+# note and no findings (R9); narration in a tracked .sh scanned like .md
+# (R-sh1) with a clean .sh control (R-sh2); the running doc-lint script itself
+# never flagged, a tracked copy included (R-self); a NUL-bearing .sh rejected
+# as not text (R-bin9); extensionless tracked #! scripts scanned while
+# non-scripts, binaries, dotfiles, and symlinks are skipped (R-ext1, R-ext2,
+# R-ext-self, R-ext-bin); and --root subdirectory and symlinked-root handling
+# including preserving the caller-supplied --root in error output (R-subdir,
+# R-symlink-root).
 # Usage: bash tests/doc-lint.probe.sh   (from anywhere)
 set -uo pipefail
 
@@ -295,34 +299,169 @@ if need_bin; then
     || bad "R-bin9: binary .sh (rc=$rcb rc2=$rcbb out=$outb err=$errb)"
 fi
 
-# R6: the repo scan. The writing standard (Part A) lands before this unit's
-# PR, so the row is state-consistent: with 'general audience' present in the
-# going-public standard the scan must be green; without it the repo knowingly
-# carries narration and the scan must still find it (exit 1). After Part A
-# merges the green assertion is the standing gate. The hooks-state branch
-# leads using an independent git-grep oracle scoped to doc-lint's exact
-# universe and excludes under plugins/seyag/hooks/ (avoiding a circular check
-# on doc-lint's own output), then splits doc-lint's findings into hook_hits
-# and non_hook_hits: while the hooks carry narration the scan must exit 1 with
-# non-empty hook_hits and zero findings outside plugins/seyag/hooks/ (holding
-# the rest of the repo to green); once the hooks are fixed it must be green
-# again and the md marker branch below governs.
+# R-ext1: extensionless tracked #! scripts (100755 executable and 100644
+# non-executable) with narration are flagged, while in the same fixture repo
+# an extensionless non-script file without #!, an extensionless ELF-like
+# binary, a dotfile with #!, and a tracked extensionless symlink (120000) are
+# all skipped (not flagged and not counted).
+rext1="$t/rext1"
+fixture_repo "$rext1"
+mkdir -p "$rext1/bin"
+printf '#!/bin/bash\n# she runs this tool\necho ok\n' >"$rext1/bin/tool"
+chmod 0755 "$rext1/bin/tool"
+printf '#!/usr/bin/env bash\necho "send to him"\n' >"$rext1/bin/helper"
+chmod 0644 "$rext1/bin/helper"
+printf 'License note: she wrote this text.\n' >"$rext1/LICENSE"
+printf '\x7fELF\x02\x01\x01\x00she\x00binary\n' >"$rext1/bin/compiled"
+chmod 0755 "$rext1/bin/compiled"
+printf '#!/bin/bash\n# she configured this dotfile\n' >"$rext1/.rc"
+chmod 0755 "$rext1/.rc"
+ln -s tool "$rext1/bin/alias"
+if need_bin; then
+  track_fixtures "$rext1"
+  outext1=$("$BIN" --root "$rext1" 2>/dev/null); rcext1=$?
+  [ "$rcext1" = 1 ] \
+    && grep -qxF 'bin/tool:2: she' <<<"$outext1" \
+    && grep -qxF 'bin/helper:2: him' <<<"$outext1" \
+    && ! grep -qF 'LICENSE' <<<"$outext1" \
+    && ! grep -qF 'bin/compiled' <<<"$outext1" \
+    && ! grep -qF '.rc' <<<"$outext1" \
+    && ! grep -qF 'bin/alias' <<<"$outext1" \
+    && grep -qxF 'doc-lint: 2 narration finding(s) across 2 file(s)' <<<"$outext1" \
+    && ok "R-ext1: extensionless #! scripts (100755 and 100644) flagged while non-script, ELF binary, dotfile, and symlink are skipped" \
+    || bad "R-ext1: extensionless #! scripts (rc=$rcext1 out=$outext1)"
+fi
+
+# R-ext2: clean extensionless #! script passes (rc=0, 0 findings across 1 file).
+rext2="$t/rext2"
+fixture_repo "$rext2"
+mkdir -p "$rext2/bin"
+printf '#!/bin/bash\nthis=1\nhead -n 1 "$0" >/dev/null\n# clean helper\n' >"$rext2/bin/clean-tool"
+chmod 0755 "$rext2/bin/clean-tool"
+if need_bin; then
+  track_fixtures "$rext2"
+  outext2=$("$BIN" --root "$rext2"); rcext2=$?
+  [ "$rcext2" = 0 ] \
+    && [ -z "$(grep -E ':[0-9]+: ' <<<"$outext2")" ] \
+    && grep -qxF 'doc-lint: 0 narration finding(s) across 1 file(s)' <<<"$outext2" \
+    && ok "R-ext2: clean extensionless #! script exits 0 across 1 file" \
+    || bad "R-ext2: clean extensionless #! script (rc=$rcext2 out=$outext2)"
+fi
+
+# R-ext-self: an extensionless tracked copy of doc-lint (no .sh suffix) is
+# self-excluded while a sibling extensionless narration script is flagged.
+rexts="$t/rexts"
+fixture_repo "$rexts"
+mkdir -p "$rexts/bin"
+printf '#!/bin/bash\n# triggered by her workflow\n' >"$rexts/bin/other"
+chmod 0755 "$rexts/bin/other"
+if need_bin; then
+  cp "$BIN" "$rexts/bin/doc-lint"
+  chmod 0755 "$rexts/bin/doc-lint"
+  track_fixtures "$rexts"
+  outexts=$("$rexts/bin/doc-lint" --root "$rexts" 2>/dev/null); rcexts=$?
+  [ "$rcexts" = 1 ] \
+    && grep -qxF 'bin/other:2: her' <<<"$outexts" \
+    && ! grep -qF 'bin/doc-lint' <<<"$outexts" \
+    && grep -qxF 'doc-lint: 1 narration finding(s) across 1 file(s)' <<<"$outexts" \
+    && ok "R-ext-self: extensionless tracked doc-lint copy is self-excluded while sibling script is flagged" \
+    || bad "R-ext-self: extensionless self-exclusion (rc=$rcexts out=$outexts)"
+fi
+
+# R-ext-bin: an extensionless tracked #! script with a NUL byte exits 2 with
+# the binary-skip stderr note naming the file and no findings or summary.
+rextb="$t/rextb"
+fixture_repo "$rextb"
+mkdir -p "$rextb/bin"
+printf '#!/bin/bash\necho ok\n\x00trailer\n' >"$rextb/bin/nul-tool"
+chmod 0755 "$rextb/bin/nul-tool"
+if need_bin; then
+  track_fixtures "$rextb"
+  outextb=$("$BIN" --root "$rextb" 2>/dev/null); rcextb=$?
+  errextb=$("$BIN" --root "$rextb" 2>&1 1>/dev/null); rcextbb=$?
+  [ "$rcextb" = 2 ] && [ "$rcextbb" = 2 ] \
+    && [ -z "$(grep -E ':[0-9]+: ' <<<"$outextb")" ] \
+    && ! grep -qF 'narration finding(s)' <<<"$outextb" \
+    && grep -qF 'doc-lint: binary file skipped, not text:' <<<"$errextb" \
+    && grep -qF 'bin/nul-tool' <<<"$errextb" \
+    && ok "R-ext-bin: NUL-bearing extensionless #! script exits 2 with the binary-skip note and no findings or summary" \
+    || bad "R-ext-bin: binary extensionless #! script (rc=$rcextb rc2=$rcextbb out=$outextb err=$errextb)"
+fi
+
+# R-subdir: --root pointing to a subdirectory of a git repo scans only files
+# under that subdirectory (paths printed DIR-relative) and preserves
+# self-exclusion for a tracked copy inside the subdirectory.
+rsub="$t/rsub"
+fixture_repo "$rsub"
+mkdir -p "$rsub/sub"
+printf 'he edited the top file\n' >"$rsub/top.md"
+printf 'she wrote the sub note\n' >"$rsub/sub/note.md"
+if need_bin; then
+  cp "$BIN" "$rsub/sub/doc-lint"
+  chmod 0755 "$rsub/sub/doc-lint"
+  track_fixtures "$rsub"
+  outsub=$("$rsub/sub/doc-lint" --root "$rsub/sub" 2>/dev/null); rcsub=$?
+  [ "$rcsub" = 1 ] \
+    && grep -qxF 'note.md:1: she' <<<"$outsub" \
+    && ! grep -qF 'top.md' <<<"$outsub" \
+    && ! grep -qF 'doc-lint:' <<<"$(grep -E '^.+:[0-9]+: ' <<<"$outsub" || true)" \
+    && grep -qxF 'doc-lint: 1 narration finding(s) across 1 file(s)' <<<"$outsub" \
+    && ok "R-subdir: --root on a subdirectory scans DIR-relative, self-excludes sub/doc-lint, and skips parent files" \
+    || bad "R-subdir: subdir --root (rc=$rcsub out=$outsub)"
+fi
+
+# R-symlink-root: --root pointing through a symlink resolves physical paths so
+# self-exclusion still holds when invoked via either the physical path or the
+# symlink, and error messages preserve the caller-supplied --root path.
+rsym="$t/rsym-real"
+fixture_repo "$rsym"
+mkdir -p "$rsym/bin"
+printf 'she checked the symlinked root\n' >"$rsym/guide.md"
+link_root="$t/link-root"
+ln -s "$rsym" "$link_root"
+if need_bin; then
+  cp "$BIN" "$rsym/bin/doc-lint"
+  chmod 0755 "$rsym/bin/doc-lint"
+  track_fixtures "$rsym"
+  outsym1=$("$rsym/bin/doc-lint" --root "$link_root" 2>/dev/null); rcsym1=$?
+  outsym2=$("$link_root/bin/doc-lint" --root "$link_root" 2>/dev/null); rcsym2=$?
+  [ "$rcsym1" = 1 ] && [ "$rcsym2" = 1 ] \
+    && grep -qxF 'guide.md:1: she' <<<"$outsym1" \
+    && ! grep -qF 'bin/doc-lint' <<<"$outsym1" \
+    && grep -qxF 'doc-lint: 1 narration finding(s) across 1 file(s)' <<<"$outsym1" \
+    && grep -qxF 'guide.md:1: she' <<<"$outsym2" \
+    && ! grep -qF 'bin/doc-lint' <<<"$outsym2" \
+    && grep -qxF 'doc-lint: 1 narration finding(s) across 1 file(s)' <<<"$outsym2" \
+    && ok "R-symlink-root: symlinked --root preserves self-exclusion via physical and symlink invocations" \
+    || bad "R-symlink-root: symlinked --root (rc1=$rcsym1 rc2=$rcsym2 out1=$outsym1 out2=$outsym2)"
+  printf 'corrupt' >"$rsym/.git/index"
+  errsym=$("$BIN" --root "$link_root" 2>&1 1>/dev/null); rcsyme=$?
+  [ "$rcsyme" = 2 ] \
+    && grep -qF "cannot list tracked files: $link_root" <<<"$errsym" \
+    && ! grep -qF "$rsym" <<<"$errsym" \
+    && ok "R-symlink-root: listing error preserves caller-supplied symlinked --root path" \
+    || bad "R-symlink-root: error path display (rc=$rcsyme err=$errsym)"
+fi
+
+# R6: the repo scan. With the going-public writing standard ('general audience')
+# present, the scan over tracked *.md, *.sh, and extensionless #! scripts must
+# be green under a hermetic environment (knobs explicitly unset) and must cover
+# at least 140 files (verifying extensionless scripts are included alongside
+# *.md and *.sh).
 if need_bin; then
   marker=$(grep -c 'general audience' "$STANDARD")
-  repo_hook_hits=$(git -C "$REPO" grep -Ein '\b(she|he|her|hers|him|his|herself|himself)\b' -- 'plugins/seyag/hooks/*.sh' 'plugins/seyag/hooks/*.md' ':(exclude)*.probe.sh' || true)
-  out6=$("$BIN" --root "$REPO" 2>/dev/null); rc6=$?
+  out6=$(env -u SYG_DOC_LINT -u SYG_DOC_LINT_EXCLUDES "$BIN" --root "$REPO" 2>/dev/null); rc6=$?
   finding_lines=$(grep -E '^.+:[0-9]+: ' <<<"$out6" || true)
-  hook_hits=$(grep -E '^plugins/seyag/hooks/' <<<"$finding_lines" || true)
-  non_hook_hits=$(grep -Ev '^plugins/seyag/hooks/' <<<"$finding_lines" || true)
-  if [ -n "$repo_hook_hits" ]; then
-    [ "$rc6" = 1 ] && [ -n "$hook_hits" ] && [ -z "$non_hook_hits" ] \
-      && ok "R6: repo scan finds only plugins/seyag/hooks narration while the hooks carry it (rest of repo green)" \
-      || bad "R6: repo scan should report only plugins/seyag/hooks narration (rc=$rc6 non_hook_hits=$non_hook_hits out=$out6)"
-  elif [ "$marker" -ge 1 ]; then
+  scanned6=0
+  if [[ "$out6" =~ across[[:space:]]+([0-9]+)[[:space:]]+file\(s\) ]]; then
+    scanned6="${BASH_REMATCH[1]}"
+  fi
+  if [ "$marker" -ge 1 ]; then
     [ "$rc6" = 0 ] && [ -z "$finding_lines" ] \
       && grep -qF 'doc-lint: 0 narration finding(s)' <<<"$out6" \
-      && ok "R6: repo scan is green over tracked docs (writing standard present)" \
-      || bad "R6: repo scan should be green (rc=$rc6 out=$out6)"
+      && [ "$scanned6" -ge 140 ] \
+      && ok "R6: repo scan is green over tracked docs and extensionless #! scripts ($scanned6 files)" \
+      || bad "R6: repo scan should be green with >=140 files (rc=$rc6 scanned=$scanned6 out=$out6)"
   else
     [ "$rc6" = 1 ] \
       && ok "R6: repo scan still finds the known narration while the writing standard is absent (pre-Part-A state)" \
