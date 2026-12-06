@@ -7,17 +7,22 @@
 # under monitor-notification interleave, so this is its mechanical trigger.
 #
 # Detection is via the session TRANSCRIPT, because the hook's stdin envelope
-# carries no origin flag: a mid-turn arrival is written to the transcript JSONL
-# as a line with `"type":"queue-operation"` and `"operation":"enqueue"`, each
-# carrying `.timestamp` (ISO8601, Z) and a string `.content`.
+# carries no origin flag: mid-turn arrivals are written to the transcript JSONL
+# as `"type":"queue-operation"` records. `"enqueue"` pushes an item onto the
+# session's pending queue (carrying `.timestamp` and optionally a string
+# `.content`); `"dequeue"` delivers the FIFO head; `"remove"` delivers a
+# specific item out of order (carrying `.content` and `.reason`, e.g.
+# `absorbed_mid_turn`); `"popAll"` clears pending items (user pull-back/cancel,
+# not delivery). Only DELIVERED items (`dequeue` / `remove`) are reported so
+# still-pending undelivered user messages never leak early.
 #
-# State: one file per session holding the highest enqueue timestamp already
-# reported. The FIRST run of a session only baselines that file and stays
-# silent, so pre-existing history never spams. The transcript is written
-# ASYNCHRONOUSLY and may lag the hook, which is why catch-up is the design: an
-# enqueue that had not been flushed at this firing is simply picked up at the
-# next one. Do NOT add sleeps or retries here — the state file is what makes
-# lag harmless.
+# State: one file per session holding the highest delivery (`dequeue`/`remove`)
+# timestamp already reported. The FIRST run of a session only baselines that
+# file and stays silent, so pre-existing history never spams. The transcript is
+# written ASYNCHRONOUSLY and may lag the hook, which is why catch-up is the
+# design: a delivery that had not been flushed at this firing is simply picked
+# up at the next one. Do NOT add sleeps or retries here — the state file is
+# what makes lag harmless.
 #
 # Fail-open everywhere (exit 0, no output): no jq, no/unreadable transcript, no
 # session id. A missed reminder is a missed reminder; a hook that errors on a
@@ -43,9 +48,10 @@ export LC_COLLATE=C
 # How much of the transcript tail to scan — bounds runtime to milliseconds on
 # a multi-hundred-megabyte transcript. Known accepted gap: if a single turn
 # writes more than this window AFTER an enqueue lands, that enqueue scrolls
-# out before the next firing and its receipt is silently lost (a later
-# enqueue still advances state past it). Fail-open by design — widening the
-# window only trades runtime for a rarer miss.
+# out before its `dequeue` is seen (an orphan `dequeue` is ignored; a `remove`
+# still carries its own `.content`), and a delivery that scrolls out before the
+# next firing is silently lost (a later delivery still advances state past it).
+# Fail-open by design — widening the window only trades runtime for a rarer miss.
 TAIL_BYTES=4000000
 
 INPUT=$(cat)
@@ -53,15 +59,17 @@ INPUT=$(cat)
 command -v jq >/dev/null 2>&1 || exit 0
 
 # Load-bearing: the message being submitted RIGHT NOW is itself written to the
-# transcript as an enqueue (measured — an ordinary, non-mid-turn message
-# enqueues and dequeues ~13ms later), so whenever that write lands before this
-# hook runs, the current message would report itself as mid-turn. Matching it by
-# content is what excludes it. Known accepted gap, the flush-order mirror image:
-# when the current message's enqueue flushes AFTER this hook ran, the NEXT
-# firing sees it as new and reports an already-answered ordinary message one
-# turn late. No discriminator exists (dequeues carry no content to correlate);
-# the banner's own wording bounds the cost — it instructs "confirm instead of
-# re-answering" for already-handled messages.
+# transcript as an enqueue and delivery (`dequeue` or `remove`), so whenever
+# that delivery lands before this hook runs, the current message would report
+# itself as mid-turn. Matching it by content is what excludes it. Known
+# accepted gap, the flush-order mirror image: when the current message's
+# delivery flushes AFTER this hook ran, the NEXT firing sees its delivery
+# timestamp as newer than state and reports an already-answered ordinary
+# message one turn late. Because `dequeue` flushes slightly later than
+# `enqueue`, this catch-up window is slightly wider; the banner's own wording
+# ("confirm instead of re-answering") still bounds the cost. Upgrading a live
+# session whose prior state file holds an enqueue timestamp may similarly
+# re-report an in-flight item once on delivery, bounded by the same wording.
 PROMPT=$(jq -r '.prompt // empty' <<<"$INPUT" 2>/dev/null || echo "")
 
 TRANSCRIPT=$(jq -r '.transcript_path // empty' <<<"$INPUT" 2>/dev/null || echo "")
@@ -92,23 +100,42 @@ mkdir -p -m 700 "$STATE_DIR" 2>/dev/null || exit 0
 [ -O "$STATE_DIR" ] || exit 0
 chmod 700 "$STATE_DIR" 2>/dev/null || true
 
-# One record per enqueue as `timestamp<TAB>report|skip<TAB>content`.
+# One record per delivered queue item (`dequeue` or `remove`) as
+# `delivery_timestamp<TAB>report|skip<TAB>content`.
 #
-# `jq -R 'fromjson?'` is required rather than a plain `jq -c` stream: `tail -c`
-# cuts on a byte boundary, so the first line of the window is usually half a
-# JSON object, and a streaming parser aborts the whole read on it. The `?`
-# discards unparseable lines instead.
+# `jq -Rrn` with `reduce inputs` and `fromjson?` is required rather than a
+# plain `jq -c` stream: `tail -c` cuts on a byte boundary, so the first line of
+# the window is usually half a JSON object, and a streaming parser aborts the
+# whole read on it. Pre-filtering raw lines with `contains("queue-operation")`
+# avoids parsing non-queue lines, and `fromjson?` discards any cut line.
 #
-# @tsv escapes tabs, newlines and backslashes inside the content, so one enqueue
-# is always exactly one output line no matter what the user typed.
+# Queue simulation across the tail window:
+#   enqueue — pushes `{content}` (or `{content: null}` when `.content` is
+#             absent/non-string so FIFO alignment stays intact).
+#   dequeue — pops `.q[0]` and emits `[delivery_ts, flag, content]` (or
+#             `[delivery_ts, "skip", ""]` for a null placeholder). Orphan
+#             dequeues on an empty queue are ignored.
+#   remove  — splices the first matching `.q` entry (by normalized content,
+#             falling back to the first `null` placeholder) and always emits
+#             `[delivery_ts, flag, content]` so a `remove` whose original
+#             `enqueue` scrolled off `TAIL_BYTES` is still reported. Narrow
+#             accepted gap: if such a scrolled-off `remove` arrives while an
+#             unrelated content-less `enqueue` placeholder is simultaneously
+#             pending, the `null` fallback can splice that placeholder instead.
+#   popAll  — clears `.q` without emitting (user pull-back/cancel to editor).
+#
+# @tsv escapes tabs, newlines and backslashes inside the content, so one
+# delivered entry is always exactly one output line no matter what the user
+# typed.
 #
 # The three non-reportable shapes are CLASSIFIED here rather than filtered out,
-# because a skipped entry must still advance the state timestamp: it was seen,
-# it is just not worth a receipt. Dropping it instead would pin state below the
-# newest enqueue forever and force a full re-evaluation on every message.
+# because a skipped delivery must still advance the state timestamp: it was
+# seen, it is just not worth a receipt. Dropping it instead would pin state
+# below the newest delivery forever and force a full re-evaluation on every
+# message.
 #
 #   <task-notification>  — Monitor events, not the user typing. They dominate:
-#                          57 of 62 enqueues in a measured window.
+#                          57 of 62 queued items in a measured window.
 #   /…                   — a slash command; Claude Code owns it, nothing to ack.
 #   == the current prompt — the message being submitted right now (see $PROMPT).
 #
@@ -121,34 +148,69 @@ chmod 700 "$STATE_DIR" 2>/dev/null || true
 # the two can't drift the way a bash-trim-vs-jq-trim split would.
 #
 # `norm` also drops a hop-chain="…" attribute from a cross-session message's
-# opening tag: the enqueue of a relayed message carries it but the prompt the
-# hook receives does not (captured live 2026-09-25), so without this every
-# relayed message reported itself as mid-turn.
+# opening tag: the queue-operation of a relayed message carries it but the
+# prompt the hook receives does not (captured live 2026-09-25), so without this
+# every relayed message reported itself as mid-turn.
 JQ_FILTER='
   def trim: sub("^[[:space:]]+"; "") | sub("[[:space:]]+$"; "");
   def norm: trim | sub("^(?<head><cross-session-message[^>]*?) hop-chain=\"[^\"]*\""; "\(.head)");
+  def classify($now; $c):
+    ($c | norm) as $body
+    | if ($body | startswith("<task-notification>")) then "skip"
+      elif ($body | startswith("/")) then "skip"
+      elif $body == $now then "skip"
+      else "report" end;
   ($prompt | norm) as $now
-  | fromjson?
-  | select(type == "object")
-  | select(.type == "queue-operation" and .operation == "enqueue")
-  | select((.timestamp | type) == "string" and (.content | type) == "string")
-  | . as $entry
-  | ($entry.content | norm) as $body
-  | [ $entry.timestamp,
-      (if ($body | startswith("<task-notification>")) then "skip"
-       elif ($body | startswith("/")) then "skip"
-       elif $body == $now then "skip"
-       else "report" end),
-      $entry.content ]
+  | reduce (
+      inputs
+      | select(contains("queue-operation"))
+      | fromjson?
+      | select(type == "object" and .type == "queue-operation" and (.timestamp | type) == "string")
+    ) as $ev (
+      {q: [], out: []};
+      if $ev.operation == "enqueue" then
+        .q += [{content: (if ($ev.content | type) == "string" then $ev.content else null end)}]
+      elif $ev.operation == "dequeue" then
+        if (.q | length) > 0 then
+          .q[0] as $item
+          | .q = .q[1:]
+          | .out += [(if $item.content != null then
+                        [$ev.timestamp, classify($now; $item.content), $item.content]
+                      else
+                        [$ev.timestamp, "skip", ""]
+                      end)]
+        else
+          .
+        end
+      elif $ev.operation == "remove" then
+        if ($ev.content | type) == "string" then
+          ($ev.content | norm) as $target
+          | .q as $q
+          | ([range(0; ($q | length)) | select($q[.].content != null and ($q[.].content | norm) == $target)][0]) as $idx
+          | (if $idx != null then $idx
+             else [range(0; ($q | length)) | select($q[.].content == null)][0]
+             end) as $rm
+          | (if $rm != null then .q = ($q[:$rm] + $q[$rm+1:]) else . end)
+          | .out += [[$ev.timestamp, classify($now; $ev.content), $ev.content]]
+        else
+          .
+        end
+      elif $ev.operation == "popAll" then
+        .q = []
+      else
+        .
+      end
+    )
+  | .out[]
   | @tsv
 '
 
 mapfile -t ENTRIES < <(
     tail -c "$TAIL_BYTES" "$TRANSCRIPT" 2>/dev/null |
-        jq -Rr --arg prompt "$PROMPT" "$JQ_FILTER" 2>/dev/null
+        jq -Rrn --arg prompt "$PROMPT" "$JQ_FILTER" 2>/dev/null
 )
 
-# Every entry advances the max, skipped ones included.
+# Every delivered entry advances the max, skipped ones included.
 MAX_TS=""
 for entry in "${ENTRIES[@]}"; do
     ts=${entry%%$'\t'*}
@@ -172,8 +234,8 @@ write_state() { # $1 = timestamp to record
 }
 
 # First run of this session: baseline and say nothing. Epoch when the tail holds
-# no enqueue at all, so the next run compares against something rather than
-# re-baselining.
+# no delivered queue items at all, so the next run compares against something
+# rather than re-baselining.
 if [ ! -f "$STATE_FILE" ]; then
     write_state "${MAX_TS:-1970-01-01T00:00:00.000Z}"
     exit 0
@@ -205,7 +267,7 @@ excerpt() { # $1 = @tsv-escaped content
 
 NEW_COUNT=0
 EXCERPTS=()
-# Known accepted gap: strictly-greater-than means an enqueue whose millisecond
+# Known accepted gap: strictly-greater-than means a delivery whose millisecond
 # timestamp EXACTLY equals the recorded high-water mark (written by a prior
 # firing) is treated as already-seen and silently never reported. Closing it
 # needs a tie-broken identity (timestamp+content) in the state file; a
@@ -231,8 +293,8 @@ if [ "$NEW_COUNT" -eq 0 ]; then
     # classified as not worth a receipt; leaving state behind would re-evaluate
     # those same entries on every subsequent message, and one permanently
     # skipped entry (a Monitor notification, say) would pin it forever.
-    # `:-$STATE_TS` keeps the value unchanged when the tail held no enqueue at
-    # all, so an empty scan never rewinds the baseline.
+    # `:-$STATE_TS` keeps the value unchanged when the tail held no delivered
+    # items at all, so an empty scan never rewinds the baseline.
     write_state "${MAX_TS:-$STATE_TS}"
     exit 0
 fi
