@@ -779,11 +779,13 @@ run 0 "gh wrapper flag before anchored plain-form operation leaves command unsca
   "myops --verbose pr edit --body-file $TMP/files/leaky.txt"
 
 # =============================================================================
-# Group 13: hooks.json timeout pin (#517 low 1) & except Exception propagation (#517 low 4, R3 c)
+# Group 13: manifest timeout pin (#517 low 1) & except Exception propagation (#517 low 4, R3 c)
 # =============================================================================
+MANIFEST="$SCRIPT_DIR/events.json"
+[ -e "$MANIFEST" ] || MANIFEST="$SCRIPT_DIR/hooks.json"
 HJ_T=$(jq -r '([.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[]
   | select(.command | endswith(" session-url-gate")) | .timeout] | .[0]) // "missing"' \
-  "$SCRIPT_DIR/hooks.json")
+  "$MANIFEST")
 PIN=$(python3 -I -B -c '
 import sys
 sys.path.insert(0, sys.argv[1])

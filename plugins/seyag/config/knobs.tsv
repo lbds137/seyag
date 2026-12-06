@@ -135,12 +135,12 @@ SYG_ENABLE	user	session	unset	Whitespace- or comma-separated components or hook 
 SYG_EPG_BATCH	internal	guards	unset	Internal env variable enabling NDJSON batch verdict-record mode in env-print-guard.sh for probes and tooling.	-
 SYG_EPG_CWD	internal	guards	unset	Internal env variable passing the payload cwd from env-print-guard.sh to its embedded Python helper.	-
 SYG_EPG_TRUSTED_VARS	user	guards	unset	Space-separated variable names trusted as $VAR prefixes on file-sink redirection targets in env-print-guard.	-
-SYG_EVENT_HOOK_TIMEOUT	user	session	45	Per-hook timeout in seconds when run.sh --event runs hooks in parallel; keep it below the dispatcher's own harness timeout.	-
+SYG_EVENT_HOOK_TIMEOUT	user	session	45	Default per-hook timeout in seconds when run.sh --event runs hooks in parallel (overridden per hook by timeout in events.json); keep it below the dispatcher's own harness timeout.	-
 SYG_EXTRA_USAGE_BUDGET_CMD	user	usage	unset	Shell command printing the extra-usage USD budget as a non-negative decimal for claude-usage.	-
 SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT	user	usage	10	Timeout in seconds (positive integer) for SYG_EXTRA_USAGE_BUDGET_CMD in claude-usage.	-
 SYG_EXTRA_USAGE_BUDGET_USD	user	usage	unset	Static extra-usage budget in USD (non-negative decimal) for claude-usage and statusline.	host
 SYG_EXTRA_USAGE_TOML	user	statusline	unset	Path to a TOML file with bought_usd and optional used_usd_at_anchor read on each statusline render.	path
-SYG_FAIL_CLOSED_HOOKS	user	session	prose:hooks marked onFailure block in hooks.json (9 PreToolUse guards)	Whitespace- or comma-separated hook names that fail closed on timeout or crash in run.sh (empty or none disables; unset uses hooks marked onFailure block in hooks.json).	host
+SYG_FAIL_CLOSED_HOOKS	user	session	prose:hooks marked onFailure block in events.json (9 PreToolUse guards)	Whitespace- or comma-separated hook names that fail closed on timeout or crash in run.sh (empty or none disables; unset uses hooks marked onFailure block in events.json, fallback hooks.json).	host
 SYG_GATE_LOCK_CLASS	user	worktrees	heavy	Lock class for gate-lock: heavy queues on the main gate lock; light (requires SYG_GATE_LOCK_PEAK_MB, else runs as heavy) queues on the light lock and waits for floor + peak MB. Unset before the child runs.	host
 SYG_GATE_LOCK_FILE	user	worktrees	/tmp/gate.lock	Lock file gate-lock holds: heavy suites one at a time; light gates on .light.lock after memory wait. Default is shared /tmp: another user can hold it (and read its holder record) on a multi-user host; set a private path.	path
 SYG_GATE_LOCK_HOLD_CAP_S	user	worktrees	3600	Hold-time warning cap in seconds for gate-lock (0 disables): when a verified or unverified holder record is at or past this age, waiter reports append a past-the-hold-cap warning (never signals or breaks the lock).	host
@@ -169,7 +169,7 @@ SYG_HEADLESS_OFF	internal	session	turn-shape context handoff-pick-check ask-comm
 SYG_HEADLESS_OFF_HOOKS	internal	session	blocking-question-channel-check turn-end-shape-gate promise-ledger-check queued-message-receipt bare-token-binding-reminder handoff-pick-check ask-command-echo-check ask-pretext-guard ask-pretext-reminder lesson-claim-check context-size-reminder	Internal fallback list of hooks disabled in headless runs when components.tsv cannot be read.	-
 SYG_HOOK	internal	session	unset	Internal variable holding the resolved hook script path inside run.sh.	-
 SYG_HOOK_GIT_TIMEOUT_SECONDS	user	guards	unset	Seconds (positive, at most 600) each git call in private-term-guard and session-url-gate may take; unset keeps its own 5-30 s. Also capped by the time left in the hook's budget; a call with none is recorded, not run.	-
-SYG_HOOK_TIMEOUT_SECONDS	internal	session	unset	Set by run.sh event mode for each hook: its per-hook timeout in seconds (SYG_EVENT_HOOK_TIMEOUT); private-term-guard bounds its check below it.	-
+SYG_HOOK_TIMEOUT_SECONDS	internal	session	unset	Set by run.sh event mode for each hook: its effective per-hook timeout in seconds (events.json timeout when set, else SYG_EVENT_HOOK_TIMEOUT); private-term-guard and session-url-gate bound checks below it.	-
 SYG_IN_PERSON_SECTION	user	session	In Person	Heading (without the ##) of the role file section claude-role --need --in-person writes and --json reads as .deck: what needs the owner physically present.	-
 SYG_KEYS_CREDS_CMD	internal	misc	systemd-creds	Test seam replacing the systemd-creds command in keys.	-
 SYG_KEYS_LEGACY_FILE	user	misc	unset	Optional read-only plaintext NAME=value fallback file consulted by keys get after the encrypted store.	path
@@ -231,7 +231,7 @@ SYG_PICK_CMD	user	stop-gates	unset	Single-line command a session runs as `<cmd> 
 SYG_PIN_ACTIONS_GH	internal	misc	gh	Test seam naming the gh binary pin-actions calls for commit and tag lookups.	-
 SYG_PLUGIN_MANIFEST	internal	statusline	<script_dir>/../.claude-plugin/plugin.json	Test seam overriding the plugin.json path read by statusline for the SYG version segment.	-
 SYG_PRIVATE_TERMS_FILE	user	guards	unset	Path to a local file of Python regexes, one per line, blocked from public repos by private-term-guard and pre-push; pre-push also falls back to global git config seyag.privateTermsFile.	path
-SYG_PRIVATE_TERMS_MATCH_SECONDS	user	guards	5	Matching seconds (max 3600) in private-term-guard, git pre-push, pr-open; a bad pattern blocks. The guard's whole check stops at its hook limit less 3 s (hooks.json 600 s; event mode: SYG_EVENT_HOOK_TIMEOUT, max 600).	-
+SYG_PRIVATE_TERMS_MATCH_SECONDS	user	guards	5	Matching seconds (max 3600) in private-term-guard, git pre-push, pr-open; a bad pattern blocks. The guard's whole check stops at its hook limit less 3 s (events.json 600 s; fallback SYG_EVENT_HOOK_TIMEOUT, max 600).	-
 SYG_PROFILE	user	session	full	Base component profile (full, guards, or none) before SYG_ENABLE and SYG_DISABLE are applied.	-
 SYG_PROJECT_NAMES_FILE	user	session	unset	Optional tab-separated table of folder and short name: driver-clone reads the base name and appends the lane, driver-retire reads the lane's. Unset: the role file role: field is the name; no row is written.	path
 SYG_PROSE_PICK_RE	user	stop-gates	prose:the built-in present-pick pattern in the hook	Case-insensitive Python regex replacing the per-sentence pattern of the prose-pick trigger in handoff-pick-check; an invalid regex falls back to the default.	-
