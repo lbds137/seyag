@@ -2,10 +2,11 @@
 # Fixture check for queued-message-receipt.sh — run after ANY edit to the hook.
 #
 # The hook decides from two inputs: a transcript JSONL tail and a per-session
-# state file holding the highest enqueue timestamp already reported. So each
-# case here builds a fixture transcript, points a crafted UserPromptSubmit
-# envelope at it, and asserts BOTH the banner (fire/silent) and — where it is
-# the actual subject — the state file's contents afterwards.
+# state file holding the highest delivery (`dequeue`/`remove`) timestamp
+# already reported. So each case here builds a fixture transcript, points a
+# crafted UserPromptSubmit envelope at it, and asserts BOTH the banner
+# (fire/silent) and — where it is the actual subject — the state file's
+# contents afterwards.
 #
 # Session ids are unique per case so the state files cannot collide; they are
 # removed on exit along with the fixture directory.
@@ -50,14 +51,31 @@ enqueue_line() {
         '{type: "queue-operation", operation: "enqueue", timestamp: $ts, content: $c}'
 }
 
-# A queue-operation that is NOT an enqueue.
+# A queue-operation dequeue (FIFO head delivery).
 dequeue_line() {
     jq -nc --arg ts "$1" '{type: "queue-operation", operation: "dequeue", timestamp: $ts}'
 }
 
+# A queue-operation remove (carries content and delivery reason).
+# $1 = timestamp, $2 = content, $3 = optional reason (default: absorbed_mid_turn).
+remove_line() {
+    jq -nc --arg ts "$1" --arg c "$2" --arg r "${3:-absorbed_mid_turn}" \
+        '{type: "queue-operation", operation: "remove", timestamp: $ts, content: $c, reason: $r}'
+}
+
+# A queue-operation popAll (user pull-back/cancel to editor, not delivery).
+popall_line() {
+    jq -nc --arg ts "$1" '{type: "queue-operation", operation: "popAll", timestamp: $ts}'
+}
+
+# A content-less enqueue (no .content field; still occupies a FIFO slot).
+enqueue_empty_line() {
+    jq -nc --arg ts "$1" '{type: "queue-operation", operation: "enqueue", timestamp: $ts}'
+}
+
 # Run the hook. $1 = session suffix, $2 = transcript path ("" omits the field),
 # $3 = the stdin prompt (defaults to something no fixture's content matches —
-# the hook excludes any enqueue equal to the current prompt, so a case that
+# the hook excludes any delivery equal to the current prompt, so a case that
 # wants that exclusion passes $3 explicitly).
 run_hook() {
     local session="$SESSION_PREFIX-$1" json prompt="${3:-next message}"
@@ -136,29 +154,34 @@ OLD_TS='2026-01-01T00:00:00.000Z'
 T1="$TMPDIR_PROBE/case1.jsonl"
 {
     enqueue_line '2026-08-01T10:00:00.000Z' 'first queued message'
+    dequeue_line '2026-08-01T10:00:01.000Z'
     enqueue_line '2026-08-01T11:00:00.000Z' 'second queued message'
+    dequeue_line '2026-08-01T11:00:01.000Z'
 } >"$T1"
 
 run_hook 1 "$T1"
-assert_silent "fresh session with 2 enqueues stays silent (baseline run)"
-assert_state "baseline run records the max enqueue timestamp" 1 '2026-08-01T11:00:00.000Z'
+assert_silent "fresh session with 2 delivered enqueues stays silent (baseline run)"
+assert_state "baseline run records the max delivery timestamp" 1 '2026-08-01T11:00:01.000Z'
 
 # --- 2. Same session, transcript unchanged ----------------------------------
 
 run_hook 1 "$T1"
 assert_silent "unchanged transcript on a baselined session stays silent"
 
-# --- 3. Same session, a NEWER enqueue arrives -------------------------------
+# --- 3. Same session, a NEWER delivered enqueue arrives ---------------------
 
-enqueue_line '2026-08-01T12:00:00.000Z' 'can you answer the webhook question first' >>"$T1"
+{
+    enqueue_line '2026-08-01T12:00:00.000Z' 'can you answer the webhook question first'
+    dequeue_line '2026-08-01T12:00:01.000Z'
+} >>"$T1"
 
 run_hook 1 "$T1"
-assert_fires "newer enqueue fires the banner" \
+assert_fires "newer delivered enqueue fires the banner" \
     'MID-TURN MESSAGES: 1' \
     'can you answer the webhook question first'
-assert_state "state advances to the new max timestamp" 1 '2026-08-01T12:00:00.000Z'
+assert_state "state advances to the new max delivery timestamp" 1 '2026-08-01T12:00:01.000Z'
 
-# --- 4. Five new enqueues → 3 excerpts + "and 2 more" -----------------------
+# --- 4. Five new delivered enqueues → 3 excerpts + "and 2 more" -------------
 
 T4="$TMPDIR_PROBE/case4.jsonl"
 {
@@ -167,11 +190,16 @@ T4="$TMPDIR_PROBE/case4.jsonl"
     enqueue_line '2026-08-02T10:00:02.000Z' 'message three'
     enqueue_line '2026-08-02T10:00:03.000Z' 'message four'
     enqueue_line '2026-08-02T10:00:04.000Z' 'message five'
+    dequeue_line '2026-08-02T10:00:10.000Z'
+    dequeue_line '2026-08-02T10:00:11.000Z'
+    dequeue_line '2026-08-02T10:00:12.000Z'
+    dequeue_line '2026-08-02T10:00:13.000Z'
+    dequeue_line '2026-08-02T10:00:14.000Z'
 } >"$T4"
 printf '%s\n' "$OLD_TS" >"$(state_file 4)"
 
 run_hook 4 "$T4"
-assert_fires "five new enqueues: count, first three excerpts, overflow line" \
+assert_fires "five new delivered enqueues: count, first three excerpts, overflow line" \
     'MID-TURN MESSAGES: 5' \
     'message one' 'message two' 'message three' \
     '…and 2 more'
@@ -204,12 +232,14 @@ T8="$TMPDIR_PROBE/case8.jsonl"
 {
     printf '%s\n' 'ration":"enqueue","timestamp":"2026-08-03T09:00:00.000Z","content":"half a line"}'
     enqueue_line '2026-08-03T10:00:00.000Z' 'survived the byte cut'
+    dequeue_line '2026-08-03T10:00:00.500Z'
     enqueue_line '2026-08-03T10:00:01.000Z' 'and so did this one'
+    dequeue_line '2026-08-03T10:00:01.500Z'
 } >"$T8"
 printf '%s\n' "$OLD_TS" >"$(state_file 8)"
 
 run_hook 8 "$T8"
-assert_fires "truncated leading line is skipped, valid enqueues still counted" \
+assert_fires "truncated leading line is skipped, valid delivered enqueues still counted" \
     'MID-TURN MESSAGES: 2' \
     'survived the byte cut' 'and so did this one'
 
@@ -217,7 +247,10 @@ assert_fires "truncated leading line is skipped, valid enqueues still counted" \
 
 LONG='0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789 TAIL_MARKER'
 T9="$TMPDIR_PROBE/case9.jsonl"
-enqueue_line '2026-08-04T10:00:00.000Z' "$LONG" >"$T9"
+{
+    enqueue_line '2026-08-04T10:00:00.000Z' "$LONG"
+    dequeue_line '2026-08-04T10:00:01.000Z'
+} >"$T9"
 printf '%s\n' "$OLD_TS" >"$(state_file 9)"
 
 run_hook 9 "$T9"
@@ -226,7 +259,7 @@ assert_fires "over-long content is excerpted with an ellipsis" \
     '01234567890123456789012345678901234567890123456789012345678901234567890123456789…'
 assert_absent "the excerpt drops everything past the 80-char ceiling" 'TAIL_MARKER'
 
-# --- 10. queue-operation with operation != enqueue --------------------------
+# --- 10. Orphan dequeues with no prior enqueue ------------------------------
 
 T10="$TMPDIR_PROBE/case10.jsonl"
 {
@@ -236,11 +269,12 @@ T10="$TMPDIR_PROBE/case10.jsonl"
 printf '%s\n' "$OLD_TS" >"$(state_file 10)"
 
 run_hook 10 "$T10"
-assert_silent "dequeue operations are ignored"
+assert_silent "orphan dequeue operations are ignored"
+assert_state "orphan dequeues leave state untouched" 10 "$OLD_TS"
 
 # --- 11. Monitor task-notifications are not user messages -------------------
 #
-# The dominant real-world shape: 57 of 62 enqueues in a measured window were
+# The dominant real-world shape: 57 of 62 queued items in a measured window were
 # `<task-notification>` blocks. They carry a string .content like a user
 # message does, so only the prefix separates them.
 
@@ -250,13 +284,17 @@ T11="$TMPDIR_PROBE/case11.jsonl"
 <task-id>abc123</task-id>
 <summary>Monitor event: CI checks on PR #1892</summary>
 </task-notification>'
+    dequeue_line '2026-08-06T10:00:00.100Z'
     enqueue_line '2026-08-06T10:00:01.000Z' '<task-notification>
 <task-id>def456</task-id>
 </task-notification>'
+    dequeue_line '2026-08-06T10:00:01.100Z'
     enqueue_line '2026-08-06T10:00:02.000Z' 'REAL_USER_ASK did you see my earlier question'
+    dequeue_line '2026-08-06T10:00:02.100Z'
     enqueue_line '2026-08-06T10:00:03.000Z' '<task-notification>
 <task-id>ghi789</task-id>
 </task-notification>'
+    dequeue_line '2026-08-06T10:00:03.100Z'
 } >"$T11"
 printf '%s\n' "$OLD_TS" >"$(state_file 11)"
 
@@ -266,14 +304,16 @@ assert_fires "three task-notifications + one real message: only the real one cou
     'REAL_USER_ASK did you see my earlier question'
 assert_absent "no task-notification markup reaches the banner" 'task-notification'
 assert_absent "no Monitor task id reaches the banner" 'abc123'
-assert_state "skipped task-notifications still advance the state" 11 '2026-08-06T10:00:03.000Z'
+assert_state "skipped task-notifications still advance the state" 11 '2026-08-06T10:00:03.100Z'
 
 # --- 12. Slash commands need no receipt -------------------------------------
 
 T12="$TMPDIR_PROBE/case12.jsonl"
 {
     enqueue_line '2026-08-07T10:00:00.000Z' '/compact'
+    dequeue_line '2026-08-07T10:00:00.100Z'
     enqueue_line '2026-08-07T10:00:01.000Z' 'SLASH_SIBLING a genuine ask'
+    dequeue_line '2026-08-07T10:00:01.100Z'
 } >"$T12"
 printf '%s\n' "$OLD_TS" >"$(state_file 12)"
 
@@ -285,24 +325,31 @@ assert_absent "the slash command is not excerpted" '/compact'
 
 # --- 13. The message being submitted right now ------------------------------
 #
-# An ordinary, non-mid-turn message is ALSO written as an enqueue, so whenever
-# that write lands before the hook runs the current message would otherwise
-# report itself. It is excluded by content — but it must still advance the
-# state, or it would be re-evaluated on every subsequent message forever.
+# An ordinary, non-mid-turn message is ALSO written as an enqueue + dequeue, so
+# whenever that delivery lands before the hook runs the current message would
+# otherwise report itself. It is excluded by content — but it must still
+# advance the state, or it would be re-evaluated on every subsequent message
+# forever.
 
 CURRENT='this is the message I am submitting right now'
 T13="$TMPDIR_PROBE/case13.jsonl"
-enqueue_line '2026-08-08T10:00:00.000Z' "$CURRENT" >"$T13"
+{
+    enqueue_line '2026-08-08T10:00:00.000Z' "$CURRENT"
+    dequeue_line '2026-08-08T10:00:00.013Z'
+} >"$T13"
 printf '%s\n' "$OLD_TS" >"$(state_file 13)"
 
 run_hook 13 "$T13" "$CURRENT"
-assert_silent "an enqueue equal to the current prompt does not report itself"
-assert_state "the current message still advances the state" 13 '2026-08-08T10:00:00.000Z'
+assert_silent "a delivered message equal to the current prompt does not report itself"
+assert_state "the current message still advances the state" 13 '2026-08-08T10:00:00.013Z'
 
 # The same content with surrounding whitespace on ONE side only — both sides are
 # trimmed by the same expression, so it must still match.
 T13B="$TMPDIR_PROBE/case13b.jsonl"
-enqueue_line '2026-08-08T11:00:00.000Z' "  $CURRENT  " >"$T13B"
+{
+    enqueue_line '2026-08-08T11:00:00.000Z' "  $CURRENT  "
+    dequeue_line '2026-08-08T11:00:00.013Z'
+} >"$T13B"
 printf '%s\n' "$OLD_TS" >"$(state_file 14)"
 
 run_hook 14 "$T13B" "$CURRENT"
@@ -320,12 +367,15 @@ Got it: from now on I will open terminals with konsole --new-tab.
 XS_PROMPT="$XS_HEAD $XS_TAIL"
 XS_ENQUEUED="$XS_HEAD hop-chain=\"c2abd56e9d98b2feadf64e46\" $XS_TAIL"
 T13C="$TMPDIR_PROBE/case13c.jsonl"
-enqueue_line '2026-08-08T12:00:00.000Z' "$XS_ENQUEUED" >"$T13C"
+{
+    enqueue_line '2026-08-08T12:00:00.000Z' "$XS_ENQUEUED"
+    dequeue_line '2026-08-08T12:00:00.013Z'
+} >"$T13C"
 printf '%s\n' "$OLD_TS" >"$(state_file 14c)"
 
 run_hook 14c "$T13C" "$XS_PROMPT"
 assert_silent "a cross-session message's hop-chain attribute does not defeat the prompt match"
-assert_state "the hop-chain message still advances the state" 14c '2026-08-08T12:00:00.000Z'
+assert_state "the hop-chain message still advances the state" 14c '2026-08-08T12:00:00.013Z'
 
 # Dropping the attribute must not over-match: a DIFFERENT cross-session message
 # queued before the current one still reports, and only it.
@@ -335,7 +385,9 @@ A second, genuinely mid-turn message.
 T13D="$TMPDIR_PROBE/case13d.jsonl"
 {
     enqueue_line '2026-08-08T12:00:00.000Z' "$XS_OTHER"
+    dequeue_line '2026-08-08T12:00:00.500Z'
     enqueue_line '2026-08-08T12:00:01.000Z' "$XS_ENQUEUED"
+    dequeue_line '2026-08-08T12:00:01.500Z'
 } >"$T13D"
 printf '%s\n' "$OLD_TS" >"$(state_file 14d)"
 
@@ -350,7 +402,10 @@ assert_fires "a different cross-session message still reports" 'MID-TURN MESSAGE
 # property instead of a correct-by-inspection one.
 
 T15="$TMPDIR_PROBE/case15.jsonl"
-enqueue_line '2026-08-09T10:00:00.000Z' 'traversal fixture message' >"$T15"
+{
+    enqueue_line '2026-08-09T10:00:00.000Z' 'traversal fixture message'
+    dequeue_line '2026-08-09T10:00:01.000Z'
+} >"$T15"
 
 EVIL_SESSION="../../$SESSION_PREFIX-traversal"
 SAFE_NAME="queued-receipt-state-.._.._$SESSION_PREFIX-traversal"
@@ -366,25 +421,219 @@ else
     fail=1
 fi
 
-# --- 16. A VERBATIM captured production transcript line parses ---------------
+# --- 16. A VERBATIM captured production transcript line + real-schema remove --
 #
 # Every other fixture is synthetic JSON this probe authored itself, so a real
-# schema drift (a renamed field, a shape change) would sail past them. This
-# line was captured verbatim from a live session transcript (Claude-Code-generated
-# task-notification content — no user text). It pins the REAL field set
-# (sessionId alongside the fields the hook reads); if Claude Code changes the
-# enqueue shape, this case is the one that goes red. Live-verified 2026-08-09:
-# 1,991 of 1,991 enqueue lines in the capture session carried string content.
+# schema drift (a renamed field, a shape change) would sail past them. The
+# enqueue line was captured verbatim from a live session transcript
+# (Claude-Code-generated task-notification content — no user text), paired here
+# with a real-schema `remove` line carrying sessionId, commandUuid, deliveryId,
+# and reason. If Claude Code changes the queue-operation shape, this case is
+# the one that goes red.
 
 T16="$TMPDIR_PROBE/case16.jsonl"
 cat >"$T16" <<'REALLINE'
 {"type":"queue-operation","operation":"enqueue","timestamp":"2026-08-01T17:44:16.516Z","sessionId":"3f50da50-2ed0-4de4-9829-b38a45f944f3","content":"<task-notification>\n<task-id>btdowilck</task-id>\n<summary>Monitor event: \"CI checks on PR #1892 (code-span discriminator family)\"</summary>"}
+{"type":"queue-operation","operation":"remove","timestamp":"2026-08-01T17:44:17.002Z","sessionId":"3f50da50-2ed0-4de4-9829-b38a45f944f3","commandUuid":"11111111-2222-4333-8444-555555555555","deliveryId":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","reason":"absorbed_mid_turn","content":"<task-notification>\n<task-id>btdowilck</task-id>\n<summary>Monitor event: \"CI checks on PR #1892 (code-span discriminator family)\"</summary>"}
 REALLINE
 printf '%s\n' "$OLD_TS" >"$(state_file 16)"
 
 run_hook 16 "$T16"
-assert_silent "a verbatim real transcript enqueue parses and classifies (task-notification → skip)"
-assert_state "the real line's timestamp advances the state (schema fields all read)" 16 '2026-08-01T17:44:16.516Z'
+assert_silent "a verbatim real transcript enqueue + remove parses and classifies (task-notification → skip)"
+assert_state "the real delivery timestamp advances the state (schema fields all read)" 16 '2026-08-01T17:44:17.002Z'
+
+# --- 17. Undelivered user message stays silent when peer remove fires --------
+#
+# User message M1 (>80 chars with END_OF_ASK tail marker) is still queued (not
+# yet dequeued) when a peer message P1 is enqueued and immediately absorbed via
+# `remove` (reason: absorbed_mid_turn), triggering UserPromptSubmit with
+# prompt=P1. M1 MUST NOT leak a truncated excerpt while still pending, and
+# state MUST NOT advance past M1's future dequeue. Once M1 is later dequeued,
+# the next unrelated prompt reports ONLY M1 with its 80-char excerpt.
+
+M1_LONG='PENDING_USER_M1 please check the deployment logs and verify every rollout metric across regions END_OF_ASK'
+PEER_P1_HEAD='<cross-session-message from="uds:/run/user/1000/cc-socks/999001.sock"'
+PEER_P1_TAIL='from-name="Peer worker" from-mode="prompting">
+Build finished cleanly.
+</cross-session-message>'
+PEER_P1="$PEER_P1_HEAD $PEER_P1_TAIL"
+PEER_P1_ENQUEUED="$PEER_P1_HEAD hop-chain=\"a1b2c3d4e5f6a1b2c3d4e5f6\" $PEER_P1_TAIL"
+T17="$TMPDIR_PROBE/case17.jsonl"
+{
+    enqueue_line '2026-08-10T10:00:00.000Z' "$M1_LONG"
+    enqueue_line '2026-08-10T10:00:01.000Z' "$PEER_P1_ENQUEUED"
+    remove_line '2026-08-10T10:00:02.000Z' "$PEER_P1" 'absorbed_mid_turn'
+} >"$T17"
+printf '%s\n' "$OLD_TS" >"$(state_file 17)"
+
+run_hook 17 "$T17" "$PEER_P1"
+assert_silent "Case 17a: undelivered user M1 stays silent when absorbed peer P1 triggers hook"
+assert_state "Case 17a: state records P1 delivery ts (before M1 future dequeue)" 17 '2026-08-10T10:00:02.000Z'
+
+dequeue_line '2026-08-10T10:00:05.000Z' >>"$T17"
+run_hook 17 "$T17" 'unrelated follow-up prompt'
+assert_fires "Case 17b: once M1 is dequeued, next prompt reports M1 with 80-char excerpt" \
+    'MID-TURN MESSAGES: 1' \
+    'PENDING_USER_M1 please check the deployment logs and verify every rollout metric…'
+assert_absent "Case 17b: excerpt drops tail marker past 80-char ceiling" 'END_OF_ASK'
+assert_absent "Case 17b: previously absorbed peer P1 is not re-reported" 'Build finished cleanly.'
+assert_state "Case 17b: state advances to M1 dequeue timestamp" 17 '2026-08-10T10:00:05.000Z'
+
+# --- 18. Peer inject before remove flushes stays silent, state unchanged ----
+
+PEER_P2='<cross-session-message from="uds:/run/user/1000/cc-socks/999002.sock" from-name="Peer worker" from-mode="prompting">
+Sync check ready.
+</cross-session-message>'
+T18="$TMPDIR_PROBE/case18.jsonl"
+{
+    enqueue_line '2026-08-11T10:00:00.000Z' 'UNDELIVERED_USER_MSG hold until dequeued'
+    enqueue_line '2026-08-11T10:00:01.000Z' "$PEER_P2"
+} >"$T18"
+printf '%s\n' "$OLD_TS" >"$(state_file 18)"
+
+run_hook 18 "$T18" "$PEER_P2"
+assert_silent "Case 18: peer inject before remove flushes stays silent"
+assert_state "Case 18: state stays unchanged when nothing has been delivered yet" 18 "$OLD_TS"
+
+# --- 19. Out-of-order remove delivers M2 while M1 stays pending -------------
+
+T19="$TMPDIR_PROBE/case19.jsonl"
+{
+    enqueue_line '2026-08-12T10:00:00.000Z' 'OUT_OF_ORDER_M1 stays queued first'
+    enqueue_line '2026-08-12T10:00:01.000Z' 'OUT_OF_ORDER_M2 delivered early via remove'
+    remove_line '2026-08-12T10:00:02.000Z' 'OUT_OF_ORDER_M2 delivered early via remove' 'delivered_to_agent'
+} >"$T19"
+printf '%s\n' "$OLD_TS" >"$(state_file 19)"
+
+run_hook 19 "$T19" 'unrelated prompt one'
+assert_fires "Case 19a: out-of-order remove delivers ONLY M2 while M1 stays pending" \
+    'MID-TURN MESSAGES: 1' \
+    'OUT_OF_ORDER_M2 delivered early via remove'
+assert_absent "Case 19a: still-pending M1 is not reported" 'OUT_OF_ORDER_M1'
+assert_state "Case 19a: state advances to M2 remove timestamp" 19 '2026-08-12T10:00:02.000Z'
+
+dequeue_line '2026-08-12T10:00:05.000Z' >>"$T19"
+run_hook 19 "$T19" 'unrelated prompt two'
+assert_fires "Case 19b: later dequeue delivers ONLY M1" \
+    'MID-TURN MESSAGES: 1' \
+    'OUT_OF_ORDER_M1 stays queued first'
+assert_absent "Case 19b: already-reported M2 is not re-reported" 'OUT_OF_ORDER_M2'
+assert_state "Case 19b: state advances to M1 dequeue timestamp" 19 '2026-08-12T10:00:05.000Z'
+
+# --- 20. popAll clears pending M1 without reporting -------------------------
+
+T20="$TMPDIR_PROBE/case20.jsonl"
+{
+    enqueue_line '2026-08-13T10:00:00.000Z' 'POPALL_CANCELLED_M1 pulled back to input box'
+    popall_line '2026-08-13T10:00:01.000Z'
+} >"$T20"
+printf '%s\n' "$OLD_TS" >"$(state_file 20)"
+
+run_hook 20 "$T20" 'unrelated prompt one'
+assert_silent "Case 20a: popAll clears pending M1 without reporting"
+assert_state "Case 20a: popAll leaves state unchanged" 20 "$OLD_TS"
+
+{
+    enqueue_line '2026-08-13T10:00:05.000Z' 'POPALL_AFTER_M2 genuine message'
+    dequeue_line '2026-08-13T10:00:06.000Z'
+} >>"$T20"
+run_hook 20 "$T20" 'unrelated prompt two'
+assert_fires "Case 20b: subsequent enqueue + dequeue fires ONLY M2" \
+    'MID-TURN MESSAGES: 1' \
+    'POPALL_AFTER_M2 genuine message'
+assert_absent "Case 20b: cancelled M1 is never reported" 'POPALL_CANCELLED_M1'
+assert_state "Case 20b: state advances to M2 dequeue timestamp" 20 '2026-08-13T10:00:06.000Z'
+
+# --- 21. Content-less enqueue preserves FIFO alignment ----------------------
+
+T21="$TMPDIR_PROBE/case21.jsonl"
+{
+    enqueue_empty_line '2026-08-14T10:00:00.000Z'
+    enqueue_line '2026-08-14T10:00:01.000Z' 'AFTER_PLACEHOLDER_M1 real user ask'
+    dequeue_line '2026-08-14T10:00:02.000Z'
+} >"$T21"
+printf '%s\n' "$OLD_TS" >"$(state_file 21)"
+
+run_hook 21 "$T21" 'unrelated prompt one'
+assert_silent "Case 21a: first dequeue pops content-less placeholder while M1 stays pending"
+assert_state "Case 21a: state advances to placeholder dequeue timestamp" 21 '2026-08-14T10:00:02.000Z'
+
+dequeue_line '2026-08-14T10:00:05.000Z' >>"$T21"
+run_hook 21 "$T21" 'unrelated prompt two'
+assert_fires "Case 21b: second dequeue delivers M1" \
+    'MID-TURN MESSAGES: 1' \
+    'AFTER_PLACEHOLDER_M1 real user ask'
+assert_state "Case 21b: state advances to M1 dequeue timestamp" 21 '2026-08-14T10:00:05.000Z'
+
+# --- 22. Unmatched remove (enqueue scrolled off tail) + subsequent dequeue --
+
+T22="$TMPDIR_PROBE/case22.jsonl"
+{
+    remove_line '2026-08-15T10:00:00.000Z' 'SCROLLED_OFF_M1 delivered without prior enqueue' 'absorbed_mid_turn'
+    enqueue_line '2026-08-15T10:00:01.000Z' 'FOLLOWUP_M2 normal enqueue and dequeue'
+    dequeue_line '2026-08-15T10:00:02.000Z'
+} >"$T22"
+printf '%s\n' "$OLD_TS" >"$(state_file 22)"
+
+run_hook 22 "$T22" 'unrelated prompt'
+assert_fires "Case 22: unmatched remove + subsequent enqueue/dequeue both fire" \
+    'MID-TURN MESSAGES: 2' \
+    'SCROLLED_OFF_M1 delivered without prior enqueue' \
+    'FOLLOWUP_M2 normal enqueue and dequeue'
+assert_state "Case 22: state advances to final dequeue timestamp" 22 '2026-08-15T10:00:02.000Z'
+
+# --- 23. hop-chain peer enqueued BEFORE user M1, stripped remove splices it --
+
+PEER_H_HEAD='<cross-session-message from="uds:/run/user/1000/cc-socks/999023.sock"'
+PEER_H_TAIL='from-name="Peer relay" from-mode="prompting">
+PEER_H_BODY relay sync complete.
+</cross-session-message>'
+PEER_H_PROMPT="$PEER_H_HEAD $PEER_H_TAIL"
+PEER_H_ENQUEUED="$PEER_H_HEAD hop-chain=\"deadbeef0123456789abcdef\" $PEER_H_TAIL"
+T23="$TMPDIR_PROBE/case23.jsonl"
+{
+    enqueue_line '2026-08-16T10:00:00.000Z' "$PEER_H_ENQUEUED"
+    enqueue_line '2026-08-16T10:00:01.000Z' 'HOP_CHAIN_AFTER_USERM pending behind peer'
+    remove_line '2026-08-16T10:00:02.000Z' "$PEER_H_PROMPT" 'absorbed_mid_turn'
+} >"$T23"
+printf '%s\n' "$OLD_TS" >"$(state_file 23)"
+
+run_hook 23 "$T23" "$PEER_H_PROMPT"
+assert_silent "Case 23a: stripped remove matches hop-chain enqueue while user M1 stays pending"
+assert_state "Case 23a: state advances to peer remove timestamp" 23 '2026-08-16T10:00:02.000Z'
+
+dequeue_line '2026-08-16T10:00:05.000Z' >>"$T23"
+run_hook 23 "$T23" 'unrelated next'
+assert_fires "Case 23b: subsequent dequeue pops user M1 (hop-chain peer was spliced out)" \
+    'MID-TURN MESSAGES: 1' \
+    'HOP_CHAIN_AFTER_USERM pending behind peer'
+assert_absent "Case 23b: spliced hop-chain peer text does not leak on dequeue" 'PEER_H_BODY'
+assert_state "Case 23b: state advances to user M1 dequeue timestamp" 23 '2026-08-16T10:00:05.000Z'
+
+# --- 24. remove null-placeholder fallback splices content-less enqueue -------
+
+T24="$TMPDIR_PROBE/case24.jsonl"
+{
+    enqueue_empty_line '2026-08-17T10:00:00.000Z'
+    enqueue_line '2026-08-17T10:00:01.000Z' 'NULL_FALLBACK_M1 stays queued behind placeholder'
+    remove_line '2026-08-17T10:00:02.000Z' 'PLACEHOLDER_ABSORBED_BODY' 'absorbed_mid_turn'
+} >"$T24"
+printf '%s\n' "$OLD_TS" >"$(state_file 24)"
+
+run_hook 24 "$T24" 'unrelated prompt one'
+assert_fires "Case 24a: remove splices null placeholder and fires absorbed body" \
+    'MID-TURN MESSAGES: 1' \
+    'PLACEHOLDER_ABSORBED_BODY'
+assert_absent "Case 24a: user M1 behind placeholder stays pending" 'NULL_FALLBACK_M1'
+assert_state "Case 24a: state advances to remove timestamp" 24 '2026-08-17T10:00:02.000Z'
+
+dequeue_line '2026-08-17T10:00:05.000Z' >>"$T24"
+run_hook 24 "$T24" 'unrelated prompt two'
+assert_fires "Case 24b: subsequent dequeue delivers M1 (placeholder already spliced)" \
+    'MID-TURN MESSAGES: 1' \
+    'NULL_FALLBACK_M1 stays queued behind placeholder'
+assert_absent "Case 24b: already-reported absorbed body is not re-reported" 'PLACEHOLDER_ABSORBED_BODY'
+assert_state "Case 24b: state advances to M1 dequeue timestamp" 24 '2026-08-17T10:00:05.000Z'
 
 [ "$fail" = 0 ] && echo "ALL PASS" || {
     echo "FAILURES"
