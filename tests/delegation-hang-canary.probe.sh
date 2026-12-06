@@ -2,17 +2,20 @@
 # Hermetic probe for the delegation skill's hang-canary wrapper recipe.
 # Extracts the FIRST ```bash fence of SKILL.md's "### Hang canaries" section
 # and pins:
-#   - structure: the block uses job control (set -m), process-group SIGKILL
-#     (kill -KILL -- -$p), timer process-group teardown (kill -- -$w and
-#     wait $w), and timer stdio redirection (</dev/null >/dev/null 2>&1), and
-#     never uses timeout -s KILL or timeout -k;
+#   - structure: the block uses job control (set -m), runner stdin redirection
+#     ("$@" </dev/null &), process-group SIGKILL (kill -KILL -- -$p), timer
+#     process-group teardown (kill -- -$w and wait $w), and timer stdio
+#     redirection (</dev/null >/dev/null 2>&1), and never uses timeout -s KILL
+#     or timeout -k;
 #   - prose: the extracted section names this probe, warns against timeout -s
 #     KILL and timeout -k, and documents the process-group detachment caveat;
-#   - behavior: normal pass (rc 0) and fail (rc 1) return immediately without
-#     waiting on the timer, hang cases with TERM-ignoring busy-looping children
-#     (both TERM-ignoring parent and TERM-exiting parent) exit 137 with zero
-#     surviving children and no "No such process" stderr noise, and runner
-#     arguments with spaces and globs are preserved intact.
+#   - behavior: normal pass (rc 0, with case 1e verifying the timer sleep PID
+#     is gone) and fail (rc 1) return immediately without waiting on the timer,
+#     cases 3 and 4 pin both regression shapes from the rejected timeout -k
+#     failure (TERM-ignoring parent vs TERM-exiting parent, each with a
+#     TERM-ignoring busy-looping child) exiting 137 with zero surviving
+#     children and no "No such process" stderr noise, and runner arguments
+#     with spaces and globs are preserved intact.
 # Usage: tests/delegation-hang-canary.probe.sh   (from anywhere)
 set -uo pipefail
 
@@ -67,6 +70,10 @@ fi
 grep -qF 'set -m' <<<"$block" \
   && ok "structure: block enables job control (set -m)" \
   || bad "structure: block lacks 'set -m'"
+
+grep -qF '"$@" </dev/null &' <<<"$block" \
+  && ok "structure: block redirects runner stdin from /dev/null (\"\$@\" </dev/null &)" \
+  || bad "structure: block lacks '\"\$@\" </dev/null &'"
 
 grep -qF 'kill -KILL -- -$p' <<<"$block" \
   && ok "structure: block signals runner process group (kill -KILL -- -\$p)" \
@@ -144,7 +151,8 @@ run_wrapper_pipe() {
   ELAPSED=$SECONDS
   ERR=$(cat "$TMP/stderr")
 }
-non_job_err() { printf '%s\n' "$1" | grep -Ev '^$|^\[[0-9]+\][+-]?[[:space:]]+(Done|Exit [0-9]+)[[:space:]]' || true; }
+# Bash 5.2 under `set -m` emits job-status lines (e.g. `[1]- Done ...`) on stderr.
+non_job_err() { printf '%s\n' "$1" | grep -Ev '^$|^\[[0-9]+\][+-]?[[:space:]]+(Done|Exit [0-9]+|Terminated|Killed)[[:space:]]' || true; }
 
 # Capture stdout to a file for hang cases so a broken mutant cannot block
 # command substitution forever; child survival is checked directly via pid_gone.

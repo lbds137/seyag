@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Hermetic probe for the delegation skill's step-0 worktree-guard block.
+# Hermetic probe for the delegation skill's step-0 worktree-guard block
+# ("## Worktree contract") and manual Transfer fallback block
+# ("## When the worker reports" -> "**Transfer**").
 # Extracts the FIRST ```bash fence of SKILL.md's "## Worktree contract" section
 # and pins:
 #   - structure: the block carries a WT= line and a CONDITIONAL guard
@@ -19,6 +21,13 @@
 #   - prose: the extracted section says a worker never creates the worktree
 #     and names this probe, and the file carries no copy of the OLD
 #     "pwd | grep -q" guard.
+# Also extracts the FIRST ```bash fence after "**Transfer**" inside
+# "## When the worker reports" and pins:
+#   - T1 clean modify+new+delete transfer (byte-identical), T2 worker committed,
+#     T3 empty patch, T4 main moved off base, T5 detached main, T6 dirty main
+#     (unstaged edit and untracked file), T7/T8/T9 failing git log, git status,
+#     and git rev-parse under both default bash and set -euo pipefail (must
+#     stop, never pass vacuously), plus a prose pin naming this probe.
 # Usage: tests/delegation-step0.probe.sh   (from anywhere)
 set -uo pipefail
 
@@ -517,6 +526,278 @@ if grep -Fq "pwd | grep -q" "$SKILL"; then
 else
   ok "prose: OLD guard token 'pwd | grep -q' gone (file-wide)"
 fi
+
+# --- manual Transfer fallback block ("## When the worker reports" -> "**Transfer**") ---
+reports_section=$(awk '/^## When the worker reports$/{f=1; next} /^## /{f=0} f' "$SKILL")
+[ -n "$reports_section" ] \
+  || { bad "transfer extraction: no '## When the worker reports' section in SKILL.md"; exit 1; }
+
+transfer_para=$(printf '%s\n' "$reports_section" | awk '/^\*\*Transfer\*\*/{f=1} f{print; if (/^```bash$/) exit}')
+transfer_block=$(printf '%s\n' "$reports_section" | awk '/^\*\*Transfer\*\*/{s=1; next} s && /^```bash$/{f=1; next} f && /^```$/{exit} f')
+[ -n "$transfer_block" ] \
+  || { bad "transfer extraction: no bash fence after '**Transfer**' in '## When the worker reports'"; exit 1; }
+
+printf '%s\n' "$transfer_block" > "$TMP/transfer-block.sh"
+
+# positive controls for Transfer fallback extraction
+if grep -qF 'git -C "$WT" log --oneline "$BASE..HEAD"' <<<"$transfer_block" \
+   && grep -qF 'byte-identical' <<<"$transfer_block"; then
+  ok "transfer positive controls: extracted block holds Transfer fallback (git log + byte-identical)"
+else
+  bad "transfer positive controls: extraction broke - block lacks 'git -C \"\$WT\" log --oneline \"\$BASE..HEAD\"' or 'byte-identical'"
+  exit 1
+fi
+
+# Git shim for T7/T8/T9: parses leading options (including -C <dir>) before
+# inspecting the git subcommand, and exits 128 when it matches FAIL_SUBCMD.
+mkdir -p "$TMP/shim-tf"
+cat > "$TMP/shim-tf/git" <<'EOF'
+#!/usr/bin/env bash
+args=("$@")
+i=0
+while [ "$i" -lt "${#args[@]}" ]; do
+  case "${args[$i]}" in
+    -C|-c|--git-dir|--work-tree)
+      i=$((i + 2))
+      ;;
+    -*)
+      i=$((i + 1))
+      ;;
+    *)
+      if [ "${args[$i]}" = "${FAIL_SUBCMD:-}" ]; then
+        exit 128
+      fi
+      break
+      ;;
+  esac
+done
+exec "$REAL_GIT" "$@"
+EOF
+chmod +x "$TMP/shim-tf/git"
+
+TF_MAIN=""
+TF_WT=""
+TF_BASE=""
+TF_PATCH=""
+make_tf_fixture() {
+  local name=$1
+  TF_MAIN="$TMP/tf-$name/main"
+  TF_WT="$TF_MAIN/.claude/worktrees/unit"
+  TF_PATCH="$TMP/tf-$name/unit.patch"
+  init_repo "$TF_MAIN"
+  printf 'keep\n' > "$TF_MAIN/keep.txt"
+  printf 'before\n' > "$TF_MAIN/mod.txt"
+  printf 'gone\n' > "$TF_MAIN/del.txt"
+  git -C "$TF_MAIN" add -A && git -C "$TF_MAIN" commit -q -m "tf base commit"
+  TF_BASE=$(git -C "$TF_MAIN" rev-parse HEAD)
+  printf '.claude/worktrees/\n' >> "$TF_MAIN/.git/info/exclude"
+  mkdir -p "$TF_MAIN/.claude/worktrees"
+  git -C "$TF_MAIN" worktree add -q -b worktree-agent-unit "$TF_WT" "$TF_BASE"
+}
+
+apply_sample_edits() {
+  local wt=$1
+  printf 'after\n' > "$wt/mod.txt"
+  printf 'brand new\n' > "$wt/new.txt"
+  rm "$wt/del.txt"
+}
+
+run_transfer() {
+  local main_dir=$1 wt_dir=$2 base_sha=$3 patch_file=$4 mode=${5:-default} fail_subcmd=${6:-}
+  sed -e "s|^WT=.*|WT='$wt_dir'; BASE='$base_sha'; PATCH='$patch_file'|" \
+    "$TMP/transfer-block.sh" > "$TMP/transfer-run.sh"
+  if [ -n "$fail_subcmd" ]; then
+    if [ "$mode" = "strict" ]; then
+      OUT=$(cd "$main_dir" && REAL_GIT="$REAL_GIT" FAIL_SUBCMD="$fail_subcmd" PATH="$TMP/shim-tf:$PATH" bash -euo pipefail "$TMP/transfer-run.sh" 2>&1)
+    else
+      OUT=$(cd "$main_dir" && REAL_GIT="$REAL_GIT" FAIL_SUBCMD="$fail_subcmd" PATH="$TMP/shim-tf:$PATH" bash "$TMP/transfer-run.sh" 2>&1)
+    fi
+  else
+    if [ "$mode" = "strict" ]; then
+      OUT=$(cd "$main_dir" && bash -euo pipefail "$TMP/transfer-run.sh" 2>&1)
+    else
+      OUT=$(cd "$main_dir" && bash "$TMP/transfer-run.sh" 2>&1)
+    fi
+  fi
+  RC=$?
+}
+
+# --- T1. clean modify + new + delete transfer -----------------------------------------------
+make_tf_fixture t1
+apply_sample_edits "$TF_WT"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH"
+[ "$RC" = 0 ] \
+  && ok "case T1a: clean modify+new+delete transfer exits 0" \
+  || bad "case T1a: clean transfer failed (rc=$RC, out=$OUT)"
+grep -qF 'byte-identical' <<<"$OUT" \
+  && ok "case T1b: clean transfer prints 'byte-identical'" \
+  || bad "case T1b: output lacks 'byte-identical': $OUT"
+if [ "$(cat "$TF_MAIN/mod.txt")" = "after" ] \
+   && [ "$(cat "$TF_MAIN/new.txt")" = "brand new" ] \
+   && [ ! -e "$TF_MAIN/del.txt" ] \
+   && diff -u \
+        <(git -C "$TF_WT" diff --cached --binary --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/) \
+        <(git -C "$TF_MAIN" diff --cached --binary --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/) \
+        >/dev/null; then
+  ok "case T1c: main staged diff and working files match worktree"
+else
+  bad "case T1c: main staged changes do not match worktree"
+fi
+
+# --- T2. worker committed -------------------------------------------------------------------
+make_tf_fixture t2
+apply_sample_edits "$TF_WT"
+git -C "$TF_WT" add -A && git -C "$TF_WT" commit -q -m "worker commit"
+printf 'extra edit\n' >> "$TF_WT/keep.txt"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH"
+[ "$RC" != 0 ] \
+  && ok "case T2a: worker committed stops (rc=$RC)" \
+  || bad "case T2a: worker committed PASSED (rc=0, out=$OUT)"
+grep -qF 'STOP: worker committed' <<<"$OUT" \
+  && ok "case T2b: output carries 'STOP: worker committed'" \
+  || bad "case T2b: output lacks 'STOP: worker committed': $OUT"
+clean_tree "$TF_MAIN" "case T2c"
+
+# --- T3. empty patch (no edits in WT) -------------------------------------------------------
+make_tf_fixture t3
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH"
+[ "$RC" != 0 ] \
+  && ok "case T3a: empty patch stops (rc=$RC)" \
+  || bad "case T3a: empty patch PASSED (rc=0, out=$OUT)"
+grep -qF 'STOP: empty patch' <<<"$OUT" \
+  && ok "case T3b: output carries 'STOP: empty patch'" \
+  || bad "case T3b: output lacks 'STOP: empty patch': $OUT"
+clean_tree "$TF_MAIN" "case T3c"
+
+# --- T4. main moved off BASE ----------------------------------------------------------------
+make_tf_fixture t4
+apply_sample_edits "$TF_WT"
+printf 'moved\n' > "$TF_MAIN/moved.txt"
+git -C "$TF_MAIN" add -A && git -C "$TF_MAIN" commit -q -m "main moved"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH"
+[ "$RC" != 0 ] \
+  && ok "case T4a: main moved off base stops (rc=$RC)" \
+  || bad "case T4a: main moved off base PASSED (rc=0, out=$OUT)"
+grep -qF 'STOP: main moved off base' <<<"$OUT" \
+  && ok "case T4b: output carries 'STOP: main moved off base'" \
+  || bad "case T4b: output lacks 'STOP: main moved off base': $OUT"
+clean_tree "$TF_MAIN" "case T4c"
+
+# --- T5. detached main ----------------------------------------------------------------------
+make_tf_fixture t5
+apply_sample_edits "$TF_WT"
+git -C "$TF_MAIN" checkout -q --detach "$TF_BASE"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH"
+[ "$RC" != 0 ] \
+  && ok "case T5a: detached main stops (rc=$RC)" \
+  || bad "case T5a: detached main PASSED (rc=0, out=$OUT)"
+grep -qF 'STOP: main is detached' <<<"$OUT" \
+  && ok "case T5b: output carries 'STOP: main is detached'" \
+  || bad "case T5b: output lacks 'STOP: main is detached': $OUT"
+clean_tree "$TF_MAIN" "case T5c"
+
+# --- T6. dirty main (unstaged edit, and separately untracked file) --------------------------
+make_tf_fixture t6a
+apply_sample_edits "$TF_WT"
+printf 'dirty\n' >> "$TF_MAIN/keep.txt"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH"
+[ "$RC" != 0 ] \
+  && ok "case T6a: dirty main (unstaged edit) stops (rc=$RC)" \
+  || bad "case T6a: dirty main (unstaged edit) PASSED (rc=0, out=$OUT)"
+grep -qF 'STOP: main tree not clean' <<<"$OUT" \
+  && ok "case T6b: unstaged-edit output carries 'STOP: main tree not clean'" \
+  || bad "case T6b: unstaged-edit output lacks 'STOP: main tree not clean': $OUT"
+[ ! -e "$TF_MAIN/new.txt" ] \
+  && ok "case T6c: unstaged-edit main did not apply patch" \
+  || bad "case T6c: patch was applied to dirty main (unstaged edit)"
+
+make_tf_fixture t6b
+apply_sample_edits "$TF_WT"
+printf 'stray\n' > "$TF_MAIN/untracked.txt"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH"
+[ "$RC" != 0 ] \
+  && ok "case T6d: dirty main (untracked file) stops (rc=$RC)" \
+  || bad "case T6d: dirty main (untracked file) PASSED (rc=0, out=$OUT)"
+grep -qF 'STOP: main tree not clean' <<<"$OUT" \
+  && ok "case T6e: untracked-file output carries 'STOP: main tree not clean'" \
+  || bad "case T6e: untracked-file output lacks 'STOP: main tree not clean': $OUT"
+[ ! -e "$TF_MAIN/new.txt" ] \
+  && ok "case T6f: untracked-file main did not apply patch" \
+  || bad "case T6f: patch was applied to dirty main (untracked file)"
+
+# --- T7. failing git log must NOT pass vacuously (default bash + set -euo pipefail) ---------
+make_tf_fixture t7d
+apply_sample_edits "$TF_WT"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH" default log
+[ "$RC" != 0 ] \
+  && ok "case T7a: failing git log stops under default bash (rc=$RC)" \
+  || bad "case T7a: failing git log PASSED vacuously under default bash (rc=0, out=$OUT)"
+grep -qF 'STOP: worker committed' <<<"$OUT" \
+  && ok "case T7b: failing git log prints 'STOP: worker committed' under default bash" \
+  || bad "case T7b: failing git log lacks 'STOP: worker committed' under default bash: $OUT"
+clean_tree "$TF_MAIN" "case T7c"
+
+make_tf_fixture t7s
+apply_sample_edits "$TF_WT"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH" strict log
+[ "$RC" != 0 ] \
+  && ok "case T7d: failing git log stops under set -euo pipefail (rc=$RC)" \
+  || bad "case T7d: failing git log PASSED vacuously under set -euo pipefail (rc=0, out=$OUT)"
+grep -qF 'STOP: worker committed' <<<"$OUT" \
+  && ok "case T7e: failing git log prints 'STOP: worker committed' under set -euo pipefail" \
+  || bad "case T7e: failing git log lacks 'STOP: worker committed' under set -euo pipefail: $OUT"
+clean_tree "$TF_MAIN" "case T7f"
+
+# --- T8. failing git status must NOT pass vacuously (default bash + set -euo pipefail) ------
+make_tf_fixture t8d
+apply_sample_edits "$TF_WT"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH" default status
+[ "$RC" != 0 ] \
+  && ok "case T8a: failing git status stops under default bash (rc=$RC)" \
+  || bad "case T8a: failing git status PASSED vacuously under default bash (rc=0, out=$OUT)"
+grep -qF 'STOP: main tree not clean' <<<"$OUT" \
+  && ok "case T8b: failing git status prints 'STOP: main tree not clean' under default bash" \
+  || bad "case T8b: failing git status lacks 'STOP: main tree not clean' under default bash: $OUT"
+clean_tree "$TF_MAIN" "case T8c"
+
+make_tf_fixture t8s
+apply_sample_edits "$TF_WT"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH" strict status
+[ "$RC" != 0 ] \
+  && ok "case T8d: failing git status stops under set -euo pipefail (rc=$RC)" \
+  || bad "case T8d: failing git status PASSED vacuously under set -euo pipefail (rc=0, out=$OUT)"
+grep -qF 'STOP: main tree not clean' <<<"$OUT" \
+  && ok "case T8e: failing git status prints 'STOP: main tree not clean' under set -euo pipefail" \
+  || bad "case T8e: failing git status lacks 'STOP: main tree not clean' under set -euo pipefail: $OUT"
+clean_tree "$TF_MAIN" "case T8f"
+
+# --- T9. failing git rev-parse must NOT pass vacuously (default bash + set -euo pipefail) ---
+make_tf_fixture t9d
+apply_sample_edits "$TF_WT"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH" default rev-parse
+[ "$RC" != 0 ] \
+  && ok "case T9a: failing git rev-parse stops under default bash (rc=$RC)" \
+  || bad "case T9a: failing git rev-parse PASSED vacuously under default bash (rc=0, out=$OUT)"
+grep -qF 'STOP: main moved off base' <<<"$OUT" \
+  && ok "case T9b: failing git rev-parse prints 'STOP: main moved off base' under default bash" \
+  || bad "case T9b: failing git rev-parse lacks 'STOP: main moved off base' under default bash: $OUT"
+clean_tree "$TF_MAIN" "case T9c"
+
+make_tf_fixture t9s
+apply_sample_edits "$TF_WT"
+run_transfer "$TF_MAIN" "$TF_WT" "$TF_BASE" "$TF_PATCH" strict rev-parse
+[ "$RC" != 0 ] \
+  && ok "case T9d: failing git rev-parse stops under set -euo pipefail (rc=$RC)" \
+  || bad "case T9d: failing git rev-parse PASSED vacuously under set -euo pipefail (rc=0, out=$OUT)"
+grep -qF 'STOP: main moved off base' <<<"$OUT" \
+  && ok "case T9e: failing git rev-parse prints 'STOP: main moved off base' under set -euo pipefail" \
+  || bad "case T9e: failing git rev-parse lacks 'STOP: main moved off base' under set -euo pipefail: $OUT"
+clean_tree "$TF_MAIN" "case T9f"
+
+# --- prose pin on the Transfer paragraph ----------------------------------------------------
+grep -qF 'tests/delegation-step0.probe.sh' <<<"$transfer_para" \
+  && ok "transfer prose: Transfer paragraph cites tests/delegation-step0.probe.sh" \
+  || bad "transfer prose: Transfer paragraph does not cite tests/delegation-step0.probe.sh"
 
 echo ""
 if [ "$fail" -eq 0 ]; then
