@@ -229,8 +229,8 @@ run_hook refresh "$T"
 assert_fires "banner names the handoff (Handoff/Next)" "Handoff/Next"
 assert_fires "banner asks for the pick with its reason" "name the
 pick and its reason: /clear (next unit unrelated), /compact (it continues
-this thread) or keep (her next message is due within the hour, so the
-cache is warm)."
+this thread) or keep (the owner's next message is due within the hour, so
+the cache is warm)."
 
 # ---- Case 14: SYG_CONTEXT_THRESHOLD lowers the threshold ----------------
 T="$TMPDIR_PROBE/envthr.jsonl"
