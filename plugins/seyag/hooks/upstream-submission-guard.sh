@@ -4,9 +4,9 @@
 # close/reopen, or a write via `gh api`) to a repo the owner does not own,
 # until the project's
 # stance on AI-assisted contributions has been checked. The owner's standing
-# rule (shared memory, "Upstream AI stance first") is to check a project's
-# stance on AI-assisted work before any upstream PR, issue or advisory; this
-# hook makes that check structural instead of relying on remembering it.
+# rule is to check a project's stance on AI-assisted work before any upstream
+# PR, issue or advisory; this hook makes that check structural instead of
+# relying on remembering it.
 #
 # WHAT COUNTS AS A SUBMISSION (after `unwrap_runners` strips assignments and
 # runner prefixes so argv[0] is the real program):
@@ -327,8 +327,13 @@ Before anything goes upstream, check the project's stance on AI-assisted work:
   discussions for "AI".
 - Hostile to AI contributions: don't submit. Tell the owner it was skipped
   and why. Never suggest the owner reword or re-file it as their own work.
+  A private critical-security report is the ONLY upstream contact: do not
+  park "upstreamable later" deferred items — rule them out citing the stance.
 - A security vulnerability is the exception: draft a PRIVATE report, openly
-  labelled as AI-found, and bring it to the owner to decide and file.
+  labelled as AI-found, and bring it to the owner to decide and approve.
+- Filing an approved draft: once the owner has approved a specific draft, the
+  agent may file that exact draft for them (e.g. via a browser tool); filing
+  replaces only the click, never the approval.
 EOF
         printf 'Preflight: bash %s --check [<owner/repo>] before composing the publish command.\n' "${BASH_SOURCE[0]}"
       } >&2
@@ -865,8 +870,13 @@ Before anything goes upstream, check the project's stance on AI-assisted work:
   discussions for "AI".
 - Hostile to AI contributions: don't submit. Tell the owner it was skipped
   and why. Never suggest the owner reword or re-file it as their own work.
+  A private critical-security report is the ONLY upstream contact: do not
+  park "upstreamable later" deferred items — rule them out citing the stance.
 - A security vulnerability is the exception: draft a PRIVATE report, openly
-  labelled as AI-found, and bring it to the owner to decide and file.
+  labelled as AI-found, and bring it to the owner to decide and approve.
+- Filing an approved draft: once the owner has approved a specific draft, the
+  agent may file that exact draft for them (e.g. via a browser tool); filing
+  replaces only the click, never the approval.
 - Stance checked and fine: record the check in the project's notes, then
   re-run with the prefix on the gh command itself:
     $BYPASS_PREFIX gh …

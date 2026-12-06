@@ -9,7 +9,7 @@ The strongest model burns the shared week fastest, so it is spent only where it 
 
 ## Lanes
 
-Name lanes, not model versions; which model fills each lane and the spend posture are machine-local policy in the shared memory ("Model roles + usage posture"), and the week thresholds are the meter's configuration, not this skill's.
+Name lanes, not model versions. Inline default split: the strongest reasoning tier drives big-picture, the mid/orchestrator tier drives drains and routine orchestration, and cheap workers + verification gates handle bounded tasks. Machine-local model roles and spend posture come from `SYG_POSTURE_CMD` when SessionStart names one, and week thresholds come from the meter's configuration, not this skill's.
 
 | Lane | Work class | Examples |
 |---|---|---|
@@ -22,21 +22,21 @@ Ambiguous class → the lane you are already in. Half design, half drain → spl
 
 ## The meter
 
-The plan meter (`claude-usage` on Claude lanes, or the configured meter command; the memory names it) prints the weekly usage. Read it before the recommendation; never quote an old reading. The posture check (`claude-usage --posture` on Claude lanes, or the configured posture command) prints the configured wind-down and stop thresholds beside the week's usage; quote them from it, never from memory. The LARGE-unit hold lives in the memory.
+The plan meter (`claude-usage` on Claude lanes, or the meter `SYG_POSTURE_CMD` points at) prints the weekly usage. Read it before the recommendation; never quote an old reading. The posture check (`claude-usage --posture` on Claude lanes, or `SYG_POSTURE_CMD`) prints the configured wind-down and stop thresholds beside the week's usage; quote them from it, never from memory. Default LARGE-unit hold: at or past wind-down, hold LARGE multi-hour/multi-PR units for a fresh week unless the owner opts in or `SYG_POSTURE_CMD` sets a different threshold.
 
 1. **Drain units** always go to the orchestrator lane (recommend a switch if you are the big-picture driver).
 2. **A big-picture unit** goes to the big-picture lane only when the orchestrator lane would do it clearly worse, and the recommendation names why. Otherwise it goes to the orchestrator.
-3. **At or past the weekly wind-down threshold** (`--posture`), everything goes to the orchestrator lane, and LARGE units are held per the memory. This rule does not hold a role whose role file sets `week-exempt: true` (toggled per role via `claude-role --set`): its gates run it to the week's hard stop instead, heavy work still going to workers (the `delegation` skill).
+3. **At or past the weekly wind-down threshold** (`--posture`), everything goes to the orchestrator lane, and LARGE units are held (per the default above or `SYG_POSTURE_CMD`). This rule does not hold a role whose role file sets `week-exempt: true` (toggled per role via `claude-role --set`): its gates run it to the week's hard stop instead, heavy work still going to workers (the `delegation` skill).
 
 For "will the next units fit the week" questions, run usage-sweep --since <session start> --points for this project's meter points, instead of eyeballing from the live percentage.
 
 ## When to say it
 
-Only at a clean boundary: gates green, no agent or worktree in flight, and the handoff (the role file's Handoff and Next, or the project's status file) written to disk and said to be written. A switch starts a fresh session (never a summary/compact): the new driver must start from the disk handoff. Where the harness supports in-session switching (Claude Code), the owner uses `/clear` then `/model` (at session start, `/model` alone); otherwise they start a fresh session on the target model.
+Only at a clean boundary: gates green, no agent or worktree in flight, and the handoff (the role file's Handoff and Next, or the project's status file) written to disk and said to be written. A switch starts from fresh context (never a summary/compact): the new driver must start from the disk handoff. Where the harness supports in-session switching (Claude Code), the owner uses `/clear` then `/model` (at session start, `/model` alone); otherwise they start a fresh session on the target model.
 
 The recommendation is one line with its numbers, and it ends the turn as a blocking question (`AskUserQuestion`; agy: `ask_question`; plain text if the harness has no ask tool; two options: switch now, or stay):
 
-> Next unit "<name>" is <class>; <why the cheaper lane would be clearly worse, or suffices>. Meter: week <N>% (wind-down <threshold>). Recommend switching to `<lane's model, from the memory>` in a fresh session (`/clear` then `/model` where supported); handoff written.
+> Next unit "<name>" is <class>; <why the cheaper lane would be clearly worse, or suffices>. Meter: week <N>% (wind-down <threshold>). Recommend switching to `<lane's model>` in fresh context (`/clear` then `/model` where supported); handoff written.
 
 Then stop. The owner switches the model or session; a session never switches itself. If the owner declines, that is session state: don't re-raise it in this session unless the unit class changes or the meter crosses the wind-down threshold.
 

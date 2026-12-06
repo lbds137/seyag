@@ -5,7 +5,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 ## Talking to the owner
 
 ### The owner's decisions go through a formal channel
-- A turn that ends blocked on user input asks through the harness's ask tool (`AskUserQuestion`; agy: `ask_question`) — the decision's choices, or an open question as its prompt with your two likeliest answers as options, the rest via Other. A non-blocking decision that is the owner's (product, user-visible, spend, data, taste, security; see Autonomy below) and already has your recommendation goes out the same way at your next turn end, with background agents and CI left running while it waits; never park it for a later batch. `PushNotification` only accompanies it (or substitutes where the toolset lacks it). The formal channel is what reaches the owner — the transcript is not.
+- A turn ending blocked on user input asks via the harness's ask tool (`AskUserQuestion`; agy: `ask_question`) — the choices, or an open prompt with your two likeliest answers plus Other. Non-blocking owner decisions (product, user-visible, spend, data, taste, security; see Autonomy below) with your recommendation go out the same way at next turn end, leaving background agents and CI running; never park for a batch. Before claiming the ask tool or any tool is absent, run `ToolSearch select:<name>`. `PushNotification` only accompanies (or substitutes if absent). The formal channel reaches the owner — the transcript does not.
 - Completions the owner must see (work the owner explicitly asked for, a production-affecting finding: CI red, security alert, confirmed prod bug) get a `PushNotification` beside the prose report where the toolset has one.
 
 ### Answer the owner's questions first
@@ -22,7 +22,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - A plain factual correction from the owner ("that already shipped") is treated the same way. In the same turn, fix the durable surface it contradicts, then grep for other copies.
 
 ### "I've raised this before" is a search order
-- When the owner says something was raised before ("again"), first run `session-log grep` and search the backlog, board and shared memory; name the entry, its state and its blocker. A parked entry is the owner's to promote; never silently re-file it.
+- When the owner says something was raised before ("again"), first run `session-log grep` and search the backlog, board and project notes; name the entry, its state and its blocker. A parked entry is the owner's to promote; never silently re-file it.
 
 ### Other defaults
 - **Most-correct is the standing default.** When options trade correctness against effort, do the most correct one. Offer a shortcut only for a concrete reason (throwaway code, a hard deadline), labeled as the exception.
@@ -39,7 +39,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 ### Subagents by default
 - Reading ~4+ files just for a conclusion goes to a cheap read-only subagent; your own diff reads and premise checks stay inline.
 - New or changed logic (code, rules, hooks, scripts) gets a fresh-context review agent before push — another model family where one is reachable, same-family a labelled fallback; a typo or one-line fix with a green gate doesn't.
-- Pass `model` on every non-fork subagent call where supported: named agents default to their definition's model (alias-resolved on the active lane), others to yours. Role split and budgets: memory "Model roles + usage posture".
+- Pass `model` on every non-fork subagent call (where the subagent tool takes one): named agents default to their definition's (alias-resolved on the active lane), others to yours. Default split: strong orchestrates and judges, cheap + verification gate handles bounded work, mid only where cheap measurably fails; `SYG_POSTURE_CMD` overrides when SessionStart names one.
 - The owner picks the driver. When the next unit's class (big-picture vs drain) mismatches it or the week crosses its wind-down threshold (e.g. `claude-usage --posture`), run `driver-choice` at the next clean boundary and recommend; never switch yourself. A role whose role file sets `week-exempt: true` (toggled per role via `claude-role --set week-exempt=true|false`) skips only the wind-down trigger above — its usage gates run it to the week's hard stop, and heavy work still goes to another agent.
 - Where a project has adopted the `delegation` skill, implementation over ~5 lines goes through it; elsewhere, dispatch when the spec costs less than the edit.
 - Launch independent agents in parallel, in one message.
@@ -131,7 +131,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 These add to the global ask-first list.
 - Also ask before: a local `git merge` on a rebase-only project (a PR merged via the repo's own path — CI and review green, Dependabot's too — needs no ask), `git push --force` (except through `fixup-push`, which proves the rewrite and refuses otherwise; announce it), and `git stash pop` (one global stack, not per branch; `git stash list` first).
-- In repos other sessions also write (claude-memory, dev-docs), stage explicit paths and read `git status --short` (untracked files included) before committing; never `git add -A` or `commit -a` blind. The `claude-memory-backup` job commits everything in the memory repo by design.
+- In repos other sessions also write (shared notes, doc repos), stage explicit paths and read `git status --short` (untracked files included) before committing; never `git add -A` or `commit -a` blind.
 - Before querying configs or API objects that can embed secrets (e.g. git remotes with embedded tokens), select the safe fields (id, name, events, `last_response`, host) in the first call instead of printing the object.
 - **Never kill by pattern.** List, then kill by PID; stop a background waiter by its exact PID or a sentinel file it polls. A `ps | grep` liveness probe matches itself and reports the work as running forever.
 - **A permission gate or classifier block is satisfied or escalated, never routed around.** Meet the gate's intent, or hand the owner a ready command (`!`-prefixed only where supported, else plain for a separate terminal) with one line on what it does. Never rephrase the same action to pass the check.
@@ -156,7 +156,7 @@ These add to the global ask-first list.
 
 ## Sessions and handoffs
 
-- Before any boundary (refresh, reset, compact, session end), write the handoff to disk (role file Handoff/Next or project status file) and say it's written. Role files hold handoff + queue only; standing rulings/traps live in a linked reference file.
+- Before any boundary (refresh, `/clear`, `/compact`, session end), write the handoff to disk (role file Handoff/Next or project status file) and say it's written. Role files hold handoff + queue only; standing rulings/traps live in a linked reference file.
 - Before a session ends or the machine restarts, move recovery-critical files out of job tmp (`$CLAUDE_JOB_DIR/tmp` — it dies with the job) and `/tmp`.
 - Past about a week in one session, name it at a clean boundary and suggest a refresh; summaries of summaries drift from disk.
 - At each finished unit, handoff on disk, name one pick: `/clear` (unrelated next unit), `/compact` (same thread) or keep (reply due within the hour; warm cache); big-picture leans `/clear`. The owner runs it, unless SessionStart names a pick command (then run it last, no pick in the reply). Never schedule wakeups to keep the cache warm.

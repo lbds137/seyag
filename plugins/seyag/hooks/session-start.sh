@@ -17,10 +17,10 @@
 #   keep recurring; component `rules`). Adapted from Tzurot's session-start.sh.
 # - startup / clear / compact: appends the memory-gate (SYG_MEM_GATE_CMD),
 #   long-job runner (SYG_LONG_JOB_CMD), cross-family reviewer route
-#   (SYG_CROSS_REVIEW_CMD), task-claim command (SYG_TASK_CLAIM_CMD),
-#   carried-lows file (SYG_CARRIED_LOWS_FILE) and boundary-pick command
-#   (SYG_PICK_CMD) lines when set (single-line values only; not gated by
-#   `rules`).
+#   (SYG_CROSS_REVIEW_CMD), model/usage posture (SYG_POSTURE_CMD),
+#   task-claim command (SYG_TASK_CLAIM_CMD), carried-lows file
+#   (SYG_CARRIED_LOWS_FILE) and boundary-pick command (SYG_PICK_CMD) lines
+#   when set (single-line values only; not gated by `rules`).
 # - resume: outputs nothing.
 # - every source: deletes prompt-hook state files older than 7 days (below),
 #   and runs `seyag-git-hooks relink` (adds one line only when it rewrote
@@ -179,6 +179,13 @@ case "$SOURCE" in
       *)
         TEXT="${TEXT:+$TEXT
 }Cross-family review: run \`$SYG_CROSS_REVIEW_CMD\` for the reviewer route when a review is due; same-family fresh context is a labelled fallback only when that route is closed."
+        ;;
+    esac
+    case "${SYG_POSTURE_CMD:-}" in
+      '' | *$'\n'* | *$'\r'*) ;;
+      *[![:space:]]*)
+        TEXT="${TEXT:+$TEXT
+}Model posture: run \`$SYG_POSTURE_CMD\` for machine-local model roles, budgets and spend thresholds (inline defaults in core rules and skills apply when unset)."
         ;;
     esac
     case "${SYG_TASK_CLAIM_CMD:-}" in
