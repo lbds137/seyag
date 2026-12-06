@@ -367,6 +367,10 @@ evstub odd-nested   "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolU
 evstub exit-one     'echo OUT-ONE; echo ERR-ONE >&2; exit 1'
 evstub exit-one-quiet 'exit 1'
 evstub note-err     'echo NOTE-ERR >&2; exit 0'
+evstub echo-to-a    'echo "TOA:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
+evstub echo-to-b    'echo "TOB:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
+evstub echo-to-c    'echo "TOC:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
+evstub echo-to-d    'echo "TOD:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
 mkdir -p "$TMP/ev-rdv"
 evstub sleeper-one  ": > \"$TMP/ev-rdv/one\"; for ((i=0; i<100; i++)); do [ -f \"$TMP/ev-rdv/two\" ] && { echo SLEPT-ONE; exit 0; }; sleep 0.1; done; echo NO-PEER-ONE; exit 0"
 evstub sleeper-two  ": > \"$TMP/ev-rdv/two\"; for ((i=0; i<100; i++)); do [ -f \"$TMP/ev-rdv/one\" ] && { echo SLEPT-TWO; exit 0; }; sleep 0.1; done; echo NO-PEER-TWO; exit 0"
@@ -722,6 +726,156 @@ check "event fail-closed: SYG_DISABLE=exit-one skips fail-closed hook (rc 0)" 0 
 echo '#!/bin/bash' > "$TMP/ev-proj-ovr/.claude/hooks/exit-one.sh"
 EV_PROJ="$TMP/ev-proj-ovr" ev ev-fc-crash PreToolUse "$(pl Bash)"
 check "event fail-closed: project-overridden fail-closed hook stays skipped (rc 0)" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
+
+# --- 8c. events.json manifest, per-hook timeouts, fail-closed manifest, agy stderr order ---
+# 1. events.json takes precedence over hooks.json when both exist; unparsable or
+#    unreadable events.json fails closed on PreToolUse (unless SYG_FAIL_CLOSED_HOOKS
+#    disables fail-closed) and fails open on other events.
+evplug ev-prec "PreToolUse;Bash;block-b"
+cp "$SCRIPT_DIR/lib/agy_adapter.py" "$TMP/ev-prec/hooks/lib/agy_adapter.py"
+cat > "$TMP/ev-prec/hooks/events.json" <<'EOF'
+{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" block-a"}]}]}}
+EOF
+ev ev-prec PreToolUse "$(pl Bash)"
+check "event manifest: events.json takes precedence over hooks.json" 2 "$EVRC" "" "$EVOUT" "BLOCK-A" "$EVERR"
+
+printf '{not json\n' > "$TMP/ev-prec/hooks/events.json"
+ev ev-prec PreToolUse "$(pl Bash)"
+check "event manifest: unparsable events.json fails closed (rc 2) on PreToolUse" \
+  2 "$EVRC" "" "$EVOUT" "run.sh: events.json unparsable; event mode ran nothing" "$EVERR"
+ev ev-prec Stop "$NOTOOL"
+check "event manifest: unparsable events.json fails open (rc 0) on Stop" \
+  0 "$EVRC" "" "$EVOUT" "run.sh: events.json unparsable; event mode ran nothing" "$EVERR"
+
+AGY_PL='{"hookEventName":"PreToolUse","conversationId":"p1","cwd":"/tmp","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"true"}}}'
+printf '%s' "$AGY_PL" > "$TMP/ev-agy-payload"
+OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_PROFILE \
+  -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+  bash "$TMP/ev-prec/hooks/run.sh" --harness agy --event PreToolUse <"$TMP/ev-agy-payload" 2>"$TMP/ev-agy-unparsable.err")
+RC=$?
+check "event manifest: unparsable events.json denies in agy PreToolUse mode" \
+  0 "$RC" '{"decision":"deny","reason":"run.sh: events.json unparsable; event mode ran nothing"}' "$OUT" \
+  "run.sh: events.json unparsable; event mode ran nothing" "$(cat "$TMP/ev-agy-unparsable.err")"
+
+chmod 000 "$TMP/ev-prec/hooks/events.json"
+ev ev-prec PreToolUse "$(pl Bash)"
+chmod 600 "$TMP/ev-prec/hooks/events.json"
+check "event manifest: unreadable events.json fails closed (rc 2) on PreToolUse" \
+  2 "$EVRC" "" "$EVOUT" "run.sh: events.json unreadable; event mode ran nothing" "$EVERR"
+
+# 2. Per-hook "timeout": 1 in manifest kills a sleeping stub in <=5s even when
+#    SYG_EVENT_HOOK_TIMEOUT=45; when fail-closed, blocks with rc 2 / exit 124.
+evplug ev-per-to "PreToolUse;Bash;hang block-a"
+cat > "$TMP/ev-per-to/hooks/events.json" <<'EOF'
+{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" hang","timeout":1},
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" block-a"}
+]}]}}
+EOF
+t0=$(date +%s%N)
+ev ev-per-to PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=45
+ms=$((($(date +%s%N) - t0) / 1000000))
+if [ "$EVRC" = 2 ] && [ "$EVERR" = "BLOCK-A" ] && [ "$ms" -le 5000 ]; then
+  echo "ok   [2]: event per-hook timeout: manifest timeout=1 overrides SYG_EVENT_HOOK_TIMEOUT=45 (${ms} ms)"
+else
+  echo "FAIL [rc $EVRC, ${ms} ms, stderr '$EVERR', want rc 2 BLOCK-A <=5000 ms]: event per-hook timeout"
+  fail=1
+fi
+
+evplug ev-per-to-fc "PreToolUse;Bash;hang"
+cat > "$TMP/ev-per-to-fc/hooks/events.json" <<'EOF'
+{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" hang","timeout":1,"onFailure":"block"}
+]}]}}
+EOF
+t0=$(date +%s%N)
+ev ev-per-to-fc PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=45
+ms=$((($(date +%s%N) - t0) / 1000000))
+if [ "$EVRC" = 2 ] && [ "$EVOUT" = "" ] \
+  && [ "$EVERR" = "run.sh: fail-closed hook 'hang' timed out (exit 124); blocked" ] \
+  && [ "$ms" -le 5000 ]; then
+  echo "ok   [2]: event per-hook timeout: fail-closed hang with timeout=1 blocks (exit 124) under SYG_EVENT_HOOK_TIMEOUT=45 (${ms} ms)"
+else
+  echo "FAIL [rc $EVRC, ${ms} ms, out '$EVOUT', err '$EVERR']: event per-hook timeout fail-closed"
+  fail=1
+fi
+
+# 3. Two hooks on the same event observe distinct SYG_HOOK_TIMEOUT_SECONDS.
+evplug ev-distinct-to "PreToolUse;Bash;echo-to-a echo-to-b"
+cat > "$TMP/ev-distinct-to/hooks/events.json" <<'EOF'
+{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" echo-to-a","timeout":120},
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" echo-to-b"}
+]}]}}
+EOF
+ev ev-distinct-to PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=45
+check "event per-hook timeout: hooks on same event observe distinct SYG_HOOK_TIMEOUT_SECONDS (120 vs 45)" \
+  0 "$EVRC" "" "$EVOUT" $'TOA:120\nTOB:45' "$EVERR"
+
+# 4. Missing events.json behind a consolidated hooks.json containing --event:
+#    fails closed on PreToolUse, fails open on Stop or SYG_FAIL_CLOSED_HOOKS=none,
+#    and denies in agy PreToolUse mode.
+evplug ev-skip-flag "PreToolUse;Bash;note-err"
+cp "$SCRIPT_DIR/lib/agy_adapter.py" "$TMP/ev-skip-flag/hooks/lib/agy_adapter.py"
+cat > "$TMP/ev-skip-flag/hooks/hooks.json" <<'EOF'
+{"hooks":{
+  "PreToolUse":[{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" --event PreToolUse","timeout":615,"onFailure":"block"}]}],
+  "Stop":[{"hooks":[{"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" --event Stop","timeout":615}]}]
+}}
+EOF
+ev ev-skip-flag PreToolUse "$(pl Bash)"
+check "event fallback: missing events.json with consolidated hooks.json fails closed (rc 2) on PreToolUse" \
+  2 "$EVRC" "" "$EVOUT" "run.sh: events.json missing while hooks.json uses --event; event mode ran nothing" "$EVERR"
+ev ev-skip-flag Stop "$NOTOOL"
+check "event fallback: missing events.json with consolidated hooks.json fails open (rc 0) on Stop" \
+  0 "$EVRC" "" "$EVOUT" "run.sh: events.json missing while hooks.json uses --event; event mode ran nothing" "$EVERR"
+ev ev-skip-flag PreToolUse "$(pl Bash)" SYG_FAIL_CLOSED_HOOKS=none
+check "event fallback: SYG_FAIL_CLOSED_HOOKS=none lets missing events.json fail open (rc 0) on PreToolUse" \
+  0 "$EVRC" "" "$EVOUT" "run.sh: events.json missing while hooks.json uses --event; event mode ran nothing" "$EVERR"
+
+OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_PROFILE \
+  -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+  bash "$TMP/ev-skip-flag/hooks/run.sh" --harness agy --event PreToolUse <"$TMP/ev-agy-payload" 2>"$TMP/ev-agy-missing.err")
+RC=$?
+check "event fallback: missing events.json with consolidated hooks.json denies in agy PreToolUse mode" \
+  0 "$RC" '{"decision":"deny","reason":"run.sh: events.json missing while hooks.json uses --event; event mode ran nothing"}' "$OUT" \
+  "run.sh: events.json missing while hooks.json uses --event; event mode ran nothing" "$(cat "$TMP/ev-agy-missing.err")"
+
+# 5. Non-positive / non-integer / out-of-range / non-numeric "timeout" values fall back to SYG_EVENT_HOOK_TIMEOUT.
+evplug ev-bad-to "PreToolUse;Bash;echo-to-a echo-to-b echo-to-c echo-to-d"
+cat > "$TMP/ev-bad-to/hooks/events.json" <<'EOF'
+{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" echo-to-a","timeout":0},
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" echo-to-b","timeout":-5},
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" echo-to-c","timeout":"bad"},
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" echo-to-d","timeout":1.5}
+]}]}}
+EOF
+ev ev-bad-to PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=33
+check "event per-hook timeout: 0, -5, string, and float timeouts fall back to SYG_EVENT_HOOK_TIMEOUT" \
+  0 "$EVRC" "" "$EVOUT" $'TOA:33\nTOB:33\nTOC:33\nTOD:33' "$EVERR"
+
+evplug ev-bad-to2 "PreToolUse;Bash;echo-to-a echo-to-b echo-to-c"
+cat > "$TMP/ev-bad-to2/hooks/events.json" <<'EOF'
+{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" echo-to-a","timeout":1e300},
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" echo-to-b","timeout":true},
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" echo-to-c","timeout":null}
+]}]}}
+EOF
+ev ev-bad-to2 PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=33
+check "event per-hook timeout: 1e300, true, and null timeouts fall back to SYG_EVENT_HOOK_TIMEOUT" \
+  0 "$EVRC" "" "$EVOUT" $'TOA:33\nTOB:33\nTOC:33' "$EVERR"
+
+# 6. agy mode prints MERGED_ERR before skip notes on exit 0 (matching Claude mode).
+evplug ev-agy-err "PreToolUse;Bash;missing-hook note-err"
+cp "$SCRIPT_DIR/lib/agy_adapter.py" "$TMP/ev-agy-err/hooks/lib/agy_adapter.py"
+OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_PROFILE \
+  -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+  bash "$TMP/ev-agy-err/hooks/run.sh" --harness agy --event PreToolUse <"$TMP/ev-agy-payload" 2>"$TMP/ev-agy-err.log")
+RC=$?
+check "event agy mode: hook stderr prints before skip notes on exit 0" \
+  0 "$RC" '{"decision": "allow"}' "$OUT" $'NOTE-ERR\nrun.sh: no such seyag hook \'missing-hook\'' "$(cat "$TMP/ev-agy-err.log")"
 
 # The real hooks: SessionStart in event mode still prints the version line first.
 mkdir -p "$TMP/ev-rules" "$TMP/ev-state"

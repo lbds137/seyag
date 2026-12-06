@@ -9,7 +9,8 @@
 # boundary as tests/replay-hook.sh and the session-mining corpus).
 #
 # Usage: tests/replay-stop-hook.sh <hook-name> [--since N] [--slug SLUG] [--projects-dir DIR]
-#   <hook-name>   any hook registered under Stop in hooks.json (read with jq).
+#   <hook-name>   any hook registered under Stop in events.json (falling back
+#                 to hooks.json; read with jq).
 #                 Any other name — unknown, or a PreToolUse hook like
 #                 lossy-pipe-guard — is refused: fed Stop payloads it exits 0
 #                 everywhere and reads as a false zero.
@@ -148,7 +149,8 @@ set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 HOOKS_DIR="$REPO/plugins/seyag/hooks"
-HOOKS_JSON="$HOOKS_DIR/hooks.json"
+HOOKS_JSON="$HOOKS_DIR/events.json"
+[ -e "$HOOKS_JSON" ] || HOOKS_JSON="$HOOKS_DIR/hooks.json"
 
 HOOK_NAME="${1:-}"
 if [ -z "$HOOK_NAME" ] || [[ "$HOOK_NAME" == --* ]]; then
@@ -166,7 +168,7 @@ for h in "${STOP_HOOKS[@]}"; do
   fi
 done
 if [ "$known" -ne 1 ]; then
-  echo "replay-stop-hook: '$HOOK_NAME' is not a Stop hook in hooks.json" >&2
+  echo "replay-stop-hook: '$HOOK_NAME' is not a Stop hook in ${HOOKS_JSON##*/}" >&2
   exit 2
 fi
 

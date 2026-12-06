@@ -611,11 +611,13 @@ else
   FAILURES=$((FAILURES + 1))
 fi
 
-# d. hooks.json's private-term-guard timeout and the python constant agree, and both
-# are above the headroom.
+# d. events.json's (fallback hooks.json's) private-term-guard timeout and the python
+# constant agree, and both are above the headroom.
+MANIFEST="$SCRIPT_DIR/events.json"
+[ -e "$MANIFEST" ] || MANIFEST="$SCRIPT_DIR/hooks.json"
 HJ_T=$(jq -r '([.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[]
   | select(.command | endswith(" private-term-guard")) | .timeout] | .[0]) // "missing"' \
-  "$SCRIPT_DIR/hooks.json")
+  "$MANIFEST")
 PIN=$(python3 -I -B -c '
 import sys
 sys.path.insert(0, sys.argv[1])
