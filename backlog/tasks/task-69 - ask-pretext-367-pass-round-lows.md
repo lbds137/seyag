@@ -20,7 +20,7 @@ Lows from the #367 PASS review (claude-review on 4ba6c8d):
 1. **Self-referencing pointers in rule (a).** `see below`, `(shown|listed) below` and `(previous|earlier|prior|last) message` can match a question that refers to the dialog's own options ("Pick one of the approaches listed below"), or one whose topic is a message ("edit its last message?"). Rule (a) has no escape. Narrow these alternatives, for example by skipping `below` in a `question` that has options, and pin a "listed below" case. The replay found 0 hits in 255 asks.
 2. **`preview` scanned by rule (a).** Rule (a) scans `preview`, which often holds quoted code or diffs (`# see above`). Exclude `preview` from rule (a) and keep it for rule (b)'s carried check, or record it as a KNOWN BOUND.
 3. **Over-approximation in rule (b).** Rule (b) treats all earlier-message turn text as hidden, but text written before an intervening tool call was on screen before the ask. Document this as a deliberate over-approximation in the guard header.
-4. **Duplicated hook invocation in replay.** `tests/replay-hook.sh` repeats the long `env -u … bash hook` invocation four times. Fold it into one `run_hook` function.
+4. **Duplicated hook invocation in replay.** `tests/replay-hook.sh` repeats the long `env -u … bash hook` invocation four times. Fold it into one `run_hook` function. *(Shipped in TASK-38: folded into `run_hook()` in `tests/replay-hook.sh`.)*
 5. **Replay memory (optional).** The non-Bash replay path holds the whole log in jq memory and runs `head` once per ask. Make it two-pass streaming if logs grow.
 6. **Knob category (optional).** Recategorize `SYG_ASK_PRETEXT_MIN_CHARS` if a reminder category fits better than `guards`.
 7. **Missing probe cases:**

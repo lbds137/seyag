@@ -388,4 +388,74 @@ grep -qxF "ask: Proceed with turn 1?" <<<"$out_ask_post" \
   && ok "AskUserQuestion PostToolUse replay: same-message command ask triggered reminder, pointer-only ask stayed silent" \
   || bad "AskUserQuestion PostToolUse replay hit set wrong: $out_ask_post"
 
+# Large-payload early-exit regression (TASK-38): a hook that exits 0 without
+# reading stdin must never be counted as blocked via SIGPIPE (rc 141) under
+# set -uo pipefail across all four Bash/AskUserQuestion x PreToolUse/PostToolUse
+# dispatch paths, even when the payload exceeds the 64 KB pipe buffer (>128 KB).
+SIGT="$T/sigt"
+mkdir -p "$SIGT/tests" "$SIGT/plugins/seyag/hooks" "$SIGT/big-slug"
+cp "$RH" "$SIGT/tests/replay-hook.sh"
+SIGT_RH="$SIGT/tests/replay-hook.sh"
+cat > "$SIGT/plugins/seyag/hooks/fixture-early.sh" <<'EOF'
+#!/bin/bash
+exit 0
+EOF
+cat > "$SIGT/plugins/seyag/hooks/fixture-readlen.sh" <<'EOF'
+#!/bin/bash
+echo "len=$(jq -r '(.tool_input.command // .tool_input.questions[0].question // "") | length')"
+exit 2
+EOF
+{
+  jq -cn '{type:"assistant",cwd:"/tmp/fixture-project",message:{id:"msg-big-1",content:[{type:"tool_use",id:"tu-big-1",name:"Bash",input:{command:("echo " + ("a" * 131072))}}]}}'
+  jq -cn '{type:"assistant",cwd:"/tmp/fixture-project",message:{id:"msg-big-2",content:[{type:"tool_use",id:"tu-big-2",name:"AskUserQuestion",input:{questions:[{question:("Q " + ("b" * 131072)),options:[]}]}}]}}'
+} > "$SIGT/big-slug/big-session.jsonl"
+
+out_sig_bpre=$("$SIGT_RH" fixture-early --tool Bash --event PreToolUse --since 1 --slug big-slug --projects-dir "$SIGT" 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && _pipe_out=$(tail -1 <<<"$out_sig_bpre") \
+  && grep -qxF "replay-hook: fixture-early: 0/1 commands blocked across 1 files" <<<"$_pipe_out" \
+  && ! grep -qF -- "--- blocked ---" <<<"$out_sig_bpre" \
+  && ok "early-exit Bash PreToolUse: >128 KB payload not counted as blocked (0/1)" \
+  || bad "early-exit Bash PreToolUse: rc=$rc summary=$(tail -1 <<<"$out_sig_bpre")"
+
+out_sig_bpost=$("$SIGT_RH" fixture-early --tool Bash --event PostToolUse --since 1 --slug big-slug --projects-dir "$SIGT" 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && _pipe_out=$(tail -1 <<<"$out_sig_bpost") \
+  && grep -qxF "replay-hook: fixture-early: 0/1 commands blocked across 1 files" <<<"$_pipe_out" \
+  && ! grep -qF -- "--- blocked ---" <<<"$out_sig_bpost" \
+  && ok "early-exit Bash PostToolUse: >128 KB payload not counted as blocked (0/1)" \
+  || bad "early-exit Bash PostToolUse: rc=$rc summary=$(tail -1 <<<"$out_sig_bpost")"
+
+out_sig_apre=$("$SIGT_RH" fixture-early --tool AskUserQuestion --event PreToolUse --since 1 --slug big-slug --projects-dir "$SIGT" 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && _pipe_out=$(tail -1 <<<"$out_sig_apre") \
+  && grep -qxF "replay-hook: fixture-early: 0/1 asks blocked across 1 files" <<<"$_pipe_out" \
+  && ! grep -qF -- "--- blocked ---" <<<"$out_sig_apre" \
+  && ok "early-exit AskUserQuestion PreToolUse: >128 KB payload not counted as blocked (0/1)" \
+  || bad "early-exit AskUserQuestion PreToolUse: rc=$rc summary=$(tail -1 <<<"$out_sig_apre")"
+
+out_sig_apost=$("$SIGT_RH" fixture-early --tool AskUserQuestion --event PostToolUse --since 1 --slug big-slug --projects-dir "$SIGT" 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && _pipe_out=$(tail -1 <<<"$out_sig_apost") \
+  && grep -qxF "replay-hook: fixture-early: 0/1 asks blocked across 1 files" <<<"$_pipe_out" \
+  && ! grep -qF -- "--- blocked ---" <<<"$out_sig_apost" \
+  && ok "early-exit AskUserQuestion PostToolUse: >128 KB payload not counted as blocked (0/1)" \
+  || bad "early-exit AskUserQuestion PostToolUse: rc=$rc summary=$(tail -1 <<<"$out_sig_apost")"
+
+out_rd_bash=$("$SIGT_RH" fixture-readlen --tool Bash --event PreToolUse --since 1 --slug big-slug --projects-dir "$SIGT" 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qxF "len=131077" <<<"$out_rd_bash" \
+  && _pipe_out=$(tail -1 <<<"$out_rd_bash") \
+  && grep -qxF "replay-hook: fixture-readlen: 1/1 commands blocked across 1 files" <<<"$_pipe_out" \
+  && ok "large-payload positive control Bash PreToolUse: full 131077-byte command received intact (1/1)" \
+  || bad "large-payload positive control Bash PreToolUse: rc=$rc $(echo "$out_rd_bash" | tail -3 | tr '\n' ' ')"
+
+out_rd_ask=$("$SIGT_RH" fixture-readlen --tool AskUserQuestion --event PreToolUse --since 1 --slug big-slug --projects-dir "$SIGT" 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qxF "len=131074" <<<"$out_rd_ask" \
+  && _pipe_out=$(tail -1 <<<"$out_rd_ask") \
+  && grep -qxF "replay-hook: fixture-readlen: 1/1 asks blocked across 1 files" <<<"$_pipe_out" \
+  && ok "large-payload positive control AskUserQuestion PreToolUse: full 131074-byte question received intact (1/1)" \
+  || bad "large-payload positive control AskUserQuestion PreToolUse: rc=$rc $(echo "$out_rd_ask" | tail -3 | tr '\n' ' ')"
+
 exit $fail
