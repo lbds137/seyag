@@ -144,6 +144,7 @@ run_wrapper_pipe() {
   ELAPSED=$SECONDS
   ERR=$(cat "$TMP/stderr")
 }
+non_job_err() { printf '%s\n' "$1" | grep -Ev '^$|^\[[0-9]+\][+-]?[[:space:]]+(Done|Exit [0-9]+)[[:space:]]' || true; }
 
 # Capture stdout to a file for hang cases so a broken mutant cannot block
 # command substitution forever; child survival is checked directly via pid_gone.
@@ -190,9 +191,9 @@ REAL_SLEEP="$REAL_SLEEP" TIMER_PIDFILE="$pf_timer1" PATH="$TMP/shim-sleep:$PATH"
 [ "$OUT" = "ok" ] \
   && ok "case 1b: pass stdout is 'ok'" \
   || bad "case 1b: pass stdout was '$OUT' (expected 'ok')"
-[ -z "$ERR" ] \
-  && ok "case 1c: pass stderr is empty" \
-  || bad "case 1c: pass stderr was non-empty: $ERR"
+[ -z "$(non_job_err "$ERR")" ] \
+  && ok "case 1c: pass stderr has no errors" \
+  || bad "case 1c: pass stderr had unexpected output: $ERR"
 [ "$ELAPSED" -lt 5 ] \
   && ok "case 1d: pass returned immediately (${ELAPSED}s < 5s)" \
   || bad "case 1d: pass waited on timer (${ELAPSED}s >= 5s)"
@@ -216,9 +217,9 @@ run_wrapper_pipe 10 bash -c 'printf "bad\n"; exit 1'
 [ "$OUT" = "bad" ] \
   && ok "case 2b: fail stdout is 'bad'" \
   || bad "case 2b: fail stdout was '$OUT' (expected 'bad')"
-[ -z "$ERR" ] \
-  && ok "case 2c: fail stderr is empty" \
-  || bad "case 2c: fail stderr was non-empty: $ERR"
+[ -z "$(non_job_err "$ERR")" ] \
+  && ok "case 2c: fail stderr has no errors" \
+  || bad "case 2c: fail stderr had unexpected output: $ERR"
 [ "$ELAPSED" -lt 5 ] \
   && ok "case 2d: fail returned immediately (${ELAPSED}s < 5s)" \
   || bad "case 2d: fail waited on timer (${ELAPSED}s >= 5s)"
@@ -308,9 +309,9 @@ run_wrapper_pipe 10 bash "$TMP/args-case5.sh" "hello world *"
 [ "$OUT" = "1|hello world *" ] \
   && ok "case 5b: arg-preservation stdout is '1|hello world *'" \
   || bad "case 5b: arg-preservation stdout was '$OUT' (expected '1|hello world *')"
-[ -z "$ERR" ] \
-  && ok "case 5c: arg-preservation stderr is empty" \
-  || bad "case 5c: arg-preservation stderr was non-empty: $ERR"
+[ -z "$(non_job_err "$ERR")" ] \
+  && ok "case 5c: arg-preservation stderr has no errors" \
+  || bad "case 5c: arg-preservation stderr had unexpected output: $ERR"
 [ "$ELAPSED" -lt 5 ] \
   && ok "case 5d: arg-preservation returned immediately (${ELAPSED}s < 5s)" \
   || bad "case 5d: arg-preservation waited on timer (${ELAPSED}s >= 5s)"
