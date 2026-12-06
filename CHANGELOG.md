@@ -2,6 +2,21 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.273 - 2026-12-06
+
+### Features
+- **config:** add user-scope `SYG_POSTURE_CMD` knob advertised at `SessionStart` (`startup`, `clear`, `compact`; literal print, never evaluated, rejects empty/whitespace/CR/newline) for machine-local model roles, tier splits, and spend thresholds, documented in `knobs.tsv`, `docs/config.md`, and `README.md` (#605)
+
+### Bug Fixes
+- **queued-message-receipt:** simulate `queue-operation` (`enqueue`/`dequeue`/`remove`/`popAll`) and emit receipts only for delivered user messages, advancing state by delivery timestamp so still-pending queued messages are never excerpted prematurely (#602)
+- **replay-hook:** deliver hook payloads via a per-call scratch file (`run_hook()`) instead of a pipe under `pipefail` in `tests/replay-hook.sh`, preventing `SIGPIPE` (`rc=141`) false blocks when early-exit hooks close stdin before writes complete (TASK-38) (#603)
+
+### Improvements
+- **rules:** replace private-memory pointers across `core.md`, `driver-choice`, `delegation`, `going-public`, and `upstream-submission-guard.sh` with inline generic defaults plus `SYG_POSTURE_CMD`/`SYG_PRIVATE_TERMS_FILE`, and add a harness-neutral deferred-tool lookup clause (`Claude Code: ToolSearch select:<name>`) in `core.md` (#605)
+- **upstream-submission-guard:** fold standing upstream-submission rulings (hostile-project security-only stance and filing owner-approved drafts verbatim) into both `--check` and hook block stderr (#605)
+- **skills:** add `council` in-session model-ID verification rule (`list_models` or server default), `session-mining` scratch-dir naming and `LOOKUP` -> `DISCOVERABILITY` signal, and `testing-discipline` scanner-safe fixture-secret rules and clean one-commit PR remedy (#604)
+- **delegation:** add `### Hang canaries` portable process-group kill recipe (`set -m`, `kill -KILL -- -$p`, timer cleanup) with `tests/delegation-hang-canary.probe.sh`, harden Step 0 self-heal against vacuous passes on failing `git status`/`git log`, and fold carried wording lows across `delegation`, `pr-monitoring`, and `review-response` (#601)
+
 ## 0.3.272 - 2026-12-06
 
 ### Breaking Changes
