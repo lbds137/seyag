@@ -1,0 +1,202 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  delegation-step0
+PASS  doc-lint
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+PASS  lines-check
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+FAIL  replay-hook (exit 1)
+      ok:   positive control: lossy-pipe-guard blocks the fixture's gh|head command directly
+      ok:   blocked command text appears in output
+      ok:   summary line: 2/6 blocked across 2 files (subagent transcript replayed, mined-corpus report excluded)
+      ok:   subagent blocked command text appears in output
+      ok:   subagent block is labelled slug: proj-slug (subagent)
+      ok:   top-level block still shows exact slug: proj-slug (no suffix)
+      ok:   mined-corpus command (gh pr view 3) not replayed
+      ok:   all-slugs run: 2/6 blocked across 2 files (depth arithmetic holds without --slug)
+      ok:   trailing-slash --projects-dir: 2/6 blocked across 2 files
+      ok:   trailing-slash --projects-dir: subagent block still labelled slug: proj-slug (subagent)
+      ok:   all-slugs trailing-slash --projects-dir: 2/6 blocked across 2 files
+      ok:   all-slugs trailing-slash --projects-dir: top-level block still labelled slug: proj-slug
+      ok:   unknown hook name exits 2
+      ok:   --since 0 (impossible window) yields 0/0 across 0 files
+      ok:   --slug nope (nonexistent dir) exits 2
+      ok:   unarmed run: warning printed before the replay
+      ok:   unarmed run: summary line carries (INERT: FIXTURE_ARM_VAR unset or empty)
+      ok:   armed run: no warning
+      ok:   armed run: summary not marked INERT
+      ok:   armed run: the fixture hook blocks every replayed command (6/6)
+      ok:   two-var field: the unset variable is named
+      ok:   two-var field: the set variable is not named
+      ok:   non-identifier token is skipped
+      FAIL: two-var field summary: replay-hook: fixture-two: 1/6 commands blocked across 2 files (INERT: FIXTURE_ARM_VAR unset or empty)
+      ok:   empty REPLAY-ARMED-BY line: runs clean, no warning
+      ok:   private-term-guard.sh carries the REPLAY-ARMED-BY field
+      ok:   real private-term-guard replay with the switch unset: warning printed
+      ok:   state fixture: the caller's XDG_STATE_HOME is untouched
+      ok:   state fixture: state persists within a file (each file's first command passes, the other commands block)
+      ok:   state fixture: a second replay gives the same summary (each run starts empty)
+      ok:   runtime fixture: the caller's XDG_RUNTIME_DIR is untouched
+      ok:   ack fixture: both sessions block (session 2 does not see session 1's ack)
+      ok:   ack fixture: the caller's XDG_STATE_HOME is untouched
+      ok:   caller overrides (SEEN, ACK, SYG_STATE_DIR) never reach a replayed hook
+      ok:   caller persist-path overrides (LAUNCH_RECORD_DIR, CREDIT_LEDGER, CLASSIFIER_LEDGER, DISPATCH_ACK_FILE) never reach a replayed hook
+      ok:   linked-worktree session gate: each file blocks its first git commit and passes the repeat (2/4 across 2 files)
+      ok:   linked-worktree session gate: the blocked command is the first git commit, and the repeat is not blocked
+      ok:   subagent session gate: the subagent's first git commit blocks and its repeat passes (1/2 across 1 file)
+      ok:   derived session_id: a top-level transcript passes its filename stem (replay-fixture-1)
+      ok:   derived session_id: a subagent transcript passes its parent directory name (replay-fixture-parent)
+      ok:   derived session_id: both fixture transcripts replayed (2/2 across 2 files)
+      ok:   AskUserQuestion PreToolUse replay: prefix excludes same-message text (1/2 asks blocked)
+      ok:   AskUserQuestion PreToolUse replay: pointer ask blocked, same-message command ask passed
+      ok:   AskUserQuestion PostToolUse replay: prefix includes same-message text and non-empty stdout counts as hit (1/2 asks blocked)
+      ok:   AskUserQuestion PostToolUse replay: same-message command ask triggered reminder, pointer-only ask stayed silent
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+153 passed, 1 failed (of 154)
