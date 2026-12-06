@@ -1,10 +1,19 @@
 #!/bin/bash
-# git pre-push hook — an added layer under the PreToolUse text guards: in a
-# repo marked public, refuses a push that would send a private term (the
-# list hooks/private-term-guard.sh reads) or a Claude session link, whatever
-# command built the commit. The text guards (hooks/private-term-guard.sh,
-# hooks/session-url-gate.sh) keep every check they had; this hook adds the
-# check on what git itself sends.
+# git pre-push hook — two layers on what git itself sends:
+#   1. Public-repo outbound scan (an added layer under the PreToolUse text
+#      guards): in a repo marked public, refuses a push that would send a
+#      private term (the list hooks/private-term-guard.sh reads) or a Claude
+#      session link, whatever command built the commit. The text guards
+#      (hooks/private-term-guard.sh, hooks/session-url-gate.sh) keep every
+#      check they had; this hook adds the check on what git itself sends.
+#   2. Backlog store lint: in any repo (public or private), when a pushed
+#      range touches `backlog/**` and the pushed commit holds
+#      `backlog/config.yml`, runs `bin/backlog-lint` against that pushed
+#      commit's `backlog/` tree via `lib/prepush_backlog.py` (ignoring
+#      working-tree dirt; never invokes `backlog doctor --fix`). Controlled by
+#      SYG_PRE_PUSH_BACKLOG_LINT (default 1 = on; 0 disables, from env or
+#      config.toml / .claude/seyag.toml). Non-backlog pushes on private repos
+#      never load config.toml.
 #
 # INSTALL: `seyag-git-hooks install --global` points the global
 # `core.hooksPath` at a stable dispatcher dir,
@@ -26,8 +35,9 @@
 #
 # PUBLIC: `git config --type=bool --get seyag.publicRepo` prints `true`, or
 # the value is set but is not a boolean (fail closed, with a message naming
-# it). Unset or false: this hook checks nothing and goes straight to the
-# chain step.
+# it). Unset or false: skips the public-repo term/link scan; the backlog-lint
+# check still runs when a pushed range touches `backlog/**` (unless
+# SYG_PRE_PUSH_BACKLOG_LINT=0).
 #
 # WHAT IS SCANNED: lib/prepush_scan.py's docstring is the list: each pushed
 # commit's message, author, committer, added or renamed paths and added
@@ -47,7 +57,10 @@
 # link check still runs). In a public repo an internal error (no python3, a
 # git failure, an invalid term line, matching over the time box, 5 s by
 # default: SYG_PRIVATE_TERMS_MATCH_SECONDS) refuses the push
-# (exit 1, the error on stderr); in any other repo nothing is checked.
+# (exit 1, the error on stderr). For the backlog-lint check (public or private),
+# git/extraction/linter errors refuse the push (exit 1); in a private repo with
+# no python3 on PATH (or SYG_PRE_PUSH_BACKLOG_LINT=0), the check is skipped and
+# the repo's own pre-push runs directly.
 #
 # KNOWN GAPS (accepted):
 #   - The range trusts the remote-tracking refs: a stale or forged
@@ -80,11 +93,12 @@
 #     checkout returns or `seyag-git-hooks relink` runs from another root;
 #     `seyag-git-hooks status` reports it as BROKEN.
 #
-# CHAIN: after its own check passes (or when the repo is not public), runs
-# the repo's own `<git common dir>/hooks/pre-push` when it is executable,
-# with the same arguments and the same stdin bytes, and exits with its
-# status. The other hook names in this directory are passthrough stubs (the
-# dispatcher dir runs a repo's own hook for those names itself).
+# CHAIN: after its own checks pass (or on the fast path), runs the repo's
+# own `<git common dir>/hooks/pre-push` when it is executable, with the same
+# arguments and the same stdin bytes, and zero loader-exported env vars, and
+# exits with its status. The other hook names in this directory are
+# passthrough stubs (the dispatcher dir runs a repo's own hook for those
+# names itself).
 #
 # Fixture check: run tests/git-hooks.probe.sh after ANY edit here.
 
@@ -92,6 +106,7 @@ set -uo pipefail
 
 SELF=$(readlink -f "${BASH_SOURCE[0]}")
 LIB="$(dirname "$SELF")/../hooks/lib"
+BIN="$(dirname "$SELF")/../bin"
 
 own_hook() { # prints the repo's own pre-push when it should run
   local common own
@@ -100,6 +115,42 @@ own_hook() { # prints the repo's own pre-push when it should run
   [ -f "$own" ] && [ -x "$own" ] || return 1
   [ "$(readlink -f "$own")" != "$SELF" ] || return 1
   printf '%s\n' "$own"
+}
+
+# Resolve verified project dir into _syg_pdir and load optional config.toml
+# files. Call ONLY inside a subshell so nothing the loader exports leaks into
+# the repo's own chained pre-push below.
+_syg_load_config() {
+  local _syg_self _syg_root _syg_gitdir _syg_top
+  _syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+  _syg_root=${_syg_self%/*/*}
+  # Project scope only where the toplevel verifiably resolves to this git
+  # dir. A foreign `git --git-dir=<repo>/.git push` run inside another
+  # (non-bare) checkout makes git report that foreign directory as the
+  # toplevel — the implicit work-tree — while the git dir stays in <repo>:
+  # trusting the toplevel at face value would load the foreign cwd's
+  # .claude/seyag.toml. So the claimed toplevel and git dir must repeat
+  # themselves exactly when re-run from the toplevel with GIT_DIR,
+  # GIT_WORK_TREE and GIT_COMMON_DIR cleared; a directory whose .git file
+  # points at this git dir passes that check too — git treats it as a
+  # work-tree of the repo, so its own seyag.toml loads (the pointer is
+  # one-way, but the association is git's own). Anything else — a bare
+  # push, a foreign --git-dir push on a non-bare repo, a failed rev-parse —
+  # gets CLAUDE_PROJECT_DIR=/dev/null: that disables the project file and
+  # the loader's $PWD fallback with it, while the user config.toml still
+  # loads.
+  _syg_gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null || true)
+  _syg_top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+  _syg_pdir=/dev/null
+  if [ -n "$_syg_top" ] && [ -n "$_syg_gitdir" ] \
+    && [ "$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$_syg_top" rev-parse --show-toplevel --absolute-git-dir 2>/dev/null || true)" = "$(printf '%s\n%s' "$_syg_top" "$_syg_gitdir")" ]; then
+    _syg_pdir=$_syg_top
+  fi
+  if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
+    && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
+    && declare -F syg_config_env >/dev/null; then
+    CLAUDE_PROJECT_DIR=$_syg_pdir syg_config_env "$_syg_root"
+  fi
 }
 
 # Public unless seyag.publicRepo is unset or a valid false; a value that is
@@ -113,67 +164,55 @@ if RAW=$(git config --get seyag.publicRepo 2>/dev/null); then
 else
   PUBLIC=false
 fi
-if [ "$PUBLIC" != "true" ]; then
-  own=$(own_hook) || exit 0
-  exec "$own" "$@"
-fi
 
 refuse() {
   printf 'seyag pre-push: %s; refusing the push to a public repo.\n' "$1" >&2
   exit 1
 }
 
-command -v python3 >/dev/null 2>&1 || refuse "python3 not found, so the private-term check cannot run"
-BUF=$(mktemp) || refuse "mktemp failed"
+# Fast path: private repo with backlog-lint disabled in env (or no python3 on
+# PATH) chains straight to the repo's own pre-push without buffering stdin or
+# loading config.
+if [ "$PUBLIC" != "true" ]; then
+  if [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; then
+    own=$(own_hook) || exit 0
+    exec "$own" "$@"
+  fi
+else
+  command -v python3 >/dev/null 2>&1 || refuse "python3 not found, so the private-term check cannot run"
+fi
+
+if ! BUF=$(mktemp); then
+  [ "$PUBLIC" = "true" ] && refuse "mktemp failed"
+  printf 'seyag pre-push: mktemp failed; refusing the push (set SYG_PRE_PUSH_BACKLOG_LINT=0 to bypass this check).\n' >&2
+  exit 1
+fi
 trap 'rm -f "$BUF"' EXIT
-cat >"$BUF" || refuse "reading the pushed refs failed"
+if ! cat >"$BUF"; then
+  [ "$PUBLIC" = "true" ] && refuse "reading the pushed refs failed"
+  printf 'seyag pre-push: reading the pushed refs failed; refusing the push (set SYG_PRE_PUSH_BACKLOG_LINT=0 to bypass this check).\n' >&2
+  exit 1
+fi
 
-(
-  # Optional config files (config.toml) fill in the knobs the environment left
-  # unset before TERMS is read; the environment still wins. The load runs
-  # inside this subshell, so nothing the loader exports leaks into the repo's
-  # own chained pre-push below, and the parent's EXIT trap keeps $BUF alive
-  # for it. (The heredoc stays at column 0: its body is Python.)
-  _syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
-  _syg_root=${_syg_self%/*/*}
-  if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
-    && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
-    && declare -F syg_config_env >/dev/null; then
-    # Project scope only where the toplevel verifiably resolves to this git
-    # dir. A foreign `git --git-dir=<repo>/.git push` run inside another
-    # (non-bare) checkout makes git report that foreign directory as the
-    # toplevel — the implicit work-tree — while the git dir stays in <repo>:
-    # trusting the toplevel at face value would load the foreign cwd's
-    # .claude/seyag.toml. So the claimed toplevel and git dir must repeat
-    # themselves exactly when re-run from the toplevel with GIT_DIR,
-    # GIT_WORK_TREE and GIT_COMMON_DIR cleared; a directory whose .git file
-    # points at this git dir passes that check too — git treats it as a
-    # work-tree of the repo, so its own seyag.toml loads (the pointer is
-    # one-way, but the association is git's own). Anything else — a bare
-    # push, a foreign --git-dir push on a non-bare repo, a failed rev-parse —
-    # gets CLAUDE_PROJECT_DIR=/dev/null: that disables the project file and
-    # the loader's $PWD fallback with it, while the user config.toml still
-    # loads.
-    _syg_gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null || true)
-    _syg_top=$(git rev-parse --show-toplevel 2>/dev/null || true)
-    _syg_pdir=/dev/null
-    if [ -n "$_syg_top" ] && [ -n "$_syg_gitdir" ] \
-      && [ "$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$_syg_top" rev-parse --show-toplevel --absolute-git-dir 2>/dev/null || true)" = "$(printf '%s\n%s' "$_syg_top" "$_syg_gitdir")" ]; then
-      _syg_pdir=$_syg_top
+if [ "$PUBLIC" = "true" ]; then
+  (
+    # Optional config files (config.toml) fill in the knobs the environment left
+    # unset before TERMS is read; the environment still wins. The load runs
+    # inside this subshell, so nothing the loader exports leaks into the repo's
+    # own chained pre-push below, and the parent's EXIT trap keeps $BUF alive
+    # for it. (The heredoc stays at column 0: its body is Python.)
+    _syg_load_config
+    TERMS=${SYG_PRIVATE_TERMS_FILE:-}
+    # The global value only: a repo's own config must not point the check at an
+    # empty list. A configured or exported path that is unreadable (stale, or an
+    # unexpanded ~) warns and falls back to the global value: a silently
+    # disarmed fallback would end the term check without a message.
+    if [ -z "$TERMS" ] || [ ! -r "$TERMS" ]; then
+      [ -n "$TERMS" ] && printf 'seyag pre-push: warning: terms file "%s" is not readable; using the global seyag.privateTermsFile instead.\n' "$TERMS" >&2
+      TERMS=$(git config --global --type=path --get seyag.privateTermsFile 2>/dev/null)
     fi
-    CLAUDE_PROJECT_DIR=$_syg_pdir syg_config_env "$_syg_root"
-  fi
-  TERMS=${SYG_PRIVATE_TERMS_FILE:-}
-  # The global value only: a repo's own config must not point the check at an
-  # empty list. A configured or exported path that is unreadable (stale, or an
-  # unexpanded ~) warns and falls back to the global value: a silently
-  # disarmed fallback would end the term check without a message.
-  if [ -z "$TERMS" ] || [ ! -r "$TERMS" ]; then
-    [ -n "$TERMS" ] && printf 'seyag pre-push: warning: terms file "%s" is not readable; using the global seyag.privateTermsFile instead.\n' "$TERMS" >&2
-    TERMS=$(git config --global --type=path --get seyag.privateTermsFile 2>/dev/null)
-  fi
 
-  python3 -I -B - "$LIB" "$BUF" "${1:-}" "$TERMS" <<'PYEOF'
+    python3 -I -B - "$LIB" "$BUF" "${1:-}" "$TERMS" <<'PYEOF'
 import sys
 
 lib, buf, remote, terms_file = sys.argv[1:5]
@@ -208,9 +247,29 @@ print("Rewrite what matched (amend or rebase the commit; recreate the tag or not
       "rename the new ref) and push again.", file=sys.stderr)
 sys.exit(1)
 PYEOF
-)
-rc=$?
-[ "$rc" -eq 0 ] || exit 1
+  )
+  rc=$?
+  [ "$rc" -eq 0 ] || exit 1
+fi
+
+# Backlog-lint check (public or private): probe for pushed ranges touching
+# backlog/** BEFORE loading config.toml so non-backlog pushes on private repos
+# never invoke syg_config_env.
+if [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ]; then
+  TOUCHED=$(python3 -I -B "$LIB/prepush_backlog.py" --touched "$BUF" "${1:-}")
+  rc=$?
+  [ "$rc" -eq 0 ] || exit 1
+  if [ -n "$TOUCHED" ]; then
+    (
+      _syg_load_config
+      if [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ]; then
+        printf '%s\n' "$TOUCHED" | python3 -I -B "$LIB/prepush_backlog.py" --lint "$BIN/backlog-lint" "$_syg_pdir"
+      fi
+    )
+    rc=$?
+    [ "$rc" -eq 0 ] || exit 1
+  fi
+fi
 
 own=$(own_hook) || exit 0
 "$own" "$@" <"$BUF"
