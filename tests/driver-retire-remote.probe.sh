@@ -206,6 +206,8 @@ case "${GITW_MODE:-}: $* " in
   lsextra:*" ls-remote "*) "$REAL_GIT" "$@"; rc=$?; printf '%s\trefs/heads/ghost\n' 1111111111111111111111111111111111111111; exit $rc ;;
   tagfail:*" rev-list -n 1 refs/tags/"*) exit 1 ;;
   fetchfail:*"followRemoteHEAD=never"*" fetch "*) printf "fatal: first line\nfatal: unable to access 'https://u:tok3n@x@example.invalid/r/?k=tok3n': the last line\nhint: and the repository exists.\n\n" >&2; exit 128 ;;
+  basefetchfail:*" fetch -q --no-auto-maintenance origin "*) printf "fatal: unable to access 'https://u:tok3n@x@example.invalid/r/?k=tok3n': base fetch boom\nhint: trailing hint\n\n" >&2; exit 128 ;;
+  statusfail:*" status --porcelain=v1 -z --untracked-files=no "*) echo "fatal: status boom" >&2; exit 128 ;;
 esac
 exec "$REAL_GIT" "$@"
 EOF2
@@ -232,6 +234,18 @@ grep -qF 'needs git >= 2.42' <<<"$help" && ok "usage says it needs git >= 2.42" 
 mkcase t505e; GITW_MODE=fetchfail PATH=$T/stubs/gitw:$PATH dry
 refused "a failed clone fetch, with git's last stderr line (#505)" "fetch failed in the clone (remote origin): fatal: unable to access 'https://example.invalid/r/': the last line"
 ! grep -qF 'tok3n' <<<"$OUT" && ok "a URL's userinfo and query token in fetch stderr never reach the plan" || bad "userinfo leaked: $OUT"
+# G5b (#507 low): a failed base fetch keeps git's fatal: stderr line and redacts userinfo/query
+mkcase t505e2; GITW_MODE=basefetchfail PATH=$T/stubs/gitw:$PATH dry
+refused "a failed base fetch, with git's last stderr line (#507)" "fetch failed in base: fatal: unable to access 'https://example.invalid/r/': base fetch boom"
+! grep -qF 'tok3n' <<<"$OUT" && ok "a URL's userinfo and query token in base fetch stderr never reach the plan" || bad "base fetch userinfo leaked: $OUT"
+# G6 (#507 low): git 2.41.0 does not block --cancel on an existing journal
+mkcase t505f; dry; id=$(plan_id); CLAIM_RC=21 yes_run "$id"
+GITW_MODE=version PATH=$T/stubs/gitw:$PATH run widget b --archive "$AR" --cancel
+[ "$RC" = 0 ] && [ ! -e "$J" ] && ls "$J".cancelled-* >/dev/null 2>&1 \
+  && ok "git 2.41 does not block --cancel on an existing journal (#507)" || bad "cancel with git 2.41 (rc $RC): $OUT"
+# G7 (TASK-356): a failing git status propagates its non-zero exit through nul_list
+mkcase t505g; GITW_MODE=statusfail PATH=$T/stubs/gitw:$PATH dry
+refused "a failing git status propagated through nul_list" "$D is not a readable git work tree"
 
 # ---- l: the bin never deletes ---------------------------------------------------------------------------
 # Forbidden: rm, rmdir, git worktree remove, branch -d/-D, unlink, shred, find -delete, git clean, git reset.
@@ -241,6 +255,7 @@ hits=$(grep -nE "$FORBID" "$DR" || true)
 grep -qE "$FORBID" "$REPO/tests/driver-clone.probe.sh" && grep -qE "$FORBID" "$REPO/plugins/seyag/bin/driver-clone" \
   && ok "positive control: the same pattern matches rm -rf in driver-clone and its probe" || bad "positive control: the forbidden-pattern grep misses driver-clone's rm -rf"
 ! grep -q 'mktemp' "$DR" && ok "the bin makes no temp files" || bad "mktemp in the bin"
+! grep -qE '(^|[^[:alnum:]_])wait[[:space:]]+\$!' "$DR" && ok "driver-retire uses no racy wait \$! after process substitution" || bad "wait \$! in the bin"
 
 echo "driver-retire-remote probe: $pass passed, $fail failed ($((SECONDS - start)) s)"
 [ "$fail" = 0 ]
