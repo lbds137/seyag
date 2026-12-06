@@ -50,10 +50,11 @@
 #                          # append "- **MM-DD HH:MM:** TEXT" to "## Handoff"
 #   claude-role --next "TEXT" [--due DATE[ HH:MM]] [--file F]
 #                          # append "- TEXT" (or "- TEXT (due …)") to "## Next"
-#                          # Write verbs combine atomically, stamp updated, print N/10000 chars at
-#                          # session start (UTF-16 units) with a stderr warning whenever the render
-#                          # exceeds 10000, auto-archive dated stamped Handoff notes older than
-#                          # $SYG_ROLE_NOTE_MAX_AGE_DAYS days (default 7; 0 or empty disables) on
+#                          # Write verbs combine atomically, stamp updated (and bare `syg_role: true`
+#                          # at the `role:` line's indent on confirmed role files), print N/10000
+#                          # chars at session start (UTF-16 units) with a stderr warning whenever
+#                          # the render exceeds 10000, auto-archive dated stamped Handoff notes older
+#                          # than $SYG_ROLE_NOTE_MAX_AGE_DAYS days (default 7; 0 or empty disables) on
 #                          # check-in/body writes (except --handoff FILE), and past 10000 move the
 #                          # oldest stamped Handoff notes to
 #                          # archive/<stem>-handoff-archive-<YYYY-MM-DD>.md beside the role file
@@ -64,6 +65,11 @@
 #                          # it still renders above the target).
 #                          # A stamped note is a bullet opening with a time stamp: bold **HH:MM:**,
 #                          # **MM-DD HH:MM:**, or **YYYY-MM-DD HH:MM:**, or the same without **.
+#   claude-role --migrate [--dry-run] [--file F]
+#                          # stamp the bare YAML boolean `syg_role: true` (at the `role:` line's
+#                          # indent) into every confirmed role file under $SYG_ROLE_DIR (or one file
+#                          # with --file F), preserving line endings, trailing newlines, timestamps,
+#                          # and body sections verbatim; --dry-run previews without writing.
 #
 # Role files are $SYG_ROLE_DIR/<folder>.md (default ${XDG_DATA_HOME:-~/.local/share}/seyag/roles),
 # named after the project folder (the main checkout's name, so agent worktrees find it too).
@@ -182,6 +188,45 @@ FENCE_AWK_LIB='
         return 0
     }
 '
+# Shared frontmatter `role:` helper for --migrate and write verbs, matching FIELD_AWK_LIB
+# semantics: leading spaces/tabs allowed, double-quoted one-pass unescape (\\ \" \n \t \/),
+# single-quoted '' -> ', else bare. Returns (idx, indent, role_val) (0-based idx within fm_lines)
+# if non-empty after stripping trailing whitespace, else (None, None, "").
+IFS= read -r -d '' ROLE_FM_PY <<'PYEOF' || true
+import re as _fm_re
+
+def _fm_unescape_dq(s):
+    out, i, n = [], 0, len(s)
+    esc = {"\\": "\\", '"': '"', "n": "\n", "t": "\t", "/": "/"}
+    while i < n:
+        c = s[i]
+        if c == "\\" and i + 1 < n and s[i + 1] in esc:
+            out.append(esc[s[i + 1]])
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+def _fm_value(raw_val):
+    raw_val = raw_val.rstrip(" \t")
+    if len(raw_val) >= 2 and raw_val[0] == '"' and raw_val[-1] == '"':
+        return _fm_unescape_dq(raw_val[1:-1])
+    if len(raw_val) >= 2 and raw_val[0] == "'" and raw_val[-1] == "'":
+        return raw_val[1:-1].replace("''", "'")
+    return raw_val
+
+def frontmatter_role_info(fm_lines):
+    for idx, line in enumerate(fm_lines):
+        s = line[:-1] if line.endswith("\r") else line
+        m = _fm_re.match(r"^([ \t]*)role: *(.*)$", s)
+        if m:
+            val = _fm_value(m.group(2)).rstrip()
+            if val:
+                return idx, m.group(1), val
+            return None, None, ""
+    return None, None, ""
+PYEOF
 field() {
     awk -v k="$2" "$FIELD_AWK_LIB"'
         { sub(/\r$/, "") } NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { exit }
@@ -402,6 +447,213 @@ n = len((os.environ["CR_HEAD"] + raw).encode("utf-8", "surrogateescape").decode(
 print(f"{os.path.basename(path)}: {n}/{cap} chars at session start (headroom {cap - n})")
 PYEOF
         exit $? ;;
+    --migrate)
+        dry_run=0; has_dry=0; has_file=0; file=""
+        shift
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --dry-run)
+                    [ "$has_dry" -eq 0 ] || { echo "claude-role --migrate: --dry-run given more than once" >&2; exit 2; }
+                    has_dry=1; dry_run=1; shift ;;
+                --file)
+                    [ "$has_file" -eq 0 ] || { echo "claude-role --migrate: --file given more than once" >&2; exit 2; }
+                    [ $# -ge 2 ] && [ -n "$2" ] || { echo "claude-role --migrate: --file needs a FILE" >&2; exit 2; }
+                    has_file=1; file=$2; shift 2 ;;
+                *)
+                    echo "claude-role --migrate: unknown argument '$1' (try --help)" >&2
+                    usage >&2
+                    exit 2 ;;
+            esac
+        done
+        [ "$has_file" -eq 1 ] || need_role_dir
+        { printf '%s\n' "$ROLE_FM_PY"; cat <<'PYEOF'; } | python3 -I -B - "$dry_run" "$has_file" "$file" "$ROLES"
+import errno, os, re, stat, sys, tempfile
+
+dry_run = sys.argv[1] == "1"
+single_mode = sys.argv[2] == "1"
+target_file = sys.argv[3]
+roles_dir = sys.argv[4]
+
+ARCHIVE_RE = re.compile(r".*-archive-\d{4}-\d{2}-\d{2}\.md$")
+MARKER_RE = re.compile(r"^([ \t]*)syg_role:(.*)$")
+OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+
+stamped = 0
+already_marked = 0
+skipped = 0
+errors = 0
+
+def clean_cr(line):
+    return line[:-1] if line.endswith("\r") else line
+
+def process_file(p, single):
+    global stamped, already_marked, skipped, errors
+    base = os.path.basename(p)
+    if not single and ARCHIVE_RE.match(base):
+        skipped += 1
+        return
+
+    fd = -1
+    try:
+        if not hasattr(os, "O_NOFOLLOW") and os.path.islink(p):
+            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+        fd = os.open(p, OPEN_FLAGS)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            if single:
+                sys.exit(f"claude-role --migrate: {p} is a symlink; pass the target file instead")
+            sys.stderr.write(f"claude-role --migrate: skipping {p}: symlink\n")
+            errors += 1
+            return
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EISDIR):
+            if single:
+                sys.exit(f"claude-role --migrate: no role file at {p}")
+            if exc.errno == errno.EISDIR:
+                sys.stderr.write(f"claude-role --migrate: skipping {p}: not a regular file\n")
+            else:
+                sys.stderr.write(f"claude-role --migrate: skipping {p}: {exc}\n")
+            errors += 1
+            return
+        if single:
+            sys.exit(f"claude-role --migrate: cannot read {p}: {exc}")
+        sys.stderr.write(f"claude-role --migrate: skipping {p}: {exc}\n")
+        errors += 1
+        return
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            if single:
+                sys.exit(f"claude-role --migrate: no role file at {p}")
+            sys.stderr.write(f"claude-role --migrate: skipping {p}: not a regular file\n")
+            errors += 1
+            return
+        if single and ARCHIVE_RE.match(base):
+            sys.exit(f"claude-role --migrate: {p} is a dated archive copy, not a role file")
+        src_mode = stat.S_IMODE(st.st_mode)
+        f_in = os.fdopen(fd, "r", encoding="utf-8", newline="")
+        fd = -1
+        with f_in:
+            raw = f_in.read()
+    except UnicodeDecodeError:
+        if single:
+            sys.exit(f"claude-role --migrate: {p} is not UTF-8; fix its encoding first")
+        sys.stderr.write(f"claude-role --migrate: skipping {p}: not UTF-8\n")
+        errors += 1
+        return
+    except OSError as exc:
+        if single:
+            sys.exit(f"claude-role --migrate: cannot read {p}: {exc}")
+        sys.stderr.write(f"claude-role --migrate: skipping {p}: {exc}\n")
+        errors += 1
+        return
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+    chunks = raw.split("\n")
+    if not chunks or clean_cr(chunks[0]) != "---":
+        if single:
+            sys.exit(f"claude-role --migrate: {p} is not a role file (missing closed frontmatter or role: field)")
+        skipped += 1
+        return
+    end = next((i for i in range(1, len(chunks)) if clean_cr(chunks[i]) == "---"), None)
+    if end is None:
+        if single:
+            sys.exit(f"claude-role --migrate: {p} is not a role file (missing closed frontmatter or role: field)")
+        skipped += 1
+        return
+
+    _, role_indent, role_val = frontmatter_role_info(chunks[1:end])
+    if not role_val:
+        if single:
+            sys.exit(f"claude-role --migrate: {p} is not a role file (missing closed frontmatter or role: field)")
+        skipped += 1
+        return
+
+    hits = []
+    for i in range(1, end):
+        m = MARKER_RE.match(clean_cr(chunks[i]))
+        if m:
+            hits.append((i, m.group(1), m.group(2)))
+
+    if len(hits) == 1 and hits[0][1] == role_indent and hits[0][2] == " true":
+        already_marked += 1
+        return
+
+    keep = next((i for i, ind, _ in hits if ind == role_indent), None)
+    if keep is not None:
+        cr = "\r" if chunks[keep].endswith("\r") else ""
+        chunks[keep] = role_indent + "syg_role: true" + cr
+        for j in sorted((i for i, _, _ in hits if i != keep), reverse=True):
+            del chunks[j]
+    else:
+        for j in sorted((i for i, _, _ in hits), reverse=True):
+            del chunks[j]
+            end -= 1
+        role_rel_idx = frontmatter_role_info(chunks[1:end])[0]
+        role_pos = 1 + role_rel_idx
+        cr = "\r" if chunks[role_pos].endswith("\r") else ""
+        chunks.insert(role_pos + 1, role_indent + "syg_role: true" + cr)
+
+    new_raw = "\n".join(chunks)
+    if dry_run:
+        print(f"would stamp: {base}")
+        stamped += 1
+        return
+
+    tmp = None
+    fd_out = -1
+    try:
+        fd_out, tmp = tempfile.mkstemp(
+            prefix=f".{base}.",
+            suffix=".tmp",
+            dir=os.path.dirname(os.path.abspath(p)),
+        )
+        os.fchmod(fd_out, src_mode)
+        f_out = os.fdopen(fd_out, "w", encoding="utf-8", newline="")
+        fd_out = -1
+        with f_out:
+            f_out.write(new_raw)
+            f_out.flush()
+        os.replace(tmp, p)
+        tmp = None
+    except OSError as exc:
+        if fd_out >= 0:
+            try:
+                os.close(fd_out)
+            except OSError:
+                pass
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        if single:
+            sys.exit(f"claude-role --migrate: cannot write {p}: {exc}")
+        sys.stderr.write(f"claude-role --migrate: skipping {p}: {exc}\n")
+        errors += 1
+        return
+    print(f"stamped: {base}")
+    stamped += 1
+
+if single_mode:
+    process_file(target_file, True)
+else:
+    try:
+        names = sorted(e for e in os.listdir(roles_dir) if e.endswith(".md") and not e.startswith("."))
+    except OSError as exc:
+        sys.exit(f"claude-role --migrate: cannot read {roles_dir}: {exc}")
+    for name in names:
+        process_file(os.path.join(roles_dir, name), False)
+
+if dry_run:
+    print(f"claude-role --migrate (dry-run): would stamp {stamped}, already marked {already_marked}, skipped {skipped}")
+else:
+    print(f"claude-role --migrate: stamped {stamped}, already marked {already_marked}, skipped {skipped}")
+sys.exit(1 if errors > 0 else 0)
+PYEOF
+        exit $? ;;
     -h|--help)
         usage; exit 0 ;;
     --set|--stamp|--handoff|--need|--need-done|--note|--next|--due|--in-person|--deck)
@@ -541,6 +793,7 @@ PYEOF
             esac
         done
         head=$(head_text "$file"; printf x); head=${head%x}
+        { printf '%s\n' "$ROLE_FM_PY"; cat <<'PYEOF'; } | \
         CR_HANDOFF="$handoff" CR_HAS_NEED="$has_need" CR_NEED="$need_text" \
         CR_HAS_DECK="$has_deck" CR_HAS_DUE="$has_due" CR_DUE="$due_date" \
         CR_HAS_NEED_DONE="$has_need_done" CR_NEED_DONE="$need_done_match" \
@@ -548,7 +801,7 @@ PYEOF
         CR_HAS_NEXT="$has_next" CR_NEXT="$next_text" CR_HEAD="$head" CR_LIB="$CR_LIB" \
         CR_HAS_STAMP="$has_stamp" \
         CR_NEEDS_SEC="$NEEDS_SEC" CR_INPERSON_SEC="$INPERSON_SEC" \
-        python3 -I -B - "$file" "$(date '+%F %H:%M')" "$SESSION_START_CAP" "${pairs[@]}" <<'PYEOF' || exit $?
+        python3 -I -B - "$file" "$(date '+%F %H:%M')" "$SESSION_START_CAP" "${pairs[@]}" || exit $?
 import datetime, json, os, re, sys, time
 sys.path.insert(0, os.environ["CR_LIB"])
 from next_due import due_lines
@@ -922,22 +1175,35 @@ if "week-exempt" in values and values["week-exempt"] in ("", "false"):
     values.pop("week-exempt")
 
 def quote(key, value):
-    # `updated` and `status_at` stay bare, matching every existing role file; `week-exempt` is a
-    # bare YAML boolean (`week-exempt: true` — consumers grep the literal or strict-parse the
-    # boolean; `"true"` as a string fails both); free text is quoted.
-    return value if key in ("updated", "status_at", "week-exempt") else json.dumps(value, ensure_ascii=False)
+    # `updated` and `status_at` stay bare, matching every existing role file; `week-exempt` and
+    # `syg_role` are bare YAML booleans (consumers grep the literal or strict-parse the boolean;
+    # `"true"` as a string fails both); free text is quoted.
+    return value if key in ("updated", "status_at", "week-exempt", "syg_role") else json.dumps(value, ensure_ascii=False)
+
+_, role_indent, role_val = frontmatter_role_info(lines[1:end])
+if role_val:
+    values["syg_role"] = "true"
+
+def u16(s):
+    return len(s.encode("utf-8", "surrogateescape").decode("utf-8", "replace").encode("utf-16-le")) // 2   # as the hook measures: replace bad bytes
 
 # Indent of the role fields: that of the `role:` line, else top level.
-indent = next((m.group(1) for l in lines[1:end] if (m := re.match(r"^(\s*)role:", l))), "")
-stamp_inserts = []   # stamp lines this call inserts (not replaced), measured once u16 exists
+indent = role_indent if role_indent is not None else next(
+    (m.group(1) for l in lines[1:end] if (m := re.match(r"^(\s*)role:", l))), ""
+)
+# Tool-managed stamp overhead (inserting updated/status_at, or inserting/normalizing syg_role)
+# is not user growth.
+stamp_growth = 0
 for key, value in values.items():
     pat = re.compile(r"^(\s*)" + re.escape(key) + r":")
     hits = [i for i in range(1, end) if pat.match(lines[i])]
+    old_syg_u16 = sum(u16(lines[i]) + 1 for i in hits) if key == "syg_role" else 0
+    new_line = indent + key + ": " + quote(key, value)
     keep = next((i for i in hits if pat.match(lines[i]).group(1) == indent), None)
     if keep is not None:
         # Keep the hit at the role fields' indent; a duplicate at another indent (e.g. a stray
         # top-level line from a botched hand edit inside a nested block) is dropped.
-        lines[keep] = indent + key + ": " + quote(key, value)
+        lines[keep] = new_line
         for j in sorted((i for i in hits if i != keep), reverse=True):
             del lines[j]
             end -= 1
@@ -949,17 +1215,16 @@ for key, value in values.items():
             for j in sorted(hits, reverse=True):
                 del lines[j]
                 end -= 1
-        new_line = indent + key + ": " + quote(key, value)
-        lines.insert(end, new_line)
+        if key == "syg_role":
+            role_rel_idx = frontmatter_role_info(lines[1:end])[0]
+            lines.insert(1 + role_rel_idx + 1, new_line)
+        else:
+            lines.insert(end, new_line)
         end += 1
-        if key in ("updated", "status_at"):
-            stamp_inserts.append(new_line)
-
-def u16(s):
-    return len(s.encode("utf-8", "surrogateescape").decode("utf-8", "replace").encode("utf-16-le")) // 2   # as the hook measures: replace bad bytes
-
-# a stamp line the tool adds itself (status_at's first write, or an updated: line the file lacked) is not growth
-stamp_growth = sum(u16(l) + 1 for l in stamp_inserts)
+        if key in ("updated", "status_at") and not hits:
+            stamp_growth += u16(new_line) + 1
+    if key == "syg_role":
+        stamp_growth += max(0, (u16(new_line) + 1) - old_syg_u16)
 
 now_ep = int(os.environ["SYG_ROLE_NOW_EPOCH"]) if os.environ.get("SYG_ROLE_NOW_EPOCH") else int(time.time())
 
@@ -1022,7 +1287,9 @@ def parse_note_dt(m, now_dt):
         except ValueError:
             return None
     limit = now_dt + datetime.timedelta(days=1)
-    # A yearless MM-DD stamp resolves to the LATEST year (searched newest-first) whose date+time is <= tomorrow, so one dated within the year AHEAD reads as ~1 year old, never future; write YYYY-MM-DD when the year matters.
+    # A yearless MM-DD stamp resolves to the LATEST year (searched newest-first) whose date+time
+    # is <= tomorrow, so one dated within the year AHEAD reads as ~1 year old, never future;
+    # write YYYY-MM-DD when the year matters.
     for y in range(now_dt.year + 1, max(0, now_dt.year - 9), -1):
         try:
             dt = datetime.datetime(y, mo, day, hh, mm)
@@ -1130,30 +1397,38 @@ if max_age_days > 0 and not handoff_path and (guarded or has_need_done):
 # non-growing post-soft size) instead of refusing as it does with the knob disabled.
 hard_growth = guarded and new_size > old_size + stamp_growth
 
+def trim_oldest(cur_lines, target, require_fit=False):
+    notes = handoff_notes(cur_lines)
+    if not notes:
+        return None
+    cand_lines = list(cur_lines)
+    moved_lines = []
+    moved_count = 0
+    offset = 0
+    cand_text = ""
+    cand_size = 0
+    for s_i, e_i in notes:
+        moved_lines.extend(cur_lines[s_i:e_i])
+        del cand_lines[s_i - offset : e_i - offset]
+        offset += e_i - s_i
+        moved_count += 1
+        cand_text = "\n".join(cand_lines)
+        cand_size = rendered_u16(cand_text)
+        if cand_size <= target:
+            return cand_lines, cand_text, cand_size, moved_lines, moved_count
+    if require_fit:
+        return None
+    return cand_lines, cand_text, cand_size, moved_lines, moved_count
+
 # Soft target (SYG_ROLE_SOFT_TARGET): same guarded-write trigger as the hard cap (growth-guarded,
 # never --handoff FILE), but the trim aims at the target and is best-effort — when the notes run
 # out above it the write still lands (the warning below), instead of refusing.
 soft_over = False
 if soft_target and hard_growth and new_size > soft_target and not handoff_path:
     soft_over = True
-    notes = handoff_notes(lines)
-    if notes:
-        cand_lines = list(lines)
-        moved_lines = []
-        moved_count = 0
-        offset = 0
-        for s_i, e_i in notes:
-            moved_lines.extend(lines[s_i:e_i])
-            del cand_lines[s_i - offset : e_i - offset]
-            offset += e_i - s_i
-            moved_count += 1
-            cand_text = "\n".join(cand_lines)
-            cand_size = rendered_u16(cand_text)
-            if cand_size <= soft_target:
-                break
-        lines = cand_lines
-        text = cand_text
-        new_size = cand_size
+    trimmed = trim_oldest(lines, soft_target, require_fit=False)
+    if trimmed is not None:
+        lines, text, new_size, moved_lines, moved_count = trimmed
         arch_blocks.append((
             f"## Moved by claude-role {stamp} (oldest Handoff notes, verbatim, toward the soft target {soft_target})",
             moved_lines,
@@ -1161,28 +1436,14 @@ if soft_target and hard_growth and new_size > soft_target and not handoff_path:
         out_msgs.append(f"archived {moved_count} oldest Handoff notes to archive/{arch_base}")
 
 if hard_growth and new_size > cap and not handoff_path:
-    notes = handoff_notes(lines)
-    cand_lines = list(lines)
-    moved_lines = []
-    moved_count = 0
-    offset = 0
-    for s_i, e_i in notes:
-        moved_lines.extend(lines[s_i:e_i])
-        del cand_lines[s_i - offset : e_i - offset]
-        offset += e_i - s_i
-        moved_count += 1
-        cand_text = "\n".join(cand_lines)
-        cand_size = rendered_u16(cand_text)
-        if cand_size <= cap:
-            lines = cand_lines
-            text = cand_text
-            new_size = cand_size
-            arch_blocks.append((
-                f"## Moved by claude-role {stamp} (oldest Handoff notes, verbatim, to fit the 10000 cap)",
-                moved_lines,
-            ))
-            out_msgs.append(f"archived {moved_count} oldest Handoff notes to archive/{arch_base}")
-            break
+    trimmed = trim_oldest(lines, cap, require_fit=True)
+    if trimmed is not None:
+        lines, text, new_size, moved_lines, moved_count = trimmed
+        arch_blocks.append((
+            f"## Moved by claude-role {stamp} (oldest Handoff notes, verbatim, to fit the 10000 cap)",
+            moved_lines,
+        ))
+        out_msgs.append(f"archived {moved_count} oldest Handoff notes to archive/{arch_base}")
 
 if hard_growth and new_size > cap:
     top = largest_sections_str()
@@ -1196,7 +1457,7 @@ if hard_growth and new_size > cap:
 if soft_over and new_size > soft_target and new_size <= cap:
     sys.stderr.write(
         f"claude-role: warning: {os.path.basename(path)} still renders {new_size}/{cap}, "
-        f"above soft target {soft_target} (no stamped Handoff notes left to archive)\n"
+        f"above soft target {soft_target} (no archivable stamped Handoff notes)\n"
     )
 
 # Archive first: a failure between the two writes leaves the notes in both files (a retry archives

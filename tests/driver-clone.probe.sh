@@ -52,8 +52,8 @@ out=$("$DC" widget b --name "Widget B" 2>&1); rc=$?
 [ "$(git -C "$P/widget-b" remote get-url origin 2>&1)" = "$T/origin.git" ] && ok "clone's origin is the base's origin" \
   || bad "clone origin: $(git -C "$P/widget-b" remote get-url origin 2>&1)"
 f=$R/widget-b.md
-grep -qx '  role: "Widget B"' "$f" && grep -qx '  route: "route-one"' "$f" && ok "role stub: role and the base route" \
-  || bad "role stub fields: $(sed -n 1,10p "$f" 2>&1)"
+grep -qx '  role: "Widget B"' "$f" && grep -qx '  syg_role: true' "$f" && grep -qx '  route: "route-one"' "$f" && ok "role stub: role, syg_role: true, and the base route" \
+  || bad "role stub fields: $(sed -n 1,11p "$f" 2>&1)"
 for h in '## Charter' '## Handoff' '## Next' '## Needs Owner' '## In Person'; do
   grep -qx "$h" "$f" || bad "role stub lacks $h"
 done

@@ -449,7 +449,7 @@ EOF
     && ok "week-exempt=false removes every frontmatter duplicate, body bullet untouched" \
     || bad "week-exempt=false mixed: rc=$rc $(cat "$roles/wkex-mixed.md")"
 # Absent-key no-op: week-exempt=false with no week-exempt line writes nothing at all.
-printf -- '---\nmetadata:\n  role: "Wkex absent"\n  status: "idle"\n---\n\n## Handoff\n- note\n' > "$roles/wkex-absent.md"
+printf -- '---\nmetadata:\n  role: "Wkex absent"\n  status: "idle"\n  syg_role: true\n---\n\n## Handoff\n- note\n' > "$roles/wkex-absent.md"
 cp "$roles/wkex-absent.md" "$home/wkex-absent.before"
 "$CR" --set week-exempt=false --file "$roles/wkex-absent.md" >/dev/null; rc=$?
 [ $rc = 0 ] && cmp -s "$roles/wkex-absent.md" "$home/wkex-absent.before" \
@@ -799,11 +799,12 @@ out=$("$CR" --set holds="hh" --file "$roles/over-noupd1.md" 2>&1); rc=$?
   && ok "over-noupd fixture is over the cap: one char of holds growth refuses" || bad "over-noupd fixture not over cap: rc=$rc $out"
 rm "$roles/over-noupd1.md"
 out=$("$CR" --set holds="h" --file "$roles/over-noupd.md" 2>&1); rc=$?
-# Byte-exact: the file minus the inserted updated: line equals the pre-write file.
+# Byte-exact: the file minus the inserted updated: and syg_role: lines equals the pre-write file.
 [ $rc = 0 ] && grep -q '^updated: ' "$roles/over-noupd.md" \
-  && grep -v '^updated: ' "$roles/over-noupd.md" | cmp -s - "$roles/over-noupd.before" \
-  && ok "over-cap file without updated: a holds= write that changes nothing else passes and adds updated:" \
-  || bad "over-cap file without updated: rc=$rc $out (file minus updated: line changed, or no updated: line)"
+  && grep -qx 'syg_role: true' "$roles/over-noupd.md" \
+  && grep -vE '^(updated|syg_role): ' "$roles/over-noupd.md" | cmp -s - "$roles/over-noupd.before" \
+  && ok "over-cap file without updated: a holds= write that changes nothing else passes and adds updated: and syg_role: true" \
+  || bad "over-cap file without updated: rc=$rc $out (file minus updated:/syg_role: lines changed, or missing stamps)"
 rm "$roles/over-noupd.md" "$roles/over-noupd.before"
 rm "$roles/cap.md" "$roles/over.md"
 
@@ -1005,7 +1006,7 @@ help_out=$("$CR" --help); rc=$?
 
 # 11. --size: line format, N equals a no-op-equivalent --set, file is byte-identical (no write).
 now_stamp=$(date '+%F %H:%M')
-printf -- '---\nrole: "Size role"\nstatus: "steady"\nupdated: %s\nstatus_at: %s\n---\n\n## Charter\nsize check\n' "$now_stamp" "$now_stamp" > "$roles/size.md"
+printf -- '---\nrole: "Size role"\nstatus: "steady"\nupdated: %s\nstatus_at: %s\nsyg_role: true\n---\n\n## Charter\nsize check\n' "$now_stamp" "$now_stamp" > "$roles/size.md"
 before_sz=$(cat "$roles/size.md")
 sz_out=$("$CR" --size --file "$roles/size.md"); rc=$?
 [ $rc = 0 ] && [[ "$sz_out" =~ ^size\.md:\ ([0-9]+)/10000\ chars\ at\ session\ start\ \(headroom\ (-?[0-9]+)\)$ ]] \
@@ -1221,6 +1222,363 @@ out=$("$CR" --set --holds "the holds text" --file "$roles/stamp-seth.md"); rc=$?
 [ $rc = 0 ] && grep -qx 'holds: "the holds text"' "$roles/stamp-seth.md" \
   && ok "--set --holds TEXT (no --stamp) writes holds alone" || bad "--set --holds: rc=$rc out=$out $(cat "$roles/stamp-seth.md")"
 rm "$roles/stamp-seth.md"
+
+# 14. Positive frontmatter marker (`syg_role: true`) on write paths and `--migrate`:
+# write-path stamping (top-level and nested, stray/wrong-value normalization, over-cap malformed
+# normalization, non-role untouched, --set refusal, already-marked no-op), --migrate dry-run/real/
+# idempotency/CRLF/no-trailing-nl/over-cap/skips/errors/single-file/flags, read-verb shape, --help.
+mtime_ns() {
+    python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$1"
+}
+
+# 14.1 Every write verb stamps top-level bare `syg_role: true` on a confirmed role file.
+for verb in set stamp handoff need need-done note next; do
+    f="$roles/mark-$verb.md"
+    printf -- '---\nrole: "Mark %s"\nstatus: "old"\n---\n\n## Handoff\n- start\n\n## Next\n- live task\n\n## Needs Owner\n- open item (added 2026-10-01)\n' "$verb" > "$f"
+    case "$verb" in
+        set)       "$CR" --set status="new" --file "$f" >/dev/null ;;
+        stamp)     "$CR" --stamp --file "$f" >/dev/null ;;
+        handoff)   printf '## Handoff\n- swapped\n' > "$home/mark-h.md"; "$CR" --set --handoff "$home/mark-h.md" --file "$f" >/dev/null ;;
+        need)      "$CR" --need "fresh ask" --file "$f" >/dev/null ;;
+        need-done) "$CR" --need-done "open item" --file "$f" >/dev/null ;;
+        note)      "$CR" --note "quick note" --file "$f" >/dev/null ;;
+        next)      "$CR" --next "follow-up" --file "$f" >/dev/null ;;
+    esac
+    rc=$?
+    [ $rc = 0 ] && grep -qx 'syg_role: true' "$f" && [ "$(grep -c '^syg_role:' "$f")" = 1 ] \
+      && ok "write path --$verb stamps bare top-level syg_role: true" \
+      || bad "write path --$verb marker: rc=$rc $(sed -n '1,12p' "$f")"
+    rm -f "$f"
+done
+rm -f "$home/mark-h.md"
+
+# 14.2 Nested metadata: indent, stray duplicate drop, and wrong-value normalization.
+printf -- '---\nmetadata:\n  role: "Nested Mark"\n  status: "idle"\n---\n\n## Charter\nc\n' > "$roles/mark-nest.md"
+"$CR" --set status="active" --file "$roles/mark-nest.md" >/dev/null; rc=$?
+[ $rc = 0 ] && grep -qx '  syg_role: true' "$roles/mark-nest.md" && ! grep -q '^syg_role:' "$roles/mark-nest.md" \
+  && ok "write path stamps syg_role: true at nested role: indent" \
+  || bad "nested marker: rc=$rc $(cat "$roles/mark-nest.md")"
+rm -f "$roles/mark-nest.md"
+
+printf -- '---\nmetadata:\n  role: "Sibling Set"\n  status: "idle"\ntags:\n  - a\n---\n\n## Charter\nc\n' > "$roles/mark-sib.md"
+"$CR" --set status="active" --file "$roles/mark-sib.md" >/dev/null; rc=$?
+sib_ln_role=$(awk '/^  role: "Sibling Set"$/{print NR; exit}' "$roles/mark-sib.md")
+sib_ln_mark=$(awk '/^  syg_role: true$/{print NR; exit}' "$roles/mark-sib.md")
+sib_ln_tags=$(awk '/^tags:$/{print NR; exit}' "$roles/mark-sib.md")
+[ $rc = 0 ] && [ -n "$sib_ln_role" ] && [ -n "$sib_ln_mark" ] && [ -n "$sib_ln_tags" ] \
+  && [ "$sib_ln_mark" -eq $((sib_ln_role + 1)) ] && [ "$sib_ln_mark" -lt "$sib_ln_tags" ] \
+  && ok "write path inserts nested syg_role: true immediately after role: and before sibling tags:" \
+  || bad "nested sibling --set: rc=$rc role=$sib_ln_role mark=$sib_ln_mark tags=$sib_ln_tags $(cat "$roles/mark-sib.md")"
+rm -f "$roles/mark-sib.md"
+
+printf -- '---\nsyg_role: false\nmetadata:\n  role: "Stray Mark"\n  status: "idle"\n  syg_role: "true"\n---\n\n## Charter\nc\n' > "$roles/mark-stray.md"
+"$CR" --set status="clean" --file "$roles/mark-stray.md" >/dev/null; rc=$?
+[ $rc = 0 ] && [ "$(grep -c 'syg_role:' "$roles/mark-stray.md")" = 1 ] \
+  && grep -qx '  syg_role: true' "$roles/mark-stray.md" \
+  && ok "write path drops stray syg_role: duplicate and normalizes wrong value to bare true" \
+  || bad "stray/wrong marker: rc=$rc $(cat "$roles/mark-stray.md")"
+rm -f "$roles/mark-stray.md"
+
+# Over-cap file with malformed short `syg_role: 1`: non-growing write normalizes to `syg_role: true` without cap refusal.
+now_m=$(date '+%F %H:%M')
+python3 - "$roles/mark-over.md" "$now_m" <<'PY'
+import sys
+path, st = sys.argv[1:3]
+open(path, "w").write(
+    f'---\nrole: "Over Mark"\nstatus: "busy"\nholds: "h"\nupdated: {st}\nsyg_role: 1\n---\n\n'
+    f'## Charter\n{"c" * 500}\n\n## Handoff\n{"h" * 6300}\n\n## Next\n{"n" * 2200}\n'
+)
+PY
+out=$("$CR" --set holds="h" --file "$roles/mark-over.md" 2>&1); rc=$?
+[ $rc = 0 ] && grep -qx 'syg_role: true' "$roles/mark-over.md" && ! grep -qx 'syg_role: 1' "$roles/mark-over.md" \
+  && ok "over-cap file with malformed syg_role: 1 normalizes to syg_role: true without cap refusal" \
+  || bad "over-cap malformed syg_role: rc=$rc out=$out"
+rm -f "$roles/mark-over.md"
+
+# 14.3 Non-role files (absent role: or empty role: "") are NOT stamped on write.
+printf -- '---\ntitle: "Just notes"\nstatus: "draft"\n---\n\n## Notes\nhello\n' > "$roles/nonrole-abs.md"
+"$CR" --set status="updated" --file "$roles/nonrole-abs.md" >/dev/null; rc=$?
+[ $rc = 0 ] && ! grep -q 'syg_role' "$roles/nonrole-abs.md" \
+  && ok "write path does not stamp syg_role on frontmatter without role:" \
+  || bad "nonrole absent role:: rc=$rc $(cat "$roles/nonrole-abs.md")"
+printf -- '---\nrole: ""\nstatus: "draft"\n---\n\n## Notes\nhello\n' > "$roles/nonrole-emp.md"
+"$CR" --set status="updated" --file "$roles/nonrole-emp.md" >/dev/null; rc=$?
+[ $rc = 0 ] && ! grep -q 'syg_role' "$roles/nonrole-emp.md" \
+  && ok "write path does not stamp syg_role when role: is empty" \
+  || bad "nonrole empty role:: rc=$rc $(cat "$roles/nonrole-emp.md")"
+rm -f "$roles/nonrole-abs.md" "$roles/nonrole-emp.md"
+
+# 14.4 --set refuses syg_role=... with exit 2 and leaves the file untouched.
+printf -- '---\nrole: "Guard Mark"\nstatus: "ok"\nsyg_role: true\n---\n' > "$roles/mark-guard.md"
+before_mg=$(cat "$roles/mark-guard.md")
+for bad_kv in syg_role=false syg_role=true; do
+    err=$("$CR" --set "$bad_kv" --file "$roles/mark-guard.md" 2>&1); rc=$?
+    [ $rc = 2 ] && [ "$(cat "$roles/mark-guard.md")" = "$before_mg" ] \
+      && ok "--set refuses $bad_kv with exit 2, file untouched" \
+      || bad "--set $bad_kv: rc=$rc err=$err"
+done
+# Already-marked file receiving a no-op write preserves bytes AND mtime.
+touch -d '2026-01-02 03:04:05' "$roles/mark-guard.md"
+mt_before=$(mtime_ns "$roles/mark-guard.md")
+"$CR" --set week-exempt=false --file "$roles/mark-guard.md" >/dev/null; rc=$?
+mt_after=$(mtime_ns "$roles/mark-guard.md")
+[ $rc = 0 ] && [ "$(cat "$roles/mark-guard.md")" = "$before_mg" ] && [ "$mt_before" = "$mt_after" ] \
+  && ok "already-marked role file on no-op write stays byte-identical and preserves mtime" \
+  || bad "no-op marked write: rc=$rc mt=$mt_before->$mt_after"
+rm -f "$roles/mark-guard.md"
+
+# 14.5 --migrate: dry-run, real run, CRLF, no-trailing-nl, timestamps/body untouched, over-cap,
+# skips dated archives and non-role .md, normalizes wrong/stray syg_role, idempotency + mtime.
+mdir="$home/migrate-dir"
+mkdir -p "$mdir"
+printf -- '---\nrole: "Top Role"\nstatus: "ok"\nupdated: 2026-01-01 00:00\nstatus_at: 2026-01-01 00:00\n---\n\n## Charter\nkeep top\n' > "$mdir/a-top.md"
+printf -- '---\nname: ""\nmetadata:\n  role: "Nest Role"\n  status: "ok"\n  updated: 2026-01-02 00:00\n---\n\n## Charter\nkeep nest\n' > "$mdir/b-nest.md"
+printf -- '---\r\nrole: "Crlf Role"\r\nstatus: "ok"\r\n---\r\n\r\n## Charter\r\nkeep crlf\r\n' > "$mdir/c-crlf.md"
+printf -- '---\nrole: "NoNl Role"\nstatus: "ok"\n---\n\n## Charter\nno trailing newline' > "$mdir/d-nonl.md"
+printf -- '---\nsyg_role: false\nmetadata:\n  role: "Wrong Role"\n  syg_role: "true"\n---\n\n## Charter\nkeep wrong\n' > "$mdir/e-wrong.md"
+printf -- '---\nrole: "Done Role"\nstatus: "ok"\nsyg_role: true\n---\n\n## Charter\nalready marked\n' > "$mdir/f-already.md"
+python3 - "$mdir/g-overcap.md" <<'PY'
+import sys
+open(sys.argv[1], "w").write(
+    '---\nrole: "Overcap Role"\nstatus: "busy"\nupdated: 2026-01-03 00:00\n---\n\n'
+    f'## Handoff\n- **2020-01-01 09:00:** ancient note stays verbatim {"z" * 10500}\n'
+)
+PY
+printf -- '---\nrole: "Archive Copy"\nstatus: "old"\n---\n' > "$mdir/old-handoff-archive-2026-05-01.md"
+printf '# Directory README\nnot a role file\n' > "$mdir/README.md"
+printf -- '---\nrole: "Unclosed FM"\n' > "$mdir/unclosed.md"
+printf -- '---\ntitle: "Companion doc"\n---\n' > "$mdir/companion.md"
+printf -- '---\nrole: ""\n---\n' > "$mdir/empty-role.md"
+printf -- '---\nrole: ""   \n---\n' > "$mdir/empty-role-trail.md"
+printf -- '---\nrole: "NoSpace Role"\nsyg_role:true\n---\n' > "$mdir/h-nospace.md"
+printf -- '---\nmetadata:\n  role: "Sibling Role"\n  status: "ok"\ntags:\n  - a\n---\n\n## Charter\nkeep sib\n' > "$mdir/i-sibling.md"
+
+for mf in "$mdir"/*.md; do touch -d '2026-02-03 04:05:06' "$mf"; done
+dry_snap=$(python3 - "$mdir" <<'PY'
+import hashlib, os, sys
+d = sys.argv[1]
+for n in sorted(os.listdir(d)):
+    p = os.path.join(d, n)
+    print(n, os.stat(p).st_mtime_ns, hashlib.sha256(open(p, "rb").read()).hexdigest())
+PY
+)
+
+dry_out=$(SYG_ROLE_DIR="$mdir" "$CR" --migrate --dry-run 2>"$home/mig-dry.err"); rc=$?
+dry_snap2=$(python3 - "$mdir" <<'PY'
+import hashlib, os, sys
+d = sys.argv[1]
+for n in sorted(os.listdir(d)):
+    p = os.path.join(d, n)
+    print(n, os.stat(p).st_mtime_ns, hashlib.sha256(open(p, "rb").read()).hexdigest())
+PY
+)
+[ $rc = 0 ] && [ ! -s "$home/mig-dry.err" ] && [ "$dry_snap" = "$dry_snap2" ] \
+  && grep -qx 'would stamp: a-top.md' <<< "$dry_out" \
+  && grep -qx 'would stamp: g-overcap.md' <<< "$dry_out" \
+  && grep -qx 'would stamp: h-nospace.md' <<< "$dry_out" \
+  && grep -qx 'would stamp: i-sibling.md' <<< "$dry_out" \
+  && ! grep -q 'f-already.md' <<< "$dry_out" \
+  && ! grep -q 'old-handoff-archive-2026-05-01.md' <<< "$dry_out" \
+  && ! grep -q 'empty-role-trail.md' <<< "$dry_out" \
+  && grep -qx 'claude-role --migrate (dry-run): would stamp 8, already marked 1, skipped 6' <<< "$dry_out" \
+  && ok "--migrate --dry-run prints plan/summary and writes nothing (bytes and mtimes unchanged)" \
+  || bad "--migrate --dry-run: rc=$rc err=$(cat "$home/mig-dry.err") out=[$dry_out]"
+
+mt_already_before=$(mtime_ns "$mdir/f-already.md")
+mig_out=$(SYG_ROLE_DIR="$mdir" "$CR" --migrate 2>"$home/mig-real.err"); rc=$?
+mt_already_after=$(mtime_ns "$mdir/f-already.md")
+[ $rc = 0 ] && [ ! -s "$home/mig-real.err" ] \
+  && grep -qx 'stamped: a-top.md' <<< "$mig_out" \
+  && grep -qx 'stamped: b-nest.md' <<< "$mig_out" \
+  && grep -qx 'stamped: c-crlf.md' <<< "$mig_out" \
+  && grep -qx 'stamped: d-nonl.md' <<< "$mig_out" \
+  && grep -qx 'stamped: e-wrong.md' <<< "$mig_out" \
+  && grep -qx 'stamped: g-overcap.md' <<< "$mig_out" \
+  && grep -qx 'stamped: h-nospace.md' <<< "$mig_out" \
+  && grep -qx 'stamped: i-sibling.md' <<< "$mig_out" \
+  && grep -qx 'claude-role --migrate: stamped 8, already marked 1, skipped 6' <<< "$mig_out" \
+  && [ "$mt_already_before" = "$mt_already_after" ] \
+  && ok "--migrate stamps 8, keeps 1 already-marked untouched (mtime preserved), skips 6" \
+  || bad "--migrate real: rc=$rc err=$(cat "$home/mig-real.err") out=[$mig_out]"
+
+mig_sib_role=$(awk '/^  role: "Sibling Role"$/{print NR; exit}' "$mdir/i-sibling.md")
+mig_sib_mark=$(awk '/^  syg_role: true$/{print NR; exit}' "$mdir/i-sibling.md")
+mig_sib_tags=$(awk '/^tags:$/{print NR; exit}' "$mdir/i-sibling.md")
+grep -qx 'syg_role: true' "$mdir/a-top.md" \
+  && grep -qx 'updated: 2026-01-01 00:00' "$mdir/a-top.md" \
+  && grep -qx 'status_at: 2026-01-01 00:00' "$mdir/a-top.md" \
+  && grep -qx 'keep top' "$mdir/a-top.md" \
+  && grep -qx '  syg_role: true' "$mdir/b-nest.md" \
+  && grep -qx '  updated: 2026-01-02 00:00' "$mdir/b-nest.md" \
+  && [ "$(grep -c 'syg_role:' "$mdir/e-wrong.md")" = 1 ] \
+  && grep -qx '  syg_role: true' "$mdir/e-wrong.md" \
+  && grep -qx 'syg_role: true' "$mdir/h-nospace.md" \
+  && ! grep -qx 'syg_role:true' "$mdir/h-nospace.md" \
+  && [ -n "$mig_sib_role" ] && [ -n "$mig_sib_mark" ] && [ -n "$mig_sib_tags" ] \
+  && [ "$mig_sib_mark" -eq $((mig_sib_role + 1)) ] && [ "$mig_sib_mark" -lt "$mig_sib_tags" ] \
+  && ok "--migrate writes exact indent after role: (before sibling tags:), normalizes strays/spacing, preserves timestamps/body" \
+  || bad "--migrate file checks failed"
+
+python3 - "$mdir/c-crlf.md" "$mdir/d-nonl.md" <<'PY'
+import sys
+crlf = open(sys.argv[1], "rb").read()
+assert crlf == b'---\r\nrole: "Crlf Role"\r\nsyg_role: true\r\nstatus: "ok"\r\n---\r\n\r\n## Charter\r\nkeep crlf\r\n', repr(crlf)
+nonl = open(sys.argv[2], "rb").read()
+assert nonl == b'---\nrole: "NoNl Role"\nsyg_role: true\nstatus: "ok"\n---\n\n## Charter\nno trailing newline', repr(nonl)
+PY
+[ $? = 0 ] && ok "--migrate preserves CRLF endings and missing trailing newline verbatim" \
+  || bad "--migrate CRLF / no-trailing-newline check failed"
+
+grep -qx 'syg_role: true' "$mdir/g-overcap.md" \
+  && grep -qx 'updated: 2026-01-03 00:00' "$mdir/g-overcap.md" \
+  && grep -q 'ancient note stays verbatim' "$mdir/g-overcap.md" \
+  && [ ! -d "$mdir/archive" ] \
+  && ok "--migrate stamps over-cap role file without cap refusal or auto-archiving" \
+  || bad "--migrate over-cap failed"
+
+! grep -q 'syg_role' "$mdir/old-handoff-archive-2026-05-01.md" \
+  && ! grep -q 'syg_role' "$mdir/README.md" \
+  && ! grep -q 'syg_role' "$mdir/unclosed.md" \
+  && ! grep -q 'syg_role' "$mdir/companion.md" \
+  && ! grep -q 'syg_role' "$mdir/empty-role.md" \
+  && ! grep -q 'syg_role' "$mdir/empty-role-trail.md" \
+  && ok "--migrate leaves dated archives and non-role .md files (including quoted-empty with trailing spaces) untouched" \
+  || bad "--migrate touched skipped file"
+
+# Second run is idempotent: zero stamped, bytes and mtimes unchanged for every file.
+for mf in "$mdir"/*.md; do touch -d '2026-03-04 05:06:07' "$mf"; done
+idem_before=$(python3 - "$mdir" <<'PY'
+import hashlib, os, sys
+d = sys.argv[1]
+for n in sorted(os.listdir(d)):
+    p = os.path.join(d, n)
+    print(n, os.stat(p).st_mtime_ns, hashlib.sha256(open(p, "rb").read()).hexdigest())
+PY
+)
+idem_out=$(SYG_ROLE_DIR="$mdir" "$CR" --migrate 2>"$home/mig-idem.err"); rc=$?
+idem_after=$(python3 - "$mdir" <<'PY'
+import hashlib, os, sys
+d = sys.argv[1]
+for n in sorted(os.listdir(d)):
+    p = os.path.join(d, n)
+    print(n, os.stat(p).st_mtime_ns, hashlib.sha256(open(p, "rb").read()).hexdigest())
+PY
+)
+[ $rc = 0 ] && [ ! -s "$home/mig-idem.err" ] \
+  && [ "$idem_out" = "claude-role --migrate: stamped 0, already marked 9, skipped 6" ] \
+  && [ "$idem_before" = "$idem_after" ] \
+  && ok "--migrate second run is idempotent (0 stamped, all bytes and mtimes unchanged)" \
+  || bad "--migrate idempotent: rc=$rc err=$(cat "$home/mig-idem.err") out=[$idem_out]"
+
+# 14.6 Directory mode errors: symlink, non-UTF-8, and subdir.md warn on stderr + exit 1 while migrating valid peers.
+edir="$home/migrate-err-dir"
+mkdir -p "$edir" "$edir/subdir.md"
+printf -- '---\nrole: "Peer Role"\n---\n' > "$edir/peer.md"
+printf -- '---\nrole: "Target Role"\n---\n' > "$home/sym-target.md"
+ln -s "$home/sym-target.md" "$edir/link.md"
+printf -- '---\nrole: "Bad Bytes"\n---\n\ncaf\351\n' > "$edir/badbytes.md"
+e_out=$(SYG_ROLE_DIR="$edir" "$CR" --migrate 2>"$home/mig-e.err"); rc=$?
+[ $rc = 1 ] \
+  && grep -q "claude-role --migrate: skipping $edir/link.md: symlink" "$home/mig-e.err" \
+  && grep -q "claude-role --migrate: skipping $edir/subdir.md: not a regular file" "$home/mig-e.err" \
+  && grep -q "claude-role --migrate: skipping $edir/badbytes.md:" "$home/mig-e.err" \
+  && grep -qx 'stamped: peer.md' <<< "$e_out" \
+  && grep -qx 'syg_role: true' "$edir/peer.md" \
+  && ! grep -q 'syg_role' "$home/sym-target.md" \
+  && ok "--migrate dir errors: warns + exits 1 on symlink/subdir/non-UTF-8 while stamping valid peers" \
+  || bad "--migrate dir errors: rc=$rc out=[$e_out] err=[$(cat "$home/mig-e.err")]"
+
+# Missing $SYG_ROLE_DIR in directory mode exits 1 with standard message.
+no_dir="$home/does-not-exist-roles"
+nd_err=$(SYG_ROLE_DIR="$no_dir" "$CR" --migrate 2>&1 >/dev/null); rc=$?
+[ $rc = 1 ] && [ "$nd_err" = "claude-role: no role dir at $no_dir (set SYG_ROLE_DIR)" ] \
+  && ok "--migrate exits 1 with missing-dir message when SYG_ROLE_DIR is absent" \
+  || bad "--migrate missing dir: rc=$rc err=[$nd_err]"
+
+# 14.7 --migrate --file F standalone mode (does NOT require SYG_ROLE_DIR to exist) and refusals.
+solo="$home/solo-role.md"
+printf -- '---\nrole: "Solo Role"\nstatus: "idle"\n---\n' > "$solo"
+chmod 0600 "$solo"
+s_dry=$(SYG_ROLE_DIR="$no_dir" "$CR" --migrate --dry-run --file "$solo" 2>"$home/mig-sd.err"); rc=$?
+[ $rc = 0 ] && [ ! -s "$home/mig-sd.err" ] && ! grep -q 'syg_role' "$solo" \
+  && grep -qx 'would stamp: solo-role.md' <<< "$s_dry" \
+  && grep -qx 'claude-role --migrate (dry-run): would stamp 1, already marked 0, skipped 0' <<< "$s_dry" \
+  && ok "--migrate --dry-run --file works without SYG_ROLE_DIR and writes nothing" \
+  || bad "--migrate --dry-run --file: rc=$rc err=$(cat "$home/mig-sd.err") out=[$s_dry]"
+
+s_out=$(SYG_ROLE_DIR="$no_dir" "$CR" --migrate --file "$solo" 2>"$home/mig-s.err"); rc=$?
+solo_mode=$(stat -c '%a' "$solo")
+[ $rc = 0 ] && [ ! -s "$home/mig-s.err" ] && grep -qx 'syg_role: true' "$solo" \
+  && [ "$solo_mode" = "600" ] \
+  && grep -qx 'stamped: solo-role.md' <<< "$s_out" \
+  && grep -qx 'claude-role --migrate: stamped 1, already marked 0, skipped 0' <<< "$s_out" \
+  && ok "--migrate --file stamps standalone role file without SYG_ROLE_DIR and preserves mode 0600" \
+  || bad "--migrate --file: rc=$rc mode=$solo_mode err=$(cat "$home/mig-s.err") out=[$s_out]"
+
+touch -d '2026-04-05 06:07:08' "$solo"
+mt_solo_b=$(mtime_ns "$solo")
+s2_out=$(SYG_ROLE_DIR="$no_dir" "$CR" --migrate --file "$solo" 2>"$home/mig-s2.err"); rc=$?
+mt_solo_a=$(mtime_ns "$solo")
+[ $rc = 0 ] && [ ! -s "$home/mig-s2.err" ] && [ "$mt_solo_b" = "$mt_solo_a" ] \
+  && [ "$s2_out" = "claude-role --migrate: stamped 0, already marked 1, skipped 0" ] \
+  && ok "--migrate --file second run is idempotent and preserves mtime" \
+  || bad "--migrate --file idempotent: rc=$rc out=[$s2_out]"
+
+# --migrate --file refusals (exit 1).
+ref_sym=$(SYG_ROLE_DIR="$no_dir" "$CR" --migrate --file "$edir/link.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "is a symlink; pass the target file instead" <<< "$ref_sym" \
+  && ok "--migrate --file refuses symlink with exit 1" || bad "--migrate --file symlink: rc=$rc $ref_sym"
+
+ref_miss=$(SYG_ROLE_DIR="$no_dir" "$CR" --migrate --file "$home/no-such-role.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "no role file at $home/no-such-role.md" <<< "$ref_miss" \
+  && ok "--migrate --file refuses missing file with exit 1" || bad "--migrate --file missing: rc=$rc $ref_miss"
+
+ref_arch=$(SYG_ROLE_DIR="$no_dir" "$CR" --migrate --file "$mdir/old-handoff-archive-2026-05-01.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "is a dated archive copy, not a role file" <<< "$ref_arch" \
+  && ok "--migrate --file refuses dated archive filename with exit 1" || bad "--migrate --file archive: rc=$rc $ref_arch"
+
+ref_utf=$(SYG_ROLE_DIR="$no_dir" "$CR" --migrate --file "$edir/badbytes.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qi 'UTF-8' <<< "$ref_utf" \
+  && ok "--migrate --file refuses non-UTF-8 file with exit 1" || bad "--migrate --file non-UTF-8: rc=$rc $ref_utf"
+
+for nr_f in "$mdir/README.md" "$mdir/unclosed.md" "$mdir/companion.md" "$mdir/empty-role.md" "$mdir/empty-role-trail.md"; do
+    ref_nr=$(SYG_ROLE_DIR="$no_dir" "$CR" --migrate --file "$nr_f" 2>&1); rc=$?
+    [ $rc = 1 ] && grep -qF "is not a role file (missing closed frontmatter or role: field)" <<< "$ref_nr" \
+      && ok "--migrate --file refuses non-role $(basename "$nr_f") with exit 1" \
+      || bad "--migrate --file non-role $(basename "$nr_f"): rc=$rc $ref_nr"
+done
+
+# 14.8 Bad/duplicate --migrate flags exit 2.
+for bad_case in \
+    "dup dry-run|--migrate --dry-run --dry-run" \
+    "dup file|--migrate --file $solo --file $solo" \
+    "missing file arg|--migrate --file" \
+    "unknown flag|--migrate --bogus"; do
+    lbl=${bad_case%%|*}; args_str=${bad_case#*|}
+    # shellcheck disable=SC2086  # intentional word splitting of fixed probe arg tuples
+    "$CR" $args_str >/dev/null 2>&1; rc=$?
+    [ $rc = 2 ] && ok "--migrate exits 2 on $lbl" || bad "--migrate $lbl: expected rc=2, got rc=$rc"
+done
+"$CR" --migrate --file "" >/dev/null 2>&1; rc=$?
+[ $rc = 2 ] && ok "--migrate exits 2 on empty --file operand" || bad "--migrate empty --file: rc=$rc"
+
+# 14.9 Read-verb shape unchanged (--json has no syg_role key; --list keeps 5-column TSV, still
+# excludes dated archives, still lists unmarked roles).
+printf -- '---\nrole: "Unmarked Read"\nstatus: "ok"\n---\n' > "$mdir/z-unmarked.md"
+j_has=$(SYG_ROLE_DIR="$mdir" "$CR" --json | jq -r '.roles[] | select(.file == "a-top.md") | has("syg_role")')
+[ "$j_has" = "false" ] && ok "--json role object carries no syg_role key" || bad "--json syg_role: $j_has"
+l_row=$(SYG_ROLE_DIR="$mdir" "$CR" --list | awk -F'\t' '$1 == "a-top" { print NF ":" $0 }')
+[ "$l_row" = "$(printf '5:a-top\tTop Role\t\t\t')" ] \
+  && ok "--list row for marked role keeps 5-column TSV shape" || bad "--list marked row: '$l_row'"
+l_all=$(SYG_ROLE_DIR="$mdir" "$CR" --list)
+grep -q '^z-unmarked	Unmarked Read	' <<< "$l_all" && ! grep -q 'old-handoff-archive' <<< "$l_all" \
+  && ok "--list still lists unmarked roles and excludes dated archives (additive-only)" \
+  || bad "--list additive check: $l_all"
+
+# 14.10 --help documents --migrate.
+help_m=$("$CR" --help)
+grep -qF 'claude-role --migrate [--dry-run] [--file F]' <<< "$help_m" \
+  && ok "--help documents --migrate [--dry-run] [--file F]" || bad "--help missing --migrate"
 
 echo "claude-role probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]
