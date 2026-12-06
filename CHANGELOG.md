@@ -2,6 +2,15 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.276 - 2026-12-06
+
+### Bug Fixes
+- **delegation:** capture `git log` and `git status` outputs and check exit status before testing `-z` in the manual Transfer fallback block so failing git commands stop instead of passing vacuously, add Transfer probes `T1`–`T9`, and fold carried lows from #601 and #612 across `delegation/SKILL.md`, `core.md`, `CLAUDE.md`, and `tests/delegation-hang-canary.probe.sh` (TASK-357) (#617)
+- **session-stalled:** switch compact `Resets in <dur>` scanning to `re.finditer` so earlier prose does not mask a later compact duration, and catch `(OverflowError, ValueError)` on over-long digit runs (>4300 digits) so `--due` fails closed (#618)
+
+### Improvements
+- **bin:** extract shared Antigravity (`agy`) presence-lock, `/proc` inspection, SQLite summary DB, and workspace discovery helpers from `session-context` and `session-stalled` into `plugins/seyag/lib/agy_discovery.py` (imported via `python3 -I -B`), add a `flock(LOCK_SH|LOCK_NB)` fallback (`pid=None`) when `/proc/locks` lacks a matching `(st_dev, st_ino)` entry, refine `session-context` `ask_question` call-ID matching and terminal `ERROR`/`CANCELED` status handling, clarify caller-env `SYG_AGY_*` wording in `knobs.tsv`/`docs/config.md`, update `docs/harness-parity.md` (`SYG-14`), and add live headless-filtering and unit probes (TASK-355, folds #590 lows 1–6) (#618)
+
 ## 0.3.275 - 2026-12-06
 
 ### Breaking Changes
