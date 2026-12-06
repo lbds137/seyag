@@ -21,7 +21,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 export XDG_STATE_HOME="$TMP/state"
 export XDG_CACHE_HOME="$TMP/cache"
-unset SYG_HARNESS_SHELL_ESCAPE
+unset SYG_HARNESS_SHELL_ESCAPE SYG_ROLE_HEADLESS
 
 TICK=$(printf '\140')
 FENCE="${TICK}${TICK}${TICK}"
@@ -219,7 +219,7 @@ XDG_STATE_HOME="$TMP/not-a-dir" check 0 "unwritable state dir + rule (b) passes 
 
 # 12. headless (CLAUDE_CODE_ENTRYPOINT=sdk-cli via run.sh) -> pass
 PAYLOAD_PTR='{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"See the command above?"}]}}'
-printf '%s' "$PAYLOAD_PTR" | env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
+printf '%s' "$PAYLOAD_PTR" | env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_ROLE_HEADLESS \
   CLAUDE_CODE_ENTRYPOINT=sdk-cli bash "$RUN_SH" ask-pretext-guard >/dev/null 2>"$TMP/stderr.out"
 got=$?
 if [ "$got" = 0 ]; then
@@ -230,7 +230,7 @@ else
 fi
 
 # 13. SYG_DISABLE=ask-pretext via run.sh -> pass
-printf '%s' "$PAYLOAD_PTR" | env -u SYG_PROFILE -u SYG_ENABLE -u CLAUDE_CODE_ENTRYPOINT \
+printf '%s' "$PAYLOAD_PTR" | env -u SYG_PROFILE -u SYG_ENABLE -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS \
   SYG_DISABLE=ask-pretext bash "$RUN_SH" ask-pretext-guard >/dev/null 2>"$TMP/stderr.out"
 got=$?
 if [ "$got" = 0 ]; then

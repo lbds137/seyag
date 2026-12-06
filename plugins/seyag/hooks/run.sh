@@ -88,9 +88,9 @@ syg_hook_ready() {
   # talking to a person. Headless runs have nobody attending, and a Stop hook there
   # can replace the script's real output, so the resolver removes those components
   # after applying the env (SYG_ENABLE cannot bring them back): CLAUDE_CODE_ENTRYPOINT
-  # starting `sdk-` (`claude -p` reports sdk-cli, SDK scripts sdk-*).
-  # CLAUDE_CODE_SESSION_ATTENDED is not consulted: a background session a person
-  # drives live carries 0 too. The shell guards still run.
+  # starting `sdk-` (`claude -p` reports sdk-cli, SDK scripts sdk-*) or
+  # SYG_ROLE_HEADLESS=1. CLAUDE_CODE_SESSION_ATTENDED is not consulted: a
+  # background session a person drives live carries 0 too. The shell guards still run.
   # A resolver that will not load leaves every hook enabled, headless included: it
   # must not block tools, and tests/shell-syntax.probe.sh catches a broken lib in CI.
   # A registry the resolver cannot use falls back to its SYG_HEADLESS_OFF_HOOKS list.

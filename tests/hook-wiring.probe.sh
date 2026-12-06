@@ -69,7 +69,7 @@ check_root() {
     done
     while IFS= read -r ev; do
       want=$(jq -r --arg ev "$ev" '.hooks[$ev][].hooks[].command? // empty' "$manifest" | parse_names | sed '$!G')
-      got=$(env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT CLAUDE_PROJECT_DIR="$st/proj" \
+      got=$(env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS CLAUDE_PROJECT_DIR="$st/proj" \
         bash "$st/hooks/run.sh" --event "$ev" <<<'{}' 2>&1 >/dev/null)
       [ "$got" = "$want" ] \
         || report "run.sh --event $ev runs [$(tr '\n' ' ' <<<"$got")] but events.json wires [$(tr '\n' ' ' <<<"$want")]"
@@ -403,7 +403,7 @@ for f in "$hooks"/*.sh; do
 done
 printf '#!/bin/bash\necho %s\nexit 0\n' \
   "'{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\"}}'" > "$em/hooks/$asker.sh"
-em_run() { env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT CLAUDE_PROJECT_DIR="$em/proj" \
+em_run() { env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS CLAUDE_PROJECT_DIR="$em/proj" \
   bash "$em/hooks/run.sh" --event PreToolUse <<<'{}'; }
 
 # A reason-less ask is merged with a filled reason, as a reason-less block is.
@@ -448,11 +448,11 @@ sy_tree() { # sy_tree DIR: run.sh, its registry, and an exit-0 stub for every ho
 sy_run() { # sy_run DIR CACHE [ARG...]: a single-hook run, payload {} on stdin
   local t=$1 c=$2
   shift 2
-  env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT \
+  env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS \
     XDG_CACHE_HOME="$c" CLAUDE_PROJECT_DIR="$t/proj" bash "$t/hooks/run.sh" "$@" <<<'{}'
 }
 sy_nocache() { # sy_nocache DIR: no HOME and no XDG_CACHE_HOME, so no cache dir
-  env -u HOME -u XDG_CACHE_HOME -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT \
+  env -u HOME -u XDG_CACHE_HOME -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS \
     CLAUDE_PROJECT_DIR="$1/proj" bash "$1/hooks/run.sh" "$SY" <<<'{}'
 }
 sy_stamp() { echo "$2/seyag/syntax-ok$1/hooks/$SY.sh"; } # sy_stamp DIR CACHE
@@ -508,7 +508,7 @@ err2=$(sy_nocache "$t" 2>&1 >/dev/null); rc2=$?
 
 # f. a relative invocation (cd into hooks/) still runs a valid hook
 t="$TMP/sy-f"; c="$TMP/cache-f"; sy_tree "$t"; printf 'echo ran >&2\nexit 0\n' > "$t/hooks/$SY.sh"
-err=$(cd "$t/hooks" && env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT \
+err=$(cd "$t/hooks" && env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS \
   XDG_CACHE_HOME="$c" CLAUDE_PROJECT_DIR="$t/proj" bash run.sh "$SY" <<<'{}' 2>&1 >/dev/null); rc=$?
 # A relative invocation keys the stamp by `$PWD/./hooks/NAME.sh`. Without the
 # `[[ $DIR == /* ]]` line it would key by the relative `./NAME.sh`, so this row goes red.
@@ -519,7 +519,7 @@ err=$(cd "$t/hooks" && env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FA
 
 # g. event mode from a relative invocation still runs its hooks ($SY is a PreToolUse hook)
 t="$TMP/sy-g"; c="$TMP/cache-g"; sy_tree "$t"; printf 'echo ran >&2\nexit 0\n' > "$t/hooks/$SY.sh"
-err=$(cd "$t/hooks" && env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT \
+err=$(cd "$t/hooks" && env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS \
   XDG_CACHE_HOME="$c" CLAUDE_PROJECT_DIR="$t/proj" bash run.sh --event PreToolUse <<<'{}' 2>&1 >/dev/null); rc=$?
 [ "$rc" -eq 0 ] && grep -qxF ran <<<"$err" \
   && ok "event mode from a relative invocation runs its hooks" \
@@ -538,7 +538,7 @@ err2=$(sy_run "$t" "$c" "$SY" 2>&1 >/dev/null); rc2=$?
 
 # i. a hook path with a `..` component takes the plain bash -n branch: no stamp dir.
 t="$TMP/sy-i"; c="$TMP/cache-i"; sy_tree "$t"; printf 'echo ran >&2\nexit 0\n' > "$t/hooks/$SY.sh"
-err=$(env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT \
+err=$(env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS \
   XDG_CACHE_HOME="$c" CLAUDE_PROJECT_DIR="$t/proj" bash "$t/hooks/../hooks/run.sh" "$SY" <<<'{}' 2>&1 >/dev/null); rc=$?
 [ "$rc" -eq 0 ] && [ "$err" = ran ] && [ ! -e "$c/seyag/syntax-ok" ] \
   && ok "syntax-ok stamp: a .. hook path runs and writes no stamp dir" \

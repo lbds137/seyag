@@ -21,7 +21,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 export XDG_STATE_HOME="$TMP/state"
 export XDG_CACHE_HOME="$TMP/cache"
-unset SYG_ASK_PRETEXT_MIN_CHARS
+unset SYG_ASK_PRETEXT_MIN_CHARS SYG_ROLE_HEADLESS
 
 TICK=$(printf '\140')
 FENCE="${TICK}${TICK}${TICK}"
@@ -274,11 +274,11 @@ PAYLOAD_250=$(jq -nc --arg tx "$TMP/250.jsonl" '{
   session_id: "sess-rem",
   transcript_path: $tx
 }')
-OUT=$(printf '%s' "$PAYLOAD_250" | env -u SYG_PROFILE -u SYG_ENABLE -u CLAUDE_CODE_ENTRYPOINT \
+OUT=$(printf '%s' "$PAYLOAD_250" | env -u SYG_PROFILE -u SYG_ENABLE -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS \
   SYG_DISABLE=ask-pretext-reminder bash "$RUN_SH" ask-pretext-reminder 2>"$TMP/stderr.out")
 check_silent "SYG_DISABLE=ask-pretext-reminder via run.sh is silent" "$OUT" "$?"
 
-OUT=$(printf '%s' "$PAYLOAD_250" | env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
+OUT=$(printf '%s' "$PAYLOAD_250" | env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_ROLE_HEADLESS \
   CLAUDE_CODE_ENTRYPOINT=sdk-cli bash "$RUN_SH" ask-pretext-reminder 2>"$TMP/stderr.out")
 check_silent "headless (CLAUDE_CODE_ENTRYPOINT=sdk-cli) via run.sh is silent" "$OUT" "$?"
 

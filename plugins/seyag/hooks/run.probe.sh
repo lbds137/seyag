@@ -43,7 +43,7 @@ RUN="$TMP/plugin/hooks/run.sh"
 runsh() {
   local -a set=()
   while [[ "${1:-}" == *=* ]]; do set+=("$1"); shift; done
-  env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
+  env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
     -u SYG_FAIL_CLOSED_HOOKS -u PYTHONPYCACHEPREFIX -u PYTHONDONTWRITEBYTECODE -u XDG_CACHE_HOME \
     HOME="$TMP/home" "${set[@]+"${set[@]}"}" bash "$RUN" "$@"
 }
@@ -199,7 +199,7 @@ EOF
 chmod +x "$TMP/fakebin/git"
 : > "$TMP/git-locks.log"
 EV=$(jq -n --arg d "$TMP/scratch-repo" '{tool_name:"Bash",tool_input:{command:"git add f && git commit -m x"},cwd:$d}')
-printf '%s' "$EV" | env -u GIT_OPTIONAL_LOCKS -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT GIT_LOCKS_LOG="$TMP/git-locks.log" PATH="$TMP/fakebin:$PATH" \
+printf '%s' "$EV" | env -u GIT_OPTIONAL_LOCKS -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS GIT_LOCKS_LOG="$TMP/git-locks.log" PATH="$TMP/fakebin:$PATH" \
   CLAUDE_PROJECT_DIR="$TMP/proj-without" bash "$SCRIPT_DIR/run.sh" temporal-marker-guard >/dev/null 2>&1
 calls=$(wc -l < "$TMP/git-locks.log")
 nonzero=$(grep -vxc '0' "$TMP/git-locks.log")
@@ -250,6 +250,10 @@ comp skipped "sdk-cli + enable turn-shape: turn-end-shape-gate still skipped"  C
 comp skipped "sdk-cli + enable the hook by name: still skipped"           CLAUDE_CODE_ENTRYPOINT=sdk-cli SYG_ENABLE=turn-end-shape-gate turn-end-shape-gate
 comp skipped "sdk-cli: context-size-reminder skipped (context component)" CLAUDE_CODE_ENTRYPOINT=sdk-cli context-size-reminder
 comp ran     "sdk-cli: recursive-rm-guard still runs"                     CLAUDE_CODE_ENTRYPOINT=sdk-cli recursive-rm-guard
+comp skipped "SYG_ROLE_HEADLESS=1 + enable context: context-size-reminder still skipped" SYG_ROLE_HEADLESS=1 SYG_ENABLE=context context-size-reminder
+comp skipped "SYG_ROLE_HEADLESS=1 + enable turn-shape: turn-end-shape-gate still skipped" SYG_ROLE_HEADLESS=1 SYG_ENABLE=turn-shape turn-end-shape-gate
+comp ran     "SYG_ROLE_HEADLESS=1: recursive-rm-guard still runs"                        SYG_ROLE_HEADLESS=1 recursive-rm-guard
+comp ran     "SYG_ROLE_HEADLESS=0: context-size-reminder runs (control)"                 SYG_ROLE_HEADLESS=0 context-size-reminder
 comp skipped "separators: commas"                                         SYG_DISABLE=lossy-pipe-guard,publish-gate lossy-pipe-guard
 comp skipped "separators: commas (second item)"                           SYG_DISABLE=lossy-pipe-guard,publish-gate publish-gate
 comp skipped "separators: spaces"                                         "SYG_DISABLE=lossy-pipe-guard publish-gate" publish-gate
@@ -263,7 +267,7 @@ cp "$SCRIPT_DIR/run.sh" "$TMP/plugin2/hooks/run.sh"
 cp "$SCRIPT_DIR/lib/components.sh" "$TMP/plugin2/hooks/lib/components.sh"
 for h in turn-end-shape-gate recursive-rm-guard; do cp "$TMP/plugin/hooks/fake-guard.sh" "$TMP/plugin2/hooks/$h.sh"; done
 for set in "" SYG_PROFILE=none "SYG_DISABLE=guards-shell"; do
-  printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" env -u CLAUDE_CODE_ENTRYPOINT -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
+  printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" env -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
     ${set:+"$set"} bash "$TMP/plugin2/hooks/run.sh" recursive-rm-guard >/dev/null 2>&1
   RC=$?
   [ "$RC" = 2 ] && echo "ok   [2]: components.tsv missing (env '${set:-none}'): recursive-rm-guard runs" \
@@ -285,7 +289,7 @@ variant() { # $1 want (ran|skipped), $2 label, $3 plugin variant, then runsh-sty
   shift 3
   local -a set=()
   while [[ "${1:-}" == *=* ]]; do set+=("$1"); shift; done
-  printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED \
+  printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS \
     -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE "${set[@]+"${set[@]}"}" bash "$TMP/$pl/hooks/run.sh" "$@" >/dev/null 2>&1
   rc=$?
   if [ "$want" = ran ]; then wantrc=2; else wantrc=0; fi
@@ -320,6 +324,8 @@ mkplug plugin-notsv
 variant skipped "no registry, sdk-cli: turn-end-shape-gate skipped"      plugin-notsv CLAUDE_CODE_ENTRYPOINT=sdk-cli turn-end-shape-gate
 variant skipped "no registry, sdk-cli: context-size-reminder skipped"    plugin-notsv CLAUDE_CODE_ENTRYPOINT=sdk-cli context-size-reminder
 variant ran     "no registry, sdk-cli: recursive-rm-guard still runs"    plugin-notsv CLAUDE_CODE_ENTRYPOINT=sdk-cli recursive-rm-guard
+variant skipped "no registry, SYG_ROLE_HEADLESS=1: context-size-reminder skipped" plugin-notsv SYG_ROLE_HEADLESS=1 context-size-reminder
+variant ran     "no registry, SYG_ROLE_HEADLESS=1: recursive-rm-guard still runs" plugin-notsv SYG_ROLE_HEADLESS=1 recursive-rm-guard
 variant ran     "no registry, interactive: turn-end-shape-gate runs"     plugin-notsv turn-end-shape-gate
 mkplug plugin-nofull
 printf 'recursive-rm-guard\tguards-shell\nturn-end-shape-gate\tturn-shape\n@profile\tnone\tsession\n' > "$TMP/plugin-nofull/hooks/components.tsv"
@@ -332,7 +338,7 @@ cp "$SCRIPT_DIR/run.sh" "$TMP/plugin3/hooks/run.sh"
 cp "$SCRIPT_DIR/components.tsv" "$TMP/plugin3/hooks/components.tsv"
 printf 'syg_enabled() {\nif then fi (\n' > "$TMP/plugin3/hooks/lib/components.sh"
 cp "$TMP/plugin/hooks/fake-guard.sh" "$TMP/plugin3/hooks/recursive-rm-guard.sh"
-printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" env -u CLAUDE_CODE_ENTRYPOINT -u SYG_ENABLE -u SYG_DISABLE SYG_PROFILE=none bash "$TMP/plugin3/hooks/run.sh" recursive-rm-guard >/dev/null 2>&1
+printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" env -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS -u SYG_ENABLE -u SYG_DISABLE SYG_PROFILE=none bash "$TMP/plugin3/hooks/run.sh" recursive-rm-guard >/dev/null 2>&1
 RC=$?
 [ "$RC" = 2 ] && echo "ok   [2]: resolver with a syntax error fails open (hook runs)" || { echo "FAIL [$RC]: broken resolver should leave every hook enabled"; fail=1; }
 
@@ -426,7 +432,7 @@ ev() {
   # From a file, not a pipe: run.sh may exit before reading stdin, and a pipe's
   # writer would then die of SIGPIPE (rc 141 under pipefail).
   printf '%s' "$payload" > "$TMP/ev-payload"
-  EVOUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_PROFILE \
+  EVOUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u SYG_PROFILE \
     -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="${EV_PROJ:-$TMP/proj-without}" "$@" \
     bash "$TMP/$p/hooks/run.sh" --event "$evn" <"$TMP/ev-payload" 2>"$TMP/ev-err")
   EVRC=$?
@@ -749,7 +755,7 @@ check "event manifest: unparsable events.json fails open (rc 0) on Stop" \
 
 AGY_PL='{"hookEventName":"PreToolUse","conversationId":"p1","cwd":"/tmp","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"true"}}}'
 printf '%s' "$AGY_PL" > "$TMP/ev-agy-payload"
-OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_PROFILE \
+OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u SYG_PROFILE \
   -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="$TMP/proj-without" \
   bash "$TMP/ev-prec/hooks/run.sh" --harness agy --event PreToolUse <"$TMP/ev-agy-payload" 2>"$TMP/ev-agy-unparsable.err")
 RC=$?
@@ -833,7 +839,7 @@ ev ev-skip-flag PreToolUse "$(pl Bash)" SYG_FAIL_CLOSED_HOOKS=none
 check "event fallback: SYG_FAIL_CLOSED_HOOKS=none lets missing events.json fail open (rc 0) on PreToolUse" \
   0 "$EVRC" "" "$EVOUT" "run.sh: events.json missing while hooks.json uses --event; event mode ran nothing" "$EVERR"
 
-OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_PROFILE \
+OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u SYG_PROFILE \
   -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="$TMP/proj-without" \
   bash "$TMP/ev-skip-flag/hooks/run.sh" --harness agy --event PreToolUse <"$TMP/ev-agy-payload" 2>"$TMP/ev-agy-missing.err")
 RC=$?
@@ -870,7 +876,7 @@ check "event per-hook timeout: 1e300, true, and null timeouts fall back to SYG_E
 # 6. agy mode prints MERGED_ERR before skip notes on exit 0 (matching Claude mode).
 evplug ev-agy-err "PreToolUse;Bash;missing-hook note-err"
 cp "$SCRIPT_DIR/lib/agy_adapter.py" "$TMP/ev-agy-err/hooks/lib/agy_adapter.py"
-OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_PROFILE \
+OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u SYG_PROFILE \
   -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="$TMP/proj-without" \
   bash "$TMP/ev-agy-err/hooks/run.sh" --harness agy --event PreToolUse <"$TMP/ev-agy-payload" 2>"$TMP/ev-agy-err.log")
 RC=$?
@@ -879,7 +885,7 @@ check "event agy mode: hook stderr prints before skip notes on exit 0" \
 
 # The real hooks: SessionStart in event mode still prints the version line first.
 mkdir -p "$TMP/ev-rules" "$TMP/ev-state"
-OUT=$(printf '%s' "$STARTUP" | env -u CLAUDE_CODE_ENTRYPOINT -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_PLUGIN_ROOT \
+OUT=$(printf '%s' "$STARTUP" | env -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_PLUGIN_ROOT \
   -u SYG_ROUTE_REQUIRED -u SYG_ROUTE_MARKER_FILE -u SYG_ROUTE_MARKER_FIELD \
   CLAUDE_PROJECT_DIR="$TMP/proj-without" SYG_USER_RULES_DIR="$TMP/ev-rules" SYG_STATE_DIR="$TMP/ev-state" \
   bash "$SCRIPT_DIR/run.sh" --event SessionStart 2>/dev/null)

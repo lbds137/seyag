@@ -8,14 +8,15 @@
 # empty or unknown = full); SYG_ENABLE adds components or hook names; SYG_DISABLE
 # removes them and wins over ENABLE; both are whitespace- or comma-separated and
 # ignore unknown names. The `session` component cannot be disabled. In a headless
-# run (CLAUDE_CODE_ENTRYPOINT=sdk-*) the components in SYG_HEADLESS_OFF are removed
-# last, so SYG_ENABLE cannot bring them back. A missing or unreadable registry, a
-# registry with no `full` line, a name it does not list (or lists with an empty
-# component) and a component that `full` does not list (`full` defines the
-# universe) all mean enabled, SYG_DISABLE unconsulted: fail toward the
-# guards being on. The one exception is headless: there SYG_HEADLESS_OFF_HOOKS (the
-# hooks of the SYG_HEADLESS_OFF components, pinned equal to the registry by
-# tests/hook-wiring.probe.sh) stay off even when the registry cannot be used.
+# run (CLAUDE_CODE_ENTRYPOINT=sdk-* or SYG_ROLE_HEADLESS=1) the components in
+# SYG_HEADLESS_OFF are removed last, so SYG_ENABLE cannot bring them back. A
+# missing or unreadable registry, a registry with no `full` line, a name it does
+# not list (or lists with an empty component) and a component that `full` does
+# not list (`full` defines the universe) all mean enabled, SYG_DISABLE
+# unconsulted: fail toward the guards being on. The one exception is headless:
+# there SYG_HEADLESS_OFF_HOOKS (the hooks of the SYG_HEADLESS_OFF components,
+# pinned equal to the registry by tests/hook-wiring.probe.sh) stay off even
+# when the registry cannot be used.
 # SYG_PROFILE is trimmed of surrounding whitespace; a trailing CR on a registry
 # line (CRLF file) is stripped. Sourcing this file must not change shell options.
 
@@ -35,11 +36,17 @@ _syg_has() {
   return 1
 }
 
+# _syg_is_headless: 0 in a non-interactive / headless session (Claude Code
+# sdk-* entrypoint or harness-agnostic SYG_ROLE_HEADLESS=1), else 1.
+_syg_is_headless() {
+  [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == sdk-* ]] || [ "${SYG_ROLE_HEADLESS:-}" = 1 ]
+}
+
 # _syg_open name: the answer when the registry cannot decide. Enabled, except a
 # hook of the headless-off components in a headless run.
 # On these registry-can't-decide paths SYG_DISABLE is not consulted.
 _syg_open() {
-  if [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == sdk-* ]] && _syg_has "$SYG_HEADLESS_OFF_HOOKS" "$1"; then
+  if _syg_is_headless && _syg_has "$SYG_HEADLESS_OFF_HOOKS" "$1"; then
     return 1
   fi
   return 0
@@ -87,6 +94,6 @@ syg_enabled() {
     { _syg_has "${SYG_ENABLE:-}" "$comp" || _syg_has "${SYG_ENABLE:-}" "$q"; } && on=1
   fi
   if _syg_has "${SYG_DISABLE:-}" "$comp" || _syg_has "${SYG_DISABLE:-}" "$q"; then on=0; fi
-  if [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == sdk-* ]] && _syg_has "$SYG_HEADLESS_OFF" "$comp"; then on=0; fi
+  if _syg_is_headless && _syg_has "$SYG_HEADLESS_OFF" "$comp"; then on=0; fi
   [ "$on" = 1 ]
 }

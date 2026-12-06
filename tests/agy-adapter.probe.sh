@@ -30,7 +30,7 @@ fail_msg() { echo "FAIL $1"; fail=1; }
 run_stub() {
   local -a extra=()
   while [[ "${1:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do extra+=("$1"); shift; done
-  env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED \
+  env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS \
     -u CLAUDE_PROJECT_DIR -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
     -u SYG_FAIL_CLOSED_HOOKS -u SYG_EVENT_HOOK_TIMEOUT -u SYG_CONFIG \
     -u SYG_CLOCK_STAMP_PATHS_FILE -u SYG_HARNESS_SHELL_ESCAPE \
@@ -44,7 +44,7 @@ run_stub() {
 run_real() {
   local -a extra=()
   while [[ "${1:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do extra+=("$1"); shift; done
-  env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED \
+  env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS \
     -u CLAUDE_PROJECT_DIR -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE \
     -u SYG_FAIL_CLOSED_HOOKS -u SYG_EVENT_HOOK_TIMEOUT -u SYG_CONFIG \
     -u SYG_CLOCK_STAMP_PATHS_FILE -u SYG_HARNESS_SHELL_ESCAPE \
