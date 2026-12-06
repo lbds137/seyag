@@ -20,8 +20,9 @@ This procedure shifts trivial chores to auto-apply (under tight constraints) and
 When the PR's `claude-review` CI check cannot run because the Anthropic
 weekly quota is exhausted — the signature is fast failures with
 `is_error: true` on the check result (typically ×2–3) against the week meter
-at its cap — the gate is not dead, the reviewer is. Owner ruling:
-substitute, don't loop.
+at its cap — the gate is not dead, the reviewer is: this substitute fills the
+required review gate (`core.md § Subagents by default`) while the automated PR
+review job is unavailable. Owner ruling: substitute, don't loop.
 
 - **Substitute reviewer**: a fresh-context review subagent on the current
   lane — never the authoring session, read-only, adversarial. Its report
