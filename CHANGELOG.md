@@ -2,6 +2,15 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.275 - 2026-12-06
+
+### Breaking Changes
+- **session-log:** `session-log stats` now excludes expected non-zero Bash exits (exit 1 from `grep`/`rg`/`diff`/`cmp`/`test`/`[`, plus configured overrides) from `tool_errors`, `err%`, and `## error classes`, reporting them separately under `expected_nonzero` / `## expected non-zero` unless `SYG_SESSION_LOG_EXPECTED_EXITS=off` (#615)
+
+### Features
+- **pr-ci-wait:** resolve unambiguous abbreviated commit SHAs (4–39 hex chars) via `git rev-parse --verify --end-of-options <sha>^{commit}`, reject explicit empty `--sha ""`, ref-name collisions, ambiguous prefixes, and non-commit objects with exit 2 and no network calls, and surface local prefix-match hints when a 40-char SHA does not match a local commit (#614)
+- **session-log:** add expected non-zero Bash exit bucketing in `session-log stats` with multi-option and value-taking short-flag handling, `|&` pipeline-stage parsing, user-scope `SYG_SESSION_LOG_EXPECTED_EXITS` knob (`knobs.tsv`, `docs/config.md`, `README.md`), updated `session-mining` Step 1b positive control (`tool_errors + expected_nonzero`), and folded `#587` lows (`--role all` `ask_question` dedup, deferred `_agy_workspace_map` after `--since` mtime filter, doc/probe hardening) (#615)
+
 ## 0.3.274 - 2026-12-06
 
 ### Features
