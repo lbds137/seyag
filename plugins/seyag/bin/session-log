@@ -62,6 +62,8 @@ grep:     Python re over decoded text. Roles: user = owner turns and mid-turn qu
           $SYG_AGY_BRAIN_DIR (default ${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/brain;
           off or --no-agy excludes it; skipped when CLAUDE_PROJECTS_DIR is set without
           SYG_AGY_BRAIN_DIR; $SYG_AGY_SUMMARIES_DB overrides the optional SQLite workspace map).
+          Under --role all, ask_question GENERIC blocks emit only their user answers (use --role
+          tool to match raw GENERIC headers/text).
           --app excludes history, corpus and agy. The last line is "N hits in M transcripts" (M
           counts transcript and archive files), plus ", H history prompts" or ", history: not
           found", ", C corpus files" or ", corpus: no roots", and ", A agy transcripts" for each
@@ -90,6 +92,8 @@ stats:    reads local transcripts only (--no-archive is accepted and has no effe
           Expected non-zero Bash exits (defaults: grep -c=1, grep -q=1, diff=1, test=1, [=1; extend
           with comma-separated CMD_PREFIX=CODE entries in $SYG_SESSION_LOG_EXPECTED_EXITS, or off
           to disable) are bucketed separately under "expected non-zero" and excluded from errors/err%.
+          Only leading env assignments and bare command/env wrappers are stripped (not timeout,
+          sudo, nice, or xargs).
           --by slug|session splits each driver by project or session. Error text is never printed.
 Ids are shown shortened (transcript 8 chars, app and archive cse id 14 chars); a full id appearing inside printed
 message text (a title, a prompt, a grep snippet) is masked the same way. The ledger holds full ids.
@@ -1614,9 +1618,10 @@ ERROR_CLASSES = (("classifier-unavailable", re.compile(r"is temporarily unavaila
                  ("edit-noop", re.compile(r"No changes to make")), ("read-first", re.compile(r"File has not been read yet")),
                  ("stale-read", re.compile(r"File has been modified since read")),
                  ("missing-file", re.compile(r"File does not exist")), ("exit-code", re.compile(r"^Exit code \d+")))
-EXIT_CODE_RE = re.compile(r"^Exit code (\d+)(?:\b|$)")
+EXIT_CODE_RE = re.compile(r"^Exit code (\d+)")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SHORT_FLAG_RE = re.compile(r"-[A-Za-z]")
+VALUE_SHORT_FLAGS = {"grep": frozenset("efmABCDd"), "rg": frozenset("efmABCgtTjM")}
 COMPOUND_TOKS = frozenset((";", "&&", "||", "&"))
 DEFAULT_EXPECTED_EXITS = (("grep", ("-c",), 1), ("grep", ("-q",), 1), ("diff", (), 1), ("test", (), 1), ("[", (), 1))
 NOT_OWNER = ("<task-notification>", "<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>")
@@ -1660,6 +1665,28 @@ def parse_expected_exits(raw):
             continue
         rules.append((head, tuple(prefix_tokens[1:]), code))
     return rules
+
+
+def _has_leading_short_flag(rest, flag_char, cmd_name):
+    """Return True if short flag -<flag_char> appears in leading option tokens of rest."""
+    val_flags = VALUE_SHORT_FLAGS.get(cmd_name, frozenset())
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok == "--" or not tok.startswith("-") or tok == "-":
+            break
+        if tok.startswith("--"):
+            i += 1
+            continue
+        for idx, ch in enumerate(tok[1:]):
+            if ch == flag_char:
+                return True
+            if ch in val_flags:
+                if idx == len(tok) - 2:
+                    i += 1
+                break
+        i += 1
+    return False
 
 
 def expected_nonzero_label(result_text, cmd_str, rules):
@@ -1710,10 +1737,7 @@ def expected_nonzero_label(result_text, cmd_str, rules):
         elif (
             len(rule_args) == 1
             and SHORT_FLAG_RE.fullmatch(rule_args[0])
-            and rest
-            and rest[0].startswith("-")
-            and not rest[0].startswith("--")
-            and rule_args[0][1] in rest[0][1:]
+            and _has_leading_short_flag(rest, rule_args[0][1], head)
         ):
             matched = True
         if matched:

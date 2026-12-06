@@ -829,29 +829,29 @@ EXP_ID=dddddddd-7777-4000-8000-000000000007
 EXP2_ID=dddddddd-8888-4000-8000-000000000008
 mkdir -p "$EXP_DIR"
 cat > "$EXP_DIR/$EXP_ID.jsonl" <<'EOF'
-{"type":"assistant","timestamp":"2026-10-01T16:00:01Z","requestId":"e1","message":{"id":"msg_e1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"te1","name":"Bash","input":{"command":"grep -q foo bar"}},{"type":"tool_use","id":"te2","name":"Bash","input":{"command":"grep -qF foo bar"}},{"type":"tool_use","id":"te3","name":"Bash","input":{"command":"LC_ALL=C /usr/bin/grep -c foo bar"}},{"type":"tool_use","id":"te4","name":"Bash","input":{"command":"git status | grep -q clean"}},{"type":"tool_use","id":"te5","name":"Bash","input":{"command":"diff -u a b"}},{"type":"tool_use","id":"te6","name":"Bash","input":{"command":"test -f x"}},{"type":"tool_use","id":"te7","name":"Bash","input":{"command":"[ -f x ]"}},{"type":"tool_use","id":"tf1","name":"Bash","input":{"command":"grep foo bar"}},{"type":"tool_use","id":"tf2","name":"Bash","input":{"command":"grep -q foo bar"}},{"type":"tool_use","id":"tf3","name":"Bash","input":{"command":"diff a b"}},{"type":"tool_use","id":"tf4","name":"Bash","input":{"command":"false && grep -q foo bar"}},{"type":"tool_use","id":"tf5","name":"Bash","input":{"command":"set -e\ngrep -q foo bar"}},{"type":"tool_use","id":"tf6","name":"Read","input":{"file_path":"/tmp/x"}},{"type":"tool_use","id":"tc1","name":"Bash","input":{"command":"job-runner wait --poll job1"}},{"type":"tool_use","id":"tc2","name":"Bash","input":{"command":"job-runner wait --poll job1"}},{"type":"tool_use","id":"tc3","name":"Bash","input":{"command":"rg -q needle src"}}]}}
-{"type":"user","timestamp":"2026-10-01T16:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"te1","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te2","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te3","is_error":true,"content":"Exit code 1\n0"},{"type":"tool_result","tool_use_id":"te4","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te5","is_error":true,"content":"Exit code 1\n--- a\n+++ b"},{"type":"tool_result","tool_use_id":"te6","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te7","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf1","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf2","is_error":true,"content":"Exit code 2\ngrep: bar: No such file"},{"type":"tool_result","tool_use_id":"tf3","is_error":true,"content":"Exit code 2\ndiff: b: No such file"},{"type":"tool_result","tool_use_id":"tf4","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf5","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf6","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tc1","is_error":true,"content":"Exit code 4"},{"type":"tool_result","tool_use_id":"tc2","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tc3","is_error":true,"content":"Exit code 1"}]}}
+{"type":"assistant","timestamp":"2026-10-01T16:00:01Z","requestId":"e1","message":{"id":"msg_e1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"te1","name":"Bash","input":{"command":"grep -q foo bar"}},{"type":"tool_use","id":"te2","name":"Bash","input":{"command":"grep -qF foo bar"}},{"type":"tool_use","id":"te3","name":"Bash","input":{"command":"LC_ALL=C /usr/bin/grep -c foo bar"}},{"type":"tool_use","id":"te4","name":"Bash","input":{"command":"git status | grep -q clean"}},{"type":"tool_use","id":"te5","name":"Bash","input":{"command":"diff -u a b"}},{"type":"tool_use","id":"te6","name":"Bash","input":{"command":"test -f x"}},{"type":"tool_use","id":"te7","name":"Bash","input":{"command":"[ -f x ]"}},{"type":"tool_use","id":"te8","name":"Bash","input":{"command":"grep -i -q foo bar"}},{"type":"tool_use","id":"te9","name":"Bash","input":{"command":"grep -e pat -q bar"}},{"type":"tool_use","id":"tf1","name":"Bash","input":{"command":"grep foo bar"}},{"type":"tool_use","id":"tf2","name":"Bash","input":{"command":"grep -q foo bar"}},{"type":"tool_use","id":"tf3","name":"Bash","input":{"command":"diff a b"}},{"type":"tool_use","id":"tf4","name":"Bash","input":{"command":"false && grep -q foo bar"}},{"type":"tool_use","id":"tf5","name":"Bash","input":{"command":"set -e\ngrep -q foo bar"}},{"type":"tool_use","id":"tf6","name":"Read","input":{"file_path":"/tmp/x"}},{"type":"tool_use","id":"tf7","name":"Bash","input":{"command":"grep -ecount file"}},{"type":"tool_use","id":"tf8","name":"Bash","input":{"command":"grep -fqueries.txt x"}},{"type":"tool_use","id":"tf9","name":"Bash","input":{"command":"grep -e -q file"}},{"type":"tool_use","id":"tf10","name":"Bash","input":{"command":"grep -- -q file"}},{"type":"tool_use","id":"tf11","name":"Bash","input":{"command":"grep -q foo |& cat"}},{"type":"tool_use","id":"tc1","name":"Bash","input":{"command":"job-runner wait --poll job1"}},{"type":"tool_use","id":"tc2","name":"Bash","input":{"command":"job-runner wait --poll job1"}},{"type":"tool_use","id":"tc3","name":"Bash","input":{"command":"rg -q needle src"}}]}}
+{"type":"user","timestamp":"2026-10-01T16:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"te1","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te2","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te3","is_error":true,"content":"Exit code 1\n0"},{"type":"tool_result","tool_use_id":"te4","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te5","is_error":true,"content":"Exit code 1\n--- a\n+++ b"},{"type":"tool_result","tool_use_id":"te6","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te7","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te8","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te9","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf1","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf2","is_error":true,"content":"Exit code 2\ngrep: bar: No such file"},{"type":"tool_result","tool_use_id":"tf3","is_error":true,"content":"Exit code 2\ndiff: b: No such file"},{"type":"tool_result","tool_use_id":"tf4","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf5","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf6","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf7","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf8","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf9","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf10","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf11","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tc1","is_error":true,"content":"Exit code 4"},{"type":"tool_result","tool_use_id":"tc2","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tc3","is_error":true,"content":"Exit code 1"}]}}
 EOF
 cat > "$EXP_DIR/$EXP2_ID.jsonl" <<'EOF'
 {"type":"assistant","timestamp":"2026-10-01T16:05:01Z","requestId":"e2","message":{"id":"msg_e2","model":"claude-opus-5-5","content":[]}}
 EOF
 CLAUDE_PROJECTS_DIR="$EXP" run stats --since 2026-10-01 --until 2026-10-01 --json \
-  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_calls","tool_errors","expected_nonzero")]')" = "[16, 9, 7]" ] \
-  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["error_classes"]')" = "{'exit-code': 9}" ] \
-  && [ "$(jq 'dict(sorted(g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].items()))')" = "{'[=1': 1, 'diff=1': 1, 'grep -c=1': 1, 'grep -q=1': 3, 'test=1': 1}" ] \
-  && ok "stats default expected non-zero exits (grep -q/-qF/-c, pipeline grep -q, diff, test, [) excluded from tool_errors; bare grep, exit 2, compound, multiline, non-Bash stay in exit-code" \
+  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_calls","tool_errors","expected_nonzero")]')" = "[23, 14, 9]" ] \
+  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["error_classes"]')" = "{'exit-code': 14}" ] \
+  && [ "$(jq 'dict(sorted(g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].items()))')" = "{'[=1': 1, 'diff=1': 1, 'grep -c=1': 1, 'grep -q=1': 5, 'test=1': 1}" ] \
+  && ok "stats default expected non-zero exits (grep -q/-qF/-i -q/-e pat -q/-c, pipeline grep -q, diff, test, [) excluded from tool_errors; bare grep, attached/separate value-arg flags, --, |&, exit 2, compound, multiline, non-Bash stay in exit-code" \
   || bad "stats default expected non-zero: $(cat "$T/out" "$T/err")"
 CLAUDE_PROJECTS_DIR="$EXP" run stats --since 2026-10-01 --until 2026-10-01 \
-  && grep -q "^anthropic:claude-opus-5-5  *2  *16  *9  *56.2" "$T/out" \
+  && grep -q "^anthropic:claude-opus-5-5  *2  *23  *14  *60.9" "$T/out" \
   && grep -q "^## expected non-zero$" "$T/out" \
-  && grep -q "^grep -q=1  anthropic:claude-opus-5-5=3  total=3$" "$T/out" \
-  && grep -q "^exit-code  anthropic:claude-opus-5-5=9  total=9$" "$T/out" \
+  && grep -q "^grep -q=1  anthropic:claude-opus-5-5=5  total=5$" "$T/out" \
+  && grep -q "^exit-code  anthropic:claude-opus-5-5=14  total=14$" "$T/out" \
   && ok "stats text table err% excludes expected non-zero and prints ## expected non-zero section" \
   || bad "stats text expected non-zero: $(cat "$T/out" "$T/err")"
 CLAUDE_PROJECTS_DIR="$EXP" SYG_SESSION_LOG_EXPECTED_EXITS="job-runner wait --poll=4, rg -q=1" run stats --since 2026-10-01 --until 2026-10-01 --json \
-  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[7, 9]" ] \
-  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["error_classes"]')" = "{'exit-code': 7}" ] \
-  && [ "$(jq 'dict(sorted(g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].items()))')" = "{'[=1': 1, 'diff=1': 1, 'grep -c=1': 1, 'grep -q=1': 3, 'job-runner wait --poll=4': 1, 'rg -q=1': 1, 'test=1': 1}" ] \
+  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[12, 11]" ] \
+  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["error_classes"]')" = "{'exit-code': 12}" ] \
+  && [ "$(jq 'dict(sorted(g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].items()))')" = "{'[=1': 1, 'diff=1': 1, 'grep -c=1': 1, 'grep -q=1': 5, 'job-runner wait --poll=4': 1, 'rg -q=1': 1, 'test=1': 1}" ] \
   && [ ! -s "$T/err" ] \
   && ok "SYG_SESSION_LOG_EXPECTED_EXITS env extends defaults (job-runner wait --poll=4 and rg -q=1 bucketed; exit 1 stays in exit-code)" \
   || bad "stats env SYG_SESSION_LOG_EXPECTED_EXITS: $(cat "$T/out" "$T/err")"
@@ -859,20 +859,20 @@ mkdir -p "$T/exp-xdg/seyag"
 printf 'syg_session_log_expected_exits = "job-runner wait --poll=4, rg -q=1"\n' > "$T/exp-xdg/seyag/config.toml"
 env -u SYG_CONFIG -u SYG_SESSION_LOG_EXPECTED_EXITS XDG_CONFIG_HOME="$T/exp-xdg" CLAUDE_PROJECTS_DIR="$EXP" "$SL" stats --since 2026-10-01 --until 2026-10-01 --json > "$T/out" 2> "$T/err"; rc=$?; cat "$T/out" "$T/err" >> "$ALL"
 [ $rc = 0 ] \
-  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[7, 9]" ] \
+  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[12, 11]" ] \
   && [ "$(jq 'g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].get("job-runner wait --poll=4")')" = 1 ] \
   && [ "$(jq 'g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].get("rg -q=1")')" = 1 ] \
   && [ ! -s "$T/err" ] \
   && ok "SYG_SESSION_LOG_EXPECTED_EXITS works from user config.toml" \
   || bad "stats config.toml SYG_SESSION_LOG_EXPECTED_EXITS: rc=$rc $(cat "$T/out" "$T/err")"
 CLAUDE_PROJECTS_DIR="$EXP" SYG_SESSION_LOG_EXPECTED_EXITS=off run stats --since 2026-10-01 --until 2026-10-01 --json \
-  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[16, 0]" ] \
-  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["error_classes"]')" = "{'exit-code': 16}" ] \
+  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[23, 0]" ] \
+  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["error_classes"]')" = "{'exit-code': 23}" ] \
   && [ "$(jq 'g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"]')" = "{}" ] \
   && ok "SYG_SESSION_LOG_EXPECTED_EXITS=off disables expected non-zero bucketing" \
   || bad "stats SYG_SESSION_LOG_EXPECTED_EXITS=off: $(cat "$T/out" "$T/err")"
 CLAUDE_PROJECTS_DIR="$EXP" SYG_SESSION_LOG_EXPECTED_EXITS="bogus, job-runner wait=999, rg -q=1" run stats --since 2026-10-01 --until 2026-10-01 --json \
-  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[8, 8]" ] \
+  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[13, 10]" ] \
   && [ "$(jq 'g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].get("rg -q=1")')" = 1 ] \
   && [ "$(grep -c 'SYG_SESSION_LOG_EXPECTED_EXITS' "$T/err")" = 2 ] \
   && grep -q "bogus" "$T/err" && grep -q "job-runner wait=999" "$T/err" \

@@ -74,9 +74,9 @@ Positive-control it: non-empty, and its line count should be roughly the sum of 
 
 ## Step 1b: metrics (scripted, before any miner)
 
-Run `session-log stats --since <T> --until <T> --subagents` (and again with `--json > reports/metrics-<daterange>.json`) before mining. Its `hook:<name>` rows are the GUARD LEDGER's trip counts; its driver rows are the DRIVER SPLIT numbers; its retry table (a block followed, in the next reply, by the same tool = retried, by a different tool = moved_on) is block→retry evidence for over-aggressive hooks; its `classifier-denied:<reason>` rows are the CLASSIFIER row. Give miners the class table as context instead of having them re-count.
+Run `session-log stats --since <T> --until <T> --subagents` (and again with `--json > reports/metrics-<daterange>.json`) before mining. Its `hook:<name>` rows are the GUARD LEDGER's trip counts; its driver rows are the DRIVER SPLIT numbers; its retry table (a block followed, in the next reply, by the same tool = retried, by a different tool = moved_on) is block→retry evidence for over-aggressive hooks; its `classifier-denied:<reason>` rows are the CLASSIFIER row; expected non-zero Bash exits (`## expected non-zero` / `expected_nonzero`) are bucketed separately from `errors`/`err%` by default. Give miners the class table as context instead of having them re-count.
 
-Positive-control it: without `--subagents`, the top-level `tool_errors` total should be close to the sum of `session-extract`'s `tool errors` counts for the same window.
+Positive-control it: without `--subagents`, the top-level `tool_errors + expected_nonzero` total (or `tool_errors` with `SYG_SESSION_LOG_EXPECTED_EXITS=off`) should be close to the sum of `session-extract`'s `tool errors` counts for the same window.
 
 ## Step 2: mine (parallel reader agents)
 
