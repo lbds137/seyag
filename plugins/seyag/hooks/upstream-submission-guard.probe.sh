@@ -549,6 +549,16 @@ assert_out "r3: banner first line" first-line \
 assert_out "r3: bypass line" present "    SYG_UPSTREAM_CHECKED=other/x gh …"
 assert_out "r3: AI-stance line" present \
   "- Hostile to AI contributions: don't submit. Tell the owner it was skipped"
+assert_out "r3: hostile no-deferred-parking ruling" present \
+  'A private critical-security report is the ONLY upstream contact: do not'
+assert_out "r3: hostile rule-out-citing-stance ruling" present \
+  'park "upstreamable later" deferred items — rule them out citing the stance.'
+assert_out "r3: security decide-and-approve wording" present \
+  "bring it to the owner to decide and approve."
+assert_out "r3: approved-draft filing ruling" present \
+  "- Filing an approved draft: once the owner has approved a specific draft, the"
+assert_out "r3: approved-draft click-not-approval ruling" present \
+  "replaces only the click, never the approval."
 assert_out "r3: fork hint" present "-R <your-owner>/<repo> (or run \`gh repo set-default\`)"
 
 echo "---"
@@ -669,11 +679,16 @@ check_run 1 "check: explicit non-own target blocks" "$OWN" "BLOCK other/x" -- \
 
 # --- BLOCK stderr: stance guidance present, bypass prefix absent ---------------
 if grep -qF "Hostile to AI contributions" "$CK_ERR" \
+  && grep -qF 'A private critical-security report is the ONLY upstream contact: do not' "$CK_ERR" \
+  && grep -qF 'park "upstreamable later" deferred items — rule them out citing the stance.' "$CK_ERR" \
+  && grep -qF "bring it to the owner to decide and approve." "$CK_ERR" \
+  && grep -qF -- "- Filing an approved draft: once the owner has approved a specific draft, the" "$CK_ERR" \
+  && grep -qF "replaces only the click, never the approval." "$CK_ERR" \
   && grep -qF "Preflight: bash" "$CK_ERR" \
   && ! grep -qF "SYG_UPSTREAM_CHECKED" "$CK_ERR"; then
-  echo "PASS  (stderr)  check: BLOCK stderr has stance guidance, no bypass prefix"
+  echo "PASS  (stderr)  check: BLOCK stderr has stance guidance + rulings, no bypass prefix"
 else
-  echo "FAIL  (stderr)  check: BLOCK stderr has stance guidance, no bypass prefix"
+  echo "FAIL  (stderr)  check: BLOCK stderr has stance guidance + rulings, no bypass prefix"
   sed 's/^/      /' "$CK_ERR"
   FAILURES=$((FAILURES + 1))
 fi

@@ -230,6 +230,7 @@ SYG_OWN_OWNERS	user	guards	unset	Whitespace- or comma-separated GitHub owner nam
 SYG_PICK_CMD	user	stop-gates	unset	Single-line command a session runs as `<cmd> clear|compact|keep` to record its boundary pick (exit 0 recorded, 2 bad usage); SessionStart advertises it and handoff-pick-check requires that call instead of a pick word.	-
 SYG_PIN_ACTIONS_GH	internal	misc	gh	Test seam naming the gh binary pin-actions calls for commit and tag lookups.	-
 SYG_PLUGIN_MANIFEST	internal	statusline	<script_dir>/../.claude-plugin/plugin.json	Test seam overriding the plugin.json path read by statusline for the SYG version segment.	-
+SYG_POSTURE_CMD	user	session	unset	Single-line command advertised at SessionStart that prints machine-local model roles, worker tier split, and usage/spend posture thresholds (inline defaults apply when unset).	-
 SYG_PRIVATE_TERMS_FILE	user	guards	unset	Path to a local file of Python regexes, one per line, blocked from public repos by private-term-guard and pre-push; pre-push also falls back to global git config seyag.privateTermsFile.	path
 SYG_PRIVATE_TERMS_MATCH_SECONDS	user	guards	5	Matching seconds (max 3600) in private-term-guard, git pre-push, pr-open; a bad pattern blocks. The guard's whole check stops at its hook limit less 3 s (events.json 600 s; fallback SYG_EVENT_HOOK_TIMEOUT, max 600).	-
 SYG_PROFILE	user	session	full	Base component profile (full, guards, or none) before SYG_ENABLE and SYG_DISABLE are applied.	-
