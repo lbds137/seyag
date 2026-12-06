@@ -1079,7 +1079,7 @@ python3 - "$roles/boundary.md" "$now_stamp" <<'PY'
 import sys
 path, stamp = sys.argv[1:3]
 open(path, "w", encoding="utf-8").write(
-    f'---\nrole: "Boundary role"\nstatus: "ok 🙂"\nparked: ""\nupdated: {stamp}\nstatus_at: {stamp}\n---\n\n'
+    f'---\nrole: "Boundary role"\nstatus: "ok 🙂"\nparked: ""\nupdated: {stamp}\nstatus_at: {stamp}\nsyg_role: true\n---\n\n'
     f'## Charter\n{"x" * 7500}\n'
 )
 PY
@@ -1294,7 +1294,7 @@ PY
 pad_under_cap "$roles/softwarn.md" 7500
 out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "pushes past the target with no stamps $(printf '%0150d' 0)" --file "$roles/softwarn.md" 2>"$home/softwarn.err"); rc=$?
 [ $rc = 0 ] \
-  && grep -Eq '^claude-role: warning: softwarn\.md still renders [0-9]+/10000, above soft target 7000 \(no stamped Handoff notes left to archive\)$' "$home/softwarn.err" \
+  && grep -Eq '^claude-role: warning: softwarn\.md still renders [0-9]+/10000, above soft target 7000 \(no archivable stamped Handoff notes\)$' "$home/softwarn.err" \
   && [ "$(grep -c 'above soft target' "$home/softwarn.err")" = 1 ] \
   && [ ! -e "$roles/archive/softwarn-handoff-archive-$today.md" ] \
   && grep -q 'Curated bullet without a stamp stays' "$roles/softwarn.md" \
@@ -1310,7 +1310,7 @@ pad_under_cap "$roles/softpart.md" 8900
 softpart_arch="$roles/archive/softpart-handoff-archive-$today.md"
 out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "crosses the target, notes cannot reach it $(printf '%0150d' 0)" --file "$roles/softpart.md" 2>"$home/softpart.err"); rc=$?
 [ $rc = 0 ] \
-  && grep -Eq '^claude-role: warning: softpart\.md still renders [0-9]+/10000, above soft target 7000 \(no stamped Handoff notes left to archive\)$' "$home/softpart.err" \
+  && grep -Eq '^claude-role: warning: softpart\.md still renders [0-9]+/10000, above soft target 7000 \(no archivable stamped Handoff notes\)$' "$home/softpart.err" \
   && [ "$(grep -c 'above soft target' "$home/softpart.err")" = 1 ] \
   && grep -qF "archived 2 oldest Handoff notes to archive/softpart-handoff-archive-$today.md" <<< "$out" \
   && grep -q 'soft note one' "$softpart_arch" && grep -q 'soft note two' "$softpart_arch" \
@@ -1431,6 +1431,93 @@ out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "grows an already-over-cap file $(p
   && ok "over-cap file + knob: soft trim cannot turn the refusal into a silent above-cap write" \
   || bad "soft refusal preserve: rc=$rc out=$out err=$(cat "$home/softcap.err")"
 rm -f "$roles/softcap.md" "$home/softcap-before.md"
+
+# 20.8 Non-note body writes (--next and --need) crossing SYG_ROLE_SOFT_TARGET archive oldest
+# stamped Handoff notes toward the target.
+soft_note "$roles/softnext.md" 350 "$d2" "$d1"
+pad_under_cap "$roles/softnext.md" 7400
+softnext_arch="$roles/archive/softnext-handoff-archive-$today.md"
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --next "crosses soft target via next $(printf '%0150d' 0)" --file "$roles/softnext.md" 2>"$home/softnext.err"); rc=$?
+softnext_n=$(sed -n 's/^softnext\.md: \([0-9]*\)\/10000 chars at session start.*/\1/p' <<< "$out")
+[ $rc = 0 ] && [ ! -s "$home/softnext.err" ] \
+  && grep -qF "archived 2 oldest Handoff notes to archive/softnext-handoff-archive-$today.md" <<< "$out" \
+  && [ -n "$softnext_n" ] && [ "$softnext_n" -le 7000 ] \
+  && grep -q 'soft note one' "$softnext_arch" && grep -q 'soft note two' "$softnext_arch" \
+  && ! grep -q 'soft note one' "$roles/softnext.md" && ! grep -q 'soft note two' "$roles/softnext.md" \
+  && grep -q 'crosses soft target via next' "$roles/softnext.md" \
+  && ok "SYG_ROLE_SOFT_TARGET=7000: --next crossing target archives oldest stamped Handoff notes" \
+  || bad "soft --next: rc=$rc n=$softnext_n out=$out err=$(cat "$home/softnext.err")"
+rm -f "$roles/softnext.md" "$softnext_arch"
+
+soft_note "$roles/softneed.md" 350 "$d2" "$d1"
+pad_under_cap "$roles/softneed.md" 7400
+softneed_arch="$roles/archive/softneed-handoff-archive-$today.md"
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --need "crosses soft target via need $(printf '%0150d' 0)" --file "$roles/softneed.md" 2>"$home/softneed.err"); rc=$?
+softneed_n=$(sed -n 's/^softneed\.md: \([0-9]*\)\/10000 chars at session start.*/\1/p' <<< "$out")
+[ $rc = 0 ] && [ ! -s "$home/softneed.err" ] \
+  && grep -qF "archived 2 oldest Handoff notes to archive/softneed-handoff-archive-$today.md" <<< "$out" \
+  && [ -n "$softneed_n" ] && [ "$softneed_n" -le 7000 ] \
+  && grep -q 'soft note one' "$softneed_arch" && grep -q 'soft note two' "$softneed_arch" \
+  && ! grep -q 'soft note one' "$roles/softneed.md" && ! grep -q 'soft note two' "$roles/softneed.md" \
+  && grep -q 'crosses soft target via need' "$roles/softneed.md" \
+  && ok "SYG_ROLE_SOFT_TARGET=7000: --need crossing target archives oldest stamped Handoff notes" \
+  || bad "soft --need: rc=$rc n=$softneed_n out=$out err=$(cat "$home/softneed.err")"
+rm -f "$roles/softneed.md" "$softneed_arch"
+
+# 20.9 --set --handoff FILE with SYG_ROLE_SOFT_TARGET set and render above target (<= cap)
+# does NOT soft-trim and emits NO soft warning.
+soft_note "$roles/softhandoff.md" 100 "$d2" "$d1"
+pad_under_cap "$roles/softhandoff.md" 6600
+python3 - "$home/softhandoff-in.md" "$d2" "$d1" <<'PY'
+import sys
+path, d2, d1 = sys.argv[1:4]
+open(path, "w").write(
+    '## Handoff\n'
+    f'- **{d2} 09:00:** rewritten note one {"a" * 500}\n'
+    f'- **{d1} 10:00:** rewritten note two {"b" * 500}\n'
+)
+PY
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --set --handoff "$home/softhandoff-in.md" --file "$roles/softhandoff.md" 2>"$home/softhandoff.err"); rc=$?
+softhandoff_n=$(sed -n 's/^softhandoff\.md: \([0-9]*\)\/10000 chars at session start.*/\1/p' <<< "$out")
+[ $rc = 0 ] && [ ! -s "$home/softhandoff.err" ] \
+  && [ ! -e "$roles/archive/softhandoff-handoff-archive-$today.md" ] \
+  && ! grep -q '^archived' <<< "$out" \
+  && [ -n "$softhandoff_n" ] && [ "$softhandoff_n" -gt 7000 ] && [ "$softhandoff_n" -le 10000 ] \
+  && grep -q 'rewritten note one' "$roles/softhandoff.md" && grep -q 'rewritten note two' "$roles/softhandoff.md" \
+  && ok "SYG_ROLE_SOFT_TARGET=7000: --set --handoff FILE above target does not soft-trim or warn" \
+  || bad "soft --handoff: rc=$rc n=$softhandoff_n out=$out err=$(cat "$home/softhandoff.err")"
+rm -f "$roles/softhandoff.md" "$home/softhandoff-in.md"
+
+# 20.10 Age archive + soft trim firing on ONE write: archive contains age block first, then
+# soft-target block; stdout prints both archived lines before the size line.
+python3 - "$roles/softage.md" <<'PY'
+import sys
+open(sys.argv[1], "w").write(
+    '---\nrole: "SoftAge role"\nstatus: "busy"\nsyg_role: true\n---\n\n'
+    f'## Charter\n{"x" * 400}\n\n'
+    '## Handoff\n'
+    '- **11-20 09:00:** aged note moves first\n'
+    f'- **11-29 10:00:** recent note moves for soft target {"r" * 450}\n\n'
+    '## Next\n- step\n'
+)
+PY
+pad_under_cap "$roles/softage.md" 7100
+softage_arch="$roles/archive/softage-handoff-archive-$today.md"
+out=$(SYG_ROLE_NOW_EPOCH="$age_now" SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "grows past target despite age trim $(printf '%0300d' 0)" --file "$roles/softage.md" 2>"$home/softage.err"); rc=$?
+ln_age=$(awk '/\(Handoff notes older than 7d, verbatim\)$/{print NR; exit}' "$softage_arch" 2>/dev/null)
+ln_soft=$(awk '/\(oldest Handoff notes, verbatim, toward the soft target 7000\)$/{print NR; exit}' "$softage_arch" 2>/dev/null)
+[ $rc = 0 ] && [ ! -s "$home/softage.err" ] \
+  && [ "$(grep -c '^## Moved by claude-role ' "$softage_arch")" = 2 ] \
+  && [ -n "$ln_age" ] && [ -n "$ln_soft" ] && [ "$ln_age" -lt "$ln_soft" ] \
+  && grep -q 'aged note moves first' "$softage_arch" && grep -q 'recent note moves for soft target' "$softage_arch" \
+  && ! grep -q 'aged note moves first' "$roles/softage.md" && ! grep -q 'recent note moves for soft target' "$roles/softage.md" \
+  && [ "$(wc -l <<< "$out")" = 3 ] \
+  && [ "$(sed -n '1p' <<< "$out")" = "archived 1 Handoff note older than 7d to archive/softage-handoff-archive-$today.md" ] \
+  && [ "$(sed -n '2p' <<< "$out")" = "archived 1 oldest Handoff notes to archive/softage-handoff-archive-$today.md" ] \
+  && grep -Eq '^softage\.md: [0-9]+/10000 chars at session start \(rendered, not wc bytes\)$' <<< "$(sed -n '3p' <<< "$out")" \
+  && ok "age archive + soft trim on one write: age block before soft block, both stdout lines before size line" \
+  || bad "soft+age: rc=$rc ln_age=$ln_age ln_soft=$ln_soft out=[$out] err=$(cat "$home/softage.err") arch=$(cat "$softage_arch" 2>/dev/null)"
+rm -f "$roles/softage.md" "$softage_arch"
 
 echo "claude-role-archive probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

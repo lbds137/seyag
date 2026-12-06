@@ -108,6 +108,7 @@ name: ""
 metadata:
   node_type: memory
   role: "$name"
+  syg_role: true
   route: "$route"
   status: "$(date +%m-%d) new lane of $base_name: read the split in $repo.md"
   holds: "Own clone $dest: never touch $base or another lane's worktrees, branches or jobs."
