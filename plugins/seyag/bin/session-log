@@ -87,6 +87,9 @@ stats:    reads local transcripts only (--no-archive is accepted and has no effe
           edit-multimatch, edit-noop, read-first, stale-read, missing-file, exit-code, other.
           Also: SYG_/HARNESS_ bypass-prefix use, and per hook block whether the next reply (a later
           message.id, not a sibling call) used the same tool (retried) or another (moved_on).
+          Expected non-zero Bash exits (defaults: grep -c=1, grep -q=1, diff=1, test=1, [=1; extend
+          with comma-separated CMD_PREFIX=CODE entries in $SYG_SESSION_LOG_EXPECTED_EXITS, or off
+          to disable) are bucketed separately under "expected non-zero" and excluded from errors/err%.
           --by slug|session splits each driver by project or session. Error text is never printed.
 Ids are shown shortened (transcript 8 chars, app and archive cse id 14 chars); a full id appearing inside printed
 message text (a title, a prompt, a grep snippet) is masked the same way. The ledger holds full ids.
@@ -99,6 +102,7 @@ import json
 import mmap
 import os
 import re
+import shlex
 import stat
 import sys
 from collections import Counter
@@ -657,6 +661,7 @@ def _agy_user_body(raw):
     return raw.strip()
 
 
+# Shape-only header heuristic (Created At:/Completed At:/A1:) without PLANNER_RESPONSE tool-call correlation.
 def _agy_ask_answers(content):
     """If content is an agy ask_question GENERIC result (Created At + Completed At headers then
     A1: ...), return non-empty, non-'User Skipped' answer strings; else None."""
@@ -697,7 +702,7 @@ def _agy_ask_answers(content):
     return [ans for ans in entries if ans and ans != "User Skipped"]
 
 
-def agy_parts(e):
+def agy_parts(e, roles=None):
     """(role, text) pairs of one parsed Antigravity transcript entry; thinking is never included."""
     t = e.get("type")
     if t == "USER_INPUT":
@@ -731,6 +736,8 @@ def agy_parts(e):
             if ans:
                 for ans_text in ans:
                     yield "user", ans_text
+                if roles is not None and "user" in roles:
+                    return
             yield "tool", c
 
 
@@ -908,7 +915,7 @@ def scan_file(task):
             ts = log_ts(e.get("created_at"))
             if not ts or not (q["since"] <= ts < q["until"]):
                 continue
-            for role, text in agy_parts(e):
+            for role, text in agy_parts(e, q["roles"]):
                 if role.split("[")[0] not in q["roles"]:
                     continue
                 text = clean(text, q["raw"])
@@ -1057,6 +1064,8 @@ def _agy_proj_of_uris(workspace_uris_raw, unquote, urlparse):
 
 def _open_agy_db(db_path, sqlite3):
     """(connection, TemporaryDirectory or None); read-only, never writes sidecars next to db_path."""
+    # Best-effort snapshot: a concurrent writer checkpointing during WAL copy or mutating pages under
+    # ?immutable=1 can yield a transient sqlite3.Error, which the caller handles by falling back.
     import shutil
     import tempfile
 
@@ -1147,12 +1156,11 @@ def agy_sources(a, since):
         brain_dir = Path(app_data) / "brain"
     if not brain_dir.is_dir():
         return []
-    proj_by_cid, child_ids = _agy_workspace_map(brain_dir)
     try:
         entries = sorted(brain_dir.iterdir(), key=lambda p: p.name)
     except OSError:
         return []
-    out = []
+    candidates = []
     since_ts = since.timestamp()
     for d in entries:
         try:
@@ -1160,10 +1168,6 @@ def agy_sources(a, since):
         except OSError:
             continue
         if not stat.S_ISDIR(st.st_mode):
-            continue
-        cid = d.name
-        is_sub = cid in child_ids
-        if is_sub and not a.subagents:
             continue
         logs_dir = d / ".system_generated" / "logs"
         path, cst = None, None
@@ -1176,15 +1180,22 @@ def agy_sources(a, since):
             if stat.S_ISREG(cst.st_mode):
                 path = cand
                 break
-        if path is None:
+        if path is None or cst.st_mtime < since_ts:
+            continue
+        candidates.append((d.name, path))
+    if not candidates:
+        return []
+    proj_by_cid, child_ids = _agy_workspace_map(brain_dir)
+    out = []
+    for cid, path in candidates:
+        is_sub = cid in child_ids
+        if is_sub and not a.subagents:
             continue
         proj = proj_by_cid.get(cid) or "agy"
         if a.project and a.project.lower() not in proj.lower():
             continue
         if is_sub:
             proj += "/sub"
-        if cst.st_mtime < since_ts:
-            continue
         out.append((cid, path, proj))
     return out
 
@@ -1603,8 +1614,111 @@ ERROR_CLASSES = (("classifier-unavailable", re.compile(r"is temporarily unavaila
                  ("edit-noop", re.compile(r"No changes to make")), ("read-first", re.compile(r"File has not been read yet")),
                  ("stale-read", re.compile(r"File has been modified since read")),
                  ("missing-file", re.compile(r"File does not exist")), ("exit-code", re.compile(r"^Exit code \d+")))
+EXIT_CODE_RE = re.compile(r"^Exit code (\d+)(?:\b|$)")
+ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+SHORT_FLAG_RE = re.compile(r"-[A-Za-z]")
+COMPOUND_TOKS = frozenset((";", "&&", "||", "&"))
+DEFAULT_EXPECTED_EXITS = (("grep", ("-c",), 1), ("grep", ("-q",), 1), ("diff", (), 1), ("test", (), 1), ("[", (), 1))
 NOT_OWNER = ("<task-notification>", "<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>")
 TOKEN_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+
+
+def parse_expected_exits(raw):
+    """Return [(cmd_head, args_tuple, code), ...] from SYG_SESSION_LOG_EXPECTED_EXITS."""
+    if raw is None or raw.strip() == "":
+        return list(DEFAULT_EXPECTED_EXITS)
+    if raw.strip().lower() == "off":
+        return []
+    rules = list(DEFAULT_EXPECTED_EXITS)
+    for raw_item in raw.split(","):
+        item = raw_item.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
+            continue
+        prefix, code_str = item.rsplit("=", 1)
+        code_str = code_str.strip()
+        if not re.fullmatch(r"\d+", code_str):
+            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
+            continue
+        code = int(code_str)
+        if not (1 <= code <= 255):
+            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
+            continue
+        try:
+            prefix_tokens = shlex.split(prefix)
+        except ValueError:
+            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
+            continue
+        if not prefix_tokens:
+            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
+            continue
+        head = os.path.basename(prefix_tokens[0])
+        if not head:
+            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
+            continue
+        rules.append((head, tuple(prefix_tokens[1:]), code))
+    return rules
+
+
+def expected_nonzero_label(result_text, cmd_str, rules):
+    """Return the matching expected non-zero rule label for a Bash exit-code error, or None."""
+    if not rules or not isinstance(cmd_str, str) or not cmd_str or "\n" in cmd_str or "\r" in cmd_str:
+        return None
+    text = result_text.strip()
+    if HOOK_ERR_RE.match(text):
+        return None
+    m = EXIT_CODE_RE.match(text)
+    if not m:
+        return None
+    code = int(m.group(1))
+    try:
+        lex = shlex.shlex(cmd_str, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return None
+    if not tokens or any(tok in COMPOUND_TOKS for tok in tokens):
+        return None
+    pipe_idxs = [idx for idx, tok in enumerate(tokens) if tok in ("|", "|&")]
+    if pipe_idxs:
+        tokens = tokens[pipe_idxs[-1] + 1:]
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if ENV_ASSIGN_RE.match(tok):
+            i += 1
+        elif tok in ("command", "env"):
+            if i + 1 < len(tokens) and tokens[i + 1].startswith("-"):
+                break
+            i += 1
+        else:
+            break
+    tokens = tokens[i:]
+    if not tokens:
+        return None
+    head, rest = os.path.basename(tokens[0]), tokens[1:]
+    for rule_cmd, rule_args, rule_code in rules:
+        if code != rule_code or head != rule_cmd:
+            continue
+        matched = False
+        if not rule_args:
+            matched = True
+        elif rest[:len(rule_args)] == list(rule_args):
+            matched = True
+        elif (
+            len(rule_args) == 1
+            and SHORT_FLAG_RE.fullmatch(rule_args[0])
+            and rest
+            and rest[0].startswith("-")
+            and not rest[0].startswith("--")
+            and rule_args[0][1] in rest[0][1:]
+        ):
+            matched = True
+        if matched:
+            return f"{' '.join((rule_cmd, *rule_args))}={rule_code}"
+    return None
 
 
 def driver_key(m, sub=False):
@@ -1673,13 +1787,14 @@ def is_owner_turn(t, e, sub=False, enqueue=False):
 
 
 def new_group():
-    return {"ids": set(), "anon": 0, "tool_calls": 0, "tool_errors": 0, "owner": 0, "tagged": 0, "plain": 0,
-            "tags": Counter(), "classes": Counter(), "bypass": Counter()}
+    return {"ids": set(), "anon": 0, "tool_calls": 0, "tool_errors": 0, "expected_nonzero": 0,
+            "owner": 0, "tagged": 0, "plain": 0,
+            "tags": Counter(), "classes": Counter(), "expected": Counter(), "bypass": Counter()}
 
 
-def stats_file(path, sub, gk, since, until, st):
+def stats_file(path, sub, gk, since, until, st, expected_rules=DEFAULT_EXPECTED_EXITS):
     """Fold one transcript into st; returns True when it contributed anything in the window."""
-    seq, tool_drv, tool_pos, tool_names, used = [], {}, {}, [], False
+    seq, tool_drv, tool_pos, tool_cmd, tool_names, used = [], {}, {}, {}, [], False
     msgno, last_mid = 0, None  # tool_names entries are (name, reply number): a reply = one message.id
     for t, ts, e in Reader(path).scan():
         inwin = bool(ts and since <= ts < until)
@@ -1699,6 +1814,8 @@ def stats_file(path, sub, gk, since, until, st):
                 if isinstance(p, dict) and p.get("type") == "tool_use":
                     if p.get("id"):
                         tool_drv[p["id"]], tool_pos[p["id"]] = drv, len(tool_names)
+                        if p.get("name") == "Bash" and isinstance(p.get("input"), dict) and isinstance(p["input"].get("command"), str):
+                            tool_cmd[p["id"]] = p["input"]["command"]
                     tool_names.append((p.get("name"), msgno))
                     if inwin:
                         g["tool_calls"] += 1
@@ -1751,15 +1868,20 @@ def stats_file(path, sub, gk, since, until, st):
             if tag:
                 g["tags"][tag.group(1)] += 1
         else:
-            cls = error_class(it[2])
-            g["tool_errors"] += 1
-            g["classes"][cls] += 1
-            if cls.startswith("hook:"):
-                r = st["retries"].setdefault(cls[5:], Counter())
-                r["blocks"] += 1
-                pos = tool_pos.get(it[1])
-                later = next((n for n, k in tool_names[pos + 1:] if k > tool_names[pos][1]), None) if pos is not None else None
-                r["retried" if later is not None and later == tool_names[pos][0] else "moved_on"] += 1
+            exp = expected_nonzero_label(it[2], tool_cmd.get(it[1]), expected_rules)
+            if exp is not None:
+                g["expected_nonzero"] += 1
+                g["expected"][exp] += 1
+            else:
+                cls = error_class(it[2])
+                g["tool_errors"] += 1
+                g["classes"][cls] += 1
+                if cls.startswith("hook:"):
+                    r = st["retries"].setdefault(cls[5:], Counter())
+                    r["blocks"] += 1
+                    pos = tool_pos.get(it[1])
+                    later = next((n for n, k in tool_names[pos + 1:] if k > tool_names[pos][1]), None) if pos is not None else None
+                    r["retried" if later is not None and later == tool_names[pos][0] else "moved_on"] += 1
     return used
 
 
@@ -1778,9 +1900,11 @@ def render_stats(a, since, until, st, files, subs):
                "transcripts": files, "subagent_files": subs}
         for key, g in rows:
             out["groups"].append({"key": list(key), "replies": len(g["ids"]) + g["anon"], "tool_calls": g["tool_calls"],
-                                  "tool_errors": g["tool_errors"], "owner_turns": g["owner"], "midturn_tagged": g["tagged"],
+                                  "tool_errors": g["tool_errors"], "expected_nonzero": g["expected_nonzero"],
+                                  "owner_turns": g["owner"], "midturn_tagged": g["tagged"],
                                   "midturn_plain": g["plain"], "midturn_tags": dict(g["tags"]),
-                                  **dict(zip(TOKEN_FIELDS, tok[key])), "error_classes": dict(g["classes"]), "bypass": dict(g["bypass"])})
+                                  **dict(zip(TOKEN_FIELDS, tok[key])), "error_classes": dict(g["classes"]),
+                                  "expected_nonzero_classes": dict(g["expected"]), "bypass": dict(g["bypass"])})
         print(json.dumps(out, indent=1))
         return
     fmt = lambda dt, edge: edge if dt in (FAR_PAST, FAR_FUTURE) else dt.astimezone().strftime("%Y-%m-%d %H:%M")
@@ -1796,7 +1920,7 @@ def render_stats(a, since, until, st, files, subs):
         pct = f"{g['tool_errors'] / g['tool_calls'] * 100:.1f}" if g["tool_calls"] else "-"
         print("  ".join(k.ljust(x) for k, x in zip(key, w)) + f"  {len(g['ids']) + g['anon']:>7}  {g['tool_calls']:>5}  {g['tool_errors']:>6}  {pct:>4}  "
               f"{g['owner']:>5}  {str(g['tagged']) + '/' + str(g['plain']):>14}  {round((t[0] + t[1] + t[2]) / 1000):>5}K  {round(t[3] / 1000):>6}K")
-    for title, field in (("error classes", "classes"), ("bypass prefixes", "bypass")):
+    for title, field in (("error classes", "classes"), ("expected non-zero", "expected"), ("bypass prefixes", "bypass")):
         print(f"## {title}")
         tot = Counter()
         for _, g in rows:
@@ -1814,6 +1938,7 @@ def render_stats(a, since, until, st, files, subs):
 
 def cmd_stats(a):
     since, until = bounds(a)
+    expected_rules = parse_expected_exits(os.environ.get("SYG_SESSION_LOG_EXPECTED_EXITS"))
     st = {"groups": {}, "usage": {}, "retries": {}, "anon": 0}
     files = subs = 0
     for slug, path, parent in transcripts(a.subagents):
@@ -1823,7 +1948,7 @@ def cmd_stats(a):
             continue
         sid = id8((parent or path).stem)
         gk = {"driver": lambda d: (d,), "slug": lambda d: (project(slug), d), "session": lambda d: (sid, d)}[a.by]
-        if stats_file(path, bool(parent), gk, since, until, st):
+        if stats_file(path, bool(parent), gk, since, until, st, expected_rules):
             files, subs = files + (not parent), subs + bool(parent)
     render_stats(a, since, until, st, files, subs)
     sys.exit(0 if st["groups"] else 1)

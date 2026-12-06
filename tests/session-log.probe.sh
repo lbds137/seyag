@@ -8,7 +8,7 @@ SL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/seyag/bin/session-l
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # HOME is pinned to $T so cleanup_window reads ~/.claude/settings.json under the temp root (when CLAUDE_CONFIG_DIR is unset), never the runner's real home.
 export TZ=America/New_York HOME="$T" CLAUDE_PROJECTS_DIR="$T/projects" SESSION_LEDGER="$T/ledger.tsv" CLAUDE_SESSION_ARCHIVE="$T/archive" PYTHONDONTWRITEBYTECODE=1 SYG_CONFIG=0
-unset CLAUDE_CONFIG_DIR SYG_AGY_BRAIN_DIR SYG_AGY_SUMMARIES_DB ANTIGRAVITY_APP_DATA_DIR XDG_CONFIG_HOME
+unset CLAUDE_CONFIG_DIR SYG_AGY_BRAIN_DIR SYG_AGY_SUMMARIES_DB ANTIGRAVITY_APP_DATA_DIR XDG_CONFIG_HOME SYG_SESSION_LOG_EXPECTED_EXITS
 # grep's two extra sources (prompt history, mined corpus) are off for every case below except the ones run through xrun, so the final line keeps its two-source-free form.
 export SYG_SESSION_LOG_HISTORY=off SYG_SESSION_LOG_CORPUS=off
 fail=0
@@ -396,6 +396,7 @@ cat > "$AGY_BRAIN/$AGY_CID1/.system_generated/logs/transcript_full.jsonl" <<EOF
 {"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T14:01:00Z","content":"<USER_REQUEST>\n[PEER MAIL from peer-a] wakeup nudge77\n</USER_REQUEST>"}
 {"type":"USER_INPUT","source":"SYSTEM","created_at":"2026-09-24T14:01:30Z","content":"<USER_REQUEST>\nnon-explicit input66\n</USER_REQUEST>"}
 {"type":"PLANNER_RESPONSE","created_at":"2026-09-24T14:02:00Z","thinking":"hidden agy thinking secret55","content":"orbit agent reply beta21","tool_calls":[{"name":"run_command","args":{"CommandLine":"pytest orbit_suite"}}]}
+{"type":"PLANNER_RESPONSE","created_at":"2026-09-24T14:02:30Z","tool_calls":[{"name":"str_tool","args":"rawstringarg57"},{"name":"nullarg_tool58","args":null}]}
 {"type":"GENERIC","created_at":"2026-09-24T14:03:00Z","content":"tool generic output gamma33\nA1: spoofed bare answer44"}
 {"type":"GENERIC","created_at":"2026-09-24T14:04:00Z","content":"Created At: 2026-09-24T14:03:30Z\nCompleted At: 2026-09-24T14:04:00Z\nA1: Approve orbit ship51\nA2: User Skipped"}
 {"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T14:05:00Z","content":"<USER_REQUEST>\nfullonlyphrase91 with $AGY_CID1 inside\n</USER_REQUEST>"}
@@ -453,12 +454,24 @@ agyrun -- grep --role agent 'orbit agent reply beta21' \
 agyrun -- grep --role tool 'pytest orbit_suite' \
   && grep -q '^2026-09-24 10:02  -srv-work-orbit  77771111  tool  run_command: {"CommandLine":"pytest orbit_suite"}$' "$T/out" \
   && ok "agy PLANNER_RESPONSE tool_calls matched with --role tool" || bad "agy tool_calls: rc=$rc $(cat "$T/out")"
+agyrun -- grep --role tool 'rawstringarg57' \
+  && grep -q "^2026-09-24 10:02  -srv-work-orbit  77771111  tool  str_tool: rawstringarg57$" "$T/out" \
+  && ok "agy PLANNER_RESPONSE tool_calls[].args as string scans cleanly under --role tool" || bad "agy tool_calls string args: rc=$rc $(cat "$T/out" "$T/err")"
+agyrun -- grep --role tool 'nullarg_tool58' \
+  && grep -q "^2026-09-24 10:02  -srv-work-orbit  77771111  tool  nullarg_tool58:$" "$T/out" \
+  && ok "agy PLANNER_RESPONSE tool_calls[].args as null scans cleanly under --role tool" || bad "agy tool_calls null args: rc=$rc $(cat "$T/out" "$T/err")"
 agyrun -- grep --role tool 'tool generic output gamma33' \
   && grep -q "^2026-09-24 10:03  -srv-work-orbit  77771111  tool  tool generic output gamma33" "$T/out" \
   && ok "agy GENERIC tool output matched with --role tool" || bad "agy generic tool: rc=$rc $(cat "$T/out")"
 agyrun -- grep --role user 'Approve orbit ship51' \
   && grep -q "^2026-09-24 10:04  -srv-work-orbit  77771111  user  Approve orbit ship51$" "$T/out" \
   && ok "agy ask_question GENERIC answer matched with --role user" || bad "agy ask_question user: rc=$rc $(cat "$T/out")"
+agyrun -- grep --role all 'Approve orbit ship51' \
+  && [ "$(grep -c 'Approve orbit ship51' "$T/out")" = 1 ] \
+  && grep -q "^2026-09-24 10:04  -srv-work-orbit  77771111  user  Approve orbit ship51$" "$T/out" \
+  && ! grep -q "  tool  .*Approve orbit ship51" "$T/out" \
+  && [ "$(tail -1 "$T/out")" = "1 hits in 0 transcripts, 1 agy transcripts" ] \
+  && ok "agy --role all ask_question GENERIC emits 1 user hit (no duplicate tool hit)" || bad "agy --role all ask_question dedup: rc=$rc $(cat "$T/out")"
 agyrun -- grep --role user 'User Skipped'; [ $rc = 1 ] \
   && ok "agy ask_question User Skipped ignored for --role user" || bad "agy User Skipped leaked: $(cat "$T/out")"
 agyrun -- grep --role tool 'User Skipped' \
@@ -557,6 +570,15 @@ agyrun SYG_AGY_SUMMARIES_DB="$T/wal-only-link.db" -- grep 'compactfallbackphrase
   && [ ! -e "$T/wal-only/summaries.db-shm" ] && [ ! -e "$T/wal-only-link.db-shm" ] \
   && ok "agy symlinked WAL-only DB (non-empty -wal, no -shm) resolves WAL row without creating -shm sidecar" \
   || bad "agy wal-only DB: rc=$rc out=$(cat "$T/out") err=$(cat "$T/err")"
+agyrun SYG_AGY_BRAIN_DIR="$T/no-such-agy-brain" -- grep 'orbit owner ruling alpha42'; [ $rc = 1 ] \
+  && [ "$(tail -1 "$T/out")" = "0 hits in 0 transcripts, 0 agy transcripts" ] \
+  && ok "missing SYG_AGY_BRAIN_DIR prints ', 0 agy transcripts' in summary" \
+  || bad "missing agy brain dir: rc=$rc out=$(cat "$T/out") err=$(cat "$T/err")"
+agyrun SYG_AGY_SUMMARIES_DB="$T/wal-only/summaries.db" -- grep --since 2099-01-01 'orbit'; [ $rc = 1 ] \
+  && [ "$(tail -1 "$T/out")" = "0 hits in 0 transcripts, 0 agy transcripts" ] \
+  && [ ! -e "$T/wal-only/summaries.db-shm" ] && [ ! -s "$T/err" ] \
+  && ok "agy --since 2099-01-01 defers DB open with 0 hits and no sidecars" \
+  || bad "agy deferred workspace map: rc=$rc out=$(cat "$T/out") err=$(cat "$T/err")"
 
 # 3h.5: --no-agy, SYG_AGY_BRAIN_DIR=off, --app exclude agy and omit agy summary suffix
 agyrun -- grep --no-agy 'orbit owner ruling alpha42'; [ $rc = 1 ] \
@@ -801,13 +823,68 @@ CLAUDE_PROJECTS_DIR="$DUP" run stats --since 2026-10-01 --until 2026-10-01 --jso
   && [ "$(jq '[g.get(k, {}).get("output_tokens") for k in ("anthropic:claude-opus-5-5", "zai:glm-5.3-flash")]')" = "[7, 9]" ] \
   && ok "a shared (message.id, requestId) under two drivers counts each driver's output_tokens separately (7 and 9)" \
   || bad "usage key scoping: $(jq '[g.get(k, {}).get("output_tokens") for k in ("anthropic:claude-opus-5-5", "zai:glm-5.3-flash")]')"
+# Expected non-zero Bash exits bucket + SYG_SESSION_LOG_EXPECTED_EXITS (separate fixture dir so earlier stats counts stay fixed).
+EXP="$T/stats-expected"; EXP_DIR="$EXP/-srv-work-expproj"
+EXP_ID=dddddddd-7777-4000-8000-000000000007
+EXP2_ID=dddddddd-8888-4000-8000-000000000008
+mkdir -p "$EXP_DIR"
+cat > "$EXP_DIR/$EXP_ID.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-10-01T16:00:01Z","requestId":"e1","message":{"id":"msg_e1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"te1","name":"Bash","input":{"command":"grep -q foo bar"}},{"type":"tool_use","id":"te2","name":"Bash","input":{"command":"grep -qF foo bar"}},{"type":"tool_use","id":"te3","name":"Bash","input":{"command":"LC_ALL=C /usr/bin/grep -c foo bar"}},{"type":"tool_use","id":"te4","name":"Bash","input":{"command":"git status | grep -q clean"}},{"type":"tool_use","id":"te5","name":"Bash","input":{"command":"diff -u a b"}},{"type":"tool_use","id":"te6","name":"Bash","input":{"command":"test -f x"}},{"type":"tool_use","id":"te7","name":"Bash","input":{"command":"[ -f x ]"}},{"type":"tool_use","id":"tf1","name":"Bash","input":{"command":"grep foo bar"}},{"type":"tool_use","id":"tf2","name":"Bash","input":{"command":"grep -q foo bar"}},{"type":"tool_use","id":"tf3","name":"Bash","input":{"command":"diff a b"}},{"type":"tool_use","id":"tf4","name":"Bash","input":{"command":"false && grep -q foo bar"}},{"type":"tool_use","id":"tf5","name":"Bash","input":{"command":"set -e\ngrep -q foo bar"}},{"type":"tool_use","id":"tf6","name":"Read","input":{"file_path":"/tmp/x"}},{"type":"tool_use","id":"tc1","name":"Bash","input":{"command":"job-runner wait --poll job1"}},{"type":"tool_use","id":"tc2","name":"Bash","input":{"command":"job-runner wait --poll job1"}},{"type":"tool_use","id":"tc3","name":"Bash","input":{"command":"rg -q needle src"}}]}}
+{"type":"user","timestamp":"2026-10-01T16:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"te1","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te2","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te3","is_error":true,"content":"Exit code 1\n0"},{"type":"tool_result","tool_use_id":"te4","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te5","is_error":true,"content":"Exit code 1\n--- a\n+++ b"},{"type":"tool_result","tool_use_id":"te6","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"te7","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf1","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf2","is_error":true,"content":"Exit code 2\ngrep: bar: No such file"},{"type":"tool_result","tool_use_id":"tf3","is_error":true,"content":"Exit code 2\ndiff: b: No such file"},{"type":"tool_result","tool_use_id":"tf4","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf5","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tf6","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tc1","is_error":true,"content":"Exit code 4"},{"type":"tool_result","tool_use_id":"tc2","is_error":true,"content":"Exit code 1"},{"type":"tool_result","tool_use_id":"tc3","is_error":true,"content":"Exit code 1"}]}}
+EOF
+cat > "$EXP_DIR/$EXP2_ID.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-10-01T16:05:01Z","requestId":"e2","message":{"id":"msg_e2","model":"claude-opus-5-5","content":[]}}
+EOF
+CLAUDE_PROJECTS_DIR="$EXP" run stats --since 2026-10-01 --until 2026-10-01 --json \
+  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_calls","tool_errors","expected_nonzero")]')" = "[16, 9, 7]" ] \
+  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["error_classes"]')" = "{'exit-code': 9}" ] \
+  && [ "$(jq 'dict(sorted(g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].items()))')" = "{'[=1': 1, 'diff=1': 1, 'grep -c=1': 1, 'grep -q=1': 3, 'test=1': 1}" ] \
+  && ok "stats default expected non-zero exits (grep -q/-qF/-c, pipeline grep -q, diff, test, [) excluded from tool_errors; bare grep, exit 2, compound, multiline, non-Bash stay in exit-code" \
+  || bad "stats default expected non-zero: $(cat "$T/out" "$T/err")"
+CLAUDE_PROJECTS_DIR="$EXP" run stats --since 2026-10-01 --until 2026-10-01 \
+  && grep -q "^anthropic:claude-opus-5-5  *2  *16  *9  *56.2" "$T/out" \
+  && grep -q "^## expected non-zero$" "$T/out" \
+  && grep -q "^grep -q=1  anthropic:claude-opus-5-5=3  total=3$" "$T/out" \
+  && grep -q "^exit-code  anthropic:claude-opus-5-5=9  total=9$" "$T/out" \
+  && ok "stats text table err% excludes expected non-zero and prints ## expected non-zero section" \
+  || bad "stats text expected non-zero: $(cat "$T/out" "$T/err")"
+CLAUDE_PROJECTS_DIR="$EXP" SYG_SESSION_LOG_EXPECTED_EXITS="job-runner wait --poll=4, rg -q=1" run stats --since 2026-10-01 --until 2026-10-01 --json \
+  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[7, 9]" ] \
+  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["error_classes"]')" = "{'exit-code': 7}" ] \
+  && [ "$(jq 'dict(sorted(g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].items()))')" = "{'[=1': 1, 'diff=1': 1, 'grep -c=1': 1, 'grep -q=1': 3, 'job-runner wait --poll=4': 1, 'rg -q=1': 1, 'test=1': 1}" ] \
+  && [ ! -s "$T/err" ] \
+  && ok "SYG_SESSION_LOG_EXPECTED_EXITS env extends defaults (job-runner wait --poll=4 and rg -q=1 bucketed; exit 1 stays in exit-code)" \
+  || bad "stats env SYG_SESSION_LOG_EXPECTED_EXITS: $(cat "$T/out" "$T/err")"
+mkdir -p "$T/exp-xdg/seyag"
+printf 'syg_session_log_expected_exits = "job-runner wait --poll=4, rg -q=1"\n' > "$T/exp-xdg/seyag/config.toml"
+env -u SYG_CONFIG -u SYG_SESSION_LOG_EXPECTED_EXITS XDG_CONFIG_HOME="$T/exp-xdg" CLAUDE_PROJECTS_DIR="$EXP" "$SL" stats --since 2026-10-01 --until 2026-10-01 --json > "$T/out" 2> "$T/err"; rc=$?; cat "$T/out" "$T/err" >> "$ALL"
+[ $rc = 0 ] \
+  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[7, 9]" ] \
+  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].get("job-runner wait --poll=4")')" = 1 ] \
+  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].get("rg -q=1")')" = 1 ] \
+  && [ ! -s "$T/err" ] \
+  && ok "SYG_SESSION_LOG_EXPECTED_EXITS works from user config.toml" \
+  || bad "stats config.toml SYG_SESSION_LOG_EXPECTED_EXITS: rc=$rc $(cat "$T/out" "$T/err")"
+CLAUDE_PROJECTS_DIR="$EXP" SYG_SESSION_LOG_EXPECTED_EXITS=off run stats --since 2026-10-01 --until 2026-10-01 --json \
+  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[16, 0]" ] \
+  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["error_classes"]')" = "{'exit-code': 16}" ] \
+  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"]')" = "{}" ] \
+  && ok "SYG_SESSION_LOG_EXPECTED_EXITS=off disables expected non-zero bucketing" \
+  || bad "stats SYG_SESSION_LOG_EXPECTED_EXITS=off: $(cat "$T/out" "$T/err")"
+CLAUDE_PROJECTS_DIR="$EXP" SYG_SESSION_LOG_EXPECTED_EXITS="bogus, job-runner wait=999, rg -q=1" run stats --since 2026-10-01 --until 2026-10-01 --json \
+  && [ "$(jq '[g["anthropic:claude-opus-5-5"][k] for k in ("tool_errors","expected_nonzero")]')" = "[8, 8]" ] \
+  && [ "$(jq 'g["anthropic:claude-opus-5-5"]["expected_nonzero_classes"].get("rg -q=1")')" = 1 ] \
+  && [ "$(grep -c 'SYG_SESSION_LOG_EXPECTED_EXITS' "$T/err")" = 2 ] \
+  && grep -q "bogus" "$T/err" && grep -q "job-runner wait=999" "$T/err" \
+  && ok "malformed SYG_SESSION_LOG_EXPECTED_EXITS entries warn once per invocation and valid entries still apply" \
+  || bad "stats malformed SYG_SESSION_LOG_EXPECTED_EXITS: $(cat "$T/out" "$T/err")"
 srun stats --since 2026-09-01 --until 2026-09-02; [ $rc = 1 ] && [ "$(tail -1 "$T/out")" = "0 groups, 0 transcripts" ] && ok "an empty window exits 1 with 0 groups, 0 transcripts" || bad "empty window rc=$rc: $(cat "$T/out")"
 srun list --since 2026-10-01 --until 2026-10-01 --paths-to "$T/paths.txt" --no-archive && [ "$(tail -1 "$T/out")" = "paths: 2 written to $T/paths.txt" ] && [ "$(cat "$T/paths.txt")" = "$(printf '%s\n%s' "$SDIR/$S_ID.jsonl" "$SDIR/$S2_ID.jsonl")" ] \
   && grep -q "^2 transcripts" "$T/out" && ok "list --paths-to writes the full paths, and prints the paths: line after the summary" || bad "paths-to: $(cat "$T/out" "$T/paths.txt")"
 run list --paths-to "$T/paths2.txt" && n=$(grep -o "^[0-9]* transcripts" "$T/out" | cut -d' ' -f1) && [ "$(wc -l < "$T/paths2.txt")" = "$n" ] && [ "$n" -ge 1 ] \
   && [ "$(grep -c 'archive' "$T/paths2.txt")" = 0 ] && ok "paths count matches the summary's transcript count (archive rows excluded)" || bad "paths count: $n / $(wc -l < "$T/paths2.txt")"
 run list --paths-to "$T/no-such-dir/p.txt"; [ $rc = 2 ] && [ "$(grep -c '^session-log: cannot write ' "$T/err")" = 1 ] && ! grep -q Traceback "$T/err" && ok "an unwritable --paths-to exits 2 with a one-line message, no traceback" || bad "unwritable paths-to rc=$rc: $(cat "$T/err")"
-grep -q -e "$S_ID" -e "$S2_ID" -e "msg_o1" -e "deadbeef-" "$ALL" && bad "stats leaked a full id, a message id or a partial uuid: $(grep -m1 -e "$S_ID" -e "$S2_ID" -e msg_o1 -e deadbeef- "$ALL")" || ok "no full transcript id, message id or uuid fragment past id8 in any stats output"
+grep -q -e "$S_ID" -e "$S2_ID" -e "$EXP_ID" -e "$EXP2_ID" -e "msg_o1" -e "deadbeef-" "$ALL" && bad "stats leaked a full id, a message id or a partial uuid: $(grep -m1 -e "$S_ID" -e "$S2_ID" -e "$EXP_ID" -e "$EXP2_ID" -e msg_o1 -e deadbeef- "$ALL")" || ok "no full transcript id, message id or uuid fragment past id8 in any stats output"
 grep -q "deadbeef…" "$ALL" && ok "(leak check positive control: the masked uuid does appear)" || bad "masked-uuid positive control"
 
 # 5d. ledger --extract-due
