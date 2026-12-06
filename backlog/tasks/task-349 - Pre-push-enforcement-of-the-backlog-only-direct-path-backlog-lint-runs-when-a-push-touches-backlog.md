@@ -3,11 +3,10 @@ id: TASK-349
 title: >-
   Pre-push enforcement of the backlog-only direct path: backlog-lint runs when a
   push touches backlog/**
-status: In Progress
-assignee:
-  - Seyag
+status: Done
+assignee: []
 created_date: '2026-12-04T02:49:00Z'
-updated_date: '2026-12-06T17:02:00Z'
+updated_date: '2026-12-06T18:17:00Z'
 labels:
   - hooks
   - probes
@@ -31,7 +30,13 @@ TRAP: `backlog doctor --fix` auto-renumbers a collision by its own heuristic (ob
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A push touching backlog/** from a tree whose store carries a duplicate id is refused at push with the lint's findings
-- [ ] #2 A clean backlog-only push and any push not touching backlog/** pass through unchanged
-- [ ] #3 The hook carries its own toggle and probe rows per the component rule
+- [x] #1 A push touching backlog/** from a tree whose store carries a duplicate id is refused at push with the lint's findings
+- [x] #2 A clean backlog-only push and any push not touching backlog/** pass through unchanged
+- [x] #3 The hook carries its own toggle and probe rows per the component rule
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped in PR #611 (merged 8e8b85bf, 16/16 CI + Anthropic Sonnet PASS + claude[bot] PASS, cloud suite w1206-03-33c5f2acbe-20261206T174036Z green on tree 2d349c257d). Added prepush_backlog.py, wired pre-push enforcement gated by SYG_PRE_PUSH_BACKLOG_LINT, documented parallel-lane ID hygiene in backlog-md skill, and added probe cases B1-B11.
+<!-- SECTION:NOTES:END -->
