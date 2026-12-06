@@ -34,7 +34,10 @@
 # the ask's tool_use for PostToolUse. Fed to the hook script DIRECTLY
 # (`bash plugins/seyag/hooks/<hook-name>.sh`, not via run.sh — a project
 # shipping its own `.claude/hooks/<name>.sh` override makes run.sh exit 0 for
-# every command, reading as "nothing blocked").
+# every command, reading as "nothing blocked"). Each payload is fed on stdin
+# from a per-call scratch file (`$REPLAY_STATE/payload.json`, regular file
+# rather than a pipe) so early-exit hooks never trigger `SIGPIPE` under
+# `pipefail`.
 #
 # Subagent transcripts (<slug>/<session>/subagents/*.jsonl) are replayed too
 # and labelled "(subagent)"; other nested JSONLs (mined-corpus reports) are
@@ -156,6 +159,40 @@ if [ -n "$ARMED_LINE" ]; then
   done
 fi
 
+# Invoke the target hook with $1 on stdin via a scratch file rather than a pipe:
+# under `set -uo pipefail`, `printf | env ... bash hook` dies on SIGPIPE (rc 141)
+# whenever an early-exit hook closes stdin before printf finishes writing (under
+# load or deterministically for payloads >64 KB), falsely counting as a block.
+# Writes $REPLAY_STATE/payload.json (outside state/runtime so per-file wipes
+# leave it alone; cleaned by the EXIT trap) and sets caller-visible `out` and `hit`.
+run_hook() {
+  local hout herr rc
+  local -a hook_cmd=(
+    env -u CLAUDE_PROJECT_DIR -u SYG_PR_MONITOR_SEEN_FILE -u SYG_PR_BODY_ACK_FILE
+    -u SYG_LAUNCH_RECORD_DIR -u SYG_CREDIT_LEDGER -u SYG_CLASSIFIER_LEDGER
+    -u SYG_DISPATCH_ACK_FILE
+    SYG_STATE_DIR="$REPLAY_STATE/state"
+    XDG_STATE_HOME="$REPLAY_STATE/state"
+    XDG_RUNTIME_DIR="$REPLAY_STATE/runtime"
+    PYTHONDONTWRITEBYTECODE=1
+    bash "$HOOKS_DIR/$HOOK_NAME.sh"
+  )
+  printf '%s' "$1" > "$REPLAY_STATE/payload.json" || { echo "replay-hook: cannot write payload file" >&2; exit 2; }
+  if [ "$EVENT" = "PostToolUse" ]; then
+    hout=$("${hook_cmd[@]}" < "$REPLAY_STATE/payload.json" 2>"$REPLAY_STATE/hook.err")
+    rc=$?
+    herr=$(cat "$REPLAY_STATE/hook.err" 2>/dev/null || true)
+    out="${herr}${herr:+${hout:+$'\n'}}${hout}"
+    hit=0
+    if [ "$rc" -ne 0 ] || [ -n "$hout" ]; then hit=1; fi
+  else
+    out=$("${hook_cmd[@]}" < "$REPLAY_STATE/payload.json" 2>&1)
+    rc=$?
+    hit=0
+    if [ "$rc" -ne 0 ]; then hit=1; fi
+  fi
+}
+
 TOTAL=0
 BLOCKED=0
 FILES=0
@@ -200,19 +237,7 @@ while IFS= read -r f; do
       [ -z "$payload" ] && continue
       TOTAL=$((TOTAL + 1))
 
-      if [ "$EVENT" = "PostToolUse" ]; then
-        hout=$(printf '%s' "$payload" | env -u CLAUDE_PROJECT_DIR -u SYG_PR_MONITOR_SEEN_FILE -u SYG_PR_BODY_ACK_FILE -u SYG_LAUNCH_RECORD_DIR -u SYG_CREDIT_LEDGER -u SYG_CLASSIFIER_LEDGER -u SYG_DISPATCH_ACK_FILE SYG_STATE_DIR="$REPLAY_STATE/state" XDG_STATE_HOME="$REPLAY_STATE/state" XDG_RUNTIME_DIR="$REPLAY_STATE/runtime" PYTHONDONTWRITEBYTECODE=1 bash "$HOOKS_DIR/$HOOK_NAME.sh" 2>"$REPLAY_STATE/hook.err")
-        rc=$?
-        herr=$(cat "$REPLAY_STATE/hook.err" 2>/dev/null || true)
-        out="${herr}${herr:+${hout:+$'\n'}}${hout}"
-        hit=0
-        if [ "$rc" -ne 0 ] || [ -n "$hout" ]; then hit=1; fi
-      else
-        out=$(printf '%s' "$payload" | env -u CLAUDE_PROJECT_DIR -u SYG_PR_MONITOR_SEEN_FILE -u SYG_PR_BODY_ACK_FILE -u SYG_LAUNCH_RECORD_DIR -u SYG_CREDIT_LEDGER -u SYG_CLASSIFIER_LEDGER -u SYG_DISPATCH_ACK_FILE SYG_STATE_DIR="$REPLAY_STATE/state" XDG_STATE_HOME="$REPLAY_STATE/state" XDG_RUNTIME_DIR="$REPLAY_STATE/runtime" PYTHONDONTWRITEBYTECODE=1 bash "$HOOKS_DIR/$HOOK_NAME.sh" 2>&1)
-        rc=$?
-        hit=0
-        [ "$rc" -ne 0 ] && hit=1
-      fi
+      run_hook "$payload"
 
       if [ "$hit" -eq 1 ]; then
         BLOCKED=$((BLOCKED + 1))
@@ -238,24 +263,12 @@ while IFS= read -r f; do
       TOTAL=$((TOTAL + 1))
 
       if [ "${cut:-0}" -gt 0 ]; then
-        head -n "$cut" "$f" > "$PREFIX_FILE"
+        head -n "$cut" "$f" > "$PREFIX_FILE" || { echo "replay-hook: cannot write prefix file" >&2; exit 2; }
       else
-        : > "$PREFIX_FILE"
+        : > "$PREFIX_FILE" || { echo "replay-hook: cannot write prefix file" >&2; exit 2; }
       fi
 
-      if [ "$EVENT" = "PostToolUse" ]; then
-        hout=$(printf '%s' "$payload" | env -u CLAUDE_PROJECT_DIR -u SYG_PR_MONITOR_SEEN_FILE -u SYG_PR_BODY_ACK_FILE -u SYG_LAUNCH_RECORD_DIR -u SYG_CREDIT_LEDGER -u SYG_CLASSIFIER_LEDGER -u SYG_DISPATCH_ACK_FILE SYG_STATE_DIR="$REPLAY_STATE/state" XDG_STATE_HOME="$REPLAY_STATE/state" XDG_RUNTIME_DIR="$REPLAY_STATE/runtime" PYTHONDONTWRITEBYTECODE=1 bash "$HOOKS_DIR/$HOOK_NAME.sh" 2>"$REPLAY_STATE/hook.err")
-        rc=$?
-        herr=$(cat "$REPLAY_STATE/hook.err" 2>/dev/null || true)
-        out="${herr}${herr:+${hout:+$'\n'}}${hout}"
-        hit=0
-        if [ "$rc" -ne 0 ] || [ -n "$hout" ]; then hit=1; fi
-      else
-        out=$(printf '%s' "$payload" | env -u CLAUDE_PROJECT_DIR -u SYG_PR_MONITOR_SEEN_FILE -u SYG_PR_BODY_ACK_FILE -u SYG_LAUNCH_RECORD_DIR -u SYG_CREDIT_LEDGER -u SYG_CLASSIFIER_LEDGER -u SYG_DISPATCH_ACK_FILE SYG_STATE_DIR="$REPLAY_STATE/state" XDG_STATE_HOME="$REPLAY_STATE/state" XDG_RUNTIME_DIR="$REPLAY_STATE/runtime" PYTHONDONTWRITEBYTECODE=1 bash "$HOOKS_DIR/$HOOK_NAME.sh" 2>&1)
-        rc=$?
-        hit=0
-        [ "$rc" -ne 0 ] && hit=1
-      fi
+      run_hook "$payload"
 
       if [ "$hit" -eq 1 ]; then
         BLOCKED=$((BLOCKED + 1))
