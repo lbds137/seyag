@@ -68,6 +68,7 @@ SYG_ALLOW_LIVE_CHECKOUT	user	guards	unset	Set to 1 in the command text (git pref
 SYG_ALLOW_LOCAL_FULL_SUITE	user	guards	unset	Set anywhere in the command text (the bare name counts, even as NAME=0 or inside another value — a job runner's --env carries it) to bypass local-suite-guard for a deliberate local full-suite run, e.g. a cloud outage.	-
 SYG_ALLOW_NO_PRIORITY	user	guards	unset	Set to 1 in the command text to bypass backlog-priority-guard for an owner-approved priority-less task.	-
 SYG_ALLOW_PRIVATE_TERM	user	guards	unset	Set to 1 in the command's own prefix in the command text to bypass private-term-guard on the owner's word.	-
+SYG_ALLOW_QUOTED_CMDSUB	user	guards	unset	Set to 1 in a command prefix to allow intentional backtick or $() command substitution inside a double-quoted message argument past quoted-cmdsub-guard.	-
 SYG_ALLOW_RM	user	guards	unset	Set to 1 in the command text to bypass recursive-rm-guard for an owner-approved deletion.	-
 SYG_ALLOW_SESSION_URL	user	guards	unset	Set to 1 in the command's own prefix in the command text to bypass session-url-gate on the owner's word.	-
 SYG_ALLOW_TEMPORAL	user	guards	unset	Set to 1 in the git commit command's own prefix in the command text to bypass temporal-marker-guard.	-
@@ -221,6 +222,7 @@ SYG_MERGE_REVIEW_PRIMING	internal	pr	unset	Set to 1 by pr-ci-wait on its priming
 SYG_MERGE_REVIEW_RELEASE_REMINDER	user	pr	prose:This PR merges into the repository's default branch — run this project's post-merge steps (version bump, release, deploy) before starting other work.	Custom reminder text shown once when merging a PR into the repository's default branch.	-
 SYG_MERGE_REVIEW_WORKFLOW	user	pr	.github/workflows/claude-code-review.yml	Review workflow file path whose self-edit in a PR explains a missing review comment in pr-merge-review-check.	path
 SYG_NEEDS_OWNER_SECTION	user	session	Needs Owner	Heading (without the ##) of the role file section claude-role --need writes and --json reads as .needs: what waits on the owner; relay-ruling names it in its destructive-step line.	-
+SYG_NEXT_UNIT_RE	user	stop-gates	prose:the built-in next-unit pattern in the hook	Case-insensitive Python regex replacing the line-anchored pattern of the next-unit trigger in handoff-pick-check; an invalid regex falls back to the default.	-
 SYG_OWNER_NAME	user	session	The owner	Name relay-ruling prints in the relay header the recipient reads (`<name> said (...)`, `<name> picked (...)`); an empty value falls back to the default. Environment only (not config.toml).	envonly
 SYG_OWN_OWNERS	user	guards	unset	Whitespace- or comma-separated GitHub owner names unioned with hosts.yml user: as own repos in upstream-submission-guard.	-
 SYG_PICK_CMD	user	stop-gates	unset	Single-line command a session runs as `<cmd> clear|compact|keep` to record its boundary pick (exit 0 recorded, 2 bad usage); SessionStart advertises it and handoff-pick-check requires that call instead of a pick word.	-
@@ -231,7 +233,6 @@ SYG_PRIVATE_TERMS_MATCH_SECONDS	user	guards	5	Matching seconds (max 3600) in pri
 SYG_PROFILE	user	session	full	Base component profile (full, guards, or none) before SYG_ENABLE and SYG_DISABLE are applied.	-
 SYG_PROJECT_NAMES_FILE	user	session	unset	Optional tab-separated table of folder and short name: driver-clone reads the base name and appends the lane, driver-retire reads the lane's. Unset: the role file role: field is the name; no row is written.	path
 SYG_PROSE_PICK_RE	user	stop-gates	prose:the built-in present-pick pattern in the hook	Case-insensitive Python regex replacing the per-sentence pattern of the prose-pick trigger in handoff-pick-check; an invalid regex falls back to the default.	-
-SYG_NEXT_UNIT_RE	user	stop-gates	prose:the built-in next-unit pattern in the hook	Case-insensitive Python regex replacing the line-anchored pattern of the next-unit trigger in handoff-pick-check; an invalid regex falls back to the default.	-
 SYG_PR_BODY_ACK_FILE	internal	pr	${XDG_STATE_HOME:-$HOME/.local/state}/seyag/pr-body-claim-ack	Test seam overriding the path to pr-body-ref-gate's per-UTC-day claim-scan acknowledgement file.	-
 SYG_PR_BODY_BASE_REF	user	pr	origin/main	Git ref on which TASK-N and doc-N references in a PR body must resolve in pr-body-ref-gate.	-
 SYG_PR_BODY_CLAIM_SCAN	user	pr	1	Set to 0 to disable pr-body-ref-gate rule 2 (uncited claim-shaped lines) while keeping tracker-reference checks.	-
@@ -245,6 +246,7 @@ SYG_PR_MONITOR_GH_TIMEOUT	user	pr	2	Seconds pr-monitor-reminder waits on its gh 
 SYG_PR_MONITOR_SEEN_FILE	internal	pr	${XDG_RUNTIME_DIR:-/tmp}/.claude_pr_monitor_seen.<uid>	Test seam overriding the deduplication state file for pr-monitor-reminder.	-
 SYG_PUBLISH_CHECKED	user	guards	unset	Colon-separated <owner/repo> list (or any non-empty value for a gist) in the session env unblocking publish-gate.	-
 SYG_PY_CACHE_ARG	internal	guards	unset	Python flag run.sh exports (`-Xpycache_prefix=<dir>` or `-B`) for hooks' `python3 -I`, which ignores PYTHONPYCACHEPREFIX; unset on a direct run (hooks use `-B`; run-probes.sh sets a prefix); relative prefix gives `-B`.	-
+SYG_QUOTED_CMDSUB_CMDS	user	guards	unset	Whitespace- or comma-separated extra command basenames whose double-quoted arguments quoted-cmdsub-guard scans for unescaped backticks or $().	-
 SYG_RELAY_RULING_SHELL_TIMEOUT	internal	misc	20	Test seam: seconds relay-ruling waits for its bash -lc command-word check before refusing (a non-positive or non-number value means 20).	-
 SYG_RESOURCE_CPU_PSI_MAX	user	misc	50	CPU pressure (some avg60) at or above which SYG_RESOURCE_PROFILE=auto caps jobs at 1.	host
 SYG_RESOURCE_JOB_MB	user	misc	1024	MB of MemAvailable budgeted per parallel job under SYG_RESOURCE_PROFILE=auto.	host
