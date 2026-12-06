@@ -1,9 +1,10 @@
 #!/bin/bash
-# Wiring parity: every hook has a probe and a hooks.json entry, every probe and
-# hooks.json entry has a hook script, and every executable bin tool has a
-# tests/<tool>.probe.sh; and run.sh --event runs exactly the hooks hooks.json
-# wires, in order. The checker takes a root dir so the probe can prove it fails
-# on mutated copies of the tree.
+# Wiring parity: every hook has a probe and an events.json entry, every probe
+# and events.json entry has a hook script, every executable bin tool has a
+# tests/<tool>.probe.sh, hooks.json matches the consolidated/single-hook wiring
+# contract against events.json, and run.sh --event runs exactly the hooks
+# events.json wires, in order. The checker takes a root dir so the probe can
+# prove it fails on mutated copies of the tree.
 # Usage: tests/hook-wiring.probe.sh   (from anywhere)
 
 set -uo pipefail
@@ -34,21 +35,22 @@ trap 'rm -rf "$TMP"' EXIT
 # to the probe's own cache, never the real ~/.cache/seyag.
 export XDG_CACHE_HOME="$TMP/xdg-cache"
 
-# The hook name in a hooks.json command: the word after `hooks/run.sh"`. run.sh
+# The hook name in an events.json command: the word after `hooks/run.sh"`. run.sh
 # --event parses it the same way; check_root's dispatch check pins the agreement.
 parse_names() { sed -n 's/.*hooks\/run\.sh" *\([A-Za-z0-9._-][A-Za-z0-9._-]*\).*/\1/p'; }
 
 # check_root ROOT [dispatch]: print one line per offender; exit 1 if any. With
 # `dispatch`, also run ROOT's run.sh --event against stub hooks (slower).
 check_root() {
-  local root=$1 mode=${2:-} hooks bad_n=0 f name wired
+  local root=$1 mode=${2:-} hooks manifest bad_n=0 f name wired
   hooks="$root/plugins/seyag/hooks"
+  manifest="$hooks/events.json"
   report() { echo "$1"; bad_n=$((bad_n + 1)); }
 
-  if ! wired=$(jq -r '.. | .command? // empty' "$hooks/hooks.json" 2>&1 | parse_names); then
-    echo "hooks.json unreadable"; return 1
+  if ! wired=$(jq -r '.. | .command? // empty' "$manifest" 2>&1 | parse_names); then
+    echo "events.json unreadable"; return 1
   fi
-  [ -n "$wired" ] || report "hooks.json names no hooks (command strings not parsed)"
+  [ -n "$wired" ] || report "events.json names no hooks (command strings not parsed)"
 
   # Dispatcher parity: every hook script becomes a stub that blocks with its own
   # name, and each event runs with a payload that has no tool_name (so every entry
@@ -57,7 +59,7 @@ check_root() {
     local st ev got want
     st=$(mktemp -d "$TMP/dispatch.XXXXXX")
     mkdir -p "$st/hooks/lib" "$st/proj"
-    cp "$hooks/run.sh" "$hooks/hooks.json" "$st/hooks/"
+    cp "$hooks/run.sh" "$hooks/events.json" "$hooks/hooks.json" "$st/hooks/"
     cp "$hooks/lib/components.sh" "$st/hooks/lib/" 2>/dev/null
     cp "$hooks/components.tsv" "$st/hooks/" 2>/dev/null
     for f in "$hooks"/*.sh; do
@@ -66,20 +68,20 @@ check_root() {
       printf '#!/bin/bash\necho %s >&2\nexit 2\n' "$name" > "$st/hooks/$name.sh"
     done
     while IFS= read -r ev; do
-      want=$(jq -r --arg ev "$ev" '.hooks[$ev][].hooks[].command? // empty' "$hooks/hooks.json" | parse_names | sed '$!G')
+      want=$(jq -r --arg ev "$ev" '.hooks[$ev][].hooks[].command? // empty' "$manifest" | parse_names | sed '$!G')
       got=$(env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT CLAUDE_PROJECT_DIR="$st/proj" \
         bash "$st/hooks/run.sh" --event "$ev" <<<'{}' 2>&1 >/dev/null)
       [ "$got" = "$want" ] \
-        || report "run.sh --event $ev runs [$(tr '\n' ' ' <<<"$got")] but hooks.json wires [$(tr '\n' ' ' <<<"$want")]"
-    done < <(jq -r '.hooks | keys[]' "$hooks/hooks.json")
+        || report "run.sh --event $ev runs [$(tr '\n' ' ' <<<"$got")] but events.json wires [$(tr '\n' ' ' <<<"$want")]"
+    done < <(jq -r '.hooks | keys[]' "$manifest")
   fi
 
-  # Fail-closed parity: every onFailure field in hooks.json must be "block",
+  # Fail-closed parity: every onFailure field in events.json must be "block",
   # and the exact set of hooks carrying it must match the 9 ruled PreToolUse guards.
   local bad_onfail fc_got fc_want
-  bad_onfail=$(jq -r '.hooks[][]?.hooks[]? | select(has("onFailure") and .onFailure != "block") | "\(.command // ""):\(.onFailure)"' "$hooks/hooks.json")
-  [ -z "$bad_onfail" ] || report "hooks.json has non-block onFailure value(s): $(tr '\n' ' ' <<<"$bad_onfail")"
-  fc_got=$(jq -r '.hooks[][]?.hooks[]? | select(.onFailure == "block") | .command? // empty' "$hooks/hooks.json" | parse_names | LC_ALL=C sort)
+  bad_onfail=$(jq -r '.hooks[][]?.hooks[]? | select(has("onFailure") and .onFailure != "block") | "\(.command // ""):\(.onFailure)"' "$manifest")
+  [ -z "$bad_onfail" ] || report "events.json has non-block onFailure value(s): $(tr '\n' ' ' <<<"$bad_onfail")"
+  fc_got=$(jq -r '.hooks[][]?.hooks[]? | select(.onFailure == "block") | .command? // empty' "$manifest" | parse_names | LC_ALL=C sort)
   fc_want=$(printf '%s\n' \
     env-print-guard \
     pr-body-ref-gate \
@@ -91,7 +93,47 @@ check_root() {
     session-url-gate \
     upstream-submission-guard | LC_ALL=C sort)
   [ "$fc_got" = "$fc_want" ] \
-    || report "hooks.json onFailure:block set [$(tr '\n' ' ' <<<"$fc_got")] differs from ruled set [$(tr '\n' ' ' <<<"$fc_want")]"
+    || report "events.json onFailure:block set [$(tr '\n' ' ' <<<"$fc_got")] differs from ruled set [$(tr '\n' ' ' <<<"$fc_want")]"
+
+  # Claude Code wiring parity: hooks.json consolidates multi-hook events to
+  # run.sh --event <Ev> and keeps single-hook/disjoint events identical to events.json.
+  local hj="$hooks/hooks.json" ev_keys hj_keys hj_bad_onfail ev_name want_fc max_to
+  if ! jq empty "$hj" >/dev/null 2>&1; then
+    report "hooks.json unreadable or invalid JSON"
+  else
+    ev_keys=$(jq -r '.hooks | keys[]' "$manifest" | LC_ALL=C sort)
+    hj_keys=$(jq -r '.hooks | keys[]' "$hj" | LC_ALL=C sort)
+    [ "$hj_keys" = "$ev_keys" ] \
+      || report "hooks.json event keys [$(tr '\n' ' ' <<<"$hj_keys")] differ from events.json [$(tr '\n' ' ' <<<"$ev_keys")]"
+    hj_bad_onfail=$(jq -r '.hooks[][]?.hooks[]? | select(has("onFailure") and .onFailure != "block") | "\(.command // ""):\(.onFailure)"' "$hj")
+    [ -z "$hj_bad_onfail" ] || report "hooks.json has non-block onFailure value(s): $(tr '\n' ' ' <<<"$hj_bad_onfail")"
+    for ev_name in SessionStart UserPromptSubmit PreToolUse Stop; do
+      want_fc=0
+      [ "$ev_name" = PreToolUse ] && want_fc=1
+      max_to=$(jq -r --arg ev "$ev_name" '([.hooks[$ev][]?.hooks[]?.timeout? | select(type == "number")] | max) // 45' "$manifest")
+      if ! jq -e --arg ev "$ev_name" --argjson want_fc "$want_fc" --argjson max_to "$max_to" '
+        (.hooks[$ev] // null) as $g
+        | ($g | type == "array" and length == 1)
+        and (($g[0].matcher // "") == "")
+        and (($g[0].hooks | type == "array" and length == 1))
+        and ($g[0].hooks[0].type == "command")
+        and ($g[0].hooks[0].command == ("bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" --event " + $ev))
+        and ($g[0].hooks[0].timeout | type == "number")
+        and ($g[0].hooks[0].timeout >= ($max_to + 10))
+        and (if $want_fc == 1 then $g[0].hooks[0].onFailure == "block" else ($g[0].hooks[0] | has("onFailure") | not) end)
+      ' "$hj" >/dev/null 2>&1; then
+        report "hooks.json consolidated event $ev_name drifts from expected --event wiring"
+      fi
+    done
+    while IFS= read -r ev_name; do
+      case "$ev_name" in
+        '' | SessionStart | UserPromptSubmit | PreToolUse | Stop) continue ;;
+      esac
+      if ! jq -e --slurpfile mf "$manifest" --arg ev "$ev_name" '.hooks[$ev] == $mf[0].hooks[$ev]' "$hj" >/dev/null 2>&1; then
+        report "hooks.json single-hook event $ev_name diverges from events.json"
+      fi
+    done <<<"$ev_keys"
+  fi
 
   for f in "$hooks"/*.sh; do
     [ -e "$f" ] || continue
@@ -101,7 +143,7 @@ check_root() {
       || report "hook $name has no $name.probe.sh"
     [ "$name" = run ] && continue
     grep -qxF "$name" <<<"$wired" || exempt "hook-wired:$name" \
-      || report "hook $name is not wired in hooks.json"
+      || report "hook $name is not wired in events.json"
   done
   for f in "$hooks"/*.probe.sh; do
     [ -e "$f" ] || continue
@@ -111,10 +153,10 @@ check_root() {
   done
   while IFS= read -r name; do
     [ -n "$name" ] || continue
-    [ -e "$hooks/$name.sh" ] || report "hooks.json names $name but $name.sh is missing"
+    [ -e "$hooks/$name.sh" ] || report "events.json names $name but $name.sh is missing"
   done <<<"$wired"
   # Components: every wired hook has exactly one line in components.tsv, every
-  # tsv hook line names an existing hook script that hooks.json wires, and every
+  # tsv hook line names an existing hook script that events.json wires, and every
   # hook line has a non-empty component that the `full` profile lists (else the
   # default would switch that hook off).
   local tsv="$hooks/components.tsv" tsv_hooks="" kind a rest n full=""
@@ -136,8 +178,8 @@ check_root() {
     while IFS= read -r name; do
       [ -n "$name" ] || continue
       [ -e "$hooks/$name.sh" ] || report "components.tsv names $name but $name.sh is missing"
-      # Reverse parity: a registry line for a hook hooks.json never runs is dead.
-      grep -qxF "$name" <<<"$wired" || report "components.tsv names $name but hooks.json does not wire it"
+      # Reverse parity: a registry line for a hook events.json never runs is dead.
+      grep -qxF "$name" <<<"$wired" || report "components.tsv names $name but events.json does not wire it"
     done <<<"$tsv_hooks"
     while IFS=$'\t' read -r kind a rest || [ -n "$kind" ]; do
       case "$kind" in '' | '#'*) continue ;; @profile) continue ;; esac
@@ -240,8 +282,8 @@ expect() { # expect NAME NEEDLE [dispatch]
 # A trailing flag after the hook name: both parses still take the name.
 mutant trailing-flag
 jq '(.. | select(type == "object" and ((.command? // "") | tostring | endswith("run.sh\" publish-gate"))) | .command) += " --flag"' \
-  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/trailing-flag/plugins/seyag/hooks/hooks.json"
-if ! grep -qF 'publish-gate --flag' "$TMP/trailing-flag/plugins/seyag/hooks/hooks.json"; then
+  "$REPO/plugins/seyag/hooks/events.json" > "$TMP/trailing-flag/plugins/seyag/hooks/events.json"
+if ! grep -qF 'publish-gate --flag' "$TMP/trailing-flag/plugins/seyag/hooks/events.json"; then
   bad "control trailing-flag: the mutation did not apply"
 elif o=$(check_root "$TMP/trailing-flag" dispatch); then
   ok "control trailing-flag: a command with a trailing --flag still parses to its hook in both parses"
@@ -250,7 +292,7 @@ else
 fi
 # The same tree with run.sh taking the last word instead: the parses disagree.
 mutant dispatch-drift
-cp "$TMP/trailing-flag/plugins/seyag/hooks/hooks.json" "$TMP/dispatch-drift/plugins/seyag/hooks/hooks.json"
+cp "$TMP/trailing-flag/plugins/seyag/hooks/events.json" "$TMP/dispatch-drift/plugins/seyag/hooks/events.json"
 sed '/capture("hooks\/run/c\   | (((.command // "") | tostring | split(" ") | last) // "") as $n' \
   "$REPO/plugins/seyag/hooks/run.sh" > "$TMP/dispatch-drift/plugins/seyag/hooks/run.sh"
 if grep -qF 'split(" ") | last' "$TMP/dispatch-drift/plugins/seyag/hooks/run.sh"; then
@@ -277,14 +319,14 @@ fi
 
 mutant unwired
 jq 'del(.. | select(type == "object" and ((.command? // "") | tostring | endswith("run.sh\" publish-gate"))))' \
-  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/unwired/plugins/seyag/hooks/hooks.json"
-expect unwired "hook publish-gate is not wired in hooks.json"
+  "$REPO/plugins/seyag/hooks/events.json" > "$TMP/unwired/plugins/seyag/hooks/events.json"
+expect unwired "hook publish-gate is not wired in events.json"
 
 mutant no-bin-probe;   rm "$TMP/no-bin-probe/tests/safe-clean.probe.sh"
 expect no-bin-probe "bin tool safe-clean has no tests/safe-clean.probe.sh"
 
 mutant missing-script; rm "$TMP/missing-script/plugins/seyag/hooks/publish-gate.sh" "$TMP/missing-script/plugins/seyag/hooks/publish-gate.probe.sh"
-expect missing-script "hooks.json names publish-gate but publish-gate.sh is missing"
+expect missing-script "events.json names publish-gate but publish-gate.sh is missing"
 
 mutant tsv-unlisted;   grep -v '^publish-gate	' "$REPO/plugins/seyag/hooks/components.tsv" > "$TMP/tsv-unlisted/plugins/seyag/hooks/components.tsv"
 expect tsv-unlisted "hook publish-gate appears 0 times in components.tsv (want 1)"
@@ -306,8 +348,8 @@ expect tsv-empty-component "components.tsv: publish-gate has an empty component"
 
 mutant tsv-unwired
 jq 'del(.. | select(type == "object" and ((.command? // "") | tostring | endswith("run.sh\" publish-gate"))))' \
-  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/tsv-unwired/plugins/seyag/hooks/hooks.json"
-expect tsv-unwired "components.tsv names publish-gate but hooks.json does not wire it"
+  "$REPO/plugins/seyag/hooks/events.json" > "$TMP/tsv-unwired/plugins/seyag/hooks/events.json"
+expect tsv-unwired "components.tsv names publish-gate but events.json does not wire it"
 
 mutant headless-drift; sed 's/ context-size-reminder"$/"/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/headless-drift/plugins/seyag/hooks/lib/components.sh"
 expect headless-drift "SYG_HEADLESS_OFF_HOOKS differs from the components.tsv hooks of: turn-shape context"
@@ -317,23 +359,43 @@ expect headless-moved "SYG_HEADLESS_OFF_HOOKS differs from the components.tsv ho
 
 mutant onfail-dropped
 jq '(.. | select(type == "object" and ((.command? // "") | tostring | endswith("run.sh\" publish-gate")))) |= del(.onFailure)' \
-  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/onfail-dropped/plugins/seyag/hooks/hooks.json"
-expect onfail-dropped "hooks.json onFailure:block set"
+  "$REPO/plugins/seyag/hooks/events.json" > "$TMP/onfail-dropped/plugins/seyag/hooks/events.json"
+expect onfail-dropped "events.json onFailure:block set"
 
 mutant onfail-invalid
 jq '(.. | select(type == "object" and ((.command? // "") | tostring | endswith("run.sh\" publish-gate"))) | .onFailure) = "warn"' \
-  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/onfail-invalid/plugins/seyag/hooks/hooks.json"
-expect onfail-invalid "hooks.json has non-block onFailure value(s)"
+  "$REPO/plugins/seyag/hooks/events.json" > "$TMP/onfail-invalid/plugins/seyag/hooks/events.json"
+expect onfail-invalid "events.json has non-block onFailure value(s)"
+
+mutant hooks-pretool-onfail-dropped
+jq '.hooks.PreToolUse[0].hooks[0] |= del(.onFailure)' \
+  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/hooks-pretool-onfail-dropped/plugins/seyag/hooks/hooks.json"
+expect hooks-pretool-onfail-dropped "hooks.json consolidated event PreToolUse drifts from expected --event wiring"
+
+mutant hooks-headroom-tight
+jq '.hooks.PreToolUse[0].hooks[0].timeout = 600' \
+  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/hooks-headroom-tight/plugins/seyag/hooks/hooks.json"
+expect hooks-headroom-tight "hooks.json consolidated event PreToolUse drifts from expected --event wiring"
+
+mutant hooks-consolidated-drift
+jq '.hooks.Stop[0].hooks[0].timeout = 40' \
+  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/hooks-consolidated-drift/plugins/seyag/hooks/hooks.json"
+expect hooks-consolidated-drift "hooks.json consolidated event Stop drifts from expected --event wiring"
+
+mutant hooks-single-drift
+jq '.hooks.PostToolUse[0].hooks[0].timeout = 123' \
+  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/hooks-single-drift/plugins/seyag/hooks/hooks.json"
+expect hooks-single-drift "hooks.json single-hook event PostToolUse diverges from events.json"
 
 # Event-mode degradations. A stub tree in which the first PreToolUse hook asks
 # with no reason and every other hook is silent.
 hooks="$REPO/plugins/seyag/hooks"
 em="$TMP/event-mode"
 mkdir -p "$em/hooks/lib" "$em/proj"
-cp "$hooks/run.sh" "$hooks/hooks.json" "$em/hooks/"
+cp "$hooks/run.sh" "$hooks/events.json" "$hooks/hooks.json" "$em/hooks/"
 cp "$hooks/lib/components.sh" "$em/hooks/lib/" 2>/dev/null
 cp "$hooks/components.tsv" "$em/hooks/" 2>/dev/null
-asker=$(jq -r '.hooks.PreToolUse[].hooks[].command? // empty' "$hooks/hooks.json" | parse_names | head -n 1)
+asker=$(jq -r '.hooks.PreToolUse[].hooks[].command? // empty' "$hooks/events.json" | parse_names | head -n 1)
 for f in "$hooks"/*.sh; do
   name=$(basename "$f" .sh)
   case "$name" in run | *.probe) continue ;; esac
@@ -374,7 +436,7 @@ SY=recursive-rm-guard
 sy_tree() { # sy_tree DIR: run.sh, its registry, and an exit-0 stub for every hook
   local t=$1 f n
   mkdir -p "$t/hooks/lib" "$t/proj"
-  cp "$hooks/run.sh" "$hooks/hooks.json" "$t/hooks/"
+  cp "$hooks/run.sh" "$hooks/events.json" "$hooks/hooks.json" "$t/hooks/"
   cp "$hooks/lib/components.sh" "$t/hooks/lib/" 2>/dev/null
   cp "$hooks/components.tsv" "$t/hooks/" 2>/dev/null
   for f in "$hooks"/*.sh; do

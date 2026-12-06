@@ -1,14 +1,16 @@
 #!/bin/bash
 # Seyag hook dispatcher.
-#   run.sh <hook-name>          run one hook (how hooks.json wires the plugin)
+#   run.sh <hook-name>          run one hook (single-hook wiring in hooks.json)
 #   run.sh --event <EventName> [--harness claude|agy] [--only <csv>] [--exclude <csv>]
-#                               run every hook hooks.json wires for that event and
-#                               merge their results (for a project that keeps the
-#                               plugin disabled, or another harness such as
-#                               Antigravity via --harness agy; --harness agy callers
-#                               should pass --event <EventName> so pre-translation
-#                               failure paths know whether to emit {"decision":"allow"}
-#                               for PreToolUse or {} for other events; see the README)
+#                               run every hook events.json (or hooks.json fallback)
+#                               wires for that event and merge their results (used
+#                               by hooks.json for multi-hook events, by a project
+#                               that keeps the plugin disabled, or by another
+#                               harness such as Antigravity via --harness agy;
+#                               --harness agy callers should pass --event <EventName>
+#                               so pre-translation failure paths know whether to emit
+#                               {"decision":"allow"} for PreToolUse or {} for other
+#                               events; see the README)
 #
 # If the project ships its own copy (.claude/hooks/<name>.sh under
 # CLAUDE_PROJECT_DIR, else the cwd), the hook is skipped silently: the project's
@@ -171,9 +173,10 @@ syg_hook_ready() {
 syg_drain_stdin() { IFS= read -r -d '' _SYG_DRAINED_ || true; }
 
 # syg_is_fail_closed NAME [HJ_FLAG]: 0 when NAME should fail closed on timeout
-# or crash (non-0, non-2 exit). Unset SYG_FAIL_CLOSED_HOOKS honors hooks.json's
-# "onFailure": "block" (HJ_FLAG=1); set SYG_FAIL_CLOSED_HOOKS overrides it
-# (empty or "none" disables all). Builtins only (no forks, no globbing).
+# or crash (non-0, non-2 exit). Unset SYG_FAIL_CLOSED_HOOKS honors events.json's
+# (or hooks.json fallback's) "onFailure": "block" (HJ_FLAG=1); set
+# SYG_FAIL_CLOSED_HOOKS overrides it (empty or "none" disables all). Builtins
+# only (no forks, no globbing).
 syg_is_fail_closed() {
   if [ -z "${SYG_FAIL_CLOSED_HOOKS+x}" ]; then
     [ "${2:-0}" = 1 ]
@@ -220,12 +223,14 @@ case "${1:-}" in
 esac
 
 # --- Event mode ------------------------------------------------------------------
-# Selects every hook under .hooks[EVENT] in hooks.json whose matcher matches the
-# payload, applies syg_hook_ready to each, runs the survivors in parallel (each
-# with the payload on stdin, under a SYG_EVENT_HOOK_TIMEOUT-second limit, default
-# 45, which each hook sees as SYG_HOOK_TIMEOUT_SECONDS) (a missing timeout binary
-# degrades loudly: one stderr note, hooks unbounded, that variable left as it was),
-# and merges in hooks.json order:
+# Selects every hook under .hooks[EVENT] in events.json (falling back to
+# hooks.json when events.json does not exist) whose matcher matches the payload,
+# applies syg_hook_ready to each, runs the survivors in parallel (each with the
+# payload on stdin, under its manifest "timeout" when set to a positive integer,
+# else SYG_EVENT_HOOK_TIMEOUT seconds, default 45, which each hook sees as
+# SYG_HOOK_TIMEOUT_SECONDS) (a missing timeout binary degrades loudly: one stderr
+# note, hooks unbounded, that variable left as it was), and merges in manifest
+# order:
 # - A hook blocks on exit 2 (text: its stderr), or on exit 0 with JSON holding
 #   hookSpecificOutput.permissionDecision "deny" or decision "block" (text: the
 #   permissionDecisionReason or reason). Any block: every blocker's text, then the
@@ -239,13 +244,16 @@ esac
 # - Every exit-0 hook's stderr passes through to stderr. A JSON key or value this
 #   merge does not forward is named on stderr, never dropped silently. Skip
 #   notices (missing hook, syntax error) print last, so block text leads.
-# - For fail-closed hooks (hooks marked "onFailure": "block" in hooks.json, or
-#   the explicit list in SYG_FAIL_CLOSED_HOOKS; empty or "none" disables), any
-#   other exit code (timeout rc 124, kill rc 137, or crash) blocks with exit 2
-#   and a diagnostic line (plus any hook stderr). For other hooks, any other
-#   exit code is ignored (fail open), and so is the whole event when jq or
-#   hooks.json is missing, or the event is unknown. An unparsable hooks.json
-#   says so on stderr.
+# - For fail-closed hooks (hooks marked "onFailure": "block" in events.json or
+#   hooks.json, or the explicit list in SYG_FAIL_CLOSED_HOOKS; empty or "none"
+#   disables), any other exit code (timeout rc 124, kill rc 137, or crash) blocks
+#   with exit 2 and a diagnostic line (plus any hook stderr). On PreToolUse, an
+#   unreadable/unparsable events.json or a missing events.json behind a
+#   consolidated --event hooks.json also fails closed (unless
+#   SYG_FAIL_CLOSED_HOOKS is empty or "none"). For other hooks, any other exit
+#   code is ignored (fail open), and so is the whole event when jq or hooks.json
+#   is missing/unparsable, or the event is unknown. An unparsable manifest says
+#   so on stderr.
 EVENT=""
 HARNESS="claude"
 ONLY_SET=0 ONLY_LIST=""
@@ -357,16 +365,51 @@ syg_csv_has() {
   return 1
 }
 
+# syg_manifest_fail MSG: fail closed on PreToolUse when events.json is
+# unreadable/unparsable or missing behind a consolidated hooks.json, unless
+# SYG_FAIL_CLOSED_HOOKS explicitly disables fail-closed (empty or "none").
+syg_manifest_fail() {
+  local msg=$1 fc_off=0 list trimmed
+  printf '%s\n' "$msg" >&2
+  syg_cfg_load
+  if [ -n "${SYG_FAIL_CLOSED_HOOKS+x}" ]; then
+    list=" ${SYG_FAIL_CLOSED_HOOKS//[$',\t\r\n']/ } "
+    trimmed=${list#"${list%%[![:space:]]*}"}
+    trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+    if [ -z "$trimmed" ] || [ "$trimmed" = none ]; then
+      fc_off=1
+    fi
+  fi
+  if [ "$EVENT" = PreToolUse ] && [ "$fc_off" = 0 ]; then
+    if [ "$HARNESS" = agy ]; then
+      printf '{"decision":"deny","reason":%s}\n' "$(jq -Rn --arg m "$msg" '$m' 2>/dev/null || echo '"run.sh: manifest failure; blocked"')"
+      exit 0
+    fi
+    exit 2
+  fi
+  [ "$HARNESS" = agy ] && syg_agy_allow
+  exit 0
+}
+
 if ! command -v jq >/dev/null 2>&1; then
   syg_drain_stdin
   [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
 fi
 syg_dir
-if [ ! -r "$DIR/hooks.json" ]; then
-  syg_drain_stdin
-  [ "$HARNESS" = agy ] && syg_agy_allow
-  exit 0
+if [ -e "$DIR/events.json" ]; then
+  MANIFEST="$DIR/events.json"
+  if [ ! -r "$MANIFEST" ]; then
+    syg_drain_stdin
+    syg_manifest_fail "run.sh: events.json unreadable; event mode ran nothing"
+  fi
+else
+  MANIFEST="$DIR/hooks.json"
+  if [ ! -r "$MANIFEST" ]; then
+    syg_drain_stdin
+    [ "$HARNESS" = agy ] && syg_agy_allow
+    exit 0
+  fi
 fi
 PAYLOAD=$(cat)
 
@@ -406,19 +449,26 @@ fi
 # The payload goes to jq on stdin from the printf builtin (a Write payload can
 # exceed the per-argument limit). The hook name is the word after `hooks/run.sh"`,
 # the parse tests/hook-wiring.probe.sh uses; that probe pins that they agree.
-HAVE_TOOL=0 TOOL="" MATCHERS=() NAMES=() ONFAIL=()
-if ! SEL=$(printf '%s' "$PAYLOAD" | jq -rRs --arg ev "$EVENT" --slurpfile hj "$DIR/hooks.json" '
+HAVE_TOOL=0 TOOL="" HAS_SELF_EVENT=0 MATCHERS=() NAMES=() ONFAIL=() TOS=()
+if ! SEL=$(printf '%s' "$PAYLOAD" | jq -rRs --arg ev "$EVENT" --slurpfile hj "$MANIFEST" '
   ((try fromjson catch null) as $p
    | if ($p | type) == "object" and ($p.tool_name | type) == "string"
      then @sh "HAVE_TOOL=1 TOOL=\($p.tool_name)" else "HAVE_TOOL=0" end),
+  (if any(($hj[0].hooks[$ev] // [])[] | (.hooks // [])[];
+          ((.command // "") | tostring | test("hooks/run\\.sh\" *--")))
+   then "HAS_SELF_EVENT=1" else "HAS_SELF_EVENT=0" end),
   (($hj[0].hooks[$ev] // [])[]
    | ((.matcher // "") | tostring) as $m
    | (.hooks // [])[]
    | (((.command // "") | tostring | capture("hooks/run\\.sh\" *(?<n>[A-Za-z0-9._-]+)") | .n) // "") as $n
-   | select($n != "")
+   | select($n != "" and ($n | startswith("--") | not))
    | (if .onFailure == "block" then "1" else "0" end) as $fc
-   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc))")' 2>/dev/null); then
-  echo "run.sh: hooks.json unparsable; event mode ran nothing" >&2
+   | (if (.timeout | type) == "number" and .timeout > 0 and .timeout <= 86400 and (.timeout | floor) == .timeout then (.timeout | floor | tostring) else "0" end) as $to
+   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc)) TOS+=(\($to))")' 2>/dev/null); then
+  if [ "$MANIFEST" = "$DIR/events.json" ]; then
+    syg_manifest_fail "run.sh: events.json unparsable; event mode ran nothing"
+  fi
+  echo "run.sh: ${MANIFEST##*/} unparsable; event mode ran nothing" >&2
   [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
 fi
@@ -426,6 +476,9 @@ if ! eval "$SEL"; then
   echo "run.sh: could not apply the hook selection; event mode ran nothing" >&2
   [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
+fi
+if [ "$MANIFEST" = "$DIR/hooks.json" ] && [ "$HAS_SELF_EVENT" = 1 ]; then
+  syg_manifest_fail "run.sh: events.json missing while hooks.json uses --event; event mode ran nothing"
 fi
 
 # Claude Code's matcher rule, as read from its code: empty or "*" matches
@@ -444,15 +497,16 @@ syg_matches() {
   [[ $TOOL =~ $m ]]
 }
 
-SELECTED=() SELECTED_FC=()
+SELECTED=() SELECTED_FC=() SELECTED_TO=()
 for i in "${!NAMES[@]}"; do
   if syg_matches "${MATCHERS[i]}"; then
     SELECTED+=("${NAMES[i]}")
     SELECTED_FC+=("${ONFAIL[i]}")
+    SELECTED_TO+=("${TOS[i]}")
   fi
 done
 if [ "$ONLY_SET" = 1 ] || [ "$EXCLUDE_SET" = 1 ]; then
-  FILTERED=() FILTERED_FC=()
+  FILTERED=() FILTERED_FC=() FILTERED_TO=()
   for i in "${!SELECTED[@]}"; do
     name=${SELECTED[i]}
     if [ "$ONLY_SET" = 1 ] && ! syg_csv_has "$ONLY_LIST" "$name"; then
@@ -463,9 +517,11 @@ if [ "$ONLY_SET" = 1 ] || [ "$EXCLUDE_SET" = 1 ]; then
     fi
     FILTERED+=("$name")
     FILTERED_FC+=("${SELECTED_FC[i]}")
+    FILTERED_TO+=("${SELECTED_TO[i]}")
   done
   SELECTED=("${FILTERED[@]+"${FILTERED[@]}"}")
   SELECTED_FC=("${FILTERED_FC[@]+"${FILTERED_FC[@]}"}")
+  SELECTED_TO=("${FILTERED_TO[@]+"${FILTERED_TO[@]}"}")
 fi
 if [ "${#SELECTED[@]}" -eq 0 ]; then
   [ "$HARNESS" = agy ] && syg_agy_allow
@@ -489,22 +545,27 @@ syg_cfg_load
 T=${SYG_EVENT_HOOK_TIMEOUT:-45}
 case "$T" in '' | *[!0-9]*) T=45 ;; esac
 [ "$T" -gt 0 ] || T=45
-TO=()
+HAVE_TIMEOUT=0
 if command -v timeout >/dev/null 2>&1; then
-  TO=(timeout -k 2 "$T")
+  HAVE_TIMEOUT=1
 else
   echo "run.sh: no timeout binary on PATH; hooks run without a per-hook limit" >&2
 fi
-# Each hook learns its limit from SYG_HOOK_TIMEOUT_SECONDS; set only when a timeout binary runs
-# the hooks, otherwise left as it was (the hook then falls back to its own default).
-if [ "${#TO[@]}" -gt 0 ]; then
-  export SYG_HOOK_TIMEOUT_SECONDS=$T
-fi
+# Each hook learns its effective limit (manifest timeout when positive integer,
+# else SYG_EVENT_HOOK_TIMEOUT) from SYG_HOOK_TIMEOUT_SECONDS; set only when a
+# timeout binary runs the hooks, otherwise left as it was.
 for i in "${!SELECTED[@]}"; do
   name=${SELECTED[i]}
   syg_hook_ready "$name" 2>>"$WORK/notes" || continue
   n=${#RUN[@]}
-  "${TO[@]+"${TO[@]}"}" bash "$SYG_HOOK" <"$WORK/payload" >"$WORK/$n.out" 2>"$WORK/$n.err" &
+  eff_to=${SELECTED_TO[i]}
+  case "$eff_to" in '' | *[!0-9]*) eff_to=0 ;; esac
+  [ "$eff_to" -gt 0 ] || eff_to=$T
+  if [ "$HAVE_TIMEOUT" = 1 ]; then
+    SYG_HOOK_TIMEOUT_SECONDS="$eff_to" timeout -k 2 "$eff_to" bash "$SYG_HOOK" <"$WORK/payload" >"$WORK/$n.out" 2>"$WORK/$n.err" &
+  else
+    bash "$SYG_HOOK" <"$WORK/payload" >"$WORK/$n.out" 2>"$WORK/$n.err" &
+  fi
   PIDS[n]=$!
   RUN[n]=$name
   if syg_is_fail_closed "$name" "${SELECTED_FC[i]}"; then
@@ -613,8 +674,8 @@ if [ -n "$MERGED" ] && eval "$MERGED"; then
   if [ "$HARNESS" = agy ]; then
     printf '%s' "$MERGED_OUT" >"$WORK/merged.out"
     printf '%s' "$MERGED_ERR" >"$WORK/merged.err"
-    cat "$WORK/notes" >&2
     [ "$RC" = 0 ] && [ -n "$MERGED_ERR" ] && printf '%s\n' "$MERGED_ERR" >&2
+    cat "$WORK/notes" >&2
     if ! python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/agy_adapter.py" out \
       --event "$EVENT" --rc "$RC" --out-file "$WORK/merged.out" --err-file "$WORK/merged.err"; then
       syg_agy_fallback "$RC"
