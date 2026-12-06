@@ -19,6 +19,15 @@
 # after a /compact the number is still the pre-compact size until the session's next reply. A
 # session with no reply yet shows 0.
 #
+# Antigravity (agy) CLI sessions are discovered natively from held presence locks under
+# SYG_AGY_PRESENCE_DIR (default ${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/presence),
+# reading transcripts from SYG_AGY_BRAIN_DIR and workspace/child metadata from SYG_AGY_SUMMARIES_DB,
+# flagging over SYG_SESSION_CONTEXT_THRESHOLD_AGY (default 150000). Set SYG_AGY_PRESENCE_DIR=off or
+# SYG_AGY_BRAIN_DIR=off to disable native agy discovery; setting CLAUDE_PROJECTS_DIR or
+# CLAUDE_CONFIG_DIR without a caller SYG_AGY_* / ANTIGRAVITY_APP_DATA_DIR also skips it for
+# hermetic Claude runs. When SYG_SESSION_CONTEXT_EXTRA_CMD emits a row with the same sessionId as a
+# native agy session, the EXTRA_CMD row wins without duplicating it.
+#
 # Rows for another harness's sessions: SYG_SESSION_CONTEXT_EXTRA_CMD names a command (run as
 # `bash -c`, stdin closed) that prints a JSON array of {name, folder, sessionId, status, tokens};
 # each becomes a row with model SYG_SESSION_CONTEXT_EXTRA_MODEL (default "other") and flag
@@ -27,6 +36,18 @@
 # says so and the Claude rows still print.
 
 set -uo pipefail
+
+# Capture caller-set env BEFORE config.toml loads so hermetic Claude runs never
+# pull host agy sessions from a machine-level config.toml.
+_caller_agy_explicit=""
+if [ -n "${SYG_AGY_PRESENCE_DIR:-}" ] || [ -n "${SYG_AGY_BRAIN_DIR:-}" ] \
+    || [ -n "${SYG_AGY_SUMMARIES_DB:-}" ] || [ -n "${ANTIGRAVITY_APP_DATA_DIR:-}" ]; then
+    _caller_agy_explicit=1
+fi
+_caller_claude_isolated=""
+if [ -n "${CLAUDE_PROJECTS_DIR:-}" ] || [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+    _caller_claude_isolated=1
+fi
 
 # Optional config files (the config.toml loader) fill in knobs the environment
 # left unset before any knob below is read; the environment still wins.
@@ -47,31 +68,50 @@ limit=${SYG_SESSION_CONTEXT_THRESHOLD:-500000}
 limit_fable=${SYG_SESSION_CONTEXT_THRESHOLD_FABLE:-200000}
 extra_model=${SYG_SESSION_CONTEXT_EXTRA_MODEL:-other}
 limit_extra=${SYG_SESSION_CONTEXT_EXTRA_THRESHOLD:-150000}
+limit_agy=${SYG_SESSION_CONTEXT_THRESHOLD_AGY:-150000}
 # A bad threshold would reach jq as invalid JSON and print nothing: refuse it up front. The 15-digit cap
 # keeps $((10#...)) below well inside bash's 64-bit range (past 18 digits it wraps silently).
-for knob in SYG_SESSION_CONTEXT_THRESHOLD SYG_SESSION_CONTEXT_THRESHOLD_FABLE SYG_SESSION_CONTEXT_EXTRA_THRESHOLD; do
+for knob in SYG_SESSION_CONTEXT_THRESHOLD SYG_SESSION_CONTEXT_THRESHOLD_FABLE SYG_SESSION_CONTEXT_EXTRA_THRESHOLD SYG_SESSION_CONTEXT_THRESHOLD_AGY; do
     v=${!knob:-}
     if [ -n "$v" ] && ! [[ $v =~ ^[0-9]{1,15}$ ]]; then
         echo "session-context: $knob must be a whole number of at most 15 digits, got '$v'" >&2
         exit 2
     fi
 done
-limit=$((10#$limit)); limit_fable=$((10#$limit_fable)); limit_extra=$((10#$limit_extra))
+limit=$((10#$limit)); limit_fable=$((10#$limit_fable)); limit_extra=$((10#$limit_extra)); limit_agy=$((10#$limit_agy))
 projects="${CLAUDE_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}"
 
-agents=$(claude agents --json) || { echo "session-context: claude agents --json failed" >&2; exit 1; }
-jq -e 'type == "array"' <<< "$agents" >/dev/null 2>&1 \
-    || { echo "session-context: claude agents --json didn't return a list (format changed?)" >&2; exit 1; }
-# A non-object entry (null, a string) has no session: skip it with one warn per entry, so it
-# cannot become a phantom 0-token row.
-while IFS= read -r i; do
-    [ -n "$i" ] && echo "session-context: skipping agents entry $i: not an object" >&2
-done < <(jq -r 'to_entries[] | select(.value | type != "object") | .key' <<< "$agents")
-agents_n=$(jq 'length' <<< "$agents")
-agents=$(jq -c '[.[] | select(type == "object")]' <<< "$agents")
-# Every entry skipped means the format changed, not an empty session list: loud, not an empty table.
-if [ "$agents_n" -gt 0 ] && [ "$(jq length <<< "$agents")" = 0 ]; then
-    echo "session-context: every agents entry was skipped (format changed?)" >&2
+app_data="${ANTIGRAVITY_APP_DATA_DIR:-$HOME/.gemini/antigravity-cli}"
+agy_presence_dir="${SYG_AGY_PRESENCE_DIR:-$app_data/presence}"
+agy_brain_dir="${SYG_AGY_BRAIN_DIR:-$app_data/brain}"
+agy_summaries_db="${SYG_AGY_SUMMARIES_DB:-$app_data/conversation_summaries.db}"
+agy_enabled=1
+if [ "$agy_presence_dir" = "off" ] || [ "$agy_brain_dir" = "off" ]; then
+    agy_enabled=0
+elif [ -n "$_caller_claude_isolated" ] && [ -z "$_caller_agy_explicit" ]; then
+    agy_enabled=0
+fi
+
+if command -v claude >/dev/null 2>&1; then
+    agents=$(claude agents --json) || { echo "session-context: claude agents --json failed" >&2; exit 1; }
+    jq -e 'type == "array"' <<< "$agents" >/dev/null 2>&1 \
+        || { echo "session-context: claude agents --json didn't return a list (format changed?)" >&2; exit 1; }
+    # A non-object entry (null, a string) has no session: skip it with one warn per entry, so it
+    # cannot become a phantom 0-token row.
+    while IFS= read -r i; do
+        [ -n "$i" ] && echo "session-context: skipping agents entry $i: not an object" >&2
+    done < <(jq -r 'to_entries[] | select(.value | type != "object") | .key' <<< "$agents")
+    agents_n=$(jq 'length' <<< "$agents")
+    agents=$(jq -c '[.[] | select(type == "object")]' <<< "$agents")
+    # Every entry skipped means the format changed, not an empty session list: loud, not an empty table.
+    if [ "$agents_n" -gt 0 ] && [ "$(jq length <<< "$agents")" = 0 ]; then
+        echo "session-context: every agents entry was skipped (format changed?)" >&2
+        exit 1
+    fi
+elif [ "$agy_enabled" = 1 ] && [ -d "$agy_presence_dir" ] && [ -r "$agy_presence_dir" ] && [ -x "$agy_presence_dir" ]; then
+    agents='[]'
+else
+    echo "session-context: claude agents --json failed" >&2
     exit 1
 fi
 
@@ -144,8 +184,516 @@ if [ -n "${SYG_SESSION_CONTEXT_EXTRA_CMD:-}" ]; then
         echo "session-context: SYG_SESSION_CONTEXT_EXTRA_CMD failed; its sessions are missing" >&2
     fi
 fi
+agy_rows='[]'
+if [ "$agy_enabled" = 1 ]; then
+    agy_rc=0
+    agy_rows=$(python3 -I -B - "$agy_presence_dir" "$agy_brain_dir" "$agy_summaries_db" "$limit_agy" <<'PY'
+import fcntl
+import json
+import os
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+from pathlib import Path
+
+presence_dir, brain_dir, summaries_db, limit_agy_s = sys.argv[1:5]
+limit_agy = int(limit_agy_s)
+MAX_EXACT_TOKENS = (1 << 53) - 1
+CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+HEADLESS_SUBCMDS = {
+    "usage", "models", "agents", "agent", "conversations", "mcp",
+    "plugin", "plugins", "acp", "help", "update", "install",
+    "changelog", "remote-control", "mic-serve",
+}
+VALUE_FLAGS = {
+    "--add-dir", "--agent", "--conversation", "-r", "--resume", "--effort",
+    "-i", "--prompt-interactive", "--input-format", "--json-schema",
+    "--log-file", "--mode", "--model", "--output-format", "--print-timeout",
+    "--project", "--settings",
+}
+BUSY_DB_STATUSES = {
+    "CASCADE_RUN_STATUS_RUNNING",
+    "CASCADE_RUN_STATUS_BUSY",
+    "CASCADE_RUN_STATUS_CANCELING",
+}
+_folder_cache = {}
+
+
+def load_proc_locks():
+    locks = {}
+    try:
+        with open("/proc/locks", "r", encoding="utf-8", errors="replace") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    if not raw.strip():
+        return None
+    for line in raw.splitlines():
+        parts = line.split()
+        if len(parts) >= 6 and parts[1] == "FLOCK" and parts[3] == "WRITE":
+            try:
+                pid = int(parts[4], 10)
+                maj_s, min_s, ino_s = parts[5].split(":")
+                dev = os.makedev(int(maj_s, 16), int(min_s, 16))
+                ino = int(ino_s, 10)
+                locks[(dev, ino)] = pid
+            except (ValueError, OSError):
+                continue
+    return locks
+
+
+def inspect_proc(pid):
+    """Return (is_agy_proc, is_headless_agy)."""
+    if pid is None:
+        return False, False
+    argv = []
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+        if raw:
+            argv = [p.decode("utf-8", errors="replace") for p in raw.split(b"\x00")]
+            if argv and argv[-1] == "":
+                argv.pop()
+    except OSError:
+        pass
+    exe_base = ""
+    try:
+        exe = os.readlink(f"/proc/{pid}/exe")
+        if exe.endswith(" (deleted)"):
+            exe = exe[:-10]
+        exe_base = os.path.basename(exe)
+    except OSError:
+        pass
+    argv0_base = os.path.basename(argv[0]) if argv else ""
+    is_agy = argv0_base in ("agy", "antigravity") or exe_base in ("agy", "antigravity")
+    if not is_agy:
+        return False, False
+    args = argv[1:]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            break
+        if a in ("-p", "--print", "--prompt") or a.startswith("--prompt=") or a.startswith("--print="):
+            return True, True
+        if a in VALUE_FLAGS:
+            i += 2
+            continue
+        if a.startswith("-"):
+            i += 1
+            continue
+        return True, a in HEADLESS_SUBCMDS
+    return True, False
+
+
+def open_agy_db(db_path):
+    try:
+        p = Path(db_path).resolve()
+    except OSError:
+        return None, None
+    if not p.is_file():
+        return None, None
+    wal = Path(str(p) + "-wal")
+    shm = Path(str(p) + "-shm")
+    if wal.exists() and shm.exists():
+        return sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=2.0), None
+    if wal.exists():
+        try:
+            wal_size = wal.stat().st_size
+        except OSError:
+            wal_size = 0
+        if wal_size > 0:
+            tmp = tempfile.TemporaryDirectory()
+            try:
+                dst = os.path.join(tmp.name, p.name)
+                shutil.copyfile(p, dst)
+                shutil.copyfile(wal, dst + "-wal")
+                return sqlite3.connect(dst, timeout=2.0), tmp
+            except BaseException:
+                tmp.cleanup()
+                raise
+    return sqlite3.connect(p.as_uri() + "?immutable=1", uri=True, timeout=2.0), None
+
+
+def cwd_of_uris(raw_uris):
+    if not raw_uris:
+        return ""
+    uris = raw_uris
+    if isinstance(raw_uris, str):
+        try:
+            uris = json.loads(raw_uris)
+        except ValueError:
+            return ""
+    if not isinstance(uris, list):
+        return ""
+    fallback_git = ""
+    for item in uris:
+        if not isinstance(item, str) or not item:
+            continue
+        if item.startswith("file://"):
+            try:
+                parsed = urllib.parse.urlparse(item)
+            except ValueError:
+                continue
+            if parsed.netloc not in ("", "localhost"):
+                continue
+            path = urllib.parse.unquote(parsed.path)
+        elif item.startswith("/"):
+            path = item
+        else:
+            continue
+        norm = path.rstrip("/")
+        if not norm:
+            continue
+        if norm.endswith("/.git"):
+            if not fallback_git:
+                fallback_git = os.path.dirname(norm)
+        else:
+            return norm
+    return fallback_git
+
+
+def folder_of(cwd):
+    if not cwd:
+        return ""
+    if cwd in _folder_cache:
+        return _folder_cache[cwd]
+    stripped = re.sub(r"/\.claude/worktrees/[^/]+/?$", "", cwd)
+    result = None
+    if os.path.isdir(cwd):
+        try:
+            res = subprocess.run(
+                ["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+            )
+            if res.returncode == 0:
+                common = res.stdout.strip().rstrip("/")
+                if common and os.path.basename(common) == ".git":
+                    result = os.path.basename(os.path.dirname(common))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if result is None:
+        result = os.path.basename(stripped.rstrip("/"))
+    _folder_cache[cwd] = result
+    return result
+
+
+def is_valid_tok(v):
+    return type(v) is int and 0 <= v <= MAX_EXACT_TOKENS
+
+
+def extract_tokens_and_model(obj):
+    raw_in = obj.get("input_tokens")
+    raw_cache = obj.get("cache_read_tokens")
+    has_in = raw_in is not None
+    has_cache = raw_cache is not None
+    if not has_in and not has_cache:
+        return None
+    if has_in and not is_valid_tok(raw_in):
+        return None
+    if has_cache and not is_valid_tok(raw_cache):
+        return None
+    tokens = (raw_in if has_in else 0) + (raw_cache if has_cache else 0)
+    if tokens > MAX_EXACT_TOKENS:
+        return None
+    m = obj.get("model")
+    model = m if isinstance(m, str) and m else "agy"
+    return tokens, model
+
+
+def read_tail_entries(path):
+    entries = []
+    for win in (262144, 4194304):
+        try:
+            with open(path, "rb") as fh:
+                size = os.fstat(fh.fileno()).st_size
+                offset = max(0, size - win)
+                if offset > 0:
+                    fh.seek(offset - 1)
+                    starts_at_boundary = fh.read(1) == b"\n"
+                else:
+                    starts_at_boundary = True
+                raw = fh.read(size - offset)
+        except OSError:
+            return []
+        lines = raw.split(b"\n")
+        if not starts_at_boundary and lines:
+            lines = lines[1:]
+        entries = []
+        for raw_line in lines:
+            raw_line = raw_line.strip()
+            if not raw_line:
+                continue
+            try:
+                obj = json.loads(raw_line.decode("utf-8", errors="replace"))
+            except ValueError:
+                continue
+            if isinstance(obj, dict):
+                entries.append(obj)
+        if offset == 0:
+            return entries
+        for obj in reversed(entries):
+            t = obj.get("type")
+            if t == "CHECKPOINT" or (t == "PLANNER_RESPONSE" and extract_tokens_and_model(obj) is not None):
+                return entries
+    return entries
+
+
+def has_pending_ask_question(steps):
+    done_generic_after = 0
+    for obj in reversed(steps):
+        t = obj.get("type")
+        if t in ("USER_INPUT", "CHECKPOINT"):
+            return False
+        if t == "GENERIC":
+            if obj.get("status") == "DONE":
+                done_generic_after += 1
+        elif t == "PLANNER_RESPONSE":
+            tcs = obj.get("tool_calls")
+            if not isinstance(tcs, list) or not tcs:
+                return False
+            has_ask = any(
+                isinstance(tc, dict) and isinstance(tc.get("name"), str) and tc["name"].lower() == "ask_question"
+                for tc in tcs
+            )
+            return has_ask and done_generic_after < len(tcs)
+    return False
+
+
+def derive_status(raw_status, entries):
+    if raw_status in BUSY_DB_STATUSES:
+        return "busy"
+    steps = [e for e in entries if e.get("type") != "SYSTEM_MESSAGE"]
+    if not steps:
+        return "idle"
+    newest = steps[-1]
+    nt = newest.get("type")
+    if nt in ("USER_INPUT", "GENERIC"):
+        return "idle" if has_pending_ask_question(steps) else "busy"
+    if nt == "PLANNER_RESPONSE":
+        tcs = newest.get("tool_calls")
+        if isinstance(tcs, list) and len(tcs) > 0:
+            return "idle" if has_pending_ask_question(steps) else "busy"
+    return "idle"
+
+
+if not os.path.lexists(presence_dir):
+    print("[]")
+    sys.exit(0)
+if not (os.path.isdir(presence_dir) and os.access(presence_dir, os.R_OK | os.X_OK)):
+    print("session-context: SYG_AGY_PRESENCE_DIR is unreadable; agy sessions are missing", file=sys.stderr)
+    print("[]")
+    sys.exit(0)
+
+try:
+    names = sorted(os.listdir(presence_dir))
+except OSError:
+    print("session-context: SYG_AGY_PRESENCE_DIR is unreadable; agy sessions are missing", file=sys.stderr)
+    print("[]")
+    sys.exit(0)
+
+proc_locks = load_proc_locks()
+live_locks = []
+for name in names:
+    if not name.endswith(".lock"):
+        continue
+    cid = name[:-5]
+    if not CID_RE.fullmatch(cid):
+        continue
+    lock_path = os.path.join(presence_dir, name)
+    try:
+        st = os.stat(lock_path)
+    except OSError:
+        continue
+    if not stat.S_ISREG(st.st_mode):
+        continue
+    pid = None
+    held = False
+    if proc_locks is not None:
+        key = (st.st_dev, st.st_ino)
+        if key in proc_locks:
+            held = True
+            pid = proc_locks[key]
+    else:
+        try:
+            fd = os.open(lock_path, os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            held = True
+        except OSError:
+            held = False
+        else:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            held = False
+        finally:
+            os.close(fd)
+    if not held:
+        continue
+    is_agy, is_headless = inspect_proc(pid)
+    if is_headless:
+        continue
+    live_locks.append((cid, pid, is_agy))
+
+if not live_locks:
+    print("[]")
+    sys.exit(0)
+
+child_ids = set()
+db_rows = {}
+con, tmp_dir = (None, None)
+try:
+    con, tmp_dir = open_agy_db(summaries_db)
+except (sqlite3.Error, OSError):
+    con, tmp_dir = None, None
+
+if con is not None:
+    try:
+        cids = [cid for cid, _, _ in live_locks]
+        try:
+            for i in range(0, len(cids), 500):
+                chunk = cids[i:i + 500]
+                ph = ",".join("?" for _ in chunk)
+                for r in con.execute(
+                    f"SELECT conversation_id FROM conversation_parents WHERE conversation_id IN ({ph})",
+                    chunk,
+                ):
+                    if isinstance(r[0], str) and r[0]:
+                        child_ids.add(r[0])
+        except sqlite3.Error:
+            pass
+        try:
+            cols = {r[1] for r in con.execute("PRAGMA table_info(conversation_summaries)")}
+            if "conversation_id" in cols:
+                wanted = [
+                    c for c in ("conversation_id", "workspace_uris", "status", "parent_conversation_id", "nesting_depth", "killed")
+                    if c in cols
+                ]
+                col_sql = ", ".join(wanted)
+                for i in range(0, len(cids), 500):
+                    chunk = cids[i:i + 500]
+                    ph = ",".join("?" for _ in chunk)
+                    for r in con.execute(
+                        f"SELECT {col_sql} FROM conversation_summaries WHERE conversation_id IN ({ph})",
+                        chunk,
+                    ):
+                        row = {c: r[idx] for idx, c in enumerate(wanted)}
+                        rcid = row.get("conversation_id")
+                        if isinstance(rcid, str) and rcid:
+                            db_rows[rcid] = row
+        except sqlite3.Error:
+            pass
+    finally:
+        con.close()
+        if tmp_dir is not None:
+            tmp_dir.cleanup()
+
+summarized_pids = set()
+for cid, pid, _is_agy in live_locks:
+    if pid is None or cid in child_ids or cid not in db_rows:
+        continue
+    row = db_rows[cid]
+    depth = row.get("nesting_depth")
+    depth_num = depth if isinstance(depth, (int, float)) and not isinstance(depth, bool) else 0
+    parent_cid = row.get("parent_conversation_id")
+    parent_str = parent_cid.strip() if isinstance(parent_cid, str) else ""
+    if depth_num == 0 and parent_str == "" and not bool(row.get("killed")):
+        summarized_pids.add(pid)
+
+roots = []
+for cid, pid, is_agy in live_locks:
+    if cid in child_ids:
+        continue
+    if cid in db_rows:
+        row = db_rows[cid]
+        depth = row.get("nesting_depth")
+        depth_num = depth if isinstance(depth, (int, float)) and not isinstance(depth, bool) else 0
+        parent_cid = row.get("parent_conversation_id")
+        parent_str = parent_cid.strip() if isinstance(parent_cid, str) else ""
+        if depth_num > 0 or parent_str != "" or bool(row.get("killed")):
+            continue
+    else:
+        if pid is not None and pid in summarized_pids:
+            continue
+    roots.append((cid, pid, is_agy))
+
+brain_readable = True
+if roots and os.path.lexists(brain_dir):
+    if not (os.path.isdir(brain_dir) and os.access(brain_dir, os.R_OK | os.X_OK)):
+        print("session-context: SYG_AGY_BRAIN_DIR is unreadable; agy token counts are 0", file=sys.stderr)
+        brain_readable = False
+
+out_rows = []
+for cid, pid, is_agy in roots:
+    try:
+        row = db_rows.get(cid, {})
+        cwd = cwd_of_uris(row.get("workspace_uris"))
+        if not cwd and pid is not None and is_agy:
+            try:
+                cwd = os.readlink(f"/proc/{pid}/cwd")
+            except OSError:
+                cwd = ""
+        folder = re.sub(r"[\x00-\x1f\x7f]", "_", folder_of(cwd))
+        dname = f"agy:{folder}" if folder else f"agy:{cid[:8]}"
+        raw_status = row.get("status") if isinstance(row.get("status"), str) else ""
+        tokens = 0
+        model = "agy"
+        entries = []
+        if brain_readable:
+            tpath = os.path.join(brain_dir, cid, ".system_generated", "logs", "transcript.jsonl")
+            if os.path.isfile(tpath):
+                entries = read_tail_entries(tpath)
+                for obj in reversed(entries):
+                    t = obj.get("type")
+                    if t == "CHECKPOINT":
+                        break
+                    if t == "PLANNER_RESPONSE":
+                        res = extract_tokens_and_model(obj)
+                        if res is not None:
+                            tokens, model = res
+                            break
+        status = derive_status(raw_status, entries)
+        out_rows.append({
+            "name": dname,
+            "folder": folder,
+            "sessionId": cid,
+            "status": status,
+            "model": model or "agy",
+            "tokens": tokens,
+            "flag_at": limit_agy,
+            "flagged": tokens > limit_agy,
+        })
+    except Exception as e:
+        print(f"session-context: skipping agy session {cid}: {e}", file=sys.stderr)
+        continue
+
+print(json.dumps(out_rows, separators=(",", ":")))
+PY
+) || agy_rc=$?
+    if [ "$agy_rc" -ne 0 ] || [ -z "$agy_rows" ]; then
+        echo "session-context: agy discovery failed; agy sessions are missing" >&2
+        agy_rows='[]'
+    fi
+fi
+
 rows_fail() { echo "session-context: could not build the rows" >&2; exit 1; }
-rows=$(jq -c --argjson a "$extra_rows" '(. + $a) | sort_by(-.tokens)' <<< "$claude_rows") && [ -n "$rows" ] || rows_fail
+rows=$(jq -c --argjson e "$extra_rows" --argjson a "$agy_rows" '
+    ([.[] | .sessionId | select(type == "string" and length > 0)] +
+     [$e[] | .sessionId | select(type == "string" and length > 0)]) as $seen
+    | (. + $e + [$a[] | select(((.sessionId // "") != "") and (.sessionId as $id | ($seen | index($id) != null)) | not)])
+    | sort_by(-.tokens)' <<< "$claude_rows") && [ -n "$rows" ] || rows_fail
 
 case "${1:-}" in
     --json) echo "$rows"; exit 0 ;;

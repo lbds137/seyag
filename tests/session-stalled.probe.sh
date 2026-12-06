@@ -5,8 +5,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STALLED="$SCRIPT_DIR/../plugins/seyag/bin/session-stalled"
 [ -x "$STALLED" ] || { echo "FAIL: $STALLED is not executable (chmod +x it)"; exit 1; }
 export SYG_CONFIG=0
-unset CLAUDE_PROJECTS_DIR CLAUDE_CONFIG_DIR
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+unset CLAUDE_PROJECTS_DIR CLAUDE_CONFIG_DIR SYG_AGY_PRESENCE_DIR SYG_AGY_BRAIN_DIR SYG_AGY_SUMMARIES_DB ANTIGRAVITY_APP_DATA_DIR
+tmp=$(mktemp -d)
+LOCK_PIDS=()
+cleanup() {
+  local p
+  for p in "${LOCK_PIDS[@]}"; do
+    kill "$p" 2>/dev/null || true
+  done
+  for p in "${LOCK_PIDS[@]}"; do
+    wait "$p" 2>/dev/null || true
+  done
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
 pass=0; fail=0
 ok() { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); echo "FAIL: $1"; }
@@ -498,6 +510,332 @@ case "$out" in "session-stalled: "*) [ "$rc" = 0 ] && ok || bad "--help exit cod
 # an unknown argument names the tool
 out=$("$STALLED" --bogus 2>&1); rc=$?
 [ "$rc" = 2 ] && [ "$out" = "session-stalled: unknown argument: --bogus" ] && ok || bad "unknown-argument message names session-stalled (rc=$rc out=$out)"
+
+# --- Native Antigravity (agy) transcript & live session parity ---
+# 1) --file agy ERROR_MESSAGE with 429 ResourceExhausted and Resets in 44m54s
+agy_ts_now="2026-10-14T18:00:00.000Z"
+r44_hm=$(hm_iso "2026-10-14T18:44:54Z")
+cat > "$tmp/agy_429.jsonl" <<J
+{"type":"USER_INPUT","created_at":"$ts","content":"go"}
+{"type":"ERROR_MESSAGE","status":"DONE","created_at":"$agy_ts_now","error":"ResourceExhausted, HTTP 429: quota exhausted. Resets in 44m54s","content":""}
+J
+out=$("$STALLED" --file "$tmp/agy_429.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 0m rate_limit reset $r44_hm (in 44m)" ] \
+  && ok || bad "agy 429 future reset: rc=$rc out=$out"
+out=$("$STALLED" --due --file "$tmp/agy_429.jsonl" AGY); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "agy 429 future reset hidden under --due (rc=$rc out=$out)"
+out=$(SYG_STALLED_NOW="2026-10-14T18:50:00Z" "$STALLED" --due --file "$tmp/agy_429.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 50m rate_limit reset $r44_hm (passed 5m ago)" ] \
+  && ok || bad "agy 429 passed reset shown under --due: rc=$rc out=$out"
+
+# 2) Relative reset shapes: <60s (52s -> in 1m), 2h5m10s (with >6 fractional digits in created_at), >24h (1d2h -> %Y-%m-%d %H:%M)
+r52_hm=$(hm_iso "2026-10-14T18:00:52Z")
+printf '%s\n' "{\"type\":\"ERROR_MESSAGE\",\"status\":\"DONE\",\"created_at\":\"$agy_ts_now\",\"error\":\"HTTP 429 Resets in 52s\"}" > "$tmp/agy_52s.jsonl"
+out=$("$STALLED" --file "$tmp/agy_52s.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 0m rate_limit reset $r52_hm (in 1m)" ] \
+  && ok || bad "agy Resets in 52s rounds up to in 1m: rc=$rc out=$out"
+
+r2h_hm=$(hm_iso "2026-10-14T19:35:10Z")
+printf '%s\n' '{"type":"ERROR_MESSAGE","status":"DONE","created_at":"2026-10-14T17:30:00.123456789Z","content":"quota exceeded; Resets in 2h5m10s."}' > "$tmp/agy_2h.jsonl"
+out=$("$STALLED" --file "$tmp/agy_2h.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 29m rate_limit reset $r2h_hm (in 95m)" ] \
+  && ok || bad "agy Resets in 2h5m10s with 9-digit fractional seconds: rc=$rc out=$out"
+
+r1d_ymd=$(ymd_hm_iso "2026-10-15T20:00:00Z")
+printf '%s\n' "{\"type\":\"ERROR_MESSAGE\",\"status\":\"DONE\",\"created_at\":\"$agy_ts_now\",\"error\":\"rate limit hit; Resets in 1d2h\"}" > "$tmp/agy_1d.jsonl"
+out=$("$STALLED" --file "$tmp/agy_1d.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 0m rate_limit reset $r1d_ymd (in 1560m)" ] \
+  && ok || bad "agy Resets in 1d2h (>24h date format): rc=$rc out=$out"
+
+# 3) PLANNER_RESPONSE status == ERROR classification and --due behavior
+agy_pr_err() { # file error_text
+  printf '%s\n' "{\"type\":\"PLANNER_RESPONSE\",\"status\":\"ERROR\",\"created_at\":\"$ts\",\"error\":\"$2\",\"content\":\"\"}" > "$1"
+}
+agy_pr_err "$tmp/agy_503.jsonl" "HTTP 503 Service Unavailable"
+out=$("$STALLED" --file "$tmp/agy_503.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 30m overloaded" ] && ok || bad "agy 503 -> overloaded: rc=$rc out=$out"
+
+agy_pr_err "$tmp/agy_eof.jsonl" "unexpected EOF while reading stream"
+out=$("$STALLED" --file "$tmp/agy_eof.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 30m stream_error" ] && ok || bad "agy unexpected EOF -> stream_error: rc=$rc out=$out"
+
+agy_pr_err "$tmp/agy_conn.jsonl" "read tcp: connection reset by peer"
+out=$("$STALLED" --due --file "$tmp/agy_conn.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 30m stream_error" ] && ok || bad "agy connection reset by peer -> stream_error due now: rc=$rc out=$out"
+
+agy_pr_err "$tmp/agy_outlim.jsonl" "exceeded output token limit"
+out=$("$STALLED" --file "$tmp/agy_outlim.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 30m output_limit" ] && ok || bad "agy output token limit -> output_limit: rc=$rc out=$out"
+
+agy_pr_err "$tmp/agy_safety.jsonl" "blocked by content safety policy"
+out=$("$STALLED" --file "$tmp/agy_safety.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 30m safety_block" ] && ok || bad "agy content safety -> safety_block: rc=$rc out=$out"
+
+agy_pr_err "$tmp/agy_500.jsonl" "HTTP 500 internal error"
+out=$("$STALLED" --file "$tmp/agy_500.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 30m server_error" ] && ok || bad "agy HTTP 500 -> server_error: rc=$rc out=$out"
+
+agy_pr_err "$tmp/agy_unk.jsonl" "something mysterious happened"
+out=$("$STALLED" --file "$tmp/agy_unk.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 30m api_error" ] && ok || bad "agy unknown error -> api_error: rc=$rc out=$out"
+
+# 4) Trailing SYSTEM_MESSAGE does not hide stall; real follow-up entries clear it; CANCELED and GENERIC ERROR are not stalled
+{ cat "$tmp/agy_503.jsonl"
+  printf '{"type":"SYSTEM_MESSAGE","created_at":"%s","content":"meta"}\n' "$agy_ts_now"
+} > "$tmp/agy_sys.jsonl"
+out=$("$STALLED" --file "$tmp/agy_sys.jsonl" AGY); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 30m overloaded" ] && ok || bad "agy trailing SYSTEM_MESSAGE keeps stall: rc=$rc out=$out"
+
+for clear_line in \
+  "{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"$agy_ts_now\",\"content\":\"ok\"}" \
+  "{\"type\":\"USER_INPUT\",\"created_at\":\"$agy_ts_now\",\"content\":\"retry\"}" \
+  "{\"type\":\"GENERIC\",\"status\":\"DONE\",\"created_at\":\"$agy_ts_now\"}" \
+  "{\"type\":\"CHECKPOINT\",\"created_at\":\"$agy_ts_now\"}"
+do
+  { cat "$tmp/agy_503.jsonl"; printf '%s\n' "$clear_line"; } > "$tmp/agy_clear.jsonl"
+  out=$("$STALLED" --file "$tmp/agy_clear.jsonl" AGY); rc=$?
+  [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "agy follow-up clears stall ($clear_line): rc=$rc out=$out"
+done
+
+printf '{"type":"PLANNER_RESPONSE","status":"CANCELED","created_at":"%s","error":"user canceled"}\n' "$ts" > "$tmp/agy_cancel.jsonl"
+out=$("$STALLED" --file "$tmp/agy_cancel.jsonl" AGY); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "agy PLANNER_RESPONSE CANCELED is not stalled: rc=$rc out=$out"
+
+printf '{"type":"GENERIC","status":"ERROR","created_at":"%s","error":"tool failed"}\n' "$ts" > "$tmp/agy_toolerr.jsonl"
+out=$("$STALLED" --file "$tmp/agy_toolerr.jsonl" AGY); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "agy GENERIC ERROR (tool error) is not stalled: rc=$rc out=$out"
+
+# 5) agy Resets in 44m54s with missing/malformed created_at -> ?m rate_limit, fails closed under --due
+for bad_agy_ts in \
+  '{"type":"ERROR_MESSAGE","status":"DONE","error":"HTTP 429 Resets in 44m54s"}' \
+  '{"type":"ERROR_MESSAGE","status":"DONE","created_at":"not-a-ts","error":"HTTP 429 Resets in 44m54s"}'
+do
+  printf '%s\n' "$bad_agy_ts" > "$tmp/agy_badts.jsonl"
+  out=$("$STALLED" --file "$tmp/agy_badts.jsonl" AGY); rc=$?
+  [ "$rc" = 1 ] && [ "$out" = "AGY stalled ?m rate_limit" ] && ok || bad "agy bad created_at without --due: rc=$rc out=$out"
+  out=$("$STALLED" --due --file "$tmp/agy_badts.jsonl" AGY); rc=$?
+  [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "agy bad created_at + Resets in under --due fails closed: rc=$rc out=$out"
+done
+
+# 6) Live scan with locked root agy sessions alongside Claude sessions
+hold_lock() { # hold_lock <lock_file> [extra_lock_file ...]
+  local ready="$tmp/lock-ready.${#LOCK_PIDS[@]}"
+  python3 -I -B - "$ready" "$@" <<'PY' &
+import fcntl, os, signal, sys, time
+ready = sys.argv[1]
+fds = []
+for p in sys.argv[2:]:
+    fd = os.open(p, os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    fds.append(fd)
+with open(ready, "w", encoding="utf-8") as fh:
+    fh.write("ok\n")
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+while True:
+    time.sleep(60)
+PY
+  LOCK_PIDS+=("$!")
+  local tries=0
+  while [ ! -f "$ready" ] && [ "$tries" -lt 100 ]; do
+    sleep 0.05
+    tries=$((tries + 1))
+  done
+  [ -f "$ready" ] || bad "fixture: lock holder did not become ready for $*"
+}
+
+AGY_LIVE="$tmp/agy-live"
+AGY_PRES="$AGY_LIVE/presence"
+AGY_BRAIN="$AGY_LIVE/brain"
+AGY_DB="$AGY_LIVE/conversation_summaries.db"
+mkdir -p "$AGY_PRES" "$AGY_BRAIN"
+
+python3 -I -B - "$AGY_DB" <<'PY'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("PRAGMA journal_mode=WAL")
+con.execute("""CREATE TABLE conversation_summaries (
+    conversation_id TEXT PRIMARY KEY,
+    workspace_uris TEXT,
+    status TEXT,
+    parent_conversation_id TEXT,
+    nesting_depth INTEGER,
+    killed INTEGER
+)""")
+con.execute("""CREATE TABLE conversation_parents (
+    conversation_id TEXT PRIMARY KEY,
+    parent_id TEXT
+)""")
+rows = [
+    ("agy-fut", json.dumps(["file:///nowhere/Projects/alpha-app"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+    ("agy-now", json.dumps(["file:///nowhere/Projects/beta-app"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+    ("agy-ok", json.dumps(["file:///nowhere/Projects/gamma-app"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+    ("agy-child", json.dumps(["file:///nowhere/Projects/child-app"]), "CASCADE_RUN_STATUS_IDLE", "agy-fut", 1, 0),
+    ("agy-killed", json.dumps(["file:///nowhere/Projects/dead-app"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 1),
+    ("agy-stale", json.dumps(["file:///nowhere/Projects/stale-app"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+]
+con.executemany("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?)", rows)
+con.commit()
+con.close()
+PY
+
+cp_agy_tx() { # cid src_file
+  mkdir -p "$AGY_BRAIN/$1/.system_generated/logs"
+  cp "$2" "$AGY_BRAIN/$1/.system_generated/logs/transcript.jsonl"
+}
+cp_agy_tx agy-fut "$tmp/agy_429.jsonl"
+cp_agy_tx agy-now "$tmp/agy_503.jsonl"
+cp_agy_tx agy-ok "$tmp/agy_cancel.jsonl"
+cp_agy_tx agy-child "$tmp/agy_503.jsonl"
+cp_agy_tx agy-killed "$tmp/agy_503.jsonl"
+cp_agy_tx agy-stale "$tmp/agy_503.jsonl"
+
+hold_lock "$AGY_PRES/agy-fut.lock"
+hold_lock "$AGY_PRES/agy-now.lock"
+hold_lock "$AGY_PRES/agy-ok.lock"
+hold_lock "$AGY_PRES/agy-child.lock"
+hold_lock "$AGY_PRES/agy-killed.lock"
+: > "$AGY_PRES/agy-stale.lock"
+
+mkdir -p "$tmp/live-cl/.claude/projects/proj"
+cp "$tmp/err.jsonl" "$tmp/live-cl/.claude/projects/proj/cl-1.jsonl"
+cat > "$tmp/stub/claude" <<'STUB'
+#!/bin/sh
+printf '[{"name":"ClOne","sessionId":"cl-1"}]\n'
+STUB
+chmod +x "$tmp/stub/claude"
+
+out=$(PATH="$tmp/stub:$PATH" HOME="$tmp/live-cl" SYG_AGY_PRESENCE_DIR="$AGY_PRES" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_DB" "$STALLED" 2>"$tmp/agylive.err"); rc=$?
+want_live=$(printf '%s\n%s\n%s' \
+  "ClOne stalled 30m rate_limit" \
+  "agy:alpha-app stalled 0m rate_limit reset $r44_hm (in 44m)" \
+  "agy:beta-app stalled 30m overloaded")
+[ "$rc" = 1 ] && [ ! -s "$tmp/agylive.err" ] && [ "$out" = "$want_live" ] \
+  && ok || bad "agy live scan alongside Claude: rc=$rc err=$(cat "$tmp/agylive.err") out=$out"
+
+# --due hides future agy reset while keeping due-now agy and Claude stalls
+out=$(PATH="$tmp/stub:$PATH" HOME="$tmp/live-cl" SYG_AGY_PRESENCE_DIR="$AGY_PRES" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_DB" "$STALLED" --due 2>"$tmp/agylive.err"); rc=$?
+want_due=$(printf '%s\n%s' \
+  "ClOne stalled 30m rate_limit" \
+  "agy:beta-app stalled 30m overloaded")
+[ "$rc" = 1 ] && [ ! -s "$tmp/agylive.err" ] && [ "$out" = "$want_due" ] \
+  && ok || bad "agy live scan --due: rc=$rc out=$out"
+
+# SYG_AGY_PRESENCE_DIR=off and SYG_AGY_BRAIN_DIR=off skip agy
+out=$(PATH="$tmp/stub:$PATH" HOME="$tmp/live-cl" SYG_AGY_PRESENCE_DIR=off SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_DB" "$STALLED" 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "ClOne stalled 30m rate_limit" ] && ok || bad "agy presence off: rc=$rc out=$out"
+out=$(PATH="$tmp/stub:$PATH" HOME="$tmp/live-cl" SYG_AGY_PRESENCE_DIR="$AGY_PRES" SYG_AGY_BRAIN_DIR=off SYG_AGY_SUMMARIES_DB="$AGY_DB" "$STALLED" 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "ClOne stalled 30m rate_limit" ] && ok || bad "agy brain off: rc=$rc out=$out"
+
+# Hermeticity: CLAUDE_PROJECTS_DIR / CLAUDE_CONFIG_DIR without caller SYG_AGY_* ignores config.toml SYG_AGY_PRESENCE_DIR
+mkdir -p "$tmp/xdg-herm/seyag"
+cat > "$tmp/xdg-herm/seyag/config.toml" <<TOML
+syg_agy_presence_dir = "$AGY_PRES"
+syg_agy_brain_dir = "$AGY_BRAIN"
+syg_agy_summaries_db = "$AGY_DB"
+TOML
+out=$(SYG_CONFIG=1 XDG_CONFIG_HOME="$tmp/xdg-herm" PATH="$tmp/stub:$PATH" HOME="$tmp/live-cl" CLAUDE_PROJECTS_DIR="$tmp/live-cl/.claude/projects" "$STALLED" 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "ClOne stalled 30m rate_limit" ] \
+  && ok || bad "hermetic CLAUDE_PROJECTS_DIR ignores config.toml agy: rc=$rc out=$out"
+out=$(SYG_CONFIG=1 XDG_CONFIG_HOME="$tmp/xdg-herm" PATH="$tmp/stub:$PATH" HOME="$tmp/live-cl" "$STALLED" 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "$want_live" ] \
+  && ok || bad "config.toml agy positive control (no CLAUDE_PROJECTS_DIR): rc=$rc out=$out"
+
+# claude missing on PATH with live agy works cleanly; with agy off/missing exits 2 loudly
+mkdir -p "$tmp/noclau-bin"
+for tool in bash sh env dirname readlink basename find python3 cat sed tr; do
+  tp=$(command -v "$tool" 2>/dev/null || true)
+  [ -n "$tp" ] && ln -sf "$tp" "$tmp/noclau-bin/$tool"
+done
+out=$(PATH="$tmp/noclau-bin" HOME="$tmp/nohome" SYG_AGY_PRESENCE_DIR="$AGY_PRES" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_DB" "$STALLED" 2>"$tmp/noclau.err"); rc=$?
+want_agy_only=$(printf '%s\n%s' \
+  "agy:alpha-app stalled 0m rate_limit reset $r44_hm (in 44m)" \
+  "agy:beta-app stalled 30m overloaded")
+[ "$rc" = 1 ] && [ ! -s "$tmp/noclau.err" ] && [ "$out" = "$want_agy_only" ] \
+  && ok || bad "claude missing with live agy works: rc=$rc err=$(cat "$tmp/noclau.err") out=$out"
+out=$(PATH="$tmp/noclau-bin" HOME="$tmp/nohome" SYG_AGY_PRESENCE_DIR=off "$STALLED" 2>&1); rc=$?
+[ "$rc" = 2 ] && grep -q "claude agents --json failed" <<< "$out" \
+  && ok || bad "claude missing with agy off exits 2 loudly: rc=$rc out=$out"
+out=$(PATH="$tmp/noclau-bin" HOME="$tmp/nohome" SYG_AGY_PRESENCE_DIR="$tmp/missing-pres" "$STALLED" 2>&1); rc=$?
+[ "$rc" = 2 ] && grep -q "claude agents --json failed" <<< "$out" \
+  && ok || bad "claude missing with missing presence_dir exits 2 loudly: rc=$rc out=$out"
+
+# Broken symlink transcript for a live agy session sets rc=2 without dropping other stalls
+AGY_BROKEN="$tmp/agy-broken"
+mkdir -p "$AGY_BROKEN/presence" "$AGY_BROKEN/brain/agy-bad/.system_generated/logs"
+ln -s "$tmp/nonexistent.jsonl" "$AGY_BROKEN/brain/agy-bad/.system_generated/logs/transcript.jsonl"
+hold_lock "$AGY_BROKEN/presence/agy-bad.lock"
+out=$(PATH="$tmp/stub:$PATH" HOME="$tmp/live-cl" SYG_AGY_PRESENCE_DIR="$AGY_BROKEN/presence" SYG_AGY_BRAIN_DIR="$AGY_BROKEN/brain" SYG_AGY_SUMMARIES_DB="$tmp/no.db" "$STALLED" 2>"$tmp/broken.err"); rc=$?
+[ "$rc" = 2 ] && [ "$out" = "ClOne stalled 30m rate_limit" ] && [ -s "$tmp/broken.err" ] \
+  && ok || bad "broken symlink agy transcript exits 2 and keeps Claude stall: rc=$rc out=$out err=$(cat "$tmp/broken.err")"
+
+# Unreadable presence_dir / brain_dir (non-root guard)
+if [ "$(id -u)" != 0 ]; then
+  mkdir -p "$tmp/unreadable-pres"
+  chmod 000 "$tmp/unreadable-pres"
+  out=$(PATH="$tmp/stub:$PATH" HOME="$tmp/live-cl" SYG_AGY_PRESENCE_DIR="$tmp/unreadable-pres" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" "$STALLED" 2>"$tmp/up.err"); rc=$?
+  chmod 755 "$tmp/unreadable-pres"
+  [ "$rc" = 2 ] && [ "$out" = "ClOne stalled 30m rate_limit" ] && [ "$(cat "$tmp/up.err")" = "session-stalled: $tmp/unreadable-pres is unreadable" ] \
+    && ok || bad "unreadable presence_dir prints stderr and exits 2: rc=$rc out=$out err=$(cat "$tmp/up.err")"
+
+  mkdir -p "$tmp/unreadable-brain"
+  chmod 000 "$tmp/unreadable-brain"
+  out=$(PATH="$tmp/stub:$PATH" HOME="$tmp/live-cl" SYG_AGY_PRESENCE_DIR="$AGY_PRES" SYG_AGY_BRAIN_DIR="$tmp/unreadable-brain" SYG_AGY_SUMMARIES_DB="$AGY_DB" "$STALLED" 2>"$tmp/ub.err"); rc=$?
+  chmod 755 "$tmp/unreadable-brain"
+  [ "$rc" = 2 ] && [ "$out" = "ClOne stalled 30m rate_limit" ] && [ "$(cat "$tmp/ub.err")" = "session-stalled: $tmp/unreadable-brain is unreadable" ] \
+    && ok || bad "unreadable brain_dir prints stderr and exits 2: rc=$rc out=$out err=$(cat "$tmp/ub.err")"
+fi
+
+# Regression cases: overflowing relative reset, spaced multi-unit reset, status-code word boundaries, LOCK_SH ignored
+printf '%s\n' "{\"type\":\"ERROR_MESSAGE\",\"status\":\"DONE\",\"created_at\":\"$agy_ts_now\",\"error\":\"HTTP 429 Resets in 999999999999d\"}" > "$tmp/agy_ovf.jsonl"
+out=$("$STALLED" --file "$tmp/agy_ovf.jsonl" AGY 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 0m rate_limit" ] \
+  && ok || bad "agy overflowing Resets in degrades cleanly (rc=$rc out=$out)"
+out=$("$STALLED" --due --file "$tmp/agy_ovf.jsonl" AGY 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] \
+  && ok || bad "agy overflowing Resets in fails closed under --due (rc=$rc out=$out)"
+
+printf '%s\n' "{\"type\":\"ERROR_MESSAGE\",\"status\":\"DONE\",\"created_at\":\"$agy_ts_now\",\"error\":\"HTTP 429 Resets in 1h 30m\"}" > "$tmp/agy_spaced.jsonl"
+out=$("$STALLED" --file "$tmp/agy_spaced.jsonl" AGY 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 0m rate_limit" ] \
+  && ok || bad "agy spaced 'Resets in 1h 30m' not partially parsed as 1h (rc=$rc out=$out)"
+out=$("$STALLED" --due --file "$tmp/agy_spaced.jsonl" AGY 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] \
+  && ok || bad "agy spaced 'Resets in 1h 30m' fails closed under --due (rc=$rc out=$out)"
+
+agy_pr_err "$tmp/agy_req50312.jsonl" "upstream request failed (req-50312)"
+out=$("$STALLED" --file "$tmp/agy_req50312.jsonl" AGY 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$out" = "AGY stalled 30m api_error" ] \
+  && ok || bad "agy req-50312 not misclassified as overloaded (rc=$rc out=$out)"
+
+hold_shared_lock() { # hold_shared_lock <lock_file>
+  local ready="$tmp/lock-ready.${#LOCK_PIDS[@]}"
+  python3 -I -B - "$ready" "$1" <<'PY' &
+import fcntl, os, signal, sys, time
+ready, path = sys.argv[1], sys.argv[2]
+fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(fd, fcntl.LOCK_SH)
+with open(ready, "w", encoding="utf-8") as fh:
+    fh.write("ok\n")
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+while True:
+    time.sleep(60)
+PY
+  LOCK_PIDS+=("$!")
+  local tries=0
+  while [ ! -f "$ready" ] && [ "$tries" -lt 100 ]; do
+    sleep 0.05
+    tries=$((tries + 1))
+  done
+  [ -f "$ready" ] || bad "fixture: shared lock holder did not become ready for $1"
+}
+
+AGY_SH="$tmp/agy-shlock"
+mkdir -p "$AGY_SH/presence" "$AGY_SH/brain/agy-sh/.system_generated/logs"
+cp "$tmp/agy_503.jsonl" "$AGY_SH/brain/agy-sh/.system_generated/logs/transcript.jsonl"
+hold_shared_lock "$AGY_SH/presence/agy-sh.lock"
+out=$(PATH="$tmp/noclau-bin" HOME="$tmp/nohome" SYG_AGY_PRESENCE_DIR="$AGY_SH/presence" SYG_AGY_BRAIN_DIR="$AGY_SH/brain" SYG_AGY_SUMMARIES_DB="$tmp/no-sh.db" "$STALLED" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] \
+  && ok || bad "agy shared LOCK_SH lock is not treated as live (rc=$rc out=$out)"
 
 [ "$fail" = 0 ] && echo "ok:   session-stalled: $pass cases passed"
 echo "session-stalled probe: $pass passed, $fail failed"

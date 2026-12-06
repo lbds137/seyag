@@ -12,11 +12,22 @@ bad() { echo "FAIL: $1"; fail=1; }
 
 TMP=$(mktemp -d)
 
-trap 'rm -rf "$TMP"' EXIT
+LOCK_PIDS=()
+cleanup() {
+    local p
+    for p in "${LOCK_PIDS[@]}"; do
+        kill "$p" 2>/dev/null || true
+    done
+    for p in "${LOCK_PIDS[@]}"; do
+        wait "$p" 2>/dev/null || true
+    done
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
 mkdir -p "$TMP/stub" "$TMP/cfg/projects/p1" "$TMP/cfg/projects/p2"
 export CLAUDE_CONFIG_DIR="$TMP/cfg"
 export PATH="$TMP/stub:$PATH"
-unset SYG_CONTEXT_THRESHOLD SYG_CONTEXT_THRESHOLD_FABLE SYG_SESSION_CONTEXT_THRESHOLD SYG_SESSION_CONTEXT_THRESHOLD_FABLE CLAUDE_PROJECTS_DIR SYG_SESSION_CONTEXT_EXTRA_CMD SYG_SESSION_CONTEXT_EXTRA_MODEL SYG_SESSION_CONTEXT_EXTRA_THRESHOLD
+unset SYG_CONTEXT_THRESHOLD SYG_CONTEXT_THRESHOLD_FABLE SYG_SESSION_CONTEXT_THRESHOLD SYG_SESSION_CONTEXT_THRESHOLD_FABLE SYG_SESSION_CONTEXT_THRESHOLD_AGY CLAUDE_PROJECTS_DIR SYG_SESSION_CONTEXT_EXTRA_CMD SYG_SESSION_CONTEXT_EXTRA_MODEL SYG_SESSION_CONTEXT_EXTRA_THRESHOLD SYG_AGY_PRESENCE_DIR SYG_AGY_BRAIN_DIR SYG_AGY_SUMMARIES_DB ANTIGRAVITY_APP_DATA_DIR
 export SYG_CONFIG=0
 
 reply() {   # reply <model> <input> <cache_read> <cache_write>: one assistant transcript line
@@ -266,6 +277,343 @@ for args in "--json --flagged" "--flagged --json" "--json extra"; do
     err=$("$BIN/session-context" $args 2>&1 >/dev/null); rc=$?
     [ $rc = 2 ] && [ "$err" = "session-context: one mode at most (try --help)" ] && ok "'$args' exits 2: one mode at most" || bad "'$args': rc $rc, $err"
 done
+
+# --- Native Antigravity (agy) session discovery & token parsing ---
+hold_lock() { # hold_lock <lock_file> [extra_lock_file ...]
+    local ready="$TMP/lock-ready.${#LOCK_PIDS[@]}"
+    python3 -I -B - "$ready" "$@" <<'PY' &
+import fcntl, os, signal, sys, time
+ready = sys.argv[1]
+fds = []
+for p in sys.argv[2:]:
+    fd = os.open(p, os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    fds.append(fd)
+with open(ready, "w", encoding="utf-8") as fh:
+    fh.write("ok\n")
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+while True:
+    time.sleep(60)
+PY
+    LOCK_PIDS+=("$!")
+    local tries=0
+    while [ ! -f "$ready" ] && [ "$tries" -lt 100 ]; do
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+    [ -f "$ready" ] || bad "fixture: lock holder did not become ready for $*"
+}
+
+AGY_ROOT="$TMP/agy"
+AGY_PRES="$AGY_ROOT/presence"
+AGY_BRAIN="$AGY_ROOT/brain"
+AGY_DB="$AGY_ROOT/conversation_summaries.db"
+mkdir -p "$AGY_PRES" "$AGY_BRAIN"
+
+mk_agy_tx() { # mk_agy_tx <cid>
+    mkdir -p "$AGY_BRAIN/$1/.system_generated/logs"
+    cat > "$AGY_BRAIN/$1/.system_generated/logs/transcript.jsonl"
+}
+
+# Build summaries DB with root sessions, worktree repo, child rows, conversation_parents, killed row.
+python3 -I -B - "$AGY_DB" "$TMP/wt/agent-x" <<'PY'
+import json, sqlite3, sys
+db_path, wt_path = sys.argv[1], sys.argv[2]
+con = sqlite3.connect(db_path)
+con.execute("PRAGMA journal_mode=WAL")
+con.execute("""CREATE TABLE conversation_summaries (
+    conversation_id TEXT PRIMARY KEY,
+    workspace_uris TEXT,
+    status TEXT,
+    parent_conversation_id TEXT,
+    nesting_depth INTEGER,
+    killed INTEGER
+)""")
+con.execute("""CREATE TABLE conversation_parents (
+    conversation_id TEXT PRIMARY KEY,
+    parent_id TEXT
+)""")
+rows = [
+    ("agy-root-hi", json.dumps(["file:///nowhere/Projects/acme-app"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+    ("agy-root-wt", json.dumps(["file://" + wt_path]), "CASCADE_RUN_STATUS_RUNNING", "", 0, 0),
+    ("agy-root-cp", json.dumps(["file:///nowhere/Projects/cp-proj"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+    ("agy-root-cponly", json.dumps(["file:///nowhere/Projects/cponly-proj"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+    ("agy-root-badtok", json.dumps(["file:///nowhere/Projects/badtok-proj"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+    ("agy-root-ask", json.dumps(["file:///nowhere/Projects/ask-proj"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+    ("agy-child-depth", json.dumps(["file:///nowhere/Projects/child1"]), "CASCADE_RUN_STATUS_IDLE", "", 1, 0),
+    ("agy-child-parent", json.dumps(["file:///nowhere/Projects/child2"]), "CASCADE_RUN_STATUS_IDLE", "agy-root-hi", 0, 0),
+    ("agy-child-tbl", json.dumps(["file:///nowhere/Projects/child3"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+    ("agy-killed", json.dumps(["file:///nowhere/Projects/dead"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 1),
+    ("agy-stale", json.dumps(["file:///nowhere/Projects/stale"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+]
+con.executemany("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?)", rows)
+con.execute("INSERT INTO conversation_parents VALUES (?,?)", ("agy-child-tbl", "agy-root-hi"))
+con.commit()
+con.close()
+PY
+
+# 1) agy-root-hi: 180k tokens (over 150k flag_at), real model, idle
+mk_agy_tx agy-root-hi <<'J'
+{"type":"USER_INPUT","content":"hello"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":5000,"cache_read_tokens":175000,"status":"DONE"}
+J
+# 2) agy-root-wt: worktree -> big-repo, 40k tokens (under 150k), status busy from DB
+mk_agy_tx agy-root-wt <<'J'
+{"type":"PLANNER_RESPONSE","model":"claude-sonnet-4","input_tokens":10000,"cache_read_tokens":30000,"status":"DONE"}
+J
+# 3) agy-root-cp: CHECKPOINT compaction boundary — pre-checkpoint 900k ignored, post-checkpoint 35k counts
+mk_agy_tx agy-root-cp <<'J'
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":100000,"cache_read_tokens":800000,"status":"DONE"}
+{"type":"CHECKPOINT","input_tokens":900000}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":5000,"cache_read_tokens":30000,"status":"DONE"}
+J
+# 4) agy-root-cponly: CHECKPOINT only after high reply -> 0 tokens
+mk_agy_tx agy-root-cponly <<'J'
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":200000,"cache_read_tokens":200000,"status":"DONE"}
+{"type":"CHECKPOINT","input_tokens":400000}
+J
+# 5) agy-root-badtok: string / bool / negative tokens skipped in favor of earlier valid reply
+mk_agy_tx agy-root-badtok <<'J'
+{"type":"PLANNER_RESPONSE","model":"gemini-3-flash","input_tokens":12000,"cache_read_tokens":50000,"status":"DONE"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-flash","input_tokens":"999999","cache_read_tokens":0,"status":"DONE"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-flash","input_tokens":true,"cache_read_tokens":0,"status":"DONE"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-flash","input_tokens":-5,"cache_read_tokens":1000,"status":"DONE"}
+J
+# 6) agy-root-ask: pending ask_question tool call -> idle (not busy)
+mk_agy_tx agy-root-ask <<'J'
+{"type":"USER_INPUT","content":"pick"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":1000,"cache_read_tokens":9000,"tool_calls":[{"name":"ask_question"}],"status":"DONE"}
+{"type":"SYSTEM_MESSAGE","content":"meta"}
+J
+# Child / killed / stale transcripts (must be skipped)
+for skip_id in agy-child-depth agy-child-parent agy-child-tbl agy-killed agy-stale agy-unsummarized-child; do
+    mk_agy_tx "$skip_id" <<'J'
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":999000,"cache_read_tokens":0,"status":"DONE"}
+J
+done
+
+# Hold locks: agy-root-hi shares its PID with agy-unsummarized-child (in-process subagent without DB row)
+hold_lock "$AGY_PRES/agy-root-hi.lock" "$AGY_PRES/agy-unsummarized-child.lock"
+hold_lock "$AGY_PRES/agy-root-wt.lock"
+hold_lock "$AGY_PRES/agy-root-cp.lock"
+hold_lock "$AGY_PRES/agy-root-cponly.lock"
+hold_lock "$AGY_PRES/agy-root-badtok.lock"
+hold_lock "$AGY_PRES/agy-root-ask.lock"
+hold_lock "$AGY_PRES/agy-child-depth.lock"
+hold_lock "$AGY_PRES/agy-child-parent.lock"
+hold_lock "$AGY_PRES/agy-child-tbl.lock"
+hold_lock "$AGY_PRES/agy-killed.lock"
+hold_lock "$AGY_PRES/..unsafe.lock"
+# Unlocked stale lock file (no flock held)
+: > "$AGY_PRES/agy-stale.lock"
+
+echo '[{"name":"Small","cwd":"/nowhere/Projects/small","sessionId":"s-small","status":"busy"}]' > "$TMP/agents.json"
+
+json=$(SYG_AGY_PRESENCE_DIR="$AGY_PRES" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_DB" "$BIN/session-context" --json 2>"$TMP/agy.err"); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$TMP/agy.err" ] && ok "agy native discovery exits 0 with clean stderr" || bad "agy discovery: rc $rc, err '$(cat "$TMP/agy.err")'"
+jq -e '(.[] | select(.sessionId == "agy-root-hi")) | (.name == "agy:acme-app" and .folder == "acme-app" and .model == "gemini-3-pro" and .tokens == 180000 and .flag_at == 150000 and .flagged == true and .status == "idle")' <<< "$json" >/dev/null \
+    && ok "agy root session: tokens = input + cache_read, real model, flag_at 150k, flagged true" || bad "agy-root-hi: $json"
+jq -e '(.[] | select(.sessionId == "agy-root-wt")) | (.name == "agy:big-repo" and .folder == "big-repo" and .tokens == 40000 and .flagged == false and .status == "busy")' <<< "$json" >/dev/null \
+    && ok "agy worktree resolves to main checkout folder and DB RUNNING status -> busy" || bad "agy-root-wt: $json"
+jq -e '(.[] | select(.sessionId == "agy-root-cp")) | (.tokens == 35000 and .flagged == false)' <<< "$json" >/dev/null \
+    && ok "agy CHECKPOINT ignores pre-checkpoint tokens and keeps post-checkpoint reply" || bad "agy-root-cp: $json"
+jq -e '(.[] | select(.sessionId == "agy-root-cponly")) | (.tokens == 0 and .model == "agy" and .flagged == false)' <<< "$json" >/dev/null \
+    && ok "agy CHECKPOINT-only yields 0 tokens and default agy model" || bad "agy-root-cponly: $json"
+jq -e '(.[] | select(.sessionId == "agy-root-badtok")) | (.tokens == 62000 and .model == "gemini-3-flash")' <<< "$json" >/dev/null \
+    && ok "agy malformed token types (string, bool, negative) skipped for earlier valid reply" || bad "agy-root-badtok: $json"
+jq -e '(.[] | select(.sessionId == "agy-root-ask")) | (.status == "idle" and .tokens == 10000)' <<< "$json" >/dev/null \
+    && ok "agy pending ask_question keeps status idle" || bad "agy-root-ask: $json"
+[ "$(jq -c 'map(.sessionId)' <<< "$json")" = '["agy-root-hi","s-small","agy-root-badtok","agy-root-wt","agy-root-cp","agy-root-ask","agy-root-cponly"]' ] \
+    && ok "agy rows sort with Claude rows by tokens and skip child/killed/stale/unsafe/in-proc locks" || bad "agy order/filter: $json"
+
+# SYG_SESSION_CONTEXT_THRESHOLD_AGY override and validation (exit 2)
+json=$(SYG_AGY_PRESENCE_DIR="$AGY_PRES" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_DB" SYG_SESSION_CONTEXT_THRESHOLD_AGY=50000 "$BIN/session-context" --json)
+jq -e '(.[] | select(.sessionId == "agy-root-badtok")) | (.flag_at == 50000 and .flagged == true)' <<< "$json" >/dev/null \
+    && jq -e '(.[] | select(.sessionId == "agy-root-wt")) | (.flag_at == 50000 and .flagged == false)' <<< "$json" >/dev/null \
+    && ok "SYG_SESSION_CONTEXT_THRESHOLD_AGY overrides agy flag threshold" || bad "agy threshold override: $json"
+for v in 12k -1 5e5 1.5; do
+    out=$(SYG_SESSION_CONTEXT_THRESHOLD_AGY="$v" "$BIN/session-context" --json 2>"$TMP/err"); rc=$?
+    [ "$rc" = 2 ] && [ -z "$out" ] && [ "$(cat "$TMP/err")" = "session-context: SYG_SESSION_CONTEXT_THRESHOLD_AGY must be a whole number of at most 15 digits, got '$v'" ] \
+        && ok "SYG_SESSION_CONTEXT_THRESHOLD_AGY=$v exits 2 with message" || bad "agy bad threshold $v: rc $rc, err $(cat "$TMP/err")"
+done
+
+# SYG_AGY_PRESENCE_DIR=off and SYG_AGY_BRAIN_DIR=off disable native agy rows
+json=$(SYG_AGY_PRESENCE_DIR=off SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_DB" "$BIN/session-context" --json)
+[ "$(jq -c 'map(.sessionId)' <<< "$json")" = '["s-small"]' ] \
+    && ok "SYG_AGY_PRESENCE_DIR=off disables agy rows" || bad "presence off: $json"
+json=$(SYG_AGY_PRESENCE_DIR="$AGY_PRES" SYG_AGY_BRAIN_DIR=off SYG_AGY_SUMMARIES_DB="$AGY_DB" "$BIN/session-context" --json)
+[ "$(jq -c 'map(.sessionId)' <<< "$json")" = '["s-small"]' ] \
+    && ok "SYG_AGY_BRAIN_DIR=off disables agy rows" || bad "brain off: $json"
+
+# Hermeticity: CLAUDE_CONFIG_DIR / CLAUDE_PROJECTS_DIR without caller SYG_AGY_* ignores config.toml SYG_AGY_PRESENCE_DIR
+mkdir -p "$TMP/xdg-herm/seyag"
+cat > "$TMP/xdg-herm/seyag/config.toml" <<TOML
+syg_agy_presence_dir = "$AGY_PRES"
+syg_agy_brain_dir = "$AGY_BRAIN"
+syg_agy_summaries_db = "$AGY_DB"
+TOML
+json=$(SYG_CONFIG=1 XDG_CONFIG_HOME="$TMP/xdg-herm" CLAUDE_CONFIG_DIR="$TMP/cfg" "$BIN/session-context" --json)
+[ "$(jq -c 'map(.sessionId)' <<< "$json")" = '["s-small"]' ] \
+    && ok "hermeticity: CLAUDE_CONFIG_DIR ignores config.toml SYG_AGY_PRESENCE_DIR" || bad "hermetic CLAUDE_CONFIG_DIR: $json"
+json=$(SYG_CONFIG=1 XDG_CONFIG_HOME="$TMP/xdg-herm" CLAUDE_PROJECTS_DIR="$TMP/cfg/projects" env -u CLAUDE_CONFIG_DIR "$BIN/session-context" --json)
+[ "$(jq -c 'map(.sessionId)' <<< "$json")" = '["s-small"]' ] \
+    && ok "hermeticity: CLAUDE_PROJECTS_DIR ignores config.toml SYG_AGY_PRESENCE_DIR" || bad "hermetic CLAUDE_PROJECTS_DIR: $json"
+json=$(SYG_CONFIG=1 XDG_CONFIG_HOME="$TMP/xdg-herm" HOME="$TMP/no-claude-home" env -u CLAUDE_CONFIG_DIR -u CLAUDE_PROJECTS_DIR "$BIN/session-context" --json)
+jq -e 'any(.[]; .sessionId == "agy-root-hi")' <<< "$json" >/dev/null \
+    && ok "config.toml SYG_AGY_PRESENCE_DIR works when CLAUDE_CONFIG_DIR/CLAUDE_PROJECTS_DIR are unset" || bad "config.toml positive control: $json"
+
+# Dedup: EXTRA_CMD row with matching sessionId wins over native agy row (no duplicate)
+cat > "$TMP/extra-dedup.sh" <<'SH'
+#!/bin/sh
+printf '[{"name":"ExtraAgy","folder":"acme-app","sessionId":"agy-root-hi","status":"busy","tokens":222000}]\n'
+SH
+chmod +x "$TMP/extra-dedup.sh"
+json=$(SYG_AGY_PRESENCE_DIR="$AGY_PRES" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_DB" SYG_SESSION_CONTEXT_EXTRA_CMD="$TMP/extra-dedup.sh" "$BIN/session-context" --json)
+[ "$(jq '[.[] | select(.sessionId == "agy-root-hi")] | length' <<< "$json")" = 1 ] \
+    && jq -e '(.[] | select(.sessionId == "agy-root-hi")) | (.name == "ExtraAgy" and .tokens == 222000)' <<< "$json" >/dev/null \
+    && jq -e 'any(.[]; .sessionId == "agy-root-wt")' <<< "$json" >/dev/null \
+    && ok "dedup: EXTRA_CMD wins on matching sessionId, no duplicate row" || bad "agy dedup: $json"
+
+# claude absent from PATH: allowed when agy enabled and presence_dir readable; fails exit 1 when agy disabled/missing
+mkdir -p "$TMP/noclau-bin"
+for tool in bash sh env dirname readlink basename jq awk column git tac grep find python3 cat sed tr; do
+    tp=$(command -v "$tool" 2>/dev/null || true)
+    [ -n "$tp" ] && ln -sf "$tp" "$TMP/noclau-bin/$tool"
+done
+json=$(PATH="$TMP/noclau-bin" SYG_AGY_PRESENCE_DIR="$AGY_PRES" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_DB" "$BIN/session-context" --json 2>"$TMP/noclau.err"); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$TMP/noclau.err" ] && jq -e 'any(.[]; .sessionId == "agy-root-hi") and all(.[]; .sessionId != "s-small")' <<< "$json" >/dev/null \
+    && ok "claude absent on PATH with live agy presence dir exits 0 with agy rows only" || bad "noclau live agy: rc $rc, err '$(cat "$TMP/noclau.err")', json $json"
+err=$(PATH="$TMP/noclau-bin" SYG_AGY_PRESENCE_DIR=off "$BIN/session-context" --json 2>&1 >/dev/null); rc=$?
+[ "$rc" = 1 ] && grep -q "claude agents --json failed" <<< "$err" \
+    && ok "claude absent on PATH with agy off fails exit 1 loudly" || bad "noclau agy off: rc $rc, err '$err'"
+err=$(PATH="$TMP/noclau-bin" SYG_AGY_PRESENCE_DIR="$TMP/missing-pres" "$BIN/session-context" --json 2>&1 >/dev/null); rc=$?
+[ "$rc" = 1 ] && grep -q "claude agents --json failed" <<< "$err" \
+    && ok "claude absent on PATH with missing presence_dir fails exit 1 loudly" || bad "noclau missing pres: rc $rc, err '$err'"
+
+# Unreadable presence_dir / brain_dir (non-root guard)
+if [ "$(id -u)" != 0 ]; then
+    mkdir -p "$TMP/unreadable-pres"
+    chmod 000 "$TMP/unreadable-pres"
+    err=$(SYG_AGY_PRESENCE_DIR="$TMP/unreadable-pres" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" "$BIN/session-context" --json 2>&1 >"$TMP/out.json"); rc=$?
+    chmod 755 "$TMP/unreadable-pres"
+    [ "$rc" = 0 ] && [ "$err" = "session-context: SYG_AGY_PRESENCE_DIR is unreadable; agy sessions are missing" ] \
+        && [ "$(jq -c 'map(.sessionId)' "$TMP/out.json")" = '["s-small"]' ] \
+        && ok "unreadable presence_dir warns on stderr, keeps Claude rows, exits 0" || bad "unreadable pres: rc $rc, err '$err', out $(cat "$TMP/out.json")"
+
+    mkdir -p "$TMP/unreadable-brain"
+    chmod 000 "$TMP/unreadable-brain"
+    err=$(SYG_AGY_PRESENCE_DIR="$AGY_PRES" SYG_AGY_BRAIN_DIR="$TMP/unreadable-brain" SYG_AGY_SUMMARIES_DB="$AGY_DB" "$BIN/session-context" --json 2>&1 >"$TMP/out.json"); rc=$?
+    chmod 755 "$TMP/unreadable-brain"
+    [ "$rc" = 0 ] && [ "$err" = "session-context: SYG_AGY_BRAIN_DIR is unreadable; agy token counts are 0" ] \
+        && jq -e '(.[] | select(.sessionId == "agy-root-hi")) | .tokens == 0' "$TMP/out.json" >/dev/null \
+        && ok "unreadable brain_dir warns on stderr, keeps agy rows with 0 tokens, exits 0" || bad "unreadable brain: rc $rc, err '$err', out $(cat "$TMP/out.json")"
+fi
+
+# WAL-only summaries_db (non-empty -wal, no -shm): opened read-only without creating -shm beside original
+WAL_DIR="$TMP/wal-only"
+mkdir -p "$WAL_DIR/presence" "$WAL_DIR/brain/agy-wal/.system_generated/logs"
+printf '{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":1000,"cache_read_tokens":20000,"status":"DONE"}\n' \
+    > "$WAL_DIR/brain/agy-wal/.system_generated/logs/transcript.jsonl"
+python3 -I -B - "$WAL_DIR/conversation_summaries.db" <<'PY'
+import json, os, shutil, sqlite3, sys
+db = sys.argv[1]
+con = sqlite3.connect(db)
+con.execute("PRAGMA journal_mode=WAL")
+con.execute("PRAGMA wal_autocheckpoint=0")
+con.execute("""CREATE TABLE conversation_summaries (
+    conversation_id TEXT PRIMARY KEY,
+    workspace_uris TEXT,
+    status TEXT,
+    parent_conversation_id TEXT,
+    nesting_depth INTEGER,
+    killed INTEGER
+)""")
+con.commit()
+con.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?)",
+            ("agy-wal", json.dumps(["file:///nowhere/Projects/wal-proj"]), "CASCADE_RUN_STATUS_IDLE", "", 0, 0))
+con.commit()
+# Copy db and non-empty -wal while connection is open so -wal holds the uncommitted checkpoint data,
+# then replace original without -shm.
+shutil.copyfile(db, db + ".snap")
+shutil.copyfile(db + "-wal", db + ".snap-wal")
+con.close()
+os.replace(db + ".snap", db)
+os.replace(db + ".snap-wal", db + "-wal")
+if os.path.exists(db + "-shm"):
+    os.unlink(db + "-shm")
+assert os.path.getsize(db + "-wal") > 0
+PY
+hold_lock "$WAL_DIR/presence/agy-wal.lock"
+json=$(SYG_AGY_PRESENCE_DIR="$WAL_DIR/presence" SYG_AGY_BRAIN_DIR="$WAL_DIR/brain" SYG_AGY_SUMMARIES_DB="$WAL_DIR/conversation_summaries.db" "$BIN/session-context" --json 2>"$TMP/wal.err"); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$TMP/wal.err" ] && [ ! -e "$WAL_DIR/conversation_summaries.db-shm" ] \
+    && jq -e '(.[] | select(.sessionId == "agy-wal")) | (.name == "agy:wal-proj" and .folder == "wal-proj" and .tokens == 21000)' <<< "$json" >/dev/null \
+    && ok "WAL-only summaries_db reads WAL rows without creating -shm beside original" || bad "WAL-only db: rc $rc, shm=$(ls -la "$WAL_DIR"), err '$(cat "$TMP/wal.err")', json $json"
+
+# Regression cases: huge int (10**400), U+2028 in JSON string, and shared LOCK_SH ignored
+hold_shared_lock() { # hold_shared_lock <lock_file>
+    local ready="$TMP/lock-ready.${#LOCK_PIDS[@]}"
+    python3 -I -B - "$ready" "$1" <<'PY' &
+import fcntl, os, signal, sys, time
+ready, path = sys.argv[1], sys.argv[2]
+fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(fd, fcntl.LOCK_SH)
+with open(ready, "w", encoding="utf-8") as fh:
+    fh.write("ok\n")
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+while True:
+    time.sleep(60)
+PY
+    LOCK_PIDS+=("$!")
+    local tries=0
+    while [ ! -f "$ready" ] && [ "$tries" -lt 100 ]; do
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+    [ -f "$ready" ] || bad "fixture: shared lock holder did not become ready for $1"
+}
+
+REG_DIR="$TMP/agy-reg"
+mkdir -p "$REG_DIR/presence" \
+    "$REG_DIR/brain/agy-huge/.system_generated/logs" \
+    "$REG_DIR/brain/agy-sib/.system_generated/logs" \
+    "$REG_DIR/brain/agy-u2028/.system_generated/logs" \
+    "$REG_DIR/brain/agy-shlock/.system_generated/logs"
+python3 -I -B - "$REG_DIR/brain" <<'PY'
+import json, os, sys
+brain = sys.argv[1]
+huge = 10 ** 400
+with open(os.path.join(brain, "agy-huge/.system_generated/logs/transcript.jsonl"), "w", encoding="utf-8") as fh:
+    fh.write('{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":5000,"cache_read_tokens":20000,"status":"DONE"}\n')
+    fh.write(f'{{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":{huge},"cache_read_tokens":0,"status":"DONE"}}\n')
+with open(os.path.join(brain, "agy-sib/.system_generated/logs/transcript.jsonl"), "w", encoding="utf-8") as fh:
+    fh.write('{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":2000,"cache_read_tokens":10000,"status":"DONE"}\n')
+with open(os.path.join(brain, "agy-u2028/.system_generated/logs/transcript.jsonl"), "wb") as fh:
+    line = json.dumps({
+        "type": "PLANNER_RESPONSE",
+        "model": "gemini-3-pro",
+        "content": "line1\u2028line2",
+        "input_tokens": 33000,
+        "cache_read_tokens": 7000,
+        "status": "DONE",
+    }, ensure_ascii=False)
+    fh.write((line + "\n").encode("utf-8"))
+with open(os.path.join(brain, "agy-shlock/.system_generated/logs/transcript.jsonl"), "w", encoding="utf-8") as fh:
+    fh.write('{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":99000,"cache_read_tokens":0,"status":"DONE"}\n')
+PY
+hold_lock "$REG_DIR/presence/agy-huge.lock"
+hold_lock "$REG_DIR/presence/agy-sib.lock"
+hold_lock "$REG_DIR/presence/agy-u2028.lock"
+hold_shared_lock "$REG_DIR/presence/agy-shlock.lock"
+
+json=$(SYG_AGY_PRESENCE_DIR="$REG_DIR/presence" SYG_AGY_BRAIN_DIR="$REG_DIR/brain" SYG_AGY_SUMMARIES_DB="$TMP/no-reg.db" "$BIN/session-context" --json 2>"$TMP/reg.err"); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$TMP/reg.err" ] \
+    && jq -e '(.[] | select(.sessionId == "agy-huge")) | .tokens == 25000' <<< "$json" >/dev/null \
+    && jq -e '(.[] | select(.sessionId == "agy-sib")) | .tokens == 12000' <<< "$json" >/dev/null \
+    && ok "agy huge int (10**400) skipped without crashing or dropping sibling session" || bad "agy huge int: rc $rc, err '$(cat "$TMP/reg.err")', json $json"
+jq -e '(.[] | select(.sessionId == "agy-u2028")) | .tokens == 40000' <<< "$json" >/dev/null \
+    && ok "agy U+2028 inside JSON string parses cleanly without splitting line" || bad "agy u2028: $json"
+jq -e 'all(.[]; .sessionId != "agy-shlock")' <<< "$json" >/dev/null \
+    && ok "agy shared LOCK_SH lock is not listed as a live session" || bad "agy shared lock: $json"
 
 [ $fail = 0 ] && echo "all ok" || echo "FAILURES above"
 exit $fail

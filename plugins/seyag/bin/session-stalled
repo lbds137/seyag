@@ -1,19 +1,38 @@
 #!/usr/bin/env bash
 # session-stalled: list sessions whose last real transcript entry is an API error
 # (rate limit, overloaded, ...), i.e. stuck after a failed call rather than idle.
-# Usage: session-stalled [--due]               check every live agent (claude agents --json)
-#        session-stalled [--due] --file F [N]  check one transcript (tests); N names it
+# Usage: session-stalled [--due]               check every live agent (Claude + Antigravity agy)
+#        session-stalled [--due] --file F [N]  check one transcript (Claude or agy); N names it
 # Prints "NAME stalled Nm ERRKIND" per stalled session; silent when none. Exit 1 if any.
 # When the error names its quota reset, the line adds "reset HH:MM (in Nm)" or
-# "reset HH:MM (passed Nm ago)", in local time. Two shapes are read:
-#   z.ai:      "... Your limit will reset at 2026-10-09 15:52:12" — z.ai stamps UTC+8
-#              (checked against the 429's request-id stamp); SYG_STALLED_ZAI_TZ overrides
-#              the zone (default Asia/Shanghai).
-#   Anthropic: "... resets 9pm (America/New_York)" / "resets 10:30pm (...)" — the first
-#              such wall-clock time after the error, in the zone it names.
+# "reset HH:MM (passed Nm ago)", in local time. Three shapes are read:
+#   z.ai:        "... Your limit will reset at 2026-10-09 15:52:12" — z.ai stamps UTC+8
+#                (checked against the 429's request-id stamp); SYG_STALLED_ZAI_TZ overrides
+#                the zone (default Asia/Shanghai).
+#   Anthropic:   "... resets 9pm (America/New_York)" / "resets 10:30pm (...)" — the first
+#                such wall-clock time after the error, in the zone it names.
+#   Antigravity: "... Resets in 44m54s" / "Resets in 2h5m10s" / "Resets in 1d2h" — relative
+#                compact duration added to the error timestamp.
+# Live Antigravity (agy) sessions are discovered from held presence locks under
+# SYG_AGY_PRESENCE_DIR (default ${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/presence),
+# reading transcripts from SYG_AGY_BRAIN_DIR and workspace/child metadata from SYG_AGY_SUMMARIES_DB.
+# Set SYG_AGY_PRESENCE_DIR=off or SYG_AGY_BRAIN_DIR=off to disable; setting CLAUDE_PROJECTS_DIR or
+# CLAUDE_CONFIG_DIR without a caller SYG_AGY_* / ANTIGRAVITY_APP_DATA_DIR also skips agy discovery.
 # --due prints only the stalled sessions to resume now: reset passed, no reset
 # named, or an unparsed reset on an error at least 7 days old. A future reset is hidden.
 set -euo pipefail
+
+# Capture caller-set env BEFORE config.toml loads so hermetic Claude runs never
+# pull host agy sessions from a machine-level config.toml.
+_caller_agy_explicit=""
+if [ -n "${SYG_AGY_PRESENCE_DIR:-}" ] || [ -n "${SYG_AGY_BRAIN_DIR:-}" ] \
+    || [ -n "${SYG_AGY_SUMMARIES_DB:-}" ] || [ -n "${ANTIGRAVITY_APP_DATA_DIR:-}" ]; then
+    _caller_agy_explicit=1
+fi
+_caller_claude_isolated=""
+if [ -n "${CLAUDE_PROJECTS_DIR:-}" ] || [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+    _caller_claude_isolated=1
+fi
 
 # Optional config files (the config.toml loader) fill in knobs the environment
 # left unset before any knob below is read; the environment still wins.
@@ -29,16 +48,21 @@ usage() {
 session-stalled: list sessions whose last real transcript entry is an API error
 (rate limit, overloaded, ...), i.e. stuck after a failed call rather than idle.
 
-Usage: session-stalled [--due]               check every live agent (claude agents --json)
-       session-stalled [--due] --file F [N]  check one transcript (tests); N names it
+Usage: session-stalled [--due]               check every live agent (Claude + Antigravity agy)
+       session-stalled [--due] --file F [N]  check one transcript (Claude or agy); N names it
 
 Prints "NAME stalled Nm ERRKIND" per stalled session; silent when none. Exit 1 if any.
 When the error names its quota reset, the line adds "reset HH:MM (in Nm)" or
-"reset HH:MM (passed Nm ago)", in local time. Two shapes are read:
-  z.ai:      "... Your limit will reset at 2026-10-09 15:52:12" -- z.ai stamps UTC+8
-             (SYG_STALLED_ZAI_TZ overrides the zone, default Asia/Shanghai).
-  Anthropic: "... resets 9pm (America/New_York)" -- the first such wall-clock time after the
-             error, in the zone it names.
+"reset HH:MM (passed Nm ago)", in local time. Three shapes are read:
+  z.ai:        "... Your limit will reset at 2026-10-09 15:52:12" -- z.ai stamps UTC+8
+               (SYG_STALLED_ZAI_TZ overrides the zone, default Asia/Shanghai).
+  Anthropic:   "... resets 9pm (America/New_York)" -- the first such wall-clock time after the
+               error, in the zone it names.
+  Antigravity: "... Resets in 44m54s" / "Resets in 2h5m10s" -- compact relative duration from
+               the error timestamp.
+Live Antigravity (agy) discovery reads SYG_AGY_PRESENCE_DIR, SYG_AGY_BRAIN_DIR, and
+SYG_AGY_SUMMARIES_DB (off disables; skipped when CLAUDE_PROJECTS_DIR or CLAUDE_CONFIG_DIR is set
+without a caller SYG_AGY_* / ANTIGRAVITY_APP_DATA_DIR).
 --due prints only the stalled sessions to resume now: reset passed, no reset named, or an
 unparsed reset on an error at least 7 days old. A future reset is hidden.
 EOF
@@ -77,6 +101,8 @@ try:
         now = now.astimezone(datetime.timezone.utc)
     else:
         now = datetime.datetime.now(datetime.timezone.utc)
+    CLAUDE_TYPES = ("assistant", "user")
+    AGY_TYPES = ("USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "ERROR_MESSAGE", "CHECKPOINT")
     last = None
     with open(path, errors="replace") as fh:
         for line in fh:
@@ -84,29 +110,63 @@ try:
                 d = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(d, dict) and d.get("type") in ("assistant", "user"):
-                last = d
-    if not (last and last.get("isApiErrorMessage")):
+            if isinstance(d, dict):
+                t = d.get("type")
+                if t in CLAUDE_TYPES or t in AGY_TYPES:
+                    last = d
+    if not last:
         sys.exit(0)
-    raw_ts = last.get("timestamp")
+    last_type = last.get("type")
+    is_agy = last_type in AGY_TYPES
+    if is_agy:
+        if not (last_type == "ERROR_MESSAGE" or (last_type == "PLANNER_RESPONSE" and last.get("status") == "ERROR")):
+            sys.exit(0)
+    elif not last.get("isApiErrorMessage"):
+        sys.exit(0)
+
+    raw_ts = last.get("created_at") if is_agy else last.get("timestamp")
     try:  # an unreadable stamp still leaves a stalled session: report it with an unknown age
-        ts = datetime.datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+        ts_str = re.sub(r"(\.\d{6})\d+", r"\1", raw_ts) if is_agy else raw_ts
+        ts = datetime.datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
         if ts.tzinfo is None or ts.tzinfo.utcoffset(ts) is None:
             ts = None
         else:
             ts = ts.astimezone(datetime.timezone.utc)
     except (AttributeError, ValueError, TypeError, OverflowError):
         ts = None
-    msg = last.get("message")
-    content = msg.get("content") if isinstance(msg, dict) else None
-    if isinstance(content, list):
-        text = " ".join(
-            c if isinstance(c, str) else str(c.get("text") or "")
-            for c in content
-            if isinstance(c, (dict, str))
-        )
+
+    if is_agy:
+        text = " ".join(v for v in (last.get("error"), last.get("content")) if isinstance(v, str) and v)
     else:
-        text = str(content or "")
+        msg = last.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(content, list):
+            text = " ".join(
+                c if isinstance(c, str) else str(c.get("text") or "")
+                for c in content
+                if isinstance(c, (dict, str))
+            )
+        else:
+            text = str(content or "")
+
+    def classify_agy_error(err_text):
+        if re.search(r"\b429\b|resource_?exhausted|quota|rate[ _-]?limit", err_text, re.I):
+            return "rate_limit"
+        if re.search(r"\b503\b|unavailable|overloaded", err_text, re.I):
+            return "overloaded"
+        if re.search(r"\b(?:500|502|504)\b|\binternal\b|deadline_?exceeded", err_text, re.I):
+            return "server_error"
+        if re.search(r"content safety|safety filters|prohibited use", err_text, re.I):
+            return "safety_block"
+        if re.search(r"output token limit", err_text, re.I):
+            return "output_limit"
+        if re.search(
+            r"unexpected eof|connection reset|use of closed network|stream reading error|stream was interrupted|timeout",
+            err_text,
+            re.I,
+        ):
+            return "stream_error"
+        return "api_error"
 
     def reset_time():
         m = re.search(r"reset at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", text)
@@ -145,6 +205,22 @@ try:
                 for u in instants(d.year, d.month, d.day, hour, minute, zone):
                     if u >= ts_utc:
                         return u.astimezone()
+        m = re.search(
+            r"\bresets?\s+in\s+(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?![A-Za-z0-9]|\s+\d+\s*(?:[dhms]\b|days?|hours?|hrs?|mins?|minutes?|secs?|seconds?))",
+            text,
+            re.I,
+        )
+        if m and ts is not None and any(m.groups()):
+            try:
+                delta = datetime.timedelta(
+                    days=int(m.group(1) or 0),
+                    hours=int(m.group(2) or 0),
+                    minutes=int(m.group(3) or 0),
+                    seconds=int(m.group(4) or 0),
+                )
+                return (ts + delta).astimezone()
+            except OverflowError:
+                return None
         return None
 
     def instants(y, mon, day, hour, minute, zone):
@@ -164,7 +240,7 @@ try:
     if os.environ.get("DUE") == "1" and (reset > now if reset is not None else unparsed_fresh):
         sys.exit(0)
     mins = f"{int((now - ts).total_seconds() // 60)}m" if ts is not None else "?m"
-    err = last.get("error") or "api_error"
+    err = classify_agy_error(text) if is_agy else (last.get("error") or "api_error")
     line = f"{name} stalled {mins} {err}"
     if reset is not None:
         secs = (reset - now).total_seconds()
@@ -184,8 +260,21 @@ if [ -n "$file" ]; then
   exit $?
 fi
 
-raw=$(claude agents --json) || { echo "session-stalled: claude agents --json failed" >&2; exit 2; }
-agents=$(python3 -I -B -c '
+app_data="${ANTIGRAVITY_APP_DATA_DIR:-$HOME/.gemini/antigravity-cli}"
+agy_presence_dir="${SYG_AGY_PRESENCE_DIR:-$app_data/presence}"
+agy_brain_dir="${SYG_AGY_BRAIN_DIR:-$app_data/brain}"
+agy_summaries_db="${SYG_AGY_SUMMARIES_DB:-$app_data/conversation_summaries.db}"
+agy_enabled=1
+if [ "$agy_presence_dir" = "off" ] || [ "$agy_brain_dir" = "off" ]; then
+  agy_enabled=0
+elif [ -n "$_caller_claude_isolated" ] && [ -z "$_caller_agy_explicit" ]; then
+  agy_enabled=0
+fi
+
+agents=""
+if command -v claude >/dev/null 2>&1; then
+  raw=$(claude agents --json) || { echo "session-stalled: claude agents --json failed" >&2; exit 2; }
+  agents=$(python3 -I -B -c '
 import sys, json
 try:
     d = json.load(sys.stdin)
@@ -202,6 +291,12 @@ try:
 except Exception as e:
     sys.exit(f"session-stalled: invalid claude agents --json output: {e}")
 ' <<< "$raw") || exit 2
+elif [ "$agy_enabled" = 1 ] && [ -d "$agy_presence_dir" ] && [ -r "$agy_presence_dir" ] && [ -x "$agy_presence_dir" ]; then
+  agents=""
+else
+  echo "session-stalled: claude agents --json failed" >&2
+  exit 2
+fi
 
 rc=0
 if [ -n "$agents" ]; then
@@ -234,5 +329,376 @@ if [ -n "$agents" ]; then
       fi
     fi
   done <<< "$agents"
+fi
+
+if [ "$agy_enabled" = 1 ]; then
+  agy_status=0
+  agy_agents=$(python3 -I -B - "$agy_presence_dir" "$agy_summaries_db" <<'PY'
+import fcntl
+import json
+import os
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+from pathlib import Path
+
+presence_dir, summaries_db = sys.argv[1:3]
+CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+HEADLESS_SUBCMDS = {
+    "usage", "models", "agents", "agent", "conversations", "mcp",
+    "plugin", "plugins", "acp", "help", "update", "install",
+    "changelog", "remote-control", "mic-serve",
+}
+VALUE_FLAGS = {
+    "--add-dir", "--agent", "--conversation", "-r", "--resume", "--effort",
+    "-i", "--prompt-interactive", "--input-format", "--json-schema",
+    "--log-file", "--mode", "--model", "--output-format", "--print-timeout",
+    "--project", "--settings",
+}
+_folder_cache = {}
+
+
+def load_proc_locks():
+    locks = {}
+    try:
+        with open("/proc/locks", "r", encoding="utf-8", errors="replace") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    if not raw.strip():
+        return None
+    for line in raw.splitlines():
+        parts = line.split()
+        if len(parts) >= 6 and parts[1] == "FLOCK" and parts[3] == "WRITE":
+            try:
+                pid = int(parts[4], 10)
+                maj_s, min_s, ino_s = parts[5].split(":")
+                dev = os.makedev(int(maj_s, 16), int(min_s, 16))
+                ino = int(ino_s, 10)
+                locks[(dev, ino)] = pid
+            except (ValueError, OSError):
+                continue
+    return locks
+
+
+def inspect_proc(pid):
+    if pid is None:
+        return False, False
+    argv = []
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+        if raw:
+            argv = [p.decode("utf-8", errors="replace") for p in raw.split(b"\x00")]
+            if argv and argv[-1] == "":
+                argv.pop()
+    except OSError:
+        pass
+    exe_base = ""
+    try:
+        exe = os.readlink(f"/proc/{pid}/exe")
+        if exe.endswith(" (deleted)"):
+            exe = exe[:-10]
+        exe_base = os.path.basename(exe)
+    except OSError:
+        pass
+    argv0_base = os.path.basename(argv[0]) if argv else ""
+    is_agy = argv0_base in ("agy", "antigravity") or exe_base in ("agy", "antigravity")
+    if not is_agy:
+        return False, False
+    args = argv[1:]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            break
+        if a in ("-p", "--print", "--prompt") or a.startswith("--prompt=") or a.startswith("--print="):
+            return True, True
+        if a in VALUE_FLAGS:
+            i += 2
+            continue
+        if a.startswith("-"):
+            i += 1
+            continue
+        return True, a in HEADLESS_SUBCMDS
+    return True, False
+
+
+def open_agy_db(db_path):
+    try:
+        p = Path(db_path).resolve()
+    except OSError:
+        return None, None
+    if not p.is_file():
+        return None, None
+    wal = Path(str(p) + "-wal")
+    shm = Path(str(p) + "-shm")
+    if wal.exists() and shm.exists():
+        return sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=2.0), None
+    if wal.exists():
+        try:
+            wal_size = wal.stat().st_size
+        except OSError:
+            wal_size = 0
+        if wal_size > 0:
+            tmp = tempfile.TemporaryDirectory()
+            try:
+                dst = os.path.join(tmp.name, p.name)
+                shutil.copyfile(p, dst)
+                shutil.copyfile(wal, dst + "-wal")
+                return sqlite3.connect(dst, timeout=2.0), tmp
+            except BaseException:
+                tmp.cleanup()
+                raise
+    return sqlite3.connect(p.as_uri() + "?immutable=1", uri=True, timeout=2.0), None
+
+
+def cwd_of_uris(raw_uris):
+    if not raw_uris:
+        return ""
+    uris = raw_uris
+    if isinstance(raw_uris, str):
+        try:
+            uris = json.loads(raw_uris)
+        except ValueError:
+            return ""
+    if not isinstance(uris, list):
+        return ""
+    fallback_git = ""
+    for item in uris:
+        if not isinstance(item, str) or not item:
+            continue
+        if item.startswith("file://"):
+            try:
+                parsed = urllib.parse.urlparse(item)
+            except ValueError:
+                continue
+            if parsed.netloc not in ("", "localhost"):
+                continue
+            path = urllib.parse.unquote(parsed.path)
+        elif item.startswith("/"):
+            path = item
+        else:
+            continue
+        norm = path.rstrip("/")
+        if not norm:
+            continue
+        if norm.endswith("/.git"):
+            if not fallback_git:
+                fallback_git = os.path.dirname(norm)
+        else:
+            return norm
+    return fallback_git
+
+
+def folder_of(cwd):
+    if not cwd:
+        return ""
+    if cwd in _folder_cache:
+        return _folder_cache[cwd]
+    stripped = re.sub(r"/\.claude/worktrees/[^/]+/?$", "", cwd)
+    result = None
+    if os.path.isdir(cwd):
+        try:
+            res = subprocess.run(
+                ["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+            )
+            if res.returncode == 0:
+                common = res.stdout.strip().rstrip("/")
+                if common and os.path.basename(common) == ".git":
+                    result = os.path.basename(os.path.dirname(common))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if result is None:
+        result = os.path.basename(stripped.rstrip("/"))
+    _folder_cache[cwd] = result
+    return result
+
+
+if not os.path.lexists(presence_dir):
+    sys.exit(0)
+if not (os.path.isdir(presence_dir) and os.access(presence_dir, os.R_OK | os.X_OK)):
+    print(f"session-stalled: {presence_dir} is unreadable", file=sys.stderr)
+    sys.exit(2)
+
+try:
+    names = sorted(os.listdir(presence_dir))
+except OSError:
+    print(f"session-stalled: {presence_dir} is unreadable", file=sys.stderr)
+    sys.exit(2)
+
+proc_locks = load_proc_locks()
+live_locks = []
+for name in names:
+    if not name.endswith(".lock"):
+        continue
+    cid = name[:-5]
+    if not CID_RE.fullmatch(cid):
+        continue
+    lock_path = os.path.join(presence_dir, name)
+    try:
+        st = os.stat(lock_path)
+    except OSError:
+        continue
+    if not stat.S_ISREG(st.st_mode):
+        continue
+    pid = None
+    held = False
+    if proc_locks is not None:
+        key = (st.st_dev, st.st_ino)
+        if key in proc_locks:
+            held = True
+            pid = proc_locks[key]
+    else:
+        try:
+            fd = os.open(lock_path, os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            held = True
+        except OSError:
+            held = False
+        else:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            held = False
+        finally:
+            os.close(fd)
+    if not held:
+        continue
+    is_agy, is_headless = inspect_proc(pid)
+    if is_headless:
+        continue
+    live_locks.append((cid, pid, is_agy))
+
+if not live_locks:
+    sys.exit(0)
+
+child_ids = set()
+db_rows = {}
+con, tmp_dir = (None, None)
+try:
+    con, tmp_dir = open_agy_db(summaries_db)
+except (sqlite3.Error, OSError):
+    con, tmp_dir = None, None
+
+if con is not None:
+    try:
+        cids = [cid for cid, _, _ in live_locks]
+        try:
+            for i in range(0, len(cids), 500):
+                chunk = cids[i:i + 500]
+                ph = ",".join("?" for _ in chunk)
+                for r in con.execute(
+                    f"SELECT conversation_id FROM conversation_parents WHERE conversation_id IN ({ph})",
+                    chunk,
+                ):
+                    if isinstance(r[0], str) and r[0]:
+                        child_ids.add(r[0])
+        except sqlite3.Error:
+            pass
+        try:
+            cols = {r[1] for r in con.execute("PRAGMA table_info(conversation_summaries)")}
+            if "conversation_id" in cols:
+                wanted = [
+                    c for c in ("conversation_id", "workspace_uris", "status", "parent_conversation_id", "nesting_depth", "killed")
+                    if c in cols
+                ]
+                col_sql = ", ".join(wanted)
+                for i in range(0, len(cids), 500):
+                    chunk = cids[i:i + 500]
+                    ph = ",".join("?" for _ in chunk)
+                    for r in con.execute(
+                        f"SELECT {col_sql} FROM conversation_summaries WHERE conversation_id IN ({ph})",
+                        chunk,
+                    ):
+                        row = {c: r[idx] for idx, c in enumerate(wanted)}
+                        rcid = row.get("conversation_id")
+                        if isinstance(rcid, str) and rcid:
+                            db_rows[rcid] = row
+        except sqlite3.Error:
+            pass
+    finally:
+        con.close()
+        if tmp_dir is not None:
+            tmp_dir.cleanup()
+
+summarized_pids = set()
+for cid, pid, _is_agy in live_locks:
+    if pid is None or cid in child_ids or cid not in db_rows:
+        continue
+    row = db_rows[cid]
+    depth = row.get("nesting_depth")
+    depth_num = depth if isinstance(depth, (int, float)) and not isinstance(depth, bool) else 0
+    parent_cid = row.get("parent_conversation_id")
+    parent_str = parent_cid.strip() if isinstance(parent_cid, str) else ""
+    if depth_num == 0 and parent_str == "" and not bool(row.get("killed")):
+        summarized_pids.add(pid)
+
+for cid, pid, is_agy in live_locks:
+    if cid in child_ids:
+        continue
+    if cid in db_rows:
+        row = db_rows[cid]
+        depth = row.get("nesting_depth")
+        depth_num = depth if isinstance(depth, (int, float)) and not isinstance(depth, bool) else 0
+        parent_cid = row.get("parent_conversation_id")
+        parent_str = parent_cid.strip() if isinstance(parent_cid, str) else ""
+        if depth_num > 0 or parent_str != "" or bool(row.get("killed")):
+            continue
+    else:
+        if pid is not None and pid in summarized_pids:
+            continue
+    row = db_rows.get(cid, {})
+    cwd = cwd_of_uris(row.get("workspace_uris"))
+    if not cwd and pid is not None and is_agy:
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            cwd = ""
+    folder = re.sub(r"[\x00-\x1f\x7f]", "_", folder_of(cwd))
+    dname = f"agy:{folder}" if folder else f"agy:{cid[:8]}"
+    print(dname, cid, sep="\037")
+PY
+) || agy_status=$?
+  if [ "$agy_status" -ne 0 ]; then
+    rc=2
+  elif [ -n "$agy_agents" ]; then
+    if [ -e "$agy_brain_dir" ] || [ -L "$agy_brain_dir" ]; then
+      if [ ! -d "$agy_brain_dir" ] || [ ! -r "$agy_brain_dir" ] || [ ! -x "$agy_brain_dir" ]; then
+        echo "session-stalled: $agy_brain_dir is unreadable" >&2
+        rc=2
+      else
+        while IFS=$'\037' read -r name cid; do
+          [ -n "$cid" ] || continue
+          tpath="$agy_brain_dir/$cid/.system_generated/logs/transcript.jsonl"
+          if [ -e "$tpath" ] || [ -L "$tpath" ]; then
+            if check_file "$name" "$tpath"; then
+              :
+            else
+              s=$?
+              if [ "$s" -eq 1 ]; then
+                [ "$rc" -eq 0 ] && rc=1
+              else
+                rc=2
+              fi
+            fi
+          fi
+        done <<< "$agy_agents"
+      fi
+    fi
+  fi
 fi
 exit $rc
