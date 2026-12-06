@@ -335,6 +335,12 @@ if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "
 else
   bad "startup with SYG_POSTURE_CMD set: expected version line + posture line" "$OUT"
 fi
+runenv clear "$TMP/rules-linked" SYG_POSTURE_CMD="posture-cmd --show"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$POSTURE_LINE")" ]; then
+  ok "clear with SYG_POSTURE_CMD set: version line, then the posture line"
+else
+  bad "clear with SYG_POSTURE_CMD set: expected version line + posture line" "$OUT"
+fi
 runenv compact "$TMP/rules-linked" SYG_POSTURE_CMD="posture-cmd --show"
 if [ "$RC" = 0 ] && valid && grep -q '^POST-COMPACTION RECOVERY' <<<"$(ctx)" \
   && [ "$(ctx | tail -1)" = "$POSTURE_LINE" ]; then

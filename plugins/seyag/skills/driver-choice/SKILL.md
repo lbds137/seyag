@@ -9,7 +9,7 @@ The strongest model burns the shared week fastest, so it is spent only where it 
 
 ## Lanes
 
-Name lanes, not model versions. Inline default split: the strongest reasoning tier drives big-picture, the mid/orchestrator tier drives drains and routine orchestration, and cheap workers + verification gates handle bounded tasks. Machine-local model roles and spend posture come from `SYG_POSTURE_CMD` when SessionStart names one, and week thresholds come from the meter's configuration, not this skill's.
+Name lanes, not model versions. Inline default split: the strongest reasoning tier handles judgment and big-picture orchestration, the mid/orchestrator tier drives drains and routine orchestration (and work where cheap fails), and cheap workers + verification gates handle bounded tasks. Machine-local model roles and spend posture come from `SYG_POSTURE_CMD` when SessionStart names one, and week thresholds come from the meter's configuration, not this skill's.
 
 | Lane | Work class | Examples |
 |---|---|---|
@@ -22,7 +22,7 @@ Ambiguous class → the lane you are already in. Half design, half drain → spl
 
 ## The meter
 
-The plan meter (`claude-usage` on Claude lanes, or the meter `SYG_POSTURE_CMD` points at) prints the weekly usage. Read it before the recommendation; never quote an old reading. The posture check (`claude-usage --posture` on Claude lanes, or `SYG_POSTURE_CMD`) prints the configured wind-down and stop thresholds beside the week's usage; quote them from it, never from memory. Default LARGE-unit hold: at or past wind-down, hold LARGE multi-hour/multi-PR units for a fresh week unless the owner opts in or `SYG_POSTURE_CMD` sets a different threshold.
+The plan meter (`claude-usage` on Claude lanes, or the meter named in `SYG_POSTURE_CMD`'s output) prints the weekly usage. Read it before the recommendation; never quote an old reading. The posture check (`claude-usage --posture` on Claude lanes, or `SYG_POSTURE_CMD`) prints the configured wind-down and stop thresholds beside the week's usage; quote them from it, never from memory. Default LARGE-unit hold: at or past wind-down, hold LARGE multi-hour/multi-PR units for a fresh week unless the owner opts in or the posture `SYG_POSTURE_CMD` prints gives a different threshold.
 
 1. **Drain units** always go to the orchestrator lane (recommend a switch if you are the big-picture driver).
 2. **A big-picture unit** goes to the big-picture lane only when the orchestrator lane would do it clearly worse, and the recommendation names why. Otherwise it goes to the orchestrator.
