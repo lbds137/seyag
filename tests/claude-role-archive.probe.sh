@@ -535,11 +535,11 @@ rm "$roles/ctx.md" "$roles/alpha.md"
 printf -- '---\nrole: "Route role"\nstatus: "idle"\n---\n' > "$roles/route.md"
 "$CR" --set route=any-well-shaped-name --file "$roles/route.md" && grep -q 'route: "any-well-shaped-name"' "$roles/route.md" \
   && ok "route: SYG_ROUTE_SHOW_CMD unset accepts a well-shaped name" || bad "route unset: $(cat "$roles/route.md")"
-printf '#!/bin/bash\necho "x: nope $1" >&2\nexit 1\n' > "$home/show-fail"; chmod +x "$home/show-fail"
+printf '#!/usr/bin/env bash\necho "x: nope $1" >&2\nexit 1\n' > "$home/show-fail"; chmod +x "$home/show-fail"
 err=$(SYG_ROUTE_SHOW_CMD="$home/show-fail" "$CR" --set route=preset-q --file "$roles/route.md" 2>&1); rc=$?
 [ $rc = 2 ] && grep -qF "route 'preset-q' refused: nope preset-q" <<< "$err" && grep -q 'route: "any-well-shaped-name"' "$roles/route.md" \
   && ok "route: a failing SYG_ROUTE_SHOW_CMD refuses with its message (leading 'x: ' dropped), file untouched" || bad "route show fail: rc=$rc $err"
-printf '#!/bin/bash\nexit 0\n' > "$home/show-ok"; chmod +x "$home/show-ok"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$home/show-ok"; chmod +x "$home/show-ok"
 SYG_ROUTE_SHOW_CMD="$home/show-ok" "$CR" --set route=preset-q --file "$roles/route.md" >/dev/null && grep -q 'route: "preset-q"' "$roles/route.md" \
   && ok "route: a succeeding SYG_ROUTE_SHOW_CMD accepts" || bad "route show ok: $(cat "$roles/route.md")"
 for r in a-api b; do

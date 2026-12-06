@@ -286,8 +286,9 @@ IFS= read -r -d '' DEFAULT_PREAMBLE <<'EOF'
 EOF
 
 # preamble <file>: the instruction block. The template is SYG_ROLE_PREAMBLE_FILE's content, else the
-# built-in text; {role} (the file's role field), {path}, {needs} and {in_person} are replaced in ONE
-# literal pass (python, never bash ${t//pat/$v}: bash 5.2 expands & in the replacement).
+# built-in text; {role} (the file's role field), {path} (normalized to an absolute path, preserving
+# logical $PWD when it matches `.`, so relative --file measurements match SessionStart), {needs} and
+# {in_person} are replaced in ONE literal pass (python, never bash ${t//pat/$v}: bash 5.2 expands &).
 preamble() {
     local f=$1 tpl=$DEFAULT_PREAMBLE role=""
     [ -f "$f" ] && role=$(field "$f" role)
@@ -299,8 +300,17 @@ preamble() {
         fi
     fi
     printf '%s' "$tpl" | python3 -I -B -c '
-import re, sys
+import os, re, sys
 v = dict(zip(("role", "path", "needs", "in_person"), sys.argv[1:5]))
+p = v["path"]
+if not os.path.isabs(p):
+    pwd = os.environ.get("PWD", "")
+    try:
+        base = pwd if os.path.isabs(pwd) and os.path.samefile(pwd, ".") else os.getcwd()
+    except OSError:
+        base = os.getcwd()
+    p = os.path.join(base, p)
+v["path"] = os.path.normpath(p)
 t = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
 t = re.sub(r"\{(role|path|needs|in_person)\}", lambda m: v[m[1]], t)
 sys.stdout.buffer.write(t.encode("utf-8", "surrogateescape"))' "$role" "$f" "$NEEDS_SEC" "$INPERSON_SEC"
@@ -383,12 +393,16 @@ case "${1:-}" in
         for f in "$ROLES"/*.md; do
             case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
             # gawk treats an unopenable file as fatal and would drop every later row with exit 0;
-            # skip it here with a note, as the per-file loop did, so callers still see the rest.
+            # skip it here with a note (and again inside awk on a check-to-open race) so callers
+            # still see the rest. Prefix relative paths with ./ so awk can never parse name=value.
             if [ ! -f "$f" ] || [ ! -r "$f" ]; then
                 echo "claude-role: skipping $f: not a readable file" >&2
                 continue
             fi
-            files+=("$f")
+            case "$f" in
+                /*|./*) files+=("$f") ;;
+                *)      files+=("./$f") ;;
+            esac
         done
         [ "${#files[@]}" -gt 0 ] || exit 0   # awk with no file arguments would read stdin and hang
         awk "$FIELD_AWK_LIB"'
@@ -401,17 +415,34 @@ case "${1:-}" in
                 p = strip_flat(v_parked); y = strip_flat(v_privacy); t = strip_flat(v_route)
                 printf "%s\t%s\t%s\t%s\t%s\n", name, r, p, y, t
             }
-            FNR == 1 { emit(); cur = FILENAME; v_role = v_parked = v_privacy = v_route = ""
-                       g_role = g_parked = g_privacy = g_route = 0; front = 0 }
-            { sub(/\r$/, "") }
-            front == 0 { if ($0 == "---") front = 1; else { front = 2; nextfile }; next }
-            $0 == "---" { front = 2; nextfile }
-            { line = $0; sub(/^[ \t]+/, "", line)
-              if (!g_role && index(line, "role:") == 1) { g_role = 1; sub(/^[^:]*: */, "", line); v_role = fm_value(line) }
-              else if (!g_parked && index(line, "parked:") == 1) { g_parked = 1; sub(/^[^:]*: */, "", line); v_parked = fm_value(line) }
-              else if (!g_privacy && index(line, "privacy:") == 1) { g_privacy = 1; sub(/^[^:]*: */, "", line); v_privacy = fm_value(line) }
-              else if (!g_route && index(line, "route:") == 1) { g_route = 1; sub(/^[^:]*: */, "", line); v_route = fm_value(line) } }
-            END { emit() }
+            BEGIN {
+                for (i = 1; i < ARGC; i++) {
+                    cur = ARGV[i]
+                    v_role = v_parked = v_privacy = v_route = ""
+                    g_role = g_parked = g_privacy = g_route = 0
+                    front = 0
+                    while ((rc = (getline line < cur)) > 0) {
+                        sub(/\r$/, "", line)
+                        if (front == 0) {
+                            if (line == "---") { front = 1; continue }
+                            break
+                        }
+                        if (line == "---") { front = 2; break }
+                        sub(/^[ \t]+/, "", line)
+                        if (!g_role && index(line, "role:") == 1) { g_role = 1; sub(/^[^:]*: */, "", line); v_role = fm_value(line) }
+                        else if (!g_parked && index(line, "parked:") == 1) { g_parked = 1; sub(/^[^:]*: */, "", line); v_parked = fm_value(line) }
+                        else if (!g_privacy && index(line, "privacy:") == 1) { g_privacy = 1; sub(/^[^:]*: */, "", line); v_privacy = fm_value(line) }
+                        else if (!g_route && index(line, "route:") == 1) { g_route = 1; sub(/^[^:]*: */, "", line); v_route = fm_value(line) }
+                    }
+                    close(cur)
+                    if (rc < 0) {
+                        print "claude-role: skipping " cur ": not a readable file" > "/dev/stderr"
+                        continue
+                    }
+                    emit()
+                }
+                exit 0
+            }
         ' "${files[@]}"
         exit 0 ;;
     --path)

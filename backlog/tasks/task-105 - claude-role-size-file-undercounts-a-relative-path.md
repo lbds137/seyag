@@ -1,9 +1,10 @@
 ---
 id: TASK-105
 title: 'claude-role --size --file undercounts a relative path'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-22T23:20:00Z'
+updated_date: '2026-12-06T10:44:12Z'
 labels:
   - bin
   - peer-ask
@@ -23,3 +24,8 @@ Probe: relative and absolute `--file` on the same file report equal sizes.
 
 Note: `claude-role` lives in this repo at `plugins/seyag/bin/claude-role`, so the fix lands here.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+- Normalized `{path}` to an absolute path inside `preamble()` in `plugins/seyag/bin/claude-role` (preserving logical symlink `$PWD` when `os.path.samefile(pwd, ".")` holds, falling back to `os.getcwd()`, then `os.path.normpath`), fixing `--size --file <rel>` and write verbs (`--set`, `--stamp`, `--note`, etc.) with zero extra forks while keeping missing-file errors showing the caller's path.
+- Added probe coverage in `tests/claude-role.probe.sh` verifying bare and unnormalized relative `--size --file` and relative `--set --file` match absolute `--size --file`.
