@@ -34,10 +34,22 @@
 # entry): no turn has measured the new context yet, but the gate blocks either
 # way, so the instruction is rendered from the armed marker's stored TOTAL.
 #
+# Non-interactive / headless sessions (CLAUDE_CODE_ENTRYPOINT=sdk-* or
+# SYG_ROLE_HEADLESS=1) drain stdin and exit 0 immediately (suppressing both
+# soft and hard tiers, with no state markers created).
+#
 # Fail-open everywhere: no jq, no transcript, unreadable tail, non-numeric
 # total — silent exit 0. A reminder hook must never block a prompt.
 
 set -uo pipefail
+
+# Non-interactive / headless sessions have no human watching to act on a
+# context pick or handoff prompt. Drain stdin to avoid SIGPIPE and exit 0
+# before creating state markers (suppresses both soft and hard tiers).
+if [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == sdk-* ]] || [ "${SYG_ROLE_HEADLESS:-}" = 1 ]; then
+    IFS= read -r -d '' _ || true
+    exit 0
+fi
 
 command -v jq >/dev/null 2>&1 || exit 0
 

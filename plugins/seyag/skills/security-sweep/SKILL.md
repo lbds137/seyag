@@ -43,4 +43,4 @@ Dependabot and secret-scanning alerts are never moved copies. To dismiss a moved
 ## 4. SessionStart opt-in wiring
 
 - In Claude Code, set `SYG_SECURITY_SWEEP=1` (cwd repo) or `SYG_SECURITY_SWEEP_REPOS="owner/a owner/b"` in `.claude/settings.json` under `env` so its `SessionStart` hook runs `security-sweep --session-line --cap 2` on `startup` and `clear` (a built-in 2 s cap, no `timeout` binary needed; on timeout a background `--warm-cache` run is detached; silent when clean or on error). In another harness, set those variables in the hook's environment and register the command on its startup hook.
-- `SYG_DISABLE=security` switches the SessionStart sweep off (and headless `sdk-*` runs skip `security` automatically).
+- `SYG_DISABLE=security` switches the SessionStart sweep off (and headless runs — `CLAUDE_CODE_ENTRYPOINT=sdk-*` or `SYG_ROLE_HEADLESS=1` — skip `security` automatically).

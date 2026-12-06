@@ -21,6 +21,7 @@ GATE="$REPO/plugins/seyag/hooks/context-block-gate.sh"
 # The defaults are pinned below; an ambient override must not skew them.
 unset SYG_CONTEXT_THRESHOLD SYG_CONTEXT_THRESHOLD_FABLE SYG_CONTEXT_COOLDOWN_MIN
 unset SYG_CONTEXT_BLOCK SYG_CONTEXT_BLOCK_CMDS SYG_CONTEXT_BLOCK_PATHS SYG_STATE_DIR
+unset CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
 
 command -v jq >/dev/null 2>&1 || {
     echo "FATAL: jq is required — the hooks parse their stdin payloads with it" >&2
@@ -368,5 +369,33 @@ SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK
 assert_silent_stdout "e2e: after one handoff write the session runs free (no re-arm)"
 run_gate e2e Bash '{"command": "rm -rf /tmp/probe-fixture"}'
 assert_eq "$RC" 0 "e2e: the gate no longer blocks after the handoff write"
+
+# ---- Case 10: headless sessions suppress the hard tier (silent, no marker) ---
+SYG_ROLE_HEADLESS=1 SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder headless-role "$T3"
+assert_silent_stdout "SYG_ROLE_HEADLESS=1: hard tier stays silent over threshold"
+if [ ! -e "$(armed_file headless-role)" ]; then
+    echo "ok: SYG_ROLE_HEADLESS=1 wrote no armed marker"
+else
+    echo "FAIL: SYG_ROLE_HEADLESS=1 wrote an armed marker"
+    fail=1
+fi
+CLAUDE_CODE_ENTRYPOINT=sdk-cli SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder headless-sdk "$T3"
+assert_silent_stdout "CLAUDE_CODE_ENTRYPOINT=sdk-cli: hard tier stays silent over threshold"
+if [ ! -e "$(armed_file headless-sdk)" ]; then
+    echo "ok: CLAUDE_CODE_ENTRYPOINT=sdk-cli wrote no armed marker"
+else
+    echo "FAIL: CLAUDE_CODE_ENTRYPOINT=sdk-cli wrote an armed marker"
+    fail=1
+fi
+SYG_ROLE_HEADLESS=0 SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder headless-zero "$T3"
+assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST")" \
+    "SYG_ROLE_HEADLESS=0: hard tier arms normally (control)"
+[ -f "$(armed_file headless-zero)" ] && echo "ok: SYG_ROLE_HEADLESS=0 created the armed marker" || {
+    echo "FAIL: SYG_ROLE_HEADLESS=0 did not create the armed marker"
+    fail=1
+}
 
 exit $fail

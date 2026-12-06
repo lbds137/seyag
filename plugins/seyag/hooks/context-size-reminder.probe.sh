@@ -24,6 +24,7 @@ HOOK="$SCRIPT_DIR/context-size-reminder.sh"
 # The defaults are pinned below; an ambient override must not skew them.
 unset SYG_CONTEXT_THRESHOLD SYG_CONTEXT_THRESHOLD_FABLE SYG_CONTEXT_COOLDOWN_MIN
 unset SYG_CONTEXT_BLOCK SYG_CONTEXT_BLOCK_CMDS SYG_CONTEXT_BLOCK_PATHS SYG_STATE_DIR
+unset CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
 
 command -v jq >/dev/null 2>&1 || {
     echo "FATAL: jq is required — the hook parses its stdin envelope with it" >&2
@@ -288,5 +289,26 @@ T="$TMPDIR_PROBE/fablelast.jsonl"
 { user_line; model_line claude-fable-5-1 250000; user_line; model_line claude-opus-5-5 250000; } >"$T"
 run_hook fablelast "$T"
 assert_silent "an earlier Fable entry does not pick the threshold; the last (Opus) one does"
+
+# ---- Case 18: headless sessions stay silent and create no stamp --------------
+T="$TMPDIR_PROBE/headless.jsonl"
+{
+    user_line
+    assistant_line 1 600000 0
+} >"$T"
+CLAUDE_CODE_ENTRYPOINT=sdk-cli run_hook headless-sdk "$T"
+assert_silent "CLAUDE_CODE_ENTRYPOINT=sdk-cli stays silent above threshold"
+[ ! -e "$(stamp_file headless-sdk)" ] && echo "ok: sdk-cli created no throttle stamp" || {
+    echo "FAIL: sdk-cli created a throttle stamp"
+    fail=1
+}
+SYG_ROLE_HEADLESS=1 run_hook headless-role "$T"
+assert_silent "SYG_ROLE_HEADLESS=1 stays silent above threshold"
+[ ! -e "$(stamp_file headless-role)" ] && echo "ok: SYG_ROLE_HEADLESS=1 created no throttle stamp" || {
+    echo "FAIL: SYG_ROLE_HEADLESS=1 created a throttle stamp"
+    fail=1
+}
+SYG_ROLE_HEADLESS=0 run_hook headless-zero "$T"
+assert_fires "SYG_ROLE_HEADLESS=0 fires normally (control)" "~600k tokens"
 
 exit $fail
