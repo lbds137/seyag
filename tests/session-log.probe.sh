@@ -7,8 +7,8 @@ set -uo pipefail
 SL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/seyag/bin/session-log"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # HOME is pinned to $T so cleanup_window reads ~/.claude/settings.json under the temp root (when CLAUDE_CONFIG_DIR is unset), never the runner's real home.
-export TZ=America/New_York HOME="$T" CLAUDE_PROJECTS_DIR="$T/projects" SESSION_LEDGER="$T/ledger.tsv" CLAUDE_SESSION_ARCHIVE="$T/archive" PYTHONDONTWRITEBYTECODE=1
-unset CLAUDE_CONFIG_DIR
+export TZ=America/New_York HOME="$T" CLAUDE_PROJECTS_DIR="$T/projects" SESSION_LEDGER="$T/ledger.tsv" CLAUDE_SESSION_ARCHIVE="$T/archive" PYTHONDONTWRITEBYTECODE=1 SYG_CONFIG=0
+unset CLAUDE_CONFIG_DIR SYG_AGY_BRAIN_DIR SYG_AGY_SUMMARIES_DB ANTIGRAVITY_APP_DATA_DIR XDG_CONFIG_HOME
 # grep's two extra sources (prompt history, mined corpus) are off for every case below except the ones run through xrun, so the final line keeps its two-source-free form.
 export SYG_SESSION_LOG_HISTORY=off SYG_SESSION_LOG_CORPUS=off
 fail=0
@@ -347,6 +347,271 @@ xrun "${P2[@]}" SYG_SESSION_LOG_HISTORY="$T/none.jsonl" SYG_SESSION_LOG_CORPUS="
   && ok "final line: history: not found and corpus: no roots" || bad "final line none: $(tail -1 "$T/out")"
 xrun -- grep --no-history --no-corpus 'fix the parser'; [ "$(tail -1 "$T/out")" = "1 hits in 1 transcripts" ] && ok "final line: today's exact form with both sources excluded" || bad "final line excluded: $(tail -1 "$T/out")"
 xrun -- grep --no-corpus nonexistentzzz; [ "$(tail -1 "$T/out")" = "0 hits in 0 transcripts, 0 history prompts" ] && ok "final line: an enabled source with no hits reports 0" || bad "final line zero: $(tail -1 "$T/out")"
+
+# 3h. Antigravity (agy) transcripts
+AGY_BRAIN="$T/agy-brain"
+AGY_DB="$T/agy-summaries.db"
+AGY_CID1=77771111-1111-4000-8000-000000000011
+AGY_CID2=77772222-2222-4000-8000-000000000022
+AGY_SUB1=77773333-3333-4000-8000-000000000033
+AGY_SUB2=77774444-4444-4000-8000-000000000044
+mkdir -p \
+  "$AGY_BRAIN/$AGY_CID1/.system_generated/logs" \
+  "$AGY_BRAIN/$AGY_CID2/.system_generated/logs" \
+  "$AGY_BRAIN/$AGY_SUB1/.system_generated/logs" \
+  "$AGY_BRAIN/$AGY_SUB2/.system_generated/logs"
+ln -s "$AGY_BRAIN/$AGY_CID1" "$AGY_BRAIN/symlinked-cid"
+
+python3 -I - "$AGY_DB" "$AGY_CID1" "$AGY_CID2" "$AGY_SUB1" "$AGY_SUB2" <<'PY'
+import sqlite3, sys
+db, c1, c2, s1, s2 = sys.argv[1:6]
+con = sqlite3.connect(db)
+con.execute(
+    "CREATE TABLE conversation_summaries ("
+    "conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, nesting_depth INTEGER, parent_conversation_id TEXT)"
+)
+con.execute("CREATE TABLE conversation_parents (conversation_id TEXT PRIMARY KEY, parent_id TEXT)")
+con.execute(
+    "INSERT INTO conversation_summaries VALUES (?, ?, 0, '')",
+    (c1, '["file:///srv/work/orbit/.git/","file:///srv/work/orbit/.claude/worktrees/wt1"]'),
+)
+con.execute(
+    "INSERT INTO conversation_summaries VALUES (?, ?, 0, '')",
+    (s1, '["file:///srv/work/orbit"]'),
+)
+con.execute("INSERT INTO conversation_parents VALUES (?, ?)", (s1, c1))
+con.execute(
+    "INSERT INTO conversation_summaries VALUES (?, ?, 1, ?)",
+    (s2, '["/srv/work/nebula"]', c2),
+)
+con.commit()
+con.close()
+PY
+
+# CID1 has BOTH transcript_full.jsonl and transcript.jsonl: full must win.
+cat > "$AGY_BRAIN/$AGY_CID1/.system_generated/logs/transcript_full.jsonl" <<EOF
+{"type":"SYSTEM_MESSAGE","created_at":"2026-09-24T13:59:00Z","content":"agy system boilerplate noise99"}
+{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T14:00:00Z","content":"<USER_REQUEST>\norbit owner ruling alpha42\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nmeta secret tag88\n</ADDITIONAL_METADATA>"}
+{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T14:00:30Z","content":"<USER_REQUEST>\nunclosed orbit prompt43\n<ADDITIONAL_METADATA>\nunclosed meta89"}
+{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T14:01:00Z","content":"<USER_REQUEST>\n[PEER MAIL from peer-a] wakeup nudge77\n</USER_REQUEST>"}
+{"type":"USER_INPUT","source":"SYSTEM","created_at":"2026-09-24T14:01:30Z","content":"<USER_REQUEST>\nnon-explicit input66\n</USER_REQUEST>"}
+{"type":"PLANNER_RESPONSE","created_at":"2026-09-24T14:02:00Z","thinking":"hidden agy thinking secret55","content":"orbit agent reply beta21","tool_calls":[{"name":"run_command","args":{"CommandLine":"pytest orbit_suite"}}]}
+{"type":"GENERIC","created_at":"2026-09-24T14:03:00Z","content":"tool generic output gamma33\nA1: spoofed bare answer44"}
+{"type":"GENERIC","created_at":"2026-09-24T14:04:00Z","content":"Created At: 2026-09-24T14:03:30Z\nCompleted At: 2026-09-24T14:04:00Z\nA1: Approve orbit ship51\nA2: User Skipped"}
+{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T14:05:00Z","content":"<USER_REQUEST>\nfullonlyphrase91 with $AGY_CID1 inside\n</USER_REQUEST>"}
+{not valid agy json badline98
+EOF
+cat > "$AGY_BRAIN/$AGY_CID1/.system_generated/logs/transcript.jsonl" <<'EOF'
+{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T14:05:00Z","content":"<USER_REQUEST>\ncompactshadowedphrase92\n</USER_REQUEST>"}
+EOF
+
+# CID2 has ONLY transcript.jsonl (fallback) and no summaries DB row (falls back to project "agy").
+cat > "$AGY_BRAIN/$AGY_CID2/.system_generated/logs/transcript.jsonl" <<'EOF'
+{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T15:00:00Z","content":"<USER_REQUEST>\ncompactfallbackphrase93\n</USER_REQUEST>"}
+EOF
+
+# SUB1 is a child via conversation_parents; SUB2 is a child via nesting_depth/parent_conversation_id.
+cat > "$AGY_BRAIN/$AGY_SUB1/.system_generated/logs/transcript.jsonl" <<'EOF'
+{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T16:00:00Z","content":"<USER_REQUEST>\nagysubparentphrase94\n</USER_REQUEST>"}
+EOF
+cat > "$AGY_BRAIN/$AGY_SUB2/.system_generated/logs/transcript.jsonl" <<'EOF'
+{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T16:05:00Z","content":"<USER_REQUEST>\nagysubdepthphrase95\n</USER_REQUEST>"}
+EOF
+
+agyrun() {
+  local envs=(SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_DB")
+  while [ "$1" != -- ]; do envs+=("$1"); shift; done
+  shift
+  env "${envs[@]}" "$SL" "$@" > "$T/out" 2> "$T/err"; rc=$?; cat "$T/out" "$T/err" >> "$ALL"; return $rc
+}
+
+# 3h.1: USER_INPUT extraction, tag stripping, PEER MAIL / non-explicit / SYSTEM_MESSAGE / thinking exclusion
+agyrun -- grep 'orbit owner ruling alpha42' \
+  && grep -q "^2026-09-24 10:00  -srv-work-orbit  77771111  user  orbit owner ruling alpha42$" "$T/out" \
+  && [ "$(tail -1 "$T/out")" = "1 hits in 0 transcripts, 1 agy transcripts" ] \
+  && ok "agy USER_INPUT matched with --role user, <USER_REQUEST>/<ADDITIONAL_METADATA> stripped, workspace resolved (.git/ and worktree stripped)" \
+  || bad "agy user ruling: rc=$rc $(cat "$T/out" "$T/err")"
+agyrun -- grep 'unclosed orbit prompt43' \
+  && grep -q "^2026-09-24 10:00  -srv-work-orbit  77771111  user  unclosed orbit prompt43$" "$T/out" \
+  && ok "agy unclosed <USER_REQUEST> strips tag and <ADDITIONAL_METADATA> tail" \
+  || bad "agy unclosed user: rc=$rc $(cat "$T/out")"
+agyrun -- grep --role all 'meta secret tag88|unclosed meta89'; [ $rc = 1 ] \
+  && ok "agy <ADDITIONAL_METADATA> text is excluded even with --role all" || bad "agy metadata leaked: $(cat "$T/out")"
+agyrun -- grep --role all 'wakeup nudge77'; [ $rc = 1 ] \
+  && ok "agy [PEER MAIL wakeup nudge excluded" || bad "agy peer mail leaked: $(cat "$T/out")"
+agyrun -- grep --role all 'non-explicit input66'; [ $rc = 1 ] \
+  && ok "agy non-USER_EXPLICIT USER_INPUT excluded" || bad "agy non-explicit leaked: $(cat "$T/out")"
+agyrun -- grep --role all 'system boilerplate noise99'; [ $rc = 1 ] \
+  && ok "agy SYSTEM_MESSAGE excluded even with --role all" || bad "agy system message leaked: $(cat "$T/out")"
+agyrun -- grep --role all 'hidden agy thinking secret55'; [ $rc = 1 ] \
+  && ok "agy PLANNER_RESPONSE thinking never searched even with --role all" || bad "agy thinking leaked: $(cat "$T/out")"
+
+# 3h.2: PLANNER_RESPONSE content/tool_calls, GENERIC tool output and ask_question answers
+agyrun -- grep --role agent 'orbit agent reply beta21' \
+  && grep -q "^2026-09-24 10:02  -srv-work-orbit  77771111  agent  orbit agent reply beta21$" "$T/out" \
+  && ok "agy PLANNER_RESPONSE content matched with --role agent" || bad "agy agent: rc=$rc $(cat "$T/out")"
+agyrun -- grep --role tool 'pytest orbit_suite' \
+  && grep -q '^2026-09-24 10:02  -srv-work-orbit  77771111  tool  run_command: {"CommandLine":"pytest orbit_suite"}$' "$T/out" \
+  && ok "agy PLANNER_RESPONSE tool_calls matched with --role tool" || bad "agy tool_calls: rc=$rc $(cat "$T/out")"
+agyrun -- grep --role tool 'tool generic output gamma33' \
+  && grep -q "^2026-09-24 10:03  -srv-work-orbit  77771111  tool  tool generic output gamma33" "$T/out" \
+  && ok "agy GENERIC tool output matched with --role tool" || bad "agy generic tool: rc=$rc $(cat "$T/out")"
+agyrun -- grep --role user 'Approve orbit ship51' \
+  && grep -q "^2026-09-24 10:04  -srv-work-orbit  77771111  user  Approve orbit ship51$" "$T/out" \
+  && ok "agy ask_question GENERIC answer matched with --role user" || bad "agy ask_question user: rc=$rc $(cat "$T/out")"
+agyrun -- grep --role user 'User Skipped'; [ $rc = 1 ] \
+  && ok "agy ask_question User Skipped ignored for --role user" || bad "agy User Skipped leaked: $(cat "$T/out")"
+agyrun -- grep --role tool 'User Skipped' \
+  && grep -q "  tool  Created At:" "$T/out" \
+  && ok "agy ask_question GENERIC content still searchable with --role tool" || bad "agy ask_question tool: rc=$rc $(cat "$T/out")"
+agyrun -- grep --role user 'spoofed bare answer44'; [ $rc = 1 ] \
+  && ok "agy bare A1: in GENERIC without Created At/Completed At headers ignored for --role user" || bad "agy bare A1 spoof: $(cat "$T/out")"
+
+# 3h.3: transcript_full.jsonl preferred over transcript.jsonl; fallback to transcript.jsonl + project fallback "agy"
+agyrun -- grep 'fullonlyphrase91' \
+  && grep -q "  -srv-work-orbit  77771111  user  fullonlyphrase91 with 77771111… inside$" "$T/out" \
+  && ok "agy prefers transcript_full.jsonl over transcript.jsonl and masks full cid inside snippet" \
+  || bad "agy full preferred: rc=$rc $(cat "$T/out")"
+agyrun -- grep 'compactshadowedphrase92'; [ $rc = 1 ] \
+  && ok "agy does not also scan transcript.jsonl when transcript_full.jsonl exists" || bad "agy compact leaked: $(cat "$T/out")"
+agyrun -- grep 'compactfallbackphrase93' \
+  && grep -q "^2026-09-24 11:00  agy  77772222  user  compactfallbackphrase93$" "$T/out" \
+  && ok "agy falls back to transcript.jsonl when transcript_full.jsonl is absent, and project label 'agy' when DB has no row" \
+  || bad "agy fallback: rc=$rc $(cat "$T/out")"
+
+# 3h.4: --project filter, subagent filtering (conversation_parents + nesting_depth), --since/--until, read-only DB (no sidecars), bad JSON line warning, prefilter equivalence
+agyrun -- grep --project orbit 'orbit owner ruling alpha42' \
+  && [ "$(tail -1 "$T/out")" = "1 hits in 0 transcripts, 1 agy transcripts" ] \
+  && ok "agy --project matches resolved workspace label" || bad "agy --project match: rc=$rc $(cat "$T/out")"
+agyrun -- grep --project nebula 'orbit owner ruling alpha42'; [ $rc = 1 ] \
+  && ok "agy --project filters out non-matching workspace" || bad "agy --project exclude: $(cat "$T/out")"
+agyrun -- grep 'agysubparentphrase94|agysubdepthphrase95'; [ $rc = 1 ] \
+  && ok "agy subagents (conversation_parents and nesting_depth>0) excluded by default" || bad "agy subagent leaked: $(cat "$T/out")"
+agyrun -- grep --subagents 'agysubparentphrase94|agysubdepthphrase95' \
+  && grep -q "^2026-09-24 12:00  -srv-work-orbit/sub  77773333  user  agysubparentphrase94$" "$T/out" \
+  && grep -q "^2026-09-24 12:05  -srv-work-nebula/sub  77774444  user  agysubdepthphrase95$" "$T/out" \
+  && [ "$(tail -1 "$T/out")" = "2 hits in 0 transcripts, 2 agy transcripts" ] \
+  && ok "agy --subagents includes child conversations labelled <proj>/sub" || bad "agy --subagents: rc=$rc $(cat "$T/out")"
+agyrun -- grep --subagents --project sub 'agysubparentphrase94|agysubdepthphrase95'; [ $rc = 1 ] \
+  && ok "agy --subagents --project sub does not match /sub suffix" || bad "agy --project sub matched: $(cat "$T/out")"
+agyrun -- grep --subagents --project orbit 'agysubparentphrase94|agysubdepthphrase95' \
+  && grep -q "^2026-09-24 12:00  -srv-work-orbit/sub  77773333  user  agysubparentphrase94$" "$T/out" \
+  && ! grep -q "agysubdepthphrase95" "$T/out" \
+  && ok "agy --subagents --project orbit keeps only matching workspace subagent" || bad "agy --subagents --project orbit: $(cat "$T/out")"
+agyrun -- grep --since 2026-09-24T10:30 'orbit owner ruling alpha42'; [ $rc = 1 ] \
+  && ok "agy --since excludes earlier agy entries" || bad "agy --since: $(cat "$T/out")"
+agyrun -- grep --until 2026-09-24T10:30 'compactfallbackphrase93'; [ $rc = 1 ] \
+  && ok "agy --until excludes later agy entries" || bad "agy --until: $(cat "$T/out")"
+agyrun -- grep --since 2026-09-24T10:00 --until 2026-09-24T10:00 'orbit owner ruling alpha42' \
+  && [ "$(tail -1 "$T/out")" = "1 hits in 0 transcripts, 1 agy transcripts" ] \
+  && ok "agy --since/--until window includes matching entry" || bad "agy window: rc=$rc $(cat "$T/out")"
+[ ! -e "${AGY_DB}-wal" ] && [ ! -e "${AGY_DB}-shm" ] \
+  && ok "agy read-only summaries DB query creates no -wal/-shm sidecars" || bad "agy DB created sidecars"
+agyrun -- grep 'badline98'; grep -q "77771111: 1 unparseable lines skipped" "$T/err" \
+  && ok "agy unparseable JSON line warns with id8(cid)" || bad "agy bad line warning: $(cat "$T/err")"
+agyrun -- grep --role all 'orbit' && cp "$T/out" "$T/agy_pre" && agyrun -- grep --role all --no-prefilter 'orbit' \
+  && cmp -s "$T/out" "$T/agy_pre" \
+  && ok "agy grep output is byte-identical with and without prefilter" || bad "agy prefilter diff"
+
+# 3h.4b: corrupt DB, minimal-schema DB, and symlinked WAL-only DB (non-empty -wal, no -shm)
+printf 'not a sqlite file\n' > "$T/agy-corrupt.db"
+agyrun SYG_AGY_SUMMARIES_DB="$T/agy-corrupt.db" -- grep 'orbit owner ruling alpha42' \
+  && grep -q "^2026-09-24 10:00  agy  77771111  user  orbit owner ruling alpha42$" "$T/out" \
+  && [ ! -s "$T/err" ] \
+  && ok "agy corrupt summaries DB falls back cleanly to project 'agy' with no stderr" \
+  || bad "agy corrupt DB: rc=$rc out=$(cat "$T/out") err=$(cat "$T/err")"
+
+python3 -I - "$T/agy-minimal.db" "$AGY_CID1" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT)")
+con.execute("INSERT INTO conversation_summaries VALUES (?, ?)", (sys.argv[2], '["file:///srv/work/minproj"]'))
+con.commit()
+con.close()
+PY
+agyrun SYG_AGY_SUMMARIES_DB="$T/agy-minimal.db" -- grep 'orbit owner ruling alpha42' \
+  && grep -q "^2026-09-24 10:00  -srv-work-minproj  77771111  user  orbit owner ruling alpha42$" "$T/out" \
+  && [ ! -s "$T/err" ] \
+  && ok "agy minimal-schema summaries DB (no conversation_parents or nesting_depth) resolves workspace cleanly" \
+  || bad "agy minimal DB: rc=$rc out=$(cat "$T/out") err=$(cat "$T/err")"
+
+mkdir -p "$T/wal-src" "$T/wal-only"
+python3 -I - "$T/wal-src/s.db" "$T/wal-only/summaries.db" "$AGY_CID2" <<'PY'
+import os, shutil, sqlite3, sys
+src, dst, cid = sys.argv[1:4]
+con = sqlite3.connect(src)
+con.execute("PRAGMA journal_mode=WAL")
+con.execute("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT)")
+con.commit()
+con.execute("PRAGMA wal_autocheckpoint=0")
+con.execute("INSERT INTO conversation_summaries VALUES (?, ?)", (cid, '["file:///srv/work/walproj"]'))
+con.commit()
+assert os.path.getsize(src + "-wal") > 0, "expected non-empty -wal"
+shutil.copyfile(src, dst)
+shutil.copyfile(src + "-wal", dst + "-wal")
+con.close()
+PY
+ln -s "$T/wal-only/summaries.db" "$T/wal-only-link.db"
+agyrun SYG_AGY_SUMMARIES_DB="$T/wal-only-link.db" -- grep 'compactfallbackphrase93' \
+  && grep -q "^2026-09-24 11:00  -srv-work-walproj  77772222  user  compactfallbackphrase93$" "$T/out" \
+  && [ ! -e "$T/wal-only/summaries.db-shm" ] && [ ! -e "$T/wal-only-link.db-shm" ] \
+  && ok "agy symlinked WAL-only DB (non-empty -wal, no -shm) resolves WAL row without creating -shm sidecar" \
+  || bad "agy wal-only DB: rc=$rc out=$(cat "$T/out") err=$(cat "$T/err")"
+
+# 3h.5: --no-agy, SYG_AGY_BRAIN_DIR=off, --app exclude agy and omit agy summary suffix
+agyrun -- grep --no-agy 'orbit owner ruling alpha42'; [ $rc = 1 ] \
+  && [ "$(tail -1 "$T/out")" = "0 hits in 0 transcripts" ] \
+  && ok "--no-agy disables agy source and omits agy suffix" || bad "--no-agy: rc=$rc $(cat "$T/out")"
+agyrun SYG_AGY_BRAIN_DIR=off -- grep 'orbit owner ruling alpha42'; [ $rc = 1 ] \
+  && [ "$(tail -1 "$T/out")" = "0 hits in 0 transcripts" ] \
+  && ok "SYG_AGY_BRAIN_DIR=off disables agy source and omits agy suffix" || bad "SYG_AGY_BRAIN_DIR=off: rc=$rc $(cat "$T/out")"
+agyrun -- grep --app cse_01AAAA 'orbit owner ruling alpha42'; [ $rc = 1 ] \
+  && [ "$(tail -1 "$T/out")" = "0 hits in 0 transcripts" ] \
+  && ok "--app excludes agy source and omits agy suffix" || bad "agy --app: rc=$rc $(cat "$T/out")"
+
+# 3h.6: hermeticity (CLAUDE_PROJECTS_DIR set + SYG_AGY_BRAIN_DIR unset skips default host agy brain and config.toml)
+mkdir -p "$T/.gemini/antigravity-cli"
+ln -sfn "$AGY_BRAIN" "$T/.gemini/antigravity-cli/brain"
+run grep 'orbit owner ruling alpha42'; [ $rc = 1 ] \
+  && [ "$(tail -1 "$T/out")" = "0 hits in 0 transcripts" ] \
+  && ok "hermeticity: CLAUDE_PROJECTS_DIR set with SYG_AGY_BRAIN_DIR unset skips default agy brain and omits agy suffix" \
+  || bad "agy hermeticity: rc=$rc $(cat "$T/out")"
+rm -f "$T/.gemini/antigravity-cli/brain"
+
+mkdir -p "$T/agy-xdg/seyag"
+printf 'syg_agy_brain_dir = "%s"\nsyg_agy_summaries_db = "%s"\n' "$AGY_BRAIN" "$AGY_DB" > "$T/agy-xdg/seyag/config.toml"
+env -u SYG_CONFIG XDG_CONFIG_HOME="$T/agy-xdg" "$SL" grep 'orbit owner ruling alpha42' > "$T/out" 2> "$T/err"; rc=$?; cat "$T/out" "$T/err" >> "$ALL"
+[ $rc = 1 ] && [ "$(tail -1 "$T/out")" = "0 hits in 0 transcripts" ] \
+  && ok "config.toml hermeticity: with CLAUDE_PROJECTS_DIR set and no caller SYG_AGY_BRAIN_DIR, config.toml syg_agy_brain_dir stays off" \
+  || bad "config.toml brain leak: rc=$rc $(cat "$T/out" "$T/err")"
+env -u SYG_CONFIG XDG_CONFIG_HOME="$T/agy-xdg" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" "$SL" grep 'orbit owner ruling alpha42' > "$T/out" 2> "$T/err"; rc=$?; cat "$T/out" "$T/err" >> "$ALL"
+[ $rc = 0 ] && grep -q "^2026-09-24 10:00  agy  77771111  user  orbit owner ruling alpha42$" "$T/out" \
+  && ok "config.toml hermeticity: with CLAUDE_PROJECTS_DIR + caller SYG_AGY_BRAIN_DIR and no caller SYG_AGY_SUMMARIES_DB, config.toml syg_agy_summaries_db is ignored" \
+  || bad "config.toml db leak: rc=$rc $(cat "$T/out" "$T/err")"
+
+# 3h.7: default path discovery via ANTIGRAVITY_APP_DATA_DIR when CLAUDE_PROJECTS_DIR is unset
+AGY_APPDATA="$T/agy-appdata"
+AGY_CID5=77775555-5555-4000-8000-000000000055
+mkdir -p "$T/.claude/projects" "$AGY_APPDATA/brain/$AGY_CID5/.system_generated/logs"
+cat > "$AGY_APPDATA/brain/$AGY_CID5/.system_generated/logs/transcript.jsonl" <<'EOF'
+{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T17:00:00Z","content":"<USER_REQUEST>\nappdatadirphrase96\n</USER_REQUEST>"}
+EOF
+python3 -I - "$AGY_APPDATA/conversation_summaries.db" "$AGY_CID5" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT)")
+con.execute("INSERT INTO conversation_summaries VALUES (?, ?)", (sys.argv[2], '["file:///srv/work/appdata-proj"]'))
+con.commit()
+con.close()
+PY
+env -u CLAUDE_PROJECTS_DIR -u SYG_AGY_BRAIN_DIR -u SYG_AGY_SUMMARIES_DB ANTIGRAVITY_APP_DATA_DIR="$AGY_APPDATA" "$SL" grep 'appdatadirphrase96' > "$T/out" 2> "$T/err"; rc=$?; cat "$T/out" "$T/err" >> "$ALL"
+[ $rc = 0 ] && grep -q "^2026-09-24 13:00  -srv-work-appdata-proj  77775555  user  appdatadirphrase96$" "$T/out" \
+  && [ "$(tail -1 "$T/out")" = "1 hits in 0 transcripts, 1 agy transcripts" ] \
+  && ok "default discovery via ANTIGRAVITY_APP_DATA_DIR when CLAUDE_PROJECTS_DIR is unset" \
+  || bad "ANTIGRAVITY_APP_DATA_DIR discovery: rc=$rc $(cat "$T/out" "$T/err")"
+
+grep -q -e "$AGY_CID1" -e "$AGY_CID2" -e "$AGY_SUB1" -e "$AGY_SUB2" -e "$AGY_CID5" "$ALL" \
+  && bad "full agy conversation id leaked into output" || ok "no full agy conversation id in any output"
 
 # 4. mark
 run mark --lens owner aaaaaaaa 2026-09-24T00:00 2026-09-24T01:00; [ $rc = 2 ] && [ "$(grep -c "^  aaaaaaaa  Projects-alpha$" "$T/err")" = 2 ] \
