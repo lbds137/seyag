@@ -18,6 +18,8 @@ HOOKS="$REPO/plugins/seyag/git-hooks"
 export PYTHONDONTWRITEBYTECODE=1
 PYC_BEFORE=absent
 [ -e "$REPO/plugins/seyag/hooks/lib/__pycache__" ] && PYC_BEFORE=present
+PYC_LIB_BEFORE=absent
+[ -e "$REPO/plugins/seyag/lib/__pycache__" ] && PYC_LIB_BEFORE=present
 
 TMP=$(mktemp -d) || { echo "FAIL: mktemp"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
@@ -727,11 +729,250 @@ env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_MATCH_SECONDS SYG_PRIVATE_TERMS_FILE="$TM
   && ok "config: a linked-worktree push is granted project scope (time box from the worktree)" \
   || bad "config worktree scope: rc=$rc $(cat "$TMP/out")"
 
+# --- backlog-lint pre-push enforcement (public or private, SYG_PRE_PUSH_BACKLOG_LINT) ---
+init_backlog() { # init_backlog <repo>
+  mkdir -p "$1/backlog/tasks"
+  printf 'project_name: probe\ndefault_status: To Do\n' >"$1/backlog/config.yml"
+}
+write_task() { # write_task <repo> <filename> <id> <status> [priority]
+  local repo=$1 fname=$2 id=$3 status=$4 prio=${5:-}
+  {
+    printf '%s\n' '---' "id: $id" "title: Probe task $id" "status: $status"
+    [ -n "$prio" ] && printf 'priority: %s\n' "$prio"
+    printf '%s\n\nBody.\n' '---'
+  } >"$repo/backlog/tasks/$fname"
+}
+
+# B1: duplicate task IDs in a pushed backlog/tasks/ tree on a PRIVATE repo ->
+# refused at push naming both duplicate files; passes without the hook.
+fresh private
+init_backlog "$R"
+write_task "$R" "task-1 - First.md" "TASK-1" "To Do" "medium"
+write_task "$R" "task-1 - Second.md" "TASK-1" "To Do" "low"
+git -C "$R" add backlog && git -C "$R" commit -q -m "add duplicate tasks"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked: backlog-lint" "$TMP/out" \
+  && grep -qF "task-1 - First.md" "$TMP/out" && grep -qF "task-1 - Second.md" "$TMP/out" \
+  && grep -qF "SYG_PRE_PUSH_BACKLOG_LINT=0" "$TMP/out" \
+  && ok "backlog-lint: duplicate task IDs on a private repo are refused naming both files" \
+  || bad "backlog-lint dup private: rc=$rc $(cat "$TMP/out")"
+GIT_CONFIG_GLOBAL="$TMP/gbase" git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && ok "backlog-lint control: the same duplicate-ID push passes without the hook" \
+  || bad "backlog-lint dup base: $(cat "$TMP/out")"
+
+# B2: missing priority on a To Do task in a pushed backlog/tasks/ tree ->
+# refused at push with the backlog-lint finding.
+fresh private
+init_backlog "$R"
+write_task "$R" "task-2 - Missing Priority.md" "TASK-2" "To Do"
+git -C "$R" add backlog && git -C "$R" commit -q -m "add unprioritized task"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked: backlog-lint" "$TMP/out" \
+  && grep -qF "task-2 - Missing Priority.md" "$TMP/out" && grep -qF "has no priority" "$TMP/out" \
+  && ok "backlog-lint: missing priority on a To Do task is refused at push" \
+  || bad "backlog-lint missing priority: rc=$rc $(cat "$TMP/out")"
+
+# B3: clean backlog/** push on a private repo passes and chains to the repo's
+# own pre-push with exact stdin bytes and zero leaked config env.
+CFG_B3="$TMP/cfg-b3"; mkdir -p "$CFG_B3/seyag"
+printf 'syg_role_dir = "%s"\nsyg_private_terms_file = "%s"\nunknown_chain_probe_key = 1\n' \
+  "$TMP/leaked-roles" "$TMP/terms" >"$CFG_B3/seyag/config.toml"
+fresh private
+rec_hook "$R" "$TMP/marker-b3" "$TMP/stdin-b3"
+init_backlog "$R"
+write_task "$R" "task-3 - Clean.md" "TASK-3" "To Do" "medium"
+before_b3=$(git -C "$R.git" rev-parse main)
+git -C "$R" add backlog && git -C "$R" commit -q -m "add clean task"
+after_b3=$(git -C "$R" rev-parse main)
+env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_PRIVATE_TERMS_FILE XDG_CONFIG_HOME="$CFG_B3" \
+  git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && grep -qF "unknown_chain_probe_key" "$TMP/out" \
+  && [ "$(cat "$TMP/marker-b3")" = "UNSET|UNSET" ] \
+  && [ "$(cat "$TMP/stdin-b3")" = "refs/heads/main $after_b3 refs/heads/main $before_b3" ] \
+  && ok "backlog-lint: clean backlog push on a private repo passes and chains with exact stdin and zero leaked env" \
+  || bad "backlog-lint clean chain: $(cat "$TMP/out") marker $(cat "$TMP/marker-b3" 2>/dev/null) stdin $(cat "$TMP/stdin-b3" 2>/dev/null)"
+
+# B4: non-backlog push on a repo whose backlog/tasks/ ALREADY has a duplicate ID
+# passes unaffected (commits not touching backlog/** do not trigger backlog-lint).
+fresh private
+init_backlog "$R"
+write_task "$R" "task-4 - Dup A.md" "TASK-4" "To Do" "medium"
+write_task "$R" "task-4 - Dup B.md" "TASK-4" "To Do" "low"
+git -C "$R" add backlog && git -C "$R" commit -q -m "seed broken store"
+GIT_CONFIG_GLOBAL="$TMP/gbase" git -C "$R" push -q origin main 2>/dev/null
+printf 'unrelated change\n' >"$R/README.md"
+git -C "$R" add README.md && git -C "$R" commit -q -m "non-backlog edit"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && ok "backlog-lint: non-backlog push on a repo with an already-broken store passes unaffected" \
+  || bad "backlog-lint non-backlog: $(cat "$TMP/out")"
+git -C "$R" checkout -q -b feat-nonbacklog
+printf 'branch edit\n' >"$R/README.md"
+git -C "$R" add README.md && git -C "$R" commit -q -m "branch non-backlog edit"
+git -C "$R" push -q origin feat-nonbacklog >"$TMP/out" 2>&1 \
+  && ok "backlog-lint: new-branch non-backlog push on a repo with an already-broken store passes unaffected" \
+  || bad "backlog-lint new-branch non-backlog: $(cat "$TMP/out")"
+
+# B5: toggle SYG_PRE_PUSH_BACKLOG_LINT=0 disables the check both via env AND
+# via .claude/seyag.toml (syg_pre_push_backlog_lint = 0).
+fresh private
+init_backlog "$R"
+write_task "$R" "task-5 - Dup A.md" "TASK-5" "To Do" "medium"
+write_task "$R" "task-5 - Dup B.md" "TASK-5" "To Do" "low"
+git -C "$R" add backlog && git -C "$R" commit -q -m "dup for env toggle"
+SYG_PRE_PUSH_BACKLOG_LINT=0 git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && [ "$(git -C "$R" rev-parse main)" = "$(git -C "$R.git" rev-parse main)" ] \
+  && ok "backlog-lint: SYG_PRE_PUSH_BACKLOG_LINT=0 in env disables the block" \
+  || bad "backlog-lint env toggle: $(cat "$TMP/out")"
+
+fresh private
+init_backlog "$R"
+write_task "$R" "task-5b - Dup A.md" "TASK-5" "To Do" "medium"
+write_task "$R" "task-5b - Dup B.md" "TASK-5" "To Do" "low"
+mkdir -p "$R/.claude" && printf 'syg_pre_push_backlog_lint = 0\n' >"$R/.claude/seyag.toml"
+git -C "$R" add backlog && git -C "$R" commit -q -m "dup for config toggle"
+env -u SYG_CONFIG -u SYG_PRE_PUSH_BACKLOG_LINT XDG_CONFIG_HOME="$CFGE" \
+  git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && [ "$(git -C "$R" rev-parse main)" = "$(git -C "$R.git" rev-parse main)" ] \
+  && ok "backlog-lint: syg_pre_push_backlog_lint = 0 in .claude/seyag.toml disables the block" \
+  || bad "backlog-lint config toggle: $(cat "$TMP/out")"
+
+# B6: non-HEAD ref push (`git push origin side:main`) where HEAD is clean on
+# main but `side` has duplicate IDs in backlog/ -> refused (lints pushed commit
+# tree, not working tree).
+fresh private
+init_backlog "$R"
+write_task "$R" "task-6 - Clean.md" "TASK-6" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "seed clean store"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1 || bad "backlog-lint B6 seed: $(cat "$TMP/out")"
+git -C "$R" checkout -q -b side
+write_task "$R" "task-6 - Dup.md" "TASK-6" "To Do" "low"
+git -C "$R" add backlog && git -C "$R" commit -q -m "add duplicate on side"
+git -C "$R" checkout -q main
+git -C "$R" push -q origin side:main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked: backlog-lint" "$TMP/out" \
+  && grep -qF "task-6 - Dup.md" "$TMP/out" \
+  && ok "backlog-lint: non-HEAD ref push (side:main) with duplicate IDs is refused even when HEAD is clean" \
+  || bad "backlog-lint non-HEAD push: rc=$rc $(cat "$TMP/out")"
+
+# B7: public repo touching backlog/** runs BOTH the public-repo term/link scan
+# AND backlog-lint.
+fresh public
+init_backlog "$R"
+write_task "$R" "task-7 - Term.md" "TASK-7" "To Do" "medium"
+printf 'contains zorbleflux\n' >>"$R/backlog/tasks/task-7 - Term.md"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task with private term"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked" "$TMP/out" && grep -qF "private term" "$TMP/out" \
+  && ! grep -qF zorbleflux "$TMP/out" \
+  && ok "backlog-lint public: private term in backlog task is refused by the public-repo scan" \
+  || bad "backlog-lint public term: rc=$rc $(cat "$TMP/out")"
+
+fresh public
+init_backlog "$R"
+write_task "$R" "task-7b - Dup A.md" "TASK-7" "To Do" "medium"
+write_task "$R" "task-7b - Dup B.md" "TASK-7" "To Do" "low"
+git -C "$R" add backlog && git -C "$R" commit -q -m "clean text with duplicate ids"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked: backlog-lint" "$TMP/out" \
+  && grep -qF "task-7b - Dup A.md" "$TMP/out" && grep -qF "task-7b - Dup B.md" "$TMP/out" \
+  && ok "backlog-lint public: duplicate IDs with clean text pass public scan and are refused by backlog-lint" \
+  || bad "backlog-lint public dup: rc=$rc $(cat "$TMP/out")"
+
+fresh public
+init_backlog "$R"
+write_task "$R" "task-7c - Clean.md" "TASK-7" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "clean public backlog push"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && ok "backlog-lint public: clean backlog push passes both public scan and backlog-lint" \
+  || bad "backlog-lint public clean: $(cat "$TMP/out")"
+
+# B8: delete push on a repo with a broken backlog/tasks/ store passes;
+# annotated tag push pointing at a commit with duplicate IDs is refused.
+fresh private
+init_backlog "$R"
+write_task "$R" "task-8 - Dup A.md" "TASK-8" "To Do" "medium"
+write_task "$R" "task-8 - Dup B.md" "TASK-8" "To Do" "low"
+git -C "$R" add backlog && git -C "$R" commit -q -m "broken store for delete"
+GIT_CONFIG_GLOBAL="$TMP/gbase" git -C "$R" push -q origin main:refs/heads/broken-del 2>/dev/null
+git -C "$R" push -q origin :broken-del >"$TMP/out" 2>&1 \
+  && ok "backlog-lint: deleting a branch on a repo with a broken store passes unaffected" \
+  || bad "backlog-lint delete push: $(cat "$TMP/out")"
+
+fresh private
+init_backlog "$R"
+write_task "$R" "task-8t - Dup A.md" "TASK-8" "To Do" "medium"
+write_task "$R" "task-8t - Dup B.md" "TASK-8" "To Do" "low"
+git -C "$R" add backlog && git -C "$R" commit -q -m "broken store for tag"
+git -C "$R" tag -a v-dup -m "tag pointing at broken store"
+git -C "$R" push -q origin refs/tags/v-dup >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked: backlog-lint" "$TMP/out" \
+  && grep -qF "task-8t - Dup A.md" "$TMP/out" && grep -qF "task-8t - Dup B.md" "$TMP/out" \
+  && ok "backlog-lint: annotated tag pointing at duplicate IDs is refused" \
+  || bad "backlog-lint annotated tag: rc=$rc $(cat "$TMP/out")"
+
+# B9: symlink inside backlog/tasks/ alongside a valid regular task file is
+# skipped safely; adding a real duplicate regular file still refuses the push.
+fresh private
+init_backlog "$R"
+write_task "$R" "task-9 - Valid.md" "TASK-9" "To Do" "medium"
+ln -s "task-9 - Valid.md" "$R/backlog/tasks/task-9 - Link.md"
+git -C "$R" add backlog && git -C "$R" commit -q -m "valid task plus symlink"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && ok "backlog-lint: symlink in backlog/tasks/ is skipped safely" \
+  || bad "backlog-lint symlink: $(cat "$TMP/out")"
+write_task "$R" "task-9 - Dup.md" "TASK-9" "To Do" "low"
+git -C "$R" add backlog && git -C "$R" commit -q -m "add real duplicate alongside symlink"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked: backlog-lint" "$TMP/out" \
+  && grep -qF "task-9 - Valid.md" "$TMP/out" && grep -qF "task-9 - Dup.md" "$TMP/out" \
+  && ok "backlog-lint: real duplicate alongside symlink is still refused" \
+  || bad "backlog-lint symlink dup: rc=$rc $(cat "$TMP/out")"
+
+# B10: SYG_BACKLOG_PRIORITY_STATUSES from .claude/seyag.toml propagates into
+# backlog-lint during pre-push, causing a Review task with no priority to block.
+fresh private
+init_backlog "$R"
+write_task "$R" "task-10 - Review.md" "TASK-10" "Review"
+mkdir -p "$R/.claude" && printf 'syg_backlog_priority_statuses = "Review"\n' >"$R/.claude/seyag.toml"
+git -C "$R" add backlog && git -C "$R" commit -q -m "add unprioritized Review task"
+env -u SYG_CONFIG -u SYG_BACKLOG_PRIORITY_STATUSES XDG_CONFIG_HOME="$CFGE" \
+  git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked: backlog-lint" "$TMP/out" \
+  && grep -qF "task-10 - Review.md" "$TMP/out" && grep -qF "has no priority" "$TMP/out" \
+  && ok "backlog-lint: syg_backlog_priority_statuses from .claude/seyag.toml propagates into pre-push" \
+  || bad "backlog-lint config priority statuses: rc=$rc $(cat "$TMP/out")"
+SYG_CONFIG=0 env -u SYG_BACKLOG_PRIORITY_STATUSES \
+  git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && ok "backlog-lint B10 control: without config loading, Review task with no priority passes" \
+  || bad "backlog-lint B10 control: $(cat "$TMP/out")"
+
+# B11: private repo without python3 on PATH skips backlog-lint (even with
+# duplicate tasks) and chains to the repo's own pre-push cleanly.
+NOPY_B11="$TMP/nopy-b11"; mkdir -p "$NOPY_B11"
+for t in git dirname readlink cat rm mktemp printf env sh bash; do
+  p=$(type -P "$t") && ln -s "$p" "$NOPY_B11/$t"
+done
+fresh private
+rec_hook "$R" "$TMP/marker-b11" "$TMP/stdin-b11"
+init_backlog "$R"
+write_task "$R" "task-11 - Dup A.md" "TASK-11" "To Do" "medium"
+write_task "$R" "task-11 - Dup B.md" "TASK-11" "To Do" "low"
+git -C "$R" add backlog && git -C "$R" commit -q -m "dup tasks for no-python3 private push"
+PATH="$NOPY_B11" "$GIT_BIN" -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && [ -s "$TMP/marker-b11" ] && [ -s "$TMP/stdin-b11" ] \
+  && ok "backlog-lint: private repo without python3 on PATH skips check and chains to repo pre-push" \
+  || bad "backlog-lint no-python3 private: $(cat "$TMP/out") marker $(cat "$TMP/marker-b11" 2>/dev/null)"
+
 # python3 -I ignores PYTHONDONTWRITEBYTECODE, so the hook must pass -B itself.
 if [ "$PYC_BEFORE" = absent ] && [ -e "$REPO/plugins/seyag/hooks/lib/__pycache__" ]; then
   bad "the pre-push left a __pycache__ beside hooks/lib"
 else
   ok "no __pycache__ left beside hooks/lib (was $PYC_BEFORE before the run)"
+fi
+if [ "$PYC_LIB_BEFORE" = absent ] && [ -e "$REPO/plugins/seyag/lib/__pycache__" ]; then
+  bad "the pre-push left a __pycache__ beside lib"
+else
+  ok "no __pycache__ left beside lib (was $PYC_LIB_BEFORE before the run)"
 fi
 
 [ "$fail" -eq 0 ]
