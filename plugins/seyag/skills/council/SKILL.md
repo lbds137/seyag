@@ -39,6 +39,7 @@ mcp__council__code_review({
   code: changes,
   focus: 'behavior preservation, edge cases',
   language: 'typescript',
+  // Omit `model` for the server default, or take an ID verbatim from `list_models` in this session — never from memory.
 });
 ```
 
@@ -87,7 +88,7 @@ With `positions` set, debater _i_ uses `models[i % models.length]` (the schema's
 
 **Council model IDs drift faster than most other tool parameters.** Providers rename and remove preview models as they ship new versions — IDs cached from a prior session, skill, or doc are often wrong by the time you use them.
 
-**Always call `mcp__council__list_models` before specifying a model by ID.** Don't trust IDs in this skill, in code comments, or in your own memory.
+**Either omit `model` (to use the server default) or take the ID verbatim from `mcp__council__list_models` in this session — never pass an ID from memory, docs, or comments** (including examples in this skill).
 
 ```typescript
 // Run BEFORE picking a model:
@@ -129,10 +130,12 @@ End the failed session, call `list_models` to find a replacement with similar ca
 
 ### Per-call model specification
 
+Omit `model` to use the server default; when overriding it, call `list_models` in this session first and pass the returned ID verbatim:
+
 ```typescript
 mcp__council__code_review({
   code: myCode,
-  model: '~deepseek/deepseek-pro-latest', // verify with list_models first
+  model: '~deepseek/deepseek-pro-latest', // omit for server default, or take verbatim from list_models first
 });
 ```
 

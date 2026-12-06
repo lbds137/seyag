@@ -48,6 +48,8 @@ One line each, with a short why:
 - With stacked checks, make every upstream check pass, so the check under test is the only thing that can fail; an exit code alone doesn't say which check fired. Canary it: break that one check and watch the exact assertion go red.
 - Build fixtures from real specimens and change only what the test needs. Synthetic data carries real properties (spaces, non-ASCII, length, nesting); a toy input hides interactions. To refute a finding, vary one property at a time.
 - Use realistic IDs and values. Validators silently drop toy ones, so the test passes for the wrong reason.
+- Keep secret-shaped fixtures scanner-safe: never use real vendor key prefixes (`sk-ant-`, `sk-or-v1-`, etc.), derive any second high-entropy fixture from the first instead of writing a new literal, and keep fixture values on password-ish keys `<= 16` chars.
+- When a secret scanner flags a fixture, remediate with a fresh one-commit PR — scanners anchor to the introducing commit — and never quote the flagged literal in a tracker or doc file on that PR.
 - Cover every mode and branch arm, not just the default.
 - Keep one in-order test for a pipeline that passes a shared object between steps. Per-step tests can't see each other's writes.
 - Run the tier and config you changed. Excluded tests "pass" by not running, and a run from the wrong config can leak state that looks like flakiness.
