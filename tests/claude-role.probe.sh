@@ -116,7 +116,7 @@ execlog="$home/exec-count.log"
 for tool in awk cat basename; do
     real=$(command -v "$tool")   # resolved before the shim dir is ever prepended
     cat > "$shim/$tool" <<EOF
-#!/bin/bash
+#!/usr/bin/env bash
 printf '%s\n' $tool >> "$execlog"
 exec "$real" "\$@"
 EOF
@@ -166,6 +166,41 @@ else
       || bad "--list bad files: rc=$rc err=[$err] out=[$(cat "$home/bad.out")]"
 fi
 chmod 600 "$bdir/d-unread.md"; rm -f "$bdir"/*.md "$home/bad.out"; rmdir "$bdir"
+
+# --list with a relative SYG_ROLE_DIR containing '=' (TASK-198): awk treats bare identifier=value
+# arguments as variable assignments and would return empty output with exit 0.
+eqdir="$home/lane=b"; mkdir -p "$eqdir"
+printf -- '---\nrole: "Lane B"\nprivacy: personal\n---\n' > "$eqdir/alpha.md"
+out=$(cd "$home" && SYG_ROLE_DIR="lane=b" "$CR" --list </dev/null); rc=$?
+[ $rc = 0 ] && [ "$out" = $'alpha\tLane B\t\tpersonal\t' ] \
+  && ok "--list: relative SYG_ROLE_DIR with '=' lists its roles instead of assigning in awk" \
+  || bad "--list relative x=y dir: rc=$rc out=[$out]"
+rm -f "$eqdir/alpha.md"; rmdir "$eqdir"
+
+# --list check-to-open vanish race (TASK-198): a file removed between the shell -f/-r check and
+# awk opening it must be skipped with a note on stderr without dropping later rows.
+rdir="$home/race-roles"; mkdir -p "$rdir"
+printf -- '---\nrole: "Race A"\n---\n' > "$rdir/a.md"
+printf -- '---\nrole: "Race M"\n---\n' > "$rdir/m-vanish.md"
+printf -- '---\nrole: "Race Z"\n---\n' > "$rdir/z.md"
+race_shim="$home/race-shim"; mkdir -p "$race_shim"
+race_log="$home/race-shim.log"; : > "$race_log"
+real_awk=$(command -v awk)
+cat > "$race_shim/awk" <<EOF
+#!/usr/bin/env bash
+printf 'awk\n' >> "$race_log"
+rm -f "$rdir/m-vanish.md"
+exec "$real_awk" "\$@"
+EOF
+chmod +x "$race_shim/awk"
+err=$(PATH="$race_shim:$PATH" SYG_ROLE_DIR="$rdir" "$CR" --list 2>&1 >"$home/race.out"); rc=$?
+want_race=$(printf 'a\tRace A\t\t\t\nz\tRace Z\t\t\t')
+[ $rc = 0 ] && [ "$(cat "$home/race.out")" = "$want_race" ] \
+  && [ "$(grep -c '^awk$' "$race_log")" = 1 ] \
+  && grep -q 'm-vanish.md: not a readable file' <<< "$err" \
+  && ok "--list: a role file vanishing before awk opens it is skipped with a note; later rows stay" \
+  || bad "--list vanish race: rc=$rc calls=$(wc -l <"$race_log") err=[$err] out=[$(cat "$home/race.out")]"
+rm -f "$rdir"/*.md "$race_shim/awk" "$home/race.out" "$race_log"; rmdir "$rdir" "$race_shim"
 
 # "## Needs Owner": what waits on the owner anywhere (read, rule, answer). --json carries it as .needs,
 # with an optional (due DATE); --in-person stays in-person only.
@@ -1018,6 +1053,26 @@ set_out=$("$CR" --set status="steady" --file "$roles/size.md")
   && ok "--size N and headroom match no-op --set size line" || bad "--size N=$sz_n H=$sz_h vs --set '$set_out'"
 "$CR" --size --file "$roles/nonexistent.md" 2>/dev/null; rc=$?
 [ $rc = 1 ] && ok "--size exits 1 when there is no role file" || bad "--size missing file rc=$rc"
+# Relative --file paths must measure identically to the absolute path (TASK-105).
+sz_rel1=$(cd "$roles" && "$CR" --size --file size.md); rc1=$?
+sz_rel2=$(cd "$home" && "$CR" --size --file "./roles/../roles/size.md"); rc2=$?
+[ $rc1 = 0 ] && [ "$sz_rel1" = "$sz_out" ] \
+  && ok "--size --file with bare relative path matches absolute path" \
+  || bad "--size relative bare: rc=$rc1 got='$sz_rel1' want='$sz_out'"
+[ $rc2 = 0 ] && [ "$sz_rel2" = "$sz_out" ] \
+  && ok "--size --file with unnormalized relative path matches absolute path" \
+  || bad "--size relative dotdot: rc=$rc2 got='$sz_rel2' want='$sz_out'"
+set_rel=$(cd "$roles" && "$CR" --set status="steady" --file size.md); rc3=$?
+[ $rc3 = 0 ] && [ "$set_rel" = "size.md: $sz_n/10000 chars at session start (rendered, not wc bytes)" ] \
+  && ok "--set --file with relative path reports the same N/10000 as absolute --size" \
+  || bad "--set relative: rc=$rc3 got='$set_rel' want='$sz_n/10000'"
+ln -s "$roles" "$home/roles-link-extra"
+sz_sym_abs=$("$CR" --size --file "$home/roles-link-extra/size.md"); rc4a=$?
+sz_sym_rel=$(cd -L "$home/roles-link-extra" && "$CR" --size --file size.md); rc4b=$?
+[ $rc4a = 0 ] && [ $rc4b = 0 ] && [ "$sz_sym_rel" = "$sz_sym_abs" ] && [ "$sz_sym_rel" != "$sz_out" ] \
+  && ok "--size --file from a symlinked PWD preserves logical PWD to match symlinked absolute path" \
+  || bad "--size symlinked PWD: rca=$rc4a rcb=$rc4b rel='$sz_sym_rel' abs='$sz_sym_abs' phys='$sz_out'"
+rm -f "$home/roles-link-extra"
 rm "$roles/size.md"
 
 # 12. --next: appends into existing Next, creates Next before Needs Owner when absent, refuses multi-line
