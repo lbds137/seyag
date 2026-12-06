@@ -102,20 +102,31 @@ def clean_cell(value):
 
 
 def parse_file_globs(raw_cell):
-    """Split a Files cell on commas and clean each entry."""
+    """Split a Files cell on commas and clean each entry.
+
+    Returns (entries, error_message_or_none).
+    """
     cleaned = clean_cell(raw_cell)
     if cleaned == "-":
-        return ["-"]
+        return ["-"], None
     entries = []
+    has_bad_backtick = False
     for part in raw_cell.split(","):
         item = part.strip()
-        while len(item) >= 2 and item.startswith("`") and item.endswith("`"):
+        if len(item) >= 2 and item.startswith("`") and item.endswith("`"):
             item = item[1:-1].strip()
-        if item == "`":
-            item = ""
+        if "`" in item:
+            has_bad_backtick = True
+            continue
         if item:
             entries.append(item)
-    return entries
+    err = None
+    if has_bad_backtick:
+        err = (
+            "Files cell has unmatched or nested backticks; "
+            "wrap each path/glob in its own backticks: `a`, `b`"
+        )
+    return entries, err
 
 
 def glob_to_regex(pattern):
@@ -576,7 +587,11 @@ def build_snapshot_rows(table, display_file, errors):
         raw_files = cells[files_idx] if files_idx < len(cells) else ""
         label = rid if rid else f"line {lineno}"
 
-        globs = parse_file_globs(raw_files)
+        globs, files_err = parse_file_globs(raw_files)
+        if files_err:
+            msg = f"{display_file}:{lineno} ({label}): {files_err}"
+            if msg not in errors:
+                errors.append(msg)
         compiled_globs = []
         if globs != ["-"]:
             for pattern in globs:
@@ -803,12 +818,15 @@ def lint_matrix(args):
                 )
 
         raw_files_cell = cells[col_map["files"]]
-        globs = parse_file_globs(raw_files_cell)
+        globs, files_err = parse_file_globs(raw_files_cell)
+        if files_err:
+            errors.append(f"{display_file}:{lineno} ({label}): {files_err}")
         if globs == ["-"]:
             pass
         elif not globs:
-            # Already reported if clean_cell was empty; cover punctuation-only like ","
-            if clean_cell(raw_files_cell):
+            # Already reported if clean_cell was empty or files_err fired;
+            # cover punctuation-only like ","
+            if not files_err and clean_cell(raw_files_cell):
                 errors.append(
                     f"{display_file}:{lineno} ({label}): Files cell contains "
                     "no valid file paths or globs"
@@ -894,7 +912,8 @@ def lint_matrix(args):
                     "files": matched,
                     "hint": (
                         f"update row {rid} in {display_file} or cite {rid} "
-                        "in the PR body or commit message"
+                        "in the PR body or commit message "
+                        "(re-run parity-drift or push after editing the PR body)"
                     ),
                 })
 
