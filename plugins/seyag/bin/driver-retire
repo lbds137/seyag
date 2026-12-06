@@ -86,16 +86,22 @@ IFS=: read -ra regen_globs <<<"$regen"
 die() { echo "$me: $1" >&2; exit "${2:-1}"; }
 stop() { echo "$me: $1" >&2; exit 1; }
 # The git floor: off_remote feeds --not through rev-list --stdin, which git accepts only from 2.42.
-gitv=$(git version 2>&1) || die "needs git >= 2.42 (git version failed: $gitv)"
-if [[ $gitv =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]]; then
-  (( 10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 42) )) \
-    || die "needs git >= 2.42 (found ${gitv#git version })"
-else
-  die "needs git >= 2.42 (can't parse the git version '$gitv')"
-fi
+# Gated on the planning path (compute_plan -> off_remote) so --cancel, dry-run on an existing journal,
+# and post-archive resume do not require git >= 2.42.
+need_git_floor() {
+  local gitv
+  gitv=$(git version 2>&1) || die "needs git >= 2.42 (git version failed: $gitv)"
+  if [[ $gitv =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]]; then
+    (( 10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 42) )) \
+      || die "needs git >= 2.42 (found ${gitv#git version })"
+  else
+    die "needs git >= 2.42 (can't parse the git version '$gitv')"
+  fi
+}
 # err_tail TEXT: ': <line>' from a failed git's stderr: its last fatal:/error: line, else its last non-empty line
 # (git can end on a hint, e.g. "and the repository exists."), or nothing when TEXT is blank. The line lands in the
-# printed plan, so control characters go first, then a URL's userinfo (user:token@, up to its last @) and query string.
+# printed plan, so control characters go first, then best-effort redaction of a URL's userinfo (user:token@, up to
+# its last @) and query string only (other embedded credentials or path tokens are not parsed).
 err_tail() { local l; l=$(grep -E '^(fatal|error):' <<<"$1" | tail -n 1); [ -n "$l" ] || l=$(grep -v '^[[:space:]]*$' <<<"$1" | tail -n 1); l=$(sed -E "s/[[:cntrl:]]//g; s#(://)[^/[:space:]]*@#\1#g; s#(://[^[:space:]'\"?]*)[?][^[:space:]'\"]*#\1#g" <<<"$l"); [ -z "$l" ] || printf ': %s' "$l"; }
 inside() { [[ $1 == "$2" || $1 == "$2"/* ]]; }   # inside PATH ROOT: PATH is ROOT or below it
 
@@ -289,14 +295,17 @@ check_identity() {
   for t in ${MISSING[@]+"${MISSING[@]}"}; do refuse "worktree $t is missing (git worktree prune it first)"; done
   # every child of .claude/worktrees must be exactly a registered tree: the archive and the trash would
   # otherwise carry away work git does not know about
-  local wt_dir=$dest_r/.claude/worktrees ch rp known frc
+  local wt_dir=$dest_r/.claude/worktrees ch rp known wt_kids=()
   if [ -d "$wt_dir" ]; then
-    while IFS= read -r -d '' ch; do
-      rp=$(realpath -- "$ch") known=0
-      for t in "${scan_paths[@]:1}"; do [ "$t" != "$rp" ] || known=1; done
-      [ "$known" = 1 ] || refuse "$dest/.claude/worktrees/${ch##*/} under .claude/worktrees is not a registered worktree"
-    done < <(find "$wt_dir" -mindepth 1 -maxdepth 1 -print0)
-    wait $! || { frc=$?; refuse "can't list $dest/.claude/worktrees (exit $frc)"; }
+    if ! nul_list wt_kids find "$wt_dir" -mindepth 1 -maxdepth 1 -print0; then
+      refuse "can't list $dest/.claude/worktrees (exit $NUL_RC)"
+    else
+      for ch in ${wt_kids[@]+"${wt_kids[@]}"}; do
+        rp=$(realpath -- "$ch") known=0
+        for t in "${scan_paths[@]:1}"; do [ "$t" != "$rp" ] || known=1; done
+        [ "$known" = 1 ] || refuse "$dest/.claude/worktrees/${ch##*/} under .claude/worktrees is not a registered worktree"
+      done
+    fi
   fi
   proc_cwds "${scan_paths[@]}"
 }
@@ -305,10 +314,11 @@ check_identity() {
 # The scan is safe-worktree-clean's proc_scan, cwd mode only.
 proc_cwds() {
   if ! readlink /proc/self/cwd >/dev/null 2>&1; then refuse "cannot read /proc"; return; fi
-  local p pid prc end=0
+  local p pid prc="" end=0
   while IFS= read -r -d '' p && IFS= read -r -d '' pid; do
     # the scan's last record is the end marker (an empty path and the word END): proof it ran to its end
     if [ -z "$p" ] && [ "$pid" = END ]; then end=1; continue; fi
+    if [ -z "$p" ] && [[ $pid == RC:* ]]; then prc=${pid#RC:}; continue; fi
     refuse "pid $pid has its cwd in $p"
   done < <(python3 -I -B - cwd "$$" "$@" <<'PYEOF'
 import os, sys
@@ -363,9 +373,10 @@ for d in os.listdir("/proc"):
 out.write(b"\0END\0")
 out.flush()
 PYEOF
+printf '\0RC:%d\0' "$?"
 )
-  wait $!; prc=$?
-  if [ "$prc" -ne 0 ]; then refuse "cannot scan /proc (exit $prc)"
+  if [ -z "$prc" ] || ! [[ $prc =~ ^[0-9]+$ ]]; then refuse "cannot scan /proc (exit 1)"
+  elif [ "$prc" -ne 0 ]; then refuse "cannot scan /proc (exit $prc)"
   elif [ "$end" -eq 0 ]; then refuse "cannot scan /proc (no end marker)"; fi
 }
 
@@ -391,8 +402,9 @@ is_regen() {
 expand_ancestor() {
   local rel=${1%/} child c r kids=()
   # the listing is read whole first: a find that failed part-way would otherwise drop entries silently
-  mapfile -d '' -t kids < <(find "$dest_r/$rel" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
-  wait $! || { refuse "can't list $dest/$rel (exit $?)"; return; }
+  if ! nul_list kids find "$dest_r/$rel" -mindepth 1 -maxdepth 1 -print0 2>/dev/null; then
+    refuse "can't list $dest/$rel (exit $NUL_RC)"; return
+  fi
   for child in ${kids[@]+"${kids[@]}"}; do
     c=${child#"$dest_r"/}
     if [ "$c" = ".claude/worktrees" ]; then continue; fi
@@ -404,14 +416,32 @@ expand_ancestor() {
   done
 }
 
+# nul_list ARRAY CMD...: run CMD (which prints NUL-delimited non-empty records) into ARRAY, carrying
+# CMD's exit code in-band as a trailing empty record + rc (\0<rc>\0). Avoids bash 5.2's racy
+# wait-on-process-substitution bug after `< <(...)`, which can return 255 under parallel load even
+# when the child exited 0.
+# Sets NUL_RC to CMD's exit code (or 1 if the sentinel is missing) and returns NUL_RC.
+NUL_RC=0
+nul_list() {
+  local -n __nul_arr=$1
+  shift
+  mapfile -d '' -t __nul_arr < <("$@"; printf '\0%d\0' "$?")
+  local __nul_n=${#__nul_arr[@]}
+  if [ "$__nul_n" -ge 2 ] && [ -z "${__nul_arr[$((__nul_n - 2))]}" ] && [[ ${__nul_arr[$((__nul_n - 1))]} =~ ^[0-9]+$ ]]; then
+    NUL_RC=${__nul_arr[$((__nul_n - 1))]}
+    unset "__nul_arr[$((__nul_n - 1))]" "__nul_arr[$((__nul_n - 2))]"
+    return "$NUL_RC"
+  fi
+  NUL_RC=1
+  return 1
+}
+
 # git_list ARRAY TREE GIT-ARGS...: git's NUL-delimited output into the global array ARRAY (a git
 # failure returns non-zero, so a broken tree reads as an error and never as "nothing found")
 git_list() {
-  local -n __arr=$1
-  local t=$2
+  local arr=$1 t=$2
   shift 2
-  mapfile -d '' -t __arr < <(git -C "$t" "$@")
-  wait $! || return 1
+  nul_list "$arr" git -C "$t" "$@"
 }
 
 # R5-R6 and the state set for one tree
@@ -524,7 +554,7 @@ live_tips() {
 }
 # off_remote REV-LIST-ARGS...: git rev-list of the arguments, minus whatever a live remote branch reaches.
 # --not arrives through --stdin, which git takes only from 2.42 (Documentation/RelNotes/2.42.0: "allows feeding
-# options like --all and --not in the --stdin mode"; hence the floor checked at the top). An argv --not ahead of
+# options like --all and --not in the --stdin mode"; hence the floor checked in need_git_floor before compute_plan). An argv --not ahead of
 # --stdin does not negate the revs read from stdin, so the form stays.
 off_remote() { { echo --not; printf '%s\n' ${LIVE_SHAS[@]+"${LIVE_SHAS[@]}"}; } | git -C "$dest" rev-list "$@" --stdin; }
 
@@ -594,6 +624,7 @@ for e in d:
       if [ -n "$heads" ] && [ "$(grep -c '' <<<"$heads")" -ge 500 ]; then
         refuse "more than 500 open PRs: can't prove none is from this clone"
       fi
+      local ln_ live_hit
       for i in "${!BRANCHES[@]}"; do
         b=${BRANCHES[$i]}
         if grep -qxF -- "$b" <<<"$heads"; then
@@ -604,7 +635,11 @@ for e in d:
           up=${BRANCH_UP[$i]#refs/remotes/}
           # A branch whose upstream is a local branch (refs/heads/*) is not listed: the R8 loop above has
           # already proven its commits are on a remote.
-          if printf '%s\n' ${LIVE_NAMES[@]+"${LIVE_NAMES[@]}"} | grep -qxF -- "$up"; then
+          live_hit=0
+          for ln_ in ${LIVE_NAMES[@]+"${LIVE_NAMES[@]}"}; do
+            [ "$ln_" != "$up" ] || { live_hit=1; break; }
+          done
+          if [ "$live_hit" = 1 ]; then
             P_LIST+=("listed: $b (pushed, no open PR)")
           else
             P_LIST+=("listed: $b (its upstream $up is not on the remote: gone or never pushed)")
@@ -729,7 +764,7 @@ compute_plan() {
   elif ! git -C "$base" rev-parse --verify -q "$ref^{commit}" >/dev/null 2>&1; then
     refuse "--ref $ref does not resolve in base"
   elif [ -n "$name" ]; then
-    local line out crc
+    local line out crc rel_ has_rel
     out=$(claimed_tasks "$ref"); crc=$?
     if [ "$crc" -ne 0 ] || [ -z "$out" ]; then
       refuse "can't read the backlog at $ref (exit $crc)"
@@ -742,7 +777,11 @@ compute_plan() {
         esac
       done <<<"$out"
     fi
-    if [ ${#claim_argv[@]} -eq 0 ] && printf '%s\n' "${P_REL[@]}" | grep -q '^release: [0-9]'; then
+    has_rel=0
+    for rel_ in ${P_REL[@]+"${P_REL[@]}"}; do
+      [[ $rel_ != "release: "[0-9]* ]] || { has_rel=1; break; }
+    done
+    if [ ${#claim_argv[@]} -eq 0 ] && [ "$has_rel" = 1 ]; then
       refuse "In Progress tasks under $name and no SYG_TASK_CLAIM_CMD"
     fi
   fi
@@ -905,6 +944,7 @@ if [ "$resume" = 1 ] && jhas archived; then
   exit 0
 fi
 
+need_git_floor
 compute_plan
 emit_plan
 

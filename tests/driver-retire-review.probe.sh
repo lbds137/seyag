@@ -68,7 +68,7 @@ TRASH_BIN=$C/trashbin2 yes_run "$id2"
 # M4: a resume names its archive; another --archive is refused
 mkcase r8
 dry; id=$(plan_id); CLAIM_RC=21 yes_run "$id"
-[ "$(sed -n 2p "$J")" = "archive $AR" ] && ok "the journal's second line names the archive" || bad "journal line 2: $(cat "$J")"
+[ "$(sed -n 2p "$J")" = "archive $AR" ] && ok "the journal's second line names the archive" || bad "journal line 2 (rc $RC): $OUT / $(cat "$J" 2>&1)"
 run widget b --archive "$C/archive/other" --yes "$id"; refused "a resume whose --archive differs" "the journal's archive is $AR"
 run widget b --archive "$C/archive/other"; refused "a dry run beside a journal with another --archive" "the journal's archive is $AR"
 # M5: a scan or backlog read that cannot run is a refusal, never an empty result
@@ -94,11 +94,11 @@ for k in SYG_DRIVER_RETIRE_TRASH_CMD SYG_DRIVER_RETIRE_ARCHIVE_EXTRA_CMD SYG_TAS
   krow=$(grep "^$k"$'\t' "$REPO/plugins/seyag/config/knobs.tsv") && grep -q 'whitespace' <<<"$krow" && ok "knob $k says it is split on whitespace" || bad "knob $k lacks the whitespace note"
 done
 # the happy-path archive of case e still sits in $AR of that case: re-run a fresh one
-mkcase r10; dry; id=$(plan_id); grep -qx 'git meta: config hooks info' <<<"$OUT" && ok "the plan names the git metadata it archives" || bad "no git meta plan line: $OUT"
+mkcase r10; dry; id=$(plan_id); grep -qx 'git meta: config hooks info' <<<"$OUT" && ok "the plan names the git metadata it archives" || bad "no git meta plan line (rc $RC): $OUT"
 yes_run "$id"
 gm=$(tar -tzf "$AR/git-meta.tar.gz" 2>&1)
-grep -qx config <<<"$gm" && grep -q '^hooks/' <<<"$gm" && grep -q ' git-meta.tar.gz$' "$AR/SHA256SUMS" \
-  && ok "git-meta.tar.gz holds .git/config and hooks/ and is checksummed" || bad "git-meta: $gm"
+[ "$RC" = 0 ] && grep -qx config <<<"$gm" && grep -q '^hooks/' <<<"$gm" && grep -q ' git-meta.tar.gz$' "$AR/SHA256SUMS" \
+  && ok "git-meta.tar.gz holds .git/config and hooks/ and is checksummed" || bad "git-meta (rc $RC): $OUT / $gm"
 # L3: gh's page limit is reached: the absence of a PR cannot be proved
 mkcase r11; big=""; for i in $(seq 1 500); do big="$big{\"headRefName\":\"zz$i\"},"; done
 GH_JSON="[${big%,}]" dry; refused "500 open PRs (gh's limit)" "more than 500 open PRs: can't prove none is from this clone"
@@ -112,7 +112,22 @@ OUT=$(cd "$C/glob" && "$DR" widget b --archive "$AR" 2>&1); RC=$?
 mkcase r13; printf '*.db\n' >> "$D/.git/info/exclude"; mkdir -p "$D/data/build"; echo x > "$D/data/build/important.db"
 dry; id=$(plan_id); yes_run "$id"
 [ "$RC" = 0 ] && [ "$(tr '\0' '\n' < "$AR/state.list")" = "data/" ] && [ -z "$(tar -tzf "$AR/state.tar.gz" | sort | uniq -d)" ] \
-  && ok "state.list is deduped and pruned: data/ alone, each member archived once" || bad "state.list: $(tr '\0' '|' < "$AR/state.list") / $(tar -tzf "$AR/state.tar.gz" 2>&1)"
+  && ok "state.list is deduped and pruned: data/ alone, each member archived once" || bad "state.list (rc $RC): $OUT / $(tr '\0' '|' < "$AR/state.list" 2>&1) / $(tar -tzf "$AR/state.tar.gz" 2>&1)"
+# TASK-356: an ignored file literally named '0' is never stripped by nul_list's \00\0 exit sentinel
+mkcase r13b; printf '0\n' >> "$D/.git/info/exclude"; echo z > "$D/0"
+dry; id=$(plan_id)
+[ "$RC" = 0 ] && grep -qx 'state: 0' <<<"$OUT" \
+  && ok "an ignored file named 0 is listed in the plan (not stripped by nul_list sentinel)" || bad "file named 0 dry (rc $RC): $OUT"
+yes_run "$id"
+[ "$RC" = 0 ] && [ "$(tr '\0' '\n' < "$AR/state.list" 2>&1)" = "0" ] && tar -tzf "$AR/state.tar.gz" 2>&1 | grep -qx '0' \
+  && ok "an ignored file named 0 is archived in state.list and state.tar.gz" || bad "file named 0 archive (rc $RC): $OUT / $(tr '\0' '|' < "$AR/state.list" 2>&1) / $(tar -tzf "$AR/state.tar.gz" 2>&1)"
+# TASK-356: a failing find on .claude/worktrees propagates its exit code via nul_list
+mkdir -p "$T/stubs/wtfindfail"
+printf '#!/bin/bash\ncase "${1:-}" in */.claude/worktrees) exit 3 ;; esac\nexec /usr/bin/find "$@"\n' > "$T/stubs/wtfindfail/find"
+chmod +x "$T/stubs/wtfindfail/find"
+mkcase r13c; mkdir -p "$D/.claude/worktrees"
+PATH=$T/stubs/wtfindfail:$PATH dry
+refused "a failing find on .claude/worktrees" "can't list $D/.claude/worktrees (exit 3)"
 # L10: a second --yes or --cancel while another run holds the journal lock is refused
 mkcase r14; mkdir -p "$C/state"; dry; id=$(plan_id)
 ( exec 9>>"$J.lock"; flock -n 9 && exec sleep 30 ) & lpid=$!
