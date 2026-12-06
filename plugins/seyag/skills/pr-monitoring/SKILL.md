@@ -18,7 +18,7 @@ findings).
 - **Opening a PR:** `pr-open` (plugin bin) runs the preflight chain — the
   upstream-submission-guard --check, the session-link and private-term
   scans, and the body ref gate — creates the PR, and prints the arm line.
-- **The pre-PR fold, before pushing** (owner ruling 2026-11-26): check
+- **The pre-PR fold, before the first push of the PR branch** (owner ruling 2026-11-26): check
   the tracking surface and the main checkout's carried-lows file (settings env `SYG_CARRIED_LOWS_FILE`, default `docs/local/next-pr-lows.md`) for low items
   in the same files or area this PR touches and fold the easy ones in,
   under core.md § Fix what you touch's constraints. A carried low folds

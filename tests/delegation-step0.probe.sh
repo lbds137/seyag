@@ -12,8 +12,9 @@
 #     worktree;
 #   - behavior: a stale base heals in both modes (filled and empty WT); an
 #     at-base tree passes clean or dirty; a worker commit, a stale dirty
-#     tree, a wrong branch and an unreachable SHA all stop with rc != 0, the
-#     worker's tree untouched;
+#     tree, a wrong branch, an unreachable SHA, and a failing git log or
+#     git status during heal all stop with rc != 0, the worker's tree
+#     untouched;
 #   - a FILLED WT at a non-repo directory and an EMPTY WT outside any repo both stop with their proper STOP token and no git fatal or cd noise on the output, and the block stays set-e-safe (a set -euo pipefail wrapper still prints both STOPs);
 #   - prose: the extracted section says a worker never creates the worktree
 #     and names this probe, and the file carries no copy of the OLD
@@ -102,6 +103,8 @@ grep -q 'WT must be an absolute path' <<<"$block" \
 #   atbase      at c1, agent branch   (== REQ - the commonest real path, clean)
 #   atbasedirty at c1, agent branch + an uncommitted tracked-file edit (heal SKIPs)
 #   isotree     at c0, agent branch   (stale base, empty-WT isolation heal case)
+#   logfail     at c0, agent branch   (stale base, git log fails with rc 128 during heal)
+#   stfail      at c0, agent branch   (stale base, git status fails with rc 128 during heal)
 # repo2: a second repo with no worktrees - its checkout is a MAIN checkout
 # whose HEAD sha is unreachable from repo1 (empty-WT and relative-WT cwd).
 repo="$TMP/repo1"
@@ -134,6 +137,8 @@ git -C "$repo" worktree add -q -b worktree-agent-atbase "$repo/.claude/worktrees
 git -C "$repo" worktree add -q -b worktree-agent-atbasedirty "$repo/.claude/worktrees/atbasedirty" "$req"
 printf 'base dirt\n' >> "$repo/.claude/worktrees/atbasedirty/track.txt"
 git -C "$repo" worktree add -q -b worktree-agent-isotree "$repo/.claude/worktrees/isotree" "$c0"
+git -C "$repo" worktree add -q -b worktree-agent-logfail "$repo/.claude/worktrees/logfail" "$c0"
+git -C "$repo" worktree add -q -b worktree-agent-stfail "$repo/.claude/worktrees/stfail" "$c0"
 
 unit="$repo/.claude/worktrees/unit"
 sibling="$repo/.claude/worktrees/sibling"
@@ -144,6 +149,8 @@ absent="$repo/.claude/worktrees/absent"
 atbase="$repo/.claude/worktrees/atbase"
 atbasedirty="$repo/.claude/worktrees/atbasedirty"
 isotree="$repo/.claude/worktrees/isotree"
+logfail="$repo/.claude/worktrees/logfail"
+stfail="$repo/.claude/worktrees/stfail"
 committed_head=$(git -C "$committed" rev-parse HEAD)
 wtcount=$(git -C "$repo" worktree list | wc -l)
 
@@ -411,6 +418,86 @@ RC=$?
 grep -q 'not in the unit worktree' <<<"$OUT" \
   && ok "case 19b: set-e wrapper still prints the exact-tree STOP" \
   || bad "case 19b: set-e wrapper exited with no STOP (silent set -e death): $OUT"
+
+# --- 20. failing git log during heal must NOT pass vacuously (default bash + set -euo pipefail) ---
+REAL_GIT=$(type -P git)
+mkdir -p "$TMP/shim-log" "$TMP/shim-st"
+cat > "$TMP/shim-log/git" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "log" ] && [ "${2:-}" != "-1" ]; then
+  exit 128
+fi
+exec "$REAL_GIT" "$@"
+EOF
+chmod +x "$TMP/shim-log/git"
+
+sed -e "s|^REQ=.*|REQ=$req|" -e "s|^WT=.*|WT='$logfail'|" "$TMP/block.sh" > "$TMP/step0-logfail.sh"
+OUT=$(cd "$logfail" && REAL_GIT="$REAL_GIT" PATH="$TMP/shim-log:$PATH" bash "$TMP/step0-logfail.sh" 2>&1)
+RC=$?
+[ "$RC" != 0 ] \
+  && ok "case 20a: failing git log stops under default bash (rc=$RC)" \
+  || bad "case 20a: failing git log PASSED vacuously under default bash (rc=0, out=$OUT)"
+grep -q 'base differs' <<<"$OUT" \
+  && ok "case 20b: failing git log prints base-differs STOP under default bash" \
+  || bad "case 20b: failing git log lacks 'base differs' under default bash: $OUT"
+[ "$(git -C "$logfail" rev-parse HEAD)" = "$c0" ] \
+  && ok "case 20c: logfail HEAD stays c0 under default bash" \
+  || bad "case 20c: logfail HEAD moved to $(git -C "$logfail" rev-parse HEAD) under default bash"
+
+if [ "$(git -C "$logfail" rev-parse HEAD)" != "$c0" ]; then
+  git -C "$logfail" reset -q --hard "$c0"
+fi
+OUT=$(cd "$logfail" && REAL_GIT="$REAL_GIT" PATH="$TMP/shim-log:$PATH" bash -euo pipefail "$TMP/step0-logfail.sh" 2>&1)
+RC=$?
+[ "$RC" != 0 ] \
+  && ok "case 20d: failing git log stops under set -euo pipefail (rc=$RC)" \
+  || bad "case 20d: failing git log PASSED vacuously under set -euo pipefail (rc=0, out=$OUT)"
+grep -q 'base differs' <<<"$OUT" \
+  && ok "case 20e: failing git log prints base-differs STOP under set -euo pipefail" \
+  || bad "case 20e: failing git log lacks 'base differs' under set -euo pipefail: $OUT"
+[ "$(git -C "$logfail" rev-parse HEAD)" = "$c0" ] \
+  && ok "case 20f: logfail HEAD stays c0 under set -euo pipefail" \
+  || bad "case 20f: logfail HEAD moved to $(git -C "$logfail" rev-parse HEAD) under set -euo pipefail"
+clean_tree "$logfail" "case 20g"
+
+# --- 21. failing git status during heal must NOT pass vacuously (default bash + set -euo pipefail) ---
+cat > "$TMP/shim-st/git" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "status" ]; then
+  exit 128
+fi
+exec "$REAL_GIT" "$@"
+EOF
+chmod +x "$TMP/shim-st/git"
+
+sed -e "s|^REQ=.*|REQ=$req|" -e "s|^WT=.*|WT='$stfail'|" "$TMP/block.sh" > "$TMP/step0-stfail.sh"
+OUT=$(cd "$stfail" && REAL_GIT="$REAL_GIT" PATH="$TMP/shim-st:$PATH" bash "$TMP/step0-stfail.sh" 2>&1)
+RC=$?
+[ "$RC" != 0 ] \
+  && ok "case 21a: failing git status stops under default bash (rc=$RC)" \
+  || bad "case 21a: failing git status PASSED vacuously under default bash (rc=0, out=$OUT)"
+grep -q 'base differs' <<<"$OUT" \
+  && ok "case 21b: failing git status prints base-differs STOP under default bash" \
+  || bad "case 21b: failing git status lacks 'base differs' under default bash: $OUT"
+[ "$(git -C "$stfail" rev-parse HEAD)" = "$c0" ] \
+  && ok "case 21c: stfail HEAD stays c0 under default bash" \
+  || bad "case 21c: stfail HEAD moved to $(git -C "$stfail" rev-parse HEAD) under default bash"
+
+if [ "$(git -C "$stfail" rev-parse HEAD)" != "$c0" ]; then
+  git -C "$stfail" reset -q --hard "$c0"
+fi
+OUT=$(cd "$stfail" && REAL_GIT="$REAL_GIT" PATH="$TMP/shim-st:$PATH" bash -euo pipefail "$TMP/step0-stfail.sh" 2>&1)
+RC=$?
+[ "$RC" != 0 ] \
+  && ok "case 21d: failing git status stops under set -euo pipefail (rc=$RC)" \
+  || bad "case 21d: failing git status PASSED vacuously under set -euo pipefail (rc=0, out=$OUT)"
+grep -q 'base differs' <<<"$OUT" \
+  && ok "case 21e: failing git status prints base-differs STOP under set -euo pipefail" \
+  || bad "case 21e: failing git status lacks 'base differs' under set -euo pipefail: $OUT"
+[ "$(git -C "$stfail" rev-parse HEAD)" = "$c0" ] \
+  && ok "case 21f: stfail HEAD stays c0 under set -euo pipefail" \
+  || bad "case 21f: stfail HEAD moved to $(git -C "$stfail" rev-parse HEAD) under set -euo pipefail"
+clean_tree "$stfail" "case 21g"
 
 # --- never-create, asserted directly --------------------------------------------------------
 nowcount=$(git -C "$repo" worktree list | wc -l)
