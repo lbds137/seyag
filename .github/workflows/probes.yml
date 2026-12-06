@@ -31,8 +31,10 @@ name: Probes
 #   up-to-date branches, so a PR merged after the release PR's last CI run
 #   escapes the PR run; the push-to-main run reports it after the fact (red main);
 # - parity-drift runs plugins/seyag/bin/parity-matrix-lint: validates
-#   docs/harness-parity.md on push and pull_request, and on pull_request checks
-#   PR drift against the PR base commit using the PR body and commit messages;
+#   docs/harness-parity.md on push and pull_request, and on pull_request fetches
+#   the live PR body via `gh pr view` into a temp file (so re-running after a PR
+#   body edit sees the updated body) and checks PR drift against the PR base
+#   commit using the PR body and commit messages;
 # - fixup-check fails a pull request that still carries fixup!/squash!/amend!
 #   commits.
 
@@ -115,18 +117,27 @@ jobs:
   parity-drift:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Check harness parity matrix and PR drift
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           if [ "$EVENT" = "pull_request" ]; then
-            plugins/seyag/bin/parity-matrix-lint --diff-base "$BASE_SHA" --pr-body-text "$PR_BODY"
+            BODY_FILE="${RUNNER_TEMP:-/tmp}/pr-body.txt"
+            if [ -z "$PR_NUMBER" ] || ! gh pr view "$PR_NUMBER" --json body --jq '.body // ""' > "$BODY_FILE"; then
+              printf '%s' "$PR_BODY" > "$BODY_FILE"
+            fi
+            plugins/seyag/bin/parity-matrix-lint --diff-base "$BASE_SHA" --pr-body "$BODY_FILE"
           else
             plugins/seyag/bin/parity-matrix-lint
           fi

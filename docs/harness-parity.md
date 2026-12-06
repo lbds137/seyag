@@ -2,7 +2,11 @@
 
 This matrix tracks feature parity between Claude Code and Antigravity (`agy`) across `seyag`'s portable harness layer. Every row maps a user-visible surface to its tracked source files, its implementation in each harness, the shared mechanism, and its current parity state.
 
+## Drift rule
+
 Enforcement is automated by `plugins/seyag/bin/parity-matrix-lint` in CI probes and PR drift checks: any change to a file matched by a row's `Files` globs must either update the corresponding matrix row or cite the row ID (for example `SYG-01`) in the PR body or commit message.
+
+In CI, `Probes` / `parity-drift` runs on `pull_request` (`opened`, `synchronize`, `reopened`) and reads the live PR body via `gh pr view` into a temp file. Editing the PR body alone does not trigger a new workflow run, so re-run the `parity-drift` job (or push a new commit) to clear a failing check after adding a row citation.
 
 ## Matrix
 

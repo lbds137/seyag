@@ -13,6 +13,8 @@
 #   - round-2 edge cases (--harness-columns & <!-- parity-harnesses: ... -->,
 #     4-space indented fence line, POSIX [[:class:]] glob rejection, PR body +
 #     commit message citation union, parity (<note>) state error text)
+#   - round-3 edge cases (comma inside single backtick span, --pr-body file
+#     starting with '-')
 #   - usage/missing-file/non-git errors (exit 2)
 #   - live repo docs/harness-parity.md check
 # Usage: bash tests/parity-matrix-lint.probe.sh   (from anywhere)
@@ -689,6 +691,52 @@ if [ "$rc" -eq 1 ] && grep -qF "parity (<note>)" <<<"$out"; then
   ok "edge 14: validate_state error text mentions parity (<note>)"
 else
   bad "edge 14 state error text (rc=$rc): $out"
+fi
+
+# 10k. Round-3 review edge cases.
+
+# edge 15: comma inside a single backtick span exits 1 with wrap-each-glob-in-backticks hint.
+r_bt="$TMP/r3-backtick-comma"
+init_repo "$r_bt"
+mkdir -p "$r_bt/docs" "$r_bt/src"
+printf 'x\n' >"$r_bt/src/a.sh"
+printf 'y\n' >"$r_bt/src/b.sh"
+cat >"$r_bt/docs/harness-parity.md" <<'EOF'
+| Row | Surface | Files | Claude | agy | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO-01 | App | `src/a.sh, src/b.sh` | C | A | M | parity |
+EOF
+commit_all "$r_bt" "comma inside single backtick span"
+out=$(run_lint --root "$r_bt" 2>&1); rc=$?
+if [ "$rc" -eq 1 ] \
+  && grep -qF "wrap each path/glob in its own backticks" <<<"$out" \
+  && ! grep -qF "matched 0 files" <<<"$out"; then
+  ok "edge 15: comma inside single backtick span exits 1 with wrap-each-glob-in-backticks hint"
+else
+  bad "edge 15 backtick comma (rc=$rc): $out"
+fi
+
+# edge 16: --pr-body file whose body starts with '-' (e.g. --draft) exits 0 when citing row ID.
+r_dash="$TMP/r3-dash-pr-body"
+init_repo "$r_dash"
+mkdir -p "$r_dash/docs" "$r_dash/src"
+printf 'v1\n' >"$r_dash/src/app.sh"
+cat >"$r_dash/docs/harness-parity.md" <<'EOF'
+| Row | Surface | Files | Claude | agy | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| SYG-01 | App | `src/app.sh` | C | A | M | parity |
+EOF
+commit_all "$r_dash" "base dash pr body test"
+dash_base=$(git -C "$r_dash" rev-parse HEAD)
+printf 'v2\n' >"$r_dash/src/app.sh"
+commit_all "$r_dash" "update app without commit citation"
+pr_dash="$TMP/pr-dash.md"
+printf '%s\n%s\n' '--draft' 'Parity: SYG-01' >"$pr_dash"
+out=$(run_lint --root "$r_dash" --diff-base "$dash_base" --pr-body "$pr_dash" 2>&1); rc=$?
+if [ "$rc" -eq 0 ]; then
+  ok "edge 16: --pr-body file starting with '--draft' and citing SYG-01 exits 0"
+else
+  bad "edge 16 dash pr-body (rc=$rc): $out"
 fi
 
 # 11. Usage / missing file / non-git errors -> exit 2.
