@@ -2,6 +2,20 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.274 - 2026-12-06
+
+### Features
+- **doc-lint:** add structural private-memory-reference linting (memory-pointer and wiki-link patterns) with built-in memory-tooling exemptions (`skills/doc-audit/*`, `bin/context-audit`) and `SYG_DOC_LINT_MEMORY_EXCLUDES` env-only knob; skip tracked symlinks and gitlinks uniformly across `*.md`, `*.sh`, and extensionless `#!` scripts, and clean phrasing in `bin/mem-gate` and `README.md` (folds #597 lows) (#610)
+- **git-hooks:** enforce `backlog-lint` in `pre-push` when pushed ranges touch `backlog/**` (`SYG_PRE_PUSH_BACKLOG_LINT`, default `1`) by extracting pushed tree blobs in `lib/prepush_backlog.py` without reading working-tree dirt, and document fetch-first ID allocation and manual renumbering in `skills/backlog-md/SKILL.md` (TASK-349) (#611)
+
+### Bug Fixes
+- **driver-retire:** replace all four `wait $!` calls after `< <(...)` process substitutions with in-band NUL-delimited exit-code sentinels (no temp files), fixing transient `rc=255` failures on bash 5.2 under parallel load; eliminate two `pipefail` + `grep -q` pipelines; scope the `git >= 2.42` floor to the planning path so `--cancel` works on older git; add failure diagnostics and sentinel/error-propagation probes (TASK-356, folds #507 lows) (#607)
+- **hooks:** treat `SYG_ROLE_HEADLESS=1` as headless alongside `CLAUDE_CODE_ENTRYPOINT=sdk-*` in `lib/components.sh` (`SYG_HEADLESS_OFF`), and self-guard direct headless invocations in `context-size-reminder.sh` before writing throttle or `SYG_CONTEXT_BLOCK` markers (#608)
+- **worktree-branch-guard:** sanitize derived branch slugs and extract anchored literal regex prefixes for compliant custom-`SYG_WORKTREE_BRANCH_RE` retry names (falling back cleanly for non-prefix patterns), resolve unambiguous `git worktree add` long-option prefixes in `worktree_add.py`, and strip all repo-locating `GIT_*` env vars in `worktree_branch.py` (folds TASK-66) (#609)
+
+### Improvements
+- **rules:** update `core.md` (`Subagents by default`) so an automated PR model review job satisfies the required fresh-context review gate when present (recording the deliberate trade-off of dropping the pre-push cross-family preference on automated-PR paths, while keeping local pre-push review required where no automated PR review runs), tighten verbose phrasing across `core.md` (`-483 B` net), and sweep `skills/delegation/SKILL.md`, `skills/review-response/SKILL.md`, and `CLAUDE.md` to match (TASK-358) (#612)
+
 ## 0.3.273 - 2026-12-06
 
 ### Features
