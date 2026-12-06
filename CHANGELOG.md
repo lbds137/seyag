@@ -2,6 +2,19 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.271 - 2026-12-06
+
+### Features
+- **claude-role:** stamp bare YAML marker `syg_role: true` at the `role:` line's indentation on every write path for confirmed role files, and add `--migrate [--dry-run] [--file F]` to stamp existing role files atomically without altering timestamps, line endings, permissions, or body sections (TASK-348 Phase 1, additive) (#593)
+- **driver-clone:** include `syg_role: true` in newly generated lane role file stubs (TASK-348 Phase 1) (#593)
+- **session-context:** native Antigravity (`agy`) session discovery from held presence locks (`SYG_AGY_PRESENCE_DIR`), bounded tail token/model/status parsing (`SYG_AGY_BRAIN_DIR`, `SYG_AGY_SUMMARIES_DB`), `SYG_SESSION_CONTEXT_THRESHOLD_AGY` (default 150000), and `SYG_SESSION_CONTEXT_EXTRA_CMD` deduplication by `sessionId` (#590)
+- **session-stalled:** native Antigravity (`agy`) `--file` and live presence-lock stall detection (`ERROR_MESSAGE` and `PLANNER_RESPONSE` `status == ERROR`), `agy` error classification, and compact relative `Resets in <dur>` parsing (#590)
+
+### Improvements
+- **claude-role:** factor soft/hard Handoff trim loops into `trim_oldest`, clarify soft-target warning wording (`no archivable stamped Handoff notes`), and expand soft-target archive probe coverage (#593)
+- **hooks:** remove remaining third-person owner-narration pronoun findings in `plugins/seyag/hooks/`, update `going-public/SKILL.md` scope, and bring `doc-lint` to 0/90 files green (#591)
+- **hooks:** add `SYG-14` (`session-context`/`session-stalled`) to `docs/harness-parity.md`, add `SYG_SESSION_ID` -> `ANTIGRAVITY_CONVERSATION_ID` fallback in `agy_adapter.py`, forward `RC=0` hook stderr in `run.sh --harness agy`, and add the `parity-matrix-lint` row and `--harness agy` contract details to `README.md` (#592)
+
 ## 0.3.270 - 2026-12-05
 
 ### Features
