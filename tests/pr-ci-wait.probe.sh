@@ -103,10 +103,15 @@ FIXTURE_HEAD_SHA=$(git -C "$FIXTURE_REPO" rev-parse HEAD)
 #                       one line per call (unset: not logged)
 #   FAKE_GH_JOBLIST_EXIT non-empty: every job-list call fails with
 #                       `gh: HTTP 502` and this exit code
+#   FAKE_GH_RUNS_LOG    file the runs-list endpoints are appended to, one line
+#                       per call (unset: not logged)
+#   FAKE_GH_CALL_LOG    file every gh invocation is appended to, one line per
+#                       call (unset: not logged)
 cat > "$FAKE_BIN/gh" <<'SHIM'
 #!/bin/bash
 set -uo pipefail
 CMD="${1:-}"; shift || true
+[ -n "${FAKE_GH_CALL_LOG:-}" ] && echo "$CMD $*" >> "$FAKE_GH_CALL_LOG"
 case "$CMD" in
   api)
     ENDPOINT="${1:-}"
@@ -158,6 +163,7 @@ case "$CMD" in
         exit 0
         ;;
       */actions/runs\?*)
+        [ -n "${FAKE_GH_RUNS_LOG:-}" ] && echo "$ENDPOINT" >> "$FAKE_GH_RUNS_LOG"
         SEQ_DIR="${FAKE_GH_SEQ_DIR:?FAKE_GH_SEQ_DIR unset}"
         CNT_FILE="$SEQ_DIR/.count"
         N=$(( $(cat "$CNT_FILE" 2>/dev/null || echo 0) + 1 ))
@@ -239,7 +245,7 @@ run() {
   # asserting a give-up reaches, and every such case sets its own short value;
   # a sub-second default let a loaded machine end a releasing case early
   # (CI_GATE_TIMEOUT/review-missing after 2 of 3 polls).
-  OUT=$(cd "$FIXTURE_REPO" && timeout "$CASE_TIMEOUT" env -i \
+  OUT=$(cd "${RUN_CWD:-$FIXTURE_REPO}" && timeout "$CASE_TIMEOUT" env -i \
     PATH="$FAKE_BIN:$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 \
     FIXTURE_HEAD_SHA="$FIXTURE_HEAD_SHA" \
     PR_CI_WAIT_POLL_S="${PR_CI_WAIT_POLL_S:-0.05}" \
@@ -595,7 +601,7 @@ run "SYG_CI_REVIEW= disables even though auto-detection names a workflow" 0 \
 # --- 14. --help prints the docstring, exit 0 --------------------------------
 HELP_OUT=$(timeout "$CASE_TIMEOUT" env -i PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 "$BIN" --help 2>&1)
 HELP_RC=$?
-[[ "$HELP_RC" -eq 0 && "$HELP_OUT" == *"pr-ci-wait N [--sha FULL40]"* ]] \
+[[ "$HELP_RC" -eq 0 && "$HELP_OUT" == *"pr-ci-wait N [--sha SHA]"* ]] \
   && pass "--help prints usage (exit 0)" \
   || fail "--help prints usage (exit 0)"
 
@@ -1004,6 +1010,124 @@ run "P11: project-owned hook copy is not primed" 0 \
 [[ "$OUT" == *"ships its own pr-merge-review-check hook"* && "$OUT" == *"CI_COMPLETE"* ]] && [ ! -e "$WORK/p11.calls" ] \
   && pass "P11: skip warned, stub never called, CI_COMPLETE printed" \
   || { fail "P11: skip warned, stub never called, CI_COMPLETE printed"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+# --- S1..S9. short-SHA resolution and hand-completed SHA diagnostics ---------
+
+# S1. 7-char abbreviated prefix resolves to full 40-char SHA, logs resolution,
+#     sends head_sha=<full40> to runs endpoint, exits 0 with CI_COMPLETE.
+RUNS_LOG_S1="$WORK/runs-s1.log"
+D=$(seq_dir s1-short "[$DONE_CI]")
+SHA_ARG="${FIXTURE_HEAD_SHA:0:7}" run "S1: 7-char short SHA resolves and releases" 0 \
+  FAKE_GH_HEAD_SHA="$FIXTURE_HEAD_SHA" FAKE_GH_SEQ_DIR="$D" FAKE_GH_RUNS_LOG="$RUNS_LOG_S1" \
+  SYG_CI_ANCHOR=CI SYG_CI_REVIEW=
+[[ "$OUT" == *"resolved abbreviated --sha ${FIXTURE_HEAD_SHA:0:7} -> $FIXTURE_HEAD_SHA"* \
+   && "$OUT" == *"CI_COMPLETE"* ]] \
+  && pass "S1: logs resolution and prints CI_COMPLETE" \
+  || { fail "S1: logs resolution and prints CI_COMPLETE"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+grep -qF "head_sha=$FIXTURE_HEAD_SHA" "$RUNS_LOG_S1" 2>/dev/null \
+  && pass "S1: runs endpoint queried with resolved 40-char head_sha" \
+  || { fail "S1: runs endpoint queried with resolved 40-char head_sha (log=$(cat "$RUNS_LOG_S1" 2>/dev/null))"; }
+
+# S2. 10-char UPPERCASE prefix resolves and exits 0 with CI_COMPLETE.
+D=$(seq_dir s2-upper "[$DONE_CI]")
+S2_UPPER=$(printf '%s' "${FIXTURE_HEAD_SHA:0:10}" | tr '[:lower:]' '[:upper:]')
+SHA_ARG="$S2_UPPER" run "S2: 10-char UPPERCASE short SHA resolves and releases" 0 \
+  FAKE_GH_HEAD_SHA="$FIXTURE_HEAD_SHA" FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW=
+[[ "$OUT" == *"resolved abbreviated --sha ${FIXTURE_HEAD_SHA:0:10} -> $FIXTURE_HEAD_SHA"* \
+   && "$OUT" == *"CI_COMPLETE"* ]] \
+  && pass "S2: uppercase prefix resolved and printed CI_COMPLETE" \
+  || { fail "S2: uppercase prefix resolved and printed CI_COMPLETE"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+# S3. explicit empty --sha "" exits 2 mentioning empty --sha, no gh calls.
+GH_LOG_S3="$WORK/gh-s3.log"
+SHA_ARG="" run "S3: empty --sha rejected" 2 \
+  FAKE_GH_CALL_LOG="$GH_LOG_S3" FAKE_GH_HEAD_SHA="$FIXTURE_HEAD_SHA" SYG_CI_REVIEW=
+[[ "$OUT" == *"--sha was passed an empty value"* ]] && [ ! -e "$GH_LOG_S3" ] \
+  && pass "S3: mentions empty --sha and makes no gh calls" \
+  || { fail "S3: mentions empty --sha and makes no gh calls (gh_log=$(cat "$GH_LOG_S3" 2>/dev/null))"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+# S4. non-hex ref (HEAD) and 3-char short SHA exit 2, no gh calls.
+GH_LOG_S4A="$WORK/gh-s4a.log"
+SHA_ARG="HEAD" run "S4a: non-hex ref HEAD rejected" 2 \
+  FAKE_GH_CALL_LOG="$GH_LOG_S4A" SYG_CI_REVIEW=
+[[ "$OUT" == *"4-39 hex chars"* ]] && [ ! -e "$GH_LOG_S4A" ] \
+  && pass "S4a: HEAD rejected with format diagnostic and no gh calls" \
+  || { fail "S4a: HEAD rejected with format diagnostic and no gh calls"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+GH_LOG_S4B="$WORK/gh-s4b.log"
+SHA_ARG="${FIXTURE_HEAD_SHA:0:3}" run "S4b: 3-char short SHA rejected" 2 \
+  FAKE_GH_CALL_LOG="$GH_LOG_S4B" SYG_CI_REVIEW=
+[[ "$OUT" == *"4-39 hex chars"* ]] && [ ! -e "$GH_LOG_S4B" ] \
+  && pass "S4b: 3-char SHA rejected with format diagnostic and no gh calls" \
+  || { fail "S4b: 3-char SHA rejected with format diagnostic and no gh calls"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+# S5. hex-named tag collision in a cloned sub-repo exits 2 with ref-collision
+#     diagnostic, no gh calls.
+S5_REPO="$WORK/s5-repo"
+cp -a "$FIXTURE_REPO" "$S5_REPO"
+S5_TAG="cafe1234"
+[[ "$FIXTURE_HEAD_SHA" == "$S5_TAG"* ]] && S5_TAG="deadbeef"
+git -C "$S5_REPO" tag "$S5_TAG" HEAD
+GH_LOG_S5="$WORK/gh-s5.log"
+RUN_CWD="$S5_REPO" SHA_ARG="$S5_TAG" run "S5: hex-named tag collision rejected" 2 \
+  FAKE_GH_CALL_LOG="$GH_LOG_S5" SYG_CI_REVIEW=
+[[ "$OUT" == *"does not start with \"$S5_TAG\""* ]] && [ ! -e "$GH_LOG_S5" ] \
+  && pass "S5: ref-collision diagnostic printed and no gh calls" \
+  || { fail "S5: ref-collision diagnostic printed and no gh calls"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+# S6. ambiguous short SHA via thin git wrapper exits 2 with "ambiguous"
+#     diagnostic, no gh calls.
+S6_BIN="$WORK/s6-bin"
+mkdir -p "$S6_BIN"
+REAL_GIT=$(command -v git)
+cat > "$S6_BIN/git" <<GITSHIM
+#!/bin/bash
+if [ "\${1:-}" = "rev-parse" ]; then
+  echo "error: short object ID 1234 is ambiguous" >&2
+  exit 128
+fi
+exec "$REAL_GIT" "\$@"
+GITSHIM
+chmod +x "$S6_BIN/git"
+GH_LOG_S6="$WORK/gh-s6.log"
+SHA_ARG="1234" run "S6: ambiguous short SHA rejected" 2 \
+  PATH="$S6_BIN:$FAKE_BIN:$PATH" FAKE_GH_CALL_LOG="$GH_LOG_S6" SYG_CI_REVIEW=
+[[ "$OUT" == *"ambiguous"* && "$OUT" == *"short object ID 1234 is ambiguous"* ]] \
+  && [ ! -e "$GH_LOG_S6" ] \
+  && pass "S6: ambiguous diagnostic printed and no gh calls" \
+  || { fail "S6: ambiguous diagnostic printed and no gh calls"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+# S7. hand-completed 40-char SHA exits 2 and prints matching local full SHA.
+S7_SUFFIX="00000000000000000000000000000000"
+[ "${FIXTURE_HEAD_SHA:8:1}" = "0" ] && S7_SUFFIX="11111111111111111111111111111111"
+S7_BOGUS="${FIXTURE_HEAD_SHA:0:8}${S7_SUFFIX}"
+GH_LOG_S7="$WORK/gh-s7.log"
+SHA_ARG="$S7_BOGUS" run "S7: hand-completed 40-char SHA rejected" 2 \
+  FAKE_GH_CALL_LOG="$GH_LOG_S7" SYG_CI_REVIEW=
+[[ "$OUT" == *"Local commit matching prefix ${FIXTURE_HEAD_SHA:0:8}: $FIXTURE_HEAD_SHA."* ]] \
+  && [ ! -e "$GH_LOG_S7" ] \
+  && pass "S7: prints local commit matching prefix and makes no gh calls" \
+  || { fail "S7: prints local commit matching prefix and makes no gh calls"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+# S8. valid short SHA resolving to FIXTURE_HEAD_SHA when PR head differs fails
+#     confirm_head_sha mismatch (exit 2) naming the resolved 40-char SHA.
+S8_OTHER_HEAD="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+[ "$FIXTURE_HEAD_SHA" = "$S8_OTHER_HEAD" ] && S8_OTHER_HEAD="cccccccccccccccccccccccccccccccccccccccc"
+SHA_ARG="${FIXTURE_HEAD_SHA:0:7}" run "S8: resolved short SHA head mismatch -> exit 2" 2 \
+  FAKE_GH_HEAD_SHA="$S8_OTHER_HEAD" SYG_CI_REVIEW=
+[[ "$OUT" == *"--sha $FIXTURE_HEAD_SHA is not the head of PR #8"* ]] \
+  && pass "S8: head mismatch names the resolved 40-char SHA" \
+  || { fail "S8: head mismatch names the resolved 40-char SHA"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+# S9. short SHA naming a blob (not a commit) exits 2 as non-commit, no gh calls.
+S9_BLOB_SHA=$(git -C "$FIXTURE_REPO" rev-parse HEAD:.github/workflows/claude-code-review.yml)
+GH_LOG_S9="$WORK/gh-s9.log"
+SHA_ARG="${S9_BLOB_SHA:0:10}" run "S9: short SHA naming a blob rejected" 2 \
+  FAKE_GH_CALL_LOG="$GH_LOG_S9" SYG_CI_REVIEW=
+[[ "$OUT" == *"does not name a local commit"* ]] && [ ! -e "$GH_LOG_S9" ] \
+  && pass "S9: blob short SHA rejected as non-commit with no gh calls" \
+  || { fail "S9: blob short SHA rejected as non-commit with no gh calls"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+SHA_ARG="$FIXTURE_HEAD_SHA"
 
 echo "---"
 echo "$FAILURES failed"
