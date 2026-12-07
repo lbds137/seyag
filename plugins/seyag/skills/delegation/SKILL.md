@@ -168,7 +168,7 @@ Tested in `tests/delegation-hang-canary.probe.sh`: a hang exits `137` (`SIGKILL`
 ### Brief fields
 
 The template's `~~~brief-fields` block carries the brief's checkable facts in a fixed form, so a runner can verify a worker's result with no model in the loop. `brief-fields SPEC` (plugin bin) validates it and names every problem (exit 1); `brief-fields --json SPEC` prints the parsed fields as one JSON object for the runner.
-- `allowed_paths` are literal repo-relative files (no globs, no `..`); `proof_commands` are the acceptance criteria's commands, which a runner may check against its own allowlist (`--allowlist FILE`, the runner's file, not the plugin's).
+- `allowed_paths` are literal repo-relative files (no globs, no `..`); `proof_commands` are the acceptance criteria's commands, which a runner may check against its own allowlist (`--allowlist FILE`, the runner's file, not the plugin's). `allowed_paths` lists the same files as the spec's `## Files in scope` (scope-drift reads that section; nothing yet cross-checks the two). Under `--allowlist`, commands with shell control characters are rejected; a command that needs them belongs in a script the brief names.
 - A red row is the exact full line a passing row prints, copied verbatim including spacing (probes print pass lines in different forms, and their FAIL text often differs, so a label is not enough); the runner matches it whole-line: green when present with the fix, red when absent with the fix reverted; a line may appear once per brief.
 - Enforcement is opt-in: no hook requires the block, and a brief without it still dispatches.
 

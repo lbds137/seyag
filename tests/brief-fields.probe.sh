@@ -177,6 +177,26 @@ else
   bad "allowlist: listed command and listed prefix pass, unlisted command fails (good=$rc13a bad=$rc13b)"
 fi
 
+mkspec al_chain 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- make test; rm -rf x\nred_rows:\n- c\n'
+run "$BF" --allowlist allow al_chain
+rc13c=$rc
+if [ "$rc13c" = 1 ] \
+  && grep -qxF "brief-fields: al_chain: proof_commands: shell control character not allowed under --allowlist: make test; rm -rf x" err; then
+  ok "allowlist: a chained command (make test; rm -rf x) is rejected"
+else
+  bad "allowlist: a chained command (make test; rm -rf x) is rejected (rc=$rc13c)"
+fi
+
+mkspec al_meta 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- make test | cat\n- make test && true\n- make test `id`\n- make test $(id)\n- make test > f\n- make test < f\nred_rows:\n- c\n'
+run "$BF" --allowlist allow al_meta
+n13=$(grep -c "shell control character not allowed under --allowlist" err)
+run "$BF" al_meta
+if [ "$n13" = 6 ] && [ "$rc" = 0 ]; then
+  ok "allowlist: pipe, &&, backtick, \$( and redirection each rejected"
+else
+  bad "allowlist: pipe, &&, backtick, \$( and redirection each rejected (rejections=$n13, no-allowlist rc=$rc)"
+fi
+
 # 14. duplicate red_row label
 mkspec dup 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- same label\n- other\n- same label\n'
 run "$BF" dup
@@ -248,9 +268,114 @@ rc17c=$rc
 run "$BF" --allowlist "$tmp/no-such-allow" "$FIX/valid.md"
 rc17d=$rc
 if [ "$rc17a" = 2 ] && [ "$rc17b" = 2 ] && [ "$rc17c" = 2 ] && [ "$rc17d" = 2 ]; then
-  ok "usage: no SPEC exits 2"
+  ok "usage errors (no SPEC, unknown flag, unreadable SPEC or allowlist) exit 2"
 else
-  bad "usage: no SPEC exits 2 (none=$rc17a flag=$rc17b spec=$rc17c allowlist=$rc17d)"
+  bad "usage errors (no SPEC, unknown flag, unreadable SPEC or allowlist) exit 2 (none=$rc17a flag=$rc17b spec=$rc17c allowlist=$rc17d)"
+fi
+
+run "$BF" "$FIX/valid.md" "$FIX/valid.md"
+if [ "$rc" = 2 ]; then
+  ok "two SPEC arguments: exit 2"
+else
+  bad "two SPEC arguments: exit 2 (rc=$rc)"
+fi
+
+run "$BF" --allowlist
+if [ "$rc" = 2 ]; then
+  ok "--allowlist with no file: exit 2"
+else
+  bad "--allowlist with no file: exit 2 (rc=$rc)"
+fi
+
+run "$BF" --help
+if [ "$rc" = 0 ] && grep -qF "brief-fields [--json] [--allowlist FILE] SPEC" out; then
+  ok "--help: exit 0 and prints usage"
+else
+  bad "--help: exit 0 and prints usage (rc=$rc)"
+fi
+
+# 18. structure errors
+mkspec dupschema 'schema: 1\nschema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- c\n'
+run "$BF" dupschema
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: dupschema: duplicate key: schema" err; then
+  ok "duplicate schema: line: exit 1"
+else
+  bad "duplicate schema: line: exit 1 (rc=$rc)"
+fi
+
+mkspec dupkey 'schema: 1\nallowed_paths:\n- a\nallowed_paths:\n- a2\nproof_commands:\n- b\nred_rows:\n- c\n'
+run "$BF" dupkey
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: dupkey: duplicate key: allowed_paths" err; then
+  ok "duplicate list key: exit 1"
+else
+  bad "duplicate list key: exit 1 (rc=$rc)"
+fi
+
+printf '# Unit\n\n~~~brief-fields\n- x\nschema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- c\n~~~\n' > early
+run "$BF" early
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: early: line 4: unrecognized line" err; then
+  ok "item before any key: exit 1"
+else
+  bad "item before any key: exit 1 (rc=$rc)"
+fi
+
+# 19. item and key hygiene (fence is line 3: schema 4, allowed_paths 5, its item 6, ...)
+mkspec ctl 'schema: 1\nallowed_paths:\n- a\001b\nproof_commands:\n- b\nred_rows:\n- c\n'
+run "$BF" ctl
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: ctl: line 6: allowed_paths item has a control character (CRLF file?)" err; then
+  ok "allowed_paths: a control character: exit 1"
+else
+  bad "allowed_paths: a control character: exit 1 (rc=$rc)"
+fi
+
+mkspec keyws 'schema: 1  \nallowed_paths: \n- a\nproof_commands:\t\n- b\nred_rows:  \n- c\n'
+run "$BF" keyws
+rc19a=$rc
+mkspec nospace 'schema:1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- c\n'
+run "$BF" nospace
+if [ "$rc19a" = 0 ] && [ "$rc" = 1 ] \
+  && grep -qxF 'brief-fields: nospace: line 4: schema line must be exactly "schema: 1"' err; then
+  ok "key line with trailing whitespace is accepted"
+else
+  bad "key line with trailing whitespace is accepted (ws=$rc19a nospace=$rc)"
+fi
+
+mkspec badpaths 'schema: 1\nallowed_paths:\n- fine/file.sh\n- dir/\n- a//b.sh\n- ~/x.sh\n- $HOME/x.sh\n- a\\b.sh\nproof_commands:\n- b\nred_rows:\n- c\n'
+run "$BF" badpaths
+if [ "$rc" = 1 ] \
+  && grep -qxF "brief-fields: badpaths: allowed_paths: invalid path: dir/" err \
+  && grep -qxF "brief-fields: badpaths: allowed_paths: invalid path: a//b.sh" err \
+  && grep -qxF "brief-fields: badpaths: allowed_paths: invalid path: ~/x.sh" err \
+  && grep -qxF 'brief-fields: badpaths: allowed_paths: invalid path: $HOME/x.sh' err \
+  && grep -qxF 'brief-fields: badpaths: allowed_paths: invalid path: a\b.sh' err \
+  && ! grep -qF "invalid path: fine/file.sh" err; then
+  ok "allowed_paths: trailing slash, //, ~, \$ and backslash each rejected"
+else
+  bad "allowed_paths: trailing slash, //, ~, \$ and backslash each rejected (rc=$rc)"
+fi
+
+mkspec cmdcr 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\r\nred_rows:\n- c\n'
+run "$BF" cmdcr
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: cmdcr: line 8: proof_commands item has a control character (CRLF file?)" err; then
+  ok "proof_commands: an item ending in CR: exit 1 naming the control character"
+else
+  bad "proof_commands: an item ending in CR: exit 1 naming the control character (rc=$rc)"
+fi
+
+mkspec u8a 'schema: 1\nallowed_paths:\n- a\377.sh\nproof_commands:\n- b\nred_rows:\n- c\n'
+mkspec u8b 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- b \300\nred_rows:\n- c\n'
+mkspec u8c 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- ok: \377\376\n'
+run "$BF" --json u8a
+rc18a=$rc
+run "$BF" u8b
+rc18b=$rc
+grep -qxF "brief-fields: u8b: line 8: proof_commands item is not valid UTF-8" err && u8b_ok=1 || u8b_ok=0
+run "$BF" --json u8c
+if [ "$rc18a" = 1 ] && [ "$rc18b" = 1 ] && [ "$u8b_ok" = 1 ] && [ "$rc" = 1 ] && [ ! -s out ] \
+  && grep -qxF "brief-fields: u8c: line 10: red_rows item is not valid UTF-8" err; then
+  ok "non-UTF-8 item: exit 1"
+else
+  bad "non-UTF-8 item: exit 1 (a=$rc18a b=$rc18b b_msg=$u8b_ok c=$rc)"
 fi
 
 echo "brief-fields probe: $fail failed"
