@@ -845,11 +845,12 @@ all_four() {
   grep -qF 'Memory gate:' <<<"$(ctx)" && grep -qF 'Long jobs' <<<"$(ctx)" \
     && grep -qF 'Cross-family review:' <<<"$(ctx)" && grep -qF 'Pick command:' <<<"$(ctx)"
 }
-for _knob in SYG_STABLE_PROMPT=1 SYG_PROFILE=guards SYG_PROFILE=none; do
+for _knob in SYG_STABLE_PROMPT=1 SYG_PROFILE=guards SYG_PROFILE=none CLAUDE_CODE_ENTRYPOINT=sdk-cli; do
   runenv startup "$TMP/rules-linked" "$_knob" SYG_MEM_GATE_CMD="mem-gate --ok" SYG_LONG_JOB_CMD="long-job-run" \
     SYG_CROSS_REVIEW_CMD="xfam-route --for review" SYG_PICK_CMD="pick-note"
   case "$_knob" in
     SYG_STABLE_PROMPT=1) _row="SYG_STABLE_PROMPT=1 alone keeps all four driver lines (the knob is byte-stability only)" ;;
+    CLAUDE_CODE_ENTRYPOINT=sdk-cli) _row="a headless run (CLAUDE_CODE_ENTRYPOINT=sdk-cli) keeps all four driver lines (its launcher disables them explicitly)" ;;
     *) _row="$_knob keeps all four driver lines" ;;
   esac
   if [ "$RC" = 0 ] && all_four; then

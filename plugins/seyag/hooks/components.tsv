@@ -4,9 +4,12 @@
 # Profile lines: @profile<TAB><name><TAB><space-separated components>.
 # "rules" and "security" are not hooks: "rules" gates the rules-link warning and
 # the post-compaction checklist in session-start; "security" gates the opt-in
-# security-sweep line in session-start; "driver-lines" gates the memory-gate, long-job,
-# cross-family review and pick-command lines in session-start. "stale-pick" gates the stale-pick trigger inside
-# handoff-pick-check; "prose-pick" gates the prose-pick trigger inside handoff-pick-check;
+# security-sweep line in session-start; "driver-lines" gates the memory-gate,
+# long-job, cross-family review and pick-command lines in session-start (a
+# headless-worker launcher sets SYG_DISABLE=driver-lines; it is deliberately not
+# headless-off, so a headless driver keeps them). "stale-pick" gates the
+# stale-pick trigger inside handoff-pick-check; "prose-pick" gates the
+# prose-pick trigger inside handoff-pick-check;
 # "next-unit" gates the next-unit trigger inside handoff-pick-check. "session" always runs.
 # Env: SYG_PROFILE (base set, default full), SYG_ENABLE, SYG_DISABLE (DISABLE wins).
 session-start	session
