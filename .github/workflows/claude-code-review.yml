@@ -189,8 +189,10 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       SHA: ${{ github.event.pull_request.head.sha }}
       RUN_ID: ${{ github.run_id }}
+    # 'false' when the job ends green without merging (held, moved head). A red job
+    # publishes no outputs, so downstream reads '' there; post-merge also needs success.
     outputs:
-      merged: ${{ steps.merge.outputs.merged }}
+      merged: ${{ steps.merge.outputs.merged || 'false' }}
     steps:
       - name: Read the live draft state
         id: live
@@ -198,11 +200,25 @@ jobs:
           draft=$(gh pr view "$PR" --repo "$REPO" --json isDraft --jq .isDraft)
           case "$draft" in
             false) echo "ready=true" >> "$GITHUB_OUTPUT" ;;
-            true) echo "The PR is a draft (read live from the API): held. Mark it ready to start a new run." ;;
-            *) echo "::error::Could not read the PR's draft state (got '$draft')."; exit 1 ;;
+            true) echo "ready=false" >> "$GITHUB_OUTPUT"; echo "The PR is a draft (read live from the API): held. Mark it ready to start a new run." ;;
+            *) echo "ready=false" >> "$GITHUB_OUTPUT"; echo "::error::Could not read the PR's draft state (got '$draft')."; exit 1 ;;
+          esac
+      # Before the up-to-40-minute wait: a head that moved past the reviewed commit gets its
+      # own run, which reviews and merges it, so this run ends green without merging (as on
+      # a draft hold). An unreadable head is red. --match-head-commit stays the final guard.
+      - name: Read the live head commit
+        id: head
+        if: steps.live.outputs.ready == 'true'
+        run: |
+          head=$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)
+          case "$head" in
+            "") echo "::error::Could not read the PR's head commit (empty read)."; exit 1 ;;
+            "$SHA") echo "current=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "current=false" >> "$GITHUB_OUTPUT"
+               echo "The PR's head moved to $head after the reviewed $SHA: not merging; the run for the new head decides." ;;
           esac
       - name: Wait for the other checks
-        if: steps.live.outputs.ready == 'true'
+        if: steps.head.outputs.current == 'true'
         run: |
           # With no `shell:` the step runs `bash -e` without pipefail, so a failed `gh api` in
           # the pipes below would read as an empty view and could merge on the other view alone.
@@ -245,7 +261,7 @@ jobs:
           exit 1
       - name: Merge
         id: merge
-        if: steps.live.outputs.ready == 'true'
+        if: steps.head.outputs.current == 'true'
         # --match-head-commit refuses if anything was pushed after the reviewed commit. Draft is
         # re-read here because the wait above can take 40 minutes.
         run: |
