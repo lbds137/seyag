@@ -563,7 +563,8 @@ hook_u16=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/kappa"}' | "$CR" 
     && ok "size line N equals UTF-16 length of actual hook stdout" || bad "size $out vs hook $hook_u16"
 printf -- '- headless line\n' > "$home/nohead.md"
 "$CR" --set --handoff "$home/nohead.md" --file "$roles/kappa.md" >/dev/null 2>&1
-sed -n '/^## Handoff$/,/^## Next/p' "$roles/kappa.md" | grep -qx -- '- headless line' \
+sect=$(sed -n '/^## Handoff$/,/^## Next/p' "$roles/kappa.md")
+grep -qx -- '- headless line' <<< "$sect" \
     && ok "--handoff adds a missing heading" || bad "--handoff without a heading: $(sed -n '/^## Charter/,$p' "$roles/kappa.md")"
 printf '## Handoff\n- x\n\n## Next\n- smuggled\n' > "$home/bad.md"
 "$CR" --set --handoff "$home/bad.md" --file "$roles/kappa.md" 2>/dev/null && bad "--handoff took a second section" || ok "--handoff refuses a second section"
