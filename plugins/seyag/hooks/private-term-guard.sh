@@ -295,10 +295,13 @@ if BUDGET <= 0:
 git_unanswered.arm(BUDGET - (time.monotonic() - START))
 
 
+COMMAND_TEXT_LABEL = "the command text"
+
+
 def kind_key(it):
     """A name for the item's source that carries no user text."""
     if it.kind == "text":
-        return "the command text"
+        return COMMAND_TEXT_LABEL
     if it.kind == "file":
         return "file"
     if it.kind == "staged":
@@ -377,7 +380,7 @@ try:
     signal.setitimer(signal.ITIMER_REAL, box)
     for it in items:
         text = (scrub_home_path_wrappers(it.text)
-                if it.kind == "text" and it.label == "the command text"
+                if it.kind == "text" and it.label == COMMAND_TEXT_LABEL and it.text == cmd
                 else it.text)
         found = spans(compiled, text)
         if not found:

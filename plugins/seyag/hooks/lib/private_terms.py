@@ -619,6 +619,8 @@ def _scan_script(cmd, i, n, stop_paren, collect):
                     paren_depth -= 1
                     i += 1
                 else:
+                    if pending_heredocs:
+                        raise _Unterminated()
                     finish_cmd()
                     return commands, i + 1
             else:
@@ -915,8 +917,16 @@ def scrub_home_path_wrappers(cmd, home=None):
     Quote-aware, comment-aware, and heredoc-body-aware: never scrubs inside
     quotes, heredoc bodies, comments, `$(...)`/backtick substitutions, `VAR=`
     assignments, redirections, or `git` subcommand arguments. Fails closed
-    (returns `cmd` unchanged) on unterminated quotes/substitutions or when
-    `home` is not an absolute path with at least two `/` characters."""
+    (returns `cmd` unchanged) on unterminated quotes/substitutions, heredocs
+    left pending across a closing `)` of `$(...)`/`<(...)`/`>(...)`, excessive
+    nesting (`RecursionError`), or when `home` is not an absolute path with at
+    least two `/` characters.
+
+    Kept self-contained here (rather than importing `shell_quotes`/`shell_state`)
+    because `git-hooks/pre-push` imports `private_terms` standalone, and in-place
+    `~` substitution requires exact character spans in the raw command string so
+    the rest of `cmd` stays byte-for-byte intact for regex matching and masked
+    context lines."""
     if home is None:
         home = os.environ.get("HOME", "")
     home = home.rstrip("/")
@@ -924,7 +934,7 @@ def scrub_home_path_wrappers(cmd, home=None):
         return cmd
     try:
         commands, _ = _scan_script(cmd, 0, len(cmd), False, True)
-    except _Unterminated:
+    except (_Unterminated, RecursionError):
         return cmd
     replacements = []
     for tokens in commands:
