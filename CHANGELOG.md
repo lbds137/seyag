@@ -5,7 +5,10 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.279 - 2026-12-07
 
 ### Features
-- **claude-usage:** add `--session-start`, the SessionStart-hook form of the bare line; under the new `SYG_STABLE_PROMPT=1` knob it prints one fixed line before any cache read, fetch or logging, so lanes whose prompt cache needs a byte-identical prefix keep it; `session-start` likewise skips the live security-sweep line for a fixed pointer line, and drops the dead "(inline defaults … apply when unset)" clause from the `SYG_POSTURE_CMD` line (#605 carried low) (TASK-364) (#625)
+- **claude-usage:** add `--session-start`, the SessionStart-hook form of the bare line; under the new `SYG_STABLE_PROMPT=1` knob it prints one fixed line before any cache read, fetch or logging, so lanes whose prompt cache needs a byte-identical prefix keep it; `session-start` likewise skips the live security-sweep line for a fixed pointer line, and drops the dead "(inline defaults … apply when unset)" clause from the `SYG_POSTURE_CMD` line (#605 carried low) (TASK-364) (#625). **Install step:** a machine that wires bare `claude-usage` as a SessionStart hook switches that wiring to `claude-usage --session-start` after installing this release; until then the bare line keeps printing live figures.
+
+### Bug Fixes
+- **knobs:** `SYG_SECURITY_SWEEP_REPOS` no longer claims `security-sweep` reads it (it never did; only SessionStart passes it on as `--repo` flags), and the stable-prompt security pointer line carries those same flags (#625)
 
 ## 0.3.278 - 2026-12-06
 

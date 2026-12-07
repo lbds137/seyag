@@ -2441,6 +2441,20 @@ for fx in "10 50 0" "40 61 20"; do
     done
 done
 
+# S3b: --session-start takes no other arguments (switch on or off): rc 2, a stderr note, no stdout.
+for sw in 1 unset; do
+    if [ "$sw" = unset ]; then
+        out=$(run --session-start --json 2>"$tmp/err"); rc=$?
+    else
+        out=$(SYG_STABLE_PROMPT=$sw run --session-start --json 2>"$tmp/err"); rc=$?
+    fi
+    if [ "$rc" = 2 ] && [ -z "$out" ] && grep -qF -- '--session-start takes no other arguments' "$tmp/err"; then
+        ok "--session-start --json (SYG_STABLE_PROMPT=$sw): refused with rc 2"
+    else
+        bad "--session-start extra args (S3b, SYG_STABLE_PROMPT=$sw): rc=$rc out=[$out] err=[$(cat "$tmp/err")]"
+    fi
+done
+
 # S4: every other mode ignores the switch; bare mode still prints the live line.
 fixture 10 50 0
 out=$(SYG_STABLE_PROMPT=1 run 2>/dev/null); rc=$?

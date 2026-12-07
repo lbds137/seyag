@@ -771,9 +771,10 @@ $WANT_STABLE_SEC" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
 else
   bad "SYG_STABLE_PROMPT=1 startup with a varying sweep stub (calls: $(cat "$TMP/stub-sweep-calls" 2>/dev/null | wc -l))" "$OUT"
 fi
-runstub clear SYG_SECURITY_SWEEP_REPOS="example-org/widget" SYG_STABLE_PROMPT=1
-if [ "$RC" = 0 ] && [ "$(ctx | tail -1)" = "$WANT_STABLE_SEC" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
-  ok "SYG_STABLE_PROMPT=1 clear with SYG_SECURITY_SWEEP_REPOS: fixed Security line, sweep never invoked"
+runstub clear SYG_SECURITY_SWEEP_REPOS="example-org/widget other-org/gadget" SYG_STABLE_PROMPT=1
+WANT_SCOPED_SEC="Security alerts: not checked at session start (SYG_STABLE_PROMPT=1); run security-sweep --session-line --repo=example-org/widget --repo=other-org/gadget for the current count."
+if [ "$RC" = 0 ] && [ "$(ctx | tail -1)" = "$WANT_SCOPED_SEC" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
+  ok "SYG_STABLE_PROMPT=1 clear with SYG_SECURITY_SWEEP_REPOS: fixed Security line naming the same --repo scope, sweep never invoked"
 else
   bad "SYG_STABLE_PROMPT=1 clear with SYG_SECURITY_SWEEP_REPOS" "$OUT"
 fi

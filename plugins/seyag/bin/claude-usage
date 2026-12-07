@@ -8,7 +8,7 @@
 #                             ' · extra off (<reason>)' at a maxed week when it is limit-reached, or carries
 #                             a disabled_reason while not enabled (enabled + reason + under the limit
 #                             passes the gate, so it shows the balance)
-#   claude-usage --session-start  the SessionStart-hook form: identical to bare claude-usage, except under SYG_STABLE_PROMPT=1 (exactly 1; a
+#   claude-usage --session-start  the SessionStart-hook form (takes no other argument; exit 2 otherwise): identical to bare claude-usage, except under SYG_STABLE_PROMPT=1 (exactly 1; a
 #                             launcher sets it for local-model lanes whose prompt cache needs a byte-identical prefix) it prints one fixed
 #                             line, reads no cache, makes no fetch and logs nothing, and exits 0; every other mode ignores the switch
 #   claude-usage --ok [PCT]   exit 0 if the 5h window (when the plan has one) is below PCT% (default 90), the week is under 75% (the reserve from
@@ -115,6 +115,10 @@ fi
 # prompt-cache prefix, so print one fixed line before any cache read, fetch or logging.
 # Otherwise it is the bare mode: drop the argument so the "" branch below runs.
 if [ "${1:-}" = "--session-start" ]; then
+    if [ "$#" -gt 1 ]; then
+        echo "claude-usage: --session-start takes no other arguments" >&2
+        exit 2
+    fi
     if [ "${SYG_STABLE_PROMPT:-}" = "1" ]; then
         echo "claude-usage: live usage withheld at session start (SYG_STABLE_PROMPT=1); run claude-usage for the current line."
         exit 0
