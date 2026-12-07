@@ -1224,8 +1224,9 @@ rm "$roles/stamp-fence.md"
 out=$("$CR" --help) && grep -qF '[holds="…"|--holds TEXT]' <<< "$out" \
   && ok "--set usage documents --holds TEXT alongside holds=" || bad "--set usage --holds missing"
 # The --stamp usage documents the (added …) strip and the first-line-only derivation.
-out=$("$CR" --help) && grep -qF 'a trailing "(added' <<< "$out" && grep -qF 'wrapped continuation lines are not' <<< "$out" \
-  && ok "--stamp usage documents the added-tag strip and first-line-only derivation" \
+grep -qF 'a trailing "(added' <<< "$out" && grep -qF 'wrapped continuation lines are not' <<< "$out" \
+  && grep -qF 'filler bullets such as `- none` are' <<< "$out" \
+  && ok "--stamp usage documents the added-tag strip, first-line-only derivation and skipped bullets" \
   || bad "--stamp usage notes missing"
 # The rendered preamble (hook output) leads the checkpoint bullet with --stamp and keeps --set
 # status= as the named fallback, and it stays generic: the owner's periodic-backup wiring lives in
