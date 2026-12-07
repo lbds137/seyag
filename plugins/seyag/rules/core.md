@@ -5,7 +5,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 ## Talking to the owner
 
 ### The owner's decisions go through a formal channel
-- Blocked turns ask via the harness ask tool (`AskUserQuestion`/`ask_question`; enforced by `blocking-question-channel-check`) — choices or two likeliest + Other; look up absent tools (`ToolSearch`); `PushNotification` accompanies or substitutes. Send non-blocking owner decisions (product, user-visible, spend, data, taste, security) with a recommendation at next turn end without pausing background work.
+- Blocked turns ask via the harness ask tool (`AskUserQuestion`/`ask_question`; enforced by `blocking-question-channel-check`) — choices, or an open prompt with your two likeliest answers plus Other; look up a tool before calling it absent (`ToolSearch`); `PushNotification` accompanies or substitutes. Send non-blocking owner decisions (product, user-visible, spend, data, taste, security) with a recommendation at next turn end, background work still running; never park them for a batch.
 - Completions the owner must see (work the owner explicitly asked for, a production-affecting finding: CI red, security alert, confirmed prod bug) get a `PushNotification` beside the prose report where the toolset has one.
 
 ### Answer the owner's questions first
@@ -151,7 +151,7 @@ These add to the global ask-first list.
 ### Command blocks are code
 - A command block in a rule, skill or doc is code that a future session will run verbatim. It ships only after it has been run in the state it's written for, including the failure state it exists to detect. The prose beside it records what that run showed, not what you expected.
 - Example commit messages, branch names and config snippets count as commands: run them past the hook or validator that will judge them.
-- Commands/recipes/URLs handed to the owner are code too: test in the owner's login shell (plugin bins may be off PATH), open URLs where the owner will, keep one short line or a script, never embed secrets (`ask-command-echo-check`/`ask-pretext-guard`).
+- Commands (`!`-prefixed only where supported), recipes and URLs handed to the owner are code too: test in the owner's login shell (plugin bins may be off PATH), open URLs where the owner will, keep one short line or a script, never embed secrets.
 - Rules and skills carry constraints and at most a one-sentence why; incident stories and dates belong in git.
 
 ## Sessions and handoffs
@@ -159,7 +159,7 @@ These add to the global ask-first list.
 - Write the handoff to disk (role Handoff/Next or status file) and say so before any boundary (`context-block-gate` enforces at hard context cap). Role files hold handoff + queue only; link standing rulings out.
 - Before a session ends or the machine restarts, move recovery-critical files out of job tmp (`$CLAUDE_JOB_DIR/tmp` — it dies with the job) and `/tmp`.
 - Past about a week in one session, name it at a clean boundary and suggest a refresh; summaries of summaries drift from disk.
-- At each finished unit with handoff on disk, give one pick — `/clear` (new unit/big-picture), `/compact` (same thread), or `keep` (reply <1h) — or run SessionStart's pick command (`handoff-pick-check` enforces). Never schedule cache-warming wakeups.
+- At each finished unit with handoff on disk, give one pick — `/clear` (new unit/big-picture), `/compact` (same thread), or `keep` (reply <1h) — for the owner to run (`handoff-pick-check` enforces); when SessionStart names a pick command, run it last instead and leave the pick out of the reply. Never schedule cache-warming wakeups.
 
 ## Reporting
 
