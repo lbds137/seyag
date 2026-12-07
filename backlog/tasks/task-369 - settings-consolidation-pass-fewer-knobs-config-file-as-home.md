@@ -1,13 +1,13 @@
 ---
 id: TASK-369
 title: 'settings consolidation pass: fewer knobs, config file as their home'
-status: Deferred
+status: To Do
 assignee: []
 created_date: '2026-12-07T17:43:00Z'
 labels:
   - config
 dependencies: []
-priority: medium
+priority: high
 ordinal: 369000
 ---
 
@@ -21,7 +21,9 @@ The plugin's environment switches keep growing: `plugins/seyag/config/knobs.tsv`
 3. Make the user config file (`${XDG_CONFIG_HOME:-~/.config}/seyag/config.toml`) the documented home for user settings; docs and `--help` text steer away from env.
 4. A probe that caps or flags new user-scope knobs, so growth needs a stated reason.
 
+Scope includes the blast radius: anything the audit finds near the knobs (duplicate config paths, stale knob docs, environment reads missing from knobs.tsv) is fixed here, not filed separately. A knob that belongs to this plugin lives in its own config file; agree one config-file convention with any companion tooling that runs its own twin pass.
+
 Related: TASK-199 measures hook count, not knobs.
 
-Trigger: the local-model lane's replay verdict is recorded and the week has headroom. Budget: small (owner-approved "a little bit of weekly usage").
+Start condition: after the local-model lane's replay verdict is recorded (that work comes first). Owner priority: important now (raised from deferred 2026-12-07).
 <!-- SECTION:DESCRIPTION:END -->
