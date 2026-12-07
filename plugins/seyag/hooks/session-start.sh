@@ -21,9 +21,10 @@
 #   (SYG_CROSS_REVIEW_CMD), model/usage posture (SYG_POSTURE_CMD),
 #   task-claim command (SYG_TASK_CLAIM_CMD), carried-lows file
 #   (SYG_CARRIED_LOWS_FILE) and boundary-pick command (SYG_PICK_CMD) lines
-#   when set (single-line values only; not gated by `rules`). Under
-#   SYG_STABLE_PROMPT=1 the memory-gate, long-job, cross-family review and pick
-#   lines are omitted (driver-only lines a headless worker cannot act on).
+#   when set (single-line values only; not gated by `rules`). The
+#   `driver-lines` component gates the memory-gate, long-job, cross-family review
+#   and pick lines (driver-only lines a headless worker cannot act on; a worker
+#   launcher sets SYG_DISABLE=driver-lines).
 # - resume: outputs nothing.
 # - every source: deletes prompt-hook state files older than 7 days (below),
 #   and runs `seyag-git-hooks relink` (adds one line only when it rewrote
@@ -176,9 +177,10 @@ esac
 case "$SOURCE" in
   startup | clear | compact)
     # Driver-only lines (memory gate, long jobs, cross-family review, pick command)
-    # are omitted under SYG_STABLE_PROMPT=1: a headless worker cannot act on them.
+    # belong to the `driver-lines` component: a headless worker cannot act on them,
+    # so its launcher sets SYG_DISABLE=driver-lines.
     _syg_driver=1
-    [ "${SYG_STABLE_PROMPT:-}" = 1 ] && _syg_driver=""
+    syg_enabled driver-lines || _syg_driver=""
     case "${SYG_MEM_GATE_CMD:-}" in
       '' | *$'\n'*) ;;
       *)
