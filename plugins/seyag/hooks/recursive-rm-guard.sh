@@ -27,14 +27,16 @@
 #
 # Exempt (owner decision 2026-09-27): a delete whose every target (find: every start path)
 # resolves strictly below $CLAUDE_JOB_DIR/tmp, the session's job scratch dir, removed with the
-# job. Resolution: a literal $CLAUDE_JOB_DIR / ${CLAUDE_JOB_DIR} prefix, an absolute path, or a
-# relative path against the payload's cwd, then realpath (so `..` and symlinks cannot step
-# out). Not exempt: the tmp dir itself; any other variable ($T), a substitution, `~`, a brace
-# expansion, a glob whose folder is outside tmp, targets read from stdin; a relative target when
-# the command changes directory (cd/pushd/popd, env -C, sudo -D); anything at all when the
-# command runs ln/mv/install/`cp -s` or assigns, exports or unsets CLAUDE_JOB_DIR. One target
-# that is not exempt blocks the whole command. The job dir comes from CLAUDE_JOB_DIR in the
-# hook's environment.
+# job. Resolution: a literal $CLAUDE_JOB_DIR / ${CLAUDE_JOB_DIR} prefix, a same-command
+# single-assignment literal variable prefix (strictly dominating in execution order, non-empty
+# safe literal RHS, no reassignment/append/array/prefix-env/pipeline/loop/eval/mutator/forbidden
+# names), an absolute path, or a relative path against the payload's cwd, then realpath (so `..`
+# and symlinks cannot step out). Not exempt: the tmp dir itself; an unassigned or mutated variable
+# ($T), a substitution, `~`, a brace expansion, a glob whose folder is outside tmp, targets read
+# from stdin; a relative target when the command changes directory (cd/pushd/popd, env -C,
+# sudo -D); anything at all when the command runs ln/mv/install/`cp -s` or assigns, exports or
+# unsets CLAUDE_JOB_DIR. One target that is not exempt blocks the whole command. The job dir comes
+# from CLAUDE_JOB_DIR in the hook's environment.
 # Globs: only in the LAST path component, which must not start with `.` or `[` (it could match
 # `..` or a dotfile); `*/x`, `*/`, `.*` and `[.][.]` are never exempt. Finds are an allowlist:
 # only `find PATH... [-name/-iname/-path/-ipath/-type/-mindepth/-maxdepth/-mtime/-mmin/-newer F/
@@ -42,11 +44,14 @@
 # option, operator or action (-L, -o, !, --, -execdir, ...) blocks. Also never exempt: a command with
 # an extglob opener, shopt, `set -o`, or an assignment/declaration of CLAUDE_JOB_DIR or SYG_SCRATCH_ROOT.
 # The exemption is a strict gate in front of that analysis (delete_commands.plain_command, which has no
-# per-command spans, so it judges the WHOLE command): every whitespace-separated word must be a bare
-# word (A-Za-z0-9_./*?+,:=@%^- and [] globs), a literal $CLAUDE_JOB_DIR / ${CLAUDE_JOB_DIR} word, either
-# in one pair of double quotes, or && || ; | {} \;. A quote, redirection, $(...), ~ or backslash anywhere
-# means no exemption (an accepted over-block); so does CLAUDE_JOB_DIR / SYG_SCRATCH_ROOT mentioned other
-# than as $NAME, env -S/-C, parallel :::: / --workdir, ln/mv/install, cp -s, bash -O, and an rm with no target.
+# per-command spans, so it judges the WHOLE command): every token must be a bare word
+# (A-Za-z0-9_./*?+,:=@%^- and [] globs), a leading $CLAUDE_JOB_DIR / ${CLAUDE_JOB_DIR} or bound
+# single-assignment var word (bare, double-quoted, or `"$VAR..."suffix`), a literal `NAME=RHS`
+# assignment, an unquoted safe redirection (`2>/dev/null`, `>/dev/null`, `1>/dev/null`, `2>&1`),
+# a `&&` `||` `;` `|` or newline separator (spaced or unspaced), or find's `{}` / `\;`. Single
+# quotes, other redirections, $(...), ~ or other backslashes anywhere mean no exemption (an accepted
+# over-block); so do CLAUDE_JOB_DIR / SYG_SCRATCH_ROOT mentioned other than as $NAME, env -S/-C,
+# parallel :::: / --workdir, ln/mv/install, cp -s, bash -O, and an rm with no target.
 # Also exempt (owner decision): the same for the session scratch dir
 # $SYG_SCRATCH_ROOT/<session id> (default /tmp/seyag-scratch-<uid>/<id>) that bin/scratch-dir makes.
 # The id comes from the hook payload's session_id, never the command text, so one session cannot
@@ -56,6 +61,13 @@
 # dir or a payload session_id plus an existing scratch dir, nothing is exempt.
 # Threat model (owner decision): the exemptions guard against a careless delete, not
 # a hostile agent; the guard parses text its own way, so crafted shell can still slip past.
+#
+# Known parser limits (lib/delete_commands.py + lib/shell_quotes.py):
+#   - `IFS=` prefix (custom word splitting)
+#   - `VAR+=` / `VAR[0]=` prefix assignments hiding `cd`/`rm` from runner unwrapping
+#   - Abbreviated runner flags (`sudo --chd=` / `-nD`, `parallel ::::+` / `--workd` / `--arg-f`,
+#     `env -iu` / `--un`, `xargs -0a`, `cp --sym`)
+#   - `parallel rm` combined with the cache-dir heuristic (`cache_only` / `stdin_cache`)
 #
 # Out of scope: an `rm -r` inside a script FILE the command runs (a `trap` cleanup in foo.sh);
 # the hook sees only the Bash tool command. Also not seen: a command inside a QUOTED
@@ -190,7 +202,8 @@ $(printf '%s\n' "$HITS" | sed 's/^/  - /')
 Gitignored data is unrecoverable once deleted, so every such delete waits for the
 owner's approval, scratch included. Instead:
   - put scratch in the dir \`scratch-dir NAME\` prints (\$CLAUDE_JOB_DIR/tmp/NAME in a job); rm -r there is
-    allowed when each target is a literal path inside it (absolute, or \$CLAUDE_JOB_DIR/tmp/<name>), not \$T or \$(mktemp -d);${NOJOB_HINT}
+    allowed when each target is a literal path inside it (absolute, \$CLAUDE_JOB_DIR/tmp/<name>, or a single-assignment
+    literal var, not an unassigned \$T or \$(mktemp -d)) and uses plain words (no single quotes, \$(...), or redirects other than >/dev/null and 2>&1);${NOJOB_HINT}
   - anywhere else, leave scratch where it is or make a NEW directory rather than emptying one;
   - regenerable caches: safe-clean <path> (safe-clean --dry-run shows what would go).${WORKTREE_HINT}
 Prefix SYG_ALLOW_RM=1 ONLY for a deletion the owner approved in this conversation
