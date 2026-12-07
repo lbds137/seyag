@@ -1,0 +1,32 @@
+---
+id: TASK-374
+title: 'Locale-independent case folding: ${x,,}/${x^^} and [A-Za-z] ranges misbehave under tr_TR (guards, config loader)'
+status: To Do
+assignee: []
+created_date: '2026-12-07T22:40:00Z'
+labels:
+  - security
+  - locale
+dependencies: []
+priority: medium
+ordinal: 374000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+This is a class sweep from the #637 review (finding 1). Bash's `${x,,}` and `${x^^}` and regex ranges like `[A-Za-z]` follow `LC_CTYPE`/`LC_COLLATE`. Under `tr_TR.UTF-8`, `I` lowercases to a dotless `ı` and `i` uppercases to a dotted `İ`.
+
+Observed on 2026-12-07 with `LC_ALL=tr_TR.UTF-8`:
+- `${p,,}` of `.GIT` gave `.gıt` (`od -c`: `. g 304 261 t`).
+- `hooks/lib/config-env.sh` warned `malformed key: invalid name` for nine valid keys of a real config file. `_syg_cfg_valid_path` uses `^[A-Za-z0-9_-]+...$`, and `${name^^}` at line 358 would also mis-map `i`. Inferred, not yet probed: the whole config is lost under that locale.
+
+#637 fixes brief-fields itself with bracket patterns (`[gG][iI][tT]`). The class: `git grep -n -e ',,}' -e '\^\^}' -- plugins/seyag/bin plugins/seyag/hooks plugins/seyag/lib` found 11 sites at origin/main 9dccf0aa (positive control: brief-fields:269). The remaining 10:
+- `hooks/private-term-guard.sh:196` and `hooks/session-url-gate.sh:170` match `${CMD,,}` against `hookspath|include|alias|...|config`. An uppercase `INCLUDE` or `HOOKSPATH` with an `I` may slip past under tr_TR. These are security sites; probe them first.
+- `hooks/lib/config-env.sh:358` (`${name^^}`) plus its `[A-Za-z]` validator (line 132), and the Python twin `lib/config_env.py` (check whether it shares the failure).
+- `bin/claude-usage:416,1021`, `bin/fixup-push:278,299`, `bin/scope-drift:189`, `bin/statusline:305` and `hooks/route-check.sh:81`. Each needs a merits check: most compare ASCII identifiers, where a mis-fold mostly fails safe, but read each one.
+
+Fix shape: pin `LC_ALL=C` for the folding (a `local LC_ALL=C` in a function, or a C-locale subshell), or use bracket patterns. Add a probe row per security site, run under tr_TR when the host has it; the #637 probe row in `tests/brief-fields.probe.sh` shows how to find or build the locale.
+
+Start condition: the next PR touching any listed file, or now for the two guard sites, which are security.
+<!-- SECTION:DESCRIPTION:END -->
