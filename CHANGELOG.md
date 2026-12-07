@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.278 - 2026-12-06
+
+### Improvements
+- **rules(core):** point hook-backed rules in `rules/core.md` at their 14 enforcing hooks, each pointer scoped to what its hook header says it blocks, and tighten wording while keeping every unenforced clause; started as a ~1 KB slim, but four review rounds restored the cut obligations, so `core.md` ends at `22,631 B` (`+151 B`, headroom `326 B`) (SYG-02, TASK-71) (#623)
+
 ## 0.3.277 - 2026-12-06
 
 ### Bug Fixes
