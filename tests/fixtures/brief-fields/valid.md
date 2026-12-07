@@ -17,8 +17,8 @@ proof_commands:
 - bash tests/demo.probe.sh --verbose "two words"
 - echo 'it'"'"'s `fine` \ done'
 red_rows:
-- greeting flag: prints "hello" for a `name` argument
-- exit code is 0 when the flag is absent
+- ok:   greeting flag: prints "hello" for a `name` argument
+- PASS  exit code is 0 when the flag is absent
 ~~~
 
 ## Report

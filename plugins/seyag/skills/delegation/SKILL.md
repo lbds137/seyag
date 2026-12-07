@@ -127,7 +127,7 @@ allowed_paths:
 proof_commands:
 - <each acceptance criterion's command>
 red_rows:
-- <each new row that must FAIL with the fix reverted and print ok: with it>
+- <the exact full line each new row prints when it passes, copied verbatim with its spacing>
 ~~~
 
 ## Step 0
@@ -169,7 +169,7 @@ Tested in `tests/delegation-hang-canary.probe.sh`: a hang exits `137` (`SIGKILL`
 
 The template's `~~~brief-fields` block carries the brief's checkable facts in a fixed form, so a runner can verify a worker's result with no model in the loop. `brief-fields SPEC` (plugin bin) validates it and names every problem (exit 1); `brief-fields --json SPEC` prints the parsed fields as one JSON object for the runner.
 - `allowed_paths` are literal repo-relative files (no globs, no `..`); `proof_commands` are the acceptance criteria's commands, which a runner may check against its own allowlist (`--allowlist FILE`, the runner's file, not the plugin's).
-- `red_rows` are row labels exactly as the probe prints them after `ok:` / `FAIL:`, the terms `probe-red-check` uses for red and green; a label may appear once per brief, since rows are judged against the combined output of every proof command.
+- A red row is the exact full line a passing row prints, copied verbatim including spacing (probes print pass lines in different forms, and their FAIL text often differs, so a label is not enough); the runner matches it whole-line: green when present with the fix, red when absent with the fix reverted; a line may appear once per brief.
 - Enforcement is opt-in: no hook requires the block, and a brief without it still dispatches.
 
 ## Worktree contract
