@@ -1,7 +1,7 @@
 ---
 id: TASK-366
 title: 'session-start: under SYG_STABLE_PROMPT=1, omit lines a headless worker cannot act on'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-07T16:08:55Z'
 labels:
