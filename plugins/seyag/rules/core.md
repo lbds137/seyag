@@ -5,7 +5,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 ## Talking to the owner
 
 ### The owner's decisions go through a formal channel
-- A turn ending blocked on user input asks via the harness ask tool (`AskUserQuestion`; agy: `ask_question`) — choices, or an open prompt with your two likeliest answers plus Other. Non-blocking owner decisions (product, user-visible, spend, data, taste, security; see Autonomy) with a recommendation go out the same way at next turn end, leaving background agents and CI running; never park for a batch. Look up any tool before claiming it absent (Claude Code: `ToolSearch select:<name>`). `PushNotification` only accompanies (or substitutes if absent). The formal channel reaches the owner; the transcript does not.
+- Blocked turns ask via the harness ask tool (`AskUserQuestion`/`ask_question`; enforced by `blocking-question-channel-check`) — choices or two likeliest + Other; look up absent tools (`ToolSearch`); `PushNotification` accompanies or substitutes. Send non-blocking owner decisions (product, user-visible, spend, data, taste, security) with a recommendation at next turn end without pausing background work.
 - Completions the owner must see (work the owner explicitly asked for, a production-affecting finding: CI red, security alert, confirmed prod bug) get a `PushNotification` beside the prose report where the toolset has one.
 
 ### Answer the owner's questions first
@@ -38,10 +38,10 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 ### Subagents by default
 - Reading ~4+ files just for a conclusion goes to a cheap read-only subagent; your own diff reads and premise checks stay inline.
-- New or changed logic (code, rules, hooks, scripts) gets one fresh-context review: where PRs run an automated model review job, that PR review IS the required review (skip a separate local pre-push review agent unless you want an optional extra pass); where none runs (off-PR/embargoed fixes, or repos without an automated review job), run a local review agent before push (cross-family where reachable, same-family a labelled fallback). Typos and one-line fixes with a green gate skip it.
+- New/changed logic gets one fresh-context review: automated PR model review satisfies the gate (`pr-merge-review-check` enforces reading it before merge); where none runs (off-PR/embargoed or no review job), run a local review agent before push (cross-family if reachable, else labelled same-family). Typos and one-line fixes with a green gate skip it.
 - Pass `model` on every non-fork subagent call (when supported): named agents use their definition's (alias-resolved on the active lane), others yours. Default split: strong for judgment/big-picture, mid for routine orchestration and where cheap fails, cheap + gate for bounded work; `SYG_POSTURE_CMD` overrides when set.
 - The owner picks the driver. When the next unit's class (big-picture vs drain) mismatches the driver or the week crosses wind-down (e.g. `claude-usage --posture`), run `driver-choice` at the next clean boundary and recommend; never switch yourself. A role with `week-exempt: true` (`claude-role --set week-exempt=true|false`) skips only that wind-down trigger — its usage gates run to the weekly hard stop, and heavy work still goes to another agent.
-- Where a project has adopted the `delegation` skill, implementation over ~5 lines goes through it; elsewhere, dispatch when the spec costs less than the edit.
+- Projects adopting `delegation` route >~5-line edits through it (`dispatch-posture-gate`/`dispatch-spec-ledger-gate`); elsewhere, dispatch when spec < edit.
 - Launch independent agents in parallel, in one message.
 
 ### Scope: deliver what was asked, at the scope intended
@@ -56,7 +56,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 ### Everything not done gets a disposition when you decide
 - "Not doing this" has four honest states: **shipped**, **obsolete** (checked against the code, not assumed), **ruled out** (reason recorded where the next session will look), or **deferred** (with a trigger that promotes it).
-- Record the disposition on the tracking surface in the same session (review lows: carried-lows file); chat-only promises don't survive compaction.
+- Record dispositions on the tracking surface in the same session (`promise-ledger-check` enforces; review lows: carried-lows file).
 - A code comment like `TODO: later` doesn't count as tracking.
 - Rule items out on merit, never on cost; "it would take a while" is a reason to schedule, not to drop. Anything with user-visible, taste, security or data impact is the owner's call. If you aren't sure something is a nit, it isn't one.
 - Nothing leaves a backlog because of its age. Stale items get a conscious decision, not deletion.
@@ -73,7 +73,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 ### Measure, then decide
 - Prefer a cheap measurement over both guessing and expensive probes: count before sweeping, profile before building, project from existing data before running a long experiment. State each decision with its numbers so it can be rechecked when the data changes.
 - If the owner gives a value with a hedge ("probably X", "I doubt it's over X"), treat it as an instruction to measure, not a spec, and measure before building X in.
-- A probe's own side effects are part of its cost. One the owner would see, one that ends sessions or one that walks a large mount waits for the owning session's own test or the owner's go-ahead.
+- Count a probe's side effects in its cost: owner-visible or session-ending probes wait for the owning session or owner go-ahead; large-mount walks are blocked by `broad-walk-guard`.
 
 ### Advisors give the principle; the code gives the target
 - Reviewers, bots, council and design docs can be wrong, and they name the right principle more often than the right target. Check the source, schema and tests, take the target from the code you read, and record the correction. Never implement a sketch against code you haven't read.
@@ -104,9 +104,9 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - **Positive-control a pattern before trusting its absence.** Run it against one instance you KNOW exists and confirm it matches; without that, an empty result means nothing. Do this before any absence, zero or count goes into a durable surface. Vocabulary variants don't substitute for it: they can all share a broken boundary (`\bfoo\b` never matches `foo_bar`).
 
 ### Lossy steps are for known output shapes
-- Any lossy step between fresh data and your eyes can turn a failure into "no data": grep/head/tail/sed pipes, `2>/dev/null`, encoding transforms, or searching for a form you normalized rather than the form on disk. Run a first or diagnostic command raw with stderr attached. Add filters only once you know the output shape, including its failure shape.
-- When a result is empty or oddly short, suspect your invocation first. Check in order: did I suppress stderr? Am I searching for a form I produced? Is every argument complete? Am I querying the branch or checkout I mean? A working-tree read answers only for the current checkout. Name a ref (`git show <ref>:<path>`) when the answer must hold elsewhere. List why it could come back empty before blaming the store.
-- The shell tool's `grep` may be a function (e.g. ugrep with `--ignore-files`, skipping gitignored paths), while hooks, scripts and `bash -c` get GNU grep, and the two can disagree. Check with `type grep`, use `git grep` for tracked files or `/usr/bin/grep -r` when gitignored paths matter, and name the engine in any grep count.
+- Run first/diagnostic commands raw with stderr attached until the output and failure shapes are known (`lossy-pipe-guard` blocks filtered commit/push, `gh`, suite, and job pipes); avoid `2>/dev/null`, encoding transforms, or normalized-form queries first.
+- On an empty/short result, suspect your invocation first (stderr suppressed, normalized query, incomplete args, wrong branch/checkout — `cwd-drift-guard`/`push-tree-guard` guard git cwd/worktree drift); name a ref (`git show <ref>:<path>`) for other checkouts and list empty causes before blaming the store.
+- Shell `grep` (e.g. ugrep with `--ignore-files`) and GNU grep in hooks/scripts can disagree (`grep-escaped-dollar-guard` guards `\$` drift): check `type grep`, use `git grep` for tracked files or `/usr/bin/grep -r` for gitignored paths, and name the engine in counts.
 - Before stating what a file says or doesn't say, read it whole or say which part you read. Derive counts and totals from the full result set, not the visible part, and re-derive them when the underlying set changes.
 - `PIPESTATUS[0]` is the FIRST stage's exit code. Index the stage you mean, or don't pipe.
 
@@ -115,7 +115,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - After a rename or move, also grep for the OLD token in its variant forms (bare name, each path depth, backticked mention).
 - A line number computed before an edit to the same file is stale. Find the target again by its content.
 - In `sed` replacements, `&` inserts the matched text, so a literal `&&` in the replacement corrupts the file; use the edit tool for long or `&`-bearing replacements.
-- Read an edit target with the file-read tool first, even where a prompt prefers cat/sed: harnesses like Claude Code refuse edits to unread files, and a shell view doesn't count. Keep shell edits to guard-allowed shapes.
+- Read edit targets with the file-read tool first (shell views don't count); prefer the edit tool over shell rewrites (`python-heredoc-edit-guard` blocks script RMW edits).
 - After a blocked compound command, the fix on disk is not the fix in the index: a hook block cancels the whole chain, and earlier staging survives it — `git status --short` / `git diff --cached` before retrying.
 
 ### A changed premise sweeps its prose
@@ -132,8 +132,8 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 These add to the global ask-first list.
 - Also ask before: a local `git merge` on a rebase-only project (a PR merged via the repo's own path — CI and review green, Dependabot's too — needs no ask), `git push --force` (except through `fixup-push`, which proves the rewrite and refuses otherwise; announce it), and `git stash pop` (one global stack, not per branch; `git stash list` first).
 - In repos other sessions also write (shared notes, doc repos), stage explicit paths and read `git status --short` (untracked files included) before committing; never `git add -A` or `commit -a` blind.
-- Before querying configs or API objects that can embed secrets (e.g. git remotes with embedded tokens), select the safe fields (id, name, events, `last_response`, host) in the first call instead of printing the object.
-- **Never kill by pattern.** List, then kill by PID; stop a background waiter by its exact PID or a sentinel file it polls. A `ps | grep` liveness probe matches itself and reports the work as running forever.
+- When querying configs or API objects that can embed secrets (e.g. git remotes), select safe fields in the first call instead of printing the object (`env-print-guard` blocks bulk env/secret dumps).
+- **Never kill by pattern.** List, then kill by PID (or sentinel file for waiters); `ps | grep` matches itself (`self-matching-pattern-guard` blocks unbracketed `pgrep/pkill -f`).
 - **A permission gate or classifier block is satisfied or escalated, never routed around.** Meet the gate's intent, or hand the owner a ready command (`!`-prefixed only where supported, else plain for a separate terminal) with one line on what it does. Never rephrase the same action to pass the check.
 - A classifier availability error — not a denial — on a gated action (e.g. "temporarily unavailable", "rate-limited", "Stage 2 classifier error"): retry once after ~30 s; if the retry also fails, stop retrying that action, checkpoint to disk, do ungated work, and escalate to the owner. A policy denial — the action itself refused — is never retried.
 - Never modify a test, lint rule or guard just to get past it. Conform to the gate, or flag the conflict.
@@ -141,7 +141,7 @@ These add to the global ask-first list.
 ## Structure over resolve
 
 ### Fix recurring failures structurally
-- When a failure pattern shows up (a skipped check, a wrong default, a repeated wrong assumption), prevent it at the system level instead of promising to try harder: never claim a lesson learned unless an artifact named in that message enforces it. Choose by fit: a **hook** when the trigger is mechanical (no reliance on attention), a **skill** for a procedure (loaded on invoke), and a **rule** only for a hard constraint neither can carry (paid on every turn).
+- Prevent recurring failures structurally instead of promising to try harder (`lesson-claim-check` blocks unbacked lesson claims; name the enforcing artifact). Fit: **hook** (mechanical), **skill** (procedure), **rule** (hard constraint neither can carry).
 - Apply this to yourself at the moment of the miss. Fix the failure's class, not only the symptom, kept small: one hook check, skill paragraph or rule line.
 - Prefer a systematic fix over an ad hoc one when reuse repays its cost. Complexity must serve a purpose: when a piece serves none, ask the owner whether it is worth keeping before building on it.
 - Always-loaded text (rules, CLAUDE.md, memory index) holds only hard constraints, safety included, and pointers; procedures go to skills, domain detail to `paths:`-scoped rules or skills. Cut before adding.
@@ -151,19 +151,19 @@ These add to the global ask-first list.
 ### Command blocks are code
 - A command block in a rule, skill or doc is code that a future session will run verbatim. It ships only after it has been run in the state it's written for, including the failure state it exists to detect. The prose beside it records what that run showed, not what you expected.
 - Example commit messages, branch names and config snippets count as commands: run them past the hook or validator that will judge them.
-- Any command (`!`-prefixed only where supported), recipe or URL handed to the owner is code too: test it in the owner's login shell (plugin bins may not be on PATH), open URLs where the owner will, keep it one short line or a script, and never embed a secret.
+- Commands/recipes/URLs handed to the owner are code too: test in the owner's login shell (plugin bins may be off PATH), open URLs where the owner will, keep one short line or a script, never embed secrets (`ask-command-echo-check`/`ask-pretext-guard`).
 - Rules and skills carry constraints and at most a one-sentence why; incident stories and dates belong in git.
 
 ## Sessions and handoffs
 
-- Before any boundary (refresh, `/clear`, `/compact`, session end), write the handoff to disk (role file Handoff/Next or project status file) and say it's written. Role files hold handoff + queue only; standing rulings/traps live in a linked reference file.
+- Write the handoff to disk (role Handoff/Next or status file) and say so before any boundary (`context-block-gate` enforces at hard context cap). Role files hold handoff + queue only; link standing rulings out.
 - Before a session ends or the machine restarts, move recovery-critical files out of job tmp (`$CLAUDE_JOB_DIR/tmp` — it dies with the job) and `/tmp`.
 - Past about a week in one session, name it at a clean boundary and suggest a refresh; summaries of summaries drift from disk.
-- At each finished unit, handoff on disk, name one pick: `/clear` (unrelated next unit), `/compact` (same thread) or keep (reply due within the hour; warm cache); big-picture leans `/clear`. The owner runs it, unless SessionStart names a pick command (then run it last, no pick in the reply). Never schedule wakeups to keep the cache warm.
+- At each finished unit with handoff on disk, give one pick — `/clear` (new unit/big-picture), `/compact` (same thread), or `keep` (reply <1h) — or run SessionStart's pick command (`handoff-pick-check` enforces). Never schedule cache-warming wakeups.
 
 ## Reporting
 
 - Lead with the outcome. Keep an honest ledger: include your own misses next to the wins, because the owner calibrates trust on the misses.
 - When a unit of work finishes, the user-facing report comes BEFORE the bookkeeping writes (board, notes, memory). A compaction landing between them would lose a queued report.
-- Never end a turn on a stated intention ("running it now"): do it, or report what blocks it. The last thing in a turn is text.
+- Never end on a stated intention ("running it now"): act, or name the blocker; end on text (`turn-end-shape-gate` enforces).
 - If the owner asks to compact while a report is still owed, give the report in that same reply.
