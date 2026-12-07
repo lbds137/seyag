@@ -5,13 +5,13 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.284 - 2026-12-07
 
 ### Bug Fixes
-- **claude-role:** `--set --handoff FILE` now adds a missing `## Handoff` heading instead of refusing, and `--set FILE` (a handoff file given positionally) exits 2 with the corrected `--set --handoff 'FILE'` command instead of a usage dump (TASK-95) (#630)
+- **claude-role:** `--set --handoff FILE` now adds a missing `## Handoff` heading instead of refusing, and `--set FILE` (a handoff file given positionally) exits 2 with the corrected `--set --handoff 'FILE'` command instead of a usage dump (TASK-95) (#631)
 
 ### Improvements
-- **claude-role:** the `--stamp` usage says fenced and filler bullets (`- none`) under `## Next` are skipped to the next real one (#578 carried low) (#630)
+- **claude-role:** the `--stamp` usage says fenced and filler bullets (`- none`) under `## Next` are skipped to the next real one (#578 carried low) (#631)
 
 ### Tests
-- **claude-role.probe.sh:** rows for the added heading, the positional-file fix line and an unchanged unknown-argument message; the `--stamp` usage row reuses the captured `--help` output and pins the skipped-bullets line (#578 carried nit) (#630)
+- **claude-role.probe.sh:** rows for the added heading, the positional-file fix line and an unchanged unknown-argument message; the `--stamp` usage row reuses the captured `--help` output and pins the skipped-bullets line (#578 carried nit) (#631)
 
 ## 0.3.283 - 2026-12-07
 
