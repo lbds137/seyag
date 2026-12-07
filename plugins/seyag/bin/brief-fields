@@ -33,15 +33,19 @@ checkable facts in a fixed, parseable form; this validates that block and prints
                    instead of the one-line summary
   --allowlist FILE each proof command must equal an entry of FILE or start with an entry
                    followed by a single space (one entry per line; blank lines and lines
-                   starting with `#` ignored; trailing whitespace trimmed)
+                   starting with `#` ignored; trailing whitespace trimmed); under it a command
+                   containing `;` `&` `|` a backtick, `$(`, `<` or `>` is rejected (no quote
+                   parsing); a command that needs them belongs in a script the brief names
 
 Block schema 1: blank lines and lines starting with `#` are ignored; `schema: 1` is required
 exactly once; the list keys `allowed_paths:`, `proof_commands:` and `red_rows:` are header
 lines, each followed by item lines starting with `- ` (rest of line, trailing whitespace
 trimmed, non-empty; `red_rows` items are kept byte-for-byte, untrimmed, and not
-whitespace-only), and each needs at least one item. Any other line is an error.
-  allowed_paths    repo-relative literal files: no leading `/` or `./`, no `..` segment, no
-                   `*`, `?` or `[`, no control characters
+whitespace-only), and each needs at least one item. Key lines may carry trailing whitespace.
+Items must be valid UTF-8 and free of control characters other than tab (a CR from a CRLF
+file is one). Any other line is an error.
+  allowed_paths    repo-relative literal files: no leading `/`, `./` or `~`, no trailing `/`,
+                   no `//` or `..` segment, no `*`, `?`, `[`, `$` or backslash
   proof_commands   commands the runner re-runs (checked against --allowlist when given)
   red_rows         the exact full line a passing row prints (for example `ok:   name` or
                    `PASS  name`), spacing included; the runner matches it whole-line (green
@@ -52,7 +56,8 @@ All problems are reported, not just the first.
 
 Exit codes: 0 valid, 1 invalid (one stderr line `brief-fields: SPEC: PROBLEM` per problem,
 nothing on stdout, also under --json), 2 usage error (no SPEC, unreadable SPEC or allowlist,
-unknown flag, bash older than 4.4, jq missing for --json).
+unknown flag or a second SPEC, --allowlist without a file, bash older than 4.4, iconv missing,
+jq missing for --json).
 EOF
 }
 
@@ -111,6 +116,10 @@ if [ "$json" -eq 1 ] && ! command -v jq >/dev/null 2>&1; then
   echo "brief-fields: --json needs jq on PATH" >&2
   exit 2
 fi
+if ! command -v iconv >/dev/null 2>&1; then
+  echo "brief-fields: needs iconv on PATH (UTF-8 check)" >&2
+  exit 2
+fi
 
 allow_entries=()
 if [ "$has_allowlist" -eq 1 ]; then
@@ -160,22 +169,26 @@ while IFS= read -r raw || [ -n "$raw" ]; do
   case "$line" in
     "" | "#"*) continue ;;
   esac
-  case "$raw" in
+  case "$line" in
     "schema: "*)
       if [ "$schema_seen" -eq 1 ]; then
         add_error "duplicate key: schema"
       else
         schema_seen=1
-        sv=${raw#schema: }
-        sv=${sv%"${sv##*[![:space:]]}"}
+        sv=${line#schema: }
         sv=${sv#"${sv%%[![:space:]]*}"}
         [ "$sv" = "1" ] || add_error "unsupported schema: $sv"
       fi
       cur=""
       continue
       ;;
+    "schema:"*)
+      add_error "line $lineno: schema line must be exactly \"schema: 1\""
+      cur=""
+      continue
+      ;;
     "allowed_paths:" | "proof_commands:" | "red_rows:")
-      key=${raw%:}
+      key=${line%:}
       if [ -n "${seen_key[$key]+x}" ]; then
         add_error "duplicate key: $key"
       fi
@@ -183,12 +196,15 @@ while IFS= read -r raw || [ -n "$raw" ]; do
       cur=$key
       continue
       ;;
+  esac
+  case "$raw" in
     "- "*)
       if [ -z "$cur" ]; then
         add_error "line $lineno: unrecognized line"
         continue
       fi
-      item=${raw#- }
+      rawitem=${raw#- }
+      item=$rawitem
       if [ "$cur" != red_rows ]; then
         item=${item%"${item##*[![:space:]]}"}
         item=${item#"${item%%[![:space:]]*}"}
@@ -197,8 +213,11 @@ while IFS= read -r raw || [ -n "$raw" ]; do
         add_error "line $lineno: empty item"
         continue
       fi
-      if [ "$cur" = red_rows ] && [ -n "$(printf '%s' "$item" | LC_ALL=C tr -d '\t' | LC_ALL=C tr -dc '[:cntrl:]')" ]; then
-        add_error "line $lineno: red_rows item has a control character (CRLF file?)"
+      if [ -n "$(printf '%s' "$rawitem" | LC_ALL=C tr -d '\t' | LC_ALL=C tr -dc '[:cntrl:]')" ]; then
+        add_error "line $lineno: $cur item has a control character (CRLF file?)"
+      fi
+      if ! printf '%s' "$rawitem" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+        add_error "line $lineno: $cur item is not valid UTF-8"
       fi
       seen_key[$cur]=$((seen_key[$cur] + 1))
       case "$cur" in
@@ -236,20 +255,23 @@ fi
 for p in "${paths[@]+"${paths[@]}"}"; do
   badp=0
   case "$p" in
-    /* | ./*) badp=1 ;;
-    *'*'* | *'?'* | *'['*) badp=1 ;;
+    /* | ./* | \~* | */ | *//*) badp=1 ;;
+    *'*'* | *'?'* | *'['* | *'$'* | *'\'*) badp=1 ;;
   esac
   case "/$p/" in
     */../*) badp=1 ;;
   esac
-  if [ "$badp" -eq 0 ] && [ -n "$(printf '%s' "$p" | LC_ALL=C tr -dc '[:cntrl:]')" ]; then
-    badp=1
-  fi
   [ "$badp" -eq 1 ] && add_error "allowed_paths: invalid path: $p"
 done
 
 if [ "$has_allowlist" -eq 1 ]; then
   for c in "${cmds[@]+"${cmds[@]}"}"; do
+    case "$c" in
+      *';'* | *'&'* | *'|'* | *'`'* | *'$('* | *'<'* | *'>'* | *$'\n'*)
+        add_error "proof_commands: shell control character not allowed under --allowlist: $c"
+        continue
+        ;;
+    esac
     hit=0
     for e in "${allow_entries[@]+"${allow_entries[@]}"}"; do
       if [ "$c" = "$e" ] || [[ $c == "$e "* ]]; then

@@ -5,14 +5,14 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.288 - 2026-12-07
 
 ### Features
-- **brief-fields:** new bin validating a spec's `~~~brief-fields` block (schema 1: `allowed_paths`, `proof_commands`, `red_rows`); `--json` prints the parsed fields, `--allowlist FILE` requires each proof command to equal an allowlisted entry or start with one followed by a space; exit 0 valid, 1 invalid, 2 usage. A red row is the exact full line a passing probe row prints, kept verbatim (no trimming); whitespace-only items, duplicates and control characters are rejected (TASK-367) (#635)
+- **brief-fields:** new bin validating a spec's `~~~brief-fields` block (schema 1: `allowed_paths`, `proof_commands`, `red_rows`); `--json` prints the parsed fields, `--allowlist FILE` requires each proof command to equal an allowlisted entry or start with one followed by a space, and under it rejects any command containing a shell control character (`;` `&` `|` backtick `$(` `<` `>`), so a chained command cannot ride an allowlisted prefix; exit 0 valid, 1 invalid, 2 usage (needs `iconv`). A red row is the exact full line a passing probe row prints, kept verbatim (no trimming); whitespace-only items, duplicates, control characters (a CRLF line's CR included) and non-UTF-8 items are rejected in every list; paths reject a leading `~`, a trailing `/`, `//`, `$` and backslash; key lines may carry trailing whitespace (TASK-367) (#635, #635 review)
 - **delegation:** each acceptance criterion names its proof (the command and the rows it prints), and the spec template carries a `~~~brief-fields` block a runner can read (TASK-367) (#635)
 
 ### Chores
 - **docs:** README profile lists match `components.tsv` again (`driver-lines` in `guards` and `none`; `guards` gains the seven newer guard components) (#634 review) (#635)
 
 ### Tests
-- **brief-fields.probe.sh:** valid and invalid fixtures, verbatim red-row spacing, trailing-space and duplicate rows, whitespace-only and control-character rejection, `--json` and `--allowlist` (TASK-367) (#635)
+- **brief-fields.probe.sh:** valid and invalid fixtures, verbatim red-row spacing, trailing-space and duplicate rows, whitespace-only and control-character rejection, `--json` and `--allowlist`; review rows for duplicate keys, an item before any key, usage errors, non-literal paths, CR and non-UTF-8 items, and chained or redirected commands under `--allowlist` (TASK-367) (#635, #635 review)
 
 ## 0.3.287 - 2026-12-07
 
