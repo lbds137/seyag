@@ -2,8 +2,9 @@
 # Hermetic probe for plugins/seyag/bin/brief-fields: the two tracked fixtures plus specs written
 # with printf into a mktemp dir. Covers the valid summary and --json round trip, each missing and
 # empty field, block errors (none, two, unclosed), schema and line errors, allowed_paths and
-# allowlist checks, duplicate red_rows labels, all-problems reporting, the --json invalid
-# contract (nothing on stdout) and usage exits.
+# allowlist checks, unfilled <...> placeholders in each list, `.git` and `.` path segments,
+# duplicates in every list, all-problems reporting, the --json invalid contract (nothing on
+# stdout) and usage exits.
 # Usage: tests/brief-fields.probe.sh   (from anywhere)
 
 set -uo pipefail
@@ -297,7 +298,7 @@ fi
 # 18. structure errors
 mkspec dupschema 'schema: 1\nschema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- c\n'
 run "$BF" dupschema
-if [ "$rc" = 1 ] && grep -qxF "brief-fields: dupschema: duplicate key: schema" err; then
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: dupschema: line 5: duplicate key: schema" err; then
   ok "duplicate schema: line: exit 1"
 else
   bad "duplicate schema: line: exit 1 (rc=$rc)"
@@ -305,7 +306,7 @@ fi
 
 mkspec dupkey 'schema: 1\nallowed_paths:\n- a\nallowed_paths:\n- a2\nproof_commands:\n- b\nred_rows:\n- c\n'
 run "$BF" dupkey
-if [ "$rc" = 1 ] && grep -qxF "brief-fields: dupkey: duplicate key: allowed_paths" err; then
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: dupkey: line 7: duplicate key: allowed_paths" err; then
   ok "duplicate list key: exit 1"
 else
   bad "duplicate list key: exit 1 (rc=$rc)"
@@ -376,6 +377,50 @@ if [ "$rc18a" = 1 ] && [ "$rc18b" = 1 ] && [ "$u8b_ok" = 1 ] && [ "$rc" = 1 ] &&
   ok "non-UTF-8 item: exit 1"
 else
   bad "non-UTF-8 item: exit 1 (a=$rc18a b=$rc18b b_msg=$u8b_ok c=$rc)"
+fi
+
+# 20. unfilled placeholders, .git and . segments, duplicates
+mkspec ph 'schema: 1\nallowed_paths:\n- <repo-relative file>\nproof_commands:\n-   <command>  \nred_rows:\n- <full pass line>\n'
+run "$BF" ph
+if [ "$rc" = 1 ] \
+  && grep -qxF "brief-fields: ph: allowed_paths: unfilled template placeholder: <repo-relative file>" err \
+  && grep -qxF "brief-fields: ph: proof_commands: unfilled template placeholder: <command>" err \
+  && grep -qxF "brief-fields: ph: red_rows: unfilled template placeholder: <full pass line>" err \
+  && ! grep -q 'empty field' err; then
+  ok "placeholders: an unfilled template item in each list is rejected"
+else
+  bad "placeholders: an unfilled template item in each list is rejected (rc=$rc)"
+fi
+
+mkspec gitseg 'schema: 1\nallowed_paths:\n- .git/config\n- a/.git/x\n- a/./b\n- .\nproof_commands:\n- b\nred_rows:\n- c\n'
+mkspec gitok 'schema: 1\nallowed_paths:\n- .gitignore\n- a/.github/x\n- .git-blame-ignore-revs\nproof_commands:\n- b\nred_rows:\n- c\n'
+run "$BF" gitseg
+rc_gs=$rc
+n_gs=$(grep -c 'allowed_paths: invalid path:' err)
+if [ "$rc_gs" = 1 ] && [ "$n_gs" = 4 ] \
+  && grep -qxF "brief-fields: gitseg: allowed_paths: invalid path: .git/config" err \
+  && grep -qxF "brief-fields: gitseg: allowed_paths: invalid path: a/.git/x" err \
+  && grep -qxF "brief-fields: gitseg: allowed_paths: invalid path: a/./b" err \
+  && grep -qxF "brief-fields: gitseg: allowed_paths: invalid path: ." err; then
+  run "$BF" gitok
+  if [ "$rc" = 0 ]; then
+    ok "allowed_paths: .git and . segments rejected, .gitignore and .github kept"
+  else
+    bad "allowed_paths: .git and . segments rejected, .gitignore and .github kept (good spec rc=$rc)"
+  fi
+else
+  bad "allowed_paths: .git and . segments rejected, .gitignore and .github kept (bad spec rc=$rc_gs invalid=$n_gs)"
+fi
+
+mkspec dups 'schema: 1\nallowed_paths:\n- a\n- b\n- a\n- a\nproof_commands:\n- c\n- c\nred_rows:\n- r\n'
+run "$BF" dups
+if [ "$rc" = 1 ] \
+  && [ "$(grep -cxF "brief-fields: dups: allowed_paths: duplicate item: a" err)" = 1 ] \
+  && [ "$(grep -cxF "brief-fields: dups: proof_commands: duplicate item: c" err)" = 1 ] \
+  && [ "$(grep -c 'duplicate item' err)" = 2 ]; then
+  ok "duplicates: a repeated path and a repeated command are each reported once"
+else
+  bad "duplicates: a repeated path and a repeated command are each reported once (rc=$rc)"
 fi
 
 echo "brief-fields probe: $fail failed"
