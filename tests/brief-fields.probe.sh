@@ -55,12 +55,12 @@ rc2=$rc
 q=$(printf '\047')
 c2="echo ${q}it${q}\"${q}\"${q}s \`fine\` \\ done${q}"
 p3="lib/odd\`name.txt"
-r1="greeting flag: prints \"hello\" for a \`name\` argument"
+r1="ok:   greeting flag: prints \"hello\" for a \`name\` argument"
 if [ "$rc2" = 0 ] && [ "$(wc -l < out)" = 1 ] && jq -e . out >/dev/null 2>&1 \
   && jq -e --arg c2 "$c2" --arg p3 "$p3" --arg r1 "$r1" '.schema == 1
     and .allowed_paths == ["src/demo tool.sh", "docs/notes with \"quotes\".md", $p3]
     and .proof_commands == ["bash tests/demo.probe.sh --verbose \"two words\"", $c2]
-    and .red_rows == [$r1, "exit code is 0 when the flag is absent"]
+    and .red_rows == [$r1, "PASS  exit code is 0 when the flag is absent"]
     and (keys == ["allowed_paths", "proof_commands", "red_rows", "schema"])' out >/dev/null 2>&1; then
   ok "valid fixture --json: parses with jq and round-trips every item"
 else
@@ -178,12 +178,45 @@ else
 fi
 
 # 14. duplicate red_row label
-mkspec dup 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- same label\n- other\n-   same label  \n'
+mkspec dup 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- same label\n- other\n- same label\n'
 run "$BF" dup
 if [ "$rc" = 1 ] && grep -qxF "brief-fields: dup: red_rows: duplicate label: same label" err; then
   ok "duplicate red_row label: exit 1 naming the label"
 else
   bad "duplicate red_row label: exit 1 naming the label (rc=$rc)"
+fi
+
+# 14b. red_rows items are verbatim: spacing kept, whitespace-only rejected
+mkspec sp 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n-  ok:   a  b  \n'
+run "$BF" --json sp
+if [ "$rc" = 0 ] && jq -e '.red_rows == [" ok:   a  b  "]' out >/dev/null 2>&1; then
+  ok "red_rows: internal multi-space spacing survives --json byte-for-byte"
+else
+  bad "red_rows: internal multi-space spacing survives --json byte-for-byte (rc=$rc out=$(cat out))"
+fi
+
+mkspec trail 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- same line\n- same line \n'
+run "$BF" --json trail
+if [ "$rc" = 0 ] && jq -e '.red_rows == ["same line", "same line "]' out >/dev/null 2>&1; then
+  ok "red_rows: a trailing space is kept, so two lines differing only by it are not duplicates"
+else
+  bad "red_rows: a trailing space is kept, so two lines differing only by it are not duplicates (rc=$rc out=$(cat out))"
+fi
+
+mkspec wsonly 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- c\n-    \n'
+run "$BF" wsonly
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: wsonly: line 11: empty item" err; then
+  ok "red_rows: whitespace-only item: exit 1"
+else
+  bad "red_rows: whitespace-only item: exit 1 (rc=$rc)"
+fi
+
+printf '# Unit\n\n~~~brief-fields\nschema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- ok: c\r\n~~~\n' > crlf
+run "$BF" crlf
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: crlf: line 10: red_rows item has a control character (CRLF file?)" err; then
+  ok "red_rows: an item ending in CR: exit 1 naming the control character"
+else
+  bad "red_rows: an item ending in CR: exit 1 naming the control character (rc=$rc)"
 fi
 
 # 15. all problems reported

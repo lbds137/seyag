@@ -38,13 +38,16 @@ checkable facts in a fixed, parseable form; this validates that block and prints
 Block schema 1: blank lines and lines starting with `#` are ignored; `schema: 1` is required
 exactly once; the list keys `allowed_paths:`, `proof_commands:` and `red_rows:` are header
 lines, each followed by item lines starting with `- ` (rest of line, trailing whitespace
-trimmed, non-empty), and each needs at least one item. Any other line is an error.
+trimmed, non-empty; `red_rows` items are kept byte-for-byte, untrimmed, and not
+whitespace-only), and each needs at least one item. Any other line is an error.
   allowed_paths    repo-relative literal files: no leading `/` or `./`, no `..` segment, no
                    `*`, `?` or `[`, no control characters
   proof_commands   commands the runner re-runs (checked against --allowlist when given)
-  red_rows         row labels as the probe prints them after `ok:` / `FAIL:`; a label may
-                   appear once per brief (the runner judges rows against the combined output
-                   of every proof command)
+  red_rows         the exact full line a passing row prints (for example `ok:   name` or
+                   `PASS  name`), spacing included; the runner matches it whole-line (green
+                   when present with the fix, red when absent with the fix reverted); a line
+                   may appear once per brief (rows are judged against the combined output of
+                   every proof command)
 All problems are reported, not just the first.
 
 Exit codes: 0 valid, 1 invalid (one stderr line `brief-fields: SPEC: PROBLEM` per problem,
@@ -186,11 +189,16 @@ while IFS= read -r raw || [ -n "$raw" ]; do
         continue
       fi
       item=${raw#- }
-      item=${item%"${item##*[![:space:]]}"}
-      item=${item#"${item%%[![:space:]]*}"}
-      if [ -z "$item" ]; then
+      if [ "$cur" != red_rows ]; then
+        item=${item%"${item##*[![:space:]]}"}
+        item=${item#"${item%%[![:space:]]*}"}
+      fi
+      if [ -z "${item//[[:space:]]/}" ]; then
         add_error "line $lineno: empty item"
         continue
+      fi
+      if [ "$cur" = red_rows ] && [ -n "$(printf '%s' "$item" | LC_ALL=C tr -d '\t' | LC_ALL=C tr -dc '[:cntrl:]')" ]; then
+        add_error "line $lineno: red_rows item has a control character (CRLF file?)"
       fi
       seen_key[$cur]=$((seen_key[$cur] + 1))
       case "$cur" in
