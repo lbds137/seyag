@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.289 - 2026-12-07
 
 ### Bug Fixes
-- **brief-fields:** an unfilled template item (`<...>`) is rejected in every list, so a block copied from the template without being filled in no longer validates; `allowed_paths` rejects `.` and `.git` segments; `allowed_paths` and `proof_commands` now reject repeated items too (0.3.288 said duplicates were rejected "in every list", but only `red_rows` checked them); `duplicate key:` errors carry their `line N:` prefix; `--help` says non-row items are trimmed on both sides; `--help`, README and the delegation skill note that an allowlist entry admits any arguments after it, so entries should be scripts that ignore or validate their arguments (TASK-370, #635 review)
+- **brief-fields:** an unfilled template item (`<...>`) is rejected in every list, so a block copied from the template without being filled in no longer validates; `allowed_paths` rejects `.` and `.git` segments; `allowed_paths` and `proof_commands` now reject repeated items too (0.3.288 said duplicates were rejected "in every list", but only `red_rows` checked them); `duplicate key:` errors carry their `line N:` prefix; `--help` says non-row items are trimmed on both sides; `--help`, README and the delegation skill note that an allowlist entry admits any arguments after it, so entries should be scripts that ignore or validate their arguments (TASK-370, #635 review) (#636)
 
 ## 0.3.288 - 2026-12-07
 
