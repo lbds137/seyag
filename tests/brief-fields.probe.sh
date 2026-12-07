@@ -3,7 +3,8 @@
 # with printf into a mktemp dir. Covers the valid summary and --json round trip, each missing and
 # empty field, block errors (none, two, unclosed), schema and line errors, allowed_paths and
 # allowlist checks, unfilled <...> placeholders in each list (and placeholder commands under
-# --allowlist), case-insensitive `.git` and `.` path segments,
+# --allowlist), case-insensitive `.git` and `.` path segments (also under a Turkish locale, and
+# the NTFS and HFS+ names that resolve to `.git`),
 # duplicates in every list, all-problems reporting, the --json invalid contract (nothing on
 # stdout) and usage exits.
 # Usage: tests/brief-fields.probe.sh   (from anywhere)
@@ -430,6 +431,55 @@ if [ "$rc_gc" = 1 ] && [ "$n_gc" = 3 ] \
   fi
 else
   bad "allowed_paths: a .git segment in any case is rejected, .GITHUB and .Gitignore kept (bad spec rc=$rc_gc invalid=$n_gc)"
+fi
+
+# The .git check must not follow the locale: under tr_TR, `I` lowercases to a dotless i.
+tr_loc=$(locale -a 2>/dev/null | grep -iE '^tr_TR\.utf-?8$' | head -n 1)
+tr_locpath=
+if [ -z "$tr_loc" ] && command -v localedef >/dev/null 2>&1 && [ -r /usr/share/i18n/locales/tr_TR ]; then
+  mkdir -p "$tmp/loc"
+  if localedef -i tr_TR -f UTF-8 "$tmp/loc/tr_TR.UTF-8" > /dev/null 2>&1; then
+    tr_loc=tr_TR.UTF-8
+    tr_locpath="$tmp/loc"
+  fi
+fi
+if [ -z "$tr_loc" ]; then
+  echo "skip: allowed_paths: no tr_TR locale on this host"
+else
+  LC_ALL=$tr_loc LOCPATH=${tr_locpath:-${LOCPATH:-}} timeout 10 "$BF" gitcase > out 2> err
+  rc=$?
+  if [ "$rc" = 1 ] \
+    && grep -qxF "brief-fields: gitcase: allowed_paths: invalid path: .GIT/config" err \
+    && grep -qxF "brief-fields: gitcase: allowed_paths: invalid path: a/.Git/x" err \
+    && grep -qxF "brief-fields: gitcase: allowed_paths: invalid path: b/.gIt" err; then
+    ok "allowed_paths: a .git segment is rejected under a Turkish locale"
+  else
+    bad "allowed_paths: a .git segment is rejected under a Turkish locale (rc=$rc locale=$tr_loc)"
+  fi
+fi
+
+# NTFS and HFS+ resolve more names to the git dir; look-alikes stay valid.
+mkspec gitalias 'schema: 1\nallowed_paths:\n- .git./config\n- a/.git /x\n- GIT~1/config\n- b/.git:ads\n- c/.g\xe2\x80\x8cit/x\n- d/.GIT../x\nproof_commands:\n- b\nred_rows:\n- c\n'
+mkspec gitaliasok 'schema: 1\nallowed_paths:\n- .git-blame-ignore-revs\n- .git.bak/x\n- git~10/x\n- a/.gitattributes\n- .github/x\n- e/zw\xe2\x80\x8cj/x\nproof_commands:\n- b\nred_rows:\n- c\n'
+run "$BF" gitalias
+rc_ga=$rc
+n_ga=$(grep -c 'allowed_paths: invalid path:' err)
+zw=$(printf '\xe2\x80\x8c')
+if [ "$rc_ga" = 1 ] && [ "$n_ga" = 6 ] \
+  && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: .git./config" err \
+  && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: a/.git /x" err \
+  && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: GIT~1/config" err \
+  && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: b/.git:ads" err \
+  && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: c/.g${zw}it/x" err \
+  && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: d/.GIT../x" err; then
+  run "$BF" gitaliasok
+  if [ "$rc" = 0 ]; then
+    ok "allowed_paths: NTFS and HFS+ aliases of .git are rejected, look-alikes kept"
+  else
+    bad "allowed_paths: NTFS and HFS+ aliases of .git are rejected, look-alikes kept (good spec rc=$rc)"
+  fi
+else
+  bad "allowed_paths: NTFS and HFS+ aliases of .git are rejected, look-alikes kept (bad spec rc=$rc_ga invalid=$n_ga)"
 fi
 
 # A placeholder command is already reported by the placeholder check; under --allowlist it must

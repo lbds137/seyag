@@ -5,14 +5,14 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.290 - 2026-12-07
 
 ### Bug Fixes
-- **brief-fields:** `allowed_paths` rejects a `.git` segment in any letter case (`.GIT/config`, `a/.Git/x`), which on a case-insensitive filesystem reaches the git dir; `.GITHUB` and `.Gitignore` stay valid (TASK-373) (#637)
-- **brief-fields:** under `--allowlist`, an unfilled placeholder command (`<command>`) is reported once, as a placeholder, instead of also drawing the shell-control-character error (#636 review) (#637)
+- **brief-fields:** `allowed_paths` rejects a `.git` segment in any letter case (`.GIT/config`, `a/.Git/x`), which on a case-insensitive filesystem reaches the git dir, and does so under every locale (bracket patterns, not `${p,,}`, which under a Turkish locale turned `.GIT` into `.gıt`); it also rejects the names NTFS and HFS+ resolve to `.git` (`git~1`, trailing dots or spaces, a `:` stream, invisible format characters), as git itself does; `.GITHUB`, `.Gitignore`, `.git.bak` and `.git-blame-ignore-revs` stay valid (TASK-373, #637 review) (#637)
+- **brief-fields:** under `--allowlist`, an unfilled placeholder command (`<command>`) is reported once, as a placeholder, instead of also drawing the shell-control-character error; one `is_placeholder` helper now serves both checks (#636 review, #637 review) (#637)
 
 ### Chores
-- **docs:** the delegation skill's Brief fields bullet and README name the `.`/`.git` segment rule (any case) and the placeholder rule; a comment in `brief-fields` says why duplicates are `item` for paths and commands but `label` for red rows (stderr text unchanged) (#636 review) (#637)
+- **docs:** the delegation skill's Brief fields bullet and README name the `.`/`.git` segment rule (any case, plus the NTFS and HFS+ names) and the placeholder rule; a comment in `brief-fields` says why duplicates are `item` for paths and commands but `label` for red rows (stderr text unchanged) (#636 review) (#637)
 
 ### Tests
-- **brief-fields.probe.sh:** rows for a mixed-case `.git` segment and for a placeholder command under `--allowlist` (TASK-373, #636 review) (#637)
+- **brief-fields.probe.sh:** rows for a mixed-case `.git` segment, the same under a Turkish locale (system locale, else one built with `localedef`, else a `skip:` line), the NTFS and HFS+ aliases with their look-alikes, and a placeholder command under `--allowlist` (TASK-373, #636 review, #637 review) (#637)
 
 ## 0.3.289 - 2026-12-07
 
