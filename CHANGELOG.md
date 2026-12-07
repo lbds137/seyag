@@ -2,6 +2,15 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.280 - 2026-12-07
+
+### Bug Fixes
+- **run.sh:** event mode feeds the payload to its hook-selection `jq` from a here-string instead of a `printf` pipe, so an unparsable `hooks.json` no longer races into a `printf: Broken pipe` stderr line; a 1 MB-payload probe case with SIGPIPE ignored fails on the old form every run (TASK-51) (#626)
+- **run.sh:** cap `SYG_EVENT_HOOK_TIMEOUT` at 600 s so a large knob value cannot outlast the dispatcher's 615 s `hooks.json` timeout, and an overlong value no longer prints a `test` "integer expected" error (#599 carried low) (#626)
+
+### Tests
+- **run.probe.sh:** skip the unreadable-`events.json` case when running as root, where a mode-000 file stays readable (#599 carried low) (#626)
+
 ## 0.3.279 - 2026-12-07
 
 ### Features

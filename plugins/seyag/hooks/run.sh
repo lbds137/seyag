@@ -227,7 +227,7 @@ esac
 # hooks.json when events.json does not exist) whose matcher matches the payload,
 # applies syg_hook_ready to each, runs the survivors in parallel (each with the
 # payload on stdin, under its manifest "timeout" when set to a positive integer,
-# else SYG_EVENT_HOOK_TIMEOUT seconds, default 45, which each hook sees as
+# else SYG_EVENT_HOOK_TIMEOUT seconds, default 45, max 600, which each hook sees as
 # SYG_HOOK_TIMEOUT_SECONDS) (a missing timeout binary degrades loudly: one stderr
 # note, hooks unbounded, that variable left as it was), and merges in manifest
 # order:
@@ -450,7 +450,7 @@ fi
 # exceed the per-argument limit). The hook name is the word after `hooks/run.sh"`,
 # the parse tests/hook-wiring.probe.sh uses; that probe pins that they agree.
 HAVE_TOOL=0 TOOL="" HAS_SELF_EVENT=0 MATCHERS=() NAMES=() ONFAIL=() TOS=()
-if ! SEL=$(printf '%s' "$PAYLOAD" | jq -rRs --arg ev "$EVENT" --slurpfile hj "$MANIFEST" '
+if ! SEL=$(jq -rRs --arg ev "$EVENT" --slurpfile hj "$MANIFEST" '
   ((try fromjson catch null) as $p
    | if ($p | type) == "object" and ($p.tool_name | type) == "string"
      then @sh "HAVE_TOOL=1 TOOL=\($p.tool_name)" else "HAVE_TOOL=0" end),
@@ -464,7 +464,7 @@ if ! SEL=$(printf '%s' "$PAYLOAD" | jq -rRs --arg ev "$EVENT" --slurpfile hj "$M
    | select($n != "" and ($n | startswith("--") | not))
    | (if .onFailure == "block" then "1" else "0" end) as $fc
    | (if (.timeout | type) == "number" and .timeout > 0 and .timeout <= 86400 and (.timeout | floor) == .timeout then (.timeout | floor | tostring) else "0" end) as $to
-   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc)) TOS+=(\($to))")' 2>/dev/null); then
+   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc)) TOS+=(\($to))")' <<<"$PAYLOAD" 2>/dev/null); then
   if [ "$MANIFEST" = "$DIR/events.json" ]; then
     syg_manifest_fail "run.sh: events.json unparsable; event mode ran nothing"
   fi
@@ -544,7 +544,11 @@ syg_cfg_load
 # One hung hook must not stall the event and lose the other hooks' blocks.
 T=${SYG_EVENT_HOOK_TIMEOUT:-45}
 case "$T" in '' | *[!0-9]*) T=45 ;; esac
+# Capped at 600 so a large knob value cannot outlast the dispatcher's own
+# 615 s hooks.json timeout (length check first: test(1) rejects huge integers).
+[ "${#T}" -le 4 ] || T=600
 [ "$T" -gt 0 ] || T=45
+[ "$T" -le 600 ] || T=600
 HAVE_TIMEOUT=0
 if command -v timeout >/dev/null 2>&1; then
   HAVE_TIMEOUT=1
