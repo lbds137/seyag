@@ -905,6 +905,8 @@ turn that failure into "no output", which reads as success.
   - Run it UNFILTERED and read the whole output.
   - A command that is not state-changing does not belong in the list;
     remove its token from SYG_LOSSY_PIPE_STATE_CMDS instead of piping.
+  - A token that is only prose here (`echo run db:seed | tail`) is inert
+    once quoted: `echo "run db:seed" | tail` passes.
 
 This block stopped the WHOLE command: nothing in its && chain ran.
 Re-run the full chain with no pipe after the state-changing step.

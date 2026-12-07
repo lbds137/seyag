@@ -2,6 +2,18 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.282 - 2026-12-07
+
+### Bug Fixes
+- **pr-body-ref-gate:** the `--check` claim-scan block no longer promises that an unchanged retry proceeds (`--check` never acks a body); it says to cite or hedge each line and check again, and hook-mode text is unchanged (TASK-274) (#628)
+- **lossy-pipe-guard:** a suite runner's `--help`, `-h` or `--version` read piped to a filter no longer blocks as a suite run; a real suite run piped to head/tail/sed still does (TASK-103) (#628)
+
+### Improvements
+- **lossy-pipe-guard:** the state-command block banner names quoting as the way to make a prose mention of a listed token inert (#559 carried low) (#628)
+
+### Tests
+- **lossy-pipe-guard.probe.sh:** the NBSP dead-token row now passes the bash fast path, so it pins the python split; a `\s+` split mutant turns it red (#559 carried low) (#628)
+
 ## 0.3.281 - 2026-12-07
 
 ### Bug Fixes

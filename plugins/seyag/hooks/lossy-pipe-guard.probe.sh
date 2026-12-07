@@ -886,7 +886,8 @@ run_state 'stamp-cli db:seed' 2 "state: multi-entry list, first entry blocks" 's
 run_state 'stamp-cli db:seed' 2 "state: multi-entry list, second entry blocks" 'pnpm ops db:seed | tail -3'
 run_state $'stamp-cli\tdb:seed' 2 "state: tab-separated list" 'db:seed x | tail -3'
 run_state $'stamp-cli\ndb:seed' 2 "state: newline-separated list" 'stamp-cli init | tail -5'
-run_state $'stamp-cli\xc2\xa0db:seed' 0 "state: NBSP is not a separator (one dead token, documented)" 'stamp-cli init | tail -5'
+# The unpiped `noop-cli` passes the bash fast path, so python's split runs on this row.
+run_state $'stamp-cli\xc2\xa0db:seed noop-cli' 0 "state: NBSP is not a separator (one dead token, documented)" 'noop-cli x; stamp-cli init | tail -5'
 run_state 'stamp-cli' 0 "state: listed command unpiped passes" 'stamp-cli init --force'
 run_state 'a.b-cli wxyz' 2 "state: regex metachar in token matches literally" 'a.b-cli x | tail -5'
 run_state 'a.b-cli wxyz' 0 "state: re.escape holds: dot does not match another char" 'wxyz; aXb-cli x | tail -5'
