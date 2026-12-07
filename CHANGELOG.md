@@ -5,13 +5,13 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.287 - 2026-12-07
 
 ### Bug Fixes
-- **session-start:** the memory-gate, long-job, cross-family review and pick-command lines belong to a new `driver-lines` component (on in every profile) instead of `SYG_STABLE_PROMPT=1`, which a driver on a prompt-cache lane also sets and so lost gates it can run (0.3.286 regression); a headless-worker launcher sets `SYG_DISABLE=driver-lines`, and `SYG_STABLE_PROMPT` means byte-stable output only again (TASK-368) (#633 review) (#634)
+- **session-start:** the memory-gate, long-job, cross-family review and pick-command lines belong to a new `driver-lines` component (on in every profile) instead of `SYG_STABLE_PROMPT=1`, which a driver on a prompt-cache lane also sets and so lost gates it can run (0.3.286 regression); `SYG_STABLE_PROMPT` means byte-stable output only again (TASK-368) (#633 review) (#634). Migration: a headless-worker launcher that relied on `SYG_STABLE_PROMPT=1` to drop the four lines now sets `SYG_DISABLE=driver-lines` as well; the component is deliberately not headless-off, so a headless driver keeps them (#634 review)
 
 ### Chores
-- **docs:** README's Machine gates paragraph introduces `SYG_PICK_CMD`, and the delegation skill's memory-gate line notes the `driver-lines` exception (#633 review lows) (#634)
+- **docs:** README's Machine gates paragraph introduces `SYG_PICK_CMD`, and the delegation skill's memory-gate and long-job line notes the `driver-lines` exception for both commands (#633 review lows, #634 review) (#634)
 
 ### Tests
-- **session-start.probe.sh:** per line, a present row by default and an absent row under `SYG_DISABLE=driver-lines`; rows keeping all four lines under `SYG_STABLE_PROMPT=1`, `SYG_PROFILE=guards` and `SYG_PROFILE=none` (TASK-368) (#634)
+- **session-start.probe.sh:** per line, a present row by default and an absent row under `SYG_DISABLE=driver-lines`; rows keeping all four lines under `SYG_STABLE_PROMPT=1`, `SYG_PROFILE=guards`, `SYG_PROFILE=none` and a headless run (TASK-368) (#634)
 
 ## 0.3.286 - 2026-12-07
 
