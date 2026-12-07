@@ -39,8 +39,9 @@
 #                          # joined, and only "- " bullets count; cut at 120 chars on a
 #                          # whitespace boundary with `…` appended), so keep the live task
 #                          # first there (fenced and filler bullets such as `- none` are
-#                          # skipped to the next real one); --holds TEXT sets holds like holds= (--holds and holds=
-#                          # ride a write verb: --set or --stamp); refused (exit 1)
+#                          # skipped to the next real one); --holds TEXT sets holds like
+#                          # holds= (--holds and holds= ride a write verb: --set or
+#                          # --stamp); refused (exit 1)
 #                          # with no Next bullet (use claude-role --set status=…) or alongside
 #                          # an explicit status=
 #   claude-role --need "TEXT" [--in-person] [--due YYYY-MM-DD] [--file F]
@@ -755,7 +756,8 @@ PYEOF
                     pairs+=("$1"); shift ;;
                 *)
                     if [ -f "$1" ]; then
-                        echo "claude-role --set: '$1' is a file; a handoff file goes after --handoff: claude-role --set --handoff '$1'" >&2
+                        verb=--set; [ "$has_stamp" -eq 1 ] && verb=--stamp
+                        echo "claude-role $verb: '$1' is a file; a handoff file goes after --handoff: claude-role $verb --handoff '$1'" >&2
                         exit 2
                     fi
                     echo "claude-role --set: unknown argument '$1'" >&2
@@ -1037,6 +1039,9 @@ if has_stamp:
 # inside fenced code blocks don't count; the file's trailing newlines are kept as they were.
 if handoff_path:
     new = open(handoff_path, encoding="utf-8").read().rstrip("\n").split("\n")
+    # Leading blank lines are dropped, so a file that opens blank then `## Handoff` keeps its heading.
+    while len(new) > 1 and not new[0].strip():
+        new.pop(0)
     # Line-leading stamps only (the heading's parenthetical, a `- **MM-DD HH:MM` bullet): dated today
     # and later than now, they're guessed. A dated schedule mid-line ("opens 11-11 06:43") is fine.
     # Lines inside code fences are examples, not stamps.

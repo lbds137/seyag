@@ -6,12 +6,16 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Bug Fixes
 - **claude-role:** `--set --handoff FILE` now adds a missing `## Handoff` heading instead of refusing, and `--set FILE` (a handoff file given positionally) exits 2 with the corrected `--set --handoff 'FILE'` command instead of a usage dump (TASK-95) (#631)
+- **claude-role:** a handoff file's leading blank lines are dropped, so one that opens blank and then `## Handoff` keeps its own heading instead of failing as a second section; the positional-file fix line names `--stamp` when that is the verb given (#631 review) (#631)
 
 ### Improvements
 - **claude-role:** the `--stamp` usage says fenced and filler bullets (`- none`) under `## Next` are skipped to the next real one (#578 carried low) (#631)
 
+### Chores
+- **ci:** bump anthropics/claude-code-action from 1.0.290 to 1.0.294 (#630)
+
 ### Tests
-- **claude-role.probe.sh:** rows for the added heading, the positional-file fix line and an unchanged unknown-argument message; the `--stamp` usage row reuses the captured `--help` output and pins the skipped-bullets line (#578 carried nit) (#631)
+- **claude-role.probe.sh:** rows for the added heading, the positional-file fix line (under `--set` and `--stamp`), a blank-led handoff file and an unchanged unknown-argument message; the `--stamp` usage row reuses the captured `--help` output and pins the skipped-bullets line (#578 carried nit) (#631)
 
 ## 0.3.283 - 2026-12-07
 
