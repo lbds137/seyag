@@ -100,6 +100,10 @@ never an interpreter rewrite script.>
 ## Verification gates
 ## Purpose: <one sentence: what this unit exists to make true>
 - Purpose canary: <the mutation that falsifies the Purpose line; run FIRST, report the failure count>
+- Acceptance criteria: <one per bullet, each naming its proof: the exact command and the
+  rows or output that show it passed (`<probe>` → rows "<X>", "<Y>" print `ok:`). Exit 0 or
+  "no FAIL" alone is no proof: a row that never ran prints nothing. The driver re-runs each
+  command and checks the named rows instead of trusting the report>
 - <PROJECT: whole-package test/lint/typecheck commands copied from package.json,
   Makefile or CI, not file-scoped lists>, each run once by the driver before
   dispatch: a missing script's empty output looks like a pass; run
@@ -116,6 +120,16 @@ never an interpreter rewrite script.>
   When a canary mutation can hang or spin, wrap the runner with the recipe in
   `### Hang canaries` below>
 
+~~~brief-fields
+schema: 1
+allowed_paths:
+- <every file the diff may touch, repo-relative>
+proof_commands:
+- <each acceptance criterion's command>
+red_rows:
+- <each new row that must FAIL with the fix reverted and print ok: with it>
+~~~
+
 ## Step 0
 <PROJECT: install + build a bare worktree needs>, then the base check below
 with base `<sha> <subject>` — a full SHA the driver read with `git rev-parse`
@@ -126,7 +140,7 @@ this turn, never a branch name (a branch moves under the worker) — and `WT`
 conditions; it is the one exception to the ask-first rule.
 
 ## Report
-Deviations; verbatim gate tails; one line per Premise ledger row (verified
+Deviations; verbatim gate tails; each acceptance criterion's named rows, quoted; one line per Premise ledger row (verified
 with its command, falsified with what is true, or unreachable here);
 claim/canary pairs with red tails; purpose-canary failure count; git state as
 pasted `git status --short` / `git log -1` output; transfer notes (gates the
@@ -150,6 +164,13 @@ Tested in `tests/delegation-hang-canary.probe.sh`: a hang exits `137` (`SIGKILL`
 - **Do not use `timeout -s KILL` or `timeout -k`.** GNU `timeout -k` misses busy-looping children when the parent exits on `TERM` (observed on GNU coreutils 9.11: the busy child kept spinning and held capture pipes open), and uutils `timeout -s KILL` does not signal the process group.
 - **Normal-exit child caveat:** only the hang timer kills `-$p`, so children left behind by a passing or failing runner survive; callers that need post-wait cleanup can add `kill -KILL -- -$p 2>/dev/null` after `wait $p`.
 - **Detached-child caveat:** children that detach into their own process group (for example, via `setsid`) escape `-$p`; prevent detachment in the fixture or clean them up separately.
+
+### Brief fields
+
+The template's `~~~brief-fields` block carries the brief's checkable facts in a fixed form, so a runner can verify a worker's result with no model in the loop. `brief-fields SPEC` (plugin bin) validates it and names every problem (exit 1); `brief-fields --json SPEC` prints the parsed fields as one JSON object for the runner.
+- `allowed_paths` are literal repo-relative files (no globs, no `..`); `proof_commands` are the acceptance criteria's commands, which a runner may check against its own allowlist (`--allowlist FILE`, the runner's file, not the plugin's).
+- `red_rows` are row labels exactly as the probe prints them after `ok:` / `FAIL:`, the terms `probe-red-check` uses for red and green; a label may appear once per brief, since rows are judged against the combined output of every proof command.
+- Enforcement is opt-in: no hook requires the block, and a brief without it still dispatches.
 
 ## Worktree contract
 
@@ -191,7 +212,7 @@ It runs only in the unit's own worktree, and a worker never creates the worktree
 
 Read the FULL diff yourself, in the worktree, never through a verifier subagent: the judging context must be the one carrying the spec's intent. Then:
 
-- **Verify, don't relay.** Re-run `git -C <worktree> log -1`, `status --porcelain` and `diff --stat` for every git claim in the report, and `git -C <worktree> diff --stat -- <file>` for every "added tests to X". Re-run any gate whose tail is missing or truncated. A worker's "this canary cannot redden" is also a claim: build the discriminating fixture. Then run every step the spec marked "driver runs after the report" yourself, before commit; the worker listed those as pending.
+- **Verify, don't relay.** Re-run `git -C <worktree> log -1`, `status --porcelain` and `diff --stat` for every git claim in the report, and `git -C <worktree> diff --stat -- <file>` for every "added tests to X". Re-run any gate whose tail is missing or truncated, and each acceptance criterion's command, checking that its named rows print. A worker's "this canary cannot redden" is also a claim: build the discriminating fixture. Then run every step the spec marked "driver runs after the report" yourself, before commit; the worker listed those as pending.
 - **Scope drift.** Run `scope-drift --spec <spec> [--spec <earlier round's spec>...] --worktree <worktree>` (plugin bin; `--base <dispatch base>` (any `--base` is reduced to its fork point with HEAD) when the base is not the merge-base with origin). Exit 1 lists paths outside `## Files in scope` and changed dependency manifests: amend the spec (and re-read the diff against the amendment) or record a named reviewer sign-off per entry in the PR body before landing.
 - Check each reported deviation against the spec's intent, not just its letter.
 - **Sweep outward from the diff**: name the prose, prompts and constants outside the diff that DESCRIBE the changed behavior, and read each (core rules § A changed premise sweeps its prose). Neither the worker nor a diff-only reviewer can see these. For a review round, the per-finding class sweep is seyag:review-response rule 2a: the spec carries the sweep command and its defective sites, and the command is re-run against the worker's worktree before the push.

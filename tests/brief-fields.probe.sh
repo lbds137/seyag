@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# Hermetic probe for plugins/seyag/bin/brief-fields: the two tracked fixtures plus specs written
+# with printf into a mktemp dir. Covers the valid summary and --json round trip, each missing and
+# empty field, block errors (none, two, unclosed), schema and line errors, allowed_paths and
+# allowlist checks, duplicate red_rows labels, all-problems reporting, the --json invalid
+# contract (nothing on stdout) and usage exits.
+# Usage: tests/brief-fields.probe.sh   (from anywhere)
+
+set -uo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BF="$REPO/plugins/seyag/bin/brief-fields"
+FIX="$REPO/tests/fixtures/brief-fields"
+[ -x "$BF" ] || { echo "FAIL: $BF is not executable (chmod +x it)"; exit 1; }
+command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required"; exit 1; }
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/brief-fields-probe.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp" || exit 1
+
+fail=0
+ok() { echo "ok: $1"; }
+bad() {
+  fail=$((fail + 1)); echo "FAIL: $1"
+  if [ -s err ]; then sed 's/^/      last run stderr: /' err; fi
+}
+
+unset SYG_CONFIG
+export XDG_CONFIG_HOME="$tmp/xdg-config" CLAUDE_PROJECT_DIR="$tmp/no-project"
+
+run() {
+  timeout 10 "$@" > out 2> err
+  rc=$?
+}
+
+# A block body (printf format string) wrapped in the fence lines.
+mkspec() {
+  local name=$1 body=$2
+  printf '# Unit\n\n~~~brief-fields\n' > "$name"
+  printf "$body" >> "$name"
+  printf '~~~\n' >> "$name"
+}
+GOOD='schema: 1\nallowed_paths:\n- a/b.sh\nproof_commands:\n- bash t.sh\nred_rows:\n- row one\n'
+
+# 1. valid fixture
+run "$BF" "$FIX/valid.md"
+if [ "$rc" = 0 ] && [ "$(cat out)" = "brief-fields: ok (3 paths, 2 proof commands, 2 red rows)" ] && [ ! -s err ]; then
+  ok "valid fixture: exit 0 and the ok summary line"
+else
+  bad "valid fixture: exit 0 and the ok summary line (rc=$rc out=$(cat out))"
+fi
+
+# 2. valid fixture --json round trip
+run "$BF" --json "$FIX/valid.md"
+rc2=$rc
+q=$(printf '\047')
+c2="echo ${q}it${q}\"${q}\"${q}s \`fine\` \\ done${q}"
+p3="lib/odd\`name.txt"
+r1="greeting flag: prints \"hello\" for a \`name\` argument"
+if [ "$rc2" = 0 ] && [ "$(wc -l < out)" = 1 ] && jq -e . out >/dev/null 2>&1 \
+  && jq -e --arg c2 "$c2" --arg p3 "$p3" --arg r1 "$r1" '.schema == 1
+    and .allowed_paths == ["src/demo tool.sh", "docs/notes with \"quotes\".md", $p3]
+    and .proof_commands == ["bash tests/demo.probe.sh --verbose \"two words\"", $c2]
+    and .red_rows == [$r1, "exit code is 0 when the flag is absent"]
+    and (keys == ["allowed_paths", "proof_commands", "red_rows", "schema"])' out >/dev/null 2>&1; then
+  ok "valid fixture --json: parses with jq and round-trips every item"
+else
+  bad "valid fixture --json: parses with jq and round-trips every item (rc=$rc2 out=$(cat out))"
+fi
+
+# 3-5. missing fields
+mkspec m_paths 'schema: 1\nproof_commands:\n- bash t.sh\nred_rows:\n- row one\n'
+run "$BF" m_paths
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: m_paths: missing field: allowed_paths" err; then
+  ok "missing allowed_paths: exit 1 naming the field"
+else
+  bad "missing allowed_paths: exit 1 naming the field (rc=$rc)"
+fi
+
+mkspec m_cmds 'schema: 1\nallowed_paths:\n- a/b.sh\nred_rows:\n- row one\n'
+run "$BF" m_cmds
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: m_cmds: missing field: proof_commands" err; then
+  ok "missing proof_commands: exit 1 naming the field"
+else
+  bad "missing proof_commands: exit 1 naming the field (rc=$rc)"
+fi
+
+run "$BF" "$FIX/invalid-missing-red-rows.md"
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: $FIX/invalid-missing-red-rows.md: missing field: red_rows" err; then
+  ok "missing red_rows: exit 1 naming the field"
+else
+  bad "missing red_rows: exit 1 naming the field (rc=$rc)"
+fi
+
+# 6. empty list
+mkspec empty 'schema: 1\nallowed_paths:\nproof_commands:\n- bash t.sh\nred_rows:\n- row one\n'
+run "$BF" empty
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: empty: empty field: allowed_paths" err; then
+  ok "empty list: exit 1 naming empty field"
+else
+  bad "empty list: exit 1 naming empty field (rc=$rc)"
+fi
+
+# 7-9. block errors
+printf '# Unit\n\nno block here\n' > noblock
+run "$BF" noblock
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: noblock: no ~~~brief-fields block" err; then
+  ok "no block: exit 1"
+else
+  bad "no block: exit 1 (rc=$rc)"
+fi
+
+mkspec one "$GOOD"
+cat one one > two
+run "$BF" two
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: two: more than one ~~~brief-fields block" err; then
+  ok "two blocks: exit 1"
+else
+  bad "two blocks: exit 1 (rc=$rc)"
+fi
+
+printf '~~~brief-fields\nschema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- c\n' > unclosed
+run "$BF" unclosed
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: unclosed: unclosed ~~~brief-fields block" err; then
+  ok "unclosed block: exit 1"
+else
+  bad "unclosed block: exit 1 (rc=$rc)"
+fi
+
+# 10. unsupported schema
+mkspec schema2 'schema: 2\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- c\n'
+run "$BF" schema2
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: schema2: unsupported schema: 2" err; then
+  ok "unsupported schema: exit 1"
+else
+  bad "unsupported schema: exit 1 (rc=$rc)"
+fi
+
+# 11. unrecognized line with its SPEC line number (fence is line 3, so schema 4, stray 5)
+mkspec stray 'schema: 1\nwhat is this\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- c\n'
+run "$BF" stray
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: stray: line 5: unrecognized line" err; then
+  ok "unrecognized line: exit 1 with its line number"
+else
+  bad "unrecognized line: exit 1 with its line number (rc=$rc)"
+fi
+
+# 12. invalid paths
+mkspec paths 'schema: 1\nallowed_paths:\n- ok/file.sh\n- a/../b.sh\n- /abs/file.sh\n- src/*.sh\n- ./rel.sh\n- q?.sh\n- br[x].sh\nproof_commands:\n- b\nred_rows:\n- c\n'
+run "$BF" paths
+if [ "$rc" = 1 ] \
+  && grep -qxF "brief-fields: paths: allowed_paths: invalid path: a/../b.sh" err \
+  && grep -qxF "brief-fields: paths: allowed_paths: invalid path: /abs/file.sh" err \
+  && grep -qxF "brief-fields: paths: allowed_paths: invalid path: src/*.sh" err \
+  && grep -qxF "brief-fields: paths: allowed_paths: invalid path: ./rel.sh" err \
+  && grep -qxF "brief-fields: paths: allowed_paths: invalid path: q?.sh" err \
+  && grep -qxF "brief-fields: paths: allowed_paths: invalid path: br[x].sh" err \
+  && ! grep -qF "invalid path: ok/file.sh" err; then
+  ok "invalid path (.., absolute, glob): exit 1 per item"
+else
+  bad "invalid path (.., absolute, glob): exit 1 per item (rc=$rc)"
+fi
+
+# 13. allowlist
+printf '# runner allowlist\n\nbash tests/ok.probe.sh   \nmake test\n' > allow
+mkspec al_good 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- bash tests/ok.probe.sh\n- make test VERBOSE=1\nred_rows:\n- c\n'
+mkspec al_bad 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- bash tests/ok.probe.sh\n- make testing\n- rm -rf x\nred_rows:\n- c\n'
+run "$BF" --allowlist allow al_good
+rc13a=$rc
+run "$BF" --allowlist allow al_bad
+rc13b=$rc
+if [ "$rc13a" = 0 ] && [ "$rc13b" = 1 ] \
+  && grep -qxF "brief-fields: al_bad: proof_commands: not on the allowlist: make testing" err \
+  && grep -qxF "brief-fields: al_bad: proof_commands: not on the allowlist: rm -rf x" err \
+  && ! grep -qF "allowlist: bash tests/ok.probe.sh" err; then
+  ok "allowlist: listed command and listed prefix pass, unlisted command fails"
+else
+  bad "allowlist: listed command and listed prefix pass, unlisted command fails (good=$rc13a bad=$rc13b)"
+fi
+
+# 14. duplicate red_row label
+mkspec dup 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- b\nred_rows:\n- same label\n- other\n-   same label  \n'
+run "$BF" dup
+if [ "$rc" = 1 ] && grep -qxF "brief-fields: dup: red_rows: duplicate label: same label" err; then
+  ok "duplicate red_row label: exit 1 naming the label"
+else
+  bad "duplicate red_row label: exit 1 naming the label (rc=$rc)"
+fi
+
+# 15. all problems reported
+mkspec two_missing 'schema: 1\nallowed_paths:\n- a\n'
+run "$BF" two_missing
+if [ "$rc" = 1 ] \
+  && grep -qxF "brief-fields: two_missing: missing field: proof_commands" err \
+  && grep -qxF "brief-fields: two_missing: missing field: red_rows" err; then
+  ok "all problems reported: a block missing two fields names both"
+else
+  bad "all problems reported: a block missing two fields names both (rc=$rc)"
+fi
+
+# 16. --json on an invalid brief
+run "$BF" --json "$FIX/invalid-missing-red-rows.md"
+if [ "$rc" = 1 ] && [ ! -s out ] && [ -s err ]; then
+  ok "--json on an invalid brief: nothing on stdout"
+else
+  bad "--json on an invalid brief: nothing on stdout (rc=$rc out=$(cat out))"
+fi
+
+# 17. usage
+run "$BF"
+rc17a=$rc
+run "$BF" --bogus "$FIX/valid.md"
+rc17b=$rc
+run "$BF" "$tmp/no-such-file"
+rc17c=$rc
+run "$BF" --allowlist "$tmp/no-such-allow" "$FIX/valid.md"
+rc17d=$rc
+if [ "$rc17a" = 2 ] && [ "$rc17b" = 2 ] && [ "$rc17c" = 2 ] && [ "$rc17d" = 2 ]; then
+  ok "usage: no SPEC exits 2"
+else
+  bad "usage: no SPEC exits 2 (none=$rc17a flag=$rc17b spec=$rc17c allowlist=$rc17d)"
+fi
+
+echo "brief-fields probe: $fail failed"
+exit "$fail"
