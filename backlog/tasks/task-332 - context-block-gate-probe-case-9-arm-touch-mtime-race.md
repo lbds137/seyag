@@ -1,7 +1,7 @@
 ---
 id: TASK-332
 title: 'context-block-gate probe case 9 arm/touch mtime race — same cloud tree ran red then green'
-status: To Do
+status: Done
 assignee:
   - Seyag
 created_date: '2026-12-03T03:16:00Z'
@@ -23,6 +23,11 @@ Fix shape: give case 9 explicit distinct mtimes (`touch -d` a few seconds ahead 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Case 9 cannot tie: the arm and the done-marker touch carry explicitly distinct mtimes, so repeated same-tree runs are deterministic
-- [ ] #2 The case still asserts the gate lifts when the done marker is strictly newer than the armed stamp — the assertion is not weakened, only the race removed
+- [x] #1 Case 9 cannot tie: the arm and the done-marker touch carry explicitly distinct mtimes, so repeated same-tree runs are deterministic
+- [x] #2 The case still asserts the gate lifts when the done marker is strictly newer than the armed stamp — the assertion is not weakened, only the race removed
 <!-- AC:END -->
+
+## Final Summary
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Obsolete: already fixed on main by e9619ad4 (2026-12-03, "context-block-gate: deterministic case-9 marker ordering (cloud-red fix)"). Checked against origin/main: `plugins/seyag/hooks/context-block-gate.probe.sh:294` stamps the done marker with `touch -d 'now + 1 hour'` after `arm cleared2`, so the arm and the marker cannot share an mtime tick (AC #1); line 296 still asserts `assert_allow "done marker newer than armed: gate lifted"`, unweakened (AC #2). Closed at Deck's request after Seyag's own check, 2026-12-07.
+<!-- SECTION:FINAL_SUMMARY:END -->
