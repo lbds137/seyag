@@ -561,11 +561,19 @@ hook_u16=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/kappa"}' | "$CR" 
     | python3 -c 'import sys; print(len(sys.stdin.buffer.read().decode("utf-8").encode("utf-16-le")) // 2)')
 [ "$out" = "kappa.md: $hook_u16/10000 chars at session start (rendered, not wc bytes)" ] \
     && ok "size line N equals UTF-16 length of actual hook stdout" || bad "size $out vs hook $hook_u16"
-printf 'no heading\n' > "$home/bad.md"
-"$CR" --set --handoff "$home/bad.md" --file "$roles/kappa.md" 2>/dev/null && bad "--handoff took a file without a Handoff heading" || ok "--handoff needs its heading"
+printf -- '- headless line\n' > "$home/nohead.md"
+"$CR" --set --handoff "$home/nohead.md" --file "$roles/kappa.md" >/dev/null 2>&1
+sed -n '/^## Handoff$/,/^## Next/p' "$roles/kappa.md" | grep -qx -- '- headless line' \
+    && ok "--handoff adds a missing heading" || bad "--handoff without a heading: $(sed -n '/^## Charter/,$p' "$roles/kappa.md")"
 printf '## Handoff\n- x\n\n## Next\n- smuggled\n' > "$home/bad.md"
 "$CR" --set --handoff "$home/bad.md" --file "$roles/kappa.md" 2>/dev/null && bad "--handoff took a second section" || ok "--handoff refuses a second section"
 grep -q 'smuggled' "$roles/kappa.md" && bad "a refused handoff was written" || ok "refused handoffs leave the file alone"
+out=$("$CR" --set "$home/nohead.md" --file "$roles/kappa.md" 2>&1); rc=$?
+[ "$rc" = 2 ] && [[ "$out" == *"claude-role --set --handoff '$home/nohead.md'"* ]] && [[ "$out" != *"Give each Claude session its role"* ]] \
+    && ok "--set FILE prints the --handoff fix" || bad "--set FILE (rc $rc): $out"
+out=$("$CR" --set --bogus --file "$roles/kappa.md" 2>&1); rc=$?
+[ "$rc" = 2 ] && [[ "$out" == *"unknown argument '--bogus'"* ]] \
+    && ok "unknown --set argument keeps its message" || bad "--set --bogus (rc $rc): $out"
 # A line that merely opens with an inline code span is no fence: the sections after it survive.
 printf -- '---\nrole: "Xi"\n---\n\n## Handoff (old)\n- wrapped\n````span` then text\n\n## Next\n1. keep\n\n## Needs Owner\n- keep too\n' > "$roles/xi.md"
 "$CR" --set --handoff "$home/h.md" --file "$roles/xi.md" >/dev/null

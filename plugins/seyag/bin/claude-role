@@ -28,8 +28,9 @@
 #                          # set (empty = no route of its own); parked= non-empty parks the role,
 #                          # empty unparks it; week-exempt=true writes the bare boolean
 #                          # week-exempt: true (false or empty removes the line; other values are
-#                          # refused). --handoff FILE replaces the `## Handoff` section with FILE
-#                          # (which starts with its own `## Handoff` heading).
+#                          # refused). --handoff FILE replaces the `## Handoff` section with FILE;
+#                          # without one, the heading is added. FILE may start with its own
+#                          # `## Handoff` heading.
 #   claude-role --stamp [--holds "…"] [--file F]
 #                          # checkpoint: the status is derived from the file's first `## Next`
 #                          # bullet ("- " and padding stripped both ends, a trailing "(added
@@ -752,6 +753,10 @@ PYEOF
                     case "$1" in holds=*) has_holds_eq=1 ;; esac
                     pairs+=("$1"); shift ;;
                 *)
+                    if [ -f "$1" ]; then
+                        echo "claude-role --set: '$1' is a file; a handoff file goes after --handoff: claude-role --set --handoff '$1'" >&2
+                        exit 2
+                    fi
                     echo "claude-role --set: unknown argument '$1'" >&2
                     usage >&2
                     exit 2 ;;
@@ -1025,10 +1030,10 @@ if has_stamp:
     stamp_text = derived
     values["status"] = derived
 
-# --handoff FILE: FILE (starting with its own `## Handoff` heading) replaces the Handoff section,
-# from its heading to the next `## ` heading; with none, it goes in before the exact `## Next` heading
-# (else last). Headings inside fenced code blocks don't count; the file's trailing newlines are kept
-# as they were.
+# --handoff FILE: FILE replaces the `## Handoff` section, from its heading to the next `## `
+# heading; with none, it goes in before the exact `## Next` heading (else last). FILE may
+# start with its own `## Handoff` heading; without one, the heading is added. Headings
+# inside fenced code blocks don't count; the file's trailing newlines are kept as they were.
 if handoff_path:
     new = open(handoff_path, encoding="utf-8").read().rstrip("\n").split("\n")
     # Line-leading stamps only (the heading's parenthetical, a `- **MM-DD HH:MM` bullet): dated today
@@ -1045,7 +1050,7 @@ if handoff_path:
                      f"but it's {stamp[11:]} now (run `date`): {l[:80]} (a line-leading stamp records "
                      "when something happened; write a future schedule mid-line instead)")
     if not is_handoff(new[0]):
-        sys.exit(f"claude-role --set: {handoff_path} must start with a `## Handoff` heading")
+        new = ["## Handoff", ""] + new
     if any(l.startswith("## ") for l in new[1:]):
         sys.exit(f"claude-role --set: {handoff_path} holds a second `## ` section; the handoff is one section")
     if scan(enumerate(new))[2]:
