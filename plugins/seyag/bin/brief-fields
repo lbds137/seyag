@@ -50,7 +50,8 @@ file is one). An item whose trimmed form starts with `<` and ends with `>` is an
 template placeholder and is rejected. A repeated item is rejected in every list. Any other
 line is an error.
   allowed_paths    repo-relative literal files: no leading `/`, `./` or `~`, no trailing `/`,
-                   no `//`, `..`, `.` or `.git` segment (any case), no `*`, `?`, `[`, `$` or backslash
+                   no `//`, `..`, `.` or `.git` segment (any case, or a name NTFS or HFS+ resolves
+                   to `.git`, such as `git~1` or `.git.`), no `*`, `?`, `[`, `$` or backslash
   proof_commands   commands the runner re-runs (checked against --allowlist when given)
   red_rows         the exact full line a passing row prints (for example `ok:   name` or
                    `PASS  name`), spacing included; the runner matches it whole-line (green
@@ -257,6 +258,34 @@ if [ "$blocks" -ge 1 ]; then
   done
 fi
 
+# HFS+ ignorable code points (U+200C-200F, U+202A-202E, U+206A-206F, U+FEFF) as UTF-8 byte strings.
+hfs_ignorable=(
+  $'\xe2\x80\x8c' $'\xe2\x80\x8d' $'\xe2\x80\x8e' $'\xe2\x80\x8f'
+  $'\xe2\x80\xaa' $'\xe2\x80\xab' $'\xe2\x80\xac' $'\xe2\x80\xad' $'\xe2\x80\xae'
+  $'\xe2\x81\xaa' $'\xe2\x81\xab' $'\xe2\x81\xac' $'\xe2\x81\xad' $'\xe2\x81\xae' $'\xe2\x81\xaf'
+  $'\xef\xbb\xbf'
+)
+
+# dotgit_alias SEGMENT: 0 when the segment names the git dir on git, NTFS or HFS+ (mirrors git's
+# is_ntfs_dotgit/is_hfs_dotgit). Case is matched with bracket patterns only, never the locale.
+dotgit_alias() {
+  local s2=$1 seq r
+  for seq in "${hfs_ignorable[@]}"; do
+    s2=${s2//"$seq"/}
+  done
+  # ${s2:N} counts characters when a locale is set; the matched prefix is ASCII, so N is safe.
+  case "$s2" in
+    .[gG][iI][tT]*) r=${s2:4} ;;
+    [gG][iI][tT]~1*) r=${s2:5} ;;
+    *) return 1 ;;
+  esac
+  r=${r#"${r%%[!. ]*}"}
+  case "$r" in
+    '' | :*) return 0 ;;
+  esac
+  return 1
+}
+
 for p in "${paths[@]+"${paths[@]}"}"; do
   badp=0
   case "$p" in
@@ -266,24 +295,37 @@ for p in "${paths[@]+"${paths[@]}"}"; do
   case "/$p/" in
     */../* | */./*) badp=1 ;;
   esac
-  pl="/${p,,}/"
-  case "$pl" in
-    */.git/*) badp=1 ;;
-  esac
+  # Each segment is judged for a name the git dir answers to (locale-independent, see dotgit_alias).
+  rest=$p
+  while :; do
+    seg=${rest%%/*}
+    dotgit_alias "$seg" && badp=1
+    case "$rest" in
+      */*) rest=${rest#*/} ;;
+      *) break ;;
+    esac
+  done
   [ "$badp" -eq 1 ] && add_error "allowed_paths: invalid path: $p"
 done
 
 # An unfilled template item (<...>) in any list is an error; red_rows are stored untrimmed,
 # so judge the trimmed form but report the item as stored.
+is_placeholder() {
+  local t=$1
+  t=${t%"${t##*[![:space:]]}"}
+  t=${t#"${t%%[![:space:]]*}"}
+  case "$t" in
+    "<"*">") return 0 ;;
+  esac
+  return 1
+}
 check_placeholders() {
-  local key=$1 it t
+  local key=$1 it
   shift
   for it in "$@"; do
-    t=${it%"${it##*[![:space:]]}"}
-    t=${t#"${t%%[![:space:]]*}"}
-    case "$t" in
-      "<"*">") add_error "$key: unfilled template placeholder: $it" ;;
-    esac
+    if is_placeholder "$it"; then
+      add_error "$key: unfilled template placeholder: $it"
+    fi
   done
 }
 check_placeholders allowed_paths "${paths[@]+"${paths[@]}"}"
@@ -314,11 +356,7 @@ check_duplicates proof_commands item "${cmds[@]+"${cmds[@]}"}"
 if [ "$has_allowlist" -eq 1 ]; then
   for c in "${cmds[@]+"${cmds[@]}"}"; do
     # An unfilled placeholder is already reported once by check_placeholders.
-    t=${c%"${c##*[![:space:]]}"}
-    t=${t#"${t%%[![:space:]]*}"}
-    case "$t" in
-      "<"*">") continue ;;
-    esac
+    is_placeholder "$c" && continue
     case "$c" in
       *';'* | *'&'* | *'|'* | *'`'* | *'$('* | *'<'* | *'>'* | *$'\n'*)
         add_error "proof_commands: shell control character not allowed under --allowlist: $c"
