@@ -21,7 +21,9 @@
 #   (SYG_CROSS_REVIEW_CMD), model/usage posture (SYG_POSTURE_CMD),
 #   task-claim command (SYG_TASK_CLAIM_CMD), carried-lows file
 #   (SYG_CARRIED_LOWS_FILE) and boundary-pick command (SYG_PICK_CMD) lines
-#   when set (single-line values only; not gated by `rules`).
+#   when set (single-line values only; not gated by `rules`). Under
+#   SYG_STABLE_PROMPT=1 the memory-gate, long-job, cross-family review and pick
+#   lines are omitted (driver-only lines a headless worker cannot act on).
 # - resume: outputs nothing.
 # - every source: deletes prompt-hook state files older than 7 days (below),
 #   and runs `seyag-git-hooks relink` (adds one line only when it rewrote
@@ -173,24 +175,28 @@ esac
 
 case "$SOURCE" in
   startup | clear | compact)
+    # Driver-only lines (memory gate, long jobs, cross-family review, pick command)
+    # are omitted under SYG_STABLE_PROMPT=1: a headless worker cannot act on them.
+    _syg_driver=1
+    [ "${SYG_STABLE_PROMPT:-}" = 1 ] && _syg_driver=""
     case "${SYG_MEM_GATE_CMD:-}" in
       '' | *$'\n'*) ;;
       *)
-        TEXT="${TEXT:+$TEXT
+        [ -z "$_syg_driver" ] || TEXT="${TEXT:+$TEXT
 }Memory gate: run \`$SYG_MEM_GATE_CMD\` before launching a worker, a test suite or a fan-out (exit 0 = go)."
         ;;
     esac
     case "${SYG_LONG_JOB_CMD:-}" in
       '' | *$'\n'*) ;;
       *)
-        TEXT="${TEXT:+$TEXT
+        [ -z "$_syg_driver" ] || TEXT="${TEXT:+$TEXT
 }Long jobs (over ~10 min): run them as \`$SYG_LONG_JOB_CMD NAME -- CMD\` so a low-memory reaper can't kill them."
         ;;
     esac
     case "${SYG_CROSS_REVIEW_CMD:-}" in
       '' | *$'\n'*) ;;
       *)
-        TEXT="${TEXT:+$TEXT
+        [ -z "$_syg_driver" ] || TEXT="${TEXT:+$TEXT
 }Cross-family review: run \`$SYG_CROSS_REVIEW_CMD\` for the reviewer route when a review is due; same-family fresh context is a labelled fallback only when that route is closed."
         ;;
     esac
@@ -255,7 +261,7 @@ case "$SOURCE" in
     case "${SYG_PICK_CMD:-}" in
       '' | *$'\n'* | *$'\r'*) ;;
       *[!' '$'\t'$'\v'$'\f']*)
-        TEXT="${TEXT:+$TEXT
+        [ -z "$_syg_driver" ] || TEXT="${TEXT:+$TEXT
 }Pick command: at a finished unit, once the handoff is on disk, run \`$SYG_PICK_CMD clear|compact|keep\` as the last Bash call and leave the pick out of the reply (mention it only if the command fails)."
         ;;
     esac
