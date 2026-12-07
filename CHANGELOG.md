@@ -2,6 +2,18 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.288 - 2026-12-07
+
+### Features
+- **brief-fields:** new bin validating a spec's `~~~brief-fields` block (schema 1: `allowed_paths`, `proof_commands`, `red_rows`); `--json` prints the parsed fields, `--allowlist FILE` requires each proof command to equal an allowlisted entry or start with one followed by a space; exit 0 valid, 1 invalid, 2 usage. A red row is the exact full line a passing probe row prints, kept verbatim (no trimming); whitespace-only items, duplicates and control characters are rejected (TASK-367)
+- **delegation:** each acceptance criterion names its proof (the command and the rows it prints), and the spec template carries a `~~~brief-fields` block a runner can read (TASK-367)
+
+### Chores
+- **docs:** README profile lists match `components.tsv` again (`driver-lines` in `guards` and `none`; `guards` gains the seven newer guard components) (#634 review)
+
+### Tests
+- **brief-fields.probe.sh:** valid and invalid fixtures, verbatim red-row spacing, trailing-space and duplicate rows, whitespace-only and control-character rejection, `--json` and `--allowlist` (TASK-367)
+
 ## 0.3.287 - 2026-12-07
 
 ### Bug Fixes
