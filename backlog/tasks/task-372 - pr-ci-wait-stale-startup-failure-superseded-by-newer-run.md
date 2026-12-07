@@ -1,0 +1,23 @@
+---
+id: TASK-372
+title: 'pr-ci-wait: a startup_failure run superseded by a newer run of the same workflow on the same SHA still trips CI_GATE_STARTUP_FAILURE'
+status: To Do
+assignee: []
+created_date: '2026-12-07T20:05:00Z'
+labels:
+  - pr-ci-wait
+  - ci
+dependencies: []
+priority: medium
+ordinal: 372000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Seen 2026-12-07 on PR #636 during a GitHub Actions outage. Probes run 47901026380 died with `startup_failure`. GitHub refuses `gh run rerun` for such runs ("cannot be retried"), so the PR was closed and reopened, which started fresh runs (Probes 47905885741) on the same head SHA. The re-armed `pr-ci-wait 636 --sha <sha>` still printed `CI_GATE_STARTUP_FAILURE` for the dead run 47901026380 and exited, while the new runs were pending.
+
+Cause, from reading the code (not runtime-confirmed): `parse_gate_state` in `plugins/seyag/bin/pr-ci-wait` (~L529) lists every `startup_failure` run for the SHA, with no check for a newer run of the same workflow.
+
+Fix shape: per workflow name, ignore a `startup_failure` run when a newer run (higher id or later `created_at`) of that workflow exists for the SHA. Probe row: a startup_failure run plus a newer pending run of the same workflow keeps waiting. Also fix the sentinel's "Rerun with: gh run rerun" hint, which a startup_failure run refuses: say to push, run `gh pr update-branch`, or close and reopen the PR.
+<!-- SECTION:DESCRIPTION:END -->
