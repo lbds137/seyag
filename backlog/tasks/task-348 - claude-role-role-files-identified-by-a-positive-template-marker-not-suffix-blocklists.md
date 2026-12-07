@@ -3,7 +3,7 @@ id: TASK-348
 title: >-
   claude-role: role files identified by a positive template marker, not suffix
   blocklists
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-12-04T00:02:00Z'
 labels:
@@ -40,4 +40,6 @@ Filed by a fleet session 12-03 after its own trim created exactly the reference 
 Two-phase rollout plan:
 - Phase 1 (additive only): stamp reserved bare YAML boolean `syg_role: true` at the `role:` line's indentation on every `claude-role` write path (`--set`, `--stamp`, `--handoff`, `--need`, `--need-done`, `--note`, `--next`) and in `driver-clone`'s generated role file stub; add `claude-role --migrate [--dry-run] [--file F]` to stamp existing confirmed role files without altering timestamps, line endings, trailing newlines, or body sections. Read verbs (`--board`, `--in-person`/`--deck`, `--json`, `--list`) and hook mode keep existing `role:` discovery and dated-archive suffix checks until every role directory has been migrated.
 - Phase 2 (cutover, after migration pass completes): switch read-verb discovery (`--board`, `--in-person`/`--deck`, `--json`, `--list`) to require `syg_role: true`, retire the dated-archive suffix exclusion list, and add the reference/traps non-role probe for AC #4.
+
+2026-12-07 state check (CLAIM-STALE): back to To Do. Phase 1 shipped in `de416093`. The migration pass is complete on this machine: `claude-role --migrate --dry-run` reports "would stamp 0, already marked 17, skipped 33". Phase 2 has no blocker left and is queued in the seyag lane after the current Gemma work order. Before cutover, confirm that the 33 skipped files are all non-roles.
 <!-- SECTION:NOTES:END -->
