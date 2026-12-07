@@ -2382,4 +2382,75 @@ jq -e '.source == "none" and (.as_of | type) == "number"' <<< "$j" >/dev/null \
     && ok "--json as_of/source: fresh cache with no weekly figure -> source none" \
     || bad "--json source no weekly figure: $j"
 
+# --- --session-start under SYG_STABLE_PROMPT: byte-stable SessionStart output (TASK-364) ---
+# The curl stub from the refresh cases stands in for the network: a marker proves a fetch ran.
+ss_line='claude-usage: live usage withheld at session start (SYG_STABLE_PROMPT=1); run claude-usage for the current line.'
+route_anthropic
+fixture 10 50 0
+out_a=$(SYG_STABLE_PROMPT=1 run --session-start 2>"$tmp/err"); rc_a=$?; err_a=$(cat "$tmp/err")
+# A different cache: other week %, other reset epochs, no scoped cap, a stale mtime.
+jq -n '{five_hour: {utilization: 77, resets_at: "2031-03-04T05:06:07.000000+00:00"},
+        seven_day: {utilization: 63, resets_at: "2031-03-09T10:11:12.000000+00:00"}, limits: []}' \
+    > "$tmp/claude-statusline/usage.json"
+touch -d "@$(($(date +%s) - 90))" "$tmp/claude-statusline/usage.json"
+out_b=$(SYG_STABLE_PROMPT=1 run --session-start 2>"$tmp/err"); rc_b=$?; err_b=$(cat "$tmp/err")
+if [ "$rc_a" = 0 ] && [ "$rc_b" = 0 ] && [ -z "$err_a$err_b" ] && [ "$out_a" = "$ss_line" ] \
+    && cmp -s <(printf '%s\n' "$out_a") <(printf '%s\n' "$out_b"); then
+    ok "--session-start + SYG_STABLE_PROMPT=1: byte-identical fixed line across different caches, rc 0"
+else
+    bad "--session-start stable (S1): rc=$rc_a/$rc_b out_a=[$out_a] out_b=[$out_b] err=[$err_a$err_b]"
+fi
+
+# S2: no cache, routed lane, a fetch would be possible: the fixed line, and neither a fetch,
+# a cache file, nor a logged reading happens.
+route_zai
+rm -f "$tmp/claude-statusline/usage.json" "$curl_marker" "$log"
+jq -n '{five_hour: {utilization: 18, resets_at: "2099-01-01T00:00:00.000000+00:00"}, seven_day: {utilization: 20, resets_at: "2099-01-07T00:00:00.000000+00:00"}}' > "$tmp/curl-body.json"
+out=$(PATH="$tmp/curl-bin:$PATH" CURL_BODY="$tmp/curl-body.json" CURL_MARKER="$curl_marker" SYG_STABLE_PROMPT=1 run --session-start 2>"$tmp/err"); rc=$?
+if [ "$rc" = 0 ] && [ "$out" = "$ss_line" ] && [ ! -e "$curl_marker" ] && [ ! -e "$tmp/claude-statusline/usage.json" ] && [ ! -e "$log" ]; then
+    ok "--session-start + SYG_STABLE_PROMPT=1, no cache, routed lane: fixed line, no fetch, no cache file, no log"
+else
+    bad "--session-start stable no cache (S2): rc=$rc out=[$out] fetch=$([ -e "$curl_marker" ] && echo 1 || echo 0) cache=$([ -e "$tmp/claude-statusline/usage.json" ] && echo 1 || echo 0) log=$([ -e "$log" ] && echo 1 || echo 0)"
+fi
+route_anthropic
+
+# S3: switch unset or not exactly 1: --session-start equals the bare mode (stdout and rc); the
+# positive control is that two different fixtures give different bare lines.
+fixture 10 50 0
+bare_a=$(run 2>"$tmp/err")
+fixture 40 61 20
+bare_b=$(run 2>"$tmp/err")
+[ "$bare_a" != "$bare_b" ] && [ -n "$bare_a" ] && [ -n "$bare_b" ] \
+    && ok "--session-start control: the two fixtures give different bare lines" \
+    || bad "--session-start control (S3): bare lines do not vary: [$bare_a] [$bare_b]"
+for fx in "10 50 0" "40 61 20"; do
+    # shellcheck disable=SC2086 # word-splitting the fixture args is the point
+    fixture $fx
+    bare=$(run 2>/dev/null); bare_rc=$?
+    for sw in unset 0 true 2; do
+        if [ "$sw" = unset ]; then
+            got=$(run --session-start 2>/dev/null); got_rc=$?
+        else
+            got=$(SYG_STABLE_PROMPT=$sw run --session-start 2>/dev/null); got_rc=$?
+        fi
+        if [ "$got" = "$bare" ] && [ "$got_rc" = "$bare_rc" ] && [ "$got" != "$ss_line" ]; then
+            ok "--session-start with SYG_STABLE_PROMPT=$sw (fixture $fx): equals bare mode"
+        else
+            bad "--session-start vs bare (S3, SYG_STABLE_PROMPT=$sw, fixture $fx): bare=[$bare]/$bare_rc got=[$got]/$got_rc"
+        fi
+    done
+done
+
+# S4: every other mode ignores the switch; bare mode still prints the live line.
+fixture 10 50 0
+out=$(SYG_STABLE_PROMPT=1 run 2>/dev/null); rc=$?
+[ "$rc" = 0 ] && [ "$out" = "$bare_a" ] && [ "$out" != "$ss_line" ] \
+    && ok "bare mode with SYG_STABLE_PROMPT=1 still prints the live line" \
+    || bad "bare mode ignores the switch (S4): rc=$rc out=[$out] want=[$bare_a]"
+SYG_STABLE_PROMPT=1 run --ok 90 2>/dev/null; rc=$?
+j=$(SYG_STABLE_PROMPT=1 run --json 2>/dev/null)
+[ "$rc" = 0 ] && jq -e '.weekly_pct == 50' <<< "$j" >/dev/null \
+    && ok "--ok and --json with SYG_STABLE_PROMPT=1 still read the live cache" \
+    || bad "--ok/--json ignore the switch (S4): rc=$rc json=[$j]"
+
 exit $fail

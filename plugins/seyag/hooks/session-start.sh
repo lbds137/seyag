@@ -11,7 +11,8 @@
 #   and when opted in (`SYG_SECURITY_SWEEP=1` or `SYG_SECURITY_SWEEP_REPOS`)
 #   appends `bin/security-sweep --session-line` (2 s cap, plus about 1 s for an
 #   in-flight cache write, detaching a background cache-warming run on timeout
-#   exit 124; component `security`).
+#   exit 124; component `security`). With SYG_STABLE_PROMPT=1 (byte-stable
+#   output for prompt-cache lanes) it skips the sweep and prints one fixed line.
 # - compact: adds the post-compaction recovery checklist (the failure class
 #   where re-suggested settings, dropped promises and lost work-stack pointers
 #   keep recurring; component `rules`). Adapted from Tzurot's session-start.sh.
@@ -80,6 +81,8 @@ RULES_DIR="${SYG_USER_RULES_DIR:-$HOME/.claude/rules}"
 # its own plugin root, so a probe or a worktree copy never re-points a real
 # install.
 RELINKED=""
+# The relink line stays under SYG_STABLE_PROMPT=1: it appears only when the plugin version changed, and the
+# "seyag plugin <version>" first line changes in that same session, so the cached prefix is lost there anyway.
 if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ "$CLAUDE_PLUGIN_ROOT" -ef "$HOOK_DIR/.." ] \
   && [ -x "$PLUGIN_ROOT/bin/seyag-git-hooks" ]; then
   RELINK=("$PLUGIN_ROOT/bin/seyag-git-hooks" relink)
@@ -108,26 +111,34 @@ case "$SOURCE" in
     if syg_enabled security \
       && { [ "${SYG_SECURITY_SWEEP:-}" = 1 ] || [ -n "${SYG_SECURITY_SWEEP_REPOS:-}" ]; } \
       && [ -x "$PLUGIN_ROOT/bin/security-sweep" ]; then
-      _syg_rargs=()
-      if [ -n "${SYG_SECURITY_SWEEP_REPOS:-}" ]; then
-        read -r -d '' -a _syg_repos <<<"$SYG_SECURITY_SWEEP_REPOS" || true
-        for _syg_r in "${_syg_repos[@]+"${_syg_repos[@]}"}"; do
-          _syg_rargs+=("--repo=$_syg_r")
-        done
-      fi
-      SWEEP=("$PLUGIN_ROOT/bin/security-sweep" --session-line "${_syg_rargs[@]+"${_syg_rargs[@]}"}")
-      SEC_LINE=$("${SWEEP[@]}" --cap 2 2>/dev/null)
-      SEC_RC=$?
-      if [ "$SEC_RC" -eq 0 ]; then
-        SEC_LINE=${SEC_LINE%%$'\n'*}
-        [ -z "$SEC_LINE" ] || TEXT="${TEXT:+$TEXT
+      # The sweep line carries live alert counts, so it varies per read: under
+      # SYG_STABLE_PROMPT=1 (byte-stable output) skip the sweep and its warm-cache
+      # run and print a fixed pointer line instead.
+      if [ "${SYG_STABLE_PROMPT:-}" = 1 ]; then
+        TEXT="${TEXT:+$TEXT
+}Security alerts: not checked at session start (SYG_STABLE_PROMPT=1); run security-sweep --session-line for the current count."
+      else
+        _syg_rargs=()
+        if [ -n "${SYG_SECURITY_SWEEP_REPOS:-}" ]; then
+          read -r -d '' -a _syg_repos <<<"$SYG_SECURITY_SWEEP_REPOS" || true
+          for _syg_r in "${_syg_repos[@]+"${_syg_repos[@]}"}"; do
+            _syg_rargs+=("--repo=$_syg_r")
+          done
+        fi
+        SWEEP=("$PLUGIN_ROOT/bin/security-sweep" --session-line "${_syg_rargs[@]+"${_syg_rargs[@]}"}")
+        SEC_LINE=$("${SWEEP[@]}" --cap 2 2>/dev/null)
+        SEC_RC=$?
+        if [ "$SEC_RC" -eq 0 ]; then
+          SEC_LINE=${SEC_LINE%%$'\n'*}
+          [ -z "$SEC_LINE" ] || TEXT="${TEXT:+$TEXT
 }$SEC_LINE"
-      elif [ "$SEC_RC" -eq 124 ]; then
-        WARM=("$PLUGIN_ROOT/bin/security-sweep" --warm-cache "${_syg_rargs[@]+"${_syg_rargs[@]}"}")
-        if command -v setsid >/dev/null 2>&1; then
-          setsid "${WARM[@]}" </dev/null >/dev/null 2>&1 &
-        else
-          nohup "${WARM[@]}" </dev/null >/dev/null 2>&1 &
+        elif [ "$SEC_RC" -eq 124 ]; then
+          WARM=("$PLUGIN_ROOT/bin/security-sweep" --warm-cache "${_syg_rargs[@]+"${_syg_rargs[@]}"}")
+          if command -v setsid >/dev/null 2>&1; then
+            setsid "${WARM[@]}" </dev/null >/dev/null 2>&1 &
+          else
+            nohup "${WARM[@]}" </dev/null >/dev/null 2>&1 &
+          fi
         fi
       fi
     fi
@@ -185,7 +196,7 @@ case "$SOURCE" in
       '' | *$'\n'* | *$'\r'*) ;;
       *[![:space:]]*)
         TEXT="${TEXT:+$TEXT
-}Model posture: run \`$SYG_POSTURE_CMD\` for machine-local model roles, budgets and spend thresholds (inline defaults in core rules and skills apply when unset)."
+}Model posture: run \`$SYG_POSTURE_CMD\` for machine-local model roles, budgets and spend thresholds."
         ;;
     esac
     case "${SYG_TASK_CLAIM_CMD:-}" in
