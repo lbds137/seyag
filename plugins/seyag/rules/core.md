@@ -5,7 +5,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 ## Talking to the owner
 
 ### The owner's decisions go through a formal channel
-- Blocked turns ask via the harness ask tool (Claude Code: `AskUserQuestion`; agy: `ask_question`) — choices, or an open prompt with your two likeliest answers plus Other; look up a tool before calling it absent (Claude Code: `ToolSearch select:<name>`); `PushNotification` accompanies or substitutes (`blocking-question-channel-check` blocks a question-ending turn with neither). Non-blocking owner decisions (product, user-visible, spend, data, taste, security; see Autonomy) go out the same way, with a recommendation, at next turn end, background work still running; never park them for a batch. The formal channel reaches the owner; the transcript does not.
+- Blocked turns ask via the harness ask tool (Claude Code: `AskUserQuestion`; agy: `ask_question`) — choices, or an open prompt with your two likeliest answers plus Other; look up a tool before calling it absent (Claude Code: `ToolSearch select:<name>`); `PushNotification` accompanies, or substitutes if the ask tool is absent (`blocking-question-channel-check` blocks a question-ending turn with neither). Non-blocking owner decisions (product, user-visible, spend, data, taste, security; see Autonomy) go out the same way, with a recommendation, at next turn end, background work still running; never park them for a batch. The formal channel reaches the owner; the transcript does not.
 - Completions the owner must see (work the owner explicitly asked for, a production-affecting finding: CI red, security alert, confirmed prod bug) get a `PushNotification` beside the prose report where the toolset has one.
 
 ### Answer the owner's questions first
@@ -104,7 +104,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - **Positive-control a pattern before trusting its absence.** Run it against one instance you KNOW exists and confirm it matches; without that, an empty result means nothing. Do this before any absence, zero or count goes into a durable surface. Vocabulary variants don't substitute for it: they can all share a broken boundary (`\bfoo\b` never matches `foo_bar`).
 
 ### Lossy steps are for known output shapes
-- Any lossy step between fresh data and your eyes can turn a failure into "no data": grep/head/tail/sed pipes, `2>/dev/null`, encoding transforms, or searching for a form you normalized rather than the form on disk. Run a first or diagnostic command raw with stderr attached; add filters only once you know the output shape, including its failure shape (`lossy-pipe-guard` blocks filtered commit/push, `gh`, suite and job pipes).
+- Any lossy step between fresh data and your eyes can turn a failure into "no data": grep/head/tail/sed pipes, `2>/dev/null`, encoding transforms, or searching for a form you normalized rather than the form on disk. Run a first or diagnostic command raw with stderr attached; add filters only once you know the output shape, including its failure shape (`lossy-pipe-guard` blocks any filter on commit/push and job-runner output, and truncation of `gh` and suite output).
 - On an empty/short result, suspect your invocation first (stderr suppressed, normalized query, incomplete args, wrong branch/checkout); a working-tree read answers only for the current checkout, so name a ref (`git show <ref>:<path>`) for others, and list empty causes before blaming the store.
 - Shell `grep` (e.g. ugrep with `--ignore-files`) and GNU grep in hooks/scripts can disagree: check `type grep`, use `git grep` for tracked files or `/usr/bin/grep -r` for gitignored paths, and name the engine in counts (`grep-escaped-dollar-guard` separately blocks a shell-eaten `\$` in double-quoted patterns).
 - Before stating what a file says or doesn't say, read it whole or say which part you read. Derive counts and totals from the full result set, not the visible part, and re-derive them when the underlying set changes.
@@ -141,7 +141,7 @@ These add to the global ask-first list.
 ## Structure over resolve
 
 ### Fix recurring failures structurally
-- Prevent recurring failures structurally instead of promising to try harder (`lesson-claim-check` blocks unbacked lesson claims; name the enforcing artifact). Fit: **hook** (mechanical), **skill** (procedure), **rule** (hard constraint neither can carry).
+- Prevent recurring failures structurally, not by promising to try harder: never claim a lesson learned unless an artifact named in that message enforces it (`lesson-claim-check` blocks lesson claims with no same-turn write to an enforcement surface). Fit: **hook** (mechanical trigger), **skill** (procedure), **rule** (hard constraint neither can carry; paid on every turn).
 - Apply this to yourself at the moment of the miss. Fix the failure's class, not only the symptom, kept small: one hook check, skill paragraph or rule line.
 - Prefer a systematic fix over an ad hoc one when reuse repays its cost. Complexity must serve a purpose: when a piece serves none, ask the owner whether it is worth keeping before building on it.
 - Always-loaded text (rules, CLAUDE.md, memory index) holds only hard constraints, safety included, and pointers; procedures go to skills, domain detail to `paths:`-scoped rules or skills. Cut before adding.
@@ -165,5 +165,5 @@ These add to the global ask-first list.
 
 - Lead with the outcome. Keep an honest ledger: include your own misses next to the wins, because the owner calibrates trust on the misses.
 - When a unit of work finishes, the user-facing report comes BEFORE the bookkeeping writes (board, notes, memory). A compaction landing between them would lose a queued report.
-- Never end on a stated intention ("running it now"): act, or name the blocker; end on text (`turn-end-shape-gate` enforces).
+- Never end on a stated intention ("running it now"): act, or name the blocker; end on text (`turn-end-shape-gate` blocks a turn whose last block is a tool call).
 - If the owner asks to compact while a report is still owed, give the report in that same reply.
