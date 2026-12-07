@@ -2,6 +2,18 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.290 - 2026-12-07
+
+### Bug Fixes
+- **brief-fields:** `allowed_paths` rejects a `.git` segment in any letter case (`.GIT/config`, `a/.Git/x`), which on a case-insensitive filesystem reaches the git dir; `.GITHUB` and `.Gitignore` stay valid (TASK-373)
+- **brief-fields:** under `--allowlist`, an unfilled placeholder command (`<command>`) is reported once, as a placeholder, instead of also drawing the shell-control-character error (#636 review)
+
+### Chores
+- **docs:** the delegation skill's Brief fields bullet and README name the `.`/`.git` segment rule (any case) and the placeholder rule; a comment in `brief-fields` says why duplicates are `item` for paths and commands but `label` for red rows (stderr text unchanged) (#636 review)
+
+### Tests
+- **brief-fields.probe.sh:** rows for a mixed-case `.git` segment and for a placeholder command under `--allowlist` (TASK-373, #636 review)
+
 ## 0.3.289 - 2026-12-07
 
 ### Bug Fixes
