@@ -572,6 +572,14 @@ grep -q 'smuggled' "$roles/kappa.md" && bad "a refused handoff was written" || o
 out=$("$CR" --set "$home/nohead.md" --file "$roles/kappa.md" 2>&1); rc=$?
 [ "$rc" = 2 ] && [[ "$out" == *"claude-role --set --handoff '$home/nohead.md'"* ]] && [[ "$out" != *"Give each Claude session its role"* ]] \
     && ok "--set FILE prints the --handoff fix" || bad "--set FILE (rc $rc): $out"
+out=$("$CR" --stamp "$home/nohead.md" --file "$roles/kappa.md" 2>&1); rc=$?
+[ "$rc" = 2 ] && [[ "$out" == *"claude-role --stamp --handoff '$home/nohead.md'"* ]] \
+    && ok "--stamp FILE names --stamp in the fix" || bad "--stamp FILE (rc $rc): $out"
+printf '\n\n## Handoff (blank-led)\n- blank-led line\n' > "$home/blanklead.md"
+out=$("$CR" --set --handoff "$home/blanklead.md" --file "$roles/kappa.md" 2>&1); rc=$?
+sect=$(sed -n '/^## Handoff (blank-led)$/,/^## Next/p' "$roles/kappa.md")
+[ "$rc" = 0 ] && grep -qx -- '- blank-led line' <<< "$sect" \
+    && ok "--handoff skips leading blank lines before its heading" || bad "blank-led handoff (rc $rc): $out"
 out=$("$CR" --set --bogus --file "$roles/kappa.md" 2>&1); rc=$?
 [ "$rc" = 2 ] && [[ "$out" == *"unknown argument '--bogus'"* ]] \
     && ok "unknown --set argument keeps its message" || bad "--set --bogus (rc $rc): $out"
