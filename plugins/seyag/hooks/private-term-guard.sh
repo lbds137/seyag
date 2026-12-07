@@ -52,6 +52,15 @@
 # files (`-F`,
 # `--body-file`, `@file`, gist files), the messages of pushed commits, and the
 # added lines of the commit being made and of pushed commits, in every file.
+# For `"the command text"` only, `lib/private_terms.py`'s
+# `scrub_home_path_wrappers` replaces the `$HOME` prefix (at a path boundary,
+# requiring at least two `/` in `$HOME`) inside the directory argument of
+# command-position `cd` and global `git -C` wrappers (outside quotes, heredoc
+# bodies, comments, and `$(...)`/backtick substitutions; failing closed on
+# unterminated quotes) with `~` before matching, so a private term in `$HOME`
+# does not block clean repo navigation while any term after `$HOME/` or in any
+# other position (quoted args, body text, non-`cd`/`git -C` paths, push
+# refspecs, body files, staged lines, commit messages/diffs) still blocks.
 # Read-only gh commands (the read verbs of pr/issue/run/repo/release/gist in
 # GH_READ_SUBCOMMANDS, gh api with a GET method) do not publish, so their
 # command text is not scanned — under the closed-text rule only: no `VAR=`
@@ -213,7 +222,8 @@ from prepush_state import (enforcing_judge, global_install_present, public_judge
                            text_owner_judge)
 from private_terms import (HOOK_HEADROOM_SECONDS, compile_terms, context_line,
                            hook_budget_seconds, hook_limit_seconds, masked,
-                           match_seconds, read_terms, seconds_text, spans)
+                           match_seconds, read_terms, scrub_home_path_wrappers,
+                           seconds_text, spans)
 
 cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
 payload_cwd = os.environ.get("CWD") or "."
@@ -366,7 +376,10 @@ try:
         raise HookDeadline()
     signal.setitimer(signal.ITIMER_REAL, box)
     for it in items:
-        found = spans(compiled, it.text)
+        text = (scrub_home_path_wrappers(it.text)
+                if it.kind == "text" and it.label == "the command text"
+                else it.text)
+        found = spans(compiled, text)
         if not found:
             continue
         hit_terms.update(n for _s, _e, n in found)
@@ -378,7 +391,7 @@ try:
         keys.append(key)
         if len(context) < MAX_CONTEXT:
             shown_key = "a body file" if key == "file" else key
-            context.append(f"  {shown_key}: {context_line(masked(it.text, found))}"[:MAX_LINE])
+            context.append(f"  {shown_key}: {context_line(masked(text, found))}"[:MAX_LINE])
     DONE[0] = True
 except HookDeadline:
     DONE[0] = True
