@@ -1442,6 +1442,12 @@ run 2 "home wrapper pin: cd inside heredoc body in \$() blocks" "$PUB" "${FH[@]}
 HEREDOC_TOP=$(printf 'cat <<'\''EOF'\'' && gh pr create --title "clean"\ncd %s/pub\nEOF' "$FAKE_HOME")
 run 2 "home wrapper pin: cd inside top-level heredoc body blocks" "$PUB" "${FH[@]}" -- \
   "$HEREDOC_TOP"
+HEREDOC_CROSS_CMDSUB=$(printf 'gh pr create --title "clean" --body "$(cat <<EOF)"\ncd %s/pub\nEOF' "$FAKE_HOME")
+run 2 "home wrapper pin: heredoc opened inside \$() and closed after ) blocks" "$PUB" "${FH[@]}" -- \
+  "$HEREDOC_CROSS_CMDSUB"
+HEREDOC_CROSS_PROCSUB=$(printf 'gh pr create --title "clean" --body-file <(cat <<EOF)\ncd %s/pub\nEOF' "$FAKE_HOME")
+run 2 "home wrapper pin: heredoc opened inside <() and closed after ) blocks" "$PUB" "${FH[@]}" -- \
+  "$HEREDOC_CROSS_PROCSUB"
 run 2 "home wrapper pin: cd scrubbed, --title mention still blocks" "$PLAIN" "${FH[@]}" -- \
   "cd \"$FAKE_HOME/pub\" && gh pr create --title \"mentions $FAKE_HOME/pub\""
 run 2 "home wrapper pin: private term after \$HOME/ in cd path blocks" "$PLAIN" "${FH[@]}" -- \
@@ -1505,6 +1511,13 @@ cases = [
      "git -C~/pub commit"),
     ("cd 2nd arg untouched", f"cd {H}/a {H}/b", H,
      f"cd ~/a {H}/b"),
+    ("heredoc crossing $) fails closed", f"gh pr create --body \"$(cat <<EOF)\"\ncd {H}/pub\nEOF", H,
+     f"gh pr create --body \"$(cat <<EOF)\"\ncd {H}/pub\nEOF"),
+    ("heredoc crossing <() fails closed", f"gh pr create --body-file <(cat <<EOF)\ncd {H}/pub\nEOF", H,
+     f"gh pr create --body-file <(cat <<EOF)\ncd {H}/pub\nEOF"),
+    ("deep nesting fails closed on RecursionError",
+     f"cd {H}/pub && echo " + "$(" * 1500 + "x" + ")" * 1500, H,
+     f"cd {H}/pub && echo " + "$(" * 1500 + "x" + ")" * 1500),
 ]
 bad = []
 for name, cmd, home, want in cases:
