@@ -2,6 +2,12 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.277 - 2026-12-06
+
+### Bug Fixes
+- **private-term-guard:** narrow command-text scanning via `scrub_home_path_wrappers` in `lib/private_terms.py` to replace only the `$HOME` prefix inside command-position `cd` and global `git -C` directory arguments with `~` (failing closed on unterminated quotes/substitutions, pending heredocs across closing `)`, `RecursionError`, and shallow `$HOME`), cutting 7-day replay blocks from `170/72,096` (`0.24%`) to `33/68,720` (`0.048%`) while keeping non-path hits and outbound payload scans unchanged (TASK-359) (#621)
+- **recursive-rm-guard:** resolve single-assignment literal variables in same-command scratch deletes under strict execution-order dominance in `lib/delete_commands.py`, accept unspaced `;`/`&&`/`||`/`|` separators and exact unquoted `2>/dev/null`/`>/dev/null`/`1>/dev/null`/`2>&1` redirects in `plain_command`, name the plain-word rule in the block message, and document known parser limits (TASK-2, TASK-3) (#620)
+
 ## 0.3.276 - 2026-12-06
 
 ### Bug Fixes
