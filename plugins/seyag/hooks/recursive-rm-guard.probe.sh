@@ -389,6 +389,21 @@ for P in '$CLAUDE_JOB_DIR/tmp' "$SROOT/$SID"; do
   run 0 "rm -rf $P/gx/a $P/gx/b" "" $SID
   run 0 "rm -rf \"$P/gx/a\"" "" $SID
   run 0 "cd /tmp && rm -rf $P/gx/a" "" $SID
+  # Plain-word FP reductions: unspaced separators and unquoted null/stderr redirects.
+  run 0 "rm -rf $P/gx/a; ls $P/gx" "" $SID
+  run 0 "rm -rf $P/gx/a&&mkdir -p $P/gx/a" "" $SID
+  run 0 "ls $P/gx|head -1;rm -rf $P/gx/a" "" $SID
+  run 0 "ls $P/gx||rm -rf $P/gx/a" "" $SID
+  run 0 "rm -rf $P/gx/a 2>/dev/null; ls $P/gx 2>&1 | head -1" "" $SID
+  run 0 "rm -rf $P/gx/a >/dev/null" "" $SID
+  run 0 "rm -rf $P/gx/a 1>/dev/null" "" $SID
+  run 0 "find $P/gx/a -exec rm -rf {} \\;; ls $P/gx" "" $SID
+  # Negative pins: quoted redirects and non-/dev/null redirects stay blocked.
+  run 2 "rm -rf $P/gx/a \"2>/dev/null\" $TMP/outside" "" $SID
+  run 2 "rm -rf $P/gx/a \"2>&1\" $TMP/outside" "" $SID
+  run 2 "rm -rf $P/gx/a >/tmp/out" "" $SID
+  run 2 "rm -rf $P/gx/a 2>/tmp/err" "" $SID
+  run 2 "rm -rf $P/gx/a 2> /dev/null" "" $SID
 done
 run 2 "rm -rf '>' $TMP/outside" ""                                     # no session id, no roots: an empty target list
 run 2 "rm -rf '\$CLAUDE_JOB_DIR/tmp/x'" "$TMP/outside"
@@ -401,11 +416,53 @@ for V in 'CLAUDE_JOB_DIR+=/x' 'declare CLAUDE_JOB_DIR' 'typeset -x CLAUDE_JOB_DI
   'export CLAUDE_JOB_DIR' 'printf -v CLAUDE_JOB_DIR %s /x' 'read CLAUDE_JOB_DIR'; do
   run 2 "$V; rm -rf \$CLAUDE_JOB_DIR/tmp/a" "" $SID
 done
+# Single-assignment literal variables in same-command deletes (passes).
+run 0 'T=$CLAUDE_JOB_DIR/tmp/gx/a; rm -rf "$T"' "" $SID
+run 0 'T="$CLAUDE_JOB_DIR/tmp/gx/a"; rm -rf "$T"' "" $SID
+run 0 "D=$SROOT/$SID; rm -rf \"\$D/gx/a\" \"\$D\"/gx/x* \"\$D/gx\"/*.tmp" "" $SID
+run 0 "D=$SROOT/$SID/gx/a && rm -rf \"\$D\" 2>/dev/null" "" $SID
+run 0 "cd /tmp && D=$SROOT/$SID/gx/a && rm -rf \"\$D\"" "" $SID
+run 0 "A=$SROOT/$SID/gx; B=\"\$A/a\"; rm -rf \"\$B\"" "" $SID
+run 0 "D=$SROOT/$SID/gx/a"$'\n''rm -rf "$D"' "" $SID
+run 0 "D=$SROOT/$SID/gx/a; rm -rf \${D}/sub \"\${D}\"/sub" "" $SID
+run 0 "D=$SROOT/$SID/gx/a; find \"\$D\" -delete" "" $SID
+run 0 "D=$SROOT/$SID/gx/a; find \"\$D\" -name \"*.log\" -delete" "" $SID
+# Single-assignment variable security pins (must block).
+run 2 "D=$SROOT/$SID/gx/a; D=$TMP/outside; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; rm -rf \"\$D\"; D=$TMP/outside" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; D+=/x; rm -rf \"\$D\"" "" $SID
+run 2 "D[0]=$SROOT/$SID/gx/a; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a rm -rf \"\$D\"" "" $SID
+run 2 "cd /tmp && D=$SROOT/$SID/gx/a; rm -rf \"\$D\"" "" $SID
+run 2 "false && D=$SROOT/$SID/gx/a; rm -rf \"\$D/sub\"" "" $SID
+run 2 "true || D=$SROOT/$SID/gx/a && rm -rf \"\$D/sub\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a | rm -rf \"\$D\"" "" $SID
+run 2 "rm -rf \"\$D\"; D=$SROOT/$SID/gx/a" "" $SID
+run 2 "for D in $SROOT/$SID/gx/a; do rm -rf \"\$D\"; done" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; unset D; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; read D; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; declare -n R=D; R=$TMP/outside; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; printf -v D %s $TMP/outside; rm -rf \"\$D\"" "" $SID
+run 2 'D=$(mktemp -d); rm -rf "$D"' "" $SID
+run 2 "D=$SROOT/$SID/gx/*; rm -rf \"\$D/x\"" "" $SID
+run 2 'D=; rm -rf "$D/x"' "" $SID
+run 2 "D=$SROOT/$SID; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/..; rm -rf \"\$D/other-sess/x\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/../..; rm -rf \"\$D/other-sess/x\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/..; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/escape; rm -rf \"\$D/\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; rm -rf \"\${D:-$TMP/outside}\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; rm -rf '\$D'" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; rm -rf $SROOT/$SID/gx/a -f\${D}$TMP/outside" "" $SID
+run 2 "D=$TMP/outside; Dfoo=$SROOT/$SID/gx/a; rm -rf \"\$D\"foo" "" $SID
+run 2 "IFS=$SROOT/$SID/gx/a; rm -rf \"\$IFS\"" "" $SID
+run 2 "PATH=$SROOT/$SID/gx/a; rm -rf \"\$PATH\"" "" $SID
 # The scratch root itself: a symlink to a dir holding <sid> (link path and real path both blocked),
 # a relative root, a root owned by someone else (not testable without root: the check is read, not run).
 mkdir -p "$TMP/realroot/$SID/x"
 ln -s "$TMP/realroot" "$TMP/linkroot"
 JOBDIR=""
+run 2 'T=$CLAUDE_JOB_DIR/tmp/a; rm -rf "$T"' "" $SID
 SROOT="$TMP/linkroot"
 run 2 "rm -rf $SROOT/$SID/x" "" $SID
 run 2 "rm -rf $TMP/realroot/$SID/x" "" $SID
@@ -468,7 +525,8 @@ esac
 msg=$(jq -nc --arg c 'cd /tmp && rm -rf build-output' '{tool_input: {command: $c}}' | CLAUDE_JOB_DIR="" bash "$HOOK" 2>&1 >/dev/null)
 for phrase in 'RECURSIVE-RM GUARD' 'rm -rf build-output' 'unrecoverable' 'NEW directory' \
   '$CLAUDE_JOB_DIR/tmp' 'safe-clean' 'SYG_ALLOW_RM=1' 'approved in this conversation' \
-  'check gitignored' '`scratch-dir NAME`' 'each target is a literal path inside it' 'anywhere else'; do
+  'check gitignored' '`scratch-dir NAME`' 'each target is a literal path inside it' 'anywhere else' \
+  'plain words'; do
   case "$msg" in
     *"$phrase"*) echo "ok   message carries: $phrase" ;;
     *) echo "FAIL message lacks: $phrase"; fail=1 ;;
