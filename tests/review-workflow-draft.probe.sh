@@ -6,10 +6,14 @@
 # job's `if` on it skipped the merge of a green, ready PR. The probe pins:
 #  - the automerge job's `if` never reads github.event.pull_request.draft;
 #  - a first step reads isDraft from the API: false -> ready=true, true -> held (exit 0,
-#    no ready output), an unreadable state -> red;
-#  - the wait and merge steps run only on ready=true, and the merge step re-reads isDraft
+#    no ready=true output), an unreadable state -> red;
+#  - on ready=true a second step reads the live head commit: the reviewed SHA ->
+#    current=true, another SHA -> current=false and exit 0 (the new head's run decides),
+#    an empty or failed read -> red;
+#  - the wait and merge steps run only on current=true, and the merge step re-reads isDraft
 #    right before `gh pr merge` (a PR flipped back to draft during the wait is not merged);
-#  - branch delete and post-merge run only when the merge step reports merged=true.
+#  - branch delete and post-merge run only when the merge step reports merged=true, and the
+#    job output reads 'false' on every path without one.
 # The step scripts are cut from the workflow and run under `bash -e` with a stub gh.
 # Usage: tests/review-workflow-draft.probe.sh   (writes only in a temp dir)
 
@@ -65,15 +69,18 @@ else
   ok "A1: automerge if: does not read the payload's draft flag"
 fi
 
-# Stub gh: `pr view ... --json isDraft` prints $STUB_DRAFT (or fails when STUB_FAIL=1);
-# every call is logged.
+# Stub gh: `pr view ... --json isDraft` prints $STUB_DRAFT, `--json headRefOid` prints
+# $STUB_HEAD (either fails when STUB_FAIL=1); every call is logged.
 cat >"$tmp/gh" <<EOF
 #!/bin/bash
 echo "\$*" >>"$tmp/calls"
 case "\$1 \$2" in
   "pr view")
     [ "\${STUB_FAIL:-}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
-    echo "\$STUB_DRAFT" ;;
+    case " \$* " in
+      *" headRefOid "*) echo "\${STUB_HEAD:-}" ;;
+      *) echo "\$STUB_DRAFT" ;;
+    esac ;;
   "pr merge") exit 0 ;;
   *) echo "unexpected gh call: \$*" >&2; exit 1 ;;
 esac
@@ -83,8 +90,8 @@ chmod +x "$tmp/gh"
 # run_step SCRIPT DRAFT [FAIL]: runs SCRIPT like Actions does (bash -e), stub gh first on PATH.
 run_step() {
   : >"$tmp/calls"; : >"$tmp/out"
-  PATH="$tmp:$PATH" STUB_DRAFT="$2" STUB_FAIL="${3:-}" GITHUB_OUTPUT="$tmp/out" \
-    PR=7 REPO=octo/widget SHA=0123456789abcdef0123456789abcdef01234567 \
+  PATH="$tmp:$PATH" STUB_DRAFT="$2" STUB_FAIL="${3:-}" STUB_HEAD="${STUB_HEAD:-}" GITHUB_OUTPUT="$tmp/out" \
+    PR=7 REPO=octo/widget SHA="${RUN_SHA-0123456789abcdef0123456789abcdef01234567}" \
     bash -e "$1" >"$tmp/log" 2>&1
 }
 
@@ -103,10 +110,10 @@ else
     bad "A2a: live draft=false -> ready=true (rc=$rc, out: $(cat "$tmp/out"))"
   fi
   run_step "$tmp/live.sh" true; rc=$?
-  if [ "$rc" = 0 ] && ! grep -q '^ready=true' "$tmp/out"; then
-    ok "A2b: live draft=true -> held, exit 0, no ready output"
+  if [ "$rc" = 0 ] && grep -qx 'ready=false' "$tmp/out" && ! grep -q '^ready=true' "$tmp/out"; then
+    ok "A2b: live draft=true -> held, exit 0, ready=false"
   else
-    bad "A2b: live draft=true -> held, exit 0, no ready output (rc=$rc, out: $(cat "$tmp/out"))"
+    bad "A2b: live draft=true -> held, exit 0, ready=false (rc=$rc, out: $(cat "$tmp/out"))"
   fi
   run_step "$tmp/live.sh" "" 1; rc=$?
   if [ "$rc" != 0 ] && ! grep -q '^ready=true' "$tmp/out"; then
@@ -116,15 +123,62 @@ else
   fi
 fi
 
-# --- A3. wait and merge run only on a live ready ----------------------------
+# --- A3. the head read runs on a live ready; wait and merge on a current head --
+v=$(step_field automerge "Read the live head commit" if)
+if [ "$v" = "steps.live.outputs.ready == 'true'" ] && [ "$(step_field automerge "Read the live head commit" id)" = head ]; then
+  ok "A3: step 'Read the live head commit' (id: head) runs only on steps.live.outputs.ready"
+else
+  bad "A3: step 'Read the live head commit' (id: head) runs only on steps.live.outputs.ready (if: '$v')"
+fi
 for s in "Wait for the other checks" "Merge"; do
   v=$(step_field automerge "$s" if)
-  if [ "$v" = "steps.live.outputs.ready == 'true'" ]; then
-    ok "A3: step '$s' runs only on steps.live.outputs.ready"
+  if [ "$v" = "steps.head.outputs.current == 'true'" ]; then
+    ok "A3: step '$s' runs only on steps.head.outputs.current"
   else
-    bad "A3: step '$s' runs only on steps.live.outputs.ready (if: '$v')"
+    bad "A3: step '$s' runs only on steps.head.outputs.current (if: '$v')"
   fi
 done
+# Order matters too: a head read placed after the wait would skip the wait and still merge.
+order=$(job_block automerge | awk '/^      - name: / { sub(/^      - name: /, ""); print }' \
+  | grep -xE 'Read the live draft state|Read the live head commit|Wait for the other checks|Merge' | tr '\n' ';')
+if [ "$order" = "Read the live draft state;Read the live head commit;Wait for the other checks;Merge;" ]; then
+  ok "A3: steps run in order: draft read, head read, wait, merge"
+else
+  bad "A3: steps run in order: draft read, head read, wait, merge (got: $order)"
+fi
+
+# --- A6. the head read: reviewed SHA, moved head, unreadable ------------------
+step_run automerge "Read the live head commit" >"$tmp/head.sh"
+STUB_HEAD=0123456789abcdef0123456789abcdef01234567 run_step "$tmp/head.sh" false; rc=$?
+if [ "$rc" = 0 ] && grep -qx 'current=true' "$tmp/out" && grep -q 'headRefOid' "$tmp/calls"; then
+  ok "A6a: live head == reviewed SHA -> current=true"
+else
+  bad "A6a: live head == reviewed SHA -> current=true (rc=$rc, out: $(cat "$tmp/out"))"
+fi
+STUB_HEAD=fedcba9876543210fedcba9876543210fedcba98 run_step "$tmp/head.sh" false; rc=$?
+if [ "$rc" = 0 ] && grep -qx 'current=false' "$tmp/out" && grep -q 'fedcba9876543210fedcba9876543210fedcba98' "$tmp/log"; then
+  ok "A6b: moved head -> current=false, exit 0, log names the new head"
+else
+  bad "A6b: moved head -> current=false, exit 0, log names the new head (rc=$rc, out: $(cat "$tmp/out"))"
+fi
+STUB_HEAD='' run_step "$tmp/head.sh" false; rc=$?
+if [ "$rc" != 0 ] && ! grep -q '^current=' "$tmp/out"; then
+  ok "A6c: empty head read -> red, no current output"
+else
+  bad "A6c: empty head read -> red, no current output (rc=$rc, out: $(cat "$tmp/out"))"
+fi
+run_step "$tmp/head.sh" false 1; rc=$?
+if [ "$rc" != 0 ] && ! grep -q '^current=' "$tmp/out"; then
+  ok "A6d: failed head read -> red, no current output"
+else
+  bad "A6d: failed head read -> red, no current output (rc=$rc)"
+fi
+RUN_SHA='' STUB_HEAD='' run_step "$tmp/head.sh" false; rc=$?
+if [ "$rc" != 0 ] && ! grep -q '^current=' "$tmp/out"; then
+  ok "A6e: empty head read with an empty reviewed SHA -> still red, not current"
+else
+  bad "A6e: empty head read with an empty reviewed SHA -> still red, not current (rc=$rc, out: $(cat "$tmp/out"))"
+fi
 
 # --- A4. the merge step re-reads draft right before merging ------------------
 step_run automerge Merge >"$tmp/merge.sh"
@@ -149,9 +203,9 @@ del_if=$(step_field automerge "Delete the merged branch" if)
 grep -q "steps.merge.outputs.merged == 'true'" <<<"$del_if" \
   && ok "A5: branch delete runs only after merged=true" \
   || bad "A5: branch delete runs only after merged=true (if: '$del_if')"
-grep -q "merged: \${{ steps.merge.outputs.merged }}" <(job_block automerge) \
-  && ok "A5: automerge exports outputs.merged" \
-  || bad "A5: automerge exports outputs.merged"
+grep -q "merged: \${{ steps.merge.outputs.merged || 'false' }}" <(job_block automerge) \
+  && ok "A5: automerge exports outputs.merged, 'false' when the merge step wrote none" \
+  || bad "A5: automerge exports outputs.merged, 'false' when the merge step wrote none"
 grep -q "needs.automerge.outputs.merged == 'true'" <<<"$(job_if post-merge)" \
   && ok "A5: post-merge runs only after merged=true" \
   || bad "A5: post-merge runs only after merged=true"

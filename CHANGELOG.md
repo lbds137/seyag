@@ -2,6 +2,14 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.281 - 2026-12-07
+
+### Bug Fixes
+- **claude-review (automerge):** the job reads the PR's live head commit before the up-to-40-minute checks wait: a head that moved past the reviewed commit ends the run green without merging (the new head's own run decides), and an empty head read fails the job; the draft step writes `ready=false` on its non-ready paths and the job's `merged` output reads `false` when a green run does not merge (TASK-54) (#627)
+
+### Tests
+- **review-workflow-draft.probe.sh:** pin `ready=false` on a draft, the head step's place between the draft read and the wait, and an empty head read going red; each new assertion fails under its own mutant (TASK-54) (#627)
+
 ## 0.3.280 - 2026-12-07
 
 ### Bug Fixes
