@@ -2,7 +2,8 @@
 # Hermetic probe for plugins/seyag/bin/brief-fields: the two tracked fixtures plus specs written
 # with printf into a mktemp dir. Covers the valid summary and --json round trip, each missing and
 # empty field, block errors (none, two, unclosed), schema and line errors, allowed_paths and
-# allowlist checks, unfilled <...> placeholders in each list, `.git` and `.` path segments,
+# allowlist checks, unfilled <...> placeholders in each list (and placeholder commands under
+# --allowlist), case-insensitive `.git` and `.` path segments,
 # duplicates in every list, all-problems reporting, the --json invalid contract (nothing on
 # stdout) and usage exits.
 # Usage: tests/brief-fields.probe.sh   (from anywhere)
@@ -410,6 +411,39 @@ if [ "$rc_gs" = 1 ] && [ "$n_gs" = 4 ] \
   fi
 else
   bad "allowed_paths: .git and . segments rejected, .gitignore and .github kept (bad spec rc=$rc_gs invalid=$n_gs)"
+fi
+
+mkspec gitcase 'schema: 1\nallowed_paths:\n- .GIT/config\n- a/.Git/x\n- b/.gIt\nproof_commands:\n- b\nred_rows:\n- c\n'
+mkspec gitcaseok 'schema: 1\nallowed_paths:\n- .GITHUB/x\n- a/.Gitignore\nproof_commands:\n- b\nred_rows:\n- c\n'
+run "$BF" gitcase
+rc_gc=$rc
+n_gc=$(grep -c 'allowed_paths: invalid path:' err)
+if [ "$rc_gc" = 1 ] && [ "$n_gc" = 3 ] \
+  && grep -qxF "brief-fields: gitcase: allowed_paths: invalid path: .GIT/config" err \
+  && grep -qxF "brief-fields: gitcase: allowed_paths: invalid path: a/.Git/x" err \
+  && grep -qxF "brief-fields: gitcase: allowed_paths: invalid path: b/.gIt" err; then
+  run "$BF" gitcaseok
+  if [ "$rc" = 0 ]; then
+    ok "allowed_paths: a .git segment in any case is rejected, .GITHUB and .Gitignore kept"
+  else
+    bad "allowed_paths: a .git segment in any case is rejected, .GITHUB and .Gitignore kept (good spec rc=$rc)"
+  fi
+else
+  bad "allowed_paths: a .git segment in any case is rejected, .GITHUB and .Gitignore kept (bad spec rc=$rc_gc invalid=$n_gc)"
+fi
+
+# A placeholder command is already reported by the placeholder check; under --allowlist it must
+# not also draw the metacharacter or not-on-allowlist errors.
+mkspec phallow 'schema: 1\nallowed_paths:\n- a\nproof_commands:\n- <command>\n- make test\nred_rows:\n- c\n'
+run "$BF" --allowlist allow phallow
+if [ "$rc" = 1 ] \
+  && [ "$(grep -cF '<command>' err)" = 1 ] \
+  && grep -qxF "brief-fields: phallow: proof_commands: unfilled template placeholder: <command>" err \
+  && ! grep -q 'shell control character' err \
+  && ! grep -q 'not on the allowlist' err; then
+  ok "allowlist: a placeholder command is reported once, as a placeholder only"
+else
+  bad "allowlist: a placeholder command is reported once, as a placeholder only (rc=$rc)"
 fi
 
 mkspec dups 'schema: 1\nallowed_paths:\n- a\n- b\n- a\n- a\nproof_commands:\n- c\n- c\nred_rows:\n- r\n'

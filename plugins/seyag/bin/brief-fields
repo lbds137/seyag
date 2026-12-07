@@ -50,7 +50,7 @@ file is one). An item whose trimmed form starts with `<` and ends with `>` is an
 template placeholder and is rejected. A repeated item is rejected in every list. Any other
 line is an error.
   allowed_paths    repo-relative literal files: no leading `/`, `./` or `~`, no trailing `/`,
-                   no `//`, `..`, `.` or `.git` segment, no `*`, `?`, `[`, `$` or backslash
+                   no `//`, `..`, `.` or `.git` segment (any case), no `*`, `?`, `[`, `$` or backslash
   proof_commands   commands the runner re-runs (checked against --allowlist when given)
   red_rows         the exact full line a passing row prints (for example `ok:   name` or
                    `PASS  name`), spacing included; the runner matches it whole-line (green
@@ -264,7 +264,11 @@ for p in "${paths[@]+"${paths[@]}"}"; do
     *'*'* | *'?'* | *'['* | *'$'* | *'\'*) badp=1 ;;
   esac
   case "/$p/" in
-    */../* | */./* | */.git/*) badp=1 ;;
+    */../* | */./*) badp=1 ;;
+  esac
+  pl="/${p,,}/"
+  case "$pl" in
+    */.git/*) badp=1 ;;
   esac
   [ "$badp" -eq 1 ] && add_error "allowed_paths: invalid path: $p"
 done
@@ -302,11 +306,19 @@ check_duplicates() {
     fi
   done
 }
+# Labels differ on purpose: paths and commands are "items"; a red row is the line the runner
+# matches, so it is a "label" (kept since 0.3.288; this stderr text is the runner-facing contract).
 check_duplicates allowed_paths item "${paths[@]+"${paths[@]}"}"
 check_duplicates proof_commands item "${cmds[@]+"${cmds[@]}"}"
 
 if [ "$has_allowlist" -eq 1 ]; then
   for c in "${cmds[@]+"${cmds[@]}"}"; do
+    # An unfilled placeholder is already reported once by check_placeholders.
+    t=${c%"${c##*[![:space:]]}"}
+    t=${t#"${t%%[![:space:]]*}"}
+    case "$t" in
+      "<"*">") continue ;;
+    esac
     case "$c" in
       *';'* | *'&'* | *'|'* | *'`'* | *'$('* | *'<'* | *'>'* | *$'\n'*)
         add_error "proof_commands: shell control character not allowed under --allowlist: $c"
