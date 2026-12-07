@@ -769,6 +769,12 @@ run 0 "check-suite mention: cat pytest.ini piped to head"        'cat pytest.ini
 run 0 "check-suite mention: timeout 600 cat pytest.ini to head"  'timeout 600 cat pytest.ini | head -20'
 run 0 "check-suite mention: git log -- jest.config.js to head"   'git log -- jest.config.js | head'
 run 0 "check-suite mention: grep -rn pytest pyproject.toml"      'grep -rn pytest pyproject.toml | head'
+run 0 "check-suite help read: npx vitest --help | grep | head"  'npx vitest --help 2>&1 | grep reporter | head -8'
+run 0 "check-suite help read: pytest -h piped to head"          'pytest -h | head -40'
+run 0 "check-suite version read: vitest --version piped to tail" 'vitest --version | tail -1'
+run 2 "check-suite help control: npx vitest run (no help flag) | head" 'npx vitest run | head -8'
+run 2 "check-suite help control: --help-ish word is not a help flag" 'pytest --helpful-plugin | tail'
+run 2 "check-suite help control: help read does not exempt git push" 'git push --help | head'
 # SYG_LOSSY_PIPE_SUITES=0 disables the check-suite family while leaving gh/git on.
 printf '%s' 'bash tests/run-probes.sh -j 4 | tail -30' \
   | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \

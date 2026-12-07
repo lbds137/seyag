@@ -30,6 +30,8 @@
 #      | tail`) collapses to `bash S` under `strip_quoted` before `SUITE_TARGET`
 #      runs and is missed; bare-target runners (`npm test`, `yarn test`,
 #      `pnpm test`, `make test`) and `nice`/`sudo` prefixes are also not matched.
+#      A stage holding `--help`, `-h` or `--version` is a flag read, not a
+#      run, and stays allowed.
 #
 #   4. long-job runner run  ×  tail|head|grep|sed|awk (rule name `job`,
 #      toggle SYG_LOSSY_PIPE_JOBS=0 disables the family; default on)
@@ -654,6 +656,9 @@ SUITE_TARGET = re.compile(
 )
 SUITES_ENABLED = os.environ.get("SYG_LOSSY_PIPE_SUITES", "1") != "0"
 
+# A help or version read of a suite runs no tests (TASK-103).
+SUITE_INFO_READ = re.compile(r"(?<![-\w])(?:--help|-h|--version)(?![-\w=])")
+
 # Rule 4's targets: a long-job runner's `run` verb (`run NAME [options] --
 # CMD`), anchored at an invocation position like the suite rule so a token in
 # argument position (`echo long-job run | grep run`) never matches. Runner
@@ -756,6 +761,8 @@ def pipeline_block(text, outer=False):
         for i, stage in enumerate(stages[:-1]):
             for target, lossy, name in RULES:
                 hit = target.search(stage) or (outer and SPAN_TARGET_HITS.get(name, False))
+                if hit and name == "suite" and SUITE_INFO_READ.search(stage):
+                    continue
                 if hit and any(lossy.match(stage_head(later)) for later in stages[i + 1 :]):
                     return name
     return None
