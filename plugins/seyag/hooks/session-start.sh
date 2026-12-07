@@ -113,18 +113,20 @@ case "$SOURCE" in
       && [ -x "$PLUGIN_ROOT/bin/security-sweep" ]; then
       # The sweep line carries live alert counts, so it varies per read: under
       # SYG_STABLE_PROMPT=1 (byte-stable output) skip the sweep and its warm-cache
-      # run and print a fixed pointer line instead.
+      # run and print a fixed pointer line instead. security-sweep never reads
+      # SYG_SECURITY_SWEEP_REPOS itself, so the pointer carries the same --repo
+      # flags the sweep would have run with.
+      _syg_rargs=()
+      if [ -n "${SYG_SECURITY_SWEEP_REPOS:-}" ]; then
+        read -r -d '' -a _syg_repos <<<"$SYG_SECURITY_SWEEP_REPOS" || true
+        for _syg_r in "${_syg_repos[@]+"${_syg_repos[@]}"}"; do
+          _syg_rargs+=("--repo=$_syg_r")
+        done
+      fi
       if [ "${SYG_STABLE_PROMPT:-}" = 1 ]; then
         TEXT="${TEXT:+$TEXT
-}Security alerts: not checked at session start (SYG_STABLE_PROMPT=1); run security-sweep --session-line for the current count."
+}Security alerts: not checked at session start (SYG_STABLE_PROMPT=1); run security-sweep --session-line${_syg_rargs[*]+ ${_syg_rargs[*]}} for the current count."
       else
-        _syg_rargs=()
-        if [ -n "${SYG_SECURITY_SWEEP_REPOS:-}" ]; then
-          read -r -d '' -a _syg_repos <<<"$SYG_SECURITY_SWEEP_REPOS" || true
-          for _syg_r in "${_syg_repos[@]+"${_syg_repos[@]}"}"; do
-            _syg_rargs+=("--repo=$_syg_r")
-          done
-        fi
         SWEEP=("$PLUGIN_ROOT/bin/security-sweep" --session-line "${_syg_rargs[@]+"${_syg_rargs[@]}"}")
         SEC_LINE=$("${SWEEP[@]}" --cap 2 2>/dev/null)
         SEC_RC=$?
