@@ -5,7 +5,9 @@
 #
 # For each session file writes, into OUTDIR:
 #   <name>.txt        owner lens: user turns plus mid-turn queued messages ([mid-turn]),
-#                     deliberately raw (system reminders and compaction summaries kept)
+#                     deliberately raw (system reminders and compaction summaries kept);
+#                     a queued message identical to the next user turn (a headless -p
+#                     prompt is logged both ways) is written once and counted as a repeat
 #   <name>.agent.txt  agent lens: assistant text in full, one stub per tool call,
 #                     and tool results only when they errored (hook blocks land here)
 # --since keeps only entries with a timestamp after ISO-TS (string comparison against
@@ -15,7 +17,7 @@
 # (task notifications, Monitor output), not only the owner's messages.
 
 set -uo pipefail
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
 case "${1:-}" in -h | --help) usage; exit 0 ;; esac
 since=""
 if [ "${1:-}" = "--since" ]; then
@@ -46,10 +48,30 @@ for f in "$@"; do
     | select(length > 0)
     | "=== \($e.timestamp) ===\n\(.)\n"' "$f" > "$owner" || rc=1
 
-  jq -r --arg s "$since" 'select(($s == "") or ((.timestamp // "") > $s))
-    | select(.type == "queue-operation" and .operation == "enqueue")
-    | select((.content // "") | length > 0)
-    | "=== \(.timestamp) [mid-turn] ===\n\(.content)\n"' "$f" >> "$owner" || rc=1
+  # Mid-turn path: newest entry first, carrying the text of the next non-meta user entry in
+  # file order; an enqueue whose text equals it is a repeat and is not written. A streaming
+  # first pass keeps only user text and enqueues, so the slurping second pass stays small on
+  # session logs of hundreds of MB.
+  dropped=0
+  res=$(jq -c --arg s "$since" '
+      if .type == "user" and (.isMeta | not) then
+        {u: (.message.content
+             | if type == "string" then .
+               elif type == "array" then (map(select(.type == "text") | .text) | join("\n"))
+               else "" end)}
+      elif .type == "queue-operation" and .operation == "enqueue"
+           and (($s == "") or ((.timestamp // "") > $s))
+           and ((.content // "") | length > 0) then {q: .content, t: .timestamp}
+      else empty end' "$f" | jq -s -c '
+    reduce (reverse | .[]) as $e ({nx: "", kept: [], dropped: 0};
+      if $e | has("u") then .nx = $e.u
+      elif $e.q == .nx then .dropped += 1
+      else .kept += ["=== \($e.t) [mid-turn] ===\n\($e.q)\n"] end)
+    | {kept: (.kept | reverse), dropped}') || rc=1   # pipefail: either stage failing counts
+  if [ -n "$res" ]; then
+    jq -r '.kept[]' <<< "$res" >> "$owner" || rc=1
+    dropped=$(jq -r '.dropped' <<< "$res") || rc=1
+  fi
 
   jq -r --arg s "$since" 'select(($s == "") or ((.timestamp // "") > $s))
     | . as $e
@@ -64,9 +86,9 @@ for f in "$@"; do
         | "--- \($e.timestamp) tool-error: \(((.content // "") | if type == "string" then . else (map(.text // "") | join(" ")) end) | .[0:300])"
       else empty end' "$f" > "$agent" || rc=1
 
-  printf '%s…: %s user blocks, %s mid-turn, %s agent blocks, %s tool calls, %s tool errors\n' "${name:0:8}" \
+  printf '%s…: %s user blocks, %s mid-turn, %s agent blocks, %s tool calls, %s tool errors, %s repeats dropped\n' "${name:0:8}" \
     "$(grep -c '^=== [^[]* ===$' "$owner")" "$(grep -c '\[mid-turn\] ===$' "$owner")" \
     "$(grep -c '\[agent\] ===$' "$agent")" "$(grep -c '^--- .* tool [^:]*:' "$agent")" \
-    "$(grep -c '^--- .* tool-error:' "$agent")"
+    "$(grep -c '^--- .* tool-error:' "$agent")" "$dropped"
 done
 exit $rc
