@@ -29,7 +29,7 @@ grep -q "\[mid-turn\] ===" "$O" && grep -q "wait, not that folder" "$O" && ok "u
 grep -q "On it." "$A" && grep -q "tool Bash: grep -r foo ~" "$A" && ok "agent lens has text and a tool stub" || bad "agent text/stub"
 grep -q "tool-error: blocked by broad-walk-guard" "$A" && ok "agent lens keeps the errored tool result" || bad "tool-error"
 grep -q "fine output\|secret thoughts" "$A" && bad "agent lens leaked a clean result or thinking" || ok "drops clean results and thinking"
-grep -q "abc…: 2 user blocks, 1 mid-turn, 1 agent blocks, 1 tool calls, 1 tool errors" "$T/log" && ok "count line" || bad "count line: $(cat "$T/log")"
+grep -q "abc…: 2 user blocks, 1 mid-turn, 1 agent blocks, 1 tool calls, 1 tool errors, 0 repeats dropped" "$T/log" && ok "count line" || bad "count line: $(cat "$T/log")"
 "$SE" "$T/out" "$T/missing.jsonl" 2>/dev/null; [ $? = 1 ] && ok "missing file exits 1" || bad "missing file"
 "$SE" --since 2026-09-24T01:00-04:00 "$T/o2" "$S" 2>/dev/null; [ $? = 2 ] && ok "--since rejects an offset" || bad "--since offset"
 "$SE" --since 2026-09-24T01:00Z "$T/o3" "$S" >/dev/null && grep -q "please fix the parser" "$T/o3/abc.txt" \
@@ -37,4 +37,24 @@ grep -q "abc…: 2 user blocks, 1 mid-turn, 1 agent blocks, 1 tool calls, 1 tool
 out=$("$SE" --help 2>&1); [ $? = 0 ] && grep -q "Usage:" <<< "$out" && grep -q "zero count is shown" <<< "$out" \
   && ok "--help prints the whole usage and exits 0" || bad "--help"
 "$SE" "$T/o4" >/dev/null 2>&1; [ $? = 2 ] && ok "too few arguments exits 2" || bad "too few args"
+
+# A headless -p prompt is logged as enqueue + dequeue + an identical user entry (TASK-81).
+R="$T/rep.jsonl"
+cat > "$R" <<'EOF'
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-24T02:00:00Z","content":"run the probe"}
+{"type":"queue-operation","operation":"dequeue","timestamp":"2026-09-24T02:00:00Z"}
+{"type":"user","timestamp":"2026-09-24T02:00:00Z","message":{"content":"run the probe"}}
+{"type":"assistant","timestamp":"2026-09-24T02:00:01Z","message":{"content":[{"type":"text","text":"Running."}]}}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-24T02:00:02Z","content":"also check the log"}
+{"type":"user","timestamp":"2026-09-24T02:00:03Z","message":{"content":"something else"}}
+EOF
+"$SE" "$T/r1" "$R" > "$T/rlog"
+n=$(grep -c "run the probe" "$T/r1/rep.txt")
+[ "$n" = 1 ] && ok "a repeated headless prompt is written once" || bad "repeat count $n"
+grep -q "\[mid-turn\] ===" "$T/r1/rep.txt" && grep -q "also check the log" "$T/r1/rep.txt" \
+  && ok "a different queued message keeps its mid-turn block" || bad "mid-turn kept"
+grep -q "1 repeats dropped$" "$T/rlog" && ok "count line reports the repeat" || bad "repeat count line: $(cat "$T/rlog")"
+"$SE" --since 2026-09-24T02:00:01 "$T/r2" "$R" > "$T/rlog2"
+n=$(grep -c "run the probe" "$T/r2/rep.txt")
+[ "$n" = 0 ] && grep -q "0 repeats dropped$" "$T/rlog2" && ok "--since filters the enqueue before the repeat count" || bad "--since repeat: $n $(cat "$T/rlog2")"
 exit $fail

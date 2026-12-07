@@ -2,6 +2,18 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.285 - 2026-12-07
+
+### Bug Fixes
+- **claude-role:** a `--handoff` file whose first line is another `## ` heading (`## Status`, `## Handoff:`) fails again with "must start with a `## Handoff` heading", naming that line, instead of getting a heading added and failing as a second section (0.3.284 regression); a second file after `--handoff` gets the unknown-argument message instead of the file hint (#631 review) (#632)
+
+### Improvements
+- **session-extract:** a queued message identical to the next user turn (a headless `-p` prompt, logged both ways) is written to the owner lens once, and the count line ends `, N repeats dropped`; a streaming first pass keeps the in-memory pass small on large session logs (TASK-81) (#632)
+
+### Tests
+- **session-extract.probe.sh:** rows for the dropped repeat, a different queued message kept, the count line, and `--since` filtering before the repeat check (#632)
+- **claude-role.probe.sh:** the added-heading row checks the exit code; rows for a wrong first heading (role file left unchanged) and a second file after `--handoff` (#631 review) (#632)
+
 ## 0.3.284 - 2026-12-07
 
 ### Bug Fixes

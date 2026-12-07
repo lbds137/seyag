@@ -755,7 +755,7 @@ PYEOF
                     case "$1" in holds=*) has_holds_eq=1 ;; esac
                     pairs+=("$1"); shift ;;
                 *)
-                    if [ -f "$1" ]; then
+                    if [ "$has_handoff" -eq 0 ] && [ -f "$1" ]; then
                         verb=--set; [ "$has_stamp" -eq 1 ] && verb=--stamp
                         echo "claude-role $verb: '$1' is a file; a handoff file goes after --handoff: claude-role $verb --handoff '$1'" >&2
                         exit 2
@@ -1056,6 +1056,9 @@ if handoff_path:
                      f"but it's {stamp[11:]} now (run `date`): {l[:80]} (a line-leading stamp records "
                      "when something happened; write a future schedule mid-line instead)")
     if not is_handoff(new[0]):
+        if new[0].startswith("## "):
+            sys.exit(f"claude-role --set: {handoff_path} must start with a `## Handoff` heading "
+                     f"(its first line is `{new[0][:60]}`)")
         new = ["## Handoff", ""] + new
     if any(l.startswith("## ") for l in new[1:]):
         sys.exit(f"claude-role --set: {handoff_path} holds a second `## ` section; the handoff is one section")
