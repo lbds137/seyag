@@ -1,7 +1,7 @@
 ---
 id: TASK-274
 title: 'pr-body-ref-gate: --check mode promises a retry it never grants'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-28T15:20:00Z'
 labels:
@@ -20,6 +20,12 @@ Found 2026-11-28 opening PR #473 through `pr-open`. The claim-scan block prints 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `--check` block output carries no retry-proceeds sentence and names cite-or-hedge as the only way through
-- [ ] #2 Hook-mode block output is unchanged
+- [x] #1 `--check` block output carries no retry-proceeds sentence and names cite-or-hedge as the only way through
+- [x] #2 Hook-mode block output is unchanged
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The retry sentence now prints only when `CHECK_MODE` is 0. In `--check` mode the block says "--check never acks a body: cite or hedge each line above, then check again." Hook-mode text is byte-identical: the two existing `echo` lines moved, unchanged, into the `CHECK_MODE -eq 0` arm. The probe pins both sides: hook mode still contains "A retry proceeds", and `--check` lacks it and contains the new line. Against the unfixed hook it prints one FAIL; against the fix, 0. Drafted by the local Gemma worker lane as a test run (482 s, 12 requests, peak context 31.5k), reviewed by the driver.
+<!-- SECTION:FINAL_SUMMARY:END -->

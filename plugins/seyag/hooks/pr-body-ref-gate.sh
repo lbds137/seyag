@@ -1209,8 +1209,13 @@ run_claim_scan() {
     echo
     echo "Verify each line with a command or a file:line cite on the same"
     echo "line, or hedge it in place (\"unverified\", \"not verified\")."
-    echo "A retry proceeds once this body's text is unchanged, within the"
-    echo "same UTC day."
+    if [ "$CHECK_MODE" -eq 0 ]; then
+      echo "A retry proceeds once this body's text is unchanged, within the"
+      echo "same UTC day."
+    else
+      echo "--check never acks a body: cite or hedge each line above, then"
+      echo "check again."
+    fi
     echo
     if [ -n "$rule_ref" ]; then
       printf 'Per %s\n' "$rule_ref"

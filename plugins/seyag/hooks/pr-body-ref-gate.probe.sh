@@ -642,6 +642,12 @@ BODY_FILE_A="$TMPDIR_PROBE/body-claim-count.txt"
 echo "This fixes all 4 call sites." >"$BODY_FILE_A"
 run_hook_fixed_ack "$ACK_A" "$REPO" "gh pr create --base develop --body-file $BODY_FILE_A"
 assert_blocks "uncited count line blocks (rule 2)" "all 4 call sites"
+if [[ "$OUT" == *"A retry proceeds"* ]]; then
+  echo "ok: uncited count line blocks (rule 2) message contains 'A retry proceeds'"
+else
+  echo "FAIL: uncited count line blocks (rule 2) message does not contain 'A retry proceeds'"
+  fail=1
+fi
 run_hook_fixed_ack "$ACK_A" "$REPO" "gh pr create --base develop --body-file $BODY_FILE_A"
 assert_pass "identical retry with the same ack file passes"
 
@@ -1183,6 +1189,15 @@ CHECK_CLAIM="$TMPDIR_PROBE/check-claim.md"
 echo "This fixes all 4 call sites." >"$CHECK_CLAIM"
 run_check "$REPO" --check "$CHECK_CLAIM"
 assert_blocks "--check on an uncited-claim file exits 2" "all 4 call sites"
+if [[ "$OUT" == *"A retry proceeds"* ]]; then
+  echo "FAIL: --check output contains 'A retry proceeds'"
+  fail=1
+elif [[ "$OUT" != *"--check never acks a body"* ]]; then
+  echo "FAIL: --check output does not contain '--check never acks a body'"
+  fail=1
+else
+  echo "ok: --check output is correct"
+fi
 if [ -e "$LAST_CHECK_ACK_FILE" ]; then
   echo "FAIL: --check must not create or write the ack file ($LAST_CHECK_ACK_FILE)"
   fail=1
