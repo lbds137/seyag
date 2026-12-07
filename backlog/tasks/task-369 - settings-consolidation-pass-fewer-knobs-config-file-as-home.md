@@ -26,4 +26,6 @@ Scope includes the blast radius: anything the audit finds near the knobs (duplic
 Related: TASK-199 measures hook count, not knobs.
 
 Start condition: after the local-model lane's replay verdict is recorded (that work comes first). Owner priority: important now (raised from deferred 2026-12-07).
+
+Lane and start (owner ruling 2026-12-07, details agreed with the machine coordinator): the edits run on the hosted Gemini API lane as the worker, in unit worktrees; this session drives and reviews on its usual lane and does not drive from the Gemini lane. Start when BOTH hold: (a) the replay verdict above is recorded (it decides which local-model routing knobs survive), and (b) the Gemini lane is proven working: a headless unit runs through its route, Bash/Read/Edit/Write/Grep/Glob calls round-trip, a small edit lands in a worktree, and its spend is recorded and reconciles against the provider's own figure. The coordinator signals (b). Stop before any edit to the user-level Claude settings file (moving env entries out of it included): that step needs the owner's direct yes, asked by the coordinator. Repo-side changes need no such ask. Briefs stay generic (public repo).
 <!-- SECTION:DESCRIPTION:END -->
