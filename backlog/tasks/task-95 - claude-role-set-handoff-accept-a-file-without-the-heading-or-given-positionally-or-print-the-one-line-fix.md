@@ -1,7 +1,7 @@
 ---
 id: TASK-95
 title: 'claude-role --set --handoff: accept a file without the heading or given positionally, or print the one-line fix'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-22T17:10:00Z'
 labels:
@@ -26,3 +26,9 @@ Fix:
 
 Probes: one for each of the three shapes.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in 0.3.284. Headingless handoff file: `claude-role --set --handoff FILE` now prepends `## Handoff` instead of exiting; the second-section and unclosed-fence checks still run after it. Positional file: `--set FILE` exits 2 with "'FILE' is a file; a handoff file goes after --handoff: claude-role --set --handoff 'FILE'" and no usage dump; any other unknown argument keeps its message and usage. Third shape ("nonexistent --file flag"): obsolete against the code, because `--set` accepts `--file` today (the `--file)` arm of the --set argument loop); its probe slot pins instead that an unknown argument such as `--bogus` keeps its message. Probe: the needs-heading row is replaced by "adds a missing heading", plus "--set FILE prints the --handoff fix" and "unknown --set argument keeps its message". On the unfixed code exactly the heading and positional rows FAIL; on the fix 302 PASS, 0 FAIL. Gemma worker lane: FAIL, stalled. It made the four claude-role edits correctly, then never opened the probe file and spent about 30 min re-reading claude-role at shifting offsets (64 min, 81 tool calls, peak context 32.3k); the driver stopped it and wrote the probe rows.
+<!-- SECTION:FINAL_SUMMARY:END -->
