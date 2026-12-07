@@ -5,7 +5,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 ## Talking to the owner
 
 ### The owner's decisions go through a formal channel
-- Blocked turns ask via the harness ask tool (Claude Code: `AskUserQuestion`; agy: `ask_question`; enforced by `blocking-question-channel-check`) — choices, or an open prompt with your two likeliest answers plus Other; look up a tool before calling it absent (Claude Code: `ToolSearch select:<name>`); `PushNotification` accompanies or substitutes. Send non-blocking owner decisions (product, user-visible, spend, data, taste, security; see Autonomy) with a recommendation at next turn end, background work still running; never park them for a batch.
+- Blocked turns ask via the harness ask tool (Claude Code: `AskUserQuestion`; agy: `ask_question`) — choices, or an open prompt with your two likeliest answers plus Other; look up a tool before calling it absent (Claude Code: `ToolSearch select:<name>`); `PushNotification` accompanies or substitutes (`blocking-question-channel-check` blocks a question-ending turn with neither). Non-blocking owner decisions (product, user-visible, spend, data, taste, security; see Autonomy) go out the same way, with a recommendation, at next turn end, background work still running; never park them for a batch. The formal channel reaches the owner; the transcript does not.
 - Completions the owner must see (work the owner explicitly asked for, a production-affecting finding: CI red, security alert, confirmed prod bug) get a `PushNotification` beside the prose report where the toolset has one.
 
 ### Answer the owner's questions first
@@ -38,10 +38,10 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 ### Subagents by default
 - Reading ~4+ files just for a conclusion goes to a cheap read-only subagent; your own diff reads and premise checks stay inline.
-- New/changed logic gets one fresh-context review: automated PR model review satisfies the gate (`pr-merge-review-check` enforces reading it before merge; skip a separate local pre-push review unless you want an extra pass); where none runs (off-PR/embargoed or no review job), run a local review agent before push (cross-family if reachable, else labelled same-family). Typos and one-line fixes with a green gate skip it.
+- New or changed logic (code, rules, hooks, scripts) gets one fresh-context review: automated PR model review satisfies the gate (`pr-merge-review-check` enforces reading it before merge; skip a separate local pre-push review unless you want an extra pass); where none runs (off-PR/embargoed or no review job), run a local review agent before push (cross-family if reachable, else labelled same-family). Typos and one-line fixes with a green gate skip it.
 - Pass `model` on every non-fork subagent call (when supported): named agents use their definition's (alias-resolved on the active lane), others yours. Default split: strong for judgment/big-picture, mid for routine orchestration and where cheap fails, cheap + gate for bounded work; `SYG_POSTURE_CMD` overrides when set.
 - The owner picks the driver. When the next unit's class (big-picture vs drain) mismatches the driver or the week crosses wind-down (e.g. `claude-usage --posture`), run `driver-choice` at the next clean boundary and recommend; never switch yourself. A role with `week-exempt: true` (`claude-role --set week-exempt=true|false`) skips only that wind-down trigger — its usage gates run to the weekly hard stop, and heavy work still goes to another agent.
-- Projects adopting `delegation` route >~5-line edits through it (`dispatch-posture-gate`/`dispatch-spec-ledger-gate`); elsewhere, dispatch when spec < edit.
+- Where a project has adopted the `delegation` skill, implementation over ~5 lines goes through it (`dispatch-spec-ledger-gate` checks the spec; `dispatch-posture-gate`, opt-in, nudges source edits); elsewhere, dispatch when the spec costs less than the edit.
 - Launch independent agents in parallel, in one message.
 
 ### Scope: deliver what was asked, at the scope intended
@@ -104,7 +104,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - **Positive-control a pattern before trusting its absence.** Run it against one instance you KNOW exists and confirm it matches; without that, an empty result means nothing. Do this before any absence, zero or count goes into a durable surface. Vocabulary variants don't substitute for it: they can all share a broken boundary (`\bfoo\b` never matches `foo_bar`).
 
 ### Lossy steps are for known output shapes
-- Run first/diagnostic commands raw with stderr attached until the output and failure shapes are known (`lossy-pipe-guard` blocks filtered commit/push, `gh`, suite, and job pipes); avoid `2>/dev/null`, encoding transforms, or normalized-form queries first.
+- Any lossy step between fresh data and your eyes can turn a failure into "no data": grep/head/tail/sed pipes, `2>/dev/null`, encoding transforms, or searching for a form you normalized rather than the form on disk. Run a first or diagnostic command raw with stderr attached; add filters only once you know the output shape, including its failure shape (`lossy-pipe-guard` blocks filtered commit/push, `gh`, suite and job pipes).
 - On an empty/short result, suspect your invocation first (stderr suppressed, normalized query, incomplete args, wrong branch/checkout); a working-tree read answers only for the current checkout, so name a ref (`git show <ref>:<path>`) for others, and list empty causes before blaming the store.
 - Shell `grep` (e.g. ugrep with `--ignore-files`) and GNU grep in hooks/scripts can disagree: check `type grep`, use `git grep` for tracked files or `/usr/bin/grep -r` for gitignored paths, and name the engine in counts (`grep-escaped-dollar-guard` separately blocks a shell-eaten `\$` in double-quoted patterns).
 - Before stating what a file says or doesn't say, read it whole or say which part you read. Derive counts and totals from the full result set, not the visible part, and re-derive them when the underlying set changes.
@@ -132,7 +132,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 These add to the global ask-first list.
 - Also ask before: a local `git merge` on a rebase-only project (a PR merged via the repo's own path — CI and review green, Dependabot's too — needs no ask), `git push --force` (except through `fixup-push`, which proves the rewrite and refuses otherwise; announce it), and `git stash pop` (one global stack, not per branch; `git stash list` first).
 - In repos other sessions also write (shared notes, doc repos), stage explicit paths and read `git status --short` (untracked files included) before committing; never `git add -A` or `commit -a` blind.
-- When querying configs or API objects that can embed secrets (e.g. git remotes), select safe fields in the first call instead of printing the object (`env-print-guard` blocks bulk env/secret dumps).
+- Before querying configs or API objects that can embed secrets (e.g. git remotes with embedded tokens), select the safe fields (id, name, events, `last_response`, host) in the first call instead of printing the object.
 - **Never kill by pattern.** List, then kill by PID (or sentinel file for waiters); `ps | grep` matches itself (`self-matching-pattern-guard` blocks unbracketed `pgrep/pkill -f`).
 - **A permission gate or classifier block is satisfied or escalated, never routed around.** Meet the gate's intent, or hand the owner a ready command (`!`-prefixed only where supported, else plain for a separate terminal) with one line on what it does. Never rephrase the same action to pass the check.
 - A classifier availability error — not a denial — on a gated action (e.g. "temporarily unavailable", "rate-limited", "Stage 2 classifier error"): retry once after ~30 s; if the retry also fails, stop retrying that action, checkpoint to disk, do ungated work, and escalate to the owner. A policy denial — the action itself refused — is never retried.
@@ -159,7 +159,7 @@ These add to the global ask-first list.
 - Before any boundary (refresh, `/clear`, `/compact`, session end), write the handoff to disk (role Handoff/Next or status file) and say so (`context-block-gate` enforces at hard context cap). Role files hold handoff + queue only; standing rulings/traps live in a linked reference file.
 - Before a session ends or the machine restarts, move recovery-critical files out of job tmp (`$CLAUDE_JOB_DIR/tmp` — it dies with the job) and `/tmp`.
 - Past about a week in one session, name it at a clean boundary and suggest a refresh; summaries of summaries drift from disk.
-- At each finished unit with handoff on disk, give one pick — `/clear` (new unit/big-picture), `/compact` (same thread), or `keep` (reply <1h) — for the owner to run (`handoff-pick-check` enforces); when SessionStart names a pick command, run it last instead and leave the pick out of the reply. Never schedule cache-warming wakeups.
+- At each finished unit with handoff on disk, give one pick — `/clear` (unrelated next unit; big-picture leans `/clear`), `/compact` (same thread), or `keep` (reply due within the hour; warm cache) — for the owner to run (`handoff-pick-check` enforces); when SessionStart names a pick command, run it last instead and leave the pick out of the reply. Never schedule cache-warming wakeups.
 
 ## Reporting
 
