@@ -807,46 +807,56 @@ else
   bad "SYG_STABLE_PROMPT=1 with the security component disabled" "$OUT"
 fi
 
-# SYG_STABLE_PROMPT=1 (TASK-366): the memory-gate, long-job, cross-family review and pick-command
-# lines are driver-only, so a headless worker never sees them; every other line stays.
+# driver-lines component (TASK-368): the memory-gate, long-job, cross-family review and pick-command
+# lines are driver-only, so a headless-worker launcher sets SYG_DISABLE=driver-lines; every other line
+# stays, and SYG_STABLE_PROMPT=1 (byte-stability only) and every profile keep all four.
 for _pair in "SYG_MEM_GATE_CMD=mem-gate --ok|Memory gate:" "SYG_LONG_JOB_CMD=long-job-run|Long jobs" \
   "SYG_CROSS_REVIEW_CMD=xfam-route --for review|Cross-family review:" "SYG_PICK_CMD=pick-note|Pick command:"; do
   _assign=${_pair%%|*}
   _label=${_pair#*|}
   runenv startup "$TMP/rules-linked" "$_assign"
   if [ "$RC" = 0 ] && grep -qF "$_label" <<<"$(ctx)"; then
-    ok "${_assign%%=*} without SYG_STABLE_PROMPT: the '$_label' line is present"
+    ok "${_assign%%=*} by default: the '$_label' line is present"
   else
-    bad "${_assign%%=*} without SYG_STABLE_PROMPT: expected the '$_label' line" "$OUT"
+    bad "${_assign%%=*} by default: expected the '$_label' line" "$OUT"
   fi
-  runenv startup "$TMP/rules-linked" "$_assign" SYG_STABLE_PROMPT=1
+  runenv startup "$TMP/rules-linked" "$_assign" SYG_DISABLE=driver-lines
   if [ "$RC" = 0 ] && [ "$(ctx)" = "seyag plugin unknown" ]; then
-    ok "${_assign%%=*} with SYG_STABLE_PROMPT=1: the '$_label' line is absent (version line only)"
+    ok "${_assign%%=*} with SYG_DISABLE=driver-lines: the '$_label' line is absent (version line only)"
   else
-    bad "${_assign%%=*} with SYG_STABLE_PROMPT=1: expected the version line only" "$OUT"
+    bad "${_assign%%=*} with SYG_DISABLE=driver-lines: expected the version line only" "$OUT"
   fi
 done
-runenv compact "$TMP/rules-linked" SYG_STABLE_PROMPT=1 SYG_MEM_GATE_CMD="mem-gate --ok" SYG_LONG_JOB_CMD="long-job-run" \
+runenv compact "$TMP/rules-linked" SYG_DISABLE=driver-lines SYG_MEM_GATE_CMD="mem-gate --ok" SYG_LONG_JOB_CMD="long-job-run" \
   SYG_CROSS_REVIEW_CMD="xfam-route --for review" SYG_PICK_CMD="pick-note"
 if [ "$RC" = 0 ] && grep -q 'POST-COMPACTION RECOVERY' <<<"$(ctx)" \
   && ! grep -qE 'Memory gate:|Long jobs|Cross-family review:|Pick command:' <<<"$(ctx)"; then
-  ok "SYG_STABLE_PROMPT=1 compact: checklist kept, none of the four driver-only lines"
+  ok "SYG_DISABLE=driver-lines compact: checklist kept, none of the four driver-only lines"
 else
-  bad "SYG_STABLE_PROMPT=1 compact with all four set" "$OUT"
+  bad "SYG_DISABLE=driver-lines compact with all four set" "$OUT"
 fi
-runenv startup "$TMP/rules-linked" SYG_STABLE_PROMPT=1 SYG_POSTURE_CMD="posture-cmd --show"
+runenv startup "$TMP/rules-linked" SYG_DISABLE=driver-lines SYG_POSTURE_CMD="posture-cmd --show"
 if [ "$RC" = 0 ] && grep -qF 'Model posture: run `posture-cmd --show`' <<<"$(ctx)"; then
-  ok "SYG_STABLE_PROMPT=1 keeps the Model posture line (scope is exactly the four lines)"
+  ok "SYG_DISABLE=driver-lines keeps the Model posture line (scope is exactly the four lines)"
 else
-  bad "SYG_STABLE_PROMPT=1 with SYG_POSTURE_CMD: expected the Model posture line" "$OUT"
+  bad "SYG_DISABLE=driver-lines with SYG_POSTURE_CMD: expected the Model posture line" "$OUT"
 fi
-runenv startup "$TMP/rules-linked" SYG_STABLE_PROMPT=0 SYG_MEM_GATE_CMD="mem-gate --ok" SYG_LONG_JOB_CMD="long-job-run" \
-  SYG_CROSS_REVIEW_CMD="xfam-route --for review" SYG_PICK_CMD="pick-note"
-if [ "$RC" = 0 ] && grep -qF 'Memory gate:' <<<"$(ctx)" && grep -qF 'Long jobs' <<<"$(ctx)" \
-  && grep -qF 'Cross-family review:' <<<"$(ctx)" && grep -qF 'Pick command:' <<<"$(ctx)"; then
-  ok "SYG_STABLE_PROMPT=0 startup: all four lines present"
-else
-  bad "SYG_STABLE_PROMPT=0 startup with all four set" "$OUT"
-fi
+all_four() {
+  grep -qF 'Memory gate:' <<<"$(ctx)" && grep -qF 'Long jobs' <<<"$(ctx)" \
+    && grep -qF 'Cross-family review:' <<<"$(ctx)" && grep -qF 'Pick command:' <<<"$(ctx)"
+}
+for _knob in SYG_STABLE_PROMPT=1 SYG_PROFILE=guards SYG_PROFILE=none; do
+  runenv startup "$TMP/rules-linked" "$_knob" SYG_MEM_GATE_CMD="mem-gate --ok" SYG_LONG_JOB_CMD="long-job-run" \
+    SYG_CROSS_REVIEW_CMD="xfam-route --for review" SYG_PICK_CMD="pick-note"
+  case "$_knob" in
+    SYG_STABLE_PROMPT=1) _row="SYG_STABLE_PROMPT=1 alone keeps all four driver lines (the knob is byte-stability only)" ;;
+    *) _row="$_knob keeps all four driver lines" ;;
+  esac
+  if [ "$RC" = 0 ] && all_four; then
+    ok "$_row"
+  else
+    bad "$_row" "$OUT"
+  fi
+done
 
 exit $fail
