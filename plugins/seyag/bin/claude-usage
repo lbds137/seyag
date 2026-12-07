@@ -8,6 +8,9 @@
 #                             ' · extra off (<reason>)' at a maxed week when it is limit-reached, or carries
 #                             a disabled_reason while not enabled (enabled + reason + under the limit
 #                             passes the gate, so it shows the balance)
+#   claude-usage --session-start  the SessionStart-hook form: identical to bare claude-usage, except under SYG_STABLE_PROMPT=1 (exactly 1; a
+#                             launcher sets it for local-model lanes whose prompt cache needs a byte-identical prefix) it prints one fixed
+#                             line, reads no cache, makes no fetch and logs nothing, and exits 0; every other mode ignores the switch
 #   claude-usage --ok [PCT]   exit 0 if the 5h window (when the plan has one) is below PCT% (default 90), the week is under 75% (the reserve from
 #                             CLAUDE_USAGE_WEEK_RESERVE_CMD, an integer 1-99 under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) that wins the slot in success and failure, or without it
 #                             the static CLAUDE_USAGE_WEEK_RESERVE, itself integer 1-99, else the default 75) and
@@ -106,6 +109,17 @@ if [ -r "$bin_dir/../hooks/lib/config-env.sh" ] \
     && source "$bin_dir/../hooks/lib/config-env.sh" 2>/dev/null \
     && declare -F syg_config_env >/dev/null; then
     syg_config_env "$(readlink -f "$bin_dir/..")"
+fi
+# --session-start: the SessionStart-hook form of the bare mode. Under SYG_STABLE_PROMPT=1 the
+# live line (% / reset dates / countdown) would differ per read and break a byte-identical
+# prompt-cache prefix, so print one fixed line before any cache read, fetch or logging.
+# Otherwise it is the bare mode: drop the argument so the "" branch below runs.
+if [ "${1:-}" = "--session-start" ]; then
+    if [ "${SYG_STABLE_PROMPT:-}" = "1" ]; then
+        echo "claude-usage: live usage withheld at session start (SYG_STABLE_PROMPT=1); run claude-usage for the current line."
+        exit 0
+    fi
+    shift
 fi
 # gates_file_from_config: the path came from config.toml (CLAUDE_USAGE_GATES_FILE survived the
 # unset above because the loader set it), so a missing file there is worth a note — a missing

@@ -13,7 +13,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # Hermetic: the fixtures below set the SYG_ knobs explicitly, so an ambient
 # SYG_ variable must not override them.
-unset SYG_STATE_DIR SYG_STATE_MAX_DAYS SYG_USER_RULES_DIR SYG_INSTALLED_PLUGINS SYG_PROFILE SYG_ENABLE SYG_DISABLE SYG_MEM_GATE_CMD SYG_LONG_JOB_CMD SYG_CROSS_REVIEW_CMD SYG_POSTURE_CMD SYG_TASK_CLAIM_CMD SYG_CARRIED_LOWS_FILE SYG_PICK_CMD SYG_SECURITY_SWEEP SYG_SECURITY_SWEEP_REPOS SECURITY_SWEEP_GH CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
+unset SYG_STATE_DIR SYG_STATE_MAX_DAYS SYG_USER_RULES_DIR SYG_INSTALLED_PLUGINS SYG_PROFILE SYG_ENABLE SYG_DISABLE SYG_MEM_GATE_CMD SYG_LONG_JOB_CMD SYG_CROSS_REVIEW_CMD SYG_POSTURE_CMD SYG_TASK_CLAIM_CMD SYG_CARRIED_LOWS_FILE SYG_PICK_CMD SYG_SECURITY_SWEEP SYG_SECURITY_SWEEP_REPOS SYG_STABLE_PROMPT SECURITY_SWEEP_GH CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
 # The git-hooks relink acts on ${XDG_DATA_HOME}/seyag/git-hooks: a scratch one,
 # so a run with the real plugin root never re-points a real install.
 export XDG_DATA_HOME="$TMP/xdg"
@@ -328,7 +328,7 @@ fi
 # SYG_POSTURE_CMD (the machine-local model/usage posture command) appends after
 # SYG_CROSS_REVIEW_CMD and before SYG_TASK_CLAIM_CMD / SYG_PICK_CMD, on startup,
 # clear and compact, and is not gated by `rules`.
-POSTURE_LINE='Model posture: run `posture-cmd --show` for machine-local model roles, budgets and spend thresholds (inline defaults in core rules and skills apply when unset).'
+POSTURE_LINE='Model posture: run `posture-cmd --show` for machine-local model roles, budgets and spend thresholds.'
 runenv startup "$TMP/rules-linked" SYG_POSTURE_CMD="posture-cmd --show"
 if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$POSTURE_LINE")" ]; then
   ok "startup with SYG_POSTURE_CMD set: version line, then the posture line"
@@ -378,7 +378,7 @@ if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
 else
   bad "SYG_POSTURE_CMD empty: expected version line only" "$OUT"
 fi
-TRICKY_POSTURE_LINE='Model posture: run `'"$TRICKY"'` for machine-local model roles, budgets and spend thresholds (inline defaults in core rules and skills apply when unset).'
+TRICKY_POSTURE_LINE='Model posture: run `'"$TRICKY"'` for machine-local model roles, budgets and spend thresholds.'
 runenv startup "$TMP/rules-linked" SYG_POSTURE_CMD="$TRICKY"
 if [ "$RC" = 0 ] && valid && [ "$(ctx | tail -1)" = "$TRICKY_POSTURE_LINE" ] && ! grep -qxE 'PWNED|PWNED2' <<<"$(ctx)"; then
   ok "SYG_POSTURE_CMD with substitution, backticks, \$VAR and quotes: printed literally, never evaluated"
@@ -737,6 +737,73 @@ else
   else
     bad "canary 12: reverting --repo=\$_syg_r did not fail leading-dash repo assertion" "$OUT"
   fi
+fi
+
+# SYG_STABLE_PROMPT=1 (TASK-364): the sweep line carries live alert counts, so it is replaced by a
+# fixed pointer line and the sweep never runs. The stub prints a different count on every call and
+# records each call, so a run that invoked it would vary and leave a trace.
+mkdir -p "$TMP/root-stub/bin" "$TMP/root-stub/rules"
+cp "$TMP/root/rules/core.md" "$TMP/root-stub/rules/core.md"
+cat > "$TMP/root-stub/bin/security-sweep" <<EOF
+#!/bin/bash
+echo "\$*" >> "$TMP/stub-sweep-calls"
+n=\$(wc -l < "$TMP/stub-sweep-calls")
+echo "security: example-org/widget: \$n code-scanning (\$n critical) — dispositions per skill seyag:security-sweep"
+EOF
+chmod +x "$TMP/root-stub/bin/security-sweep"
+runstub() { # $1 source, rest = env assignments → sets OUT, RC
+  local src=$1
+  shift
+  OUT=$(jq -nc --arg s "$src" '{session_id: "probe", source: $s}' \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_CARRIED_LOWS_FILE \
+      CLAUDE_PLUGIN_ROOT="$TMP/root-stub" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" "$@" bash "$HOOK" 2>/dev/null)
+  RC=$?
+}
+WANT_STABLE_SEC="Security alerts: not checked at session start (SYG_STABLE_PROMPT=1); run security-sweep --session-line for the current count."
+rm -f "$TMP/stub-sweep-calls"
+runstub startup SYG_SECURITY_SWEEP=1 SYG_STABLE_PROMPT=1
+OUT1=$OUT RC1=$RC
+runstub startup SYG_SECURITY_SWEEP=1 SYG_STABLE_PROMPT=1
+if [ "$RC1" = 0 ] && [ "$RC" = 0 ] && [ "$OUT1" = "$OUT" ] && valid \
+  && [ "$(ctx)" = "seyag plugin unknown
+$WANT_STABLE_SEC" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
+  ok "SYG_STABLE_PROMPT=1 startup: byte-identical output with the fixed Security line, sweep never invoked"
+else
+  bad "SYG_STABLE_PROMPT=1 startup with a varying sweep stub (calls: $(cat "$TMP/stub-sweep-calls" 2>/dev/null | wc -l))" "$OUT"
+fi
+runstub clear SYG_SECURITY_SWEEP_REPOS="example-org/widget" SYG_STABLE_PROMPT=1
+if [ "$RC" = 0 ] && [ "$(ctx | tail -1)" = "$WANT_STABLE_SEC" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
+  ok "SYG_STABLE_PROMPT=1 clear with SYG_SECURITY_SWEEP_REPOS: fixed Security line, sweep never invoked"
+else
+  bad "SYG_STABLE_PROMPT=1 clear with SYG_SECURITY_SWEEP_REPOS" "$OUT"
+fi
+# Not exactly 1, or the sweep not configured: nothing changes.
+rm -f "$TMP/stub-sweep-calls"
+runstub startup SYG_SECURITY_SWEEP=1 SYG_STABLE_PROMPT=0
+if [ "$RC" = 0 ] && [[ "$(ctx | tail -1)" == "security: example-org/widget: 1 code-scanning"* ]] && [ "$(wc -l < "$TMP/stub-sweep-calls")" = 1 ]; then
+  ok "SYG_STABLE_PROMPT=0 startup: the sweep stub's own line appears (existing behaviour)"
+else
+  bad "SYG_STABLE_PROMPT=0 startup" "$OUT"
+fi
+rm -f "$TMP/stub-sweep-calls"
+runstub startup SYG_SECURITY_SWEEP=1
+if [ "$RC" = 0 ] && [[ "$(ctx | tail -1)" == "security: example-org/widget: 1 code-scanning"* ]] && [ "$(wc -l < "$TMP/stub-sweep-calls")" = 1 ]; then
+  ok "switch unset startup: the sweep stub's own line appears (existing behaviour)"
+else
+  bad "switch unset startup" "$OUT"
+fi
+rm -f "$TMP/stub-sweep-calls"
+runstub startup SYG_STABLE_PROMPT=1
+if [ "$RC" = 0 ] && [ "$(ctx)" = "seyag plugin unknown" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
+  ok "SYG_STABLE_PROMPT=1 with the sweep not configured: no security line at all"
+else
+  bad "SYG_STABLE_PROMPT=1 with the sweep not configured" "$OUT"
+fi
+runstub startup SYG_SECURITY_SWEEP=1 SYG_STABLE_PROMPT=1 SYG_DISABLE=security
+if [ "$RC" = 0 ] && [ "$(ctx)" = "seyag plugin unknown" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
+  ok "SYG_STABLE_PROMPT=1 with the security component disabled: no security line"
+else
+  bad "SYG_STABLE_PROMPT=1 with the security component disabled" "$OUT"
 fi
 
 exit $fail

@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.279 - 2026-12-07
+
+### Features
+- **claude-usage:** add `--session-start`, the SessionStart-hook form of the bare line; under the new `SYG_STABLE_PROMPT=1` knob it prints one fixed line before any cache read, fetch or logging, so lanes whose prompt cache needs a byte-identical prefix keep it; `session-start` likewise skips the live security-sweep line for a fixed pointer line, and drops the dead "(inline defaults … apply when unset)" clause from the `SYG_POSTURE_CMD` line (#605 carried low) (TASK-364) (#625)
+
 ## 0.3.278 - 2026-12-06
 
 ### Improvements
