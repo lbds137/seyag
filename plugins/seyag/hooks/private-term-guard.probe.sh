@@ -1387,6 +1387,139 @@ else
   FAILURES=$((FAILURES + 1))
 fi
 
+# =============================================================================
+# Home-dir path wrappers (TASK-359): exempt ONLY the $HOME prefix inside the
+# directory argument of command-position `cd` and global `git -C` when scanning
+# "the command text"; every other position and item kind stays untouched.
+# =============================================================================
+FAKE_HOME="$TMP/zorbleflux-home"
+mkrepo "$FAKE_HOME/pub" true
+mkrepo "$FAKE_HOME/quennith varr" true
+mkrepo "$TMP/zorbleflux-home-extra/pub" true
+FH=(SYG_PRIVATE_TERMS_FILE="$TERMS" HOME="$FAKE_HOME")
+
+# Must PASS (exit 0) — exempt cd / git -C home-dir wrappers:
+run 0 "home wrapper: unquoted cd \$FAKE_HOME/pub && gh pr create" "$PLAIN" "${FH[@]}" -- \
+  "cd $FAKE_HOME/pub && gh pr create --title clean --body clean"
+run 0 "home wrapper: double-quoted cd \"\$FAKE_HOME/pub\" && gh pr create" "$PLAIN" "${FH[@]}" -- \
+  "cd \"$FAKE_HOME/pub\" && gh pr create --title \"clean\" --body \"clean\""
+run 0 "home wrapper: single-quoted cd '\$FAKE_HOME/pub' && gh pr create" "$PLAIN" "${FH[@]}" -- \
+  "cd '$FAKE_HOME/pub' && gh pr create --title 'clean' --body 'clean'"
+run 0 "home wrapper: cd -- \"\$FAKE_HOME/pub\" && gh pr create" "$PLAIN" "${FH[@]}" -- \
+  "cd -- \"$FAKE_HOME/pub\" && gh pr create --title \"clean\""
+run 0 "home wrapper: cd -P \"\$FAKE_HOME/pub\" && gh pr create" "$PLAIN" "${FH[@]}" -- \
+  "cd -P \"$FAKE_HOME/pub\" && gh pr create --title \"clean\""
+run 0 "home wrapper: subshell (cd \"\$FAKE_HOME/pub\" && git commit)" "$PLAIN" "${FH[@]}" -- \
+  "(cd \"$FAKE_HOME/pub\" && git commit --allow-empty -m \"clean\")"
+run 0 "home wrapper: git -C \"\$FAKE_HOME/pub\" commit" "$PLAIN" "${FH[@]}" -- \
+  "git -C \"$FAKE_HOME/pub\" commit --allow-empty -m \"clean\""
+run 0 "home wrapper: attached git -C\"\$FAKE_HOME/pub\" commit" "$PLAIN" "${FH[@]}" -- \
+  "git -C\"$FAKE_HOME/pub\" commit --allow-empty -m \"clean\""
+run 0 "home wrapper: single-quoted git -C '\$FAKE_HOME/pub' commit" "$PLAIN" "${FH[@]}" -- \
+  "git -C '$FAKE_HOME/pub' commit --allow-empty -m 'clean'"
+run 0 "home wrapper: git --no-pager -C \"\$FAKE_HOME/pub\" commit" "$PLAIN" "${FH[@]}" -- \
+  "git --no-pager -C \"$FAKE_HOME/pub\" commit --allow-empty -m \"clean\""
+run 0 "home wrapper: exact == HOME boundary on cd + git -C" "$PLAIN" "${FH[@]}" -- \
+  "cd \"$FAKE_HOME\" && git -C \"$FAKE_HOME/pub\" commit --allow-empty -m \"clean\""
+run 0 "home wrapper: builtin cd \"\$FAKE_HOME/pub\"" "$PLAIN" "${FH[@]}" -- \
+  "builtin cd \"$FAKE_HOME/pub\" && gh pr create --title \"clean\""
+run 0 "home wrapper: command git -C \"\$FAKE_HOME/pub\"" "$PLAIN" "${FH[@]}" -- \
+  "command git -C \"$FAKE_HOME/pub\" commit --allow-empty -m \"clean\""
+HEREDOC_OK=$(printf 'cd "%s/pub" && gh pr create --title "clean" --body "$(cat <<'\''EOF'\''\nit'\''s a "clean" body\nEOF\n)"' "$FAKE_HOME")
+run 0 "home wrapper: cd + quoted heredoc body inside \$() passes" "$PLAIN" "${FH[@]}" -- \
+  "$HEREDOC_OK"
+
+# Must BLOCK (exit 2) — negative/security pins (zero bypasses):
+run 2 "home wrapper pin: cd inside quoted --body blocks" "$PUB" "${FH[@]}" -- \
+  "gh pr create --title \"fix\" --body \"run: cd $FAKE_HOME/pub && make\""
+run 2 "home wrapper pin: cd inside git commit -m blocks" "$PUB" "${FH[@]}" -- \
+  "git commit --allow-empty -m \"cd $FAKE_HOME/pub\""
+run 2 "home wrapper pin: git -C inside git commit -m blocks" "$PUB" "${FH[@]}" -- \
+  "git commit --allow-empty -m \"git -C $FAKE_HOME/pub\""
+HEREDOC_LEAK=$(printf 'gh pr create --title "clean" --body "$(cat <<'\''EOF'\''\ncd %s/pub\nEOF\n)"' "$FAKE_HOME")
+run 2 "home wrapper pin: cd inside heredoc body in \$() blocks" "$PUB" "${FH[@]}" -- \
+  "$HEREDOC_LEAK"
+HEREDOC_TOP=$(printf 'cat <<'\''EOF'\'' && gh pr create --title "clean"\ncd %s/pub\nEOF' "$FAKE_HOME")
+run 2 "home wrapper pin: cd inside top-level heredoc body blocks" "$PUB" "${FH[@]}" -- \
+  "$HEREDOC_TOP"
+run 2 "home wrapper pin: cd scrubbed, --title mention still blocks" "$PLAIN" "${FH[@]}" -- \
+  "cd \"$FAKE_HOME/pub\" && gh pr create --title \"mentions $FAKE_HOME/pub\""
+run 2 "home wrapper pin: private term after \$HOME/ in cd path blocks" "$PLAIN" "${FH[@]}" -- \
+  "cd \"$FAKE_HOME/quennith varr\" && gh pr create --title \"clean\""
+assert_out "term after \$HOME/ in cd reports term #1" present "[private term #1]"
+run 2 "home wrapper pin: private term after \$HOME/ in git -C path blocks" "$PLAIN" "${FH[@]}" -- \
+  "git -C \"$FAKE_HOME/quennith varr\" commit --allow-empty -m \"clean\""
+assert_out "term after \$HOME/ in git -C reports term #1" present "[private term #1]"
+run 2 "home wrapper pin: \$FAKE_HOME-extra boundary miss blocks" "$PLAIN" "${FH[@]}" -- \
+  "cd \"$TMP/zorbleflux-home-extra/pub\" && gh pr create --title \"clean\""
+run 2 "home wrapper pin: -C after git commit subcommand blocks" "$PUB" "${FH[@]}" -- \
+  "git commit --allow-empty -C \"$FAKE_HOME/pub\" -m \"clean\""
+run 2 "home wrapper pin: bash \$FAKE_HOME/script.sh blocks" "$PUB" "${FH[@]}" -- \
+  "bash \"$FAKE_HOME/script.sh\" && gh pr create --title \"clean\""
+run 2 "home wrapper pin: git -c user.name=\$FAKE_HOME blocks" "$PUB" "${FH[@]}" -- \
+  "git -c user.name=\"$FAKE_HOME\" commit --allow-empty -m \"clean\""
+run 2 "home wrapper pin: unterminated quote fails closed and blocks" "$PLAIN" "${FH[@]}" -- \
+  "cd \"$FAKE_HOME/pub\" && gh pr create --title \"unclosed"
+FLOOR_TERMS="$TMP/floor-terms.txt"
+printf '%s\n' '/tmp/pub-floor' '^cd /' >"$FLOOR_TERMS"
+run 2 "home wrapper pin: HOME=/tmp (count('/') < 2) does not scrub" "$PUB" \
+  SYG_PRIVATE_TERMS_FILE="$FLOOR_TERMS" HOME="/tmp" -- \
+  "cd /tmp/pub-floor && gh pr create --title clean"
+run 2 "home wrapper pin: HOME=/ (count('/') < 2) does not scrub" "$PUB" \
+  SYG_PRIVATE_TERMS_FILE="$FLOOR_TERMS" HOME="/" -- \
+  "cd /tmp/pub-floor && gh pr create --title clean"
+run 2 "home wrapper pin: push refspec with private term blocks even with git -C \$FAKE_HOME/pub" "$PLAIN" "${FH[@]}" -- \
+  "git -C \"$FAKE_HOME/pub\" push origin HEAD:refs/heads/zorbleflux"
+run 2 "home wrapper pin: cd in comment blocks" "$PUB" "${FH[@]}" -- \
+  "gh pr create --title clean # cd $FAKE_HOME/pub"
+run 2 "home wrapper pin: cd inside unquoted \$() blocks" "$PUB" "${FH[@]}" -- \
+  "gh pr create --title clean --body \$(cd $FAKE_HOME/pub && echo hi)"
+run 2 "home wrapper pin: cd inside backticks blocks" "$PUB" "${FH[@]}" -- \
+  "gh pr create --title clean --body \`cd $FAKE_HOME/pub && echo hi\`"
+run 2 "home wrapper pin: VAR=\$FAKE_HOME/pub assignment blocks" "$PUB" "${FH[@]}" -- \
+  "W=\"$FAKE_HOME/pub\" gh pr create --title clean"
+run 2 "home wrapper pin: cd < \$FAKE_HOME/pub redirection blocks" "$PUB" "${FH[@]}" -- \
+  "cd < \"$FAKE_HOME/pub\" && gh pr create --title clean"
+
+# Unit checks on scrub_home_path_wrappers for subtle lexer edge cases.
+HW_OUT=$(python3 -I -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from private_terms import scrub_home_path_wrappers as scrub
+H = "/tmp/zorbleflux-home"
+cases = [
+    ("floor /", "cd /x", "/", "cd /x"),
+    ("floor /tmp", "cd /tmp/x", "/tmp", "cd /tmp/x"),
+    ("trailing slash home", f"cd {H}/pub", H + "/", "cd ~/pub"),
+    ("heredoc <<- tab strip", f"cat <<-EOF\n\tcd {H}/pub\n\tEOF\ncd {H}/pub", H,
+     f"cat <<-EOF\n\tcd {H}/pub\n\tEOF\ncd ~/pub"),
+    ("here-string <<< not heredoc", f"cat <<< EOF\ncd {H}/pub", H,
+     "cat <<< EOF\ncd ~/pub"),
+    ("case inside $() does not leak", f"echo $(case x in a) cd {H}/pub ;; esac)", H,
+     f"echo $(case x in a) cd {H}/pub ;; esac)"),
+    ("case at top level", f"case x in a) cd {H}/pub ;; esac", H,
+     "case x in a) cd ~/pub ;; esac"),
+    ("git -- stops global opts", f"git -- -C {H}/pub commit", H,
+     f"git -- -C {H}/pub commit"),
+    ("git -C attached unquoted", f"git -C{H}/pub commit", H,
+     "git -C~/pub commit"),
+    ("cd 2nd arg untouched", f"cd {H}/a {H}/b", H,
+     f"cd ~/a {H}/b"),
+]
+bad = []
+for name, cmd, home, want in cases:
+    got = scrub(cmd, home=home)
+    if got != want:
+        bad.append(f"{name}: got {got!r}, want {want!r}")
+print("OK" if not bad else "; ".join(bad))
+' "$SCRIPT_DIR/lib" 2>&1)
+if [ "$HW_OUT" = OK ]; then
+  printf 'PASS  (home wrapper unit)  all subtle lexer edge cases matched\n'
+else
+  printf 'FAIL  (home wrapper unit)  %s\n' "$HW_OUT"
+  FAILURES=$((FAILURES + 1))
+fi
+
 if [ "$FAILURES" -ne 0 ]; then
   printf '\n%d probe case(s) FAILED\n' "$FAILURES"
   exit 1
