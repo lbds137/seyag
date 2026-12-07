@@ -5,13 +5,13 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.286 - 2026-12-07
 
 ### Improvements
-- **session-start:** under `SYG_STABLE_PROMPT=1` the memory-gate, long-job, cross-family review and pick-command lines are omitted: they are driver-only, and a headless worker that read the memory-gate line kept calling a gate it had no permission to run; every other line is unchanged (TASK-366)
+- **session-start:** under `SYG_STABLE_PROMPT=1` the memory-gate, long-job, cross-family review and pick-command lines are omitted: they are driver-only, and a headless worker that read the memory-gate line kept calling a gate it had no permission to run; every other line is unchanged (TASK-366) (#633)
 
 ### Chores
-- **config:** the `SYG_STABLE_PROMPT` row says session-start swaps the security line for a fixed pointer (not "skips" it) and names the omitted lines (#625 review low)
+- **config:** the `SYG_STABLE_PROMPT` row says session-start swaps the security line for a fixed pointer (not "skips" it) and names the omitted lines (#625 review low) (#633)
 
 ### Tests
-- **session-start.probe.sh:** per line, a present row without `SYG_STABLE_PROMPT` and an absent row with it; a compact row, a row keeping the Model posture line, and a `SYG_STABLE_PROMPT=0` row (TASK-366)
+- **session-start.probe.sh:** per line, a present row without `SYG_STABLE_PROMPT` and an absent row with it; a compact row, a row keeping the Model posture line, and a `SYG_STABLE_PROMPT=0` row (TASK-366) (#633)
 
 ## 0.3.285 - 2026-12-07
 
