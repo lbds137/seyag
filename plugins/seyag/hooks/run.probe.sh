@@ -559,6 +559,17 @@ ev ev-badjson PreToolUse "$(pl Bash)"
 check "event: unparsable hooks.json says so and runs nothing" \
   0 "$EVRC" "" "$EVOUT" "run.sh: hooks.json unparsable; event mode ran nothing" "$EVERR"
 
+evplug ev-badjson-large "PreToolUse;Bash;block-a"
+printf '{not json\n' > "$TMP/ev-badjson-large/hooks/hooks.json"
+# SIGPIPE ignored (inherited by run.sh): a pipe writer then reports EPIPE on
+# stderr instead of dying silently, so the old printf|jq form fails this case
+# in any shell, not only when the race lands (TASK-51).
+trap '' PIPE
+ev ev-badjson-large PreToolUse "$(printf '{"data":"%*s"}' 1000000 " ")"
+trap - PIPE
+check "event: unparsable hooks.json with large payload says so and runs nothing" \
+  0 "$EVRC" "" "$EVOUT" "run.sh: hooks.json unparsable; event mode ran nothing" "$EVERR"
+
 evplug ev-match "PreToolUse;Bash;block-a" "PreToolUse;Edit|Write|MultiEdit;block-edit"
 ev ev-match PreToolUse "$(pl Edit)"
 check "event: tool_name Edit selects only the Edit|Write|MultiEdit entry" 2 "$EVRC" "" "$EVOUT" "BLOCK-EDIT" "$EVERR"
@@ -763,11 +774,16 @@ check "event manifest: unparsable events.json denies in agy PreToolUse mode" \
   0 "$RC" '{"decision":"deny","reason":"run.sh: events.json unparsable; event mode ran nothing"}' "$OUT" \
   "run.sh: events.json unparsable; event mode ran nothing" "$(cat "$TMP/ev-agy-unparsable.err")"
 
-chmod 000 "$TMP/ev-prec/hooks/events.json"
-ev ev-prec PreToolUse "$(pl Bash)"
-chmod 600 "$TMP/ev-prec/hooks/events.json"
-check "event manifest: unreadable events.json fails closed (rc 2) on PreToolUse" \
-  2 "$EVRC" "" "$EVOUT" "run.sh: events.json unreadable; event mode ran nothing" "$EVERR"
+# root reads a mode-000 file, so the unreadable case cannot be built there.
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 000 "$TMP/ev-prec/hooks/events.json"
+  ev ev-prec PreToolUse "$(pl Bash)"
+  chmod 600 "$TMP/ev-prec/hooks/events.json"
+  check "event manifest: unreadable events.json fails closed (rc 2) on PreToolUse" \
+    2 "$EVRC" "" "$EVOUT" "run.sh: events.json unreadable; event mode ran nothing" "$EVERR"
+else
+  echo "skip: event manifest unreadable-events.json case (running as root)"
+fi
 
 # 2. Per-hook "timeout": 1 in manifest kills a sleeping stub in <=5s even when
 #    SYG_EVENT_HOOK_TIMEOUT=45; when fail-closed, blocks with rc 2 / exit 124.
@@ -817,6 +833,12 @@ EOF
 ev ev-distinct-to PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=45
 check "event per-hook timeout: hooks on same event observe distinct SYG_HOOK_TIMEOUT_SECONDS (120 vs 45)" \
   0 "$EVRC" "" "$EVOUT" $'TOA:120\nTOB:45' "$EVERR"
+ev ev-distinct-to PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=601
+check "event per-hook timeout: SYG_EVENT_HOOK_TIMEOUT above 600 is capped at 600" \
+  0 "$EVRC" "" "$EVOUT" $'TOA:120\nTOB:600' "$EVERR"
+ev ev-distinct-to PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=99999999999999999999999
+check "event per-hook timeout: an overlong SYG_EVENT_HOOK_TIMEOUT is capped at 600 without a test(1) error" \
+  0 "$EVRC" "" "$EVOUT" $'TOA:120\nTOB:600' "$EVERR"
 
 # 4. Missing events.json behind a consolidated hooks.json containing --event:
 #    fails closed on PreToolUse, fails open on Stop or SYG_FAIL_CLOSED_HOOKS=none,

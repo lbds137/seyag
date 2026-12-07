@@ -136,7 +136,7 @@ SYG_ENABLE	user	session	unset	Whitespace- or comma-separated components or hook 
 SYG_EPG_BATCH	internal	guards	unset	Internal env variable enabling NDJSON batch verdict-record mode in env-print-guard.sh for probes and tooling.	-
 SYG_EPG_CWD	internal	guards	unset	Internal env variable passing the payload cwd from env-print-guard.sh to its embedded Python helper.	-
 SYG_EPG_TRUSTED_VARS	user	guards	unset	Space-separated variable names trusted as $VAR prefixes on file-sink redirection targets in env-print-guard.	-
-SYG_EVENT_HOOK_TIMEOUT	user	session	45	Default per-hook timeout in seconds when run.sh --event runs hooks in parallel (overridden per hook by timeout in events.json); keep it below the dispatcher's own harness timeout.	-
+SYG_EVENT_HOOK_TIMEOUT	user	session	45	Default per-hook timeout in seconds (max 600) when run.sh --event runs hooks in parallel (overridden per hook by timeout in events.json); keep it below the dispatcher's own harness timeout.	-
 SYG_EXTRA_USAGE_BUDGET_CMD	user	usage	unset	Shell command printing the extra-usage USD budget as a non-negative decimal for claude-usage.	-
 SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT	user	usage	10	Timeout in seconds (positive integer) for SYG_EXTRA_USAGE_BUDGET_CMD in claude-usage.	-
 SYG_EXTRA_USAGE_BUDGET_USD	user	usage	unset	Static extra-usage budget in USD (non-negative decimal) for claude-usage and statusline.	host
