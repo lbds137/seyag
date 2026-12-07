@@ -2,6 +2,14 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.283 - 2026-12-07
+
+### Bug Fixes
+- **lossy-pipe-guard:** the suite rule's help/version exemption (0.3.282) now applies only when the stage itself names a flag-honouring runner and no `.probe.sh` script, so `x.probe.sh --help | tail` (which runs the whole probe) and a span-carried suite beside `--version` block again (#628 review lows 1-2) (#629)
+
+### Tests
+- **lossy-pipe-guard.probe.sh:** three suite rows: a probe script with `--help` and a span-carried suite with `--version` stay blocked (both red on 0.3.282), and `run-probes.sh --help | head` passes (#629)
+
 ## 0.3.282 - 2026-12-07
 
 ### Bug Fixes

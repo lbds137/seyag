@@ -775,6 +775,9 @@ run 0 "check-suite version read: vitest --version piped to tail" 'vitest --versi
 run 2 "check-suite help control: npx vitest run (no help flag) | head" 'npx vitest run | head -8'
 run 2 "check-suite help control: --help-ish word is not a help flag" 'pytest --helpful-plugin | tail'
 run 2 "check-suite help control: help read does not exempt git push" 'git push --help | head'
+run 2 "check-suite help control: a probe script ignores --help and runs in full" 'bash plugins/x/foo.probe.sh --help | tail -5'
+run 2 "check-suite help control: --version beside a span-carried suite still blocks" 'echo "$(pytest tests/)" --version | head'
+run 0 "check-suite help read: run-probes.sh --help piped to head" 'bash tests/run-probes.sh --help | head'
 # SYG_LOSSY_PIPE_SUITES=0 disables the check-suite family while leaving gh/git on.
 printf '%s' 'bash tests/run-probes.sh -j 4 | tail -30' \
   | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
