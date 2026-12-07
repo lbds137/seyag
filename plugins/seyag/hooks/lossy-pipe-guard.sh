@@ -30,8 +30,11 @@
 #      | tail`) collapses to `bash S` under `strip_quoted` before `SUITE_TARGET`
 #      runs and is missed; bare-target runners (`npm test`, `yarn test`,
 #      `pnpm test`, `make test`) and `nice`/`sudo` prefixes are also not matched.
-#      A stage holding `--help`, `-h` or `--version` is a flag read, not a
-#      run, and stays allowed.
+#      A stage that names a flag-honouring runner (pytest, vitest, jest,
+#      run-probes, cargo test, go test) with `--help`, `-h` or `--version` is a
+#      flag read, not a run, and stays allowed. A `.probe.sh` script runs in
+#      full whatever its arguments, and a suite carried by a substitution span
+#      is not the stage's own read, so neither is exempt.
 #
 #   4. long-job runner run  ×  tail|head|grep|sed|awk (rule name `job`,
 #      toggle SYG_LOSSY_PIPE_JOBS=0 disables the family; default on)
@@ -645,19 +648,35 @@ SUITE_RUNNER = (
     r"|(?:bash|sh|python3?|uv|uvx|npx|pnpm|npm|yarn)(?![-\w=])(?:\s+-+[^-\s]\S*)*(?:\s+(?:run|exec)(?![-\w=]))?"
     r")"
 )
-SUITE_TARGET = re.compile(
-    r"(?i)(?:^|[;&|\n(])\s*(?:" + SUITE_RUNNER + r"\s+)*"
-    r"(?<![-\w])(?:"
+# Runners that answer --help/-h/--version without running tests. A `.probe.sh`
+# script mostly ignores its arguments, so it is a suite target but not one of these.
+_SUITE_FLAG_RUNNERS = (
     r"(?:[A-Za-z0-9._/-]+/)?(?:run-probes(?:\.sh)?|pytest|vitest|jest)"
-    r"|[A-Za-z0-9._/-]*\.probe\.sh"
     r"|cargo\s+test"
     r"|go\s+test"
-    r")(?![-\w])"
 )
+_SUITE_PREFIX = r"(?i)(?:^|[;&|\n(])\s*(?:" + SUITE_RUNNER + r"\s+)*(?<![-\w])(?:"
+SUITE_TARGET = re.compile(
+    _SUITE_PREFIX + _SUITE_FLAG_RUNNERS + r"|[A-Za-z0-9._/-]*\.probe\.sh" + r")(?![-\w])"
+)
+SUITE_FLAG_RUNNER = re.compile(_SUITE_PREFIX + _SUITE_FLAG_RUNNERS + r")(?![-\w])")
+PROBE_SCRIPT = re.compile(r"(?i)(?<![-\w])[A-Za-z0-9._/-]*\.probe\.sh(?![-\w])")
 SUITES_ENABLED = os.environ.get("SYG_LOSSY_PIPE_SUITES", "1") != "0"
 
-# A help or version read of a suite runs no tests (TASK-103).
+# A help or version read of a suite runs no tests (TASK-103). It counts only
+# when the stage itself names a flag-honouring runner and no probe script: a
+# probe script runs in full whatever its arguments, and a suite carried in by a
+# substitution span is not this stage's read.
 SUITE_INFO_READ = re.compile(r"(?<![-\w])(?:--help|-h|--version)(?![-\w=])")
+
+
+def suite_info_read(stage):
+    """True when the stage is a help or version read of a flag-honouring runner."""
+    return (
+        SUITE_INFO_READ.search(stage) is not None
+        and SUITE_FLAG_RUNNER.search(stage) is not None
+        and PROBE_SCRIPT.search(stage) is None
+    )
 
 # Rule 4's targets: a long-job runner's `run` verb (`run NAME [options] --
 # CMD`), anchored at an invocation position like the suite rule so a token in
@@ -761,7 +780,7 @@ def pipeline_block(text, outer=False):
         for i, stage in enumerate(stages[:-1]):
             for target, lossy, name in RULES:
                 hit = target.search(stage) or (outer and SPAN_TARGET_HITS.get(name, False))
-                if hit and name == "suite" and SUITE_INFO_READ.search(stage):
+                if hit and name == "suite" and suite_info_read(stage):
                     continue
                 if hit and any(lossy.match(stage_head(later)) for later in stages[i + 1 :]):
                     return name
