@@ -28,4 +28,6 @@ exemption bar is guardrail against careless deletes, not hostile agents.
   `cp --sym`), `parallel rm` plus the cache-dir heuristic.
 
 Promoted 2026-11-19 (prioritization pass): trigger fired - recursive-rm-guard was touched by PR #335.
+
+2026-12-06 replay measurement (7-day all-slug corpus, 73,061 Bash commands across 1,291 files): 114 total blocks (0.16%), of which 29/114 (25.4%) are session scratch deletes over-blocked because the command uses a single-assignment variable, quotes, or a redirect such as 2>/dev/null (pairs with TASK-2).
 <!-- SECTION:DESCRIPTION:END -->

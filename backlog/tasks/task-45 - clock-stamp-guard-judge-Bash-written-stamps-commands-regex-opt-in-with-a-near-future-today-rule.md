@@ -27,4 +27,6 @@ Mechanism:
 
 Must pass: a stamp at or behind now; `due 11-22 06:30` read on 11-20; `resets Sun 11-22 01:00`; same-day 18:00 read at 14:00; a stamp in an inline code span; a command no regex matches; any call with the commands file missing.
 Must block (via SYG_CLOCK_STAMP_NOW): line-leading `11-20 11:13` at 11:10; mid-line `... ~10:40` at 10:35; mid-line `... 14:40` at 14:33; `11-20 14:45` at 14:39; x-placeholder stamps in a matched Bash command.
+
+2026-12-06 replay measurement (7-day all-slug corpus): Edit 89/20,525 blocked (0.43% across 1,274 files) + Write 4/1,995 blocked (0.20% across 1,273 files) = 93/93 (100% true positives, 0% false positives; every block caught an x-placeholder clock stamp). Bash-written stamps remain unguarded until this task lands.
 <!-- SECTION:DESCRIPTION:END -->
