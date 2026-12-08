@@ -272,14 +272,14 @@ grep -q 'pushes over the cap' <<< "$steps_body" \
 grep -qx '## Next' "$roles/fence.md" && ok "--next created an exact ## Next section" || bad "no exact ## Next: $(grep '^## ' "$roles/fence.md")"
 rm -f "$roles/fence.md" "$fence_arch"
 
-# A dated -archive- copy of a role (a hand-made byte copy named <stem>-archive-YYYY-MM-DD.md, frontmatter and
-# all) is not a second role: --list, --board and --json each count it out. A role whose own name merely
+# An unmarked dated -archive- copy of a role (a hand-made copy named <stem>-archive-YYYY-MM-DD.md whose frontmatter lacks
+# syg_role: true; the marker, not the name, makes a role) is not a second role: --list, --board and --json each count it out. A role whose own name merely
 # contains -archive- (data-archive-owner.md, role Keeper) still lists. Positive control: the same file
 # without -archive- in its name is read as a second role, so the fixture is read at all.
 rd=$(mktemp -d "$home/retired.XXXXXX")
-printf -- '---\nrole: Real\nstatus: "idle"\n---\n\n## Next\n- step\n' > "$rd/real.md"
-cp "$rd/real.md" "$rd/real-retired-archive-2026-01-01.md"
-printf -- '---\nrole: Keeper\nstatus: "idle"\n---\n\n## Next\n- step\n' > "$rd/data-archive-owner.md"
+printf -- '---\nrole: Real\nsyg_role: true\nstatus: "idle"\n---\n\n## Next\n- step\n' > "$rd/real.md"
+grep -v '^syg_role:' "$rd/real.md" > "$rd/real-retired-archive-2026-01-01.md"   # the same file minus the marker
+printf -- '---\nrole: Keeper\nsyg_role: true\nstatus: "idle"\n---\n\n## Next\n- step\n' > "$rd/data-archive-owner.md"
 out=$(SYG_ROLE_DIR="$rd" "$CR" --list)
 [ "$(wc -l <<< "$out")" = 2 ] && grep -qxF $'real\tReal\t\t\t' <<< "$out" && grep -qxF $'data-archive-owner\tKeeper\t\t\t' <<< "$out" \
   && ok "--list: a dated -archive- copy is not a second role; a -archive- role name still lists" || bad "--list archive copy: $out"
@@ -484,6 +484,7 @@ rm "$roles/latin.md"
 cat > "$roles/sec.md" <<'EOF'
 ---
 role: "Sec role"
+syg_role: true
 ---
 
 ## Asks
@@ -515,8 +516,8 @@ rm "$roles/sec.md"
 
 # SYG_ROLE_CONTEXT_CMD: unset -> no context lines and no unavailable line; a stub printing JSON -> a
 # context: line per role; a failing stub -> the unavailable line naming the knob.
-printf -- '---\nrole: "Alpha role"\nstatus: "busy"\n---\n' > "$roles/alpha.md"
-printf -- '---\nrole: "Ctx role"\n---\n' > "$roles/ctx.md"
+printf -- '---\nrole: "Alpha role"\nsyg_role: true\nstatus: "busy"\n---\n' > "$roles/alpha.md"
+printf -- '---\nrole: "Ctx role"\nsyg_role: true\n---\n' > "$roles/ctx.md"
 out=$("$CR" --board)
 ! grep -q 'context' <<< "$out" && grep -q '^Ctx role  (ctx.md' <<< "$out" && ok "context cmd unset: no context lines, no unavailable line" || bad "context unset: $out"
 printf '[{"folder":"ctx","tokens":123456,"flagged":true,"flag_at":100000},{"folder":"ctx","tokens":5000,"flagged":false,"flag_at":100000}]\n' > "$home/ctx.json"
