@@ -655,7 +655,7 @@ CMDEOF
 run_sid 2 "scratch exemption: other session scratch blocks" "$(py_rmw "$FX_SCR/othersid/x.txt")"
 run_sid 2 "scratch exemption: shallow scratchpad blocks" "$(py_rmw "$FX_HARN/x/scratchpad/f.txt")"
 E_EXEMPT=0 run_sid 2 "scratch exemption: knob off blocks" "$(py_rmw "$FX_JOB/tmp/x.txt")"
-E_JOB= run_sid 2 "scratch exemption: no job dir blocks" "$(py_rmw "$FX_JOB/tmp/x.txt")"
+E_JOB='' run_sid 2 "scratch exemption: no job dir blocks" "$(py_rmw "$FX_JOB/tmp/x.txt")"
 # Targets are judged whitespace-stripped, so a literal with a space must not place.
 run_sid 2 "scratch exemption: spaced literal blocks" \
   "python3 -c 'open(\"$FX_SCR/$FX_SID /x.txt\",\"w\").write(open(\"$FX_SCR/$FX_SID /x.txt\").read())'"
