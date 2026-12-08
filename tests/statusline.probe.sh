@@ -241,6 +241,18 @@ for fam in 'Sonnet 5.5|223;120;90|S' 'Mistral Large|255;112;0|M' 'gemini-2.5-pro
     _pipe_out=$(render "{\"context_window\":{\"current_usage\":{\"input_tokens\":1000}},\"model\":{\"display_name\":\"$fname\"},\"cwd\":\"/tmp\"}") \
         && grep -q $'\x1b\\[38;2;'"${frgb}m${fch}" <<<"$_pipe_out" && ok "gradient: $fname opens $frgb" || bad "gradient $fname: missing $frgb"
 done
+# 17c. Under tr_TR the model name folds in the C locale (TASK-374): ${x,,} would turn
+# GEMINI into "gemını", which misses *gemini* and falls to the silver fade.
+# shellcheck source=tests/tr-locale.sh
+. "$REPO/tests/tr-locale.sh"
+if syg_tr_locale "$h/loc"; then
+    _pipe_out=$(export "${SYG_TR_ENV[@]}"; render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GEMINI"},"cwd":"/tmp"}') \
+        && grep -q $'\x1b\\[38;2;140;180;250mG' <<<"$_pipe_out" && ok "gradient under tr_TR: GEMINI opens 140;180;250" || bad "gradient tr_TR GEMINI: missing 140;180;250"
+elif syg_tr_required; then
+    bad "no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale gradient row"
+else
+    echo "SKIP  gradient under tr_TR: no tr_TR locale on this host"
+fi
 
 # 18-20. Seyag-plugin segment: reads the installed registry + the repo
 # manifest (both overridable for hermeticity). Yellow ⬆ ONLY when the
@@ -767,12 +779,15 @@ grep -qF "$plan_label 5h:" <<< "$raw" && ! grep -q 'platform.claude.com' <<< "$o
     && ok "lane: SYG_CREDIT_WHEN mismatch with a non-empty key -> plan lane 'claude.ai'" || bad "lane WHEN mismatch: $out"
 # Under tr_TR the identifier check runs in the C locale (TASK-374): [A-Za-z] leaves out i and I
 # there, so a route variable named with an I never matched and the lane showed as the plan.
-# shellcheck source=tests/tr-locale.sh
-. "$REPO/tests/tr-locale.sh"
+# The base-URL host lowercases in the C locale too: tr leaves I unchanged under tr_TR, so
+# OpenRouter.AI fell to the unknown lane. (tr-locale.sh is sourced at row 17c.)
 if syg_tr_locale "$h/loc"; then
     raw=$(lane "${SYG_TR_ENV[@]}" SYG_CREDIT_WHEN=CI_ROUTE=metered CI_ROUTE=metered); out=$(strip <<< "$raw")
     grep -qF "$anth_label" <<< "$raw" && ! grep -qE '5h:|wk:|claude\.ai 5h' <<< "$out" \
         && ok "lane under tr_TR: SYG_CREDIT_WHEN route variable named with an I matches" || bad "lane WHEN tr_TR: $out"
+    raw=$(lane "${SYG_TR_ENV[@]}" ANTHROPIC_BASE_URL=https://OpenRouter.AI/api/v1 ANTHROPIC_API_KEY=); out=$(strip <<< "$raw")
+    grep -q 'openrouter.ai' <<< "$out" && ! grep -qE 'platform.claude.com|claude.ai|5h:|wk:' <<< "$out" \
+        && ok "lane under tr_TR: base-URL host OpenRouter.AI -> openrouter label" || bad "lane host tr_TR: $out"
 elif syg_tr_required; then
     bad "no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale lane row"
 else

@@ -388,9 +388,11 @@ fi
 # userinfo strip also keeps a credential out of the unknown-lane label.
 # Empty/absent base_url = the Anthropic lane (no override configured); with an
 # ANTHROPIC_API_KEY it is the anthropic-api lane (label + credit, no plan meters).
+# tr runs in the C locale: under tr_TR it leaves I unchanged, so a host spelled
+# with a capital I fell to the unknown lane (TASK-374).
 vendor_host=$(printf '%s' "$base_url" \
     | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#^.*@##; s#:[0-9]*$##' \
-    | tr '[:upper:]' '[:lower:]')
+    | LC_ALL=C tr '[:upper:]' '[:lower:]')
 
 # credit_balance_json: `api-credit statusline --json`, cached so a render does not
 # start python every time. Cache file: line 1 the key (ns mtime and size of the
