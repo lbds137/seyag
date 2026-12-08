@@ -157,6 +157,11 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" pr-body-ref-gate",
             "timeout": 60,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" pr-parity-gate",
+            "timeout": 30
           }
         ]
       },
