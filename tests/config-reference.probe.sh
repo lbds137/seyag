@@ -530,6 +530,14 @@ else
   fail "(live) repo check failed: $(cat "$TMP/err.live")"
 fi
 
+# (live) the host flag already says it: no host knob's description repeats it
+repeats=$(awk -F'\t' '$6 ~ /(^| )host( |$)/ && $5 ~ /[Hh]ost knob/ { print $1 }' "$REPO_ROOT/plugins/seyag/config/knobs.tsv")
+if [ -z "$repeats" ]; then
+  ok "(live) no host knob's description repeats the host flag"
+else
+  fail "(live) host knob descriptions repeat the host flag: $repeats"
+fi
+
 echo ""
 if [ "$FAILURES" -gt 0 ]; then
   echo "FAILED ($FAILURES failure(s))"
