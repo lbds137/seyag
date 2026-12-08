@@ -14,6 +14,8 @@
 #   in-flight cache write, detaching a background cache-warming run on timeout
 #   exit 124; component `security`). With SYG_STABLE_PROMPT=1 (byte-stable
 #   output for prompt-cache lanes) it skips the sweep and prints one fixed line.
+#   When a project `.claude/seyag.toml` (not the user scope or env) turned the
+#   sweep off, one line names that file and the names it set (TASK-379).
 # - compact: adds the post-compaction recovery checklist (the failure class
 #   where re-suggested settings, dropped promises and lost work-stack pointers
 #   keep recurring; component `rules`). Adapted from Tzurot's session-start.sh.
@@ -159,6 +161,29 @@ case "$SOURCE" in
       if [ "$_syg_sec_dep" = 1 ]; then
         TEXT="${TEXT:+$TEXT
 }seyag: SYG_SECURITY_SWEEP and a SYG_SECURITY_SWEEP_REPOS without SYG_ENABLE=security are deprecated; add security to SYG_ENABLE (the old trigger stops working next release)."
+      fi
+    fi
+    # A project file (not the user scope or the environment) turned the sweep off:
+    # recompute with each project-set selection name restored to the user file's
+    # value (lib/config-env.sh exports them); only when that would have run it
+    # is the project file named. Names are checked against the five the loader
+    # records, so an inherited stale value cannot reach `export`.
+    if [ "$_syg_sec_on" = 0 ] && [ -n "${_SYG_CFG_PROJECT_SELECT:-}" ] && [ -n "${_SYG_CFG_PROJECT_SELECT_NAMES:-}" ]; then
+      if (
+        for _syg_n in $_SYG_CFG_PROJECT_SELECT_NAMES; do
+          case $_syg_n in
+            SYG_ENABLE | SYG_DISABLE | SYG_PROFILE | SYG_SECURITY_SWEEP | SYG_SECURITY_SWEEP_REPOS) ;;
+            *) exit 1 ;;
+          esac
+          _syg_uv="_SYG_CFG_USER_$_syg_n"
+          if [ -n "${!_syg_uv+x}" ]; then export "$_syg_n=${!_syg_uv}"; else unset "$_syg_n"; fi
+        done
+        syg_enabled security && exit 0
+        { [ "${SYG_SECURITY_SWEEP:-}" = 1 ] || [ -n "${SYG_SECURITY_SWEEP_REPOS:-}" ]; } \
+          && syg_enabled security --ignore-optin
+      ); then
+        TEXT="${TEXT:+$TEXT
+}Security alerts: not checked: $_SYG_CFG_PROJECT_SELECT turns the security sweep off for this repo (sets ${_SYG_CFG_PROJECT_SELECT_NAMES// /, })."
       fi
     fi
     ;;
