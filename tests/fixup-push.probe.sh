@@ -25,6 +25,9 @@ cat > "$FAKE_BIN/gh" <<'SHIM'
 #!/bin/bash
 set -uo pipefail
 CMD=${1:-}; shift || true
+# GitHub matches --repo OWNER/NAME case-blind; fold in the C locale, since rows run this shim
+# under tr_TR, where ${x,,} would turn the I of WIDGET into a dotless i.
+is_fixture_repo() { local LC_ALL=C; [ "${1,,}" = "github.com/acme/widget" ]; }
 if [ "${FAKE_GH_FAIL:-}" = "$CMD" ]; then
   echo "gh shim: forced failure for $CMD" >&2
   exit 1
@@ -76,7 +79,7 @@ case $CMD in
         shift
       done
       expect_branch=${FAKE_EXPECT_BRANCH:-feat}
-      if [ "$repo_val" != "github.com/acme/widget" ] \
+      if ! is_fixture_repo "$repo_val" \
         || [ "$base_val" != "$expect_branch" ] \
         || [ "$state_val" != "open" ] \
         || [ "$json_val" != "number" ] \
@@ -105,7 +108,7 @@ case $CMD in
     want_q='[.number,.state,.headRefName,.baseRefName,.isCrossRepository,(.headRepositoryOwner.login + "/" + .headRepository.name)]|@tsv'
     expect_branch=${FAKE_EXPECT_BRANCH:-feat}
     if [ "$sub" != "view" ] || [ "$target" != "$expect_branch" ] \
-      || [ "$repo_val" != "github.com/acme/widget" ] \
+      || ! is_fixture_repo "$repo_val" \
       || [ "$json_val" != "$want_json" ] \
       || [ "$q_val" != "$want_q" ]; then
       echo "gh shim: unexpected args: pr $sub $target --repo $repo_val --json $json_val -q $q_val" >&2
@@ -163,6 +166,13 @@ case $CMD in
       exit 64
     fi
     expect_branch=${FAKE_EXPECT_BRANCH:-feat}
+    # The repos/OWNER/NAME part matches case-blind on GitHub; the branch part stays exact.
+    if [[ $endpoint == repos/*/*/* ]]; then
+      api_rest=${endpoint#repos/*/*/}
+      api_repo=${endpoint%"/$api_rest"}
+      api_repo=$(LC_ALL=C; printf '%s' "${api_repo,,}")
+      endpoint="$api_repo/$api_rest"
+    fi
     case $endpoint in
       repos/acme/widget/rules/branches/"$expect_branch")
         if [ "${FAKE_GH_FAIL:-}" = "rules" ]; then
@@ -753,6 +763,34 @@ assert_refusal "o. local-path origin" "origin URL is not a supported host URL" r
 reset_fixture
 export FAKE_NWO="other/widget"
 assert_refusal "p. gh repo does not match origin" "gh repo does not match origin" run_fp
+
+# p2. gh reports the same nwo in capitals, under tr_TR: the case-blind compare folds in
+# the C locale, so ACME/WIDGET still matches acme/widget (TASK-374). Under tr_TR the
+# old ${x,,} turned the I into a dotless i and refused it as a different repo, and the
+# origin-URL and branch-name regexes refused even earlier, because [A-Za-z] leaves out i
+# under tr_TR. The row asserts case 1's full success, so a refusal at any step fails it.
+# shellcheck source=tests/tr-locale.sh
+. "$SCRIPT_DIR/tr-locale.sh"
+if syg_tr_locale "$WORK/loc"; then
+  reset_fixture
+  export FAKE_NWO="ACME/WIDGET"
+  rem_before=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
+  loc_before=$(git -C "$CLONE" rev-parse HEAD)
+  out=$(cd "$CLONE" && env "${SYG_TR_ENV[@]}" PATH="$FAKE_BIN:$PATH" TMPDIR="$WT_TMP" bash "$BIN" 2>&1); rc=$?
+  rem_after=$(git -C "$ORIGIN" rev-parse refs/heads/feat)
+  loc_after=$(git -C "$CLONE" rev-parse HEAD)
+  if [ "$rc" -eq 0 ] \
+    && grep -qxF "fixup-push: pushed feat ${rem_before:0:7}..${loc_after:0:7} (squash), lease ${rem_before:0:7}; local was ${loc_before:0:7}, 0 local-only commit(s) included" <<<"$out" \
+    && [ "$rem_after" = "$loc_after" ] && [ "$rem_after" != "$rem_before" ]; then
+    ok "p2. capitalised nwo pushes under a Turkish locale"
+  else
+    bad "p2. capitalised nwo under tr_TR: rc $rc, remote $rem_before -> $rem_after, local $loc_after (out: $out)"
+  fi
+elif syg_tr_required; then
+  bad "p2. no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale row"
+else
+  echo "skip: p2. no tr_TR locale on this host"
+fi
 
 # q. Only the rules call fails (FAKE_GH_FAIL=rules): refuse "protected or protection is unknown".
 reset_fixture

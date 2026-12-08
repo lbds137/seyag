@@ -1825,6 +1825,22 @@ out=$(CLAUDE_USAGE_WEEK_RESERVE=85 run --posture 2>"$tmp/err"); rc=$?; err=$(cat
 [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$(posture_line "" 85 90 50%)" ] \
     && ok "gates file touching only the stop keeps the env's reserve (85/90)" || bad "gates untouched pair: rc=$rc out=[$out] err=[$err]"
 gates_rm
+# Under tr_TR the KEY=VALUE match runs in the C locale (TASK-374): [A-Z] leaves out I there, so a
+# key with an I (SYG_INFO here; CLAUDE_USAGE_ZAI_WEEK_RESERVE in real files) made the whole file
+# "not KEY=VALUE" and the environment's gates silently applied instead.
+# shellcheck source=tests/tr-locale.sh
+. "$REPO/tests/tr-locale.sh"
+if syg_tr_locale "$tmp/loc"; then
+    gates_print 'CLAUDE_USAGE_WEEK_RESERVE=95' 'SYG_INFO=1'
+    out=$(env "${SYG_TR_ENV[@]}" HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+    [ $rc = 0 ] && [ "$out" = "$(posture_line "" 95 80 50%)" ] && [[ "$err" == *"SYG_INFO ignored: not a gate key"* ]] && [[ "$err" != *"not KEY=VALUE"* ]] \
+        && ok "gates file under tr_TR: a key with an I parses (reserve 95, SYG_INFO skipped as unknown)" || bad "gates file tr_TR: rc=$rc out=[$out] err=[$err]"
+    gates_rm
+elif syg_tr_required; then
+    bad "no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale gates-file row"
+else
+    echo "SKIP  gates file under tr_TR: no tr_TR locale on this host"
+fi
 
 # --ok follows the file: at week 85% the stale env CMD 'echo 75' fails today; the file's echo 95 passes.
 fixture 10 85 0

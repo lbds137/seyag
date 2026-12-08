@@ -765,6 +765,19 @@ grep -qF "$anth_label" <<< "$raw" && ! grep -qE '5h:|wk:|claude\.ai 5h' <<< "$ou
 raw=$(lane SYG_CREDIT_WHEN=MY_ROUTE=metered MY_ROUTE=other ANTHROPIC_API_KEY=sk-probe); out=$(strip <<< "$raw")
 grep -qF "$plan_label 5h:" <<< "$raw" && ! grep -q 'platform.claude.com' <<< "$out" \
     && ok "lane: SYG_CREDIT_WHEN mismatch with a non-empty key -> plan lane 'claude.ai'" || bad "lane WHEN mismatch: $out"
+# Under tr_TR the identifier check runs in the C locale (TASK-374): [A-Za-z] leaves out i and I
+# there, so a route variable named with an I never matched and the lane showed as the plan.
+# shellcheck source=tests/tr-locale.sh
+. "$REPO/tests/tr-locale.sh"
+if syg_tr_locale "$h/loc"; then
+    raw=$(lane "${SYG_TR_ENV[@]}" SYG_CREDIT_WHEN=CI_ROUTE=metered CI_ROUTE=metered); out=$(strip <<< "$raw")
+    grep -qF "$anth_label" <<< "$raw" && ! grep -qE '5h:|wk:|claude\.ai 5h' <<< "$out" \
+        && ok "lane under tr_TR: SYG_CREDIT_WHEN route variable named with an I matches" || bad "lane WHEN tr_TR: $out"
+elif syg_tr_required; then
+    bad "no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale lane row"
+else
+    echo "SKIP  lane under tr_TR: no tr_TR locale on this host"
+fi
 
 # 47. Fleet credit segment on non-API-key lanes (v3.1): needs both vars, a live
 # grant with remaining >= SYG_CREDIT_DUST_FLOOR_USD (default 0.15), and urgency

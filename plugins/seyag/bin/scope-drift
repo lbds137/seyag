@@ -177,6 +177,9 @@ if [ "$has_base" -eq 1 ] && [ "$base_sha" != "$resolved" ]; then
 fi
 
 scope_entries=()
+# fold_lower TEXT: TEXT lowercased into the caller's $lower. Folded in the C locale:
+# under tr_TR, ${x,,} turns I into a dotless i, so "## Files In Scope" never matched.
+fold_lower() { local LC_ALL=C; lower=${1,,}; }
 parse_spec() {
   local file=$1 found=0 in_sec=0 raw line lower rest entry
   if [ ! -f "$file" ] || [ ! -r "$file" ]; then
@@ -186,7 +189,7 @@ parse_spec() {
   while IFS= read -r raw || [ -n "$raw" ]; do
     line=${raw%$'\r'}
     if [ "$in_sec" -eq 0 ]; then
-      lower=${line,,}
+      fold_lower "$line"
       if [[ $lower =~ ^##\ files(\ in\ scope)?[[:space:]]*$ ]]; then
         found=1
         in_sec=1

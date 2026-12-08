@@ -128,8 +128,27 @@ _syg_cfg_in_project_secure() {
 # _syg_cfg_valid_path <path>: every dot-separated component is [A-Za-z0-9_-]+
 # and non-empty (the accepted bare-key charset; rejects empty, leading/trailing
 # dot, and bad chars such as a stray space or quote in one O(n) match).
+# Matched in the C locale: under tr_TR the range [A-Za-z] leaves out i, so every
+# key with an i in it was refused as malformed.
 _syg_cfg_valid_path() {
+  local LC_ALL=C
   [[ $1 =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$ ]]
+}
+
+# _syg_cfg_number_form <token>: an unquoted number-like token (5min, 0x1f, 1e3),
+# matched in the C locale for the same reason as _syg_cfg_valid_path.
+_syg_cfg_number_form() {
+  local LC_ALL=C
+  [[ $1 =~ ^[+-]?[0-9][0-9a-zA-Z_.+-]*$ ]]
+}
+
+# _syg_cfg_env_name <path>: the env name for a validated key path into $name:
+# uppercased, '.' -> '_'. Folded in the C locale: under tr_TR, ${x^^} turns i
+# into a dotted capital I, which no knob name matches.
+_syg_cfg_env_name() {
+  local LC_ALL=C
+  name=${1//./_}
+  name=${name^^}
 }
 
 # _syg_cfg_disp <text>: sanitize name text for stderr warnings into $disp —
@@ -261,7 +280,7 @@ _syg_cfg_parse_value() {
         *)
           if [[ $tok =~ ^-?[0-9]+$ ]] || [[ $tok =~ ^-?[0-9]+\.[0-9]+$ ]]; then
             _SYG_CFG_VAL=$tok
-          elif [[ $tok =~ ^[+-]?[0-9][0-9a-zA-Z_.+-]*$ ]]; then
+          elif _syg_cfg_number_form "$tok"; then
             echo "seyag config: $file: line $n: $key: unsupported value: number form not supported (use plain digits or a quoted string)" >&2
             return 1
           else
@@ -354,8 +373,7 @@ _syg_cfg_parse_file() {
     fi
     # Env name: the whole path (section + dotted key) uppercased, '.' -> '_'.
     path="$secpath${secpath:+.}$key"
-    name=${path//./_}
-    name=${name^^}
+    _syg_cfg_env_name "$path"
     if _syg_cfg_is_harness "$name"; then
       if [ "$foreign" != 0 ]; then
         echo "seyag config: $file: line $n: unknown key (not a settable seyag knob; see docs/config.md)" >&2

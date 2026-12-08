@@ -21,7 +21,10 @@ if [ "${SYG_CREDIT_FORCE:-}" != 1 ]; then
   if [ -n "${SYG_CREDIT_WHEN:-}" ]; then
     [[ "$SYG_CREDIT_WHEN" == *=* ]] || exit 0
     cw_name=${SYG_CREDIT_WHEN%%=*} cw_value=${SYG_CREDIT_WHEN#*=}
-    [[ "$cw_name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || exit 0
+    # In the C locale: under tr_TR the ranges leave out i and I, so a route variable named with
+    # an I never matched and the ledger silently skipped a metered session (TASK-374).
+    is_ident() { local LC_ALL=C; [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
+    is_ident "$cw_name" || exit 0
     [ -n "${!cw_name+x}" ] && [ "${!cw_name-}" = "$cw_value" ] || exit 0
   else
     [ -n "${ANTHROPIC_API_KEY:-}" ] || exit 0
