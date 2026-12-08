@@ -361,6 +361,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `PR_CI_WAIT_PRIME_TIMEOUT_S` | `bin/pr-ci-wait` | Probe seam: seconds pr-ci-wait lets the merge-gate priming child run before killing its process group. |
 | `PR_CI_WAIT_QUIET_S` | `bin/pr-ci-wait` | Quiet-window duration in seconds with an unchanged, all-completed run set required to settle pr-ci-wait when SYG_CI_ANCHOR is unset. |
 | `PR_CI_WAIT_SETTLE_S` | `bin/pr-ci-wait` | Pause in seconds after gh pr checks --watch finishes and before pr-ci-wait prints CI_COMPLETE (only when CI is releasable). |
+| `PR_CI_WAIT_STUCK_QUEUED_S` | `bin/pr-ci-wait` | Seconds a run may sit queued with zero jobs before pr-ci-wait warns once for that run (warn only; the wait goes on). |
 | `RAILWAY_OPS_CLI` | `bin/railway-ops` | Test seam overriding the railway CLI binary path in railway-ops. |
 | `RAILWAY_OPS_ENDPOINT` | `bin/railway-ops` | Test seam overriding the Railway GraphQL endpoint URL in railway-ops. |
 | `SECURITY_SWEEP_GH` | `bin/security-sweep` | Test seam overriding the gh binary path in security-sweep. |

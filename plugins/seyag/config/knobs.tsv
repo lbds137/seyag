@@ -51,6 +51,7 @@ PR_CI_WAIT_POLL_S	internal	pr	30	Interval in seconds between workflow-run polls 
 PR_CI_WAIT_PRIME_TIMEOUT_S	internal	pr	60	Probe seam: seconds pr-ci-wait lets the merge-gate priming child run before killing its process group.	-
 PR_CI_WAIT_QUIET_S	internal	pr	90	Quiet-window duration in seconds with an unchanged, all-completed run set required to settle pr-ci-wait when SYG_CI_ANCHOR is unset.	-
 PR_CI_WAIT_SETTLE_S	internal	pr	5	Pause in seconds after gh pr checks --watch finishes and before pr-ci-wait prints CI_COMPLETE (only when CI is releasable).	-
+PR_CI_WAIT_STUCK_QUEUED_S	internal	pr	900	Seconds a run may sit queued with zero jobs before pr-ci-wait warns once for that run (warn only; the wait goes on).	-
 RAILWAY_OPS_CLI	internal	misc	railway	Test seam overriding the railway CLI binary path in railway-ops.	-
 RAILWAY_OPS_ENDPOINT	internal	misc	https://backboard.railway.app/graphql/v2	Test seam overriding the Railway GraphQL endpoint URL in railway-ops.	-
 SECURITY_SWEEP_GH	internal	misc	gh	Test seam overriding the gh binary path in security-sweep.	-

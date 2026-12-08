@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.304 - 2026-12-08
+
+### Bug Fixes
+- **pr-ci-wait:** a startup failure or zero-job failure no longer ends the wait when a newer run of the same workflow for the same event exists for the commit; only the newest run per workflow and event counts. A run queued with no jobs past `PR_CI_WAIT_STUCK_QUEUED_S` (default 900 s) now warns once, and the startup-failure hint names `gh pr update-branch --rebase` as the way to get a fresh run (TASK-372) (#651)
+
 ## 0.3.303 - 2026-12-08
 
 ### Bug Fixes
