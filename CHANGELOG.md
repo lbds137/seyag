@@ -2,6 +2,17 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.295 - 2026-12-08
+
+### Breaking Changes
+- **components:** the `security` component is opt-in and is the only switch for the SessionStart security-alert line: `SYG_ENABLE=security` turns it on, and `SYG_SECURITY_SWEEP_REPOS` now only scopes which repos it checks. A new `@optin` line in `hooks/components.tsv` keeps a component listed in `full` off until `SYG_ENABLE` names it; `SYG_DISABLE` and headless-off still win. `SYG_SECURITY_SWEEP=1`, or `SYG_SECURITY_SWEEP_REPOS` set without `SYG_ENABLE=security`, still runs the sweep for this release and prints a deprecation line; the next release removes that path (TASK-375) (TASK-369)
+
+### Chores
+- **docs:** README's claude-usage, zai-usage and mem-pressure-log rows mark their now-internal settings as internal, read from the environment only (#641 review)
+
+### Tests
+- **run.probe.sh / hook-wiring.probe.sh / session-start.probe.sh:** the resolver keeps an `@optin` component off until `SYG_ENABLE` names it, with `SYG_DISABLE` winning; every `@optin` component must be in `full`; the security line runs on `SYG_ENABLE=security`, warns on each legacy trigger, and stays off under `SYG_DISABLE=security` and headless (TASK-369)
+
 ## 0.3.294 - 2026-12-08
 
 ### Breaking Changes
