@@ -3,10 +3,10 @@ id: TASK-372
 title: >-
   pr-ci-wait: a startup_failure run superseded by a newer run of the same
   workflow on the same SHA still trips CI_GATE_STARTUP_FAILURE
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-07T20:05:00Z'
-updated_date: '2026-12-08T18:03:00Z'
+updated_date: '2026-12-08T18:49:00Z'
 labels:
   - pr-ci-wait
   - ci
@@ -30,4 +30,6 @@ Same outage, second symptom (PR #636, merged 62736c4c): a CodeQL default-setup r
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-08: pr-ci-wait half shipped in #651 (0.3.304); #651 review lows 1-7 follow up in unit t372c (workflow_id+event key, skipped runs never supersede, stuck-lookup memo, hint wording). Still open: the review workflow's timeout message (.github/workflows/claude-code-review.yml, around line 260) should name the fresh-run fallback (push a commit; gh pr update-branch --rebase when the base moved). It changes the review workflow, so it ships as its own hand-merged PR.
+
+2026-12-08: review-workflow half shipped in this PR (0.3.307): the automerge 40-minute timeout message names the fresh-run fallback (push a commit; gh pr update-branch --rebase when the base moved). pr-ci-wait half: #651 (0.3.304) + #653 (0.3.306).
 <!-- SECTION:NOTES:END -->

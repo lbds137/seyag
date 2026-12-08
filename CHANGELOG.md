@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.307 - 2026-12-08
+
+### Bug Fixes
+- **review-workflow:** when the automerge job gives up after 40 minutes, its message now names the fresh-run fallback for a run stuck queued with no jobs, which may not be cancellable or rerunnable: push a commit, or run `gh pr update-branch --rebase` when the base branch has moved, to start fresh runs on a new head SHA (TASK-372) (#654)
+
 ## 0.3.306 - 2026-12-08
 
 ### Bug Fixes
