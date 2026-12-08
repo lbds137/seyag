@@ -9,9 +9,13 @@ import sys
 from pathlib import Path
 
 # Add any new environment variable prefix or exact name scanned in plugins/ here.
-# Not scanned: variables that the Claude Code harness, gh, the shell or XDG define and
-# seyag only reads (CLAUDE_PROJECT_DIR, CLAUDE_PLUGIN_ROOT, CLAUDE_JOB_DIR, CLAUDE_CODE_*,
-# ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY, GH_*, XDG_*, HOME). The exact
+# Not scanned: variables that the Claude Code or Antigravity harness, git, gh, the shell or XDG
+# define and seyag only reads (CLAUDE_PROJECT_DIR, CLAUDE_PLUGIN_ROOT, CLAUDE_JOB_DIR, CLAUDE_CODE_*,
+# CLAUDE_PID, ANTIGRAVITY_APP_DATA_DIR, ANTIGRAVITY_CONVERSATION_ID, ANTHROPIC_BASE_URL,
+# ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY, GIT_COMMON_DIR, GIT_CONFIG_GLOBAL, GH_*, XDG_*, CDPATH,
+# HOME), and helper plumbing a hook sets on the same command line that starts its helper (CWD,
+# PT_STATE, LIVE_ROOTS, HT_TRANSCRIPT). Any other environment read in plugins/ uses a prefix below,
+# never a generic name such as ROOT. The exact
 # names above that come from those systems are listed because seyag honours them as overrides.
 # A name must appear literally somewhere in a scanned file; a name built at runtime ("SYG_ALLOW_$x", prefix + k) needs a literal mention (a comment is enough) or it escapes the parity check.
 SCAN_PREFIXES = (

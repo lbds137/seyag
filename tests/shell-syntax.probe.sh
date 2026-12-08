@@ -42,9 +42,13 @@ if check_python "$TMP/broken.py" >/dev/null; then bad "control: broken python fi
 mkdir -p "$TMP/root/plugins/seyag/bin" "$TMP/root/plugins/seyag/hooks" "$TMP/root/tests"
 printf '#!/bin/bash\nfi\n' > "$TMP/root/plugins/seyag/bin/shtool"
 printf '#!/usr/bin/env python3\ndef f(:\n' > "$TMP/root/plugins/seyag/bin/pytool"
-_pipe_out=$(ROOT="$TMP/root" bash "$REPO/tests/shell-files.sh") && grep -qx 'plugins/seyag/bin/shtool' <<<"$_pipe_out" \
+_pipe_out=$(SYG_SHELL_FILES_ROOT="$TMP/root" bash "$REPO/tests/shell-files.sh") && grep -qx 'plugins/seyag/bin/shtool' <<<"$_pipe_out" \
   && ok "control: shell-shebang bin file enumerated" || bad "control: shell-shebang bin file not enumerated"
-_pipe_out=$(ROOT="$TMP/root" bash "$REPO/tests/shell-files.sh" --python) && grep -qx 'plugins/seyag/bin/pytool' <<<"$_pipe_out" \
+_pipe_out=$(SYG_SHELL_FILES_ROOT="$TMP/root" bash "$REPO/tests/shell-files.sh" --python) && grep -qx 'plugins/seyag/bin/pytool' <<<"$_pipe_out" \
   && ok "control: python-shebang bin file enumerated" || bad "control: python-shebang bin file not enumerated"
+# A generic ROOT in the caller's environment must not move the enumerated root.
+_pipe_out=$(ROOT="$TMP/root" bash "$REPO/tests/shell-files.sh") && ! grep -qx 'plugins/seyag/bin/shtool' <<<"$_pipe_out" \
+  && grep -qx 'tests/shell-files.sh' <<<"$_pipe_out" \
+  && ok "stray ROOT ignored: the repo's own files enumerated" || bad "stray ROOT moved the enumerated root"
 
 [ "$fail" -eq 0 ]
