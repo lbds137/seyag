@@ -58,7 +58,7 @@ CFG_ENV=(env
   -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_ENTRYPOINT -u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN
   -u ANTHROPIC_API_KEY -u CC_ROUTE_PRESET -u CLAUDE_USAGE_MODEL -u CLAUDE_USAGE_TTL -u CLAUDE_USAGE_WEEK_STOP
   -u CLAUDE_USAGE_WEEK_RESERVE_CMD -u CLAUDE_USAGE_EXTRA_OK -u CLAUDE_USAGE_ZAI_WEEK_RESERVE
-  -u SYG_ENABLE -u SYG_LAUNCH_RECORD_DIR -u SYG_CLASSIFIER_LEDGER -u SYG_ROLE_PREAMBLE_FILE -u SYG_OWNER_NAME
+  -u SYG_STABLE_PROMPT -u SYG_ENABLE -u SYG_LAUNCH_RECORD_DIR -u SYG_CLASSIFIER_LEDGER -u SYG_ROLE_PREAMBLE_FILE -u SYG_OWNER_NAME
   -u SYG_MEM_GATE_MIN_MB -u SYG_RESOURCE_PROFILE -u SYG_MAX_PARALLEL -u SYG_RESOURCE_JOB_MB -u SYG_RESOURCE_CPU_PSI_MAX
   HOME="$TMP/home" SYG_TEST_PLUGIN_DIR="$PLUGIN")
 
@@ -677,6 +677,28 @@ if [ "$OUT_P2B" = "SYG_FAIL_CLOSED_HOOKS=UNSET" ] \
   ok "(p2b) SYG_FAIL_CLOSED_HOOKS refused from project scope (host knob) and allowed from user scope"
 else
   fail "(p2b) SYG_FAIL_CLOSED_HOOKS host refusal: proj=($OUT_P2B / $(cat "$TMP/err.p2b")) user=($OUT_P2BU / $(cat "$TMP/err.p2bu"))"
+fi
+
+# (p2c) SYG_STABLE_PROMPT is host-flagged: a launcher sets it per lane, so a
+# project file cannot, while the environment and user config.toml can.
+PP2C="$TMP/proj-p2c"
+mkdir -p "$PP2C/.claude"
+printf 'syg_stable_prompt = "1"\n' >"$PP2C/.claude/seyag.toml"
+OUT_P2C=$("${CFG_ENV[@]}" XDG_CONFIG_HOME="$TMP/no-xdg" CLAUDE_PROJECT_DIR="$PP2C" \
+  bash "$TMP/report" "$LIB" SYG_STABLE_PROMPT 2>"$TMP/err.p2c")
+WANT_ERR_P2C="seyag config: $PP2C/.claude/seyag.toml: line 1: 'SYG_STABLE_PROMPT' cannot be set from project scope (host knob)"
+UP2C="$TMP/xdg-p2c"
+mkdir -p "$UP2C/seyag"
+printf 'syg_stable_prompt = "1"\n' >"$UP2C/seyag/config.toml"
+OUT_P2CU=$("${CFG_ENV[@]}" XDG_CONFIG_HOME="$UP2C" CLAUDE_PROJECT_DIR="$TMP/proj-none" \
+  bash "$TMP/report" "$LIB" SYG_STABLE_PROMPT 2>"$TMP/err.p2cu")
+if [ "$OUT_P2C" = "SYG_STABLE_PROMPT=UNSET" ] \
+  && [ "$(cat "$TMP/err.p2c")" = "$WANT_ERR_P2C" ] \
+  && [ "$OUT_P2CU" = "SYG_STABLE_PROMPT=[1]" ] \
+  && [ ! -s "$TMP/err.p2cu" ]; then
+  ok "(p2c) SYG_STABLE_PROMPT refused from project scope (host knob) and allowed from user scope"
+else
+  fail "(p2c) SYG_STABLE_PROMPT host refusal: proj=($OUT_P2C / $(cat "$TMP/err.p2c")) user=($OUT_P2CU / $(cat "$TMP/err.p2cu"))"
 fi
 
 # (q) envonly refusal: refused from both user and project files with the exact warning.
