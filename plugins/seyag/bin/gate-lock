@@ -34,7 +34,7 @@ _syg_cfg_load() {
   _self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
   _root=${_self%/*/*}
   [[ $_self == /*/*/* ]] && [ -r "$_root/hooks/lib/config-env.sh" ] || return 0
-  for _k in SYG_GATE_LOCK_FILE SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_GATE_LOCK_REPORT_S SYG_GATE_LOCK_HOLD_CAP_S SYG_GATE_LOCK_MEM_WAIT_S SYG_GATE_LOCK_LABEL SYG_MEM_GATE_MIN_MB; do
+  for _k in SYG_GATE_LOCK_FILE SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_GATE_LOCK_MEM_WAIT_S SYG_GATE_LOCK_LABEL SYG_MEM_GATE_MIN_MB; do
     [ -z "${!_k+x}" ] && _need+=("$_k")
   done
   [[ $- == *a* ]] && { _ae=1; set +a; }

@@ -128,6 +128,37 @@ else
   fail "(a8) excluded name leaked into docs/config.md"
 fi
 
+# (a10) The Exception sentence's env-read SYG_ALLOW_* list: one name takes the
+# singular grammar, three take the Oxford-comma list, and a user SYG_ALLOW_* row
+# without the envonly flag stays out of it.
+A10="$TMP/a10"
+mkdir -p "$A10/plugins/seyag/hooks" "$A10/plugins/seyag/config"
+a10_gen() { # $1 = space-separated envonly names; the function also writes SYG_ALLOW_PLAIN as a plain user row
+  local n
+  { echo '#!/usr/bin/env bash'
+    for n in $1 SYG_ALLOW_PLAIN; do echo "x=\"\${$n:-}\""; done
+  } >"$A10/plugins/seyag/hooks/allow.sh"
+  { printf '# Format: name\tscope\tgroup\tdefault\tdescription\tflags\n'
+    for n in $1; do printf '%s\tuser\tguards\tunset\tBypass %s. Environment only (not config.toml).\tenvonly\n' "$n" "$n"; done
+    printf 'SYG_ALLOW_PLAIN\tuser\tguards\tunset\tSettable bypass.\t-\n'
+  } >"$A10/plugins/seyag/config/knobs.tsv"
+  python3 "$SCRIPT" --root "$A10" --write 2>"$TMP/err.a10"
+}
+a10_gen "SYG_ALLOW_ONE"
+if grep -qF '`SYG_ALLOW_ONE` is also read from the environment (environment only: no config file can set it), so it stays in the guards table.' "$A10/docs/config.md" \
+  && ! grep -qF '`SYG_ALLOW_PLAIN` is also' "$A10/docs/config.md" && ! grep -qF ', `SYG_ALLOW_PLAIN`' "$A10/docs/config.md"; then
+  ok "(a10a) one envonly SYG_ALLOW_* name takes the singular Exception sentence"
+else
+  fail "(a10a) singular Exception sentence: $(grep -F 'Exception:' "$A10/docs/config.md" 2>/dev/null) $(cat "$TMP/err.a10")"
+fi
+a10_gen "SYG_ALLOW_CAT SYG_ALLOW_ANT SYG_ALLOW_BEE"
+if grep -qF '`SYG_ALLOW_ANT`, `SYG_ALLOW_BEE`, and `SYG_ALLOW_CAT` are also read from the environment (environment only: no config file can set them), so they stay in the guards table.' "$A10/docs/config.md" \
+  && ! grep -qF '`SYG_ALLOW_PLAIN` are also' "$A10/docs/config.md" && ! grep -qF 'and `SYG_ALLOW_PLAIN`' "$A10/docs/config.md"; then
+  ok "(a10b) three envonly SYG_ALLOW_* names take the sorted Oxford-comma list"
+else
+  fail "(a10b) three-name Exception sentence: $(grep -F 'Exception:' "$A10/docs/config.md" 2>/dev/null) $(cat "$TMP/err.a10")"
+fi
+
 # (b) Undocumented name in code -> --check fails naming variable and reader file.
 echo 'undoc="${SYG_UNDOCUMENTED:-}"' >>"$TMP/plugins/seyag/hooks/sample.sh"
 if python3 "$SCRIPT" --root "$TMP" --check 2>"$TMP/err.b"; then

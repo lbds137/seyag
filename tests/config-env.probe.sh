@@ -727,6 +727,29 @@ for pair in "syg_allow_live_checkout:SYG_ALLOW_LIVE_CHECKOUT" "syg_allow_quoted_
   fi
 done
 
+# (q3) claude-usage's two helper timeouts are internal: a project or user config key for either warns as unknown and stays unset.
+for pair in "syg_extra_usage_budget_cmd_timeout:SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT" "claude_usage_cmd_timeout:CLAUDE_USAGE_CMD_TIMEOUT"; do
+  k_toml=${pair%%:*}
+  k_env=${pair#*:}
+  PQ3="$TMP/proj-q3-$k_toml"
+  UQ3="$TMP/xdg-q3-$k_toml"
+  mkdir -p "$PQ3/.claude" "$UQ3/seyag"
+  printf '%s = 99999\n' "$k_toml" >"$PQ3/.claude/seyag.toml"
+  printf '%s = 99999\n' "$k_toml" >"$UQ3/seyag/config.toml"
+  OUT_Q3=$("${CFG_ENV[@]}" XDG_CONFIG_HOME="$TMP/no-xdg" CLAUDE_PROJECT_DIR="$PQ3" \
+    bash "$TMP/report" "$LIB" "$k_env" 2>"$TMP/err.q3.$k_toml")
+  OUT_Q3U=$("${CFG_ENV[@]}" XDG_CONFIG_HOME="$UQ3" CLAUDE_PROJECT_DIR="$TMP/proj-none" \
+    bash "$TMP/report" "$LIB" "$k_env" 2>"$TMP/err.q3u.$k_toml")
+  WANT_ERR_Q3="seyag config: $PQ3/.claude/seyag.toml: line 1: unknown key '$k_toml' (not a settable seyag knob; see docs/config.md)"
+  WANT_ERR_Q3U="seyag config: $UQ3/seyag/config.toml: line 1: unknown key '$k_toml' (not a settable seyag knob; see docs/config.md)"
+  if [ "$OUT_Q3" = "${k_env}=UNSET" ] && [ "$(cat "$TMP/err.q3.$k_toml")" = "$WANT_ERR_Q3" ] \
+    && [ "$OUT_Q3U" = "${k_env}=UNSET" ] && [ "$(cat "$TMP/err.q3u.$k_toml")" = "$WANT_ERR_Q3U" ]; then
+    ok "(q3) $k_env is internal: refused from project and user config.toml"
+  else
+    fail "(q3) $k_env internal refusal: proj out='$OUT_Q3' err='$(cat "$TMP/err.q3.$k_toml")' user out='$OUT_Q3U' err='$(cat "$TMP/err.q3u.$k_toml")' (want '$WANT_ERR_Q3' / '$WANT_ERR_Q3U')"
+  fi
+done
+
 # (r) knobs.tsv flags coverage pins (r1 heuristic + allowlist, r2 envonly parity,
 # r3 required-list pin).
 # Explicit r1 allowlist with one-line reasons:
@@ -750,13 +773,12 @@ done
 #   SYG_DRIVER_RETIRE_TRASH_CMD   — _CMD knob ("path" names the clone argument it receives)
 #   SYG_DRIVER_RETIRE_ARCHIVE_EXTRA_CMD — _CMD knob ("folder" names an argument it receives)
 #   SYG_DRIVER_RETIRE_REGENERABLE — basename globs ("path" names what they match), not a machine path
-#   SYG_STATE_MAX_DAYS            — a day count ("state files" names what ages out)
 #   SYG_TEST_TIERS_PACKAGE_DIRS   — repo-relative dir names, per-repo (not a machine path)
 #   SYG_CARRIED_LOWS_FILE         — repo-relative path, per-repo, announce-only (hook rejects / and ..)
 #   CLAUDE_USAGE_PRE_TAP_BURN_LANE — a lane token ("gates file" names the source that can set the pair)
 #   SYG_DOC_LINT_EXCLUDES         — repo-relative globs, not a machine path; env-only knob
 #   SYG_DOC_LINT_MEMORY_EXCLUDES  — repo-relative globs, not a machine path; env-only knob
-R1_ALLOWLIST=" ZAI_AUTH_TOKEN SYG_HANDOFF_PATHS SYG_LEDGER_PATH_RE SYG_DISPATCH_SPEC_RE SYG_DISPATCH_SRC_RE SYG_HANDOFF_SECTIONS SYG_LAUNCH_RECORD_ENV SYG_NEEDS_OWNER_SECTION SYG_IN_PERSON_SECTION SYG_ROUTE_MARKER_FIELD SYG_CONFIG SYG_EPG_TRUSTED_VARS SYG_HANDOFF_CMDS SYG_ROLE_CONTEXT_CMD SYG_ROLE_CONTEXT_LINE SYG_SCRATCH_RM_EXEMPT SYG_SESSION_CONTEXT_EXTRA_CMD SYG_STATE_MAX_DAYS SYG_TEST_TIERS_PACKAGE_DIRS SYG_CARRIED_LOWS_FILE SYG_DRIVER_RETIRE_TRASH_CMD SYG_DRIVER_RETIRE_ARCHIVE_EXTRA_CMD SYG_DRIVER_RETIRE_REGENERABLE CLAUDE_USAGE_PRE_TAP_BURN_LANE SYG_DOC_LINT_EXCLUDES SYG_DOC_LINT_MEMORY_EXCLUDES "
+R1_ALLOWLIST=" ZAI_AUTH_TOKEN SYG_HANDOFF_PATHS SYG_LEDGER_PATH_RE SYG_DISPATCH_SPEC_RE SYG_DISPATCH_SRC_RE SYG_HANDOFF_SECTIONS SYG_LAUNCH_RECORD_ENV SYG_NEEDS_OWNER_SECTION SYG_IN_PERSON_SECTION SYG_ROUTE_MARKER_FIELD SYG_CONFIG SYG_EPG_TRUSTED_VARS SYG_HANDOFF_CMDS SYG_ROLE_CONTEXT_CMD SYG_ROLE_CONTEXT_LINE SYG_SCRATCH_RM_EXEMPT SYG_SESSION_CONTEXT_EXTRA_CMD SYG_TEST_TIERS_PACKAGE_DIRS SYG_CARRIED_LOWS_FILE SYG_DRIVER_RETIRE_TRASH_CMD SYG_DRIVER_RETIRE_ARCHIVE_EXTRA_CMD SYG_DRIVER_RETIRE_REGENERABLE CLAUDE_USAGE_PRE_TAP_BURN_LANE SYG_DOC_LINT_EXCLUDES SYG_DOC_LINT_MEMORY_EXCLUDES "
 R1_BAD=$(awk -F'\t' -v allow="$R1_ALLOWLIST" '
   $2 == "user" && tolower($5) ~ /(^|[^a-z0-9_])(dir|directory|file|path|glob|folder)s?([^a-z0-9_]|$)/ {
     has_path = ((" " $6 " ") ~ / path /)
@@ -782,7 +804,7 @@ R3_BAD=$(awk -F'\t' -v req="$R3_REQ" '
   END { for (k in need) print "missing-r3:" k }
 ' "$KNOBS")
 # The gate-side worker-profile knobs are internal (worker-sandbox sets them), so their worker-side names carry the host flag instead.
-R4_REQ="SYG_MEM_GATE_MIN_MB SYG_RESOURCE_PROFILE SYG_MAX_PARALLEL SYG_RESOURCE_JOB_MB SYG_RESOURCE_CPU_PSI_MAX SYG_GATE_SANDBOX_ENV SYG_WORKER_SANDBOX_ENV SYG_WORKER_SANDBOX_TREE SYG_WORKER_SANDBOX_WALL SYG_EXTRA_USAGE_BUDGET_USD SYG_FAIL_CLOSED_HOOKS SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_MEM_PRESSURE_MAX_BYTES SYG_SHELLCHECK_CHUNK SYG_SHELLCHECK_PEAK_MB"
+R4_REQ="SYG_MEM_GATE_MIN_MB SYG_RESOURCE_PROFILE SYG_MAX_PARALLEL SYG_RESOURCE_JOB_MB SYG_RESOURCE_CPU_PSI_MAX SYG_GATE_SANDBOX_ENV SYG_WORKER_SANDBOX_ENV SYG_WORKER_SANDBOX_TREE SYG_WORKER_SANDBOX_WALL SYG_EXTRA_USAGE_BUDGET_USD SYG_FAIL_CLOSED_HOOKS SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_SHELLCHECK_CHUNK SYG_SHELLCHECK_PEAK_MB"
 R4_BAD=$(awk -F'\t' -v req="$R4_REQ" '
   BEGIN { n = split(req, arr, " "); for (i = 1; i <= n; i++) need[arr[i]] = 1 }
   !/^#/ && NF > 0 && (" " $6 " ") ~ / host / {
@@ -1327,7 +1349,7 @@ for bn in "${CFG5[@]}"; do
     && [ "$gn" = '  _syg_cfg_load' ] \
     || X_BAD="$X_BAD $bn: no SYG_CONFIG gate calling _syg_cfg_load"
   case "$bn" in
-    gate-lock)       x_exp='SYG_GATE_LOCK_FILE SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_GATE_LOCK_REPORT_S SYG_GATE_LOCK_HOLD_CAP_S SYG_GATE_LOCK_MEM_WAIT_S SYG_GATE_LOCK_LABEL SYG_MEM_GATE_MIN_MB' ;;
+    gate-lock)       x_exp='SYG_GATE_LOCK_FILE SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_GATE_LOCK_MEM_WAIT_S SYG_GATE_LOCK_LABEL SYG_MEM_GATE_MIN_MB' ;;
     gate-sandbox)    x_exp='SYG_GATE_LOCK_FILE SYG_GATE_SANDBOX_ENV SYG_GATE_SANDBOX_PATH SYG_GATE_SANDBOX_REPO SYG_GATE_SANDBOX_RO_BINDS SYG_GATE_SANDBOX_TOOLCHAIN' ;;
     worker-sandbox)  x_exp='SYG_WORKER_SANDBOX_SCRATCH SYG_WORKER_SANDBOX_REPO SYG_GATE_SANDBOX_REPO SYG_WORKER_SANDBOX_RO_BINDS SYG_WORKER_SANDBOX_TREE SYG_WORKER_SANDBOX_ENV SYG_WORKER_SANDBOX_WALL SYG_WORKER_SANDBOX_PATH' ;;
     long-job)        x_exp='SYG_LONG_JOB_STATE_DIR SYG_LONG_JOB_UNIT_PREFIX SYG_GATE_LOCK_FILE' ;;

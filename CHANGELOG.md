@@ -2,6 +2,15 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.294 - 2026-12-08
+
+### Breaking Changes
+- **config:** seventeen timing and size settings that only tune a tool's mechanics are internal names: `PR_CI_WAIT_GRACE_S`, `_HEARTBEAT_S`, `_POLL_S`, `_QUIET_S`, `_SETTLE_S`; `CLAUDE_USAGE_CMD_TIMEOUT`, `CLAUDE_USAGE_GATE_MAX_AGE`, `SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT`, `ZAI_USAGE_KEYS_KILL_S`; `SYG_KEYS_RETRY_S`, `_STALL_S`, `_TIMEOUT_S`; `SYG_GATE_LOCK_HOLD_CAP_S`, `_REPORT_S`; `SYG_PR_MONITOR_GH_TIMEOUT`, `SYG_MEM_PRESSURE_MAX_BYTES`, `SYG_STATE_MAX_DAYS`. Each tool still reads them from the environment, but a `config.toml` or project `.claude/seyag.toml` key for one now warns as unknown and is ignored, and they move to the internal table of `docs/config.md`. Settings a slow host may need to raise (`PR_CI_WAIT_MAX_S`, `SYG_EVENT_HOOK_TIMEOUT`, `SYG_HOOK_GIT_TIMEOUT_SECONDS`, `SYG_GATE_LOCK_MEM_WAIT_S`, the shellcheck chunk and peak) stay settable. This also closes a project file's route to stretching the extra-usage budget command's timeout (TASK-284) (TASK-369) (#641)
+
+### Tests
+- **config-env.probe.sh / gate-lock.probe.sh:** both claude-usage helper timeouts are refused from a project file and a user file as unknown keys; gate-lock's config non-leak case uses a still-loadable knob (`SYG_GATE_LOCK_MEM_WAIT_S`) in place of the now-internal report interval (TASK-369) (#641)
+- **config-reference.probe.sh:** fixtures for the one-name and three-name forms of the generated "Exception" sentence, with a settable `SYG_ALLOW_*` row kept out of it (#640 review) (#641)
+
 ## 0.3.293 - 2026-12-07
 
 ### Breaking Changes

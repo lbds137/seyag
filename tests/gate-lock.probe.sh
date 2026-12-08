@@ -635,21 +635,21 @@ mkdir -p "$t/cfg-nl-xdg/seyag" "$t/cfg-nl-proj"
 cat >"$t/cfg-nl-xdg/seyag/config.toml" <<EOF
 syg_role_dir = "/tmp/leaked-role-dir"
 syg_gate_lock_file = "$t/cfg-noleak.lock"
-syg_gate_lock_report_s = 123
+syg_gate_lock_mem_wait_s = 123
 EOF
-nl_out=$(env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_GATE_LOCK_FILE -u SYG_GATE_LOCK_REPORT_S \
+nl_out=$(env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_GATE_LOCK_FILE -u SYG_GATE_LOCK_MEM_WAIT_S \
   XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" \
-  "$GL" bash -c 'printf "%s|%s|%s\n" "${SYG_ROLE_DIR-UNSET}" "${SYG_GATE_LOCK_FILE-UNSET}" "${SYG_GATE_LOCK_REPORT_S-UNSET}"' 2>&1)
+  "$GL" bash -c 'printf "%s|%s|%s\n" "${SYG_ROLE_DIR-UNSET}" "${SYG_GATE_LOCK_FILE-UNSET}" "${SYG_GATE_LOCK_MEM_WAIT_S-UNSET}"' 2>&1)
 nl_rc=$?
 nl_lock1=0; [ -e "$t/cfg-noleak.lock" ] && nl_lock1=1
-nl_pos=$(env -u SYG_CONFIG -u SYG_GATE_LOCK_FILE -u SYG_GATE_LOCK_REPORT_S \
+nl_pos=$(env -u SYG_CONFIG -u SYG_GATE_LOCK_FILE -u SYG_GATE_LOCK_MEM_WAIT_S \
   SYG_ROLE_DIR=/tmp/caller-role XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" \
   "$GL" bash -c 'printf "%s\n" "${SYG_ROLE_DIR-UNSET}"' 2>&1)
 nl_pos_rc=$?
 rm -f "$t/cfg-noleak.lock"
-nl_ae=$(env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_GATE_LOCK_FILE -u SYG_GATE_LOCK_REPORT_S \
+nl_ae=$(env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_GATE_LOCK_FILE -u SYG_GATE_LOCK_MEM_WAIT_S \
   SHELLOPTS=allexport _k=keep-k _v=keep-v XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" \
-  "$GL" bash -c 'printf "%s|%s|%s|%s|%s\n" "${SYG_ROLE_DIR-UNSET}" "${SYG_GATE_LOCK_FILE-UNSET}" "${SYG_GATE_LOCK_REPORT_S-UNSET}" "${_k-UNSET}" "${_v-UNSET}"' 2>&1)
+  "$GL" bash -c 'printf "%s|%s|%s|%s|%s\n" "${SYG_ROLE_DIR-UNSET}" "${SYG_GATE_LOCK_FILE-UNSET}" "${SYG_GATE_LOCK_MEM_WAIT_S-UNSET}" "${_k-UNSET}" "${_v-UNSET}"' 2>&1)
 nl_ae_rc=$?
 if [ "$nl_rc" = 0 ] && [ "$nl_out" = "UNSET|UNSET|UNSET" ] && [ "$nl_lock1" = 1 ] \
   && [ "$nl_pos_rc" = 0 ] && [ "$nl_pos" = "/tmp/caller-role" ] \
