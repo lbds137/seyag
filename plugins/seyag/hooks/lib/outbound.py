@@ -167,6 +167,7 @@ from prepush_scan import short_ref
 
 Item = namedtuple("Item", "label text directory kind sha")
 
+COMMAND_TEXT_LABEL = "the command text"
 MAX_FILE = 4 * 1024 * 1024
 FILE_SUBCOMMANDS = ("commit", "tag", "notes")
 _STATES_CACHE = []
@@ -1171,7 +1172,7 @@ def outbound_items(cmd, cwd, bypass_assignment, dir_filter=None,
     def command_text(d):
         if d not in text_dirs:
             text_dirs.add(d)
-            items.append(Item("the command text", cmd, d, "text", None))
+            items.append(Item(COMMAND_TEXT_LABEL, cmd, d, "text", None))
 
     def files(names, d, state):
         for f in names:

@@ -184,6 +184,10 @@ CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || echo "")
 
 read -r GH_WRAPPER_FIRST _ <<<"${SYG_GH_WRAPPERS:-}"
 GH_WRAPPER_FIRST=${GH_WRAPPER_FIRST##*/}
+# Fold in the C locale: under tr_TR, ${CMD,,} turns I into a dotless i, and an
+# uppercase INCLUDE or ALIAS key would skip every check below.
+fold_cmd() { local LC_ALL=C; CMD_LC=${CMD,,}; }
+fold_cmd
 if [[ "$CMD" =~ (^|[^[:alnum:]_.-])gh([^[:alnum:]_-]|$) ]]; then
   :
 elif [ -n "$GH_WRAPPER_FIRST" ] \
@@ -193,7 +197,7 @@ elif [[ "$CMD" =~ (^|[^[:alnum:]_.-])git([^[:alnum:]_-]|$) ]] \
   && [[ "$CMD" =~ (^|[^[:alnum:]_-])(commit|tag|notes|push)([^[:alnum:]_-]|$) ]]; then
   :
 elif [[ "$CMD" =~ (^|[^[:alnum:]_.-])git([^[:alnum:]_-]|$) ]] \
-  && [[ "${CMD,,}" =~ hookspath|include|alias|update-ref|send-pack|(^|[^[:alnum:]_-])config([^[:alnum:]_-]|$) ]]; then
+  && [[ "$CMD_LC" =~ hookspath|include|alias|update-ref|send-pack|(^|[^[:alnum:]_-])config([^[:alnum:]_-]|$) ]]; then
   :
 else
   exit 0
@@ -217,7 +221,7 @@ START = time.monotonic()
 # onFailure: "block" and run.sh fail-closed block the tool call.
 sys.path.insert(0, os.environ["HOOK_LIB"])
 import git_unanswered
-from outbound import bypass_block_message, outbound_items, prepush_bypasses
+from outbound import COMMAND_TEXT_LABEL, bypass_block_message, outbound_items, prepush_bypasses
 from prepush_state import (enforcing_judge, global_install_present, public_judge,
                            text_owner_judge)
 from private_terms import (HOOK_HEADROOM_SECONDS, compile_terms, context_line,
@@ -293,9 +297,6 @@ if BUDGET <= 0:
 # Arm the git record here, once the budget is known (nothing above ran git): the
 # knob, the circuit breaker and ONE deadline (the budget left) apply to this hook only.
 git_unanswered.arm(BUDGET - (time.monotonic() - START))
-
-
-COMMAND_TEXT_LABEL = "the command text"
 
 
 def kind_key(it):

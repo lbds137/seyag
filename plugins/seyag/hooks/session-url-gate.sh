@@ -158,6 +158,10 @@ CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || echo "")
 
 read -r GH_WRAPPER_FIRST _ <<<"${SYG_GH_WRAPPERS:-}"
 GH_WRAPPER_FIRST=${GH_WRAPPER_FIRST##*/}
+# Fold in the C locale: under tr_TR, ${CMD,,} turns I into a dotless i, and an
+# uppercase INCLUDE or ALIAS key would skip every check below.
+fold_cmd() { local LC_ALL=C; CMD_LC=${CMD,,}; }
+fold_cmd
 if [[ "$CMD" =~ (^|[^[:alnum:]_.-])gh([^[:alnum:]_-]|$) ]]; then
   :
 elif [ -n "$GH_WRAPPER_FIRST" ] \
@@ -167,7 +171,7 @@ elif [[ "$CMD" =~ (^|[^[:alnum:]_.-])git([^[:alnum:]_-]|$) ]] \
   && [[ "$CMD" =~ (^|[^[:alnum:]_-])(commit|tag|notes|push)([^[:alnum:]_-]|$) ]]; then
   :
 elif [[ "$CMD" =~ (^|[^[:alnum:]_.-])git([^[:alnum:]_-]|$) ]] \
-  && [[ "${CMD,,}" =~ hookspath|include|alias|update-ref|send-pack|(^|[^[:alnum:]_-])config([^[:alnum:]_-]|$) ]]; then
+  && [[ "$CMD_LC" =~ hookspath|include|alias|update-ref|send-pack|(^|[^[:alnum:]_-])config([^[:alnum:]_-]|$) ]]; then
   :
 else
   exit 0

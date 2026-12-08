@@ -674,6 +674,28 @@ run 2 "public: git push --no-veri (prefix)" "$PUBW" "${NT[@]}" -- "git push --no
 run 0 "public: git push -n (--dry-run) passes" "$PUBW" "${NT[@]}" -- "git push -n origin main"
 run 2 "public: git -c core.hooksPath= blocks" "$PUBW" "${NT[@]}" -- "git -c core.hooksPath=/dev/null push"
 run 2 "public: git -c include.path= blocks" "$PUBW" "${NT[@]}" -- "git -c include.path=/x push"
+# The prefilter's case fold must not follow the locale: under tr_TR, `I`
+# lowercases to a dotless i, so an uppercase INCLUDE or ALIAS key would skip
+# the whole check. fetch keeps commit/tag/notes/push out of the command, so the
+# folded keyword match alone lets these rows through the prefilter.
+run 2 "public: git -c INCLUDE.path= fetch blocks (key case)" "$PUBW" "${NT[@]}" -- "git -c INCLUDE.path=/x fetch"
+run 2 "public: git -c ALIAS.f= f blocks (key case)" "$PUBW" "${NT[@]}" -- "git -c ALIAS.f='!sh ./x' f"
+TR_LOC=$(locale -a 2>/dev/null | grep -iE '^tr_TR\.utf-?8$' | head -n 1)
+TRL=()
+if [ -n "$TR_LOC" ]; then
+  TRL=(LC_ALL="$TR_LOC")
+elif command -v localedef >/dev/null 2>&1 && [ -r /usr/share/i18n/locales/tr_TR ] \
+  && mkdir -p "$TMP/loc" && localedef -i tr_TR -f UTF-8 "$TMP/loc/tr_TR.UTF-8" >/dev/null 2>&1; then
+  TRL=(LC_ALL=tr_TR.UTF-8 LOCPATH="$TMP/loc")
+fi
+if [ "${#TRL[@]}" -eq 0 ]; then
+  printf 'SKIP  no tr_TR locale on this host: the Turkish-locale prefilter rows\n'
+else
+  run 2 "public, tr_TR: git -c INCLUDE.path= fetch blocks" "$PUBW" "${NT[@]}" "${TRL[@]}" -- \
+    "git -c INCLUDE.path=/x fetch"
+  run 2 "public, tr_TR: git -c ALIAS.f= f blocks" "$PUBW" "${NT[@]}" "${TRL[@]}" -- \
+    "git -c ALIAS.f='!sh ./x' f"
+fi
 run 2 "public: git config --unset core.hooksPath blocks" "$PUBW" "${NT[@]}" -- \
   "git config --unset core.hooksPath"
 run 0 "public, read twin: git config --get core.hooksPath" "$PUBW" "${NT[@]}" -- \
