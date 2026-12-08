@@ -69,7 +69,10 @@
 # paths (a literal $CLAUDE_JOB_DIR included), literals whose source text holds a
 # backslash, reassigned names, a bare name in a text that also holds a def,
 # lambda, function or => (a parameter may shadow it) and anything outside the
-# roots keep the block (a mixed scratch + repo script blocks). Any session
+# roots keep the block (a mixed scratch + repo script blocks). The def/lambda/
+# function/=> refusal scans the whole text, so those words in a path or comment
+# also refuse (fail closed); a bare name resolves only when its every other
+# occurrence is a detected read/write argument. Any session
 # scratchpad under the per-user harness base qualifies, not only this
 # session's: the harness directory name is not the session id, so it cannot
 # be pinned.
@@ -251,6 +254,14 @@ def resolve_target(expr):
         binds += re.finditer(r"\b(?:for|as)\s+" + expr + r"\b", cmd)
         if len(binds) != 1 or not re.fullmatch(expr + r"\s*=", binds[0].group(0)):  # plain `=` only
             return None
+        # Every other occurrence must be a detected read/write argument: a rebind the bind
+        # regex cannot see (annotation, unpack, for-of, destructuring) is an occurrence too.
+        ok_spans = [binds[0].span()] + [
+            m.span(1) for p in WRITES + READS for m in re.finditer(p, cmd)
+            if re.sub(r"\s+", "", m.group(1)) == expr]
+        for o in re.finditer(r"(?<![\w.$])" + re.escape(expr) + r"(?!\w)", cmd):
+            if not any(a <= o.start() and o.end() <= b for a, b in ok_spans):
+                return None
         rhs = cmd[binds[0].end():].split("\n", 1)[0]
         m = re.match(r"\s*(" + LIT + "|" + PATH_CALL + ")" + TAIL, rhs)
         if not m:
