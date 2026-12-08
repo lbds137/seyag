@@ -1,6 +1,6 @@
 # Format: name<TAB>scope<TAB>group<TAB>default<TAB>description<TAB>flags
 # Rule: every env name the scan finds has exactly one row; regenerate docs/config.md after any edit.
-# scope: user | internal
+# scope: user | internal | command
 # group: guards | stop-gates | session | statusline | usage | credit | pr | worktrees | release | routing | misc
 # default: a value (rendered in backticks), unset, or prose:<text> (rendered as plain escaped text with the prefix dropped; use it for a sentence, not a value; only | is escaped, so keep <, backticks, * and _ out of it).
 # flags: - (none) or space-separated tokens, canonical order envonly path host; path = the value selects a filesystem path on this machine (refused from project scope, allowed from user config and env); host = a host-level setting: refused from the project file; set in the environment or the user config file; envonly = environment only, refused from every config file.
@@ -59,20 +59,20 @@ SYG_AGY_BRAIN_DIR	user	session	~/.gemini/antigravity-cli/brain	Antigravity (agy)
 SYG_AGY_CONVERSATIONS_DIR	user	session	~/.gemini/antigravity-cli/conversations	Directory of *.db conversation databases read by agy-extract when no database paths are passed.	path
 SYG_AGY_PRESENCE_DIR	user	session	~/.gemini/antigravity-cli/presence	Antigravity (agy) presence lock dir (<id>.lock) for session-context and session-stalled; off disables; skipped under CLAUDE_PROJECTS_DIR or CLAUDE_CONFIG_DIR without caller-env SYG_AGY_* / ANTIGRAVITY_APP_DATA_DIR.	path
 SYG_AGY_SUMMARIES_DB	user	session	~/.gemini/antigravity-cli/conversation_summaries.db	SQLite conversation_summaries database of the Antigravity (agy) CLI read by driver-busy-hours, session-log, session-context, and session-stalled (workspace and child metadata); read with SYG_AGY_BRAIN_DIR.	path
-SYG_ALLOW_BROAD_WALK	user	guards	unset	Set to 1 in the command text to bypass broad-walk-guard for an intentional broad filesystem walk.	-
-SYG_ALLOW_CACHE_RM	user	guards	unset	Set to 1 in the command text to bypass cache-rm-redirect for an owner-approved cache deletion.	-
+SYG_ALLOW_BROAD_WALK	command	guards	unset	Set to 1 in the command text to bypass broad-walk-guard for an intentional broad filesystem walk.	-
+SYG_ALLOW_CACHE_RM	command	guards	unset	Set to 1 in the command text to bypass cache-rm-redirect for an owner-approved cache deletion.	-
 SYG_ALLOW_COMMIT_BRANCH	internal	guards	unset	Example per-command bypass assignment in the command text mentioned in lib/branch_switch.py docstring; not read by a hook.	-
-SYG_ALLOW_ENV_PRINT	user	guards	unset	Set to 1 in a pipeline segment's words in the command text to bypass env-print-guard for an owner-approved dump.	-
-SYG_ALLOW_GREP_DOLLAR	user	guards	unset	Set to 1 in the command text to bypass grep-escaped-dollar-guard.	-
-SYG_ALLOW_HEREDOC_EDIT	user	guards	unset	Set to 1 in the command text — prefixing the command, or as a SYG_ALLOW_HEREDOC_EDIT=1; statement (optionally with export) before it — to bypass python-heredoc-edit-guard.	-
+SYG_ALLOW_ENV_PRINT	command	guards	unset	Set to 1 in a pipeline segment's words in the command text to bypass env-print-guard for an owner-approved dump.	-
+SYG_ALLOW_GREP_DOLLAR	command	guards	unset	Set to 1 in the command text to bypass grep-escaped-dollar-guard.	-
+SYG_ALLOW_HEREDOC_EDIT	command	guards	unset	Set to 1 in the command text — prefixing the command, or as a SYG_ALLOW_HEREDOC_EDIT=1; statement (optionally with export) before it — to bypass python-heredoc-edit-guard.	-
 SYG_ALLOW_LIVE_CHECKOUT	user	guards	unset	Set to 1 in the command text (git prefix or export) or in the environment to bypass live-checkout-guard.	-
-SYG_ALLOW_LOCAL_FULL_SUITE	user	guards	unset	Set anywhere in the command text (the bare name counts, even as NAME=0 or inside another value — a job runner's --env carries it) to bypass local-suite-guard for a deliberate local full-suite run, e.g. a cloud outage.	-
-SYG_ALLOW_NO_PRIORITY	user	guards	unset	Set to 1 in the command text to bypass backlog-priority-guard for an owner-approved priority-less task.	-
-SYG_ALLOW_PRIVATE_TERM	user	guards	unset	Set to 1 in the command's own prefix in the command text to bypass private-term-guard on the owner's word.	-
-SYG_ALLOW_QUOTED_CMDSUB	user	guards	unset	Set to 1 in a command prefix to allow intentional backtick or $() command substitution inside a double-quoted message argument past quoted-cmdsub-guard.	-
-SYG_ALLOW_RM	user	guards	unset	Set to 1 in the command text to bypass recursive-rm-guard for an owner-approved deletion.	-
-SYG_ALLOW_SESSION_URL	user	guards	unset	Set to 1 in the command's own prefix in the command text to bypass session-url-gate on the owner's word.	-
-SYG_ALLOW_TEMPORAL	user	guards	unset	Set to 1 in the git commit command's own prefix in the command text to bypass temporal-marker-guard.	-
+SYG_ALLOW_LOCAL_FULL_SUITE	command	guards	unset	Set anywhere in the command text (the bare name counts, even as NAME=0 or inside another value — a job runner's --env carries it) to bypass local-suite-guard for a deliberate local full-suite run, e.g. a cloud outage.	-
+SYG_ALLOW_NO_PRIORITY	command	guards	unset	Set to 1 in the command text to bypass backlog-priority-guard for an owner-approved priority-less task.	-
+SYG_ALLOW_PRIVATE_TERM	command	guards	unset	Set to 1 in the command's own prefix in the command text to bypass private-term-guard on the owner's word.	-
+SYG_ALLOW_QUOTED_CMDSUB	user	guards	unset	Set to 1 in a command prefix or in the environment to allow intentional backtick or $() command substitution inside a double-quoted message argument past quoted-cmdsub-guard.	-
+SYG_ALLOW_RM	command	guards	unset	Set to 1 in the command text to bypass recursive-rm-guard for an owner-approved deletion.	-
+SYG_ALLOW_SESSION_URL	command	guards	unset	Set to 1 in the command's own prefix in the command text to bypass session-url-gate on the owner's word.	-
+SYG_ALLOW_TEMPORAL	command	guards	unset	Set to 1 in the git commit command's own prefix in the command text to bypass temporal-marker-guard.	-
 SYG_ASK_PRETEXT_MIN_CHARS	user	guards	200	Minimum characters of same-message text before an AskUserQuestion that make ask-pretext-reminder fire.	-
 SYG_BACKLOG_DEFERRED_STATUSES	user	guards	Deferred	Comma-separated backlog.md statuses (case-insensitive) a task must not carry priority high in; read by backlog-lint.	-
 SYG_BACKLOG_PRIORITY_STATUSES	user	guards	To Do,In Progress	Comma-separated backlog.md statuses (case-insensitive) a task may not land in without a priority; read by backlog-priority-guard and backlog-lint.	-
@@ -283,7 +283,7 @@ SYG_SECURITY_SWEEP_REPOS	user	session	unset	Whitespace-separated owner/name repo
 SYG_SESSION_CONTEXT_EXTRA_CMD	user	session	unset	Command session-context runs (bash -c, stdin closed) to add another harness's sessions: a JSON array of {name, folder, sessionId, status, tokens}. Unset adds none; a failure warns on stderr and keeps the Claude rows.	-
 SYG_SESSION_CONTEXT_EXTRA_MODEL	user	session	other	Model label session-context gives the rows from SYG_SESSION_CONTEXT_EXTRA_CMD.	-
 SYG_SESSION_CONTEXT_EXTRA_THRESHOLD	user	session	150000	Context token threshold at which session-context flags a row from SYG_SESSION_CONTEXT_EXTRA_CMD.	-
-SYG_SESSION_ID	user	session	unset	Session ID: ahead of CLAUDE_CODE_SESSION_ID/ANTIGRAVITY_CONVERSATION_ID for scratch and ruling relays; after conversationId (ahead of ANTIGRAVITY_CONVERSATION_ID only) in agy_adapter.py. Environment only.	envonly
+SYG_SESSION_ID	user	session	unset	Session ID. The scratch and relay-ruling tools read it before CLAUDE_CODE_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID; agy_adapter.py reads it after the hook payload's conversationId. Environment only.	envonly
 SYG_SESSION_LOG_CORPUS	user	session	prose:the mined-corpus dir in the Claude config dir plus every project folder's mined-corpus dir	Colon-separated list of corpus roots session-log grep searches line by line as plain text (each entry glob-expanded, every regular file under it read, symlinks not followed); the value off excludes the corpus source.	path
 SYG_SESSION_LOG_EXPECTED_EXITS	user	session	unset	Comma-separated CMD_PREFIX=CODE entries added to session-log stats expected non-zero exits (defaults: grep -c=1, grep -q=1, diff=1, test=1, [=1); off disables expected non-zero bucketing.	-
 SYG_SESSION_LOG_HISTORY	user	session	prose:the history.jsonl in the Claude config dir	Prompt-history file (one JSON object per line) session-log grep searches; the value off excludes it.	path

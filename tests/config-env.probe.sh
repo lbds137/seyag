@@ -53,7 +53,7 @@ EOF
 CFG_ENV=(env
   -u CLAUDE_PROJECT_DIR -u XDG_CONFIG_HOME -u SYG_CONFIG
   -u SYG_CLOCK_STAMP_HINT -u CLAUDE_USAGE_WEEK_RESERVE -u SYG_MEM_GATE_CMD -u SYG_CROSS_REVIEW_CMD -u CLAUDE_CONFIG_DIR
-  -u SYG_PROFILE -u SYG_EVENT_HOOK_TIMEOUT -u SYG_PRIVATE_TERMS_FILE -u SYG_ROUTE_MARKER_FIELD
+  -u SYG_PROFILE -u SYG_ALLOW_RM -u SYG_EVENT_HOOK_TIMEOUT -u SYG_PRIVATE_TERMS_FILE -u SYG_ROUTE_MARKER_FIELD
   -u SYG_STATUS_CLAIM_MARKERS -u SYG_BQ_PENDING_MARKERS -u SYG_STATUSLINE_ZAI_USAGE
   -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_ENTRYPOINT -u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN
   -u ANTHROPIC_API_KEY -u CC_ROUTE_PRESET -u CLAUDE_USAGE_MODEL -u CLAUDE_USAGE_TTL -u CLAUDE_USAGE_WEEK_STOP
@@ -120,6 +120,19 @@ if [ "$OUT" = "SYG_CLOCK_STAMP_HINT=[kept]" ] && [ "$(cat "$TMP/err")" = "$WANT_
   ok "(e) unknown key warns exactly once; valid keys still applied"
 else
   fail "(e) unknown key: out '$OUT', err '$(cat "$TMP/err")' (want '$WANT_ERR')"
+fi
+
+# (e3) a command-text bypass name is not settable: refused as an unknown key, valid keys still applied.
+U2c="$TMP/xdg2c"
+mkdir -p "$U2c/seyag"
+printf 'syg_allow_rm = 1\nsyg_clock_stamp_hint = "kept"\n' >"$U2c/seyag/config.toml"
+OUT=$("${CFG_ENV[@]}" XDG_CONFIG_HOME="$U2c" CLAUDE_PROJECT_DIR="$TMP/proj-none" \
+  bash "$TMP/report" "$LIB" SYG_ALLOW_RM SYG_CLOCK_STAMP_HINT 2>"$TMP/err")
+WANT_ERR="seyag config: $U2c/seyag/config.toml: line 1: unknown key 'syg_allow_rm' (not a settable seyag knob; see docs/config.md)"
+if [ "$OUT" = $'SYG_ALLOW_RM=UNSET\nSYG_CLOCK_STAMP_HINT=[kept]' ] && [ "$(cat "$TMP/err")" = "$WANT_ERR" ]; then
+  ok "(e3) command-scope name refused from config.toml as an unknown key"
+else
+  fail "(e3) command-scope name: out '$OUT', err '$(cat "$TMP/err")' (want '$WANT_ERR')"
 fi
 
 # (e2) an unknown key inside a section warns with the full dotted path.
@@ -1069,6 +1082,9 @@ zai_auth_token = "tok"
 syg_credit_when = "X=1"
 syg_credit_route = "fake"
 '
+  PW_ALLOW_RM='syg_allow_rm = 1
+syg_clock_stamp_hint = "kept"
+'
   parity_case valid user "$PW_VALID"
   parity_case valid project "$PW_VALID"
   parity_case refuse user "$PW_REFUSE"
@@ -1093,6 +1109,7 @@ syg_credit_route = "fake"
   parity_case nul user "$PW_NUL"
   parity_case secure project "$PW_SECURE"
   parity_case secure user "$PW_SECURE"
+  parity_case allow_rm user "$PW_ALLOW_RM"
   # The NUL case must also export the line after the truncated one (parity alone would pass two equal losses).
   if grep -qx 'SYG_ENABLE=1' "$TMP/par-nul-user/sh.x" && grep -qx 'SYG_ENABLE=1' "$TMP/par-nul-user/py.x" \
     && grep -q 'unterminated string' "$TMP/par-nul-user/sh.err"; then

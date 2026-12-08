@@ -18,7 +18,7 @@ Set user variables in the `env` block of a Claude Code `settings.json` (`~/.clau
 }
 ```
 
-Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself (for example `SYG_ALLOW_RM=1 rm -r build`), not into settings; each row says so. `SYG_ALLOW_LIVE_CHECKOUT` is the one also read from the environment.
+Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself (for example `SYG_ALLOW_RM=1 rm -r build`), not into settings or a config file; they are listed under Command-text bypasses below. `SYG_ALLOW_LIVE_CHECKOUT` and `SYG_ALLOW_QUOTED_CMDSUB` are also read from the environment, so they stay in the guards table.
 
 ## Config files (config.toml)
 
@@ -28,19 +28,8 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 
 | Name | Default | What it does | Found in | Config |
 | --- | --- | --- | --- | --- |
-| `SYG_ALLOW_BROAD_WALK` | unset | Set to 1 in the command text to bypass broad-walk-guard for an intentional broad filesystem walk. | `hooks/broad-walk-guard.sh` | user + project |
-| `SYG_ALLOW_CACHE_RM` | unset | Set to 1 in the command text to bypass cache-rm-redirect for an owner-approved cache deletion. | `hooks/cache-rm-redirect.sh` | user + project |
-| `SYG_ALLOW_ENV_PRINT` | unset | Set to 1 in a pipeline segment's words in the command text to bypass env-print-guard for an owner-approved dump. | `hooks/env-print-guard.sh` | user + project |
-| `SYG_ALLOW_GREP_DOLLAR` | unset | Set to 1 in the command text to bypass grep-escaped-dollar-guard. | `hooks/grep-escaped-dollar-guard.sh` | user + project |
-| `SYG_ALLOW_HEREDOC_EDIT` | unset | Set to 1 in the command text — prefixing the command, or as a SYG_ALLOW_HEREDOC_EDIT=1; statement (optionally with export) before it — to bypass python-heredoc-edit-guard. | `hooks/python-heredoc-edit-guard.sh` | user + project |
 | `SYG_ALLOW_LIVE_CHECKOUT` | unset | Set to 1 in the command text (git prefix or export) or in the environment to bypass live-checkout-guard. | `hooks/lib/live_checkout.py`, `hooks/live-checkout-guard.sh` | user + project |
-| `SYG_ALLOW_LOCAL_FULL_SUITE` | unset | Set anywhere in the command text (the bare name counts, even as NAME=0 or inside another value — a job runner's --env carries it) to bypass local-suite-guard for a deliberate local full-suite run, e.g. a cloud outage. | `hooks/local-suite-guard.sh` | user + project |
-| `SYG_ALLOW_NO_PRIORITY` | unset | Set to 1 in the command text to bypass backlog-priority-guard for an owner-approved priority-less task. | `hooks/backlog-priority-guard.sh` | user + project |
-| `SYG_ALLOW_PRIVATE_TERM` | unset | Set to 1 in the command's own prefix in the command text to bypass private-term-guard on the owner's word. | `hooks/lib/outbound.py`, `hooks/private-term-guard.sh` | user + project |
-| `SYG_ALLOW_QUOTED_CMDSUB` | unset | Set to 1 in a command prefix to allow intentional backtick or $() command substitution inside a double-quoted message argument past quoted-cmdsub-guard. | `hooks/quoted-cmdsub-guard.sh` | user + project |
-| `SYG_ALLOW_RM` | unset | Set to 1 in the command text to bypass recursive-rm-guard for an owner-approved deletion. | `hooks/recursive-rm-guard.sh` | user + project |
-| `SYG_ALLOW_SESSION_URL` | unset | Set to 1 in the command's own prefix in the command text to bypass session-url-gate on the owner's word. | `hooks/lib/outbound.py`, `hooks/session-url-gate.sh` | user + project |
-| `SYG_ALLOW_TEMPORAL` | unset | Set to 1 in the git commit command's own prefix in the command text to bypass temporal-marker-guard. | `hooks/temporal-marker-guard.sh` | user + project |
+| `SYG_ALLOW_QUOTED_CMDSUB` | unset | Set to 1 in a command prefix or in the environment to allow intentional backtick or $() command substitution inside a double-quoted message argument past quoted-cmdsub-guard. | `hooks/quoted-cmdsub-guard.sh` | user + project |
 | `SYG_ASK_PRETEXT_MIN_CHARS` | `200` | Minimum characters of same-message text before an AskUserQuestion that make ask-pretext-reminder fire. | `hooks/ask-pretext-reminder.sh` | user + project |
 | `SYG_BACKLOG_DEFERRED_STATUSES` | `Deferred` | Comma-separated backlog.md statuses (case-insensitive) a task must not carry priority high in; read by backlog-lint. | `bin/backlog-lint` | user + project |
 | `SYG_BACKLOG_PRIORITY_STATUSES` | `To Do,In Progress` | Comma-separated backlog.md statuses (case-insensitive) a task may not land in without a priority; read by backlog-priority-guard and backlog-lint. | `bin/backlog-lint`, `hooks/backlog-priority-guard.sh` | user + project |
@@ -156,7 +145,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_SESSION_CONTEXT_THRESHOLD` | `500000` | Context token threshold at which session-context flags a session on non-Fable models (a whole number of at most 15 digits; separate from the in-session reminder's SYG_CONTEXT_THRESHOLD). | `bin/session-context` | user + project |
 | `SYG_SESSION_CONTEXT_THRESHOLD_AGY` | `150000` | Context token threshold at which session-context flags a native Antigravity (agy) session (a whole number of at most 15 digits). | `bin/session-context` | user + project |
 | `SYG_SESSION_CONTEXT_THRESHOLD_FABLE` | `200000` | Context token threshold at which session-context flags a session whose model id contains fable (a whole number of at most 15 digits). | `bin/session-context` | user + project |
-| `SYG_SESSION_ID` | unset | Session ID: ahead of CLAUDE_CODE_SESSION_ID/ANTIGRAVITY_CONVERSATION_ID for scratch and ruling relays; after conversationId (ahead of ANTIGRAVITY_CONVERSATION_ID only) in agy_adapter.py. Environment only. | `bin/relay-ruling`, `bin/scratch-dir`, `hooks/lib/agy_adapter.py` | env only |
+| `SYG_SESSION_ID` | unset | Session ID. The scratch and relay-ruling tools read it before CLAUDE_CODE_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID; agy_adapter.py reads it after the hook payload's conversationId. Environment only. | `bin/relay-ruling`, `bin/scratch-dir`, `hooks/lib/agy_adapter.py` | env only |
 | `SYG_SESSION_LOG_CORPUS` | the mined-corpus dir in the Claude config dir plus every project folder's mined-corpus dir | Colon-separated list of corpus roots session-log grep searches line by line as plain text (each entry glob-expanded, every regular file under it read, symlinks not followed); the value off excludes the corpus source. | `bin/session-log` | user only |
 | `SYG_SESSION_LOG_EXPECTED_EXITS` | unset | Comma-separated CMD_PREFIX=CODE entries added to session-log stats expected non-zero exits (defaults: grep -c=1, grep -q=1, diff=1, test=1, [=1); off disables expected non-zero bucketing. | `bin/session-log` | user + project |
 | `SYG_SESSION_LOG_HISTORY` | the history.jsonl in the Claude config dir | Prompt-history file (one JSON object per line) session-log grep searches; the value off excludes it. | `bin/session-log` | user only |
@@ -346,6 +335,24 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_TEST_TIERS_LIST` | unit, component, integration, contract, e2e | Tier list test-tiers checks a doc against and reports columns for, in order; whitespace- or comma-separated. --tiers overrides it. | `bin/test-tiers` | user + project |
 | `SYG_TEST_TIERS_MAP` | unset | Opt-in suffix map for test-tiers classify and report: SUFFIX=TIER entries, whitespace- or comma-separated, longest suffix wins; unset means not configured. --map overrides it. | `bin/test-tiers` | user + project |
 | `SYG_TEST_TIERS_PACKAGE_DIRS` | unset | Repo-relative directories whose children test-tiers report counts as packages (D/child); other files group by their first path segment. | `bin/test-tiers` | user + project |
+
+## Command-text bypasses
+
+Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm -r build`), never from the environment or a config file; the config loader refuses them as unknown keys.
+
+| Name | What it does | Found in |
+| --- | --- | --- |
+| `SYG_ALLOW_BROAD_WALK` | Set to 1 in the command text to bypass broad-walk-guard for an intentional broad filesystem walk. | `hooks/broad-walk-guard.sh` |
+| `SYG_ALLOW_CACHE_RM` | Set to 1 in the command text to bypass cache-rm-redirect for an owner-approved cache deletion. | `hooks/cache-rm-redirect.sh` |
+| `SYG_ALLOW_ENV_PRINT` | Set to 1 in a pipeline segment's words in the command text to bypass env-print-guard for an owner-approved dump. | `hooks/env-print-guard.sh` |
+| `SYG_ALLOW_GREP_DOLLAR` | Set to 1 in the command text to bypass grep-escaped-dollar-guard. | `hooks/grep-escaped-dollar-guard.sh` |
+| `SYG_ALLOW_HEREDOC_EDIT` | Set to 1 in the command text — prefixing the command, or as a SYG_ALLOW_HEREDOC_EDIT=1; statement (optionally with export) before it — to bypass python-heredoc-edit-guard. | `hooks/python-heredoc-edit-guard.sh` |
+| `SYG_ALLOW_LOCAL_FULL_SUITE` | Set anywhere in the command text (the bare name counts, even as NAME=0 or inside another value — a job runner's --env carries it) to bypass local-suite-guard for a deliberate local full-suite run, e.g. a cloud outage. | `hooks/local-suite-guard.sh` |
+| `SYG_ALLOW_NO_PRIORITY` | Set to 1 in the command text to bypass backlog-priority-guard for an owner-approved priority-less task. | `hooks/backlog-priority-guard.sh` |
+| `SYG_ALLOW_PRIVATE_TERM` | Set to 1 in the command's own prefix in the command text to bypass private-term-guard on the owner's word. | `hooks/lib/outbound.py`, `hooks/private-term-guard.sh` |
+| `SYG_ALLOW_RM` | Set to 1 in the command text to bypass recursive-rm-guard for an owner-approved deletion. | `hooks/recursive-rm-guard.sh` |
+| `SYG_ALLOW_SESSION_URL` | Set to 1 in the command's own prefix in the command text to bypass session-url-gate on the owner's word. | `hooks/lib/outbound.py`, `hooks/session-url-gate.sh` |
+| `SYG_ALLOW_TEMPORAL` | Set to 1 in the git commit command's own prefix in the command text to bypass temporal-marker-guard. | `hooks/temporal-marker-guard.sh` |
 
 ## Internal names
 
