@@ -40,8 +40,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$repo" ] && [ -n "$lane" ] && [ -n "$name" ] || { echo "$usage" >&2; exit 2; }
-[[ $lane =~ ^[a-z0-9]+$ ]] || { echo "$me: LANE '$lane' must be lowercase letters and digits" >&2; exit 2; }
-[[ $repo =~ ^[A-Za-z0-9._-]+$ && $repo != .* ]] || { echo "$me: REPO '$repo' must be a folder name under the projects dir" >&2; exit 2; }
+# regex ranges in the C locale: under tr_TR [A-Za-z] misses i and I (TASK-374)
+c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
+c_match "$lane" '^[a-z0-9]+$' || { echo "$me: LANE '$lane' must be lowercase letters and digits" >&2; exit 2; }
+{ c_match "$repo" '^[A-Za-z0-9._-]+$' && [[ $repo != .* ]]; } || { echo "$me: REPO '$repo' must be a folder name under the projects dir" >&2; exit 2; }
 [[ $name != *'"'* && $name != *'\'* && $name != *$'\t'* && $name != *$'\n'* && $name != *$'\r'* ]] || { echo "$me: --name can't hold a quote, backslash, tab, newline or CR" >&2; exit 2; }
 
 projects=${SYG_DRIVER_CLONE_PROJECTS:-$HOME/Projects}

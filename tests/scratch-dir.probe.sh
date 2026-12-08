@@ -115,4 +115,16 @@ msg=$(SYG_CONFIG=0 CLAUDE_JOB_DIR="" SYG_SESSION_ID="../escape" CLAUDE_CODE_SESS
 msg=$(env -u SYG_SESSION_ID SYG_CONFIG=0 CLAUDE_JOB_DIR="" CLAUDE_CODE_SESSION_ID="" ANTIGRAVITY_CONVERSATION_ID="../escape" SYG_SCRATCH_ROOT="$T/r-bad-agy" "$SD" 2>&1); rc=$?
 [ $rc = 1 ] && [ "$msg" = "scratch-dir: no usable session id (SYG_SESSION_ID, CLAUDE_CODE_SESSION_ID, or ANTIGRAVITY_CONVERSATION_ID)" ] && [ ! -e "$T/r-bad-agy" ] \
   && ok "invalid ANTIGRAVITY_CONVERSATION_ID refused exit 1, nothing created" || bad "invalid ANTIGRAVITY_CONVERSATION_ID: rc=$rc msg=$msg"
+# Under tr_TR the range [A-Za-z] leaves out i and I: NAME and the session id must still accept them (TASK-374).
+# shellcheck source=tests/tr-locale.sh
+. "$(dirname "${BASH_SOURCE[0]}")/tr-locale.sh"
+if syg_tr_locale "$T/trloc"; then
+  out=$(env -u SYG_SESSION_ID "${SYG_TR_ENV[@]}" SYG_CONFIG=0 CLAUDE_JOB_DIR="" CLAUDE_CODE_SESSION_ID="sess-Ii" SYG_SCRATCH_ROOT="$T/rtr" "$SD" unit-i 2>&1); rc=$?
+  [ $rc = 0 ] && [ "$out" = "$T/rtr/sess-Ii/unit-i" ] \
+    && ok "tr_TR: NAME unit-i and session id sess-Ii pass the name checks" || bad "tr_TR: rc=$rc out=$out"
+elif [ "${SYG_PROBE_REQUIRE_SANDBOX:-}" = 1 ]; then
+  bad "tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
+else
+  echo "skip: tr_TR: no tr_TR locale on this host"
+fi
 exit $fail

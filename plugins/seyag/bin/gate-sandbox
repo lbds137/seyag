@@ -232,10 +232,12 @@ exec "$@"'
     args+=(--bind "$lock" /run/worker/gate.lock --bind "$light_lock" /run/worker/gate.light.lock) ;;
   *) echo "$me: unknown SYG_GATE_SANDBOX_PROFILE: $profile" >&2; exit 125 ;;
 esac
+# regex ranges in the C locale: under tr_TR [A-Za-z] misses i and I (TASK-374)
+c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
 # SYG_GATE_SANDBOX_ENV: space-separated variable names; checked before the toolchain and the binds
 read -r -a envnames <<<"${SYG_GATE_SANDBOX_ENV:-}"
 for _syg_v in ${envnames[@]+"${envnames[@]}"}; do
-  [[ $_syg_v =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] \
+  c_match "$_syg_v" '^[A-Za-z_][A-Za-z0-9_]*$' \
     || { echo "$me: SYG_GATE_SANDBOX_ENV: not a variable name: $_syg_v" >&2; exit 125; }
 done
 # the toolchain, read-only (a symlinked config is bound at its target too)

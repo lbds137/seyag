@@ -2,6 +2,12 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.302 - 2026-12-08
+
+### Bug Fixes
+- **run.sh:** every hook now runs with `LC_ALL` pinned to `C.UTF-8`, or plain `C` where the host lacks it (checked with builtins before export, so a missing locale prints no warning). Under a Turkish locale, bash regex ranges such as `[a-zA-Z]` miss both `i` and `I`: self-matching-pattern-guard let `pkill -if` and `pgrep -fi` through (exit 0 instead of 2), and an `Edit|Write` hook matcher fell through to the unanchored regex path. A hook's child processes inherit the pin, so their `sort` order is bytewise and their messages are untranslated (TASK-374) (#649)
+- **bin:** name, URL and branch-pattern matches in driver-clone, driver-retire, scratch-dir, gate-run, gate-sandbox, long-job, claude-role, safe-worktree-clean and worktree-transfer run in the C locale. Under a Turkish locale they refused any name with an `i`, safe-worktree-clean could not parse a remote whose host has an `i` (`github.com`), so a merged PR's tree stayed HOLD, a `SYG_WORKTREE_BRANCH_RE` with ranges misjudged branches, and long-job skipped its chain check for `bash -ic` (TASK-374) (#649)
+
 ## 0.3.301 - 2026-12-08
 
 ### Bug Fixes

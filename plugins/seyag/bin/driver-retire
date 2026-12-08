@@ -57,14 +57,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$repo" ] && [ -n "$lane" ] && [ -n "$archive" ] || { echo "$usage" >&2; exit 2; }
-[[ $lane =~ ^[a-z0-9]+$ ]] || { echo "$me: LANE '$lane' must be lowercase letters and digits" >&2; exit 2; }
-[[ $repo =~ ^[A-Za-z0-9._-]+$ && $repo != .* ]] || { echo "$me: REPO '$repo' must be a folder name under the projects dir" >&2; exit 2; }
+# regex ranges in the C locale: under tr_TR [A-Za-z] misses i and I (TASK-374)
+c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
+c_match "$lane" '^[a-z0-9]+$' || { echo "$me: LANE '$lane' must be lowercase letters and digits" >&2; exit 2; }
+{ c_match "$repo" '^[A-Za-z0-9._-]+$' && [[ $repo != .* ]]; } || { echo "$me: REPO '$repo' must be a folder name under the projects dir" >&2; exit 2; }
 [ "$yes_set" = 0 ] || [ "$cancel" = 0 ] || { echo "$me: --yes and --cancel exclude each other" >&2; exit 2; }
 [[ $archive == /* ]] || { echo "$me: --archive must be an absolute path" >&2; exit 2; }
 # DIR goes into the claim release note, which rejects control bytes.
 [[ $archive != *[[:cntrl:]]* ]] || { echo "$me: --archive can't hold a control character (newline, tab, CR, ...)" >&2; exit 2; }
 [[ $ref != -* && $ref != *[[:cntrl:]]* ]] || { echo "$me: --ref '$ref' is not a ref name" >&2; exit 2; }
-[[ $owner == "" || ( $owner =~ ^[A-Za-z0-9._-]+$ && $owner != .* ) ]] || { echo "$me: --release-owner must be a folder name" >&2; exit 2; }
+[[ $owner == "" ]] || { c_match "$owner" '^[A-Za-z0-9._-]+$' && [[ $owner != .* ]]; } || { echo "$me: --release-owner must be a folder name" >&2; exit 2; }
 [[ $yes_set = 0 || $yes =~ ^[0-9a-f]{12}$ ]] || { echo "$me: --yes takes the 12-hex plan id of the dry run" >&2; exit 2; }
 [ -n "$owner" ] || owner=$repo
 

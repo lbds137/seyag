@@ -67,6 +67,25 @@ else
   bad "PM1: eligible removal (rc=$rc, tree=$([ -e "$PMW" ] && echo kept || echo gone), backups=${#PMBK[@]})"; printf '%s\n' "$out"
 fi
 
+# PM1 under tr_TR: the host class [A-Za-z0-9.-] must still match the i in example.invalid (TASK-374).
+# shellcheck source=tests/tr-locale.sh
+. "$REPO_TESTS/tr-locale.sh"
+if syg_tr_locale "$T/pmtrloc"; then
+  pm_repo pmtr t
+  pm_json "$PMJ" "$PMH" main '"2026-11-20T00:00:00Z"'
+  rm -f "$T/pm.log"
+  out=$( export "${SYG_TR_ENV[@]}"; pm_run --json ); got=$(verdict "$out" t)
+  if [ "$got" = "HOLD:pr-merged" ] && [ "$(cat "$T/pm.log" 2>/dev/null)" = "api --hostname example.invalid repos/o/r/commits/$PMH/pulls" ]; then
+    ok "PM1 tr_TR: the remote URL parses (host with an i), HOLD:pr-merged"
+  else
+    bad "PM1 tr_TR: got '$got', log='$(cat "$T/pm.log" 2>/dev/null)'"
+  fi
+elif syg_tr_required; then
+  bad "PM1 tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
+else
+  echo "skip: PM1 tr_TR: no tr_TR locale on this host"
+fi
+
 # PM2 negatives: each leaves the tree HOLD:unmerged (a failure never changes a reason).
 pm_repo pm2 t
 pm_neg() { # $1 label, $2 want log lines ("any" or 0)

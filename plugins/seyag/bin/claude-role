@@ -242,6 +242,8 @@ field() {
 # flat: field()'s value as one line — a status/holds can carry a newline once \n is unescaped, and
 # a raw newline or tab would break the board's one block per role and --list's TSV columns. --json
 # needs none of this: jq --arg takes the value whole.
+# regex ranges in the C locale: under tr_TR [A-Za-z] misses i and I (TASK-374)
+c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
 flat() { local v; v=$(cat); v=${v//$'\t'/ }; printf '%s' "${v//$'\n'/ }"; }   # $(cat) drops field's own trailing newline
 
 # section_items <file> <heading>: the bullets of its "## <heading>" section, one per line, without
@@ -817,7 +819,7 @@ PYEOF
                 err=$(bash -c "$SYG_ROUTE_SHOW_CMD \"\$1\"" claude-role "$r" 2>&1 >/dev/null </dev/null) \
                     || {
                         pre=${err%%: *}   # drop a leading "<word>: " (the command's own name)
-                        if [ "$pre" != "$err" ] && [[ $pre =~ ^[A-Za-z0-9_.-]+$ ]]; then err=${err#*: }; fi
+                        if [ "$pre" != "$err" ] && c_match "$pre" '^[A-Za-z0-9_.-]+$'; then err=${err#*: }; fi
                         echo "claude-role --set: route '$r' refused: $err" >&2; exit 2
                     }
             fi

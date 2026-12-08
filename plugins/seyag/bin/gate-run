@@ -23,6 +23,8 @@ EOF
 }
 
 die() { echo "gate-run: $2" >&2; exit "$1"; }
+# regex ranges in the C locale: under tr_TR [A-Za-z] misses i and I (TASK-374)
+c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
 
 out="" cd_dir="" steps=()
 while [ $# -gt 0 ]; do
@@ -42,7 +44,7 @@ declare -A seen=()
 for s in "${steps[@]}"; do
   [[ $s == *:* ]] || die 2 "step '$s' is not NAME:COMMAND"
   name=${s%%:*} cmd=${s#*:}
-  [[ $name =~ ^[A-Za-z0-9._-]+$ ]] || die 2 "step name '$name' may hold only letters, digits, '.', '_' and '-'"
+  c_match "$name" '^[A-Za-z0-9._-]+$' || die 2 "step name '$name' may hold only letters, digits, '.', '_' and '-'"
   [ -n "$cmd" ] || die 2 "step '$name' has no command"
   # Two steps with one name would write one log, the second hiding the first.
   [ -z "${seen[$name]+x}" ] || die 2 "step name '$name' is used twice (each step needs its own log)"

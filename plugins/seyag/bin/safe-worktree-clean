@@ -348,7 +348,9 @@ esac
 SELF=$(readlink -f "${BASH_SOURCE[0]}")
 SELF_DIR=$(cd "$(dirname "$SELF")" && pwd)
 BACKUP_ROOT=$(realpath -m -- "${SYG_WORKTREE_BACKUP_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/seyag/worktree-backups}")
-if [ -n "${SYG_WORKTREE_RUN_STAMP+set}" ] && [[ ! $SYG_WORKTREE_RUN_STAMP =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]]; then
+# regex ranges in the C locale: under tr_TR [A-Za-z] misses i and I (TASK-374)
+c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
+if [ -n "${SYG_WORKTREE_RUN_STAMP+set}" ] && ! c_match "$SYG_WORKTREE_RUN_STAMP" '^[0-9A-Za-z][0-9A-Za-z._-]*$'; then
   echo "safe-worktree-clean: SYG_WORKTREE_RUN_STAMP is internal and must be a plain name: $SYG_WORKTREE_RUN_STAMP" >&2
   exit 2
 fi
@@ -1102,7 +1104,7 @@ judge_git() {
   # 6 + 7: what removal would delete or orphan.
   if [ -n "$b" ]; then
     local re_rc
-    [[ $b =~ $BRANCH_RE ]] 2>/dev/null
+    c_match "$b" "$BRANCH_RE" 2>/dev/null
     # shellcheck disable=SC2319 # the condition's own status is wanted: 2 means an invalid regex
     re_rc=$?
     case $re_rc in
@@ -1478,11 +1480,11 @@ pr_resolve_repo() {
   if ! url=$(git -C "$MAIN" remote get-url "$best" 2>/dev/null) || [ -z "$url" ]; then
     PR_WHY="remote $best has no URL"; return 1
   fi
-  if [[ $url =~ $re_http ]]; then
+  if c_match "$url" "$re_http"; then
     PR_HOST=${BASH_REMATCH[2]} PR_REPO=${BASH_REMATCH[3]}
-  elif [[ $url =~ $re_ssh ]]; then
+  elif c_match "$url" "$re_ssh"; then
     PR_HOST=${BASH_REMATCH[1]} PR_REPO=${BASH_REMATCH[2]}
-  elif [[ $url =~ $re_scp ]]; then
+  elif c_match "$url" "$re_scp"; then
     PR_HOST=${BASH_REMATCH[1]} PR_REPO=${BASH_REMATCH[2]}
   else
     PR_WHY="remote $best URL is not an https, ssh:// or git@host:owner/repo form"; return 1
