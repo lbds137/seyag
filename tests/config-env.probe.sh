@@ -699,7 +699,7 @@ else
   fail "(q) envonly refusal: user=($OUT_QU / $(cat "$TMP/err.qu")) proj=($OUT_QP / $(cat "$TMP/err.qp"))"
 fi
 
-# (q2) SYG_ALLOW_LIVE_CHECKOUT and SYG_ALLOW_QUOTED_CMDSUB are envonly: refused from project config.toml.
+# (q2) SYG_ALLOW_LIVE_CHECKOUT and SYG_ALLOW_QUOTED_CMDSUB are envonly: refused from project and user config files.
 for pair in "syg_allow_live_checkout:SYG_ALLOW_LIVE_CHECKOUT" "syg_allow_quoted_cmdsub:SYG_ALLOW_QUOTED_CMDSUB"; do
   k_toml=${pair%%:*}
   k_env=${pair#*:}
@@ -713,6 +713,17 @@ for pair in "syg_allow_live_checkout:SYG_ALLOW_LIVE_CHECKOUT" "syg_allow_quoted_
     ok "(q2) $k_env is envonly: refused from project config.toml"
   else
     fail "(q2) $k_env envonly refusal: out='$OUT_Q2' err='$(cat "$TMP/err.q2.$k_toml")' (want '$WANT_ERR_Q2')"
+  fi
+  UQ2="$TMP/xdg-q2-$k_toml"
+  mkdir -p "$UQ2/seyag"
+  printf '%s = 1\n' "$k_toml" >"$UQ2/seyag/config.toml"
+  OUT_Q2U=$("${CFG_ENV[@]}" XDG_CONFIG_HOME="$UQ2" CLAUDE_PROJECT_DIR="$TMP/proj-none" \
+    bash "$TMP/report" "$LIB" "$k_env" 2>"$TMP/err.q2u.$k_toml")
+  WANT_ERR_Q2U="seyag config: $UQ2/seyag/config.toml: line 1: '$k_env' is environment only (not settable from a config file)"
+  if [ "$OUT_Q2U" = "${k_env}=UNSET" ] && [ "$(cat "$TMP/err.q2u.$k_toml")" = "$WANT_ERR_Q2U" ]; then
+    ok "(q2) $k_env is envonly: refused from user config.toml"
+  else
+    fail "(q2) $k_env user envonly refusal: out='$OUT_Q2U' err='$(cat "$TMP/err.q2u.$k_toml")' (want '$WANT_ERR_Q2U')"
   fi
 done
 
