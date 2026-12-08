@@ -31,6 +31,7 @@ cat > "$roles/alpha.md" <<'EOF'
 ---
 metadata:
   role: "Alpha role"
+  syg_role: true
   status: "busy"
 ---
 
@@ -46,15 +47,15 @@ metadata:
 - also not a person item
 EOF
 # A role with no In Person section, and a README that isn't a role.
-printf -- '---\nrole: Beta role\n---\n\n## Next\n- nothing\n' > "$roles/beta.md"
+printf -- '---\nrole: Beta role\nsyg_role: true\n---\n\n## Next\n- nothing\n' > "$roles/beta.md"
 printf -- '# Roles\n\n## In Person\n- format example, not a role\n' > "$roles/README.md"
 # A heading that only starts with the section name doesn't count.
-printf -- '---\nrole: Gamma role\n---\n\n## In Person, historically\n- old note\n' > "$roles/gamma.md"
+printf -- '---\nrole: Gamma role\nsyg_role: true\n---\n\n## In Person, historically\n- old note\n' > "$roles/gamma.md"
 
 # An emptied section with a placeholder bullet has no items.
-printf -- '---\nrole: Delta role\n---\n\n## In Person\n- (none)\n' > "$roles/delta.md"
+printf -- '---\nrole: Delta role\nsyg_role: true\n---\n\n## In Person\n- (none)\n' > "$roles/delta.md"
 # CRLF line endings (a file saved on Windows) must still parse, without a stray \r in the values.
-printf -- '---\r\nrole: "Epsilon role"\r\nstatus: "idle"\r\n---\r\n\r\n## In Person\r\n- Sign in — unblocks sync (added 2026-09-27)\r\n' > "$roles/epsilon.md"
+printf -- '---\r\nrole: "Epsilon role"\r\nsyg_role: true\r\nstatus: "idle"\r\n---\r\n\r\n## In Person\r\n- Sign in — unblocks sync (added 2026-09-27)\r\n' > "$roles/epsilon.md"
 
 out=$("$CR" --in-person); rc=$?
 [ $rc = 0 ] && ok "--in-person exits 0" || bad "--in-person exits 0 (rc $rc)"
@@ -80,9 +81,9 @@ got=$(jq -r '.roles[] | select(.file == "alpha.md") | .next' <<< "$json")
 [ "$got" = "- not a person item" ] && ok "--json carries the Next section" || bad "--json next: '$got'"
 
 # --list: folder, role, the `parked:`, `privacy:` and `route:` fields (each empty when absent), README excluded.
-printf -- '---\nmetadata:\n  role: "Zeta role"\n  parked: "her call 2026-10-04"\n---\n' > "$roles/zeta.md"
-printf -- '---\nmetadata:\n  role: "Eta role"\n  privacy: "personal"\n---\n' > "$roles/eta.md"
-printf -- '---\nmetadata:\n  role: "Theta role"\n  route: lane-two\n---\n' > "$roles/theta.md"
+printf -- '---\nmetadata:\n  role: "Zeta role"\n  syg_role: true\n  parked: "her call 2026-10-04"\n---\n' > "$roles/zeta.md"
+printf -- '---\nmetadata:\n  role: "Eta role"\n  syg_role: true\n  privacy: "personal"\n---\n' > "$roles/eta.md"
+printf -- '---\nmetadata:\n  role: "Theta role"\n  syg_role: true\n  route: lane-two\n---\n' > "$roles/theta.md"
 out=$("$CR" --list); rc=$?
 [ $rc = 0 ] && ok "--list exits 0" || bad "--list exits 0 (rc $rc)"
 grep -qxF $'zeta\tZeta role\ther call 2026-10-04\t\t' <<< "$out" && ok "--list carries the parked field" || bad "--list parked: $out"
@@ -95,8 +96,8 @@ rm "$roles/zeta.md" "$roles/eta.md" "$roles/theta.md"
 # --list parses escaped and hand-written values exactly as field() does, and only frontmatter counts:
 # a role: line in the body (after the closing ---) is not a role. A CRLF file lists cleanly, and a
 # dated -archive- copy is not listed even with a role.
-printf -- '---\nrole: "A\\tB"\nroute: %s\n---\n' "'it''s'" > "$roles/esc.md"
-printf -- '---\nrole: "X\\n"\n---\n' > "$roles/escnl.md"
+printf -- '---\nrole: "A\\tB"\nsyg_role: true\nroute: %s\n---\n' "'it''s'" > "$roles/esc.md"
+printf -- '---\nrole: "X\\n"\nsyg_role: true\n---\n' > "$roles/escnl.md"
 printf -- '---\nnot-a-key: x\n---\n\n## Charter\nrole: body line\n' > "$roles/bodyrole.md"
 printf -- '---\r\nrole: "Old role"\r\n---\r\n' > "$roles/retired-archive-2026-01-01.md"
 out=$("$CR" --list); rc=$?
@@ -105,8 +106,31 @@ grep -qxF $'esc\tA B\t\t\tit\'s' <<< "$out" && ok "--list: an escaped tab flatte
 grep -qxF $'escnl\tX\t\t\t' <<< "$out" && ok "--list: an escaped trailing newline flattens away" || bad "--list escnl: $out"
 ! grep -q '^bodyrole' <<< "$out" && ok "--list: a role: line in the body is not a role" || bad "--list bodyrole: $out"
 grep -qxF $'epsilon\tEpsilon role\t\t\t' <<< "$out" && ok "--list: a CRLF file lists cleanly" || bad "--list CRLF: $out"
-! grep -q 'Old role' <<< "$out" && ok "--list: a dated -archive- copy with a role is not listed" || bad "--list archive: $out"
+! grep -q 'Old role' <<< "$out" && ok "--list: an unmarked dated -archive- copy with a role is not listed" || bad "--list archive: $out"
 rm "$roles/esc.md" "$roles/escnl.md" "$roles/bodyrole.md" "$roles/retired-archive-2026-01-01.md"
+
+# The read verbs list only files whose frontmatter carries the bare boolean `syg_role: true` (TASK-348):
+# a reference file with role-shaped frontmatter but no marker, `syg_role: false` and a quoted "true"
+# are not roles; a nested (`metadata:`) marked role is.
+printf -- '---\nrole: "Refdoc role"\nstatus: "filed"\nupdated: 2026-10-01\n---\n\n## In Person\n- Refdoc bullet — unblocks nothing (added 2026-10-01)\n' > "$roles/refdoc.md"
+printf -- '---\nrole: "Falsey role"\nsyg_role: false\n---\n' > "$roles/falsey.md"
+printf -- '---\nrole: "Quoted role"\nsyg_role: "true"\n---\n' > "$roles/quoted.md"
+printf -- '---\nmetadata:\n  role: "Nested role"\n  status: "nested-ok"\n  syg_role: true\n---\n' > "$roles/nested.md"
+out=$("$CR" --list)
+! grep -q 'Refdoc role' <<< "$out" && ok "--list: a role-shaped reference file without syg_role is not listed" || bad "--list unmarked reference: $out"
+! grep -q 'Falsey role' <<< "$out" && ok "--list: syg_role: false is not listed" || bad "--list syg_role false: $out"
+! grep -q 'Quoted role' <<< "$out" && ok "--list: a quoted \"true\" syg_role is not listed" || bad "--list syg_role quoted: $out"
+grep -qxF $'nested\tNested role\t\t\t' <<< "$out" && ok "--list: a marked nested (metadata:) role is listed" || bad "--list nested: $out"
+out=$("$CR" --board)
+! grep -q 'Refdoc role' <<< "$out" && ok "--board: a role-shaped reference file without syg_role is absent" || bad "--board unmarked reference: $out"
+grep -q '^Nested role  (nested.md, ' <<< "$out" && ok "--board: a marked nested (metadata:) role is shown" || bad "--board nested: $out"
+! grep -qE 'Falsey role|Quoted role' <<< "$out" && ok "--board: syg_role false and quoted \"true\" are absent" || bad "--board false/quoted: $out"
+out=$("$CR" --json)
+[ "$(jq -r '[.roles[] | select(.file == "refdoc.md" or .file == "falsey.md" or .file == "quoted.md")] | length' <<< "$out")" = 0 ] \
+    && ok "--json: unmarked, false and quoted-true files are absent" || bad "--json unmarked: $out"
+out=$("$CR" --in-person)
+! grep -q 'Refdoc' <<< "$out" && ok "--in-person: a role-shaped reference file without syg_role is absent (its bullet is not listed)" || bad "--in-person unmarked reference: $out"
+rm "$roles/refdoc.md" "$roles/falsey.md" "$roles/quoted.md" "$roles/nested.md"
 
 # --list is one awk process for the whole run and no cat or basename, however many roles (TASK-178):
 # wrapper shims first on PATH log every exec of the three tools the old loop forked per file, so the
@@ -125,9 +149,9 @@ done
 : > "$execlog"
 rows1=$(PATH="$shim:$PATH" "$CR" --list | wc -l)
 awk1=$(grep -c '^awk$' "$execlog"); cat1=$(grep -c '^cat$' "$execlog"); base1=$(grep -c '^basename$' "$execlog")
-printf -- '---\nrole: "Extra one"\n---\n' > "$roles/extra1.md"
-printf -- '---\nrole: "Extra two"\n---\n' > "$roles/extra2.md"
-printf -- '---\nrole: "Extra three"\n---\n' > "$roles/extra3.md"
+printf -- '---\nrole: "Extra one"\nsyg_role: true\n---\n' > "$roles/extra1.md"
+printf -- '---\nrole: "Extra two"\nsyg_role: true\n---\n' > "$roles/extra2.md"
+printf -- '---\nrole: "Extra three"\nsyg_role: true\n---\n' > "$roles/extra3.md"
 : > "$execlog"
 rows2=$(PATH="$shim:$PATH" "$CR" --list | wc -l)
 awk2=$(grep -c '^awk$' "$execlog"); cat2=$(grep -c '^cat$' "$execlog"); base2=$(grep -c '^basename$' "$execlog")
@@ -150,8 +174,8 @@ rmdir "$empty"
 # An unreadable or dangling role file mid-list: gawk would die on it and drop every later row (and the
 # one before it, flushed late) with exit 0. --list skips it with a note and still lists the rest.
 bdir="$home/bad-roles"; mkdir -p "$bdir"
-for n in a c e h; do printf -- '---\nrole: "R %s"\n---\n' "$n" > "$bdir/$n.md"; done
-printf -- '---\nrole: "Unread"\n---\n' > "$bdir/d-unread.md"; chmod 000 "$bdir/d-unread.md"
+for n in a c e h; do printf -- '---\nrole: "R %s"\nsyg_role: true\n---\n' "$n" > "$bdir/$n.md"; done
+printf -- '---\nrole: "Unread"\nsyg_role: true\n---\n' > "$bdir/d-unread.md"; chmod 000 "$bdir/d-unread.md"
 ln -s "$bdir/missing-target.md" "$bdir/f-dangling.md"
 err=$(SYG_ROLE_DIR="$bdir" "$CR" --list 2>&1 >"$home/bad.out"); rc=$?
 want=$(printf 'a\tR a\t\t\t\nc\tR c\t\t\t\ne\tR e\t\t\t\nh\tR h\t\t\t')
@@ -170,7 +194,7 @@ chmod 600 "$bdir/d-unread.md"; rm -f "$bdir"/*.md "$home/bad.out"; rmdir "$bdir"
 # --list with a relative SYG_ROLE_DIR containing '=' (TASK-198): awk treats bare identifier=value
 # arguments as variable assignments and would return empty output with exit 0.
 eqdir="$home/lane=b"; mkdir -p "$eqdir"
-printf -- '---\nrole: "Lane B"\nprivacy: personal\n---\n' > "$eqdir/alpha.md"
+printf -- '---\nrole: "Lane B"\nsyg_role: true\nprivacy: personal\n---\n' > "$eqdir/alpha.md"
 out=$(cd "$home" && SYG_ROLE_DIR="lane=b" "$CR" --list </dev/null); rc=$?
 [ $rc = 0 ] && [ "$out" = $'alpha\tLane B\t\tpersonal\t' ] \
   && ok "--list: relative SYG_ROLE_DIR with '=' lists its roles instead of assigning in awk" \
@@ -180,9 +204,9 @@ rm -f "$eqdir/alpha.md"; rmdir "$eqdir"
 # --list check-to-open vanish race (TASK-198): a file removed between the shell -f/-r check and
 # awk opening it must be skipped with a note on stderr without dropping later rows.
 rdir="$home/race-roles"; mkdir -p "$rdir"
-printf -- '---\nrole: "Race A"\n---\n' > "$rdir/a.md"
-printf -- '---\nrole: "Race M"\n---\n' > "$rdir/m-vanish.md"
-printf -- '---\nrole: "Race Z"\n---\n' > "$rdir/z.md"
+printf -- '---\nrole: "Race A"\nsyg_role: true\n---\n' > "$rdir/a.md"
+printf -- '---\nrole: "Race M"\nsyg_role: true\n---\n' > "$rdir/m-vanish.md"
+printf -- '---\nrole: "Race Z"\nsyg_role: true\n---\n' > "$rdir/z.md"
 race_shim="$home/race-shim"; mkdir -p "$race_shim"
 race_log="$home/race-shim.log"; : > "$race_log"
 real_awk=$(command -v awk)
@@ -207,6 +231,7 @@ rm -f "$rdir"/*.md "$race_shim/awk" "$home/race.out" "$race_log"; rmdir "$rdir" 
 cat > "$roles/iota.md" <<'EOF'
 ---
 role: Iota role
+syg_role: true
 ---
 
 ## Needs Owner
@@ -237,6 +262,7 @@ rm "$roles/iota.md"
 cat > "$roles/fencejson.md" <<'EOF'
 ---
 role: "Fence role"
+syg_role: true
 ---
 
 ## Handoff
@@ -272,7 +298,7 @@ got=$(jq -c '.roles[] | select(.file == "fencejson.md") | [.deck[].what]' <<< "$
 [ "$got" = '["real deck"]' ] && ok "--json .deck ignores tilde-fenced bullets" || bad "--json fenced deck: $got"
 rm "$roles/fencejson.md"
 # An inline code span at line start (```x``` text) opens no fence, so the ## Next under it is still read.
-printf -- '---\nrole: "Span role"\n---\n\n## Charter\n- charter bit\n```x``` text\n## Next\n- span real next\n\n## Needs Owner\n- keep too\n' > "$roles/span.md"
+printf -- '---\nrole: "Span role"\nsyg_role: true\n---\n\n## Charter\n- charter bit\n```x``` text\n## Next\n- span real next\n\n## Needs Owner\n- keep too\n' > "$roles/span.md"
 json=$(SYG_NEEDS_OWNER_SECTION="Needs Owner" SYG_IN_PERSON_SECTION="In Person" "$CR" --json)
 got=$(jq -r '.roles[] | select(.file == "span.md") | .next' <<< "$json")
 [ "$got" = "- span real next" ] && ok "--json .next: an inline span at line start opens no fence" || bad "--json inline span: '$got'"
@@ -282,6 +308,7 @@ rm "$roles/span.md"
 cat > "$roles/fencein.md" <<'EOF'
 ---
 role: "Fencein role"
+syg_role: true
 ---
 
 ## Next
@@ -306,6 +333,7 @@ rm "$roles/fencein.md"
 cat > "$roles/fmfence.md" <<'EOF'
 ---
 role: "Fm role"
+syg_role: true
 description: |
   ```
 ---
@@ -491,7 +519,7 @@ cp "$roles/wkex-absent.md" "$home/wkex-absent.before"
     && ok "week-exempt=false with no week-exempt line leaves the file byte-identical" \
     || bad "week-exempt=false absent-key: rc=$rc $(cat "$roles/wkex-absent.md")"
 # --json shape: week-exempt is config, not part of the board document.
-printf -- '---\nmetadata:\n  role: "Wkex json"\n  status: "idle"\n  week-exempt: true\n---\n' > "$roles/wkex-json.md"
+printf -- '---\nmetadata:\n  role: "Wkex json"\n  syg_role: true\n  status: "idle"\n  week-exempt: true\n---\n' > "$roles/wkex-json.md"
 wkex_has=$("$CR" --json | jq -r '.roles[] | select(.file == "wkex-json.md") | has("week-exempt")')
 [ "$wkex_has" = "false" ] \
     && ok "--json role object carries no week-exempt field" \
@@ -1673,8 +1701,8 @@ done
 "$CR" --migrate --file "" >/dev/null 2>&1; rc=$?
 [ $rc = 2 ] && ok "--migrate exits 2 on empty --file operand" || bad "--migrate empty --file: rc=$rc"
 
-# 14.9 Read-verb shape unchanged (--json has no syg_role key; --list keeps 5-column TSV, still
-# excludes dated archives, still lists unmarked roles).
+# 14.9 Read-verb shape unchanged (--json has no syg_role key; --list keeps 5-column TSV) and the
+# marker gate (TASK-348): an unmarked file with a role is not listed, nor is a dated archive.
 printf -- '---\nrole: "Unmarked Read"\nstatus: "ok"\n---\n' > "$mdir/z-unmarked.md"
 j_has=$(SYG_ROLE_DIR="$mdir" "$CR" --json | jq -r '.roles[] | select(.file == "a-top.md") | has("syg_role")')
 [ "$j_has" = "false" ] && ok "--json role object carries no syg_role key" || bad "--json syg_role: $j_has"
@@ -1682,9 +1710,9 @@ l_row=$(SYG_ROLE_DIR="$mdir" "$CR" --list | awk -F'\t' '$1 == "a-top" { print NF
 [ "$l_row" = "$(printf '5:a-top\tTop Role\t\t\t')" ] \
   && ok "--list row for marked role keeps 5-column TSV shape" || bad "--list marked row: '$l_row'"
 l_all=$(SYG_ROLE_DIR="$mdir" "$CR" --list)
-grep -q '^z-unmarked	Unmarked Read	' <<< "$l_all" && ! grep -q 'old-handoff-archive' <<< "$l_all" \
-  && ok "--list still lists unmarked roles and excludes dated archives (additive-only)" \
-  || bad "--list additive check: $l_all"
+! grep -q '^z-unmarked	' <<< "$l_all" && ! grep -q 'old-handoff-archive' <<< "$l_all" \
+  && ok "--list omits an unmarked role file and a dated archive" \
+  || bad "--list unmarked/archive check: $l_all"
 
 # 14.10 --help documents --migrate.
 help_m=$("$CR" --help)

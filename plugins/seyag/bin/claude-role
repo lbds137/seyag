@@ -15,7 +15,9 @@
 #                          # sessions that see personal data), <route> its `route:` field (the preset
 #                          # a launcher starts it on); each is empty when absent
 #                          # The read verbs (--board, --in-person, --json, --list) exit 1 with a stderr
-#                          # message when $SYG_ROLE_DIR is not a directory.
+#                          # message when $SYG_ROLE_DIR is not a directory. They list only files whose
+#                          # frontmatter has `syg_role: true` and a non-empty `role:` (`claude-role
+#                          # --migrate` stamps existing role files).
 #   claude-role --path     # the role file for the current folder
 #   claude-role --size [--file F]
 #                          # rendered session-start size (N/10000 UTF-16 units) and headroom
@@ -239,6 +241,19 @@ field() {
                 print fm_value(line); exit } }' "$1"
 }
 
+# is_role FILE: success when the frontmatter's first `syg_role:` value (indent allowed, like field)
+# is the bare boolean true. Reads the RAW value: field() would unquote "true" into true, and a
+# quoted string is not the marker --migrate and the write verbs stamp.
+is_role() {
+    awk '
+        { sub(/\r$/, "") } NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { exit }
+        f { line = $0; sub(/^[ \t]+/, "", line)
+            if (index(line, "syg_role:") == 1) {
+                sub(/^[^:]*: */, "", line); sub(/[ \t]+$/, "", line)
+                r = (line == "true"); exit } }
+        END { exit !r }' "$1"
+}
+
 # flat: field()'s value as one line — a status/holds can carry a newline once \n is unescaped, and
 # a raw newline or tab would break the board's one block per role and --list's TSV columns. --json
 # needs none of this: jq --arg takes the value whole.
@@ -347,8 +362,8 @@ case "${1:-}" in
             [ -n "$ctx" ] || echo "(context sizes unavailable: SYG_ROLE_CONTEXT_CMD failed)"
         fi
         for f in "$ROLES"/*.md; do
-            case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac   # dated archive copies (<stem>-...-archive-YYYY-MM-DD.md) are not roles, even with frontmatter
-            [ -n "$(field "$f" role)" ] || continue    # README and handoff notes aren't roles
+            is_role "$f" || continue                   # only files marked `syg_role: true` are roles (archive copies, README, notes are not)
+            [ -n "$(field "$f" role)" ] || continue
             printf '%s  (%s, %s)\n    status: %s\n    holds:  %s\n' "$(field "$f" role | flat)" \
                    "${f##*/}" "$(field "$f" updated)" "$(field "$f" status | flat)" "$(field "$f" holds | flat)"
             [ -n "$ctx" ] && printf '    context: %s\n' "$(jq -r --arg d "$(basename "$f" .md)" \
@@ -362,7 +377,7 @@ case "${1:-}" in
             need_role_dir
             # Every role's in-person bullets: what the owner must do physically present, grouped by role.
             for f in "$ROLES"/*.md; do
-                case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
+                is_role "$f" || continue
                 r=$(field "$f" role | flat)
                 [ -n "$r" ] || continue
                 items=$(deck_items "$f" | sed 's/^/  - /')
@@ -375,7 +390,7 @@ case "${1:-}" in
         # Board + in-person (.deck) and needs (.needs) items as one JSON document, for a dashboard to sync.
         # A bullet "what — unblocks (added YYYY-MM-DD)" splits into those three fields.
         for f in "$ROLES"/*.md; do
-            case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
+            is_role "$f" || continue
             r=$(field "$f" role)
             [ -n "$r" ] || continue
             jq -n --arg role "$r" --arg file "${f##*/}" --arg status "$(field "$f" status)" \
@@ -393,10 +408,9 @@ case "${1:-}" in
         need_role_dir
         # One pass, one process (TASK-178): callers run --list under short timeouts on a loaded
         # machine, and the old loop paid 4 awk + 4 cat + 1 basename per role file. Same glob, same
-        # dated-archive skip, rows byte-identical to the per-file `field | flat` loop this replaces.
+        # syg_role marker (checked in awk), rows byte-identical to the per-file `field | flat` loop this replaces.
         files=()
         for f in "$ROLES"/*.md; do
-            case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
             # gawk treats an unopenable file as fatal and would drop every later row with exit 0;
             # skip it here with a note (and again inside awk on a check-to-open race) so callers
             # still see the rest. Prefix relative paths with ./ so awk can never parse name=value.
@@ -415,7 +429,8 @@ case "${1:-}" in
             function emit(    name, r, p, y, t) {
                 if (cur == "") return
                 r = strip_flat(v_role)
-                if (r == "") return   # README and handoff notes have no role field
+                if (v_syg != "true") return   # only files marked `syg_role: true` are roles
+                if (r == "") return   # a marked file still needs a role field
                 name = cur; sub(/.*\//, "", name); sub(/\.md$/, "", name)
                 p = strip_flat(v_parked); y = strip_flat(v_privacy); t = strip_flat(v_route)
                 printf "%s\t%s\t%s\t%s\t%s\n", name, r, p, y, t
@@ -423,8 +438,8 @@ case "${1:-}" in
             BEGIN {
                 for (i = 1; i < ARGC; i++) {
                     cur = ARGV[i]
-                    v_role = v_parked = v_privacy = v_route = ""
-                    g_role = g_parked = g_privacy = g_route = 0
+                    v_role = v_parked = v_privacy = v_route = v_syg = ""
+                    g_role = g_parked = g_privacy = g_route = g_syg = 0
                     front = 0
                     while ((rc = (getline line < cur)) > 0) {
                         sub(/\r$/, "", line)
@@ -438,6 +453,7 @@ case "${1:-}" in
                         else if (!g_parked && index(line, "parked:") == 1) { g_parked = 1; sub(/^[^:]*: */, "", line); v_parked = fm_value(line) }
                         else if (!g_privacy && index(line, "privacy:") == 1) { g_privacy = 1; sub(/^[^:]*: */, "", line); v_privacy = fm_value(line) }
                         else if (!g_route && index(line, "route:") == 1) { g_route = 1; sub(/^[^:]*: */, "", line); v_route = fm_value(line) }
+                        else if (!g_syg && index(line, "syg_role:") == 1) { g_syg = 1; sub(/^[^:]*: */, "", line); sub(/[ \t]+$/, "", line); v_syg = line }
                     }
                     close(cur)
                     if (rc < 0) {
