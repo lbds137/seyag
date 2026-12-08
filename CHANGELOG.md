@@ -5,13 +5,13 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.295 - 2026-12-08
 
 ### Breaking Changes
-- **components:** the `security` component is opt-in and is the only switch for the SessionStart security-alert line: `SYG_ENABLE=security` turns it on, and `SYG_SECURITY_SWEEP_REPOS` now only scopes which repos it checks. A new `@optin` line in `hooks/components.tsv` keeps a component listed in `full` off until `SYG_ENABLE` names it; `SYG_DISABLE` and headless-off still win. `SYG_SECURITY_SWEEP=1`, or `SYG_SECURITY_SWEEP_REPOS` set without `SYG_ENABLE=security`, still runs the sweep for this release and prints a deprecation line; the next release removes that path (TASK-375) (TASK-369)
+- **components:** the `security` component is opt-in and is the only switch for the SessionStart security-alert line: `SYG_ENABLE=security` turns it on, and `SYG_SECURITY_SWEEP_REPOS` now only scopes which repos it checks. A new `@optin` line in `hooks/components.tsv` keeps a component listed in `full` off until `SYG_ENABLE` names it; `SYG_DISABLE` and headless-off still win. `SYG_SECURITY_SWEEP=1`, or `SYG_SECURITY_SWEEP_REPOS` set without `SYG_ENABLE=security`, still runs the sweep for this release (still subject to `SYG_PROFILE`, `SYG_DISABLE` and headless, through the resolver's `--ignore-optin` mode) and prints a deprecation line; the next release removes that path (TASK-375). A registry or resolver that will not load keeps opt-in components off (`SYG_OPTIN_FALLBACK`) (TASK-369) (#642)
 
 ### Chores
-- **docs:** README's claude-usage, zai-usage and mem-pressure-log rows mark their now-internal settings as internal, read from the environment only (#641 review)
+- **docs:** README's claude-usage, zai-usage and mem-pressure-log rows mark their now-internal settings as internal, read from the environment only (#641 review) (#642)
 
 ### Tests
-- **run.probe.sh / hook-wiring.probe.sh / session-start.probe.sh:** the resolver keeps an `@optin` component off until `SYG_ENABLE` names it, with `SYG_DISABLE` winning; every `@optin` component must be in `full`; the security line runs on `SYG_ENABLE=security`, warns on each legacy trigger, and stays off under `SYG_DISABLE=security` and headless (TASK-369)
+- **run.probe.sh / hook-wiring.probe.sh / session-start.probe.sh:** the resolver keeps an `@optin` component off until `SYG_ENABLE` names it, with `SYG_DISABLE` winning; every `@optin` component must be in `full`; the security line runs on `SYG_ENABLE=security`, warns on each legacy trigger, and stays off under `SYG_DISABLE=security`, `SYG_PROFILE=guards`, headless and a missing resolver; `SYG_OPTIN_FALLBACK` and session-start's no-resolver stub are pinned to the registry's `@optin` components; canaries 10-12 run their mutated hook copies beside the resolver (TASK-369) (#642)
 
 ## 0.3.294 - 2026-12-08
 

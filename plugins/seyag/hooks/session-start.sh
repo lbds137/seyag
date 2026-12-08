@@ -64,14 +64,16 @@ SOURCE=$(jq -r '.source // empty' <<<"$INPUT" 2>/dev/null || echo "")
 
 # Components: the rules-link warning and the compact checklist belong to the
 # `rules` component (SYG_PROFILE / SYG_DISABLE); the version line and the
-# machine-gate lines never do. A resolver that will not load leaves everything on.
+# machine-gate lines never do. A resolver that will not load leaves everything on
+# except the opt-in `security` component (lib/components.sh SYG_OPTIN_FALLBACK),
+# which only its deprecated legacy trigger (--ignore-optin) can still reach.
 HOOK_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/components.sh
 if [ -r "$HOOK_DIR/lib/components.sh" ] && source "$HOOK_DIR/lib/components.sh" 2>/dev/null \
   && declare -F syg_enabled >/dev/null; then
   :
 else
-  syg_enabled() { return 0; }
+  syg_enabled() { [ "$1" != security ] || [ "${2:-}" = --ignore-optin ]; }
 fi
 
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -117,7 +119,7 @@ case "$SOURCE" in
     if syg_enabled security; then
       _syg_sec_on=1
     elif { [ "${SYG_SECURITY_SWEEP:-}" = 1 ] || [ -n "${SYG_SECURITY_SWEEP_REPOS:-}" ]; } \
-      && SYG_ENABLE="${SYG_ENABLE:-} security" syg_enabled security; then
+      && syg_enabled security --ignore-optin; then
       _syg_sec_on=1
       _syg_sec_dep=1
     fi

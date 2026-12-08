@@ -674,6 +674,35 @@ else
   bad "security-sweep SYG_ENABLE=security SYG_DISABLE=security: expected version line only" "$OUT"
 fi
 
+# (f2) the legacy trigger still honours SYG_PROFILE: guards lacks security (#642 review)
+runsec startup SYG_SECURITY_SWEEP=1 SYG_PROFILE=guards
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "security-sweep SYG_SECURITY_SWEEP=1 SYG_PROFILE=guards: no security line and no deprecation"
+else
+  bad "security-sweep SYG_SECURITY_SWEEP=1 SYG_PROFILE=guards: expected version line only" "$OUT"
+fi
+
+# (f3) a resolver that will not load keeps opt-in security off; the legacy trigger still reaches it (#642 review)
+mkdir -p "$TMP/nolib-hooks"
+cp "$HOOK" "$TMP/nolib-hooks/session-start.sh"
+_sec_hook=$HOOK
+HOOK="$TMP/nolib-hooks/session-start.sh"
+runsec startup
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "security-sweep with no resolver lib and no env: no security line"
+else
+  bad "security-sweep with no resolver lib and no env: expected version line only" "$OUT"
+fi
+runsec startup SYG_SECURITY_SWEEP=1
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown
+$WANT_SEC
+$WANT_SEC_DEP" ]; then
+  ok "security-sweep with no resolver lib and SYG_SECURITY_SWEEP=1: sweep plus deprecation line"
+else
+  bad "security-sweep with no resolver lib and SYG_SECURITY_SWEEP=1" "$OUT"
+fi
+HOOK=$_sec_hook
+
 # (g) headless (CLAUDE_CODE_ENTRYPOINT=sdk-cli) + SYG_ENABLE=security -> no sweep
 runsec startup SYG_ENABLE=security CLAUDE_CODE_ENTRYPOINT=sdk-cli
 if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
@@ -725,13 +754,19 @@ else
   bad "security-sweep compact: unexpected security line" "$OUT"
 fi
 
+# Canaries 10-12 run mutated copies from $TMP/ch, beside a copy of the resolver lib and
+# registry, so each copy resolves components the way the real hook does (a copy with no
+# lib falls back to the stub, which keeps opt-in security off and made canary 11 vacuous).
+mkdir -p "$TMP/ch/lib"
+cp "$(dirname "$HOOK")/lib/components.sh" "$TMP/ch/lib/components.sh"
+cp "$(dirname "$HOOK")/components.tsv" "$TMP/ch/components.tsv"
 # Canary 10: dropping `syg_enabled security` from a temp copy of session-start.sh fails the SYG_DISABLE=security check
-sed 's/syg_enabled security/true/' "$HOOK" > "$TMP/hook-no-sec-gate.sh"
-if grep -q 'syg_enabled security' "$TMP/hook-no-sec-gate.sh"; then
+sed 's/syg_enabled security/true/' "$HOOK" > "$TMP/ch/hook-no-sec-gate.sh"
+if grep -q 'syg_enabled security' "$TMP/ch/hook-no-sec-gate.sh"; then
   bad "canary 10: mutation of syg_enabled security did not apply"
 else
   SAVED_HOOK="$HOOK"
-  HOOK="$TMP/hook-no-sec-gate.sh"
+  HOOK="$TMP/ch/hook-no-sec-gate.sh"
   runsec startup SYG_ENABLE=security SYG_DISABLE=security
   HOOK="$SAVED_HOOK"
   if [ "$(ctx)" != "seyag plugin unknown" ] && grep -qxF "$WANT_SEC" <<<"$(ctx)"; then
@@ -742,12 +777,12 @@ else
 fi
 
 # Canary 11: removing the detached warm launch on exit 124 makes the second-start assertion fail
-sed 's/elif \[ "\$SEC_RC" -eq 124 \]; then/elif false; then/' "$HOOK" > "$TMP/hook-no-warm.sh"
-if grep -q 'SEC_RC" -eq 124' "$TMP/hook-no-warm.sh"; then
+sed 's/elif \[ "\$SEC_RC" -eq 124 \]; then/elif false; then/' "$HOOK" > "$TMP/ch/hook-no-warm.sh"
+if grep -q 'SEC_RC" -eq 124' "$TMP/ch/hook-no-warm.sh"; then
   bad "canary 11: mutation of SEC_RC -eq 124 did not apply"
 else
   SAVED_HOOK="$HOOK"
-  HOOK="$TMP/hook-no-warm.sh"
+  HOOK="$TMP/ch/hook-no-warm.sh"
   rm -f "$TMP/gh-release-c11" "$TMP/gh-release-c11-2"
   runsec startup SYG_ENABLE=security STUB_GH_HOLD="$TMP/gh-release-c11"
   : > "$TMP/gh-release-c11"
@@ -768,12 +803,12 @@ else
 fi
 
 # Canary 12: reverting "--repo=$_syg_r" to -R "$_syg_r" makes the leading-dash SYG_SECURITY_SWEEP_REPOS assertion fail
-sed 's/"--repo=\$_syg_r"/-R "$_syg_r"/' "$HOOK" > "$TMP/hook-dash-repo.sh"
-if grep -q -- '--repo=\$_syg_r' "$TMP/hook-dash-repo.sh"; then
+sed 's/"--repo=\$_syg_r"/-R "$_syg_r"/' "$HOOK" > "$TMP/ch/hook-dash-repo.sh"
+if grep -q -- '--repo=\$_syg_r' "$TMP/ch/hook-dash-repo.sh"; then
   bad "canary 12: mutation of --repo=\$_syg_r did not apply"
 else
   SAVED_HOOK="$HOOK"
-  HOOK="$TMP/hook-dash-repo.sh"
+  HOOK="$TMP/ch/hook-dash-repo.sh"
   runsec startup SYG_ENABLE=security SYG_SECURITY_SWEEP_REPOS="-bad/x example-org/widget"
   HOOK="$SAVED_HOOK"
   if [ "$RC" = 0 ] && [ "$(ctx)" = "seyag plugin unknown" ] && ! grep -qxF "$WANT_SEC" <<<"$(ctx)"; then

@@ -324,7 +324,7 @@ printf '@profile\tfull\ta b\n@optin\tb\n' > "$TMP/optin-components.tsv"
 optin_case() {
   local want=$1 label=$2 q=$3; shift 3
   env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS "$@" \
-    bash -c 'source "$1"; SYG_COMPONENTS_TSV="$2"; syg_enabled "$3"' _ "$SCRIPT_DIR/lib/components.sh" "$TMP/optin-components.tsv" "$q"
+    bash -c 'source "$1"; SYG_COMPONENTS_TSV="$2"; syg_enabled $3' _ "$SCRIPT_DIR/lib/components.sh" "$TMP/optin-components.tsv" "$q"
   RC=$?
   if [ "$RC" = "$want" ]; then
     echo "ok   [$RC]: $label"
@@ -337,6 +337,16 @@ optin_case 1 "opt-in component b is off by default"                             
 optin_case 0 "opt-in component b turns on with SYG_ENABLE=b"                      b SYG_ENABLE=b
 optin_case 1 "opt-in component b turns off with SYG_DISABLE=b"                    b SYG_ENABLE=b SYG_DISABLE=b
 optin_case 0 "non-opt-in component a is unaffected (still on)"                    a
+# --ignore-optin skips only the @optin clamp: the profile still decides (#642 review).
+printf '@profile\tfull\ta b\n@profile\tguards\ta\n@optin\tb\n' > "$TMP/optin-components.tsv"
+optin_case 0 "--ignore-optin: b is on under the default profile"                  "b --ignore-optin"
+optin_case 1 "--ignore-optin: b stays off under SYG_PROFILE=guards (lacks b)"     "b --ignore-optin" SYG_PROFILE=guards
+optin_case 1 "--ignore-optin: SYG_DISABLE=b still wins"                           "b --ignore-optin" SYG_DISABLE=b
+# A registry the resolver cannot use keeps SYG_OPTIN_FALLBACK (security) off (#642 review).
+rm -f "$TMP/optin-components.tsv"
+optin_case 1 "no registry: opt-in security stays off"                             security
+optin_case 0 "no registry: security --ignore-optin is on (legacy trigger path)"   "security --ignore-optin"
+optin_case 0 "no registry: an ordinary component is on"                           a
 
 # Registry unusable + headless: the turn-shape and context hooks stay off (as before components existed).
 mkplug plugin-notsv
