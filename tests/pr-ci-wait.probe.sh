@@ -353,6 +353,74 @@ run "startup_failure -> CI_GATE_STARTUP_FAILURE with rerun cmd" 1 \
 [[ "$OUT" == *"CI_GATE_STARTUP_FAILURE"* && "$OUT" == *"gh run rerun 9"* ]] \
   && pass "startup_failure names the rerun command" \
   || fail "startup_failure names the rerun command"
+[[ "$OUT" == *"gh pr update-branch --rebase"* ]] \
+  && pass "startup_failure hint names the fresh-run fallback" \
+  || fail "startup_failure hint names the fresh-run fallback"
+
+# --- 7a. a startup_failure / zero-job failure superseded by a newer run of the
+#          same workflow name (strictly higher id) is ignored ----------------
+INFLIGHT_DEPLOY10='{"id":10,"name":"Deploy","status":"in_progress","conclusion":null}'
+DONE_DEPLOY10='{"id":10,"name":"Deploy","status":"completed","conclusion":"success"}'
+OLDER_DEPLOY8='{"id":8,"name":"Deploy","status":"completed","conclusion":"success"}'
+D=$(seq_dir superseded-startup "[$DONE_CI,$STARTUP_FAIL,$INFLIGHT_DEPLOY10]" "[$DONE_CI,$STARTUP_FAIL,$DONE_DEPLOY10]")
+run "superseded startup_failure ignored, releases once newer run completes" 0 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=5
+[[ "$OUT" == *"CI_COMPLETE"* && "$OUT" != *"CI_GATE_STARTUP_FAILURE"* ]] \
+  && pass "superseded startup_failure: CI_COMPLETE, no startup sentinel" \
+  || fail "superseded startup_failure: CI_COMPLETE, no startup sentinel"
+
+D=$(seq_dir not-superseded-startup "[$DONE_CI,$STARTUP_FAIL,$OLDER_DEPLOY8]")
+run "startup_failure newer than same-name run still trips" 1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=5
+[[ "$OUT" == *"CI_GATE_STARTUP_FAILURE"* && "$OUT" != *"CI_COMPLETE"* ]] \
+  && pass "newer startup_failure: sentinel fires" \
+  || fail "newer startup_failure: sentinel fires"
+
+PR_STARTUP9='{"id":9,"name":"Deploy","event":"pull_request","status":"completed","conclusion":"startup_failure"}'
+PUSH_DEPLOY10='{"id":10,"name":"Deploy","event":"push","status":"completed","conclusion":"success"}'
+D=$(seq_dir other-event "[$DONE_CI,$PR_STARTUP9,$PUSH_DEPLOY10]")
+run "a newer run of another event does not supersede" 1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=5
+[[ "$OUT" == *"CI_GATE_STARTUP_FAILURE"* && "$OUT" != *"CI_COMPLETE"* ]] \
+  && pass "other-event newer run: startup sentinel still fires" \
+  || fail "other-event newer run: startup sentinel still fires"
+
+ZERO_JOB_FAIL9='{"id":9,"name":"Deploy","status":"completed","conclusion":"failure","run_attempt":1}'
+DONE_DEPLOY11='{"id":11,"name":"Deploy","status":"completed","conclusion":"success","run_attempt":1}'
+D=$(seq_dir superseded-zero "[$DONE_CI,$ZERO_JOB_FAIL9,$DONE_DEPLOY11]")
+JL="$WORK/superseded-zero.jobs.log"; : > "$JL"
+run "superseded zero-job failure ignored, releases" 0 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=5 \
+  FAKE_GH_JOBS_TOTAL=0 FAKE_GH_JOBS_LOG="$JL"
+[[ "$OUT" == *"CI_COMPLETE"* && "$OUT" != *"CI_GATE_STARTUP_FAILURE"* ]] \
+  && pass "superseded zero-job failure: CI_COMPLETE, no startup sentinel" \
+  || fail "superseded zero-job failure: CI_COMPLETE, no startup sentinel"
+[ ! -s "$JL" ] \
+  && pass "superseded zero-job failure: no jobs lookup spent on it" \
+  || fail "superseded zero-job failure: no jobs lookup spent on it ($(cat "$JL"))"
+
+# --- 7c. a run stuck queued with no jobs warns once per run, keeps waiting ---
+STUCK_QUEUED='{"id":20,"name":"CodeQL","status":"queued","conclusion":null,"run_attempt":1,"created_at":"2020-01-01T00:00:00Z"}'
+D=$(seq_dir stuck-queued "[$DONE_CI,$STUCK_QUEUED]")
+run "stuck queued run warns, gate keeps waiting to timeout" 1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
+  FAKE_GH_JOBS_TOTAL=0
+[[ "$OUT" == *"CI_GATE_TIMEOUT"* && "$OUT" != *"CI_COMPLETE"* ]] \
+  && pass "stuck queued: still waits, times out" \
+  || fail "stuck queued: still waits, times out"
+N_WARN=$(printf '%s\n' "$OUT" | grep -c "queued for")
+[ "$N_WARN" = "1" ] && [ "$(cat "$D/.count")" -gt 1 ] \
+  && pass "stuck queued: warned exactly once across several polls" \
+  || fail "stuck queued: warned exactly once across several polls (warnings=$N_WARN polls=$(cat "$D/.count"))"
+
+FRESH_QUEUED="{\"id\":21,\"name\":\"CodeQL\",\"status\":\"queued\",\"conclusion\":null,\"run_attempt\":1,\"created_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
+D=$(seq_dir fresh-queued "[$DONE_CI,$FRESH_QUEUED]")
+run "freshly queued run does not warn" 1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
+  FAKE_GH_JOBS_TOTAL=0
+[[ "$OUT" != *"queued for"* ]] \
+  && pass "fresh queued run: no stuck warning" \
+  || fail "fresh queued run: no stuck warning"
 
 # --- 7b. positive control: a failed run WITH jobs releases, and the job-count
 #          lookup is cached across polls and pins the attempt. Step 1 holds a
