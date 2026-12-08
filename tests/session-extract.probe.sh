@@ -57,4 +57,16 @@ grep -q "1 repeats dropped$" "$T/rlog" && ok "count line reports the repeat" || 
 "$SE" --since 2026-09-24T02:00:01 "$T/r2" "$R" > "$T/rlog2"
 n=$(grep -c "run the probe" "$T/r2/rep.txt")
 [ "$n" = 0 ] && grep -q "0 repeats dropped$" "$T/rlog2" && ok "--since filters the enqueue before the repeat count" || bad "--since repeat: $n $(cat "$T/rlog2")"
+
+# A text-less user entry (tool_result only) between an enqueue and its delivered turn must not reset the collapse.
+R3="$T/rep3.jsonl"
+cat > "$R3" <<'EOF'
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-24T03:00:00Z","content":"fix the path"}
+{"type":"assistant","timestamp":"2026-09-24T03:00:01Z","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","timestamp":"2026-09-24T03:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":"ok"}]}}
+{"type":"user","timestamp":"2026-09-24T03:00:03Z","message":{"content":"fix the path"}}
+EOF
+"$SE" "$T/r3" "$R3" > "$T/rlog3"
+n=$(grep -c "fix the path" "$T/r3/rep3.txt")
+[ "$n" = 1 ] && grep -q "1 repeats dropped$" "$T/rlog3" && ok "a tool_result-only user entry does not reset the repeat collapse" || bad "tool_result repeat: $n $(cat "$T/rlog3")"
 exit $fail

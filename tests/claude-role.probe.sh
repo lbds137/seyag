@@ -571,6 +571,21 @@ cp "$roles/kappa.md" "$home/kappa.before"
 out=$("$CR" --set --handoff "$home/wronghead.md" --file "$roles/kappa.md" 2>&1); rc=$?
 [ "$rc" != 0 ] && [[ "$out" == *'must start with a `## Handoff` heading'* ]] && cmp -s "$roles/kappa.md" "$home/kappa.before" \
     && ok "--handoff refuses a first line that is another ## heading" || bad "--handoff wrong heading (rc $rc): $out"
+printf '# Handoff\n- near miss\n' > "$home/h1head.md"
+cp "$roles/kappa.md" "$home/kappa.before"
+out=$("$CR" --set --handoff "$home/h1head.md" --file "$roles/kappa.md" 2>&1); rc=$?
+[ "$rc" != 0 ] && [[ "$out" == *'must start with a `## Handoff` heading'* ]] && cmp -s "$roles/kappa.md" "$home/kappa.before" \
+    && ok "--handoff refuses a first line of # Handoff" || bad "--handoff # Handoff (rc $rc): $out"
+printf '##Handoff\n- near miss\n' > "$home/nospace.md"
+cp "$roles/kappa.md" "$home/kappa.before"
+out=$("$CR" --set --handoff "$home/nospace.md" --file "$roles/kappa.md" 2>&1); rc=$?
+[ "$rc" != 0 ] && [[ "$out" == *'must start with a `## Handoff` heading'* ]] && cmp -s "$roles/kappa.md" "$home/kappa.before" \
+    && ok "--handoff refuses a first line of ##Handoff" || bad "--handoff ##Handoff (rc $rc): $out"
+printf '#649 merged\n- issue-led line\n' > "$home/issuelead.md"
+"$CR" --set --handoff "$home/issuelead.md" --file "$roles/kappa.md" >/dev/null 2>&1; rc=$?
+sect=$(sed -n '/^## Handoff$/,/^## Next/p' "$roles/kappa.md")
+[ "$rc" = 0 ] && grep -qx -- '#649 merged' <<< "$sect" \
+    && ok "--handoff adds a heading above a first line that names an issue (#649), not a heading" || bad "issue-led handoff (rc $rc)"
 out=$("$CR" --set --handoff "$home/nohead.md" "$home/h.md" --file "$roles/kappa.md" 2>&1); rc=$?
 [ "$rc" = 2 ] && [[ "$out" == *"unknown argument"* ]] && [[ "$out" != *"is a file"* ]] \
     && ok "a second file after --handoff is an unknown argument, not a file hint" || bad "--handoff A B (rc $rc): $out"
@@ -583,6 +598,11 @@ out=$("$CR" --set "$home/nohead.md" --file "$roles/kappa.md" 2>&1); rc=$?
 out=$("$CR" --stamp "$home/nohead.md" --file "$roles/kappa.md" 2>&1); rc=$?
 [ "$rc" = 2 ] && [[ "$out" == *"claude-role --stamp --handoff '$home/nohead.md'"* ]] \
     && ok "--stamp FILE names --stamp in the fix" || bad "--stamp FILE (rc $rc): $out"
+cp "$home/nohead.md" "$home/it's.md"
+out=$("$CR" --set "$home/it's.md" --file "$roles/kappa.md" 2>&1); rc=$?
+sugg=${out##*--handoff }; sugg=${sugg%%$'\n'*}; p=""; eval "p=$sugg"
+[ "$rc" = 2 ] && [ "$p" = "$home/it's.md" ] \
+    && ok "the --handoff fix line quotes a path holding a single quote" || bad "quoted fix line (rc $rc): $out"
 printf '\n\n## Handoff (blank-led)\n- blank-led line\n' > "$home/blanklead.md"
 out=$("$CR" --set --handoff "$home/blanklead.md" --file "$roles/kappa.md" 2>&1); rc=$?
 sect=$(sed -n '/^## Handoff (blank-led)$/,/^## Next/p' "$roles/kappa.md")

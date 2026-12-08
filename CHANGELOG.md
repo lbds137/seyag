@@ -2,6 +2,13 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.303 - 2026-12-08
+
+### Bug Fixes
+- **session-extract:** a message queued mid-turn and later delivered as its own turn is now written once even when a tool-result-only user entry sits between the two; that entry used to reset the repeat collapse, so the message appeared twice (#632 review low 1) (#650)
+- **claude-role:** `--handoff FILE` now refuses a first line that is another markdown heading or a Handoff near-miss (`# Handoff`, `##Handoff`) instead of silently adding `## Handoff` above it; a prose first line such as `#649 merged` still gets the heading added (#632 review low 2) (#650)
+- **claude-role:** the suggested `--handoff` command for a stray file argument now escapes a single quote in the path, so it can be pasted as printed (#631 review low) (#650)
+
 ## 0.3.302 - 2026-12-08
 
 ### Bug Fixes

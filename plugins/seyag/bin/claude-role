@@ -759,7 +759,8 @@ PYEOF
                 *)
                     if [ "$has_handoff" -eq 0 ] && [ -f "$1" ]; then
                         verb=--set; [ "$has_stamp" -eq 1 ] && verb=--stamp
-                        echo "claude-role $verb: '$1' is a file; a handoff file goes after --handoff: claude-role $verb --handoff '$1'" >&2
+                        q=${1//\'/\'\\\'\'}   # the suggested command stays pasteable when the path holds a '
+                        echo "claude-role $verb: '$1' is a file; a handoff file goes after --handoff: claude-role $verb --handoff '$q'" >&2
                         exit 2
                     fi
                     echo "claude-role --set: unknown argument '$1'" >&2
@@ -1037,7 +1038,8 @@ if has_stamp:
 
 # --handoff FILE: FILE replaces the `## Handoff` section, from its heading to the next `## `
 # heading; with none, it goes in before the exact `## Next` heading (else last). FILE may
-# start with its own `## Handoff` heading; without one, the heading is added. Headings
+# start with its own `## Handoff` heading; without one, the heading is added (a first line that
+# is another heading, or a near-miss such as `##Handoff`, is refused). Headings
 # inside fenced code blocks don't count; the file's trailing newlines are kept as they were.
 if handoff_path:
     new = open(handoff_path, encoding="utf-8").read().rstrip("\n").split("\n")
@@ -1058,7 +1060,8 @@ if handoff_path:
                      f"but it's {stamp[11:]} now (run `date`): {l[:80]} (a line-leading stamp records "
                      "when something happened; write a future schedule mid-line instead)")
     if not is_handoff(new[0]):
-        if new[0].startswith("## "):
+        # A markdown heading, or a Handoff near-miss such as `##Handoff`; `#649 merged` is prose.
+        if re.match(r"#{1,6}(\s|$)", new[0]) or re.match(r"#+\s*handoff\b", new[0], re.I):
             sys.exit(f"claude-role --set: {handoff_path} must start with a `## Handoff` heading "
                      f"(its first line is `{new[0][:60]}`)")
         new = ["## Handoff", ""] + new
