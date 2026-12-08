@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.291 - 2026-12-07
+
+### Chores
+- **docs:** local-suite-guard's header and the `SYG_LOCAL_SUITE_SELECTION_FLAGS` / `SYG_LOCAL_SUITE_JOB_WRAPPERS` rows no longer call those knobs user-scope only: the config loader applies both from the project file too, and the text now says to prefer project scope for repo-specific entries; `SYG_LOCAL_SUITE_RUNNERS` stays user-only (a path knob) (TASK-369) (#638)
+
 ## 0.3.290 - 2026-12-07
 
 ### Bug Fixes
