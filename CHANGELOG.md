@@ -2,6 +2,14 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.305 - 2026-12-08
+
+### Bug Fixes
+- **config:** `SYG_STABLE_PROMPT` is now a host knob: a project's `.claude/seyag.toml` can no longer set it and gets the host-knob refusal, while the environment and the user `config.toml` still can, so only a launcher decides which lanes get byte-stable SessionStart output (TASK-365) (#652)
+
+### Chores
+- **claude-usage:** the `--session-start` help entry is rewrapped to the width of its neighbours; text unchanged (#625 review low) (#652)
+
 ## 0.3.304 - 2026-12-08
 
 ### Bug Fixes
