@@ -2,6 +2,18 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.301 - 2026-12-08
+
+### Bug Fixes
+- **config-env:** under a Turkish locale, config keys with an `i` were rejected as malformed, number-form values were missed, and env names were spelled with a dotted `İ` (`SYG_CLOCK_STAMP_HİNT`). The path check, number-form check and env-name fold now run in the C locale. The Python loader was already correct (TASK-374) (#648)
+- **claude-usage:** under a Turkish locale, a gates file setting a key with an `I` (`CLAUDE_USAGE_ZAI_WEEK_RESERVE`, `…_UNTIL`) was rejected whole as "not KEY=VALUE", and the environment's gates silently applied. The model-cap name match had the same fold bug, and it fails open. Both now match in the C locale (TASK-374) (#648)
+- **fixup-push:** under a Turkish locale, every origin URL with an `i` in it (`github.com`) was refused as unsupported, branch names with an `i` were refused, and a capitalised owner/repo from gh was refused as a different repo. The checks now run in the C locale (TASK-374) (#648)
+- **api-credit-ledger, statusline:** under a Turkish locale, a `SYG_CREDIT_WHEN` route variable named with an `I` never matched. The ledger skipped metered sessions, and the statusline showed the plan lane. The identifier check now runs in the C locale (TASK-374) (#648)
+- **scope-drift, statusline:** the `## Files in scope` heading and the model-name fold now lowercase in the C locale, so `Files In Scope` and model names with an `I` match under a Turkish locale (TASK-374) (#648)
+
+### Tests
+- **tr-locale probe:** row 3 makes a trial `localedef` build first, and skips instead of failing on a host that can't build `tr_TR`. The stub quotes its bash path with `%q` (#647 review lows 1-2) (#648)
+
 ## 0.3.300 - 2026-12-08
 
 ### Tests

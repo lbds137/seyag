@@ -1202,6 +1202,29 @@ syg_clock_stamp_hint = "kept"
     fail "(w) worktree project-secure knob (syg_worktree_eligible_reasons): user '$(cat "$TMP/par-wt_elig_secure-user/sh.x")', project '$(cat "$TMP/par-wt_elig_secure-project/sh.x")', err '$(cat "$TMP/par-wt_elig_secure-project/sh.err")'"
   fi
 
+  # Under tr_TR, [A-Za-z] leaves out i and ${x^^} maps i to a dotted capital I, so
+  # a shell loader that follows the locale refuses every key with an i in it and
+  # reports 5min as unquoted text, not a number form (TASK-374).
+  # shellcheck source=tests/tr-locale.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/tr-locale.sh"
+  if syg_tr_locale "$TMP/loc"; then
+    PW_TR='syg_clock_stamp_hint = "tr"
+syg_enable = 5min
+'
+    parity_case turkish user "$PW_TR" "${SYG_TR_ENV[*]}"
+    if grep -qx 'SYG_CLOCK_STAMP_HINT=tr' "$TMP/par-turkish-user/sh.x" \
+      && grep -q 'syg_enable: unsupported value: number form not supported' "$TMP/par-turkish-user/sh.err" \
+      && ! grep -q 'malformed' "$TMP/par-turkish-user/sh.err"; then
+      ok "(w) tr_TR: keys with an i load, 5min is a number form"
+    else
+      fail "(w) tr_TR: sh.x '$(cat "$TMP/par-turkish-user/sh.x")', sh.err '$(cat "$TMP/par-turkish-user/sh.err")'"
+    fi
+  elif syg_tr_required; then
+    fail "(w) tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
+  else
+    echo "skip: (w) tr_TR: no tr_TR locale on this host"
+  fi
+
   # The harness-owned and project-exec lists: the shell's arrays and the python
   # tuples name the same knobs (both files parsed here, nothing imported).
   LISTS_OK=$("$PY3" -I -B - "$LIB" "$PY_LIB/config_env.py" <<'PYEOF'

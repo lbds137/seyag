@@ -55,10 +55,13 @@ fi
 
 # Row 3: a listed tr_TR that fails the fold check falls back to a localedef build (#647 review).
 # The stub bash answers "i" unless LOCPATH is the helper's build dir, so only the built locale can
-# pass. It matches the exact dir, because a host may export its own LOCPATH.
-if command -v localedef >/dev/null 2>&1 && [ -r /usr/share/i18n/locales/tr_TR ]; then
+# pass. It matches the exact dir, because a host may export its own LOCPATH. The precondition is
+# a trial build, so a host whose localedef can't build tr_TR (no UTF-8 charmap, say) skips the row
+# instead of failing it.
+if command -v localedef >/dev/null 2>&1 && [ -r /usr/share/i18n/locales/tr_TR ] \
+  && mkdir -p "$tmp/trial" && localedef -i tr_TR -f UTF-8 "$tmp/trial/tr_TR.UTF-8" >/dev/null 2>&1; then
   stub3="$tmp/stub3"; mkdir -p "$stub3"
-  printf '#!%s\nif [ "${LOCPATH:-}" = %q ]; then exec %s "$@"; fi\nprintf i\n' "$REAL_BASH" "$tmp/loc3" "$REAL_BASH" > "$stub3/bash"
+  printf '#!%s\nif [ "${LOCPATH:-}" = %q ]; then exec %q "$@"; fi\nprintf i\n' "$REAL_BASH" "$tmp/loc3" "$REAL_BASH" > "$stub3/bash"
   printf '#!%s\nprintf "tr_TR.utf8\\n"\n' "$REAL_BASH" > "$stub3/locale"
   chmod +x "$stub3"/*
   if PATH="$stub3:$PATH" syg_tr_locale "$tmp/loc3" && [ "${SYG_TR_ENV[*]}" = "LC_ALL=tr_TR.UTF-8 LOCPATH=$tmp/loc3" ]; then
@@ -68,7 +71,7 @@ if command -v localedef >/dev/null 2>&1 && [ -r /usr/share/i18n/locales/tr_TR ];
   fi
 else
   # Not gate-required: this row tests the helper's fallback path, not a guard's behaviour.
-  printf 'SKIP  no localedef or tr_TR locale source on this host\n'
+  printf 'SKIP  no localedef able to build tr_TR on this host\n'
 fi
 
 if [ "$FAILURES" -eq 0 ]; then echo "tr-locale probe: all rows passed"; exit 0; fi

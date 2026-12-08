@@ -69,6 +69,18 @@ spawned ANTHROPIC_API_KEY=sk-probe; r=$?
 [ "$r" = 0 ] && ok "pre-filter: ledger set + no SYG_CREDIT_WHEN + key set -> python spawned" || bad "pre-filter key set: $r"
 spawned SYG_CREDIT_FORCE=1; r=$?
 [ "$r" = 0 ] && ok "pre-filter: SYG_CREDIT_FORCE=1 -> python spawned" || bad "pre-filter force: $r"
+# Under tr_TR the identifier check runs in the C locale (TASK-374): [A-Za-z] leaves out i and I
+# there, so a route variable named with an I failed the check and the ledger skipped the session.
+# shellcheck source=tests/tr-locale.sh
+. "$SCRIPT_DIR/../../../tests/tr-locale.sh"
+if syg_tr_locale "$TMP/loc"; then
+  spawned "${SYG_TR_ENV[@]}" SYG_CREDIT_WHEN=CI_ROUTE=metered CI_ROUTE=metered; r=$?
+  [ "$r" = 0 ] && ok "pre-filter under tr_TR: route variable named with an I -> python spawned" || bad "pre-filter tr_TR ident: $r err='$(cat "$TMP/err")'"
+elif syg_tr_required; then
+  bad "no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale pre-filter row"
+else
+  echo "SKIP  pre-filter under tr_TR: no tr_TR locale on this host"
+fi
 
 # 2. Ledger set, route matches: the transcript lands; stdout empty.
 VARS=(SYG_CREDIT_LEDGER="$TMP/l1/l.jsonl" SYG_CREDIT_PRICE_TABLE_CMD="$TMP/pt.sh" SYG_CREDIT_WHEN=MY_ROUTE=metered MY_ROUTE=metered)

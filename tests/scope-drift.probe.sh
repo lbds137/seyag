@@ -94,6 +94,22 @@ want_clean1="scope-drift: clean (1 changed paths, all in scope; no manifest chan
 [ "$rc" = 0 ] && [ "$(out)" = "$want_clean1" ] \
   && ok "case 2 & 19a: in-scope modify of src/a.sh exits 0 with exact clean line" \
   || bad "case 2 & 19a: rc=$rc out=$(out) want=$want_clean1"
+
+# 2t. The heading match folds case in the C locale: under tr_TR, ${x,,} turns the
+# I of "In" into a dotless i, and the section was never found (TASK-374).
+# shellcheck source=tests/tr-locale.sh
+. "$REPO/tests/tr-locale.sh"
+printf '# Unit\n## Files In Scope\n- src/a.sh\n' > spec1t.md
+if syg_tr_locale "$tmp/loc"; then
+  run 5 env "${SYG_TR_ENV[@]}" "$SD" --spec "$tmp/spec1t.md" --base "$base" --worktree "$wt"
+  [ "$rc" = 0 ] && [ "$(out)" = "$want_clean1" ] \
+    && ok "case 2t: '## Files In Scope' is found under a Turkish locale" \
+    || bad "case 2t: rc=$rc out=$(out) err=$(err)"
+elif syg_tr_required; then
+  bad "case 2t: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale row"
+else
+  echo "skip: case 2t: no tr_TR locale on this host"
+fi
 reset_wt
 
 # 3 & 19b. Out-of-scope modify of src/b.sh -> exit 1, out of scope (1):, two-space src/b.sh, exact drift trailer.

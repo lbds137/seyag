@@ -144,9 +144,13 @@ all_nonempty_subjects() {
 top=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "not in a git worktree"
 cd "$top" || refuse "not in a git worktree"
 
+# c_match STRING REGEX: [[ STRING =~ REGEX ]] in the C locale; BASH_REMATCH stays set for the caller.
+# Under tr_TR the ranges [a-z] and [A-Z] leave out i and I, so "github" never matched an ASCII class.
+c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
+
 validate_branch_name() {
   local br=$1
-  if [[ ! "$br" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$br" =~ ^[-.] ]] || [[ "$br" == *..* ]] || [[ "$br" == *//* ]]; then
+  if ! c_match "$br" '^[A-Za-z0-9._/-]+$' || [[ "$br" =~ ^[-.] ]] || [[ "$br" == *..* ]] || [[ "$br" == *//* ]]; then
     refuse "unsupported branch name"
   fi
 }
@@ -238,17 +242,17 @@ matched=false
 host=""
 owner=""
 repo=""
-if [[ "$origin_url" =~ ^https://([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$ ]]; then
+if c_match "$origin_url" '^https://([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$'; then
   host="${BASH_REMATCH[1]}"
   owner="${BASH_REMATCH[2]}"
   repo="${BASH_REMATCH[3]}"
   matched=true
-elif [[ "$origin_url" =~ ^ssh://(([A-Za-z0-9._-]+)@)?([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$ ]]; then
+elif c_match "$origin_url" '^ssh://(([A-Za-z0-9._-]+)@)?([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$'; then
   host="${BASH_REMATCH[3]}"
   owner="${BASH_REMATCH[4]}"
   repo="${BASH_REMATCH[5]}"
   matched=true
-elif [[ "$origin_url" =~ ^([A-Za-z0-9._-]+)@([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$ ]]; then
+elif c_match "$origin_url" '^([A-Za-z0-9._-]+)@([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$'; then
   host="${BASH_REMATCH[2]}"
   owner="${BASH_REMATCH[3]}"
   repo="${BASH_REMATCH[4]}"
@@ -275,7 +279,11 @@ if [ -z "$default_branch" ] || [ "$default_branch" = "null" ]; then
   refuse "gh repo view failed"
 fi
 
-if [ "${nwo,,}" != "${owner,,}/${repo,,}" ]; then
+# same_nwo A B: owner/repo names equal, case ignored. Folded in the C locale: under
+# tr_TR, ${x,,} turns I into a dotless i, so a name with a capital I never matched.
+same_nwo() { local LC_ALL=C; [ "${1,,}" = "${2,,}" ]; }
+
+if ! same_nwo "$nwo" "$owner/$repo"; then
   refuse "gh repo does not match origin"
 fi
 
@@ -296,7 +304,7 @@ check_gate_facts() {
     refuse "no open PR for $b"
   fi
   [ "$pr_cross" != "false" ] && refuse "PR head is a fork"
-  if [ "${pr_head_nwo,,}" != "${nwo,,}" ]; then
+  if ! same_nwo "$pr_head_nwo" "$nwo"; then
     refuse "PR head is a fork"
   fi
   validate_branch_name "$pr_base"

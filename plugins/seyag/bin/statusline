@@ -302,7 +302,10 @@ gradient() {
     done
     printf '%s' "$out"
 }
-case "${model,,}" in
+# Folded in the C locale: under tr_TR, ${x,,} turns I into a dotless i (MINIMAX, GEMINI).
+fold_model() { local LC_ALL=C; model_lc=${model,,}; }
+fold_model
+case "$model_lc" in
     *fable*) model_display="$(gradient "$model" 255 95 215 175 95 255)" ;;  # hot pink → violet
     *opus*)  model_display="$(gradient "$model" 95 215 255 95 135 255)" ;;  # cyan → blue
     *haiku*) model_display="$(gradient "$model" 95 255 175 0 200 190)" ;;   # spring green → teal
@@ -434,8 +437,10 @@ api_lane=0
 if [ -n "${SYG_CREDIT_WHEN:-}" ]; then
     if [[ "$SYG_CREDIT_WHEN" == *=* ]]; then
         cw_name=${SYG_CREDIT_WHEN%%=*} cw_value=${SYG_CREDIT_WHEN#*=}
-        # A name that is not a valid identifier would make ${!name} an error: no match.
-        if [[ "$cw_name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ -n "${!cw_name+x}" ] && [ "${!cw_name-}" = "$cw_value" ]; then
+        # A name that is not a valid identifier would make ${!name} an error: no match. Checked in
+        # the C locale: under tr_TR the ranges leave out i and I (TASK-374).
+        is_ident() { local LC_ALL=C; [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
+        if is_ident "$cw_name" && [ -n "${!cw_name+x}" ] && [ "${!cw_name-}" = "$cw_value" ]; then
             api_lane=1
         fi
     fi
