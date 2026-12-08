@@ -58,6 +58,19 @@
 #      MAX_ARG_STRLEN exec limit documented at the check-3 comment below
 #      from ever applying.
 #
+# Scratch exemption (TASK-360): a block is dropped when EVERY edited target
+# resolves, after realpath, strictly inside one of three roots: the job tmp
+# dir ($CLAUDE_JOB_DIR/tmp), the session scratch dir ($SYG_SCRATCH_ROOT/<session
+# id>, default /tmp/seyag-scratch-<uid>), or a Claude Code session scratchpad
+# (<$SYG_HARNESS_SCRATCH_ROOT, default /tmp/claude-<uid>>/<a>/<b>/scratchpad/...).
+# A target resolves only as a string literal, Path("<literal>") /
+# pathlib.Path("<literal>"), or a bare name bound by exactly one literal
+# assignment in the text, with at most a leading $CLAUDE_JOB_DIR substituted;
+# relative, ~, other-$ and backtick paths, reassigned names and anything
+# outside the roots keep the block (a mixed scratch + repo script blocks).
+# Set SYG_SCRATCH_EDIT_EXEMPT=0 to turn the exemption off. It judges the edited
+# target, so it applies to the inline check and both halves alike.
+#
 # Accepted misses: script files under the session scratch dir (only /tmp and
 # $TMPDIR are checked); unlisted extensions (.sh, .rb, ...); a write-then-run
 # split across two commands where the written file sits outside /tmp/$TMPDIR;
@@ -93,7 +106,11 @@ set -uo pipefail
 
 INPUT=$(cat)
 
-TOOL_NAME=$(jq -r '.tool_name // empty' <<<"$INPUT" 2>/dev/null || echo "")
+# One jq for both fields (no extra spawn on the common path); the session id
+# only feeds the scratch-dir exemption in rmw_block.
+{ IFS= read -r TOOL_NAME; IFS= read -r SID; } < <(jq -r '(.tool_name // ""), (.session_id // "")' <<<"$INPUT" 2>/dev/null) || true
+TOOL_NAME=${TOOL_NAME:-}
+SID=${SID:-}
 [ "$TOOL_NAME" != "Bash" ] && exit 0
 
 GUARD_CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || echo "")
@@ -157,8 +174,10 @@ rmw_block() {
   # The text goes to python on fd 3, never through the environment or argv:
   # Linux caps one env string at 128 KiB (MAX_ARG_STRLEN), and python failing
   # to exec would fail open.
-  EDITED=$(python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$text" 2>/dev/null <<'PYEOF'
-import os, re
+  local hook_dir=${BASH_SOURCE[0]}
+  case "$hook_dir" in */*) hook_dir=${hook_dir%/*} ;; *) hook_dir=. ;; esac
+  EDITED=$(SID="$SID" HOOK_LIB="$hook_dir/lib" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$text" 2>/dev/null <<'PYEOF'
+import os, re, sys
 
 cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
 # First call argument, allowing one level of nested parentheses (Path("x"),
@@ -187,7 +206,78 @@ READS = [
 def targets(patterns):
     return {re.sub(r"\s+", "", m.group(1)) for p in patterns for m in re.finditer(p, cmd)}
 
-print("\n".join(sorted(targets(WRITES) & targets(READS))))
+edited = targets(WRITES) & targets(READS)
+
+# Scratch exemption: drop the block when EVERY edited target resolves inside a session
+# scratch root. A target that cannot be resolved statically, or lands outside, keeps it.
+LIT = r"""[rRbB]?(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')"""
+PATH_CALL = r"(?:pathlib\.)?Path\(\s*(" + LIT + r")\s*\)"
+TAIL = r"(?=\s*(?:;|$|#|//))"  # the literal ends the expression (a one-line JS script may go on after `;`)
+
+
+def literal_value(lit):
+    import ast
+    v = ast.literal_eval(lit)
+    return os.fsdecode(v) if isinstance(v, bytes) else v
+
+
+def resolve_value(expr):
+    # A string literal, or Path(<literal>) / pathlib.Path(<literal>), as a string; else None.
+    if re.fullmatch(LIT, expr):
+        return literal_value(expr)
+    m = re.fullmatch(PATH_CALL, expr)
+    return literal_value(m.group(1)) if m else None
+
+
+def resolve_target(expr):
+    # Targets arrive whitespace-stripped: a literal judged in that form must appear verbatim
+    # in the text, or a path with a space in it could be placed in the wrong dir.
+    if not re.fullmatch(r"[A-Za-z_]\w*", expr) and expr not in cmd:
+        return None
+    s = resolve_value(expr)
+    if s is None and re.fullmatch(r"[A-Za-z_]\w*", expr):
+        # A bare name counts only when it is bound exactly once in the text.
+        binds = list(re.finditer(
+            r"(?<![\w.$])" + expr + r"\s*(?::=|[-+*/%&|^@<>]*=(?!=))", cmd))
+        binds += re.finditer(r"\b(?:for|as)\s+" + expr + r"\b", cmd)
+        if len(binds) != 1 or not re.fullmatch(expr + r"\s*=", binds[0].group(0)):  # plain `=` only
+            return None
+        rhs = cmd[binds[0].end():].split("\n", 1)[0]
+        m = re.match(r"\s*(" + LIT + "|" + PATH_CALL + ")" + TAIL, rhs)
+        if not m:
+            return None
+        s = resolve_value(m.group(1))
+    if s is None:
+        return None
+    job = os.environ.get("CLAUDE_JOB_DIR", "")
+    if job:
+        for pre in ("${CLAUDE_JOB_DIR}", "$CLAUDE_JOB_DIR"):
+            if s == pre or s.startswith(pre + "/"):
+                s = job + s[len(pre):]
+                break
+    if "$" in s or "`" in s or not s.startswith("/"):
+        return None  # relative, ~, or shell-expanded: cannot be placed statically
+    return os.path.realpath(s)
+
+
+try:  # an import or resolution failure leaves `edited` as is: the block stays
+    if edited and os.environ.get("SYG_SCRATCH_EDIT_EXEMPT") != "0":
+        sys.path.insert(0, os.environ["HOOK_LIB"])
+        from scratch_roots import harness_scratchpad_root_ok, session_roots
+        roots, _ = session_roots(os.environ.get("CLAUDE_JOB_DIR", ""), os.environ.get("SID", ""),
+                                 os.environ.get("SYG_SCRATCH_ROOT", ""), True)
+
+        def inside(expr):
+            p = resolve_target(expr)
+            return p is not None and (any(p.startswith(r + "/") for r in roots)
+                                      or harness_scratchpad_root_ok(p))
+
+        if all(inside(e) for e in edited):
+            edited = set()
+except Exception:
+    pass
+
+print("\n".join(sorted(edited)))
 PYEOF
 )
   [ -n "$EDITED" ] || return 0

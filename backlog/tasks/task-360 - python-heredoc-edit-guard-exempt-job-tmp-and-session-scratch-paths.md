@@ -1,7 +1,7 @@
 ---
 id: TASK-360
 title: 'python-heredoc-edit-guard: exempt job-tmp and per-session scratch paths'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-07T00:18:00Z'
 labels:
@@ -21,7 +21,13 @@ Exempt inline python/node file rewrites when every target resolves strictly belo
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Inline script rewrites whose targets resolve strictly inside `$CLAUDE_JOB_DIR/tmp` or `$SYG_SCRATCH_ROOT/<session_id>` pass
-- [ ] #2 Inline script rewrites touching any path outside those scratch roots remain blocked
-- [ ] #3 `tests/python-heredoc-edit-guard.probe.sh` pins both scratch exemptions and escape attempts (`..`, symlinks, mixed scratch + repo targets)
+- [x] #1 Inline script rewrites whose targets resolve strictly inside `$CLAUDE_JOB_DIR/tmp` or `$SYG_SCRATCH_ROOT/<session_id>` pass
+- [x] #2 Inline script rewrites touching any path outside those scratch roots remain blocked
+- [x] #3 `tests/python-heredoc-edit-guard.probe.sh` pins both scratch exemptions and escape attempts (`..`, symlinks, mixed scratch + repo targets)
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Widened at build time after a measurement: interactive sessions have no `CLAUDE_JOB_DIR`, and in the replay's (truncated) command text about 34/434 blocks named the Claude Code session scratchpad (`/tmp/claude-<uid>/<a>/<b>/scratchpad`), against 14 for the seyag scratch dir and 2 for job dirs. The exemption therefore also covers that scratchpad shape (base override `SYG_HARNESS_SCRATCH_ROOT`, internal). Off switch: `SYG_SCRATCH_EDIT_EXEMPT=0`. The root computation moved to `hooks/lib/scratch_roots.py`, shared with recursive-rm-guard. Targets resolve only as literals, `Path(<literal>)`, or a name bound exactly once; a literal must appear verbatim in the text (targets are judged whitespace-stripped). `.claude/dispatch/` stays blocked: it is not session scratch.
+<!-- SECTION:NOTES:END -->

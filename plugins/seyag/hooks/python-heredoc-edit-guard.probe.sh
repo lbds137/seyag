@@ -585,4 +585,79 @@ printf "const fs = require('fs'); fs.writeFileSync('f.txt', fs.readFileSync('f.t
 run 2 "Half B: node --require value consumed, script path still found" "Bash" \
   "node --require /nonexistent.js $OPTS_F"
 
+# --- scratch exemption (TASK-360): an inline rewrite whose every edited target
+# resolves inside a session scratch root passes; anything else still blocks.
+# Fixture roots live under $PROBE_TMP, never under the real per-user dirs.
+FX_JOB="$PROBE_TMP/job"
+FX_SCR="$PROBE_TMP/scr"
+FX_HARN="$PROBE_TMP/harn"
+FX_SID="sidA"
+mkdir -p "$FX_JOB/tmp" "$FX_SCR/$FX_SID" "$FX_SCR/othersid" \
+  "$FX_HARN/s/123/scratchpad" "$FX_HARN/x/scratchpad" "$PROBE_TMP/outside"
+printf 'outside\n' > "$PROBE_TMP/outside/target.txt"
+ln -s "$PROBE_TMP/outside/target.txt" "$FX_SCR/$FX_SID/link.txt"
+E_JOB="$FX_JOB"
+E_EXEMPT=1
+
+# run_sid <expected-exit> <label> <command>: like run, but sends session_id and
+# pins the scratch env from the E_* variables (rows override by prefixing them).
+run_sid() {
+  local expected="$1" label="$2" cmd="$3"
+  printf '%s' "$cmd" | jq -Rsc --arg s "$FX_SID" '{tool_name:"Bash",session_id:$s,tool_input:{command:.}}' \
+    | env CLAUDE_JOB_DIR="$E_JOB" SYG_SCRATCH_ROOT="$FX_SCR" SYG_HARNESS_SCRATCH_ROOT="$FX_HARN" \
+        SYG_SCRATCH_EDIT_EXEMPT="$E_EXEMPT" timeout "${RUN_TIMEOUT:-20}" "$HOOK" >/dev/null 2>&1
+  local actual=$?
+  if [ "$actual" -eq "$expected" ]; then
+    printf 'PASS  (exit %d)  %s\n' "$actual" "$label"
+  else
+    printf 'FAIL  (exit %d, expected %d)  %s\n' "$actual" "$expected" "$label"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+
+# py_rmw <path-literal>: the read-modify-write heredoc on one assigned path.
+py_rmw() {
+  cat <<CMDEOF
+python3 - <<'EOF'
+p = "$1"
+s = open(p).read()
+open(p,'w').write(s.replace("a", "b"))
+EOF
+CMDEOF
+}
+
+run_sid 0 "scratch exemption: job tmp literal path" "$(py_rmw "$FX_JOB/tmp/x.txt")"
+run_sid 0 "scratch exemption: session scratch via single assignment" "$(py_rmw "$FX_SCR/$FX_SID/notes.md")"
+run_sid 0 "scratch exemption: harness scratchpad Path()" \
+  "python3 -c 'from pathlib import Path; q = Path(\"$FX_HARN/s/123/scratchpad/h.md\"); Path(\"$FX_HARN/s/123/scratchpad/h.md\").write_text(Path(\"$FX_HARN/s/123/scratchpad/h.md\").read_text())'"
+run_sid 0 "scratch exemption: node const in session scratch" \
+  "node -e 'const fs=require(\"fs\");const p=\"$FX_SCR/$FX_SID/a.js\";fs.writeFileSync(p, fs.readFileSync(p,\"utf8\"))'"
+run_sid 2 "scratch exemption: dotdot escape blocks" "$(py_rmw "$FX_SCR/$FX_SID/../../x.txt")"
+run_sid 2 "scratch exemption: symlink escape blocks" "$(py_rmw "$FX_SCR/$FX_SID/link.txt")"
+run_sid 2 "scratch exemption: mixed targets block" "$(cat <<CMDEOF
+python3 - <<'EOF'
+a = "$FX_SCR/$FX_SID/a.txt"
+b = "x.txt"
+open(a,'w').write(open(a).read())
+open(b,'w').write(open(b).read())
+EOF
+CMDEOF
+)"
+run_sid 2 "scratch exemption: reassigned variable blocks" "$(cat <<CMDEOF
+python3 - <<'EOF'
+p = "$FX_SCR/$FX_SID/a.txt"
+p = "x.txt"
+s = open(p).read()
+open(p,'w').write(s)
+EOF
+CMDEOF
+)"
+run_sid 2 "scratch exemption: other session scratch blocks" "$(py_rmw "$FX_SCR/othersid/x.txt")"
+run_sid 2 "scratch exemption: shallow scratchpad blocks" "$(py_rmw "$FX_HARN/x/scratchpad/f.txt")"
+E_EXEMPT=0 run_sid 2 "scratch exemption: knob off blocks" "$(py_rmw "$FX_JOB/tmp/x.txt")"
+E_JOB= run_sid 2 "scratch exemption: no job dir blocks" "$(py_rmw "$FX_JOB/tmp/x.txt")"
+# Targets are judged whitespace-stripped, so a literal with a space must not place.
+run_sid 2 "scratch exemption: spaced literal blocks" \
+  "python3 -c 'open(\"$FX_SCR/$FX_SID /x.txt\",\"w\").write(open(\"$FX_SCR/$FX_SID /x.txt\").read())'"
+
 exit $FAILURES

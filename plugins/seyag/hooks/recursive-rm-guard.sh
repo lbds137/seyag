@@ -109,11 +109,12 @@ HOOK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
 # Exit 10 (not 0) means "allow, with the worktree-removal nudge"; 11 means "block, and an rm target
 # or find root is in a .claude/worktrees path".
 HITS=$(CWD="$CWD" SID="$SID" HOOK_LIB="$HOOK_LIB" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$CMD" <<'PYEOF'
-import os, re, stat, sys
+import os, re, sys
 
 # An import failure exits non-zero, which the caller treats as allow (fail-open).
 sys.path.insert(0, os.environ["HOOK_LIB"])
 from delete_commands import analyze, cache_lines, cache_only, scratch_target, worktree_target
+from scratch_roots import session_roots
 from shell_quotes import command_pipelines, unwrap_runners
 
 # git's global options that take the next word as their value.
@@ -144,29 +145,11 @@ if all(cache_only(h) for h in hits) and cache_lines(hits):
     sys.exit(ALLOW)  # cache-rm-redirect blocks these with its safe-clean message
 # The session's job scratch dir. Claude Code sets CLAUDE_JOB_DIR in the hook's environment
 # (observed on live hook processes); an interactive session without a job dir gets no exemption.
-job_dir = os.environ.get("CLAUDE_JOB_DIR", "")
 cwd = os.environ.get("CWD", "")
-roots = []
-try:  # a failure here only drops an exemption: the block below stays
-    if job_dir and os.path.isdir(job_dir):
-        roots.append(os.path.realpath(os.path.join(job_dir, "tmp")))
-    else:
-        job_dir = ""
-    # The session scratch dir (scratch-dir bin). The owner is the payload's session id, never
-    # the command text; the dir must be a real directory this user owns.
-    sid = os.environ.get("SID", "")
-    if os.environ.get("SYG_SCRATCH_RM_EXEMPT") != "0" and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid):
-        sroot = os.environ.get("SYG_SCRATCH_ROOT") or f"/tmp/seyag-scratch-{os.getuid()}"
-
-        def mine(p):  # a real directory (not a symlink) this user owns
-            st = os.lstat(p)
-            return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid()
-
-        d = os.path.join(sroot, sid)
-        if os.path.isabs(sroot) and mine(sroot) and mine(d):
-            roots.append(os.path.realpath(d))
-except Exception:
-    pass
+# Job tmp plus the session scratch dir (scratch-dir bin); a failure only drops an exemption.
+roots, job_dir = session_roots(
+    os.environ.get("CLAUDE_JOB_DIR", ""), os.environ.get("SID", ""),
+    os.environ.get("SYG_SCRATCH_ROOT", ""), os.environ.get("SYG_SCRATCH_RM_EXEMPT") != "0")
 if not relinked and all(
         cache_only(h) or scratch_target(h, roots, cwd, dir_changed, job_dir) for h in hits):
     sys.exit(ALLOW)
