@@ -239,6 +239,8 @@ CMDEOF
 run 2 "SYG_ALLOW_HEREDOC_EDIT=1x; statement does not bypass" "Bash" "$CMD4H2"
 
 # --- case 4i: the trailing anchor covers && and | after =1 -------------------
+# The bypass var matches as a text token, not as a working env assignment
+# (`VAR=1 | cmd` sets nothing for the child).
 CMD4I1=$(cat <<'CMDEOF'
 SYG_ALLOW_HEREDOC_EDIT=1 && python3 - <<'EOF'
 s = open("x.txt").read()
@@ -256,6 +258,27 @@ EOF
 CMDEOF
 )
 run 0 "SYG_ALLOW_HEREDOC_EDIT=1 | statement bypasses" "Bash" "$CMD4I2"
+
+CMD4I3=$(cat <<'CMDEOF'
+SYG_ALLOW_HEREDOC_EDIT=1&& python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "hello")
+EOF
+CMDEOF
+)
+run 0 "SYG_ALLOW_HEREDOC_EDIT=1&& unspaced bypasses" "Bash" "$CMD4I3"
+
+CMD4I4=$(cat <<'CMDEOF'
+SYG_ALLOW_HEREDOC_EDIT=1| python3 - <<'EOF'
+s = open("x.txt").read()
+open("x.txt",'w').write(s + "hello")
+EOF
+CMDEOF
+)
+run 0 "SYG_ALLOW_HEREDOC_EDIT=1| unspaced bypasses" "Bash" "$CMD4I4"
+
+CMD4I5='python3 -c '"'"'open("x.txt","w").write(open("x.txt").read())'"'"'; SYG_ALLOW_HEREDOC_EDIT=1'
+run 0 "command ending in SYG_ALLOW_HEREDOC_EDIT=1 bypasses" "Bash" "$CMD4I5"
 
 # --- case 4j: pins the documented residual — a string quoting the full
 # export statement BYPASSES (rc 0). Known gap, deliberately accepted; flip
