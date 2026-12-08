@@ -140,6 +140,7 @@ a10_gen() { # $1 = space-separated envonly names; the function also writes SYG_A
     for n in $1 SYG_ALLOW_PLAIN; do echo "x=\"\${$n:-}\""; done
   } >"$A10/plugins/seyag/hooks/allow.sh"
   { printf '# Format: name\tscope\tgroup\tdefault\tdescription\tflags\n'
+    # shellcheck disable=SC2086 # $1 is a space-separated name list, split on purpose
     set -- $1 # one user row per envonly name, plus SYG_ALLOW_PLAIN
     printf '# user-ceiling: %d (reason: fixture)\n' "$(($# + 1))"
     for n in "$@"; do printf '%s\tuser\tguards\tunset\tBypass %s. Environment only (not config.toml).\tenvonly\n' "$n" "$n"; done
@@ -505,6 +506,19 @@ sed -i 's/^# user-ceiling: 7 (reason: fixture user rows)$/# user-ceiling: seven 
 y_case y6 "a non-numeric user-ceiling" 'knobs.tsv:[0-9]+ malformed user-ceiling line'
 printf '# user-ceiling: 7 (reason: a second line)\n' >>"$KN"
 y_case y7 "a second user-ceiling line" 'knobs.tsv:[0-9]+ duplicate user-ceiling line'
+# (y8, y9) A malformed or near-miss ceiling line is reported once, as malformed, never also as missing.
+for yc in 'y8|# user-ceiling: seven (reason: words)|a malformed user-ceiling' \
+  'y9|#User-Ceiling : 7 (reason: fixture user rows)|a near-miss user-ceiling spelling'; do
+  IFS='|' read -r yid yline ydesc <<<"$yc"
+  awk -v l="$yline" '/^# user-ceiling:/ { print l; next } { print }' "$KN" >"$KN.new" && mv "$KN.new" "$KN"
+  python3 "$SCRIPT" --root "$TMP" --check 2>"$TMP/err.$yid"
+  if grep -qE 'knobs.tsv:[0-9]+ malformed user-ceiling line' "$TMP/err.$yid" && ! grep -qF 'has no' "$TMP/err.$yid"; then
+    ok "($yid) $ydesc reports malformed only, not missing"
+  else
+    fail "($yid) $ydesc: $(cat "$TMP/err.$yid")"
+  fi
+  write_valid_tsv
+done
 if ! python3 "$SCRIPT" --root "$TMP" --write 2>"$TMP/err.y.restore"; then
   fail "(y) restoring docs/config.md with --write failed: $(cat "$TMP/err.y.restore")"
 fi

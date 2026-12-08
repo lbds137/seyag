@@ -726,7 +726,8 @@ if grep -qF "LOSSY PIPE GUARD — check-suite output truncated" <<<"$SUITE_ERR" 
   && grep -qF 'pytest -q > "${CLAUDE_JOB_DIR:-/tmp}/suite-$$.out" 2>&1; rc=$?; cat "${CLAUDE_JOB_DIR:-/tmp}/suite-$$.out"; echo "rc=$rc"' <<<"$SUITE_ERR" \
   && ! grep -qF "&& cat" <<<"$SUITE_ERR" \
   && grep -qF "A project that does not want this family" <<<"$SUITE_ERR" \
-  && grep -qF "sets SYG_LOSSY_PIPE_SUITES=0 in settings.json env." <<<"$SUITE_ERR"; then
+  && grep -qF "sets syg_lossy_pipe_suites = 0 in .claude/seyag.toml" <<<"$SUITE_ERR" \
+  && grep -qF "(or SYG_LOSSY_PIPE_SUITES=0 in settings.json env)." <<<"$SUITE_ERR"; then
   printf 'PASS  (banner)  check-suite block prints check-suite banner and remedies\n'
 else
   printf 'FAIL  (banner missing check-suite header/remedies)  check-suite block banner\n'
@@ -778,6 +779,9 @@ run 2 "check-suite help control: help read does not exempt git push" 'git push -
 run 2 "check-suite help control: a probe script ignores --help and runs in full" 'bash plugins/x/foo.probe.sh --help | tail -5'
 run 2 "check-suite help control: --version beside a span-carried suite still blocks" 'echo "$(pytest tests/)" --version | head'
 run 0 "check-suite help read: run-probes.sh --help piped to head" 'bash tests/run-probes.sh --help | head'
+run 0 "check-suite help read: cargo test --help piped to head"   'cargo test --help | head'
+run 0 "check-suite help read: go test -h piped to head"          'go test -h | head'
+run 0 "check-suite help read: a flag-runner stage holding a span stays a flag read" 'pytest --version $(bash a.probe.sh) | head'
 # SYG_LOSSY_PIPE_SUITES=0 disables the check-suite family while leaving gh/git on.
 printf '%s' 'bash tests/run-probes.sh -j 4 | tail -30' \
   | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
@@ -824,7 +828,8 @@ JOB_ERR=$(printf '%s' 'long-job run x -- y | tail' \
 if grep -qF "LOSSY PIPE GUARD — long-job runner output filtered" <<<"$JOB_ERR" \
   && grep -qF "Run it UNFILTERED" <<<"$JOB_ERR" \
   && grep -qF "SYG_LONG_JOB_CMD names" <<<"$JOB_ERR" \
-  && grep -qF "sets SYG_LOSSY_PIPE_JOBS=0" <<<"$JOB_ERR"; then
+  && grep -qF "syg_lossy_pipe_jobs = 0 in .claude/seyag.toml" <<<"$JOB_ERR" \
+  && grep -qF "(or SYG_LOSSY_PIPE_JOBS=0 in settings.json env)." <<<"$JOB_ERR"; then
   printf 'PASS  (banner)  job block prints the long-job runner banner and remedies\n'
 else
   printf 'FAIL  (banner missing long-job runner header/remedies)  job block banner\n'

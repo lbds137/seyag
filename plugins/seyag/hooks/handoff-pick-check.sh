@@ -126,7 +126,9 @@
 # turns it off). Emitter mode only, only when the turn wrote no handoff (the
 # handoff trigger owns handoff turns), and checked after stale-pick and
 # prose-pick — a closing naming a pick token belongs to prose-pick, and the
-# first fire wins (verdicts exit). It blocks once when the turn ran no pick
+# first fire wins (verdicts exit). Accepted residual: a pending `.prose-owed`
+# with live background work also exits `ok` before next-unit runs, so that
+# turn's next-unit closing is never recorded in `.next-owed`. It blocks once when the turn ran no pick
 # command and the closing text (the same closing selection as the handoff pick,
 # TASK-271) names the next unit without starting it: a line that, after leading
 # bullets or markup, starts with `next` or `next up` followed by `:`, `=` or
@@ -1056,7 +1058,7 @@ proceeds).
 MSG
 if [ "$VERDICT" = "missing:unwired" ]; then
   cat >&2 << 'HINT'
-Setup hint: SYG_HANDOFF_PATHS and SYG_HANDOFF_CMDS are unset; set them in settings.json env to wire your project's handoff paths and commands (to keep the built-in defaults and silence this hint, set SYG_HANDOFF_PATHS to the built-in pattern `(^|/)(?:HANDOFF\.md|handoff\.md)$`).
+Setup hint: SYG_HANDOFF_PATHS and SYG_HANDOFF_CMDS are unset; set them in .claude/seyag.toml (syg_handoff_paths, syg_handoff_cmds; or in settings.json env) to wire your project's handoff paths and commands (to keep the built-in defaults and silence this hint, set SYG_HANDOFF_PATHS to the built-in pattern `(^|/)(?:HANDOFF\.md|handoff\.md)$`).
 HINT
 fi
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2

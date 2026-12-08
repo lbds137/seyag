@@ -82,7 +82,9 @@ PROSE_PREFIX = "prose:"
 # knobs.tsv's growth cap: the number of scope=user rows must equal N, so a new user
 # setting raises N (with its reason) in the same diff and a removed one lowers it.
 CEILING_RE = re.compile(r"^# user-ceiling: (\d+) \(reason: (.*)\)$")
-CEILING_PREFIX = "# user-ceiling:"
+# Near-miss spellings (`#user-ceiling:`, `# User-Ceiling :`) are claimed as ceiling
+# lines and reported malformed, not read as a plain comment then "missing".
+CEILING_PREFIX_RE = re.compile(r"^#\s*user-ceiling\s*:", re.IGNORECASE)
 
 NAME_RE = re.compile(
     r"\b(?:"
@@ -165,9 +167,11 @@ def load_and_validate_knobs(
         return rows, errors
 
     ceiling: int | None = None
+    ceiling_seen = False  # a malformed ceiling line was already reported; skip "missing"
     for lineno, raw in enumerate(lines, start=1):
         stripped = raw.strip()
-        if stripped.startswith(CEILING_PREFIX):
+        if CEILING_PREFIX_RE.match(stripped):
+            ceiling_seen = True
             match = CEILING_RE.match(stripped)
             if not match or not match.group(2).strip():
                 errors.append(
@@ -232,13 +236,14 @@ def load_and_validate_knobs(
 
     user_count = sum(1 for row in rows.values() if row["scope"] == "user")
     if ceiling is None:
-        errors.append(
-            f"config-reference: knobs.tsv has no '# user-ceiling: N (reason: ...)' line (it has {user_count} scope=user rows)"
-        )
+        if not ceiling_seen:
+            errors.append(
+                f"config-reference: knobs.tsv has no '# user-ceiling: N (reason: ...)' line (it has {user_count} scope=user rows)"
+            )
     elif user_count > ceiling:
         errors.append(
             f"config-reference: knobs.tsv has {user_count} scope=user rows, over its user-ceiling of {ceiling}: "
-            "make the new name internal or command scope, or raise the ceiling in the same diff with a reason naming the row and why a user must set it"
+            "make the new name internal or command scope, or raise the ceiling in the same diff; the reason should name the row and why a user must set it (not checked)"
         )
     elif user_count < ceiling:
         errors.append(
@@ -330,7 +335,13 @@ def render_doc(rows: dict[str, dict[str, str]], scanned: dict[str, set[str]]) ->
         "",
         "## How to set a value",
         "",
-        "Set user variables in the `env` block of a Claude Code `settings.json` (`~/.claude/settings.json` for user scope, `.claude/settings.json` for project scope, or `.claude/settings.local.json` for local scope; the more specific scope wins):",
+        "Set user variables in a seyag config file: `${XDG_CONFIG_HOME:-$HOME/.config}/seyag/config.toml` for user scope, or `.claude/seyag.toml` in the project for project scope (project keys win; rules under Config files below):",
+        "",
+        "```toml",
+        'syg_profile = "full"   # sets SYG_PROFILE',
+        "```",
+        "",
+        "To override a config-file value, set the variable in the environment, most often the `env` block of a Claude Code `settings.json` (`~/.claude/settings.json` for user scope, `.claude/settings.json` for project scope, or `.claude/settings.local.json` for local scope; the more specific scope wins). Precedence: environment, then config file, then the built-in default. A `Config` cell of `env only` marks the variables only the environment can set:",
         "",
         "```json",
         "{",
