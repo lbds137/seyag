@@ -2707,6 +2707,9 @@ def _reads_script_from_stdin(argv):
         if word in ("-o", "+o", "-O", "+O"):
             j += 2  # `set -o`-style option name, not a script operand
             continue
+        if word in ("--rcfile", "--init-file"):
+            j += 2  # startup-file path, not a script operand
+            continue
         if word == "-s" or (word.startswith("-") and not word.startswith("--") and "s" in word):
             return True
         if word == "-" or not word.startswith("-"):
