@@ -3,8 +3,10 @@
 # and events.json entry has a hook script, every executable bin tool has a
 # tests/<tool>.probe.sh, hooks.json matches the consolidated/single-hook wiring
 # contract against events.json, and run.sh --event runs exactly the hooks
-# events.json wires, in order. The checker takes a root dir so the probe can
-# prove it fails on mutated copies of the tree.
+# events.json wires, in order, and every backticked *-guard/*-check/*-gate name
+# in plugins/seyag/rules/core.md resolves to a hook script or a bin tool. The
+# checker takes a root dir so the probe can prove it fails on mutated copies of
+# the tree.
 # Usage: tests/hook-wiring.probe.sh   (from anywhere)
 
 set -uo pipefail
@@ -241,6 +243,22 @@ check_root() {
     [ -e "$root/tests/$name.probe.sh" ] || exempt "bin-probe:$name" \
       || report "bin tool $name has no tests/$name.probe.sh"
   done
+  # core.md points at its enforcement hooks by name; a renamed or mistyped hook
+  # leaves it pointing at nothing.
+  local core="$root/plugins/seyag/rules/core.md" core_names
+  if [ ! -r "$core" ]; then
+    report "rules/core.md is missing or unreadable"
+  else
+    core_names=$(LC_ALL=C grep -o -E '`[a-z0-9-]+-(guard|check|gate)`' "$core" | tr -d '`' | LC_ALL=C sort -u)
+    if [ -z "$core_names" ]; then
+      report "rules/core.md names no *-guard/*-check/*-gate hooks (pattern broken?)"
+    else
+      while IFS= read -r name; do
+        [ -e "$hooks/$name.sh" ] || { [ -f "$root/plugins/seyag/bin/$name" ] && [ -x "$root/plugins/seyag/bin/$name" ]; } \
+          || report "rules/core.md names $name but neither hooks/$name.sh nor bin/$name exists"
+      done <<<"$core_names"
+    fi
+  fi
   [ "$bad_n" -eq 0 ]
 }
 
@@ -294,7 +312,7 @@ fi
 # Positive controls: each mutation of a temp copy must be reported.
 mutant() { # mutant NAME -> fresh copy at $TMP/NAME
   mkdir -p "$TMP/$1/plugins/seyag" "$TMP/$1/tests"
-  cp -R "$REPO/plugins/seyag/hooks" "$REPO/plugins/seyag/bin" "$TMP/$1/plugins/seyag/"
+  cp -R "$REPO/plugins/seyag/hooks" "$REPO/plugins/seyag/bin" "$REPO/plugins/seyag/rules" "$TMP/$1/plugins/seyag/"
   cp "$REPO"/tests/*.probe.sh "$TMP/$1/tests/"
 }
 expect() { # expect NAME NEEDLE [dispatch]
@@ -364,6 +382,27 @@ expect tsv-duplicate "hook publish-gate appears 2 times in components.tsv (want 
 
 mutant tsv-ghost;      printf 'ghost-guard\tguards-shell\n' >> "$TMP/tsv-ghost/plugins/seyag/hooks/components.tsv"
 expect tsv-ghost "components.tsv names ghost-guard but ghost-guard.sh is missing"
+
+mutant core-ghost;     printf '\nSee `ghost-guard`.\n' >> "$TMP/core-ghost/plugins/seyag/rules/core.md"
+expect core-ghost "rules/core.md names ghost-guard but neither hooks/ghost-guard.sh nor bin/ghost-guard exists"
+
+mutant core-missing;   rm "$TMP/core-missing/plugins/seyag/rules/core.md"
+expect core-missing "rules/core.md is missing or unreadable"
+
+# A core.md name that is a bin tool (no hook script) resolves.
+mutant core-bin
+printf '\nSee `safe-check`.\n' >> "$TMP/core-bin/plugins/seyag/rules/core.md"
+printf '#!/bin/bash\nexit 0\n' > "$TMP/core-bin/plugins/seyag/bin/safe-check"
+chmod +x "$TMP/core-bin/plugins/seyag/bin/safe-check"
+: > "$TMP/core-bin/tests/safe-check.probe.sh"
+if ! grep -qF 'safe-check' "$TMP/core-bin/plugins/seyag/rules/core.md" || [ ! -x "$TMP/core-bin/plugins/seyag/bin/safe-check" ] \
+  || [ -e "$TMP/core-bin/plugins/seyag/hooks/safe-check.sh" ]; then
+  bad "control core-bin: the mutation did not apply"
+elif o=$(check_root "$TMP/core-bin"); then
+  ok "control core-bin: a core.md name that is a bin tool resolves"
+else
+  bad "control core-bin: a core.md name that is a bin tool should resolve: $o"
+fi
 
 mutant tsv-missing;    rm "$TMP/tsv-missing/plugins/seyag/hooks/components.tsv"
 expect tsv-missing "components.tsv is missing or unreadable"

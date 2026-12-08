@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.310 - 2026-12-08
+
+### Tests
+- **hook-wiring:** every backticked `*-guard`/`*-check`/`*-gate` name in `rules/core.md` must resolve to `hooks/<name>.sh` or an executable `bin/<name>`, so a renamed or mistyped hook pointer fails the probe; controls pin a ghost name, a missing core.md and a bin-tool name (#623 review low 9) (#658)
+
 ## 0.3.309 - 2026-12-08
 
 ### Features
