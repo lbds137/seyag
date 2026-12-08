@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.306 - 2026-12-08
+
+### Bug Fixes
+- **pr-ci-wait:** a newer run now supersedes an older one only when both belong to the same workflow (matched by `workflow_id`, falling back to the name) and the same event, so a different workflow that shares a display name no longer hides a dead run; a newer run that concluded `skipped` (all jobs skipped by `if:` guards) never supersedes. The stuck-queued check stops looking a run up once it has jobs, and both fresh-run hints now lead with pushing a commit, name `gh pr update-branch --rebase` for a moved base, and say to re-run pr-ci-wait on the new head SHA (#651 review lows 1-7) (#653)
+
 ## 0.3.305 - 2026-12-08
 
 ### Bug Fixes
