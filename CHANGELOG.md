@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.300 - 2026-12-08
 
 ### Tests
-- **tr-locale.sh:** new sourced helper finds or builds a `tr_TR` locale for the Turkish-locale probe rows, and accepts it only when it really folds `I` to a dotless `ı` (a build that falls back to C would let the rows pass against an unfixed fold). With `SYG_PROBE_REQUIRE_SANDBOX=1`, the gate flag, a host with no usable `tr_TR` fails these rows instead of skipping them. private-term-guard, session-url-gate and brief-fields probes use it in place of three copies of the lookup (TASK-374)
+- **tr-locale.sh:** new sourced helper finds or builds a `tr_TR` locale for the Turkish-locale probe rows, and accepts it only when it really folds `I` to a dotless `ı`: a C fallback's `i` or a failed run's empty output rejects it, and a listed `tr_TR` that fails the check falls back to a `localedef` build. New `tests/tr-locale.probe.sh` pins the reject and fallback paths. With `SYG_PROBE_REQUIRE_SANDBOX=1`, the gate flag, a host with no usable `tr_TR` fails these rows instead of skipping them. private-term-guard, session-url-gate and brief-fields probes use it in place of three copies of the lookup (TASK-374) (#647)
 
 ## 0.3.299 - 2026-12-08
 
