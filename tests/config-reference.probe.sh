@@ -29,6 +29,7 @@ cat >"$TMP/plugins/seyag/hooks/sample.sh" <<'EOF'
 alpha="${SYG_ALPHA:-1}"
 bravo="${SYG_BRAVO:-}"
 charlie="${SYG_CHARLIE:-}"
+hotel="${SYG_HOTEL:-}"
 EOF
 
 cat >"$TMP/plugins/seyag/bin/sample-tool" <<'EOF'
@@ -63,6 +64,7 @@ SYG_BRAVO	user	guards	unset	Opt-in bravo flag.	envonly
 SYG_CHARLIE	internal	guards	unset	Internal charlie test seam.	-
 SYG_DELTA	user	usage	60	Delta window in seconds.	path
 SYG_DELTA_CMD	user	usage	unset	Delta command override.	-
+SYG_HOTEL	command	guards	unset	Hotel bypass written in the command text.	-
 SYG_STATUSLINE_ZAI_USAGE	user	statusline	<script_dir>/zai-usage	Override path to the zai-usage binary invoked by statusline.	-
 EOF
 }
@@ -110,6 +112,14 @@ if grep -F -q '| `SYG_CHARLIE` | `hooks/sample.sh` | Internal charlie test seam.
   ok "(a7) internal row renders in Internal names table"
 else
   fail "(a7) SYG_CHARLIE internal row missing or misformatted"
+fi
+
+if grep -qxF '## Command-text bypasses' "$TMP/docs/config.md" \
+  && grep -qF '| `SYG_HOTEL` | Hotel bypass written in the command text. | `hooks/sample.sh` |' "$TMP/docs/config.md" \
+  && ! grep -qE '^\| `SYG_HOTEL` \|.*\| user \+ project \|$' "$TMP/docs/config.md"; then
+  ok "(a9) command row renders under Command-text bypasses, not in a group table"
+else
+  fail "(a9) command row renders under Command-text bypasses, not in a group table"
 fi
 
 if ! grep -qE 'SYG_FOXTROT|SYG_GOLF' "$TMP/docs/config.md"; then
@@ -411,6 +421,20 @@ for k in SYG_KEYS_NAME SYG_KEYS_WITH_KEY ZAI_AUTH_TOKEN SYG_CREDIT_WHEN SYG_CRED
     ok "(x5) $k: docs/config.md says user only"
   else
     fail "(x5) $k: docs/config.md Config column is not user only"
+  fi
+done
+
+# (x6) Per-command bypass names use scope=command in knobs.tsv and do not render in a group table.
+for k in \
+  SYG_ALLOW_BROAD_WALK SYG_ALLOW_CACHE_RM SYG_ALLOW_ENV_PRINT \
+  SYG_ALLOW_GREP_DOLLAR SYG_ALLOW_HEREDOC_EDIT SYG_ALLOW_LOCAL_FULL_SUITE \
+  SYG_ALLOW_NO_PRIORITY SYG_ALLOW_PRIVATE_TERM SYG_ALLOW_RM \
+  SYG_ALLOW_SESSION_URL SYG_ALLOW_TEMPORAL; do
+  if awk -F'\t' -v k="$k" '$1 == k && $2 == "command" { f = 1 } END { exit !f }' "$REPO_ROOT/plugins/seyag/config/knobs.tsv" \
+    && ! grep -qE "^\| \`$k\` \|.* \| user \+ project \|$" "$REPO_ROOT/docs/config.md"; then
+    ok "(x6) $k: command scope in knobs.tsv and not in a group table"
+  else
+    fail "(x6) $k: expected command scope in knobs.tsv and absent from group table"
   fi
 done
 

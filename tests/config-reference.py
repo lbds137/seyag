@@ -70,7 +70,7 @@ GROUPS = (
     "routing",
     "misc",
 )
-SCOPES = ("user", "internal")
+SCOPES = ("user", "internal", "command")
 VALID_FLAGS = ("-", "envonly", "path", "host", "envonly path")
 MAX_DESCRIPTION_LEN = 220
 # A knobs.tsv default with this prefix is plain prose: rendered unbackticked, prefix dropped.
@@ -176,7 +176,7 @@ def load_and_validate_knobs(
             continue
         if scope not in SCOPES:
             errors.append(
-                f"config-reference: {name} in knobs.tsv:{lineno} has invalid scope {scope!r} (expected user or internal)"
+                f"config-reference: {name} in knobs.tsv:{lineno} has invalid scope {scope!r} (expected user, internal or command)"
             )
         if group not in GROUPS:
             errors.append(
@@ -280,7 +280,7 @@ def render_doc(rows: dict[str, dict[str, str]], scanned: dict[str, set[str]]) ->
         "}",
         "```",
         "",
-        "Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself (for example `SYG_ALLOW_RM=1 rm -r build`), not into settings; each row says so. `SYG_ALLOW_LIVE_CHECKOUT` is the one also read from the environment.",
+        "Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself (for example `SYG_ALLOW_RM=1 rm -r build`), not into settings or a config file; they are listed under Command-text bypasses below. `SYG_ALLOW_LIVE_CHECKOUT` and `SYG_ALLOW_QUOTED_CMDSUB` are also read from the environment, so they stay in the guards table.",
         "",
         "## Config files (config.toml)",
         "",
@@ -311,6 +311,27 @@ def render_doc(rows: dict[str, dict[str, str]], scanned: dict[str, set[str]]) ->
             read_by_cell = format_readers(scanned[r["name"]])
             config_cell = format_config_col(r)
             out.append(f"| {name_cell} | {default_cell} | {desc_cell} | {read_by_cell} | {config_cell} |")
+
+    command_rows = [
+        rows[name] for name in sorted(rows) if rows[name]["scope"] == "command"
+    ]
+    if command_rows:
+        out.extend(
+            [
+                "",
+                "## Command-text bypasses",
+                "",
+                "Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm -r build`), never from the environment or a config file; the config loader refuses them as unknown keys.",
+                "",
+                "| Name | What it does | Found in |",
+                "| --- | --- | --- |",
+            ]
+        )
+        for r in command_rows:
+            name_cell = f"`{escape_cell(r['name'])}`"
+            desc_cell = escape_cell(r["description"])
+            read_by_cell = format_readers(scanned[r["name"]])
+            out.append(f"| {name_cell} | {desc_cell} | {read_by_cell} |")
 
     internal_rows = [
         rows[name] for name in sorted(rows) if rows[name]["scope"] == "internal"
