@@ -610,7 +610,7 @@ out=$("$CR" --stamp "$home/nohead.md" --file "$roles/kappa.md" 2>&1); rc=$?
     && ok "--stamp FILE names --stamp in the fix" || bad "--stamp FILE (rc $rc): $out"
 cp "$home/nohead.md" "$home/it's.md"
 out=$("$CR" --set "$home/it's.md" --file "$roles/kappa.md" 2>&1); rc=$?
-sugg=${out##*--handoff }; sugg=${sugg%%$'\n'*}; p=""; eval "p=$sugg"
+sugg=${out#*"a handoff file goes after --handoff: claude-role --set --handoff "}; sugg=${sugg%%$'\n'*}; p=""; eval "p=$sugg"
 [ "$rc" = 2 ] && [ "$p" = "$home/it's.md" ] \
     && ok "the --handoff fix line quotes a path holding a single quote" || bad "quoted fix line (rc $rc): $out"
 printf '\n\n## Handoff (blank-led)\n- blank-led line\n' > "$home/blanklead.md"
