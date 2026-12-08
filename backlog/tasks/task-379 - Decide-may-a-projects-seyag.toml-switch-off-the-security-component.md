@@ -1,10 +1,10 @@
 ---
 id: TASK-379
 title: SessionStart names the project file that turned off the security component
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-08T18:03:00Z'
-updated_date: '2026-12-08T18:23:00Z'
+updated_date: '2026-12-08T23:55:00Z'
 labels:
   - security
   - config
@@ -23,4 +23,6 @@ From #652 review low 2 (claude[bot] PASS be45296d). SYG_DISABLE and SYG_ENABLE c
 
 <!-- SECTION:NOTES:BEGIN -->
 Owner ruling 2026-12-08 (AskUserQuestion): option (c). A project's seyag.toml may keep disabling `security` via SYG_DISABLE, but SessionStart prints one line naming the project file that did it, so it is never silent. Acceptance: a probe where a project seyag.toml disables security shows that line with the file path; a user-scope or env disable does not print it (or prints its own source; decide at build).
+
+Shipped in PR #659 (merged 2026-12-08T23:36:51Z, release 0.3.311): env and user-scope disables print nothing; the probe rows `project-select:` in plugins/seyag/hooks/session-start.probe.sh pin it. Review PASS with 5 lows, carried in the carried-lows file under #659.
 <!-- SECTION:NOTES:END -->
