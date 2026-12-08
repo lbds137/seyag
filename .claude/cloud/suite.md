@@ -1,6 +1,6 @@
 Run this repo's full probe suite once on this VM and return its complete output through git. This is a test run: change no repo code. The only files you add are under `@RESULTS@/` (that placeholder is replaced with the run's results directory when this spec is dispatched; if you are reading this file from inside the repo rather than a dispatched prompt, stop and ask the dispatcher for the interpolated copy).
 
-The suite is `bash tests/run-probes.sh -j 0`: every `hooks/*.probe.sh` and `tests/*.probe.sh`, run as the unprivileged user from the setup output, with `SYG_PROBE_REQUIRE_SANDBOX=1` from the env file, so a sandbox probe that can't run fails instead of skipping. It takes about 30 minutes serially on a reference host, so it runs in the background and you poll for it.
+The suite is `bash tests/run-probes.sh -j 0`: every `hooks/*.probe.sh` and `tests/*.probe.sh`, run as the unprivileged user from the setup output, with `SYG_PROBE_REQUIRE_SANDBOX=1` from the env file, so a sandbox probe that can't run, or a Turkish-locale row on a host with no usable `tr_TR`, fails instead of skipping. It takes about 30 minutes serially on a reference host, so it runs in the background and you poll for it.
 
 1. After Step 0, start the suite in one Bash call. Take the `suite as <user>:` line from the setup output and paste its command — the `runuser -u <user> -- bash -c ...` part after the colon — verbatim into this single-quoted heredoc:
 

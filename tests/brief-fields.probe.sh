@@ -434,19 +434,17 @@ else
 fi
 
 # The .git check must not follow the locale: under tr_TR, `I` lowercases to a dotless i.
-tr_loc=$(locale -a 2>/dev/null | grep -iE '^tr_TR\.utf-?8$' | head -n 1)
-tr_locpath=
-if [ -z "$tr_loc" ] && command -v localedef >/dev/null 2>&1 && [ -r /usr/share/i18n/locales/tr_TR ]; then
-  mkdir -p "$tmp/loc"
-  if localedef -i tr_TR -f UTF-8 "$tmp/loc/tr_TR.UTF-8" > /dev/null 2>&1; then
-    tr_loc=tr_TR.UTF-8
-    tr_locpath="$tmp/loc"
+# shellcheck source=tests/tr-locale.sh
+. "$REPO/tests/tr-locale.sh"
+if ! syg_tr_locale "$tmp/loc"; then
+  if syg_tr_required; then
+    : > err   # bad() echoes the last run's stderr, which is not this row's
+    bad "allowed_paths: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale row"
+  else
+    echo "skip: allowed_paths: no tr_TR locale on this host"
   fi
-fi
-if [ -z "$tr_loc" ]; then
-  echo "skip: allowed_paths: no tr_TR locale on this host"
 else
-  LC_ALL=$tr_loc LOCPATH=${tr_locpath:-${LOCPATH:-}} timeout 10 "$BF" gitcase > out 2> err
+  env "${SYG_TR_ENV[@]}" timeout 10 "$BF" gitcase > out 2> err
   rc=$?
   if [ "$rc" = 1 ] \
     && grep -qxF "brief-fields: gitcase: allowed_paths: invalid path: .GIT/config" err \
@@ -454,7 +452,7 @@ else
     && grep -qxF "brief-fields: gitcase: allowed_paths: invalid path: b/.gIt" err; then
     ok "allowed_paths: a .git segment is rejected under a Turkish locale"
   else
-    bad "allowed_paths: a .git segment is rejected under a Turkish locale (rc=$rc locale=$tr_loc)"
+    bad "allowed_paths: a .git segment is rejected under a Turkish locale (rc=$rc env=${SYG_TR_ENV[*]})"
   fi
 fi
 
