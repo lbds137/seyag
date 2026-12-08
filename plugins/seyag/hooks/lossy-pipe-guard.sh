@@ -33,8 +33,10 @@
 #      A stage that names a flag-honouring runner (pytest, vitest, jest,
 #      run-probes, cargo test, go test) with `--help`, `-h` or `--version` is a
 #      flag read, not a run, and stays allowed. A `.probe.sh` script runs in
-#      full whatever its arguments, and a suite carried by a substitution span
-#      is not the stage's own read, so neither is exempt.
+#      full whatever its arguments, so it is never exempt; a suite carried by
+#      a substitution span is not exempt unless the stage itself also names a
+#      flag runner with the flag (`pytest --version $(bash a.probe.sh) | head`
+#      stays allowed: the span's output becomes arguments, not piped text).
 #
 #   4. long-job runner run  ×  tail|head|grep|sed|awk (rule name `job`,
 #      toggle SYG_LOSSY_PIPE_JOBS=0 disables the family; default on)
@@ -885,7 +887,8 @@ redirect to a file and read it whole:
   pytest -q > "${CLAUDE_JOB_DIR:-/tmp}/suite-$$.out" 2>&1; rc=$?; cat "${CLAUDE_JOB_DIR:-/tmp}/suite-$$.out"; echo "rc=$rc"
 
 Or run the suite unfiltered. A project that does not want this family
-sets SYG_LOSSY_PIPE_SUITES=0 in settings.json env.
+sets syg_lossy_pipe_suites = 0 in .claude/seyag.toml
+(or SYG_LOSSY_PIPE_SUITES=0 in settings.json env).
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MSG
 elif [ "$VERDICT" = "block:job" ]; then
@@ -906,8 +909,9 @@ then reads as "running fine".
     afterwards.
 
 This block stopped the WHOLE command: nothing in its && chain ran.
-A project that does not want this family sets SYG_LOSSY_PIPE_JOBS=0
-in settings.json env.
+A project that does not want this family sets
+syg_lossy_pipe_jobs = 0 in .claude/seyag.toml
+(or SYG_LOSSY_PIPE_JOBS=0 in settings.json env).
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MSG
 elif [ "$VERDICT" = "block:state" ]; then

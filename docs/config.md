@@ -8,7 +8,13 @@ Every environment variable with prefix `SYG_*`, `CLAUDE_USAGE_*`, `ZAI_*`, `PLUG
 
 ## How to set a value
 
-Set user variables in the `env` block of a Claude Code `settings.json` (`~/.claude/settings.json` for user scope, `.claude/settings.json` for project scope, or `.claude/settings.local.json` for local scope; the more specific scope wins):
+Set user variables in a seyag config file: `${XDG_CONFIG_HOME:-$HOME/.config}/seyag/config.toml` for user scope, or `.claude/seyag.toml` in the project for project scope (project keys win; rules under Config files below):
+
+```toml
+syg_profile = "full"   # sets SYG_PROFILE
+```
+
+To override a config-file value, set the variable in the environment, most often the `env` block of a Claude Code `settings.json` (`~/.claude/settings.json` for user scope, `.claude/settings.json` for project scope, or `.claude/settings.local.json` for local scope; the more specific scope wins). Precedence: environment, then config file, then the built-in default. A `Config` cell of `env only` marks the variables only the environment can set:
 
 ```json
 {

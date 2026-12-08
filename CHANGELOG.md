@@ -2,6 +2,20 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.298 - 2026-12-08
+
+### Improvements
+- **docs:** `docs/config.md` "How to set a value" leads with the seyag config files (`~/.config/seyag/config.toml`, project `.claude/seyag.toml`; example `syg_profile = "full"`) and presents a `settings.json` `env` block as the override, with the precedence stated: environment, then config file, then built-in default (TASK-369) (#645)
+- **lossy-pipe-guard / handoff-pick-check:** the opt-out and setup hints name the config-file key first (`syg_lossy_pipe_suites = 0` / `syg_lossy_pipe_jobs = 0` in `.claude/seyag.toml`; `syg_handoff_paths` / `syg_handoff_cmds`), with `settings.json` env as the alternative (TASK-369) (#645)
+- **config-reference:** a malformed user-ceiling line is reported once, not also as missing; near-miss spellings (`#user-ceiling:`, `# User-Ceiling :`) are reported malformed instead of read as a plain comment; the over-ceiling message says the reason should name the row (it is not checked) (#644 review) (#645)
+
+### Chores
+- **lossy-pipe-guard / handoff-pick-check:** header comments scope the span-exemption sentence (a flag-runner stage holding a span stays a flag read) and record the `.prose-owed` short-circuit that skips next-unit (#629, #567 review) (#645)
+
+### Tests
+- **lossy-pipe-guard.probe.sh:** `cargo test --help | head` and `go test -h | head` pass; a flag-runner stage holding a probe span stays allowed; the hint pins follow the config-first text (#629 review) (#645)
+- **config-reference.probe.sh:** y8/y9 pin the malformed-only report for a malformed and a near-miss ceiling line (red against the previous script); `a10_gen`'s deliberate word split carries its SC2086 disable (#644 review) (#645)
+
 ## 0.3.297 - 2026-12-08
 
 ### Tests
