@@ -1,0 +1,168 @@
+#!/bin/bash
+# Fixture check for pr-parity-gate.sh — run after ANY edit to the hook.
+#
+# The hook runs parity-matrix-lint on the body file of a `gh pr create` /
+# `gh pr edit` before it is sent, and blocks when the lint reports drift.
+# Every case runs in a THROWAWAY git repo built here (an `origin` bare remote,
+# a docs/harness-parity.md with one row, and a branch commit that changes a
+# file the row's Files glob matches), so the probe never depends on the real
+# repo's remote-tracking state. The fixture matrix is minimal instead of a
+# copy of this repo's: the lint also checks that every Files glob matches a
+# live file, which a copy would need the whole tree for.
+#
+# Usage: plugins/seyag/hooks/pr-parity-gate.probe.sh   (from anywhere)
+
+set -uo pipefail
+unset SYG_DISABLE SYG_ENABLE SYG_PROFILE SYG_ROLE_HEADLESS CLAUDE_CODE_ENTRYPOINT
+# Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
+export PYTHONDONTWRITEBYTECODE=1
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+HOOK="$SCRIPT_DIR/pr-parity-gate.sh"
+RUN_SH="$SCRIPT_DIR/run.sh"
+LINT="$SCRIPT_DIR/../bin/parity-matrix-lint"
+[ -f "$HOOK" ] || { echo "FAIL hook missing: $HOOK"; exit 1; }
+[ -x "$LINT" ] || { echo "FAIL lint missing: $LINT"; exit 1; }
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+fail=0
+
+git_q() { git -C "$1" -c user.email=probe@example.invalid -c user.name=probe "${@:2}"; }
+
+# repo <name> <with-matrix 1|0>: origin bare remote + clone with main pushed,
+# then a branch `feature` whose commit changes src/a.txt (row T-01's file).
+make_repo() {
+  local name=$1 matrix=$2 repo="$TMP/$1"
+  git init -q --bare "$TMP/$name-origin.git"
+  git init -q -b main "$repo"
+  mkdir -p "$repo/src" "$repo/docs"
+  echo base >"$repo/src/a.txt"
+  if [ "$matrix" = 1 ]; then
+    cat >"$repo/docs/harness-parity.md" <<'EOF'
+# Parity
+
+| Row | Surface | Files | Claude | agy | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| `T-01` | Thing | `src/*.txt` | one | two | `src/a.txt` | `parity` |
+EOF
+  fi
+  git_q "$repo" add -A
+  git_q "$repo" commit -q -m "base"
+  git_q "$repo" remote add origin "$TMP/$name-origin.git"
+  git_q "$repo" push -q origin main
+  git_q "$repo" checkout -q -b feature
+  echo changed >"$repo/src/a.txt"
+  git_q "$repo" commit -q -am "change the file"
+  printf 'a body that cites nothing\n' >"$repo/miss.md"
+  printf 'a body that cites T-01\n' >"$repo/hit.md"
+}
+
+make_repo fx 1
+make_repo plain 0
+make_repo nohead 1
+FX="$TMP/fx"
+PLAIN="$TMP/plain"
+NOHEAD="$TMP/nohead"
+# fx carries origin/HEAD (the default-branch lookup); nohead does not (the
+# origin/main fallback).
+git -C "$FX" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+OUTSIDE="$TMP/outside"
+mkdir -p "$OUTSIDE"
+
+# run <label> <want-rc> <want-stderr-substring|""> <command> [cwd] [hook-path]
+# An empty substring means stderr must be empty.
+run() {
+  local label=$1 want=$2 sub=$3 cmd=$4 cwd=${5:-$FX} hook=${6:-$HOOK} rc err
+  err=$(jq -nc --arg c "$cmd" --arg d "$cwd" '{tool_input: {command: $c}, cwd: $d}' \
+    | bash "$hook" 2>&1 >/dev/null)
+  rc=$?
+  if [ "$rc" != "$want" ]; then
+    echo "FAIL [$rc want $want]: $label — stderr: ${err%%$'\n'*}"; fail=1
+  elif [ -z "$sub" ] && [ -n "$err" ]; then
+    echo "FAIL [$rc]: $label — unexpected stderr: ${err%%$'\n'*}"; fail=1
+  elif [ -n "$sub" ] && ! grep -qF -- "$sub" <<<"$err"; then
+    echo "FAIL [$rc]: $label — stderr lacks [$sub]: ${err%%$'\n'*}"; fail=1
+  else
+    echo "ok   [$rc]: $label"
+  fi
+}
+
+BANNER='PR PARITY GATE — the PR body misses an impacted parity row'
+
+run "missing row id, --body-file" 2 "$BANNER" \
+  'gh pr create --base main --title t --body-file miss.md'
+run "missing row id: banner carries the lint drift line" 2 'T-01' \
+  'gh pr create --base main --title t --body-file miss.md'
+run "missing row id: banner carries fix line and off switch" 2 'Off switch: SYG_DISABLE=pr-parity' \
+  'gh pr create --base main --title t --body-file miss.md'
+run "body cites the row id" 0 "" \
+  'gh pr create --base main --title t --body-file hit.md'
+run "cd <repo> && gh pr create from an outside cwd" 2 "$BANNER" \
+  "cd $FX && gh pr create --base main --body-file miss.md" "$OUTSIDE"
+run "relative body file, no cd, outside any repo: untouched" 0 "" \
+  'gh pr create --base main --body-file miss.md' "$OUTSIDE"
+run "--body-file=b.md form" 2 "$BANNER" \
+  'gh pr create --base main --body-file=miss.md'
+run "-F b.md form" 2 "$BANNER" \
+  'gh pr create --base main -F miss.md'
+run "--base=main form" 2 "$BANNER" \
+  'gh pr create --base=main --body-file miss.md'
+run "default base (no --base): origin/HEAD lookup" 2 "$BANNER" \
+  'gh pr create --body-file miss.md'
+run "default base (no --base, no origin/HEAD): origin/main fallback" 2 "$BANNER" \
+  'gh pr create --body-file miss.md' "$NOHEAD"
+run "bare base becomes origin/<base>" 2 "$BANNER" \
+  'gh pr create -B main --body-file miss.md'
+run "absolute body file path, gh pr edit without a positional" 2 "$BANNER" \
+  "gh pr edit --body-file $FX/miss.md"
+run "env prefix and && chain" 2 "$BANNER" \
+  'GH_PROMPT_DISABLED=1 gh pr create --base main --body-file miss.md && echo done'
+run "inline --body is not checked (documented gap)" 0 "" \
+  'gh pr create --base main --title t --body "x"'
+run "no body at all is not checked" 0 "" \
+  'gh pr create --base main --title t'
+run "gh pr edit with a positional PR number (documented gap)" 0 "" \
+  'gh pr edit 123 --body-file miss.md'
+run "-R other repo (documented gap)" 0 "" \
+  'gh pr create -R other/repo --base main --body-file miss.md'
+run "--head another branch (documented gap)" 0 "" \
+  'gh pr create --head other-branch --base main --body-file miss.md'
+run "gh pr view mentioning create in prose is untouched" 0 "" \
+  'gh pr view 5 --json title && echo create'
+run "repo without docs/harness-parity.md" 0 "" \
+  'gh pr create --base main --body-file miss.md' "$PLAIN"
+run "unreadable body file: skipped with a note" 0 'pr-parity-gate: skipped' \
+  'gh pr create --base main --body-file nope.md'
+
+# Lint missing: a copy of the hooks dir with no ../bin/parity-matrix-lint.
+NOLINT="$TMP/nolint/hooks"
+mkdir -p "$NOLINT"
+cp -R "$SCRIPT_DIR/lib" "$NOLINT/lib"
+cp "$HOOK" "$NOLINT/pr-parity-gate.sh"
+run "lint missing: skipped with a note" 0 'pr-parity-gate: skipped (parity-matrix-lint not found)' \
+  'gh pr create --base main --body-file miss.md' "$FX" "$NOLINT/pr-parity-gate.sh"
+
+# Lint exits 2 (a usage/git error): the base ref does not exist.
+run "lint usage error (unknown base): skipped with a note" 0 'pr-parity-gate: skipped (parity-matrix-lint exited 2)' \
+  'gh pr create --base no-such-branch --body-file miss.md'
+
+# Toggle through run.sh: positive control first (the same command blocks).
+payload=$(jq -nc --arg c 'gh pr create --base main --body-file miss.md' --arg d "$FX" \
+  '{tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse", tool_name: "Bash"}')
+printf '%s' "$payload" | CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR/.." bash "$RUN_SH" pr-parity-gate >/dev/null 2>"$TMP/run.err"
+rc=$?
+if [ "$rc" = 2 ] && grep -qF "$BANNER" "$TMP/run.err"; then
+  echo "ok   [$rc]: via run.sh the gate blocks"
+else
+  echo "FAIL [$rc want 2]: via run.sh the gate blocks — $(head -c 200 "$TMP/run.err")"; fail=1
+fi
+printf '%s' "$payload" | SYG_DISABLE=pr-parity CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR/.." bash "$RUN_SH" pr-parity-gate >"$TMP/run.out" 2>"$TMP/run.err"
+rc=$?
+if [ "$rc" = 0 ] && [ ! -s "$TMP/run.err" ] && [ ! -s "$TMP/run.out" ]; then
+  echo "ok   [$rc]: SYG_DISABLE=pr-parity via run.sh is not run"
+else
+  echo "FAIL [$rc want 0]: SYG_DISABLE=pr-parity via run.sh — $(head -c 200 "$TMP/run.err")"; fail=1
+fi
+
+[ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
