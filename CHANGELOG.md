@@ -5,13 +5,13 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.299 - 2026-12-08
 
 ### Bug Fixes
-- **private-term-guard / session-url-gate:** the git keyword prefilter folds the command in the C locale. Under `tr_TR`, `${CMD,,}` turned `I` into a dotless `ı`, so a `git -c INCLUDE.path=…` or `git -c ALIAS.x=…` command without commit/tag/notes/push skipped every check (TASK-374)
+- **private-term-guard / session-url-gate:** the git keyword prefilter folds the command in the C locale. Under `tr_TR`, `${CMD,,}` turned `I` into a dotless `ı`, so a `git -c INCLUDE.path=…` or `git -c ALIAS.x=…` command without commit/tag/notes/push skipped every check (TASK-374) (#646)
 
 ### Chores
-- **outbound.py:** `COMMAND_TEXT_LABEL` lives in `lib/outbound.py` and private-term-guard imports it instead of keeping its own copy (#621 review)
+- **outbound.py:** `COMMAND_TEXT_LABEL` lives in `lib/outbound.py` and private-term-guard imports it instead of keeping its own copy (#621 review) (#646)
 
 ### Tests
-- **private-term-guard.probe.sh / session-url-gate.probe.sh:** uppercase `INCLUDE.path` and `ALIAS.*` keys on a fetch block in the default locale and under `tr_TR` (found with `locale -a` or built with `localedef`; skipped with a SKIP line when neither works); the tr_TR rows fail against the previous hooks (TASK-374)
+- **private-term-guard.probe.sh / session-url-gate.probe.sh:** uppercase `INCLUDE.path` and `ALIAS.*` keys on a fetch block in the default locale and under `tr_TR` (found with `locale -a` or built with `localedef`; skipped with a SKIP line when neither works); the tr_TR rows fail against the previous hooks (TASK-374) (#646)
 
 ## 0.3.298 - 2026-12-08
 
