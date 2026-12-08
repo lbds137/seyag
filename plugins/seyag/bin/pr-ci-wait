@@ -27,7 +27,10 @@ every outcome.
 A completed run with conclusion `failure` and zero jobs on its attempt (a run
 that never started, e.g. during a GitHub outage) takes the same
 CI_GATE_STARTUP_FAILURE sentinel as a `startup_failure` run; `cancelled` runs
-are not checked. A failed job-count lookup holds release until it succeeds (it
+are not checked. Either kind is ignored once superseded: another run of the same
+workflow `name` and trigger `event` with a strictly higher run id exists (the newer run is judged on
+its own, and while in flight it holds the gate pending).
+A failed job-count lookup holds release until it succeeds (it
 counts as a failed gh call for logging, and a `startup_failure` run in the same
 poll is still reported).
 
@@ -100,6 +103,8 @@ the probe can run in seconds instead of minutes):
   PR_CI_WAIT_HEARTBEAT_S  heartbeat interval                     (default 600)
   PR_CI_WAIT_SETTLE_S     pause after --watch, before final report (default 5)
   PR_CI_WAIT_QUIET_S      quiet-window length (no-anchor mode)   (default 90)
+  PR_CI_WAIT_STUCK_QUEUED_S warn once per run still `queued` with zero jobs after this many
+                          seconds (warn only, never exits)       (default 900)
   PR_CI_WAIT_FAKE_TICK_S  quiet-window clock advances this much per poll instead of wall time (probe only; default off)
 """
 import argparse
@@ -110,6 +115,7 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
@@ -173,6 +179,7 @@ HEARTBEAT_S = _env_float("PR_CI_WAIT_HEARTBEAT_S", 600)
 SETTLE_S = _env_float("PR_CI_WAIT_SETTLE_S", 5)
 QUIET_S = _env_float("PR_CI_WAIT_QUIET_S", 90)
 FAKE_TICK_S = _env_float("PR_CI_WAIT_FAKE_TICK_S", 0)
+STUCK_QUEUED_S = _env_float("PR_CI_WAIT_STUCK_QUEUED_S", 900)
 # Bound on the merge-gate priming child (see prime_merge_gate); the env knob is a probe seam.
 PRIME_TIMEOUT_S = _env_float("PR_CI_WAIT_PRIME_TIMEOUT_S", 60)
 
@@ -492,17 +499,39 @@ def fetch_job_count(run):
         raise GhApiError(f"unparseable job count: {raw.strip()[:120]}")
 
 
+def superseded_ids(runs):
+    """Ids of runs for which another run of the same workflow name AND trigger
+    event has a strictly higher id (a newer `push` run must not hide a dead
+    `pull_request` run, which is the one the PR's checks show). Runs missing an
+    integer `id` or a `name` neither supersede nor are superseded."""
+    latest = {}
+    for r in runs:
+        rid, key = r.get("id"), (r.get("name"), r.get("event"))
+        if isinstance(rid, int) and key[0] is not None and rid > latest.get(key, rid - 1):
+            latest[key] = rid
+    return {
+        r["id"]
+        for r in runs
+        if isinstance(r.get("id"), int) and r.get("name") is not None
+        and latest[(r.get("name"), r.get("event"))] > r["id"]
+    }
+
+
 def find_zero_job_failures(runs, job_counts):
     """Completed runs with conclusion `failure` and zero jobs on their attempt.
     `job_counts` caches (id, run_attempt) -> count across polls. Returns
     (found, lookup_errors): a GhApiError from one run's lookup is collected as
     (run, exc) and nothing is cached for that run, so the other runs are still
     checked. Only `failure` is checked: a concurrency-`cancelled` run can
-    legitimately have zero jobs."""
+    legitimately have zero jobs. A run superseded by a newer same-name run is
+    skipped before any lookup."""
     found = []
     lookup_errors = []
+    superseded = superseded_ids(runs)
     for r in runs:
         if r.get("status") != "completed" or r.get("conclusion") != "failure":
+            continue
+        if r.get("id") in superseded:
             continue
         key = (r.get("id"), r.get("run_attempt"))
         if key not in job_counts:
@@ -526,7 +555,12 @@ def parse_gate_state(runs, anchor, review_workflow):
         r.get("name") == review_workflow and r.get("status") == "completed" and r.get("conclusion") != "startup_failure"
         for r in runs
     )
-    startup_failures = [{"name": r.get("name"), "id": r.get("id")} for r in runs if r.get("conclusion") == "startup_failure"]
+    superseded = superseded_ids(runs)
+    startup_failures = [
+        {"name": r.get("name"), "id": r.get("id")}
+        for r in runs
+        if r.get("conclusion") == "startup_failure" and r.get("id") not in superseded
+    ]
     return {
         "total": len(runs),
         "pending": pending,
@@ -551,6 +585,35 @@ def describe_wait_state(state, anchor_configured, review_configured):
     if state.get("lookup_pending"):
         parts.append("release held: job-count lookup failing")
     return "; ".join(parts)
+
+
+def warn_stuck_queued(runs, warned):
+    """One log line per run id (tracked in `warned`) for a run that has been
+    `queued` longer than STUCK_QUEUED_S with zero jobs. Warn only. The job count
+    is never cached (a queued run's count can change); a lookup error or a
+    missing/unparseable created_at skips the run until the next poll."""
+    for r in runs:
+        rid = r.get("id")
+        if r.get("status") != "queued" or rid in warned:
+            continue
+        try:
+            created = datetime.strptime(r.get("created_at"), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            continue
+        age_s = time.time() - created.timestamp()
+        if age_s <= STUCK_QUEUED_S:
+            continue
+        try:
+            if fetch_job_count(r) != 0:
+                continue
+        except GhApiError:
+            continue
+        warned.add(rid)
+        log(
+            f"⚠️  {r.get('name')} (run {rid}) has been queued for {int(age_s // 60)}m with no jobs; "
+            "GitHub may never start it, and it can't be cancelled or rerun. Start fresh runs with "
+            "`gh pr update-branch --rebase` (a new head SHA)."
+        )
 
 
 class QuietTracker:
@@ -583,6 +646,7 @@ def run_wait(sha, anchor, review_workflow):
     quiet = QuietTracker(QUIET_S)
     polls_done = 0
     job_counts = {}
+    stuck_warned = set()
 
     while True:
         state = None
@@ -590,6 +654,7 @@ def run_wait(sha, anchor, review_workflow):
         try:
             runs = fetch_runs(sha)
             zero_job_failures, lookup_errors = find_zero_job_failures(runs, job_counts)
+            warn_stuck_queued(runs, stuck_warned)
             state = parse_gate_state(runs, anchor, review_workflow)
             state["zero_job_failures"] = zero_job_failures
             state["lookup_pending"] = bool(lookup_errors)
@@ -621,7 +686,9 @@ def run_wait(sha, anchor, review_workflow):
                 rerun = " && ".join(f"gh run rerun {f['id']}" for f in startup)
                 log(
                     f"❌ workflow run died before dispatch (startup_failure): {failed}. It created "
-                    f"zero jobs, so it is absent from `gh pr checks` entirely. Rerun with: {rerun}"
+                    f"zero jobs, so it is absent from `gh pr checks` entirely. Rerun with: {rerun}. If GitHub refuses the "
+                    "rerun, start fresh runs: push a commit, run `gh pr update-branch --rebase`, "
+                    "or close and reopen the PR."
                 )
             if zero:
                 failed = ", ".join(f"{f['name']} (run {f['id']})" for f in zero)
