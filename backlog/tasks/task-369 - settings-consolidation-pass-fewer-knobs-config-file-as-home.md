@@ -1,9 +1,11 @@
 ---
 id: TASK-369
 title: 'settings consolidation pass: fewer knobs, config file as their home'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag
 created_date: '2026-12-07T17:43:00Z'
+updated_date: '2026-12-08T03:06:00Z'
 labels:
   - config
 dependencies: []
