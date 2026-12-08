@@ -884,6 +884,21 @@ SIMPLE_COMMAND_CASES = [
         [['bash', 'run.sh', '<<EOF']],
     ),
     (
+        'a bash --rcfile value is not the script: the heredoc body is commands',
+        "bash --rcfile /dev/null <<'EOF'\nrm -rf x\nEOF",
+        [['bash', '--rcfile', '/dev/null', '<<EOF'], ['rm', '-rf', 'x'], ['EOF']],
+    ),
+    (
+        'a bash --init-file value is not the script: the heredoc body is commands',
+        "bash --init-file /dev/null <<'EOF'\nrm -rf x\nEOF",
+        [['bash', '--init-file', '/dev/null', '<<EOF'], ['rm', '-rf', 'x'], ['EOF']],
+    ),
+    (
+        'bash --rcfile with a script operand still feeds the heredoc to that script',
+        "bash --rcfile rc.sh run.sh <<'EOF'\nrm -rf x\nEOF",
+        [['bash', '--rcfile', 'rc.sh', 'run.sh', '<<EOF']],
+    ),
+    (
         'a bash -c string is split as commands',
         "bash -c 'cd /tmp; rm -rf x'",
         [['bash', '-c', 'cd /tmp; rm -rf x'], ['cd', '/tmp'], ['rm', '-rf', 'x']],
