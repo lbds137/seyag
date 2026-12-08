@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.311 - 2026-12-08
+
+### Features
+- **session-start:** when a project `.claude/seyag.toml` turns the security sweep off (through `SYG_DISABLE`, a replacing `SYG_ENABLE`, `SYG_PROFILE` or the legacy `SYG_SECURITY_SWEEP*` knobs) and the user scope would have run it, session start prints one line naming that file and the knobs it set; an environment or user-scope disable prints nothing. The config loaders (shell and Python, kept in parity) export the record (TASK-379) (#659)
+
 ## 0.3.310 - 2026-12-08
 
 ### Tests
