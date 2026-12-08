@@ -703,6 +703,29 @@ run_sid 2 "scratch exemption: js arrow parameter shadow blocks" \
 # A backslash in the literal's source text is decoded by the interpreter, not the hook.
 run_sid 2 "scratch exemption: backslash literal blocks" \
   "node -e 'const fs=require(\"fs\");fs.writeFileSync(\"$FX_SCR/$FX_SID/\\.\\./\\.\\./x.txt\", fs.readFileSync(\"$FX_SCR/$FX_SID/\\.\\./\\.\\./x.txt\"))'"
+# A rebind the bind regex cannot see still counts as an occurrence of the name.
+run_sid 2 "scratch exemption: annotated rebind blocks" "$(cat <<CMDEOF
+python3 - <<'EOF'
+p = "$FX_SCR/$FX_SID/x"
+p: str = "repo.txt"
+s = open(p).read()
+open(p,'w').write(s)
+EOF
+CMDEOF
+)"
+run_sid 2 "scratch exemption: tuple unpack rebind blocks" "$(cat <<CMDEOF
+python3 - <<'EOF'
+p = "$FX_SCR/$FX_SID/x"
+p, _ = "repo.txt", 0
+s = open(p).read()
+open(p,'w').write(s)
+EOF
+CMDEOF
+)"
+run_sid 2 "scratch exemption: js for-of rebind blocks" \
+  "node -e 'const fs=require(\"fs\");const p=\"$FX_SCR/$FX_SID/a.js\";for (const p of [\"repo.js\"]) fs.writeFileSync(p, fs.readFileSync(p))'"
+run_sid 2 "scratch exemption: js destructuring rebind blocks" \
+  "node -e 'const fs=require(\"fs\");const p=\"$FX_SCR/$FX_SID/a.js\";{ const [p] = [\"repo.js\"]; fs.writeFileSync(p, fs.readFileSync(p)) }'"
 # The literal text $CLAUDE_JOB_DIR is no longer substituted.
 run_sid 2 "scratch exemption: literal job dir variable blocks" "$(py_rmw '$CLAUDE_JOB_DIR/tmp/x.txt')"
 # Any session scratchpad under the per-user harness base qualifies (documented allowance).

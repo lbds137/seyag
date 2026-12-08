@@ -8,7 +8,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **python-heredoc-edit-guard:** an inline python/node rewrite is no longer blocked when every file it edits resolves, after realpath, strictly inside a session scratch root: the job tmp dir, the session scratch dir (`$SYG_SCRATCH_ROOT/<session id>`), or a Claude Code session scratchpad. Targets must resolve statically (an absolute literal, `Path(<literal>)`, or a name bound once); escapes, mixed targets and reassigned names still block. `SYG_SCRATCH_EDIT_EXEMPT=0` turns it off; the root computation is shared with recursive-rm-guard via `hooks/lib/scratch_roots.py` (TASK-360) (#656)
 
 ### Bug Fixes
-- **python-heredoc-edit-guard:** the scratch exemption now refuses a bare name when the text holds a def, lambda, function or `=>` (a parameter could shadow it), a literal whose source holds a backslash, and the literal text `$CLAUDE_JOB_DIR` (no longer substituted); the hook finds its lib by absolute path (#656 review findings 1-5) (#657)
+- **python-heredoc-edit-guard:** the scratch exemption now refuses a bare name when the text holds a def, lambda, function or `=>` (a parameter could shadow it), a literal whose source holds a backslash, and the literal text `$CLAUDE_JOB_DIR` (no longer substituted); a bare name resolves only when its every other occurrence is a detected read/write argument, so annotated, unpacking, for-of and destructuring rebinds keep the block; the hook finds its lib by absolute path (#656 review findings 1-5, #657 review) (#657)
 
 ### Improvements
 - **python-heredoc-edit-guard:** the bypass regex drops its no-op `export` group (#557 review low) (#656)
