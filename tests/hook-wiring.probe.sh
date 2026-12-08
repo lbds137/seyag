@@ -167,6 +167,7 @@ check_root() {
       case "$kind" in
         '' | '#'*) ;;
         @profile) [ "$a" = full ] && full=" $rest " ;;
+        @*) ;;
         *) tsv_hooks+="$kind"$'\n' ;;
       esac
     done <"$tsv"
@@ -182,7 +183,17 @@ check_root() {
       grep -qxF "$name" <<<"$wired" || report "components.tsv names $name but events.json does not wire it"
     done <<<"$tsv_hooks"
     while IFS=$'\t' read -r kind a rest || [ -n "$kind" ]; do
-      case "$kind" in '' | '#'*) continue ;; @profile) continue ;; esac
+      case "$kind" in
+        '' | '#'*) continue ;;
+        @optin)
+          local c
+          for c in $a; do
+            case "$full" in *" $c "*) ;; *) report "components.tsv: @optin names $c, which the full profile lacks" ;; esac
+          done
+          continue
+          ;;
+        @*) continue ;;
+      esac
       # An empty component leaves the hook outside every profile and SYG_DISABLE.
       [ -n "$a" ] || { report "components.tsv: $kind has an empty component"; continue; }
       case "$full" in *" $a "*) ;; *) report "components.tsv: $kind uses component $a, which the full profile lacks" ;; esac
@@ -200,7 +211,7 @@ check_root() {
     else
       want_hooks=$(while IFS=$'\t' read -r kind a rest || [ -n "$kind" ]; do
         a=${a%$'\r'}
-        case "$kind" in '' | '#'*) continue ;; @profile) continue ;; esac
+        case "$kind" in '' | '#'*) continue ;; @*) continue ;; esac
         case " $off_comps " in *" $a "*) printf '%s\n' "$kind" ;; esac
       done <"$tsv" | sort)
       [ "$(tr ' ' '\n' <<<"$off_hooks" | sort)" = "$want_hooks" ] \
@@ -342,6 +353,9 @@ expect tsv-missing "components.tsv is missing or unreadable"
 
 mutant tsv-off-full;   sed 's/^publish-gate\t.*/publish-gate\tghost-component/' "$REPO/plugins/seyag/hooks/components.tsv" > "$TMP/tsv-off-full/plugins/seyag/hooks/components.tsv"
 expect tsv-off-full "publish-gate uses component ghost-component, which the full profile lacks"
+
+mutant tsv-optin-off-full; printf '@optin\tghost-optin\n' >> "$TMP/tsv-optin-off-full/plugins/seyag/hooks/components.tsv"
+expect tsv-optin-off-full "components.tsv: @optin names ghost-optin, which the full profile lacks"
 
 mutant tsv-empty-component; sed 's/^publish-gate\t.*/publish-gate\t/' "$REPO/plugins/seyag/hooks/components.tsv" > "$TMP/tsv-empty-component/plugins/seyag/hooks/components.tsv"
 expect tsv-empty-component "components.tsv: publish-gate has an empty component"

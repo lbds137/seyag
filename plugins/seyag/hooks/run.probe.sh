@@ -319,6 +319,25 @@ printf 'recursive-rm-guard\tmystery\nturn-end-shape-gate\tturn-shape\n@profile\t
 variant ran     "component outside the full profile: hook enabled even under profile none" plugin-universe SYG_PROFILE=none recursive-rm-guard
 variant skipped "a listed component under profile none is still off (control)"             plugin-universe SYG_PROFILE=none turn-end-shape-gate
 
+# `@optin` components start off under every profile until SYG_ENABLE names them; SYG_DISABLE still wins.
+printf '@profile\tfull\ta b\n@optin\tb\n' > "$TMP/optin-components.tsv"
+optin_case() {
+  local want=$1 label=$2 q=$3; shift 3
+  env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS "$@" \
+    bash -c 'source "$1"; SYG_COMPONENTS_TSV="$2"; syg_enabled "$3"' _ "$SCRIPT_DIR/lib/components.sh" "$TMP/optin-components.tsv" "$q"
+  RC=$?
+  if [ "$RC" = "$want" ]; then
+    echo "ok   [$RC]: $label"
+  else
+    echo "FAIL [$RC]: $label (wanted $want)"
+    fail=1
+  fi
+}
+optin_case 1 "opt-in component b is off by default"                               b
+optin_case 0 "opt-in component b turns on with SYG_ENABLE=b"                      b SYG_ENABLE=b
+optin_case 1 "opt-in component b turns off with SYG_DISABLE=b"                    b SYG_ENABLE=b SYG_DISABLE=b
+optin_case 0 "non-opt-in component a is unaffected (still on)"                    a
+
 # Registry unusable + headless: the turn-shape and context hooks stay off (as before components existed).
 mkplug plugin-notsv
 variant skipped "no registry, sdk-cli: turn-end-shape-gate skipped"      plugin-notsv CLAUDE_CODE_ENTRYPOINT=sdk-cli turn-end-shape-gate

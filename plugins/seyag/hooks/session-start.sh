@@ -8,7 +8,8 @@
 # - startup / clear: prints "seyag plugin <version>" (deck-sessions
 #   greps it from session logs),
 #   then warns in one line if that rules link is missing (component `rules`),
-#   and when opted in (`SYG_SECURITY_SWEEP=1` or `SYG_SECURITY_SWEEP_REPOS`)
+#   and when `security` is enabled (opt-in via `SYG_ENABLE=security`; legacy
+#   `SYG_SECURITY_SWEEP=1` / bare `SYG_SECURITY_SWEEP_REPOS` deprecated with a warning)
 #   appends `bin/security-sweep --session-line` (2 s cap, plus about 1 s for an
 #   in-flight cache write, detaching a background cache-warming run on timeout
 #   exit 124; component `security`). With SYG_STABLE_PROMPT=1 (byte-stable
@@ -111,9 +112,16 @@ case "$SOURCE" in
     [ -n "$linked" ] || ! syg_enabled rules || TEXT="${TEXT:+$TEXT
 }The seyag plugin's core rules are not loaded (no file in $RULES_DIR matches its rules/core.md). Tell the owner; the fix is in the seyag README under Install, and it takes effect in the next session."
 
-    if syg_enabled security \
-      && { [ "${SYG_SECURITY_SWEEP:-}" = 1 ] || [ -n "${SYG_SECURITY_SWEEP_REPOS:-}" ]; } \
-      && [ -x "$PLUGIN_ROOT/bin/security-sweep" ]; then
+    _syg_sec_on=0
+    _syg_sec_dep=0
+    if syg_enabled security; then
+      _syg_sec_on=1
+    elif { [ "${SYG_SECURITY_SWEEP:-}" = 1 ] || [ -n "${SYG_SECURITY_SWEEP_REPOS:-}" ]; } \
+      && SYG_ENABLE="${SYG_ENABLE:-} security" syg_enabled security; then
+      _syg_sec_on=1
+      _syg_sec_dep=1
+    fi
+    if [ "$_syg_sec_on" = 1 ] && [ -x "$PLUGIN_ROOT/bin/security-sweep" ]; then
       # The sweep line carries live alert counts, so it varies per read: under
       # SYG_STABLE_PROMPT=1 (byte-stable output) skip the sweep and its warm-cache
       # run and print a fixed pointer line instead. security-sweep never reads
@@ -145,6 +153,10 @@ case "$SOURCE" in
             nohup "${WARM[@]}" </dev/null >/dev/null 2>&1 &
           fi
         fi
+      fi
+      if [ "$_syg_sec_dep" = 1 ]; then
+        TEXT="${TEXT:+$TEXT
+}seyag: SYG_SECURITY_SWEEP and a SYG_SECURITY_SWEEP_REPOS without SYG_ENABLE=security are deprecated; add security to SYG_ENABLE (the old trigger stops working next release)."
       fi
     fi
     ;;

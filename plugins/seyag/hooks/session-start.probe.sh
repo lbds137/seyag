@@ -557,7 +557,8 @@ prune "$J/state" "" "$J/bin"
 [ ! -e "$J/state/queued-receipt-state-y" ] && ok "prunes even without jq" || bad "no jq: pruning skipped"
 
 # Security sweep opt-in line (component `security`):
-# - runs on startup/clear when syg_enabled security and SYG_SECURITY_SWEEP=1 or SYG_SECURITY_SWEEP_REPOS is set
+# - runs on startup/clear when syg_enabled security (SYG_ENABLE=security); SYG_SECURITY_SWEEP_REPOS scopes it
+# - legacy SYG_SECURITY_SWEEP=1 or bare SYG_SECURITY_SWEEP_REPOS without SYG_ENABLE=security still runs with a deprecation warning
 # - version line stays FIRST
 # - env unset, SYG_DISABLE=security, CLAUDE_CODE_ENTRYPOINT=sdk-cli, source compact, or a >2s timeout adds no line
 # - a >2s timeout (exit 124) detaches a cache-warming run so the next startup reads a warm cache
@@ -591,34 +592,17 @@ runsec() { # $1 source, rest = env assignments
   rm -rf "$TMP/sec-state"
   OUT=$(cd "$TMP/sec-repo" && jq -nc --arg s "$src" '{session_id: "probe", source: $s}' \
     | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_CARRIED_LOWS_FILE \
+      -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
       CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
       XDG_STATE_HOME="$TMP/sec-state" SECURITY_SWEEP_GH="$TMP/sec-bin/gh" "$@" bash "$HOOK" 2>/dev/null)
   RC=$?
 }
 
 WANT_SEC="security: example-org/widget: 1 code-scanning (1 critical) — dispositions per skill seyag:security-sweep"
-runsec startup SYG_SECURITY_SWEEP=1
-if [ "$RC" = 0 ] && valid && [[ "$(ctx | head -1)" == "seyag plugin "* ]] && grep -qxF "$WANT_SEC" <<<"$(ctx)"; then
-  ok "security-sweep startup with SYG_SECURITY_SWEEP=1: version line first, then security line"
-else
-  bad "security-sweep startup with SYG_SECURITY_SWEEP=1" "$OUT"
-fi
-
 WANT_SEC_REPOS="security: example-org/widget: 1 code-scanning (1 critical); example-org/gadget: 1 dependabot — dispositions per skill seyag:security-sweep"
-runsec clear SYG_SECURITY_SWEEP_REPOS="example-org/widget example-org/gadget"
-if [ "$RC" = 0 ] && valid && [[ "$(ctx | head -1)" == "seyag plugin "* ]] && grep -qxF "$WANT_SEC_REPOS" <<<"$(ctx)"; then
-  ok "security-sweep clear with SYG_SECURITY_SWEEP_REPOS: sweeps listed repos with version line first"
-else
-  bad "security-sweep clear with SYG_SECURITY_SWEEP_REPOS" "$OUT"
-fi
+WANT_SEC_DEP="seyag: SYG_SECURITY_SWEEP and a SYG_SECURITY_SWEEP_REPOS without SYG_ENABLE=security are deprecated; add security to SYG_ENABLE (the old trigger stops working next release)."
 
-runsec startup SYG_SECURITY_SWEEP_REPOS="-bad/x example-org/widget"
-if [ "$RC" = 0 ] && valid && [[ "$(ctx | head -1)" == "seyag plugin "* ]] && grep -qxF "$WANT_SEC" <<<"$(ctx)"; then
-  ok "security-sweep startup with leading-dash token in SYG_SECURITY_SWEEP_REPOS: sweeps valid widget repo"
-else
-  bad "security-sweep startup with leading-dash token in SYG_SECURITY_SWEEP_REPOS" "$OUT"
-fi
-
+# (a) no env -> no sweep
 runsec startup
 if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
   ok "security-sweep env unset: no security line"
@@ -626,23 +610,81 @@ else
   bad "security-sweep env unset: expected version line only" "$OUT"
 fi
 
-runsec startup SYG_SECURITY_SWEEP=1 SYG_DISABLE=security
-if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
-  ok "security-sweep SYG_DISABLE=security: no security line"
+# (b) SYG_ENABLE=security -> sweep runs, no deprecation line
+runsec startup SYG_ENABLE=security
+if [ "$RC" = 0 ] && valid && [[ "$(ctx | head -1)" == "seyag plugin "* ]] \
+  && [ "$(ctx)" = "seyag plugin unknown
+$WANT_SEC" ]; then
+  ok "security-sweep startup with SYG_ENABLE=security: version line first, then security line, no deprecation"
 else
-  bad "security-sweep SYG_DISABLE=security: expected version line only" "$OUT"
+  bad "security-sweep startup with SYG_ENABLE=security" "$OUT"
 fi
 
-runsec startup SYG_SECURITY_SWEEP=1 CLAUDE_CODE_ENTRYPOINT=sdk-cli
-if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
-  ok "security-sweep headless (CLAUDE_CODE_ENTRYPOINT=sdk-cli): no security line"
+# (c) SYG_ENABLE=security SYG_SECURITY_SWEEP_REPOS=o/r -> sweep runs with --repo=o/r, no deprecation line
+runsec clear SYG_ENABLE=security SYG_SECURITY_SWEEP_REPOS="example-org/widget example-org/gadget"
+if [ "$RC" = 0 ] && valid && [[ "$(ctx | head -1)" == "seyag plugin "* ]] \
+  && [ "$(ctx)" = "seyag plugin unknown
+$WANT_SEC_REPOS" ]; then
+  ok "security-sweep clear with SYG_ENABLE=security + SYG_SECURITY_SWEEP_REPOS: sweeps listed repos, no deprecation"
 else
-  bad "security-sweep headless: expected version line only" "$OUT"
+  bad "security-sweep clear with SYG_ENABLE=security + SYG_SECURITY_SWEEP_REPOS" "$OUT"
+fi
+
+runsec startup SYG_ENABLE=security SYG_SECURITY_SWEEP_REPOS="-bad/x example-org/widget"
+if [ "$RC" = 0 ] && valid && [[ "$(ctx | head -1)" == "seyag plugin "* ]] && grep -qxF "$WANT_SEC" <<<"$(ctx)"; then
+  ok "security-sweep startup with leading-dash token in SYG_SECURITY_SWEEP_REPOS: sweeps valid widget repo"
+else
+  bad "security-sweep startup with leading-dash token in SYG_SECURITY_SWEEP_REPOS" "$OUT"
+fi
+
+# (d) SYG_SECURITY_SWEEP=1 only -> sweep runs AND deprecation line appears exactly
+runsec startup SYG_SECURITY_SWEEP=1
+if [ "$RC" = 0 ] && valid && [[ "$(ctx | head -1)" == "seyag plugin "* ]] \
+  && [ "$(ctx)" = "seyag plugin unknown
+$WANT_SEC
+$WANT_SEC_DEP" ]; then
+  ok "security-sweep startup with SYG_SECURITY_SWEEP=1 only: sweep runs and deprecation line appears"
+else
+  bad "security-sweep startup with SYG_SECURITY_SWEEP=1 only" "$OUT"
+fi
+
+# (e) SYG_SECURITY_SWEEP_REPOS=o/r only -> sweep runs with --repo, deprecation line appears
+runsec clear SYG_SECURITY_SWEEP_REPOS="example-org/widget example-org/gadget"
+if [ "$RC" = 0 ] && valid && [[ "$(ctx | head -1)" == "seyag plugin "* ]] \
+  && [ "$(ctx)" = "seyag plugin unknown
+$WANT_SEC_REPOS
+$WANT_SEC_DEP" ]; then
+  ok "security-sweep clear with SYG_SECURITY_SWEEP_REPOS only: sweeps listed repos and deprecation line appears"
+else
+  bad "security-sweep clear with SYG_SECURITY_SWEEP_REPOS only" "$OUT"
+fi
+
+# (f) SYG_SECURITY_SWEEP=1 SYG_DISABLE=security -> no sweep, no deprecation line (and SYG_ENABLE=security SYG_DISABLE=security)
+runsec startup SYG_SECURITY_SWEEP=1 SYG_DISABLE=security
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "security-sweep SYG_SECURITY_SWEEP=1 SYG_DISABLE=security: no security line and no deprecation"
+else
+  bad "security-sweep SYG_SECURITY_SWEEP=1 SYG_DISABLE=security: expected version line only" "$OUT"
+fi
+
+runsec startup SYG_ENABLE=security SYG_DISABLE=security
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "security-sweep SYG_ENABLE=security SYG_DISABLE=security: no security line"
+else
+  bad "security-sweep SYG_ENABLE=security SYG_DISABLE=security: expected version line only" "$OUT"
+fi
+
+# (g) headless (CLAUDE_CODE_ENTRYPOINT=sdk-cli) + SYG_ENABLE=security -> no sweep
+runsec startup SYG_ENABLE=security CLAUDE_CODE_ENTRYPOINT=sdk-cli
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "security-sweep headless (CLAUDE_CODE_ENTRYPOINT=sdk-cli) + SYG_ENABLE=security: no security line"
+else
+  bad "security-sweep headless + SYG_ENABLE=security: expected version line only" "$OUT"
 fi
 
 rm -f "$TMP/gh-release"
 t0=$SECONDS
-runsec startup SYG_SECURITY_SWEEP=1 STUB_GH_HOLD="$TMP/gh-release"
+runsec startup SYG_ENABLE=security STUB_GH_HOLD="$TMP/gh-release"
 elapsed=$((SECONDS - t0))
 if [ "$RC" = 0 ] && [ "$elapsed" -le 8 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
   ok "security-sweep held stub times out within 2s cap (${elapsed}s <= 8s), exit 0, no security line"
@@ -665,9 +707,10 @@ fi
 
 OUT=$(cd "$TMP/sec-repo" && jq -nc '{session_id: "probe", source: "startup"}' \
   | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD \
+    -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
     CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
     XDG_STATE_HOME="$TMP/sec-state" SECURITY_SWEEP_GH="$TMP/sec-bin/gh" \
-    SYG_SECURITY_SWEEP=1 STUB_GH_HOLD="$TMP/gh-never-released" bash "$HOOK" 2>/dev/null)
+    SYG_ENABLE=security STUB_GH_HOLD="$TMP/gh-never-released" bash "$HOOK" 2>/dev/null)
 RC=$?
 if [ "$RC" = 0 ] && valid && [[ "$(ctx | head -1)" == "seyag plugin "* ]] && grep -qxF "$WANT_SEC" <<<"$(ctx)"; then
   ok "security-sweep second startup after timeout warm run reads warm cache and emits security line"
@@ -675,7 +718,7 @@ else
   bad "security-sweep second startup after timeout warm run" "$OUT"
 fi
 
-runsec compact SYG_SECURITY_SWEEP=1
+runsec compact SYG_ENABLE=security
 if [ "$RC" = 0 ] && valid && grep -q 'POST-COMPACTION RECOVERY' <<<"$(ctx)" && ! grep -q '^security:' <<<"$(ctx)"; then
   ok "security-sweep compact: no security line"
 else
@@ -689,7 +732,7 @@ if grep -q 'syg_enabled security' "$TMP/hook-no-sec-gate.sh"; then
 else
   SAVED_HOOK="$HOOK"
   HOOK="$TMP/hook-no-sec-gate.sh"
-  runsec startup SYG_SECURITY_SWEEP=1 SYG_DISABLE=security
+  runsec startup SYG_ENABLE=security SYG_DISABLE=security
   HOOK="$SAVED_HOOK"
   if [ "$(ctx)" != "seyag plugin unknown" ] && grep -qxF "$WANT_SEC" <<<"$(ctx)"; then
     ok "canary 10: dropping syg_enabled security makes SYG_DISABLE=security row fail as expected"
@@ -706,14 +749,15 @@ else
   SAVED_HOOK="$HOOK"
   HOOK="$TMP/hook-no-warm.sh"
   rm -f "$TMP/gh-release-c11" "$TMP/gh-release-c11-2"
-  runsec startup SYG_SECURITY_SWEEP=1 STUB_GH_HOLD="$TMP/gh-release-c11"
+  runsec startup SYG_ENABLE=security STUB_GH_HOLD="$TMP/gh-release-c11"
   : > "$TMP/gh-release-c11"
   sleep 3.5
   OUT=$(cd "$TMP/sec-repo" && jq -nc '{session_id: "probe", source: "startup"}' \
     | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD \
+      -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
       CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
       XDG_STATE_HOME="$TMP/sec-state" SECURITY_SWEEP_GH="$TMP/sec-bin/gh" \
-      SYG_SECURITY_SWEEP=1 STUB_GH_HOLD="$TMP/gh-release-c11-2" bash "$HOOK" 2>/dev/null)
+      SYG_ENABLE=security STUB_GH_HOLD="$TMP/gh-release-c11-2" bash "$HOOK" 2>/dev/null)
   : > "$TMP/gh-release-c11-2"
   HOOK="$SAVED_HOOK"
   if [ ! -s "$SEC_CACHE" ] && ! grep -qxF "$WANT_SEC" <<<"$(ctx)"; then
@@ -730,7 +774,7 @@ if grep -q -- '--repo=\$_syg_r' "$TMP/hook-dash-repo.sh"; then
 else
   SAVED_HOOK="$HOOK"
   HOOK="$TMP/hook-dash-repo.sh"
-  runsec startup SYG_SECURITY_SWEEP_REPOS="-bad/x example-org/widget"
+  runsec startup SYG_ENABLE=security SYG_SECURITY_SWEEP_REPOS="-bad/x example-org/widget"
   HOOK="$SAVED_HOOK"
   if [ "$RC" = 0 ] && [ "$(ctx)" = "seyag plugin unknown" ] && ! grep -qxF "$WANT_SEC" <<<"$(ctx)"; then
     ok "canary 12: reverting --repo=\$_syg_r to -R \"\$_syg_r\" makes leading-dash repo row fail as expected"
@@ -756,14 +800,15 @@ runstub() { # $1 source, rest = env assignments → sets OUT, RC
   shift
   OUT=$(jq -nc --arg s "$src" '{session_id: "probe", source: $s}' \
     | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_CARRIED_LOWS_FILE \
+      -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
       CLAUDE_PLUGIN_ROOT="$TMP/root-stub" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" "$@" bash "$HOOK" 2>/dev/null)
   RC=$?
 }
 WANT_STABLE_SEC="Security alerts: not checked at session start (SYG_STABLE_PROMPT=1); run security-sweep --session-line for the current count."
 rm -f "$TMP/stub-sweep-calls"
-runstub startup SYG_SECURITY_SWEEP=1 SYG_STABLE_PROMPT=1
+runstub startup SYG_ENABLE=security SYG_STABLE_PROMPT=1
 OUT1=$OUT RC1=$RC
-runstub startup SYG_SECURITY_SWEEP=1 SYG_STABLE_PROMPT=1
+runstub startup SYG_ENABLE=security SYG_STABLE_PROMPT=1
 if [ "$RC1" = 0 ] && [ "$RC" = 0 ] && [ "$OUT1" = "$OUT" ] && valid \
   && [ "$(ctx)" = "seyag plugin unknown
 $WANT_STABLE_SEC" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
@@ -771,23 +816,35 @@ $WANT_STABLE_SEC" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
 else
   bad "SYG_STABLE_PROMPT=1 startup with a varying sweep stub (calls: $(cat "$TMP/stub-sweep-calls" 2>/dev/null | wc -l))" "$OUT"
 fi
-runstub clear SYG_SECURITY_SWEEP_REPOS="example-org/widget other-org/gadget" SYG_STABLE_PROMPT=1
+runstub clear SYG_ENABLE=security SYG_SECURITY_SWEEP_REPOS="example-org/widget other-org/gadget" SYG_STABLE_PROMPT=1
 WANT_SCOPED_SEC="Security alerts: not checked at session start (SYG_STABLE_PROMPT=1); run security-sweep --session-line --repo=example-org/widget --repo=other-org/gadget for the current count."
 if [ "$RC" = 0 ] && [ "$(ctx | tail -1)" = "$WANT_SCOPED_SEC" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
   ok "SYG_STABLE_PROMPT=1 clear with SYG_SECURITY_SWEEP_REPOS: fixed Security line naming the same --repo scope, sweep never invoked"
 else
   bad "SYG_STABLE_PROMPT=1 clear with SYG_SECURITY_SWEEP_REPOS" "$OUT"
 fi
+rm -f "$TMP/stub-sweep-calls"
+runstub startup SYG_SECURITY_SWEEP=1 SYG_STABLE_PROMPT=1
+OUT1=$OUT RC1=$RC
+runstub startup SYG_SECURITY_SWEEP=1 SYG_STABLE_PROMPT=1
+if [ "$RC1" = 0 ] && [ "$RC" = 0 ] && [ "$OUT1" = "$OUT" ] && valid \
+  && [ "$(ctx)" = "seyag plugin unknown
+$WANT_STABLE_SEC
+$WANT_SEC_DEP" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
+  ok "SYG_STABLE_PROMPT=1 with deprecated SYG_SECURITY_SWEEP=1: byte-identical output with fixed pointer + deprecation line, sweep never invoked"
+else
+  bad "SYG_STABLE_PROMPT=1 with deprecated SYG_SECURITY_SWEEP=1" "$OUT"
+fi
 # Not exactly 1, or the sweep not configured: nothing changes.
 rm -f "$TMP/stub-sweep-calls"
-runstub startup SYG_SECURITY_SWEEP=1 SYG_STABLE_PROMPT=0
+runstub startup SYG_ENABLE=security SYG_STABLE_PROMPT=0
 if [ "$RC" = 0 ] && [[ "$(ctx | tail -1)" == "security: example-org/widget: 1 code-scanning"* ]] && [ "$(wc -l < "$TMP/stub-sweep-calls")" = 1 ]; then
   ok "SYG_STABLE_PROMPT=0 startup: the sweep stub's own line appears (existing behaviour)"
 else
   bad "SYG_STABLE_PROMPT=0 startup" "$OUT"
 fi
 rm -f "$TMP/stub-sweep-calls"
-runstub startup SYG_SECURITY_SWEEP=1
+runstub startup SYG_ENABLE=security
 if [ "$RC" = 0 ] && [[ "$(ctx | tail -1)" == "security: example-org/widget: 1 code-scanning"* ]] && [ "$(wc -l < "$TMP/stub-sweep-calls")" = 1 ]; then
   ok "switch unset startup: the sweep stub's own line appears (existing behaviour)"
 else
@@ -800,7 +857,7 @@ if [ "$RC" = 0 ] && [ "$(ctx)" = "seyag plugin unknown" ] && [ ! -e "$TMP/stub-s
 else
   bad "SYG_STABLE_PROMPT=1 with the sweep not configured" "$OUT"
 fi
-runstub startup SYG_SECURITY_SWEEP=1 SYG_STABLE_PROMPT=1 SYG_DISABLE=security
+runstub startup SYG_ENABLE=security SYG_STABLE_PROMPT=1 SYG_DISABLE=security
 if [ "$RC" = 0 ] && [ "$(ctx)" = "seyag plugin unknown" ] && [ ! -e "$TMP/stub-sweep-calls" ]; then
   ok "SYG_STABLE_PROMPT=1 with the security component disabled: no security line"
 else

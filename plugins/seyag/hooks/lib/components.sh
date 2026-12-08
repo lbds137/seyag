@@ -5,7 +5,8 @@
 #
 # Reads components.tsv (next to run.sh) once; pure bash, no jq or python, because
 # run.sh fires on every tool call. Order: SYG_PROFILE picks the base set (unset,
-# empty or unknown = full); SYG_ENABLE adds components or hook names; SYG_DISABLE
+# empty or unknown = full); @optin components start off under every profile;
+# SYG_ENABLE adds components or hook names; SYG_DISABLE
 # removes them and wins over ENABLE; both are whitespace- or comma-separated and
 # ignore unknown names. The `session` component cannot be disabled. In a headless
 # run (CLAUDE_CODE_ENTRYPOINT=sdk-* or SYG_ROLE_HEADLESS=1) the components in
@@ -54,7 +55,7 @@ _syg_open() {
 
 syg_enabled() {
   local q=$1 tsv=$SYG_COMPONENTS_TSV prof=${SYG_PROFILE:-}
-  local kind a b comp="" sel="" full="" have_sel=0 have_full=0 listed=0
+  local kind a b comp="" sel="" full="" optin="" have_sel=0 have_full=0 listed=0
   [ -n "$q" ] || return 0
   [ "$q" = session ] || [ "$q" = session-start ] && return 0
   prof=${prof#"${prof%%[![:space:]]*}"}
@@ -68,6 +69,9 @@ syg_enabled() {
       @profile)
         [ "$a" = full ] && { full=$b; have_full=1; }
         [ -n "$prof" ] && [ "$a" = "$prof" ] && { sel=$b; have_sel=1; }
+        ;;
+      @optin)
+        [ -n "$a" ] && optin+="${optin:+ }$a"
         ;;
       "$q") listed=1; [ -n "$a" ] && comp=$a ;;
     esac
@@ -90,6 +94,7 @@ syg_enabled() {
 
   local on=1
   _syg_has "$sel" "$comp" || on=0
+  _syg_has "$optin" "$comp" && on=0
   if [ "$on" = 0 ]; then
     { _syg_has "${SYG_ENABLE:-}" "$comp" || _syg_has "${SYG_ENABLE:-}" "$q"; } && on=1
   fi
