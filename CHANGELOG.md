@@ -2,6 +2,17 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.292 - 2026-12-07
+
+### Improvements
+- **config:** a third knob scope, `command`, for the eleven `SYG_ALLOW_*` bypasses that the guards read only from the command text (`SYG_ALLOW_RM`, `SYG_ALLOW_BROAD_WALK`, …); `docs/config.md` lists them under a new "Command-text bypasses" section instead of the guards table, where they read as settable from a config file, and the config loader now warns on them as unknown keys instead of exporting a value no guard reads; `SYG_ALLOW_LIVE_CHECKOUT` and `SYG_ALLOW_QUOTED_CMDSUB` stay user knobs because they are also read from the environment, and the docs now name both (TASK-369) (#639)
+
+### Chores
+- **docs:** the `SYG_SESSION_ID` row says plainly which tools read it and in what order (#592 review) (#639)
+
+### Tests
+- **config-reference.probe.sh / config-env.probe.sh:** a `command`-scope fixture row renders in its own table; the eleven bypass names are pinned as `command` rows; a `syg_allow_rm` key in config.toml is refused as an unknown key, in both the shell and Python loaders (TASK-369) (#639)
+
 ## 0.3.291 - 2026-12-07
 
 ### Chores
