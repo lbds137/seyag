@@ -866,21 +866,18 @@ run 0 "twin: git -c user.email= (not an include)" "$PUB" "${T[@]}" -- "git -c us
 # folded keyword match alone lets these rows through the prefilter.
 run 2 "block: git -c INCLUDE.path= fetch (key case)" "$PUB" "${T[@]}" -- "git -c INCLUDE.path=/tmp/acme.cfg fetch"
 run 2 "block: git -c ALIAS.f= f (key case)" "$PUB" "${T[@]}" -- "git -c ALIAS.f='!sh ./x' f"
-TR_LOC=$(locale -a 2>/dev/null | grep -iE '^tr_TR\.utf-?8$' | head -n 1)
-TRL=()
-if [ -n "$TR_LOC" ]; then
-  TRL=(LC_ALL="$TR_LOC")
-elif command -v localedef >/dev/null 2>&1 && [ -r /usr/share/i18n/locales/tr_TR ] \
-  && mkdir -p "$TMP/loc" && localedef -i tr_TR -f UTF-8 "$TMP/loc/tr_TR.UTF-8" >/dev/null 2>&1; then
-  TRL=(LC_ALL=tr_TR.UTF-8 LOCPATH="$TMP/loc")
-fi
-if [ "${#TRL[@]}" -eq 0 ]; then
-  printf 'SKIP  no tr_TR locale on this host: the Turkish-locale prefilter rows\n'
-else
-  run 2 "block under tr_TR: git -c INCLUDE.path= fetch" "$PUB" "${T[@]}" "${TRL[@]}" -- \
+# shellcheck source=tests/tr-locale.sh
+. "$SCRIPT_DIR/../../../tests/tr-locale.sh"
+if syg_tr_locale "$TMP/loc"; then
+  run 2 "block under tr_TR: git -c INCLUDE.path= fetch" "$PUB" "${T[@]}" "${SYG_TR_ENV[@]}" -- \
     "git -c INCLUDE.path=/tmp/acme.cfg fetch"
-  run 2 "block under tr_TR: git -c ALIAS.f= f" "$PUB" "${T[@]}" "${TRL[@]}" -- \
+  run 2 "block under tr_TR: git -c ALIAS.f= f" "$PUB" "${T[@]}" "${SYG_TR_ENV[@]}" -- \
     "git -c ALIAS.f='!sh ./x' f"
+elif syg_tr_required; then
+  printf 'FAIL  no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale prefilter rows\n'
+  FAILURES=$((FAILURES + 1))
+else
+  printf 'SKIP  no tr_TR locale on this host: the Turkish-locale prefilter rows\n'
 fi
 # git config: writes and edits block, reads pass.
 run 2 "block: git config core.hooksPath <value>" "$PUB" "${T[@]}" -- "git config core.hooksPath /tmp/elsewhere"
