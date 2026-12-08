@@ -52,4 +52,12 @@ Range class (measured 2026-12-08 on the Deck; wider than the `,,`/`^^` sites abo
 1. Is `hooks/run.sh` the single entry for every hook? If so, one pin there replaces about 40.
 2. A pin must handle `LC_ALL` (for example `local LC_ALL=C` per match, or rewriting LC_ALL into category variables at entry).
 3. Compare a script-wide `C` with `C.UTF-8` on `${#x}`, `${x:0:40}`, `[[:alnum:]]` and child-process output.
+
+2026-12-08 (#648, 0.3.301): the t374h unit ships the config-env, claude-usage (gates-file `KEY=VALUE` match and model cap), fixup-push (origin URL, branch name, nwo), scope-drift, statusline and api-credit-ledger sites. Each has a tr_TR row that is red before the fix and green after. fixup-push p2 now asserts a full push. Real bug found on the way: under tr_TR, claude-usage rejected a whole gates file that set any key with an `I` (`…_ZAI_WEEK_RESERVE`, `…_UNTIL`), and the env gates applied instead.
+
+Range class narrowed (git grep on origin/main after #648 merges, probe files excluded). Most of the 177 lines are embedded Python (`re.compile` in heredocs, e.g. env-print-guard's 188-226), which tr_TR leaves alone: Python `re` was checked under tr_TR and matches `CI_LANE`. What is left for bash:
+- 28 lines with a literal range after `=~` (no `LC_ALL=C`) in 15 files: long-job 6, driver-retire 3, push-tree-guard 2, config-env 2 (check whether these sit inside the new pinned helpers), handback-live-task-gate 2, cwd-drift-guard 2, scratch-dir 2, driver-clone 2, and one each in self-matching-pattern-guard, run.sh, route-check, safe-worktree-clean, gate-sandbox, gate-run and claude-role.
+- 33 `=~ $VAR` uses whose pattern sits in a variable, such as env-print-guard `_ADMIT_RE` at :168, used at :1242 and :1380. The literal grep misses these, so read each one.
+- 1 direct `grep -E` with a range.
+Each needs a merits check: does a miss on `i`/`I` fail open or closed?
 <!-- SECTION:NOTES:END -->
