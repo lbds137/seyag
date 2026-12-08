@@ -66,9 +66,11 @@
 # SELECTORS: `--class`, `--shard`, `--only`, `--filter`, `--grep`,
 # `--for-diff` by default; SYG_LOCAL_SUITE_SELECTION_FLAGS names extra flags
 # a repo's own runner uses to mark a subset run, joined to the set (colon-,
-# comma- or whitespace-separated, read wherever the variable is set, user
-# scope; unset or empty leaves the built-ins — no disable path). A knob entry
-# or a command word may carry a `=value` suffix; matching is by flag name.
+# comma- or whitespace-separated, read from the hook's environment — a settings
+# env block, or a seyag config file at user or project scope; prefer project
+# scope for flags specific to one repo; unset or empty leaves the built-ins —
+# no disable path). A knob entry or a command word may carry a `=value` suffix;
+# matching is by flag name.
 #
 # Deliberately NOT matched: bare program names from other ecosystems
 # (`pytest`, `vitest`, `make test`, `pnpm test` — lossy-pipe-guard already
