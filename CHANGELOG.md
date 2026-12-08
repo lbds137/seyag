@@ -9,10 +9,11 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **config:** `SYG_GATE_SANDBOX_PROFILE`, `_TREE`, `_WALL` and `_SCRATCH` are internal names: worker-sandbox always sets all four from its own `SYG_WORKER_SANDBOX_*` knobs, so a config-file value never took effect for a worker; a config key for them now warns as unknown, gate-sandbox no longer lists them for config loading, and setting them in the environment works as before (TASK-369) (#640)
 
 ### Chores
-- **docs:** the "Exception" sentence in `docs/config.md` names the environment-read `SYG_ALLOW_*` bypasses from the registry instead of hard-coding them (#639 review) (#640)
+- **docs:** the "Exception" sentence in `docs/config.md` names the environment-read `SYG_ALLOW_*` bypasses from the registry instead of hard-coding them, listing only rows that carry `envonly` (#639 review, #640 review) (#640)
+- **docs:** README's gate-sandbox row marks `SYG_GATE_SANDBOX_PROFILE`/`_TREE`/`_SCRATCH`/`_WALL` as internal names set by `worker-sandbox` (#640 review) (#640)
 
 ### Tests
-- **config-env.probe.sh / worker-sandbox.probe.sh / gate-sandbox.probe.sh:** both bypasses are refused from a project file with the environment-only warning; a caller `SYG_GATE_SANDBOX_TREE=ro` or a config key for it still leaves a worker's tree mounted read-write; the config non-leak case uses a still-loadable knob (`SYG_GATE_LOCK_FILE`) in place of the now-internal WALL (TASK-369) (#640)
+- **config-env.probe.sh / worker-sandbox.probe.sh / gate-sandbox.probe.sh:** both bypasses are refused from a project file and a user file with the environment-only warning; a caller `SYG_GATE_SANDBOX_TREE=ro` or a config key for it still leaves a worker's tree mounted read-write; the config non-leak case uses a still-loadable knob (`SYG_GATE_LOCK_FILE`) in place of the now-internal WALL (TASK-369) (#640)
 - **config-reference.probe.sh / config-env.probe.sh:** the command-scope negative checks reject the name in any table row, not one rendered form; case (e3) moved after (e2) (#639 review) (#640)
 
 ## 0.3.292 - 2026-12-07

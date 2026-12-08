@@ -262,7 +262,9 @@ def render_doc(rows: dict[str, dict[str, str]], scanned: dict[str, set[str]]) ->
     env_allows = [
         f"`{name}`"
         for name in sorted(rows)
-        if rows[name]["scope"] == "user" and name.startswith("SYG_ALLOW_")
+        if rows[name]["scope"] == "user"
+        and name.startswith("SYG_ALLOW_")
+        and "envonly" in rows[name]["flags"].split()
     ]
     exception_line = (
         "Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself "
