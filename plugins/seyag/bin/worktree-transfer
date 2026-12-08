@@ -169,16 +169,19 @@ WT_PATH=$(realpath -m -- "${POSITIONALS[0]}" 2>/dev/null) || {
 BRANCH_RE=${SYG_WORKTREE_BRANCH_RE:-}
 [ -n "$BRANCH_RE" ] || BRANCH_RE='^worktree-agent-'
 
+# regex ranges in the C locale: under tr_TR [A-Za-z] misses i and I (TASK-374)
+c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
+
 # Match branch $1 against BRANCH_RE. Returns 0 on match, 1 on mismatch, 2 on invalid regex.
 match_branch_re() {
   local b=$1 re_rc
-  [[ "" =~ $BRANCH_RE ]] 2>/dev/null
+  c_match "" "$BRANCH_RE" 2>/dev/null
   # shellcheck disable=SC2319 # exit status 2 from [[ =~ ]] indicates an invalid extended regex
   re_rc=$?
   if [ "$re_rc" -gt 1 ]; then
     return 2
   fi
-  [[ $b =~ $BRANCH_RE ]] 2>/dev/null
+  c_match "$b" "$BRANCH_RE" 2>/dev/null
 }
 
 z_list() {

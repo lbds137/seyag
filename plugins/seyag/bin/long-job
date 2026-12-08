@@ -137,7 +137,9 @@ unset -f _syg_cfg_load
 # long-job reads no other knob for its name.
 disp=long-job run_as=long-job
 _lj_as_re='^(/([A-Za-z0-9._-]+/)*)?[A-Za-z0-9][A-Za-z0-9._-]*$'
-if [[ ${SYG_LONG_JOB_AS:-} != *$'\n'* && ${SYG_LONG_JOB_AS:-} =~ $_lj_as_re ]]; then
+# regex ranges in the C locale: under tr_TR [A-Za-z] misses i and I (TASK-374)
+c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
+if [[ ${SYG_LONG_JOB_AS:-} != *$'\n'* ]] && c_match "${SYG_LONG_JOB_AS:-}" "$_lj_as_re"; then
   disp=${SYG_LONG_JOB_AS##*/}
   run_as=$SYG_LONG_JOB_AS
 fi
@@ -146,7 +148,7 @@ die() { echo "$disp: $1" >&2; exit "${2:-2}"; }
 state=${SYG_LONG_JOB_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/long-job}
 [[ $state == /* ]] || die "SYG_LONG_JOB_STATE_DIR must be an absolute path: '$state'"
 unit_prefix=${SYG_LONG_JOB_UNIT_PREFIX:-long-job}
-[[ $unit_prefix =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "SYG_LONG_JOB_UNIT_PREFIX must start with a letter or digit and may hold only letters, digits, '.', '_' and '-': '$unit_prefix'"
+c_match "$unit_prefix" '^[A-Za-z0-9][A-Za-z0-9._-]*$' || die "SYG_LONG_JOB_UNIT_PREFIX must start with a letter or digit and may hold only letters, digits, '.', '_' and '-': '$unit_prefix'"
 unit_of() { echo "$unit_prefix-$1.service"; }
 job_unit() {
   local u=""
@@ -158,7 +160,7 @@ job_unit() {
 }
 check_name() {
   [ -n "${1:-}" ] || die "needs a job NAME (see --help)"
-  [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "NAME must start with a letter or digit and hold only letters, digits, '.', '_' and '-': '$1'"
+  c_match "$1" '^[A-Za-z0-9][A-Za-z0-9._-]*$' || die "NAME must start with a letter or digit and hold only letters, digits, '.', '_' and '-': '$1'"
 }
 num() { case "$2" in '' | *[!0-9]*) die "$1 needs a whole number, got '$2'" ;; esac; }
 unit_state() { systemctl --user show -p ActiveState --value -- "$(job_unit "$1")" 2>/dev/null; }
@@ -205,16 +207,16 @@ case "$cmd" in
         --wait-mem) num "$1" "$2"; [ "$2" -gt 0 ] || die "--wait-mem needs at least 1 second"; wait_mem=$2; shift ;;
         --mem-max) props+=(-p "MemoryMax=$2"); shift ;;
         --nice) [[ $2 =~ ^-?[0-9]+$ ]] || die "--nice needs an integer"; props+=(-p "Nice=$2"); shift ;;
-        --slice) [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--slice needs a slice name (letters, digits, '.', '_', '-')"; slice=$2; shift ;;
+        --slice) c_match "$2" '^[A-Za-z0-9][A-Za-z0-9._-]*$' || die "--slice needs a slice name (letters, digits, '.', '_', '-')"; slice=$2; shift ;;
         -p|--property)
-          [[ $2 =~ ^[A-Za-z][A-Za-z0-9]*= ]] || die "$1 needs KEY=VALUE (a systemd unit property)"
+          c_match "$2" '^[A-Za-z][A-Za-z0-9]*=' || die "$1 needs KEY=VALUE (a systemd unit property)"
           _pkey=${2%%=*}
           case $_pkey in
             StandardInput*|StandardOutput|StandardError) die "$1 $_pkey is set by $disp (the job's log); not allowed" ;;
             Slice) die "$1 Slice: use --slice NAME (it is dropped for --heavy jobs)" ;;
           esac
           props+=(-p "$2"); shift ;;
-        --env) [[ $2 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "--env needs a variable name"; envs+=("--setenv=$2"); shift ;;
+        --env) c_match "$2" '^[A-Za-z_][A-Za-z0-9_]*$' || die "--env needs a variable name"; envs+=("--setenv=$2"); shift ;;
         --no-inhibit) inhibit=0 ;;
         --heavy) heavy=1 ;;
         *) die "unknown run option $1 (the command goes after --)" ;;
@@ -269,7 +271,7 @@ case "$cmd" in
       parent_cmd=$SYG_LONG_JOB_PARENT_CMD
     else
       mapfile -d '' -t pargv 2>/dev/null </proc/$PPID/cmdline
-      if [[ ${pargv[1]-} =~ ^-[A-Za-z]*c[A-Za-z]*$ ]]; then
+      if c_match "${pargv[1]-}" '^-[A-Za-z]*c[A-Za-z]*$'; then
         for ((i = 2; i < ${#pargv[@]}; i++)); do
           if [ "${pargv[i]}" = -- ]; then parent_cmd=${pargv[i + 1]-}; break; fi
           if [[ ${pargv[i]} != -* ]]; then parent_cmd=${pargv[i]}; break; fi

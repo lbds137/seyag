@@ -216,6 +216,37 @@ else
   FAILURES=$((FAILURES + 1))
 fi
 
+# --- Turkish locale: run.sh pins a C locale for the hook (TASK-374) -----------
+# Under tr_TR the range [a-zA-Z] leaves out i and I, so `pkill -if` / `pgrep -fi`
+# slipped past the option scan. Through run.sh the pin makes the ranges ASCII.
+# shellcheck source=tests/tr-locale.sh
+. "$SCRIPT_DIR/../../../tests/tr-locale.sh"
+TR_TMP=$(mktemp -d)
+trap 'rm -rf "$TR_TMP"' EXIT
+mkdir -p "$TR_TMP/proj"
+# tr_run <label> <command>: exit 2 expected, through run.sh under tr_TR.
+tr_run() {
+  local label="$1" cmd="$2" actual
+  actual=$(cd "$TR_TMP/proj" && jq -n --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}' \
+    | env "${SYG_TR_ENV[@]}" CLAUDE_PROJECT_DIR="$TR_TMP/proj" SYG_ENABLE=self-matching-pattern-guard \
+      bash "$SCRIPT_DIR/run.sh" self-matching-pattern-guard >/dev/null 2>&1; echo $?)
+  if [ "$actual" -eq 2 ]; then
+    printf 'ok: tr_TR: run.sh pins C, %s blocks\n' "$label"
+  else
+    printf 'FAIL  (exit %s, expected 2)  tr_TR: run.sh pins C, %s blocks\n' "$actual" "$label"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+if syg_tr_locale "$TR_TMP/loc"; then
+  tr_run "pkill -if" 'pkill -if myworker'
+  tr_run "pgrep -fi" 'pgrep -fi myworker'
+elif syg_tr_required; then
+  printf 'FAIL  tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows\n'
+  FAILURES=$((FAILURES + 1))
+else
+  echo "skip: tr_TR: no tr_TR locale on this host"
+fi
+
 if [ "$FAILURES" -gt 0 ]; then
   printf '\n%d probe(s) FAILED\n' "$FAILURES" >&2
   exit 1

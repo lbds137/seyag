@@ -209,5 +209,22 @@ out=$(cd "$P/runner" && SYG_PROJECT_NAMES_FILE='' "$DC" sib b --name "Sib B" 2>&
 [ $rc = 0 ] && grep -qx '## In Person' "$R/runner.md" && grep -qF -- "- Run claude once in $P/sib-b and accept the folder-trust prompt" "$R/runner.md" \
   && ok "the default role bin is the sibling claude-role (the bullet lands in the caller's role file)" || bad "sibling role bin (rc $rc): $out / $(cat "$R/runner.md")"
 
+# Under tr_TR the range [a-z] / [A-Za-z] leaves out i and I: a LANE and a REPO with an i must pass the
+# name validation (TASK-374). The run then stops at the missing base checkout, a later and different refusal.
+# shellcheck source=tests/tr-locale.sh
+. "$(dirname "${BASH_SOURCE[0]}")/tr-locale.sh"
+if syg_tr_locale "$T/trloc"; then
+  out=$(env "${SYG_TR_ENV[@]}" "$DC" kit-hub bi --name "Kit B" --dry-run 2>&1); rc=$?
+  if [ $rc = 1 ] && grep -qF 'no base checkout' <<<"$out" && ! grep -qE 'must be lowercase letters|must be a folder name' <<<"$out"; then
+    ok "tr_TR: LANE bi and REPO kit-hub pass the name validation"
+  else
+    bad "tr_TR: name validation (rc $rc): $out"
+  fi
+elif [ "${SYG_PROBE_REQUIRE_SANDBOX:-}" = 1 ]; then
+  bad "tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
+else
+  echo "skip: tr_TR: no tr_TR locale on this host"
+fi
+
 echo "driver-clone probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

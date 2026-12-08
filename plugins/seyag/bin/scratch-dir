@@ -38,7 +38,9 @@ for a in "$@"; do
     esac
 done
 
-if $have_name && { [[ ! $NAME =~ ^[A-Za-z0-9._-]{1,100}$ ]] || [ "$NAME" = . ] || [ "$NAME" = .. ]; }; then
+# regex ranges in the C locale: under tr_TR [A-Za-z] misses i and I (TASK-374)
+c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
+if $have_name && { ! c_match "$NAME" '^[A-Za-z0-9._-]{1,100}$' || [ "$NAME" = . ] || [ "$NAME" = .. ]; }; then
     echo "scratch-dir: bad NAME (letters, digits, . _ -)" >&2
     exit 2
 fi
@@ -66,7 +68,7 @@ if [ -n "${CLAUDE_JOB_DIR:-}" ] && [ -d "$CLAUDE_JOB_DIR/tmp" ]; then
     base=$CLAUDE_JOB_DIR/tmp
 else
     sid=${SYG_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-${ANTIGRAVITY_CONVERSATION_ID:-}}}
-    [[ $sid =~ ^[A-Za-z0-9_-]{1,128}$ ]] || die "no usable session id (SYG_SESSION_ID, CLAUDE_CODE_SESSION_ID, or ANTIGRAVITY_CONVERSATION_ID)"
+    c_match "$sid" '^[A-Za-z0-9_-]{1,128}$' || die "no usable session id (SYG_SESSION_ID, CLAUDE_CODE_SESSION_ID, or ANTIGRAVITY_CONVERSATION_ID)"
     root=${SYG_SCRATCH_ROOT:-/tmp/seyag-scratch-$uid}
     [[ $root = /* ]] || die "refusing $root: SYG_SCRATCH_ROOT is not an absolute path"
     ensure_private "$root"

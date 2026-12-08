@@ -12,6 +12,8 @@
 #                               {"decision":"allow"} for PreToolUse or {} for other
 #                               events; see the README)
 #
+# run.sh pins LC_ALL to C.UTF-8 (else C) for itself and every hook it starts (syg_c_locale, TASK-374).
+#
 # If the project ships its own copy (.claude/hooks/<name>.sh under
 # CLAUDE_PROJECT_DIR, else the cwd), the hook is skipped silently: the project's
 # copy wins and is wired by the project's own settings, so running both would
@@ -201,6 +203,24 @@ syg_fc_msg() {
     *)   printf "run.sh: fail-closed hook '%s' failed (exit %s); blocked\n" "$1" "$2" ;;
   esac
 }
+
+# syg_c_locale: pin LC_ALL (exported, so every hook process run.sh starts inherits it) to a C locale, so
+# regex ranges such as [A-Za-z] are ASCII-only whatever the caller's locale: under tr_TR they miss i and I,
+# and a guard matching an option or keyword with an i failed open (TASK-374). C.UTF-8 keeps multibyte
+# strings whole (${#x}, ${x:0:n}, '.'); it is accepted only after a builtin check shows it took, because an
+# exported LC_ALL naming a missing locale makes every child bash warn on stderr. Fallback: plain C.
+syg_c_locale() {
+  local e=$'\xc3\xa9' c
+  for c in C.UTF-8 C.utf8; do
+    { LC_ALL=C; LC_ALL=$c; } 2>/dev/null
+    # shellcheck disable=SC2050 # constants on purpose: the match tests the locale just set
+    if [ "${#e}" = 1 ] && [[ i =~ ^[a-z]$ && I =~ ^[A-Z]$ ]] && ! [[ $e =~ ^[a-z]$ ]]; then
+      export LC_ALL; return 0
+    fi
+  done
+  LC_ALL=C; export LC_ALL
+}
+syg_c_locale
 
 case "${1:-}" in
   --*) ;;
