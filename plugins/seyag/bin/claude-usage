@@ -416,6 +416,9 @@ refresh() {
         if [ -r "$tmp.hdr" ]; then
             while IFS= read -r hdr_line || [ -n "$hdr_line" ]; do
                 hdr_line=${hdr_line%$'\r'}
+                # Folded in the caller's locale on purpose: no pattern below has an i, so
+                # tr_TR's dotless fold can't change a match. A new pattern with an i needs
+                # a C-locale fold like model_has_name's (TASK-374).
                 case "${hdr_line,,}" in
                     http/*)
                         ra=""

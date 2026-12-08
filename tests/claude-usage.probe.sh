@@ -535,6 +535,23 @@ out=$(CLAUDE_USAGE_MODEL=claude-fable-5-1 HOME="$tmp" XDG_CACHE_HOME="$tmp" "$CU
 [ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok FAIL lane=anthropic meter=model-cap model=Fable cap=100%>=100% source=api" ] \
     && ok "Fable cap 100%: Fable session blocked with model-cap verdict" || bad "Fable cap: rc=$rc out=[$out] err=[$err]"
 run --ok 90 2>/dev/null; [ $? = 0 ] && ok "Fable cap 100%: Opus session passes" || bad "Fable cap: Opus should pass"
+# Under tr_TR the cap-name match folds in the C locale (TASK-374): ${x,,} turned the cap's
+# capital I dotless, so a cap named with an I never matched its model and --ok passed (fail-open).
+# shellcheck source=tests/tr-locale.sh
+. "$REPO/tests/tr-locale.sh"
+if syg_tr_locale "$tmp/loc"; then
+    fixture 10 50 100
+    jq '.limits[0].scope.model.display_name = "MINI"' "$tmp/claude-statusline/usage.json" > "$tmp/claude-statusline/usage.json.tmp" \
+        && mv "$tmp/claude-statusline/usage.json.tmp" "$tmp/claude-statusline/usage.json"
+    out=$(env "${SYG_TR_ENV[@]}" CLAUDE_USAGE_MODEL=claude-mini-5 HOME="$tmp" XDG_CACHE_HOME="$tmp" "$CU" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+    [ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok FAIL lane=anthropic meter=model-cap model=MINI cap=100%>=100% source=api" ] \
+        && ok "model cap under tr_TR: a cap named with an I blocks its model" || bad "model cap tr_TR: rc=$rc out=[$out] err=[$err]"
+    fixture 10 50 100 # the rows below read the Fable cap
+elif syg_tr_required; then
+    bad "no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale model-cap row"
+else
+    echo "SKIP  model cap under tr_TR: no tr_TR locale on this host"
+fi
 # No CLAUDE_USAGE_MODEL: the caller's model is the last assistant reply in its session transcript.
 mkdir -p "$tmp/.claude/projects/slugA"
 {
@@ -1827,9 +1844,8 @@ out=$(CLAUDE_USAGE_WEEK_RESERVE=85 run --posture 2>"$tmp/err"); rc=$?; err=$(cat
 gates_rm
 # Under tr_TR the KEY=VALUE match runs in the C locale (TASK-374): [A-Z] leaves out I there, so a
 # key with an I (SYG_INFO here; CLAUDE_USAGE_ZAI_WEEK_RESERVE in real files) made the whole file
-# "not KEY=VALUE" and the environment's gates silently applied instead.
-# shellcheck source=tests/tr-locale.sh
-. "$REPO/tests/tr-locale.sh"
+# "not KEY=VALUE" and the environment's gates silently applied instead. (tr-locale.sh is
+# sourced at the model-cap row.)
 if syg_tr_locale "$tmp/loc"; then
     gates_print 'CLAUDE_USAGE_WEEK_RESERVE=95' 'SYG_INFO=1'
     out=$(env "${SYG_TR_ENV[@]}" HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")

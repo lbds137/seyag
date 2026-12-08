@@ -10,6 +10,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **fixup-push:** under a Turkish locale, every origin URL with an `i` in it (`github.com`) was refused as unsupported, branch names with an `i` were refused, and a capitalised owner/repo from gh was refused as a different repo. The checks now run in the C locale (TASK-374) (#648)
 - **api-credit-ledger, statusline:** under a Turkish locale, a `SYG_CREDIT_WHEN` route variable named with an `I` never matched. The ledger skipped metered sessions, and the statusline showed the plan lane. The identifier check now runs in the C locale (TASK-374) (#648)
 - **scope-drift, statusline:** the `## Files in scope` heading and the model-name fold now lowercase in the C locale, so `Files In Scope` and model names with an `I` match under a Turkish locale (TASK-374) (#648)
+- **statusline:** the base-URL host now lowercases in the C locale. Under a Turkish locale, `tr` left `I` unchanged, so a host spelled with a capital `I` (`OpenRouter.AI`) fell to the unknown lane (TASK-374) (#648)
 
 ### Tests
 - **tr-locale probe:** row 3 makes a trial `localedef` build first, and skips instead of failing on a host that can't build `tr_TR`. The stub quotes its bash path with `%q` (#647 review lows 1-2) (#648)
