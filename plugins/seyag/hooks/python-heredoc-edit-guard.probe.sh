@@ -682,5 +682,36 @@ E_JOB='' run_sid 2 "scratch exemption: no job dir blocks" "$(py_rmw "$FX_JOB/tmp
 # Targets are judged whitespace-stripped, so a literal with a space must not place.
 run_sid 2 "scratch exemption: spaced literal blocks" \
   "python3 -c 'open(\"$FX_SCR/$FX_SID /x.txt\",\"w\").write(open(\"$FX_SCR/$FX_SID /x.txt\").read())'"
+# A bare name a parameter may shadow never resolves (the call site passes another path).
+run_sid 2 "scratch exemption: lambda parameter shadow blocks" "$(cat <<CMDEOF
+python3 - <<'EOF'
+p = "$FX_SCR/$FX_SID/x"
+(lambda p: open(p,'w').write(open(p).read()))("repo.txt")
+EOF
+CMDEOF
+)"
+run_sid 2 "scratch exemption: def parameter shadow blocks" "$(cat <<CMDEOF
+python3 - <<'EOF'
+p = "$FX_SCR/$FX_SID/x"
+def f(p): open(p,'w').write(open(p).read())
+f("repo.txt")
+EOF
+CMDEOF
+)"
+run_sid 2 "scratch exemption: js arrow parameter shadow blocks" \
+  "node -e 'const p=\"$FX_SCR/$FX_SID/a.js\";const f=(p)=>require(\"fs\").writeFileSync(p,require(\"fs\").readFileSync(p));f(\"repo.js\")'"
+# A backslash in the literal's source text is decoded by the interpreter, not the hook.
+run_sid 2 "scratch exemption: backslash literal blocks" \
+  "node -e 'const fs=require(\"fs\");fs.writeFileSync(\"$FX_SCR/$FX_SID/\\.\\./\\.\\./x.txt\", fs.readFileSync(\"$FX_SCR/$FX_SID/\\.\\./\\.\\./x.txt\"))'"
+# The literal text $CLAUDE_JOB_DIR is no longer substituted.
+run_sid 2 "scratch exemption: literal job dir variable blocks" "$(py_rmw '$CLAUDE_JOB_DIR/tmp/x.txt')"
+# Any session scratchpad under the per-user harness base qualifies (documented allowance).
+mkdir -p "$FX_HARN/other/999/scratchpad"
+run_sid 0 "scratch exemption: other session scratchpad passes" "$(py_rmw "$FX_HARN/other/999/scratchpad/f.md")"
+# No lib/ beside the hook: the exemption cannot load, so the block stays.
+mkdir -p "$PROBE_TMP/nolib"
+cp "$HOOK" "$PROBE_TMP/nolib/python-heredoc-edit-guard.sh"
+HOOK="$PROBE_TMP/nolib/python-heredoc-edit-guard.sh" run_sid 2 "scratch exemption: missing hook lib blocks" \
+  "$(py_rmw "$FX_SCR/$FX_SID/notes.md")"
 
 exit $FAILURES

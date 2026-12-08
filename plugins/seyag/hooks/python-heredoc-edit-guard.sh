@@ -65,9 +65,14 @@
 # (<$SYG_HARNESS_SCRATCH_ROOT, default /tmp/claude-<uid>>/<a>/<b>/scratchpad/...).
 # A target resolves only as a string literal, Path("<literal>") /
 # pathlib.Path("<literal>"), or a bare name bound by exactly one literal
-# assignment in the text, with at most a leading $CLAUDE_JOB_DIR substituted;
-# relative, ~, other-$ and backtick paths, reassigned names and anything
-# outside the roots keep the block (a mixed scratch + repo script blocks).
+# assignment in the text; absolute literals only: relative, ~, $ and backtick
+# paths (a literal $CLAUDE_JOB_DIR included), literals whose source text holds a
+# backslash, reassigned names, a bare name in a text that also holds a def,
+# lambda, function or => (a parameter may shadow it) and anything outside the
+# roots keep the block (a mixed scratch + repo script blocks). Any session
+# scratchpad under the per-user harness base qualifies, not only this
+# session's: the harness directory name is not the session id, so it cannot
+# be pinned.
 # Set SYG_SCRATCH_EDIT_EXEMPT=0 to turn the exemption off. It judges the edited
 # target, so it applies to the inline check and both halves alike.
 #
@@ -175,8 +180,7 @@ rmw_block() {
   # The text goes to python on fd 3, never through the environment or argv:
   # Linux caps one env string at 128 KiB (MAX_ARG_STRLEN), and python failing
   # to exec would fail open.
-  local hook_dir=${BASH_SOURCE[0]}
-  case "$hook_dir" in */*) hook_dir=${hook_dir%/*} ;; *) hook_dir=. ;; esac
+  local hook_dir; hook_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   EDITED=$(SID="$SID" HOOK_LIB="$hook_dir/lib" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$text" 2>/dev/null <<'PYEOF'
 import os, re, sys
 
@@ -236,8 +240,12 @@ def resolve_target(expr):
     if not re.fullmatch(r"[A-Za-z_]\w*", expr) and expr not in cmd:
         return None
     s = resolve_value(expr)
+    src = expr  # the literal's source text, judged for backslashes below
     if s is None and re.fullmatch(r"[A-Za-z_]\w*", expr):
-        # A bare name counts only when it is bound exactly once in the text.
+        # A bare name counts only when it is bound exactly once in the text, and never
+        # when the text has a function or parameter binding that could shadow it.
+        if re.search(r"\b(?:def|lambda|function)\b|=>", cmd):
+            return None
         binds = list(re.finditer(
             r"(?<![\w.$])" + expr + r"\s*(?::=|[-+*/%&|^@<>]*=(?!=))", cmd))
         binds += re.finditer(r"\b(?:for|as)\s+" + expr + r"\b", cmd)
@@ -247,15 +255,10 @@ def resolve_target(expr):
         m = re.match(r"\s*(" + LIT + "|" + PATH_CALL + ")" + TAIL, rhs)
         if not m:
             return None
-        s = resolve_value(m.group(1))
-    if s is None:
-        return None
-    job = os.environ.get("CLAUDE_JOB_DIR", "")
-    if job:
-        for pre in ("${CLAUDE_JOB_DIR}", "$CLAUDE_JOB_DIR"):
-            if s == pre or s.startswith(pre + "/"):
-                s = job + s[len(pre):]
-                break
+        src = m.group(1)
+        s = resolve_value(src)
+    if s is None or "\\" in src:
+        return None  # unresolvable, or an escape the interpreter decodes differently
     if "$" in s or "`" in s or not s.startswith("/"):
         return None  # relative, ~, or shell-expanded: cannot be placed statically
     return os.path.realpath(s)
