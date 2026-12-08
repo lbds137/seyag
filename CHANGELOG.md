@@ -2,6 +2,19 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.293 - 2026-12-07
+
+### Breaking Changes
+- **config:** `SYG_ALLOW_LIVE_CHECKOUT` and `SYG_ALLOW_QUOTED_CMDSUB` are environment only: a `config.toml` or project `.claude/seyag.toml` key for either now warns and is ignored, so a cloned repo can no longer switch live-checkout-guard or quoted-cmdsub-guard off; the command-text prefix and the environment still work (TASK-369) (#640)
+- **config:** `SYG_GATE_SANDBOX_PROFILE`, `_TREE`, `_WALL` and `_SCRATCH` are internal names: worker-sandbox always sets all four from its own `SYG_WORKER_SANDBOX_*` knobs, so a config-file value never took effect for a worker; a config key for them now warns as unknown, gate-sandbox no longer lists them for config loading, and setting them in the environment works as before (TASK-369) (#640)
+
+### Chores
+- **docs:** the "Exception" sentence in `docs/config.md` names the environment-read `SYG_ALLOW_*` bypasses from the registry instead of hard-coding them (#639 review) (#640)
+
+### Tests
+- **config-env.probe.sh / worker-sandbox.probe.sh / gate-sandbox.probe.sh:** both bypasses are refused from a project file with the environment-only warning; a caller `SYG_GATE_SANDBOX_TREE=ro` or a config key for it still leaves a worker's tree mounted read-write; the config non-leak case uses a still-loadable knob (`SYG_GATE_LOCK_FILE`) in place of the now-internal WALL (TASK-369) (#640)
+- **config-reference.probe.sh / config-env.probe.sh:** the command-scope negative checks reject the name in any table row, not one rendered form; case (e3) moved after (e2) (#639 review) (#640)
+
 ## 0.3.292 - 2026-12-07
 
 ### Improvements
