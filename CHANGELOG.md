@@ -2,6 +2,15 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.308 - 2026-12-08
+
+### Bug Fixes
+- **claude-role:** `--handoff` now refuses a file whose first line is a heading indented up to three spaces (`  ## Status`), and a hashtag-style prose first line such as `#handoff notes` gets a `## Handoff` heading above it instead of being refused as a near-miss (#650 review lows 1-2) (#655)
+- **config:** `SYG_STABLE_PROMPT`'s description no longer repeats "Host knob", which its host flag already says; a config-reference probe row keeps every host knob's description from repeating it (#652 review low 1) (#655)
+
+### Tests
+- **claude-role:** the quoted-fix-line row takes the suggestion after the message's fixed prefix, so a temp path holding `--handoff ` can't split it in the wrong place (#650 review low 3) (#655)
+
 ## 0.3.307 - 2026-12-08
 
 ### Bug Fixes
