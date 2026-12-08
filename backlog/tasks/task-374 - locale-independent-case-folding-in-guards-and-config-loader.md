@@ -30,3 +30,11 @@ Fix shape: pin `LC_ALL=C` for the folding (a `local LC_ALL=C` in a function, or 
 
 Start condition: the next PR touching any listed file, or now for the two guard sites, which are security.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-08, 0.3.299: the two guard sites are fixed. `private-term-guard.sh` and `session-url-gate.sh` fold through `fold_cmd` (`local LC_ALL=C`; the caller's locale comes back on return, and an unset `LC_ALL` stays unset; probed under `LC_ALL` and under `LC_CTYPE` alone). Probe rows: `git -c INCLUDE.path=… fetch` and `git -c ALIAS.f=… f` block in the default locale and under tr_TR. Red before the fix: under tr_TR, the original hooks exit 0 on both tr_TR rows.
+
+Still open: `hooks/lib/config-env.sh:358` plus its `[A-Za-z]` validator, the Python twin `lib/config_env.py`, and the seven bin/route-check sites listed above, each with a merits check. Start condition unchanged: the next PR touching any of those files.
+<!-- SECTION:NOTES:END -->

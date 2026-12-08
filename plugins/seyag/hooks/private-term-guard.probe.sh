@@ -860,6 +860,28 @@ run 2 "block: git -c include.path=" "$PUB" "${T[@]}" -- "git -c include.path=/tm
 assert_out "names -c include.path" present "blocked: -c include.path would get"
 run 2 "block: git -c includeIf.*.path=" "$PUB" "${T[@]}" -- "git -c includeIf.gitdir:/x/.path=/tmp/acme.cfg push"
 run 0 "twin: git -c user.email= (not an include)" "$PUB" "${T[@]}" -- "git -c user.email=a@b.c commit -m ok"
+# The prefilter's case fold must not follow the locale: under tr_TR, `I`
+# lowercases to a dotless i, so an uppercase INCLUDE or ALIAS key would skip
+# the whole check. fetch keeps commit/tag/notes/push out of the command, so the
+# folded keyword match alone lets these rows through the prefilter.
+run 2 "block: git -c INCLUDE.path= fetch (key case)" "$PUB" "${T[@]}" -- "git -c INCLUDE.path=/tmp/acme.cfg fetch"
+run 2 "block: git -c ALIAS.f= f (key case)" "$PUB" "${T[@]}" -- "git -c ALIAS.f='!sh ./x' f"
+TR_LOC=$(locale -a 2>/dev/null | grep -iE '^tr_TR\.utf-?8$' | head -n 1)
+TRL=()
+if [ -n "$TR_LOC" ]; then
+  TRL=(LC_ALL="$TR_LOC")
+elif command -v localedef >/dev/null 2>&1 && [ -r /usr/share/i18n/locales/tr_TR ] \
+  && mkdir -p "$TMP/loc" && localedef -i tr_TR -f UTF-8 "$TMP/loc/tr_TR.UTF-8" >/dev/null 2>&1; then
+  TRL=(LC_ALL=tr_TR.UTF-8 LOCPATH="$TMP/loc")
+fi
+if [ "${#TRL[@]}" -eq 0 ]; then
+  printf 'SKIP  no tr_TR locale on this host: the Turkish-locale prefilter rows\n'
+else
+  run 2 "block under tr_TR: git -c INCLUDE.path= fetch" "$PUB" "${T[@]}" "${TRL[@]}" -- \
+    "git -c INCLUDE.path=/tmp/acme.cfg fetch"
+  run 2 "block under tr_TR: git -c ALIAS.f= f" "$PUB" "${T[@]}" "${TRL[@]}" -- \
+    "git -c ALIAS.f='!sh ./x' f"
+fi
 # git config: writes and edits block, reads pass.
 run 2 "block: git config core.hooksPath <value>" "$PUB" "${T[@]}" -- "git config core.hooksPath /tmp/elsewhere"
 assert_out "names the write" present "blocked: git config write of core.hooksPath would get"
@@ -1336,6 +1358,8 @@ cp "$SCRIPT_DIR"/lib/*.py "$EXC_DIR/lib/"
 cat >"$EXC_DIR/lib/outbound.py" <<'PYEOF'
 import os
 import git_unanswered
+
+COMMAND_TEXT_LABEL = "the command text"
 
 def prepush_bypasses(*_a, **_kw):
     return []
