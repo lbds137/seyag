@@ -5,13 +5,13 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.296 - 2026-12-08
 
 ### Breaking Changes
-- **shellcheck-gate:** the run-root override is `SYG_SHELLCHECK_ROOT` (environment only); a generic `ROOT` in the caller's environment no longer moves the run root or fails the gate with exit 125. `tests/shell-files.sh` likewise takes `SYG_SHELL_FILES_ROOT` in place of `ROOT` (TASK-369) (#PRNUM)
+- **shellcheck-gate:** the run-root override is `SYG_SHELLCHECK_ROOT` (environment only); a generic `ROOT` in the caller's environment no longer moves the run root or fails the gate with exit 125. `tests/shell-files.sh` likewise takes `SYG_SHELL_FILES_ROOT` in place of `ROOT` (TASK-369) (#643)
 
 ### Chores
-- **config:** an audit of every upper-case environment read in `plugins/` found no other unregistered setting: the rest are shell locals, names the Claude Code or Antigravity harness, git or the shell define, or plumbing a hook sets on the same line that starts its helper. `tests/config-reference.py` lists the harness and plumbing names (TASK-369) (#PRNUM)
+- **config:** an audit of every upper-case environment read in `plugins/` found no other unregistered setting: the rest are shell locals, names the Claude Code or Antigravity harness, git or the shell define, or plumbing a hook sets on the same line that starts its helper. `tests/config-reference.py` lists the harness and plumbing names (TASK-369) (#643)
 
 ### Tests
-- **shellcheck-gate.probe.sh / shell-syntax.probe.sh:** a stray `ROOT` in the environment leaves the run root and the enumerated file set unchanged; shellcheck-gate's cases empty each result array before reading a stub log, so a log the gate never wrote reports a failure instead of an unbound-variable error that passed the probe (TASK-369) (#PRNUM)
+- **shellcheck-gate.probe.sh / shell-syntax.probe.sh:** a stray `ROOT` in the environment leaves the run root and the enumerated file set unchanged; shellcheck-gate's cases empty each result array before reading a stub log, so a log the gate never wrote reports a failure instead of an unbound-variable error that passed the probe (TASK-369) (#643)
 
 ## 0.3.295 - 2026-12-08
 
