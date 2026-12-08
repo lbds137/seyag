@@ -352,6 +352,35 @@ else
   bad "config.toml non-leakage: base(rc=$nl_rc out=[$nl_out]) pos(rc=$nl_pos_rc out=[$nl_pos])"
 fi
 
+# (cfg-tree-precedence) With SYG_WORKER_SANDBOX_TREE unset, neither caller env SYG_GATE_SANDBOX_TREE=ro
+# nor config.toml syg_gate_sandbox_tree = "ro" downgrades the worktree mount from rw.
+mkdir -p "$T/cfg-tree-xdg/seyag"
+printf 'syg_gate_sandbox_tree = "ro"\n' >"$T/cfg-tree-xdg/seyag/config.toml"
+tree_env_out=$(cd "$W" && env -u SYG_CONFIG -u SYG_WORKER_SANDBOX_TREE \
+  SYG_GATE_SANDBOX_TREE=ro \
+  PATH="$T/cfg-nl-pasta:$SB:$T/ipstub:$PATH" SYG_GATE_SANDBOX_TUN="$T/tun-ok" \
+  SYG_GATE_SANDBOX_TOOLCHAIN="" XDG_CONFIG_HOME="$T/cfg-empty-xdg" CLAUDE_PROJECT_DIR="$T/cfg-nl-empty" \
+  SYG_WORKER_SANDBOX_CLAUDE="$T/fake-claude" "$B/worker-sandbox" --settings "$T/overlay.json" 2>"$T/cfg-tree-a.err"); tree_env_rc=$?
+if [ "$tree_env_rc" = 0 ] \
+  && grep -qF -- "--bind $W $W" <<<"$tree_env_out" \
+  && ! grep -qF -- "--ro-bind $W $W" <<<"$tree_env_out"; then
+  ok "(cfg-tree-precedence a) caller SYG_GATE_SANDBOX_TREE=ro is overwritten to rw by worker-sandbox"
+else
+  bad "(cfg-tree-precedence a) caller env SYG_GATE_SANDBOX_TREE=ro: rc=$tree_env_rc out=[$tree_env_out] err=[$(cat "$T/cfg-tree-a.err")]"
+fi
+tree_cfg_out=$(cd "$W" && env -u SYG_CONFIG -u SYG_WORKER_SANDBOX_TREE -u SYG_GATE_SANDBOX_TREE \
+  PATH="$T/cfg-nl-pasta:$SB:$T/ipstub:$PATH" SYG_GATE_SANDBOX_TUN="$T/tun-ok" \
+  SYG_GATE_SANDBOX_TOOLCHAIN="" XDG_CONFIG_HOME="$T/cfg-tree-xdg" CLAUDE_PROJECT_DIR="$T/cfg-nl-empty" \
+  SYG_WORKER_SANDBOX_CLAUDE="$T/fake-claude" "$B/worker-sandbox" --settings "$T/overlay.json" 2>"$T/cfg-tree-b.err"); tree_cfg_rc=$?
+if [ "$tree_cfg_rc" = 0 ] \
+  && grep -qF "unknown key 'syg_gate_sandbox_tree'" "$T/cfg-tree-b.err" \
+  && grep -qF -- "--bind $W $W" <<<"$tree_cfg_out" \
+  && ! grep -qF -- "--ro-bind $W $W" <<<"$tree_cfg_out"; then
+  ok "(cfg-tree-precedence b) user config syg_gate_sandbox_tree = \"ro\" warns unknown key on stderr and mounts rw"
+else
+  bad "(cfg-tree-precedence b) user config syg_gate_sandbox_tree: rc=$tree_cfg_rc out=[$tree_cfg_out] err=[$(cat "$T/cfg-tree-b.err")]"
+fi
+
 # The rest build a real sandbox, with pasta for the network.
 # shellcheck source=tests/sandbox-capable.sh
 . "$REPO/tests/sandbox-capable.sh"

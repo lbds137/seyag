@@ -53,7 +53,7 @@ EOF
 CFG_ENV=(env
   -u CLAUDE_PROJECT_DIR -u XDG_CONFIG_HOME -u SYG_CONFIG
   -u SYG_CLOCK_STAMP_HINT -u CLAUDE_USAGE_WEEK_RESERVE -u SYG_MEM_GATE_CMD -u SYG_CROSS_REVIEW_CMD -u CLAUDE_CONFIG_DIR
-  -u SYG_PROFILE -u SYG_ALLOW_RM -u SYG_EVENT_HOOK_TIMEOUT -u SYG_PRIVATE_TERMS_FILE -u SYG_ROUTE_MARKER_FIELD
+  -u SYG_PROFILE -u SYG_ALLOW_RM -u SYG_ALLOW_LIVE_CHECKOUT -u SYG_ALLOW_QUOTED_CMDSUB -u SYG_EVENT_HOOK_TIMEOUT -u SYG_PRIVATE_TERMS_FILE -u SYG_ROUTE_MARKER_FIELD
   -u SYG_STATUS_CLAIM_MARKERS -u SYG_BQ_PENDING_MARKERS -u SYG_STATUSLINE_ZAI_USAGE
   -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_ENTRYPOINT -u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN
   -u ANTHROPIC_API_KEY -u CC_ROUTE_PRESET -u CLAUDE_USAGE_MODEL -u CLAUDE_USAGE_TTL -u CLAUDE_USAGE_WEEK_STOP
@@ -122,19 +122,6 @@ else
   fail "(e) unknown key: out '$OUT', err '$(cat "$TMP/err")' (want '$WANT_ERR')"
 fi
 
-# (e3) a command-text bypass name is not settable: refused as an unknown key, valid keys still applied.
-U2c="$TMP/xdg2c"
-mkdir -p "$U2c/seyag"
-printf 'syg_allow_rm = 1\nsyg_clock_stamp_hint = "kept"\n' >"$U2c/seyag/config.toml"
-OUT=$("${CFG_ENV[@]}" XDG_CONFIG_HOME="$U2c" CLAUDE_PROJECT_DIR="$TMP/proj-none" \
-  bash "$TMP/report" "$LIB" SYG_ALLOW_RM SYG_CLOCK_STAMP_HINT 2>"$TMP/err")
-WANT_ERR="seyag config: $U2c/seyag/config.toml: line 1: unknown key 'syg_allow_rm' (not a settable seyag knob; see docs/config.md)"
-if [ "$OUT" = $'SYG_ALLOW_RM=UNSET\nSYG_CLOCK_STAMP_HINT=[kept]' ] && [ "$(cat "$TMP/err")" = "$WANT_ERR" ]; then
-  ok "(e3) command-scope name refused from config.toml as an unknown key"
-else
-  fail "(e3) command-scope name: out '$OUT', err '$(cat "$TMP/err")' (want '$WANT_ERR')"
-fi
-
 # (e2) an unknown key inside a section warns with the full dotted path.
 U2b="$TMP/xdg2b"
 mkdir -p "$U2b/seyag"
@@ -146,6 +133,19 @@ if [ "$OUT" = "CLAUDE_USAGE_WEEK_RESERVE=UNSET" ] && [ "$(cat "$TMP/err")" = "$W
   ok "(e2) unknown key in a section warns with the dotted path"
 else
   fail "(e2) sectioned unknown key: out '$OUT', err '$(cat "$TMP/err")' (want '$WANT_ERR')"
+fi
+
+# (e3) a command-text bypass name is not settable: refused as an unknown key, valid keys still applied.
+U2c="$TMP/xdg2c"
+mkdir -p "$U2c/seyag"
+printf 'syg_allow_rm = 1\nsyg_clock_stamp_hint = "kept"\n' >"$U2c/seyag/config.toml"
+OUT=$("${CFG_ENV[@]}" XDG_CONFIG_HOME="$U2c" CLAUDE_PROJECT_DIR="$TMP/proj-none" \
+  bash "$TMP/report" "$LIB" SYG_ALLOW_RM SYG_CLOCK_STAMP_HINT 2>"$TMP/err")
+WANT_ERR="seyag config: $U2c/seyag/config.toml: line 1: unknown key 'syg_allow_rm' (not a settable seyag knob; see docs/config.md)"
+if [ "$OUT" = $'SYG_ALLOW_RM=UNSET\nSYG_CLOCK_STAMP_HINT=[kept]' ] && [ "$(cat "$TMP/err")" = "$WANT_ERR" ]; then
+  ok "(e3) command-scope name refused from config.toml as an unknown key"
+else
+  fail "(e3) command-scope name: out '$OUT', err '$(cat "$TMP/err")' (want '$WANT_ERR')"
 fi
 
 # (f) malformed / unsupported values: one warning per offending line, exit 0,
@@ -699,6 +699,23 @@ else
   fail "(q) envonly refusal: user=($OUT_QU / $(cat "$TMP/err.qu")) proj=($OUT_QP / $(cat "$TMP/err.qp"))"
 fi
 
+# (q2) SYG_ALLOW_LIVE_CHECKOUT and SYG_ALLOW_QUOTED_CMDSUB are envonly: refused from project config.toml.
+for pair in "syg_allow_live_checkout:SYG_ALLOW_LIVE_CHECKOUT" "syg_allow_quoted_cmdsub:SYG_ALLOW_QUOTED_CMDSUB"; do
+  k_toml=${pair%%:*}
+  k_env=${pair#*:}
+  PQ2="$TMP/proj-q2-$k_toml"
+  mkdir -p "$PQ2/.claude"
+  printf '%s = 1\n' "$k_toml" >"$PQ2/.claude/seyag.toml"
+  OUT_Q2=$("${CFG_ENV[@]}" XDG_CONFIG_HOME="$TMP/no-xdg" CLAUDE_PROJECT_DIR="$PQ2" \
+    bash "$TMP/report" "$LIB" "$k_env" 2>"$TMP/err.q2.$k_toml")
+  WANT_ERR_Q2="seyag config: $PQ2/.claude/seyag.toml: line 1: '$k_env' is environment only (not settable from a config file)"
+  if [ "$OUT_Q2" = "${k_env}=UNSET" ] && [ "$(cat "$TMP/err.q2.$k_toml")" = "$WANT_ERR_Q2" ]; then
+    ok "(q2) $k_env is envonly: refused from project config.toml"
+  else
+    fail "(q2) $k_env envonly refusal: out='$OUT_Q2' err='$(cat "$TMP/err.q2.$k_toml")' (want '$WANT_ERR_Q2')"
+  fi
+done
+
 # (r) knobs.tsv flags coverage pins (r1 heuristic + allowlist, r2 envonly parity,
 # r3 required-list pin).
 # Explicit r1 allowlist with one-line reasons:
@@ -753,7 +770,8 @@ R3_BAD=$(awk -F'\t' -v req="$R3_REQ" '
   $2 == "user" && (" " $6 " ") ~ / path / { delete need[$1] }
   END { for (k in need) print "missing-r3:" k }
 ' "$KNOBS")
-R4_REQ="SYG_MEM_GATE_MIN_MB SYG_RESOURCE_PROFILE SYG_MAX_PARALLEL SYG_RESOURCE_JOB_MB SYG_RESOURCE_CPU_PSI_MAX SYG_GATE_SANDBOX_ENV SYG_GATE_SANDBOX_PROFILE SYG_GATE_SANDBOX_TREE SYG_GATE_SANDBOX_WALL SYG_WORKER_SANDBOX_ENV SYG_WORKER_SANDBOX_TREE SYG_WORKER_SANDBOX_WALL SYG_EXTRA_USAGE_BUDGET_USD SYG_FAIL_CLOSED_HOOKS SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_MEM_PRESSURE_MAX_BYTES SYG_SHELLCHECK_CHUNK SYG_SHELLCHECK_PEAK_MB"
+# The gate-side worker-profile knobs are internal (worker-sandbox sets them), so their worker-side names carry the host flag instead.
+R4_REQ="SYG_MEM_GATE_MIN_MB SYG_RESOURCE_PROFILE SYG_MAX_PARALLEL SYG_RESOURCE_JOB_MB SYG_RESOURCE_CPU_PSI_MAX SYG_GATE_SANDBOX_ENV SYG_WORKER_SANDBOX_ENV SYG_WORKER_SANDBOX_TREE SYG_WORKER_SANDBOX_WALL SYG_EXTRA_USAGE_BUDGET_USD SYG_FAIL_CLOSED_HOOKS SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_MEM_PRESSURE_MAX_BYTES SYG_SHELLCHECK_CHUNK SYG_SHELLCHECK_PEAK_MB"
 R4_BAD=$(awk -F'\t' -v req="$R4_REQ" '
   BEGIN { n = split(req, arr, " "); for (i = 1; i <= n; i++) need[arr[i]] = 1 }
   !/^#/ && NF > 0 && (" " $6 " ") ~ / host / {
@@ -1299,7 +1317,7 @@ for bn in "${CFG5[@]}"; do
     || X_BAD="$X_BAD $bn: no SYG_CONFIG gate calling _syg_cfg_load"
   case "$bn" in
     gate-lock)       x_exp='SYG_GATE_LOCK_FILE SYG_GATE_LOCK_CLASS SYG_GATE_LOCK_PEAK_MB SYG_GATE_LOCK_REPORT_S SYG_GATE_LOCK_HOLD_CAP_S SYG_GATE_LOCK_MEM_WAIT_S SYG_GATE_LOCK_LABEL SYG_MEM_GATE_MIN_MB' ;;
-    gate-sandbox)    x_exp='SYG_GATE_LOCK_FILE SYG_GATE_SANDBOX_ENV SYG_GATE_SANDBOX_PATH SYG_GATE_SANDBOX_PROFILE SYG_GATE_SANDBOX_REPO SYG_GATE_SANDBOX_RO_BINDS SYG_GATE_SANDBOX_SCRATCH SYG_GATE_SANDBOX_TOOLCHAIN SYG_GATE_SANDBOX_TREE SYG_GATE_SANDBOX_WALL' ;;
+    gate-sandbox)    x_exp='SYG_GATE_LOCK_FILE SYG_GATE_SANDBOX_ENV SYG_GATE_SANDBOX_PATH SYG_GATE_SANDBOX_REPO SYG_GATE_SANDBOX_RO_BINDS SYG_GATE_SANDBOX_TOOLCHAIN' ;;
     worker-sandbox)  x_exp='SYG_WORKER_SANDBOX_SCRATCH SYG_WORKER_SANDBOX_REPO SYG_GATE_SANDBOX_REPO SYG_WORKER_SANDBOX_RO_BINDS SYG_WORKER_SANDBOX_TREE SYG_WORKER_SANDBOX_ENV SYG_WORKER_SANDBOX_WALL SYG_WORKER_SANDBOX_PATH' ;;
     long-job)        x_exp='SYG_LONG_JOB_STATE_DIR SYG_LONG_JOB_UNIT_PREFIX SYG_GATE_LOCK_FILE' ;;
     shellcheck-gate) x_exp='SYG_SHELLCHECK_CHUNK SYG_SHELLCHECK_BIN SYG_SHELLCHECK_PEAK_MB' ;;

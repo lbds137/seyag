@@ -97,8 +97,10 @@ esac
 # a subshell so unrelated keys (and unexported knobs) never leak to the child.
 # Note: project .claude/seyag.toml currently resolves against caller
 # CLAUDE_PROJECT_DIR/$PWD rather than the sandboxed CWD (inert today because
-# all SYG_GATE_SANDBOX_* knobs carry host/path flags in knobs.tsv and are
-# refused from project scope).
+# the config-loadable SYG_GATE_SANDBOX_* knobs carry host/path flags and are
+# refused from project scope, and SYG_GATE_LOCK_FILE carries path; the
+# worker-profile knobs PROFILE, TREE, WALL, and SCRATCH are internal and set
+# only by worker-sandbox).
 declare -A _syg_from_cfg=()
 _syg_cfg_load() {
   local _ae=0 _self _root _k _v
@@ -106,7 +108,7 @@ _syg_cfg_load() {
   _self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
   _root=${_self%/*/*}
   [[ $_self == /*/*/* ]] && [ -r "$_root/hooks/lib/config-env.sh" ] || return 0
-  for _k in SYG_GATE_LOCK_FILE SYG_GATE_SANDBOX_ENV SYG_GATE_SANDBOX_PATH SYG_GATE_SANDBOX_PROFILE SYG_GATE_SANDBOX_REPO SYG_GATE_SANDBOX_RO_BINDS SYG_GATE_SANDBOX_SCRATCH SYG_GATE_SANDBOX_TOOLCHAIN SYG_GATE_SANDBOX_TREE SYG_GATE_SANDBOX_WALL; do
+  for _k in SYG_GATE_LOCK_FILE SYG_GATE_SANDBOX_ENV SYG_GATE_SANDBOX_PATH SYG_GATE_SANDBOX_REPO SYG_GATE_SANDBOX_RO_BINDS SYG_GATE_SANDBOX_TOOLCHAIN; do
     [ -z "${!_k+x}" ] && _need+=("$_k")
   done
   [[ $- == *a* ]] && { _ae=1; set +a; }

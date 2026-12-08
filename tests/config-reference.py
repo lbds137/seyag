@@ -259,6 +259,29 @@ def render_doc(rows: dict[str, dict[str, str]], scanned: dict[str, set[str]]) ->
     prefixes_list = ", ".join(f"`{p}*`" for p in SCAN_PREFIXES)
     exact_list = ", ".join(f"`{n}`" for n in SCAN_EXACT_NAMES)
 
+    env_allows = [
+        f"`{name}`"
+        for name in sorted(rows)
+        if rows[name]["scope"] == "user" and name.startswith("SYG_ALLOW_")
+    ]
+    exception_line = (
+        "Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself "
+        "(for example `SYG_ALLOW_RM=1 rm -r build`), not into settings or a config file; they are listed under "
+        "Command-text bypasses below."
+    )
+    if env_allows:
+        if len(env_allows) == 1:
+            allow_list, verb, obj, subj = env_allows[0], "is", "it", "it stays"
+        elif len(env_allows) == 2:
+            allow_list, verb, obj, subj = f"{env_allows[0]} and {env_allows[1]}", "are", "them", "they stay"
+        else:
+            allow_list = f"{', '.join(env_allows[:-1])}, and {env_allows[-1]}"
+            verb, obj, subj = "are", "them", "they stay"
+        exception_line += (
+            f" {allow_list} {verb} also read from the environment (environment only: no config file can set {obj}), "
+            f"so {subj} in the guards table."
+        )
+
     out: list[str] = [
         "# Configuration Reference",
         "",
@@ -280,7 +303,7 @@ def render_doc(rows: dict[str, dict[str, str]], scanned: dict[str, set[str]]) ->
         "}",
         "```",
         "",
-        "Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself (for example `SYG_ALLOW_RM=1 rm -r build`), not into settings or a config file; they are listed under Command-text bypasses below. `SYG_ALLOW_LIVE_CHECKOUT` and `SYG_ALLOW_QUOTED_CMDSUB` are also read from the environment, so they stay in the guards table.",
+        exception_line,
         "",
         "## Config files (config.toml)",
         "",
