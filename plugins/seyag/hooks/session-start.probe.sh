@@ -754,6 +754,96 @@ else
   bad "security-sweep compact: unexpected security line" "$OUT"
 fi
 
+# Project file turned the sweep off (TASK-379): run through the real config loader
+# (hooks/lib/config-env.sh, as run.sh does) with a user and a project seyag.toml.
+# $1 user toml body (empty = no file), $2 project toml body (empty = no file), rest = env.
+runproj() {
+  local utoml=$1 ptoml=$2
+  shift 2
+  rm -rf "$TMP/pj-xdg" "$TMP/pj-proj"
+  mkdir -p "$TMP/pj-xdg/seyag" "$TMP/pj-proj/.claude"
+  [ -z "$utoml" ] || printf '%s\n' "$utoml" >"$TMP/pj-xdg/seyag/config.toml"
+  [ -z "$ptoml" ] || printf '%s\n' "$ptoml" >"$TMP/pj-proj/.claude/seyag.toml"
+  PJ_FILE="$TMP/pj-proj/.claude/seyag.toml"
+  rm -rf "$TMP/sec-state"
+  OUT=$(cd "$TMP/sec-repo" && jq -nc '{session_id: "probe", source: "startup"}' \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_CARRIED_LOWS_FILE \
+      -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
+      CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
+      XDG_STATE_HOME="$TMP/sec-state" SECURITY_SWEEP_GH="$TMP/sec-bin/gh" \
+      XDG_CONFIG_HOME="$TMP/pj-xdg" CLAUDE_PROJECT_DIR="$TMP/pj-proj" "$@" \
+      bash -c 'source "$1/hooks/lib/config-env.sh" && syg_config_env "$1"; exec bash "$2"' _ "$REAL_ROOT" "$HOOK" 2>/dev/null)
+  RC=$?
+}
+want_pj() { printf 'seyag plugin unknown\nSecurity alerts: not checked: %s turns the security sweep off for this repo (sets %s).' "$PJ_FILE" "$1"; }
+
+runproj 'SYG_ENABLE = "security"' 'SYG_DISABLE = "security"'
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(want_pj SYG_DISABLE)" ]; then
+  ok "project-select: user enables security, project SYG_DISABLE turns it off: line names the project file and SYG_DISABLE, no sweep"
+else
+  bad "project-select: project SYG_DISABLE=security over a user enable" "$OUT"
+fi
+
+runproj 'SYG_ENABLE = "security"' 'SYG_ENABLE = "rules"'
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(want_pj SYG_ENABLE)" ]; then
+  ok "project-select: project SYG_ENABLE replaces the user's and drops security: line names SYG_ENABLE"
+else
+  bad "project-select: project SYG_ENABLE replacing the user's" "$OUT"
+fi
+
+runproj 'SYG_ENABLE = "security"' '' SYG_DISABLE=security
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "project-select: env SYG_DISABLE=security over a user enable (no project file): no line"
+else
+  bad "project-select: env disable must not print the project line" "$OUT"
+fi
+
+runproj 'SYG_ENABLE = "security"' 'SYG_DISABLE = "security"' SYG_DISABLE=security
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "project-select: env SYG_DISABLE wins over the project file: no line"
+else
+  bad "project-select: env SYG_DISABLE beating a project SYG_DISABLE" "$OUT"
+fi
+
+runproj 'SYG_DISABLE = "security"' ''
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "project-select: user file SYG_DISABLE=security only: no line"
+else
+  bad "project-select: user-scope disable must not print the project line" "$OUT"
+fi
+
+runproj '' 'SYG_DISABLE = "security"'
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "project-select: security never enabled, project SYG_DISABLE=security: no line"
+else
+  bad "project-select: a disable of a never-enabled sweep must not print the line" "$OUT"
+fi
+
+runproj 'SYG_SECURITY_SWEEP = 1' 'SYG_SECURITY_SWEEP = 0'
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(want_pj SYG_SECURITY_SWEEP)" ]; then
+  ok "project-select: legacy user SYG_SECURITY_SWEEP=1, project =0: line names SYG_SECURITY_SWEEP"
+else
+  bad "project-select: legacy SYG_SECURITY_SWEEP turned off by the project" "$OUT"
+fi
+
+# An inherited stale record with no project file: the loader clears it (neither
+# path through it leaves a line), and with no names listed the hook ignores it.
+runproj 'SYG_DISABLE = "security"' '' SYG_ENABLE=security _SYG_CFG_PROJECT_SELECT=/x _SYG_CFG_PROJECT_SELECT_NAMES=SYG_DISABLE
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "project-select: stale inherited _SYG_CFG_PROJECT_SELECT with no project file: loader clears it, no line"
+else
+  bad "project-select: stale inherited record" "$OUT"
+fi
+OUT=$(cd "$TMP/sec-repo" && jq -nc '{session_id: "probe", source: "startup"}' \
+  | env -u SYG_ENABLE -u SYG_DISABLE -u SYG_PROFILE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
+    CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
+    _SYG_CFG_PROJECT_SELECT=/x bash "$HOOK" 2>/dev/null)
+if valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "project-select: stale _SYG_CFG_PROJECT_SELECT=/x without a names list straight into the hook: no line"
+else
+  bad "project-select: stale record straight into the hook" "$OUT"
+fi
+
 # Canaries 10-12 run mutated copies from $TMP/ch, beside a copy of the resolver lib and
 # registry, so each copy resolves components the way the real hook does (a copy with no
 # lib falls back to the stub, which keeps opt-in security off and made canary 11 vacuous).
