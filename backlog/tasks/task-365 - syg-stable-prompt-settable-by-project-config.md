@@ -1,9 +1,10 @@
 ---
 id: TASK-365
-title: 'SYG_STABLE_PROMPT is settable from a project''s .claude/seyag.toml'
-status: To Do
+title: SYG_STABLE_PROMPT is settable from a project's .claude/seyag.toml
+status: Done
 assignee: []
 created_date: '2026-12-07T05:50:00Z'
+updated_date: '2026-12-08T17:18:00Z'
 labels:
   - config
   - security
@@ -25,6 +26,12 @@ Fix: mark the knob user/host-only using whatever flag the config loader honours 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A project-level `.claude/seyag.toml` can no longer set SYG_STABLE_PROMPT, or the row records why it may (decision cited)
-- [ ] #2 Probe pins the chosen scope
+- [x] #1 A project-level `.claude/seyag.toml` can no longer set SYG_STABLE_PROMPT, or the row records why it may (decision cited)
+- [x] #2 Probe pins the chosen scope
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-08: SYG_STABLE_PROMPT is now a host knob (knobs.tsv flag host): a project's .claude/seyag.toml is refused with the host-knob warning; the environment and user config.toml still set it. Probe (p2c) in tests/config-env.probe.sh pins both halves (red with the flag reverted). Exposure check first: SYG_DISABLE/SYG_ENABLE (knobs.tsv:121,137) are unflagged, so a project file could already turn the security component off; this was not a new hole, and host matches the knob's launcher-set intent. config_env.py reads the flag from knobs.tsv, so the Python twin follows. #625 r2 low 3 (claude-usage --session-start help wrap) folded; the description wording from low 2 is in the row.
+<!-- SECTION:NOTES:END -->
