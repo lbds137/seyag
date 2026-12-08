@@ -78,12 +78,14 @@ grep -qxF $'esc\tEsc role\ta b\t\t' <<< "$out" && ok "--list flattens a newline 
 cat > "$roles/quote.md" <<'EOF'
 ---
 role: "Quote role"
+syg_role: true
 status: 'it''s fine'
 ---
 EOF
 cat > "$roles/raw.md" <<'EOF'
 ---
 role: "Raw role"
+syg_role: true
 status: "\q stay"
 holds: "a\/b"
 ---
