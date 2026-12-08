@@ -358,7 +358,8 @@ run "startup_failure -> CI_GATE_STARTUP_FAILURE with rerun cmd" 1 \
   || fail "startup_failure hint names the fresh-run fallback"
 
 # --- 7a. a startup_failure / zero-job failure superseded by a newer run of the
-#          same workflow name (strictly higher id) is ignored ----------------
+#          same workflow (workflow_id, else name) and event (strictly higher
+#          id, not `skipped`) is ignored -------------------------------------
 INFLIGHT_DEPLOY10='{"id":10,"name":"Deploy","status":"in_progress","conclusion":null}'
 DONE_DEPLOY10='{"id":10,"name":"Deploy","status":"completed","conclusion":"success"}'
 OLDER_DEPLOY8='{"id":8,"name":"Deploy","status":"completed","conclusion":"success"}'
@@ -384,6 +385,32 @@ run "a newer run of another event does not supersede" 1 \
 [[ "$OUT" == *"CI_GATE_STARTUP_FAILURE"* && "$OUT" != *"CI_COMPLETE"* ]] \
   && pass "other-event newer run: startup sentinel still fires" \
   || fail "other-event newer run: startup sentinel still fires"
+
+WF_STARTUP9='{"id":9,"name":"Deploy","workflow_id":100,"event":"pull_request","status":"completed","conclusion":"startup_failure"}'
+WF_OTHER10='{"id":10,"name":"Deploy","workflow_id":200,"event":"pull_request","status":"completed","conclusion":"success"}'
+D=$(seq_dir same-name-other-workflow "[$DONE_CI,$WF_STARTUP9,$WF_OTHER10]")
+run "same name, different workflow_id does not supersede" 1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=5
+[[ "$OUT" == *"CI_GATE_STARTUP_FAILURE"* && "$OUT" != *"CI_COMPLETE"* ]] \
+  && pass "same name, other workflow_id: startup sentinel still fires" \
+  || fail "same name, other workflow_id: startup sentinel still fires"
+
+WF_SAME10='{"id":10,"name":"Deploy (renamed)","workflow_id":100,"event":"pull_request","status":"completed","conclusion":"success"}'
+D=$(seq_dir same-workflow-other-name "[$DONE_CI,$WF_STARTUP9,$WF_SAME10]")
+run "same workflow_id, different name supersedes" 0 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=5
+[[ "$OUT" == *"CI_COMPLETE"* && "$OUT" != *"CI_GATE_STARTUP_FAILURE"* ]] \
+  && pass "same workflow_id, other name: superseded, releases" \
+  || fail "same workflow_id, other name: superseded, releases"
+
+SKIPPED_DEPLOY10='{"id":10,"name":"Deploy","event":"pull_request","status":"completed","conclusion":"skipped"}'
+PR_STARTUP9_NOWF='{"id":9,"name":"Deploy","event":"pull_request","status":"completed","conclusion":"startup_failure"}'
+D=$(seq_dir skipped-no-supersede "[$DONE_CI,$PR_STARTUP9_NOWF,$SKIPPED_DEPLOY10]")
+run "a newer skipped run does not supersede" 1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=5
+[[ "$OUT" == *"CI_GATE_STARTUP_FAILURE"* && "$OUT" != *"CI_COMPLETE"* ]] \
+  && pass "newer skipped run: startup sentinel still fires" \
+  || fail "newer skipped run: startup sentinel still fires"
 
 ZERO_JOB_FAIL9='{"id":9,"name":"Deploy","status":"completed","conclusion":"failure","run_attempt":1}'
 DONE_DEPLOY11='{"id":11,"name":"Deploy","status":"completed","conclusion":"success","run_attempt":1}'
@@ -417,10 +444,51 @@ FRESH_QUEUED="{\"id\":21,\"name\":\"CodeQL\",\"status\":\"queued\",\"conclusion\
 D=$(seq_dir fresh-queued "[$DONE_CI,$FRESH_QUEUED]")
 run "freshly queued run does not warn" 1 \
   FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
-  FAKE_GH_JOBS_TOTAL=0
+  PR_CI_WAIT_STUCK_QUEUED_S=900 FAKE_GH_JOBS_TOTAL=0
 [[ "$OUT" != *"queued for"* ]] \
   && pass "fresh queued run: no stuck warning" \
   || fail "fresh queued run: no stuck warning"
+
+# a long-queued run that HAS jobs: no warning, and exactly one lookup across polls
+QUEUED_WITH_JOBS='{"id":22,"name":"CodeQL","status":"queued","conclusion":null,"run_attempt":1,"created_at":"2020-01-01T00:00:00Z"}'
+JL="$WORK/queued-with-jobs.jobs.log"; : > "$JL"
+D=$(seq_dir queued-with-jobs "[$DONE_CI,$QUEUED_WITH_JOBS]")
+run "long-queued run with jobs: no warning, waits to timeout" 1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
+  FAKE_GH_JOBS_TOTAL=1 FAKE_GH_JOBS_LOG="$JL"
+N_LOOKUPS=$(wc -l < "$JL")
+[[ "$OUT" != *"queued for"* ]] && [ "$N_LOOKUPS" = "1" ] && [ "$(cat "$D/.count")" -gt 1 ] \
+  && pass "queued with jobs: no warning, one lookup across several polls" \
+  || fail "queued with jobs: no warning, one lookup across several polls (lookups=$N_LOOKUPS polls=$(cat "$D/.count"))"
+
+# a stuck-check lookup error: silent skip, no crash (the fake gh's FAKE_GH_JOBS_EXIT seam)
+D=$(seq_dir stuck-lookup-error "[$DONE_CI,$STUCK_QUEUED]")
+run "stuck-check lookup error: no warning, no crash" 1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
+  FAKE_GH_JOBS_EXIT=1
+[[ "$OUT" == *"CI_GATE_TIMEOUT"* && "$OUT" != *"queued for"* && "$OUT" != *"Traceback"* ]] \
+  && pass "stuck-check lookup error: no warning, no crash, still waits" \
+  || fail "stuck-check lookup error: no warning, no crash, still waits"
+
+# a queued run with no created_at: no warning, no crash
+NO_CREATED='{"id":23,"name":"CodeQL","status":"queued","conclusion":null,"run_attempt":1}'
+D=$(seq_dir queued-no-created "[$DONE_CI,$NO_CREATED]")
+run "queued run without created_at: no warning, no crash" 1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
+  FAKE_GH_JOBS_TOTAL=0
+[[ "$OUT" == *"CI_GATE_TIMEOUT"* && "$OUT" != *"queued for"* && "$OUT" != *"Traceback"* ]] \
+  && pass "missing created_at: no warning, no crash, still waits" \
+  || fail "missing created_at: no warning, no crash, still waits"
+
+# the stuck-queued hint: push first, then re-run on the new head SHA
+D=$(seq_dir stuck-queued-hint "[$DONE_CI,$STUCK_QUEUED]")
+run "stuck queued hint wording" 1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
+  FAKE_GH_JOBS_TOTAL=0
+[[ "$OUT" == *"push a commit"* && "$OUT" == *"gh pr update-branch --rebase"* \
+   && "$OUT" == *"re-run pr-ci-wait on the new head SHA"* && "$OUT" == *"gh run cancel 20"* ]] \
+  && pass "stuck queued hint: push a commit, rebase fallback, re-run on new SHA, cancel hint" \
+  || fail "stuck queued hint: push a commit, rebase fallback, re-run on new SHA, cancel hint"
 
 # --- 7b. positive control: a failed run WITH jobs releases, and the job-count
 #          lookup is cached across polls and pins the attempt. Step 1 holds a
