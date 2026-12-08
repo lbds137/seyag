@@ -48,8 +48,8 @@ for f in "$@"; do
     | select(length > 0)
     | "=== \($e.timestamp) ===\n\(.)\n"' "$f" > "$owner" || rc=1
 
-  # Mid-turn path: newest entry first, carrying the text of the next non-meta user entry in
-  # file order; an enqueue whose text equals it is a repeat and is not written. A streaming
+  # Mid-turn path: newest entry first, carrying the text of the next non-meta user entry that has
+  # text, in file order; an enqueue whose text equals it is a repeat and is not written. A streaming
   # first pass keeps only user text and enqueues, so the slurping second pass stays small on
   # session logs of hundreds of MB.
   dropped=0
@@ -64,7 +64,7 @@ for f in "$@"; do
            and ((.content // "") | length > 0) then {q: .content, t: .timestamp}
       else empty end' "$f" | jq -s -c '
     reduce (reverse | .[]) as $e ({nx: "", kept: [], dropped: 0};
-      if $e | has("u") then .nx = $e.u
+      if $e | has("u") then (if $e.u != "" then .nx = $e.u else . end)
       elif $e.q == .nx then .dropped += 1
       else .kept += ["=== \($e.t) [mid-turn] ===\n\($e.q)\n"] end)
     | {kept: (.kept | reverse), dropped}') || rc=1   # pipefail: either stage failing counts
