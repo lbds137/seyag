@@ -12,9 +12,9 @@ CLAUDE_PLUGIN_REGISTRY	user	statusline	$HOME/.claude/plugins/installed_plugins.j
 CLAUDE_PROJECTS_DIR	user	session	~/.claude/projects	Transcript folders read by session-log, usage-sweep, price-table, classifier-denials, session-stalled, session-context, chrome-loss-scan, relay-ruling, driver-busy-hours, context-audit; unset: CLAUDE_CONFIG_DIR/projects.	path
 CLAUDE_SESSION_ARCHIVE	user	session	~/Documents/claude-session-archive	Directory holding exported cse_*.jsonl claude.ai session archives read by session-log.	path
 CLAUDE_USAGE_API_CREDIT	internal	usage	<script_dir>/api-credit	Test seam overriding the sibling api-credit binary path in claude-usage.	-
-CLAUDE_USAGE_CMD_TIMEOUT	user	usage	5	Timeout in seconds (positive integer, at most 8 digits) for the claude-usage week-gate helpers (the three _CMD variables and the gates overlay); anything else keeps 5. Environment only (not config.toml).	envonly
+CLAUDE_USAGE_CMD_TIMEOUT	internal	usage	5	Timeout in seconds (positive integer, at most 8 digits) for the claude-usage week-gate helpers (the three _CMD variables and the gates overlay); anything else keeps 5.	-
 CLAUDE_USAGE_EXTRA_OK	user	usage	unset	Set to 1 to let claude-usage --ok and --wait pass past the weekly reserve while extra usage is enabled and under budget.	-
-CLAUDE_USAGE_GATE_MAX_AGE	user	usage	21600	Maximum age in seconds (integer >= TTL) of the OAuth usage cache before claude-usage --ok fails with meter=cache.	-
+CLAUDE_USAGE_GATE_MAX_AGE	internal	usage	21600	Maximum age in seconds (integer >= TTL) of the OAuth usage cache before claude-usage --ok fails with meter=cache.	-
 CLAUDE_USAGE_GATES_FILE	user	usage	${XDG_CONFIG_HOME:-$HOME/.config}/claude-usage/gates	Config-file-only path of an executable overriding the week gates per call; user-owned, not group/world-writable (skipped); a failed file-set _CMD falls back to the file's static, else the default — never the env static.	path
 CLAUDE_USAGE_MODEL	user	usage	unset	Model name override for claude-usage --ok per-model weekly cap checks when not reading a session transcript.	-
 CLAUDE_USAGE_PRE_TAP_BURN_LANE	user	usage	unset	Lane whose live pre-tap burn entry waives the z.ai 5h gate in claude-usage --ok; only value today is zai; the pair may also come from the gates file, which wins per key.	-
@@ -42,13 +42,13 @@ PLUGIN_RELEASE_UPSTREAM_REF	user	release	@{upstream}	Git ref compared against th
 PRICE_TABLE_MANAGED_FILE	user	routing	/etc/claude-code/managed-settings.json	Managed settings JSON path that price-table --merge and --apply read; --apply prints a sudo install command targeting it (the tool never writes it).	path
 PRICE_TABLE_MODELS_URL	internal	routing	https://openrouter.ai/api/v1/models	Test seam overriding the OpenRouter models endpoint URL for price-table --sync.	-
 PR_CI_WAIT_FAKE_TICK_S	internal	pr	0	Test seam advancing the quiet-window clock by a fixed number of seconds per poll instead of wall time in pr-ci-wait (0 uses wall time).	-
-PR_CI_WAIT_GRACE_S	user	pr	300	Review-run grace window in seconds after CI settles before pr-ci-wait fails with CI_GATE_REVIEW_MISSING.	-
-PR_CI_WAIT_HEARTBEAT_S	user	pr	600	Interval in seconds between progress heartbeat log lines while pr-ci-wait is polling.	-
+PR_CI_WAIT_GRACE_S	internal	pr	300	Review-run grace window in seconds after CI settles before pr-ci-wait fails with CI_GATE_REVIEW_MISSING.	-
+PR_CI_WAIT_HEARTBEAT_S	internal	pr	600	Interval in seconds between progress heartbeat log lines while pr-ci-wait is polling.	-
 PR_CI_WAIT_MAX_S	user	pr	1500	Maximum total wait time in seconds before pr-ci-wait gives up with CI_GATE_TIMEOUT.	-
-PR_CI_WAIT_POLL_S	user	pr	30	Interval in seconds between workflow-run polls in pr-ci-wait.	-
+PR_CI_WAIT_POLL_S	internal	pr	30	Interval in seconds between workflow-run polls in pr-ci-wait.	-
 PR_CI_WAIT_PRIME_TIMEOUT_S	internal	pr	60	Probe seam: seconds pr-ci-wait lets the merge-gate priming child run before killing its process group.	-
-PR_CI_WAIT_QUIET_S	user	pr	90	Quiet-window duration in seconds with an unchanged, all-completed run set required to settle pr-ci-wait when SYG_CI_ANCHOR is unset.	-
-PR_CI_WAIT_SETTLE_S	user	pr	5	Pause in seconds after gh pr checks --watch finishes and before pr-ci-wait prints CI_COMPLETE (only when CI is releasable).	-
+PR_CI_WAIT_QUIET_S	internal	pr	90	Quiet-window duration in seconds with an unchanged, all-completed run set required to settle pr-ci-wait when SYG_CI_ANCHOR is unset.	-
+PR_CI_WAIT_SETTLE_S	internal	pr	5	Pause in seconds after gh pr checks --watch finishes and before pr-ci-wait prints CI_COMPLETE (only when CI is releasable).	-
 RAILWAY_OPS_CLI	internal	misc	railway	Test seam overriding the railway CLI binary path in railway-ops.	-
 RAILWAY_OPS_ENDPOINT	internal	misc	https://backboard.railway.app/graphql/v2	Test seam overriding the Railway GraphQL endpoint URL in railway-ops.	-
 SECURITY_SWEEP_GH	internal	misc	gh	Test seam overriding the gh binary path in security-sweep.	-
@@ -138,18 +138,18 @@ SYG_EPG_CWD	internal	guards	unset	Internal env variable passing the payload cwd 
 SYG_EPG_TRUSTED_VARS	user	guards	unset	Space-separated variable names trusted as $VAR prefixes on file-sink redirection targets in env-print-guard.	-
 SYG_EVENT_HOOK_TIMEOUT	user	session	45	Default per-hook timeout in seconds (max 600) when run.sh --event runs hooks in parallel (overridden per hook by timeout in events.json); keep it below the dispatcher's own harness timeout.	-
 SYG_EXTRA_USAGE_BUDGET_CMD	user	usage	unset	Shell command printing the extra-usage USD budget as a non-negative decimal for claude-usage.	-
-SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT	user	usage	10	Timeout in seconds (positive integer) for SYG_EXTRA_USAGE_BUDGET_CMD in claude-usage.	-
+SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT	internal	usage	10	Timeout in seconds (positive integer) for SYG_EXTRA_USAGE_BUDGET_CMD in claude-usage.	-
 SYG_EXTRA_USAGE_BUDGET_USD	user	usage	unset	Static extra-usage budget in USD (non-negative decimal) for claude-usage and statusline.	host
 SYG_EXTRA_USAGE_TOML	user	statusline	unset	Path to a TOML file with bought_usd and optional used_usd_at_anchor read on each statusline render.	path
 SYG_FAIL_CLOSED_HOOKS	user	session	prose:hooks marked onFailure block in events.json (9 PreToolUse guards)	Whitespace- or comma-separated hook names that fail closed on timeout or crash in run.sh (empty or none disables; unset uses hooks marked onFailure block in events.json, fallback hooks.json).	host
 SYG_GATE_LOCK_CLASS	user	worktrees	heavy	Lock class for gate-lock: heavy queues on the main gate lock; light (requires SYG_GATE_LOCK_PEAK_MB, else runs as heavy) queues on the light lock and waits for floor + peak MB. Unset before the child runs.	host
 SYG_GATE_LOCK_FILE	user	worktrees	/tmp/gate.lock	Lock file gate-lock holds: heavy suites one at a time; light gates on .light.lock after memory wait. Default is shared /tmp: another user can hold it (and read its holder record) on a multi-user host; set a private path.	path
-SYG_GATE_LOCK_HOLD_CAP_S	user	worktrees	3600	Hold-time warning cap in seconds for gate-lock (0 disables): when a verified or unverified holder record is at or past this age, waiter reports append a past-the-hold-cap warning (never signals or breaks the lock).	host
+SYG_GATE_LOCK_HOLD_CAP_S	internal	worktrees	3600	Hold-time warning cap in seconds for gate-lock (0 disables): when a verified or unverified holder record is at or past this age, waiter reports append a past-the-hold-cap warning (never signals or breaks the lock).	-
 SYG_GATE_LOCK_LABEL	user	worktrees	unset	Optional label gate-lock writes into the holder record so waiters see a caller name (for example shellcheck-gate or long-job NAME) instead of the raw command name. Unset before the child runs.	-
 SYG_GATE_LOCK_MEM_POLL_S	internal	worktrees	5	Test seam overriding the memory-wait polling interval in seconds for a light gate-lock run.	-
 SYG_GATE_LOCK_MEM_WAIT_S	user	worktrees	900	Maximum seconds a light gate-lock run waits for MemAvailable >= SYG_MEM_GATE_MIN_MB + SYG_GATE_LOCK_PEAK_MB after acquiring the light lock before exiting 125 (0 waits forever).	host
 SYG_GATE_LOCK_PEAK_MB	user	worktrees	unset	Measured peak RSS in MB of a light gate-lock command: required for SYG_GATE_LOCK_CLASS=light (without a non-negative integer it runs as heavy) and added to SYG_MEM_GATE_MIN_MB for the memory bar. Unset before the child.	host
-SYG_GATE_LOCK_REPORT_S	user	worktrees	300	Seconds between periodic still-waiting holder reports on stderr while gate-lock waits for a busy lock (0 disables periodic lines; the initial holder line still prints).	host
+SYG_GATE_LOCK_REPORT_S	internal	worktrees	300	Seconds between periodic still-waiting holder reports on stderr while gate-lock waits for a busy lock (0 disables periodic lines; the initial holder line still prints).	-
 SYG_GATE_SANDBOX_ENV	user	worktrees	unset	Space-separated variable names gate-sandbox passes into the sandbox's otherwise cleared environment. Each must be a variable name, or the launch refuses with 125.	host
 SYG_GATE_SANDBOX_PATH	user	worktrees	prose:the caller's PATH	PATH inside gate-sandbox.	path
 SYG_GATE_SANDBOX_PROFILE	internal	worktrees	unset	gate-sandbox profile: unset for a one-gate sandbox, worker for a whole headless worker (set by worker-sandbox).	-
@@ -176,10 +176,10 @@ SYG_KEYS_CREDS_CMD	internal	misc	systemd-creds	Test seam replacing the systemd-c
 SYG_KEYS_LEGACY_FILE	user	misc	unset	Optional read-only plaintext NAME=value fallback file consulted by keys get after the encrypted store.	path
 SYG_KEYS_LOCK_WAIT_S	user	misc	15	Seconds keys waits for the store lock or the TPM lock before failing (finite number >= 0).	-
 SYG_KEYS_NAME	user	misc	keys	Credential --name passed to systemd-creds when encrypting and decrypting the key store.	-
-SYG_KEYS_RETRY_S	user	misc	1	Seconds keys waits before its one retry of a systemd-creds call that failed fast with the generic io.systemd.System error (finite number >= 0).	-
-SYG_KEYS_STALL_S	user	misc	300	Seconds a systemd-creds timeout marker keeps later keys calls failing fast instead of touching the TPM (finite number >= 0).	-
+SYG_KEYS_RETRY_S	internal	misc	1	Seconds keys waits before its one retry of a systemd-creds call that failed fast with the generic io.systemd.System error (finite number >= 0).	-
+SYG_KEYS_STALL_S	internal	misc	300	Seconds a systemd-creds timeout marker keeps later keys calls failing fast instead of touching the TPM (finite number >= 0).	-
 SYG_KEYS_STORE	user	misc	${XDG_DATA_HOME:-~/.local/share}/keys/keys.cred	Path to the encrypted systemd-creds key store file used by keys.	path
-SYG_KEYS_TIMEOUT_S	user	misc	20	Seconds one systemd-creds call in keys may take before it is killed (finite number >= 0; an invalid value is a usage error).	-
+SYG_KEYS_TIMEOUT_S	internal	misc	20	Seconds one systemd-creds call in keys may take before it is killed (finite number >= 0; an invalid value is a usage error).	-
 SYG_KEYS_WITH_KEY	user	misc	host+tpm2	Value passed to systemd-creds encrypt --with-key= in keys (for example host on a machine without a TPM).	-
 SYG_LAUNCH_RECORD_DIR	user	session	unset	Directory path opting in launch-record to write <session_id>.json launch metadata at SessionStart.	path
 SYG_LAUNCH_RECORD_ENV	user	session	unset	Space-separated environment variable names recorded under extra in launch-record JSON files.	-
@@ -214,7 +214,7 @@ SYG_MAX_PARALLEL	user	misc	unset	Host cap on parallel jobs, applied by resource-
 SYG_MEM_GATE_CMD	user	session	unset	Single-line command advertised at SessionStart to check free memory before launching workers or test suites. The plugin's own mem-gate (`mem-gate --ok`) is one such command.	-
 SYG_MEM_GATE_MEMINFO	internal	misc	/proc/meminfo	Test seam overriding the meminfo file mem-gate and resource-profile read (long-job forwards it into the unit).	-
 SYG_MEM_GATE_MIN_MB	user	misc	2048	Default MemAvailable floor in MB for mem-gate --ok/--wait; an explicit MB argument wins.	host
-SYG_MEM_PRESSURE_MAX_BYTES	user	misc	5242880	Size in bytes past which mem-pressure-log rotates log.jsonl to log.jsonl.1 (one generation kept).	host
+SYG_MEM_PRESSURE_MAX_BYTES	internal	misc	5242880	Size in bytes past which mem-pressure-log rotates log.jsonl to log.jsonl.1 (one generation kept).	-
 SYG_MEM_PRESSURE_MEMINFO	internal	misc	/proc/meminfo	Test seam overriding the meminfo file mem-pressure-log reads.	-
 SYG_MEM_PRESSURE_PSI	internal	misc	/proc/pressure/memory	Test seam overriding the PSI memory file mem-pressure-log reads.	-
 SYG_MEM_PRESSURE_STATE_DIR	user	misc	$HOME/.local/state/mem-pressure	Directory holding mem-pressure-log's log.jsonl.	path
@@ -247,7 +247,7 @@ SYG_PR_BODY_RULE_REF	user	pr	unset	Optional project rule citation printed in pr-
 SYG_PR_BODY_TASK_PATHS	user	pr	tracker/tasks tracker/archive/tasks	Whitespace-separated repo paths searched on SYG_PR_BODY_BASE_REF for TASK-N references in pr-body-ref-gate.	path
 SYG_PR_MERGE_LIB_DIR	internal	pr	<hooks_dir>/lib	Test seam overriding the hooks/lib directory passed to pr-merge-review-check's Python parser.	-
 SYG_PR_OPEN_UPSTREAM_CHECK	user	pr	1	Set to 0 to skip pr-open's upstream-submission-guard --check preflight; the default judges the publish target first (PASS proceeds; BLOCK or UNKNOWN exits before gh runs).	-
-SYG_PR_MONITOR_GH_TIMEOUT	user	pr	2	Seconds pr-monitor-reminder waits on its gh pr list lookup before skipping the reminder (a positive integer; anything else means 2).	-
+SYG_PR_MONITOR_GH_TIMEOUT	internal	pr	2	Seconds pr-monitor-reminder waits on its gh pr list lookup before skipping the reminder (a positive integer; anything else means 2).	-
 SYG_PR_MONITOR_SEEN_FILE	internal	pr	${XDG_RUNTIME_DIR:-/tmp}/.claude_pr_monitor_seen.<uid>	Test seam overriding the deduplication state file for pr-monitor-reminder.	-
 SYG_PUBLISH_CHECKED	user	guards	unset	Colon-separated <owner/repo> list (or any non-empty value for a gist) in the session env unblocking publish-gate.	-
 SYG_PY_CACHE_ARG	internal	guards	unset	Python flag run.sh exports (`-Xpycache_prefix=<dir>` or `-B`) for hooks' `python3 -I`, which ignores PYTHONPYCACHEPREFIX; unset on a direct run (hooks use `-B`; run-probes.sh sets a prefix); relative prefix gives `-B`.	-
@@ -295,7 +295,7 @@ SYG_STABLE_PROMPT	user	session	unset	Set to 1 for byte-stable SessionStart outpu
 SYG_STALLED_NOW	internal	misc	unset	Test seam: ISO-8601 timestamp with a UTC offset that session-stalled uses as the current time; a value without an offset is a usage error.	-
 SYG_STALLED_ZAI_TZ	user	session	Asia/Shanghai	IANA time zone in which session-stalled reads the z.ai quota-reset stamp (`Your limit will reset at YYYY-MM-DD HH:MM:SS`); an unknown zone leaves the reset unparsed.	-
 SYG_STATE_DIR	internal	session	/tmp/claude-<uid>	Test seam overriding the directory session-start prunes and the prompt hooks (queued-message-receipt, context-size-reminder, context-block-gate) write their per-session state into.	-
-SYG_STATE_MAX_DAYS	user	session	7	Age in whole days after which session-start deletes stale prompt-hook state files in SYG_STATE_DIR.	-
+SYG_STATE_MAX_DAYS	internal	session	7	Age in whole days after which session-start deletes stale prompt-hook state files in SYG_STATE_DIR.	-
 SYG_STATUSLINE_DEBUG	user	statusline	unset	Set to 1 to append terminal column, fit budget, and wrap diagnostics to the statusline.	-
 SYG_STATUSLINE_EXTRA_USAGE	user	statusline	unset	Set to 0 to hide the plan extra-usage segment on the statusline.	-
 SYG_STATUSLINE_FIT_MARGIN	user	statusline	5	Columns subtracted from COLUMNS (non-negative integer) when fitting wrapped statusline rows.	-
@@ -348,4 +348,4 @@ ZAI_SPEND_MODELS_URL	internal	usage	https://api.z.ai/api/monitor/usage/model-usa
 ZAI_SPEND_PEAK_UTC	internal	usage	14-18	Test seam overriding peak hours (interpreted in UTC+8) for local transcript weighting in zai-usage.	-
 ZAI_SPEND_PROJECTS	internal	usage	~/.claude/projects	Test seam overriding the transcript directory scanned by zai-usage in local fallback mode.	-
 ZAI_SPEND_QUOTA_URL	internal	usage	https://api.z.ai/api/monitor/usage/quota/limit	Test seam overriding the z.ai quota API URL in zai-usage.	-
-ZAI_USAGE_KEYS_KILL_S	user	usage	30	Kill timeout in seconds (positive finite number; an invalid value falls back to 30) for the keys get ZAI_AUTH_TOKEN subprocess in zai-usage.	-
+ZAI_USAGE_KEYS_KILL_S	internal	usage	30	Kill timeout in seconds (positive finite number; an invalid value falls back to 30) for the keys get ZAI_AUTH_TOKEN subprocess in zai-usage.	-

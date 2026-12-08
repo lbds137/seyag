@@ -151,7 +151,6 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_SESSION_LOG_HISTORY` | the history.jsonl in the Claude config dir | Prompt-history file (one JSON object per line) session-log grep searches; the value off excludes it. | `bin/session-log` | user only |
 | `SYG_STABLE_PROMPT` | unset | Set to 1 for byte-stable SessionStart output (prompt-cache lanes): claude-usage gives a fixed line; session-start swaps the security line for a fixed pointer. | `bin/claude-usage`, `hooks/session-start.sh` | user + project |
 | `SYG_STALLED_ZAI_TZ` | `Asia/Shanghai` | IANA time zone in which session-stalled reads the z.ai quota-reset stamp (`Your limit will reset at YYYY-MM-DD HH:MM:SS`); an unknown zone leaves the reset unparsed. | `bin/session-stalled` | user + project |
-| `SYG_STATE_MAX_DAYS` | `7` | Age in whole days after which session-start deletes stale prompt-hook state files in SYG_STATE_DIR. | `hooks/dispatch-posture-gate.sh`, `hooks/session-start.sh` | user + project |
 | `SYG_TASK_CLAIM_CMD` | unset | Single-line command, advertised at SessionStart, that claims a task as `<cmd> <task id>` (exit 0 claimed). driver-retire also runs `<cmd> release <N> --lane <name> --note <text>`: idempotent, split on whitespace. | `bin/driver-retire`, `hooks/session-start.sh` | user only |
 
 ## statusline
@@ -171,10 +170,8 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 
 | Name | Default | What it does | Found in | Config |
 | --- | --- | --- | --- | --- |
-| `CLAUDE_USAGE_CMD_TIMEOUT` | `5` | Timeout in seconds (positive integer, at most 8 digits) for the claude-usage week-gate helpers (the three _CMD variables and the gates overlay); anything else keeps 5. Environment only (not config.toml). | `bin/claude-usage` | env only |
 | `CLAUDE_USAGE_EXTRA_OK` | unset | Set to 1 to let claude-usage --ok and --wait pass past the weekly reserve while extra usage is enabled and under budget. | `bin/claude-usage` | user + project |
 | `CLAUDE_USAGE_GATES_FILE` | `${XDG_CONFIG_HOME:-$HOME/.config}/claude-usage/gates` | Config-file-only path of an executable overriding the week gates per call; user-owned, not group/world-writable (skipped); a failed file-set _CMD falls back to the file's static, else the default — never the env static. | `bin/claude-usage` | user only |
-| `CLAUDE_USAGE_GATE_MAX_AGE` | `21600` | Maximum age in seconds (integer >= TTL) of the OAuth usage cache before claude-usage --ok fails with meter=cache. | `bin/claude-usage` | user + project |
 | `CLAUDE_USAGE_MODEL` | unset | Model name override for claude-usage --ok per-model weekly cap checks when not reading a session transcript. | `bin/claude-usage` | user + project |
 | `CLAUDE_USAGE_PRE_TAP_BURN_LANE` | unset | Lane whose live pre-tap burn entry waives the z.ai 5h gate in claude-usage --ok; only value today is zai; the pair may also come from the gates file, which wins per key. | `bin/claude-usage` | user + project |
 | `CLAUDE_USAGE_PRE_TAP_BURN_UNTIL` | unset | Planned tap time ending the pre-tap burn waive: epoch seconds UTC, integer of up to 12 digits; live while the clock is not past it; expired or malformed entries are ignored with one stderr note. | `bin/claude-usage` | user + project |
@@ -188,12 +185,10 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD` | unset | Shell command (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) printing a dynamic weekly reserve integer 1-99 for the z.ai lane in claude-usage. | `bin/claude-usage` | user only |
 | `SEYAG_KEYS_BIN` | `<script_dir>/keys` | Override path to the keys binary invoked by zai-usage to read ZAI_AUTH_TOKEN from the encrypted credential store. | `bin/zai-usage`, `lib/config_env.py` | env only |
 | `SYG_EXTRA_USAGE_BUDGET_CMD` | unset | Shell command printing the extra-usage USD budget as a non-negative decimal for claude-usage. | `bin/claude-usage`, `bin/statusline` | user only |
-| `SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT` | `10` | Timeout in seconds (positive integer) for SYG_EXTRA_USAGE_BUDGET_CMD in claude-usage. | `bin/claude-usage` | user + project |
 | `SYG_EXTRA_USAGE_BUDGET_USD` | unset | Static extra-usage budget in USD (non-negative decimal) for claude-usage and statusline. | `bin/claude-usage`, `bin/statusline` | user only |
 | `SYG_WEEK_BURN_MARGIN_MIN` | `30` | Margin in minutes (integer >= 0) added to the computed burn window in week-burn-window. | `bin/week-burn-window` | user + project |
 | `SYG_WEEK_BURN_RATE` | unset | Override burn rate in %/h (number > 0) for week-burn-window, replacing the 6-hour log slope. | `bin/week-burn-window` | user + project |
 | `ZAI_AUTH_TOKEN` | unset | z.ai API bearer token for zai-usage. Lookup order: lane key file, then keys get (which prefers this env var over the store), then session env or settings.json when routed to z.ai. | `bin/zai-usage`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
-| `ZAI_USAGE_KEYS_KILL_S` | `30` | Kill timeout in seconds (positive finite number; an invalid value falls back to 30) for the keys get ZAI_AUTH_TOKEN subprocess in zai-usage. | `bin/claude-usage`, `bin/zai-usage` | user + project |
 
 ## credit
 
@@ -213,12 +208,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 
 | Name | Default | What it does | Found in | Config |
 | --- | --- | --- | --- | --- |
-| `PR_CI_WAIT_GRACE_S` | `300` | Review-run grace window in seconds after CI settles before pr-ci-wait fails with CI_GATE_REVIEW_MISSING. | `bin/pr-ci-wait` | user + project |
-| `PR_CI_WAIT_HEARTBEAT_S` | `600` | Interval in seconds between progress heartbeat log lines while pr-ci-wait is polling. | `bin/pr-ci-wait` | user + project |
 | `PR_CI_WAIT_MAX_S` | `1500` | Maximum total wait time in seconds before pr-ci-wait gives up with CI_GATE_TIMEOUT. | `bin/pr-ci-wait` | user + project |
-| `PR_CI_WAIT_POLL_S` | `30` | Interval in seconds between workflow-run polls in pr-ci-wait. | `bin/pr-ci-wait` | user + project |
-| `PR_CI_WAIT_QUIET_S` | `90` | Quiet-window duration in seconds with an unchanged, all-completed run set required to settle pr-ci-wait when SYG_CI_ANCHOR is unset. | `bin/pr-ci-wait` | user + project |
-| `PR_CI_WAIT_SETTLE_S` | `5` | Pause in seconds after gh pr checks --watch finishes and before pr-ci-wait prints CI_COMPLETE (only when CI is releasable). | `bin/pr-ci-wait` | user + project |
 | `SYG_CI_ANCHOR` | unset | Workflow name whose completion (with nothing pending) settles pr-ci-wait; unset uses the quiet-window rule. | `bin/pr-ci-wait` | user + project |
 | `SYG_CI_AUTOMERGE_JOB` | unset | Automerge job name in the review workflow run checked by pr-ci-wait: if skipped on a green, open, non-draft PR authored by the authenticated gh user, reports CI_GATE_AUTOMERGE_SKIPPED; unset or empty disables the check. | `bin/pr-ci-wait` | user + project |
 | `SYG_CI_REVIEW` | auto-detected: the workflow named Claude Code Review if one exists, otherwise no review check | Review workflow name that must complete before pr-ci-wait releases; set empty to disable. | `bin/pr-ci-wait` | user + project |
@@ -232,7 +222,6 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_PR_BODY_EXTRA_COMMANDS` | unset | Extended regex of extra command families treated like gh pr create/edit by pr-body-ref-gate. | `hooks/pr-body-ref-gate.sh` | user + project |
 | `SYG_PR_BODY_RULE_REF` | unset | Optional project rule citation printed in pr-body-ref-gate block banners. | `hooks/pr-body-ref-gate.sh` | user + project |
 | `SYG_PR_BODY_TASK_PATHS` | `tracker/tasks tracker/archive/tasks` | Whitespace-separated repo paths searched on SYG_PR_BODY_BASE_REF for TASK-N references in pr-body-ref-gate. | `hooks/pr-body-ref-gate.sh` | user only |
-| `SYG_PR_MONITOR_GH_TIMEOUT` | `2` | Seconds pr-monitor-reminder waits on its gh pr list lookup before skipping the reminder (a positive integer; anything else means 2). | `hooks/pr-monitor-reminder.sh` | user + project |
 | `SYG_PR_OPEN_UPSTREAM_CHECK` | `1` | Set to 0 to skip pr-open's upstream-submission-guard --check preflight; the default judges the publish target first (PASS proceeds; BLOCK or UNKNOWN exits before gh runs). | `bin/pr-open` | user + project |
 
 ## worktrees
@@ -241,11 +230,9 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | --- | --- | --- | --- | --- |
 | `SYG_GATE_LOCK_CLASS` | `heavy` | Lock class for gate-lock: heavy queues on the main gate lock; light (requires SYG_GATE_LOCK_PEAK_MB, else runs as heavy) queues on the light lock and waits for floor + peak MB. Unset before the child runs. | `bin/gate-lock`, `bin/shellcheck-gate` | user only |
 | `SYG_GATE_LOCK_FILE` | `/tmp/gate.lock` | Lock file gate-lock holds: heavy suites one at a time; light gates on .light.lock after memory wait. Default is shared /tmp: another user can hold it (and read its holder record) on a multi-user host; set a private path. | `bin/gate-lock`, `bin/gate-sandbox`, `bin/long-job` | user only |
-| `SYG_GATE_LOCK_HOLD_CAP_S` | `3600` | Hold-time warning cap in seconds for gate-lock (0 disables): when a verified or unverified holder record is at or past this age, waiter reports append a past-the-hold-cap warning (never signals or breaks the lock). | `bin/gate-lock` | user only |
 | `SYG_GATE_LOCK_LABEL` | unset | Optional label gate-lock writes into the holder record so waiters see a caller name (for example shellcheck-gate or long-job NAME) instead of the raw command name. Unset before the child runs. | `bin/gate-lock`, `bin/long-job`, `bin/shellcheck-gate` | user + project |
 | `SYG_GATE_LOCK_MEM_WAIT_S` | `900` | Maximum seconds a light gate-lock run waits for MemAvailable >= SYG_MEM_GATE_MIN_MB + SYG_GATE_LOCK_PEAK_MB after acquiring the light lock before exiting 125 (0 waits forever). | `bin/gate-lock` | user only |
 | `SYG_GATE_LOCK_PEAK_MB` | unset | Measured peak RSS in MB of a light gate-lock command: required for SYG_GATE_LOCK_CLASS=light (without a non-negative integer it runs as heavy) and added to SYG_MEM_GATE_MIN_MB for the memory bar. Unset before the child. | `bin/gate-lock`, `bin/shellcheck-gate` | user only |
-| `SYG_GATE_LOCK_REPORT_S` | `300` | Seconds between periodic still-waiting holder reports on stderr while gate-lock waits for a busy lock (0 disables periodic lines; the initial holder line still prints). | `bin/gate-lock` | user only |
 | `SYG_GATE_SANDBOX_ENV` | unset | Space-separated variable names gate-sandbox passes into the sandbox's otherwise cleared environment. Each must be a variable name, or the launch refuses with 125. | `bin/gate-sandbox`, `bin/worker-sandbox` | user only |
 | `SYG_GATE_SANDBOX_PATH` | the caller's PATH | PATH inside gate-sandbox. | `bin/gate-sandbox`, `bin/worker-sandbox` | user only |
 | `SYG_GATE_SANDBOX_REPO` | unset | Main checkout top directory CWD's tree belongs to; when set, gate-sandbox runs worker-tree-check --repo on CWD before its first host git call; worker-sandbox inherits it when its own knob is unset. | `bin/gate-sandbox`, `bin/worker-sandbox` | user only |
@@ -306,10 +293,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_KEYS_LEGACY_FILE` | unset | Optional read-only plaintext NAME=value fallback file consulted by keys get after the encrypted store. | `bin/keys` | user only |
 | `SYG_KEYS_LOCK_WAIT_S` | `15` | Seconds keys waits for the store lock or the TPM lock before failing (finite number >= 0). | `bin/keys`, `bin/zai-usage` | user + project |
 | `SYG_KEYS_NAME` | `keys` | Credential --name passed to systemd-creds when encrypting and decrypting the key store. | `bin/keys`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
-| `SYG_KEYS_RETRY_S` | `1` | Seconds keys waits before its one retry of a systemd-creds call that failed fast with the generic io.systemd.System error (finite number >= 0). | `bin/keys` | user + project |
-| `SYG_KEYS_STALL_S` | `300` | Seconds a systemd-creds timeout marker keeps later keys calls failing fast instead of touching the TPM (finite number >= 0). | `bin/keys` | user + project |
 | `SYG_KEYS_STORE` | `${XDG_DATA_HOME:-~/.local/share}/keys/keys.cred` | Path to the encrypted systemd-creds key store file used by keys. | `bin/keys` | user only |
-| `SYG_KEYS_TIMEOUT_S` | `20` | Seconds one systemd-creds call in keys may take before it is killed (finite number >= 0; an invalid value is a usage error). | `bin/keys`, `bin/zai-usage` | user + project |
 | `SYG_KEYS_WITH_KEY` | `host+tpm2` | Value passed to systemd-creds encrypt --with-key= in keys (for example host on a machine without a TPM). | `bin/keys`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
 | `SYG_LOAD_GATE_1M` | 2x the CPU count | 1-minute load average ceiling for load-gate --ok/--wait; a decimal. | `bin/load-gate`, `bin/long-job` | user only |
 | `SYG_LOAD_GATE_5M` | 2.5x the CPU count | 5-minute load average ceiling for load-gate --ok/--wait; a decimal. | `bin/load-gate`, `bin/long-job` | user only |
@@ -318,7 +302,6 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_LONG_JOB_UNIT_PREFIX` | `long-job` | Prefix of the transient systemd user unit long-job starts (PREFIX-NAME.service); must start with a letter or digit and hold only letters, digits, '.', '_' and '-'. | `bin/long-job` | user only |
 | `SYG_MAX_PARALLEL` | unset | Host cap on parallel jobs, applied by resource-profile on top of any profile. | `bin/resource-profile` | user only |
 | `SYG_MEM_GATE_MIN_MB` | `2048` | Default MemAvailable floor in MB for mem-gate --ok/--wait; an explicit MB argument wins. | `bin/gate-lock`, `bin/mem-gate` | user only |
-| `SYG_MEM_PRESSURE_MAX_BYTES` | `5242880` | Size in bytes past which mem-pressure-log rotates log.jsonl to log.jsonl.1 (one generation kept). | `bin/mem-pressure-log` | user only |
 | `SYG_MEM_PRESSURE_STATE_DIR` | `$HOME/.local/state/mem-pressure` | Directory holding mem-pressure-log's log.jsonl. | `bin/mem-pressure-log` | user only |
 | `SYG_MEM_WATCH_CGROUP_ROOT` | `/sys/fs/cgroup/user.slice` | Directory mem-watch searches, up to four levels deep, for this user's app.slice/memory.events oom_kill counter (user-<uid>.slice preferred; a root below the user slice also works; another uid's slice never). | `bin/mem-watch` | user only |
 | `SYG_RESOURCE_CPU_PSI_MAX` | `50` | CPU pressure (some avg60) at or above which SYG_RESOURCE_PROFILE=auto caps jobs at 1. | `bin/resource-profile` | user only |
@@ -355,6 +338,8 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | Name | Found in | Note |
 | --- | --- | --- |
 | `CLAUDE_USAGE_API_CREDIT` | `bin/claude-usage` | Test seam overriding the sibling api-credit binary path in claude-usage. |
+| `CLAUDE_USAGE_CMD_TIMEOUT` | `bin/claude-usage` | Timeout in seconds (positive integer, at most 8 digits) for the claude-usage week-gate helpers (the three _CMD variables and the gates overlay); anything else keeps 5. |
+| `CLAUDE_USAGE_GATE_MAX_AGE` | `bin/claude-usage` | Maximum age in seconds (integer >= TTL) of the OAuth usage cache before claude-usage --ok fails with meter=cache. |
 | `CLAUDE_USAGE_ZAI_USAGE` | `bin/claude-usage` | Test seam overriding the sibling zai-usage binary path in claude-usage. |
 | `CONTEXT_AUDIT_MOUNTS` | `bin/context-audit` | Test seam overriding the mount table path read by context-audit to skip fuse.rclone mounts. |
 | `LINES_CHECK_CONTEXT_AUDIT` | `bin/lines-check` | Test seam overriding the context-audit binary path in lines-check. |
@@ -363,7 +348,12 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `OPENROUTER_CREDITS_URL` | `bin/statusline` | Test seam overriding the OpenRouter credits endpoint URL in statusline. |
 | `PRICE_TABLE_MODELS_URL` | `bin/price-table` | Test seam overriding the OpenRouter models endpoint URL for price-table --sync. |
 | `PR_CI_WAIT_FAKE_TICK_S` | `bin/pr-ci-wait` | Test seam advancing the quiet-window clock by a fixed number of seconds per poll instead of wall time in pr-ci-wait (0 uses wall time). |
+| `PR_CI_WAIT_GRACE_S` | `bin/pr-ci-wait` | Review-run grace window in seconds after CI settles before pr-ci-wait fails with CI_GATE_REVIEW_MISSING. |
+| `PR_CI_WAIT_HEARTBEAT_S` | `bin/pr-ci-wait` | Interval in seconds between progress heartbeat log lines while pr-ci-wait is polling. |
+| `PR_CI_WAIT_POLL_S` | `bin/pr-ci-wait` | Interval in seconds between workflow-run polls in pr-ci-wait. |
 | `PR_CI_WAIT_PRIME_TIMEOUT_S` | `bin/pr-ci-wait` | Probe seam: seconds pr-ci-wait lets the merge-gate priming child run before killing its process group. |
+| `PR_CI_WAIT_QUIET_S` | `bin/pr-ci-wait` | Quiet-window duration in seconds with an unchanged, all-completed run set required to settle pr-ci-wait when SYG_CI_ANCHOR is unset. |
+| `PR_CI_WAIT_SETTLE_S` | `bin/pr-ci-wait` | Pause in seconds after gh pr checks --watch finishes and before pr-ci-wait prints CI_COMPLETE (only when CI is releasable). |
 | `RAILWAY_OPS_CLI` | `bin/railway-ops` | Test seam overriding the railway CLI binary path in railway-ops. |
 | `RAILWAY_OPS_ENDPOINT` | `bin/railway-ops` | Test seam overriding the Railway GraphQL endpoint URL in railway-ops. |
 | `SECURITY_SWEEP_GH` | `bin/security-sweep` | Test seam overriding the gh binary path in security-sweep. |
@@ -384,7 +374,10 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_DRIVER_RETIRE_GH` | `bin/driver-retire` | Test seam: the gh binary driver-retire runs in the clone to list open pull requests. |
 | `SYG_EPG_BATCH` | `hooks/env-print-guard.sh` | Internal env variable enabling NDJSON batch verdict-record mode in env-print-guard.sh for probes and tooling. |
 | `SYG_EPG_CWD` | `hooks/env-print-guard.sh` | Internal env variable passing the payload cwd from env-print-guard.sh to its embedded Python helper. |
+| `SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT` | `bin/claude-usage` | Timeout in seconds (positive integer) for SYG_EXTRA_USAGE_BUDGET_CMD in claude-usage. |
+| `SYG_GATE_LOCK_HOLD_CAP_S` | `bin/gate-lock` | Hold-time warning cap in seconds for gate-lock (0 disables): when a verified or unverified holder record is at or past this age, waiter reports append a past-the-hold-cap warning (never signals or breaks the lock). |
 | `SYG_GATE_LOCK_MEM_POLL_S` | `bin/gate-lock` | Test seam overriding the memory-wait polling interval in seconds for a light gate-lock run. |
+| `SYG_GATE_LOCK_REPORT_S` | `bin/gate-lock` | Seconds between periodic still-waiting holder reports on stderr while gate-lock waits for a busy lock (0 disables periodic lines; the initial holder line still prints). |
 | `SYG_GATE_SANDBOX_PROFILE` | `bin/gate-sandbox`, `bin/worker-sandbox` | gate-sandbox profile: unset for a one-gate sandbox, worker for a whole headless worker (set by worker-sandbox). |
 | `SYG_GATE_SANDBOX_SCRATCH` | `bin/gate-sandbox`, `bin/worker-sandbox` | Worker profile only: host directory bound writable at ~/.claude inside the sandbox (required). |
 | `SYG_GATE_SANDBOX_TREE` | `bin/gate-sandbox`, `bin/worker-sandbox` | Worker profile only: rw or ro mount of the worktree. |
@@ -395,6 +388,9 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_HOOK` | `hooks/run.sh` | Internal variable holding the resolved hook script path inside run.sh. |
 | `SYG_HOOK_TIMEOUT_SECONDS` | `hooks/lib/private_terms.py`, `hooks/private-term-guard.sh`, `hooks/run.sh`, `hooks/session-url-gate.sh` | Set by run.sh event mode for each hook: its effective per-hook timeout in seconds (events.json timeout when set, else SYG_EVENT_HOOK_TIMEOUT); private-term-guard and session-url-gate bound checks below it. |
 | `SYG_KEYS_CREDS_CMD` | `bin/keys` | Test seam replacing the systemd-creds command in keys. |
+| `SYG_KEYS_RETRY_S` | `bin/keys` | Seconds keys waits before its one retry of a systemd-creds call that failed fast with the generic io.systemd.System error (finite number >= 0). |
+| `SYG_KEYS_STALL_S` | `bin/keys` | Seconds a systemd-creds timeout marker keeps later keys calls failing fast instead of touching the TPM (finite number >= 0). |
+| `SYG_KEYS_TIMEOUT_S` | `bin/keys`, `bin/zai-usage` | Seconds one systemd-creds call in keys may take before it is killed (finite number >= 0; an invalid value is a usage error). |
 | `SYG_LIB` | `hooks/run.sh` | Internal run.sh flag: 1 once lib/components.sh is sourced and defines syg_enabled, 0 if it cannot be loaded; set by the script, not read from the environment. |
 | `SYG_LIB_DIR` | `hooks/env-print-guard.sh`, `hooks/pr-merge-review-check.sh` | Internal env variable passing the hooks/lib directory path to embedded Python helpers. |
 | `SYG_LOAD_GATE_LOADAVG` | `bin/load-gate` | Test seam overriding the loadavg file load-gate reads. |
@@ -403,6 +399,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_LONG_JOB_LOAD_GATE` | `bin/long-job` | Test seam: the load-gate long-job run --heavy calls inside the unit (a path); empty skips the load wait, with a warning. |
 | `SYG_LONG_JOB_PARENT_CMD` | `bin/long-job` | Test seam giving long-job the parent shell's command text in place of /proc/PPID/cmdline; setting it (even empty) replaces the parent-command read and so disables long-job's own && refusal (for tests only). |
 | `SYG_MEM_GATE_MEMINFO` | `bin/gate-lock`, `bin/long-job`, `bin/mem-gate`, `bin/resource-profile` | Test seam overriding the meminfo file mem-gate and resource-profile read (long-job forwards it into the unit). |
+| `SYG_MEM_PRESSURE_MAX_BYTES` | `bin/mem-pressure-log` | Size in bytes past which mem-pressure-log rotates log.jsonl to log.jsonl.1 (one generation kept). |
 | `SYG_MEM_PRESSURE_MEMINFO` | `bin/mem-pressure-log` | Test seam overriding the meminfo file mem-pressure-log reads. |
 | `SYG_MEM_PRESSURE_PSI` | `bin/mem-pressure-log` | Test seam overriding the PSI memory file mem-pressure-log reads. |
 | `SYG_MEM_WATCH_MEMINFO` | `bin/mem-watch` | Test seam overriding the meminfo file mem-watch reads. |
@@ -411,6 +408,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_PLUGIN_MANIFEST` | `bin/statusline` | Test seam overriding the plugin.json path read by statusline for the SYG version segment. |
 | `SYG_PR_BODY_ACK_FILE` | `hooks/pr-body-ref-gate.sh` | Test seam overriding the path to pr-body-ref-gate's per-UTC-day claim-scan acknowledgement file. |
 | `SYG_PR_MERGE_LIB_DIR` | `hooks/pr-merge-review-check.sh` | Test seam overriding the hooks/lib directory passed to pr-merge-review-check's Python parser. |
+| `SYG_PR_MONITOR_GH_TIMEOUT` | `hooks/pr-monitor-reminder.sh` | Seconds pr-monitor-reminder waits on its gh pr list lookup before skipping the reminder (a positive integer; anything else means 2). |
 | `SYG_PR_MONITOR_SEEN_FILE` | `hooks/pr-monitor-reminder.sh` | Test seam overriding the deduplication state file for pr-monitor-reminder. |
 | `SYG_PY_CACHE_ARG` | `hooks/ask-command-echo-check.sh`, `hooks/ask-pretext-guard.sh`, `hooks/ask-pretext-reminder.sh`, `hooks/backlog-priority-guard.sh`, `hooks/blocking-question-channel-check.sh`, `hooks/broad-walk-guard.sh`, `hooks/cache-rm-redirect.sh`, `hooks/cwd-drift-guard.sh`, `hooks/env-print-guard.sh`, `hooks/grep-escaped-dollar-guard.sh`, `hooks/handback-live-task-gate.sh`, `hooks/handoff-pick-check.sh`, `hooks/launch-record.sh`, `hooks/lesson-claim-check.sh`, `hooks/lib/handback_tasks.py`, `hooks/lib/live_checkout.py`, `hooks/live-checkout-guard.sh`, `hooks/local-suite-guard.sh`, `hooks/long-job-chain-guard.sh`, `hooks/lossy-pipe-guard.sh`, `hooks/pr-body-ref-gate.sh`, `hooks/pr-merge-review-check.sh`, `hooks/pr-monitor-reminder.sh`, `hooks/private-term-guard.sh`, `hooks/promise-ledger-check.sh`, `hooks/publish-gate.sh`, `hooks/push-tree-guard.sh`, `hooks/python-heredoc-edit-guard.sh`, `hooks/recursive-rm-guard.sh`, `hooks/run.sh`, `hooks/session-url-gate.sh`, `hooks/temporal-marker-guard.sh`, `hooks/upstream-submission-guard.sh`, `hooks/worktree-branch-guard.sh` | Python flag run.sh exports (`-Xpycache_prefix=<dir>` or `-B`) for hooks' `python3 -I`, which ignores PYTHONPYCACHEPREFIX; unset on a direct run (hooks use `-B`; run-probes.sh sets a prefix); relative prefix gives `-B`. |
 | `SYG_RELAY_RULING_SHELL_TIMEOUT` | `bin/relay-ruling` | Test seam: seconds relay-ruling waits for its bash -lc command-word check before refusing (a non-positive or non-number value means 20). |
@@ -422,6 +420,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_SESSION_LOG_POOL_MIN_BYTES` | `bin/session-log` | Test seam and tuning: total input bytes below which session-log grep scans files in-process instead of in a fork pool. |
 | `SYG_STALLED_NOW` | `bin/session-stalled` | Test seam: ISO-8601 timestamp with a UTC offset that session-stalled uses as the current time; a value without an offset is a usage error. |
 | `SYG_STATE_DIR` | `hooks/context-block-gate.sh`, `hooks/context-size-reminder.sh`, `hooks/queued-message-receipt.sh`, `hooks/session-start.sh` | Test seam overriding the directory session-start prunes and the prompt hooks (queued-message-receipt, context-size-reminder, context-block-gate) write their per-session state into. |
+| `SYG_STATE_MAX_DAYS` | `hooks/dispatch-posture-gate.sh`, `hooks/session-start.sh` | Age in whole days after which session-start deletes stale prompt-hook state files in SYG_STATE_DIR. |
 | `SYG_SWEEP_FRAG` | `bin/removed-identifier-sweep` | Internal env variable passing one fragment to awk for regex validation inside removed-identifier-sweep. |
 | `SYG_SWEEP_VALID_FRAGMENTS` | `bin/removed-identifier-sweep` | Internal env variable exporting validated SYG_SWEEP_EXCLUDE_PATHS fragments to awk in removed-identifier-sweep. |
 | `SYG_USER_RULES_DIR` | `hooks/session-start.sh` | Test seam overriding the user rules directory checked by session-start against rules/core.md. |
@@ -435,3 +434,4 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `ZAI_SPEND_PEAK_UTC` | `bin/zai-usage` | Test seam overriding peak hours (interpreted in UTC+8) for local transcript weighting in zai-usage. |
 | `ZAI_SPEND_PROJECTS` | `bin/zai-usage` | Test seam overriding the transcript directory scanned by zai-usage in local fallback mode. |
 | `ZAI_SPEND_QUOTA_URL` | `bin/zai-usage` | Test seam overriding the z.ai quota API URL in zai-usage. |
+| `ZAI_USAGE_KEYS_KILL_S` | `bin/claude-usage`, `bin/zai-usage` | Kill timeout in seconds (positive finite number; an invalid value falls back to 30) for the keys get ZAI_AUTH_TOKEN subprocess in zai-usage. |
