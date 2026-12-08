@@ -1,7 +1,7 @@
 ---
 id: TASK-374
 title: 'Locale-independent case folding: ${x,,}/${x^^} and [A-Za-z] ranges misbehave under tr_TR (guards, config loader)'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-07T22:40:00Z'
 labels:
