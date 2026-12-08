@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/config-reference.probe.sh — hermetic probe for tests/config-reference.py
-# (6-field knobs.tsv schema with flags validation, Config column rendering, and
+# (6-field knobs.tsv schema with flags validation, the user-ceiling growth cap, Config column rendering, and
 # prose/table checks) and live check of plugins/seyag/config/knobs.tsv +
 # docs/config.md.
 
@@ -57,6 +57,7 @@ write_valid_tsv() {
   cat >"$TMP/plugins/seyag/config/knobs.tsv" <<'EOF'
 # Format: name<TAB>scope<TAB>group<TAB>default<TAB>description<TAB>flags
 # Rule: every env name the scan finds has exactly one row; regenerate docs/config.md after any edit.
+# user-ceiling: 7 (reason: fixture user rows)
 CLAUDE_PROJECTS_DIR	user	session	~/.claude/projects	Directory of per-project transcripts.	path
 CLAUDE_USAGE_ECHO	user	usage	75	Echo reserve percentage (1-99).	-
 SYG_ALPHA	user	guards	1	Controls alpha guard mode (0|1).	-
@@ -139,7 +140,9 @@ a10_gen() { # $1 = space-separated envonly names; the function also writes SYG_A
     for n in $1 SYG_ALLOW_PLAIN; do echo "x=\"\${$n:-}\""; done
   } >"$A10/plugins/seyag/hooks/allow.sh"
   { printf '# Format: name\tscope\tgroup\tdefault\tdescription\tflags\n'
-    for n in $1; do printf '%s\tuser\tguards\tunset\tBypass %s. Environment only (not config.toml).\tenvonly\n' "$n" "$n"; done
+    set -- $1 # one user row per envonly name, plus SYG_ALLOW_PLAIN
+    printf '# user-ceiling: %d (reason: fixture)\n' "$(($# + 1))"
+    for n in "$@"; do printf '%s\tuser\tguards\tunset\tBypass %s. Environment only (not config.toml).\tenvonly\n' "$n" "$n"; done
     printf 'SYG_ALLOW_PLAIN\tuser\tguards\tunset\tSettable bypass.\t-\n'
   } >"$A10/plugins/seyag/config/knobs.tsv"
   python3 "$SCRIPT" --root "$A10" --write 2>"$TMP/err.a10"
@@ -228,7 +231,7 @@ write_valid_tsv
 
 # (g) Bare $SYG_INDIA in a fixture file -> passes with a row, fails naming SYG_INDIA without it.
 echo 'echo "$SYG_INDIA"' >>"$TMP/plugins/seyag/hooks/sample.sh"
-printf 'SYG_INDIA\tuser\tguards\tunset\tBare variable reference.\t-\n' >>"$TMP/plugins/seyag/config/knobs.tsv"
+printf 'SYG_INDIA\tinternal\tguards\tunset\tBare variable reference.\t-\n' >>"$TMP/plugins/seyag/config/knobs.tsv"
 if ! python3 "$SCRIPT" --root "$TMP" --write 2>"$TMP/err.g.w"; then
   fail "(g) --write failed with bare \$SYG_INDIA row: $(cat "$TMP/err.g.w")"
 elif ! python3 "$SCRIPT" --root "$TMP" --check 2>"$TMP/err.g.c1"; then
@@ -251,7 +254,7 @@ fi
 
 # (h) awk ENVIRON["SYG_JULIET"] in a fixture file -> passes with a row, fails naming SYG_JULIET without it.
 echo 'awk '\''BEGIN { print ENVIRON["SYG_JULIET"] }'\''' >>"$TMP/plugins/seyag/hooks/sample.sh"
-printf 'SYG_JULIET\tuser\tguards\tunset\tAwk ENVIRON reference.\t-\n' >>"$TMP/plugins/seyag/config/knobs.tsv"
+printf 'SYG_JULIET\tinternal\tguards\tunset\tAwk ENVIRON reference.\t-\n' >>"$TMP/plugins/seyag/config/knobs.tsv"
 if ! python3 "$SCRIPT" --root "$TMP" --write 2>"$TMP/err.h.w"; then
   fail "(h) --write failed with SYG_JULIET row: $(cat "$TMP/err.h.w")"
 elif ! python3 "$SCRIPT" --root "$TMP" --check 2>"$TMP/err.h.c1"; then
@@ -341,7 +344,7 @@ elif grep -q 'SYG_LIMA read by' "$TMP/err.n1" && grep -q 'bin/non-utf8-bin is no
 else
   fail "(n) stderr did not name SYG_LIMA with its warning: $(cat "$TMP/err.n1")"
 fi
-printf 'SYG_LIMA\tuser\tmisc\tunset\tFixture row for a name in a non-UTF-8 file.\t-\n' >>"$TMP/plugins/seyag/config/knobs.tsv"
+printf 'SYG_LIMA\tinternal\tmisc\tunset\tFixture row for a name in a non-UTF-8 file.\t-\n' >>"$TMP/plugins/seyag/config/knobs.tsv"
 if python3 "$SCRIPT" --root "$TMP" --write 2>"$TMP/err.n2" && python3 "$SCRIPT" --root "$TMP" --check 2>"$TMP/err.n3"; then
   if grep -q 'bin/non-utf8-bin is not valid UTF-8' "$TMP/err.n3"; then
     ok "(n) with a knobs row for SYG_LIMA the check passes and the warning still prints"
@@ -468,6 +471,43 @@ for k in \
     fail "(x6) $k: expected command scope in knobs.tsv and absent from group table"
   fi
 done
+
+# (y) Growth cap: the scope=user row count must equal knobs.tsv's user-ceiling.
+KN="$TMP/plugins/seyag/config/knobs.tsv"
+y_case() { # $1 = id, $2 = description, $3 = ERE the stderr must match
+  if python3 "$SCRIPT" --root "$TMP" --check 2>"$TMP/err.$1"; then
+    fail "($1) --check passed despite $2"
+  elif grep -qE "$3" "$TMP/err.$1"; then
+    ok "($1) $2 fails --check"
+  else
+    fail "($1) stderr for $2 did not match /$3/: $(cat "$TMP/err.$1")"
+  fi
+  write_valid_tsv
+}
+echo 'echo "$SYG_MIKE"' >>"$TMP/plugins/seyag/hooks/sample.sh"
+printf 'SYG_MIKE\tuser\tguards\tunset\tAn eighth user row.\t-\n' >>"$KN"
+y_case y1 "an eighth user row over a ceiling of 7" 'has 8 scope=user rows, over its user-ceiling of 7: make the new name internal or command scope, or raise the ceiling'
+printf 'SYG_MIKE\tinternal\tguards\tunset\tAn internal row.\t-\n' >>"$KN"
+if python3 "$SCRIPT" --root "$TMP" --write 2>"$TMP/err.y2" && python3 "$SCRIPT" --root "$TMP" --check 2>>"$TMP/err.y2"; then
+  ok "(y2) a new internal row leaves the user count at the ceiling and passes"
+else
+  fail "(y2) a new internal row failed: $(cat "$TMP/err.y2")"
+fi
+write_valid_tsv
+sed -i '/SYG_MIKE/d' "$TMP/plugins/seyag/hooks/sample.sh"
+sed -i $'s/^SYG_ALPHA\tuser\t/SYG_ALPHA\tinternal\t/' "$KN"
+y_case y3 "a user row relabelled internal under a ceiling of 7" 'has 6 scope=user rows, under its user-ceiling of 7: lower the ceiling to 6'
+sed -i '/^# user-ceiling:/d' "$KN"
+y_case y4 "a missing user-ceiling line" "knobs.tsv has no '# user-ceiling: N \(reason: \.\.\.\)' line \(it has 7 scope=user rows\)"
+sed -i 's/^# user-ceiling: 7 (reason: fixture user rows)$/# user-ceiling: 7 (reason: )/' "$KN"
+y_case y5 "a user-ceiling line with an empty reason" 'knobs.tsv:[0-9]+ malformed user-ceiling line'
+sed -i 's/^# user-ceiling: 7 (reason: fixture user rows)$/# user-ceiling: seven (reason: words)/' "$KN"
+y_case y6 "a non-numeric user-ceiling" 'knobs.tsv:[0-9]+ malformed user-ceiling line'
+printf '# user-ceiling: 7 (reason: a second line)\n' >>"$KN"
+y_case y7 "a second user-ceiling line" 'knobs.tsv:[0-9]+ duplicate user-ceiling line'
+if ! python3 "$SCRIPT" --root "$TMP" --write 2>"$TMP/err.y.restore"; then
+  fail "(y) restoring docs/config.md with --write failed: $(cat "$TMP/err.y.restore")"
+fi
 
 # Live check against the repository root.
 if python3 "$SCRIPT" --root "$REPO_ROOT" --check 2>"$TMP/err.live"; then

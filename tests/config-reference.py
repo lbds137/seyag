@@ -79,6 +79,10 @@ VALID_FLAGS = ("-", "envonly", "path", "host", "envonly path")
 MAX_DESCRIPTION_LEN = 220
 # A knobs.tsv default with this prefix is plain prose: rendered unbackticked, prefix dropped.
 PROSE_PREFIX = "prose:"
+# knobs.tsv's growth cap: the number of scope=user rows must equal N, so a new user
+# setting raises N (with its reason) in the same diff and a removed one lowers it.
+CEILING_RE = re.compile(r"^# user-ceiling: (\d+) \(reason: (.*)\)$")
+CEILING_PREFIX = "# user-ceiling:"
 
 NAME_RE = re.compile(
     r"\b(?:"
@@ -160,8 +164,20 @@ def load_and_validate_knobs(
         errors.append(f"config-reference: cannot read {knobs_path}: {exc}")
         return rows, errors
 
+    ceiling: int | None = None
     for lineno, raw in enumerate(lines, start=1):
         stripped = raw.strip()
+        if stripped.startswith(CEILING_PREFIX):
+            match = CEILING_RE.match(stripped)
+            if not match or not match.group(2).strip():
+                errors.append(
+                    f"config-reference: knobs.tsv:{lineno} malformed user-ceiling line (expected '# user-ceiling: N (reason: why the cap is N)')"
+                )
+            elif ceiling is not None:
+                errors.append(f"config-reference: knobs.tsv:{lineno} duplicate user-ceiling line")
+            else:
+                ceiling = int(match.group(1))
+            continue
         if not stripped or stripped.startswith("#"):
             continue
         parts = raw.split("\t")
@@ -213,6 +229,21 @@ def load_and_validate_knobs(
             "description": description,
             "flags": flags,
         }
+
+    user_count = sum(1 for row in rows.values() if row["scope"] == "user")
+    if ceiling is None:
+        errors.append(
+            f"config-reference: knobs.tsv has no '# user-ceiling: N (reason: ...)' line (it has {user_count} scope=user rows)"
+        )
+    elif user_count > ceiling:
+        errors.append(
+            f"config-reference: knobs.tsv has {user_count} scope=user rows, over its user-ceiling of {ceiling}: "
+            "make the new name internal or command scope, or raise the ceiling in the same diff with a reason naming the row and why a user must set it"
+        )
+    elif user_count < ceiling:
+        errors.append(
+            f"config-reference: knobs.tsv has {user_count} scope=user rows, under its user-ceiling of {ceiling}: lower the ceiling to {user_count}"
+        )
 
     for name in sorted(scanned):
         if name not in rows:

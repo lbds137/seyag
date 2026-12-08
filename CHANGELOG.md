@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.297 - 2026-12-08
+
+### Tests
+- **config-reference:** a growth cap on user settings: `plugins/seyag/config/knobs.tsv` carries a `# user-ceiling: N (reason: ...)` line, and `tests/config-reference.py --check` fails unless the count of `scope=user` rows equals N. A new user setting raises N in the same diff with its reason, or takes internal or command scope instead; a removed one lowers N. The cap starts at 237 (TASK-369) (#644)
+
 ## 0.3.296 - 2026-12-08
 
 ### Breaking Changes
