@@ -217,6 +217,23 @@ check_root() {
       [ "$(tr ' ' '\n' <<<"$off_hooks" | sort)" = "$want_hooks" ] \
         || report "SYG_HEADLESS_OFF_HOOKS differs from the components.tsv hooks of: $off_comps"
     fi
+    # The resolver's opt-in fallback must equal the registry's @optin components, or a
+    # broken registry would switch an opt-in feature on (or a fixed one off). session-start's
+    # no-resolver stub names the same components.
+    local optin_fb want_optin stub
+    # shellcheck source=/dev/null
+    optin_fb=$(source "$lib" >/dev/null 2>&1 && printf '%s' "${SYG_OPTIN_FALLBACK-unset}")
+    want_optin=$(while IFS=$'\t' read -r kind a rest || [ -n "$kind" ]; do
+      a=${a%$'\r'}
+      [ "$kind" = @optin ] && tr ' ' '\n' <<<"$a"
+    done <"$tsv" | sed '/^$/d' | sort -u)
+    [ "$(tr ' ' '\n' <<<"$optin_fb" | sed '/^$/d' | sort -u)" = "$want_optin" ] \
+      || report "SYG_OPTIN_FALLBACK ($optin_fb) differs from the components.tsv @optin components"
+    stub=$(grep -E '^[[:space:]]*syg_enabled\(\) \{' "$hooks/session-start.sh" 2>/dev/null)
+    while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      grep -qF "!= $c ]" <<<"$stub" || report "session-start.sh no-resolver stub does not keep @optin component $c off"
+    done <<<"$want_optin"
   fi
   for f in "$root"/plugins/seyag/bin/*; do
     [ -f "$f" ] && [ -x "$f" ] || continue
@@ -367,6 +384,12 @@ expect tsv-unwired "components.tsv names publish-gate but events.json does not w
 
 mutant headless-drift; sed 's/ context-size-reminder"$/"/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/headless-drift/plugins/seyag/hooks/lib/components.sh"
 expect headless-drift "SYG_HEADLESS_OFF_HOOKS differs from the components.tsv hooks of: turn-shape context"
+
+mutant optin-fb-drift; sed 's/^SYG_OPTIN_FALLBACK="security"$/SYG_OPTIN_FALLBACK=""/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/optin-fb-drift/plugins/seyag/hooks/lib/components.sh"
+expect optin-fb-drift "SYG_OPTIN_FALLBACK () differs from the components.tsv @optin components"
+
+mutant optin-stub-on; sed 's/^  syg_enabled() { .*/  syg_enabled() { return 0; }/' "$REPO/plugins/seyag/hooks/session-start.sh" > "$TMP/optin-stub-on/plugins/seyag/hooks/session-start.sh"
+expect optin-stub-on "session-start.sh no-resolver stub does not keep @optin component security off"
 
 mutant headless-moved; sed 's/^turn-end-shape-gate\tturn-shape/turn-end-shape-gate\tguards-shell/' "$REPO/plugins/seyag/hooks/components.tsv" > "$TMP/headless-moved/plugins/seyag/hooks/components.tsv"
 expect headless-moved "SYG_HEADLESS_OFF_HOOKS differs from the components.tsv hooks of: turn-shape context"
