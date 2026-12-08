@@ -399,7 +399,7 @@ run "superseded zero-job failure ignored, releases" 0 \
   && pass "superseded zero-job failure: no jobs lookup spent on it" \
   || fail "superseded zero-job failure: no jobs lookup spent on it ($(cat "$JL"))"
 
-# --- 7c. a run stuck queued with no jobs warns once per run, keeps waiting ---
+# --- 7n. a run stuck queued with no jobs warns once per run, keeps waiting ---
 STUCK_QUEUED='{"id":20,"name":"CodeQL","status":"queued","conclusion":null,"run_attempt":1,"created_at":"2020-01-01T00:00:00Z"}'
 D=$(seq_dir stuck-queued "[$DONE_CI,$STUCK_QUEUED]")
 run "stuck queued run warns, gate keeps waiting to timeout" 1 \
