@@ -3,8 +3,8 @@
 # approval.
 #
 # The File Deletion Protocol (global CLAUDE.md: list what goes, check gitignored, wait for the
-# owner's yes; never `rm -rf` without approval) was prose only, and prose did not hold: 119 recursive rm
-# commands in 7 days of session logs, drivers and workers alike, in every project.
+# owner's yes; never `rm -rf` without approval) was prose only, and prose did not hold: 119
+# recursive rm commands in 7 days of session logs, drivers and workers alike, in every project.
 #
 # Blocks (exit 2) a Bash command in which any simple command
 #   - runs `rm` with a recursive flag: a short cluster holding r or R (-r, -rf, -fr, -Rf, -rvf)

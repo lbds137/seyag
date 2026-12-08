@@ -117,8 +117,9 @@ GUARD_CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || echo
 [ -z "$GUARD_CMD" ] && exit 0
 
 # Anchored to a statement position (start of string, or after whitespace,
-# `;`, `&`, `|`), with an optional `export ` before the name, and followed by
-# whitespace, `;`, `&`, `|` or end of string — a quote- or punctuation-adjacent
+# `;`, `&`, `|`; an `export ` prefix is covered by that anchor, matching the
+# space after `export`), and followed by whitespace, `;`, `&`, `|` or end of
+# string — a quote- or punctuation-adjacent
 # mention of the literal cannot bypass. (TASK-330: the statement forms a shell
 # session naturally writes — `VAR=1;` / `export VAR=1;` — were still blocked.)
 # A prose mention with whitespace on both sides still can, as does a string
@@ -128,7 +129,7 @@ GUARD_CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || echo
 # that false-blocks deliberate bypasses carrying other prefixes (env, then,
 # subshells, bare multi-line statements) — a trade this gate declines; it
 # narrows rather than closes.
-BYPASS_RE='(^|[[:space:];&|])(export[[:space:]]+)?(SYG|TZUROT)_ALLOW_HEREDOC_EDIT=1($|[[:space:];&|])'
+BYPASS_RE='(^|[[:space:];&|])(SYG|TZUROT)_ALLOW_HEREDOC_EDIT=1($|[[:space:];&|])'
 if [[ "$GUARD_CMD" =~ $BYPASS_RE ]]; then
   exit 0
 fi
