@@ -5,7 +5,7 @@
 # "--inner=$$" checked against $PPID), so chunks cap cross-file accumulation rather than holding
 # every file in one invocation (a single large script still sets its own RSS),
 # sourced files across chunk boundaries are followed (-x), and shellcheck does not queue behind
-# heavy test suites. Run root: ROOT when set (must contain tests/shell-files.sh), else the caller's
+# heavy test suites. Run root: SYG_SHELLCHECK_ROOT when set (must contain tests/shell-files.sh), else the caller's
 # git toplevel when it has tests/shell-files.sh, else this script's own repo; the pipeline cds to
 # the run root so the enumerator's relative paths resolve.
 # Knobs: SYG_SHELLCHECK_CHUNK (default 20), SYG_SHELLCHECK_BIN (default shellcheck, uvx fallback),
@@ -103,12 +103,12 @@ else
   exec "$gl" bash "$0" "--inner=$$" "$@"
 fi
 
-if [ -n "${ROOT:-}" ]; then
-  if [ ! -f "$ROOT/tests/shell-files.sh" ]; then
-    echo "shellcheck-gate: ROOT is set but '$ROOT/tests/shell-files.sh' does not exist" >&2
+if [ -n "${SYG_SHELLCHECK_ROOT:-}" ]; then
+  if [ ! -f "$SYG_SHELLCHECK_ROOT/tests/shell-files.sh" ]; then
+    echo "shellcheck-gate: SYG_SHELLCHECK_ROOT is set but '$SYG_SHELLCHECK_ROOT/tests/shell-files.sh' does not exist" >&2
     exit 125
   fi
-  root=$ROOT
+  root=$SYG_SHELLCHECK_ROOT
 elif top=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ]; then
   if [ -f "$top/tests/shell-files.sh" ]; then
     root=$top

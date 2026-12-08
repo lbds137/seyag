@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Probe for plugins/seyag/bin/shellcheck-gate: usage and exit codes, missing binary error,
-# sequential chunking via xargs over tests/shell-files.sh (with ROOT passthrough), -x and flag
+# sequential chunking via xargs over tests/shell-files.sh (with a SYG_SHELLCHECK_ROOT run root), -x and flag
 # passthrough (including a source/sourcer pair split across chunks with SYG_SHELLCHECK_CHUNK=1),
 # exit-code mapping (123 -> 1), gate-lock light-lock serialization (running while the heavy lock
 # is held, with label=shellcheck-gate), empty file list, and clean env -i execution.
@@ -106,10 +106,10 @@ out=$(PATH="$t/minbin" SYG_SHELLCHECK_BIN="$t/definitely-missing" "$SG" -S warni
 
 # (3) chunking: 7 fixture files, SYG_SHELLCHECK_CHUNK=3 -> 3 invocations with arg counts 3, 3, 1
 log3="$t/case3.log"
-ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=3 STUB_LOG="$log3" \
+SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=3 STUB_LOG="$log3" \
   "$SG" -S warning --fstub-marker
 rc=$?
-mapfile -t lines3 <"$log3" 2>/dev/null
+lines3=(); mapfile -t lines3 <"$log3" 2>/dev/null
 if [ "$rc" = 0 ] && [ "${#lines3[@]}" = 3 ] \
   && [[ ${lines3[0]} == "nargs=3 args="* ]] \
   && [[ ${lines3[1]} == "nargs=3 args="* ]] \
@@ -131,11 +131,11 @@ fi
 
 # (5) exit propagation: stub exits 1 on marked file -> runner exits 1 (123->1 mapping); clean stub -> 0
 log5a="$t/case5a.log"
-ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=3 STUB_LOG="$log5a" STUB_FAIL_ON=tool05 \
+SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=3 STUB_LOG="$log5a" STUB_FAIL_ON=tool05 \
   "$SG" -S warning
 rc_fail=$?
 log5b="$t/case5b.log"
-ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=3 STUB_LOG="$log5b" \
+SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=3 STUB_LOG="$log5b" \
   "$SG" -S warning
 rc_clean=$?
 if [ "$rc_fail" = 1 ] && [ "$rc_clean" = 0 ]; then
@@ -152,7 +152,7 @@ mkfifo "$t/release"
 ( exec 8>>"$lock6_light"; flock 8; : >"$t/held"; read -r _ <"$t/release" ) &
 holder=$!; bg+=("$holder")
 if wait_for exists "$t/held"; then
-  SYG_GATE_LOCK_FILE="$lock6" ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=3 \
+  SYG_GATE_LOCK_FILE="$lock6" SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=3 \
     STUB_LOG="$log6" STUB_FAIL_ON=tool02 "$SG" -S warning 2>"$t/lock6.err" &
   sg_pid=$!; bg+=("$sg_pid")
   waited=0
@@ -174,7 +174,7 @@ fi
 
 # (7) empty file list: fixture enumerator prints nothing -> exit 0, stub never invoked
 log7="$t/case7.log"
-ROOT="$t/fx-empty" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=3 STUB_LOG="$log7" \
+SYG_SHELLCHECK_ROOT="$t/fx-empty" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=3 STUB_LOG="$log7" \
   "$SG" -S warning
 rc7=$?
 if [ "$rc7" = 0 ] && [ ! -e "$log7" ]; then
@@ -185,10 +185,10 @@ fi
 
 # (8) env -i with minimal PATH: bin defaults do not depend on inherited env beyond PATH/HOME
 log8="$t/case8.log"
-env -i PATH="$t/minbin" HOME="$t" ROOT="$t/fx" SYG_GATE_LOCK_FILE="$t/envi.lock" SYG_MEM_GATE_MIN_MB=0 \
+env -i PATH="$t/minbin" HOME="$t" SYG_SHELLCHECK_ROOT="$t/fx" SYG_GATE_LOCK_FILE="$t/envi.lock" SYG_MEM_GATE_MIN_MB=0 \
   SYG_SHELLCHECK_PEAK_MB=0 SYG_SHELLCHECK_BIN="$STUB" STUB_LOG="$log8" "$SG" -S warning
 rc8=$?
-mapfile -t lines8 <"$log8" 2>/dev/null
+lines8=(); mapfile -t lines8 <"$log8" 2>/dev/null
 if [ "$rc8" = 0 ] && [ "${#lines8[@]}" = 1 ] && [[ ${lines8[0]} == "nargs=7 args=-x -S warning "* ]]; then
   ok "env -i with minimal PATH: default chunk=20 ran 7 fixture files in 1 invocation, exit 0"
 else
@@ -203,28 +203,28 @@ printf '%s\n' '$t/fx/plugins/seyag/bin/tool01' '$t/fx/plugins/seyag/bin/tool02'
 exit 1
 EOF
 log9="$t/case9.log"
-out=$(ROOT="$t/fxfail" SYG_SHELLCHECK_BIN="$STUB" STUB_LOG="$log9" "$SG" -S warning 2>&1 >/dev/null); rc=$?
+out=$(SYG_SHELLCHECK_ROOT="$t/fxfail" SYG_SHELLCHECK_BIN="$STUB" STUB_LOG="$log9" "$SG" -S warning 2>&1 >/dev/null); rc=$?
 if [ "$rc" = 125 ] && [[ $out == *"file enumeration failed (exit 1)"* ]] && [ ! -e "$log9" ]; then
   ok "failing enumerator: exit 125 with 'file enumeration failed' message, stub never invoked"
 else
   bad "failing enumerator (rc=$rc out=$out log=$([ -e "$log9" ] && echo present || echo absent))"
 fi
 
-# (10) ROOT set but no enumerator under it: no silent repo-enumerator fallback
+# (10) SYG_SHELLCHECK_ROOT set but no enumerator under it: no silent repo-enumerator fallback
 mkdir -p "$t/fx2"
 log10="$t/case10.log"
-out=$(ROOT="$t/fx2" SYG_SHELLCHECK_BIN="$STUB" STUB_LOG="$log10" "$SG" -S warning 2>&1 >/dev/null); rc=$?
-if [ "$rc" = 125 ] && [[ $out == *"ROOT is set but"* ]] && [ ! -e "$log10" ]; then
-  ok "ROOT without tests/shell-files.sh: exit 125, no repo-enumerator fallback, stub never invoked"
+out=$(SYG_SHELLCHECK_ROOT="$t/fx2" SYG_SHELLCHECK_BIN="$STUB" STUB_LOG="$log10" "$SG" -S warning 2>&1 >/dev/null); rc=$?
+if [ "$rc" = 125 ] && [[ $out == *"SYG_SHELLCHECK_ROOT is set but"* ]] && [ ! -e "$log10" ]; then
+  ok "SYG_SHELLCHECK_ROOT without tests/shell-files.sh: exit 125, no repo-enumerator fallback, stub never invoked"
 else
-  bad "ROOT without enumerator (rc=$rc out=$out log=$([ -e "$log10" ] && echo present || echo absent))"
+  bad "SYG_SHELLCHECK_ROOT without enumerator (rc=$rc out=$out log=$([ -e "$log10" ] && echo present || echo absent))"
 fi
 
 # (11) bare name: a stub named shellcheck on PATH (no SYG_SHELLCHECK_BIN) is resolved via command -v
 log11="$t/case11.log"
 lines11=()
 cp "$STUB" "$t/minbin/shellcheck"
-PATH="$t/minbin" ROOT="$t/fx" STUB_LOG="$log11" "$SG" -S warning >/dev/null 2>&1; rc=$?
+PATH="$t/minbin" SYG_SHELLCHECK_ROOT="$t/fx" STUB_LOG="$log11" "$SG" -S warning >/dev/null 2>&1; rc=$?
 mapfile -t lines11 <"$log11" 2>/dev/null
 if [ "$rc" = 0 ] && [ "${#lines11[@]}" = 1 ] && [[ ${lines11[0]} == "nargs=7 args=-x -S warning "* ]]; then
   ok "bare name: shellcheck on PATH resolved via command -v and ran (7 files, exit 0)"
@@ -260,7 +260,7 @@ chmod +x "$SSTUB"
 mark="$t/case13.marks"
 lock13="$t/case13.lock"
 rm -f "$mark"
-SLOW_LOG="$mark" ROOT="$t/sigfx" SYG_SHELLCHECK_BIN="$SSTUB" SYG_SHELLCHECK_CHUNK=1 \
+SLOW_LOG="$mark" SYG_SHELLCHECK_ROOT="$t/sigfx" SYG_SHELLCHECK_BIN="$SSTUB" SYG_SHELLCHECK_CHUNK=1 \
   SYG_GATE_LOCK_FILE="$lock13" "$SG" -S warning >/dev/null 2>"$t/case13.err" &
 sg13=$!; bg+=("$sg13")
 dead() { local s; s=$(ps -o stat= -p "$1" 2>/dev/null); [ -z "$s" ] || [[ $s == Z* ]]; }
@@ -298,7 +298,7 @@ cat >"$t/kfx/tests/shell-files.sh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' '$t/kfx/files/ok1' '$t/kfx/files/killed'
 EOF
-ROOT="$t/kfx" SYG_SHELLCHECK_BIN="$KSTUB" SYG_SHELLCHECK_CHUNK=1 SYG_GATE_LOCK_FILE="$t/case14.lock" \
+SYG_SHELLCHECK_ROOT="$t/kfx" SYG_SHELLCHECK_BIN="$KSTUB" SYG_SHELLCHECK_CHUNK=1 SYG_GATE_LOCK_FILE="$t/case14.lock" \
   "$SG" -S warning >/dev/null 2>&1
 rc14=$?
 if [ "$rc14" = 1 ]; then
@@ -307,7 +307,7 @@ else
   bad "invocation killed by signal (rc=$rc14)"
 fi
 
-# (15) caller git toplevel run-root: from a subdir with no ROOT, enumerates and runs in toplevel so relative paths resolve
+# (15) caller git toplevel run-root: from a subdir with no SYG_SHELLCHECK_ROOT, enumerates and runs in toplevel so relative paths resolve
 mkdir -p "$t/fxgit/tests" "$t/fxgit/plugins/seyag/bin" "$t/fxgit/sub"
 git -C "$t/fxgit" init -q
 printf "printf '%%s\\n' plugins/seyag/bin/tool0{1..7}\n" >"$t/fxgit/tests/shell-files.sh"
@@ -317,11 +317,21 @@ log15="$t/case15.log"
 rc15=$?
 exp15="nargs=7 args=-x -S warning"
 for i in 1 2 3 4 5 6 7; do exp15+=" $t/fxgit/plugins/seyag/bin/tool0$i"; done
-mapfile -t lines15 <"$log15" 2>/dev/null
+lines15=(); mapfile -t lines15 <"$log15" 2>/dev/null
 if [ "$rc15" = 0 ] && [ "${#lines15[@]}" = 1 ] && [ "${lines15[0]}" = "$exp15" ]; then
-  ok "git toplevel run-root: from subdir without ROOT, enumerated and ran in git toplevel (7 relative paths resolved to absolute fixture paths)"
+  ok "git toplevel run-root: from subdir without SYG_SHELLCHECK_ROOT, enumerated and ran in git toplevel (7 relative paths resolved to absolute fixture paths)"
 else
   bad "git toplevel run-root (rc=$rc15 lines=${#lines15[@]} got='${lines15[0]:-}' want='$exp15')"
+fi
+# (15b) a generic ROOT in the caller's environment is not a run-root override
+log15b="$t/case15b.log"
+( cd "$t/fxgit/sub" && ROOT="$t/fx2" PATH="$t/minbin" SYG_SHELLCHECK_BIN="$STUB" STUB_LOG="$log15b" "$SG" -S warning )
+rc15b=$?
+lines15b=(); mapfile -t lines15b <"$log15b" 2>/dev/null
+if [ "$rc15b" = 0 ] && [ "${#lines15b[@]}" = 1 ] && [ "${lines15b[0]}" = "$exp15" ]; then
+  ok "stray ROOT ignored: run root stays the caller's git toplevel"
+else
+  bad "stray ROOT (rc=$rc15b lines=${#lines15b[@]} got='${lines15b[0]:-}' want='$exp15')"
 fi
 
 # (16) exported SYG_SHELLCHECK_GATE_INNER=1 in the environment must not bypass gate-lock
@@ -332,7 +342,7 @@ mkfifo "$t/release16"
 ( exec 8>>"$lock16_light"; flock 8; : >"$t/held16"; read -r _ <"$t/release16" ) &
 holder16=$!; bg+=("$holder16")
 if wait_for exists "$t/held16"; then
-  SYG_SHELLCHECK_GATE_INNER=1 SYG_GATE_LOCK_FILE="$lock16" ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" \
+  SYG_SHELLCHECK_GATE_INNER=1 SYG_GATE_LOCK_FILE="$lock16" SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" \
     SYG_SHELLCHECK_CHUNK=3 STUB_LOG="$log16" STUB_FAIL_ON=tool02 "$SG" -S warning 2>"$t/lock16.err" &
   sg16=$!; bg+=("$sg16")
   waited16=0
@@ -371,16 +381,16 @@ cat >"$t/srcfx/tests/shell-files.sh" <<'EOF'
 printf '%s\n' lib.sh sourcer.sh
 EOF
 log17="$t/case17.log"
-ROOT="$t/srcfx" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=1 STUB_LOG="$log17" \
+SYG_SHELLCHECK_ROOT="$t/srcfx" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=1 STUB_LOG="$log17" \
   "$SG" -S warning
 rc17_stub=$?
-mapfile -t lines17 <"$log17" 2>/dev/null
+lines17=(); mapfile -t lines17 <"$log17" 2>/dev/null
 real_sc_ok=1
 # Real shellcheck: a runnable binary, else uvx from its local cache only (UV_OFFLINE: an offline
 # sandbox with no cached shellcheck-py skips this half instead of failing on the network).
 if { command -v shellcheck >/dev/null 2>&1 && shellcheck --version >/dev/null 2>&1; } \
   || { command -v uvx >/dev/null 2>&1 && UV_OFFLINE=1 uvx --from shellcheck-py shellcheck --version >/dev/null 2>&1; }; then
-  out17=$(UV_OFFLINE=1 ROOT="$t/srcfx" SYG_SHELLCHECK_CHUNK=1 "$SG" -S warning 2>&1)
+  out17=$(UV_OFFLINE=1 SYG_SHELLCHECK_ROOT="$t/srcfx" SYG_SHELLCHECK_CHUNK=1 "$SG" -S warning 2>&1)
   [ $? = 0 ] && [ -z "$out17" ] || real_sc_ok=0
 fi
 if [ "$rc17_stub" = 0 ] && [ "${#lines17[@]}" = 2 ] \
@@ -409,7 +419,7 @@ exit 0
 EOF
   chmod +x "$LSTUB"
   LOCK18_LIGHT="$t/case18.light.lock" LOCK18_REC="$t/case18.rec" LOCK18_DONE="$t/case18.done" \
-    SYG_GATE_LOCK_FILE="$lock18" ROOT="$t/fx" SYG_SHELLCHECK_BIN="$LSTUB" \
+    SYG_GATE_LOCK_FILE="$lock18" SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$LSTUB" \
     "$SG" -S warning 2>"$t/case18.err" &
   sg18=$!; bg+=("$sg18")
   ran18=0
@@ -420,7 +430,7 @@ EOF
   # Default peak 981 + floor 2048 = 3029 MB; at 3028 MB (3100672 kB) it waits and names floor 2048 + peak 981
   printf 'MemTotal: 8388608 kB\nMemAvailable: 3100672 kB\n' >"$t/meminfo-18"
   out18_peak=$(SYG_GATE_LOCK_FILE="$lock18" SYG_MEM_GATE_MEMINFO="$t/meminfo-18" SYG_MEM_GATE_MIN_MB=2048 \
-    SYG_SHELLCHECK_PEAK_MB='' SYG_GATE_LOCK_MEM_WAIT_S=1 SYG_GATE_LOCK_MEM_POLL_S=1 ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" \
+    SYG_SHELLCHECK_PEAK_MB='' SYG_GATE_LOCK_MEM_WAIT_S=1 SYG_GATE_LOCK_MEM_POLL_S=1 SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" \
     "$SG" -S warning 2>&1)
   rc18_peak=$?
   if [ "$ran18" = 1 ] && [ "$rc18" = 0 ] && [ ! -s "$t/case18.err" ] \
@@ -450,10 +460,10 @@ exit 0
 EOF
 chmod +x "$CFG_SC"
 printf 'syg_shellcheck_bin = "%s"\n' "$CFG_SC" >"$t/cfg-xdg2/seyag/config.toml"
-cfg_bin_out=$(env -u SYG_CONFIG -u SYG_SHELLCHECK_BIN XDG_CONFIG_HOME="$t/cfg-xdg2" CLAUDE_PROJECT_DIR="$t/cfg-proj" ROOT="$t/fx" "$SG" -S warning 2>&1); cfg_bin_rc=$?
+cfg_bin_out=$(env -u SYG_CONFIG -u SYG_SHELLCHECK_BIN XDG_CONFIG_HOME="$t/cfg-xdg2" CLAUDE_PROJECT_DIR="$t/cfg-proj" SYG_SHELLCHECK_ROOT="$t/fx" "$SG" -S warning 2>&1); cfg_bin_rc=$?
 cfg_bin_ran=0; [ -e "$t/cfg-sc-ran" ] && cfg_bin_ran=1
 rm -f "$t/cfg-sc-ran"
-cfg_proj_out=$(env -u SYG_CONFIG -u SYG_SHELLCHECK_CHUNK -u SYG_SHELLCHECK_BIN XDG_CONFIG_HOME="$t/cfg-xdg2" CLAUDE_PROJECT_DIR="$t/cfg-bad-proj" ROOT="$t/fx" "$SG" -S warning 2>&1); cfg_proj_rc=$?
+cfg_proj_out=$(env -u SYG_CONFIG -u SYG_SHELLCHECK_CHUNK -u SYG_SHELLCHECK_BIN XDG_CONFIG_HOME="$t/cfg-xdg2" CLAUDE_PROJECT_DIR="$t/cfg-bad-proj" SYG_SHELLCHECK_ROOT="$t/fx" "$SG" -S warning 2>&1); cfg_proj_rc=$?
 if [ "$cfg_bad_rc" = 125 ] && [[ $cfg_bad_out == *SYG_SHELLCHECK_CHUNK* ]] \
   && [ "$cfg_bin_rc" = 0 ] && [ "$cfg_bin_ran" = 1 ] \
   && [ "$cfg_proj_rc" = 0 ] && [ -e "$t/cfg-sc-ran" ] && [[ $cfg_proj_out == *"host knob"* ]]; then
@@ -477,12 +487,12 @@ syg_shellcheck_bin = "$CFG_SC_NL"
 EOF
 rm -f "$t/cfg-nl.out"
 env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_SHELLCHECK_BIN \
-  XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" ROOT="$t/fx" \
+  XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" SYG_SHELLCHECK_ROOT="$t/fx" \
   "$SG" -S warning >/dev/null 2>&1; nl_rc=$?
 nl_out=$(cat "$t/cfg-nl.out" 2>/dev/null)
 rm -f "$t/cfg-nl.out"
 env -u SYG_CONFIG -u SYG_SHELLCHECK_BIN SYG_ROLE_DIR=/tmp/caller-role \
-  XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" ROOT="$t/fx" \
+  XDG_CONFIG_HOME="$t/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$t/cfg-nl-proj" SYG_SHELLCHECK_ROOT="$t/fx" \
   "$SG" -S warning >/dev/null 2>&1; nl_pos_rc=$?
 nl_pos=$(cat "$t/cfg-nl.out" 2>/dev/null)
 if [ "$nl_rc" = 0 ] && [ "$nl_out" = "UNSET|UNSET" ] \

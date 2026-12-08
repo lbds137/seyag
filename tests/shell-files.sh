@@ -5,11 +5,11 @@
 # Usage: tests/shell-files.sh            shell files, one path per line
 #        tests/shell-files.sh --python   Python files, one path per line
 # Output contract: paths are relative to the enumerated root (the repo root, or
-# ROOT when set); the caller must run them from that root.
+# SYG_SHELL_FILES_ROOT when set); the caller must run them from that root.
 
 set -uo pipefail
 
-ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+ROOT=${SYG_SHELL_FILES_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 cd "$ROOT" || exit 1
 shopt -s nullglob
 
