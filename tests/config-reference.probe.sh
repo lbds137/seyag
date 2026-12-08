@@ -116,7 +116,7 @@ fi
 
 if grep -qxF '## Command-text bypasses' "$TMP/docs/config.md" \
   && grep -qF '| `SYG_HOTEL` | Hotel bypass written in the command text. | `hooks/sample.sh` |' "$TMP/docs/config.md" \
-  && ! grep -qE '^\| `SYG_HOTEL` \|.*\| user \+ project \|$' "$TMP/docs/config.md"; then
+  && ! grep -qE '^\| `SYG_HOTEL` \|([^|]*\|){4}$' "$TMP/docs/config.md"; then
   ok "(a9) command row renders under Command-text bypasses, not in a group table"
 else
   fail "(a9) command row renders under Command-text bypasses, not in a group table"
@@ -431,7 +431,7 @@ for k in \
   SYG_ALLOW_NO_PRIORITY SYG_ALLOW_PRIVATE_TERM SYG_ALLOW_RM \
   SYG_ALLOW_SESSION_URL SYG_ALLOW_TEMPORAL; do
   if awk -F'\t' -v k="$k" '$1 == k && $2 == "command" { f = 1 } END { exit !f }' "$REPO_ROOT/plugins/seyag/config/knobs.tsv" \
-    && ! grep -qE "^\| \`$k\` \|.* \| user \+ project \|$" "$REPO_ROOT/docs/config.md"; then
+    && ! grep -qE '^\| `'"$k"'` \|([^|]*\|){4}$' "$REPO_ROOT/docs/config.md"; then
     ok "(x6) $k: command scope in knobs.tsv and not in a group table"
   else
     fail "(x6) $k: expected command scope in knobs.tsv and absent from group table"

@@ -346,30 +346,30 @@ else
   bad "config.toml SYG_GATE_SANDBOX_ENV: user(rc=$cfg_u_rc out=[$cfg_u_out]) project(rc=$cfg_p_rc out=[$cfg_p_out])"
 fi
 
-# (cfg-noleak) config.toml keys do not leak into bwrap's env or via SYG_GATE_SANDBOX_ENV / SYG_GATE_SANDBOX_RO_BINDS;
+# (cfg-noleak) config.toml keys (including gate-sandbox's own SYG_GATE_LOCK_FILE) do not leak into bwrap's env or via SYG_GATE_SANDBOX_ENV / SYG_GATE_SANDBOX_RO_BINDS;
 # config.toml's SYG_GATE_SANDBOX_RO_BINDS still mounts and SYG_GATE_SANDBOX_ENV forwards caller-env vars only.
 mkdir -p "$T/cfg-nl-xdg/seyag" "$T/cfg-nl-empty" "$T/cfg-nl-stub"
 cat >"$T/cfg-nl-xdg/seyag/config.toml" <<EOF
 syg_role_dir = "/tmp/leaked-role-dir"
-syg_gate_sandbox_wall = "10.0.0.0/8"
-syg_gate_sandbox_env = "SYG_ROLE_DIR SYG_GATE_SANDBOX_WALL"
+syg_gate_lock_file = "$T/cfg-nl.lock"
+syg_gate_sandbox_env = "SYG_ROLE_DIR SYG_GATE_LOCK_FILE"
 syg_gate_sandbox_ro_binds = "$T/ro-a"
 EOF
 cat >"$T/cfg-nl-stub/bwrap" <<'EOF'
 #!/usr/bin/env bash
-printf 'ENV=%s|%s|%s|%s\n' "${SYG_ROLE_DIR-UNSET}" "${SYG_GATE_SANDBOX_WALL-UNSET}" "${SYG_GATE_SANDBOX_ENV-UNSET}" "${SYG_GATE_SANDBOX_RO_BINDS-UNSET}"
+printf 'ENV=%s|%s|%s|%s\n' "${SYG_ROLE_DIR-UNSET}" "${SYG_GATE_LOCK_FILE-UNSET}" "${SYG_GATE_SANDBOX_ENV-UNSET}" "${SYG_GATE_SANDBOX_RO_BINDS-UNSET}"
 printf 'ARGV:'
 printf ' %s' "$@"
 printf '\n'
 exit 0
 EOF
 chmod +x "$T/cfg-nl-stub/bwrap"
-nl_out=$(env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_GATE_SANDBOX_WALL -u SYG_GATE_SANDBOX_ENV -u SYG_GATE_SANDBOX_RO_BINDS \
+nl_out=$(env -u SYG_CONFIG -u SYG_ROLE_DIR -u SYG_GATE_LOCK_FILE -u SYG_GATE_SANDBOX_ENV -u SYG_GATE_SANDBOX_RO_BINDS \
   PATH="$T/cfg-nl-stub:$PATH" XDG_CONFIG_HOME="$T/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$T/cfg-nl-empty" \
   SYG_GATE_SANDBOX_TOOLCHAIN="" "$B/gate-sandbox" "$R" -- true 2>&1); nl_rc=$?
-nl_pos=$(env -u SYG_CONFIG -u SYG_GATE_SANDBOX_WALL \
+nl_pos=$(env -u SYG_CONFIG -u SYG_GATE_LOCK_FILE \
   SYG_ROLE_DIR=/tmp/caller-role SYG_GATE_SANDBOX_RO_BINDS="$T/ro-a" \
-  SYG_GATE_SANDBOX_ENV='SYG_ROLE_DIR SYG_GATE_SANDBOX_WALL v' v=keep-me \
+  SYG_GATE_SANDBOX_ENV='SYG_ROLE_DIR SYG_GATE_LOCK_FILE v' v=keep-me \
   PATH="$T/cfg-nl-stub:$PATH" \
   XDG_CONFIG_HOME="$T/cfg-nl-xdg" CLAUDE_PROJECT_DIR="$T/cfg-nl-empty" \
   SYG_GATE_SANDBOX_TOOLCHAIN="" "$B/gate-sandbox" "$R" -- true 2>&1); nl_pos_rc=$?
@@ -377,14 +377,14 @@ if [ "$nl_rc" = 0 ] \
   && grep -qxF 'ENV=UNSET|UNSET|UNSET|UNSET' <<<"$nl_out" \
   && grep -qF -- "--ro-bind $T/ro-a $T/ro-a" <<<"$nl_out" \
   && ! grep -qF -- '--setenv SYG_ROLE_DIR' <<<"$nl_out" \
-  && ! grep -qF -- '--setenv SYG_GATE_SANDBOX_WALL' <<<"$nl_out" \
+  && ! grep -qF -- '--setenv SYG_GATE_LOCK_FILE' <<<"$nl_out" \
   && ! grep -qF -- '--setenv SYG_GATE_SANDBOX_RO_BINDS' <<<"$nl_out" \
   && [ "$nl_pos_rc" = 0 ] \
-  && grep -qxF "ENV=/tmp/caller-role|UNSET|SYG_ROLE_DIR SYG_GATE_SANDBOX_WALL v|$T/ro-a" <<<"$nl_pos" \
+  && grep -qxF "ENV=/tmp/caller-role|UNSET|SYG_ROLE_DIR SYG_GATE_LOCK_FILE v|$T/ro-a" <<<"$nl_pos" \
   && grep -qF -- '--setenv SYG_ROLE_DIR /tmp/caller-role' <<<"$nl_pos" \
   && grep -qF -- "--setenv SYG_GATE_SANDBOX_RO_BINDS $T/ro-a" <<<"$nl_pos" \
   && grep -qF -- '--setenv v keep-me' <<<"$nl_pos" \
-  && ! grep -qF -- '--setenv SYG_GATE_SANDBOX_WALL' <<<"$nl_pos"; then
+  && ! grep -qF -- '--setenv SYG_GATE_LOCK_FILE' <<<"$nl_pos"; then
   ok "config.toml keys do not leak to bwrap env or --setenv; RO_BINDS mounts without leaking and caller env forwards (incl. short names like v)"
 else
   bad "config.toml non-leakage: base(rc=$nl_rc out=[$nl_out]) pos(rc=$nl_pos_rc out=[$nl_pos])"

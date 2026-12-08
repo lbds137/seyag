@@ -65,11 +65,11 @@ SYG_ALLOW_COMMIT_BRANCH	internal	guards	unset	Example per-command bypass assignm
 SYG_ALLOW_ENV_PRINT	command	guards	unset	Set to 1 in a pipeline segment's words in the command text to bypass env-print-guard for an owner-approved dump.	-
 SYG_ALLOW_GREP_DOLLAR	command	guards	unset	Set to 1 in the command text to bypass grep-escaped-dollar-guard.	-
 SYG_ALLOW_HEREDOC_EDIT	command	guards	unset	Set to 1 in the command text — prefixing the command, or as a SYG_ALLOW_HEREDOC_EDIT=1; statement (optionally with export) before it — to bypass python-heredoc-edit-guard.	-
-SYG_ALLOW_LIVE_CHECKOUT	user	guards	unset	Set to 1 in the command text (git prefix or export) or in the environment to bypass live-checkout-guard.	-
+SYG_ALLOW_LIVE_CHECKOUT	user	guards	unset	Set to 1 in the command text (git prefix or export) or in the environment to bypass live-checkout-guard. Environment only (not config.toml).	envonly
 SYG_ALLOW_LOCAL_FULL_SUITE	command	guards	unset	Set anywhere in the command text (the bare name counts, even as NAME=0 or inside another value — a job runner's --env carries it) to bypass local-suite-guard for a deliberate local full-suite run, e.g. a cloud outage.	-
 SYG_ALLOW_NO_PRIORITY	command	guards	unset	Set to 1 in the command text to bypass backlog-priority-guard for an owner-approved priority-less task.	-
 SYG_ALLOW_PRIVATE_TERM	command	guards	unset	Set to 1 in the command's own prefix in the command text to bypass private-term-guard on the owner's word.	-
-SYG_ALLOW_QUOTED_CMDSUB	user	guards	unset	Set to 1 in a command prefix or in the environment to allow intentional backtick or $() command substitution inside a double-quoted message argument past quoted-cmdsub-guard.	-
+SYG_ALLOW_QUOTED_CMDSUB	user	guards	unset	Set to 1 in a command prefix or in the environment to allow intentional backtick or $() command substitution inside a double-quoted message argument past quoted-cmdsub-guard. Environment only (not config.toml).	envonly
 SYG_ALLOW_RM	command	guards	unset	Set to 1 in the command text to bypass recursive-rm-guard for an owner-approved deletion.	-
 SYG_ALLOW_SESSION_URL	command	guards	unset	Set to 1 in the command's own prefix in the command text to bypass session-url-gate on the owner's word.	-
 SYG_ALLOW_TEMPORAL	command	guards	unset	Set to 1 in the git commit command's own prefix in the command text to bypass temporal-marker-guard.	-
@@ -152,14 +152,14 @@ SYG_GATE_LOCK_PEAK_MB	user	worktrees	unset	Measured peak RSS in MB of a light ga
 SYG_GATE_LOCK_REPORT_S	user	worktrees	300	Seconds between periodic still-waiting holder reports on stderr while gate-lock waits for a busy lock (0 disables periodic lines; the initial holder line still prints).	host
 SYG_GATE_SANDBOX_ENV	user	worktrees	unset	Space-separated variable names gate-sandbox passes into the sandbox's otherwise cleared environment. Each must be a variable name, or the launch refuses with 125.	host
 SYG_GATE_SANDBOX_PATH	user	worktrees	prose:the caller's PATH	PATH inside gate-sandbox.	path
-SYG_GATE_SANDBOX_PROFILE	user	worktrees	unset	gate-sandbox profile: unset for a one-gate sandbox, worker for a whole headless worker (set by worker-sandbox).	host
+SYG_GATE_SANDBOX_PROFILE	internal	worktrees	unset	gate-sandbox profile: unset for a one-gate sandbox, worker for a whole headless worker (set by worker-sandbox).	-
 SYG_GATE_SANDBOX_REPO	user	worktrees	unset	Main checkout top directory CWD's tree belongs to; when set, gate-sandbox runs worker-tree-check --repo on CWD before its first host git call; worker-sandbox inherits it when its own knob is unset.	path
 SYG_GATE_SANDBOX_RO_BINDS	user	worktrees	unset	Colon-separated SRC or SRC->DST read-only binds added to gate-sandbox; entries resolving inside the worktree are refused.	path
-SYG_GATE_SANDBOX_SCRATCH	user	worktrees	unset	Worker profile only: host directory bound writable at ~/.claude inside the sandbox (required).	path
+SYG_GATE_SANDBOX_SCRATCH	internal	worktrees	unset	Worker profile only: host directory bound writable at ~/.claude inside the sandbox (required).	-
 SYG_GATE_SANDBOX_TOOLCHAIN	user	worktrees	$HOME/.local/bin/mise:$HOME/.local/share/mise:$HOME/.local/state/mise:$HOME/.config/mise:$HOME/.local/share/pnpm	Colon-separated read-only toolchain paths; entries or non-hidden child symlinks (prefix inside or resolving in/through the worktree or cyclic/unresolvable) refuse 125; absent-outside skips. $HOME widens; empty: none.	path
-SYG_GATE_SANDBOX_TREE	user	worktrees	rw	Worker profile only: rw or ro mount of the worktree.	host
+SYG_GATE_SANDBOX_TREE	internal	worktrees	rw	Worker profile only: rw or ro mount of the worktree.	-
 SYG_GATE_SANDBOX_TUN	internal	worktrees	/dev/net/tun	Test seam overriding the tun device path gate-sandbox's worker profile opens read-write before launching pasta (missing or unopenable: 125).	-
-SYG_GATE_SANDBOX_WALL	user	worktrees	unset	Worker profile only: extra space-separated CIDRs or addresses gate-sandbox walls off with unreachable routes, on top of every host address and every route (any routing table) through an interface with no default route.	host
+SYG_GATE_SANDBOX_WALL	internal	worktrees	unset	Worker profile only: extra space-separated CIDRs or addresses gate-sandbox walls off with unreachable routes, on top of every host address and every route (any routing table) through an interface with no default route.	-
 SYG_GH_WRAPPERS	user	guards	unset	Whitespace-separated wrapper command prefix tokens scanned as gh invocations by session-url-gate and private-term-guard.	-
 SYG_HANDBACK_GATE_MAX_DENIES	user	guards	3	Positive integer: how many times handback-live-task-gate refuses one agent's hand-back while its background tasks run, before the hand-back passes.	-
 SYG_HANDOFF_CMDS	user	stop-gates	unset	Python regex matching Bash commands that write a handoff (replaces built-in HANDOFF.md/handoff.md path defaults).	-

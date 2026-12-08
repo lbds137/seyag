@@ -18,7 +18,7 @@ Set user variables in the `env` block of a Claude Code `settings.json` (`~/.clau
 }
 ```
 
-Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself (for example `SYG_ALLOW_RM=1 rm -r build`), not into settings or a config file; they are listed under Command-text bypasses below. `SYG_ALLOW_LIVE_CHECKOUT` and `SYG_ALLOW_QUOTED_CMDSUB` are also read from the environment, so they stay in the guards table.
+Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself (for example `SYG_ALLOW_RM=1 rm -r build`), not into settings or a config file; they are listed under Command-text bypasses below. `SYG_ALLOW_LIVE_CHECKOUT` and `SYG_ALLOW_QUOTED_CMDSUB` are also read from the environment (environment only: no config file can set them), so they stay in the guards table.
 
 ## Config files (config.toml)
 
@@ -28,8 +28,8 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 
 | Name | Default | What it does | Found in | Config |
 | --- | --- | --- | --- | --- |
-| `SYG_ALLOW_LIVE_CHECKOUT` | unset | Set to 1 in the command text (git prefix or export) or in the environment to bypass live-checkout-guard. | `hooks/lib/live_checkout.py`, `hooks/live-checkout-guard.sh` | user + project |
-| `SYG_ALLOW_QUOTED_CMDSUB` | unset | Set to 1 in a command prefix or in the environment to allow intentional backtick or $() command substitution inside a double-quoted message argument past quoted-cmdsub-guard. | `hooks/quoted-cmdsub-guard.sh` | user + project |
+| `SYG_ALLOW_LIVE_CHECKOUT` | unset | Set to 1 in the command text (git prefix or export) or in the environment to bypass live-checkout-guard. Environment only (not config.toml). | `hooks/lib/live_checkout.py`, `hooks/live-checkout-guard.sh` | env only |
+| `SYG_ALLOW_QUOTED_CMDSUB` | unset | Set to 1 in a command prefix or in the environment to allow intentional backtick or $() command substitution inside a double-quoted message argument past quoted-cmdsub-guard. Environment only (not config.toml). | `hooks/quoted-cmdsub-guard.sh` | env only |
 | `SYG_ASK_PRETEXT_MIN_CHARS` | `200` | Minimum characters of same-message text before an AskUserQuestion that make ask-pretext-reminder fire. | `hooks/ask-pretext-reminder.sh` | user + project |
 | `SYG_BACKLOG_DEFERRED_STATUSES` | `Deferred` | Comma-separated backlog.md statuses (case-insensitive) a task must not carry priority high in; read by backlog-lint. | `bin/backlog-lint` | user + project |
 | `SYG_BACKLOG_PRIORITY_STATUSES` | `To Do,In Progress` | Comma-separated backlog.md statuses (case-insensitive) a task may not land in without a priority; read by backlog-priority-guard and backlog-lint. | `bin/backlog-lint`, `hooks/backlog-priority-guard.sh` | user + project |
@@ -248,13 +248,9 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_GATE_LOCK_REPORT_S` | `300` | Seconds between periodic still-waiting holder reports on stderr while gate-lock waits for a busy lock (0 disables periodic lines; the initial holder line still prints). | `bin/gate-lock` | user only |
 | `SYG_GATE_SANDBOX_ENV` | unset | Space-separated variable names gate-sandbox passes into the sandbox's otherwise cleared environment. Each must be a variable name, or the launch refuses with 125. | `bin/gate-sandbox`, `bin/worker-sandbox` | user only |
 | `SYG_GATE_SANDBOX_PATH` | the caller's PATH | PATH inside gate-sandbox. | `bin/gate-sandbox`, `bin/worker-sandbox` | user only |
-| `SYG_GATE_SANDBOX_PROFILE` | unset | gate-sandbox profile: unset for a one-gate sandbox, worker for a whole headless worker (set by worker-sandbox). | `bin/gate-sandbox`, `bin/worker-sandbox` | user only |
 | `SYG_GATE_SANDBOX_REPO` | unset | Main checkout top directory CWD's tree belongs to; when set, gate-sandbox runs worker-tree-check --repo on CWD before its first host git call; worker-sandbox inherits it when its own knob is unset. | `bin/gate-sandbox`, `bin/worker-sandbox` | user only |
 | `SYG_GATE_SANDBOX_RO_BINDS` | unset | Colon-separated SRC or SRC->DST read-only binds added to gate-sandbox; entries resolving inside the worktree are refused. | `bin/gate-sandbox`, `bin/worker-sandbox` | user only |
-| `SYG_GATE_SANDBOX_SCRATCH` | unset | Worker profile only: host directory bound writable at ~/.claude inside the sandbox (required). | `bin/gate-sandbox`, `bin/worker-sandbox` | user only |
 | `SYG_GATE_SANDBOX_TOOLCHAIN` | `$HOME/.local/bin/mise:$HOME/.local/share/mise:$HOME/.local/state/mise:$HOME/.config/mise:$HOME/.local/share/pnpm` | Colon-separated read-only toolchain paths; entries or non-hidden child symlinks (prefix inside or resolving in/through the worktree or cyclic/unresolvable) refuse 125; absent-outside skips. $HOME widens; empty: none. | `bin/gate-sandbox` | user only |
-| `SYG_GATE_SANDBOX_TREE` | `rw` | Worker profile only: rw or ro mount of the worktree. | `bin/gate-sandbox`, `bin/worker-sandbox` | user only |
-| `SYG_GATE_SANDBOX_WALL` | unset | Worker profile only: extra space-separated CIDRs or addresses gate-sandbox walls off with unreachable routes, on top of every host address and every route (any routing table) through an interface with no default route. | `bin/gate-sandbox`, `bin/worker-sandbox` | user only |
 | `SYG_SHELLCHECK_BIN` | `shellcheck` | Binary bin/shellcheck-gate invokes; a name on PATH or a path, with a `uvx --from shellcheck-py shellcheck` fallback. | `bin/shellcheck-gate` | user only |
 | `SYG_SHELLCHECK_CHUNK` | `20` | Scripts per shellcheck invocation in bin/shellcheck-gate; caps scripts per invocation and serializes chunks under the light lock (cannot bound a single large script's RSS). | `bin/shellcheck-gate` | user only |
 | `SYG_SHELLCHECK_PEAK_MB` | `981` | The gate's measured peak RSS (981 MB on 255 scripts with -x in 20-script chunks, measured 2026-12-02); re-measure when the script set grows. | `bin/shellcheck-gate` | user only |
@@ -389,7 +385,11 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_EPG_BATCH` | `hooks/env-print-guard.sh` | Internal env variable enabling NDJSON batch verdict-record mode in env-print-guard.sh for probes and tooling. |
 | `SYG_EPG_CWD` | `hooks/env-print-guard.sh` | Internal env variable passing the payload cwd from env-print-guard.sh to its embedded Python helper. |
 | `SYG_GATE_LOCK_MEM_POLL_S` | `bin/gate-lock` | Test seam overriding the memory-wait polling interval in seconds for a light gate-lock run. |
+| `SYG_GATE_SANDBOX_PROFILE` | `bin/gate-sandbox`, `bin/worker-sandbox` | gate-sandbox profile: unset for a one-gate sandbox, worker for a whole headless worker (set by worker-sandbox). |
+| `SYG_GATE_SANDBOX_SCRATCH` | `bin/gate-sandbox`, `bin/worker-sandbox` | Worker profile only: host directory bound writable at ~/.claude inside the sandbox (required). |
+| `SYG_GATE_SANDBOX_TREE` | `bin/gate-sandbox`, `bin/worker-sandbox` | Worker profile only: rw or ro mount of the worktree. |
 | `SYG_GATE_SANDBOX_TUN` | `bin/gate-sandbox` | Test seam overriding the tun device path gate-sandbox's worker profile opens read-write before launching pasta (missing or unopenable: 125). |
+| `SYG_GATE_SANDBOX_WALL` | `bin/gate-sandbox`, `bin/worker-sandbox` | Worker profile only: extra space-separated CIDRs or addresses gate-sandbox walls off with unreachable routes, on top of every host address and every route (any routing table) through an interface with no default route. |
 | `SYG_HEADLESS_OFF` | `hooks/lib/components.sh` | Internal constant listing components disabled automatically in headless (CLAUDE_CODE_ENTRYPOINT=sdk-* or SYG_ROLE_HEADLESS=1) runs. |
 | `SYG_HEADLESS_OFF_HOOKS` | `hooks/lib/components.sh`, `hooks/run.sh` | Internal fallback list of hooks disabled in headless runs when components.tsv cannot be read. |
 | `SYG_HOOK` | `hooks/run.sh` | Internal variable holding the resolved hook script path inside run.sh. |
