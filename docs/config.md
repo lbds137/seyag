@@ -65,8 +65,9 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_PRIVATE_TERMS_MATCH_SECONDS` | `5` | Matching seconds (max 3600) in private-term-guard, git pre-push, pr-open; a bad pattern blocks. The guard's whole check stops at its hook limit less 3 s (events.json 600 s; fallback SYG_EVENT_HOOK_TIMEOUT, max 600). | `bin/pr-open`, `git-hooks/pre-push`, `hooks/lib/private_terms.py`, `hooks/private-term-guard.sh` | user + project |
 | `SYG_PUBLISH_CHECKED` | unset | Colon-separated <owner/repo> list (or any non-empty value for a gist) in the session env unblocking publish-gate. | `hooks/publish-gate.sh` | user + project |
 | `SYG_QUOTED_CMDSUB_CMDS` | unset | Whitespace- or comma-separated extra command basenames whose double-quoted arguments quoted-cmdsub-guard scans for unescaped backticks or $(). | `hooks/quoted-cmdsub-guard.sh` | user + project |
+| `SYG_SCRATCH_EDIT_EXEMPT` | `1` | Set to 0 to make python-heredoc-edit-guard block inline rewrites of files inside the session scratch dirs too. | `hooks/python-heredoc-edit-guard.sh` | user + project |
 | `SYG_SCRATCH_RM_EXEMPT` | `1` | Set to 0 to make recursive-rm-guard block deletes inside the session scratch dir too (the job tmp exemption is unaffected). | `hooks/recursive-rm-guard.sh` | user + project |
-| `SYG_SCRATCH_ROOT` | /tmp/seyag-scratch-UID | Parent of the per-session scratch dirs scratch-dir makes and recursive-rm-guard exempts. | `bin/scratch-dir`, `hooks/lib/delete_commands.py`, `hooks/recursive-rm-guard.sh` | user only |
+| `SYG_SCRATCH_ROOT` | /tmp/seyag-scratch-UID | Parent of the per-session scratch dirs scratch-dir makes and recursive-rm-guard and python-heredoc-edit-guard exempt. | `bin/scratch-dir`, `hooks/lib/delete_commands.py`, `hooks/python-heredoc-edit-guard.sh`, `hooks/recursive-rm-guard.sh` | user only |
 | `SYG_STATUS_CLAIM_MARKERS` | unset | Pipe-separated (\|) regex alternatives appended to status-claim-cite's default completion and causality markers. | `hooks/status-claim-cite.sh` | user + project |
 | `SYG_SWEEP` | `1` | Set to 0 to silence removed-identifier-sweep without editing pre-commit hook wiring. | `bin/removed-identifier-sweep` | user + project |
 | `SYG_SWEEP_EXCLUDE_PATHS` | unset | Whitespace-separated awk regex fragments added to removed-identifier-sweep's path exclusions. | `bin/removed-identifier-sweep` | user only |
@@ -391,6 +392,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_GATE_SANDBOX_TREE` | `bin/gate-sandbox`, `bin/worker-sandbox` | Worker profile only: rw or ro mount of the worktree. |
 | `SYG_GATE_SANDBOX_TUN` | `bin/gate-sandbox` | Test seam overriding the tun device path gate-sandbox's worker profile opens read-write before launching pasta (missing or unopenable: 125). |
 | `SYG_GATE_SANDBOX_WALL` | `bin/gate-sandbox`, `bin/worker-sandbox` | Worker profile only: extra space-separated CIDRs or addresses gate-sandbox walls off with unreachable routes, on top of every host address and every route (any routing table) through an interface with no default route. |
+| `SYG_HARNESS_SCRATCH_ROOT` | `hooks/lib/scratch_roots.py`, `hooks/python-heredoc-edit-guard.sh` | Parent of the Claude Code session scratchpad dirs python-heredoc-edit-guard exempts. |
 | `SYG_HEADLESS_OFF` | `hooks/lib/components.sh` | Internal constant listing components disabled automatically in headless (CLAUDE_CODE_ENTRYPOINT=sdk-* or SYG_ROLE_HEADLESS=1) runs. |
 | `SYG_HEADLESS_OFF_HOOKS` | `hooks/lib/components.sh`, `hooks/run.sh` | Internal fallback list of hooks disabled in headless runs when components.tsv cannot be read. |
 | `SYG_HOOK` | `hooks/run.sh` | Internal variable holding the resolved hook script path inside run.sh. |

@@ -5,7 +5,7 @@
 # default: a value (rendered in backticks), unset, or prose:<text> (rendered as plain escaped text with the prefix dropped; use it for a sentence, not a value; only | is escaped, so keep <, backticks, * and _ out of it).
 # flags: - (none) or space-separated tokens, canonical order envonly path host; path = the value selects a filesystem path on this machine (refused from project scope, allowed from user config and env); host = a host-level setting: refused from the project file; set in the environment or the user config file; envonly = environment only, refused from every config file.
 # Growth cap: the count of scope=user rows must equal N below. A new user setting raises N in the same diff, its reason naming the row and why a user must set it (else make it internal or command scope); a removed one lowers N.
-# user-ceiling: 237 (reason: baseline after the settings consolidation pass, TASK-369)
+# user-ceiling: 238 (reason: baseline after the settings consolidation pass, TASK-369; +1 for TASK-360: SYG_SCRATCH_EDIT_EXEMPT, the off switch a user needs to make python-heredoc-edit-guard block scratch rewrites again)
 ANTHROPIC_ADMIN_API_KEY	user	credit	unset	Organization Admin API key enabling provider cost_report balance queries in api-credit and statusline (takes precedence over SYG_CREDIT_ADMIN_KEY_CMD).	-
 CC_ROUTE_KEYS	user	routing	~/.claude/lane-keys.env	Path to the lane key file where zai-usage looks up ZAI_AUTH_TOKEN first.	path
 CC_ROUTE_PRESET	user	routing	unset	Route preset name; set to anthropic-api so claude-usage treats a first-party endpoint as the Console API-key lane.	-
@@ -281,7 +281,9 @@ SYG_ROUTE_REQUIRED	user	routing	unset	Boolean (1/true/yes/on vs 0/false/no/off) 
 SYG_ROUTE_SHOW_CMD	user	session	unset	Command (bash -c, the name as its argument) claude-role --set route=NAME runs to check a route preset exists; nonzero refuses the route. Unset means only the name shape is checked.	-
 SYG_SCOPE_DRIFT_MANIFESTS	user	misc	unset	Extra whitespace-separated basename patterns scope-drift treats as dependency manifests, added to its built-in list.	-
 SYG_SCRATCH_RM_EXEMPT	user	guards	1	Set to 0 to make recursive-rm-guard block deletes inside the session scratch dir too (the job tmp exemption is unaffected).	-
-SYG_SCRATCH_ROOT	user	guards	prose:/tmp/seyag-scratch-UID	Parent of the per-session scratch dirs scratch-dir makes and recursive-rm-guard exempts.	path
+SYG_SCRATCH_EDIT_EXEMPT	user	guards	1	Set to 0 to make python-heredoc-edit-guard block inline rewrites of files inside the session scratch dirs too.	-
+SYG_SCRATCH_ROOT	user	guards	prose:/tmp/seyag-scratch-UID	Parent of the per-session scratch dirs scratch-dir makes and recursive-rm-guard and python-heredoc-edit-guard exempt.	path
+SYG_HARNESS_SCRATCH_ROOT	internal	guards	prose:/tmp/claude-UID	Parent of the Claude Code session scratchpad dirs python-heredoc-edit-guard exempts.	-
 SYG_SECURITY_SWEEP	user	session	unset	Deprecated: use SYG_ENABLE=security. Still read this release: set to 1 to run the SessionStart security-sweep line, with a deprecation warning.	-
 SYG_SECURITY_SWEEP_REPOS	user	session	unset	Whitespace-separated owner/name repos scoping the SessionStart security-sweep run (passed as --repo flags) once SYG_ENABLE=security turns it on; security-sweep itself does not read it.	-
 SYG_SESSION_CONTEXT_EXTRA_CMD	user	session	unset	Command session-context runs (bash -c, stdin closed) to add another harness's sessions: a JSON array of {name, folder, sessionId, status, tokens}. Unset adds none; a failure warns on stderr and keeps the Claude rows.	-
