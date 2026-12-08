@@ -89,6 +89,20 @@ class _State:
         self.path = set()
         self.host = set()
         self.map = {}
+        self.usel = {}  # user file's values for _SELECT_NAMES, snapshot before the project parse
+        self.has_project = False
+        self.pfile = ""
+
+
+# Component-selection names (TASK-379), mirrored from hooks/lib/config-env.sh:
+# the record of which ones the project file set is exported for session-start.sh.
+_SELECT_NAMES = (
+    "SYG_ENABLE",
+    "SYG_DISABLE",
+    "SYG_PROFILE",
+    "SYG_SECURITY_SWEEP",
+    "SYG_SECURITY_SWEEP_REPOS",
+)
 
 
 def _trailing_ok(rest, key, file, n):
@@ -418,17 +432,37 @@ def _load(plugin_dir, st):
 
     if os.path.isfile(ufile):
         _parse_file(ufile, "user", False, st)
+    st.usel = {n: st.map[n] for n in _SELECT_NAMES if n in st.map}
     if os.path.isfile(pfile):
         _parse_file(pfile, "project", foreign, st)
+        st.has_project = True
+        st.pfile = pfile
 
 
 def syg_config_env(plugin_dir):
     """Export every mapped knob whose env name is unset. Fail-open: never raises."""
     try:
+        for k in ("_SYG_CFG_PROJECT_SELECT", "_SYG_CFG_PROJECT_SELECT_NAMES"):
+            os.environ.pop(k, None)
+        for n in _SELECT_NAMES:
+            os.environ.pop("_SYG_CFG_USER_" + n, None)
         if os.environ.get("SYG_CONFIG", "") == "0":
             return
         st = _State()
         _load(plugin_dir, st)
+        if st.has_project:
+            psel = []
+            for n in _SELECT_NAMES:
+                if n not in st.map or n in os.environ:
+                    continue
+                if n in st.usel and st.usel[n] == st.map[n]:
+                    continue
+                psel.append(n)
+                if n in st.usel:
+                    os.environ["_SYG_CFG_USER_" + n] = st.usel[n]
+            if psel:
+                os.environ["_SYG_CFG_PROJECT_SELECT"] = st.pfile
+                os.environ["_SYG_CFG_PROJECT_SELECT_NAMES"] = " ".join(psel)
         for name, value in st.map.items():
             if name not in os.environ:
                 try:

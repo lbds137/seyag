@@ -470,6 +470,12 @@ _syg_cfg_parse_file() {
 # whose env name is unset. Fork-free on the happy path (mapfile and read only).
 syg_config_env() {
   local plugin_dir=$1
+  # Project-select record (TASK-379): session-start.sh reads these to name a
+  # project file that turned the security sweep off. Cleared first so a nested
+  # run never inherits a stale record.
+  unset _SYG_CFG_PROJECT_SELECT _SYG_CFG_PROJECT_SELECT_NAMES \
+    _SYG_CFG_USER_SYG_ENABLE _SYG_CFG_USER_SYG_DISABLE _SYG_CFG_USER_SYG_PROFILE \
+    _SYG_CFG_USER_SYG_SECURITY_SWEEP _SYG_CFG_USER_SYG_SECURITY_SWEEP_REPOS
   [ "${SYG_CONFIG:-}" = 0 ] && return 0
 
   # With neither XDG_CONFIG_HOME nor HOME set there is no user file (a blank
@@ -547,11 +553,38 @@ syg_config_env() {
   fi
   declare -gA _SYG_CFG_MAP=()
   [ -f "$ufile" ] && _syg_cfg_parse_file "$ufile" user 0
+  # Component-selection names (TASK-379): keep the user file's value for each
+  # before the project parse can overwrite it, so a name whose exported value
+  # came from the project file is recorded with the user value it replaced.
+  local -A usel=()
+  local selname psel=""
+  for selname in SYG_ENABLE SYG_DISABLE SYG_PROFILE SYG_SECURITY_SWEEP SYG_SECURITY_SWEEP_REPOS; do
+    [[ -n ${_SYG_CFG_MAP[$selname]+x} ]] && usel[$selname]=${_SYG_CFG_MAP[$selname]}
+  done
+  local -A envset=()
+  for selname in SYG_ENABLE SYG_DISABLE SYG_PROFILE SYG_SECURITY_SWEEP SYG_SECURITY_SWEEP_REPOS; do
+    [[ -n ${!selname+x} ]] && envset[$selname]=1
+  done
   [ -f "$pfile" ] && _syg_cfg_parse_file "$pfile" project "$foreign"
   for name in "${!_SYG_CFG_MAP[@]}"; do
     if [[ -z ${!name+x} ]]; then
       export "$name=${_SYG_CFG_MAP[$name]}"
     fi
   done
+  if [ -f "$pfile" ]; then
+    for selname in SYG_ENABLE SYG_DISABLE SYG_PROFILE SYG_SECURITY_SWEEP SYG_SECURITY_SWEEP_REPOS; do
+      # From the project file: mapped, not shadowed by the environment, and not
+      # the user file's own (unchanged) value.
+      [[ -n ${_SYG_CFG_MAP[$selname]+x} && -z ${envset[$selname]:-} ]] || continue
+      if [[ -n ${usel[$selname]+x} && ${usel[$selname]} == "${_SYG_CFG_MAP[$selname]}" ]]; then
+        continue
+      fi
+      psel+="${psel:+ }$selname"
+      [[ -z ${usel[$selname]+x} ]] || export "_SYG_CFG_USER_$selname=${usel[$selname]}"
+    done
+    if [ -n "$psel" ]; then
+      export _SYG_CFG_PROJECT_SELECT="$pfile" _SYG_CFG_PROJECT_SELECT_NAMES="$psel"
+    fi
+  fi
   return 0
 }

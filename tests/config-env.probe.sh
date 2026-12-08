@@ -1434,6 +1434,47 @@ else
   fail "(x) _syg_cfg_load bootstrap drift or missing pin:$X_BAD"
 fi
 
+# (y) Project-select record (TASK-379): names whose exported value came from the
+# project file are listed with the project file path and the user values they
+# replaced (absent = the user file left the name unset).
+PSV=(_SYG_CFG_PROJECT_SELECT _SYG_CFG_PROJECT_SELECT_NAMES _SYG_CFG_USER_SYG_ENABLE _SYG_CFG_USER_SYG_DISABLE)
+PS_U="$TMP/xdg-ps"
+PS_P="$TMP/proj-ps"
+mkdir -p "$PS_U/seyag" "$PS_P/.claude"
+printf 'SYG_ENABLE = "security"\n' >"$PS_U/seyag/config.toml"
+printf 'SYG_DISABLE = "security"\nSYG_ENABLE = "rules"\n' >"$PS_P/.claude/seyag.toml"
+OUT=$(env -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS "${CFG_ENV[@]}" XDG_CONFIG_HOME="$PS_U" CLAUDE_PROJECT_DIR="$PS_P" \
+  bash "$TMP/report" "$LIB" "${PSV[@]}" 2>"$TMP/err")
+if [ "$OUT" = "_SYG_CFG_PROJECT_SELECT=[$PS_P/.claude/seyag.toml]
+_SYG_CFG_PROJECT_SELECT_NAMES=[SYG_ENABLE SYG_DISABLE]
+_SYG_CFG_USER_SYG_ENABLE=[security]
+_SYG_CFG_USER_SYG_DISABLE=UNSET" ] || [ "$OUT" = "_SYG_CFG_PROJECT_SELECT=[$PS_P/.claude/seyag.toml]
+_SYG_CFG_PROJECT_SELECT_NAMES=[SYG_DISABLE SYG_ENABLE]
+_SYG_CFG_USER_SYG_ENABLE=[security]
+_SYG_CFG_USER_SYG_DISABLE=UNSET" ]; then
+  ok "(y) project-set selection names are recorded with the project path and the user values (unset stays unset)"
+else
+  fail "(y) project-select record: out '$OUT'"
+fi
+# env-set name is not recorded; an equal project value is not recorded; a user-only file records nothing.
+OUT=$(env -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS "${CFG_ENV[@]}" SYG_DISABLE=x XDG_CONFIG_HOME="$PS_U" CLAUDE_PROJECT_DIR="$PS_P" \
+  bash "$TMP/report" "$LIB" _SYG_CFG_PROJECT_SELECT_NAMES 2>"$TMP/err")
+[ "$OUT" = "_SYG_CFG_PROJECT_SELECT_NAMES=[SYG_ENABLE]" ] \
+  && ok "(y) a name the environment set is not recorded as project-set" \
+  || fail "(y) env-set name recorded: out '$OUT'"
+printf 'SYG_ENABLE = "security"\n' >"$PS_P/.claude/seyag.toml"
+OUT=$(env -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS "${CFG_ENV[@]}" XDG_CONFIG_HOME="$PS_U" CLAUDE_PROJECT_DIR="$PS_P" \
+  bash "$TMP/report" "$LIB" "${PSV[@]}" 2>"$TMP/err")
+[ "$OUT" = $'_SYG_CFG_PROJECT_SELECT=UNSET\n_SYG_CFG_PROJECT_SELECT_NAMES=UNSET\n_SYG_CFG_USER_SYG_ENABLE=UNSET\n_SYG_CFG_USER_SYG_DISABLE=UNSET' ] \
+  && ok "(y) a project value equal to the user's records nothing" \
+  || fail "(y) equal project value recorded: out '$OUT'"
+OUT=$(env -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS "${CFG_ENV[@]}" XDG_CONFIG_HOME="$PS_U" CLAUDE_PROJECT_DIR="$TMP/proj-none" \
+  _SYG_CFG_PROJECT_SELECT=/x _SYG_CFG_PROJECT_SELECT_NAMES=SYG_ENABLE _SYG_CFG_USER_SYG_ENABLE=y \
+  bash "$TMP/report" "$LIB" "${PSV[@]}" 2>"$TMP/err")
+[ "$OUT" = $'_SYG_CFG_PROJECT_SELECT=UNSET\n_SYG_CFG_PROJECT_SELECT_NAMES=UNSET\n_SYG_CFG_USER_SYG_ENABLE=UNSET\n_SYG_CFG_USER_SYG_DISABLE=UNSET' ] \
+  && ok "(y) inherited stale record is cleared at loader entry" \
+  || fail "(y) stale record survived: out '$OUT'"
+
 echo ""
 if [ "$FAILURES" -gt 0 ]; then
   echo "FAILED ($FAILURES failure(s))"
