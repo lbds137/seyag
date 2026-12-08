@@ -586,6 +586,16 @@ printf '#649 merged\n- issue-led line\n' > "$home/issuelead.md"
 sect=$(sed -n '/^## Handoff$/,/^## Next/p' "$roles/kappa.md")
 [ "$rc" = 0 ] && grep -qx -- '#649 merged' <<< "$sect" \
     && ok "--handoff adds a heading above a first line that names an issue (#649), not a heading" || bad "issue-led handoff (rc $rc)"
+printf '#handoff notes below\n- hashtag-led line\n' > "$home/hashtag.md"
+"$CR" --set --handoff "$home/hashtag.md" --file "$roles/kappa.md" >/dev/null 2>&1; rc=$?
+sect=$(sed -n '/^## Handoff$/,/^## Next/p' "$roles/kappa.md")
+[ "$rc" = 0 ] && grep -qx -- '#handoff notes below' <<< "$sect" \
+    && ok "--handoff adds a heading above a hashtag-style first line (#handoff), not a heading" || bad "hashtag-led handoff (rc $rc)"
+printf '  ## Status\n- indented heading\n' > "$home/indented.md"
+cp "$roles/kappa.md" "$home/kappa.before"
+out=$("$CR" --set --handoff "$home/indented.md" --file "$roles/kappa.md" 2>&1); rc=$?
+[ "$rc" != 0 ] && [[ "$out" == *'must start with a `## Handoff` heading'* ]] && cmp -s "$roles/kappa.md" "$home/kappa.before" \
+    && ok "--handoff refuses an indented heading as its first line" || bad "--handoff indented heading (rc $rc): $out"
 out=$("$CR" --set --handoff "$home/nohead.md" "$home/h.md" --file "$roles/kappa.md" 2>&1); rc=$?
 [ "$rc" = 2 ] && [[ "$out" == *"unknown argument"* ]] && [[ "$out" != *"is a file"* ]] \
     && ok "a second file after --handoff is an unknown argument, not a file hint" || bad "--handoff A B (rc $rc): $out"

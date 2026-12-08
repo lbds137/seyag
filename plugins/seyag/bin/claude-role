@@ -1061,7 +1061,7 @@ if handoff_path:
                      "when something happened; write a future schedule mid-line instead)")
     if not is_handoff(new[0]):
         # A markdown heading, or a Handoff near-miss such as `##Handoff`; `#649 merged` is prose.
-        if re.match(r"#{1,6}(\s|$)", new[0]) or re.match(r"#+\s*handoff\b", new[0], re.I):
+        if re.match(r" {0,3}#{1,6}(\s|$)", new[0]) or re.match(r"#{2,}\s*handoff\b", new[0], re.I):
             sys.exit(f"claude-role --set: {handoff_path} must start with a `## Handoff` heading "
                      f"(its first line is `{new[0][:60]}`)")
         new = ["## Handoff", ""] + new
