@@ -257,7 +257,7 @@ jobs:
             fi
             sleep 30
           done
-          echo "::error::Checks still running (or none besides the review) after 40 minutes; merge by hand or re-run this job."
+          echo "::error::Checks still running (or none besides the review) after 40 minutes; merge by hand or re-run this job. A run stuck queued with no jobs may not be cancellable or rerunnable: push a commit (gh pr update-branch --rebase also works when the base branch has moved) to start fresh runs on a new head SHA."
           exit 1
       - name: Merge
         id: merge
