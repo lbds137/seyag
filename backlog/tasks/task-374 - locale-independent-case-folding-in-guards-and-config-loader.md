@@ -1,9 +1,12 @@
 ---
 id: TASK-374
-title: 'Locale-independent case folding: ${x,,}/${x^^} and [A-Za-z] ranges misbehave under tr_TR (guards, config loader)'
-status: In Progress
+title: >-
+  Locale-independent case folding: ${x,,}/${x^^} and [A-Za-z] ranges misbehave
+  under tr_TR (guards, config loader)
+status: Done
 assignee: []
 created_date: '2026-12-07T22:40:00Z'
+updated_date: '2026-12-08T16:56:00Z'
 labels:
   - security
   - locale
@@ -62,4 +65,5 @@ Range class narrowed (git grep on origin/main after #648 merges, probe files exc
 Each needs a merits check: does a miss on `i`/`I` fail open or closed?
 2026-12-08 (#649, 0.3.302): range class shipped. Mechanism: `hooks/run.sh` exports `LC_ALL=C.UTF-8` (plain `C` when a builtin check shows C.UTF-8 did not take) before any knob read, so every hook it starts matches ranges in ASCII; measured: plain `C` cuts multibyte strings (`${x:0:2}` of `hé…` gives `h \303`), C.UTF-8 does not, and an exported missing locale makes every child bash warn. Bin scripts are not behind run.sh and several launch the user's own commands, so each listed site matches through a per-file `c_match` (`local LC_ALL=C`). Confirmed fail-open fixed: self-matching-pattern-guard `-if`/`-fi`. Fail-closed fixed: driver-clone/driver-retire/scratch-dir/gate-run/gate-sandbox/long-job name checks, safe-worktree-clean URL host parse, user branch regexes. Merits, no change: `worktree-transfer:430` and `probe-red-check:201` (no range), the one `grep -E` range site (a comment, `env-print-guard.sh:48`), and embedded Python `re` (locale-independent). Hook-side per-file helpers (fold_cmd, config-env) stay for direct callers such as probes and `pr-open --check`. Ruled out: a shared `hooks/lib/` fold helper (#646 low 4), because the run.sh pin covers the hook path centrally. Remaining: hooks called directly (not through run.sh) still follow the caller's locale; only `pr-open` does so in production, and the two hooks it calls have no range site.
 
+2026-12-08 closeout: every site in the description and in the range class has shipped (#646 guards, #647 gate coverage, #648 config-env and bin folds, #649 run.sh pin and bin c_match). Direct hook callers re-checked on origin/main 698a5fe2: pr-open is the only bin script that runs hooks directly (git grep for hooks/*.sh in bin), and neither upstream-submission-guard.sh nor pr-body-ref-gate.sh has an =~ or grep -E range. Left over: #649 low 2 (the plain-C fallback can cut multibyte text in guard JSON) is filed as TASK-377 because it touches security. #649 lows 1, 3 and 4 and #646 low 2 ride in next-pr-lows.md.
 <!-- SECTION:NOTES:END -->
