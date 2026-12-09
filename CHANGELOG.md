@@ -1,11 +1,11 @@
 # Changelog
 
-All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
+All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#666)`, written from the version's merged commit subjects.
 
 ## 0.3.316 - 2026-12-09
 
 ### Bug Fixes
-- **rules:** the pick rule in `core.md` says a session runs the SessionStart pick command as its last call; only the `/clear` or `/compact` it names is the owner's to run (#PR)
+- **rules:** the pick rule in `core.md` says a session runs the SessionStart pick command as its last call; only the `/clear` or `/compact` it names is the owner's to run (#666)
 
 ## 0.3.315 - 2026-12-09
 
