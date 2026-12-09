@@ -20,14 +20,24 @@
 #   - `gh pr edit` with a positional PR number, URL or branch is skipped (its
 #     head is not this checkout's HEAD), as is any command with `-R`/`--repo`
 #     (another repository) or `-H`/`--head` (another head branch);
-#   - a body file written earlier in the same command does not exist yet when
-#     the hook runs, so it is skipped with a note;
-#   - the base is read from the local `origin/*` refs, which may lag the remote.
+#   - a body file the command itself writes (`> b.md`, `tee b.md`, `cat > b.md
+#     <<EOF`, `sed -i`, `cp`/`mv`) is skipped with a note where
+#     `turn_scan.bash_write_targets` recognises the write; a write it cannot see
+#     (ambiguous text, a write inside `bash -c` or `$(...)`) is still linted from
+#     the file's current contents;
+#   - the base is read from the local `origin/*` refs, which may lag the remote:
+#     a lagging `origin/<base>` moves the merge-base back, so files changed by
+#     already-merged PRs count as impacted and can block (`git fetch origin`
+#     fixes it);
+#   - combined boolean shorthand such as `-dF b.md` takes `F` as the glued value
+#     of `-d`, so the body file is not seen.
 #
 # BLOCKS (exit 2) when parity-matrix-lint exits 1 (lint or drift violation).
 # FAIL-OPEN (exit 0, one stderr note `pr-parity-gate: skipped (<reason>)`)
-# on any other lint result — usage error (2), the 20 s timeout, a missing lint,
-# an unreadable body file, a python failure — because CI runs the real check.
+# on any other lint result — usage error (2), the time budget (25 s across all
+# candidates; test seam SYG_PR_PARITY_BUDGET_S, a positive integer, else the
+# default), a missing lint, an unreadable body file, a python failure — because
+# CI runs the real check.
 # A repo without docs/harness-parity.md is untouched (silent exit 0).
 #
 # Component: pr-parity (profiles full and guards); SYG_DISABLE=pr-parity turns
@@ -75,9 +85,12 @@ import sys
 sys.path.insert(0, os.environ["HOOK_LIB"])
 from shell_quotes import prose_skip_safe, strip_redirections, unwrap_runners
 from shell_state import State, apply_dir_builtin, walk
+from turn_scan import bash_write_targets
 
 cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
 payload_cwd = os.environ.get("CWD") or os.getcwd()
+# Paths this command writes (empty for an ambiguous command: nothing skipped).
+write_targets = bash_write_targets(cmd)
 
 # gh pr create|edit flags that take a value (their value word is not a
 # positional); mirrors pr-body-ref-gate's list.
@@ -103,6 +116,19 @@ class Context:
         if line not in self.seen:
             self.seen.add(line)
             self.lines.append(line)
+
+
+def written_here(body_file, state):
+    # True when the body file is written by this same command: an absolute
+    # target as is, a relative one against the payload cwd or the walked cwd.
+    for t in write_targets:
+        if t.startswith("/"):
+            cands = (t,)
+        else:
+            cands = (posixpath.join(payload_cwd, t), posixpath.join(state.cwd, t))
+        if any(posixpath.normpath(c) == body_file for c in cands):
+            return True
+    return False
 
 
 def judge(argv, state, ctx):
@@ -156,6 +182,10 @@ def judge(argv, state, ctx):
     if "\t" in body_file or "\n" in body_file or "\t" in base or "\n" in base \
             or "\t" in state.cwd or "\n" in state.cwd:
         return
+    if written_here(body_file, state):
+        # `#skip` cannot collide with a real cwd (those start with `/`).
+        ctx.add(f"#skip\t-\t{body_file}")
+        return
     ctx.add(f"{state.cwd}\t{base or '-'}\t{body_file}")
 
 
@@ -194,8 +224,17 @@ PYEOF
 skip_note() { echo "pr-parity-gate: skipped ($1)" >&2; }
 
 BLOCKED=""
+BUDGET=${SYG_PR_PARITY_BUDGET_S:-25}
+case "$BUDGET" in
+  '' | *[!0-9]* | 0) BUDGET=25 ;;
+esac
+SECONDS=0
 while IFS=$'\t' read -r dir base file; do
   [ -n "$dir" ] || continue
+  if [ "$dir" = "#skip" ]; then
+    skip_note "body file written in this command: $file"
+    continue
+  fi
   [ -d "$dir" ] || continue
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || continue
   [ -f "$top/docs/harness-parity.md" ] || continue
@@ -215,8 +254,13 @@ while IFS=$'\t' read -r dir base file; do
     origin/*) ;;
     *) base="origin/$base" ;;
   esac
+  remaining=$((BUDGET - SECONDS))
+  if [ "$remaining" -lt 2 ]; then
+    skip_note "time budget spent"
+    continue
+  fi
   if command -v timeout >/dev/null 2>&1; then
-    out=$(timeout 20 "$LINT" --root "$dir" --diff-base "$base" --pr-body "$file" 2>&1)
+    out=$(timeout "$remaining" "$LINT" --root "$dir" --diff-base "$base" --pr-body "$file" 2>&1)
   else
     out=$("$LINT" --root "$dir" --diff-base "$base" --pr-body "$file" 2>&1)
   fi
@@ -225,7 +269,7 @@ while IFS=$'\t' read -r dir base file; do
     0) ;;
     1) BLOCKED="${BLOCKED:+$BLOCKED
 }$out" ;;
-    124) skip_note "parity-matrix-lint timed out after 20 s" ;;
+    124) skip_note "parity-matrix-lint timed out (budget $BUDGET s)" ;;
     *) skip_note "parity-matrix-lint exited $rc" ;;
   esac
 done <<<"$CANDIDATES"
@@ -233,9 +277,9 @@ done <<<"$CANDIDATES"
 [ -n "$BLOCKED" ] || exit 0
 
 cat >&2 <<EOF
-PR PARITY GATE — the PR body misses an impacted parity row
+PR PARITY GATE — parity-matrix-lint failed on this PR (a missing row citation or a matrix error)
 $BLOCKED
-Fix: cite each row ID above in the PR body (or update the row in docs/harness-parity.md), then retry.
+Fix: cite each missing row ID above in the PR body, or fix the docs/harness-parity.md error it names, then retry.
 Off switch: SYG_DISABLE=pr-parity
 EOF
 exit 2
