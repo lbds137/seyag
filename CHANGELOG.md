@@ -7,6 +7,9 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ### Features
 - **pr-parity-gate (new, component `pr-parity`, in `full` and `guards`):** before `gh pr create` or `gh pr edit` with `--body-file FILE`, in a repo whose toplevel has `docs/harness-parity.md`, runs `parity-matrix-lint --diff-base <base> --pr-body FILE` and blocks when the PR body misses an impacted parity row. Any other lint outcome (timeout, no lint, no matrix) lets the call through with a stderr note. `-R`/`--repo`, `-H`/`--head`, a `gh pr edit` naming a PR, and inline `--body` are skipped. `SYG_DISABLE=pr-parity` turns it off (TASK-378) (#661)
 
+### Fixes
+- **shell_quotes:** in `bash --rcfile FILE` / `bash --init-file FILE`, the startup-file path is no longer taken as the script operand, so a `bash --rcfile F` that reads its script from stdin is judged as one (TASK-153) (#660)
+
 ## 0.3.311 - 2026-12-08
 
 ### Features
