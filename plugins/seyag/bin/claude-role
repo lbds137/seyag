@@ -16,8 +16,10 @@
 #                          # a launcher starts it on); each is empty when absent
 #                          # The read verbs (--board, --in-person, --json, --list) exit 1 with a stderr
 #                          # message when $SYG_ROLE_DIR is not a directory. They list only files whose
-#                          # frontmatter has `syg_role: true` and a non-empty `role:` (`claude-role
-#                          # --migrate` stamps existing role files).
+#                          # frontmatter has exactly `syg_role: true` (no quotes, no trailing comment)
+#                          # and a non-empty `role:` (`claude-role --migrate` stamps existing role
+#                          # files), and still skip dated archive copies
+#                          # (`<stem>-...-archive-YYYY-MM-DD.md`) by name.
 #   claude-role --path     # the role file for the current folder
 #   claude-role --size [--file F]
 #                          # rendered session-start size (N/10000 UTF-16 units) and headroom
@@ -362,7 +364,8 @@ case "${1:-}" in
             [ -n "$ctx" ] || echo "(context sizes unavailable: SYG_ROLE_CONTEXT_CMD failed)"
         fi
         for f in "$ROLES"/*.md; do
-            is_role "$f" || continue                   # only files marked `syg_role: true` are roles (archive copies, README, notes are not)
+            case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac   # dated archive copies (<stem>-...-archive-YYYY-MM-DD.md) are not roles, even when a byte copy carries the marker
+            is_role "$f" || continue                   # only files marked `syg_role: true` are roles (README, notes are not)
             [ -n "$(field "$f" role)" ] || continue
             printf '%s  (%s, %s)\n    status: %s\n    holds:  %s\n' "$(field "$f" role | flat)" \
                    "${f##*/}" "$(field "$f" updated)" "$(field "$f" status | flat)" "$(field "$f" holds | flat)"
@@ -377,6 +380,7 @@ case "${1:-}" in
             need_role_dir
             # Every role's in-person bullets: what the owner must do physically present, grouped by role.
             for f in "$ROLES"/*.md; do
+                case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
                 is_role "$f" || continue
                 r=$(field "$f" role | flat)
                 [ -n "$r" ] || continue
@@ -390,6 +394,7 @@ case "${1:-}" in
         # Board + in-person (.deck) and needs (.needs) items as one JSON document, for a dashboard to sync.
         # A bullet "what — unblocks (added YYYY-MM-DD)" splits into those three fields.
         for f in "$ROLES"/*.md; do
+            case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
             is_role "$f" || continue
             r=$(field "$f" role)
             [ -n "$r" ] || continue
@@ -408,9 +413,10 @@ case "${1:-}" in
         need_role_dir
         # One pass, one process (TASK-178): callers run --list under short timeouts on a loaded
         # machine, and the old loop paid 4 awk + 4 cat + 1 basename per role file. Same glob, same
-        # syg_role marker (checked in awk), rows byte-identical to the per-file `field | flat` loop this replaces.
+        # dated-archive skip, syg_role marker (checked in awk), rows byte-identical to the per-file `field | flat` loop this replaces.
         files=()
         for f in "$ROLES"/*.md; do
+            case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
             # gawk treats an unopenable file as fatal and would drop every later row with exit 0;
             # skip it here with a note (and again inside awk on a check-to-open race) so callers
             # still see the rest. Prefix relative paths with ./ so awk can never parse name=value.

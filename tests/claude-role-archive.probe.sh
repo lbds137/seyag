@@ -272,13 +272,13 @@ grep -q 'pushes over the cap' <<< "$steps_body" \
 grep -qx '## Next' "$roles/fence.md" && ok "--next created an exact ## Next section" || bad "no exact ## Next: $(grep '^## ' "$roles/fence.md")"
 rm -f "$roles/fence.md" "$fence_arch"
 
-# An unmarked dated -archive- copy of a role (a hand-made copy named <stem>-archive-YYYY-MM-DD.md whose frontmatter lacks
-# syg_role: true; the marker, not the name, makes a role) is not a second role: --list, --board and --json each count it out. A role whose own name merely
+# A dated -archive- byte copy of a marked role file (`cp`, marker and all) is not a second role: the name skip counts
+# it out, since the marker alone cannot tell a copy from the role. --list, --board, --json and --in-person each skip it. A role whose own name merely
 # contains -archive- (data-archive-owner.md, role Keeper) still lists. Positive control: the same file
 # without -archive- in its name is read as a second role, so the fixture is read at all.
 rd=$(mktemp -d "$home/retired.XXXXXX")
-printf -- '---\nrole: Real\nsyg_role: true\nstatus: "idle"\n---\n\n## Next\n- step\n' > "$rd/real.md"
-grep -v '^syg_role:' "$rd/real.md" > "$rd/real-retired-archive-2026-01-01.md"   # the same file minus the marker
+printf -- '---\nrole: Real\nsyg_role: true\nstatus: "idle"\n---\n\n## Next\n- step\n\n## In Person\n- Real bullet — unblocks nothing (added 2026-10-01)\n' > "$rd/real.md"
+cp "$rd/real.md" "$rd/real-retired-archive-2026-01-01.md"   # a byte copy: marker included
 printf -- '---\nrole: Keeper\nsyg_role: true\nstatus: "idle"\n---\n\n## Next\n- step\n' > "$rd/data-archive-owner.md"
 out=$(SYG_ROLE_DIR="$rd" "$CR" --list)
 [ "$(wc -l <<< "$out")" = 2 ] && grep -qxF $'real\tReal\t\t\t' <<< "$out" && grep -qxF $'data-archive-owner\tKeeper\t\t\t' <<< "$out" \
@@ -288,6 +288,9 @@ grep -q '(real.md,' <<< "$board" && grep -q '(data-archive-owner.md,' <<< "$boar
   && ok "--board: shows real.md and data-archive-owner.md, not the dated -archive- copy" || bad "--board archive copy: $board"
 [ "$(SYG_ROLE_DIR="$rd" "$CR" --json | jq '.roles | length')" = 2 ] \
   && ok "--json: a dated -archive- copy is not a second role" || bad "--json archive copy: $(SYG_ROLE_DIR="$rd" "$CR" --json)"
+out=$(SYG_ROLE_DIR="$rd" "$CR" --in-person); rc=$?
+[ $rc = 0 ] && grep -q '^Real  (real.md)$' <<< "$out" && [ "$(grep -c 'Real bullet' <<< "$out")" = 1 ] && ! grep -q 'real-retired-archive' <<< "$out" \
+  && ok "--in-person: a dated -archive- byte copy is not a second role" || bad "--in-person archive copy: rc=$rc $out"
 cp "$rd/real.md" "$rd/real-copy.md"
 [ "$(SYG_ROLE_DIR="$rd" "$CR" --list | awk -F'\t' '$2 == "Real"' | wc -l)" = 2 ] \
   && ok "positive control: a copy without -archive- is a second Real row" || bad "positive control: $(SYG_ROLE_DIR="$rd" "$CR" --list)"

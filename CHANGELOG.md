@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.313 - 2026-12-08
 
 ### Breaking Changes
-- **claude-role:** the read verbs (`--board`, `--in-person`, `--json`, `--list`) list only files whose frontmatter carries `syg_role: true`, the marker every write verb and `--migrate` stamp; the name-based skip for dated archive copies is retired. A role dir never written by the write verbs or migrated now lists nothing: run `claude-role --migrate --dry-run`, then `claude-role --migrate`, once (TASK-348) (#662)
+- **claude-role:** the read verbs (`--board`, `--in-person`, `--json`, `--list`) list only files whose frontmatter carries exactly `syg_role: true` (no quotes, no trailing comment), the marker every write verb and `--migrate` stamp; dated archive copies (`<stem>-...-archive-YYYY-MM-DD.md`) stay skipped by name, since a byte copy carries the marker. A role dir never written by the write verbs or migrated now lists nothing: run `claude-role --migrate --dry-run`, then `claude-role --migrate`, once (TASK-348) (#662)
 
 ### Bug Fixes
 - **claude-role:** `--set --handoff` refuses an indented near-miss first line such as ` ##Handoff` instead of adding a second `## Handoff` above it, and the probe pins the 3-space (heading) and 4-space (code block) boundaries (#655 review lows) (#662)
