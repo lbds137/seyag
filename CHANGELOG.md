@@ -7,6 +7,11 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ### Bug Fixes
 - **rules:** the pick rule in `core.md` says a session runs the SessionStart pick command as its last call; only the `/clear` or `/compact` it names is the owner's to run (#666)
 
+## 0.3.317 - 2026-12-09
+
+### Bug Fixes
+- **dispatch-spec-ledger-gate:** an extensionless slash path with a `:LINE` (`plugins/seyag/bin/brief-fields:208`) counts as a premise citation, as `dir/file.ext:LINE` already did (TASK-371) (#PR)
+
 ## 0.3.315 - 2026-12-09
 
 ### Features
