@@ -1442,7 +1442,7 @@ XDG_STATE_HOME="$TMP/state24-4" check 2 "24: unit close, then a later checkpoint
 # MultiEdit: one checkpoint-only edit, no heading anywhere -> SILENT; control with a heading FIRES.
 f="$TMP/s24-multi.jsonl"; : > "$f"
 echo '{"type":"user","isMeta":null,"message":{"content":"go"}}' >> "$f"
-printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"MultiEdit","input":{"file_path":"/tmp/fixture/team-roles/widget.md","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c","new_string":%s}]}}]}}\n' \
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"MultiEdit","input":{"file_path":"/tmp/fixture/team-roles/widget.md","edits":[{"old_string":"a","new_string":"Checkpoint 13:09: stub added."},{"old_string":"c","new_string":%s}]}}]}}\n' \
   "$(jsonstr "$CHECKPOINT_TEXT")" >> "$f"
 printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' "$(jsonstr "$CHECKPOINT_CLOSE")" >> "$f"
 XDG_STATE_HOME="$TMP/state24-5" check 0 "24: MultiEdit with a checkpoint-only new_string + no pick is SILENT" "$f"
@@ -1478,6 +1478,18 @@ f="$TMP/s24-bold.jsonl"; mktx_file "$f" "Write" "/tmp/fixture/team-roles/widget.
   $'# Widget\n\n**Checkpoint** 13:10 parser fix landed; the unit is still open.\n'
 XDG_STATE_HOME="$TMP/state24-7" check 0 "24: Write with a bold-only '**Checkpoint** ...' line + no pick is SILENT" "$f"
 
+# Round-3 (finding 1): a checkpoint bullet beside a non-checkpoint line is not a
+# checkpoint-only write, so a real close under an existing heading still counts.
+f="$TMP/s24-r3a.jsonl"; mktx_file "$f" "Edit" "/tmp/fixture/team-roles/widget.md" "$CHECKPOINT_CLOSE" \
+  $'- **Checkpoint:** half done\n- **Next:** write the close\n' ""
+XDG_STATE_HOME="$TMP/state24-r3a" check 2 "24-r3a: Edit with a Checkpoint line + a non-checkpoint line, wired path, no pick FIRES" "$f" "" \
+  'HANDOFF PICK'
+
+# Round-3: every non-blank line is a checkpoint line -> still SILENT (multi-line note).
+f="$TMP/s24-r3c.jsonl"; mktx_file "$f" "Edit" "/tmp/fixture/team-roles/widget.md" "$CHECKPOINT_CLOSE" \
+  $'Checkpoint 13:10: parser fix landed.\n- Checkpoint 13:20: tests green.\n\n' ""
+XDG_STATE_HOME="$TMP/state24-r3c" check 0 "24-r3c: multi-line checkpoint-only note (every non-blank line a checkpoint) + no pick is SILENT" "$f"
+
 # The word boundary rejects prefixes: these are not checkpoint lines. Run on the
 # unwired built-in HANDOFF.md path (path-only, no heading needed to fire), so the
 # FIRES result depends on the exemption not matching, plus a control that a real
@@ -1494,7 +1506,14 @@ XDG_STATE_HOME="$TMP/state24-9" check 2 "24: 'checkpointed ...' is not a checkpo
   'HANDOFF PICK'
 
 f="$TMP/s24-prefix-ctl.jsonl"; mktx_file "$f" "Write" "/tmp/fixture/proj/HANDOFF.md" "$CHECKPOINT_CLOSE" \
-  $'# Widget\n\nCheckpoint 13:10 parser fix landed.\n'
+  $'Checkpoint 13:10 parser fix landed.\n'
 XDG_STATE_HOME="$TMP/state24-9b" check 0 "24: control: a real checkpoint line on the same HANDOFF.md path is SILENT" "$f"
+
+# Round-3 (finding 2): unwired path-only mode (sections_re None) must not exempt a
+# write that carries non-checkpoint content.
+f="$TMP/s24-r3b.jsonl"; mktx_file "$f" "Edit" "/tmp/fixture/proj/HANDOFF.md" "$CHECKPOINT_CLOSE" \
+  $'- **Checkpoint:** half done\n- **Next:** write the close\n' ""
+XDG_STATE_HOME="$TMP/state24-r3b" check 2 "24-r3b: unwired Edit with a Checkpoint line + a non-checkpoint line on HANDOFF.md, no pick FIRES" "$f" "" \
+  'HANDOFF PICK'
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
