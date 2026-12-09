@@ -40,4 +40,5 @@ Today agy reaches seyag through a bridge: hooks wired by hand in the agy config 
 <!-- SECTION:NOTES:BEGIN -->
 - Shape (owner, 2026-12-09): a generated build (`agy-plugin-build`) rather than one folder serving both harnesses. In-place would have changed the implementer's Claude Code model (opus to inherit) and put agy frontmatter on the always-loaded core.md.
 - #6: validate on a built tree passed (agents 1, rules 1, hooks 1; skill-cap warnings cleared by #4). The live-session half waits on an agy login in a scratch HOME. Copying the OAuth token file there could rotate the live token, so that step is the owner's.
+- Shipped: #665 (0.3.315, a595f3c6). Its five review lows are carried. Open: #6's live-session half only (owner login in a scratch HOME).
 <!-- SECTION:NOTES:END -->
