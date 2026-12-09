@@ -23,6 +23,10 @@
 #     matching a glob in env `SYG_FORCE_PUSH_ALLOW` (whitespace- or comma-
 #     separated) while none is the remote's default branch (`origin/HEAD`, else
 #     `main` and `master`); a destination that cannot be resolved never matches.
+#     Env `SYG_FORCE_PUSH_ALLOW_MODE` (default `any`; empty = `any`): any other
+#     value (use `lease`) narrows that excusal to a lease-only push
+#     (`--force-with-lease`, with or without `=<ref>:<sha>`, plus
+#     `--force-if-includes`); `-f`, `--force` and a `+refspec` still ask there.
 #   - `fixup-push` is not git command text, so it passes by construction.
 #
 # KNOWN BOUNDS:

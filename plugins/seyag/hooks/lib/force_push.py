@@ -69,9 +69,10 @@ class Context:
 
 
 def parse_push(rest):
-    """(forces, dry, refspecs, given_remote, refless) for the words after `git push`.
+    """(forces, dry, refspecs, given_remote, refless, hard) for the words after `git push`.
 
-    given_remote is the positional remote, or None when none was given."""
+    given_remote is the positional remote, or None when none was given; hard is
+    True when a non-lease force (-f, --force, a +refspec) is present."""
     dry = False
     hard_at = nohard_at = lease_at = nolease_at = -1
     refless = False
@@ -116,8 +117,9 @@ def parse_push(rest):
     given_remote = positional[0] if positional else None
     refspecs = positional[1:]
     plus = any(r.startswith("+") for r in refspecs)
-    forces = hard_at > nohard_at or plus or lease_at > nolease_at
-    return forces, dry, refspecs, given_remote, refless
+    hard = hard_at > nohard_at or plus
+    forces = hard or lease_at > nolease_at
+    return forces, dry, refspecs, given_remote, refless, hard
 
 
 def _git(d, *args):
@@ -222,7 +224,7 @@ def judge_git(unwrapped, state, payload_cwd, sid):
     eff_dir, subcmd, rest = commit_diff.parse_git(strip_redirections(unwrapped[1:]), base)
     if subcmd != "push":
         return None
-    forces, dry, refspecs, given_remote, refless = parse_push(rest)
+    forces, dry, refspecs, given_remote, refless, hard = parse_push(rest)
     remote = given_remote or "origin"
     if dry or not forces:
         return None
@@ -240,21 +242,29 @@ def judge_git(unwrapped, state, payload_cwd, sid):
     else:
         remote, dest = push_dest(d, given_remote)
         dests = [dest]
-    if allowed(dests, d, remote):
+    # Any value but ""/"any" (a typo included) is lease mode: the safe reading.
+    lease_mode = os.environ.get("SYG_FORCE_PUSH_ALLOW_MODE", "any").strip().lower() not in ("", "any")
+    in_allow = allowed(dests, d, remote)
+    if in_allow and not (lease_mode and hard):
         return None
     named = [x for x in dests if x is not None]
     if any(x is None for x in dests):
         named.append(UNRESOLVED)
-    return ("git push " + " ".join(rest))[:LABEL_MAX], named
+    return ("git push " + " ".join(rest))[:LABEL_MAX], named, in_allow
 
 
-def reason(label, named):
+def reason(label, named, lease_only=False):
+    clause = (
+        "SYG_FORCE_PUSH_ALLOW_MODE=lease: only --force-with-lease passes on allowed branches. "
+        if lease_only
+        else ""
+    )
     return (
         f"FORCE-PUSH GUARD — '{label}' rewrites remote history on {', '.join(named)}. "
         "Core rule: ask before git push --force. Prefer fixup-push (proves the rewrite, "
         "pushes with a pinned lease). A project that sanctions force pushes to its own "
         "branches lists them in SYG_FORCE_PUSH_ALLOW (globs; the default branch is never "
-        "allowed). Off switch: SYG_DISABLE=force-push."
+        f"allowed). {clause}Off switch: SYG_DISABLE=force-push."
     )
 
 
@@ -302,12 +312,12 @@ def _main():
             walk(span, depth, State(cwd, dict(env), payload_cwd), ctx, run_command)
 
     if ctx.events:
-        label, named = ctx.events[0]
+        label, named, lease_only = ctx.events[0]
         print(json.dumps({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "ask",
-                "permissionDecisionReason": reason(label, named),
+                "permissionDecisionReason": reason(label, named, lease_only),
             }
         }))
 
