@@ -124,6 +124,22 @@ grep -qF "(INERT:" <<<"$out_set" \
   && bad "armed run: summary marked INERT although the variable is set" || ok "armed run: summary not marked INERT"
 _pipe_out=$(tail -1 <<<"$out_set") && grep -qxF "replay-hook: fixture-armed: 6/6 commands blocked across 2 files" <<<"$_pipe_out" \
   && ok "armed run: the fixture hook blocks every replayed command (6/6)" || bad "armed run: $(echo "$out_set" | tail -1)"
+# Exit-0 permission decisions: an "ask" (or "deny") JSON counts as a hit, an
+# "allow" does not.
+for dec in ask allow; do
+  cat > "$ARM/plugins/seyag/hooks/fixture-$dec.sh" <<EOF
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"$dec","permissionDecisionReason":"r"}}'
+exit 0
+EOF
+done
+out_ask=$("$ARM_RH" fixture-ask --since 1 --slug proj-slug --projects-dir "$T" 2>&1)
+_pipe_out=$(tail -1 <<<"$out_ask") && grep -qxF "replay-hook: fixture-ask: 6/6 commands blocked across 2 files" <<<"$_pipe_out" \
+  && ok "exit-0 ask JSON counts as a hit (6/6)" || bad "exit-0 ask: $(echo "$out_ask" | tail -1)"
+out_allow=$("$ARM_RH" fixture-allow --since 1 --slug proj-slug --projects-dir "$T" 2>&1)
+_pipe_out=$(tail -1 <<<"$out_allow") && grep -qxF "replay-hook: fixture-allow: 0/6 commands blocked across 2 files" <<<"$_pipe_out" \
+  && ok "exit-0 allow JSON is not a hit (0/6)" || bad "exit-0 allow: $(echo "$out_allow" | tail -1)"
 # Two named variables, one set and one unset: only the unset one is named, and
 # a token that is not a shell identifier is skipped.
 mkdir -p "$ARM/plugins/seyag/hooks"
