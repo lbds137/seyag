@@ -2,12 +2,20 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.313 - 2026-12-08
+
+### Breaking Changes
+- **claude-role:** the read verbs (`--board`, `--in-person`, `--json`, `--list`) list only files whose frontmatter carries `syg_role: true`, the marker every write verb and `--migrate` stamp; the name-based skip for dated archive copies is retired. A role dir never written by the write verbs or migrated now lists nothing: run `claude-role --migrate --dry-run`, then `claude-role --migrate`, once (TASK-348) (#662)
+
+### Bug Fixes
+- **claude-role:** `--set --handoff` refuses an indented near-miss first line such as ` ##Handoff` instead of adding a second `## Handoff` above it, and the probe pins the 3-space (heading) and 4-space (code block) boundaries (#655 review lows) (#662)
+
 ## 0.3.312 - 2026-12-08
 
 ### Features
 - **pr-parity-gate (new, component `pr-parity`, in `full` and `guards`):** before `gh pr create` or `gh pr edit` with `--body-file FILE`, in a repo whose toplevel has `docs/harness-parity.md`, runs `parity-matrix-lint --diff-base <base> --pr-body FILE` and blocks when the PR body misses an impacted parity row. Any other lint outcome (timeout, no lint, no matrix) lets the call through with a stderr note. `-R`/`--repo`, `-H`/`--head`, a `gh pr edit` naming a PR, and inline `--body` are skipped. `SYG_DISABLE=pr-parity` turns it off (TASK-378) (#661)
 
-### Fixes
+### Bug Fixes
 - **shell_quotes:** in `bash --rcfile FILE` / `bash --init-file FILE`, the startup-file path is no longer taken as the script operand, so a `bash --rcfile F` that reads its script from stdin is judged as one (TASK-153) (#660)
 
 ## 0.3.311 - 2026-12-08
