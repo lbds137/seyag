@@ -1,7 +1,7 @@
 ---
 id: TASK-371
 title: 'dispatch-spec-ledger-gate: accept an extensionless slash-bearing path citation (bin scripts)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-07T19:30:00Z'
 labels:
