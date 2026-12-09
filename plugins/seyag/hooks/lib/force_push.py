@@ -69,9 +69,11 @@ class Context:
 
 
 def parse_push(rest):
-    """(forces, dry, refspecs, remote, refless) for the words after `git push`."""
-    dry = hard = False
-    lease_at = nolease_at = -1
+    """(forces, dry, refspecs, given_remote, refless) for the words after `git push`.
+
+    given_remote is the positional remote, or None when none was given."""
+    dry = False
+    hard_at = nohard_at = lease_at = nolease_at = -1
     refless = False
     positional = []
     dashdash = False
@@ -88,7 +90,9 @@ def parse_push(rest):
         elif w in DRY_RUN:
             dry = True
         elif w in ("-f", "--force"):
-            hard = True
+            hard_at = i
+        elif w == "--no-force":
+            nohard_at = i
         elif w == "--force-with-lease" or w.startswith("--force-with-lease="):
             lease_at = i
         elif w == "--no-force-with-lease":
@@ -98,17 +102,22 @@ def parse_push(rest):
         elif w.startswith("--"):
             pass
         elif w.startswith("-") and len(w) > 1:
-            if "f" in w[1:]:
-                hard = True
-            if "n" in w[1:]:
-                dry = True
+            for j, c in enumerate(w[1:]):
+                if c == "f":
+                    hard_at = i
+                elif c == "n":
+                    dry = True
+                elif c == "o":
+                    if j == len(w) - 2:
+                        i += 1  # `-o` last in the bundle: its value is the next word
+                    break  # otherwise the rest of the word is -o's attached value
         else:
             positional.append(w)
-    remote = positional[0] if positional else "origin"
+    given_remote = positional[0] if positional else None
     refspecs = positional[1:]
     plus = any(r.startswith("+") for r in refspecs)
-    forces = hard or plus or lease_at > nolease_at
-    return forces, dry, refspecs, remote, refless
+    forces = hard_at > nohard_at or plus or lease_at > nolease_at
+    return forces, dry, refspecs, given_remote, refless
 
 
 def _git(d, *args):
@@ -180,7 +189,7 @@ def default_branches(d, remote):
 def allowed(dests, d, remote):
     """True when every destination resolves, matches SYG_FORCE_PUSH_ALLOW, and none is a default branch."""
     globs = [g for g in re.split(r"[\s,]+", os.environ.get("SYG_FORCE_PUSH_ALLOW", "")) if g]
-    if not globs or not dests or any(x is None for x in dests):
+    if not globs or not dests or d is None or any(x is None for x in dests):
         return False
     defaults = default_branches(d, remote)
     for b in dests:
@@ -189,12 +198,32 @@ def allowed(dests, d, remote):
     return True
 
 
+def push_dest(d, given_remote):
+    """(remote, destination branch) of a no-refspec push; the branch is None when unresolved."""
+    remote = given_remote or "origin"
+    cur = _git(d, "branch", "--show-current")
+    if not cur:
+        return remote, None
+    if _git(d, "config", "--get", "push.default") in ("matching", "nothing"):
+        return remote, None
+    push_remote = _git(d, "for-each-ref", "--format=%(push:remotename)", "refs/heads/" + cur) or "origin"
+    if given_remote is not None and given_remote != push_remote:
+        return given_remote, None
+    # A remote.<name>.push refspec needs no special case: @{push} applies it.
+    full = _git(d, "rev-parse", "--symbolic-full-name", "@{push}")
+    prefix = f"refs/remotes/{push_remote}/"
+    if full and full.startswith(prefix) and len(full) > len(prefix):
+        return push_remote, full[len(prefix):]
+    return push_remote, None
+
+
 def judge_git(unwrapped, state, payload_cwd, sid):
     base = payload_cwd if state.unknown else state.cwd
     eff_dir, subcmd, rest = commit_diff.parse_git(strip_redirections(unwrapped[1:]), base)
     if subcmd != "push":
         return None
-    forces, dry, refspecs, remote, refless = parse_push(rest)
+    forces, dry, refspecs, given_remote, refless = parse_push(rest)
+    remote = given_remote or "origin"
     if dry or not forces:
         return None
     eff_dir = expand_home(expand_vars(eff_dir, state))
@@ -209,7 +238,8 @@ def judge_git(unwrapped, state, payload_cwd, sid):
     elif refless:
         dests = [None]
     else:
-        dests = [_git(d, "branch", "--show-current") or None]
+        remote, dest = push_dest(d, given_remote)
+        dests = [dest]
     if allowed(dests, d, remote):
         return None
     named = [x for x in dests if x is not None]
@@ -233,8 +263,7 @@ def _main():
     payload_cwd = os.environ.get("CWD", "")
     sid = os.environ.get("FP_SESSION", "")
 
-    stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd))
-    if stripped is None:
+    if strip_quoted_indexed(strip_heredoc_bodies(cmd)) is None:  # unbalanced quotes: fail open
         sys.exit(0)
 
     def run_command(argv, state, ctx):

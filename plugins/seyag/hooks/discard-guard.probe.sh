@@ -115,6 +115,8 @@ ask  "restore --staged --worktree f" "$REPO" "git restore --staged --worktree f"
 ask  "restore --source=HEAD~1 f"    "$REPO" "git restore --source=HEAD~1 f"
 pass "restore --staged f passes"    "$REPO" "git restore --staged f"
 pass "restore -S f passes"          "$REPO" "git restore -S f"
+ask  "restore -sStash~1 f asks"     "$REPO" "git restore -sStash~1 f"
+pass "restore -S -sHEAD f passes"   "$REPO" "git restore -S -sHEAD f"
 
 # --- clean ---
 ask  "clean -fd"                    "$REPO" "git clean -fd"
@@ -122,6 +124,8 @@ ask  "clean -xdf"                   "$REPO" "git clean -xdf"
 pass "clean -n passes"              "$REPO" "git clean -n"
 pass "clean -nfd passes"            "$REPO" "git clean -nfd"
 pass "clean --dry-run passes"       "$REPO" "git clean --dry-run -fd"
+ask  "clean -fdx -enode_modules asks" "$REPO" "git clean -fdx -enode_modules"
+ask  "clean -fd -e notes asks"      "$REPO" "git clean -fd -e notes"
 
 # --- checkout ---
 ask  "checkout -- f"                "$REPO" "git checkout -- f"

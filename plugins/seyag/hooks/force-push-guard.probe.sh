@@ -38,6 +38,21 @@ sha=$(git -C "$TRUNK" rev-parse HEAD)
 git -C "$TRUNK" update-ref refs/remotes/origin/trunk "$sha"
 git -C "$TRUNK" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
 SHA=$(git -C "$REPO" rev-parse HEAD)
+mkup() { # <name>: <name>.git bare + <name> on feat/x, pushed with upstream origin/feat/x
+  git init -q --bare "$TMP/$1.git" >/dev/null 2>&1
+  mkrepo "$TMP/$1" feat/x
+  git -C "$TMP/$1" remote add origin "$TMP/$1.git"
+  git -C "$TMP/$1" push -q -u origin feat/x >/dev/null 2>&1
+}
+UPREPO="$TMP/uprepo"    # upstream origin/feat/x
+mkup uprepo
+UPREPO2="$TMP/uprepo2"  # remote.origin.push sends feat/x to main
+mkup uprepo2
+git -C "$UPREPO2" config remote.origin.push refs/heads/feat/x:refs/heads/main
+git -C "$UPREPO2" update-ref refs/remotes/origin/main "$(git -C "$UPREPO2" rev-parse HEAD)"  # @{push} needs the tracking ref
+UPREPO3="$TMP/uprepo3"  # push.default=matching
+mkup uprepo3
+git -C "$UPREPO3" config push.default matching
 
 fail=0
 SEAM_UNSET=0
@@ -135,6 +150,11 @@ ask "1l -f after --no-force-with-lease" "$REPO" "git push --no-force-with-lease 
 ask "1m lease after --no-force-with-lease" "$REPO" "git push --no-force-with-lease --force-with-lease origin b"
 ask "1n push inside bash -c" "$REPO" "bash -c 'git push --force origin b'"
 ask "1o push with option value first" "$REPO" "git push -o ci.skip --force origin b"
+ask "1p attached -o value holding n is not dry-run" "$REPO" "git push -f -onotify origin b"
+ask "1q bundle ending in o consumes the next word" "$REPO" "git push -fo ci.skip origin b"
+ask "1r --no-force before -f still forces" "$REPO" "git push --no-force -f origin b"
+ask "1s --no-force does not cancel a lease" "$REPO" "git push --force-with-lease --no-force origin b"
+ask "1t --mirror with -f" "$REPO" "git push --mirror -f origin"
 
 # 2. Ask JSON content: first hit only, destinations named.
 ask "2a two pushes" "$REPO" "git push --force origin first-b && git push --force origin second-b"
@@ -142,12 +162,18 @@ reason_has "2a first hit named" "first-b"
 reason_lacks "2a second hit not named" "second-b"
 ask "2b refs/heads prefix stripped" "$REPO" "git push --force origin HEAD:refs/heads/dst-b"
 reason_has "2b destination" "rewrites remote history on dst-b."
-ask "2c no refspec names the current branch" "$REPO" "git push --force"
+ask "2c no refspec names the upstream branch" "$UPREPO" "git push --force"
 reason_has "2c current branch" "on feat/x."
 ask "2d detached HEAD, no refspec" "$DETACHED" "git push --force"
 reason_has "2d unresolved" "an unresolved branch"
 ask "2e label is capped at 160 chars" "$REPO" "git push --force origin $(printf 'x%.0s' $(seq 1 300))"
 reason_has "2e label cut at 160 chars (24 of command + 136 x)" "origin $(printf 'x%.0s' $(seq 1 136))' rewrites"
+ask "2f no upstream, no refspec" "$REPO" "git push --force"
+reason_has "2f unresolved" "an unresolved branch"
+ask "2g remote.origin.push sends feat/x to main" "$UPREPO2" "git push --force" SYG_FORCE_PUSH_ALLOW='feat/*'
+reason_has "2g destination" "on main."
+ask "2h push.default=matching is unresolved" "$UPREPO3" "git push --force" SYG_FORCE_PUSH_ALLOW='*'
+ask "2i a remote that is not the push remote" "$UPREPO" "git push --force fork" SYG_FORCE_PUSH_ALLOW='feat/*'
 
 # 3. Not forcing, or not a git push.
 pass "3a plain git push origin b" "$REPO" "git push origin b"
@@ -160,12 +186,17 @@ pass "3g push word inside an echo string" "$REPO" "echo 'git push --force origin
 pass "3h git commit message naming a force push" "$REPO" "git commit -m 'git push --force origin b'"
 pass "3i git status (no push)" "$REPO" "git status"
 pass "3j -u push" "$REPO" "git push -u origin b"
+pass "3k attached -o value holding f does not force" "$REPO" "git push -oforce=1 origin b"
+pass "3l --no-force after -f cancels it" "$REPO" "git push -f --no-force origin b"
+pass "3m --delete" "$REPO" "git push --delete origin b"
+pass "3n -d" "$REPO" "git push -d origin b"
+pass "3o --mirror without force" "$REPO" "git push --mirror origin"
 
 # 4. Allow list.
 pass "4a feat/* allows feat/x" "$REPO" "git push --force origin feat/x" SYG_FORCE_PUSH_ALLOW='feat/*'
 pass "4b comma-separated list" "$REPO" "git push --force origin feat/x" SYG_FORCE_PUSH_ALLOW='release/*,feat/*'
 pass "4c +refspec to an allowed branch" "$REPO" "git push origin +feat/y" SYG_FORCE_PUSH_ALLOW='feat/*'
-pass "4d no refspec: current branch feat/x allowed" "$REPO" "git push --force-with-lease" SYG_FORCE_PUSH_ALLOW='feat/*'
+pass "4d no refspec: current branch feat/x allowed" "$UPREPO" "git push --force-with-lease" SYG_FORCE_PUSH_ALLOW='feat/*'
 ask "4e glob * still asks for main (default branch)" "$REPO" "git push --force origin main" SYG_FORCE_PUSH_ALLOW='*'
 ask "4f glob * still asks for master (default branch)" "$REPO" "git push --force origin master" SYG_FORCE_PUSH_ALLOW='*'
 ask "4g one unmatched destination asks" "$REPO" "git push --force origin feat/x other" SYG_FORCE_PUSH_ALLOW='feat/*'
@@ -177,6 +208,7 @@ ask "4l empty allow list asks" "$REPO" "git push --force origin feat/x" SYG_FORC
 ask "4m origin/HEAD names the default: trunk asks under *" "$TRUNK" "git push --force origin trunk" SYG_FORCE_PUSH_ALLOW='*'
 pass "4n origin/HEAD names the default: main passes under *" "$TRUNK" "git push --force origin main" SYG_FORCE_PUSH_ALLOW='*'
 ask "4o other remote without origin/HEAD: main still the default" "$TRUNK" "git push --force upstream main" SYG_FORCE_PUSH_ALLOW='*'
+ask "4p unresolvable cwd asks even when the branch matches" "$REPO" 'cd $X && git push -f origin feat/x' SYG_FORCE_PUSH_ALLOW='feat/*'
 
 # 5. Temp-root excusal and its seam.
 SEAM_UNSET=1

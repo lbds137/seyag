@@ -62,9 +62,16 @@ class Context:
         self.leftover_mode = False
 
 
-def _bundle_has(word, ch):
-    """True when `word` is a short-flag bundle (`-fd`) holding `ch`."""
-    return len(word) > 1 and word[0] == "-" and word[1] != "-" and ch in word[1:]
+def _bundle_has(word, ch, value_short=""):
+    """True when `word` is a short-flag bundle (`-fd`) holding `ch`; the attached value after a `value_short` flag is not scanned."""
+    if not (len(word) > 1 and word[0] == "-" and word[1] != "-"):
+        return False
+    for c in word[1:]:
+        if c == ch:
+            return True
+        if c in value_short:
+            return False
+    return False
 
 
 def _split_flags(rest, value_long=(), value_short=""):
@@ -103,14 +110,14 @@ def destructive(subcmd, rest):
         return None
     if subcmd == "restore":
         flags, _, _ = _split_flags(rest, ("--source", "--pathspec-from-file"), "s")
-        staged = any(f == "--staged" or _bundle_has(f, "S") for f in flags)
-        worktree = any(f == "--worktree" or _bundle_has(f, "W") for f in flags)
+        staged = any(f == "--staged" or _bundle_has(f, "S", "s") for f in flags)
+        worktree = any(f == "--worktree" or _bundle_has(f, "W", "s") for f in flags)
         if not staged or worktree:
             return "restore"
         return None
     if subcmd == "clean":
         flags, _, _ = _split_flags(rest, ("-e", "--exclude"), "e")
-        if any(f == "--dry-run" or _bundle_has(f, "n") for f in flags):
+        if any(f == "--dry-run" or _bundle_has(f, "n", "e") for f in flags):
             return None
         return "clean"
     if subcmd == "checkout":
@@ -119,14 +126,14 @@ def destructive(subcmd, rest):
         )
         if after:
             return "checkout"
-        if any(f in ("--force", "--patch") or _bundle_has(f, "f") or _bundle_has(f, "p") for f in flags):
+        if any(f in ("--force", "--patch") or _bundle_has(f, "f", "bB") or _bundle_has(f, "p", "bB") for f in flags):
             return "checkout"
         if positional and positional[0] in (".", ":/"):
             return "checkout"
         return None
     if subcmd == "switch":
         flags, _, _ = _split_flags(rest, ("--conflict",), "cC")
-        if any(f in ("--discard-changes", "--force") or _bundle_has(f, "f") for f in flags):
+        if any(f in ("--discard-changes", "--force") or _bundle_has(f, "f", "cC") for f in flags):
             return "switch"
         return None
     return None
