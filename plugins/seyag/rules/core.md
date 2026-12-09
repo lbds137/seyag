@@ -130,7 +130,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 ## Safety
 
 These add to the global ask-first list.
-- Also ask before: a local `git merge` on a rebase-only project (a PR merged via the repo's own path — CI and review green, Dependabot's too — needs no ask), `git push --force` (except through `fixup-push`, which proves the rewrite and refuses otherwise; announce it), and `git stash pop` (one global stack, not per branch; `git stash list` first).
+- Also ask before: a local `git merge` on a rebase-only project (a PR merged via the repo's own path — CI and review green, Dependabot's too — needs no ask), `git push --force` (`force-push-guard` asks; `fixup-push` passes; announce it), and `git stash pop` (one global stack, not per branch; `git stash list` first).
 - In repos other sessions also write (shared notes, doc repos), stage explicit paths and read `git status --short` (untracked files included) before committing; never `git add -A` or `commit -a` blind.
 - Before querying configs or API objects that can embed secrets (e.g. git remotes with embedded tokens), select the safe fields (id, name, events, `last_response`, host) in the first call instead of printing the object.
 - **Never kill by pattern.** List, then kill by PID (or sentinel file for waiters); `ps | grep` matches itself (`self-matching-pattern-guard` blocks unbracketed `pgrep/pkill -f`).
