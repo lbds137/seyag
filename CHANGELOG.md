@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.317 - 2026-12-09
 
 ### Bug Fixes
-- **dispatch-spec-ledger-gate:** an extensionless slash path with a `:LINE` (`plugins/seyag/bin/brief-fields:208`) counts as a premise citation, as `dir/file.ext:LINE` already did (TASK-371) (#PR)
+- **dispatch-spec-ledger-gate:** an extensionless slash path with a `:LINE` (`plugins/seyag/bin/brief-fields:208`) counts as a premise citation, as `dir/file.ext:LINE` already did (TASK-371) (#667)
 
 ## 0.3.316 - 2026-12-09
 
