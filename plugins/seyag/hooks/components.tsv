@@ -55,6 +55,7 @@ status-claim-cite	status-claim-cite
 dispatch-spec-ledger-gate	dispatch-spec
 clock-stamp-guard	clock-stamp
 live-checkout-guard	live-checkout
+discard-guard	discard
 worktree-branch-guard	worktree-branch
 push-tree-guard	push-tree
 force-push-guard	force-push
@@ -65,7 +66,7 @@ backlog-priority-guard	backlog-priority
 long-job-chain-guard	long-job-chain
 local-suite-guard	local-suite
 quoted-cmdsub-guard	quoted-cmdsub
-@profile	full	session driver-lines rules route turn-shape context context-block guards-shell guards-outbound guards-commit guards-pr pr-parity pr-watch dispatch api-credit launch-record classifier-ledger handoff-pick-check stale-pick prose-pick next-unit ask-command-echo ask-pretext ask-pretext-reminder status-claim-cite clock-stamp dispatch-spec live-checkout worktree-branch push-tree force-push handback-tasks memory-route security lesson-claim backlog-priority long-job-chain local-suite quoted-cmdsub
-@profile	guards	driver-lines guards-shell guards-outbound guards-commit guards-pr pr-parity context context-block dispatch route session api-credit launch-record classifier-ledger live-checkout worktree-branch push-tree force-push handback-tasks backlog-priority long-job-chain local-suite quoted-cmdsub
+@profile	full	session driver-lines rules route turn-shape context context-block guards-shell guards-outbound guards-commit guards-pr pr-parity pr-watch dispatch api-credit launch-record classifier-ledger handoff-pick-check stale-pick prose-pick next-unit ask-command-echo ask-pretext ask-pretext-reminder status-claim-cite clock-stamp dispatch-spec live-checkout discard worktree-branch push-tree force-push handback-tasks memory-route security lesson-claim backlog-priority long-job-chain local-suite quoted-cmdsub
+@profile	guards	driver-lines guards-shell guards-outbound guards-commit guards-pr pr-parity context context-block dispatch route session api-credit launch-record classifier-ledger live-checkout discard worktree-branch push-tree force-push handback-tasks backlog-priority long-job-chain local-suite quoted-cmdsub
 @profile	none	session driver-lines api-credit launch-record classifier-ledger
 @optin	security
