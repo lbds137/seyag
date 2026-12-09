@@ -88,7 +88,7 @@ run() {
   fi
 }
 
-BANNER='PR PARITY GATE — the PR body misses an impacted parity row'
+BANNER='PR PARITY GATE — parity-matrix-lint failed on this PR (a missing row citation or a matrix error)'
 
 run "missing row id, --body-file" 2 "$BANNER" \
   'gh pr create --base main --title t --body-file miss.md'
@@ -135,6 +135,24 @@ run "repo without docs/harness-parity.md" 0 "" \
 run "unreadable body file: skipped with a note" 0 'pr-parity-gate: skipped' \
   'gh pr create --base main --body-file nope.md'
 
+# Body file written by the same command: skipped with a note.
+run "body file written by > in the same command: skipped" 0 'body file written in this command' \
+  "printf 'x' > miss.md && gh pr create --base main --body-file miss.md"
+run "body file written by tee in the same command: skipped" 0 'body file written in this command' \
+  "printf 'x' | tee miss.md && gh pr create --base main --body-file miss.md"
+run "a write to another file does not skip" 2 "$BANNER" \
+  "printf 'x' > other.md && gh pr create --base main --body-file miss.md"
+run "glued short flags -Bmain -Fmiss.md" 2 "$BANNER" \
+  'gh pr create -Bmain -Fmiss.md'
+run "inside a command substitution" 2 "$BANNER" \
+  'echo "$(gh pr create --base main --body-file miss.md)"'
+run "trailing -- after the flags" 2 "$BANNER" \
+  'gh pr create --base main --body-file miss.md --'
+# Known gap: `-dF miss.md` is combined boolean shorthand; the hook reads `F` as
+# the glued value of `-d`, so the body file is not seen and the call passes.
+run "combined bool shorthand -dF (documented gap)" 0 "" \
+  'gh pr create --base main -dF miss.md'
+
 # Lint missing: a copy of the hooks dir with no ../bin/parity-matrix-lint.
 NOLINT="$TMP/nolint/hooks"
 mkdir -p "$NOLINT"
@@ -142,6 +160,19 @@ cp -R "$SCRIPT_DIR/lib" "$NOLINT/lib"
 cp "$HOOK" "$NOLINT/pr-parity-gate.sh"
 run "lint missing: skipped with a note" 0 'pr-parity-gate: skipped (parity-matrix-lint not found)' \
   'gh pr create --base main --body-file miss.md' "$FX" "$NOLINT/pr-parity-gate.sh"
+
+# Time budget: a lint that sleeps past SYG_PR_PARITY_BUDGET_S is cut off and skipped.
+SLOW="$TMP/slow/hooks"
+mkdir -p "$SLOW" "$TMP/slow/bin"
+cp -R "$SCRIPT_DIR/lib" "$SLOW/lib"
+cp "$HOOK" "$SLOW/pr-parity-gate.sh"
+printf '#!/bin/bash\nsleep 5\n' >"$TMP/slow/bin/parity-matrix-lint"
+chmod +x "$TMP/slow/bin/parity-matrix-lint"
+SYG_PR_PARITY_BUDGET_S=1
+export SYG_PR_PARITY_BUDGET_S
+run "budget spent: skipped with a note" 0 'pr-parity-gate: skipped (' \
+  'gh pr create --base main --body-file miss.md' "$FX" "$SLOW/pr-parity-gate.sh"
+unset SYG_PR_PARITY_BUDGET_S
 
 # Lint exits 2 (a usage/git error): the base ref does not exist.
 run "lint usage error (unknown base): skipped with a note" 0 'pr-parity-gate: skipped (parity-matrix-lint exited 2)' \
