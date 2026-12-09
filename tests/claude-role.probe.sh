@@ -113,8 +113,8 @@ rm "$roles/esc.md" "$roles/escnl.md" "$roles/bodyrole.md" "$roles/retired-archiv
 # a reference file with role-shaped frontmatter but no marker, `syg_role: false` and a quoted "true"
 # are not roles; a nested (`metadata:`) marked role is.
 printf -- '---\nrole: "Refdoc role"\nstatus: "filed"\nupdated: 2026-10-01\n---\n\n## In Person\n- Refdoc bullet — unblocks nothing (added 2026-10-01)\n' > "$roles/refdoc.md"
-printf -- '---\nrole: "Falsey role"\nsyg_role: false\n---\n' > "$roles/falsey.md"
-printf -- '---\nrole: "Quoted role"\nsyg_role: "true"\n---\n' > "$roles/quoted.md"
+printf -- '---\nrole: "Falsey role"\nsyg_role: false\n---\n\n## In Person\n- Falsey bullet — unblocks nothing (added 2026-10-01)\n' > "$roles/falsey.md"
+printf -- '---\nrole: "Quoted role"\nsyg_role: "true"\n---\n\n## In Person\n- Quoted bullet — unblocks nothing (added 2026-10-01)\n' > "$roles/quoted.md"
 printf -- '---\nmetadata:\n  role: "Nested role"\n  status: "nested-ok"\n  syg_role: true\n---\n' > "$roles/nested.md"
 out=$("$CR" --list)
 ! grep -q 'Refdoc role' <<< "$out" && ok "--list: a role-shaped reference file without syg_role is not listed" || bad "--list unmarked reference: $out"
@@ -130,6 +130,7 @@ out=$("$CR" --json)
     && ok "--json: unmarked, false and quoted-true files are absent" || bad "--json unmarked: $out"
 out=$("$CR" --in-person)
 ! grep -q 'Refdoc' <<< "$out" && ok "--in-person: a role-shaped reference file without syg_role is absent (its bullet is not listed)" || bad "--in-person unmarked reference: $out"
+! grep -qE 'Falsey bullet|Quoted bullet' <<< "$out" && ok "--in-person: syg_role false and quoted \"true\" files' bullets are absent" || bad "--in-person false/quoted: $out"
 rm "$roles/refdoc.md" "$roles/falsey.md" "$roles/quoted.md" "$roles/nested.md"
 
 # --list is one awk process for the whole run and no cat or basename, however many roles (TASK-178):
