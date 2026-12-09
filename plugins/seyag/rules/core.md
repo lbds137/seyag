@@ -159,7 +159,7 @@ These add to the global ask-first list.
 - Before any boundary (refresh, `/clear`, `/compact`, session end), write the handoff to disk (role Handoff/Next or status file) and say so (`context-block-gate` enforces at hard context cap). Role files hold handoff + queue only; standing rulings/traps live in a linked reference file.
 - Before a session ends or the machine restarts, move recovery-critical files out of job tmp (`$CLAUDE_JOB_DIR/tmp` — it dies with the job) and `/tmp`.
 - Past about a week in one session, name it at a clean boundary and suggest a refresh; summaries of summaries drift from disk.
-- At each finished unit with handoff on disk, give one pick — `/clear` (unrelated next unit; big-picture leans `/clear`), `/compact` (same thread), or `keep` (reply due within the hour; warm cache) — for the owner to run (`handoff-pick-check` enforces); when SessionStart names a pick command, run it last instead and leave the pick out of the reply. Never schedule cache-warming wakeups.
+- At each finished unit with handoff on disk, when SessionStart names a pick command, run it as the turn's last call and leave the pick out of the reply; recording the pick is the session's job. Only the `/clear` or `/compact` it names is the owner's to run. Without a named pick command, give one pick — `/clear` (unrelated next unit; big-picture leans `/clear`), `/compact` (same thread), or `keep` (reply due within the hour; warm cache) — for the owner to run (`handoff-pick-check` enforces). Never schedule cache-warming wakeups.
 
 ## Reporting
 
