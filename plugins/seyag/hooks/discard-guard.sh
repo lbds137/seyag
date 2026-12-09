@@ -23,8 +23,10 @@
 #   - `restore` that touches the working tree: no `--staged`/`-S`, or `--staged`
 #     together with `--worktree`/`-W` (`restore --staged <path>` only unstages);
 #   - `clean` without `-n`/`--dry-run`;
-#   - `checkout` with a pathspec (`--` then a word, or a first positional `.` or
-#     `:/`), `-f`/`--force`, or `-p`/`--patch`;
+#   - `checkout` with a pathspec (`--` then a word, a first positional `.` or
+#     `:/`, two or more positionals, `--pathspec-from-file`, `--ours`/`--theirs`,
+#     or a single positional naming an existing path that is not a commit),
+#     `-f`/`--force`, or `-p`/`--patch`;
 #   - `switch` with `--discard-changes` or `-f`/`--force`.
 #   `stash drop` and `stash clear` are settings ask rules, not judged here.
 #   Passes silently:
@@ -41,6 +43,9 @@
 #     unresolvable `cd`).
 #
 # KNOWN BOUNDS:
+#   - A single-positional checkout of a glob pathspec (`git checkout '*.py'`) or
+#     a path that does not exist yet is not judged; only a word naming an
+#     existing path that is not a commit asks.
 #   - Command-text only: a wrapper script or alias that runs the git command is
 #     invisible, and a `git` option value that looks like a flag is not handled.
 #   - What `bypassPermissions` does with an `ask` is undocumented.

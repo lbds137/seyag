@@ -32,8 +32,11 @@ NOGIT="$TMP/nogit"
 mkdir -p "$REPO" "$NOGIT"
 git -C "$REPO" init -q -b main >/dev/null 2>&1 || { git -C "$REPO" init -q; git -C "$REPO" symbolic-ref HEAD refs/heads/main; }
 echo base > "$REPO/f"
-git -C "$REPO" add f
+mkdir -p "$REPO/d"
+echo dir > "$REPO/d/g"
+git -C "$REPO" add f d
 "${GIT[@]}" -C "$REPO" commit -q -m init
+git -C "$REPO" branch d
 "${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-x "$WT_AGENT" >/dev/null 2>&1
 "${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-dirty "$WT_DIRTY" >/dev/null 2>&1
 "${GIT[@]}" -C "$REPO" worktree add -q -b wt-plain "$WT_PLAIN" >/dev/null 2>&1
@@ -138,6 +141,17 @@ ask  "checkout -p"                  "$REPO" "git checkout -p"
 pass "checkout main passes"         "$REPO" "git checkout main"
 pass "checkout -b new passes"       "$REPO" "git checkout -b new-branch"
 pass "checkout trailing -- passes"  "$REPO" "git checkout main --"
+ask  "checkout HEAD f (paths)"      "$REPO" "git checkout HEAD f"
+ask  "checkout main f (paths)"      "$REPO" "git checkout main f"
+ask  "checkout --pathspec-from-file=list" "$REPO" "git checkout --pathspec-from-file=list"
+ask  "checkout --pathspec-from-file list" "$REPO" "git checkout --pathspec-from-file list"
+ask  "checkout --ours f"            "$REPO" "git checkout --ours f"
+ask  "checkout --theirs f"          "$REPO" "git checkout --theirs f"
+ask  "checkout f (tracked file, not a ref)" "$REPO" "git checkout f"
+pass "checkout -b nb main passes"   "$REPO" "git checkout -b nb main"
+pass "checkout d (branch named like a dir) passes" "$REPO" "git checkout d"
+pass "checkout nosuchthing passes"  "$REPO" "git checkout nosuchthing"
+pass "checkout \$X (unexpanded var) passes" "$REPO" "git checkout \$X"
 
 # --- switch ---
 ask  "switch --discard-changes x"   "$REPO" "git switch --discard-changes x"
