@@ -1,7 +1,7 @@
 ---
 id: TASK-315
 title: 'classifier-ledger probe: "env unset exit 0 + silent" flaked once under CPU load'
-status: In Progress
+status: To Do
 assignee:
   - Seyag
 created_date: '2026-11-30T18:12:48Z'
@@ -21,3 +21,8 @@ Seyag B, 11-30: the full gate (`bash tests/run-probes.sh -j 4`, deck-job b111-ga
 
 First step (as TASK-312 did for scope-drift): make the bad line print `$RC` and `$OUT`, then look for any stderr the hook or run.sh can emit under load (a timeout or a slow-path message) when the ledger env is unset.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-09 (Seyag, backlog sweep): deferred, not active. Step 1 shipped (e90a257c: the FAIL line prints the last RC and OUT head); no recurrence seen since. Trigger: the next `env unset exit 0 + silent` FAIL in any suite run, whose RC and OUT then start the diagnosis.
+<!-- SECTION:NOTES:END -->

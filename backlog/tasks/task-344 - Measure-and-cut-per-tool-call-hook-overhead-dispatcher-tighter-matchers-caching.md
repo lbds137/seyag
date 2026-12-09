@@ -3,7 +3,7 @@ id: TASK-344
 title: >-
   Measure and cut per-tool-call hook overhead (dispatcher, tighter matchers,
   caching)
-status: In Progress
+status: To Do
 assignee:
   - seyag
 created_date: '2026-12-03T22:16:00Z'
@@ -54,3 +54,8 @@ check; its python slow path already only pays on role-file paths.
 
 ---
 <!-- COMMENTS:END -->
+
+## Implementation Notes
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-09 (Seyag, backlog sweep): not active since 12-04. Phase 1 shipped (9cc47404: one run.sh --event entry per multi-hook event). Not yet done: the after numbers against the 12-03 baseline, and phase 2 (in-process checks, tighter matchers, caching). Next Seyag unit on a strong lane after TASK-384.
+<!-- SECTION:NOTES:END -->
