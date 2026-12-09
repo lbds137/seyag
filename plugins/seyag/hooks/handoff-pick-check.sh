@@ -27,18 +27,21 @@
 #       claim, and a closing the transcript does not carry yields "" (the same
 #       fail-closed block-once as a signed-empty closing).
 #
-# A file-tool write that adds a checkpoint line and no section heading is not a
-# handoff write: when any text an Edit, MultiEdit, Write or NotebookEdit adds
-# carries a line that starts with `Checkpoint` (optionally after a list marker
-# or `**`, any case) and none of the added text matches the handoff sections
-# heading, it does not count under (a), so a mid-unit checkpoint note does not
-# demand a pick. A write that adds a section heading still counts, even with
-# checkpoint bullets beside it, so a real close is never exempted. Known
-# consequence: a full-file Write whose content has a checkpoint line and no
-# section heading is treated as checkpoint-only (the intended behaviour for a
-# checkpoint-only rewrite); a full-file Write that contains a section heading
-# always counts. The pick is demanded at the unit close; an earlier close in the
-# same turn still counts. Bash writes get no such exemption.
+# A file-tool write is checkpoint-only, and not a handoff write, only when every
+# non-blank line of every text it adds is a checkpoint line (starts with
+# `Checkpoint`, optionally after a list marker or `**`, any case), at least one
+# line is one, and none of the added text matches the handoff sections heading.
+# Such a write does not count under (a), so a mid-unit checkpoint note does not
+# demand a pick. Any other line (a real close beside checkpoint bullets, or a
+# path-only write with other content) keeps the write counting. A write that
+# adds a section heading always counts. Known consequence: a multi-line
+# checkpoint note whose continuation lines are not checkpoint lines now counts
+# (a false positive, accepted; start each line of a checkpoint note with
+# `Checkpoint` or a list marker plus it). Known residual, not fixed: an Edit
+# whose new_string is checkpoint-only replacing a real close is still exempt,
+# because only the new text is inspected. The pick is demanded at the unit
+# close; an earlier close in the same turn still counts. Bash writes get no
+# such exemption.
 #
 # Toggle: when SYG_HANDOFF_PATHS or SYG_HANDOFF_CMDS is set, matches those
 # patterns (replacing the built-in path defaults); when both are unset or empty
@@ -517,8 +520,10 @@ def is_handoff_write(block):
         return False
     if name in ("Edit", "Write", "MultiEdit", "NotebookEdit") and paths_re is not None:
         texts = added_texts(name, inp)
-        if any(CHECKPOINT_RE.search(s) for s in texts) and not (
-            sections_re is not None and any(sections_re.search(s) for s in texts)
+        if (
+            any(CHECKPOINT_RE.search(s) for s in texts)
+            and not (sections_re is not None and any(sections_re.search(s) for s in texts))
+            and all(CHECKPOINT_RE.match(line) for s in texts for line in s.splitlines() if line.strip())
         ):
             return False
         fp = inp.get("file_path") or inp.get("notebook_path")

@@ -2312,7 +2312,8 @@ no_review_reason() {
     if [ "$review_job_state" = "SKIPPED" ]; then
         NO_REVIEW_HEADER="no review comment (the review job was skipped, so no log exists)"
         NO_REVIEW_DETAIL="The $REVIEW_JOB_NAME job was skipped for this PR's head commit, so there is no
-log to read, and a rerun will not post a review."
+log to read. A rerun of this same run most likely will not post a review; a later
+event on the PR (a new push, or a change to the job's own if: condition) can."
     elif [ "$pr_edits_review_workflow" = "true" ]; then
         NO_REVIEW_HEADER="no review comment (most likely skipped itself)"
         NO_REVIEW_DETAIL="This PR changes $REVIEW_WORKFLOW_PATH. A review action commonly skips

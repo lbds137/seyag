@@ -417,7 +417,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_MEM_PRESSURE_MEMINFO` | `bin/mem-pressure-log` | Test seam overriding the meminfo file mem-pressure-log reads. |
 | `SYG_MEM_PRESSURE_PSI` | `bin/mem-pressure-log` | Test seam overriding the PSI memory file mem-pressure-log reads. |
 | `SYG_MEM_WATCH_MEMINFO` | `bin/mem-watch` | Test seam overriding the meminfo file mem-watch reads. |
-| `SYG_MERGE_REVIEW_JOB` | `hooks/pr-merge-review-check.sh` | Review job check name whose SKIPPED conclusion explains a missing review comment in pr-merge-review-check; set it in the environment when a repo names its review job differently. |
+| `SYG_MERGE_REVIEW_JOB` | `hooks/pr-merge-review-check.sh` | Review job check name whose SKIPPED conclusion explains a missing review comment in pr-merge-review-check (default claude-review). |
 | `SYG_MERGE_REVIEW_PRIMING` | `bin/pr-ci-wait`, `hooks/pr-merge-review-check.sh` | Set to 1 by pr-ci-wait on its priming call: the merge-review hook then skips the default-branch release reminder and its RELEASE ack, leaving both for the real merge. |
 | `SYG_OPTIN_FALLBACK` | `hooks/lib/components.sh`, `hooks/session-start.sh` | Internal fallback list of @optin components kept off when components.tsv cannot be read (pinned to the registry by tests/hook-wiring.probe.sh). |
 | `SYG_PIN_ACTIONS_GH` | `bin/pin-actions` | Test seam naming the gh binary pin-actions calls for commit and tag lookups. |

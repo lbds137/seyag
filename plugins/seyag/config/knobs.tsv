@@ -228,7 +228,7 @@ SYG_MEM_PRESSURE_PSI	internal	misc	/proc/pressure/memory	Test seam overriding th
 SYG_MEM_PRESSURE_STATE_DIR	user	misc	$HOME/.local/state/mem-pressure	Directory holding mem-pressure-log's log.jsonl.	path
 SYG_MEM_WATCH_CGROUP_ROOT	user	misc	/sys/fs/cgroup/user.slice	Directory mem-watch searches, up to four levels deep, for this user's app.slice/memory.events oom_kill counter (user-<uid>.slice preferred; a root below the user slice also works; another uid's slice never).	path
 SYG_MEM_WATCH_MEMINFO	internal	misc	/proc/meminfo	Test seam overriding the meminfo file mem-watch reads.	-
-SYG_MERGE_REVIEW_JOB	internal	pr	claude-review	Review job check name whose SKIPPED conclusion explains a missing review comment in pr-merge-review-check; set it in the environment when a repo names its review job differently.	-
+SYG_MERGE_REVIEW_JOB	internal	pr	claude-review	Review job check name whose SKIPPED conclusion explains a missing review comment in pr-merge-review-check (default claude-review).	-
 SYG_MERGE_REVIEW_LOGIN	user	pr	claude[bot]	GitHub login whose latest PR comment must be surfaced before pr-merge-review-check allows gh pr merge.	-
 SYG_MERGE_REVIEW_PRIMING	internal	pr	unset	Set to 1 by pr-ci-wait on its priming call: the merge-review hook then skips the default-branch release reminder and its RELEASE ack, leaving both for the real merge.	-
 SYG_MERGE_REVIEW_RELEASE_REMINDER	user	pr	prose:This PR merges into the repository's default branch — run this project's post-merge steps (version bump, release, deploy) before starting other work.	Custom reminder text shown once when merging a PR into the repository's default branch.	-

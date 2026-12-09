@@ -2197,6 +2197,46 @@ else
   bad "the live ack state gained a fixture line — the HOME redirect did not hold"
 fi
 
+# --- The statusCheckRollup --jq filter (review finding 6) --------------------
+# The gh shim above does not run `--jq`, so the filter that reads the review
+# job's conclusion is tested here on its own. It is extracted verbatim from the
+# hook line that selects on the job name, with the ${REVIEW_JOB_JSON} placeholder
+# bound to the literal "claude-review", and run with jq on canned rollups. If the
+# hook line stops matching this extraction, the assertion below fails.
+if ! command -v jq >/dev/null 2>&1; then
+  printf 'SKIP  statusCheckRollup --jq filter: jq is absent\n'
+else
+  rollup_line=$(grep -F 'select(.name == ${REVIEW_JOB_JSON})' "$HOOK")
+  if [ "$(printf '%s\n' "$rollup_line" | grep -c .)" != 1 ]; then
+    bad "rollup filter: the hook has no single statusCheckRollup --jq line to extract"
+  else
+    filter=${rollup_line#*--jq \"}
+    filter=${filter%\" \\}
+    filter=$(printf '%s' "$filter" | sed 's/\\"/"/g')
+    filter=${filter//'${REVIEW_JOB_JSON}'/'"claude-review"'}
+    rollup_case() { # <label> <canned statusCheckRollup array> <expected jq output>
+      local got
+      # `gh pr view --json statusCheckRollup` returns the array under that key.
+      if ! got=$(jq -r "$filter" <<<"{\"statusCheckRollup\":$2}" 2>&1); then
+        bad "$1: jq failed: $got"
+      elif [ "$got" = "$3" ]; then
+        ok "$1"
+      else
+        bad "$1: got '$got', want '$3'"
+      fi
+    }
+    rollup_case "rollup: SKIPPED then SUCCESS for the job -> SUCCESS" \
+      '[{"name":"claude-review","conclusion":"SKIPPED"},{"name":"claude-review","conclusion":"SUCCESS"}]' "SUCCESS"
+    rollup_case "rollup: only SKIPPED for the job -> SKIPPED" \
+      '[{"name":"claude-review","conclusion":"SKIPPED"}]' "SKIPPED"
+    rollup_case "rollup: empty rollup -> empty" '[]' ""
+    rollup_case "rollup: only another job's FAILURE -> empty" \
+      '[{"name":"other","conclusion":"FAILURE"}]' ""
+    rollup_case "rollup: job in progress (null conclusion) -> empty" \
+      '[{"name":"claude-review","conclusion":null}]' ""
+  fi
+fi
+
 if [ "$FAILURES" -gt 0 ]; then
   printf '\n%d probe(s) FAILED\n' "$FAILURES" >&2
   exit 1
