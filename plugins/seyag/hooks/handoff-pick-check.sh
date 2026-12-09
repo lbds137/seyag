@@ -27,12 +27,18 @@
 #       claim, and a closing the transcript does not carry yields "" (the same
 #       fail-closed block-once as a signed-empty closing).
 #
-# A checkpoint-marked file-tool write is not a handoff write: when any text an
-# Edit, MultiEdit, Write or NotebookEdit adds carries a line that starts with
-# `Checkpoint` (optionally after a list marker or `**`, any case), it does not
-# count under (a), so a mid-unit checkpoint note does not demand a pick. The
-# pick is demanded at the unit close; an earlier close in the same turn still
-# counts. Bash writes get no such exemption.
+# A file-tool write that adds a checkpoint line and no section heading is not a
+# handoff write: when any text an Edit, MultiEdit, Write or NotebookEdit adds
+# carries a line that starts with `Checkpoint` (optionally after a list marker
+# or `**`, any case) and none of the added text matches the handoff sections
+# heading, it does not count under (a), so a mid-unit checkpoint note does not
+# demand a pick. A write that adds a section heading still counts, even with
+# checkpoint bullets beside it, so a real close is never exempted. Known
+# consequence: a full-file Write whose content has a checkpoint line and no
+# section heading is treated as checkpoint-only (the intended behaviour for a
+# checkpoint-only rewrite); a full-file Write that contains a section heading
+# always counts. The pick is demanded at the unit close; an earlier close in the
+# same turn still counts. Bash writes get no such exemption.
 #
 # Toggle: when SYG_HANDOFF_PATHS or SYG_HANDOFF_CMDS is set, matches those
 # patterns (replacing the built-in path defaults); when both are unset or empty
@@ -510,7 +516,10 @@ def is_handoff_write(block):
     if not isinstance(inp, dict):
         return False
     if name in ("Edit", "Write", "MultiEdit", "NotebookEdit") and paths_re is not None:
-        if any(CHECKPOINT_RE.search(s) for s in added_texts(name, inp)):
+        texts = added_texts(name, inp)
+        if any(CHECKPOINT_RE.search(s) for s in texts) and not (
+            sections_re is not None and any(sections_re.search(s) for s in texts)
+        ):
             return False
         fp = inp.get("file_path") or inp.get("notebook_path")
         if not (isinstance(fp, str) and paths_re.search(fp)):

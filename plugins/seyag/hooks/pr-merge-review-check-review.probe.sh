@@ -255,6 +255,7 @@ REMINDER_OVERRIDE=''
 # the hook's defaults apply (claude[bot], the claude-code-review workflow).
 LOGIN_OVERRIDE=''
 WORKFLOW_OVERRIDE=''
+JOB_OVERRIDE=''
 # SYG_PR_MERGE_LIB_DIR knob: pointing the hook's shell_quotes import at
 # an empty dir simulates a broken lib without touching the hook tree.
 LIB_DIR_OVERRIDE=''
@@ -313,6 +314,7 @@ invoke() {
     SYG_MERGE_REVIEW_RELEASE_REMINDER="${REMINDER_OVERRIDE:-}" \
     SYG_MERGE_REVIEW_LOGIN="${LOGIN_OVERRIDE:-}" \
     SYG_MERGE_REVIEW_WORKFLOW="${WORKFLOW_OVERRIDE:-}" \
+    SYG_MERGE_REVIEW_JOB="${JOB_OVERRIDE:-}" \
     SYG_PR_MERGE_LIB_DIR="${LIB_DIR_OVERRIDE:-}" \
     bash "$HOOK" >"$STDOUT_FILE" 2>"$STDERR_FILE"
   LAST_EXIT=$?
@@ -354,6 +356,7 @@ invoke_via_runner() {
     SYG_MERGE_REVIEW_RELEASE_REMINDER="${REMINDER_OVERRIDE:-}" \
     SYG_MERGE_REVIEW_LOGIN="${LOGIN_OVERRIDE:-}" \
     SYG_MERGE_REVIEW_WORKFLOW="${WORKFLOW_OVERRIDE:-}" \
+    SYG_MERGE_REVIEW_JOB="${JOB_OVERRIDE:-}" \
     SYG_PR_MERGE_LIB_DIR="${LIB_DIR_OVERRIDE:-}" \
     bash "$RUNNER" pr-merge-review-check >"$STDOUT_FILE" 2>"$STDERR_FILE"
   LAST_EXIT=$?
@@ -396,6 +399,7 @@ invoke_in() {
       SYG_MERGE_REVIEW_RELEASE_REMINDER="${REMINDER_OVERRIDE:-}" \
       SYG_MERGE_REVIEW_LOGIN="${LOGIN_OVERRIDE:-}" \
       SYG_MERGE_REVIEW_WORKFLOW="${WORKFLOW_OVERRIDE:-}" \
+      SYG_MERGE_REVIEW_JOB="${JOB_OVERRIDE:-}" \
       SYG_PR_MERGE_LIB_DIR="${LIB_DIR_OVERRIDE:-}" \
       bash "$HOOK"
   ) >"$STDOUT_FILE" 2>"$STDERR_FILE"
@@ -789,6 +793,19 @@ assert_stderr_has "workflow edit + SKIPPED: the skipped wording wins" 'the revie
 assert_stderr_lacks "…not the workflow self-skip wording" 'skipped itself'
 assert_stderr_lacks "…and no log-read instruction" 'confirm in the review job'
 SHIM_REVIEW_JOB_STATE=''; SHIM_PR_EDITS_WORKFLOW='false'
+# Configurable job name: SYG_MERGE_REVIEW_JOB. LIMIT: the gh shim answers the
+# statusCheckRollup call with SHIM_REVIEW_JOB_STATE and does NOT run the --jq
+# filter, so this pins only that the SKIPPED branch is taken and that the detail
+# names the configured job; the name match inside the filter (and its
+# first-non-SKIPPED-wins rule) is pinned by reading the hook only.
+new_case; SHIM_PR_BASE='main'; SHIM_REVIEW_JSON=''; SHIM_REVIEW_JOB_STATE='SKIPPED'
+JOB_OVERRIDE='review'
+invoke 'gh pr merge 2033 --rebase'
+assert_exit "job-name override + SKIPPED: BLOCKS for the reminder" 2
+assert_stderr_has "…the detail names the configured job" 'The review job was skipped for this PR'
+assert_stderr_lacks "…not the default job name" 'claude-review'
+assert_stderr_lacks "…and the sentence is not duplicated by the detail" 'Nothing else is missing'
+JOB_OVERRIDE=''; SHIM_REVIEW_JOB_STATE=''
 # A review job that did not skip (FAILURE) keeps the plain wording.
 new_case; SHIM_PR_BASE='main'; SHIM_REVIEW_JSON=''; SHIM_REVIEW_JOB_STATE='FAILURE'
 invoke 'gh pr merge 2032 --rebase'
