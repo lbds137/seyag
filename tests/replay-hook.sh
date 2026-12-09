@@ -58,8 +58,9 @@
 # Also unset (they name files outside those dirs): SYG_LAUNCH_RECORD_DIR,
 # SYG_CREDIT_LEDGER, SYG_CLASSIFIER_LEDGER, SYG_DISPATCH_ACK_FILE.
 #
-# A hit ("block") is a non-zero exit from the hook script, OR, for PostToolUse,
-# a non-empty stdout. Output: one section per hit (`command: <first 200 chars>`
+# A hit ("block") is a non-zero exit from the hook script, OR, for PreToolUse,
+# an exit-0 `permissionDecision` of "ask" or "deny" in its JSON, OR, for
+# PostToolUse, a non-empty stdout. Output: one section per hit (`command: <first 200 chars>`
 # for Bash, `ask: <first question text, 200 chars, one line>` otherwise; slug;
 # the hook's stderr/stdout, first 3 lines), then a summary line:
 #   replay-hook: <hook-name>: <blocked>/<total> commands|asks blocked across <files> files
@@ -190,6 +191,11 @@ run_hook() {
     rc=$?
     hit=0
     if [ "$rc" -ne 0 ]; then hit=1; fi
+    # An exit-0 ask/deny decision (permissionDecision JSON) is a hit too.
+    if [ "$hit" -eq 0 ] && [[ "$out" == *permissionDecision* ]] \
+      && jq -e 'select(type == "object") | .hookSpecificOutput.permissionDecision | IN("ask", "deny")' >/dev/null 2>&1 <<<"$out"; then
+      hit=1
+    fi
   fi
 }
 
