@@ -1,0 +1,97 @@
+#!/bin/bash
+# PreToolUse hook (matcher: Bash): ask the owner before a git command that can
+# discard uncommitted work or move a branch (`git reset --hard`, `git restore`
+# of the working tree, `git clean`, `git checkout` of paths). Component
+# `discard`; `SYG_DISABLE=discard` turns it off.
+#
+# WHY:
+#   One data-loss miss costs hours of work. TASK-380 counted 5 destructive forms
+#   in 7 days of sessions, 2 of them `git -C` into a live plugin checkout. The
+#   owner's global rule is to ask before `git restore`, `reset`, `clean` and
+#   `checkout .`; this hook makes the rule a real permission prompt instead of
+#   a sentence a session has to remember.
+#
+# THE RULE (judged by `hooks/lib/discard.py`, walking the command text via
+# `lib/shell_state.py`, so `cd`, `git -C` and chains are followed in execution
+# order). The hook never exits 2: a hit prints one JSON object on stdout,
+# `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":
+# "ask","permissionDecisionReason":"..."}}`, and exits 0. A headless run denies
+# the prompt. Only the first hit of a command is reported. A hit is a `git`
+# occurrence of:
+#   - `reset` with `--hard` or `--merge` (`--soft`, `--mixed`, `--keep` and a
+#     bare `reset` pass);
+#   - `restore` that touches the working tree: no `--staged`/`-S`, or `--staged`
+#     together with `--worktree`/`-W` (`restore --staged <path>` only unstages);
+#   - `clean` without `-n`/`--dry-run`;
+#   - `checkout` with a pathspec (`--` then a word, or a first positional `.` or
+#     `:/`), `-f`/`--force`, or `-p`/`--patch`;
+#   - `switch` with `--discard-changes` or `-f`/`--force`.
+#   `stash drop` and `stash clear` are settings ask rules, not judged here.
+#   Passes silently:
+#   - the effective dir's git common dir lies under a temp root (realpath of the
+#     temp dir, /tmp, the job tmp and session scratch dirs, a harness
+#     scratchpad); the common dir decides, so a linked worktree under /tmp of a
+#     repo elsewhere is NOT excused. Test seam: env SYG_DISCARD_TEMP_ROOTS_OVERRIDE
+#     (newline-separated roots replacing the list; empty means none);
+#   - the delegation step-0 heal: `reset --hard` (only that form) in a linked
+#     worktree whose branch matches the extended regex SYG_WORKTREE_BRANCH_RE
+#     (default `^worktree-agent-`; an invalid regex matches nothing) and whose
+#     `git status --porcelain` is empty at hook time;
+#   - an effective dir that is not a git repo, or an unknown shell state (an
+#     unresolvable `cd`).
+#
+# KNOWN BOUNDS:
+#   - Command-text only: a wrapper script or alias that runs the git command is
+#     invisible, and a `git` option value that looks like a flag is not handled.
+#   - What `bypassPermissions` does with an `ask` is undocumented.
+#   - A headless run denies the ask, so a headless session cannot run these forms.
+#   - live-checkout-guard also blocks reset/restore/clean in live plugin
+#     checkouts; its block outranks this ask.
+#   - The prefilter matches raw words (`reset`, `restore`, `clean`, `checkout`,
+#     `switch`), so a word split by quoting (`re""set`) skips the judge.
+#
+# FAIL-OPEN:
+#   Malformed JSON, a non-Bash tool, no command, missing jq/python3/git, or any
+#   internal error -> exit 0 with nothing on stdout or stderr.
+#
+# Fixture check: run hooks/discard-guard.probe.sh after ANY edit.
+
+set -uo pipefail
+
+syg_drain_stdin() { IFS= read -r -d '' _ || true; }
+
+type -P jq python3 git >/dev/null 2>&1 || { syg_drain_stdin; exit 0; }
+
+INPUT=$(cat 2>/dev/null) || exit 0
+[ -n "$INPUT" ] || exit 0
+
+TOOL_NAME='' CMD='' CWD='' SESSION_ID=''
+{
+  IFS= read -r -d '' TOOL_NAME \
+    && IFS= read -r -d '' CMD \
+    && IFS= read -r -d '' CWD \
+    && IFS= read -r -d '' SESSION_ID
+} < <(jq -j '
+  def s: if . == null then "" elif type == "string" then . else tostring end
+    | split(([0]|implode)) | join("")
+    | ([10]|implode) as $nl | until((endswith($nl)|not); .[:-1]);
+  "\(.tool_name | s)\u0000\(.tool_input.command | s)\u0000\(.cwd | s)\u0000\(.session_id | s)\u0000"
+' <<<"$INPUT" 2>/dev/null) || exit 0
+[ "$TOOL_NAME" = "Bash" ] || exit 0
+[ -n "$CMD" ] || exit 0
+[ -n "$CWD" ] || exit 0
+
+case "$CMD" in
+  *reset*|*restore*|*clean*|*checkout*|*switch*) ;;
+  *) exit 0 ;;
+esac
+
+HOOKS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+HOOK_LIB="$HOOKS_DIR/lib"
+
+REASON=$(CWD="$CWD" DG_SESSION="$SESSION_ID" python3 -I "${SYG_PY_CACHE_ARG:--B}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import discard' "$HOOK_LIB" 3<<<"$CMD" 2>/dev/null) || exit 0
+[ -n "$REASON" ] || exit 0
+
+jq -cn --arg r "$REASON" \
+  '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}' 2>/dev/null || exit 0
+exit 0

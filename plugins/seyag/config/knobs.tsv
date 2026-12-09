@@ -120,6 +120,7 @@ SYG_CREDIT_WHEN	user	credit	unset	Env match rule (NAME=value) deciding when a se
 SYG_CROSS_REVIEW_CMD	user	session	unset	Single-line command advertised at SessionStart that names the route to a reviewer from a different model family than the author's.	-
 SYG_CWD_DRIFT_WORKTREE	user	guards	unset	Set to 0 to disable cwd-drift-guard's once-per-arrival warning for state-changing git commands in linked worktrees.	-
 SYG_DISABLE	user	session	unset	Whitespace- or comma-separated components or hook names to disable; wins over SYG_ENABLE.	-
+SYG_DISCARD_TEMP_ROOTS_OVERRIDE	internal	guards	unset	Test seam: replaces discard-guard's temp-root list (newline-separated; empty means none).	-
 SYG_DISPATCH_ACK_FILE	internal	guards	/tmp/claude-<uid>/dispatch-posture-ack	Test seam overriding the path to dispatch-posture-gate's per-commit acknowledgement and cumulative line ledger file.	-
 SYG_DISPATCH_SPEC_INLINE	user	guards	0	Set to 1 to require a ## Premise ledger section on inline isolation: "worktree" Agent prompts.	-
 SYG_DISPATCH_SPEC_RE	user	guards	[A-Za-z0-9._~/-]*\.claude/dispatch/[A-Za-z0-9._-]+\.md	Extended regex extracting the spec file path from Agent prompts in dispatch-spec-ledger-gate.	-
