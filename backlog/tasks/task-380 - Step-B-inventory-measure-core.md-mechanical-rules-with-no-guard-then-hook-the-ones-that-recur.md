@@ -3,7 +3,7 @@ id: TASK-380
 title: >-
   Step B inventory: measure core.md mechanical rules with no guard, then hook
   the ones that recur
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-08T20:55:00Z'
 labels:
@@ -32,7 +32,7 @@ The sweep is not yet positive-controlled: guards written as regexes, `bin/` wrap
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Each candidate has a positive-controlled guard search and a 7-day replay count against a threshold recorded before counting
-- [ ] #2 Each candidate over the threshold ships as its own PR: hook, components.tsv toggle, probe, sampled replay FP rate in the body, and a core.md cut of only the prose it enforces (net negative bytes)
+- [x] #2 Each candidate over the threshold ships as its own PR: hook, components.tsv toggle, probe, sampled replay FP rate in the body, and a core.md cut of only the prose it enforces (net negative bytes)
 - [x] #3 Each candidate under the threshold is recorded as ruled out with its count
 <!-- AC:END -->
 
@@ -56,4 +56,6 @@ Correction 2026-12-08: the guard search missed the user settings `autoMode.soft_
 Build decisions 2026-12-08 (AC#2): both guards return PreToolUse `permissionDecision: "ask"`, a real prompt to the owner, because the rule is ask-first. Per the hooks, permission-modes and headless docs: auto mode sends a hook ask to the prompt, not the classifier; headless `-p` denies it; foreground subagent prompts reach the main session; an exit 2 elsewhere outranks ask; behaviour under bypassPermissions is undocumented (a headless probe of it was classifier-denied), so it is a named bound. #3 has no core.md prose to cut (the reset/restore/clean ask-first list is in the user-global file), so its PR records AC#2's net-negative-bytes clause as not applicable. #6 FP sample 2026-12-08 (7-day corpus, commands without pipefail or PIPESTATUS, regex `| <grep|head|tail|sed|awk|sort|wc|tee|cut|uniq|jq> …; echo/var=/[ $?`): 392 hits; seeded sample of 25 read by hand: 21 misreads (the label names the upstream command, e.g. `npm run build | tail -3; echo build-exit=$?`, `git push … | tail -3; echo push=$?`), 4 not (2 `grep -c`/`grep -v grep` whose rc was the point, 2 parser hits on a pipe inside `<(… | sort)`). BUILD as a third AC#2 PR after #2 and #3: ask or block `cmd | filter; …$?` with pipefail off, pointing to `set -o pipefail` or `${PIPESTATUS[0]}`. It must skip pipes inside process substitution, and a final `grep -c`/`grep -q` stage. Check the overlap with lossy-pipe-guard first: it should already have blocked the `git push | tail` shapes.
 
 Design traps: a reset guard must pass the delegation step-0 `git reset --hard`; a force-push guard must pass `fixup-push`; decide what an ask-type hook does in a headless worker.
+
+Closed 2026-12-08: #2 shipped as force-push-guard in #663 (79112b79; core.md 22631 → 22600 bytes; replay 63/64202 asks, no FP in the sample). #3 shipped as discard-guard in #664 (d39997f4, release 0.3.314; replay 54/64829 asks, 41 real discards, 13 replayed step-0 heals of deleted worktrees; net-negative-bytes clause not applicable, recorded in the PR body). #664 also carried TASK-386 (lease-only allow mode). #6 was split out to TASK-387 and deferred by owner direction (no new Anthropic units before the 2026-12-13 reset). Review lows from #664 round 3 ride the carried-lows file.
 <!-- SECTION:NOTES:END -->
