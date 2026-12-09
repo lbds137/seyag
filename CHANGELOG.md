@@ -5,18 +5,18 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.314 - 2026-12-08
 
 ### Breaking Changes
-- **guards profile:** two new guards in `full` and `guards` answer commands that ran silently before with a permission prompt (headless `-p` runs deny it): hand-typed force pushes (`force-push-guard`) and git commands that discard uncommitted work (`discard-guard`). A repo whose process force-pushes its own PR branches should set `SYG_FORCE_PUSH_ALLOW` (project scope) before installing; `SYG_DISABLE=force-push` / `SYG_DISABLE=discard` turn either off (TASK-380) (#663) (#PR_B)
+- **guards profile:** two new guards in `full` and `guards` answer commands that ran silently before with a permission prompt (headless `-p` runs deny it): hand-typed force pushes (`force-push-guard`) and git commands that discard uncommitted work (`discard-guard`). A repo whose process force-pushes its own PR branches should set `SYG_FORCE_PUSH_ALLOW` (project scope) before installing; `SYG_DISABLE=force-push` / `SYG_DISABLE=discard` turn either off (TASK-380) (#663) (#664)
 
 ### Features
 - **force-push-guard (new, component `force-push`):** asks the owner before a hand-typed `git push` that forces (`-f`, `--force`, `--force-with-lease`, a short bundle holding `f`, a `+refspec`); passes `fixup-push`, repos whose git common dir is under a temp root, and pushes whose every destination matches `SYG_FORCE_PUSH_ALLOW` and is not the remote's default branch (TASK-380) (#663)
-- **discard-guard (new, component `discard`):** asks the owner before `git reset --hard`/`--merge`, a worktree-touching `restore`, `clean` without `-n`, `checkout` of paths or with `-f`/`-p`, and `switch --discard-changes`/`-f`; passes unstage-only and soft/mixed resets, temp-dir fixture repos and the delegation step-0 heal (TASK-380) (#PR_B)
+- **discard-guard (new, component `discard`):** asks the owner before `git reset --hard`/`--merge`, a worktree-touching `restore`, `clean` without `-n`, `checkout` of paths or with `-f`/`-p`, and `switch --discard-changes`/`-f`; passes unstage-only and soft/mixed resets, temp-dir fixture repos and the delegation step-0 heal (TASK-380) (#664)
 
 ### Bug Fixes
-- **force-push-guard:** a push with no refspec is judged by git's own `@{push}` (remote and branch), so `push.default=upstream`, `remote.<r>.push` and `pushRemote` no longer let an allow-listed branch name stand in for another destination; `matching`/`nothing`, a different remote, or no upstream asks. An unresolvable cwd always asks. Short bundles stop at `-o`'s attached value, and `--no-force` cancels an earlier `-f` (#663 review lows) (#PR_B)
-- **discard-guard:** a short-flag bundle's attached value is no longer scanned for flags, so `git clean -fdx -enode_modules` and `git restore -sStash~1 f` ask instead of passing as a dry run / unstage (#PR_B)
+- **force-push-guard:** a push with no refspec is judged by git's own `@{push}` (remote and branch), so `push.default=upstream`, `remote.<r>.push` and `pushRemote` no longer let an allow-listed branch name stand in for another destination; `matching`/`nothing`, a different remote, or no upstream asks. An unresolvable cwd always asks. Short bundles stop at `-o`'s attached value, and `--no-force` cancels an earlier `-f` (#663 review lows) (#664)
+- **discard-guard:** a short-flag bundle's attached value is no longer scanned for flags, so `git clean -fdx -enode_modules` and `git restore -sStash~1 f` ask instead of passing as a dry run / unstage (#664)
 
 ### Chores
-- **CHANGELOG:** one style for category headings: no blank line after `###` (198 sections normalized; #547 review low) (#PR_B)
+- **CHANGELOG:** one style for category headings: no blank line after `###` (198 sections normalized; #547 review low) (#664)
 
 ### Tests
 - **replay-hook:** an exit-0 `ask`/`deny` permissionDecision counts as a hit, so ask hooks no longer replay as 0 blocked (#663)
