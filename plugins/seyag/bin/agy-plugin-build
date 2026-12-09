@@ -1,0 +1,119 @@
+#!/bin/bash
+# Build a native Antigravity (agy) plugin tree from the plugin this script lives in.
+#
+# Why: `agy plugin install plugins/seyag` runs agy's Claude Code converter, whose
+# hook commands drop `--harness agy`, so every PreToolUse guard fails open. The
+# tree written here carries a root plugin.json and a root hooks.json (agy reads
+# plugin hooks only from there), so agy installs it natively.
+#
+# Usage: agy-plugin-build OUT
+#   Exit 0 on success, 1 on a build error (message on stderr naming the file),
+#   2 on a usage error (OUT exists and is not an empty directory included).
+
+set -uo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: agy-plugin-build OUT
+Writes a native agy plugin tree built from this plugin into OUT (which must not
+exist, or be an empty directory), then: agy plugin install OUT
+EOF
+}
+
+die() { # $1 message → exit 1
+  echo "agy-plugin-build: $1" >&2
+  exit 1
+}
+
+case "${1:-}" in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+esac
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+  usage >&2
+  exit 2
+fi
+OUT=$1
+if [ -e "$OUT" ] || [ -L "$OUT" ]; then
+  if [ ! -d "$OUT" ] || [ -L "$OUT" ] || [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
+    echo "agy-plugin-build: $OUT exists and is not an empty directory" >&2
+    exit 2
+  fi
+fi
+
+SELF=$(readlink -f "${BASH_SOURCE[0]}") || die "cannot resolve ${BASH_SOURCE[0]}"
+SRC=$(cd "$(dirname "$SELF")/.." && pwd -P) || die "cannot resolve the plugin root"
+MANIFEST="$SRC/.claude-plugin/plugin.json"
+[ -f "$MANIFEST" ] || die "$MANIFEST is missing"
+
+mkdir -p "$OUT" || die "cannot create $OUT"
+cp -a "$SRC/." "$OUT/" || die "cannot copy $SRC into $OUT"
+find "$OUT" -name __pycache__ -type d -prune -exec rm -r -- {} + 2>/dev/null
+
+# plugin.json: exactly four keys; agy drops unknown ones and wants author as a string.
+jq '(.author | if type == "object" then .name elif type == "string" then . else null end) as $a
+    | {name, version, description} + (if $a then {author: $a} else {} end)' \
+  "$MANIFEST" >"$OUT/plugin.json" || die "cannot write plugin.json from $MANIFEST"
+
+# hooks.json: agy reads plugin hooks only from here, keyed by plugin name. Hook
+# commands run with the plugin folder as cwd, hence ./hooks/run.sh.
+jq -n '"bash ./hooks/run.sh --harness agy --event " as $p
+  | def cmd($e): {type: "command", command: ($p + $e), timeout: 615};
+  def matched($e): {matcher: ".*", hooks: [cmd($e)]};
+  {seyag: {
+    SessionStart: [cmd("SessionStart")],
+    PreInvocation: [cmd("PreInvocation")],
+    PreToolUse: [matched("PreToolUse")],
+    PostToolUse: [matched("PostToolUse")],
+    Stop: [cmd("Stop")]
+  }}' >"$OUT/hooks.json" || die "cannot write hooks.json"
+
+# rules/core.md: agy loads it through its own rule trigger.
+CORE="$OUT/rules/core.md"
+[ -f "$CORE" ] || die "$CORE is missing"
+if [ "$(head -n 1 "$CORE")" = "---" ]; then
+  die "rules/core.md already has frontmatter; agy-plugin-build cannot merge it"
+fi
+tmp=$(mktemp "$CORE.XXXXXX") || die "cannot create a temp file next to $CORE"
+{ printf -- '---\ntrigger: always_on\n---\n'; cat "$CORE"; } >"$tmp" || die "cannot write $CORE"
+chmod --reference="$CORE" "$tmp" 2>/dev/null
+mv "$tmp" "$CORE" || die "cannot replace $CORE"
+
+# agents/*.md: map Claude model names to agy's tiers inside the frontmatter only.
+for f in "$OUT"/agents/*.md; do
+  [ -e "$f" ] || continue
+  tmp=$(mktemp "$f.XXXXXX") || die "cannot create a temp file next to $f"
+  awk -v file="agents/$(basename "$f")" '
+    function fail(v) {
+      printf "agy-plugin-build: %s: unsupported model \"%s\" (expected opus, sonnet, haiku, inherit, pro, flash, flash_lite)\n", file, v > "/dev/stderr"
+      exit 1
+    }
+    NR == 1 { infm = ($0 == "---"); print; next }
+    infm && $0 == "---" { infm = 0; print; next }
+    infm && $0 ~ /^model:/ {
+      v = $0
+      sub(/^model:[ \t]*/, "", v)
+      sub(/[ \t\r]+$/, "", v)
+      if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+      if (v == "opus") v = "pro"
+      else if (v == "sonnet") v = "flash"
+      else if (v == "haiku") v = "flash_lite"
+      else if (v != "inherit" && v != "pro" && v != "flash" && v != "flash_lite") fail(v)
+      print "model: " v
+      next
+    }
+    { print }
+  ' "$f" >"$tmp"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    rm -f -- "$tmp"
+    exit 1
+  fi
+  chmod --reference="$f" "$tmp" 2>/dev/null
+  mv "$tmp" "$f" || die "cannot replace $f"
+done
+
+VERSION=$(jq -r '.version' "$OUT/plugin.json") || die "cannot read the version from $OUT/plugin.json"
+echo "built $OUT (seyag $VERSION); install with: agy plugin install $OUT"

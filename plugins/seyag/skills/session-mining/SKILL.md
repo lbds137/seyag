@@ -33,7 +33,7 @@ The owner's claude.ai export archive (`~/Documents/claude-session-archive/cse_*.
 
 ## Ad-hoc reading
 
-For any question about what happened in past sessions ("what went wrong yesterday with X", "which session decided Y"), reach for `session-log` before writing jq. Find the session with `session-log list --since yesterday --project <substr>`; find the moment with `session-log grep --since <T> <PATTERN>` (default role is owner turns; `--role agent|tool|all` widens it); then read around the hit with `session-extract` or the JSONL directly. `list`/`grep` include the claude.ai export archive alongside local transcripts (`--no-archive` to skip it). `grep` also reads the prompt history (`SYG_SESSION_LOG_HISTORY`, `--no-history`) and both mined-corpus roots (`SYG_SESSION_LOG_CORPUS`, `--no-corpus`), so a phrase that was said in a prompt or already mined shows up even when no transcript has it. Same privacy boundary as mining output applies: results stay in the terminal or private files, never a tracked doc or a PR body.
+For a one-off question about past sessions ("what went wrong yesterday with X", "which session decided Y"), read `ad-hoc-reading.md`: reach for `session-log` before writing jq.
 
 ## Step 0: inventory what's unmined
 
@@ -156,16 +156,4 @@ Positives route by the same fit: a GOOD-MOVE that a command can run becomes a sc
 
 ## Anti-patterns
 
-| Don't | Do instead |
-|---|---|
-| Re-mine a range through a lens already applied | Step 0 ledger check, per lens |
-| Paraphrase and present it as a quote | Verbatim only; `[via summary]` when compaction-recovered |
-| Fix a violated-rule finding with another rule | A hook, a decision-point trigger, or a workflow change |
-| Land findings as "try harder" memory notes | A structural fix, or an explicit accepted-risk disposition |
-| Commit or reference corpus or report content | Only operationalized outcomes enter a repo |
-| Rank severity-first from one dramatic session | Recurrence across corpora is the key |
-| Mine friction only | Harvest GOOD-MOVE and RATIFIED with recurrence counts |
-| Keep a guard because it exists | Count trips; zero over three runs goes to the owner |
-| Read the agent extract linearly | Marker-first |
-| Hand-write jq to answer a question about past sessions | session-log list or grep |
-| Mine procedures per session | One procedure miner over the whole window's stubs |
+Read `anti-patterns.md` before launching the first miner.

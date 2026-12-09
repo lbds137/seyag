@@ -1,0 +1,12 @@
+# Delegation reference: failure and redo
+
+## Failure and redo
+
+- **A flagged stop is a good outcome.** When the worker stopped WITH edits in its tree, resolve it and resume the SAME worker with `SendMessage` (or `send_message` / the worker CLI's `--resume` handle when supported — context intact, cache-riding). Spawn fresh only when its grounding is suspect (stale base, confused state), its agent id was lost to a compaction, or it stopped with no edits (next bullet); after a `/clear`, spawn fresh WITHOUT the isolation flag, pointed at the surviving worktree by absolute path.
+- **Never resume a worker after a no-edit stop.** When the harness auto-removes an unchanged worktree, a peer-messenger resume (`SendMessage` or equivalent) runs in the DRIVER's tree; dispatch fresh.
+- **A headless worker can deadlock in a max_tokens thinking loop**: turns end `stop_reason: max_tokens` on empty thinking with no tool_use while the job still shows running. When its transcript (the newest jsonl under `~/.claude/projects/<slug-of-the-worker's-cwd>/` — a hand-made worktree has its own slug, and the main project's newest file is usually the driver's own session) stops growing or shows consecutive empty max_tokens turns, stop it through the runner that launched it (its own stop or kill command), verify the tree, and re-dispatch on the strongest tier (the alias that reaches it; see the routed-gateway check in SKILL.md § Roles). When edits exist in the tree, the flagged-stop bullet above governs; any scheduled watch the driver sets on a running worker should re-check transcript growth.
+- **A worker-tier unit that ships a semantic defect** moves that unit class to the strongest tier, and the project records the defect where its tier evidence lives. Move it back only when the analysis blames spec or scope rather than the tier.
+- **A main-tree gate that catches what the worktree gates missed** goes into every future spec's gate list.
+- **Command-text guards cannot see through wrapper scripts.** A `bash script.sh` call inside a worktree cwd leaves the command clean while the child commits; verify the staged diff yourself after any wrapper run.
+- **Review-round cap ~6 per PR.** Past it, stop iterating in this context: hand the open findings plus the round history to a fresh implementer, or bring the owner the round ledger when the scope looks wrong rather than the execution.
+- If a reviewer or the worker catches you mis-reporting the unit, say so first (core rules § Reviews are collaborators).

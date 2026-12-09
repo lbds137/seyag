@@ -113,7 +113,8 @@ case "$SOURCE" in
     for f in "$RULES_DIR"/*.md; do
       [ -e "$f" ] && cmp -s "$f" "$PLUGIN_ROOT/rules/core.md" && linked=1 && break
     done
-    [ -n "$linked" ] || ! syg_enabled rules || TEXT="${TEXT:+$TEXT
+    # A root plugin.json exists only in the agy-plugin-build tree, where agy loads core.md through its own rule trigger (so no link to find).
+    [ -e "$PLUGIN_ROOT/plugin.json" ] || [ -n "$linked" ] || ! syg_enabled rules || TEXT="${TEXT:+$TEXT
 }The seyag plugin's core rules are not loaded (no file in $RULES_DIR matches its rules/core.md). Tell the owner; the fix is in the seyag README under Install, and it takes effect in the next session."
 
     _syg_sec_on=0
