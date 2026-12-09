@@ -1401,4 +1401,35 @@ tx_notif "$f" b9; tx_text "$f" "b9 finished."
 XDG_STATE_HOME="$TMP/state23-21e" check 0 "121: compact boundary after the owed turn cancels .next-owed -> passes" "$f"
 unset SYG_PICK_CMD
 
+# --- 24. Checkpoint-marked file writes are not unit closes ---------------------
+# A line starting with `Checkpoint` in the text a file-tool write adds marks a
+# mid-unit note: no pick is demanded for it. The unit close still demands one.
+export SYG_HANDOFF_PATHS='team-roles/.*\.md$'
+unset SYG_HANDOFF_SECTIONS SYG_HANDOFF_CMDS SYG_NEXT_UNIT_RE
+CHECKPOINT_TEXT=$'Checkpoint 13:10: parser fix landed; the unit is still open.\n'
+CHECKPOINT_CLOSE="Checkpoint 13:10 written to the role file; the unit is still open."
+
+f="$TMP/s24-edit.jsonl"; mktx_file "$f" "Edit" "/tmp/fixture/team-roles/widget.md" "$CHECKPOINT_CLOSE" "$CHECKPOINT_TEXT"
+XDG_STATE_HOME="$TMP/state24-1" check 0 "24: Edit whose new_string has a Checkpoint line + no pick is SILENT" "$f"
+
+f="$TMP/s24-write.jsonl"; mktx_file "$f" "Write" "/tmp/fixture/team-roles/widget.md" "$CHECKPOINT_CLOSE" \
+  $'# Widget\n\n## Handoff\n\n- **Checkpoint:** parser fix landed; the unit is still open.\n'
+XDG_STATE_HOME="$TMP/state24-2" check 0 "24: Write whose content has a '- **Checkpoint:**' line + no pick is SILENT" "$f"
+
+f="$TMP/s24-write-plain.jsonl"; mktx_file "$f" "Write" "/tmp/fixture/team-roles/widget.md" "$CHECKPOINT_CLOSE" \
+  $'# Widget\n\n- **Checkpoint:** parser fix landed; the unit is still open.\n'
+XDG_STATE_HOME="$TMP/state24-3" check 0 "24: Write with a Checkpoint line and no Handoff heading is SILENT" "$f"
+
+# Earlier unit close, then a later checkpoint write in the same turn: the close still fires.
+f="$TMP/s24-close-then-checkpoint.jsonl"; : > "$f"
+echo '{"type":"user","isMeta":null,"message":{"content":"go"}}' >> "$f"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/tmp/fixture/team-roles/widget.md","old_string":"","new_string":%s}}]}}\n' \
+  "$(jsonstr $'## Handoff\nnext steps')" >> "$f"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/tmp/fixture/team-roles/widget.md","old_string":"","new_string":%s}}]}}\n' \
+  "$(jsonstr "$CHECKPOINT_TEXT")" >> "$f"
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' "$(jsonstr "$CHECKPOINT_CLOSE")" >> "$f"
+XDG_STATE_HOME="$TMP/state24-4" check 2 "24: unit close, then a later checkpoint write, no pick still FIRES" "$f" "" \
+  'HANDOFF PICK'
+unset SYG_HANDOFF_PATHS
+
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

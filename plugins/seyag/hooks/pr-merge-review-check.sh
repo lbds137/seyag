@@ -2265,6 +2265,9 @@ fi
 # resolve_pr_view, so a failure of this lookup cannot cost the reminder its
 # base. It is bounded by `timeout` and any failure (non-zero exit, timeout,
 # unreadable output) leaves both facts empty, which keeps the plain wording.
+# The review job's conclusion comes from a third bounded `statusCheckRollup`
+# call; a SKIPPED conclusion overrides the log advice, since a skipped job
+# has no log to read.
 #
 # `gh` reports the dependabot author as `app/dependabot` (probed with
 # `gh pr list --author app/dependabot`); the webhook spelling
@@ -2290,7 +2293,19 @@ no_review_reason() {
     mapfile -t facts_lines <<<"$facts"
     pr_author=${facts_lines[0]:-}
     pr_edits_review_workflow=${facts_lines[1]:-}
-    if [ "$pr_edits_review_workflow" = "true" ]; then
+    # A SKIPPED review job has no log, so a log instruction cannot be followed.
+    # Read its conclusion from this PR's check rollup (its own bounded call).
+    local review_job_state
+    review_job_state=$(timeout 10 gh pr view "${REPO_SCOPE_ARGS[@]}" "$PR_NUM" \
+        --json statusCheckRollup \
+        --jq "[.statusCheckRollup[]? | select(.name == \"claude-review\") | (.conclusion // \"\")] | .[0] // \"\"" \
+        2>/dev/null) || review_job_state=""
+    if [ "$review_job_state" = "SKIPPED" ]; then
+        NO_REVIEW_HEADER="no review comment (the review job was skipped, so no log exists)"
+        NO_REVIEW_DETAIL="The claude-review job was skipped for this PR's head commit, so there is no
+log to read and a rerun will not post a review. Nothing else is missing:
+retry the same merge command."
+    elif [ "$pr_edits_review_workflow" = "true" ]; then
         NO_REVIEW_HEADER="no review comment (most likely skipped itself)"
         NO_REVIEW_DETAIL="This PR changes $REVIEW_WORKFLOW_PATH. A review action commonly skips
 itself when the PR edits its own workflow file; confirm in the review job's
