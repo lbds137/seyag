@@ -16,7 +16,7 @@ ordinal: 389000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 User-visible. `plugins/seyag/bin/statusline` (effort-drift hint, about lines 335-345) falls back to the longest `modelSettings` key that is a prefix of the live model id when there is no exact match. A key can therefore match an unrelated model family or a stale variant, and the hint reports drift that is not real. The fallback should match only the exact canonical id or its declared variants (suffixes such as `[1m]` are the case it was written for; keep that one), not any prefix.
 
-Filed 12-09 from a Seyag session per Deck's decision. Not to be implemented before the GPU-only restriction lifts (z.ai or later).
+Filed 12-09 from a Seyag session per the owner's decision. Not to be implemented before the GPU-only restriction lifts (z.ai or later).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
