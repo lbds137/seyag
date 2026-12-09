@@ -10,7 +10,7 @@
 
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
-unset SYG_DISABLE SYG_ENABLE SYG_PROFILE SYG_FORCE_PUSH_ALLOW SYG_FP_TEMP_ROOTS_OVERRIDE
+unset SYG_DISABLE SYG_ENABLE SYG_PROFILE SYG_FORCE_PUSH_ALLOW SYG_FORCE_PUSH_ALLOW_MODE SYG_FP_TEMP_ROOTS_OVERRIDE
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/force-push-guard.sh"
@@ -209,6 +209,32 @@ ask "4m origin/HEAD names the default: trunk asks under *" "$TRUNK" "git push --
 pass "4n origin/HEAD names the default: main passes under *" "$TRUNK" "git push --force origin main" SYG_FORCE_PUSH_ALLOW='*'
 ask "4o other remote without origin/HEAD: main still the default" "$TRUNK" "git push --force upstream main" SYG_FORCE_PUSH_ALLOW='*'
 ask "4p unresolvable cwd asks even when the branch matches" "$REPO" 'cd $X && git push -f origin feat/x' SYG_FORCE_PUSH_ALLOW='feat/*'
+
+# 4.5 Lease-only mode (SYG_FORCE_PUSH_ALLOW_MODE): an allowed branch passes only a lease.
+LM=(SYG_FORCE_PUSH_ALLOW='feat/*' SYG_FORCE_PUSH_ALLOW_MODE=lease)
+pass "4q lease mode: --force-with-lease passes" "$REPO" "git push --force-with-lease origin feat/x" "${LM[@]}"
+pass "4r lease mode: --force-with-lease=ref:sha passes" "$REPO" "git push --force-with-lease=feat/x:0123abc origin feat/x" "${LM[@]}"
+pass "4s lease mode: lease plus --force-if-includes passes" "$REPO" "git push --force-with-lease --force-if-includes origin feat/x" "${LM[@]}"
+ask "4t lease mode: --force asks" "$REPO" "git push --force origin feat/x" "${LM[@]}"
+ask "4u lease mode: -f asks" "$REPO" "git push -f origin feat/x" "${LM[@]}"
+ask "4v lease mode: -uf bundle asks" "$REPO" "git push -uf origin feat/x" "${LM[@]}"
+ask "4w lease mode: +refspec asks" "$REPO" "git push origin +feat/x" "${LM[@]}"
+ask "4x lease mode: lease plus --force asks (hard wins)" "$REPO" "git push --force-with-lease --force origin feat/x" "${LM[@]}"
+ask "4y mode typo (leese) is lease mode: --force asks" "$REPO" "git push --force origin feat/x" SYG_FORCE_PUSH_ALLOW='feat/*' SYG_FORCE_PUSH_ALLOW_MODE=leese
+pass "4z mode any: --force passes as before" "$REPO" "git push --force origin feat/x" SYG_FORCE_PUSH_ALLOW='feat/*' SYG_FORCE_PUSH_ALLOW_MODE=any
+ask "4aa lease mode: a lease to the default branch still asks" "$REPO" "git push --force-with-lease origin main" "${LM[@]}"
+clause_out=$(printf '%s' "$(payload "$REPO" "git push --force origin feat/x")" | env SYG_FP_TEMP_ROOTS_OVERRIDE= "${LM[@]}" bash "$HOOK" 2>/dev/null)
+if [[ "$clause_out" == *"SYG_FORCE_PUSH_ALLOW_MODE=lease: only --force-with-lease passes on allowed branches."* ]]; then
+  echo "ok   [4ab lease-mode ask names the clause]"
+else
+  echo "FAIL [4ab lease-mode ask names the clause]: $clause_out"; fail=1
+fi
+clause_out=$(printf '%s' "$(payload "$REPO" "git push --force origin other")" | env SYG_FP_TEMP_ROOTS_OVERRIDE= "${LM[@]}" bash "$HOOK" 2>/dev/null)
+if [[ "$clause_out" != *"only --force-with-lease passes"* ]] && [[ -n "$clause_out" ]]; then
+  echo "ok   [4ac unallowed branch: ask without the lease clause]"
+else
+  echo "FAIL [4ac unallowed branch clause]: $clause_out"; fail=1
+fi
 
 # 5. Temp-root excusal and its seam.
 SEAM_UNSET=1

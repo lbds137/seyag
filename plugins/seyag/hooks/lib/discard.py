@@ -15,7 +15,8 @@ Excused (nothing printed):
   - the delegation step-0 heal: `reset --hard` in a linked worktree whose
     branch matches `SYG_WORKTREE_BRANCH_RE` (default `^worktree-agent-`) and
     whose `git status --porcelain` is empty;
-  - an effective dir that is not a git repo, or whose state is unknown.
+  - an effective dir that is not a git repo. An unresolvable `cd`/`-C` target
+    (or an unknown shell state) is judged in the payload cwd's repo instead.
 
 Imported (not piped) by `discard-guard.sh` so CPython caches its bytecode.
 Runs on import; any exception prints nothing and exits 0.
@@ -250,12 +251,11 @@ def _single_is_path(eff_dir, word):
     return _git_out(eff_dir, "rev-parse", "--verify", "--quiet", word + "^{commit}") is None
 
 
-def judge_git(unwrapped, state, session_id):
+def judge_git(unwrapped, state, payload_cwd, session_id):
     """The reason text for a hit, else None."""
-    if state.unknown:
-        return None
     args = strip_redirections(unwrapped[1:])
-    eff_dir, subcmd, rest = commit_diff.parse_git(args, state.cwd)
+    base = payload_cwd if state.unknown else state.cwd
+    eff_dir, subcmd, rest = commit_diff.parse_git(args, base)
     if subcmd is None:
         return None
     form = destructive(subcmd, rest)
@@ -263,7 +263,7 @@ def judge_git(unwrapped, state, session_id):
         return None
     eff_dir = expand_home(expand_vars(eff_dir, state))
     if unresolvable_cd_target(eff_dir):
-        return None
+        eff_dir = payload_cwd
     info = git_info(eff_dir)
     if info is None:
         return None
@@ -278,7 +278,7 @@ def judge_git(unwrapped, state, session_id):
         words = words[:LABEL_MAX]
     return (
         f"DISCARD GUARD — '{words}' can discard uncommitted work or move a branch in {info[0]}. "
-        "Global rule: ask before git reset/restore/clean/checkout of paths. "
+        "Ask the owner before git reset/restore/clean/checkout of paths. "
         "If the owner already said yes, approve the prompt. "
         "Unstage-only (restore --staged) and reset --soft/--mixed pass; "
         "so do temp-dir fixture repos and the delegation step-0 heal. "
@@ -312,7 +312,7 @@ def _main():
                 return
         else:
             ctx.judged.add(wkey)
-        reason = judge_git(unwrapped, state, session_id)
+        reason = judge_git(unwrapped, state, payload_cwd, session_id)
         if reason is not None:
             print(reason)
             sys.exit(0)

@@ -39,8 +39,8 @@
 #     worktree whose branch matches the extended regex SYG_WORKTREE_BRANCH_RE
 #     (default `^worktree-agent-`; an invalid regex matches nothing) and whose
 #     `git status --porcelain` is empty at hook time;
-#   - an effective dir that is not a git repo, or an unknown shell state (an
-#     unresolvable `cd`).
+#   - an effective dir that is not a git repo. An unresolvable `cd`/`-C` target
+#     (or an unknown shell state) is judged in the payload cwd's repo instead.
 #
 # KNOWN BOUNDS:
 #   - A single-positional checkout of a glob pathspec (`git checkout '*.py'`) or

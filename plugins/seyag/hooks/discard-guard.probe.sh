@@ -158,6 +158,9 @@ ask  "switch --discard-changes x"   "$REPO" "git switch --discard-changes x"
 ask  "switch -f x"                  "$REPO" "git switch -f x"
 pass "switch x passes"              "$REPO" "git switch x"
 pass "switch -c x passes"           "$REPO" "git switch -c x"
+ask  "switch -fc x (mixed bundle)"  "$REPO" "git switch -fc x"
+ask  "checkout -fb x (mixed bundle)" "$REPO" "git checkout -fb x"
+pass "checkout -bf x (branch name f...) passes" "$REPO" "git checkout -bf x"
 
 # --- not judged / unrelated ---
 pass "stash drop is not judged"     "$REPO" "git stash drop"
@@ -171,7 +174,10 @@ ask  "cd repo && clean -xdf"        "$NOGIT" "cd $REPO && git clean -xdf"
 ask  "chain: status then reset"     "$REPO" "git status && git reset --hard HEAD~1"
 ask  "git -c opt reset --hard"      "$REPO" "git -c core.x=y reset --hard"
 pass "destructive in a non-repo passes" "$NOGIT" "git clean -fd"
-pass "unresolvable cd passes (state unknown)" "$NOGIT" "cd \$NOPE_UNSET/x && git reset --hard"
+pass "unresolvable cd from a non-repo payload cwd passes" "$NOGIT" "cd \$NOPE_UNSET/x && git reset --hard"
+ask  "unresolvable cd is judged in the payload cwd repo" "$REPO" "cd \$NOPE_UNSET/x && git checkout -- f"
+ask  "cd \$(git rev-parse --show-toplevel) && clean -fdx" "$REPO" "cd \"\$(git rev-parse --show-toplevel)\" && git clean -fdx"
+ask  "git -C \$(toplevel) reset --hard" "$REPO" "git -C \"\$(git rev-parse --show-toplevel)\" reset --hard"
 
 # --- the ask JSON: reason text pieces ---
 count=$((count + 1))
@@ -198,6 +204,7 @@ fi
 HOOK_ENV=(-u SYG_DISCARD_TEMP_ROOTS_OVERRIDE)
 pass "temp-root repo, seam unset: reset --hard passes" "$REPO" "git reset --hard"
 pass "temp-root repo, seam unset: clean -fd passes"    "$REPO" "git clean -fd"
+pass "temp-root payload repo, unresolvable cd: temp excuse passes" "$REPO" "cd \"\$(mktemp -d)\" && git reset --hard"
 pass "temp-root linked worktree of a temp repo passes" "$WT_PLAIN" "git restore f"
 HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE="$TMP/not-the-root")
 ask  "seam names another root: the repo is not excused" "$REPO" "git reset --hard"
