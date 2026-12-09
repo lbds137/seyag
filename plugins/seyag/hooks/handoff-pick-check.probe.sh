@@ -1412,9 +1412,17 @@ CHECKPOINT_CLOSE="Checkpoint 13:10 written to the role file; the unit is still o
 f="$TMP/s24-edit.jsonl"; mktx_file "$f" "Edit" "/tmp/fixture/team-roles/widget.md" "$CHECKPOINT_CLOSE" "$CHECKPOINT_TEXT"
 XDG_STATE_HOME="$TMP/state24-1" check 0 "24: Edit whose new_string has a Checkpoint line + no pick is SILENT" "$f"
 
+# A write that adds a section heading is a real close even with a checkpoint
+# bullet beside it (the exemption needs a checkpoint line and no heading).
 f="$TMP/s24-write.jsonl"; mktx_file "$f" "Write" "/tmp/fixture/team-roles/widget.md" "$CHECKPOINT_CLOSE" \
   $'# Widget\n\n## Handoff\n\n- **Checkpoint:** parser fix landed; the unit is still open.\n'
-XDG_STATE_HOME="$TMP/state24-2" check 0 "24: Write whose content has a '- **Checkpoint:**' line + no pick is SILENT" "$f"
+XDG_STATE_HOME="$TMP/state24-2" check 2 "24: Write with a '## Handoff' heading AND a '- **Checkpoint:**' line + no pick FIRES" "$f" "" \
+  'HANDOFF PICK'
+
+f="$TMP/s24-edit-heading.jsonl"; mktx_file "$f" "Edit" "/tmp/fixture/team-roles/widget.md" "$CHECKPOINT_CLOSE" \
+  $'## Handoff\n- Checkpoint 12:00 older note\n- ship unit 4\n'
+XDG_STATE_HOME="$TMP/state24-2b" check 2 "24: Edit with a '## Handoff' heading AND a '- Checkpoint' bullet + no pick FIRES" "$f" "" \
+  'HANDOFF PICK'
 
 f="$TMP/s24-write-plain.jsonl"; mktx_file "$f" "Write" "/tmp/fixture/team-roles/widget.md" "$CHECKPOINT_CLOSE" \
   $'# Widget\n\n- **Checkpoint:** parser fix landed; the unit is still open.\n'
@@ -1430,6 +1438,63 @@ printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edi
 printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' "$(jsonstr "$CHECKPOINT_CLOSE")" >> "$f"
 XDG_STATE_HOME="$TMP/state24-4" check 2 "24: unit close, then a later checkpoint write, no pick still FIRES" "$f" "" \
   'HANDOFF PICK'
+
+# MultiEdit: one checkpoint-only edit, no heading anywhere -> SILENT; control with a heading FIRES.
+f="$TMP/s24-multi.jsonl"; : > "$f"
+echo '{"type":"user","isMeta":null,"message":{"content":"go"}}' >> "$f"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"MultiEdit","input":{"file_path":"/tmp/fixture/team-roles/widget.md","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c","new_string":%s}]}}]}}\n' \
+  "$(jsonstr "$CHECKPOINT_TEXT")" >> "$f"
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' "$(jsonstr "$CHECKPOINT_CLOSE")" >> "$f"
+XDG_STATE_HOME="$TMP/state24-5" check 0 "24: MultiEdit with a checkpoint-only new_string + no pick is SILENT" "$f"
+
+f="$TMP/s24-multi-ctl.jsonl"; : > "$f"
+echo '{"type":"user","isMeta":null,"message":{"content":"go"}}' >> "$f"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"MultiEdit","input":{"file_path":"/tmp/fixture/team-roles/widget.md","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c","new_string":%s}]}}]}}\n' \
+  "$(jsonstr $'## Handoff\nnext steps')" >> "$f"
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' "$(jsonstr "$CHECKPOINT_CLOSE")" >> "$f"
+XDG_STATE_HOME="$TMP/state24-5b" check 2 "24: control: MultiEdit with a '## Handoff' new_string + no pick FIRES" "$f" "" \
+  'HANDOFF PICK'
+
+# NotebookEdit: the path key is notebook_path, the added text is new_source.
+export SYG_HANDOFF_PATHS='team-roles/.*\.(md|ipynb)$'
+f="$TMP/s24-nb.jsonl"; : > "$f"
+echo '{"type":"user","isMeta":null,"message":{"content":"go"}}' >> "$f"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"NotebookEdit","input":{"notebook_path":"/tmp/fixture/team-roles/widget.ipynb","new_source":%s}}]}}\n' \
+  "$(jsonstr "$CHECKPOINT_TEXT")" >> "$f"
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' "$(jsonstr "$CHECKPOINT_CLOSE")" >> "$f"
+XDG_STATE_HOME="$TMP/state24-6" check 0 "24: NotebookEdit with a checkpoint-only new_source + no pick is SILENT" "$f"
+
+f="$TMP/s24-nb-ctl.jsonl"; : > "$f"
+echo '{"type":"user","isMeta":null,"message":{"content":"go"}}' >> "$f"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"NotebookEdit","input":{"notebook_path":"/tmp/fixture/team-roles/widget.ipynb","new_source":%s}}]}}\n' \
+  "$(jsonstr $'## Handoff\nnext steps')" >> "$f"
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' "$(jsonstr "$CHECKPOINT_CLOSE")" >> "$f"
+XDG_STATE_HOME="$TMP/state24-6b" check 2 "24: control: NotebookEdit with a '## Handoff' new_source + no pick FIRES" "$f" "" \
+  'HANDOFF PICK'
+export SYG_HANDOFF_PATHS='team-roles/.*\.md$'
+
+# Bold-only checkpoint line (no list marker) is still a checkpoint.
+f="$TMP/s24-bold.jsonl"; mktx_file "$f" "Write" "/tmp/fixture/team-roles/widget.md" "$CHECKPOINT_CLOSE" \
+  $'# Widget\n\n**Checkpoint** 13:10 parser fix landed; the unit is still open.\n'
+XDG_STATE_HOME="$TMP/state24-7" check 0 "24: Write with a bold-only '**Checkpoint** ...' line + no pick is SILENT" "$f"
+
+# The word boundary rejects prefixes: these are not checkpoint lines. Run on the
+# unwired built-in HANDOFF.md path (path-only, no heading needed to fire), so the
+# FIRES result depends on the exemption not matching, plus a control that a real
+# checkpoint line on the same path is SILENT.
 unset SYG_HANDOFF_PATHS
+f="$TMP/s24-prefix1.jsonl"; mktx_file "$f" "Write" "/tmp/fixture/proj/HANDOFF.md" "$CHECKPOINT_CLOSE" \
+  $'# Widget\n\nCheckpoints are listed below.\n'
+XDG_STATE_HOME="$TMP/state24-8" check 2 "24: 'Checkpoints are ...' is not a checkpoint line: Write FIRES" "$f" "" \
+  'HANDOFF PICK'
+
+f="$TMP/s24-prefix2.jsonl"; mktx_file "$f" "Write" "/tmp/fixture/proj/HANDOFF.md" "$CHECKPOINT_CLOSE" \
+  $'# Widget\n\ncheckpointed the parser state.\n'
+XDG_STATE_HOME="$TMP/state24-9" check 2 "24: 'checkpointed ...' is not a checkpoint line: Write FIRES" "$f" "" \
+  'HANDOFF PICK'
+
+f="$TMP/s24-prefix-ctl.jsonl"; mktx_file "$f" "Write" "/tmp/fixture/proj/HANDOFF.md" "$CHECKPOINT_CLOSE" \
+  $'# Widget\n\nCheckpoint 13:10 parser fix landed.\n'
+XDG_STATE_HOME="$TMP/state24-9b" check 0 "24: control: a real checkpoint line on the same HANDOFF.md path is SILENT" "$f"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

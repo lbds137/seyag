@@ -2278,8 +2278,14 @@ fi
 # whose self-edit explains a missing review (repos name it differently).
 # Like the login above, it reaches its jq filter as an ENCODED literal, not
 # spliced text.
+# Configurable: SYG_MERGE_REVIEW_JOB overrides the review job's check name
+# whose SKIPPED conclusion explains a missing review (repos name it
+# differently; the default is the seyag review job name). Also an ENCODED
+# literal in its jq filter.
 REVIEW_WORKFLOW_PATH="${SYG_MERGE_REVIEW_WORKFLOW:-.github/workflows/claude-code-review.yml}"
 REVIEW_WF_JSON=$(jq -n --arg v "$REVIEW_WORKFLOW_PATH" '$v')
+REVIEW_JOB_NAME="${SYG_MERGE_REVIEW_JOB:-claude-review}"
+REVIEW_JOB_JSON=$(jq -n --arg v "$REVIEW_JOB_NAME" '$v')
 no_review_reason() {
     NO_REVIEW_HEADER="no review comment found"
     NO_REVIEW_DETAIL=""
@@ -2294,17 +2300,19 @@ no_review_reason() {
     pr_author=${facts_lines[0]:-}
     pr_edits_review_workflow=${facts_lines[1]:-}
     # A SKIPPED review job has no log, so a log instruction cannot be followed.
-    # Read its conclusion from this PR's check rollup (its own bounded call).
+    # Read its conclusion from this PR's check rollup. It is a separate call on
+    # purpose, so a rollup failure cannot blank the author/files facts that the
+    # other branches need. A job can appear under more than one entry; a
+    # non-SKIPPED entry wins.
     local review_job_state
     review_job_state=$(timeout 10 gh pr view "${REPO_SCOPE_ARGS[@]}" "$PR_NUM" \
         --json statusCheckRollup \
-        --jq "[.statusCheckRollup[]? | select(.name == \"claude-review\") | (.conclusion // \"\")] | .[0] // \"\"" \
+        --jq "[.statusCheckRollup[]? | select(.name == ${REVIEW_JOB_JSON}) | (.conclusion // \"\")] | ([.[] | select(. != \"SKIPPED\")] | .[0]) // (if length > 0 then \"SKIPPED\" else \"\" end)" \
         2>/dev/null) || review_job_state=""
     if [ "$review_job_state" = "SKIPPED" ]; then
         NO_REVIEW_HEADER="no review comment (the review job was skipped, so no log exists)"
-        NO_REVIEW_DETAIL="The claude-review job was skipped for this PR's head commit, so there is no
-log to read and a rerun will not post a review. Nothing else is missing:
-retry the same merge command."
+        NO_REVIEW_DETAIL="The $REVIEW_JOB_NAME job was skipped for this PR's head commit, so there is no
+log to read, and a rerun will not post a review."
     elif [ "$pr_edits_review_workflow" = "true" ]; then
         NO_REVIEW_HEADER="no review comment (most likely skipped itself)"
         NO_REVIEW_DETAIL="This PR changes $REVIEW_WORKFLOW_PATH. A review action commonly skips
