@@ -2,6 +2,12 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.318 - 2026-12-09
+
+### Bug Fixes
+- **pr-merge-review-check:** a SKIPPED review job says so ("no log exists") instead of telling the driver to read a log that does not exist (Deck report) (#PR)
+- **handoff-pick-check:** a checkpoint-marked write (a line starting `Checkpoint`) no longer demands a next-session pick; the pick is demanded at the unit close (Deck report) (#PR)
+
 ## 0.3.317 - 2026-12-09
 
 ### Bug Fixes

@@ -27,6 +27,13 @@
 #       claim, and a closing the transcript does not carry yields "" (the same
 #       fail-closed block-once as a signed-empty closing).
 #
+# A checkpoint-marked file-tool write is not a handoff write: when any text an
+# Edit, MultiEdit, Write or NotebookEdit adds carries a line that starts with
+# `Checkpoint` (optionally after a list marker or `**`, any case), it does not
+# count under (a), so a mid-unit checkpoint note does not demand a pick. The
+# pick is demanded at the unit close; an earlier close in the same turn still
+# counts. Bash writes get no such exemption.
+#
 # Toggle: when SYG_HANDOFF_PATHS or SYG_HANDOFF_CMDS is set, matches those
 # patterns (replacing the built-in path defaults); when both are unset or empty
 # (unwired), falls back to default handoff file paths (HANDOFF.md, handoff.md)
@@ -473,6 +480,28 @@ def item_fires(item, text):
     return bool(section is not None and sections_re.search(section.lstrip()))
 
 
+# A checkpoint-marked write: a line that starts with the word `Checkpoint`
+# (optionally after a list marker and `**`). A mid-unit checkpoint is not a
+# unit close, so it does not demand a pick; the pick is demanded at the close.
+CHECKPOINT_RE = re.compile(r"(?im)^[ \t]*(?:[-*][ \t]+)?\**checkpoint\b")
+
+
+def added_texts(name, inp):
+    # The text a file-tool write adds to the file, one string per edit.
+    if name == "Edit":
+        items = [inp.get("new_string")]
+    elif name == "MultiEdit":
+        edits = inp.get("edits")
+        items = [e.get("new_string") for e in edits if isinstance(e, dict)] if isinstance(edits, list) else []
+    elif name == "Write":
+        items = [inp.get("content")]
+    elif name == "NotebookEdit":
+        items = [inp.get("new_source")]
+    else:
+        items = []
+    return [s for s in items if isinstance(s, str)]
+
+
 def is_handoff_write(block):
     if not isinstance(block, dict) or block.get("type") != "tool_use":
         return False
@@ -481,6 +510,8 @@ def is_handoff_write(block):
     if not isinstance(inp, dict):
         return False
     if name in ("Edit", "Write", "MultiEdit", "NotebookEdit") and paths_re is not None:
+        if any(CHECKPOINT_RE.search(s) for s in added_texts(name, inp)):
+            return False
         fp = inp.get("file_path") or inp.get("notebook_path")
         if not (isinstance(fp, str) and paths_re.search(fp)):
             return False

@@ -94,6 +94,7 @@ mkdir -p "$WORK/bin"
 #   `gh pr view <n> --json number -q .number`              -> the branch's PR
 #   `gh pr view <n> --json baseRefName,headRefName --jq …` -> base + head refs
 #   `gh pr view <n> --json author,files --jq …`            -> author + workflow edit
+#   `gh pr view <n> --json statusCheckRollup --jq …`       -> review job conclusion
 #   `gh repo view --json nameWithOwner,defaultBranchRef …` -> repo + default branch
 #   `gh api repos/…/issues/<n>/comments…`                  -> the newest claude review
 #   `gh pr diff …`                                         -> the claim-scan diff
@@ -122,6 +123,7 @@ case "$*" in
         [ "${SHIM_BASE_EXIT:-0}" = "0" ] || exit "${SHIM_BASE_EXIT}" ;;
       author,files)
         [ "${SHIM_AUTHOR_FILES_EXIT:-0}" = "0" ] || exit "${SHIM_AUTHOR_FILES_EXIT}" ;;
+      statusCheckRollup) ;;
       *)
         echo "gh shim: unexpected --json field list: $fields" >&2
         exit 64 ;;
@@ -135,6 +137,7 @@ case "$*" in
       author,files)
         # `(.author.login // ""), (<files include the review workflow> | tostring)`
         printf '%s\n%s\n' "${SHIM_PR_AUTHOR:-}" "${SHIM_PR_EDITS_WORKFLOW-false}" ;;
+      statusCheckRollup) printf '%s\n' "${SHIM_REVIEW_JOB_STATE:-}" ;;
     esac
     ;;
   "repo view "*"--json "*)
@@ -246,6 +249,7 @@ SHIM_GIT_EXIT=0
 SHIM_WORKTREE_EXIT=0
 SHIM_PR_DIFF=''
 SHIM_DIFF_EXIT=0
+SHIM_REVIEW_JOB_STATE=''
 REMINDER_OVERRIDE=''
 # Same pattern for the two configurable identities: an empty override means
 # the hook's defaults apply (claude[bot], the claude-code-review workflow).
@@ -289,6 +293,7 @@ invoke() {
     SHIM_PR_HEAD="$SHIM_PR_HEAD" \
     SHIM_PR_AUTHOR="$SHIM_PR_AUTHOR" \
     SHIM_PR_EDITS_WORKFLOW="$SHIM_PR_EDITS_WORKFLOW" \
+    SHIM_REVIEW_JOB_STATE="$SHIM_REVIEW_JOB_STATE" \
     SHIM_BASE_EXIT="$SHIM_BASE_EXIT" \
     SHIM_AUTHOR_FILES_EXIT="$SHIM_AUTHOR_FILES_EXIT" \
     SHIM_NUMBER_EXIT="$SHIM_NUMBER_EXIT" \
@@ -329,6 +334,7 @@ invoke_via_runner() {
     SHIM_PR_HEAD="$SHIM_PR_HEAD" \
     SHIM_PR_AUTHOR="$SHIM_PR_AUTHOR" \
     SHIM_PR_EDITS_WORKFLOW="$SHIM_PR_EDITS_WORKFLOW" \
+    SHIM_REVIEW_JOB_STATE="$SHIM_REVIEW_JOB_STATE" \
     SHIM_BASE_EXIT="$SHIM_BASE_EXIT" \
     SHIM_AUTHOR_FILES_EXIT="$SHIM_AUTHOR_FILES_EXIT" \
     SHIM_NUMBER_EXIT="$SHIM_NUMBER_EXIT" \
@@ -370,6 +376,7 @@ invoke_in() {
       SHIM_PR_HEAD="$SHIM_PR_HEAD" \
       SHIM_PR_AUTHOR="$SHIM_PR_AUTHOR" \
       SHIM_PR_EDITS_WORKFLOW="$SHIM_PR_EDITS_WORKFLOW" \
+      SHIM_REVIEW_JOB_STATE="$SHIM_REVIEW_JOB_STATE" \
       SHIM_BASE_EXIT="$SHIM_BASE_EXIT" \
       SHIM_AUTHOR_FILES_EXIT="$SHIM_AUTHOR_FILES_EXIT" \
       SHIM_NUMBER_EXIT="$SHIM_NUMBER_EXIT" \
@@ -756,6 +763,38 @@ assert_stderr_has "…plain no-review wording" 'no review comment found'
 assert_stderr_lacks "…no dependabot wording" 'dependabot'
 assert_stderr_has "…and the reminder block still prints" 'DEFAULT-BRANCH MERGE'
 SHIM_PR_AUTHOR='octo-user'; SHIM_PR_EDITS_WORKFLOW='false'
+
+# A SKIPPED review job has no log, so the reason must not tell the driver to read
+# one. The conclusion comes from the PR's statusCheckRollup (its own call).
+new_case; SHIM_PR_BASE='main'; SHIM_REVIEW_JSON=''; SHIM_REVIEW_JOB_STATE='SKIPPED'
+invoke 'gh pr merge 2029 --rebase'
+assert_exit "review job SKIPPED, no review, ordinary author: BLOCKS for the reminder" 2
+assert_stderr_has "…the header says the review job was skipped" 'the review job was skipped, so no log exists'
+assert_stderr_lacks "…not the plain no-review wording" 'no review comment found'
+assert_stderr_has "…and the reminder block still prints" 'DEFAULT-BRANCH MERGE'
+assert_stderr_lacks "…and no log-read instruction" 'confirm in the review job'
+SHIM_REVIEW_JOB_STATE=''
+# SKIPPED overrides the dependabot wording too.
+new_case; SHIM_PR_BASE='main'; SHIM_REVIEW_JSON=''; SHIM_REVIEW_JOB_STATE='SKIPPED'
+SHIM_PR_AUTHOR='app/dependabot'
+invoke 'gh pr merge 2030 --rebase'
+assert_stderr_has "dependabot + SKIPPED: the skipped wording wins" 'the review job was skipped'
+assert_stderr_lacks "…not the dependabot author wording" 'dependabot PRs are typically skipped'
+SHIM_REVIEW_JOB_STATE=''; SHIM_PR_AUTHOR='octo-user'
+# SKIPPED overrides the workflow self-skip wording too.
+new_case; SHIM_PR_BASE='main'; SHIM_REVIEW_JSON=''; SHIM_REVIEW_JOB_STATE='SKIPPED'
+SHIM_PR_EDITS_WORKFLOW='true'
+invoke 'gh pr merge 2031 --rebase'
+assert_stderr_has "workflow edit + SKIPPED: the skipped wording wins" 'the review job was skipped'
+assert_stderr_lacks "…not the workflow self-skip wording" 'skipped itself'
+assert_stderr_lacks "…and no log-read instruction" 'confirm in the review job'
+SHIM_REVIEW_JOB_STATE=''; SHIM_PR_EDITS_WORKFLOW='false'
+# A review job that did not skip (FAILURE) keeps the plain wording.
+new_case; SHIM_PR_BASE='main'; SHIM_REVIEW_JSON=''; SHIM_REVIEW_JOB_STATE='FAILURE'
+invoke 'gh pr merge 2032 --rebase'
+assert_stderr_has "review job FAILURE, no review: keeps the plain wording" 'no review comment found'
+assert_stderr_lacks "…not the skipped wording" 'was skipped'
+SHIM_REVIEW_JOB_STATE=''
 
 # The author/files lookup FAILS while the refs lookup succeeds. The reminder
 # depends only on the base, so it must still print — with the plain wording,
