@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.317 - 2026-12-09
+
+### Bug Fixes
+- **dispatch-spec-ledger-gate:** an extensionless slash path with a `:LINE` (`plugins/seyag/bin/brief-fields:208`) counts as a premise citation, as `dir/file.ext:LINE` already did (TASK-371) (#PR)
+
 ## 0.3.316 - 2026-12-09
 
 ### Bug Fixes
