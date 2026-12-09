@@ -22,19 +22,22 @@ export XDG_DATA_HOME="$TMP/xdg"
 export GIT_CONFIG_GLOBAL="$TMP/gitconfig"
 : >"$GIT_CONFIG_GLOBAL"
 
-mkdir -p "$TMP/root/rules" "$TMP/rules-linked" "$TMP/rules-empty"
+mkdir -p "$TMP/root/rules" "$TMP/rules-linked" "$TMP/rules-empty" "$TMP/root-agy/rules"
 printf '# Core\nfixture\n' > "$TMP/root/rules/core.md"
 cp "$TMP/root/rules/core.md" "$TMP/rules-linked/seyag-core.md"  # same content, different path (cache copy case)
 printf 'unrelated\n' > "$TMP/rules-empty/other.md"
+# The agy-plugin-build tree: same root plus a plugin.json at its root.
+printf '# Core\nfixture\n' > "$TMP/root-agy/rules/core.md"
+printf '{}\n' > "$TMP/root-agy/plugin.json"
 
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; [ -n "${2:-}" ] && printf '      got: %s\n' "$2"; fail=1; }
 
-run() { # $1 source, $2 user rules dir → sets OUT, RC
+run() { # $1 source, $2 user rules dir, $3 plugin root (default $TMP/root) → sets OUT, RC
   OUT=$(jq -nc --arg s "$1" '{session_id: "probe", source: $s}' \
     | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD \
-      CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$2" SYG_STATE_DIR="$TMP/state" bash "$HOOK" 2>/dev/null)
+      CLAUDE_PLUGIN_ROOT="${3:-$TMP/root}" SYG_USER_RULES_DIR="$2" SYG_STATE_DIR="$TMP/state" bash "$HOOK" 2>/dev/null)
   RC=$?
 }
 ctx() { jq -r '.hookSpecificOutput.additionalContext' <<<"$OUT" 2>/dev/null; }
@@ -55,6 +58,11 @@ for src in startup clear; do
     bad "$src without link: expected version line + warning JSON" "$OUT"
   fi
 done
+
+# A root plugin.json marks the agy-plugin-build tree: its core rule loads through
+# agy's trigger, so an empty rules dir gets the version line only, no warning.
+run startup "$TMP/rules-empty" "$TMP/root-agy"
+[ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ] && ok "agy-built root (plugin.json at its root), no rules link: version line only" || bad "agy-built root: expected version-only output" "$OUT"
 
 # Real repo plugin.json: the version line reads $PLUGIN_ROOT/.claude-plugin/plugin.json.
 REAL_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)

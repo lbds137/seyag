@@ -2,6 +2,17 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.315 - 2026-12-09
+
+### Features
+- **agy-plugin-build (new):** `agy-plugin-build OUT` writes a native Antigravity plugin tree from this plugin (root `plugin.json` and `hooks.json` with `--harness agy` on every command and PreInvocation wired, `trigger: always_on` on its copy of `core.md`, agent model tiers mapped to agy's), so `agy plugin install OUT` installs seyag with its guards working; session-start skips the core-rules link warning in that tree; README `### Antigravity (agy)` documents the route, the rebuild per release and the events agy cannot carry (TASK-384) (#PR)
+
+### Improvements
+- **skills:** delegation, review-response and session-mining move sections verbatim into reference files beside `SKILL.md` (a pointer left under each kept heading), so every skill body fits agy's 24000-byte load cap (TASK-384) (#PR)
+
+### Tests
+- **skill-body-cap (new):** fails when a skill body passes 24000 bytes or a skill reference file is not named by its `SKILL.md` (TASK-384) (#PR)
+
 ## 0.3.314 - 2026-12-08
 
 ### Breaking Changes

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hermetic probe for the delegation skill's hang-canary wrapper recipe.
-# Extracts the FIRST ```bash fence of SKILL.md's "### Hang canaries" section
+# Extracts the FIRST ```bash fence of spec-template.md's "### Hang canaries" section
 # and pins:
 #   - structure: the block uses job control (set -m), runner stdin redirection
 #     ("$@" </dev/null &), process-group SIGKILL (kill -KILL -- -$p), timer
@@ -20,7 +20,7 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SKILL="$REPO/plugins/seyag/skills/delegation/SKILL.md"
+SKILL="$REPO/plugins/seyag/skills/delegation/spec-template.md"
 
 # shellcheck source=tests/pid-gone.sh
 . "$REPO/tests/pid-gone.sh"
@@ -45,13 +45,13 @@ trap 'exit 143' TERM HUP
 
 # --- extraction ----------------------------------------------------------------
 if [ ! -f "$SKILL" ]; then
-  bad "SKILL.md missing: $SKILL"
+  bad "spec-template.md missing: $SKILL"
   exit 1
 fi
 
 section=$(awk '/^### Hang canaries$/{f=1; next} /^##(#)? /{f=0} f' "$SKILL")
 [ -n "$section" ] \
-  || { bad "extraction: no '### Hang canaries' section in SKILL.md"; exit 1; }
+  || { bad "extraction: no '### Hang canaries' section in spec-template.md"; exit 1; }
 
 block=$(printf '%s\n' "$section" | awk '/^```bash$/{f=1; next} /^```$/{if (f) exit} f')
 [ -n "$block" ] \
