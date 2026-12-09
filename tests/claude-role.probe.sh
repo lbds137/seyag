@@ -624,6 +624,21 @@ cp "$roles/kappa.md" "$home/kappa.before"
 out=$("$CR" --set --handoff "$home/indented.md" --file "$roles/kappa.md" 2>&1); rc=$?
 [ "$rc" != 0 ] && [[ "$out" == *'must start with a `## Handoff` heading'* ]] && cmp -s "$roles/kappa.md" "$home/kappa.before" \
     && ok "--handoff refuses an indented heading as its first line" || bad "--handoff indented heading (rc $rc): $out"
+printf ' ##Handoff\n- indented near miss\n' > "$home/indentnear.md"
+cp "$roles/kappa.md" "$home/kappa.before"
+out=$("$CR" --set --handoff "$home/indentnear.md" --file "$roles/kappa.md" 2>&1); rc=$?
+[ "$rc" != 0 ] && [[ "$out" == *'must start with a `## Handoff` heading'* ]] && cmp -s "$roles/kappa.md" "$home/kappa.before" \
+    && ok "--handoff refuses an indented ##Handoff near-miss" || bad "--handoff indented ##Handoff (rc $rc): $out"
+printf '   ## Status\n- three-space heading\n' > "$home/indent3.md"
+cp "$roles/kappa.md" "$home/kappa.before"
+out=$("$CR" --set --handoff "$home/indent3.md" --file "$roles/kappa.md" 2>&1); rc=$?
+[ "$rc" != 0 ] && [[ "$out" == *'must start with a `## Handoff` heading'* ]] && cmp -s "$roles/kappa.md" "$home/kappa.before" \
+    && ok "--handoff refuses a three-space-indented heading" || bad "--handoff three-space heading (rc $rc): $out"
+printf '    ## Status\n- four-space code line\n' > "$home/indent4.md"
+"$CR" --set --handoff "$home/indent4.md" --file "$roles/kappa.md" >/dev/null 2>&1; rc=$?
+sect=$(sed -n '/^## Handoff$/,/^## Next/p' "$roles/kappa.md")
+[ "$rc" = 0 ] && grep -qxF -- '    ## Status' <<< "$sect" \
+    && ok "--handoff adds a heading above a four-space line (code block, not a heading)" || bad "four-space handoff (rc $rc)"
 out=$("$CR" --set --handoff "$home/nohead.md" "$home/h.md" --file "$roles/kappa.md" 2>&1); rc=$?
 [ "$rc" = 2 ] && [[ "$out" == *"unknown argument"* ]] && [[ "$out" != *"is a file"* ]] \
     && ok "a second file after --handoff is an unknown argument, not a file hint" || bad "--handoff A B (rc $rc): $out"
