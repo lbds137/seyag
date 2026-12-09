@@ -3,7 +3,9 @@
 Walks the command text in execution order via `shell_state.walk`; each simple
 `git` command the walk reaches is judged for a form that can discard
 uncommitted work or move a branch (`reset --hard|--merge`, a worktree-touching
-`restore`, `clean` without a dry run, `checkout` with a pathspec or `-f`/`-p`,
+`restore`, `clean` without a dry run, `checkout` with `--`, `.`/`:/`, two or more
+positionals, `--pathspec-from-file`, `--ours/--theirs`, a single existing non-commit
+path, `-f` or `-p`,
 `switch --discard-changes|-f`). A hit in a repo that is not excused is the
 result: one reason line on stdout, the first hit only.
 
@@ -99,6 +101,30 @@ def _split_flags(rest, value_long=(), value_short=""):
     return flags, positional, after
 
 
+def _checkout(rest):
+    """(form, word) for git `checkout rest`: form "checkout" (always asks),
+    "checkout-single" (one positional, `word`, judged against the repo), or None."""
+    flags, positional, after = _split_flags(
+        rest, ("--orphan", "--conflict", "--pathspec-from-file"), "bB"
+    )
+    if after:
+        return "checkout", None
+    for f in flags:
+        if f in ("--force", "--patch", "--ours", "--theirs", "--pathspec-from-file"):
+            return "checkout", None
+        if f.startswith("--pathspec-from-file="):
+            return "checkout", None
+        if _bundle_has(f, "f", "bB") or _bundle_has(f, "p", "bB"):
+            return "checkout", None
+    if positional and positional[0] in (".", ":/"):
+        return "checkout", None
+    if len(positional) >= 2:
+        return "checkout", None
+    if len(positional) == 1:
+        return "checkout-single", positional[0]
+    return None, None
+
+
 def destructive(subcmd, rest):
     """The form name when git `subcmd rest` can discard work, else None."""
     if subcmd == "reset":
@@ -121,16 +147,7 @@ def destructive(subcmd, rest):
             return None
         return "clean"
     if subcmd == "checkout":
-        flags, positional, after = _split_flags(
-            rest, ("--orphan", "--conflict", "--pathspec-from-file"), "bB"
-        )
-        if after:
-            return "checkout"
-        if any(f in ("--force", "--patch") or _bundle_has(f, "f", "bB") or _bundle_has(f, "p", "bB") for f in flags):
-            return "checkout"
-        if positional and positional[0] in (".", ":/"):
-            return "checkout"
-        return None
+        return _checkout(rest)[0]
     if subcmd == "switch":
         flags, _, _ = _split_flags(rest, ("--conflict",), "cC")
         if any(f in ("--discard-changes", "--force") or _bundle_has(f, "f", "cC") for f in flags):
@@ -224,7 +241,16 @@ def step0_heal(form, eff_dir, info):
     return status is not None and status == ""
 
 
-def judge_git(unwrapped, state, payload_cwd, session_id):
+def _single_is_path(eff_dir, word):
+    """True when the lone checkout word names an existing path that is not a commit."""
+    if "$" in word or "`" in word:
+        return False
+    if not os.path.lexists(posixpath.join(eff_dir, word)):
+        return False
+    return _git_out(eff_dir, "rev-parse", "--verify", "--quiet", word + "^{commit}") is None
+
+
+def judge_git(unwrapped, state, session_id):
     """The reason text for a hit, else None."""
     if state.unknown:
         return None
@@ -240,6 +266,8 @@ def judge_git(unwrapped, state, payload_cwd, session_id):
         return None
     info = git_info(eff_dir)
     if info is None:
+        return None
+    if form == "checkout-single" and not _single_is_path(eff_dir, _checkout(rest)[1]):
         return None
     if under_temp(info[1], session_id):
         return None
@@ -263,8 +291,7 @@ def _main():
     payload_cwd = os.environ.get("CWD", "")
     session_id = os.environ.get("DG_SESSION", "")
 
-    stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd))
-    if stripped is None:
+    if strip_quoted_indexed(strip_heredoc_bodies(cmd)) is None:  # unbalanced quotes: fail open
         sys.exit(0)
 
     def run_command(argv, state, ctx):
@@ -285,7 +312,7 @@ def _main():
                 return
         else:
             ctx.judged.add(wkey)
-        reason = judge_git(unwrapped, state, payload_cwd, session_id)
+        reason = judge_git(unwrapped, state, session_id)
         if reason is not None:
             print(reason)
             sys.exit(0)

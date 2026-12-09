@@ -9,7 +9,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Features
 - **force-push-guard (new, component `force-push`):** asks the owner before a hand-typed `git push` that forces (`-f`, `--force`, `--force-with-lease`, a short bundle holding `f`, a `+refspec`); passes `fixup-push`, repos whose git common dir is under a temp root, and pushes whose every destination matches `SYG_FORCE_PUSH_ALLOW` and is not the remote's default branch (TASK-380) (#663)
-- **discard-guard (new, component `discard`):** asks the owner before `git reset --hard`/`--merge`, a worktree-touching `restore`, `clean` without `-n`, `checkout` of paths or with `-f`/`-p`, and `switch --discard-changes`/`-f`; passes unstage-only and soft/mixed resets, temp-dir fixture repos and the delegation step-0 heal (TASK-380) (#664)
+- **discard-guard (new, component `discard`):** asks the owner before `git reset --hard`/`--merge`, a worktree-touching `restore`, `clean` without `-n`, `checkout` of paths (with or without `--`) or with `-f`/`-p`, and `switch --discard-changes`/`-f`; passes unstage-only and soft/mixed resets, temp-dir fixture repos and the delegation step-0 heal (TASK-380) (#664)
 
 ### Bug Fixes
 - **force-push-guard:** a push with no refspec is judged by git's own `@{push}` (remote and branch), so `push.default=upstream`, `remote.<r>.push` and `pushRemote` no longer let an allow-listed branch name stand in for another destination; `matching`/`nothing`, a different remote, or no upstream asks. An unresolvable cwd always asks. Short bundles stop at `-o`'s attached value, and `--no-force` cancels an earlier `-f` (#663 review lows) (#664)
