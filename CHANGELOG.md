@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.316 - 2026-12-09
 
 ### Bug Fixes
-- **rules:** the pick rule in `core.md` says a session runs the SessionStart pick command as its last call; only the `/clear` or `/compact` it names is the owner's to run (#PR)
+- **rules:** the pick rule in `core.md` says a session runs the SessionStart pick command as its last call; only the `/clear` or `/compact` it names is the owner's to run (#666)
 
 ## 0.3.315 - 2026-12-09
 
