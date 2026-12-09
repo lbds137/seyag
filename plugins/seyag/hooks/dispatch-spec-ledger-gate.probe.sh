@@ -230,6 +230,11 @@ run 2 "case 4e: extensionless slash path does not count as a citation" \
   "$FIXTURE" "-" "$HEADLINE_UNCITED" "1"
 assert_err_contains "case 4e: quotes extensionless-path row" "$ROW_NO_EXT"
 
+# --- Case 4g: extensionless slash path WITH :LINE counts as a citation → 0 ----
+ROW_NO_EXT_LINE='- premise citing plugins/seyag/bin/brief-fields:208 without backticks'
+run 0 "case 4g: extensionless slash path with :LINE counts as a citation" \
+  "$(agent_payload $'## Premise ledger\n'"$ROW_NO_EXT_LINE" "worktree")" "$FIXTURE" "-" "" "1"
+
 # --- Case 4f (F4.3): offending logical row > 160 chars is truncated -----------
 LONG_TAIL="TAIL_BEYOND_160_MARKER"
 LONG_ROW="- uncited premise row padded past one hundred and sixty characters to verify that the block message truncates the quoted row at exactly 160 characters and drops $LONG_TAIL"
