@@ -1,7 +1,7 @@
 ---
 id: TASK-183
 title: '#434 review lows: knobs row order, home-relative runner paths, gh timeout ceiling, probe header'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-25T20:00:00Z'
 labels:
