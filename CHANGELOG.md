@@ -8,12 +8,23 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **discard-guard:** a path-scoped `checkout <ref> -- <paths>` / `restore` of clean named paths passes silently; a dirty, staged or untracked named path, a directory pathspec holding one, a variable path word or a failing git call still asks (TASK-395) (#680)
 - **discard-guard:** the delegation step-0 heal recognizes the skill's shipped block by its literal `WT=<abs path>` assignment and checks the heal's conditions at that worktree — fail closed on a non-literal value, a second distinct value, a different repo, a dirty or wrong-branch tree; fixes the false ask when the worker's launch dir is not the unit worktree (TASK-395) (#680)
 - **delegation:** the step-0 block's comment drops the apostrophe that made the discard guard's quote-balance check fail open (the block judged nothing, silently) (TASK-395) (#680)
+- **shellcheck-gate:** the enumerator runs with `SYG_SHELL_FILES_ROOT` cleared, so a stray value in the caller's environment can no longer split the enumerated root from the run root (#643 low 1) (#670)
+- **suite-time:** `slowest` rejects `--` as end of options (#671)
+- **quoted-cmdsub-guard:** gh `new` aliases are covered (#672)
+- **ask-pretext-guard:** `listed below` option prompts are no longer false-blocked (#673)
+- **dispatch-spec-ledger-gate:** a bare `<placeholder>` no longer counts as a premise citation (#674)
+- **suite-runner:** home-prefixed runner paths (`~/`, `$HOME/`, `${HOME}/`) match at any depth, not only directly before the runner name (#675)
+- **agy-adapter:** an env `session_id` is validated instead of accepted as-is (#676)
+- **backlog-priority-guard:** an empty `--priority` value counts as set rather than missing (#677)
 
-### Tests
-- **discard-guard:** rows pin the new silent passes, the fail-closed boundaries and the verbatim skill block; red-before/green-after for the launch-dir false ask (TASK-395) (#680)
+### Improvements
+- **price-table:** glm-5.4 rows on the z.ai page and the OpenRouter feed, priced from z.ai's published rates (#679)
 
 ### Chores
 - **docs:** `docs/ask-to-block-audit.md` — every ask-shaped guard with could-switch-to-block or must-stay-ask; the switch decision lands after this PR (TASK-395) (#680)
+
+### Tests
+- **discard-guard:** rows pin the new silent passes, the fail-closed boundaries and the verbatim skill block; red-before/green-after for the launch-dir false ask (TASK-395) (#680)
 
 ## 0.3.318 - 2026-12-09
 
