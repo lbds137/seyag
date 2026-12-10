@@ -1,0 +1,248 @@
+#!/usr/bin/env bash
+# tests/process-baseline.probe.sh: hermetic probe for plugins/seyag/bin/process-baseline.
+# Fixture repos use invented names only (alpha-repo, beta-repo, gamma-repo).
+
+set -uo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PB="$REPO_ROOT/plugins/seyag/bin/process-baseline"
+
+FAILURES=0
+ok()   { echo "ok: $1"; }
+fail() { echo "FAIL: $1"; FAILURES=$((FAILURES + 1)); }
+
+echo "=== process-baseline probe ==="
+
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+
+WORKFLOW_GOOD='name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    needs: claude-review
+    if: contains(needs.claude-review.outputs.verdict, '"'"'VERDICT: PASS'"'"')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+'
+
+printf 'template body\n' >"$T/tpl.md"
+
+cat >"$T/baseline.toml" <<'EOF'
+[[item]]
+path = ".claude/cloud/suite.md"
+
+[[item]]
+path = ".github/workflows/review.yml"
+automerge_job = "automerge"
+
+[[item]]
+path = "docs/tpl.md"
+template = "tpl.md"
+EOF
+
+mkrepo() {
+  local name=$1
+  mkdir -p "$T/$name/.claude/cloud" "$T/$name/.github/workflows" "$T/$name/docs"
+  echo "suite" >"$T/$name/.claude/cloud/suite.md"
+  printf '%s\n' "$WORKFLOW_GOOD" >"$T/$name/.github/workflows/review.yml"
+  printf 'template body\n' >"$T/$name/docs/tpl.md"
+}
+
+mkrepo alpha-repo
+mkrepo beta-repo
+
+# pbrun ARGS...: run the script with the fixture baseline; EXFILE env (optional) names exemptions.
+pbrun() {
+  local ex=()
+  if [ -n "${EXFILE:-}" ]; then ex=(SYG_PROCESS_EXEMPTIONS="$EXFILE"); fi
+  env -u SYG_PROCESS_BASELINE -u SYG_PROCESS_EXEMPTIONS \
+    SYG_PROCESS_BASELINE="$T/baseline.toml" "${ex[@]}" "$PB" "$@"
+}
+
+# expect LABEL RC PATTERN ARGS...: run and check the exit code and that output contains PATTERN.
+expect() {
+  local label=$1 want=$2 pat=$3
+  shift 3
+  local out rc
+  out=$("$@" 2>&1)
+  rc=$?
+  if [ "$rc" -eq "$want" ] && { [ -z "$pat" ] || printf '%s' "$out" | grep -qF -- "$pat"; }; then
+    ok "$label"
+  else
+    fail "$label: rc=$rc want $want, pattern [$pat]; output: $out"
+  fi
+}
+
+# 0. Opt-in: unset means not configured, exit 0.
+out=$(env -u SYG_PROCESS_BASELINE -u SYG_PROCESS_EXEMPTIONS "$PB" --repo "$T/alpha-repo" 2>&1)
+rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = "process-baseline: not configured" ]; then
+  ok "unset SYG_PROCESS_BASELINE prints not configured and exits 0"
+else
+  fail "unset baseline: rc=$rc out=$out"
+fi
+
+# 1. A clean pair of repos exits 0.
+expect "all items present and matching is clean" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 2. AC1: a missing required item is reported and exits 1.
+rm "$T/beta-repo/.claude/cloud/suite.md"
+expect "missing required item exits 1 and names the repo" 1 "DRIFT beta-repo: .claude/cloud/suite.md: required item is missing" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 3. AC2: an exemption with a reason suppresses the missing report for that repo only.
+EX="$T/ex-suite.toml"
+cat >"$EX" <<'EOF'
+[[exemption]]
+repo = "beta-repo"
+path = ".claude/cloud/suite.md"
+reason = "no suite yet"
+EOF
+EXFILE="$EX" expect "exemption suppresses the missing item for its repo" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 3b. ...and only for that repo: a third repo missing it is still drift.
+mkrepo gamma-repo
+rm "$T/gamma-repo/.claude/cloud/suite.md"
+EXFILE="$EX" expect "exemption does not cover another repo" 1 "DRIFT gamma-repo" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo" --repo "$T/gamma-repo"
+mkrepo gamma-repo
+
+# 4. AC3: an exemption without a reason exits 2.
+cat >"$T/ex-noreason.toml" <<'EOF'
+[[exemption]]
+repo = "beta-repo"
+path = ".claude/cloud/suite.md"
+reason = ""
+EOF
+EXFILE="$T/ex-noreason.toml" expect "exemption without a reason exits 2" 2 "a non-empty reason is required" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 4b. An exemption that names no item or watch path is a config error.
+cat >"$T/ex-orphan.toml" <<'EOF'
+[[exemption]]
+repo = "beta-repo"
+path = "nothing/here.md"
+reason = "stale"
+EOF
+EXFILE="$T/ex-orphan.toml" expect "exemption naming no item or watch exits 2" 2 "names no item or watch path" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 5. AC4: a template mismatch is reported as drift.
+printf 'changed\n' >"$T/beta-repo/docs/tpl.md"
+expect "template mismatch is drift" 1 "DRIFT beta-repo: docs/tpl.md: bytes differ from the baseline template" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+printf 'template body\n' >"$T/beta-repo/docs/tpl.md"
+echo "suite" >"$T/beta-repo/.claude/cloud/suite.md"
+
+# 6. AC5: a watched path present in one repo and absent in another is an unexplained difference.
+cat >>"$T/baseline.toml" <<'EOF'
+
+[[watch]]
+path = ".github/change-class.toml"
+EOF
+echo "policy" >"$T/alpha-repo/.github/change-class.toml"
+expect "watch present in one repo only is unexplained drift" 1 "DRIFT beta-repo: .github/change-class.toml: watched path is present in other repos but absent here, unexplained" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 6b. ...explained by an exemption for that repo.
+cat >"$T/ex-watch.toml" <<'EOF'
+[[exemption]]
+repo = "beta-repo"
+path = ".github/change-class.toml"
+reason = "watch-only file, not adopted here"
+EOF
+EXFILE="$T/ex-watch.toml" expect "watch difference explained by an exemption is clean" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+rm "$T/alpha-repo/.github/change-class.toml"
+
+# 7. A stale exemption (its path now exists in the repo) is a warning and exits 0.
+cat >"$T/ex-stale.toml" <<'EOF'
+[[exemption]]
+repo = "alpha-repo"
+path = ".claude/cloud/suite.md"
+reason = "no suite yet"
+EOF
+EXFILE="$T/ex-stale.toml" expect "stale exemption is a warning, exit 0" 0 "WARN alpha-repo: .claude/cloud/suite.md: stale exemption" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 8. AC8: the automerge job checks.
+WF="$T/beta-repo/.github/workflows/review.yml"
+cp "$WF" "$T/wf-good.yml"
+
+sed '/^    needs: claude-review$/d' "$T/wf-good.yml" >"$WF"
+expect "automerge without needs claude-review is drift" 1 "the automerge job does not need claude-review" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+sed "s/VERDICT: PASS/APPROVED/" "$T/wf-good.yml" >"$WF"
+expect "automerge without a VERDICT: PASS gate is drift" 1 "does not gate on VERDICT: PASS" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+sed '/^  automerge:$/,$d' "$T/wf-good.yml" >"$WF"
+expect "missing automerge job is drift" 1 "no automerge job" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "dependabot-only automerge path passes" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 9. --json: one parseable object with the status and findings.
+rm "$T/beta-repo/.claude/cloud/suite.md"
+json_out=$(pbrun --json --repo "$T/alpha-repo" --repo "$T/beta-repo" 2>/dev/null)
+json_rc=$?
+if [ "$json_rc" -eq 1 ] && printf '%s' "$json_out" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["status"] == "drift", d["status"]
+assert any(f["repo"] == "beta-repo" and f["level"] == "drift" for f in d["findings"]), d
+assert d["repos"] == ["alpha-repo", "beta-repo"], d["repos"]
+'; then
+  ok "--json prints status, repos and findings and exits 1 on drift"
+else
+  fail "--json output wrong (rc=$json_rc): $json_out"
+fi
+echo "suite" >"$T/beta-repo/.claude/cloud/suite.md"
+
+# 10. Usage and config errors exit 2.
+expect "no repos given exits 2" 2 "" pbrun
+printf 'this is = = not toml\n' >"$T/bad.toml"
+expect "a malformed baseline exits 2 with a message" 2 "is not valid TOML" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/bad.toml" "$PB" --repo "$T/alpha-repo"
+
+# 11. --repos-file reads directories, skipping blanks and comments.
+printf '# repos\n\n%s\n%s\n' "$T/alpha-repo" "$T/beta-repo" >"$T/repos.txt"
+expect "--repos-file is read" 0 "clean" \
+  pbrun --repos-file "$T/repos.txt"
+
+# 12. Positive control for the drift path above: a repo that is not a directory is a config error.
+expect "a missing repo directory exits 2" 2 "repo is not a directory" \
+  pbrun --repo "$T/no-such-repo"
+
+
+if [ "$FAILURES" -eq 0 ]; then
+  echo "=== process-baseline probe: all passed ==="
+  exit 0
+fi
+echo "=== process-baseline probe: $FAILURES failure(s) ==="
+exit 1
