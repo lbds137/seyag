@@ -27,6 +27,9 @@ Spec:
 - Checks per repo: (1) required item missing and not exempt is drift; (2) template mismatch is drift; (3) an unexplained watched difference is drift; (4) an exemption with no reason, or one that matches no item or watch, is a config error; (5) an exemption whose path now exists is a warning (stale exemption).
 - Output: text by default, `--json` for machine consumers. Exit 0 clean, 1 drift, 2 config error.
 - Probe: `tests/process-baseline.probe.sh`, with fixture repos under invented names only.
+- Required item in every repo: `.claude/cloud/suite.md`. A repo with no suite carries a recorded `[[exemption]]` with reason "no suite yet" (owner ruling 12-10).
+- Automerge gate in every repo, Dependabot's no-review path allowed (owner ruling 12-10: "automerge MUST pass Claude PR review ... only on clean approval"). The automerge job must `needs` the `claude-review` job and gate on the `VERDICT: PASS <head sha>` line. Lows still do not block. Decision: a repo on the shared review template byte-for-byte passes through the `template` item; an adapted workflow is checked structurally (the automerge job's `needs` includes `claude-review`, and its condition parses `VERDICT: PASS`). A missing automerge job is drift.
+- `.github/change-class.toml` is watch-only, not a required item. agy `seyag.gates` probes are out of scope.
 - No new always-loaded text in `rules/core.md`. The component is opt-in and gets its own toggle.
 <!-- SECTION:DESCRIPTION:END -->
 
@@ -39,4 +42,6 @@ Spec:
 - [ ] #5 A watched path present in some repos only is reported as an unexplained difference, unless an item or exemption explains it.
 - [ ] #6 `--json` output is documented in the script header and covered by the probe.
 - [ ] #7 The probe passes. Tracked text names no machine-specific projects, paths or tools.
+- [ ] #8 A repo whose automerge job does not `needs` `claude-review`, or does not gate on `VERDICT: PASS`, is drift. A Dependabot-only automerge path passes.
+- [ ] #9 A repo with no `.claude/cloud/suite.md` and no "no suite yet" exemption is drift.
 <!-- AC:END -->
