@@ -18,8 +18,15 @@ Baseline TOML:
                                         (template path is relative to the baseline file)
              automerge_job = "name"     the workflow file must carry a job named name that
                                         needs claude-review and gates on "VERDICT: PASS".
-                                        A job gated only on dependabot passes (no review path).
+                                        A job whose if condition is an equality with the
+                                        dependabot actor passes (no review path); a negated
+                                        or alternative condition does not qualify.
                                         A missing job is drift. Exclusive with template.
+                                        The automerge check assumes 2-space job indentation
+                                        and a jobs: line with nothing after it; a workflow
+                                        indented differently reports drift. VERDICT: PASS
+                                        anywhere in the job block counts, comments included
+                                        (a text heuristic, not YAML parsing).
   [watch]  path = "rel/path"          a path present in some repos and absent in others is an
                                         unexplained difference unless an item or an exemption explains it
 
@@ -27,8 +34,14 @@ Exemptions TOML:
   [exemption]  repo = "dir-name"  path = "rel/path"  reason = "why this repo differs"
                  (a non-empty reason is required; the exemption must name an item or watch path)
 
+Each item, watch or exemption entry is an array-of-tables entry (TOML's doubled-bracket table
+syntax). A single (non-doubled) table in a section is a config error: each section must be a
+list of entries.
+
 Repos come from repeatable --repo DIR or --repos-file FILE (one directory per line; blank lines
-and lines starting with # are skipped). A repo is named by its directory basename.
+and lines starting with # are skipped). A repo is named by its directory basename. Relative
+paths inside a --repos-file resolve against the process working directory, not the file's
+directory.
 
 Checks per repo:
   1. A required item that is missing and not exempt is drift.
@@ -37,7 +50,9 @@ Checks per repo:
   4. A watched path that is absent here, present in some other repo, and not explained by an
      item or an exemption is drift.
   5. An exemption whose path now exists in its repo is a warning (stale exemption).
+  6. An item file that cannot be read, or is not a regular file, is drift.
   An exemption with no reason, or one that names no item or watch path, is a config error.
+  An entry key outside the section's allowlist is a config error.
 
 Output:
   Text by default: one line per finding ("process-baseline: DRIFT <repo>: ..." or
@@ -59,6 +74,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import sys
 import tomllib
 
@@ -73,7 +89,36 @@ def valid_rel(path):
     return ".." not in path.replace("\\", "/").split("/")
 
 
+def readable_regular(path, label, errors):
+    """Stat-first guard before opening a config-side file: a config error when the file
+    is unreadable or not a regular file (an open on a FIFO with no writer blocks forever).
+    Keeps the open's existing OSError guard as race safety."""
+    try:
+        st = os.stat(path)
+    except OSError as exc:
+        errors.append(f"{label}: cannot read {path}: {exc.strerror}")
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        errors.append(f"{label}: {path} is not a regular file")
+        return False
+    return True
+
+
+def item_read_problem(full, rel):
+    """Why an item file cannot be read as a regular file, or None. Stat-first so a FIFO
+    never reaches the open (an open on a FIFO with no writer blocks forever)."""
+    try:
+        st = os.stat(full)
+    except OSError as exc:
+        return f"cannot read {rel}: {exc.strerror}"
+    if not stat.S_ISREG(st.st_mode):
+        return f"not a regular file: {rel}"
+    return None
+
+
 def load_toml(path, label, errors):
+    if not readable_regular(path, label, errors):
+        return None
     try:
         with open(path, "rb") as handle:
             return tomllib.load(handle)
@@ -84,10 +129,41 @@ def load_toml(path, label, errors):
     return None
 
 
+def section_entries(data, section, label, errors):
+    """data[section] as a list of entries ([] plus a config error when malformed).
+
+    Each section holds one entry per array-of-tables record. A single (non-doubled)
+    table, a scalar, or a list with a non-table element is a config error, not a crash.
+    """
+    entries = data.get(section, [])
+    if not isinstance(entries, list):
+        kind = "a single table" if isinstance(entries, dict) else type(entries).__name__
+        errors.append(f"{label}: [{section}] must be a list of entries; got {kind}")
+        return []
+    for number, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict):
+            errors.append(f"{label}: [{section}] entry #{number} must be a table of keys; got {type(entry).__name__}")
+            return []
+    return entries
+
+
+_ITEM_KEYS = frozenset({"path", "required", "template", "automerge_job"})
+_WATCH_KEYS = frozenset({"path"})
+_EXEMPTION_KEYS = frozenset({"repo", "path", "reason"})
+
+
+def unknown_keys(section, number, raw, allowed, label, errors):
+    """A config error per key outside the section's allowlist."""
+    for key in raw:
+        if key not in allowed:
+            errors.append(f'{label}: [{section}] entry #{number} has unknown key "{key}"')
+
+
 def parse_baseline(data, base_dir, errors):
     items = []
     watches = []
-    for number, raw in enumerate(data.get("item", []), 1):
+    for number, raw in enumerate(section_entries(data, "item", "baseline", errors), 1):
+        unknown_keys("item", number, raw, _ITEM_KEYS, "baseline", errors)
         path = raw.get("path")
         if not valid_rel(path):
             errors.append(f"baseline: [item] #{number} needs a relative path inside the repo")
@@ -107,6 +183,8 @@ def parse_baseline(data, base_dir, errors):
             if not template_path:
                 errors.append(f"baseline: [item] {path}: template must be a path string")
                 continue
+            if not readable_regular(template_path, f"baseline: [item] {path}", errors):
+                continue
             try:
                 with open(template_path, "rb") as handle:
                     template_bytes = handle.read()
@@ -122,7 +200,8 @@ def parse_baseline(data, base_dir, errors):
             "template": template_bytes,
             "automerge_job": automerge_job,
         })
-    for number, raw in enumerate(data.get("watch", []), 1):
+    for number, raw in enumerate(section_entries(data, "watch", "baseline", errors), 1):
+        unknown_keys("watch", number, raw, _WATCH_KEYS, "baseline", errors)
         path = raw.get("path")
         if not valid_rel(path):
             errors.append(f"baseline: [watch] #{number} needs a relative path inside the repo")
@@ -133,7 +212,8 @@ def parse_baseline(data, base_dir, errors):
 
 def parse_exemptions(data, errors):
     exemptions = []
-    for number, raw in enumerate(data.get("exemption", []), 1):
+    for number, raw in enumerate(section_entries(data, "exemption", "exemptions", errors), 1):
+        unknown_keys("exemption", number, raw, _EXEMPTION_KEYS, "exemptions", errors)
         repo = raw.get("repo")
         path = raw.get("path")
         reason = raw.get("reason")
@@ -170,7 +250,16 @@ def automerge_problems(text, job):
             break
         block.append(line)
     block_text = "\n".join(block)
-    if "dependabot" in block_text and "VERDICT: PASS" not in block_text:
+    # The dependabot carve-out: only a job whose if: line binds the dependabot actor by
+    # equality (no != negation, no || alternative on that line) passes without the
+    # VERDICT: PASS gate. Comments and step names never qualify.
+    if_line = next((line for line in block if re.match(r"^ {4}if:", line)), "")
+    if (
+        re.search(r"github\.actor\s*==\s*['\"]dependabot\[bot\]['\"]", if_line)
+        and "!=" not in if_line
+        and "||" not in if_line
+        and "VERDICT: PASS" not in block_text
+    ):
         return []
     needs_text = ""
     for index, line in enumerate(block):
@@ -206,18 +295,30 @@ def run_checks(items, watches, exemptions, repos):
             full = os.path.join(repo, item["path"])
             present = os.path.isfile(full)
             if not present:
-                if item["required"] and not exempt(name, item["path"]):
+                # exists-but-not-regular (FIFO, directory, ...) is its own finding, not a
+                # missing item; the stat-first check keeps a FIFO from hanging the reads.
+                problem = item_read_problem(full, item["path"]) if os.path.exists(full) else None
+                if problem is not None:
+                    add("drift", name, item["path"], problem)
+                elif item["required"] and not exempt(name, item["path"]):
                     add("drift", name, item["path"], "required item is missing")
                 continue
             if item["template"] is not None:
-                with open(full, "rb") as handle:
-                    if handle.read() != item["template"]:
-                        add("drift", name, item["path"], "bytes differ from the baseline template")
+                try:
+                    with open(full, "rb") as handle:
+                        if handle.read() != item["template"]:
+                            add("drift", name, item["path"], "bytes differ from the baseline template")
+                except OSError as exc:
+                    add("drift", name, item["path"], f"cannot read {item['path']}: {exc.strerror}")
             if item["automerge_job"] is not None:
-                with open(full, "r", encoding="utf-8", errors="replace") as handle:
-                    text = handle.read()
-                for problem in automerge_problems(text, item["automerge_job"]):
-                    add("drift", name, item["path"], problem)
+                try:
+                    with open(full, "r", encoding="utf-8", errors="replace") as handle:
+                        text = handle.read()
+                except OSError as exc:
+                    add("drift", name, item["path"], f"cannot read {item['path']}: {exc.strerror}")
+                else:
+                    for problem in automerge_problems(text, item["automerge_job"]):
+                        add("drift", name, item["path"], problem)
         for watch in watches:
             present_here = os.path.exists(os.path.join(repo, watch))
             if present_here:
@@ -245,6 +346,8 @@ def config_errors_for_exemptions(exemptions, item_paths, watch_paths):
 
 def read_repos_file(path, errors):
     repos = []
+    if not readable_regular(path, "repos file", errors):
+        return repos
     try:
         with open(path, "r", encoding="utf-8") as handle:
             for line in handle:
@@ -312,6 +415,15 @@ def main(argv):
     if args.repos_file:
         repos.extend(read_repos_file(args.repos_file, config_errors))
     if not repos:
+        if args.json:
+            # One JSON object even on the give-up path: a script sees why it exited 2.
+            print(json.dumps({
+                "status": "config_error",
+                "repos": [],
+                "config_errors": ["give at least one --repo DIR or a --repos-file FILE with repos in it"],
+                "findings": [],
+            }))
+            return 2
         parser.error("give at least one --repo DIR or a --repos-file FILE with repos in it")
 
     base_data = load_toml(baseline_path, "baseline", config_errors)

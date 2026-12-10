@@ -235,9 +235,166 @@ printf '# repos\n\n%s\n%s\n' "$T/alpha-repo" "$T/beta-repo" >"$T/repos.txt"
 expect "--repos-file is read" 0 "clean" \
   pbrun --repos-file "$T/repos.txt"
 
-# 12. Positive control for the drift path above: a repo that is not a directory is a config error.
+# 12. Config-error path: a repo that is not a directory exits 2.
 expect "a missing repo directory exits 2" 2 "repo is not a directory" \
   pbrun --repo "$T/no-such-repo"
+
+# 13. A single (non-doubled) item table is a config error, not a crash.
+cat >"$T/baseline-single-item.toml" <<'EOF'
+[item]
+path = ".claude/cloud/suite.md"
+EOF
+expect "single-table item section is a config error (exit 2)" 2 "must be a list of entries" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-single-item.toml" "$PB" --repo "$T/alpha-repo"
+
+# 14. A scalar item section is a config error.
+printf 'item = "x"\n' >"$T/baseline-scalar.toml"
+expect "scalar item section is a config error (exit 2)" 2 "must be a list of entries" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-scalar.toml" "$PB" --repo "$T/alpha-repo"
+
+# 15. A single (non-doubled) exemption table is a config error.
+cat >"$T/ex-single.toml" <<'EOF'
+[exemption]
+repo = "beta-repo"
+path = ".claude/cloud/suite.md"
+reason = "no suite yet"
+EOF
+EXFILE="$T/ex-single.toml" expect "single-table exemption section is a config error (exit 2)" 2 "[exemption] must be a list of entries" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 16. A negated dependabot if condition does not qualify for the carve-out.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "negated dependabot condition does not qualify (drift)" 1 "does not gate on VERDICT: PASS" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 17. A dependabot mention in a comment only does not qualify for the carve-out.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    # TODO dependabot handling
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "comment-only dependabot mention does not qualify (drift)" 1 "does not gate on VERDICT: PASS" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 18. A required=false item that is absent from the repo is not drift.
+cat >"$T/baseline-opt.toml" <<'EOF'
+[[item]]
+path = "optional.md"
+required = false
+EOF
+expect "required=false item may be absent (clean)" 0 "clean" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-opt.toml" "$PB" --repo "$T/alpha-repo"
+
+# 19. template and automerge_job on one item is a config error.
+cat >"$T/baseline-both.toml" <<'EOF'
+[[item]]
+path = ".github/workflows/review.yml"
+automerge_job = "automerge"
+template = "tpl.md"
+EOF
+expect "template and automerge_job together are a config error (exit 2)" 2 "cannot both be set" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-both.toml" "$PB" --repo "$T/alpha-repo"
+
+# 20. Duplicate item paths pin current behavior: each entry is checked, so a missing
+# file is reported once per duplicate entry (not silently passed).
+cat >"$T/baseline-dup.toml" <<'EOF'
+[[item]]
+path = ".claude/cloud/suite.md"
+
+[[item]]
+path = ".claude/cloud/suite.md"
+EOF
+rm "$T/alpha-repo/.claude/cloud/suite.md"
+expect "duplicate item paths pin current behavior" 1 "required item is missing" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-dup.toml" "$PB" --repo "$T/alpha-repo"
+echo "suite" >"$T/alpha-repo/.claude/cloud/suite.md"
+
+# 21. A watch path present in every repo is no difference.
+cat >>"$T/baseline.toml" <<'EOF'
+
+[[watch]]
+path = "NOTES.md"
+EOF
+echo "notes" >"$T/alpha-repo/NOTES.md"
+echo "notes" >"$T/beta-repo/NOTES.md"
+expect "watch path present in every repo stays silent (clean)" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 22. A config.toml can supply SYG_PROCESS_BASELINE (config_env) with the env unset.
+mkdir -p "$T/xdg/seyag"
+printf 'SYG_PROCESS_BASELINE = "%s"\n' "$T/baseline.toml" >"$T/xdg/seyag/config.toml"
+expect "config.toml supplies SYG_PROCESS_BASELINE via config_env" 0 "clean" \
+  env -u SYG_PROCESS_BASELINE -u SYG_PROCESS_EXEMPTIONS -u CLAUDE_PROJECT_DIR -u SYG_CONFIG \
+    XDG_CONFIG_HOME="$T/xdg" "$PB" --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 23. An unreadable item file is a drift finding, not a crash.
+cat >"$T/baseline-read.toml" <<'EOF'
+[[item]]
+path = "docs/tpl.md"
+template = "tpl.md"
+EOF
+chmod 000 "$T/beta-repo/docs/tpl.md"
+expect "unreadable item file is a drift finding" 1 "cannot read docs/tpl.md" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-read.toml" "$PB" --repo "$T/beta-repo"
+chmod 644 "$T/beta-repo/docs/tpl.md"
+
+# 24. An item file that is not a regular file is a drift finding, not a hang.
+mkfifo "$T/beta-repo/pipe.md"
+cat >"$T/baseline-fifo.toml" <<'EOF'
+[[item]]
+path = "pipe.md"
+required = false
+EOF
+expect "item file that is not a regular file is a drift finding" 1 "not a regular file: pipe.md" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-fifo.toml" "$PB" --repo "$T/beta-repo"
+rm "$T/beta-repo/pipe.md"
+
+# 25. --json with no repos prints the JSON object and exits 2.
+json_out=$(pbrun --json 2>/dev/null)
+json_rc=$?
+if [ "$json_rc" -eq 2 ] && printf '%s' "$json_out" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["status"] == "config_error", d
+assert any("give at least one" in e for e in d["config_errors"]), d
+'; then
+  ok "--json with no repos prints the JSON object and exits 2"
+else
+  fail "--json no repos: rc=$json_rc out=$json_out"
+fi
+
+# 26. An unknown key on an item is a config error.
+cat >"$T/baseline-unknown-key.toml" <<'EOF'
+[[item]]
+path = ".claude/cloud/suite.md"
+requried = false
+EOF
+expect "unknown item key is a config error (exit 2)" 2 'has unknown key "requried"' \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-unknown-key.toml" "$PB" --repo "$T/alpha-repo"
 
 
 if [ "$FAILURES" -eq 0 ]; then
