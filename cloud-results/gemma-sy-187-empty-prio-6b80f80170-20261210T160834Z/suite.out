@@ -1,0 +1,596 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role
+FAIL  claude-usage (exit 1)
+      ok:   week 50%: --ok passes with stderr verdict line
+      ok:   week 74%: --ok passes with stderr verdict line
+      ok:   week 75%: --ok fails (wind-down, week binding verdict)
+      ok:   week 99%: --ok fails (week binding verdict)
+      ok:   5h 95%: --ok fails (5h binding verdict)
+      ok:   week 80% with CLAUDE_USAGE_WEEK_RESERVE=85: passes
+      ok:   week 80% with a non-integer reserve: default 75 gates
+      ok:   week 85% with no CMD and no static: default 75 gates
+      ok:   week 85% with CLAUDE_USAGE_WEEK_RESERVE_CMD='echo 99': passes with 99% verdict
+      ok:   plan CMD invalid (echo x): notes exit 0 and falls back to week_reserve (75)
+      ok:   plan CMD invalid (true): notes exit 0 and falls back to week_reserve (75)
+      ok:   plan CMD invalid (echo 0): notes exit 0 and falls back to week_reserve (75)
+      ok:   plan CMD invalid (echo 100): notes exit 0 and falls back to week_reserve (75)
+      ok:   plan CMD prints 30 digits: over-length, notes (exit 0) and falls back to week_reserve (75)
+      ok:   plan CMD exit 3 with output 99: notes (exit 3), falls back to week_reserve (75)
+      ok:   plan CMD 'sleep 30': the default 5 s helper timeout cuts it (exit 124), verdict in 5065ms (4.5-20 s)
+      ok:   plan CMD traps TERM under CLAUDE_USAGE_CMD_TIMEOUT=1: the -k 1 KILL cuts it (exit 137), reserve falls back, in 2057ms
+      ok:   CLAUDE_USAGE_CMD_TIMEOUT=unset: the plan helper runs as timeout -k 1 5
+      ok:   CLAUDE_USAGE_CMD_TIMEOUT='': the plan helper runs as timeout -k 1 5
+      ok:   CLAUDE_USAGE_CMD_TIMEOUT='abc': the plan helper runs as timeout -k 1 5
+      ok:   CLAUDE_USAGE_CMD_TIMEOUT='0': the plan helper runs as timeout -k 1 5
+      ok:   CLAUDE_USAGE_CMD_TIMEOUT='000': the plan helper runs as timeout -k 1 5
+      ok:   CLAUDE_USAGE_CMD_TIMEOUT='00000001': the plan helper runs as timeout -k 1 1
+      ok:   CLAUDE_USAGE_CMD_TIMEOUT='000000001': the plan helper runs as timeout -k 1 5
+      ok:   CLAUDE_USAGE_CMD_TIMEOUT='7': the plan helper runs as timeout -k 1 7
+      ok:   plan CMD wins over static CLAUDE_USAGE_WEEK_RESERVE=90 on success
+      ok:   plan CMD failure falls back to week_reserve (static 90), the note names it
+      ok:   plan CMD trims outer whitespace and base-10 parses 099 (upper bound 99)
+      ok:   plain line and --json on the plan lane never run WEEK_RESERVE_CMD
+      ok:   static CLAUDE_USAGE_WEEK_RESERVE=0: ignored with the note, default 75 gates
+      ok:   static CLAUDE_USAGE_WEEK_RESERVE=100: ignored with the note, default 75 gates
+      ok:   static CLAUDE_USAGE_WEEK_RESERVE=abc: ignored with the note, default 75 gates
+      ok:   plain run with a bad CLAUDE_USAGE_WEEK_RESERVE: exit 0, stderr empty (note is gate-path only)
+      ok:   plan --ok with a bad static AND a succeeding CMD: the note prints once and the CMD wins the slot (85%<99%)
+      ok:   end to end: week-burn-window on a fresh fetch answers 99, the gate passes week=85%<99%
+      ok:   end to end: stale row with no fresh fetch — week-burn-window holds 75, the gate fails week=85%>=75%
+      ok:   stale cache (10m old, refresh fails): --ok appends (cache 10m old) to verdict
+      ok:   extra-usage opted in + on at week 98%: passes with meter=plan and the at-100% note
+      ok:   extra-usage opted in + on at week exactly 100%: bills extra usage, meter=extra-usage, no note
+      ok:   extra-usage opted in + off (out_of_credits): fails with extra=off (out_of_credits)
+      ok:   extra-usage opted in + spend_limit_reached: fails with extra=off (spend_limit_reached)
+      ok:   extra-usage opted in + no extra_usage key: fails with extra=off (disabled)
+      ok:   extra-usage on, not opted in: fails with today's exact week line
+      ok:   CLAUDE_USAGE_EXTRA_OK=yes: fails with today's exact week line
+      ok:   extra-usage opted in + 5h 95%: fails with meter=5h, no suffix
+      ok:   extra-usage opted in + Fable cap 100% on Fable: fails with model-cap line
+      ok:   extra-usage opted in at week 50%: unchanged normal meter=5h pass line
+      ok:   extra-usage: spend_limit_reached missing fails closed
+      ok:   extra-usage: spend_limit_reached null fails closed
+      ok:   extra-usage: spend_limit_reached "true" (string) fails closed
+      ok:   extra-usage: is_enabled "true" (string) fails closed
+      ok:   extra-usage: extra_usage a string fails closed
+      ok:   extra-usage: extra_usage an array fails closed
+      ok:   extra-usage: spend_limit_reached wins over disabled_reason
+      ok:   extra-usage: on and under the limit passes whatever disabled_reason says
+      ok:   extra-usage: disabled_reason reduced to [A-Za-z0-9_.-]
+      ok:   extra-usage: 5h at the threshold still fails on 5h
+      ok:   extra-usage: week at the reserve passes on extra usage
+      ok:   CLAUDE_USAGE_EXTRA_OK='0': not opted in
+      ok:   CLAUDE_USAGE_EXTRA_OK='': not opted in
+      ok:   CLAUDE_USAGE_EXTRA_OK='10': not opted in
+      ok:   CLAUDE_USAGE_EXTRA_OK='true': not opted in
+      ok:   extra-usage: a cache older than two TTLs fails closed
+      ok:   extra-usage: a cache within two TTLs passes and discloses its age
+      ok:   extra-usage: TTL 3600, an 11m cache fails closed (10-minute ceiling)
+      ok:   extra-usage: TTL 3600, a 9m cache passes
+      ok:   extra-usage: --wait returns at once when opted in
+      ok:   extra-usage pass with a $100 budget: gains 'extra=$87.66 left of $100.00'
+      ok:   extra-usage without a budget: FAILs with extra=off (no budget) and hint
+      ok:   extra-usage over budget: FAILs with extra=off (over budget) and hint
+      ok:   extra-usage with budget 0: FAILs with extra=off (over budget) and hint
+      ok:   extra-usage budget: SYG_EXTRA_USAGE_BUDGET_CMD beats SYG_EXTRA_USAGE_BUDGET_USD
+      ok:   extra-usage budget: empty CMD stdout (exit 0) with env set FAILs no budget (no fallback)
+      ok:   extra-usage budget: non-zero CMD exit with valid stdout FAILs no budget
+      ok:   extra-usage budget: text CMD stdout FAILs no budget
+      ok:   extra-usage budget: two-line CMD stdout FAILs no budget
+      ok:   extra-usage budget: hanging CMD with TIMEOUT=1 FAILs no budget
+      ok:   extra-usage budget: hanging CMD timed out within 5 s
+      ok:   extra-usage budget: CMD with background child ('sleep 30 & echo 100') passes
+      ok:   extra-usage budget: background child ('sleep 30 & echo 100') finished under 5 s
+      ok:   extra-usage budget: CMD reading stdin ('cat; echo 100') under held-open stdin passes at once
+      ok:   extra-usage budget: one cent under ($99.99 of $100.00) passes
+      ok:   extra-usage budget: exactly at budget ($100.00 of $100.00) FAILs over budget
+      ok:   extra-usage budget: $500.00 used of $100.00 FAILs over budget (audit case)
+      ok:   extra-usage budget: no spend object FAILs no spend reading with budget set
+      ok:   extra-usage budget: pass with counter CMD
+      ok:   extra-usage budget: CMD runs exactly once on an extra-usage pass
+      ok:   extra-usage budget: CMD does not run when week is under reserve or on --json
+      ok:   plain line with SYG_EXTRA_USAGE_BUDGET_CMD: uses the command's figure
+      ok:   extra-usage: --wait at over-budget keeps blocking (timeout rc 124)
+      ok:   plain line with a budget: ' · extra $87.66 left of $100.00' (week < 100, spend > 0)
+      ok:   plain line without a budget: ' · extra $12.34 used'
+      ok:   plain line over budget: ' · extra $60.00 over $50.00'
+      ok:   plain line hidden: disabled, no spend, week < 100 -> no suffix
+      ok:   plain line: limit-reached at week >= 100 -> ' · extra off (limit reached)'
+      ok:   plain line: disabled_reason at week >= 100 -> ' · extra off (admin_disabled)' with is_enabled false
+      ok:   plain line: the gate passes enabled+reason under the limit, so the suffix shows the balance, not off
+      ok:   --help: exit 2 with the header's usage block, ending on its last line (the sed range tracks the header)
+      ok:   week 97%: --wait reaches its 120 s retry sleep (blocks) and silences inner --ok stderr
+      ok:   week 50%: --wait returns with the line and one wake verdict on stderr
+      ok:   Fable cap 100%: Fable session blocked with model-cap verdict
+      ok:   Fable cap 100%: Opus session passes
+      ok:   model cap under tr_TR: a cap named with an I blocks its model
+      ok:   transcript model (Fable), Fable cap 100%: blocked
+      ok:   transcript model (Fable), Fable cap 50%: passes
+      ok:   --json: scoped round-trips a name with ", \ and a space (Q"B\x y 7%)
+      ok:   plain line: the scoped name renders with a single backslash
+      ok:   z.ai week 74% (api): --ok passes with capped-at-80 verdict
+      ok:   z.ai week 75% (api): --ok fails (wind-down)
+      ok:   z.ai 5h 95% (api): --ok fails
+      ok:   z.ai 5h 82% with --ok 90: fails (capped at 80)
+      ok:   z.ai 5h 79%: passes
+      ok:   z.ai 5h 79% with --ok 50: a lower PCT still wins
+      ok:   z.ai 5h 79% with CLAUDE_USAGE_ZAI_FIVE_CAP=70: fails
+      ok:   z.ai 5h 79% with a non-integer cap: default 80 applies
+      ok:   z.ai week 85% with CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD='echo 98': passes with 98% verdict
+      ok:   z.ai CMD wins over static CLAUDE_USAGE_ZAI_WEEK_RESERVE=70 on success
+      ok:   z.ai week 98% with CMD='echo 98': fails with week=98%>=98% verdict
+      ok:   z.ai CMD trims outer whitespace and base-10 parses 099 (upper bound 99)
+      ok:   z.ai CMD 30 digits: length guard rejects it before arithmetic, no stray builtin error
+      ok:   z.ai CMD lower bound 1: week 1% fails with week=1%>=1%
+      ok:   z.ai CMD non-zero exit (7): notes exit 7, ignores static=98, falls back to week_reserve (75)
+      ok:   z.ai CMD out-of-range 100: notes exit 0 and falls back to week_reserve (75)
+      ok:   z.ai CMD invalid (true): notes exit 0, ignores static, falls back to 75
+      ok:   z.ai CMD invalid (echo 0): notes exit 0, ignores static, falls back to 75
+      ok:   z.ai CMD invalid (echo "9 8"): notes exit 0, ignores static, falls back to 75
+      ok:   z.ai CMD invalid (echo lots): notes exit 0, ignores static, falls back to 75
+      ok:   z.ai lane with a bad shared CLAUDE_USAGE_WEEK_RESERVE: the shared note then the z.ai verdict
+      ok:   z.ai CMD 'sleep 3': CLAUDE_USAGE_CMD_TIMEOUT=1 cuts it (exit 124), verdict in 1041ms
+      ok:   z.ai CMD failure falls back to overridden shared week_reserve (90)
+      ok:   z.ai static CLAUDE_USAGE_ZAI_WEEK_RESERVE=090 (empty CMD): passes with 90% verdict
+      ok:   z.ai static CLAUDE_USAGE_ZAI_WEEK_RESERVE=80: fails with week=85%>=80% verdict
+      ok:   z.ai static non-integer '7x': note + default week_reserve (75) applies
+      ok:   z.ai static CLAUDE_USAGE_ZAI_WEEK_RESERVE=0: ignored with the note, week_reserve (75) gates
+      ok:   z.ai static CLAUDE_USAGE_ZAI_WEEK_RESERVE=100: ignored with the note, week_reserve (75) gates
+      ok:   z.ai --wait at week 85% with CMD='echo 98': returns at once with 98% wake verdict
+      ok:   plan lane --ok ignores ZAI_WEEK_RESERVE and never runs ZAI_WEEK_RESERVE_CMD
+      ok:   plain line, --json and --all on z.ai lane never run ZAI_WEEK_RESERVE_CMD
+      ok:   z.ai FAIL-OPEN estimate path never runs ZAI_WEEK_RESERVE_CMD
+      ok:   z.ai local estimate only: passes with FAIL-OPEN verdict
+      ok:   z.ai-routed, week 99%: --ok passes
+      ok:   z.ai-routed, Fable cap 100%: --ok passes
+      ok:   z.ai-routed: --wait returns at once with the note
+      ok:   z.ai-routed: plain line carries the note
+      ok:   z.ai-routed: --json reports routed:1
+      ok:   env set-but-empty over z.ai settings: plan lane, plan 99% gates
+      ok:   session env z.ai over anthropic settings: plan 99% doesn't gate
+      ok:   session env z.ai: z.ai's week 80% gates
+      ok:   no session env: anthropic settings, plan 99% gates
+      ok:   OpenRouter-routed: --ok passes with pass-through verdict
+      ok:   OpenRouter line says OpenRouter, not z.ai
+      ok:   api.anthropic.com.evil.com: not the plan lane, gate passes with pass-through verdict
+      ok:   lookalike host: line labels the raw host
+      ok:   hostless env base URL: no empty '-routed' note
+      ok:   anthropic-api session: --ok passes (Console credits pass-through verdict)
+      ok:   API key line names the lane
+      ok:   a stray exported API key in a plan session still gates
+      ok:   another preset's marker on the anthropic base doesn't skip the gate
+      ok:   back on Anthropic: week 99% fails again
+      ok:   anthropic: --json reports routed:0
+      ok:   z.ai-routed plain line: ' · extra $12.34 used' before the ' · z.ai ' tail
+      ok:   equiv: no base URL in settings -> plan in both tools
+      ok:   equiv: settings z.ai -> zai in both tools
+      ok:   equiv: settings openrouter.ai -> or in both tools
+      ok:   equiv: env set-but-empty over z.ai settings -> plan in both tools
+      ok:   equiv: https://api.anthropic.com -> plan in both tools
+      ok:   equiv: https://api.anthropic.com.evil.com -> unknown:api.anthropic.com.evil.com in both tools
+      ok:   equiv: https://foo.z.ai -> zai in both tools
+      ok:   equiv: userinfo on z.ai -> zai in both tools
+      ok:   userinfo: no credential string in either tool's output
+      ok:   equiv: env https://openrouter.ai/api/v1 over z.ai settings -> or in both tools
+      ok:   equiv: https://weird.example.org/v1 -> unknown:weird.example.org in both tools
+      ok:   weird.example.org: unknown lane, gate passes
+      ok:   --all: plan line first, composed like the plain line
+      ok:   --all: plan week tail formats countdown as 'in Nd Nh'
+      ok:   --all: plan five tail formats countdown as 'in Nh Nm'
+      ok:   --all: z.ai line from zai-usage --json (api), local reset times + countdowns
+      ok:   --all: api credit line from balance --json (estimate: 'est' after the figure)
+      ok:   --all: a z.ai-routed caller sees the plan line too
+      ok:   --all: a 0 reset renders without the parenthetical
+      ok:   --all: no live quota -> zai-usage's own --line text
+      ok:   --all: zai-usage silent -> z.ai: no data
+      ok:   --all: zai-usage's '…' (no cache yet) -> z.ai: no data
+      ok:   --all: no grants config -> spent
+      ok:   --all: remaining 0 -> $0.00 est
+      ok:   --all: no expiry -> no parenthetical
+      ok:   --all: exact balance (estimate false) -> the bare figure, no est
+      ok:   --all: api-credit exits 2 -> not configured
+      ok:   --all: no plan cache -> 'Anthropic plan: no data', exit 0
+      ok:   --json anthropic: original fields unchanged, then lane, then as_of and source, no extra numbers
+      ok:   --json z.ai lane: lane + zai_five_hour_pct/zai_week_pct from the live quota
+      ok:   --json z.ai lane, local estimate only: both null
+      ok:   --json Console lane: api_credit_remaining_usd from balance --json
+      ok:   --json Console lane, no grants: null
+      ok:   --json Console lane, api-credit fails: null
+      ok:   --json unknown lane: lane plus as_of and source (10 keys)
+      ok:   --json no extra_usage key in cache: has("extra_usage") is false
+      ok:   --json extra_usage: enabled + spend.used 12.34 USD, old_prefix first, extra_usage after lane
+      ok:   --json extra_usage on z.ai lane: appended after lane fields
+      ok:   --json extra_usage: off, out_of_credits, no spend key -> used_usd null
+      ok:   --json extra_usage: spend_limit_reached true
+      ok:   --json extra_usage: disabled_reason with space and quote reduced to underscores
+      ok:   --json extra_usage: is_enabled string "true" -> enabled false
+      ok:   --json extra_usage: spend.used currency EUR -> used_usd null
+      ok:   --json extra_usage: spend.used string exponent -> used_usd null
+      ok:   --json extra_usage: spend.used {1235, USD, 3} rounds to 1.24
+      ok:   --json extra_usage: spend.used exponent 0 {7, USD, 0} -> 7
+      ok:   --json extra_usage: spend.used exponent 6 {1500000, USD, 6} -> 1.5
+      ok:   --json extra_usage: spend.used exponent 7 -> used_usd null
+      ok:   --json extra_usage: spend.used exponent -1 -> used_usd null
+      ok:   --json extra_usage: spend.used amount_minor -1 -> used_usd null
+      ok:   --json extra_usage: spend.used amount_minor 12.5 -> used_usd null
+      ok:   --json extra_usage: string extra_usage omitted, exits 0 with valid JSON
+      ok:   --json malformed cache ({not json): zeroed plan fields, no extra_usage key
+      ok:   OpenRouter line: remaining dollars appended from the credits cache
+      ok:   --json OpenRouter lane: or_remaining_usd
+      ok:   OpenRouter line: stale cache still renders, left untouched (read-only)
+      ok:   OpenRouter line: sub-cent balance -> no dollars
+      ok:   OpenRouter line: no token anywhere -> no dollars (the statusline's degrade)
+      ok:   --json OpenRouter lane, no token anywhere: null
+      ok:   OpenRouter line: cold cache -> label without dollars, no cache file created
+      ok:   --json OpenRouter lane, cold cache: null
+      ok:   log: three runs on one reading write one line
+      ok:   log: line holds ts, epoch, raw 5h/week % and scoped caps
+      ok:   log: a changed reading appends a line
+      ok:   log: first-ever reading has no prev_epoch key
+      ok:   log: prev_epoch records the last unchanged fetch epoch (1796918924)
+      ok:   CLAUDE_USAGE_TTL=10 keeps 120s TTL (50s cache not refreshed)
+      ok:   CLAUDE_USAGE_TTL=40 refreshes 50s cache (lock created)
+      ok:   consumer: usage-sweep reads claude-usage --json through PATH
+      ok:   consumer: --points prices the producer's two readings (week +2, 5h +5)
+      ok:   log: carries five_hour_resets_at and weekly_resets_at rounded to minute (...:59.7 -> :10:00)
+      ok:   log: cache with no resets_at logs null for reset fields
+      ok:   log: two fetches with identical percentages but resets_at 5h apart log two lines
+      ok:   parity enabled+spend, week 101: claude-usage 'shown' == statusline 'shown'
+      ok:   parity enabled+spend: the $12.34 figure shows in both readers
+      ok:   parity enabled+reason, week 101: claude-usage 'shown' == statusline 'shown'
+      ok:   parity disabled+reason, week 101: claude-usage 'off' == statusline 'off'
+      ok:   parity disabled+no-spend, week 50: claude-usage 'hidden' == statusline 'hidden'
+      jq: invalid JSON text passed to --argjson
+      Use jq --help for help with command-line options,
+      or see the jq manpage, or online docs  at https://jqlang.github.io/jq
+      claude-usage: no usage data (no cache and the refresh failed)
+      ok:   parity enabled+lim-missing, week 101: claude-usage 'hidden' == statusline 'hidden'
+      ok:   refresh: null five_hour + object seven_day replaces stale cache and gate reads new week
+      ok:   refresh: normal both-windows reply replaces stale cache
+      ok:   refresh: five_hour-only reply is discarded and old cache kept
+      ok:   refresh: {"error":"x"} reply is discarded and old cache kept
+      ok:   refresh: discarded {"error":"x"} reply writes .fail backoff stamp
+      ok:   refresh: reply with both windows null is discarded and old cache kept
+      ok:   refresh: {"seven_day":{}} reply is discarded and old cache kept
+      ok:   refresh: {"seven_day":{"utilization":null}} reply is discarded and old cache kept
+      ok:   refresh: {"five_hour":{}} reply is discarded and old cache kept
+      ok:   refresh backoff: failed curl invokes curl and writes .fail stamp
+      ok:   refresh backoff: second run within TTL skips curl and exits by cache
+      ok:   refresh backoff: past .fail stamp is expired and runs curl again
+      ok:   refresh backoff: successful fetch removes .fail stamp
+      ok:   refresh Retry-After: 600 sets .fail stamp ~600s ahead and second run skips curl
+      ok:   refresh Retry-After: 0 sets .fail stamp ~120s ahead (TTL floor)
+      ok:   refresh retry-after: 600 lowercase with CRLF sets .fail stamp ~600s ahead
+      ok:   refresh Retry-After future HTTP-date sets .fail stamp ~120s ahead (TTL fallback)
+      ok:   refresh Retry-After: 99999 caps backoff at 900s (.fail stamp ~900s ahead)
+      ok:   refresh backoff: stamp 2 hours ahead is ignored and curl runs
+      ok:   refresh backoff: stamp 60s ahead skips curl for CLAUDE_USAGE_TTL=55 caller
+      ok:   refresh backoff: stamp written by CLAUDE_USAGE_TTL=55 after Retry-After: 600 skips default-TTL reader
+      ok:   refresh backoff: CLAUDE_USAGE_TTL=3600 failure sets stamp ~3600s ahead and second call skips
+      ok:   refresh backoff: cold cache with active .fail stamp still invokes curl
+      ok:   refresh backoff: no token writes no .fail stamp
+      ok:   refresh Retry-After: two header blocks with Retry-After only in first gives ~120s (one TTL)
+      ok:   refresh Retry-After: duplicate headers in final block use last (~300s)
+      ok:   refresh Retry-After '' gives ~120s (one TTL)
+      ok:   refresh Retry-After '+5' gives ~120s (one TTL)
+      ok:   refresh Retry-After huge integer stays within floor and cap
+      ok:   refresh Retry-After: 900 gives ~900s ahead
+      ok:   refresh success with CURL_HEADERS set leaves no .hdr file
+      ok:   refresh Retry-After: no leftover .hdr file in cache directory after any case
+      ok:   no 5h window: plain line has no 5h part
+      ok:   no 5h window: --all plan line has no 5h part
+      ok:   no 5h window: --ok pass line names meter=week with no 5h=
+      ok:   no 5h window: --ok 0 passes under the weekly reserve
+      ok:   no 5h window: --ok FAIL line names meter=week with no 5h=
+      ok:   no 5h window: week<100 extra-usage pass prints meter=plan without 5h=
+      ok:   no 5h window: --json has numeric five_hour_pct 0 and five_hour_absent:true
+      ok:   no 5h window (null utilization with resets_at): --json shows 0 for both reset fields and log writes null
+      ok:   no 5h window: --ok abc exits 1 with meter=pct
+      ok:   no 5h window: Fable cap 100% blocks Fable session with meter=model-cap
+      ok:   normal fixture: --json has no five_hour_absent key
+      ok:   gate max age: 3-day cache at week 10 FAILs meter=cache
+      ok:   gate max age: 5h 59m cache passes with (cache 359m old)
+      ok:   gate max age: CLAUDE_USAGE_GATE_MAX_AGE=300 override honoured
+      ok:   gate cache no weekly figure (limits-only): FAILs meter=cache
+      ok:   gate cache no weekly figure (null-util): FAILs meter=cache
+      ok:   gate cache no weekly figure (str-util): FAILs meter=cache
+      ok:   passed reset: week 90 with resets_at past and older cache passes with (week reset since cache); plain/--json keep 90
+      ok:   passed reset: week 90 with resets_at past and mtime AFTER it still FAILs
+      ok:   passed reset: 5h 95 with its reset past passes with (5h reset since cache)
+      ok:   passed reset: week 90 with future reset and old cache still FAILs
+      ok:   z.ai as_of 31m old at 95/96: FAIL-OPENs rc 0
+      ok:   z.ai as_of 10m old at 95/96: FAILs rc 1 with (cache 10m old)
+      ok:   z.ai with no as_of: unchanged
+      ok:   --posture (plan, defaults): wind-down 75, stop 80, now 50
+      ok:   --posture: CLAUDE_USAGE_WEEK_RESERVE_CMD='echo 60' -> wind-down 60
+      ok:   --posture: failing CMD falls back to the static reserve with the gate's note on stderr
+      ok:   --posture: CLAUDE_USAGE_WEEK_STOP=85 -> stop 85
+      ok:   --posture: CLAUDE_USAGE_WEEK_STOP=abc ignored with one stderr note, stop 80
+      ok:   --posture: CLAUDE_USAGE_WEEK_STOP=0 ignored with one stderr note, stop 80
+      ok:   --posture: CLAUDE_USAGE_WEEK_STOP=100 ignored with one stderr note, stop 80
+      ok:   --posture: CLAUDE_USAGE_WEEK_STOP=123456789012345678901234567890 ignored with one stderr note, stop 80
+      ok:   --posture: CLAUDE_USAGE_EXTRA_OK=1 with no extra_usage key → extra pass off (disabled)
+      ok:   --posture: disabled_reason out_of_credits → extra pass off (out_of_credits)
+      ok:   --ok parity: the same out_of_credits cache FAILs with extra=off (out_of_credits)
+      ok:   --posture: spend_limit_reached → extra pass off (spend_limit_reached)
+      ok:   --posture: enabled, under the budget → extra pass on
+      ok:   --posture: $500.00 used of $100.00 → extra pass off (over budget)
+      ok:   --posture: a cache past two TTLs → extra pass off (stale), budget command not run
+      ok:   --posture without CLAUDE_USAGE_EXTRA_OK: no clause, budget command not run
+      ok:   --posture: CLAUDE_USAGE_EXTRA_OK=1 with no cache → now ? and extra pass off (no cache)
+      ok:   CLAUDE_USAGE_WEEK_STOP=5 does not gate: --ok at week 70% still passes
+      ok:   --posture with no cache: now ?
+      ok:   --posture: a fresh cache with null weekly utilization prints now ?
+      ok:   --posture: a cache past the TTL tags (cache 10m old)
+      ok:   --posture: a cache past the gate's max age prints now ? with the age tag
+      ok:   --posture: a cache from before the passed week reset reads now 0% (week reset since cache)
+      ok:   --posture: a cache past the gate's max age drops (week reset since cache) beside ?
+      ok:   --posture: a cache with no weekly figure drops (week reset since cache) beside ?
+      ok:   --posture (OpenRouter lane): no week gate, reserve CMD not forked
+      ok:   --posture (unknown-host lane): no week gate, reserve CMD not forked
+      ok:   --posture (Console lane): no week gate, reserve CMD not forked
+      ok:   plain run and --json never fork CLAUDE_USAGE_WEEK_RESERVE_CMD
+      ok:   --posture does fork it (control for the sentinel row)
+      ok:   gates file (no gate env): wind-down 95, stop 98, empty stderr
+      ok:   gates file beats the stale session's CMD + static (slot rule drops both partners)
+      ok:   gates file beats a statics-only env
+      ok:   gates file printing only the static beats the env's stale _CMD
+      ok:   gates file touching only the stop keeps the env's reserve (85/90)
+      ok:   gates file under tr_TR: a key with an I parses (reserve 95, SYG_INFO skipped as unknown)
+      ok:   gates file: the stale env CMD 'echo 75' still fails --ok at week 85%
+      ok:   gates file CMD=echo 95 flips --ok to a pass with week=85%<95%
+      ok:   gates file ZAI_WEEK_RESERVE=95: the z.ai --ok passes with week=85%<95%
+      ok:   gates file values are exported: the _CMD child reads WEEK_RESERVE=93 from its env
+      ok:   gates file sees the caller's environment (MY_KEEP=88)
+      ok:   gates file 'sleep 3' under CLAUDE_USAGE_CMD_TIMEOUT=1: exit 124 note, the env's reserve 85 still applies
+      ok:   gates file under CLAUDE_USAGE_CMD_TIMEOUT=2: the helper runs as timeout -k 1 2 <gates file>
+      ok:   gates file exit 3: the note names it and nothing applied (default 75)
+      ok:   gates file malformed line 2: one note, nothing applied (default 75)
+      ok:   gates file PATH: ignored with a note that never echoes the value, the rest applies
+      ok:   gates file PATH then a malformed line: only the malformed-line note prints
+      ok:   gates file with CRLF output: reserve 95, empty stderr
+      ok:   gates file line with leading spaces: reserve 95
+      ok:   gates file: a comment line parses and a duplicate key's last value wins (95)
+      ok:   gates file value with a trailing space: stripped, reserve 95, empty stderr
+      ok:   gates file with an invalid reserve: the ignored note ends ' (from the gates file)'
+      ok:   gates file WEEK_STOP_CMD=false: the fallback note ends ' (from the gates file)'
+      ok:   gates file RESERVE_CMD=false: falls back to the default 75 (the slot rule dropped the env's 88), note names the file
+      ok:   gates file mode 644: one note, defaults
+      ok:   no gates file: stderr stays empty, defaults (explicit)
+      ok:   plain run and --json never run the gates file
+      ok:   --posture does run the gates file (control for the row)
+      ok:   pass-through lane (OpenRouter): --ok and --posture never run the gates file
+      ok:   CLAUDE_USAGE_GATES_FILE in the env is ignored (config-file only): defaults
+      ok:   config.toml's claude_usage_gates_file points the gates file (95)
+      ok:   config.toml pointing at a nonexistent path: one note, the environment's gates (defaults)
+      ok:   bare-relative config path: resolved from the caller's cwd and honoured (95), empty stdout, stderr exactly the pass verdict
+      ok:   project-scope claude_usage_gates_file: refused with the loader's note, defaults apply (75)
+      ok:   control: the same gates file at the default path is honoured (95)
+      ok:   CLAUDE_USAGE_WEEK_STOP_CMD='echo 97': stop 97
+      ok:   CLAUDE_USAGE_WEEK_STOP_CMD='echo 0': unusable, notes and falls back to the static 85
+      ok:   CLAUDE_USAGE_WEEK_STOP_CMD 'sleep 3' under CLAUDE_USAGE_CMD_TIMEOUT=1: exit 124 note, stop falls back to 80, in 1054ms
+      ok:   gates file reserve 95: --wait at week 85% returns at once (rc 0)
+      ok:   no gates file (control): --wait at week 85% blocks: reaches the 120 s retry sleep
+      ok:   --posture (z.ai): z.ai week posture with wind-down 98 and the z.ai week %
+      ok:   --posture (z.ai): ZAI_WEEK_RESERVE_CMD wins
+      ok:   --posture (z.ai): failing ZAI_WEEK_RESERVE_CMD falls back to 75 with the gate's note on stderr
+      ok:   --posture (z.ai): CLAUDE_USAGE_EXTRA_OK=1 adds no extra-pass clause
+      ok:   --posture (z.ai): a bad CLAUDE_USAGE_WEEK_STOP notes on stderr, stop 80
+      ok:   --posture (z.ai): a fractional week % is rounded
+      ok:   --posture (z.ai): a quota reading over --ok's 30m cutoff prints now ? with the age tag
+      ok:   --posture (z.ai): a 10m-old quota reading still counts with the age tag
+      ok:   --posture (z.ai): a 30s-old quota reading has no age tag
+      ok:   --posture (z.ai, no live quota): now ?
+      ok:   --posture (z.ai): the gates file sets the z.ai reserve and the stop CMD
+      ok:   pre-tap burn (1) live env entry: the 5h fail waives, pass line gains the burn token
+      ok:   pre-tap burn (2) live entry: the week-reserve leg never waives (exact FAIL, meter=week)
+      ok:   pre-tap burn (2b) live entry, both legs binding: the waived 5h leg is not named — meter=week
+      ok:   pre-tap burn (3) expired entry: fail-closed (the 5h 95% gates) with the ignored note
+      ok:   pre-tap burn (3b) UNTIL=0: expired note, verdict unchanged
+      ok:   pre-tap burn (4) malformed UNTIL (soon): 'not an integer' note, verdict unchanged
+      ok:   pre-tap burn (4) malformed UNTIL (1234567890123): 'not an integer' note, verdict unchanged
+      ok:   pre-tap burn leading-zero UNTIL: 12 digits with zeros accepted, raw value echoed in the note
+      ok:   pre-tap burn (5) lane anthropic: 'not supported' note, verdict unchanged
+      ok:   pre-tap burn (5b) env UNTIL alone: 'missing partner key' note, verdict unchanged
+      ok:   pre-tap burn set-but-empty LANE: empty=unset, 'missing partner key' note, verdict unchanged
+      ok:   pre-tap burn both keys set-but-empty: no entry, byte-identical verdict, no note
+      ok:   pre-tap burn (6) file entry beats the env's expired one: live waive from the file, no note
+      ok:   pre-tap burn: a file-sourced malformed entry's note ends ' (from the gates file)'
+      ok:   pre-tap burn slot rule: a file LANE-only drops the env UNTIL — 'missing partner key' note naming the file
+      ok:   pre-tap burn mirror slot rule: a file UNTIL-only drops the env LANE — note suffix resolves from UNTIL
+      ok:   pre-tap burn live entry, 5h under the cap: today's pass bytes + the token
+      ok:   pre-tap burn 12-digit UNTIL: accepted and live (token ISO, or the raw epoch when the host's date refuses it)
+      ok:   pre-tap burn live entry on the FAIL-OPEN path: byte-identical FAIL-OPEN line, no token
+      ok:   pre-tap burn expired entry on the FAIL-OPEN path: ignored note at the gate head, FAIL-OPEN line unchanged
+      ok:   pre-tap burn: z.ai --posture ignores the pair (line and stderr unchanged)
+      ok:   pre-tap burn plan-inert: the plan --ok branch never reads the pair (byte-identical)
+      ok:   pre-tap burn: the plain line ignores the pair
+      ok:   gates file group-writable: one trust note, the reserve stayed 75 (FAIL verdict at week 85%)
+      ok:   gates file world-writable: one trust note, the reserve stayed 75 (FAIL verdict at week 85%)
+      ok:   gates file skipped: one trust note and the env's static 95 applies, not the file's own 80 (pass at week 85%)
+      ok:   gates file symlink to a 755 target: judged by the target and honoured (95)
+      ok:   gates file symlink to a group-writable (774) target: judged by the target and refused
+      ok:   gates file whose inspection fails (find exit 7): refused by the fail-closed arm, the reserve stayed 75
+      ok:   gates file RESERVE_CMD exit 7: falls back to the default 75, not the env static 95 the slot rule dropped
+      ok:   gates file pairing (CMD=exit 7 + static 95): the failed CMD falls back to the file's own static, --ok passes
+      ok:   --json as_of/source: cache past the TTL inside the gate max age -> as_of is its mtime, source api, plan keys unchanged
+      ok:   --json as_of/source: cache older than CLAUDE_USAGE_GATE_MAX_AGE -> as_of is its mtime, source none
+      ok:   --json as_of/source: fresh cache with no weekly figure -> source none
+      ok:   --session-start + SYG_STABLE_PROMPT=1: byte-identical fixed line across different caches, rc 0
+      ok:   --session-start + SYG_STABLE_PROMPT=1, no cache, routed lane: fixed line, no fetch, no cache file, no log
+      ok:   --session-start control: the two fixtures give different bare lines
+      ok:   --session-start with SYG_STABLE_PROMPT=unset (fixture 10 50 0): equals bare mode
+      FAIL: --session-start vs bare (S3, SYG_STABLE_PROMPT=0, fixture 10 50 0): bare=[5h 10% (resets 00:00, in 631663h 50m) · week 50% (resets Wed Jan 7 00:00, in 26325d 7h) · Fable 0% of its own weekly cap]/0 got=[5h 10% (resets 00:00, in 631663h 49m) · week 50% (resets Wed Jan 7 00:00, in 26325d 7h) · Fable 0% of its own weekly cap]/0
+      FAIL: --session-start vs bare (S3, SYG_STABLE_PROMPT=true, fixture 10 50 0): bare=[5h 10% (resets 00:00, in 631663h 50m) · week 50% (resets Wed Jan 7 00:00, in 26325d 7h) · Fable 0% of its own weekly cap]/0 got=[5h 10% (resets 00:00, in 631663h 49m) · week 50% (resets Wed Jan 7 00:00, in 26325d 7h) · Fable 0% of its own weekly cap]/0
+      FAIL: --session-start vs bare (S3, SYG_STABLE_PROMPT=2, fixture 10 50 0): bare=[5h 10% (resets 00:00, in 631663h 50m) · week 50% (resets Wed Jan 7 00:00, in 26325d 7h) · Fable 0% of its own weekly cap]/0 got=[5h 10% (resets 00:00, in 631663h 49m) · week 50% (resets Wed Jan 7 00:00, in 26325d 7h) · Fable 0% of its own weekly cap]/0
+      ok:   --session-start with SYG_STABLE_PROMPT=unset (fixture 40 61 20): equals bare mode
+      ok:   --session-start with SYG_STABLE_PROMPT=0 (fixture 40 61 20): equals bare mode
+      ok:   --session-start with SYG_STABLE_PROMPT=true (fixture 40 61 20): equals bare mode
+      ok:   --session-start with SYG_STABLE_PROMPT=2 (fixture 40 61 20): equals bare mode
+      ok:   --session-start --json (SYG_STABLE_PROMPT=1): refused with rc 2
+      ok:   --session-start --json (SYG_STABLE_PROMPT=unset): refused with rc 2
+      FAIL: bare mode ignores the switch (S4): rc=0 out=[5h 10% (resets 00:00, in 631663h 49m) · week 50% (resets Wed Jan 7 00:00, in 26325d 7h) · Fable 0% of its own weekly cap] want=[5h 10% (resets 00:00, in 631663h 50m) · week 50% (resets Wed Jan 7 00:00, in 26325d 7h) · Fable 0% of its own weekly cap]
+      ok:   --ok and --json with SYG_STABLE_PROMPT=1 still read the live cache
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+PASS  lines-check
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+162 passed, 1 failed (of 163)
