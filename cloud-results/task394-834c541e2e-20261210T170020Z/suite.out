@@ -1,0 +1,319 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+FAIL  config-env (exit 1)
+      === config-env probe ===
+      ok: (a) no files: exit 0, empty stderr, no vars exported
+      ok: (b) user file sets a knob (both key forms) with env unset
+      ok: (c) env set to empty wins over the file
+      ok: (d) project overwrites user for the same key (literal-string form)
+      ok: (e) unknown key warns exactly once; valid keys still applied
+      ok: (e2) unknown key in a section warns with the dotted path
+      ok: (e3) command-scope name refused from config.toml as an unknown key
+      ok: (f) malformed/unsupported battery: one warning per line, exit 0, good lines applied
+      ok: (f2) L1 multiline-string opener skips body lines to closing delimiter (mid-file, EOF, single-line)
+      ok: (f2d) unknown-key multiline opener warns once, skips body (SYG_ENABLE=UNSET), resumes after closer
+      ok: (f2e) project-scope path-knob multiline opener emits multiline warning and skips body (SYG_CLOCK_STAMP_HINT=UNSET)
+      ok: (g) SYG_CONFIG=0 ignores the files silently
+      ok: (h) harness-owned name refused with the unknown-key warning; CLAUDE_USAGE_WEEK_RESERVE applies
+      ok: (i1) a _CMD key applies from user scope
+      ok: (i2) a _CMD key is refused from project scope with the exact warning
+      ok: (i3a) SYG_CROSS_REVIEW_CMD applies from user scope
+      ok: (i3b) SYG_CROSS_REVIEW_CMD is refused from project scope with the exact warning
+      ok: (j) loader skip list == knobs.tsv user rows ∩ SCAN_EXACT_NAMES (8 names)
+      ok: (k1) run.sh passes the config value to the hook's env
+      ok: (k2) run.sh control: no config file, nothing injected, stderr empty
+      ok: (l1) claude-usage --posture shows the config's week reserve (61)
+      ok: (l2) claude-usage control: no config file, default reserve 75, stderr empty
+      ok: (m) booleans: true exports 1, false exports 0
+      ok: (n1) an unreadable config file warns once and is skipped
+      ok: (n2) an unreadable knobs.tsv warns once and the load is skipped
+      ok: (o1a) event mode kills a hook past the config-set SYG_EVENT_HOOK_TIMEOUT (marker absent, fail-open exit 0)
+      ok: (o1b) control: a generous config timeout lets the hook finish and block
+      ok: (o2a) config-set SYG_PROFILE=bare skips the hook (component outside the profile)
+      ok: (o2b) control: a config profile including the component runs the hook
+      ok: (o3) duplicate section: new message byte-exact, keys merge, first value per key wins
+      ok: (o4) a top-level dotted key applies (claude_usage.week_reserve = 61)
+      ok: (o5) every 'invoked by' user knob is project-refused (positive control: SEYAG_KEYS_BIN SYG_STATUSLINE_ZAI_USAGE )
+      ok: (o6) SYG_STATUSLINE_ZAI_USAGE refused from project scope with the exact warning
+      ok: (p) path knobs refused from project scope (top-level and sectioned) and allowed from user scope
+      ok: (p2) host knobs refused from project scope (top-level and sectioned) and allowed from user scope
+      ok: (p2b) SYG_FAIL_CLOSED_HOOKS refused from project scope (host knob) and allowed from user scope
+      ok: (p2c) SYG_STABLE_PROMPT refused from project scope (host knob) and allowed from user scope
+      ok: (q) envonly knob refused from both user and project config files
+      ok: (q2) SYG_ALLOW_LIVE_CHECKOUT is envonly: refused from project config.toml
+      ok: (q2) SYG_ALLOW_LIVE_CHECKOUT is envonly: refused from user config.toml
+      ok: (q2) SYG_ALLOW_QUOTED_CMDSUB is envonly: refused from project config.toml
+      ok: (q2) SYG_ALLOW_QUOTED_CMDSUB is envonly: refused from user config.toml
+      ok: (q3) SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT is internal: refused from project and user config.toml
+      ok: (q3) CLAUDE_USAGE_CMD_TIMEOUT is internal: refused from project and user config.toml
+      ok: (r) knobs.tsv flags coverage pins hold (r1 path heuristic, r2 envonly parity, r3 required list, r4 host list)
+      ok: (s) content-free raw warnings (=-less line, invalid section, invalid key) and 40-char bounded unknown-key name echo
+      ok: (s2) M4 invalid section header resets the section so subsequent keys do not inherit it
+      ok: (s3) symlinked project config emits content-free warnings (zero file bytes on stderr, rc 0)
+      ok: (s3b) symlinked .claude directory resolving outside the project emits content-free warnings (zero file bytes on stderr, rc 0)
+      ok: (s4) regular project file keeps the 40-char bounded unknown-key echo for padded-base64 and JWT lines
+      ok: (u) L4 numeric-shaped bare tokens (+5, 1e3) emit the dedicated number-form warning
+      ok: (v) L3b tab-less row and 5-field user row warn once; 6-field, 5-field internal, comment and blank rows stay silent
+      ok: (w) parity valid (user): same exports (5 names), byte-equal stderr (174 bytes)
+      ok: (w) parity valid (project): same exports (7 names), byte-equal stderr (170 bytes)
+      ok: (w) parity refuse (user): same exports (7 names), byte-equal stderr (489 bytes)
+      ok: (w) parity refuse (project): same exports (4 names), byte-equal stderr (952 bytes)
+      ok: (w) parity malformed (user): same exports (5 names), byte-equal stderr (1693 bytes)
+      ok: (w) parity malformed (project): same exports (7 names), byte-equal stderr (1649 bytes)
+      ok: (w) parity multiline (user): same exports (5 names), byte-equal stderr (755 bytes)
+      ok: (w) parity multiline_eof (project): same exports (7 names), byte-equal stderr (296 bytes)
+      ok: (w) parity duplicates (user): same exports (5 names), byte-equal stderr (613 bytes)
+      ok: (w) parity numbers (project): same exports (8 names), byte-equal stderr (262 bytes)
+      ok: (w) parity escapes (user): same exports (6 names), byte-equal stderr (139 bytes)
+      ok: (w) parity trailing (project): same exports (8 names), byte-equal stderr (284 bytes)
+      ok: (w) parity bad_section (user): same exports (5 names), byte-equal stderr (288 bytes)
+      ok: (w) parity crlf (user): same exports (6 names), byte-equal stderr (0 bytes)
+      ok: (w) parity long_name (user): same exports (4 names), byte-equal stderr (199 bytes)
+      ok: (w) parity ctrl (user): same exports (5 names), byte-equal stderr (116 bytes)
+      ok: (w) parity no_newline (user): same exports (5 names), byte-equal stderr (0 bytes)
+      ok: (w) parity empty_val (project): same exports (7 names), byte-equal stderr (132 bytes)
+      ok: (w) parity dotted (user): same exports (4 names), byte-equal stderr (156 bytes)
+      ok: (w) parity foreign (project): same exports (7 names), byte-equal stderr (2442 bytes)
+      ok: (w) parity sys_config_off (user): same exports (5 names), byte-equal stderr (0 bytes)
+      ok: (w) parity nul (user): same exports (5 names), byte-equal stderr (146 bytes)
+      ok: (w) parity secure (project): same exports (4 names), byte-equal stderr (810 bytes)
+      ok: (w) parity secure (user): same exports (9 names), byte-equal stderr (0 bytes)
+      ok: (w) parity allow_rm (user): same exports (5 names), byte-equal stderr (167 bytes)
+      ok: (w) NUL in a value: both loaders warn unterminated and still export SYG_ENABLE=1
+      ok: (w) security-material knobs: project file refused, user file exports all five
+      ok: (w) parity wt_secure (project): same exports (4 names), byte-equal stderr (172 bytes)
+      ok: (w) parity wt_secure (user): same exports (5 names), byte-equal stderr (0 bytes)
+      ok: (w) worktree project-secure knob (syg_worktree_branch_re): project file refused, user file exported
+      ok: (w) parity wt_elig_secure (project): same exports (4 names), byte-equal stderr (184 bytes)
+      ok: (w) parity wt_elig_secure (user): same exports (5 names), byte-equal stderr (0 bytes)
+      ok: (w) worktree project-secure knob (syg_worktree_eligible_reasons): project file refused, user file exported
+      ok: (w) parity turkish (user): same exports (6 names), byte-equal stderr (186 bytes)
+      ok: (w) tr_TR: keys with an i load, 5min is a number form
+      ok: (w) harness and project-exec lists equal in config-env.sh and config_env.py
+      FAIL: (w) python bins not adopting the loader: process-baseline:adoption
+      ok: (w2) every bash bin in bin/ reading user knobs calls syg_config_env (27 bins)
+      ok: (x) _syg_cfg_load byte-identical across gate-lock/gate-sandbox/worker-sandbox/long-job/shellcheck-gate after per-bin normalization; wiring pins hold; suite-time snapshots _CALLER_ENV
+      ok: (y) project-set selection names are recorded with the project path and the user values (unset stays unset)
+      ok: (y) a name the environment set is not recorded as project-set
+      ok: (y) a project value equal to the user's records nothing
+      ok: (y) inherited stale record is cleared at loader entry
+      
+      FAILED (1 failure(s))
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  delegation-hang-canary
+PASS  delegation-step0
+FAIL  doc-lint (exit 1)
+      ok:   R1: narration fixture exits 1 with path:line:word findings and the summary count (self-forms matched whole)
+      ok:   R1: --verbose prints the whitespace-trimmed matched line after the finding
+      ok:   R2: clean fixture exits 0 with no findings and the zero summary
+      ok:   R3: CHANGELOG*, *.probe.sh, backlog/**, tests/** and CLAUDE.md are skipped
+      ok:   R3: SYG_DOC_LINT_EXCLUDES adds a glob on top of the built-ins (docs/private/* and CHANGELOG* both skipped)
+      ok:   R3: without the knob the same file is a finding and CHANGELOG* stays skipped (knob is additive, not replacing)
+      ok:   R8: corrupt-index listing failure exits 2 with the note and no clean summary
+      ok:   R9: NUL-bearing md exits 2 with the binary-skip note and no findings or summary
+      ok:   R4: SYG_DOC_LINT=0 exits 0 with the exact one-line stderr note
+      ok:   R5: generated marker in the first 5 lines skips the file; a line-6 marker does not
+      ok:   R-sh1: narration in a tracked .sh is scanned like .md (echo line and comment line both flagged)
+      ok:   R-sh2: clean .sh control exits 0 (this/head/shift/history/audit note not matched)
+      ok:   R-self: the running doc-lint copy is not flagged while both narration files are
+      ok:   R-bin9: NUL-bearing .sh exits 2 with the binary-skip note and no findings or summary
+      ok:   R-ext1: extensionless #! scripts (100755 and 100644) flagged while non-script, ELF binary, dotfile, and symlink are skipped
+      ok:   R-ext2: clean extensionless #! script exits 0 across 1 file
+      ok:   R-ext-self: extensionless tracked doc-lint copy is self-excluded while sibling script is flagged
+      ok:   R-ext-bin: NUL-bearing extensionless #! script exits 2 with the binary-skip note and no findings or summary
+      ok:   R-subdir: --root on a subdirectory scans DIR-relative, self-excludes sub/doc-lint, and skips parent files
+      ok:   R-symlink-root: symlinked --root preserves self-exclusion via physical and symlink invocations
+      ok:   R-symlink-root: listing error preserves caller-supplied symlinked --root path
+      ok:   R-sym: tracked *.md and *.sh symlinks are skipped and not counted
+      ok:   R-mem1: private-memory-ref sub-patterns flagged across .md, .sh, and extensionless #! scripts
+      ok:   R-mem1: --verbose echoes the trimmed matched line for memory-ref findings
+      ok:   R-mem2: clean negative controls produce zero memory-ref findings
+      ok:   R-mem3: built-in memory-tooling excludes skip memory-ref while still flagging owner narration
+      ok:   R-mem3: subdir --root also honors root-relative built-in memory-tooling excludes
+      ok:   R-mem4: SYG_DOC_LINT_MEMORY_EXCLUDES skips memory-ref while narration still runs and built-ins stay exempt
+      ok:   R-mem4: without SYG_DOC_LINT_MEMORY_EXCLUDES the file's memory-ref is flagged while built-ins stay exempt
+      ok:   R-mem4: SYG_DOC_LINT_EXCLUDES skips both narration and memory-ref checks
+      ok:   R-mem5: combined narration + memory-ref findings report exact split counts
+      ok:   R-mem5: SYG_DOC_LINT=0 disables both narration and memory-ref checks
+      FAIL: R6: repo scan (rc=1 scanned=175 floor=173 md_sh=107 bin=66 out=plugins/seyag/bin/process-baseline:15: memory-ref: [[item]]
+      plugins/seyag/bin/process-baseline:23: memory-ref: [[watch]]
+      plugins/seyag/bin/process-baseline:27: memory-ref: [[exemption]]
+      plugins/seyag/bin/process-baseline:93: memory-ref: [[item]]
+      plugins/seyag/bin/process-baseline:97: memory-ref: [[item]]
+      plugins/seyag/bin/process-baseline:102: memory-ref: [[item]]
+      plugins/seyag/bin/process-baseline:108: memory-ref: [[item]]
+      plugins/seyag/bin/process-baseline:114: memory-ref: [[item]]
+      plugins/seyag/bin/process-baseline:117: memory-ref: [[item]]
+      plugins/seyag/bin/process-baseline:128: memory-ref: [[watch]]
+      plugins/seyag/bin/process-baseline:141: memory-ref: [[exemption]]
+      plugins/seyag/bin/process-baseline:144: memory-ref: [[exemption]]
+      plugins/seyag/bin/process-baseline:147: memory-ref: [[exemption]]
+      doc-lint: 13 finding(s) (0 narration, 13 memory-ref) across 175 file(s))
+      ok:   R7: unknown option exits 2 with usage on stderr
+      ok:   R7: --root with no value exits 2 with usage on stderr
+      ok:   R7: --root on a missing directory exits 2
+      ok:   R7: --root on an existing non-git directory exits 2
+      ok:   R7: -h exits 0 and prints usage
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+PASS  lines-check
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+FAIL  pipe-early-exit (exit 1)
+      ok:   controls: units 1-17, 19-21, 23, 33, 35, 37, 38, 40, 49-56, 59, 61, 63, 64, 70-76, 78 flagged (grep -qx, continuations, -Eq, head onward incl. the |& form, --quiet, |&, -m1, -m 1, command grep, -A1q, --max-count, -l, --files-with-matches, -L, --files-without-match, egrep, fgrep, env -i/-u, timeout -k/1m30s, nice, stdbuf, VAR= prefixes and a stack, split-line/trailing-space/trailing-comment/|& pipe joins, "$(cmd | grep -q x)" in double quotes, non-printf head onward, -El, '\''-idiom pipe, comment in a pipe continuation, unbounded writer before printf in a group, post-pipe { /( group forms, quoted-# spans stay literal inside reported units at 72-76) and 18, 22, 24, 25-32, 34, 36, 39, 43-48, 57-58, 60, 62, 65-69, 77 not (xargs drains stdin; joined seconds report at their first line; || grep -q, here-string, head in $(), grep -c, comment, && grep -q, single/double-quoted spans, printf display truncation, trailing head, '\''-idiom fixture text, comment ends a backslash continuation, escaped-backslash pair, head args stop at ; and ), printf writer in $()-context/with } in kept args/in a single-command group)
+      FAIL: early-exit reader on a pipe in tests/*.sh or plugins/seyag/hooks/*.probe.sh (fix: out=$(cmd) && grep -q PAT <<<"$out"; quoted fixture text the skip cannot judge: rephrase it):
+            tests/process-baseline.probe.sh:75
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+161 passed, 3 failed (of 164)
