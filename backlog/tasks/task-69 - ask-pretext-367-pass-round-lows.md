@@ -1,7 +1,7 @@
 ---
 id: TASK-69
 title: 'ask-pretext: #367 PASS-round lows'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-21T17:20:00Z'
 labels:
