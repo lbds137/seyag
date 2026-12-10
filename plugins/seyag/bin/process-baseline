@@ -19,14 +19,18 @@ Baseline TOML:
              automerge_job = "name"     the workflow file must carry a job named name that
                                         needs claude-review and gates on "VERDICT: PASS".
                                         A job whose if condition is an equality with the
-                                        dependabot actor passes (no review path); a negated
-                                        or alternative condition does not qualify.
+                                        dependabot actor passes (no review path); any !
+                                        beyond a != negation, or an alternative ||,
+                                        disqualifies. A multi-line if (the folded
+                                        if: >- form) never matches the carve-out and
+                                        falls through to the VERDICT: PASS gate.
                                         A missing job is drift. Exclusive with template.
                                         The automerge check assumes 2-space job indentation
                                         and a jobs: line with nothing after it; a workflow
                                         indented differently reports drift. VERDICT: PASS
-                                        anywhere in the job block counts, comments included
-                                        (a text heuristic, not YAML parsing).
+                                        anywhere in the job block counts; comment text
+                                        does not (a text heuristic, not YAML parsing).
+                                        Comment lines never end the job block scan.
   [watch]  path = "rel/path"          a path present in some repos and absent in others is an
                                         unexplained difference unless an item or an exemption explains it
 
@@ -51,6 +55,7 @@ Checks per repo:
      item or an exemption is drift.
   5. An exemption whose path now exists in its repo is a warning (stale exemption).
   6. An item file that cannot be read, or is not a regular file, is drift.
+  An exemption whose repo is not among the repos being checked is a warning.
   An exemption with no reason, or one that names no item or watch path, is a config error.
   An entry key outside the section's allowlist is a config error.
 
@@ -246,18 +251,23 @@ def automerge_problems(text, job):
         return [f"no {job} job"]
     block = []
     for line in lines[start + 1:]:
-        if line.strip() and len(line) - len(line.lstrip()) <= 2:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            # A comment line never ends the block, whatever its indent.
+            continue
+        if stripped and len(line) - len(line.lstrip()) <= 2:
+            # Indent 0 or 2: a top-level key or the next job name ends the block.
             break
         block.append(line)
     block_text = "\n".join(block)
     # The dependabot carve-out: only a job whose if: line binds the dependabot actor by
-    # equality (no != negation, no || alternative on that line) passes without the
-    # VERDICT: PASS gate. Comments and step names never qualify.
+    # equality (no || alternative, and no ! of any form once != negations are stripped)
+    # passes without the VERDICT: PASS gate. Comments and step names never qualify.
     if_line = next((line for line in block if re.match(r"^ {4}if:", line)), "")
     if (
         re.search(r"github\.actor\s*==\s*['\"]dependabot\[bot\]['\"]", if_line)
-        and "!=" not in if_line
         and "||" not in if_line
+        and "!" not in if_line.replace("!=", "")
         and "VERDICT: PASS" not in block_text
     ):
         return []
@@ -271,7 +281,9 @@ def automerge_problems(text, job):
                 needs_text += "\n" + follow
             break
     problems = []
-    if not re.search(r"\bclaude-review\b", needs_text):
+    # A hyphen is a word boundary for \b, so \bclaude-review\b also matched inside
+    # claude-review-legacy; the lookarounds reject any hyphen-extended name.
+    if not re.search(r"(?<![\w-])claude-review(?![\w-])", needs_text):
         problems.append(f"the {job} job does not need claude-review")
     if "VERDICT: PASS" not in block_text:
         problems.append(f"the {job} job does not gate on VERDICT: PASS")
@@ -290,6 +302,9 @@ def run_checks(items, watches, exemptions, repos):
         findings.append({"level": level, "repo": name, "path": path, "message": message})
 
     names = [os.path.basename(os.path.normpath(repo)) for repo in repos]
+    for exemption in exemptions:
+        if exemption["repo"] not in names:
+            add("warning", exemption["repo"], exemption["path"], "exemption names a repo that is not being checked")
     for repo, name in zip(repos, names):
         for item in items:
             full = os.path.join(repo, item["path"])
@@ -415,21 +430,31 @@ def main(argv):
     if args.repos_file:
         repos.extend(read_repos_file(args.repos_file, config_errors))
     if not repos:
+        # The give-up hint is appended, never substituted: a real config error (an
+        # unreadable repos-file, say) is reported alongside the action.
+        give_up = "give at least one --repo DIR or a --repos-file FILE with repos in it"
         if args.json:
             # One JSON object even on the give-up path: a script sees why it exited 2.
             print(json.dumps({
                 "status": "config_error",
                 "repos": [],
-                "config_errors": ["give at least one --repo DIR or a --repos-file FILE with repos in it"],
+                "config_errors": config_errors + [give_up],
                 "findings": [],
             }))
             return 2
-        parser.error("give at least one --repo DIR or a --repos-file FILE with repos in it")
+        for error in config_errors:
+            print(f"process-baseline: config error: {error}", file=sys.stderr)
+        parser.error(give_up)
 
+    baseline_errors_at = len(config_errors)
     base_data = load_toml(baseline_path, "baseline", config_errors)
     items, watches = [], []
     if base_data is not None:
         items, watches = parse_baseline(base_data, os.path.dirname(os.path.abspath(baseline_path)), config_errors)
+    # A baseline that failed to load or parse leaves items/watches empty, so the
+    # exemptions cross-check would follow-on-error every entry and drown the real
+    # baseline error; skip it then (only the baseline's own errors report).
+    baseline_failed = base_data is None or len(config_errors) > baseline_errors_at
 
     exemptions = []
     exemptions_path = os.environ.get("SYG_PROCESS_EXEMPTIONS", "")
@@ -437,8 +462,9 @@ def main(argv):
         exemption_data = load_toml(exemptions_path, "exemptions", config_errors)
         if exemption_data is not None:
             exemptions = parse_exemptions(exemption_data, config_errors)
-            config_errors.extend(config_errors_for_exemptions(
-                exemptions, {i["path"] for i in items}, set(watches)))
+            if not baseline_failed:
+                config_errors.extend(config_errors_for_exemptions(
+                    exemptions, {i["path"] for i in items}, set(watches)))
 
     for repo in repos:
         if not os.path.isdir(repo):
