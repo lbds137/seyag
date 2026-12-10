@@ -38,22 +38,31 @@
 #   - the delegation step-0 heal: `reset --hard` (only that form) in a linked
 #     worktree whose branch matches the extended regex SYG_WORKTREE_BRANCH_RE
 #     (default `^worktree-agent-`; an invalid regex matches nothing) and whose
-#     `git status --porcelain` is empty at hook time. The delegation skill's
-#     shipped step-0 block — the literal `WT='<unit worktree>'` assignment
-#     plus `git reset --hard "$REQ"` inside the `&&` chain — is recognized by
-#     that literal too: when the raw command names such a worktree (clean, on
-#     an agent branch, linked, and of the same repo as the judged reset), the
-#     heal's conditions are checked at the WT path and the ask is dropped; the
-#     block's own identity checks still protect execution. Fail closed: a
-#     non-literal or relative WT value, a second distinct WT value, a
-#     non-matching tree, a dirty tree, a wrong branch or a failing git call
+#     `git status --porcelain --untracked-files=all` is empty at hook time.
+#     The delegation skill's shipped step-0 block — the literal
+#     `WT='<unit worktree>'` assignment plus `git reset --hard "$REQ"` inside
+#     the `&&` chain — is recognized by that literal too: when the raw command
+#     carries it AND the block's identity-gate line
+#     `{ [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; }` in the
+#     quote-stripped text before the judged `reset --hard`, and names such a
+#     worktree (clean, on an agent branch, linked, and of the same repo as the
+#     judged reset), the heal's conditions are checked at the WT path and the
+#     ask is dropped; the gate line aborts the block unless `pwd -P` equals
+#     the WT realpath, so it boxes the reset inside the WT tree by
+#     construction. Fail closed: a non-literal or relative WT value, a second
+#     distinct WT value, a missing, quoted-inert or post-reset identity gate,
+#     a non-matching tree, a dirty tree, a wrong branch or a failing git call
 #     keeps the ask;
 #   - a path-scoped `checkout <ref> -- <paths>` or `restore` whose every path
 #     word is a literal (no variable, backtick, glob or quote) and whose
-#     `git status --porcelain -- <paths>` is empty at hook time: nothing
-#     staged, unstaged or untracked under the named paths, so the command
-#     discards nothing. Any dirty named path, a directory pathspec holding
-#     one, untracked files under a named path, a variable path word, a
+#     `git status --porcelain --untracked-files=all` — plus
+#     `--ignored=matching` when the source is a ref other than HEAD or the
+#     index, which can overwrite an ignored worktree file plain porcelain
+#     never shows — is empty at hook time: nothing staged, unstaged,
+#     untracked or (for a ref source) ignored under the named paths, so the
+#     command discards nothing. Any dirty named path, a directory pathspec
+#     holding one, untracked files under a named path, an ignored file under
+#     a named path of a ref source, a variable path word, a
 #     `--pathspec-from-file` form, or a failing git call keeps the ask;
 #     branch-moving and single-positional checkout forms are untouched;
 #   - an effective dir that is not a git repo. An unresolvable `cd`/`-C` target

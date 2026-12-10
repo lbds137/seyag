@@ -4,7 +4,11 @@
 # stdin (never runs a destructive git command), and pins: an ask (exit 0, one
 # JSON object on stdout with permissionDecision "ask" and a DISCARD GUARD reason,
 # empty stderr), a pass (exit 0, empty stdout and stderr), the temp-root excusal,
-# the delegation step-0 heal, and the SYG_DISABLE=discard bypass through run.sh.
+# the delegation step-0 heal, the delegation skill block EXTRACTED from
+# SKILL.md at probe time (its identity-gate requirement before the judged
+# reset --hard), the config-independent clean-path porcelain
+# (--untracked-files=all, --ignored=matching for a ref source), and the
+# SYG_DISABLE=discard bypass through run.sh.
 # The temp-root seam SYG_DISCARD_TEMP_ROOTS_OVERRIDE is set empty for every row that
 # must hit (the fixtures live under /tmp); the excusal rows unset it.
 #
@@ -28,8 +32,10 @@ WT_AGENT="$REPO/.claude/worktrees/x"
 WT_DIRTY="$REPO/.claude/worktrees/dirty"
 WT_PLAIN="$TMP/wt-plain"
 NOGIT="$TMP/nogit"
+REPO2="$TMP/repo2"
+WT2="$TMP/wt2"
 
-mkdir -p "$REPO" "$NOGIT"
+mkdir -p "$REPO" "$NOGIT" "$REPO2"
 git -C "$REPO" init -q -b main >/dev/null 2>&1 || { git -C "$REPO" init -q; git -C "$REPO" symbolic-ref HEAD refs/heads/main; }
 echo base > "$REPO/f"
 mkdir -p "$REPO/d"
@@ -45,7 +51,24 @@ echo unstaged >> "$WT_DIRTY/f"
 echo staged > "$WT_DIRTY/staged-f"
 git -C "$WT_DIRTY" add staged-f
 echo dirmod >> "$WT_DIRTY/d/g"
-for d in "$REPO" "$WT_AGENT" "$WT_DIRTY" "$WT_PLAIN"; do
+# a second small repo with its own linked worktree-agent worktree (R3)
+git -C "$REPO2" init -q -b main >/dev/null 2>&1
+echo two > "$REPO2/f"
+git -C "$REPO2" add f
+"${GIT[@]}" -C "$REPO2" commit -q -m init2
+"${GIT[@]}" -C "$REPO2" worktree add -q -b worktree-agent-r3 "$WT2" >/dev/null 2>&1
+# a source ref tracking a file HEAD does not (R11), built by plumbing so no
+# fixture worktree or the main HEAD ever moves
+echo src > "$TMP/srcfile"
+blob=$(git -C "$REPO" hash-object -w "$TMP/srcfile")
+tree2=$(printf '100644 blob %s\tsrcfile\n' "$blob" | git -C "$REPO" mktree)
+git -C "$REPO" branch dgsrc "$("${GIT[@]}" -C "$REPO" commit-tree "$tree2" -p HEAD -m dgsrc)"
+# an ignored file (R11/R12) and an untracked one (R10)
+mkdir -p "$REPO/ignd" "$REPO/u-dir"
+echo ign > "$REPO/ignd/ignored.log"
+echo u > "$REPO/u-dir/untracked"
+echo '*.log' >> "$REPO/.git/info/exclude"
+for d in "$REPO" "$WT_AGENT" "$WT_DIRTY" "$WT_PLAIN" "$REPO2" "$WT2"; do
   [ -d "$d" ] || { echo "FAIL [setup]: missing fixture $d"; exit 1; }
 done
 
@@ -257,37 +280,44 @@ HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE=)
 # --- the delegation skill's shipped step-0 block, judged from a payload cwd
 # --- that is NOT the worktree (the live false-positive shape: a headless
 # --- worker launches in the main checkout and runs the block verbatim).
-# --- The block is the SKILL.md text verbatim; its comments carry no
-# --- apostrophe, because an odd quote anywhere in the raw command makes the
-# --- guard fail open (unjudged silent pass) before the judge runs. ---
+# --- The block is EXTRACTED from skills/delegation/SKILL.md at probe time —
+# --- the single fenced bash block containing REQ= — so a drift there (an
+# --- apostrophe back in a comment, the identity gate gone) is caught by
+# --- these rows, because the extracted text is what they test. Extraction
+# --- fails the probe loudly. The block's comments carry no apostrophe: an
+# --- odd quote anywhere in the raw command makes the guard fail open
+# --- (unjudged silent pass) before the judge runs. ---
 REQ_SHA=$(git -C "$REPO" rev-parse HEAD)
-read -r -d '' SKILL_BLOCK <<'BLOCK'
-REQ=__REQ__   # <subject>
-WT='__WT__'   # the unit worktree path, filled whenever the dispatcher knows it; empty for a harness-cut isolation tree
-if [ -n "$WT" ]; then
-  case "$WT" in /*) ;; *) echo "STOP: WT must be an absolute path (got: $WT)"; exit 1 ;; esac
-  WT_REAL=$(cd "$WT" 2>/dev/null && pwd -P) || WT_REAL=
-  { [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; } || { echo "STOP: not in the unit worktree ($WT) - a missing or mismatched worktree is STOP-and-report, never git worktree add"; exit 1; }
-else
-  gd=$(cd "$(git rev-parse --git-dir 2>/dev/null)" 2>/dev/null && pwd -P) || gd=
-  gcd=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || gcd=
-  [ -n "$gd" ] && [ -n "$gcd" ] && [ "$gd" != "$gcd" ] || { echo 'STOP: not in a linked worktree - isolation was lost; stop and report'; exit 1; }
-fi
-head_sha=$(git rev-parse HEAD 2>/dev/null) || { echo 'STOP: git rev-parse HEAD failed (not a git repository, or an unborn/corrupt HEAD) - STOP-and-report'; exit 1; }
-if [ "$head_sha" != "$(git rev-parse --verify -q "$REQ^{commit}")" ]; then
-  git cat-file -e "$REQ^{commit}" 2>/dev/null \
-    && st_out=$(git status --porcelain 2>/dev/null) && [ -z "$st_out" ] \
-    && case "$(git branch --show-current)" in worktree-agent-*) true ;; *) false ;; esac \
-    && log_out=$(git log --oneline "$REQ..HEAD" 2>/dev/null) && [ -z "$log_out" ] \
-    && git reset --hard "$REQ" \
-    || { echo 'STOP: base differs and a self-heal condition fails'; exit 1; }
-fi
-git log -1 --format='%h %s'
-BLOCK
+SKILL_MD="$SCRIPT_DIR/../skills/delegation/SKILL.md"
+[ -f "$SKILL_MD" ] || { echo "FAIL [setup]: missing $SKILL_MD"; exit 1; }
+SKILL_BLOCK=$(python3 -I - "$SKILL_MD" "$SCRIPT_DIR/lib" <<'PYEOF'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+hits = [b for b in re.findall(r"```bash\n(.*?)\n```", text, re.S) if "REQ=" in b]
+if len(hits) != 1:
+    sys.stderr.write(
+        "FAIL [setup]: expected exactly one fenced bash block containing REQ= in SKILL.md, found %d\n"
+        % len(hits)
+    )
+    sys.exit(1)
+sys.path.insert(0, sys.argv[2])
+from shell_quotes import strip_quoted_indexed
+if strip_quoted_indexed(hits[0]) is None:
+    sys.stderr.write(
+        "FAIL [setup]: the SKILL.md step-0 block is quote-unbalanced; the guard fails open on odd quotes\n"
+    )
+    sys.exit(1)
+sys.stdout.write(hits[0])
+PYEOF
+) || { echo "FAIL [setup]: could not extract the step-0 block from SKILL.md"; exit 1; }
+[ -n "$SKILL_BLOCK" ] || { echo "FAIL [setup]: SKILL.md step-0 block extraction came back empty"; exit 1; }
 
-skill_cmd() {  # the block with REQ and its WT value filled
-  local blk=${SKILL_BLOCK//'__REQ__'/$REQ_SHA}
-  printf '%s' "${blk//'__WT__'/$1}"
+skill_cmd() {  # the extracted block with REQ and its WT value filled
+  local blk
+  blk=$(printf '%s\n' "$SKILL_BLOCK" \
+    | sed -e "s|^REQ=.*|REQ=$REQ_SHA   # probe|" \
+          -e "s|^WT=.*|WT='$1'   # the unit worktree path, filled whenever the dispatcher knows it; empty for a harness-cut isolation tree|")
+  printf '%s' "$blk"
 }
 
 pass "skill step-0 block verbatim, clean linked agent worktree, payload cwd is the main repo" "$REPO" "$(skill_cmd "$WT_AGENT")"
@@ -295,6 +325,68 @@ ask  "skill step-0 block with a dirty WT tree" "$REPO" "$(skill_cmd "$WT_DIRTY")
 ask  "skill step-0 block with a wrong-branch WT tree" "$REPO" "$(skill_cmd "$WT_PLAIN")"
 ask  "skill step-0 block with WT naming the main tree (not linked)" "$REPO" "$(skill_cmd "$REPO")"
 ask  "skill step-0 block with a variable in the WT value" "$REPO" "$(skill_cmd '$VARPATH')"
+
+# --- rows pin the fail-closed sides of the WT-literal allowance's identity-
+# --- gate requirement (the gate must sit in the quote-stripped text before
+# --- the judged reset --hard) and the config-independent clean-path
+# --- porcelain. R1-R9 ask (each through the named hole); R12 passes. ---
+
+# R1: the reviewer's concrete hole - the WT literal names the clean unit
+# worktree but the reset runs (via cd) in the main checkout; the block's
+# identity gate is absent, so the allowance must refuse.
+ask  "R1: WT literal + cd to the main checkout, no identity gate, asks" "$REPO" "WT='$WT_AGENT'
+cd $REPO && git reset --hard $REQ_SHA"
+
+# R2: the judged reset sits in a clean linked sibling worktree on a non-agent
+# branch (the heal does not cover it) and the WT literal names a valid tree;
+# without the gate requirement this passed silently.
+ask  "R2: reset in a clean linked sibling tree, WT names a valid tree, no gate, asks" "$WT_PLAIN" "WT='$WT_AGENT'
+git reset --hard"
+
+# R3: the verbatim block with the WT literal naming a valid unit worktree of a
+# DIFFERENT repo: the same-repo tie refuses even though the gate is present.
+ask  "R3: WT names another repo's worktree (verbatim block), asks" "$REPO" "$(skill_cmd "$WT2")"
+
+# R4: two distinct WT values refuse the allowance outright.
+ask  "R4: two distinct WT values, asks" "$REPO" "WT='$WT_AGENT'
+WT='$WT_PLAIN'
+cd $REPO && git reset --hard $REQ_SHA"
+
+# R5: a double-quoted WT value refuses the allowance outright.
+ask  "R5: double-quoted WT value, asks" "$REPO" "WT=\"$WT_AGENT\"
+cd $REPO && git reset --hard $REQ_SHA"
+
+# R6: a relative WT value refuses the allowance outright.
+ask  "R6: relative WT value, asks" "$REPO" "WT='rel/path'
+cd $REPO && git reset --hard $REQ_SHA"
+
+# R7: the verbatim block MINUS the identity-gate line pins the gate
+# requirement itself (clean WT, judged from the main checkout).
+nogate_block=$(skill_cmd "$WT_AGENT" | sed '/^[[:space:]]*{ \[ -n "\$WT_REAL" \]/d')
+[ "$nogate_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R7 gate-line strip removed nothing"; exit 1; }
+ask  "R7: verbatim block minus the identity-gate line, asks" "$REPO" "$nogate_block"
+
+# R8: the gate text inside quotes is inert and must never match.
+ask  "R8: identity gate inside quotes (inert), asks" "$REPO" "WT='$WT_AGENT'
+echo '{ [ -n \"\$WT_REAL\" ] && [ \"\$(pwd -P)\" = \"\$WT_REAL\" ]; }'; git reset --hard $REQ_SHA"
+
+# R9: gate text AFTER the reset never boxes it.
+ask  "R9: reset before the gate text, asks" "$REPO" "WT='$WT_AGENT'
+git reset --hard $REQ_SHA && { [ -n \"\$WT_REAL\" ] && [ \"\$(pwd -P)\" = \"\$WT_REAL\" ]; }"
+
+# R10: status.showUntrackedFiles=no must not hide untracked files from the
+# clean-path check (config-independence of the porcelain call).
+git -C "$REPO" config status.showUntrackedFiles no
+ask  "R10: untracked file under the path with showUntrackedFiles=no, asks" "$REPO" "git checkout HEAD -- u-dir"
+
+# R11: an ignored file under a path checked out from a ref other than
+# HEAD/index: the ref can overwrite it, so --ignored=matching keeps the ask.
+ask  "R11: ignored file under a ref-source path, asks" "$REPO" "git checkout dgsrc -- ignd"
+
+# R12: the same ignored file under a HEAD-source checkout: HEAD/index sources
+# can only clobber tracked-and-modified files, which plain porcelain sees.
+pass "R12: ignored file under a HEAD-source path passes silently" "$REPO" "git checkout HEAD -- ignd"
+git -C "$REPO" config --unset status.showUntrackedFiles
 
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
@@ -325,7 +417,10 @@ if [ -z "$out" ]; then echo "ok   [SYG_DISABLE=discard via run.sh is silent]"; e
 # --- the fixture repo is untouched: nothing destructive ever ran ---
 count=$((count + 1))
 if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 1 ] \
-   && [ -n "$(git -C "$WT_DIRTY" status --porcelain)" ]; then
+   && [ -n "$(git -C "$WT_DIRTY" status --porcelain)" ] \
+   && [ -f "$REPO/ignd/ignored.log" ] && [ -f "$REPO/u-dir/untracked" ] \
+   && [ "$(git -C "$REPO2" rev-list --count HEAD)" = 1 ] \
+   && [ -z "$(git -C "$WT2" status --porcelain)" ]; then
   echo "ok   [fixtures untouched]"
 else
   echo "FAIL [fixtures untouched]: the probe changed a fixture"

@@ -14,16 +14,22 @@ Excused (nothing printed):
     decides: a linked worktree under /tmp of a repo elsewhere is not excused);
   - the delegation step-0 heal: `reset --hard` (only that form) in a linked
     worktree whose branch matches `SYG_WORKTREE_BRANCH_RE` (default
-    `^worktree-agent-`) and whose `git status --porcelain` is empty; or, when
-    the raw command carries the delegation skill's shipped step-0 literal
-    `WT=<abs path>` assignment, the same conditions checked at the WT path
-    (fail closed: a non-literal value, a second distinct WT value, a different
-    repo, a dirty tree, a wrong branch or a failing git call keeps the ask —
-    the block's own identity checks still protect execution);
+    `^worktree-agent-`) and whose `git status --porcelain
+    --untracked-files=all` is empty; or, when the raw command carries the
+    delegation skill's shipped step-0 literal `WT=<abs path>` assignment AND
+    the block's identity-gate line (`{ [ -n "$WT_REAL" ] && [ "$(pwd -P)" =
+    "$WT_REAL" ]; }`) in the quote-stripped text before the judged `reset
+    --hard`, the same conditions checked at the WT path (fail closed: a
+    non-literal value, a second distinct WT value, a different repo, a dirty
+    tree, a wrong branch, a missing/inert/post-reset gate or a failing git
+    call keeps the ask — the gate boxes the reset inside the WT tree by
+    construction);
   - a path-scoped `checkout <ref> -- <paths>` or `restore` whose every path
     word is a literal (no `$`, backtick, glob or quote) and whose
-    `git status --porcelain -- <paths>` is empty at hook time (nothing
-    staged, unstaged or untracked under the paths). A dirty named path, a
+    `git status --porcelain --untracked-files=all [--ignored=matching for a
+    non-HEAD/index source] -- <paths>` is empty at hook time (nothing
+    staged, unstaged, untracked or — for a ref source — ignored under the
+    paths). A dirty named path, a
     directory pathspec holding one, a variable path word, a
     `--pathspec-from-file` form or a failing git call keeps the ask;
     branch-moving and single-positional forms are untouched;
@@ -49,6 +55,7 @@ import tempfile
 import commit_diff
 import scratch_roots
 from shell_quotes import (
+    QUOTED_SPAN,
     strip_heredoc_bodies,
     strip_quoted_indexed,
     strip_redirections,
@@ -69,6 +76,19 @@ _INFO = {}  # per process: several worlds may ask for the same dir
 
 # A literal word: no variable, command substitution, glob or quote character.
 _LITERAL_BAD = re.compile(r"[$`*?\[\"']")
+
+# The delegation block's identity gate, as it reads in the quote-stripped view
+# (`strip_quoted_indexed` collapses each quoted span — `"$WT_REAL"`, the
+# `$(pwd -P)` double-quoted region — into one QUOTED_SPAN placeholder), so the
+# gate the shipped block carries is matched structurally: exact token order,
+# whitespace-tolerant, nothing else. A gate inside quotes is gone from the view
+# and can never match, which is the point: inert text is no protection.
+_STEP0_GATE_VIEW = re.compile(
+    r"\{\s*\[\s*-n\s+" + re.escape(QUOTED_SPAN) + r"\s*\]\s*&&\s*\[\s*"
+    + re.escape(QUOTED_SPAN) + r"\s*=\s*" + re.escape(QUOTED_SPAN) + r"\s*\]\s*;\s*\}"
+)
+# The judged reset, in the same view: the word `reset` followed by `--hard`.
+_RESET_HARD_VIEW = re.compile(r"(?<![\w.-])reset\s+--hard(?![\w-])")
 
 
 class Context:
@@ -253,7 +273,7 @@ def step0_heal(form, eff_dir, info):
     branch = _git_out(eff_dir, "branch", "--show-current")
     if branch is None or not rx.search(branch.strip()):
         return False
-    status = _git_out(eff_dir, "status", "--porcelain")
+    status = _git_out(eff_dir, "status", "--porcelain", "--untracked-files=all")
     return status is not None and status == ""
 
 
@@ -282,16 +302,41 @@ def _wt_literal(raw):
     return wt
 
 
+def _gate_boxes_reset(raw):
+    """True when the raw command text, with quote regions collapsed, carries
+    the delegation block's identity gate (`{ [ -n "$WT_REAL" ] && [ "$(pwd
+    -P)" = "$WT_REAL" ]; }`) BEFORE the reset --hard occurrence: the gate line
+    aborts the block unless `pwd -P` equals the WT realpath, so a raw text
+    carrying it boxes the reset inside the WT tree by construction. Fail
+    closed: no stripped view, no gate match, no reset-hard match, or the gate
+    at or after the reset each refuse the allowance."""
+    res = strip_quoted_indexed(strip_heredoc_bodies(raw))
+    if res is None:
+        return False
+    view = res[0]
+    gate = _STEP0_GATE_VIEW.search(view)
+    if gate is None:
+        return False
+    reset = _RESET_HARD_VIEW.search(view)
+    return reset is not None and gate.start() < reset.start()
+
+
 def wt_literal_allowance(raw, form, info):
     """True when the raw command carries the delegation skill's shipped step-0
     literal `WT=<abs path>` assignment naming a clean linked worktree on an
-    agent branch of the repo being judged: the block's own identity checks
-    (`pwd -P` == the WT realpath, the base-differs chain) still protect
-    execution, so the owner prompt for the sanctioned shape is dropped."""
+    agent branch of the repo being judged, AND the block's identity gate
+    (`{ [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; }`) appears in the
+    quote-stripped text before the judged reset --hard: the gate line makes
+    the block abort unless `pwd -P` equals the WT realpath, so the reset is
+    boxed inside the WT tree by construction and the owner prompt for the
+    sanctioned shape is dropped. A raw text without the gate (or with it
+    inert, inside quotes, or after the reset) keeps the ask."""
     if form != "reset-hard" or not raw:
         return False
     wt = _wt_literal(raw)
     if wt is None:
+        return False
+    if not _gate_boxes_reset(raw):
         return False
     wt_info = git_info(wt)
     if wt_info is None:
@@ -316,16 +361,66 @@ def _paths_of(form, rest):
     return None
 
 
+def _checkout_source(rest):
+    """The source-ref positional of a path-scoped `checkout <ref> -- <paths>`
+    (the first positional; `_paths_of` already splits the flags), or None when
+    the form names none (`checkout -- <paths>`: source HEAD/index)."""
+    _, positional, _ = _split_flags(rest, ("--orphan", "--conflict", "--pathspec-from-file"), "bB")
+    return positional[0] if positional else None
+
+
+def _restore_source(rest):
+    """The `--source=<ref>` / `--source <ref>` / `-s<ref>` value of a
+    `restore`, or None when unnamed (bare `restore`: source index)."""
+    i = 0
+    while i < len(rest):
+        w = rest[i]
+        i += 1
+        if w == "--":
+            break
+        if w.startswith("--source="):
+            return w[len("--source="):]
+        if w == "--source":
+            return rest[i] if i < len(rest) else None
+        if w.startswith("-") and len(w) > 1 and w[1] != "-":
+            j = 1
+            while j < len(w):
+                if w[j] == "s":
+                    attached = w[j + 1:]
+                    if attached:
+                        return attached
+                    return rest[i] if i < len(rest) else None
+                j += 1
+    return None
+
+
+def _source_is_head_or_index(form, rest):
+    """True when the checkout/restore source is HEAD or the index: the bare
+    forms, a literal `HEAD` or `@`, or no source named at all. Anything else
+    (a branch, a sha, `HEAD~1`) is a ref whose tracked paths may overwrite
+    ignored worktree files plain porcelain never shows."""
+    src = _checkout_source(rest) if form == "checkout" else _restore_source(rest) if form == "restore" else None
+    return src is None or src in ("HEAD", "@")
+
+
 def paths_clean(eff_dir, rest, form):
     """True when every literal path word of a path-scoped checkout/restore is
     clean against HEAD and the index at hook time (empty porcelain). A
-    non-literal path word or a failing git call is not clean (fail closed)."""
+    non-literal path word or a failing git call is not clean (fail closed).
+    Config-independent: `--untracked-files=all` so `status.showUntrackedFiles=no`
+    cannot hide untracked files, plus `--ignored=matching` when the source is
+    a ref other than HEAD or the index — such a ref can overwrite an ignored
+    worktree file plain porcelain never shows (an accepted over-ask: ignored
+    files under paths the ref would not touch ask too)."""
     paths = _paths_of(form, rest)
     if paths is None:
         return False
     if any(_LITERAL_BAD.search(w) for w in paths):
         return False
-    status = _git_out(eff_dir, "status", "--porcelain", "--", *paths)
+    args = ["status", "--porcelain", "--untracked-files=all"]
+    if not _source_is_head_or_index(form, rest):
+        args.append("--ignored=matching")
+    status = _git_out(eff_dir, *args, "--", *paths)
     return status is not None and status == ""
 
 
