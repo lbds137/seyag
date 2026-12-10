@@ -72,7 +72,7 @@ expect() {
   local out rc
   out=$("$@" 2>&1)
   rc=$?
-  if [ "$rc" -eq "$want" ] && { [ -z "$pat" ] || printf '%s' "$out" | grep -qF -- "$pat"; }; then
+  if [ "$rc" -eq "$want" ] && { [ -z "$pat" ] || grep -qF -- "$pat" <<<"$out"; }; then
     ok "$label"
   else
     fail "$label: rc=$rc want $want, pattern [$pat]; output: $out"
