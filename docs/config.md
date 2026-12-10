@@ -435,6 +435,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_ROLE_TASK` | `bin/claude-role` | Set by a launcher of a named task session: claude-role hook mode then prints the task name and a "not a role session" line and never the role file. |
 | `SYG_ROUTE_CHECK_TIMEOUT` | `hooks/route-check.sh` | Test seam overriding the timeout in seconds (positive integer) for SYG_ROUTE_CHECK_CMD in route-check. |
 | `SYG_SESSION_LOG_POOL_MIN_BYTES` | `bin/session-log` | Test seam and tuning: total input bytes below which session-log grep scans files in-process instead of in a fork pool. |
+| `SYG_SHELL_FILES_ROOT` | `bin/shellcheck-gate` | Root the tests/shell-files.sh enumerator reads from (shellcheck-gate clears it for its own enumerator call, so the file list always matches the run root). Environment only (not config.toml). |
 | `SYG_STALLED_NOW` | `bin/session-stalled` | Test seam: ISO-8601 timestamp with a UTC offset that session-stalled uses as the current time; a value without an offset is a usage error. |
 | `SYG_STATE_DIR` | `hooks/context-block-gate.sh`, `hooks/context-size-reminder.sh`, `hooks/queued-message-receipt.sh`, `hooks/session-start.sh` | Test seam overriding the directory session-start prunes and the prompt hooks (queued-message-receipt, context-size-reminder, context-block-gate) write their per-session state into. |
 | `SYG_STATE_MAX_DAYS` | `hooks/dispatch-posture-gate.sh`, `hooks/session-start.sh` | Age in whole days after which session-start deletes stale prompt-hook state files in SYG_STATE_DIR. |
