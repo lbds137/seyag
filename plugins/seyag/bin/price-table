@@ -78,11 +78,14 @@ TABLE = {
     "glm-5.3-flash":        (0.15, 0.50, 0.03, 0),    # z.ai page 2026-10-02, re-verified 2026-10-08
     "glm-5.3[1m]":          (1.40, 4.40, 0.26, 0),    # z.ai page 2026-10-02, re-verified 2026-10-08
     "glm-5.3":              (1.40, 4.40, 0.26, 0),    # z.ai page 2026-10-02, re-verified 2026-10-08
+    "glm-5.4[1m]":          (1.40, 4.40, 0.26, 0),    # z.ai page 2026-12-10 (GLM-5.4 row: $1.4 in, $0.26 cached in, $4.4 out; storage "Limited-time Free" — identical to 5.3)
+    "glm-5.4":              (1.40, 4.40, 0.26, 0),    # z.ai page 2026-12-10
     # OpenRouter ids. z-ai rows: OR's /api/v1/models pricing block, fetched
     # 2026-10-02; no input_cache_write published — cacheWrite = prompt-rate
     # assumption on cache_creation (pending the generation-record check).
     "z-ai/glm-5.3-flash":   (0.15, 0.50, 0.03, 0.15),     # OR models 2026-10-02
     "z-ai/glm-5.3":         (0.05, 6.00, 0.049, 0.05),    # OR models re-synced (OR repriced GLM output; the prior sync rates are stale) (z.ai direct stays 1.40/4.40/0.26 on its own rows)
+    "z-ai/glm-5.4":         (1.40, 4.40, 0.26, 1.40),     # OR models 2026-12-10 (prompt 0.0000014, completion 0.0000044, input_cache_read 0.00000026; no input_cache_write published — cacheWrite = prompt-rate assumption)
     # OR glm-flash alias: re-synced against the live OR models feed. The 0.083071 output is OR's
     # own computed rate for the alias (what --sync records), not a rounded list
     # price. No input_cache_write published; cacheWrite stays the prompt-rate

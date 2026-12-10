@@ -36,7 +36,7 @@ if python3 - "$emit" <<'PY'
 import json, sys
 o = json.loads(sys.argv[1])["modelPricing"]["overrides"]
 rows = list(o.items())
-assert len(rows) == 35, f"row count {len(rows)}"
+assert len(rows) == 38, f"row count {len(rows)}"
 for k, v in rows:
     assert set(v) == {"input", "output", "cacheRead", "cacheWrite"}, f"{k}: fields {sorted(v)}"
     assert all(isinstance(v[f], (int, float)) and 0 <= v[f] <= 10000 for f in v), f"{k}: {v}"
@@ -48,6 +48,9 @@ assert "google/gemini-3.1-flash-lite" in o, "gemini-lite key missing"
 assert o["~z-ai/glm-flash-latest"]["output"] == 0.083071, "alias output not the live rate"
 assert o["~z-ai/glm-flash-latest:nitro"]["output"] == 0.083071, "nitro output not the live rate"
 assert o["z-ai/glm-5.3"]["output"] == 6.00, "glm-5.3 output not the live rate"
+assert o["glm-5.4[1m]"]["output"] == 4.40, "glm-5.4 output rate"
+assert o["z-ai/glm-5.4"]["output"] == 4.40, "OR glm-5.4 output rate"
+assert o["z-ai/glm-5.4"]["cacheWrite"] == 1.40, "OR glm-5.4 cacheWrite prompt-rate assumption"
 assert o["~z-ai/glm-latest"]["output"] == 6.00, "glm-latest output not the live rate"
 assert o["~openai/gpt-astra-latest"]["cacheWrite"] == 12.5, "astra cacheWrite"
 assert o["~openai/gpt-sol-latest"]["cacheWrite"] == 2.5, "sol cacheWrite"
@@ -57,7 +60,7 @@ assert o["~google/gemini-flash-latest"]["cacheWrite"] == 0.0416666666666667, "ge
 assert o["google/gemini-3.1-flash-lite"]["cacheWrite"] == 0.0833333333333333, "gemini-lite cacheWrite"
 assert o["~anthropic/claude-fable-latest"]["cacheWrite"] == 12.5, "anthropic alias cacheWrite changed"
 PY
-then ok "--emit: 35 rows, four fields each in range, positive-control keys + corrected rates"
+then ok "--emit: 38 rows, four fields each in range, positive-control keys + corrected rates"
 else bad "--emit: candidate shape"; fi
 if echo "$emit" | python3 -c '
 import json,sys
@@ -71,13 +74,13 @@ if python3 - "$PT" <<'PY'
 import json, subprocess, sys
 o = json.loads(subprocess.run([sys.argv[1], "--json"], capture_output=True, text=True).stdout)
 assert set(o) == {"table", "or_keys", "long"}, f"keys {sorted(o)}"
-assert len(o["table"]) == 35, "row count"
-assert len(o["or_keys"]) == 18, f"or_keys count {len(o['or_keys'])}"
+assert len(o["table"]) == 38, "row count"
+assert len(o["or_keys"]) == 19, f"or_keys count {len(o['or_keys'])}"
 assert "~z-ai/glm-flash-latest:nitro" in o["or_keys"], "nitro not an or_key"
 assert "glm-5.3-flash" not in o["or_keys"], "z.ai-direct key is not an or_key"
 assert set(o["long"]) <= set(o["table"]), f"long keys not in table: {set(o['long']) - set(o['table'])}"
 PY
-then ok "--json: table + or_keys + long, 35 rows, 18 OR keys"; else bad "--json: shape"; fi
+then ok "--json: table + or_keys + long, 38 rows, 19 OR keys"; else bad "--json: shape"; fi
 "$PT" --json | jq -e '.table["claude-haiku-5-5"] == {input:0.1,output:0.5,cacheRead:0.01,cacheWrite:0.125}' >/dev/null \
   && ok "--json: claude-haiku-5-5 priced (0.1 / 0.5 / 0.01 / 0.125)" || bad "--json: claude-haiku-5-5 row"
 "$PT" --json | jq -e '.long["claude-haiku-5-5"] == {above:100000,input:0.5,output:2.5,cacheRead:0.05,cacheWrite:0.625}
@@ -99,7 +102,7 @@ import json, sys
 m = json.load(open(sys.argv[1]))
 assert m["permissions"] == {"deny": ["Bash(rm)"]}, "foreign key lost"
 assert "stale" not in m["modelPricing"]["overrides"], "stale row survived"
-assert len(m["modelPricing"]["overrides"]) == 35, "merge did not replace wholesale"
+assert len(m["modelPricing"]["overrides"]) == 38, "merge did not replace wholesale"
 PY
 then ok "--merge: foreign key kept, stale modelPricing replaced wholesale"; else bad "--merge"; fi
 if PRICE_TABLE_MANAGED_FILE="$T/absent.json" "$PT" --merge | python3 -c '
@@ -311,7 +314,7 @@ else
     bad "--apply: line shape wrong: $line"
 fi
 [ -f "$tmp" ] || bad "--apply: tmpfile missing"
-if jq -e '.permissions == {"deny":["Bash(rm)"]} and (.modelPricing.overrides | length == 35)' "$tmp" >/dev/null 2>&1; then
+if jq -e '.permissions == {"deny":["Bash(rm)"]} and (.modelPricing.overrides | length == 38)' "$tmp" >/dev/null 2>&1; then
     ok "--apply: existing managed file's foreign keys survive into the tmpfile"
 else
     bad "--apply: tmpfile did not merge the existing managed content: $(cat "$tmp")"
@@ -325,7 +328,7 @@ if [ "$line2" = "! sudo install -D -m 644 $tmp2 $T/absent.json" ]; then
 else
     bad "--apply: absent-file line shape wrong: $line2"
 fi
-if jq -e 'keys == ["modelPricing"] and (.modelPricing.overrides | length == 35)' "$tmp2" >/dev/null 2>&1; then
+if jq -e 'keys == ["modelPricing"] and (.modelPricing.overrides | length == 38)' "$tmp2" >/dev/null 2>&1; then
     ok "--apply: absent managed file -> bare candidate in tmpfile"
 else
     bad "--apply: absent-file tmpfile wrong: $(cat "$tmp2")"
