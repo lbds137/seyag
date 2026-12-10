@@ -37,6 +37,8 @@ Baseline TOML:
                                         starting with # does not (a text heuristic,
                                         not YAML parsing).
                                         Comment lines never end the job block scan.
+                                        An inline # comment tail on a needs line does
+                                        not count as a dependency.
   [watch]  path = "rel/path"          a path present in some repos and absent in others is an
                                         unexplained difference unless an item or an exemption explains it
 
@@ -318,6 +320,10 @@ def automerge_problems(text, job):
                     break
                 needs_text += "\n" + follow
             break
+    # An inline # comment tail (a # preceded by whitespace, to the end of the line)
+    # is comment text, not a dependency: strip it before the match so a line like
+    # "needs: build  # TODO add claude-review" does not pass on its comment.
+    needs_text = re.sub(r"[ \t]+#.*$", "", needs_text, flags=re.MULTILINE)
     problems = []
     # A hyphen is a word boundary for \b, so \bclaude-review\b also matched inside
     # claude-review-legacy; the lookarounds reject any hyphen-extended name.
