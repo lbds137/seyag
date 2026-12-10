@@ -1,7 +1,7 @@
 ---
 id: TASK-124
 title: 'dispatch-spec-ledger-gate: a row whose only backticked spans are <…> placeholders passes as cited'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-23T16:15:00Z'
 labels:
