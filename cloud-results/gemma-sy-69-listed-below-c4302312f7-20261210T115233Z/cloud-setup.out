@@ -1,0 +1,34 @@
+== host
+vm
+4
+Ubuntu 24.04.5 LTS
+bash: 5.2.21(1)-release
+jq: /usr/bin/jq
+python3: /usr/local/bin/python3
+git: /usr/bin/git
+grep: /usr/bin/grep
+bwrap: MISSING
+pasta: MISSING
+ip: MISSING
+column: MISSING
+timeout: /usr/bin/timeout
+flock: /usr/bin/flock
+script: /usr/bin/script
+== installs (best effort)
+installed bubblewrap
+installed passt
+installed iproute2
+installed bsdextrautils
+== sandbox host prep
+sandbox prep: chmod 666 /dev/net/tun
+== env file /tmp/cloud-env.sh
+# written by .claude/cloud/setup.sh; source before running repo tools
+export SYG_PROBE_REQUIRE_SANDBOX=1
+export PYTHONDONTWRITEBYTECODE=1
+export LC_ALL=C.UTF-8
+user root (uid 0)
+== test user
+sandbox as cloudtest: bwrap=ok pasta=ok
+crw-rw-rw- 1 root root 10, 200 Dec 10 07:56 /dev/net/tun
+suite as cloudtest: runuser -u cloudtest -- bash -c cd\ /home/cloudtest/cloud/repo\ \&\&\ .\ /tmp/cloud-env.sh.user\ \&\&\ bash\ tests/run-probes.sh\ -j\ 0
+setup_rc=0
