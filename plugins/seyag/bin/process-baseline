@@ -12,7 +12,7 @@ Environment:
   SYG_PROCESS_EXEMPTIONS  path to the exemptions TOML (optional; no exemptions without it)
 
 Baseline TOML:
-  [[item]]   path = "rel/path"          a file every repo must have (required unless required = false)
+  [item]   path = "rel/path"          a file every repo must have (required unless required = false)
              required = true|false      default true
              template = "file"          the item's bytes must equal this file's bytes
                                         (template path is relative to the baseline file)
@@ -20,11 +20,11 @@ Baseline TOML:
                                         needs claude-review and gates on "VERDICT: PASS".
                                         A job gated only on dependabot passes (no review path).
                                         A missing job is drift. Exclusive with template.
-  [[watch]]  path = "rel/path"          a path present in some repos and absent in others is an
+  [watch]  path = "rel/path"          a path present in some repos and absent in others is an
                                         unexplained difference unless an item or an exemption explains it
 
 Exemptions TOML:
-  [[exemption]]  repo = "dir-name"  path = "rel/path"  reason = "why this repo differs"
+  [exemption]  repo = "dir-name"  path = "rel/path"  reason = "why this repo differs"
                  (a non-empty reason is required; the exemption must name an item or watch path)
 
 Repos come from repeatable --repo DIR or --repos-file FILE (one directory per line; blank lines
@@ -90,31 +90,31 @@ def parse_baseline(data, base_dir, errors):
     for number, raw in enumerate(data.get("item", []), 1):
         path = raw.get("path")
         if not valid_rel(path):
-            errors.append(f"baseline: [[item]] #{number} needs a relative path inside the repo")
+            errors.append(f"baseline: [item] #{number} needs a relative path inside the repo")
             continue
         required = raw.get("required", True)
         if not isinstance(required, bool):
-            errors.append(f"baseline: [[item]] {path}: required must be true or false")
+            errors.append(f"baseline: [item] {path}: required must be true or false")
             continue
         template = raw.get("template")
         automerge_job = raw.get("automerge_job")
         if template is not None and automerge_job is not None:
-            errors.append(f"baseline: [[item]] {path}: template and automerge_job cannot both be set")
+            errors.append(f"baseline: [item] {path}: template and automerge_job cannot both be set")
             continue
         template_bytes = None
         if template is not None:
             template_path = os.path.join(base_dir, template) if isinstance(template, str) else None
             if not template_path:
-                errors.append(f"baseline: [[item]] {path}: template must be a path string")
+                errors.append(f"baseline: [item] {path}: template must be a path string")
                 continue
             try:
                 with open(template_path, "rb") as handle:
                     template_bytes = handle.read()
             except OSError as exc:
-                errors.append(f"baseline: [[item]] {path}: cannot read template: {exc.strerror}")
+                errors.append(f"baseline: [item] {path}: cannot read template: {exc.strerror}")
                 continue
         if automerge_job is not None and (not isinstance(automerge_job, str) or not automerge_job):
-            errors.append(f"baseline: [[item]] {path}: automerge_job must be a job name")
+            errors.append(f"baseline: [item] {path}: automerge_job must be a job name")
             continue
         items.append({
             "path": path,
@@ -125,7 +125,7 @@ def parse_baseline(data, base_dir, errors):
     for number, raw in enumerate(data.get("watch", []), 1):
         path = raw.get("path")
         if not valid_rel(path):
-            errors.append(f"baseline: [[watch]] #{number} needs a relative path inside the repo")
+            errors.append(f"baseline: [watch] #{number} needs a relative path inside the repo")
             continue
         watches.append(path)
     return items, watches
@@ -138,13 +138,13 @@ def parse_exemptions(data, errors):
         path = raw.get("path")
         reason = raw.get("reason")
         if not isinstance(repo, str) or not repo:
-            errors.append(f"exemptions: [[exemption]] #{number} needs a repo name")
+            errors.append(f"exemptions: [exemption] #{number} needs a repo name")
             continue
         if not valid_rel(path):
-            errors.append(f"exemptions: [[exemption]] #{number} ({repo}) needs a relative path")
+            errors.append(f"exemptions: [exemption] #{number} ({repo}) needs a relative path")
             continue
         if not isinstance(reason, str) or not reason.strip():
-            errors.append(f"exemptions: [[exemption]] {repo} {path}: a non-empty reason is required")
+            errors.append(f"exemptions: [exemption] {repo} {path}: a non-empty reason is required")
             continue
         exemptions.append({"repo": repo, "path": path, "reason": reason})
     return exemptions
@@ -286,6 +286,18 @@ def main(argv):
                         help="a repo directory to check (repeatable)")
     parser.add_argument("--repos-file", metavar="FILE", help="file listing repo directories, one per line")
     args = parser.parse_args(argv)
+
+    # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh), so
+    # SYG_PROCESS_BASELINE set in a config file reaches the check as it reaches the
+    # other bins. A wiring error proceeds env-only, as backlog-lint does.
+    try:
+        _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
+        import config_env
+
+        config_env.syg_config_env(_SYG_ROOT)
+    except Exception:
+        pass
 
     baseline_path = os.environ.get("SYG_PROCESS_BASELINE", "")
     if not baseline_path:
