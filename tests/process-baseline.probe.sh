@@ -357,10 +357,15 @@ cat >"$T/baseline-read.toml" <<'EOF'
 path = "docs/tpl.md"
 template = "tpl.md"
 EOF
-chmod 000 "$T/beta-repo/docs/tpl.md"
-expect "unreadable item file is a drift finding" 1 "cannot read docs/tpl.md" \
-  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-read.toml" "$PB" --repo "$T/beta-repo"
-chmod 644 "$T/beta-repo/docs/tpl.md"
+if [ "$(id -u)" -eq 0 ]; then
+  # root reads through chmod 000, so the fixture cannot reproduce EACCES there: skip.
+  ok "unreadable item file is a drift finding (skipped: running as root)"
+else
+  chmod 000 "$T/beta-repo/docs/tpl.md"
+  expect "unreadable item file is a drift finding" 1 "cannot read docs/tpl.md" \
+    env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-read.toml" "$PB" --repo "$T/beta-repo"
+  chmod 644 "$T/beta-repo/docs/tpl.md"
+fi
 
 # 24. An item file that is not a regular file is a drift finding, not a hang.
 mkfifo "$T/beta-repo/pipe.md"
@@ -395,6 +400,131 @@ requried = false
 EOF
 expect "unknown item key is a config error (exit 2)" 2 'has unknown key "requried"' \
   env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-unknown-key.toml" "$PB" --repo "$T/alpha-repo"
+
+# 27. A negation-wrapped dependabot equality does not qualify for the carve-out.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: ${{ !(github.actor == 'dependabot[bot]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "negation-wrapped dependabot equality does not qualify (drift)" 1 "does not gate on VERDICT: PASS" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 28. A benign conjunction with the dependabot equality still qualifies.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: github.actor == 'dependabot[bot]' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "benign conjunction with the dependabot equality still qualifies" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 29. An unreadable repos-file reports the read error on give-up, not just the hint.
+mkfifo "$T/repos.fifo"
+expect "unreadable repos-file reports the read error on give-up" 2 "not a regular file" \
+  pbrun --repos-file "$T/repos.fifo"
+rm "$T/repos.fifo"
+
+# 30. A stale exemption on a watch path is a warning (mirrors case 7's item-path shape).
+cat >"$T/ex-stale-watch.toml" <<'EOF'
+[[exemption]]
+repo = "alpha-repo"
+path = "NOTES.md"
+reason = "notes not adopted here"
+EOF
+EXFILE="$T/ex-stale-watch.toml" expect "stale exemption on a watch path is a warning" 0 "WARN alpha-repo: NOTES.md: stale exemption" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 31. A needs list naming only claude-review-legacy does not satisfy the requirement.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review-legacy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    needs: claude-review-legacy
+    if: contains(needs.claude-review-legacy.outputs.verdict, 'VERDICT: PASS')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "needs claude-review-legacy does not satisfy the review-job requirement" 1 "does not need claude-review" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 32. An unparsable baseline does not flood per-exemption follow-on errors.
+cat >"$T/ex-flood.toml" <<'EOF'
+[[exemption]]
+repo = "beta-repo"
+path = "nothing/here.md"
+reason = "stale"
+
+[[exemption]]
+repo = "beta-repo"
+path = "also/missing.md"
+reason = "stale"
+EOF
+out=$(env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/bad.toml" SYG_PROCESS_EXEMPTIONS="$T/ex-flood.toml" "$PB" --repo "$T/alpha-repo" 2>&1)
+rc=$?
+if [ "$rc" -eq 2 ] && grep -qF "is not valid TOML" <<<"$out" && ! grep -qF "names no item or watch path" <<<"$out"; then
+  ok "unparsable baseline does not flood per-exemption follow-on errors"
+else
+  fail "unparsable baseline flood: rc=$rc out=$out"
+fi
+
+# 33. An exemption for a repo that is not being checked is a warning.
+cat >"$T/ex-unchecked.toml" <<'EOF'
+[[exemption]]
+repo = "delta-repo"
+path = ".claude/cloud/suite.md"
+reason = "no suite yet"
+EOF
+EXFILE="$T/ex-unchecked.toml" expect "exemption for an unchecked repo is a warning" 0 "WARN delta-repo: .claude/cloud/suite.md" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 34. A column-0 comment inside the job block does not end the scan.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    needs: claude-review
+# ci note: merge waits on the review verdict
+    if: contains(needs.claude-review.outputs.verdict, 'VERDICT: PASS')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "column-0 comment inside the job block does not end the scan" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
 
 
 if [ "$FAILURES" -eq 0 ]; then
