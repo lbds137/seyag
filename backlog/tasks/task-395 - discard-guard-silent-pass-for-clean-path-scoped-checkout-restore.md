@@ -1,0 +1,39 @@
+---
+id: TASK-395
+title: 'discard guard: silent pass for clean path-scoped checkout/restore; ask-to-block audit across guards'
+status: To Do
+assignee: []
+created_date: '2026-12-10T00:00:00Z'
+labels:
+  - discard-guard
+dependencies: []
+priority: high
+ordinal: 395000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Filed from Deck 12-10 (priority high: it blocks unattended work).
+
+The discard guard asks the owner even when there is nothing to discard. Example: `git checkout <commit> -- <paths>` on a clean tree, where `git status --porcelain -- <paths>` is empty. Every such ask stalls a session until the owner is back, and confirming it protects nothing.
+
+Fix: for path-scoped checkout and restore, pass silently when every named path is clean against HEAD and the index: no staged, unstaged or untracked change. That includes a pathspec that expands to a directory. Keep the ask whenever any named path is dirty, and for branch-moving forms.
+
+Addendum (Deck 12-10, same day): for the dirty case, consider replacing the owner ask with a block that names the safe route: commit or snapshot the named paths first, then retry. The session can follow that by itself, so the owner never sees a prompt. That is stricter, not looser. Keep the ask only for forms with no mechanical safe route. Then apply the same audit to every guard that asks rather than blocks, and list which ones could switch.
+
+Tests, both directions: a clean path passes; a dirty, staged or untracked path still gates; a directory pathspec containing one dirty file gates.
+
+Keep the PR body generic (public repo).
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 A path-scoped `git checkout <ref> -- <paths>` / `git restore --source ... -- <paths>` passes silently when every named path is clean against HEAD and the index (no staged, unstaged or untracked change)
+- [ ] #2 Any dirty, staged or untracked named path still gates, with the gate shape per the decided design (ask, or block naming the safe route)
+- [ ] #3 A directory pathspec containing one dirty file still gates
+- [ ] #4 Branch-moving forms keep the ask
+- [ ] #5 The ask-to-block audit exists: every ask-shaped guard listed with could-switch-to-block or must-stay-ask and the reason
+- [ ] #6 Probes pin each behavior, red-first
+- [ ] #7 PR body generic (no private names, paths or machine-only tools)
+<!-- AC:END -->
