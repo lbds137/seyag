@@ -2,6 +2,19 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.319 - 2026-12-10
+
+### Bug Fixes
+- **discard-guard:** a path-scoped `checkout <ref> -- <paths>` / `restore` of clean named paths passes silently; a dirty, staged or untracked named path, a directory pathspec holding one, a variable path word or a failing git call still asks (TASK-395) (#PR)
+- **discard-guard:** the delegation step-0 heal recognizes the skill's shipped block by its literal `WT=<abs path>` assignment and checks the heal's conditions at that worktree — fail closed on a non-literal value, a second distinct value, a different repo, a dirty or wrong-branch tree; fixes the false ask when the worker's launch dir is not the unit worktree (TASK-395) (#PR)
+- **delegation:** the step-0 block's comment drops the apostrophe that made the discard guard's quote-balance check fail open (the block judged nothing, silently) (TASK-395) (#PR)
+
+### Tests
+- **discard-guard:** rows pin the new silent passes, the fail-closed boundaries and the verbatim skill block; red-before/green-after for the launch-dir false ask (TASK-395) (#PR)
+
+### Chores
+- **docs:** `docs/ask-to-block-audit.md` — every ask-shaped guard with could-switch-to-block or must-stay-ask; the switch decision lands after this PR (TASK-395) (#PR)
+
 ## 0.3.318 - 2026-12-09
 
 ### Bug Fixes
