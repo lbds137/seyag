@@ -244,6 +244,8 @@ SYG_POSTURE_CMD	user	session	unset	Single-line command advertised at SessionStar
 SYG_PRE_PUSH_BACKLOG_LINT	user	guards	1	Set to 0 to disable the git pre-push backlog-lint check when a push touches backlog/**.	-
 SYG_PRIVATE_TERMS_FILE	user	guards	unset	Path to a local file of Python regexes, one per line, blocked from public repos by private-term-guard and pre-push; pre-push also falls back to global git config seyag.privateTermsFile.	path
 SYG_PRIVATE_TERMS_MATCH_SECONDS	user	guards	5	Matching seconds (max 3600) in private-term-guard, git pre-push, pr-open; a bad pattern blocks. The guard's whole check stops at its hook limit less 3 s (events.json 600 s; fallback SYG_EVENT_HOOK_TIMEOUT, max 600).	-
+SYG_PROCESS_BASELINE	user	misc	unset	Path to the process-baseline TOML (required items, templates, automerge checks, watched paths); unset means process-baseline is not configured and exits 0.	path
+SYG_PROCESS_EXEMPTIONS	user	misc	unset	Path to the process-baseline exemptions TOML; each exemption entry names a repo, a path and a non-empty reason.	path
 SYG_PROFILE	user	session	full	Base component profile (full, guards, or none) before SYG_ENABLE and SYG_DISABLE are applied.	-
 SYG_PROJECT_NAMES_FILE	user	session	unset	Optional tab-separated table of folder and short name: driver-clone reads the base name and appends the lane, driver-retire reads the lane's. Unset: the role file role: field is the name; no row is written.	path
 SYG_PROSE_PICK_RE	user	stop-gates	prose:the built-in present-pick pattern in the hook	Case-insensitive Python regex replacing the per-sentence pattern of the prose-pick trigger in handoff-pick-check; an invalid regex falls back to the default.	-
@@ -360,8 +362,6 @@ TZUROT_ALLOW_HEREDOC_EDIT	user	guards	unset	Legacy alias of SYG_ALLOW_HEREDOC_ED
 ZAI_AUTH_TOKEN	user	usage	unset	z.ai API bearer token for zai-usage. Lookup order: lane key file, then keys get (which prefers this env var over the store), then session env or settings.json when routed to z.ai.	-
 ZAI_SPEND_MODELS_URL	internal	usage	https://api.z.ai/api/monitor/usage/model-usage	Test seam overriding the z.ai model-usage API URL in zai-usage.	-
 ZAI_SPEND_PEAK_UTC	internal	usage	14-18	Test seam overriding peak hours (interpreted in UTC+8) for local transcript weighting in zai-usage.	-
-SYG_PROCESS_BASELINE	user	misc	unset	Path to the process-baseline TOML (required items, templates, automerge checks, watched paths); unset means process-baseline is not configured and exits 0.	path
-SYG_PROCESS_EXEMPTIONS	user	misc	unset	Path to the process-baseline exemptions TOML; each [[exemption]] names a repo, a path and a non-empty reason.	path
 ZAI_SPEND_PROJECTS	internal	usage	~/.claude/projects	Test seam overriding the transcript directory scanned by zai-usage in local fallback mode.	-
 ZAI_SPEND_QUOTA_URL	internal	usage	https://api.z.ai/api/monitor/usage/quota/limit	Test seam overriding the z.ai quota API URL in zai-usage.	-
 ZAI_USAGE_KEYS_KILL_S	internal	usage	30	Kill timeout in seconds (positive finite number; an invalid value falls back to 30) for the keys get ZAI_AUTH_TOKEN subprocess in zai-usage.	-
