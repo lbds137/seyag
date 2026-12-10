@@ -124,7 +124,9 @@ enum="$root/tests/shell-files.sh"
 list=$(mktemp 2>/dev/null) || { echo "shellcheck-gate: mktemp failed" >&2; exit 125; }
 trap 'rm -f "$list"' EXIT
 
-bash "$enum" >"$list"
+# The enumerator roots itself at SYG_SHELL_FILES_ROOT when set; clear it so the list matches the run root.
+# A subshell unset, not `env -u`: some probes run the gate with a PATH that has no env.
+(unset SYG_SHELL_FILES_ROOT; bash "$enum") >"$list"
 erc=$?
 if [ "$erc" != 0 ]; then
   echo "shellcheck-gate: file enumeration failed (exit $erc)" >&2

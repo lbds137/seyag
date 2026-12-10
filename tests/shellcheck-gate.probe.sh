@@ -502,4 +502,27 @@ else
   bad "config.toml non-leakage (rc=$nl_rc out=[$nl_out] pos_rc=$nl_pos_rc pos=[$nl_pos])"
 fi
 
+# (18) #643 low 1: a stray SYG_SHELL_FILES_ROOT in the caller env must not redirect the enumerator.
+# The shared fx enumerator is a fixed printf and ignores the override, so this case builds its own
+# fixture: an enumerator that honours SYG_SHELL_FILES_ROOT (as tests/shell-files.sh does), a run
+# root with 7 tool files, and a stray tree holding only tool01.
+mkdir -p "$t/fx18/tests" "$t/fx18/plugins/seyag/bin" "$t/stray18/plugins/seyag/bin"
+cat >"$t/fx18/tests/shell-files.sh" <<'EOF'
+#!/usr/bin/env bash
+ROOT=${SYG_SHELL_FILES_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+cd "$ROOT" || exit 1
+shopt -s nullglob
+for f in plugins/seyag/bin/tool0*; do printf '%s\n' "$f"; done
+EOF
+for i in 1 2 3 4 5 6 7; do printf '#!/usr/bin/env bash\n' >"$t/fx18/plugins/seyag/bin/tool0$i"; done
+printf '#!/usr/bin/env bash\n' >"$t/stray18/plugins/seyag/bin/tool01"
+log18="$t/case18.log"
+SYG_SHELL_FILES_ROOT="$t/stray18" SYG_SHELLCHECK_ROOT="$t/fx18" SYG_SHELLCHECK_BIN="$STUB" SYG_SHELLCHECK_CHUNK=100 STUB_LOG="$log18" "$SG" -S warning >/dev/null 2>&1; rc18=$?
+lines18=(); mapfile -t lines18 <"$log18" 2>/dev/null
+if [ "$rc18" = 0 ] && [ "${#lines18[@]}" = 1 ] && [[ ${lines18[0]} == "nargs=7 args="* ]]; then
+  ok "SYG_SHELL_FILES_ROOT in the caller env does not redirect the enumerator: stub gets the run root's 7 files"
+else
+  bad "stray SYG_SHELL_FILES_ROOT (rc=$rc18 lines=${#lines18[@]} got='${lines18[0]:-}')"
+fi
+
 exit "$fail"
