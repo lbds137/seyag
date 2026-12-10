@@ -697,6 +697,17 @@ else
   fail_msg "16d. session_id precedence (rc=$RC_1/$RC_2/$RC_3/$RC_4 s1='$(cat "$REC_1" 2>/dev/null || true)' s2='$(cat "$REC_2" 2>/dev/null || true)' s3='$(cat "$REC_3" 2>/dev/null || true)' s4='$(cat "$REC_4" 2>/dev/null || true)')"
 fi
 
+# --- 16d-2. env session id containing a space is rejected
+REC_SP="$TMP/rec-sid-space.json"
+printf '%s' '{"hookEventName":"PreToolUse","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/tmp/s-sp.txt"}}}' \
+  | run_stub RECORD_FILE="$REC_SP" SYG_SESSION_ID="bad id with space" --event PreToolUse --harness agy --only stub-record >/dev/null 2>"$TMP/err"
+RC_SP=$?
+if [ "$RC_SP" -eq 0 ] && [ -f "$REC_SP" ] && jq -e '.session_id == ""' "$REC_SP" >/dev/null 2>&1; then
+  pass_msg "env session id with a space is rejected"
+else
+  fail_msg "env session id with a space is rejected (rc=$RC_SP s='$(cat "$REC_SP" 2>/dev/null || true)')"
+fi
+
 # --- 16e. agy mode RC=0 with non-empty hook stderr forwards stderr and keeps valid allow JSON
 OUT_W=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c16e","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/tmp/w.txt"}}}' \
   | run_stub --event PreToolUse --harness agy --only stub-warn 2>"$TMP/err16e")

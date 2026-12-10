@@ -10,6 +10,7 @@ Pure Python 3 standard library; no third-party dependencies.
 import argparse
 import json
 import os
+import re
 import sys
 
 
@@ -145,7 +146,7 @@ def _resolve_session_id(data):
         return conv_id.strip()
     for env_key in ("SYG_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
         val = os.environ.get(env_key, "")
-        if isinstance(val, str) and val.strip():
+        if isinstance(val, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", val.strip()):
             return val.strip()
     return ""
 
