@@ -318,6 +318,9 @@ def cmd_slowest(args):
                 usage_error(f"-n must be a positive integer, got {args[i + 1]!r}")
             i += 2
             continue
+        if arg == "--":
+            files.extend(args[i + 1:])
+            break
         if arg.startswith("-"):
             usage_error(f"unknown argument {arg!r} for slowest")
         files.append(arg)

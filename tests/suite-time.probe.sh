@@ -133,6 +133,15 @@ else
   bad "slowest (top '$top', rows $rows2, summary '$summary', rc $rc_bad $rc_none)"
 fi
 
+# 8b. slowest accepts -- as end of options: `slowest -- FILE` equals `slowest FILE`
+dd_out=$("$ST" slowest -- "$t/a.xml" 2>/dev/null); dd_rc=$?
+plain_out=$("$ST" slowest "$t/a.xml" 2>/dev/null); plain_rc=$?
+if [ "$dd_out" = "$plain_out" ] && [ "$dd_rc" = "$plain_rc" ]; then
+  ok "slowest accepts -- as end of options"
+else
+  bad "slowest accepts -- as end of options (dd '$dd_out' rc $dd_rc vs plain '$plain_out' rc $plain_rc)"
+fi
+
 # 9. log verb: --name filter, -n 1 with header, missing log exit 1
 "$ST" run --log "$t/c9.tsv" --name alpha -- true >/dev/null 2>&1
 "$ST" run --log "$t/c9.tsv" --name beta -- true >/dev/null 2>&1
