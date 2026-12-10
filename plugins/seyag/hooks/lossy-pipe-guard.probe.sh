@@ -756,6 +756,8 @@ run 2 "check-suite: env-assignment prefix FOO=1 pytest | tail"   'FOO=1 pytest |
 run 2 "check-suite: timeout 600 pytest -q piped to tail"         'timeout 600 pytest -q | tail -20'
 run 2 "check-suite: time bash tests/run-probes.sh piped to tail" 'time bash tests/run-probes.sh | tail -5'
 run 2 "check-suite: chained invocation cd x && pytest | tail"    'cd x && pytest | tail'
+run 2 '~/ runner prefix is judged like a bare runner'             '~/run-probes.sh | tail -30'
+run 2 '$HOME/ runner prefix is judged like a bare runner'          '$HOME/run-probes.sh | tail -30'
 # Accepted command-wide over-block (consistent with git/gh): substitution_spans_matching
 # scans raw_cmd command-wide, so a suite in $(...) arms the suite rule for an
 # unrelated truncated pipeline in another segment.
