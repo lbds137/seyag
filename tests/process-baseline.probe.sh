@@ -526,6 +526,125 @@ expect "column-0 comment inside the job block does not end the scan" 0 "clean" \
   pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
 cp "$T/wf-good.yml" "$WF"
 
+# 35. A comparison chained onto the dependabot equality (== false) is not the
+# whitelist shape: the carve-out does not qualify.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: github.actor == 'dependabot[bot]' == false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "chained == false after the dependabot equality does not qualify (drift)" 1 "does not gate on VERDICT: PASS" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 36. A != negation chained onto the dependabot equality is not the whitelist shape.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: github.actor == 'dependabot[bot]' != true
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "chained != true after the dependabot equality does not qualify (drift)" 1 "does not gate on VERDICT: PASS" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 37. The whitelist matches the actor equality written with double quotes too
+# (quote style is not part of the shape).
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: github.actor == "dependabot[bot]"
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "double-quoted dependabot equality matches the whitelist (clean)" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 38. A key-indent needs list (the sequence at the key's own indent) satisfies
+# the claude-review requirement.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    needs:
+    - claude-review
+    if: contains(needs.claude-review.outputs.verdict, 'VERDICT: PASS')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "key-indent needs list satisfies the review-job requirement" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 39. The standard indented multi-line needs form satisfies the requirement too.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    needs:
+      - claude-review
+    if: contains(needs.claude-review.outputs.verdict, 'VERDICT: PASS')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "indented multi-line needs list satisfies the review-job requirement" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 40. A template resolving to a directory is a config error (exit 2), not a crash.
+mkdir -p "$T/tpl-dir"
+cat >"$T/baseline-tpldir.toml" <<'EOF'
+[[item]]
+path = "docs/tpl.md"
+template = "tpl-dir"
+EOF
+expect "template resolving to a directory is a config error (exit 2)" 2 "is not a regular file" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-tpldir.toml" "$PB" --repo "$T/alpha-repo"
+
+# 41. Two --repo entries for the same directory are a config error (a shared basename).
+expect "two --repo entries for one directory are a config error (exit 2)" 2 "share a basename" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/alpha-repo"
+
+# 42. A trailing slash on --repo names the same repo (basename after normpath).
+expect "a trailing slash on --repo is clean" 0 "clean" \
+  pbrun --repo "$T/alpha-repo/" --repo "$T/beta-repo"
 
 if [ "$FAILURES" -eq 0 ]; then
   echo "=== process-baseline probe: all passed ==="
