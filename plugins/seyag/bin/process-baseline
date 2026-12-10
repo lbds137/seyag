@@ -18,18 +18,21 @@ Baseline TOML:
                                         (template path is relative to the baseline file)
              automerge_job = "name"     the workflow file must carry a job named name that
                                         needs claude-review and gates on "VERDICT: PASS".
-                                        A job whose if condition is an equality with the
-                                        dependabot actor passes (no review path); any !
-                                        beyond a != negation, or an alternative ||,
-                                        disqualifies. A multi-line if (the folded
-                                        if: >- form) never matches the carve-out and
-                                        falls through to the VERDICT: PASS gate.
+                                        A job whose if: line is exactly the dependabot
+                                        actor equality (optionally wrapped in ${{ }},
+                                        optionally joined by plain && conjuncts that
+                                        contain no | and no !) passes (no review path);
+                                        anything else on that line disqualifies. A
+                                        multi-line if (the folded if: >- form) never
+                                        matches the carve-out and falls through to the
+                                        VERDICT: PASS gate.
                                         A missing job is drift. Exclusive with template.
                                         The automerge check assumes 2-space job indentation
                                         and a jobs: line with nothing after it; a workflow
                                         indented differently reports drift. VERDICT: PASS
-                                        anywhere in the job block counts; comment text
-                                        does not (a text heuristic, not YAML parsing).
+                                        anywhere in the job block counts; any line
+                                        starting with # does not (a text heuristic,
+                                        not YAML parsing).
                                         Comment lines never end the job block scan.
   [watch]  path = "rel/path"          a path present in some repos and absent in others is an
                                         unexplained difference unless an item or an exemption explains it
@@ -37,6 +40,10 @@ Baseline TOML:
 Exemptions TOML:
   [exemption]  repo = "dir-name"  path = "rel/path"  reason = "why this repo differs"
                  (a non-empty reason is required; the exemption must name an item or watch path)
+
+An exemption explains an item's absence, not its shape or content: template and
+automerge_job drift cannot be exempted, and an item that is present but unreadable or
+not a regular file still reports drift (its exemption warns as stale beside it).
 
 Each item, watch or exemption entry is an array-of-tables entry (TOML's doubled-bracket table
 syntax). A single (non-doubled) table in a section is a config error: each section must be a
@@ -260,14 +267,18 @@ def automerge_problems(text, job):
             break
         block.append(line)
     block_text = "\n".join(block)
-    # The dependabot carve-out: only a job whose if: line binds the dependabot actor by
-    # equality (no || alternative, and no ! of any form once != negations are stripped)
-    # passes without the VERDICT: PASS gate. Comments and step names never qualify.
+    # The dependabot carve-out: only an if: line that fully matches the whitelist —
+    # the dependabot-actor equality alone (optionally wrapped in ${{ }}), or that
+    # equality joined by plain && conjuncts containing no | and no ! — passes
+    # without the VERDICT: PASS gate. Chained comparisons and negations of any
+    # form fail the whitelist. Comments and step names never qualify.
     if_line = next((line for line in block if re.match(r"^ {4}if:", line)), "")
     if (
-        re.search(r"github\.actor\s*==\s*['\"]dependabot\[bot\]['\"]", if_line)
-        and "||" not in if_line
-        and "!" not in if_line.replace("!=", "")
+        re.fullmatch(
+            r"\s*if:\s*(\$\{\{\s*)?github\.actor == ['\"]dependabot\[bot\]['\"]"
+            r"(\s*&&\s*[^|!]+)?(\s*\}\})?\s*",
+            if_line,
+        )
         and "VERDICT: PASS" not in block_text
     ):
         return []
@@ -276,7 +287,12 @@ def automerge_problems(text, job):
         if re.match(r"^    needs:", line):
             needs_text = line
             for follow in block[index + 1:]:
-                if follow.strip() and len(follow) - len(follow.lstrip()) <= 4:
+                stripped = follow.strip()
+                indent = len(follow) - len(follow.lstrip())
+                # A sequence item at the needs: key's own indent (YAML's key-indent
+                # list form) continues the list; any other content at or below the
+                # key's indent is the next key or job and ends it.
+                if stripped and indent <= 4 and not stripped.startswith("- "):
                     break
                 needs_text += "\n" + follow
             break
@@ -420,7 +436,7 @@ def main(argv):
     baseline_path = os.environ.get("SYG_PROCESS_BASELINE", "")
     if not baseline_path:
         if args.json:
-            print(json.dumps({"status": "not_configured", "repos": [], "config_errors": [], "findings": []}))
+            print(json.dumps({"status": "not_configured", "repos": [], "config_errors": [], "findings": []}, indent=2))
         else:
             print(NOT_CONFIGURED)
         return 0
@@ -440,10 +456,10 @@ def main(argv):
                 "repos": [],
                 "config_errors": config_errors + [give_up],
                 "findings": [],
-            }))
+            }, indent=2))
             return 2
         for error in config_errors:
-            print(f"process-baseline: config error: {error}", file=sys.stderr)
+            print(f"process-baseline: config error: {error}")
         parser.error(give_up)
 
     baseline_errors_at = len(config_errors)
