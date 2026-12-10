@@ -757,8 +757,17 @@ run 2 "check-suite: timeout 600 pytest -q piped to tail"         'timeout 600 py
 run 2 "check-suite: time bash tests/run-probes.sh piped to tail" 'time bash tests/run-probes.sh | tail -5'
 run 2 "check-suite: chained invocation cd x && pytest | tail"    'cd x && pytest | tail'
 # shellcheck disable=SC2088 # the tilde is the literal command text under test; it must not expand
-run 2 '~/ runner prefix is judged like a bare runner'             '~/run-probes.sh | tail -30'
-run 2 '$HOME/ runner prefix is judged like a bare runner'          '$HOME/run-probes.sh | tail -30'
+run 2 'check-suite: ~/ runner prefix piped to tail'               '~/run-probes.sh | tail -30'
+run 2 'check-suite: $HOME/ runner prefix piped to tail'            '$HOME/run-probes.sh | tail -30'
+run 2 'check-suite: ${HOME}/ runner prefix piped to tail'          '${HOME}/run-probes.sh | tail -30'
+# shellcheck disable=SC2088 # the tilde is the literal command text under test; it must not expand
+run 2 'check-suite: ~/ nested runner path piped to tail'          '~/proj/tests/run-probes.sh | tail -30'
+run 2 'check-suite: $HOME/ nested runner path piped to tail'       '$HOME/proj/tests/run-probes.sh | tail -30'
+run 2 'check-suite: bash with nested home runner piped to tail'    'bash $HOME/x/run-probes.sh | tail -30'
+# shellcheck disable=SC2088 # the tilde is the literal command text under test; it must not expand
+run 2 'check-suite: ~/ home-relative probe script piped to tail'   '~/x/foo.probe.sh | tail -5'
+run 2 'job: ${HOME}/ long-job run piped to tail'                   '${HOME}/bin/long-job run x -- y | tail -5'
+run 2 'job: $HOME/ nested long-job run piped to tail'              '$HOME/bin/long-job run x -- y | tail -5'
 # Accepted command-wide over-block (consistent with git/gh): substitution_spans_matching
 # scans raw_cmd command-wide, so a suite in $(...) arms the suite rule for an
 # unrelated truncated pipeline in another segment.
