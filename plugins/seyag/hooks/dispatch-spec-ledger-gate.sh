@@ -201,7 +201,9 @@ BAD_ROW=""
 flush_row() {
   [ "$IN_ROW" -eq 1 ] || return 0
   IN_ROW=0
-  grep -qE -- "$CITE_RE" <<<"$ROW_TEXT" 2>/dev/null
+  local cite_scan
+  cite_scan=$(sed -E 's/`(<[^`>]*>)+`//g' <<<"$ROW_TEXT")
+  grep -qE -- "$CITE_RE" <<<"$cite_scan" 2>/dev/null
   local rc=$?
   if [ "$rc" -eq 1 ]; then
     BAD_ROW="$ROW_OPENING"

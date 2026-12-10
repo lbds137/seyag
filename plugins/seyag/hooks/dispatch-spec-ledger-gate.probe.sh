@@ -230,6 +230,12 @@ run 2 "case 4e: extensionless slash path does not count as a citation" \
   "$FIXTURE" "-" "$HEADLINE_UNCITED" "1"
 assert_err_contains "case 4e: quotes extensionless-path row" "$ROW_NO_EXT"
 
+ROW_PLACEHOLDER_CITE='- premise whose only citation is a placeholder `<path>`'
+run 2 "case 4h: placeholder-only backticked path does not count as a citation" \
+  "$(agent_payload $'## Premise ledger\n'"$ROW_PLACEHOLDER_CITE" "worktree")" \
+  "$FIXTURE" "-" "$HEADLINE_UNCITED" "1"
+assert_err_contains "a placeholder-only backticked path is not a citation" "$ROW_PLACEHOLDER_CITE"
+
 # --- Case 4g: extensionless slash path WITH :LINE counts as a citation → 0 ----
 ROW_NO_EXT_LINE='- premise citing plugins/seyag/bin/brief-fields:208 without backticks'
 run 0 "case 4g: extensionless slash path with :LINE counts as a citation" \
