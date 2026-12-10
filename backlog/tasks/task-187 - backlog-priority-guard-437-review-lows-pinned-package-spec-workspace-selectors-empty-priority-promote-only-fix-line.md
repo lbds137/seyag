@@ -3,7 +3,7 @@ id: TASK-187
 title: >-
   backlog-priority-guard: #437 review lows (pinned package spec, workspace
   selectors, empty --priority, promote-only fix line)
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-25T23:35:00Z'
 labels:
