@@ -128,6 +128,10 @@ check 2 "question 'the command above is ready; run it?' still blocks" "$TMP/clea
   "the command above is ready; run it?" "[]" "" \
   'ASK POINTS OUTSIDE ITSELF — blocked' '\("the command above"\)'
 
+# 4c. an option prompt offering options "listed below" -> pass
+check 0 "option prompt that says listed below is not a pointer" "$TMP/clean.jsonl" \
+  "Which mode should we use? The options are listed below."
+
 # 5. readable earlier-message `!` line not in the ask -> block once, then identical retry passes
 CMD="gh pr merge 12 --rebase"
 mktx "$TMP/cmd.jsonl" "When ready, run: ! $CMD"

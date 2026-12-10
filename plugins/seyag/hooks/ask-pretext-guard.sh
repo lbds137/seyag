@@ -86,7 +86,7 @@ POINTER_RE = re.compile(
     r"|in\s+my\s+(?:last\s+|previous\s+|earlier\s+|prior\s+)?(?:message|reply|response|turn|note|text)"
     r"|(?:previous|earlier|prior|last)\s+message"
     r"|see\s+below"
-    r"|(?:shown|listed)\s+below"
+    r"|shown\s+below"
     r"|as\s+I\s+(?:said|mentioned|noted|wrote|explained|described)"
     r"|scroll\s+up)\b",
     re.IGNORECASE,
