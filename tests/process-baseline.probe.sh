@@ -15,6 +15,10 @@ echo "=== process-baseline probe ==="
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
+# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+mkdir -p "$T/xdg" "$T/home"
+export XDG_CONFIG_HOME="$T/xdg" HOME="$T/home"
+unset CLAUDE_PROJECT_DIR SYG_CONFIG
 
 WORKFLOW_GOOD='name: review
 on: pull_request
@@ -796,6 +800,46 @@ reason = "not adopted here"
 EOF
 expect "watch entered with a ./ prefix matches a plain exemption path" 0 "clean" \
   env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-wdot.toml" SYG_PROCESS_EXEMPTIONS="$T/ex-wdot.toml" "$PB" --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 52. An inline # comment tail on a needs line does not satisfy the requirement.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    needs: build  # TODO add claude-review
+    if: contains(needs.build.outputs.verdict, 'VERDICT: PASS')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "needs naming only build with claude-review in a comment does not qualify (drift)" 1 "does not need claude-review" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 53. A real dependency beside an inline comment tail still qualifies.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    needs: claude-review  # gate
+    if: contains(needs.claude-review.outputs.verdict, 'VERDICT: PASS')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "needs claude-review with an inline comment tail qualifies" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
 
 if [ "$FAILURES" -eq 0 ]; then
   echo "=== process-baseline probe: all passed ==="
