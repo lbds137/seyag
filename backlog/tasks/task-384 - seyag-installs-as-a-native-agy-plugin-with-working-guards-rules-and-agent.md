@@ -3,7 +3,9 @@ id: TASK-384
 title: >-
   seyag installs as a native agy (Antigravity) plugin with working guards,
   rules and agent
-status: In Progress
+status: To Do
+blocked_on:
+  - owner:"owner: agy login in an isolated scratch HOME, needed for AC #6 end-to-end verification"
 assignee: []
 created_date: '2026-12-09 01:35'
 labels:
