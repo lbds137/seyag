@@ -104,6 +104,15 @@ GH_SPECS = {
             "-p", "--project", "-r", "--reviewer", "--attach", "--recover",
         )),
     ),
+    ("pr", "new"): (
+        frozenset(("b", "t")),
+        frozenset(("--body", "--title")),
+        frozenset((
+            "-R", "--repo", "-F", "--body-file", "-B", "--base", "-H", "--head",
+            "-T", "--template", "-a", "--assignee", "-l", "--label", "-m", "--milestone",
+            "-p", "--project", "-r", "--reviewer", "--attach", "--recover",
+        )),
+    ),
     ("pr", "edit"): (
         frozenset(("b", "t")),
         frozenset(("--body", "--title")),
@@ -145,6 +154,15 @@ GH_SPECS = {
             "--blocked-by", "--blocking", "--parent", "--recover", "--type",
         )),
     ),
+    ("issue", "new"): (
+        frozenset(("b", "t")),
+        frozenset(("--body", "--title")),
+        frozenset((
+            "-R", "--repo", "-F", "--body-file", "-T", "--template", "-a", "--assignee",
+            "-l", "--label", "-m", "--milestone", "-p", "--project", "--attach",
+            "--blocked-by", "--blocking", "--parent", "--recover", "--type",
+        )),
+    ),
     ("issue", "edit"): (
         frozenset(("b", "t")),
         frozenset(("--body", "--title")),
@@ -167,6 +185,14 @@ GH_SPECS = {
         frozenset(("-R", "--repo", "--duplicate-of", "-r", "--reason")),
     ),
     ("release", "create"): (
+        frozenset(("n", "t")),
+        frozenset(("--notes", "--title")),
+        frozenset((
+            "-R", "--repo", "-F", "--notes-file", "--discussion-category",
+            "--notes-start-tag", "--target",
+        )),
+    ),
+    ("release", "new"): (
         frozenset(("n", "t")),
         frozenset(("--notes", "--title")),
         frozenset((
