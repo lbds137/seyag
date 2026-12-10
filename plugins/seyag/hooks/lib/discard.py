@@ -12,9 +12,21 @@ result: one reason line on stdout, the first hit only.
 Excused (nothing printed):
   - the effective dir's git common dir lies under a temp root (the common dir
     decides: a linked worktree under /tmp of a repo elsewhere is not excused);
-  - the delegation step-0 heal: `reset --hard` in a linked worktree whose
-    branch matches `SYG_WORKTREE_BRANCH_RE` (default `^worktree-agent-`) and
-    whose `git status --porcelain` is empty;
+  - the delegation step-0 heal: `reset --hard` (only that form) in a linked
+    worktree whose branch matches `SYG_WORKTREE_BRANCH_RE` (default
+    `^worktree-agent-`) and whose `git status --porcelain` is empty; or, when
+    the raw command carries the delegation skill's shipped step-0 literal
+    `WT=<abs path>` assignment, the same conditions checked at the WT path
+    (fail closed: a non-literal value, a second distinct WT value, a different
+    repo, a dirty tree, a wrong branch or a failing git call keeps the ask —
+    the block's own identity checks still protect execution);
+  - a path-scoped `checkout <ref> -- <paths>` or `restore` whose every path
+    word is a literal (no `$`, backtick, glob or quote) and whose
+    `git status --porcelain -- <paths>` is empty at hook time (nothing
+    staged, unstaged or untracked under the paths). A dirty named path, a
+    directory pathspec holding one, a variable path word, a
+    `--pathspec-from-file` form or a failing git call keeps the ask;
+    branch-moving and single-positional forms are untouched;
   - an effective dir that is not a git repo. An unresolvable `cd`/`-C` target
     (or an unknown shell state) is judged in the payload cwd's repo instead.
 
@@ -54,6 +66,9 @@ from shell_state import (
 DEFAULT_BRANCH_RE = "^worktree-agent-"
 LABEL_MAX = 160
 _INFO = {}  # per process: several worlds may ask for the same dir
+
+# A literal word: no variable, command substitution, glob or quote character.
+_LITERAL_BAD = re.compile(r"[$`*?\[\"']")
 
 
 class Context:
@@ -242,6 +257,78 @@ def step0_heal(form, eff_dir, info):
     return status is not None and status == ""
 
 
+def _wt_literal(raw):
+    """The literal absolute path of the skill's `WT=<path>` step-0 assignment in
+    the raw command text, or None when there is none (or refuse the allowance:
+    an unterminated quote, a double-quoted value, more than one distinct WT
+    value, a relative path, or a non-literal value)."""
+    vals = set()
+    for m in re.finditer(r"(?:^|[\s;&|()])WT=(.*)", raw):
+        v = m.group(1)
+        if v.startswith("'"):
+            end = v.find("'", 1)
+            if end <= 0:
+                return None
+            vals.add(v[1:end])
+        elif v.startswith('"'):
+            return None
+        else:
+            vals.add(re.split(r"[\s;&|()<>]", v, 1)[0])
+    if len(vals) != 1:
+        return None
+    wt = vals.pop()
+    if not wt.startswith("/") or _LITERAL_BAD.search(wt):
+        return None
+    return wt
+
+
+def wt_literal_allowance(raw, form, info):
+    """True when the raw command carries the delegation skill's shipped step-0
+    literal `WT=<abs path>` assignment naming a clean linked worktree on an
+    agent branch of the repo being judged: the block's own identity checks
+    (`pwd -P` == the WT realpath, the base-differs chain) still protect
+    execution, so the owner prompt for the sanctioned shape is dropped."""
+    if form != "reset-hard" or not raw:
+        return False
+    wt = _wt_literal(raw)
+    if wt is None:
+        return False
+    wt_info = git_info(wt)
+    if wt_info is None:
+        return False
+    if os.path.realpath(wt_info[1]) != os.path.realpath(info[1]):
+        return False
+    return step0_heal("reset-hard", wt, wt_info)
+
+
+def _paths_of(form, rest):
+    """The pathspec words of a path-scoped `checkout`/`restore`, or None when
+    the form has no literal path words to check (`--`-less checkout positionals
+    may name a branch, and `--pathspec-from-file` names no words here)."""
+    if any(w.startswith("--pathspec-from-file") for w in rest):
+        return None
+    if form == "checkout":
+        _, _, after = _split_flags(rest, ("--orphan", "--conflict", "--pathspec-from-file"), "bB")
+        return after or None
+    if form == "restore":
+        _, positional, after = _split_flags(rest, ("--source", "--pathspec-from-file"), "s")
+        return (positional + after) or None
+    return None
+
+
+def paths_clean(eff_dir, rest, form):
+    """True when every literal path word of a path-scoped checkout/restore is
+    clean against HEAD and the index at hook time (empty porcelain). A
+    non-literal path word or a failing git call is not clean (fail closed)."""
+    paths = _paths_of(form, rest)
+    if paths is None:
+        return False
+    if any(_LITERAL_BAD.search(w) for w in paths):
+        return False
+    status = _git_out(eff_dir, "status", "--porcelain", "--", *paths)
+    return status is not None and status == ""
+
+
 def _single_is_path(eff_dir, word):
     """True when the lone checkout word names an existing path that is not a commit."""
     if "$" in word or "`" in word:
@@ -251,8 +338,10 @@ def _single_is_path(eff_dir, word):
     return _git_out(eff_dir, "rev-parse", "--verify", "--quiet", word + "^{commit}") is None
 
 
-def judge_git(unwrapped, state, payload_cwd, session_id):
-    """The reason text for a hit, else None."""
+def judge_git(unwrapped, state, payload_cwd, session_id, raw=""):
+    """The reason text for a hit, else None. `raw` is the full command text the
+    walk reached this git occurrence in (the step-0 WT-literal allowance scans
+    it; the judged words alone cannot carry the block's `WT=` assignment)."""
     args = strip_redirections(unwrapped[1:])
     base = payload_cwd if state.unknown else state.cwd
     eff_dir, subcmd, rest = commit_diff.parse_git(args, base)
@@ -272,6 +361,10 @@ def judge_git(unwrapped, state, payload_cwd, session_id):
     if under_temp(info[1], session_id):
         return None
     if step0_heal(form, eff_dir, info):
+        return None
+    if wt_literal_allowance(raw, form, info):
+        return None
+    if paths_clean(eff_dir, rest, form):
         return None
     words = " ".join(["git"] + args)
     if len(words) > LABEL_MAX:
@@ -312,7 +405,7 @@ def _main():
                 return
         else:
             ctx.judged.add(wkey)
-        reason = judge_git(unwrapped, state, payload_cwd, session_id)
+        reason = judge_git(unwrapped, state, payload_cwd, session_id, cmd)
         if reason is not None:
             print(reason)
             sys.exit(0)

@@ -41,6 +41,10 @@ git -C "$REPO" branch d
 "${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-dirty "$WT_DIRTY" >/dev/null 2>&1
 "${GIT[@]}" -C "$REPO" worktree add -q -b wt-plain "$WT_PLAIN" >/dev/null 2>&1
 echo untracked > "$WT_DIRTY/new-file"
+echo unstaged >> "$WT_DIRTY/f"
+echo staged > "$WT_DIRTY/staged-f"
+git -C "$WT_DIRTY" add staged-f
+echo dirmod >> "$WT_DIRTY/d/g"
 for d in "$REPO" "$WT_AGENT" "$WT_DIRTY" "$WT_PLAIN"; do
   [ -d "$d" ] || { echo "FAIL [setup]: missing fixture $d"; exit 1; }
 done
@@ -111,15 +115,22 @@ pass "bare reset passes"            "$REPO" "git reset"
 pass "reset pathspec passes"        "$REPO" "git reset HEAD -- f"
 
 # --- restore ---
-ask  "restore f"                    "$REPO" "git restore f"
-ask  "restore --worktree f"         "$REPO" "git restore --worktree f"
-ask  "restore -SW f"                "$REPO" "git restore -SW f"
-ask  "restore --staged --worktree f" "$REPO" "git restore --staged --worktree f"
-ask  "restore --source=HEAD~1 f"    "$REPO" "git restore --source=HEAD~1 f"
+# Path-scoped restore of a clean path is a no-op: it passes silently. A dirty,
+# staged or untracked named path still asks.
+pass "restore f (clean path passes silently)" "$REPO" "git restore f"
+pass "restore --worktree f (clean path passes silently)" "$REPO" "git restore --worktree f"
+pass "restore -SW f (clean path passes silently)" "$REPO" "git restore -SW f"
+pass "restore --staged --worktree f (clean path passes silently)" "$REPO" "git restore --staged --worktree f"
+pass "restore --source=HEAD~1 f (clean path passes silently)" "$REPO" "git restore --source=HEAD~1 f"
+pass "restore --source=HEAD~1 -- f (clean path passes silently)" "$REPO" "git restore --source=HEAD~1 -- f"
 pass "restore --staged f passes"    "$REPO" "git restore --staged f"
 pass "restore -S f passes"          "$REPO" "git restore -S f"
-ask  "restore -sStash~1 f asks"     "$REPO" "git restore -sStash~1 f"
+ask  "restore -sStash~1 a dirty path asks" "$WT_DIRTY" "git restore -sStash~1 f"
 pass "restore -S -sHEAD f passes"   "$REPO" "git restore -S -sHEAD f"
+ask  "restore a dirty path asks"    "$WT_DIRTY" "git restore f"
+ask  "restore --staged --worktree a staged path asks" "$WT_DIRTY" "git restore --staged --worktree staged-f"
+ask  "restore an untracked path asks" "$WT_DIRTY" "git restore new-file"
+ask  "restore \$P (variable path) asks" "$REPO" "git restore \$P"
 
 # --- clean ---
 ask  "clean -fd"                    "$REPO" "git clean -fd"
@@ -131,8 +142,19 @@ ask  "clean -fdx -enode_modules asks" "$REPO" "git clean -fdx -enode_modules"
 ask  "clean -fd -e notes asks"      "$REPO" "git clean -fd -e notes"
 
 # --- checkout ---
-ask  "checkout -- f"                "$REPO" "git checkout -- f"
-ask  "checkout HEAD -- f"           "$REPO" "git checkout HEAD -- f"
+# Path-scoped checkout (after `--`) of a clean path or a clean directory is a
+# no-op: it passes silently. A dirty, staged or untracked named path, a
+# directory holding one dirty file, a variable path word and the branch-moving
+# forms keep the ask.
+pass "checkout <sha> -- a clean path passes silently" "$REPO" "git checkout $(git -C "$REPO" rev-parse HEAD) -- f"
+pass "checkout -- f (clean path passes silently)" "$REPO" "git checkout -- f"
+pass "checkout HEAD -- f (clean path passes silently)" "$REPO" "git checkout HEAD -- f"
+pass "checkout HEAD -- d (clean dir passes silently)" "$REPO" "git checkout HEAD -- d"
+ask  "checkout HEAD -- an unstaged path asks" "$WT_DIRTY" "git checkout HEAD -- f"
+ask  "checkout HEAD -- a staged path asks" "$WT_DIRTY" "git checkout HEAD -- staged-f"
+ask  "checkout HEAD -- an untracked path asks" "$WT_DIRTY" "git checkout HEAD -- new-file"
+ask  "checkout HEAD -- a dir holding one dirty file asks" "$WT_DIRTY" "git checkout HEAD -- d"
+ask  "checkout <sha> -- \$P (variable path) asks" "$REPO" "git checkout $(git -C "$REPO" rev-parse HEAD) -- \$P"
 ask  "checkout ."                   "$REPO" "git checkout ."
 ask  "checkout :/"                  "$REPO" "git checkout :/"
 ask  "checkout -f main"             "$REPO" "git checkout -f main"
@@ -169,13 +191,13 @@ pass "git status passes"            "$REPO" "git status"
 pass "no git word at all passes"    "$REPO" "ls restore"
 
 # --- command shapes: -C, cd, chains ---
-ask  "git -C repo restore f"        "$NOGIT" "git -C $REPO restore f"
+ask  "git -C repo restore a dirty path" "$NOGIT" "git -C $WT_DIRTY restore f"
 ask  "cd repo && clean -xdf"        "$NOGIT" "cd $REPO && git clean -xdf"
 ask  "chain: status then reset"     "$REPO" "git status && git reset --hard HEAD~1"
 ask  "git -c opt reset --hard"      "$REPO" "git -c core.x=y reset --hard"
 pass "destructive in a non-repo passes" "$NOGIT" "git clean -fd"
 pass "unresolvable cd from a non-repo payload cwd passes" "$NOGIT" "cd \$NOPE_UNSET/x && git reset --hard"
-ask  "unresolvable cd is judged in the payload cwd repo" "$REPO" "cd \$NOPE_UNSET/x && git checkout -- f"
+ask  "unresolvable cd is judged in the payload cwd repo" "$WT_DIRTY" "cd \$NOPE_UNSET/x && git checkout -- f"
 ask  "cd \$(git rev-parse --show-toplevel) && clean -fdx" "$REPO" "cd \"\$(git rev-parse --show-toplevel)\" && git clean -fdx"
 ask  "git -C \$(toplevel) reset --hard" "$REPO" "git -C \"\$(git rev-parse --show-toplevel)\" reset --hard"
 
@@ -191,9 +213,12 @@ else
 fi
 count=$((count + 1))
 long=$(printf 'x%.0s' $(seq 1 300))
-run_hook "$REPO" "git restore $long"
+# a non-literal path word keeps the ask, so the reason is produced at all
+# (a literal clean path passes silently now)
+run_hook "$REPO" "git restore \$P $long"
 reason=$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$LAST_OUT" 2>/dev/null)
-if [[ "$reason" != *"$long"* ]] && [[ "$reason" == *"git restore xxxx"* ]]; then
+needle='git restore $P xxxx'
+if [[ "$reason" != *"$long"* ]] && [[ "$reason" == *"$needle"* ]]; then
   echo "ok   [reason truncates the git words]"
 else
   echo "FAIL [reason truncation]: ${reason:0:300}"
@@ -218,7 +243,7 @@ pass "heal: clean linked worktree-agent-x tree, reset --hard <sha>" "$WT_AGENT" 
 pass "heal: via git -C from another dir" "$NOGIT" "git -C $WT_AGENT reset --hard HEAD"
 ask  "heal does not cover --merge" "$WT_AGENT" "git reset --merge"
 ask  "heal does not cover clean"   "$WT_AGENT" "git clean -fd"
-ask  "heal does not cover restore" "$WT_AGENT" "git restore f"
+ask  "restore a dirty directory path asks" "$WT_DIRTY" "git restore d"
 ask  "same reset asks on a dirty linked agent tree" "$WT_DIRTY" "git reset --hard HEAD"
 ask  "same reset asks on a linked tree on a non-agent branch" "$WT_PLAIN" "git reset --hard HEAD"
 ask  "same reset asks on the main tree" "$REPO" "git reset --hard HEAD"
@@ -228,6 +253,48 @@ ask  "custom SYG_WORKTREE_BRANCH_RE: worktree-agent- no longer matches" "$WT_AGE
 HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE= 'SYG_WORKTREE_BRANCH_RE=(')
 ask  "invalid SYG_WORKTREE_BRANCH_RE matches nothing" "$WT_AGENT" "git reset --hard HEAD"
 HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE=)
+
+# --- the delegation skill's shipped step-0 block, judged from a payload cwd
+# --- that is NOT the worktree (the live false-positive shape: a headless
+# --- worker launches in the main checkout and runs the block verbatim).
+# --- The block is the SKILL.md text verbatim; its comments carry no
+# --- apostrophe, because an odd quote anywhere in the raw command makes the
+# --- guard fail open (unjudged silent pass) before the judge runs. ---
+REQ_SHA=$(git -C "$REPO" rev-parse HEAD)
+read -r -d '' SKILL_BLOCK <<'BLOCK'
+REQ=__REQ__   # <subject>
+WT='__WT__'   # the unit worktree path, filled whenever the dispatcher knows it; empty for a harness-cut isolation tree
+if [ -n "$WT" ]; then
+  case "$WT" in /*) ;; *) echo "STOP: WT must be an absolute path (got: $WT)"; exit 1 ;; esac
+  WT_REAL=$(cd "$WT" 2>/dev/null && pwd -P) || WT_REAL=
+  { [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; } || { echo "STOP: not in the unit worktree ($WT) - a missing or mismatched worktree is STOP-and-report, never git worktree add"; exit 1; }
+else
+  gd=$(cd "$(git rev-parse --git-dir 2>/dev/null)" 2>/dev/null && pwd -P) || gd=
+  gcd=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || gcd=
+  [ -n "$gd" ] && [ -n "$gcd" ] && [ "$gd" != "$gcd" ] || { echo 'STOP: not in a linked worktree - isolation was lost; stop and report'; exit 1; }
+fi
+head_sha=$(git rev-parse HEAD 2>/dev/null) || { echo 'STOP: git rev-parse HEAD failed (not a git repository, or an unborn/corrupt HEAD) - STOP-and-report'; exit 1; }
+if [ "$head_sha" != "$(git rev-parse --verify -q "$REQ^{commit}")" ]; then
+  git cat-file -e "$REQ^{commit}" 2>/dev/null \
+    && st_out=$(git status --porcelain 2>/dev/null) && [ -z "$st_out" ] \
+    && case "$(git branch --show-current)" in worktree-agent-*) true ;; *) false ;; esac \
+    && log_out=$(git log --oneline "$REQ..HEAD" 2>/dev/null) && [ -z "$log_out" ] \
+    && git reset --hard "$REQ" \
+    || { echo 'STOP: base differs and a self-heal condition fails'; exit 1; }
+fi
+git log -1 --format='%h %s'
+BLOCK
+
+skill_cmd() {  # the block with REQ and its WT value filled
+  local blk=${SKILL_BLOCK//'__REQ__'/$REQ_SHA}
+  printf '%s' "${blk//'__WT__'/$1}"
+}
+
+pass "skill step-0 block verbatim, clean linked agent worktree, payload cwd is the main repo" "$REPO" "$(skill_cmd "$WT_AGENT")"
+ask  "skill step-0 block with a dirty WT tree" "$REPO" "$(skill_cmd "$WT_DIRTY")"
+ask  "skill step-0 block with a wrong-branch WT tree" "$REPO" "$(skill_cmd "$WT_PLAIN")"
+ask  "skill step-0 block with WT naming the main tree (not linked)" "$REPO" "$(skill_cmd "$REPO")"
+ask  "skill step-0 block with a variable in the WT value" "$REPO" "$(skill_cmd '$VARPATH')"
 
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
@@ -257,7 +324,8 @@ if [ -z "$out" ]; then echo "ok   [SYG_DISABLE=discard via run.sh is silent]"; e
 
 # --- the fixture repo is untouched: nothing destructive ever ran ---
 count=$((count + 1))
-if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 1 ]; then
+if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 1 ] \
+   && [ -n "$(git -C "$WT_DIRTY" status --porcelain)" ]; then
   echo "ok   [fixtures untouched]"
 else
   echo "FAIL [fixtures untouched]: the probe changed a fixture"
