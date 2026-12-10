@@ -22,6 +22,8 @@ Fix: for path-scoped checkout and restore, pass silently when every named path i
 
 Addendum (Deck 12-10, same day): for the dirty case, consider replacing the owner ask with a block that names the safe route: commit or snapshot the named paths first, then retry. The session can follow that by itself, so the owner never sees a prompt. That is stricter, not looser. Keep the ask only for forms with no mechanical safe route. Then apply the same audit to every guard that asks rather than blocks, and list which ones could switch.
 
+False positive observed 12-10 14:04 (Machloket Server, relayed by Deck): a sanctioned delegation step-0 self-heal was stopped. The guard's step-0 allowance (its doc comment names "the delegation step-0 heal") did not match the delegation skill's shipped step-0 text — `git reset --hard "$REQ"` inside the `&&` chain — so the documented allowance and the recognized shape had drifted apart. Fold in: pin the allowance to the skill's exact shipped shape and probe it.
+
 Tests, both directions: a clean path passes; a dirty, staged or untracked path still gates; a directory pathspec containing one dirty file gates.
 
 Keep the PR body generic (public repo).
@@ -36,4 +38,5 @@ Keep the PR body generic (public repo).
 - [ ] #5 The ask-to-block audit exists: every ask-shaped guard listed with could-switch-to-block or must-stay-ask and the reason
 - [ ] #6 Probes pin each behavior, red-first
 - [ ] #7 PR body generic (no private names, paths or machine-only tools)
+- [ ] #8 the step-0 allowance matches the delegation skill's shipped step-0 block — the `git reset --hard "$REQ"` form inside the `&&` chain — and the probe's positive controls include that exact skill-text command passing silently; the guard's doc comment and the skill text stay in lockstep (one names the other's shape)
 <!-- AC:END -->
