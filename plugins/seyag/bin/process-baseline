@@ -19,9 +19,12 @@ Baseline TOML:
              automerge_job = "name"     the workflow file must carry a job named name that
                                         needs claude-review and gates on "VERDICT: PASS".
                                         A job whose if: line is exactly the dependabot
-                                        actor equality (optionally wrapped in ${{ }},
-                                        optionally joined by plain && conjuncts that
-                                        contain no | and no !) passes (no review path);
+                                        actor equality (optionally wrapped in a
+                                        complete ${{ }} — the wrapper never mixes
+                                        with literal text on the line, and a
+                                        half wrapper disqualifies — optionally
+                                        joined by plain && conjuncts that contain
+                                        no |, !, $, { or }) passes (no review path);
                                         anything else on that line disqualifies. A
                                         multi-line if (the folded if: >- form) never
                                         matches the carve-out and falls through to the
@@ -47,7 +50,8 @@ not a regular file still reports drift (its exemption warns as stale beside it).
 
 Each item, watch or exemption entry is an array-of-tables entry (TOML's doubled-bracket table
 syntax). A single (non-doubled) table in a section is a config error: each section must be a
-list of entries.
+list of entries. Item, watch and exemption paths are normalized (os.path.normpath) before
+any comparison; the path "." cannot name a file and is a config error in every section.
 
 Repos come from repeatable --repo DIR or --repos-file FILE (one directory per line; blank lines
 and lines starting with # are skipped). A repo is named by its directory basename. Relative
@@ -180,6 +184,10 @@ def parse_baseline(data, base_dir, errors):
         if not valid_rel(path):
             errors.append(f"baseline: [item] #{number} needs a relative path inside the repo")
             continue
+        path = os.path.normpath(path)
+        if path == ".":
+            errors.append(f'baseline: [item] #{number}: the path "." cannot name a file')
+            continue
         required = raw.get("required", True)
         if not isinstance(required, bool):
             errors.append(f"baseline: [item] {path}: required must be true or false")
@@ -218,6 +226,10 @@ def parse_baseline(data, base_dir, errors):
         if not valid_rel(path):
             errors.append(f"baseline: [watch] #{number} needs a relative path inside the repo")
             continue
+        path = os.path.normpath(path)
+        if path == ".":
+            errors.append(f'baseline: [watch] #{number}: the path "." cannot name a file')
+            continue
         watches.append(path)
     return items, watches
 
@@ -234,6 +246,10 @@ def parse_exemptions(data, errors):
             continue
         if not valid_rel(path):
             errors.append(f"exemptions: [exemption] #{number} ({repo}) needs a relative path")
+            continue
+        path = os.path.normpath(path)
+        if path == ".":
+            errors.append(f'exemptions: [exemption] #{number} ({repo}): the path "." cannot name a file')
             continue
         if not isinstance(reason, str) or not reason.strip():
             errors.append(f"exemptions: [exemption] {repo} {path}: a non-empty reason is required")
@@ -268,17 +284,23 @@ def automerge_problems(text, job):
         block.append(line)
     block_text = "\n".join(block)
     # The dependabot carve-out: only an if: line that fully matches the whitelist —
-    # the dependabot-actor equality alone (optionally wrapped in ${{ }}), or that
-    # equality joined by plain && conjuncts containing no | and no ! — passes
-    # without the VERDICT: PASS gate. Chained comparisons and negations of any
-    # form fail the whitelist. Comments and step names never qualify.
+    # the dependabot-actor equality alone, or that equality joined by plain &&
+    # conjuncts containing no |, !, $, { or } — passes without the VERDICT: PASS
+    # gate. The expression wrapper must be complete: ${{ }} never mixes with
+    # literal text on the line (a mixed or half-wrapped line is a string template,
+    # truthy for every actor). Chained comparisons and negations of any form fail
+    # the whitelist. Comments and step names never qualify.
     if_line = next((line for line in block if re.match(r"^ {4}if:", line)), "")
+    whitelist = re.fullmatch(
+        r"\s*if:\s*(\$\{\{\s*)?github\.actor == ['\"]dependabot\[bot\]['\"]"
+        r"(\s*&&\s*[^|!${}]+)?(\s*\}\})?\s*",
+        if_line,
+    )
     if (
-        re.fullmatch(
-            r"\s*if:\s*(\$\{\{\s*)?github\.actor == ['\"]dependabot\[bot\]['\"]"
-            r"(\s*&&\s*[^|!]+)?(\s*\}\})?\s*",
-            if_line,
-        )
+        whitelist
+        # Group 1 (opening ${{) and group 3 (closing }}) must both be present or
+        # both absent: a half wrapper is literal text, not an expression.
+        and bool(whitelist.group(1)) == bool(whitelist.group(3))
         and "VERDICT: PASS" not in block_text
     ):
         return []

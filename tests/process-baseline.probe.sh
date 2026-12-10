@@ -646,6 +646,157 @@ expect "two --repo entries for one directory are a config error (exit 2)" 2 "sha
 expect "a trailing slash on --repo is clean" 0 "clean" \
   pbrun --repo "$T/alpha-repo/" --repo "$T/beta-repo"
 
+# 43. A ${{ }} wrapper mixed with literal text after it is a string template
+# (truthy for every actor): the carve-out does not qualify.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: ${{ github.actor == 'dependabot[bot]' && true }} && true
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "wrapped equality with literal text after the wrapper does not qualify (drift)" 1 "does not gate on VERDICT: PASS" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 44. Literal conjunct text carrying its own ${{ }} does not qualify.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: github.actor == 'dependabot[bot]' && ${{ true }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "conjunct holding a second wrapper does not qualify (drift)" 1 "does not gate on VERDICT: PASS" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 45. A conjunct followed by a stray }} and a chained comparison does not qualify.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: github.actor == 'dependabot[bot]' && x }} == false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "conjunct with a stray }} and chained comparison does not qualify (drift)" 1 "does not gate on VERDICT: PASS" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 46. A bare half-wrapper (closing }} with no opening ${{) does not qualify.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: github.actor == 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "bare half-wrapper does not qualify (drift)" 1 "does not gate on VERDICT: PASS" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 47. A complete ${{ }} wrapper around the equality alone still qualifies.
+cat >"$WF" <<'EOF'
+name: review
+on: pull_request
+jobs:
+  claude-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo review
+  automerge:
+    if: ${{ github.actor == 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo merge
+EOF
+expect "complete wrapper around the equality alone qualifies" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+cp "$T/wf-good.yml" "$WF"
+
+# 48. Paths compare in normalized form: an exemption naming a/b matches an item
+# entered as ./a/b.
+cat >"$T/baseline-norm.toml" <<'EOF'
+[[item]]
+path = "./.claude/cloud/suite.md"
+EOF
+cat >"$T/ex-norm.toml" <<'EOF'
+[[exemption]]
+repo = "beta-repo"
+path = ".claude/cloud/suite.md"
+reason = "no suite yet"
+EOF
+rm "$T/beta-repo/.claude/cloud/suite.md"
+expect "exemption path matches a differently spelled item path" 0 "clean" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-norm.toml" SYG_PROCESS_EXEMPTIONS="$T/ex-norm.toml" "$PB" --repo "$T/alpha-repo" --repo "$T/beta-repo"
+echo "suite" >"$T/beta-repo/.claude/cloud/suite.md"
+
+# 49. The path "." cannot name a file item: a config error, not a per-repo drift.
+cat >"$T/baseline-dot.toml" <<'EOF'
+[[item]]
+path = "."
+EOF
+expect "the path . is a config error (exit 2)" 2 "cannot name a file" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-dot.toml" "$PB" --repo "$T/alpha-repo"
+
+# 50. The exemption loop normalizes too: an exemption entered as ./a/b matches an
+# item entered plain (case 48's spelling moved to the exemption side).
+cat >"$T/ex-norm2.toml" <<'EOF'
+[[exemption]]
+repo = "beta-repo"
+path = "./.claude/cloud/suite.md"
+reason = "no suite yet"
+EOF
+rm "$T/beta-repo/.claude/cloud/suite.md"
+EXFILE="$T/ex-norm2.toml" expect "exemption entered with a ./ prefix matches a plain item path" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+echo "suite" >"$T/beta-repo/.claude/cloud/suite.md"
+
+# 51. The watch loop normalizes too: a watch entered as ./p matches an exemption
+# entered plain (case 7's shape, spelling moved to the watch side).
+mkdir -p "$T/alpha-repo/docs"
+echo x >"$T/alpha-repo/docs/only-alpha.md"
+cat >"$T/baseline-wdot.toml" <<'EOF'
+[[watch]]
+path = "./docs/only-alpha.md"
+EOF
+cat >"$T/ex-wdot.toml" <<'EOF'
+[[exemption]]
+repo = "beta-repo"
+path = "docs/only-alpha.md"
+reason = "not adopted here"
+EOF
+expect "watch entered with a ./ prefix matches a plain exemption path" 0 "clean" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-wdot.toml" SYG_PROCESS_EXEMPTIONS="$T/ex-wdot.toml" "$PB" --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
 if [ "$FAILURES" -eq 0 ]; then
   echo "=== process-baseline probe: all passed ==="
   exit 0
