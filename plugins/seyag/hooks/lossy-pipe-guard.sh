@@ -653,7 +653,7 @@ SUITE_RUNNER = (
 # Runners that answer --help/-h/--version without running tests. A `.probe.sh`
 # script mostly ignores its arguments, so it is a suite target but not one of these.
 _SUITE_FLAG_RUNNERS = (
-    r"(?:[A-Za-z0-9._/-]+/)?(?:run-probes(?:\.sh)?|pytest|vitest|jest)"
+    r"(?:(?:[A-Za-z0-9._/-]+|~|\$HOME|\$\{HOME\})/)?(?:run-probes(?:\.sh)?|pytest|vitest|jest)"
     r"|cargo\s+test"
     r"|go\s+test"
 )
@@ -697,7 +697,7 @@ if _job_words:
         _job_names.add(_job_alias)
 JOB_TARGET = re.compile(
     r"(?i)(?:^|[;&|\n(])\s*(?:" + SUITE_RUNNER + r"\s+)*"
-    r"(?<![-\w])(?:[A-Za-z0-9._/-]+/)?(?:"
+    r"(?<![-\w])(?:(?:[A-Za-z0-9._/-]+|~|\$HOME|\$\{HOME\})/)?(?:"
     + "|".join(re.escape(n) for n in sorted(_job_names))
     + r")\s+run(?![-\w])"
 )
