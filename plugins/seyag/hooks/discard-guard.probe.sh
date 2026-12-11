@@ -166,6 +166,12 @@ pass() {
 # --- reset ---
 ask  "reset --hard"                 "$REPO" "git reset --hard"
 ask  "reset --hard HEAD~1"          "$REPO" "git reset --hard HEAD~1"
+
+# >64 KiB command: the judge's fd 3 is fed from a temp file (a pipe would block
+# past the 64 KiB buffer once the judge reads it at import); the ask verdict
+# survives any command size.
+BIGPAD=$(printf 'x%.0s' $(seq 1 73623))
+ask  "73 KB command still asks"     "$REPO" "$BIGPAD; git reset --hard HEAD~1"
 ask  "reset --merge"                "$REPO" "git reset --merge"
 pass "reset --soft passes"          "$REPO" "git reset --soft HEAD~1"
 pass "reset --mixed passes"         "$REPO" "git reset --mixed HEAD~1"

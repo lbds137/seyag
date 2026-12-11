@@ -469,7 +469,7 @@ fi
 # The payload goes to jq on stdin from the printf builtin (a Write payload can
 # exceed the per-argument limit). The hook name is the word after `hooks/run.sh"`,
 # the parse tests/hook-wiring.probe.sh uses; that probe pins that they agree.
-HAVE_TOOL=0 TOOL="" HAS_SELF_EVENT=0 MATCHERS=() NAMES=() ONFAIL=() TOS=()
+HAVE_TOOL=0 TOOL="" HAS_SELF_EVENT=0 MATCHERS=() NAMES=() ONFAIL=() TOS=() RUNNERS=()
 if ! SEL=$(jq -rRs --arg ev "$EVENT" --slurpfile hj "$MANIFEST" '
   ((try fromjson catch null) as $p
    | if ($p | type) == "object" and ($p.tool_name | type) == "string"
@@ -484,7 +484,8 @@ if ! SEL=$(jq -rRs --arg ev "$EVENT" --slurpfile hj "$MANIFEST" '
    | select($n != "" and ($n | startswith("--") | not))
    | (if .onFailure == "block" then "1" else "0" end) as $fc
    | (if (.timeout | type) == "number" and .timeout > 0 and .timeout <= 86400 and (.timeout | floor) == .timeout then (.timeout | floor | tostring) else "0" end) as $to
-   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc)) TOS+=(\($to))")' <<<"$PAYLOAD" 2>/dev/null); then
+   | (if .runner == "python" then "python" else "" end) as $rn
+   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc)) TOS+=(\($to)) RUNNERS+=(\($rn))")' <<<"$PAYLOAD" 2>/dev/null); then
   if [ "$MANIFEST" = "$DIR/events.json" ]; then
     syg_manifest_fail "run.sh: events.json unparsable; event mode ran nothing"
   fi
@@ -517,16 +518,17 @@ syg_matches() {
   [[ $TOOL =~ $m ]]
 }
 
-SELECTED=() SELECTED_FC=() SELECTED_TO=()
+SELECTED=() SELECTED_FC=() SELECTED_TO=() SELECTED_RN=()
 for i in "${!NAMES[@]}"; do
   if syg_matches "${MATCHERS[i]}"; then
     SELECTED+=("${NAMES[i]}")
     SELECTED_FC+=("${ONFAIL[i]}")
     SELECTED_TO+=("${TOS[i]}")
+    SELECTED_RN+=("${RUNNERS[i]}")
   fi
 done
 if [ "$ONLY_SET" = 1 ] || [ "$EXCLUDE_SET" = 1 ]; then
-  FILTERED=() FILTERED_FC=() FILTERED_TO=()
+  FILTERED=() FILTERED_FC=() FILTERED_TO=() FILTERED_RN=()
   for i in "${!SELECTED[@]}"; do
     name=${SELECTED[i]}
     if [ "$ONLY_SET" = 1 ] && ! syg_csv_has "$ONLY_LIST" "$name"; then
@@ -538,10 +540,12 @@ if [ "$ONLY_SET" = 1 ] || [ "$EXCLUDE_SET" = 1 ]; then
     FILTERED+=("$name")
     FILTERED_FC+=("${SELECTED_FC[i]}")
     FILTERED_TO+=("${SELECTED_TO[i]}")
+    FILTERED_RN+=("${SELECTED_RN[i]}")
   done
   SELECTED=("${FILTERED[@]+"${FILTERED[@]}"}")
   SELECTED_FC=("${FILTERED_FC[@]+"${FILTERED_FC[@]}"}")
   SELECTED_TO=("${FILTERED_TO[@]+"${FILTERED_TO[@]}"}")
+  SELECTED_RN=("${FILTERED_RN[@]+"${FILTERED_RN[@]}"}")
 fi
 if [ "${#SELECTED[@]}" -eq 0 ]; then
   [ "$HARNESS" = agy ] && syg_agy_allow
@@ -552,7 +556,7 @@ if ! WORK=$(mktemp -d); then
   [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
 fi
-RUN=() RUN_FC=() PIDS=()
+RUN=() RUN_FC=() PIDS=() BUNDLE_AT=() BUNDLE_NAMES=() BUNDLE_TOS=() BUNDLE_SLOTS=() BUNDLE_PID=""
 # No hook outlives the dispatcher: on any exit the still-running ones are killed.
 trap 'kill "${PIDS[@]}" 2>/dev/null; rm -rf "$WORK"' EXIT
 trap 'exit 143' TERM INT HUP
@@ -585,6 +589,35 @@ for i in "${!SELECTED[@]}"; do
   eff_to=${SELECTED_TO[i]}
   case "$eff_to" in '' | *[!0-9]*) eff_to=0 ;; esac
   [ "$eff_to" -gt 0 ] || eff_to=$T
+  # Bundle-eligible: the manifest tags the hook runner=python, the toggle is
+  # not off, python3 exists, and the check module is there. Anything else
+  # stays in the fork set (per-hook fail-open to today's byte-identical path).
+  bund_ok=0
+  case "${SYG_EVENT_BUNDLE:-1}" in
+    0 | false) : ;;
+    *)
+      if [ "${SELECTED_RN[i]:-}" = "python" ] \
+        && command -v python3 >/dev/null 2>&1 \
+        && [ -f "$DIR/lib/checks/$name.py" ]; then
+        bund_ok=1
+      fi
+      ;;
+  esac
+  if [ "$bund_ok" = 1 ]; then
+    RUN[n]=$name
+    if syg_is_fail_closed "$name" "${SELECTED_FC[i]}"; then
+      RUN_FC[n]=1
+    else
+      RUN_FC[n]=0
+    fi
+    BUNDLE_AT[n]=1
+    BUNDLE_NAMES+=("$name")
+    BUNDLE_TOS+=("$eff_to")
+    BUNDLE_SLOTS+=("$n")
+    : >"$WORK/$n.out"
+    : >"$WORK/$n.err"
+    continue
+  fi
   if [ "$HAVE_TIMEOUT" = 1 ]; then
     SYG_HOOK_TIMEOUT_SECONDS="$eff_to" timeout -k 2 "$eff_to" bash "$SYG_HOOK" <"$WORK/payload" >"$WORK/$n.out" 2>"$WORK/$n.err" &
   else
@@ -604,13 +637,82 @@ if [ "${#RUN[@]}" -eq 0 ]; then
   exit 0
 fi
 
+# The bundle set runs as ONE python process: member names and their effective
+# deadlines on argv, the payload on stdin, one JSON result on stdout. BUDGET is
+# the members' deadline sum, clamped to [10, 600]; each member still gets its
+# own SIGALRM deadline inside event_bundle.py. Member stderr (tracebacks) is
+# discarded: per-member stderr travels inside the JSON. The failure split is
+# fork mode's: a member that is missing, fails to import or raises is
+# fail-open (rc 0, like cli_runner), while the bundle process's own death
+# below stays fail-closed for fail-closed members — infra failure, not a
+# verdict.
+if [ "${#BUNDLE_NAMES[@]}" -gt 0 ]; then
+  BUDGET=0
+  for to in "${BUNDLE_TOS[@]}"; do BUDGET=$((BUDGET + to)); done
+  [ "$BUDGET" -gt 10 ] || BUDGET=10
+  [ "$BUDGET" -le 600 ] || BUDGET=600
+  BARGS=()
+  for j in "${!BUNDLE_NAMES[@]}"; do BARGS+=("${BUNDLE_NAMES[j]}=${BUNDLE_TOS[j]}"); done
+  PIDS[${BUNDLE_SLOTS[0]}]=""
+  if [ "$HAVE_TIMEOUT" = 1 ]; then
+    SYG_HOOK_TIMEOUT_SECONDS="$BUDGET" timeout -k 2 "$BUDGET" python3 -I "${SYG_PY_CACHE_ARG:--B}" \
+      "$DIR/lib/event_bundle.py" "${BARGS[@]+"${BARGS[@]}"}" \
+      <"$WORK/payload" >"$WORK/bundle.json" 2>/dev/null &
+  else
+    SYG_HOOK_TIMEOUT_SECONDS="$BUDGET" python3 -I "${SYG_PY_CACHE_ARG:--B}" \
+      "$DIR/lib/event_bundle.py" "${BARGS[@]+"${BARGS[@]}"}" \
+      <"$WORK/payload" >"$WORK/bundle.json" 2>/dev/null &
+  fi
+  BUNDLE_PID=$!
+  PIDS[${BUNDLE_SLOTS[0]}]=$BUNDLE_PID
+fi
+
 RCS=()
 ARGS=(--arg ev "$EVENT" --arg count "${#RUN[@]}")
 for n in "${!RUN[@]}"; do
+  [ -z "${BUNDLE_AT[n]:-}" ] || continue
   wait "${PIDS[n]}" 2>/dev/null
   RCS[n]=$?
   ARGS+=(--arg "n$n" "${RUN[n]}" --arg "r$n" "${RCS[n]}" --arg "fc$n" "${RUN_FC[n]}" --rawfile "o$n" "$WORK/$n.out" --rawfile "e$n" "$WORK/$n.err")
 done
+
+# Collect the bundle result: rc 0 with one JSON object whose members[] matches
+# the member count splits into the same per-slot .out/.err files and RCS
+# entries the merge consumes (member i -> the i-th bundle slot, argv order).
+# Anything else — bundle death, a timeout kill, unparsable or short JSON —
+# gives every member the bundle's rc with the (empty) files already in place.
+if [ -n "$BUNDLE_PID" ]; then
+  wait "$BUNDLE_PID" 2>/dev/null
+  BUNDLE_RC=$?
+  BUNDLE_OK=0
+  if [ "$BUNDLE_RC" -eq 0 ]; then
+    BUNDLE_COUNT=$(jq -r '.members | length' "$WORK/bundle.json" 2>/dev/null) || BUNDLE_COUNT=""
+    [ "$BUNDLE_COUNT" = "${#BUNDLE_NAMES[@]}" ] && BUNDLE_OK=1
+  fi
+  if [ "$BUNDLE_OK" = 1 ]; then
+    j=0
+    for n in "${BUNDLE_SLOTS[@]}"; do
+      if B_MEMBER=$(jq -r --argjson m "$j" '.members[$m] as $x | @sh "B_RC=\($x.rc) B_OUT=\($x.out) B_ERR=\($x.err)"' "$WORK/bundle.json" 2>/dev/null) \
+        && eval "B_RC=0 B_OUT= B_ERR= $B_MEMBER"; then
+        printf '%s' "$B_OUT" >"$WORK/$n.out"
+        printf '%s' "$B_ERR" >"$WORK/$n.err"
+        RCS[n]=$B_RC
+      else
+        BUNDLE_OK=0
+        break
+      fi
+      j=$((j + 1))
+    done
+  fi
+  if [ "$BUNDLE_OK" != 1 ]; then
+    for n in "${BUNDLE_SLOTS[@]}"; do
+      RCS[n]=$BUNDLE_RC
+    done
+  fi
+  for n in "${BUNDLE_SLOTS[@]}"; do
+    ARGS+=(--arg "n$n" "${RUN[n]}" --arg "r$n" "${RCS[n]}" --arg "fc$n" "${RUN_FC[n]}" --rawfile "o$n" "$WORK/$n.out" --rawfile "e$n" "$WORK/$n.err")
+  done
+fi
 
 ARGS+=(--arg sq "'")
 # One jq pass computes the whole result; @sh makes its output safe to eval.

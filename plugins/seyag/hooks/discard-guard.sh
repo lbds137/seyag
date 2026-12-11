@@ -124,46 +124,9 @@ syg_drain_stdin() { IFS= read -r -d '' _ || true; }
 
 type -P jq python3 git >/dev/null 2>&1 || { syg_drain_stdin; exit 0; }
 
-INPUT=$(cat 2>/dev/null) || exit 0
-[ -n "$INPUT" ] || exit 0
-
-TOOL_NAME='' CMD='' CWD='' SESSION_ID=''
-{
-  IFS= read -r -d '' TOOL_NAME \
-    && IFS= read -r -d '' CMD \
-    && IFS= read -r -d '' CWD \
-    && IFS= read -r -d '' SESSION_ID
-} < <(jq -j '
-  def s: if . == null then "" elif type == "string" then . else tostring end
-    | split(([0]|implode)) | join("")
-    | ([10]|implode) as $nl | until((endswith($nl)|not); .[:-1]);
-  "\(.tool_name | s)\u0000\(.tool_input.command | s)\u0000\(.cwd | s)\u0000\(.session_id | s)\u0000"
-' <<<"$INPUT" 2>/dev/null) || exit 0
-[ "$TOOL_NAME" = "Bash" ] || exit 0
-[ -n "$CMD" ] || exit 0
-[ -n "$CWD" ] || exit 0
-
-case "$CMD" in
-  *reset*|*restore*|*clean*|*checkout*|*switch*) ;;
-  *) exit 0 ;;
-esac
-
+# The whole check (payload reads, prefilter, verdict split and the
+# hookSpecificOutput JSON) is lib/checks/discard-guard.py's check(); this
+# wrapper delegates and exits with its rc. The same check() runs in-process in
+# event-bundle mode (run.sh --event with runner: "python", lib/event_bundle.py).
 HOOKS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-HOOK_LIB="$HOOKS_DIR/lib"
-
-REASON=$(CWD="$CWD" DG_SESSION="$SESSION_ID" python3 -I "${SYG_PY_CACHE_ARG:--B}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import discard' "$HOOK_LIB" 3<<<"$CMD" 2>/dev/null) || exit 0
-[ -n "$REASON" ] || exit 0
-
-# the judge emits "<verdict>\t<reason>"; split on the FIRST tab only (the
-# reason can itself carry a tab inside a quoted command arg). Malformed
-# non-empty output falls back to the ask (fail open, as before).
-DECISION=${REASON%%$'\t'*}
-R=${REASON#*$'\t'}
-case "$DECISION" in
-  ask|deny) ;;
-  *) DECISION=ask R=$REASON ;;
-esac
-
-jq -cn --arg r "$R" --arg d "$DECISION" \
-  '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}' 2>/dev/null || exit 0
-exit 0
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOKS_DIR/lib/cli_runner.py" checks/discard-guard

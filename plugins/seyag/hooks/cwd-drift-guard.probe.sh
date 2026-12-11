@@ -311,6 +311,21 @@ else
   fail=1
 fi
 
+# Pathspec-drift banner bytes: the old heredoc emitted the repair line with a
+# literal `git -C "$(git rev-parse --show-toplevel)"` — pin the exact bytes.
+DRIFT_BANNER=$(jq -nc --arg d "$SUB" \
+  '{tool_name:"Bash",tool_input:{command:"git add NOTES.md"},cwd:$d,session_id:"s-drift-banner"}' \
+  | bash "$HOOK" 2>&1 >/dev/null)
+DRIFT_BANNER_RC=$?
+count=$((count + 1))
+if [ "$DRIFT_BANNER_RC" = 2 ] \
+  && grep -qF 'git -C "$(git rev-parse --show-toplevel)" <subcommand> <paths>' <<<"$DRIFT_BANNER"; then
+  echo "ok   [banner]: pathspec-drift message carries the exact root-anchor bytes"
+else
+  echo "FAIL [banner]: pathspec-drift message wrong root-anchor bytes (rc=$DRIFT_BANNER_RC)"
+  fail=1
+fi
+
 # Every state-changing subcommand in the list triggers the block:
 for subcmd_case in \
   "tag:git tag v1" \

@@ -1,0 +1,273 @@
+"""pr-parity-gate check module (TASK-344 event bundle).
+
+`check(payload_text)` reproduces, byte for byte, what hooks/pr-parity-gate.sh
+printed and exited before its python and its bash lint loop moved here: the
+jq field reads, the gh/pr/create|edit prefilters, the candidate walk
+(lib/shell_quotes + lib/shell_state + lib/turn_scan), and the per-candidate
+loop (repo toplevel, docs/harness-parity.md, lint execution under the budget,
+the `pr-parity-gate: skipped (<reason>)` stderr notes and the block text).
+Fail-open (exit 0, one skip note) on any lint result but 1, per the old
+wrapper; a repo without docs/harness-parity.md is untouched.
+"""
+
+import json
+import os
+import posixpath
+import shutil
+import subprocess
+import time
+
+
+def _jq_raw_str(payload, *keys):
+    """`.a // empty` as `jq -r` prints it, with trailing newlines the shell
+    would strip removed; None when jq prints nothing or fails to parse."""
+    try:
+        value = json.loads(payload)
+    except Exception:
+        return None
+    for key in keys:
+        value = value.get(key) if isinstance(value, dict) else None
+    if value is None or value is False:
+        return ""
+    if isinstance(value, str):
+        return value.rstrip("\n")
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False).rstrip("\n")
+
+
+def check(payload_text):
+    allow = (0, "", "")
+    if shutil.which("jq") is None or shutil.which("python3") is None:
+        return allow
+    cmd = _jq_raw_str(payload_text, "tool_input", "command")
+    if not cmd:
+        return allow
+    # Fast path: nothing to judge without gh, pr and create|edit in the text.
+    if "gh" not in cmd or "pr" not in cmd \
+            or ("create" not in cmd and "edit" not in cmd):
+        return allow
+    cwd = _jq_raw_str(payload_text, "cwd")
+    if cwd is None:
+        cwd = ""
+    if not cwd:
+        cwd = os.getcwd()
+
+    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    hooks_dir = os.path.dirname(lib_dir)
+    lint = os.path.join(hooks_dir, "..", "bin", "parity-matrix-lint")
+
+    try:
+        import sys
+        sys.path.insert(0, lib_dir)
+        from shell_quotes import prose_skip_safe, strip_redirections, unwrap_runners
+        from shell_state import State, apply_dir_builtin, walk
+        from turn_scan import bash_write_targets
+    except Exception:
+        return allow
+
+    # The candidate walk, verbatim from the old inline python with the command
+    # text as a parameter instead of fd 3.
+    VALUE_FLAGS = frozenset((
+        "-a", "--assignee", "--attach", "-B", "--base", "-H", "--head",
+        "-l", "--label", "-m", "--milestone", "-p", "--project", "--recover",
+        "-r", "--reviewer", "-T", "--template", "-t", "--title", "-R", "--repo",
+        "--add-assignee", "--add-label", "--add-project", "--add-reviewer",
+        "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer",
+        "-b", "--body", "-F", "--body-file",
+    ))
+    write_targets = bash_write_targets(cmd)
+    payload_cwd = cwd
+
+    class Context:
+        def __init__(self):
+            self.lines = []
+            self.seen = set()
+            self.visited = set()
+            self.leftovers = []
+            self.leftover_mode = False
+
+        def add(self, line):
+            if line not in self.seen:
+                self.seen.add(line)
+                self.lines.append(line)
+
+    def written_here(body_file, state):
+        for t in write_targets:
+            if t.startswith("/"):
+                cands = (t,)
+            else:
+                cands = (posixpath.join(payload_cwd, t), posixpath.join(state.cwd, t))
+            if any(posixpath.normpath(c) == body_file for c in cands):
+                return True
+        return False
+
+    def judge(argv, state, ctx):
+        a, _info = unwrap_runners(strip_redirections(argv))
+        if len(a) < 3 or posixpath.basename(a[0]) != "gh" or a[1] != "pr" \
+                or a[2] not in ("create", "edit"):
+            return
+        verb = a[2]
+        body_file = None
+        base = ""
+        positional = False
+        other_repo = False
+        i = 3
+        while i < len(a):
+            w = a[i]
+            i += 1
+            if w == "--":
+                positional = positional or i < len(a)
+                break
+            if not w.startswith("-") or w == "-":
+                positional = True
+                continue
+            flag, eq, val = w.partition("=")
+            if w.startswith("--"):
+                name = flag
+            else:
+                name = w[:2]
+                if len(w) > 2:
+                    eq, val = "=", w[2:].removeprefix("=")
+            if name in ("-R", "--repo", "-H", "--head"):
+                other_repo = True
+            if name in VALUE_FLAGS:
+                if not eq:
+                    if i >= len(a):
+                        return
+                    val = a[i]
+                    i += 1
+                if name in ("--body-file", "-F"):
+                    body_file = val
+                elif name in ("--base", "-B"):
+                    base = val
+        if other_repo or (verb == "edit" and positional):
+            return
+        if not body_file or body_file == "-":
+            return
+        if not body_file.startswith("/"):
+            body_file = posixpath.normpath(posixpath.join(state.cwd, body_file))
+        if "\t" in body_file or "\n" in body_file or "\t" in base or "\n" in base \
+                or "\t" in state.cwd or "\n" in state.cwd:
+            return
+        if written_here(body_file, state):
+            ctx.add(f"#skip\t-\t{body_file}")
+            return
+        ctx.add(f"{state.cwd}\t{base or '-'}\t{body_file}")
+
+    def run_command(argv, state, ctx):
+        if apply_dir_builtin(argv, state):
+            return
+        judge(list(argv), state, ctx)
+
+    ctx = Context()
+    prose_gate = prose_skip_safe(cmd)
+    walk(cmd, 0, State(payload_cwd, payload_cwd=payload_cwd), ctx, run_command,
+         skip_single_quoted_spans=prose_gate)
+    ctx.leftover_mode = True
+    states = sorted(ctx.visited)
+    done = set()
+    while ctx.leftovers:
+        span, depth = ctx.leftovers.pop(0)
+        if (span, depth) in done:
+            continue
+        done.add((span, depth))
+        for st_cwd, env in states:
+            walk(span, depth, State(st_cwd, dict(env), payload_cwd), ctx, run_command,
+                 skip_single_quoted_spans=prose_gate)
+
+    candidates = "\n".join(ctx.lines)
+    if not candidates.rstrip("\n"):
+        return allow
+
+    err = []
+    blocked = ""
+    budget = os.environ.get("SYG_PR_PARITY_BUDGET_S", "")
+    if not budget or any(c not in "0123456789" for c in budget) or budget == "0":
+        budget = 25
+    else:
+        budget = int(budget)
+    started = time.monotonic()
+    for line in candidates.rstrip("\n").split("\n"):
+        # `while IFS=$'\t' read -r dir base file`: the last variable takes the
+        # remainder; missing fields read as empty.
+        fields = line.split("\t", 2)
+        directory = fields[0]
+        base = fields[1] if len(fields) > 1 else ""
+        file = fields[2] if len(fields) > 2 else ""
+        if not directory:
+            continue
+        if directory == "#skip":
+            err.append(f"pr-parity-gate: skipped (body file written in this command: {file})")
+            continue
+        if not os.path.isdir(directory):
+            continue
+        try:
+            top = subprocess.run(["git", "-C", directory, "rev-parse", "--show-toplevel"],
+                                 capture_output=True)
+        except OSError:
+            continue
+        if top.returncode != 0:
+            continue
+        top = top.stdout.decode("utf-8", "replace").rstrip("\n")
+        if not os.path.isfile(os.path.join(top, "docs", "harness-parity.md")):
+            continue
+        if not os.path.isfile(lint) or not os.access(lint, os.X_OK):
+            err.append("pr-parity-gate: skipped (parity-matrix-lint not found)")
+            continue
+        if not os.access(file, os.R_OK) or os.path.isdir(file):
+            err.append(f"pr-parity-gate: skipped (body file not readable: {file})")
+            continue
+        if not base or base == "-":
+            try:
+                got = subprocess.run(
+                    ["git", "-C", directory, "symbolic-ref", "--short",
+                     "refs/remotes/origin/HEAD"], capture_output=True)
+            except OSError:
+                got = None
+            base = got.stdout.decode("utf-8", "replace").rstrip("\n") \
+                if got is not None and got.returncode == 0 else ""
+            if not base:
+                base = "origin/main"
+        if not (base.startswith("origin/") ):
+            base = "origin/" + base
+        remaining = budget - int(time.monotonic() - started)
+        if remaining < 2:
+            err.append("pr-parity-gate: skipped (time budget spent)")
+            continue
+        if shutil.which("timeout") is not None:
+            try:
+                got = subprocess.run(
+                    ["timeout", str(remaining), lint, "--root", directory,
+                     "--diff-base", base, "--pr-body", file],
+                    capture_output=True)
+            except OSError:
+                continue
+        else:
+            try:
+                got = subprocess.run(
+                    [lint, "--root", directory, "--diff-base", base, "--pr-body", file],
+                    capture_output=True)
+            except OSError:
+                continue
+        rc = got.returncode
+        out = (got.stdout + got.stderr).decode("utf-8", "replace").rstrip("\n")
+        if rc == 0:
+            continue
+        if rc == 1:
+            blocked = blocked + "\n" + out if blocked else out
+        elif rc == 124:
+            err.append(f"pr-parity-gate: skipped (parity-matrix-lint timed out (budget {budget} s))")
+        else:
+            err.append(f"pr-parity-gate: skipped (parity-matrix-lint exited {rc})")
+
+    if not blocked:
+        return (0, "", "\n".join(err) + "\n" if err else "")
+
+    stderr = (
+        "PR PARITY GATE — parity-matrix-lint failed on this PR (a missing row citation or a matrix error)\n"
+        + blocked + "\n"
+        "Fix: cite each missing row ID above in the PR body, or fix the docs/harness-parity.md error it names, then retry.\n"
+        "Off switch: SYG_DISABLE=pr-parity\n"
+    )
+    if err:
+        stderr = "\n".join(err) + "\n" + stderr
+    return (2, "", stderr)

@@ -21,51 +21,9 @@ set -uo pipefail
 command -v jq >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
-CMD=$(jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
-[ -n "$CMD" ] || exit 0
-case "$CMD" in *SYG_ALLOW_CACHE_RM=1*) exit 0 ;; esac
-# Cheap prefilter: nothing to do unless a cache name appears at all.
-case "$CMD" in
-  *__pycache__* | *node_modules* | *.pytest_cache* | *.ruff_cache* | *.mypy_cache* | *.turbo* | *htmlcov* | *.coverage*) ;;
-  *) exit 0 ;;
-esac
-
-HOOK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-# The command goes to python on fd 3, never through the environment: Linux caps one env string
-# at 128 KiB (MAX_ARG_STRLEN), and python failing to exec would fail open.
-# Exit 11 (not 0) means a flagged delete's rm target or find root is in a .claude/worktrees path.
-HITS=$(HOOK_LIB="$HOOK_LIB" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$CMD" <<'PYEOF'
-import os, sys
-
-# An import failure exits non-zero, which the caller treats as allow (fail-open).
-sys.path.insert(0, os.environ["HOOK_LIB"])
-from delete_commands import analyze, cache_lines, worktree_target
-
-# The analysis is shared with recursive-rm-guard, which defers only on what cache_lines flags.
-hits, _, _ = analyze(os.fsdecode(open(3, "rb").read()).removesuffix("\n"))
-print("\n".join(cache_lines(hits)))
-sys.exit(11 if worktree_target([h for h in hits if cache_lines([h])]) else 0)
-PYEOF
-)
-PY_RC=$?
-[ "$PY_RC" = 0 ] || [ "$PY_RC" = 11 ] || exit 0
-
-[ -n "$HITS" ] || exit 0
-
-WORKTREE_HINT=""
-[ "$PY_RC" = 11 ] && WORKTREE_HINT=$'\n'"  agent worktrees: safe-worktree-clean --repo <repo> [--apply] (it judges its SAFE criteria first)."
-
-cat >&2 <<EOF
-CACHE-RM REDIRECT — use safe-clean for regenerable caches
-
-This command deletes cache folders by hand:
-$(printf '%s\n' "$HITS" | sed 's/^/  - /')
-
-Use the checked command instead. It refuses symlinks, anything outside a git repo, and any
-folder holding git-tracked files, and it can't touch gitignored data:
-  safe-clean <path>...             # e.g. safe-clean node_modules .pytest_cache
-  safe-clean --find __pycache__ .  # every __pycache__ under a folder
-  safe-clean --dry-run ...         # show what would go${WORKTREE_HINT}
-If the owner approved this exact rm, prefix the command with SYG_ALLOW_CACHE_RM=1.
-EOF
-exit 2
+# The whole check (payload reads, prefilters, block text) is
+# lib/checks/cache-rm-redirect.py's check(); this wrapper delegates and exits
+# with its rc. The same check() runs in-process in event-bundle mode
+# (run.sh --event with runner: "python", lib/event_bundle.py).
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/cache-rm-redirect
