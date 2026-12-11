@@ -52,11 +52,16 @@ not a regular file still reports drift (its exemption warns as stale beside it).
 
 Each item, watch or exemption entry is an array-of-tables entry (TOML's doubled-bracket table
 syntax). A single (non-doubled) table in a section is a config error: each section must be a
-list of entries. Item, watch and exemption paths are normalized (os.path.normpath) before
-any comparison; the path "." cannot name a file and is a config error in every section.
+list of entries. These are the only top-level keys: the item and watch sections in the
+baseline file, the exemption section in the exemptions file; any other top-level section is
+a config error. So is a loaded baseline with no item and no watch entries: it checks nothing,
+and every repo would report clean on it. Item, watch and exemption paths are normalized
+(os.path.normpath) before any comparison; the path "." cannot name a file and is a config
+error in every section.
 
 Repos come from repeatable --repo DIR or --repos-file FILE (one directory per line; blank lines
-and lines starting with # are skipped). A repo is named by its directory basename. Relative
+and lines starting with # are skipped). A repo is named by its directory basename, which must
+be non-empty (the filesystem root is a config error). Relative
 paths inside a --repos-file resolve against the process working directory, not the file's
 directory.
 
@@ -68,6 +73,8 @@ Checks per repo:
      item or an exemption is drift.
   5. An exemption whose path now exists in its repo is a warning (stale exemption).
   6. An item file that cannot be read, or is not a regular file, is drift.
+  7. An item file that is a symlink resolving outside its repo is drift (its bytes
+     are never read); a symlink resolving inside the repo is fine.
   An exemption whose repo is not among the repos being checked is a warning.
   An exemption with no reason, or one that names no item or watch path, is a config error.
   An entry key outside the section's allowlist is a config error.
@@ -233,6 +240,12 @@ def parse_baseline(data, base_dir, errors):
             errors.append(f'baseline: [watch] #{number}: the path "." cannot name a file')
             continue
         watches.append(path)
+    # A top-level key outside the two sections is a typo'd section name (items,
+    # item, watchs, ...): it would be silently dropped and the check would run on
+    # less than the author wrote, so it is a config error.
+    for key in data:
+        if key not in ("item", "watch"):
+            errors.append(f'baseline: unknown top-level section "{key}"; expected item or watch')
     return items, watches
 
 
@@ -257,6 +270,9 @@ def parse_exemptions(data, errors):
             errors.append(f"exemptions: [exemption] {repo} {path}: a non-empty reason is required")
             continue
         exemptions.append({"repo": repo, "path": path, "reason": reason})
+    for key in data:
+        if key != "exemption":
+            errors.append(f'exemptions: unknown top-level section "{key}"; expected exemption')
     return exemptions
 
 
@@ -350,6 +366,7 @@ def run_checks(items, watches, exemptions, repos):
         if exemption["repo"] not in names:
             add("warning", exemption["repo"], exemption["path"], "exemption names a repo that is not being checked")
     for repo, name in zip(repos, names):
+        real_repo = os.path.realpath(repo)
         for item in items:
             full = os.path.join(repo, item["path"])
             present = os.path.isfile(full)
@@ -361,6 +378,13 @@ def run_checks(items, watches, exemptions, repos):
                     add("drift", name, item["path"], problem)
                 elif item["required"] and not exempt(name, item["path"]):
                     add("drift", name, item["path"], "required item is missing")
+                continue
+            # A symlink resolving outside the repo must not pass or fail the checks
+            # on bytes outside it: report drift and never read the file. (commonpath,
+            # not a prefix compare, so /repo-other does not pass for /repo.)
+            real_full = os.path.realpath(full)
+            if os.path.commonpath((real_full, real_repo)) != real_repo:
+                add("drift", name, item["path"], "item resolves outside the repo")
                 continue
             if item["template"] is not None:
                 try:
@@ -495,6 +519,10 @@ def main(argv):
     items, watches = [], []
     if base_data is not None:
         items, watches = parse_baseline(base_data, os.path.dirname(os.path.abspath(baseline_path)), config_errors)
+        if not items and not watches:
+            # A loaded baseline that checks nothing would report clean on every
+            # repo: false confidence, so it is a config error.
+            config_errors.append("baseline: no item and no watch entries; nothing to check")
     # A baseline that failed to load or parse leaves items/watches empty, so the
     # exemptions cross-check would follow-on-error every entry and drown the real
     # baseline error; skip it then (only the baseline's own errors report).
@@ -513,6 +541,8 @@ def main(argv):
     for repo in repos:
         if not os.path.isdir(repo):
             config_errors.append(f"repo is not a directory: {repo}")
+        elif not os.path.basename(os.path.normpath(repo)):
+            config_errors.append(f'repo "{repo}" is the filesystem root and has no basename to name')
     names = [os.path.basename(os.path.normpath(repo)) for repo in repos]
     if len(set(names)) != len(names):
         config_errors.append("two repo directories share a basename; each repo needs a unique name")
