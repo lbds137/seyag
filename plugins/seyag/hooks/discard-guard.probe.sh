@@ -434,6 +434,22 @@ ask  "R17: brace path word e/{a,b} with a dirty tracked e/a, asks" "$REPO" "git 
 # nowhere, which used to excuse the form while bash expanded it into e/a e/b.
 ask  "R18: brace single-positional checkout e/{a,b}, asks" "$REPO" "git checkout e/{a,b}"
 
+# --- the allowance excuses only the block's own reset --hard: the text must
+# --- carry exactly one of them, so a second one chained after the block (in
+# --- any tree) keeps the ask, and the if header is anchored and value-checked
+# --- like the binding line. ---
+
+# R19: the verbatim block followed by a chained cd to the main checkout and a
+# second reset --hard: the trailing reset runs in the main checkout and the
+# block's skeleton must not excuse it.
+ask  "R19: verbatim block chained with cd + reset --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+cd '$REPO' && git reset --hard $REQ_SHA"
+
+# R20: the same shape with git -C: the trailing reset names the main checkout
+# without a cd, and the single-reset rule must still refuse the allowance.
+ask  "R20: verbatim block chained with git -C reset --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+git -C '$REPO' reset --hard $REQ_SHA"
+
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
 out=$(payload "$REPO" "git reset --hard" | jq '.tool_name="Read"' | env "${HOOK_ENV[@]}" bash "$HOOK" 2>&1) && rc=0 || rc=$?
