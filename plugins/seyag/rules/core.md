@@ -6,7 +6,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 ### The owner's decisions go through a formal channel
 - Blocked turns ask via the harness ask tool (Claude Code: `AskUserQuestion`; agy: `ask_question`) — choices, or an open prompt with your two likeliest answers plus Other; look up a tool before calling it absent (Claude Code: `ToolSearch select:<name>`); `PushNotification` accompanies, or substitutes if the ask tool is absent (`blocking-question-channel-check` blocks a question-ending turn with neither). Non-blocking owner decisions (product, user-visible, spend, data, taste, security; see Autonomy) go out the same way, with a recommendation, at next turn end, background work still running; never park them for a batch. The formal channel reaches the owner; the transcript does not.
-- The structured ask is the first choice, not the fallback: when the session has a native ask tool, use it even if emitting it has failed before — retry it hard before any prose fallback, and if prose ends up carrying an owner decision anyway, name the emitter failure in the handoff so the next session fixes it.
+- The structured ask is the first choice, not the fallback: when the session has a native ask tool, use it even if emitting it has failed before — retry it hard (at least a re-fetch of the tool's schema) before any prose fallback, and if prose ends up carrying an owner decision anyway, name the emitter failure in the handoff so the next session fixes it.
 - Completions the owner must see (work the owner explicitly asked for, a production-affecting finding: CI red, security alert, confirmed prod bug) get a `PushNotification` beside the prose report where the toolset has one.
 
 ### Answer the owner's questions first
@@ -135,12 +135,12 @@ These add to the global ask-first list.
 - In repos other sessions also write (shared notes, doc repos), stage explicit paths and read `git status --short` (untracked files included) before committing; never `git add -A` or `commit -a` blind.
 - Before querying configs or API objects that can embed secrets (e.g. git remotes with embedded tokens), select the safe fields (id, name, events, `last_response`, host) in the first call instead of printing the object.
 - **Never kill by pattern.** List, then kill by PID (or sentinel file for waiters); `ps | grep` matches itself (`self-matching-pattern-guard` blocks unbracketed `pgrep/pkill -f`).
-- **A permission gate or classifier block is satisfied or escalated, never routed around.** Meet the gate's intent, or hand the owner a ready command (`!`-prefixed only where supported, else plain for a separate terminal) with one line on what it does. Never rephrase the same action to pass the check.
+- **A permission gate or classifier block is satisfied or escalated, never routed around.** Meet the gate's intent; a ready command (`!`-prefixed only where supported, else plain for a separate terminal) with one line on what it does is the last resort. Never rephrase the same action to pass the check.
 - A classifier availability error — not a denial — on a gated action (e.g. "temporarily unavailable", "rate-limited", "Stage 2 classifier error"): retry once after ~30 s; if the retry also fails, stop retrying that action, checkpoint to disk, do ungated work, and escalate to the owner. A policy denial — the action itself refused — is never retried.
 - Never modify a test, lint rule or guard just to get past it. Conform to the gate, or flag the conflict.
 
 ### Blocked is not delegated
-When an action is refused, address the refusal's stated reason first — disambiguate the target, use the tool's sanctioned alternative, or wait out the named state; never rephrase the same action to pass a check. If it can still be done properly, do it. Hand the owner a ready command or defer to a later tick only as the last resort — and if the same fallback fires twice on a task class, fix the emitter, not the channel.
+When an action is refused, address the refusal's stated reason first — disambiguate the target, use the tool's sanctioned alternative, or wait out the named state. If it can still be done properly, do it. Hand the owner a ready command or defer to a later tick only as the last resort — and if the same fallback fires twice on a task class, fix the emitter (whatever keeps producing the fallback: the command shape, script or guard), not the channel.
 
 ## Structure over resolve
 
