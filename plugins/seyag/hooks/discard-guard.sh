@@ -49,7 +49,10 @@
 #     the quoted `$WT` variable as the cd argument, the identity gate
 #     `{ [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; }` immediately
 #     followed by its `|| { echo …; exit 1; }` abort arm, and no
-#     `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token between the arm and the block's
+#     `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token — nor git's own work-tree
+#     re-pointers `--work-tree`, `--git-dir`, `GIT_WORK_TREE=`, `GIT_DIR=`
+#     (global options must precede the subcommand, and `parse_git` resolves
+#     only `-C`) — between the arm and the block's
 #     `else` or between the matching `fi` and the reset (the `else`…`fi`
 #     region is not scanned: the parsed WT is non-empty and the value-checked
 #     header proves `[ -n "$WT" ]` is the tested condition, so the else
@@ -73,7 +76,10 @@
 #     brace (`{`/`}` anywhere: bash expands `{a,b}` and the unexpanded word
 #     matches no pathspec) and no leading `~` (tilde expands at word start;
 #     `!` extglob is off by default and history expansion is off in
-#     non-interactive shells: documented boundary) — and whose
+#     non-interactive shells: documented boundary; and porcelain cannot see
+#     skip-worktree or assume-unchanged files (`git ls-files -v` marks them),
+#     so the clean pass below does not cover a working copy whose content
+#     porcelain never reports — documented boundary, not checked) — and whose
 #     `git status --porcelain --untracked-files=all` — plus
 #     `--ignored=matching` when the source is a ref other than HEAD or the
 #     index, which can overwrite an ignored worktree file plain porcelain
@@ -83,7 +89,11 @@
 #     holding one, untracked files under a named path, an ignored file under
 #     a named path of a ref source, a non-literal path word, a
 #     `--pathspec-from-file` form, or a failing git call keeps the ask;
-#     branch-moving and single-positional checkout forms are untouched;
+#     branch-moving checkout forms are untouched, and a single positional is
+#     still judged as a path — except that a refused word resolving to a
+#     commit is a revision and passes (bash brace expansion needs a comma or
+#     `..`, so `@{-1}`, `HEAD@{1}` and `X^{}` are literal revisions); an
+#     unresolved refused word (the comma brace `e/{a,b}`) still asks;
 #   - an effective dir that is not a git repo. An unresolvable `cd`/`-C` target
 #     (or an unknown shell state) is judged in the payload cwd's repo instead.
 #
