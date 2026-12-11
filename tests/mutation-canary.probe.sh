@@ -51,6 +51,8 @@
 # 48. apply-time recount with post-backup edit (pre-apply seam appends a second old) -> rc 3, journal kept, edited subject preserved
 # 49. apply-time recount zero-count (pre-apply seam rewrites the standalone old away) -> rc 3, not found at apply time, journal kept
 # 50. pre-apply seam off-path edit (appends an unrelated line) -> caught, exit 0, subject restored byte-identical
+# 51. failing pre-apply seam after a concurrent append (seam appends then exits 7) -> rc 3,
+#     live restore refuses the unattributed drift, seam edit kept, journal kept
 #
 # Usage: tests/mutation-canary.probe.sh   (from anywhere)
 
@@ -1086,5 +1088,25 @@ out=$( (cd "$FIX" && SYG_MUTATION_CANARY_PRE_APPLY_CMD="printf 'apply-seam note\
   && ok "50. pre-apply seam off-path edit: caught, exit 0, subject restored byte-identical" \
   || bad "50. pre-apply seam off-path edit: rc=$rc (out: $out)"
 check_intact "50. pre-apply seam off-path edit"
+
+# 51. failing pre-apply seam after a concurrent append: the seam writes into the
+# backup-to-apply window then exits nonzero -> die; the live restore finds a
+# drifted target with no mutant snapshot and refuses it instead of copying
+# .orig over the edit -> exit 3 (RESTORE_RC beats die's exit code), seam edit
+# kept, journal kept with 0.orig and no 0.mutant
+SEAM51='printf "\nseam-fail-marker\n" >> tools/subject.sh; exit 7'
+out=$( (cd "$FIX" && SYG_MUTATION_CANARY_PRE_APPLY_CMD="$SEAM51" bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/caught.probe.sh) 2>&1 ); rc=$?
+[ "$rc" -eq 3 ] \
+  && grep -qF "SYG_MUTATION_CANARY_PRE_APPLY_CMD failed" <<<"$out" \
+  && grep -qF "differs from the original (content or mode)" <<<"$out" \
+  && grep -qF "seam-fail-marker" "$FIX/tools/subject.sh" \
+  && grep -qF "MSG=old" "$FIX/tools/subject.sh" \
+  && [ -d "$JDIR" ] && [ -f "$JDIR/0.orig" ] && [ ! -e "$JDIR/0.mutant" ] \
+  && ok "51. failing seam after concurrent append: exit 3, refusal pinned, seam edit kept, journal kept" \
+  || bad "51. failing seam after concurrent append: rc=$rc (out: $out)"
+cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
+rm -f "$JDIR/pid" "$JDIR/0.path" "$JDIR/0.orig" "$JDIR/0.mutant"
+rmdir "$JDIR" 2>/dev/null || true
+check_intact "51. failing seam after concurrent append"
 
 exit "$fail"

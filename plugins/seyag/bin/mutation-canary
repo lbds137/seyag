@@ -18,8 +18,8 @@
 #      or --restore / --help succeeded
 #   1  SURVIVED (probe passes under the mutation; vacuous canary)
 #   2  INCONCLUSIVE, TIMEOUT, BASELINE RED, usage error, or pre-run refusal
-#   3  restore problem (file changed during the run or restore verification failed;
-#      journal kept under $(git rev-parse --git-dir)/mutation-canary)
+#   3  restore problem (a concurrent edit was preserved during the run, or a restore
+#      refusal or verification failed; journal kept under $(git rev-parse --git-dir)/mutation-canary)
 #   130/143/129  interrupted by INT/TERM/HUP (the restore still runs; exit 3 wins if it fails)
 #
 # CMD runs with stdin from /dev/null in its own session (setsid); at exit or on
@@ -303,6 +303,16 @@ restore_targets() {
     if [ "$rmode" = "live" ]; then
       if [ -f "$mutant" ] && ! cmp -s -- "$tpath" "$mutant"; then
         echo "mutation-canary: $tpath changed during the run; not restored; original kept at $orig; mutation-canary --restore --force overwrites it" >&2
+        RESTORE_RC=3
+        i=$((i + 1))
+        continue
+      elif [ ! -f "$mutant" ]; then
+        # No mutant snapshot means no attribution evidence: a live target that
+        # already differs from its backup here is either a concurrent edit from
+        # the backup-to-apply window (preserving it is TASK-138's whole point)
+        # or an unattributable partial mutation. The byte-identical fast path
+        # above guarantees this branch only sees content-or-mode drift.
+        echo "mutation-canary: $tpath differs from the original (content or mode) and the run left no mutant snapshot, so later edits cannot be told apart; not restored; original kept at $orig; mutation-canary --restore --force overwrites it" >&2
         RESTORE_RC=3
         i=$((i + 1))
         continue
