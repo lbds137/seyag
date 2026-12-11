@@ -1,9 +1,12 @@
 ---
 id: TASK-106
-title: 'suite-time: #373 review lows (SIGTERM forwarding, non-UTF-8 baseline, slowest --, tolerance probe)'
-status: In Progress
+title: >-
+  suite-time: #373 review lows (SIGTERM forwarding, non-UTF-8 baseline, slowest
+  --, tolerance probe)
+status: To Do
 assignee: []
 created_date: '2026-11-22T23:55:00Z'
+updated_date: '2026-12-11T05:15:00Z'
 labels:
   - bin
 dependencies: []
