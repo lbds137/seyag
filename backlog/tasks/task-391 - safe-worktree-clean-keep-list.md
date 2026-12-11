@@ -1,9 +1,13 @@
 ---
 id: TASK-391
-title: 'safe-worktree-clean: keep list (SYG_WORKTREE_KEEP_FILE) so an owner-kept tree is never removed'
-status: To Do
-assignee: []
+title: >-
+  safe-worktree-clean: keep list (SYG_WORKTREE_KEEP_FILE) so an owner-kept tree
+  is never removed
+status: In Progress
+assignee:
+  - seyag-b
 created_date: '2026-12-09T00:00:00Z'
+updated_date: '2026-12-11T18:23:00Z'
 labels:
   - safe-worktree-clean
 dependencies: []
