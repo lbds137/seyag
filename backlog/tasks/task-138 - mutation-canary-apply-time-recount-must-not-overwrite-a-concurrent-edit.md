@@ -1,8 +1,8 @@
 ---
 id: TASK-138
 title: 'mutation-canary: apply-time recount must not overwrite a concurrent edit (#395 review lows)'
-status: To Do
-assignee: []
+status: In Progress
+assignee: [seyag-b]
 created_date: '2026-11-24T15:30:00Z'
 labels:
   - mutation-canary
