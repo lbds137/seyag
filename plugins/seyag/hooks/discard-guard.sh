@@ -9,13 +9,15 @@
 #   in 7 days of sessions, 2 of them `git -C` into a live plugin checkout. The
 #   owner's global rule is to ask before `git restore`, `reset`, `clean` and
 #   `checkout .`; this hook makes the rule a real permission prompt instead of
-#   a sentence a session has to remember.
+#   a sentence a session has to remember. The owner's ask-to-block decision
+#   turns dirty-path checkout/restore and failing step-0 heal tree conditions
+#   into hard denies (docs/ask-to-block-audit.md is the record).
 #
 # THE RULE (judged by `hooks/lib/discard.py`, walking the command text via
 # `lib/shell_state.py`, so `cd`, `git -C` and chains are followed in execution
 # order). The hook never exits 2: a hit prints one JSON object on stdout,
 # `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":
-# "ask","permissionDecisionReason":"..."}}`, and exits 0. A headless run denies
+# "ask" or "deny","permissionDecisionReason":"..."}}`, and exits 0. A headless run denies
 # the prompt. Only the first hit of a command is reported. A hit is a `git`
 # occurrence of:
 #   - `reset` with `--hard` or `--merge` (`--soft`, `--mixed`, `--keep` and a
@@ -106,7 +108,7 @@
 #   - What `bypassPermissions` does with an `ask` is undocumented.
 #   - A headless run denies the ask, so a headless session cannot run these forms.
 #   - live-checkout-guard also blocks reset/restore/clean in live plugin
-#     checkouts; its block outranks this ask.
+#     checkouts; its block outranks this ask/deny.
 #   - The prefilter matches raw words (`reset`, `restore`, `clean`, `checkout`,
 #     `switch`), so a word split by quoting (`re""set`) skips the judge.
 #
@@ -152,6 +154,16 @@ HOOK_LIB="$HOOKS_DIR/lib"
 REASON=$(CWD="$CWD" DG_SESSION="$SESSION_ID" python3 -I "${SYG_PY_CACHE_ARG:--B}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import discard' "$HOOK_LIB" 3<<<"$CMD" 2>/dev/null) || exit 0
 [ -n "$REASON" ] || exit 0
 
-jq -cn --arg r "$REASON" \
-  '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}' 2>/dev/null || exit 0
+# the judge emits "<verdict>\t<reason>"; split on the FIRST tab only (the
+# reason can itself carry a tab inside a quoted command arg). Malformed
+# non-empty output falls back to the ask (fail open, as before).
+DECISION=${REASON%%$'\t'*}
+R=${REASON#*$'\t'}
+case "$DECISION" in
+  ask|deny) ;;
+  *) DECISION=ask R=$REASON ;;
+esac
+
+jq -cn --arg r "$R" --arg d "$DECISION" \
+  '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}' 2>/dev/null || exit 0
 exit 0

@@ -130,6 +130,27 @@ ask() {
   fi
 }
 
+# deny <label> <cwd> <command>: the hook denies (exit 0, exact JSON shape, no stderr).
+deny() {
+  count=$((count + 1))
+  run_hook "$2" "$3"
+  if [ "$LAST_RC" != 0 ] || [ -n "$LAST_ERR" ]; then
+    echo "FAIL [$1]: rc=$LAST_RC stderr=$LAST_ERR (want rc 0, empty stderr)"
+    fail=1
+  elif jq -e '
+      (keys == ["hookSpecificOutput"])
+      and (.hookSpecificOutput | keys == ["hookEventName","permissionDecision","permissionDecisionReason"])
+      and .hookSpecificOutput.hookEventName == "PreToolUse"
+      and .hookSpecificOutput.permissionDecision == "deny"
+      and (.hookSpecificOutput.permissionDecisionReason | startswith("DISCARD GUARD"))
+    ' >/dev/null 2>&1 <<<"$LAST_OUT"; then
+    echo "ok   [$1]: deny"
+  else
+    echo "FAIL [$1]: no deny JSON of the exact shape on stdout: $LAST_OUT"
+    fail=1
+  fi
+}
+
 # pass <label> <cwd> <command>: the hook is silent (exit 0, empty stdout and stderr).
 pass() {
   count=$((count + 1))
@@ -162,11 +183,11 @@ pass "restore --source=HEAD~1 f (clean path passes silently)" "$REPO" "git resto
 pass "restore --source=HEAD~1 -- f (clean path passes silently)" "$REPO" "git restore --source=HEAD~1 -- f"
 pass "restore --staged f passes"    "$REPO" "git restore --staged f"
 pass "restore -S f passes"          "$REPO" "git restore -S f"
-ask  "restore -sStash~1 a dirty path asks" "$WT_DIRTY" "git restore -sStash~1 f"
+deny "restore -sStash~1 a dirty path denies" "$WT_DIRTY" "git restore -sStash~1 f"
 pass "restore -S -sHEAD f passes"   "$REPO" "git restore -S -sHEAD f"
-ask  "restore a dirty path asks"    "$WT_DIRTY" "git restore f"
-ask  "restore --staged --worktree a staged path asks" "$WT_DIRTY" "git restore --staged --worktree staged-f"
-ask  "restore an untracked path asks" "$WT_DIRTY" "git restore new-file"
+deny "restore a dirty path denies"    "$WT_DIRTY" "git restore f"
+deny "restore --staged --worktree a staged path denies" "$WT_DIRTY" "git restore --staged --worktree staged-f"
+deny "restore an untracked path denies" "$WT_DIRTY" "git restore new-file"
 ask  "restore \$P (variable path) asks" "$REPO" "git restore \$P"
 
 # --- clean ---
@@ -187,10 +208,10 @@ pass "checkout <sha> -- a clean path passes silently" "$REPO" "git checkout $(gi
 pass "checkout -- f (clean path passes silently)" "$REPO" "git checkout -- f"
 pass "checkout HEAD -- f (clean path passes silently)" "$REPO" "git checkout HEAD -- f"
 pass "checkout HEAD -- d (clean dir passes silently)" "$REPO" "git checkout HEAD -- d"
-ask  "checkout HEAD -- an unstaged path asks" "$WT_DIRTY" "git checkout HEAD -- f"
-ask  "checkout HEAD -- a staged path asks" "$WT_DIRTY" "git checkout HEAD -- staged-f"
-ask  "checkout HEAD -- an untracked path asks" "$WT_DIRTY" "git checkout HEAD -- new-file"
-ask  "checkout HEAD -- a dir holding one dirty file asks" "$WT_DIRTY" "git checkout HEAD -- d"
+deny "checkout HEAD -- an unstaged path denies" "$WT_DIRTY" "git checkout HEAD -- f"
+deny "checkout HEAD -- a staged path denies" "$WT_DIRTY" "git checkout HEAD -- staged-f"
+deny "checkout HEAD -- an untracked path denies" "$WT_DIRTY" "git checkout HEAD -- new-file"
+deny "checkout HEAD -- a dir holding one dirty file denies" "$WT_DIRTY" "git checkout HEAD -- d"
 ask  "checkout <sha> -- \$P (variable path) asks" "$REPO" "git checkout $(git -C "$REPO" rev-parse HEAD) -- \$P"
 ask  "checkout ."                   "$REPO" "git checkout ."
 ask  "checkout :/"                  "$REPO" "git checkout :/"
@@ -228,13 +249,13 @@ pass "git status passes"            "$REPO" "git status"
 pass "no git word at all passes"    "$REPO" "ls restore"
 
 # --- command shapes: -C, cd, chains ---
-ask  "git -C repo restore a dirty path" "$NOGIT" "git -C $WT_DIRTY restore f"
+deny "git -C repo restore a dirty path" "$NOGIT" "git -C $WT_DIRTY restore f"
 ask  "cd repo && clean -xdf"        "$NOGIT" "cd $REPO && git clean -xdf"
 ask  "chain: status then reset"     "$REPO" "git status && git reset --hard HEAD~1"
 ask  "git -c opt reset --hard"      "$REPO" "git -c core.x=y reset --hard"
 pass "destructive in a non-repo passes" "$NOGIT" "git clean -fd"
 pass "unresolvable cd from a non-repo payload cwd passes" "$NOGIT" "cd \$NOPE_UNSET/x && git reset --hard"
-ask  "unresolvable cd is judged in the payload cwd repo" "$WT_DIRTY" "cd \$NOPE_UNSET/x && git checkout -- f"
+deny "unresolvable cd is judged in the payload cwd repo" "$WT_DIRTY" "cd \$NOPE_UNSET/x && git checkout -- f"
 ask  "cd \$(git rev-parse --show-toplevel) && clean -fdx" "$REPO" "cd \"\$(git rev-parse --show-toplevel)\" && git clean -fdx"
 ask  "git -C \$(toplevel) reset --hard" "$REPO" "git -C \"\$(git rev-parse --show-toplevel)\" reset --hard"
 
@@ -280,7 +301,7 @@ pass "heal: clean linked worktree-agent-x tree, reset --hard <sha>" "$WT_AGENT" 
 pass "heal: via git -C from another dir" "$NOGIT" "git -C $WT_AGENT reset --hard HEAD"
 ask  "heal does not cover --merge" "$WT_AGENT" "git reset --merge"
 ask  "heal does not cover clean"   "$WT_AGENT" "git clean -fd"
-ask  "restore a dirty directory path asks" "$WT_DIRTY" "git restore d"
+deny "restore a dirty directory path denies" "$WT_DIRTY" "git restore d"
 ask  "same reset asks on a dirty linked agent tree" "$WT_DIRTY" "git reset --hard HEAD"
 ask  "same reset asks on a linked tree on a non-agent branch" "$WT_PLAIN" "git reset --hard HEAD"
 ask  "same reset asks on the main tree" "$REPO" "git reset --hard HEAD"
@@ -335,9 +356,9 @@ skill_cmd() {  # the extracted block with REQ and its WT value filled
 }
 
 pass "skill step-0 block verbatim, clean linked agent worktree, payload cwd is the main repo" "$REPO" "$(skill_cmd "$WT_AGENT")"
-ask  "skill step-0 block with a dirty WT tree" "$REPO" "$(skill_cmd "$WT_DIRTY")"
-ask  "skill step-0 block with a wrong-branch WT tree" "$REPO" "$(skill_cmd "$WT_PLAIN")"
-ask  "skill step-0 block with WT naming the main tree (not linked)" "$REPO" "$(skill_cmd "$REPO")"
+deny "skill step-0 block with a dirty WT tree" "$REPO" "$(skill_cmd "$WT_DIRTY")"
+deny "skill step-0 block with a wrong-branch WT tree" "$REPO" "$(skill_cmd "$WT_PLAIN")"
+deny "skill step-0 block with WT naming the main tree (not linked)" "$REPO" "$(skill_cmd "$REPO")"
 ask  "skill step-0 block with a variable in the WT value" "$REPO" "$(skill_cmd '$VARPATH')"
 
 # --- rows pin the fail-closed sides of the WT-literal allowance's identity-
@@ -359,7 +380,7 @@ git reset --hard"
 
 # R3: the verbatim block with the WT literal naming a valid unit worktree of a
 # DIFFERENT repo: the same-repo tie refuses even though the gate is present.
-ask  "R3: WT names another repo's worktree (verbatim block), asks" "$REPO" "$(skill_cmd "$WT2")"
+deny "R3: WT names another repo's worktree (verbatim block), denies" "$REPO" "$(skill_cmd "$WT2")"
 
 # R4: two distinct WT values refuse the allowance outright.
 ask  "R4: two distinct WT values, asks" "$REPO" "WT='$WT_AGENT'
@@ -391,11 +412,11 @@ git reset --hard $REQ_SHA && { [ -n \"\$WT_REAL\" ] && [ \"\$(pwd -P)\" = \"\$WT
 # R10: status.showUntrackedFiles=no must not hide untracked files from the
 # clean-path check (config-independence of the porcelain call).
 git -C "$REPO" config status.showUntrackedFiles no
-ask  "R10: untracked file under the path with showUntrackedFiles=no, asks" "$REPO" "git checkout HEAD -- u-dir"
+deny "R10: untracked file under the path with showUntrackedFiles=no, denies" "$REPO" "git checkout HEAD -- u-dir"
 
 # R11: an ignored file under a path checked out from a ref other than
-# HEAD/index: the ref can overwrite it, so --ignored=matching keeps the ask.
-ask  "R11: ignored file under a ref-source path, asks" "$REPO" "git checkout dgsrc -- ignd"
+# HEAD/index: the ref can overwrite it, so --ignored=matching keeps the hit.
+deny "R11: ignored file under a ref-source path, denies" "$REPO" "git checkout dgsrc -- ignd"
 
 # R12: the same ignored file under a HEAD-source checkout: HEAD/index sources
 # can only clobber tracked-and-modified files, which plain porcelain sees.
@@ -482,15 +503,15 @@ bash -c 'git -C \"$REPO\" reset --hard \"$REQ_SHA\"'"
 
 # R24: a ref-source restore over the ignored file, `=` spelling: the source
 # is neither HEAD nor the index, so the clean check must consult ignored
-# files and the ask stands.
-ask  "R24: restore --source=d over the ignored file, asks" "$REPO" "git restore --source=d ignd/ignored.log"
+# files and the hit stands.
+deny "R24: restore --source=d over the ignored file, denies" "$REPO" "git restore --source=d ignd/ignored.log"
 
 # R25: the space form of the same source: a misparse of the spelling must
 # not turn the ref source into a HEAD/index source (which would pass).
-ask  "R25: restore --source d over the ignored file, asks" "$REPO" "git restore --source d ignd/ignored.log"
+deny "R25: restore --source d over the ignored file, denies" "$REPO" "git restore --source d ignd/ignored.log"
 
 # R26: the bundled short form: same source, same refusal to excuse.
-ask  "R26: restore -sd over the ignored file, asks" "$REPO" "git restore -sd ignd/ignored.log"
+deny "R26: restore -sd over the ignored file, denies" "$REPO" "git restore -sd ignd/ignored.log"
 
 # --- brace-bearing revision words pass: bash brace expansion needs a comma
 # --- or .. inside the braces, so @{-1}, HEAD@{1} and X^{} are literal
