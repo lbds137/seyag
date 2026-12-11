@@ -21,7 +21,9 @@ Excused (nothing printed):
     before the judged `reset --hard` — the WT_REAL binding line with the
     quoted `$WT` variable as the cd argument, the identity gate immediately
     followed by its `|| { echo …; exit 1; }` abort arm, and no
-    `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token between the arm and the block's
+    `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token — nor git's own work-tree
+    re-pointers `--work-tree`/`--git-dir`/`GIT_WORK_TREE=`/`GIT_DIR=` —
+    between the arm and the block's
     `else`, or between the matching `fi` and the reset (the `else`…`fi`
     region is not scanned: a parsed WT is non-empty, so the else branch never
     runs) — the same conditions checked at the WT path (fail closed: a
@@ -40,7 +42,11 @@ Excused (nothing printed):
     paths). A dirty named path, a
     directory pathspec holding one, a variable path word, a
     `--pathspec-from-file` form or a failing git call keeps the ask;
-    branch-moving and single-positional forms are untouched;
+    branch-moving forms are untouched, and a single positional is still judged
+    as a path — unless it resolves to a commit: a brace-bearing revision such
+    as `@{-1}`, `HEAD@{1}` or `X^{}` is literal to bash (brace expansion needs
+    a comma or `..`) and passes, while an unresolved refused word (the comma
+    brace `e/{a,b}`) still asks;
   - an effective dir that is not a git repo. An unresolvable `cd`/`-C` target
     (or an unknown shell state) is judged in the payload cwd's repo instead.
 
@@ -92,6 +98,11 @@ _INFO = {}  # per process: several worlds may ask for the same dir
 # refused separately where path words are read (`paths_clean`,
 # `_single_is_path`); `!` is extglob, off by default, and history expansion is
 # off in non-interactive shells (documented boundary, not a fix target).
+# Another documented boundary: porcelain cannot see skip-worktree or
+# assume-unchanged files (`git ls-files -v` marks them), so an empty status —
+# the clean pass here and in `step0_heal` — does not cover a file whose
+# working copy holds content porcelain never reports and a checkout or
+# restore can still overwrite (documented boundary, not a fix target).
 # Shared by the WT-value check (`_wt_literal`): a WT value carrying a brace or
 # tilde cannot be a literal absolute path, so refusing it there stays correct.
 _LITERAL_BAD = re.compile(r"[$`*?\[\"'{}]")
@@ -139,16 +150,26 @@ _RESET_HARD_VIEW = re.compile(r"(?<![\w.-])reset\s+--hard(?![\w-])")
 # a longer word and `--show-current` must not read as `cd`).
 _STEP0_ELSE_KW = re.compile(r"(?<![\w.-])else(?![\w-])")
 _STEP0_FI_KW = re.compile(r"(?<![\w.-])fi(?![\w-])")
-# Tokens that re-point the cwd or re-bind WT_REAL between the shipped block's
-# pieces; none may appear in the two scanned spans (word-bounded, so
-# `--show-current` never reads as `cd` and `WT=` never matches inside a
-# longer word — `WT_REAL=` holds no bare `WT=` substring either).
+# Tokens that re-point the cwd, re-bind WT_REAL, or re-point git's own
+# work-tree/git-dir between the shipped block's pieces; none may appear in
+# the two scanned spans (word-bounded, so `--show-current` never reads as
+# `cd` and `WT=` never matches inside a longer word — `WT_REAL=` holds no
+# bare `WT=` substring either). The option-shaped git tokens match bare and
+# `=`-valued forms alike (`--work-tree=` ends in `=`, outside `[\w-]`);
+# global git options must precede the subcommand, so span-B placement covers
+# every valid form (a post-subcommand `--work-tree` is a git error, not a
+# reset), and `parse_git` resolves only `-C`, so without these the allowance
+# would excuse a reset pointed at another tree.
 _STEP0_SPAN_BAD = (
     re.compile(r"(?<![\w.-])cd(?![\w-])"),
     re.compile(r"(?<![\w.-])pushd(?![\w-])"),
     re.compile(r"(?<![\w.-])-C(?![\w-])"),
     re.compile(r"(?<![\w.-])WT_REAL="),
     re.compile(r"(?<![\w.-])WT="),
+    re.compile(r"(?<![\w.-])--work-tree(?![\w-])"),
+    re.compile(r"(?<![\w.-])--git-dir(?![\w-])"),
+    re.compile(r"(?<![\w.-])GIT_WORK_TREE="),
+    re.compile(r"(?<![\w.-])GIT_DIR="),
 )
 
 
@@ -379,7 +400,9 @@ def _step0_structure_matches(raw):
     span whose value is exactly `$WT`, not a literal or foreign dir), the
     identity gate immediately followed by its abort arm (`|| { echo …;
     exit 1; }` — a gate whose failure does not exit refuses), the block's
-    `else` keyword with no `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token between
+    `else` keyword with no `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token (nor
+    git's own work-tree re-pointers `--work-tree`/`--git-dir`/
+    `GIT_WORK_TREE=`/`GIT_DIR=`) between
     the arm and it (span A), a matching `fi`, and no such token between the
     `fi` and the reset (span B), with the gate before that reset. The reset
     position anchor is the FIRST adjacent-spelled `reset --hard` in the view
@@ -611,20 +634,31 @@ def paths_clean(eff_dir, rest, form):
     return status is not None and status == ""
 
 
+def _word_resolves_commit(eff_dir, word):
+    """True when git resolves `word` to a commit in `eff_dir`
+    (`rev-parse --verify --quiet '<word>^{commit}'` exits 0). Any failure —
+    non-zero, missing git, subprocess error — answers False (the caller then
+    keeps the hit; fail closed)."""
+    return _git_out(eff_dir, "rev-parse", "--verify", "--quiet", word + "^{commit}") is not None
+
+
 def _single_is_path(eff_dir, word):
     """True when the lone checkout word must be judged as a path hit: it
     names an existing path that is not a commit, OR it carries a brace
     (`{`/`}` anywhere), a leading tilde, or any other character the literal
     path-word check refuses (`_LITERAL_BAD`: the glob characters `*`, `?`,
     `[`, and quotes) that bash can expand into real paths the unexpanded
-    `lexists` test cannot see — such a word can never excuse the form, so it
-    is treated as a hit (fail closed, consistent with `paths_clean`'s
-    literalism). A `$`/backtick word still excuses (the documented
-    `$`/backtick boundary, unchanged)."""
+    `lexists` test cannot see. A refused word that RESOLVES to a commit is a
+    revision, not a path — bash brace expansion needs a comma or `..`, so
+    `@{-1}`, `HEAD@{1}` and `X^{}` are literal revisions bash never expands,
+    and they answer False (excused); an unresolved refused word (the comma
+    brace `e/{a,b}`) answers True (hit — fail closed, consistent with
+    `paths_clean`'s literalism). A `$`/backtick word still excuses (the
+    documented `$`/backtick boundary, unchanged)."""
     if "$" in word or "`" in word:
         return False
     if _LITERAL_BAD.search(word) or _PATH_LEADING_TILDE.search(word):
-        return True
+        return not _word_resolves_commit(eff_dir, word)
     if not os.path.lexists(posixpath.join(eff_dir, word)):
         return False
     return _git_out(eff_dir, "rev-parse", "--verify", "--quiet", word + "^{commit}") is None

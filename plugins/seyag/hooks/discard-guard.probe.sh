@@ -44,6 +44,14 @@ echo ea > "$REPO/e/a"
 echo eb > "$REPO/e/b"
 git -C "$REPO" add f d e
 "${GIT[@]}" -C "$REPO" commit -q -m init
+# a second commit and a checkout round-trip: the revision rows (R27/R28) need
+# HEAD@{1} and @{-1} to resolve, so HEAD needs reflog history and a previous
+# branch. The new file keeps `f` at "base" for the fixtures-untouched check.
+echo second > "$REPO/second"
+git -C "$REPO" add second
+"${GIT[@]}" -C "$REPO" commit -q -m second
+git -C "$REPO" checkout -q -b tmpreflog
+git -C "$REPO" checkout -q main
 # a tracked e/a with an uncommitted modification, for the brace-path rows
 # (R17/R18): bash expands e/{a,b} into e/a e/b and the checkout would
 # overwrite the dirty e/a
@@ -484,6 +492,28 @@ ask  "R25: restore --source d over the ignored file, asks" "$REPO" "git restore 
 # R26: the bundled short form: same source, same refusal to excuse.
 ask  "R26: restore -sd over the ignored file, asks" "$REPO" "git restore -sd ignd/ignored.log"
 
+# --- brace-bearing revision words pass: bash brace expansion needs a comma
+# --- or .. inside the braces, so @{-1}, HEAD@{1} and X^{} are literal
+# --- revisions bash never expands — a refused word that rev-parse resolves
+# --- to a commit is a revision, not a path. The fixture's second commit and
+# --- tmpreflog round-trip exist so @{-1} and HEAD@{1} resolve here. ---
+
+# R27: the previous branch (checkout round-trip in setup).
+pass "R27: checkout @{-1} (brace-bearing revision) passes" "$REPO" "git checkout @{-1}"
+
+# R28: the previous HEAD entry from the reflog.
+pass "R28: checkout HEAD@{1} (brace-bearing revision) passes" "$REPO" "git checkout HEAD@{1}"
+
+# R29: peeling a branch to its commit; no reflog dependency.
+pass "R29: checkout main^{} (peeled revision) passes" "$REPO" "git checkout main^{}"
+
+# R30: git's own work-tree re-pointer inside the block's reset line: it sits
+# in span B (fi to reset), parse_git resolves only -C, so without the token
+# the allowance would excuse a reset pointed at the main checkout.
+wtree_block=$(skill_cmd "$WT_AGENT" | sed "s|git reset --hard \"\$REQ\"|git --work-tree='$REPO' reset --hard \"\$REQ\"|")
+[ "$wtree_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R30 reset-line replace changed nothing"; exit 1; }
+ask  "R30: git --work-tree re-pointer in the block's reset line, asks" "$REPO" "$wtree_block"
+
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
 out=$(payload "$REPO" "git reset --hard" | jq '.tool_name="Read"' | env "${HOOK_ENV[@]}" bash "$HOOK" 2>&1) && rc=0 || rc=$?
@@ -512,7 +542,7 @@ if [ -z "$out" ]; then echo "ok   [SYG_DISABLE=discard via run.sh is silent]"; e
 
 # --- the fixture repo is untouched: nothing destructive ever ran ---
 count=$((count + 1))
-if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 1 ] \
+if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 2 ] \
    && [ -n "$(git -C "$REPO" status --porcelain -- e/a)" ] \
    && [ -n "$(git -C "$WT_DIRTY" status --porcelain)" ] \
    && [ -f "$REPO/ignd/ignored.log" ] && [ -f "$REPO/u-dir/untracked" ] \
