@@ -2,6 +2,17 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.321 - 2026-12-11
+
+### Improvements
+- **discard-guard:** dirty-path checkout/restore and failing step-0-heal tree conditions harden from ask to deny (owner decision 2026-12-10; `docs/ask-to-block-audit.md` is the record): a path-scoped `checkout <ref> -- <paths>` / `restore` naming a dirty, staged or untracked literal path — or, for a ref source, an ignored one (the accepted over-ask hardens with the surface) — blocks instead of prompting, and a verbatim step-0 block whose `WT` tree is unresolvable, not linked to the repo being judged, dirty, or on a branch not matching `SYG_WORKTREE_BRANCH_RE` blocks too; bare destructive commands (no block text) and every non-tree refusal — an altered block skeleton, a non-literal `WT` value, a second reset form, an invalid `SYG_WORKTREE_BRANCH_RE`, a failing `git status`, a non-literal path word, `--pathspec-from-file`, `--`-less or single-positional checkouts — still ask; the trigger surface is unchanged, every command that hit the ask still hits the guard, only the decision changes (TASK-402) (#682)
+
+### Chores
+- **docs:** `docs/ask-to-block-audit.md` rows 1 and 3 marked switched-to-deny with the as-of statement; README's discard row describes both verdicts and the deny scope (TASK-402) (#682)
+
+### Tests
+- **discard-guard:** `deny` helper added; 20 rows flip to pin the deny surface — dirty-path restores and `HEAD --` checkouts, `git -C`/cd-unwrapped dirty paths, verbatim step-0 blocks on dirty/wrong-branch/non-linked trees including the cross-repo R3, and untracked/ignored files under path words — while the four bare-reset heal-boundary rows stay ask and red-before/green-after plus two mutation canaries (python verdict, sh verdict split) gate the change (TASK-402) (#682)
+
 ## 0.3.320 - 2026-12-11
 
 ### Improvements

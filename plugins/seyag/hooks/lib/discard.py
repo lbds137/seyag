@@ -95,7 +95,7 @@ _INFO = {}  # per process: several worlds may ask for the same dir
 # A literal word: no variable, command substitution, glob or quote character,
 # and no brace (bash expands `{a,b}` everywhere). The known uncovered shell
 # expansions are deliberate: a leading `~` expands only at word start and is
-# refused separately where path words are read (`paths_clean`,
+# refused separately where path words are read (`paths_verdict`,
 # `_single_is_path`); `!` is extglob, off by default, and history expansion is
 # off in non-interactive shells (documented boundary, not a fix target).
 # Another documented boundary: porcelain cannot see skip-worktree or
@@ -340,23 +340,37 @@ def under_temp(common, session_id):
     return check_harness and scratch_roots.harness_scratchpad_root_ok(real)
 
 
-def step0_heal(form, eff_dir, info):
-    """True for a `reset --hard` in a clean linked worktree on an agent branch."""
-    if form != "reset-hard":
-        return False
-    _, common, gitdir = info
+def heal_tree_verdict(wt, wt_info):
+    """"allow" | "deny" | "ask" for the tree the step-0 WT literal names: the
+    tree conditions of the delegation step-0 heal, causes separated so the
+    caller can harden only the tree's own failures. Deny: the tree is the
+    main tree (realpath(common) == realpath(gitdir)), its branch is None or
+    does not match the branch regex, or its
+    `git status --porcelain --untracked-files=all` is non-empty. Ask (fail
+    closed to the owner, never harden a guess into a deny): the configured
+    SYG_WORKTREE_BRANCH_RE fails to compile (config broken, not tree bad),
+    or the `git status` call itself fails (tree unobservable). Otherwise —
+    linked, agent-branch, clean — "allow"."""
+    _, common, gitdir = wt_info
     if os.path.realpath(common) == os.path.realpath(gitdir):
-        return False
+        return "deny"
     pattern = os.environ.get("SYG_WORKTREE_BRANCH_RE") or DEFAULT_BRANCH_RE
     try:
         rx = re.compile(pattern)
     except re.error:
-        return False
-    branch = _git_out(eff_dir, "branch", "--show-current")
+        return "ask"
+    branch = _git_out(wt, "branch", "--show-current")
     if branch is None or not rx.search(branch.strip()):
-        return False
-    status = _git_out(eff_dir, "status", "--porcelain", "--untracked-files=all")
-    return status is not None and status == ""
+        return "deny"
+    status = _git_out(wt, "status", "--porcelain", "--untracked-files=all")
+    if status is None:
+        return "ask"
+    return "deny" if status != "" else "allow"
+
+
+def step0_heal(form, eff_dir, info):
+    """True for a `reset --hard` in a clean linked worktree on an agent branch."""
+    return form == "reset-hard" and heal_tree_verdict(eff_dir, info) == "allow"
 
 
 def _wt_literal(raw):
@@ -385,8 +399,11 @@ def _wt_literal(raw):
 
 
 def _step0_span_clean(view, start, end):
-    """True when view[start:end] holds no token that re-points the cwd or
-    re-binds WT_REAL (`cd`, `pushd`, `-C`, `WT_REAL=`, `WT=`), word-bounded."""
+    """True when view[start:end] holds no token that re-points the cwd, re-binds
+    WT_REAL, or re-points git's own tree (`cd`, `pushd`, `-C`, `WT_REAL=`,
+    `WT=`, `--work-tree`, `--git-dir`, `GIT_WORK_TREE=`, `GIT_DIR=`),
+    word-bounded (the `=`-suffixed and flag tokens match anywhere word-started;
+    `cd`/`pushd`/`-C`/`--work-tree`/`--git-dir` are additionally word-ended)."""
     seg = view[start:end]
     return not any(p.search(seg) for p in _STEP0_SPAN_BAD)
 
@@ -409,7 +426,7 @@ def _step0_structure_matches(raw):
     — the shipped block spells its own that way, so the anchor is the
     block's; how many reset forms the whole command may carry is a separate,
     form-level check (`_reset_hard_form_count`, called from
-    `wt_literal_allowance`). The `else`…`fi` region itself is NOT scanned:
+    `wt_literal_verdict`). The `else`…`fi` region itself is NOT scanned:
     the allowance is only considered when `_wt_literal` parsed a non-empty
     absolute WT and the value-checked header proves `[ -n "$WT" ]` is the
     tested condition, so the else branch never runs. Anything else — a
@@ -451,7 +468,7 @@ def _step0_structure_matches(raw):
     return _step0_span_clean(view, fi.end(), reset.start())
 
 
-def _scan_reset_hard(text, depth):
+def _scan_reset_hard(text):
     """The `reset-hard` git occurrences `text` carries, counted occurrence-
     exactly over the same decomposition the judgment walk applies (its
     `_tokens_of` tokenizer, per-stage commands, `wrapped_command_strings`
@@ -483,7 +500,7 @@ def _scan_reset_hard(text, depth):
                 total += 1
             joined = shlex.join(argv)
             for inner in wrapped_command_strings(joined):
-                total += _scan_reset_hard(inner, depth + 1)
+                total += _scan_reset_hard(inner)
     for span in substitution_spans(scan_text):
         # A span glued into a stage word (`X="$(git reset --hard)"`) is judged
         # through its content, like the walk's matched-span recursion; a span
@@ -494,7 +511,7 @@ def _scan_reset_hard(text, depth):
             f"$({span})" in w or f"`{span}`" in w for argv, joined in stage_words for w in argv + [joined]
         )
         if glued:
-            total += _scan_reset_hard(span, depth + 1)
+            total += _scan_reset_hard(span)
     return total
 
 
@@ -513,11 +530,12 @@ def _reset_hard_form_count(raw):
     inside a quoted wrapper (`bash -c`, `eval`) counts, and a reset only
     mentioned in a comment or a heredoc body counts nothing (the tokenizer
     drops both before any command is read)."""
-    return _scan_reset_hard(raw, 0)
+    return _scan_reset_hard(raw)
 
 
-def wt_literal_allowance(raw, form, info):
-    """True when the raw command carries the delegation skill's shipped step-0
+def wt_literal_verdict(raw, form, info):
+    """"allow" | "ask" | "deny" for the raw command against the delegation
+    skill's shipped step-0 block. "allow" when the raw text carries the
     literal `WT=<abs path>` assignment naming a clean linked worktree on an
     agent branch of the repo being judged, AND the quote-stripped text carries
     the shipped block's structural skeleton around the command's SINGLE reset
@@ -530,24 +548,26 @@ def wt_literal_allowance(raw, form, info):
     EXACTLY ONE `reset-hard` form, the block's own: the walker judges any
     spelling whose flags hold `--hard` (`reset -q --hard`, `reset HEAD
     --hard`) and recurses into quoted wrappers (`bash -c`, `eval`), so a
-    second reset of any shape, in any tree, keeps the ask. Anything else
-    keeps the ask: this matches the shipped structure, it does not simulate
-    bash."""
+    second reset of any shape, in any tree, keeps the ask. "deny" when the
+    block shape holds but the tree the WT names fails a tree condition
+    (`heal_tree_verdict`: unresolvable as a repo, not linked, dirty, or a
+    branch not matching). Anything else keeps "ask": this matches the shipped
+    structure, it does not simulate bash."""
     if form != "reset-hard" or not raw:
-        return False
+        return "ask"
     wt = _wt_literal(raw)
     if wt is None:
-        return False
+        return "ask"
     if not _step0_structure_matches(raw):
-        return False
+        return "ask"
     wt_info = git_info(wt)
     if wt_info is None:
-        return False
+        return "deny"
     if os.path.realpath(wt_info[1]) != os.path.realpath(info[1]):
-        return False
+        return "deny"
     if _reset_hard_form_count(raw) != 1:
-        return False
-    return step0_heal("reset-hard", wt, wt_info)
+        return "ask"
+    return heal_tree_verdict(wt, wt_info)
 
 
 def _paths_of(form, rest):
@@ -607,31 +627,36 @@ def _source_is_head_or_index(form, rest):
     return src is None or src in ("HEAD", "@")
 
 
-def paths_clean(eff_dir, rest, form):
-    """True when every literal path word of a path-scoped checkout/restore is
-    clean against HEAD and the index at hook time (empty porcelain). A path
-    word is literal only when it holds no `$`, backtick, quote, glob char
-    (`*`, `?`, `[`), brace (`{`/`}` anywhere — bash expands `{a,b}` and the
-    unexpanded word would match no pathspec) and does not start with `~`
-    (tilde expands at word start; a mid-word `~` does not, and `!` extglob is
-    off by default with history expansion off non-interactive — documented
-    boundary). A non-literal path word or a failing git call is not clean
-    (fail closed). Config-independent: `--untracked-files=all` so
-    `status.showUntrackedFiles=no` cannot hide untracked files, plus
-    `--ignored=matching` when the source is a ref other than HEAD or the
-    index — such a ref can overwrite an ignored worktree file plain porcelain
-    never shows (an accepted over-ask: ignored files under paths the ref
-    would not touch ask too)."""
+def paths_verdict(eff_dir, rest, form):
+    """"clean" | "dirty" | "opaque" for a path-scoped checkout/restore.
+    "clean" when every literal path word of the form is clean against HEAD
+    and the index at hook time (empty porcelain). A path word is literal only
+    when it holds no `$`, backtick, quote, glob char (`*`, `?`, `[`), brace
+    (`{`/`}` anywhere — bash expands `{a,b}` and the unexpanded word would
+    match no pathspec) and does not start with `~` (tilde expands at word
+    start; a mid-word `~` does not, and `!` extglob is off by default with
+    history expansion off non-interactive — documented boundary). "opaque"
+    when the form has no literal path words to check (`_paths_of` None), any
+    path word is non-literal, or the git call fails (fail closed to the
+    owner's judgment). "dirty" when the literal paths hold any porcelain
+    content (staged, unstaged, untracked or — for a ref source — ignored).
+    Config-independent: `--untracked-files=all` so `status.showUntrackedFiles=no`
+    cannot hide untracked files, plus `--ignored=matching` when the source is
+    a ref other than HEAD or the index — such a ref can overwrite an ignored
+    worktree file plain porcelain never shows (an accepted over-ask: ignored
+    files under paths the ref would not touch ask too)."""
     paths = _paths_of(form, rest)
     if paths is None:
-        return False
+        return "opaque"
     if any(_LITERAL_BAD.search(w) or _PATH_LEADING_TILDE.search(w) for w in paths):
-        return False
+        return "opaque"
     args = ["status", "--porcelain", "--untracked-files=all"]
     if not _source_is_head_or_index(form, rest):
         args.append("--ignored=matching")
     status = _git_out(eff_dir, *args, "--", *paths)
-    return status is not None and status == ""
+    if status is None:
+        return "opaque"
+    return "clean" if status == "" else "dirty"
 
 
 def _word_resolves_commit(eff_dir, word):
@@ -653,7 +678,7 @@ def _single_is_path(eff_dir, word):
     `@{-1}`, `HEAD@{1}` and `X^{}` are literal revisions bash never expands,
     and they answer False (excused); an unresolved refused word (the comma
     brace `e/{a,b}`) answers True (hit — fail closed, consistent with
-    `paths_clean`'s literalism). A `$`/backtick word still excuses (the
+    `paths_verdict`'s literalism). A `$`/backtick word still excuses (the
     documented `$`/backtick boundary, unchanged)."""
     if "$" in word or "`" in word:
         return False
@@ -665,8 +690,9 @@ def _single_is_path(eff_dir, word):
 
 
 def judge_git(unwrapped, state, payload_cwd, session_id, raw=""):
-    """The reason text for a hit, else None. `raw` is the full command text the
-    walk reached this git occurrence in (the step-0 WT-literal allowance scans
+    """The (verdict, reason) pair for a hit — verdict "ask" or "deny" — else
+    None. `raw` is the full command text the
+    walk reached this git occurrence in (the step-0 WT-literal verdict scans
     it; the judged words alone cannot carry the block's `WT=` assignment)."""
     args = strip_redirections(unwrapped[1:])
     base = payload_cwd if state.unknown else state.cwd
@@ -688,14 +714,16 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw=""):
         return None
     if step0_heal(form, eff_dir, info):
         return None
-    if wt_literal_allowance(raw, form, info):
+    wt_v = wt_literal_verdict(raw, form, info)
+    if wt_v == "allow":
         return None
-    if paths_clean(eff_dir, rest, form):
+    pv = paths_verdict(eff_dir, rest, form)
+    if pv == "clean":
         return None
     words = " ".join(["git"] + args)
     if len(words) > LABEL_MAX:
         words = words[:LABEL_MAX]
-    return (
+    reason = (
         f"DISCARD GUARD — '{words}' can discard uncommitted work or move a branch in {info[0]}. "
         "Ask the owner before git reset/restore/clean/checkout of paths. "
         "If the owner already said yes, approve the prompt. "
@@ -703,6 +731,11 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw=""):
         "so do temp-dir fixture repos and the delegation step-0 heal. "
         "Off switch: SYG_DISABLE=discard."
     )
+    if wt_v == "deny":
+        return ("deny", reason)
+    if pv == "dirty":
+        return ("deny", reason)
+    return ("ask", reason)
 
 
 def _main():
@@ -731,9 +764,10 @@ def _main():
                 return
         else:
             ctx.judged.add(wkey)
-        reason = judge_git(unwrapped, state, payload_cwd, session_id, cmd)
-        if reason is not None:
-            print(reason)
+        hit = judge_git(unwrapped, state, payload_cwd, session_id, cmd)
+        if hit is not None:
+            verdict, reason = hit
+            print(verdict + "\t" + reason)
             sys.exit(0)
 
     ctx = Context()
