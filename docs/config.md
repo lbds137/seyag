@@ -419,6 +419,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_MEM_WATCH_MEMINFO` | `bin/mem-watch` | Test seam overriding the meminfo file mem-watch reads. |
 | `SYG_MERGE_REVIEW_JOB` | `hooks/pr-merge-review-check.sh` | Review job check name whose SKIPPED conclusion explains a missing review comment in pr-merge-review-check (default claude-review). |
 | `SYG_MERGE_REVIEW_PRIMING` | `bin/pr-ci-wait`, `hooks/pr-merge-review-check.sh` | Set to 1 by pr-ci-wait on its priming call: the merge-review hook then skips the default-branch release reminder and its RELEASE ack, leaving both for the real merge. |
+| `SYG_MUTATION_CANARY_PRE_APPLY_CMD` | `bin/mutation-canary` | Test seam for tests: a shell command the bin runs via bash -c in the literal-mode apply branch, after the target backup and before the apply-time recount; a nonzero exit fails the run. Production runs leave it unset. |
 | `SYG_OPTIN_FALLBACK` | `hooks/lib/components.sh`, `hooks/session-start.sh` | Internal fallback list of @optin components kept off when components.tsv cannot be read (pinned to the registry by tests/hook-wiring.probe.sh). |
 | `SYG_PIN_ACTIONS_GH` | `bin/pin-actions` | Test seam naming the gh binary pin-actions calls for commit and tag lookups. |
 | `SYG_PLUGIN_MANIFEST` | `bin/statusline` | Test seam overriding the plugin.json path read by statusline for the SYG version segment. |

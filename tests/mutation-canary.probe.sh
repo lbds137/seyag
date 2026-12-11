@@ -48,6 +48,9 @@
 # 45. opt-out --fail-pattern '^FAIL:' with tests/bracket.probe.sh -> INCONCLUSIVE, exit 2, subject intact
 # 46. default --fail-pattern negative pins (indented '  FAIL:', 'FAILED:', bare one-space 'FAIL ') -> INCONCLUSIVE, exit 2, subject intact
 # 47. live no-op patch does not bump target mtime when mutation was never applied -> rc 2, did not change, mtime unchanged
+# 48. apply-time recount with post-backup edit (pre-apply seam appends a second old) -> rc 3, journal kept, edited subject preserved
+# 49. apply-time recount zero-count (pre-apply seam rewrites the standalone old away) -> rc 3, not found at apply time, journal kept
+# 50. pre-apply seam off-path edit (appends an unrelated line) -> caught, exit 0, subject restored byte-identical
 #
 # Usage: tests/mutation-canary.probe.sh   (from anywhere)
 
@@ -995,16 +998,22 @@ out=$( (cd "$FIX" && bash "$TOOL" --fail-pattern '^FAIL:' --file tools/subject.s
 check_intact "45. --fail-pattern opt-out bracket"
 
 # 46. default --fail-pattern negative pins (TASK-155's three negatives stay unrecognized -> inconclusive exit 2)
-out=$( (cd "$FIX" && NEG_LINE='  FAIL: indented' bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/neg-fail.probe.sh) 2>&1 ); rc=$?
+neg='  FAIL: indented'
+out=$( (cd "$FIX" && NEG_LINE="$neg" bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/neg-fail.probe.sh) 2>&1 ); rc=$?
 [ "$rc" -eq 2 ] && grep -q '^mutation-canary: inconclusive$' <<<"$out" \
+  && grep -qF "with no new line matching" <<<"$out" && grep -qF "$neg" <<<"$out" \
   && ok "46a. default --fail-pattern negative (indented FAIL:): inconclusive exit 2" \
   || bad "46a. default --fail-pattern negative (indented FAIL:): rc=$rc (out: $out)"
-out=$( (cd "$FIX" && NEG_LINE='FAILED: prefix' bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/neg-fail.probe.sh) 2>&1 ); rc=$?
+neg='FAILED: prefix'
+out=$( (cd "$FIX" && NEG_LINE="$neg" bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/neg-fail.probe.sh) 2>&1 ); rc=$?
 [ "$rc" -eq 2 ] && grep -q '^mutation-canary: inconclusive$' <<<"$out" \
+  && grep -qF "with no new line matching" <<<"$out" && grep -qF "$neg" <<<"$out" \
   && ok "46b. default --fail-pattern negative (FAILED: prefix): inconclusive exit 2" \
   || bad "46b. default --fail-pattern negative (FAILED: prefix): rc=$rc (out: $out)"
-out=$( (cd "$FIX" && NEG_LINE='FAIL one space' bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/neg-fail.probe.sh) 2>&1 ); rc=$?
+neg='FAIL one space'
+out=$( (cd "$FIX" && NEG_LINE="$neg" bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/neg-fail.probe.sh) 2>&1 ); rc=$?
 [ "$rc" -eq 2 ] && grep -q '^mutation-canary: inconclusive$' <<<"$out" \
+  && grep -qF "with no new line matching" <<<"$out" && grep -qF "$neg" <<<"$out" \
   && ok "46c. default --fail-pattern negative (bare one-space FAIL): inconclusive exit 2" \
   || bad "46c. default --fail-pattern negative (bare one-space FAIL): rc=$rc (out: $out)"
 check_intact "46. default --fail-pattern negatives"
@@ -1024,10 +1033,58 @@ touch -d '2020-01-01 00:00:00 UTC' "$MFIX3/src.txt"
 before=$(stat -c %Y "$MFIX3/src.txt")
 out=$( (cd "$MFIX3" && bash "$TOOL" --patch "$T/mtime-noop.patch" -- true) 2>&1 ); rc=$?
 after=$(stat -c %Y "$MFIX3/src.txt")
-if [ "$rc" -eq 2 ] && grep -qF "did not change" <<<"$out" && [ "$after" = "$before" ]; then
+if [ "$rc" -eq 2 ] && grep -qF "did not change" <<<"$out" && [ "$after" = "$before" ] \
+  && [ ! -d "$MFIX3/.git/mutation-canary" ] && [ "$(cat "$MFIX3/src.txt")" = "line-one" ]; then
   ok "47. live no-op patch: exit 2, did not change, mtime unchanged ($before)"
 else
   bad "47. live no-op patch: rc=$rc before=$before after=$after (out: $out)"
 fi
+
+# 48. apply-time recount with post-backup edit: seam appends a second line old after the backup -> rc 3, journal kept, edited subject preserved
+cp -p "$T/subject.orig" "$T/subject.post-seam"
+printf '\nold\n' >>"$T/subject.post-seam"
+out=$( (cd "$FIX" && SYG_MUTATION_CANARY_PRE_APPLY_CMD='printf "\nold\n" >> tools/subject.sh' bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/caught.probe.sh) 2>&1 ); rc=$?
+[ "$rc" -eq 3 ] \
+  && grep -qF "occurs 2 times" <<<"$out" \
+  && grep -qF "changed after its backup" <<<"$out" \
+  && [ "$(grep -c 'old' "$FIX/tools/subject.sh")" -eq 2 ] \
+  && cmp -s "$FIX/tools/subject.sh" "$T/subject.post-seam" \
+  && [ -d "$JDIR" ] && [ -f "$JDIR/0.orig" ] && cmp -s "$JDIR/0.orig" "$T/subject.orig" \
+  && [ ! -f "$JDIR/0.mutant" ] \
+  && ok "48. apply-time recount with post-backup edit: exit 3, journal kept, edited subject preserved" \
+  || bad "48. apply-time recount with post-backup edit: rc=$rc (out: $out)"
+cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
+rm -f "$JDIR/pid" "$JDIR/0.path" "$JDIR/0.orig" "$JDIR/0.mutant"
+rmdir "$JDIR" 2>/dev/null || true
+check_intact "48. apply-time recount with post-backup edit"
+
+# 49. apply-time recount zero-count: the fixture subject holds its old text on the MSG=old line
+# (no trailing newline), so the case first converts it to the standalone-line form the seam
+# rewrites away -> exit 3, not found at apply time, journal kept
+sed -i 's/^MSG=old$/old/' "$FIX/tools/subject.sh"
+SEAM49="sed -i 's/^old$/drifted/' tools/subject.sh"
+out=$( (cd "$FIX" && SYG_MUTATION_CANARY_PRE_APPLY_CMD="$SEAM49" bash "$TOOL" --no-baseline --file tools/subject.sh --old old --new new -- bash tests/caught.probe.sh) 2>&1 ); rc=$?
+[ "$rc" -eq 3 ] \
+  && grep -qF "not found in" <<<"$out" \
+  && grep -qF "at apply time" <<<"$out" \
+  && ! grep -qF "must be unique" <<<"$out" \
+  && grep -qF 'drifted' "$FIX/tools/subject.sh" \
+  && [ -d "$JDIR" ] && [ -f "$JDIR/0.orig" ] && [ ! -f "$JDIR/0.mutant" ] \
+  && ok "49. apply-time recount zero-count: exit 3, not found at apply time, journal kept" \
+  || bad "49. apply-time recount zero-count: rc=$rc (out: $out)"
+cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
+rm -f "$JDIR/pid" "$JDIR/0.path" "$JDIR/0.orig" "$JDIR/0.mutant"
+rmdir "$JDIR" 2>/dev/null || true
+check_intact "49. apply-time recount zero-count"
+
+# 50. pre-apply seam off-path edit: seam appends an unrelated line -> caught, exit 0, subject restored byte-identical
+out=$( (cd "$FIX" && SYG_MUTATION_CANARY_PRE_APPLY_CMD="printf 'apply-seam note\n' >> tools/subject.sh" bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/caught.probe.sh) 2>&1 ); rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qF "CAUGHT" <<<"$out" \
+  && cmp -s "$FIX/tools/subject.sh" "$T/subject.orig" \
+  && [ ! -e "$JDIR" ] \
+  && ok "50. pre-apply seam off-path edit: caught, exit 0, subject restored byte-identical" \
+  || bad "50. pre-apply seam off-path edit: rc=$rc (out: $out)"
+check_intact "50. pre-apply seam off-path edit"
 
 exit "$fail"

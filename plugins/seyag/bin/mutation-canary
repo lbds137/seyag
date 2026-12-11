@@ -229,6 +229,7 @@ RESTORED=0
 RESTORE_RC=0
 JOURNAL_ACTIVE=0
 MUTATION_APPLIED=0
+KEEP_ON_EXIT=0
 PENDING_SIG=""
 IN_CLEANUP=0
 
@@ -291,7 +292,9 @@ restore_targets() {
       elif [ "$tpath" -nt "$orig" ] || [ "$tpath" -ot "$orig" ]; then
         # A live never-mutated exit (e.g. a no-op --patch rewritten in place by
         # git apply) never ran the mutant probe, so restore the backed-up mtime
-        # instead of bumping it to now.
+        # instead of bumping it to now. The swallowed touch error is deliberate:
+        # this is a best-effort mtime restore and a failed touch leaves the file
+        # usable.
         touch -r "$orig" -- "$tpath" 2>/dev/null || true
       fi
       i=$((i + 1))
@@ -589,7 +592,10 @@ cleanup() {
   defer_signal_traps
   IN_CLEANUP=1
   kill_child
-  if [ "$JOURNAL_ACTIVE" -eq 1 ] && [ "$RESTORED" -eq 0 ]; then
+  # KEEP_ON_EXIT: a post-backup concurrent edit detected at the apply-time recount
+  # already left the exit-3 refusal; the journal is kept for --restore to
+  # adjudicate, so neither the live restore nor the journal removal may run.
+  if [ "$JOURNAL_ACTIVE" -eq 1 ] && [ "$RESTORED" -eq 0 ] && [ "$KEEP_ON_EXIT" -eq 0 ]; then
     restore_targets live
   fi
   rm -f -- "$BASE_OUT" "$MUT_OUT" "$BASE_LABELS" "$MUT_LABELS" "$NEW_LABELS" 2>/dev/null || true
@@ -673,6 +679,15 @@ if [ "$MODE" = "literal" ]; then
   tdir=$(dirname -- "$tpath")
   tbase=$(basename -- "$tpath")
   ttmp="$tdir/.$tbase.mutation-canary.tmp"
+  # Test seam (SYG_MUTATION_CANARY_PRE_APPLY_CMD, internal knob): runs after the
+  # target backup and before the apply-time recount, a window no external process
+  # occupies in production runs. stdout is discarded so probe output parsing stays
+  # clean; a nonzero exit fails the run.
+  if [ -n "${SYG_MUTATION_CANARY_PRE_APPLY_CMD:-}" ]; then
+    seam_rc=0
+    bash -c "$SYG_MUTATION_CANARY_PRE_APPLY_CMD" >/dev/null || seam_rc=$?
+    [ "$seam_rc" -eq 0 ] || die "SYG_MUTATION_CANARY_PRE_APPLY_CMD failed (exit $seam_rc)"
+  fi
   python3 -I -B -c '
 import os, sys
 
@@ -702,7 +717,12 @@ while True:
     count += 1
     start = idx + 1
 
-if count != 1:
+if count == 0:
+    sys.stderr.write(
+        f"mutation-canary: old text not found in {target_canon} at apply time; it changed after validation\n"
+    )
+    sys.exit(4)
+if count > 1:
     sys.stderr.write(
         f"mutation-canary: old text occurs {count} times in {target_canon} at apply time; it changed after validation and must be unique\n"
     )
@@ -715,6 +735,17 @@ with open(ttmp, "wb") as f:
   py_rc=$?
   if [ "$py_rc" -eq 4 ]; then
     rm -f -- "$ttmp"
+    # The recount found the target no longer matching its validation-time state.
+    # If the target still equals its .orig backup, the drift predates the backup
+    # and the normal exit-2 restore path applies. If it differs, an edit landed
+    # in the backup-to-apply window: live restore has no mutant snapshot yet and
+    # would copy .orig over the edited target, silently discarding the edit, so
+    # keep the journal and the edited target for --restore to adjudicate.
+    if ! cmp -s -- "$tpath" "$JOURNAL_DIR/0.orig"; then
+      echo "mutation-canary: $tpath changed after its backup; not restored; original kept at $JOURNAL_DIR/0.orig; mutation-canary --restore --force overwrites it" >&2
+      KEEP_ON_EXIT=1
+      exit 3
+    fi
     exit 2
   elif [ "$py_rc" -ne 0 ]; then
     rm -f -- "$ttmp"
@@ -746,7 +777,8 @@ for tpath in "${TARGETS[@]}"; do
 done
 
 # Gates the early-continue touch_restored on live runs so never-mutated exits
-# (no-op refusal, git apply failure, pre-apply signal/recount) do not bump target
+# (no-op refusal, pre-apply signal/recount, and an atomic git apply failure,
+# which refuses the patch without touching the target) do not bump target
 # mtimes; any file that actually changed fails cmp -s and still takes the full
 # restore + touch_restored branch. Manual --restore ($rmode != "live") keeps
 # unconditional touch_restored because the flag is not journaled.
