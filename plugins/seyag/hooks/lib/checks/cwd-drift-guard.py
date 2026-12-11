@@ -81,8 +81,9 @@ def _normalize_path(text):
 
 
 def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_dir):
-    """The quote-stripped segment scan, verbatim from the old inline python
-    with its env inputs as parameters. Returns the blocked output text or ""."""
+    """The quote-stripped segment scan, verbatim from the old wrapper's
+    inline interpreter code, with its env inputs as parameters. Returns the
+    blocked output text or ""."""
     lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     import sys
     sys.path.insert(0, lib_dir)
