@@ -5,8 +5,8 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.319 - 2026-12-10
 
 ### Bug Fixes
-- **discard-guard:** a path-scoped `checkout <ref> -- <paths>` / `restore` of clean named paths passes silently; a dirty, staged or untracked named path, a directory pathspec holding one, a variable path word or a failing git call still asks (TASK-395) (#680)
-- **discard-guard:** the delegation step-0 heal recognizes the skill's shipped block by its literal `WT=<abs path>` assignment and checks the heal's conditions at that worktree — fail closed on a non-literal value, a second distinct value, a different repo, a dirty or wrong-branch tree; fixes the false ask when the worker's launch dir is not the unit worktree (TASK-395) (#680)
+- **discard-guard:** a path-scoped `checkout <ref> -- <paths>` / `restore` of clean named paths passes silently; a dirty, staged or untracked named path, a directory pathspec holding one, a non-literal path word (variable, brace expansion, leading tilde) or a failing git call still asks (TASK-395) (#680)
+- **discard-guard:** the delegation step-0 heal recognizes the skill's shipped block by its structure — the literal `WT=<abs path>` assignment, the WT_REAL binding line taking `$WT` as its cd argument, the identity gate with its abort arm, and clean spans between arm/else/fi/reset — and checks the heal's conditions at that worktree; fail closed on any altered skeleton piece (a gate that does not exit, a cwd or WT_REAL re-pointed before the reset), a non-literal value, a second distinct value, a different repo, a dirty or wrong-branch tree; fixes the false ask when the worker's launch dir is not the unit worktree (TASK-395) (#680)
 - **delegation:** the step-0 block's comment drops the apostrophe that made the discard guard's quote-balance check fail open (the block judged nothing, silently) (TASK-395) (#680)
 - **shellcheck-gate:** the enumerator runs with `SYG_SHELL_FILES_ROOT` cleared, so a stray value in the caller's environment can no longer split the enumerated root from the run root (#643 low 1) (#670)
 - **suite-time:** `slowest` rejects `--` as end of options (#671)
