@@ -450,6 +450,40 @@ cd '$REPO' && git reset --hard $REQ_SHA"
 ask  "R20: verbatim block chained with git -C reset --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
 git -C '$REPO' reset --hard $REQ_SHA"
 
+# --- the single-reset rule counts FORMS, not text: the walker judges any
+# --- reset whose flags hold --hard (any spelling or flag order) and recurses
+# --- into quoted wrappers, so each of those second resets keeps the ask, and
+# --- every --source spelling of a ref-source restore over an ignored file
+# --- asks. ---
+
+# R21: a spelling variant of the chained reset: the flags still hold --hard,
+# so the walker judges a second reset-hard form and the allowance refuses.
+ask  "R21: verbatim block chained with git -C reset -q --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+git -C '$REPO' reset -q --hard $REQ_SHA"
+
+# R22: a flag-order variant of the chained reset: --hard not adjacent to the
+# subcommand, still a judged reset-hard form.
+ask  "R22: verbatim block chained with git -C reset HEAD --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+git -C '$REPO' reset HEAD --hard"
+
+# R23: the chained reset inside a quoted wrapper: the view collapses the
+# inner text, but the walk recurses into the wrapper string and judges a
+# second reset-hard form there.
+ask  "R23: verbatim block chained with bash -c git -C reset --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+bash -c 'git -C \"$REPO\" reset --hard \"$REQ_SHA\"'"
+
+# R24: a ref-source restore over the ignored file, `=` spelling: the source
+# is neither HEAD nor the index, so the clean check must consult ignored
+# files and the ask stands.
+ask  "R24: restore --source=d over the ignored file, asks" "$REPO" "git restore --source=d ignd/ignored.log"
+
+# R25: the space form of the same source: a misparse of the spelling must
+# not turn the ref source into a HEAD/index source (which would pass).
+ask  "R25: restore --source d over the ignored file, asks" "$REPO" "git restore --source d ignd/ignored.log"
+
+# R26: the bundled short form: same source, same refusal to excuse.
+ask  "R26: restore -sd over the ignored file, asks" "$REPO" "git restore -sd ignd/ignored.log"
+
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
 out=$(payload "$REPO" "git reset --hard" | jq '.tool_name="Read"' | env "${HOOK_ENV[@]}" bash "$HOOK" 2>&1) && rc=0 || rc=$?
