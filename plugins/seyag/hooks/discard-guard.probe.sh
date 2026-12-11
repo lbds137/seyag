@@ -38,10 +38,16 @@ WT2="$TMP/wt2"
 mkdir -p "$REPO" "$NOGIT" "$REPO2"
 git -C "$REPO" init -q -b main >/dev/null 2>&1 || { git -C "$REPO" init -q; git -C "$REPO" symbolic-ref HEAD refs/heads/main; }
 echo base > "$REPO/f"
-mkdir -p "$REPO/d"
+mkdir -p "$REPO/d" "$REPO/e"
 echo dir > "$REPO/d/g"
-git -C "$REPO" add f d
+echo ea > "$REPO/e/a"
+echo eb > "$REPO/e/b"
+git -C "$REPO" add f d e
 "${GIT[@]}" -C "$REPO" commit -q -m init
+# a tracked e/a with an uncommitted modification, for the brace-path rows
+# (R17/R18): bash expands e/{a,b} into e/a e/b and the checkout would
+# overwrite the dirty e/a
+echo dirty >> "$REPO/e/a"
 git -C "$REPO" branch d
 "${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-x "$WT_AGENT" >/dev/null 2>&1
 "${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-dirty "$WT_DIRTY" >/dev/null 2>&1
@@ -388,6 +394,46 @@ ask  "R11: ignored file under a ref-source path, asks" "$REPO" "git checkout dgs
 pass "R12: ignored file under a HEAD-source path passes silently" "$REPO" "git checkout HEAD -- ignd"
 git -C "$REPO" config --unset status.showUntrackedFiles
 
+# --- structure rows: the allowance must match the shipped block's STRUCTURE
+# --- (WT_REAL binding line, gate with its abort arm, clean spans between
+# --- arm/else/fi/reset), and brace or leading-tilde path words cannot
+# --- escape the clean-path and checkout-single checks. ---
+
+# R13: the gate text with NO abort arm: its failure would not exit, so the
+# shipped skeleton is absent and the allowance refuses.
+ask  "R13: identity gate without an abort arm, asks" "$REPO" "WT='$WT_AGENT'
+{ [ -n \"\$WT_REAL\" ] && [ \"\$(pwd -P)\" = \"\$WT_REAL\" ]; }
+git reset --hard $REQ_SHA"
+
+# R14: the shipped skeleton with a cd injected between the abort arm and the
+# reset: span A (arm to else) is unclean, the allowance refuses.
+gate_cd_block=$(skill_cmd "$WT_AGENT" | sed "/^[[:space:]]*{ \[ -n \"\$WT_REAL\" \]/a cd $REPO")
+[ "$gate_cd_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R14 cd insert changed nothing"; exit 1; }
+ask  "R14: cd between the abort arm and the reset, asks" "$REPO" "$gate_cd_block"
+
+# R15: WT_REAL re-bound from the running directory: the gate passes vacuously
+# while the reset hits the main checkout, and the binding line has no
+# `$(cd "$WT" ...)` shape, so the allowance refuses.
+ask  "R15: WT_REAL re-bound from pwd -P (gate passes vacuously), asks" "$REPO" "WT='$WT_AGENT'
+WT_REAL=\$(pwd -P)
+{ [ -n \"\$WT_REAL\" ] && [ \"\$(pwd -P)\" = \"\$WT_REAL\" ]; } || { echo \"STOP: not in the unit worktree\"; exit 1; }
+git reset --hard $REQ_SHA"
+
+# R16: the verbatim block with a dead cd INSIDE the else branch stays a
+# silent pass: a parsed WT is never empty, so the else branch never runs and
+# the else..fi region is deliberately not scanned (P3).
+deadelse_block=$(skill_cmd "$WT_AGENT" | sed "/^else$/a cd $NOGIT   # dead: the WT value is never empty")
+[ "$deadelse_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R16 dead-cd insert changed nothing"; exit 1; }
+pass "R16: verbatim block with a dead cd inside the else branch passes" "$REPO" "$deadelse_block"
+
+# R17: a brace path word: bash expands e/{a,b} into e/a e/b (e/a is dirty
+# tracked), the unexpanded word would match no pathspec, so the ask stands.
+ask  "R17: brace path word e/{a,b} with a dirty tracked e/a, asks" "$REPO" "git checkout HEAD -- e/{a,b}"
+
+# R18: the same brace word as a single positional: the unexpanded word lexists
+# nowhere, which used to excuse the form while bash expanded it into e/a e/b.
+ask  "R18: brace single-positional checkout e/{a,b}, asks" "$REPO" "git checkout e/{a,b}"
+
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
 out=$(payload "$REPO" "git reset --hard" | jq '.tool_name="Read"' | env "${HOOK_ENV[@]}" bash "$HOOK" 2>&1) && rc=0 || rc=$?
@@ -417,6 +463,7 @@ if [ -z "$out" ]; then echo "ok   [SYG_DISABLE=discard via run.sh is silent]"; e
 # --- the fixture repo is untouched: nothing destructive ever ran ---
 count=$((count + 1))
 if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 1 ] \
+   && [ -n "$(git -C "$REPO" status --porcelain -- e/a)" ] \
    && [ -n "$(git -C "$WT_DIRTY" status --porcelain)" ] \
    && [ -f "$REPO/ignd/ignored.log" ] && [ -f "$REPO/u-dir/untracked" ] \
    && [ "$(git -C "$REPO2" rev-list --count HEAD)" = 1 ] \
