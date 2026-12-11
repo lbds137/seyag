@@ -2,6 +2,13 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.320 - 2026-12-11
+
+### Improvements
+- **rules:** new "Blocked is not delegated" — a refused action's stated reason is addressed first (disambiguate the target, use the tool's sanctioned alternative, or wait out the named state), never rephrase the same action to pass a check; a ready command or a later tick is the last resort, and a fallback that fires twice on a task class fixes the emitter, not the channel
+- **rules:** the formal-channel section gains "the structured ask is the first choice" — a native ask tool is retried hard before any prose fallback even if emitting it failed before, and a prose-carried owner decision names the emitter failure in the handoff
+- **rules:** new "Generalize by default" — before landing a practice, rule, tool or fix in one harness, repo or lane, evaluate whether it generalizes and land it in the shared layer when it does; a local-only landing records why it stayed local
+
 ## 0.3.319 - 2026-12-11
 
 ### Bug Fixes
