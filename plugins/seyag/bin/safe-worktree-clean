@@ -176,14 +176,20 @@
 # SYG_WORKTREE_KEEP_FILE (absolute path; unset or empty: feature off) is an owner keep list. One
 # entry per line: PATH|REASON|RULING_REF[|REVIEW_BY] — PATH absolute, REASON and RULING_REF
 # non-empty, REVIEW_BY an optional real YYYY-MM-DD date; #-prefixed lines and blank lines are
-# skipped and fields are trimmed; the first entry with a given resolved PATH wins. A non-prunable
+# skipped and fields are trimmed. The absolute requirement is not enforced: the value is
+# resolved per-invocation against the current directory (realpath -m), so a relative value
+# reads as a different — possibly missing — file from another cwd; use an absolute path. The
+# first entry with a given resolved PATH wins. A non-prunable
 # tree whose resolved path equals an entry's resolved path is KEEP: the text run prints
 # `kept  <tree>  [<branch>]  (<reason>[; review due <date>])` (the review-due clause only when a
 # date is set and past), --json adds "kept", "reason", "review_by" and "review_due" per tree, and
 # no apply mode removes the tree (--apply, --apply-hold, --apply-eligible, and --locks-apply
 # skips a stale index.lock whose owning linked worktree is kept; the main repo's own index.lock
 # is unaffected). A prunable tree (directory already gone) is never kept — nothing there to
-# protect. A REVIEW_BY in the past still refuses removal; it only sets review_due. The keep
+# protect. The residual: a kept tree whose directory has vanished is prunable, so a later
+# apply's worktree prune (run after every removal) drops its per-worktree refs, which can
+# hold orphan commits; the keep list cannot protect refs. A REVIEW_BY in the past still
+# refuses removal; it only sets review_due. The keep
 # check is check #0: a kept tree skips every later check, so nothing probes a tree that will
 # not be removed. At apply time the file is re-parsed before anything is removed: missing,
 # unreadable or malformed, every apply mode exits 2 and removes nothing; the dry run instead
@@ -2294,6 +2300,51 @@ if $APPLY || $LOCKS_APPLY; then
   fi
 fi
 
+# Per-removal keep veto (TASK-391 round 2): the apply-time re-check above runs once, before
+# the removal loops, so an entry added while an apply runs (window: backups, forge lookups,
+# the loops themselves) was re-parsed only to be ignored. keep_veto is called immediately
+# before each destructive action and re-parses the file: a match vetoes that one removal
+# (veto-only — verdicts still come from the start parse, so a re-parse never makes a tree
+# removable); a file that is missing, unreadable or malformed mid-run fails the apply closed
+# with the same exit-2 shape as the apply-time check (partial-apply state is recoverable by
+# re-running). Matching resolves both sides with realpath -m exactly as the start-parse keep
+# matching does. The parse→rm TOCTOU gap is shrunk, not eliminated.
+keep_veto() {
+  keep_load
+  if ! $KEEP_OK; then
+    echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR" >&2
+    exit 2
+  fi
+  [ ${#KEEP_RES[@]} -gt 0 ] || return 1
+  local t_res _ki
+  t_res=$(realpath -m -- "$1")
+  for _ki in "${!KEEP_RES[@]}"; do
+    [ "${KEEP_RES[_ki]}" = "$t_res" ] && return 0
+  done
+  return 1
+}
+
+# Rebuild KEEP_LOCK_IDS from the fresh keep parse, called immediately before each stale-lock
+# deletion: same shape as a start-parse derivation (a kept, non-prunable tree contributes its
+# git-dir entry id) but judged now, so a keep entry added mid-run also protects its tree's
+# lock. A vanished tree stays prunable — never kept — exactly as at judging time. A parse
+# failure fails the apply closed through keep_veto's keep_load.
+keep_fresh_lock_ids() {
+  KEEP_LOCK_IDS=()
+  local k i k_gid
+  for k in "${!V_IDX[@]}"; do
+    i=${V_IDX[$k]}
+    [ -z "${WT_PRUNABLE[$i]}" ] || continue
+    keep_veto "${WT_PATH[$i]}" || continue
+    k_gid=$(git -C "${WT_PATH[$i]}" rev-parse --git-dir 2>/dev/null) || k_gid=""
+    [ -n "$k_gid" ] || continue
+    k_gid=$(realpath -m -- "$k_gid")
+    case $k_gid in
+      "$COMMON"/worktrees/*) KEEP_LOCK_IDS[${k_gid##*/}]=1 ;;
+    esac
+  done
+}
+
 # Apply: each SAFE tree independently (and with --apply-hold, each approvable HOLD tree after
 # a verified backup); a failed step stops that tree only.
 rc=0
@@ -2303,6 +2354,10 @@ if $APPLY; then
   for k in "${!V_IDX[@]}"; do
     [ "${V_VERDICT[$k]}" = SAFE ] || continue
     i=${V_IDX[$k]} t=${WT_PATH[${V_IDX[$k]}]} b=${WT_BRANCH[${V_IDX[$k]}]}
+    if keep_veto "$t"; then
+      V_ACTION[k]="kept: keep entry added mid-run"
+      continue
+    fi
     if ${WT_LOCKED[$i]} && ! err=$(git -C "$MAIN" worktree unlock "$t" 2>&1); then
       V_ACTION[k]="failed: unlock: ${err//$'\n'/ }"; rc=3; continue
     fi
@@ -2372,6 +2427,9 @@ if $APPLY; then
       if $lock_changed; then
         V_ACTION[k]="backed up to $BK_DIR; kept: tree locked during backup"; rc=3; continue
       fi
+      if keep_veto "$t"; then
+        V_ACTION[k]="backed up to $BK_DIR; kept: keep entry added mid-run"; rc=3; continue
+      fi
       if $now_locked && ! err=$(git -C "$MAIN" worktree unlock "$t" 2>&1); then
         V_ACTION[k]="backed up to $BK_DIR; failed: unlock: ${err//$'\n'/ }"; rc=3; continue
       fi
@@ -2419,25 +2477,17 @@ if $LOCKS; then
   done
   shopt -u nullglob
   if $LOCKS_APPLY; then
-    # Git-dir entry ids of kept trees: a stale lock owned by a kept tree's entry is skipped
-    # (the apply-time re-check above guarantees the keep list parsed). The main repo's own
-    # $COMMON/index.lock belongs to no judged tree and is never skipped.
+    # Git-dir entry ids of kept trees: a stale lock owned by a kept tree's entry is skipped.
+    # The map is rebuilt from a fresh keep parse before each deletion (keep_fresh_lock_ids),
+    # not from the start-parse verdicts, so a keep entry added mid-run protects its tree's
+    # lock too. The main repo's own $COMMON/index.lock belongs to no judged tree and is never
+    # skipped.
     declare -A KEEP_LOCK_IDS=()
-    if [ ${#KEEP_RES[@]} -gt 0 ]; then
-      for k in "${!V_IDX[@]}"; do
-        [ "${V_VERDICT[$k]}" = KEEP ] || continue
-        k_gid=$(git -C "${WT_PATH[${V_IDX[$k]}]}" rev-parse --git-dir 2>/dev/null) || k_gid=""
-        [ -n "$k_gid" ] || continue
-        k_gid=$(realpath -m -- "$k_gid")
-        case $k_gid in
-          "$COMMON"/worktrees/*) KEEP_LOCK_IDS[${k_gid##*/}]=1 ;;
-        esac
-      done
-    fi
     for k in "${!L_PATH[@]}"; do
       [ "${L_VERDICT[$k]}" = STALE ] || continue
       case ${L_PATH[$k]} in
         "$COMMON"/worktrees/*)
+          keep_fresh_lock_ids
           k_lid=${L_PATH[$k]#"$COMMON"/worktrees/}
           k_lid=${k_lid%%/*}
           if [ -n "${KEEP_LOCK_IDS[$k_lid]+set}" ]; then
