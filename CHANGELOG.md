@@ -5,9 +5,12 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.320 - 2026-12-11
 
 ### Improvements
-- **rules:** new "Blocked is not delegated" — a refused action's stated reason is addressed first (disambiguate the target, use the tool's sanctioned alternative, or wait out the named state), never rephrase the same action to pass a check; a ready command or a later tick is the last resort, and a fallback that fires twice on a task class fixes the emitter, not the channel
-- **rules:** the formal-channel section gains "the structured ask is the first choice" — a native ask tool is retried hard before any prose fallback even if emitting it failed before, and a prose-carried owner decision names the emitter failure in the handoff
-- **rules:** new "Generalize by default" — before landing a practice, rule, tool or fix in one harness, repo or lane, evaluate whether it generalizes and land it in the shared layer when it does; a local-only landing records why it stayed local
+- **rules:** new "Blocked is not delegated" — a refused action's stated reason is addressed first (disambiguate the target, use the tool's sanctioned alternative, or wait out the named state), never rephrase the same action to pass a check; a ready command or a later tick is the last resort, and a fallback that fires twice on a task class fixes the emitter, not the channel (#681)
+- **rules:** the formal-channel section gains "the structured ask is the first choice" — a native ask tool is retried hard before any prose fallback even if emitting it failed before, and a prose-carried owner decision names the emitter failure in the handoff (#681)
+- **rules:** new "Generalize by default" — before landing a practice, rule, tool or fix in one harness, repo or lane, evaluate whether it generalizes and land it in the shared layer when it does; a local-only landing records why it stayed local (#681)
+
+### Chores
+- **lines-check:** rules surface re-baselined (166→176 lines, 21457→23856 bytes; +1110 B of the owner rules above, +1289 B drift since the 11-19 baseline that never re-baselined; the probe's `update-baseline` remedy, review-gated by this PR) (#681)
 
 ## 0.3.319 - 2026-12-11
 
