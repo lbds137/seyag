@@ -56,6 +56,7 @@ Contract:
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -67,13 +68,16 @@ from shell_quotes import (
     strip_heredoc_bodies,
     strip_quoted_indexed,
     strip_redirections,
+    substitution_spans,
     unwrap_runners,
+    wrapped_command_strings,
 )
 from shell_state import (
     State,
     apply_dir_builtin,
     expand_home,
     expand_vars,
+    pipelines_of,
     unresolvable_cd_target,
     walk,
 )
@@ -377,19 +381,20 @@ def _step0_structure_matches(raw):
     exit 1; }` — a gate whose failure does not exit refuses), the block's
     `else` keyword with no `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token between
     the arm and it (span A), a matching `fi`, and no such token between the
-    `fi` and the reset (span B), with the gate before that reset. The text
-    must carry EXACTLY ONE `reset --hard` — the allowance excuses only the
-    block's own reset, so a second one anywhere in the same command (a
-    trailing chained reset in any tree) refuses. The `else`…`fi` region
-    itself is NOT scanned: the allowance is only considered when `_wt_literal`
-    parsed a non-empty absolute WT and the value-checked header proves
-    `[ -n "$WT" ]` is the tested condition, so the else branch never runs.
-    Anything else — a missing or altered piece, an unclean span, a gate whose
-    failure does not abort, a cwd or WT_REAL re-pointed between the gate and
-    the reset, a second reset — refuses the allowance (fail closed: the
-    command asks). This matches the shipped structure only; it does not
-    simulate bash, and a bespoke script that shadows these shapes differently
-    still asks."""
+    `fi` and the reset (span B), with the gate before that reset. The reset
+    position anchor is the FIRST adjacent-spelled `reset --hard` in the view
+    — the shipped block spells its own that way, so the anchor is the
+    block's; how many reset forms the whole command may carry is a separate,
+    form-level check (`_reset_hard_form_count`, called from
+    `wt_literal_allowance`). The `else`…`fi` region itself is NOT scanned:
+    the allowance is only considered when `_wt_literal` parsed a non-empty
+    absolute WT and the value-checked header proves `[ -n "$WT" ]` is the
+    tested condition, so the else branch never runs. Anything else — a
+    missing or altered piece, an unclean span, a gate whose failure does not
+    abort, a cwd or WT_REAL re-pointed between the gate and the reset —
+    refuses the allowance (fail closed: the command asks). This matches the
+    shipped structure only; it does not simulate bash, and a bespoke script
+    that shadows these shapes differently still asks."""
     res = strip_quoted_indexed(strip_heredoc_bodies(raw))
     if res is None:
         return False
@@ -409,10 +414,9 @@ def _step0_structure_matches(raw):
     arm = _STEP0_GATE_ARM_VIEW.search(view)
     if arm is None or binding.start() > arm.start():
         return False
-    resets = list(_RESET_HARD_VIEW.finditer(view))
-    if len(resets) != 1:
+    reset = _RESET_HARD_VIEW.search(view)
+    if reset is None:
         return False
-    reset = resets[0]
     if arm.start() >= reset.start():
         return False
     els = _STEP0_ELSE_KW.search(view, arm.end())
@@ -422,6 +426,71 @@ def _step0_structure_matches(raw):
     if fi is None or fi.start() >= reset.start():
         return False
     return _step0_span_clean(view, fi.end(), reset.start())
+
+
+def _scan_reset_hard(text, depth):
+    """The `reset-hard` git occurrences `text` carries, counted occurrence-
+    exactly over the same decomposition the judgment walk applies (its
+    `_tokens_of` tokenizer, per-stage commands, `wrapped_command_strings`
+    wrapper recursion, `substitution_spans` for `$(…)`/backtick spans — the
+    `_run_pipeline` recursion sites). Each textual occurrence appears exactly
+    once: pipelines and spans come from paren/quote structure, never from
+    world forking, and `substitution_spans` returns only outermost spans, so
+    nested `$(a $(b))` is scanned once through `a $(b)`. A span the tokenizer
+    kept glued into a word is scanned through its content (the walk's
+    matched-span recursion); a span it SPLIT into tokens is already counted
+    as this level's own commands, so its content is not recursed a second
+    time. Recursion is finite:
+    every wrapper argument and span content is strictly shorter than its
+    text, so no cap is needed (and none may exist: the judgment walk's
+    leftover replay judges spans past MAX_WRAPPER_DEPTH too, so capping here
+    would under-count and could excuse a deeply wrapped second reset)."""
+    total = 0
+    pipelines, scan_text = pipelines_of(text)
+    stage_words = []
+    for stages in pipelines:
+        for argv in stages:
+            stage_words.append((argv, " ".join(argv)))
+            unwrapped, _ = unwrap_runners(argv)
+            if not unwrapped:
+                continue
+            args = strip_redirections(unwrapped[1:])
+            _, subcmd, rest = commit_diff.parse_git(args, "")
+            if subcmd is not None and destructive(subcmd, rest) == "reset-hard":
+                total += 1
+            joined = shlex.join(argv)
+            for inner in wrapped_command_strings(joined):
+                total += _scan_reset_hard(inner, depth + 1)
+    for span in substitution_spans(scan_text):
+        # A span glued into a stage word (`X="$(git reset --hard)"`) is judged
+        # through its content, like the walk's matched-span recursion; a span
+        # the tokenizer SPLIT (`X=$(git reset --hard)` unquoted) is already
+        # counted above as this level's own commands — recursing into it too
+        # would count one occurrence twice.
+        glued = any(
+            f"$({span})" in w or f"`{span}`" in w for argv, joined in stage_words for w in argv + [joined]
+        )
+        if glued:
+            total += _scan_reset_hard(span, depth + 1)
+    return total
+
+
+def _reset_hard_form_count(raw):
+    """How many `reset-hard` git forms a full judgment walk of `raw` judges —
+    the count is taken occurrence-exactly by `_scan_reset_hard` over the
+    walk's own decomposition, not by replaying the walk: a fresh `walk` visit
+    stream cannot yield this number. One occurrence is visited once per
+    reaching world (uncertain cd or variable states multiply worlds, and the
+    leftover replay re-walks spans), so visits over-count; deduplicating
+    visits by argv silently merges two distinct chained occurrences spelled
+    identically (the block's own `git reset --hard "$REQ"` chained again,
+    after a `cd`, would dedup to one and be excused). What the walker judges
+    is still the denominator: any spelling `destructive()` classifies as
+    `reset-hard` counts (`reset -q --hard`, `reset HEAD --hard`), a reset
+    inside a quoted wrapper (`bash -c`, `eval`) counts, and a reset only
+    mentioned in a comment or a heredoc body counts nothing (the tokenizer
+    drops both before any command is read)."""
+    return _scan_reset_hard(raw, 0)
 
 
 def wt_literal_allowance(raw, form, info):
@@ -434,10 +503,13 @@ def wt_literal_allowance(raw, form, info):
     gate with its `|| { echo …; exit 1; }` abort arm, and clean spans between
     the arm, the `else`, the matching `fi` and that reset — so the gate's
     failure aborts, nothing re-points the cwd or re-binds WT_REAL between the
-    gate and the reset, and the reset the skeleton wraps is the only reset
-    the text holds: a second one chained after the block, in any tree, keeps
-    the ask. Anything else keeps the ask: this matches the shipped structure,
-    it does not simulate bash."""
+    gate and the reset — and a full judgment walk of the raw text reaches
+    EXACTLY ONE `reset-hard` form, the block's own: the walker judges any
+    spelling whose flags hold `--hard` (`reset -q --hard`, `reset HEAD
+    --hard`) and recurses into quoted wrappers (`bash -c`, `eval`), so a
+    second reset of any shape, in any tree, keeps the ask. Anything else
+    keeps the ask: this matches the shipped structure, it does not simulate
+    bash."""
     if form != "reset-hard" or not raw:
         return False
     wt = _wt_literal(raw)
@@ -449,6 +521,8 @@ def wt_literal_allowance(raw, form, info):
     if wt_info is None:
         return False
     if os.path.realpath(wt_info[1]) != os.path.realpath(info[1]):
+        return False
+    if _reset_hard_form_count(raw) != 1:
         return False
     return step0_heal("reset-hard", wt, wt_info)
 
@@ -540,11 +614,13 @@ def paths_clean(eff_dir, rest, form):
 def _single_is_path(eff_dir, word):
     """True when the lone checkout word must be judged as a path hit: it
     names an existing path that is not a commit, OR it carries a brace
-    (`{`/`}` anywhere) or a leading tilde that bash will expand into real
-    paths the unexpanded `lexists` test cannot see — such a word can never
-    excuse the form, so it is treated as a hit (fail closed). A `$`/backtick
-    word still excuses (the documented `$`/backtick boundary, unchanged);
-    other glob-ish characters keep their existing behavior."""
+    (`{`/`}` anywhere), a leading tilde, or any other character the literal
+    path-word check refuses (`_LITERAL_BAD`: the glob characters `*`, `?`,
+    `[`, and quotes) that bash can expand into real paths the unexpanded
+    `lexists` test cannot see — such a word can never excuse the form, so it
+    is treated as a hit (fail closed, consistent with `paths_clean`'s
+    literalism). A `$`/backtick word still excuses (the documented
+    `$`/backtick boundary, unchanged)."""
     if "$" in word or "`" in word:
         return False
     if _LITERAL_BAD.search(word) or _PATH_LEADING_TILDE.search(word):

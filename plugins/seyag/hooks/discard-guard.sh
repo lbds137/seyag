@@ -53,8 +53,12 @@
 #     `else` or between the matching `fi` and the reset (the `else`…`fi`
 #     region is not scanned: the parsed WT is non-empty and the value-checked
 #     header proves `[ -n "$WT" ]` is the tested condition, so the else
-#     branch never runs) — and the text holds exactly one `reset --hard` (a
-#     second one chained anywhere refuses), and names such a worktree (clean,
+#     branch never runs) — and a full judgment walk of the raw text reaches
+#     exactly one `reset-hard` form, the block's own — any spelling whose
+#     flags hold `--hard` (`reset -q --hard`, `reset HEAD --hard`) and a
+#     reset inside a quoted wrapper (`bash -c`, `eval`) all count, so a
+#     second reset of any shape, in any tree, refuses — and names such a
+#     worktree (clean,
 #     on an agent branch, linked, and of the same repo as the judged reset),
 #     the heal's conditions are checked at the WT path and the ask is
 #     dropped. This matches the shipped structure only, not a bash
