@@ -1,9 +1,11 @@
 ---
 id: TASK-402
 title: 'discard-guard: switch dirty-path ask and step-0 heal failure to BLOCK'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-11T00:47:00Z'
+updated_date: '2026-12-11T13:38:00Z'
 labels:
   - guard
 dependencies:
