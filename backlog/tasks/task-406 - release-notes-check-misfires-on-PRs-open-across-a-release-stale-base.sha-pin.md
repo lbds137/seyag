@@ -1,9 +1,11 @@
 ---
 id: TASK-406
 title: release-notes-check misfires on PRs open across a release (stale base.sha pin)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-11T19:01:00Z'
+updated_date: '2026-12-11T23:20:00Z'
 labels:
   - tests
 dependencies: []
