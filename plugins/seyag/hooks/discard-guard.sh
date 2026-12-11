@@ -43,22 +43,27 @@
 #     `WT='<unit worktree>'` assignment plus `git reset --hard "$REQ"` inside
 #     the `&&` chain — is recognized by that literal too: when the raw command
 #     carries it AND the quote-stripped text carries the shipped block's
-#     structural skeleton before the judged `reset --hard` — the WT_REAL
-#     binding line with the quoted `$WT` variable as the cd argument, the
-#     identity gate `{ [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; }`
-#     immediately followed by its `|| { echo …; exit 1; }` abort arm, and no
+#     structural skeleton around the command's single `reset --hard` — the
+#     `if [ -n "$WT" ]; then` header with its quoted span value-checked
+#     `$WT` (like the binding) opening before the WT_REAL binding line with
+#     the quoted `$WT` variable as the cd argument, the identity gate
+#     `{ [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; }` immediately
+#     followed by its `|| { echo …; exit 1; }` abort arm, and no
 #     `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token between the arm and the block's
 #     `else` or between the matching `fi` and the reset (the `else`…`fi`
-#     region is not scanned: a parsed WT is non-empty, so the else branch
-#     never runs) — and names such a worktree (clean, on an agent branch,
-#     linked, and of the same repo as the judged reset), the heal's
-#     conditions are checked at the WT path and the ask is dropped. This
-#     matches the shipped structure only, not a bash simulation: a gate whose
-#     failure does not exit, a cwd or WT_REAL re-pointed between the gate and
-#     the reset, or any other missing or altered skeleton piece keeps the
-#     ask. Also fail closed: a non-literal or relative WT value, a second
-#     distinct WT value, a non-matching tree, a dirty tree, a wrong branch or
-#     a failing git call;
+#     region is not scanned: the parsed WT is non-empty and the value-checked
+#     header proves `[ -n "$WT" ]` is the tested condition, so the else
+#     branch never runs) — and the text holds exactly one `reset --hard` (a
+#     second one chained anywhere refuses), and names such a worktree (clean,
+#     on an agent branch, linked, and of the same repo as the judged reset),
+#     the heal's conditions are checked at the WT path and the ask is
+#     dropped. This matches the shipped structure only, not a bash
+#     simulation: a gate whose failure does not exit, a cwd or WT_REAL
+#     re-pointed between the gate and the reset, a second reset, or any
+#     other missing or altered skeleton piece keeps the ask. Also fail
+#     closed: a non-literal or relative WT value, a second distinct WT
+#     value, a non-matching tree, a dirty tree, a wrong branch or a failing
+#     git call;
 #   - a path-scoped `checkout <ref> -- <paths>` or `restore` whose every path
 #     word is a literal — no `$`, backtick, quote, glob char (`*`, `?`, `[`),
 #     brace (`{`/`}` anywhere: bash expands `{a,b}` and the unexpanded word

@@ -123,6 +123,12 @@ _STEP0_GATE_ARM_VIEW = re.compile(
 _STEP0_BINDING_VIEW = re.compile(
     r"WT_REAL=\$\(cd\s+(" + re.escape(QUOTED_SPAN) + r")[^)]*pwd -P\)\s*\|\|\s*WT_REAL=(?=\s|$)"
 )
+# The shipped block's if header, collapsed: `if [ -n "$WT" ]; then`. Its one
+# quoted span is value-checked `$WT` like the binding's (same mechanism), so
+# the dead-else proof rests on the text itself, not an unchecked assumption.
+_STEP0_IF_HEADER_VIEW = re.compile(
+    r"if\s+\[\s+-n\s+(" + re.escape(QUOTED_SPAN) + r")\s+\]\s*;\s*then"
+)
 # The judged reset, in the same view: the word `reset` followed by `--hard`.
 _RESET_HARD_VIEW = re.compile(r"(?<![\w.-])reset\s+--hard(?![\w-])")
 # The block's `else` / `fi` keywords (word-bounded; `fi` must not match inside
@@ -363,27 +369,39 @@ def _step0_span_clean(view, start, end):
 def _step0_structure_matches(raw):
     """True when the quote-stripped raw text carries the shipped delegation
     block's structural skeleton, in order, anchored on the WT value: the
-    WT_REAL binding line (`WT_REAL=$(cd "$WT" … pwd -P) || WT_REAL=` — the cd
-    argument one quoted span whose value is exactly `$WT`, not a literal or
-    foreign dir), the identity gate immediately followed by its abort arm
-    (`|| { echo …; exit 1; }` — a gate whose failure does not exit refuses),
-    the block's `else` keyword with no `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=`
-    token between the arm and it (span A), a matching `fi`, and no such token
-    between the `fi` and the first `reset --hard` (span B), with the gate
-    before that reset. The `else`…`fi` region itself is NOT scanned: the
-    allowance is only considered when `_wt_literal` parsed a non-empty
-    absolute WT, so `[ -n "$WT" ]` is provably true and the else branch never
-    runs. Anything else — a missing piece, an unclean span, a gate whose
+    `if [ -n "$WT" ]; then` header (its one quoted span value-checked `$WT`,
+    like the binding) opening before the WT_REAL binding line
+    (`WT_REAL=$(cd "$WT" … pwd -P) || WT_REAL=` — the cd argument one quoted
+    span whose value is exactly `$WT`, not a literal or foreign dir), the
+    identity gate immediately followed by its abort arm (`|| { echo …;
+    exit 1; }` — a gate whose failure does not exit refuses), the block's
+    `else` keyword with no `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token between
+    the arm and it (span A), a matching `fi`, and no such token between the
+    `fi` and the reset (span B), with the gate before that reset. The text
+    must carry EXACTLY ONE `reset --hard` — the allowance excuses only the
+    block's own reset, so a second one anywhere in the same command (a
+    trailing chained reset in any tree) refuses. The `else`…`fi` region
+    itself is NOT scanned: the allowance is only considered when `_wt_literal`
+    parsed a non-empty absolute WT and the value-checked header proves
+    `[ -n "$WT" ]` is the tested condition, so the else branch never runs.
+    Anything else — a missing or altered piece, an unclean span, a gate whose
     failure does not abort, a cwd or WT_REAL re-pointed between the gate and
-    the reset — refuses the allowance (fail closed: the command asks). This
-    matches the shipped structure only; it does not simulate bash, and a
-    bespoke script that shadows these shapes differently still asks."""
+    the reset, a second reset — refuses the allowance (fail closed: the
+    command asks). This matches the shipped structure only; it does not
+    simulate bash, and a bespoke script that shadows these shapes differently
+    still asks."""
     res = strip_quoted_indexed(strip_heredoc_bodies(raw))
     if res is None:
         return False
     view, values = res
+    header = _STEP0_IF_HEADER_VIEW.search(view)
+    if header is None:
+        return False
+    header_span_index = view.count(QUOTED_SPAN, 0, header.start(1))
+    if header_span_index >= len(values) or values[header_span_index] != "$WT":
+        return False
     binding = _STEP0_BINDING_VIEW.search(view)
-    if binding is None:
+    if binding is None or header.start() > binding.start():
         return False
     wt_span_index = view.count(QUOTED_SPAN, 0, binding.start(1))
     if wt_span_index >= len(values) or values[wt_span_index] != "$WT":
@@ -391,8 +409,11 @@ def _step0_structure_matches(raw):
     arm = _STEP0_GATE_ARM_VIEW.search(view)
     if arm is None or binding.start() > arm.start():
         return False
-    reset = _RESET_HARD_VIEW.search(view)
-    if reset is None or arm.start() >= reset.start():
+    resets = list(_RESET_HARD_VIEW.finditer(view))
+    if len(resets) != 1:
+        return False
+    reset = resets[0]
+    if arm.start() >= reset.start():
         return False
     els = _STEP0_ELSE_KW.search(view, arm.end())
     if els is None or not _step0_span_clean(view, arm.end(), els.start()):
@@ -407,14 +428,16 @@ def wt_literal_allowance(raw, form, info):
     """True when the raw command carries the delegation skill's shipped step-0
     literal `WT=<abs path>` assignment naming a clean linked worktree on an
     agent branch of the repo being judged, AND the quote-stripped text carries
-    the shipped block's structural skeleton before the judged reset --hard:
-    the WT_REAL binding (cd argument the quoted `$WT` variable), the identity
+    the shipped block's structural skeleton around the command's SINGLE reset
+    --hard: the `if [ -n "$WT" ]; then` header (value-checked `$WT`), the
+    WT_REAL binding (cd argument the quoted `$WT` variable), the identity
     gate with its `|| { echo …; exit 1; }` abort arm, and clean spans between
-    the arm, the `else`, the matching `fi` and the reset — so the gate's
+    the arm, the `else`, the matching `fi` and that reset — so the gate's
     failure aborts, nothing re-points the cwd or re-binds WT_REAL between the
-    gate and the reset, and a raw text shaped like the shipped block runs its
-    reset in the WT tree. Anything else keeps the ask: this matches the
-    shipped structure, it does not simulate bash."""
+    gate and the reset, and the reset the skeleton wraps is the only reset
+    the text holds: a second one chained after the block, in any tree, keeps
+    the ask. Anything else keeps the ask: this matches the shipped structure,
+    it does not simulate bash."""
     if form != "reset-hard" or not raw:
         return False
     wt = _wt_literal(raw)
