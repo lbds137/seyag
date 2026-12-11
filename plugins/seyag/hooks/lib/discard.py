@@ -17,15 +17,23 @@ Excused (nothing printed):
     `^worktree-agent-`) and whose `git status --porcelain
     --untracked-files=all` is empty; or, when the raw command carries the
     delegation skill's shipped step-0 literal `WT=<abs path>` assignment AND
-    the block's identity-gate line (`{ [ -n "$WT_REAL" ] && [ "$(pwd -P)" =
-    "$WT_REAL" ]; }`) in the quote-stripped text before the judged `reset
-    --hard`, the same conditions checked at the WT path (fail closed: a
+    the quote-stripped text carries the shipped block's structural skeleton
+    before the judged `reset --hard` — the WT_REAL binding line with the
+    quoted `$WT` variable as the cd argument, the identity gate immediately
+    followed by its `|| { echo …; exit 1; }` abort arm, and no
+    `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token between the arm and the block's
+    `else`, or between the matching `fi` and the reset (the `else`…`fi`
+    region is not scanned: a parsed WT is non-empty, so the else branch never
+    runs) — the same conditions checked at the WT path (fail closed: a
     non-literal value, a second distinct WT value, a different repo, a dirty
-    tree, a wrong branch, a missing/inert/post-reset gate or a failing git
-    call keeps the ask — the gate boxes the reset inside the WT tree by
-    construction);
+    tree, a wrong branch, any missing or altered skeleton piece, an inert
+    gate or a failing git call keeps the ask — this matches the shipped
+    structure, it does not simulate bash, so anything not shaped exactly like
+    the shipped block asks);
   - a path-scoped `checkout <ref> -- <paths>` or `restore` whose every path
-    word is a literal (no `$`, backtick, glob or quote) and whose
+    word is a literal — no `$`, backtick, quote, glob char (`*`, `?`, `[`),
+    brace (`{`/`}`, anywhere: bash expands `{a,b}` in every position) or
+    leading `~` — and whose
     `git status --porcelain --untracked-files=all [--ignored=matching for a
     non-HEAD/index source] -- <paths>` is empty at hook time (nothing
     staged, unstaged, untracked or — for a ref source — ignored under the
@@ -74,8 +82,20 @@ DEFAULT_BRANCH_RE = "^worktree-agent-"
 LABEL_MAX = 160
 _INFO = {}  # per process: several worlds may ask for the same dir
 
-# A literal word: no variable, command substitution, glob or quote character.
-_LITERAL_BAD = re.compile(r"[$`*?\[\"']")
+# A literal word: no variable, command substitution, glob or quote character,
+# and no brace (bash expands `{a,b}` everywhere). The known uncovered shell
+# expansions are deliberate: a leading `~` expands only at word start and is
+# refused separately where path words are read (`paths_clean`,
+# `_single_is_path`); `!` is extglob, off by default, and history expansion is
+# off in non-interactive shells (documented boundary, not a fix target).
+# Shared by the WT-value check (`_wt_literal`): a WT value carrying a brace or
+# tilde cannot be a literal absolute path, so refusing it there stays correct.
+_LITERAL_BAD = re.compile(r"[$`*?\[\"'{}]")
+
+# A leading tilde: bash expands it to the home directory at word start (only
+# there), so a path word the guard reads as one literal can really name a
+# path outside the repo.
+_PATH_LEADING_TILDE = re.compile(r"^~")
 
 # The delegation block's identity gate, as it reads in the quote-stripped view
 # (`strip_quoted_indexed` collapses each quoted span — `"$WT_REAL"`, the
@@ -87,8 +107,39 @@ _STEP0_GATE_VIEW = re.compile(
     r"\{\s*\[\s*-n\s+" + re.escape(QUOTED_SPAN) + r"\s*\]\s*&&\s*\[\s*"
     + re.escape(QUOTED_SPAN) + r"\s*=\s*" + re.escape(QUOTED_SPAN) + r"\s*\]\s*;\s*\}"
 )
+# The gate together with its abort arm: the shipped block's gate is
+# `…; } || { echo "…"; exit 1; }`. A gate whose failure does not `exit` (no
+# arm, `|| true`, a bare `exit 1` without the echo block) must refuse.
+_STEP0_GATE_ARM_VIEW = re.compile(
+    _STEP0_GATE_VIEW.pattern
+    + r"\s*\|\|\s*\{\s*echo\s+" + re.escape(QUOTED_SPAN) + r"\s*;\s*exit\s+1\s*;\s*\}"
+)
+# The shipped WT_REAL binding line, collapsed: `WT_REAL=$(cd "$WT"
+# 2>/dev/null && pwd -P) || WT_REAL=`. The cd argument must be one quoted span
+# whose VALUE is `$WT` (the variable the WT= assignment defines) — any other
+# binding shape (a plain `$(pwd -P)`, a rebind to a literal or foreign dir, a
+# different variable) refuses. The trailing `|| WT_REAL=` empty reset is part
+# of the anchor.
+_STEP0_BINDING_VIEW = re.compile(
+    r"WT_REAL=\$\(cd\s+(" + re.escape(QUOTED_SPAN) + r")[^)]*pwd -P\)\s*\|\|\s*WT_REAL=(?=\s|$)"
+)
 # The judged reset, in the same view: the word `reset` followed by `--hard`.
 _RESET_HARD_VIEW = re.compile(r"(?<![\w.-])reset\s+--hard(?![\w-])")
+# The block's `else` / `fi` keywords (word-bounded; `fi` must not match inside
+# a longer word and `--show-current` must not read as `cd`).
+_STEP0_ELSE_KW = re.compile(r"(?<![\w.-])else(?![\w-])")
+_STEP0_FI_KW = re.compile(r"(?<![\w.-])fi(?![\w-])")
+# Tokens that re-point the cwd or re-bind WT_REAL between the shipped block's
+# pieces; none may appear in the two scanned spans (word-bounded, so
+# `--show-current` never reads as `cd` and `WT=` never matches inside a
+# longer word — `WT_REAL=` holds no bare `WT=` substring either).
+_STEP0_SPAN_BAD = (
+    re.compile(r"(?<![\w.-])cd(?![\w-])"),
+    re.compile(r"(?<![\w.-])pushd(?![\w-])"),
+    re.compile(r"(?<![\w.-])-C(?![\w-])"),
+    re.compile(r"(?<![\w.-])WT_REAL="),
+    re.compile(r"(?<![\w.-])WT="),
+)
 
 
 class Context:
@@ -302,41 +353,74 @@ def _wt_literal(raw):
     return wt
 
 
-def _gate_boxes_reset(raw):
-    """True when the raw command text, with quote regions collapsed, carries
-    the delegation block's identity gate (`{ [ -n "$WT_REAL" ] && [ "$(pwd
-    -P)" = "$WT_REAL" ]; }`) BEFORE the reset --hard occurrence: the gate line
-    aborts the block unless `pwd -P` equals the WT realpath, so a raw text
-    carrying it boxes the reset inside the WT tree by construction. Fail
-    closed: no stripped view, no gate match, no reset-hard match, or the gate
-    at or after the reset each refuse the allowance."""
+def _step0_span_clean(view, start, end):
+    """True when view[start:end] holds no token that re-points the cwd or
+    re-binds WT_REAL (`cd`, `pushd`, `-C`, `WT_REAL=`, `WT=`), word-bounded."""
+    seg = view[start:end]
+    return not any(p.search(seg) for p in _STEP0_SPAN_BAD)
+
+
+def _step0_structure_matches(raw):
+    """True when the quote-stripped raw text carries the shipped delegation
+    block's structural skeleton, in order, anchored on the WT value: the
+    WT_REAL binding line (`WT_REAL=$(cd "$WT" … pwd -P) || WT_REAL=` — the cd
+    argument one quoted span whose value is exactly `$WT`, not a literal or
+    foreign dir), the identity gate immediately followed by its abort arm
+    (`|| { echo …; exit 1; }` — a gate whose failure does not exit refuses),
+    the block's `else` keyword with no `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=`
+    token between the arm and it (span A), a matching `fi`, and no such token
+    between the `fi` and the first `reset --hard` (span B), with the gate
+    before that reset. The `else`…`fi` region itself is NOT scanned: the
+    allowance is only considered when `_wt_literal` parsed a non-empty
+    absolute WT, so `[ -n "$WT" ]` is provably true and the else branch never
+    runs. Anything else — a missing piece, an unclean span, a gate whose
+    failure does not abort, a cwd or WT_REAL re-pointed between the gate and
+    the reset — refuses the allowance (fail closed: the command asks). This
+    matches the shipped structure only; it does not simulate bash, and a
+    bespoke script that shadows these shapes differently still asks."""
     res = strip_quoted_indexed(strip_heredoc_bodies(raw))
     if res is None:
         return False
-    view = res[0]
-    gate = _STEP0_GATE_VIEW.search(view)
-    if gate is None:
+    view, values = res
+    binding = _STEP0_BINDING_VIEW.search(view)
+    if binding is None:
+        return False
+    wt_span_index = view.count(QUOTED_SPAN, 0, binding.start(1))
+    if wt_span_index >= len(values) or values[wt_span_index] != "$WT":
+        return False
+    arm = _STEP0_GATE_ARM_VIEW.search(view)
+    if arm is None or binding.start() > arm.start():
         return False
     reset = _RESET_HARD_VIEW.search(view)
-    return reset is not None and gate.start() < reset.start()
+    if reset is None or arm.start() >= reset.start():
+        return False
+    els = _STEP0_ELSE_KW.search(view, arm.end())
+    if els is None or not _step0_span_clean(view, arm.end(), els.start()):
+        return False
+    fi = _STEP0_FI_KW.search(view, els.end())
+    if fi is None or fi.start() >= reset.start():
+        return False
+    return _step0_span_clean(view, fi.end(), reset.start())
 
 
 def wt_literal_allowance(raw, form, info):
     """True when the raw command carries the delegation skill's shipped step-0
     literal `WT=<abs path>` assignment naming a clean linked worktree on an
-    agent branch of the repo being judged, AND the block's identity gate
-    (`{ [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; }`) appears in the
-    quote-stripped text before the judged reset --hard: the gate line makes
-    the block abort unless `pwd -P` equals the WT realpath, so the reset is
-    boxed inside the WT tree by construction and the owner prompt for the
-    sanctioned shape is dropped. A raw text without the gate (or with it
-    inert, inside quotes, or after the reset) keeps the ask."""
+    agent branch of the repo being judged, AND the quote-stripped text carries
+    the shipped block's structural skeleton before the judged reset --hard:
+    the WT_REAL binding (cd argument the quoted `$WT` variable), the identity
+    gate with its `|| { echo …; exit 1; }` abort arm, and clean spans between
+    the arm, the `else`, the matching `fi` and the reset — so the gate's
+    failure aborts, nothing re-points the cwd or re-binds WT_REAL between the
+    gate and the reset, and a raw text shaped like the shipped block runs its
+    reset in the WT tree. Anything else keeps the ask: this matches the
+    shipped structure, it does not simulate bash."""
     if form != "reset-hard" or not raw:
         return False
     wt = _wt_literal(raw)
     if wt is None:
         return False
-    if not _gate_boxes_reset(raw):
+    if not _step0_structure_matches(raw):
         return False
     wt_info = git_info(wt)
     if wt_info is None:
@@ -405,17 +489,23 @@ def _source_is_head_or_index(form, rest):
 
 def paths_clean(eff_dir, rest, form):
     """True when every literal path word of a path-scoped checkout/restore is
-    clean against HEAD and the index at hook time (empty porcelain). A
-    non-literal path word or a failing git call is not clean (fail closed).
-    Config-independent: `--untracked-files=all` so `status.showUntrackedFiles=no`
-    cannot hide untracked files, plus `--ignored=matching` when the source is
-    a ref other than HEAD or the index — such a ref can overwrite an ignored
-    worktree file plain porcelain never shows (an accepted over-ask: ignored
-    files under paths the ref would not touch ask too)."""
+    clean against HEAD and the index at hook time (empty porcelain). A path
+    word is literal only when it holds no `$`, backtick, quote, glob char
+    (`*`, `?`, `[`), brace (`{`/`}` anywhere — bash expands `{a,b}` and the
+    unexpanded word would match no pathspec) and does not start with `~`
+    (tilde expands at word start; a mid-word `~` does not, and `!` extglob is
+    off by default with history expansion off non-interactive — documented
+    boundary). A non-literal path word or a failing git call is not clean
+    (fail closed). Config-independent: `--untracked-files=all` so
+    `status.showUntrackedFiles=no` cannot hide untracked files, plus
+    `--ignored=matching` when the source is a ref other than HEAD or the
+    index — such a ref can overwrite an ignored worktree file plain porcelain
+    never shows (an accepted over-ask: ignored files under paths the ref
+    would not touch ask too)."""
     paths = _paths_of(form, rest)
     if paths is None:
         return False
-    if any(_LITERAL_BAD.search(w) for w in paths):
+    if any(_LITERAL_BAD.search(w) or _PATH_LEADING_TILDE.search(w) for w in paths):
         return False
     args = ["status", "--porcelain", "--untracked-files=all"]
     if not _source_is_head_or_index(form, rest):
@@ -425,9 +515,17 @@ def paths_clean(eff_dir, rest, form):
 
 
 def _single_is_path(eff_dir, word):
-    """True when the lone checkout word names an existing path that is not a commit."""
+    """True when the lone checkout word must be judged as a path hit: it
+    names an existing path that is not a commit, OR it carries a brace
+    (`{`/`}` anywhere) or a leading tilde that bash will expand into real
+    paths the unexpanded `lexists` test cannot see — such a word can never
+    excuse the form, so it is treated as a hit (fail closed). A `$`/backtick
+    word still excuses (the documented `$`/backtick boundary, unchanged);
+    other glob-ish characters keep their existing behavior."""
     if "$" in word or "`" in word:
         return False
+    if _LITERAL_BAD.search(word) or _PATH_LEADING_TILDE.search(word):
+        return True
     if not os.path.lexists(posixpath.join(eff_dir, word)):
         return False
     return _git_out(eff_dir, "rev-parse", "--verify", "--quiet", word + "^{commit}") is None

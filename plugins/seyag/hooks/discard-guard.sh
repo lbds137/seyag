@@ -42,19 +42,29 @@
 #     The delegation skill's shipped step-0 block — the literal
 #     `WT='<unit worktree>'` assignment plus `git reset --hard "$REQ"` inside
 #     the `&&` chain — is recognized by that literal too: when the raw command
-#     carries it AND the block's identity-gate line
-#     `{ [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; }` in the
-#     quote-stripped text before the judged `reset --hard`, and names such a
-#     worktree (clean, on an agent branch, linked, and of the same repo as the
-#     judged reset), the heal's conditions are checked at the WT path and the
-#     ask is dropped; the gate line aborts the block unless `pwd -P` equals
-#     the WT realpath, so it boxes the reset inside the WT tree by
-#     construction. Fail closed: a non-literal or relative WT value, a second
-#     distinct WT value, a missing, quoted-inert or post-reset identity gate,
-#     a non-matching tree, a dirty tree, a wrong branch or a failing git call
-#     keeps the ask;
+#     carries it AND the quote-stripped text carries the shipped block's
+#     structural skeleton before the judged `reset --hard` — the WT_REAL
+#     binding line with the quoted `$WT` variable as the cd argument, the
+#     identity gate `{ [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; }`
+#     immediately followed by its `|| { echo …; exit 1; }` abort arm, and no
+#     `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token between the arm and the block's
+#     `else` or between the matching `fi` and the reset (the `else`…`fi`
+#     region is not scanned: a parsed WT is non-empty, so the else branch
+#     never runs) — and names such a worktree (clean, on an agent branch,
+#     linked, and of the same repo as the judged reset), the heal's
+#     conditions are checked at the WT path and the ask is dropped. This
+#     matches the shipped structure only, not a bash simulation: a gate whose
+#     failure does not exit, a cwd or WT_REAL re-pointed between the gate and
+#     the reset, or any other missing or altered skeleton piece keeps the
+#     ask. Also fail closed: a non-literal or relative WT value, a second
+#     distinct WT value, a non-matching tree, a dirty tree, a wrong branch or
+#     a failing git call;
 #   - a path-scoped `checkout <ref> -- <paths>` or `restore` whose every path
-#     word is a literal (no variable, backtick, glob or quote) and whose
+#     word is a literal — no `$`, backtick, quote, glob char (`*`, `?`, `[`),
+#     brace (`{`/`}` anywhere: bash expands `{a,b}` and the unexpanded word
+#     matches no pathspec) and no leading `~` (tilde expands at word start;
+#     `!` extglob is off by default and history expansion is off in
+#     non-interactive shells: documented boundary) — and whose
 #     `git status --porcelain --untracked-files=all` — plus
 #     `--ignored=matching` when the source is a ref other than HEAD or the
 #     index, which can overwrite an ignored worktree file plain porcelain
@@ -62,7 +72,7 @@
 #     untracked or (for a ref source) ignored under the named paths, so the
 #     command discards nothing. Any dirty named path, a directory pathspec
 #     holding one, untracked files under a named path, an ignored file under
-#     a named path of a ref source, a variable path word, a
+#     a named path of a ref source, a non-literal path word, a
 #     `--pathspec-from-file` form, or a failing git call keeps the ask;
 #     branch-moving and single-positional checkout forms are untouched;
 #   - an effective dir that is not a git repo. An unresolvable `cd`/`-C` target
