@@ -841,6 +841,60 @@ expect "needs claude-review with an inline comment tail qualifies" 0 "clean" \
   pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
 cp "$T/wf-good.yml" "$WF"
 
+# 54. An unknown top-level section in the baseline (the plural items typo) is a
+# config error, not a silently-dropped section.
+cat >"$T/baseline-unknown-section.toml" <<'EOF'
+[[item]]
+path = ".claude/cloud/suite.md"
+
+[[items]]
+path = ".claude/cloud/suite.md"
+EOF
+expect "unknown top-level section in baseline is a config error (exit 2)" 2 'unknown top-level section "items"' \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-unknown-section.toml" "$PB" --repo "$T/alpha-repo"
+
+# 55. An unknown top-level section in the exemptions file is a config error too.
+cat >"$T/ex-unknown-section.toml" <<'EOF'
+[[exemption]]
+repo = "beta-repo"
+path = ".claude/cloud/suite.md"
+reason = "no suite yet"
+
+[[exempts]]
+repo = "beta-repo"
+path = "NOTES.md"
+reason = "typo section"
+EOF
+EXFILE="$T/ex-unknown-section.toml" expect "unknown top-level section in exemptions is a config error (exit 2)" 2 'unknown top-level section "exempts"' \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 56. A baseline that loads but checks nothing (no item, no watch) is a config
+# error: every repo would report clean on it.
+printf '# nothing to check\n' >"$T/baseline-empty.toml"
+expect "baseline with no item and no watch entries is a config error (exit 2)" 2 "no item and no watch entries" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-empty.toml" "$PB" --repo "$T/alpha-repo"
+
+# 57. An item symlinked outside its repo is drift and its bytes are never read
+# (the outside bytes match the template: the false pass is the point).
+mkdir -p "$T/outside"
+printf 'template body\n' >"$T/outside/target.md"
+rm "$T/alpha-repo/docs/tpl.md"
+ln -s "$T/outside/target.md" "$T/alpha-repo/docs/tpl.md"
+expect "item symlinked outside its repo is drift and its bytes are not read" 1 "item resolves outside the repo" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 58. A symlink resolving inside the repo is fine (containment satisfied).
+mkdir -p "$T/alpha-repo/templates"
+printf 'template body\n' >"$T/alpha-repo/templates/tpl.md"
+rm "$T/alpha-repo/docs/tpl.md"
+ln -s ../templates/tpl.md "$T/alpha-repo/docs/tpl.md"
+expect "item symlinked inside the repo is clean (containment satisfied)" 0 "clean" \
+  pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 59. The filesystem root has no basename to name a repo: a config error.
+expect "--repo / is a config error (empty basename)" 2 "is the filesystem root and has no basename to name" \
+  pbrun --repo /
+
 if [ "$FAILURES" -eq 0 ]; then
   echo "=== process-baseline probe: all passed ==="
   exit 0
