@@ -14,7 +14,10 @@
 #   --plugin-json <root>/plugins/seyag/.claude-plugin/plugin.json.
 #   --base REF    skip (exit 0) when the work-tree plugin.json version equals the
 #                 version at REF (not a release). A run that does not skip checks
-#                 the range through HEAD.
+#                 the range through HEAD. On a merge-ref checkout (a CI pull_request
+#                 event, where HEAD is a two-parent merge commit) the skip compares
+#                 the PR head (HEAD^2) against the merge base of both parents, so a
+#                 release merged under an open PR (a stale pinned base sha) still skips.
 # Exempt paths, default (literal match): backlog/*, CHANGELOG.md, the plugin.json path.
 # Knobs:
 #   SYG_RELEASE_NOTES_EXEMPT_RE  ERE of exempt paths; when set it replaces the literal default.
@@ -91,10 +94,20 @@ P=$(version_of "$P_LINE")
 # release and skips; otherwise the newest section must match plugin.json.
 head_v=$(jq -er '.version | strings' "$PLUGIN_FILE" 2>/dev/null) || die "cannot read version from $PLUGIN_FILE"
 if [ -n "$BASE" ]; then
-  base_v=$(G show "$BASE:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from $BASE:$PLUGIN_REL"
-  if [ "$base_v" = "$head_v" ]; then
-    echo "$ME: not a release (version $head_v unchanged since $BASE); skipping"
-    exit 0
+  if pr_head=$(G rev-parse -q --verify 'HEAD^2' 2>/dev/null); then
+    mb=$(G merge-base 'HEAD^1' 'HEAD^2') || die "cannot resolve the merge base of the PR head and base tip"
+    head_v_pr=$(G show "$pr_head:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from PR head $pr_head"
+    base_v=$(G show "$mb:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from merge base $mb"
+    if [ "$base_v" = "$head_v_pr" ]; then
+      echo "$ME: not a release (version $head_v_pr unchanged from merge base $(G rev-parse --short "$mb") to PR head $(G rev-parse --short "$pr_head")); skipping"
+      exit 0
+    fi
+  else
+    base_v=$(G show "$BASE:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from $BASE:$PLUGIN_REL"
+    if [ "$base_v" = "$head_v" ]; then
+      echo "$ME: not a release (version $head_v unchanged since $BASE); skipping"
+      exit 0
+    fi
   fi
 fi
 [ "$V" = "$head_v" ] || die "newest CHANGELOG section $V does not match plugin.json version $head_v"
