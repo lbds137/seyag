@@ -1,9 +1,12 @@
 ---
 id: TASK-183
-title: '#434 review lows: knobs row order, home-relative runner paths, gh timeout ceiling, probe header'
-status: In Progress
+title: >-
+  #434 review lows: knobs row order, home-relative runner paths, gh timeout
+  ceiling, probe header
+status: To Do
 assignee: []
 created_date: '2026-11-25T20:00:00Z'
+updated_date: '2026-12-11T17:09:00Z'
 labels:
   - hooks
   - review-lows
@@ -21,4 +24,6 @@ The Claude review of PR #434 passed (merge 42952bb, 0.3.227) and raised four low
 2. lossy-pipe-guard: the optional path prefix in `JOB_TARGET`, `(?:[A-Za-z0-9._/-]+/)?`, cannot start with `~` or `$`. So `~/bin/long-job run x -- y | tail` and `$HOME/bin/long-job run … | grep X` are not blocked. `SUITE_TARGET` has the same gap. Fix both (`~/`, `$HOME/`, `${HOME}/`) with probe cases, or list the miss in the header the way rule 3 lists its misses.
 3. pr-monitor-reminder: `SYG_PR_MONITOR_GH_TIMEOUT` has no ceiling, so a value such as 600 brings back the hung-gh stall the bound exists to prevent. Clamp it (30?), or say so in the knob text.
 4. `pr-monitor-reminder.probe.sh` header: it says case 16 "re-pins the default". Case 16 actually sets the knob to 2, and the unset path is covered only through 16c's fallback branch. Fix the wording and rewrap the long line.
+
+blocked_on: owner:"Queue held (fleet wind-down, owner ruling 2026-12-04); this task sits 7th in the held queue behind the cut/sweep/550/348/70/71 items". Stale In Progress claim (empty assignee) released back to To Do 2026-12-11.
 <!-- SECTION:DESCRIPTION:END -->
