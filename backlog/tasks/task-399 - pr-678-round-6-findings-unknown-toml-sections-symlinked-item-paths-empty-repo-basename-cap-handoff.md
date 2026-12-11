@@ -1,9 +1,13 @@
 ---
 id: TASK-399
-title: 'PR #678 round-6 findings: unknown TOML sections, symlinked item paths, empty repo basename (cap handoff, fresh-context round)'
-status: To Do
-assignee: []
+title: >-
+  PR #678 round-6 findings: unknown TOML sections, symlinked item paths, empty
+  repo basename (cap handoff, fresh-context round)
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-10T00:00:00Z'
+updated_date: '2026-12-11T18:15:00Z'
 labels:
   - bug
 dependencies: []
