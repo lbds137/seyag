@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-22T23:55:00Z'
-updated_date: '2026-12-11T05:15:00Z'
+updated_date: '2026-12-11T05:25:00Z'
 labels:
   - bin
 dependencies: []
@@ -25,3 +25,16 @@ These are the lows from the claude-review of #373 (TASK-101), which merged with 
 3. **`slowest` rejects a file named `-x.xml`.** Accept `--` as an end-of-options marker.
 4. **Untested tolerance fallback.** Add a probe case for an invalid `SYG_SUITE_TIME_TOLERANCE` (non-numeric and negative) that pins the warning text and the fallback to 20.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: seyag
+created: 2026-12-11T05:25:00Z
+
+---
+
+Item 3 (slowest -- end-of-options) shipped in #671 (0.3.319, merged 12-10) — the recent commits naming this task are that ship, not new work. Items 1 (SIGTERM forwarding), 2 (non-UTF-8 baseline) and 4 (tolerance probe) remain. Task stays in To Do (queue held during the weekly wind-down) until a bin-lane unit opens.
+
+---
+<!-- COMMENTS:END -->
