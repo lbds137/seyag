@@ -263,6 +263,7 @@ check 2 "unwired env: default HANDOFF.md write + no pick blocks with banner + se
   '/clear \(unrelated next unit\)' \
   'SYG_HANDOFF_PATHS' \
   'SYG_HANDOFF_CMDS' \
+  'syg_handoff_paths, syg_handoff_cmds' \
   'HANDOFF\\\.md\|handoff\\\.md'
 
 mktx_file "$TMP/unwired-lower-nopick.jsonl" "Write" "/tmp/fixture/proj/handoff.md" \
@@ -272,6 +273,7 @@ check 2 "unwired env: default lowercase handoff.md write + no pick blocks with b
   'HANDOFF PICK' \
   'SYG_HANDOFF_PATHS' \
   'SYG_HANDOFF_CMDS' \
+  'syg_handoff_paths, syg_handoff_cmds' \
   'HANDOFF\\\.md\|handoff\\\.md'
 
 mktx_file "$TMP/unwired-role-nopick.jsonl" "Edit" "/tmp/fixture/notes/roles/widget.md" \

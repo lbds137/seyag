@@ -503,22 +503,28 @@ y_case y4 "a missing user-ceiling line" "knobs.tsv has no '# user-ceiling: N \(r
 sed -i 's/^# user-ceiling: 7 (reason: fixture user rows)$/# user-ceiling: 7 (reason: )/' "$KN"
 y_case y5 "a user-ceiling line with an empty reason" 'knobs.tsv:[0-9]+ malformed user-ceiling line'
 sed -i 's/^# user-ceiling: 7 (reason: fixture user rows)$/# user-ceiling: seven (reason: words)/' "$KN"
-y_case y6 "a non-numeric user-ceiling" 'knobs.tsv:[0-9]+ malformed user-ceiling line'
+# (y6; folded from the former y8, whose fixture state duplicated this row's) a raw
+# assert mirroring y9's raw assert below: the malformed line is reported once,
+# as malformed, never also as missing.
+python3 "$SCRIPT" --root "$TMP" --check 2>"$TMP/err.y6"
+if grep -qE 'knobs.tsv:[0-9]+ malformed user-ceiling line' "$TMP/err.y6" && ! grep -qF 'has no' "$TMP/err.y6"; then
+  ok "(y6) a non-numeric user-ceiling reports malformed only, not missing"
+else
+  fail "(y6) a non-numeric user-ceiling: $(cat "$TMP/err.y6")"
+fi
+write_valid_tsv
 printf '# user-ceiling: 7 (reason: a second line)\n' >>"$KN"
 y_case y7 "a second user-ceiling line" 'knobs.tsv:[0-9]+ duplicate user-ceiling line'
-# (y8, y9) A malformed or near-miss ceiling line is reported once, as malformed, never also as missing.
-for yc in 'y8|# user-ceiling: seven (reason: words)|a malformed user-ceiling' \
-  'y9|#User-Ceiling : 7 (reason: fixture user rows)|a near-miss user-ceiling spelling'; do
-  IFS='|' read -r yid yline ydesc <<<"$yc"
-  awk -v l="$yline" '/^# user-ceiling:/ { print l; next } { print }' "$KN" >"$KN.new" && mv "$KN.new" "$KN"
-  python3 "$SCRIPT" --root "$TMP" --check 2>"$TMP/err.$yid"
-  if grep -qE 'knobs.tsv:[0-9]+ malformed user-ceiling line' "$TMP/err.$yid" && ! grep -qF 'has no' "$TMP/err.$yid"; then
-    ok "($yid) $ydesc reports malformed only, not missing"
-  else
-    fail "($yid) $ydesc: $(cat "$TMP/err.$yid")"
-  fi
-  write_valid_tsv
-done
+# (y6, y9) A malformed or near-miss ceiling line is reported once, as malformed, never also as missing.
+# (y9 unwrapped from the former two-row loop: a one-entry for-list trips shellcheck SC2041.)
+awk -v l='#User-Ceiling : 7 (reason: fixture user rows)' '/^# user-ceiling:/ { print l; next } { print }' "$KN" >"$KN.new" && mv "$KN.new" "$KN"
+python3 "$SCRIPT" --root "$TMP" --check 2>"$TMP/err.y9"
+if grep -qE 'knobs.tsv:[0-9]+ malformed user-ceiling line' "$TMP/err.y9" && ! grep -qF 'has no' "$TMP/err.y9"; then
+  ok "(y9) a near-miss user-ceiling spelling reports malformed only, not missing"
+else
+  fail "(y9) a near-miss user-ceiling spelling: $(cat "$TMP/err.y9")"
+fi
+write_valid_tsv
 if ! python3 "$SCRIPT" --root "$TMP" --write 2>"$TMP/err.y.restore"; then
   fail "(y) restoring docs/config.md with --write failed: $(cat "$TMP/err.y.restore")"
 fi
@@ -536,6 +542,13 @@ if [ -z "$repeats" ]; then
   ok "(live) no host knob's description repeats the host flag"
 else
   fail "(live) host knob descriptions repeat the host flag: $repeats"
+fi
+
+# (live) the generated doc says what a `user only` Config cell means (#644(4) companion pin)
+if grep -qF '`Config` cell of `user only`' "$REPO_ROOT/docs/config.md"; then
+  ok "docs/config.md says what a user only Config cell refuses"
+else
+  fail "docs/config.md says what a user only Config cell refuses (span \`Config\` cell of \`user only\` not found in docs/config.md; regenerate with python3 tests/config-reference.py --write)"
 fi
 
 echo ""

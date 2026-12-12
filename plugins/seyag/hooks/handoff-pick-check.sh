@@ -131,8 +131,9 @@
 # directly to the token (`pick`/`recommendation is|stays <tok>`,
 # `I recommend|suggest <tok>`, or `<tok> is my|the pick|recommendation`, excluding
 # future, conditional, and boundary-forecast markers outside `;`-bounded `because`/
-# `since` rationales) (`SYG_PROSE_PICK_RE` replaces the per-sentence case-insensitive
-# Python regex; an invalid regex falls back to the default). If a background shell task is still live
+# `since` rationales) (`SYG_PROSE_PICK_RE` replaces the per-sentence
+# case-insensitive Python regex; an invalid regex falls back to the default).
+# If a background shell task is still live
 # (`handback_tasks.live_task_ids`), the stop passes and records the turn start's byte
 # offset in `<transcript basename>.prose-owed`; a later no-handoff turn without an
 # emitter call carries the obligation forward and fires `prose:owed` once live work
@@ -150,7 +151,8 @@
 # prose-pick — a closing naming a pick token belongs to prose-pick, and the
 # first fire wins (verdicts exit). Accepted residual: a pending `.prose-owed`
 # with live background work also exits `ok` before next-unit runs, so that
-# turn's next-unit closing is never recorded in `.next-owed`. It blocks once when the turn ran no pick
+# turn's next-unit closing is never recorded in `.next-owed`. It blocks once
+# when the turn ran no pick
 # command and the closing text (the same closing selection as the handoff pick,
 # TASK-271) names the next unit without starting it: a line that, after leading
 # bullets or markup, starts with `next` or `next up` followed by `:`, `=` or
