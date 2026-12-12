@@ -1,8 +1,9 @@
 ---
 id: TASK-395
 title: 'discard guard: silent pass for clean path-scoped checkout/restore; ask-to-block audit across guards'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-10T00:00:00Z'
 labels:
   - discard-guard
