@@ -69,6 +69,14 @@ _FORBIDDEN_VARS = frozenset(
         "CLAUDE_JOB_DIR", "SYG_SCRATCH_ROOT", "IFS", "PATH", "CDPATH",
         "GLOBIGNORE", "HOME", "PWD", "OLDPWD", "TMPDIR", "ENV", "BASH_ENV",
         "SHELLOPTS", "BASHOPTS",
+        # Bash owns these: the expansion is not the assigned value (dynamic) or the
+        # assignment is refused (readonly), so a bound literal cannot be trusted.
+        "_", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "BASHPID", "EPOCHSECONDS",
+        "EPOCHREALTIME", "HISTCMD", "BASH_ARGV0", "BASH_ARGC", "BASH_ARGV",
+        "BASH_SUBSHELL", "BASH_COMMAND", "BASH_LINENO", "BASH_SOURCE",
+        "BASH_REMATCH", "DIRSTACK", "PIPESTATUS",
+        "UID", "EUID", "PPID", "BASH_VERSINFO", "BASH_VERSION", "HOSTTYPE",
+        "OSTYPE", "MACHTYPE", "FUNCNAME", "GROUPS",
     }
 )
 _VAR_DISABLE_CMDS = frozenset(
@@ -81,7 +89,7 @@ _VAR_DISABLE_CMDS = frozenset(
 _VAR_MUTATORS = frozenset(
     {
         "unset", "read", "declare", "typeset", "local", "export", "readonly",
-        "mapfile", "readarray", "getopts",
+        "mapfile", "readarray", "getopts", "let", "wait",
     }
 )
 _IDENT_PREFIX = re.compile(r"^(" + _IDENT + r")(?:$|[\[+=])")
@@ -227,6 +235,62 @@ def _structure_plain(tokens):
     return lists
 
 
+def _is_standalone_assign(pipeline):
+    """True when `pipeline` is a single, non-redirection stage of nothing but
+    `NAME=value` assignment words."""
+    return (
+        len(pipeline) == 1
+        and not any(kind == "redir" for kind, _ in pipeline[0])
+        and bool(pipeline[0])
+        and all(_STRICT_ASSIGN.match(tok) for _, tok in pipeline[0])
+    )
+
+
+def _poison_from_printf(argv, poisoned):
+    """Add to `poisoned` the names `printf -v` (both spellings) writes."""
+    j = 1
+    while j < len(argv):
+        a = argv[j]
+        if a == "-v" and j + 1 < len(argv):
+            m = _IDENT_PREFIX.match(argv[j + 1])
+            if m:
+                poisoned.add(m.group(1))
+            j += 2
+            continue
+        if a.startswith("-v") and len(a) > 2:
+            m = _IDENT_PREFIX.match(a[2:])
+            if m:
+                poisoned.add(m.group(1))
+        j += 1
+
+
+def _poison_from_env(deq_words, poisoned):
+    """Add to `poisoned` the names `env` assigns into or `-u`/`--unset` clears."""
+    j = 0
+    while j < len(deq_words):
+        w = deq_words[j]
+        m = _POISON_ASSIGN.match(w)
+        if m:
+            poisoned.add(m.group(1))
+        elif (w == "--unset" or re.match(r"^-[A-Za-z]*u$", w)) and j + 1 < len(deq_words):
+            m = _IDENT_PREFIX.match(deq_words[j + 1])
+            if m:
+                poisoned.add(m.group(1))
+            j += 2
+            continue
+        elif w.startswith("--unset="):
+            m = _IDENT_PREFIX.match(w[8:])
+            if m:
+                poisoned.add(m.group(1))
+        else:
+            mu = re.match(r"^-[A-Za-z]*u(.+)$", w)
+            if mu:
+                m = _IDENT_PREFIX.match(mu.group(1))
+                if m:
+                    poisoned.add(m.group(1))
+        j += 1
+
+
 def _prescan_plain(lists):
     """Return `(vars_disabled, poisoned)` across all stages in `lists`."""
     vars_disabled = False
@@ -235,16 +299,10 @@ def _prescan_plain(lists):
     for and_or in lists:
         for _conn, pipeline in and_or:
             for stage in pipeline:
-                has_redir = any(kind == "redir" for kind, _ in stage)
                 raw_words = [tok for kind, tok in stage if kind == "word"]
                 if not raw_words:
                     continue
-                is_standalone = (
-                    len(pipeline) == 1
-                    and not has_redir
-                    and all(_STRICT_ASSIGN.match(w) for w in raw_words)
-                )
-                if is_standalone:
+                if _is_standalone_assign(pipeline):
                     for w in raw_words:
                         name = _STRICT_ASSIGN.match(w).group(1)
                         assign_counts[name] = assign_counts.get(name, 0) + 1
@@ -284,44 +342,9 @@ def _prescan_plain(lists):
                             if m:
                                 poisoned.add(m.group(1))
                     if base == "printf":
-                        j = 1
-                        while j < len(argv):
-                            a = argv[j]
-                            if a == "-v" and j + 1 < len(argv):
-                                m = _IDENT_PREFIX.match(argv[j + 1])
-                                if m:
-                                    poisoned.add(m.group(1))
-                                j += 2
-                                continue
-                            if a.startswith("-v") and len(a) > 2:
-                                m = _IDENT_PREFIX.match(a[2:])
-                                if m:
-                                    poisoned.add(m.group(1))
-                            j += 1
+                        _poison_from_printf(argv, poisoned)
                 if os.path.basename(cmd_argv[0]) == "env" or "env" in info["runners"]:
-                    j = 0
-                    while j < len(deq_words):
-                        w = deq_words[j]
-                        m = _POISON_ASSIGN.match(w)
-                        if m:
-                            poisoned.add(m.group(1))
-                        elif (w == "--unset" or re.match(r"^-[A-Za-z]*u$", w)) and j + 1 < len(deq_words):
-                            m = _IDENT_PREFIX.match(deq_words[j + 1])
-                            if m:
-                                poisoned.add(m.group(1))
-                            j += 2
-                            continue
-                        elif w.startswith("--unset="):
-                            m = _IDENT_PREFIX.match(w[8:])
-                            if m:
-                                poisoned.add(m.group(1))
-                        else:
-                            mu = re.match(r"^-[A-Za-z]*u(.+)$", w)
-                            if mu:
-                                m = _IDENT_PREFIX.match(mu.group(1))
-                                if m:
-                                    poisoned.add(m.group(1))
-                        j += 1
+                    _poison_from_env(deq_words, poisoned)
     for name, count in assign_counts.items():
         if count > 1:
             poisoned.add(name)
@@ -414,12 +437,7 @@ def _analyze_plain(text):
             if connector == "||":
                 or_seen = True
                 chain_vars = dict(uncond_vars)
-            is_standalone = (
-                len(pipeline) == 1
-                and not any(kind == "redir" for kind, _ in pipeline[0])
-                and bool(pipeline[0])
-                and all(_STRICT_ASSIGN.match(tok) for _, tok in pipeline[0])
-            )
+            is_standalone = _is_standalone_assign(pipeline)
             if is_standalone:
                 stage_vars = dict(chain_vars)
                 deq = []
