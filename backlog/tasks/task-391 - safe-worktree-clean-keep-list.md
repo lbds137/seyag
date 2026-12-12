@@ -40,3 +40,9 @@ Filed 12-09 from a Seyag session. Design is open for review; implementation wait
 - [ ] #4 An env-set but missing, unreadable or malformed keep file makes every apply mode exit 2; dry run still reports
 - [ ] #5 Probes pin each of the above, red-first
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Fleet stale-claim clock reset 12-12 (relayed by Seyag A). Implementation EXISTS: PR #683 (head `ceac2cea` = round 2, 12-11 18:27 — mid-run keep-file veto + header premises; round 1 `2de0cccd` 14:42) is OPEN as a draft with checks green incl. claude-review PASS via the zai lane, held for the owner's draft read per repo policy. The description's 12-09 "implementation waits for the GPU-only restriction to lift" line is superseded — it predates the round-2 commit. Next: the owner's read → merge; any further review rounds route through review-response as usual.
+<!-- SECTION:NOTES:END -->
