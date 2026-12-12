@@ -167,24 +167,36 @@ case "$SOURCE" in
     # A project file (not the user scope or the environment) turned the sweep off:
     # recompute with each project-set selection name restored to the user file's
     # value (lib/config-env.sh exports them); only when that would have run it
-    # is the project file named. Names are checked against the five the loader
-    # records, so an inherited stale value cannot reach `export`.
+    # is the project file named. The name list narrows to the deltas — recorded
+    # names whose project value differs from the user value they replaced
+    # (absence included) — so a name the project set to what the user already
+    # had (possible only in a stale inherited record) is never named. Naming
+    # only the deltas that individually flip the verdict is not attempted: it
+    # needs per-knob ablation and goes ambiguous when knobs flip jointly, and
+    # the deltas are what the project changed, so they are what the notice
+    # names. Names are checked against the five the loader records, so an
+    # inherited stale value cannot reach `export`.
     if [ "$_syg_sec_on" = 0 ] && [ -n "${_SYG_CFG_PROJECT_SELECT:-}" ] && [ -n "${_SYG_CFG_PROJECT_SELECT_NAMES:-}" ]; then
-      if (
+      if _syg_sec_deltas=$(
+        _syg_sec_deltas=""
         for _syg_n in $_SYG_CFG_PROJECT_SELECT_NAMES; do
           case $_syg_n in
             SYG_ENABLE | SYG_DISABLE | SYG_PROFILE | SYG_SECURITY_SWEEP | SYG_SECURITY_SWEEP_REPOS) ;;
             *) exit 1 ;;
           esac
           _syg_uv="_SYG_CFG_USER_$_syg_n"
+          if [ "${!_syg_n+x}" != "${!_syg_uv+x}" ] || [ "${!_syg_n-x}" != "${!_syg_uv-x}" ]; then
+            _syg_sec_deltas="$_syg_sec_deltas${_syg_sec_deltas:+ }$_syg_n"
+          fi
           if [ -n "${!_syg_uv+x}" ]; then export "$_syg_n=${!_syg_uv}"; else unset "$_syg_n"; fi
         done
+        printf '%s' "$_syg_sec_deltas"
         syg_enabled security && exit 0
         { [ "${SYG_SECURITY_SWEEP:-}" = 1 ] || [ -n "${SYG_SECURITY_SWEEP_REPOS:-}" ]; } \
           && syg_enabled security --ignore-optin
       ); then
         TEXT="${TEXT:+$TEXT
-}Security alerts: not checked: $_SYG_CFG_PROJECT_SELECT turns the security sweep off for this repo (sets ${_SYG_CFG_PROJECT_SELECT_NAMES// /, })."
+}Security alerts: not checked: $_SYG_CFG_PROJECT_SELECT turns the security sweep off for this repo (sets ${_syg_sec_deltas// /, })."
       fi
     fi
     ;;

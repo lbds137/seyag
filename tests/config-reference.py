@@ -364,6 +364,7 @@ def render_doc(rows: dict[str, dict[str, str]], scanned: dict[str, set[str]]) ->
         "```",
         "",
         "A `Config` cell of `user only` marks the variables a project config file cannot set — command-execution knobs, security-material knobs, path-valued and host knobs; they are set in the environment or the user config file only.",
+        "When a project `.claude/seyag.toml` turns the opt-in `security` component off (the session-start security-sweep line would have run under the user scope), session start prints one `Security alerts: not checked` line naming the file and the selection knobs it set; the notice is silenced only by dropping `security` from the user scope — no project-scope setting silences it.",
         "",
         exception_line,
         "",
