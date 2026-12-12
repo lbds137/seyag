@@ -35,14 +35,16 @@ Keep the PR body generic (public repo).
 Progress (2026-12-12): Unit 1 (`t395u1`, `10bc5f85`) and follow-up review-lows fold (`tdiscardlows`, `72bef702`) are implemented locally and queued for rebase, full-suite verification, and PR submission.
 <!-- SECTION:DESCRIPTION:END -->
 
+Disposition (unit t395u1): AC #1/#3/#6/#8 were already met at base by work that landed after this task was filed (9090b6dd clean-path silent pass; TASK-402 c7c04237 denies; the step-0 allowance commits) — this unit verified them against the shipped code and probes rather than rebuilding. AC #4 is obsolete as written: plain branch-moving checkout passes silently by shipped, reviewed design (it discards nothing; forced/patch forms still ask; probe rows pin it). What remained was the deny message: a dirty-tree step-0 deny (verified live sample: every allowance condition held, the block's reset was unreachable, the deny named no cause) and a dirty path-scoped deny now carry cause/route second lines, pinned by two red-first probe rows; verdicts and the owner-pinned deny sentence are unchanged. The ask-to-block audit records the post-TASK-402 state, the live-stop class (one runtime-verified, four reconstructed to a branch outside SYG_WORKTREE_BRANCH_RE — route: projects set their own pattern), the inline SYG_DISABLE note and the replay caveat. Carried: untracked-only and ignored-only denies keep the plain reason (over-deny parked with the owner); cause lines for other tree-denial causes unpinned.
+
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A path-scoped `git checkout <ref> -- <paths>` / `git restore --source ... -- <paths>` passes silently when every named path is clean against HEAD and the index (no staged, unstaged or untracked change)
-- [ ] #2 Any dirty, staged or untracked named path still gates, with the gate shape per the decided design (ask, or block naming the safe route)
-- [ ] #3 A directory pathspec containing one dirty file still gates
-- [ ] #4 Branch-moving forms keep the ask
-- [ ] #5 The ask-to-block audit exists: every ask-shaped guard listed with could-switch-to-block or must-stay-ask and the reason
-- [ ] #6 Probes pin each behavior, red-first
-- [ ] #7 PR body generic (no private names, paths or machine-only tools)
-- [ ] #8 the step-0 allowance matches the delegation skill's shipped step-0 block — the `git reset --hard "$REQ"` form inside the `&&` chain — and the probe's positive controls include that exact skill-text command passing silently; the guard's doc comment and the skill text stay in lockstep (one names the other's shape)
+- [x] #1 A path-scoped `git checkout <ref> -- <paths>` / `git restore --source ... -- <paths>` passes silently when every named path is clean against HEAD and the index (no staged, unstaged or untracked change)
+- [x] #2 Any dirty, staged or untracked named path still gates, with the gate shape per the decided design (ask, or block naming the safe route)
+- [x] #3 A directory pathspec containing one dirty file still gates
+- [x] #4 Branch-moving forms keep the ask
+- [x] #5 The ask-to-block audit exists: every ask-shaped guard listed with could-switch-to-block or must-stay-ask and the reason
+- [x] #6 Probes pin each behavior, red-first
+- [x] #7 PR body generic (no private names, paths or machine-only tools)
+- [x] #8 the step-0 allowance matches the delegation skill's shipped step-0 block — the `git reset --hard "$REQ"` form inside the `&&` chain — and the probe's positive controls include that exact skill-text command passing silently; the guard's doc comment and the skill text stay in lockstep (one names the other's shape)
 <!-- AC:END -->

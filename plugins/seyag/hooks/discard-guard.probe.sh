@@ -219,6 +219,29 @@ pass() {
   fi
 }
 
+# deny_line <label> <cwd> <command> <line>: as `deny`, and the reason carries
+# <line> as a whole line after the pinned reason (a cause or route line).
+deny_line() {
+  count=$((count + 1))
+  run_hook "$2" "$3"
+  if [ "$LAST_RC" != 0 ] || [ -n "$LAST_ERR" ]; then
+    echo "FAIL [$1]: rc=$LAST_RC stderr=$LAST_ERR (want rc 0, empty stderr)"
+    fail=1
+  elif jq -e --arg line "$4" '
+      (keys == ["hookSpecificOutput"])
+      and (.hookSpecificOutput | keys == ["hookEventName","permissionDecision","permissionDecisionReason"])
+      and .hookSpecificOutput.hookEventName == "PreToolUse"
+      and .hookSpecificOutput.permissionDecision == "deny"
+      and (.hookSpecificOutput.permissionDecisionReason | startswith("DISCARD GUARD"))
+      and (.hookSpecificOutput.permissionDecisionReason | contains("\n" + $line))
+    ' >/dev/null 2>&1 <<<"$LAST_OUT"; then
+    echo "ok   [$1]: deny"
+  else
+    echo "FAIL [$1]: no deny JSON of the exact shape carrying the line '$4': $LAST_OUT"
+    fail=1
+  fi
+}
+
 # --- reset ---
 ask  "reset --hard"                 "$REPO" "git reset --hard"
 ask  "reset --hard HEAD~1"          "$REPO" "git reset --hard HEAD~1"
@@ -416,6 +439,15 @@ deny "skill step-0 block with a dirty WT tree" "$REPO" "$(skill_cmd "$WT_DIRTY")
 deny "skill step-0 block with a wrong-branch WT tree" "$REPO" "$(skill_cmd "$WT_PLAIN")"
 deny "skill step-0 block with WT naming the main tree (not linked)" "$REPO" "$(skill_cmd "$REPO")"
 ask  "skill step-0 block with a variable in the WT value" "$REPO" "$(skill_cmd '$VARPATH')"
+
+# A deny names its route on a second line (the cause sentence rides the first):
+# the step-0 deny for a dirty WT tree (4 porcelain entries in the fixture), the
+# path-scoped deny for a staged or unstaged named path.
+deny_line "skill step-0 block with a dirty WT tree names the dirty count and route" "$REPO" \
+  "$(skill_cmd "$WT_DIRTY")" \
+  "route: commit or clean the unit worktree (4 path(s) dirty), then rerun the step-0 block - the block's reset is unreachable while the tree is dirty"
+deny_line "checkout HEAD -- an unstaged path denies with the commit-or-snapshot route" "$WT_DIRTY" \
+  "git checkout HEAD -- f" "route: commit or snapshot the named paths first, then retry"
 
 # --- rows pin the fail-closed sides of the WT-literal allowance's identity-
 # --- gate requirement (the gate must sit in the quote-stripped text before

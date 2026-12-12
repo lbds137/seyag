@@ -18,3 +18,49 @@ ask-before-force-push rule.
 | `discard-guard.sh` | A `reset --hard`/`--merge`, a working-tree `clean`, a forced/patch/ours/theirs checkout, or a `switch --discard-changes` that would discard uncommitted work | must-stay-ask | Only the owner knows whether the work about to be destroyed is wanted; no mechanical route can decide that or make the destruction reversible |
 | `discard-guard.sh` | The delegation step-0 heal failing — the deny names the failing tree condition in a `Cause: ` sentence (WT path resolving to no repo, another repo's tree, the main tree, an unreadable or non-matching branch incl. a detached HEAD, a dirty tree, or skip-worktree/assume-unchanged files porcelain cannot report); a judged reset whose effective tree is neither the validated WT path nor the payload cwd still asks | switched-to-deny (TASK-402; the cause sentences, the blind-tag check and the tree join folded 2026-12-12: TASK-395-r2, #680-final, #682, #680-round-5) | Commit or snapshot the tree's changes first, then rerun the step-0 block; the block's own checks then pass or stop on their own — a session hitting the deny does this itself |
 | `force-push-guard.sh` | A hand-typed `git push` that forces (`-f`, `--force`, a bare `--force-with-lease`, or a `+refspec`) to a branch the owner has not allow-listed | could-switch-to-block | Push a backup ref of the remote branch first (e.g. `refs/force-push-backup/<branch>-<sha>`), then force-push with `--force-with-lease=<ref>:<sha>`; the rewrite becomes recoverable and the lease pins it. Note: the guard's WHY cites the owner's standing ask-before-force-push rule — switching needs that rule consciously superseded, an owner call |
+
+## discard-guard after TASK-402
+
+What the hook does now, per form (TASK-395; pinned by `discard-guard.probe.sh`):
+
+- **Path-scoped `checkout <ref> -- <paths>` / `restore`, clean named paths:** silent pass. Nothing under the named paths differs from HEAD or the index, so the command changes no work.
+- **Path-scoped, a named path dirty or staged:** deny. The deny's reason carries a second line, `route: commit or snapshot the named paths first, then retry`; the retry is then a silent pass.
+- **Path-scoped, only untracked (or, for a ref source, only ignored) named paths:** deny with the plain reason and no route line. There is nothing to commit or snapshot; the over-deny is a known low, parked with the owner.
+- **Plain branch checkout (`git checkout <branch>`, `checkout -b`):** silent pass by design. It moves HEAD; it does not discard paths. The forced form (`checkout -f <branch>`) still asks.
+- **Delegation step-0 block:** silent pass when the `WT=` tree is a clean linked worktree on a branch matching `SYG_WORKTREE_BRANCH_RE`; deny otherwise.
+
+### The live-stop class and its cause
+
+Sessions running the delegation step-0 block were stopped by the deny. One
+stop (2026-12-11, 23:20 local) was verified at runtime: the block ran verbatim
+with every allowance condition holding except one — the unit worktree's
+`git status --porcelain --untracked-files=all` was non-empty (one entry). The
+tree was dirty, so the block's reset was unreachable even without the guard.
+The deny was correct, but its reason did not say why. The reason now carries a
+second line for that cause:
+
+`cause: the unit worktree is dirty (N path(s) per git status --porcelain --untracked-files=all); route: commit or clean the worktree, then rerun the step-0 block - the block's reset is unreachable while the tree is dirty`
+
+The `N` is the hook-time entry count. The trailing clause appears only when
+the judged text still carries the block's own clean check ahead of its reset.
+
+Four earlier stops the same day (16:28 to 19:03) had a different cause,
+reconstructed from the worktree reflog rather than observed at runtime: the
+worktree's branch name fell outside the configured `SYG_WORKTREE_BRANCH_RE`
+pattern, and the block's own branch check would have stopped it too. Those
+denies keep the plain reason. Route: a project whose unit branches are named
+differently sets its own pattern through `SYG_WORKTREE_BRANCH_RE`.
+
+### Notes for anyone replaying or switching the guard off
+
+- **`SYG_DISABLE=discard` written inside the command does not reach the hook.**
+  An inline assignment (`SYG_DISABLE=discard REQ=... && ...`) is part of the
+  command text; it sets the variable for that one command only. The hook is
+  spawned by the harness and reads the session's environment, so the guard
+  still judges the command.
+- **A replay is judged against the trees as they are now.**
+  `tests/replay-hook.sh` re-runs recorded commands through the hook, and the
+  step-0 verdict depends on the named worktree's current state. A run that
+  passed live replays as denied once its worktree has been removed (the `WT=`
+  path no longer resolves) or has grown dirty since. A replay deny is evidence
+  about today's tree, not about the live verdict.

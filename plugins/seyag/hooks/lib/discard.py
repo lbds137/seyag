@@ -46,8 +46,9 @@ Excused (nothing printed):
     `git status --porcelain --untracked-files=all [--ignored=matching for a
     non-HEAD/index source] -- <paths>` is empty at hook time (nothing
     staged, unstaged, untracked or — for a ref source — ignored under the
-    paths). A dirty named path, a
-    directory pathspec holding one, a variable path word, a
+    paths). A dirty named path or a
+    directory pathspec holding one denies, with the route line (commit or
+    snapshot the named paths first, then retry); a variable path word, a
     `--pathspec-from-file` form or a failing git call keeps the ask;
     branch-moving forms are untouched, and a single positional is still judged
     as a path — unless it resolves to a commit: a brace-bearing revision such
@@ -63,7 +64,10 @@ Runs on import; any exception prints nothing and exits 0.
 Contract:
   - input: command text on fd 3; env `CWD` (the payload cwd) and `DG_SESSION`
     (the payload session id, "" when absent).
-  - output: at most one line, the reason text; nothing otherwise.
+  - output: `<verdict>`, a tab, then the reason text — one line; nothing
+    otherwise. A deny whose cause is known appends a second line to the
+    reason: a cause and route for a dirty tree the delegation step-0 block
+    names, a route for a staged or unstaged named path.
 """
 
 import os
@@ -347,6 +351,10 @@ def under_temp(common, session_id):
     return check_harness and scratch_roots.harness_scratchpad_root_ok(real)
 
 
+# The dirty-tree cause `judge_git` follows with a route line (`_step0_route_line`).
+_DIRTY_CAUSE = "Cause: the WT tree is dirty (git status --porcelain --untracked-files=all is non-empty)."
+
+
 def heal_tree_verdict(wt, wt_info):
     """("allow" | "deny" | "ask", cause) for the tree the step-0 WT literal
     names: the tree conditions of the delegation step-0 heal, the `Cause: `
@@ -390,10 +398,7 @@ def heal_tree_verdict(wt, wt_info):
     if status is None:
         return "ask", None
     if status != "":
-        return (
-            "deny",
-            "Cause: the WT tree is dirty (git status --porcelain --untracked-files=all is non-empty).",
-        )
+        return "deny", _DIRTY_CAUSE
     blind = _git_out(wt, "ls-files", "-v")
     if blind is None:
         return "ask", None
@@ -708,26 +713,66 @@ def paths_verdict(eff_dir, rest, form):
     Config-independent: `--untracked-files=all` so `status.showUntrackedFiles=no`
     cannot hide untracked files, plus `--ignored=matching` when the source is
     a ref other than HEAD or the index — such a ref can overwrite an ignored
-    worktree file plain porcelain never shows (an accepted over-ask: ignored
-    files under paths the ref would not touch ask too)."""
+    worktree file plain porcelain never shows (a known over-deny for ignored
+    files under paths the ref would not touch; whether it is accepted is
+    parked with the owner)."""
+    return _paths_porcelain(eff_dir, rest, form)[0]
+
+
+def _paths_porcelain(eff_dir, rest, form):
+    """(verdict, porcelain) for a path-scoped checkout/restore: the verdict is
+    `paths_verdict`'s; the porcelain is the status text it judged, or None in
+    the "opaque" cases (no literal path words, or a failing git call).
+    `judge_git` calls this once and reads the porcelain again for a dirty
+    deny's route line (`_has_tracked_change`)."""
     paths = _paths_of(form, rest)
     if paths is None:
-        return "opaque"
+        return "opaque", None
     if any(_LITERAL_BAD.search(w) or _PATH_LEADING_TILDE.search(w) for w in paths):
-        return "opaque"
+        return "opaque", None
     args = ["status", "--porcelain", "--untracked-files=all"]
     if not _source_is_head_or_index(form, rest):
         args.append("--ignored=matching")
     status = _git_out(eff_dir, *args, "--", *paths)
     if status is None:
-        return "opaque"
+        return "opaque", None
     if status == "":
         blind = _git_out(eff_dir, "ls-files", "-v", "--", *paths)
         if blind is None:
-            return "opaque"
+            return "opaque", None
         if any(line[:1] == "S" or line[:1].islower() for line in blind.splitlines()):
-            return "dirty"
-    return "clean" if status == "" else "dirty"
+            return "dirty", status
+    return ("clean" if status == "" else "dirty"), status
+
+
+def _has_tracked_change(status):
+    """True when porcelain `status` holds at least one staged or unstaged
+    entry. Untracked (`??`) and ignored (`!!`) entries do not count: for those
+    alone there is nothing to commit or snapshot, so the deny carries no route
+    line (the over-deny on untracked-only paths is a separate question)."""
+    return any(len(line) > 2 and line[:2] not in ("??", "!!") for line in status.splitlines())
+
+
+# The shipped block's own clean precondition, in the same `&&` chain as its
+# reset: the reset is unreachable while the tree is dirty only when the text
+# carries it, so the deny's route line claims that only for text that does.
+_STEP0_CLEAN_PRECONDITION = 'git status --porcelain 2>/dev/null) && [ -z "$st_out" ]'
+_STEP0_CLEAN_ROUTE = "- the block's reset is unreachable while the tree is dirty"
+
+
+def _step0_route_line(wt, raw):
+    """The route line for a step-0 deny whose cause is `_DIRTY_CAUSE`: the
+    dirty path count and how to proceed. Called only after `heal_tree_verdict`
+    named that cause, so it re-checks nothing; a status read that fails or
+    comes back empty (the tree changed since) drops the count, not the route.
+    Never raises: this runs on the deny path, where an exception would fail
+    the whole guard open."""
+    status = _git_out(wt, "status", "--porcelain", "--untracked-files=all") if wt else None
+    count = " (%d path(s) dirty)" % len(status.splitlines()) if status else ""
+    line = "route: commit or clean the unit worktree%s, then rerun the step-0 block" % count
+    if _STEP0_CLEAN_PRECONDITION in raw:
+        line += " " + _STEP0_CLEAN_ROUTE
+    return line
 
 
 def _word_resolves_commit(eff_dir, word):
@@ -788,7 +833,7 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw=""):
     wt_v, wt_cause = wt_literal_verdict(raw, form, info, payload_cwd)
     if wt_v == "allow":
         return None
-    pv = paths_verdict(eff_dir, rest, form)
+    pv, porcelain = _paths_porcelain(eff_dir, rest, form)
     if pv == "clean":
         return None
     words = " ".join(["git"] + args)
@@ -806,8 +851,12 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw=""):
     sentences.append("Off switch: SYG_DISABLE=discard.")
     reason = " ".join(sentences)
     if wt_v == "deny":
+        if wt_cause == _DIRTY_CAUSE:
+            reason += "\n" + _step0_route_line(_wt_literal(raw), raw)
         return ("deny", reason)
     if pv == "dirty":
+        if porcelain and _has_tracked_change(porcelain):
+            reason += "\nroute: commit or snapshot the named paths first, then retry"
         return ("deny", reason)
     return ("ask", reason)
 
