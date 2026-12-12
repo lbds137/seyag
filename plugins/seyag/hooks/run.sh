@@ -419,6 +419,17 @@ syg_manifest_fail() {
   exit 0
 }
 
+# syg_jq_cause: the selection jq's stderr, bounded to its first 5 lines, so a
+# manifest jq cannot open or parse reads as more than a bare "unparsable".
+syg_jq_cause() {
+  [ -s "$WORK/jq.err" ] || return 0
+  local n=0 line
+  while IFS= read -r line && [ "$n" -lt 5 ]; do
+    printf '%s\n' "$line" >&2
+    n=$((n + 1))
+  done < "$WORK/jq.err"
+}
+
 if ! command -v jq >/dev/null 2>&1; then
   syg_drain_stdin
   [ "$HARNESS" = agy ] && syg_agy_allow
@@ -474,6 +485,17 @@ if [ "$HARNESS" = agy ]; then
   fi
 fi
 
+# The scratch dir starts before the selection jq (its stderr lands here), so an
+# early exit past this point also cleans it up.
+if ! WORK=$(mktemp -d); then
+  [ "$HARNESS" = agy ] && syg_agy_allow
+  exit 0
+fi
+RUN=() RUN_FC=() PIDS=()
+# No hook outlives the dispatcher: on any exit the still-running ones are killed.
+trap 'kill "${PIDS[@]}" 2>/dev/null; rm -rf "$WORK"' EXIT
+trap 'exit 143' TERM INT HUP
+
 # The payload goes to jq on stdin from the printf builtin (a Write payload can
 # exceed the per-argument limit). The hook name is the word after `hooks/run.sh"`,
 # the parse tests/hook-wiring.probe.sh uses; that probe pins that they agree.
@@ -492,11 +514,13 @@ if ! SEL=$(jq -rRs --arg ev "$EVENT" --slurpfile hj "$MANIFEST" '
    | select($n != "" and ($n | startswith("--") | not))
    | (if .onFailure == "block" then "1" else "0" end) as $fc
    | (if (.timeout | type) == "number" and .timeout > 0 and .timeout <= 86400 and (.timeout | floor) == .timeout then (.timeout | floor | tostring) else "0" end) as $to
-   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc)) TOS+=(\($to))")' <<<"$PAYLOAD" 2>/dev/null); then
+   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc)) TOS+=(\($to))")' <<<"$PAYLOAD" 2>"$WORK/jq.err"); then
   if [ "$MANIFEST" = "$DIR/events.json" ]; then
+    syg_jq_cause
     syg_manifest_fail "run.sh: events.json unparsable; event mode ran nothing"
   fi
   echo "run.sh: ${MANIFEST##*/} unparsable; event mode ran nothing" >&2
+  syg_jq_cause
   [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
 fi
@@ -556,14 +580,6 @@ if [ "${#SELECTED[@]}" -eq 0 ]; then
   exit 0
 fi
 
-if ! WORK=$(mktemp -d); then
-  [ "$HARNESS" = agy ] && syg_agy_allow
-  exit 0
-fi
-RUN=() RUN_FC=() PIDS=()
-# No hook outlives the dispatcher: on any exit the still-running ones are killed.
-trap 'kill "${PIDS[@]}" 2>/dev/null; rm -rf "$WORK"' EXIT
-trap 'exit 143' TERM INT HUP
 : >"$WORK/notes"
 # Config files load before the first knob read of event mode (the per-hook
 # timeout below); syg_hook_ready's own load is then a no-op for this process.
@@ -591,6 +607,10 @@ printf '%s' "$PAYLOAD" >"$WORK/payload"
 # One hung hook must not stall the event and lose the other hooks' blocks.
 T=${SYG_EVENT_HOOK_TIMEOUT:-45}
 case "$T" in '' | *[!0-9]*) T=45 ;; esac
+# Strip leading zeros before the length bound (after it the bound has already
+# replaced T), so an all-zero value falls to the default like 0 does.
+T=${T#"${T%%[!0]*}"}
+[ -n "$T" ] || T=0
 # Capped at 600 so a large knob value cannot outlast the dispatcher's own
 # 615 s hooks.json timeout (length check first: test(1) rejects huge integers).
 [ "${#T}" -le 4 ] || T=600
@@ -603,8 +623,8 @@ else
   echo "run.sh: no timeout binary on PATH; hooks run without a per-hook limit" >&2
 fi
 # Each hook learns its effective limit (manifest timeout when positive integer,
-# else SYG_EVENT_HOOK_TIMEOUT) from SYG_HOOK_TIMEOUT_SECONDS; set only when a
-# timeout binary runs the hooks, otherwise left as it was.
+# capped at 600, else SYG_EVENT_HOOK_TIMEOUT) from SYG_HOOK_TIMEOUT_SECONDS; set
+# only when a timeout binary runs the hooks, otherwise left as it was.
 for i in "${!SELECTED[@]}"; do
   name=${SELECTED[i]}
   syg_hook_ready "$name" 2>>"$WORK/notes" || continue
@@ -612,6 +632,9 @@ for i in "${!SELECTED[@]}"; do
   eff_to=${SELECTED_TO[i]}
   case "$eff_to" in '' | *[!0-9]*) eff_to=0 ;; esac
   [ "$eff_to" -gt 0 ] || eff_to=$T
+  # Capped at 600 like the knob: no hook's limit outlasts the dispatcher's own
+  # 615 s hooks.json timeout.
+  [ "$eff_to" -le 600 ] || eff_to=600
   if [ "$HAVE_TIMEOUT" = 1 ]; then
     SYG_HOOK_TIMEOUT_SECONDS="$eff_to" timeout -k 2 "$eff_to" bash "$SYG_HOOK" <"$WORK/payload" >"$WORK/$n.out" 2>"$WORK/$n.err" &
   else

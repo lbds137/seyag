@@ -588,7 +588,8 @@ evplug ev-badjson "PreToolUse;Bash;block-a"
 printf '{not json\n' > "$TMP/ev-badjson/hooks/hooks.json"
 ev ev-badjson PreToolUse "$(pl Bash)"
 check "event: unparsable hooks.json says so and runs nothing" \
-  0 "$EVRC" "" "$EVOUT" "run.sh: hooks.json unparsable; event mode ran nothing" "$EVERR"
+  0 "$EVRC" "" "$EVOUT" "run.sh: hooks.json unparsable; event mode ran nothing
+jq: Bad JSON in --slurpfile hj $TMP/ev-badjson/hooks/hooks.json: Invalid numeric literal at line 1, column 5" "$EVERR"
 
 evplug ev-badjson-large "PreToolUse;Bash;block-a"
 printf '{not json\n' > "$TMP/ev-badjson-large/hooks/hooks.json"
@@ -599,7 +600,20 @@ trap '' PIPE
 ev ev-badjson-large PreToolUse "$(printf '{"data":"%*s"}' 1000000 " ")"
 trap - PIPE
 check "event: unparsable hooks.json with large payload says so and runs nothing" \
-  0 "$EVRC" "" "$EVOUT" "run.sh: hooks.json unparsable; event mode ran nothing" "$EVERR"
+  0 "$EVRC" "" "$EVOUT" "run.sh: hooks.json unparsable; event mode ran nothing
+jq: Bad JSON in --slurpfile hj $TMP/ev-badjson-large/hooks/hooks.json: Invalid numeric literal at line 1, column 5" "$EVERR"
+
+# A jq stub that fails with a fixed line stands in for a real jq open/parse
+# failure (an existing-but-unopenable manifest cannot reach the selection call:
+# unreadable events.json fails closed earlier, unreadable hooks.json exits 0).
+mkdir -p "$TMP/jqfail-bin"
+printf '#!/bin/bash\necho "jq: stub failure for the probe" >&2\nexit 1\n' > "$TMP/jqfail-bin/jq"
+chmod +x "$TMP/jqfail-bin/jq"
+evplug ev-jqfail "PreToolUse;Bash;block-a"
+ev ev-jqfail PreToolUse "$(pl Bash)" PATH="$TMP/jqfail-bin:$PATH"
+check "event: a failing jq's stderr is surfaced beneath the unparsable message" \
+  0 "$EVRC" "" "$EVOUT" \
+  $'run.sh: hooks.json unparsable; event mode ran nothing\njq: stub failure for the probe' "$EVERR"
 
 evplug ev-match "PreToolUse;Bash;block-a" "PreToolUse;Edit|Write|MultiEdit;block-edit"
 ev ev-match PreToolUse "$(pl Edit)"
@@ -802,10 +816,12 @@ check "event manifest: events.json takes precedence over hooks.json" 2 "$EVRC" "
 printf '{not json\n' > "$TMP/ev-prec/hooks/events.json"
 ev ev-prec PreToolUse "$(pl Bash)"
 check "event manifest: unparsable events.json fails closed (rc 2) on PreToolUse" \
-  2 "$EVRC" "" "$EVOUT" "run.sh: events.json unparsable; event mode ran nothing" "$EVERR"
+  2 "$EVRC" "" "$EVOUT" "jq: Bad JSON in --slurpfile hj $TMP/ev-prec/hooks/events.json: Invalid numeric literal at line 1, column 5
+run.sh: events.json unparsable; event mode ran nothing" "$EVERR"
 ev ev-prec Stop "$NOTOOL"
 check "event manifest: unparsable events.json fails open (rc 0) on Stop" \
-  0 "$EVRC" "" "$EVOUT" "run.sh: events.json unparsable; event mode ran nothing" "$EVERR"
+  0 "$EVRC" "" "$EVOUT" "jq: Bad JSON in --slurpfile hj $TMP/ev-prec/hooks/events.json: Invalid numeric literal at line 1, column 5
+run.sh: events.json unparsable; event mode ran nothing" "$EVERR"
 
 AGY_PL='{"hookEventName":"PreToolUse","conversationId":"p1","cwd":"/tmp","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"true"}}}'
 printf '%s' "$AGY_PL" > "$TMP/ev-agy-payload"
@@ -815,7 +831,8 @@ OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_
 RC=$?
 check "event manifest: unparsable events.json denies in agy PreToolUse mode" \
   0 "$RC" '{"decision":"deny","reason":"run.sh: events.json unparsable; event mode ran nothing"}' "$OUT" \
-  "run.sh: events.json unparsable; event mode ran nothing" "$(cat "$TMP/ev-agy-unparsable.err")"
+  "jq: Bad JSON in --slurpfile hj $TMP/ev-prec/hooks/events.json: Invalid numeric literal at line 1, column 5
+run.sh: events.json unparsable; event mode ran nothing" "$(cat "$TMP/ev-agy-unparsable.err")"
 
 # root reads a mode-000 file, so the unreadable case cannot be built there.
 if [ "$(id -u)" -ne 0 ]; then
@@ -937,6 +954,29 @@ EOF
 ev ev-bad-to2 PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=33
 check "event per-hook timeout: 1e300, true, and null timeouts fall back to SYG_EVENT_HOOK_TIMEOUT" \
   0 "$EVRC" "" "$EVOUT" $'TOA:33\nTOB:33\nTOC:33' "$EVERR"
+
+# 7. Leading zeros in SYG_EVENT_HOOK_TIMEOUT are stripped before the length
+#    bound, so an all-zero value falls to the default instead of the 600 clamp.
+evplug ev-zero-to "PreToolUse;Bash;echo-to-a"
+ev ev-zero-to PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=00000
+check "event per-hook timeout: all-zero 00000 over four digits falls to the default 45, not the 600 clamp" \
+  0 "$EVRC" "" "$EVOUT" "TOA:45" "$EVERR"
+ev ev-zero-to PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=0070
+check "event per-hook timeout: leading zeros are normalized (0070 runs as 70)" \
+  0 "$EVRC" "" "$EVOUT" "TOA:70" "$EVERR"
+
+# 8. The consumer caps a manifest timeout above 600 at 600, so no hook's limit
+#    outlasts the dispatcher's own 615 s hooks.json ceiling.
+evplug ev-cap-to "PreToolUse;Bash;echo-to-a echo-to-b"
+cat > "$TMP/ev-cap-to/hooks/events.json" <<'EOF'
+{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" echo-to-a","timeout":601},
+  {"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" echo-to-b","timeout":86400}
+]}]}}
+EOF
+ev ev-cap-to PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=45
+check "event per-hook timeout: an events.json timeout above 600 is capped at 600 for the hook (601 and 86400)" \
+  0 "$EVRC" "" "$EVOUT" $'TOA:600\nTOB:600' "$EVERR"
 
 # 6. agy mode prints MERGED_ERR before skip notes on exit 0 (matching Claude mode).
 evplug ev-agy-err "PreToolUse;Bash;missing-hook note-err"
