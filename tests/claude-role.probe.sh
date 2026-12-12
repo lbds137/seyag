@@ -131,7 +131,58 @@ out=$("$CR" --json)
 out=$("$CR" --in-person)
 ! grep -q 'Refdoc' <<< "$out" && ok "--in-person: a role-shaped reference file without syg_role is absent (its bullet is not listed)" || bad "--in-person unmarked reference: $out"
 ! grep -qE 'Falsey bullet|Quoted bullet' <<< "$out" && ok "--in-person: syg_role false and quoted \"true\" files' bullets are absent" || bad "--in-person false/quoted: $out"
+# TASK-388: each read verb prints exactly ONE stderr hint when it skipped files for the missing
+# syg_role marker. This fixture dir skips 4, not 3: README.md (created at the start of the probe
+# and never removed) is a non-archive .md without the marker, and every is_role failure counts
+# under the one marker-skip class.
+hint='claude-role: 4 files skipped: no syg_role marker (claude-role --migrate --dry-run)'
+err=$("$CR" --board 2>&1 >/dev/null); rc=$?
+[ $rc = 0 ] && grep -qxF "$hint" <<< "$err" \
+  && ok "TASK-388 --board: one stderr hint names the 4 marker skips (refdoc, falsey, quoted + persistent README)" \
+  || bad "TASK-388 --board hint: rc=$rc err=[$err]"
+err=$("$CR" --list 2>&1 >/dev/null); rc=$?
+[ $rc = 0 ] && [ "$(grep -cxF "$hint" <<< "$err")" = 1 ] \
+  && ok "TASK-388 --list: exactly one hint line (not one per file) for the 4 marker skips" \
+  || bad "TASK-388 --list hint: rc=$rc err=[$err]"
+for verb in --json --in-person; do
+    # shellcheck disable=SC2086  # intentional single-word verb
+    err=$("$CR" $verb 2>&1 >/dev/null); rc=$?
+    [ $rc = 0 ] && grep -qxF "$hint" <<< "$err" \
+      && ok "TASK-388 $verb: one stderr hint for the 4 marker skips" \
+      || bad "TASK-388 $verb hint: rc=$rc err=[$err]"
+done
+out=$("$CR" --board 2>/dev/null)
+! grep -qF 'files skipped' <<< "$out" && ok "TASK-388: the hint stays on stderr; stdout unchanged" \
+  || bad "TASK-388 hint leaked to stdout: $out"
 rm "$roles/refdoc.md" "$roles/falsey.md" "$roles/quoted.md" "$roles/nested.md"
+
+# TASK-388: a fully marked role dir prints no hint at all (the hint fires only when N > 0).
+marked_roles="$home/marked-roles"; mkdir -p "$marked_roles"
+printf -- '---\nrole: "Marked one"\nsyg_role: true\n---\n' > "$marked_roles/one.md"
+hintfree=1
+for verb in --board --in-person --json --list; do
+    # shellcheck disable=SC2086  # intentional single-word verb
+    err=$(SYG_ROLE_DIR="$marked_roles" "$CR" $verb 2>&1 >/dev/null)
+    grep -q 'files skipped' <<< "$err" && hintfree=0
+done
+[ $hintfree = 1 ] && ok "TASK-388: no hint when every file carries syg_role: true" \
+  || bad "TASK-388 zero-skip: hint fired on a fully marked dir"
+rm -f "$marked_roles/one.md"; rmdir "$marked_roles"
+
+# TASK-388: a dated archive copy skips by NAME before the marker check, so it is never counted:
+# one unmarked regular file reports 1 skipped, not 2.
+arch_roles="$home/arch-roles"; mkdir -p "$arch_roles"
+printf -- '---\nrole: "Live unmarked"\n---\n' > "$arch_roles/live.md"
+printf -- '---\r\nrole: "Old role"\r\n---\r\n' > "$arch_roles/retired-archive-2026-01-01.md"
+one_hint='claude-role: 1 files skipped: no syg_role marker (claude-role --migrate --dry-run)'
+for verb in --board --list; do
+    # shellcheck disable=SC2086  # intentional single-word verb
+    err=$(SYG_ROLE_DIR="$arch_roles" "$CR" $verb 2>&1 >/dev/null)
+    [ "$(grep -cxF "$one_hint" <<< "$err")" = 1 ] \
+      && ok "TASK-388 $verb: a dated archive copy is not counted (1 marker skip, not 2)" \
+      || bad "TASK-388 $verb archive count: err=[$err]"
+done
+rm -f "$arch_roles"/*.md; rmdir "$arch_roles"
 
 # --list is one awk process for the whole run and no cat or basename, however many roles (TASK-178):
 # wrapper shims first on PATH log every exec of the three tools the old loop forked per file, so the
