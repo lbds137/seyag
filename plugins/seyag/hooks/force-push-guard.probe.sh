@@ -156,6 +156,12 @@ ask "1r --no-force before -f still forces" "$REPO" "git push --no-force -f origi
 ask "1s --no-force does not cancel a lease" "$REPO" "git push --force-with-lease --no-force origin b"
 ask "1t --mirror with -f" "$REPO" "git push --mirror -f origin"
 
+# >64 KiB command: the judge's fd 3 is fed from a temp file (a pipe would block
+# past the 64 KiB buffer once the judge reads it at import); the ask verdict
+# survives any command size.
+BIGPAD=$(printf 'x%.0s' $(seq 1 73623))
+ask "1u 73 KB command still asks" "$REPO" "$BIGPAD; git push -f origin b"
+
 # 2. Ask JSON content: first hit only, destinations named.
 ask "2a two pushes" "$REPO" "git push --force origin first-b && git push --force origin second-b"
 reason_has "2a first hit named" "first-b"

@@ -1,0 +1,61 @@
+"""Single-check CLI runner.
+
+`python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/cli_runner.py" checks/<hook-name>`
+reads the hook payload from stdin, loads `lib/checks/<hook-name>.py` (resolved
+from this file's location, never the cwd), calls its `check(payload_text)`
+returning `(rc, stdout, stderr)`, writes the returned bytes to the real
+streams and exits the returned rc. The wrapper shells delegate here; the same
+`check()` is what `lib/event_bundle.py` runs in-process in bundle mode.
+"""
+
+import importlib.util
+import os
+import re
+import sys
+
+_NAME_RE = re.compile(r"\A[A-Za-z0-9._-]+\Z")
+
+
+def _load(name):
+    """The check module for `name`, or None when the name is not a bare hook
+    name or the file is missing (the caller fails open)."""
+    if not _NAME_RE.match(name):
+        return None
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "checks", name + ".py")
+    if not os.path.isfile(path):
+        return None
+    spec = importlib.util.spec_from_file_location("syg_check_" + name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def main(argv):
+    if len(argv) != 1:
+        return 0
+    name = argv[0]
+    if name.startswith("checks/"):
+        name = name[len("checks/"):]
+    try:
+        module = _load(name)
+        if module is None:
+            return 0
+        payload = os.fsdecode(sys.stdin.buffer.read())
+        rc, out, err = module.check(payload)
+    except Exception:
+        # Fail open: the old inline-python wrappers let every internal failure
+        # of a hook without its own fail-closed mapping allow the tool call.
+        # A check module maps its own conventions inside check().
+        return 0
+    sys.stdout.buffer.write(out.encode("utf-8", "surrogateescape"))
+    sys.stdout.buffer.flush()
+    sys.stderr.buffer.write(err.encode("utf-8", "surrogateescape"))
+    sys.stderr.buffer.flush()
+    try:
+        return int(rc)
+    except (TypeError, ValueError):
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
