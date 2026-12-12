@@ -38,3 +38,6 @@ Skip on "did the PR change the version": compare plugin.json at the PR head sha 
 
 Land before PR #678 merge-prep (rebase onto main + green-only merge, after the review lane returns).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Progress
+- 2026-12-12 (seyag): claim refreshed ahead of the fleet clock (B's relay — the CLAIM-STALE flag fires tomorrow otherwise). Implemented and parked: PR #687 is open READY (not draft) at head `67e72c78` — `3042412e` plus the round-2 shape-guard fix (the reviewer's sha-equality skip form was unsound; probe row 19d pins the legacy fallback) — and the review round recorded at that head is a PASS (glm-5.4 fallback reviewer, per the carried-lows row). The `claude-review` check ROW is red at workflow level (quota-wall class, same shape triaged on #678, comment 7631654268), so automerge idles on it. blocked_on: owner:"stamp route for the merge chain — cloud-test down (DP TASK-761), stamps pre-auth pending"; the review rerun (or the #678-precedent empty trigger commit) happens at merge-prep, owned by the Sun 01:05 wake cron (759ee7bc). This merge unblocks #685 (TASK-344), then #678.
