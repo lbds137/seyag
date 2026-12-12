@@ -739,6 +739,62 @@ else
   bad "edge 16 dash pr-body (rc=$rc): $out"
 fi
 
+# edge 17: merge-ref (CI) shape — a pinned PR-event base sha plus a merge head.
+# The pinned sha sits on the base branch the merge ref merges, so the legacy
+# merge-base degenerates to it; the drift must unwrap to the PR's own delta
+# (merge-base(HEAD^1, HEAD^2)..HEAD^2) — files and citation text alike.
+r_mr="$TMP/r4-mergeref"
+init_repo "$r_mr"
+mkdir -p "$r_mr/docs" "$r_mr/src" "$r_mr/lib"
+printf 'v1\n' >"$r_mr/src/app.sh"
+printf 'v1\n' >"$r_mr/lib/util.sh"
+cat >"$r_mr/docs/harness-parity.md" <<'EOF'
+| Row | Surface | Files | Claude | agy | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO-01 | App | `src/app.sh` | C | A | M | parity |
+| DEMO-02 | Lib | `lib/**/*.sh` | C | A | M | parity |
+EOF
+commit_all "$r_mr" "base commit"
+mr_pinned=$(git -C "$r_mr" rev-parse HEAD)
+mr_base_branch=$(git -C "$r_mr" branch --show-current)
+printf 'v2\n' >"$r_mr/lib/util.sh"
+commit_all "$r_mr" "release lands on base while PR open (reviewed DEMO-01)"
+git -C "$r_mr" checkout -q -b side "$mr_pinned"
+printf 'v2\n' >"$r_mr/src/app.sh"
+commit_all "$r_mr" "pr edits app only, no citation"
+git -C "$r_mr" checkout -q "$mr_base_branch"
+git -C "$r_mr" merge -q --no-ff --no-edit side
+
+# 17a: uncited PR — only the PR's own drift may flag (at base the ballooned
+# range flags base-side DEMO-02 and masks DEMO-01 behind the base-side cite).
+out=$(run_lint --root "$r_mr" --diff-base "$mr_pinned" --pr-body "$pr_empty" 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && grep -qF "DEMO-01" <<<"$out" && grep -qF "src/app.sh" <<<"$out" \
+  && ! grep -qF "DEMO-02" <<<"$out" && ! grep -qF "lib/util.sh" <<<"$out"; then
+  ok "edge 17a: merge-ref head drift-checks the PR delta only (DEMO-01 flagged, base-side DEMO-02 not)"
+else
+  bad "edge 17a merge-ref unwrap (rc=$rc): $out"
+fi
+
+# 17b: citing both rows in the PR body exits 0 (green at base too: at base the
+# ballooned range needs DEMO-02 cited as well, and this body cites it).
+pr_mr="$TMP/pr-mergeref.md"
+printf 'Parity: DEMO-01\nParity: DEMO-02\n' >"$pr_mr"
+out=$(run_lint --root "$r_mr" --diff-base "$mr_pinned" --pr-body "$pr_mr" 2>&1); rc=$?
+if [ "$rc" -eq 0 ]; then
+  ok "edge 17b: merge-ref head with both rows cited in the PR body exits 0"
+else
+  bad "edge 17b merge-ref cited (rc=$rc): $out"
+fi
+
+# 17c: single-parent head (the PR branch itself) keeps the legacy path.
+git -C "$r_mr" checkout -q side
+out=$(run_lint --root "$r_mr" --diff-base "$mr_pinned" --pr-body "$pr_empty" 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && grep -qF "DEMO-01" <<<"$out" && ! grep -qF "DEMO-02" <<<"$out"; then
+  ok "edge 17c: single-parent head keeps the legacy merge-base drift path"
+else
+  bad "edge 17c legacy single-parent (rc=$rc): $out"
+fi
+
 # 11. Usage / missing file / non-git errors -> exit 2.
 non_git="$TMP/non-git"
 mkdir -p "$non_git"
