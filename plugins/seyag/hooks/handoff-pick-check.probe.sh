@@ -1516,4 +1516,21 @@ f="$TMP/s24-r3b.jsonl"; mktx_file "$f" "Edit" "/tmp/fixture/proj/HANDOFF.md" "$C
 XDG_STATE_HOME="$TMP/state24-r3b" check 2 "24-r3b: unwired Edit with a Checkpoint line + a non-checkpoint line on HANDOFF.md, no pick FIRES" "$f" "" \
   'HANDOFF PICK'
 
+# --- 25. the hook header carries the compact-fallback branch ------------------
+# The pick protocol's doc-of-record in the hook header must state the
+# start-the-unit fallback for an unappliable /compact pick: a live wake cron
+# holding restarts, or a restart-applied compact dropping model effort, plus a
+# next unit needing nothing from the owner, means start the unit and record
+# keep instead of stopping for a pick that cannot be applied. Pinned as a raw
+# span grep (the within-line span-pin precedent from the handoff-fold unit).
+hook_span() { # $1=file $2=label $3=span
+  if grep -qF -- "$3" "$1"; then
+    echo "ok   [0]: $2"
+  else
+    echo "FAIL [span /$3/ not found in $1]: $2"; fail=1
+  fi
+}
+hook_span "$HOOK" "hook text carries the compact-fallback branch (start the unit, record keep)" \
+  'that unit instead, record `keep`'
+
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

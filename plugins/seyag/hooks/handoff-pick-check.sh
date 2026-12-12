@@ -27,6 +27,12 @@
 #       claim, and a closing the transcript does not carry yields "" (the same
 #       fail-closed block-once as a signed-empty closing).
 #
+#       Compact fallback: when the `/compact` pick cannot be applied
+#       (a live wake cron holds restarts, or a restart-applied compact drops
+#       model effort) and the next unit needs nothing from the owner, start
+#       that unit instead, record `keep`, and let in-session compaction apply
+#       the boundary; owner-needing units still stop and name it.
+#
 # A file-tool write is checkpoint-only, and not a handoff write, only when every
 # non-blank line of every text it adds is a checkpoint line (starts with
 # `Checkpoint`, optionally after a list marker or `**`, any case), at least one
