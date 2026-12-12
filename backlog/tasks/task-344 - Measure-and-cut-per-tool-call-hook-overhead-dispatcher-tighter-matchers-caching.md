@@ -58,4 +58,6 @@ check; its python slow path already only pays on role-file paths.
 ## Implementation Notes
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-09 (Seyag, backlog sweep): not active since 12-04. Phase 1 shipped (9cc47404: one run.sh --event entry per multi-hook event). Not yet done: the after numbers against the 12-03 baseline, and phase 2 (in-process checks, tighter matchers, caching). Next Seyag unit on a strong lane after TASK-384.
+
+2026-12-12 (Seyag): claim refreshed for the fleet CLAIM-STALE flag (assignee already seyag — the flag was the 24 h activity clock). Implemented and parked: the 0.3.322 bump + CHANGELOG sit committed at `07bbd26c` on `worktree-agent-task344` (PR #685 open; the #684 dependency strip already applied pre-push, its fold deferred to the next release carrier citing #684, lows recorded in the PR body + carried-lows file). blocked_on: seyag:TASK-406 (#687 merges first in the held chain #687→#685→#678), owner:"stamp pre-auth for the parked branches (one-word SYG_ALLOW_LOCAL_FULL_SUITE=1, or the ruling-aware guard knob DP TASK-761)" — the branch's pending push and its ready → review → merge chain park on those; the Sun 01:05 wake cron (759ee7bc) owns the merge-prep.
 <!-- SECTION:NOTES:END -->
