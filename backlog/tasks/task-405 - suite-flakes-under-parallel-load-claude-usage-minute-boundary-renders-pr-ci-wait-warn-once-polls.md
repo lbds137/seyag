@@ -3,9 +3,11 @@ id: TASK-405
 title: >-
   suite flakes under parallel load: claude-usage minute-boundary renders,
   pr-ci-wait warn-once polls
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-12-11T18:49:00Z'
+updated_date: '2026-12-12T04:17:00Z'
 labels:
   - probes
 dependencies: []
