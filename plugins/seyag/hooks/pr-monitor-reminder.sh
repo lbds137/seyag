@@ -612,13 +612,15 @@ fi
 # open PR, or if DIR is not (or no longer) a readable git repo. Bounded at 2s
 # by default, or SYG_PR_MONITOR_GH_TIMEOUT seconds (a positive integer;
 # anything else means 2 — raise it on a loaded machine where a real gh call
-# needs longer than the bound): an unbounded `gh` here would stall the whole
-# PostToolUse hook (and, with it, the tool call it fires after) on a network
-# hang. A timeout kill (exit 124) gets its own stderr note, same fail-open
-# direction (PR_NUM stays empty).
+# needs longer than the 2s default; clamped at 30, because the bound exists
+# to prevent a hung-gh stall and an unclamped 600 re-creates it): an
+# unbounded `gh` here would stall the whole PostToolUse hook (and, with it,
+# the tool call it fires after) on a network hang. A timeout kill (exit 124)
+# gets its own stderr note, same fail-open direction (PR_NUM stays empty).
 GH_TIMEOUT=2
 if [[ "${SYG_PR_MONITOR_GH_TIMEOUT:-}" =~ ^[1-9][0-9]*$ ]]; then
   GH_TIMEOUT="$SYG_PR_MONITOR_GH_TIMEOUT"
+  if (( GH_TIMEOUT > 30 )); then GH_TIMEOUT=30; fi
 fi
 if [ -z "$PR_NUM" ]; then
   [ -z "$PR_BRANCH" ] && exit 0

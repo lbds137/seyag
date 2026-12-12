@@ -16,8 +16,8 @@ CLAUDE_SESSION_ARCHIVE	user	session	~/Documents/claude-session-archive	Directory
 CLAUDE_USAGE_API_CREDIT	internal	usage	<script_dir>/api-credit	Test seam overriding the sibling api-credit binary path in claude-usage.	-
 CLAUDE_USAGE_CMD_TIMEOUT	internal	usage	5	Timeout in seconds (positive integer, at most 8 digits) for the claude-usage week-gate helpers (the three _CMD variables and the gates overlay); anything else keeps 5.	-
 CLAUDE_USAGE_EXTRA_OK	user	usage	unset	Set to 1 to let claude-usage --ok and --wait pass past the weekly reserve while extra usage is enabled and under budget.	-
-CLAUDE_USAGE_GATE_MAX_AGE	internal	usage	21600	Maximum age in seconds (integer >= TTL) of the OAuth usage cache before claude-usage --ok fails with meter=cache.	-
 CLAUDE_USAGE_GATES_FILE	user	usage	${XDG_CONFIG_HOME:-$HOME/.config}/claude-usage/gates	Config-file-only path of an executable overriding the week gates per call; user-owned, not group/world-writable (skipped); a failed file-set _CMD falls back to the file's static, else the default — never the env static.	path
+CLAUDE_USAGE_GATE_MAX_AGE	internal	usage	21600	Maximum age in seconds (integer >= TTL) of the OAuth usage cache before claude-usage --ok fails with meter=cache.	-
 CLAUDE_USAGE_MODEL	user	usage	unset	Model name override for claude-usage --ok per-model weekly cap checks when not reading a session transcript.	-
 CLAUDE_USAGE_PRE_TAP_BURN_LANE	user	usage	unset	Lane whose live pre-tap burn entry waives the z.ai 5h gate in claude-usage --ok; only value today is zai; the pair may also come from the gates file, which wins per key.	-
 CLAUDE_USAGE_PRE_TAP_BURN_UNTIL	user	usage	unset	Planned tap time ending the pre-tap burn waive: epoch seconds UTC, integer of up to 12 digits; live while the clock is not past it; expired or malformed entries are ignored with one stderr note.	-
@@ -178,8 +178,8 @@ SYG_HANDOFF_SECTIONS	user	stop-gates	^##[ \t]*Handoff\b	Multiline Python regex n
 SYG_HARNESS_SHELL_ESCAPE	user	guards	1	Set to 0 on clients without `!` shell-escape support so ask-pretext-guard blocks `!` commands in asks and ask-command-echo-check flags `!` handoffs in closing replies (unset or any other value keeps `!` supported).	host
 SYG_HEADLESS_OFF	internal	session	turn-shape context handoff-pick-check ask-command-echo ask-pretext ask-pretext-reminder lesson-claim security	Internal constant listing components disabled automatically in headless (CLAUDE_CODE_ENTRYPOINT=sdk-* or SYG_ROLE_HEADLESS=1) runs.	-
 SYG_HEADLESS_OFF_HOOKS	internal	session	blocking-question-channel-check turn-end-shape-gate promise-ledger-check queued-message-receipt bare-token-binding-reminder handoff-pick-check ask-command-echo-check ask-pretext-guard ask-pretext-reminder lesson-claim-check context-size-reminder	Internal fallback list of hooks disabled in headless runs when components.tsv cannot be read.	-
-SYG_OPTIN_FALLBACK	internal	session	security	Internal fallback list of @optin components kept off when components.tsv cannot be read (pinned to the registry by tests/hook-wiring.probe.sh).	-
 SYG_HOOK	internal	session	unset	Internal variable holding the resolved hook script path inside run.sh.	-
+SYG_OPTIN_FALLBACK	internal	session	security	Internal fallback list of @optin components kept off when components.tsv cannot be read (pinned to the registry by tests/hook-wiring.probe.sh).	-
 SYG_HOOK_GIT_TIMEOUT_SECONDS	user	guards	unset	Seconds (positive, at most 600) each git call in private-term-guard and session-url-gate may take; unset keeps its own 5-30 s. Also capped by the time left in the hook's budget; a call with none is recorded, not run.	-
 SYG_HOOK_TIMEOUT_SECONDS	internal	session	unset	Set by run.sh event mode for each hook: its effective per-hook timeout in seconds (events.json timeout when set, capped at 600, else SYG_EVENT_HOOK_TIMEOUT); private-term-guard and session-url-gate bound checks below it.	-
 SYG_IN_PERSON_SECTION	user	session	In Person	Heading (without the ##) of the role file section claude-role --need --in-person writes and --json reads as .deck: what needs the owner physically present.	-
@@ -201,8 +201,8 @@ SYG_LESSON_FILING_RE	user	stop-gates	\b(?:please\s+)?(?:file|open|create|add)\s+
 SYG_LESSON_SURFACE_RE	user	stop-gates	(^|/)(rules/|skills/|hooks/|agents/|backlog/|tracker/|(CLAUDE|CLAUDE\.local|BACKLOG|TODO)\.md$|settings(\.local)?\.json$)	Python regex replacing the default enforcement surfaces credited as a same-turn artifact write in lesson-claim-check.	-
 SYG_LIB	internal	session	unset	Internal run.sh flag: 1 once lib/components.sh is sourced and defines syg_enabled, 0 if it cannot be loaded; set by the script, not read from the environment.	-
 SYG_LIB_DIR	internal	guards	<hooks_dir>/lib	Internal env variable passing the hooks/lib directory path to embedded Python helpers.	-
-SYG_LIVE_CHECKOUT_AUTO	user	guards	1	Set to 0 to disable auto-detecting the plugin's own marketplace checkout as a protected live root.	-
 SYG_LIVE_CHECKOUTS	user	guards	unset	Colon-separated absolute paths whose main git working trees are protected by live-checkout-guard.	path
+SYG_LIVE_CHECKOUT_AUTO	user	guards	1	Set to 0 to disable auto-detecting the plugin's own marketplace checkout as a protected live root.	-
 SYG_LOAD_GATE_1M	user	misc	prose:2x the CPU count	1-minute load average ceiling for load-gate --ok/--wait; a decimal.	host
 SYG_LOAD_GATE_5M	user	misc	prose:2.5x the CPU count	5-minute load average ceiling for load-gate --ok/--wait; a decimal.	host
 SYG_LOAD_GATE_LOADAVG	internal	misc	/proc/loadavg	Test seam overriding the loadavg file load-gate reads.	-
@@ -265,10 +265,10 @@ SYG_PR_BODY_EXTRA_COMMANDS	user	pr	unset	Extended regex of extra command familie
 SYG_PR_BODY_RULE_REF	user	pr	unset	Optional project rule citation printed in pr-body-ref-gate block banners.	-
 SYG_PR_BODY_TASK_PATHS	user	pr	tracker/tasks tracker/archive/tasks	Whitespace-separated repo paths searched on SYG_PR_BODY_BASE_REF for TASK-N references in pr-body-ref-gate.	path
 SYG_PR_MERGE_LIB_DIR	internal	pr	<hooks_dir>/lib	Test seam overriding the hooks/lib directory passed to pr-merge-review-check's Python parser.	-
-SYG_PR_PARITY_BUDGET_S	internal	pr	25	Test seam: total seconds pr-parity-gate lets all its parity-matrix-lint runs take (a positive integer; anything else means the default).	-
-SYG_PR_OPEN_UPSTREAM_CHECK	user	pr	1	Set to 0 to skip pr-open's upstream-submission-guard --check preflight; the default judges the publish target first (PASS proceeds; BLOCK or UNKNOWN exits before gh runs).	-
-SYG_PR_MONITOR_GH_TIMEOUT	internal	pr	2	Seconds pr-monitor-reminder waits on its gh pr list lookup before skipping the reminder (a positive integer; anything else means 2).	-
+SYG_PR_MONITOR_GH_TIMEOUT	internal	pr	2	Seconds pr-monitor-reminder waits on its gh pr list lookup before skipping the reminder (a positive integer; anything else means 2; clamped to 30).	-
 SYG_PR_MONITOR_SEEN_FILE	internal	pr	${XDG_RUNTIME_DIR:-/tmp}/.claude_pr_monitor_seen.<uid>	Test seam overriding the deduplication state file for pr-monitor-reminder.	-
+SYG_PR_OPEN_UPSTREAM_CHECK	user	pr	1	Set to 0 to skip pr-open's upstream-submission-guard --check preflight; the default judges the publish target first (PASS proceeds; BLOCK or UNKNOWN exits before gh runs).	-
+SYG_PR_PARITY_BUDGET_S	internal	pr	25	Test seam: total seconds pr-parity-gate lets all its parity-matrix-lint runs take (a positive integer; anything else means the default).	-
 SYG_PUBLISH_CHECKED	user	guards	unset	Colon-separated <owner/repo> list (or any non-empty value for a gist) in the session env unblocking publish-gate.	-
 SYG_PY_CACHE_ARG	internal	guards	unset	Python flag run.sh exports (`-Xpycache_prefix=<dir>` or `-B`) for hooks' `python3 -I`, which ignores PYTHONPYCACHEPREFIX; unset on a direct run (hooks use `-B`; run-probes.sh sets a prefix); relative prefix gives `-B`.	-
 SYG_QUOTED_CMDSUB_CMDS	user	guards	unset	Whitespace- or comma-separated extra command basenames whose double-quoted arguments quoted-cmdsub-guard scans for unescaped backticks or $().	-
@@ -296,10 +296,10 @@ SYG_ROUTE_MARKER_FILE	user	routing	unset	Path template ({project} expanded) chec
 SYG_ROUTE_REQUIRED	user	routing	unset	Boolean (1/true/yes/on vs 0/false/no/off) requiring an approved model route in route-check.	-
 SYG_ROUTE_SHOW_CMD	user	session	unset	Command (bash -c, the name as its argument) claude-role --set route=NAME runs to check a route preset exists; nonzero refuses the route. Unset means only the name shape is checked.	-
 SYG_SCOPE_DRIFT_MANIFESTS	user	misc	unset	Extra whitespace-separated basename patterns scope-drift treats as dependency manifests, added to its built-in list.	-
-SYG_SCRATCH_RM_EXEMPT	user	guards	1	Set to 0 to make recursive-rm-guard block deletes inside the session scratch dir too (the job tmp exemption is unaffected).	-
-SYG_SCRATCH_EDIT_EXEMPT	user	guards	1	Set to 0 to make python-heredoc-edit-guard block inline rewrites of files inside the session scratch dirs too.	-
-SYG_SCRATCH_ROOT	user	guards	prose:/tmp/seyag-scratch-UID	Parent of the per-session scratch dirs scratch-dir makes and recursive-rm-guard and python-heredoc-edit-guard exempt.	path
 SYG_HARNESS_SCRATCH_ROOT	internal	guards	prose:/tmp/claude-UID	Parent of the Claude Code session scratchpad dirs python-heredoc-edit-guard exempts.	-
+SYG_SCRATCH_EDIT_EXEMPT	user	guards	1	Set to 0 to make python-heredoc-edit-guard block inline rewrites of files inside the session scratch dirs too.	-
+SYG_SCRATCH_RM_EXEMPT	user	guards	1	Set to 0 to make recursive-rm-guard block deletes inside the session scratch dir too (the job tmp exemption is unaffected).	-
+SYG_SCRATCH_ROOT	user	guards	prose:/tmp/seyag-scratch-UID	Parent of the per-session scratch dirs scratch-dir makes and recursive-rm-guard and python-heredoc-edit-guard exempt.	path
 SYG_SECTION_GUARD_HINT	user	guards	unset	Optional line appended to section-write-guard block messages (for example naming the CLI add/done command).	-
 SYG_SECTION_GUARD_PATHS_FILE	user	guards	${XDG_CONFIG_HOME:-$HOME/.config}/seyag/section-write-guard-paths	Config file of path globs and section: lines arming section-write-guard for single-writer enforcement.	path
 SYG_SECURITY_SWEEP	user	session	unset	Deprecated: use SYG_ENABLE=security. Still read this release: set to 1 to run the SessionStart security-sweep line, with a deprecation warning.	-
