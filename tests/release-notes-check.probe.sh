@@ -260,9 +260,35 @@ printf 's\n' > "$T/r19/src/side"; commit "$T/r19" "feat: side"; SHA_S=$(git -C "
 git -C "$T/r19" checkout -q --detach "$SHA_V"
 git -C "$T/r19" merge -q --no-ff --no-edit side
 printf '%s\t11\n' "$SHA_S" >> "$T/r19.map"
+# Row 19a: the same merge-ref shape. The pinned --base sha can be stale (a release
+# merged under an open PR), so the skip compares the PR head (HEAD^2) against the
+# parents' merge base rather than against $BASE.
 run_rn "$T/r19" "$T/r19.map" --base "$SHA_B"
-check "row 19: merge commit exempt, cited side commit passes" 0 "notes cite every PR"
-if grep -qF "with no PR" <<< "$OUT"; then bad "row 19: merge commit reported with no PR: $OUT"; fi
+check "row 19a: stale-base merge-ref checkout (equal versions) skips as not a release" 0 "not a release (version 0.1.0 unchanged from merge base"
+
+# Row 19b: a PR that bumps the version (head parent differs from the parents' merge base)
+# is still audited through the merge-ref shape; the merge commit itself stays exempt by shape.
+mkfix r19b "$CL_ALL"; write_map "$T/r19b.map"
+git -C "$T/r19b" checkout -q -b side2 "$SHA_B"
+pjson "$T/r19b" 0.2.0
+cp "$CL_ALL" "$T/r19b/CHANGELOG.md"
+commit "$T/r19b" "release: version bump on the PR branch"
+git -C "$T/r19b" checkout -q --detach "$SHA_B"
+git -C "$T/r19b" merge -q --no-ff --no-edit side2
+run_rn "$T/r19b" "$T/r19b.map" --base "$SHA_B"
+check "row 19b: release-PR merge-ref shape (head bumps version) audits; merge commit exempt" 0 "notes cite every PR merged since 0.1.0 (3 code commits, 2 PRs)"
+if grep -qF "with no PR" <<< "$OUT"; then bad "row 19b: merge commit reported with no PR: $OUT"; fi
+
+# Row 19c: the bumped shape stays a red audit when a cite is missing.
+mkfix r19c "$CL_ONLY11"; write_map "$T/r19c.map"
+git -C "$T/r19c" checkout -q -b side3 "$SHA_B"
+pjson "$T/r19c" 0.2.0
+cp "$CL_ONLY11" "$T/r19c/CHANGELOG.md"
+commit "$T/r19c" "release: version bump on the PR branch"
+git -C "$T/r19c" checkout -q --detach "$SHA_B"
+git -C "$T/r19c" merge -q --no-ff --no-edit side3
+run_rn "$T/r19c" "$T/r19c.map" --base "$SHA_B"
+check "row 19c: release-PR merge-ref shape stays red when a cite is missing" 1 "0.2.0 notes miss #12 ("
 
 # Row 18: an empty first PR lookup is retried, so a lagging association still passes;
 # with SYG_RELEASE_NOTES_RETRIES=0 the same empty lookup is not retried and fails.
