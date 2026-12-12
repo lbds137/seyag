@@ -314,6 +314,8 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_MEM_GATE_MIN_MB` | `2048` | Default MemAvailable floor in MB for mem-gate --ok/--wait; an explicit MB argument wins. | `bin/gate-lock`, `bin/mem-gate` | user only |
 | `SYG_MEM_PRESSURE_STATE_DIR` | `$HOME/.local/state/mem-pressure` | Directory holding mem-pressure-log's log.jsonl. | `bin/mem-pressure-log` | user only |
 | `SYG_MEM_WATCH_CGROUP_ROOT` | `/sys/fs/cgroup/user.slice` | Directory mem-watch searches, up to four levels deep, for this user's app.slice/memory.events oom_kill counter (user-<uid>.slice preferred; a root below the user slice also works; another uid's slice never). | `bin/mem-watch` | user only |
+| `SYG_PROCESS_BASELINE` | unset | Path to the process-baseline TOML (required items, templates, automerge checks, watched paths); unset means process-baseline is not configured and exits 0. | `bin/process-baseline` | user only |
+| `SYG_PROCESS_EXEMPTIONS` | unset | Path to the process-baseline exemptions TOML; each exemption entry names a repo, a path and a non-empty reason. | `bin/process-baseline` | user only |
 | `SYG_RESOURCE_CPU_PSI_MAX` | `50` | CPU pressure (some avg60) at or above which SYG_RESOURCE_PROFILE=auto caps jobs at 1. | `bin/resource-profile` | user only |
 | `SYG_RESOURCE_JOB_MB` | `1024` | MB of MemAvailable budgeted per parallel job under SYG_RESOURCE_PROFILE=auto. | `bin/resource-profile` | user only |
 | `SYG_RESOURCE_PROFILE` | unset | Host resource profile for resource-profile and tests/run-probes.sh: low (job ceiling 1), normal (no ceiling) or auto (ceiling from MemAvailable per SYG_RESOURCE_JOB_MB, 1 while CPU pressure is high); unset: no ceiling. | `bin/resource-profile` | user only |

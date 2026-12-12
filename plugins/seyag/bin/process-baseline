@@ -1,0 +1,562 @@
+#!/usr/bin/env -S python3 -I -B
+"""process-baseline: check that code repos carry the same process files, or a recorded reason they don't.
+
+Opt-in: with SYG_PROCESS_BASELINE unset or empty it prints "process-baseline: not configured" and exits 0.
+
+Usage:
+  process-baseline [--json] (--repo DIR ... | --repos-file FILE)
+  process-baseline -h | --help
+
+Environment:
+  SYG_PROCESS_BASELINE    path to the baseline TOML (required to run the checks)
+  SYG_PROCESS_EXEMPTIONS  path to the exemptions TOML (optional; no exemptions without it)
+
+Baseline TOML:
+  [item]   path = "rel/path"          a file every repo must have (required unless required = false)
+             required = true|false      default true
+             template = "file"          the item's bytes must equal this file's bytes
+                                        (template path is relative to the baseline file)
+             automerge_job = "name"     the workflow file must carry a job named name that
+                                        needs claude-review and gates on "VERDICT: PASS".
+                                        A job whose if: line is exactly the dependabot
+                                        actor equality (optionally wrapped in a
+                                        complete ${{ }} — the wrapper never mixes
+                                        with literal text on the line, and a
+                                        half wrapper disqualifies — optionally
+                                        joined by plain && conjuncts that contain
+                                        no |, !, $, { or }) passes (no review path);
+                                        anything else on that line disqualifies. A
+                                        multi-line if (the folded if: >- form) never
+                                        matches the carve-out and falls through to the
+                                        VERDICT: PASS gate.
+                                        A missing job is drift. Exclusive with template.
+                                        The automerge check assumes 2-space job indentation
+                                        and a jobs: line with nothing after it; a workflow
+                                        indented differently reports drift. VERDICT: PASS
+                                        anywhere in the job block counts; any line
+                                        starting with # does not (a text heuristic,
+                                        not YAML parsing).
+                                        Comment lines never end the job block scan.
+                                        An inline # comment tail on a needs line does
+                                        not count as a dependency.
+  [watch]  path = "rel/path"          a path present in some repos and absent in others is an
+                                        unexplained difference unless an item or an exemption explains it
+
+Exemptions TOML:
+  [exemption]  repo = "dir-name"  path = "rel/path"  reason = "why this repo differs"
+                 (a non-empty reason is required; the exemption must name an item or watch path)
+
+An exemption explains an item's absence, not its shape or content: template and
+automerge_job drift cannot be exempted, and an item that is present but unreadable or
+not a regular file still reports drift (its exemption warns as stale beside it).
+
+Each item, watch or exemption entry is an array-of-tables entry (TOML's doubled-bracket table
+syntax). A single (non-doubled) table in a section is a config error: each section must be a
+list of entries. These are the only top-level keys: the item and watch sections in the
+baseline file, the exemption section in the exemptions file; any other top-level section is
+a config error. So is a loaded baseline with no item and no watch entries: it checks nothing,
+and every repo would report clean on it. Item, watch and exemption paths are normalized
+(os.path.normpath) before any comparison; the path "." cannot name a file and is a config
+error in every section.
+
+Repos come from repeatable --repo DIR or --repos-file FILE (one directory per line; blank lines
+and lines starting with # are skipped). A repo is named by its directory basename, which must
+be non-empty (the filesystem root is a config error). Relative
+paths inside a --repos-file resolve against the process working directory, not the file's
+directory.
+
+Checks per repo:
+  1. A required item that is missing and not exempt is drift.
+  2. A template item whose bytes differ from the template is drift.
+  3. An automerge_job item that fails the structural check is drift.
+  4. A watched path that is absent here, present in some other repo, and not explained by an
+     item or an exemption is drift.
+  5. An exemption whose path now exists in its repo is a warning (stale exemption).
+  6. An item file that cannot be read, or is not a regular file, is drift.
+  7. An item file that is a symlink resolving outside its repo is drift (its bytes
+     are never read); a symlink resolving inside the repo is fine.
+  An exemption whose repo is not among the repos being checked is a warning.
+  An exemption with no reason, or one that names no item or watch path, is a config error.
+  An entry key outside the section's allowlist is a config error.
+
+Output:
+  Text by default: one line per finding ("process-baseline: DRIFT <repo>: ..." or
+  "process-baseline: WARN <repo>: ..."), then a summary line.
+  --json prints one object on stdout:
+    {"status": "clean" | "drift" | "config_error" | "not_configured",
+     "repos": ["name", ...],
+     "config_errors": ["message", ...],
+     "findings": [{"level": "drift" | "warning", "repo": "name", "path": "rel/path",
+                   "message": "text"}, ...]}
+
+Exit codes:
+  0  Clean (warnings allowed), or not configured.
+  1  Drift.
+  2  Config error (bad baseline or exemptions file, no repos, or a usage error).
+"""
+
+import argparse
+import json
+import os
+import re
+import stat
+import sys
+import tomllib
+
+NOT_CONFIGURED = "process-baseline: not configured"
+
+
+def valid_rel(path):
+    if not isinstance(path, str) or not path:
+        return False
+    if os.path.isabs(path):
+        return False
+    return ".." not in path.replace("\\", "/").split("/")
+
+
+def readable_regular(path, label, errors):
+    """Stat-first guard before opening a config-side file: a config error when the file
+    is unreadable or not a regular file (an open on a FIFO with no writer blocks forever).
+    Keeps the open's existing OSError guard as race safety."""
+    try:
+        st = os.stat(path)
+    except OSError as exc:
+        errors.append(f"{label}: cannot read {path}: {exc.strerror}")
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        errors.append(f"{label}: {path} is not a regular file")
+        return False
+    return True
+
+
+def item_read_problem(full, rel):
+    """Why an item file cannot be read as a regular file, or None. Stat-first so a FIFO
+    never reaches the open (an open on a FIFO with no writer blocks forever)."""
+    try:
+        st = os.stat(full)
+    except OSError as exc:
+        return f"cannot read {rel}: {exc.strerror}"
+    if not stat.S_ISREG(st.st_mode):
+        return f"not a regular file: {rel}"
+    return None
+
+
+def load_toml(path, label, errors):
+    if not readable_regular(path, label, errors):
+        return None
+    try:
+        with open(path, "rb") as handle:
+            return tomllib.load(handle)
+    except OSError as exc:
+        errors.append(f"{label}: cannot read {path}: {exc.strerror}")
+    except tomllib.TOMLDecodeError as exc:
+        errors.append(f"{label}: {path} is not valid TOML: {exc}")
+    return None
+
+
+def section_entries(data, section, label, errors):
+    """data[section] as a list of entries ([] plus a config error when malformed).
+
+    Each section holds one entry per array-of-tables record. A single (non-doubled)
+    table, a scalar, or a list with a non-table element is a config error, not a crash.
+    """
+    entries = data.get(section, [])
+    if not isinstance(entries, list):
+        kind = "a single table" if isinstance(entries, dict) else type(entries).__name__
+        errors.append(f"{label}: [{section}] must be a list of entries; got {kind}")
+        return []
+    for number, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict):
+            errors.append(f"{label}: [{section}] entry #{number} must be a table of keys; got {type(entry).__name__}")
+            return []
+    return entries
+
+
+_ITEM_KEYS = frozenset({"path", "required", "template", "automerge_job"})
+_WATCH_KEYS = frozenset({"path"})
+_EXEMPTION_KEYS = frozenset({"repo", "path", "reason"})
+
+
+def unknown_keys(section, number, raw, allowed, label, errors):
+    """A config error per key outside the section's allowlist."""
+    for key in raw:
+        if key not in allowed:
+            errors.append(f'{label}: [{section}] entry #{number} has unknown key "{key}"')
+
+
+def parse_baseline(data, base_dir, errors):
+    items = []
+    watches = []
+    for number, raw in enumerate(section_entries(data, "item", "baseline", errors), 1):
+        unknown_keys("item", number, raw, _ITEM_KEYS, "baseline", errors)
+        path = raw.get("path")
+        if not valid_rel(path):
+            errors.append(f"baseline: [item] #{number} needs a relative path inside the repo")
+            continue
+        path = os.path.normpath(path)
+        if path == ".":
+            errors.append(f'baseline: [item] #{number}: the path "." cannot name a file')
+            continue
+        required = raw.get("required", True)
+        if not isinstance(required, bool):
+            errors.append(f"baseline: [item] {path}: required must be true or false")
+            continue
+        template = raw.get("template")
+        automerge_job = raw.get("automerge_job")
+        if template is not None and automerge_job is not None:
+            errors.append(f"baseline: [item] {path}: template and automerge_job cannot both be set")
+            continue
+        template_bytes = None
+        if template is not None:
+            template_path = os.path.join(base_dir, template) if isinstance(template, str) else None
+            if not template_path:
+                errors.append(f"baseline: [item] {path}: template must be a path string")
+                continue
+            if not readable_regular(template_path, f"baseline: [item] {path}", errors):
+                continue
+            try:
+                with open(template_path, "rb") as handle:
+                    template_bytes = handle.read()
+            except OSError as exc:
+                errors.append(f"baseline: [item] {path}: cannot read template: {exc.strerror}")
+                continue
+        if automerge_job is not None and (not isinstance(automerge_job, str) or not automerge_job):
+            errors.append(f"baseline: [item] {path}: automerge_job must be a job name")
+            continue
+        items.append({
+            "path": path,
+            "required": required,
+            "template": template_bytes,
+            "automerge_job": automerge_job,
+        })
+    for number, raw in enumerate(section_entries(data, "watch", "baseline", errors), 1):
+        unknown_keys("watch", number, raw, _WATCH_KEYS, "baseline", errors)
+        path = raw.get("path")
+        if not valid_rel(path):
+            errors.append(f"baseline: [watch] #{number} needs a relative path inside the repo")
+            continue
+        path = os.path.normpath(path)
+        if path == ".":
+            errors.append(f'baseline: [watch] #{number}: the path "." cannot name a file')
+            continue
+        watches.append(path)
+    # A top-level key outside the two sections is a typo'd section name (items,
+    # item, watchs, ...): it would be silently dropped and the check would run on
+    # less than the author wrote, so it is a config error.
+    for key in data:
+        if key not in ("item", "watch"):
+            errors.append(f'baseline: unknown top-level section "{key}"; expected item or watch')
+    return items, watches
+
+
+def parse_exemptions(data, errors):
+    exemptions = []
+    for number, raw in enumerate(section_entries(data, "exemption", "exemptions", errors), 1):
+        unknown_keys("exemption", number, raw, _EXEMPTION_KEYS, "exemptions", errors)
+        repo = raw.get("repo")
+        path = raw.get("path")
+        reason = raw.get("reason")
+        if not isinstance(repo, str) or not repo:
+            errors.append(f"exemptions: [exemption] #{number} needs a repo name")
+            continue
+        if not valid_rel(path):
+            errors.append(f"exemptions: [exemption] #{number} ({repo}) needs a relative path")
+            continue
+        path = os.path.normpath(path)
+        if path == ".":
+            errors.append(f'exemptions: [exemption] #{number} ({repo}): the path "." cannot name a file')
+            continue
+        if not isinstance(reason, str) or not reason.strip():
+            errors.append(f"exemptions: [exemption] {repo} {path}: a non-empty reason is required")
+            continue
+        exemptions.append({"repo": repo, "path": path, "reason": reason})
+    for key in data:
+        if key != "exemption":
+            errors.append(f'exemptions: unknown top-level section "{key}"; expected exemption')
+    return exemptions
+
+
+def automerge_problems(text, job):
+    """Return the reasons a workflow's automerge job fails the structural check (empty = pass)."""
+    lines = text.splitlines()
+    jobs_at = next((i for i, line in enumerate(lines) if re.match(r"^jobs:\s*$", line)), None)
+    if jobs_at is None:
+        return [f"its workflow has no jobs: block, so no {job} job"]
+    start = None
+    for index in range(jobs_at + 1, len(lines)):
+        match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", lines[index])
+        if match and match.group(1) == job:
+            start = index
+            break
+    if start is None:
+        return [f"no {job} job"]
+    block = []
+    for line in lines[start + 1:]:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            # A comment line never ends the block, whatever its indent.
+            continue
+        if stripped and len(line) - len(line.lstrip()) <= 2:
+            # Indent 0 or 2: a top-level key or the next job name ends the block.
+            break
+        block.append(line)
+    block_text = "\n".join(block)
+    # The dependabot carve-out: only an if: line that fully matches the whitelist —
+    # the dependabot-actor equality alone, or that equality joined by plain &&
+    # conjuncts containing no |, !, $, { or } — passes without the VERDICT: PASS
+    # gate. The expression wrapper must be complete: ${{ }} never mixes with
+    # literal text on the line (a mixed or half-wrapped line is a string template,
+    # truthy for every actor). Chained comparisons and negations of any form fail
+    # the whitelist. Comments and step names never qualify.
+    if_line = next((line for line in block if re.match(r"^ {4}if:", line)), "")
+    whitelist = re.fullmatch(
+        r"\s*if:\s*(\$\{\{\s*)?github\.actor == ['\"]dependabot\[bot\]['\"]"
+        r"(\s*&&\s*[^|!${}]+)?(\s*\}\})?\s*",
+        if_line,
+    )
+    if (
+        whitelist
+        # Group 1 (opening ${{) and group 3 (closing }}) must both be present or
+        # both absent: a half wrapper is literal text, not an expression.
+        and bool(whitelist.group(1)) == bool(whitelist.group(3))
+        and "VERDICT: PASS" not in block_text
+    ):
+        return []
+    needs_text = ""
+    for index, line in enumerate(block):
+        if re.match(r"^    needs:", line):
+            needs_text = line
+            for follow in block[index + 1:]:
+                stripped = follow.strip()
+                indent = len(follow) - len(follow.lstrip())
+                # A sequence item at the needs: key's own indent (YAML's key-indent
+                # list form) continues the list; any other content at or below the
+                # key's indent is the next key or job and ends it.
+                if stripped and indent <= 4 and not stripped.startswith("- "):
+                    break
+                needs_text += "\n" + follow
+            break
+    # An inline # comment tail (a # preceded by whitespace, to the end of the line)
+    # is comment text, not a dependency: strip it before the match so a line like
+    # "needs: build  # TODO add claude-review" does not pass on its comment.
+    needs_text = re.sub(r"[ \t]+#.*$", "", needs_text, flags=re.MULTILINE)
+    problems = []
+    # A hyphen is a word boundary for \b, so \bclaude-review\b also matched inside
+    # claude-review-legacy; the lookarounds reject any hyphen-extended name.
+    if not re.search(r"(?<![\w-])claude-review(?![\w-])", needs_text):
+        problems.append(f"the {job} job does not need claude-review")
+    if "VERDICT: PASS" not in block_text:
+        problems.append(f"the {job} job does not gate on VERDICT: PASS")
+    return problems
+
+
+def run_checks(items, watches, exemptions, repos):
+    findings = []
+    item_paths = {item["path"] for item in items}
+    watch_paths = set(watches)
+
+    def exempt(name, path):
+        return any(e["repo"] == name and e["path"] == path for e in exemptions)
+
+    def add(level, name, path, message):
+        findings.append({"level": level, "repo": name, "path": path, "message": message})
+
+    names = [os.path.basename(os.path.normpath(repo)) for repo in repos]
+    for exemption in exemptions:
+        if exemption["repo"] not in names:
+            add("warning", exemption["repo"], exemption["path"], "exemption names a repo that is not being checked")
+    for repo, name in zip(repos, names):
+        real_repo = os.path.realpath(repo)
+        for item in items:
+            full = os.path.join(repo, item["path"])
+            present = os.path.isfile(full)
+            if not present:
+                # exists-but-not-regular (FIFO, directory, ...) is its own finding, not a
+                # missing item; the stat-first check keeps a FIFO from hanging the reads.
+                problem = item_read_problem(full, item["path"]) if os.path.exists(full) else None
+                if problem is not None:
+                    add("drift", name, item["path"], problem)
+                elif item["required"] and not exempt(name, item["path"]):
+                    add("drift", name, item["path"], "required item is missing")
+                continue
+            # A symlink resolving outside the repo must not pass or fail the checks
+            # on bytes outside it: report drift and never read the file. (commonpath,
+            # not a prefix compare, so /repo-other does not pass for /repo.)
+            real_full = os.path.realpath(full)
+            if os.path.commonpath((real_full, real_repo)) != real_repo:
+                add("drift", name, item["path"], "item resolves outside the repo")
+                continue
+            if item["template"] is not None:
+                try:
+                    with open(full, "rb") as handle:
+                        if handle.read() != item["template"]:
+                            add("drift", name, item["path"], "bytes differ from the baseline template")
+                except OSError as exc:
+                    add("drift", name, item["path"], f"cannot read {item['path']}: {exc.strerror}")
+            if item["automerge_job"] is not None:
+                try:
+                    with open(full, "r", encoding="utf-8", errors="replace") as handle:
+                        text = handle.read()
+                except OSError as exc:
+                    add("drift", name, item["path"], f"cannot read {item['path']}: {exc.strerror}")
+                else:
+                    for problem in automerge_problems(text, item["automerge_job"]):
+                        add("drift", name, item["path"], problem)
+        for watch in watches:
+            present_here = os.path.exists(os.path.join(repo, watch))
+            if present_here:
+                continue
+            present_elsewhere = any(os.path.exists(os.path.join(other, watch)) for other in repos if other != repo)
+            if present_elsewhere and watch not in item_paths and not exempt(name, watch):
+                add("drift", name, watch, "watched path is present in other repos but absent here, unexplained")
+        for exemption in exemptions:
+            if exemption["repo"] != name:
+                continue
+            if os.path.exists(os.path.join(repo, exemption["path"])):
+                add("warning", name, exemption["path"], "stale exemption: this path now exists")
+    return findings, names
+
+
+def config_errors_for_exemptions(exemptions, item_paths, watch_paths):
+    errors = []
+    for exemption in exemptions:
+        if exemption["path"] not in item_paths and exemption["path"] not in watch_paths:
+            errors.append(
+                f"exemptions: {exemption['repo']} {exemption['path']} names no item or watch path"
+            )
+    return errors
+
+
+def read_repos_file(path, errors):
+    repos = []
+    if not readable_regular(path, "repos file", errors):
+        return repos
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            for line in handle:
+                stripped = line.strip()
+                if stripped and not stripped.startswith("#"):
+                    repos.append(stripped)
+    except OSError as exc:
+        errors.append(f"repos file: cannot read {path}: {exc.strerror}")
+    return repos
+
+
+def emit(args, status, names, config_errors, findings):
+    if args.json:
+        payload = {
+            "status": status,
+            "repos": names,
+            "config_errors": config_errors,
+            "findings": findings,
+        }
+        print(json.dumps(payload, indent=2))
+        return
+    for error in config_errors:
+        print(f"process-baseline: config error: {error}")
+    for finding in findings:
+        label = "DRIFT" if finding["level"] == "drift" else "WARN"
+        print(f"process-baseline: {label} {finding['repo']}: {finding['path']}: {finding['message']}")
+    drift = sum(1 for f in findings if f["level"] == "drift")
+    warnings = len(findings) - drift
+    print(f"process-baseline: {status}: {len(names)} repo(s), {drift} drift, {warnings} warning(s)")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(
+        prog="process-baseline",
+        description="Check code repos against a process baseline (see the script header).",
+    )
+    parser.add_argument("--json", action="store_true", help="print one JSON object")
+    parser.add_argument("--repo", action="append", default=[], metavar="DIR",
+                        help="a repo directory to check (repeatable)")
+    parser.add_argument("--repos-file", metavar="FILE", help="file listing repo directories, one per line")
+    args = parser.parse_args(argv)
+
+    # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh), so
+    # SYG_PROCESS_BASELINE set in a config file reaches the check as it reaches the
+    # other bins. A wiring error proceeds env-only, as backlog-lint does.
+    try:
+        _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
+        import config_env
+
+        config_env.syg_config_env(_SYG_ROOT)
+    except Exception:
+        pass
+
+    baseline_path = os.environ.get("SYG_PROCESS_BASELINE", "")
+    if not baseline_path:
+        if args.json:
+            print(json.dumps({"status": "not_configured", "repos": [], "config_errors": [], "findings": []}, indent=2))
+        else:
+            print(NOT_CONFIGURED)
+        return 0
+
+    config_errors = []
+    repos = list(args.repo)
+    if args.repos_file:
+        repos.extend(read_repos_file(args.repos_file, config_errors))
+    if not repos:
+        # The give-up hint is appended, never substituted: a real config error (an
+        # unreadable repos-file, say) is reported alongside the action.
+        give_up = "give at least one --repo DIR or a --repos-file FILE with repos in it"
+        if args.json:
+            # One JSON object even on the give-up path: a script sees why it exited 2.
+            print(json.dumps({
+                "status": "config_error",
+                "repos": [],
+                "config_errors": config_errors + [give_up],
+                "findings": [],
+            }, indent=2))
+            return 2
+        for error in config_errors:
+            print(f"process-baseline: config error: {error}")
+        parser.error(give_up)
+
+    baseline_errors_at = len(config_errors)
+    base_data = load_toml(baseline_path, "baseline", config_errors)
+    items, watches = [], []
+    if base_data is not None:
+        items, watches = parse_baseline(base_data, os.path.dirname(os.path.abspath(baseline_path)), config_errors)
+        if not items and not watches:
+            # A loaded baseline that checks nothing would report clean on every
+            # repo: false confidence, so it is a config error.
+            config_errors.append("baseline: no item and no watch entries; nothing to check")
+    # A baseline that failed to load or parse leaves items/watches empty, so the
+    # exemptions cross-check would follow-on-error every entry and drown the real
+    # baseline error; skip it then (only the baseline's own errors report).
+    baseline_failed = base_data is None or len(config_errors) > baseline_errors_at
+
+    exemptions = []
+    exemptions_path = os.environ.get("SYG_PROCESS_EXEMPTIONS", "")
+    if exemptions_path:
+        exemption_data = load_toml(exemptions_path, "exemptions", config_errors)
+        if exemption_data is not None:
+            exemptions = parse_exemptions(exemption_data, config_errors)
+            if not baseline_failed:
+                config_errors.extend(config_errors_for_exemptions(
+                    exemptions, {i["path"] for i in items}, set(watches)))
+
+    for repo in repos:
+        if not os.path.isdir(repo):
+            config_errors.append(f"repo is not a directory: {repo}")
+        elif not os.path.basename(os.path.normpath(repo)):
+            config_errors.append(f'repo "{repo}" is the filesystem root and has no basename to name')
+    names = [os.path.basename(os.path.normpath(repo)) for repo in repos]
+    if len(set(names)) != len(names):
+        config_errors.append("two repo directories share a basename; each repo needs a unique name")
+
+    if config_errors:
+        emit(args, "config_error", names, config_errors, [])
+        return 2
+
+    findings, names = run_checks(items, watches, exemptions, repos)
+    drift = any(f["level"] == "drift" for f in findings)
+    status = "drift" if drift else "clean"
+    emit(args, status, names, [], findings)
+    return 1 if drift else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
