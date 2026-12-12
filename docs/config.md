@@ -176,6 +176,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_STATUSLINE_DEBUG` | unset | Set to 1 to append terminal column, fit budget, and wrap diagnostics to the statusline. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_EXTRA_USAGE` | unset | Set to 0 to hide the plan extra-usage segment on the statusline. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_FIT_MARGIN` | `5` | Columns subtracted from COLUMNS (non-negative integer) when fitting wrapped statusline rows. | `bin/statusline` | user + project |
+| `SYG_STATUSLINE_SWEEP` | `1` | Set to 0 to disable the daily writer-litter sweep of the claude-statusline cache. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_WRAP_COLUMNS` | unset | Positive integer column threshold opting in multi-row segment wrapping on the statusline. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_ZAI_USAGE` | `<script_dir>/zai-usage` | Override path to the zai-usage binary invoked by statusline on the z.ai lane. | `bin/statusline`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
 
