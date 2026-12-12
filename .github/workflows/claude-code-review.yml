@@ -127,6 +127,7 @@ jobs:
           EXEC_FILE: ${{ steps.claude-review.outputs.execution_file }}
         run: |
           QUOTA_SIGNS='usage limit
+          weekly limit
           limit reached
           rate limit
           ratelimit
