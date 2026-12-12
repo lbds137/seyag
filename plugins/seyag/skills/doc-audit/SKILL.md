@@ -78,7 +78,7 @@ For each plugin skill and each always-loaded file changed since the last audit: 
 
 ## Report
 
-Lead with the numbers (bytes per surface before and after, findings per category). Then one line per proposed move, cut or deletion with its evidence and its verdict. Ask the owner once for the deletions and promotions as a list. After the owner's answer:
+Lead with the numbers (bytes per surface before and after, findings per category). Then one line per proposed move, cut or deletion with its evidence, its verdict, and the piece's purpose in one clause (a piece with no statable purpose is a cut candidate). Ask the owner once for the deletions and promotions as a list. After the owner's answer:
 - apply the approved ones, destination first;
 - send project-rule proposals to the owning session as a message pointing at a file, not as an edit;
 - record every proposal's disposition (done, rejected with the reason, or deferred with a trigger) in the Deck management role file, with the audit's date and the `weigh` totals. That line is the baseline the next audit's Step 4 ("changed since the last audit") and byte comparison read.
