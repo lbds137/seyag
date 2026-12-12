@@ -629,9 +629,10 @@ def find_zero_job_failures(runs, job_counts, superseded=None):
     (found, lookup_errors): a GhApiError from one run's lookup is collected as
     (run, exc) and nothing is cached for that run, so the other runs are still
     checked. Only `failure` is checked: a concurrency-`cancelled` run can
-    legitimately have zero jobs. A run superseded by a newer run of the same workflow+event is
-    skipped before any lookup. `superseded` is `superseded_ids(runs)`, computed
-    once per poll by the caller (None: computed here)."""
+    legitimately have zero jobs. A run superseded by a newer run of the
+    same workflow+event is skipped before any lookup. `superseded` is
+    `superseded_ids(runs)`, computed once per poll by the caller (None:
+    computed here)."""
     found = []
     lookup_errors = []
     if superseded is None:
@@ -731,7 +732,7 @@ def warn_stuck_queued(runs, warned, lookups=None):
         warned.add(rid)
         log(
             f"⚠️  {r.get('name')} (run {rid}) has been queued for {int(age_s // 60)}m with no jobs; "
-            f"GitHub may never start it, and it may not be cancellable (`gh run cancel {rid}`). "
+            f"GitHub may never start it. Try `gh run cancel {rid}`; the cancel may be refused. "
             "Start fresh runs: push a commit (`gh pr update-branch --rebase` also works when the "
             "base branch has moved), then re-run pr-ci-wait on the new head SHA."
         )

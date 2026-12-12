@@ -505,22 +505,31 @@ N_LOOKUPS=$(wc -l < "$JL")
 
 # a stuck-check lookup error: silent skip, no crash (the fake gh's FAKE_GH_JOBS_EXIT seam)
 D=$(seq_dir stuck-lookup-error "[$DONE_CI,$STUCK_QUEUED]")
+JL="$WORK/stuck-lookup-error.jobs.log"; : > "$JL"
 run "stuck-check lookup error: no warning, no crash" 1 \
   FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
-  FAKE_GH_JOBS_EXIT=1
+  FAKE_GH_JOBS_EXIT=1 FAKE_GH_JOBS_LOG="$JL"
 [[ "$OUT" == *"CI_GATE_TIMEOUT"* && "$OUT" != *"queued for"* && "$OUT" != *"Traceback"* ]] \
   && pass "stuck-check lookup error: no warning, no crash, still waits" \
   || fail "stuck-check lookup error: no warning, no crash, still waits"
+N_LOOKUPS=$(wc -l < "$JL")
+[ "$N_LOOKUPS" -ge 1 ] \
+  && pass "stuck-check lookup error: jobs lookup attempted before the error (lookups=$N_LOOKUPS)" \
+  || fail "stuck-check lookup error: jobs lookup attempted before the error (lookups=$N_LOOKUPS)"
 
 # a queued run with no created_at: no warning, no crash
 NO_CREATED='{"id":23,"name":"CodeQL","status":"queued","conclusion":null,"run_attempt":1}'
 D=$(seq_dir queued-no-created "[$DONE_CI,$NO_CREATED]")
+JL="$WORK/queued-no-created.jobs.log"; : > "$JL"
 run "queued run without created_at: no warning, no crash" 1 \
   FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
-  FAKE_GH_JOBS_TOTAL=0
+  FAKE_GH_JOBS_TOTAL=0 FAKE_GH_JOBS_LOG="$JL"
 [[ "$OUT" == *"CI_GATE_TIMEOUT"* && "$OUT" != *"queued for"* && "$OUT" != *"Traceback"* ]] \
   && pass "missing created_at: no warning, no crash, still waits" \
   || fail "missing created_at: no warning, no crash, still waits"
+[ ! -s "$JL" ] \
+  && pass "missing created_at: jobs lookup skipped entirely (lookups=0)" \
+  || fail "missing created_at: jobs lookup skipped entirely (lookups=$(cat "$JL"))"
 
 # the stuck-queued hint: push first, then re-run on the new head SHA
 D=$(seq_dir stuck-queued-hint "[$DONE_CI,$STUCK_QUEUED]")
