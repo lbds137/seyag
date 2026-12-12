@@ -108,6 +108,32 @@ elif [ -s "$ctx_cache" ]; then
     current_tokens=$(sed -n 2p "$ctx_cache")
 fi
 
+# Daily janitor for this dir's writer litter (TASK-408): per-session ctx files,
+# crash-window tmp files from every writer here, a frozen backoff marker, a
+# never-unlinked lock, a dead refreshing marker. Retention: ctx-*/lock 30d,
+# tmps/refreshing 1h, fail 24h past-mtime only (a future mtime is a live
+# backoff). Touch-first throttle: the find runs on the first render >=24h after
+# the last sweep. Errors never fail the render. SYG_STATUSLINE_SWEEP=0 opts out.
+sweep_writer_litter() {
+    local sdir marker
+    sdir="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline"
+    marker="$sdir/.writer-swept"
+    [ "${SYG_STATUSLINE_SWEEP:-1}" = 0 ] && return 0
+    [ "$(( $(date +%s) - $(stat -c %Y "$marker" 2>/dev/null || echo 0) ))" -lt 86400 ] && return 0
+    { mkdir -p "$sdir" && touch "$marker" && find "$sdir" -maxdepth 1 \( \
+        \( -name 'ctx-*' -mmin +43200 \) -o \
+        \( -name '*.tmp.*' -mmin +60 \) -o \
+        \( -name '.api-credit.*.tmp' -mmin +60 \) -o \
+        \( -name '.api-credit-live.*.tmp' -mmin +60 \) -o \
+        \( -name '.zai-usage.*.tmp' -mmin +60 \) -o \
+        \( -name 'tmp????????' -mmin +60 \) -o \
+        \( -name 'usage.json.refreshing' -mmin +60 \) -o \
+        \( -name 'usage.json.fail' -mmin +1440 \) -o \
+        \( -name 'usage.json.lock' -mmin +43200 \) \
+      \) -type f -exec rm -f -- {} + 2>/dev/null; } || true
+}
+sweep_writer_litter
+
 # Format tokens as human-readable (e.g., 50k, 120k)
 format_tokens() {
     local tokens=$1
