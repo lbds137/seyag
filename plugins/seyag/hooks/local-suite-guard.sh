@@ -40,7 +40,7 @@
 #     Wrappers: `long-job` by default — seyag's own job runner — plus the
 #     basename of SYG_LONG_JOB_CMD's first word (the alias lossy-pipe-guard
 #     and long-job-chain-guard already refuse); extend with
-#     SYG_LOCAL_SUITE_JOB_WRAPPERS (e.g. a repo's own job runner).
+#     SYG_LOCAL_SUITE_JOB_WRAPPERS (project scope for a repo's runner).
 #
 # ALLOWED: the runner WITH probe names or globs (`tests/run probe-a`,
 # `tests/run 'probe-*'`) — the local single-probe canary; a SUBSET selection —
@@ -70,7 +70,9 @@
 # env block, or a seyag config file at user or project scope; prefer project
 # scope for flags specific to one repo; unset or empty leaves the built-ins —
 # no disable path). A knob entry or a command word may carry a `=value` suffix;
-# matching is by flag name.
+# matching is by flag name. SELECTORS is checked before VALUE_FLAGS, so listing
+# a value-taking flag (`-j`, `--jobs`, `--durations-out`) treats it as a subset
+# selector.
 #
 # Deliberately NOT matched: bare program names from other ecosystems
 # (`pytest`, `vitest`, `make test`, `pnpm test` — lossy-pipe-guard already
@@ -84,6 +86,22 @@
 # name counts — even as NAME=0 or inside another value, a plain substring
 # match by intent, so a job runner can carry the name through its env
 # passthrough, e.g. `RUNNER run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- …`).
+#
+# BACKUP MODE: config-time switch for when cloud runs are unavailable, without
+# injecting SYG_ALLOW_LOCAL_FULL_SUITE=1 into every command:
+#   - SYG_LOCAL_SUITE_MODE (user or project config.toml, or env; default
+#     `cloud`): `local` exits 0 immediately before the prefilter (zero forks);
+#     `cloud` enforces cloud-first and never runs SYG_LOCAL_SUITE_MODE_CMD;
+#     `auto` (or unset/empty) delegates to SYG_LOCAL_SUITE_MODE_CMD when set.
+#     Any other value fails closed to `cloud` with a stderr note.
+#   - SYG_LOCAL_SUITE_MODE_CMD (user config or env only — refused from project
+#     `.claude/seyag.toml`): run via `bash -c` with cwd set to the command's
+#     cwd and passed as `$1` (`</dev/null`, stderr discarded) ONLY when a
+#     command would otherwise block. Exit 0 printing `local` (ASCII-trimmed)
+#     allows; `cloud` blocks quietly; other output, non-zero exit, or timeout
+#     enforces `cloud` with a stderr note.
+#   - SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT (internal, default 5; ASCII integer
+#     1..600 of at most 8 digits, else 5): timeout in seconds for the mode probe.
 #
 # WHERE COMMANDS ARE FOUND: lib/shell_state.walk, the same execution-order
 # walker as publish-gate and backlog-priority-guard (`cd X && tests/run`,
@@ -151,6 +169,23 @@ case "$CMD" in *SYG_ALLOW_LOCAL_FULL_SUITE*) exit 0 ;; esac
 # sessions); the plugin loads in repos with no cloud setup of their own, so
 # the signal is read from the environment, never from a repo file.
 [ "${CLAUDE_CODE_REMOTE:-}" = true ] && exit 0
+# Config-time backup mode: `local` allows immediately (zero forks); `cloud`
+# enforces cloud-first without consulting SYG_LOCAL_SUITE_MODE_CMD; `auto` or
+# unset/empty delegates to SYG_LOCAL_SUITE_MODE_CMD only if a command would
+# otherwise block. Unrecognized values fail closed to `cloud` with a note.
+_mode=${SYG_LOCAL_SUITE_MODE:-}
+_mode_note=""
+_mode_consult_cmd=0
+case "$_mode" in
+  local) exit 0 ;;
+  cloud) ;;
+  "" | auto) _mode_consult_cmd=1 ;;
+  *)
+    _mode_disp=${_mode:0:40}
+    _mode_disp=${_mode_disp//[[:cntrl:]]/}
+    _mode_note="Note: SYG_LOCAL_SUITE_MODE '${_mode_disp}' is unrecognized (expected cloud, local, or auto); enforcing cloud mode."
+    ;;
+esac
 # Cheap prefilter: nothing to judge without a runner mention. The runners
 # SYG_LOCAL_SUITE_RUNNERS names join the default token, so the shortcut
 # survives the knob; a command mentioning none of them exits 0 before python.
@@ -530,6 +565,56 @@ PYEOF
 
 [ -n "$RESULT" ] || exit 0
 
+_syg_lsm_trim() {
+  local LC_ALL=C s=$1
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  _mode_trim=$s
+}
+
+# Dynamic backup-mode probe: invoked ONLY after a blocking full-suite match in
+# an adopted repo, when SYG_LOCAL_SUITE_MODE is auto/unset/empty and
+# SYG_LOCAL_SUITE_MODE_CMD is non-empty.
+if [ "$_mode_consult_cmd" = 1 ] && [ -n "${SYG_LOCAL_SUITE_MODE_CMD:-}" ]; then
+  _mode_to=5
+  _mode_raw_to=${SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT:-}
+  if [[ $_mode_raw_to =~ ^[0123456789]{1,8}$ ]]; then
+    _mode_to_n=$((10#$_mode_raw_to))
+    if [ "$_mode_to_n" -ge 1 ] && [ "$_mode_to_n" -le 600 ]; then
+      _mode_to=$_mode_to_n
+    fi
+  fi
+  _mode_used_to=0
+  if command -v timeout >/dev/null 2>&1; then
+    _mode_used_to=1
+    _mode_out=$(
+      cd -- "$CWD" >/dev/null 2>&1 || true
+      timeout -k 1 "$_mode_to" bash -c "$SYG_LOCAL_SUITE_MODE_CMD" _ "$CWD" </dev/null 2>/dev/null
+    )
+    _mode_rc=$?
+  else
+    _mode_out=$(
+      cd -- "$CWD" >/dev/null 2>&1 || true
+      bash -c "$SYG_LOCAL_SUITE_MODE_CMD" _ "$CWD" </dev/null 2>/dev/null
+    )
+    _mode_rc=$?
+  fi
+  if [ "$_mode_rc" -eq 0 ]; then
+    _syg_lsm_trim "$_mode_out"
+    case "$_mode_trim" in
+      local) exit 0 ;;
+      cloud) ;;
+      *)
+        _mode_note="Note: SYG_LOCAL_SUITE_MODE_CMD returned an unrecognized mode (expected 'local' or 'cloud'); enforcing cloud mode."
+        ;;
+    esac
+  elif [ "$_mode_used_to" = 1 ] && { [ "$_mode_rc" -eq 124 ] || [ "$_mode_rc" -eq 137 ]; }; then
+    _mode_note="Note: SYG_LOCAL_SUITE_MODE_CMD timed out after ${_mode_to}s; enforcing cloud mode."
+  else
+    _mode_note="Note: SYG_LOCAL_SUITE_MODE_CMD failed (exit ${_mode_rc}); enforcing cloud mode."
+  fi
+fi
+
 cat >&2 <<EOF
 LOCAL SUITE GUARD — full suite on the local machine
 $RESULT
@@ -538,8 +623,10 @@ This repo adopted cloud-first tests (.claude/cloud/suite.md): the full suite run
   a green run there becomes the push-gate stamp
 Single probes stay local: run the probe file directly, e.g. bash tests/<name>.probe.sh.
 --shard is a suite slice, not a canary: --shard 1/1 (one shard of one) runs the whole suite.
-If the cloud lane is down, prefix the command with SYG_ALLOW_LOCAL_FULL_SUITE=1
-(behind a job runner, pass the bare name through, e.g. its --env flag:
-RUNNER run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- …).
+When cloud runs are unavailable, switch to backup local mode in seyag config
+(SYG_LOCAL_SUITE_MODE=local or SYG_LOCAL_SUITE_MODE_CMD), or for one command
+prefix it with SYG_ALLOW_LOCAL_FULL_SUITE=1 (behind a job runner, pass the bare
+name through, e.g. its --env flag: RUNNER run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- …).
 EOF
+[ -n "$_mode_note" ] && printf '%s\n' "$_mode_note" >&2
 exit 2

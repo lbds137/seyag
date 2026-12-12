@@ -5,8 +5,8 @@
 # Usage: hooks/local-suite-guard.probe.sh   (from anywhere)
 
 set -uo pipefail
-# Judge every case under the venue's own stripped environment (the hook reads these six; the exemption cases set CLAUDE_CODE_REMOTE explicitly).
-unset CLAUDE_CODE_REMOTE SYG_LOCAL_SUITE_RUNNERS SYG_LOCAL_SUITE_JOB_WRAPPERS SYG_LOCAL_SUITE_SELECTION_FLAGS SYG_ALLOW_LOCAL_FULL_SUITE SYG_LONG_JOB_CMD
+# Judge every case under the venue's own stripped environment (the hook reads these nine; the exemption cases set CLAUDE_CODE_REMOTE explicitly).
+unset CLAUDE_CODE_REMOTE SYG_LOCAL_SUITE_RUNNERS SYG_LOCAL_SUITE_JOB_WRAPPERS SYG_LOCAL_SUITE_SELECTION_FLAGS SYG_ALLOW_LOCAL_FULL_SUITE SYG_LONG_JOB_CMD SYG_LOCAL_SUITE_MODE SYG_LOCAL_SUITE_MODE_CMD SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT
 # Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
 export PYTHONDONTWRITEBYTECODE=1
 HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local-suite-guard.sh"
@@ -36,6 +36,36 @@ run() { # $1 want-rc, $2 command, $3 cwd (default the adopted repo), $4 env
   [ ${#shown} -gt 120 ] && shown="${shown:0:40}...[${#2} bytes]...${shown: -30}"
   if [ "$rc" = "$want" ]; then echo "ok   [$rc]: $shown"; else
     echo "FAIL [$rc want $want]: $shown${msg:+ — msg: ${msg%%$'\n'*}}"; fail=1
+  fi
+}
+
+run_env() { # $1 want-rc, $2 command, $3 cwd, $4.. env assignments (VAR=VAL)
+  local rc want=$1 cmd=$2 dir=${3:-$rep} shown=$2 msg
+  shift 3
+  msg=$(jq -nc --arg c "$cmd" --arg d "$dir" '{tool_input: {command: $c}, cwd: $d}' \
+    | env "$@" bash "$HOOK" 2>&1 >/dev/null)
+  rc=$?
+  [ ${#shown} -gt 120 ] && shown="${shown:0:40}...[${#cmd} bytes]...${shown: -30}"
+  if [ "$rc" = "$want" ]; then echo "ok   [$rc]: $shown ($*)"; else
+    echo "FAIL [$rc want $want]: $shown ($*)${msg:+ — msg: ${msg%%$'\n'*}}"; fail=1
+  fi
+}
+
+run_msg() { # $1 want-rc, $2 label, $3 cmd, $4 cwd, $5 must-contain (or -), $6 must-not-contain (or -), $7.. env
+  local rc want=$1 label=$2 cmd=$3 dir=${4:-$rep} must=$5 mustnot=$6 msg ok=1
+  shift 6
+  msg=$(jq -nc --arg c "$cmd" --arg d "$dir" '{tool_input: {command: $c}, cwd: $d}' \
+    | env "$@" bash "$HOOK" 2>&1 >/dev/null)
+  rc=$?
+  [ "$rc" = "$want" ] || ok=0
+  if [ "$must" != "-" ]; then
+    case "$msg" in *"$must"*) ;; *) ok=0 ;; esac
+  fi
+  if [ "$mustnot" != "-" ]; then
+    case "$msg" in *"$mustnot"*) ok=0 ;; esac
+  fi
+  if [ "$ok" = 1 ]; then echo "ok   [$rc]: $label"; else
+    echo "FAIL [$rc want $want]: $label — msg: $msg"; fail=1
   fi
 }
 
@@ -211,6 +241,8 @@ run 0 'tests/run --host-only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-onl
                                           # a =value knob entry matches by flag name too
 run 0 'tests/run --host-only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--quick --host-only,x'
                                           # comma- and whitespace-delimited entries both select (dropping either delimiter reddens this)
+run 0 'tests/run --host-only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--quick:--host-only'
+                                          # colon-delimited entries select too
 run 0 'tests/run --only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only,x --only'
                                           # a built-in selector still works with the knob set
 run 0 'tests/run --only' "$rep" 'SYG_LOCAL_SUITE_SELECTION_FLAGS=--host-only'
@@ -244,18 +276,154 @@ run 0 $'bash <<\'EOF\'\ntests/run\nEOF' "$rep" 'CLAUDE_CODE_REMOTE=true'
 run 0 'SYG_ALLOW_LOCAL_FULL_SUITE=1 tests/run'
 run 0 'SYG_ALLOW_LOCAL_FULL_SUITE=1 repjob run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
 run 0 'repjob run j --env SYG_ALLOW_LOCAL_FULL_SUITE -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
+# Backup mode: SYG_LOCAL_SUITE_MODE, SYG_LOCAL_SUITE_MODE_CMD, SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT.
+run_env 0 'tests/run' "$rep" 'SYG_LOCAL_SUITE_MODE=local'
+run_env 0 'long-job run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_MODE=local'
+run_env 0 'repjob run j -- tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob' 'SYG_LOCAL_SUITE_MODE=local'
+
+# MODE=cloud enforces guard and NEVER runs SYG_LOCAL_SUITE_MODE_CMD.
+cloud_marker="$fx/cloud-mode-marker"
+run_msg 2 'MODE=cloud ignores MODE_CMD' 'tests/run' "$rep" 'LOCAL SUITE GUARD' 'Note:' \
+  'SYG_LOCAL_SUITE_MODE=cloud' "SYG_LOCAL_SUITE_MODE_CMD=touch '$cloud_marker'; echo local"
+if [ ! -e "$cloud_marker" ]; then echo "ok   [no-fork]: MODE=cloud did not run MODE_CMD"; else
+  echo "FAIL [no-fork]: MODE=cloud executed MODE_CMD"; fail=1
+fi
+
+# MODE=auto, unset, and empty delegate to SYG_LOCAL_SUITE_MODE_CMD.
+run_msg 0 'MODE=auto + CMD=local allows direct suite' 'tests/run' "$rep" '-' 'LOCAL SUITE GUARD' \
+  'SYG_LOCAL_SUITE_MODE=auto' 'SYG_LOCAL_SUITE_MODE_CMD=echo local'
+run_msg 0 'MODE=auto + CMD=local allows wrapper suite' 'long-job run j -- tests/run' "$rep" '-' 'LOCAL SUITE GUARD' \
+  'SYG_LOCAL_SUITE_MODE=auto' 'SYG_LOCAL_SUITE_MODE_CMD=echo local'
+run_msg 0 'MODE unset + CMD=local allows direct suite' 'tests/run' "$rep" '-' 'LOCAL SUITE GUARD' \
+  'SYG_LOCAL_SUITE_MODE_CMD=echo local'
+run_msg 0 'MODE empty + CMD=local allows wrapper suite' 'long-job run j -- tests/run' "$rep" '-' 'LOCAL SUITE GUARD' \
+  'SYG_LOCAL_SUITE_MODE=' 'SYG_LOCAL_SUITE_MODE_CMD=echo local'
+run_msg 0 'MODE=auto + CMD whitespace/CR local allows direct suite' 'tests/run' "$rep" '-' 'LOCAL SUITE GUARD' \
+  'SYG_LOCAL_SUITE_MODE=auto' 'SYG_LOCAL_SUITE_MODE_CMD=printf "  local \r\n"'
+run_msg 0 'MODE unset + CMD whitespace/CR local allows wrapper suite' 'long-job run j -- tests/run' "$rep" '-' 'LOCAL SUITE GUARD' \
+  'SYG_LOCAL_SUITE_MODE_CMD=printf "  local \r\n"'
+
+# CMD returning cloud blocks quietly (no diagnostic Note:).
+run_msg 2 'CMD=cloud blocks without Note' 'tests/run' "$rep" 'LOCAL SUITE GUARD' 'Note:' \
+  'SYG_LOCAL_SUITE_MODE=auto' 'SYG_LOCAL_SUITE_MODE_CMD=echo cloud'
+
+# Unrecognized CMD output fails closed with diagnostic note (no substring matching).
+unrec_cmd_note="Note: SYG_LOCAL_SUITE_MODE_CMD returned an unrecognized mode (expected 'local' or 'cloud'); enforcing cloud mode."
+run_msg 2 'CMD="not local" blocks with note' 'tests/run' "$rep" "$unrec_cmd_note" '-' \
+  'SYG_LOCAL_SUITE_MODE_CMD=echo not local'
+run_msg 2 'CMD multiline "local\\nextra" blocks with note' 'tests/run' "$rep" "$unrec_cmd_note" '-' \
+  'SYG_LOCAL_SUITE_MODE_CMD=printf "local\nextra\n"'
+run_msg 2 'CMD empty stdout blocks with note' 'tests/run' "$rep" "$unrec_cmd_note" '-' \
+  'SYG_LOCAL_SUITE_MODE_CMD=:'
+run_msg 2 'CMD whitespace-only stdout blocks with note' 'tests/run' "$rep" "$unrec_cmd_note" '-' \
+  'SYG_LOCAL_SUITE_MODE_CMD=printf "  \r\n  "'
+
+# CMD non-zero exit fails closed with exit-code note.
+run_msg 2 'CMD exit 1 blocks with failed note' 'tests/run' "$rep" \
+  'Note: SYG_LOCAL_SUITE_MODE_CMD failed (exit 1); enforcing cloud mode.' '-' \
+  'SYG_LOCAL_SUITE_MODE_CMD=exit 1'
+
+# CMD timeout fails closed with timeout note and completes promptly.
+run_msg 2 'CMD timeout=1 blocks with timeout note' 'tests/run' "$rep" \
+  'Note: SYG_LOCAL_SUITE_MODE_CMD timed out after 1s; enforcing cloud mode.' '-' \
+  'SYG_LOCAL_SUITE_MODE_CMD=sleep 5' 'SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT=1'
+
+# Unrecognized SYG_LOCAL_SUITE_MODE fails closed with sanitized note and skips MODE_CMD.
+bogus_marker="$fx/bogus-mode-marker"
+run_msg 2 'MODE=bogus blocks with note' 'tests/run' "$rep" \
+  "Note: SYG_LOCAL_SUITE_MODE 'bogus' is unrecognized (expected cloud, local, or auto); enforcing cloud mode." '-' \
+  'SYG_LOCAL_SUITE_MODE=bogus' "SYG_LOCAL_SUITE_MODE_CMD=touch '$bogus_marker'; echo local"
+if [ ! -e "$bogus_marker" ]; then echo "ok   [no-fork]: MODE=bogus did not run MODE_CMD"; else
+  echo "FAIL [no-fork]: MODE=bogus executed MODE_CMD"; fail=1
+fi
+long_mode="aaaaabbbbbcccccdddddeeeeefffffggggghhhhhXXXXX"
+ctrl_mode=$'bad\x1bmode\nline'
+run_msg 2 'MODE >40 chars truncated in note' 'tests/run' "$rep" \
+  "Note: SYG_LOCAL_SUITE_MODE 'aaaaabbbbbcccccdddddeeeeefffffggggghhhhh' is unrecognized" 'XXXXX' \
+  "SYG_LOCAL_SUITE_MODE=$long_mode"
+run_msg 2 'MODE control chars stripped in note' 'tests/run' "$rep" \
+  "Note: SYG_LOCAL_SUITE_MODE 'badmodeline' is unrecognized" '-' \
+  "SYG_LOCAL_SUITE_MODE=$ctrl_mode"
+
+# Hot-path zero-fork check: MODE_CMD must NOT run for non-suite, canary, or unadopted repo.
+hp_marker="$fx/hotpath-marker"
+run_env 0 'git status' "$rep" "SYG_LOCAL_SUITE_MODE_CMD=touch '$hp_marker'; echo local"
+run_env 0 'tests/run probe-a' "$rep" "SYG_LOCAL_SUITE_MODE_CMD=touch '$hp_marker'; echo local"
+run_env 0 'tests/run' "$plain" "SYG_LOCAL_SUITE_MODE_CMD=touch '$hp_marker'; echo local"
+if [ ! -e "$hp_marker" ]; then echo "ok   [no-fork]: MODE_CMD not run on non-suite, canary, or unadopted repo"; else
+  echo "FAIL [no-fork]: MODE_CMD forked on hot path"; fail=1
+fi
+
+# $CWD passed as $1 and effective cwd to SYG_LOCAL_SUITE_MODE_CMD.
+sub_real=$(cd "$rep/sub" && pwd -P)
+run_msg 0 'MODE_CMD receives CWD as $1 and effective cwd' 'bash ../tests/run' "$rep/sub" '-' 'LOCAL SUITE GUARD' \
+  "SYG_LOCAL_SUITE_MODE_CMD=[ \"\$1\" = \"$rep/sub\" ] && [ \"\$(pwd -P)\" = \"$sub_real\" ] && echo local"
+
 # Component toggle: the guard owns the `local-suite` component in
 # components.tsv, so SYG_DISABLE=local-suite skips it — judged through run.sh
 # (the direct calls above bypass the component gate by design).
 RUN_SH="$(dirname "$HOOK")/run.sh"
+mkdir -p "$fx/cache" "$fx/home"
 dis=$(jq -nc --arg c 'tests/run' --arg d "$rep" '{tool_input: {command: $c}, cwd: $d}' \
-  | env -u SYG_PROFILE -u SYG_ENABLE SYG_DISABLE=local-suite bash "$RUN_SH" local-suite-guard 2>&1 >/dev/null); rc=$?
+  | env -u SYG_PROFILE -u SYG_ENABLE SYG_CONFIG=0 XDG_CACHE_HOME="$fx/cache" SYG_DISABLE=local-suite bash "$RUN_SH" local-suite-guard 2>&1 >/dev/null); rc=$?
 [ "$rc" = 0 ] && echo "ok   [0]: SYG_DISABLE=local-suite via run.sh" \
   || { echo "FAIL [$rc want 0]: SYG_DISABLE=local-suite via run.sh${dis:+ — msg: ${dis%%$'\n'*}}"; fail=1; }
 dis=$(jq -nc --arg c 'tests/run' --arg d "$rep" '{tool_input: {command: $c}, cwd: $d}' \
-  | env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE bash "$RUN_SH" local-suite-guard 2>&1 >/dev/null); rc=$?
+  | env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE SYG_CONFIG=0 XDG_CACHE_HOME="$fx/cache" bash "$RUN_SH" local-suite-guard 2>&1 >/dev/null); rc=$?
 [ "$rc" = 2 ] && echo "ok   [2]: enabled guard via run.sh blocks" \
   || { echo "FAIL [$rc want 2]: run.sh without SYG_DISABLE should block${dis:+ — msg: ${dis%%$'\n'*}}"; fail=1; }
+
+# End-to-end run.sh + config.toml / .claude/seyag.toml tests (isolated XDG_CONFIG_HOME & CLAUDE_PROJECT_DIR).
+run_cfg() { # $1 want-rc, $2 label, $3 xdg-dir, $4 project-dir, $5 must-contain (or -)
+  local rc want=$1 label=$2 xdg=$3 proj=$4 must=$5 out ok=1
+  out=$(jq -nc --arg c 'tests/run' --arg d "$rep" '{tool_input: {command: $c}, cwd: $d}' \
+    | env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_CONFIG \
+      -u SYG_LOCAL_SUITE_MODE -u SYG_LOCAL_SUITE_MODE_CMD -u SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT \
+      HOME="$fx/home" XDG_CACHE_HOME="$fx/cache" XDG_CONFIG_HOME="$xdg" CLAUDE_PROJECT_DIR="$proj" \
+      bash "$RUN_SH" local-suite-guard 2>&1 >/dev/null)
+  rc=$?
+  [ "$rc" = "$want" ] || ok=0
+  if [ "$must" != "-" ]; then
+    case "$out" in *"$must"*) ;; *) ok=0 ;; esac
+  fi
+  if [ "$ok" = 1 ]; then echo "ok   [$rc]: $label"; else
+    echo "FAIL [$rc want $want]: $label — out: $out"; fail=1
+  fi
+}
+
+cfg_empty_u="$fx/cfg-empty-u"; mkdir -p "$cfg_empty_u"
+cfg_empty_p="$fx/cfg-empty-p"; mkdir -p "$cfg_empty_p"
+
+# 1) user config.toml syg_local_suite_mode = "local" allows
+cfg_u_local="$fx/cfg-u-local"; mkdir -p "$cfg_u_local/seyag"
+printf 'syg_local_suite_mode = "local"\n' > "$cfg_u_local/seyag/config.toml"
+run_cfg 0 'user config.toml syg_local_suite_mode="local" allows' "$cfg_u_local" "$cfg_empty_p" '-'
+
+# 2) project .claude/seyag.toml syg_local_suite_mode = "local" allows
+cfg_p_local="$fx/cfg-p-local"; mkdir -p "$cfg_p_local/.claude"
+printf 'syg_local_suite_mode = "local"\n' > "$cfg_p_local/.claude/seyag.toml"
+run_cfg 0 'project .claude/seyag.toml syg_local_suite_mode="local" allows' "$cfg_empty_u" "$cfg_p_local" '-'
+
+# 3) user config.toml syg_local_suite_mode_cmd = "echo local" allows
+cfg_u_cmd="$fx/cfg-u-cmd"; mkdir -p "$cfg_u_cmd/seyag"
+printf 'syg_local_suite_mode_cmd = "echo local"\n' > "$cfg_u_cmd/seyag/config.toml"
+run_cfg 0 'user config.toml syg_local_suite_mode_cmd="echo local" allows' "$cfg_u_cmd" "$cfg_empty_p" '-'
+
+# 4) project .claude/seyag.toml syg_local_suite_mode_cmd is REFUSED by config-env.sh and blocks
+cfg_p_cmd="$fx/cfg-p-cmd"; mkdir -p "$cfg_p_cmd/.claude"
+proj_cmd_marker="$fx/proj-cmd-marker"
+printf 'syg_local_suite_mode_cmd = "touch %s; echo local"\n' "$proj_cmd_marker" > "$cfg_p_cmd/.claude/seyag.toml"
+run_cfg 2 'project .claude/seyag.toml syg_local_suite_mode_cmd refused and blocks' \
+  "$cfg_empty_u" "$cfg_p_cmd" 'cannot be set from project scope (command-execution knob)'
+if [ ! -e "$proj_cmd_marker" ]; then echo "ok   [refused]: project syg_local_suite_mode_cmd did not execute"; else
+  echo "FAIL [refused]: project syg_local_suite_mode_cmd executed"; fail=1
+fi
+
+# 5) project syg_local_suite_mode = "cloud" overrides user syg_local_suite_mode = "local"
+cfg_p_cloud="$fx/cfg-p-cloud"; mkdir -p "$cfg_p_cloud/.claude"
+printf 'syg_local_suite_mode = "cloud"\n' > "$cfg_p_cloud/.claude/seyag.toml"
+run_cfg 2 'project syg_local_suite_mode="cloud" overrides user "local"' \
+  "$cfg_u_local" "$cfg_p_cloud" 'LOCAL SUITE GUARD'
 # Fail-open: an empty command, garbage JSON, a relative cwd, an absolute but missing cwd.
 run 0 ''
 printf 'x{{ not json' | bash "$HOOK" >/dev/null 2>&1; [ "$?" = 0 ] \
@@ -280,5 +448,9 @@ case "$msg" in
   *"--shard-style"*) echo "FAIL [msg]: stale --shard-style canary hint (shards are suite slices, not canaries)"; fail=1 ;;
   *"suite slice"*) echo "ok   [msg]: shard-is-a-slice note, no --class" ;;
   *) echo "FAIL [msg]: no shard-is-a-slice note"; fail=1 ;;
+esac
+case "$msg" in
+  *SYG_LOCAL_SUITE_MODE*SYG_LOCAL_SUITE_MODE_CMD*) echo "ok   [msg]: config-time backup-mode knobs named" ;;
+  *) echo "FAIL [msg]: missing config-time backup-mode knobs in block message"; fail=1 ;;
 esac
 exit $fail
