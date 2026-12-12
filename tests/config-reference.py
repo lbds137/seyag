@@ -86,6 +86,17 @@ CEILING_RE = re.compile(r"^# user-ceiling: (\d+) \(reason: (.*)\)$")
 # Near-miss spellings (`#user-ceiling:`, `# User-Ceiling :`) are claimed as ceiling
 # lines and reported malformed, not read as a plain comment then "missing".
 CEILING_PREFIX_RE = re.compile(r"^#\s*user-ceiling\s*:", re.IGNORECASE)
+# Review low #644(4), disposition DECIDED (this note, not a CI change): the ceiling
+# check is self-consistent per tree — user_count must exactly equal the declared
+# ceiling (over and under both error). It cannot see a stale-branch merge: the
+# automerge job pins the HEAD SHA CI judged, not the base, so a rebase merge of a
+# branch CI judged at an older base can land main with the ceiling one off from its
+# user rows (two same-value bumps three-way-merge clean). Detection already exists:
+# the push-to-main probes run reports it after the fact (red main), the same gap
+# class as the release-notes check (.github/workflows/probes.yml's header), and this
+# check's over-error names the fix — raise the ceiling to the actual count.
+# Prevention (a ruleset or workflow-flow change) stays deferred while that workflow
+# file is under active change traffic.
 
 NAME_RE = re.compile(
     r"\b(?:"
@@ -351,6 +362,8 @@ def render_doc(rows: dict[str, dict[str, str]], scanned: dict[str, set[str]]) ->
         "  }",
         "}",
         "```",
+        "",
+        "A `Config` cell of `user only` marks the variables a project config file cannot set — command-execution knobs, security-material knobs, path-valued and host knobs; they are set in the environment or the user config file only.",
         "",
         exception_line,
         "",

@@ -24,6 +24,8 @@ To override a config-file value, set the variable in the environment, most often
 }
 ```
 
+A `Config` cell of `user only` marks the variables a project config file cannot set — command-execution knobs, security-material knobs, path-valued and host knobs; they are set in the environment or the user config file only.
+
 Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself (for example `SYG_ALLOW_RM=1 rm -r build`), not into settings or a config file; they are listed under Command-text bypasses below. `SYG_ALLOW_LIVE_CHECKOUT` and `SYG_ALLOW_QUOTED_CMDSUB` are also read from the environment (environment only: no config file can set them), so they stay in the guards table.
 
 ## Config files (config.toml)
