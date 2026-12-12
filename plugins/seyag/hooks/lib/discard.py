@@ -12,7 +12,8 @@ result: one reason line on stdout, the first hit only.
 Excused (nothing printed):
   - the effective dir's git common dir lies under a temp root (the common dir
     decides: a linked worktree under /tmp of a repo elsewhere is not excused);
-  - the delegation step-0 heal: `reset --hard` (only that form) in a linked
+  - the delegation step-0 heal: `reset --hard` (only that form, to ANY
+    ref/commit — the conditions do not pin the reset's target) in a linked
     worktree whose branch matches `SYG_WORKTREE_BRANCH_RE` (default
     `^worktree-agent-`) and whose `git status --porcelain
     --untracked-files=all` is empty; or, when the raw command carries the
@@ -24,12 +25,18 @@ Excused (nothing printed):
     `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token — nor git's own work-tree
     re-pointers `--work-tree`/`--git-dir`/`GIT_WORK_TREE=`/`GIT_DIR=` —
     between the arm and the block's
-    `else`, or between the matching `fi` and the reset (the `else`…`fi`
-    region is not scanned: a parsed WT is non-empty, so the else branch never
-    runs) — the same conditions checked at the WT path (fail closed: a
+    `else`, or between the matching `fi` and the end of the command (the
+    `else`…`fi` region is not scanned: a parsed WT is non-empty, so the else
+    branch never runs) — and the judged reset joins the allowance: its
+    effective tree is the WT path or the payload cwd (the block verifies the
+    cwd via its gate and never navigates, so its own reset judges at the
+    payload cwd; a judged reset in any third tree — e.g. through a re-pointer
+    hidden inside a collapsed wrapper — keeps the ask) — the same conditions
+    checked at the WT path, where a failing tree condition denies and the
+    deny reason names it (fail closed: a
     non-literal value, a second distinct WT value, a different repo, a dirty
     tree, a wrong branch, any missing or altered skeleton piece, an inert
-    gate or a failing git call keeps the ask — this matches the shipped
+    gate or a failing git call — this matches the shipped
     structure, it does not simulate bash, so anything not shaped exactly like
     the shipped block asks);
   - a path-scoped `checkout <ref> -- <paths>` or `restore` whose every path
@@ -98,11 +105,11 @@ _INFO = {}  # per process: several worlds may ask for the same dir
 # refused separately where path words are read (`paths_verdict`,
 # `_single_is_path`); `!` is extglob, off by default, and history expansion is
 # off in non-interactive shells (documented boundary, not a fix target).
-# Another documented boundary: porcelain cannot see skip-worktree or
-# assume-unchanged files (`git ls-files -v` marks them), so an empty status —
-# the clean pass here and in `step0_heal` — does not cover a file whose
-# working copy holds content porcelain never reports and a checkout or
-# restore can still overwrite (documented boundary, not a fix target).
+# Porcelain cannot see skip-worktree or assume-unchanged files
+# (`git ls-files -v` marks them), so an empty status — the clean pass here
+# and in `step0_heal` — is followed by a `git ls-files -v` check: any `S` or
+# lowercase first tag denies, because the file's working copy holds content
+# porcelain never reports and a checkout or restore can still overwrite it.
 # Shared by the WT-value check (`_wt_literal`): a WT value carrying a brace or
 # tilde cannot be a literal absolute path, so refusing it there stays correct.
 _LITERAL_BAD = re.compile(r"[$`*?\[\"'{}]")
@@ -309,7 +316,7 @@ def _read_info(d):
 
 
 def _git_out(d, *args):
-    """stdout (stripped of one trailing newline) of `git -C d args`, or None on failure."""
+    """Raw stdout of `git -C d args` (callers strip or compare it themselves), or None on failure."""
     try:
         r = subprocess.run(["git", "-C", d, *args], capture_output=True, env=_git_env(), timeout=10)
     except (OSError, subprocess.SubprocessError):
@@ -341,49 +348,86 @@ def under_temp(common, session_id):
 
 
 def heal_tree_verdict(wt, wt_info):
-    """"allow" | "deny" | "ask" for the tree the step-0 WT literal names: the
-    tree conditions of the delegation step-0 heal, causes separated so the
-    caller can harden only the tree's own failures. Deny: the tree is the
+    """("allow" | "deny" | "ask", cause) for the tree the step-0 WT literal
+    names: the tree conditions of the delegation step-0 heal, the `Cause: `
+    sentence riding every deny so the caller's deny reason can name the
+    failing condition (the cause is None on allow and ask — the ask reason
+    text is unchanged). Deny: the tree is the
     main tree (realpath(common) == realpath(gitdir)), its branch is None or
-    does not match the branch regex, or its
-    `git status --porcelain --untracked-files=all` is non-empty. Ask (fail
+    does not match the branch regex (an empty branch string is a detached
+    HEAD), its `git status --porcelain --untracked-files=all` is non-empty,
+    or — when that status is empty — `git ls-files -v` shows a skip-worktree
+    or assume-unchanged file (`S` or a lowercase first tag) whose content
+    porcelain cannot report. Ask (fail
     closed to the owner, never harden a guess into a deny): the configured
     SYG_WORKTREE_BRANCH_RE fails to compile (config broken, not tree bad),
-    or the `git status` call itself fails (tree unobservable). Otherwise —
-    linked, agent-branch, clean — "allow"."""
+    or the `git status` or `git ls-files -v` call itself fails (tree
+    unobservable). Otherwise —
+    linked, agent-branch, clean, no blind-tag files — ("allow", None)."""
     _, common, gitdir = wt_info
     if os.path.realpath(common) == os.path.realpath(gitdir):
-        return "deny"
+        return "deny", "Cause: the WT tree is the main tree, not a linked worktree."
     pattern = os.environ.get("SYG_WORKTREE_BRANCH_RE") or DEFAULT_BRANCH_RE
     try:
         rx = re.compile(pattern)
     except re.error:
-        return "ask"
+        return "ask", None
     branch = _git_out(wt, "branch", "--show-current")
-    if branch is None or not rx.search(branch.strip()):
-        return "deny"
+    if branch is None:
+        return "deny", "Cause: the branch of the WT tree could not be read."
+    branch = branch.strip()
+    if not rx.search(branch):
+        if branch == "":
+            return (
+                "deny",
+                "Cause: the WT tree is on a detached HEAD, and no branch matches SYG_WORKTREE_BRANCH_RE.",
+            )
+        return (
+            "deny",
+            "Cause: the WT tree's branch '%s' does not match SYG_WORKTREE_BRANCH_RE." % branch,
+        )
     status = _git_out(wt, "status", "--porcelain", "--untracked-files=all")
     if status is None:
-        return "ask"
-    return "deny" if status != "" else "allow"
+        return "ask", None
+    if status != "":
+        return (
+            "deny",
+            "Cause: the WT tree is dirty (git status --porcelain --untracked-files=all is non-empty).",
+        )
+    blind = _git_out(wt, "ls-files", "-v")
+    if blind is None:
+        return "ask", None
+    if any(
+        line[:1] == "S" or line[:1].islower() for line in blind.splitlines()
+    ):
+        return (
+            "deny",
+            "Cause: the WT tree holds skip-worktree or assume-unchanged files its status cannot report.",
+        )
+    return "allow", None
 
 
 def step0_heal(form, eff_dir, info):
     """True for a `reset --hard` in a clean linked worktree on an agent branch."""
-    return form == "reset-hard" and heal_tree_verdict(eff_dir, info) == "allow"
+    return form == "reset-hard" and heal_tree_verdict(eff_dir, info)[0] == "allow"
 
 
 def _wt_literal(raw):
     """The literal absolute path of the skill's `WT=<path>` step-0 assignment in
     the raw command text, or None when there is none (or refuse the allowance:
     an unterminated quote, a double-quoted value, more than one distinct WT
-    value, a relative path, or a non-literal value)."""
+    value, a relative path, a non-literal value, or a non-separator character
+    welded to the close quote — bash binds the quoted piece and the suffix
+    into ONE word, so `WT='/a'x` names `/ax`, a value the guard never read)."""
     vals = set()
     for m in re.finditer(r"(?:^|[\s;&|()])WT=(.*)", raw):
         v = m.group(1)
         if v.startswith("'"):
             end = v.find("'", 1)
             if end <= 0:
+                return None
+            rest_after = v[end + 1:]
+            if rest_after and rest_after[0] not in " \t\n;&|()<>":
                 return None
             vals.add(v[1:end])
         elif v.startswith('"'):
@@ -421,7 +465,9 @@ def _step0_structure_matches(raw):
     git's own work-tree re-pointers `--work-tree`/`--git-dir`/
     `GIT_WORK_TREE=`/`GIT_DIR=`) between
     the arm and it (span A), a matching `fi`, and no such token between the
-    `fi` and the reset (span B), with the gate before that reset. The reset
+    `fi` and the END of the command (span B runs to the end of the view: a
+    literal re-pointer anywhere after the block refuses the allowance), with
+    the gate before that reset. The reset
     position anchor is the FIRST adjacent-spelled `reset --hard` in the view
     — the shipped block spells its own that way, so the anchor is the
     block's; how many reset forms the whole command may carry is a separate,
@@ -465,7 +511,7 @@ def _step0_structure_matches(raw):
     fi = _STEP0_FI_KW.search(view, els.end())
     if fi is None or fi.start() >= reset.start():
         return False
-    return _step0_span_clean(view, fi.end(), reset.start())
+    return _step0_span_clean(view, fi.end(), len(view))
 
 
 def _scan_reset_hard(text):
@@ -533,8 +579,9 @@ def _reset_hard_form_count(raw):
     return _scan_reset_hard(raw)
 
 
-def wt_literal_verdict(raw, form, info):
-    """"allow" | "ask" | "deny" for the raw command against the delegation
+def wt_literal_verdict(raw, form, info, payload_cwd=""):
+    """"allow" | "ask" | "deny" paired with a `Cause: ` sentence on every deny
+    (None otherwise) for the raw command against the delegation
     skill's shipped step-0 block. "allow" when the raw text carries the
     literal `WT=<abs path>` assignment naming a clean linked worktree on an
     agent branch of the repo being judged, AND the quote-stripped text carries
@@ -542,32 +589,46 @@ def wt_literal_verdict(raw, form, info):
     --hard: the `if [ -n "$WT" ]; then` header (value-checked `$WT`), the
     WT_REAL binding (cd argument the quoted `$WT` variable), the identity
     gate with its `|| { echo …; exit 1; }` abort arm, and clean spans between
-    the arm, the `else`, the matching `fi` and that reset — so the gate's
-    failure aborts, nothing re-points the cwd or re-binds WT_REAL between the
-    gate and the reset — and a full judgment walk of the raw text reaches
+    the arm, the `else`, the matching `fi` and the END of the command — so the
+    gate's failure aborts, nothing re-points the cwd or re-binds WT_REAL
+    between the gate and the reset or anywhere after the block — and a full
+    judgment walk of the raw text reaches
     EXACTLY ONE `reset-hard` form, the block's own: the walker judges any
     spelling whose flags hold `--hard` (`reset -q --hard`, `reset HEAD
     --hard`) and recurses into quoted wrappers (`bash -c`, `eval`), so a
-    second reset of any shape, in any tree, keeps the ask. "deny" when the
+    second reset of any shape, in any tree, keeps the ask — and the judged
+    reset joins the allowance: its toplevel is the parsed WT path or the
+    payload cwd (`payload_cwd`; the block verifies the cwd via its gate and
+    never navigates, so its own reset judges at the payload cwd, while a
+    judged reset in any third tree — e.g. reached through a re-pointer hidden
+    inside a collapsed wrapper — keeps the ask). "deny" when the
     block shape holds but the tree the WT names fails a tree condition
-    (`heal_tree_verdict`: unresolvable as a repo, not linked, dirty, or a
-    branch not matching). Anything else keeps "ask": this matches the shipped
-    structure, it does not simulate bash."""
+    (`heal_tree_verdict`: unresolvable as a repo, not linked, dirty,
+    blind-tagged, or a branch not matching) — the paired cause names the
+    failing condition. Anything else keeps ("ask", None): this matches the
+    shipped structure, it does not simulate bash."""
     if form != "reset-hard" or not raw:
-        return "ask"
+        return "ask", None
     wt = _wt_literal(raw)
     if wt is None:
-        return "ask"
+        return "ask", None
     if not _step0_structure_matches(raw):
-        return "ask"
+        return "ask", None
     wt_info = git_info(wt)
     if wt_info is None:
-        return "deny"
+        return "deny", "Cause: the WT path does not resolve to a git repository."
     if os.path.realpath(wt_info[1]) != os.path.realpath(info[1]):
-        return "deny"
+        return "deny", "Cause: the WT tree belongs to a different repository."
+    if os.path.realpath(info[0]) != os.path.realpath(wt) and os.path.realpath(
+        info[0]
+    ) != os.path.realpath(payload_cwd):
+        return "ask", None
+    verdict, cause = heal_tree_verdict(wt, wt_info)
+    if verdict == "deny":
+        return "deny", cause
     if _reset_hard_form_count(raw) != 1:
-        return "ask"
-    return heal_tree_verdict(wt, wt_info)
+        return "ask", None
+    return verdict, None
 
 
 def _paths_of(form, rest):
@@ -639,7 +700,11 @@ def paths_verdict(eff_dir, rest, form):
     when the form has no literal path words to check (`_paths_of` None), any
     path word is non-literal, or the git call fails (fail closed to the
     owner's judgment). "dirty" when the literal paths hold any porcelain
-    content (staged, unstaged, untracked or — for a ref source — ignored).
+    content (staged, unstaged, untracked or — for a ref source — ignored),
+    or — when the porcelain status is EMPTY — when `git ls-files -v` shows a
+    skip-worktree or assume-unchanged file under them (tag `S` or a lowercase
+    first letter): porcelain cannot report such a file's working-copy
+    content, and the checkout or restore would overwrite it unasked.
     Config-independent: `--untracked-files=all` so `status.showUntrackedFiles=no`
     cannot hide untracked files, plus `--ignored=matching` when the source is
     a ref other than HEAD or the index — such a ref can overwrite an ignored
@@ -656,6 +721,12 @@ def paths_verdict(eff_dir, rest, form):
     status = _git_out(eff_dir, *args, "--", *paths)
     if status is None:
         return "opaque"
+    if status == "":
+        blind = _git_out(eff_dir, "ls-files", "-v", "--", *paths)
+        if blind is None:
+            return "opaque"
+        if any(line[:1] == "S" or line[:1].islower() for line in blind.splitlines()):
+            return "dirty"
     return "clean" if status == "" else "dirty"
 
 
@@ -714,7 +785,7 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw=""):
         return None
     if step0_heal(form, eff_dir, info):
         return None
-    wt_v = wt_literal_verdict(raw, form, info)
+    wt_v, wt_cause = wt_literal_verdict(raw, form, info, payload_cwd)
     if wt_v == "allow":
         return None
     pv = paths_verdict(eff_dir, rest, form)
@@ -723,14 +794,17 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw=""):
     words = " ".join(["git"] + args)
     if len(words) > LABEL_MAX:
         words = words[:LABEL_MAX]
-    reason = (
-        f"DISCARD GUARD — '{words}' can discard uncommitted work or move a branch in {info[0]}. "
-        "Ask the owner before git reset/restore/clean/checkout of paths. "
-        "If the owner already said yes, approve the prompt. "
+    sentences = [
+        f"DISCARD GUARD — '{words}' can discard uncommitted work or move a branch in {info[0]}.",
+        "Ask the owner before git reset/restore/clean/checkout of paths.",
+        "If the owner already said yes, approve the prompt.",
         "Unstage-only (restore --staged) and reset --soft/--mixed pass; "
-        "so do temp-dir fixture repos and the delegation step-0 heal. "
-        "Off switch: SYG_DISABLE=discard."
-    )
+        "so do temp-dir fixture repos and the delegation step-0 heal.",
+    ]
+    if wt_v == "deny" and wt_cause:
+        sentences.append(wt_cause)
+    sentences.append("Off switch: SYG_DISABLE=discard.")
+    reason = " ".join(sentences)
     if wt_v == "deny":
         return ("deny", reason)
     if pv == "dirty":

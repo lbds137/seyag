@@ -37,8 +37,9 @@
 #     scratchpad); the common dir decides, so a linked worktree under /tmp of a
 #     repo elsewhere is NOT excused. Test seam: env SYG_DISCARD_TEMP_ROOTS_OVERRIDE
 #     (newline-separated roots replacing the list; empty means none);
-#   - the delegation step-0 heal: `reset --hard` (only that form) in a linked
-#     worktree whose branch matches the extended regex SYG_WORKTREE_BRANCH_RE
+#   - the delegation step-0 heal: `reset --hard` (only that form, to ANY
+#     ref/commit — the heal's conditions do not pin the reset's target) in a
+#     linked worktree whose branch matches the extended regex SYG_WORKTREE_BRANCH_RE
 #     (default `^worktree-agent-`; an invalid regex matches nothing) and whose
 #     `git status --porcelain --untracked-files=all` is empty at hook time.
 #     The delegation skill's shipped step-0 block — the literal
@@ -55,10 +56,15 @@
 #     re-pointers `--work-tree`, `--git-dir`, `GIT_WORK_TREE=`, `GIT_DIR=`
 #     (global options must precede the subcommand, and `parse_git` resolves
 #     only `-C`) — between the arm and the block's
-#     `else` or between the matching `fi` and the reset (the `else`…`fi`
-#     region is not scanned: the parsed WT is non-empty and the value-checked
-#     header proves `[ -n "$WT" ]` is the tested condition, so the else
-#     branch never runs) — and a full judgment walk of the raw text reaches
+#     `else` or between the matching `fi` and the end of the command (the
+#     `else`…`fi` region is not scanned: the parsed WT is non-empty and the
+#     value-checked header proves `[ -n "$WT" ]` is the tested condition, so
+#     the else branch never runs) — and the judged reset joins the allowance:
+#     its effective tree is the WT path or the payload cwd (the block
+#     verifies the cwd via its gate and never navigates, so its own reset
+#     judges at the payload cwd; a judged reset in any other tree — e.g.
+#     through a re-pointer hidden inside a collapsed wrapper — keeps the
+#     ask) — and a full judgment walk of the raw text reaches
 #     exactly one `reset-hard` form, the block's own — any spelling whose
 #     flags hold `--hard` (`reset -q --hard`, `reset HEAD --hard`) and a
 #     reset inside a quoted wrapper (`bash -c`, `eval`) all count, so a
@@ -72,16 +78,18 @@
 #     other missing or altered skeleton piece keeps the ask. Also fail
 #     closed: a non-literal or relative WT value, a second distinct WT
 #     value, a non-matching tree, a dirty tree, a wrong branch or a failing
-#     git call;
+#     git call — a failing tree condition denies, and the deny reason names
+#     the failing condition (`Cause: …` sentence before the off switch);
 #   - a path-scoped `checkout <ref> -- <paths>` or `restore` whose every path
 #     word is a literal — no `$`, backtick, quote, glob char (`*`, `?`, `[`),
 #     brace (`{`/`}` anywhere: bash expands `{a,b}` and the unexpanded word
 #     matches no pathspec) and no leading `~` (tilde expands at word start;
 #     `!` extglob is off by default and history expansion is off in
 #     non-interactive shells: documented boundary; and porcelain cannot see
-#     skip-worktree or assume-unchanged files (`git ls-files -v` marks them),
-#     so the clean pass below does not cover a working copy whose content
-#     porcelain never reports — documented boundary, not checked) — and whose
+#     skip-worktree or assume-unchanged files (`git ls-files -v` marks
+#     them), so an empty status is followed by a `git ls-files -v` check
+#     over the named paths and any such file denies — the checkout would
+#     overwrite content porcelain never reports) — and whose
 #     `git status --porcelain --untracked-files=all` — plus
 #     `--ignored=matching` when the source is a ref other than HEAD or the
 #     index, which can overwrite an ignored worktree file plain porcelain
@@ -111,6 +119,22 @@
 #     checkouts; its block outranks this ask/deny.
 #   - The prefilter matches raw words (`reset`, `restore`, `clean`, `checkout`,
 #     `switch`), so a word split by quoting (`re""set`) skips the judge.
+#   - `git worktree remove -f` (and `worktree remove` generally) is not judged —
+#     the prefilter words are reset/restore/clean/checkout/switch; removing a
+#     worktree discards its uncommitted changes unasked.
+#   - `rm` of tracked files is not judged here (recursive-rm-guard covers the
+#     recursive family; a plain `rm -f <tracked>` discards the working copy
+#     unasked).
+#   - `checkout -m` without a pathspec passes (not in the judged flag set).
+#   - `--work-tree`/`--git-dir`/`GIT_WORK_TREE=`/`GIT_DIR=` re-pointers on the
+#     judged command are not followed by the dir resolution (only `-C` is), so
+#     the clean passes judge the payload-side repo, not the re-pointed tree —
+#     inside the step-0 skeleton they refuse the allowance (span-bad tokens),
+#     elsewhere they are a documented bound.
+#   - a re-pointer hidden inside a quoted wrapper (an inner `cd`, `-C`, or
+#     `GIT_DIR=` assignment the walk judges at the wrapper's base) is not
+#     followed by the join check; the allowance validates the WT and
+#     payload-cwd trees only.
 #
 # FAIL-OPEN:
 #   Malformed JSON, a non-Bash tool, no command, missing jq/python3/git, or any
