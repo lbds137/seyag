@@ -45,20 +45,23 @@ assert "~z-ai/glm-flash-latest" in o, "bare alias key missing"
 assert "glm-5.3-flash[1m]" in o, "bracket-suffix key missing"
 assert "google/gemini-3.1-flash-lite" in o, "gemini-lite key missing"
 # corrected rates (the table's current OR values) pinned
-assert o["~z-ai/glm-flash-latest"]["output"] == 0.083071, "alias output not the live rate"
-assert o["~z-ai/glm-flash-latest:nitro"]["output"] == 0.083071, "nitro output not the live rate"
-assert o["z-ai/glm-5.3"]["output"] == 6.00, "glm-5.3 output not the live rate"
+assert o["~z-ai/glm-flash-latest"]["output"] == 0.0784, "alias output not the live rate"
+assert o["~z-ai/glm-flash-latest:nitro"]["output"] == 0.0784, "nitro output not the live rate"
+assert o["z-ai/glm-5.3"]["output"] == 1.4, "glm-5.3 output not the live rate"
 assert o["glm-5.4[1m]"]["output"] == 4.40, "glm-5.4 output rate"
 assert o["z-ai/glm-5.4"]["output"] == 4.40, "OR glm-5.4 output rate"
 assert o["z-ai/glm-5.4"]["cacheWrite"] == 1.40, "OR glm-5.4 cacheWrite prompt-rate assumption"
-assert o["~z-ai/glm-latest"]["output"] == 6.00, "glm-latest output not the live rate"
-assert o["~openai/gpt-astra-latest"]["cacheWrite"] == 12.5, "astra cacheWrite"
+assert o["~z-ai/glm-latest"]["output"] == 4.0, "glm-latest output not the live rate"
+assert o["~openai/gpt-astra-latest"]["cacheWrite"] == 10, "astra cacheWrite"
 assert o["~openai/gpt-sol-latest"]["cacheWrite"] == 2.5, "sol cacheWrite"
 assert o["~openai/gpt-luna-latest"]["cacheWrite"] == 0.125, "luna cacheWrite"
 assert o["~google/gemini-pro-latest"]["cacheWrite"] == 0.375, "gemini-pro cacheWrite"
-assert o["~google/gemini-flash-latest"]["cacheWrite"] == 0.0416666666666667, "gemini-flash cacheWrite"
+assert o["~google/gemini-flash-latest"]["cacheWrite"] == 0.0833333333333333, "gemini-flash cacheWrite"
 assert o["google/gemini-3.1-flash-lite"]["cacheWrite"] == 0.0833333333333333, "gemini-lite cacheWrite"
-assert o["~anthropic/claude-fable-latest"]["cacheWrite"] == 12.5, "anthropic alias cacheWrite changed"
+assert o["~anthropic/claude-fable-latest"] == {"input": 8, "output": 40, "cacheRead": 0.2, "cacheWrite": 10}, "anthropic alias row not the synced rates"
+assert o["z-ai/glm-5.3"] == {"input": 0.0697, "output": 1.4, "cacheRead": 0.0689, "cacheWrite": 0.0697}, "glm-5.3 row not the synced OR rates (cacheWrite = prompt-rate assumption)"
+assert o["~z-ai/glm-flash-latest"] == {"input": 0.0356, "output": 0.0784, "cacheRead": 0.03, "cacheWrite": 0.0356}, "glm-flash alias row not the synced OR rates (cacheWrite = prompt-rate assumption)"
+assert o["~z-ai/glm-latest"] == {"input": 1.2, "output": 4.0, "cacheRead": 0.22, "cacheWrite": 1.2}, "glm-latest alias row not the synced OR rates (cacheWrite = prompt-rate assumption)"
 PY
 then ok "--emit: 38 rows, four fields each in range, positive-control keys + corrected rates"
 else bad "--emit: candidate shape"; fi
@@ -87,7 +90,7 @@ then ok "--json: table + or_keys + long, 38 rows, 19 OR keys"; else bad "--json:
     and ((.long | keys) - (.table | keys)) == [] and .table["claude-sonnet-5-5"].cacheRead == 0.1' >/dev/null \
   && ok "--json: claude-haiku-5-5 long card (>100k: 0.5 / 2.5 / 0.05 / 0.625), every long key in table, claude-sonnet-5-5 cacheRead 0.1" \
   || bad "--json: long cards / sonnet cacheRead"
-"$PT" --json | jq -e '.table["google/gemini-3.8-flash"].input == 0.75 and .table["google/gemini-3.1-pro-preview"] == {input:2,output:12,cacheRead:0.2,cacheWrite:0.375}
+"$PT" --json | jq -e '.table["google/gemini-3.8-flash"].input == 0.825 and .table["google/gemini-3.1-pro-preview"] == {input:2,output:12,cacheRead:0.2,cacheWrite:0.375}
     and (.or_keys | index("google/gemini-3.8-flash")) != null and (.or_keys | index("google/gemini-3.1-pro-preview")) != null' >/dev/null \
   && ok "--json: gemini-3.8-flash and gemini-3.1-pro-preview priced and OR-checked" || bad "--json: new gemini rows"
 "$PT" --json | jq -e '.table["claude-fable-5-2"] == {input:8,output:40,cacheRead:0.2,cacheWrite:10}' >/dev/null \
@@ -152,6 +155,7 @@ printf '%s\n' \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"anthropic/claude-haiku-5.5\"},\"timestamp\":\"$recent\"}" \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"anthropic/claude-fable-5.2[1m]\"},\"timestamp\":\"$recent\"}" \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"anthropic/claude-opus-5.5-20261101\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5.5\"},\"timestamp\":\"$recent\"}" \
   > "$T/proj/main.jsonl"
 printf '%s\n' \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"brand-new-model\"},\"timestamp\":\"$recent\"}" \
@@ -195,9 +199,9 @@ grep -q 'z-ai/glm-5.3-flash-20260826' <<<"$aout" && ok "--audit: OR permaslug fl
 grep -E 'uncovered: (glm-5\.3-flash|z-ai/glm-5\.3-flash|glm-5\.3-flash\[1m\]|~z-ai/glm-flash-latest:nitro)( |$)' <<<"$aout" \
   && bad "--audit: covered id flagged: $aout" \
   || ok "--audit: covered ids (bare, slug, [1m], nitro alias) not flagged"
-grep -E 'uncovered: (claude-fable-5-2|anthropic/claude-haiku-5\.5|anthropic/claude-fable-5\.2\[1m\]|anthropic/claude-opus-5\.5-20261101)( |$)' <<<"$aout" \
+grep -E 'uncovered: (claude-fable-5-2|claude-opus-5\.5|anthropic/claude-haiku-5\.5|anthropic/claude-fable-5\.2\[1m\]|anthropic/claude-opus-5\.5-20261101)( |$)' <<<"$aout" \
   && bad "--audit: covered claude-fable-5-2 or anthropic/claude-* dotted id flagged: $aout" \
-  || ok "--audit: claude-fable-5-2 and anthropic/claude-* dotted ids (bare, [1m], dated) not flagged"
+  || ok "--audit: claude-fable-5-2, bare-dotted claude-opus-5.5 and anthropic/claude-* dotted ids (bare, [1m], dated) not flagged"
 grep -qF 'uncovered: anthropic/claude-unknown-9.9 ' <<<"$aout" \
   && ok "--audit: unknown anthropic/claude-* id flagged" \
   || bad "--audit: unknown anthropic/claude-* id not flagged: $aout"
@@ -231,21 +235,21 @@ fi
 
 # --sync: fixture OR models JSON. z-ai/glm-5.3-flash output drifts (9.99);
 # ~openai/gpt-luna-latest cacheWrite drifts (0.125 -> 0.225); ~z-ai alias rows
-# carry the live 0.000000083071 completion (no drift); :nitro absent from the
+# carry the live 0.0000000784 completion (no drift); :nitro absent from the
 # feed and resolved via its bare alias; the z-ai rows publish no cache-write
 # field (their cacheWrite is never checked).
 models="$T/models.json"
 python3 - "$models" <<'PY'
 import json, sys
 rows = [
-    ("z-ai/glm-5.3-flash", "0.00000015", "0.00000999", "0.00000003", None),
-    ("z-ai/glm-5.3", "0.00000005", "0.000006", "0.000000049", None),
-    ("~z-ai/glm-flash-latest", "0.000000032", "0.000000083071", "0.00000001", None),
-    ("~z-ai/glm-latest", "0.00000005", "0.000006", "0.000000049", None),
-    ("~anthropic/claude-fable-latest", "0.00001", "0.00005", "0.00000025", "0.0000125"),
+    ("z-ai/glm-5.3-flash", "0.000000074", "0.00000999", "0.00000002", None),
+    ("z-ai/glm-5.3", "0.0000000697", "0.0000014", "0.0000000689", None),
+    ("~z-ai/glm-flash-latest", "0.0000000356", "0.0000000784", "0.00000003", None),
+    ("~z-ai/glm-latest", "0.0000012", "0.000004", "0.00000022", None),
+    ("~anthropic/claude-fable-latest", "0.000008", "0.00004", "0.0000002", "0.00001"),
     ("~openai/gpt-sol-latest", "0.000002", "0.00001", "0.0000001", "0.0000025"),
     ("~openai/gpt-luna-latest", "0.0000001", "0.0000005", "0.00000001", "0.000000225"),
-    ("~google/gemini-flash-latest", "0.00000075", "0.00000375", "0.000000075", "0.0000000416666666666667"),
+    ("~google/gemini-flash-latest", "0.0000015", "0.0000075", "0.000000075", "0.0000000833333333333333"),
     ("google/gemini-3.1-flash-lite", "0.00000025", "0.0000015", "0.000000025", "0.0000000833333333333333"),
 ]
 out = []
@@ -259,7 +263,7 @@ PY
 before=$(find "$T" -type f | sort)
 sout=$(PRICE_TABLE_MODELS_URL="file://$models" "$PT" --sync 2>&1); rc=$?
 if [ "$rc" = 0 ]; then ok "--sync: exit 0"; else bad "--sync: exit $rc: $sout"; fi
-grep -q 'z-ai/glm-5.3-flash output: table 0.5 -> live 9.99' <<<"$sout" \
+grep -q 'z-ai/glm-5.3-flash output: table 0.24 -> live 9.99' <<<"$sout" \
   && ok "--sync: prompt-rate drift reported with table vs live" || bad "--sync: output drift report wrong: $sout"
 grep -q '~openai/gpt-luna-latest cacheWrite: table 0.125 -> live 0.225' <<<"$sout" \
   && ok "--sync: cacheWrite drift checked and reported" || bad "--sync: cacheWrite drift missing: $sout"
@@ -276,8 +280,8 @@ out = subprocess.run([pt, "--sync"], capture_output=True, text=True, env=env).st
 c = json.loads(out[out.index("{"):])["modelPricing"]["overrides"]
 assert abs(c["z-ai/glm-5.3-flash"]["output"] - 9.99) < 1e-9, "output drift not in candidate"
 assert abs(c["~openai/gpt-luna-latest"]["cacheWrite"] - 0.225) < 1e-9, "cacheWrite drift not in candidate"
-assert c["z-ai/glm-5.3-flash"]["cacheWrite"] == 0.15, "sync touched unpublished cacheWrite"
-assert c["~z-ai/glm-flash-latest"]["output"] == 0.083071, "non-drift row changed"
+assert c["z-ai/glm-5.3-flash"]["cacheWrite"] == 0.074, "sync touched unpublished cacheWrite"
+assert c["~z-ai/glm-flash-latest"]["output"] == 0.0784, "non-drift row changed"
 PY
 then ok "--sync: updated candidate has the drifts, untouched rows and unpublished cacheWrite intact"
 else bad "--sync: updated candidate wrong"; fi
