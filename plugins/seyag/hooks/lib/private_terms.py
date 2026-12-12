@@ -858,7 +858,7 @@ def _command_home_spans(tokens, home):
         return []
     prog = prog_tok.text
     out = []
-    if prog == "cd":
+    if prog in ("cd", "pushd"):
         j = i + 1
         while j < n:
             t = tokens[j]
@@ -869,6 +869,9 @@ def _command_home_spans(tokens, home):
                 j += 1
                 break
             if len(w) > 1 and w[0] == "-" and all(c in "LPe@" for c in w[1:]):
+                j += 1
+                continue
+            if prog == "pushd" and w == "-n":
                 j += 1
                 continue
             break
@@ -911,8 +914,9 @@ def _command_home_spans(tokens, home):
 
 def scrub_home_path_wrappers(cmd, home=None):
     """Replace the exact `$HOME` prefix (at a path boundary) inside the
-    directory argument of command-position `cd` and global `git -C` wrappers
-    with `~`, leaving the rest of the path and every other token intact.
+    directory argument of command-position `cd`/`pushd` and global `git -C`
+    wrappers with `~`, leaving the rest of the path and every other token
+    intact.
 
     Quote-aware, comment-aware, and heredoc-body-aware: never scrubs inside
     quotes, heredoc bodies, comments, `$(...)`/backtick substitutions, `VAR=`
@@ -922,11 +926,9 @@ def scrub_home_path_wrappers(cmd, home=None):
     nesting (`RecursionError`), or when `home` is not an absolute path with at
     least two `/` characters.
 
-    Kept self-contained here (rather than importing `shell_quotes`/`shell_state`)
-    because `git-hooks/pre-push` imports `private_terms` standalone, and in-place
-    `~` substitution requires exact character spans in the raw command string so
-    the rest of `cmd` stays byte-for-byte intact for regex matching and masked
-    context lines."""
+    In-place `~` substitution requires exact character spans in the raw
+    command string so the rest of `cmd` stays byte-for-byte intact for regex
+    matching and masked context lines."""
     if home is None:
         home = os.environ.get("HOME", "")
     home = home.rstrip("/")
