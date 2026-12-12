@@ -37,3 +37,6 @@ Round history for the fresh worker: rounds 1-5 each fixed 1 medium + 1-2 low (ve
 - [ ] #4 An empty repo basename (`--repo /`) is a config error, with a probe row
 - [ ] #5 The fixes ship as PR #678 round 7 from a fresh seyag:implementer context (not a resume), through the standard driver flow: full-diff read, gates, recorded green cloud run, push, re-arm
 <!-- AC:END -->
+
+## Progress
+- 2026-12-12 (seyag): claim re-confirmed active; this task queues as the next unit immediately after TASK-409's close (the 12-12 folds #1-#7 are done, all parked on the same push gate). Blocker correction for AC#5: the description's resume trigger ("deck-gate go") predates the 2026-12-02 ruling — the binding gate is the cloud-test route (the recorded green cloud run on the exact pushed tree; suites never run locally, and the flag route is a classifier denial that stands), currently down per DP TASK-761. Resume = route restored, or the owner pre-auths a substitute.
