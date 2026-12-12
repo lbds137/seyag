@@ -85,6 +85,26 @@ fixture_extra() {
 }
 run() { HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" "$@"; }
 
+# normalize_spans: collapse the two now-derived spans the bin renders
+# ("in <N>h <M>m" and "in <N>d <H>h", plugins/seyag/bin/claude-usage:541/:735/:741)
+# to a stable token, so two renders taken across a minute boundary still
+# compare equal (TASK-405 flake 1). Everything else compares byte-exact.
+normalize_spans() {
+    sed -E -e 's/in [0-9]+h [0-9]+m/in SPAN/g' -e 's/in [0-9]+d [0-9]+h/in SPAN/g'
+}
+
+# normalize_spans self-tests (TASK-405): pin the helper against silent regex rot. Placed here,
+# before S3, so a helper regression reddens before the mode-equivalence rows that depend on it.
+t=$(printf 'x (resets 03:00, in 1h 59m) y (resets Mon Jan 7 00:00, in 26543d 4h) z' | normalize_spans)
+u=$(printf 'x (resets 03:00, in 2h 3m) y (resets Mon Jan 7 00:00, in 26544d 5h) z' | normalize_spans)
+[ "$t" = 'x (resets 03:00, in SPAN) y (resets Mon Jan 7 00:00, in SPAN) z' ] && [ "$t" = "$u" ] \
+    && ok "normalize_spans strips the two ticking span forms (TASK-405)" \
+    || bad "normalize_spans strips the two ticking span forms (TASK-405): got [$t] / [$u]"
+t=$(printf 'claude-usage: 5h 10%% (resets 03:00) week 50%% in 2026-12-11T19:00Z, in the end' | normalize_spans)
+[ "$t" = 'claude-usage: 5h 10% (resets 03:00) week 50% in 2026-12-11T19:00Z, in the end' ] \
+    && ok "normalize_spans passes span-free text through unchanged (TASK-405)" \
+    || bad "normalize_spans passes span-free text through unchanged (TASK-405): got [$t]"
+
 fixture 10 50 0
 out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=anthropic meter=5h 5h=10%<90% week=50%<75% source=api" ] \
@@ -2458,17 +2478,19 @@ bare_b=$(run 2>"$tmp/err")
 for fx in "10 50 0" "40 61 20"; do
     # shellcheck disable=SC2086 # word-splitting the fixture args is the point
     fixture $fx
-    bare=$(run 2>/dev/null); bare_rc=$?
+    bare_raw=$(run 2>/dev/null); bare_rc=$?
+    bare=$(printf '%s\n' "$bare_raw" | normalize_spans)
     for sw in unset 0 true 2; do
         if [ "$sw" = unset ]; then
-            got=$(run --session-start 2>/dev/null); got_rc=$?
+            got_raw=$(run --session-start 2>/dev/null); got_rc=$?
         else
-            got=$(SYG_STABLE_PROMPT=$sw run --session-start 2>/dev/null); got_rc=$?
+            got_raw=$(SYG_STABLE_PROMPT=$sw run --session-start 2>/dev/null); got_rc=$?
         fi
-        if [ "$got" = "$bare" ] && [ "$got_rc" = "$bare_rc" ] && [ "$got" != "$ss_line" ]; then
+        got=$(printf '%s\n' "$got_raw" | normalize_spans)
+        if [ "$got" = "$bare" ] && [ "$got_rc" = "$bare_rc" ] && [ "$got_raw" != "$ss_line" ]; then
             ok "--session-start with SYG_STABLE_PROMPT=$sw (fixture $fx): equals bare mode"
         else
-            bad "--session-start vs bare (S3, SYG_STABLE_PROMPT=$sw, fixture $fx): bare=[$bare]/$bare_rc got=[$got]/$got_rc"
+            bad "--session-start vs bare (S3, SYG_STABLE_PROMPT=$sw, fixture $fx): bare=[$bare_raw]/$bare_rc got=[$got_raw]/$got_rc"
         fi
     done
 done
@@ -2490,7 +2512,7 @@ done
 # S4: every other mode ignores the switch; bare mode still prints the live line.
 fixture 10 50 0
 out=$(SYG_STABLE_PROMPT=1 run 2>/dev/null); rc=$?
-[ "$rc" = 0 ] && [ "$out" = "$bare_a" ] && [ "$out" != "$ss_line" ] \
+[ "$rc" = 0 ] && [ "$(printf '%s\n' "$out" | normalize_spans)" = "$(printf '%s\n' "$bare_a" | normalize_spans)" ] && [ "$out" != "$ss_line" ] \
     && ok "bare mode with SYG_STABLE_PROMPT=1 still prints the live line" \
     || bad "bare mode ignores the switch (S4): rc=$rc out=[$out] want=[$bare_a]"
 SYG_STABLE_PROMPT=1 run --ok 90 2>/dev/null; rc=$?

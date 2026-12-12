@@ -429,8 +429,10 @@ run "superseded zero-job failure ignored, releases" 0 \
 # --- 7n. a run stuck queued with no jobs warns once per run, keeps waiting ---
 STUCK_QUEUED='{"id":20,"name":"CodeQL","status":"queued","conclusion":null,"run_attempt":1,"created_at":"2020-01-01T00:00:00Z"}'
 D=$(seq_dir stuck-queued "[$DONE_CI,$STUCK_QUEUED]")
+# MAX_S=5, not 1: the row asserts the warning fired once ACROSS SEVERAL polls (TASK-405 flake 2);
+# under load a single 0.05s poll can land before a 1s deadline, so use the timeout rows' ceiling.
 run "stuck queued run warns, gate keeps waiting to timeout" 1 \
-  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=5 \
   FAKE_GH_JOBS_TOTAL=0
 [[ "$OUT" == *"CI_GATE_TIMEOUT"* && "$OUT" != *"CI_COMPLETE"* ]] \
   && pass "stuck queued: still waits, times out" \
@@ -453,8 +455,10 @@ run "freshly queued run does not warn" 1 \
 QUEUED_WITH_JOBS='{"id":22,"name":"CodeQL","status":"queued","conclusion":null,"run_attempt":1,"created_at":"2020-01-01T00:00:00Z"}'
 JL="$WORK/queued-with-jobs.jobs.log"; : > "$JL"
 D=$(seq_dir queued-with-jobs "[$DONE_CI,$QUEUED_WITH_JOBS]")
+# MAX_S=5, not 1: the row asserts several polls happened (TASK-405 flake 2); under load one
+# 0.05s poll can land before a 1s deadline, so give the ceiling the timeout rows' headroom.
 run "long-queued run with jobs: no warning, waits to timeout" 1 \
-  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=5 \
   FAKE_GH_JOBS_TOTAL=1 FAKE_GH_JOBS_LOG="$JL"
 N_LOOKUPS=$(wc -l < "$JL")
 [[ "$OUT" != *"queued for"* ]] && [ "$N_LOOKUPS" = "1" ] && [ "$(cat "$D/.count")" -gt 1 ] \
