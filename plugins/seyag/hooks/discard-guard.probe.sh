@@ -34,6 +34,10 @@ WT_PLAIN="$TMP/wt-plain"
 NOGIT="$TMP/nogit"
 REPO2="$TMP/repo2"
 WT2="$TMP/wt2"
+WTA="$TMP/wta"
+WTAX="$TMP/wtax"
+WT_BLIND="$TMP/wt-blind"
+WT_DETACHED="$TMP/wt-detached"
 
 mkdir -p "$REPO" "$NOGIT" "$REPO2"
 git -C "$REPO" init -q -b main >/dev/null 2>&1 || { git -C "$REPO" init -q; git -C "$REPO" symbolic-ref HEAD refs/heads/main; }
@@ -48,7 +52,10 @@ git -C "$REPO" add f d e
 # HEAD@{1} and @{-1} to resolve, so HEAD needs reflog history and a previous
 # branch. The new file keeps `f` at "base" for the fixtures-untouched check.
 echo second > "$REPO/second"
-git -C "$REPO" add second
+# R35's blind-tag files ride this commit so HEAD's commit count below stays 2
+echo skbase > "$REPO/sk"
+echo sk2base > "$REPO/sk2"
+git -C "$REPO" add second sk sk2
 "${GIT[@]}" -C "$REPO" commit -q -m second
 git -C "$REPO" checkout -q -b tmpreflog
 git -C "$REPO" checkout -q main
@@ -71,6 +78,27 @@ echo two > "$REPO2/f"
 git -C "$REPO2" add f
 "${GIT[@]}" -C "$REPO2" commit -q -m init2
 "${GIT[@]}" -C "$REPO2" worktree add -q -b worktree-agent-r3 "$WT2" >/dev/null 2>&1
+# carried-lows fixtures: a clean/dirty agent pair for the trailing-quote row
+# (R33), a blind agent worktree (R36) and a detached one (R37)
+"${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-clean "$WTA" >/dev/null 2>&1
+"${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-dirtyx "$WTAX" >/dev/null 2>&1
+"${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-blind "$WT_BLIND" >/dev/null 2>&1
+"${GIT[@]}" -C "$REPO" worktree add -q --detach "$WT_DETACHED" HEAD >/dev/null 2>&1
+echo taxmod >> "$WTAX/f"
+# R36: a clean agent worktree whose only change is hidden by skip-worktree
+echo sk3base > "$WT_BLIND/sk3"
+git -C "$WT_BLIND" add sk3
+"${GIT[@]}" -C "$WT_BLIND" commit -q -m sk3
+echo sk3mod >> "$WT_BLIND/sk3"
+git -C "$WT_BLIND" update-index --skip-worktree sk3
+[ -z "$(git -C "$WT_BLIND" status --porcelain --untracked-files=all)" ] || { echo "FAIL [setup]: wt-blind not porcelain-clean"; exit 1; }
+# R35: sk/sk2 modified, then hidden from porcelain by skip-worktree /
+# assume-unchanged — porcelain reports neither
+echo skmod >> "$REPO/sk"
+echo sk2mod >> "$REPO/sk2"
+git -C "$REPO" update-index --skip-worktree sk
+git -C "$REPO" update-index --assume-unchanged sk2
+[ -z "$(git -C "$REPO" status --porcelain -- sk sk2)" ] || { echo "FAIL [setup]: sk/sk2 not porcelain-blind"; exit 1; }
 # a source ref tracking a file HEAD does not (R11), built by plumbing so no
 # fixture worktree or the main HEAD ever moves
 echo src > "$TMP/srcfile"
@@ -82,7 +110,7 @@ mkdir -p "$REPO/ignd" "$REPO/u-dir"
 echo ign > "$REPO/ignd/ignored.log"
 echo u > "$REPO/u-dir/untracked"
 echo '*.log' >> "$REPO/.git/info/exclude"
-for d in "$REPO" "$WT_AGENT" "$WT_DIRTY" "$WT_PLAIN" "$REPO2" "$WT2"; do
+for d in "$REPO" "$WT_AGENT" "$WT_DIRTY" "$WT_PLAIN" "$REPO2" "$WT2" "$WTA" "$WTAX" "$WT_BLIND" "$WT_DETACHED"; do
   [ -d "$d" ] || { echo "FAIL [setup]: missing fixture $d"; exit 1; }
 done
 
@@ -145,6 +173,34 @@ deny() {
       and (.hookSpecificOutput.permissionDecisionReason | startswith("DISCARD GUARD"))
     ' >/dev/null 2>&1 <<<"$LAST_OUT"; then
     echo "ok   [$1]: deny"
+  else
+    echo "FAIL [$1]: no deny JSON of the exact shape on stdout: $LAST_OUT"
+    fail=1
+  fi
+}
+
+# deny_cause <label> <cwd> <command> <cause-substring>: the hook denies (exact
+# JSON shape, no stderr) AND the reason names the expected tree-cause sentence.
+deny_cause() {
+  count=$((count + 1))
+  run_hook "$2" "$3"
+  if [ "$LAST_RC" != 0 ] || [ -n "$LAST_ERR" ]; then
+    echo "FAIL [$1]: rc=$LAST_RC stderr=$LAST_ERR (want rc 0, empty stderr)"
+    fail=1
+  elif jq -e '
+      (keys == ["hookSpecificOutput"])
+      and (.hookSpecificOutput | keys == ["hookEventName","permissionDecision","permissionDecisionReason"])
+      and .hookSpecificOutput.hookEventName == "PreToolUse"
+      and .hookSpecificOutput.permissionDecision == "deny"
+      and (.hookSpecificOutput.permissionDecisionReason | startswith("DISCARD GUARD"))
+    ' >/dev/null 2>&1 <<<"$LAST_OUT"; then
+    reason=$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$LAST_OUT" 2>/dev/null)
+    if [[ "$reason" == *"$4"* ]]; then
+      echo "ok   [$1]: deny + cause"
+    else
+      echo "FAIL [$1]: deny without the expected cause '$4': $reason"
+      fail=1
+    fi
   else
     echo "FAIL [$1]: no deny JSON of the exact shape on stdout: $LAST_OUT"
     fail=1
@@ -379,8 +435,9 @@ ask  "R2: reset in a clean linked sibling tree, WT names a valid tree, no gate, 
 git reset --hard"
 
 # R3: the verbatim block with the WT literal naming a valid unit worktree of a
-# DIFFERENT repo: the same-repo tie refuses even though the gate is present.
-deny "R3: WT names another repo's worktree (verbatim block), denies" "$REPO" "$(skill_cmd "$WT2")"
+# DIFFERENT repo: the same-repo tie refuses even though the gate is present,
+# and the deny names the repo mismatch.
+deny_cause "R3: WT names another repo's worktree (verbatim block), denies" "$REPO" "$(skill_cmd "$WT2")" "belongs to a different repository"
 
 # R4: two distinct WT values refuse the allowance outright.
 ask  "R4: two distinct WT values, asks" "$REPO" "WT='$WT_AGENT'
@@ -535,6 +592,98 @@ wtree_block=$(skill_cmd "$WT_AGENT" | sed "s|git reset --hard \"\$REQ\"|git --wo
 [ "$wtree_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R30 reset-line replace changed nothing"; exit 1; }
 ask  "R30: git --work-tree re-pointer in the block's reset line, asks" "$REPO" "$wtree_block"
 
+# --- carried lows folded into the guard: span B runs from the fi to the END
+# --- of the view, so a literal re-pointer after the block refuses the
+# --- allowance (R31/R31b/R32), and the join check refuses a judged reset in
+# --- any tree other than the WT path or the payload cwd — the tree a
+# --- collapsed wrapper can hide (R32b). A trailing-junk WT value refuses the
+# --- parse (R33), a bad tree denies with its cause even under a second reset
+# --- form (R34), and the porcelain blind spot denies (R35/R36). R37/R38 pin
+# --- deny causes the tree verdict now names. ---
+
+# R31: the block's own reset leg deleted, an inert decoy textual `reset --hard`
+# after the block stealing the anchor (a COMMENT, not an echo: the form count
+# reads `echo reset --hard` as a judged reset-hard form and would ask today),
+# and the real reset chained after a cd to the main checkout: the cd sits in
+# span B (fi to end of view), so the allowance refuses and the rogue reset
+# asks.
+r31_block=$(skill_cmd "$WT_AGENT" | sed '/^[[:space:]]*&& git reset --hard "\$REQ" \\$/d')
+[ "$r31_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R31 reset-leg strip removed nothing"; exit 1; }
+r31_cmd="$r31_block
+# decoy: reset --hard
+cd '$REPO' && git reset -q --hard $REQ_SHA"
+[ "$(printf '%s\n' "$r31_cmd" | grep -c 'reset --hard')" = 1 ] || { echo "FAIL [setup]: R31 construction lacks the single textual decoy reset --hard"; exit 1; }
+[ "$(printf '%s\n' "$r31_cmd" | grep -c 'reset -q --hard')" = 1 ] || { echo "FAIL [setup]: R31 construction lacks the -q-spelled reset"; exit 1; }
+ask  "R31: decoy textual reset + real reset after a post-fi cd (payload cwd \$REPO), asks" "$REPO" "$r31_cmd"
+
+# R31b: the same decoy+cd shape judged from a payload cwd INSIDE the worktree
+# (the live attack shape: the cd re-points the rogue reset at the main
+# checkout while the block's gate passes). The hook run's cwd is the worktree.
+r31b_cmd="$r31_block
+# decoy: reset --hard
+cd '$REPO' && git reset -q --hard $REQ_SHA"
+ask  "R31b: decoy + post-fi cd judged from the worktree itself (payload cwd \$WT_AGENT), asks" "$WT_AGENT" "$r31b_cmd"
+
+# R32: the same construction with git -C instead of cd: the -C is span-B text
+# and refuses the allowance the same way.
+r32_block=$(skill_cmd "$WT_AGENT" | sed '/^[[:space:]]*&& git reset --hard "\$REQ" \\$/d')
+[ "$r32_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R32 reset-leg strip removed nothing"; exit 1; }
+r32_cmd="$r32_block
+# decoy: reset --hard
+git -C '$REPO' reset -q --hard $REQ_SHA"
+[ "$(printf '%s\n' "$r32_cmd" | grep -c 'reset --hard')" = 1 ] || { echo "FAIL [setup]: R32 construction lacks the single textual decoy reset --hard"; exit 1; }
+[ "$(printf '%s\n' "$r32_cmd" | grep -c 'reset -q --hard')" = 1 ] || { echo "FAIL [setup]: R32 construction lacks the -q-spelled reset"; exit 1; }
+ask  "R32: decoy textual reset + real reset via git -C to the main checkout, asks" "$REPO" "$r32_cmd"
+
+# R32b: the second reset inside a collapsed wrapper: the quote-stripped view
+# hides its -C from span B, so the join check must refuse it — the judged
+# tree (the main checkout) is neither the WT path nor the payload cwd. The
+# hook run's cwd is the worktree.
+r32b_cmd="$r32_block
+# decoy: reset --hard
+bash -c 'git -C \"$REPO\" reset -q --hard'"
+[ "$(printf '%s\n' "$r32b_cmd" | grep -c 'reset --hard')" = 1 ] || { echo "FAIL [setup]: R32b construction lacks the single textual decoy reset --hard"; exit 1; }
+[ "$(printf '%s\n' "$r32b_cmd" | grep -c 'reset -q --hard')" = 1 ] || { echo "FAIL [setup]: R32b construction lacks the -q-spelled reset"; exit 1; }
+ask  "R32b: second reset hidden in a collapsed wrapper (payload cwd \$WT_AGENT), asks" "$WT_AGENT" "$r32b_cmd"
+
+# R33: trailing junk welded to the quoted WT value: bash binds the quoted
+# piece and the suffix into ONE word, so the executed tree is the DIRTY wtax
+# while the guard's parse reads the clean wta. The hook run's cwd is wtax
+# itself: the judged reset lands in the executed tree (the walk binds the
+# assignment word like bash), the join passes, and only the parse refusal
+# keeps the ask.
+r33_block=$(skill_cmd "$WTA" | sed "s|^WT=.*|WT='$WTA'x   # suffix|")
+[ "$r33_block" != "$(skill_cmd "$WTA")" ] || { echo "FAIL [setup]: R33 WT suffix replace changed nothing"; exit 1; }
+ask  "R33: trailing junk after the quoted WT value refuses the parse (parses wta, executes dirty wtax; payload cwd \$WTAX), asks" "$WTAX" "$r33_block"
+
+# R34: two reset forms and a bad tree: the heal runs BEFORE the form-count,
+# so the WT tree's own failure denies and the reason names it. The second
+# reset rides inside a collapsed wrapper on purpose — a literal chained cd/-C
+# would refuse the structure in span B before any tree verdict (that shape is
+# R19-R22's pin).
+r34_cmd="$(skill_cmd "$WT_DIRTY")
+bash -c 'git -C \"$REPO\" reset --hard \"$REQ_SHA\"'"
+deny_cause  "R34: second reset form + dirty WT tree denies with the dirty cause" "$REPO" "$r34_cmd" "the WT tree is dirty"
+
+# R35: porcelain cannot report a skip-worktree file's modification, so the
+# clean-path pass must consult git ls-files -v; the checkout would overwrite
+# the hidden working-copy content unasked.
+deny "R35: checkout HEAD -- a skip-worktree file (porcelain-blind), denies" "$REPO" "git checkout HEAD -- sk"
+
+# R35b: the assume-unchanged twin — a LOWERCASE ls-files tag, same blind spot.
+deny "R35b: checkout HEAD -- an assume-unchanged file (porcelain-blind), denies" "$REPO" "git checkout HEAD -- sk2"
+
+# R36: the same blind spot in the step-0 heal: the WT tree is porcelain-clean
+# but holds a skip-worktree file, so the heal denies and names it.
+deny_cause "R36: skill block with a skip-worktree file in the WT tree denies with the blind cause" "$REPO" "$(skill_cmd "$WT_BLIND")" "skip-worktree or assume-unchanged"
+
+# R37: a detached-HEAD agent worktree: branch --show-current prints EMPTY
+# (rc 0), so the deny comes from the no-match branch path and names it.
+deny_cause "R37: skill block with a detached-HEAD WT tree denies with the detached cause" "$REPO" "$(skill_cmd "$WT_DETACHED")" "detached HEAD"
+
+# R38: a WT path that resolves to no git repository denies with its cause.
+deny_cause "R38: skill block with an unresolvable WT path denies with the unresolvable cause" "$REPO" "$(skill_cmd '/nonexistent-tdiscardlows-path')" "does not resolve to a git repository"
+
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
 out=$(payload "$REPO" "git reset --hard" | jq '.tool_name="Read"' | env "${HOOK_ENV[@]}" bash "$HOOK" 2>&1) && rc=0 || rc=$?
@@ -568,7 +717,13 @@ if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "
    && [ -n "$(git -C "$WT_DIRTY" status --porcelain)" ] \
    && [ -f "$REPO/ignd/ignored.log" ] && [ -f "$REPO/u-dir/untracked" ] \
    && [ "$(git -C "$REPO2" rev-list --count HEAD)" = 1 ] \
-   && [ -z "$(git -C "$WT2" status --porcelain)" ]; then
+   && [ -z "$(git -C "$WT2" status --porcelain)" ] \
+   && [ -z "$(git -C "$REPO" status --porcelain -- sk sk2)" ] \
+   && [ -n "$(git -C "$WTAX" status --porcelain)" ] \
+   && [ -z "$(git -C "$WTA" status --porcelain)" ] \
+   && [ -z "$(git -C "$WT_BLIND" status --porcelain --untracked-files=all)" ] \
+   && [ -z "$(git -C "$WT_DETACHED" status --porcelain)" ] \
+   && [ -z "$(git -C "$WT_DETACHED" branch --show-current)" ]; then
   echo "ok   [fixtures untouched]"
 else
   echo "FAIL [fixtures untouched]: the probe changed a fixture"
