@@ -55,11 +55,11 @@
 # For `"the command text"` only, `lib/private_terms.py`'s
 # `scrub_home_path_wrappers` replaces the `$HOME` prefix (at a path boundary,
 # requiring at least two `/` in `$HOME`) inside the directory argument of
-# command-position `cd` and global `git -C` wrappers (outside quotes, heredoc
+# command-position `cd`/`pushd` and global `git -C` wrappers (outside quotes, heredoc
 # bodies, comments, and `$(...)`/backtick substitutions; failing closed on
 # unterminated quotes) with `~` before matching, so a private term in `$HOME`
 # does not block clean repo navigation while any term after `$HOME/` or in any
-# other position (quoted args, body text, non-`cd`/`git -C` paths, push
+# other position (quoted args, body text, non-`cd`/`pushd`/`git -C` paths, push
 # refspecs, body files, staged lines, commit messages/diffs) still blocks.
 # Read-only gh commands (the read verbs of pr/issue/run/repo/release/gist in
 # GH_READ_SUBCOMMANDS, gh api with a GET method) do not publish, so their

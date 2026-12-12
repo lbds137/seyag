@@ -1474,6 +1474,8 @@ run 2 "home wrapper pin: cd scrubbed, --title mention still blocks" "$PLAIN" "${
 run 2 "home wrapper pin: private term after \$HOME/ in cd path blocks" "$PLAIN" "${FH[@]}" -- \
   "cd \"$FAKE_HOME/quennith varr\" && gh pr create --title \"clean\""
 assert_out "term after \$HOME/ in cd reports term #1" present "[private term #1]"
+run 2 "home wrapper pin: private term after \$HOME/ in pushd path blocks" "$PLAIN" "${FH[@]}" -- \
+  "pushd \"$FAKE_HOME/quennith varr\" && gh pr create --title \"clean\""
 run 2 "home wrapper pin: private term after \$HOME/ in git -C path blocks" "$PLAIN" "${FH[@]}" -- \
   "git -C \"$FAKE_HOME/quennith varr\" commit --allow-empty -m \"clean\""
 assert_out "term after \$HOME/ in git -C reports term #1" present "[private term #1]"
@@ -1539,12 +1541,46 @@ cases = [
     ("deep nesting fails closed on RecursionError",
      f"cd {H}/pub && echo " + "$(" * 1500 + "x" + ")" * 1500, H,
      f"cd {H}/pub && echo " + "$(" * 1500 + "x" + ")" * 1500),
+    ("keyword prefix if", f"if cd {H}/pub; then :; fi", H,
+     f"if cd ~/pub; then :; fi"),
+    ("keyword prefix then", f"if :; then cd {H}/pub; fi", H,
+     f"if :; then cd ~/pub; fi"),
+    ("keyword prefix do", f"while :; do cd {H}/pub; done", H,
+     f"while :; do cd ~/pub; done"),
+    ("keyword prefix !", f"! cd {H}/pub", H, f"! cd ~/pub"),
+    ("keyword prefix time", f"time cd {H}/pub", H, f"time cd ~/pub"),
+    ("keyword prefix time -p", f"time -p cd {H}/pub", H, f"time -p cd ~/pub"),
+    ("keyword prefix brace", f"{{ cd {H}/pub; }}", H, f"{{ cd ~/pub; }}"),
+    ("leading assignment VAR=x cd", f"VAR=x cd {H}/pub", H,
+     f"VAR=x cd ~/pub"),
+    ("exec cd", f"exec cd {H}/pub", H, f"exec cd ~/pub"),
+    ("exec -a name cd", f"exec -a myname cd {H}/pub", H,
+     f"exec -a myname cd ~/pub"),
+    ("command -v cd is a lookup: no scrub", f"command -v cd {H}/pub", H,
+     f"command -v cd {H}/pub"),
+    ("cd -e in option skip set", f"cd -e {H}/pub", H, f"cd -e ~/pub"),
+    ("cd -@ in option skip set", f"cd -@ {H}/pub", H, f"cd -@ ~/pub"),
+    ("cd after a pipeline", f"echo hi | cd {H}/pub", H, f"echo hi | cd ~/pub"),
+    ("git --git-dir space form, later -C", f"git --git-dir /tmp/xrepo -C {H}/pub commit", H,
+     "git --git-dir /tmp/xrepo -C ~/pub commit"),
+    ("partly quoted $HOME is a substitution: no scrub", "cd \"$HOME\"/pub", H,
+     "cd \"$HOME\"/pub"),
+    ("pushd scrubs dir arg", f"pushd {H}/pub", H, "pushd ~/pub"),
+    ("pushd -n still scrubs dir arg", f"pushd -n {H}/pub", H,
+     "pushd -n ~/pub"),
+    ("pushd -N rotate operand untouched", "pushd -1", H, "pushd -1"),
+    ("pushd +N rotate operand untouched", "pushd +1", H, "pushd +1"),
 ]
 bad = []
 for name, cmd, home, want in cases:
     got = scrub(cmd, home=home)
     if got != want:
         bad.append(f"{name}: got {got!r}, want {want!r}")
+doc = scrub.__doc__ or ""
+if "pre-push" in doc:
+    bad.append("docstring: false pre-push standalone-import clause still present")
+if "byte-for-byte" not in doc:
+    bad.append("docstring: lost the byte-for-byte span-preservation rationale")
 print("OK" if not bad else "; ".join(bad))
 ' "$SCRIPT_DIR/lib" 2>&1)
 if [ "$HW_OUT" = OK ]; then
