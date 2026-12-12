@@ -3,10 +3,11 @@ id: TASK-320
 title: >-
   price-table: add glm-5.4 row and sync ~anthropic/claude-fable-latest alias
   drift
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-12-01T22:24:00Z'
-updated_date: '2026-12-11T18:11:00Z'
+updated_date: '2026-12-12T06:07:00Z'
 labels:
   - bin
   - price-table
