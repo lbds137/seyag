@@ -143,7 +143,7 @@ SYG_ENABLE	user	session	unset	Whitespace- or comma-separated components or hook 
 SYG_EPG_BATCH	internal	guards	unset	Internal env variable enabling NDJSON batch verdict-record mode in env-print-guard.sh for probes and tooling.	-
 SYG_EPG_CWD	internal	guards	unset	Internal env variable passing the payload cwd from env-print-guard.sh to its embedded Python helper.	-
 SYG_EPG_TRUSTED_VARS	user	guards	unset	Space-separated variable names trusted as $VAR prefixes on file-sink redirection targets in env-print-guard.	-
-SYG_EVENT_HOOK_TIMEOUT	user	session	45	Default per-hook timeout in seconds (max 600) when run.sh --event runs hooks in parallel (overridden per hook by timeout in events.json); keep it below the dispatcher's own harness timeout.	-
+SYG_EVENT_HOOK_TIMEOUT	user	session	45	Default per-hook timeout in seconds (max 600) when run.sh --event runs hooks in parallel (overridden per hook by timeout in events.json, capped at 600); keep it below the dispatcher's own harness timeout.	-
 SYG_EXTRA_USAGE_BUDGET_CMD	user	usage	unset	Shell command printing the extra-usage USD budget as a non-negative decimal for claude-usage.	-
 SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT	internal	usage	10	Timeout in seconds (positive integer) for SYG_EXTRA_USAGE_BUDGET_CMD in claude-usage.	-
 SYG_EXTRA_USAGE_BUDGET_USD	user	usage	unset	Static extra-usage budget in USD (non-negative decimal) for claude-usage and statusline.	host
@@ -181,7 +181,7 @@ SYG_HEADLESS_OFF_HOOKS	internal	session	blocking-question-channel-check turn-end
 SYG_OPTIN_FALLBACK	internal	session	security	Internal fallback list of @optin components kept off when components.tsv cannot be read (pinned to the registry by tests/hook-wiring.probe.sh).	-
 SYG_HOOK	internal	session	unset	Internal variable holding the resolved hook script path inside run.sh.	-
 SYG_HOOK_GIT_TIMEOUT_SECONDS	user	guards	unset	Seconds (positive, at most 600) each git call in private-term-guard and session-url-gate may take; unset keeps its own 5-30 s. Also capped by the time left in the hook's budget; a call with none is recorded, not run.	-
-SYG_HOOK_TIMEOUT_SECONDS	internal	session	unset	Set by run.sh event mode for each hook: its effective per-hook timeout in seconds (events.json timeout when set, else SYG_EVENT_HOOK_TIMEOUT); private-term-guard and session-url-gate bound checks below it.	-
+SYG_HOOK_TIMEOUT_SECONDS	internal	session	unset	Set by run.sh event mode for each hook: its effective per-hook timeout in seconds (events.json timeout when set, capped at 600, else SYG_EVENT_HOOK_TIMEOUT); private-term-guard and session-url-gate bound checks below it.	-
 SYG_IN_PERSON_SECTION	user	session	In Person	Heading (without the ##) of the role file section claude-role --need --in-person writes and --json reads as .deck: what needs the owner physically present.	-
 SYG_KEYS_CREDS_CMD	internal	misc	systemd-creds	Test seam replacing the systemd-creds command in keys.	-
 SYG_KEYS_LEGACY_FILE	user	misc	unset	Optional read-only plaintext NAME=value fallback file consulted by keys get after the encrypted store.	path
