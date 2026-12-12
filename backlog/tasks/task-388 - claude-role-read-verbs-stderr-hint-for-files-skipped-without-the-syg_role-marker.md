@@ -1,8 +1,9 @@
 ---
 id: TASK-388
 title: 'claude-role: read verbs print a stderr hint for files skipped without the syg_role marker'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-09T04:39:00Z'
 labels:
   - bin
