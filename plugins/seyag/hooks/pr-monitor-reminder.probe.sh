@@ -37,6 +37,12 @@ unset SYG_PR_MONITOR_SEEN_FILE
 FAKE_BIN="$WORK/fakebin"
 mkdir -p "$FAKE_BIN"
 
+# The REAL `timeout`, captured before $FAKE_BIN is prepended to PATH: the
+# timeout shim below execs it so every existing bound case still measures a
+# real kill.
+REAL_TIMEOUT=$(command -v timeout)
+export REAL_TIMEOUT
+
 # --- the gh shim -------------------------------------------------------------
 # FAKE_GH_PR_LIST_NUM   stdout for `pr list --head <branch> --state open ...`
 #                       (default: empty -> no open PR)
@@ -62,6 +68,22 @@ echo "fake-gh: unhandled: $*" >&2
 exit 1
 SHIM
 chmod +x "$FAKE_BIN/gh"
+
+# --- the timeout shim --------------------------------------------------------
+# FAKE_TIMEOUT_LOG   if set, every `timeout` call's first argument (the bound
+#                    the hook handed it) is appended, so a case can assert
+#                    WHICH value reached `timeout` (proving the
+#                    SYG_PR_MONITOR_GH_TIMEOUT ceiling clamp) — then it execs
+#                    the real `timeout`, so the bound still bites.
+cat > "$FAKE_BIN/timeout" <<'SHIM'
+#!/bin/bash
+set -uo pipefail
+if [ -n "${FAKE_TIMEOUT_LOG:-}" ]; then
+  printf '%s\n' "${1:-}" >> "$FAKE_TIMEOUT_LOG"
+fi
+exec "$REAL_TIMEOUT" "$@"
+SHIM
+chmod +x "$FAKE_BIN/timeout"
 
 # Every case runs with a generous gh-timeout budget so a loaded machine cannot
 # make the fake gh overshoot the hook's default 2s bound and flip a passing
@@ -364,6 +386,22 @@ ELAPSED_MS16C=$(( (END16C - START16C) / 1000000 ))
 [[ "$OUT16C" == *"timed out after 2s"* ]] \
   && pass "16c: stderr note names the 2s default" \
   || { fail "16c: stderr note names the 2s default"; printf '%s\n' "$OUT16C" | sed 's/^/      /'; }
+
+# --- 16d. SYG_PR_MONITOR_GH_TIMEOUT=600 is clamped to 30: the hook hands
+#          `timeout` 30, not the knob's 600 — the bound exists to prevent a
+#          hung-gh stall, which an unclamped 600 would re-create ----------
+TIMEOUT_LOG_16D="$WORK/timeout16d"
+: > "$TIMEOUT_LOG_16D"
+OUT16D=$(run_hook_cwd "Bash" "git push" "$FIXTURE_WT" \
+  SYG_PR_MONITOR_SEEN_FILE="$WORK/seen16d" FAKE_GH_PR_LIST_NUM=42 \
+  FAKE_TIMEOUT_LOG="$TIMEOUT_LOG_16D" SYG_PR_MONITOR_GH_TIMEOUT=600)
+RECORDED_16D=$(tail -n 1 "$TIMEOUT_LOG_16D" 2>/dev/null)
+[ "$RECORDED_16D" = "30" ] \
+  && pass "SYG_PR_MONITOR_GH_TIMEOUT=600 is clamped to 30" \
+  || fail "SYG_PR_MONITOR_GH_TIMEOUT=600 is clamped to 30 (timeout got '${RECORDED_16D:-nothing}')"
+[[ "$OUT16D" == *'"hookSpecificOutput"'* ]] \
+  && pass "16d: hook flow completed (banner prints)" \
+  || { fail "16d: hook flow completed (banner prints)"; printf '%s\n' "$OUT16D" | sed 's/^/      /'; }
 
 # --- 17. a push behind a heredoc past 128 KiB (Linux's cap on one env string)
 #          still prints the banner ------------------------------------------

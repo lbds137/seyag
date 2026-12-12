@@ -558,6 +558,26 @@ else
   fail "docs/config.md says the security-off notice is silenced only by dropping security from user scope (span \`silenced only by dropping \`security\` from the user scope\` not found in docs/config.md; regenerate with python3 tests/config-reference.py --write)"
 fi
 
+# (live) within-block row order: consecutive knobs.tsv rows sharing a
+# component (field 3) must be in ascending C-locale name order (field 1).
+# The comparison resets at every component change — component is the block
+# boundary in this file, and the check is scope-blind: rows of one component
+# keep name order across the user/internal scope mix. LC_ALL=C is explicit:
+# a UTF-8 locale sorts `_` differently.
+order_inversions=$(LC_ALL=C awk -F'\t' '
+  NF == 0 || $1 ~ /^#/ { next }
+  NF >= 3 {
+    if ($3 == prev_comp && $1 < prev_name)
+      printf "%s (line %d) precedes %s (line %d); ", prev_name, prev_line, $1, NR
+    prev_comp = $3; prev_name = $1; prev_line = NR
+  }
+' "$REPO_ROOT/plugins/seyag/config/knobs.tsv")
+if [ -z "$order_inversions" ]; then
+  ok "(live) knobs.tsv rows are in ascending C-locale order within each component block"
+else
+  fail "(live) knobs.tsv row-order inversions: ${order_inversions%; }"
+fi
+
 echo ""
 if [ "$FAILURES" -gt 0 ]; then
   echo "FAILED ($FAILURES failure(s))"
