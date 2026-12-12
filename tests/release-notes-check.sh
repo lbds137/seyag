@@ -15,9 +15,14 @@
 #   --base REF    skip (exit 0) when the work-tree plugin.json version equals the
 #                 version at REF (not a release). A run that does not skip checks
 #                 the range through HEAD. On a merge-ref checkout (a CI pull_request
-#                 event, where HEAD is a two-parent merge commit) the skip compares
-#                 the PR head (HEAD^2) against the merge base of both parents, so a
-#                 release merged under an open PR (a stale pinned base sha) still skips.
+#                 event: HEAD is a two-parent merge commit with REF on HEAD^1's
+#                 lineage — base.sha equals the base tip when fresh, is an ancestor
+#                 of it when the pin is stale) the skip compares the PR head (HEAD^2)
+#                 against the merge base of both parents, so a release merged under
+#                 an open PR (a stale pinned base sha) still skips. Any other
+#                 two-parent HEAD (a local merge of main into a branch) uses the
+#                 legacy compare against REF, which keeps a caller's --base
+#                 authoritative on local merges.
 # Exempt paths, default (literal match): backlog/*, CHANGELOG.md, the plugin.json path.
 # Knobs:
 #   SYG_RELEASE_NOTES_EXEMPT_RE  ERE of exempt paths; when set it replaces the literal default.
@@ -91,11 +96,21 @@ P=$(version_of "$P_LINE")
 [ -n "$V" ] && [ -n "$P" ] || die "$CHANGELOG needs two '## <x.y.z>' sections (newest and previous release)"
 
 # Step 2: a --base run whose plugin.json version is unchanged since BASE is not a
-# release and skips; otherwise the newest section must match plugin.json.
+# release and skips; otherwise the newest section must match plugin.json. The
+# merge-ref branch handles a merge-ref checkout ($BASE on HEAD^1's lineage); any
+# other two-parent HEAD falls through to the legacy compare, which keeps a caller's
+# --base authoritative on local merges.
 head_v=$(jq -er '.version | strings' "$PLUGIN_FILE" 2>/dev/null) || die "cannot read version from $PLUGIN_FILE"
 if [ -n "$BASE" ]; then
-  if pr_head=$(G rev-parse -q --verify 'HEAD^2' 2>/dev/null); then
+  pr_head=$(G rev-parse -q --verify 'HEAD^2' 2>/dev/null)
+  # merge-ref checkout: $BASE resolves and sits on HEAD^1's lineage (equal to the
+  # base tip when fresh, an ancestor of it when the CI base.sha pin is stale)
+  if [ -n "$pr_head" ] \
+     && G rev-parse -q --verify "$BASE^{commit}" >/dev/null 2>&1 \
+     && G merge-base --is-ancestor "$BASE" 'HEAD^1' >/dev/null 2>&1; then
+    # a two-parent HEAD with $BASE chosen as the fork point itself is treated as CI-like; documented, not detected
     mb=$(G merge-base 'HEAD^1' 'HEAD^2') || die "cannot resolve the merge base of the PR head and base tip"
+    # on a true merge-ref checkout, an unreadable $PLUGIN_REL at HEAD^2 or the merge base dies with the sha named (legacy fallback would compare the wrong tree)
     head_v_pr=$(G show "$pr_head:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from PR head $pr_head"
     base_v=$(G show "$mb:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from merge base $mb"
     if [ "$base_v" = "$head_v_pr" ]; then

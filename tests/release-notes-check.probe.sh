@@ -260,9 +260,11 @@ printf 's\n' > "$T/r19/src/side"; commit "$T/r19" "feat: side"; SHA_S=$(git -C "
 git -C "$T/r19" checkout -q --detach "$SHA_V"
 git -C "$T/r19" merge -q --no-ff --no-edit side
 printf '%s\t11\n' "$SHA_S" >> "$T/r19.map"
-# Row 19a: the same merge-ref shape. The pinned --base sha can be stale (a release
-# merged under an open PR), so the skip compares the PR head (HEAD^2) against the
-# parents' merge base rather than against $BASE.
+# Row 19a: a merge-commit HEAD with a stale --base sha (a release merged under an
+# open PR). The fixture builds CI's geometry (HEAD^1 is the base tip, HEAD^2 the PR
+# head; the stale pin $BASE is an ancestor of HEAD^1, not the tip itself), so the
+# skip compares the PR head (HEAD^2) against the parents' merge base rather than
+# against $BASE.
 run_rn "$T/r19" "$T/r19.map" --base "$SHA_B"
 check "row 19a: stale-base merge-ref checkout (equal versions) skips as not a release" 0 "not a release (version 0.1.0 unchanged from merge base"
 
@@ -289,6 +291,26 @@ git -C "$T/r19c" checkout -q --detach "$SHA_B"
 git -C "$T/r19c" merge -q --no-ff --no-edit side3
 run_rn "$T/r19c" "$T/r19c.map" --base "$SHA_B"
 check "row 19c: release-PR merge-ref shape stays red when a cite is missing" 1 "0.2.0 notes miss #12 ("
+
+# Row 19d: the mirrored merge (main merged INTO the bumping PR branch: HEAD^1 = the
+# PR tip, HEAD^2 = the main tip). --base is the main tip, which is not on HEAD^1's
+# lineage, so the legacy compare runs: the caller's --base (0.1.0) differs from the
+# bumped work-tree version, so no skip; the audit passes (the bump commit is exempt
+# by path, the main-side follow-up is backlog-only).
+mkfix r19d "$CL_ALL"; write_map "$T/r19d.map"
+git -C "$T/r19d" checkout -q --detach "$SHA_B"
+printf 'm\n' > "$T/r19d/backlog/m.md"
+commit "$T/r19d" "backlog: main-side follow-up"; SHA_M=$(git -C "$T/r19d" rev-parse HEAD)
+git -C "$T/r19d" checkout -q -b side4 "$SHA_B"
+pjson "$T/r19d" 0.2.0
+cp "$CL_ALL" "$T/r19d/CHANGELOG.md"
+commit "$T/r19d" "release: version bump on the PR branch"
+git -C "$T/r19d" merge -q --no-ff --no-edit "$SHA_M"
+run_rn "$T/r19d" "$T/r19d.map" --base "$SHA_M"
+check "row 19d: mirrored merge (main into bumping branch) honors caller --base: legacy compare runs, audit passes" 0 "notes cite every PR"
+if grep -qF "; skipping" <<< "$OUT"; then
+  bad "row 19d: mirrored merge (main into bumping branch) honors caller --base: legacy compare runs, audit passes: the merge-ref skip fired: $OUT"
+fi
 
 # Row 18: an empty first PR lookup is retried, so a lagging association still passes;
 # with SYG_RELEASE_NOTES_RETRIES=0 the same empty lookup is not retried and fails.
