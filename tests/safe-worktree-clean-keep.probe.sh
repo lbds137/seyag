@@ -1,0 +1,274 @@
+#!/bin/bash
+# Keep-list checks (SYG_WORKTREE_KEEP_FILE) for bin/safe-worktree-clean: a kept tree survives
+# every apply mode, the dry run and --json report KEEP with reason/review_by/review_due, an
+# expired review_by still refuses removal but sets review_due, a missing or malformed keep file
+# fails every apply mode closed (exit 2, nothing removed) while the dry run still reports, and
+# --locks-apply skips a stale lock whose owning worktree is kept. Multi-repo inheritance,
+# first-entry-wins duplicates and the prunable exception are covered at the end.
+# Fixture and shared helpers: tests/safe-worktree-clean-fixture.sh.
+# Usage: tests/safe-worktree-clean-keep.probe.sh   (from anywhere)
+
+REPO_TESTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tests/safe-worktree-clean-fixture.sh
+. "$REPO_TESTS/safe-worktree-clean-fixture.sh" || { echo "FAIL: cannot source tests/safe-worktree-clean-fixture.sh"; exit 1; }
+
+kept_of() { # $1 json, $2 tree name -> True/False (False when the key is absent)
+  python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+for t in d["worktrees"]:
+    if t["path"].endswith("/" + sys.argv[2]):
+        print("True" if t.get("kept") else "False")
+        break
+' "$1" "$2"
+}
+keep_field_of() { # $1 json, $2 tree, $3 field (reason|review_by|review_due)
+  python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+for t in d["worktrees"]:
+    if t["path"].endswith("/" + sys.argv[2]):
+        print(t.get(sys.argv[3]))
+        break
+' "$1" "$2" "$3"
+}
+tree_verdict_of() { # $1 json, $2 tree name -> raw verdict string
+  python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+for t in d["worktrees"]:
+    if t["path"].endswith("/" + sys.argv[2]):
+        print(t["verdict"])
+        break
+' "$1" "$2"
+}
+
+KF="$T/keep-list.txt"
+
+phase_k1() {
+# K1 dry run + JSON: safekeep (clean, kept), plain (clean, removed by --apply later),
+# holder (feature branch, HOLD:branch-name). The keep entry has a future review_by, so the
+# kept line omits the review-due clause and review_due is False.
+mk_repo keepone && [ -d "$T/keepone" ] || bad "K1 setup: mk_repo keepone"
+KO="$T/keepone"
+KOW="$KO/.claude/worktrees"
+add_tree keepone safekeep && [ -d "$KOW/safekeep" ] || bad "K1 setup: add_tree safekeep"
+add_tree keepone plain && [ -d "$KOW/plain" ] || bad "K1 setup: add_tree plain"
+add_tree keepone holder origin/main feature/holder && [ -d "$KOW/holder" ] || bad "K1 setup: add_tree holder"
+# The two decoy entries resolve outside every tree: under exact resolved-path matching they
+# match nothing, but a matcher that compares leaf names would wrongly keep the repo's plain
+# and holder trees (that is what the purpose canary re-breaks).
+printf '%s|owner asked to keep|chat-2026-12-01|2099-01-01\n%s|decoy plain|ref-decoy1\n%s|decoy holder|ref-decoy2\n' \
+  "$KOW/safekeep" "$T/keep-elsewhere/plain" "$T/keep-elsewhere/holder" > "$KF" \
+  && [ -f "$KF" ] || bad "K1 setup: keep file"
+
+JK1=$(SYG_WORKTREE_KEEP_FILE="$KF" "$TOOL" --repo "$KO" --json)
+OUT_K1=$(SYG_WORKTREE_KEEP_FILE="$KF" "$TOOL" --repo "$KO")
+if [ "$(tree_verdict_of "$JK1" safekeep)" = "KEEP" ] \
+  && grep -q '^kept  \.claude/worktrees/safekeep  \[worktree-agent-safekeep\]  (owner asked to keep)$' <<<"$OUT_K1" \
+  && ! grep -q 'review due' <<<"$OUT_K1"; then
+  ok "keep - dry run prints kept verdict with reason"
+else
+  bad "keep - dry run prints kept verdict with reason (verdict=$(tree_verdict_of "$JK1" safekeep))"; printf '%s\n' "$OUT_K1"
+fi
+if [ "$(kept_of "$JK1" safekeep)" = "True" ] \
+  && [ "$(keep_field_of "$JK1" safekeep reason)" = "owner asked to keep" ] \
+  && [ "$(keep_field_of "$JK1" safekeep review_by)" = "2099-01-01" ] \
+  && [ "$(keep_field_of "$JK1" safekeep review_due)" = "False" ] \
+  && [ "$(kept_of "$JK1" plain)" = "False" ]; then
+  ok "keep - json carries kept reason review_by review_due"
+else
+  bad "keep - json carries kept reason review_by review_due (kept=$(kept_of "$JK1" safekeep), reason=$(keep_field_of "$JK1" safekeep reason), review_by=$(keep_field_of "$JK1" safekeep review_by), review_due=$(keep_field_of "$JK1" safekeep review_due))"; printf '%s\n' "$JK1"
+fi
+
+}
+
+phase_k2() {
+# K2 --apply: plain (SAFE) removed, safekeep (KEEP) and holder (HOLD) stay.
+OUT_K2=$(SYG_WORKTREE_KEEP_FILE="$KF" "$TOOL" --repo "$KO" --apply); rc_k2=$?
+if [ "$rc_k2" -eq 0 ] && [ ! -e "$KOW/plain" ] && [ -d "$KOW/safekeep" ] && [ -d "$KOW/holder" ]; then
+  ok "keep - apply removes SAFE tree elsewhere, kept tree present"
+else
+  bad "keep - apply removes SAFE tree elsewhere, kept tree present (rc=$rc_k2, plain=$([ -e "$KOW/plain" ] && echo present || echo gone), safekeep=$([ -d "$KOW/safekeep" ] && echo present || echo gone), holder=$([ -d "$KOW/holder" ] && echo present || echo gone))"; printf '%s\n' "$OUT_K2"
+fi
+
+}
+
+phase_k3() {
+# K3 --apply-hold with the plan id from the keep-aware dry run: holder removed after backup,
+# safekeep skipped per-tree (it is not approvable, so it is not in the plan).
+PLAN_K3=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["hold_plan"] or "")' < <(SYG_WORKTREE_KEEP_FILE="$KF" "$TOOL" --repo "$KO" --json))
+[ -n "$PLAN_K3" ] || bad "K3 setup: PLAN_K3"
+OUT_K3=$(SYG_WORKTREE_KEEP_FILE="$KF" SYG_WORKTREE_BACKUP_DIR="$T/bk" "$TOOL" --repo "$KO" --apply-hold "$PLAN_K3"); rc_k3=$?
+if [ "$rc_k3" -eq 0 ] && [ ! -e "$KOW/holder" ] && [ -d "$KOW/safekeep" ]; then
+  ok "keep - apply-hold valid plan id refused, kept tree present"
+else
+  bad "keep - apply-hold valid plan id refused, kept tree present (rc=$rc_k3, holder=$([ -e "$KOW/holder" ] && echo present || echo gone), safekeep=$([ -d "$KOW/safekeep" ] && echo present || echo gone))"; printf '%s\n' "$OUT_K3"
+fi
+
+}
+
+phase_k4() {
+# K4 expired review_by: oldkeep kept with a review_by far in the past -> review_due True, the
+# kept line carries the "; review due <date>" clause, and --apply still refuses removal. late
+# (feature branch) stays for K5's apply-hold leg.
+add_tree keepone oldkeep && [ -d "$KOW/oldkeep" ] || bad "K4 setup: add_tree oldkeep"
+add_tree keepone late origin/main feature/late && [ -d "$KOW/late" ] || bad "K4 setup: add_tree late"
+printf '%s|owner asked to keep|chat-2026-12-01|2099-01-01\n%s|expired keep ruling|chat-2020-01-01|2020-01-01\n' \
+  "$KOW/safekeep" "$KOW/oldkeep" > "$KF" || bad "K4 setup: keep file"
+JK4=$(SYG_WORKTREE_KEEP_FILE="$KF" "$TOOL" --repo "$KO" --json)
+OUT_K4=$(SYG_WORKTREE_KEEP_FILE="$KF" "$TOOL" --repo "$KO")
+if [ "$(kept_of "$JK4" oldkeep)" = "True" ] \
+  && [ "$(keep_field_of "$JK4" oldkeep review_due)" = "True" ] \
+  && grep -q '^kept  \.claude/worktrees/oldkeep  \[worktree-agent-oldkeep\]  (expired keep ruling; review due 2020-01-01)$' <<<"$OUT_K4"; then
+  ok "keep - expired review-by refuses, review_due true"
+else
+  bad "keep - expired review-by refuses, review_due true (kept=$(kept_of "$JK4" oldkeep), review_due=$(keep_field_of "$JK4" oldkeep review_due))"; printf '%s\n' "$OUT_K4"
+fi
+OUT_K4A=$(SYG_WORKTREE_KEEP_FILE="$KF" "$TOOL" --repo "$KO" --apply); rc_k4a=$?
+# Only kept trees remain removable candidates here, so a clean exit is 0 (nothing else to do)
+# or 1 (nothing removed); 2 or 3 is a failure.
+if [ "$rc_k4a" -le 1 ] && [ -d "$KOW/oldkeep" ] && [ -d "$KOW/safekeep" ]; then
+  ok "keep - expired review-by keeps the tree on --apply"
+else
+  bad "keep - expired review-by keeps the tree on --apply (rc=$rc_k4a, oldkeep=$([ -d "$KOW/oldkeep" ] && echo present || echo gone))"; printf '%s\n' "$OUT_K4A"
+fi
+
+}
+
+phase_k5() {
+# K5 missing keep file: the dry run warns on stderr and still reports every tree (unjudged by
+# keep), while --apply, --apply-hold, --apply-eligible and --locks-apply each exit 2 and
+# remove nothing.
+MISSING_KF="$T/keep-list-absent.txt"
+PLAN_K5=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["hold_plan"] or "")' < <("$TOOL" --repo "$KO" --json))
+[ -n "$PLAN_K5" ] || bad "K5 setup: PLAN_K5"
+OUT_K5=$(SYG_WORKTREE_KEEP_FILE="$MISSING_KF" "$TOOL" --repo "$KO" 2>"$T/k5.err"); rc_k5=$?
+if [ "$rc_k5" -eq 0 ] && grep -qF "safe-worktree-clean: keep file $MISSING_KF" "$T/k5.err" \
+  && grep -q 'agent worktrees: 3' <<<"$OUT_K5" \
+  && grep -q '^SAFE  \.claude/worktrees/safekeep' <<<"$OUT_K5"; then
+  ok "keep - missing keep file dry run still reports (warns, trees unjudged by keep)"
+else
+  bad "keep - missing keep file dry run still reports (rc=$rc_k5, err=$(cat "$T/k5.err"))"; printf '%s\n' "$OUT_K5"
+fi
+err_k5a=$(SYG_WORKTREE_KEEP_FILE="$MISSING_KF" "$TOOL" --repo "$KO" --apply 2>&1 >/dev/null); rc_k5a=$?
+err_k5b=$(SYG_WORKTREE_KEEP_FILE="$MISSING_KF" "$TOOL" --repo "$KO" --apply-hold "$PLAN_K5" 2>&1 >/dev/null); rc_k5b=$?
+err_k5c=$(SYG_WORKTREE_KEEP_FILE="$MISSING_KF" SYG_WORKTREE_ELIGIBLE_REASONS="branch-name" \
+  "$TOOL" --repo "$KO" --apply-eligible 2>&1 >/dev/null); rc_k5c=$?
+err_k5d=$(SYG_WORKTREE_KEEP_FILE="$MISSING_KF" "$TOOL" --repo "$KO" --locks-apply 2>&1 >/dev/null); rc_k5d=$?
+if [ "$rc_k5a" -eq 2 ] && [ "$rc_k5b" -eq 2 ] && [ "$rc_k5c" -eq 2 ] && [ "$rc_k5d" -eq 2 ] \
+  && grep -qF "safe-worktree-clean: keep file $MISSING_KF" <<<"$err_k5a" \
+  && grep -qF "safe-worktree-clean: keep file $MISSING_KF" <<<"$err_k5b" \
+  && grep -qF "safe-worktree-clean: keep file $MISSING_KF" <<<"$err_k5c" \
+  && grep -qF "safe-worktree-clean: keep file $MISSING_KF" <<<"$err_k5d" \
+  && [ -d "$KOW/safekeep" ] && [ -d "$KOW/oldkeep" ] && [ -d "$KOW/late" ]; then
+  ok "keep - missing keep file exits 2 on all apply modes"
+else
+  bad "keep - missing keep file exits 2 on all apply modes (apply=$rc_k5a, apply-hold=$rc_k5b, apply-eligible=$rc_k5c, locks-apply=$rc_k5d, err_a='$err_k5a')"
+fi
+
+}
+
+phase_k6() {
+# K6 malformed keep file (relative PATH on line 2): the dry run warns and still reports;
+# --apply exits 2 and removes nothing.
+KFB="$T/keep-bad.txt"
+printf '%s|owner asked to keep|chat-2026-12-01|2099-01-01\n../relative/path|bad entry|ref-bad\n' "$KOW/safekeep" > "$KFB" \
+  || bad "K6 setup: bad keep file"
+OUT_K6=$(SYG_WORKTREE_KEEP_FILE="$KFB" "$TOOL" --repo "$KO" 2>"$T/k6.err"); rc_k6=$?
+if [ "$rc_k6" -eq 0 ] && grep -qF "safe-worktree-clean: keep file $KFB" "$T/k6.err" \
+  && grep -q 'agent worktrees: 3' <<<"$OUT_K6"; then
+  ok "keep - malformed line dry run still reports"
+else
+  bad "keep - malformed line dry run still reports (rc=$rc_k6, err=$(cat "$T/k6.err"))"; printf '%s\n' "$OUT_K6"
+fi
+err_k6a=$(SYG_WORKTREE_KEEP_FILE="$KFB" "$TOOL" --repo "$KO" --apply 2>&1 >/dev/null); rc_k6a=$?
+if [ "$rc_k6a" -eq 2 ] && grep -qF "safe-worktree-clean: keep file $KFB" <<<"$err_k6a" \
+  && [ -d "$KOW/safekeep" ] && [ -d "$KOW/oldkeep" ] && [ -d "$KOW/late" ]; then
+  ok "keep - malformed line exits 2, dry run still reports"
+else
+  bad "keep - malformed line exits 2, dry run still reports (rc=$rc_k6a, err='$err_k6a')"
+fi
+
+}
+
+phase_k7() {
+# K7 --locks-apply: a stale index.lock under the kept tree's git dir survives, the unkept
+# tree's stale lock is deleted.
+LG_KEPT="$(git -C "$KOW/safekeep" rev-parse --git-dir)/index.lock"
+LG_UNKEPT="$(git -C "$KOW/late" rev-parse --git-dir)/index.lock"
+: > "$LG_KEPT"; touch -d '20 minutes ago' "$LG_KEPT"
+: > "$LG_UNKEPT"; touch -d '20 minutes ago' "$LG_UNKEPT"
+OUT_K7=$(SYG_WORKTREE_KEEP_FILE="$KF" "$TOOL" --repo "$KO" --locks-apply); rc_k7=$?
+if [ "$rc_k7" -eq 0 ] && [ -e "$LG_KEPT" ] && [ ! -e "$LG_UNKEPT" ] \
+  && grep -qF "$LG_KEPT" <<<"$OUT_K7" && grep -q 'skipped: owning worktree is kept' <<<"$OUT_K7"; then
+  ok "keep - locks-apply skips kept tree lock, removes unkept stale lock"
+else
+  bad "keep - locks-apply skips kept tree lock, removes unkept stale lock (rc=$rc_k7, kept_lock=$([ -e "$LG_KEPT" ] && echo present || echo gone), unkept_lock=$([ -e "$LG_UNKEPT" ] && echo present || echo gone))"; printf '%s\n' "$OUT_K7"
+fi
+
+}
+
+phase_k8() {
+# K8 multi-repo: the keep env is inherited by every per-repo child run.
+mk_repo keepa && [ -d "$T/keepa" ] || bad "K8 setup: mk_repo keepa"
+mk_repo keepb && [ -d "$T/keepb" ] || bad "K8 setup: mk_repo keepb"
+KA="$T/keepa"
+KB="$T/keepb"
+add_tree keepa k && [ -d "$KA/.claude/worktrees/k" ] || bad "K8 setup: add_tree keepa k"
+add_tree keepb k && [ -d "$KB/.claude/worktrees/k" ] || bad "K8 setup: add_tree keepb k"
+add_tree keepa p && [ -d "$KA/.claude/worktrees/p" ] || bad "K8 setup: add_tree keepa p"
+add_tree keepb p && [ -d "$KB/.claude/worktrees/p" ] || bad "K8 setup: add_tree keepb p"
+printf '%s|kept in a|ref-a\n%s|kept in b|ref-b\n' \
+  "$KA/.claude/worktrees/k" "$KB/.claude/worktrees/k" > "$T/keep-multi.txt" \
+  || bad "K8 setup: multi keep file"
+OUT_K8=$(SYG_WORKTREE_KEEP_FILE="$T/keep-multi.txt" "$TOOL" --repo "$KA" --repo "$KB" --apply); rc_k8=$?
+if [ "$rc_k8" -eq 0 ] && [ -d "$KA/.claude/worktrees/k" ] && [ -d "$KB/.claude/worktrees/k" ] \
+  && [ ! -e "$KA/.claude/worktrees/p" ] && [ ! -e "$KB/.claude/worktrees/p" ]; then
+  ok "keep - multi-repo apply inherits the keep file"
+else
+  bad "keep - multi-repo apply inherits the keep file (rc=$rc_k8)"; printf '%s\n' "$OUT_K8"
+fi
+
+}
+
+phase_k9() {
+# K9 duplicate resolved paths: the first matching entry wins (reason and review_by from it).
+# A prunable tree (directory already gone) is not kept.
+mk_repo keepdup && [ -d "$T/keepdup" ] || bad "K9 setup: mk_repo keepdup"
+KDD="$T/keepdup"
+KDDW="$KDD/.claude/worktrees"
+add_tree keepdup d && [ -d "$KDDW/d" ] || bad "K9 setup: add_tree d"
+printf '%s|first reason|ref-1\n%s|second reason|ref-2|2099-01-01\n' "$KDDW/d" "$KDDW/d" > "$T/keep-dup.txt" \
+  || bad "K9 setup: dup keep file"
+JK9=$(SYG_WORKTREE_KEEP_FILE="$T/keep-dup.txt" "$TOOL" --repo "$KDD" --json)
+OUT_K9A=$(SYG_WORKTREE_KEEP_FILE="$T/keep-dup.txt" "$TOOL" --repo "$KDD" --apply); rc_k9a=$?
+if [ "$(keep_field_of "$JK9" d reason)" = "first reason" ] \
+  && [ "$(keep_field_of "$JK9" d review_by)" = "None" ] \
+  && [ "$rc_k9a" -le 1 ] && [ -d "$KDDW/d" ]; then
+  ok "keep - duplicate path first entry wins"
+else
+  bad "keep - duplicate path first entry wins (reason=$(keep_field_of "$JK9" d reason), rc=$rc_k9a, d=$([ -d "$KDDW/d" ] && echo present || echo gone))"; printf '%s\n' "$OUT_K9A"
+fi
+add_tree keepdup gone && [ -d "$KDDW/gone" ] || bad "K9 setup: add_tree gone"
+rm -rf "$KDDW/gone"
+JK9B=$(SYG_WORKTREE_KEEP_FILE="$T/keep-dup.txt" "$TOOL" --repo "$KDD" --json)
+if [ "$(verdict "$JK9B" gone)" = "HOLD:prunable" ] \
+  && [ "$(keep_field_of "$JK9B" gone kept)" = "False" ]; then
+  ok "keep - prunable tree is not kept"
+else
+  bad "keep - prunable tree is not kept (verdict=$(verdict "$JK9B" gone), kept=$(keep_field_of "$JK9B" gone kept))"
+fi
+
+}
+
+phase_k1
+phase_k2
+phase_k3
+phase_k4
+phase_k5
+phase_k6
+phase_k7
+phase_k8
+phase_k9
+exit $fail

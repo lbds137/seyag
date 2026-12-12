@@ -113,6 +113,7 @@ _SYG_CFG_PROJECT_SECURE=(
   SYG_WORKTREE_BASE
   SYG_WORKTREE_ELIGIBLE_REASONS
   SYG_WORKTREE_PR_CHECK
+  SYG_WORKTREE_KEEP_FILE
 )
 
 # _syg_cfg_in_project_secure <NAME>: is NAME a security-material knob (refused

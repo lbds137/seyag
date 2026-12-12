@@ -173,6 +173,30 @@
 # `safe-worktree-clean: pr check: <rel path>: <why>` on stderr for each failure. Because the
 # lookup is on by default, a tree held as unmerged can report pr-merged instead, which changes
 # its verdict string and plan id; eligibility for removal still needs the opt-in.
+# SYG_WORKTREE_KEEP_FILE (absolute path; unset or empty: feature off) is an owner keep list. One
+# entry per line: PATH|REASON|RULING_REF[|REVIEW_BY] — PATH absolute, REASON and RULING_REF
+# non-empty, REVIEW_BY an optional real YYYY-MM-DD date; #-prefixed lines and blank lines are
+# skipped and fields are trimmed. The absolute requirement is not enforced: the value is
+# resolved per-invocation against the current directory (realpath -m), so a relative value
+# reads as a different — possibly missing — file from another cwd; use an absolute path. The
+# first entry with a given resolved PATH wins. A non-prunable
+# tree whose resolved path equals an entry's resolved path is KEEP: the text run prints
+# `kept  <tree>  [<branch>]  (<reason>[; review due <date>])` (the review-due clause only when a
+# date is set and past), --json adds "kept", "reason", "review_by" and "review_due" per tree, and
+# no apply mode removes the tree (--apply, --apply-hold, --apply-eligible, and --locks-apply
+# skips a stale index.lock whose owning linked worktree is kept; the main repo's own index.lock
+# is unaffected). A prunable tree (directory already gone) is never kept — nothing there to
+# protect. The residual: a kept tree whose directory has vanished is prunable, so a later
+# apply's worktree prune (run after every removal) drops its per-worktree refs, which can
+# hold orphan commits; the keep list cannot protect refs. A REVIEW_BY in the past still
+# refuses removal; it only sets review_due. The keep
+# check is check #0: a kept tree skips every later check, so nothing probes a tree that will
+# not be removed. At apply time the file is re-parsed before anything is removed: missing,
+# unreadable or malformed, every apply mode exits 2 and removes nothing; the dry run instead
+# warns once on stderr and reports every tree unjudged-by-keep (verdicts as without the file).
+# A --apply run of only kept trees removes nothing and exits 1. A keep entry added after a
+# hold plan id was minted makes that --apply-hold run refuse with the existing plan-changed
+# check (exit 2, nothing removed): mint plan ids from a keep-aware dry run.
 # In a multi-repo sweep one SYG_WORKTREE_BASE applies to every repo and project scope is
 # refused for it, so a repo that integrates on another branch is swept separately with its own
 # env.
@@ -806,6 +830,70 @@ BRANCH_RE=${SYG_WORKTREE_BRANCH_RE:-}
 [ -n "$BRANCH_RE" ] || BRANCH_RE='^worktree-agent-'
 AGE_MIN=${SYG_WORKTREE_LOCK_AGE_MIN:-}
 [[ $AGE_MIN =~ ^[0-9]+$ ]] || AGE_MIN=10
+
+# Owner keep list (SYG_WORKTREE_KEEP_FILE): see the header block. Parsed into parallel arrays
+# (resolved PATHs, reasons, optional review dates); the first entry with a resolved path wins.
+# Any parse problem puts KEEP_OK=false with a problem message in KEEP_ERR: the dry run prints
+# it as a warning and judges nothing by keep, and the apply-time re-check below the judge loop
+# fails every apply mode closed. All date work runs under LC_ALL=C (TASK-374).
+KEEP_FILE="" KEEP_OK=true KEEP_ERR=""
+KEEP_RES=() KEEP_REASON=() KEEP_REVIEW=()
+keep_load() {
+  KEEP_FILE="" KEEP_OK=true KEEP_ERR=""
+  KEEP_RES=() KEEP_REASON=() KEEP_REVIEW=()
+  [ -n "${SYG_WORKTREE_KEEP_FILE:-}" ] || return 0
+  KEEP_FILE=$(realpath -m -- "$SYG_WORKTREE_KEEP_FILE")
+  if [ ! -f "$KEEP_FILE" ] || [ ! -r "$KEEP_FILE" ]; then
+    KEEP_ERR="not a readable file"
+    KEEP_OK=false
+    return 0
+  fi
+  local ln n=0 f_path f_reason f_ref f_review f_extra got
+  while IFS= read -r ln || [ -n "$ln" ]; do
+    n=$((n + 1))
+    ln=$(trim "${ln%$'\r'}")
+    case "$ln" in "" | "#"*) continue ;; esac
+    IFS='|' read -r f_path f_reason f_ref f_review f_extra <<<"$ln"
+    f_path=$(trim "$f_path")
+    f_reason=$(trim "$f_reason")
+    f_ref=$(trim "$f_ref")
+    f_review=$(trim "${f_review:-}")
+    if [ -n "${f_extra:-}" ]; then
+      KEEP_ERR="line $n: expected PATH|REASON|RULING_REF[|REVIEW_BY]"
+      KEEP_OK=false
+      return 0
+    fi
+    case $f_path in /*) ;; *)
+      KEEP_ERR="line $n: PATH must be absolute: $f_path"; KEEP_OK=false; return 0 ;;
+    esac
+    if [ -z "$f_reason" ] || [ -z "$f_ref" ]; then
+      KEEP_ERR="line $n: REASON and RULING_REF must not be empty"
+      KEEP_OK=false
+      return 0
+    fi
+    if [ -n "$f_review" ]; then
+      got=$(LC_ALL=C date -d "$f_review" +%F 2>/dev/null) || got=""
+      [ "$got" = "$f_review" ] || {
+        KEEP_ERR="line $n: REVIEW_BY must be a real YYYY-MM-DD date: $f_review"
+        KEEP_OK=false
+        return 0
+      }
+    fi
+    KEEP_RES+=("$(realpath -m -- "$f_path")")
+    KEEP_REASON+=("$f_reason")
+    KEEP_REVIEW+=("$f_review")
+  done <"$KEEP_FILE"
+}
+keep_load
+if ! $KEEP_OK; then
+  echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR; the keep list is ignored this run" >&2
+fi
+# True when the optional YYYY-MM-DD date $1 is set and sorts before today's (string compare;
+# both sides C-locale so the collation is the calendar order).
+keep_date_past() {
+  local LC_ALL=C
+  [ -n "$1" ] && [ "$1" \< "$(date +%F)" ]
+}
 
 # /proc scan. Mode cwd: prints "path NUL pid NUL" for each given path some process has its cwd
 # inside. Mode git: prints "pid NUL" for each process whose argv[0] is git (or git-*) and whose
@@ -1570,12 +1658,28 @@ sys.exit(4)
 
 # Judge every tree; record the verdict.
 V_IDX=() V_VERDICT=() V_REASONS=() V_APPROVABLE=() V_ACTION=() V_HOLD_REMOVED=()
+V_KEEP_REASON=() V_KEEP_REVIEW=() V_KEEP_DUE=()
 for i in "${TREES[@]}"; do
   REASONS=()
   PM_NS_TIPS=()
   PM_WT_EXCL=()
   t=${WT_PATH[$i]}
-  if [ -n "${WT_PRUNABLE[$i]}" ]; then
+  # 0: the owner's keep list. Exact match on resolved paths (realpath -m both sides), first
+  # matching entry wins; a matched non-prunable tree skips every later check — no git probing
+  # of a tree we will not remove. A prunable tree is never kept (nothing there to protect).
+  KEEP_HIT=false KEEP_HIT_REASON="" KEEP_HIT_REVIEW=""
+  if [ ${#KEEP_RES[@]} -gt 0 ] && [ -z "${WT_PRUNABLE[$i]}" ]; then
+    t_res=$(realpath -m -- "$t")
+    for _ki in "${!KEEP_RES[@]}"; do
+      if [ "${KEEP_RES[_ki]}" = "$t_res" ]; then
+        KEEP_HIT=true KEEP_HIT_REASON=${KEEP_REASON[_ki]} KEEP_HIT_REVIEW=${KEEP_REVIEW[_ki]}
+        break
+      fi
+    done
+  fi
+  if $KEEP_HIT; then
+    : # kept: verdict KEEP below, no hold reasons appended
+  elif [ -n "${WT_PRUNABLE[$i]}" ]; then
     hold prunable "${WT_PRUNABLE[$i]}; the tree is gone, its branch is the owner's call"
   else
     # 1: the lock.
@@ -1597,10 +1701,18 @@ for i in "${TREES[@]}"; do
     pr_merged_check "$i"
   fi
   V_IDX+=("$i")
-  if [ ${#REASONS[@]} -eq 0 ]; then
+  if $KEEP_HIT; then
+    V_VERDICT+=(KEEP)
+    V_REASONS+=("")
+    V_APPROVABLE+=(false)
+    V_KEEP_REASON+=("$KEEP_HIT_REASON")
+    V_KEEP_REVIEW+=("$KEEP_HIT_REVIEW")
+    if keep_date_past "$KEEP_HIT_REVIEW"; then V_KEEP_DUE+=(true); else V_KEEP_DUE+=(false); fi
+  elif [ ${#REASONS[@]} -eq 0 ]; then
     V_VERDICT+=(SAFE)
     V_REASONS+=("")
     V_APPROVABLE+=(false)
+    V_KEEP_REASON+=("") V_KEEP_REVIEW+=("") V_KEEP_DUE+=("")
   else
     V_VERDICT+=(HOLD)
     reasons_str=$(printf '%s\n' "${REASONS[@]}")
@@ -1623,6 +1735,7 @@ for i in "${TREES[@]}"; do
         ;;
     esac
     V_APPROVABLE+=("$approvable")
+    V_KEEP_REASON+=("") V_KEEP_REVIEW+=("") V_KEEP_DUE+=("")
   fi
   V_ACTION+=("")
   V_HOLD_REMOVED+=(false)
@@ -2175,6 +2288,63 @@ EOF
   return 0
 }
 
+# Apply-time keep re-check (the teeth): the file is re-parsed right before anything can be
+# removed, so an entry added after a plan id was minted still refuses its tree (the tree is
+# KEEP in this run's judging) and a file that is missing, unreadable or malformed fails every
+# apply mode closed: exit 2, nothing removed.
+if $APPLY || $LOCKS_APPLY; then
+  keep_load
+  if ! $KEEP_OK; then
+    echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR" >&2
+    exit 2
+  fi
+fi
+
+# Per-removal keep veto (TASK-391 round 2): the apply-time re-check above runs once, before
+# the removal loops, so an entry added while an apply runs (window: backups, forge lookups,
+# the loops themselves) was re-parsed only to be ignored. keep_veto is called immediately
+# before each destructive action and re-parses the file: a match vetoes that one removal
+# (veto-only — verdicts still come from the start parse, so a re-parse never makes a tree
+# removable); a file that is missing, unreadable or malformed mid-run fails the apply closed
+# with the same exit-2 shape as the apply-time check (partial-apply state is recoverable by
+# re-running). Matching resolves both sides with realpath -m exactly as the start-parse keep
+# matching does. The parse→rm TOCTOU gap is shrunk, not eliminated.
+keep_veto() {
+  keep_load
+  if ! $KEEP_OK; then
+    echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR" >&2
+    exit 2
+  fi
+  [ ${#KEEP_RES[@]} -gt 0 ] || return 1
+  local t_res _ki
+  t_res=$(realpath -m -- "$1")
+  for _ki in "${!KEEP_RES[@]}"; do
+    [ "${KEEP_RES[_ki]}" = "$t_res" ] && return 0
+  done
+  return 1
+}
+
+# Rebuild KEEP_LOCK_IDS from the fresh keep parse, called immediately before each stale-lock
+# deletion: same shape as a start-parse derivation (a kept, non-prunable tree contributes its
+# git-dir entry id) but judged now, so a keep entry added mid-run also protects its tree's
+# lock. A vanished tree stays prunable — never kept — exactly as at judging time. A parse
+# failure fails the apply closed through keep_veto's keep_load.
+keep_fresh_lock_ids() {
+  KEEP_LOCK_IDS=()
+  local k i k_gid
+  for k in "${!V_IDX[@]}"; do
+    i=${V_IDX[$k]}
+    [ -z "${WT_PRUNABLE[$i]}" ] || continue
+    keep_veto "${WT_PATH[$i]}" || continue
+    k_gid=$(git -C "${WT_PATH[$i]}" rev-parse --git-dir 2>/dev/null) || k_gid=""
+    [ -n "$k_gid" ] || continue
+    k_gid=$(realpath -m -- "$k_gid")
+    case $k_gid in
+      "$COMMON"/worktrees/*) KEEP_LOCK_IDS[${k_gid##*/}]=1 ;;
+    esac
+  done
+}
+
 # Apply: each SAFE tree independently (and with --apply-hold, each approvable HOLD tree after
 # a verified backup); a failed step stops that tree only.
 rc=0
@@ -2184,6 +2354,10 @@ if $APPLY; then
   for k in "${!V_IDX[@]}"; do
     [ "${V_VERDICT[$k]}" = SAFE ] || continue
     i=${V_IDX[$k]} t=${WT_PATH[${V_IDX[$k]}]} b=${WT_BRANCH[${V_IDX[$k]}]}
+    if keep_veto "$t"; then
+      V_ACTION[k]="kept: keep entry added mid-run"
+      continue
+    fi
     if ${WT_LOCKED[$i]} && ! err=$(git -C "$MAIN" worktree unlock "$t" 2>&1); then
       V_ACTION[k]="failed: unlock: ${err//$'\n'/ }"; rc=3; continue
     fi
@@ -2253,6 +2427,9 @@ if $APPLY; then
       if $lock_changed; then
         V_ACTION[k]="backed up to $BK_DIR; kept: tree locked during backup"; rc=3; continue
       fi
+      if keep_veto "$t"; then
+        V_ACTION[k]="backed up to $BK_DIR; kept: keep entry added mid-run"; rc=3; continue
+      fi
       if $now_locked && ! err=$(git -C "$MAIN" worktree unlock "$t" 2>&1); then
         V_ACTION[k]="backed up to $BK_DIR; failed: unlock: ${err//$'\n'/ }"; rc=3; continue
       fi
@@ -2300,8 +2477,24 @@ if $LOCKS; then
   done
   shopt -u nullglob
   if $LOCKS_APPLY; then
+    # Git-dir entry ids of kept trees: a stale lock owned by a kept tree's entry is skipped.
+    # The map is rebuilt from a fresh keep parse before each deletion (keep_fresh_lock_ids),
+    # not from the start-parse verdicts, so a keep entry added mid-run protects its tree's
+    # lock too. The main repo's own $COMMON/index.lock belongs to no judged tree and is never
+    # skipped.
+    declare -A KEEP_LOCK_IDS=()
     for k in "${!L_PATH[@]}"; do
       [ "${L_VERDICT[$k]}" = STALE ] || continue
+      case ${L_PATH[$k]} in
+        "$COMMON"/worktrees/*)
+          keep_fresh_lock_ids
+          k_lid=${L_PATH[$k]#"$COMMON"/worktrees/}
+          k_lid=${k_lid%%/*}
+          if [ -n "${KEEP_LOCK_IDS[$k_lid]+set}" ]; then
+            L_ACTION[k]="skipped: owning worktree is kept"
+            continue
+          fi ;;
+      esac
       if err=$(rm -f -- "${L_PATH[$k]}" 2>&1); then L_ACTION[k]=deleted; else
         L_ACTION[k]="failed: ${err//$'\n'/ }"; rc=3; fi
     done
@@ -2329,8 +2522,12 @@ if $JSON; then
       "$trees_wire" "$cc_wire" "$APPLY_ELIGIBLE" "$elig_wire" "${#V_IDX[@]}"
     for k in "${!V_IDX[@]}"; do
       i=${V_IDX[$k]}
-      printf '%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "${WT_PATH[$i]}" "${WT_BRANCH[$i]}" "${V_VERDICT[$k]}" \
-        "${V_RAW_APPROVABLE[$k]}" "${V_APPROVABLE[$k]}" "${V_REASONS[$k]}" "${V_ACTION[$k]}"
+      # 11 fields per tree, NUL-separated; the python side slices 11-at-a-time. Keep-list fields
+      # trail the original 7 so the positional split stays width-consistent on both sides.
+      printf '%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "${WT_PATH[$i]}" "${WT_BRANCH[$i]}" "${V_VERDICT[$k]}" \
+        "${V_RAW_APPROVABLE[$k]}" "${V_APPROVABLE[$k]}" "${V_REASONS[$k]}" "${V_ACTION[$k]}" \
+        "$([ "${V_VERDICT[$k]}" = KEEP ] && echo true || echo false)" \
+        "${V_KEEP_REASON[$k]}" "${V_KEEP_REVIEW[$k]}" "${V_KEEP_DUE[$k]}"
     done
     for k in "${!L_PATH[@]}"; do
       printf '%s\0%s\0%s\0%s\0' "${L_PATH[$k]}" "${L_VERDICT[$k]}" "${L_DETAIL[$k]}" "${L_ACTION[$k]}"
@@ -2350,16 +2547,20 @@ for e in cc_raw.split("\x1e"):
                          "base": bs})
 trees = []
 for k in range(int(n)):
-    path, branch, verdict, raw_approvable, eligible, reasons, action = f[7 * k:7 * k + 7]
+    path, branch, verdict, raw_approvable, eligible, reasons, action, kept, keep_reason, keep_review, keep_due = f[11 * k:11 * k + 11]
     t_obj = {"path": path, "branch": branch or None, "verdict": verdict,
              "approvable": raw_approvable == "true",
+             "kept": kept == "true",
+             "reason": keep_reason or None,
+             "review_by": keep_review or None,
+             "review_due": keep_due == "true",
              "reasons": [dict(zip(("code", "detail"), r.split("\t", 1)))
                          for r in reasons.splitlines()],
              "action": action or None}
     if elig_mode == "true" and raw_approvable == "true":
         t_obj["eligible"] = eligible == "true"
     trees.append(t_obj)
-f = f[7 * int(n):]
+f = f[11 * int(n):]
 lks = [{"path": f[i], "verdict": f[i + 1], "detail": f[i + 2], "action": f[i + 3] or None}
        for i in range(0, len(f), 4)]
 out = {"repo": repo, "base": base or None, "apply": apply_ == "true",
@@ -2391,6 +2592,11 @@ for k in "${!V_IDX[@]}"; do
     any_safe=true
     printf 'SAFE  %s  [%s]%s\n' "$(rel "${WT_PATH[$i]}")" "${WT_BRANCH[$i]:-detached}" \
       "${V_ACTION[$k]:+  ${V_ACTION[$k]}}"
+  elif [ "${V_VERDICT[$k]}" = KEEP ]; then
+    keep_clause=""
+    [ "${V_KEEP_DUE[$k]}" = true ] && keep_clause="; review due ${V_KEEP_REVIEW[$k]}"
+    printf 'kept  %s  [%s]  (%s%s)\n' "$(rel "${WT_PATH[$i]}")" "${WT_BRANCH[$i]:-detached}" \
+      "${V_KEEP_REASON[$k]}" "$keep_clause"
   elif ${V_HOLD_REMOVED[$k]}; then
     nhold_removed=$((nhold_removed + 1))
   else

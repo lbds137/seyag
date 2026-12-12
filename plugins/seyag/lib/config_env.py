@@ -55,6 +55,7 @@ _PROJECT_SECURE = frozenset(
         "SYG_WORKTREE_BASE",
         "SYG_WORKTREE_ELIGIBLE_REASONS",
         "SYG_WORKTREE_PR_CHECK",
+        "SYG_WORKTREE_KEEP_FILE",
     ]
 )
 
