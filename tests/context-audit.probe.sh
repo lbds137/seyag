@@ -102,6 +102,32 @@ B=$(run_env -- weigh "$T/work/proj" --bogus); rc=$?
 [ $rc != 0 ] && grep -q 'unknown option' <<<"$B" && ok "an unknown weigh option is refused" || bad "unknown option (rc $rc)" "$B"
 B=$(run_env -- weigh "$T/work/proj" "$T/work"); rc=$?
 [ $rc != 0 ] && grep -q 'one DIR at most' <<<"$B" && ok "a second DIR is refused" || bad "second DIR (rc $rc)" "$B"
+
+# SessionStart warn (the hook's `context-budget` component): when CONTEXT_AUDIT_BUDGET is a
+# positive integer below the folder's TOTAL, session-start.sh surfaces weigh's OVER BUDGET
+# line prefixed `seyag context budget: `. Unset / under budget / disabled / byte-stable: no line.
+SS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/seyag/hooks/session-start.sh"
+ss() {  # ss [VAR=V ...] -- : run session-start.sh (startup INPUT) from the fixture project
+  local ev=()
+  while [ "${1:-}" != -- ]; do ev+=("$1"); shift; done; shift
+  (cd "$T/work/proj" && env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts" \
+    SYG_STATE_DIR="$T/state" "${ev[@]}" "$SS" <<< '{"source":"startup"}' 2>&1)
+}
+H=$(ss CONTEXT_AUDIT_BUDGET=$((TOT - 1)) --)
+grep -q 'seyag context budget: ' <<<"$H" && grep -q 'OVER BUDGET' <<<"$H" \
+  && ok "session-start warns over CONTEXT_AUDIT_BUDGET" || bad "session-start warns over CONTEXT_AUDIT_BUDGET" "$H"
+H=$(ss --)
+grep -q 'context budget' <<<"$H" && bad "session-start prints no budget line when unset" "$H" \
+  || ok "session-start prints no budget line when unset"
+H=$(ss CONTEXT_AUDIT_BUDGET=999999 --)
+grep -q 'context budget' <<<"$H" && bad "session-start prints no budget line under budget" "$H" \
+  || ok "session-start prints no budget line under budget"
+H=$(ss CONTEXT_AUDIT_BUDGET=$((TOT - 1)) SYG_DISABLE=context-budget --)
+grep -q 'context budget' <<<"$H" && bad "SYG_DISABLE=context-budget silences the warn" "$H" \
+  || ok "SYG_DISABLE=context-budget silences the warn"
+H=$(ss CONTEXT_AUDIT_BUDGET=$((TOT - 1)) SYG_STABLE_PROMPT=1 --)
+grep -q 'context budget' <<<"$H" && bad "SYG_STABLE_PROMPT=1 silences the warn" "$H" \
+  || ok "SYG_STABLE_PROMPT=1 silences the warn"
 mkdir -p "$T/ctlprojects/$SLUG"
 python3 -I - "$T/ctlprojects/$SLUG" <<'PY'
 import json, sys

@@ -307,7 +307,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 
 | Name | Default | What it does | Found in | Config |
 | --- | --- | --- | --- | --- |
-| `CONTEXT_AUDIT_BUDGET` | unset | Byte budget for context-audit weigh's TOTAL (rules, CLAUDE.md, memory index, skill descriptions, role text, SessionStart hook output); over it, weigh exits 1. Unset: no budget. | `bin/context-audit` | user + project |
+| `CONTEXT_AUDIT_BUDGET` | unset | Budget for context-audit weigh's TOTAL (rules, CLAUDE.md, memory index, skill descriptions, role text, SessionStart hook output); over it weigh exits 1; session-start warns once when over it (component context-budget). | `bin/context-audit`, `hooks/components.tsv`, `hooks/session-start.sh` | user + project |
 | `SYG_CONFIG` | unset | Set to 0 to disable the config.toml loader entirely (hooks and wired bins ignore config files; any other value or unset: enabled). | `bin/gate-lock`, `bin/gate-sandbox`, `bin/long-job`, `bin/shellcheck-gate`, `bin/worker-sandbox`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user + project |
 | `SYG_DOC_LINT` | unset | Set to 0 to disable doc-lint (owner-narration and private-memory-ref checks over regular tracked *.md, *.sh, and extensionless #! scripts); unset or any other value keeps it on. Environment only (not config.toml). | `bin/doc-lint` | env only |
 | `SYG_DOC_LINT_EXCLUDES` | unset | Whitespace-separated repo-relative globs added to doc-lint's built-in excludes (CHANGELOG*, backlog/**, tests/**, *.probe.sh, CLAUDE.md, generated-marker files, and doc-lint itself). Environment only (not config.toml). | `bin/doc-lint` | env only |

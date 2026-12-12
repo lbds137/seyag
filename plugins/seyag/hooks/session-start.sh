@@ -28,6 +28,10 @@
 #   `driver-lines` component gates the memory-gate, long-job, cross-family review
 #   and pick lines (driver-only lines a headless worker cannot act on; a worker
 #   launcher sets SYG_DISABLE=driver-lines).
+# - startup / clear / compact: when `CONTEXT_AUDIT_BUDGET` is set and the folder's
+#   always-loaded set exceeds it, one `seyag context budget: ` line carries weigh's
+#   OVER BUDGET message verbatim (component `context-budget`; skipped under
+#   `SYG_STABLE_PROMPT=1` or `SYG_DISABLE=context-budget`).
 # - resume: outputs nothing.
 # - every source: deletes prompt-hook state files older than 7 days (below),
 #   and runs `seyag-git-hooks relink` (adds one line only when it rewrote
@@ -63,6 +67,9 @@ command -v jq >/dev/null 2>&1 || exit 0
 
 INPUT=$(cat)
 SOURCE=$(jq -r '.source // empty' <<<"$INPUT" 2>/dev/null || echo "")
+# Captured before any cd (this script's cds all sit in command substitutions):
+# the session folder identity the context-budget weigh call audits.
+_syg_pwd=$PWD
 
 # Components: the rules-link warning and the compact checklist belong to the
 # `rules` component (SYG_PROFILE / SYG_DISABLE); the version line and the
@@ -319,6 +326,35 @@ case "$SOURCE" in
 }Pick command: at a finished unit, once the handoff is on disk, run \`$SYG_PICK_CMD clear|compact|keep\` as the last Bash call and leave the pick out of the reply (mention it only if the command fails)."
         ;;
     esac
+    ;;
+esac
+
+case "$SOURCE" in
+  startup | clear | compact)
+    # `context-budget` component: one warn line when the folder's always-loaded
+    # set exceeds CONTEXT_AUDIT_BUDGET (parse_budget's shape: digits only, >= 1;
+    # anything else skips silently). The appended text is weigh's own OVER BUDGET
+    # line surfaced verbatim — the rule text lives there, one copy, no drift —
+    # and it varies with the measured bytes, so byte-stable lanes
+    # (SYG_STABLE_PROMPT=1) skip it. Only weigh's exit 1 speaks: rc 0, a
+    # timeout, a missing bin or an empty capture appends nothing (fail-open;
+    # the exit code never changes).
+    if syg_enabled context-budget && [ "${SYG_STABLE_PROMPT:-}" != 1 ]; then
+      case "${CONTEXT_AUDIT_BUDGET:-}" in
+        '' | *[!0-9]*) ;;
+        *)
+          if [ $((10#$CONTEXT_AUDIT_BUDGET)) -ge 1 ]; then
+            _syg_budget_out=$(timeout 10 "$PLUGIN_ROOT/bin/context-audit" weigh "$_syg_pwd" --budget "$CONTEXT_AUDIT_BUDGET" 2>/dev/null)
+            _syg_budget_rc=$?
+            if [ "$_syg_budget_rc" -eq 1 ]; then
+              _syg_over=$(awk '/OVER BUDGET: TOTAL/ {sub(/^[ \t]+/, ""); print; exit}' <<<"$_syg_budget_out")
+              [ -z "$_syg_over" ] || TEXT="${TEXT:+$TEXT
+}seyag context budget: $_syg_over"
+            fi
+          fi
+          ;;
+      esac
+    fi
     ;;
 esac
 
