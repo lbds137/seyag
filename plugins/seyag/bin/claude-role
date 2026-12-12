@@ -19,7 +19,8 @@
 #                          # frontmatter has exactly `syg_role: true` (no quotes, no trailing comment)
 #                          # and a non-empty `role:` (`claude-role --migrate` stamps existing role
 #                          # files), and still skip dated archive copies
-#                          # (`<stem>-...-archive-YYYY-MM-DD.md`) by name.
+#                          # (`<stem>-...-archive-YYYY-MM-DD.md`) by name; each read verb prints one
+#                          # stderr line when it skipped files for the missing marker.
 #   claude-role --path     # the role file for the current folder
 #   claude-role --size [--file F]
 #                          # rendered session-start size (N/10000 UTF-16 units) and headroom
@@ -363,9 +364,10 @@ case "${1:-}" in
             ctx=$(bash -c "$SYG_ROLE_CONTEXT_CMD" </dev/null 2>/dev/null) || ctx=""
             [ -n "$ctx" ] || echo "(context sizes unavailable: SYG_ROLE_CONTEXT_CMD failed)"
         fi
+        skipped=0
         for f in "$ROLES"/*.md; do
             case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac   # dated archive copies (<stem>-...-archive-YYYY-MM-DD.md) are not roles, even when a byte copy carries the marker
-            is_role "$f" || continue                   # only files marked `syg_role: true` are roles (README, notes are not)
+            is_role "$f" || { skipped=$((skipped + 1)); continue; }   # only files marked `syg_role: true` are roles (README, notes are not)
             [ -n "$(field "$f" role)" ] || continue
             printf '%s  (%s, %s)\n    status: %s\n    holds:  %s\n' "$(field "$f" role | flat)" \
                    "${f##*/}" "$(field "$f" updated)" "$(field "$f" status | flat)" "$(field "$f" holds | flat)"
@@ -374,19 +376,22 @@ case "${1:-}" in
                   + (if .flagged then " COMPACT (over \(.flag_at / 1000 | floor)k)" else "" end)] | if length == 0 then "-" else join(", ") end' \
                 <<< "$ctx")"
         done
+        [ "$skipped" -gt 0 ] && echo "claude-role: $skipped files skipped: no syg_role marker (claude-role --migrate --dry-run)" >&2
         exit 0 ;;
     --in-person|--deck)
         if [ $# -eq 1 ]; then
             need_role_dir
             # Every role's in-person bullets: what the owner must do physically present, grouped by role.
+            skipped=0
             for f in "$ROLES"/*.md; do
                 case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
-                is_role "$f" || continue
+                is_role "$f" || { skipped=$((skipped + 1)); continue; }
                 r=$(field "$f" role | flat)
                 [ -n "$r" ] || continue
                 items=$(deck_items "$f" | sed 's/^/  - /')
                 [ -n "$items" ] && printf '%s  (%s)\n%s\n' "$r" "${f##*/}" "$items"
             done
+            [ "$skipped" -gt 0 ] && echo "claude-role: $skipped files skipped: no syg_role marker (claude-role --migrate --dry-run)" >&2
             exit 0
         fi ;;&
     --json)
@@ -408,6 +413,17 @@ case "${1:-}" in
                   '{role: $role, file: $file, status: $status, holds: $holds, updated: $updated, status_at: $status_at,
                     privacy: $privacy, route: $route, next: $next, deck: $deck, needs: $needs}'
         done | jq -s --arg synced "$(date '+%F %H:%M')" '{syncedAt: $synced, roles: .}'
+        # The loop above is the left side of the pipeline, so it runs in a subshell and a counter
+        # set inside it would not survive; the skips are recounted here in the main shell with a
+        # second is_role pass over the same glob. The extra fork per file is fine (dashboard verb,
+        # small dirs; the one-process pin is --list's, TASK-178), and a file changing between the
+        # two passes can only skew the hint, never the JSON document.
+        skipped=0
+        for f in "$ROLES"/*.md; do
+            case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
+            is_role "$f" || skipped=$((skipped + 1))
+        done
+        [ "$skipped" -gt 0 ] && echo "claude-role: $skipped files skipped: no syg_role marker (claude-role --migrate --dry-run)" >&2
         exit 0 ;;
     --list)
         need_role_dir
@@ -435,13 +451,14 @@ case "${1:-}" in
             function emit(    name, r, p, y, t) {
                 if (cur == "") return
                 r = strip_flat(v_role)
-                if (v_syg != "true") return   # only files marked `syg_role: true` are roles
+                if (v_syg != "true") { nskipped++; return }   # only files marked `syg_role: true` are roles
                 if (r == "") return   # a marked file still needs a role field
                 name = cur; sub(/.*\//, "", name); sub(/\.md$/, "", name)
                 p = strip_flat(v_parked); y = strip_flat(v_privacy); t = strip_flat(v_route)
                 printf "%s\t%s\t%s\t%s\t%s\n", name, r, p, y, t
             }
             BEGIN {
+                nskipped = 0
                 for (i = 1; i < ARGC; i++) {
                     cur = ARGV[i]
                     v_role = v_parked = v_privacy = v_route = v_syg = ""
@@ -468,6 +485,7 @@ case "${1:-}" in
                     }
                     emit()
                 }
+                if (nskipped > 0) printf "claude-role: %d files skipped: no syg_role marker (claude-role --migrate --dry-run)\n", nskipped > "/dev/stderr"
                 exit 0
             }
         ' "${files[@]}"
