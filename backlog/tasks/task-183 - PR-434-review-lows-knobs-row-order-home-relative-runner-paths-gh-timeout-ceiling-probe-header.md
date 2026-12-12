@@ -3,10 +3,11 @@ id: TASK-183
 title: >-
   #434 review lows: knobs row order, home-relative runner paths, gh timeout
   ceiling, probe header
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-11-25T20:00:00Z'
-updated_date: '2026-12-11T17:09:00Z'
+updated_date: '2026-12-12T06:33:00Z'
 labels:
   - hooks
   - review-lows
