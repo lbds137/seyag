@@ -1475,6 +1475,27 @@ OUT=$(env -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS "${CF
   && ok "(y) inherited stale record is cleared at loader entry" \
   || fail "(y) stale record survived: out '$OUT'"
 
+# (y) Python parity of the record: lib/config_env.py (the loader the python
+# bins adopt) records the same select names with the project path and the user
+# values, in the same fixed name order as the shell loader.
+if [ -n "$PY3" ]; then
+  printf 'SYG_ENABLE = "security"\nSYG_PROFILE = "full"\n' >"$PS_U/seyag/config.toml"
+  printf 'SYG_ENABLE = "rules"\nSYG_PROFILE = "guards"\n' >"$PS_P/.claude/seyag.toml"
+  OUT=$(env -i PATH="$PATH" LC_ALL=C.UTF-8 HOME="$PS_U" XDG_CONFIG_HOME="$PS_U" CLAUDE_PROJECT_DIR="$PS_P" \
+    "$PY3" -I -B "$TMP/py-report.py" "$PY_LIB" "$PLUGIN" 2>"$TMP/err.pyy" \
+    | "$PY3" -I -B "$TMP/env-filter.py" | grep -E '^_SYG_CFG_(PROJECT_SELECT|PROJECT_SELECT_NAMES|USER_)')
+  if [ "$OUT" = "_SYG_CFG_PROJECT_SELECT=$PS_P/.claude/seyag.toml
+_SYG_CFG_PROJECT_SELECT_NAMES=SYG_ENABLE SYG_PROFILE
+_SYG_CFG_USER_SYG_ENABLE=security
+_SYG_CFG_USER_SYG_PROFILE=full" ] && [ ! -s "$TMP/err.pyy" ]; then
+    ok "(y) python loader records the same project-select record (config_env.py)"
+  else
+    fail "(y) python project-select record: out '$OUT' err '$(cat "$TMP/err.pyy")'"
+  fi
+else
+  fail "(y) python project-select record skipped: no python3"
+fi
+
 echo ""
 if [ "$FAILURES" -gt 0 ]; then
   echo "FAILED ($FAILURES failure(s))"

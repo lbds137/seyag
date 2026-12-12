@@ -719,6 +719,15 @@ else
   bad "security-sweep headless + SYG_ENABLE=security: expected version line only" "$OUT"
 fi
 
+# (g2) the legacy trigger is headless-off too (#642 review): sdk-cli +
+# SYG_SECURITY_SWEEP=1 expects the version line only, no sweep, no deprecation.
+runsec startup SYG_SECURITY_SWEEP=1 CLAUDE_CODE_ENTRYPOINT=sdk-cli
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "security-sweep headless (CLAUDE_CODE_ENTRYPOINT=sdk-cli) + SYG_SECURITY_SWEEP=1: no security line"
+else
+  bad "security-sweep headless + SYG_SECURITY_SWEEP=1: expected version line only" "$OUT"
+fi
+
 rm -f "$TMP/gh-release"
 t0=$SECONDS
 runsec startup SYG_ENABLE=security STUB_GH_HOLD="$TMP/gh-release"
@@ -834,6 +843,25 @@ else
   bad "project-select: legacy SYG_SECURITY_SWEEP turned off by the project" "$OUT"
 fi
 
+# A project-set SYG_PROFILE over a user full profile + legacy sweep: the none
+# profile drops security, so the sweep is off until the profile is restored.
+runproj 'SYG_PROFILE = "full"
+SYG_SECURITY_SWEEP = 1' 'SYG_PROFILE = "none"'
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(want_pj SYG_PROFILE)" ]; then
+  ok "project-select: a project SYG_PROFILE over a user full profile + legacy sweep: line names SYG_PROFILE"
+else
+  bad "project-select: project SYG_PROFILE turned the legacy sweep off" "$OUT"
+fi
+
+# A project file emptying SYG_SECURITY_SWEEP_REPOS (valid empty string) turns
+# the legacy trigger off; restoring the user value turns it back on.
+runproj 'SYG_SECURITY_SWEEP_REPOS = "example-org/widget"' 'SYG_SECURITY_SWEEP_REPOS = ""'
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(want_pj SYG_SECURITY_SWEEP_REPOS)" ]; then
+  ok "project-select: a project file emptying SYG_SECURITY_SWEEP_REPOS: line names SYG_SECURITY_SWEEP_REPOS"
+else
+  bad "project-select: project emptied SYG_SECURITY_SWEEP_REPOS" "$OUT"
+fi
+
 # An inherited stale record with no project file: the loader clears it (neither
 # path through it leaves a line), and with no names listed the hook ignores it.
 runproj 'SYG_DISABLE = "security"' '' SYG_ENABLE=security _SYG_CFG_PROJECT_SELECT=/x _SYG_CFG_PROJECT_SELECT_NAMES=SYG_DISABLE
@@ -850,6 +878,24 @@ if valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
   ok "project-select: stale _SYG_CFG_PROJECT_SELECT=/x without a names list straight into the hook: no line"
 else
   bad "project-select: stale record straight into the hook" "$OUT"
+fi
+
+# A record naming a knob the project did not actually change (its project value
+# equals the user value it claims to replace) must not be named by the notice:
+# only the value deltas are listed. A record straight into the hook (no
+# loader run, the stale-record class) carries such a name beside a real one.
+OUT=$(cd "$TMP/sec-repo" && jq -nc '{session_id: "probe", source: "startup"}' \
+  | env -u SYG_ENABLE -u SYG_DISABLE -u SYG_PROFILE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
+    CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
+    _SYG_CFG_PROJECT_SELECT="$TMP/stale.toml" _SYG_CFG_PROJECT_SELECT_NAMES="SYG_ENABLE SYG_PROFILE" \
+    SYG_ENABLE=rules SYG_PROFILE=full \
+    _SYG_CFG_USER_SYG_ENABLE=security _SYG_CFG_USER_SYG_PROFILE=full \
+    bash "$HOOK" 2>/dev/null)
+want_stale=$(printf 'seyag plugin unknown\nSecurity alerts: not checked: %s turns the security sweep off for this repo (sets %s).' "$TMP/stale.toml" "SYG_ENABLE")
+if valid && [ "$(ctx)" = "$want_stale" ]; then
+  ok "security-off notice names only the project-set knobs whose value differs from user scope"
+else
+  bad "security-off notice narrowed to the value deltas" "$OUT"
 fi
 
 # Canaries 10-12 run mutated copies from $TMP/ch, beside a copy of the resolver lib and

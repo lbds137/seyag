@@ -551,6 +551,13 @@ else
   fail "docs/config.md says what a user only Config cell refuses (span \`Config\` cell of \`user only\` not found in docs/config.md; regenerate with python3 tests/config-reference.py --write)"
 fi
 
+# (live) the generated doc documents the security-off notice's only silence path (#659(5))
+if grep -qF 'silenced only by dropping `security` from the user scope' "$REPO_ROOT/docs/config.md"; then
+  ok "docs/config.md says the security-off notice is silenced only by dropping security from user scope"
+else
+  fail "docs/config.md says the security-off notice is silenced only by dropping security from user scope (span \`silenced only by dropping \`security\` from the user scope\` not found in docs/config.md; regenerate with python3 tests/config-reference.py --write)"
+fi
+
 echo ""
 if [ "$FAILURES" -gt 0 ]; then
   echo "FAILED ($FAILURES failure(s))"

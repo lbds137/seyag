@@ -109,6 +109,14 @@ syg_hook_ready() {
   # SYG_PROFILE/SYG_ENABLE/SYG_DISABLE apply to this call. syg_cfg_load (top
   # of file) is a per-process no-op after its first call — event mode's
   # earlier load included.
+  # The project-select record is cleared before that first loader call, not
+  # only inside it: a fail-open loader (lib/config-env.sh missing or broken)
+  # never runs syg_config_env, whose own clear would then leave a stale
+  # inherited _SYG_CFG_PROJECT_SELECT*/_SYG_CFG_USER_* record in the hooks'
+  # environment.
+  unset _SYG_CFG_PROJECT_SELECT _SYG_CFG_PROJECT_SELECT_NAMES \
+    _SYG_CFG_USER_SYG_ENABLE _SYG_CFG_USER_SYG_DISABLE _SYG_CFG_USER_SYG_PROFILE \
+    _SYG_CFG_USER_SYG_SECURITY_SWEEP _SYG_CFG_USER_SYG_SECURITY_SWEEP_REPOS
   syg_cfg_load
 
   if [ "$SYG_LIB" = 1 ]; then

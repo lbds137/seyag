@@ -407,6 +407,7 @@ evstub echo-to-a    'echo "TOA:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
 evstub echo-to-b    'echo "TOB:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
 evstub echo-to-c    'echo "TOC:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
 evstub echo-to-d    'echo "TOD:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
+evstub cfg-echo     'printf "%s|%s|%s|%s|%s|%s|%s" "${_SYG_CFG_PROJECT_SELECT-UNSET}" "${_SYG_CFG_PROJECT_SELECT_NAMES-UNSET}" "${_SYG_CFG_USER_SYG_ENABLE-UNSET}" "${_SYG_CFG_USER_SYG_DISABLE-UNSET}" "${_SYG_CFG_USER_SYG_PROFILE-UNSET}" "${_SYG_CFG_USER_SYG_SECURITY_SWEEP-UNSET}" "${_SYG_CFG_USER_SYG_SECURITY_SWEEP_REPOS-UNSET}"'
 mkdir -p "$TMP/ev-rdv"
 evstub sleeper-one  ": > \"$TMP/ev-rdv/one\"; for ((i=0; i<100; i++)); do [ -f \"$TMP/ev-rdv/two\" ] && { echo SLEPT-ONE; exit 0; }; sleep 0.1; done; echo NO-PEER-ONE; exit 0"
 evstub sleeper-two  ": > \"$TMP/ev-rdv/two\"; for ((i=0; i<100; i++)); do [ -f \"$TMP/ev-rdv/one\" ] && { echo SLEPT-TWO; exit 0; }; sleep 0.1; done; echo NO-PEER-TWO; exit 0"
@@ -641,6 +642,18 @@ ev ev-one NoSuchEvent "$(pl Bash)"
 check "event: unknown event exits 0" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
 ev ev-one "" "$(pl Bash)"
 check "event: empty event name exits 0" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
+
+# A stale inherited project-select record must not reach the hooks: run.sh
+# clears the seven record vars before its first syg_cfg_load, so a fail-open
+# loader (this evplug tree ships no lib/config-env.sh) cannot leave a stale
+# inherited record for a child hook.
+evplug ev-stalecfg "SessionStart;;cfg-echo"
+ev ev-stalecfg SessionStart "$STARTUP" \
+  _SYG_CFG_PROJECT_SELECT=/stale/.claude/seyag.toml _SYG_CFG_PROJECT_SELECT_NAMES=SYG_DISABLE \
+  _SYG_CFG_USER_SYG_ENABLE=security _SYG_CFG_USER_SYG_DISABLE=security _SYG_CFG_USER_SYG_PROFILE=guards \
+  _SYG_CFG_USER_SYG_SECURITY_SWEEP=1 _SYG_CFG_USER_SYG_SECURITY_SWEEP_REPOS=org/repo
+check "event mode clears stale project-select records before the loader runs" \
+  0 "$EVRC" "$(ctxjson SessionStart 'UNSET|UNSET|UNSET|UNSET|UNSET|UNSET|UNSET')" "$EVOUT" "" "$EVERR"
 
 evplug ev-sys "SessionStart;;route-shaped warn-plain"
 ev ev-sys SessionStart "$STARTUP"
