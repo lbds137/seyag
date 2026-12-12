@@ -457,6 +457,24 @@ run 2 "D=$SROOT/$SID/gx/a; rm -rf $SROOT/$SID/gx/a -f\${D}$TMP/outside" "" $SID
 run 2 "D=$TMP/outside; Dfoo=$SROOT/$SID/gx/a; rm -rf \"\$D\"foo" "" $SID
 run 2 "IFS=$SROOT/$SID/gx/a; rm -rf \"\$IFS\"" "" $SID
 run 2 "PATH=$SROOT/$SID/gx/a; rm -rf \"\$PATH\"" "" $SID
+# 12-12 #620 pins: bash-owned special/readonly names and let/wait cannot feed the exemption.
+run 2 "RANDOM=$SROOT/$SID/gx/a; rm -rf \"\$RANDOM\"" "" $SID      # special var: the shell owns the value
+run 2 "SECONDS=$SROOT/$SID/gx/a; rm -rf \"\$SECONDS\"" "" $SID
+run 2 "_=$SROOT/$SID/gx/a; rm -rf \"\$_\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; let D+=1; rm -rf \"\$D\"" "" $SID      # let mutates arithmetic vars
+run 2 "D=$SROOT/$SID/gx/a; wait -p D 1; rm -rf \"\$D\"" "" $SID   # wait -p writes the pid into D
+# Existing mutator handling, previously unpinned shapes:
+run 2 "D=$SROOT/$SID/gx/a; export D=$TMP/outside; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; local D; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; typeset D=$TMP/outside; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; mapfile D; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; readarray D; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; env -u D rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; env --unset=D rm -rf \"\$D\"" "" $SID
+# Unspaced separators with a same-command bound var:
+run 0 "D=$SROOT/$SID/gx/a&&rm -rf \"\$D\"" "" $SID
+run 0 "D=$SROOT/$SID/gx/a;rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a|rm -rf \"\$D\"" "" $SID   # a piped assignment is not standalone (it is a subshell in bash too)
 # The scratch root itself: a symlink to a dir holding <sid> (link path and real path both blocked),
 # a relative root, a root owned by someone else (not testable without root: the check is read, not run).
 mkdir -p "$TMP/realroot/$SID/x"

@@ -182,11 +182,11 @@ RECURSIVE-RM GUARD — a recursive or mass delete needs the owner's approval
 This command deletes recursively, or many files at once:
 $(printf '%s\n' "$HITS" | sed 's/^/  - /')
 
-Gitignored data is unrecoverable once deleted, so every such delete waits for the
-owner's approval, scratch included. Instead:
+Gitignored data is unrecoverable once deleted, so every such delete waits for the owner's approval, scratch included. Instead:
   - put scratch in the dir \`scratch-dir NAME\` prints (\$CLAUDE_JOB_DIR/tmp/NAME in a job); rm -r there is
-    allowed when each target is a literal path inside it (absolute, \$CLAUDE_JOB_DIR/tmp/<name>, or a single-assignment
-    literal var, not an unassigned \$T or \$(mktemp -d)) and uses plain words (no single quotes, \$(...), or redirects other than >/dev/null and 2>&1);${NOJOB_HINT}
+    allowed when each target is a literal path inside it (absolute, \$CLAUDE_JOB_DIR/tmp/<name>, or a
+    single-assignment literal var, not an unassigned \$T or \$(mktemp -d)) and uses plain words
+    (no single quotes, \$(...), or redirects other than >/dev/null and 2>&1);${NOJOB_HINT}
   - anywhere else, leave scratch where it is or make a NEW directory rather than emptying one;
   - regenerable caches: safe-clean <path> (safe-clean --dry-run shows what would go).${WORKTREE_HINT}
 Prefix SYG_ALLOW_RM=1 ONLY for a deletion the owner approved in this conversation
