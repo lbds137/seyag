@@ -19,7 +19,9 @@ files (`git ls-files --cached --others --exclude-standard`) so local pre-commit
 checks work before staging. With --diff-base, drift checking compares committed
 merge-base..--diff-head snapshots and verifies that every row whose Files globs
 match changed files was either updated in the matrix or cited by Row ID in the
-PR body or commit messages.
+PR body or commit messages. A two-parent --diff-head (a PR merge ref) unwraps
+to the PR delta merge-base(--diff-head^1, --diff-head^2)..--diff-head^2, for
+changed files, snapshots and citation text alike.
 
 Options:
   --root DIR             Repository root or subdirectory inside a git repo
@@ -34,7 +36,8 @@ Options:
   --diff-base REF        Enable drift check over files changed from
                          merge-base(REF, --diff-head) to --diff-head.
   --diff-head REF        Head commit ref for drift check (default: HEAD;
-                         applies only with --diff-base).
+                         applies only with --diff-base; a two-parent head
+                         unwraps to its PR delta).
   --pr-body FILE         File containing PR body text to scan for row IDs
                          (applies only with --diff-base; unioned with commit
                          messages over merge-base..--diff-head).
@@ -850,13 +853,36 @@ def lint_matrix(args):
     if args.diff_base is not None:
         base_sha = resolve_commit(root, args.diff_base)
         head_sha = resolve_commit(root, args.diff_head)
-        baseline = run_git(
-            root, ["merge-base", base_sha, head_sha]
+        # A two-parent head is a PR merge ref (GitHub checks out pull/N/merge)
+        # or an equivalent test merge. The pinned PR-event base sha sits on
+        # the base branch the merge ref merges, so it is an ancestor of the
+        # merge head and merge-base(base_sha, head) degenerates to base_sha:
+        # the drift set balloons to everything merged under the open PR, and
+        # the citation log sweeps base-side messages that can mask the PR's
+        # own drift. Unwrap to the PR delta: merge-base(head^1, head^2)..head^2.
+        pr_head = run_git(
+            root,
+            ["rev-parse", "--verify", "-q", f"{head_sha}^2"],
+            check=False,
         ).stdout.strip()
-        if not baseline:
-            raise UsageError(
-                f"no common ancestor between {args.diff_base} and {args.diff_head}"
-            )
+        if pr_head:
+            baseline = run_git(
+                root, ["merge-base", f"{head_sha}^1", pr_head]
+            ).stdout.strip()
+            if not baseline:
+                raise UsageError(
+                    "no common ancestor between the parents of merge "
+                    f"commit {head_sha}"
+                )
+            head_sha = pr_head
+        else:
+            baseline = run_git(
+                root, ["merge-base", base_sha, head_sha]
+            ).stdout.strip()
+            if not baseline:
+                raise UsageError(
+                    f"no common ancestor between {args.diff_base} and {args.diff_head}"
+                )
 
         cli_harness_override = args.harness_columns is not None
         base_table = read_matrix_snapshot(
