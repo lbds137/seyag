@@ -3,8 +3,9 @@ id: TASK-408
 title: >-
   Writer self-clean for ~/.cache/claude-statusline litter (statusline ctx-*/tmp,
   claude-usage fetch tmp/fail/lock, api-credit mkstemp tmp)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2026-12-12T06:26:00Z'
 labels:
   - bin
