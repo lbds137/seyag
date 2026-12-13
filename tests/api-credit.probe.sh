@@ -81,9 +81,25 @@ lv() {
     SYG_CREDIT_LEDGER="$T/lv.jsonl" SYG_CREDIT_GRANTS="$T/g-live.json" SYG_CREDIT_NOW="$LNOW" \
     ANTHROPIC_ADMIN_API_KEY=fixture-admin-key SYG_CREDIT_ADMIN_URL="$CR" "$@" python3 -B "$AC" "${args[@]}"
 }
-# HMAC ident the live-cache key uses for a raw id on stdin (label must match
-# _CACHE_ID_KEY in bin/api-credit).
-cache_ident() { python3 -I -B -c 'import hmac,sys; print(hmac.new(b"seyag api-credit live-cache", sys.stdin.buffer.read(), "sha256").hexdigest())'; }
+# HMAC ident the live-cache key uses for a raw id on stdin (_CACHE_ID_KEY
+# extracted once from $AC via ast.parse + ast.literal_eval).
+_CACHE_ID_KEY_HEX=$(python3 -I -B - "$AC" <<'PY'
+import ast, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    tree = ast.parse(f.read(), sys.argv[1])
+for node in tree.body:
+    if isinstance(node, ast.Assign):
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id == "_CACHE_ID_KEY":
+                val = ast.literal_eval(node.value)
+                assert isinstance(val, bytes)
+                print(val.hex())
+                sys.exit(0)
+sys.exit(1)
+PY
+) || { echo "api-credit.probe: failed to extract _CACHE_ID_KEY from $AC"; exit 2; }
+[ -n "$_CACHE_ID_KEY_HEX" ] || { echo "api-credit.probe: empty _CACHE_ID_KEY from $AC"; exit 2; }
+cache_ident() { python3 -I -B -c 'import hmac,sys; print(hmac.new(bytes.fromhex(sys.argv[1]), sys.stdin.buffer.read(), "sha256").hexdigest())' "$_CACHE_ID_KEY_HEX"; }
 fresh() { touch -d "${AD}T23:00:00Z" "$@"; }
 ab() { ac SYG_CREDIT_LEDGER="$T/anc/$1.jsonl" SYG_CREDIT_GRANTS="$T/g-abs.json" SYG_CREDIT_NOW="$2" -- "${@:3}"; }
 pv() { lv "$1" "${@:2}" SYG_CREDIT_LEDGER="$T/anc/pv.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=$PNOW; }
@@ -622,7 +638,7 @@ lv legacy balance --json > /dev/null
 okf="$T/cache-legacy/claude-statusline/api-credit-live.json"
 ck=$(jq -r 'keys[0]' "$okf"); rec=$(jq -c '.[keys[0]]' "$okf")
 want_hmac=$(printf '%s' fixture-admin-key | cache_ident)
-oldk=$(printf 'a%.0s' $(seq 64))" $(cut -d' ' -f2- <<< "$ck")"
+oldk=$(python3 -I -B -c 'import hashlib; print(hashlib.sha256(b"fixture-admin-key").hexdigest())')" $(cut -d' ' -f2- <<< "$ck")"
 jq -c --arg k "$oldk" --argjson r "$rec" '{$k: $r}' "$okf" > "$okf.new" && mv "$okf.new" "$okf"
 : > "$T/cr/hits.log"; : > "$T/cr/argv.log"
 b=$(lv legacy balance --json); m1=$(hits)
@@ -783,24 +799,25 @@ KL="$T/anc/k.jsonl"
 # requests), and the fixture day is later than the wall clock.
 hk K "$KL" SYG_CREDIT_NOW=${AD}T14:30:00Z
 fresh "$P/K.jsonl"
-cal=$(ac SYG_CREDIT_LEDGER="$KL" SYG_CREDIT_NOW=${AD}T16:00:00Z -- calibrate 50 --at ${AD}T12:00:00Z 2>&1); rc=$?
+cal=$(ac SYG_CREDIT_LEDGER="$KL" SYG_CREDIT_NOW=${AD}T16:00:00Z -- calibrate 50 --at ${AD}T12:00:00Z 2> "$T/anc/k.err"); rc=$?
 uline msg-k3 req-k3 m-a ${AD}T15:00:00Z $((4 * M)) 0 >> "$P/K.jsonl"
 hk K "$KL" SYG_CREDIT_NOW=${AD}T15:30:00Z
 fresh "$P/K.jsonl"
 b=$(ac SYG_CREDIT_LEDGER="$KL" SYG_CREDIT_NOW=${AD}T16:00:00Z -- balance --json)
 txt=$(ac SYG_CREDIT_LEDGER="$KL" SYG_CREDIT_NOW=${AD}T16:00:00Z -- balance 2>&1)
 if [ "$rc" = 0 ] && [ "$cal" = $'anchored $50.00 at 2026-10-15T12:00:00Z (same-day spend before it $1.00)\napi credit $48.00 est' ] \
+  && grep -qF 'warning: non-zero pre-anchor spend ($1.00 on 2026-10-15)' "$T/anc/k.err" \
   && jq -e '(.anchors|length)==1 and .anchors[0].amount==50 and .anchors[0].at=="2026-10-15T12:00:00Z"
       and .anchors[0].pre_anchor_day_usd==1 and .anchors[0].recorded=="2026-10-15T16:00:00Z"' "$KL.anchor.json" > /dev/null; then
-  ok "calibrate: anchor at 12:00 -> same-day spend before it \$1.00 (the 10:00 request only), record appended, balance line 'api credit \$48.00 est'"
-else bad "calibrate mid-day: rc=$rc '$cal' / $(cat "$KL.anchor.json" 2>&1)"; fi
+  ok "calibrate: anchor at 12:00 -> same-day spend before it \$1.00 (the 10:00 request only), record appended, balance line 'api credit \$48.00 est', stderr warning"
+else bad "calibrate mid-day: rc=$rc '$cal' / err=$(cat "$T/anc/k.err" 2>&1) / $(cat "$KL.anchor.json" 2>&1)"; fi
 if near "$(jq .remaining_usd <<< "$b")" 44 && near "$(jq .spent_usd <<< "$b")" 6 \
   && jq -e '.anchor_usd==50 and .anchor_at=="2026-10-15T12:00:00Z" and .estimate==true and .live_grants==1 and .overage_usd==0' <<< "$b" > /dev/null \
   && [ "$txt" = $'api credit $44.00 est\nspent $6.00, lapsed $0.00, overage $0.00 (estimate; anchored $50.00 at 2026-10-15T12:00:00Z)' ]; then
   ok "anchor balance: 50 - (14:00 \$2 + 15:00 \$4) = 44, spent since the anchor 6, basis names the anchor"
 else bad "anchor balance: $b / '$txt'"; fi
 # SYG_CREDIT_ANCHOR moves the file: an anchor there governs only with the variable set.
-ac SYG_CREDIT_LEDGER="$KL" SYG_CREDIT_ANCHOR="$T/anc/custom.json" SYG_CREDIT_NOW=${AD}T16:00:00Z -- calibrate 10 --at ${AD}T15:30:00Z > /dev/null
+ac SYG_CREDIT_LEDGER="$KL" SYG_CREDIT_ANCHOR="$T/anc/custom.json" SYG_CREDIT_NOW=${AD}T16:00:00Z -- calibrate 10 --at ${AD}T15:30:00Z > /dev/null 2>/dev/null
 bc=$(ac SYG_CREDIT_LEDGER="$KL" SYG_CREDIT_ANCHOR="$T/anc/custom.json" SYG_CREDIT_NOW=${AD}T16:00:00Z -- balance --json)
 bd=$(ac SYG_CREDIT_LEDGER="$KL" SYG_CREDIT_NOW=${AD}T16:00:00Z -- balance --json)
 near "$(jq .remaining_usd <<< "$bc")" 10 && near "$(jq .remaining_usd <<< "$bd")" 44 \
@@ -817,14 +834,15 @@ NATL="$T/anc/noat.jsonl"
 { uline msg-nat1 req-nat1 m-a ${AD}T10:00:00Z $M 0; } > "$P/NAT.jsonl"
 hk NAT "$NATL" SYG_CREDIT_NOW=${AD}T10:30:00Z
 fresh "$P/NAT.jsonl"
-cal=$(ac SYG_CREDIT_LEDGER="$NATL" SYG_CREDIT_NOW=${AD}T12:00:00Z -- calibrate 50 2>&1); rc=$?
+cal=$(ac SYG_CREDIT_LEDGER="$NATL" SYG_CREDIT_NOW=${AD}T12:00:00Z -- calibrate 50 2> "$T/anc/nat.err"); rc=$?
 b=$(ac SYG_CREDIT_LEDGER="$NATL" SYG_CREDIT_NOW=${AD}T12:00:00Z -- balance --json)
 if [ "$rc" = 0 ] && [ "$cal" = $'anchored $50.00 at 2026-10-15T12:00:00Z (same-day spend before it $1.00)\napi credit $50.00 est' ] \
+  && grep -qF 'warning: non-zero pre-anchor spend ($1.00 on 2026-10-15)' "$T/anc/nat.err" \
   && jq -e '(.anchors|length)==1 and .anchors[0].amount==50 and .anchors[0].at=="2026-10-15T12:00:00Z"
       and .anchors[0].pre_anchor_day_usd==1 and .anchors[0].recorded=="2026-10-15T12:00:00Z"' "$NATL.anchor.json" > /dev/null \
   && near "$(jq .remaining_usd <<< "$b")" 50 && near "$(jq .spent_usd <<< "$b")" 0; then
-  ok "calibrate without --at: defaults to now (records anchor at now, balance line 'api credit \$50.00 est')"
-else bad "calibrate without --at: rc=$rc '$cal' / $b / $(cat "$NATL.anchor.json" 2>&1)"; fi
+  ok "calibrate without --at: defaults to now (records anchor at now, balance line 'api credit \$50.00 est', stderr warning)"
+else bad "calibrate without --at: rc=$rc '$cal' / err=$(cat "$T/anc/nat.err" 2>&1) / $b / $(cat "$NATL.anchor.json" 2>&1)"; fi
 
 }
 phase_37
@@ -873,18 +891,18 @@ echo '{"data":[{"starting_at":"2026-10-12T00:00:00Z","ending_at":"2026-10-13T00:
 { entry a 2026-10-12 2026-10-12T10:00:00Z 1; entry b 2026-10-12 2026-10-12T14:00:00Z 2
   entry c 2026-10-13 2026-10-13T12:00:00Z 2.5; entry d 2026-10-14 2026-10-14T12:00:00Z 1.5; } > "$T/anc/pv.jsonl"
 PNOW=2026-10-14T15:00:00Z
-ac SYG_CREDIT_LEDGER="$T/anc/pv.jsonl" SYG_CREDIT_NOW=$PNOW -- calibrate 50 --at 2026-10-12T12:00:00Z > /dev/null
+ac SYG_CREDIT_LEDGER="$T/anc/pv.jsonl" SYG_CREDIT_NOW=$PNOW -- calibrate 50 --at 2026-10-12T12:00:00Z > /dev/null 2>/dev/null
 echo anc > "$T/cr/mode"; : > "$T/cr/hits.log"
 b=$(pv anc balance --json); txt=$(pv anc statusline < /dev/null)
 req=$(head -n 1 "$T/cr/hits.log" | cut -f1)
 if near "$(jq .remaining_usd <<< "$b")" 41.5 && near "$(jq .spent_usd <<< "$b")" 8.5 \
-  && jq -e '.source=="provider" and .estimate==false and .provider_as_of=="2026-10-13" and .ledger_bridge_days==1 and .anchor_usd==50' <<< "$b" > /dev/null \
-  && [ "$txt" = 'api credit $41.50' ] && [[ "$req" == *'starting_at=2026-10-12T00:00:00Z&ending_at=2026-10-14T00:00:00Z&'* ]]; then
-  ok "anchor + provider: 50 - (5.00 - 1.00) - 3.00 - 1.50 bridged = 41.50, window from the anchor's day, source provider, text without est"
+  && jq -e '.source=="provider" and .estimate==true and .provider_anchor_pre==true and .provider_as_of=="2026-10-13" and .ledger_bridge_days==1 and .anchor_usd==50' <<< "$b" > /dev/null \
+  && [ "$txt" = 'api credit $41.50 est' ] && [[ "$req" == *'starting_at=2026-10-12T00:00:00Z&ending_at=2026-10-14T00:00:00Z&'* ]]; then
+  ok "anchor + provider: 50 - (5.00 - 1.00) - 3.00 - 1.50 bridged = 41.50, window from the anchor's day, source provider, text with est"
 else bad "anchor + provider: $b / '$txt' / $req"; fi
 t2=$(pv anc balance | sed -n 2p)
-[ "$t2" = 'spent $8.50, lapsed $0.00, overage $0.00 (provider through 2026-10-13; today and lapsed, from the ledger; anchored $50.00 at 2026-10-12T12:00:00Z)' ] \
-  && ok "anchor + provider: basis names today and lapsed as ledger-supplied" || bad "anchor + provider basis: '$t2'"
+[ "$t2" = 'spent $8.50, lapsed $0.00, overage $0.00 (provider through 2026-10-13; today, lapsed and pre-anchor 2026-10-12, from the ledger; anchored $50.00 at 2026-10-12T12:00:00Z)' ] \
+  && ok "anchor + provider: basis names today, lapsed and pre-anchor 2026-10-12 as ledger-supplied" || bad "anchor + provider basis: '$t2'"
 echo 401 > "$T/cr/mode"
 b=$(pv anc-fail balance --json); txt=$(pv anc-fail statusline < /dev/null)
 near "$(jq .remaining_usd <<< "$b")" 44 && jq -e '.source=="ledger" and .estimate==true and .provider_as_of==null' <<< "$b" > /dev/null \
@@ -950,7 +968,7 @@ NL="$T/anc/n.jsonl"
 hk N "$NL" SYG_CREDIT_NOW=${AD}T10:30:00Z
 uline msg-n2 req-n2 m-a ${AD}T11:00:00Z $((2 * M)) 0 >> "$P/N.jsonl"
 fresh "$P/N.jsonl"
-cal=$(ac SYG_CREDIT_LEDGER="$NL" SYG_CREDIT_NOW=${AD}T12:00:00Z -- calibrate 47 --at ${AD}T12:00:00Z)
+cal=$(ac SYG_CREDIT_LEDGER="$NL" SYG_CREDIT_NOW=${AD}T12:00:00Z -- calibrate 47 --at ${AD}T12:00:00Z 2>/dev/null)
 hk N "$NL" SYG_CREDIT_NOW=${AD}T12:30:00Z
 b=$(ac SYG_CREDIT_LEDGER="$NL" SYG_CREDIT_NOW=${AD}T13:00:00Z -- balance --json)
 [ "$(head -n 1 <<< "$cal")" = 'anchored $47.00 at 2026-10-15T12:00:00Z (same-day spend before it $3.00)' ] \
@@ -963,7 +981,7 @@ b=$(ac SYG_CREDIT_LEDGER="$NL" SYG_CREDIT_NOW=${AD}T13:00:00Z -- balance --json)
 OL="$T/anc/o.jsonl"
 hk OA "$OL" SYG_CREDIT_NOW=${AD}T11:00:00Z; hk OB "$OL" SYG_CREDIT_NOW=${AD}T11:00:00Z
 fresh "$P/OA.jsonl" "$P/OB.jsonl"
-cal=$(ac SYG_CREDIT_LEDGER="$OL" SYG_CREDIT_NOW=${AD}T12:00:00Z -- calibrate 47 --at ${AD}T12:00:00Z | head -n 1)
+cal=$(ac SYG_CREDIT_LEDGER="$OL" SYG_CREDIT_NOW=${AD}T12:00:00Z -- calibrate 47 --at ${AD}T12:00:00Z 2>/dev/null | head -n 1)
 [ "$cal" = 'anchored $47.00 at 2026-10-15T12:00:00Z (same-day spend before it $3.00)' ] \
   && ok "calibrate: a request another session's entry holds is not counted twice (S 1 + 2 = 3.00, not 4.00)" || bad "calibrate cross-session copy: '$cal'"
 # A session crossing UTC midnight: its only entry is on the day before (23:00, $1); its
@@ -974,7 +992,7 @@ XL="$T/anc/mx.jsonl"
 hk MX "$XL" SYG_CREDIT_NOW=2026-10-14T23:30:00Z
 uline msg-x2 req-mx2 m-a ${AD}T00:30:00Z $((2 * M)) 0 >> "$P/MX.jsonl"
 fresh "$P/MX.jsonl"
-cal=$(ac SYG_CREDIT_LEDGER="$XL" SYG_CREDIT_NOW=${AD}T12:00:00Z -- calibrate 47 --at ${AD}T12:00:00Z | head -n 1)
+cal=$(ac SYG_CREDIT_LEDGER="$XL" SYG_CREDIT_NOW=${AD}T12:00:00Z -- calibrate 47 --at ${AD}T12:00:00Z 2>/dev/null | head -n 1)
 hk MX "$XL" SYG_CREDIT_NOW=${AD}T12:30:00Z
 b=$(ac SYG_CREDIT_LEDGER="$XL" SYG_CREDIT_NOW=${AD}T13:00:00Z -- balance --json)
 [ "$cal" = 'anchored $47.00 at 2026-10-15T12:00:00Z (same-day spend before it $2.00)' ] \
@@ -986,7 +1004,7 @@ b=$(ac SYG_CREDIT_LEDGER="$XL" SYG_CREDIT_NOW=${AD}T13:00:00Z -- balance --json)
 # takes the whole/zero rule (00:30 is before 13:00: $2.00).
 touch -d 2026-10-14T23:59:00Z "$P/MX.jsonl"
 : > "$T/pt-calls"
-cal=$(ac SYG_CREDIT_LEDGER="$XL" SYG_CREDIT_ANCHOR="$T/anc/mx-old.json" SYG_CREDIT_NOW=${AD}T14:00:00Z -- calibrate 47 --at ${AD}T13:00:00Z 2>&1 | head -n 1)
+cal=$(ac SYG_CREDIT_LEDGER="$XL" SYG_CREDIT_ANCHOR="$T/anc/mx-old.json" SYG_CREDIT_NOW=${AD}T14:00:00Z -- calibrate 47 --at ${AD}T13:00:00Z 2>/dev/null | head -n 1)
 [ "$cal" = 'anchored $47.00 at 2026-10-15T13:00:00Z (same-day spend before it $2.00)' ] && [ ! -s "$T/pt-calls" ] \
   && ok "calibrate: a transcript older than the anchor's day is skipped unread (no price-table run); the day's entry counts whole (\$2.00)" \
   || bad "calibrate stale transcript: '$cal' / price-table runs $(nlines "$T/pt-calls")"
@@ -1929,7 +1947,7 @@ b37=$(anc37 anc37 2026-10-14T15:00:00Z)
 b37b=$(anc37 anc37 2026-10-14T15:01:00Z)
 req37=$(head -n 1 "$T/cr/hits.log" | cut -f1)
 if near "$(jq .remaining_usd <<< "$b37")" 41.5 \
-  && jq -e '.source=="provider" and .estimate==false and .provider_as_of=="2026-10-13"' <<< "$b37" > /dev/null \
+  && jq -e '.source=="provider" and .estimate==true and .provider_anchor_pre==true and .provider_as_of=="2026-10-13"' <<< "$b37" > /dev/null \
   && [ "$(jq -c '[.remaining_usd, .source]' <<< "$b37b")" = "$(jq -c '[.remaining_usd, .source]' <<< "$b37")" ] \
   && [ "$(nlines "$T/key-calls")" = 1 ] && [[ "$req37" == *'starting_at=2026-10-12T00:00:00Z&'* ]]; then
   ok "anchored SYG_CREDIT_ADMIN_KEY_CMD: command key -> the 41.50 provider figure, window from the anchor's day, run once across the TTL hit"
@@ -1951,7 +1969,7 @@ b38=$(lv oldanc balance --json SYG_CREDIT_LEDGER="$T/anc/old.jsonl" SYG_CREDIT_G
 txt38=$(lv oldanc-t balance SYG_CREDIT_LEDGER="$T/anc/old.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_ANCHOR="$T/anc/old.json" SYG_CREDIT_NOW=2026-12-01T12:00:00Z)
 req38=$(head -n 1 "$T/cr/hits.log" | cut -f1)
 if near "$(jq .remaining_usd <<< "$b38")" 30 && near "$(jq .spent_usd <<< "$b38")" 70 \
-  && jq -e --arg cd "$clamp38" '.source=="provider" and .estimate==true and .provider_clamped==true and .provider_subday==false and .provider_window_start==$cd and .provider_as_of=="2026-11-20"' <<< "$b38" > /dev/null \
+  && jq -e --arg cd "$clamp38" '.source=="provider" and .estimate==true and .provider_clamped==true and .provider_subday==false and .provider_anchor_pre==false and .provider_window_start==$cd and .provider_as_of=="2026-11-20"' <<< "$b38" > /dev/null \
   && [[ "$req38" == *"starting_at=${clamp38}T00:00:00Z&"* ]] \
   && [ "$(sed -n 2p <<< "$txt38")" = "spent \$70.00, lapsed \$0.00, overage \$0.00 (provider through 2026-11-20; today, lapsed and spend before $clamp38, from the ledger; anchored \$100.00 at 2025-06-01T12:00:00Z)" ]; then
   ok "anchored clamp: anchor 100 at 2025-06-01 -> window starts $clamp38 (now - 366d), 40 pre-clamp ledger + 30 provider = spent 70, remaining 30, estimate true, basis names the clamp"
@@ -1969,7 +1987,7 @@ echo '{"grants":[{"amount":100,"granted":"2026-10-13T12:00:00Z","expires":"2026-
 echo '{"data":[{"starting_at":"2026-10-13T00:00:00Z","ending_at":"2026-10-14T00:00:00Z","results":[{"currency":"USD","amount":"500"}]}],"has_more":false}' > "$T/cr/subanc.json"
 echo subanc > "$T/cr/mode"; : > "$T/cr/hits.log"
 b39=$(lv subanc balance --json SYG_CREDIT_LEDGER="$T/anc/sub.jsonl" SYG_CREDIT_GRANTS="$T/anc/sub-grants.json" SYG_CREDIT_ANCHOR="$T/anc/sub.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z)
-if jq -e '.source=="provider" and .estimate==true and .provider_subday==true and .provider_clamped==false' <<< "$b39" > /dev/null \
+if jq -e '.source=="provider" and .estimate==true and .provider_subday==true and .provider_clamped==false and .provider_anchor_pre==false' <<< "$b39" > /dev/null \
   && near "$(jq .remaining_usd <<< "$b39")" 145; then
   ok "anchored sub-day grant: a 10-13T12:00 grant on the 10-13 bucket day -> estimate true, provider_subday true (the anchor's own mid-day instant exempt)"
 else bad "anchored sub-day: $b39"; fi
@@ -2023,6 +2041,45 @@ if near "$(jq '.models["anthropic/claude-haiku-5.5"].cost_usd' <<< "$e41")" 0.05
   ok "41: anthropic/claude-* dotted ids resolve (incl. >100k long card and [1m]); bare claude-fable-5-2 priced; unknown and :batch unpriced"
 else bad "41 anthropic/claude-* normalization: $e41"; fi
 
-exit $fail
 }
 phase_100
+phase_101() {
+local cal42a rc42a b42a txt42a t2_42a cal42b rc42b b42b txt42b t2_42b
+# 42a. Non-zero pre-anchor spend on provider day: drift shape + stderr warning + est.
+echo '{"data":[{"starting_at":"2026-10-12T00:00:00Z","ending_at":"2026-10-13T00:00:00Z","results":[{"currency":"USD","amount":"1000"}]},{"starting_at":"2026-10-13T00:00:00Z","ending_at":"2026-10-14T00:00:00Z","results":[{"currency":"USD","amount":"300"}]}],"has_more":false}' > "$T/cr/anc42.json"
+{ entry a 2026-10-12 2026-10-12T10:00:00Z 2; entry b 2026-10-12 2026-10-12T14:00:00Z 4; } > "$T/anc/pv42a.jsonl"
+cal42a=$(ac SYG_CREDIT_LEDGER="$T/anc/pv42a.jsonl" SYG_CREDIT_NOW=2026-10-14T15:00:00Z -- calibrate 50 --at 2026-10-12T12:00:00Z 2> "$T/anc/pv42a.err"); rc42a=$?
+echo anc42 > "$T/cr/mode"; : > "$T/cr/hits.log"
+b42a=$(lv anc42a balance --json SYG_CREDIT_LEDGER="$T/anc/pv42a.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z)
+txt42a=$(lv anc42a statusline SYG_CREDIT_LEDGER="$T/anc/pv42a.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z < /dev/null)
+t2_42a=$(lv anc42a balance SYG_CREDIT_LEDGER="$T/anc/pv42a.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z | sed -n 2p)
+if [ "$rc42a" = 0 ] \
+  && [ "$(head -n 1 <<< "$cal42a")" = 'anchored $50.00 at 2026-10-12T12:00:00Z (same-day spend before it $2.00)' ] \
+  && grep -qF 'api-credit: warning: non-zero pre-anchor spend ($2.00 on 2026-10-12)' "$T/anc/pv42a.err" \
+  && grep -qF 're-anchored on a UTC day with $0 prior spend' "$T/anc/pv42a.err" \
+  && near "$(jq .remaining_usd <<< "$b42a")" 39.0 \
+  && jq -e '.source=="provider" and .estimate==true and .provider_anchor_pre==true' <<< "$b42a" > /dev/null \
+  && [ "$txt42a" = 'api credit $39.00 est' ] \
+  && [[ "$t2_42a" == *'today, lapsed and pre-anchor 2026-10-12, from the ledger'* ]]; then
+  ok '42a: non-zero pre-anchor spend ($2.00) on provider day warns on stderr (exit 0), marks estimate true and provider_anchor_pre true, and names pre-anchor 2026-10-12 in basis'
+else bad "42a: rc=$rc42a '$cal42a' / err=$(cat "$T/anc/pv42a.err" 2>&1) / $b42a / '$txt42a' / '$t2_42a'"; fi
+
+# 42b. Zero pre-anchor spend control: re-anchored at pre == 0 stays silent and exact.
+entry b 2026-10-12 2026-10-12T14:00:00Z 4 > "$T/anc/pv42b.jsonl"
+cal42b=$(ac SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" SYG_CREDIT_NOW=2026-10-14T15:00:00Z -- calibrate 50 --at 2026-10-12T12:00:00Z 2> "$T/anc/pv42b.err"); rc42b=$?
+b42b=$(lv anc42b balance --json SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z)
+txt42b=$(lv anc42b statusline SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z < /dev/null)
+t2_42b=$(lv anc42b balance SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z | sed -n 2p)
+if [ "$rc42b" = 0 ] && [ ! -s "$T/anc/pv42b.err" ] \
+  && [ "$(head -n 1 <<< "$cal42b")" = 'anchored $50.00 at 2026-10-12T12:00:00Z (same-day spend before it $0.00)' ] \
+  && near "$(jq .remaining_usd <<< "$b42b")" 37.0 \
+  && jq -e '.source=="provider" and .estimate==false and .provider_anchor_pre==false' <<< "$b42b" > /dev/null \
+  && [ "$txt42b" = 'api credit $37.00' ] \
+  && [ "$t2_42b" = 'spent $13.00, lapsed $0.00, overage $0.00 (provider through 2026-10-13; today and lapsed, from the ledger; anchored $50.00 at 2026-10-12T12:00:00Z)' ]; then
+  ok '42b: zero pre-anchor spend ($0.00) on provider day is silent on stderr, keeps estimate false and provider_anchor_pre false, and omits est'
+else bad "42b: rc=$rc42b '$cal42b' / err=$(cat "$T/anc/pv42b.err" 2>&1) / $b42b / '$txt42b' / '$t2_42b'"; fi
+echo ok > "$T/cr/mode"
+
+}
+phase_101
+exit $fail
