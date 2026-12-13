@@ -61,6 +61,13 @@ j=$(cache c1)
 out=$(zs c1 ZAI_SPEND_QUOTA_URL="$QOK" CC_ROUTE_KEYS="$tmp/keys.env" -- --json)
 jq -e '.source == "api" and .five_hour_pct == 43 and .week_pct == 17' <<< "$out" >/dev/null \
     && ok "api: --json prints the cache" || bad "api --json: $out"
+# TASK-408: write_json's mkstemp residue (prefix .zai-usage., suffix .tmp) never
+# survives a completed refresh — the cache dir holds only the cache itself.
+cachedir=$tmp/c1/cache/claude-statusline
+residue=$(find "$cachedir" -maxdepth 1 \( -name 'tmp*' -o -name '.zai-usage.*' \))
+[ -z "$residue" ] && [ -d "$cachedir" ] \
+  && ok "--json: cache dir holds no mkstemp residue" \
+  || bad "--json: cache dir missing or left tmp residue: $residue"
 out=$(zs c1 ZAI_SPEND_QUOTA_URL="$QOK" CC_ROUTE_KEYS="$tmp/keys.env" -- --line)
 grep -qE '^5h: 43% \(→[0-9]{2}:[0-9]{2}\) wk: 17% \(→[A-Z][a-z]{2} [0-9]{2}:[0-9]{2}\)$' <<< "$out" \
     && ok "api: --line prints '5h: N% (→HH:MM) wk: N% (→Ddd HH:MM)'" || bad "api --line: $out"

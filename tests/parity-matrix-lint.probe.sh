@@ -795,6 +795,41 @@ else
   bad "edge 17c legacy single-parent (rc=$rc): $out"
 fi
 
+# edge 18: no-common-ancestor heads reach the dedicated UsageError, not the
+# generic "git merge-base ... failed: exit 1" run_git error.
+r_orph="$TMP/r-orph"
+init_repo "$r_orph"
+mkdir -p "$r_orph/docs" "$r_orph/src"
+printf 'v1\n' >"$r_orph/src/app.sh"
+cat >"$r_orph/docs/harness-parity.md" <<'EOF'
+| Row | Surface | Files | Claude | agy | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO-01 | App | `src/app.sh` | C | A | M | parity |
+EOF
+commit_all "$r_orph" "base commit"
+orph_base=$(git -C "$r_orph" rev-parse HEAD)
+git -C "$r_orph" checkout -q --orphan orphan_br
+commit_all "$r_orph" "orphan commit"
+
+# 18a: single-parent head on unrelated history -> no common ancestor (exit 2).
+out=$(run_lint --root "$r_orph" --diff-base "$orph_base" --diff-head orphan_br --pr-body "$pr_empty" 2>&1); rc=$?
+if [ "$rc" -eq 2 ] && grep -qF "no common ancestor between $orph_base and orphan_br" <<<"$out"; then
+  ok "edge 18a: single-parent unrelated history reports no common ancestor (exit 2)"
+else
+  bad "edge 18a unrelated single-parent (rc=$rc): $out"
+fi
+
+# 18b: two-parent merge of unrelated histories -> no common ancestor between
+# the parents (exit 2).
+git -C "$r_orph" merge -q --allow-unrelated-histories -X ours -m "merge unrelated" "$orph_base"
+orph_merge=$(git -C "$r_orph" rev-parse HEAD)
+out=$(run_lint --root "$r_orph" --diff-base "$orph_base" --diff-head "$orph_merge" --pr-body "$pr_empty" 2>&1); rc=$?
+if [ "$rc" -eq 2 ] && grep -qF "no common ancestor between the parents of merge commit $orph_merge" <<<"$out"; then
+  ok "edge 18b: merge commit of unrelated histories reports no common ancestor between parents (exit 2)"
+else
+  bad "edge 18b unrelated merge (rc=$rc): $out"
+fi
+
 # 11. Usage / missing file / non-git errors -> exit 2.
 non_git="$TMP/non-git"
 mkdir -p "$non_git"

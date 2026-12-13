@@ -757,6 +757,16 @@ out=$("$CC" ledger --repo "$FX" --base "$BASE" --head "$C_LEDGER_ONE" --policy "
   && ok "ledger --policy directory -> exit 5 error policy-unreadable" \
   || bad "ledger policy directory (rc=$rc): $out"
 
+# 19.18b --policy-ref with a tree policy-path (docs/ committed in HEAD) -> exit 5 error policy-unreadable
+mkdir -p "$FX/docs"
+printf 'tree policy path\n' >"$FX/docs/tree.md"
+g add docs/tree.md
+g commit -q -m "add docs/ tree for --policy-ref tree policy-path"
+out=$("$CC" ledger --repo "$FX" --base "$BASE" --head HEAD --policy-ref HEAD --policy-path docs); rc=$?
+[ "$rc" = 5 ] && [ "$(field "$out" ledger)" = error ] && [[ "$(field "$out" reason)" == policy-unreadable:* ]] \
+  && ok "ledger --policy-ref with tree policy-path -> exit 5 error policy-unreadable" \
+  || bad "ledger --policy-ref tree policy-path (rc=$rc): $out"
+
 # 19.19 gaps from review (behaviour already implemented; must pass)
 LPOL_LIM="$tmp/policy-ledger-lim.toml"
 { printf 'version = 1\n\n[limits]\nmax_files = 1\n'; tail -n +2 "$LPOL"; } >"$LPOL_LIM"

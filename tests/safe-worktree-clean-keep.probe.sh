@@ -166,6 +166,37 @@ if [ "$rc_k5a" -eq 2 ] && [ "$rc_k5b" -eq 2 ] && [ "$rc_k5c" -eq 2 ] && [ "$rc_k
 else
   bad "keep - missing keep file exits 2 on all apply modes (apply=$rc_k5a, apply-hold=$rc_k5b, apply-eligible=$rc_k5c, locks-apply=$rc_k5d, err_a='$err_k5a')"
 fi
+# The "; the keep list is ignored this run" warning belongs to dry-run only: apply modes
+# fail closed (exit 2) rather than ignore the keep list, so the contradictory clause must
+# not leak into their stderr.
+if grep -qF "the keep list is ignored this run" "$T/k5.err" \
+  && ! grep -qF "the keep list is ignored this run" <<<"$err_k5a" \
+  && ! grep -qF "the keep list is ignored this run" <<<"$err_k5b" \
+  && ! grep -qF "the keep list is ignored this run" <<<"$err_k5c" \
+  && ! grep -qF "the keep list is ignored this run" <<<"$err_k5d"; then
+  ok "keep - apply modes omit ignored-this-run warning on broken keep file"
+else
+  bad "keep - apply modes omit ignored-this-run warning on broken keep file (dry=$(grep -cF 'the keep list is ignored this run' "$T/k5.err"), a=$(grep -cF 'the keep list is ignored this run' <<<"$err_k5a"), b=$(grep -cF 'the keep list is ignored this run' <<<"$err_k5b"), c=$(grep -cF 'the keep list is ignored this run' <<<"$err_k5c"), d=$(grep -cF 'the keep list is ignored this run' <<<"$err_k5d"))"
+fi
+# K5e TASK-416: an early apply exit (here --only on a path that is not a worktree, the exit before
+# the apply-time keep re-check) still names the broken keep file, once, and never the dry-run clause.
+err_k5e=$(SYG_WORKTREE_KEEP_FILE="$MISSING_KF" "$TOOL" --repo "$KO" --apply --only "$T" 2>&1 >/dev/null); rc_k5e=$?
+if [ "$rc_k5e" -eq 2 ] && [ "$(grep -cF "safe-worktree-clean: keep file $MISSING_KF: " <<<"$err_k5e")" -eq 1 ] \
+  && ! grep -qF "the keep list is ignored this run" <<<"$err_k5e"; then
+  ok "keep - early apply exit (--only on a non-worktree) names the broken keep file once"
+else
+  bad "keep - early apply exit (--only on a non-worktree) names the broken keep file once (rc=$rc_k5e, err='$err_k5e')"
+fi
+# K5f TASK-416: each apply mode names the broken keep file exactly once (startup print, then the
+# apply-time re-check stays silent for the same error text).
+if [ "$(grep -cF "safe-worktree-clean: keep file $MISSING_KF: " <<<"$err_k5a")" -eq 1 ] \
+  && [ "$(grep -cF "safe-worktree-clean: keep file $MISSING_KF: " <<<"$err_k5b")" -eq 1 ] \
+  && [ "$(grep -cF "safe-worktree-clean: keep file $MISSING_KF: " <<<"$err_k5c")" -eq 1 ] \
+  && [ "$(grep -cF "safe-worktree-clean: keep file $MISSING_KF: " <<<"$err_k5d")" -eq 1 ]; then
+  ok "keep - apply modes name a broken keep file exactly once"
+else
+  bad "keep - apply modes name a broken keep file exactly once (a=$(grep -cF "safe-worktree-clean: keep file $MISSING_KF: " <<<"$err_k5a"), b=$(grep -cF "safe-worktree-clean: keep file $MISSING_KF: " <<<"$err_k5b"), c=$(grep -cF "safe-worktree-clean: keep file $MISSING_KF: " <<<"$err_k5c"), d=$(grep -cF "safe-worktree-clean: keep file $MISSING_KF: " <<<"$err_k5d"))"
+fi
 
 }
 

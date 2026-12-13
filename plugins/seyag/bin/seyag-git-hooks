@@ -37,7 +37,7 @@ the global core.hooksPath and whether it points there (BROKEN when its dir is
 missing, or when the plugin root's git-hooks dir is; RELATIVE, with a
 warning, when it is a relative path, which git resolves per repo and this
 command never counts as the dispatcher dir), the terms file the hook
-would use (SYG_PRIVATE_TERMS_FILE, else the GLOBAL git config
+would use (SYG_PRIVATE_TERMS_FILE from env or user config.toml, else the GLOBAL git config
 seyag.privateTermsFile; a repo-local value is ignored, with a warning), and
 for the repo: its effective core.hooksPath (a repo-local value, as husky sets,
 overrides the global one), whether the seyag pre-push is ACTIVE, whether the
@@ -79,6 +79,7 @@ PLUGIN_ROOT=${HOOKS_DIR%/*}
 
 # Optional config files (config.toml) fill in knobs the environment left unset
 # before any knob below is read; the environment still wins.
+TERMS_FROM_ENV=0; [ -n "${SYG_PRIVATE_TERMS_FILE:-}" ] && TERMS_FROM_ENV=1
 if [[ $PLUGIN_ROOT == /* ]] && [ -r "$PLUGIN_ROOT/hooks/lib/config-env.sh" ] \
   && source "$PLUGIN_ROOT/hooks/lib/config-env.sh" 2>/dev/null \
   && declare -F syg_config_env >/dev/null; then
@@ -261,9 +262,17 @@ $PLUGIN_ROOT"
 }
 
 terms_source() {
-  local repo=$1 cfg
-  if [ -n "${SYG_PRIVATE_TERMS_FILE:-}" ]; then
-    echo "terms file: $SYG_PRIVATE_TERMS_FILE (from SYG_PRIVATE_TERMS_FILE)"
+  local repo=$1 cfg src
+  src="config.toml"; [ "$TERMS_FROM_ENV" = 1 ] && src="SYG_PRIVATE_TERMS_FILE"
+  if [ -n "${SYG_PRIVATE_TERMS_FILE:-}" ] && [ -r "$SYG_PRIVATE_TERMS_FILE" ]; then
+    echo "terms file: $SYG_PRIVATE_TERMS_FILE (from $src)"
+  elif [ -n "${SYG_PRIVATE_TERMS_FILE:-}" ]; then
+    echo "warning: terms file $SYG_PRIVATE_TERMS_FILE (from $src) is not readable; falling back to global seyag.privateTermsFile"
+    if cfg=$(git config --global --type=path --get seyag.privateTermsFile 2>/dev/null) && [ -n "$cfg" ]; then
+      echo "terms file: $cfg (from the global git config seyag.privateTermsFile)"
+    else
+      echo "terms file: none (no term check; the session-link check still runs)"
+    fi
   elif cfg=$(git config --global --type=path --get seyag.privateTermsFile 2>/dev/null) && [ -n "$cfg" ]; then
     echo "terms file: $cfg (from the global git config seyag.privateTermsFile)"
   else

@@ -377,7 +377,7 @@ out.flush()
 PYEOF
 printf '\0RC:%d\0' "$?"
 )
-  if [ -z "$prc" ] || ! [[ $prc =~ ^[0-9]+$ ]]; then refuse "cannot scan /proc (exit 1)"
+  if [ -z "$prc" ] || ! [[ $prc =~ ^[0-9]+$ ]]; then refuse "cannot scan /proc (no exit status)"
   elif [ "$prc" -ne 0 ]; then refuse "cannot scan /proc (exit $prc)"
   elif [ "$end" -eq 0 ]; then refuse "cannot scan /proc (no end marker)"; fi
 }

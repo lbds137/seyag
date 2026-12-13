@@ -84,6 +84,21 @@ git clone -q "$C/origin.git" "$C/seed3" 2>/dev/null
 ( cd "$C/seed3" && git checkout -q --orphan nobl && git rm -rq -f . && echo x > f && git add f && git commit -q -m nobl && git push -q origin nobl )
 dry --ref origin/nobl
 [ "$RC" = 0 ] && grep -qx 'release: none (no backlog/tasks)' <<<"$OUT" && ok "a ref with no backlog/tasks stays 'none', not a refusal" || bad "no backlog dir (rc $RC): $OUT"
+# M5b: a lost or misaligned sentinel is distinguishable from a real python exit status
+mkdir -p "$T/stubs/pymisaligned" "$T/stubs/pyexit7"
+cat > "$T/stubs/pymisaligned/python3" <<'EOF2'
+#!/bin/bash
+printf 'orphan\0'
+exit 0
+EOF2
+printf '#!/bin/bash\nexit 7\n' > "$T/stubs/pyexit7/python3"
+chmod +x "$T/stubs/pymisaligned/python3" "$T/stubs/pyexit7/python3"
+mkcase r9d; PATH=$T/stubs/pymisaligned:$PATH dry
+[ "$RC" = 1 ] && grep -qF "cannot scan /proc (no exit status)" <<<"$OUT" \
+  && ok "a /proc scan with misaligned output reports no exit status" \
+  || bad "misaligned proc scan (rc $RC): $OUT"
+mkcase r9e; PATH=$T/stubs/pyexit7:$PATH dry
+refused "a /proc scan whose python exits 7" "cannot scan /proc (exit 7)"
 # M6: same size, same second, different content: the content sums catch it
 late t6 'f=$D/.claude/dispatch/s.md; m=$(stat -c %Y "$f"); echo t > "$f"; touch -d "@$m" "$f"' 'echo s > "$f"; touch -d "@$m" "$f"' "the ignored state changed"
 # L1, L4, L5: the usage text and the archive's git metadata

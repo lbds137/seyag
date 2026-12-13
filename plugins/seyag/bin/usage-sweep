@@ -144,6 +144,21 @@ def weigh(u):
     )
 
 
+def extract_usage(d):
+    # Maps a usage dict to the counted fields only: None becomes 0, and any
+    # boolean or non-numeric value makes the whole line unparseable (returns
+    # None) instead of raising TypeError in later comparisons or weighting.
+    usage = {}
+    for k in USAGE_FIELDS:
+        v = d.get(k)
+        if v is None:
+            v = 0
+        elif isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        usage[k] = v
+    return usage
+
+
 def folder_label(name):
     # Scratchpad-launched sessions get a slug that embeds a session id; never print it.
     return "-tmp* (scratchpad and /tmp sessions)" if name.startswith("-tmp") else name
@@ -756,6 +771,11 @@ def main():
                     and is_report_target
                     and p_start_ts <= rep_epoch <= p_end_ts
                 )
+                usage = extract_usage(u)  # only the counted fields, to keep RAM small
+                if usage is None:
+                    if is_report_target:
+                        skipped += 1
+                    continue
                 if is_report_target and in_report_window:
                     lines += 1
                 if a.no_dedupe or not msg.get("id"):
@@ -763,7 +783,6 @@ def main():
                     key = ("line", anon)
                 else:
                     key = (msg.get("id"), e.get("requestId"))
-                usage = {k: u.get(k) or 0 for k in USAGE_FIELDS}  # only the counted fields, to keep RAM small
                 prev = replies.get(key)
                 if prev is None or usage["output_tokens"] > prev[4]["output_tokens"]:
                     replies[key] = (slug, scope, session, msg.get("model") or "?", usage, rep_epoch)
@@ -781,11 +800,20 @@ def main():
                 # Advisor-tool sub-inference rides usage.iterations[] (type
                 # "advisor_message"), each entry with its own model and token
                 # fields; the top-level usage above covers the executor only.
-                for idx, it in enumerate(u.get("iterations") or []):
+                iters = u.get("iterations")
+                if iters is not None and not isinstance(iters, list):
+                    if is_report_target:
+                        skipped += 1
+                    continue
+                for idx, it in enumerate(iters or []):
                     if not isinstance(it, dict) or it.get("type") != "advisor_message":
                         continue
                     it_key = (*key, idx)
-                    it_usage = {k: it.get(k) or 0 for k in USAGE_FIELDS}
+                    it_usage = extract_usage(it)
+                    if it_usage is None:
+                        if is_report_target:
+                            skipped += 1
+                        continue
                     prev_it = replies.get(it_key)
                     if prev_it is None or it_usage["output_tokens"] > prev_it[4]["output_tokens"]:
                         replies[it_key] = (slug, scope, session, it.get("model") or "?", it_usage, rep_epoch)

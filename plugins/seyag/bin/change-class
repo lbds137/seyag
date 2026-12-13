@@ -317,6 +317,7 @@ def _run_git(repo, args, deadline):
             ["git", "-C", repo, "-c", "diff.ignoreSubmodules=none", "-c", "core.attributesFile=/dev/null", *args],
             capture_output=True,
             timeout=rem,
+            env={**os.environ, "LC_ALL": "C"},  # callers classify git's stderr by its English text
         )
     except subprocess.TimeoutExpired as e:
         raise _TimeoutError("timeout: git command timed out") from e
@@ -345,7 +346,12 @@ def _load_policy_source(repo, policy_file, policy_ref, policy_path, deadline):
         if b"not a git repository" in err_lower or b"unable to read current working directory" in err_lower:
             msg = res.stderr.decode("utf-8", errors="replace").strip() or "git cat-file failed"
             return _one_line(f"git-error: {msg}")
-        return _one_line(f"policy-missing: {policy_ref}:{policy_path}")
+        if (b"does not exist in" in err_lower or b"exists on disk, but not in" in err_lower
+                or b"invalid object name" in err_lower or b"not a valid object name" in err_lower):
+            return _one_line(f"policy-missing: {policy_ref}:{policy_path}")
+        # e.g. a tree at {policy_ref}:{policy_path} ("bad file"), or a missing blob in a
+        # partial clone: the path exists as a non-blob object, so it is unreadable, not missing.
+        return _one_line(f"policy-unreadable: {policy_ref}:{policy_path}")
     return res.stdout
 
 

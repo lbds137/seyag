@@ -1490,6 +1490,123 @@ out=$(strip <<< "$(drender "$gin")")
 grep -q 'uncal' <<< "$out" && grep -q 'local est' <<< "$out" && [ "$(zai_py)" = 0 ] \
     && ok "matrix default zai-nopct: real --line fallback renders, no refresh start" \
     || bad "matrix default zai-nopct: starts=$(zai_py) out=$out"
+
+# 61. Writer-sweep janitor (TASK-408): the render's daily sweep of this dir's
+# dead artifacts, per the retention classes (ctx-*/lock 30d, tmps/refreshing 1h,
+# fail 24h past-mtime only — a future mtime is a live backoff; the data caches
+# and the marker itself are never deleted). Self-contained: its own cache dir,
+# so earlier sections' fixtures are out of reach. THE THROTTLE GOVERNS EVERY
+# ROW: a render just freshened the marker, so each sweep-asserting row first
+# backdates (or plants) the marker ≥24h in the past, THEN plants artifacts,
+# THEN renders, THEN asserts.
+sfix="$h/sweep-cache/claude-statusline"
+mkdir -p "$sfix"
+sweep_render() { # payload: one render into the sweep fixture dir, output discarded
+    XDG_CACHE_HOME="$h/sweep-cache" render "$1" >/dev/null
+}
+sweep_backdate() { touch -d '2 days ago' "$sfix/.writer-swept"; }
+sweep_plant() { # file age: plant dead artifact with a backdated mtime
+    : > "$sfix/$1" && touch -d "$2" "$sfix/$1"
+}
+sweep_payload='{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp"}'
+
+# 1. ctx-*: 30d retention, per-session files only.
+sweep_backdate
+sweep_plant ctx-old '31 days ago'
+sweep_plant ctx-fresh 'now'
+sweep_render "$sweep_payload"
+[ ! -e "$sfix/ctx-old" ] && [ -e "$sfix/ctx-fresh" ] \
+    && ok "--writer-sweep: ctx-* older than 30d removed, fresh ctx-* kept" \
+    || bad "--writer-sweep: ctx old-present=$([ -e "$sfix/ctx-old" ] && echo y || echo n) fresh-present=$([ -e "$sfix/ctx-fresh" ] && echo y || echo n)"
+
+# 2. tmp families across every writer here, 1h retention.
+sweep_backdate
+for _f in api-credit-balance.json.tmp.999 or-credits.json.tmp.777 usage.json.tmp.555.hdr \
+          .api-credit.aaaa.tmp .api-credit-live.bbbb.tmp .zai-usage.cccc.tmp tmpdddddddd; do
+    sweep_plant "$_f" '2 hours ago'
+done
+sweep_plant usage.json.tmp.fresh1 'now'
+sweep_render "$sweep_payload"
+_sweep2_bad=""
+for _f in api-credit-balance.json.tmp.999 or-credits.json.tmp.777 usage.json.tmp.555.hdr \
+          .api-credit.aaaa.tmp .api-credit-live.bbbb.tmp .zai-usage.cccc.tmp tmpdddddddd; do
+    [ -e "$sfix/$_f" ] && _sweep2_bad="$_sweep2_bad kept:$_f"
+done
+[ ! -e "$sfix/usage.json.tmp.fresh1" ] && _sweep2_bad="$_sweep2_bad lost:fresh"
+[ -z "$_sweep2_bad" ] \
+    && ok "--writer-sweep: 1h+ tmp files removed across families, fresh tmp kept" \
+    || bad "--writer-sweep tmp families:$_sweep2_bad"
+
+# 3. usage.json.fail: 24h PAST-mtime only — a future mtime is a live backoff.
+sweep_backdate
+sweep_plant usage.json.fail '25 hours ago'
+sweep_render "$sweep_payload"
+_frozen_gone=n; [ ! -e "$sfix/usage.json.fail" ] && _frozen_gone=y
+sweep_backdate
+sweep_plant usage.json.fail '+2 hours'
+sweep_render "$sweep_payload"
+_live_kept=n; [ -e "$sfix/usage.json.fail" ] && _live_kept=y
+rm -f "$sfix/usage.json.fail"
+[ "$_frozen_gone" = y ] && [ "$_live_kept" = y ] \
+    && ok "--writer-sweep: frozen fail marker removed, live future backoff kept" \
+    || bad "--writer-sweep fail marker: frozen-gone=$_frozen_gone live-kept=$_live_kept"
+
+# 4. refreshing (1h) and lock (30d).
+sweep_backdate
+sweep_plant usage.json.refreshing '2 hours ago'
+sweep_plant usage.json.lock '31 days ago'
+sweep_render "$sweep_payload"
+_sweep4_gone=n; [ ! -e "$sfix/usage.json.refreshing" ] && [ ! -e "$sfix/usage.json.lock" ] && _sweep4_gone=y
+sweep_backdate
+sweep_plant usage.json.refreshing 'now'
+sweep_plant usage.json.lock 'now'
+sweep_render "$sweep_payload"
+_sweep4_kept=n; [ -e "$sfix/usage.json.refreshing" ] && [ -e "$sfix/usage.json.lock" ] && _sweep4_kept=y
+[ "$_sweep4_gone" = y ] && [ "$_sweep4_kept" = y ] \
+    && ok "--writer-sweep: refreshing >1h removed, 30d+ lock removed, fresh of both kept" \
+    || bad "--writer-sweep refreshing/lock: gone=$_sweep4_gone kept=$_sweep4_kept"
+
+# 5. The data caches and the marker are never swept, whatever their age.
+sweep_backdate
+for _f in usage.json api-credit-balance.json or-credits.json api-credit-live.json \
+          zai-usage.json .writer-swept; do
+    sweep_plant "$_f" '40 days ago'
+done
+sweep_render "$sweep_payload"
+_sweep5_bad=""
+for _f in usage.json api-credit-balance.json or-credits.json api-credit-live.json \
+          zai-usage.json .writer-swept; do
+    [ -e "$sfix/$_f" ] || _sweep5_bad="$_sweep5_bad lost:$_f"
+done
+[ -z "$_sweep5_bad" ] \
+    && ok "--writer-sweep: data caches never swept, whatever their age" \
+    || bad "--writer-sweep data caches:$_sweep5_bad"
+
+# 6. The fresh marker throttles: a render just ran, so the stale tmp survives
+# until the marker is backdated.
+sweep_plant api-credit-balance.json.tmp.throttle '2 hours ago'
+sweep_render "$sweep_payload"
+_throttled_present=n; [ -e "$sfix/api-credit-balance.json.tmp.throttle" ] && _throttled_present=y
+sweep_backdate
+sweep_render "$sweep_payload"
+_throttled_gone=n; [ ! -e "$sfix/api-credit-balance.json.tmp.throttle" ] && _throttled_gone=y
+rm -f "$sfix/api-credit-balance.json.tmp.throttle"
+[ "$_throttled_present" = y ] && [ "$_throttled_gone" = y ] \
+    && ok "--writer-sweep: fresh marker throttles the sweep" \
+    || bad "--writer-sweep throttle: present=$_throttled_present gone=$_throttled_gone"
+
+# 7. SYG_STATUSLINE_SWEEP=0 opts out entirely — no sweep, no marker freshening.
+sweep_backdate
+_marker_mtime=$(stat -c %Y "$sfix/.writer-swept")
+sweep_plant api-credit-balance.json.tmp.nosweep '2 hours ago'
+SYG_STATUSLINE_SWEEP=0 sweep_render "$sweep_payload"
+_optout_present=n; [ -e "$sfix/api-credit-balance.json.tmp.nosweep" ] && _optout_present=y
+_optout_marker=n; [ "$(stat -c %Y "$sfix/.writer-swept")" = "$_marker_mtime" ] && _optout_marker=y
+rm -f "$sfix/api-credit-balance.json.tmp.nosweep"
+[ "$_optout_present" = y ] && [ "$_optout_marker" = y ] \
+    && ok "--writer-sweep: SYG_STATUSLINE_SWEEP=0 disables the sweep" \
+    || bad "--writer-sweep opt-out: present=$_optout_present marker-untouched=$_optout_marker"
+
 unset TZ LC_ALL
 
 exit $fail
