@@ -243,11 +243,17 @@ def frontmatter_role_info(fm_lines):
 PYEOF
 # Shared (added|due) tag finders: a parenthetical is a tag only when whitespace then a digit follows
 # the word (prose like "(due diligence)" is not). --lint and --need both read these, so they
-# cannot drift (#701 carried low 3, regex half).
+# cannot drift (#701 carried low 3, regex half). tag_prose_tokens also lists the text-only
+# parentheticals that --need and --next name on stderr.
 IFS= read -r -d '' ROLE_TAG_PY <<'PYEOF' || true
 import re as _tag_re
 TAG_ADDED_FIND_RE = _tag_re.compile(r"\(added\s+\d[^)]*\)", _tag_re.IGNORECASE)
 TAG_DUE_FIND_RE = _tag_re.compile(r"\(due\s+\d[^)]*\)", _tag_re.IGNORECASE)
+def tag_prose_tokens(text, word):
+    """(word ...) parentheticals the tag finders do not take as tags: read as text."""
+    strict = TAG_ADDED_FIND_RE if word == "added" else TAG_DUE_FIND_RE
+    loose = _tag_re.finditer(r"\(" + word + r"\b[^)]*\)", text, _tag_re.IGNORECASE)
+    return [m.group(0) for m in loose if not strict.fullmatch(m.group(0))]
 PYEOF
 field() {
     awk -v k="$2" "$FIELD_AWK_LIB"'
@@ -1252,8 +1258,8 @@ if has_next:
         next_text = next_text[2:]
     if not next_text.strip():
         die2("claude-role --next: TEXT must not be empty")
-    if "(due " in next_text:
-        die2("claude-role --next: TEXT already contains a '(due ' marker (use --due instead)")
+    if TAG_DUE_FIND_RE.search(next_text):
+        die2("claude-role --next: TEXT already contains a (due ...) tag (use --due instead)")
     if has_due:
         dm = re.fullmatch(r"(\d{4}-\d{2}-\d{2})(?: (\d{2}):(\d{2}))?", due_date)
         if not dm:
@@ -1856,6 +1862,17 @@ if soft_over and new_size > soft_target and new_size <= cap:
         f"claude-role: warning: {os.path.basename(path)} still renders {new_size}/{cap}, "
         f"above soft target {soft_target} (no archivable stamped Handoff notes)\n"
     )
+
+# Text-only (due|added) parentheticals are accepted as prose; name each on stderr. This sits after
+# every refusal (the hard cap included), so a refused run prints no note, and before any write.
+if has_need:
+    for tok in tag_prose_tokens(need_text, "due"):
+        sys.stderr.write(f"claude-role --need: note: '{tok}' is read as text, not a due date (use --due YYYY-MM-DD)\n")
+    for tok in tag_prose_tokens(need_text, "added"):
+        sys.stderr.write(f"claude-role --need: note: '{tok}' is read as text, not an (added ...) tag (the tag is added automatically)\n")
+if has_next:
+    for tok in tag_prose_tokens(next_text, "due"):
+        sys.stderr.write(f"claude-role --next: note: '{tok}' is read as text, not a due date (use --due YYYY-MM-DD)\n")
 
 # Archive first: a failure between the two writes leaves the notes in both files (a retry archives
 # them again, a duplicate), never in neither.
