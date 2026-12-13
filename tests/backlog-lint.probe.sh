@@ -5,7 +5,8 @@
 # summary count, parity with plugins/seyag/hooks/backlog-priority-guard.sh, live repo store,
 # --store=VAL with a leading -, store-root project config, custom default_status, missing tasks
 # dir, and duplicate task ids (any status, case-insensitive, quoted ids, frontmatter-less skip),
-# deferred-status tasks carrying priority high (SYG_BACKLOG_DEFERRED_STATUSES knob).
+# deferred-status tasks carrying priority high (SYG_BACKLOG_DEFERRED_STATUSES knob), and
+# done-but-open tasks with all acceptance criteria checked (SYG_BACKLOG_DONE_OPEN_STATUSES knob).
 # Usage: tests/backlog-lint.probe.sh   (from anywhere)
 set -uo pipefail
 
@@ -30,6 +31,7 @@ mkdir -p "$t/xdg" "$t/noproj"
 export XDG_CONFIG_HOME="$t/xdg" CLAUDE_PROJECT_DIR="$t/noproj"
 unset SYG_BACKLOG_PRIORITY_STATUSES
 unset SYG_BACKLOG_DEFERRED_STATUSES
+unset SYG_BACKLOG_DONE_OPEN_STATUSES
 
 make_store() {
   local dir=$1
@@ -608,5 +610,223 @@ out16e=$("$LINT" --store "$s16e"); rc16e=$?
   && grep -qF 'backlog-lint: backlog/tasks/task-1 - quoted-high.md: status "Deferred" must not carry priority "high"' <<<"$out16e" \
   && ok "case 16e: quoted priority \"high\" on a Deferred task is a finding" \
   || bad "case 16e: quoted priority (rc=$rc16e out=$out16e)"
+
+# 17a. In Progress task with 2 checked ACs -> exit 1, exact finding and summary.
+s17a="$t/store-done-open"
+make_store "$s17a"
+cat >"$s17a/backlog/tasks/task-1 - done-open.md" <<'EOF'
+---
+id: TASK-1
+title: Done but still In Progress
+status: In Progress
+priority: medium
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] First criterion
+- [x] Second criterion
+<!-- AC:END -->
+EOF
+out17a=$("$LINT" --store "$s17a"); rc17a=$?
+[ "$rc17a" = 1 ] \
+  && grep -qxF 'backlog-lint: backlog/tasks/task-1 - done-open.md: TASK-1: every acceptance criterion is checked but status is In Progress: set it Done or add the open criterion.' <<<"$out17a" \
+  && grep -qxF 'backlog-lint: 1 task file(s) have every acceptance criterion checked while still open: backlog task edit <ID> -s Done (or add the open criterion)' <<<"$out17a" \
+  && ok "case 17a: In Progress with all ACs checked exits 1 with exact done-but-open message and summary" \
+  || bad "case 17a: done-open (rc=$rc17a out=$out17a)"
+
+# 17b. In Progress task with 1 checked + 1 open AC, plus In Progress task with no ACs -> exit 0, empty stdout.
+s17b="$t/store-done-open-clean"
+make_store "$s17b"
+cat >"$s17b/backlog/tasks/task-1 - open-ac.md" <<'EOF'
+---
+id: TASK-1
+title: Still has open AC
+status: In Progress
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [x] Done item
+- [ ] Open item
+<!-- AC:END -->
+EOF
+cat >"$s17b/backlog/tasks/task-2 - no-ac.md" <<'EOF'
+---
+id: TASK-2
+title: No ACs at all
+status: In Progress
+priority: medium
+---
+
+Body without acceptance criteria.
+EOF
+out17b=$("$LINT" --store "$s17b" 2>&1); rc17b=$?
+[ "$rc17b" = 0 ] && [ -z "$out17b" ] \
+  && ok "case 17b: In Progress with open AC or no AC exits 0 with empty stdout" \
+  || bad "case 17b: open/no AC (rc=$rc17b out=$out17b)"
+
+# 17c. Done task with all ACs checked and To Do task with all ACs checked -> exit 0 under defaults.
+s17c="$t/store-done-open-defaults"
+make_store "$s17c"
+cat >"$s17c/backlog/tasks/task-1 - done-checked.md" <<'EOF'
+---
+id: TASK-1
+title: Done with checked ACs
+status: Done
+---
+
+<!-- AC:BEGIN -->
+- [x] Finished
+<!-- AC:END -->
+EOF
+cat >"$s17c/backlog/tasks/task-2 - todo-checked.md" <<'EOF'
+---
+id: TASK-2
+title: To Do with checked ACs
+status: To Do
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [x] Pre-checked
+<!-- AC:END -->
+EOF
+out17c=$("$LINT" --store "$s17c" 2>&1); rc17c=$?
+[ "$rc17c" = 0 ] && [ -z "$out17c" ] \
+  && ok "case 17c: Done and To Do with all ACs checked pass under default statuses" \
+  || bad "case 17c: default statuses (rc=$rc17c out=$out17c)"
+
+# 17d. SYG_BACKLOG_DONE_OPEN_STATUSES="To Do,In Progress" -> To Do fires, Done stays clean.
+out17d=$(SYG_BACKLOG_DONE_OPEN_STATUSES="To Do,In Progress" "$LINT" --store "$s17c"); rc17d=$?
+[ "$rc17d" = 1 ] \
+  && grep -qF 'backlog-lint: backlog/tasks/task-2 - todo-checked.md: TASK-2: every acceptance criterion is checked but status is To Do:' <<<"$out17d" \
+  && ! grep -qF 'task-1 - done-checked.md' <<<"$out17d" \
+  && ok "case 17d: SYG_BACKLOG_DONE_OPEN_STATUSES widens check to To Do while Done stays clean" \
+  || bad "case 17d: widened statuses (rc=$rc17d out=$out17d)"
+
+# 17e. SYG_BACKLOG_DONE_OPEN_STATUSES=off disables the done-but-open check (even for a literal status: Off task).
+s17e="$t/store-done-open-off"
+make_store "$s17e"
+cp "$s17a/backlog/tasks/task-1 - done-open.md" "$s17e/backlog/tasks/"
+printf -- '---\nid: TASK-2\ntitle: Literal Off status\nstatus: Off\npriority: medium\n---\n\n<!-- AC:BEGIN -->\n- [x] Done\n<!-- AC:END -->\n' >"$s17e/backlog/tasks/task-2 - literal-off.md"
+out17e=$(SYG_BACKLOG_DONE_OPEN_STATUSES=off "$LINT" --store "$s17e" 2>&1); rc17e=$?
+[ "$rc17e" = 0 ] && [ -z "$out17e" ] \
+  && ok "case 17e: SYG_BACKLOG_DONE_OPEN_STATUSES=off disables the done-but-open check" \
+  || bad "case 17e: opt-out off (rc=$rc17e out=$out17e)"
+
+# 17f. Uppercase [X] inside AC:BEGIN/AC:END fires; checkboxes outside or in unclosed AC:BEGIN are ignored.
+s17f_hit="$t/store-ac-upper"
+make_store "$s17f_hit"
+cat >"$s17f_hit/backlog/tasks/task-1 - upper-x.md" <<'EOF'
+---
+id: TASK-1
+title: Uppercase X
+status: In Progress
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [X] Checked with uppercase X
+<!-- AC:END -->
+EOF
+out17f_hit=$("$LINT" --store "$s17f_hit"); rc17f_hit=$?
+
+s17f_ign="$t/store-ac-ignored"
+make_store "$s17f_ign"
+cat >"$s17f_ign/backlog/tasks/task-1 - outside-block.md" <<'EOF'
+---
+id: TASK-1
+title: Checkbox outside AC block
+status: In Progress
+priority: medium
+---
+
+- [x] Stray body checkbox
+EOF
+cat >"$s17f_ign/backlog/tasks/task-2 - unclosed-block.md" <<'EOF'
+---
+id: TASK-2
+title: Unclosed AC block
+status: In Progress
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [x] Never closed
+EOF
+out17f_ign=$("$LINT" --store "$s17f_ign" 2>&1); rc17f_ign=$?
+[ "$rc17f_hit" = 1 ] \
+  && grep -qF 'task-1 - upper-x.md: TASK-1: every acceptance criterion is checked' <<<"$out17f_hit" \
+  && [ "$rc17f_ign" = 0 ] && [ -z "$out17f_ign" ] \
+  && ok "case 17f: uppercase [X] fires; checkboxes outside AC block or in unclosed AC:BEGIN are ignored" \
+  || bad "case 17f: AC block boundaries (hit=$rc17f_hit/$out17f_hit ign=$rc17f_ign/$out17f_ign)"
+
+# 17g. Project config syg_backlog_done_open_statuses = "Review" flags Review and skips In Progress; env overrides it.
+s17g="$t/store-done-open-cfg"
+make_store "$s17g"
+cat >"$s17g/backlog/tasks/task-1 - review.md" <<'EOF'
+---
+id: TASK-1
+title: In Review with checked ACs
+status: Review
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [x] Reviewed
+<!-- AC:END -->
+EOF
+cat >"$s17g/backlog/tasks/task-2 - inprog.md" <<'EOF'
+---
+id: TASK-2
+title: In Progress with checked ACs
+status: In Progress
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [x] Implemented
+<!-- AC:END -->
+EOF
+mkdir -p "$t/proj17g/.claude"
+printf 'syg_backlog_done_open_statuses = "Review"\n' >"$t/proj17g/.claude/seyag.toml"
+out17g_cfg=$(CLAUDE_PROJECT_DIR="$t/proj17g" "$LINT" --store "$s17g"); rc17g_cfg=$?
+out17g_env=$(CLAUDE_PROJECT_DIR="$t/proj17g" SYG_BACKLOG_DONE_OPEN_STATUSES="In Progress" "$LINT" --store "$s17g"); rc17g_env=$?
+[ "$rc17g_cfg" = 1 ] \
+  && grep -qF 'task-1 - review.md' <<<"$out17g_cfg" \
+  && ! grep -qF 'task-2 - inprog.md' <<<"$out17g_cfg" \
+  && [ "$rc17g_env" = 1 ] \
+  && grep -qF 'task-2 - inprog.md' <<<"$out17g_env" \
+  && ! grep -qF 'task-1 - review.md' <<<"$out17g_env" \
+  && ok "case 17g: project config syg_backlog_done_open_statuses propagates and env overrides it" \
+  || bad "case 17g: config propagation (cfg=$rc17g_cfg/$out17g_cfg env=$rc17g_env/$out17g_env)"
+
+# 17h. Paired quotes strip cleanly ("In Progress" fires); unpaired leading quote ("In Progress) does not match.
+s17h_paired="$t/store-paired-quote"
+make_store "$s17h_paired"
+cat >"$s17h_paired/backlog/tasks/task-1 - paired.md" <<'EOF'
+---
+id: TASK-1
+title: Paired quotes status
+status: "In Progress"
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [x] Done
+<!-- AC:END -->
+EOF
+out17h_paired=$("$LINT" --store "$s17h_paired"); rc17h_paired=$?
+
+s17h_unpaired="$t/store-unpaired-quote"
+make_store "$s17h_unpaired"
+printf -- '---\nid: TASK-1\ntitle: Unpaired leading quote status\nstatus: \042In Progress\npriority: medium\n---\n\n<!-- AC:BEGIN -->\n- [x] Done\n<!-- AC:END -->\n' >"$s17h_unpaired/backlog/tasks/task-1 - unpaired.md"
+out17h_unpaired=$("$LINT" --store "$s17h_unpaired" 2>&1); rc17h_unpaired=$?
+[ "$rc17h_paired" = 1 ] \
+  && grep -qF 'task-1 - paired.md: TASK-1: every acceptance criterion is checked' <<<"$out17h_paired" \
+  && [ "$rc17h_unpaired" = 0 ] && [ -z "$out17h_unpaired" ] \
+  && ok "case 17h: paired quotes strip cleanly while unpaired leading quote is not stripped" \
+  || bad "case 17h: quote stripping (paired=$rc17h_paired/$out17h_paired unpaired=$rc17h_unpaired/$out17h_unpaired)"
 
 exit "$fail"
