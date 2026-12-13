@@ -1,10 +1,11 @@
 ---
 id: TASK-415
 title: 'claude-role: (added|due) tag matcher refuses prose like "(due diligence)"'
-status: To Do
+status: Done
 assignee:
   - seyag-b
 created_date: '2026-12-13T09:50:00Z'
+updated_date: '2026-12-13T14:49:33Z'
 labels:
   - bin
   - claude-role
@@ -23,6 +24,12 @@ PR #701 review finding 1 (TASK-413): the case-insensitive `\(added\b[^)]*\)` / `
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A parenthetical counts as a tag only when a digit follows the word (`\((?:added|due)\s+\d`), in both `--need` and `--lint`
-- [ ] #2 Probe rows: `--need` accepts "(due diligence)" and "(added context)" prose; a real malformed tag such as `(due 12-05)` is still refused
+- [x] #1 A parenthetical counts as a tag only when a digit follows the word (`\((?:added|due)\s+\d`), in both `--need` and `--lint`
+- [x] #2 Probe rows: `--need` accepts "(due diligence)" and "(added context)" prose; a real malformed tag such as `(due 12-05)` is still refused
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in PR #707 (merged 2026-12-13, commits `53b30b01` and `2aa5e9e6`): `ROLE_TAG_PY` shared prelude requires a digit after `(added|due)` across `--need`, `--lint`, and `--next`; non-date `(due|added)` parentheticals are accepted as text with a stderr note in `--need` and `--next` (per owner ruling). Probe rows cover accept/refuse/note paths including tab/double-space refusal.
+<!-- SECTION:FINAL_SUMMARY:END -->
