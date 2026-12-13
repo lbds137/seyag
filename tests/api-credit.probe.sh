@@ -1370,21 +1370,22 @@ else bad "balance without --month: hits $(hits) / $(cat "$T/cr/hits.log") / $b_n
 phase_62
 phase_63() {
 local h_m1 h_m2
-# 32b. Mid-month with admin key + multi-window cache reuse across balance --month and balance.
+# 32b. Mid-month with admin key + single union fetch + covering cache reuse across balance --month and balance.
 : > "$T/cr/hits.log"
 b_m=$(lv m-on balance --month --json SYG_CREDIT_LEDGER="$T/lv-month.jsonl")
 h_m1=$(hits)
 b_m2=$(lv m-on balance --json SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
 txt_m=$(lv m-on balance --month SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
 h_m2=$(hits)
-m_req=$(sed -n 2p "$T/cr/hits.log" | cut -f1)
-if [ "$h_m1" = 2 ] && [ "$h_m2" = 2 ] \
+m_req=$(sed -n 1p "$T/cr/hits.log" | cut -f1)
+if [ "$h_m1" = 1 ] && [ "$h_m2" = 1 ] \
   && [[ "$m_req" == *'starting_at=2026-10-01T00:00:00Z&ending_at=2026-10-09T00:00:00Z&'* ]] \
   && near "$(jq .spent_usd <<< "$b_m")" 16.20289 && near "$(jq .month_spend_usd <<< "$b_m")" 20.20289 \
-  && jq -e '.month_start=="2026-10-01" and .month_as_of=="2026-10-08" and .month_source=="provider" and .month_bridge_days==1' <<< "$b_m" > /dev/null \
+  && jq -e '.provider_window_start=="2026-10-05" and .month_start=="2026-10-01" and .month_as_of=="2026-10-08" and .month_source=="provider" and .month_bridge_days==1' <<< "$b_m" > /dev/null \
+  && jq -e '.provider_window_start=="2026-10-05"' <<< "$b_m2" > /dev/null \
   && near "$(jq .remaining_usd <<< "$b_m2")" 83.79711 \
   && [ "$(head -n 1 <<< "$txt_m")" = 'api credit $83.80 (exp 10-21, 11d) · month $20.20' ]; then
-  ok "balance --month mid-month with admin key: window [2026-10-01, 2026-10-09), month_spend_usd 20.20289 (17.70289 provider + 2.50 today), both windows cached across follow-up balance call, text appends ' · month \$20.20'"
+  ok "balance --month mid-month with admin key: single union fetch [2026-10-01, 2026-10-09), provider_window_start 2026-10-05, month_spend_usd 20.20289 (17.70289 provider + 2.50 today), cached across follow-up balance call, text appends ' · month \$20.20'"
 else bad "balance --month mid-month: h=$h_m1/$h_m2 req='$m_req' / $b_m / '$txt_m'"; fi
 }
 phase_63
@@ -1449,7 +1450,7 @@ else bad "balance --month with anchor: $b_am"; fi
 }
 phase_68
 phase_69() {
-local capf
+local capf cap_i=1
 # 32g. Old 2-line cache format treated as a miss and overwritten; cache caps at 4 windows.
 mkdir -p "$T/cache-oldfmt/claude-statusline"
 printf 'deadbeef %s 2026-10-05T00:00:00Z 2026-10-09T00:00:00Z\n{"as_of":"2026-10-08","days":{},"fetched_at":"2026-10-09T15:00:00Z","spent":"0"}\n' "$CR" > "$T/cache-oldfmt/claude-statusline/api-credit-live.json"
@@ -1459,13 +1460,14 @@ if [ "$(hits)" = 1 ] && jq -e 'type=="object" and (keys|length)==1' "$T/cache-ol
   && near "$(jq .spent_usd <<< "$b_oldc")" 16.20289; then
   ok "cache: old 2-line format treated as a miss and overwritten with JSON object"
 else bad "cache old format: hits $(hits) / $b_oldc / $(cat "$T/cache-oldfmt/claude-statusline/api-credit-live.json")"; fi
-for d in 02 03 04 05 06; do
+for d in 06 05 04 03 02; do
   echo "{\"grants\":[{\"amount\":100,\"granted\":\"2026-10-$d\",\"expires\":\"2026-10-21\"}]}" > "$T/g-cap-$d.json"
-  lv cap4 balance --json SYG_CREDIT_GRANTS="$T/g-cap-$d.json" SYG_CREDIT_NOW="2026-10-09T15:0${d#0}:00Z" > /dev/null
+  lv cap4 balance --json SYG_CREDIT_GRANTS="$T/g-cap-$d.json" SYG_CREDIT_NOW="2026-10-09T15:0${cap_i}:00Z" > /dev/null
+  cap_i=$((cap_i + 1))
 done
 capf="$T/cache-cap4/claude-statusline/api-credit-live.json"
-if [ "$(jq 'keys|length' "$capf")" = 4 ] && ! jq -e 'any(keys[]; contains("2026-10-02T00:00:00Z"))' "$capf" > /dev/null \
-  && jq -e 'any(keys[]; contains("2026-10-06T00:00:00Z"))' "$capf" > /dev/null; then
+if [ "$(jq 'keys|length' "$capf")" = 4 ] && ! jq -e 'any(keys[]; contains("2026-10-06T00:00:00Z"))' "$capf" > /dev/null \
+  && jq -e 'any(keys[]; contains("2026-10-02T00:00:00Z"))' "$capf" > /dev/null; then
   ok "cache cap: 5 windows fetched -> at most 4 kept, oldest evicted"
 else bad "cache cap: $(cat "$capf")"; fi
 
@@ -2082,4 +2084,126 @@ echo ok > "$T/cr/mode"
 
 }
 phase_101
+phase_102() {
+local b43a req43a b43b1 c43b1 h43b1 req43b b43b2 c43b2 h43b2 b43c1 c43c1 h43c1 b43c2 c43c2 h43c2 b43d b43e1 c43e1 h43e1 req43e b43e2 c43e2 h43e2
+# 43. Covering-window live cache reuse, single-fetch balance --month, and union failure caching.
+cat > "$T/cr/month43.json" <<'EOF'
+{"data":[
+ {"starting_at":"2026-09-28T00:00:00Z","ending_at":"2026-09-29T00:00:00Z","results":[{"currency":"USD","amount":"400"}]},
+ {"starting_at":"2026-10-02T00:00:00Z","ending_at":"2026-10-03T00:00:00Z","results":[{"currency":"USD","amount":"400"}]},
+ {"starting_at":"2026-10-05T00:00:00Z","ending_at":"2026-10-06T00:00:00Z","results":[{"currency":"USD","amount":"370.289"}]},
+ {"starting_at":"2026-10-08T00:00:00Z","ending_at":"2026-10-09T00:00:00Z","results":[{"currency":"USD","amount":"1000"}]}
+],"has_more":false,"next_page":null}
+EOF
+echo '{"grants":[{"amount":100,"granted":"2026-09-25","expires":"2026-10-21"}]}' > "$T/g-43a.json"
+
+# 43a. start_bal (2026-09-25) < start_month (2026-10-01): 1 key-cmd call, 1 hit, sliced month.
+echo month43 > "$T/cr/mode"; : > "$T/cr/hits.log"; : > "$T/key-calls"
+b43a=$(lv c43a balance --month --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_GRANTS="$T/g-43a.json")
+req43a=$(sed -n 1p "$T/cr/hits.log" | cut -f1)
+if [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 1 ] \
+  && [[ "$req43a" == *'starting_at=2026-09-25T00:00:00Z&ending_at=2026-10-09T00:00:00Z&'* ]] \
+  && near "$(jq .spent_usd <<< "$b43a")" 24.20289 && near "$(jq .month_spend_usd <<< "$b43a")" 20.20289 \
+  && jq -e '.source=="provider" and .month_source=="provider" and .month_as_of=="2026-10-08" and .provider_window_start=="2026-09-25"' <<< "$b43a" > /dev/null; then
+  ok '43a: cold balance --month (start_bal < start_month) with SYG_CREDIT_ADMIN_KEY_CMD runs key-cmd once (1 call, 1 hit) and slices month_spend_usd from the covering balance window'
+else bad "43a: calls=$(nlines "$T/key-calls") hits=$(hits) req='$req43a' / $b43a"; fi
+
+# 43b. start_month (2026-10-01) < start_bal (2026-10-05): 1 union fetch, provider_window_start kept at 2026-10-05, follow-up balance reuses cache.
+: > "$T/cr/hits.log"; : > "$T/key-calls"
+b43b1=$(lv c43b balance --month --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl")
+c43b1=$(nlines "$T/key-calls"); h43b1=$(hits)
+req43b=$(sed -n 1p "$T/cr/hits.log" | cut -f1)
+b43b2=$(lv c43b balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
+c43b2=$(nlines "$T/key-calls"); h43b2=$(hits)
+if [ "$c43b1" = 1 ] && [ "$h43b1" = 1 ] && [ "$c43b2" = 1 ] && [ "$h43b2" = 1 ] \
+  && [[ "$req43b" == *'starting_at=2026-10-01T00:00:00Z&ending_at=2026-10-09T00:00:00Z&'* ]] \
+  && near "$(jq .spent_usd <<< "$b43b1")" 16.20289 && near "$(jq .month_spend_usd <<< "$b43b1")" 20.20289 \
+  && jq -e '.source=="provider" and .provider_window_start=="2026-10-05" and .month_source=="provider" and .month_as_of=="2026-10-08"' <<< "$b43b1" > /dev/null \
+  && near "$(jq .spent_usd <<< "$b43b2")" 16.20289 \
+  && jq -e '.source=="provider" and .provider_window_start=="2026-10-05"' <<< "$b43b2" > /dev/null; then
+  ok '43b: cold balance --month (start_month < start_bal) with SYG_CREDIT_ADMIN_KEY_CMD prefetches union window once (1 call, 1 hit), keeps provider_window_start at balance start, and follow-up balance reuses cache'
+else bad "43b: c=$c43b1/$c43b2 h=$h43b1/$h43b2 req='$req43b' / $b43b1 / $b43b2"; fi
+
+# 43c. Cross-process balance then balance --month (start_bal < start_month): 0 extra calls/hits.
+: > "$T/cr/hits.log"; : > "$T/key-calls"
+b43c1=$(lv c43c balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_GRANTS="$T/g-43a.json")
+c43c1=$(nlines "$T/key-calls"); h43c1=$(hits)
+b43c2=$(lv c43c balance --month --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_GRANTS="$T/g-43a.json" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
+c43c2=$(nlines "$T/key-calls"); h43c2=$(hits)
+if [ "$c43c1" = 1 ] && [ "$h43c1" = 1 ] && [ "$c43c2" = 1 ] && [ "$h43c2" = 1 ] \
+  && near "$(jq .spent_usd <<< "$b43c1")" 24.20289 && near "$(jq .month_spend_usd <<< "$b43c2")" 20.20289 \
+  && jq -e '.source=="provider" and .month_source=="provider" and .month_as_of=="2026-10-08"' <<< "$b43c2" > /dev/null; then
+  ok '43c: balance then balance --month (start_bal < start_month) reuses covering cache with 0 extra key-cmd calls and 0 extra HTTP hits'
+else bad "43c: c=$c43c1/$c43c2 h=$h43c1/$h43c2 / $b43c1 / $b43c2"; fi
+
+# 43d. Lagging covering cache (2026-09-28 bucket only): month falls back to ledger with month_as_of null.
+echo '{"data":[{"starting_at":"2026-09-28T00:00:00Z","ending_at":"2026-09-29T00:00:00Z","results":[{"currency":"USD","amount":"400"}]}],"has_more":false}' > "$T/cr/lagsep.json"
+echo lagsep > "$T/cr/mode"; : > "$T/cr/hits.log"; : > "$T/key-calls"
+b43d=$(lv c43d balance --month --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_GRANTS="$T/g-43a.json")
+if [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 1 ] \
+  && jq -e '.source=="provider" and .provider_as_of=="2026-09-28" and .month_source=="ledger" and .month_as_of==null' <<< "$b43d" > /dev/null \
+  && near "$(jq .month_spend_usd <<< "$b43d")" 14.5; then
+  ok '43d: lagging covering cache with no buckets in month window yields month_source ledger and month_as_of null in 1 key-cmd call'
+else bad "43d: calls=$(nlines "$T/key-calls") hits=$(hits) / $b43d"; fi
+
+# 43e. Failed union fetch on balance --month caches failure under fetch window (0 extra on follow-up).
+echo 401 > "$T/cr/mode"; : > "$T/cr/hits.log"; : > "$T/key-calls"
+b43e1=$(lv c43e balance --month --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl")
+c43e1=$(nlines "$T/key-calls"); h43e1=$(hits)
+req43e=$(sed -n 1p "$T/cr/hits.log" | cut -f1)
+b43e2=$(lv c43e balance --month --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
+c43e2=$(nlines "$T/key-calls"); h43e2=$(hits)
+echo ok > "$T/cr/mode"
+if [ "$c43e1" = 1 ] && [ "$h43e1" = 1 ] && [ "$c43e2" = 1 ] && [ "$h43e2" = 1 ] \
+  && [[ "$req43e" == *'starting_at=2026-10-01T00:00:00Z&ending_at=2026-10-09T00:00:00Z&'* ]] \
+  && jq -e 'any(keys[]; contains("2026-10-01T00:00:00Z 2026-10-09T00:00:00Z"))' "$T/cache-c43e/claude-statusline/api-credit-live.json" > /dev/null \
+  && jq -e '.source=="ledger" and .month_source=="ledger"' <<< "$b43e1" > /dev/null \
+  && jq -e '.source=="ledger" and .month_source=="ledger"' <<< "$b43e2" > /dev/null; then
+  ok '43e: failed union fetch on balance --month caches failure under fetch window so follow-up balance --month makes 0 extra key-cmd calls or HTTP hits'
+else bad "43e: c=$c43e1/$c43e2 h=$h43e1/$h43e2 req='$req43e' / $b43e1 / $b43e2"; fi
+}
+phase_102
+phase_103() {
+local cal44a rc44a b44a txt44a cal44a_ctl rc44a_ctl b44a_ctl b44b1 b44b2
+# 44a. Sub-cent pre-anchor spend ($0.001 = 1000 input tokens of m-a) omits stderr warning
+#      and keeps estimate false / provider_anchor_pre false; $0.01 control warns and flips.
+uline msg-44a1 req-44a1 m-a 2026-10-12T10:00:00Z 1000 0 > "$P/P44A.jsonl"
+hk P44A "$T/anc/pv44a.jsonl" SYG_CREDIT_NOW=2026-10-12T10:30:00Z
+touch -d 2026-10-12T23:00:00Z "$P/P44A.jsonl"
+cal44a=$(ac SYG_CREDIT_LEDGER="$T/anc/pv44a.jsonl" SYG_CREDIT_NOW=2026-10-14T15:00:00Z -- calibrate 50 --at 2026-10-12T12:00:00Z 2> "$T/anc/pv44a.err"); rc44a=$?
+echo anc42 > "$T/cr/mode"
+b44a=$(lv anc44a balance --json SYG_CREDIT_LEDGER="$T/anc/pv44a.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z)
+txt44a=$(lv anc44a statusline SYG_CREDIT_LEDGER="$T/anc/pv44a.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z < /dev/null)
+
+uline msg-44a2 req-44a2 m-a 2026-10-12T10:00:00Z 10000 0 > "$P/P44B.jsonl"
+hk P44B "$T/anc/pv44b.jsonl" SYG_CREDIT_NOW=2026-10-12T10:30:00Z
+touch -d 2026-10-12T23:00:00Z "$P/P44B.jsonl"
+cal44a_ctl=$(ac SYG_CREDIT_LEDGER="$T/anc/pv44b.jsonl" SYG_CREDIT_NOW=2026-10-14T15:00:00Z -- calibrate 50 --at 2026-10-12T12:00:00Z 2> "$T/anc/pv44b.err"); rc44a_ctl=$?
+b44a_ctl=$(lv anc44a_ctl balance --json SYG_CREDIT_LEDGER="$T/anc/pv44b.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z)
+if [ "$rc44a" = 0 ] && [ ! -s "$T/anc/pv44a.err" ] \
+  && [ "$(head -n 1 <<< "$cal44a")" = 'anchored $50.00 at 2026-10-12T12:00:00Z (same-day spend before it $0.00)' ] \
+  && jq -e '.source=="provider" and .provider_anchor_pre==false and .estimate==false' <<< "$b44a" > /dev/null \
+  && [ "$txt44a" = 'api credit $37.00' ] \
+  && [ "$rc44a_ctl" = 0 ] && grep -qF '($0.01 on 2026-10-12)' "$T/anc/pv44b.err" \
+  && [ "$(head -n 1 <<< "$cal44a_ctl")" = 'anchored $50.00 at 2026-10-12T12:00:00Z (same-day spend before it $0.01)' ] \
+  && jq -e '.source=="provider" and .provider_anchor_pre==true and .estimate==true' <<< "$b44a_ctl" > /dev/null; then
+  ok '44a: sub-cent pre-anchor spend ($0.001) omits stderr warning and keeps estimate false / provider_anchor_pre false; $0.01 control warns and sets provider_anchor_pre true'
+else bad "44a: rc=$rc44a/$rc44a_ctl err_a=$(cat "$T/anc/pv44a.err" 2>&1) err_b=$(cat "$T/anc/pv44b.err" 2>&1) / $b44a / '$txt44a' / $b44a_ctl"; fi
+
+# 44b. day > as_of boundary: anchor on 2026-10-12 with $2.00 pre-anchor spend; with nobucket
+#      (as_of 2026-10-11 < 2026-10-12) anchor day is bridged and provider_anchor_pre is false,
+#      flipping to true + estimate true once anc42 lands the 2026-10-12 bucket.
+{ entry a 2026-10-12 2026-10-12T10:00:00Z 2; entry b 2026-10-12 2026-10-12T14:00:00Z 4; } > "$T/anc/pv44c.jsonl"
+ac SYG_CREDIT_LEDGER="$T/anc/pv44c.jsonl" SYG_CREDIT_NOW=2026-10-14T15:00:00Z -- calibrate 50 --at 2026-10-12T12:00:00Z > /dev/null 2>/dev/null
+echo nobucket > "$T/cr/mode"
+b44b1=$(lv anc44b1 balance --json SYG_CREDIT_LEDGER="$T/anc/pv44c.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z)
+echo anc42 > "$T/cr/mode"
+b44b2=$(lv anc44b2 balance --json SYG_CREDIT_LEDGER="$T/anc/pv44c.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z)
+echo ok > "$T/cr/mode"
+if jq -e '.source=="provider" and .provider_as_of=="2026-10-11" and .provider_anchor_pre==false and .ledger_bridge_days==1' <<< "$b44b1" > /dev/null \
+  && jq -e '.source=="provider" and .provider_as_of=="2026-10-13" and .provider_anchor_pre==true and .estimate==true' <<< "$b44b2" > /dev/null; then
+  ok '44b: day > as_of boundary keeps provider_anchor_pre false while anchor day is bridged, flipping to true once the provider bucket lands'
+else bad "44b: $b44b1 / $b44b2"; fi
+}
+phase_103
 exit $fail
