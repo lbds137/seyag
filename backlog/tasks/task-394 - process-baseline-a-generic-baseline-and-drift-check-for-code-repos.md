@@ -1,8 +1,10 @@
 ---
 id: TASK-394
 title: 'process-baseline: a generic baseline-and-drift check for code repos'
-status: To Do
+status: In Progress
 assignee: []
+blocked_on:
+  - "cloud-test outage (cloud gate down; needed for the exact-tree green record on the merged tree 04c5998c)"
 created_date: '2026-12-10T15:41:00Z'
 labels:
   - process
