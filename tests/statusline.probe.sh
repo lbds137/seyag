@@ -111,7 +111,10 @@ route_anthropic() { jq '.env.ANTHROPIC_BASE_URL = "https://api.anthropic.com"' "
 route_or() { jq '.env.ANTHROPIC_BASE_URL = "https://openrouter.ai/api/v1"' "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"; }
 route_host() { jq --arg u "$1" '.env.ANTHROPIC_BASE_URL = $u' "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"; }
 render() {
-  local env_args=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u SYG_CREDIT_DUST_FLOOR_USD -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE)
+  local env_args=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u SYG_CREDIT_DUST_FLOOR_USD -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP)
+  if [ -n "${PROBE_SWEEP:-}" ]; then
+    env_args+=("SYG_STATUSLINE_SWEEP=$PROBE_SWEEP")
+  fi
   if [ -n "${PROBE_DEBUG:-}" ]; then
     env_args+=("SYG_STATUSLINE_DEBUG=$PROBE_DEBUG")
   fi
@@ -202,7 +205,7 @@ grep -q '⚡max' <<< "$out" && ! grep -q '→' <<< "$out" \
     && ok "effort: exact modelSettings match renders, no drift hint" || bad "effort match: $out"
 out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GLM","id":"glm-5.3-flash[1m]"},"effort":{"level":"high"},"cwd":"/tmp"}')
 grep -q '→max' <<< "$out" && ! grep -q '→high' <<< "$out" \
-    && ok "effort: [1m] suffix matches LONGEST prefix (glm-5.3-flash, not glm-5.3)" || bad "effort prefix: $out"
+    && ok "effort: [1m] variant suffix resolves to base key (glm-5.3-flash, not glm-5.3)" || bad "effort prefix: $out"
 out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"Opus","id":"claude-opus-5-5"},"effort":{"level":"low"},"cwd":"/tmp"}')
 grep -q $'\x1b\\[31m⚡low' <<< "$out" && grep -q '→high' <<< "$out" \
     && ok "effort: drift vs stored intent is red with →hint" || bad "effort drift: $out"
@@ -212,6 +215,35 @@ grep -q '⚡high' <<< "$out" && ! grep -q '→' <<< "$out" \
 out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GLM","id":"glm-5.3-flash"},"effort":{"level":"xhigh"},"cwd":"/tmp"}')
 grep -q $'\x1b\\[35m⚡xhigh' <<< "$out" && ! grep -q '→' <<< "$out" \
     && ok "effort: xhigh boost renders magenta, never flagged drift" || bad "effort xhigh: $out"
+out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GLM","id":"glm-5.3-flash-x"},"effort":{"level":"low"},"cwd":"/tmp"}')
+grep -q '⚡low' <<< "$out" && ! grep -q '→' <<< "$out" && ! grep -q $'\x1b\\[31m⚡low' <<< "$out" \
+    && ok "effort: prefix-only sibling (glm-5.3-flash-x) gets no drift hint from glm-5.3 or glm-5.3-flash" || bad "effort prefix sibling: $out"
+out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GLM","id":"glm-5.3-flash-x[1m]"},"effort":{"level":"low"},"cwd":"/tmp"}')
+grep -q '⚡low' <<< "$out" && ! grep -q '→' <<< "$out" && ! grep -q $'\x1b\\[31m⚡low' <<< "$out" \
+    && ok "effort: prefix-only sibling with [1m] (glm-5.3-flash-x[1m]) gets no drift hint" || bad "effort prefix sibling [1m]: $out"
+out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GLM","id":"glm-5.30"},"effort":{"level":"low"},"cwd":"/tmp"}')
+grep -q '⚡low' <<< "$out" && ! grep -q '→' <<< "$out" && ! grep -q $'\x1b\\[31m⚡low' <<< "$out" \
+    && ok "effort: non-delimited prefix share (glm-5.30) gets no drift hint from glm-5.3" || bad "effort non-delimited prefix: $out"
+out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GLM","id":"glm-5.3[]"},"effort":{"level":"low"},"cwd":"/tmp"}')
+out2=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GLM","id":"glm-5.3:123"},"effort":{"level":"low"},"cwd":"/tmp"}')
+grep -q '⚡low' <<< "$out" && ! grep -q '→' <<< "$out" && ! grep -q $'\x1b\\[31m⚡low' <<< "$out" \
+    && grep -q '⚡low' <<< "$out2" && ! grep -q '→' <<< "$out2" && ! grep -q $'\x1b\\[31m⚡low' <<< "$out2" \
+    && ok "effort: malformed bracket/numeric tag (glm-5.3[], glm-5.3:123) gets no drift hint" || bad "effort malformed tag: $out | $out2"
+cp "$h/.claude/settings.json" "$h/.claude/settings.json.bak"
+jq '.modelSettings += {"claude-opus-5-5[1m]":{"effortLevel":"medium"},"~z-ai/glm-flash-latest":{"effortLevel":"high"},"":{"effortLevel":"max"}}' \
+    "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"
+out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"Opus","id":"claude-opus-5-5[1m]"},"effort":{"level":"low"},"cwd":"/tmp"}')
+grep -q $'\x1b\\[31m⚡low' <<< "$out" && grep -q '→medium' <<< "$out" && ! grep -q '→high' <<< "$out" \
+    && ok "effort: exact variant key (claude-opus-5-5[1m]) wins over base key (claude-opus-5-5)" || bad "effort exact variant: $out"
+out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GLM","id":"~z-ai/glm-flash-latest:nitro"},"effort":{"level":"low"},"cwd":"/tmp"}')
+out2=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GLM","id":"~z-ai/glm-flash-latest:nitro[1m]"},"effort":{"level":"low"},"cwd":"/tmp"}')
+grep -q $'\x1b\\[31m⚡low' <<< "$out" && grep -q '→high' <<< "$out" \
+    && grep -q $'\x1b\\[31m⚡low' <<< "$out2" && grep -q '→high' <<< "$out2" \
+    && ok "effort: colon variant suffix (~z-ai/glm-flash-latest:nitro and :nitro[1m]) resolves to base key" || bad "effort colon variant: $out | $out2"
+out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X","id":"[1m]"},"effort":{"level":"low"},"cwd":"/tmp"}')
+grep -q '⚡low' <<< "$out" && ! grep -q '→' <<< "$out" && ! grep -q $'\x1b\\[31m⚡low' <<< "$out" \
+    && ok "effort: empty key in modelSettings never matches bracket-only id ([1m])" || bad "effort empty key: $out"
+mv "$h/.claude/settings.json.bak" "$h/.claude/settings.json"
 
 # 14-15. Cost escalation: plain base, yellow from $50 — and the base is NOT
 # bold (bold base made the first colored step look like de-escalation).
@@ -1599,13 +1631,23 @@ rm -f "$sfix/api-credit-balance.json.tmp.throttle"
 sweep_backdate
 _marker_mtime=$(stat -c %Y "$sfix/.writer-swept")
 sweep_plant api-credit-balance.json.tmp.nosweep '2 hours ago'
-SYG_STATUSLINE_SWEEP=0 sweep_render "$sweep_payload"
+PROBE_SWEEP=0 sweep_render "$sweep_payload"
 _optout_present=n; [ -e "$sfix/api-credit-balance.json.tmp.nosweep" ] && _optout_present=y
 _optout_marker=n; [ "$(stat -c %Y "$sfix/.writer-swept")" = "$_marker_mtime" ] && _optout_marker=y
 rm -f "$sfix/api-credit-balance.json.tmp.nosweep"
 [ "$_optout_present" = y ] && [ "$_optout_marker" = y ] \
     && ok "--writer-sweep: SYG_STATUSLINE_SWEEP=0 disables the sweep" \
     || bad "--writer-sweep opt-out: present=$_optout_present marker-untouched=$_optout_marker"
+
+# 8. Ambient SYG_STATUSLINE_SWEEP=0 in the caller env is scrubbed by render() and does NOT suppress the sweep.
+sweep_backdate
+sweep_plant api-credit-balance.json.tmp.ambient '2 hours ago'
+SYG_STATUSLINE_SWEEP=0 sweep_render "$sweep_payload"
+_ambient_gone=n; [ ! -e "$sfix/api-credit-balance.json.tmp.ambient" ] && _ambient_gone=y
+rm -f "$sfix/api-credit-balance.json.tmp.ambient"
+[ "$_ambient_gone" = y ] \
+    && ok "--writer-sweep: ambient SYG_STATUSLINE_SWEEP=0 is scrubbed by render() (hermeticity)" \
+    || bad "--writer-sweep ambient scrub: gone=$_ambient_gone"
 
 unset TZ LC_ALL
 
