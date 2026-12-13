@@ -635,6 +635,27 @@ assert_fires "Case 24b: subsequent dequeue delivers M1 (placeholder already spli
 assert_absent "Case 24b: already-reported absorbed body is not re-reported" 'PLACEHOLDER_ABSORBED_BODY'
 assert_state "Case 24b: state advances to M1 dequeue timestamp" 24 '2026-08-17T10:00:05.000Z'
 
+# --- 25. content-less remove splices null placeholder and advances watermark -
+
+T25="$TMPDIR_PROBE/case25.jsonl"
+{
+    enqueue_empty_line '2026-08-18T10:00:00.000Z'
+    enqueue_line '2026-08-18T10:00:01.000Z' 'CONTENTLESS_REMOVE_M1 stays queued behind placeholder'
+    printf '{"type":"queue-operation","operation":"remove","timestamp":"2026-08-18T10:00:02.000Z"}\n'
+} >"$T25"
+printf '%s\n' "$OLD_TS" >"$(state_file 25)"
+
+run_hook 25 "$T25" 'unrelated prompt one'
+assert_silent "Case 25a: content-less remove stays silent while M1 remains pending"
+assert_state "Case 25a: content-less remove advances state watermark" 25 '2026-08-18T10:00:02.000Z'
+
+dequeue_line '2026-08-18T10:00:05.000Z' >>"$T25"
+run_hook 25 "$T25" 'unrelated prompt two'
+assert_fires "Case 25b: subsequent dequeue delivers M1 after placeholder splice" \
+    'MID-TURN MESSAGES: 1' \
+    'CONTENTLESS_REMOVE_M1 stays queued behind placeholder'
+assert_state "Case 25b: state advances to M1 dequeue timestamp" 25 '2026-08-18T10:00:05.000Z'
+
 [ "$fail" = 0 ] && echo "ALL PASS" || {
     echo "FAILURES"
     exit 1
