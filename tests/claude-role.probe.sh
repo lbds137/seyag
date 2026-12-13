@@ -1245,6 +1245,18 @@ before_next=$(cat "$roles/next.md")
   && grep -q '^- paired next bullet$' "$roles/next.md" \
   && ok "--next combines with --note in one call" || bad "--next + --note: $(cat "$roles/next.md")"
 rm "$roles/next.md"
+# (due diligence) prose is accepted with one stderr note; an inline (due YYYY-MM-DD) tag is still refused.
+next_note="$home/next-note.md"
+printf -- '---\nrole: "Next note role"\n---\n\n## Charter\nc\n\n## Next\n- first step\n\n## Needs Owner\n- ask\n' > "$next_note"
+cp "$next_note" "$home/next-note.before"
+"$CR" --next "Finish vendor review (due diligence)" --file "$next_note" >/dev/null 2>"$home/next-note.err"; rc=$?
+[ $rc = 0 ] && grep -qxF -- '- Finish vendor review (due diligence)' "$next_note" \
+  && [ "$(cat "$home/next-note.err")" = "claude-role --next: note: '(due diligence)' is read as text, not a due date (use --due YYYY-MM-DD)" ] \
+  && ok "--next accepts (due diligence) prose with a note (exit 0)" || bad "--next (due diligence): rc=$rc stderr=[$(cat "$home/next-note.err")]"
+cp "$next_note" "$home/next-note.before"
+"$CR" --next "Ship it (due 2026-12-20)" --file "$next_note" >/dev/null 2>&1; rc=$?
+[ $rc = 2 ] && cmp -s "$next_note" "$home/next-note.before" \
+  && ok "--next refuses an inline (due YYYY-MM-DD) tag (exit 2, file untouched)" || bad "--next inline due tag: rc=$rc"
 
 # 13. --stamp: status derived from the first ## Next bullet (verbatim, both stamps bumped, derived
 # text echoed); placeholder bullets skipped; 120-char whitespace-boundary truncation; refusals (no Next
@@ -1853,6 +1865,34 @@ check_need_accept() {
 }
 check_need_accept "(due diligence) prose" --need "Finish vendor review (due diligence) — unblocks contract"
 check_need_accept "(added context) prose" --need "Read the brief (added context) — unblocks review"
+# Non-date (due|added) text is accepted and named on stderr (one line per token); a real tag is silent.
+check_need_note() {
+    local label=$1 want=$2; shift 2
+    [ "$1" = -- ] && shift
+    local a prev="" rc got bullet=""
+    for a in "$@"; do
+        [ "$prev" = --need ] && bullet=$a
+        prev=$a
+    done
+    cp "$t413/valid.md" "$t413/note.md"
+    "$CR" "$@" --file "$t413/note.md" >/dev/null 2>"$t413/note.err"; rc=$?
+    got=$(cat "$t413/note.err")
+    if [ "$rc" = 0 ] && [ "$got" = "$want" ] && grep -qF -- "$bullet" "$t413/note.md" && ! cmp -s "$t413/valid.md" "$t413/note.md"; then
+        ok "$label"
+    else
+        bad "$label: rc=$rc stderr=[$got]"
+    fi
+}
+check_need_note "--need notes (due Friday) is read as text (exit 0)" \
+    "claude-role --need: note: '(due Friday)' is read as text, not a due date (use --due YYYY-MM-DD)" \
+    -- --need "Ask boss (due Friday)"
+check_need_note "--need notes (added context) is read as text (exit 0)" \
+    "claude-role --need: note: '(added context)' is read as text, not an (added ...) tag (the tag is added automatically)" \
+    -- --need "Read the brief (added context) — unblocks review"
+check_need_note "--need prints no note for a real (due ...) tag" "" \
+    -- --need "Ship it (due 2026-12-20)"
+check_need_refuse "tab inside (due<TAB>2026-12-05) tag" --need "$(printf 'Ask (due\t2026-12-05)')"
+check_need_refuse "double space in (due  2026-12-05) tag" --need "Ask (due  2026-12-05)"
 
 # 15.2 --lint [--file F]: clean file passes; violating file reports each violation class with file:line and exits 1.
 lint_ok=$("$CR" --lint --file "$t413/valid.md" 2>&1); rc=$?
