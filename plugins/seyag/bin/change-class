@@ -317,6 +317,7 @@ def _run_git(repo, args, deadline):
             ["git", "-C", repo, "-c", "diff.ignoreSubmodules=none", "-c", "core.attributesFile=/dev/null", *args],
             capture_output=True,
             timeout=rem,
+            env={**os.environ, "LC_ALL": "C"},  # callers classify git's stderr by its English text
         )
     except subprocess.TimeoutExpired as e:
         raise _TimeoutError("timeout: git command timed out") from e
