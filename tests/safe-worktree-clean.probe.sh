@@ -658,6 +658,158 @@ expect "$J" midrebase HOLD:in-progress "batched --git-path with rc 1 and absent 
 expect "$J" midmerge HOLD:in-progress "batched --git-path with rc 1 and absent paths falls back (mid-merge)"
 expect "$J" pytestcache SAFE "batched --git-path rc 1 fallback keeps a clean tree SAFE"
 
+# Batched for-each-ref fast path + fallback:
+mk_repo feref
+FER="$T/feref"
+FERW="$FER/.claude/worktrees"
+add_tree feref wtorphan
+git -C "$FERW/wtorphan" commit --allow-empty -qm "orphan ref commit"
+ORPHAN_SHA=$(git -C "$FERW/wtorphan" rev-parse HEAD)
+git -C "$FERW/wtorphan" reset --hard origin/main >/dev/null
+git -C "$FERW/wtorphan" update-ref refs/worktree/orphan "$ORPHAN_SHA"
+add_tree feref wtclean
+mkdir -p "$T/gitlog-fer"
+cat > "$T/gitlog-fer/git" <<STUB
+#!/usr/bin/env bash
+has_fer=0 has_3f=0 n_refs=0
+for a in "\$@"; do
+  case "\$a" in
+    for-each-ref) has_fer=1 ;;
+    *"%(objecttype)"*) has_3f=1 ;;
+    refs/*) n_refs=\$((n_refs + 1)) ;;
+  esac
+done
+if [ "\$has_fer" -eq 1 ] && [ "\$has_3f" -eq 1 ]; then
+  if [ "\$n_refs" -ge 3 ]; then echo multi >> "$T/gitlog-fer.txt"
+  elif [ "\$n_refs" -eq 1 ]; then echo single >> "$T/gitlog-fer.txt"; fi
+fi
+exec "$REAL_GIT" "\$@"
+STUB
+chmod +x "$T/gitlog-fer/git"
+: > "$T/gitlog-fer.txt"
+J=$(PATH="$T/gitlog-fer:$PATH" "$TOOL" --repo "$FER" --json)
+expect "$J" wtorphan HOLD:worktree-refs "batched for-each-ref fast path detects orphan refs/worktree"
+expect "$J" wtclean SAFE "batched for-each-ref fast path keeps a clean tree SAFE"
+n_multi=$(grep -c '^multi$' "$T/gitlog-fer.txt" || true)
+n_single=$(grep -c '^single$' "$T/gitlog-fer.txt" || true)
+if [ "$n_multi" -ge 1 ] && [ "$n_single" -eq 0 ]; then
+  ok "batched for-each-ref fast path: $n_multi multi calls, no per-namespace single calls"
+else
+  bad "batched for-each-ref fast path: expected >=1 multi and 0 single calls, got multi=$n_multi single=$n_single"
+fi
+mkdir -p "$T/gitstub-fer"
+cat > "$T/gitstub-fer/git" <<STUB
+#!/usr/bin/env bash
+has_fer=0 has_3f=0 n_refs=0
+for a in "\$@"; do
+  case "\$a" in
+    for-each-ref) has_fer=1 ;;
+    *"%(objecttype)"*) has_3f=1 ;;
+    refs/*) n_refs=\$((n_refs + 1)) ;;
+  esac
+done
+if [ "\$has_fer" -eq 1 ] && [ "\$has_3f" -eq 1 ] && [ "\$n_refs" -ge 3 ]; then
+  echo "simulated multi for-each-ref error" >&2
+  exit 1
+fi
+exec "$REAL_GIT" "\$@"
+STUB
+chmod +x "$T/gitstub-fer/git"
+J=$(PATH="$T/gitstub-fer:$PATH" "$TOOL" --repo "$FER" --json)
+if [ "$(verdict "$J" wtorphan)" = "HOLD:worktree-refs" ] && [ "$(verdict "$J" wtclean)" = "SAFE" ]; then
+  ok "batched for-each-ref rc 1 fallback keeps verdicts"
+else
+  bad "batched for-each-ref rc 1 fallback keeps verdicts (wtorphan=$(verdict "$J" wtorphan), wtclean=$(verdict "$J" wtclean))"
+fi
+cat > "$T/gitstub-fer/git" <<STUB
+#!/usr/bin/env bash
+has_fer=0 has_3f=0 has_bisect=0 n_refs=0
+for a in "\$@"; do
+  case "\$a" in
+    for-each-ref) has_fer=1 ;;
+    *"%(objecttype)"*) has_3f=1 ;;
+    refs/bisect/) has_bisect=1; n_refs=\$((n_refs + 1)) ;;
+    refs/*) n_refs=\$((n_refs + 1)) ;;
+  esac
+done
+if [ "\$has_fer" -eq 1 ] && [ "\$has_3f" -eq 1 ]; then
+  if [ "\$n_refs" -ge 3 ]; then
+    echo "simulated multi for-each-ref error" >&2; exit 1
+  elif [ "\$n_refs" -eq 1 ] && [ "\$has_bisect" -eq 1 ]; then
+    echo "simulated bisect error" >&2; exit 1
+  fi
+fi
+exec "$REAL_GIT" "\$@"
+STUB
+J=$(PATH="$T/gitstub-fer:$PATH" "$TOOL" --repo "$FER" --json)
+if [ "$(verdict "$J" wtorphan)" = "HOLD:worktree-refs,git-error" ] \
+  && [ "$(verdict "$J" wtclean)" = "HOLD:git-error" ] \
+  && grep -qF "git for-each-ref refs/bisect/ failed:" <<<"$J"; then
+  ok "batched for-each-ref fallback preserves per-namespace error hold"
+else
+  bad "batched for-each-ref fallback preserves per-namespace error hold (wtorphan=$(verdict "$J" wtorphan), wtclean=$(verdict "$J" wtclean))"
+fi
+
+# Batched ls-files -v -s fast path + fallback:
+mk_repo lsvs
+LVR="$T/lsvs"
+LVRW="$LVR/.claude/worktrees"
+add_tree lsvs lshidden
+git -C "$LVRW/lshidden" update-index --assume-unchanged a.txt
+add_tree lsvs lsclean
+mkdir -p "$T/gitlog-lsvs"
+cat > "$T/gitlog-lsvs/git" <<STUB
+#!/usr/bin/env bash
+has_ls=0 has_v=0 has_s=0
+for a in "\$@"; do
+  case "\$a" in
+    ls-files) has_ls=1 ;;
+    -v) has_v=1 ;;
+    -s) has_s=1 ;;
+  esac
+done
+if [ "\$has_ls" -eq 1 ]; then
+  if [ "\$has_v" -eq 1 ] && [ "\$has_s" -eq 1 ]; then echo vs >> "$T/gitlog-lsvs.txt"
+  elif [ "\$has_v" -eq 1 ] || [ "\$has_s" -eq 1 ]; then echo solo >> "$T/gitlog-lsvs.txt"; fi
+fi
+exec "$REAL_GIT" "\$@"
+STUB
+chmod +x "$T/gitlog-lsvs/git"
+: > "$T/gitlog-lsvs.txt"
+J=$(PATH="$T/gitlog-lsvs:$PATH" "$TOOL" --repo "$LVR" --json)
+expect "$J" lshidden HOLD:hidden "batched ls-files -v -s fast path detects assume-unchanged"
+expect "$J" lsclean SAFE "batched ls-files -v -s fast path keeps a clean tree SAFE"
+n_vs=$(grep -c '^vs$' "$T/gitlog-lsvs.txt" || true)
+n_solo=$(grep -c '^solo$' "$T/gitlog-lsvs.txt" || true)
+if [ "$n_vs" -ge 1 ] && [ "$n_solo" -eq 0 ]; then
+  ok "batched ls-files -v -s fast path: $n_vs vs calls, no standalone -v/-s calls"
+else
+  bad "batched ls-files -v -s fast path: expected >=1 vs and 0 solo calls, got vs=$n_vs solo=$n_solo"
+fi
+mkdir -p "$T/gitstub-lsvs"
+cat > "$T/gitstub-lsvs/git" <<STUB
+#!/usr/bin/env bash
+has_ls=0 has_v=0 has_s=0
+for a in "\$@"; do
+  case "\$a" in
+    ls-files) has_ls=1 ;;
+    -v) has_v=1 ;;
+    -s) has_s=1 ;;
+  esac
+done
+if [ "\$has_ls" -eq 1 ] && [ "\$has_v" -eq 1 ] && [ "\$has_s" -eq 1 ]; then
+  exit 1
+fi
+exec "$REAL_GIT" "\$@"
+STUB
+chmod +x "$T/gitstub-lsvs/git"
+J=$(PATH="$T/gitstub-lsvs:$PATH" "$TOOL" --repo "$LVR" --json)
+if [ "$(verdict "$J" lshidden)" = "HOLD:hidden" ] && [ "$(verdict "$J" lsclean)" = "SAFE" ]; then
+  ok "batched ls-files -v -s rc 1 fallback keeps verdicts"
+else
+  bad "batched ls-files -v -s rc 1 fallback keeps verdicts (lshidden=$(verdict "$J" lshidden), lsclean=$(verdict "$J" lsclean))"
+fi
+
 mk_repo submod
 SM="$T/submod"
 SMW="$SM/.claude/worktrees"

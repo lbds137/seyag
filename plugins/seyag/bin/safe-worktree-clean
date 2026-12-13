@@ -224,11 +224,13 @@
 
 set -uo pipefail
 
-_syg_bin_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-if [ -r "$_syg_bin_dir/../hooks/lib/config-env.sh" ] \
-    && source "$_syg_bin_dir/../hooks/lib/config-env.sh" 2>/dev/null \
+SELF=$(readlink -f "${BASH_SOURCE[0]}")
+SELF_DIR=${SELF%/*}; [ -n "$SELF_DIR" ] || SELF_DIR=/
+_syg_plugin_dir=${SELF_DIR%/*}; [ -n "$_syg_plugin_dir" ] || _syg_plugin_dir=/
+if [ -r "$SELF_DIR/../hooks/lib/config-env.sh" ] \
+    && source "$SELF_DIR/../hooks/lib/config-env.sh" 2>/dev/null \
     && declare -F syg_config_env >/dev/null; then
-    syg_config_env "$(readlink -f "$_syg_bin_dir/..")"
+    syg_config_env "$_syg_plugin_dir"
 fi
 
 usage() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; }
@@ -245,7 +247,12 @@ cmd_line() {
   for a in "$@"; do out+=" $(printf '%q' "$a")"; done
   printf '%s' "$out"
 }
-trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+trim_var() {
+  local -n _tv=$1
+  local _s=$2
+  _s=${_s#"${_s%%[![:space:]]*}"}
+  _tv=${_s%"${_s##*[![:space:]]}"}
+}
 
 # One summary line per plan id (see the header): the exact tree list the id would remove,
 # display names passed in ready-to-print form, truncated at three with "… +<k> more".
@@ -262,6 +269,17 @@ plan_summary_line() { # $1 "hold plan <id>" | "sweep plan <id>", $2... display t
   printf '%s would remove %d tree(s): %s\n' "$prefix" "$n" "$out"
 }
 
+# Fill the array named $1 with the NUL-separated output of the command after it; return
+# nonzero when the command fails (a bare `mapfile < <(cmd)` would hide that).
+z_list() {
+  local -n z_arr=$1
+  shift
+  mapfile -d '' z_arr < <("$@"; printf '\001rc=%s\0' "$?")
+  local last=${z_arr[-1]:-}
+  unset 'z_arr[-1]'
+  [ "$last" = $'\001rc=0' ]
+}
+
 APPLY=false APPLY_HOLD="" APPLY_ELIGIBLE=false ALL=false LOCKS=false LOCKS_APPLY=false JSON=false BASE_ARG="" BASE_SRC=""
 readonly -a ELIGIBLE_UNIVERSE=(branch-name ignored untracked-new untracked-differs pr-merged)
 REPOS=() ONLY_RAW=() ONLY_REAL=()
@@ -273,7 +291,7 @@ add_repos_file() {
     exit 2
   fi
   while IFS= read -r line || [ -n "$line" ]; do
-    line=$(trim "${line%$'\r'}")
+    trim_var line "${line%$'\r'}"
     case "$line" in "" | "#"*) continue ;; esac
     case "$line" in
       [~]) line=$HOME ;;
@@ -370,8 +388,6 @@ case $BASE_ARG in -*)
   echo "safe-worktree-clean: base ref from $BASE_SRC may not start with '-': $BASE_ARG" >&2; exit 2 ;;
 esac
 
-SELF=$(readlink -f "${BASH_SOURCE[0]}")
-SELF_DIR=$(cd "$(dirname "$SELF")" && pwd)
 BACKUP_ROOT=$(realpath -m -- "${SYG_WORKTREE_BACKUP_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/seyag/worktree-backups}")
 # regex ranges in the C locale: under tr_TR [A-Za-z] misses i and I (TASK-374)
 c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
@@ -379,22 +395,21 @@ if [ -n "${SYG_WORKTREE_RUN_STAMP+set}" ] && ! c_match "$SYG_WORKTREE_RUN_STAMP"
   echo "safe-worktree-clean: SYG_WORKTREE_RUN_STAMP is internal and must be a plain name: $SYG_WORKTREE_RUN_STAMP" >&2
   exit 2
 fi
-RUN_STAMP=${SYG_WORKTREE_RUN_STAMP:-$(date +%Y-%m-%dT%H%M%S)}
+if [ -n "${SYG_WORKTREE_RUN_STAMP:-}" ]; then
+  RUN_STAMP=$SYG_WORKTREE_RUN_STAMP
+else
+  printf -v RUN_STAMP '%(%Y-%m-%dT%H%M%S)T' -1
+fi
 RUN_DIR=$(realpath -m -- "$BACKUP_ROOT/$RUN_STAMP")
 
-parse_repo_plan() {
-  python3 -I -B -c '
-import json, sys
-d = json.load(sys.stdin)
-print((d.get("repo") or "") + "\x1e" + (d.get("hold_plan") or ""))
-' <<<"$1"
-}
-
 sweep_plan_of() {
-  local idx
-  for idx in "${!REPOS[@]}"; do
-    printf '%s\0%s\n' "${R_MAINS[$idx]}" "${R_PLANS[$idx]}"
-  done | sha256sum | cut -c1-12
+  local idx _sha
+  _sha=$(
+    for idx in "${!REPOS[@]}"; do
+      printf '%s\0%s\n' "${R_MAINS[$idx]}" "${R_PLANS[$idx]}"
+    done | sha256sum
+  )
+  printf '%s\n' "${_sha:0:12}"
 }
 
 check_backup_volatile() {
@@ -439,9 +454,10 @@ init_eligible_reasons() {
 # (resolved PATHs, reasons, optional review dates); the first entry with a resolved path wins.
 # Any parse problem puts KEEP_OK=false with a problem message in KEEP_ERR: the dry run prints
 # it as a warning and judges nothing by keep; apply modes print it at startup too (so an early
-# apply exit still names it; KEEP_ERR_SHOWN records the text printed), and the apply-time
-# re-check below the judge loop fails every apply mode closed. All date work runs under LC_ALL=C
-# (TASK-374).
+# apply exit still names it; KEEP_ERR_SHOWN records the text printed), the apply-time
+# re-check below the judge loop fails every apply mode closed, and multi-repo sweep apply
+# modes check it and exit 2 at the parent before spawning children. All date work runs under
+# LC_ALL=C (TASK-374).
 KEEP_FILE="" KEEP_OK=true KEEP_ERR="" KEEP_ERR_SHOWN=""
 KEEP_RES=() KEEP_REASON=() KEEP_REVIEW=()
 keep_load() {
@@ -457,13 +473,13 @@ keep_load() {
   local ln n=0 f_path f_reason f_ref f_review f_extra got
   while IFS= read -r ln || [ -n "$ln" ]; do
     n=$((n + 1))
-    ln=$(trim "${ln%$'\r'}")
+    trim_var ln "${ln%$'\r'}"
     case "$ln" in "" | "#"*) continue ;; esac
     IFS='|' read -r f_path f_reason f_ref f_review f_extra <<<"$ln"
-    f_path=$(trim "$f_path")
-    f_reason=$(trim "$f_reason")
-    f_ref=$(trim "$f_ref")
-    f_review=$(trim "${f_review:-}")
+    trim_var f_path "$f_path"
+    trim_var f_reason "$f_reason"
+    trim_var f_ref "$f_ref"
+    trim_var f_review "${f_review:-}"
     if [ -n "${f_extra:-}" ]; then
       KEEP_ERR="line $n: expected PATH|REASON|RULING_REF[|REVIEW_BY]"
       KEEP_OK=false
@@ -502,12 +518,13 @@ if [ ${#REPOS[@]} -gt 1 ]; then
   declare -A SEEN_MAIN_ENTRY=()
   for r in "${REPOS[@]}"; do
     r_main_raw=""
-    if r_porc=$(git -C "$r" worktree list --porcelain -z 2>/dev/null | tr '\0' '\036'); then
-      while IFS= read -r -d $'\036' wf; do
+    _r_porc=()
+    if z_list _r_porc git -C "$r" worktree list --porcelain -z 2>/dev/null; then
+      for wf in "${_r_porc[@]}"; do
         case "$wf" in
           "worktree "*) r_main_raw=${wf#worktree }; break ;;
         esac
-      done <<<"$r_porc"
+      done
     fi
     [ -n "$r_main_raw" ] || continue
     r_main_res=$(realpath -m -- "$r_main_raw")
@@ -538,14 +555,12 @@ if [ ${#REPOS[@]} -gt 1 ]; then
     for r in "${REPOS[@]}"; do
       if d_out=$(bash "$SELF" --repo "$r" --json "${DRY_ARGS[@]}"); then
         CHILD_JSONS+=("$d_out")
-        IFS=$'\036' read -r r_main r_plan < <(parse_repo_plan "$d_out")
-        R_MAINS+=("$r_main")
-        R_PLANS+=("$r_plan")
-        [ -n "$r_plan" ] && has_hold_plan=true
         r_wts=()
-        while IFS= read -r -d $'\036' wf; do
-          case "$wf" in "worktree "*) r_wts+=("$(realpath -m -- "${wf#worktree }")") ;; esac
-        done < <(git -C "$r" worktree list --porcelain -z 2>/dev/null | tr '\0' '\036')
+        if z_list _r_porc git -C "$r" worktree list --porcelain -z 2>/dev/null; then
+          for wf in "${_r_porc[@]}"; do
+            case "$wf" in "worktree "*) r_wts+=("$(realpath -m -- "${wf#worktree }")") ;; esac
+          done
+        fi
         for wp in "${r_wts[@]}"; do
           if [ "$RUN_DIR" = "$wp" ] || [[ "$RUN_DIR" == "${wp%/}/"* ]]; then
             echo "safe-worktree-clean: backup dir $RUN_DIR is inside $wp; choose SYG_WORKTREE_BACKUP_DIR outside the repo and its worktrees" >&2
@@ -558,29 +573,30 @@ if [ ${#REPOS[@]} -gt 1 ]; then
       fi
     done
     check_backup_volatile
-    SWEEP_PLAN=""
-    if $has_hold_plan; then
-      SWEEP_PLAN=$(sweep_plan_of)
-    fi
-    if [ -z "$SWEEP_PLAN" ] || [ "$APPLY_HOLD" != "$SWEEP_PLAN" ]; then
-      echo "safe-worktree-clean: hold plan changed: approved $APPLY_HOLD, now ${SWEEP_PLAN:-none}; rerun the dry run and get a fresh yes" >&2
-      exit 2
-    fi
     # Sweep ids are unscoped (--only is refused for several repos), so one commit-carrying tree
     # anywhere in the sweep refuses the whole apply at the parent, before any child runs; the
     # per-repo scoped flow (--only) is the approval path for those trees. The children's dry-run
     # JSONs already name each repo's commit-carrying plan trees (hold_plan_commit_carrying).
-    {
-      printf '%s\0' "${CHILD_JSONS[@]}"
-    } | python3 -I -B -c '
-import json, os, sys
+    _apply_hold_plan_check() {
+      printf '%s\0' "${CHILD_JSONS[@]}" | python3 -I -B -c '
+import hashlib, json, os, sys
 plan_id = sys.argv[1]
 data = sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0")[:-1]
+parsed = [json.loads(x) for x in data]
+pairs = [(d.get("repo") or "", d.get("hold_plan") or "") for d in parsed]
+if any(p for _, p in pairs):
+    sweep_plan = hashlib.sha256(
+        "".join(f"{m}\0{p}\n" for m, p in pairs).encode("utf-8", "surrogateescape")
+    ).hexdigest()[:12]
+else:
+    sweep_plan = ""
+if not sweep_plan or plan_id != sweep_plan:
+    print(f"safe-worktree-clean: hold plan changed: approved {plan_id}, now {sweep_plan or '\''none'\''}; rerun the dry run and get a fresh yes", file=sys.stderr)
+    sys.exit(2)
 REF_ONLY = ("worktree-refs", "bisect-refs", "rewritten-refs")
 HEAD_BASED = ("unmerged", "detached-unreferenced")
 refused = False
-for x in data:
-    d = json.loads(x)
+for d in parsed:
     # Both sides are keyed by real path so a symlinked worktree dir cannot split them.
     codes = {os.path.realpath(w["path"]): [r["code"] for r in w.get("reasons") or []]
              for w in d.get("worktrees") or []}
@@ -600,7 +616,12 @@ for x in data:
               % (plan_id, t["path"], count_part), file=sys.stderr)
 if refused:
     sys.exit(2)
-' "$APPLY_HOLD" || exit 2
+for _, p in pairs:
+    sys.stdout.buffer.write((p + "\0").encode("utf-8", "surrogateescape"))
+' "$APPLY_HOLD"
+    }
+    z_list R_PLANS _apply_hold_plan_check || exit 2
+    SWEEP_PLAN=$APPLY_HOLD
     export SYG_WORKTREE_RUN_STAMP=$RUN_STAMP
   elif $APPLY_ELIGIBLE; then
     init_eligible_reasons
@@ -609,7 +630,7 @@ if refused:
   fi
 
   any_3=false any_2=false all_1=true
-  JSON_OBJS=() FAILED_REPOS=()
+  JSON_OBJS=() JSON_ERR_REPOS=() JSON_ERR_RCS=() FAILED_REPOS=()
   # The text sweep's summary line aggregates each child's own summary line: total tree count
   # plus the first display names, capped at three (JSON carries the full sweep_plan_trees).
   SWEEP_TXT_N=0
@@ -639,22 +660,9 @@ if refused:
       FAILED_REPOS+=("$r")
     fi
     if $JSON; then
-      if [ -n "$c_out" ]; then
-        JSON_OBJS+=("$c_out")
-        if [ -z "$APPLY_HOLD" ]; then
-          IFS=$'\036' read -r r_main r_plan < <(parse_repo_plan "$c_out")
-          R_MAINS+=("$r_main")
-          R_PLANS+=("$r_plan")
-          [ -n "$r_plan" ] && has_hold_plan=true
-        fi
-      else
-        err_json=$(python3 -I -B -c 'import json, sys; print(json.dumps({"repo": sys.argv[1], "error": f"exit {sys.argv[2]}"}))' "$r" "$c_rc")
-        JSON_OBJS+=("$err_json")
-        if [ -z "$APPLY_HOLD" ]; then
-          R_MAINS+=("$(realpath -m -- "$r")")
-          R_PLANS+=("")
-        fi
-      fi
+      JSON_OBJS+=("$c_out")
+      JSON_ERR_REPOS+=("$r")
+      JSON_ERR_RCS+=("$c_rc")
     else
       [ -z "$c_out" ] || printf '%s\n' "$c_out"
       c_scoped=false
@@ -696,22 +704,42 @@ if refused:
 
   if [ -z "$APPLY_HOLD" ]; then
     SWEEP_PLAN=""
-    if ! $APPLY_ELIGIBLE && [ ${#FAILED_REPOS[@]} -eq 0 ] && $has_hold_plan; then
+    if ! $JSON && ! $APPLY_ELIGIBLE && [ ${#FAILED_REPOS[@]} -eq 0 ] && $has_hold_plan; then
       SWEEP_PLAN=$(sweep_plan_of)
     fi
   fi
 
   if $JSON; then
+    need_sweep_plan=false
+    if [ -z "$APPLY_HOLD" ] && ! $APPLY_ELIGIBLE && [ ${#FAILED_REPOS[@]} -eq 0 ]; then
+      need_sweep_plan=true
+    fi
     {
-      printf '%s\0' "$SWEEP_PLAN"
-      for j in "${JSON_OBJS[@]}"; do
-        printf '%s\0' "$j"
+      printf '%s\0%s\0' "$need_sweep_plan" "${SWEEP_PLAN:-}"
+      for idx in "${!REPOS[@]}"; do
+        printf '%s\0%s\0%s\0' "${JSON_OBJS[$idx]}" "${JSON_ERR_REPOS[$idx]}" "${JSON_ERR_RCS[$idx]}"
       done
     } | python3 -I -B -c '
-import json, sys
+import hashlib, json, sys
 f = sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0")[:-1]
-sweep_plan = f[0] or None
-repos = [json.loads(x) for x in f[1:] if x]
+need_sweep = f[0] == "true"
+sweep_plan = f[1] or None
+rest = f[2:]
+repos = []
+for i in range(0, len(rest), 3):
+    raw, r_arg, r_rc = rest[i], rest[i + 1], rest[i + 2]
+    if raw:
+        repos.append(json.loads(raw))
+    else:
+        repos.append({"repo": r_arg, "error": f"exit {r_rc}"})
+if need_sweep:
+    pairs = [(d.get("repo") or "", d.get("hold_plan") or "") for d in repos]
+    if any(p for _, p in pairs):
+        sweep_plan = hashlib.sha256(
+            "".join(f"{m}\0{p}\n" for m, p in pairs).encode("utf-8", "surrogateescape")
+        ).hexdigest()[:12]
+    else:
+        sweep_plan = None
 trees = []
 cc = []
 for d in repos:
@@ -788,19 +816,20 @@ fi
 REPO=${REPOS[0]}
 COMMON=$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2>&1) || {
   echo "safe-worktree-clean: not a git repo: $REPO ($COMMON)" >&2; exit 2; }
-PORCELAIN=$(git -C "$REPO" worktree list --porcelain -z | tr '\0' '\036') || {
+PORCELAIN=()
+z_list PORCELAIN git -C "$REPO" worktree list --porcelain -z || {
   echo "safe-worktree-clean: git worktree list failed in $REPO" >&2; exit 2; }
 COMMON=$(realpath -e -- "$COMMON")
-for p in "${ONLY_RAW[@]}"; do
-  ONLY_REAL+=("$(realpath -m -- "$p")")
-done
+if [ ${#ONLY_RAW[@]} -gt 0 ]; then
+  mapfile -d '' ONLY_REAL < <(realpath -m -z -- "${ONLY_RAW[@]}")
+fi
 # Every later command names its directory, and no process of this tool may sit in a tree.
 cd / || exit 2
 
 # Worktrees: records of key-value fields, one blank field between worktrees.
 WT_PATH=() WT_HEAD=() WT_BRANCH=() WT_LOCKED=() WT_LOCK_REASON=() WT_PRUNABLE=()
 cur=-1
-while IFS= read -r -d $'\036' f; do
+for f in "${PORCELAIN[@]}"; do
   case "$f" in
     "worktree "*) cur=$((cur + 1)); WT_PATH[cur]=${f#worktree }; WT_HEAD[cur]=""
       WT_BRANCH[cur]=""; WT_LOCKED[cur]=false; WT_LOCK_REASON[cur]=""; WT_PRUNABLE[cur]="" ;;
@@ -811,9 +840,15 @@ while IFS= read -r -d $'\036' f; do
     prunable*) WT_PRUNABLE[cur]=${f#prunable}; WT_PRUNABLE[cur]=${WT_PRUNABLE[cur]# }
       [ -n "${WT_PRUNABLE[cur]}" ] || WT_PRUNABLE[cur]="prunable" ;;
   esac
-done <<<"$PORCELAIN"
+done
 [ "$cur" -ge 0 ] || { echo "safe-worktree-clean: no worktrees listed in $REPO" >&2; exit 2; }
-MAIN=$(realpath -m -- "${WT_PATH[0]}")
+WT_REAL=()
+declare -A WT_REAL_BY_PATH=()
+mapfile -d '' WT_REAL < <(realpath -m -z -- "${WT_PATH[@]}")
+for ((i = 0; i <= cur; i++)); do
+  WT_REAL_BY_PATH[${WT_PATH[$i]}]=${WT_REAL[$i]}
+done
+MAIN=${WT_REAL[0]}
 WT_ROOT="$MAIN/.claude/worktrees"
 
 NO_BASE_REASON=""
@@ -836,7 +871,16 @@ fi
 # Source of truth for cache names: safe-clean's CACHE_NAMES line, read, never copied.
 CACHE_NAMES=()
 if [ -r "$SELF_DIR/safe-clean" ]; then
-  read -ra CACHE_NAMES <<<"$(sed -n 's/^CACHE_NAMES=(\(.*\))$/\1/p' "$SELF_DIR/safe-clean")"
+  while IFS= read -r _cl; do
+    case "$_cl" in
+      'CACHE_NAMES=('*')')
+        _cl=${_cl#'CACHE_NAMES=('}
+        _cl=${_cl%')'}
+        read -ra CACHE_NAMES <<<"$_cl"
+        break
+        ;;
+    esac
+  done <"$SELF_DIR/safe-clean"
 fi
 
 # Repo-declared regenerable ignored paths (check 5): the file as committed on BASE, never a
@@ -864,10 +908,11 @@ if [ -n "$BASE" ] && regen_text=$(git -C "$MAIN" cat-file blob "$BASE:$REGEN_FIL
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
-    line=$(trim "${line%$'\r'}")
+    trim_var line "${line%$'\r'}"
     case "$line" in "" | "#"*) continue ;; esac
     if [[ $line == *=* ]]; then
-      key=$(trim "${line%%=*}") tmpl=$(trim "${line#*=}")
+      trim_var key "${line%%=*}"
+      trim_var tmpl "${line#*=}"
       if [ -z "$key" ] || [ -z "$tmpl" ]; then
         echo "safe-worktree-clean: warning: line $n of $REGEN_FILE on $BASE is malformed (an empty side of '='); line ignored" >&2
         continue
@@ -898,7 +943,8 @@ AGE_MIN=${SYG_WORKTREE_LOCK_AGE_MIN:-}
 keep_load
 # A broken keep file is named at startup in every mode. The dry run says the list is ignored this
 # run; apply modes fail closed (exit 2), and the line says so without the clause. Apply modes
-# that exit early (before the apply-time re-check) still name the file this way.
+# that exit early (before the apply-time re-check) still name the file this way, and multi-repo
+# sweep apply modes exit 2 at the parent before spawning children.
 if ! $KEEP_OK; then
   if $APPLY || $LOCKS_APPLY; then
     echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR" >&2
@@ -910,8 +956,9 @@ fi
 # True when the optional YYYY-MM-DD date $1 is set and sorts before today's (string compare;
 # both sides C-locale so the collation is the calendar order).
 keep_date_past() {
-  local LC_ALL=C
-  [ -n "$1" ] && [ "$1" \< "$(date +%F)" ]
+  local LC_ALL=C _today
+  printf -v _today '%(%F)T' -1
+  [ -n "$1" ] && [ "$1" \< "$_today" ]
 }
 
 # /proc scan. Mode cwd: prints "path NUL pid NUL" for each given path some process has its cwd
@@ -1152,17 +1199,6 @@ is_cache_path() { # the entry's own last path component, or its ignore rule's co
   return 1
 }
 
-# Fill the array named $1 with the NUL-separated output of the command after it; return
-# nonzero when the command fails (a bare `mapfile < <(cmd)` would hide that).
-z_list() {
-  local -n z_arr=$1
-  shift
-  mapfile -d '' z_arr < <("$@"; printf '\001rc=%s\0' "$?")
-  local last=${z_arr[-1]:-}
-  unset 'z_arr[-1]'
-  [ "$last" = $'\001rc=0' ]
-}
-
 REASONS=()
 hold() { REASONS+=("$1"$'\t'"$2"); }
 # What judge_git last saw per tree, read by pr_merged_check: each per-worktree ref namespace's
@@ -1170,6 +1206,9 @@ hold() { REASONS+=("$1"$'\t'"$2"); }
 # branch out of the "another branch" set. Reset before every tree.
 declare -A PM_NS_TIPS=()
 PM_WT_EXCL=()
+J_LS_VS_OK=false
+J_UNMERGED_IDX=false
+J_TOP_SUB_ENTRIES=()
 
 # True when BASE contains the branch $1's net changes (check 3, run only when git cherry
 # reported + commits): no path the branch changed from its merge-base with BASE differs
@@ -1194,6 +1233,33 @@ branch_contained() {
     fi
   done
   return 0
+}
+
+# Process per-worktree ref lines for one namespace ($2) in tree $1.
+judge_ns_refs() {
+  local t=$1 ns=$2 wt_refs=$3 wt_sha wt_type wt_ref first_ns_ref="" out
+  shift 3
+  local -a wt_excl=("$@") ns_tips=()
+  while IFS=' ' read -r wt_sha wt_type wt_ref; do
+    [ -n "$wt_sha" ] || continue
+    # rev-list prints nothing for a blob/tree tip and the backup packs commits only, so a
+    # ref at any other object type is held under every mode (not approvable).
+    if [ "$wt_type" != commit ]; then
+      hold "$ns-refs-object" "$wt_ref points at a $wt_type; back it up by hand before removing the tree"
+      continue
+    fi
+    ns_tips+=("$wt_sha")
+    [ -n "$first_ns_ref" ] || first_ns_ref=$wt_ref
+  done <<<"$wt_refs"
+  if [ ${#ns_tips[@]} -gt 0 ]; then
+    PM_NS_TIPS[$ns]="${ns_tips[*]}"
+    PM_WT_EXCL=("${wt_excl[@]}")
+    if ! out=$(git -C "$t" rev-list -n 1 "${ns_tips[@]}" --not "$BASE" "${wt_excl[@]}" --branches 2>&1); then
+      hold git-error "git rev-list for refs/$ns/ failed: ${out//$'\n'/ }"
+    elif [ -n "$out" ]; then
+      hold "$ns-refs" "refs/$ns/* holds commits on neither $BASE nor another branch (${#ns_tips[@]} ref(s) in the namespace, first: $first_ns_ref)"
+    fi
+  fi
 }
 
 # Criteria 3-9 for tree index $1; criteria 1-2 are judged by the caller.
@@ -1237,7 +1303,7 @@ judge_git() {
       fi
     fi
   else
-    case "$(realpath -m -- "$t")/" in
+    case "${WT_REAL[$i]}/" in
       "$WT_ROOT"/?*) ;;
       *) hold detached-outside "detached HEAD outside $WT_ROOT: only agent trees under .claude/worktrees/ are removable while detached" ;;
     esac
@@ -1250,8 +1316,8 @@ judge_git() {
   # The per-worktree ref namespaces (refs/worktree/, refs/bisect/, refs/rewritten/) die with
   # the tree, so a tip holding commits on neither BASE nor another branch holds, and a
   # non-commit tip (the backup packs commits only) holds under every mode.
-  local ns wt_refs wt_sha wt_type wt_ref first_ns_ref
-  local -a ns_tips=() wt_excl=()
+  local ns wt_refs all_wt_refs wt_sha wt_type wt_ref
+  local -a wt_excl=()
   if [ -n "$b" ]; then
     # --exclude takes a glob: escape the wildmatch metacharacters so the branch name is
     # matched literally and cannot widen the exclude to other refs (git refuses ?*[ in
@@ -1263,56 +1329,81 @@ judge_git() {
     b_excl=${b_excl//\[/\\[}
     wt_excl=("--exclude=refs/heads/$b_excl")
   fi
-  for ns in worktree bisect rewritten; do
-    if ! wt_refs=$(git -C "$t" for-each-ref --format='%(objectname) %(objecttype) %(refname)' "refs/$ns/" 2>&1); then
-      hold git-error "git for-each-ref refs/$ns/ failed: ${wt_refs//$'\n'/ }"
-      continue
-    fi
-    ns_tips=()
-    first_ns_ref=""
+  local -A ns_buf=([worktree]="" [bisect]="" [rewritten]="")
+  if all_wt_refs=$(git -C "$t" for-each-ref --format='%(objectname) %(objecttype) %(refname)' refs/worktree/ refs/bisect/ refs/rewritten/ 2>&1); then
     while IFS=' ' read -r wt_sha wt_type wt_ref; do
       [ -n "$wt_sha" ] || continue
-      # rev-list prints nothing for a blob/tree tip and the backup packs commits only, so a
-      # ref at any other object type is held under every mode (not approvable).
-      if [ "$wt_type" != commit ]; then
-        hold "$ns-refs-object" "$wt_ref points at a $wt_type; back it up by hand before removing the tree"
+      case "$wt_ref" in
+        refs/worktree/*) ns_buf[worktree]+="$wt_sha $wt_type $wt_ref"$'\n' ;;
+        refs/bisect/*) ns_buf[bisect]+="$wt_sha $wt_type $wt_ref"$'\n' ;;
+        refs/rewritten/*) ns_buf[rewritten]+="$wt_sha $wt_type $wt_ref"$'\n' ;;
+      esac
+    done <<<"$all_wt_refs"
+    for ns in worktree bisect rewritten; do
+      judge_ns_refs "$t" "$ns" "${ns_buf[$ns]}" "${wt_excl[@]}"
+    done
+  else
+    for ns in worktree bisect rewritten; do
+      if ! wt_refs=$(git -C "$t" for-each-ref --format='%(objectname) %(objecttype) %(refname)' "refs/$ns/" 2>&1); then
+        hold git-error "git for-each-ref refs/$ns/ failed: ${wt_refs//$'\n'/ }"
         continue
       fi
-      ns_tips+=("$wt_sha")
-      [ -n "$first_ns_ref" ] || first_ns_ref=$wt_ref
-    done <<<"$wt_refs"
-    if [ ${#ns_tips[@]} -gt 0 ]; then
-      PM_NS_TIPS[$ns]="${ns_tips[*]}"
-      PM_WT_EXCL=("${wt_excl[@]}")
-      if ! out=$(git -C "$t" rev-list -n 1 "${ns_tips[@]}" --not "$BASE" "${wt_excl[@]}" --branches 2>&1); then
-        hold git-error "git rev-list for refs/$ns/ failed: ${out//$'\n'/ }"
-      elif [ -n "$out" ]; then
-        hold "$ns-refs" "refs/$ns/* holds commits on neither $BASE nor another branch (${#ns_tips[@]} ref(s) in the namespace, first: $first_ns_ref)"
-      fi
-    fi
-  done
+      judge_ns_refs "$t" "$ns" "$wt_refs" "${wt_excl[@]}"
+    done
+  fi
   # 4: tracked files whose worktree content differs from HEAD, and staged files whose index
   # content differs from HEAD: that content must equal the base's (absent on both counts), or
   # the base must subsume the change (subsumed_by_base).
   local -a changed=() staged=() untracked=() ignored=() status=()
   local theirs rv entry
-  local -a flagged=()
+  local -a flagged=() _vs_raw=()
+  local _vs_valid=true _ve _se _meta
   if ! z_list changed git -C "$t" diff --ignore-submodules=all --name-only -z --no-renames HEAD ||
     ! z_list staged git -C "$t" diff --cached --name-only -z --no-renames HEAD; then
     hold git-error "git diff in the tree failed"
   fi
   # 4: assume-unchanged (lowercase tag) and skip-worktree (S, also every path outside a sparse
-  # checkout) entries hide their edits from the diffs above.
-  if ! z_list flagged git -C "$t" ls-files -v -z; then
-    hold git-error "git ls-files -v in the tree failed"
+  # checkout) entries hide their edits from the diffs above. Batch -v -s to also capture
+  # top-level submodules and unmerged stage numbers in one fork.
+  if z_list _vs_raw git -C "$t" ls-files -v -s -z; then
+    for _ve in "${_vs_raw[@]}"; do
+      if [[ $_ve != ?\ [0-9][0-9][0-9][0-9][0-9][0-9]\ *$'\t'* ]]; then
+        _vs_valid=false
+        break
+      fi
+    done
+  else
+    _vs_valid=false
   fi
-  for entry in "${flagged[@]}"; do
-    case "${entry:0:1}" in
-      s) hold hidden "${entry:2} is marked skip-worktree and assume-unchanged; its edits are not visible" ;;
-      [a-z]) hold hidden "${entry:2} is marked assume-unchanged; its edits are not visible" ;;
-      S) hold hidden "${entry:2} is marked skip-worktree; its edits are not visible" ;;
-    esac
-  done
+  if $_vs_valid; then
+    J_LS_VS_OK=true
+    for _ve in "${_vs_raw[@]}"; do
+      case "${_ve:0:1}" in
+        s) hold hidden "${_ve#*$'\t'} is marked skip-worktree and assume-unchanged; its edits are not visible" ;;
+        [a-z]) hold hidden "${_ve#*$'\t'} is marked assume-unchanged; its edits are not visible" ;;
+        S) hold hidden "${_ve#*$'\t'} is marked skip-worktree; its edits are not visible" ;;
+      esac
+      _se=${_ve:2}
+      if [[ $_se == "160000 "* ]]; then
+        J_TOP_SUB_ENTRIES+=("$_se")
+      fi
+      _meta=${_ve%%$'\t'*}
+      if [ "${_meta##* }" != "0" ]; then
+        J_UNMERGED_IDX=true
+      fi
+    done
+  else
+    if ! z_list flagged git -C "$t" ls-files -v -z; then
+      hold git-error "git ls-files -v in the tree failed"
+    fi
+    for entry in "${flagged[@]}"; do
+      case "${entry:0:1}" in
+        s) hold hidden "${entry:2} is marked skip-worktree and assume-unchanged; its edits are not visible" ;;
+        [a-z]) hold hidden "${entry:2} is marked assume-unchanged; its edits are not visible" ;;
+        S) hold hidden "${entry:2} is marked skip-worktree; its edits are not visible" ;;
+      esac
+    done
+  fi
   local mode
   for p in "${changed[@]}"; do
     if [ -e "$t/$p" ] || [ -L "$t/$p" ]; then
@@ -1330,7 +1421,7 @@ judge_git() {
     case "$idx" in
       "") blob="" ;;
       *$'\n'*) blob="conflicted" ;;
-      *) blob=$(cut -d' ' -f2 <<<"$idx") ;;
+      *) read -r _ blob _ <<<"$idx" ;;
     esac
     same_as_base "$blob" "$p" "${idx%% *}" ||
       { [ "$blob" != conflicted ] && subsumed_by_base "$t" "$p" head "${blob:+blob:$blob}" "${idx%% *}"; } ||
@@ -1441,7 +1532,9 @@ judge_git() {
 judge_submodules() {
   local root=$1 prefix=$2 entry sub rel full sub_status sub_unpushed escaped full_real root_real sub_sha sub_head
   local -a sub_entries=()
-  if ! z_list sub_entries git -C "$root" ls-files -s -z; then
+  if [ -z "$prefix" ] && $J_LS_VS_OK; then
+    sub_entries=("${J_TOP_SUB_ENTRIES[@]}")
+  elif ! z_list sub_entries git -C "$root" ls-files -s -z; then
     hold git-error "git ls-files -s in ${prefix:-the tree} failed"
     return
   fi
@@ -1492,18 +1585,18 @@ judge_submodules() {
 
 # Agent trees and their cwd scan.
 TREES=()
-for i in $(seq 1 "$cur"); do
+for ((i = 1; i <= cur; i++)); do
   if $ALL; then
     TREES+=("$i")
   else
-    case "$(realpath -m -- "${WT_PATH[$i]}")/" in "$WT_ROOT"/?*) TREES+=("$i") ;; esac
+    case "${WT_REAL[$i]}/" in "$WT_ROOT"/?*) TREES+=("$i") ;; esac
   fi
 done
 if [ ${#ONLY_RAW[@]} -gt 0 ]; then
   for k in "${!ONLY_RAW[@]}"; do
     matched=false
     for i in "${TREES[@]}"; do
-      if [ "$(realpath -m -- "${WT_PATH[$i]}")" = "${ONLY_REAL[$k]}" ]; then
+      if [ "${WT_REAL[$i]}" = "${ONLY_REAL[$k]}" ]; then
         matched=true
         break
       fi
@@ -1514,7 +1607,7 @@ if [ ${#ONLY_RAW[@]} -gt 0 ]; then
         */*) ;;
         *)
           for i in "${TREES[@]}"; do
-            tp=$(realpath -m -- "${WT_PATH[$i]}")
+            tp=${WT_REAL[$i]}
             if [ "${tp##*/}" = "${ONLY_RAW[$k]}" ]; then
               only_hits=$((only_hits + 1))
               printf -v tp_q '%q' "$tp"
@@ -1530,7 +1623,7 @@ if [ ${#ONLY_RAW[@]} -gt 0 ]; then
   done
   only_trees=()
   for i in "${TREES[@]}"; do
-    tp=$(realpath -m -- "${WT_PATH[$i]}")
+    tp=${WT_REAL[$i]}
     for op in "${ONLY_REAL[@]}"; do
       if [ "$tp" = "$op" ]; then
         only_trees+=("$i")
@@ -1544,11 +1637,14 @@ declare -A CWD_PID=()
 CWD_SCAN_OK=true
 if [ ${#TREES[@]} -gt 0 ]; then
   tree_paths=()
-  for i in "${TREES[@]}"; do tree_paths+=("$(realpath -m -- "${WT_PATH[$i]}")"); done
-  scan=$(proc_scan cwd "${tree_paths[@]}" | tr '\0' '\036') || CWD_SCAN_OK=false
-  while IFS= read -r -d $'\036' p && IFS= read -r -d $'\036' pid; do
-    CWD_PID[$p]=$pid
-  done <<<"$scan"
+  for i in "${TREES[@]}"; do tree_paths+=("${WT_REAL[$i]}"); done
+  _cwd_scan=()
+  if ! z_list _cwd_scan proc_scan cwd "${tree_paths[@]}"; then
+    CWD_SCAN_OK=false
+  fi
+  for ((_ci = 0; _ci + 1 < ${#_cwd_scan[@]}; _ci += 2)); do
+    CWD_PID[${_cwd_scan[$_ci]}]=${_cwd_scan[$((_ci + 1))]}
+  done
 fi
 
 # The forge half of the pr-merged resolution (see the header). PR_NOTE_ON is true only when
@@ -1681,18 +1777,21 @@ sys.exit(4)
 
 # Judge every tree; record the verdict.
 V_IDX=() V_VERDICT=() V_REASONS=() V_APPROVABLE=() V_ACTION=() V_HOLD_REMOVED=()
-V_KEEP_REASON=() V_KEEP_REVIEW=() V_KEEP_DUE=()
+V_KEEP_HIT=() V_KEEP_REASON=() V_KEEP_REVIEW=() V_KEEP_DUE=()
 for i in "${TREES[@]}"; do
   REASONS=()
   PM_NS_TIPS=()
   PM_WT_EXCL=()
+  J_LS_VS_OK=false
+  J_UNMERGED_IDX=false
+  J_TOP_SUB_ENTRIES=()
   t=${WT_PATH[$i]}
   # 0: the owner's keep list. Exact match on resolved paths (realpath -m both sides), first
   # matching entry wins; a matched non-prunable tree skips every later check — no git probing
   # of a tree we will not remove. A prunable tree is never kept (nothing there to protect).
   KEEP_HIT=false KEEP_HIT_REASON="" KEEP_HIT_REVIEW=""
   if [ ${#KEEP_RES[@]} -gt 0 ] && [ -z "${WT_PRUNABLE[$i]}" ]; then
-    t_res=$(realpath -m -- "$t")
+    t_res=${WT_REAL[$i]}
     for _ki in "${!KEEP_RES[@]}"; do
       if [ "${KEEP_RES[_ki]}" = "$t_res" ]; then
         KEEP_HIT=true KEEP_HIT_REASON=${KEEP_REASON[_ki]} KEEP_HIT_REVIEW=${KEEP_REVIEW[_ki]}
@@ -1717,8 +1816,8 @@ for i in "${TREES[@]}"; do
     # 2: a live cwd.
     if ! $CWD_SCAN_OK; then
       hold proc-unreadable "cannot read /proc to check for processes inside the tree"
-    elif [ -n "${CWD_PID[$(realpath -m -- "$t")]:-}" ]; then
-      hold live-cwd "pid ${CWD_PID[$(realpath -m -- "$t")]} has its cwd inside the tree"
+    elif [ -n "${CWD_PID[${WT_REAL[$i]}]:-}" ]; then
+      hold live-cwd "pid ${CWD_PID[${WT_REAL[$i]}]} has its cwd inside the tree"
     fi
     judge_git "$i"
     pr_merged_check "$i"
@@ -1728,6 +1827,7 @@ for i in "${TREES[@]}"; do
     V_VERDICT+=(KEEP)
     V_REASONS+=("")
     V_APPROVABLE+=(false)
+    V_KEEP_HIT+=(true)
     V_KEEP_REASON+=("$KEEP_HIT_REASON")
     V_KEEP_REVIEW+=("$KEEP_HIT_REVIEW")
     if keep_date_past "$KEEP_HIT_REVIEW"; then V_KEEP_DUE+=(true); else V_KEEP_DUE+=(false); fi
@@ -1735,13 +1835,13 @@ for i in "${TREES[@]}"; do
     V_VERDICT+=(SAFE)
     V_REASONS+=("")
     V_APPROVABLE+=(false)
-    V_KEEP_REASON+=("") V_KEEP_REVIEW+=("") V_KEEP_DUE+=("")
+    V_KEEP_HIT+=(false) V_KEEP_REASON+=("") V_KEEP_REVIEW+=("") V_KEEP_DUE+=("")
   else
     V_VERDICT+=(HOLD)
     reasons_str=$(printf '%s\n' "${REASONS[@]}")
     V_REASONS+=("$reasons_str")
     approvable=false
-    case "$(realpath -m -- "$t")/" in
+    case "${WT_REAL[$i]}/" in
       "$WT_ROOT"/?*)
         approvable=true
         for r_entry in "${REASONS[@]}"; do
@@ -1751,14 +1851,16 @@ for i in "${TREES[@]}"; do
           esac
         done
         if $approvable; then
-          if ! unmerged_idx=$(git -C "$t" ls-files -u 2>/dev/null) || [ -n "$unmerged_idx" ]; then
+          if $J_LS_VS_OK; then
+            $J_UNMERGED_IDX && approvable=false
+          elif ! unmerged_idx=$(git -C "$t" ls-files -u 2>/dev/null) || [ -n "$unmerged_idx" ]; then
             approvable=false
           fi
         fi
         ;;
     esac
     V_APPROVABLE+=("$approvable")
-    V_KEEP_REASON+=("") V_KEEP_REVIEW+=("") V_KEEP_DUE+=("")
+    V_KEEP_HIT+=(false) V_KEEP_REASON+=("") V_KEEP_REVIEW+=("") V_KEEP_DUE+=("")
   fi
   V_ACTION+=("")
   V_HOLD_REMOVED+=(false)
@@ -1794,15 +1896,12 @@ if $APPLY_ELIGIBLE; then
 fi
 
 # Populate array $1 with each untracked path and each ignored path not accepted by
-# is_cache_path/regen_verdict in tree $2 (for an ignored directory, every regular file
-# or symlink below it in LC_ALL=C sorted order).
-at_risk_files() {
-  local -n ar_out=$1
+# is_cache_path/regen_verdict in tree $2 from pre-fetched status array $3.
+at_risk_from_status() {
+  local -n ar_out=$1 ar_st=$3
   local t=$2 entry p q rv sub
-  local -a st=()
   ar_out=()
-  z_list st git -C "$t" status --porcelain=v1 -z --no-renames --ignored=matching --untracked-files=all || return 1
-  for entry in "${st[@]}"; do
+  for entry in "${ar_st[@]}"; do
     case "$entry" in
       "?? "*)
         p=${entry#"?? "}
@@ -1836,6 +1935,17 @@ at_risk_files() {
   return 0
 }
 
+# Populate array $1 with each untracked path and each ignored path not accepted by
+# is_cache_path/regen_verdict in tree $2 (for an ignored directory, every regular file
+# or symlink below it in LC_ALL=C sorted order).
+at_risk_files() {
+  local t=$2
+  # shellcheck disable=SC2034 # populated by nameref in z_list and read by nameref in at_risk_from_status
+  local -a st=()
+  z_list st git -C "$t" status --porcelain=v1 -z --no-renames --ignored=matching --untracked-files=all || return 1
+  at_risk_from_status "$1" "$t" st
+}
+
 # True when path $2 of tree $1 may go to one `git hash-object --stdin-paths` batch: not a
 # symlink, and no newline or CR in it (git strips a trailing CR) and no leading " (git
 # C-unquotes such a line, so it would hash a different file). tree_state_sha asks it exactly
@@ -1864,7 +1974,7 @@ batchable_path() {
 # it skips the hash-object batch child (batch_ok=false, rc_batch=1), forcing the per-file
 # fallback.
 tree_state_sha() {
-  local t=$1 p f_hash batch_out batch_ok=true bi=0 n=0 rc rc_ar=0 rc_batch=0
+  local t=$1 p f_hash batch_out batch_ok=true bi=0 n=0 rc rc_ar=0 rc_batch=0 _bok _sha
   local -a risk_files=() batch_paths=() batch_shas=() plan=()
   at_risk_files risk_files "$t" 2>/dev/null || rc_ar=$?
   for p in "${risk_files[@]}"; do
@@ -1889,8 +1999,9 @@ tree_state_sha() {
       batch_ok=false
     fi
   fi
-  {
-    printf '\001atrisk=%s\0' "$rc_ar"
+  _sha=$(
+    {
+      printf '\001atrisk=%s\0' "$rc_ar"
     rc=0
     git -C "$t" status --porcelain=v1 -z --ignored --untracked-files=all 2>/dev/null || rc=$?
     printf '\001status=%s\0' "$rc"
@@ -1900,7 +2011,8 @@ tree_state_sha() {
     rc=0
     git -C "$t" diff --binary --cached HEAD 2>/dev/null || rc=$?
     printf '\001diffcached=%s\0' "$rc"
-    printf '\001batch=%s:%s\0' "$rc_batch" "$($batch_ok && echo 0 || echo 1)"
+    _bok=1; $batch_ok && _bok=0
+    printf '\001batch=%s:%s\0' "$rc_batch" "$_bok"
     for p in "${risk_files[@]}"; do
       rc=0
       if [ "${plan[n]}" = L ]; then
@@ -1918,7 +2030,8 @@ tree_state_sha() {
     rc=0
     git -C "$t" for-each-ref --format='%(objectname) %(refname)' refs/worktree/ refs/bisect/ refs/rewritten/ 2>/dev/null || rc=$?
     printf '\001foreachref=%s\0' "$rc"
-  } | sha256sum | cut -d' ' -f1
+  } | sha256sum)
+  printf '%s\n' "${_sha%% *}"
 }
 
 # Plan id over approvable HOLD trees in path order, plus the exact list that id removes
@@ -1926,7 +2039,11 @@ tree_state_sha() {
 # (PLAN_CC: path, commit count beyond BASE, whether that count is known (true/false; false
 # means the count failed and 0 is a placeholder), BASE, display count line — the --apply-hold
 # naming-refusal input).
-rel() { local p; p=$(realpath -m -- "$1"); printf '%s' "${p#"$MAIN"/}"; }
+rel() {
+  local p=${WT_REAL_BY_PATH[$1]:-}
+  [ -n "$p" ] || p=$(realpath -m -- "$1")
+  printf '%s' "${p#"$MAIN"/}"
+}
 HOLD_PLAN=""
 V_HEAD_SHA=() V_STATE_SHA=()
 PLAN_TREES=() PLAN_TREES_REL=() PLAN_CC=()
@@ -1990,7 +2107,7 @@ if [ ${#app_lines[@]} -gt 0 ]; then
       PLAN_CC+=("$t"$'\t'"$cc_n"$'\t'"$cc_known"$'\t'"$BASE"$'\t'"$cc_inner")
     fi
   done
-  HOLD_PLAN=$(
+  _hp_sha=$(
     for entry in "${sorted_app[@]}"; do
       k=${entry##*$'\t'}
       i=${V_IDX[$k]}
@@ -1998,8 +2115,9 @@ if [ ${#app_lines[@]} -gt 0 ]; then
       b=${WT_BRANCH[$i]}
       sorted_reasons=$(LC_ALL=C sort <<<"${V_REASONS[$k]}")
       printf '%s\0%s\0%s\0%s\0%s\0' "$t" "$b" "${V_HEAD_SHA[$k]}" "$sorted_reasons" "${V_STATE_SHA[$k]}"
-    done | sha256sum | cut -c1-12
+    done | sha256sum
   )
+  HOLD_PLAN=${_hp_sha:0:12}
 fi
 
 if $APPLY_ELIGIBLE && [ -n "$HOLD_PLAN" ]; then
@@ -2008,7 +2126,7 @@ fi
 
 if [ -n "$APPLY_HOLD" ]; then
   for wt_p in "${WT_PATH[@]}"; do
-    wp=$(realpath -m -- "$wt_p")
+    wp=${WT_REAL_BY_PATH[$wt_p]}
     if [ "$RUN_DIR" = "$wp" ] || [[ "$RUN_DIR" == "${wp%/}/"* ]]; then
       echo "safe-worktree-clean: backup dir $RUN_DIR is inside $wp; choose SYG_WORKTREE_BACKUP_DIR outside the repo and its worktrees" >&2
       exit 2
@@ -2037,13 +2155,14 @@ BACKUP_ERR=""
 BK_DIR=""
 backup_tree() {
   local k=$2 t=${WT_PATH[$1]} b=${WT_BRANCH[$1]} head=${WT_HEAD[$1]}
-  local repo_base tree_base main_sha err entry p q rv commits_out status_txt head_sha bundle_ref
+  local _rb _tb repo_base tree_base main_sha err entry p q rv commits_out status_txt head_sha bundle_ref
   local q_main q_bundle q_ref q_reflog q_tgz q_staged q_restored restore_git tar_list t_entry reflog_tips="" reflog_only="" reflog_lines="" wt_refs="" wt_sha wt_ref
   local -a ig_status=() tar_excludes=() excluded_entries=() top_entries=() expected_in_tar=() diff_head=()
   local -A in_tar=()
-  repo_base=$(basename -- "$MAIN")
-  tree_base=$(basename -- "$t")
-  main_sha=$(printf '%s\0%s' "$MAIN" "$t" | sha256sum | cut -c1-8)
+  _rb=${MAIN%/}; repo_base=${_rb##*/}; [ -n "$repo_base" ] || repo_base=/
+  _tb=${t%/}; tree_base=${_tb##*/}; [ -n "$tree_base" ] || tree_base=/
+  main_sha=$(printf '%s\0%s' "$MAIN" "$t" | sha256sum)
+  main_sha=${main_sha:0:8}
   BK_DIR="$RUN_DIR/${repo_base}--${tree_base}--${main_sha}"
   if ! err=$(umask 077 && mkdir -p -- "$RUN_DIR" && chmod 0700 "$RUN_DIR" 2>&1); then
     BACKUP_ERR=$err
@@ -2065,10 +2184,7 @@ backup_tree() {
     BACKUP_ERR="git status --ignored in the tree failed"
     return 1
   fi
-  if ! at_risk_files expected_in_tar "$t"; then
-    BACKUP_ERR="git status --ignored in the tree failed"
-    return 1
-  fi
+  at_risk_from_status expected_in_tar "$t" ig_status
   if ! z_list diff_head git -C "$t" diff --name-only -z --no-renames HEAD; then
     BACKUP_ERR="git diff --name-only HEAD in the tree failed"
     return 1
@@ -2407,10 +2523,13 @@ if $APPLY; then
       backed_up=$((backed_up + 1))
       live_pid=""
       cwd_ok=true
-      cwd_scan=$(proc_scan cwd "$t" | tr '\0' '\036') || cwd_ok=false
-      while IFS= read -r -d $'\036' _p && IFS= read -r -d $'\036' _pid; do
-        live_pid=$_pid
-      done <<<"$cwd_scan"
+      _cwd_scan=()
+      if ! z_list _cwd_scan proc_scan cwd "$t"; then
+        cwd_ok=false
+      fi
+      for ((_ci = 0; _ci + 1 < ${#_cwd_scan[@]}; _ci += 2)); do
+        live_pid=${_cwd_scan[$((_ci + 1))]}
+      done
       if [ -n "$live_pid" ]; then
         V_ACTION[k]="backed up to $BK_DIR; kept: pid $live_pid has its cwd inside the tree"; rc=3; continue
       fi
@@ -2419,9 +2538,12 @@ if $APPLY; then
       if ! $cwd_ok || [ "$now_head" != "${V_HEAD_SHA[$k]}" ] || [ "$now_state" != "${V_STATE_SHA[$k]}" ]; then
         V_ACTION[k]="backed up to $BK_DIR; kept: tree changed during backup"; rc=3; continue
       fi
-      now_porcelain=$(git -C "$MAIN" worktree list --porcelain -z 2>/dev/null | tr '\0' '\036') || now_porcelain=""
+      now_porcelain=()
+      if ! z_list now_porcelain git -C "$MAIN" worktree list --porcelain -z 2>/dev/null; then
+        now_porcelain=()
+      fi
       now_locked=false now_lock_reason="" in_target=false found_target=false
-      while IFS= read -r -d $'\036' f; do
+      for f in "${now_porcelain[@]}"; do
         case "$f" in
           "worktree "*)
             if [ "${f#worktree }" = "$t" ]; then
@@ -2438,7 +2560,7 @@ if $APPLY; then
             fi
             ;;
         esac
-      done <<<"$now_porcelain"
+      done
       lock_changed=false
       if ! $found_target; then
         lock_changed=true
@@ -2479,10 +2601,10 @@ fi
 L_PATH=() L_VERDICT=() L_DETAIL=() L_ACTION=()
 if $LOCKS; then
   repo_paths=("$MAIN" "$COMMON")
-  for i in $(seq 1 "$cur"); do repo_paths+=("$(realpath -m -- "${WT_PATH[$i]}")"); done
+  for ((i = 1; i <= cur; i++)); do repo_paths+=("${WT_REAL[$i]}"); done
   git_live=$(proc_scan git "${repo_paths[@]}" | tr '\0' ' ')
   git_scan_rc=$?
-  now=$(date +%s)
+  printf -v now '%(%s)T' -1
   shopt -s nullglob
   for l in "$COMMON/index.lock" "$COMMON"/worktrees/*/index.lock; do
     [ -e "$l" ] || continue
@@ -2553,7 +2675,7 @@ if $JSON; then
       # trail the original 7 so the positional split stays width-consistent on both sides.
       printf '%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "${WT_PATH[$i]}" "${WT_BRANCH[$i]}" "${V_VERDICT[$k]}" \
         "${V_RAW_APPROVABLE[$k]}" "${V_APPROVABLE[$k]}" "${V_REASONS[$k]}" "${V_ACTION[$k]}" \
-        "$([ "${V_VERDICT[$k]}" = KEEP ] && echo true || echo false)" \
+        "${V_KEEP_HIT[$k]}" \
         "${V_KEEP_REASON[$k]}" "${V_KEEP_REVIEW[$k]}" "${V_KEEP_DUE[$k]}"
     done
     for k in "${!L_PATH[@]}"; do
@@ -2609,7 +2731,9 @@ LINE_REPO=(--repo "$MAIN") LINE_BASE=() LINE_ONLY=() LINE_COMMON=()
 [ "$BASE_SRC" = "--base" ] && LINE_BASE=(--base "$BASE_ARG")
 for p in "${ONLY_REAL[@]}"; do LINE_ONLY+=(--only "$p"); done
 LINE_COMMON=("${LINE_REPO[@]}" "${LINE_BASE[@]}")
-echo "repo: $MAIN  base: ${BASE:-none}  $($ALL && echo 'worktrees judged' || echo 'agent worktrees'): ${#V_IDX[@]}$($APPLY || echo '  (dry run; --apply removes the SAFE ones)')"
+$ALL && _wt_lbl='worktrees judged' || _wt_lbl='agent worktrees'
+$APPLY && _dry_sfx='' || _dry_sfx='  (dry run; --apply removes the SAFE ones)'
+echo "repo: $MAIN  base: ${BASE:-none}  $_wt_lbl: ${#V_IDX[@]}$_dry_sfx"
 nhold=0
 nhold_removed=0
 any_safe=false
@@ -2669,7 +2793,7 @@ if [ "$nhold" -gt 0 ]; then
         [ -n "${SYG_WORKTREE_SWEEP_CHILD:-}" ] || echo "apply-hold refuses --all: re-run the dry run without --all for an appliable plan"
       elif [ ${#ONLY_REAL[@]} -eq 0 ] && [ ${#PLAN_CC[@]} -gt 0 ]; then
         scoped_args=("${LINE_COMMON[@]}")
-        for p in "${PLAN_TREES[@]}"; do scoped_args+=(--only "$(realpath -m -- "$p")"); done
+        for p in "${PLAN_TREES[@]}"; do scoped_args+=(--only "${WT_REAL_BY_PATH[$p]}"); done
         echo "scoped dry run first (the plan holds commit-carrying trees; the owner's yes names each): $(cmd_line "${scoped_args[@]}")"
       elif [ -z "${SYG_WORKTREE_SWEEP_CHILD:-}" ]; then
         echo "apply on the owner's yes for plan $HOLD_PLAN: $(cmd_line "${LINE_COMMON[@]}" "${LINE_ONLY[@]}" --apply-hold "$HOLD_PLAN")"
@@ -2683,7 +2807,8 @@ if ! $APPLY && [ -z "${SYG_WORKTREE_SWEEP_CHILD:-}" ]; then
     $ALL && all_arg=(--all)
     echo "remove the SAFE ones: $(cmd_line "${LINE_REPO[@]}" "${all_arg[@]}" "${LINE_BASE[@]}" "${LINE_ONLY[@]}" --apply)"
   fi
-  if [ -n "$(trim "${SYG_WORKTREE_ELIGIBLE_REASONS:-}")" ] && ! $ALL && [ "$BASE_SRC" != "--base" ] \
+  trim_var _elig_trimmed "${SYG_WORKTREE_ELIGIBLE_REASONS:-}"
+  if [ -n "$_elig_trimmed" ] && ! $ALL && [ "$BASE_SRC" != "--base" ] \
     && { $any_safe || [ -n "$HOLD_PLAN" ]; }; then
     echo "remove SAFE plus eligible HOLD trees (SYG_WORKTREE_ELIGIBLE_REASONS): $(cmd_line "${LINE_REPO[@]}" "${LINE_ONLY[@]}" --apply-eligible)"
   fi
