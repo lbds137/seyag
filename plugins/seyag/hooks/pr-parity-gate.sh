@@ -132,9 +132,14 @@ def written_here(body_file, state):
 
 
 def judge(argv, state, ctx):
-    a, _info = unwrap_runners(strip_redirections(argv))
+    stripped = strip_redirections(argv)
+    a, _info = unwrap_runners(stripped)
     if len(a) < 3 or posixpath.basename(a[0]) != "gh" or a[1] != "pr" \
             or a[2] not in ("create", "edit"):
+        return
+    # A non-empty GH_REPO= prefix (bare or under env) targets another repo, like -R.
+    prefix = stripped[: len(stripped) - len(a)]
+    if any(w.startswith("GH_REPO=") and len(w) > len("GH_REPO=") for w in prefix):
         return
     verb = a[2]
     body_file = None

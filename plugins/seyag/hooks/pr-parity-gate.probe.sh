@@ -126,6 +126,12 @@ run "gh pr edit with a positional PR number (documented gap)" 0 "" \
   'gh pr edit 123 --body-file miss.md'
 run "-R other repo (documented gap)" 0 "" \
   'gh pr create -R other/repo --base main --body-file miss.md'
+run "GH_REPO= other repo is skipped like -R" 0 "" \
+  'GH_REPO=other/repo gh pr create --base main --body-file miss.md'
+run "env GH_REPO= other repo is skipped like -R" 0 "" \
+  'env GH_REPO=other/repo gh pr create --base main --body-file miss.md'
+run "empty GH_REPO= still targets this repo and blocks" 2 "$BANNER" \
+  'GH_REPO= gh pr create --base main --body-file miss.md'
 run "--head another branch (documented gap)" 0 "" \
   'gh pr create --head other-branch --base main --body-file miss.md'
 run "gh pr view mentioning create in prose is untouched" 0 "" \
