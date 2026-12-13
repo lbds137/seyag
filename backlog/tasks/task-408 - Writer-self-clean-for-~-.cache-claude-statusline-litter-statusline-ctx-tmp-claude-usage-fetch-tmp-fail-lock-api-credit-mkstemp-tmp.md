@@ -3,10 +3,11 @@ id: TASK-408
 title: >-
   Writer self-clean for ~/.cache/claude-statusline litter (statusline ctx-*/tmp,
   claude-usage fetch tmp/fail/lock, api-credit mkstemp tmp)
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-12-12T06:26:00Z'
+updated_date: '2026-12-13T09:50:00Z'
 labels:
   - bin
   - lane-b
@@ -27,3 +28,9 @@ DP TASK-550's seyag side (handed over by Seyag A 12-12; the DP store marks Done 
 <!-- SECTION:NOTES:BEGIN -->
 Implemented+verified 2026-12-12 (overnight arc 2): ONE daily janitor (`sweep_writer_litter`) on the statusline render path covers the whole dir — all writers' tmp residue, ctx-*, the frozen .fail case, refreshing, lock — throttled by a `.writer-swept` marker, `SYG_STATUSLINE_SWEEP=0` opt-out; plus zai-usage `write_json` fixed to name its mkstemp residue (`.zai-usage.*.tmp`) and unlink on exception (CACHE + STATE; STATE litter under XDG_STATE_HOME gets the writer fix only — the sweep stays cache-dir per this task's scope). Grounding found the DP classes map exactly: the frozen .fail marker is claude-usage's pre-fetch return when the token is gone (L407). claude-usage/api-credit writers need NO code change (crash-window residue only; janitor owns it) — hence no edits to their probes. Commit `13797e19` on `worktree-agent-b-task408` (base 42e22ea5); driver-verified (full diff read, statusline probe 179 ok ×2, zai-usage 68 ok ×2, purpose + C2/C3 CAUGHT, C1 shape-grep, scope-drift/shellcheck/parity clean); push parked for the 2026-12-13 stamp-wall batch — PR opens then, cites DP TASK-550 + DP PR #16 lows row, and closes this task.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in PR #700 (head `2e162279`, merged 2026-12-13): `statusline` daily `sweep_writer_litter` janitor (throttled by `.writer-swept`, `SYG_STATUSLINE_SWEEP=0` opt-out, knob registered in `knobs.tsv` + `docs/config.md`) and `zai-usage` `write_json` named mkstemp residue + unlink on exception. Cloud suite green (`task408r2-2e162279fe-20261213T091911Z`; the first run caught a pipe-early-exit lint row, fixed in `2e162279`), CI green, claude-review PASS (3 lows carried).
+<!-- SECTION:FINAL_SUMMARY:END -->
