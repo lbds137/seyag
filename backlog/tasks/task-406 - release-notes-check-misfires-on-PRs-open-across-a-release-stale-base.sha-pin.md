@@ -1,11 +1,11 @@
 ---
 id: TASK-406
 title: release-notes-check misfires on PRs open across a release (stale base.sha pin)
-status: In Progress
+status: Done
 assignee:
   - seyag
 created_date: '2026-12-11T19:01:00Z'
-updated_date: '2026-12-11T23:20:00Z'
+updated_date: '2026-12-13T03:58:00Z'
 labels:
   - tests
 dependencies: []
@@ -41,3 +41,12 @@ Land before PR #678 merge-prep (rebase onto main + green-only merge, after the r
 
 ## Progress
 - 2026-12-12 (seyag): claim refreshed ahead of the fleet clock (B's relay — the CLAIM-STALE flag fires tomorrow otherwise). Implemented and parked: PR #687 is open READY (not draft) at head `67e72c78` — `3042412e` plus the round-2 shape-guard fix (the reviewer's sha-equality skip form was unsound; probe row 19d pins the legacy fallback) — and the review round recorded at that head is a PASS (glm-5.4 fallback reviewer, per the carried-lows row). The `claude-review` check ROW is red at workflow level (quota-wall class, same shape triaged on #678, comment 7631654268), so automerge idles on it. blocked_on: owner:"stamp route for the merge chain — cloud-test down (DP TASK-761), stamps pre-auth pending"; the review rerun (or the #678-precedent empty trigger commit) happens at merge-prep, owned by the Sun 01:05 wake cron (759ee7bc). This merge unblocks #685 (TASK-344), then #678.
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in PR #687 (`79132742`, merged `8f57d072`):
+- `tests/release-notes-check.sh`: on verified two-parent merge-ref checkouts (`HEAD^2` present, no `HEAD^3`, `$BASE` ancestor of `HEAD^1`, `HEAD^2` not ancestor of `HEAD^1`), resolves `git merge-base --all HEAD^1 HEAD^2` and compares `HEAD^2`'s `plugin.json` version against the merge base instead of `$BASE` vs work tree; fails closed (exit 2) on multiple merge bases or unreadable `plugin.json` inside the merge-ref branch, and falls back to legacy compare for non-merge, octopus, ancestor-merge, and mirrored-merge trees.
+- `tests/release-notes-check.probe.sh`: added rows `19a`–`19h` covering stale-base skip, release-PR audit, mirrored/ancestor/octopus fallbacks, unreadable `HEAD^2` `plugin.json`, and criss-cross multi-merge-base exit-2.
+- Verified by 41/41 probe rows, 163/163 local full-suite stamp, and 14/14 CI checks + `claude-review` VERDICT: PASS.
+<!-- SECTION:FINAL_SUMMARY:END -->
