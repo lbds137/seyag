@@ -1,10 +1,10 @@
 ---
 id: TASK-420
 title: 'agy: transcript-reading Stop gates fail open on agy-shaped transcripts'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-13T22:49:00Z'
-updated_date: '2026-12-13T22:51:00Z'
+updated_date: '2026-12-13T23:49:48Z'
 labels:
   - hooks
   - agy
@@ -28,7 +28,7 @@ Reuse first: bin/session-log, bin/session-context, bin/relay-ruling and bin/sess
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One live agy Stop payload is captured (fields only, no content) and records what transcriptPath points at
+- [x] #1 One live agy Stop payload is captured (fields only, no content) and records what transcriptPath points at
 - [ ] #2 Transcript-reading Stop gates see agy turns: the adapter or a shared loader yields Claude-shape records (or last_assistant_message) from agy step records, reusing an existing agy parser
 - [ ] #3 A probe feeds the same closing question in both shapes through run.sh --harness agy and asserts both block, for at least two gates
 - [ ] #4 manage_task kill maps to TaskStop for lib/handback_tasks.py; unmapped tool names stay raw
@@ -38,4 +38,10 @@ Reuse first: bin/session-log, bin/session-context, bin/relay-ruling and bin/sess
 
 <!-- SECTION:NOTES:BEGIN -->
 On landing, notify the platform session: its agy worker paths treat agy-worker output as unguarded until this ships (platform-side follow-ups wait on it).
+
+AC#1 (2026-12-13, agy print mode, two turns: no-tool, and one read_file call; captured by a workspace-scoped `.agents/hooks.json` that dumps key names and types only):
+- Stop payload keys: artifactDirectoryPath, continuationActive (bool), conversationId, cwd, error, executionNum, fullyIdle (bool), hookEventName, lastUserInput, modelName, rootConversationId, terminationReason, transcriptPath, workspacePaths. No last-assistant field (agy's own Stop contract agrees). continuationActive is agy's stop_hook_active analogue.
+- transcriptPath points at the step-record file `<agy data dir>/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl`. In print mode both turns had the closing PLANNER_RESPONSE (with content) on disk when Stop ran; interactive (TTY) flush timing is unmeasured, so the converter must not depend on it.
+- tool_calls entries carry {args, name} only, with no id (every call in 1411 local transcripts). Results are GENERIC steps (content, status, step_index, plus exit_code | error | media). Pairing is positional: a step with k tool_calls is followed by exactly k GENERIC steps, except when the transcript ends mid-run (call still in flight or killed) or an ERROR_MESSAGE follows. A converter synthesizes ids and leaves unmatched calls without a tool_result.
+- Spec item: a machine that wires its own agy Stop hook porting some of these gates will double-fire them once seyag's agy build is installed too.
 <!-- SECTION:NOTES:END -->
