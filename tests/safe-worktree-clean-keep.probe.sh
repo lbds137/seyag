@@ -273,17 +273,20 @@ LG_K8B="$(git -C "$KB/.claude/worktrees/p2" rev-parse --git-dir)/index.lock"
 : > "$LG_K8B"; touch -d '20 minutes ago' "$LG_K8B"
 PLAN_K8H=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["sweep_plan"] or "")' < <("$TOOL" --repo "$KA" --repo "$KB" --json))
 [ -n "$PLAN_K8H" ] || bad "K8b setup: PLAN_K8H"
-err_k8a=$(SYG_WORKTREE_KEEP_FILE="$KFB" "$TOOL" --repo "$KA" --repo "$KB" --apply 2>&1 >/dev/null); rc_k8a=$?
-err_k8b=$(SYG_WORKTREE_KEEP_FILE="$KFB" SYG_WORKTREE_ELIGIBLE_REASONS="branch-name" SYG_WORKTREE_BACKUP_DIR="$T/bk" \
+KFB8="$T/keep-bad-k8.txt"
+printf '../relative/path|bad entry|ref-bad\n' > "$KFB8" \
+  || bad "K8b setup: bad keep file"
+err_k8a=$(SYG_WORKTREE_KEEP_FILE="$KFB8" "$TOOL" --repo "$KA" --repo "$KB" --apply 2>&1 >/dev/null); rc_k8a=$?
+err_k8b=$(SYG_WORKTREE_KEEP_FILE="$KFB8" SYG_WORKTREE_ELIGIBLE_REASONS="branch-name" SYG_WORKTREE_BACKUP_DIR="$T/bk" \
   "$TOOL" --repo "$KA" --repo "$KB" --apply-eligible 2>&1 >/dev/null); rc_k8b=$?
-err_k8c=$(SYG_WORKTREE_KEEP_FILE="$KFB" SYG_WORKTREE_BACKUP_DIR="$T/bk" \
+err_k8c=$(SYG_WORKTREE_KEEP_FILE="$KFB8" SYG_WORKTREE_BACKUP_DIR="$T/bk" \
   "$TOOL" --repo "$KA" --repo "$KB" --apply-hold "$PLAN_K8H" 2>&1 >/dev/null); rc_k8c=$?
-err_k8d=$(SYG_WORKTREE_KEEP_FILE="$KFB" "$TOOL" --repo "$KA" --repo "$KB" --locks-apply 2>&1 >/dev/null); rc_k8d=$?
+err_k8d=$(SYG_WORKTREE_KEEP_FILE="$KFB8" "$TOOL" --repo "$KA" --repo "$KB" --locks-apply 2>&1 >/dev/null); rc_k8d=$?
 if [ "$rc_k8a" -eq 2 ] && [ "$rc_k8b" -eq 2 ] && [ "$rc_k8c" -eq 2 ] && [ "$rc_k8d" -eq 2 ] \
-  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8a")" -eq 1 ] \
-  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8b")" -eq 1 ] \
-  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8c")" -eq 1 ] \
-  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8d")" -eq 1 ] \
+  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB8: " <<<"$err_k8a")" -eq 1 ] \
+  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB8: " <<<"$err_k8b")" -eq 1 ] \
+  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB8: " <<<"$err_k8c")" -eq 1 ] \
+  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB8: " <<<"$err_k8d")" -eq 1 ] \
   && ! grep -qF "the keep list is ignored this run" <<<"$err_k8a" \
   && ! grep -qF "the keep list is ignored this run" <<<"$err_k8b" \
   && ! grep -qF "the keep list is ignored this run" <<<"$err_k8c" \
@@ -294,7 +297,7 @@ if [ "$rc_k8a" -eq 2 ] && [ "$rc_k8b" -eq 2 ] && [ "$rc_k8c" -eq 2 ] && [ "$rc_k
   && [ -e "$LG_K8A" ] && [ -e "$LG_K8B" ]; then
   ok "keep - multi-repo sweep apply modes name a broken keep file once"
 else
-  bad "keep - multi-repo sweep apply modes name a broken keep file once (rc=$rc_k8a/$rc_k8b/$rc_k8c/$rc_k8d, cnt=$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8a")/$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8b")/$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8c")/$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8d"))"
+  bad "keep - multi-repo sweep apply modes name a broken keep file once (rc=$rc_k8a/$rc_k8b/$rc_k8c/$rc_k8d, cnt=$(grep -cF "safe-worktree-clean: keep file $KFB8: " <<<"$err_k8a")/$(grep -cF "safe-worktree-clean: keep file $KFB8: " <<<"$err_k8b")/$(grep -cF "safe-worktree-clean: keep file $KFB8: " <<<"$err_k8c")/$(grep -cF "safe-worktree-clean: keep file $KFB8: " <<<"$err_k8d"))"
   printf 'err_k8a:\n%s\nerr_k8b:\n%s\nerr_k8c:\n%s\nerr_k8d:\n%s\n' "$err_k8a" "$err_k8b" "$err_k8c" "$err_k8d"
 fi
 
