@@ -866,9 +866,16 @@ def lint_matrix(args):
             check=False,
         ).stdout.strip()
         if pr_head:
-            baseline = run_git(
-                root, ["merge-base", f"{head_sha}^1", pr_head]
-            ).stdout.strip()
+            mb_args = ["merge-base", f"{head_sha}^1", pr_head]
+            proc = run_git(root, mb_args, check=False)
+            if proc.returncode not in (0, 1):
+                msg = (
+                    proc.stderr.strip()
+                    or proc.stdout.strip()
+                    or f"exit {proc.returncode}"
+                )
+                raise UsageError(f"git {' '.join(mb_args)} failed: {msg}")
+            baseline = proc.stdout.strip() if proc.returncode == 0 else ""
             if not baseline:
                 raise UsageError(
                     "no common ancestor between the parents of merge "
@@ -876,9 +883,16 @@ def lint_matrix(args):
                 )
             head_sha = pr_head
         else:
-            baseline = run_git(
-                root, ["merge-base", base_sha, head_sha]
-            ).stdout.strip()
+            mb_args = ["merge-base", base_sha, head_sha]
+            proc = run_git(root, mb_args, check=False)
+            if proc.returncode not in (0, 1):
+                msg = (
+                    proc.stderr.strip()
+                    or proc.stdout.strip()
+                    or f"exit {proc.returncode}"
+                )
+                raise UsageError(f"git {' '.join(mb_args)} failed: {msg}")
+            baseline = proc.stdout.strip() if proc.returncode == 0 else ""
             if not baseline:
                 raise UsageError(
                     f"no common ancestor between {args.diff_base} and {args.diff_head}"
