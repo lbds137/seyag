@@ -197,7 +197,8 @@ ledger_bridge_days null, and provider_window_start set to the window's start
 day; it never fails the command. The fetch-attempt keys (source,
 provider_as_of, provider_window_start, ledger_bridge_days) are present whenever
 a fetch was attempted (anchored path included, with provider_unsettled_days,
-provider_clamped and provider_subday on the provider success path, and
+provider_clamped and provider_subday on the provider success path,
+provider_anchor_pre added on the anchored provider success path, and
 provider_chain_start and ledger_lapsed_usd added on the unanchored provider
 success path) and absent, with estimate true, when no fetch is attempted: no
 key (no usable source: neither ANTHROPIC_ADMIN_API_KEY nor
@@ -220,7 +221,10 @@ TIME] [--kind KIND=AMOUNT ...]` records the balance read in the provider
 console as an anchor: it appends {"amount", "at", "pre_anchor_day_usd",
 "recorded"} (plus "kinds": {KIND: amount} when --kind is given) to the anchor
 file's "anchors" list (history kept; rewritten atomically, mode kept) and
-prints the anchor and the new balance line. Repeatable --kind KIND=AMOUNT
+prints the anchor and the new balance line (plus a stderr warning, exit 0,
+when pre_anchor_day_usd > 0 because subtracting a local ledger estimate from
+a whole-day provider cost_report bucket can drift if the ledger under- or
+over-prices relative to the provider). Repeatable --kind KIND=AMOUNT
 records the console's per-kind remaining at the instant (split on the last "=":
 non-empty KIND, finite AMOUNT >= 0, no duplicate KIND, sum <= AMOUNT, else
 exit 2; every KIND must match a grant live at the instant, i.e. granted at or
@@ -255,19 +259,23 @@ at its full amount when any kind is stated (else at its replayed remainder) and
 keeping its expiry and kind, the rest one cash pool without expiry or kind; the
 drawdown assumption is soonest-to-expire first, so money that survived to the
 instant sits in the latest-expiring pools, and anything beyond the grants is a
-top-up; (2) grants granted after the anchor enter unchanged; (3) the spend
-events are every ledger entry after the anchor's day plus that day's ledger
-spend minus pre_anchor_day_usd (clamped at 0), dated at the later of the
-instant and that day's last request; (4) these are replayed as above, so
+top-up; (2) grants granted after the anchor enter unchanged; (3) on the ledger
+path, the spend events are every ledger entry after the anchor's day plus that
+day's ledger spend minus pre_anchor_day_usd (clamped at 0), dated at the later
+of the instant and that day's last request; (4) these are replayed as above, so
 spent_usd is the spend since the anchor, and the object gains anchor_at and
 anchor_usd. (5) With the admin key, the cost_report window runs from 00:00 UTC
 of the anchor's day (clamped to 366 days before today; the anchor's day through
 the clamp replays from the ledger, provider_clamped) to the start of today;
 each closed day up to the as-of day takes the provider's sum (the anchor's day
-minus pre_anchor_day_usd), later days the ledger's, and the replay is redone
-with source "provider"; a failure labels the ledger figure as above. The label
-stays "est" while clamped, on a mid-UTC-day grant boundary in the provider
-window (the anchor's own instant exempt) or on an unsettled settle-window day.
+minus pre_anchor_day_usd, clamped at 0), later days the ledger's, and the replay
+is redone with source "provider"; a failure labels the ledger figure as above.
+When a non-zero pre_anchor_day_usd is subtracted from the anchor day's provider
+bucket, provider_anchor_pre is true, estimate stays true ("est"), and the
+balance basis names pre-anchor <day> as ledger-supplied (only
+pre_anchor_day_usd == 0 stays exact, estimate false). The label also stays
+"est" while clamped, on a mid-UTC-day grant boundary in the provider window
+(the anchor's own instant exempt) or on an unsettled settle-window day.
 """
 import argparse
 import fcntl
@@ -1470,7 +1478,9 @@ def anchored_balance(entries, grants_cfg, now, anc):
     ledger, provider_clamped), and estimate is true while clamped, on a
     mid-UTC-day grant boundary inside the provider window (provider_subday;
     the anchor's own instant is exempt: its day's bucket is pre-corrected
-    through pre_anchor_day_usd) or on unsettled settle-window days."""
+    through pre_anchor_day_usd), on unsettled settle-window days, or when a
+    non-zero pre_anchor_day_usd is subtracted from the anchor day's provider
+    bucket (provider_anchor_pre; only a zero-pre-spend anchor day stays exact)."""
     currency, grants = grants_cfg if grants_cfg is not None else ("USD", [])
     t = anc["at"]
     day = t.strftime("%Y-%m-%d")
@@ -1511,9 +1521,12 @@ def anchored_balance(entries, grants_cfg, now, anc):
         events = [e for e in entries if day < e["day"] < start_day]
         events.append(anchor_day_event(day_entries, anc))
     day_rows, unsettled, _ = settled_days(got, entries, start, end)
+    anchor_pre_on_provider = False
     for d, dk, amount in day_rows:
         when = min(d + timedelta(days=1) - timedelta(seconds=1), now)
         if dk == day:
+            if anc["pre"] > EPS:
+                anchor_pre_on_provider = True
             amount, when = max(0.0, amount - anc["pre"]), max(t, when)
         events.append({"last_ts": iso(when), "cost_usd": amount})
     bridged = [e for e in entries if e["day"] > as_of and e["day"] > day]
@@ -1527,9 +1540,11 @@ def anchored_balance(entries, grants_cfg, now, anc):
         for g in prov_cfg[1] for x in (g["granted"], g["expires"])
     )
     b.update(balance(events + bridged, prov_cfg, now))
-    b.update({"source": "provider", "estimate": clamped or subday or unsettled > 0,
+    b.update({"source": "provider",
+              "estimate": clamped or subday or unsettled > 0 or anchor_pre_on_provider,
               "provider_as_of": as_of, "provider_window_start": start_day,
               "provider_clamped": clamped, "provider_subday": subday,
+              "provider_anchor_pre": anchor_pre_on_provider,
               "provider_unsettled_days": unsettled,
               "ledger_bridge_days": len(used)})
     return b
@@ -1681,6 +1696,10 @@ def calibrate(amount_raw, at_raw, kind_raws=()):
         write_atomic(path, [json.dumps(doc, sort_keys=True, ensure_ascii=False)])
     k_str = (" (%s)" % ", ".join("%s $%s" % (k, money(kinds[k])) for k in sorted(kinds))) if kinds else ""
     print("anchored $%s at %s%s (same-day spend before it $%s)" % (money(amount), iso(t), k_str, money(pre)))
+    if pre > EPS:
+        print("api-credit: warning: non-zero pre-anchor spend ($%s on %s) is a local ledger estimate; "
+              "provider balances will stay marked 'est' until re-anchored on a UTC day with $0 prior spend"
+              % (money(pre), t.strftime("%Y-%m-%d")), file=sys.stderr)
     try:
         print(balance_text(current_balance()))
     except Exception as exc:  # the anchor is written: report, never fail the command
@@ -1785,6 +1804,8 @@ def main(argv=None):
                 parts = ["today"]
                 if "anchor_at" in b:   # the anchored replay's lapses come from the ledger
                     parts.append("lapsed")
+                if b.get("provider_anchor_pre"):
+                    parts.append("pre-anchor %s" % b["anchor_at"][:10])
                 if b.get("ledger_lapsed_usd", 0) > 0:
                     parts.append("lapses before %s" % (b.get("provider_chain_start") or b.get("provider_window_start")))
                 if b.get("provider_clamped"):
