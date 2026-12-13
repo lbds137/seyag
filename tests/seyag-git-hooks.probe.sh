@@ -104,8 +104,9 @@ git -C "$TMP/acme" config seyag.privateTermsFile /tmp/empty
 has "status warns about a repo-local terms path" "warning: the repo-local seyag.privateTermsFile (/tmp/empty) is ignored"
 has "status still uses the global terms path" "terms file: $TMP/terms.txt (from the global"
 git -C "$TMP/acme" config --unset seyag.privateTermsFile
-SYG_PRIVATE_TERMS_FILE=/x/env-terms "$BIN" status "$TMP/acme" >"$TMP/out" 2>&1
-has "status: the env var wins over git config" "terms file: /x/env-terms (from SYG_PRIVATE_TERMS_FILE)"
+printf 'x\n' >"$TMP/env-terms"
+SYG_PRIVATE_TERMS_FILE="$TMP/env-terms" "$BIN" status "$TMP/acme" >"$TMP/out" 2>&1
+has "status: the env var wins over git config" "terms file: $TMP/env-terms (from SYG_PRIVATE_TERMS_FILE)"
 "$BIN" status "$TMP/acme" >"$TMP/out" 2>&1
 has "status: not public" "marked public (seyag.publicRepo): no"
 has "status: active but not enforcing in a repo not marked public" "pre-push ENFORCES here: no"
@@ -265,6 +266,14 @@ printf 'sample-term\n' >"$TMP/cfg-terms"
 printf 'syg_private_terms_file = "%s/cfg-terms"\n' "$TMP" >"$TMP/cfg-xdg/seyag/config.toml"
 env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_FILE XDG_CONFIG_HOME="$TMP/cfg-xdg" CLAUDE_PROJECT_DIR="$TMP/cfg-proj" \
   "$BIN" status "$TMP/acme" >"$TMP/out" 2>&1
-has "config.toml sets SYG_PRIVATE_TERMS_FILE in status" "terms file: $TMP/cfg-terms (from SYG_PRIVATE_TERMS_FILE)"
+has "config.toml sets SYG_PRIVATE_TERMS_FILE in status" "terms file: $TMP/cfg-terms (from config.toml)"
+
+git config --global seyag.privateTermsFile "$TMP/cfg-terms"
+mkdir -p "$TMP/cfg-stale-xdg/seyag"
+printf 'syg_private_terms_file = "%s/no-such-terms"\n' "$TMP" >"$TMP/cfg-stale-xdg/seyag/config.toml"
+env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_FILE XDG_CONFIG_HOME="$TMP/cfg-stale-xdg" CLAUDE_PROJECT_DIR="$TMP/cfg-proj" \
+  "$BIN" status "$TMP/acme" >"$TMP/out" 2>&1
+has "unreadable config.toml terms path warns in status" "warning: terms file $TMP/no-such-terms (from config.toml) is not readable; falling back to global seyag.privateTermsFile"
+has "unreadable config.toml terms path falls back to global git config" "terms file: $TMP/cfg-terms (from the global git config seyag.privateTermsFile)"
 
 [ "$fail" -eq 0 ]
