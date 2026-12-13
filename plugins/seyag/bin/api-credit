@@ -210,10 +210,13 @@ object keyed by an ident, the origin and the window — the ident is an
 HMAC-SHA256 (fixed label) of the admin key value (env source) or the key
 command's text prefixed with "cmd\0" (cmd source); at most 4 entries, each
 holding the sum, the as-of day and the per-UTC-day sums) and
-reused for 300 s; a failure is cached the same way (as "failed") for 300 s (60 s
-with "kind": "key-cmd" when SYG_CREDIT_ADMIN_KEY_CMD fails), so a broken
-endpoint is not re-asked on every render; a corrupt or old-format cache, or one
-without a valid per-day map, is refetched.
+reused for 300 s (including covering cached windows with the same key ident,
+origin and end where cached start <= requested start, sliced from the cached
+per-day map; `balance --month` prefetches the union start once); a failure is
+cached the same way (as "failed") for 300 s (60 s with "kind": "key-cmd" when
+SYG_CREDIT_ADMIN_KEY_CMD fails), so a broken endpoint is not re-asked on every
+render; a corrupt or old-format cache, or one without a valid per-day map, is
+refetched.
 
 Anchor (calibrate): the ledger estimate is the grants minus ledger spend, blind
 to card top-ups and to anything the ledger misprices. `calibrate AMOUNT [--at
@@ -222,9 +225,9 @@ console as an anchor: it appends {"amount", "at", "pre_anchor_day_usd",
 "recorded"} (plus "kinds": {KIND: amount} when --kind is given) to the anchor
 file's "anchors" list (history kept; rewritten atomically, mode kept) and
 prints the anchor and the new balance line (plus a stderr warning, exit 0,
-when pre_anchor_day_usd > 0 because subtracting a local ledger estimate from
-a whole-day provider cost_report bucket can drift if the ledger under- or
-over-prices relative to the provider). Repeatable --kind KIND=AMOUNT
+when pre_anchor_day_usd rounds to a cent or more because subtracting a local
+ledger estimate from a whole-day provider cost_report bucket can drift if the
+ledger under- or over-prices relative to the provider). Repeatable --kind KIND=AMOUNT
 records the console's per-kind remaining at the instant (split on the last "=":
 non-empty KIND, finite AMOUNT >= 0, no duplicate KIND, sum <= AMOUNT, else
 exit 2; every KIND must match a grant live at the instant, i.e. granted at or
@@ -270,10 +273,10 @@ the clamp replays from the ledger, provider_clamped) to the start of today;
 each closed day up to the as-of day takes the provider's sum (the anchor's day
 minus pre_anchor_day_usd, clamped at 0), later days the ledger's, and the replay
 is redone with source "provider"; a failure labels the ledger figure as above.
-When a non-zero pre_anchor_day_usd is subtracted from the anchor day's provider
-bucket, provider_anchor_pre is true, estimate stays true ("est"), and the
-balance basis names pre-anchor <day> as ledger-supplied (only
-pre_anchor_day_usd == 0 stays exact, estimate false). The label also stays
+When a pre_anchor_day_usd that rounds to a cent or more is subtracted from the
+anchor day's provider bucket, provider_anchor_pre is true, estimate stays true
+("est"), and the balance basis names pre-anchor <day> as ledger-supplied
+(sub-cent pre-anchor spend stays exact, estimate false). The label also stays
 "est" while clamped, on a mid-UTC-day grant boundary in the provider window
 (the anchor's own instant exempt) or on an unsettled settle-window day.
 """
@@ -344,6 +347,12 @@ def iso(dt):
 
 def money(x):
     return "{:.2f}".format(x)
+
+
+def pre_anchor_material(pre):
+    """Whether pre-anchor same-day spend rounds to at least one cent at 2dp
+    (matching money() and the 'by kind:' cent threshold)."""
+    return pre > 0 and money(pre) != "0.00"
 
 
 # ---------------------------------------------------------------- route test
@@ -1117,52 +1126,121 @@ def settled_days(got, entries, start, end):
     return out, unsettled, excess
 
 
-def provider_spend(src, start, end, now):
-    """The closed-day provider spend, from the TTL cache (a JSON object keyed by
-    an ident, the admin origin and the window — the ident is an HMAC-SHA256
-    (fixed label) of the admin key value (env source) or the key command's
-    text prefixed with "cmd\0" (cmd source); at most MAX_CACHE_ENTRIES
-    entries) when it is under LIVE_TTL old, else fetched
-    (resolving a command key on demand) and cached. One miss at a time: the
-    fetch holds a non-blocking flock at live_lock_path(), and a caller that
-    finds it held gets None (the labeled ledger fallback), not a queue; the
-    lock guards the fetch, not the value. None on any fetch or key-command
-    failure, cached as {"failed": true} for LIVE_TTL (or KEY_CMD_FAIL_TTL with
-    "kind": "key-cmd" when the key command failed); cache errors are ignored
-    (a corrupt or old-format cache is refetched, never trusted)."""
-    path = live_cache_path()
-    raw_id = src[1] if src[0] == "env" else "cmd\0" + src[1]
-    ident = "%s %s %s %s" % (hmac.new(_CACHE_ID_KEY, raw_id.encode("utf-8"), digestmod="sha256").hexdigest(),
-                             admin_origin(), iso(start), iso(end))
-    cache = {}
+def load_live_cache(path):
+    """Load valid {key: record} entries from live_cache_path(); {} on error or non-dict."""
     try:
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
         if isinstance(raw, dict):
-            cache = {k: v for k, v in raw.items()
-                     if isinstance(k, str) and isinstance(v, dict) and isinstance(v.get("fetched_at"), str)}
+            return {k: v for k, v in raw.items()
+                    if isinstance(k, str) and isinstance(v, dict) and isinstance(v.get("fetched_at"), str)}
     except (OSError, ValueError):
         pass
-    c = cache.get(ident)
-    if isinstance(c, dict):
+    return {}
+
+
+def parse_live_entry(entry, now):
+    """Validate one live-cache record against LIVE_TTL / KEY_CMD_FAIL_TTL ->
+    ('failed', None, age), ('ok', {'spent', 'as_of', 'days'}, age), or None."""
+    if not isinstance(entry, dict):
+        return None
+    try:
+        age = (now - parse_ts(entry["fetched_at"])).total_seconds()
+        if entry.get("failed") is True:
+            ttl = KEY_CMD_FAIL_TTL if entry.get("kind") == "key-cmd" else LIVE_TTL
+            if 0 <= age < ttl:
+                return ("failed", None, age)
+        elif 0 <= age < LIVE_TTL and isinstance(entry["as_of"], str) and isinstance(entry["spent"], str):
+            spent = Decimal(entry["spent"])
+            # A record without a valid per-day map (an older shape) is a miss.
+            raw_days = entry.get("days")
+            if not isinstance(raw_days, dict) or not all(
+                    isinstance(k, str) and isinstance(v, str) for k, v in raw_days.items()):
+                return None
+            days = {k: Decimal(v) for k, v in raw_days.items()}
+            if spent.is_finite() and all(v.is_finite() for v in days.values()):
+                return ("ok", {"spent": spent, "as_of": entry["as_of"], "days": days}, age)
+    except (ValueError, KeyError, TypeError, AttributeError, InvalidOperation):
+        pass
+    return None
+
+
+def slice_provider_spend(got, start, end):
+    """Slice a cached or union provider spend dict down to [start, end)."""
+    start_day, end_day = start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
+    sub_days = {d: amt for d, amt in got["days"].items() if start_day <= d < end_day}
+    sub_as_of = max(sub_days) if sub_days else (start - timedelta(days=1)).strftime("%Y-%m-%d")
+    return {"spent": sum(sub_days.values(), Decimal(0)), "as_of": sub_as_of, "days": sub_days}
+
+
+def lookup_live_cache(cache, id_hash, origin, start, end, now, fetch_start=None):
+    """Look up [start, end) in cache (exact 'ok', covering fresh 'ok' sliced to
+    [start, end), or exact 'failed' on ident / fetch_ident) -> ('hit', val) or ('miss', None)."""
+    end_iso = iso(end)
+    ident = "%s %s %s %s" % (id_hash, origin, iso(start), end_iso)
+    eff_start = fetch_start if (fetch_start is not None and fetch_start < start) else start
+    fetch_ident = "%s %s %s %s" % (id_hash, origin, iso(eff_start), end_iso)
+    exact_parsed = parse_live_entry(cache.get(ident), now)
+    if exact_parsed is not None and exact_parsed[0] == "ok":
+        return ("hit", exact_parsed[1])
+    best_rank, best_k_start, best_got = None, None, None
+    for k, v in cache.items():
+        parts = k.split(" ")
+        if len(parts) != 4:
+            continue
+        k_hash, k_origin, k_start_iso, k_end_iso = parts
+        if k_hash != id_hash or k_origin != origin or k_end_iso != end_iso:
+            continue
         try:
-            age = (now - parse_ts(c["fetched_at"])).total_seconds()
-            if c.get("failed") is True:
-                ttl = KEY_CMD_FAIL_TTL if c.get("kind") == "key-cmd" else LIVE_TTL
-                if 0 <= age < ttl:
-                    return None
-            elif 0 <= age < LIVE_TTL and isinstance(c["as_of"], str) and isinstance(c["spent"], str):
-                spent = Decimal(c["spent"])
-                # A record without a valid per-day map (an older shape) is a miss.
-                raw_days = c.get("days")
-                if not isinstance(raw_days, dict) or not all(
-                        isinstance(k, str) and isinstance(v, str) for k, v in raw_days.items()):
-                    raise ValueError("no per-day map")
-                days = {k: Decimal(v) for k, v in raw_days.items()}
-                if spent.is_finite() and all(v.is_finite() for v in days.values()):
-                    return {"spent": spent, "as_of": c["as_of"], "days": days}
-        except (ValueError, KeyError, TypeError, AttributeError, InvalidOperation):
-            pass
+            k_start = parse_ts(k_start_iso)
+        except ValueError:
+            continue
+        if k_start > start:
+            continue
+        parsed = parse_live_entry(v, now)
+        if parsed is None or parsed[0] != "ok":
+            continue
+        rank = (parsed[2], -k_start.timestamp(), k)
+        if best_rank is None or rank < best_rank:
+            best_rank, best_k_start, best_got = rank, k_start, parsed[1]
+    if best_got is not None:
+        return ("hit", best_got if best_k_start == start else slice_provider_spend(best_got, start, end))
+    if exact_parsed is not None and exact_parsed[0] == "failed":
+        return ("hit", None)
+    if fetch_ident != ident:
+        fetch_parsed = parse_live_entry(cache.get(fetch_ident), now)
+        if fetch_parsed is not None and fetch_parsed[0] == "failed":
+            return ("hit", None)
+    return ("miss", None)
+
+
+def provider_spend(src, start, end, now, fetch_start=None):
+    """The closed-day provider spend, from the TTL cache (a JSON object keyed by
+    an ident, the admin origin and the window — the ident is an HMAC-SHA256
+    (fixed label) of the admin key value (env source) or the key command's
+    text prefixed with "cmd\0" (cmd source); at most MAX_CACHE_ENTRIES
+    entries) when it is under LIVE_TTL old, including covering cached windows
+    with the same ident, origin and end and cached start <= requested start
+    (sliced via slice_provider_spend), else fetched from min(start, fetch_start)
+    to end (resolving a command key on demand) and cached under the fetch
+    window. One miss at a time: the fetch holds a non-blocking flock at
+    live_lock_path() with double-checked cache lookup after acquiring the lock,
+    and a caller that finds it held gets None (the labeled ledger fallback),
+    not a queue; the lock guards the fetch, not the value. None on any fetch or
+    key-command failure, cached as {"failed": true} for LIVE_TTL (or
+    KEY_CMD_FAIL_TTL with "kind": "key-cmd" when the key command failed); cache
+    errors are ignored (a corrupt or old-format cache is refetched, never
+    trusted)."""
+    path = live_cache_path()
+    raw_id = src[1] if src[0] == "env" else "cmd\0" + src[1]
+    id_hash = hmac.new(_CACHE_ID_KEY, raw_id.encode("utf-8"), digestmod="sha256").hexdigest()
+    origin = admin_origin()
+    eff_start = fetch_start if (fetch_start is not None and fetch_start < start) else start
+    fetch_ident = "%s %s %s %s" % (id_hash, origin, iso(eff_start), iso(end))
+    cache = load_live_cache(path)
+    status, hit = lookup_live_cache(cache, id_hash, origin, start, end, now, fetch_start=fetch_start)
+    if status == "hit":
+        return hit
     lock_fd = None
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1176,8 +1254,12 @@ def provider_spend(src, start, end, now):
     except OSError:
         pass   # no lock file possible (an unwritable cache dir): fetch unlocked, as before
     try:
+        cache = load_live_cache(path)
+        status, hit = lookup_live_cache(cache, id_hash, origin, start, end, now, fetch_start=fetch_start)
+        if status == "hit":
+            return hit
         key = resolve_admin_key(src)
-        got = fetch_cost_report(key, start, end) if key else None
+        got = fetch_cost_report(key, eff_start, end) if key else None
         if got is not None and not all(math.isfinite(float(v)) for v in [got["spent"]] + list(got["days"].values())):
             got = None   # e.g. "1E+400" cents: a finite Decimal, an infinite float
         if key is None:
@@ -1187,11 +1269,11 @@ def provider_spend(src, start, end, now):
         else:
             record = {"fetched_at": iso(now), "spent": str(got["spent"]), "as_of": got["as_of"],
                       "days": {k: str(v) for k, v in got["days"].items()}}
-        cache.pop(ident, None)
+        cache.pop(fetch_ident, None)
         if len(cache) >= MAX_CACHE_ENTRIES:
             keep = sorted(cache, key=lambda k: cache[k].get("fetched_at", ""))[-(MAX_CACHE_ENTRIES - 1):]
             cache = {k: cache[k] for k in keep}
-        cache[ident] = record
+        cache[fetch_ident] = record
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             fd, tmp = tempfile.mkstemp(prefix=".api-credit-live.", suffix=".tmp", dir=os.path.dirname(path))
@@ -1207,13 +1289,13 @@ def provider_spend(src, start, end, now):
                 raise
         except OSError:
             pass   # an unwritable cache only costs the next call a fetch
-        return got
+        return got if (got is None or eff_start == start) else slice_provider_spend(got, start, end)
     finally:
         if lock_fd is not None:
             os.close(lock_fd)   # releases the flock: the lock dies with the fetch
 
 
-def with_provider(b, entries, grants_cfg, now):
+def with_provider(b, entries, grants_cfg, now, cover_start=None):
     """Overlay the provider balance onto b when an admin key source is set and a
     live grant exists. The fetch window starts at the earliest grant in the
     overlap closure of the live grants, clamped to at most 366 days before today.
@@ -1251,7 +1333,8 @@ def with_provider(b, entries, grants_cfg, now):
     b.update({"source": "ledger", "estimate": True, "provider_as_of": None,
               "provider_window_start": start_day, "ledger_bridge_days": None})
     try:
-        got = provider_spend(src, start, end, now)
+        got = provider_spend(src, start, end, now,
+                             fetch_start=min(start, cover_start) if cover_start is not None else None)
     except Exception:  # the balance must never fail on the live path
         got = None
     if got is None:
@@ -1470,7 +1553,7 @@ def anchor_day_event(day_entries, anc):
     return {"last_ts": iso(when), "cost_usd": max(0.0, total - anc["pre"])}
 
 
-def anchored_balance(entries, grants_cfg, now, anc):
+def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
     """The balance from an anchor: its pools plus the grants granted after it,
     minus the spend after it; provider figures for the closed days when the
     admin key answers. The provider window clamps to 366 days before today as
@@ -1479,8 +1562,9 @@ def anchored_balance(entries, grants_cfg, now, anc):
     mid-UTC-day grant boundary inside the provider window (provider_subday;
     the anchor's own instant is exempt: its day's bucket is pre-corrected
     through pre_anchor_day_usd), on unsettled settle-window days, or when a
-    non-zero pre_anchor_day_usd is subtracted from the anchor day's provider
-    bucket (provider_anchor_pre; only a zero-pre-spend anchor day stays exact)."""
+    pre_anchor_day_usd that rounds to a cent or more is subtracted from the
+    anchor day's provider bucket (provider_anchor_pre; sub-cent pre-anchor spend
+    stays exact)."""
     currency, grants = grants_cfg if grants_cfg is not None else ("USD", [])
     t = anc["at"]
     day = t.strftime("%Y-%m-%d")
@@ -1508,7 +1592,8 @@ def anchored_balance(entries, grants_cfg, now, anc):
     b.update({"source": "ledger", "estimate": True, "provider_as_of": None,
               "provider_window_start": start_day, "ledger_bridge_days": None})
     try:
-        got = provider_spend(src, start, end, now)
+        got = provider_spend(src, start, end, now,
+                             fetch_start=min(start, cover_start) if cover_start is not None else None)
     except Exception:  # the balance must never fail on the live path
         got = None
     if got is None:
@@ -1525,7 +1610,7 @@ def anchored_balance(entries, grants_cfg, now, anc):
     for d, dk, amount in day_rows:
         when = min(d + timedelta(days=1) - timedelta(seconds=1), now)
         if dk == day:
-            if anc["pre"] > EPS:
+            if pre_anchor_material(anc["pre"]):
                 anchor_pre_on_provider = True
             amount, when = max(0.0, amount - anc["pre"]), max(t, when)
         events.append({"last_ts": iso(when), "cost_usd": amount})
@@ -1696,7 +1781,7 @@ def calibrate(amount_raw, at_raw, kind_raws=()):
         write_atomic(path, [json.dumps(doc, sort_keys=True, ensure_ascii=False)])
     k_str = (" (%s)" % ", ".join("%s $%s" % (k, money(kinds[k])) for k in sorted(kinds))) if kinds else ""
     print("anchored $%s at %s%s (same-day spend before it $%s)" % (money(amount), iso(t), k_str, money(pre)))
-    if pre > EPS:
+    if pre_anchor_material(pre):
         print("api-credit: warning: non-zero pre-anchor spend ($%s on %s) is a local ledger estimate; "
               "provider balances will stay marked 'est' until re-anchored on a UTC day with $0 prior spend"
               % (money(pre), t.strftime("%Y-%m-%d")), file=sys.stderr)
@@ -1754,11 +1839,17 @@ def current_balance(warn=False, month=False):
     ledger = need_ledger()
     entries, _ = read_ledger(ledger)
     grants_cfg, now = load_grants(), utcnow()
+    cover_start = None
+    if month:
+        end = day_start(now)
+        m_start = end.replace(day=1)
+        if m_start < end:
+            cover_start = m_start
     anc = governing_anchor(ledger, now, warn)
     if anc is not None:
-        b = anchored_balance(entries, grants_cfg, now, anc)
+        b = anchored_balance(entries, grants_cfg, now, anc, cover_start=cover_start)
     else:
-        b = with_provider(balance(entries, grants_cfg, now), entries, grants_cfg, now)
+        b = with_provider(balance(entries, grants_cfg, now), entries, grants_cfg, now, cover_start=cover_start)
     return with_month(b, entries, now) if month else b
 
 
