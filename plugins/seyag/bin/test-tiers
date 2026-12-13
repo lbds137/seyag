@@ -27,7 +27,7 @@ Knobs (read after config.toml is loaded; flags override them):
   SYG_TEST_TIERS_LIST          Tier list in report-column order, whitespace- or comma-separated (--tiers
                                overrides). Default: unit component integration contract e2e.
   SYG_TEST_TIERS_PACKAGE_DIRS  Repo-relative directories whose immediate children are packages. Unset = none.
-Config errors (a bad tier name, a bad or duplicate map entry, an unknown tier) exit 2 on every subcommand.
+Config errors (a bad tier name; and on classify/report, a bad or duplicate map entry or unknown tier) exit 2.
 """
 import os
 import re
@@ -266,10 +266,10 @@ def main(argv):
         stream.reconfigure(errors="surrogateescape")
     command, opts, positional = parse_args(argv)
     tiers = load_tiers(opts["--tiers"] if "--tiers" in opts else os.environ.get("SYG_TEST_TIERS_LIST", DEFAULT_TIERS))
-    map_text = opts["--map"] if "--map" in opts else os.environ.get("SYG_TEST_TIERS_MAP", "")
-    suffixes = load_map(map_text, tiers) if map_text.strip() else None
     if command == "check":
         return check_doc(opts["--doc"], tiers)
+    map_text = opts["--map"] if "--map" in opts else os.environ.get("SYG_TEST_TIERS_MAP", "")
+    suffixes = load_map(map_text, tiers) if map_text.strip() else None
     if suffixes is None:
         print(NOT_CONFIGURED, file=sys.stderr)
         return 0

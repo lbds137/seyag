@@ -181,6 +181,11 @@ printf '%s\n' '<!-- test-tiers:start -->' '| H |' '|---' '| Unit' '<!-- test-tie
   && ok "check: bare rows parse; a separator without a trailing pipe is recognised" \
   || bad "check bare rows (rc $r7l: $(cat "$t/o7l"))"
 
+SYG_TEST_TIERS_MAP='.t=smoke' "$TT" check --doc d5.md >"$t/o7c2" 2>"$t/e7c2"; r7c2=$?
+[ "$r7c2" = 0 ] && grep -qxF 'test-tiers: check: d5.md: in sync (5 tiers)' "$t/o7c2" && [ ! -s "$t/e7c2" ] \
+  && ok "check: an unrelated SYG_TEST_TIERS_MAP does not break check" \
+  || bad "check with unrelated SYG_TEST_TIERS_MAP (rc $r7c2: $(cat "$t/e7c2"))"
+
 # 7d. output encoding: a non-UTF-8 argv byte is written back out as the same byte
 "$TT" classify --map '.t=unit' $'\xff.t' >"$t/o7m" 2>"$t/e7m"; r7m=$?
 printf 'unit\t\xff.t\n' >"$t/exp7m"
