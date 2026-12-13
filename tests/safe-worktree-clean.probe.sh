@@ -1240,4 +1240,56 @@ python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["base"]=="origin/m
 
 }
 phase_15
+phase_16() {
+# --- #711 low 2: malformed ls-files -v -s output falls back to ls-files -v -z + ls-files -u ---
+mk_repo lsvs_malformed
+LVM="$T/lsvs_malformed"
+LVMW="$LVM/.claude/worktrees"
+add_tree lsvs_malformed unm && [ -d "$LVMW/unm" ] || bad "phase_16 setup: add_tree unm"
+b1_16=$(printf 'base\n' | git -C "$LVMW/unm" hash-object -w --stdin)
+b2_16=$(printf 'ours\n' | git -C "$LVMW/unm" hash-object -w --stdin)
+b3_16=$(printf 'theirs\n' | git -C "$LVMW/unm" hash-object -w --stdin)
+[ -n "$b1_16" ] && [ -n "$b2_16" ] && [ -n "$b3_16" ] || bad "phase_16 setup: hash-object stage blobs"
+printf '100644 %s 1\ta.txt\n100644 %s 2\ta.txt\n100644 %s 3\ta.txt\n' "$b1_16" "$b2_16" "$b3_16" \
+  | git -C "$LVMW/unm" update-index --index-info || bad "phase_16 setup: update-index"
+[ "$(git -C "$LVMW/unm" ls-files -u | wc -l)" -eq 3 ] \
+  && [ ! -e "$(git -C "$LVMW/unm" rev-parse --git-path MERGE_HEAD)" ] \
+  || bad "phase_16 setup: unmerged index without MERGE_HEAD"
+_real_git=${REAL_GIT:-$(command -v git)}
+mkdir -p "$T/gitstub-lsvs-malformed"
+cat > "$T/gitstub-lsvs-malformed/git" <<STUB
+#!/usr/bin/env bash
+has_ls=0 has_v=0 has_s=0 has_z=0
+for a in "\$@"; do
+  case "\$a" in
+    ls-files) has_ls=1 ;;
+    -v) has_v=1 ;;
+    -s) has_s=1 ;;
+    -z) has_z=1 ;;
+  esac
+done
+if [ "\$has_ls" -eq 1 ] && [ "\$has_v" -eq 1 ] && [ "\$has_s" -eq 1 ] && [ "\$has_z" -eq 1 ]; then
+  echo intercepted >> "$T/lsvs-malformed-hit.txt"
+  printf 'MALFORMED\0'
+  exit 0
+fi
+exec "$_real_git" "\$@"
+STUB
+chmod +x "$T/gitstub-lsvs-malformed/git"
+: > "$T/lsvs-malformed-hit.txt"
+J_LVM=$(PATH="$T/gitstub-lsvs-malformed:$PATH" "$TOOL" --repo "$LVM" --json); rc_lvm=$?
+if [ "$rc_lvm" -eq 0 ] \
+  && [ -s "$T/lsvs-malformed-hit.txt" ] \
+  && python3 -c '
+import json, sys
+w = [t for t in json.loads(sys.argv[1])["worktrees"] if t["path"].endswith("/unm")]
+assert len(w) == 1 and w[0]["verdict"] == "HOLD" and w[0]["approvable"] is False, w
+' "$J_LVM"; then
+  ok "batched ls-files -v -s malformed output falls back to ls-files -v -z and ls-files -u (unmerged index not approvable)"
+else
+  bad "batched ls-files -v -s malformed output fallback (rc=$rc_lvm, hit=$(wc -l < "$T/lsvs-malformed-hit.txt"))"; printf '%s\n' "$J_LVM"
+fi
+
+}
+phase_16
 exit $fail
