@@ -241,6 +241,14 @@ def frontmatter_role_info(fm_lines):
             return None, None, ""
     return None, None, ""
 PYEOF
+# Shared (added|due) tag finders: a parenthetical is a tag only when whitespace then a digit follows
+# the word (prose like "(due diligence)" is not). --lint and --need both read these, so they
+# cannot drift (#701 carried low 3, regex half).
+IFS= read -r -d '' ROLE_TAG_PY <<'PYEOF' || true
+import re as _tag_re
+TAG_ADDED_FIND_RE = _tag_re.compile(r"\(added\s+\d[^)]*\)", _tag_re.IGNORECASE)
+TAG_DUE_FIND_RE = _tag_re.compile(r"\(due\s+\d[^)]*\)", _tag_re.IGNORECASE)
+PYEOF
 field() {
     awk -v k="$2" "$FIELD_AWK_LIB"'
         { sub(/\r$/, "") } NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { exit }
@@ -765,9 +773,10 @@ PYEOF
             esac
         done
         [ "$has_lint_file" -eq 1 ] || need_role_dir
+        { printf '%s\n' "$ROLE_TAG_PY"; cat <<'PYEOF'; } | \
         CR_ROLES_DIR=$ROLES CR_LINT_FILE=$lint_file \
         CR_NEEDS_SEC=$NEEDS_SEC CR_INPERSON_SEC=$INPERSON_SEC \
-        python3 -I -B - <<'PYEOF'
+        python3 -I -B -
 import datetime, os, re, sys
 
 roles_dir = os.environ["CR_ROLES_DIR"]
@@ -876,8 +885,8 @@ def lint_one(fpath, raw=None):
             continue
 
         body = line[2:]
-        added_ms = list(re.finditer(r"\(added\b[^)]*\)", body, re.IGNORECASE))
-        due_ms = list(re.finditer(r"\(due\b[^)]*\)", body, re.IGNORECASE))
+        added_ms = list(TAG_ADDED_FIND_RE.finditer(body))
+        due_ms = list(TAG_DUE_FIND_RE.finditer(body))
 
         if len(added_ms) > 1:
             violations.append((lineno, cur_sec, "duplicate (added ...) tag"))
@@ -1131,7 +1140,7 @@ PYEOF
             esac
         done
         head=$(head_text "$file"; printf x); head=${head%x}
-        { printf '%s\n' "$ROLE_FM_PY"; cat <<'PYEOF'; } | \
+        { printf '%s\n' "$ROLE_FM_PY"; printf '%s\n' "$ROLE_TAG_PY"; cat <<'PYEOF'; } | \
         CR_HANDOFF="$handoff" CR_HAS_NEED="$has_need" CR_NEED="$need_text" \
         CR_HAS_DECK="$has_deck" CR_HAS_DUE="$has_due" CR_DUE="$due_date" \
         CR_HAS_NEED_DONE="$has_need_done" CR_NEED_DONE="$need_done_match" \
@@ -1174,8 +1183,8 @@ if has_need:
         need_text = need_text[2:]
     if not need_text.strip():
         die2("claude-role --need: TEXT must not be empty")
-    added_ms = list(re.finditer(r"\(added\b[^)]*\)", need_text, re.IGNORECASE))
-    due_ms = list(re.finditer(r"\(due\b[^)]*\)", need_text, re.IGNORECASE))
+    added_ms = list(TAG_ADDED_FIND_RE.finditer(need_text))
+    due_ms = list(TAG_DUE_FIND_RE.finditer(need_text))
     if len(added_ms) > 1:
         die2("claude-role --need: TEXT contains duplicate (added ...) tags")
     if len(due_ms) > 1:

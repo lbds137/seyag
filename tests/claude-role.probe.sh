@@ -1825,6 +1825,7 @@ check_need_refuse "duplicate (added ...) tags" --need "Ask (added 2026-10-01) (a
 check_need_refuse "duplicate (due ...) tags" --need "Ask (due 2026-11-01) (due 2026-11-02)"
 check_need_refuse "inline (due ...) combined with --due" --need "Ask (due 2026-11-01)" --due 2026-11-05
 check_need_refuse "short MM-DD (added 12-05) tag" --need "Ask (added 12-05)"
+check_need_refuse "short (due 12-05) tag" --need "Ask (due 12-05)"
 check_need_refuse "non-calendar (added 2026-02-29) tag" --need "Ask (added 2026-02-29)"
 check_need_refuse "malformed (due 2026-1-3) tag" --need "Ask (due 2026-1-3)"
 check_need_refuse "trailing text after (added YYYY-MM-DD)" --need "Ask (added 2026-10-01) extra note"
@@ -1833,6 +1834,25 @@ check_need_refuse "placeholder text (none)" --need "(none)"
 check_need_refuse "missing description before em-dash" --need "— unblocks deploy"
 check_need_refuse "trailing em-dash with empty unblocks" --need "Do task —"
 check_need_refuse "embedded Unicode line separator" --need "$(printf 'line1\342\200\250line2')"
+# TASK-415: a parenthetical is a tag only when whitespace then a digit follows the word; prose like
+# "(due diligence)" or "(added context)" is accepted as description text. Operates on a copy.
+check_need_accept() {
+    local label=$1; shift
+    local want="" prev="" a rc
+    for a in "$@"; do
+        [ "$prev" = --need ] && want=$a
+        prev=$a
+    done
+    cp "$t413/valid.md" "$t413/accept.md"
+    "$CR" "$@" --file "$t413/accept.md" >/dev/null 2>&1; rc=$?
+    if [ "$rc" = 0 ] && grep -qF -- "$want" "$t413/accept.md" && ! cmp -s "$t413/valid.md" "$t413/accept.md"; then
+        ok "--need accepts $label as prose (exit 0)"
+    else
+        bad "--need accepts $label: expected rc=0 & bullet added, got rc=$rc"
+    fi
+}
+check_need_accept "(due diligence) prose" --need "Finish vendor review (due diligence) — unblocks contract"
+check_need_accept "(added context) prose" --need "Read the brief (added context) — unblocks review"
 
 # 15.2 --lint [--file F]: clean file passes; violating file reports each violation class with file:line and exits 1.
 lint_ok=$("$CR" --lint --file "$t413/valid.md" 2>&1); rc=$?
@@ -1915,6 +1935,21 @@ lint_cust=$(SYG_NEEDS_OWNER_SECTION="Needs Review" SYG_IN_PERSON_SECTION="At Des
 [ "$rc" = 1 ] && grep -qF "$t413/custom.md:7:" <<< "$lint_cust" \
   && ok "--lint respects SYG_NEEDS_OWNER_SECTION and SYG_IN_PERSON_SECTION" \
   || bad "--lint custom sections: rc=$rc $lint_cust"
+# TASK-415: --lint reads the same tag finders as --need, so prose parentheticals in a dated bullet pass.
+cat > "$t413/prose.md" <<'EOF'
+---
+role: "Lint Prose"
+syg_role: true
+status: "ok"
+---
+
+## Needs Owner
+- Finish vendor review (due diligence) — unblocks contract (added 2026-12-10)
+EOF
+lint_prose=$("$CR" --lint --file "$t413/prose.md" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qF 'claude-role --lint: ok' <<< "$lint_prose" \
+  && ok "--lint accepts (due diligence) prose in a dated bullet" \
+  || bad "--lint prose: rc=$rc out=$lint_prose"
 
 # --lint bad args exit 2; missing --file exits 1; --help documents --lint.
 for bad_l in "--lint --bogus" "--lint --file" "--lint --file $t413/valid.md --file $t413/valid.md"; do
