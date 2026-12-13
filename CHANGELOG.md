@@ -22,7 +22,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **change-class:** git runs under `LC_ALL=C` so stderr classification is locale-proof
 - **gemma unit carries:** change-class `cat-file` failure exits 5 (#499); `proc_cwds` missing-sentinel message (#607); keep-warn at startup (#683); `seyag-git-hooks` status labels and unreadable-terms fallback (#323); usage-sweep tolerates malformed token counts (#529); merge-base with no common ancestor (#689); `SYG_TEST_TIERS_MAP` no longer read unused (#487); `GIT_*` env stripped in `local_branch_exists` (#609); `tail_command_argvs` refuses comments and substitutions (#567)
 - **zai-usage:** an mkstemp leak is fixed (TASK-408)
-- **api-credit:** warns on pre-anchor spend and marks the provider balance as an estimate (TASK-392)
+- **api-credit:** `calibrate` warns on stderr when it records non-zero `pre_anchor_day_usd`, and anchored provider balances are marked `est` (`provider_anchor_pre`) until re-anchored on a UTC day with $0 prior spend (TASK-392) (#718)
 - **price-table:** OR rows re-synced to the 2026-12-12 feed (TASK-320)
 
 ### Improvements
