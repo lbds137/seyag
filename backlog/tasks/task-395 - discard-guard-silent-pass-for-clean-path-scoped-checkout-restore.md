@@ -5,6 +5,7 @@ status: In Progress
 assignee:
   - seyag
 created_date: '2026-12-10T00:00:00Z'
+updated_date: '2026-12-13T05:48:25Z'
 labels:
   - discard-guard
 dependencies: []
@@ -30,6 +31,8 @@ Second live sample 12-10 15:04 (Machloket Server, relayed by Deck): the same ste
 Tests, both directions: a clean path passes; a dirty, staged or untracked path still gates; a directory pathspec containing one dirty file gates.
 
 Keep the PR body generic (public repo).
+
+Progress (2026-12-12): Unit 1 (`t395u1`, `10bc5f85`) and follow-up review-lows fold (`tdiscardlows`, `72bef702`) are implemented locally and queued for rebase, full-suite verification, and PR submission.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
