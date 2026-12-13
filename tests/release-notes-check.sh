@@ -27,6 +27,9 @@
 #                 parents diverge from REF == merge-base, the commit graph is
 #                 isomorphic to a CI stale-base merge ref, so local mirrored merges
 #                 pass the upstream tip as --base rather than the fork point.
+#                 Inside the merge-ref branch, multiple merge bases (criss-cross
+#                 history) or an unreadable plugin.json at HEAD^2 or the merge
+#                 base fails closed (exit 2).
 # Exempt paths, default (literal match): backlog/*, CHANGELOG.md, the plugin.json path.
 # Knobs:
 #   SYG_RELEASE_NOTES_EXEMPT_RE  ERE of exempt paths; when set it replaces the literal default.
