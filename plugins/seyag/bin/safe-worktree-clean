@@ -834,9 +834,11 @@ AGE_MIN=${SYG_WORKTREE_LOCK_AGE_MIN:-}
 # Owner keep list (SYG_WORKTREE_KEEP_FILE): see the header block. Parsed into parallel arrays
 # (resolved PATHs, reasons, optional review dates); the first entry with a resolved path wins.
 # Any parse problem puts KEEP_OK=false with a problem message in KEEP_ERR: the dry run prints
-# it as a warning and judges nothing by keep, and the apply-time re-check below the judge loop
-# fails every apply mode closed. All date work runs under LC_ALL=C (TASK-374).
-KEEP_FILE="" KEEP_OK=true KEEP_ERR=""
+# it as a warning and judges nothing by keep; apply modes print it at startup too (so an early
+# apply exit still names it; KEEP_ERR_SHOWN records the text printed), and the apply-time
+# re-check below the judge loop fails every apply mode closed. All date work runs under LC_ALL=C
+# (TASK-374).
+KEEP_FILE="" KEEP_OK=true KEEP_ERR="" KEEP_ERR_SHOWN=""
 KEEP_RES=() KEEP_REASON=() KEEP_REVIEW=()
 keep_load() {
   KEEP_FILE="" KEEP_OK=true KEEP_ERR=""
@@ -885,8 +887,16 @@ keep_load() {
   done <"$KEEP_FILE"
 }
 keep_load
-if ! $KEEP_OK && ! $APPLY && ! $LOCKS_APPLY; then
-  echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR; the keep list is ignored this run" >&2
+# A broken keep file is named at startup in every mode. The dry run says the list is ignored this
+# run; apply modes fail closed (exit 2), and the line says so without the clause. Apply modes
+# that exit early (before the apply-time re-check) still name the file this way.
+if ! $KEEP_OK; then
+  if $APPLY || $LOCKS_APPLY; then
+    echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR" >&2
+    KEEP_ERR_SHOWN=$KEEP_ERR
+  else
+    echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR; the keep list is ignored this run" >&2
+  fi
 fi
 # True when the optional YYYY-MM-DD date $1 is set and sorts before today's (string compare;
 # both sides C-locale so the collation is the calendar order).
@@ -2295,7 +2305,11 @@ EOF
 if $APPLY || $LOCKS_APPLY; then
   keep_load
   if ! $KEEP_OK; then
-    echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR" >&2
+    # The startup check printed this same error already when it was broken at startup
+    # (KEEP_ERR_SHOWN), so it is not printed twice.
+    if [ "$KEEP_ERR" != "$KEEP_ERR_SHOWN" ]; then
+      echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR" >&2
+    fi
     exit 2
   fi
 fi
