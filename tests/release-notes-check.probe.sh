@@ -312,6 +312,35 @@ if grep -qF "; skipping" <<< "$OUT"; then
   bad "row 19d: mirrored merge (main into bumping branch) honors caller --base: legacy compare runs, audit passes: the merge-ref skip fired: $OUT"
 fi
 
+# Row 19e: already-merged --no-ff merge (HEAD^2 is an ancestor of HEAD^1): HEAD^1
+# bumped 0.1.0 -> 0.2.0 and merged SHA_B back with --no-ff, invoked with --base SHA_B.
+# Because HEAD^2 is an ancestor of HEAD^1, merge-base equals HEAD^2; routing to the
+# legacy compare instead of merge-ref ensures the bump in HEAD^1 is audited rather
+# than unconditionally skipped.
+mkfix r19e "$CL_ALL"; write_map "$T/r19e.map"
+git -C "$T/r19e" checkout -q -b side5 "$SHA_B"
+pjson "$T/r19e" 0.2.0
+cp "$CL_ALL" "$T/r19e/CHANGELOG.md"
+commit "$T/r19e" "release: version bump on branch before no-ff merge of ancestor"
+M19E=$(git -C "$T/r19e" commit-tree 'HEAD^{tree}' -p HEAD -p "$SHA_B" -m "merge: ancestor into bumping branch")
+git -C "$T/r19e" checkout -q --detach "$M19E"
+run_rn "$T/r19e" "$T/r19e.map" --base "$SHA_B"
+check "row 19e: no-ff merge of ancestor (HEAD^2 ancestor of HEAD^1) routes to legacy compare and audits" 0 "notes cite every PR"
+if grep -qF "; skipping" <<< "$OUT"; then
+  bad "row 19e: no-ff merge of ancestor falsely skipped: $OUT"
+fi
+
+# Row 19f: merge-ref die path (fail closed): on a true merge-ref shape where
+# plugin.json is unreadable (corrupt JSON) at HEAD^2, exit 2 naming the PR head sha.
+mkfix r19f "$CL_ALL"; write_map "$T/r19f.map"
+git -C "$T/r19f" checkout -q -b side6 "$SHA_B"
+printf '{bad json\n' > "$T/r19f/plugins/seyag/.claude-plugin/plugin.json"
+commit "$T/r19f" "fix: corrupt plugin.json on side branch"; SHA_BAD=$(git -C "$T/r19f" rev-parse HEAD)
+git -C "$T/r19f" checkout -q --detach "$SHA_V"
+git -C "$T/r19f" merge -q --no-ff --no-edit -X ours side6
+run_rn "$T/r19f" "$T/r19f.map" --base "$SHA_B"
+check "row 19f: merge-ref with unreadable plugin.json at HEAD^2 exits 2 naming PR head" 2 "cannot read version from PR head $SHA_BAD"
+
 # Row 18: an empty first PR lookup is retried, so a lagging association still passes;
 # with SYG_RELEASE_NOTES_RETRIES=0 the same empty lookup is not retried and fails.
 mkfix r18 "$CL_ALL"; write_map "$T/r18.map" LAG:11
