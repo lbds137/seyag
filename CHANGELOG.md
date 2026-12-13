@@ -32,6 +32,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Chores
 - **backlog:** TASK-398 closed (PR #714); TASK-419 filed for configurable agent worktree roots; TASK-344 returned to To Do
+- **release batch:** merged PRs of this batch cited by number; their changes are described above (#683, #684, #688, #689, #690, #691, #692, #693, #694, #695, #697, #698, #699, #700, #701, #702, #703, #704, #705, #706, #707, #708, #709, #710, #711, #712, #713, #714, #719)
 
 ### Tests
 - **release-notes-check:** octopus and criss-cross merge-ref rows pinned; exit-2 paths documented (#687 r4)
