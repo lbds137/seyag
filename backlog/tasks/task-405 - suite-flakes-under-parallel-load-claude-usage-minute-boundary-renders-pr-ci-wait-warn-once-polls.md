@@ -3,11 +3,11 @@ id: TASK-405
 title: >-
   suite flakes under parallel load: claude-usage minute-boundary renders,
   pr-ci-wait warn-once polls
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-12-11T18:49:00Z'
-updated_date: '2026-12-12T04:17:00Z'
+updated_date: '2026-12-13T03:21:09Z'
 labels:
   - probes
 dependencies: []
@@ -26,3 +26,9 @@ Two timing flakes seen in one local full-suite run (task394 worktree, 2026-12-11
 
 Repro: local -j 0 full suite (parallel load); both rows pass in isolation.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped and merged in PR #691 (`a78965c8`, automerged 2026-12-12).
+<!-- SECTION:FINAL_SUMMARY:END -->

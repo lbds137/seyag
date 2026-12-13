@@ -1,10 +1,11 @@
 ---
 id: TASK-388
 title: 'claude-role: read verbs print a stderr hint for files skipped without the syg_role marker'
-status: In Progress
+status: Done
 assignee:
-  - seyag
+  - seyag-b
 created_date: '2026-12-09T04:39:00Z'
+updated_date: '2026-12-13T03:21:09Z'
 labels:
   - bin
 dependencies: []
@@ -22,6 +23,12 @@ Requested by a consumer session on 2026-12-08.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each read verb prints exactly one stderr hint with the skipped count when at least one non-archive `.md` in the role dir lacks the marker; it prints nothing when none are skipped
-- [ ] #2 Stdout and exit codes are unchanged; probe rows pin the hint, its absence, and archive copies not counted
+- [x] #1 Each read verb prints exactly one stderr hint with the skipped count when at least one non-archive `.md` in the role dir lacks the marker; it prints nothing when none are skipped
+- [x] #2 Stdout and exit codes are unchanged; probe rows pin the hint, its absence, and archive copies not counted
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped and merged in PR #693 (`a408abed`, automerged 2026-12-13).
+<!-- SECTION:FINAL_SUMMARY:END -->

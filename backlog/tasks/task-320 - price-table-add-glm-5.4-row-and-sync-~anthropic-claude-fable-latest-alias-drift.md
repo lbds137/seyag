@@ -3,11 +3,11 @@ id: TASK-320
 title: >-
   price-table: add glm-5.4 row and sync ~anthropic/claude-fable-latest alias
   drift
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2026-12-01T22:24:00Z'
-updated_date: '2026-12-12T06:07:00Z'
+updated_date: '2026-12-13T03:21:09Z'
 labels:
   - bin
   - price-table
@@ -30,3 +30,9 @@ Part (1) lands in the glm-5.4 rows PR (2026-12-10): glm-5.4[1m] + glm-5.4 z.ai-d
 
 Stale In Progress claim (empty assignee, idle since the 2026-12-10 part-1 commit) released back to To Do 2026-12-11; re-claimed and part (2) implemented+verified 2026-12-12: the full 2026-12-12 OR drift report applied (11 rows, incl. the four refreshed prompt-rate-assumption cacheWrites), plus carried lows #525(3) (fable-5-2 list-price confirmation comment) and #525(4) (bare-dotted claude-x.y covered() pin). Commit `878eeabe` on `worktree-agent-b-task320`, driver-verified (probe 48 ok ×2, canaries CAUGHT, scope-drift/shellcheck/parity clean); push parked for the 2026-12-13 stamp-wall batch — PR opens then and closes this task.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Part 2 (11 drifted OpenRouter rows re-synced to 2026-12-12 feed + #525 items 3–4) shipped and merged in PR #695 (`1eb870f1`, automerged 2026-12-13). Post-merge owner sudo `price-table --apply` tracked in `## Needs`.
+<!-- SECTION:FINAL_SUMMARY:END -->

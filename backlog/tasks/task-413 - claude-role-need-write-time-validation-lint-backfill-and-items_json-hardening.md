@@ -3,9 +3,11 @@ id: TASK-413
 title: >-
   claude-role: --need write-time validation, --lint format check, and
   items_json parser hardening
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag-b
 created_date: '2026-12-13T01:38:00Z'
+updated_date: '2026-12-13T03:21:09Z'
 labels:
   - bin
   - claude-role
