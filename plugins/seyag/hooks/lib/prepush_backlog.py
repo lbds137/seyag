@@ -175,6 +175,12 @@ def _extract_backlog_tree(commit, dest_dir):
             continue
         # Safely skip symlinks (120000), gitlinks (160000), and non-blob entries.
         if mode not in REGULAR_MODES or obj_type != "blob":
+            if rel_path == "backlog/config.yml":
+                print(
+                    f"seyag pre-push: note: skipping backlog-lint for {commit[:12]} "
+                    f"(backlog/config.yml is not a regular file, mode {mode}).",
+                    file=sys.stderr,
+                )
             continue
         if not _safe_rel_path(rel_path):
             raise BacklogCheckError(f"git ls-tree: unsafe path {rel_path!r} in {commit[:12]}")

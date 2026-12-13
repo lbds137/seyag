@@ -927,6 +927,19 @@ git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
   && grep -qF "task-9 - Valid.md" "$TMP/out" && grep -qF "task-9 - Dup.md" "$TMP/out" \
   && ok "backlog-lint: real duplicate alongside symlink is still refused" \
   || bad "backlog-lint symlink dup: rc=$rc $(cat "$TMP/out")"
+# B9b: symlinked backlog/config.yml is skipped with a diagnostic note on stderr.
+fresh private
+mkdir -p "$R/backlog/tasks"
+printf 'project_name: probe\ndefault_status: To Do\n' >"$R/other.yml"
+ln -s "../other.yml" "$R/backlog/config.yml"
+write_task "$R" "task-9b - Dup A.md" "TASK-9" "To Do" "medium"
+write_task "$R" "task-9b - Dup B.md" "TASK-9" "To Do" "low"
+git -C "$R" add other.yml backlog && git -C "$R" commit -q -m "symlinked backlog config"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && grep -qF "skipping backlog-lint" "$TMP/out" \
+  && grep -qF "backlog/config.yml is not a regular file" "$TMP/out" \
+  && ok "backlog-lint: symlinked backlog/config.yml is skipped with a stderr note" \
+  || bad "backlog-lint symlink config: $(cat "$TMP/out")"
 
 # B10: SYG_BACKLOG_PRIORITY_STATUSES from .claude/seyag.toml propagates into
 # backlog-lint during pre-push, causing a Review task with no priority to block.
