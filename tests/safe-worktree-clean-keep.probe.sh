@@ -175,8 +175,6 @@ if grep -qF "the keep list is ignored this run" "$T/k5.err" \
   && ! grep -qF "the keep list is ignored this run" <<<"$err_k5c" \
   && ! grep -qF "the keep list is ignored this run" <<<"$err_k5d"; then
   ok "keep - apply modes omit ignored-this-run warning on broken keep file"
-  # red row: the runner matches it whole-line, so emit it bare as well
-  printf '%s\n' "keep - apply modes omit ignored-this-run warning on broken keep file"
 else
   bad "K5 apply stderr leaked ignored-this-run warning (dry=$(grep -cF 'the keep list is ignored this run' "$T/k5.err"), a=$(grep -cF 'the keep list is ignored this run' <<<"$err_k5a"), b=$(grep -cF 'the keep list is ignored this run' <<<"$err_k5b"), c=$(grep -cF 'the keep list is ignored this run' <<<"$err_k5c"), d=$(grep -cF 'the keep list is ignored this run' <<<"$err_k5d"))"
 fi
