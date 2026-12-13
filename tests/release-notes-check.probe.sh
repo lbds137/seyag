@@ -341,6 +341,44 @@ git -C "$T/r19f" merge -q --no-ff --no-edit -X ours side6
 run_rn "$T/r19f" "$T/r19f.map" --base "$SHA_B"
 check "row 19f: merge-ref with unreadable plugin.json at HEAD^2 exits 2 naming PR head" 2 "cannot read version from PR head $SHA_BAD"
 
+# Row 19g: octopus merge (3 parents) falls back to the legacy compare instead of
+# skipping via HEAD^2: HEAD^1 is the bumped 0.2.0 tip, HEAD^2 and HEAD^3 are
+# unbumped 0.1.0 branches off SHA_B, and --base is SHA_B.
+mkfix r19g "$CL_ALL"; write_map "$T/r19g.map"
+git -C "$T/r19g" checkout -q -b side7a "$SHA_B"
+printf 'a\n' > "$T/r19g/backlog/s7a.md"; commit "$T/r19g" "backlog: side 7a"
+SHA_S7A=$(git -C "$T/r19g" rev-parse HEAD)
+git -C "$T/r19g" checkout -q -b side7b "$SHA_B"
+printf 'b\n' > "$T/r19g/backlog/s7b.md"; commit "$T/r19g" "backlog: side 7b"
+SHA_S7B=$(git -C "$T/r19g" rev-parse HEAD)
+M19G=$(git -C "$T/r19g" commit-tree "$SHA_V^{tree}" -p "$SHA_V" -p "$SHA_S7A" -p "$SHA_S7B" -m "merge: octopus")
+git -C "$T/r19g" checkout -q --detach "$M19G"
+run_rn "$T/r19g" "$T/r19g.map" --base "$SHA_B"
+check "row 19g: octopus merge (HEAD^3 present) routes to legacy compare and audits" 0 "notes cite every PR"
+if grep -qF "; skipping" <<< "$OUT"; then
+  bad "row 19g: octopus merge falsely skipped: $OUT"
+fi
+
+# Row 19h: criss-cross history yields >1 merge base between HEAD^1 and HEAD^2;
+# the merge-ref branch fails closed (exit 2) naming the ambiguity.
+mkfix r19h "$CL_ALL"; write_map "$T/r19h.map"
+git -C "$T/r19h" checkout -q -b side8a "$SHA_V"
+printf 'c1\n' > "$T/r19h/backlog/c1.md"; commit "$T/r19h" "backlog: c1"
+SHA_C1=$(git -C "$T/r19h" rev-parse HEAD)
+git -C "$T/r19h" checkout -q -b side8b "$SHA_V"
+printf 'c2\n' > "$T/r19h/backlog/c2.md"; commit "$T/r19h" "backlog: c2"
+SHA_C2=$(git -C "$T/r19h" rev-parse HEAD)
+git -C "$T/r19h" checkout -q side8a
+git -C "$T/r19h" merge -q --no-ff --no-edit "$SHA_C2"
+SHA_M1=$(git -C "$T/r19h" rev-parse HEAD)
+git -C "$T/r19h" checkout -q side8b
+git -C "$T/r19h" merge -q --no-ff --no-edit "$SHA_C1"
+SHA_M2=$(git -C "$T/r19h" rev-parse HEAD)
+M19H=$(git -C "$T/r19h" commit-tree "$SHA_M1^{tree}" -p "$SHA_M1" -p "$SHA_M2" -m "merge: criss-cross")
+git -C "$T/r19h" checkout -q --detach "$M19H"
+run_rn "$T/r19h" "$T/r19h.map" --base "$SHA_B"
+check "row 19h: criss-cross merge with multiple merge bases exits 2" 2 "multiple merge bases between HEAD^1 and HEAD^2"
+
 # Row 18: an empty first PR lookup is retried, so a lagging association still passes;
 # with SYG_RELEASE_NOTES_RETRIES=0 the same empty lookup is not retried and fails.
 mkfix r18 "$CL_ALL"; write_map "$T/r18.map" LAG:11
