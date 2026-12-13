@@ -96,7 +96,6 @@ chmod +x "$T/stubs/pymisaligned/python3" "$T/stubs/pyexit7/python3"
 mkcase r9d; PATH=$T/stubs/pymisaligned:$PATH dry
 [ "$RC" = 1 ] && grep -qF "cannot scan /proc (no exit status)" <<<"$OUT" \
   && ok "a /proc scan with misaligned output reports no exit status" \
-  && echo "a /proc scan with misaligned output reports no exit status" \
   || bad "misaligned proc scan (rc $RC): $OUT"
 mkcase r9e; PATH=$T/stubs/pyexit7:$PATH dry
 refused "a /proc scan whose python exits 7" "cannot scan /proc (exit 7)"
