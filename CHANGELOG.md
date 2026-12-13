@@ -2,6 +2,26 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.323 - 2026-12-13
+
+### Features
+- **safe-worktree-clean:** `SYG_WORKTREE_ROOTS` (user-only knob): colon-separated extra agent worktree roots — absolute, `~/`-relative or repo-relative, `{repo}` expands to the repo basename, a single-segment `*` wildcard — judged through one `in_agent_root` predicate (TASK-419) (#720)
+
+### Bug Fixes
+- **safe-worktree-clean:** the #711 carried lows: batched `realpath -z` count guards, the `_r_porc` per-tree reset, and a malformed `ls-files` fallback probe row (#720)
+- **api-credit:** the `calibrate` pre-anchor warning and the `provider_anchor_pre`/`est` flag use cent materiality (`money(pre) != "0.00"`), so sub-cent pre-anchor spend no longer prints `$0.00` or keeps `est` set (#722)
+
+### Improvements
+- **api-credit:** a fresh covering live-cache window is reused across `balance` and `balance --month`, so a cold cache runs the admin key command once and fetches `cost_report` once instead of twice (#722)
+
+### Chores
+- **backlog:** TASK-404 capability table (AC#1/#3/#4); TASK-420..425 filed; TASK-287 closed; TASK-419's Lane B half recorded as shipped (the task stays In Progress)
+- **readme:** the `safe-worktree-clean` row names `SYG_WORKTREE_ROOTS` (#723)
+
+### Tests
+- **safe-worktree-clean:** probe fixtures built from a templated `mk_repo` with cached `jq` JSON helpers (TASK-287) (#721)
+- **api-credit:** covering-window, single-fetch `--month` and cent-materiality rows, including the `day > as_of` boundary (#722)
+
 ## 0.3.322 - 2026-12-13
 
 ### Features
