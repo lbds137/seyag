@@ -10,8 +10,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOOL="$ROOT/plugins/seyag/bin/safe-worktree-clean"
 HOOKS="$ROOT/plugins/seyag/hooks"
 T=$(mktemp -d)
+TPL=$(mktemp -d)
 PIDS=()
-cleanup() { [ ${#PIDS[@]} -eq 0 ] || kill "${PIDS[@]}" 2>/dev/null; rm -rf "$T"; }
+cleanup() { [ ${#PIDS[@]} -eq 0 ] || kill "${PIDS[@]}" 2>/dev/null; rm -rf "$T" "$TPL"; }
 trap cleanup EXIT
 fail=0
 ok() { echo "ok:   $1"; }
@@ -26,47 +27,130 @@ export XDG_CONFIG_HOME="$T/xdg-config" HOME="$T/home" CLAUDE_PROJECT_DIR="$T/jud
 mkdir -p "$XDG_CONFIG_HOME" "$T/home"
 cd "$T" || exit 1
 
+_TPL_C1=""
 # A repo with origin/main = c2; c1 is its parent. c1: a.txt=v1. c2: a.txt=v2, b.txt=b.
 mk_repo() { # $1 name
-  local r="$T/$1"
-  git init -q --bare -b main "$T/$1-origin.git"
-  git clone -q "$T/$1-origin.git" "$r" 2>/dev/null
-  printf '*.log\n__pycache__/\n' > "$r/.gitignore"
-  echo v1 > "$r/a.txt"
-  git -C "$r" add . && git -C "$r" commit -qm first
-  echo v2 > "$r/a.txt"; echo b > "$r/b.txt"
-  git -C "$r" add . && git -C "$r" commit -qm second
-  git -C "$r" push -q origin main 2>/dev/null
-  git -C "$r" remote set-head origin main
-  echo .claude/ >> "$r/.git/info/exclude"
-  C1=$(git -C "$r" rev-parse HEAD~1)
+  if [ -z "$_TPL_C1" ]; then
+    local tr="$TPL/repo"
+    git init -q --bare -b main "$TPL/origin.git"
+    git clone -q "$TPL/origin.git" "$tr" 2>/dev/null
+    printf '*.log\n__pycache__/\n' > "$tr/.gitignore"
+    echo v1 > "$tr/a.txt"
+    git -C "$tr" add . && git -C "$tr" commit -qm first
+    echo v2 > "$tr/a.txt"; echo b > "$tr/b.txt"
+    git -C "$tr" add . && git -C "$tr" commit -qm second
+    git -C "$tr" push -q origin main 2>/dev/null
+    git -C "$tr" remote set-head origin main
+    echo .claude/ >> "$tr/.git/info/exclude"
+    _TPL_C1=$(git -C "$tr" rev-parse HEAD~1)
+  fi
+  local r="$T/$1" cfg
+  if [[ "$1" == */* ]]; then
+    mkdir -p "$(dirname "$r")"
+  fi
+  cp -a "$TPL/origin.git" "$T/$1-origin.git"
+  cp -a "$TPL/repo" "$r"
+  cfg=$(<"$r/.git/config")
+  printf '%s\n' "${cfg//"$TPL/origin.git"/"$T/$1-origin.git"}" > "$r/.git/config"
+  C1=$_TPL_C1
 }
 add_tree() { # $1 repo, $2 tree name, $3 start point (default origin/main), $4 branch (default worktree-agent-<name>)
   git -C "$T/$1" worktree add -q -b "${4:-worktree-agent-$2}" "$T/$1/.claude/worktrees/$2" "${3:-origin/main}" 2>/dev/null
 }
 dead_pid() { sleep 0 & local p=$!; wait "$p"; echo "$p"; }
+_SWC_CACHED_JSON_SET=0
+_SWC_CACHED_JSON=""
+_SWC_HOLD_PLAN=""
+_SWC_SWEEP_PLAN=""
+_SWC_PATHS=()
+_SWC_VERDICTS=()
+_SWC_DETAILS=()
+_SWC_APPROVABLE=()
+# Single-jq parse per distinct JSON string; NUL-delimited fields avoid subshell NUL stripping.
+_swc_load_json() { # $1 json
+  local json=$1
+  [ -n "$json" ] || return 1
+  if [ "$_SWC_CACHED_JSON_SET" -eq 1 ] && [ "$_SWC_CACHED_JSON" = "$json" ]; then
+    return 0
+  fi
+  _SWC_CACHED_JSON_SET=0
+  _SWC_CACHED_JSON=""
+  _SWC_HOLD_PLAN=""
+  _SWC_SWEEP_PLAN=""
+  _SWC_PATHS=()
+  _SWC_VERDICTS=()
+  _SWC_DETAILS=()
+  _SWC_APPROVABLE=()
+
+  local fd jq_pid ok_hdr=0 p v d a
+  exec {fd}< <(jq -j '
+    if type != "object" then error("not object") else
+      (.hold_plan // ""), "\u0000",
+      (.sweep_plan // ""), "\u0000",
+      (.worktrees[]? |
+        (.path // ""), "\u0000",
+        (if .verdict == "SAFE" then "SAFE" else "HOLD:" + ([.reasons[]?.code] | join(",")) end), "\u0000",
+        (.reasons[0].detail // ""), "\u0000",
+        (if .approvable == true then "True" elif .approvable == false then "False" else "None" end), "\u0000"
+      )
+    end
+  ' <<<"$json")
+  jq_pid=$!
+
+  if IFS= read -r -d '' -u "$fd" _SWC_HOLD_PLAN && IFS= read -r -d '' -u "$fd" _SWC_SWEEP_PLAN; then
+    ok_hdr=1
+    while IFS= read -r -d '' -u "$fd" p; do
+      IFS= read -r -d '' -u "$fd" v || { ok_hdr=0; break; }
+      IFS= read -r -d '' -u "$fd" d || { ok_hdr=0; break; }
+      IFS= read -r -d '' -u "$fd" a || { ok_hdr=0; break; }
+      _SWC_PATHS+=("$p")
+      _SWC_VERDICTS+=("$v")
+      _SWC_DETAILS+=("$d")
+      _SWC_APPROVABLE+=("$a")
+    done
+  fi
+  exec {fd}<&-
+  wait "$jq_pid" || return 1
+  [ "$ok_hdr" -eq 1 ] || return 1
+
+  _SWC_CACHED_JSON="$json"
+  _SWC_CACHED_JSON_SET=1
+}
+_swc_verdict_into() { # $1 out_var, $2 json, $3 tree name
+  local _out_var=$1 _suf="/$3" _acc="" _i
+  _swc_load_json "$2" || { printf -v "$_out_var" '%s' ""; return 1; }
+  for _i in "${!_SWC_PATHS[@]}"; do
+    if [[ "${_SWC_PATHS[$_i]}" == *"$_suf" ]]; then
+      if [ -n "$_acc" ]; then
+        _acc+=$'\n'"${_SWC_VERDICTS[$_i]}"
+      else
+        _acc="${_SWC_VERDICTS[$_i]}"
+      fi
+    fi
+  done
+  printf -v "$_out_var" '%s' "$_acc"
+}
 verdict() { # $1 json, $2 tree name -> "SAFE" or "HOLD:code,code"
-  python3 -c '
-import json, sys
-d = json.loads(sys.argv[1])
-for t in d["worktrees"]:
-    if t["path"].endswith("/" + sys.argv[2]):
-        print(t["verdict"] if t["verdict"] == "SAFE" else
-              "HOLD:" + ",".join(r["code"] for r in t["reasons"]))
-' "$1" "$2"
+  _swc_load_json "$1" || return 1
+  local suf="/$2" i
+  for i in "${!_SWC_PATHS[@]}"; do
+    if [[ "${_SWC_PATHS[$i]}" == *"$suf" ]]; then
+      printf '%s\n' "${_SWC_VERDICTS[$i]}"
+    fi
+  done
 }
 expect() { # $1 json, $2 tree, $3 want, $4 label
-  local got; got=$(verdict "$1" "$2")
+  local got; _swc_verdict_into got "$1" "$2" || true
   if [ "$got" = "$3" ]; then ok "$2: $3 ($4)"; else bad "$2: got '$got', want '$3' ($4)"; fi
 }
 reason_msg() { # $1 json, $2 tree name -> first reason detail
-  python3 -c '
-import json, sys
-d = json.loads(sys.argv[1])
-for t in d["worktrees"]:
-    if t["path"].endswith("/" + sys.argv[2]):
-        print(t["reasons"][0]["detail"] if t["reasons"] else "")
-' "$1" "$2"
+  _swc_load_json "$1" || return 1
+  local suf="/$2" i
+  for i in "${!_SWC_PATHS[@]}"; do
+    if [[ "${_SWC_PATHS[$i]}" == *"$suf" ]]; then
+      printf '%s\n' "${_SWC_DETAILS[$i]}"
+    fi
+  done
 }
 plant_repo() { # $1=dir $2=hook
   mkdir -p "$1/objects" "$1/refs/heads"
@@ -75,12 +159,16 @@ plant_repo() { # $1=dir $2=hook
   : > "$1/refs/heads/.keep"
   printf '[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = ..\n\tfsmonitor = %s\n' "$2" > "$1/config"
 }
-approvable_of() { # $1 json, $2 tree name -> "True" or "False"
-  python3 -c '
-import json, sys
-d = json.loads(sys.argv[1])
-for t in d["worktrees"]:
-    if t["path"].endswith("/" + sys.argv[2]):
-        print(t["approvable"])
-' "$1" "$2"
+approvable_of() { # $1 json, $2 tree name -> "True", "False", or "None"
+  _swc_load_json "$1" || return 1
+  local suf="/$2" i
+  for i in "${!_SWC_PATHS[@]}"; do
+    if [[ "${_SWC_PATHS[$i]}" == *"$suf" ]]; then
+      printf '%s\n' "${_SWC_APPROVABLE[$i]}"
+    fi
+  done
+}
+hold_plan_of() { # $1 json -> hold_plan string or empty
+  _swc_load_json "$1" || return 1
+  printf '%s\n' "$_SWC_HOLD_PLAN"
 }

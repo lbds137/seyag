@@ -13,34 +13,29 @@ REPO_TESTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$REPO_TESTS/safe-worktree-clean-fixture.sh" || { echo "FAIL: cannot source tests/safe-worktree-clean-fixture.sh"; exit 1; }
 
 kept_of() { # $1 json, $2 tree name -> True/False (False when the key is absent)
-  python3 -c '
-import json, sys
-d = json.loads(sys.argv[1])
-for t in d["worktrees"]:
-    if t["path"].endswith("/" + sys.argv[2]):
-        print("True" if t.get("kept") else "False")
-        break
-' "$1" "$2"
+  jq -r --arg suf "/$2" '
+    [ .worktrees[] | select(.path | endswith($suf)) | (if .kept then "True" else "False" end) ]
+    | if length > 0 then .[0] else empty end
+  ' <<<"$1"
 }
 keep_field_of() { # $1 json, $2 tree, $3 field (reason|review_by|review_due)
-  python3 -c '
-import json, sys
-d = json.loads(sys.argv[1])
-for t in d["worktrees"]:
-    if t["path"].endswith("/" + sys.argv[2]):
-        print(t.get(sys.argv[3]))
-        break
-' "$1" "$2" "$3"
+  jq -r --arg suf "/$2" --arg field "$3" '
+    [ .worktrees[] | select(.path | endswith($suf)) | .[$field]
+      | if . == true then "True"
+        elif . == false then "False"
+        elif . == null then "None"
+        elif type == "string" then .
+        else tostring
+        end
+    ]
+    | if length > 0 then .[0] else empty end
+  ' <<<"$1"
 }
 tree_verdict_of() { # $1 json, $2 tree name -> raw verdict string
-  python3 -c '
-import json, sys
-d = json.loads(sys.argv[1])
-for t in d["worktrees"]:
-    if t["path"].endswith("/" + sys.argv[2]):
-        print(t["verdict"])
-        break
-' "$1" "$2"
+  jq -r --arg suf "/$2" '
+    [ .worktrees[] | select(.path | endswith($suf)) | .verdict ]
+    | if length > 0 then .[0] else empty end
+  ' <<<"$1"
 }
 
 KF="$T/keep-list.txt"

@@ -10,44 +10,25 @@ REPO_TESTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=tests/safe-worktree-clean-fixture.sh
 . "$REPO_TESTS/safe-worktree-clean-fixture.sh" || { echo "FAIL: cannot source tests/safe-worktree-clean-fixture.sh"; exit 1; }
 
-approvable_of() { # $1 json, $2 tree name -> True/False
-  python3 -c '
-import json, sys
-d = json.loads(sys.argv[1])
-for t in d["worktrees"]:
-    if t["path"].endswith("/" + sys.argv[2]):
-        print("True" if t.get("approvable") else "False")
-        break
-' "$1" "$2"
-}
-
 has_tree() { # $1 json, $2 tree name -> 0 iff present
-  python3 -c '
-import json, sys
-d = json.loads(sys.argv[1])
-sys.exit(0 if any(t["path"].endswith("/" + sys.argv[2]) for t in d["worktrees"]) else 1)
-' "$1" "$2"
+  _swc_load_json "$1" || return 1
+  local suf="/$2" p
+  for p in "${_SWC_PATHS[@]}"; do
+    [[ "$p" == *"$suf" ]] && return 0
+  done
+  return 1
 }
 
 reason_detail_of() { # $1 json, $2 tree name, $3 code -> detail string
-  python3 -c '
-import json, sys
-d = json.loads(sys.argv[1])
-for t in d["worktrees"]:
-    if t["path"].endswith("/" + sys.argv[2]):
-        for r in t.get("reasons", []):
-            if r.get("code") == sys.argv[3]:
-                print(r.get("detail", ""))
-                sys.exit(0)
-' "$1" "$2" "$3"
-}
-
-hold_plan_of() { # $1 json -> hold_plan string or empty
-  python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("hold_plan") or "")' "$1"
+  jq -r --arg suf "/$2" --arg code "$3" '
+    [ .worktrees[] | select(.path | endswith($suf)) | .reasons[]? | select(.code == $code) | (.detail // "") ]
+    | if length > 0 then .[0] else empty end
+  ' <<<"$1"
 }
 
 tree_count_of() { # $1 json -> count of worktrees
-  python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])["worktrees"]))' "$1"
+  _swc_load_json "$1" || return 1
+  printf '%s\n' "${#_SWC_PATHS[@]}"
 }
 
 phase_r1() {
