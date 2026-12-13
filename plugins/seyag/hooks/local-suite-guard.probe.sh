@@ -424,6 +424,21 @@ cfg_p_cloud="$fx/cfg-p-cloud"; mkdir -p "$cfg_p_cloud/.claude"
 printf 'syg_local_suite_mode = "cloud"\n' > "$cfg_p_cloud/.claude/seyag.toml"
 run_cfg 2 'project syg_local_suite_mode="cloud" overrides user "local"' \
   "$cfg_u_local" "$cfg_p_cloud" 'LOCAL SUITE GUARD'
+# 6) missing timeout binary on PATH fails closed to cloud with a note (does not run unbounded)
+no_to_bin="$fx/no-timeout-bin"; mkdir -p "$no_to_bin"
+for _t in bash jq python3 grep cat sed tr dirname; do
+  _p=$(command -v "$_t") && ln -sf "$_p" "$no_to_bin/$_t"
+done
+no_to_marker="$fx/no-to-marker"
+no_to_err=$(jq -nc --arg c 'tests/run' --arg d "$rep" '{tool_input: {command: $c}, cwd: $d}' \
+  | env -u SYG_LOCAL_SUITE_MODE SYG_LOCAL_SUITE_MODE_CMD="touch $no_to_marker; echo local" PATH="$no_to_bin" \
+    bash "$HOOK" 2>&1 >/dev/null)
+no_to_rc=$?
+if [ "$no_to_rc" = 2 ] && [ ! -e "$no_to_marker" ] && case "$no_to_err" in *"no timeout binary on PATH"*) true ;; *) false ;; esac; then
+  echo "ok   [2]: missing timeout binary fails closed with note and skips mode cmd"
+else
+  echo "FAIL [no-timeout rc=$no_to_rc]: $no_to_err"; fail=1
+fi
 # Fail-open: an empty command, garbage JSON, a relative cwd, an absolute but missing cwd.
 run 0 ''
 printf 'x{{ not json' | bash "$HOOK" >/dev/null 2>&1; [ "$?" = 0 ] \

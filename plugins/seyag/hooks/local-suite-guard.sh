@@ -584,34 +584,28 @@ if [ "$_mode_consult_cmd" = 1 ] && [ -n "${SYG_LOCAL_SUITE_MODE_CMD:-}" ]; then
       _mode_to=$_mode_to_n
     fi
   fi
-  _mode_used_to=0
   if command -v timeout >/dev/null 2>&1; then
-    _mode_used_to=1
     _mode_out=$(
       cd -- "$CWD" >/dev/null 2>&1 || true
       timeout -k 1 "$_mode_to" bash -c "$SYG_LOCAL_SUITE_MODE_CMD" _ "$CWD" </dev/null 2>/dev/null
     )
     _mode_rc=$?
+    if [ "$_mode_rc" -eq 0 ]; then
+      _syg_lsm_trim "$_mode_out"
+      case "$_mode_trim" in
+        local) exit 0 ;;
+        cloud) ;;
+        *)
+          _mode_note="Note: SYG_LOCAL_SUITE_MODE_CMD returned an unrecognized mode (expected 'local' or 'cloud'); enforcing cloud mode."
+          ;;
+      esac
+    elif [ "$_mode_rc" -eq 124 ] || [ "$_mode_rc" -eq 137 ]; then
+      _mode_note="Note: SYG_LOCAL_SUITE_MODE_CMD timed out after ${_mode_to}s; enforcing cloud mode."
+    else
+      _mode_note="Note: SYG_LOCAL_SUITE_MODE_CMD failed (exit ${_mode_rc}); enforcing cloud mode."
+    fi
   else
-    _mode_out=$(
-      cd -- "$CWD" >/dev/null 2>&1 || true
-      bash -c "$SYG_LOCAL_SUITE_MODE_CMD" _ "$CWD" </dev/null 2>/dev/null
-    )
-    _mode_rc=$?
-  fi
-  if [ "$_mode_rc" -eq 0 ]; then
-    _syg_lsm_trim "$_mode_out"
-    case "$_mode_trim" in
-      local) exit 0 ;;
-      cloud) ;;
-      *)
-        _mode_note="Note: SYG_LOCAL_SUITE_MODE_CMD returned an unrecognized mode (expected 'local' or 'cloud'); enforcing cloud mode."
-        ;;
-    esac
-  elif [ "$_mode_used_to" = 1 ] && { [ "$_mode_rc" -eq 124 ] || [ "$_mode_rc" -eq 137 ]; }; then
-    _mode_note="Note: SYG_LOCAL_SUITE_MODE_CMD timed out after ${_mode_to}s; enforcing cloud mode."
-  else
-    _mode_note="Note: SYG_LOCAL_SUITE_MODE_CMD failed (exit ${_mode_rc}); enforcing cloud mode."
+    _mode_note="Note: SYG_LOCAL_SUITE_MODE_CMD skipped (no timeout binary on PATH); enforcing cloud mode."
   fi
 fi
 
