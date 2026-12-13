@@ -260,6 +260,43 @@ if [ "$rc_k8" -eq 0 ] && [ -d "$KA/.claude/worktrees/k" ] && [ -d "$KB/.claude/w
 else
   bad "keep - multi-repo apply inherits the keep file (rc=$rc_k8)"; printf '%s\n' "$OUT_K8"
 fi
+# K8b TASK-417: multi-repo sweep in every apply mode fails closed on a broken keep file at the
+# sweep parent, printing the broken keep-file line once, omitting the dry-run clause, and
+# leaving all trees and stale locks intact.
+add_tree keepa p2 && [ -d "$KA/.claude/worktrees/p2" ] || bad "K8b setup: add_tree keepa p2"
+add_tree keepb p2 && [ -d "$KB/.claude/worktrees/p2" ] || bad "K8b setup: add_tree keepb p2"
+add_tree keepa holda origin/main feature/holda && [ -d "$KA/.claude/worktrees/holda" ] || bad "K8b setup: add_tree keepa holda"
+add_tree keepb holdb origin/main feature/holdb && [ -d "$KB/.claude/worktrees/holdb" ] || bad "K8b setup: add_tree keepb holdb"
+LG_K8A="$(git -C "$KA/.claude/worktrees/p2" rev-parse --git-dir)/index.lock"
+LG_K8B="$(git -C "$KB/.claude/worktrees/p2" rev-parse --git-dir)/index.lock"
+: > "$LG_K8A"; touch -d '20 minutes ago' "$LG_K8A"
+: > "$LG_K8B"; touch -d '20 minutes ago' "$LG_K8B"
+PLAN_K8H=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["sweep_plan"] or "")' < <("$TOOL" --repo "$KA" --repo "$KB" --json))
+[ -n "$PLAN_K8H" ] || bad "K8b setup: PLAN_K8H"
+err_k8a=$(SYG_WORKTREE_KEEP_FILE="$KFB" "$TOOL" --repo "$KA" --repo "$KB" --apply 2>&1 >/dev/null); rc_k8a=$?
+err_k8b=$(SYG_WORKTREE_KEEP_FILE="$KFB" SYG_WORKTREE_ELIGIBLE_REASONS="branch-name" SYG_WORKTREE_BACKUP_DIR="$T/bk" \
+  "$TOOL" --repo "$KA" --repo "$KB" --apply-eligible 2>&1 >/dev/null); rc_k8b=$?
+err_k8c=$(SYG_WORKTREE_KEEP_FILE="$KFB" SYG_WORKTREE_BACKUP_DIR="$T/bk" \
+  "$TOOL" --repo "$KA" --repo "$KB" --apply-hold "$PLAN_K8H" 2>&1 >/dev/null); rc_k8c=$?
+err_k8d=$(SYG_WORKTREE_KEEP_FILE="$KFB" "$TOOL" --repo "$KA" --repo "$KB" --locks-apply 2>&1 >/dev/null); rc_k8d=$?
+if [ "$rc_k8a" -eq 2 ] && [ "$rc_k8b" -eq 2 ] && [ "$rc_k8c" -eq 2 ] && [ "$rc_k8d" -eq 2 ] \
+  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8a")" -eq 1 ] \
+  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8b")" -eq 1 ] \
+  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8c")" -eq 1 ] \
+  && [ "$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8d")" -eq 1 ] \
+  && ! grep -qF "the keep list is ignored this run" <<<"$err_k8a" \
+  && ! grep -qF "the keep list is ignored this run" <<<"$err_k8b" \
+  && ! grep -qF "the keep list is ignored this run" <<<"$err_k8c" \
+  && ! grep -qF "the keep list is ignored this run" <<<"$err_k8d" \
+  && [ -d "$KA/.claude/worktrees/k" ] && [ -d "$KB/.claude/worktrees/k" ] \
+  && [ -d "$KA/.claude/worktrees/p2" ] && [ -d "$KB/.claude/worktrees/p2" ] \
+  && [ -d "$KA/.claude/worktrees/holda" ] && [ -d "$KB/.claude/worktrees/holdb" ] \
+  && [ -e "$LG_K8A" ] && [ -e "$LG_K8B" ]; then
+  ok "keep - multi-repo sweep apply modes name a broken keep file once"
+else
+  bad "keep - multi-repo sweep apply modes name a broken keep file once (rc=$rc_k8a/$rc_k8b/$rc_k8c/$rc_k8d, cnt=$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8a")/$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8b")/$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8c")/$(grep -cF "safe-worktree-clean: keep file $KFB: " <<<"$err_k8d"))"
+  printf 'err_k8a:\n%s\nerr_k8b:\n%s\nerr_k8c:\n%s\nerr_k8d:\n%s\n' "$err_k8a" "$err_k8b" "$err_k8c" "$err_k8d"
+fi
 
 }
 
@@ -293,6 +330,27 @@ fi
 
 }
 
+phase_k10() {
+# K10 valid keep file + --apply-eligible: a kept HOLD:branch-name tree survives while an
+# unkept eligible HOLD:branch-name tree is removed.
+mk_repo keepelig && [ -d "$T/keepelig" ] || bad "K10 setup: mk_repo keepelig"
+KE="$T/keepelig"
+KEW="$KE/.claude/worktrees"
+add_tree keepelig kept_elig origin/main feature/kept-elig && [ -d "$KEW/kept_elig" ] || bad "K10 setup: add_tree kept_elig"
+add_tree keepelig unkept_elig origin/main feature/unkept-elig && [ -d "$KEW/unkept_elig" ] || bad "K10 setup: add_tree unkept_elig"
+KF_ELIG="$T/keep-elig.txt"
+printf '%s|keep eligible tree|ref-elig\n' "$KEW/kept_elig" > "$KF_ELIG" || bad "K10 setup: keep-elig file"
+OUT_K10=$(SYG_WORKTREE_KEEP_FILE="$KF_ELIG" SYG_WORKTREE_ELIGIBLE_REASONS="branch-name" SYG_WORKTREE_BACKUP_DIR="$T/bk" \
+  "$TOOL" --repo "$KE" --apply-eligible); rc_k10=$?
+if [ "$rc_k10" -eq 0 ] && [ -d "$KEW/kept_elig" ] && [ ! -e "$KEW/unkept_elig" ]; then
+  ok "keep - apply-eligible keeps kept tree and removes unkept eligible tree"
+else
+  bad "keep - apply-eligible keeps kept tree and removes unkept eligible tree (rc=$rc_k10, kept_elig=$([ -d "$KEW/kept_elig" ] && echo present || echo gone), unkept_elig=$([ -e "$KEW/unkept_elig" ] && echo present || echo gone))"
+  printf '%s\n' "$OUT_K10"
+fi
+
+}
+
 phase_k1
 phase_k2
 phase_k3
@@ -302,4 +360,5 @@ phase_k6
 phase_k7
 phase_k8
 phase_k9
+phase_k10
 exit $fail
