@@ -151,6 +151,8 @@ def load_toml(path, label, errors):
         errors.append(f"{label}: cannot read {path}: {exc.strerror}")
     except tomllib.TOMLDecodeError as exc:
         errors.append(f"{label}: {path} is not valid TOML: {exc}")
+    except UnicodeDecodeError as exc:
+        errors.append(f"{label}: {path} is not valid UTF-8: {exc.reason}")
     return None
 
 
@@ -439,6 +441,8 @@ def read_repos_file(path, errors):
                     repos.append(stripped)
     except OSError as exc:
         errors.append(f"repos file: cannot read {path}: {exc.strerror}")
+    except UnicodeDecodeError as exc:
+        errors.append(f"repos file: {path} is not valid UTF-8: {exc.reason}")
     return repos
 
 
