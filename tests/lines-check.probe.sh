@@ -10,6 +10,10 @@ CA="$REPO/plugins/seyag/bin/context-audit"
 
 TMP=$(mktemp -d)
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
+# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+mkdir -p "$TMP/xdg" "$TMP/home"
+export XDG_CONFIG_HOME="$TMP/xdg" HOME="$TMP/home"
+unset CLAUDE_PROJECT_DIR SYG_CONFIG
 
 fail=0
 ok() { echo "ok:   $1"; }

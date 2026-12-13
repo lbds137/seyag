@@ -48,6 +48,10 @@ BIN="$SCRIPT_DIR/../plugins/seyag/bin/pr-ci-wait"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+mkdir -p "$WORK/xdg" "$WORK/home"
+export XDG_CONFIG_HOME="$WORK/xdg" HOME="$WORK/home"
+unset CLAUDE_PROJECT_DIR SYG_CONFIG
 FAKE_BIN="$WORK/fakebin"
 mkdir -p "$FAKE_BIN"
 

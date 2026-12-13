@@ -25,6 +25,10 @@ bad() { echo "FAIL: $1"; fail=1; }
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/proj/subagents" "$T/proj2" "$T/home/.claude"
+# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+mkdir -p "$T/xdg"
+export XDG_CONFIG_HOME="$T/xdg" HOME="$T/home"
+unset CLAUDE_PROJECT_DIR SYG_CONFIG
 
 recent=$(date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)
 old=$(date -u -d '-60 days' +%Y-%m-%dT%H:%M:%SZ)

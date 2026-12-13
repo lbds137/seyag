@@ -14,6 +14,10 @@ bad() { echo "FAIL: $1"; fail=1; }
 
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+mkdir -p "$tmp/xdg" "$tmp/home"
+export XDG_CONFIG_HOME="$tmp/xdg" HOME="$tmp/home"
+unset CLAUDE_PROJECT_DIR SYG_CONFIG
 A=$(printf 'a%.0s' {1..40}); B=$(printf 'b%.0s' {1..40}); C=$(printf 'c%.0s' {1..40})
 cat >"$tmp/gh" <<EOF
 #!/bin/bash

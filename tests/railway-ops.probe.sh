@@ -27,6 +27,10 @@ T="$(mktemp -d)"
 SRV_PID=""
 cleanup() { [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
+# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+mkdir -p "$T/xdg" "$T/home"
+export XDG_CONFIG_HOME="$T/xdg" HOME="$T/home"
+unset CLAUDE_PROJECT_DIR SYG_CONFIG
 export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
 mkdir -p "$T/proj/.git" "$T/proj/sub" "$T/bin"
 

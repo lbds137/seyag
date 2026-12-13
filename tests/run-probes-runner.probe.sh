@@ -50,6 +50,10 @@ cleanup() {
   rm -rf "$T"
 }
 trap cleanup EXIT
+# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+mkdir -p "$T/xdg" "$T/home"
+export XDG_CONFIG_HOME="$T/xdg" HOME="$T/home"
+unset CLAUDE_PROJECT_DIR SYG_CONFIG
 
 mkdir -p "$R/tests" "$R/plugins/seyag/hooks"
 cp "$REPO/tests/run-probes.sh" "$R/tests/run-probes.sh"

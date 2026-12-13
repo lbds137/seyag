@@ -27,8 +27,9 @@ bad() {
   if [ -s err ]; then sed 's/^/      last run stderr: /' err; fi
 }
 
+mkdir -p "$tmp/home"
 unset SYG_CONFIG
-export XDG_CONFIG_HOME="$tmp/xdg-config" CLAUDE_PROJECT_DIR="$tmp/no-project"
+export XDG_CONFIG_HOME="$tmp/xdg-config" HOME="$tmp/home" CLAUDE_PROJECT_DIR="$tmp/no-project"
 
 run() {
   timeout 10 "$@" > out 2> err

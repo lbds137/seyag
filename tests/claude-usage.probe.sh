@@ -43,7 +43,9 @@ mkdir -p "$tmp/claude-statusline" "$tmp/.claude" "$tmp/.local/bin"
 # them; drop every ambient var this probe's tools read so any session can run it.
 # shellcheck disable=SC2046 # word-splitting the variable-name list is the point
 unset $(compgen -v | grep -E '^(ANTHROPIC_|CC_ROUTE_|SYG_|ZAI_SPEND_|CLAUDE_USAGE_|XDG_)') \
-    CLAUDE_CODE_SESSION_ID CLAUDE_PLUGIN_REGISTRY OPENROUTER_CREDITS_URL
+    CLAUDE_CODE_SESSION_ID CLAUDE_PLUGIN_REGISTRY OPENROUTER_CREDITS_URL CLAUDE_PROJECT_DIR
+# Keep XDG_CONFIG_HOME unset so $HOME/.config/seyag/config.toml resolves inside $tmp.
+export HOME="$tmp"
 # HOME points the script's routing check at a fixture settings.json, never the real routing.
 route_url()       { jq -n --arg u "$1" '{env: {ANTHROPIC_BASE_URL: $u}}' > "$tmp/.claude/settings.json"; }
 route_anthropic() { route_url https://api.anthropic.com; }
