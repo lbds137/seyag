@@ -1,7 +1,7 @@
 ---
 id: TASK-287
 title: 'safe-worktree-clean probes: per-call fork floor, deferred probe-side trims'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-29T12:30:00Z'
 labels:
@@ -29,4 +29,6 @@ Product-side, its own bin unit and not a test-speed fold, because this is the de
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-13 (PR #711, merged `6ff5bb1f`, Seyag B): Product-side bin fork-floor unit shipped (batched `for-each-ref`, batched `ls-files -v -s`, batched `realpath -m -z`, hoisted `z_list`, deduplicated `backup_tree` `git status`, folded multi-repo `parse_repo_plan` Python calls, pure-bash startup/plumbing replacements; `worktree-gitfile-check` kept separate; also folded #683 low 9 and #709 lows 1–2). Verified byte-identical on 155/155 read-only probe invocations + 15/15 mutating/multi-repo/error cases; interleaved `user+sys` median cut `-24.5%` (2-tree text), `-20.7%` (2-tree JSON), `-30.9%` (5-tree mixed text), `-15.8%` (5-tree mixed JSON), `-25.9%` (2-repo JSON sweep), with external execs down `-30.6%` to `-34.2%`. Remaining here: deferred probe-side trims (`mk_repo` template copy + JSON helper collapse, with mutation canary; note `safe-worktree-clean-apply-hold.probe.sh` was already split into 4 files in the 13–20 s range).
+
+2026-12-13 (PR #721, merged `e030a89d`, Seyag B): Deferred probe-side trims shipped in `tests/safe-worktree-clean-fixture.sh`, `tests/safe-worktree-clean-roots.probe.sh`, and `tests/safe-worktree-clean-keep.probe.sh` (lazy template `mk_repo` in separate `TPL` outside `$T` with pure-bash `.git/config` URL rewrite; single-parse NUL-delimited `jq` `_swc_load_json` cache + non-subshell `_swc_verdict_into` in `expect`; duplicate helpers dropped and probe-local helpers converted to `jq`). Verified: 4/4 `mutation-canary` baseline-green and CAUGHT (`roots` 11, `keep` 2, `safe-worktree-clean` 5, `apply-hold` 50 new FAIL lines), `shellcheck-gate -S warning` clean, interleaved `time -p` via `probe-red-check` cut `user+sys` on `safe-worktree-clean.probe.sh` (`72.98s -> 63.69s`, `-9.29s` / `-12.7%`), `safe-worktree-clean-eligible.probe.sh` (`28.39s -> 25.13s`, `-3.26s` / `-11.5%`), and `safe-worktree-clean-apply-hold.probe.sh` (`17.80s / 18.23s -> 17.36s / 18.18s`, `-0.25s` avg on the 16-repo post-split slice), cloud suite `b287-6ec55f1387-20261213T220542Z` green (`168/168`, tree `ee4e10162e`), and `claude[bot]` review PASS (`6ec55f13`, 5 lows recorded in carried-lows). Closing TASK-287.
 <!-- SECTION:NOTES:END -->
