@@ -2,6 +2,43 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.322 - 2026-12-13
+
+### Features
+- **process-baseline:** a generic baseline-and-drift check for code repos: config-declared sections, structural carve-out whitelist, give-up surfacing and hermetic probe sandbox; non-UTF-8 config is a config error, not a traceback (TASK-394, TASK-399) (#678)
+- **section-write-guard:** a hook for single-writer markdown sections (TASK-396)
+- **local-suite-guard:** config-time backup-mode knobs (TASK-410)
+- **statusline:** daily writer-sweep janitor, with `SYG_STATUSLINE_SWEEP` registered in `knobs.tsv` and `docs/config.md` (TASK-408); exact/variant effort-drift matching (TASK-389)
+- **backlog-lint:** flags done-but-open tasks and offers a pr-closeout (TASK-390)
+- **ci:** the z.ai review-lane fallback is grafted onto the hardened review workflow, and its quota signatures include the weekly-cap wording (TASK-760)
+
+### Bug Fixes
+- **release-notes-check:** a stale-base PR is judged by its merge-ref merge-base; ancestor, octopus, criss-cross and multi-base merges are rejected (TASK-406) (#687)
+- **parity-matrix-lint:** a two-parent `--diff-head` is unwrapped to the PR delta (TASK-406)
+- **pick-protocol:** the compact pick carries a start-the-unit fallback (TASK-409) (#696)
+- **safe-worktree-clean:** a broken keep file is refused in sweep apply modes and named at startup (TASK-417, TASK-416); the keep list is honoured by `SYG_WORKTREE_KEEP_FILE` with a mid-run veto (TASK-391); forge-call failures are bounded and named (TASK-128)
+- **mutation-canary:** a post-backup concurrent edit is preserved at the apply-time recount; live cleanup refuses unattributed drift (TASK-138)
+- **claude-role:** a `(added|due)` parenthetical counts as a tag only when a digit follows (TASK-415); `--need` validation, `--lint` format check and `items_json` hardening (TASK-413); `--lint`'s inline python gets the `-B` bytecode guard
+- **change-class:** git runs under `LC_ALL=C` so stderr classification is locale-proof
+- **gemma unit carries:** change-class `cat-file` failure exits 5 (#499); `proc_cwds` missing-sentinel message (#607); keep-warn at startup (#683); `seyag-git-hooks` status labels and unreadable-terms fallback (#323); usage-sweep tolerates malformed token counts (#529); merge-base with no common ancestor (#689); `SYG_TEST_TIERS_MAP` no longer read unused (#487); `GIT_*` env stripped in `local_branch_exists` (#609); `tail_command_argvs` refuses comments and substitutions (#567)
+- **zai-usage:** an mkstemp leak is fixed (TASK-408)
+- **api-credit:** warns on pre-anchor spend and marks the provider balance as an estimate (TASK-392)
+- **price-table:** OR rows re-synced to the 2026-12-12 feed (TASK-320)
+
+### Improvements
+- **safe-worktree-clean:** per-call and per-tree fork floor cut (TASK-287)
+- **claude-role:** read verbs print one stderr hint for marker skips (TASK-388); a `--next` uses the shared tag finder
+- **backlog-lint:** pr-closeout offers closeout for done-but-open tasks (TASK-390)
+
+### Chores
+- **backlog:** TASK-398 closed (PR #714); TASK-419 filed for configurable agent worktree roots; TASK-344 returned to To Do
+
+### Tests
+- **release-notes-check:** octopus and criss-cross merge-ref rows pinned; exit-2 paths documented (#687 r4)
+- **pick-protocol:** core.md compact-fallback span pinned (#696)
+- **flakes:** two suite flakes under parallel load fixed (TASK-405); sandbox config-reading bin probes run against an ambient seyag config (8d5cbe40); the bare duplicate red-row match is dropped (cf9dd750, 889fd1b8)
+- **zai-usage:** no-residue row without an early-exit pipe reader; the cache dir is required
+
 ## 0.3.321 - 2026-12-11
 
 ### Improvements
