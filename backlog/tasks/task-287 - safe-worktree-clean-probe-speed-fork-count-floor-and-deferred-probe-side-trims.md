@@ -24,3 +24,9 @@ Deferred, probe-side (trigger: the tool unit below lands, or these probes top th
 
 Product-side, its own bin unit and not a test-speed fold, because this is the deletion judge: cut forks per tree. Options are merging the three `for-each-ref` namespace reads (each namespace's error hold must stay distinct) and folding the python emitters. The `worktree-gitfile-check` spawn stays a separate process unless review agrees otherwise, since it is the guard run before any `git -C` in the tree, and `worktree-transfer` calls it the same way. Acceptance: byte-identical stdout, stderr and rc for every tool invocation across both probes, before vs after, plus a recorded user+sys measured interleaved.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-13 (PR #711, merged `6ff5bb1f`, Seyag B): Product-side bin fork-floor unit shipped (batched `for-each-ref`, batched `ls-files -v -s`, batched `realpath -m -z`, hoisted `z_list`, deduplicated `backup_tree` `git status`, folded multi-repo `parse_repo_plan` Python calls, pure-bash startup/plumbing replacements; `worktree-gitfile-check` kept separate; also folded #683 low 9 and #709 lows 1–2). Verified byte-identical on 155/155 read-only probe invocations + 15/15 mutating/multi-repo/error cases; interleaved `user+sys` median cut `-24.5%` (2-tree text), `-20.7%` (2-tree JSON), `-30.9%` (5-tree mixed text), `-15.8%` (5-tree mixed JSON), `-25.9%` (2-repo JSON sweep), with external execs down `-30.6%` to `-34.2%`. Remaining here: deferred probe-side trims (`mk_repo` template copy + JSON helper collapse, with mutation canary; note `safe-worktree-clean-apply-hold.probe.sh` was already split into 4 files in the 13–20 s range).
+<!-- SECTION:NOTES:END -->
