@@ -106,16 +106,40 @@ cp "$RH" "$ARM/tests/replay-hook.sh"
 cat > "$ARM/plugins/seyag/hooks/fixture-armed.sh" <<'EOF'
 #!/bin/bash
 # REPLAY-ARMED-BY: FIXTURE_ARM_VAR
+[ -n "${FIXTURE_MARKER:-}" ] && : > "$FIXTURE_MARKER"
 [ -n "${FIXTURE_ARM_VAR:-}" ] || exit 0
 exit 2
 EOF
 ARM_RH="$ARM/tests/replay-hook.sh"
 
-out_unset=$(env -u FIXTURE_ARM_VAR "$ARM_RH" fixture-armed --since 1 --slug proj-slug --projects-dir "$T" 2>&1)
-_pipe_out=$(head -1 <<<"$out_unset") && grep -qxF "replay-hook: warning: fixture-armed is inert without FIXTURE_ARM_VAR (unset or empty here); export it for this run" <<<"$_pipe_out" \
-  && ok "unarmed run: warning printed before the replay" || bad "unarmed run: first line is $(echo "$out_unset" | head -1)"
-_pipe_out=$(tail -1 <<<"$out_unset") && grep -qF " (INERT: FIXTURE_ARM_VAR unset or empty)" <<<"$_pipe_out" \
-  && ok "unarmed run: summary line carries (INERT: FIXTURE_ARM_VAR unset or empty)" || bad "unarmed run: summary $(echo "$out_unset" | tail -1)"
+rm -f "$T/inert-ran"
+out_unset=$(FIXTURE_MARKER="$T/inert-ran" env -u FIXTURE_ARM_VAR "$ARM_RH" fixture-armed --since 1 --slug proj-slug --projects-dir "$T" 2>&1); rc=$?
+[ "$rc" -eq 2 ] \
+  && grep -qxF "replay-hook: warning: fixture-armed is inert without FIXTURE_ARM_VAR (unset or empty here); export it for this run" <<<"$out_unset" \
+  && grep -qxF "replay-hook: aborting inert replay (pass --allow-inert to run anyway)" <<<"$out_unset" \
+  && ! grep -qF "commands blocked" <<<"$out_unset" \
+  && [ ! -e "$T/inert-ran" ] \
+  && ok "unarmed run (default): exits 2 with abort line and never invokes hook" \
+  || bad "unarmed run (default): rc=$rc out=$out_unset marker=$([ -e "$T/inert-ran" ] && echo present || echo absent)"
+
+rm -f "$T/inert-ran"
+out_allow_inert=$(FIXTURE_MARKER="$T/inert-ran" env -u FIXTURE_ARM_VAR "$ARM_RH" fixture-armed --allow-inert --since 1 --slug proj-slug --projects-dir "$T" 2>&1); rc=$?
+_pipe_out=$(head -1 <<<"$out_allow_inert") && grep -qxF "replay-hook: warning: fixture-armed is inert without FIXTURE_ARM_VAR (unset or empty here); export it for this run" <<<"$_pipe_out" \
+  && ok "unarmed run (--allow-inert): warning printed before the replay" || bad "unarmed run (--allow-inert): first line is $(echo "$out_allow_inert" | head -1)"
+_pipe_out=$(tail -1 <<<"$out_allow_inert")
+[ "$rc" -eq 0 ] && [ -e "$T/inert-ran" ] \
+  && grep -qxF "replay-hook: fixture-armed: 0/6 commands blocked across 2 files (INERT: FIXTURE_ARM_VAR unset or empty)" <<<"$_pipe_out" \
+  && ok "unarmed run (--allow-inert): exits 0, invokes hook, summary carries (INERT: FIXTURE_ARM_VAR unset or empty)" \
+  || bad "unarmed run (--allow-inert): rc=$rc marker=$([ -e "$T/inert-ran" ] && echo present || echo absent) summary=$(echo "$out_allow_inert" | tail -1)"
+
+out_set_allow=$(FIXTURE_ARM_VAR=1 "$ARM_RH" fixture-armed --allow-inert --since 1 --slug proj-slug --projects-dir "$T" 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && ! grep -qF "replay-hook: warning:" <<<"$out_set_allow" \
+  && ! grep -qF "(INERT:" <<<"$out_set_allow" \
+  && _pipe_out=$(tail -1 <<<"$out_set_allow") \
+  && grep -qxF "replay-hook: fixture-armed: 6/6 commands blocked across 2 files" <<<"$_pipe_out" \
+  && ok "armed run (--allow-inert): no warning, no INERT suffix, 6/6 commands blocked" \
+  || bad "armed run (--allow-inert): rc=$rc $(echo "$out_set_allow" | tail -1)"
 
 out_set=$(FIXTURE_ARM_VAR=1 "$ARM_RH" fixture-armed --since 1 --slug proj-slug --projects-dir "$T" 2>&1)
 grep -qF "replay-hook: warning:" <<<"$out_set" \
@@ -149,15 +173,24 @@ cat > "$ARM/plugins/seyag/hooks/fixture-two.sh" <<'EOF'
 [ -n "${FIXTURE_ARM_VAR:-}" ] || exit 0
 exit 2
 EOF
-out_two=$(FIXTURE_SET_VAR=1 env -u FIXTURE_ARM_VAR "$ARM_RH" fixture-two --since 1 --slug proj-slug --projects-dir "$T" 2>&1)
-grep -qxF "replay-hook: warning: fixture-two is inert without FIXTURE_ARM_VAR (unset or empty here); export it for this run" <<<"$out_two" \
-  && ok "two-var field: the unset variable is named" || bad "two-var field: $(echo "$out_two" | head -1)"
-grep -qF "FIXTURE_SET_VAR" <<<"$out_two" \
-  && bad "two-var field: the set variable was named" || ok "two-var field: the set variable is not named"
-grep -qF "9-not-a-name" <<<"$out_two" \
-  && bad "non-identifier token was named" || ok "non-identifier token is skipped"
-_pipe_out=$(tail -1 <<<"$out_two") && grep -qxF "replay-hook: fixture-two: 0/6 commands blocked across 2 files (INERT: FIXTURE_ARM_VAR unset or empty)" <<<"$_pipe_out" \
-  && ok "two-var field: summary carries exactly one INERT suffix" || bad "two-var field summary: $(echo "$out_two" | tail -1)"
+out_two=$(FIXTURE_SET_VAR=1 env -u FIXTURE_ARM_VAR "$ARM_RH" fixture-two --since 1 --slug proj-slug --projects-dir "$T" 2>&1); rc=$?
+[ "$rc" -eq 2 ] \
+  && grep -qxF "replay-hook: warning: fixture-two is inert without FIXTURE_ARM_VAR (unset or empty here); export it for this run" <<<"$out_two" \
+  && grep -qxF "replay-hook: aborting inert replay (pass --allow-inert to run anyway)" <<<"$out_two" \
+  && ! grep -qF "FIXTURE_SET_VAR" <<<"$out_two" \
+  && ! grep -qF "9-not-a-name" <<<"$out_two" \
+  && ok "two-var field (default): exits 2 with abort line, names only FIXTURE_ARM_VAR" \
+  || bad "two-var field (default): rc=$rc $out_two"
+
+out_two_allow=$(FIXTURE_SET_VAR=1 env -u FIXTURE_ARM_VAR "$ARM_RH" fixture-two --allow-inert --since 1 --slug proj-slug --projects-dir "$T" 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qxF "replay-hook: warning: fixture-two is inert without FIXTURE_ARM_VAR (unset or empty here); export it for this run" <<<"$out_two_allow" \
+  && ! grep -qF "FIXTURE_SET_VAR" <<<"$out_two_allow" \
+  && ! grep -qF "9-not-a-name" <<<"$out_two_allow" \
+  && _pipe_out=$(tail -1 <<<"$out_two_allow") \
+  && grep -qxF "replay-hook: fixture-two: 0/6 commands blocked across 2 files (INERT: FIXTURE_ARM_VAR unset or empty)" <<<"$_pipe_out" \
+  && ok "two-var field (--allow-inert): exits 0, names only FIXTURE_ARM_VAR, summary carries one INERT suffix" \
+  || bad "two-var field (--allow-inert): rc=$rc $(echo "$out_two_allow" | tail -1)"
 # An empty REPLAY-ARMED-BY line names nothing: no crash under set -u, no warning.
 cat > "$ARM/plugins/seyag/hooks/fixture-empty.sh" <<'EOF'
 #!/bin/bash
@@ -169,12 +202,15 @@ out_empty=$("$ARM_RH" fixture-empty --since 1 --slug proj-slug --projects-dir "$
   && ok "empty REPLAY-ARMED-BY line: runs clean, no warning" || bad "empty REPLAY-ARMED-BY line: rc=$rc $(echo "$out_empty" | tail -1)"
 rm -rf "$ARM"
 
-# The real hook carries the field, and the real replay names the unset switch.
+# The real hook carries the field, and the real replay names the unset switch and aborts.
 /usr/bin/grep -qxF '# REPLAY-ARMED-BY: SYG_PRIVATE_TERMS_FILE' "$REPO/plugins/seyag/hooks/private-term-guard.sh" \
   && ok "private-term-guard.sh carries the REPLAY-ARMED-BY field" || bad "private-term-guard.sh lacks the REPLAY-ARMED-BY field"
-out_ptg=$(env -u SYG_PRIVATE_TERMS_FILE "$RH" private-term-guard --since 1 --slug proj-slug --projects-dir "$T" 2>&1)
-grep -qxF "replay-hook: warning: private-term-guard is inert without SYG_PRIVATE_TERMS_FILE (unset or empty here); export it for this run" <<<"$out_ptg" \
-  && ok "real private-term-guard replay with the switch unset: warning printed" || bad "real private-term-guard replay: no warning"
+out_ptg=$(env -u SYG_PRIVATE_TERMS_FILE "$RH" private-term-guard --since 1 --slug proj-slug --projects-dir "$T" 2>&1); rc=$?
+[ "$rc" -eq 2 ] \
+  && grep -qxF "replay-hook: warning: private-term-guard is inert without SYG_PRIVATE_TERMS_FILE (unset or empty here); export it for this run" <<<"$out_ptg" \
+  && grep -qxF "replay-hook: aborting inert replay (pass --allow-inert to run anyway)" <<<"$out_ptg" \
+  && ok "real private-term-guard replay with the switch unset: exits 2 with warning and abort line" \
+  || bad "real private-term-guard replay: rc=$rc $out_ptg"
 
 # Replay state isolation: a hook that keeps state under XDG_STATE_HOME or
 # XDG_RUNTIME_DIR must never touch the caller's own state, and each file
@@ -473,5 +509,126 @@ out_rd_ask=$("$SIGT_RH" fixture-readlen --tool AskUserQuestion --event PreToolUs
   && grep -qxF "replay-hook: fixture-readlen: 1/1 asks blocked across 1 files" <<<"$_pipe_out" \
   && ok "large-payload positive control AskUserQuestion PreToolUse: full 131074-byte question received intact (1/1)" \
   || bad "large-payload positive control AskUserQuestion PreToolUse: rc=$rc $(echo "$out_rd_ask" | tail -3 | tr '\n' ' ')"
+
+# PR #603 carried low (1): PostToolUse full-payload positive controls for both Bash and AskUserQuestion.
+out_rd_bash_post=$("$SIGT_RH" fixture-readlen --tool Bash --event PostToolUse --since 1 --slug big-slug --projects-dir "$SIGT" 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qxF "len=131077" <<<"$out_rd_bash_post" \
+  && _pipe_out=$(tail -1 <<<"$out_rd_bash_post") \
+  && grep -qxF "replay-hook: fixture-readlen: 1/1 commands blocked across 1 files" <<<"$_pipe_out" \
+  && ok "large-payload positive control Bash PostToolUse: full 131077-byte command received intact (1/1)" \
+  || bad "large-payload positive control Bash PostToolUse: rc=$rc $(echo "$out_rd_bash_post" | tail -3 | tr '\n' ' ')"
+
+out_rd_ask_post=$("$SIGT_RH" fixture-readlen --tool AskUserQuestion --event PostToolUse --since 1 --slug big-slug --projects-dir "$SIGT" 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qxF "len=131074" <<<"$out_rd_ask_post" \
+  && _pipe_out=$(tail -1 <<<"$out_rd_ask_post") \
+  && grep -qxF "replay-hook: fixture-readlen: 1/1 asks blocked across 1 files" <<<"$_pipe_out" \
+  && ok "large-payload positive control AskUserQuestion PostToolUse: full 131074-byte question received intact (1/1)" \
+  || bad "large-payload positive control AskUserQuestion PostToolUse: rc=$rc $(echo "$out_rd_ask_post" | tail -3 | tr '\n' ' ')"
+
+# --max-calls argument validation, newest-first ordering, Bash & AskUserQuestion caps (TASK-317).
+"$RH" lossy-pipe-guard --max-calls -1 --slug proj-slug --projects-dir "$T" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "--max-calls -1 exits 2" || bad "--max-calls -1 exit=$rc"
+"$RH" lossy-pipe-guard --max-calls abc --slug proj-slug --projects-dir "$T" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "--max-calls abc exits 2" || bad "--max-calls abc exit=$rc"
+"$RH" lossy-pipe-guard --max-calls >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "--max-calls missing value exits 2" || bad "--max-calls missing value exit=$rc"
+
+out_cap_proj=$("$RH" lossy-pipe-guard --since 1 --slug proj-slug --projects-dir "$T" --max-calls 3 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && _pipe_out=$(tail -1 <<<"$out_cap_proj") \
+  && grep -qE '^replay-hook: lossy-pipe-guard: [0-9]+/3 commands blocked across [12] files \(capped at --max-calls 3\)$' <<<"$_pipe_out" \
+  && ok "--max-calls 3 on proj-slug: exits 0 with /3 capped summary" \
+  || bad "--max-calls 3 on proj-slug: rc=$rc $(tail -1 <<<"$out_cap_proj")"
+
+mkdir -p "$T/cap-slug"
+cat > "$T/cap-slug/older.jsonl" <<'EOF'
+{"type":"assistant","cwd":"/tmp/fixture-project","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"gh pr view 10 --json title | head -5"}}]}}
+{"type":"assistant","cwd":"/tmp/fixture-project","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"assistant","cwd":"/tmp/fixture-project","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}
+EOF
+cat > "$T/cap-slug/newer.jsonl" <<'EOF'
+{"type":"assistant","cwd":"/tmp/fixture-project","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"gh pr view 20 --json title | head -5"}}]}}
+{"type":"assistant","cwd":"/tmp/fixture-project","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}
+EOF
+touch -d "2 hours ago" "$T/cap-slug/older.jsonl"
+touch -d "1 minute ago" "$T/cap-slug/newer.jsonl"
+
+out_cap2=$("$RH" lossy-pipe-guard --since 1 --slug cap-slug --projects-dir "$T" --max-calls 2 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qF "gh pr view 20" <<<"$out_cap2" \
+  && ! grep -qF "gh pr view 10" <<<"$out_cap2" \
+  && _pipe_out=$(tail -1 <<<"$out_cap2") \
+  && grep -qxF "replay-hook: lossy-pipe-guard: 1/2 commands blocked across 1 files (capped at --max-calls 2)" <<<"$_pipe_out" \
+  && ok "--max-calls 2 (newest-first): visits only newer.jsonl, prints gh pr view 20, capped summary" \
+  || bad "--max-calls 2 (newest-first): rc=$rc $(tail -1 <<<"$out_cap2")"
+
+out_cap3=$("$RH" lossy-pipe-guard --since 1 --slug cap-slug --projects-dir "$T" --max-calls 3 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qF "gh pr view 20" <<<"$out_cap3" \
+  && grep -qF "gh pr view 10" <<<"$out_cap3" \
+  && _pipe_out=$(tail -1 <<<"$out_cap3") \
+  && grep -qxF "replay-hook: lossy-pipe-guard: 2/3 commands blocked across 2 files (capped at --max-calls 3)" <<<"$_pipe_out" \
+  && ok "--max-calls 3 (newest-first): visits newer.jsonl + first command of older.jsonl (2/3 across 2 files)" \
+  || bad "--max-calls 3 (newest-first): rc=$rc $(tail -1 <<<"$out_cap3")"
+
+for n in 5 10 0; do
+  out_cap_all=$("$RH" lossy-pipe-guard --since 1 --slug cap-slug --projects-dir "$T" --max-calls "$n" 2>&1); rc=$?
+  [ "$rc" -eq 0 ] \
+    && ! grep -qF "(capped at --max-calls" <<<"$out_cap_all" \
+    && _pipe_out=$(tail -1 <<<"$out_cap_all") \
+    && grep -qxF "replay-hook: lossy-pipe-guard: 2/5 commands blocked across 2 files" <<<"$_pipe_out" \
+    && ok "--max-calls $n (uncapped): runs all 5 commands across 2 files with no capped suffix" \
+    || bad "--max-calls $n (uncapped): rc=$rc $(tail -1 <<<"$out_cap_all")"
+done
+
+out_cap_ask=$("$RH" ask-pretext-guard --tool AskUserQuestion --event PreToolUse --since 1 --slug ask-slug --projects-dir "$T" --max-calls 1 2>&1); rc=$?
+[ "$rc" -eq 0 ] \
+  && _pipe_out=$(tail -1 <<<"$out_cap_ask") \
+  && grep -qxF "replay-hook: ask-pretext-guard: 0/1 asks blocked across 1 files (capped at --max-calls 1)" <<<"$_pipe_out" \
+  && ok "--max-calls 1 (AskUserQuestion): stops after 1 ask with capped summary" \
+  || bad "--max-calls 1 (AskUserQuestion): rc=$rc $(tail -1 <<<"$out_cap_ask")"
+
+# --progress argument validation, stderr-only output, N/MAX format, 0 silence, AskUserQuestion (TASK-317).
+"$RH" lossy-pipe-guard --progress -1 --slug proj-slug --projects-dir "$T" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "--progress -1 exits 2" || bad "--progress -1 exit=$rc"
+"$RH" lossy-pipe-guard --progress abc --slug proj-slug --projects-dir "$T" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "--progress abc exits 2" || bad "--progress abc exit=$rc"
+"$RH" lossy-pipe-guard --progress >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "--progress missing value exits 2" || bad "--progress missing value exit=$rc"
+
+"$RH" lossy-pipe-guard --since 1 --slug proj-slug --projects-dir "$T" --progress 2 >"$T/prog.out" 2>"$T/prog.err"; rc=$?
+prog_lines=$(wc -l < "$T/prog.err")
+[ "$rc" -eq 0 ] \
+  && ! grep -qF "replay-hook: progress:" "$T/prog.out" \
+  && _pipe_out=$(tail -1 "$T/prog.out") \
+  && grep -qxF "replay-hook: lossy-pipe-guard: 2/6 commands blocked across 2 files" <<<"$_pipe_out" \
+  && [ "$prog_lines" -eq 3 ] \
+  && grep -qE '^replay-hook: progress: 2 commands \([0-9]+ blocked, [0-9]+/2 files, [0-9]+s\)$' "$T/prog.err" \
+  && grep -qE '^replay-hook: progress: 4 commands \([0-9]+ blocked, [0-9]+/2 files, [0-9]+s\)$' "$T/prog.err" \
+  && grep -qE '^replay-hook: progress: 6 commands \([0-9]+ blocked, [0-9]+/2 files, [0-9]+s\)$' "$T/prog.err" \
+  && ok "--progress 2: emits 3 progress lines to stderr and none to stdout" \
+  || bad "--progress 2: rc=$rc lines=$prog_lines err=$(tr '\n' '|' < "$T/prog.err")"
+
+"$RH" lossy-pipe-guard --since 1 --slug cap-slug --projects-dir "$T" --progress 2 --max-calls 4 >"$T/prog-cap.out" 2>"$T/prog-cap.err"; rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qF "replay-hook: progress: 2/4 commands" "$T/prog-cap.err" \
+  && grep -qF "replay-hook: progress: 4/4 commands" "$T/prog-cap.err" \
+  && ok "--progress 2 --max-calls 4: stderr includes N/MAX progress format" \
+  || bad "--progress 2 --max-calls 4: rc=$rc err=$(tr '\n' '|' < "$T/prog-cap.err")"
+
+"$RH" lossy-pipe-guard --since 1 --slug proj-slug --projects-dir "$T" --progress 0 >"$T/prog0.out" 2>"$T/prog0.err"; rc=$?
+[ "$rc" -eq 0 ] \
+  && [ ! -s "$T/prog0.err" ] \
+  && ok "--progress 0: stderr is empty (progress disabled)" \
+  || bad "--progress 0: rc=$rc err=$(cat "$T/prog0.err")"
+
+"$RH" ask-pretext-guard --tool AskUserQuestion --event PreToolUse --since 1 --slug ask-slug --projects-dir "$T" --progress 1 >"$T/prog-ask.out" 2>"$T/prog-ask.err"; rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qF "replay-hook: progress: 1 asks" "$T/prog-ask.err" \
+  && grep -qF "replay-hook: progress: 2 asks" "$T/prog-ask.err" \
+  && ok "--progress 1 (AskUserQuestion): stderr emits asks progress lines" \
+  || bad "--progress 1 (AskUserQuestion): rc=$rc err=$(tr '\n' '|' < "$T/prog-ask.err")"
 
 exit $fail

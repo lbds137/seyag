@@ -8,7 +8,7 @@
 # output is local working material only — never paste it into a commit, PR,
 # or tracked doc (same boundary as the session-mining corpus).
 #
-# Usage: tests/replay-hook.sh <hook-name> [--since N] [--slug SLUG] [--projects-dir DIR] [--tool NAME] [--event PreToolUse|PostToolUse]
+# Usage: tests/replay-hook.sh <hook-name> [--since N] [--slug SLUG] [--projects-dir DIR] [--tool NAME] [--event PreToolUse|PostToolUse] [--allow-inert] [--max-calls N] [--progress N]
 #   <hook-name>          a hook under plugins/seyag/hooks/ (e.g. lossy-pipe-guard);
 #                        an unknown name is refused with a one-line error, exit 2.
 #   --since N            only JSONLs modified in the last N days (default 7).
@@ -18,6 +18,12 @@
 #                        a probe point this at a fixture instead of real logs.
 #   --tool NAME          tool_use name to replay (default Bash; e.g. AskUserQuestion).
 #   --event EVENT        PreToolUse or PostToolUse (default PreToolUse).
+#   --allow-inert        continue even when a REPLAY-ARMED-BY env var is unset or
+#                        empty; without this flag, an inert replay aborts (exit 2).
+#   --max-calls N        stop after replaying at most N calls (0 = unlimited,
+#                        default 0); eligible files are visited newest-first.
+#   --progress N         emit a stderr progress line every N replayed calls
+#                        (default 100; 0 disables progress output).
 #
 # Mechanism: with the default --tool Bash, pulls every Bash tool_use command from
 # .message.content[] entries (.type=="tool_use", .name=="Bash", .input.command)
@@ -63,20 +69,29 @@
 # PostToolUse, a non-empty stdout. Output: one section per hit (`command: <first 200 chars>`
 # for Bash, `ask: <first question text, 200 chars, one line>` otherwise; slug;
 # the hook's stderr/stdout, first 3 lines), then a summary line:
-#   replay-hook: <hook-name>: <blocked>/<total> commands|asks blocked across <files> files
+#   replay-hook: <hook-name>: <blocked>/<total> commands|asks blocked across <files> files[ (capped at --max-calls N)][ (INERT: <VAR> unset or empty)]
 # A hook that exits 0 unless a switch is set blocks nothing in a run without
 # it, so its header may carry `# REPLAY-ARMED-BY: VAR [VAR...]`. The field
 # names only the variables, not every condition: a gate may also need its
 # target marked (private-term-guard needs the repo public), so an armed replay
-# that blocks nothing is not proof by itself. Before the replay, each named VAR
-# that is unset or empty in this environment gets a stderr line
-# (`replay-hook: warning: <hook-name> is inert without <VAR> (unset or empty
-# here); export it for this run`), and the summary line gains
+# that blocks nothing is not proof by itself. Before creating scratch state or
+# running the replay, each named VAR that is unset or empty in this environment
+# gets a stderr line (`replay-hook: warning: <hook-name> is inert without <VAR>
+# (unset or empty here); export it for this run`), and the summary line gains
 # ` (INERT: <VAR> unset or empty)` for each one; tokens that are not shell
-# identifiers are skipped. The field is
-# for gates only: a hook with side effects (one that writes files or state)
-# must not carry it, or a replay would run it for real. Nothing else is
-# printed. Exit 0 even with blocks — a report, not a gate.
+# identifiers are skipped. Without `--allow-inert`, any unset/empty valid VAR
+# aborts immediately with exit 2 (`replay-hook: aborting inert replay (pass
+# --allow-inert to run anyway)`); with `--allow-inert`, the replay proceeds and
+# exits 0. The field is for gates only: a hook with side effects (one that
+# writes files or state) must not carry it, or a replay would run it for real.
+# Nothing else is printed on stdout. Exit 0 even with blocks — a report, not a
+# gate.
+#
+# Eligible JSONLs are discovered with batched `stat`, filtered by `--since`,
+# and ordered newest-first (`mtime desc`, tie-broken by path). `--max-calls N`
+# caps total replayed calls (visiting newest files first, stopping before any
+# uninspected file or call once N is reached). `--progress N` emits periodic
+# stderr status lines every N calls (default 100; 0 disables).
 #
 # Streams each file through one jq pass (malformed lines skipped, not fatal);
 # 10+ MB session logs are normal. ~20ms/command observed (one hook spawn per
@@ -91,7 +106,7 @@ HOOKS_DIR="$REPO/plugins/seyag/hooks"
 
 HOOK_NAME="${1:-}"
 if [ -z "$HOOK_NAME" ] || [[ "$HOOK_NAME" == --* ]]; then
-  echo "replay-hook: usage: replay-hook.sh <hook-name> [--since N] [--slug SLUG] [--projects-dir DIR] [--tool NAME] [--event PreToolUse|PostToolUse]" >&2
+  echo "replay-hook: usage: replay-hook.sh <hook-name> [--since N] [--slug SLUG] [--projects-dir DIR] [--tool NAME] [--event PreToolUse|PostToolUse] [--allow-inert] [--max-calls N] [--progress N]" >&2
   exit 2
 fi
 shift
@@ -106,6 +121,9 @@ SLUG=""
 PROJECTS_DIR="$HOME/.claude/projects"
 TOOL="Bash"
 EVENT="PreToolUse"
+ALLOW_INERT=0
+MAX_CALLS=0
+PROGRESS_EVERY=100
 
 need_value() { [ $# -ge 2 ] || { echo "replay-hook: $1 needs a value" >&2; exit 2; }; }
 while [ $# -gt 0 ]; do
@@ -115,11 +133,16 @@ while [ $# -gt 0 ]; do
     --projects-dir) need_value "$@"; PROJECTS_DIR="$2"; shift 2 ;;
     --tool) need_value "$@"; TOOL="$2"; shift 2 ;;
     --event) need_value "$@"; EVENT="$2"; shift 2 ;;
+    --allow-inert) ALLOW_INERT=1; shift ;;
+    --max-calls) need_value "$@"; MAX_CALLS="$2"; shift 2 ;;
+    --progress) need_value "$@"; PROGRESS_EVERY="$2"; shift 2 ;;
     *) echo "replay-hook: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
 
 [[ "$SINCE" =~ ^[0-9]+$ ]] || { echo "replay-hook: --since needs a whole number of days" >&2; exit 2; }
+[[ "$MAX_CALLS" =~ ^[0-9]+$ ]] || { echo "replay-hook: --max-calls needs a non-negative integer" >&2; exit 2; }
+[[ "$PROGRESS_EVERY" =~ ^[0-9]+$ ]] || { echo "replay-hook: --progress needs a non-negative integer" >&2; exit 2; }
 [ -n "$TOOL" ] || { echo "replay-hook: --tool needs a tool name" >&2; exit 2; }
 case "$EVENT" in
   PreToolUse | PostToolUse) ;;
@@ -139,14 +162,8 @@ else
 fi
 [ -d "$SEARCH_ROOT" ] || { echo "replay-hook: no such directory: $SEARCH_ROOT" >&2; exit 2; }
 
-# Hook state (see the header): one state and one runtime dir, wiped and
-# recreated before each JSONL file's commands.
-REPLAY_STATE=$(mktemp -d) || { echo "replay-hook: mktemp failed" >&2; exit 2; }
-trap 'rm -rf "$REPLAY_STATE"' EXIT
-mkdir -p "$REPLAY_STATE/state" "$REPLAY_STATE/runtime"
-chmod 700 "$REPLAY_STATE/runtime"
-
 # REPLAY-ARMED-BY (see the header): a switch the hook needs to act, unset or empty here.
+# Checked before creating scratch state or scanning logs so an inert abort does no work.
 INERT_SUFFIX=""
 ARMED_LINE=$(grep -m1 '^# REPLAY-ARMED-BY:' "$HOOKS_DIR/$HOOK_NAME.sh" 2>/dev/null || true)
 if [ -n "$ARMED_LINE" ]; then
@@ -159,6 +176,28 @@ if [ -n "$ARMED_LINE" ]; then
     fi
   done
 fi
+if [ -n "$INERT_SUFFIX" ] && [ "$ALLOW_INERT" -ne 1 ]; then
+  echo "replay-hook: aborting inert replay (pass --allow-inert to run anyway)" >&2
+  exit 2
+fi
+
+# Hook state (see the header): one state and one runtime dir, wiped and
+# recreated before each JSONL file's commands.
+REPLAY_STATE=$(mktemp -d) || { echo "replay-hook: mktemp failed" >&2; exit 2; }
+trap 'rm -rf "$REPLAY_STATE"' EXIT
+mkdir -p "$REPLAY_STATE/state" "$REPLAY_STATE/runtime"
+chmod 700 "$REPLAY_STATE/runtime"
+
+HOOK_CMD=(
+  env -u CLAUDE_PROJECT_DIR -u SYG_PR_MONITOR_SEEN_FILE -u SYG_PR_BODY_ACK_FILE
+  -u SYG_LAUNCH_RECORD_DIR -u SYG_CREDIT_LEDGER -u SYG_CLASSIFIER_LEDGER
+  -u SYG_DISPATCH_ACK_FILE
+  SYG_STATE_DIR="$REPLAY_STATE/state"
+  XDG_STATE_HOME="$REPLAY_STATE/state"
+  XDG_RUNTIME_DIR="$REPLAY_STATE/runtime"
+  PYTHONDONTWRITEBYTECODE=1
+  bash "$HOOKS_DIR/$HOOK_NAME.sh"
+)
 
 # Invoke the target hook with $1 on stdin via a scratch file rather than a pipe:
 # under `set -uo pipefail`, `printf | env ... bash hook` dies on SIGPIPE (rc 141)
@@ -168,26 +207,16 @@ fi
 # leave it alone; cleaned by the EXIT trap) and sets caller-visible `out` and `hit`.
 run_hook() {
   local hout herr rc
-  local -a hook_cmd=(
-    env -u CLAUDE_PROJECT_DIR -u SYG_PR_MONITOR_SEEN_FILE -u SYG_PR_BODY_ACK_FILE
-    -u SYG_LAUNCH_RECORD_DIR -u SYG_CREDIT_LEDGER -u SYG_CLASSIFIER_LEDGER
-    -u SYG_DISPATCH_ACK_FILE
-    SYG_STATE_DIR="$REPLAY_STATE/state"
-    XDG_STATE_HOME="$REPLAY_STATE/state"
-    XDG_RUNTIME_DIR="$REPLAY_STATE/runtime"
-    PYTHONDONTWRITEBYTECODE=1
-    bash "$HOOKS_DIR/$HOOK_NAME.sh"
-  )
   printf '%s' "$1" > "$REPLAY_STATE/payload.json" || { echo "replay-hook: cannot write payload file" >&2; exit 2; }
   if [ "$EVENT" = "PostToolUse" ]; then
-    hout=$("${hook_cmd[@]}" < "$REPLAY_STATE/payload.json" 2>"$REPLAY_STATE/hook.err")
+    hout=$("${HOOK_CMD[@]}" < "$REPLAY_STATE/payload.json" 2>"$REPLAY_STATE/hook.err")
     rc=$?
     herr=$(cat "$REPLAY_STATE/hook.err" 2>/dev/null || true)
     out="${herr}${herr:+${hout:+$'\n'}}${hout}"
     hit=0
     if [ "$rc" -ne 0 ] || [ -n "$hout" ]; then hit=1; fi
   else
-    out=$("${hook_cmd[@]}" < "$REPLAY_STATE/payload.json" 2>&1)
+    out=$("${HOOK_CMD[@]}" < "$REPLAY_STATE/payload.json" 2>&1)
     rc=$?
     hit=0
     if [ "$rc" -ne 0 ]; then hit=1; fi
@@ -202,21 +231,40 @@ run_hook() {
 TOTAL=0
 BLOCKED=0
 FILES=0
+CAPPED=0
+UNIT_LABEL="commands"
+[ "$TOOL" != "Bash" ] && UNIT_LABEL="asks"
 
 # Epoch cutoff, not `find -mtime`: -mtime's day-bucket semantics differ across
 # find implementations (bfs matches -mtime -0; GNU find's docs say it
 # shouldn't). --since 0 means "modified after right now" — no existing file
 # can satisfy that, so it deterministically yields 0 files.
 CUTOFF=$(( $(date +%s) - SINCE * 86400 ))
-FILE_LIST=$( {
-  find "$SEARCH_ROOT" -maxdepth "$MAXDEPTH" -type f -name '*.jsonl' 2>/dev/null
-  find "$SEARCH_ROOT" -mindepth $((MAXDEPTH + 2)) -maxdepth $((MAXDEPTH + 2)) -type f -regex '.*/subagents/[^/]*\.jsonl' 2>/dev/null
-} )
+ELIGIBLE_FILES=()
+while IFS=$'\t' read -r _ _path; do
+  [ -n "$_path" ] && ELIGIBLE_FILES+=("$_path")
+done < <( {
+  find "$SEARCH_ROOT" -maxdepth "$MAXDEPTH" -type f -name '*.jsonl' -exec stat -c $'%Y\t%n' {} + 2>/dev/null
+  find "$SEARCH_ROOT" -mindepth $((MAXDEPTH + 2)) -maxdepth $((MAXDEPTH + 2)) -type f -regex '.*/subagents/[^/]*\.jsonl' -exec stat -c $'%Y\t%n' {} + 2>/dev/null
+} | awk -F'\t' -v cutoff="$CUTOFF" 'NF >= 2 && ($1 + 0) > (cutoff + 0)' | LC_ALL=C sort -t$'\t' -k1,1nr -k2,2 )
 
-while IFS= read -r f; do
-  [ -z "$f" ] && continue
-  mtime=$(stat -c %Y "$f" 2>/dev/null) || continue
-  [ "$mtime" -gt "$CUTOFF" ] || continue
+TOTAL_FILES=${#ELIGIBLE_FILES[@]}
+START_EPOCH=$(date +%s)
+
+maybe_progress() {
+  if [ "$PROGRESS_EVERY" -gt 0 ] && [ $((TOTAL % PROGRESS_EVERY)) -eq 0 ]; then
+    local elapsed cap_part=""
+    elapsed=$(( $(date +%s) - START_EPOCH ))
+    [ "$MAX_CALLS" -gt 0 ] && cap_part="/$MAX_CALLS"
+    echo "replay-hook: progress: ${TOTAL}${cap_part} ${UNIT_LABEL} (${BLOCKED} blocked, ${FILES}/${TOTAL_FILES} files, ${elapsed}s)" >&2
+  fi
+}
+
+for f in ${ELIGIBLE_FILES[@]+"${ELIGIBLE_FILES[@]}"}; do
+  if [ "$MAX_CALLS" -gt 0 ] && [ "$TOTAL" -ge "$MAX_CALLS" ]; then
+    CAPPED=1
+    break
+  fi
   FILES=$((FILES + 1))
   rel=${f#"$PROJECTS_DIR"/}
   case "$rel" in
@@ -228,8 +276,15 @@ while IFS= read -r f; do
     */subagents/*) slug_label="$slug_label (subagent)" ;;
   esac
   case "$rel" in
-    */subagents/*) sess_id=$(basename "$(dirname "$(dirname "$f")")") ;;
-    *) sess_id=$(basename "$f" .jsonl) ;;
+    */subagents/*)
+      _sub_dir=${f%/*}
+      _parent_dir=${_sub_dir%/*}
+      sess_id=${_parent_dir##*/}
+      ;;
+    *)
+      _base=${f##*/}
+      sess_id=${_base%.jsonl}
+      ;;
   esac
 
   # Fresh state for this file (see the header): one session's ack must never
@@ -241,6 +296,10 @@ while IFS= read -r f; do
   if [ "$TOOL" = "Bash" ]; then
     while IFS= read -r payload; do
       [ -z "$payload" ] && continue
+      if [ "$MAX_CALLS" -gt 0 ] && [ "$TOTAL" -ge "$MAX_CALLS" ]; then
+        CAPPED=1
+        break
+      fi
       TOTAL=$((TOTAL + 1))
 
       run_hook "$payload"
@@ -255,6 +314,7 @@ while IFS= read -r f; do
         printf '%s\n' "$out" | head -3
         echo
       fi
+      maybe_progress
     done < <(jq -Rc --arg home "$HOME" --arg sid "$sess_id" --arg ev "$EVENT" '
         (fromjson? // empty) |
         (.cwd // $home) as $cwd |
@@ -266,6 +326,10 @@ while IFS= read -r f; do
     PREFIX_FILE="$REPLAY_STATE/state/prefix.jsonl"
     while IFS=$'\t' read -r cut payload; do
       [ -z "$payload" ] && continue
+      if [ "$MAX_CALLS" -gt 0 ] && [ "$TOTAL" -ge "$MAX_CALLS" ]; then
+        CAPPED=1
+        break
+      fi
       TOTAL=$((TOTAL + 1))
 
       if [ "${cut:-0}" -gt 0 ]; then
@@ -286,6 +350,7 @@ while IFS= read -r f; do
         printf '%s\n' "$out" | head -3
         echo
       fi
+      maybe_progress
     done < <(jq -Rnr --arg home "$HOME" --arg sid "$sess_id" --arg tool "$TOOL" --arg ev "$EVENT" --arg pfx "$PREFIX_FILE" '
         [inputs | {line: input_line_number, rec: (fromjson? // null)} | select(.rec != null and (.rec | type) == "object")] as $rows
         | (reduce $rows[] as $r ({};
@@ -305,9 +370,9 @@ while IFS= read -r f; do
         | "\($cut)\t\($p | tojson)"
       ' "$f")
   fi
-done <<<"$FILE_LIST"
+done
 
-UNIT_LABEL="commands"
-[ "$TOOL" != "Bash" ] && UNIT_LABEL="asks"
-echo "replay-hook: $HOOK_NAME: $BLOCKED/$TOTAL $UNIT_LABEL blocked across $FILES files$INERT_SUFFIX"
+CAP_SUFFIX=""
+[ "$CAPPED" -eq 1 ] && CAP_SUFFIX=" (capped at --max-calls $MAX_CALLS)"
+echo "replay-hook: $HOOK_NAME: $BLOCKED/$TOTAL $UNIT_LABEL blocked across $FILES files$CAP_SUFFIX$INERT_SUFFIX"
 exit 0
