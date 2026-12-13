@@ -1,7 +1,7 @@
 ---
 id: TASK-287
 title: 'safe-worktree-clean probes: per-call fork floor, deferred probe-side trims'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-29T12:30:00Z'
 labels:
