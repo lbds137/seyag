@@ -455,7 +455,9 @@ def command_argvs(cmd):
 # The tail fallback (tail_command_argvs): statement separators at top level of
 # the quote-tagged view, and the constructs whose presence refuses the tail.
 _TAIL_SPLIT_RE = re.compile(r";|&&|\|\||\n")
-_TAIL_REFUSE_SUBSTRINGS = ("$(", "`", "<(", ">(", "\\")
+_TAIL_COMMENT_RE = re.compile(r"(?:^|[\s;|&()<>])#")
+_TAIL_CMD_REFUSE_SUBSTRINGS = ("$(", "`", "<(", ">(")
+_TAIL_REFUSE_SUBSTRINGS = ("\\",)
 _TAIL_WRAPPER_BASENAMES = ("bash", "sh", "zsh", "dash", "ksh", "eval")
 _TAIL_WRAPPER_RUNNERS = ("xargs", "parallel", "watch")
 
@@ -477,8 +479,9 @@ def tail_command_argvs(cmd):
     - the tail is everything after the LAST top-level `;`, `&&`, `||` or
       newline in that view, parsed with `simple_commands` + `unwrap_runners`
       exactly as `command_argvs` does;
-    - `[]` when the tail view still holds `$(`, a backtick, `<(`, `>(` or a
-      raw `\\` (a substitution or escape this fallback refuses to read);
+    - `[]` when the tagged view holds unquoted `$(`, a backtick, `<(` or `>(`
+      anywhere, when the last line of the tagged view holds a top-level `#`
+      comment opener, or when the tail still holds a raw `\\`;
     - `[]` when the tail's command word is an exec wrapper (`bash`, `sh`, `zsh`,
       `dash`, `ksh`, `eval`) or a runner `unwrap_runners` stripped (`xargs`,
       `parallel`, `watch`): a pick inside a wrapper body must not count in this
@@ -491,6 +494,10 @@ def tail_command_argvs(cmd):
         return []
     text, values = _tagged(strip_heredoc_bodies(cmd))
     if values is None:
+        return []
+    if any(s in text for s in _TAIL_CMD_REFUSE_SUBSTRINGS):
+        return []
+    if _TAIL_COMMENT_RE.search(text.rsplit("\n", 1)[-1]):
         return []
     last = None
     for m in _TAIL_SPLIT_RE.finditer(text):

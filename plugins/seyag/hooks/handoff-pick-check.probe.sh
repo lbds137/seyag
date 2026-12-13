@@ -1253,6 +1253,15 @@ check 2 "181: pick inside an unquoted \$(...) in the tail does not count" "$TMP/
 
 chain_tx "$TMP/s22-backtick.jsonl" "sed 's/a\\./b/' f; echo \`pick-note keep\`"
 check 2 "181: pick inside a backtick span in the tail does not count" "$TMP/s22-backtick.jsonl"
+chain_tx "$TMP/s22-comment-tail.jsonl" "sed 's/a\\./b/' f # ; pick-note keep"
+check 2 "181: pick after a same-line # comment does not count" "$TMP/s22-comment-tail.jsonl"
+
+chain_tx "$TMP/s22-comment-prevline.jsonl" "# comment about sed 's/a\\./b/'
+pick-note keep"
+check 0 "181: pick on a line after an earlier-line # comment still counts" "$TMP/s22-comment-prevline.jsonl"
+
+chain_tx "$TMP/s22-subst-semi.jsonl" "sed 's/a\\./b/' f; echo \$(true; pick-note keep)"
+check 2 "181: pick after ; inside \$(...) does not count" "$TMP/s22-subst-semi.jsonl"
 
 chain_tx "$TMP/s22-heredoc.jsonl" "sed 's/a\\./b/' f; cat <<'EOF'
 pick-note keep
