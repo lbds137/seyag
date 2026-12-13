@@ -3,7 +3,7 @@ id: TASK-409
 title: >-
   Pick protocol: start-the-unit fallback when the /compact pick cannot be
   applied
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-12T17:01:00Z'
 labels:
