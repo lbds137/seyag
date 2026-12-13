@@ -993,4 +993,16 @@ jsym_mlink=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR=
   && ok "symlink hardening: top-level mined-corpus symlink skipped (files=1, total=10)" \
   || bad "top-level mined-corpus symlink failed (rc $rc): $(jq -c '{files, total_weighted, by_slug}' <<<"$jsym_mlink")"
 
+# 4. Malformed usage token counts and non-list iterations count in unparseable_lines
+mkdir -p "$T/malformed-usage/slugA"
+{ line mu_ok 2026-09-24T02:00:00Z 10 0 0
+  printf '{"type":"assistant","timestamp":"2026-09-24T02:01:00Z","requestId":"r-bad-out","message":{"id":"m-bad-out","model":"claude-sonnet-4-6","usage":{"input_tokens":0,"output_tokens":"bad","cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n'
+  printf '{"type":"assistant","timestamp":"2026-09-24T02:02:00Z","requestId":"r-iter5","message":{"id":"m-iter5","model":"claude-sonnet-4-6","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"iterations":5}}}\n'
+  printf '{"type":"assistant","timestamp":"2026-09-24T02:03:00Z","requestId":"r-bad-it","message":{"id":"m-bad-it","model":"claude-sonnet-4-6","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"iterations":[{"type":"advisor_message","model":"claude-opus-4-6","input_tokens":"bad","output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}]}}}\n'
+} > "$T/malformed-usage/slugA/s1.jsonl"
+mu_out=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/malformed-usage" "$US" --since 2026-09-24T01:00Z --json); mu_rc=$?
+[ "$mu_rc" = 0 ] && [ "$(jq -r '[.total_weighted, .unparseable_lines] | join(",")' <<<"$mu_out")" = "10,3" ] \
+  && ok "malformed usage token counts and non-list iterations count in unparseable_lines without crashing (10,3)" \
+  || bad "malformed usage tokens / non-list iterations failed (rc $mu_rc): $(jq -c '{total_weighted, unparseable_lines}' <<<"$mu_out")"
+
 exit $fail
