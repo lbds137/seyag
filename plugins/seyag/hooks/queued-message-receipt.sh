@@ -193,7 +193,11 @@ JQ_FILTER='
           | (if $rm != null then .q = ($q[:$rm] + $q[$rm+1:]) else . end)
           | .out += [[$ev.timestamp, classify($now; $ev.content), $ev.content]]
         else
-          .
+          .q as $q
+          | ([range(0; ($q | length)) | select($q[.].content == null)][0]
+             // (if ($q | length) > 0 then 0 else null end)) as $rm
+          | (if $rm != null then .q = ($q[:$rm] + $q[$rm+1:]) else . end)
+          | .out += [[$ev.timestamp, "skip", ""]]
         end
       elif $ev.operation == "popAll" then
         .q = []
