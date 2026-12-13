@@ -256,11 +256,12 @@ def check(payload):
         )
     elif tool == "Edit":
         old = tin.get("old_string")
-        old = old if isinstance(old, str) else ""
+        old = old.replace("\r\n", "\n") if isinstance(old, str) else ""
         new_s = tin.get("new_string")
-        new_s = new_s if isinstance(new_s, str) else ""
+        new_s = new_s.replace("\r\n", "\n") if isinstance(new_s, str) else ""
+        norm_disk = disk_text.replace("\r\n", "\n") if disk_text is not None else None
         replace_all = tin.get("replace_all") is True
-        if old == "" and not disk_text:
+        if old == "" and not norm_disk:
             after_text = new_s
             violations = _diff_sections(
                 extract_protected_sections(before_text, sections),
@@ -268,11 +269,11 @@ def check(payload):
                 sections,
                 is_new_file,
             )
-        elif old and disk_text is not None and old in disk_text:
+        elif old and norm_disk is not None and old in norm_disk:
             after_text = (
-                disk_text.replace(old, new_s)
+                norm_disk.replace(old, new_s)
                 if replace_all
-                else disk_text.replace(old, new_s, 1)
+                else norm_disk.replace(old, new_s, 1)
             )
             violations = _diff_sections(
                 extract_protected_sections(before_text, sections),
@@ -291,11 +292,11 @@ def check(payload):
             for e in edits
             if isinstance(e, dict)
         ]
-        running = disk_text
+        running = disk_text.replace("\r\n", "\n") if disk_text is not None else None
         unmatched_added = set()
         for old, new_text, replace_all in pairs:
-            old = old if isinstance(old, str) else ""
-            new_s = new_text if isinstance(new_text, str) else ""
+            old = old.replace("\r\n", "\n") if isinstance(old, str) else ""
+            new_s = new_text.replace("\r\n", "\n") if isinstance(new_text, str) else ""
             if old and running is not None and old in running:
                 running = (
                     running.replace(old, new_s)
