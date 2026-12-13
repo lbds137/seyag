@@ -62,17 +62,7 @@ def local_branch_exists(eff_dir, branch):
     if not eff_dir or not posixpath.isdir(eff_dir):
         return False
     try:
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in (
-                "GIT_DIR",
-                "GIT_WORK_TREE",
-                "GIT_COMMON_DIR",
-                "GIT_INDEX_FILE",
-                "GIT_CEILING_DIRECTORIES",
-            )
-        }
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         r = subprocess.run(
             ["git", "-C", eff_dir, "show-ref", "--verify", "-q", f"refs/heads/{branch}"],
             capture_output=True,
