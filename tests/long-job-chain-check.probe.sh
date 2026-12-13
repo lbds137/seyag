@@ -16,8 +16,10 @@ pass=0; fail=0
 ok()  { pass=$((pass + 1)); echo "PASS  $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
 
-unset SYG_LONG_JOB_CMD
+mkdir -p "$tmp/home"
+unset SYG_LONG_JOB_CMD SYG_CONFIG
 export XDG_CONFIG_HOME="$tmp/cfg"
+export HOME="$tmp/home"
 export CLAUDE_PROJECT_DIR="$tmp/proj"
 
 refuse() {

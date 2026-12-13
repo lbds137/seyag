@@ -6,6 +6,10 @@
 set -uo pipefail
 BS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/seyag/bin/whitespace-only-diff"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+mkdir -p "$T/xdg" "$T/home"
+export XDG_CONFIG_HOME="$T/xdg" HOME="$T/home"
+unset CLAUDE_PROJECT_DIR SYG_CONFIG SYG_WSDIFF_LENIENT_NAMES
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }

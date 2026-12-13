@@ -17,8 +17,9 @@ bad() { echo "FAIL: $1"; fail=1; }
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 # Hermetic config: no user or project seyag config file reaches the lint.
-mkdir -p "$t/xdg" "$t/noproj"
-export XDG_CONFIG_HOME="$t/xdg" CLAUDE_PROJECT_DIR="$t/noproj"
+mkdir -p "$t/xdg" "$t/home" "$t/noproj"
+export XDG_CONFIG_HOME="$t/xdg" HOME="$t/home" CLAUDE_PROJECT_DIR="$t/noproj"
+unset SYG_CONFIG
 unset SYG_BACKLOG_PRIORITY_STATUSES
 unset SYG_BACKLOG_DEFERRED_STATUSES SYG_BACKLOG_DONE_OPEN_STATUSES
 

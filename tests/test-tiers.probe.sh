@@ -15,8 +15,9 @@ ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-unset SYG_TEST_TIERS_MAP SYG_TEST_TIERS_LIST SYG_TEST_TIERS_PACKAGE_DIRS
-export XDG_CONFIG_HOME="$t/xdg" CLAUDE_PROJECT_DIR="$t/proj"
+mkdir -p "$t/xdg" "$t/home" "$t/proj"
+unset SYG_TEST_TIERS_MAP SYG_TEST_TIERS_LIST SYG_TEST_TIERS_PACKAGE_DIRS SYG_CONFIG
+export XDG_CONFIG_HOME="$t/xdg" HOME="$t/home" CLAUDE_PROJECT_DIR="$t/proj"
 cd "$t" || exit 1
 
 # 1. Unconfigured: classify and report exit 0, print nothing on stdout, and say so on stderr

@@ -34,8 +34,8 @@ bad() {
 }
 
 unset SYG_SCOPE_DRIFT_MANIFESTS SYG_CONFIG
-export XDG_CONFIG_HOME="$tmp/xdg-config" CLAUDE_PROJECT_DIR="$tmp/no-project"
-mkdir -p "$XDG_CONFIG_HOME"
+export XDG_CONFIG_HOME="$tmp/xdg-config" HOME="$tmp/home" CLAUDE_PROJECT_DIR="$tmp/no-project"
+mkdir -p "$XDG_CONFIG_HOME" "$tmp/home"
 
 run() {
   local t=$1; shift

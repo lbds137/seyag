@@ -46,6 +46,10 @@ bad() {
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
+# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+mkdir -p "$T/xdg" "$T/home"
+export XDG_CONFIG_HOME="$T/xdg" HOME="$T/home"
+unset CLAUDE_PROJECT_DIR SYG_CONFIG
 mkdir -p "$T/bin" "$T/state" "$T/fixtures"
 # SECURITY_SWEEP_NONEXEC_ONLY=1 skips every base row and runs only check 11 (canary r2-6).
 if [ -z "${SECURITY_SWEEP_NONEXEC_ONLY:-}" ]; then

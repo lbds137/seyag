@@ -23,9 +23,10 @@ cleanup() { [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; rm -rf "$tmp"; }
 trap cleanup EXIT
 # Hermetic: drop every ambient var zai-usage reads, so a routed session can run this probe.
 # shellcheck disable=SC2046 # word-splitting the variable-name list is the point
-unset $(compgen -v | grep -E '^(ANTHROPIC_|CC_ROUTE_|SYG_|ZAI_SPEND_|XDG_)')
+unset $(compgen -v | grep -E '^(ANTHROPIC_|CC_ROUTE_|SYG_|ZAI_SPEND_|XDG_)') CLAUDE_PROJECT_DIR
 export TZ=UTC NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
-mkdir -p "$tmp/home/.claude" "$tmp/empty" "$tmp/projects/slugA"
+mkdir -p "$tmp/home/.claude" "$tmp/xdg" "$tmp/empty" "$tmp/projects/slugA"
+export XDG_CONFIG_HOME="$tmp/xdg" HOME="$tmp/home"
 nokeys="$tmp/no-such-keys.env"
 
 # Quota fixture: a 5h entry (number 5), a weekly entry (unit 6), and a non-token limit to skip.

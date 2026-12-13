@@ -29,6 +29,10 @@ bad() { echo "FAIL: $1"; fail=1; }
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+mkdir -p "$TMP/xdg" "$TMP/home"
+export XDG_CONFIG_HOME="$TMP/xdg" HOME="$TMP/home"
+unset CLAUDE_PROJECT_DIR SYG_CONFIG
 
 need_bin() {
   if [ ! -x "$BIN" ]; then

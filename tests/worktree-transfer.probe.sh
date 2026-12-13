@@ -89,8 +89,9 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 T=$(mktemp -d)
 cleanup() { rm -rf "$T"; }
 trap cleanup EXIT
-export XDG_CONFIG_HOME="$T/xdg-config" CLAUDE_PROJECT_DIR="$T/r1"
-mkdir -p "$XDG_CONFIG_HOME"
+export XDG_CONFIG_HOME="$T/xdg-config" HOME="$T/home" CLAUDE_PROJECT_DIR="$T/r1"
+mkdir -p "$XDG_CONFIG_HOME" "$T/home"
+unset SYG_CONFIG
 
 pass=0
 fail=0

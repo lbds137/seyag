@@ -15,7 +15,9 @@ echo "=== process-baseline probe ==="
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
-# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+# Hermetic config convention (copy into every probe whose bin calls syg_config_env):
+# sandbox XDG_CONFIG_HOME and HOME under the probe's mktemp dir and unset CLAUDE_PROJECT_DIR
+# and SYG_CONFIG so no ambient user/project seyag config file or inherited toggle leaks in.
 mkdir -p "$T/xdg" "$T/home"
 export XDG_CONFIG_HOME="$T/xdg" HOME="$T/home"
 unset CLAUDE_PROJECT_DIR SYG_CONFIG

@@ -22,8 +22,8 @@ while read -r v; do unset "$v"; done < <(compgen -v SYG_)
 export SYG_WORKTREE_BACKUP_ALLOW_VOLATILE=1
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
-export XDG_CONFIG_HOME="$T/xdg-config" CLAUDE_PROJECT_DIR="$T/judge"
-mkdir -p "$XDG_CONFIG_HOME"
+export XDG_CONFIG_HOME="$T/xdg-config" HOME="$T/home" CLAUDE_PROJECT_DIR="$T/judge"
+mkdir -p "$XDG_CONFIG_HOME" "$T/home"
 cd "$T" || exit 1
 
 # A repo with origin/main = c2; c1 is its parent. c1: a.txt=v1. c2: a.txt=v2, b.txt=b.
