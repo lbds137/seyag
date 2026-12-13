@@ -266,6 +266,14 @@ check_pass "GIT_COMMON_DIR/GIT_CEILING_DIRECTORIES/GIT_INDEX_FILE do not break l
   "git -C $REPO worktree add .claude/worktrees/foo" "$OTHER"
 unset GIT_COMMON_DIR GIT_INDEX_FILE GIT_CEILING_DIRECTORIES
 
+GIT_CONFIG_COUNT=1
+GIT_CONFIG_KEY_0=core.bare
+GIT_CONFIG_VALUE_0=bogus
+export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+check_pass "leaked GIT_CONFIG_* env vars do not break local_branch_exists" \
+  "git -C $REPO worktree add .claude/worktrees/foo" "$OTHER"
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+
 check_pass "--detach passes" \
   "git worktree add --detach .claude/worktrees/d" "$REPO"
 
