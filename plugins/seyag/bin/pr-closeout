@@ -19,11 +19,30 @@
 # needs the printed `hold plan:` id and the owner's yes). Requires state
 # MERGED; a PR whose head branch is main/master is a malformed PR.
 #
+# Also scans the PR title, body, and commit messages for backlog task IDs
+# inside the current repo's backlog.md store (if any) whose acceptance criteria
+# are all checked while still in an open status (respects
+# SYG_BACKLOG_DONE_OPEN_STATUSES, `off` disables). Each hit prints an `offer:`
+# line and sets exit 1 because pr-closeout never mutates tracked backlog files.
+#
 # Exit 0 only when nothing is left over and no applied step failed.
 
 set -uo pipefail
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; }
 case "${1:-}" in -h | --help) usage; exit 0 ;; esac
+
+if [ -z "${CLAUDE_PROJECT_DIR:-}" ]; then
+  _syg_top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+  [ -n "$_syg_top" ] && [ -f "$_syg_top/.claude/seyag.toml" ] && CLAUDE_PROJECT_DIR=$_syg_top
+fi
+_syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+_syg_root=${_syg_self%/*/*}
+# shellcheck source=/dev/null
+if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
+  && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
+  && declare -F syg_config_env >/dev/null; then
+  syg_config_env "$_syg_root"
+fi
 
 APPLY=false
 N=""
@@ -46,7 +65,7 @@ LEFTOVER=0
 GH_ERR=$(mktemp)
 trap 'rm -f "$GH_ERR"' EXIT
 
-PR_JSON=$(gh pr view "$N" --json state,mergeCommit,closingIssuesReferences,headRefName 2>"$GH_ERR") || {
+PR_JSON=$(gh pr view "$N" --json state,mergeCommit,closingIssuesReferences,headRefName,title,body,commits 2>"$GH_ERR") || {
   echo "pr-closeout: cannot read PR $N: $(cat "$GH_ERR")" >&2
   exit 1
 }
@@ -167,6 +186,90 @@ else
       LEFTOVER=1 # DIFFERS and other SKIP: reported above, left in place
       ;;
   esac
+fi
+
+# --- backlog tasks ----------------------------------------------------------
+REPO_TOP=$(git rev-parse --show-toplevel 2>/dev/null || true)
+STORE_DIR=""
+dir=$(pwd -P 2>/dev/null || pwd)
+stop_dir=$dir
+if [ -n "$REPO_TOP" ]; then
+  repo_real=$(cd "$REPO_TOP" 2>/dev/null && pwd -P) || repo_real=""
+  if [ -n "$repo_real" ]; then
+    case "$dir/" in
+      "$repo_real/"*) stop_dir=$repo_real ;;
+    esac
+  fi
+fi
+while true; do
+  if [ -f "$dir/backlog/config.yml" ] && [ -d "$dir/backlog/tasks" ]; then
+    STORE_DIR=$dir
+    break
+  fi
+  if [ "$dir" = "$stop_dir" ] || [ "$dir" = "/" ]; then
+    break
+  fi
+  dir=$(dirname "$dir")
+done
+
+if [ -n "$STORE_DIR" ] && command -v python3 >/dev/null 2>&1 && [ -f "$BIN_DIR/backlog-lint" ]; then
+  if task_offers=$(python3 -I -B -c '
+import importlib.machinery
+import importlib.util
+import json
+import re
+import sys
+
+lint_path, store = sys.argv[1], sys.argv[2]
+loader = importlib.machinery.SourceFileLoader("backlog_lint", lint_path)
+spec = importlib.util.spec_from_loader("backlog_lint", loader)
+backlog_lint = importlib.util.module_from_spec(spec)
+loader.exec_module(backlog_lint)
+
+prefix = backlog_lint.config_value(store, "task_prefix") or "task"
+data = json.load(sys.stdin)
+if not isinstance(data, dict):
+    data = {}
+parts = []
+for key in ("title", "body"):
+    val = data.get(key)
+    if isinstance(val, str):
+        parts.append(val)
+commits = data.get("commits")
+if isinstance(commits, list):
+    for item in commits:
+        if isinstance(item, dict):
+            for ckey in ("messageHeadline", "messageBody"):
+                val = item.get(ckey)
+                if isinstance(val, str):
+                    parts.append(val)
+pat = re.compile(
+    r"(?<![A-Za-z0-9_-])" + re.escape(prefix) + r"-[0-9]+(?![A-Za-z0-9_-])",
+    re.IGNORECASE,
+)
+ids = []
+seen = set()
+for text in parts:
+    for m in pat.finditer(text):
+        tok = m.group(0)
+        cf = tok.casefold()
+        if cf not in seen:
+            seen.add(cf)
+            ids.append(tok)
+for ident, relpath, status in backlog_lint.done_open_tasks_for_ids(store, ids):
+    print(
+        f"offer: {ident} ({relpath}): every acceptance criterion is checked "
+        f"but status is {status} — set it Done (backlog task edit {ident} -s Done)"
+    )
+' "$BIN_DIR/backlog-lint" "$STORE_DIR" <<<"$PR_JSON" 2>"$GH_ERR"); then
+    if [ -n "$task_offers" ]; then
+      printf '%s\n' "$task_offers"
+      LEFTOVER=1
+    fi
+  else
+    echo "pr-closeout: backlog task check failed: $(cat "$GH_ERR")" >&2
+    LEFTOVER=1
+  fi
 fi
 
 if [ "$LEFTOVER" -ne 0 ]; then

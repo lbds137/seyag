@@ -1,20 +1,28 @@
 #!/usr/bin/env -S python3 -I -B
 """backlog-lint: scan a backlog.md store and refuse priority-required tasks without a priority,
-deferred tasks carrying priority high, and two task files sharing an id.
+deferred tasks carrying priority high, open tasks whose acceptance criteria are all checked,
+and two task files sharing an id.
 
 Usage:
   backlog-lint [--store DIR]
   backlog-lint -h | --help
 
-Scans <store>/backlog/tasks/*.md (sorted by name) and checks that every task
-whose frontmatter status (defaulting to backlog/config.yml default_status, else
-"To Do") is in the required set (SYG_BACKLOG_PRIORITY_STATUSES, comma-separated,
-case-insensitive; default "To Do,In Progress") carries a non-empty priority: key
-in its YAML frontmatter (same has_priority rule as hooks/backlog-priority-guard.sh).
+Scans <store>/backlog/tasks/*.md (sorted by name; completed/ and archive/ are
+unscanned) and checks that every task whose frontmatter status (defaulting to
+backlog/config.yml default_status, else "To Do") is in the required set
+(SYG_BACKLOG_PRIORITY_STATUSES, comma-separated, case-insensitive; default
+"To Do,In Progress") carries a non-empty priority: key in its YAML frontmatter
+(same has_priority rule as hooks/backlog-priority-guard.sh).
 A task whose frontmatter status is in the deferred set (SYG_BACKLOG_DEFERRED_STATUSES,
 comma-separated, case-insensitive; default "Deferred") and whose priority: value is
-high (quotes stripped, case-insensitive) is also refused: high means scheduled for
-work now, so a deferred task drops to medium or lower, or is scheduled instead.
+high (paired quotes stripped, case-insensitive) is also refused: high means scheduled
+for work now, so a deferred task drops to medium or lower, or is scheduled instead.
+A task whose frontmatter status is in the done-open set (SYG_BACKLOG_DONE_OPEN_STATUSES,
+comma-separated, case-insensitive; default "In Progress", or "off" to disable) and
+whose body contains at least one closed <!-- AC:BEGIN --> ... <!-- AC:END --> acceptance
+criterion with zero unchecked criteria is refused: set it Done or add the open criterion
+(reported as "backlog-lint: backlog/tasks/<name>: <id>: every acceptance criterion is
+checked but status is <status>: set it Done or add the open criterion.").
 Two task files whose frontmatter id: values match (case-insensitively, any status)
 are refused, each duplicated id printed with every file carrying it.
 Files without YAML frontmatter are skipped; unreadable task files are reported
@@ -30,8 +38,9 @@ Options:
 Exit codes:
   0  No findings (stdout is empty).
   1  One or more task files in a required status lack a priority (or cannot be
-     read), a task in a deferred status carries priority high, or two task files
-     share an id; findings and summary lines are printed to stdout.
+     read), a task in a deferred status carries priority high, an open task has
+     every acceptance criterion checked, or two task files share an id; findings
+     and summary lines are printed to stdout.
   2  Usage error, no backlog/config.yml found, or backlog/tasks/ is missing or
      unreadable (message on stderr).
 """
@@ -41,6 +50,14 @@ import re
 import sys
 
 CONFIG_CACHE = {}
+
+
+def _unquote(val):
+    """Strip surrounding whitespace and at most one matching pair of outer quotes."""
+    s = val.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+        return s[1:-1]
+    return s
 
 
 def config_value(store, key):
@@ -56,7 +73,7 @@ def config_value(store, key):
     for line in CONFIG_CACHE[store]:
         m = re.match(r"^\s*[A-Za-z0-9_]+:\s*(.*?)\s*$", line)
         if m and line.split(":", 1)[0].strip() == key:
-            return m.group(1).strip("\"'") or None
+            return _unquote(m.group(1)) or None
     return None
 
 
@@ -91,6 +108,135 @@ def has_priority(path):
         if m and m.group(1).strip().strip("\"'"):
             return True
     return False
+
+
+def load_store_config(store):
+    """Load config.toml knobs into os.environ (fail-open, env-only on error)."""
+    if not os.environ.get("CLAUDE_PROJECT_DIR"):
+        os.environ["CLAUDE_PROJECT_DIR"] = store
+    try:
+        _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        lib_dir = os.path.join(_SYG_ROOT, "lib")
+        if lib_dir not in sys.path:
+            sys.path.insert(0, lib_dir)
+        import config_env
+
+        config_env.syg_config_env(_SYG_ROOT)
+    except Exception:
+        pass
+
+
+def done_open_statuses_from_env():
+    """Return casefolded statuses checked for all-checked ACs, or set() when off."""
+    raw = os.environ.get("SYG_BACKLOG_DONE_OPEN_STATUSES")
+    if raw is None or not raw.strip():
+        return {"in progress"}
+    if raw.strip().casefold() == "off":
+        return set()
+    return {w.strip().casefold() for w in raw.split(",") if w.strip()}
+
+
+def acceptance_criteria(lines):
+    """Count (checked, unchecked) items across closed AC:BEGIN..AC:END body blocks."""
+    if not lines or lines[0].strip() != "---":
+        return (0, 0)
+    body_start = None
+    for idx, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            body_start = idx + 1
+            break
+    if body_start is None:
+        return (0, 0)
+
+    checked = 0
+    unchecked = 0
+    in_block = False
+    buf = []
+    for line in lines[body_start:]:
+        stripped = line.strip()
+        if stripped == "<!-- AC:BEGIN -->":
+            in_block = True
+            buf = []
+        elif stripped == "<!-- AC:END -->" and in_block:
+            for bline in buf:
+                if re.match(r"^\s*-\s+\[[xX]\]\s+", bline):
+                    checked += 1
+                elif re.match(r"^\s*-\s+\[ \]\s+", bline):
+                    unchecked += 1
+            in_block = False
+            buf = []
+        elif in_block:
+            buf.append(line)
+    return (checked, unchecked)
+
+
+def parse_task_lines(lines, default_status):
+    """Extract frontmatter id, status, priority, and body AC counts, or None."""
+    if not lines or lines[0].strip() != "---":
+        return None
+    ident = None
+    status = None
+    priority = None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if ident is None:
+            m = re.match(r"^id:\s*(.*?)\s*$", line)
+            if m:
+                ident = _unquote(m.group(1))
+                continue
+        if status is None:
+            m = re.match(r"^status:\s*(.*?)\s*$", line)
+            if m:
+                status = _unquote(m.group(1))
+                continue
+        if priority is None:
+            m = re.match(r"^priority:\s*(.*?)\s*$", line)
+            if m:
+                priority = _unquote(m.group(1))
+    if not status:
+        status = default_status
+    checked, unchecked = acceptance_criteria(lines)
+    return {
+        "id": ident,
+        "status": status,
+        "priority": priority,
+        "checked": checked,
+        "unchecked": unchecked,
+    }
+
+
+def done_open_tasks_for_ids(store, wanted_ids):
+    """Return [(id, relpath, status), ...] for wanted IDs with all ACs checked while open."""
+    load_store_config(store)
+    done_open_set = done_open_statuses_from_env()
+    wanted = {w.strip().casefold() for w in wanted_ids if w and w.strip()}
+    if not done_open_set or not wanted:
+        return []
+    tasks_dir = posixpath.join(store, "backlog", "tasks")
+    try:
+        names = sorted(n for n in os.listdir(tasks_dir) if n.endswith(".md"))
+    except OSError:
+        return []
+    default_status = config_value(store, "default_status") or "To Do"
+    matches = []
+    for name in names:
+        path = posixpath.join(tasks_dir, name)
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        info = parse_task_lines(lines, default_status)
+        if info is None:
+            continue
+        ident = info["id"]
+        if not ident or ident.casefold() not in wanted:
+            continue
+        if info["status"].strip().casefold() in done_open_set \
+                and info["checked"] > 0 and info["unchecked"] == 0:
+            matches.append((ident, f"backlog/tasks/{name}", info["status"]))
+    return matches
 
 
 def usage_err():
@@ -144,16 +290,7 @@ def main(argv):
     # the guard (hooks/run.sh loads the same files); a wiring error proceeds env-only.
     # The project config (.claude/seyag.toml) is read from CLAUDE_PROJECT_DIR, else from
     # the store root.
-    if not os.environ.get("CLAUDE_PROJECT_DIR"):
-        os.environ["CLAUDE_PROJECT_DIR"] = store
-    try:
-        _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-        sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
-        import config_env
-
-        config_env.syg_config_env(_SYG_ROOT)
-    except Exception:
-        pass
+    load_store_config(store)
 
     required = {
         w.strip().casefold()
@@ -167,6 +304,7 @@ def main(argv):
                   or "Deferred").split(",")
         if w.strip()
     }
+    done_open_statuses = done_open_statuses_from_env()
     tasks_dir = posixpath.join(store, "backlog", "tasks")
     try:
         names = sorted(n for n in os.listdir(tasks_dir) if n.endswith(".md"))
@@ -178,6 +316,7 @@ def main(argv):
     findings = []
     unprioritized = 0
     deferred_high = 0
+    done_open = 0
     unreadable = 0
     # casefolded id -> [(first-seen spelling, name), ...] in sorted file-name order
     ids = {}
@@ -192,39 +331,18 @@ def main(argv):
             findings.append(f"backlog-lint: backlog/tasks/{name}: cannot read")
             continue
 
-        if not lines or lines[0].strip() != "---":
+        info = parse_task_lines(lines, default_status)
+        if info is None:
             continue
 
-        ident = None
-        for line in lines[1:]:
-            if line.strip() == "---":
-                break
-            m = re.match(r"^id:\s*(.*?)\s*$", line)
-            if m:
-                ident = m.group(1).strip().strip("\"'")
-                break
+        ident = info["id"]
+        status = info["status"]
+        priority = info["priority"]
+        checked = info["checked"]
+        unchecked = info["unchecked"]
+
         if ident:
             ids.setdefault(ident.casefold(), []).append((ident, name))
-
-        status = None
-        for line in lines[1:]:
-            if line.strip() == "---":
-                break
-            m = re.match(r"^status:\s*(.*?)\s*$", line)
-            if m:
-                status = m.group(1).strip().strip("\"'")
-                break
-        if not status:
-            status = default_status
-
-        priority = None
-        for line in lines[1:]:
-            if line.strip() == "---":
-                break
-            m = re.match(r"^priority:\s*(.*?)\s*$", line)
-            if m:
-                priority = m.group(1).strip().strip("\"'")
-                break
 
         if status.strip().casefold() in required and not has_priority(path):
             unprioritized += 1
@@ -239,6 +357,16 @@ def main(argv):
                 f'backlog-lint: backlog/tasks/{name}: status "{status}" must not '
                 'carry priority "high" — drop to medium (or lower), or schedule '
                 "the task"
+            )
+
+        if status.strip().casefold() in done_open_statuses \
+                and checked > 0 and unchecked == 0:
+            done_open += 1
+            label = ident or name
+            findings.append(
+                f"backlog-lint: backlog/tasks/{name}: {label}: every acceptance "
+                f"criterion is checked but status is {status}: set it Done or "
+                "add the open criterion."
             )
 
     # Duplicate ids are their own list: they hold for every status, not only the
@@ -268,6 +396,12 @@ def main(argv):
         print(
             f"backlog-lint: {deferred_high} task file(s) deferred with priority high: "
             "backlog task edit <ID> --priority medium|low (or schedule the task)"
+        )
+    if done_open:
+        print(
+            f"backlog-lint: {done_open} task file(s) have every acceptance "
+            "criterion checked while still open: "
+            "backlog task edit <ID> -s Done (or add the open criterion)"
         )
     if unreadable:
         print(f"backlog-lint: {unreadable} task file(s) could not be read")

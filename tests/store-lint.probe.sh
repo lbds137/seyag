@@ -20,6 +20,7 @@ trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/xdg" "$t/noproj"
 export XDG_CONFIG_HOME="$t/xdg" CLAUDE_PROJECT_DIR="$t/noproj"
 unset SYG_BACKLOG_PRIORITY_STATUSES
+unset SYG_BACKLOG_DEFERRED_STATUSES SYG_BACKLOG_DONE_OPEN_STATUSES
 
 fx="$t/repo"
 mkdir -p "$fx/tests" "$fx/plugins/seyag/bin" "$fx/plugins/seyag/lib" "$fx/backlog/tasks"

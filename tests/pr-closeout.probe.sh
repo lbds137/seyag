@@ -14,6 +14,9 @@ BIN="$SCRIPT_DIR/../plugins/seyag/bin/pr-closeout"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/xdg"
+export XDG_CONFIG_HOME="$WORK/xdg"
+unset SYG_BACKLOG_DONE_OPEN_STATUSES SYG_BACKLOG_PRIORITY_STATUSES SYG_BACKLOG_DEFERRED_STATUSES
 FAKE_BIN="$WORK/fakebin"
 mkdir -p "$FAKE_BIN"
 
@@ -77,6 +80,7 @@ U3="https://github.example/acme/widget/issues/13"
 export FAKE_GH_LOG="$WORK/gh.log"
 export FAKE_ISSUE_STATES="$WORK/issues.tsv"
 export FAKE_PR_JSON="$WORK/pr.json"
+export CLAUDE_PROJECT_DIR="$FIX"
 
 fail=0
 ok() { echo "ok:   $1"; }
@@ -230,5 +234,152 @@ grep -qF "plan: gh issue close $U1" <<<"$out" \
   && ok "stderr warning: OPEN still planned" || bad "stderr warning planned (out: $out)"
 ! grep -qF "already closed" <<<"$out" \
   && ok "stderr warning: not misread as closed" || bad "stderr warning misread: $out"
+
+# --- backlog fixture repo for cases 11-14 -----------------------------------
+FIX_BL="$WORK/fixture-bl"
+git init -q -b main "$FIX_BL"
+git -C "$FIX_BL" config user.email t@t
+git -C "$FIX_BL" config user.name t
+mkdir -p "$FIX_BL/backlog/tasks"
+cat >"$FIX_BL/backlog/config.yml" <<'CFG'
+project: fixture-app
+task_prefix: "task"
+default_status: "To Do"
+statuses:
+  - To Do
+  - In Progress
+  - Done
+CFG
+cat >"$FIX_BL/backlog/tasks/task-1 - done-open.md" <<'TASK'
+---
+id: TASK-1
+title: Done but still In Progress
+status: In Progress
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [x] Criterion A
+- [x] Criterion B
+<!-- AC:END -->
+TASK
+cat >"$FIX_BL/backlog/tasks/task-2 - commit-ref.md" <<'TASK'
+---
+id: TASK-2
+title: Named in commit message
+status: In Progress
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [x] Criterion A
+<!-- AC:END -->
+TASK
+cat >"$FIX_BL/backlog/tasks/task-3 - open-ac.md" <<'TASK'
+---
+id: TASK-3
+title: Still has open AC
+status: In Progress
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [x] Done AC
+- [ ] Open AC
+<!-- AC:END -->
+TASK
+cat >"$FIX_BL/backlog/tasks/task-4 - no-ac.md" <<'TASK'
+---
+id: TASK-4
+title: No ACs
+status: In Progress
+priority: medium
+---
+
+No acceptance criteria here.
+TASK
+cat >"$FIX_BL/backlog/tasks/task-5 - already-done.md" <<'TASK'
+---
+id: TASK-5
+title: Already Done
+status: Done
+---
+
+<!-- AC:BEGIN -->
+- [x] Done AC
+<!-- AC:END -->
+TASK
+git -C "$FIX_BL" add -A
+git -C "$FIX_BL" commit -qm "seed backlog store"
+git -C "$FIX_BL" checkout -qb feat-bl
+echo change > "$FIX_BL/work.txt"
+git -C "$FIX_BL" add work.txt
+git -C "$FIX_BL" commit -qm "feat-bl change"
+git -C "$FIX_BL" checkout -q main
+git -C "$FIX_BL" merge --squash -q feat-bl >/dev/null 2>&1
+git -C "$FIX_BL" commit -qm "feat-bl change"
+git clone --bare -q "$FIX_BL" "$WORK/origin-bl.git"
+git -C "$FIX_BL" remote add origin "$WORK/origin-bl.git"
+git -C "$FIX_BL" update-ref refs/remotes/origin/main main
+git -C "$FIX_BL" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+PR_SHA_BL=$(git -C "$FIX_BL" rev-parse origin/main)
+
+set_pr_bl() { # state headbranch title body commit_headline
+  local state=$1 branch=$2 title=$3 body=$4 headline=$5
+  jq -nc \
+    --arg state "$state" \
+    --arg oid "$PR_SHA_BL" \
+    --arg branch "$branch" \
+    --arg title "$title" \
+    --arg body "$body" \
+    --arg headline "$headline" \
+    '{state:$state, mergeCommit:{oid:$oid}, closingIssuesReferences:[], headRefName:$branch, title:$title, body:$body, commits:[{messageHeadline:$headline, messageBody:""}]}' \
+    > "$FAKE_PR_JSON"
+}
+run_bl() { (cd "$FIX_BL" && env PATH="$FAKE_BIN:$PATH" CLAUDE_PROJECT_DIR="$FIX_BL" bash "$BIN" "$@"); }
+
+# 11. Merged PR whose body names TASK-1 (In Progress, all ACs checked) with an eligible branch:
+#     dry run prints exact offer line, omits closed-out line, exits 1;
+#     --apply deletes eligible branch, keeps offer line, exits 1, leaves task file untouched.
+reset
+set_pr_bl MERGED feat-bl "PR 11" "Implements TASK-1" "misc commit"
+OFFER1="offer: TASK-1 (backlog/tasks/task-1 - done-open.md): every acceptance criterion is checked but status is In Progress — set it Done (backlog task edit TASK-1 -s Done)"
+out=$(run_bl 11 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -qxF "$OFFER1" <<<"$out" && ! grep -qF "pr-closeout: PR 11 closed out" <<<"$out" \
+  && ok "backlog offer body dry: exit 1 with offer line and no closed-out line" \
+  || bad "backlog offer body dry (rc=$rc out=$out)"
+
+out=$(run_bl 11 --apply 2>&1); rc=$?
+[ "$rc" = 1 ] \
+  && ! git -C "$FIX_BL" rev-parse --verify -q refs/heads/feat-bl >/dev/null \
+  && grep -qxF "$OFFER1" <<<"$out" \
+  && grep -qxF "status: In Progress" "$FIX_BL/backlog/tasks/task-1 - done-open.md" \
+  && ok "backlog offer body apply: deletes eligible branch, keeps offer, exits 1" \
+  || bad "backlog offer body apply (rc=$rc out=$out)"
+
+# 12. Merged PR whose commit messageHeadline (not body) names TASK-2 -> offer line, exit 1.
+reset
+set_pr_bl MERGED gone-branch "PR 12" "No task id in body" "finish TASK-2 work"
+OFFER2="offer: TASK-2 (backlog/tasks/task-2 - commit-ref.md): every acceptance criterion is checked but status is In Progress — set it Done (backlog task edit TASK-2 -s Done)"
+out=$(run_bl 12 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -qxF "$OFFER2" <<<"$out" \
+  && ok "backlog offer commit: commit message naming done-but-open task emits offer and exits 1" \
+  || bad "backlog offer commit (rc=$rc out=$out)"
+
+# 13. Merged PR naming TASK-3 (open AC), TASK-4 (no ACs), TASK-5 (Done) -> no offer, closed out, exit 0.
+reset
+set_pr_bl MERGED gone-branch "PR 13" "Touches TASK-3, TASK-4, and TASK-5" "misc commit"
+out=$(run_bl 13 2>&1); rc=$?
+[ "$rc" = 0 ] && ! grep -q '^offer: ' <<<"$out" && grep -qF "pr-closeout: PR 13 closed out" <<<"$out" \
+  && ok "backlog offer non-matching: open AC, no AC, and Done tasks emit no offer and exit 0" \
+  || bad "backlog offer non-matching (rc=$rc out=$out)"
+
+# 14. SYG_BACKLOG_DONE_OPEN_STATUSES=off suppresses the offer for TASK-1 -> closed out, exit 0.
+reset
+set_pr_bl MERGED gone-branch "PR 14" "Implements TASK-1" "misc commit"
+out=$(SYG_BACKLOG_DONE_OPEN_STATUSES=off run_bl 14 2>&1); rc=$?
+[ "$rc" = 0 ] && ! grep -q '^offer: ' <<<"$out" && grep -qF "pr-closeout: PR 14 closed out" <<<"$out" \
+  && ok "backlog offer off: SYG_BACKLOG_DONE_OPEN_STATUSES=off suppresses offer and exits 0" \
+  || bad "backlog offer off (rc=$rc out=$out)"
 
 exit $fail
