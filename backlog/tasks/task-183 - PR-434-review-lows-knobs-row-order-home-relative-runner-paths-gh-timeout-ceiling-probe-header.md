@@ -3,11 +3,9 @@ id: TASK-183
 title: >-
   #434 review lows: knobs row order, home-relative runner paths, gh timeout
   ceiling, probe header
-status: In Progress
-assignee:
-  - seyag
+status: To Do
 created_date: '2026-11-25T20:00:00Z'
-updated_date: '2026-12-12T06:33:00Z'
+updated_date: '2026-12-13T15:50:00Z'
 labels:
   - hooks
   - review-lows
@@ -27,4 +25,6 @@ The Claude review of PR #434 passed (merge 42952bb, 0.3.227) and raised four low
 4. `pr-monitor-reminder.probe.sh` header: it says case 16 "re-pins the default". Case 16 actually sets the knob to 2, and the unset path is covered only through 16c's fallback branch. Fix the wording and rewrap the long line.
 
 blocked_on: owner:"Queue held (fleet wind-down, owner ruling 2026-12-04); this task sits 7th in the held queue behind the cut/sweep/550/348/70/71 items". Stale In Progress claim (empty assignee) released back to To Do 2026-12-11.
+
+Disposition 2026-12-13 (CLAIM-STALE, owner's ruling; Deck check-in): stale In Progress claim with no activity for 33h released to To Do; claim removed. Blocker unchanged: the held queue (owner ruling 2026-12-04). Promotion trigger: the owner lifts the held queue. Worktree `t183prmon` is still on disk; removing it needs the owner's yes.
 <!-- SECTION:DESCRIPTION:END -->
