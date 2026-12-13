@@ -726,6 +726,19 @@ run_sid 2 "scratch exemption: js for-of rebind blocks" \
   "node -e 'const fs=require(\"fs\");const p=\"$FX_SCR/$FX_SID/a.js\";for (const p of [\"repo.js\"]) fs.writeFileSync(p, fs.readFileSync(p))'"
 run_sid 2 "scratch exemption: js destructuring rebind blocks" \
   "node -e 'const fs=require(\"fs\");const p=\"$FX_SCR/$FX_SID/a.js\";{ const [p] = [\"repo.js\"]; fs.writeFileSync(p, fs.readFileSync(p)) }'"
+# Dynamic namespace/eval calls, \u identifier escapes, and non-ASCII text refuse bare-name resolution.
+run_sid 2 "scratch exemption: globals() computed rebind blocks" "$(cat <<CMDEOF
+python3 - <<'EOF'
+p = "$FX_SCR/$FX_SID/x"
+globals()[chr(112)] = "repo.txt"
+s = open(p).read()
+open(p,'w').write(s)
+EOF
+CMDEOF
+)"
+run_sid 2 "scratch exemption: js unicode escape rebind blocks" \
+  "node -e 'const fs=require(\"fs\");let p=\"$FX_SCR/$FX_SID/a.js\";\\u0070=\"repo.js\";fs.writeFileSync(p,fs.readFileSync(p))'"
+run_sid 2 "scratch exemption: non-ASCII identifier rebind blocks" "$(printf 'python3 - <<'\''EOF'\''\np = "%s"\n\xf0\x9d\x90\xa9 = "repo.txt"\ns = open(p).read()\nopen(p,'\''w'\'').write(s)\nEOF\n' "$FX_SCR/$FX_SID/x")"
 # The literal text $CLAUDE_JOB_DIR is no longer substituted.
 run_sid 2 "scratch exemption: literal job dir variable blocks" "$(py_rmw '$CLAUDE_JOB_DIR/tmp/x.txt')"
 # Any session scratchpad under the per-user harness base qualifies (documented allowance).

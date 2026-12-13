@@ -246,8 +246,10 @@ def resolve_target(expr):
     src = expr  # the literal's source text, judged for backslashes below
     if s is None and re.fullmatch(r"[A-Za-z_]\w*", expr):
         # A bare name counts only when it is bound exactly once in the text, and never
-        # when the text has a function or parameter binding that could shadow it.
-        if re.search(r"\b(?:def|lambda|function)\b|=>", cmd):
+        # when the text has a function/parameter shadow, non-ASCII / \u escape, or
+        # dynamic namespace/eval call that could rebind it unseen.
+        if (re.search(r"\b(?:def|lambda|function)\b|=>|\b(?:globals|locals|vars|exec|eval)\s*\(|\\u", cmd)
+                or any(ord(c) > 127 for c in cmd)):
             return None
         binds = list(re.finditer(
             r"(?<![\w.$])" + expr + r"\s*(?::=|[-+*/%&|^@<>]*=(?!=))", cmd))
