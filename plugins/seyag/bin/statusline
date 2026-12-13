@@ -115,11 +115,15 @@ fi
 # backoff). Touch-first throttle: the find runs on the first render >=24h after
 # the last sweep. Errors never fail the render. SYG_STATUSLINE_SWEEP=0 opts out.
 sweep_writer_litter() {
-    local sdir marker
+    local sdir marker now mtime
     sdir="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline"
     marker="$sdir/.writer-swept"
     [ "${SYG_STATUSLINE_SWEEP:-1}" = 0 ] && return 0
-    [ "$(( $(date +%s) - $(stat -c %Y "$marker" 2>/dev/null || echo 0) ))" -lt 86400 ] && return 0
+    if [ -e "$marker" ]; then
+        printf -v now '%(%s)T' -1
+        mtime=$(stat -c %Y "$marker" 2>/dev/null || echo 0)
+        [ $(( now - mtime )) -lt 86400 ] && return 0
+    fi
     { mkdir -p "$sdir" && touch "$marker" && find "$sdir" -maxdepth 1 \( \
         \( -name 'ctx-*' -mmin +43200 \) -o \
         \( -name '*.tmp.*' -mmin +60 \) -o \
@@ -358,17 +362,16 @@ if [ -n "$effort" ]; then
     effort_hint=""
     effort_want=""
     if [ -n "$model_id" ]; then
-        effort_want=$(jq -r --arg id "$model_id" '.modelSettings[$id].effortLevel // empty' "$HOME/.claude/settings.json" 2>/dev/null)
-        if [ -z "$effort_want" ]; then
-            # Not an exact key: the input id may carry a suffix the map key
-            # doesn't (e.g. id "glm-5.3-flash[1m]"). Longest-prefix wins, so
-            # "glm-5.3-flash" beats "glm-5.3" — model families stay distinct.
-            # (.key as $k first: inside `select($id | startswith(.key))` the
-            # RHS would evaluate .key against $id's string context and die.)
-            effort_want=$(jq -r --arg id "$model_id" \
-                '[.modelSettings | to_entries[] | .key as $k | select($id | startswith($k)) | {k:($k|length), v:.value.effortLevel}] | sort_by(-.k) | first | .v // empty' \
-                "$HOME/.claude/settings.json" 2>/dev/null)
-        fi
+        # Match the exact canonical id first; otherwise strip only declared
+        # variant suffixes ([1m]-style bracket tags and :variant routing tags
+        # such as :nitro) — never arbitrary prefixes, so e.g. glm-5.3-flash-x
+        # never inherits glm-5.3's or glm-5.3-flash's effortLevel.
+        effort_want=$(jq -r --arg id "$model_id" '
+            (.modelSettings | objects) as $ms |
+            ($id | sub("(\\[[^\\[\\]]+\\])+$"; "")) as $no_br |
+            ($id | sub("(\\[[^\\[\\]]+\\]|:[A-Za-z][A-Za-z0-9_-]*)+$"; "")) as $base |
+            first([$id, $no_br, $base][] | select(length > 0) | ($ms[.] | objects | .effortLevel | strings | select(length > 0))) // empty
+        ' "$HOME/.claude/settings.json" 2>/dev/null)
     fi
     case "$effort" in
         xhigh|max) effort_color="$magenta" ;;  # deliberate boost, never drift
