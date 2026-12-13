@@ -233,6 +233,14 @@ expect "no repos given exits 2" 2 "" pbrun
 printf 'this is = = not toml\n' >"$T/bad.toml"
 expect "a malformed baseline exits 2 with a message" 2 "is not valid TOML" \
   env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/bad.toml" "$PB" --repo "$T/alpha-repo"
+# A baseline that is not UTF-8 is a config error (exit 2), not an uncaught traceback.
+printf 'x = "\377"\n' >"$T/latin1.toml"
+expect "a non-UTF-8 baseline exits 2 with a message" 2 "is not valid UTF-8" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/latin1.toml" "$PB" --repo "$T/alpha-repo"
+# A repos file that is not UTF-8 is the same class: exit 2 with a message.
+printf '\377\n' >"$T/latin1-repos.txt"
+expect "a non-UTF-8 repos file exits 2 with a message" 2 "is not valid UTF-8" \
+  pbrun --repos-file "$T/latin1-repos.txt"
 
 # 11. --repos-file reads directories, skipping blanks and comments.
 printf '# repos\n\n%s\n%s\n' "$T/alpha-repo" "$T/beta-repo" >"$T/repos.txt"
