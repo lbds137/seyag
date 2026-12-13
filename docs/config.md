@@ -274,6 +274,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_WORKTREE_LOCK_AGE_MIN` | `10` | Age in minutes (integer) after which a 0-byte index.lock with no live git process counts as stale. | `bin/safe-worktree-clean`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
 | `SYG_WORKTREE_PR_CHECK` | unset | Set to 0 to skip safe-worktree-clean's forge lookup that resolves a tree whose HEAD is a merged PR's head commit as pr-merged; unset (the default) runs it quietly; 1 also reports lookup failures on stderr. | `bin/safe-worktree-clean`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
 | `SYG_WORKTREE_REGENERABLE` | unset | Whitespace-separated path globs treated as safe-to-delete regenerable ignored paths in safe-worktree-clean. | `bin/safe-worktree-clean`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
+| `SYG_WORKTREE_ROOTS` | unset | Colon-separated extra agent worktree root directories for safe-worktree-clean (absolute, ~/-relative or repo-relative; {repo} expands to repo basename; * matches one segment). | `bin/safe-worktree-clean` | user only |
 | `SYG_WSDIFF_LENIENT_NAMES` | unset | Whitespace-separated basenames or .ext suffixes treated as whitespace-lenient by whitespace-only-diff. | `bin/whitespace-only-diff` | user + project |
 
 ## release

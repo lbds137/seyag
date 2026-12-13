@@ -4,7 +4,7 @@
 # Usage:
 #   safe-worktree-clean [--apply] [--repo DIR]... [--repos-file FILE] [--apply-hold ID] [--apply-eligible] [--base REF] [--all] [--only PATH]... [--locks] [--locks-apply] [--json]
 #
-# Judges every worktree under <repo>/.claude/worktrees/ (--all: every linked worktree wherever it
+# Judges every worktree under <repo>/.claude/worktrees/ or SYG_WORKTREE_ROOTS (--all: every linked worktree wherever it
 # lives; --repo DIR repeatable, default: the current repo; --repos-file FILE reads one repo path
 # per line, skipping blank lines and # comments and expanding ~/, exiting 2 if the file is
 # missing) and prints SAFE or HOLD:<reason> for each; HOLD trees go into one batched report.
@@ -43,7 +43,7 @@
 #               is skipped with a warning on stderr.
 #   6 branch    the branch matches SYG_WORKTREE_BRANCH_RE (extended regex; unset or empty:
 #               ^worktree-agent-); a detached HEAD instead needs check 7
-#   7 detached  the tree is under <repo>/.claude/worktrees/ (outside is HOLD:detached-outside)
+#   7 detached  the tree is under <repo>/.claude/worktrees/ or SYG_WORKTREE_ROOTS (outside is HOLD:detached-outside)
 #               and HEAD's commit is reachable from <base> or a local branch
 #   8 state     no in-progress git operation (rebase-merge, rebase-apply, MERGE_HEAD,
 #               CHERRY_PICK_HEAD, REVERT_HEAD, BISECT_LOG, sequencer -> HOLD:in-progress), and
@@ -57,7 +57,7 @@
 #               refs, or commondir (worktree-gitfile-check, run before any git -C in the
 #               tree), and no gitlink path is a symlink or resolves outside the tree
 #               (judge_submodules, before git -C in that path) -> HOLD:gitfile
-# Approvable HOLD trees and plan id: a HOLD tree under <repo>/.claude/worktrees/ whose reason
+# Approvable HOLD trees and plan id: a HOLD tree under <repo>/.claude/worktrees/ or SYG_WORKTREE_ROOTS whose reason
 # codes are all in {unmerged, pr-merged, dirty, untracked-new, untracked-differs, ignored,
 # branch-name, detached-unreferenced, worktree-refs, bisect-refs, rewritten-refs} and that has no unmerged
 # index entries
@@ -198,6 +198,16 @@
 # A --apply run of only kept trees removes nothing and exits 1. A keep entry added after a
 # hold plan id was minted makes that --apply-hold run refuse with the existing plan-changed
 # check (exit 2, nothing removed): mint plan ids from a keep-aware dry run.
+# SYG_WORKTREE_ROOTS (colon-separated list; unset or empty: feature off, only
+# <repo>/.claude/worktrees/ is an agent root) names extra agent worktree root directories
+# recognized alongside <repo>/.claude/worktrees/ (user config or env only; refused from project
+# .claude/seyag.toml). Entries may be absolute, ~/-relative, or repo-relative (resolved against
+# the repo's main checkout); {repo} expands everywhere to the main checkout's basename; a
+# single-segment * (or partial * in a segment) matches within that segment only (** also stays
+# within one segment). Entries are realpath-resolved and compared under a strict root/?*
+# boundary (root itself and sibling prefixes like root-2 do not match). Empty entries or entries
+# resolving to/matching /, $HOME, or the main checkout or its ancestors warn on stderr and are
+# ignored.
 # In a multi-repo sweep one SYG_WORKTREE_BASE applies to every repo and project scope is
 # refused for it, so a repo that integrates on another branch is swept separately with its own
 # env.
@@ -270,7 +280,8 @@ plan_summary_line() { # $1 "hold plan <id>" | "sweep plan <id>", $2... display t
 }
 
 # Fill the array named $1 with the NUL-separated output of the command after it; return
-# nonzero when the command fails (a bare `mapfile < <(cmd)` would hide that).
+# nonzero when the command fails (a bare `mapfile < <(cmd)` would hide that). Also used in the
+# multi-repo sweep paths.
 z_list() {
   local -n z_arr=$1
   shift
@@ -556,6 +567,7 @@ if [ ${#REPOS[@]} -gt 1 ]; then
       if d_out=$(bash "$SELF" --repo "$r" --json "${DRY_ARGS[@]}"); then
         CHILD_JSONS+=("$d_out")
         r_wts=()
+        _r_porc=()
         if z_list _r_porc git -C "$r" worktree list --porcelain -z 2>/dev/null; then
           for wf in "${_r_porc[@]}"; do
             case "$wf" in "worktree "*) r_wts+=("$(realpath -m -- "${wf#worktree }")") ;; esac
@@ -686,7 +698,10 @@ for _, p in pairs:
                 *", "*) hp_seg=${hp_list%%", "*}; hp_list=${hp_list#*", "} ;;
                 *) hp_seg=$hp_list; hp_list="" ;;
               esac
-              SWEEP_TXT_NAMES+=("$r_main/$hp_seg")
+              case $hp_seg in
+                /*) SWEEP_TXT_NAMES+=("$hp_seg") ;;
+                *)  SWEEP_TXT_NAMES+=("$r_main/$hp_seg") ;;
+              esac
             done
           fi
         else
@@ -822,6 +837,7 @@ z_list PORCELAIN git -C "$REPO" worktree list --porcelain -z || {
 COMMON=$(realpath -e -- "$COMMON")
 if [ ${#ONLY_RAW[@]} -gt 0 ]; then
   mapfile -d '' ONLY_REAL < <(realpath -m -z -- "${ONLY_RAW[@]}")
+  [ ${#ONLY_REAL[@]} -eq ${#ONLY_RAW[@]} ] || { echo "safe-worktree-clean: realpath failed while resolving --only paths" >&2; exit 2; }
 fi
 # Every later command names its directory, and no process of this tool may sit in a tree.
 cd / || exit 2
@@ -845,11 +861,157 @@ done
 WT_REAL=()
 declare -A WT_REAL_BY_PATH=()
 mapfile -d '' WT_REAL < <(realpath -m -z -- "${WT_PATH[@]}")
+[ ${#WT_REAL[@]} -eq $((cur + 1)) ] || { echo "safe-worktree-clean: realpath failed while resolving worktree paths" >&2; exit 2; }
 for ((i = 0; i <= cur; i++)); do
   WT_REAL_BY_PATH[${WT_PATH[$i]}]=${WT_REAL[$i]}
 done
 MAIN=${WT_REAL[0]}
 WT_ROOT="$MAIN/.claude/worktrees"
+
+EXTRA_ROOT_EXACT=()
+EXTRA_ROOT_RE=()
+HAS_EXTRA_ROOTS=false
+_ROOT_EXACT_RE=""
+
+# Convert a normalized absolute path pattern (leading /, optional * per segment) into an
+# anchored ERE in _ROOT_EXACT_RE; * matches within one segment only.
+root_pat_to_re() {
+  local pat=$1 seg out="" esc i ch rest
+  _ROOT_EXACT_RE=""
+  [ -n "$pat" ] && [ "${pat:0:1}" = "/" ] || return 1
+  if [ "$pat" = "/" ]; then
+    _ROOT_EXACT_RE='^/$'
+    return 0
+  fi
+  rest=${pat#/}
+  while :; do
+    case "$rest" in
+      */*) seg=${rest%%/*}; rest=${rest#*/} ;;
+      *)   seg=$rest; rest="" ;;
+    esac
+    if [[ "$seg" =~ ^\*+$ ]]; then
+      out+="/[^/]+"
+    else
+      esc=""
+      for ((i = 0; i < ${#seg}; i++)); do
+        ch=${seg:i:1}
+        case "$ch" in
+          '*') esc+='[^/]*' ;;
+          '\'|'.'|'^'|'$'|'+'|'?'|'('|')'|'['|']'|'{'|'}'|'|') esc+="\\$ch" ;;
+          *) esc+="$ch" ;;
+        esac
+      done
+      out+="/$esc"
+    fi
+    [ -n "$rest" ] || break
+  done
+  _ROOT_EXACT_RE="^$out\$"
+  return 0
+}
+
+# Parse SYG_WORKTREE_ROOTS into EXTRA_ROOT_EXACT / EXTRA_ROOT_RE when set and non-empty.
+init_extra_roots() {
+  [ -n "${SYG_WORKTREE_ROOTS:-}" ] || return 0
+  local _rest=$SYG_WORKTREE_ROOTS _raw _cand _c_out _c_rem _ri _rp _exact_re _self_or_anc_re _under_re
+  local HOME_REAL="" REPO_BASE=${MAIN##*/}
+  local -a _ROOT_RAW_CANDS=() _ROOT_CANDS=() _ROOT_REAL=()
+  if [ -n "${HOME:-}" ]; then
+    HOME_REAL=$(realpath -m -- "$HOME")
+  fi
+  local _more=true
+  while $_more; do
+    case "$_rest" in
+      *:*) _raw=${_rest%%:*}; _rest=${_rest#*:} ;;
+      *)   _raw=$_rest; _more=false ;;
+    esac
+    if [ -z "$_raw" ]; then
+      echo "safe-worktree-clean: SYG_WORKTREE_ROOTS: ignoring empty entry" >&2
+      continue
+    fi
+    _cand=$_raw
+    # shellcheck disable=SC2088 # intentional literal ~/ prefix, expanded manually below
+    case "$_raw" in
+      '~')
+        if [ -z "${HOME:-}" ]; then
+          echo "safe-worktree-clean: SYG_WORKTREE_ROOTS: ignoring $_raw (HOME is unset)" >&2
+          continue
+        fi
+        _cand=$HOME
+        ;;
+      '~/'*)
+        if [ -z "${HOME:-}" ]; then
+          echo "safe-worktree-clean: SYG_WORKTREE_ROOTS: ignoring $_raw (HOME is unset)" >&2
+          continue
+        fi
+        _cand="${HOME%/}/${_raw#'~/'}"
+        ;;
+    esac
+    _c_out="" _c_rem=$_cand
+    while [[ "$_c_rem" == *'{repo}'* ]]; do
+      _c_out+="${_c_rem%%'{repo}'*}$REPO_BASE"
+      _c_rem="${_c_rem#*'{repo}'}"
+    done
+    _cand="$_c_out$_c_rem"
+    [ "${_cand:0:1}" = "/" ] || _cand="$MAIN/$_cand"
+    _ROOT_RAW_CANDS+=("$_raw")
+    _ROOT_CANDS+=("$_cand")
+  done
+  if [ ${#_ROOT_CANDS[@]} -gt 0 ]; then
+    mapfile -d '' _ROOT_REAL < <(realpath -m -z -- "${_ROOT_CANDS[@]}")
+    [ ${#_ROOT_REAL[@]} -eq ${#_ROOT_CANDS[@]} ] || {
+      echo "safe-worktree-clean: realpath failed while resolving SYG_WORKTREE_ROOTS" >&2
+      exit 2
+    }
+    for _ri in "${!_ROOT_REAL[@]}"; do
+      _rp=${_ROOT_REAL[$_ri]}
+      _raw=${_ROOT_RAW_CANDS[$_ri]}
+      if [ -z "$_rp" ] || [ "$_rp" = "/" ]; then
+        echo "safe-worktree-clean: SYG_WORKTREE_ROOTS: ignoring unsafe entry '$_raw' (resolves to ${_rp:-empty})" >&2
+        continue
+      fi
+      case "$_rp" in
+        *\**)
+          root_pat_to_re "$_rp" || {
+            echo "safe-worktree-clean: SYG_WORKTREE_ROOTS: ignoring unsafe entry '$_raw' (invalid pattern)" >&2
+            continue
+          }
+          _exact_re=$_ROOT_EXACT_RE
+          _self_or_anc_re="${_exact_re%\$}(/.*)?\$"
+          _under_re="${_exact_re%\$}/.+\$"
+          if { [ -n "$HOME_REAL" ] && c_match "$HOME_REAL" "$_exact_re"; } || c_match "$MAIN" "$_self_or_anc_re"; then
+            echo "safe-worktree-clean: SYG_WORKTREE_ROOTS: ignoring unsafe entry '$_raw' (matches \$HOME or main checkout/ancestor)" >&2
+            continue
+          fi
+          EXTRA_ROOT_RE+=("$_under_re")
+          HAS_EXTRA_ROOTS=true
+          ;;
+        *)
+          if { [ -n "$HOME_REAL" ] && [ "$_rp" = "$HOME_REAL" ]; } || [ "$_rp" = "$MAIN" ] || [[ "$MAIN/" == "$_rp"/* ]]; then
+            echo "safe-worktree-clean: SYG_WORKTREE_ROOTS: ignoring unsafe entry '$_raw' (resolves to \$HOME or main checkout/ancestor)" >&2
+            continue
+          fi
+          EXTRA_ROOT_EXACT+=("$_rp")
+          HAS_EXTRA_ROOTS=true
+          ;;
+      esac
+    done
+  fi
+}
+
+# True iff realpath-normalized worktree path $1 lies strictly beneath $WT_ROOT or an extra root.
+in_agent_root() {
+  local p=$1 r
+  [[ "$p" == "$WT_ROOT"/?* ]] && return 0
+  for r in "${EXTRA_ROOT_EXACT[@]}"; do
+    [[ "$p" == "$r"/?* ]] && return 0
+  done
+  for r in "${EXTRA_ROOT_RE[@]}"; do
+    c_match "$p" "$r" && return 0
+  done
+  return 1
+}
+
+init_extra_roots
 
 NO_BASE_REASON=""
 if [ -n "$BASE_SRC" ]; then
@@ -1303,10 +1465,13 @@ judge_git() {
       fi
     fi
   else
-    case "${WT_REAL[$i]}/" in
-      "$WT_ROOT"/?*) ;;
-      *) hold detached-outside "detached HEAD outside $WT_ROOT: only agent trees under .claude/worktrees/ are removable while detached" ;;
-    esac
+    if ! in_agent_root "${WT_REAL[$i]}"; then
+      if $HAS_EXTRA_ROOTS; then
+        hold detached-outside "detached HEAD outside agent roots ($WT_ROOT and SYG_WORKTREE_ROOTS): only agent trees under configured roots are removable while detached"
+      else
+        hold detached-outside "detached HEAD outside $WT_ROOT: only agent trees under .claude/worktrees/ are removable while detached"
+      fi
+    fi
     if ! out=$(git -C "$MAIN" rev-list -n 1 "$head" --not "$BASE" --branches 2>&1); then
       hold git-error "git rev-list for detached HEAD ${head:0:12} failed: ${out//$'\n'/ }"
     elif [ -n "$out" ]; then
@@ -1586,10 +1751,8 @@ judge_submodules() {
 # Agent trees and their cwd scan.
 TREES=()
 for ((i = 1; i <= cur; i++)); do
-  if $ALL; then
+  if $ALL || in_agent_root "${WT_REAL[$i]}"; then
     TREES+=("$i")
-  else
-    case "${WT_REAL[$i]}/" in "$WT_ROOT"/?*) TREES+=("$i") ;; esac
   fi
 done
 if [ ${#ONLY_RAW[@]} -gt 0 ]; then
@@ -1617,7 +1780,9 @@ if [ ${#ONLY_RAW[@]} -gt 0 ]; then
           [ "$only_hits" -eq 1 ] || only_hint=""
           ;;
       esac
-      echo "safe-worktree-clean: --only ${ONLY_RAW[$k]}: not a worktree this run judges in $MAIN (agent trees under .claude/worktrees/; --all widens)$only_hint" >&2
+      _roots_desc=".claude/worktrees/"
+      $HAS_EXTRA_ROOTS && _roots_desc=".claude/worktrees/ or SYG_WORKTREE_ROOTS"
+      echo "safe-worktree-clean: --only ${ONLY_RAW[$k]}: not a worktree this run judges in $MAIN (agent trees under $_roots_desc; --all widens)$only_hint" >&2
       exit 2
     fi
   done
@@ -1841,24 +2006,22 @@ for i in "${TREES[@]}"; do
     reasons_str=$(printf '%s\n' "${REASONS[@]}")
     V_REASONS+=("$reasons_str")
     approvable=false
-    case "${WT_REAL[$i]}/" in
-      "$WT_ROOT"/?*)
-        approvable=true
-        for r_entry in "${REASONS[@]}"; do
-          case "${r_entry%%$'\t'*}" in
-            unmerged | pr-merged | dirty | untracked-new | untracked-differs | ignored | branch-name | detached-unreferenced | worktree-refs | bisect-refs | rewritten-refs) ;;
-            *) approvable=false; break ;;
-          esac
-        done
-        if $approvable; then
-          if $J_LS_VS_OK; then
-            $J_UNMERGED_IDX && approvable=false
-          elif ! unmerged_idx=$(git -C "$t" ls-files -u 2>/dev/null) || [ -n "$unmerged_idx" ]; then
-            approvable=false
-          fi
+    if in_agent_root "${WT_REAL[$i]}"; then
+      approvable=true
+      for r_entry in "${REASONS[@]}"; do
+        case "${r_entry%%$'\t'*}" in
+          unmerged | pr-merged | dirty | untracked-new | untracked-differs | ignored | branch-name | detached-unreferenced | worktree-refs | bisect-refs | rewritten-refs) ;;
+          *) approvable=false; break ;;
+        esac
+      done
+      if $approvable; then
+        if $J_LS_VS_OK; then
+          $J_UNMERGED_IDX && approvable=false
+        elif ! unmerged_idx=$(git -C "$t" ls-files -u 2>/dev/null) || [ -n "$unmerged_idx" ]; then
+          approvable=false
         fi
-        ;;
-    esac
+      fi
+    fi
     V_APPROVABLE+=("$approvable")
     V_KEEP_HIT+=(false) V_KEEP_REASON+=("") V_KEEP_REVIEW+=("") V_KEEP_DUE+=("")
   fi
