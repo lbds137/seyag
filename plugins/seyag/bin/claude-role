@@ -767,7 +767,7 @@ PYEOF
         [ "$has_lint_file" -eq 1 ] || need_role_dir
         CR_ROLES_DIR=$ROLES CR_LINT_FILE=$lint_file \
         CR_NEEDS_SEC=$NEEDS_SEC CR_INPERSON_SEC=$INPERSON_SEC \
-        python3 -I - <<'PYEOF'
+        python3 -I -B - <<'PYEOF'
 import datetime, os, re, sys
 
 roles_dir = os.environ["CR_ROLES_DIR"]
