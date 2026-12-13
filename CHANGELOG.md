@@ -2,6 +2,51 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.321 - 2026-12-11
+
+### Improvements
+- **discard-guard:** dirty-path checkout/restore and failing step-0-heal tree conditions harden from ask to deny (owner decision 2026-12-10; `docs/ask-to-block-audit.md` is the record): a path-scoped `checkout <ref> -- <paths>` / `restore` naming a dirty, staged or untracked literal path — or, for a ref source, an ignored one (the accepted over-ask hardens with the surface) — blocks instead of prompting, and a verbatim step-0 block whose `WT` tree is unresolvable, not linked to the repo being judged, dirty, or on a branch not matching `SYG_WORKTREE_BRANCH_RE` blocks too; bare destructive commands (no block text) and every non-tree refusal — an altered block skeleton, a non-literal `WT` value, a second reset form, an invalid `SYG_WORKTREE_BRANCH_RE`, a failing `git status`, a non-literal path word, `--pathspec-from-file`, `--`-less or single-positional checkouts — still ask; the trigger surface is unchanged, every command that hit the ask still hits the guard, only the decision changes (TASK-402) (#682)
+
+### Chores
+- **docs:** `docs/ask-to-block-audit.md` rows 1 and 3 marked switched-to-deny with the as-of statement; README's discard row describes both verdicts and the deny scope (TASK-402) (#682)
+
+### Tests
+- **discard-guard:** `deny` helper added; 20 rows flip to pin the deny surface — dirty-path restores and `HEAD --` checkouts, `git -C`/cd-unwrapped dirty paths, verbatim step-0 blocks on dirty/wrong-branch/non-linked trees including the cross-repo R3, and untracked/ignored files under path words — while the four bare-reset heal-boundary rows stay ask and red-before/green-after plus two mutation canaries (python verdict, sh verdict split) gate the change (TASK-402) (#682)
+
+## 0.3.320 - 2026-12-11
+
+### Improvements
+- **rules:** new "Blocked is not delegated" — a refused action's stated reason is addressed first (disambiguate the target, use the tool's sanctioned alternative, or wait out the named state), never rephrase the same action to pass a check; a ready command or a later tick is the last resort, and a fallback that fires twice on a task class fixes the emitter, not the channel (#681)
+- **rules:** the formal-channel section gains "the structured ask is the first choice" — a native ask tool is retried hard before any prose fallback even if emitting it failed before, and a prose-carried owner decision names the emitter failure in the handoff (#681)
+- **rules:** new "Generalize by default" — before landing a practice, rule, tool or fix in one harness, repo or lane, evaluate whether it generalizes and land it in the shared layer when it does; a local-only landing records why it stayed local (#681)
+
+### Chores
+- **lines-check:** rules surface re-baselined (166→176 lines, 21457→23856 bytes; +1110 B of the owner rules above, +1289 B drift since the 11-19 baseline that never re-baselined; the probe's `update-baseline` remedy, review-gated by this PR) (#681)
+
+## 0.3.319 - 2026-12-11
+
+### Bug Fixes
+- **discard-guard:** a path-scoped `checkout <ref> -- <paths>` / `restore` of clean named paths passes silently; a dirty, staged or untracked named path, a directory pathspec holding one, a non-literal path word (variable, brace expansion, leading tilde) or a failing git call still asks; a refused single positional that resolves to a commit is a revision and passes (`@{-1}`, `HEAD@{1}`, `X^{}` — brace-bearing but literal to bash), an unresolved one (`e/{a,b}`) still asks; the clean check cannot see skip-worktree or assume-unchanged files (documented boundary) (TASK-395) (#680)
+- **discard-guard:** the delegation step-0 heal recognizes the skill's shipped block by its structure — the value-checked `if [ -n "$WT" ]; then` header, the literal `WT=<abs path>` assignment, the WT_REAL binding line taking `$WT` as its cd argument, the identity gate with its abort arm, clean spans between arm/else/fi/reset, and exactly one judged `reset-hard` form in the command (any `--hard` spelling, quoted wrappers included) — and checks the heal's conditions at that worktree; fail closed on any altered skeleton piece (a gate that does not exit, a cwd or WT_REAL re-pointed before the reset, git's own work-tree re-pointers `--work-tree`/`--git-dir`/`GIT_WORK_TREE=`/`GIT_DIR=` in the scanned spans, a second chained reset), a non-literal value, a second distinct value, a different repo, a dirty or wrong-branch tree; fixes the false ask when the worker's launch dir is not the unit worktree (TASK-395) (#680)
+- **delegation:** the step-0 block's comment drops the apostrophe that made the discard guard's quote-balance check fail open (the block judged nothing, silently) (TASK-395) (#680)
+- **shellcheck-gate:** the enumerator runs with `SYG_SHELL_FILES_ROOT` cleared, so a stray value in the caller's environment can no longer split the enumerated root from the run root (#643 low 1) (#670)
+- **suite-time:** `slowest` rejects `--` as end of options (#671)
+- **quoted-cmdsub-guard:** gh `new` aliases are covered (#672)
+- **ask-pretext-guard:** `listed below` option prompts are no longer false-blocked (#673)
+- **dispatch-spec-ledger-gate:** a bare `<placeholder>` no longer counts as a premise citation (#674)
+- **suite-runner:** home-prefixed runner paths (`~/`, `$HOME/`, `${HOME}/`) match at any depth, not only directly before the runner name (#675)
+- **agy-adapter:** an env `session_id` is validated instead of accepted as-is (#676)
+- **backlog-priority-guard:** an empty `--priority` value counts as set rather than missing (#677)
+
+### Improvements
+- **price-table:** glm-5.4 rows on the z.ai page and the OpenRouter feed, priced from z.ai's published rates (#679)
+
+### Chores
+- **docs:** `docs/ask-to-block-audit.md` — every ask-shaped guard with could-switch-to-block or must-stay-ask; the switch decision lands after this PR (TASK-395) (#680)
+
+### Tests
+- **discard-guard:** rows pin the new silent passes, the fail-closed boundaries and the verbatim skill block; red-before/green-after for the launch-dir false ask (TASK-395) (#680)
+
 ## 0.3.318 - 2026-12-09
 
 ### Bug Fixes

@@ -237,7 +237,8 @@ def scan_options(words):
             if key in ("-s", "--status"):
                 status = val
             elif key == "--priority":
-                prio = True
+                if val and val.strip():
+                    prio = True
             continue
         positionals.append(w)
         i += 1

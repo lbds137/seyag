@@ -124,6 +124,7 @@ run 2 'pnpm -s exec backlog task create x'
 run 2 'yarn backlog task create x'
 run 2 'node_modules/.bin/backlog task create x'
 run 2 'pnpm -C sub/deep backlog task create x'
+run 2 "npx backlog task create foo --priority ''"
 run 0 'npx backlog task create x --priority high'
 run 0 'npx backlog task create x --priority=low'
 run 0 'npx backlog task create x --draft'

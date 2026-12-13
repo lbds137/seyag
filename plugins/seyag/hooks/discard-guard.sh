@@ -9,13 +9,15 @@
 #   in 7 days of sessions, 2 of them `git -C` into a live plugin checkout. The
 #   owner's global rule is to ask before `git restore`, `reset`, `clean` and
 #   `checkout .`; this hook makes the rule a real permission prompt instead of
-#   a sentence a session has to remember.
+#   a sentence a session has to remember. The owner's ask-to-block decision
+#   turns dirty-path checkout/restore and failing step-0 heal tree conditions
+#   into hard denies (docs/ask-to-block-audit.md is the record).
 #
 # THE RULE (judged by `hooks/lib/discard.py`, walking the command text via
 # `lib/shell_state.py`, so `cd`, `git -C` and chains are followed in execution
 # order). The hook never exits 2: a hit prints one JSON object on stdout,
 # `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":
-# "ask","permissionDecisionReason":"..."}}`, and exits 0. A headless run denies
+# "ask" or "deny","permissionDecisionReason":"..."}}`, and exits 0. A headless run denies
 # the prompt. Only the first hit of a command is reported. A hit is a `git`
 # occurrence of:
 #   - `reset` with `--hard` or `--merge` (`--soft`, `--mixed`, `--keep` and a
@@ -38,7 +40,62 @@
 #   - the delegation step-0 heal: `reset --hard` (only that form) in a linked
 #     worktree whose branch matches the extended regex SYG_WORKTREE_BRANCH_RE
 #     (default `^worktree-agent-`; an invalid regex matches nothing) and whose
-#     `git status --porcelain` is empty at hook time;
+#     `git status --porcelain --untracked-files=all` is empty at hook time.
+#     The delegation skill's shipped step-0 block — the literal
+#     `WT='<unit worktree>'` assignment plus `git reset --hard "$REQ"` inside
+#     the `&&` chain — is recognized by that literal too: when the raw command
+#     carries it AND the quote-stripped text carries the shipped block's
+#     structural skeleton around the command's single `reset --hard` — the
+#     `if [ -n "$WT" ]; then` header with its quoted span value-checked
+#     `$WT` (like the binding) opening before the WT_REAL binding line with
+#     the quoted `$WT` variable as the cd argument, the identity gate
+#     `{ [ -n "$WT_REAL" ] && [ "$(pwd -P)" = "$WT_REAL" ]; }` immediately
+#     followed by its `|| { echo …; exit 1; }` abort arm, and no
+#     `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token — nor git's own work-tree
+#     re-pointers `--work-tree`, `--git-dir`, `GIT_WORK_TREE=`, `GIT_DIR=`
+#     (global options must precede the subcommand, and `parse_git` resolves
+#     only `-C`) — between the arm and the block's
+#     `else` or between the matching `fi` and the reset (the `else`…`fi`
+#     region is not scanned: the parsed WT is non-empty and the value-checked
+#     header proves `[ -n "$WT" ]` is the tested condition, so the else
+#     branch never runs) — and a full judgment walk of the raw text reaches
+#     exactly one `reset-hard` form, the block's own — any spelling whose
+#     flags hold `--hard` (`reset -q --hard`, `reset HEAD --hard`) and a
+#     reset inside a quoted wrapper (`bash -c`, `eval`) all count, so a
+#     second reset of any shape, in any tree, refuses — and names such a
+#     worktree (clean,
+#     on an agent branch, linked, and of the same repo as the judged reset),
+#     the heal's conditions are checked at the WT path and the ask is
+#     dropped. This matches the shipped structure only, not a bash
+#     simulation: a gate whose failure does not exit, a cwd or WT_REAL
+#     re-pointed between the gate and the reset, a second reset, or any
+#     other missing or altered skeleton piece keeps the ask. Also fail
+#     closed: a non-literal or relative WT value, a second distinct WT
+#     value, a non-matching tree, a dirty tree, a wrong branch or a failing
+#     git call;
+#   - a path-scoped `checkout <ref> -- <paths>` or `restore` whose every path
+#     word is a literal — no `$`, backtick, quote, glob char (`*`, `?`, `[`),
+#     brace (`{`/`}` anywhere: bash expands `{a,b}` and the unexpanded word
+#     matches no pathspec) and no leading `~` (tilde expands at word start;
+#     `!` extglob is off by default and history expansion is off in
+#     non-interactive shells: documented boundary; and porcelain cannot see
+#     skip-worktree or assume-unchanged files (`git ls-files -v` marks them),
+#     so the clean pass below does not cover a working copy whose content
+#     porcelain never reports — documented boundary, not checked) — and whose
+#     `git status --porcelain --untracked-files=all` — plus
+#     `--ignored=matching` when the source is a ref other than HEAD or the
+#     index, which can overwrite an ignored worktree file plain porcelain
+#     never shows — is empty at hook time: nothing staged, unstaged,
+#     untracked or (for a ref source) ignored under the named paths, so the
+#     command discards nothing. Any dirty named path, a directory pathspec
+#     holding one, untracked files under a named path, an ignored file under
+#     a named path of a ref source, a non-literal path word, a
+#     `--pathspec-from-file` form, or a failing git call keeps the ask;
+#     branch-moving checkout forms are untouched, and a single positional is
+#     still judged as a path — except that a refused word resolving to a
+#     commit is a revision and passes (bash brace expansion needs a comma or
+#     `..`, so `@{-1}`, `HEAD@{1}` and `X^{}` are literal revisions); an
+#     unresolved refused word (the comma brace `e/{a,b}`) still asks;
 #   - an effective dir that is not a git repo. An unresolvable `cd`/`-C` target
 #     (or an unknown shell state) is judged in the payload cwd's repo instead.
 #
@@ -51,7 +108,7 @@
 #   - What `bypassPermissions` does with an `ask` is undocumented.
 #   - A headless run denies the ask, so a headless session cannot run these forms.
 #   - live-checkout-guard also blocks reset/restore/clean in live plugin
-#     checkouts; its block outranks this ask.
+#     checkouts; its block outranks this ask/deny.
 #   - The prefilter matches raw words (`reset`, `restore`, `clean`, `checkout`,
 #     `switch`), so a word split by quoting (`re""set`) skips the judge.
 #
@@ -97,6 +154,16 @@ HOOK_LIB="$HOOKS_DIR/lib"
 REASON=$(CWD="$CWD" DG_SESSION="$SESSION_ID" python3 -I "${SYG_PY_CACHE_ARG:--B}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import discard' "$HOOK_LIB" 3<<<"$CMD" 2>/dev/null) || exit 0
 [ -n "$REASON" ] || exit 0
 
-jq -cn --arg r "$REASON" \
-  '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}' 2>/dev/null || exit 0
+# the judge emits "<verdict>\t<reason>"; split on the FIRST tab only (the
+# reason can itself carry a tab inside a quoted command arg). Malformed
+# non-empty output falls back to the ask (fail open, as before).
+DECISION=${REASON%%$'\t'*}
+R=${REASON#*$'\t'}
+case "$DECISION" in
+  ask|deny) ;;
+  *) DECISION=ask R=$REASON ;;
+esac
+
+jq -cn --arg r "$R" --arg d "$DECISION" \
+  '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}' 2>/dev/null || exit 0
 exit 0

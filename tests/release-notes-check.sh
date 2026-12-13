@@ -14,7 +14,22 @@
 #   --plugin-json <root>/plugins/seyag/.claude-plugin/plugin.json.
 #   --base REF    skip (exit 0) when the work-tree plugin.json version equals the
 #                 version at REF (not a release). A run that does not skip checks
-#                 the range through HEAD.
+#                 the range through HEAD. On a merge-ref checkout (a CI pull_request
+#                 event: HEAD is a two-parent non-octopus merge commit with REF on
+#                 HEAD^1's lineage — base.sha equals the base tip when fresh, is an
+#                 ancestor of it when the pin is stale — and HEAD^2 not already an
+#                 ancestor of HEAD^1) the skip compares the PR head (HEAD^2) against
+#                 the merge base of both parents, so a release merged under an open
+#                 PR (a stale pinned base sha) still skips. Any other merge commit
+#                 (an octopus merge, an ancestor-merge where HEAD^2 is on HEAD^1's
+#                 lineage, or a local merge of main into a branch when REF is the
+#                 upstream tip) uses the legacy compare against REF. Note: when both
+#                 parents diverge from REF == merge-base, the commit graph is
+#                 isomorphic to a CI stale-base merge ref, so local mirrored merges
+#                 pass the upstream tip as --base rather than the fork point.
+#                 Inside the merge-ref branch, multiple merge bases (criss-cross
+#                 history) or an unreadable plugin.json at HEAD^2 or the merge
+#                 base fails closed (exit 2).
 # Exempt paths, default (literal match): backlog/*, CHANGELOG.md, the plugin.json path.
 # Knobs:
 #   SYG_RELEASE_NOTES_EXEMPT_RE  ERE of exempt paths; when set it replaces the literal default.
@@ -88,13 +103,37 @@ P=$(version_of "$P_LINE")
 [ -n "$V" ] && [ -n "$P" ] || die "$CHANGELOG needs two '## <x.y.z>' sections (newest and previous release)"
 
 # Step 2: a --base run whose plugin.json version is unchanged since BASE is not a
-# release and skips; otherwise the newest section must match plugin.json.
+# release and skips; otherwise the newest section must match plugin.json. The
+# merge-ref branch handles a two-parent non-octopus merge-ref checkout ($BASE on
+# HEAD^1's lineage and HEAD^2 not already an ancestor of HEAD^1); octopus merges,
+# ancestor merges, and mirrored merges passed the upstream tip fall through to the
+# legacy compare.
 head_v=$(jq -er '.version | strings' "$PLUGIN_FILE" 2>/dev/null) || die "cannot read version from $PLUGIN_FILE"
 if [ -n "$BASE" ]; then
-  base_v=$(G show "$BASE:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from $BASE:$PLUGIN_REL"
-  if [ "$base_v" = "$head_v" ]; then
-    echo "$ME: not a release (version $head_v unchanged since $BASE); skipping"
-    exit 0
+  pr_head=$(G rev-parse -q --verify 'HEAD^2' 2>/dev/null)
+  # merge-ref checkout: two-parent non-octopus HEAD, $BASE (already validated at
+  # line 75) on HEAD^1's lineage, and HEAD^2 not already an ancestor of HEAD^1.
+  if [ -n "$pr_head" ] \
+     && ! G rev-parse -q --verify 'HEAD^3' >/dev/null 2>&1 \
+     && G merge-base --is-ancestor "$BASE" 'HEAD^1' >/dev/null 2>&1 \
+     && ! G merge-base --is-ancestor "$pr_head" 'HEAD^1' >/dev/null 2>&1; then
+    # on criss-cross histories merge-base --all returns >1 candidate; fail closed naming it
+    mb_all=$(G merge-base --all 'HEAD^1' 'HEAD^2') || die "cannot resolve the merge base of the PR head and base tip"
+    [ "$(wc -l <<< "$mb_all")" -eq 1 ] || die "multiple merge bases between HEAD^1 and HEAD^2; cannot resolve PR fork point"
+    mb=$mb_all
+    # on a true merge-ref checkout, an unreadable $PLUGIN_REL at HEAD^2 or the merge base dies with the sha named (legacy fallback would compare the wrong tree)
+    head_v_pr=$(G show "$pr_head:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from PR head $pr_head"
+    base_v=$(G show "$mb:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from merge base $mb"
+    if [ "$base_v" = "$head_v_pr" ]; then
+      echo "$ME: not a release (version $head_v_pr unchanged from merge base $(G rev-parse --short "$mb") to PR head $(G rev-parse --short "$pr_head")); skipping"
+      exit 0
+    fi
+  else
+    base_v=$(G show "$BASE:$PLUGIN_REL" 2>/dev/null | jq -er '.version | strings' 2>/dev/null) || die "cannot read version from $BASE:$PLUGIN_REL"
+    if [ "$base_v" = "$head_v" ]; then
+      echo "$ME: not a release (version $head_v unchanged since $BASE); skipping"
+      exit 0
+    fi
   fi
 fi
 [ "$V" = "$head_v" ] || die "newest CHANGELOG section $V does not match plugin.json version $head_v"

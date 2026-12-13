@@ -46,7 +46,7 @@ Every dispatch carries a spec with the sections `spec-template.md` (in this skil
 
 ```bash
 REQ=<sha>   # <subject>
-WT='<repo>/.claude/worktrees/<unit>'   # the unit worktree's absolute path whenever the dispatcher knows it; empty for a harness-cut isolation tree
+WT='<repo>/.claude/worktrees/<unit>'   # the unit worktree path, filled whenever the dispatcher knows it; empty for a harness-cut isolation tree
 if [ -n "$WT" ]; then
   case "$WT" in /*) ;; *) echo "STOP: WT must be an absolute path (got: $WT)"; exit 1 ;; esac
   WT_REAL=$(cd "$WT" 2>/dev/null && pwd -P) || WT_REAL=

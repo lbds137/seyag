@@ -1,9 +1,10 @@
 ---
 id: TASK-138
 title: 'mutation-canary: apply-time recount must not overwrite a concurrent edit (#395 review lows)'
-status: To Do
-assignee: []
+status: Done
+assignee: [seyag-b]
 created_date: '2026-11-24T15:30:00Z'
+updated_date: '2026-12-13T03:21:09Z'
 labels:
   - mutation-canary
 dependencies: []
@@ -22,6 +23,18 @@ Two lows from the PR #395 review, both on the apply-time recount path (`plugins/
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 rc 4 with the target differing from `.orig` exits 3, keeps the journal and leaves the target as edited; a probe case pins it (an injected edit between backup and apply, or a documented reason it can't be seamed)
-- [ ] #2 the zero-count rc-4 message says "not found at apply time"; a probe case pins the text
+- [x] #1 rc 4 with the target differing from `.orig` exits 3, keeps the journal and leaves the target as edited; a probe case pins it (an injected edit between backup and apply, or a documented reason it can't be seamed)
+- [x] #2 the zero-count rc-4 message says "not found at apply time"; a probe case pins the text
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Fleet stale-claim clock reset 12-12 (relayed by Seyag A). Implementation EXISTS: PR #684 (head `479715a4`, branch `worktree-agent-b-task138`) is OPEN as a draft, fully green (probe shards 3/3, claude-review PASS via the zai lane, CodeQL, shellcheck; automerge idle-passing) and its body pins both ACs — the rc-4 concurrent-edit path exits 3 with the journal kept, and the zero-count message reads "not found at apply time". Held for the owner's draft read per repo policy; next: the owner's read, then merge.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped and merged in PR #684 (`479715a4`, automerged 2026-12-12).
+<!-- SECTION:FINAL_SUMMARY:END -->

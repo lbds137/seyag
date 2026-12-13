@@ -4,7 +4,11 @@
 # stdin (never runs a destructive git command), and pins: an ask (exit 0, one
 # JSON object on stdout with permissionDecision "ask" and a DISCARD GUARD reason,
 # empty stderr), a pass (exit 0, empty stdout and stderr), the temp-root excusal,
-# the delegation step-0 heal, and the SYG_DISABLE=discard bypass through run.sh.
+# the delegation step-0 heal, the delegation skill block EXTRACTED from
+# SKILL.md at probe time (its identity-gate requirement before the judged
+# reset --hard), the config-independent clean-path porcelain
+# (--untracked-files=all, --ignored=matching for a ref source), and the
+# SYG_DISABLE=discard bypass through run.sh.
 # The temp-root seam SYG_DISCARD_TEMP_ROOTS_OVERRIDE is set empty for every row that
 # must hit (the fixtures live under /tmp); the excusal rows unset it.
 #
@@ -28,20 +32,57 @@ WT_AGENT="$REPO/.claude/worktrees/x"
 WT_DIRTY="$REPO/.claude/worktrees/dirty"
 WT_PLAIN="$TMP/wt-plain"
 NOGIT="$TMP/nogit"
+REPO2="$TMP/repo2"
+WT2="$TMP/wt2"
 
-mkdir -p "$REPO" "$NOGIT"
+mkdir -p "$REPO" "$NOGIT" "$REPO2"
 git -C "$REPO" init -q -b main >/dev/null 2>&1 || { git -C "$REPO" init -q; git -C "$REPO" symbolic-ref HEAD refs/heads/main; }
 echo base > "$REPO/f"
-mkdir -p "$REPO/d"
+mkdir -p "$REPO/d" "$REPO/e"
 echo dir > "$REPO/d/g"
-git -C "$REPO" add f d
+echo ea > "$REPO/e/a"
+echo eb > "$REPO/e/b"
+git -C "$REPO" add f d e
 "${GIT[@]}" -C "$REPO" commit -q -m init
+# a second commit and a checkout round-trip: the revision rows (R27/R28) need
+# HEAD@{1} and @{-1} to resolve, so HEAD needs reflog history and a previous
+# branch. The new file keeps `f` at "base" for the fixtures-untouched check.
+echo second > "$REPO/second"
+git -C "$REPO" add second
+"${GIT[@]}" -C "$REPO" commit -q -m second
+git -C "$REPO" checkout -q -b tmpreflog
+git -C "$REPO" checkout -q main
+# a tracked e/a with an uncommitted modification, for the brace-path rows
+# (R17/R18): bash expands e/{a,b} into e/a e/b and the checkout would
+# overwrite the dirty e/a
+echo dirty >> "$REPO/e/a"
 git -C "$REPO" branch d
 "${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-x "$WT_AGENT" >/dev/null 2>&1
 "${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-dirty "$WT_DIRTY" >/dev/null 2>&1
 "${GIT[@]}" -C "$REPO" worktree add -q -b wt-plain "$WT_PLAIN" >/dev/null 2>&1
 echo untracked > "$WT_DIRTY/new-file"
-for d in "$REPO" "$WT_AGENT" "$WT_DIRTY" "$WT_PLAIN"; do
+echo unstaged >> "$WT_DIRTY/f"
+echo staged > "$WT_DIRTY/staged-f"
+git -C "$WT_DIRTY" add staged-f
+echo dirmod >> "$WT_DIRTY/d/g"
+# a second small repo with its own linked worktree-agent worktree (R3)
+git -C "$REPO2" init -q -b main >/dev/null 2>&1
+echo two > "$REPO2/f"
+git -C "$REPO2" add f
+"${GIT[@]}" -C "$REPO2" commit -q -m init2
+"${GIT[@]}" -C "$REPO2" worktree add -q -b worktree-agent-r3 "$WT2" >/dev/null 2>&1
+# a source ref tracking a file HEAD does not (R11), built by plumbing so no
+# fixture worktree or the main HEAD ever moves
+echo src > "$TMP/srcfile"
+blob=$(git -C "$REPO" hash-object -w "$TMP/srcfile")
+tree2=$(printf '100644 blob %s\tsrcfile\n' "$blob" | git -C "$REPO" mktree)
+git -C "$REPO" branch dgsrc "$("${GIT[@]}" -C "$REPO" commit-tree "$tree2" -p HEAD -m dgsrc)"
+# an ignored file (R11/R12) and an untracked one (R10)
+mkdir -p "$REPO/ignd" "$REPO/u-dir"
+echo ign > "$REPO/ignd/ignored.log"
+echo u > "$REPO/u-dir/untracked"
+echo '*.log' >> "$REPO/.git/info/exclude"
+for d in "$REPO" "$WT_AGENT" "$WT_DIRTY" "$WT_PLAIN" "$REPO2" "$WT2"; do
   [ -d "$d" ] || { echo "FAIL [setup]: missing fixture $d"; exit 1; }
 done
 
@@ -89,6 +130,27 @@ ask() {
   fi
 }
 
+# deny <label> <cwd> <command>: the hook denies (exit 0, exact JSON shape, no stderr).
+deny() {
+  count=$((count + 1))
+  run_hook "$2" "$3"
+  if [ "$LAST_RC" != 0 ] || [ -n "$LAST_ERR" ]; then
+    echo "FAIL [$1]: rc=$LAST_RC stderr=$LAST_ERR (want rc 0, empty stderr)"
+    fail=1
+  elif jq -e '
+      (keys == ["hookSpecificOutput"])
+      and (.hookSpecificOutput | keys == ["hookEventName","permissionDecision","permissionDecisionReason"])
+      and .hookSpecificOutput.hookEventName == "PreToolUse"
+      and .hookSpecificOutput.permissionDecision == "deny"
+      and (.hookSpecificOutput.permissionDecisionReason | startswith("DISCARD GUARD"))
+    ' >/dev/null 2>&1 <<<"$LAST_OUT"; then
+    echo "ok   [$1]: deny"
+  else
+    echo "FAIL [$1]: no deny JSON of the exact shape on stdout: $LAST_OUT"
+    fail=1
+  fi
+}
+
 # pass <label> <cwd> <command>: the hook is silent (exit 0, empty stdout and stderr).
 pass() {
   count=$((count + 1))
@@ -111,15 +173,22 @@ pass "bare reset passes"            "$REPO" "git reset"
 pass "reset pathspec passes"        "$REPO" "git reset HEAD -- f"
 
 # --- restore ---
-ask  "restore f"                    "$REPO" "git restore f"
-ask  "restore --worktree f"         "$REPO" "git restore --worktree f"
-ask  "restore -SW f"                "$REPO" "git restore -SW f"
-ask  "restore --staged --worktree f" "$REPO" "git restore --staged --worktree f"
-ask  "restore --source=HEAD~1 f"    "$REPO" "git restore --source=HEAD~1 f"
+# Path-scoped restore of a clean path is a no-op: it passes silently. A dirty,
+# staged or untracked named path still asks.
+pass "restore f (clean path passes silently)" "$REPO" "git restore f"
+pass "restore --worktree f (clean path passes silently)" "$REPO" "git restore --worktree f"
+pass "restore -SW f (clean path passes silently)" "$REPO" "git restore -SW f"
+pass "restore --staged --worktree f (clean path passes silently)" "$REPO" "git restore --staged --worktree f"
+pass "restore --source=HEAD~1 f (clean path passes silently)" "$REPO" "git restore --source=HEAD~1 f"
+pass "restore --source=HEAD~1 -- f (clean path passes silently)" "$REPO" "git restore --source=HEAD~1 -- f"
 pass "restore --staged f passes"    "$REPO" "git restore --staged f"
 pass "restore -S f passes"          "$REPO" "git restore -S f"
-ask  "restore -sStash~1 f asks"     "$REPO" "git restore -sStash~1 f"
+deny "restore -sStash~1 a dirty path denies" "$WT_DIRTY" "git restore -sStash~1 f"
 pass "restore -S -sHEAD f passes"   "$REPO" "git restore -S -sHEAD f"
+deny "restore a dirty path denies"    "$WT_DIRTY" "git restore f"
+deny "restore --staged --worktree a staged path denies" "$WT_DIRTY" "git restore --staged --worktree staged-f"
+deny "restore an untracked path denies" "$WT_DIRTY" "git restore new-file"
+ask  "restore \$P (variable path) asks" "$REPO" "git restore \$P"
 
 # --- clean ---
 ask  "clean -fd"                    "$REPO" "git clean -fd"
@@ -131,8 +200,19 @@ ask  "clean -fdx -enode_modules asks" "$REPO" "git clean -fdx -enode_modules"
 ask  "clean -fd -e notes asks"      "$REPO" "git clean -fd -e notes"
 
 # --- checkout ---
-ask  "checkout -- f"                "$REPO" "git checkout -- f"
-ask  "checkout HEAD -- f"           "$REPO" "git checkout HEAD -- f"
+# Path-scoped checkout (after `--`) of a clean path or a clean directory is a
+# no-op: it passes silently. A dirty, staged or untracked named path, a
+# directory holding one dirty file, a variable path word and the branch-moving
+# forms keep the ask.
+pass "checkout <sha> -- a clean path passes silently" "$REPO" "git checkout $(git -C "$REPO" rev-parse HEAD) -- f"
+pass "checkout -- f (clean path passes silently)" "$REPO" "git checkout -- f"
+pass "checkout HEAD -- f (clean path passes silently)" "$REPO" "git checkout HEAD -- f"
+pass "checkout HEAD -- d (clean dir passes silently)" "$REPO" "git checkout HEAD -- d"
+deny "checkout HEAD -- an unstaged path denies" "$WT_DIRTY" "git checkout HEAD -- f"
+deny "checkout HEAD -- a staged path denies" "$WT_DIRTY" "git checkout HEAD -- staged-f"
+deny "checkout HEAD -- an untracked path denies" "$WT_DIRTY" "git checkout HEAD -- new-file"
+deny "checkout HEAD -- a dir holding one dirty file denies" "$WT_DIRTY" "git checkout HEAD -- d"
+ask  "checkout <sha> -- \$P (variable path) asks" "$REPO" "git checkout $(git -C "$REPO" rev-parse HEAD) -- \$P"
 ask  "checkout ."                   "$REPO" "git checkout ."
 ask  "checkout :/"                  "$REPO" "git checkout :/"
 ask  "checkout -f main"             "$REPO" "git checkout -f main"
@@ -169,13 +249,13 @@ pass "git status passes"            "$REPO" "git status"
 pass "no git word at all passes"    "$REPO" "ls restore"
 
 # --- command shapes: -C, cd, chains ---
-ask  "git -C repo restore f"        "$NOGIT" "git -C $REPO restore f"
+deny "git -C repo restore a dirty path" "$NOGIT" "git -C $WT_DIRTY restore f"
 ask  "cd repo && clean -xdf"        "$NOGIT" "cd $REPO && git clean -xdf"
 ask  "chain: status then reset"     "$REPO" "git status && git reset --hard HEAD~1"
 ask  "git -c opt reset --hard"      "$REPO" "git -c core.x=y reset --hard"
 pass "destructive in a non-repo passes" "$NOGIT" "git clean -fd"
 pass "unresolvable cd from a non-repo payload cwd passes" "$NOGIT" "cd \$NOPE_UNSET/x && git reset --hard"
-ask  "unresolvable cd is judged in the payload cwd repo" "$REPO" "cd \$NOPE_UNSET/x && git checkout -- f"
+deny "unresolvable cd is judged in the payload cwd repo" "$WT_DIRTY" "cd \$NOPE_UNSET/x && git checkout -- f"
 ask  "cd \$(git rev-parse --show-toplevel) && clean -fdx" "$REPO" "cd \"\$(git rev-parse --show-toplevel)\" && git clean -fdx"
 ask  "git -C \$(toplevel) reset --hard" "$REPO" "git -C \"\$(git rev-parse --show-toplevel)\" reset --hard"
 
@@ -191,9 +271,12 @@ else
 fi
 count=$((count + 1))
 long=$(printf 'x%.0s' $(seq 1 300))
-run_hook "$REPO" "git restore $long"
+# a non-literal path word keeps the ask, so the reason is produced at all
+# (a literal clean path passes silently now)
+run_hook "$REPO" "git restore \$P $long"
 reason=$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$LAST_OUT" 2>/dev/null)
-if [[ "$reason" != *"$long"* ]] && [[ "$reason" == *"git restore xxxx"* ]]; then
+needle='git restore $P xxxx'
+if [[ "$reason" != *"$long"* ]] && [[ "$reason" == *"$needle"* ]]; then
   echo "ok   [reason truncates the git words]"
 else
   echo "FAIL [reason truncation]: ${reason:0:300}"
@@ -218,7 +301,7 @@ pass "heal: clean linked worktree-agent-x tree, reset --hard <sha>" "$WT_AGENT" 
 pass "heal: via git -C from another dir" "$NOGIT" "git -C $WT_AGENT reset --hard HEAD"
 ask  "heal does not cover --merge" "$WT_AGENT" "git reset --merge"
 ask  "heal does not cover clean"   "$WT_AGENT" "git clean -fd"
-ask  "heal does not cover restore" "$WT_AGENT" "git restore f"
+deny "restore a dirty directory path denies" "$WT_DIRTY" "git restore d"
 ask  "same reset asks on a dirty linked agent tree" "$WT_DIRTY" "git reset --hard HEAD"
 ask  "same reset asks on a linked tree on a non-agent branch" "$WT_PLAIN" "git reset --hard HEAD"
 ask  "same reset asks on the main tree" "$REPO" "git reset --hard HEAD"
@@ -228,6 +311,229 @@ ask  "custom SYG_WORKTREE_BRANCH_RE: worktree-agent- no longer matches" "$WT_AGE
 HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE= 'SYG_WORKTREE_BRANCH_RE=(')
 ask  "invalid SYG_WORKTREE_BRANCH_RE matches nothing" "$WT_AGENT" "git reset --hard HEAD"
 HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE=)
+
+# --- the delegation skill's shipped step-0 block, judged from a payload cwd
+# --- that is NOT the worktree (the live false-positive shape: a headless
+# --- worker launches in the main checkout and runs the block verbatim).
+# --- The block is EXTRACTED from skills/delegation/SKILL.md at probe time —
+# --- the single fenced bash block containing REQ= — so a drift there (an
+# --- apostrophe back in a comment, the identity gate gone) is caught by
+# --- these rows, because the extracted text is what they test. Extraction
+# --- fails the probe loudly. The block's comments carry no apostrophe: an
+# --- odd quote anywhere in the raw command makes the guard fail open
+# --- (unjudged silent pass) before the judge runs. ---
+REQ_SHA=$(git -C "$REPO" rev-parse HEAD)
+SKILL_MD="$SCRIPT_DIR/../skills/delegation/SKILL.md"
+[ -f "$SKILL_MD" ] || { echo "FAIL [setup]: missing $SKILL_MD"; exit 1; }
+SKILL_BLOCK=$(python3 -I - "$SKILL_MD" "$SCRIPT_DIR/lib" <<'PYEOF'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+hits = [b for b in re.findall(r"```bash\n(.*?)\n```", text, re.S) if "REQ=" in b]
+if len(hits) != 1:
+    sys.stderr.write(
+        "FAIL [setup]: expected exactly one fenced bash block containing REQ= in SKILL.md, found %d\n"
+        % len(hits)
+    )
+    sys.exit(1)
+sys.path.insert(0, sys.argv[2])
+from shell_quotes import strip_quoted_indexed
+if strip_quoted_indexed(hits[0]) is None:
+    sys.stderr.write(
+        "FAIL [setup]: the SKILL.md step-0 block is quote-unbalanced; the guard fails open on odd quotes\n"
+    )
+    sys.exit(1)
+sys.stdout.write(hits[0])
+PYEOF
+) || { echo "FAIL [setup]: could not extract the step-0 block from SKILL.md"; exit 1; }
+[ -n "$SKILL_BLOCK" ] || { echo "FAIL [setup]: SKILL.md step-0 block extraction came back empty"; exit 1; }
+
+skill_cmd() {  # the extracted block with REQ and its WT value filled
+  local blk
+  blk=$(printf '%s\n' "$SKILL_BLOCK" \
+    | sed -e "s|^REQ=.*|REQ=$REQ_SHA   # probe|" \
+          -e "s|^WT=.*|WT='$1'   # the unit worktree path, filled whenever the dispatcher knows it; empty for a harness-cut isolation tree|")
+  printf '%s' "$blk"
+}
+
+pass "skill step-0 block verbatim, clean linked agent worktree, payload cwd is the main repo" "$REPO" "$(skill_cmd "$WT_AGENT")"
+deny "skill step-0 block with a dirty WT tree" "$REPO" "$(skill_cmd "$WT_DIRTY")"
+deny "skill step-0 block with a wrong-branch WT tree" "$REPO" "$(skill_cmd "$WT_PLAIN")"
+deny "skill step-0 block with WT naming the main tree (not linked)" "$REPO" "$(skill_cmd "$REPO")"
+ask  "skill step-0 block with a variable in the WT value" "$REPO" "$(skill_cmd '$VARPATH')"
+
+# --- rows pin the fail-closed sides of the WT-literal allowance's identity-
+# --- gate requirement (the gate must sit in the quote-stripped text before
+# --- the judged reset --hard) and the config-independent clean-path
+# --- porcelain. R1-R9 ask (each through the named hole); R12 passes. ---
+
+# R1: the reviewer's concrete hole - the WT literal names the clean unit
+# worktree but the reset runs (via cd) in the main checkout; the block's
+# identity gate is absent, so the allowance must refuse.
+ask  "R1: WT literal + cd to the main checkout, no identity gate, asks" "$REPO" "WT='$WT_AGENT'
+cd $REPO && git reset --hard $REQ_SHA"
+
+# R2: the judged reset sits in a clean linked sibling worktree on a non-agent
+# branch (the heal does not cover it) and the WT literal names a valid tree;
+# without the gate requirement this passed silently.
+ask  "R2: reset in a clean linked sibling tree, WT names a valid tree, no gate, asks" "$WT_PLAIN" "WT='$WT_AGENT'
+git reset --hard"
+
+# R3: the verbatim block with the WT literal naming a valid unit worktree of a
+# DIFFERENT repo: the same-repo tie refuses even though the gate is present.
+deny "R3: WT names another repo's worktree (verbatim block), denies" "$REPO" "$(skill_cmd "$WT2")"
+
+# R4: two distinct WT values refuse the allowance outright.
+ask  "R4: two distinct WT values, asks" "$REPO" "WT='$WT_AGENT'
+WT='$WT_PLAIN'
+cd $REPO && git reset --hard $REQ_SHA"
+
+# R5: a double-quoted WT value refuses the allowance outright.
+ask  "R5: double-quoted WT value, asks" "$REPO" "WT=\"$WT_AGENT\"
+cd $REPO && git reset --hard $REQ_SHA"
+
+# R6: a relative WT value refuses the allowance outright.
+ask  "R6: relative WT value, asks" "$REPO" "WT='rel/path'
+cd $REPO && git reset --hard $REQ_SHA"
+
+# R7: the verbatim block MINUS the identity-gate line pins the gate
+# requirement itself (clean WT, judged from the main checkout).
+nogate_block=$(skill_cmd "$WT_AGENT" | sed '/^[[:space:]]*{ \[ -n "\$WT_REAL" \]/d')
+[ "$nogate_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R7 gate-line strip removed nothing"; exit 1; }
+ask  "R7: verbatim block minus the identity-gate line, asks" "$REPO" "$nogate_block"
+
+# R8: the gate text inside quotes is inert and must never match.
+ask  "R8: identity gate inside quotes (inert), asks" "$REPO" "WT='$WT_AGENT'
+echo '{ [ -n \"\$WT_REAL\" ] && [ \"\$(pwd -P)\" = \"\$WT_REAL\" ]; }'; git reset --hard $REQ_SHA"
+
+# R9: gate text AFTER the reset never boxes it.
+ask  "R9: reset before the gate text, asks" "$REPO" "WT='$WT_AGENT'
+git reset --hard $REQ_SHA && { [ -n \"\$WT_REAL\" ] && [ \"\$(pwd -P)\" = \"\$WT_REAL\" ]; }"
+
+# R10: status.showUntrackedFiles=no must not hide untracked files from the
+# clean-path check (config-independence of the porcelain call).
+git -C "$REPO" config status.showUntrackedFiles no
+deny "R10: untracked file under the path with showUntrackedFiles=no, denies" "$REPO" "git checkout HEAD -- u-dir"
+
+# R11: an ignored file under a path checked out from a ref other than
+# HEAD/index: the ref can overwrite it, so --ignored=matching keeps the hit.
+deny "R11: ignored file under a ref-source path, denies" "$REPO" "git checkout dgsrc -- ignd"
+
+# R12: the same ignored file under a HEAD-source checkout: HEAD/index sources
+# can only clobber tracked-and-modified files, which plain porcelain sees.
+pass "R12: ignored file under a HEAD-source path passes silently" "$REPO" "git checkout HEAD -- ignd"
+git -C "$REPO" config --unset status.showUntrackedFiles
+
+# --- structure rows: the allowance must match the shipped block's STRUCTURE
+# --- (WT_REAL binding line, gate with its abort arm, clean spans between
+# --- arm/else/fi/reset), and brace or leading-tilde path words cannot
+# --- escape the clean-path and checkout-single checks. ---
+
+# R13: the gate text with NO abort arm: its failure would not exit, so the
+# shipped skeleton is absent and the allowance refuses.
+ask  "R13: identity gate without an abort arm, asks" "$REPO" "WT='$WT_AGENT'
+{ [ -n \"\$WT_REAL\" ] && [ \"\$(pwd -P)\" = \"\$WT_REAL\" ]; }
+git reset --hard $REQ_SHA"
+
+# R14: the shipped skeleton with a cd injected between the abort arm and the
+# reset: span A (arm to else) is unclean, the allowance refuses.
+gate_cd_block=$(skill_cmd "$WT_AGENT" | sed "/^[[:space:]]*{ \[ -n \"\$WT_REAL\" \]/a cd $REPO")
+[ "$gate_cd_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R14 cd insert changed nothing"; exit 1; }
+ask  "R14: cd between the abort arm and the reset, asks" "$REPO" "$gate_cd_block"
+
+# R15: WT_REAL re-bound from the running directory: the gate passes vacuously
+# while the reset hits the main checkout, and the binding line has no
+# `$(cd "$WT" ...)` shape, so the allowance refuses.
+ask  "R15: WT_REAL re-bound from pwd -P (gate passes vacuously), asks" "$REPO" "WT='$WT_AGENT'
+WT_REAL=\$(pwd -P)
+{ [ -n \"\$WT_REAL\" ] && [ \"\$(pwd -P)\" = \"\$WT_REAL\" ]; } || { echo \"STOP: not in the unit worktree\"; exit 1; }
+git reset --hard $REQ_SHA"
+
+# R16: the verbatim block with a dead cd INSIDE the else branch stays a
+# silent pass: a parsed WT is never empty, so the else branch never runs and
+# the else..fi region is deliberately not scanned (P3).
+deadelse_block=$(skill_cmd "$WT_AGENT" | sed "/^else$/a cd $NOGIT   # dead: the WT value is never empty")
+[ "$deadelse_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R16 dead-cd insert changed nothing"; exit 1; }
+pass "R16: verbatim block with a dead cd inside the else branch passes" "$REPO" "$deadelse_block"
+
+# R17: a brace path word: bash expands e/{a,b} into e/a e/b (e/a is dirty
+# tracked), the unexpanded word would match no pathspec, so the ask stands.
+ask  "R17: brace path word e/{a,b} with a dirty tracked e/a, asks" "$REPO" "git checkout HEAD -- e/{a,b}"
+
+# R18: the same brace word as a single positional: the unexpanded word lexists
+# nowhere, which used to excuse the form while bash expanded it into e/a e/b.
+ask  "R18: brace single-positional checkout e/{a,b}, asks" "$REPO" "git checkout e/{a,b}"
+
+# --- the allowance excuses only the block's own reset --hard: the text must
+# --- carry exactly one of them, so a second one chained after the block (in
+# --- any tree) keeps the ask, and the if header is anchored and value-checked
+# --- like the binding line. ---
+
+# R19: the verbatim block followed by a chained cd to the main checkout and a
+# second reset --hard: the trailing reset runs in the main checkout and the
+# block's skeleton must not excuse it.
+ask  "R19: verbatim block chained with cd + reset --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+cd '$REPO' && git reset --hard $REQ_SHA"
+
+# R20: the same shape with git -C: the trailing reset names the main checkout
+# without a cd, and the single-reset rule must still refuse the allowance.
+ask  "R20: verbatim block chained with git -C reset --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+git -C '$REPO' reset --hard $REQ_SHA"
+
+# --- the single-reset rule counts FORMS, not text: the walker judges any
+# --- reset whose flags hold --hard (any spelling or flag order) and recurses
+# --- into quoted wrappers, so each of those second resets keeps the ask, and
+# --- every --source spelling of a ref-source restore over an ignored file
+# --- asks. ---
+
+# R21: a spelling variant of the chained reset: the flags still hold --hard,
+# so the walker judges a second reset-hard form and the allowance refuses.
+ask  "R21: verbatim block chained with git -C reset -q --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+git -C '$REPO' reset -q --hard $REQ_SHA"
+
+# R22: a flag-order variant of the chained reset: --hard not adjacent to the
+# subcommand, still a judged reset-hard form.
+ask  "R22: verbatim block chained with git -C reset HEAD --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+git -C '$REPO' reset HEAD --hard"
+
+# R23: the chained reset inside a quoted wrapper: the view collapses the
+# inner text, but the walk recurses into the wrapper string and judges a
+# second reset-hard form there.
+ask  "R23: verbatim block chained with bash -c git -C reset --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+bash -c 'git -C \"$REPO\" reset --hard \"$REQ_SHA\"'"
+
+# R24: a ref-source restore over the ignored file, `=` spelling: the source
+# is neither HEAD nor the index, so the clean check must consult ignored
+# files and the hit stands.
+deny "R24: restore --source=d over the ignored file, denies" "$REPO" "git restore --source=d ignd/ignored.log"
+
+# R25: the space form of the same source: a misparse of the spelling must
+# not turn the ref source into a HEAD/index source (which would pass).
+deny "R25: restore --source d over the ignored file, denies" "$REPO" "git restore --source d ignd/ignored.log"
+
+# R26: the bundled short form: same source, same refusal to excuse.
+deny "R26: restore -sd over the ignored file, denies" "$REPO" "git restore -sd ignd/ignored.log"
+
+# --- brace-bearing revision words pass: bash brace expansion needs a comma
+# --- or .. inside the braces, so @{-1}, HEAD@{1} and X^{} are literal
+# --- revisions bash never expands — a refused word that rev-parse resolves
+# --- to a commit is a revision, not a path. The fixture's second commit and
+# --- tmpreflog round-trip exist so @{-1} and HEAD@{1} resolve here. ---
+
+# R27: the previous branch (checkout round-trip in setup).
+pass "R27: checkout @{-1} (brace-bearing revision) passes" "$REPO" "git checkout @{-1}"
+
+# R28: the previous HEAD entry from the reflog.
+pass "R28: checkout HEAD@{1} (brace-bearing revision) passes" "$REPO" "git checkout HEAD@{1}"
+
+# R29: peeling a branch to its commit; no reflog dependency.
+pass "R29: checkout main^{} (peeled revision) passes" "$REPO" "git checkout main^{}"
+
+# R30: git's own work-tree re-pointer inside the block's reset line: it sits
+# in span B (fi to reset), parse_git resolves only -C, so without the token
+# the allowance would excuse a reset pointed at the main checkout.
+wtree_block=$(skill_cmd "$WT_AGENT" | sed "s|git reset --hard \"\$REQ\"|git --work-tree='$REPO' reset --hard \"\$REQ\"|")
+[ "$wtree_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R30 reset-line replace changed nothing"; exit 1; }
+ask  "R30: git --work-tree re-pointer in the block's reset line, asks" "$REPO" "$wtree_block"
 
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
@@ -257,7 +563,12 @@ if [ -z "$out" ]; then echo "ok   [SYG_DISABLE=discard via run.sh is silent]"; e
 
 # --- the fixture repo is untouched: nothing destructive ever ran ---
 count=$((count + 1))
-if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 1 ]; then
+if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 2 ] \
+   && [ -n "$(git -C "$REPO" status --porcelain -- e/a)" ] \
+   && [ -n "$(git -C "$WT_DIRTY" status --porcelain)" ] \
+   && [ -f "$REPO/ignd/ignored.log" ] && [ -f "$REPO/u-dir/untracked" ] \
+   && [ "$(git -C "$REPO2" rev-list --count HEAD)" = 1 ] \
+   && [ -z "$(git -C "$WT2" status --porcelain)" ]; then
   echo "ok   [fixtures untouched]"
 else
   echo "FAIL [fixtures untouched]: the probe changed a fixture"

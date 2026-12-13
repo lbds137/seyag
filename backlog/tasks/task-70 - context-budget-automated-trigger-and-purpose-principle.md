@@ -1,9 +1,13 @@
 ---
 id: TASK-70
-title: 'context-audit: an automated trigger for the always-loaded budget, plus the purpose principle'
-status: To Do
-assignee: []
+title: >-
+  context-audit: an automated trigger for the always-loaded budget, plus the
+  purpose principle
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-11-22T05:50:00Z'
+updated_date: '2026-12-12T06:14:00Z'
 labels:
   - context
   - rules

@@ -1,9 +1,9 @@
 {
   "surfaces": {
     "rules": {
-      "lines": 166,
+      "lines": 176,
       "grace_lines": 15,
-      "bytes": 21457,
+      "bytes": 23856,
       "grace_bytes": 1500
     },
     "claude-md": {
