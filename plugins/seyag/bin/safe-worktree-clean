@@ -156,19 +156,20 @@
 # `gh api --hostname <host> repos/<owner/repo>/commits/<HEAD>/pulls` call (20 s timeout, KILL 5 s
 # after, stdin closed, no prompts) asks the forge for the PRs holding the tree's HEAD; <base> must
 # be <remote>/<branch> of a configured remote, whose http(s)://, ssh://user@host/ or
-# user@host:owner/repo URL names the host and repo; ssh:// with no user, any port, a path deeper than owner/repo (a GitLab
-# subgroup) and any other shape fail closed. A PR counts only when its head.sha equals the
-# tree's full HEAD (a merged PR's intermediate commits return it too), merged_at is set and
-# base.ref is <branch>. Then
+# user@host:owner/repo URL names the host and repo; ssh:// with no user, any port, a path deeper
+# than owner/repo (a GitLab subgroup) and any other shape fail closed. A PR counts only when its
+# head.sha equals the tree's full HEAD (a merged PR's intermediate commits return it too),
+# merged_at is set and base.ref is <branch>. Then
 # unmerged/detached-unreferenced becomes `pr-merged` ("HEAD <sha12> is the head commit of PR
 # #N, merged into <branch>"), and a *-refs code is dropped when every tip in its namespace is
 # an ancestor of that head, <base> or another branch; other codes stay. pr-merged is approvable
 # and joins the --apply-eligible universe (opt-in through SYG_WORKTREE_ELIGIBLE_REASONS) but is
 # not commit-carrying: the forge keeps the PR's head commit and the backup bundles it. Every
-# failure (no gh, timeout, non-zero exit, bad JSON, no match, a remote URL of another shape)
-# leaves the reasons exactly as judged, so a plan id never moves because of a failed lookup.
-# After one gh api timeout the rest of that repo's trees skip the call (worst case one 20 s
-# wait per repo; a sweep's children each keep their own flag). SYG_WORKTREE_PR_CHECK unset
+# failure (no gh, no timeout, timed-out call, non-zero exit, bad JSON, no match, a remote URL of
+# another shape) leaves the reasons exactly as judged, so a plan id never moves because of a
+# failed lookup. After one gh api timeout or forced kill (exit 137), the rest of that repo's
+# trees skip the call (worst case one 20 s wait, plus 5 s kill grace, per repo; a sweep's
+# children each keep their own flag). SYG_WORKTREE_PR_CHECK unset
 # (the default) runs the lookup and stays quiet, =0 skips it, =1 also prints
 # `safe-worktree-clean: pr check: <rel path>: <why>` on stderr for each failure. Because the
 # lookup is on by default, a tree held as unmerged can report pr-merged instead, which changes
@@ -184,7 +185,7 @@
 # `kept  <tree>  [<branch>]  (<reason>[; review due <date>])` (the review-due clause only when a
 # date is set and past), --json adds "kept", "reason", "review_by" and "review_due" per tree, and
 # no apply mode removes the tree (--apply, --apply-hold, --apply-eligible, and --locks-apply
-# skips a stale index.lock whose owning linked worktree is kept; the main repo's own index.lock
+# skips a stale index.lock whose owning judged worktree is kept; the main repo's own index.lock
 # is unaffected). A prunable tree (directory already gone) is never kept — nothing there to
 # protect. The residual: a kept tree whose directory has vanished is prunable, so a later
 # apply's worktree prune (run after every removal) drops its per-worktree refs, which can
@@ -434,7 +435,70 @@ init_eligible_reasons() {
   fi
 }
 
+# Owner keep list (SYG_WORKTREE_KEEP_FILE): see the header block. Parsed into parallel arrays
+# (resolved PATHs, reasons, optional review dates); the first entry with a resolved path wins.
+# Any parse problem puts KEEP_OK=false with a problem message in KEEP_ERR: the dry run prints
+# it as a warning and judges nothing by keep; apply modes print it at startup too (so an early
+# apply exit still names it; KEEP_ERR_SHOWN records the text printed), and the apply-time
+# re-check below the judge loop fails every apply mode closed. All date work runs under LC_ALL=C
+# (TASK-374).
+KEEP_FILE="" KEEP_OK=true KEEP_ERR="" KEEP_ERR_SHOWN=""
+KEEP_RES=() KEEP_REASON=() KEEP_REVIEW=()
+keep_load() {
+  KEEP_FILE="" KEEP_OK=true KEEP_ERR=""
+  KEEP_RES=() KEEP_REASON=() KEEP_REVIEW=()
+  [ -n "${SYG_WORKTREE_KEEP_FILE:-}" ] || return 0
+  KEEP_FILE=$(realpath -m -- "$SYG_WORKTREE_KEEP_FILE")
+  if [ ! -f "$KEEP_FILE" ] || [ ! -r "$KEEP_FILE" ]; then
+    KEEP_ERR="not a readable file"
+    KEEP_OK=false
+    return 0
+  fi
+  local ln n=0 f_path f_reason f_ref f_review f_extra got
+  while IFS= read -r ln || [ -n "$ln" ]; do
+    n=$((n + 1))
+    ln=$(trim "${ln%$'\r'}")
+    case "$ln" in "" | "#"*) continue ;; esac
+    IFS='|' read -r f_path f_reason f_ref f_review f_extra <<<"$ln"
+    f_path=$(trim "$f_path")
+    f_reason=$(trim "$f_reason")
+    f_ref=$(trim "$f_ref")
+    f_review=$(trim "${f_review:-}")
+    if [ -n "${f_extra:-}" ]; then
+      KEEP_ERR="line $n: expected PATH|REASON|RULING_REF[|REVIEW_BY]"
+      KEEP_OK=false
+      return 0
+    fi
+    case $f_path in /*) ;; *)
+      KEEP_ERR="line $n: PATH must be absolute: $f_path"; KEEP_OK=false; return 0 ;;
+    esac
+    if [ -z "$f_reason" ] || [ -z "$f_ref" ]; then
+      KEEP_ERR="line $n: REASON and RULING_REF must not be empty"
+      KEEP_OK=false
+      return 0
+    fi
+    if [ -n "$f_review" ]; then
+      got=$(LC_ALL=C date -d "$f_review" +%F 2>/dev/null) || got=""
+      [ "$got" = "$f_review" ] || {
+        KEEP_ERR="line $n: REVIEW_BY must be a real YYYY-MM-DD date: $f_review"
+        KEEP_OK=false
+        return 0
+      }
+    fi
+    KEEP_RES+=("$(realpath -m -- "$f_path")")
+    KEEP_REASON+=("$f_reason")
+    KEEP_REVIEW+=("$f_review")
+  done <"$KEEP_FILE"
+}
+
 if [ ${#REPOS[@]} -gt 1 ]; then
+  if $APPLY || $LOCKS_APPLY; then
+    keep_load
+    if ! $KEEP_OK; then
+      echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR" >&2
+      exit 2
+    fi
+  fi
   declare -A SEEN_MAIN_ENTRY=()
   for r in "${REPOS[@]}"; do
     r_main_raw=""
@@ -831,61 +895,6 @@ BRANCH_RE=${SYG_WORKTREE_BRANCH_RE:-}
 AGE_MIN=${SYG_WORKTREE_LOCK_AGE_MIN:-}
 [[ $AGE_MIN =~ ^[0-9]+$ ]] || AGE_MIN=10
 
-# Owner keep list (SYG_WORKTREE_KEEP_FILE): see the header block. Parsed into parallel arrays
-# (resolved PATHs, reasons, optional review dates); the first entry with a resolved path wins.
-# Any parse problem puts KEEP_OK=false with a problem message in KEEP_ERR: the dry run prints
-# it as a warning and judges nothing by keep; apply modes print it at startup too (so an early
-# apply exit still names it; KEEP_ERR_SHOWN records the text printed), and the apply-time
-# re-check below the judge loop fails every apply mode closed. All date work runs under LC_ALL=C
-# (TASK-374).
-KEEP_FILE="" KEEP_OK=true KEEP_ERR="" KEEP_ERR_SHOWN=""
-KEEP_RES=() KEEP_REASON=() KEEP_REVIEW=()
-keep_load() {
-  KEEP_FILE="" KEEP_OK=true KEEP_ERR=""
-  KEEP_RES=() KEEP_REASON=() KEEP_REVIEW=()
-  [ -n "${SYG_WORKTREE_KEEP_FILE:-}" ] || return 0
-  KEEP_FILE=$(realpath -m -- "$SYG_WORKTREE_KEEP_FILE")
-  if [ ! -f "$KEEP_FILE" ] || [ ! -r "$KEEP_FILE" ]; then
-    KEEP_ERR="not a readable file"
-    KEEP_OK=false
-    return 0
-  fi
-  local ln n=0 f_path f_reason f_ref f_review f_extra got
-  while IFS= read -r ln || [ -n "$ln" ]; do
-    n=$((n + 1))
-    ln=$(trim "${ln%$'\r'}")
-    case "$ln" in "" | "#"*) continue ;; esac
-    IFS='|' read -r f_path f_reason f_ref f_review f_extra <<<"$ln"
-    f_path=$(trim "$f_path")
-    f_reason=$(trim "$f_reason")
-    f_ref=$(trim "$f_ref")
-    f_review=$(trim "${f_review:-}")
-    if [ -n "${f_extra:-}" ]; then
-      KEEP_ERR="line $n: expected PATH|REASON|RULING_REF[|REVIEW_BY]"
-      KEEP_OK=false
-      return 0
-    fi
-    case $f_path in /*) ;; *)
-      KEEP_ERR="line $n: PATH must be absolute: $f_path"; KEEP_OK=false; return 0 ;;
-    esac
-    if [ -z "$f_reason" ] || [ -z "$f_ref" ]; then
-      KEEP_ERR="line $n: REASON and RULING_REF must not be empty"
-      KEEP_OK=false
-      return 0
-    fi
-    if [ -n "$f_review" ]; then
-      got=$(LC_ALL=C date -d "$f_review" +%F 2>/dev/null) || got=""
-      [ "$got" = "$f_review" ] || {
-        KEEP_ERR="line $n: REVIEW_BY must be a real YYYY-MM-DD date: $f_review"
-        KEEP_OK=false
-        return 0
-      }
-    fi
-    KEEP_RES+=("$(realpath -m -- "$f_path")")
-    KEEP_REASON+=("$f_reason")
-    KEEP_REVIEW+=("$f_review")
-  done <"$KEEP_FILE"
-}
 keep_load
 # A broken keep file is named at startup in every mode. The dry run says the list is ignored this
 # run; apply modes fail closed (exit 2), and the line says so without the clause. Apply modes
