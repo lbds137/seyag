@@ -269,7 +269,7 @@ for pm9c in "c1 ssh://example.invalid/o/r.git" "c2 ssh://git@example.invalid:22/
   fi
 done
 err=$(SYG_WORKTREE_PR_CHECK=1 pm_run --json 2>&1 >/dev/null)
-[ "$err" = "safe-worktree-clean: pr check: .claude/worktrees/t: remote origin URL is not an https, ssh:// or git@host:owner/repo form" ] \
+[ "$err" = "safe-worktree-clean: pr check: .claude/worktrees/t: remote origin URL is not an http(s)://, ssh://user@host/ or user@host:owner/repo form" ] \
   && ok "PM9(c): SYG_WORKTREE_PR_CHECK=1 names the URL-shape failure on stderr" \
   || bad "PM9(c): stderr was '$err'"
 
@@ -289,10 +289,63 @@ if [ "$(verdict "$out" t1)" = "HOLD:unmerged" ] && [ "$(verdict "$out" t2)" = "H
 else
   bad "PM10: t1='$(verdict "$out" t1)' t2='$(verdict "$out" t2)' log=$(wc -l < "$T/pm.log" 2>/dev/null) lines, stderr='$err'"
 fi
-# PM10b only a timeout latches: an ordinary gh failure (exit 1) still lets the other tree call.
+# PM10b only a timeout or forced kill latches: an ordinary gh failure (exit 1) still lets the other tree call.
 rm -f "$T/pm.log"; GH_STUB_RC=1 pm_run --json >/dev/null 2>&1
 [ "$(wc -l < "$T/pm.log" 2>/dev/null)" = 2 ] && ok "PM10b: a non-timeout gh failure does not skip later trees: two gh calls" \
   || bad "PM10b: log=$(wc -l < "$T/pm.log" 2>/dev/null) lines, want 2"
+# PM10c a forced kill (timeout exits 137 after -k 5 KILLs a TERM-ignoring gh) latches exactly like
+# a timeout. A stub `timeout` on PATH logs its argv and exits 137 without running gh, so nothing waits.
+pmto_stub() { # $1 dir: a `timeout` stub that logs argv to $TIMEOUT_STUB_LOG and exits $TIMEOUT_STUB_RC
+  mkdir -p "$1" && cat > "$1/timeout" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "${TIMEOUT_STUB_LOG:-/dev/null}"
+exit "${TIMEOUT_STUB_RC:-0}"
+STUB
+  chmod +x "$1/timeout" && [ -x "$1/timeout" ] || bad "PM10c setup: stub timeout"
+}
+T_PMTO="$T/pmto"
+mkdir -p "$T_PMTO" && ln -sf "$PMB/gh" "$T_PMTO/gh" && pmto_stub "$T_PMTO" || bad "PM10c setup: pmto dir"
+pm_repo pm10c t1
+add_tree pm10c t2 && PMW2="$PMREPO/.claude/worktrees/t2" && [ -d "$PMW2" ] || bad "PM10c setup: add_tree t2"
+echo pm10c > "$PMW2/n.txt" && git -C "$PMW2" add n.txt && git -C "$PMW2" commit -qm "pm10c" || bad "PM10c setup: commit t2"
+pm_json "$PMJ" "$PMH" main '"2026-11-20T00:00:00Z"'
+rm -f "$T/pm.log" "$T/pmto.log"
+err=$(TIMEOUT_STUB_RC=137 TIMEOUT_STUB_LOG="$T/pmto.log" PM_PATH="$T_PMTO:$PATH" SYG_WORKTREE_PR_CHECK=1 pm_run --json 2>&1 >"$T/pm10c.out"); out=$(cat "$T/pm10c.out")
+if [ "$(verdict "$out" t1)" = "HOLD:unmerged" ] && [ "$(verdict "$out" t2)" = "HOLD:unmerged" ] \
+  && [ "$(wc -l < "$T/pmto.log" 2>/dev/null)" -eq 1 ] \
+  && [[ "$(head -n1 "$T/pmto.log")" == "-k 5 20 gh api "* ]] \
+  && [ "$(wc -l <<<"$err")" -eq 2 ] \
+  && [ "$(grep -c ': gh api did not exit after TERM and was killed$' <<<"$err")" -eq 1 ] \
+  && [ "$(grep -c ': skipped: an earlier gh api call timed out$' <<<"$err")" -eq 1 ]; then
+  ok "PM10c: a forced kill (exit 137) latches like a timeout: one call with -k 5 20, one killed note, one skip note"
+else
+  bad "PM10c: t1='$(verdict "$out" t1)' t2='$(verdict "$out" t2)' timeout-log=$(wc -l < "$T/pmto.log" 2>/dev/null) lines '$(head -n1 "$T/pmto.log" 2>/dev/null)', stderr='$err'"
+fi
+# PM10d no `timeout` on PATH: the call is never made unbounded; the note names timeout and gh is
+# never called. PATH holds symlinks to every executable of the original PATH (first dir wins),
+# minus `timeout`, with the stub gh in front.
+T_PMNT="$T/pmnotimeout"
+mkdir -p "$T_PMNT"
+IFS=: read -ra pmnt_dirs <<<"$PATH"
+for d in "${pmnt_dirs[@]}"; do
+  [ -d "$d" ] || continue
+  ln -s "$d"/* "$T_PMNT/" 2>/dev/null
+done
+rm -f "$T_PMNT/timeout" && ln -sf "$PMB/gh" "$T_PMNT/gh" || bad "PM10d setup: pmnotimeout gh/timeout"
+if [ ! -e "$T_PMNT/timeout" ] && [ -z "$(PATH="$T_PMNT" bash -c 'command -v timeout')" ] && [ -n "$(PATH="$T_PMNT" bash -c 'command -v gh')" ]; then
+  pm_repo pm10d t
+  pm_json "$PMJ" "$PMH" main '"2026-11-20T00:00:00Z"'
+  rm -f "$T/pm.log"
+  err=$(SYG_WORKTREE_PR_CHECK=1 PM_PATH="$T_PMNT" pm_run --json 2>&1 >"$T/pm10d.out"); out=$(cat "$T/pm10d.out")
+  if [ "$(verdict "$out" t)" = "HOLD:unmerged" ] && [ ! -s "$T/pm.log" ] \
+    && [ "$err" = "safe-worktree-clean: pr check: .claude/worktrees/t: timeout not found in PATH; gh api call skipped" ]; then
+    ok "PM10d: no timeout on PATH -> note names timeout, gh never called, HOLD:unmerged"
+  else
+    bad "PM10d: got '$(verdict "$out" t)', gh log=$([ -e "$T/pm.log" ] && wc -l < "$T/pm.log" || echo absent), stderr='$err'"
+  fi
+else
+  bad "PM10d setup: positive control failed (timeout on pmnotimeout PATH, or gh missing)"
+fi
 
 # L7 --only takes the repo-relative path the refusal line prints (run from the repo root, where
 # that relative path resolves). The tool runs directly here, with no stub gh on PATH, so the
