@@ -885,7 +885,7 @@ keep_load() {
   done <"$KEEP_FILE"
 }
 keep_load
-if ! $KEEP_OK; then
+if ! $KEEP_OK && ! $APPLY && ! $LOCKS_APPLY; then
   echo "safe-worktree-clean: keep file $KEEP_FILE: $KEEP_ERR; the keep list is ignored this run" >&2
 fi
 # True when the optional YYYY-MM-DD date $1 is set and sorts before today's (string compare;
