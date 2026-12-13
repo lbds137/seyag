@@ -4,6 +4,7 @@ title: 'agy: transcript-reading Stop gates fail open on agy-shaped transcripts'
 status: To Do
 assignee: []
 created_date: '2026-12-13T22:49:00Z'
+updated_date: '2026-12-13T22:51:00Z'
 labels:
   - hooks
   - agy
@@ -32,3 +33,9 @@ Reuse first: bin/session-log, bin/session-context, bin/relay-ruling and bin/sess
 - [ ] #3 A probe feeds the same closing question in both shapes through run.sh --harness agy and asserts both block, for at least two gates
 - [ ] #4 manage_task kill maps to TaskStop for lib/handback_tasks.py; unmapped tool names stay raw
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+On landing, notify the platform session: its agy worker paths treat agy-worker output as unguarded until this ships (platform-side follow-ups wait on it).
+<!-- SECTION:NOTES:END -->
