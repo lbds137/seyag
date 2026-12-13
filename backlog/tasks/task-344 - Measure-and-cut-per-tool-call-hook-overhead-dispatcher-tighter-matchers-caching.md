@@ -3,11 +3,13 @@ id: TASK-344
 title: >-
   Measure and cut per-tool-call hook overhead (dispatcher, tighter matchers,
   caching)
-status: In Progress
+status: To Do
 assignee:
   - seyag
+blocked_on:
+  - "PR #685 is a draft with a knobs.tsv conflict; needs a rebase and the release batch, then a cloud-test gate run (cloud-test outage)"
 created_date: '2026-12-03T22:16:00Z'
-updated_date: '2026-12-11T19:23:00Z'
+updated_date: '2026-12-13T19:25:00Z'
 labels: []
 dependencies: []
 priority: high
