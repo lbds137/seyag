@@ -1786,5 +1786,172 @@ help_m=$("$CR" --help)
 grep -qF 'claude-role --migrate [--dry-run] [--file F]' <<< "$help_m" \
   && ok "--help documents --migrate [--dry-run] [--file F]" || bad "--help missing --migrate"
 
+# 15. TASK-413: --need write-time validation, --lint format check, and items_json parser hardening.
+t413="$home/task413"
+mkdir -p "$t413"
+cat > "$t413/valid.md" <<'EOF'
+---
+role: "Lint Valid"
+syg_role: true
+status: "ok"
+---
+
+## Needs Owner
+- Approve rollout — unblocks release (due 2026-12-20) (added 2026-12-10)
+- Confirm budget (added 2026-12-11)
+
+```markdown
+Not a bullet and no date inside a fenced example
+- Undated fenced bullet
+```
+
+## In Person
+- (none)
+EOF
+
+# 15.1 --need write-time validation: reject malformed/duplicate tags, empty descriptions, and line breaks without mutating file.
+v_before=$(cat "$t413/valid.md")
+check_need_refuse() {
+    local label=$1; shift
+    local err rc
+    err=$("$CR" "$@" --file "$t413/valid.md" 2>&1 >/dev/null); rc=$?
+    if [ "$rc" = 2 ] && [ -n "$err" ] && [ "$(cat "$t413/valid.md")" = "$v_before" ]; then
+        ok "--need rejects $label (exit 2, file untouched)"
+    else
+        bad "--need $label: expected rc=2 & unchanged file, got rc=$rc err=$err"
+    fi
+}
+check_need_refuse "duplicate (added ...) tags" --need "Ask (added 2026-10-01) (added 2026-10-02)"
+check_need_refuse "duplicate (due ...) tags" --need "Ask (due 2026-11-01) (due 2026-11-02)"
+check_need_refuse "inline (due ...) combined with --due" --need "Ask (due 2026-11-01)" --due 2026-11-05
+check_need_refuse "short MM-DD (added 12-05) tag" --need "Ask (added 12-05)"
+check_need_refuse "non-calendar (added 2026-02-29) tag" --need "Ask (added 2026-02-29)"
+check_need_refuse "malformed (due 2026-1-3) tag" --need "Ask (due 2026-1-3)"
+check_need_refuse "trailing text after (added YYYY-MM-DD)" --need "Ask (added 2026-10-01) extra note"
+check_need_refuse "tag-only empty description" --need "(added 2026-10-01)"
+check_need_refuse "placeholder text (none)" --need "(none)"
+check_need_refuse "missing description before em-dash" --need "— unblocks deploy"
+check_need_refuse "trailing em-dash with empty unblocks" --need "Do task —"
+check_need_refuse "embedded Unicode line separator" --need "$(printf 'line1\342\200\250line2')"
+
+# 15.2 --lint [--file F]: clean file passes; violating file reports each violation class with file:line and exits 1.
+lint_ok=$("$CR" --lint --file "$t413/valid.md" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qF 'claude-role --lint: ok' <<< "$lint_ok" \
+  && ok "--lint --file passes clean role file (with fenced example and filler)" \
+  || bad "--lint clean: rc=$rc $lint_ok"
+
+cat > "$t413/broken.md" <<'EOF'
+---
+role: "Lint Broken"
+syg_role: true
+status: "ok"
+---
+
+## Needs Owner
+- Undated item — unblocks ship
+- Short added item (added 12-05)
+- Short due item (due 11-20) (added 2026-12-01)
+Stray non-bullet prose line.
+  - Indented sub-bullet
+  Wrapped continuation line
+- Trailing text item (added 2026-12-01) extra words
+- Duplicate tag item (added 2026-12-01) (added 2026-12-02)
+- Non-calendar item (added 2026-02-29)
+
+## In Person
+- Missing date in person
+EOF
+
+lint_bad=$("$CR" --lint --file "$t413/broken.md" 2>&1); rc=$?
+[ "$rc" = 1 ] \
+  && grep -qF "$t413/broken.md:8:" <<< "$lint_bad" \
+  && grep -qF "$t413/broken.md:9:" <<< "$lint_bad" \
+  && grep -qF "$t413/broken.md:10:" <<< "$lint_bad" \
+  && grep -qF "$t413/broken.md:11:" <<< "$lint_bad" \
+  && grep -qF "$t413/broken.md:12:" <<< "$lint_bad" \
+  && grep -qF "$t413/broken.md:13:" <<< "$lint_bad" \
+  && grep -qF "$t413/broken.md:14:" <<< "$lint_bad" \
+  && grep -qF "$t413/broken.md:15:" <<< "$lint_bad" \
+  && grep -qF "$t413/broken.md:16:" <<< "$lint_bad" \
+  && grep -qF "$t413/broken.md:19:" <<< "$lint_bad" \
+  && ok "--lint --file flags all violation classes with exact file:line context (exit 1)" \
+  || bad "--lint broken: rc=$rc out=$lint_bad"
+
+# Directory mode: checks marked roles, skips unmarked + archives, exits 1 when any file violates, 0 when all clean.
+cat > "$t413/notes.md" <<'EOF'
+# Unmarked doc
+## Needs Owner
+Stray prose in non-role file.
+EOF
+cp "$t413/broken.md" "$t413/old-handoff-archive-2026-12-01.md"
+lint_dir_bad=$(SYG_ROLE_DIR="$t413" "$CR" --lint 2>"$t413/lint.err"); rc=$?
+[ "$rc" = 1 ] && grep -qF "$t413/broken.md:8:" <<< "$lint_dir_bad" \
+  && ! grep -qF "notes.md" <<< "$lint_dir_bad" \
+  && ! grep -qF "old-handoff-archive" <<< "$lint_dir_bad" \
+  && grep -qF '1 files skipped: no syg_role marker' "$t413/lint.err" \
+  && ok "--lint dir mode checks marked roles, skips unmarked/archive, prints skip hint (exit 1)" \
+  || bad "--lint dir bad: rc=$rc out=$lint_dir_bad err=$(cat "$t413/lint.err")"
+
+rm "$t413/broken.md"
+lint_dir_ok=$(SYG_ROLE_DIR="$t413" "$CR" --lint 2>"$t413/lint-ok.err"); rc=$?
+[ "$rc" = 0 ] && grep -qF 'claude-role --lint: ok' <<< "$lint_dir_ok" \
+  && ok "--lint dir mode exits 0 when all marked role files are clean" \
+  || bad "--lint dir ok: rc=$rc out=$lint_dir_ok"
+
+# Custom configured section names.
+cat > "$t413/custom.md" <<'EOF'
+---
+role: "Custom Sec"
+syg_role: true
+---
+
+## Needs Review
+- Undated custom need
+
+## At Desk
+- Valid custom deck (added 2026-12-10)
+EOF
+lint_cust=$(SYG_NEEDS_OWNER_SECTION="Needs Review" SYG_IN_PERSON_SECTION="At Desk" "$CR" --lint --file "$t413/custom.md" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -qF "$t413/custom.md:7:" <<< "$lint_cust" \
+  && ok "--lint respects SYG_NEEDS_OWNER_SECTION and SYG_IN_PERSON_SECTION" \
+  || bad "--lint custom sections: rc=$rc $lint_cust"
+
+# --lint bad args exit 2; missing --file exits 1; --help documents --lint.
+for bad_l in "--lint --bogus" "--lint --file" "--lint --file $t413/valid.md --file $t413/valid.md"; do
+    # shellcheck disable=SC2086
+    "$CR" $bad_l >/dev/null 2>&1; rc=$?
+    [ "$rc" = 2 ] && ok "--lint exits 2 on '$bad_l'" || bad "--lint '$bad_l': expected rc=2, got $rc"
+done
+"$CR" --lint --file "$t413/does-not-exist.md" >/dev/null 2>&1; rc=$?
+[ "$rc" = 1 ] && ok "--lint --file exits 1 on missing file" || bad "--lint missing file: rc=$rc"
+grep -qF 'claude-role --lint [--file F]' <<< "$help_m" \
+  && ok "--help documents --lint [--file F]" || bad "--help missing --lint"
+
+# 15.3 items_json parser hardening via --json: malformed bullets, missing separators, repeated unblocks prefixes.
+j413="$t413/json-dir"
+mkdir -p "$j413"
+cat > "$j413/quirky.md" <<'EOF'
+---
+role: "Quirky JSON"
+syg_role: true
+---
+
+## Needs Owner
+- Standalone action item (added 2026-12-01)
+- Trailing dash — (added 2026-12-01)
+- — unblocks deploy (added 2026-12-01)
+- Rotate key — unblocks unblocks deploy (added 2026-12-01)
+- Check logs — Unblocks: unblocks unblocks triage (added 2026-12-01)
+- Multi tags — unblocks ci (added 2026-12-01) (added 2026-12-02)
+- Sloppy tail (added 2026-12-01) (due 2026-1-3)
+- Spaced task   —   unblocks release (added 2026-12-01)
+- (added 2026-12-01)
+EOF
+got_q=$(SYG_ROLE_DIR="$j413" "$CR" --json | jq -c '.roles[] | select(.file == "quirky.md") | .needs')
+want_q='[{"what":"Standalone action item","unblocks":"","added":"2026-12-01","due":""},{"what":"Trailing dash","unblocks":"","added":"2026-12-01","due":""},{"what":"","unblocks":"unblocks deploy","added":"2026-12-01","due":""},{"what":"Rotate key","unblocks":"unblocks deploy","added":"2026-12-01","due":""},{"what":"Check logs","unblocks":"unblocks triage","added":"2026-12-01","due":""},{"what":"Multi tags","unblocks":"unblocks ci","added":"2026-12-02","due":""},{"what":"Sloppy tail (added 2026-12-01) (due 2026-1-3)","unblocks":"","added":"","due":""},{"what":"Spaced task","unblocks":"unblocks release","added":"2026-12-01","due":""},{"what":"","unblocks":"","added":"2026-12-01","due":""}]'
+[ "$got_q" = "$want_q" ] \
+  && ok "items_json handles malformed bullets, missing/edge separators, repeated unblocks, and duplicate tags cleanly" \
+  || bad "items_json edge cases:\n  got:  $got_q\n  want: $want_q"
+
 echo "claude-role probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]
