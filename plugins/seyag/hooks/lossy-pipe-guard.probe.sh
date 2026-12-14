@@ -1020,6 +1020,15 @@ run_gate - 2 "gate-discard: piped gate's \$? is the filter's, not the gate's" 'm
 run_gate - 0 "gate-discard: piped gate PIPESTATUS test honours the verdict" 'mem-gate | tail -1; [ ${PIPESTATUS[0]} -eq 0 ] && pytest -q'
 run_gate - 2 "gate-discard: launch after || runs on STOP, blocks" 'mem-gate || pytest -q; echo done'
 run_gate - 0 "gate-discard: pipe-less non-gate chain passes" 'git status; git log'
+run_gate - 0 "gate-discard: pipe-less gate chain with no launch passes" 'mem-gate; echo hi'
+run_gate - 2 "gate-discard: launch in a for-loop body blocks" 'mem-gate; for t in a b; do pytest $t; done'
+run_gate - 2 "gate-discard: launch in a while body blocks" 'mem-gate; while true; do pytest -q; done'
+run_gate - 0 "gate-discard: if [ \$? ] test then exit honours the verdict" 'mem-gate; if [ $? -ne 0 ]; then exit 1; fi; pytest -q'
+run_gate - 0 "gate-discard: if [[ \$? ]] test then exit honours the verdict" 'mem-gate; if [[ $? != 0 ]]; then exit 1; fi; pytest -q'
+run_gate - 0 "gate-discard: KNOWN GAP bare rc=\$? capture with no test is exempt" 'mem-gate; rc=$?; pytest -q'
+run_gate - 2 "gate-discard: launch after an in-list launch blocks" 'mem-gate && pytest a; pytest b'
+run_gate - 0 "gate-discard: || exit 1 then two launches passes" 'mem-gate || exit 1; pytest a; pytest b'
+run_gate - 2 "gate-discard: set -e does not cover a negated gate" 'set -e; ! mem-gate; pytest -q'
 run_gate - 0 "gate-discard: piped gate; cat read passes" 'mem-gate | tail -1; cat out.txt'
 run_gate - 0 "gate-discard: gate && launch passes" 'mem-gate && pytest -q'
 run_gate - 0 "gate-discard: gate || exit 1; launch passes" 'mem-gate || exit 1; pytest -q'
@@ -1043,6 +1052,12 @@ if [ "$BANNER_DISCARD_RC" -eq 2 ] \
   printf 'PASS  (banner)  gate-discard block prints its banner and remedies\n'
 else
   printf 'FAIL  (banner missing gate-discard header/remedies)  gate-discard block banner\n'
+  FAILURES=$((FAILURES + 1))
+fi
+if grep -qF '[ ${PIPESTATUS[0]} -eq 0 ] && <launch>' <<<"$BANNER_DISCARD_ERR"; then
+  printf 'PASS  (banner)  gate-discard banner shows the piped PIPESTATUS remedy\n'
+else
+  printf 'FAIL  (banner missing PIPESTATUS remedy)  gate-discard block banner\n'
   FAILURES=$((FAILURES + 1))
 fi
 
