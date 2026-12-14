@@ -610,7 +610,9 @@ def wt_literal_verdict(raw, form, info, payload_cwd=""):
     block shape holds but the tree the WT names fails a tree condition
     (`heal_tree_verdict`: unresolvable as a repo, not linked, dirty,
     blind-tagged, or a branch not matching) — the paired cause names the
-    failing condition. Anything else keeps ("ask", None): this matches the
+    failing condition. The tree check runs before the reset-form count, so a
+    bad WT tree denies even when a second reset form would otherwise keep the
+    ask (pinned by R34). Anything else keeps ("ask", None): this matches the
     shipped structure, it does not simulate bash."""
     if form != "reset-hard" or not raw:
         return "ask", None
