@@ -1,9 +1,10 @@
 ---
 id: TASK-143
 title: 'probe-red-check: follow-ups from the PR #400 review'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-24T17:52:00Z'
+updated_date: '2026-12-14T06:19:05Z'
 labels:
   - probe-red-check
   - tests
@@ -26,5 +27,16 @@ The six low findings from the review of PR #400 (TASK-82: --expect and --both), 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Items 1, 2, 3, 4 and 6 are each fixed with a probe case, or ruled out with the reason recorded here
+- [x] #1 Items 1, 2, 3, 4 and 6 are each fixed with a probe case, or ruled out with the reason recorded here
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in PR #741 (merged `d1f7ce65fa13150865f2a266d69749620ea6f29a`; also folded PR #545 carried lows 1–2):
+- Item 1: added `--both --expect` match (exit 0) and standard `FAIL:` `WRONG REASON` (exit 1) cases in `tests/probe-red-check.probe.sh` alongside existing bracket-form case `8c`.
+- Item 2: accepted options anywhere before `--`, added `--` separator, guarded `-*` base refs, and added explicit stderr reason lines for unknown options after positionals and wrong single-mode positional counts.
+- Item 3: `run_at_base` returns `1` with `BASE_VERDICT=INCONCLUSIVE` on `git worktree add` failure; single mode still exits `2`, while `--both` preserves earlier verdicts, continues remaining probes, prints the summary line, and keeps exit `1` precedence over exit `2`.
+- Item 4: replaced foreground `$(...)` with async `exec setsid` + `wait` + `kill_child` so `TERM`/`INT`/`HUP` interrupt immediately and clean the child process group and temporary worktree; replaced `false-passes` in both single-mode and `--both` TERM cases with strict `rc = 143` and `< 6 s` assertions.
+- Item 6: fell back to `HEAD (unborn)` when `git rev-parse --short HEAD` fails or is empty, pinned by an isolated orphan-branch fixture.
+<!-- SECTION:FINAL_SUMMARY:END -->
