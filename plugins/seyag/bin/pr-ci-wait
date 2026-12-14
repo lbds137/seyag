@@ -17,7 +17,10 @@ when this command actually runs rather than at arm time) or an unambiguous
 abbreviated 4-39 hex commit SHA in this repo (resolved to 40 hex via
 `git rev-parse`). If omitted, the PR's current head (`head.sha`) is read and
 used instead, and a log line says so (after the always-first "Waiting for CI..."
-line and the anchor/review config lines).
+line and the anchor/review config lines). At startup (right after the PR head
+check), pr-ci-wait also prints the PR's `mergeable` state once, warning if
+`CONFLICTING` (since GitHub does not dispatch `pull_request` workflows on a
+conflicting PR) or if unavailable.
 
 Sentinels (printed on their own line, exactly, once): CI_COMPLETE,
 CI_GATE_TIMEOUT, CI_GATE_STARTUP_FAILURE, CI_GATE_REVIEW_MISSING,
@@ -283,6 +286,29 @@ def fetch_pr_head_sha(pr):
         return None
     sha = out.strip().lower()
     return sha if FULL_SHA.match(sha) else None
+
+
+def fetch_pr_mergeable(pr):
+    """The PR's mergeable state (MERGEABLE, CONFLICTING, UNKNOWN), or None."""
+    try:
+        out = gh(["pr", "view", str(pr), "--json", "mergeable", "--jq", ".mergeable"], HEAD_FETCH_TIMEOUT_S)
+    except GhApiError:
+        return None
+    state = out.strip().upper()
+    return None if state in ("", "NULL") else state
+
+
+def report_pr_mergeable(pr):
+    """Print the PR's mergeable state once at startup, warning if CONFLICTING or unavailable."""
+    m = fetch_pr_mergeable(pr)
+    if m == "CONFLICTING":
+        log(
+            f"⚠️  mergeable: CONFLICTING — PR #{pr} has merge conflicts; GitHub does not dispatch pull_request workflows on a conflicting PR (rebase and push, or check with `pr-state {pr}`)."
+        )
+    elif m:
+        log(f"mergeable: {m}")
+    else:
+        log("⚠️  mergeable: unavailable (could not read PR mergeable state; continuing)")
 
 
 def classify_head_sha(sha, pr_head):
@@ -986,6 +1012,8 @@ def main():
             die(describe_head_mismatch(args.pr, sha, extra))
         elif kind == "unknown":
             log("⚠️  Could not read the PR head; arming without the drift check.")
+
+    report_pr_mergeable(args.pr)
 
     started = time.monotonic()
     outcome = run_wait(sha, anchor, review)
