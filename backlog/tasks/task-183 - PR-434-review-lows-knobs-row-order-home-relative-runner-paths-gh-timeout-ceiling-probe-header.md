@@ -3,7 +3,7 @@ id: TASK-183
 title: >-
   #434 review lows: knobs row order, home-relative runner paths, gh timeout
   ceiling, probe header
-status: To Do
+status: Done
 created_date: '2026-11-25T20:00:00Z'
 updated_date: '2026-12-13T15:50:00Z'
 labels:
@@ -37,3 +37,5 @@ Disposition 2026-12-13 (CLAIM-STALE, owner's ruling; Deck check-in): stale In Pr
 - Item 3 closed: `SYG_PR_MONITOR_GH_TIMEOUT` is clamped at 30 in `pr-monitor-reminder.sh` (the knob text in knobs.tsv and docs/config.md names the clamp); pinned by the new probe row `SYG_PR_MONITOR_GH_TIMEOUT=600 is clamped to 30` (case 16d, `pr-monitor-reminder.probe.sh`), which PATH-mocks `timeout` to record the bound the hook hands it.
 - Item 1 closed: knobs.tsv within-block order is fixed and pinned by the new within-component order check in `tests/config-reference.probe.sh` (scope-blind: it resets at component change only, so within-component name order is pinned file-wide across the user/internal scope mix). The description's named `SESSION_CONTEXT_THRESHOLD_FABLE` block inversion is obsolete as written: rows 104-106 were already in C-locale order at the tip, and the check confirms. The check names seven base sites of the class, all fixed here with whole-line moves within component blocks: `CLAUDE_USAGE_GATE_MAX_AGE`/`CLAUDE_USAGE_GATES_FILE`, `SYG_OPTIN_FALLBACK`/`SYG_HOOK`, `SYG_LIVE_CHECKOUT_AUTO`/`SYG_LIVE_CHECKOUTS`, the pr block (`SYG_PR_PARITY_BUDGET_S`/`SYG_PR_OPEN_UPSTREAM_CHECK`/`SYG_PR_MONITOR_GH_TIMEOUT`), `SYG_SCRATCH_RM_EXEMPT`/`SYG_SCRATCH_EDIT_EXEMPT`, and `SYG_SCRATCH_ROOT`/`SYG_HARNESS_SCRATCH_ROOT`.
 - Scope note (round 2 adjudication): the check first shipped resetting at every scope (field 2) or component (field 3) change, per the unit spec; that clause masked the pr-block fix the description names (that block mixes user and internal scopes). The clause is dropped: component is the real block boundary in this file, and the check is scope-blind. The fixed check cannot name a cross-component pair by construction; any future cross-component ordering observation stays out of its class and would be noted, not moved, by this check's convention.
+
+Shipped in PR #754 (merged dce792d6, 2026-12-14; claude-review PASS, lows carried).
