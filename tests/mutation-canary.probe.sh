@@ -53,10 +53,17 @@
 # 50. pre-apply seam off-path edit (appends an unrelated line) -> caught, exit 0, subject restored byte-identical
 # 51. failing pre-apply seam after a concurrent append (seam appends then exits 7) -> rc 3,
 #     live restore refuses the unattributed drift, seam edit kept, journal kept
+# 52. pgid SIGINT during restore cp -> exit 130, caught, restore survived
+# 53. mid-restore seam pause + pgid SIGINT -> paused between entries, exit 130, both restored
+# 54. apply-time recount zero-count benign -> exit 2, journal gone, post-baseline subject preserved
+# 55. signal during pre-apply drift -> exit 3 beats TERM, refusal pinned, edit and journal kept
+# 56. mode-only drift without snapshot -> exit 3, refusal pinned, mode 644 and journal kept
+# 57. literal apply mv -> 0.mutant pre-recorded and pgid SIGINT restores cleanly (exit 130)
 #
 # Usage: tests/mutation-canary.probe.sh   (from anywhere)
 
 set -uo pipefail
+unset SYG_MUTATION_CANARY_PRE_APPLY_CMD SYG_MUTATION_CANARY_RESTORE_SEAM_CMD
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TOOL="$SCRIPT_DIR/../plugins/seyag/bin/mutation-canary"
 
@@ -296,6 +303,17 @@ fi
 exit 0
 PROBE
 
+cat >"$FIX/tests/recount0.probe.sh" <<'PROBE'
+#!/bin/bash
+set -uo pipefail
+D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+if [ -n "${RECOUNT_MARKER:-}" ] && [ ! -e "$RECOUNT_MARKER" ]; then
+  : >"$RECOUNT_MARKER"
+  sed -i 's/MSG=old/MSG=gone/' "$D/tools/subject.sh"
+fi
+exit 0
+PROBE
+
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -311,6 +329,18 @@ check_intact() {
   else
     bad "$label: intact check failed (mode=$mode, journal_exists=$([ -e "$JDIR" ] && echo y || echo n))"
   fi
+}
+
+# Launch a command in its own session with SIGINT reset to SIG_DFL so
+# kill -INT -- -$pid reproduces a terminal Ctrl-C to the whole process group.
+# Call inside a background subshell; exec replaces the subshell so $! is the pgid.
+run_in_new_pg() {
+  exec python3 -I -B -c '
+import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+os.setsid()
+os.execvp(sys.argv[1], sys.argv[1:])
+' "$@"
 }
 
 # 1. caught
@@ -1108,5 +1138,238 @@ cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
 rm -f "$JDIR/pid" "$JDIR/0.path" "$JDIR/0.orig" "$JDIR/0.mutant"
 rmdir "$JDIR" 2>/dev/null || true
 check_intact "51. failing seam after concurrent append"
+
+# 52. pgid SIGINT during restore cp: cp wrapper pauses on *.mutation-canary.tmp while
+#     kill -INT -- -$tpid fires; restore_run protects cp so restore finishes and exits 130
+REAL_CP=$(command -v cp)
+mkdir -p "$T/pgint-bin"
+cat >"$T/pgint-bin/cp" <<'WRAPPER'
+#!/bin/bash
+last=""
+for a in "$@"; do
+  last=$a
+done
+case "$last" in
+  *.mutation-canary.tmp)
+    if [ -n "${PGINT_READY:-}" ]; then
+      printf 'ready\n' >"$PGINT_READY"
+      w=0
+      while [ "$w" -lt 100 ] && [ ! -e "$PGINT_GO" ]; do
+        sleep 0.05
+        w=$((w + 1))
+      done
+    fi
+    ;;
+esac
+exec "$REAL_CP" "$@"
+WRAPPER
+chmod +x "$T/pgint-bin/cp"
+
+rm -f "$T/cp52.ready" "$T/cp52.go"
+(
+  cd "$FIX" || exit 1
+  export PATH="$T/pgint-bin:$PATH"
+  export REAL_CP
+  export PGINT_READY="$T/cp52.ready"
+  export PGINT_GO="$T/cp52.go"
+  run_in_new_pg bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/caught.probe.sh
+) >"$T/case52.out" 2>&1 &
+tpid=$!
+w=0
+while [ "$w" -lt 100 ] && [ ! -e "$T/cp52.ready" ]; do
+  sleep 0.05
+  w=$((w + 1))
+done
+if [ -e "$T/cp52.ready" ]; then
+  kill -INT -- -"$tpid" 2>/dev/null || true
+  sleep 0.15
+  : >"$T/cp52.go"
+else
+  : >"$T/cp52.go"
+  kill -KILL -- -"$tpid" 2>/dev/null || true
+fi
+wait "$tpid"
+rc=$?
+if [ -e "$T/cp52.ready" ] && [ "$rc" -eq 130 ] && grep -q '^mutation-canary: caught$' "$T/case52.out"; then
+  ok "52. pgid SIGINT during restore cp: exit 130, caught, restore survived"
+else
+  bad "52. pgid SIGINT during restore cp: rc=$rc ready=$([ -e "$T/cp52.ready" ] && echo y || echo n) (out: $(cat "$T/case52.out"))"
+fi
+check_intact "52. pgid SIGINT during restore cp"
+if [ -e "$JDIR" ] || ! cmp -s "$FIX/tools/subject.sh" "$T/subject.orig"; then
+  cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
+  rm -f "$JDIR/pid" "$JDIR"/*.path "$JDIR"/*.orig "$JDIR"/*.orig.tmp "$JDIR"/*.mutant "$JDIR"/*.mutant.tmp
+  rmdir "$JDIR" 2>/dev/null || true
+fi
+
+# 53. mid-restore seam pause + pgid SIGINT: 2-file patch (multi.patch puts second.txt at index 0,
+#     subject.sh at index 1); pause at entry 1, verify entry 0 restored & entry 1 still mutated,
+#     send pgid SIGINT, unblock, verify exit 130 and both restored
+SEAM53='if [ "$1" = "1" ]; then printf "ready\n" >"$SEAM53_READY"; w=0; while [ "$w" -lt 100 ] && [ ! -e "$SEAM53_GO" ]; do sleep 0.05; w=$((w + 1)); done; fi'
+rm -f "$T/seam53.ready" "$T/seam53.go"
+(
+  cd "$FIX" || exit 1
+  export SYG_MUTATION_CANARY_RESTORE_SEAM_CMD="$SEAM53"
+  export SEAM53_READY="$T/seam53.ready"
+  export SEAM53_GO="$T/seam53.go"
+  run_in_new_pg bash "$TOOL" --no-baseline --patch "$T/multi.patch" -- bash tests/second.probe.sh
+) >"$T/case53.out" 2>&1 &
+tpid=$!
+w=0
+while [ "$w" -lt 100 ] && [ ! -e "$T/seam53.ready" ]; do
+  sleep 0.05
+  w=$((w + 1))
+done
+mid_ok=0
+if [ -e "$T/seam53.ready" ]; then
+  if cmp -s "$FIX/tools/second.txt" "$T/second.orig" && grep -qF "(patched)" "$FIX/tools/subject.sh"; then
+    mid_ok=1
+  fi
+  kill -INT -- -"$tpid" 2>/dev/null || true
+  sleep 0.15
+  : >"$T/seam53.go"
+else
+  : >"$T/seam53.go"
+  kill -KILL -- -"$tpid" 2>/dev/null || true
+fi
+wait "$tpid"
+rc=$?
+if [ "$mid_ok" -eq 1 ] && [ "$rc" -eq 130 ] && cmp -s "$FIX/tools/second.txt" "$T/second.orig"; then
+  ok "53. mid-restore seam pause + pgid SIGINT: paused between entries, exit 130, both restored"
+else
+  bad "53. mid-restore seam pause + pgid SIGINT: mid_ok=$mid_ok rc=$rc ready=$([ -e "$T/seam53.ready" ] && echo y || echo n) (out: $(cat "$T/case53.out"))"
+fi
+check_intact "53. mid-restore seam pause + pgid SIGINT"
+if [ -e "$JDIR" ] || ! cmp -s "$FIX/tools/subject.sh" "$T/subject.orig" || ! cmp -s "$FIX/tools/second.txt" "$T/second.orig"; then
+  cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
+  cp -p "$T/second.orig" "$FIX/tools/second.txt"
+  rm -f "$JDIR/pid" "$JDIR"/*.path "$JDIR"/*.orig "$JDIR"/*.orig.tmp "$JDIR"/*.mutant "$JDIR"/*.mutant.tmp
+  rmdir "$JDIR" 2>/dev/null || true
+fi
+
+# 54. apply-time recount zero-count benign: baseline run rewrites MSG=old to MSG=gone before backup
+rm -f "$T/recount0.ran"
+out=$( (cd "$FIX" && RECOUNT_MARKER="$T/recount0.ran" bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/recount0.probe.sh) 2>&1 ); rc=$?
+if [ "$rc" -eq 2 ] \
+  && grep -qF "not found in" <<<"$out" \
+  && grep -qF "at apply time" <<<"$out" \
+  && [ ! -e "$JDIR" ] \
+  && grep -qF "MSG=gone" "$FIX/tools/subject.sh"; then
+  ok "54. apply-time recount zero-count benign: exit 2, journal gone, post-baseline subject preserved"
+else
+  bad "54. apply-time recount zero-count benign: rc=$rc (out: $out)"
+fi
+cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
+rm -f "$JDIR/pid" "$JDIR"/*.path "$JDIR"/*.orig "$JDIR"/*.orig.tmp "$JDIR"/*.mutant "$JDIR"/*.mutant.tmp
+rmdir "$JDIR" 2>/dev/null || true
+check_intact "54. apply-time recount zero-count benign"
+
+# 55. live-cleanup refusal on signal during pre-apply drift: exit 3 beats TERM
+SEAM55='printf "\nsig-drift-marker\n" >> tools/subject.sh; kill -TERM "$PPID"'
+out=$( (cd "$FIX" && SYG_MUTATION_CANARY_PRE_APPLY_CMD="$SEAM55" bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/caught.probe.sh) 2>&1 ); rc=$?
+if [ "$rc" -eq 3 ] \
+  && grep -qF "differs from the original (content or mode)" <<<"$out" \
+  && ! grep -qF "SYG_MUTATION_CANARY_PRE_APPLY_CMD failed" <<<"$out" \
+  && grep -qF "sig-drift-marker" "$FIX/tools/subject.sh" \
+  && [ -d "$JDIR" ] && [ -f "$JDIR/0.orig" ] && [ ! -e "$JDIR/0.mutant" ]; then
+  ok "55. signal during pre-apply drift: exit 3 beats TERM, refusal pinned, edit and journal kept"
+else
+  bad "55. signal during pre-apply drift: rc=$rc (out: $out)"
+fi
+cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
+rm -f "$JDIR/pid" "$JDIR"/*.path "$JDIR"/*.orig "$JDIR"/*.orig.tmp "$JDIR"/*.mutant "$JDIR"/*.mutant.tmp
+rmdir "$JDIR" 2>/dev/null || true
+check_intact "55. signal during pre-apply drift"
+
+# 56. mode-only drift with no snapshot in live mode
+out=$( (cd "$FIX" && SYG_MUTATION_CANARY_PRE_APPLY_CMD='chmod 644 tools/subject.sh; exit 7' bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/caught.probe.sh) 2>&1 ); rc=$?
+if [ "$rc" -eq 3 ] \
+  && grep -qF "differs from the original (content or mode)" <<<"$out" \
+  && [ "$(stat -c %a "$FIX/tools/subject.sh")" = "644" ] \
+  && cmp -s "$FIX/tools/subject.sh" "$T/subject.orig" \
+  && [ -d "$JDIR" ] && [ -f "$JDIR/0.orig" ] && [ ! -e "$JDIR/0.mutant" ]; then
+  ok "56. mode-only drift without snapshot: exit 3, refusal pinned, mode 644 and journal kept"
+else
+  bad "56. mode-only drift without snapshot: rc=$rc (out: $out)"
+fi
+cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
+chmod 755 "$FIX/tools/subject.sh"
+rm -f "$JDIR/pid" "$JDIR"/*.path "$JDIR"/*.orig "$JDIR"/*.orig.tmp "$JDIR"/*.mutant "$JDIR"/*.mutant.tmp
+rmdir "$JDIR" 2>/dev/null || true
+check_intact "56. mode-only drift without snapshot"
+
+# 57. literal-mode 0.mutant recorded before apply mv + pgid SIGINT during apply mv
+REAL_MV=$(command -v mv)
+mkdir -p "$T/mv57-bin"
+cat >"$T/mv57-bin/mv" <<'WRAPPER'
+#!/bin/bash
+prev=""
+last=""
+for a in "$@"; do
+  prev=$last
+  last=$a
+done
+case "$prev:$last" in
+  *.mutation-canary.tmp:*/tools/subject.sh)
+    if [ -n "${MV57_ONCE:-}" ] && [ ! -e "$MV57_ONCE" ]; then
+      : >"$MV57_ONCE"
+      if [ -f "$MV57_JDIR/0.mutant" ] && cmp -s "$MV57_JDIR/0.mutant" "$prev"; then
+        printf 'ok\n' >"$MV57_MUT_OK"
+      else
+        printf 'missing\n' >"$MV57_MUT_OK"
+      fi
+      printf 'ready\n' >"$MV57_READY"
+      w=0
+      while [ "$w" -lt 100 ] && [ ! -e "$MV57_GO" ]; do
+        sleep 0.05
+        w=$((w + 1))
+      done
+    fi
+    ;;
+esac
+exec "$REAL_MV" "$@"
+WRAPPER
+chmod +x "$T/mv57-bin/mv"
+
+rm -f "$T/mv57.once" "$T/mv57.mutok" "$T/mv57.ready" "$T/mv57.go"
+(
+  cd "$FIX" || exit 1
+  export PATH="$T/mv57-bin:$PATH"
+  export REAL_MV
+  export MV57_ONCE="$T/mv57.once"
+  export MV57_JDIR="$JDIR"
+  export MV57_MUT_OK="$T/mv57.mutok"
+  export MV57_READY="$T/mv57.ready"
+  export MV57_GO="$T/mv57.go"
+  run_in_new_pg bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/caught.probe.sh
+) >"$T/case57.out" 2>&1 &
+tpid=$!
+w=0
+while [ "$w" -lt 100 ] && [ ! -e "$T/mv57.ready" ]; do
+  sleep 0.05
+  w=$((w + 1))
+done
+if [ -e "$T/mv57.ready" ]; then
+  kill -INT -- -"$tpid" 2>/dev/null || true
+  sleep 0.15
+  : >"$T/mv57.go"
+else
+  : >"$T/mv57.go"
+  kill -KILL -- -"$tpid" 2>/dev/null || true
+fi
+wait "$tpid"
+rc=$?
+mut_ok=$(cat "$T/mv57.mutok" 2>/dev/null || true)
+if [ -e "$T/mv57.ready" ] && [ "$mut_ok" = "ok" ] && [ "$rc" -eq 130 ]; then
+  ok "57. literal apply mv: 0.mutant pre-recorded and pgid SIGINT restores cleanly (exit 130)"
+else
+  bad "57. literal apply mv: mut_ok=${mut_ok:-unset} rc=$rc ready=$([ -e "$T/mv57.ready" ] && echo y || echo n) (out: $(cat "$T/case57.out"))"
+fi
+check_intact "57. literal apply mv"
+if [ -e "$JDIR" ] || ! cmp -s "$FIX/tools/subject.sh" "$T/subject.orig"; then
+  cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
+  rm -f "$JDIR/pid" "$JDIR"/*.path "$JDIR"/*.orig "$JDIR"/*.orig.tmp "$JDIR"/*.mutant "$JDIR"/*.mutant.tmp
+  rmdir "$JDIR" 2>/dev/null || true
+fi
 
 exit "$fail"
