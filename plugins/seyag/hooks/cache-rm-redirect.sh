@@ -21,9 +21,22 @@ set -uo pipefail
 command -v jq >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
-# The whole check (payload reads, prefilters, block text) is
-# lib/checks/cache-rm-redirect.py's check(); this wrapper delegates and exits
-# with its rc. The same check() runs in-process in event-bundle mode
-# (run.sh --event with runner: "python", lib/event_bundle.py).
+# The payload is captured once: the prefilter's jq read and the check below
+# both need it on stdin.
+INPUT=$(cat)
+CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || exit 0
+[ -n "$CMD" ] || exit 0
+case "$CMD" in *SYG_ALLOW_CACHE_RM=1*) exit 0 ;; esac
+# Cheap prefilter: nothing to do unless a cache name appears at all.
+case "$CMD" in
+  *__pycache__* | *node_modules* | *.pytest_cache* | *.ruff_cache* | *.mypy_cache* | *.turbo* | *htmlcov* | *.coverage*) ;;
+  *) exit 0 ;;
+esac
+
+# The prefilter above keeps python off the fork path for a call that cannot
+# hit; lib/checks/cache-rm-redirect.py's check() repeats it and holds the rest
+# (analysis, block text). This wrapper delegates and exits with its rc. The
+# same check() runs in-process in event-bundle mode (run.sh --event with
+# runner: "python", lib/event_bundle.py).
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/cache-rm-redirect
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/cache-rm-redirect <<<"$INPUT"

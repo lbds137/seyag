@@ -693,9 +693,9 @@ fi
 # own SIGALRM deadline inside event_bundle.py. Member stderr (tracebacks) is
 # discarded: per-member stderr travels inside the JSON. The failure split is
 # fork mode's: a member that is missing, fails to import or raises is
-# fail-open (rc 0, like cli_runner), while the bundle process's own death
-# below stays fail-closed for fail-closed members — infra failure, not a
-# verdict.
+# fail-open (rc 0, like cli_runner), while the bundle process's own death or
+# an unusable bundle result (rc 0 with unparsable or short JSON) below stays
+# fail-closed for fail-closed members — infra failure, not a verdict.
 if [ "${#BUNDLE_NAMES[@]}" -gt 0 ]; then
   BUDGET=0
   for to in "${BUNDLE_TOS[@]}"; do BUDGET=$((BUDGET + to)); done
@@ -729,8 +729,9 @@ done
 # Collect the bundle result: rc 0 with one JSON object whose members[] matches
 # the member count splits into the same per-slot .out/.err files and RCS
 # entries the merge consumes (member i -> the i-th bundle slot, argv order).
-# Anything else — bundle death, a timeout kill, unparsable or short JSON —
-# gives every member the bundle's rc with the (empty) files already in place.
+# Anything else — bundle death, a timeout kill, unparsable or short JSON, a
+# member entry that fails to split — gives every member the bundle's rc (rc 1
+# when the bundle exited 0) with every member's files emptied.
 if [ -n "$BUNDLE_PID" ]; then
   wait "$BUNDLE_PID" 2>/dev/null
   BUNDLE_RC=$?
@@ -755,7 +756,15 @@ if [ -n "$BUNDLE_PID" ]; then
     done
   fi
   if [ "$BUNDLE_OK" != 1 ]; then
+    # Infra failure, not a verdict: an unusable result with rc 0 takes rc 1,
+    # which the merge drops for a fail-open member (allow) and turns into the
+    # "failed (exit 1); blocked" message for a fail-closed one, as for a
+    # crashed fork hook. Every slot's files are emptied first, so a split loop
+    # that broke partway leaves no half-applied verdicts.
+    [ "$BUNDLE_RC" -ne 0 ] || BUNDLE_RC=1
     for n in "${BUNDLE_SLOTS[@]}"; do
+      : >"$WORK/$n.out"
+      : >"$WORK/$n.err"
       RCS[n]=$BUNDLE_RC
     done
   fi

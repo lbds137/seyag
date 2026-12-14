@@ -66,6 +66,12 @@ def _run_judge(lib_dir, cmd, cwd, session_id):
     except SystemExit:
         pass  # the judge's fail-open exit
     finally:
+        # Leave sys.path as found (the bundle runs other members after this):
+        # drop the one entry inserted above, if it is still there.
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
         for name in ("CWD", "DG_SESSION"):
             if name in old_env:
                 os.environ[name] = old_env[name]

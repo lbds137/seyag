@@ -437,4 +437,50 @@ else
   bad "mixed fork and bundle merge: rc=$MX_RC, see $MX"
 fi
 
+# --- infra-failure rows: an unusable bundle result is infra failure, not a verdict ---
+# Two shapes: the bundle process dies before its JSON (a member calls
+# os._exit(3)), and the bundle exits 0 with corrupt JSON (a member writes junk
+# straight to fd 1, past the captured sys.stdout, and returns normally). Either
+# way a fail-closed member blocks and a fail-open member allows, exactly like a
+# crashed fork hook. One run.sh call per shape and failure mode, so a blocking
+# fail-closed run cannot hide the fail-open result; each fixture writes a marker
+# first, so an allow row cannot pass on a member that never ran.
+# infra_row TAG SHAPE FC: SHAPE is die|junk, FC is 1 (onFailure block) or 0.
+infra_row() {
+  local tag=$1 shape=$2 fc=$3 tree="$TMP/infra-$1" body entry rc hits
+  make_tree "$tree"
+  case "$shape" in
+    die) body='os._exit(3)' ;;
+    junk) body='os.write(1, b"junk")'$'\n''    return (0, "", "")' ;;
+  esac
+  cat > "$tree/hooks/lib/checks/zinfra.py" <<PYEOF
+import os
+def check(t):
+    with open("$tree/markers.ran", "a") as f:
+        f.write("zinfra %d\n" % os.getpid())
+    $body
+PYEOF
+  printf '#!/bin/bash\nexit 0\n' > "$tree/hooks/zinfra.sh"
+  entry=$(jq -n --arg fc "$fc" '{type: "command",
+    command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" zinfra", runner: "python"}
+    + (if $fc == "1" then {onFailure: "block"} else {} end)')
+  manifest "$tree" "[$entry]"
+  payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" \
+    bash "$tree/hooks/run.sh" --event PreToolUse >"$tree/out" 2>"$tree/err"; rc=$?
+  hits=$(grep -c "fail-closed hook 'zinfra' failed" "$tree/err"); hits=${hits:-0}
+  if [ ! -s "$tree/markers.ran" ]; then
+    bad "bundle infra failure $tag: member never ran (no marker), see $tree"
+  elif [ "$fc" = 1 ] && [ "$rc" = 2 ] && [ "$hits" -ge 1 ]; then
+    ok "bundle infra failure $tag blocks"
+  elif [ "$fc" = 0 ] && [ "$rc" = 0 ] && [ "$hits" = 0 ]; then
+    ok "bundle infra failure $tag allows"
+  else
+    bad "bundle infra failure $tag: rc=$rc, fail-closed banner hits=$hits, err=$(head -c 200 "$tree/err")"
+  fi
+}
+infra_row die-fail-closed die 1
+infra_row die-fail-open die 0
+infra_row junk-fail-closed junk 1
+infra_row junk-fail-open junk 0
+
 exit $fail
