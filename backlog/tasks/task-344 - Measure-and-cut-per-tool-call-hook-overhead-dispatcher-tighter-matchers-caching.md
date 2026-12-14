@@ -3,13 +3,11 @@ id: TASK-344
 title: >-
   Measure and cut per-tool-call hook overhead (dispatcher, tighter matchers,
   caching)
-status: To Do
+status: Done
 assignee:
   - seyag
-blocked_on:
-  - "PR #685 is a draft with a knobs.tsv conflict; needs a rebase and the release batch, then a cloud-test gate run (cloud-test outage)"
 created_date: '2026-12-03T22:16:00Z'
-updated_date: '2026-12-13T19:25:00Z'
+updated_date: '2026-12-14T16:15:20Z'
 labels: []
 dependencies: []
 priority: high
@@ -63,3 +61,8 @@ check; its python slow path already only pays on role-file paths.
 
 2026-12-12 (Seyag): claim refreshed for the fleet CLAIM-STALE flag (assignee already seyag — the flag was the 24 h activity clock). Implemented and parked: the 0.3.322 bump + CHANGELOG sit committed at `07bbd26c` on `worktree-agent-task344` (PR #685 open; the #684 dependency strip already applied pre-push, its fold deferred to the next release carrier citing #684, lows recorded in the PR body + carried-lows file). blocked_on: seyag:TASK-406 (#687 merges first in the held chain #687→#685→#678), owner:"stamp pre-auth for the parked branches (one-word SYG_ALLOW_LOCAL_FULL_SUITE=1, or the ruling-aware guard knob DP TASK-761)" — the branch's pending push and its ready → review → merge chain park on those; the Sun 01:05 wake cron (759ee7bc) owns the merge-prep.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in two phases. Phase 1 (9cc47404, #599) put one `run.sh --event` entry per multi-hook event. Phase 2 (PR #685, merged 18e4ab9c on 2026-12-14) added the event bundle: `events.json` entries marked `"runner": "python"` for one event run in a single `python3 -I` process (`lib/event_bundle.py`), with a `SYG_EVENT_BUNDLE` opt-out, per-hook fork fallback, and fail-open member errors. Cohort 1 moved: cache-rm-redirect, force-push-guard, discard-guard, cwd-drift-guard, pr-parity-gate. Before/after (`bash tests/hook-overhead-bench.sh --runs 5`, one same-window pair, cba232bc vs 064fb025): Bash 0.350 → 0.327 s wall, 5.22 → 4.36 s CPU over 5 runs (-16%); Edit, Read and SendMessage flat within noise, as expected (no migrated members in their matcher sets). Remaining cohorts 2–3 (about 22 python-hosted Bash hooks) are filed as TASK-438. Review lows ride the carried-lows file (#685 rows).
+<!-- SECTION:FINAL_SUMMARY:END -->
