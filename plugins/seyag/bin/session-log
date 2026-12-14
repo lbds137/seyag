@@ -51,14 +51,16 @@ grep:     Python re over decoded text. Roles: user = owner turns and mid-turn qu
           Sources, merged into one time-sorted list (--max caps the total): local transcripts and
           the archive (project and id as in list); the prompt history (role "history"; project from
           the entry's project path, id = its session; searched only for --role user or all; a
-          pasted-content body is searched too; $SYG_SESSION_LOG_HISTORY overrides the file, the value
-          off or --no-history excludes it; a history hit is dropped only when this query's transcript
-          hits include one from the same session within 2 s of it); and the mined-corpus dirs, read
-          line by line as plain text for every --role (role "corpus"; project = the root label,
-          mined-corpus or <project>/mined-corpus; id = <path in root>:<line>; time = the file's
-          mtime; files with a NUL byte in their first 8 KB are skipped; JSON in a corpus file is NOT
-          decoded; $SYG_SESSION_LOG_CORPUS is a colon-separated list of glob entries replacing the
-          default roots, off or --no-corpus excludes it); and Antigravity (agy) transcripts under
+          pasted-content body is searched too, emitting at most one hit per entry (preferring display
+          over pastedContents); $SYG_SESSION_LOG_HISTORY overrides the file (~ expanded), the value
+          off or --no-history excludes it; a history hit is dropped only when this query's
+          transcript hits include a user-role hit from the same session within 2 s of it); and the
+          mined-corpus dirs, read line by line as plain text for every --role (role "corpus";
+          project = the root label, mined-corpus or <project>/mined-corpus; id = <path in
+          root>:<line>; time = the file's mtime; files with a NUL byte in their first 8 KB are
+          skipped; JSON in a corpus file is NOT decoded; $SYG_SESSION_LOG_CORPUS is a
+          colon-separated list of glob entries (~ expanded) replacing the default roots, off or
+          --no-corpus excludes it); and Antigravity (agy) transcripts under
           $SYG_AGY_BRAIN_DIR (default ${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/brain;
           off or --no-agy excludes it; skipped when CLAUDE_PROJECTS_DIR is set without
           SYG_AGY_BRAIN_DIR; $SYG_AGY_SUMMARIES_DB overrides the optional SQLite workspace map).
@@ -96,8 +98,8 @@ stats:    reads local transcripts only (--no-archive is accepted and has no effe
           sudo, nice, or xargs).
           --by slug|session splits each driver by project or session. Error text is never printed.
 asks:     owner-directed asks (auq, bang, deny, proseask) across local transcripts and the archive.
-          --no-text omits the text column (project name and 8-char session id remain, privacy becomes
-          structural). Categories: prod-deploy, worktree-removal, scratch-delete, force-push,
+          --no-text blanks the text column (null in --json); project and short session id remain,
+          privacy becomes structural. Categories: prod-deploy, worktree-removal, scratch-delete, force-push,
           hook-block (a filterable deny category for hook blocks), and other. Clockless archive
           asks or answers (_created_at without a real timestamp) are marked unmeasured and emit an
           empty expired column (null in --json) instead of counting as unanswered or expired.
@@ -831,30 +833,16 @@ def _history_hits(e, n, q, rx, info, res):
         text = clean(text, q["raw"])
         if m := rx.search(text):
             res["hits"].append((ts, project(slug), id8(sid), "history", snippet(text, m), None, sid, n))
+            break
 
 
-def scan_file(task):
-    """Scan one file for a grep query; returns hits (never lines) and counters. Kinds: local and
-    archive (JSON transcripts), agy (Antigravity JSON transcripts), history (JSON lines), corpus
-    (plain text)."""
-    kind, path, q, info = task
-    res = {"hits": [], "bridge": None, "scanned": False, "bad": 0, "read": 0, "decoded": 0, "err": None}
-    try:
-        with open(path, "rb") as fh:
-            data = fh.read()
-    except OSError as err:
-        res["err"] = err.strerror or str(err)
-        return res
-    if kind == "corpus" and b"\0" in data[:8192]:
-        return res
-    res["read"] = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
-    pre = q["prefilter"] and bool(q["chunks"])
-    if pre and not file_candidate(data, q):
-        return res
-    res["scanned"] = True
-    rx = re.compile(q["pattern"], q["flags"])
-    json_kind = kind in ("local", "archive")
-    for n, raw_line in enumerate(io.BytesIO(data), 1):
+SCAN_CHUNK_BYTES = 262144  # 256 KB line-aligned streaming chunks (caps per-worker RAM)
+POOL_BATCH_MAX_FILES = 16
+POOL_BATCH_MAX_BYTES = 262144
+
+
+def _scan_part_lines(part, line_no, kind, q, info, pre, json_kind, rx, res):
+    for n, raw_line in enumerate(io.BytesIO(part), line_no):
         if not raw_line.strip() or (pre and not line_candidate(raw_line, q, json_kind)):
             continue
         line = raw_line.decode("utf-8", errors="replace")
@@ -900,6 +888,82 @@ def scan_file(task):
             text = clean(text, q["raw"])
             if m := rx.search(text):
                 res["hits"].append((ts, info["proj"], info["tid"], role, snippet(text, m), e.get("uuid"), info["stem"], None))
+    return line_no + part.count(b"\n") + (0 if part.endswith(b"\n") else 1)
+
+
+def scan_file(task):
+    """Scan one file for a grep query; returns hits (never lines) and counters. Kinds: local and
+    archive (JSON transcripts), agy (Antigravity JSON transcripts), history (JSON lines), corpus
+    (plain text)."""
+    kind, path, q, info = task
+    res = {"hits": [], "bridge": None, "scanned": False, "bad": 0, "read": 0, "decoded": 0, "err": None}
+    pre = q["prefilter"] and bool(q["chunks"])
+    json_kind = kind in ("local", "archive")
+    line_no = 1
+    rx = None
+    bridge_pending = []
+
+    def _flush_bridges():
+        nonlocal bridge_pending
+        for raw_line in bridge_pending:
+            line = raw_line.decode("utf-8", errors="replace")
+            if not TYPE_RE.search(line) and '"type":' in line:
+                continue
+            res["decoded"] += 1
+            try:
+                e = json.loads(line)
+            except ValueError:
+                res["bad"] += 1
+                continue
+            if isinstance(e, dict) and e.get("type") == "bridge-session":
+                res["bridge"] = res["bridge"] or e.get("bridgeSessionId")
+        bridge_pending = []
+
+    def _handle_part(part):
+        nonlocal line_no, rx
+        part_lines = part.count(b"\n") + (0 if part.endswith(b"\n") else 1)
+        res["read"] += part_lines
+        if pre and not file_candidate(part, q):
+            if kind == "local" and res["bridge"] is None and b"bridge-session" in part and BRIDGE_RE.search(part):
+                for raw_line in io.BytesIO(part):
+                    if b"bridge-session" in raw_line and BRIDGE_RE.search(raw_line):
+                        bridge_pending.append(raw_line)
+            line_no += part_lines
+            return
+        if not res["scanned"]:
+            res["scanned"] = True
+            rx = re.compile(q["pattern"], q["flags"])
+            if bridge_pending:
+                _flush_bridges()
+        line_no = _scan_part_lines(part, line_no, kind, q, info, pre, json_kind, rx, res)
+
+    try:
+        with open(path, "rb") as fh:
+            first = fh.read(SCAN_CHUNK_BYTES)
+            if kind == "corpus" and b"\0" in first[:8192]:
+                return res
+            if not first:
+                if not pre:
+                    res["scanned"] = True
+                return res
+            carry = b""
+            blk = first
+            while blk:
+                buf = carry + blk
+                nl = buf.rfind(b"\n")
+                if nl >= 0:
+                    _handle_part(buf[: nl + 1])
+                    carry = buf[nl + 1 :]
+                else:
+                    carry = buf
+                blk = fh.read(SCAN_CHUNK_BYTES)
+            if carry:
+                _handle_part(carry)
+    except OSError as err:
+        res["err"] = err.strerror or str(err)
+        return res
+    if res["scanned"] and bridge_pending:
+        _flush_bridges()
     return res
 
 
@@ -911,7 +975,7 @@ def _pool_min_bytes():
 
 
 # Total input bytes below which run_scan stays in-process (a fork pool costs about 0.15 s to start),
-# and the worker cap (each worker holds a whole file plus its lowercased copy).
+# and the worker cap (each worker streams SCAN_CHUNK_BYTES chunks rather than holding whole files).
 POOL_MIN_BYTES = _pool_min_bytes()
 POOL_MAX_WORKERS = 4
 
@@ -925,24 +989,45 @@ def _scan_outcome(t):
         return False, e
 
 
+def _scan_batch(batch):
+    return [_scan_outcome(t) for t in batch]
+
+
+def _pool_batches(tasks, sizes, workers):
+    max_files = max(1, min(POOL_BATCH_MAX_FILES, len(tasks) // (workers * 2)))
+    batches, cur, cur_b = [], [], 0
+    for t, sz in zip(tasks, sizes):
+        if cur and (len(cur) >= max_files or cur_b + sz > POOL_BATCH_MAX_BYTES):
+            batches.append(cur)
+            cur, cur_b = [], 0
+        cur.append(t)
+        cur_b += sz
+    if cur:
+        batches.append(cur)
+    return batches
+
+
 def run_scan(tasks):
     """scan_file over every task, in task order. Inputs under POOL_MIN_BYTES in total, or a pool that
     cannot be made or breaks, run in-process; an error raised by scan_file always propagates."""
-    total = 0
+    total, sizes = 0, []
     for t in tasks:
         try:
-            total += os.path.getsize(t[1])
+            sz = os.path.getsize(t[1])
         except OSError:
-            pass
+            sz = 0
+        total += sz
+        sizes.append(sz)
     cpus = (getattr(os, "process_cpu_count", None) or os.cpu_count)() or 1
     workers = min(len(tasks), cpus, POOL_MAX_WORKERS)
     if total >= POOL_MIN_BYTES and workers > 1:
         import multiprocessing  # imported here: about 60 ms that an in-process scan never needs
         from concurrent.futures import ProcessPoolExecutor
         from concurrent.futures.process import BrokenProcessPool
+        batches = _pool_batches(tasks, sizes, workers)
         try:
             with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as ex:
-                outcomes = list(ex.map(_scan_outcome, tasks))
+                outcomes = [o for batch_out in ex.map(_scan_batch, batches) for o in batch_out]
         except (OSError, ValueError, BrokenProcessPool):
             pass  # the pool could not be made or broke: scan in-process below
         else:
@@ -964,7 +1049,7 @@ def history_file(a):
     knob = os.environ.get("SYG_SESSION_LOG_HISTORY") or ""
     if a.no_history or a.app or a.role not in ("user", "all") or knob == "off":
         return None, False
-    path = Path(knob) if knob else config_dir() / "history.jsonl"
+    path = Path(knob).expanduser() if knob else config_dir() / "history.jsonl"
     return path, path.is_file()
 
 
@@ -976,7 +1061,9 @@ def corpus_roots(a):
     found = []
     if knob:
         for entry in knob.split(":"):
-            for p in sorted(glob.glob(entry)):
+            if not entry:
+                continue
+            for p in sorted(glob.glob(os.path.expanduser(entry))):
                 found.append((p, "/".join(Path(p).parts[-2:])))
     else:
         found.append((str(config_dir() / "mined-corpus"), "mined-corpus"))
@@ -996,7 +1083,12 @@ def corpus_files(root):
     for dirpath, _dirs, names in os.walk(root, followlinks=False):
         for name in names:
             full = os.path.join(dirpath, name)
-            if stat.S_ISREG(os.lstat(full).st_mode):
+            try:
+                st = os.lstat(full)
+            except OSError as err:
+                warn(f"cannot stat {full}: {err.strerror or err}")
+                continue
+            if stat.S_ISREG(st.st_mode):
                 rels.append(os.path.relpath(full, root))
     return sorted(rels, key=lambda r: r.split(os.sep))
 
@@ -1228,7 +1320,12 @@ def grep_tasks(a, q, since, until):
             continue
         for rel in corpus_files(root):
             full = os.path.join(root, rel)
-            ts = datetime.fromtimestamp(os.stat(full).st_mtime, UTC)
+            try:
+                st = os.stat(full)
+            except OSError as err:
+                warn(f"cannot stat {full}: {err.strerror or err}")
+                continue
+            ts = datetime.fromtimestamp(st.st_mtime, UTC)
             if since <= ts < until:
                 tasks.append(("corpus", full, q, {"proj": label, "rel": rel, "ts": ts}))
     agy = agy_sources(a, since)
@@ -1276,7 +1373,7 @@ def merge_grep(a, tasks, results):
             files_hit += 1
     near = {}
     for h in hits:
-        if h[6]:
+        if h[6] and h[3].startswith("user"):
             near.setdefault(h[6], []).append(h[0])
     kept = [h for h in hist if not any(abs((h[0] - t).total_seconds()) <= 2 for t in near.get(h[6], ()))]
     return hits + kept, files_hit, len({h[7] for h in kept}), corpus_hit, agy_hit, read, decoded
@@ -1944,8 +2041,9 @@ def cmd_stats(a):
 
 ASK_KINDS = ("auq", "bang", "deny", "proseask")
 BANG = re.compile(r"(?m)^\s*`?!\s?[a-zA-Z~./][^`\n]{2,200}")
+HOOK_BLOCK_PAT = r"blocked by [^.\n]{0,40}hook"
 DENY = re.compile(
-    r"(Permission to use .*denied|\[Destructive|blocked by .*hook|The user doesn't want to proceed|user rejected|tool use was rejected|denied by the (auto-mode )?classifier)",
+    rf"(Permission to use .*denied|\[Destructive|{HOOK_BLOCK_PAT}|The user doesn't want to proceed|user rejected|tool use was rejected|denied by the (auto-mode )?classifier)",
     re.I,
 )
 # Retry noise, not an ask: only classifier/auto-mode availability wording (or the bare
@@ -1956,7 +2054,7 @@ DENY_AVAIL = re.compile(r"(classifier|auto-mode)[^.\n]{0,60}temporarily unavaila
 # "emergency") must not match, and past-tense forms ("removed", "merged") deliberately do
 # not either - proseask pins strict present-tense asks.
 PROSE = re.compile(r"\b(delete|remove|clean ?up|rm|force.?push|merge)\b[^?\n]{0,160}\?\s*$", re.I)
-HOOK_BLOCK_RE = re.compile(r"blocked by .*hook", re.I)
+HOOK_BLOCK_RE = re.compile(HOOK_BLOCK_PAT, re.I)
 ASK_CATEGORIES = {
     "prod-deploy": re.compile(r"railway|deploy|production|prod env|ship it|push to (prod|production)|redeploy", re.I),
     "worktree-removal": re.compile(r"worktree|safe-worktree-clean|branch (cleanup|sweep)|prune.*branch", re.I),

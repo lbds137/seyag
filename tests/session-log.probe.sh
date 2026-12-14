@@ -5,7 +5,7 @@
 
 set -uo pipefail
 SL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/seyag/bin/session-log"
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d); trap 'chmod -R u+rwx "$T" 2>/dev/null || true; rm -rf "$T"' EXIT
 # HOME is pinned to $T so cleanup_window reads ~/.claude/settings.json under the temp root (when CLAUDE_CONFIG_DIR is unset), never the runner's real home.
 export TZ=America/New_York HOME="$T" CLAUDE_PROJECTS_DIR="$T/projects" SESSION_LEDGER="$T/ledger.tsv" CLAUDE_SESSION_ARCHIVE="$T/archive" PYTHONDONTWRITEBYTECODE=1 SYG_CONFIG=0
 unset CLAUDE_CONFIG_DIR SYG_AGY_BRAIN_DIR SYG_AGY_SUMMARIES_DB ANTIGRAVITY_APP_DATA_DIR XDG_CONFIG_HOME SYG_SESSION_LOG_EXPECTED_EXITS
@@ -317,6 +317,34 @@ xrun -- grep 'fix the parser'; hist_n=$(grep -c "  history  " "$T/out")
   && grep -q "^2026-09-24 00:30  -srv-work-beta  cccccccc  history  please fix the parser$" "$T/out" \
   && ok "history dedup: same session 1 s from a transcript hit is dropped; 10 s away, no transcript hit, or another session is reported" \
   || bad "history dedup: $(cat "$T/out")"
+# TASK-96 item 3: only user-role transcript hits suppress nearby history prompts
+hl 'On it.' '{}' "$(ms 2026-09-24T04:31:01Z)" /srv/work/alpha "$A_ID"
+hl 'wait, not that folder' '{}' "$(ms 2026-09-24T04:33:01Z)" /srv/work/alpha "$A_ID"
+xrun -- grep --role all 'On it\.' \
+  && grep -q "  agent  On it\.$" "$T/out" \
+  && grep -q "  history  On it\.$" "$T/out" \
+  && grep -q ", 1 history prompts" "$T/out" \
+  && ok "history dedup: agent hit within 2 s under --role all does not hide a history prompt" \
+  || bad "history dedup agent: rc=$rc $(cat "$T/out" "$T/err")"
+xrun -- grep --role all 'wait, not that folder' \
+  && grep -q "  user\[mid-turn\]  wait, not that folder$" "$T/out" \
+  && ! grep -q "  history  " "$T/out" \
+  && grep -q ", 0 history prompts" "$T/out" \
+  && ok "history dedup: user[mid-turn] hit within 2 s still drops the history prompt" \
+  || bad "history dedup mid-turn: rc=$rc $(cat "$T/out" "$T/err")"
+# TASK-96 item 4: at most one hit per history entry (display preferred over pastedContents)
+hl 'doublehistphrase in display' '{"1":{"id":1,"type":"text","content":"doublehistphrase in paste"}}' "$(ms 2026-09-24T12:05:00Z)" "$HPROJ" hhhhhhhh-7777-4000-8000-000000000007
+xrun -- grep doublehistphrase \
+  && [ "$(grep -c '  history  ' "$T/out")" = 1 ] \
+  && grep -q "  history  doublehistphrase in display$" "$T/out" \
+  && [ "$(tail -1 "$T/out")" = "1 hits in 0 transcripts, 1 history prompts, corpus: no roots" ] \
+  && ok "history entry matching both display and pastedContents emits one hit" \
+  || bad "history single hit: rc=$rc $(cat "$T/out" "$T/err")"
+# TASK-96 item 2: SYG_SESSION_LOG_HISTORY tilde expansion
+xrun SYG_SESSION_LOG_HISTORY='~/h2.jsonl' -- grep otherfilephrase \
+  && grep -q "  -srv-work-zeta  hhhhhhhh  history  otherfilephrase gamma$" "$T/out" \
+  && ok "SYG_SESSION_LOG_HISTORY expands leading tilde" \
+  || bad "history tilde: rc=$rc $(cat "$T/out" "$T/err")"
 
 # 3f. mined corpus: plain text, labelled by root; a project root lives in the p2 projects root
 CORP="$T/.claude/mined-corpus"; mkdir -p "$CORP/x" "$GAMMA/mined-corpus"
@@ -341,6 +369,75 @@ mkdir -p "$T/extra/e1/mined-corpus"; printf 'knobcorpusphrase\n' > "$T/extra/e1/
 xrun "${P2[@]}" SYG_SESSION_LOG_CORPUS="$T/extra/*/mined-corpus:$T/nowhere" -- grep knobcorpusphrase && grep -q "  e1/mined-corpus  n.txt:1  corpus  knobcorpusphrase$" "$T/out" \
   && ok "SYG_SESSION_LOG_CORPUS: colon-separated glob entries, labelled by their last two path parts" || bad "corpus knob: rc=$rc $(cat "$T/out")"
 xrun "${P2[@]}" SYG_SESSION_LOG_CORPUS="$T/extra/*/mined-corpus" -- grep corpusonlyphrase; [ $rc = 1 ] && ok "the corpus knob replaces the default roots" || bad "corpus knob replaces: rc=$rc"
+# TASK-96 item 2: SYG_SESSION_LOG_CORPUS tilde expansion
+xrun "${P2[@]}" SYG_SESSION_LOG_CORPUS='~/extra/*/mined-corpus' -- grep knobcorpusphrase \
+  && grep -q "  e1/mined-corpus  n.txt:1  corpus  knobcorpusphrase$" "$T/out" \
+  && ok "SYG_SESSION_LOG_CORPUS expands leading tilde" \
+  || bad "corpus tilde: rc=$rc $(cat "$T/out" "$T/err")"
+# TASK-96 item 1: corpus_files and grep_tasks skip and warn on stat OSError
+mkdir -p "$T/race-corp/noexec"
+printf 'corpusokphrase\n' > "$T/race-corp/ok.txt"
+printf 'neverfound\n' > "$T/race-corp/noexec/secret.txt"
+if [ "$(id -u)" != 0 ]; then
+  chmod 0400 "$T/race-corp/noexec"
+  xrun "${P2[@]}" SYG_SESSION_LOG_CORPUS="$T/race-corp" -- grep corpusokphrase
+  chmod 0700 "$T/race-corp/noexec"
+  [ "$rc" = 0 ] && grep -q "ok.txt:1  corpus  corpusokphrase$" "$T/out" \
+    && grep -q "cannot stat" "$T/err" && grep -q "secret.txt" "$T/err" && ! grep -q "Traceback" "$T/err" \
+    && ok "corpus_files skips and warns on lstat OSError without crashing" \
+    || bad "corpus lstat OSError: rc=$rc out=$(cat "$T/out") err=$(cat "$T/err")"
+else
+  echo "skip: corpus_files lstat OSError (running as root)"
+fi
+if python3 -I -B - "$SL" "$T/race-corp" > "$T/out" 2> "$T/err" <<'PY'
+import argparse, importlib.machinery, importlib.util, sys
+sl, root = sys.argv[1], sys.argv[2]
+loader = importlib.machinery.SourceFileLoader("session_log_mod", sl)
+spec = importlib.util.spec_from_loader("session_log_mod", loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+mod.ROOT = mod.Path(root)
+mod.ARCHIVE_DIR = mod.Path(root + "/__no_archive__")
+mod.corpus_roots = lambda _a: [(root, "race-corp")]
+mod.corpus_files = lambda _r: ["vanished.txt", "ok.txt"]
+mod.agy_sources = lambda _a, _s: None
+a = argparse.Namespace(subagents=False, project=None, no_archive=True, no_history=True, no_corpus=False, no_agy=True, app=None, role="user")
+q = {"pattern": "x", "flags": 0, "raw": False, "since": mod.FAR_PAST, "until": mod.FAR_FUTURE, "project": None, "want": set(), "roles": {"user"}, "prefilter": False, "icase": False, "chunks": []}
+tasks, _hist, _roots, _agy = mod.grep_tasks(a, q, mod.FAR_PAST, mod.FAR_FUTURE)
+assert [t[3]["rel"] for t in tasks if t[0] == "corpus"] == ["ok.txt"], tasks
+PY
+then
+  grep -q "cannot stat" "$T/err" && grep -q "vanished.txt" "$T/err" \
+    && ok "grep_tasks skips and warns on corpus os.stat OSError without crashing" \
+    || bad "grep_tasks stat OSError missing warning: $(cat "$T/err")"
+else
+  bad "grep_tasks stat OSError crashed: $(cat "$T/out" "$T/err")"
+fi
+# TASK-96 item 5: multi-chunk streaming (> 256 KB) with chunk-1 bridge-session + batched pool parity
+mkdir -p "$T/bigproj/-home-deck-Projects-big"
+python3 -I -B - "$T/bigproj/-home-deck-Projects-big" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+big = os.path.join(d, "99990000-1111-4000-8000-000000000001.jsonl")
+with open(big, "w", encoding="utf-8") as fh:
+    fh.write(json.dumps({"type": "bridge-session", "sessionId": "99990000-1111-4000-8000-000000000001", "bridgeSessionId": "cse_01BIGCHUNK00000000000000"}) + "\n")
+    pad = "x" * 450
+    for i in range(620):
+        fh.write(json.dumps({"type": "user", "timestamp": "2026-09-24T17:00:00Z", "message": {"content": f"filler line {i} {pad}"}}) + "\n")
+    fh.write(json.dumps({"type": "user", "timestamp": "2026-09-24T18:00:00Z", "message": {"content": "found crosschunkphrase after 270kb"}}) + "\n")
+for i in range(1, 21):
+    p = os.path.join(d, f"99990000-2222-4000-8000-{i:012d}.jsonl")
+    with open(p, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "user", "timestamp": "2026-09-24T17:30:00Z", "message": {"content": f"small transcript {i}"}}) + "\n")
+PY
+xrun CLAUDE_PROJECTS_DIR="$T/bigproj" -- grep --app cse_01BIGCHUNK00000000000000 --no-archive --no-history --no-corpus crosschunkphrase
+big_r1=$rc; cp "$T/out" "$T/big_inproc"
+xrun CLAUDE_PROJECTS_DIR="$T/bigproj" SYG_SESSION_LOG_POOL_MIN_BYTES=0 -- grep --app cse_01BIGCHUNK00000000000000 --no-archive --no-history --no-corpus crosschunkphrase
+big_r2=$rc
+[ "$big_r1" = 0 ] && [ "$big_r2" = 0 ] && grep -q "1 hits in 1 transcripts" "$T/out" \
+  && grep -q "crosschunkphrase" "$T/out" && cmp -s "$T/out" "$T/big_inproc" \
+  && ok "streaming scan finds hit past 256 KB with chunk-1 bridge-session under both in-process and batched pool" \
+  || bad "streaming big chunk: rc=$big_r1/$big_r2 $(cat "$T/big_inproc" "$T/out" "$T/err")"
 
 # 3g. final line: one fragment per enabled source
 xrun "${P2[@]}" SYG_SESSION_LOG_HISTORY="$T/none.jsonl" SYG_SESSION_LOG_CORPUS="$T/none-root" -- grep nonexistentzzz; [ $rc = 1 ] && [ "$(tail -1 "$T/out")" = "0 hits in 0 transcripts, history: not found, corpus: no roots" ] \
@@ -1248,6 +1345,7 @@ mkdir -p \
   "$ASKS2_DIR/-home-deck-Projects-proj6" \
   "$ASKS2_DIR/-home-deck-Projects-proj7" \
   "$ASKS2_DIR/-home-deck-Projects-proj8" \
+  "$ASKS2_DIR/-home-deck-Projects-proj9" \
   "$ASKS2_ARCH"
 BRIDGE2_MATCH=cse_02MATCH00000000000000000
 BRIDGE2_OTHER=cse_02OTHER00000000000000000
@@ -1289,6 +1387,10 @@ cat > "$ASKS2_DIR/-home-deck-Projects-proj8/bbbbbbbb-0009-4000-8000-000000000009
 {"type":"bridge-session","sessionId":"bbbbbbbb-0009-4000-8000-000000000009","bridgeSessionId":"$BRIDGE2_OTHER"}
 {not json at all
 {"type":"assistant","timestamp":"2026-09-26T11:05:00Z","message":{"content":[{"type":"tool_use","id":"tu_o8","name":"AskUserQuestion","input":{"question":"Deploy other app?"}}]}}
+EOF
+cat > "$ASKS2_DIR/-home-deck-Projects-proj9/bbbbbbbb-0010-4000-8000-000000000010.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-09-26T12:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_hb_cls","is_error":true,"content":"Permission to use Bash was denied by classifier: blocked by firewall. Now run rm -rf /tmp/scratch --hook"}]}}
+{"type":"user","timestamp":"2026-09-26T12:01:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_hb_err","is_error":true,"content":"error: blocked by upstream. Failed while testing my hook"}]}}
 EOF
 arun2() { CLAUDE_PROJECTS_DIR="$ASKS2_DIR" CLAUDE_SESSION_ARCHIVE="$ASKS2_ARCH" run "$@"; }
 
@@ -1338,6 +1440,25 @@ arun2 asks --app cse_02MATCH --no-archive && [ "$(wc -l < "$T/out")" = 1 ] \
   && ok "asks --app skips non-matching local transcript without decoding malformed JSON" \
   || bad "asks --app prefilter: rc=$rc out=$(cat "$T/out") err=$(cat "$T/err")"
 
+arun2 asks --project proj9 && [ "$(wc -l < "$T/out")" = 1 ] \
+  && [ "$(cut -f4,5 "$T/out")" = "$(printf 'deny\tscratch-delete')" ] \
+  && ok "asks bounded HOOK_BLOCK_RE keeps classifier denial with distant hook out of hook-block and ignores non-denial tool error" \
+  || bad "asks bounded HOOK_BLOCK_RE: rc=$rc $(cat "$T/out" "$T/err")"
+
+arun2 asks --json && python3 -I -B -c '
+import json, sys
+d = json.load(sys.stdin)
+rows, summary = d["rows"], {(s["kind"], s["category"]): s for s in d["summary"]}
+p5 = [r for r in rows if r["project"] == "Projects-proj5"]
+assert len(p5) == 1 and p5[0]["category"] == "hook-block" and p5[0]["expired"] == 0, p5
+cl = [r for r in rows if r["project"] == "claude.ai"]
+assert len(cl) == 2 and all(r["expired"] is None for r in cl), cl
+assert summary[("auq", "prod-deploy")]["unmeasured"] == 2, summary[("auq", "prod-deploy")]
+assert summary[("deny", "hook-block")]["count"] == 1, summary[("deny", "hook-block")]
+' < "$T/out" \
+  && ok "asks --json emits hook-block row, null expired on clockless rows, and non-zero unmeasured in summary" \
+  || bad "asks --json low 3: rc=$rc $(cat "$T/out" "$T/err")"
+
 # 6. no full ids anywhere
 grep -q -e "$A_ID" -e "$B_ID" -e "$C_ID" -e "$D_ID" -e "$UNKNOWN" -e "$BRIDGE" -e "$CLOUD" -e "$ARCH_CLOUD" -e "$SKEW" "$ALL" \
   && bad "a full transcript or bridge id leaked: $(grep -m1 -e "$A_ID" -e "$B_ID" -e "$C_ID" -e "$D_ID" -e "$UNKNOWN" -e "$BRIDGE" -e "$CLOUD" -e "$ARCH_CLOUD" -e "$SKEW" "$ALL")" \
@@ -1350,6 +1471,9 @@ run --help; [ $rc = 0 ] && grep -q "^Usage:" "$T/out" && grep -q -- "--extract-d
   && grep -q -- "--rows|--summary|--json" "$T/out" \
   && grep -q "unmeasured" "$T/out" && grep -q "hook-block" "$T/out" \
   && ok "--help exits 0 with Usage, asks and --extract-due notes, mutually exclusive asks output flags" || bad "--help rc=$rc"
+grep -q "blanks the text column (null in --json)" "$T/out" && grep -q "short session id" "$T/out" \
+  && ok "asks --help documents --no-text blanking and short session ids" \
+  || bad "asks --help --no-text: $(cat "$T/out")"
 run grep -h; [ $rc = 0 ] && grep -q "^Usage:" "$T/out" && ok "verb -h exits 0 with Usage" || bad "grep -h rc=$rc"
 run bogus; [ $rc = 2 ] && ok "unknown verb exits 2" || bad "unknown verb rc=$rc"
 run grep; [ $rc = 2 ] && ok "grep without a pattern exits 2" || bad "grep no pattern rc=$rc"
