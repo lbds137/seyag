@@ -96,21 +96,27 @@
 #      own launchers there). `<gate> && echo ok; <launch>` and `<gate> || true;
 #      <launch>` block: the verdict guards only the list. Exempt: a `||` in
 #      the list followed by `exit`/`return` (`<gate> || exit 1; <launch>`),
-#      or the launch right after a `&&` inside the list (`<gate> && <launch>`;
-#      a launch after `||` runs on a STOP and blocks); a status read between
-#      the gate and the launch: `rc=$?`, or `$?` inside `[ ]`, `[[ ]]`,
-#      `test` or `(( ))` (`<gate>; rc=$?; [ $rc -eq 0 ] && <launch>`), while
-#      `echo $?` only prints it; after a PIPED gate `$?` is the filter's, so
-#      only PIPESTATUS counts; a `then`/`do` body between them; `set -e`
-#      (`-o errexit`) before a gate that is the WHOLE list (errexit does not
-#      fire inside `&&`/`||`), unpiped, or piped with `set -o pipefail` too
-#      (set text read as for pipefail above, same gap).
+#      or a launch right after a `&&` inside the list (`<gate> && <launch>`;
+#      a launch after `||` runs on a STOP and blocks; a launch AFTER the
+#      list is still checked); a status read between the gate and the launch:
+#      `rc=$?`, or `$?` inside `[ ]`, `[[ ]]`, `test` or `(( ))`
+#      (`<gate>; rc=$?; [ $rc -eq 0 ] && <launch>`), while `echo $?` only
+#      prints it; after a PIPED gate `$?` is the filter's, so only PIPESTATUS
+#      counts; `set -e` (`-o errexit`) before a gate that is the WHOLE list
+#      and not `!`-negated (errexit does not fire inside `&&`/`||`),
+#      unpiped, or piped with `set -o pipefail` too (set text read as for
+#      pipefail above, same gap). A segment's leading `!` and `if`/`elif`/
+#      `while`/`until`/`then`/`do` are stripped before it is read, so a
+#      launch in a loop body counts and `if [ $? -ne 0 ]` is a test.
 #      Known gaps: a launch inside a substitution; textual errexit/pipefail
 #      (a later `set +e` is not followed); a launch word not listed; a later
 #      re-run of the gate (`gate; gate && launch`) still blocks (over-block);
 #      a quoted `"$?"` collapses to the quote placeholder, so
 #      `[ "$?" -eq 0 ]` reads as no status read (an over-block: write it
-#      unquoted).
+#      unquoted); a capture with no later test of it (`rc=$?; <launch>`)
+#      counts as honouring; a gate or launch behind `sudo`/`env`/`time`
+#      is not recognised; a heredoc-fed gate followed by a newline launch
+#      has no segment boundary (the heredoc rejoin glues them).
 #
 # Background: the seyag rules (rules/core.md § Lossy steps are for known
 # output shapes) name grep/head/tail/sed pipes as the lossy steps that turn a
@@ -989,8 +995,15 @@ STATUS_CAPTURE = re.compile(
 STATUS_PIPESTATUS = re.compile(r"PIPESTATUS")
 # A segment led by `exit` or `return`: what a `|| exit 1` guard runs.
 EXIT_LEAD = re.compile(r"^\s*(?:exit|return)(?![-\w])")
-# A segment led by `then`/`do`: the body of a guarded block.
-BODY_LEAD = re.compile(r"(?i)^\s*(?:then|do)(?![-\w])")
+# Keywords (and a `!`) that lead a segment but are not its command: the
+# condition or body of an `if`/`while`/`for` block. Stripped before a segment
+# is read for a launch or a status test.
+BLOCK_LEAD = re.compile(r"(?i)^\s*(?:!\s*)?(?:(?:if|elif|while|until|then|do)(?![-\w])\s*)*")
+
+
+def _block_body(segment):
+    """The segment without its leading `!` and block keywords."""
+    return segment[BLOCK_LEAD.match(segment).end() :]
 
 
 def _reads_status(segment, piped):
@@ -1060,18 +1073,23 @@ def gate_discard_block(text):
             continue
         # errexit does not fire on a failure inside an and-or list (bar its
         # last command), so it covers only a gate that is the whole list.
-        if end == i and ERREXIT_SET.search(prior) and (not piped or PIPEFAIL_SET.search(prior)):
+        # A `!`-negated gate flips the status errexit sees: no exemption.
+        negated = segment.lstrip().startswith("!")
+        errexit_on = ERREXIT_SET.search(prior) and (not piped or PIPEFAIL_SET.search(prior))
+        if end == i and not negated and errexit_on:
             continue
         # The list honours the verdict when a `||` is followed by `exit` or
-        # `return`, or when a launch right after a `&&` (or a status read)
-        # sits inside it; a launch after `||` runs exactly on a STOP.
+        # `return`, or when a status read sits inside it. A launch right
+        # after a `&&` inside it is guarded too, but launches AFTER the list
+        # are still scanned; a launch after `||` runs exactly on a STOP.
         honoured = False
         for k in range(i, end + 1):
             if k > i:
-                is_launch = _launch_start(segs[k][0]) is not None
+                body = _block_body(segs[k][0])
+                is_launch = _launch_start(body) is not None
                 if is_launch and segs[k - 1][1] == "||":
                     return True
-                if is_launch or _reads_status(segs[k][0], piped):
+                if not is_launch and _reads_status(body, piped):
                     honoured = True
                     break
             if segs[k][1] == "||" and EXIT_LEAD.match(segs[k + 1][0]):
@@ -1080,9 +1098,7 @@ def gate_discard_block(text):
         if honoured:
             continue
         for j in range(end + 1, len(segs)):
-            later = segs[j][0]
-            if BODY_LEAD.match(later):
-                break
+            later = _block_body(segs[j][0])
             start = _launch_start(later)
             if start is not None:
                 if not _reads_status(later[:start], piped):
@@ -1260,6 +1276,7 @@ Safe shapes:
   - Chain on the verdict:   <gate> && <launch>
   - Stop on a STOP:         <gate> || exit 1; <launch>
   - Capture and test it:    <gate>; rc=$?; [ $rc -eq 0 ] && <launch>
+      piped: <gate> | tail -1; [ ${PIPESTATUS[0]} -eq 0 ] && <launch>
   - Or run `set -e;` first (plus `set -o pipefail;` when the gate is
     piped) in the same command.
 
