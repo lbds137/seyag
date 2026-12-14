@@ -541,4 +541,12 @@ out=$( (cd "$FIX_CFG/sub" && env -u CLAUDE_PROJECT_DIR PATH="$FAKE_BIN:$PATH" ba
   && ok "backlog config root: derived CLAUDE_PROJECT_DIR exports to Python backlog check" \
   || bad "backlog config root (rc=$rc out=$out)"
 
+# 19. --help: exits 0, mentions `run `git pull` first`, omits `# END-OF-HELP`.
+out=$(run --help 2>&1); rc=$?
+if [ "$rc" = 0 ] && grep -qF 'run `git pull` first' <<<"$out" && ! grep -qF '# END-OF-HELP' <<<"$out"; then
+  ok "help: --help exits 0, mentions run git pull first, omits END-OF-HELP"
+else
+  bad "help (rc=$rc out=$out)"
+fi
+
 exit $fail
