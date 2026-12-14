@@ -77,6 +77,10 @@ _FORBIDDEN_VARS = frozenset(
         "BASH_REMATCH", "DIRSTACK", "PIPESTATUS",
         "UID", "EUID", "PPID", "BASH_VERSINFO", "BASH_VERSION", "HOSTTYPE",
         "OSTYPE", "MACHTYPE", "FUNCNAME", "GROUPS",
+        # Builtins write these without the name in argv (getopts, read, mapfile,
+        # coproc, hash -p, alias, checkwinsize), so argv-based poisoning misses them.
+        "OPTARG", "OPTIND", "OPTERR", "REPLY", "MAPFILE", "COPROC",
+        "BASH_CMDS", "BASH_ALIASES", "COLUMNS", "LINES",
     }
 )
 _VAR_DISABLE_CMDS = frozenset(
@@ -338,6 +342,9 @@ def _prescan_plain(lists):
                                 vars_disabled = True
                     if base in _VAR_MUTATORS:
                         for a in argv[1:]:
+                            if base == "let":
+                                poisoned.update(re.findall(_IDENT, a))
+                                continue
                             m = _IDENT_PREFIX.match(a)
                             if m:
                                 poisoned.add(m.group(1))

@@ -463,6 +463,15 @@ run 2 "SECONDS=$SROOT/$SID/gx/a; rm -rf \"\$SECONDS\"" "" $SID
 run 2 "_=$SROOT/$SID/gx/a; rm -rf \"\$_\"" "" $SID
 run 2 "D=$SROOT/$SID/gx/a; let D+=1; rm -rf \"\$D\"" "" $SID      # let mutates arithmetic vars
 run 2 "D=$SROOT/$SID/gx/a; wait -p D 1; rm -rf \"\$D\"" "" $SID   # wait -p writes the pid into D
+# 12-14 #740 pins: builtins write these names without them in argv.
+run 2 "OPTARG=$SROOT/$SID/gx/a; getopts a: o -a $TMP/outside; rm -rf \"\$OPTARG\"" "" $SID
+run 2 "REPLY=$SROOT/$SID/gx/a; read; rm -rf \"\$REPLY\"" "" $SID
+run 2 "MAPFILE=$SROOT/$SID/gx/a; mapfile; rm -rf \"\$MAPFILE\"" "" $SID
+# let writes any identifier in its expression, whatever the operator.
+run 2 "D=$SROOT/$SID/gx/a; let D-=1; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; let D--; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; let ++D; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; let x=D--; rm -rf \"\$D\"" "" $SID
 # Existing mutator handling, previously unpinned shapes:
 run 2 "D=$SROOT/$SID/gx/a; export D=$TMP/outside; rm -rf \"\$D\"" "" $SID
 run 2 "D=$SROOT/$SID/gx/a; local D; rm -rf \"\$D\"" "" $SID
