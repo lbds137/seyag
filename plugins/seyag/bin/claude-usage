@@ -484,7 +484,9 @@ else
 fi
 vendor_host=$(printf '%s' "$base_url" \
     | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#^.*@##; s#:[0-9]*$##')
-vendor_host=${vendor_host,,}
+# Folded in the C locale: under tr_TR, ${x,,} turns I into a dotless i, and API.Z.AI would miss z.ai.
+fold_host() { local LC_ALL=C; vendor_host=${vendor_host,,}; }
+fold_host
 vendor_lane=unknown
 case "$vendor_host" in
     z.ai|*.z.ai)                       vendor_lane=zai ;;
@@ -685,6 +687,11 @@ if [ ! -s "$cache" ] && [ "${1:-}" != --all ] && [ "${1:-}" != --posture ]; then
     exit 2
 fi
 
+# The cache's mtime after the one refresh above (nothing writes the cache later), taken before the
+# parse so it matches the data read: log_reading and cache_clock share it; empty when the cache
+# can't be stat'ed.
+cache_mtime0=$(stat -c %Y "$cache" 2>/dev/null) || cache_mtime0=
+
 # resets_at looks like 2026-09-25T06:09:59.682848+00:00; fromdateiso8601 wants ...:59Z
 read -r five five_reset week week_reset no_five < <(jq -r '
     def epoch: (. // "") | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z")
@@ -696,9 +703,6 @@ read -r five five_reset week week_reset no_five < <(jq -r '
 scoped=$(jq -r '[ .limits[]? | select(.kind == "weekly_scoped" and .scope.model.display_name != null) | "\(.scope.model.display_name) \(.percent)%" ] | join(", ")' "$cache" 2>/dev/null)
 
 printf -v now '%(%s)T' -1
-# The cache's mtime after the one refresh above (nothing writes the cache later): log_reading and
-# cache_clock share it; empty when the cache can't be stat'ed.
-cache_mtime0=$(stat -c %Y "$cache" 2>/dev/null) || cache_mtime0=
 to_reset=$(( five_reset > now ? five_reset - now : 0 ))
 
 # Reading log for usage-sweep --points (2026-09-27): one JSON line per distinct reading, ts = when
