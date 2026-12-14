@@ -56,7 +56,7 @@
 #   rebased and --onto-base proofs compare diffs only: a reworded or re-authored commit passes and replaces the remote's message.
 #   squashed accepts a single-commit full fold of >= 2 remote commits (including non-fixup commits) with a byte-identical tip tree.
 #   manual: hints for conflicting autosquashes or rewritten-base `--onto` rebases pin `GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true`; hints for `squash!`/bodyless `amend!` pin `GIT_SEQUENCE_EDITOR=true` and leave `GIT_EDITOR` for the caller to supply.
-#   manual: hints on `ahead > 0` (non-diverged) push to the verified URL (`HEAD:refs/heads/<branch>`), publishing local-only commits so the follow-up `fixup-push` can verify against them; on an already-diverged branch, they end in a pinned-lease push to the verified URL (which skips step-13 re-checks of branch protection and child PRs).
+#   manual: hints on `ahead > 0` (non-diverged) push to the verified URL (`HEAD:refs/heads/<branch>`), publishing local-only commits so the follow-up `fixup-push` can verify against them; on an already-diverged branch, they end in a pinned-lease push to the verified URL (skipping step-13 re-checks of branch protection and child PRs, and on rewritten-base --onto conflicts also skipping any content proof because the moved base precludes git diff --quiet).
 #   manual: lines for `--resolved` (conflicting autosquash or rewritten-base `--onto`) contain a `; # ...` comment explaining the interactive conflict-resolution step: run only the command before `; #`, resolve conflicts and run `GIT_EDITOR=true git rebase --continue`, then run the command after `then:`.
 #   --resolved proves where the change can be, not what the resolution is: re-review the listed files in each rewritten commit.
 #   --resolved checks against the local merge-base; with --onto-base, files the base changed after the local merge-base are covered only by the onto-base patch-id proof.
@@ -219,9 +219,10 @@ collect_rewritten_base_tips() {
   done <<<"$indep"
 }
 
+# Exit codes: 0 = unique fork point printed, 1 = none found, 2 = ambiguous (criss-cross or incomparable candidates).
 find_rewritten_base_fork_point() {
   local target=$1 cur_mb=${2:-}
-  local cands=() fp tip mb_out mb_lines=() cand best=""
+  local cands=() fp tip mb_out mb_lines=() cand best="" non_b
 
   fp=$(git merge-base --fork-point "refs/remotes/origin/$base" "$target" 2>/dev/null || true)
   if [ -n "$fp" ]; then
@@ -233,7 +234,18 @@ find_rewritten_base_fork_point() {
     if [ -n "$mb_out" ]; then
       mapfile -t mb_lines <<<"$mb_out"
       if [ "${#mb_lines[@]}" -gt 1 ]; then
-        return 1
+        non_b=false
+        for cand in "${mb_lines[@]}"; do
+          [ -n "$cand" ] || continue
+          if ! git merge-base --is-ancestor "$cand" "$B" 2>/dev/null; then
+            non_b=true
+            break
+          fi
+        done
+        if $non_b; then
+          return 2
+        fi
+        continue
       fi
       if [ -n "${mb_lines[0]:-}" ]; then
         cands+=("${mb_lines[0]}")
@@ -261,7 +273,7 @@ find_rewritten_base_fork_point() {
     elif git merge-base --is-ancestor "$cand" "$best" 2>/dev/null; then
       :
     else
-      return 1
+      return 2
     fi
   done
 
@@ -504,8 +516,11 @@ range_base=""
 mb=""
 if git merge-base --is-ancestor "$R" "$OLD" 2>/dev/null; then
   mb=$(git merge-base "$OLD" "$B" 2>/dev/null || true)
-  fp=$(find_rewritten_base_fork_point "$OLD" "$mb" || true)
-  if [ -n "$fp" ]; then
+  fp=$(find_rewritten_base_fork_point "$OLD" "$mb"); fp_rc=$?
+  if [ "$fp_rc" -eq 2 ]; then
+    refuse "ambiguous rewritten-base fork point for $base"
+  fi
+  if [ "$fp_rc" -eq 0 ] && [ -n "$fp" ]; then
     base_rewritten=true
     range_base="$fp"
     if git merge-base --is-ancestor "$fp" "$R" 2>/dev/null; then
@@ -523,16 +538,22 @@ if git merge-base --is-ancestor "$R" "$OLD" 2>/dev/null; then
 else
   mbR=$(git merge-base "$R" "$B" 2>/dev/null || true)
   mb=$(git merge-base "$OLD" "$B" 2>/dev/null || true)
-  fpR=$(find_rewritten_base_fork_point "$R" "$mbR" || true)
-  fp=$(find_rewritten_base_fork_point "$OLD" "$mb" || true)
-  if [ -n "$fpR" ]; then
+  fpR=$(find_rewritten_base_fork_point "$R" "$mbR"); fpR_rc=$?
+  if [ "$fpR_rc" -eq 2 ]; then
+    refuse "ambiguous rewritten-base fork point for $base"
+  fi
+  fp=$(find_rewritten_base_fork_point "$OLD" "$mb"); fp_rc=$?
+  if [ "$fp_rc" -eq 2 ]; then
+    refuse "ambiguous rewritten-base fork point for $base"
+  fi
+  if [ "$fpR_rc" -eq 0 ] && [ -n "$fpR" ]; then
     rem_base="$fpR"
     rem_base_rewritten=true
   else
     [ -n "$mbR" ] || refuse "no merge-base with $base"
     rem_base="$mbR"
   fi
-  if [ -n "$fp" ]; then
+  if [ "$fp_rc" -eq 0 ] && [ -n "$fp" ]; then
     loc_base="$fp"
     base_rewritten=true
   else
@@ -752,6 +773,7 @@ else
     fi
   else
     if $rem_base_rewritten && ! $base_rewritten; then
+      # Orphan base rewrite leaves mbR empty; skip the base-ancestry check and rely on the patch-id/--resolved proofs below.
       if [ -n "$mbR" ] && ! git merge-base --is-ancestor "$mbR" "$loc_base" 2>/dev/null; then
         refuse "remote branch has commits not in local (local is not on a later base point than the remote)"
       fi

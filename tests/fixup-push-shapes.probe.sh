@@ -852,4 +852,204 @@ assert_pushed "s28c. C1 single-commit full fold with remote fixup!" "squashed" 0
 rem_tree=$(git -C "$ORIGIN" rev-parse "refs/heads/feat^{tree}")
 [ "$rem_tree" = "$old_tree" ] && ok "s28c. identical tree" || bad "s28c. tree mismatch"
 
+# s29. #731 review-low coverage.
+# s29a: criss-cross merge-base >1 non-B line -> refused ambiguous.
+reset_fixture
+M0=$(git -C "$CLONE" rev-parse origin/main)
+git -C "$CLONE" checkout -q --detach "$M0"
+printf 'x-s29a\n' > "$CLONE/x.txt"
+git -C "$CLONE" add x.txt
+git -C "$CLONE" commit -qm "X s29a"
+X=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" checkout -q --detach "$M0"
+printf 'y-s29a\n' > "$CLONE/y.txt"
+git -C "$CLONE" add y.txt
+git -C "$CLONE" commit -qm "Y s29a"
+Y=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" checkout -q -B main "$X"
+git -C "$CLONE" merge -q --no-edit "$Y"
+git -C "$CLONE" push -q origin main
+git -C "$CLONE" checkout -q -B feat "$Y"
+git -C "$CLONE" merge -q --no-edit "$X"
+printf 'feat1-s29a\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qam "first feat commit"
+git -C "$CLONE" push -q --force origin feat
+git -C "$CLONE" checkout -q --detach "$M0"
+printf 'm1p-s29a\n' > "$CLONE/m.txt"
+git -C "$CLONE" add m.txt
+git -C "$CLONE" commit -qm "base M1P s29a"
+M1P=$(git -C "$CLONE" rev-parse HEAD)
+push_rewritten_main "$M1P"
+git -C "$CLONE" checkout -q feat
+assert_refusal "s29a. criss-cross merge-base with rewritten tip" "ambiguous rewritten-base fork point for main" run_fp --onto-base
+
+# s29a2: negative control — criss-cross merge bases X, Y are BOTH ancestors of new B -> must NOT false-refuse.
+reset_fixture
+M0=$(git -C "$CLONE" rev-parse origin/main)
+git -C "$CLONE" checkout -q --detach "$M0"
+printf 'x-s29a2\n' > "$CLONE/x.txt"
+git -C "$CLONE" add x.txt
+git -C "$CLONE" commit -qm "X s29a2"
+X=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" checkout -q --detach "$M0"
+printf 'y-s29a2\n' > "$CLONE/y.txt"
+git -C "$CLONE" add y.txt
+git -C "$CLONE" commit -qm "Y s29a2"
+Y=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" checkout -q -B main "$X"
+git -C "$CLONE" merge -q --no-edit "$Y"
+git -C "$CLONE" push -q origin main
+git -C "$CLONE" checkout -q --detach "$Y"
+git -C "$CLONE" merge -q --no-edit "$X"
+M_new=$(git -C "$CLONE" rev-parse HEAD)
+push_rewritten_main "$M_new"
+git -C "$CLONE" fetch -q origin main
+git -C "$CLONE" checkout -q -B feat "$M_new"
+printf 'feat1-s29a2\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qam "first feat commit"
+printf 'feat1-s29a2-fix\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qam "fixup! first feat commit"
+git -C "$CLONE" push -q --force origin feat
+assert_pushed "s29a2. criss-cross merge bases all inside B do not false-refuse" "squash" 0
+
+# s29b: incomparable candidates from two independent rewritten base tips (ff call site).
+reset_fixture
+M0=$(git -C "$CLONE" rev-parse origin/main)
+git -C "$CLONE" checkout -q main
+printf 'm1a-s29b\n' > "$CLONE/m1a.txt"
+git -C "$CLONE" add m1a.txt
+git -C "$CLONE" commit -qm "base M1a s29b"
+M1a=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" push -q origin main
+git -C "$CLONE" checkout -q --detach "$M0"
+printf 'm1b-s29b\n' > "$CLONE/m1b.txt"
+git -C "$CLONE" add m1b.txt
+git -C "$CLONE" commit -qm "base M1b s29b"
+M1b=$(git -C "$CLONE" rev-parse HEAD)
+push_rewritten_main "$M1b"
+git -C "$CLONE" fetch -q origin main
+git -C "$CLONE" checkout -q -B feat "$M1a"
+git -C "$CLONE" merge -q --no-edit "$M1b"
+printf 'feat1-s29b\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qam "first feat commit"
+git -C "$CLONE" push -q --force origin feat
+AMB_TIP=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" checkout -q --detach "$M0"
+printf 'm1c-s29b\n' > "$CLONE/m1c.txt"
+git -C "$CLONE" add m1c.txt
+git -C "$CLONE" commit -qm "base M1c s29b"
+M1c=$(git -C "$CLONE" rev-parse HEAD)
+push_rewritten_main "$M1c"
+git -C "$CLONE" checkout -q feat
+assert_refusal "s29b. incomparable rewritten-base candidates (ff path)" "ambiguous rewritten-base fork point for main" run_fp --onto-base
+
+# s29b2: diverged fpR call site -> refused ambiguous.
+git -C "$CLONE" checkout -q -B feat "$M1c"
+printf 'feat1-s29b-loc\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qam "first feat commit"
+assert_refusal "s29b2. incomparable rewritten-base candidates (diverged fpR path)" "ambiguous rewritten-base fork point for main" run_fp
+
+# s29b3: diverged fp call site -> refused ambiguous.
+git -C "$CLONE" push -q --force origin feat
+git -C "$CLONE" checkout -q -B feat "$AMB_TIP"
+assert_refusal "s29b3. incomparable rewritten-base candidates (diverged fp path)" "ambiguous rewritten-base fork point for main" run_fp
+
+# s29c: ff branch with R strict ancestor of fp -> ahead counts fp..OLD, not R..OLD.
+reset_fixture
+M0=$(git -C "$CLONE" rev-parse origin/main)
+git -C "$CLONE" checkout -q main
+printf 'm1-s29c\n' > "$CLONE/m.txt"
+git -C "$CLONE" add m.txt
+git -C "$CLONE" commit -qm "base M1 s29c"
+M1=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" push -q origin main
+git -C "$CLONE" push -q --force origin "$M0:refs/heads/feat"
+git -C "$CLONE" checkout -q -B feat "$M1"
+printf 'feat1-s29c\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qam "first feat commit"
+printf 'feat2-s29c\n' > "$CLONE/f2.txt"
+git -C "$CLONE" commit -qam "second feat commit"
+git -C "$CLONE" checkout -q --detach "$M0"
+printf 'm1p-s29c\n' > "$CLONE/m.txt"
+git -C "$CLONE" add m.txt
+git -C "$CLONE" commit -qm "base M1P s29c"
+M1P=$(git -C "$CLONE" rev-parse HEAD)
+push_rewritten_main "$M1P"
+git -C "$CLONE" checkout -q feat
+assert_pushed "s29c. rewritten base ff branch with R ancestor of fp" "onto-base ${M1P:0:7} from ${M1:0:7}" 2 --onto-base
+cnt=$(git -C "$ORIGIN" rev-list --count "refs/heads/main..$LAST_REM_AFTER")
+m_txt=$(git -C "$ORIGIN" show "$LAST_REM_AFTER:m.txt")
+f1_txt=$(git -C "$ORIGIN" show "$LAST_REM_AFTER:f1.txt")
+f2_txt=$(git -C "$ORIGIN" show "$LAST_REM_AFTER:f2.txt")
+[ "$cnt" -eq 2 ] && [ "$m_txt" = "m1p-s29c" ] && [ "$f1_txt" = "feat1-s29c" ] && [ "$f2_txt" = "feat2-s29c" ] \
+  && ok "s29c. rewritten base ff branch with R ancestor of fp: commit count and content verified" \
+  || bad "s29c. cnt=$cnt m=[$m_txt] f1=[$f1_txt] f2=[$f2_txt]"
+
+# s29d: cannot determine fork point for main refusal when R and fp are incomparable ancestors of OLD.
+reset_fixture
+M0=$(git -C "$CLONE" rev-parse origin/main)
+git -C "$CLONE" checkout -q main
+printf 'm1-s29d\n' > "$CLONE/m.txt"
+git -C "$CLONE" add m.txt
+git -C "$CLONE" commit -qm "base M1 s29d"
+M1=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" push -q origin main
+git -C "$CLONE" checkout -q -B feat "$M0"
+printf 'feat1-s29d\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qam "first feat commit"
+git -C "$CLONE" push -q --force origin feat
+git -C "$CLONE" merge -q --no-edit "$M1"
+git -C "$CLONE" checkout -q --detach "$M0"
+printf 'm1p-s29d\n' > "$CLONE/m.txt"
+git -C "$CLONE" add m.txt
+git -C "$CLONE" commit -qm "base M1P s29d"
+M1P=$(git -C "$CLONE" rev-parse HEAD)
+push_rewritten_main "$M1P"
+git -C "$CLONE" checkout -q feat
+assert_refusal "s29d. R and fp incomparable ancestors of OLD" "cannot determine fork point for main" run_fp --onto-base
+
+# s29e: plain squash without --onto-base on a rewritten base using --keep-base "$range_base".
+reset_fixture
+M0=$(git -C "$CLONE" rev-parse origin/main)
+git -C "$CLONE" checkout -q --detach "$M0"
+printf 'side-s29e\n' > "$CLONE/side.txt"
+git -C "$CLONE" add side.txt
+git -C "$CLONE" commit -qm "side s29e"
+SIDE=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" checkout -q main
+printf 'm1a-s29e\n' > "$CLONE/m.txt"
+git -C "$CLONE" add m.txt
+git -C "$CLONE" commit -qm "main m1a s29e"
+git -C "$CLONE" merge -q --no-ff --no-edit "$SIDE"
+M1=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" push -q origin main
+git -C "$CLONE" checkout -q -B feat "$M1"
+printf 'feat1-s29e-v1\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qam "first feat commit"
+printf 'feat2-s29e-v1\n' > "$CLONE/f2.txt"
+git -C "$CLONE" commit -qam "second feat commit"
+printf 'feat1-s29e-v2\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qam "fixup! first feat commit"
+git -C "$CLONE" push -q --force origin feat
+old_tree=$(git -C "$CLONE" rev-parse "HEAD^{tree}")
+git -C "$CLONE" checkout -q --detach "$M0"
+printf 'm1p-s29e\n' > "$CLONE/m.txt"
+git -C "$CLONE" add m.txt
+git -C "$CLONE" commit -qm "base M1P s29e"
+M1P=$(git -C "$CLONE" rev-parse HEAD)
+push_rewritten_main "$M1P"
+git -C "$CLONE" checkout -q feat
+assert_pushed "s29e. plain squash without --onto-base on rewritten base" "squash" 0
+rem_tree=$(git -C "$ORIGIN" rev-parse "refs/heads/feat^{tree}")
+parent2=$(git -C "$ORIGIN" rev-parse "${LAST_REM_AFTER}~2")
+cnt=$(git -C "$ORIGIN" rev-list --count "${M1}..${LAST_REM_AFTER}")
+m_txt=$(git -C "$ORIGIN" show "${LAST_REM_AFTER}:m.txt")
+f1_txt=$(git -C "$ORIGIN" show "${LAST_REM_AFTER}:f1.txt")
+subjs=$(git -C "$ORIGIN" log --format=%s "${M1}..${LAST_REM_AFTER}")
+[ "$rem_tree" = "$old_tree" ] && [ "$parent2" = "$M1" ] && [ "$cnt" -eq 2 ] \
+  && [ "$m_txt" = "m1a-s29e" ] && [ "$f1_txt" = "feat1-s29e-v2" ] \
+  && ! grep -q 'fixup!' <<<"$subjs" \
+  && ok "s29e. plain squash preserved rewritten merge base M1 and folded fixup" \
+  || bad "s29e. tree=$rem_tree/$old_tree parent2=$parent2/$M1 cnt=$cnt m=[$m_txt] f1=[$f1_txt] subjs=[$subjs]"
+
 exit $fail
