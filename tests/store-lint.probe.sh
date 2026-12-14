@@ -2,8 +2,9 @@
 # Probe for tests/store-lint.sh (the backlog-only direct path's store lint): clean store passes
 # silently, a coupling token (spaced form too) in a committed task body fails with
 # coupling-lint's output, a priority-less To Do task fails with backlog-lint's output, a vendored
-# path licensed by the allowlist passes while an unlicensed hit of a second token fails, and
-# the live repo store passes.
+# path licensed by the allowlist passes while an unlicensed hit of a second token fails,
+# untracked non-ignored files are caught while gitignored files are skipped, and the live repo
+# store passes.
 # Usage: tests/store-lint.probe.sh   (from anywhere)
 set -uo pipefail
 
@@ -151,7 +152,45 @@ out=$(bash "$fx/tests/store-lint.sh" 2>&1); rc=$?
   || bad "case f: licensed spaced-form path (rc=$rc out=$out)"
 git -C "$fx" reset -q --hard "$f_base"
 
-# d. the live repo store passes silently. It runs last, after f, because it reads the live repo,
+# g. untracked non-ignored files carrying coupling tokens fail with NEW COUPLING (including in
+#    new subdirectories), while a gitignored file carrying a coupling token is skipped.
+cat >"$fx/backlog/tasks/task-4 - untracked.md" <<TASK
+---
+id: task-4
+title: untracked
+status: To Do
+priority: low
+---
+
+Ask $tok about this.
+TASK
+mkdir -p "$fx/newdir"
+echo "Notes for $tok2." >"$fx/newdir/leak.md"
+printf '%s\n' 'ignored-leak.md' >"$fx/.gitignore"
+echo "Ask $tok about this." >"$fx/ignored-leak.md"
+
+out=$(bash "$fx/tests/store-lint.sh" 2>&1); rc=$?
+if [ "$rc" = 1 ] \
+  && grep -Fxq -- "FAIL: NEW COUPLING: $tok in backlog/tasks/task-4 - untracked.md (1 hits)" <<<"$out" \
+  && grep -Fxq -- "FAIL: NEW COUPLING: $tok2 in newdir/leak.md (1 hits)" <<<"$out" \
+  && ! grep -qF "ignored-leak.md" <<<"$out" \
+  && ! grep -qF "backlog-lint failed" <<<"$out"; then
+  ok "case g: untracked non-ignored files fail with NEW COUPLING and gitignored file is skipped"
+else
+  bad "case g: untracked non-ignored files (rc=$rc out=$out)"
+fi
+
+rm -f "$fx/backlog/tasks/task-4 - untracked.md" "$fx/newdir/leak.md"
+rmdir "$fx/newdir"
+out=$(bash "$fx/tests/store-lint.sh" 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ -z "$out" ]; then
+  ok "case g: gitignored file with coupling token exits 0 with no output"
+else
+  bad "case g: gitignored file (rc=$rc out=$out)"
+fi
+rm -f "$fx/.gitignore" "$fx/ignored-leak.md"
+
+# d. the live repo store passes silently. It runs last, after g, because it reads the live repo,
 #    not the fixture the lettered cases mutate.
 out=$(bash "$REPO/tests/store-lint.sh" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] \
