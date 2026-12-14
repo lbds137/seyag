@@ -72,6 +72,16 @@ out=$(bash "$D/tools/subject.sh")
 [ "$out" = "old" ] && echo "ok:   subject unfixed" || { echo "FAIL  subject printed: $out"; fail=1; }
 exit $fail
 PROBE
+# Bracket FAIL form passing at base ("old") and failing on fix ("new").
+cat > "$FIX/tests/greenbrk.probe.sh" <<'PROBE'
+#!/bin/bash
+set -uo pipefail
+D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+fail=0
+out=$(bash "$D/tools/subject.sh")
+[ "$out" = "old" ] && echo "ok:   subject unfixed" || { echo "FAIL [exit=1 want=0]: subject printed: $out"; fail=1; }
+exit $fail
+PROBE
 # Bracket FAIL form ("FAIL [ ... ]", one space + square bracket at column 0).
 cat > "$FIX/tests/redbrk.probe.sh" <<'PROBE'
 #!/bin/bash
@@ -104,11 +114,13 @@ D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 . "$D/tools/v2-helper.sh"
 [ "${V2:-}" = "v2" ] && echo "ok:   v2"
 PROBE
-# Would classify RED, but the TERM case kills the tool mid-run first: it
-# only needs to stay busy long enough to give the kill a wide window.
+# Would classify RED, but the TERM case kills the tool mid-run first: signal
+# readiness via SLOW_READY_FILE, then sleep long enough that waiting for exit
+# would clearly fail the <6 s timing assertion.
 cat > "$FIX/tests/slow.probe.sh" <<'PROBE'
 #!/bin/bash
-sleep 3
+[ -n "${SLOW_READY_FILE:-}" ] && : > "$SLOW_READY_FILE"
+sleep 10
 echo "FAIL: never reached at base"
 exit 1
 PROBE
@@ -116,6 +128,40 @@ PROBE
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
+
+check_term_interrupt() {
+  local label=$1 ready_file=$2 out_file=$3
+  shift 3
+  local tpid tries t0 trc elapsed wtcount
+  rm -f "$ready_file"
+  cd "$FIX" || exit 1
+  SLOW_READY_FILE="$ready_file" bash "$TOOL" "$@" >"$out_file" 2>&1 &
+  tpid=$!
+  tries=0
+  while [ ! -f "$ready_file" ] && [ "$tries" -lt 100 ]; do
+    sleep 0.05
+    tries=$((tries + 1))
+  done
+  if [ ! -f "$ready_file" ]; then
+    kill -KILL "$tpid" 2>/dev/null || true
+    wait "$tpid" 2>/dev/null || true
+    cd "$SCRIPT_DIR" || exit 1
+    bad "$label: slow.probe.sh did not become ready within 5 s"
+  else
+    t0=$SECONDS
+    kill -TERM "$tpid" 2>/dev/null
+    wait "$tpid"
+    trc=$?
+    elapsed=$((SECONDS - t0))
+    cd "$SCRIPT_DIR" || exit 1
+    [ "$trc" = 143 ] && [ "$elapsed" -lt 6 ] \
+      && ok "$label: exit 143 promptly without waiting for probe" \
+      || bad "$label: expected exit 143 in <6 s, got rc=$trc elapsed=${elapsed}s"
+  fi
+  wtcount=$(git -C "$FIX" worktree list | grep -c . || true)
+  [ "$wtcount" = 1 ] && ok "$label: worktree registration cleaned" \
+    || bad "$label: worktree list has $wtcount entries: $(git -C "$FIX" worktree list)"
+}
 
 # RED: the probe fails at base with a FAIL: line; exit 0 (inverted).
 out=$( (cd "$FIX" && bash "$TOOL" tests/red.probe.sh main) 2>&1 ); rc=$?
@@ -219,22 +265,8 @@ out=$( (cd "$FIX/tools" && bash "$TOOL" ../tests/red.probe.sh main) 2>&1 ); rc=$
   && ok "dotform under ROOT: accepted, verdict from the base tree" \
   || bad "dotform under ROOT (rc $rc; out: $out)"
 
-# TERM mid-run cleans up too (timeout(1) sends TERM first). The slow probe
-# gives the kill a wide window; if the machine is so loaded the tool finished
-# first, this case false-passes (never false-fails).
-cd "$FIX" || exit 1
-bash "$TOOL" tests/slow.probe.sh main >"$T/term.out" 2>&1 &
-tpid=$!
-sleep 1
-kill -TERM "$tpid" 2>/dev/null
-wait "$tpid"
-trc=$?
-cd "$SCRIPT_DIR" || exit 1
-[ "$trc" = 143 ] && ok "TERM: exit 143" \
-  || ok "TERM: exit $trc (tool finished first; case false-passes)"
-wtcount=$(git -C "$FIX" worktree list | grep -c . || true)
-[ "$wtcount" = 1 ] && ok "TERM: worktree registration cleaned" \
-  || bad "TERM: worktree list has $wtcount entries: $(git -C "$FIX" worktree list)"
+# TERM mid-run cleans up promptly too (timeout(1) sends TERM first).
+check_term_interrupt "TERM" "$T/slow.ready" "$T/term.out" tests/slow.probe.sh main
 
 # Cleanup: the registered worktree is gone and the ref is pruned.
 wtcount=$(git -C "$FIX" worktree list | grep -c . || true)
@@ -283,11 +315,42 @@ out=$( (cd "$FIX" && bash "$TOOL" --base main tests/red.probe.sh) 2>&1 ); rc=$?
 out=$( (cd "$FIX" && bash "$TOOL" --both) 2>&1 ); rc=$?
 [ $rc = 2 ] && grep -qF "requires at least one probe" <<<"$out" && ok "usage refusal: --both with no probe exits 2" || bad "--both no probe (rc $rc; out: $out)"
 
-# 6. --help mentions --expect and --both.
+# 6. --help mentions --expect, --both, and unrecognized FAIL form under INCONCLUSIVE.
 out=$( (cd "$FIX" && bash "$TOOL" --help) 2>&1 ); rc=$?
 [ $rc = 0 ] && grep -q -- '--expect' <<<"$out" && grep -q -- '--both' <<<"$out" \
   && ok "--help mentions --expect and --both" \
   || bad "--help content (rc $rc; out: $out)"
+[ $rc = 0 ] && grep -qF "does not recognize" <<<"$out" \
+  && ok "--help INCONCLUSIVE mentions unrecognized FAIL form" \
+  || bad "--help INCONCLUSIVE wording (rc $rc; out: $out)"
+
+# 6b. Options after positionals, `--`, and positional-count reasons in single mode.
+out=$( (cd "$FIX" && bash "$TOOL" tests/red.probe.sh --expect 'subject printed: old' main) 2>&1 ); rc=$?
+[ $rc = 0 ] && grep -qF "probe-red-check: red confirmed (expected text found)" <<<"$out" \
+  && ok "option after positional in single mode: accepted, exit 0" \
+  || bad "option after positional single (rc $rc; out: $out)"
+out=$( (cd "$FIX" && bash "$TOOL" tests/red.probe.sh --bogus) 2>&1 ); rc=$?
+[ $rc = 2 ] && grep -qF "unknown option: --bogus" <<<"$out" \
+  && ok "unknown option after positional: exit 2 with option name" \
+  || bad "unknown option after positional (rc $rc; out: $out)"
+out=$( (cd "$FIX" && bash "$TOOL" --both tests/red.probe.sh --bogus) 2>&1 ); rc=$?
+[ $rc = 2 ] && grep -qF "unknown option: --bogus" <<<"$out" \
+  && ok "--both unknown option after positional: exit 2 with option name" \
+  || bad "--both unknown option after positional (rc $rc; out: $out)"
+out=$( (cd "$FIX" && bash "$TOOL" -- tests/red.probe.sh main) 2>&1 ); rc=$?
+[ $rc = 0 ] && grep -qF "probe-red-check: red confirmed" <<<"$out" \
+  && ok "-- separator before positionals: accepted, exit 0" \
+  || bad "-- separator before positionals (rc $rc; out: $out)"
+out=$( (cd "$FIX" && bash "$TOOL" -- tests/red.probe.sh --expect) 2>&1 ); rc=$?
+[ $rc = 2 ] && grep -qF "base '--expect' does not resolve" <<<"$out" \
+  && ok "-- treats following -arg as positional, exit 2" \
+  || bad "-- treats -arg as positional (rc $rc; out: $out)"
+out0=$( (cd "$FIX" && bash "$TOOL") 2>&1 ); rc0=$?
+out3=$( (cd "$FIX" && bash "$TOOL" tests/red.probe.sh main extra) 2>&1 ); rc3=$?
+[ $rc0 = 2 ] && grep -qF "missing probe path" <<<"$out0" \
+  && [ $rc3 = 2 ] && grep -qF "got 3 positional arguments" <<<"$out3" \
+  && ok "positional count refusals print a reason line, exit 2" \
+  || bad "positional count refusals (rc0=$rc0 out0=$out0; rc3=$rc3 out3=$out3)"
 
 # 7. --both on fix branch: red+green exits 1; red alone exits 0.
 git -C "$FIX" checkout -q fix
@@ -347,6 +410,83 @@ out=$( (cd "$FIX" && bash "$TOOL" --both --base main tests/unrec.probe.sh) 2>&1 
   && grep -qxF "  FAIL one-space subject printed: new" <<<"$out" \
   && ok "--both here unrecognized failure: exit 1, labeled here output tail" \
   || bad "--both here unrecognized (rc $rc; out: $out)"
+
+# 8e. --both --expect match and WRONG REASON miss on standard FAIL: probe,
+# --both here-side bracket FAIL, and options after positionals in --both mode.
+out=$( (cd "$FIX" && bash "$TOOL" --both --expect 'subject printed: old' --base main tests/red.probe.sh) 2>&1 ); rc=$?
+[ $rc = 0 ] && grep -qxF "tests/red.probe.sh: base main RED (rc 1) | here PASS" <<<"$out" \
+  && ok "--both --expect match on fix: exit 0, RED|PASS" \
+  || bad "--both --expect match on fix (rc $rc; out: $out)"
+
+out=$( (cd "$FIX" && bash "$TOOL" --both --expect 'no such text' --base main tests/red.probe.sh) 2>&1 ); rc=$?
+red_miss_block=$'  base FAIL lines:\n  FAIL: subject printed: old'
+[ $rc = 1 ] \
+  && grep -qxF "tests/red.probe.sh: base main WRONG REASON (rc 1) | here PASS" <<<"$out" \
+  && [[ $out == *"$red_miss_block"* ]] \
+  && ok "--both --expect miss on fix: exit 1, WRONG REASON|PASS, labeled base FAIL lines" \
+  || bad "--both --expect miss on fix (rc $rc; out: $out)"
+
+out=$( (cd "$FIX" && bash "$TOOL" --both --base main tests/greenbrk.probe.sh) 2>&1 ); rc=$?
+gbrk_block=$'  here FAIL lines:\n  FAIL [exit=1 want=0]: subject printed: new'
+[ $rc = 1 ] \
+  && grep -qxF "tests/greenbrk.probe.sh: base main NOT RED (rc 0) | here FAIL (rc 1)" <<<"$out" \
+  && [[ $out == *"$gbrk_block"* ]] \
+  && ok "--both here bracket FAIL: exit 1, labeled here FAIL lines" \
+  || bad "--both here bracket FAIL (rc $rc; out: $out)"
+
+out=$( (cd "$FIX" && bash "$TOOL" --both tests/red.probe.sh --expect 'subject printed: old' --base main) 2>&1 ); rc=$?
+[ $rc = 0 ] && grep -qxF "tests/red.probe.sh: base main RED (rc 1) | here PASS" <<<"$out" \
+  && ok "options after positional in --both mode: accepted, exit 0" \
+  || bad "options after positional --both (rc $rc; out: $out)"
+
+# 8f. --both failed worktree add on later probe: preserves earlier verdicts and prints summary.
+REAL_GIT=$(command -v git)
+mkdir -p "$T/wtfail-bin"
+cat > "$T/wtfail-bin/git" <<'WRAP'
+#!/bin/bash
+prev=""
+is_wt_add=0
+for arg in "$@"; do
+  if [ "$prev" = "worktree" ] && [ "$arg" = "add" ]; then
+    is_wt_add=1
+    break
+  fi
+  prev=$arg
+done
+if [ "$is_wt_add" -eq 1 ]; then
+  n=0
+  [ -f "$WTFAIL_COUNT_FILE" ] && n=$(cat "$WTFAIL_COUNT_FILE")
+  n=$((n + 1))
+  echo "$n" > "$WTFAIL_COUNT_FILE"
+  if [ "$n" -eq 2 ]; then
+    echo "fatal: simulated worktree add failure" >&2
+    exit 128
+  fi
+fi
+exec "$REAL_GIT" "$@"
+WRAP
+chmod +x "$T/wtfail-bin/git"
+
+rm -f "$T/wtfail.count"
+out=$( (cd "$FIX" && PATH="$T/wtfail-bin:$PATH" REAL_GIT="$REAL_GIT" WTFAIL_COUNT_FILE="$T/wtfail.count" \
+  bash "$TOOL" --both --base main tests/red.probe.sh tests/red2sp.probe.sh) 2>&1 ); rc=$?
+[ $rc = 2 ] \
+  && grep -qxF "tests/red.probe.sh: base main RED (rc 1) | here PASS" <<<"$out" \
+  && grep -qxF "tests/red2sp.probe.sh: base main INCONCLUSIVE (rc 128) | here PASS" <<<"$out" \
+  && grep -qxF "  base output tail:" <<<"$out" \
+  && grep -qF "simulated worktree add failure" <<<"$out" \
+  && grep -qxF "probe-red-check: both: 2 probes, 1 red at base and passing here" <<<"$out" \
+  && ok "--both failed worktree add on later probe: preserves earlier verdict and summary, exit 2" \
+  || bad "--both failed worktree add on later probe (rc $rc; out: $out)"
+
+rm -f "$T/wtfail.count"
+out=$( (cd "$FIX" && PATH="$T/wtfail-bin:$PATH" REAL_GIT="$REAL_GIT" WTFAIL_COUNT_FILE="$T/wtfail.count" \
+  bash "$TOOL" --both --base main tests/green.probe.sh tests/red2sp.probe.sh) 2>&1 ); rc=$?
+[ $rc = 1 ] \
+  && grep -qxF "probe-red-check: both: 2 probes, 0 red at base and passing here" <<<"$out" \
+  && ok "--both failed worktree add after definite failure: summary printed, exit 1" \
+  || bad "--both failed worktree add after definite failure (rc $rc; out: $out)"
+
 git -C "$FIX" checkout -q main
 
 # 9. Verdict parity: --both base verdict word equals single-mode verdict for red, green, dies.
@@ -388,19 +528,26 @@ wtcount=$(git -C "$FIX" worktree list | grep -c . || true)
 [ "$wtcount" = 1 ] && ok "--both cleanup: only the main checkout remains registered" \
   || bad "--both cleanup: worktree list has $wtcount entries: $(git -C "$FIX" worktree list)"
 
-# 12. --both mode TERM cleans up worktree registration.
-cd "$FIX" || exit 1
-bash "$TOOL" --both --base main tests/slow.probe.sh >"$T/term-both.out" 2>&1 &
-tpid=$!
-sleep 1
-kill -TERM "$tpid" 2>/dev/null
-wait "$tpid"
-trc=$?
-cd "$SCRIPT_DIR" || exit 1
-[ "$trc" = 143 ] && ok "--both TERM: exit 143" \
-  || ok "--both TERM: exit $trc (tool finished first; case false-passes)"
-wtcount=$(git -C "$FIX" worktree list | grep -c . || true)
-[ "$wtcount" = 1 ] && ok "--both TERM: worktree registration cleaned" \
-  || bad "--both TERM: worktree list has $wtcount entries: $(git -C "$FIX" worktree list)"
+# 12. --both mode TERM cleans up worktree registration promptly.
+check_term_interrupt "--both TERM" "$T/slow-both.ready" "$T/term-both.out" --both --base main tests/slow.probe.sh
+
+# 13. --both on an unborn HEAD prints HEAD (unborn) instead of a blank commit id.
+UNBORN="$T/unborn"
+git init -q -b main "$UNBORN"
+git -C "$UNBORN" config user.email t@t
+git -C "$UNBORN" config user.name t
+mkdir -p "$UNBORN/tools" "$UNBORN/tests"
+echo 'echo old' > "$UNBORN/tools/subject.sh"
+git -C "$UNBORN" add tools/subject.sh
+git -C "$UNBORN" commit -qm "base subject"
+git -C "$UNBORN" checkout -q --orphan wip
+echo 'echo new' > "$UNBORN/tools/subject.sh"
+cp "$FIX/tests/red.probe.sh" "$UNBORN/tests/red.probe.sh"
+out=$( (cd "$UNBORN" && bash "$TOOL" --both --base main tests/red.probe.sh) 2>&1 ); rc=$?
+[ $rc = 0 ] \
+  && grep -qxF "here = working tree at HEAD (unborn), dirty" <<<"$out" \
+  && grep -qxF "tests/red.probe.sh: base main RED (rc 1) | here PASS" <<<"$out" \
+  && ok "--both on unborn HEAD: prints HEAD (unborn) and exits 0" \
+  || bad "--both on unborn HEAD (rc $rc; out: $out)"
 
 exit $fail
