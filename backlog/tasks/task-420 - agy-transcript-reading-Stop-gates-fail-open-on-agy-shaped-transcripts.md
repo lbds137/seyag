@@ -1,10 +1,10 @@
 ---
 id: TASK-420
 title: 'agy: transcript-reading Stop gates fail open on agy-shaped transcripts'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-13T22:49:00Z'
-updated_date: '2026-12-13T23:49:48Z'
+updated_date: '2026-12-14T01:32:54Z'
 labels:
   - hooks
   - agy
@@ -29,9 +29,9 @@ Reuse first: bin/session-log, bin/session-context, bin/relay-ruling and bin/sess
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 One live agy Stop payload is captured (fields only, no content) and records what transcriptPath points at
-- [ ] #2 Transcript-reading Stop gates see agy turns: the adapter or a shared loader yields Claude-shape records (or last_assistant_message) from agy step records, reusing an existing agy parser
-- [ ] #3 A probe feeds the same closing question in both shapes through run.sh --harness agy and asserts both block, for at least two gates
-- [ ] #4 manage_task kill maps to TaskStop for lib/handback_tasks.py; unmapped tool names stay raw
+- [x] #2 Transcript-reading Stop gates see agy turns: the adapter or a shared loader yields Claude-shape records (or last_assistant_message) from agy step records, reusing an existing agy parser
+- [x] #3 A probe feeds the same closing question in both shapes through run.sh --harness agy and asserts both block, for at least two gates
+- [x] #4 manage_task kill maps to TaskStop for lib/handback_tasks.py; unmapped tool names stay raw
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -45,3 +45,9 @@ AC#1 (2026-12-13, agy print mode, two turns: no-tool, and one read_file call; ca
 - tool_calls entries carry {args, name} only, with no id (every call in 1411 local transcripts). Results are GENERIC steps (content, status, step_index, plus exit_code | error | media). Pairing is positional: a step with k tool_calls is followed by exactly k GENERIC steps, except when the transcript ends mid-run (call still in flight or killed) or an ERROR_MESSAGE follows. A converter synthesizes ids and leaves unmatched calls without a tool_result.
 - Spec item: a machine that wires its own agy Stop hook porting some of these gates will double-fire them once seyag's agy build is installed too.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in PR #726 (430a5b05). hooks/lib/agy_transcript.py converts agy step records to Claude-shape records (AC#2). run.sh runs it as an adapter `convert` step after the event-mode config load, so user and project config can switch it off (SYG_AGY_TRANSCRIPT_EVENTS, default Stop). run.probe.sh 8d blocks the same closing question in both shapes for blocking-question-channel-check and promise-ledger-check (AC#3). manage_task kill maps to TaskStop; other names stay raw (AC#4). Three review lows are carried in the local next-PR lows file. The platform session was notified on landing.
+<!-- SECTION:FINAL_SUMMARY:END -->
