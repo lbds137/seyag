@@ -67,10 +67,11 @@ BASE_ENV=(HOME="$T/home" PATH="$T/bin:$PATH" TERM=dumb FAKE_GH_LOG="$GH_LOG"
   SYG_PRIVATE_TERMS_FILE="$TERMS" SYG_PR_BODY_BASE_REF=no-such-ref
   SYG_OWN_OWNERS=fixowner)
 
-# run_open TITLE BODYFILE [REPO-DIR] — env tuned via OPEN_ENV (array) and
-# OPEN_ARGS (array); captures combined output in `out`, rc in `rc`, resets
-# the gh log. A later OPEN_ENV assignment wins over the base env (case 7
-# pins that env -i property).
+# run_open TITLE BODYFILE [REPO-DIR] — binary tuned via OPEN_BIN (defaults to
+# $BIN), env tuned via OPEN_ENV (array) and OPEN_ARGS (array); captures
+# combined output in `out`, rc in `rc`, resets the gh log. A later OPEN_ENV
+# assignment wins over the base env (case 7 pins that env -i property).
+OPEN_BIN=""
 OPEN_ENV=()
 OPEN_ARGS=()
 run_open() {
@@ -79,7 +80,7 @@ run_open() {
     "${BASE_ENV[@]+"${BASE_ENV[@]}"}" \
     ${FAKE_GH_EXIT:+FAKE_GH_EXIT=$FAKE_GH_EXIT} \
     ${FAKE_GH_NO_URL:+FAKE_GH_NO_URL=$FAKE_GH_NO_URL} \
-    "${OPEN_ENV[@]+"${OPEN_ENV[@]}"}" "$BIN" --title "$1" --body-file "$2" \
+    "${OPEN_ENV[@]+"${OPEN_ENV[@]}"}" "${OPEN_BIN:-$BIN}" --title "$1" --body-file "$2" \
     "${OPEN_ARGS[@]+"${OPEN_ARGS[@]}"}" 2>&1)
   rc=$?
 }
@@ -525,10 +526,8 @@ mkdir -p "$T/symbin"
 ln -s "$BIN" "$T/symbin/pr-open"
 ln -s "$T/symbin/pr-open" "$T/symbin/pr-open-chain"
 git -C "$R" config seyag.publicRepo true
-: > "$GH_LOG"
-out=$(cd "$R" && env -i "${BASE_ENV[@]+"${BASE_ENV[@]}"}" \
-  "$T/symbin/pr-open-chain" --title "Clean title" --body-file "$T/b1.md" 2>&1)
-rc=$?
+OPEN_BIN="$T/symbin/pr-open-chain"
+run_open "Clean title" "$T/b1.md"
 first_line=$(printf '%s\n' "$out" | sed -n '1p')
 [ "$rc" -eq 0 ] \
   && [ "$first_line" = "PR #42: https://github.com/example/example/pull/42" ] \
@@ -536,15 +535,13 @@ first_line=$(printf '%s\n' "$out" | sed -n '1p')
   && ok "case30a: symlinked invocation passes preflight and creates PR" \
   || bad "case30a: rc=$rc first=$first_line gh=$(wc -l < "$GH_LOG") out=$out"
 
-: > "$GH_LOG"
-out=$(cd "$R" && env -i "${BASE_ENV[@]+"${BASE_ENV[@]}"}" \
-  "$T/symbin/pr-open-chain" --title "Clean title" --body-file "$T/b23.md" 2>&1)
-rc=$?
+run_open "Clean title" "$T/b23.md"
 first_line=$(printf '%s\n' "$out" | sed -n '1p')
 [[ "$rc" -eq 1 && "$first_line" == "pr-open: BLOCK: private term in body line 2: "* ]] \
   && [ ! -s "$GH_LOG" ] \
   && ok "case30b: symlinked invocation resolves hooks/lib and blocks private term" \
   || bad "case30b: rc=$rc first=$first_line gh=$(wc -l < "$GH_LOG") out=$out"
+OPEN_BIN=""
 
 echo "---"
 if [ "$fail" -eq 0 ]; then
