@@ -14,7 +14,7 @@ REPO_TESTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 kept_of() { # $1 json, $2 tree name -> True/False (False when the key is absent)
   jq -r --arg suf "/$2" '
-    [ .worktrees[] | select(.path | endswith($suf)) | (if .kept then "True" else "False" end) ]
+    [ .worktrees[] | select(.path | endswith($suf)) | (if .kept == true then "True" else "False" end) ]
     | if length > 0 then .[0] else empty end
   ' <<<"$1"
 }
@@ -33,7 +33,7 @@ keep_field_of() { # $1 json, $2 tree, $3 field (reason|review_by|review_due)
 }
 tree_verdict_of() { # $1 json, $2 tree name -> raw verdict string
   jq -r --arg suf "/$2" '
-    [ .worktrees[] | select(.path | endswith($suf)) | .verdict ]
+    [ .worktrees[] | select(.path | endswith($suf)) | (if .verdict == null then "None" else (.verdict | tostring) end) ]
     | if length > 0 then .[0] else empty end
   ' <<<"$1"
 }
@@ -349,6 +349,24 @@ fi
 
 }
 
+phase_k11() {
+# K11: strict boolean guard in kept_of and null-verdict guard in tree_verdict_of.
+local k_zero k_empty k_true v_null v_missing v_keep
+k_zero=$(kept_of '{"worktrees":[{"path":"/a/t","kept":0}]}' t)
+k_empty=$(kept_of '{"worktrees":[{"path":"/a/t","kept":""}]}' t)
+k_true=$(kept_of '{"worktrees":[{"path":"/a/t","kept":true}]}' t)
+v_null=$(tree_verdict_of '{"worktrees":[{"path":"/a/t","verdict":null}]}' t)
+v_missing=$(tree_verdict_of '{"worktrees":[{"path":"/a/t"}]}' t)
+v_keep=$(tree_verdict_of '{"worktrees":[{"path":"/a/t","verdict":"KEEP"}]}' t)
+if [ "$k_zero" = "False" ] && [ "$k_empty" = "False" ] && [ "$k_true" = "True" ] \
+  && [ "$v_null" = "None" ] && [ "$v_missing" = "None" ] && [ "$v_keep" = "KEEP" ]; then
+  ok "keep - json helper strict boolean and null-verdict guards"
+else
+  bad "keep - json helper strict boolean and null-verdict guards (k0=$k_zero, ke=$k_empty, kt=$k_true, vn=$v_null, vm=$v_missing, vk=$v_keep)"
+fi
+
+}
+
 phase_k1
 phase_k2
 phase_k3
@@ -359,4 +377,5 @@ phase_k7
 phase_k8
 phase_k9
 phase_k10
+phase_k11
 exit $fail

@@ -286,7 +286,7 @@ if [ "$(verdict "$j_e" ok9)" != "SAFE" ] || has_tree "$j_e" stray; then
   r9_ok=false
 fi
 
-local u_val
+local u_val v_e_all a_e_all
 # shellcheck disable=SC2088 # intentional literal ~/ entry tested for unsafe rejection
 for u_val in "/" "$HOME" "~" "~/" "$R9" "." ".." "/*" "${HOME%/*}/*"; do
   err_e=$(SYG_WORKTREE_ROOTS="$u_val" "$TOOL" --repo "$R9" --json 2>"$T/r9-err.txt")
@@ -296,9 +296,11 @@ for u_val in "/" "$HOME" "~" "~/" "$R9" "." ".." "/*" "${HOME%/*}/*"; do
     r9_ok=false
   fi
   j_e_all=$(SYG_WORKTREE_ROOTS="$u_val" "$TOOL" --repo "$R9" --all --json 2>/dev/null)
-  if [ "$(verdict "$j_e_all" stray)" != "HOLD:detached-outside" ] \
-    || [ "$(approvable_of "$j_e_all" stray)" != "False" ]; then
-    bad "R9 unsafe entry '$u_val' allowed stray under --all (verdict=$(verdict "$j_e_all" stray))"
+  _swc_verdict_into v_e_all "$j_e_all" stray || v_e_all=""
+  _swc_approvable_into a_e_all "$j_e_all" stray || a_e_all=""
+  if [ "$v_e_all" != "HOLD:detached-outside" ] \
+    || [ "$a_e_all" != "False" ]; then
+    bad "R9 unsafe entry '$u_val' allowed stray under --all (verdict=$v_e_all, approvable=$a_e_all)"
     r9_ok=false
   fi
 done
@@ -306,14 +308,16 @@ done
 local MIXED=":/:$HOME:~:~/:$R9:.:..:/*:${HOME%/*}/*:.worktrees"
 j_e=$(SYG_WORKTREE_ROOTS="$MIXED" "$TOOL" --repo "$R9" --json 2>"$T/r9-mixed-err.txt")
 j_e_all=$(SYG_WORKTREE_ROOTS="$MIXED" "$TOOL" --repo "$R9" --all --json 2>/dev/null)
-local out9a rc9a
+local out9a rc9a v_m_all a_m_all
 out9a=$(SYG_WORKTREE_ROOTS="$MIXED" "$TOOL" --repo "$R9" --apply 2>"$T/r9-apply-err.txt"); rc9a=$?
+_swc_verdict_into v_m_all "$j_e_all" stray || v_m_all=""
+_swc_approvable_into a_m_all "$j_e_all" stray || a_m_all=""
 if $r9_ok \
   && grep -qF "safe-worktree-clean: SYG_WORKTREE_ROOTS:" "$T/r9-mixed-err.txt" \
   && [ "$(verdict "$j_e" ok9)" = "SAFE" ] \
   && ! has_tree "$j_e" stray \
-  && [ "$(verdict "$j_e_all" stray)" = "HOLD:detached-outside" ] \
-  && [ "$(approvable_of "$j_e_all" stray)" = "False" ] \
+  && [ "$v_m_all" = "HOLD:detached-outside" ] \
+  && [ "$a_m_all" = "False" ] \
   && [ "$rc9a" -eq 0 ] \
   && [ ! -e "$R9/.worktrees/ok9" ] \
   && [ -d "$T/ext9/stray" ]; then
@@ -373,6 +377,43 @@ else
 fi
 }
 
+phase_r11() {
+# R11: fixture invariants: _swc_load_json rejects missing .worktrees, avoids wait-$!, and caches _swc_approvable_into.
+local r11_bad="" missing_wt_rc=0 sweep_rc=0 has_wait=0 fn_body=""
+if _swc_load_json '{"repo":"/x","hold_plan":null}' 2>/dev/null; then
+  missing_wt_rc=0
+  r11_bad+=" missing-worktrees-accepted"
+else
+  missing_wt_rc=$?
+fi
+_swc_load_json '{"repos":[],"sweep_plan":"abc"}' 2>/dev/null || sweep_rc=$?
+[ "$sweep_rc" -eq 0 ] || r11_bad+=" sweep-rejected($sweep_rc)"
+
+fn_body=$(declare -f _swc_load_json)
+if grep -Eq 'wait[[:space:]]+"?\$' <<<"$fn_body"; then
+  has_wait=1
+  r11_bad+=" wait-pid-present"
+fi
+
+local j11='{"worktrees":[{"path":"/tmp/s","verdict":"HOLD","approvable":false,"reasons":[{"code":"detached-outside","detail":"x"}]}]}'
+local v11="" a11=""
+if declare -F _swc_approvable_into >/dev/null; then
+  _swc_verdict_into v11 "$j11" s || v11="<err>"
+  _swc_approvable_into a11 "$j11" s || a11="<err>"
+  [ "$v11" = "HOLD:detached-outside" ] || r11_bad+=" v11=$v11"
+  [ "$a11" = "False" ] || r11_bad+=" a11=$a11"
+  [ "$_SWC_CACHED_JSON_SET" -eq 1 ] && [ "$_SWC_CACHED_JSON" = "$j11" ] || r11_bad+=" cache-mismatch($_SWC_CACHED_JSON_SET)"
+else
+  r11_bad+=" missing-_swc_approvable_into"
+fi
+
+if [ -z "$r11_bad" ]; then
+  ok "R11: _swc_load_json rejects missing worktrees, avoids wait-\$!, and caches _swc_approvable_into"
+else
+  bad "R11 failed ($r11_bad, missing_wt_rc=$missing_wt_rc, has_wait=$has_wait)"
+fi
+}
+
 phase_r1
 phase_r2
 phase_r3
@@ -383,4 +424,5 @@ phase_r7
 phase_r8
 phase_r9
 phase_r10
+phase_r11
 exit $fail

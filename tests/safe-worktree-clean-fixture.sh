@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # a sourced fixture: the safe-worktree-clean probes read these globals by name
 # Shared fixture and helpers for tests/safe-worktree-clean.probe.sh and
-# tests/safe-worktree-clean-{apply-hold,hold-refs,blast-radius,eligible}.probe.sh, sourced at their top
+# tests/safe-worktree-clean-{apply-hold,hold-refs,blast-radius,eligible,keep,roots}.probe.sh, sourced at their top
 # (EXIT trap, hermetic env, cd into $T).
 set -uo pipefail
 # Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
@@ -28,6 +28,8 @@ mkdir -p "$XDG_CONFIG_HOME" "$T/home"
 cd "$T" || exit 1
 
 _TPL_C1=""
+# The first mk_repo call builds the shared template in the parent shell (capturing GIT_* env at
+# first call) and populates _TPL_C1, so the first call must not run inside a subshell.
 # A repo with origin/main = c2; c1 is its parent. c1: a.txt=v1. c2: a.txt=v2, b.txt=b.
 mk_repo() { # $1 name
   if [ -z "$_TPL_C1" ]; then
@@ -82,53 +84,61 @@ _swc_load_json() { # $1 json
   _SWC_DETAILS=()
   _SWC_APPROVABLE=()
 
-  local fd jq_pid ok_hdr=0 p v d a
-  exec {fd}< <(jq -j '
-    if type != "object" then error("not object") else
-      (.hold_plan // ""), "\u0000",
-      (.sweep_plan // ""), "\u0000",
-      (.worktrees[]? |
-        (.path // ""), "\u0000",
-        (if .verdict == "SAFE" then "SAFE" else "HOLD:" + ([.reasons[]?.code] | join(",")) end), "\u0000",
-        (.reasons[0].detail // ""), "\u0000",
-        (if .approvable == true then "True" elif .approvable == false then "False" else "None" end), "\u0000"
-      )
-    end
-  ' <<<"$json")
-  jq_pid=$!
+  # In-band \001rc=%d\0 sentinel replaces process-substitution fd + wait-on-PID to eliminate
+  # bash 5.2's racy wait-on-process-substitution return under parallel load.
+  local _rows=() _k _end
+  mapfile -d '' -t _rows < <(
+    jq -j '
+      if type != "object" or ((has("repos") | not) and (.worktrees | type) != "array") then error("bad shape") else
+        (.hold_plan // ""), "\u0000",
+        (.sweep_plan // ""), "\u0000",
+        (.worktrees[]? |
+          (.path // ""), "\u0000",
+          (if .verdict == "SAFE" then "SAFE" else "HOLD:" + ([.reasons[]?.code] | join(",")) end), "\u0000",
+          (.reasons[0].detail // ""), "\u0000",
+          (if .approvable == true then "True" elif .approvable == false then "False" else "None" end), "\u0000"
+        )
+      end
+    ' <<<"$json"
+    printf '\001rc=%d\0' "$?"
+  )
+  [ "${#_rows[@]}" -ge 3 ] || return 1
+  [ "${_rows[-1]}" = $'\001rc=0' ] || return 1
+  [ "$(( (${#_rows[@]} - 3) % 4 ))" -eq 0 ] || return 1
 
-  if IFS= read -r -d '' -u "$fd" _SWC_HOLD_PLAN && IFS= read -r -d '' -u "$fd" _SWC_SWEEP_PLAN; then
-    ok_hdr=1
-    while IFS= read -r -d '' -u "$fd" p; do
-      IFS= read -r -d '' -u "$fd" v || { ok_hdr=0; break; }
-      IFS= read -r -d '' -u "$fd" d || { ok_hdr=0; break; }
-      IFS= read -r -d '' -u "$fd" a || { ok_hdr=0; break; }
-      _SWC_PATHS+=("$p")
-      _SWC_VERDICTS+=("$v")
-      _SWC_DETAILS+=("$d")
-      _SWC_APPROVABLE+=("$a")
-    done
-  fi
-  exec {fd}<&-
-  wait "$jq_pid" || return 1
-  [ "$ok_hdr" -eq 1 ] || return 1
+  _SWC_HOLD_PLAN=${_rows[0]}
+  _SWC_SWEEP_PLAN=${_rows[1]}
+  _end=$(( ${#_rows[@]} - 1 ))
+  for (( _k = 2; _k < _end; _k += 4 )); do
+    _SWC_PATHS+=("${_rows[_k]}")
+    _SWC_VERDICTS+=("${_rows[_k + 1]}")
+    _SWC_DETAILS+=("${_rows[_k + 2]}")
+    _SWC_APPROVABLE+=("${_rows[_k + 3]}")
+  done
 
   _SWC_CACHED_JSON="$json"
   _SWC_CACHED_JSON_SET=1
 }
-_swc_verdict_into() { # $1 out_var, $2 json, $3 tree name
-  local _out_var=$1 _suf="/$3" _acc="" _i
-  _swc_load_json "$2" || { printf -v "$_out_var" '%s' ""; return 1; }
+_swc_field_into() { # $1 out_var, $2 array_name, $3 json, $4 tree name
+  local _out_var=$1 _suf="/$4" _acc="" _i
+  local -n _vals=$2
+  _swc_load_json "$3" || { printf -v "$_out_var" '%s' ""; return 1; }
   for _i in "${!_SWC_PATHS[@]}"; do
     if [[ "${_SWC_PATHS[$_i]}" == *"$_suf" ]]; then
       if [ -n "$_acc" ]; then
-        _acc+=$'\n'"${_SWC_VERDICTS[$_i]}"
+        _acc+=$'\n'"${_vals[$_i]}"
       else
-        _acc="${_SWC_VERDICTS[$_i]}"
+        _acc="${_vals[$_i]}"
       fi
     fi
   done
   printf -v "$_out_var" '%s' "$_acc"
+}
+_swc_verdict_into() { # $1 out_var, $2 json, $3 tree name
+  _swc_field_into "$1" _SWC_VERDICTS "$2" "$3"
+}
+_swc_approvable_into() { # $1 out_var, $2 json, $3 tree name
+  _swc_field_into "$1" _SWC_APPROVABLE "$2" "$3"
 }
 verdict() { # $1 json, $2 tree name -> "SAFE" or "HOLD:code,code"
   _swc_load_json "$1" || return 1
