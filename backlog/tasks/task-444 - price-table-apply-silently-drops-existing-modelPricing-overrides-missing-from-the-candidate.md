@@ -21,6 +21,8 @@ ordinal: 444000
 `merged_content()` (`plugins/seyag/bin/price-table:293`) does `merged.update(candidate())`, which replaces the managed file's whole top-level `modelPricing` object. Any override row in the installed file that the current candidate lacks is removed without a word. After TASK-407 this matters in practice: a run of `--apply` without `PRICE_TABLE_LOCAL_TAGS` set drops every local-model row that an earlier run installed. The same goes for a hand-added row.
 
 The fix shape is open. Options: print the keys being removed (stderr, plus a count beside the tmpfile path) and require a flag to drop them; or merge at the overrides level so that only table keys are replaced. Either way, a probe pins that an existing non-table override either survives or is reported.
+
+The audit has the same root problem (Deck found it on 2026-12-14, after the first apply with the 8 local tags). `--audit` checks coverage against the candidate built from the env knob, not against the installed managed file. Run without `PRICE_TABLE_LOCAL_TAGS`, it flags all 8 installed local tags as uncovered. That is accurate for the next apply, which would drop them, but it reads as though CC prices them wrong today. AC#2 gives the audit a separate verdict for an id that is installed but missing from the candidate, one that names the knob.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
