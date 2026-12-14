@@ -37,6 +37,7 @@ Twin: `_agy_user_body` in plugins/seyag/bin/session-log; unifying the two is
 tracked separately.
 """
 
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -93,11 +94,15 @@ def _tag(record, step):
     return record
 
 
-def convert_records(steps, state):
+def convert_records(steps, state, mapper=None):
     """Convert parsed agy step dicts (file order) to Claude-shape records.
 
     `state` is None or a dict whose `pending` lists synthesized tool_use ids
-    still awaiting a GENERIC result, in call order. Returns (records, state)."""
+    still awaiting a GENERIC result, in call order. Returns (records, state).
+    `mapper` maps one agy tool call to (name, input); default: the adapter's,
+    imported lazily (the adapter passes its own so it never re-imports itself)."""
+    if mapper is None:
+        mapper = _map_tool_call
     pending = []
     if isinstance(state, dict) and isinstance(state.get("pending"), list):
         pending = [p for p in state["pending"] if isinstance(p, str)]
@@ -134,7 +139,7 @@ def convert_records(steps, state):
             calls = step.get("tool_calls")
             if isinstance(calls, list):
                 for n, tc in enumerate(calls):
-                    name, tool_input = _map_tool_call(tc if isinstance(tc, dict) else {})
+                    name, tool_input = mapper(tc if isinstance(tc, dict) else {})
                     tid = f"agy-{sid}-{n}"
                     ids.append(tid)
                     blocks.append(
@@ -177,8 +182,7 @@ def convert_records(steps, state):
 def converted_path(conversation_id, src_ino):
     """Return (out, state) paths for a conversation and source inode; creates
     the base dir (mode 0700). `conversation_id` is the adapter's resolved
-    session id (`conversationId`, else `SYG_SESSION_ID` /
-    `ANTIGRAVITY_CONVERSATION_ID`); it must match `[A-Za-z0-9_-]{1,128}`, else
+    session id (see agy_adapter._resolve_session_id); it must match `[A-Za-z0-9_-]{1,128}`, else
     ValueError is raised."""
     if not isinstance(conversation_id, str) or not _ID_RE.fullmatch(conversation_id):
         raise ValueError(f"unsafe conversation id: {conversation_id!r}")
@@ -219,13 +223,36 @@ def _head_digest(path, n):
     return hashlib.sha256(head).hexdigest()
 
 
-def convert_file(src, out, state_path):
+@contextlib.contextmanager
+def _locked(lock_path):
+    """Open and flock `lock_path`. After the flock, the held file must still be
+    the one at the path (a concurrent _prune may have unlinked it); otherwise
+    reopen, up to 3 tries, then proceed on the last lock (fail open)."""
+    lock = None
+    for attempt in range(3):
+        lock = open(lock_path, "a")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            held = os.fstat(lock.fileno())
+            cur = os.stat(lock_path)
+            if (held.st_dev, held.st_ino) == (cur.st_dev, cur.st_ino):
+                break
+        except OSError:
+            pass
+        if attempt < 2:
+            lock.close()
+    try:
+        yield lock
+    finally:
+        lock.close()
+
+
+def convert_file(src, out, state_path, mapper=None):
     """Incrementally convert `src` (agy JSONL) to Claude shape appended to `out`.
 
     Raises on failure; the caller reports. Holds an exclusive flock on
-    `<state_path>.lock` for the whole call."""
-    with open(state_path + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    `<state_path>.lock` for the whole call. `mapper`: see convert_records."""
+    with _locked(state_path + ".lock") as lock:
         # The lock is never written, so its mtime is its creation time; refresh
         # it so _prune (run by other conversations) cannot unlink a live lock.
         os.utime(lock.fileno())
@@ -289,7 +316,7 @@ def convert_file(src, out, state_path):
                 consumed += len(rest)
         new_offset = base_off + consumed
 
-        records, new_state = convert_records(steps, pending_state)
+        records, new_state = convert_records(steps, pending_state, mapper)
         if records:
             payload = "".join(
                 json.dumps(r, ensure_ascii=False) + "\n" for r in records
@@ -314,15 +341,17 @@ def convert_file(src, out, state_path):
 
 
 def _prune(base, current_name):
-    """Delete .jsonl/.state/.lock/.tmp files older than 14 days, except the current
-    conversation's (everything sharing the current file's `<id>-` prefix)."""
+    """Delete .jsonl/.state/.state.lock/.state.tmp files older than 14 days,
+    except the current copy's (files whose stem equals the current basename's).
+    Other copies, old-inode ones of the same conversation included, age out."""
     try:
-        cur_id = current_name.rsplit("-", 1)[0] + "-"
+        cur_stem = current_name[: -len(".jsonl")] if current_name.endswith(".jsonl") else current_name
+        keep = {cur_stem + sfx for sfx in (".jsonl", ".state", ".state.lock", ".state.tmp")}
         cutoff = time.time() - PRUNE_SECONDS
         for name in os.listdir(base):
             if not name.endswith((".jsonl", ".state", ".lock", ".tmp")):
                 continue
-            if name.startswith(cur_id):
+            if name in keep:
                 continue
             path = os.path.join(base, name)
             try:
