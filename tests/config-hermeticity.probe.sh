@@ -2,6 +2,10 @@
 # Config hermeticity lint: every tests/*.probe.sh invoking a config-reading bin
 # under plugins/seyag/bin/ must sandbox config (export SYG_CONFIG=0, env -i, or
 # all 4 canonical controls: XDG_CONFIG_HOME, HOME=, CLAUDE_PROJECT_DIR, SYG_CONFIG).
+# Controls are checked file-wide across the probe plus sourced tests/*.sh fixtures
+# (not per-invocation). Static discovery does not track PATH=.../plugins/seyag/bin:...,
+# $VAR/bin/<name> for variables other than PLUGIN/PLUGIN_DIR, or a trailing / on a
+# bin-dir variable assignment (e.g., BIN=".../plugins/seyag/bin/").
 # Usage: tests/config-hermeticity.probe.sh   (from anywhere)
 
 set -uo pipefail
@@ -27,7 +31,10 @@ SOURCE_RE = re.compile(r"(?:^|[;&|]\s*)(?:\.|source)\s+([^\s;|&]+)")
 BIN_VAR_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)=([^\n]*plugins/seyag/bin)(?![/\w.-])")
 TEMP_RHS_RE = re.compile(r'^["\']?\$\{?(?:(?:T|TMP|TMPDIR|tmp|t)(?:\}|(?=/))|rmem[A-Za-z0-9_]*|fix[A-Za-z0-9_]*)')
 TEMP_PREFIX_RE = re.compile(r'\$\{?(?:(?:T|TMP|TMPDIR|tmp|t)(?:\}|(?=/))|rmem[A-Za-z0-9_]*|fix[A-Za-z0-9_]*)\}?/[^\s"\';|&()]*$')
-SKIP_LINE_RE = re.compile(r'>\s*["\']?\$\{?[A-Za-z0-9_]+\}?/plugins/seyag/bin/|(?:^|[;&|]\s*)(?:chmod|grep)\b[^\n;&|]*plugins/seyag/bin/')
+SKIP_SEG_RE = re.compile(
+    r'>\s*["\']?\$\{?[A-Za-z0-9_]+\}?/plugins/seyag/bin/[^\s;&|]*'
+    r'|(?:^\s*|[;&|]\s*)(?:chmod|grep)\b[^\n;&|]*plugins/seyag/bin/[^\n;&|]*'
+)
 STORE_LINT_RE = re.compile(r'(?:^|[;&|(\s])(?:bash\s+)?["\']?(?:\$\{?(?:REPO|REPO_ROOT|ROOT)\}?/)?tests/store-lint\.sh(?![\w.-])')
 
 M = re.MULTILINE
@@ -135,17 +142,16 @@ def find_invoked_cfg_bins(code, cfg_bins, direct_re=None):
         vars_re = re.compile(r"\$\{?(?:" + valt + r")\}?/(" + alt + r")(?![\w.-])")
     invoked = set()
     for ln in nc_lines:
-        if SKIP_LINE_RE.search(ln):
-            continue
+        scan_ln = SKIP_SEG_RE.sub(" ", ln)
         if direct_re is not None:
-            for m in direct_re.finditer(ln):
-                if not TEMP_PREFIX_RE.search(ln[:m.start()]):
+            for m in direct_re.finditer(scan_ln):
+                if not TEMP_PREFIX_RE.search(scan_ln[:m.start()]):
                     invoked.add(m.group(1))
         if vars_re is not None:
-            for m in vars_re.finditer(ln):
+            for m in vars_re.finditer(scan_ln):
                 invoked.add(m.group(1))
-        for m in STORE_LINT_RE.finditer(ln):
-            if not ln[:m.start()].rstrip().endswith((",", "[")):
+        for m in STORE_LINT_RE.finditer(scan_ln):
+            if not scan_ln[:m.start()].rstrip().endswith((",", "[")):
                 invoked.add("backlog-lint(via store-lint.sh)")
     return sorted(invoked)
 
@@ -169,6 +175,7 @@ MUST_PASS = [
     ("fixture creation/assert", 'printf x >"$rmem3/plugins/seyag/bin/demo-cfg"\nchmod 0755 "$rmem3/plugins/seyag/bin/demo-cfg"\ngrep -q plugins/seyag/bin/demo-cfg <<<"$out"\n"$T/plugins/seyag/bin/demo-cfg"'),
     ("comment-only", '# "$REPO/plugins/seyag/bin/demo-cfg"\n# bash tests/store-lint.sh'),
     ("toml array literal", 'store_lint = ["bash", "tests/store-lint.sh"]'),
+    ("indented chmod/grep", '  chmod 0755 "$rmem3/plugins/seyag/bin/demo-cfg"\n  grep -q plugins/seyag/bin/demo-cfg <<<"$out"'),
 ]
 MUST_FAIL = [
     ("no sandbox direct", '"$REPO/plugins/seyag/bin/demo-cfg"', None),
@@ -179,11 +186,13 @@ MUST_FAIL = [
     ("missing SYG_CONFIG", 'export XDG_CONFIG_HOME="$T/x" HOME="$T/h"\nunset CLAUDE_PROJECT_DIR\n"$REPO/plugins/seyag/bin/demo-cfg"', "SYG_CONFIG"),
     ("non-exported SYG_CONFIG=0", 'B="$REPO/plugins/seyag/bin"\nSYG_CONFIG=0 "$B/demo-cfg"', "HOME="),
     ("unsandboxed store-lint.sh", 'bash "$REPO/tests/store-lint.sh"', None),
+    ("piped grep after real bin", '"$REPO/plugins/seyag/bin/demo-cfg" | grep -q plugins/seyag/bin/demo-cfg', None),
+    ("redirect after real bin", '"$REPO/plugins/seyag/bin/demo-cfg" >"$T/plugins/seyag/bin/out"', None),
 ]
 ctrl_bad = []
 for label, snippet in MUST_PASS:
     inv = find_invoked_cfg_bins(snippet, DEMO_BINS)
-    if label in ("non-config bin", "fixture creation/assert", "comment-only", "toml array literal"):
+    if label in ("non-config bin", "fixture creation/assert", "comment-only", "toml array literal", "indented chmod/grep"):
         if inv:
             ctrl_bad.append(f"PASS/{label}: unexpected invoked={inv}")
     else:
@@ -223,7 +232,7 @@ for v in found:
     print("VIOLATION " + v)
 print(f"SCANNED {n_scanned}")
 print(f"BINS {len(cfg_bins)}")
-sys.exit(1 if found else 0)
+sys.exit(4 if found else 0)
 PYEOF
 }
 
@@ -233,17 +242,20 @@ LINT_RC=$?
 if [ "$LINT_RC" -eq 3 ]; then
   bad "A1: classifier positive/negative controls misclassified:"
   printf '%s\n' "$LINT_OUT" | sed 's/^/        /'
-elif [ "$LINT_RC" -ne 0 ] && [ "$LINT_RC" -ne 1 ]; then
+elif [ "$LINT_RC" -ne 0 ] && [ "$LINT_RC" -ne 4 ]; then
   bad "lint: unexpected exit $LINT_RC from run_lint:"
   printf '%s\n' "$LINT_OUT" | sed 's/^/        /'
 else
   ok "A1: classifier positive/negative controls passed"
   SCANNED=$(printf '%s\n' "$LINT_OUT" | sed -n 's/^SCANNED //p')
   BINS=$(printf '%s\n' "$LINT_OUT" | sed -n 's/^BINS //p')
-  if [ "$LINT_RC" -ne 0 ]; then
+  if [ -z "$SCANNED" ] || [ -z "$BINS" ]; then
+    bad "lint: missing SCANNED/BINS summary from run_lint (rc=$LINT_RC):"
+    printf '%s\n' "$LINT_OUT" | sed 's/^/        /'
+  elif [ "$LINT_RC" -eq 4 ]; then
     bad "lint: config-reading bin probe lacks config sandboxing:"
     printf '%s\n' "$LINT_OUT" | grep -vE '^(SCANNED|BINS) ' | sed 's/^/        /'
-  elif [ -z "$SCANNED" ] || [ "$SCANNED" -lt 50 ]; then
+  elif [ "$SCANNED" -lt 50 ]; then
     bad "lint: scanned count ${SCANNED:-0} < 50 (vacuous scan guard)"
   else
     ok "lint: every config-reading bin probe carries config sandboxing ($SCANNED probes scanned, $BINS config-reading bins)"
@@ -274,14 +286,14 @@ printf '%s\n' '#!/usr/bin/env bash' 'REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/
 printf '%s\n' '#!/usr/bin/env bash' 'REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"' '"$REPO/plugins/seyag/bin/demo-cfg"' >"$FIX/tests/demo-ignored.probe.sh"
 
 A2_OUT=$(run_lint "$FIX"); A2_RC=$?
-if [ "$A2_RC" -eq 1 ] \
+if [ "$A2_RC" -eq 4 ] \
   && grep -qE '^VIOLATION tests/demo-untracked-alias\.probe\.sh:.*demo-alias' <<<"$A2_OUT" \
   && grep -qE '^VIOLATION tests/demo-untracked-wrap\.probe\.sh:.*demo-wrap' <<<"$A2_OUT" \
   && ! grep -qE 'demo-ok\.probe\.sh|demo-sourced\.probe\.sh|demo-plain\.probe\.sh|demo-ignored\.probe\.sh' <<<"$A2_OUT" \
   && grep -qxF 'SCANNED 4' <<<"$A2_OUT"; then
   ok "A2: lint catches untracked violating alias/wrapper probes and skips gitignored and non-config probes"
 else
-  bad "A2: expected rc=1, alias+wrap violations, no false flags, SCANNED 4 (rc=$A2_RC): $A2_OUT"
+  bad "A2: expected rc=4, alias+wrap violations, no false flags, SCANNED 4 (rc=$A2_RC): $A2_OUT"
 fi
 
 rm -f "$FIX/tests/demo-untracked-alias.probe.sh" "$FIX/tests/demo-untracked-wrap.probe.sh"
