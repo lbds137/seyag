@@ -95,6 +95,12 @@ stats:    reads local transcripts only (--no-archive is accepted and has no effe
           Only leading env assignments and bare command/env wrappers are stripped (not timeout,
           sudo, nice, or xargs).
           --by slug|session splits each driver by project or session. Error text is never printed.
+asks:     owner-directed asks (auq, bang, deny, proseask) across local transcripts and the archive.
+          --no-text omits the text column (project name and 8-char session id remain, privacy becomes
+          structural). Categories: prod-deploy, worktree-removal, scratch-delete, force-push,
+          hook-block (a filterable deny category for hook blocks), and other. Clockless archive
+          asks or answers (_created_at without a real timestamp) are marked unmeasured and emit an
+          empty expired column (null in --json) instead of counting as unanswered or expired.
 Ids are shown shortened (transcript 8 chars, app and archive cse id 14 chars); a full id appearing inside printed
 message text (a title, a prompt, a grep snippet) is masked the same way. The ledger holds full ids.
 Usage errors exit 2.
@@ -127,6 +133,7 @@ try:
 except Exception:
     pass
 
+# Intentional hard coupling to hooks/lib/agy_transcript; keep outside config_env's try/except.
 sys.path.insert(0, os.path.join(_SYG_ROOT, "hooks", "lib"))
 import agy_transcript
 
@@ -652,7 +659,7 @@ def parts(e, t):
 AGY_WORKTREE_RE = re.compile(r"/\.claude/worktrees/[^/]+/?$")
 
 
-# Shape-only header heuristic (via agy_transcript.parse_ask_answers) without PLANNER_RESPONSE tool-call correlation.
+# Delegates to agy_transcript.parse_ask_answers (shape-only header heuristic).
 def _agy_ask_answers(content):
     """Non-empty, non-'User Skipped' answer strings from an agy ask_question GENERIC result, or None."""
     parsed = agy_transcript.parse_ask_answers(content)
@@ -1949,6 +1956,7 @@ DENY_AVAIL = re.compile(r"(classifier|auto-mode)[^.\n]{0,60}temporarily unavaila
 # "emergency") must not match, and past-tense forms ("removed", "merged") deliberately do
 # not either - proseask pins strict present-tense asks.
 PROSE = re.compile(r"\b(delete|remove|clean ?up|rm|force.?push|merge)\b[^?\n]{0,160}\?\s*$", re.I)
+HOOK_BLOCK_RE = re.compile(r"blocked by .*hook", re.I)
 ASK_CATEGORIES = {
     "prod-deploy": re.compile(r"railway|deploy|production|prod env|ship it|push to (prod|production)|redeploy", re.I),
     "worktree-removal": re.compile(r"worktree|safe-worktree-clean|branch (cleanup|sweep)|prune.*branch", re.I),
@@ -1957,11 +1965,13 @@ ASK_CATEGORIES = {
 }
 
 
-def ask_category(text):
+def ask_category(text, kind=None):
+    if kind == "deny" and HOOK_BLOCK_RE.search(text):
+        return "hook-block"
     return next((name for name, rx in ASK_CATEGORIES.items() if rx.search(text)), "other")
 
 
-def detect_ask(t, e, raw=False):
+def detect_ask(t, e, raw=False, skip_deny_ids=()):
     """(kind, auq tool_use id, body) for an ask-carrying entry, else (None, None, None)."""
     m = e.get("message")
     content = m.get("content") if isinstance(m, dict) else None
@@ -1987,6 +1997,8 @@ def detect_ask(t, e, raw=False):
     elif t == "user":
         for c in content:
             if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("is_error"):
+                if c.get("tool_use_id") in skip_deny_ids:
+                    continue  # rejected AskUserQuestion already emits an auq row
                 txt = result_text(c)
                 body = txt if raw else REMINDER_RE.sub("", txt)
                 if DENY_AVAIL.search(body[:600]):
@@ -1997,7 +2009,17 @@ def detect_ask(t, e, raw=False):
 
 
 def asks_file(path, proj, sess, app, dropped, tsfn, a, since, until, seen_uuids):
-    pending, file_asks, auq_pending = [], [], {}  # auq_pending: tool_use id -> pending auq item
+    pending, file_asks, auq_pending, auq_ids = [], [], {}, set()
+
+    def _resolve_pending(real, ts):
+        for item in pending:
+            if real:
+                item["wait_s"] = max(0, int((ts - item["_ts"]).total_seconds()))
+            else:
+                item["_unmeasured"] = True
+        pending.clear()
+        auq_pending.clear()
+
     for t, ts, e in Reader(path).scan(fast=True, ts=tsfn):
         if t == "bridge-session":
             app = app or e.get("bridgeSessionId")
@@ -2005,35 +2027,31 @@ def asks_file(path, proj, sess, app, dropped, tsfn, a, since, until, seen_uuids)
         if t not in MINEABLE or not ts:
             continue
         real = log_ts(e.get("timestamp")) is not None  # wait_s needs a real clock on BOTH ends; a
-        u = e.get("uuid")                              # _created_at-only event resolves nothing
+        u = e.get("uuid")                              # _created_at-only event marks pending unmeasured
         if is_owner_turn(t, e, enqueue=True) and not e.get("isCompactSummary"):  # automated compaction text is not the owner
-            if real:
-                for item in pending:
-                    item["wait_s"] = max(0, int((ts - item["_ts"]).total_seconds()))
-                pending.clear()
-                auq_pending.clear()
+            _resolve_pending(real, ts)
         elif t == "user" and auq_pending:
             m = e.get("message")
             content = m.get("content") if isinstance(m, dict) else None
             # An AskUserQuestion is answered by a non-error tool_result carrying its tool_use id
             # (usually the entry's only part, so it is not an owner turn); that answer ends every
             # pending ask's wait. An ERROR result is no answer.
-            if real and isinstance(content, list) and any(
+            if isinstance(content, list) and any(
                 isinstance(p, dict) and p.get("type") == "tool_result" and not p.get("is_error")
                 and p.get("tool_use_id") in auq_pending for p in content
             ):
-                for item in pending:
-                    item["wait_s"] = max(0, int((ts - item["_ts"]).total_seconds()))
-                pending.clear()
-                auq_pending.clear()
+                _resolve_pending(real, ts)
         if u and u in dropped:  # archive only: suppress EMITTING the duplicate, not its pairing
             continue
         if not (since <= ts < until):
             continue
-        kind, auq_id, body = detect_ask(t, e, a.raw)
+        kind, auq_id, body = detect_ask(t, e, a.raw, skip_deny_ids=auq_ids)
         if kind:
+            if kind == "auq" and auq_id:
+                auq_ids.add(auq_id)
             cleaned = clean(body, a.raw)
-            cat = ask_category(cleaned)
+            cat_src = clean(body[:600], a.raw) if kind == "deny" else cleaned
+            cat = ask_category(cat_src, kind)
             item = {
                 "_ts": ts,
                 "_uuid": u,
@@ -2049,11 +2067,13 @@ def asks_file(path, proj, sess, app, dropped, tsfn, a, since, until, seen_uuids)
             }
             if kind == "deny":  # a deny is a block event, not a waiting ask: never
                 item["_nowait"] = True  # resolves, and it measures nothing it cannot know
-            file_asks.append(item)
-            if real and "_nowait" not in item:  # a _created_at-only ask has no real clock to subtract from: never paired
+            elif not real:  # a _created_at-only ask has no real clock: wait/expiry unknowable
+                item["_unmeasured"] = True
+            else:
                 pending.append(item)
                 if auq_id:
                     auq_pending[auq_id] = item
+            file_asks.append(item)
     if not app_ok(app, a):
         return []
     out = []
@@ -2065,6 +2085,8 @@ def asks_file(path, proj, sess, app, dropped, tsfn, a, since, until, seen_uuids)
             seen_uuids.add(u)
         if "_nowait" in item:  # deny rows: no wait accounting at all, so never "expired"
             item["expired"] = 0
+        elif "_unmeasured" in item:
+            item["expired"] = None
         else:
             w = item["wait_s"]
             item["expired"] = 1 if (w is None or w > 86400) else 0
@@ -2091,8 +2113,9 @@ def build_asks_summary(rows):
             "kind": kind,
             "category": cat,
             "count": len(items),
-            "unanswered": sum(1 for r in items if r["wait_s"] is None and not r.get("_nowait")),
-            "expired": sum(r["expired"] for r in items if not r.get("_nowait")),
+            "unanswered": sum(1 for r in items if r["wait_s"] is None and not r.get("_nowait") and not r.get("_unmeasured")),
+            "expired": sum(r["expired"] for r in items if r["expired"] is not None and not r.get("_nowait")),
+            "unmeasured": sum(1 for r in items if r.get("_unmeasured")),
             "median_wait": med,
             "max_wait": mx,
         })
@@ -2111,7 +2134,7 @@ def cmd_asks(a):
         if bad:
             die(f"unknown kind {bad[0]!r}; kinds: {', '.join(ASK_KINDS)}")
         want_kinds = set(ks)
-    valid_cats = (*ASK_CATEGORIES, "other")
+    valid_cats = (*ASK_CATEGORIES, "hook-block", "other")
     want_cats = set(valid_cats)
     if a.category is not None:
         cs = a.category.split(",")
@@ -2122,6 +2145,8 @@ def cmd_asks(a):
     seen_uuids, rows = set(), []
     for slug, path, _ in transcripts():
         if not file_ok(slug, path, a, since):
+            continue
+        if a.app and not app_ok(raw_bridge_id(path), a):
             continue
         rows.extend(asks_file(path, project(slug), id8(path.stem), None, set(), None, a, since, until, seen_uuids))
     if not a.no_archive and ARCHIVE_DIR.is_dir():
@@ -2137,26 +2162,29 @@ def cmd_asks(a):
     rows = [r for r in rows if r["kind"] in want_kinds and r["category"] in want_cats]
     summary = build_asks_summary(rows)
     t_med, t_mx = wait_stats(rows)
-    t_unans = sum(1 for r in rows if r["wait_s"] is None and not r.get("_nowait"))
-    t_exp = sum(r["expired"] for r in rows)
-    for r in rows:  # strip the private deny flag before any output path, like _ts/_uuid
+    t_unans = sum(1 for r in rows if r["wait_s"] is None and not r.get("_nowait") and not r.get("_unmeasured"))
+    t_exp = sum(r["expired"] for r in rows if r["expired"] is not None)
+    t_unmeas = sum(1 for r in rows if r.get("_unmeasured"))
+    for r in rows:  # strip private flags before any output path, like _ts/_uuid
         r.pop("_nowait", None)
+        r.pop("_unmeasured", None)
     if a.json:
         if len(rows) > a.max:
             warn(f"{len(rows) - a.max} more suppressed")
         print(json.dumps({"rows": rows[: a.max], "summary": summary, "total": len(rows)}, ensure_ascii=False))
     elif a.summary:
-        print("kind\tcategory\tcount\tunanswered\texpired\tmedian_wait\tmax_wait")
+        print("kind\tcategory\tcount\tunanswered\texpired\tunmeasured\tmedian_wait\tmax_wait")
         for s in summary:
             med = "" if s["median_wait"] is None else str(s["median_wait"])
             mx = "" if s["max_wait"] is None else str(s["max_wait"])
-            print(f"{s['kind']}\t{s['category']}\t{s['count']}\t{s['unanswered']}\t{s['expired']}\t{med}\t{mx}")
-        print(f"TOTAL\t\t{len(rows)}\t{t_unans}\t{t_exp}\t{'' if t_med is None else t_med}\t{'' if t_mx is None else t_mx}")
+            print(f"{s['kind']}\t{s['category']}\t{s['count']}\t{s['unanswered']}\t{s['expired']}\t{s['unmeasured']}\t{med}\t{mx}")
+        print(f"TOTAL\t\t{len(rows)}\t{t_unans}\t{t_exp}\t{t_unmeas}\t{'' if t_med is None else t_med}\t{'' if t_mx is None else t_mx}")
     else:
         for r in rows[: a.max]:
             w = "" if r["wait_s"] is None else str(r["wait_s"])
+            exp = "" if r["expired"] is None else str(r["expired"])
             txt = "" if r["text"] is None else r["text"]
-            print(f"{r['project']}\t{r['session']}\t{r['ts']}\t{r['kind']}\t{r['category']}\t{w}\t{r['expired']}\t{r['privacy']}\t{txt}")
+            print(f"{r['project']}\t{r['session']}\t{r['ts']}\t{r['kind']}\t{r['category']}\t{w}\t{exp}\t{r['privacy']}\t{txt}")
         if len(rows) > a.max:
             warn(f"{len(rows) - a.max} more suppressed")
     sys.exit(0 if rows else 1)
