@@ -1119,14 +1119,14 @@ fi
 [ "$(sed -n 9p "$T/out")" = "$(printf 'Projects-beta\tcccccccc\t2026-09-25 03:05\tproseask\tforce-push\t30\t0\ttext\tHistory rewritten. Ok to force-push now?')" ] \
   && ok "asks second force-push proseask row (wait_s=30)" \
   || bad "asks row 9: $(sed -n 9p "$T/out")"
-[ "$(sed -n 10p "$T/out")" = "$(printf 'claude.ai\tcse_01AAAAAAAA\t2026-09-25 04:00\tauq\tprod-deploy\t\t1\ttext\tShip it to prod env?')" ] \
-  && ok "asks archive row: _created_at-only ask carries no real clock, is never paired (empty wait_s, expired=1); archive dup of a local uuid stays suppressed" \
+[ "$(sed -n 10p "$T/out")" = "$(printf 'claude.ai\tcse_01AAAAAAAA\t2026-09-25 04:00\tauq\tprod-deploy\t\t\ttext\tShip it to prod env?')" ] \
+  && ok "asks archive row: _created_at-only ask carries no real clock, is unmeasured (empty wait_s, empty expired); archive dup of a local uuid stays suppressed" \
   || bad "asks row 10: $(sed -n 10p "$T/out")"
 [ "$(sed -n 11p "$T/out")" = "$(printf 'claude.ai\tcse_01AAAAAAAA\t2026-09-25 06:00\tauq\tscratch-delete\t30\t0\ttext\tClean the scratch dir?')" ] \
   && ok "asks archive row: locally-duplicated owner turn still resolves the ask (wait_s=30) while the duplicate event itself stays suppressed" \
   || bad "asks row 11: $(sed -n 11p "$T/out")"
-[ "$(sed -n 12p "$T/out")" = "$(printf 'claude.ai\tcse_01AAAAAAAA\t2026-09-25 07:00\tauq\tprod-deploy\t\t1\ttext\tDeploy docs now?')" ] \
-  && ok "asks archive row answered by a _created_at-only owner entry: no real clock on the answer, the ask stays pending with no later real-clock event to pair (empty wait_s, expired=1; not the clock-mixed 30)" \
+[ "$(sed -n 12p "$T/out")" = "$(printf 'claude.ai\tcse_01AAAAAAAA\t2026-09-25 07:00\tauq\tprod-deploy\t\t\ttext\tDeploy docs now?')" ] \
+  && ok "asks archive row answered by a _created_at-only owner entry: no real clock on the answer, marked unmeasured (empty wait_s, empty expired; not the clock-mixed 30)" \
   || bad "asks row 12: $(sed -n 12p "$T/out")"
 [ "$(sed -n 13p "$T/out")" = "$(printf 'Projects-alpha\taaaaaaaa\t2026-09-25 19:00\tdeny\tother\t\t0\ttext\tPermission to use Bash was denied for: gh api /rate-limited-endpoint')" ] \
   && ok "asks deny row: a genuine denial whose text mentions 'rate limited' in the COMMAND still emits (the availability guard needs 'temporarily unavailable' first) and stays wait-less even with an owner turn right after" \
@@ -1173,22 +1173,22 @@ arun asks --project claude && [ "$(wc -l < "$T/out")" = 3 ] && grep -q "^claude\
   || bad "asks --project claude: $(cat "$T/out")"
 
 arun asks --summary && [ "$(wc -l < "$T/out")" = 10 ] \
-  && [ "$(sed -n 1p "$T/out")" = "$(printf 'kind\tcategory\tcount\tunanswered\texpired\tmedian_wait\tmax_wait')" ] \
-  && [ "$(sed -n 2p "$T/out")" = "$(printf 'auq\tprod-deploy\t5\t3\t3\t50\t60')" ] \
-  && [ "$(sed -n 3p "$T/out")" = "$(printf 'proseask\tforce-push\t3\t2\t2\t30\t30')" ] \
-  && [ "$(sed -n 4p "$T/out")" = "$(printf 'proseask\tother\t2\t0\t0\t240\t360')" ] \
-  && [ "$(sed -n 5p "$T/out")" = "$(printf 'auq\tother\t1\t1\t1\t\t')" ] \
-  && [ "$(sed -n 6p "$T/out")" = "$(printf 'auq\tscratch-delete\t1\t0\t0\t30\t30')" ] \
-  && [ "$(sed -n 7p "$T/out")" = "$(printf 'bang\tworktree-removal\t1\t0\t0\t45\t45')" ] \
-  && [ "$(sed -n 8p "$T/out")" = "$(printf 'deny\tother\t1\t0\t0\t\t')" ] \
-  && [ "$(sed -n 9p "$T/out")" = "$(printf 'deny\tscratch-delete\t1\t0\t0\t\t')" ] \
-  && [ "$(sed -n 10p "$T/out")" = "$(printf 'TOTAL\t\t15\t6\t6\t45\t360')" ] \
+  && [ "$(sed -n 1p "$T/out")" = "$(printf 'kind\tcategory\tcount\tunanswered\texpired\tunmeasured\tmedian_wait\tmax_wait')" ] \
+  && [ "$(sed -n 2p "$T/out")" = "$(printf 'auq\tprod-deploy\t5\t1\t1\t2\t50\t60')" ] \
+  && [ "$(sed -n 3p "$T/out")" = "$(printf 'proseask\tforce-push\t3\t2\t2\t0\t30\t30')" ] \
+  && [ "$(sed -n 4p "$T/out")" = "$(printf 'proseask\tother\t2\t0\t0\t0\t240\t360')" ] \
+  && [ "$(sed -n 5p "$T/out")" = "$(printf 'auq\tother\t1\t1\t1\t0\t\t')" ] \
+  && [ "$(sed -n 6p "$T/out")" = "$(printf 'auq\tscratch-delete\t1\t0\t0\t0\t30\t30')" ] \
+  && [ "$(sed -n 7p "$T/out")" = "$(printf 'bang\tworktree-removal\t1\t0\t0\t0\t45\t45')" ] \
+  && [ "$(sed -n 8p "$T/out")" = "$(printf 'deny\tother\t1\t0\t0\t0\t\t')" ] \
+  && [ "$(sed -n 9p "$T/out")" = "$(printf 'deny\tscratch-delete\t1\t0\t0\t0\t\t')" ] \
+  && [ "$(sed -n 10p "$T/out")" = "$(printf 'TOTAL\t\t15\t4\t4\t2\t45\t360')" ] \
   && ok "asks --summary prints sorted kind*category aggregate table plus TOTAL instead of rows; deny rows carry no wait so they sit out unanswered/expired/median/max entirely" \
   || bad "asks --summary: $(cat "$T/out")"
 
 arun asks --summary --kinds proseask --category force-push --until 2026-09-25T02:00 \
-  && [ "$(sed -n 2p "$T/out")" = "$(printf 'proseask\tforce-push\t1\t1\t1\t\t')" ] \
-  && [ "$(sed -n 3p "$T/out")" = "$(printf 'TOTAL\t\t1\t1\t1\t\t')" ] \
+  && [ "$(sed -n 2p "$T/out")" = "$(printf 'proseask\tforce-push\t1\t1\t1\t0\t\t')" ] \
+  && [ "$(sed -n 3p "$T/out")" = "$(printf 'TOTAL\t\t1\t1\t1\t0\t\t')" ] \
   && ok "asks --summary with only unanswered rows leaves median_wait/max_wait empty" \
   || bad "asks --summary unanswered: $(cat "$T/out")"
 
@@ -1196,14 +1196,15 @@ arun asks --json && python3 -c '
 import json, sys
 d = json.load(sys.stdin)
 assert d["total"] == 15 and len(d["rows"]) == 15 and len(d["summary"]) == 8, d
-r0, r2, r3 = d["rows"][0], d["rows"][2], d["rows"][3]
+r0, r2, r3, r9, r11 = d["rows"][0], d["rows"][2], d["rows"][3], d["rows"][9], d["rows"][11]
 assert r0["kind"] == "auq" and r0["category"] == "prod-deploy" and r0["wait_s"] == 60 and r0["expired"] == 0 and r0["privacy"] == "text", r0
 assert r2["kind"] == "deny" and r2["wait_s"] is None and r2["expired"] == 0, r2
 assert r3["kind"] == "proseask" and r3["wait_s"] is None and r3["expired"] == 1, r3
-assert all("_nowait" not in r and "_ts" not in r and "_uuid" not in r for r in d["rows"]), "private keys leak"
+assert r9["expired"] is None and r11["expired"] is None, (r9, r11)
+assert all("_nowait" not in r and "_unmeasured" not in r and "_ts" not in r and "_uuid" not in r for r in d["rows"]), "private keys leak"
 s0, s1 = d["summary"][0], d["summary"][1]
-assert s0 == {"kind": "auq", "category": "prod-deploy", "count": 5, "unanswered": 3, "expired": 3, "median_wait": 50, "max_wait": 60}, s0
-assert s1 == {"kind": "proseask", "category": "force-push", "count": 3, "unanswered": 2, "expired": 2, "median_wait": 30, "max_wait": 30}, s1
+assert s0 == {"kind": "auq", "category": "prod-deploy", "count": 5, "unanswered": 1, "expired": 1, "unmeasured": 2, "median_wait": 50, "max_wait": 60}, s0
+assert s1 == {"kind": "proseask", "category": "force-push", "count": 3, "unanswered": 2, "expired": 2, "unmeasured": 0, "median_wait": 30, "max_wait": 30}, s1
 ' < "$T/out" && ok "asks --json emits rows, summary and total with null for unknown wait_s" || bad "asks --json: $(cat "$T/out" "$T/err")"
 
 arun asks --json --no-text --kinds proseask --category force-push --until 2026-09-25T02:00 && python3 -c '
@@ -1213,7 +1214,7 @@ assert d["total"] == 1 and len(d["rows"]) == 1, d
 r = d["rows"][0]
 assert r["privacy"] == "structural" and r["text"] is None and r["wait_s"] is None, r
 s = d["summary"][0]
-assert s["median_wait"] is None and s["max_wait"] is None and s["unanswered"] == 1, s
+assert s["median_wait"] is None and s["max_wait"] is None and s["unanswered"] == 1 and s["unmeasured"] == 0, s
 ' < "$T/out" && ok "asks --json --no-text sets text=null and unknown median_wait/max_wait=null" || bad "asks --json --no-text: $(cat "$T/out" "$T/err")"
 
 arun asks --kinds auq,bang && [ "$(wc -l < "$T/out")" = 8 ] && ok "asks --kinds filters comma-separated kinds" || bad "asks --kinds: $(cat "$T/out")"
@@ -1237,6 +1238,106 @@ arun asks --summary --json; [ $rc = 2 ] && [ ! -s "$T/out" ] && grep -q "not all
 arun asks --rows; [ $rc = 0 ] && ok "asks --rows alone stays valid (the explicit default form)" || bad "asks --rows alone: rc=$rc $(cat "$T/out" "$T/err")"
 arun asks --max 0; [ $rc = 2 ] && grep -q -- "--max must be at least 1" "$T/err" && ok "asks --max 0 exits 2" || bad "asks --max 0: rc=$rc $(cat "$T/err")"
 
+# 5f. asks follow-ups (TASK-32)
+ASKS2_DIR="$T/asks2-projects"; ASKS2_ARCH="$T/asks2-archive"
+mkdir -p \
+  "$ASKS2_DIR/-home-deck-Projects-proj1" \
+  "$ASKS2_DIR/-home-deck-Projects-proj2" \
+  "$ASKS2_DIR/-home-deck-Projects-proj3" \
+  "$ASKS2_DIR/-home-deck-Projects-proj5" \
+  "$ASKS2_DIR/-home-deck-Projects-proj6" \
+  "$ASKS2_DIR/-home-deck-Projects-proj7" \
+  "$ASKS2_DIR/-home-deck-Projects-proj8" \
+  "$ASKS2_ARCH"
+BRIDGE2_MATCH=cse_02MATCH00000000000000000
+BRIDGE2_OTHER=cse_02OTHER00000000000000000
+BRIDGE2_ARCH=cse_02ARCH000000000000000000
+cat > "$ASKS2_DIR/-home-deck-Projects-proj1/bbbbbbbb-0001-4000-8000-000000000001.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-09-26T04:00:00Z","message":{"content":[{"type":"tool_use","id":"tu_rej1","name":"AskUserQuestion","input":{"questions":[{"question":"Deploy service now?"}]}}]}}
+{"type":"user","timestamp":"2026-09-26T04:00:30Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_rej1","is_error":true,"content":"The user doesn't want to proceed with this tool use. The tool use was rejected."}]}}
+EOF
+cat > "$ASKS2_DIR/-home-deck-Projects-proj2/bbbbbbbb-0002-4000-8000-000000000002.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-09-26T05:00:00Z","message":{"content":[{"type":"tool_use","id":"tu_rej2","name":"AskUserQuestion","input":{"questions":[{"question":"Clean up old branch?"}]}}]}}
+{"type":"user","timestamp":"2026-09-26T05:01:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_rej2","is_error":true,"content":"user rejected tool use"},{"type":"text","text":"no, keep it for now"}]}}
+EOF
+cat > "$ASKS2_DIR/-home-deck-Projects-proj3/bbbbbbbb-0003-4000-8000-000000000003.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-09-26T06:00:00Z","message":{"content":[{"type":"tool_use","id":"tu_rej3","name":"AskUserQuestion","input":{"questions":[{"question":"Proceed with step 1?"}]}}]}}
+{"type":"user","timestamp":"2026-09-26T06:00:20Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_rej3","is_error":true,"content":"The user doesn't want to proceed"},{"type":"tool_result","tool_use_id":"tu_other_bash","is_error":true,"content":"Permission to use Bash was denied by classifier: rm -rf /tmp/scratch"}]}}
+EOF
+cat > "$ASKS2_ARCH/$BRIDGE2_ARCH.jsonl" <<EOF
+{"type":"assistant","timestamp":"2026-09-26T07:00:00Z","message":{"content":[{"type":"tool_use","id":"tu_arch_cm1","name":"AskUserQuestion","input":{"questions":[{"question":"Deploy docs to prod?"}]}}]},"_session":"$BRIDGE2_ARCH","_title":"Clockless Answer"}
+{"type":"user","_created_at":"2026-09-26T07:00:30Z","message":{"content":"yes go ahead"},"_session":"$BRIDGE2_ARCH","_title":"Clockless Answer"}
+{"type":"user","timestamp":"2026-09-26T07:05:00Z","message":{"content":"later real-clock turn"},"_session":"$BRIDGE2_ARCH","_title":"Clockless Answer"}
+{"type":"assistant","timestamp":"2026-09-26T07:10:00Z","message":{"content":[{"type":"tool_use","id":"tu_arch_cm2","name":"AskUserQuestion","input":{"questions":[{"question":"Deploy archive hotfix?"}]}}]},"_session":"$BRIDGE2_ARCH","_title":"Clockless Answer"}
+{"type":"user","_created_at":"2026-09-26T07:10:20Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_arch_cm2","content":"ship it"}]},"_session":"$BRIDGE2_ARCH","_title":"Clockless Answer"}
+{"type":"user","timestamp":"2026-09-26T07:15:00Z","message":{"content":"second real-clock turn"},"_session":"$BRIDGE2_ARCH","_title":"Clockless Answer"}
+EOF
+cat > "$ASKS2_DIR/-home-deck-Projects-proj5/bbbbbbbb-0005-4000-8000-000000000005.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-09-26T08:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_hb1","is_error":true,"content":"blocked by pre-tool-use hook: refusing deploy to prod env"}]}}
+EOF
+cat > "$ASKS2_DIR/-home-deck-Projects-proj6/bbbbbbbb-0006-4000-8000-000000000006.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-09-26T09:00:00Z","message":{"content":[{"type":"text","text":"Should I clean up the file that was blocked by pre-tool hook?"}]}}
+EOF
+cat > "$ASKS2_DIR/-home-deck-Projects-proj7/bbbbbbbb-0007-4000-8000-000000000007.jsonl" <<EOF
+{"type":"user","timestamp":"2026-09-26T10:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_d600","is_error":true,"content":"Permission to use Bash was denied by classifier: ${PAD620} deploy to production"}]}}
+EOF
+cat > "$ASKS2_DIR/-home-deck-Projects-proj8/bbbbbbbb-0008-4000-8000-000000000008.jsonl" <<EOF
+{"type":"bridge-session","sessionId":"bbbbbbbb-0008-4000-8000-000000000008","bridgeSessionId":"$BRIDGE2_MATCH"}
+{"type":"assistant","timestamp":"2026-09-26T11:00:00Z","message":{"content":[{"type":"tool_use","id":"tu_m8","name":"AskUserQuestion","input":{"question":"Deploy matched app?"}}]}}
+EOF
+cat > "$ASKS2_DIR/-home-deck-Projects-proj8/bbbbbbbb-0009-4000-8000-000000000009.jsonl" <<EOF
+{"type":"bridge-session","sessionId":"bbbbbbbb-0009-4000-8000-000000000009","bridgeSessionId":"$BRIDGE2_OTHER"}
+{not json at all
+{"type":"assistant","timestamp":"2026-09-26T11:05:00Z","message":{"content":[{"type":"tool_use","id":"tu_o8","name":"AskUserQuestion","input":{"question":"Deploy other app?"}}]}}
+EOF
+arun2() { CLAUDE_PROJECTS_DIR="$ASKS2_DIR" CLAUDE_SESSION_ARCHIVE="$ASKS2_ARCH" run "$@"; }
+
+arun2 asks --project proj1 && [ "$(wc -l < "$T/out")" = 1 ] \
+  && [ "$(sed -n 1p "$T/out")" = "$(printf 'Projects-proj1\tbbbbbbbb\t2026-09-26 00:00\tauq\tprod-deploy\t\t1\ttext\tDeploy service now?')" ] \
+  && ok "asks rejected auq does not emit duplicate deny row" \
+  || bad "asks rejected auq: $(cat "$T/out" "$T/err")"
+
+arun2 asks --project proj2 && [ "$(wc -l < "$T/out")" = 1 ] \
+  && [ "$(sed -n 1p "$T/out")" = "$(printf 'Projects-proj2\tbbbbbbbb\t2026-09-26 01:00\tauq\tother\t60\t0\ttext\tClean up old branch?')" ] \
+  && ok "asks rejected auq with owner text does not emit duplicate deny and resolves wait" \
+  || bad "asks rejected auq with text: $(cat "$T/out" "$T/err")"
+
+arun2 asks --project proj3 && [ "$(wc -l < "$T/out")" = 2 ] \
+  && [ "$(sed -n 1p "$T/out")" = "$(printf 'Projects-proj3\tbbbbbbbb\t2026-09-26 02:00\tauq\tother\t\t1\ttext\tProceed with step 1?')" ] \
+  && [ "$(sed -n 2p "$T/out")" = "$(printf 'Projects-proj3\tbbbbbbbb\t2026-09-26 02:00\tdeny\tscratch-delete\t\t0\ttext\tPermission to use Bash was denied by classifier: rm -rf /tmp/scratch')" ] \
+  && ok "asks rejected auq skips only its own tool_use_id while sibling deny still emits" \
+  || bad "asks sibling deny: $(cat "$T/out" "$T/err")"
+
+arun2 asks --project claude && [ "$(wc -l < "$T/out")" = 2 ] \
+  && [ "$(sed -n 1p "$T/out")" = "$(printf 'claude.ai\tcse_02ARCH0000\t2026-09-26 03:00\tauq\tprod-deploy\t\t\ttext\tDeploy docs to prod?')" ] \
+  && [ "$(sed -n 2p "$T/out")" = "$(printf 'claude.ai\tcse_02ARCH0000\t2026-09-26 03:10\tauq\tprod-deploy\t\t\ttext\tDeploy archive hotfix?')" ] \
+  && arun2 asks --project claude --summary \
+  && [ "$(sed -n 2p "$T/out")" = "$(printf 'auq\tprod-deploy\t2\t0\t0\t2\t\t')" ] \
+  && ok "asks clockless answer marks ask unmeasured and does not pair with later real-clock turn" \
+  || bad "asks clockless answer: $(cat "$T/out" "$T/err")"
+
+arun2 asks --project proj5 --category hook-block && [ "$(wc -l < "$T/out")" = 1 ] \
+  && [ "$(sed -n 1p "$T/out")" = "$(printf 'Projects-proj5\tbbbbbbbb\t2026-09-26 04:00\tdeny\thook-block\t\t0\ttext\tblocked by pre-tool-use hook: refusing deploy to prod env')" ] \
+  && { arun2 asks --project proj5 --category prod-deploy; [ "$rc" = 1 ] && [ ! -s "$T/out" ]; } \
+  && ok "asks deny hook block classifies as hook-block instead of inflating other categories" \
+  || bad "asks hook-block: $(cat "$T/out" "$T/err")"
+
+arun2 asks --project proj6 && [ "$(wc -l < "$T/out")" = 1 ] \
+  && [ "$(sed -n 1p "$T/out")" = "$(printf 'Projects-proj6\tbbbbbbbb\t2026-09-26 05:00\tproseask\tother\t\t1\ttext\tShould I clean up the file that was blocked by pre-tool hook?')" ] \
+  && ok "asks non-deny mentioning blocked by hook does not get hook-block category" \
+  || bad "asks non-deny hook wording: $(cat "$T/out" "$T/err")"
+
+arun2 asks --project proj7 && [ "$(wc -l < "$T/out")" = 1 ] \
+  && [ "$(cut -f4,5 "$T/out")" = "$(printf 'deny\tother')" ] \
+  && ok "asks deny classifies on first 600 chars only, ignoring keywords past 600" \
+  || bad "asks deny 600 cap: $(cat "$T/out" "$T/err")"
+
+arun2 asks --app cse_02MATCH --no-archive && [ "$(wc -l < "$T/out")" = 1 ] \
+  && [ ! -s "$T/err" ] \
+  && grep -q "Deploy matched app?" "$T/out" \
+  && ok "asks --app skips non-matching local transcript without decoding malformed JSON" \
+  || bad "asks --app prefilter: rc=$rc out=$(cat "$T/out") err=$(cat "$T/err")"
+
 # 6. no full ids anywhere
 grep -q -e "$A_ID" -e "$B_ID" -e "$C_ID" -e "$D_ID" -e "$UNKNOWN" -e "$BRIDGE" -e "$CLOUD" -e "$ARCH_CLOUD" -e "$SKEW" "$ALL" \
   && bad "a full transcript or bridge id leaked: $(grep -m1 -e "$A_ID" -e "$B_ID" -e "$C_ID" -e "$D_ID" -e "$UNKNOWN" -e "$BRIDGE" -e "$CLOUD" -e "$ARCH_CLOUD" -e "$SKEW" "$ALL")" \
@@ -1247,6 +1348,7 @@ grep -q "cse_01BBBBBBBB" "$ALL" && ok "(leak check positive control: the short a
 # 7. help / usage
 run --help; [ $rc = 0 ] && grep -q "^Usage:" "$T/out" && grep -q -- "--extract-due" "$T/out" && grep -q "mtime-approximated" "$T/out" && grep -q "session-log asks" "$T/out" \
   && grep -q -- "--rows|--summary|--json" "$T/out" \
+  && grep -q "unmeasured" "$T/out" && grep -q "hook-block" "$T/out" \
   && ok "--help exits 0 with Usage, asks and --extract-due notes, mutually exclusive asks output flags" || bad "--help rc=$rc"
 run grep -h; [ $rc = 0 ] && grep -q "^Usage:" "$T/out" && ok "verb -h exits 0 with Usage" || bad "grep -h rc=$rc"
 run bogus; [ $rc = 2 ] && ok "unknown verb exits 2" || bad "unknown verb rc=$rc"
