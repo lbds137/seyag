@@ -2,6 +2,54 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.325 - 2026-12-14
+
+### Features
+- **lossy-pipe-guard:** rule 5 `gate`: a gate command (`SYG_LOSSY_PIPE_GATE_CMDS`) piped into a filter whose status feeds `&&`/`||`/a condition blocks unless `pipefail` is set first; `SYG_LOSSY_PIPE_GATES=0` turns it off (TASK-436) (#761)
+- **lossy-pipe-guard:** sub-check `gate-discard` blocks a gate whose verdict a `;`/newline drops before a test-suite or job launch (`mem-gate; pytest`); honoured: `&&` into the launch, `|| exit`/`|| { ...; exit; }`, a `$?`/PIPESTATUS capture or test, `set -e` (plus pipefail when piped) for a whole-list gate; knobs `SYG_LOSSY_PIPE_GATE_DISCARDS` (default on) and `SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS`; folds #761 lows (TASK-439) (#764)
+- **pr-monitoring:** new `bin/pr-state` single-call PR diagnostic (metadata, a loud CONFLICTING callout, head-SHA workflow and check runs, `VERDICT: PASS|BLOCK <sha>` with stale-SHA and earlier-BLOCK detection, formal reviews); `pr-ci-wait` checks `mergeable` at startup; folds #728 lows (TASK-114) (#736)
+- **run.sh:** event bundle mode: `run.sh --event` runs an event's python hooks in one shared bundle (`SYG_EVENT_BUNDLE`, default on) that streams one JSONL verdict per member, so a crash fails only unfinished members; per-member SIGALRM deadline race closed; `SYG_HOOK_TIMEOUT_SECONDS` exported only under a timeout binary (TASK-344) (#685)
+- **session-start:** new `context-budget` component (full profile) appends context-audit weigh's OVER BUDGET line when `CONTEXT_AUDIT_BUDGET` is set and exceeded (TASK-70) (#754)
+- **price-table:** local model families (gemma4:26b, qwen4:35b-a3b) priced at the hosted list-price equivalent via the user/host knob `PRICE_TABLE_LOCAL_TAGS` (exact keys); `--audit` hints, `--sync` checks families; Gemini 4 OpenRouter and direct rows (TASK-407) (#765)
+- **claude-role:** every `--set` write (`--note`, `--next`, `--need`, `--handoff FILE`) is judged by clock-stamp-guard's checker under its paths file, and a write that adds a future or x-placeholder stamp is refused with nothing written (TASK-45) (#767)
+
+### Bug Fixes
+- **statusline:** cache writes clean `*.tmp.*` temp files on TERM/INT/HUP across the credit, OpenRouter and OAuth fetches (TASK-393); the background cache fetch's `mv` runs as a waited child and zai-usage pins `os.replace` (#733, #752)
+- **promise-ledger-check:** stderr/dup redirects (`2>/dev/null`, `2>&1`) are no longer credited as ledger writes (TASK-97) (#729)
+- **claude-usage:** the vendor host folds in the C locale, so an uppercase base URL keeps its lane under tr_TR; cache mtime read before the parse (#739)
+- **probe-red-check:** options accepted anywhere before `--`; positional-count errors name reasons; TERM/INT/HUP kill the setsid group at once; a `--both` worktree-add failure reads INCONCLUSIVE instead of aborting; unborn HEAD falls back; probes run with stdin `</dev/null` (TASK-143) (#741)
+- **run.sh + session-start:** per-hook events.json `timeout` capped at 600, an all-zero long `SYG_EVENT_HOOK_TIMEOUT` drops to 45, jq parse errors surface, security-off record vars cleared before the first config load, and the security-off notice names only knobs whose project value changed (kept-tree batch 2) (#742)
+- **mutation-canary:** restore ignores INT/TERM/HUP in restore-path child commands while the parent defers them and exits with the signal's code; test seam `SYG_MUTATION_CANARY_RESTORE_SEAM_CMD`; `RESTORE_RC=3` with `KEEP_ON_EXIT=1` (TASK-137); a tracked literal-mode `.mutation-canary.tmp` is removed on signal (#744, #757)
+- **recursive-rm-guard + private-term-guard:** the scratch exemption no longer trusts bash-owned or builtin-written variables, `let`/`wait` count as mutators; private-term-guard scrubs `pushd` like `cd` (#740)
+- **discard-guard:** deny reasons name their cause with a route line; skip-worktree/assume-unchanged files on disk deny the step-0 heal and path-scoped checkout/restore, checked at the toplevel; anything appended after the step-0 block asks (TASK-395) (#743)
+- **guards (carried lows):** pr-parity-gate skips a `GH_REPO=` prefix; local-suite-guard fails closed when `SYG_LOCAL_SUITE_MODE_CMD` is set without `timeout`; python-heredoc-edit-guard refuses the bare-name scratch exemption on non-ASCII, `\u` or namespace/eval calls; pre-push notes a non-regular backlog/config.yml; queued-message-receipt handles a content-less `remove`; section-write-guard normalizes CRLF (#746)
+- **bin:** lines-check, pr-closeout and pr-open resolve SCRIPT_DIR/BIN_DIR/PLUGIN_ROOT through `readlink -f`/`pwd -P`; pr-open restores SIG_IGN after the timer disarm (TASK-31) (#747)
+- **session-log:** grep skips and warns on unreadable files, expands `~` in its corpus/history knobs, dedups history within 2 s for user role under `--role all`, streams in 256 KB chunks (TASK-96) (#749)
+- **fixup-push:** fails closed on criss-cross or incomparable rewritten-base fork points on the `--onto-base` and squash paths (#750)
+- **replay-hook:** `--since`/`--max-calls`/`--progress` accept only `0` or 1-9 digit integers without a leading zero (#751)
+- **scratch-dir + relay-ruling:** scratch-dir matches the session id from `SYG_SESSION_ID`; relay-ruling falls back to flat agy transcripts with a label (#753)
+- **pr-monitor-reminder:** `SYG_PR_MONITOR_GH_TIMEOUT` clamped at 30 s (TASK-183) (#754)
+- **pr-ci-wait:** an env-named `SYG_CI_ANCHOR`/`SYG_CI_REVIEW` absent from the watched repo's workflows falls back (quiet window; review and automerge checks off) (TASK-437) (#763)
+- **pr-body-ref-gate:** a bare `b` reads as bytes only after a space, so a model size like `35B-A3B` in an attribution footer no longer blocks (TASK-443) (#766)
+
+### Improvements
+- **agy:** session-log, relay-ruling and session-stalled import the shared step-record helpers from `hooks/lib/agy_transcript.py` (TASK-427) (#734)
+- **claude-usage:** fewer programs started per call (`--ok` 26→18, plain 24→15, `--json` 26→17), output byte-identical (TASK-414) (#737)
+- **session-log:** asks dedupes rejected AskUserQuestion results (older `--kinds deny` counts drop), marks clockless asks `unmeasured`, adds a `hook-block` deny category and an asks `--help` (TASK-32) (#738)
+- **api-credit:** lazy imports and a pre-parser fast path (about -32% user+sys); a failed covering window suppresses a follow-up `balance` within the TTL (TASK-286) (#748)
+
+### Chores
+- **docs:** pr-monitoring notes that workflow_dispatch runs do not satisfy required checks; README rows for `pr-state`, probe-red-check and mutation-canary, and session-mining's `--no-text` wording (#758, #768)
+- **api-credit:** docstrings and a parser-parity pin close #748 lows (#760)
+- **ci(deps):** bump anthropics/claude-code-action 1.0.294 → 1.0.296 (#756)
+- **backlog:** tasks closed Done after their PRs merged; TASK-439 and TASK-444 filed; TASK-419 back to To Do
+
+### Tests
+- **security-sweep:** targeted canaries run only their rows, hold ceilings sized (113.6 s → 53.3 s) (TASK-414) (#735)
+- **safe-worktree-clean:** fixture drops the process-substitution wait-on-PID (bash 5.2 R9 flake) and folds #721 lows (TASK-432) (#745)
+- **config-hermeticity:** new lint probe that config-reading probes sandbox their config, plus its lows (#755, #759)
+- **pr-open + lines-check:** #747 probe lows (#762)
+
 ## 0.3.324 - 2026-12-13
 
 ### Features
