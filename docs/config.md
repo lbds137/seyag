@@ -301,6 +301,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | --- | --- | --- | --- | --- |
 | `CC_ROUTE_KEYS` | `~/.claude/lane-keys.env` | Path to the lane key file where zai-usage looks up ZAI_AUTH_TOKEN first. | `bin/zai-usage` | user only |
 | `CC_ROUTE_PRESET` | unset | Route preset name; set to anthropic-api so claude-usage treats a first-party endpoint as the Console API-key lane. | `bin/claude-usage` | user + project |
+| `PRICE_TABLE_LOCAL_TAGS` | unset | Whitespace-separated local model tags price-table emits as exact list-price-equivalent rows; each must be a local family key or <family>-<suffix>; unset: none. | `bin/price-table` | user only |
 | `PRICE_TABLE_MANAGED_FILE` | `/etc/claude-code/managed-settings.json` | Managed settings JSON path that price-table --merge and --apply read; --apply prints a sudo install command targeting it (the tool never writes it). | `bin/price-table` | user only |
 | `SYG_ROUTE_CHECK_CMD` | unset | Shell command run by route-check at SessionStart when a session requires an approved model route. | `hooks/route-check.sh` | user only |
 | `SYG_ROUTE_CHECK_OK` | unset | Exact first word that SYG_ROUTE_CHECK_CMD's first stdout line must match for route-check to pass. | `hooks/route-check.sh` | user + project |

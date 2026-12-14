@@ -30,6 +30,14 @@ Usage:
                                 exit 1 if any uncovered id.
                                 Default window: the last 30 days; --since overrides.
   price-table --json            machine-readable table + OR key list + long cards
+                                + list-equivalent key list
+
+Local-served (Ollama) families (gemma4:26b, qwen4:35b-a3b) carry LIST-PRICE
+EQUIVALENT rows: the same model's hosted OR rate, never billed. CC prices a
+non-built-in key for that one id only, so variants of a family get rows by
+listing their tags, whitespace-separated, in PRICE_TABLE_LOCAL_TAGS (each must
+be a family key or <family>-<suffix>; invalid tags are skipped with a stderr
+line). --audit hints at a family row for an unconfigured variant.
 
 All rates are USD per million tokens. cacheWrite covers both cache TTLs in one
 field; the 5-minute rate is set everywhere (CC's default TTL).
@@ -134,12 +142,35 @@ TABLE = {
     "google/gemini-3.1-flash-lite": (0.25, 1.5, 0.025, 0.0833333333333333),   # OR models live 2026-10-02 evening
     "google/gemini-3.8-flash":      (0.825, 4.125, 0.0825, 0.0416666666666667),  # OR models re-synced 2026-12-12
     "google/gemini-3.1-pro-preview": (2, 12, 0.2, 0.375),  # OR models live 2026-10-08; OR lists a >200K-prompt card (4 / 18 / cacheRead 0.4) the table cannot express; <=200K card kept
+    "google/gemini-4-carbon":   (4, 20, 0.2, 0.375),                       # OR models 2026-12-14
+    "google/gemini-4-hydrogen": (1.5, 7.5, 0.075, 0.0833333333333333),     # OR models 2026-12-14
+    "google/gemini-4-neon":     (3, 15, 0.15, 0.0833333333333333),         # OR models 2026-12-14
+    # Gemini API ids as the agy lane logs them (direct, not OR; not in OR_KEYS).
+    # Google AI Studio pricing page (Standard, paid tier). Context caching is implicit
+    # only with no separate write charge, so cacheWrite = the input rate; Google has
+    # announced 1.25x-input cache writes for Gemini 4 (re-check trigger is in the backlog).
+    "gemini-4-carbon":   (4, 20, 0.20, 4),         # AI Studio pricing page 2026-12-14
+    "gemini-4-hydrogen": (1.5, 7.5, 0.075, 1.5),   # AI Studio pricing page 2026-12-14
+    "gemini-4-neon":     (3, 15, 0.15, 3),         # AI Studio pricing page 2026-12-14
+    # Local-served (Ollama) families: LIST-PRICE EQUIVALENTS, not spend — the same
+    # model's hosted OR rate, so the status line shows the fair-market value of local
+    # work instead of the opus fallback (owner ruling). Never billed;
+    # api-credit's metered-route test excludes local sessions.
+    "gemma4:26b":     (0.0765, 0.2295, 0.03825, 0.0765),  # OR google/gemma-4-26b-a4b-it 2026-12-14 (no input_cache_write published — cacheWrite = prompt-rate assumption)
+    "qwen4:35b-a3b":  (0.024, 0.144, 0.0012, 0.024),      # OR qwen/qwen4-35b-a3b 2026-12-14 (same cacheWrite assumption)
 }
 
 # Second rate cards for prompts over a token threshold, priced per request by
 # api-credit (CC's modelPricing cannot express a threshold, so --emit omits them).
 LONG_CARDS = {
     "claude-haiku-5-5": (100000, (0.50, 2.50, 0.05, 0.625)),  # list price 2026-10-06 (>100K-token prompts), matched to the provider cost_report 2026-10-21
+}
+
+# Local-served family key -> OpenRouter source slug whose live rates the family row
+# mirrors (--sync checks the family against that slug).
+LIST_EQUIVALENT = {
+    "gemma4:26b": "google/gemma-4-26b-a4b-it",  # mapping inferred (Ollama gemma4:26b is the Gemma 4 26B A4B MoE); OR models 2026-12-14
+    "qwen4:35b-a3b": "qwen/qwen4-35b-a3b",      # OR models 2026-12-14
 }
 # fmt: on
 
@@ -152,6 +183,44 @@ DATED_SNAPSHOT = re.compile(r"-\d{8}$")
 DOTTED_VERSION = re.compile(r"(?<=\d)\.(?=\d)")
 
 
+def local_family(tag):
+    """The LIST_EQUIVALENT family a local tag belongs to: the family key itself,
+    or <family>-<non-empty suffix> (the family key carries its size tag, so
+    gemma4:31b-x is not gemma4:26b's)."""
+    for fam in LIST_EQUIVALENT:
+        if tag == fam or (tag.startswith(fam + "-") and len(tag) > len(fam) + 1):
+            return fam
+    return None
+
+
+_TABLE_CACHE = []
+
+
+def table():
+    """The effective table: TABLE plus one exact key per valid tag in
+    PRICE_TABLE_LOCAL_TAGS, each carrying its family's rate tuple (a tag that is
+    already a TABLE key keeps the TABLE row). CC matches non-built-in modelPricing
+    keys exactly (docs: https://code.claude.com/docs/en/settings-reference#modelpricing
+    — docs-sourced, not runtime-confirmed), so one family row cannot price its
+    variants; the tool expands the configured tags instead. An invalid tag is
+    reported once on stderr and skipped."""
+    if _TABLE_CACHE:
+        return _TABLE_CACHE[0]
+    eff = dict(TABLE)
+    for tag in os.environ.get("PRICE_TABLE_LOCAL_TAGS", "").split():
+        fam = local_family(tag)
+        if fam is None:
+            print(f"price-table: PRICE_TABLE_LOCAL_TAGS: {tag} matches no local family row; skipped", file=sys.stderr)
+            continue
+        eff.setdefault(tag, TABLE[fam])
+    _TABLE_CACHE.append(eff)
+    return eff
+
+
+def list_equivalent_keys():
+    return sorted(k for k in table() if local_family(k) is not None)
+
+
 def covered(model):
     """Does a table row cover this id for CC or api-credit? Exact,
     bracket-stripped, or — claude-* and anthropic/claude-* only — provider
@@ -161,7 +230,11 @@ def covered(model):
     transcripts log resolved anthropic/claude-x.y ids that api-credit
     rates_for() resolves to the dashed key). Non-Claude ids (dated OR
     permaslugs like z-ai/glm-*-20260826) and variant suffixes (:batch, :nitro)
-    are NOT stripped, so flagging one means a real row is missing."""
+    are NOT stripped, so flagging one means a real row is missing. Local ids
+    stay exact (no family prefix match), mirroring what CC prices: a local tag is
+    covered only when expanded via PRICE_TABLE_LOCAL_TAGS (CC applies a
+    non-built-in key to that one ID only —
+    https://code.claude.com/docs/en/settings-reference#modelpricing)."""
     base = BRACKET_SUFFIX.sub("", model)
     stems = [model, base]
     if base.startswith("anthropic/claude-"):
@@ -180,11 +253,12 @@ def covered(model):
             DATED_SNAPSHOT.sub("", base),
             DATED_SNAPSHOT.sub("", dashed),
         ))
-    return any(s in TABLE for s in stems)
+    eff = table()
+    return any(s in eff for s in stems)
 
 
 def overrides():
-    return {k: dict(zip(FIELDS, v)) for k, v in sorted(TABLE.items())}
+    return {k: dict(zip(FIELDS, v)) for k, v in sorted(table().items())}
 
 
 def candidate():
@@ -260,9 +334,13 @@ def cmd_sync():
     if not isinstance(models, list):
         sys.exit(f"price-table: {url} returned neither a list nor {{\"data\": [...]}}")
     live = {}
+    sources = {slug: fam for fam, slug in LIST_EQUIVALENT.items()}
     for m in models:
-        if isinstance(m, dict) and m.get("id") in TABLE and isinstance(m.get("pricing"), dict):
-            live[m["id"]] = m["pricing"]
+        if isinstance(m, dict) and isinstance(m.get("pricing"), dict):
+            if m.get("id") in TABLE:
+                live[m["id"]] = m["pricing"]
+            if m.get("id") in sources:
+                live[sources[m["id"]]] = m["pricing"]
     # :nitro-style variants are not listed in the feed; their bare alias is the
     # checkable source for them.
     for k in OR_KEYS:
@@ -270,10 +348,11 @@ def cmd_sync():
             bare = k.rsplit(":", 1)[0]
             if bare in live:
                 live[k] = live[bare]
-    missing = [k for k in OR_KEYS if k not in live]
+    checked_keys = OR_KEYS + list(LIST_EQUIVALENT)
+    missing = [k for k in checked_keys if k not in live]
     drift = []
     checked = 0
-    for k in OR_KEYS:
+    for k in checked_keys:
         if k not in live:
             continue
         checked += 1
@@ -368,7 +447,11 @@ def cmd_audit(args):
         print(f"audit: every model id in the last {days}d of transcripts has a table row")
         return 0
     for model in sorted(seen):
-        print(f"uncovered: {model}  ({seen[model]})")
+        line = f"uncovered: {model}  ({seen[model]})"
+        fam = local_family(model)
+        if fam is not None:
+            line += f"  [local family {fam} has a row; add the tag to PRICE_TABLE_LOCAL_TAGS]"
+        print(line)
     print(f"audit: {len(seen)} uncovered model id(s) in the last {days}d; add rows or correct the table")
     return 1
 
@@ -378,7 +461,8 @@ def long_cards():
 
 
 def cmd_json():
-    print_json({"table": overrides(), "or_keys": sorted(OR_KEYS), "long": long_cards()})
+    print_json({"table": overrides(), "or_keys": sorted(OR_KEYS), "long": long_cards(),
+                "list_equivalent": list_equivalent_keys()})
 
 
 def main():
