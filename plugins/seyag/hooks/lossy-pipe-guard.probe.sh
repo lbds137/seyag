@@ -30,7 +30,7 @@ HOOK="$SCRIPT_DIR/lossy-pipe-guard.sh"
 
 # Hermetic by default: a wrapper list, suite/job toggle or runner alias set in
 # the caller's environment would change the verdicts below.
-unset SYG_LOSSY_PIPE_GH_WRAPPERS SYG_LOSSY_PIPE_STATE_CMDS SYG_LOSSY_PIPE_SUITES SYG_LONG_JOB_CMD SYG_LOSSY_PIPE_JOBS SYG_LOSSY_PIPE_GATES SYG_LOSSY_PIPE_GATE_CMDS
+unset SYG_LOSSY_PIPE_GH_WRAPPERS SYG_LOSSY_PIPE_STATE_CMDS SYG_LOSSY_PIPE_SUITES SYG_LONG_JOB_CMD SYG_LOSSY_PIPE_JOBS SYG_LOSSY_PIPE_GATES SYG_LOSSY_PIPE_GATE_CMDS SYG_LOSSY_PIPE_GATE_DISCARDS SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS
 
 FAILURES=0
 
@@ -983,6 +983,68 @@ run_gate - 2 "gate: brace group then || blocks" '{ load-gate | grep -q go; } || 
 run_gate - 2 "gate: brace group as if-condition blocks" 'if { mem-gate | grep -q ok; }; then echo y; fi'
 run_gate - 0 "gate: brace group then ; passes" '{ mem-gate | tail -1; }; go'
 run_gate - 2 "gate: git family verdict unchanged" 'git push | tail'
+GIT_FAMILY_ERR=$(printf '%s' 'git push | tail' \
+  | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
+  | "$HOOK" 2>&1 >/dev/null)
+if grep -qF "LOSSY PIPE GUARD — commit/push output filtered" <<<"$GIT_FAMILY_ERR"; then
+  printf 'PASS  (banner)  git family block still prints the git banner\n'
+else
+  printf 'FAIL  (banner missing git header)  git family banner\n'
+  FAILURES=$((FAILURES + 1))
+fi
+
+# --- gate discards (rule 5 sub-check, TASK-439): `;`/newline throws the gate's
+# verdict away before a launch ---
+run_gate - 2 "gate-discard: piped gate; suite launch blocks" 'mem-gate | tail -1; bash tests/run-probes.sh -j 0'
+run_gate - 2 "gate-discard: piped gate; long-job launch blocks" 'mem-gate | tail -n 1; long-job run x -- make'
+run_gate - 2 "gate-discard: unpiped gate; pytest launch blocks" 'mem-gate; pytest -q'
+run_gate SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS=my-launch 2 "gate-discard: knob-listed launch word blocks" 'mem-gate | tail -1; my-launch go'
+run_gate - 2 "gate-discard: newline form blocks" $'mem-gate | tail -1\npytest -q'
+run_gate - 2 "gate-discard: launch two segments later blocks" 'mem-gate | tail -1; cd x; pytest -q'
+run_gate - 2 "gate-discard: and-list guards only an echo, then launch blocks" 'mem-gate && echo ok; pytest -q'
+run_gate - 2 "gate-discard: || true swallows the verdict, then launch blocks" 'mem-gate || true; pytest -q'
+run_gate - 2 "gate-discard: and-list then newline launch blocks" $'mem-gate && echo ok\npytest -q'
+run_gate - 0 "gate-discard: && x || exit 1 honours the verdict" 'mem-gate && echo ok || exit 1; pytest -q'
+run_gate - 0 "gate-discard: || return 1 honours the verdict" 'mem-gate || return 1; pytest -q'
+run_gate - 0 "gate-discard: launch inside the and-or list passes" 'mem-gate && pytest -q; echo done'
+run_gate - 0 "gate-discard: piped gate; cat read passes" 'mem-gate | tail -1; cat out.txt'
+run_gate - 0 "gate-discard: gate && launch passes" 'mem-gate && pytest -q'
+run_gate - 0 "gate-discard: gate || exit 1; launch passes" 'mem-gate || exit 1; pytest -q'
+run_gate - 0 "gate-discard: captured rc=\$? then test passes" 'mem-gate; rc=$?; [ $rc -eq 0 ] && pytest -q'
+run_gate - 0 "gate-discard: set -e before an unpiped gate passes" 'set -e; mem-gate; pytest -q'
+run_gate - 2 "gate-discard: set -e alone does not cover a piped gate" 'set -e; mem-gate | tail -1; pytest -q'
+run_gate - 0 "gate-discard: set -eo pipefail covers a piped gate" 'set -eo pipefail; mem-gate | tail -1; pytest -q'
+run_gate - 0 "gate-discard: gate as an if condition passes" 'if mem-gate; then pytest -q; fi'
+run_gate - 0 "gate-discard: gate in argument position passes" 'echo mem-gate; pytest -q'
+run_gate SYG_LOSSY_PIPE_GATE_DISCARDS=0 0 "gate-discard: toggle off passes" 'mem-gate; pytest -q'
+run_gate SYG_LOSSY_PIPE_GATES=0 0 "gate-discard: gate family off passes" 'mem-gate; pytest -q'
+run_gate - 0 "gate-discard: unlisted launch word passes (knob unset)" 'mem-gate; my-launch go'
+BANNER_DISCARD_ERR=$(printf '%s' 'mem-gate; pytest -q' \
+  | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
+  | "$HOOK" 2>&1 >/dev/null); BANNER_DISCARD_RC=$?
+if [ "$BANNER_DISCARD_RC" -eq 2 ] \
+  && grep -qF "LOSSY PIPE GUARD — gate verdict discarded before a launch" <<<"$BANNER_DISCARD_ERR" \
+  && grep -qF "syg_lossy_pipe_gate_discards = 0" <<<"$BANNER_DISCARD_ERR" \
+  && grep -qF "SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS" <<<"$BANNER_DISCARD_ERR" \
+  && grep -qF "stopped the WHOLE command" <<<"$BANNER_DISCARD_ERR"; then
+  printf 'PASS  (banner)  gate-discard block prints its banner and remedies\n'
+else
+  printf 'FAIL  (banner missing gate-discard header/remedies)  gate-discard block banner\n'
+  FAILURES=$((FAILURES + 1))
+fi
+
+# --- #761 carried lows folded into rule 5 ---
+run_gate - 2 "gate: newline after a pipe still blocks git" $'git push |\n  tail -5'
+run_gate - 2 "gate: newline after a pipe blocks a consumed gate" $'mem-gate |\n tail -1 && go'
+run_gate - 2 "gate: parenthesised group then && blocks" '( mem-gate | tail -1; ) && go'
+run_gate - 0 "gate: || true is not a consumer" 'mem-gate | grep -c x || true'
+run_gate - 0 "gate: || : is not a consumer" 'mem-gate | grep -c x || :'
+run_gate - 2 "gate: || true && go still consumes the status" 'mem-gate | grep -c x || true && go'
+run_gate - 2 "gate: elif condition blocks" 'if false; then :; elif mem-gate | grep -q ok; then echo y; fi'
+run_gate - 2 "gate: until condition blocks" 'until load-gate | grep -q ok; do sleep 1; done'
+run_gate - 2 "gate: negated chain head blocks" '! mem-gate | grep -q ok && echo y'
+run_gate - 2 "gate: subshell then && blocks" '( mem-gate | tail -1 ) && go'
+run_gate - 2 "gate: path-qualified gate blocks" './bin/mem-gate | tail -1 && go'
 BANNER_GATE_ERR=$(printf '%s' 'mem-gate | tail -1 && echo go' \
   | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
   | "$HOOK" 2>&1 >/dev/null); BANNER_GATE_RC=$?

@@ -71,8 +71,43 @@
 #      (`x=$(<gate> | tail) && cmd`) is out of scope (the rule reads the outer
 #      command only), and shapes that read `$?` after a pipe are not this
 #      rule's (TASK-387), and a brace group with a redirect after the closer
-#      (`{ <gate> | tail -1; } > out && cmd`) is not read as consumed. A one-character gate token would over-match the
-#      quote placeholder `S`, as for STATE_CMDS: never list one.
+#      (`{ <gate> | tail -1; } > out && cmd`) is not read as consumed, and
+#      nested groups or `fi && cmd` after a gate condition are not followed
+#      to their consumer. A path-qualified gate (`./bin/mem-gate`) is a
+#      target. `<gate> | grep -c x || true` is exempt (a deliberate advisory
+#      read), but `|| true && cmd` still consumes the status. A newline right
+#      after a pipe joins the next line to the pipeline. A one-character gate
+#      token would over-match the quote placeholder `S`, as for STATE_CMDS:
+#      never list one.
+#
+#      Sub-check (rule name `gate-discard`; toggle
+#      SYG_LOSSY_PIPE_GATE_DISCARDS=0 disables only it, and
+#      SYG_LOSSY_PIPE_GATES=0 disables both): a gate whose
+#      verdict `;` or a newline throws away before a LAUNCH. `<gate> | tail -1;
+#      <launch>` and `<gate>; <launch>` run the launch whatever the gate said.
+#      Blocks when a listed gate is the first word of a stage in a segment
+#      whose and-or list (segments joined by `&&`/`||`) ends at `;`/newline
+#      (not an `if`/`while` condition, not the last statement of a group
+#      whose closer feeds `&&`/`||`) and a LATER segment is a launch: a
+#      suite or long-job run (the same recognizers as rules 3
+#      and 4, used whether or not those families are on), or a command word in
+#      SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS (whitespace separated, matched like the
+#      gate tokens; UNSET or SET-BUT-EMPTY adds none, so a machine lists its
+#      own launchers there). `<gate> && echo ok; <launch>` and `<gate> || true;
+#      <launch>` block: the verdict guards only the list. Exempt: a `||` in
+#      the list followed by `exit`/`return` (`<gate> || exit 1; <launch>`),
+#      or the launch inside the list (`<gate> && <launch>`); a `$?` or
+#      PIPESTATUS read between the gate and the launch
+#      (`<gate>; rc=$?; [ $rc -eq 0 ] && <launch>`); a `then`/
+#      `do` body between them; `set -e` (`-o errexit`) before an unpiped gate;
+#      `set -e` AND `set -o pipefail` before a piped one (set text read as
+#      for pipefail above, same gap).
+#      Known gaps: a launch inside a substitution; textual errexit/pipefail
+#      (a later `set +e` is not followed); a launch word not listed; a later
+#      re-run of the gate (`gate; gate && launch`) still blocks (over-block);
+#      a quoted `"$?"` collapses to the quote placeholder, so
+#      `[ "$?" -eq 0 ]` reads as no status read (an over-block: write it
+#      unquoted).
 #
 # Background: the seyag rules (rules/core.md § Lossy steps are for known
 # output shapes) name grep/head/tail/sed pipes as the lossy steps that turn a
@@ -219,8 +254,12 @@ INPUT=$(cat)
 # The `|` pattern is quoted — unquoted it would be read as case-alternation
 # rather than a literal pipe, matching everything and silently deleting the
 # speedup while leaving every verdict unchanged.
+# A pipe-less `;`/newline chain also gets past this check (a newline is the
+# two characters backslash-n in the raw JSON): rule 5's gate-discard sub-check
+# needs no pipe. mentions_gate below then keeps it from reaching the jq forks
+# unless a listed gate word is present.
 case "$INPUT" in
-  *"|"*) ;;
+  *"|"* | *";"* | *'\n'*) ;;
   *) exit 0 ;;
 esac
 # The gh alternatives allow anything between `gh` and its subcommand, because
@@ -251,6 +290,15 @@ read -r -d '' -a STATE_CMDS <<<"${SYG_LOSSY_PIPE_STATE_CMDS:-}" || true
 # tokens" while UNSET falls back to the plugin's own gate bins.
 GATE_CMDS=()
 read -r -d '' -a GATE_CMDS <<<"${SYG_LOSSY_PIPE_GATE_CMDS-mem-gate load-gate gate-run claude-usage}" || true
+
+mentions_gate() { # <text> — 0 when the text names a listed gate word
+  [ "${SYG_LOSSY_PIPE_GATES:-1}" != "0" ] || return 1
+  local s
+  for s in "${GATE_CMDS[@]}"; do
+    [[ "$1" == *"$s"* ]] && return 0
+  done
+  return 1
+}
 
 mentions_target() { # <text> — 0 when the text could carry a rule's target
   case "$1" in
@@ -290,7 +338,10 @@ mentions_target() { # <text> — 0 when the text could carry a rule's target
   return 1
 }
 
-mentions_target "$INPUT" || exit 0
+case "$INPUT" in
+  *"|"*) mentions_target "$INPUT" || exit 0 ;;
+  *) [ "${SYG_LOSSY_PIPE_GATE_DISCARDS:-1}" != "0" ] && mentions_gate "$INPUT" || exit 0 ;;
+esac
 
 TOOL_NAME=$(jq -r '.tool_name // empty' <<<"$INPUT" 2>/dev/null || echo "")
 [ "$TOOL_NAME" != "Bash" ] && exit 0
@@ -303,10 +354,14 @@ GUARD_CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || echo
 # other Bash call — the overwhelming majority — exits here without spawning
 # python (sibling hooks set the same do-cheap-checks-first precedent).
 case "$GUARD_CMD" in
-  *\|*) ;;
+  *\|*) mentions_target "$GUARD_CMD" || exit 0 ;;
+  # No pipe: only the gate-discard check (rule 5 sub-check) can fire, and only
+  # on a gate word in a `;`/newline chain.
+  *\;* | *$'\n'*)
+    [ "${SYG_LOSSY_PIPE_GATE_DISCARDS:-1}" != "0" ] && mentions_gate "$GUARD_CMD" || exit 0
+    ;;
   *) exit 0 ;;
 esac
-mentions_target "$GUARD_CMD" || exit 0
 
 # Absolute path to the shared hook lib, resolved before the python spawn (and
 # before any cd) so the import cannot depend on the caller's cwd.
@@ -470,6 +525,9 @@ if scanned is not None:
 
 # Normalize bash's `|&` shorthand (2>&1 |) so the splitter sees a plain pipe.
 cmd = cmd.replace("|&", "|")
+# A newline right after a pipe continues the pipeline (`git push |\n  tail`):
+# join it, or the chain split below reads the filter as a separate command.
+cmd = re.sub(r"\|[ \t]*\n", "| ", cmd)
 
 # Split into chain segments (&&, ||, ;, newlines), then each segment into
 # pipeline stages. A target stage with a lossy stage ANYWHERE downstream in
@@ -848,7 +906,10 @@ PIPEFAIL_SET = re.compile(r"(?<![-\w])set(?:\s+[^\s;&|]+)*?\s+-[A-Za-z]*o\s+pipe
 # A segment whose first word (after an optional `!`) makes the pipeline a condition.
 COND_LEAD = re.compile(r"(?i)^\s*(?:if|elif|while|until)(?![-\w])")
 # A segment that is only a closing brace: `{ gate | tail -1; } && cmd`.
-BARE_CLOSE_BRACE = re.compile(r"^\s*\}\s*$")
+BARE_CLOSE_BRACE = re.compile(r"^\s*[})]\s*$")
+# `|| true` / `|| :` right after a gate pipeline swallows its status on
+# purpose (the read is advisory); it is not a consumer.
+NOOP_SEGMENT = re.compile(r"^\s*(?:true|:)\s*$")
 
 
 def gate_block(text):
@@ -865,7 +926,13 @@ def gate_block(text):
         lead = segment.lstrip()
         if lead.startswith("!"):
             lead = lead[1:]
-        consumed = nxt in ("&&", "||") or COND_LEAD.match(lead) is not None
+        by_operator = nxt in ("&&", "||")
+        if nxt == "||" and idx + 2 < len(parts) and NOOP_SEGMENT.match(parts[idx + 2]):
+            # `gate | grep -c x || true`: not consumed unless the status then
+            # flows on into another `&&`/`||` (`|| true && go`).
+            after_noop = parts[idx + 3] if idx + 3 < len(parts) else ""
+            by_operator = after_noop in ("&&", "||")
+        consumed = by_operator or COND_LEAD.match(lead) is not None
         # `{ gate | tail; } && cmd`: the brace group's closing `}` is its own
         # segment, and the chain operator after it consumes the status.
         if not consumed and nxt in (";", "\n") and idx + 3 < len(parts):
@@ -877,6 +944,127 @@ def gate_block(text):
                 ):
                     return True
         before += segment + nxt
+    return False
+
+
+# Rule 5 sub-check (TASK-439): a gate whose verdict a `;` or newline throws
+# away before a launch. `<gate> | tail -1; <launch>` and `<gate>; <launch>`
+# run the launch whatever the gate said.
+GATE_DISCARDS_ENABLED = os.environ.get("SYG_LOSSY_PIPE_GATE_DISCARDS", "1") != "0"
+# A launch is a suite or long-job target (compiled above, used here whether or
+# not their own family toggles are on), or a command word the machine lists in
+# SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS (unset and set-but-empty both: no extras).
+_launch_parts = [
+    re.escape(_tok)
+    for _tok in re.split(r"[ \t\n]+", os.environ.get("SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS", ""))
+    if _tok
+]
+LAUNCH_EXTRA = (
+    re.compile(
+        r"(?i)(?:^|[;&|\n(])\s*(?:" + SUITE_RUNNER + r"\s+)*(?:[A-Za-z0-9._/-]+/)?(?<![-\w])(?:"
+        + "|".join(_launch_parts)
+        + r")(?![-\w])"
+    )
+    if _launch_parts
+    else None
+)
+# A stage whose FIRST word is a gate: after optional `!`, group openers and
+# env assignments, with an optional path prefix (`./bin/mem-gate`).
+GATE_FIRST_WORD_PREFIX = re.compile(r"^\s*(?:!\s*)?(?:[{(]\s*)*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?")
+# `set` flags that turn errexit on: `-e`, `-eu`, `-euo pipefail`, `-o errexit`.
+ERREXIT_SET = re.compile(
+    r"(?<![-\w])set(?:\s+[^\s;&|]+)*?\s+(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit)(?![-\w])"
+)
+# A read of the gate's status: `$?`, `${?}`, PIPESTATUS.
+STATUS_READ = re.compile(r"\$\?|\$\{\?\}|PIPESTATUS")
+# A segment led by `then`/`do`: the body of a guarded block.
+EXIT_LEAD = re.compile(r"^\s*(?:exit|return)(?![-\w])")
+BODY_LEAD = re.compile(r"(?i)^\s*(?:then|do)(?![-\w])")
+
+
+def _launch_start(segment):
+    """Offset of the launch word in segment, or None when it is not a launch."""
+    hits = []
+    m = SUITE_TARGET.search(segment)
+    if m and not suite_info_read(segment):
+        hits.append(m.start())
+    m = JOB_TARGET.search(segment)
+    if m:
+        hits.append(m.start())
+    if LAUNCH_EXTRA is not None:
+        m = LAUNCH_EXTRA.search(segment)
+        if m:
+            hits.append(m.start())
+    return min(hits) if hits else None
+
+
+def _gate_stage_piped(segment):
+    """None when no stage of segment starts with a gate word, else whether the
+    first such stage feeds a later stage (a piped gate)."""
+    stages = segment.split("|")
+    for i, stage in enumerate(stages):
+        pre = GATE_FIRST_WORD_PREFIX.match(stage)
+        if pre and GATE_TARGET.match(stage, pre.end()):
+            return i < len(stages) - 1
+    return None
+
+
+def gate_discard_block(text):
+    """True when a listed gate's verdict is discarded by `;`/newline before a launch."""
+    if GATE_TARGET is None or not GATE_DISCARDS_ENABLED:
+        return False
+    text = text.replace("|&", "|")
+    parts = re.split(r"(&&|\|\||;|\n)", text)
+    segs = [(parts[k], parts[k + 1] if k + 1 < len(parts) else "") for k in range(0, len(parts), 2)]
+    before = ""
+    for i, (segment, term) in enumerate(segs):
+        prior = before
+        before += segment + term
+        # Walk the and-or list the gate heads (segments joined by `&&`/`||`) to
+        # its `;`/newline end: that end is where the verdict is dropped.
+        end = i
+        while segs[end][1] in ("&&", "||") and end + 1 < len(segs):
+            end += 1
+        if segs[end][1] not in (";", "\n"):
+            continue
+        lead = segment.lstrip()
+        if lead.startswith("!"):
+            lead = lead[1:]
+        if COND_LEAD.match(lead):
+            continue
+        piped = _gate_stage_piped(segment)
+        if piped is None:
+            continue
+        # The last statement of a bare group whose closer feeds `&&`/`||` is
+        # rule 5's consumed case, not a discard.
+        if end + 1 < len(segs) and BARE_CLOSE_BRACE.match(segs[end + 1][0]) and segs[end + 1][1] in ("&&", "||"):
+            continue
+        if ERREXIT_SET.search(prior) and (not piped or PIPEFAIL_SET.search(prior)):
+            continue
+        # The list honours the verdict when a `||` is followed by `exit` or
+        # `return`, or when the launch (or a status read) sits inside it.
+        honoured = False
+        for k in range(i, end + 1):
+            if k > i:
+                if _launch_start(segs[k][0]) is not None or STATUS_READ.search(segs[k][0]):
+                    honoured = True
+                    break
+            if segs[k][1] == "||" and EXIT_LEAD.match(segs[k + 1][0]):
+                honoured = True
+                break
+        if honoured:
+            continue
+        for j in range(end + 1, len(segs)):
+            later = segs[j][0]
+            if BODY_LEAD.match(later):
+                break
+            start = _launch_start(later)
+            if start is not None:
+                if not STATUS_READ.search(later[:start]):
+                    return True
+                break
+            if STATUS_READ.search(later):
+                break
     return False
 
 
@@ -931,6 +1119,8 @@ while _i < len(_pending):
 name = pipeline_block(cmd, outer=True)
 if not name and gate_block(cmd):
     name = "gate"
+elif not name and gate_discard_block(cmd):
+    name = "gate-discard"
 if name:
     print("block:" + name)
     raise SystemExit
@@ -939,7 +1129,7 @@ PYEOF
 ) || exit 0
 
 case "$VERDICT" in
-  block:git | block:gh | block:suite | block:job | block:state | block:gate) ;;
+  block:git | block:gh | block:suite | block:job | block:state | block:gate | block:gate-discard) ;;
   *) exit 0 ;;
 esac
 
@@ -1028,6 +1218,31 @@ syg_lossy_pipe_gates = 0 in .claude/seyag.toml
 (or SYG_LOSSY_PIPE_GATES=0 in settings.json env); the gate word list is
 SYG_LOSSY_PIPE_GATE_CMDS.
 This block stopped the WHOLE command: nothing in its && chain ran.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MSG
+elif [ "$VERDICT" = "block:gate-discard" ]; then
+  cat >&2 << 'MSG'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+LOSSY PIPE GUARD — gate verdict discarded before a launch
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+A LISTED gate (SYG_LOSSY_PIPE_GATE_CMDS) is followed by `;` or a
+newline and then a launch (a suite, a long-job run, or a word in
+SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS). `;` throws the gate's exit code
+away, so the launch runs past a gate STOP. A pipe into a filter
+(`<gate> | tail -1; <launch>`) discards it the same way.
+
+Safe shapes:
+  - Chain on the verdict:   <gate> && <launch>
+  - Stop on a STOP:         <gate> || exit 1; <launch>
+  - Capture and test it:    <gate>; rc=$?; [ $rc -eq 0 ] && <launch>
+  - Or run `set -e;` first (plus `set -o pipefail;` when the gate is
+    piped) in the same command.
+
+A project that does not want this check sets
+syg_lossy_pipe_gate_discards = 0 in .claude/seyag.toml
+(or SYG_LOSSY_PIPE_GATE_DISCARDS=0 in settings.json env); extra launch
+words go in SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS.
+This block stopped the WHOLE command: nothing in it ran.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MSG
 elif [ "$VERDICT" = "block:state" ]; then
