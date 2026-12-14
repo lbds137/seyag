@@ -17,7 +17,8 @@
 #   9. stdin contract: every skip path drains the caller's pipe (a >64KB payload
 #      makes a non-draining exit deterministic), and the exec path consumes
 # Uses throwaway fake hooks placed next to run.sh in temp copies, so the real
-# hooks are never involved (except the one real SessionStart case in 8).
+# hooks are never involved (except the one real SessionStart case in 8 and the
+# agy Stop rows in 8d, which run the real gates over converted agy transcripts).
 #
 # Usage: hooks/run.probe.sh   (from anywhere)
 
@@ -947,6 +948,119 @@ else
   echo "FAIL [rc $RC, out '$OUT']: event: real SessionStart context should start with 'seyag plugin '"
   fail=1
 fi
+
+# --- 8d. agy Stop: transcript conversion feeds the real transcript-reading gates (TASK-420)
+# The real run.sh and real hooks run under `--harness agy --event Stop --only <gate>`; the
+# adapter converts agy's step-record transcript to Claude shape (SYG_AGY_TRANSCRIPT_DIR is
+# per-probe), so a gate that blocks on a Claude-shape transcript must block on the agy-shape
+# one too. Control: a Claude-shape transcript with conversion off (SYG_AGY_TRANSCRIPT_EVENTS=off)
+# blocks, which proves the closing text itself trips the gate. Under NO_TOOL_CALL the final agy
+# planner has no tool calls by definition, so turn-end-shape-gate has nothing legitimate to block
+# on agy; its rows pin that no tool step shadows the closing (no false block).
+AG="$TMP/agy-stop"
+mkdir -p "$AG/home" "$AG/xdg-state" "$AG/xdg-config" "$AG/proj"
+ag_user() { jq -nc --argjson i "$1" --arg t "$2" '{step_index:$i,type:"USER_INPUT",source:"USER_EXPLICIT",content:("<USER_REQUEST>" + $t + "</USER_REQUEST>")}'; }
+ag_plan() { # $1 step_index, $2 content ("" for none), $3 tool_calls JSON array (default none)
+  jq -nc --argjson i "$1" --arg c "$2" --argjson tc "${3:-[]}" \
+    '{step_index:$i,type:"PLANNER_RESPONSE",source:"MODEL"} + (if $c != "" then {content:$c} else {} end) + (if ($tc | length) > 0 then {tool_calls:$tc} else {thinking:"considering"} end)'
+}
+ag_res() { jq -nc --argjson i "$1" '{step_index:$i,type:"GENERIC",source:"MODEL",content:"done",status:"DONE"}'; }
+claude_tx() { # $1 out, $2 closing text
+  { jq -nc '{type:"user",message:{role:"user",content:[{type:"text",text:"go"}]}}'
+    jq -nc --arg t "$2" '{type:"assistant",message:{role:"assistant",content:[{type:"text",text:$t}]}}'; } >"$1"
+}
+BQ_TEXT='Should I merge it into main now, or wait for you?'
+PL_TEXT="Filed the export nit. I'll add the sync gate later once the schema settles."
+# agy_stop GATE SRC JQ-FILTER-OVER-PAYLOAD [ENV=val ...]: sets AGY_RC, AGY_OUT, AGY_ERR.
+agy_stop() {
+  local gate=$1 src=$2 filt=$3 payload
+  shift 3
+  rm -rf "$AG/conv"
+  payload=$(jq -nc --arg t "$src" --arg c "$AG/proj" \
+    '{hookEventName:"Stop",conversationId:"conv-8d",cwd:$c,transcriptPath:$t,terminationReason:"NO_TOOL_CALL",error:"",executionNum:0,continuationActive:false}' | jq -c "$filt")
+  AGY_OUT=$(printf '%s' "$payload" | env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS \
+    -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u SYG_AGY_TRANSCRIPT_EVENTS -u SYG_AGY_TRANSCRIPT_DIR \
+    HOME="$AG/home" XDG_CACHE_HOME="$AG/xdg-cache" XDG_STATE_HOME="$AG/xdg-state" XDG_CONFIG_HOME="$AG/xdg-config" \
+    SYG_AGY_TRANSCRIPT_DIR="$AG/conv" "$@" \
+    bash "$SCRIPT_DIR/run.sh" --harness agy --event Stop --only "$gate" 2>"$AG/err")
+  AGY_RC=$?
+  AGY_ERR=$(cat "$AG/err")
+}
+agy_row() { # $1 want (block|pass), $2 stderr want (empty|any|<substring>), $3 label
+  local got=pass
+  [ "$(jq -r '.decision // ""' <<<"$AGY_OUT" 2>/dev/null)" = continue ] && got=block
+  local errok=1
+  case "$2" in
+    empty) [ -z "$AGY_ERR" ] || errok=0 ;;
+    any) ;;
+    *) [[ "$AGY_ERR" == *"$2"* ]] || errok=0 ;;
+  esac
+  if [ "$AGY_RC" = 0 ] && [ "$got" = "$1" ] && [ "$errok" = 1 ]; then
+    echo "ok   [$AGY_RC]: agy Stop: $3"
+  else
+    echo "FAIL [rc $AGY_RC, got $got want $1, stderr '$AGY_ERR' want $2]: agy Stop: $3"
+    fail=1
+  fi
+}
+
+# Blocking rows: Claude-shape control (conversion off) and agy-shape (converted), both gates.
+claude_tx "$AG/bq-claude.jsonl" "$BQ_TEXT"
+{ ag_user 0 "do it"; ag_plan 1 "$BQ_TEXT"; } >"$AG/bq-agy.jsonl"
+claude_tx "$AG/pl-claude.jsonl" "$PL_TEXT"
+{ ag_user 0 "do it"; ag_plan 1 "$PL_TEXT"; } >"$AG/pl-agy.jsonl"
+agy_stop blocking-question-channel-check "$AG/bq-claude.jsonl" . SYG_AGY_TRANSCRIPT_EVENTS=off
+agy_row block empty "blocking-question-channel-check blocks a Claude-shape transcript (control, conversion off)"
+agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" .
+agy_row block empty "blocking-question-channel-check blocks the converted agy transcript"
+agy_stop promise-ledger-check "$AG/pl-claude.jsonl" . SYG_AGY_TRANSCRIPT_EVENTS=off
+agy_row block empty "promise-ledger-check blocks a Claude-shape transcript (control, conversion off)"
+agy_stop promise-ledger-check "$AG/pl-agy.jsonl" .
+agy_row block empty "promise-ledger-check blocks the converted agy transcript"
+
+# (a) the same turn routed the ask through ask_question (-> AskUserQuestion): passes.
+{ ag_user 0 "do it"
+  ag_plan 1 "" '[{"name":"ask_question","args":{"questions":[{"question":"Merge now?","options":["yes","no"]}]}}]'
+  ag_res 2
+  ag_plan 3 "$BQ_TEXT"; } >"$AG/bq-ask.jsonl"
+agy_stop blocking-question-channel-check "$AG/bq-ask.jsonl" .
+agy_row pass empty "(a) closing question after an ask_question call in the same turn passes"
+# (b) a plain statement passes.
+{ ag_user 0 "do it"; ag_plan 1 "Merged the branch and the checks are green."; } >"$AG/bq-plain.jsonl"
+agy_stop blocking-question-channel-check "$AG/bq-plain.jsonl" .
+agy_row pass empty "(b) a plain-statement closing passes"
+# (c) conversion off: the raw agy transcript has no genuine user turn, so the gate fails open silently.
+agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" . SYG_AGY_TRANSCRIPT_EVENTS=off
+agy_row pass empty "(c) SYG_AGY_TRANSCRIPT_EVENTS=off: the agy-shape question passes again, stderr empty"
+# (d) a conversion failure is reported on stderr and keeps the raw path.
+: >"$AG/not-a-dir"
+agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" . SYG_AGY_TRANSCRIPT_DIR="$AG/not-a-dir/sub"
+agy_row pass "agy_adapter: transcript conversion failed" "(d) a conversion failure says so on stderr"
+# (e) a cancel never re-enters the turn.
+agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" '.terminationReason = "USER_CANCELED"'
+agy_row pass empty "(e) terminationReason USER_CANCELED passes, stderr empty"
+# (f) a Stop carrying an error never re-enters the turn.
+agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" '.error = "boom"'
+agy_row pass empty "(f) NO_TOOL_CALL with error 'boom' passes, stderr empty"
+# (g) a child conversation's Stop is not the driver's turn end.
+agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" '.rootConversationId = "root-other"'
+agy_row pass empty "(g) rootConversationId different from conversationId passes, stderr empty"
+# rootConversationId equal to conversationId is the driver itself: still converts and blocks.
+agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" '.rootConversationId = "conv-8d"'
+agy_row block empty "(g2) rootConversationId equal to conversationId still blocks"
+# (h) turn-end-shape-gate: a tool step followed by a thinking-only final planner does not shadow.
+{ ag_user 0 "do it"
+  ag_plan 1 "Checking." '[{"name":"run_command","args":{"CommandLine":"true"}}]'
+  ag_res 2
+  ag_plan 3 ""; } >"$AG/te-think.jsonl"
+agy_stop turn-end-shape-gate "$AG/te-think.jsonl" .
+agy_row pass empty "(h) turn-end-shape-gate: tool step then thinking-only final planner passes"
+# (i) turn-end-shape-gate: a final planner with content after tool steps passes.
+{ ag_user 0 "do it"
+  ag_plan 1 "" '[{"name":"run_command","args":{"CommandLine":"true"}}]'
+  ag_res 2
+  ag_plan 3 "All finished."; } >"$AG/te-content.jsonl"
+agy_stop turn-end-shape-gate "$AG/te-content.jsonl" .
+agy_row pass empty "(i) turn-end-shape-gate: final planner with content after tool steps passes"
 
 # --- 9. stdin contract: a skipped run.sh still drains the caller's pipe --------
 BIG='{"tool_name":"Bash","tool_input":{"command":"true","description":"'

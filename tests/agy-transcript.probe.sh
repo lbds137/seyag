@@ -1,0 +1,300 @@
+#!/bin/bash
+# Probe for plugins/seyag/hooks/lib/agy_transcript.py: conversion of an agy
+# step-record transcript to Claude shape (TASK-420). Fixtures are inline with
+# invented content; each row is a separate assertion printed as ok/FAIL.
+#
+# Usage: tests/agy-transcript.probe.sh   (from anywhere)
+
+set -uo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+LIB="$REPO/plugins/seyag/hooks/lib"
+
+TMP=$(cd "$(mktemp -d)" && pwd -P)
+trap 'rm -rf "$TMP"' EXIT
+
+OUT="$TMP/out.txt"
+LIB="$LIB" TMP="$TMP" python3 -I - >"$OUT" 2>&1 <<'PYEOF'
+import json
+import os
+import sys
+
+lib = os.environ["LIB"]
+tmp = os.environ["TMP"]
+sys.path.insert(0, lib)
+import agy_transcript as at  # noqa: E402
+import turn_scan  # noqa: E402
+
+failed = 0
+
+
+def row(label, cond, detail=""):
+    global failed
+    if cond:
+        print(f"ok   {label}")
+    else:
+        failed = 1
+        print(f"FAIL {label} {detail}")
+
+
+def user(i, text, source="USER_EXPLICIT"):
+    return {"step_index": i, "type": "USER_INPUT", "source": source,
+            "content": f"<USER_REQUEST>{text}</USER_REQUEST>"}
+
+
+def planner(i, content=None, calls=None, thinking=None):
+    s = {"step_index": i, "type": "PLANNER_RESPONSE", "source": "MODEL"}
+    if content is not None:
+        s["content"] = content
+    if calls is not None:
+        s["tool_calls"] = calls
+    if thinking is not None:
+        s["thinking"] = thinking
+    return s
+
+
+def generic(i, content="result", **extra):
+    s = {"step_index": i, "type": "GENERIC", "source": "MODEL", "content": content,
+         "status": "DONE"}
+    s.update(extra)
+    return s
+
+
+def results(recs):
+    out = []
+    for r in recs:
+        c = r["message"]["content"]
+        if r["type"] == "user" and isinstance(c, list):
+            out += [b for b in c if b.get("type") == "tool_result"]
+    return out
+
+
+def write_src(path, steps, final_newline=True):
+    with open(path, "w", encoding="utf-8") as fh:
+        for n, s in enumerate(steps):
+            last = n == len(steps) - 1
+            fh.write(json.dumps(s) + ("\n" if (final_newline or not last) else ""))
+
+
+def read_out(path):
+    with open(path, encoding="utf-8") as fh:
+        return [json.loads(x) for x in fh if x.strip()]
+
+
+# 1. no-tool turn
+recs, _ = at.convert_records(
+    [user(0, "Merge?"), planner(1, content="Yes, merging now.")], None)
+row("1. no-tool turn yields 2 records", len(recs) == 2, recs)
+row("1. user record text is 'Merge?'",
+    recs[0]["type"] == "user" and recs[0]["message"]["content"][0]["text"] == "Merge?"
+    and "isMeta" not in recs[0], recs[0])
+row("1. assistant record has a text block",
+    recs[1]["type"] == "assistant"
+    and recs[1]["message"]["content"] == [{"type": "text", "text": "Yes, merging now."}]
+    and recs[1]["message"]["id"] == "agy-1", recs[1])
+
+# 2. tool turn with two calls and positional pairing
+steps = [
+    user(0, "Check it"),
+    planner(1, calls=[
+        {"name": "run_command", "args": {"CommandLine": "ls"}},
+        {"name": "read_file", "args": {"Path": "/x"}},
+    ]),
+    generic(2, "first"),
+    generic(3, "second"),
+    planner(4, content="All done."),
+]
+recs, st = at.convert_records(steps, None)
+uses = [b for r in recs if r["type"] == "assistant" for b in r["message"]["content"]
+        if b["type"] == "tool_use"]
+res = results(recs)
+row("2. tool_use ids are agy-1-0 and agy-1-1",
+    [u["id"] for u in uses] == ["agy-1-0", "agy-1-1"], uses)
+row("2. tool_use names map to Bash and Read",
+    [u["name"] for u in uses] == ["Bash", "Read"], uses)
+row("2. results pair in call order",
+    [(r["tool_use_id"], r["content"]) for r in res]
+    == [("agy-1-0", "first"), ("agy-1-1", "second")], res)
+row("2. closing text present",
+    recs[-1]["message"]["content"] == [{"type": "text", "text": "All done."}], recs[-1])
+row("2. pending drained after both results", st["pending"] == [], st)
+
+# 3. is_error from exit_code / error
+steps = [
+    user(0, "go"),
+    planner(1, calls=[{"name": "run_command", "args": {"CommandLine": "a"}},
+                      {"name": "run_command", "args": {"CommandLine": "b"}},
+                      {"name": "run_command", "args": {"CommandLine": "c"}}]),
+    generic(2, "r1", exit_code=1),
+    generic(3, "r2", error="x"),
+    generic(4, "r3"),
+]
+res = results(at.convert_records(steps, None)[0])
+row("3. exit_code 1 -> is_error true", res[0]["is_error"] is True, res)
+row("3. error 'x' -> is_error true", res[1]["is_error"] is True, res)
+row("3. plain result -> is_error false", res[2]["is_error"] is False, res)
+res0 = results(at.convert_records([
+    user(0, "go"),
+    planner(1, calls=[{"name": "run_command", "args": {"CommandLine": "a"}}]),
+    generic(2, "ok", exit_code=0),
+], None)[0])
+row("3. exit_code 0 -> is_error false", res0[0]["is_error"] is False, res0)
+
+# 4. unmatched: 2 calls, 1 result, EOF
+recs, st = at.convert_records([
+    user(0, "go"),
+    planner(1, calls=[{"name": "run_command", "args": {"CommandLine": "a"}},
+                      {"name": "read_file", "args": {"Path": "/y"}}]),
+    generic(2, "only"),
+], None)
+row("4. one tool_result only", len(results(recs)) == 1, recs)
+row("4. second id stays pending", st["pending"] == ["agy-1-1"], st)
+
+# 5. ERROR_MESSAGE between calls and results
+recs, st = at.convert_records([
+    user(0, "go"),
+    planner(1, calls=[{"name": "run_command", "args": {"CommandLine": "a"}}]),
+    {"step_index": 2, "type": "ERROR_MESSAGE", "source": "SYSTEM", "content": "boom"},
+    generic(3, "late"),
+], None)
+row("5. GENERIC after ERROR_MESSAGE is skipped", results(recs) == [], recs)
+row("5. pending cleared", st["pending"] == [], st)
+
+# 6. peer mail is meta and does not start the turn
+recs, _ = at.convert_records([
+    user(0, "Real ask"),
+    planner(1, calls=[{"name": "read_file", "args": {"Path": "/z"}}]),
+    generic(2, "z"),
+    {"step_index": 3, "type": "USER_INPUT", "source": "USER_EXPLICIT",
+     "content": "<USER_REQUEST>[PEER MAIL from x] hello</USER_REQUEST>"},
+    planner(4, content="Noted."),
+], None)
+peer = [r for r in recs if r.get("isMeta")]
+row("6. peer mail record has isMeta true", len(peer) == 1 and peer[0]["type"] == "user", recs)
+turn = turn_scan.current_turn(recs)
+row("6. current_turn starts at the earlier genuine user record",
+    bool(turn) and turn[0]["message"]["content"][0]["text"] == "Real ask", turn[:1])
+
+# 7. manage_task mapping
+recs, _ = at.convert_records([
+    user(0, "go"),
+    planner(1, calls=[
+        {"name": "manage_task", "args": {"Action": "kill", "TaskId": "bg-1"}},
+        {"name": "manage_task", "args": {"Action": "status", "TaskId": "bg-1"}},
+        {"name": "schedule", "args": {"When": "later"}},
+    ]),
+], None)
+uses = [b for b in recs[1]["message"]["content"] if b["type"] == "tool_use"]
+row("7. manage_task kill -> TaskStop with task_id",
+    uses[0]["name"] == "TaskStop" and uses[0]["input"] == {"task_id": "bg-1"}, uses[0])
+row("7. manage_task status stays raw", uses[1]["name"] == "manage_task", uses[1])
+row("7. schedule stays raw", uses[2]["name"] == "schedule", uses[2])
+
+# 7b. thinking-only planner still emitted as the last assistant (empty content)
+recs, _ = at.convert_records([
+    user(0, "go"),
+    planner(1, calls=[{"name": "read_file", "args": {"Path": "/q"}}]),
+    generic(2, "q"),
+    planner(3, thinking="hmm"),
+], None)
+row("7b. thinking-only planner emits an empty-content assistant record",
+    recs[-1]["type"] == "assistant" and recs[-1]["message"]["content"] == []
+    and recs[-1]["message"]["id"] == "agy-3", recs[-1])
+
+# 8. incremental conversion, partial last line, append-only
+base = os.path.join(tmp, "cache8")
+os.environ["SYG_AGY_TRANSCRIPT_DIR"] = base
+src = os.path.join(tmp, "src8.jsonl")
+write_src(src, [user(0, "go"),
+                planner(1, calls=[{"name": "run_command", "args": {"CommandLine": "a"}}]),
+                generic(2, "r")])
+out, state = at.converted_path("conv8", os.stat(src).st_ino)
+at.convert_file(src, out, state)
+first = open(out, "rb").read()
+n1 = len(read_out(out))
+step3 = planner(3, content="Partial then whole.")
+step4 = user(4, "again")
+with open(src, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(step3))  # no trailing newline yet
+at.convert_file(src, out, state)
+second = open(out, "rb").read()
+n2 = len(read_out(out))
+with open(src, "a", encoding="utf-8") as fh:
+    fh.write("\n" + json.dumps(step4) + "\n")  # completes step 3, adds step 4
+at.convert_file(src, out, state)
+third = open(out, "rb").read()
+recs8 = read_out(out)
+row("8. first conversion wrote 3 records", n1 == 3, n1)
+row("8. unterminated final JSON line is consumed", n2 == 4 and second != first, n2)
+row("8. earlier bytes unchanged (prefix) after each call",
+    second.startswith(first) and third.startswith(second))
+row("8. step 3 and step 4 each appear exactly once",
+    [r.get("agyStep") for r in recs8 if r.get("agyStep") in (3, 4)] == [3, 4],
+    [r.get("agyStep") for r in recs8])
+at.convert_file(src, out, state)
+row("8. an idle convert changes nothing", open(out, "rb").read() == third)
+
+# 9. new inode -> new basename, rewritten from scratch
+src9 = os.path.join(tmp, "src9.jsonl")
+write_src(src9, [user(0, "first body"), planner(1, content="one")])
+out9, state9 = at.converted_path("conv9", os.stat(src9).st_ino)
+at.convert_file(src9, out9, state9)
+os.unlink(src9)
+write_src(src9, [user(0, "different body"), planner(1, content="two"), planner(2, content="three")])
+ino_new = os.stat(src9).st_ino
+out9b, state9b = at.converted_path("conv9", ino_new)
+at.convert_file(src9, out9b, state9b)
+recs9 = read_out(out9b)
+row("9. converted content reflects the replacement file only",
+    len(recs9) == 3 and recs9[0]["message"]["content"][0]["text"] == "different body", recs9)
+# Same inode, shrunk source: out is truncated and rewritten.
+with open(src9, "w", encoding="utf-8") as fh:
+    fh.write(json.dumps(user(0, "short")) + "\n")
+at.convert_file(src9, out9b, state9b)
+recs9c = read_out(out9b)
+row("9. same-inode shrink resets out from scratch",
+    len(recs9c) == 1 and recs9c[0]["message"]["content"][0]["text"] == "short", recs9c)
+
+# 10. window: a source over 4 MiB converts from the tail
+src10 = os.path.join(tmp, "src10.jsonl")
+with open(src10, "w", encoding="utf-8") as fh:
+    fh.write(json.dumps(user(0, "ancient ask")) + "\n")
+    filler = json.dumps({"step_index": 1, "type": "SYSTEM_MESSAGE", "source": "SYSTEM",
+                         "content": "x" * 900}) + "\n"
+    for _ in range(5000):
+        fh.write(filler)
+    fh.write(json.dumps(user(2, "recent ask")) + "\n")
+    fh.write(json.dumps(planner(3, content="recent answer")) + "\n")
+size10 = os.path.getsize(src10)
+out10, state10 = at.converted_path("conv10", os.stat(src10).st_ino)
+err10 = None
+try:
+    at.convert_file(src10, out10, state10)
+except Exception as exc:  # noqa: BLE001
+    err10 = exc
+recs10 = read_out(out10) if err10 is None else []
+row("10. source is over 4 MiB", size10 > 4 * 1024 * 1024, size10)
+row("10. conversion from the tail raises nothing", err10 is None, err10)
+row("10. only tail records converted (ancient ask outside the window)",
+    [r["message"]["content"][0]["text"] for r in recs10 if r["type"] == "user"] == ["recent ask"],
+    len(recs10))
+
+# 11. bad conversation id
+for bad in ("../x", "", "a/b", "x" * 129):
+    try:
+        at.converted_path(bad, 1)
+        ok = False
+    except ValueError:
+        ok = True
+    row(f"11. converted_path rejects id {bad[:12]!r}", ok)
+
+sys.exit(failed)
+PYEOF
+rc=$?
+
+cat "$OUT"
+if [ "$rc" -ne 0 ] || grep -q '^FAIL' "$OUT"; then
+  echo "agy-transcript probe: FAILED (rc=$rc)"
+  exit 1
+fi
+echo "agy-transcript probe: all rows ok"
