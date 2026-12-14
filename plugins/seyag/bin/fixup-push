@@ -21,8 +21,14 @@
 #   --onto-base       squash first if there are fixups/amends, then rebase onto
 #                     the PR's current base tip; proves pre-rebase and rebased
 #                     commit lists have identical `git patch-id --verbatim` lists.
+#                     If the base branch was rewritten, recovers the old fork
+#                     point from `refs/remotes/origin/<base>` reflog /
+#                     `--fork-point` and rebases with `--onto`; on conflict,
+#                     refuses naming the old fork point, new tip, and a
+#                     `manual:` `--onto` recovery command.
 #   rebased           proves remote commits reappear patch-identical and in order
-#                     on a later base point; composes with squash and --onto-base.
+#                     on a later base point (including when the base branch was
+#                     rewritten); composes with squash and --onto-base.
 #   reworded          same base point: proves each remote commit has an identical
 #                     tree in the same position locally (message-only reword) with
 #                     non-empty subjects; composes with squash and --onto-base.
@@ -30,7 +36,8 @@
 #                     autosquashing remote `fixup!`/`amend!`/`squash!` commits, or
 #                     a single-commit full fold of >= 2 remote commits with an
 #                     identical tip tree; composes with squash and --onto-base.
-#   --resolved        when a newer-base rebase resolved conflicts: proves the same
+#   --resolved        when a newer-base rebase resolved conflicts (including off
+#                     a recovered rewritten-base fork point): proves the same
 #                     commit subjects in the same order, every file outside the
 #                     base's own changes byte-identical to the remote, every file
 #                     only the base changed byte-identical to the base, and every
@@ -48,7 +55,9 @@
 #   patch-ids ignore line numbers, so the proof shows the same hunks at possibly shifted positions;
 #   rebased and --onto-base proofs compare diffs only: a reworded or re-authored commit passes and replaces the remote's message.
 #   squashed accepts a single-commit full fold of >= 2 remote commits (including non-fixup commits) with a byte-identical tip tree.
-#   manual: hints pin editors (`GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true` for conflicting autosquashes; `GIT_SEQUENCE_EDITOR=true` with a message editor for `squash!`/bodyless `amend!`), and on an already-diverged branch end in a pinned-lease push to the verified URL (which skips step-13 re-checks of branch protection and child PRs).
+#   manual: hints for conflicting autosquashes or rewritten-base `--onto` rebases pin `GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true`; hints for `squash!`/bodyless `amend!` pin `GIT_SEQUENCE_EDITOR=true` and leave `GIT_EDITOR` for the caller to supply.
+#   manual: hints on `ahead > 0` (non-diverged) push to the verified URL (`HEAD:refs/heads/<branch>`), publishing local-only commits so the follow-up `fixup-push` can verify against them; on an already-diverged branch, they end in a pinned-lease push to the verified URL (which skips step-13 re-checks of branch protection and child PRs).
+#   manual: lines for `--resolved` (conflicting autosquash or rewritten-base `--onto`) contain a `; # ...` comment explaining the interactive conflict-resolution step: run only the command before `; #`, resolve conflicts and run `GIT_EDITOR=true git rebase --continue`, then run the command after `then:`.
 #   --resolved proves where the change can be, not what the resolution is: re-review the listed files in each rewritten commit.
 #   --resolved checks against the local merge-base; with --onto-base, files the base changed after the local merge-base are covered only by the onto-base patch-id proof.
 #   the --onto-base local move (`checkout -B`) has no compare-and-swap; HEAD is re-read just before it, and a commit made in that window stays in the reflog.
@@ -109,6 +118,9 @@ manual_rebase_cmd() {
   local rebase_prefix="GIT_SEQUENCE_EDITOR=true"
   local sep=" && "
   local onto_step=""
+  local qb qurl
+  printf -v qb '%q' "$b"
+  printf -v qurl '%q' "$origin_url"
   if [ "$need_resolved" = "true" ]; then
     fp_cmd+=" --resolved"
     rebase_prefix="GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true"
@@ -116,29 +128,148 @@ manual_rebase_cmd() {
   fi
   if $ONTO_BASE; then
     fp_cmd+=" --onto-base"
-    if [ "$mb" != "$B" ]; then
-      onto_step="GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git rebase $B && "
+    if [ "$range_base" != "$B" ]; then
+      if $base_rewritten; then
+        onto_step="GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git rebase --onto $B $range_base && "
+      else
+        onto_step="GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git rebase $B && "
+      fi
     fi
   fi
   if $rebased; then
     printf '%s git rebase -i --autosquash --keep-base %s%sgit diff --quiet %s HEAD && %sgit push --force-with-lease=refs/heads/%s:%s %s HEAD:refs/heads/%s' \
-      "$rebase_prefix" "$mb" "$sep" "$OLD" "$onto_step" "$b" "$R" "$origin_url" "$b"
+      "$rebase_prefix" "$range_base" "$sep" "$OLD" "$onto_step" "$qb" "$R" "$qurl" "$qb"
   elif [ "$ahead" -gt 0 ]; then
-    printf 'git push origin %s && %s git rebase -i --autosquash --keep-base %s%sgit diff --quiet %s HEAD && %s' \
-      "$b" "$rebase_prefix" "$mb" "$sep" "$OLD" "$fp_cmd"
+    printf 'git push %s HEAD:refs/heads/%s && %s git rebase -i --autosquash --keep-base %s%sgit diff --quiet %s HEAD && %s' \
+      "$qurl" "$qb" "$rebase_prefix" "$range_base" "$sep" "$OLD" "$fp_cmd"
   else
     printf '%s git rebase -i --autosquash --keep-base %s%sgit diff --quiet %s HEAD && %s' \
-      "$rebase_prefix" "$mb" "$sep" "$OLD" "$fp_cmd"
+      "$rebase_prefix" "$range_base" "$sep" "$OLD" "$fp_cmd"
+  fi
+}
+
+manual_rewritten_onto_cmd() {
+  local qb qurl rebase_flags=""
+  printf -v qb '%q' "$b"
+  printf -v qurl '%q' "$origin_url"
+  if $rebased; then
+    if [ "$nfix" -gt 0 ]; then
+      rebase_flags="-i --autosquash "
+    fi
+    printf 'GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git rebase %s--onto %s %s; # resolve conflicts, run GIT_EDITOR=true git rebase --continue, then: git push --force-with-lease=refs/heads/%s:%s %s HEAD:refs/heads/%s' \
+      "$rebase_flags" "$B" "$range_base" "$qb" "$R" "$qurl" "$qb"
+  else
+    printf 'GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git rebase --onto %s %s; # resolve conflicts, run GIT_EDITOR=true git rebase --continue, then: fixup-push --resolved' \
+      "$B" "$range_base"
   fi
 }
 
 all_nonempty_subjects() {
-  local count=$1 idx s
-  for ((idx = 0; idx < count; idx++)); do
-    s=$(git log -1 --format=%s "${loc_commits[idx]}" 2>/dev/null) || return 1
+  local count=$1
+  [ "$count" -gt 0 ] || return 0
+  local subjs=() last s
+  mapfile -d '' subjs < <(git log -z --no-walk=unsorted --no-show-signature --format=%s "${loc_commits[@]:0:count}" 2>/dev/null; printf '\001rc=%s\0' "$?")
+  last=${subjs[-1]:-}
+  unset 'subjs[-1]'
+  [ "$last" = $'\001rc=0' ] || return 1
+  [ "${#subjs[@]}" -eq "$count" ] || return 1
+  for s in "${subjs[@]+"${subjs[@]}"}"; do
     [ -n "${s//[[:space:]]/}" ] || return 1
   done
   return 0
+}
+
+REWRITTEN_BASE_TIPS=()
+collect_rewritten_base_tips() {
+  REWRITTEN_BASE_TIPS=()
+  local raw=()
+  local -A seen_set=()
+  local sha objtype objsha valid=() indep=""
+  local reflog_shas batch_out
+
+  if [ -n "${B_BEFORE:-}" ] && [ "$B_BEFORE" != "$B" ]; then
+    seen_set["$B_BEFORE"]=1
+    raw+=("$B_BEFORE")
+  fi
+
+  reflog_shas=$(git log -g --format=%H -n 200 "refs/remotes/origin/$base" 2>/dev/null || true)
+  while IFS= read -r sha; do
+    [ -n "$sha" ] || continue
+    [ "$sha" != "$B" ] || continue
+    if [ -z "${seen_set["$sha"]:-}" ]; then
+      seen_set["$sha"]=1
+      raw+=("$sha")
+    fi
+  done <<<"$reflog_shas"
+
+  [ "${#raw[@]}" -gt 0 ] || return 0
+
+  batch_out=$(printf '%s\n' "${raw[@]}" | git cat-file --batch-check='%(objecttype) %(objectname)' 2>/dev/null || true)
+  while IFS=' ' read -r objtype objsha; do
+    [ "$objtype" = "commit" ] && [ -n "$objsha" ] && valid+=("$objsha")
+  done <<<"$batch_out"
+
+  [ "${#valid[@]}" -gt 0 ] || return 0
+
+  indep=$(git merge-base --independent "$B" "${valid[@]}" 2>/dev/null || true)
+  while IFS= read -r sha; do
+    [ -n "$sha" ] || continue
+    [ "$sha" != "$B" ] || continue
+    REWRITTEN_BASE_TIPS+=("$sha")
+  done <<<"$indep"
+}
+
+find_rewritten_base_fork_point() {
+  local target=$1 cur_mb=${2:-}
+  local cands=() fp tip mb_out mb_lines=() cand best=""
+
+  fp=$(git merge-base --fork-point "refs/remotes/origin/$base" "$target" 2>/dev/null || true)
+  if [ -n "$fp" ]; then
+    cands+=("$fp")
+  fi
+
+  for tip in "${REWRITTEN_BASE_TIPS[@]+"${REWRITTEN_BASE_TIPS[@]}"}"; do
+    mb_out=$(git merge-base --all "$target" "$tip" 2>/dev/null || true)
+    if [ -n "$mb_out" ]; then
+      mapfile -t mb_lines <<<"$mb_out"
+      if [ "${#mb_lines[@]}" -gt 1 ]; then
+        return 1
+      fi
+      if [ -n "${mb_lines[0]:-}" ]; then
+        cands+=("${mb_lines[0]}")
+      fi
+    fi
+  done
+
+  for cand in "${cands[@]+"${cands[@]}"}"; do
+    [ -n "$cand" ] || continue
+    if git merge-base --is-ancestor "$cand" "$B" 2>/dev/null; then
+      continue
+    fi
+    if ! git merge-base --is-ancestor "$cand" "$target" 2>/dev/null; then
+      continue
+    fi
+    if [ -n "$cur_mb" ]; then
+      if [ "$cand" = "$cur_mb" ] || ! git merge-base --is-ancestor "$cur_mb" "$cand" 2>/dev/null; then
+        continue
+      fi
+    fi
+    if [ -z "$best" ] || [ "$best" = "$cand" ]; then
+      best="$cand"
+    elif git merge-base --is-ancestor "$best" "$cand" 2>/dev/null; then
+      best="$cand"
+    elif git merge-base --is-ancestor "$cand" "$best" 2>/dev/null; then
+      :
+    else
+      return 1
+    fi
+  done
+
+  if [ -n "$best" ]; then
+    printf '%s\n' "$best"
+    return 0
+  fi
+  return 1
 }
 
 top=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "not in a git worktree"
@@ -356,47 +487,83 @@ cleanup() {
 trap cleanup EXIT
 
 # 6. Fetch and lease premise.
+B_BEFORE=$(git rev-parse --verify -q "refs/remotes/origin/$base" 2>/dev/null || true)
 git fetch -q --no-tags "$origin_url" "+refs/heads/$b:refs/remotes/origin/$b" "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null || refuse "git fetch failed"
 R=$(git rev-parse --verify -q "refs/remotes/origin/$b" 2>/dev/null) || refuse "cannot resolve remote branch"
 B=$(git rev-parse --verify -q "refs/remotes/origin/$base" 2>/dev/null) || refuse "cannot resolve remote base"
 OLD=$(git rev-parse --verify -q HEAD 2>/dev/null) || refuse "cannot resolve HEAD"
+collect_rewritten_base_tips
 rebased=false
 rebased_shape=""
 same_base_resolved=false
+base_rewritten=false
+rem_base_rewritten=false
 RESOLVED_FILES=()
 loc_commits=()
+range_base=""
 mb=""
 if git merge-base --is-ancestor "$R" "$OLD" 2>/dev/null; then
-  ahead=$(git rev-list --count "$R..$OLD") || refuse "git rev-list failed"
+  mb=$(git merge-base "$OLD" "$B" 2>/dev/null || true)
+  fp=$(find_rewritten_base_fork_point "$OLD" "$mb" || true)
+  if [ -n "$fp" ]; then
+    base_rewritten=true
+    range_base="$fp"
+    if git merge-base --is-ancestor "$fp" "$R" 2>/dev/null; then
+      ahead=$(git rev-list --count "$R..$OLD") || refuse "git rev-list failed"
+    elif git merge-base --is-ancestor "$R" "$fp" 2>/dev/null; then
+      ahead=$(git rev-list --count "$fp..$OLD") || refuse "git rev-list failed"
+    else
+      refuse "cannot determine fork point for $base"
+    fi
+  else
+    [ -n "$mb" ] || refuse "no merge-base with $base"
+    range_base="$mb"
+    ahead=$(git rev-list --count "$R..$OLD") || refuse "git rev-list failed"
+  fi
 else
-  mbR=$(git merge-base "$R" "$B" 2>/dev/null) || refuse "no merge-base with $base"
-  [ -n "$mbR" ] || refuse "no merge-base with $base"
-  mb=$(git merge-base "$OLD" "$B" 2>/dev/null) || refuse "no merge-base with $base"
-  [ -n "$mb" ] || refuse "no merge-base with $base"
-  if [ "$mbR" = "$mb" ]; then
-    rem_count=$(git rev-list --count "$mbR..$R" 2>/dev/null) || refuse "git rev-list failed"
+  mbR=$(git merge-base "$R" "$B" 2>/dev/null || true)
+  mb=$(git merge-base "$OLD" "$B" 2>/dev/null || true)
+  fpR=$(find_rewritten_base_fork_point "$R" "$mbR" || true)
+  fp=$(find_rewritten_base_fork_point "$OLD" "$mb" || true)
+  if [ -n "$fpR" ]; then
+    rem_base="$fpR"
+    rem_base_rewritten=true
+  else
+    [ -n "$mbR" ] || refuse "no merge-base with $base"
+    rem_base="$mbR"
+  fi
+  if [ -n "$fp" ]; then
+    loc_base="$fp"
+    base_rewritten=true
+  else
+    [ -n "$mb" ] || refuse "no merge-base with $base"
+    loc_base="$mb"
+  fi
+  range_base="$loc_base"
+  if [ "$rem_base" = "$loc_base" ]; then
+    rem_count=$(git rev-list --count "$rem_base..$R" 2>/dev/null) || refuse "git rev-list failed"
     if [ "${rem_count:-0}" -le 0 ]; then
       refuse "remote branch has commits not in local (the remote has no commits past its base point)"
     fi
-    rem_merges=$(git rev-list --merges "$mbR..$R" 2>/dev/null) || refuse "git rev-list failed"
+    rem_merges=$(git rev-list --merges "$rem_base..$R" 2>/dev/null) || refuse "git rev-list failed"
     if [ -n "$rem_merges" ]; then
       refuse "remote branch has commits not in local (the remote's commits include a merge commit; no rebase proof covers merges)"
     fi
-    loc_count=$(git rev-list --count "$mb..$OLD" 2>/dev/null) || refuse "git rev-list failed"
+    loc_count=$(git rev-list --count "$loc_base..$OLD" 2>/dev/null) || refuse "git rev-list failed"
     if [ "${loc_count:-0}" -le 0 ]; then
       refuse "no commits ahead of $base"
     fi
-    loc_merges=$(git rev-list --merges "$mb..$OLD" 2>/dev/null) || refuse "git rev-list failed"
+    loc_merges=$(git rev-list --merges "$loc_base..$OLD" 2>/dev/null) || refuse "git rev-list failed"
     [ -z "$loc_merges" ] || refuse "merge commits in range"
 
-    rem_list=$(git rev-list --reverse "$mbR..$R" 2>/dev/null) || refuse "git rev-list failed"
+    rem_list=$(git rev-list --reverse "$rem_base..$R" 2>/dev/null) || refuse "git rev-list failed"
     rem_commits=()
     if [ -n "$rem_list" ]; then
       mapfile -t rem_commits <<<"$rem_list"
     fi
     k=${#rem_commits[@]}
     [ "$k" -gt 0 ] || refuse "git rev-list failed"
-    loc_list=$(git rev-list --reverse "$mb..$OLD" 2>/dev/null) || refuse "git rev-list failed"
+    loc_list=$(git rev-list --reverse "$loc_base..$OLD" 2>/dev/null) || refuse "git rev-list failed"
     loc_commits=()
     if [ -n "$loc_list" ]; then
       mapfile -t loc_commits <<<"$loc_list"
@@ -423,9 +590,14 @@ else
     fi
 
     rem_has_fixups=false
+    rem_same_subjs=()
     if ! $rebased; then
-      for c in "${rem_commits[@]}"; do
-        s=$(git log -1 --format=%s "$c" 2>/dev/null) || refuse "git log failed"
+      mapfile -d '' rem_same_subjs < <(git log -z --no-walk=unsorted --no-show-signature --format=%s "${rem_commits[@]}" 2>/dev/null; printf '\001rc=%s\0' "$?")
+      rem_subj_last=${rem_same_subjs[-1]:-}
+      unset 'rem_same_subjs[-1]'
+      [ "$rem_subj_last" = $'\001rc=0' ] || refuse "git log failed"
+      [ "${#rem_same_subjs[@]}" -eq "$k" ] || refuse "git log failed"
+      for s in "${rem_same_subjs[@]+"${rem_same_subjs[@]}"}"; do
         case "$s" in
           "fixup! "* | "amend! "* | "squash! "*)
             rem_has_fixups=true
@@ -441,12 +613,12 @@ else
       ensure_tmp_dir
       if git worktree add -q --detach "$T/rem_wt" "$R" 2>/dev/null; then
         rsq_trees=()
-        if GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git -c rebase.updateRefs=false -c rebase.rebaseMerges=false -c rebase.autoStash=false -C "$T/rem_wt" rebase --no-update-refs -q -i --autosquash --keep-base "$B" >/dev/null 2>&1; then
+        if GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git -c rebase.updateRefs=false -c rebase.rebaseMerges=false -c rebase.autoStash=false -C "$T/rem_wt" rebase --no-update-refs -q -i --autosquash --keep-base "$rem_base" >/dev/null 2>&1; then
           R_SQ=$(git -C "$T/rem_wt" rev-parse --verify -q HEAD 2>/dev/null || true)
           r_sq_tree=$(git -C "$T/rem_wt" rev-parse --verify -q "$R_SQ^{tree}" 2>/dev/null || true)
           r_tree=$(git rev-parse --verify -q "$R^{tree}" 2>/dev/null || true)
           if [ -n "$R_SQ" ] && [ -n "$r_sq_tree" ] && [ "$r_sq_tree" = "$r_tree" ]; then
-            rsq_list=$(git -C "$T/rem_wt" rev-list --reverse "$mbR..$R_SQ" 2>/dev/null || true)
+            rsq_list=$(git -C "$T/rem_wt" rev-list --reverse "$rem_base..$R_SQ" 2>/dev/null || true)
             rsq_clean=true
             if [ -n "$rsq_list" ]; then
               while IFS= read -r rc_sha; do
@@ -508,14 +680,13 @@ else
     if ! $rebased && $rem_has_fixups && ! $rsq_ok; then
       rem_nonfix=()
       rem_fixup_commits=()
-      for c in "${rem_commits[@]}"; do
-        s=$(git log -1 --format=%s "$c" 2>/dev/null) || refuse "git log failed"
-        case "$s" in
+      for ((i = 0; i < k; i++)); do
+        case "${rem_same_subjs[i]}" in
           "fixup! "* | "amend! "* | "squash! "*)
-            rem_fixup_commits+=("$c")
+            rem_fixup_commits+=("${rem_commits[i]}")
             ;;
           *)
-            rem_nonfix+=("$c")
+            rem_nonfix+=("${rem_commits[i]}")
             ;;
         esac
       done
@@ -580,20 +751,24 @@ else
       refuse "remote branch has commits not in local (same base point: not a rebase)"
     fi
   else
-    if ! git merge-base --is-ancestor "$mbR" "$mb" 2>/dev/null; then
+    if $rem_base_rewritten && ! $base_rewritten; then
+      if [ -n "$mbR" ] && ! git merge-base --is-ancestor "$mbR" "$loc_base" 2>/dev/null; then
+        refuse "remote branch has commits not in local (local is not on a later base point than the remote)"
+      fi
+    elif ! git merge-base --is-ancestor "$rem_base" "$loc_base" 2>/dev/null; then
       refuse "remote branch has commits not in local (local is not on a later base point than the remote)"
     fi
     not_rebased_msg="remote branch has commits not in local (no patch-identical, in-order copy of them on a newer base; if you resolved rebase conflicts, rerun with --resolved)"
-    rem_count=$(git rev-list --count "$mbR..$R" 2>/dev/null) || refuse "git rev-list failed"
+    rem_count=$(git rev-list --count "$rem_base..$R" 2>/dev/null) || refuse "git rev-list failed"
     if [ "${rem_count:-0}" -le 0 ]; then
       refuse "remote branch has commits not in local (the remote has no commits past its base point)"
     fi
-    rem_merges=$(git rev-list --merges "$mbR..$R" 2>/dev/null) || refuse "git rev-list failed"
+    rem_merges=$(git rev-list --merges "$rem_base..$R" 2>/dev/null) || refuse "git rev-list failed"
     if [ -n "$rem_merges" ]; then
       refuse "remote branch has commits not in local (the remote's commits include a merge commit; no rebase proof covers merges)"
     fi
     patch_identical=false
-    if rem_out=$(patch_ids "$top" "$mbR..$R") && loc_out=$(patch_ids "$top" "$mb..$OLD"); then
+    if rem_out=$(patch_ids "$top" "$rem_base..$R") && loc_out=$(patch_ids "$top" "$loc_base..$OLD"); then
       mapfile -t rem_ids <<<"$rem_out"
       mapfile -t loc_ids <<<"$loc_out"
       k=${#rem_ids[@]}
@@ -610,7 +785,7 @@ else
       refuse "$not_rebased_msg"
     else
       k=$rem_count
-      loc_list=$(git rev-list --reverse "$mb..$OLD" 2>/dev/null) || refuse "git rev-list failed"
+      loc_list=$(git rev-list --reverse "$loc_base..$OLD" 2>/dev/null) || refuse "git rev-list failed"
       loc_commits=()
       if [ -n "$loc_list" ]; then
         mapfile -t loc_commits <<<"$loc_list"
@@ -619,8 +794,8 @@ else
       if [ "$n" -lt "$k" ]; then
         refuse "resolved proof failed: local has fewer commits on its new base than the remote has"
       fi
-      rem_subj_out=$(git log --reverse --no-show-signature --format=%s "$mbR..$R" 2>/dev/null) || refuse "git log failed"
-      loc_subj_out=$(git log --reverse --no-show-signature --format=%s "$mb..$OLD" 2>/dev/null) || refuse "git log failed"
+      rem_subj_out=$(git log --reverse --no-show-signature --format=%s "$rem_base..$R" 2>/dev/null) || refuse "git log failed"
+      loc_subj_out=$(git log --reverse --no-show-signature --format=%s "$loc_base..$OLD" 2>/dev/null) || refuse "git log failed"
       mapfile -t rem_subjs <<<"$rem_subj_out"
       mapfile -t loc_subjs <<<"$loc_subj_out"
       for ((i = 0; i < k; i++)); do
@@ -628,7 +803,7 @@ else
           refuse "resolved proof failed: commit subjects differ from the remote's (same subjects in the same order required)"
         fi
       done
-      rem_list=$(git rev-list --reverse "$mbR..$R" 2>/dev/null) || refuse "git rev-list failed"
+      rem_list=$(git rev-list --reverse "$rem_base..$R" 2>/dev/null) || refuse "git rev-list failed"
       rem_commits=()
       if [ -n "$rem_list" ]; then
         mapfile -t rem_commits <<<"$rem_list"
@@ -641,10 +816,10 @@ else
       rem_br_paths=()
       d_r_paths=()
       d_b_paths=()
-      diff_tree_paths base_paths "$mbR" "$mb"
-      diff_tree_paths rem_br_paths "$mbR" "$R"
+      diff_tree_paths base_paths "$rem_base" "$loc_base"
+      diff_tree_paths rem_br_paths "$rem_base" "$R"
       diff_tree_paths d_r_paths "$R" "$L"
-      diff_tree_paths d_b_paths "$mb" "$L"
+      diff_tree_paths d_b_paths "$loc_base" "$L"
       declare -A base_set=() rem_br_set=() br_set=()
       for p in "${base_paths[@]+"${base_paths[@]}"}"; do
         [ -n "$p" ] && base_set["k$p"]=1
@@ -687,7 +862,7 @@ else
       pair_paths=()
       declare -A inter_set=()
       for ((i = 0; i < k - 1; i++)); do
-        diff_tree_paths inter_paths "$mb" "${loc_commits[i]}"
+        diff_tree_paths inter_paths "$loc_base" "${loc_commits[i]}"
         inter_set=()
         for p in "${inter_paths[@]+"${inter_paths[@]}"}"; do
           [ -n "$p" ] && inter_set["k$p"]=1
@@ -711,18 +886,14 @@ else
 fi
 
 # 7. Range inspection.
-if [ -z "$mb" ]; then
-  mb=$(git merge-base "$OLD" "$B" 2>/dev/null) || refuse "no merge-base with $base"
-  [ -n "$mb" ] || refuse "no merge-base with $base"
-fi
-ahead_base=$(git rev-list --count "$mb..$OLD" 2>/dev/null) || refuse "git rev-list failed"
+ahead_base=$(git rev-list --count "$range_base..$OLD" 2>/dev/null) || refuse "git rev-list failed"
 if [ "${ahead_base:-0}" -le 0 ]; then
   refuse "no commits ahead of $base"
 fi
-merges=$(git rev-list --merges "$mb..$OLD" 2>/dev/null) || refuse "git rev-list failed"
+merges=$(git rev-list --merges "$range_base..$OLD" 2>/dev/null) || refuse "git rev-list failed"
 [ -z "$merges" ] || refuse "merge commits in range"
 
-range_commits=$(git rev-list --reverse "$mb..$OLD" 2>/dev/null) || refuse "git rev-list failed"
+range_commits=$(git rev-list --reverse "$range_base..$OLD" 2>/dev/null) || refuse "git rev-list failed"
 nfix=0
 amend_targets=()
 while IFS= read -r c; do
@@ -765,7 +936,7 @@ if ! $rebased; then
   if [ "$nfix" -eq 0 ] && ! $ONTO_BASE; then
     refuse "no fixup! commits to squash"
   fi
-  if $ONTO_BASE && [ "$nfix" -eq 0 ] && [ "$mb" = "$B" ]; then
+  if $ONTO_BASE && [ "$nfix" -eq 0 ] && [ "$range_base" = "$B" ]; then
     refuse "nothing to rewrite"
   fi
 fi
@@ -776,7 +947,7 @@ git worktree add -q --detach "$T/wt" "$OLD" 2>/dev/null || refuse "git worktree 
 
 # 10. Squash stage (when nfix > 0).
 if [ "$nfix" -gt 0 ]; then
-  if ! GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git -c rebase.updateRefs=false -c rebase.rebaseMerges=false -c rebase.autoStash=false -C "$T/wt" rebase --no-update-refs -q -i --autosquash --keep-base "$B" >/dev/null 2>&1; then
+  if ! GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git -c rebase.updateRefs=false -c rebase.rebaseMerges=false -c rebase.autoStash=false -C "$T/wt" rebase --no-update-refs -q -i --autosquash --keep-base "$range_base" >/dev/null 2>&1; then
     git -C "$T/wt" rebase --abort >/dev/null 2>&1 || true
     refuse_manual "autosquash failed" "$(manual_rebase_cmd true)"
   fi
@@ -784,7 +955,7 @@ if [ "$nfix" -gt 0 ]; then
   mid_tree=$(git -C "$T/wt" rev-parse --verify -q "$MID^{tree}" 2>/dev/null) || refuse "squash proof failed"
   old_tree=$(git rev-parse --verify -q "$OLD^{tree}" 2>/dev/null) || refuse "squash proof failed"
   [ "$mid_tree" = "$old_tree" ] || refuse "squash proof failed"
-  mid_commits=$(git -C "$T/wt" rev-list "$mb..$MID" 2>/dev/null) || refuse "squash proof failed"
+  mid_commits=$(git -C "$T/wt" rev-list "$range_base..$MID" 2>/dev/null) || refuse "squash proof failed"
   [ -n "$mid_commits" ] || refuse "squash proof failed"
   while IFS= read -r c; do
     [ -n "$c" ] || continue
@@ -802,26 +973,36 @@ else
   MID=$OLD
 fi
 
-# 11. Onto-base stage (only with --onto-base and mb != B).
+# 11. Onto-base stage (only with --onto-base and range_base != B).
 did_onto=false
-if $ONTO_BASE && [ "$mb" != "$B" ]; then
+if $ONTO_BASE && [ "$range_base" != "$B" ]; then
   did_onto=true
-  if ! GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git -c rebase.updateRefs=false -c rebase.rebaseMerges=false -c rebase.autoStash=false -C "$T/wt" rebase --no-update-refs -q "$B" >/dev/null 2>&1; then
-    git -C "$T/wt" rebase --abort >/dev/null 2>&1 || true
-    refuse "rebase onto $base conflicts"
+  if $base_rewritten; then
+    onto_conflict_msg="base branch $base was rewritten (old fork point ${range_base:0:7}, new tip ${B:0:7}); rebase onto $base conflicts"
+    onto_proof_msg="base branch $base was rewritten (old fork point ${range_base:0:7}, new tip ${B:0:7}); rebase proof failed"
+    if ! GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git -c rebase.updateRefs=false -c rebase.rebaseMerges=false -c rebase.autoStash=false -C "$T/wt" rebase --no-update-refs -q --onto "$B" "$range_base" >/dev/null 2>&1; then
+      git -C "$T/wt" rebase --abort >/dev/null 2>&1 || true
+      refuse_manual "$onto_conflict_msg" "$(manual_rewritten_onto_cmd)"
+    fi
+  else
+    onto_proof_msg="rebase proof failed"
+    if ! GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git -c rebase.updateRefs=false -c rebase.rebaseMerges=false -c rebase.autoStash=false -C "$T/wt" rebase --no-update-refs -q "$B" >/dev/null 2>&1; then
+      git -C "$T/wt" rebase --abort >/dev/null 2>&1 || true
+      refuse "rebase onto $base conflicts"
+    fi
   fi
-  NEW=$(git -C "$T/wt" rev-parse --verify -q HEAD 2>/dev/null) || refuse "rebase proof failed"
+  NEW=$(git -C "$T/wt" rev-parse --verify -q HEAD 2>/dev/null) || refuse "$onto_proof_msg"
 
-  pre_out=$(patch_ids "$T/wt" "$mb..$MID") || refuse "rebase proof failed"
-  post_out=$(patch_ids "$T/wt" "$B..$NEW") || refuse "rebase proof failed"
+  pre_out=$(patch_ids "$T/wt" "$range_base..$MID") || refuse "$onto_proof_msg"
+  post_out=$(patch_ids "$T/wt" "$B..$NEW") || refuse "$onto_proof_msg"
   mapfile -t pre_ids <<<"$pre_out"
   mapfile -t post_ids <<<"$post_out"
 
   if [ "${#pre_ids[@]}" -eq 0 ] || [ "${#post_ids[@]}" -eq 0 ] || [ "${#pre_ids[@]}" -ne "${#post_ids[@]}" ] || [ "${pre_ids[*]-}" != "${post_ids[*]-}" ]; then
-    refuse "rebase proof failed"
+    refuse "$onto_proof_msg"
   fi
-  new_mb=$(git -C "$T/wt" merge-base "$NEW" "$B" 2>/dev/null) || refuse "rebase proof failed"
-  [ "$new_mb" = "$B" ] || refuse "rebase proof failed"
+  new_mb=$(git -C "$T/wt" merge-base "$NEW" "$B" 2>/dev/null) || refuse "$onto_proof_msg"
+  [ "$new_mb" = "$B" ] || refuse "$onto_proof_msg"
 else
   NEW=$MID
 fi
@@ -839,7 +1020,11 @@ if [ "$nfix" -gt 0 ]; then
   shape="${shape:+$shape+}squash"
 fi
 if $did_onto; then
-  shape="${shape:+$shape+}onto-base $B7"
+  if $base_rewritten; then
+    shape="${shape:+$shape+}onto-base $B7 from ${range_base:0:7}"
+  else
+    shape="${shape:+$shape+}onto-base $B7"
+  fi
 fi
 
 print_resolved_files() {
