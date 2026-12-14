@@ -17,7 +17,8 @@ bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
 unset CLAUDE_PID CLAUDE_ROLE_HEADLESS CLAUDE_ROLE_TASK CLAUDE_ROLE_NOW_EPOCH XDG_DATA_HOME \
       SYG_ROLE_CONTEXT_LINE SYG_ROLE_PREAMBLE_FILE SYG_NEEDS_OWNER_SECTION SYG_IN_PERSON_SECTION \
       SYG_ROLE_CONTEXT_CMD SYG_ROUTE_SHOW_CMD SYG_ROLE_HEADLESS_ROUTES SYG_ROLE_HEADLESS SYG_ROLE_TASK \
-      SYG_ROLE_NOW_EPOCH SYG_ROLE_NOTE_MAX_AGE_DAYS SYG_ROLE_SOFT_TARGET SYG_ROLE_WORKER_BRANCHES
+      SYG_ROLE_NOW_EPOCH SYG_ROLE_NOTE_MAX_AGE_DAYS SYG_ROLE_SOFT_TARGET SYG_ROLE_WORKER_BRANCHES \
+      SYG_CLOCK_STAMP_PATHS_FILE SYG_CLOCK_STAMP_NOW SYG_CLOCK_STAMP_HINT XDG_CONFIG_HOME
 export SYG_CONFIG=0
 
 home=$(mktemp -d "${TMPDIR:-/tmp}/claude-role-probe.XXXXXX")
@@ -2027,6 +2028,61 @@ want_q='[{"what":"Standalone action item","unblocks":"","added":"2026-12-01","du
 [ "$got_q" = "$want_q" ] \
   && ok "items_json handles malformed bullets, missing/edge separators, repeated unblocks, and duplicate tags cleanly" \
   || bad "items_json edge cases:\n  got:  $got_q\n  want: $want_q"
+
+# 16. TASK-45: claude-role judges its own writes with clock-stamp-guard's checker. A future or
+# x-placeholder stamp that a write adds is refused (exit 2, role file byte-identical); with no paths
+# file, a non-matching glob, or the same stamp already on disk, the write lands as before.
+t45_paths="$home/clock-paths"
+printf '%s\n' "$roles/*.md" > "$t45_paths"
+t45_now=$(date '+%F %H:%M')
+t45_future=$(date -d '+2 hours' '+%F %H:%M')
+t45_xstamp="$(date '+%F') 23:3x"
+t45_role() { printf -- '---\nrole: "Clock %s"\n---\n\n## Charter\nc\n\n## Next\n- step\n' "$1" > "$roles/$1.md"; }
+# 16.1 --note adding a future stamp is refused with the checker's banner; the file is unchanged.
+t45_role t45-r1; cp "$roles/t45-r1.md" "$home/t45-r1.before"
+err1=$(SYG_CLOCK_STAMP_PATHS_FILE="$t45_paths" "$CR" --note "$t45_future did X" --file "$roles/t45-r1.md" 2>&1 >/dev/null); rc1=$?
+[ "$rc1" = 2 ] && grep -qF 'clock-stamp-guard: BLOCKED' <<< "$err1" && grep -qF 'refused, nothing written' <<< "$err1" \
+  && cmp -s "$roles/t45-r1.md" "$home/t45-r1.before" \
+  && ok "--note refuses a future clock stamp (exit 2, banner, file unchanged)" \
+  || bad "--note future stamp: rc=$rc1 err=$err1"
+# 16.2 --set --handoff FILE with a line-leading future stamp is refused and leaves the file unchanged.
+t45_role t45-r2; cp "$roles/t45-r2.md" "$home/t45-r2.before"
+printf '%s did Y\n' "$t45_future" > "$home/t45-r2.handoff"
+err2=$(SYG_CLOCK_STAMP_PATHS_FILE="$t45_paths" "$CR" --set --handoff "$home/t45-r2.handoff" --file "$roles/t45-r2.md" 2>&1 >/dev/null); rc2=$?
+[ "$rc2" = 2 ] && grep -qF 'refused, nothing written' <<< "$err2" && cmp -s "$roles/t45-r2.md" "$home/t45-r2.before" \
+  && ok "--set --handoff refuses a line-leading future stamp (exit 2, file unchanged)" \
+  || bad "--set --handoff future stamp: rc=$rc2 err=$err2"
+# 16.3 --next with an x-placeholder stamp is refused (placeholder rule).
+t45_role t45-r3; cp "$roles/t45-r3.md" "$home/t45-r3.before"
+err3=$(SYG_CLOCK_STAMP_PATHS_FILE="$t45_paths" "$CR" --next "$t45_xstamp placeholder item" --file "$roles/t45-r3.md" 2>&1 >/dev/null); rc3=$?
+[ "$rc3" = 2 ] && grep -qF 'placeholder' <<< "$err3" && cmp -s "$roles/t45-r3.md" "$home/t45-r3.before" \
+  && ok "--next refuses an x-placeholder clock stamp (exit 2, file unchanged)" \
+  || bad "--next placeholder stamp: rc=$rc3 err=$err3"
+# 16.4 The same write with the current time is not a future stamp: it lands.
+t45_role t45-r4
+SYG_CLOCK_STAMP_PATHS_FILE="$t45_paths" "$CR" --note "$t45_now did X" --file "$roles/t45-r4.md" >/dev/null 2>&1; rc4=$?
+[ "$rc4" = 0 ] && grep -qF "$t45_now did X" "$roles/t45-r4.md" \
+  && ok "--note with the current stamp still writes under the paths file" \
+  || bad "--note current stamp: rc=$rc4"
+# 16.5 No paths file (missing path) makes the checker inert: the future stamp lands.
+t45_role t45-r5
+SYG_CLOCK_STAMP_PATHS_FILE="$home/no-such-paths" "$CR" --note "$t45_future did X" --file "$roles/t45-r5.md" >/dev/null 2>&1; rc5=$?
+[ "$rc5" = 0 ] && grep -qF "$t45_future did X" "$roles/t45-r5.md" \
+  && ok "--note with a missing clock paths file writes the future stamp (inert)" \
+  || bad "--note missing paths file: rc=$rc5"
+# 16.6 A paths file whose glob does not match the role file is inert too.
+printf '%s\n' "$home/elsewhere/*.md" > "$home/t45-other-paths"
+t45_role t45-r6
+SYG_CLOCK_STAMP_PATHS_FILE="$home/t45-other-paths" "$CR" --note "$t45_future did X" --file "$roles/t45-r6.md" >/dev/null 2>&1; rc6=$?
+[ "$rc6" = 0 ] && grep -qF "$t45_future did X" "$roles/t45-r6.md" \
+  && ok "--note with a non-matching clock glob writes the future stamp (inert)" \
+  || bad "--note non-matching glob: rc=$rc6"
+# 16.7 A future stamp already on disk is not added by this write, so an unrelated --note lands.
+printf -- '---\nrole: "Clock t45-r7"\n---\n\n## Charter\nc\n\n## Handoff\n- %s pre-existing\n\n## Next\n- step\n' "$t45_future" > "$roles/t45-r7.md"
+SYG_CLOCK_STAMP_PATHS_FILE="$t45_paths" "$CR" --note "$t45_now y" --file "$roles/t45-r7.md" >/dev/null 2>&1; rc7=$?
+[ "$rc7" = 0 ] && grep -qF "$t45_now y" "$roles/t45-r7.md" \
+  && ok "--note leaves an already-on-disk future stamp alone (only added stamps are judged)" \
+  || bad "--note with pre-existing future stamp: rc=$rc7"
 
 echo "claude-role probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

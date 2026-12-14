@@ -35,7 +35,10 @@
 #                          # week-exempt: true (false or empty removes the line; other values are
 #                          # refused). --handoff FILE replaces the `## Handoff` section with FILE;
 #                          # without one, the heading is added. FILE may start with its own
-#                          # `## Handoff` heading.
+#                          # `## Handoff` heading. Every --set write (--note, --next, --need and
+#                          # --handoff included) is judged by clock-stamp-guard's checker when its
+#                          # paths file matches the role file: an added future or x-placeholder
+#                          # stamp exits 2 and nothing is written.
 #   claude-role --stamp [--holds "…"] [--file F]
 #                          # checkpoint: the status is derived from the file's first `## Next`
 #                          # bullet ("- " and padding stripped both ends, a trailing "(added
@@ -382,6 +385,7 @@ head_text() {
 # due_lines <file>: SessionStart "Due now" lines for ## Next bullets with (due YYYY-MM-DD[ HH:MM])
 # at or before now (SYG_ROLE_NOW_EPOCH overrides the clock in tests); nothing when none is due.
 CR_LIB="$bin_dir/../lib"   # lib/next_due.py: the parser for due-time Next items
+CR_CLOCK_LIB="$bin_dir/../hooks/lib/clock_stamp.py"   # the checker that judges stamps a write adds
 due_lines() {
     [ -f "$1" ] || return 0
     python3 -I "$CR_LIB/next_due.py" lines "$1" "${SYG_ROLE_NOW_EPOCH:-}"
@@ -1152,10 +1156,10 @@ PYEOF
         CR_HAS_NEED_DONE="$has_need_done" CR_NEED_DONE="$need_done_match" \
         CR_HAS_NOTE="$has_note" CR_NOTE="$note_text" \
         CR_HAS_NEXT="$has_next" CR_NEXT="$next_text" CR_HEAD="$head" CR_LIB="$CR_LIB" \
-        CR_HAS_STAMP="$has_stamp" \
+        CR_HAS_STAMP="$has_stamp" CR_CLOCK_LIB="$CR_CLOCK_LIB" \
         CR_NEEDS_SEC="$NEEDS_SEC" CR_INPERSON_SEC="$INPERSON_SEC" \
         python3 -I -B - "$file" "$(date '+%F %H:%M')" "$SESSION_START_CAP" "${pairs[@]}" || exit $?
-import datetime, json, os, re, sys, time
+import datetime, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.environ["CR_LIB"])
 from next_due import due_lines
 
@@ -1855,6 +1859,40 @@ if hard_growth and new_size > cap:
         f"{new_size}/{cap} chars at session start (over by {new_size - cap}). "
         f"Largest sections: {top}. Trim one (rewrite Handoff, don't append), then rerun."
     )
+
+# clock-stamp-guard's checker judges the stamps this write adds (it reads the role file on disk as the
+# old text, and is inert unless its paths file matches). Fails open: no lib, no python3, a timeout or
+# an OSError proceeds with the write; only the checker's exit 2 refuses.
+def clock_stamp_refusal(file_path, new_text):
+    lib = os.environ.get("CR_CLOCK_LIB", "")
+    if not lib or not os.path.isfile(lib):
+        return None
+    cfg = os.environ.get("SYG_CLOCK_STAMP_PATHS_FILE") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or f"{os.environ.get('HOME', '')}/.config",
+        "seyag", "clock-stamp-paths")
+    abs_path = os.path.abspath(file_path)
+    payload = {"tool_name": "Write", "cwd": os.path.dirname(abs_path),
+               "tool_input": {"file_path": abs_path, "content": new_text}}
+    try:
+        res = subprocess.run(["python3", "-I", "-B", lib], input=json.dumps(payload).encode("utf-8"),
+                             capture_output=True, timeout=10,
+                             env=dict(os.environ, SYG_CLOCK_STAMP_PATHS_FILE=cfg))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 2:
+        return None
+    return res.stderr.decode("utf-8", "replace").strip()
+
+if text != raw:
+    # The checker judges the note's own text as a bullet, not claude-role's `**MM-DD HH:MM:**` prefix
+    # (that stamp is the clock's own, and the checker reads a line's leading stamp only). This rewrites
+    # the checker's input alone; the file is still written from `text`.
+    judged = text
+    if has_note and note_line in text:
+        judged = text.replace(note_line, "- " + note_text, 1)
+    refusal = clock_stamp_refusal(path, judged)
+    if refusal:
+        die2("claude-role: refused, nothing written: " + refusal)
 
 # The soft path ran, the write lands (<= cap), but the render is still above the target: one warning.
 if soft_over and new_size > soft_target and new_size <= cap:
