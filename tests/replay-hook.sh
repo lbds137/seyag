@@ -140,9 +140,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[[ "$SINCE" =~ ^[0-9]+$ ]] || { echo "replay-hook: --since needs a whole number of days" >&2; exit 2; }
-[[ "$MAX_CALLS" =~ ^[0-9]+$ ]] || { echo "replay-hook: --max-calls needs a non-negative integer" >&2; exit 2; }
-[[ "$PROGRESS_EVERY" =~ ^[0-9]+$ ]] || { echo "replay-hook: --progress needs a non-negative integer" >&2; exit 2; }
+# Strict canonical decimal (0..999999999): rejects leading zeros (bash octal in
+# $((...))) and >=10-digit ints (64-bit / awk double overflow in SINCE * 86400).
+[[ "$SINCE" =~ ^(0|[1-9][0-9]{0,8})$ ]] \
+  || { echo "replay-hook: --since needs a whole number of days (0-999999999, no leading zeros)" >&2; exit 2; }
+[[ "$MAX_CALLS" =~ ^(0|[1-9][0-9]{0,8})$ ]] \
+  || { echo "replay-hook: --max-calls needs a non-negative integer (0-999999999, no leading zeros)" >&2; exit 2; }
+[[ "$PROGRESS_EVERY" =~ ^(0|[1-9][0-9]{0,8})$ ]] \
+  || { echo "replay-hook: --progress needs a non-negative integer (0-999999999, no leading zeros)" >&2; exit 2; }
 [ -n "$TOOL" ] || { echo "replay-hook: --tool needs a tool name" >&2; exit 2; }
 case "$EVENT" in
   PreToolUse | PostToolUse) ;;

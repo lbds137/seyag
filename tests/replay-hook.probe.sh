@@ -535,10 +535,14 @@ out_rd_ask_post=$("$SIGT_RH" fixture-readlen --tool AskUserQuestion --event Post
 "$RH" lossy-pipe-guard --max-calls >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && ok "--max-calls missing value exits 2" || bad "--max-calls missing value exit=$rc"
 
+touch -d "2 minutes ago" "$T/proj-slug/session1.jsonl"
+touch -d "1 minute ago" "$T/proj-slug/sess-uuid/subagents/agent-a1.jsonl"
 out_cap_proj=$("$RH" lossy-pipe-guard --since 1 --slug proj-slug --projects-dir "$T" --max-calls 3 2>&1); rc=$?
 [ "$rc" -eq 0 ] \
   && _pipe_out=$(tail -1 <<<"$out_cap_proj") \
-  && grep -qE '^replay-hook: lossy-pipe-guard: [0-9]+/3 commands blocked across [12] files \(capped at --max-calls 3\)$' <<<"$_pipe_out" \
+  && grep -qxF \
+    "replay-hook: lossy-pipe-guard: 2/3 commands blocked across 2 files (capped at --max-calls 3)" \
+    <<<"$_pipe_out" \
   && ok "--max-calls 3 on proj-slug: exits 0 with /3 capped summary" \
   || bad "--max-calls 3 on proj-slug: rc=$rc $(tail -1 <<<"$out_cap_proj")"
 
@@ -573,6 +577,7 @@ out_cap3=$("$RH" lossy-pipe-guard --since 1 --slug cap-slug --projects-dir "$T" 
   && ok "--max-calls 3 (newest-first): visits newer.jsonl + first command of older.jsonl (2/3 across 2 files)" \
   || bad "--max-calls 3 (newest-first): rc=$rc $(tail -1 <<<"$out_cap3")"
 
+# n=5 pins the exact-boundary no-capped-suffix behavior (cap-slug has 5 total commands).
 for n in 5 10 0; do
   out_cap_all=$("$RH" lossy-pipe-guard --since 1 --slug cap-slug --projects-dir "$T" --max-calls "$n" 2>&1); rc=$?
   [ "$rc" -eq 0 ] \
@@ -630,5 +635,36 @@ prog_lines=$(wc -l < "$T/prog.err")
   && grep -qF "replay-hook: progress: 2 asks" "$T/prog-ask.err" \
   && ok "--progress 1 (AskUserQuestion): stderr emits asks progress lines" \
   || bad "--progress 1 (AskUserQuestion): rc=$rc err=$(tr '\n' '|' < "$T/prog-ask.err")"
+
+# Strict decimal validation: leading zeros and >9-digit ints rejected; 9-digit max accepted (#724 low 1).
+for v in 00 08 010 9999999999 99999999999999999999 -1 abc; do
+  "$RH" lossy-pipe-guard --since "$v" --slug proj-slug --projects-dir "$T" >/dev/null 2>"$T/val.err"; rc=$?
+  [ "$rc" -eq 2 ] && grep -qF "replay-hook: --since needs a whole number of days" "$T/val.err" \
+    && ok "--since $v rejected (exit 2)" \
+    || bad "--since $v: rc=$rc err=$(cat "$T/val.err")"
+done
+
+for v in 00 08 010 9999999999 99999999999999999999; do
+  "$RH" lossy-pipe-guard --max-calls "$v" --slug proj-slug --projects-dir "$T" >/dev/null 2>"$T/val.err"; rc=$?
+  [ "$rc" -eq 2 ] && grep -qF "replay-hook: --max-calls needs a non-negative integer" "$T/val.err" \
+    && ok "--max-calls $v rejected (exit 2)" \
+    || bad "--max-calls $v: rc=$rc err=$(cat "$T/val.err")"
+done
+
+for v in 00 08 010 9999999999 99999999999999999999; do
+  "$RH" lossy-pipe-guard --progress "$v" --slug proj-slug --projects-dir "$T" >/dev/null 2>"$T/val.err"; rc=$?
+  [ "$rc" -eq 2 ] && grep -qF "replay-hook: --progress needs a non-negative integer" "$T/val.err" \
+    && ok "--progress $v rejected (exit 2)" \
+    || bad "--progress $v: rc=$rc err=$(cat "$T/val.err")"
+done
+
+"$RH" lossy-pipe-guard --since 999999999 --max-calls 999999999 --progress 999999999 \
+  --slug proj-slug --projects-dir "$T" >"$T/maxint.out" 2>"$T/maxint.err"; rc=$?
+[ "$rc" -eq 0 ] \
+  && [ ! -s "$T/maxint.err" ] \
+  && _pipe_out=$(tail -1 "$T/maxint.out") \
+  && grep -qxF "replay-hook: lossy-pipe-guard: 2/6 commands blocked across 2 files" <<<"$_pipe_out" \
+  && ok "9-digit upper bound (999999999) accepted for --since, --max-calls, and --progress" \
+  || bad "9-digit upper bound: rc=$rc err=$(cat "$T/maxint.err") out=$(tail -1 "$T/maxint.out")"
 
 exit $fail
