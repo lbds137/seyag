@@ -688,14 +688,16 @@ if [ "${#RUN[@]}" -eq 0 ]; then
 fi
 
 # The bundle set runs as ONE python process: member names and their effective
-# deadlines on argv, the payload on stdin, one JSON result on stdout. BUDGET is
-# the members' deadline sum, clamped to [10, 600]; each member still gets its
-# own SIGALRM deadline inside event_bundle.py. Member stderr (tracebacks) is
-# discarded: per-member stderr travels inside the JSON. The failure split is
-# fork mode's: a member that is missing, fails to import or raises is
-# fail-open (rc 0, like cli_runner), while the bundle process's own death or
-# an unusable bundle result (rc 0 with unparsable or short JSON) below stays
-# fail-closed for fail-closed members — infra failure, not a verdict.
+# deadlines on argv, the payload on stdin, one JSONL record per finished member
+# on stdout. BUDGET is the members' deadline sum, clamped to [10, 600]; each
+# member still gets its own SIGALRM deadline inside event_bundle.py. Like fork
+# mode, SYG_HOOK_TIMEOUT_SECONDS is exported only when a timeout binary runs
+# the bundle. Member stderr (tracebacks) is discarded: per-member stderr
+# travels inside the records. The failure split is fork mode's: a member that
+# is missing, fails to import or raises is fail-open (rc 0, like cli_runner),
+# while a member with no valid record (the bundle died or was killed before
+# writing it, or its line is unparsable) stays fail-closed for fail-closed
+# members — infra failure, not a verdict. Members that finished keep theirs.
 if [ "${#BUNDLE_NAMES[@]}" -gt 0 ]; then
   BUDGET=0
   for to in "${BUNDLE_TOS[@]}"; do BUDGET=$((BUDGET + to)); done
@@ -703,13 +705,12 @@ if [ "${#BUNDLE_NAMES[@]}" -gt 0 ]; then
   [ "$BUDGET" -le 600 ] || BUDGET=600
   BARGS=()
   for j in "${!BUNDLE_NAMES[@]}"; do BARGS+=("${BUNDLE_NAMES[j]}=${BUNDLE_TOS[j]}"); done
-  PIDS[${BUNDLE_SLOTS[0]}]=""
   if [ "$HAVE_TIMEOUT" = 1 ]; then
     SYG_HOOK_TIMEOUT_SECONDS="$BUDGET" timeout -k 2 "$BUDGET" python3 -I "${SYG_PY_CACHE_ARG:--B}" \
       "$DIR/lib/event_bundle.py" "${BARGS[@]+"${BARGS[@]}"}" \
       <"$WORK/payload" >"$WORK/bundle.json" 2>/dev/null &
   else
-    SYG_HOOK_TIMEOUT_SECONDS="$BUDGET" python3 -I "${SYG_PY_CACHE_ARG:--B}" \
+    python3 -I "${SYG_PY_CACHE_ARG:--B}" \
       "$DIR/lib/event_bundle.py" "${BARGS[@]+"${BARGS[@]}"}" \
       <"$WORK/payload" >"$WORK/bundle.json" 2>/dev/null &
   fi
@@ -726,48 +727,54 @@ for n in "${!RUN[@]}"; do
   ARGS+=(--arg "n$n" "${RUN[n]}" --arg "r$n" "${RCS[n]}" --arg "fc$n" "${RUN_FC[n]}" --rawfile "o$n" "$WORK/$n.out" --rawfile "e$n" "$WORK/$n.err")
 done
 
-# Collect the bundle result: rc 0 with one JSON object whose members[] matches
-# the member count splits into the same per-slot .out/.err files and RCS
-# entries the merge consumes (member i -> the i-th bundle slot, argv order).
-# Anything else — bundle death, a timeout kill, unparsable or short JSON, a
-# member entry that fails to split — gives every member the bundle's rc (rc 1
-# when the bundle exited 0) with every member's files emptied.
+# Collect the bundle records: ONE jq pass reads bundle.json line by line and
+# emits @sh-quoted array assignments for every valid record — a line that
+# parses as a JSON object whose `i` is an integer index of an expected member,
+# whose `name` is that member's name, whose `rc` is an integer and whose `out`
+# and `err` are strings; the first valid record per index wins. Each member
+# with a record splits into the same per-slot .out/.err files and RCS entry the
+# merge consumes (member i -> the i-th bundle slot, argv order), whether or not
+# the bundle died later. A member with no valid record (the bundle died or was
+# killed first, or a member corrupted its line) gets the bundle's rc (rc 1 when
+# the bundle exited 0) with its files emptied.
 if [ -n "$BUNDLE_PID" ]; then
   wait "$BUNDLE_PID" 2>/dev/null
   BUNDLE_RC=$?
-  BUNDLE_OK=0
-  if [ "$BUNDLE_RC" -eq 0 ]; then
-    BUNDLE_COUNT=$(jq -r '.members | length' "$WORK/bundle.json" 2>/dev/null) || BUNDLE_COUNT=""
-    [ "$BUNDLE_COUNT" = "${#BUNDLE_NAMES[@]}" ] && BUNDLE_OK=1
+  BREC_RC=() BREC_OUT=() BREC_ERR=()
+  if ! BREC_SETS=$(jq -nRr --args '
+    reduce (inputs | fromjson? | objects
+            | select((.i | type) == "number" and (.i | floor) == .i
+                     and .i >= 0 and .i < ($ARGS.positional | length)
+                     and .name == $ARGS.positional[.i]
+                     and (.rc | type) == "number" and (.rc | floor) == .rc
+                     and (.out | type) == "string" and (.err | type) == "string"))
+      as $r ({}; ($r.i | floor | tostring) as $k | if has($k) then . else .[$k] = $r end)
+    | .[]
+    | (.i | floor) as $i
+    | @sh "BREC_RC[\($i)]=\(.rc | floor) BREC_OUT[\($i)]=\(.out) BREC_ERR[\($i)]=\(.err)"' \
+    "${BUNDLE_NAMES[@]}" <"$WORK/bundle.json" 2>/dev/null) \
+    || ! eval "$BREC_SETS"; then
+    # A failed pass applies nothing: every member falls to the infra path.
+    BREC_RC=() BREC_OUT=() BREC_ERR=()
   fi
-  if [ "$BUNDLE_OK" = 1 ]; then
-    j=0
-    for n in "${BUNDLE_SLOTS[@]}"; do
-      if B_MEMBER=$(jq -r --argjson m "$j" '.members[$m] as $x | @sh "B_RC=\($x.rc) B_OUT=\($x.out) B_ERR=\($x.err)"' "$WORK/bundle.json" 2>/dev/null) \
-        && eval "B_RC=0 B_OUT= B_ERR= $B_MEMBER"; then
-        printf '%s' "$B_OUT" >"$WORK/$n.out"
-        printf '%s' "$B_ERR" >"$WORK/$n.err"
-        RCS[n]=$B_RC
-      else
-        BUNDLE_OK=0
-        break
-      fi
-      j=$((j + 1))
-    done
-  fi
-  if [ "$BUNDLE_OK" != 1 ]; then
-    # Infra failure, not a verdict: an unusable result with rc 0 takes rc 1,
-    # which the merge drops for a fail-open member (allow) and turns into the
-    # "failed (exit 1); blocked" message for a fail-closed one, as for a
-    # crashed fork hook. Every slot's files are emptied first, so a split loop
-    # that broke partway leaves no half-applied verdicts.
-    [ "$BUNDLE_RC" -ne 0 ] || BUNDLE_RC=1
-    for n in "${BUNDLE_SLOTS[@]}"; do
+  # Infra failure, not a verdict: a missing record with bundle rc 0 takes rc
+  # 1, which the merge drops for a fail-open member (allow) and turns into the
+  # "failed (exit 1); blocked" message for a fail-closed one, as for a crashed
+  # fork hook.
+  [ "$BUNDLE_RC" -ne 0 ] || BUNDLE_RC=1
+  j=0
+  for n in "${BUNDLE_SLOTS[@]}"; do
+    if [ -n "${BREC_RC[j]+set}" ]; then
+      printf '%s' "${BREC_OUT[j]}" >"$WORK/$n.out"
+      printf '%s' "${BREC_ERR[j]}" >"$WORK/$n.err"
+      RCS[n]=${BREC_RC[j]}
+    else
       : >"$WORK/$n.out"
       : >"$WORK/$n.err"
       RCS[n]=$BUNDLE_RC
-    done
-  fi
+    fi
+    j=$((j + 1))
+  done
   for n in "${BUNDLE_SLOTS[@]}"; do
     ARGS+=(--arg "n$n" "${RUN[n]}" --arg "r$n" "${RCS[n]}" --arg "fc$n" "${RUN_FC[n]}" --rawfile "o$n" "$WORK/$n.out" --rawfile "e$n" "$WORK/$n.err")
   done

@@ -259,7 +259,7 @@ payload Bash 'git status --short' | python3 -I -B "$DL/hooks/lib/event_bundle.py
   >"$DL/direct.json" 2>/dev/null || :
 dl_ok=0
 if [ -s "$DL/direct.json" ] && python3 -c 'import json, sys
-d = json.load(open(sys.argv[1]))
+d = {"members": [json.loads(ln) for ln in open(sys.argv[1]) if ln.strip()]}
 m = {x["name"]: x for x in d["members"]}
 s = m["zsleep"]; a = m["zafter"]
 sys.exit(0 if (s["rc"] == 124 and "before-sleep" in s["out"] and "after-sleep" not in s["out"]
@@ -331,7 +331,7 @@ printf '%s' 'irrelevant payload text' | python3 -I -B "$RF/hooks/lib/event_bundl
 [ "$RF_EB_RC" = 0 ] || rf_ok=0
 [ ! -s "$RF/eb.err" ] || rf_ok=0
 python3 -c 'import json, sys
-d = json.load(open(sys.argv[1]))
+d = {"members": [json.loads(ln) for ln in open(sys.argv[1]) if ln.strip()]}
 m = d["members"][0]
 sys.exit(0 if (len(d["members"]) == 1 and m["name"] == "zraise" and m["rc"] == 0
                and m["out"] == "" and m["err"] == "") else 1)' "$RF/eb.json" || rf_ok=0
@@ -364,7 +364,7 @@ payload Bash 'git status --short' | python3 -I -B "$SM/hooks/lib/event_bundle.py
   >"$SM/direct.json" 2>"$SM/direct.err" || sm_ok=0
 [ -s "$SM/direct.err" ] && sm_ok=0
 python3 -c 'import json, sys
-d = json.load(open(sys.argv[1]))
+d = {"members": [json.loads(ln) for ln in open(sys.argv[1]) if ln.strip()]}
 m = {x["name"]: x for x in d["members"]}
 a, b = m["zslot-a"], m["zslot-b"]
 sys.exit(0 if (a["rc"] == 0 and a["out"] == "slot-a-stdout\n" and a["err"] == "slot-a-stderr\n"
@@ -438,9 +438,10 @@ else
 fi
 
 # --- infra-failure rows: an unusable bundle result is infra failure, not a verdict ---
-# Two shapes: the bundle process dies before its JSON (a member calls
-# os._exit(3)), and the bundle exits 0 with corrupt JSON (a member writes junk
-# straight to fd 1, past the captured sys.stdout, and returns normally). Either
+# Two shapes: the bundle process dies before the member's record (a member
+# calls os._exit(3)), and the bundle exits 0 with that record corrupt (a member
+# writes junk straight to fd 1, past the captured sys.stdout, and returns
+# normally). Either
 # way a fail-closed member blocks and a fail-open member allows, exactly like a
 # crashed fork hook. One run.sh call per shape and failure mode, so a blocking
 # fail-closed run cannot hide the fail-open result; each fixture writes a marker
@@ -482,5 +483,122 @@ infra_row die-fail-closed die 1
 infra_row die-fail-open die 0
 infra_row junk-fail-closed junk 1
 infra_row junk-fail-open junk 0
+
+# --- earlier-block-survives rows: a later member's infra failure costs only itself ---
+# The bundle streams one record per finished member, so an earlier member's
+# block (here a FAIL-OPEN member returning rc 2) must stand when a later
+# member kills the bundle (os._exit), corrupts its own record line (junk on fd
+# 1 without a newline), or hangs past the bundle budget with SIGALRM blocked
+# (the outer timeout kills the bundle). The later member degrades as infra
+# failure: a fail-closed one blocks with the run.sh banner, a fail-open one
+# adds nothing. Every run is wrapped in its own timeout so a regression cannot
+# hang the probe.
+# survive_row TAG SHAPE FC: SHAPE is die|junk|hang; FC applies to the later member.
+survive_row() {
+  local tag=$1 shape=$2 fc=$3 tree="$TMP/survive-$1" body entries rc banner
+  local -a wrap=()
+  command -v timeout >/dev/null 2>&1 && wrap=(timeout 60)
+  make_tree "$tree"
+  cat > "$tree/hooks/lib/checks/zfirst.py" <<'PYEOF'
+def check(t):
+    return (2, "", "zfirst-block-text\n")
+PYEOF
+  case "$shape" in
+    die) body='os._exit(3)' ;;
+    junk) body='os.write(1, b"junk")'$'\n''    return (0, "", "")' ;;
+    hang) body='signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})'$'\n''    time.sleep(13)'$'\n''    return (0, "", "")' ;;
+  esac
+  cat > "$tree/hooks/lib/checks/zlate.py" <<PYEOF
+import os, signal, time
+def check(t):
+    with open("$tree/markers.ran", "a") as f:
+        f.write("zlate %d\n" % os.getpid())
+    $body
+PYEOF
+  printf '#!/bin/bash\nexit 0\n' > "$tree/hooks/zfirst.sh"
+  printf '#!/bin/bash\nexit 0\n' > "$tree/hooks/zlate.sh"
+  entries=$(jq -n --arg fc "$fc" '[{type: "command",
+    command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" zfirst", runner: "python"},
+    ({type: "command", command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" zlate", runner: "python"}
+     + (if $fc == "1" then {onFailure: "block"} else {} end))]')
+  manifest "$tree" "$entries"
+  # Per-hook limits of 2 s put the bundle budget on its 10 s floor.
+  payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" SYG_EVENT_HOOK_TIMEOUT=2 \
+    "${wrap[@]}" bash "$tree/hooks/run.sh" --event PreToolUse >"$tree/out" 2>"$tree/err"; rc=$?
+  case "$shape" in
+    hang) banner="fail-closed hook 'zlate' timed out (exit 124); blocked" ;;
+    *) banner="fail-closed hook 'zlate' failed" ;;
+  esac
+  if [ ! -s "$tree/markers.ran" ]; then
+    bad "bundle earlier block survives $tag: later member never ran (no marker), see $tree"
+  elif [ "$rc" != 2 ] || ! grep -q 'zfirst-block-text' "$tree/err"; then
+    bad "bundle earlier block survives $tag: rc=$rc, err=$(head -c 200 "$tree/err")"
+  elif [ "$fc" = 1 ] && ! grep -qF "$banner" "$tree/err"; then
+    bad "bundle earlier block survives $tag: fail-closed later member lacks \"$banner\", err=$(head -c 200 "$tree/err")"
+  elif [ "$fc" = 0 ] && grep -q "hook 'zlate'" "$tree/err"; then
+    bad "bundle earlier block survives $tag: fail-open later member blocked, err=$(head -c 200 "$tree/err")"
+  else
+    ok "bundle earlier block survives $tag"
+  fi
+}
+survive_row die-fail-open die 0
+survive_row junk-fail-closed junk 1
+survive_row junk-fail-open junk 0
+if command -v timeout >/dev/null 2>&1; then
+  survive_row hang-fail-closed hang 1
+else
+  echo "skip: bundle earlier block survives hang-fail-closed (no timeout binary, so no outer bundle timeout)"
+fi
+
+# --- alarm rows: _run_member always returns, timer disarmed, handler restored ---
+# Called directly with a sentinel SIGALRM handler installed. zexcept sleeps
+# past its deadline inside its own except handler (rc 124). zgetvalue makes
+# the collector's buffer read itself outlast the deadline, then raises: the
+# read must happen after the alarm is disarmed (fork mode's fail-open rc 0),
+# not inside a handler the alarm can interrupt. Each row prints the tuple's rc.
+AL="$TMP/alarm"; make_tree "$AL"
+cat > "$AL/hooks/lib/checks/zexcept.py" <<'PYEOF'
+import time
+def check(t):
+    try:
+        raise ValueError("fixture")
+    except ValueError:
+        time.sleep(2)
+    return (0, "", "")
+PYEOF
+cat > "$AL/hooks/lib/checks/zgetvalue.py" <<'PYEOF'
+import sys, time
+def check(t):
+    buf = sys.stdout
+    def slow_getvalue():
+        time.sleep(1)
+        return ""
+    buf.getvalue = slow_getvalue
+    raise RuntimeError("fixture: raise after a slow buffer")
+PYEOF
+alarm_row() { # NAME WANT_RC
+  local name=$1 want=$2 got
+  local -a wrap=()
+  command -v timeout >/dev/null 2>&1 && wrap=(timeout 30)
+  got=$("${wrap[@]}" python3 -I -B -c 'import importlib.util, signal, sys
+spec = importlib.util.spec_from_file_location("syg_probe_eb", sys.argv[1])
+eb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(eb)
+def sentinel(_s, _f):
+    pass
+signal.signal(signal.SIGALRM, sentinel)
+res = eb._run_member(sys.argv[2], 0.2, "payload")
+ok = (isinstance(res, tuple) and len(res) == 3
+      and signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+      and signal.getsignal(signal.SIGALRM) is sentinel)
+print(res[0] if ok else "bad")' "$AL/hooks/lib/event_bundle.py" "$name" 2>"$AL/$name.err")
+  if [ "$got" = "$want" ]; then
+    ok "bundle alarm $name returns rc $want, timer disarmed, handler restored"
+  else
+    bad "bundle alarm $name: got '$got' (want $want), stderr=$(head -c 200 "$AL/$name.err")"
+  fi
+}
+alarm_row zexcept 124
+alarm_row zgetvalue 0
 
 exit $fail
