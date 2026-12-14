@@ -234,21 +234,20 @@ the last "=": non-empty KIND, finite AMOUNT >= 0, no duplicate KIND, sum <=
 AMOUNT, else exit 2; every KIND must match a grant live at the instant, i.e.
 granted at or before it and not expired by it, else exit 1).
 pre_anchor_day_usd is the spend on the anchor's UTC day before its instant,
-computed under the ledger lock:
-every session in the ledger (entries of any day) whose transcript, the
-transcript_path of its latest entry, was modified on or after 00:00 UTC of that
-day is read once, and its requests of that day timed before the instant count
-(those another session's entry holds excluded, the hook's rule, so a turn no
-entry holds yet counts), priced like the hook; older transcripts cannot hold
-that day's requests and are not read. That day's entries of the other sessions
-(a transcript gone or older than the day) count whole when their last_ts is
-before the instant, not at all when their first_ts is at or after it, and one
-that straddles the instant refuses the calibrate (exit 1, nothing written).
-AMOUNT is a finite number >= 0, --at a full timestamp no later than now (else
-exit 2); an unparsable anchor file is never overwritten (exit 1). Known limit:
-a session with no ledger entry at all at calibrate (its first turn not hooked
-yet) is invisible; its spend before the instant later counts as spend after it,
-so the balance reads low, never high.
+computed under the ledger lock: every session in the ledger (entries of any
+day) whose transcript, the transcript_path of its latest entry, was modified on
+or after 00:00 UTC of that day is read once, and its requests of that day timed
+before the instant count (those another session's entry holds excluded, the
+hook's rule, so a turn no entry holds yet counts), priced like the hook; older
+transcripts cannot hold that day's requests and are not read. That day's
+entries of the other sessions (a transcript gone or older than the day) count
+whole when their last_ts is before the instant, not at all when their first_ts
+is at or after it, and one that straddles the instant refuses the calibrate
+(exit 1, nothing written). AMOUNT is a finite number >= 0, --at a full
+timestamp no later than now (else exit 2); an unparsable anchor file is never
+overwritten (exit 1). Known limit: a session with no ledger entry at all at
+calibrate (its first turn not hooked yet) is invisible; its spend before the
+instant later counts as spend after it, so the balance reads low, never high.
 The governing anchor is the readable record with the latest "at" no later than
 now (an unparsable file or record is ignored for the balance; the balance
 command says so on stderr for a file). With one, the balance is: (1) the grants
@@ -1203,9 +1202,13 @@ def _live_ident(id_hash, origin, start, end_iso):
 
 
 def lookup_live_cache(cache, id_hash, origin, start, end, now, fetch_start=None):
-    """Look up [start, end) in cache (exact 'ok', covering fresh 'ok' sliced to
-    [start, end), or covering/exact 'failed' on ident / fetch_ident) ->
-    ('hit', val) or ('miss', None)."""
+    """Look up [start, end) in cache -> ('hit', val) or ('miss', None).
+
+    Matches an exact 'ok', a covering fresh 'ok' sliced to [start, end), or an
+    exact/covering fresh 'failed' entry on ident or fetch_ident. Note that a
+    covering fresh "failed" entry (k_start <= start) suppresses narrower
+    [start, end) windows for the failure TTL even if a narrower request might
+    succeed."""
     end_iso = iso(end)
     ident = _live_ident(id_hash, origin, start, end_iso)
     eff_start = _effective_start(start, fetch_start)
@@ -1950,6 +1953,8 @@ def _fast_parse_args(args_list):
     return None
 
 
+# Keep subcommands, option keys, and defaults in parity with _fast_parse_args
+# (pinned by tests/api-credit.probe.sh Case 45c).
 def _parse_args_argparse(argv):
     import argparse
 

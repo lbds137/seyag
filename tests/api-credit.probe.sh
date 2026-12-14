@@ -2223,6 +2223,7 @@ phase_104() {
 local out45a rc45a err45a ok45a_help ok45a_bad bad_case
 local -a args45a
 local FORBIDDEN_RE CAL_FORBIDDEN_RE rc45b_help rc45b_hook rc45b_st rc45b_bal rc45b_day rc45b_cal ok45b_imp
+local rc45c err45c
 # 45a. CLI parser fallback parity: --help (exit 0) and invalid-arg errors (exit 2).
 ok45a_help=1
 out45a=$(ac -- --help); rc45a=$?
@@ -2246,6 +2247,9 @@ if [ "$ok45a_help" = 1 ] && [ "$ok45a_bad" = 1 ]; then
   ok '45a: CLI parser fallback preserves --help (exit 0) and invalid-arg errors (exit 2) across all subcommands'
 else bad "45a: help=$ok45a_help bad=$ok45a_bad rc=$rc45a err='$err45a' out='$out45a'"; fi
 
+# Scope of 45b: covers default-route hook/statusline/balance/daily/calibrate
+# invocations without custom ANTHROPIC_BASE_URL or live provider fetch (host_of
+# imports urllib.parse only when a custom base URL is set).
 # 45b. Lazy-import / pre-parser dispatch pin via -X importtime (positive-controlled).
 FORBIDDEN_RE='\|[[:space:]]+(argparse|_colorize|tempfile|subprocess|zoneinfo|hmac|urllib\.parse|glob|decimal|shlex|signal|fcntl)$'
 CAL_FORBIDDEN_RE='\|[[:space:]]+(argparse|_colorize|subprocess|zoneinfo|hmac|urllib\.parse|glob|decimal|shlex|signal)$'
@@ -2279,6 +2283,77 @@ if [ "$rc45b_help" = 0 ] && [ "$rc45b_hook" = 0 ] && [ "$rc45b_st" = 0 ] \
   && [ "$ok45b_imp" = 1 ]; then
   ok '45b: fast-path subcommands skip argparse/_colorize and lazy-only stdlib imports (positive-controlled via -X importtime)'
 else bad "45b: rc=$rc45b_help/$rc45b_hook/$rc45b_st/$rc45b_bal/$rc45b_day/$rc45b_cal imp=$ok45b_imp hook=$(grep -E "$FORBIDDEN_RE" "$T/imp-hook.err" | tr '\n' ';') st=$(grep -E "$FORBIDDEN_RE" "$T/imp-st.err" | tr '\n' ';') bal=$(grep -E "$FORBIDDEN_RE" "$T/imp-bal.err" | tr '\n' ';') day=$(grep -E "$FORBIDDEN_RE" "$T/imp-day.err" | tr '\n' ';') cal=$(grep -E "$CAL_FORBIDDEN_RE" "$T/imp-cal.err" | tr '\n' ';')"; fi
+
+# 45c. Fast-path parser parity with _parse_args_argparse across all subcommands.
+env -i PATH="$PATH" HOME="$T" python3 -I -B - "$AC" <<'PY' > /dev/null 2> "$T/p45c.err"
+import argparse
+import importlib.machinery
+import importlib.util
+import sys
+
+ac_path = sys.argv[1]
+loader = importlib.machinery.SourceFileLoader("api_credit_mod", ac_path)
+spec = importlib.util.spec_from_loader("api_credit_mod", loader)
+if spec is None or spec.loader is None:
+    raise RuntimeError(f"failed to create module spec for {ac_path!r}")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+cases = [
+    ["hook"],
+    ["statusline"],
+    ["statusline", "--json"],
+    ["balance"],
+    ["balance", "--json"],
+    ["balance", "--month"],
+    ["balance", "--json", "--month"],
+    ["daily"],
+    ["daily", "--json"],
+    ["calibrate", "50"],
+    ["calibrate", "50", "--at", "2026-10-12T12:00:00Z", "--kind", "promo=10", "--kind", "bonus=5"],
+    ["calibrate", "--at", "2026-10-12T12:00:00Z", "--kind", "promo=10", "50"],
+]
+
+subparsers_actions = []
+orig_add_subparsers = argparse.ArgumentParser.add_subparsers
+
+
+def _capture_subparsers(self, *args, **kwargs):
+    action = orig_add_subparsers(self, *args, **kwargs)
+    subparsers_actions.append(action)
+    return action
+
+
+argparse.ArgumentParser.add_subparsers = _capture_subparsers
+try:
+    for argv in cases:
+        fast = mod._fast_parse_args(argv)
+        if fast is None:
+            raise AssertionError(f"_fast_parse_args returned None for {argv!r}")
+        fast_cmd, fast_opts = fast
+        ap_cmd, ap_opts = mod._parse_args_argparse(argv)
+        ap_clean = {k: v for k, v in ap_opts.items() if k != "cmd"}
+        if fast_cmd != ap_cmd:
+            raise AssertionError(f"cmd mismatch for {argv!r}: fast={fast_cmd!r} argparse={ap_cmd!r}")
+        if fast_opts != ap_clean:
+            raise AssertionError(f"opts mismatch for {argv!r}: fast={fast_opts!r} argparse={ap_clean!r}")
+finally:
+    argparse.ArgumentParser.add_subparsers = orig_add_subparsers
+
+if not subparsers_actions:
+    raise AssertionError("no subparsers action captured from _parse_args_argparse")
+registered = set(subparsers_actions[-1].choices.keys())
+tested = {argv[0] for argv in cases}
+if registered != tested:
+    raise AssertionError(f"subcommand set mismatch: registered={sorted(registered)!r} tested={sorted(tested)!r}")
+PY
+rc45c=$?
+if [ "$rc45c" = 0 ]; then
+  ok '45c: _fast_parse_args matches _parse_args_argparse keys and values across all subcommands'
+else
+  err45c=$(cat "$T/p45c.err")
+  bad "45c: rc=$rc45c err='$err45c'"
+fi
 }
 phase_104
 exit $fail
