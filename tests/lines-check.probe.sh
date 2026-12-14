@@ -520,13 +520,22 @@ ln -s "$BIN" "$TMP/symbin/lines-check"
 ln -s "$TMP/symbin/lines-check" "$TMP/symbin/lines-check-chain"
 out_sym_base=$(cd "$TMP" && env -u LINES_CHECK_CONTEXT_AUDIT "$TMP/symbin/lines-check-chain" --check --root "$TMP/base" 2>&1)
 rc_sym_base=$?
-out_sym_def=$(cd "$TMP" && env -u LINES_CHECK_CONTEXT_AUDIT "$TMP/symbin/lines-check-chain" --check 2>&1)
-rc_sym_def=$?
+cat >"$TMP/capture-root.py" <<'EOF'
+import os
+import sys
+
+with open(os.environ["CAPTURE_ROOT_OUT"], "w", encoding="utf-8") as fh:
+    fh.write(sys.argv[sys.argv.index("--root") + 1])
+sys.exit(1)
+EOF
+(cd "$TMP" && CAPTURE_ROOT_OUT="$TMP/default-root.txt" LINES_CHECK_CONTEXT_AUDIT="$TMP/capture-root.py" "$TMP/symbin/lines-check-chain" --check >/dev/null 2>&1) || true
+got_def_root=$(cat "$TMP/default-root.txt" 2>/dev/null || true)
+want_def_root=$(cd "$REPO" && pwd -P)
 if [ "$rc_sym_base" -eq 0 ] && grep -qF 'instructions_total:' <<<"$out_sym_base" \
-  && [ "$rc_sym_def" -eq 0 ] && grep -qF 'instructions_total:' <<<"$out_sym_def"; then
+  && [ "$got_def_root" = "$want_def_root" ]; then
   ok "symlinked invocation resolves SCRIPT_DIR, context-audit, and default ROOT"
 else
-  bad "symlinked invocation (rc_base=$rc_sym_base, rc_def=$rc_sym_def)" "$out_sym_base / $out_sym_def"
+  bad "symlinked invocation (rc_base=$rc_sym_base, got_root='$got_def_root', want_root='$want_def_root')" "$out_sym_base"
 fi
 
 exit "$fail"
