@@ -1,0 +1,351 @@
+#!/usr/bin/env -S python3 -I -B
+"""pr-state: inspect a GitHub PR's mergeable, CI run, check-run, and review state in one call.
+
+Usage:
+  pr-state N [-R OWNER/REPO]
+  pr-state -h | --help
+
+Fetches and prints in one invocation:
+  1. PR metadata (state, draft, head -> base @ sha, mergeable, mergeStateStatus)
+     with an explicit callout when mergeable is CONFLICTING (GitHub does not
+     dispatch pull_request workflows while a PR has merge conflicts).
+  2. Workflow runs for the head SHA (`actions/runs?head_sha=<sha>&per_page=100`).
+  3. Check runs for the head SHA (`commits/<sha>/check-runs?per_page=100`).
+  4. Review bot verdict from paginated issue comments (`SYG_MERGE_REVIEW_LOGIN`,
+     default `claude[bot]`), matching the trailing `VERDICT: PASS|BLOCK <sha>`
+     line, flagging stale-SHA verdicts, and warning on an earlier `BLOCK`
+     verdict for the current head SHA.
+  5. Formal PR reviews (APPROVED, CHANGES_REQUESTED, COMMENTED, etc.).
+
+Exit codes:
+  0  All fetches succeeded.
+  1  PR lookup or one or more sub-fetches failed (or headRefOid is invalid).
+  2  Usage or argument validation error.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+# config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
+try:
+    _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
+    import config_env
+
+    config_env.syg_config_env(_SYG_ROOT)
+except Exception:
+    pass
+
+GH_TIMEOUT_S = 15
+FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}\Z", re.I)
+REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\Z")
+VERDICT_RE = re.compile(r"^VERDICT:\s*(PASS|BLOCK)\s+([0-9a-f]{40})\s*\Z", re.I)
+PR_VIEW_FIELDS = (
+    "number,state,isDraft,mergeable,mergeStateStatus,"
+    "headRefName,headRefOid,baseRefName,url,reviews"
+)
+
+
+def out(msg):
+    """Write a line to stdout and flush immediately."""
+    print(msg, flush=True)
+
+
+def die(msg, code=2):
+    """Print an error message to stderr and exit with `code`."""
+    print(f"pr-state: {msg}", file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+class GhApiError(Exception):
+    """A bounded `gh` call failed — auth, rate limit, network, or a hang."""
+
+
+def gh(args, timeout_s=GH_TIMEOUT_S):
+    """Run `gh <args>`, bounded. Returns stdout; raises GhApiError on failure."""
+    try:
+        result = subprocess.run(
+            ["gh", *args], capture_output=True, text=True, timeout=timeout_s
+        )
+    except subprocess.TimeoutExpired:
+        raise GhApiError(f"timed out after {timeout_s}s")
+    except OSError as exc:
+        raise GhApiError(f"could not run gh: {exc}")
+    if result.returncode != 0:
+        src = result.stderr if (result.stderr or "").strip() else result.stdout
+        lines = [ln.strip() for ln in (src or "").splitlines() if ln.strip()]
+        raise GhApiError(lines[0] if lines else f"gh failed with exit {result.returncode}")
+    return result.stdout
+
+
+def validate_repo(repo):
+    """Validate OWNER/REPO format and reject '.' / '..' path segments."""
+    if not repo or not REPO_RE.match(repo):
+        die(f'invalid --repo "{repo}" (expected OWNER/REPO)')
+    owner, name = repo.split("/", 1)
+    if owner in (".", "..") or name in (".", ".."):
+        die(f'invalid --repo "{repo}" (expected OWNER/REPO)')
+    return repo
+
+
+def fetch_json_list(args):
+    """Run `gh` and parse stdout as a JSON list; raises GhApiError on bad shape."""
+    raw = gh(args)
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise GhApiError(f"invalid JSON: {exc}")
+    if not isinstance(parsed, list):
+        raise GhApiError("unexpected JSON response (expected list)")
+    return parsed
+
+
+def extract_verdict(body):
+    """Extract trailing (PASS|BLOCK, sha) from a review comment body, or None."""
+    if not isinstance(body, str) or not body:
+        return None
+    cleaned = body.replace("\r", "").replace("*", "").replace("`", "")
+    last_line = ""
+    for line in cleaned.splitlines():
+        if line.strip():
+            last_line = line.strip()
+    if not last_line:
+        return None
+    match = VERDICT_RE.match(last_line)
+    if not match:
+        return None
+    return match.group(1).upper(), match.group(2).lower()
+
+
+def print_workflow_runs(repo_spec, head_sha):
+    """Print workflow runs for `head_sha`; return True on error."""
+    if not head_sha:
+        out("workflow runs: skipped (missing valid 40-char headRefOid)")
+        return True
+    sha8 = head_sha[:8]
+    try:
+        runs = fetch_json_list(
+            [
+                "api",
+                f"repos/{repo_spec}/actions/runs?head_sha={head_sha}&per_page=100",
+                "--jq",
+                ".workflow_runs",
+            ]
+        )
+    except GhApiError as exc:
+        out(f"workflow runs ({sha8}): unavailable ({exc})")
+        return True
+    ceiling = " (page ceiling 100 reached; list may be truncated)" if len(runs) >= 100 else ""
+    out(f"workflow runs ({sha8}): {len(runs)}{ceiling}")
+    if not runs:
+        out("  (none)")
+        return False
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        status = run.get("status") or "?"
+        conclusion = run.get("conclusion") or "-"
+        name = run.get("name") or "?"
+        rid = run.get("id") if run.get("id") is not None else "?"
+        event = run.get("event") or "?"
+        out(f"  {status} {conclusion} {name} (run {rid}, event {event})")
+    return False
+
+
+def print_check_runs(repo_spec, head_sha):
+    """Print check runs for `head_sha`; return True on error."""
+    if not head_sha:
+        out("check runs: skipped (missing valid 40-char headRefOid)")
+        return True
+    sha8 = head_sha[:8]
+    try:
+        checks = fetch_json_list(
+            [
+                "api",
+                f"repos/{repo_spec}/commits/{head_sha}/check-runs?per_page=100",
+                "--jq",
+                ".check_runs",
+            ]
+        )
+    except GhApiError as exc:
+        out(f"check runs ({sha8}): unavailable ({exc})")
+        return True
+    ceiling = " (page ceiling 100 reached; list may be truncated)" if len(checks) >= 100 else ""
+    out(f"check runs ({sha8}): {len(checks)}{ceiling}")
+    if not checks:
+        out("  (none)")
+        return False
+    for chk in checks:
+        if not isinstance(chk, dict):
+            continue
+        status = chk.get("status") or "?"
+        conclusion = chk.get("conclusion") or "-"
+        name = chk.get("name") or "?"
+        out(f"  {status} {conclusion} {name}")
+    return False
+
+
+def print_review_verdict(repo_spec, pr, head_sha):
+    """Print latest review-bot verdict and earlier-BLOCK warning; return True on error."""
+    review_login = os.environ.get("SYG_MERGE_REVIEW_LOGIN") or "claude[bot]"
+    try:
+        raw_pages = fetch_json_list(
+            [
+                "api",
+                "--paginate",
+                "--slurp",
+                f"repos/{repo_spec}/issues/{pr}/comments?per_page=100",
+            ]
+        )
+    except GhApiError as exc:
+        out(f"review ({review_login}): unavailable ({exc})")
+        return True
+
+    comments = []
+    for entry in raw_pages:
+        if isinstance(entry, list):
+            comments.extend(entry)
+        elif isinstance(entry, dict):
+            comments.append(entry)
+
+    bot_comments = [
+        c
+        for c in comments
+        if isinstance(c, dict)
+        and isinstance(c.get("user"), dict)
+        and c["user"].get("login") == review_login
+    ]
+    bot_comments.sort(
+        key=lambda c: (
+            c.get("created_at") if isinstance(c.get("created_at"), str) else "",
+            c.get("id") if isinstance(c.get("id"), int) else 0,
+        )
+    )
+
+    if not bot_comments:
+        out(f"review ({review_login}): none")
+        return False
+
+    latest = bot_comments[-1]
+    cid = latest.get("id") if latest.get("id") is not None else "?"
+    updated = latest.get("updated_at") or latest.get("created_at") or "?"
+    verdict = extract_verdict(latest.get("body") or "")
+
+    if verdict is not None and head_sha and verdict[1] == head_sha:
+        out(
+            f"review ({review_login}): VERDICT: {verdict[0]} {verdict[1]} "
+            f"(matches head, comment {cid}, updated {updated})"
+        )
+    elif verdict is not None:
+        out(
+            f"review ({review_login}): VERDICT: {verdict[0]} {verdict[1]} "
+            f"(STALE — head is {head_sha or '?'}, comment {cid}, updated {updated})"
+        )
+    else:
+        out(
+            f"review ({review_login}): comment {cid} present "
+            f"(updated {updated}), no VERDICT line"
+        )
+
+    if head_sha and verdict != ("BLOCK", head_sha):
+        for earlier in reversed(bot_comments[:-1]):
+            if extract_verdict(earlier.get("body") or "") == ("BLOCK", head_sha):
+                earlier_id = earlier.get("id") if earlier.get("id") is not None else "?"
+                out(
+                    f"⚠️  earlier BLOCK verdict for head {head_sha} in comment {earlier_id} "
+                    "(a BLOCK for the head SHA stands until a new commit is pushed)"
+                )
+                break
+    return False
+
+
+def print_pr_reviews(raw_reviews):
+    """Print formal PR reviews from `gh pr view` payload."""
+    reviews = (
+        [r for r in raw_reviews if isinstance(r, dict)]
+        if isinstance(raw_reviews, list)
+        else []
+    )
+    if not reviews:
+        out("pr reviews: none")
+        return
+    out(f"pr reviews: {len(reviews)}")
+    for rev in reviews:
+        state = rev.get("state") or "?"
+        author = rev.get("author")
+        login = (author.get("login") if isinstance(author, dict) else None) or "?"
+        submitted = rev.get("submittedAt") or "?"
+        out(f"  {state} by {login} ({submitted})")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="pr-state",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("pr", type=int, help="PR number")
+    parser.add_argument(
+        "-R",
+        "--repo",
+        default=None,
+        help="target repository in OWNER/REPO format (default: current repo)",
+    )
+    args = parser.parse_args()
+
+    if args.pr < 1:
+        die("PR number must be positive")
+    repo = validate_repo(args.repo) if args.repo is not None else None
+
+    pr_view_args = ["pr", "view", str(args.pr)]
+    if repo is not None:
+        pr_view_args.extend(["--repo", repo])
+    pr_view_args.extend(["--json", PR_VIEW_FIELDS])
+
+    try:
+        pr_raw = gh(pr_view_args)
+        data = json.loads(pr_raw)
+    except GhApiError as exc:
+        die(f"cannot read PR #{args.pr}: {exc}", code=1)
+    except json.JSONDecodeError as exc:
+        die(f"cannot read PR #{args.pr}: invalid JSON: {exc}", code=1)
+    if not isinstance(data, dict):
+        die(
+            f"cannot read PR #{args.pr}: unexpected JSON response (expected object)",
+            code=1,
+        )
+
+    state = data.get("state") or "?"
+    draft_suffix = " (draft)" if data.get("isDraft") else ""
+    head_ref = data.get("headRefName") or "?"
+    base_ref = data.get("baseRefName") or "?"
+    raw_head_oid = data.get("headRefOid")
+    raw_sha = raw_head_oid.strip() if isinstance(raw_head_oid, str) else ""
+    head_sha = raw_sha.lower() if FULL_SHA_RE.match(raw_sha) else None
+    head_display = head_sha or raw_sha or "(no head sha)"
+    mergeable = data.get("mergeable") or "?"
+    merge_state = data.get("mergeStateStatus") or "?"
+
+    out(f"PR #{args.pr}: {state}{draft_suffix} {head_ref} -> {base_ref} @ {head_display}")
+    out(f"mergeable: {mergeable} (mergeStateStatus: {merge_state})")
+    if mergeable == "CONFLICTING":
+        out(
+            f"⚠️  CONFLICTING: GitHub does not dispatch pull_request workflows while a PR has merge conflicts — rebase onto {base_ref} and push before diagnosing silent CI."
+        )
+
+    repo_spec = repo or "{owner}/{repo}"
+    had_error = False
+    had_error = print_workflow_runs(repo_spec, head_sha) or had_error
+    had_error = print_check_runs(repo_spec, head_sha) or had_error
+    had_error = print_review_verdict(repo_spec, args.pr, head_sha) or had_error
+    print_pr_reviews(data.get("reviews"))
+
+    sys.exit(1 if had_error else 0)
+
+
+if __name__ == "__main__":
+    main()

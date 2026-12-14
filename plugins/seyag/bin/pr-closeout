@@ -21,7 +21,7 @@
 # printed `hold plan:` id and the owner's yes). Requires state MERGED; a PR
 # whose head branch is main/master is a malformed PR.
 #
-# Also scans the local working tree (`git pull` first to see post-merge state)
+# Also scans the local working tree (run `git pull` first to see post-merge state)
 # and checks every backlog task ID mentioned in the PR title, body, or commit
 # messages against the current repo's backlog.md store (if any); only tasks
 # whose acceptance criteria are all checked while still in an open status

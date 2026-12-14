@@ -1,15 +1,15 @@
 ---
 name: pr-monitoring
-description: 'Automatic PR CI and review monitoring: arm pr-ci-wait on every PR create and push, verify the SHA-pinned workflow run list and the review endpoints when it fires, report CI and review state together, hand feedback to seyag:review-response, and merge only through a green, un-checked-out head branch. Use when opening a PR, pushing to an open PR, handling a pr-ci-wait sentinel, or merging a PR.'
+description: 'Automatic PR CI and review monitoring: arm pr-ci-wait on every PR create and push, inspect silent CI or PR state in one call with pr-state, verify the SHA-pinned workflow run list and the review endpoints when the watcher fires, report CI and review state together, hand feedback to seyag:review-response, and merge only through a green, un-checked-out head branch. Use when opening a PR, pushing to an open PR, diagnosing silent CI or PR state, handling a pr-ci-wait sentinel, or merging a PR.'
 ---
 
 # PR Monitoring
 
-This skill consolidates the procedure around three shipped components: the
+This skill consolidates the procedure around four shipped components: the
 `pr-monitor-reminder` PostToolUse hook (which prints the canonical arm
-template on every push and `gh pr create`), the `pr-ci-wait` gate binary on
-`PATH`, and `seyag:review-response` (which classifies and applies reviewer
-findings).
+template on every push and `gh pr create`), the `pr-ci-wait` gate binary and
+`pr-state` diagnostic binary on `PATH`, and `seyag:review-response` (which
+classifies and applies reviewer findings).
 
 ## When to arm
 
@@ -73,6 +73,19 @@ cd '<toplevel>' && pr-ci-wait <N> --sha $(git rev-parse 'refs/heads/<branch>')
   superseded watcher through the harness's background-task manager (e.g.
   `manage_task` `kill`) instead of `TaskStop`, and omit `PushNotification`
   where the toolset lacks one.
+
+## When CI is silent (run `pr-state` first)
+
+Run `pr-state <N>` first before diagnosing silent CI or querying PR state across
+multiple `gh` commands — in one call it prints mergeable state, workflow runs
+and check-runs for the head SHA, the review bot's `VERDICT:`, and formal PR
+reviews.
+
+`pr-ci-wait` also prints the PR's `mergeable` state once at startup next to its
+PR head check. Its zero-job handling covers `startup_failure`, completed
+`failure` with 0 jobs, and runs stuck `queued` for >15m with 0 jobs, whereas a
+`CONFLICTING` PR causes GitHub to create 0 workflow runs at all — rebase onto
+the base branch and push rather than waiting for runs that never dispatch.
 
 ## When the Monitor (or background watcher) fires
 
@@ -201,7 +214,7 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
   default; HOLD stays the owner's call. It fetches `origin` via `branch-sweep`
   before judging branch/worktree state, warning on stderr if fetch fails;
   scans PR title, body, and commit messages against local working-tree
-  `backlog/tasks` — `git pull` first to see post-merge state — and prints an
+  `backlog/tasks` — run `git pull` first to see post-merge state — and prints an
   `offer:` line + exits `1` for any mentioned task whose acceptance criteria
   are all checked while still open, since `pr-closeout` never mutates tracked
   backlog files):

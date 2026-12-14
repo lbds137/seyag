@@ -109,6 +109,10 @@ FIXTURE_HEAD_SHA=$(git -C "$FIXTURE_REPO" rev-parse HEAD)
 #                       `gh: HTTP 502` and this exit code
 #   FAKE_GH_RUNS_LOG    file the runs-list endpoints are appended to, one line
 #                       per call (unset: not logged)
+#   FAKE_GH_MERGEABLE   stdout for `pr view ... --json mergeable`
+#                       (default `MERGEABLE`)
+#   FAKE_GH_MERGEABLE_EXIT its exit code (default 0; non-zero also prints
+#                       `gh: HTTP 502` to stderr)
 #   FAKE_GH_CALL_LOG    file every gh invocation is appended to, one line per
 #                       call (unset: not logged)
 cat > "$FAKE_BIN/gh" <<'SHIM'
@@ -193,6 +197,22 @@ case "$CMD" in
   pr)
     SUB="${1:-}"; shift || true
     case "$SUB" in
+      view)
+        case " $* " in
+          *mergeable*)
+            if [ "${FAKE_GH_MERGEABLE_EXIT:-0}" -ne 0 ]; then
+              echo "gh: HTTP 502" >&2
+              exit "$FAKE_GH_MERGEABLE_EXIT"
+            fi
+            echo "${FAKE_GH_MERGEABLE:-MERGEABLE}"
+            exit 0
+            ;;
+          *)
+            echo "fake-gh: unhandled pr view args: $*" >&2
+            exit 1
+            ;;
+        esac
+        ;;
       checks)
         case " $* " in
           *" --watch "*) [ -n "${FAKE_GH_WATCH_SLEEP:-}" ] && exec sleep "$FAKE_GH_WATCH_SLEEP" ;;
@@ -1050,6 +1070,7 @@ cat > "$INT_BIN/gh" <<'SHIM'
 case "$*" in
   "pr view "*"--json "*)
     case "$*" in
+      *mergeable*) exec "$FAKE_BIN_REAL/gh" "$@" ;;
       *baseRefName*) printf '%s\n%s\n' "${FAKE_INT_BASE:-develop}" "feat/x" ;;
       *author,files*) printf '%s\n%s\n' "octo-user" "false" ;;
       *) exit 64 ;;
@@ -1272,6 +1293,81 @@ SHA_ARG="${S9_BLOB_SHA:0:10}" run "S9: short SHA naming a blob rejected" 2 \
   && pass "S9: blob short SHA rejected as non-commit with no gh calls" \
   || { fail "S9: blob short SHA rejected as non-commit with no gh calls"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
 SHA_ARG="$FIXTURE_HEAD_SHA"
+
+# --- M1..M5. startup mergeable state reporting ------------------------------
+
+# M1. MERGEABLE prints once before CI_COMPLETE and exits 0.
+D=$(seq_dir m1-mergeable "[$DONE_CI]")
+run "M1: MERGEABLE prints at startup and exits 0" 0 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= FAKE_GH_MERGEABLE=MERGEABLE
+M1_CNT=$(grep -cF 'mergeable: MERGEABLE' <<<"$OUT")
+if [ "$M1_CNT" -eq 1 ] && before_in_out "mergeable: MERGEABLE" "CI_COMPLETE"; then
+  pass "M1: mergeable: MERGEABLE printed once before CI_COMPLETE"
+else
+  fail "M1: mergeable: MERGEABLE printed once before CI_COMPLETE (count=$M1_CNT)"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# M2. CONFLICTING warns once at startup (mentioning pr-state 8) and still exits 0 when runs settle.
+D=$(seq_dir m2-conflicting "[$DONE_CI]")
+run "M2: CONFLICTING warns at startup, exits 0 when runs settle" 0 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= FAKE_GH_MERGEABLE=CONFLICTING
+M2_CNT=$(grep -cF 'mergeable: CONFLICTING' <<<"$OUT")
+if [ "$M2_CNT" -eq 1 ] && [[ "$OUT" == *"⚠️  mergeable: CONFLICTING"* && "$OUT" == *"pr-state 8"* ]] \
+  && before_in_out "mergeable: CONFLICTING" "CI_COMPLETE"; then
+  pass "M2: CONFLICTING warns at startup and mentions pr-state 8"
+else
+  fail "M2: CONFLICTING warns at startup and mentions pr-state 8 (count=$M2_CNT)"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# M3. UNKNOWN prints mergeable: UNKNOWN once.
+D=$(seq_dir m3-unknown "[$DONE_CI]")
+run "M3: UNKNOWN prints at startup" 0 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= FAKE_GH_MERGEABLE=UNKNOWN
+M3_CNT=$(grep -cF 'mergeable: UNKNOWN' <<<"$OUT")
+if [ "$M3_CNT" -eq 1 ] && [[ "$OUT" == *"CI_COMPLETE"* ]]; then
+  pass "M3: mergeable: UNKNOWN printed once"
+else
+  fail "M3: mergeable: UNKNOWN printed once (count=$M3_CNT)"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# M4. FAKE_GH_MERGEABLE_EXIT=1 prints mergeable: unavailable and still releases CI_COMPLETE.
+D=$(seq_dir m4-unavailable "[$DONE_CI]")
+run "M4: mergeable lookup failure warns and continues" 0 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= FAKE_GH_MERGEABLE_EXIT=1
+if [[ "$OUT" == *"mergeable: unavailable"* && "$OUT" == *"CI_COMPLETE"* ]]; then
+  pass "M4: mergeable: unavailable warned and CI_COMPLETE released"
+else
+  fail "M4: mergeable: unavailable warned and CI_COMPLETE released"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# M5. --sha omitted path also prints mergeable: MERGEABLE once and calls pr view once.
+D=$(seq_dir m5-omitted "[$DONE_CI]")
+GH_LOG_M5="$WORK/gh-m5.log"
+OUT=$(cd "$FIXTURE_REPO" && timeout "$CASE_TIMEOUT" env -i \
+  PATH="$FAKE_BIN:$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 \
+  FIXTURE_HEAD_SHA="$FIXTURE_HEAD_SHA" \
+  PR_CI_WAIT_POLL_S=0.05 PR_CI_WAIT_MAX_S=5 PR_CI_WAIT_GRACE_S=5 \
+  PR_CI_WAIT_HEARTBEAT_S=600 PR_CI_WAIT_SETTLE_S=0 PR_CI_WAIT_QUIET_S=0.3 \
+  SYG_CI_WAIT_PRIME_REVIEW=0 \
+  FAKE_GH_HEAD_SHA="$FIXTURE_HEAD_SHA" FAKE_GH_SEQ_DIR="$D" \
+  FAKE_GH_CALL_LOG="$GH_LOG_M5" FAKE_GH_MERGEABLE=MERGEABLE \
+  SYG_CI_ANCHOR=CI SYG_CI_REVIEW= \
+  "$BIN" 8 2>&1)
+RC=$?
+M5_CNT=$(grep -cF 'mergeable: MERGEABLE' <<<"$OUT")
+M5_VIEW_CNT=$(grep -c '^pr view ' "$GH_LOG_M5" 2>/dev/null || true)
+M5_VIEW_CNT=${M5_VIEW_CNT:-0}
+if [ "$RC" -eq 0 ] && [ "$M5_CNT" -eq 1 ] && [ "$M5_VIEW_CNT" -eq 1 ] \
+  && before_in_out "mergeable: MERGEABLE" "CI_COMPLETE"; then
+  pass "M5: --sha omitted prints mergeable: MERGEABLE once and calls pr view once"
+else
+  fail "M5: --sha omitted prints mergeable: MERGEABLE once and calls pr view once (rc=$RC cnt=$M5_CNT view_cnt=$M5_VIEW_CNT)"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
 
 echo "---"
 echo "$FAILURES failed"
