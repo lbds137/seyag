@@ -98,7 +98,9 @@
 # python module reads the payload.
 #
 # KNOWN GAPS (documented, not fixed):
-#   - Bash writes (printf >>, sed -i) do not go through Edit or Write.
+#   - Bash writes (printf >>, sed -i) do not go through Edit or Write. claude-role's
+#     own writes are judged too (its verbs run the checker before they write); other
+#     Bash writes are not.
 #   - A guess that lands behind the real time passes; all four real misses were ahead.
 #   - A time with no date (a bare 23:05) is not judged.
 #   - One leading word is allowed, so a line that starts with a word and then a
