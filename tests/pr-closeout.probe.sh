@@ -382,4 +382,163 @@ out=$(SYG_BACKLOG_DONE_OPEN_STATUSES=off run_bl 14 2>&1); rc=$?
   && ok "backlog offer off: SYG_BACKLOG_DONE_OPEN_STATUSES=off suppresses offer and exits 0" \
   || bad "backlog offer off (rc=$rc out=$out)"
 
+# 15. Stale-remote fetch for branch and worktree: pr-closeout fetches origin before judging.
+FIX_F="$WORK/fixture-fetch"
+git init -q -b main "$FIX_F"
+git -C "$FIX_F" config user.email t@t
+git -C "$FIX_F" config user.name t
+echo base > "$FIX_F/base.txt" && git -C "$FIX_F" add base.txt
+git -C "$FIX_F" commit -qm "base"
+git init -q --bare -b main "$WORK/origin-fetch.git"
+git -C "$FIX_F" remote add origin "$WORK/origin-fetch.git"
+git -C "$FIX_F" push -q origin main
+git -C "$FIX_F" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+OLD_ORIGIN_SHA=$(git -C "$FIX_F" rev-parse origin/main)
+
+git -C "$FIX_F" checkout -qb feat-stale
+echo feat > "$FIX_F/feat.txt" && git -C "$FIX_F" add feat.txt
+git -C "$FIX_F" commit -qm "feat-stale change"
+git -C "$FIX_F" checkout -q main
+
+WTF="$FIX_F/.claude/worktrees/wt-stale"
+git -C "$FIX_F" worktree add -q "$WTF" -b worktree-agent-wt-stale
+echo wt > "$WTF/wt.txt" && git -C "$WTF" add wt.txt
+git -C "$WTF" commit -qm "wt-stale work"
+
+git clone -q -b main "$WORK/origin-fetch.git" "$WORK/pusher"
+git -C "$WORK/pusher" config user.email t@t
+git -C "$WORK/pusher" config user.name t
+git -C "$WORK/pusher" fetch -q "$FIX_F" refs/heads/feat-stale:refs/heads/feat-stale refs/heads/worktree-agent-wt-stale:refs/heads/worktree-agent-wt-stale
+git -C "$WORK/pusher" merge --squash -q feat-stale >/dev/null 2>&1
+git -C "$WORK/pusher" commit -qm "squash feat-stale"
+git -C "$WORK/pusher" merge --no-edit -q worktree-agent-wt-stale >/dev/null 2>&1
+git -C "$WORK/pusher" push -q origin main
+PR_SHA_F=$(git -C "$WORK/pusher" rev-parse main)
+
+set_pr_f() {
+  printf '{"state":"MERGED","mergeCommit":{"oid":"%s"},"closingIssuesReferences":[],"headRefName":"%s"}\n' \
+    "$PR_SHA_F" "$1" > "$FAKE_PR_JSON"
+}
+run_f() { (cd "$FIX_F" && env PATH="$FAKE_BIN:$PATH" CLAUDE_PROJECT_DIR="$FIX_F" bash "$BIN" "$@"); }
+
+if [ "$(git -C "$FIX_F" rev-parse origin/main)" != "$OLD_ORIGIN_SHA" ]; then
+  bad "stale-remote fetch precondition: origin/main already advanced"
+fi
+
+reset
+set_pr_f feat-stale
+out=$(run_f 15 2>&1); rc=$?
+[ "$rc" = 0 ] \
+  && grep -qF "ELIGIBLE feat-stale (tree identical to " <<<"$out" \
+  && grep -qF "plan: branch-sweep --only feat-stale --apply" <<<"$out" \
+  && [ "$(git -C "$FIX_F" rev-parse origin/main)" != "$OLD_ORIGIN_SHA" ] \
+  && ok "stale-remote fetch branch: pr-closeout fetches origin before judging ELIGIBLE" \
+  || bad "stale-remote fetch branch (rc=$rc out=$out)"
+
+git -C "$FIX_F" update-ref refs/remotes/origin/main "$OLD_ORIGIN_SHA"
+reset
+set_pr_f worktree-agent-wt-stale
+out=$(run_f 15 2>&1); rc=$?
+[ "$rc" = 0 ] \
+  && grep -qF "SKIP worktree-agent-wt-stale (checked out in a worktree)" <<<"$out" \
+  && grep -qF "plan: safe-worktree-clean --only $WTF --apply" <<<"$out" \
+  && ! grep -q 'HOLD:' <<<"$out" \
+  && ok "stale-remote fetch worktree: pr-closeout fetches origin before safe-worktree-clean judges SAFE" \
+  || bad "stale-remote fetch worktree (rc=$rc out=$out)"
+
+# 16. Fetch failure warning: pr-closeout surfaces branch-sweep fetch: failed on stderr.
+git -C "$FIX_F" remote set-url origin "$WORK/missing-origin.git"
+git -C "$FIX_F" update-ref refs/remotes/origin/main "$OLD_ORIGIN_SHA"
+reset
+set_pr_f feat-stale
+out=$(run_f 16 2>"$WORK/err16"); rc=$?
+[ "$rc" = 1 ] \
+  && grep -qF "pr-closeout: warning: fetch: failed" "$WORK/err16" \
+  && grep -q '^DIFFERS feat-stale$' <<<"$out" \
+  && ok "fetch failure: pr-closeout warns on stderr when branch-sweep fetch fails" \
+  || bad "fetch failure (rc=$rc out=$out err=$(cat "$WORK/err16"))"
+
+# 17. Subtask ID regex: TASK-1.1 does not falsely match TASK-1; Closes TASK-1. still matches;
+#     TASK-1.1 matches only subtask TASK-1.1.
+reset
+set_pr_bl MERGED gone-branch "PR 15" "Implements TASK-1.1 only" "misc commit"
+out=$(run_bl 15 2>&1); rc=$?
+[ "$rc" = 0 ] && ! grep -q '^offer: ' <<<"$out" && grep -qF "pr-closeout: PR 15 closed out" <<<"$out" \
+  && ok "backlog subtask id: TASK-1.1 does not falsely match parent TASK-1" \
+  || bad "backlog subtask id (rc=$rc out=$out)"
+
+reset
+set_pr_bl MERGED gone-branch "PR 16" "Closes TASK-1." "misc commit"
+out=$(run_bl 16 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -qxF "$OFFER1" <<<"$out" \
+  && ok "backlog trailing period: Closes TASK-1. still matches TASK-1" \
+  || bad "backlog trailing period (rc=$rc out=$out)"
+
+cat >"$FIX_BL/backlog/tasks/task-1.1 - sub.md" <<'TASK'
+---
+id: TASK-1.1
+title: Dotted subtask
+status: In Progress
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [x] Subtask AC
+<!-- AC:END -->
+TASK
+reset
+set_pr_bl MERGED gone-branch "PR 17" "Implements TASK-1.1" "misc commit"
+OFFER11="offer: TASK-1.1 (backlog/tasks/task-1.1 - sub.md): every acceptance criterion is checked but status is In Progress — set it Done (backlog task edit TASK-1.1 -s Done)"
+out=$(run_bl 17 2>&1); rc=$?
+rm -f "$FIX_BL/backlog/tasks/task-1.1 - sub.md"
+[ "$rc" = 1 ] && grep -qxF "$OFFER11" <<<"$out" && ! grep -qF "offer: TASK-1 (" <<<"$out" \
+  && ok "backlog dotted subtask match: TASK-1.1 matches only subtask TASK-1.1" \
+  || bad "backlog dotted subtask match (rc=$rc out=$out)"
+
+# 18. Derived CLAUDE_PROJECT_DIR exported to Python backlog config load.
+FIX_CFG="$WORK/fixture-cfg"
+git init -q -b main "$FIX_CFG"
+git -C "$FIX_CFG" config user.email t@t
+git -C "$FIX_CFG" config user.name t
+mkdir -p "$FIX_CFG/.claude" "$FIX_CFG/sub/.claude" "$FIX_CFG/sub/backlog/tasks"
+printf '# empty\n' > "$FIX_CFG/.claude/seyag.toml"
+printf 'syg_backlog_done_open_statuses = "off"\n' > "$FIX_CFG/sub/.claude/seyag.toml"
+cat >"$FIX_CFG/sub/backlog/config.yml" <<'CFG'
+project: fixture-cfg-app
+task_prefix: "task"
+default_status: "To Do"
+statuses:
+  - To Do
+  - In Progress
+  - Done
+CFG
+cat >"$FIX_CFG/sub/backlog/tasks/task-1 - done-open.md" <<'TASK'
+---
+id: TASK-1
+title: Done open in sub
+status: In Progress
+priority: medium
+---
+
+<!-- AC:BEGIN -->
+- [x] Sub Criterion
+<!-- AC:END -->
+TASK
+git -C "$FIX_CFG" add -A
+git -C "$FIX_CFG" commit -qm "seed cfg fixture"
+git clone --bare -q "$FIX_CFG" "$WORK/origin-cfg.git"
+git -C "$FIX_CFG" remote add origin "$WORK/origin-cfg.git"
+git -C "$FIX_CFG" update-ref refs/remotes/origin/main main
+git -C "$FIX_CFG" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+PR_SHA_CFG=$(git -C "$FIX_CFG" rev-parse origin/main)
+reset
+jq -nc \
+  --arg oid "$PR_SHA_CFG" \
+  '{state:"MERGED", mergeCommit:{oid:$oid}, closingIssuesReferences:[], headRefName:"gone-branch", title:"PR 18", body:"Implements TASK-1", commits:[{messageHeadline:"misc commit", messageBody:""}]}' \
+  > "$FAKE_PR_JSON"
+out=$( (cd "$FIX_CFG/sub" && env -u CLAUDE_PROJECT_DIR PATH="$FAKE_BIN:$PATH" bash "$BIN" 18) 2>&1 ); rc=$?
+[ "$rc" = 1 ] && grep -qF "offer: TASK-1 (" <<<"$out" \
+  && ok "backlog config root: derived CLAUDE_PROJECT_DIR exports to Python backlog check" \
+  || bad "backlog config root (rc=$rc out=$out)"
+
 exit $fail

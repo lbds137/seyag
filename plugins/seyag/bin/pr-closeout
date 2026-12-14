@@ -14,26 +14,31 @@
 #
 # Every destructive call is --only-scoped (one PR's close-out never sweeps the
 # repo): issues by URL, the branch via `branch-sweep --only`, the unit's own
-# worktree via `safe-worktree-clean --only`. HOLD/SKIP/DIFFERS verdicts are
-# left in place and reported — a HOLD stays the owner's call (`--apply-hold`
-# needs the printed `hold plan:` id and the owner's yes). Requires state
-# MERGED; a PR whose head branch is main/master is a malformed PR.
+# worktree via `safe-worktree-clean --only`. `branch-sweep` fetches `origin`
+# before judging branch/worktree merge state; a fetch failure warns on stderr
+# and continues on local refs. HOLD/SKIP/DIFFERS verdicts are left in place
+# and reported — a HOLD stays the owner's call (`--apply-hold` needs the
+# printed `hold plan:` id and the owner's yes). Requires state MERGED; a PR
+# whose head branch is main/master is a malformed PR.
 #
-# Also scans the PR title, body, and commit messages for backlog task IDs
-# inside the current repo's backlog.md store (if any) whose acceptance criteria
-# are all checked while still in an open status (respects
-# SYG_BACKLOG_DONE_OPEN_STATUSES, `off` disables). Each hit prints an `offer:`
-# line and sets exit 1 because pr-closeout never mutates tracked backlog files.
+# Also scans the local working tree (`git pull` first to see post-merge state)
+# and checks every backlog task ID mentioned in the PR title, body, or commit
+# messages against the current repo's backlog.md store (if any); only tasks
+# whose acceptance criteria are all checked while still in an open status
+# (respects SYG_BACKLOG_DONE_OPEN_STATUSES, `off` disables) trigger `offer:`.
+# Each hit prints an `offer:` line and sets exit 1 because pr-closeout never
+# mutates tracked backlog files.
 #
 # Exit 0 only when nothing is left over and no applied step failed.
+# END-OF-HELP
 
 set -uo pipefail
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^# END-OF-HELP/{/^# END-OF-HELP/d;s/^# \{0,1\}//;p;}' "$0"; }
 case "${1:-}" in -h | --help) usage; exit 0 ;; esac
 
 if [ -z "${CLAUDE_PROJECT_DIR:-}" ]; then
   _syg_top=$(git rev-parse --show-toplevel 2>/dev/null || true)
-  [ -n "$_syg_top" ] && [ -f "$_syg_top/.claude/seyag.toml" ] && CLAUDE_PROJECT_DIR=$_syg_top
+  [ -n "$_syg_top" ] && [ -f "$_syg_top/.claude/seyag.toml" ] && export CLAUDE_PROJECT_DIR=$_syg_top
 fi
 _syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
 _syg_root=${_syg_self%/*/*}
@@ -114,6 +119,10 @@ done
 
 # --- head branch ------------------------------------------------------------
 bs_out=$( "$BIN_DIR/branch-sweep" --only "$BRANCH" 2>&1 )
+fetch_warn=$(grep '^fetch: failed' <<<"$bs_out" | head -n 1 || true)
+if [ -n "$fetch_warn" ]; then
+  echo "pr-closeout: warning: $fetch_warn" >&2
+fi
 verdict=$(grep -E '^(ELIGIBLE|SKIP|DIFFERS|ABSENT) ' <<<"$bs_out" | head -n 1)
 if [ -z "$verdict" ]; then
   echo "pr-closeout: no branch-sweep verdict for $BRANCH — branch left in place"
@@ -244,7 +253,7 @@ if isinstance(commits, list):
                 if isinstance(val, str):
                     parts.append(val)
 pat = re.compile(
-    r"(?<![A-Za-z0-9_-])" + re.escape(prefix) + r"-[0-9]+(?![A-Za-z0-9_-])",
+    r"(?<![A-Za-z0-9_-])" + re.escape(prefix) + r"-[0-9]+(?:\.[0-9]+)*(?![A-Za-z0-9_-]|\.[0-9])",
     re.IGNORECASE,
 )
 ids = []

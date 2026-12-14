@@ -186,12 +186,25 @@ def parse_paginated_list(raw):
     return out
 
 
+def _dedupe_by_number(raw_items):
+    seen_numbers = set()
+    out = []
+    for a in raw_items:
+        num = a.get("number")
+        if isinstance(num, int) and not isinstance(num, bool):
+            if num in seen_numbers:
+                continue
+            seen_numbers.add(num)
+        out.append(a)
+    return out
+
+
 def summarize_code_scanning(raw_items):
     alerts = []
     by_sev = {}
     rules_by_sev = {"critical": [], "high": []}
     rules_ch = []
-    for a in raw_items:
+    for a in _dedupe_by_number(raw_items):
         rule = a.get("rule") if isinstance(a.get("rule"), dict) else {}
         tool = a.get("tool") if isinstance(a.get("tool"), dict) else {}
         sev_raw = rule.get("security_severity_level")
@@ -237,7 +250,7 @@ def summarize_code_scanning(raw_items):
 def summarize_dependabot(raw_items):
     alerts = []
     by_sev = {}
-    for a in raw_items:
+    for a in _dedupe_by_number(raw_items):
         adv = a.get("security_advisory") if isinstance(a.get("security_advisory"), dict) else {}
         dep = a.get("dependency") if isinstance(a.get("dependency"), dict) else {}
         pkg = dep.get("package") if isinstance(dep.get("package"), dict) else {}
@@ -265,7 +278,7 @@ def summarize_dependabot(raw_items):
 def summarize_secret_scanning(raw_items):
     alerts = []
     types = []
-    for a in raw_items:
+    for a in _dedupe_by_number(raw_items):
         t = a.get("secret_type_display_name")
         t = t if isinstance(t, str) and t else "secret"
         alerts.append({

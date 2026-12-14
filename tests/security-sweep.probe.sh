@@ -220,6 +220,51 @@ else
   bad "1c --json dedup identifiers (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
 
+# 1d: paginated duplicate alert numbers are deduplicated across all three surfaces
+mkdir -p "$T/fixtures/example-org_dup-pages"
+cat > "$T/fixtures/example-org_dup-pages/code-scanning.out" <<'EOF'
+[
+  {"number": 7, "rule": {"id": "py/sql-injection", "security_severity_level": "critical"}, "tool": {"name": "CodeQL"}},
+  {"number": 8, "rule": {"id": "py/unused-import", "security_severity_level": "low"}, "tool": {"name": "CodeQL"}}
+][
+  {"number": 7, "rule": {"id": "py/sql-injection", "security_severity_level": "critical"}, "tool": {"name": "CodeQL"}},
+  {"number": 9, "rule": {"id": "py/xss", "security_severity_level": "high"}, "tool": {"name": "CodeQL"}}
+]
+EOF
+cat > "$T/fixtures/example-org_dup-pages/dependabot.out" <<'EOF'
+[
+  {"number": 12, "security_advisory": {"severity": "high"}, "dependency": {"package": {"name": "urllib3"}}}
+][
+  {"number": 12, "security_advisory": {"severity": "high"}, "dependency": {"package": {"name": "urllib3"}}},
+  {"number": 13, "security_advisory": {"severity": "low"}, "dependency": {"package": {"name": "idna"}}}
+]
+EOF
+cat > "$T/fixtures/example-org_dup-pages/secret-scanning.out" <<'EOF'
+[
+  {"number": 20, "secret_type_display_name": "GitHub Token"}
+][
+  {"number": 20, "secret_type_display_name": "GitHub Token"},
+  {"number": 21, "secret_type_display_name": "Slack Token"}
+]
+EOF
+run_ss -R example-org/dup-pages --json
+if [ "$rc" -eq 0 ] \
+  && jq -e '
+    .repos[0].surfaces["code-scanning"].count == 3 and
+    .repos[0].surfaces["code-scanning"].numbers == [7, 8, 9] and
+    .repos[0].surfaces["code-scanning"].by_severity == {"critical": 1, "high": 1, "low": 1} and
+    .repos[0].surfaces["dependabot"].count == 2 and
+    .repos[0].surfaces["dependabot"].numbers == [12, 13] and
+    .repos[0].surfaces["dependabot"].by_severity == {"high": 1, "low": 1} and
+    .repos[0].surfaces["secret-scanning"].count == 2 and
+    .repos[0].surfaces["secret-scanning"].numbers == [20, 21] and
+    .repos[0].surfaces["secret-scanning"].types == ["GitHub Token", "Slack Token"]
+  ' "$T/out" >/dev/null 2>&1; then
+  ok "1d paginated duplicate alert numbers are deduplicated across all three surfaces"
+else
+  bad "1d paginated dedup (rc=$rc)" "$(cat "$T/out" "$T/err")"
+fi
+
 # 5. Claim 5: Cache freshness, --no-cache, and expiry
 : > "$T/gh.log"
 run_ss -R example-org/widget
