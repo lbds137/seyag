@@ -137,6 +137,11 @@ def _map_tool_call(tc):
             "message": args.get("Message", ""),
         }
 
+    # Only the kill action maps (to TaskStop, which handback_tasks reads);
+    # every other manage_task action stays raw.
+    if name == "manage_task" and args.get("Action") == "kill":
+        return "TaskStop", {"task_id": args.get("TaskId", "")}
+
     return name, args
 
 
@@ -149,6 +154,64 @@ def _resolve_session_id(data):
         if isinstance(val, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", val.strip()):
             return val.strip()
     return ""
+
+
+def _transcript_events():
+    """Events on which the agy transcript is converted (SYG_AGY_TRANSCRIPT_EVENTS:
+    comma-separated names, default Stop; `off` or an empty value disables)."""
+    raw = os.environ.get("SYG_AGY_TRANSCRIPT_EVENTS")
+    if raw is None:
+        raw = "Stop"
+    raw = raw.strip()
+    if not raw or raw.lower() == "off":
+        return set()
+    return {part.strip() for part in raw.split(",") if part.strip()}
+
+
+def _maybe_convert_transcript(data, payload, event):
+    """Point payload["transcript_path"] at a Claude-shape copy of the agy
+    step-record transcript when the event, termination and conversation allow.
+    Skipping is deliberate (raw path kept, nothing printed); a conversion
+    failure keeps the raw path and says so on stderr, never raises."""
+    if event not in _transcript_events():
+        return
+    if event == "Stop":
+        # Only a clean end of the driver's turn: a cancel, error, step limit or
+        # terminal step must never be re-entered by a gate's `continue`.
+        if data.get("terminationReason") != "NO_TOOL_CALL":
+            return
+        err = data.get("error")
+        if err is not None and err != "":
+            return
+    conv = data.get("conversationId")
+    root = data.get("rootConversationId")
+    # A child subagent's Stop is not the driver's turn end. Unmeasured whether
+    # agy sends child Stops to plugin hooks; the check is cheap insurance.
+    if root not in (None, "") and root != conv:
+        return
+    src = payload.get("transcript_path")
+    if not isinstance(src, str) or not src or not os.path.isfile(src):
+        return
+    if not payload.get("session_id"):
+        return
+    try:
+        here = os.path.dirname(os.path.realpath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import agy_transcript  # lazy: PreToolUse pays nothing
+
+        out, state = agy_transcript.converted_path(
+            payload["session_id"], os.stat(src).st_ino
+        )
+        agy_transcript.convert_file(src, out, state)
+    except Exception as exc:  # never raise out of the adapter
+        sys.stderr.write(
+            f"agy_adapter: transcript conversion failed ({type(exc).__name__}: {exc}); "
+            "transcript-reading gates see the raw agy transcript\n"
+        )
+        return
+    payload["transcript_path"] = out
+    payload["agy_transcript_path"] = src
 
 
 def translate_in(data, explicit_event=""):
@@ -192,6 +255,8 @@ def translate_in(data, explicit_event=""):
             and int(exec_num.strip()) > 0
         )
         payload["stop_hook_active"] = cont or exec_active
+
+    _maybe_convert_transcript(data, payload, event)
 
     return {"event": event, "cwd": cwd, "payload": payload}
 
