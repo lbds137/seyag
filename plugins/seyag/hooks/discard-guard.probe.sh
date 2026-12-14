@@ -769,6 +769,19 @@ pass "R41: skill block for a clean sparse-checkout WT (S-tagged files absent fro
 # guard gives once absent blind-tagged paths are skipped.
 pass "R42: checkout HEAD -- the sparse-excluded dir passes (nothing on disk to lose)" "$WT_SPARSE" "git checkout HEAD -- e"
 
+# R43: the step-0 block judged with the payload cwd in a tracked subdirectory
+# of a clean agent worktree whose ROOT holds a skip-worktree file with local
+# edits (WT_BLIND/sk3). `ls-files` is cwd-scoped but `reset --hard` is
+# tree-wide, so the blind check must run at the toplevel and deny.
+deny_cause "R43: skill block from a WT subdirectory, root skip-worktree file, denies with the blind cause" "$WT_BLIND/d" "$(skill_cmd "$WT_BLIND")" "skip-worktree or assume-unchanged"
+
+# R43b: a bare `reset --hard` from the same subdirectory. The bare reset has no
+# WT literal, so only the step-0 heal check (`step0_heal`, judged at the payload
+# cwd) could allow it; with the blind check at the toplevel the heal refuses and
+# the reset keeps its ask (before the fix the cwd-scoped ls-files missed the
+# root file and the heal allowed it silently).
+ask "R43b: bare reset --hard from a WT subdirectory, root skip-worktree file, asks" "$WT_BLIND/d" "git reset --hard"
+
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
 out=$(payload "$REPO" "git reset --hard" | jq '.tool_name="Read"' | env "${HOOK_ENV[@]}" bash "$HOOK" 2>&1) && rc=0 || rc=$?

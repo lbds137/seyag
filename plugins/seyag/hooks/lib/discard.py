@@ -64,7 +64,7 @@ Runs on import; any exception prints nothing and exits 0.
 Contract:
   - input: command text on fd 3; env `CWD` (the payload cwd) and `DG_SESSION`
     (the payload session id, "" when absent).
-  - output: `<verdict>`, a tab, then the reason text — one line; nothing
+  - output: `<verdict>`, a tab, then the reason text (one line, or two when a deny carries a cause or route line); nothing
     otherwise. A deny whose cause is known appends a second line to the
     reason: a cause and route for a dirty tree the delegation step-0 block
     names, a route for a staged or unstaged named path.
@@ -390,7 +390,8 @@ def heal_tree_verdict(wt, wt_info):
     main tree (realpath(common) == realpath(gitdir)), its branch is None or
     does not match the branch regex (an empty branch string is a detached
     HEAD), its `git status --porcelain --untracked-files=all` is non-empty,
-    or — when that status is empty — `git ls-files -v` shows a skip-worktree
+    or — when that status is empty — `git ls-files -v` (run at the toplevel)
+    shows a skip-worktree
     or assume-unchanged file (`S` or a lowercase first tag) whose content
     porcelain cannot report. Ask (fail
     closed to the owner, never harden a guess into a deny): the configured
@@ -425,7 +426,9 @@ def heal_tree_verdict(wt, wt_info):
         return "ask", None
     if status != "":
         return "deny", _DIRTY_CAUSE
-    blind = _blind_tagged_on_disk(wt)
+    # `ls-files` lists only under its cwd while `reset --hard` is tree-wide, so
+    # the blind check runs at the toplevel, not at a possibly-subdirectory `wt`.
+    blind = _blind_tagged_on_disk(wt_info[0])
     if blind is None:
         return "ask", None
     if blind:
