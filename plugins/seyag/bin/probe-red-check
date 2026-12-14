@@ -3,9 +3,12 @@
 # or (--both) red at the base and passing in the current working tree.
 #
 # Usage:
-#   probe-red-check [--expect TEXT] <probe-path> [base-ref]   (run inside the repo whose code the probe checks)
-#   probe-red-check --both [--expect TEXT] [--base REF] <probe-path>...
+#   probe-red-check [--expect TEXT] [--] <probe-path> [base-ref]   (run inside the repo whose code the probe checks)
+#   probe-red-check --both [--expect TEXT] [--base REF] [--] <probe-path>...
 #   probe-red-check -h|--help
+#
+# Options may appear before or after positional arguments until `--`; everything
+# after `--` is treated as a positional argument.
 #
 # <probe-path> is an existing *.probe.sh in the CURRENT checkout — the uncommitted
 # new probe; resolved as given, then against the repo root. Base defaults to
@@ -24,8 +27,9 @@
 #   Single mode:
 #     0  RED CONFIRMED (failed at base with >= 1 FAIL line, and matching --expect)
 #     1  NOT RED (passed at base, rc 0)
-#     2  INCONCLUSIVE (nonzero exit with no recognizable FAIL line: an error from a
-#        name only the fix adds is not the behavior's red), or usage/refusal
+#     2  INCONCLUSIVE (nonzero exit with no recognizable FAIL line: e.g. an error from
+#        a name only the fix adds, or a FAIL form the checker does not recognize),
+#        or usage/refusal
 #     3  WRONG REASON (failed at base with >= 1 FAIL line, none containing --expect TEXT)
 #   --both mode:
 #     0  every probe is base RED and here PASS
@@ -49,6 +53,7 @@ HAS_EXPECT=0
 EXPECT_TEXT=""
 HAS_BASE=0
 BASE_OPT=""
+POS_ARGS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -105,13 +110,19 @@ while [ $# -gt 0 ]; do
       BASE_OPT=$2
       shift 2
       ;;
+    --)
+      shift
+      POS_ARGS+=("$@")
+      break
+      ;;
     -*)
       echo "probe-red-check: unknown option: $1" >&2
       usage >&2
       exit 2
       ;;
     *)
-      break
+      POS_ARGS+=("$1")
+      shift
       ;;
   esac
 done
@@ -123,24 +134,32 @@ if [ "$HAS_BASE" -eq 1 ] && [ "$BOTH_MODE" -eq 0 ]; then
 fi
 
 if [ "$BOTH_MODE" -eq 1 ]; then
-  if [ $# -lt 1 ]; then
+  if [ "${#POS_ARGS[@]}" -lt 1 ]; then
     echo "probe-red-check: --both requires at least one probe path" >&2
     usage >&2
     exit 2
   fi
-  PROBE_ARGS=("$@")
+  PROBE_ARGS=("${POS_ARGS[@]}")
   BASE=${BASE_OPT:-origin/main}
 else
-  [ $# -ge 1 ] && [ $# -le 2 ] || { usage >&2; exit 2; }
-  PROBE_ARGS=("$1")
-  BASE=${2:-origin/main}
+  if [ "${#POS_ARGS[@]}" -lt 1 ]; then
+    echo "probe-red-check: missing probe path" >&2
+    usage >&2
+    exit 2
+  elif [ "${#POS_ARGS[@]}" -gt 2 ]; then
+    echo "probe-red-check: expected <probe-path> [base-ref], got ${#POS_ARGS[@]} positional arguments" >&2
+    usage >&2
+    exit 2
+  fi
+  PROBE_ARGS=("${POS_ARGS[0]}")
+  BASE=${POS_ARGS[1]:-origin/main}
 fi
 
 if ! ROOT=$(git rev-parse --show-toplevel 2>/dev/null); then
   echo "probe-red-check: not inside a git repo" >&2
   exit 2
 fi
-if ! git rev-parse --verify --quiet "$BASE" >/dev/null; then
+if [[ $BASE == -* ]] || ! git rev-parse --verify --quiet "$BASE" >/dev/null 2>&1; then
   echo "probe-red-check: base '$BASE' does not resolve" >&2
   usage >&2
   exit 2
@@ -180,17 +199,115 @@ for PROBE_ARG in "${PROBE_ARGS[@]}"; do
 done
 
 TMP=$(mktemp -d) || exit 2
+
+HAVE_SETSID=0
+if command -v setsid >/dev/null 2>&1; then
+  HAVE_SETSID=1
+fi
+PS_SID_OK=0
+# Probe with this shell's own session id: it is rarely a session leader, and
+# procps ps exits 1 when no process matches, so --sid "$$" would always fail.
+OWN_SID=$(ps -o sid= -p "$$" 2>/dev/null | tr -d '[:space:]')
+if [ "$HAVE_SETSID" -eq 1 ] && [ -n "$OWN_SID" ] && ps -o stat= --sid "$OWN_SID" >/dev/null 2>&1; then
+  PS_SID_OK=1
+fi
+
+CHILD_PID=""
+RUN_RC=0
+PENDING_SIG=""
+
+defer_signal_traps() {
+  trap 'PENDING_SIG=${PENDING_SIG:-130}' INT
+  trap 'PENDING_SIG=${PENDING_SIG:-143}' TERM
+  trap 'PENDING_SIG=${PENDING_SIG:-129}' HUP
+}
+
+install_main_traps() {
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+}
+
+sid_has_live_member() {
+  local out line
+  out=$(ps -o stat= --sid "$1" 2>/dev/null) || return 1
+  while IFS= read -r line; do
+    if [ -n "$line" ] && [[ $line != Z* ]]; then
+      return 0
+    fi
+  done <<<"$out"
+  return 1
+}
+
+kill_child() {
+  if [ -n "$CHILD_PID" ]; then
+    local cpid=$CHILD_PID
+    local deadline=$(( ${EPOCHREALTIME//[!0-9]/} + 2000000 ))
+    CHILD_PID=""
+    if [ "$HAVE_SETSID" -eq 1 ]; then
+      kill -TERM -- "-$cpid" 2>/dev/null || kill -TERM "$cpid" 2>/dev/null || true
+      if [ "$PS_SID_OK" -eq 1 ]; then
+        while [ "${EPOCHREALTIME//[!0-9]/}" -lt "$deadline" ] && sid_has_live_member "$cpid"; do
+          sleep 0.05
+        done
+      else
+        while [ "${EPOCHREALTIME//[!0-9]/}" -lt "$deadline" ] && kill -0 -- "-$cpid" 2>/dev/null; do
+          sleep 0.05
+        done
+      fi
+      kill -KILL -- "-$cpid" 2>/dev/null || true
+    else
+      kill -TERM "$cpid" 2>/dev/null || true
+      while [ "${EPOCHREALTIME//[!0-9]/}" -lt "$deadline" ] && kill -0 "$cpid" 2>/dev/null; do
+        sleep 0.05
+      done
+      kill -KILL "$cpid" 2>/dev/null || true
+    fi
+    wait "$cpid" 2>/dev/null || true
+  fi
+}
+
 cleanup() {
-  git worktree remove --force "$TMP/wt" >/dev/null 2>&1
-  git worktree prune >/dev/null 2>&1
+  local exit_rc=$?
+  defer_signal_traps
+  kill_child
+  git -C "$ROOT" worktree remove --force "$TMP/wt" >/dev/null 2>&1 || true
+  git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
   rm -rf "$TMP"
+  exit "$exit_rc"
 }
 # TERM/HUP/INT must clean too (an EXIT-only trap leaks the registered
 # worktree when timeout(1) or a driver kill sends TERM mid-run); the
 # explicit exit makes the EXIT trap fire.
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
+install_main_traps
+
+run_cmd_capture() {
+  local dir=$1 rel=$2 out_file=$3 cpid
+  RUN_RC=0
+  : > "$out_file"
+  defer_signal_traps
+  if [ "$HAVE_SETSID" -eq 1 ]; then
+    # Non-interactive bash runs `&` jobs in its own process group, so the
+    # subshell is not a group leader and `exec setsid` creates a new session
+    # in place: `$!` is both session leader and PGID (`-$!`).
+    ( cd "$dir" && exec setsid bash -- "$rel" ) </dev/null >"$out_file" 2>&1 &
+  else
+    ( cd "$dir" && exec bash -- "$rel" ) </dev/null >"$out_file" 2>&1 &
+  fi
+  CHILD_PID=$!
+  install_main_traps
+  if [ -n "$PENDING_SIG" ]; then
+    exit "$PENDING_SIG"
+  fi
+  cpid=$CHILD_PID
+  wait "$cpid"
+  RUN_RC=$?
+  CHILD_PID=""
+  if [ "$HAVE_SETSID" -eq 1 ]; then
+    kill -KILL -- "-$cpid" 2>/dev/null || true
+  fi
+}
 
 classify_base() {
   local rc=$1 out=$2 line matched=0
@@ -224,24 +341,40 @@ classify_base() {
 }
 
 run_at_base() {
-  local probe=$1 rel=$2
-  if ! git worktree add --detach --quiet "$TMP/wt" "$BASE" >/dev/null 2>&1; then
+  local probe=$1 rel=$2 wt_err wt_rc
+  wt_err=$(git -C "$ROOT" worktree add --detach --quiet "$TMP/wt" "$BASE" 2>&1)
+  wt_rc=$?
+  if [ "$wt_rc" -ne 0 ]; then
+    git -C "$ROOT" worktree remove --force "$TMP/wt" >/dev/null 2>&1 || true
+    git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
+    rm -rf "$TMP/wt"
+    BASE_RC=$wt_rc
+    BASE_VERDICT="INCONCLUSIVE"
+    if [ -n "$wt_err" ]; then
+      BASE_OUT="probe-red-check: worktree add at '$BASE' failed: $wt_err"
+    else
+      BASE_OUT="probe-red-check: worktree add at '$BASE' failed (rc $wt_rc)"
+    fi
     echo "probe-red-check: worktree add at '$BASE' failed" >&2
-    exit 2
+    return 1
   fi
   mkdir -p -- "$TMP/wt/$(dirname -- "$rel")"
   cp -- "$probe" "$TMP/wt/$rel"
-  BASE_OUT=$( (cd "$TMP/wt" && bash "$rel") 2>&1 )
-  BASE_RC=$?
-  git worktree remove --force "$TMP/wt" >/dev/null 2>&1
-  git worktree prune >/dev/null 2>&1
+  run_cmd_capture "$TMP/wt" "$rel" "$TMP/base.out"
+  BASE_RC=$RUN_RC
+  BASE_OUT=$(cat -- "$TMP/base.out")
+  git -C "$ROOT" worktree remove --force "$TMP/wt" >/dev/null 2>&1 || true
+  git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
   rm -rf "$TMP/wt"
   classify_base "$BASE_RC" "$BASE_OUT"
+  return 0
 }
 
 if [ "$BOTH_MODE" -eq 0 ]; then
   REL=${RELS[0]}
-  run_at_base "${PROBES[0]}" "$REL"
+  if ! run_at_base "${PROBES[0]}" "$REL"; then
+    exit 2
+  fi
   case "$BASE_VERDICT" in
     "RED")
       echo "RED: $REL fails at $BASE (rc $BASE_RC, $FAIL_LINES FAIL lines)"
@@ -274,7 +407,8 @@ if [ "$BOTH_MODE" -eq 0 ]; then
   esac
 fi
 
-HEAD_SHORT=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)
+HEAD_SHORT=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null) || HEAD_SHORT=""
+[ -n "$HEAD_SHORT" ] || HEAD_SHORT="(unborn)"
 DIRTY=""
 if [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then
   DIRTY=", dirty"
@@ -289,10 +423,11 @@ HAS_INCONCLUSIVE=0
 for i in "${!PROBES[@]}"; do
   PROBE=${PROBES[$i]}
   REL=${RELS[$i]}
-  run_at_base "$PROBE" "$REL"
+  run_at_base "$PROBE" "$REL" || true
 
-  HERE_OUT=$( (cd "$ROOT" && bash "$REL") 2>&1 )
-  HERE_RC=$?
+  run_cmd_capture "$ROOT" "$REL" "$TMP/here.out"
+  HERE_RC=$RUN_RC
+  HERE_OUT=$(cat -- "$TMP/here.out")
   if [ "$HERE_RC" -eq 0 ]; then
     HERE_VERDICT="PASS"
   else
