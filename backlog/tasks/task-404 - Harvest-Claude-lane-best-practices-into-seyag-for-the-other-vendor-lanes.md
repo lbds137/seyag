@@ -1,10 +1,10 @@
 ---
 id: TASK-404
 title: Harvest Claude-lane best practices into seyag for the other vendor lanes
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-12-11T03:12:00Z'
-updated_date: '2026-12-13T22:50:00Z'
+updated_date: '2026-12-14T22:58:00Z'
 due_date: '2026-12-13'
 labels: []
 dependencies: []
@@ -72,4 +72,6 @@ Evidence base (AC#3): the weekly fleet session-mining run of 2026-12-13 (window 
 | 16 | KEEP habits weaker on agy | NEW TASK-425 (role-normalised measurement, deferred to the next weekly run) |
 
 AC#2 stays open: it is met as TASK-420..425 ship generic mechanisms (knob, config list, adapter, components column).
+
+12-14 17:58 EST (fleet claim-stale): claim released, status To Do. The owning lane is stopped until its next scheduled restart; re-claim then.
 <!-- SECTION:NOTES:END -->
