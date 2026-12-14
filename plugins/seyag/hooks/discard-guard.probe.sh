@@ -89,9 +89,10 @@ echo taxmod >> "$WTAX/f"
 # R41/R42: a clean agent worktree with sparse checkout on; e/ is outside the
 # cone, so its tracked files are `S`-tagged by ls-files -v yet absent from disk
 "${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-sparse "$WT_SPARSE" >/dev/null 2>&1
-git -C "$WT_SPARSE" sparse-checkout set --cone d >/dev/null 2>&1
-{ git -C "$WT_SPARSE" ls-files -v | grep -q '^S e/' && [ ! -e "$WT_SPARSE/e" ] \
-  && [ -z "$(git -C "$WT_SPARSE" status --porcelain --untracked-files=all)" ]; } \
+"${GIT[@]}" -C "$WT_SPARSE" sparse-checkout set --cone d >/dev/null 2>&1
+sparse_ls=$("${GIT[@]}" -C "$WT_SPARSE" ls-files -v)
+{ grep -q '^S e/' <<<"$sparse_ls" && [ ! -e "$WT_SPARSE/e" ] \
+  && [ -z "$("${GIT[@]}" -C "$WT_SPARSE" status --porcelain --untracked-files=all)" ]; } \
   || { echo "FAIL [setup]: wt-sparse is not a clean sparse tree with an S-tagged absent e/"; exit 1; }
 # R36: a clean agent worktree whose only change is hidden by skip-worktree
 echo sk3base > "$WT_BLIND/sk3"
