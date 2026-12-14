@@ -176,7 +176,10 @@ def convert_records(steps, state):
 
 def converted_path(conversation_id, src_ino):
     """Return (out, state) paths for a conversation and source inode; creates
-    the base dir (mode 0700). Raises ValueError on an unsafe conversation id."""
+    the base dir (mode 0700). `conversation_id` is the adapter's resolved
+    session id (`conversationId`, else `SYG_SESSION_ID` /
+    `ANTIGRAVITY_CONVERSATION_ID`); it must match `[A-Za-z0-9_-]{1,128}`, else
+    ValueError is raised."""
     if not isinstance(conversation_id, str) or not _ID_RE.fullmatch(conversation_id):
         raise ValueError(f"unsafe conversation id: {conversation_id!r}")
     base = os.environ.get("SYG_AGY_TRANSCRIPT_DIR", "")
@@ -223,6 +226,9 @@ def convert_file(src, out, state_path):
     `<state_path>.lock` for the whole call."""
     with open(state_path + ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        # The lock is never written, so its mtime is its creation time; refresh
+        # it so _prune (run by other conversations) cannot unlink a live lock.
+        os.utime(lock.fileno())
         st_src = os.stat(src)
         state = _load_state(state_path)
         reuse = False
@@ -308,13 +314,13 @@ def convert_file(src, out, state_path):
 
 
 def _prune(base, current_name):
-    """Delete .jsonl/.state/.lock files older than 14 days, except the current
+    """Delete .jsonl/.state/.lock/.tmp files older than 14 days, except the current
     conversation's (everything sharing the current file's `<id>-` prefix)."""
     try:
         cur_id = current_name.rsplit("-", 1)[0] + "-"
         cutoff = time.time() - PRUNE_SECONDS
         for name in os.listdir(base):
-            if not name.endswith((".jsonl", ".state", ".lock")):
+            if not name.endswith((".jsonl", ".state", ".lock", ".tmp")):
                 continue
             if name.startswith(cur_id):
                 continue

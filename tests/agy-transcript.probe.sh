@@ -18,6 +18,7 @@ LIB="$LIB" TMP="$TMP" python3 -I - >"$OUT" 2>&1 <<'PYEOF'
 import json
 import os
 import sys
+import time
 
 lib = os.environ["LIB"]
 tmp = os.environ["TMP"]
@@ -322,6 +323,33 @@ for bad in ("../x", "", "a/b", "x" * 129):
     except ValueError:
         ok = True
     row(f"11. converted_path rejects id {bad[:12]!r}", ok)
+
+# 12. the flock file's mtime is refreshed on every convert (it is never written)
+base12 = os.path.join(tmp, "cache12")
+os.environ["SYG_AGY_TRANSCRIPT_DIR"] = base12
+src12 = os.path.join(tmp, "src12.jsonl")
+write_src(src12, [user(0, "go"), planner(1, content="done")])
+out12, state12 = at.converted_path("conv12", os.stat(src12).st_ino)
+lock12 = state12 + ".lock"
+at.convert_file(src12, out12, state12)
+old_t = time.time() - 30 * 24 * 3600
+os.utime(lock12, (old_t, old_t))
+at.convert_file(src12, out12, state12)
+row("12. convert refreshes the lock file mtime",
+    os.stat(lock12).st_mtime > time.time() - 3600, os.stat(lock12).st_mtime)
+
+# 13. prune removes stale .jsonl/.state/.lock/.tmp of other conversations
+stale = [os.path.join(base12, n) for n in
+         ("other-1.jsonl", "other-1.state", "other-1.lock", "other-1.state.tmp")]
+fresh = os.path.join(base12, "fresh-2.state.tmp")
+for p in stale + [fresh]:
+    open(p, "w").close()
+for p in stale:
+    os.utime(p, (old_t, old_t))
+at.convert_file(src12, out12, state12)
+row("13. prune removes old .jsonl/.state/.lock/.state.tmp",
+    not any(os.path.exists(p) for p in stale), [p for p in stale if os.path.exists(p)])
+row("13. prune keeps a recent .state.tmp", os.path.exists(fresh))
 
 sys.exit(failed)
 PYEOF

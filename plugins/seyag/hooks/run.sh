@@ -434,6 +434,10 @@ fi
 PAYLOAD=$(cat)
 
 if [ "$HARNESS" = agy ]; then
+  # Config files first: the adapter reads SYG_AGY_TRANSCRIPT_EVENTS from the
+  # environment, so a config-set value must already be exported. Later
+  # syg_cfg_load calls are no-ops (_SYG_CFG_LOADED).
+  syg_cfg_load
   syg_py_cache_setup
   if ! command -v python3 >/dev/null 2>&1 || [ ! -r "$DIR/lib/agy_adapter.py" ]; then
     echo "run.sh: agy adapter unavailable (missing python3 or lib/agy_adapter.py)" >&2
