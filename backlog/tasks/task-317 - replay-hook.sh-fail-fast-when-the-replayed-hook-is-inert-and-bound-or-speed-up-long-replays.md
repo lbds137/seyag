@@ -3,10 +3,10 @@ id: TASK-317
 title: >-
   replay-hook.sh: fail fast when the replayed hook is inert, and bound or speed
   up long replays
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-30T19:56:00Z'
-updated_date: '2026-12-13T23:42:00Z'
+updated_date: '2026-12-14T01:56:00Z'
 labels:
   - testing
   - hooks
@@ -31,4 +31,6 @@ ordinal: 317000
 - `--progress N` (default 100, 0 disables) emitting periodic stderr progress lines without touching stdout.
 
 Remaining to close: update the `CLAUDE.md` § Gate recipe (and `README.md` replay-hook description) to reflect inert fail-fast (`--allow-inert`) and `--max-calls` / `--progress`.
+
+2026-12-13: CLAUDE.md gate recipe and README replay-hook paragraph updated in PR #730 (a8ee0c52); CLAUDE.md kept to the --max-calls cap under its lines-check budget. Review lows carried to the next README touch.
 <!-- SECTION:NOTES:END -->
