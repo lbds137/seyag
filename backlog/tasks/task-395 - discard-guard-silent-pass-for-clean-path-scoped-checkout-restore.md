@@ -42,9 +42,9 @@ Disposition (unit t395u1): AC #1/#3/#6/#8 were already met at base by work that 
 - [x] #1 A path-scoped `git checkout <ref> -- <paths>` / `git restore --source ... -- <paths>` passes silently when every named path is clean against HEAD and the index (no staged, unstaged or untracked change)
 - [x] #2 Any dirty, staged or untracked named path still gates, with the gate shape per the decided design (ask, or block naming the safe route)
 - [x] #3 A directory pathspec containing one dirty file still gates
-- [x] #4 Branch-moving forms keep the ask
+- [ ] #4 Branch-moving forms keep the ask
 - [x] #5 The ask-to-block audit exists: every ask-shaped guard listed with could-switch-to-block or must-stay-ask and the reason
 - [x] #6 Probes pin each behavior, red-first
-- [x] #7 PR body generic (no private names, paths or machine-only tools)
+- [ ] #7 PR body generic (no private names, paths or machine-only tools)
 - [x] #8 the step-0 allowance matches the delegation skill's shipped step-0 block — the `git reset --hard "$REQ"` form inside the `&&` chain — and the probe's positive controls include that exact skill-text command passing silently; the guard's doc comment and the skill text stay in lockstep (one names the other's shape)
 <!-- AC:END -->
