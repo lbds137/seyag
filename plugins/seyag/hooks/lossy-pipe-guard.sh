@@ -95,8 +95,11 @@
 #      gate tokens; UNSET or SET-BUT-EMPTY adds none, so a machine lists its
 #      own launchers there). `<gate> && echo ok; <launch>` and `<gate> || true;
 #      <launch>` block: the verdict guards only the list. Exempt: a `||` in
-#      the list followed by `exit`/`return` (`<gate> || exit 1; <launch>`),
-#      or a launch right after a `&&` inside the list (`<gate> && <launch>`;
+#      the list followed by `exit`/`return` (`<gate> || exit 1; <launch>`)
+#      or by a `{ ...; exit 1; }` group holding one (a `( ... )` subshell
+#      does not count: its exit leaves the outer shell running; groups are
+#      read one level deep), or a launch right after a `&&` inside the list
+#      (`<gate> && <launch>`;
 #      a launch after `||` runs on a STOP and blocks; a launch AFTER the
 #      list is still checked); a status read between the gate and the launch:
 #      `rc=$?`, or `$?` inside `[ ]`, `[[ ]]`, `test` or `(( ))`
@@ -107,13 +110,12 @@
 #      unpiped, or piped with `set -o pipefail` too (set text read as for
 #      pipefail above, same gap). A segment's leading `!` and `if`/`elif`/
 #      `while`/`until`/`then`/`do` are stripped before it is read, so a
-#      launch in a loop body counts and `if [ $? -ne 0 ]` is a test.
+#      launch in a loop body counts and `if [ $? -ne 0 ]` is a test; so
+#      is a gate in such a body. A quoted `"$?"` is unquoted first.
 #      Known gaps: a launch inside a substitution; textual errexit/pipefail
 #      (a later `set +e` is not followed); a launch word not listed; a later
 #      re-run of the gate (`gate; gate && launch`) still blocks (over-block);
-#      a quoted `"$?"` collapses to the quote placeholder, so
-#      `[ "$?" -eq 0 ]` reads as no status read (an over-block: write it
-#      unquoted); a capture with no later test of it (`rc=$?; <launch>`)
+#      a capture with no later test of it (`rc=$?; <launch>`)
 #      counts as honouring; a gate or launch behind `sudo`/`env`/`time`
 #      is not recognised; a heredoc-fed gate followed by a newline launch
 #      has no segment boundary (the heredoc rejoin glues them).
@@ -528,6 +530,9 @@ cmd, _span_interiors = _blank_spans(cmd)
 # argument pairing with one in a later argument, erasing the real pipe
 # between them). Rationale, the measured repros, and the unterminated-quote
 # failure direction all live in hooks/lib/shell_quotes.py.
+# A quoted `"$?"` is a status read the quote strip would erase to the
+# placeholder; unquote that one token first (gate-discard reads it).
+cmd = re.sub(r'"(\$\?|\$\{\?\})"', r"\1", cmd)
 scanned = strip_quoted(cmd)
 if scanned is not None:
     cmd = scanned
@@ -1006,6 +1011,27 @@ def _block_body(segment):
     return segment[BLOCK_LEAD.match(segment).end() :]
 
 
+BRACE_OPEN = re.compile(r"^\s*\{(?=\s)")
+
+
+def _group_exits(segs, start):
+    """True when segs[start] opens a bare `{ ...; }` group holding an exit or
+    return. A `( ... )` subshell never counts: its exit leaves the outer shell
+    running. One level only: the walk ends at the first closing brace."""
+    if not BRACE_OPEN.match(segs[start][0]):
+        return False
+    for idx in range(start, len(segs)):
+        text = segs[idx][0]
+        if idx == start:
+            text = BRACE_OPEN.sub("", text, count=1)
+        if EXIT_LEAD.match(_block_body(text)):
+            return True
+        # A group's `}` starts its own statement; `${x}` is not a closer.
+        if BARE_CLOSE_BRACE.match(text):
+            return False
+    return False
+
+
 def _reads_status(segment, piped):
     """True when segment captures or tests the gate's status. After a piped
     gate `$?` is the last stage's status, so only PIPESTATUS counts."""
@@ -1064,7 +1090,8 @@ def gate_discard_block(text):
             lead = lead[1:]
         if COND_LEAD.match(lead):
             continue
-        piped = _gate_stage_piped(segment)
+        # A gate in a `then`/`do` body is read like any other statement.
+        piped = _gate_stage_piped(_block_body(segment))
         if piped is None:
             continue
         # The last statement of a bare group whose closer feeds `&&`/`||` is
@@ -1092,7 +1119,9 @@ def gate_discard_block(text):
                 if not is_launch and _reads_status(body, piped):
                     honoured = True
                     break
-            if segs[k][1] == "||" and EXIT_LEAD.match(segs[k + 1][0]):
+            if segs[k][1] == "||" and (
+                EXIT_LEAD.match(segs[k + 1][0]) or _group_exits(segs, k + 1)
+            ):
                 honoured = True
                 break
         if honoured:
