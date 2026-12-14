@@ -1,0 +1,29 @@
+---
+id: TASK-444
+title: >-
+  price-table --apply silently drops existing modelPricing overrides missing
+  from the candidate
+status: To Do
+assignee: []
+created_date: '2026-12-14T21:06:00Z'
+labels:
+  - bin
+  - price-table
+dependencies: []
+priority: medium
+type: bug
+ordinal: 444000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+`merged_content()` (`plugins/seyag/bin/price-table:293`) does `merged.update(candidate())`, which replaces the managed file's whole top-level `modelPricing` object. Any override row in the installed file that the current candidate lacks is removed without a word. After TASK-407 this matters in practice: a run of `--apply` without `PRICE_TABLE_LOCAL_TAGS` set drops every local-model row that an earlier run installed. The same goes for a hand-added row.
+
+The fix shape is open. Options: print the keys being removed (stderr, plus a count beside the tmpfile path) and require a flag to drop them; or merge at the overrides level so that only table keys are replaced. Either way, a probe pins that an existing non-table override either survives or is reported.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 --apply/--merge never drops an installed override row silently: a probe row covers an installed key absent from the candidate
+<!-- AC:END -->
