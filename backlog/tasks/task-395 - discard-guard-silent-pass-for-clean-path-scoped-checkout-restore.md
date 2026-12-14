@@ -1,11 +1,11 @@
 ---
 id: TASK-395
 title: 'discard guard: silent pass for clean path-scoped checkout/restore; ask-to-block audit across guards'
-status: In Progress
+status: Done
 assignee:
   - seyag
 created_date: '2026-12-10T00:00:00Z'
-updated_date: '2026-12-13T05:48:25Z'
+updated_date: '2026-12-14T08:08:00Z'
 labels:
   - discard-guard
 dependencies: []
@@ -45,6 +45,10 @@ Disposition (unit t395u1): AC #1/#3/#6/#8 were already met at base by work that 
 - [ ] #4 Branch-moving forms keep the ask
 - [x] #5 The ask-to-block audit exists: every ask-shaped guard listed with could-switch-to-block or must-stay-ask and the reason
 - [x] #6 Probes pin each behavior, red-first
-- [ ] #7 PR body generic (no private names, paths or machine-only tools)
+- [x] #7 PR body generic (no private names, paths or machine-only tools)
 - [x] #8 the step-0 allowance matches the delegation skill's shipped step-0 block — the `git reset --hard "$REQ"` form inside the `&&` chain — and the probe's positive controls include that exact skill-text command passing silently; the guard's doc comment and the skill text stay in lockstep (one names the other's shape)
 <!-- AC:END -->
+
+## Final Summary
+
+Merged in PR #743 (e7d7e36c; claude-review PASS on 1b10155a). AC #4 stays unchecked: obsolete by design per the owner's 12-14 ruling (a plain branch checkout is a silent pass, not an ask; the forced form `checkout -f <branch>` still asks; recorded in docs/ask-to-block-audit.md). AC #7: the #743 body was checked for private names, paths and machine-only tools; none. The #743 PASS review's low (2), deny vs ask for unobservable blind tags, is TASK-434; lows (1), (3)-(5) are carried to the next discard-guard PR.
