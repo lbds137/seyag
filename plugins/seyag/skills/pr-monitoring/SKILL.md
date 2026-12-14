@@ -187,6 +187,8 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
   --jq '.jobs[] | "\(.conclusion // "-") steps=\(.steps | length) \(.name)"'
 ```
 
+**A PR BLOCKED on required checks that are green at its head SHA may be seeing dispatched runs.** Check runs from a `workflow_dispatch` run were absent from the commit's `statusCheckRollup` on every dispatched commit checked, while push and `pull_request` runs at the same SHAs were present. So they do not satisfy required checks, even though the REST check-runs list shows them as successful. This bites a post-merge run that is dispatched because a `GITHUB_TOKEN` merge starts no push run. Compare the rollup's `checkSuite.workflowRun.event` values with the REST list. The fix is a `pull_request` (or push) run of the required jobs for PRs into the protected branch, never a hand-made trigger push per release.
+
 ## Merge mechanics
 
 - **The head branch must be checked out NOWHERE before merging.**
