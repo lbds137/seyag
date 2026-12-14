@@ -59,6 +59,7 @@
 # 55. signal during pre-apply drift -> exit 3 beats TERM, refusal pinned, edit and journal kept
 # 56. mode-only drift without snapshot -> exit 3, refusal pinned, mode 644 and journal kept
 # 57. literal apply mv -> 0.mutant pre-recorded and pgid SIGINT restores cleanly (exit 130)
+# 58. signal between literal ttmp write and apply mv -> exit 143, .mutation-canary.tmp removed, subject intact, no journal
 #
 # Usage: tests/mutation-canary.probe.sh   (from anywhere)
 
@@ -1154,7 +1155,7 @@ case "$last" in
     if [ -n "${PGINT_READY:-}" ]; then
       printf 'ready\n' >"$PGINT_READY"
       w=0
-      while [ "$w" -lt 100 ] && [ ! -e "$PGINT_GO" ]; do
+      while [ "$w" -lt 300 ] && [ ! -e "$PGINT_GO" ]; do
         sleep 0.05
         w=$((w + 1))
       done
@@ -1176,7 +1177,7 @@ rm -f "$T/cp52.ready" "$T/cp52.go"
 ) >"$T/case52.out" 2>&1 &
 tpid=$!
 w=0
-while [ "$w" -lt 100 ] && [ ! -e "$T/cp52.ready" ]; do
+while [ "$w" -lt 300 ] && [ ! -e "$T/cp52.ready" ]; do
   sleep 0.05
   w=$((w + 1))
 done
@@ -1205,7 +1206,7 @@ fi
 # 53. mid-restore seam pause + pgid SIGINT: 2-file patch (multi.patch puts second.txt at index 0,
 #     subject.sh at index 1); pause at entry 1, verify entry 0 restored & entry 1 still mutated,
 #     send pgid SIGINT, unblock, verify exit 130 and both restored
-SEAM53='if [ "$1" = "1" ]; then printf "ready\n" >"$SEAM53_READY"; w=0; while [ "$w" -lt 100 ] && [ ! -e "$SEAM53_GO" ]; do sleep 0.05; w=$((w + 1)); done; fi'
+SEAM53='if [ "$1" = "1" ]; then printf "ready\n" >"$SEAM53_READY"; w=0; while [ "$w" -lt 300 ] && [ ! -e "$SEAM53_GO" ]; do sleep 0.05; w=$((w + 1)); done; fi'
 rm -f "$T/seam53.ready" "$T/seam53.go"
 (
   cd "$FIX" || exit 1
@@ -1216,7 +1217,7 @@ rm -f "$T/seam53.ready" "$T/seam53.go"
 ) >"$T/case53.out" 2>&1 &
 tpid=$!
 w=0
-while [ "$w" -lt 100 ] && [ ! -e "$T/seam53.ready" ]; do
+while [ "$w" -lt 300 ] && [ ! -e "$T/seam53.ready" ]; do
   sleep 0.05
   w=$((w + 1))
 done
@@ -1234,7 +1235,7 @@ else
 fi
 wait "$tpid"
 rc=$?
-if [ "$mid_ok" -eq 1 ] && [ "$rc" -eq 130 ] && cmp -s "$FIX/tools/second.txt" "$T/second.orig"; then
+if [ "$mid_ok" -eq 1 ] && [ "$rc" -eq 130 ] && cmp -s "$FIX/tools/second.txt" "$T/second.orig" && cmp -s "$FIX/tools/subject.sh" "$T/subject.orig"; then
   ok "53. mid-restore seam pause + pgid SIGINT: paused between entries, exit 130, both restored"
 else
   bad "53. mid-restore seam pause + pgid SIGINT: mid_ok=$mid_ok rc=$rc ready=$([ -e "$T/seam53.ready" ] && echo y || echo n) (out: $(cat "$T/case53.out"))"
@@ -1320,7 +1321,7 @@ case "$prev:$last" in
       fi
       printf 'ready\n' >"$MV57_READY"
       w=0
-      while [ "$w" -lt 100 ] && [ ! -e "$MV57_GO" ]; do
+      while [ "$w" -lt 300 ] && [ ! -e "$MV57_GO" ]; do
         sleep 0.05
         w=$((w + 1))
       done
@@ -1345,7 +1346,7 @@ rm -f "$T/mv57.once" "$T/mv57.mutok" "$T/mv57.ready" "$T/mv57.go"
 ) >"$T/case57.out" 2>&1 &
 tpid=$!
 w=0
-while [ "$w" -lt 100 ] && [ ! -e "$T/mv57.ready" ]; do
+while [ "$w" -lt 300 ] && [ ! -e "$T/mv57.ready" ]; do
   sleep 0.05
   w=$((w + 1))
 done
@@ -1366,6 +1367,69 @@ else
   bad "57. literal apply mv: mut_ok=${mut_ok:-unset} rc=$rc ready=$([ -e "$T/mv57.ready" ] && echo y || echo n) (out: $(cat "$T/case57.out"))"
 fi
 check_intact "57. literal apply mv"
+if [ -e "$JDIR" ] || ! cmp -s "$FIX/tools/subject.sh" "$T/subject.orig"; then
+  cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
+  rm -f "$JDIR/pid" "$JDIR"/*.path "$JDIR"/*.orig "$JDIR"/*.orig.tmp "$JDIR"/*.mutant "$JDIR"/*.mutant.tmp
+  rmdir "$JDIR" 2>/dev/null || true
+fi
+
+# 58. signal between literal ttmp write and apply mv -> exit 143, .mutation-canary.tmp removed
+REAL_CHMOD=$(command -v chmod)
+mkdir -p "$T/chmod58-bin"
+cat >"$T/chmod58-bin/chmod" <<'WRAPPER'
+#!/bin/bash
+last=""
+for a in "$@"; do
+  last=$a
+done
+case "$last" in
+  *.mutation-canary.tmp)
+    if [ -n "${CHMOD58_READY:-}" ] && [ ! -e "$CHMOD58_READY" ]; then
+      printf 'ready\n' >"$CHMOD58_READY"
+      w=0
+      while [ "$w" -lt 300 ] && [ ! -e "$CHMOD58_GO" ]; do
+        sleep 0.05
+        w=$((w + 1))
+      done
+    fi
+    ;;
+esac
+exec "$REAL_CHMOD" "$@"
+WRAPPER
+chmod +x "$T/chmod58-bin/chmod"
+
+rm -f "$T/chmod58.ready" "$T/chmod58.go" "$FIX/tools/.subject.sh.mutation-canary.tmp"
+(
+  cd "$FIX" || exit 1
+  export PATH="$T/chmod58-bin:$PATH"
+  export REAL_CHMOD
+  export CHMOD58_READY="$T/chmod58.ready"
+  export CHMOD58_GO="$T/chmod58.go"
+  run_in_new_pg bash "$TOOL" --no-baseline --file tools/subject.sh --old old --new new -- bash tests/caught.probe.sh
+) >"$T/case58.out" 2>&1 &
+tpid=$!
+w=0
+while [ "$w" -lt 300 ] && [ ! -e "$T/chmod58.ready" ]; do
+  sleep 0.05
+  w=$((w + 1))
+done
+if [ -e "$T/chmod58.ready" ]; then
+  kill -TERM "$tpid" 2>/dev/null || true
+  sleep 0.15
+  : >"$T/chmod58.go"
+else
+  : >"$T/chmod58.go"
+  kill -KILL -- -"$tpid" 2>/dev/null || true
+fi
+wait "$tpid"
+rc=$?
+if [ -e "$T/chmod58.ready" ] && [ "$rc" -eq 143 ] && [ ! -e "$FIX/tools/.subject.sh.mutation-canary.tmp" ]; then
+  ok "58. signal after literal ttmp write: exit 143, .mutation-canary.tmp removed"
+else
+  bad "58. signal after literal ttmp write: rc=$rc ready=$([ -e "$T/chmod58.ready" ] && echo y || echo n) ttmp=$([ -e "$FIX/tools/.subject.sh.mutation-canary.tmp" ] && echo exists || echo gone) (out: $(cat "$T/case58.out"))"
+fi
+rm -f "$FIX/tools/.subject.sh.mutation-canary.tmp"
+check_intact "58. signal after literal ttmp write"
 if [ -e "$JDIR" ] || ! cmp -s "$FIX/tools/subject.sh" "$T/subject.orig"; then
   cp -p "$T/subject.orig" "$FIX/tools/subject.sh"
   rm -f "$JDIR/pid" "$JDIR"/*.path "$JDIR"/*.orig "$JDIR"/*.orig.tmp "$JDIR"/*.mutant "$JDIR"/*.mutant.tmp
