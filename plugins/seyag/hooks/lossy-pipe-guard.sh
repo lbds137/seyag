@@ -96,12 +96,15 @@
 #      own launchers there). `<gate> && echo ok; <launch>` and `<gate> || true;
 #      <launch>` block: the verdict guards only the list. Exempt: a `||` in
 #      the list followed by `exit`/`return` (`<gate> || exit 1; <launch>`),
-#      or the launch inside the list (`<gate> && <launch>`); a `$?` or
-#      PIPESTATUS read between the gate and the launch
-#      (`<gate>; rc=$?; [ $rc -eq 0 ] && <launch>`); a `then`/
-#      `do` body between them; `set -e` (`-o errexit`) before an unpiped gate;
-#      `set -e` AND `set -o pipefail` before a piped one (set text read as
-#      for pipefail above, same gap).
+#      or the launch right after a `&&` inside the list (`<gate> && <launch>`;
+#      a launch after `||` runs on a STOP and blocks); a status read between
+#      the gate and the launch: `rc=$?`, or `$?` inside `[ ]`, `[[ ]]`,
+#      `test` or `(( ))` (`<gate>; rc=$?; [ $rc -eq 0 ] && <launch>`), while
+#      `echo $?` only prints it; after a PIPED gate `$?` is the filter's, so
+#      only PIPESTATUS counts; a `then`/`do` body between them; `set -e`
+#      (`-o errexit`) before a gate that is the WHOLE list (errexit does not
+#      fire inside `&&`/`||`), unpiped, or piped with `set -o pipefail` too
+#      (set text read as for pipefail above, same gap).
 #      Known gaps: a launch inside a substitution; textual errexit/pipefail
 #      (a later `set +e` is not followed); a launch word not listed; a later
 #      re-run of the gate (`gate; gate && launch`) still blocks (over-block);
@@ -975,11 +978,27 @@ GATE_FIRST_WORD_PREFIX = re.compile(r"^\s*(?:!\s*)?(?:[{(]\s*)*(?:[A-Za-z_]\w*=\
 ERREXIT_SET = re.compile(
     r"(?<![-\w])set(?:\s+[^\s;&|]+)*?\s+(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit)(?![-\w])"
 )
-# A read of the gate's status: `$?`, `${?}`, PIPESTATUS.
-STATUS_READ = re.compile(r"\$\?|\$\{\?\}|PIPESTATUS")
-# A segment led by `then`/`do`: the body of a guarded block.
+# A read that captures or tests the gate's status: an assignment (`rc=$?`),
+# or `$?` inside `[ ]`, `[[ ]]`, `test` or `(( ))`. `echo $?` only prints it.
+STATUS_CAPTURE = re.compile(
+    r"^\s*(?:(?:(?:local|declare|typeset|export|readonly)\s+(?:-\w+\s+)*)?"
+    r"[A-Za-z_]\w*=\$(?:\?|\{\?\})"
+    r"|!?\s*(?:\[\[?|test(?![-\w])|\(\()[^;&|]*\$(?:\?|\{\?\}))"
+)
+# PIPESTATUS is the only status read that sees a piped gate's own exit code.
+STATUS_PIPESTATUS = re.compile(r"PIPESTATUS")
+# A segment led by `exit` or `return`: what a `|| exit 1` guard runs.
 EXIT_LEAD = re.compile(r"^\s*(?:exit|return)(?![-\w])")
+# A segment led by `then`/`do`: the body of a guarded block.
 BODY_LEAD = re.compile(r"(?i)^\s*(?:then|do)(?![-\w])")
+
+
+def _reads_status(segment, piped):
+    """True when segment captures or tests the gate's status. After a piped
+    gate `$?` is the last stage's status, so only PIPESTATUS counts."""
+    if STATUS_PIPESTATUS.search(segment):
+        return True
+    return not piped and STATUS_CAPTURE.match(segment) is not None
 
 
 def _launch_start(segment):
@@ -1039,14 +1058,20 @@ def gate_discard_block(text):
         # rule 5's consumed case, not a discard.
         if end + 1 < len(segs) and BARE_CLOSE_BRACE.match(segs[end + 1][0]) and segs[end + 1][1] in ("&&", "||"):
             continue
-        if ERREXIT_SET.search(prior) and (not piped or PIPEFAIL_SET.search(prior)):
+        # errexit does not fire on a failure inside an and-or list (bar its
+        # last command), so it covers only a gate that is the whole list.
+        if end == i and ERREXIT_SET.search(prior) and (not piped or PIPEFAIL_SET.search(prior)):
             continue
         # The list honours the verdict when a `||` is followed by `exit` or
-        # `return`, or when the launch (or a status read) sits inside it.
+        # `return`, or when a launch right after a `&&` (or a status read)
+        # sits inside it; a launch after `||` runs exactly on a STOP.
         honoured = False
         for k in range(i, end + 1):
             if k > i:
-                if _launch_start(segs[k][0]) is not None or STATUS_READ.search(segs[k][0]):
+                is_launch = _launch_start(segs[k][0]) is not None
+                if is_launch and segs[k - 1][1] == "||":
+                    return True
+                if is_launch or _reads_status(segs[k][0], piped):
                     honoured = True
                     break
             if segs[k][1] == "||" and EXIT_LEAD.match(segs[k + 1][0]):
@@ -1060,10 +1085,10 @@ def gate_discard_block(text):
                 break
             start = _launch_start(later)
             if start is not None:
-                if not STATUS_READ.search(later[:start]):
+                if not _reads_status(later[:start], piped):
                     return True
                 break
-            if STATUS_READ.search(later):
+            if _reads_status(later, piped):
                 break
     return False
 
