@@ -20,7 +20,7 @@
 #   2  INCONCLUSIVE, TIMEOUT, BASELINE RED, usage error, or pre-run refusal
 #   3  restore problem (a concurrent edit was preserved during the run, or a restore
 #      refusal or verification failed; journal kept under $(git rev-parse --git-dir)/mutation-canary)
-#   130/143/129  interrupted by INT/TERM/HUP (the restore still runs; exit 3 wins if it fails)
+#   130/143/129  interrupted by INT/TERM/HUP (the restore still runs unless already skipped; exit 3 wins on a restore problem)
 #
 # CMD runs with stdin from /dev/null in its own session (setsid); at exit or on
 # a signal its whole process group gets TERM and then KILL (procps ps --sid
@@ -256,12 +256,32 @@ finish_exit() {
   fi
 }
 
+# Run a restore-path child command with INT/TERM/HUP ignored so a terminal
+# signal delivered to the tool's process group (e.g. Ctrl-C) cannot kill cp,
+# mv, cmp, stat, touch, rm, or rmdir mid-restore while the parent shell keeps
+# its defer_signal_traps handlers and records PENDING_SIG.
+restore_run() {
+  ( trap '' INT TERM HUP; exec "$@" )
+}
+
 touch_restored() {
   local tpath=$1
-  if ! touch -- "$tpath" 2>/dev/null; then
+  if ! restore_run touch -- "$tpath" 2>/dev/null; then
     echo "mutation-canary: failed to set a fresh mtime on $tpath after restore; mtime-keyed build caches may serve stale mutant output" >&2
     RESTORE_RC=3
   fi
+}
+
+refuse_changed() {
+  local tpath=$1 orig=$2
+  echo "mutation-canary: $tpath changed during the run; not restored; original kept at $orig; mutation-canary --restore --force overwrites it" >&2
+  RESTORE_RC=3
+}
+
+refuse_no_mutant() {
+  local tpath=$1 orig=$2
+  echo "mutation-canary: $tpath differs from the original (content or mode) and the run left no mutant snapshot, so later edits cannot be told apart; not restored; original kept at $orig; mutation-canary --restore --force overwrites it" >&2
+  RESTORE_RC=3
 }
 
 restore_targets() {
@@ -278,9 +298,18 @@ restore_targets() {
       i=$((i + 1))
       continue
     fi
-    t_mode=$(stat -c %a -- "$tpath" 2>/dev/null || true)
-    o_mode=$(stat -c %a -- "$orig" 2>/dev/null || true)
-    if cmp -s -- "$tpath" "$orig" && [ -n "$t_mode" ] && [ "$t_mode" = "$o_mode" ]; then
+    # Test seam (SYG_MUTATION_CANARY_RESTORE_SEAM_CMD, internal knob): runs at
+    # the start of each journal entry in restore_targets (after defer_signal_traps,
+    # with entry index as $1 and target path as $2) under restore_run so tests can
+    # pause deterministically between journal steps and deliver a signal
+    # mid-restore without killing the seam itself. stdout is discarded; nonzero
+    # exit is ignored.
+    if [ -n "${SYG_MUTATION_CANARY_RESTORE_SEAM_CMD:-}" ]; then
+      restore_run bash -c "$SYG_MUTATION_CANARY_RESTORE_SEAM_CMD" _ "$i" "$tpath" >/dev/null || true
+    fi
+    t_mode=$(restore_run stat -c %a -- "$tpath" 2>/dev/null || true)
+    o_mode=$(restore_run stat -c %a -- "$orig" 2>/dev/null || true)
+    if restore_run cmp -s -- "$tpath" "$orig" && [ -n "$t_mode" ] && [ "$t_mode" = "$o_mode" ]; then
       # Matching bytes can still carry a stale mtime: a prior restore attempt may
       # have landed its mv without its touch, or CMD may have restored the file
       # itself with a timestamp-preserving copy after building mutant output.
@@ -295,15 +324,14 @@ restore_targets() {
         # instead of bumping it to now. The swallowed touch error is deliberate:
         # this is a best-effort mtime restore and a failed touch leaves the file
         # usable.
-        touch -r "$orig" -- "$tpath" 2>/dev/null || true
+        restore_run touch -r "$orig" -- "$tpath" 2>/dev/null || true
       fi
       i=$((i + 1))
       continue
     fi
     if [ "$rmode" = "live" ]; then
-      if [ -f "$mutant" ] && ! cmp -s -- "$tpath" "$mutant"; then
-        echo "mutation-canary: $tpath changed during the run; not restored; original kept at $orig; mutation-canary --restore --force overwrites it" >&2
-        RESTORE_RC=3
+      if [ -f "$mutant" ] && ! restore_run cmp -s -- "$tpath" "$mutant"; then
+        refuse_changed "$tpath" "$orig"
         i=$((i + 1))
         continue
       elif [ ! -f "$mutant" ]; then
@@ -312,37 +340,34 @@ restore_targets() {
         # the backup-to-apply window (preserving it is TASK-138's whole point)
         # or an unattributable partial mutation. The byte-identical fast path
         # above guarantees this branch only sees content-or-mode drift.
-        echo "mutation-canary: $tpath differs from the original (content or mode) and the run left no mutant snapshot, so later edits cannot be told apart; not restored; original kept at $orig; mutation-canary --restore --force overwrites it" >&2
-        RESTORE_RC=3
+        refuse_no_mutant "$tpath" "$orig"
         i=$((i + 1))
         continue
       fi
     elif [ "$FORCE" -eq 0 ]; then
       if [ ! -f "$mutant" ]; then
-        echo "mutation-canary: $tpath differs from the original (content or mode) and the run left no mutant snapshot, so later edits cannot be told apart; not restored; original kept at $orig; mutation-canary --restore --force overwrites it" >&2
-        RESTORE_RC=3
+        refuse_no_mutant "$tpath" "$orig"
         i=$((i + 1))
         continue
-      elif ! cmp -s -- "$tpath" "$orig" && ! cmp -s -- "$tpath" "$mutant"; then
-        echo "mutation-canary: $tpath changed during the run; not restored; original kept at $orig; mutation-canary --restore --force overwrites it" >&2
-        RESTORE_RC=3
+      elif ! restore_run cmp -s -- "$tpath" "$orig" && ! restore_run cmp -s -- "$tpath" "$mutant"; then
+        refuse_changed "$tpath" "$orig"
         i=$((i + 1))
         continue
       fi
     fi
-    tdir=$(dirname -- "$tpath")
-    tbase=$(basename -- "$tpath")
+    tdir=$(restore_run dirname -- "$tpath")
+    tbase=$(restore_run basename -- "$tpath")
     ttmp="$tdir/.$tbase.mutation-canary.tmp"
-    if ! cp -p -- "$orig" "$ttmp" 2>/dev/null || ! mv -f -- "$ttmp" "$tpath" 2>/dev/null; then
-      rm -f -- "$ttmp" 2>/dev/null || true
+    if ! restore_run cp -p -- "$orig" "$ttmp" 2>/dev/null || ! restore_run mv -f -- "$ttmp" "$tpath" 2>/dev/null; then
+      restore_run rm -f -- "$ttmp" 2>/dev/null || true
       echo "mutation-canary: restore of $tpath is not byte-identical; original kept at $orig" >&2
       RESTORE_RC=3
       i=$((i + 1))
       continue
     fi
-    t_mode=$(stat -c %a -- "$tpath" 2>/dev/null || true)
-    o_mode=$(stat -c %a -- "$orig" 2>/dev/null || true)
-    if cmp -s -- "$tpath" "$orig" && [ -n "$t_mode" ] && [ "$t_mode" = "$o_mode" ]; then
+    t_mode=$(restore_run stat -c %a -- "$tpath" 2>/dev/null || true)
+    o_mode=$(restore_run stat -c %a -- "$orig" 2>/dev/null || true)
+    if restore_run cmp -s -- "$tpath" "$orig" && [ -n "$t_mode" ] && [ "$t_mode" = "$o_mode" ]; then
       echo "restore: byte-identical $tpath"
       # cp -p carries the pre-run mtime onto the restored file; touch it so
       # mtime-keyed incremental builds (make, tsc -b) rebuild instead of serving
@@ -356,8 +381,8 @@ restore_targets() {
     i=$((i + 1))
   done
   if [ "$RESTORE_RC" -eq 0 ]; then
-    rm -f -- "$JOURNAL_DIR/pid" "$JOURNAL_DIR"/*.path "$JOURNAL_DIR"/*.orig "$JOURNAL_DIR"/*.orig.tmp "$JOURNAL_DIR"/*.mutant "$JOURNAL_DIR"/*.mutant.tmp 2>/dev/null || true
-    if ! rmdir "$JOURNAL_DIR" 2>/dev/null; then
+    restore_run rm -f -- "$JOURNAL_DIR/pid" "$JOURNAL_DIR"/*.path "$JOURNAL_DIR"/*.orig "$JOURNAL_DIR"/*.orig.tmp "$JOURNAL_DIR"/*.mutant "$JOURNAL_DIR"/*.mutant.tmp 2>/dev/null || true
+    if ! restore_run rmdir "$JOURNAL_DIR" 2>/dev/null; then
       echo "mutation-canary: failed to remove journal at $JOURNAL_DIR" >&2
       RESTORE_RC=3
     fi
@@ -608,7 +633,7 @@ cleanup() {
   if [ "$JOURNAL_ACTIVE" -eq 1 ] && [ "$RESTORED" -eq 0 ] && [ "$KEEP_ON_EXIT" -eq 0 ]; then
     restore_targets live
   fi
-  rm -f -- "$BASE_OUT" "$MUT_OUT" "$BASE_LABELS" "$MUT_LABELS" "$NEW_LABELS" 2>/dev/null || true
+  restore_run rm -f -- "$BASE_OUT" "$MUT_OUT" "$BASE_LABELS" "$MUT_LABELS" "$NEW_LABELS" 2>/dev/null || true
   # The first signal wins: a trap's own exit 130/143/129 beats one deferred later.
   [ "$exit_rc" -ge 129 ] && [ "$exit_rc" -le 159 ] && PENDING_SIG=$exit_rc
   finish_exit "$exit_rc"
@@ -623,10 +648,10 @@ run_probe() {
   RUN_TIMED_OUT=0
   local t_start t_end elapsed_ms
   t_start=$(date +%s%N)
-  # A non-interactive shell runs `&` jobs in its own process group, so the
-  # child is not a group leader and `setsid` exec's in place: `$!` is the new
-  # session leader and `-$!` its group. If that ever changes (job control on),
-  # the group kill misses the probe.
+  # A non-interactive shell runs `&` jobs in the parent shell's process group
+  # (not their own), so the child is not a group leader and `setsid` exec's in
+  # place: `$!` is the new session leader and `-$!` its group. If that ever
+  # changes (job control on), the group kill misses the probe.
   defer_signal_traps
   if [ "$TIMEOUT_SECS" -gt 0 ]; then
     setsid timeout -k 10 "$TIMEOUT_SECS" "${CMD_ARGS[@]}" </dev/null >"$out_file" 2>&1 &
@@ -754,6 +779,7 @@ with open(ttmp, "wb") as f:
     if ! cmp -s -- "$tpath" "$JOURNAL_DIR/0.orig"; then
       echo "mutation-canary: $tpath changed after its backup; not restored; original kept at $JOURNAL_DIR/0.orig; mutation-canary --restore --force overwrites it" >&2
       KEEP_ON_EXIT=1
+      RESTORE_RC=3
       exit 3
     fi
     exit 2
@@ -762,19 +788,42 @@ with open(ttmp, "wb") as f:
     die "failed to write mutated file"
   fi
   chmod --reference="$tpath" -- "$ttmp" || { rm -f -- "$ttmp"; die "chmod failed on temp file"; }
-  mv -f -- "$ttmp" "$tpath" || { rm -f -- "$ttmp"; die "mv failed on $tpath"; }
-else
-  git -C "$ROOT" apply "$PATCH_ABS" || die "git apply failed for $PATCH_ARG"
-fi
-
-idx=0
-for tpath in "${TARGETS[@]}"; do
-  if ! cp -p -- "$tpath" "$JOURNAL_DIR/$idx.mutant.tmp" \
-    || ! mv -f -- "$JOURNAL_DIR/$idx.mutant.tmp" "$JOURNAL_DIR/$idx.mutant"; then
+  # Record 0.mutant from $ttmp before moving $ttmp onto $tpath so a signal or
+  # cp failure cannot leave the mutant live in the tree with no snapshot.
+  if ! cp -p -- "$ttmp" "$JOURNAL_DIR/0.mutant.tmp" \
+    || ! mv -f -- "$JOURNAL_DIR/0.mutant.tmp" "$JOURNAL_DIR/0.mutant"; then
+    rm -f -- "$ttmp" "$JOURNAL_DIR/0.mutant.tmp" 2>/dev/null || true
     die "failed to record mutant snapshot for $tpath"
   fi
-  idx=$((idx + 1))
-done
+  defer_signal_traps
+  if ! restore_run mv -f -- "$ttmp" "$tpath"; then
+    restore_run rm -f -- "$ttmp" 2>/dev/null || true
+    install_main_traps
+    [ -n "$PENDING_SIG" ] && exit "$PENDING_SIG"
+    die "mv failed on $tpath"
+  fi
+  install_main_traps
+  [ -n "$PENDING_SIG" ] && exit "$PENDING_SIG"
+else
+  defer_signal_traps
+  if ! restore_run git -C "$ROOT" apply "$PATCH_ABS"; then
+    install_main_traps
+    [ -n "$PENDING_SIG" ] && exit "$PENDING_SIG"
+    die "git apply failed for $PATCH_ARG"
+  fi
+  idx=0
+  for tpath in "${TARGETS[@]}"; do
+    if ! restore_run cp -p -- "$tpath" "$JOURNAL_DIR/$idx.mutant.tmp" \
+      || ! restore_run mv -f -- "$JOURNAL_DIR/$idx.mutant.tmp" "$JOURNAL_DIR/$idx.mutant"; then
+      install_main_traps
+      [ -n "$PENDING_SIG" ] && exit "$PENDING_SIG"
+      die "failed to record mutant snapshot for $tpath"
+    fi
+    idx=$((idx + 1))
+  done
+  install_main_traps
+  [ -n "$PENDING_SIG" ] && exit "$PENDING_SIG"
+fi
 
 idx=0
 for tpath in "${TARGETS[@]}"; do
