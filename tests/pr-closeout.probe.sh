@@ -549,4 +549,15 @@ else
   bad "help (rc=$rc out=$out)"
 fi
 
+# 20. Chained symlink invocation resolves BIN_DIR for branch-sweep and backlog-lint.
+mkdir -p "$WORK/symbin"
+ln -s "$BIN" "$WORK/symbin/pr-closeout"
+ln -s "$WORK/symbin/pr-closeout" "$WORK/symbin/pr-closeout-chain"
+reset
+set_pr_bl MERGED gone-branch "PR 20" "Implements TASK-1" "misc commit"
+out=$( (cd "$FIX_BL" && env PATH="$FAKE_BIN:$PATH" CLAUDE_PROJECT_DIR="$FIX_BL" "$WORK/symbin/pr-closeout-chain" 20) 2>&1 ); rc=$?
+[ "$rc" = 1 ] && grep -q '^ABSENT gone-branch' <<<"$out" && grep -qxF "$OFFER1" <<<"$out" \
+  && ok "symlinked invocation: resolves BIN_DIR for branch-sweep and backlog-lint" \
+  || bad "symlinked invocation (rc=$rc out=$out)"
+
 exit $fail

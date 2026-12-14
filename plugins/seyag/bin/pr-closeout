@@ -40,7 +40,7 @@ if [ -z "${CLAUDE_PROJECT_DIR:-}" ]; then
   _syg_top=$(git rev-parse --show-toplevel 2>/dev/null || true)
   [ -n "$_syg_top" ] && [ -f "$_syg_top/.claude/seyag.toml" ] && export CLAUDE_PROJECT_DIR=$_syg_top
 fi
-_syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+_syg_self=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || true)
 _syg_root=${_syg_self%/*/*}
 # shellcheck source=/dev/null
 if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
@@ -61,7 +61,7 @@ while [ $# -gt 0 ]; do
 done
 [[ $N =~ ^[0-9]+$ ]] || { usage >&2; exit 2; }
 
-BIN_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+BIN_DIR=$(cd -- "$(dirname -- "${_syg_self:-${BASH_SOURCE[0]}}")" && pwd -P)
 LEFTOVER=0
 
 # gh reads capture stdout and stderr SEPARATELY: a warning line merged into
