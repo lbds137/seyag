@@ -232,6 +232,7 @@ MUTATION_APPLIED=0
 KEEP_ON_EXIT=0
 PENDING_SIG=""
 IN_CLEANUP=0
+LIVE_TTMP=""
 
 defer_signal_traps() {
   trap 'PENDING_SIG=${PENDING_SIG:-130}' INT
@@ -259,7 +260,11 @@ finish_exit() {
 # Run a restore-path child command with INT/TERM/HUP ignored so a terminal
 # signal delivered to the tool's process group (e.g. Ctrl-C) cannot kill cp,
 # mv, cmp, stat, touch, rm, or rmdir mid-restore while the parent shell keeps
-# its defer_signal_traps handlers and records PENDING_SIG.
+# its defer_signal_traps handlers and records PENDING_SIG. There is a tiny
+# residual fork-to-`trap ''` window in the subshell before signals are
+# ignored; if a process-group signal kills the subshell in that window,
+# restore_targets treats the failed step as a restore failure and fails safe
+# with exit 3 (keeping the journal for --restore).
 restore_run() {
   ( trap '' INT TERM HUP; exec "$@" )
 }
@@ -355,8 +360,10 @@ restore_targets() {
         continue
       fi
     fi
-    tdir=$(restore_run dirname -- "$tpath")
-    tbase=$(restore_run basename -- "$tpath")
+    case "$tpath" in
+      */*) tdir=${tpath%/*}; tdir=${tdir:-/}; tbase=${tpath##*/} ;;
+      *)   tdir=.; tbase=$tpath ;;
+    esac
     ttmp="$tdir/.$tbase.mutation-canary.tmp"
     if ! restore_run cp -p -- "$orig" "$ttmp" 2>/dev/null || ! restore_run mv -f -- "$ttmp" "$tpath" 2>/dev/null; then
       restore_run rm -f -- "$ttmp" 2>/dev/null || true
@@ -633,7 +640,10 @@ cleanup() {
   if [ "$JOURNAL_ACTIVE" -eq 1 ] && [ "$RESTORED" -eq 0 ] && [ "$KEEP_ON_EXIT" -eq 0 ]; then
     restore_targets live
   fi
-  restore_run rm -f -- "$BASE_OUT" "$MUT_OUT" "$BASE_LABELS" "$MUT_LABELS" "$NEW_LABELS" 2>/dev/null || true
+  if [ -n "$LIVE_TTMP" ]; then
+    restore_run rm -f -- "$LIVE_TTMP" 2>/dev/null || true
+  fi
+  rm -f -- "$BASE_OUT" "$MUT_OUT" "$BASE_LABELS" "$MUT_LABELS" "$NEW_LABELS" 2>/dev/null || true
   # The first signal wins: a trap's own exit 130/143/129 beats one deferred later.
   [ "$exit_rc" -ge 129 ] && [ "$exit_rc" -le 159 ] && PENDING_SIG=$exit_rc
   finish_exit "$exit_rc"
@@ -711,8 +721,10 @@ done
 # Apply mutation
 if [ "$MODE" = "literal" ]; then
   tpath=${TARGETS[0]}
-  tdir=$(dirname -- "$tpath")
-  tbase=$(basename -- "$tpath")
+  case "$tpath" in
+    */*) tdir=${tpath%/*}; tdir=${tdir:-/}; tbase=${tpath##*/} ;;
+    *)   tdir=.; tbase=$tpath ;;
+  esac
   ttmp="$tdir/.$tbase.mutation-canary.tmp"
   # Test seam (SYG_MUTATION_CANARY_PRE_APPLY_CMD, internal knob): runs after the
   # target backup and before the apply-time recount, a window no external process
@@ -723,6 +735,7 @@ if [ "$MODE" = "literal" ]; then
     bash -c "$SYG_MUTATION_CANARY_PRE_APPLY_CMD" >/dev/null || seam_rc=$?
     [ "$seam_rc" -eq 0 ] || die "SYG_MUTATION_CANARY_PRE_APPLY_CMD failed (exit $seam_rc)"
   fi
+  LIVE_TTMP=$ttmp
   python3 -I -B -c '
 import os, sys
 
@@ -770,6 +783,7 @@ with open(ttmp, "wb") as f:
   py_rc=$?
   if [ "$py_rc" -eq 4 ]; then
     rm -f -- "$ttmp"
+    LIVE_TTMP=""
     # The recount found the target no longer matching its validation-time state.
     # If the target still equals its .orig backup, the drift predates the backup
     # and the normal exit-2 restore path applies. If it differs, an edit landed
@@ -785,23 +799,27 @@ with open(ttmp, "wb") as f:
     exit 2
   elif [ "$py_rc" -ne 0 ]; then
     rm -f -- "$ttmp"
+    LIVE_TTMP=""
     die "failed to write mutated file"
   fi
-  chmod --reference="$tpath" -- "$ttmp" || { rm -f -- "$ttmp"; die "chmod failed on temp file"; }
+  chmod --reference="$tpath" -- "$ttmp" || { rm -f -- "$ttmp"; LIVE_TTMP=""; die "chmod failed on temp file"; }
   # Record 0.mutant from $ttmp before moving $ttmp onto $tpath so a signal or
   # cp failure cannot leave the mutant live in the tree with no snapshot.
   if ! cp -p -- "$ttmp" "$JOURNAL_DIR/0.mutant.tmp" \
     || ! mv -f -- "$JOURNAL_DIR/0.mutant.tmp" "$JOURNAL_DIR/0.mutant"; then
     rm -f -- "$ttmp" "$JOURNAL_DIR/0.mutant.tmp" 2>/dev/null || true
+    LIVE_TTMP=""
     die "failed to record mutant snapshot for $tpath"
   fi
   defer_signal_traps
   if ! restore_run mv -f -- "$ttmp" "$tpath"; then
     restore_run rm -f -- "$ttmp" 2>/dev/null || true
+    LIVE_TTMP=""
     install_main_traps
     [ -n "$PENDING_SIG" ] && exit "$PENDING_SIG"
     die "mv failed on $tpath"
   fi
+  LIVE_TTMP=""
   install_main_traps
   [ -n "$PENDING_SIG" ] && exit "$PENDING_SIG"
 else

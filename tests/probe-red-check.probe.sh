@@ -119,7 +119,9 @@ PROBE
 # would clearly fail the <6 s timing assertion.
 cat > "$FIX/tests/slow.probe.sh" <<'PROBE'
 #!/bin/bash
-[ -n "${SLOW_READY_FILE:-}" ] && : > "$SLOW_READY_FILE"
+if [ -n "${SLOW_READY_FILE:-}" ]; then
+  printf '%s\n' "$$" > "${SLOW_READY_FILE}.tmp" && mv -f "${SLOW_READY_FILE}.tmp" "$SLOW_READY_FILE"
+fi
 sleep 10
 echo "FAIL: never reached at base"
 exit 1
@@ -132,8 +134,8 @@ bad() { echo "FAIL: $1"; fail=1; }
 check_term_interrupt() {
   local label=$1 ready_file=$2 out_file=$3
   shift 3
-  local tpid tries t0 trc elapsed wtcount
-  rm -f "$ready_file"
+  local tpid tries t0 trc elapsed wtcount slow_pid own_sid sid_alive sid_out line
+  rm -f "$ready_file" "${ready_file}.tmp"
   cd "$FIX" || exit 1
   SLOW_READY_FILE="$ready_file" bash "$TOOL" "$@" >"$out_file" 2>&1 &
   tpid=$!
@@ -157,6 +159,33 @@ check_term_interrupt() {
     [ "$trc" = 143 ] && [ "$elapsed" -lt 6 ] \
       && ok "$label: exit 143 promptly without waiting for probe" \
       || bad "$label: expected exit 143 in <6 s, got rc=$trc elapsed=${elapsed}s"
+    slow_pid=$(tr -d '[:space:]' <"$ready_file" 2>/dev/null || true)
+    sid_alive=0
+    if [[ $slow_pid =~ ^[0-9]+$ ]]; then
+      if kill -0 "$slow_pid" 2>/dev/null; then
+        sid_alive=1
+      elif command -v setsid >/dev/null 2>&1; then
+        if kill -0 -- "-$slow_pid" 2>/dev/null; then
+          sid_alive=1
+        else
+          own_sid=$(ps -o sid= -p "$$" 2>/dev/null | tr -d '[:space:]')
+          if [ -n "$own_sid" ] && ps -o stat= --sid "$own_sid" >/dev/null 2>&1; then
+            sid_out=$(ps -o stat= --sid "$slow_pid" 2>/dev/null || true)
+            while IFS= read -r line; do
+              if [ -n "$line" ] && [[ $line != Z* ]]; then
+                sid_alive=1
+                break
+              fi
+            done <<<"$sid_out"
+          fi
+        fi
+      fi
+    else
+      sid_alive=1
+    fi
+    [ "$sid_alive" -eq 0 ] \
+      && ok "$label: slow probe process/session gone after TERM" \
+      || bad "$label: slow probe pid '${slow_pid:-empty}' or session still alive after TERM"
   fi
   wtcount=$(git -C "$FIX" worktree list | grep -c . || true)
   [ "$wtcount" = 1 ] && ok "$label: worktree registration cleaned" \
@@ -486,6 +515,21 @@ out=$( (cd "$FIX" && PATH="$T/wtfail-bin:$PATH" REAL_GIT="$REAL_GIT" WTFAIL_COUN
   && grep -qxF "probe-red-check: both: 2 probes, 0 red at base and passing here" <<<"$out" \
   && ok "--both failed worktree add after definite failure: summary printed, exit 1" \
   || bad "--both failed worktree add after definite failure (rc $rc; out: $out)"
+
+# 8g. Single-mode failed worktree add: pre-seed wtfail-bin/git to 1 so the first
+# worktree add fails -> exit 2, stderr prints the failure line, stdout empty, no leaked worktree.
+printf '1\n' > "$T/wtfail.count"
+(cd "$FIX" && PATH="$T/wtfail-bin:$PATH" REAL_GIT="$REAL_GIT" WTFAIL_COUNT_FILE="$T/wtfail.count" \
+  bash "$TOOL" tests/red.probe.sh main) >"$T/wtfail-single.out" 2>"$T/wtfail-single.err"; rc=$?
+s_out=$(cat "$T/wtfail-single.out")
+s_err=$(cat "$T/wtfail-single.err")
+wtcount=$(git -C "$FIX" worktree list | grep -c . || true)
+[ "$rc" = 2 ] \
+  && [ -z "$s_out" ] \
+  && grep -qxF "probe-red-check: worktree add at 'main' failed" <<<"$s_err" \
+  && [ "$wtcount" = 1 ] \
+  && ok "single-mode failed worktree add: exit 2, stderr line, stdout empty, no leaked worktree" \
+  || bad "single-mode failed worktree add (rc=$rc wtcount=$wtcount out=$s_out err=$s_err)"
 
 git -C "$FIX" checkout -q main
 

@@ -288,9 +288,9 @@ run_cmd_capture() {
   : > "$out_file"
   defer_signal_traps
   if [ "$HAVE_SETSID" -eq 1 ]; then
-    # Non-interactive bash runs `&` jobs in its own process group, so the
-    # subshell is not a group leader and `exec setsid` creates a new session
-    # in place: `$!` is both session leader and PGID (`-$!`).
+    # Non-interactive bash keeps `&` jobs in the parent shell's process group
+    # (not their own), so the subshell is not a group leader and `exec setsid`
+    # creates a new session in place: `$!` is both session leader and PGID (`-$!`).
     ( cd "$dir" && exec setsid bash -- "$rel" ) </dev/null >"$out_file" 2>&1 &
   else
     ( cd "$dir" && exec bash -- "$rel" ) </dev/null >"$out_file" 2>&1 &
