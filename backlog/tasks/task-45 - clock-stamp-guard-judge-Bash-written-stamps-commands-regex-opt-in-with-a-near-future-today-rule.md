@@ -36,4 +36,5 @@ Must block (via SYG_CLOCK_STAMP_NOW): line-leading `11-20 11:13` at 11:10; mid-l
 
 <!-- SECTION:NOTES:BEGIN -->
 Evidence 2026-12-13 (Seyag A): a guessed mid-line clock ('23:25:' written when the clock read 23:20) reached a role file through `claude-role --note` (Bash path) while the Edit path blocked the same stamp. Bash-written stamps stay unjudged until this lands.
+Evidence 2026-12-14 (Seyag A), second bite in two days: a guessed line-leading stamp ('12-14 15:45' at 15:25) reached a role file through `claude-role --set --handoff FILE`; the stamp sat inside FILE (written by Write to an unguarded scratch path), so the command-text regex of mechanism 1 would miss it too. The Edit path blocked the same stamp minutes later. Proposed extra mechanism: claude-role itself refuses a line-leading stamp more than 60 s ahead of now on every write path (--note, --handoff FILE, --next, --need), reusing clock-stamp-guard's stamp parser — one check at the one writer, no regex config. Queued next after TASK-407 as the top paper cut.
 <!-- SECTION:NOTES:END -->
