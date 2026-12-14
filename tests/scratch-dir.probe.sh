@@ -5,6 +5,10 @@
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/seyag/bin/scratch-dir"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
+mkdir -p "$T/xdg-empty" "$T/home"
+export XDG_CONFIG_HOME="$T/xdg-empty" HOME="$T/home"
+unset CLAUDE_PROJECT_DIR SYG_CONFIG
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
