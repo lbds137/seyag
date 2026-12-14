@@ -26,4 +26,5 @@ The fix shape is open. Options: print the keys being removed (stderr, plus a cou
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 --apply/--merge never drops an installed override row silently: a probe row covers an installed key absent from the candidate
+- [ ] #2 --audit tells an id that is installed but missing from the candidate apart from one that is not covered at all, naming the knob; a probe row covers both
 <!-- AC:END -->
