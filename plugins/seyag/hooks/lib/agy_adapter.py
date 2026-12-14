@@ -203,7 +203,7 @@ def _maybe_convert_transcript(data, payload, event):
         out, state = agy_transcript.converted_path(
             payload["session_id"], os.stat(src).st_ino
         )
-        agy_transcript.convert_file(src, out, state)
+        agy_transcript.convert_file(src, out, state, _map_tool_call)
     except Exception as exc:  # never raise out of the adapter
         sys.stderr.write(
             f"agy_adapter: transcript conversion failed ({type(exc).__name__}: {exc}); "
@@ -255,8 +255,6 @@ def translate_in(data, explicit_event=""):
             and int(exec_num.strip()) > 0
         )
         payload["stop_hook_active"] = cont or exec_active
-
-    _maybe_convert_transcript(data, payload, event)
 
     return {"event": event, "cwd": cwd, "payload": payload}
 
@@ -372,6 +370,24 @@ def _cmd_in(args):
     return 0
 
 
+def _cmd_convert(args):
+    """stdin {"raw": <agy payload>, "payload": <translated payload>}; prints the
+    payload, transcript-converted when the knobs allow. Unreadable input prints
+    nothing (rc 1); the caller keeps its own payload."""
+    try:
+        doc = json.loads(sys.stdin.read())
+        raw = doc["raw"]
+        payload = doc["payload"]
+        if not isinstance(raw, dict) or not isinstance(payload, dict):
+            return 1
+    except (ValueError, KeyError, TypeError) as exc:
+        sys.stderr.write(f"agy_adapter: invalid convert input: {exc}\n")
+        return 1
+    _maybe_convert_transcript(raw, payload, args.event or "")
+    sys.stdout.write(json.dumps(payload) + "\n")
+    return 0
+
+
 def _cmd_out(args):
     try:
         rc = int(args.rc)
@@ -391,6 +407,9 @@ def main(argv=None):
     p_in = sub.add_parser("in")
     p_in.add_argument("--event", default="")
 
+    p_conv = sub.add_parser("convert")
+    p_conv.add_argument("--event", default="")
+
     p_out = sub.add_parser("out")
     p_out.add_argument("--event", default="")
     p_out.add_argument("--rc", default="0")
@@ -400,6 +419,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.cmd == "in":
         return _cmd_in(args)
+    if args.cmd == "convert":
+        return _cmd_convert(args)
     if args.cmd == "out":
         return _cmd_out(args)
     return 1

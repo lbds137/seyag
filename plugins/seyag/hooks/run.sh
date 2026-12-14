@@ -434,10 +434,6 @@ fi
 PAYLOAD=$(cat)
 
 if [ "$HARNESS" = agy ]; then
-  # Config files first: the adapter reads SYG_AGY_TRANSCRIPT_EVENTS from the
-  # environment, so a config-set value must already be exported. Later
-  # syg_cfg_load calls are no-ops (_SYG_CFG_LOADED).
-  syg_cfg_load
   syg_py_cache_setup
   if ! command -v python3 >/dev/null 2>&1 || [ ! -r "$DIR/lib/agy_adapter.py" ]; then
     echo "run.sh: agy adapter unavailable (missing python3 or lib/agy_adapter.py)" >&2
@@ -446,7 +442,7 @@ if [ "$HARNESS" = agy ]; then
   fi
   AGY_EV_ARGS=()
   [ -n "$EVENT" ] && AGY_EV_ARGS=(--event "$EVENT")
-  AGY_IN=""
+  AGY_IN="" AGY_RAW=$PAYLOAD
   if ! AGY_IN=$(printf '%s' "$PAYLOAD" | python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/agy_adapter.py" in "${AGY_EV_ARGS[@]+"${AGY_EV_ARGS[@]}"}") || [ -z "$AGY_IN" ]; then
     echo "run.sh: agy adapter failed to translate stdin payload" >&2
     syg_agy_allow
@@ -560,11 +556,30 @@ RUN=() RUN_FC=() PIDS=()
 # No hook outlives the dispatcher: on any exit the still-running ones are killed.
 trap 'kill "${PIDS[@]}" 2>/dev/null; rm -rf "$WORK"' EXIT
 trap 'exit 143' TERM INT HUP
-printf '%s' "$PAYLOAD" >"$WORK/payload"
 : >"$WORK/notes"
 # Config files load before the first knob read of event mode (the per-hook
 # timeout below); syg_hook_ready's own load is then a no-op for this process.
+# Under agy this runs after the adapter's cd and CLAUDE_PROJECT_DIR export, so
+# the project's .claude/seyag.toml is the workspace's.
 syg_cfg_load
+# agy transcript conversion (separate adapter step so it sees config-set
+# SYG_AGY_TRANSCRIPT_EVENTS). The bash pre-check mirrors the adapter's
+# _transcript_events() (unset = Stop, spaces stripped, off/empty disables) to
+# skip the python spawn; python stays authoritative. Any failure keeps PAYLOAD.
+if [ "$HARNESS" = agy ] && [ -n "$EVENT" ]; then
+  AGY_TEV=${SYG_AGY_TRANSCRIPT_EVENTS-Stop}
+  AGY_TEV=${AGY_TEV//[[:space:]]/}
+  if [ -n "$AGY_TEV" ] && [ "${AGY_TEV,,}" != off ] && [[ ",$AGY_TEV," == *",$EVENT,"* ]]; then
+    AGY_CONV=""
+    if AGY_CONV=$(jq -cn --arg raw "$AGY_RAW" --arg payload "$PAYLOAD" \
+      '{raw: ($raw | fromjson), payload: ($payload | fromjson)}' 2>/dev/null \
+      | python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/agy_adapter.py" convert --event "$EVENT") \
+      && [ -n "$AGY_CONV" ]; then
+      PAYLOAD=$AGY_CONV
+    fi
+  fi
+fi
+printf '%s' "$PAYLOAD" >"$WORK/payload"
 # One hung hook must not stall the event and lose the other hooks' blocks.
 T=${SYG_EVENT_HOOK_TIMEOUT:-45}
 case "$T" in '' | *[!0-9]*) T=45 ;; esac

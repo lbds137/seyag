@@ -978,7 +978,9 @@ agy_stop() {
   rm -rf "$AG/conv"
   payload=$(jq -nc --arg t "$src" --arg c "$AG/proj" \
     '{hookEventName:"Stop",conversationId:"conv-8d",cwd:$c,transcriptPath:$t,terminationReason:"NO_TOOL_CALL",error:"",executionNum:0,continuationActive:false}' | jq -c "$filt")
-  AGY_OUT=$(printf '%s' "$payload" | env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS \
+  # AGY_RUN_CD: directory the hook process starts in (default: the probe's own), so a
+  # row can prove config is read from the payload's workspace and not the inherited cwd.
+  AGY_OUT=$(cd "${AGY_RUN_CD:-.}" && printf '%s' "$payload" | env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u CLAUDE_PROJECT_DIR \
     -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u SYG_AGY_TRANSCRIPT_EVENTS -u SYG_AGY_TRANSCRIPT_DIR \
     HOME="$AG/home" XDG_CACHE_HOME="$AG/xdg-cache" XDG_STATE_HOME="$AG/xdg-state" XDG_CONFIG_HOME="$AG/xdg-config" \
     SYG_AGY_TRANSCRIPT_DIR="$AG/conv" "$@" \
@@ -1038,6 +1040,20 @@ printf 'syg_agy_transcript_events = "off"\n' >"$AG/xdg-config/seyag/config.toml"
 agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" .
 rm -f "$AG/xdg-config/seyag/config.toml"
 agy_row pass empty "(c2) SYG_AGY_TRANSCRIPT_EVENTS=off set only in the user config file: the agy-shape question passes, stderr empty"
+# (c3) the same switch set only in the PROJECT file under the agy workspace (payload cwd), the
+# hook started from a different directory and no env var: the config must load after the
+# adapter's cd + CLAUDE_PROJECT_DIR export, or the project file is never read.
+mkdir -p "$AG/proj/.claude"
+printf 'syg_agy_transcript_events = "off"\n' >"$AG/proj/.claude/seyag.toml"
+AGY_RUN_CD=/ agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" .
+rm -f "$AG/proj/.claude/seyag.toml"
+agy_row pass empty "(c3) SYG_AGY_TRANSCRIPT_EVENTS=off set only in the workspace's project file, hook started elsewhere: the agy-shape question passes, stderr empty"
+# (c4) a project-file knob other than the transcript one reaches the gate itself: the project
+# disables the gate, which would otherwise block the converted agy question.
+printf 'syg_disable = "blocking-question-channel-check"\n' >"$AG/proj/.claude/seyag.toml"
+AGY_RUN_CD=/ agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" .
+rm -f "$AG/proj/.claude/seyag.toml"
+agy_row pass empty "(c4) SYG_DISABLE set only in the workspace's project file, hook started elsewhere: the gate is skipped"
 # (d) a conversion failure is reported on stderr and keeps the raw path.
 : >"$AG/not-a-dir"
 agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" . SYG_AGY_TRANSCRIPT_DIR="$AG/not-a-dir/sub"

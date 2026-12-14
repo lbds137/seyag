@@ -351,6 +351,52 @@ row("13. prune removes old .jsonl/.state/.lock/.state.tmp",
     not any(os.path.exists(p) for p in stale), [p for p in stale if os.path.exists(p)])
 row("13. prune keeps a recent .state.tmp", os.path.exists(fresh))
 
+# 13b. prune skips only the current copy's exact files; everything else ages out
+base13 = os.path.join(tmp, "cache13")
+os.makedirs(base13)
+def mk(name, old=True):
+    p = os.path.join(base13, name)
+    open(p, "w").close()
+    if old:
+        os.utime(p, (old_t, old_t))
+    return p
+cur = [mk("abc-7" + s) for s in (".jsonl", ".state", ".state.lock", ".state.tmp")]
+old_ino = mk("abc-5.jsonl")        # same conversation, old inode
+prefix_other = mk("abc-def-1.jsonl")  # another conversation whose id starts with "abc-"
+at._prune(base13, "abc-7.jsonl")
+row("13b. prune keeps the current copy's old files", all(os.path.exists(p) for p in cur),
+    [p for p in cur if not os.path.exists(p)])
+row("13b. prune removes an old-inode copy of the current conversation", not os.path.exists(old_ino))
+row("13b. prune removes an old file of a conversation whose id extends the current id",
+    not os.path.exists(prefix_other))
+
+# 14. lock open/prune race: a prune that unlinks the lock between open and flock
+# makes convert_file reopen, so the lock it holds is the file at the path
+lock14 = os.path.join(tmp, "lock14")
+real_flock = at.fcntl.flock
+calls14 = []
+def racing_flock(fh, op):
+    real_flock(fh, op)
+    if not calls14:
+        os.unlink(lock14)  # the pruner strikes after the first lock is taken
+    calls14.append(1)
+at.fcntl.flock = racing_flock
+try:
+    with at._locked(lock14) as held:
+        same = os.fstat(held.fileno()).st_ino == os.stat(lock14).st_ino
+finally:
+    at.fcntl.flock = real_flock
+row("14. a lock unlinked after open is reopened and re-locked", same and len(calls14) == 2, calls14)
+
+# 15. the mapper parameter is used instead of the lazy adapter import
+seen15 = []
+def fake_mapper(tc):
+    seen15.append(tc)
+    return "Fake", {"x": 1}
+recs15, _ = at.convert_records([planner(1, calls=[{"name": "run_command", "args": {}}])], None, fake_mapper)
+row("15. convert_records uses the passed mapper",
+    seen15 and recs15[0]["message"]["content"][0]["name"] == "Fake", recs15)
+
 sys.exit(failed)
 PYEOF
 rc=$?

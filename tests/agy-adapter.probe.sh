@@ -762,8 +762,12 @@ mt_row "manage_task with no args stays raw" \
 
 CONV_DIR="$TMP/conv17"
 printf '%s\n' '{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>hi</USER_REQUEST>"}' >"$TMP/t17.jsonl"
-OUT17=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c17","transcriptPath":"'"$TMP/t17.jsonl"'","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/x"}}}' \
-  | SYG_AGY_TRANSCRIPT_DIR="$CONV_DIR" python3 -I "$ADAPTER" in --event PreToolUse 2>&1)
+RAW17='{"hookEventName":"PreToolUse","conversationId":"c17","transcriptPath":"'"$TMP/t17.jsonl"'","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/x"}}}'
+IN17=$(printf '%s' "$RAW17" | SYG_AGY_TRANSCRIPT_DIR="$CONV_DIR" python3 -I "$ADAPTER" in --event PreToolUse 2>&1)
+# `in` never converts; the separate `convert` step also skips PreToolUse (default knob: Stop only).
+OUT17=$(jq -nc --arg raw "$RAW17" --argjson inn "$IN17" '{raw: ($raw | fromjson), payload: $inn.payload}' \
+  | SYG_AGY_TRANSCRIPT_DIR="$CONV_DIR" python3 -I "$ADAPTER" convert --event PreToolUse 2>&1)
+OUT17="{\"payload\":$OUT17}"
 if [ ! -e "$CONV_DIR" ] && printf '%s' "$OUT17" | jq -e '.payload.transcript_path == "'"$TMP/t17.jsonl"'" and (.payload | has("agy_transcript_path") | not)' >/dev/null 2>&1; then
   pass_msg "17. PreToolUse keeps the raw transcript path and never creates the converted-transcript dir"
 else
