@@ -432,6 +432,8 @@ block_case "Edit CRLF file protected section blocks" "Needs Owner" \
 block_case "MultiEdit CRLF file protected section blocks" "Needs Owner" \
   "$CFG" \
   "$(jq -cn --arg p "$CRLF_ROLE" '{tool_name:"MultiEdit",tool_input:{file_path:$p,edits:[{old_string:"- approve crlf\n- second line",new_string:"- multi crlf\n- second line"}]}}')"
+pass_case "Edit CRLF file outside the protected section passes" "$CFG" \
+  "$(jq -cn --arg p "$CRLF_ROLE" '{tool_name:"Edit",tool_input:{file_path:$p,old_string:"## Handoff\n- note",new_string:"## Handoff\n- note two"}}')"
 
 [ "$fail" -eq 0 ] || { echo "FAIL: section-write-guard ($fail failed, $pass passed)"; exit 1; }
 echo "PASS: section-write-guard ($pass cases)"
