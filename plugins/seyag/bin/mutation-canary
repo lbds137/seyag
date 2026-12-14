@@ -360,6 +360,7 @@ restore_targets() {
         continue
       fi
     fi
+    # $tpath is a canonical regular-file path (no trailing slash).
     case "$tpath" in
       */*) tdir=${tpath%/*}; tdir=${tdir:-/}; tbase=${tpath##*/} ;;
       *)   tdir=.; tbase=$tpath ;;
@@ -721,6 +722,7 @@ done
 # Apply mutation
 if [ "$MODE" = "literal" ]; then
   tpath=${TARGETS[0]}
+  # $tpath is a canonical regular-file path (no trailing slash).
   case "$tpath" in
     */*) tdir=${tpath%/*}; tdir=${tdir:-/}; tbase=${tpath##*/} ;;
     *)   tdir=.; tbase=$tpath ;;

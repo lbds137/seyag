@@ -1423,7 +1423,7 @@ else
 fi
 wait "$tpid"
 rc=$?
-if [ -e "$T/chmod58.ready" ] && [ "$rc" -eq 143 ] && [ ! -e "$FIX/tools/.subject.sh.mutation-canary.tmp" ]; then
+if [ -e "$T/chmod58.ready" ] && [ "$rc" -eq 143 ] && [ ! -e "$FIX/tools/.subject.sh.mutation-canary.tmp" ] && [ ! -e "$JDIR" ] && cmp -s "$FIX/tools/subject.sh" "$T/subject.orig"; then
   ok "58. signal after literal ttmp write: exit 143, .mutation-canary.tmp removed"
 else
   bad "58. signal after literal ttmp write: rc=$rc ready=$([ -e "$T/chmod58.ready" ] && echo y || echo n) ttmp=$([ -e "$FIX/tools/.subject.sh.mutation-canary.tmp" ] && echo exists || echo gone) (out: $(cat "$T/case58.out"))"
