@@ -115,7 +115,12 @@ FIXTURE_HEAD_SHA=$(git -C "$FIXTURE_REPO" rev-parse HEAD)
 #                       `gh: HTTP 502` to stderr)
 #   FAKE_GH_CALL_LOG    file every gh invocation is appended to, one line per
 #                       call (unset: not logged)
-cat > "$FAKE_BIN/gh" <<'SHIM'
+#   FAKE_GH_WORKFLOWS_LOG file the workflow-list endpoints are appended to, one
+#                       line per call (unset: not logged)
+#   FAKE_GH_WORKFLOWS   stdout for the workflow-list call (post-`--jq` shape,
+#                       `{"total":N,"names":[...]}`); unset: the call fails with
+#                       `gh: HTTP 404` and exit 1
+cat >"$FAKE_BIN/gh" <<'SHIM'
 #!/bin/bash
 set -uo pipefail
 CMD="${1:-}"; shift || true
@@ -169,6 +174,15 @@ case "$CMD" in
         fi
         echo "${FAKE_GH_JOBLIST:-[]}"
         exit 0
+        ;;
+      */actions/workflows*)
+        [ -n "${FAKE_GH_WORKFLOWS_LOG:-}" ] && echo "$ENDPOINT" >> "$FAKE_GH_WORKFLOWS_LOG"
+        if [ -n "${FAKE_GH_WORKFLOWS:-}" ]; then
+          echo "$FAKE_GH_WORKFLOWS"
+          exit 0
+        fi
+        echo "gh: HTTP 404" >&2
+        exit 1
         ;;
       */actions/runs\?*)
         [ -n "${FAKE_GH_RUNS_LOG:-}" ] && echo "$ENDPOINT" >> "$FAKE_GH_RUNS_LOG"
@@ -1366,6 +1380,106 @@ if [ "$RC" -eq 0 ] && [ "$M5_CNT" -eq 1 ] && [ "$M5_VIEW_CNT" -eq 1 ] \
   pass "M5: --sha omitted prints mergeable: MERGEABLE once and calls pr view once"
 else
   fail "M5: --sha omitted prints mergeable: MERGEABLE once and calls pr view once (rc=$RC cnt=$M5_CNT view_cnt=$M5_VIEW_CNT)"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# --- W1..W6. env-named workflows absent from the watched repo (TASK-437) -----
+# FAKE_GH_WORKFLOWS stands in for the post-`--jq` workflow list. Unset, the
+# list call fails, which is the path every case above takes (names kept).
+
+# Wa. anchor ABSENT: downgraded to the quiet-window rule, line printed once, releases.
+D=$(seq_dir wa-anchor-absent "[$DONE_CI]")
+run "Wa: anchor absent from repo -> quiet-window fallback releases" 0 \
+  FAKE_GH_SEQ_DIR="$D" FAKE_GH_WORKFLOWS='{"total":1,"names":["CI"]}' \
+  SYG_CI_ANCHOR=Ghost SYG_CI_REVIEW= PR_CI_WAIT_QUIET_S=3 PR_CI_WAIT_FAKE_TICK_S=1 \
+  PR_CI_WAIT_POLL_S=0.01 PR_CI_WAIT_MAX_S=5
+WA_CNT=$(grep -cF 'matches no workflow in this repo' <<<"$OUT")
+if [[ "$OUT" == *"CI_COMPLETE"* && "$OUT" == *'anchor: workflow "Ghost" (SYG_CI_ANCHOR) matches no workflow in this repo'* ]] \
+  && [ "$WA_CNT" -eq 1 ]; then
+  pass "Wa: CI_COMPLETE and the anchor-absent line printed exactly once"
+else
+  fail "Wa: CI_COMPLETE and the anchor-absent line printed exactly once (count=$WA_CNT)"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# Wb. anchor PRESENT: no downgrade line, exactly one workflow-list call.
+D=$(seq_dir wb-anchor-present "[$DONE_CI]")
+WB_LOG="$WORK/workflows-wb.log"
+run "Wb: anchor present in repo -> unchanged, releases" 0 \
+  FAKE_GH_SEQ_DIR="$D" FAKE_GH_WORKFLOWS='{"total":1,"names":["CI"]}' FAKE_GH_WORKFLOWS_LOG="$WB_LOG" \
+  SYG_CI_ANCHOR=CI SYG_CI_REVIEW=
+WB_CALLS=$(grep -c . "$WB_LOG" 2>/dev/null || true)
+if [[ "$OUT" == *"CI_COMPLETE"* && "$OUT" != *"matches no workflow"* && "${WB_CALLS:-0}" -eq 1 ]]; then
+  pass "Wb: CI_COMPLETE, no 'matches no workflow' text, one workflow-list call"
+else
+  fail "Wb: CI_COMPLETE, no 'matches no workflow' text, one workflow-list call (calls=${WB_CALLS:-0})"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# Wc. review ABSENT: assertion off for the run, so a done CI run releases at once
+#     (a held review would sit out the grace clock -> review-missing).
+D=$(seq_dir wc-review-absent "[$DONE_CI]")
+run "Wc: review absent from repo -> assertion off, releases" 0 \
+  FAKE_GH_SEQ_DIR="$D" FAKE_GH_WORKFLOWS='{"total":1,"names":["CI"]}' \
+  SYG_CI_ANCHOR=CI SYG_CI_REVIEW="Ghost Review" PR_CI_WAIT_GRACE_S=60 PR_CI_WAIT_MAX_S=5
+WC_CNT=$(grep -cF 'matches no workflow in this repo' <<<"$OUT")
+if [[ "$OUT" == *"CI_COMPLETE"* && "$OUT" == *'review: workflow "Ghost Review" (SYG_CI_REVIEW) matches no workflow in this repo'* ]] \
+  && [ "$WC_CNT" -eq 1 ]; then
+  pass "Wc: CI_COMPLETE and the review-absent line printed exactly once"
+else
+  fail "Wc: CI_COMPLETE and the review-absent line printed exactly once (count=$WC_CNT)"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# Wc2. same, with SYG_CI_AUTOMERGE_JOB set: the automerge check is dropped with it.
+D=$(seq_dir wc2-review-absent-automerge "[$DONE_CI]")
+run "Wc2: review absent + automerge job set -> automerge check dropped, releases" 0 \
+  FAKE_GH_SEQ_DIR="$D" FAKE_GH_WORKFLOWS='{"total":1,"names":["CI"]}' \
+  SYG_CI_ANCHOR=CI SYG_CI_REVIEW="Ghost Review" SYG_CI_AUTOMERGE_JOB=merge PR_CI_WAIT_GRACE_S=60
+if [[ "$OUT" == *"CI_COMPLETE"* && "$OUT" == *'automerge: no check (review workflow "Ghost Review" absent from this repo)'* ]]; then
+  pass "Wc2: automerge no-check line printed and CI_COMPLETE released"
+else
+  fail "Wc2: automerge no-check line printed and CI_COMPLETE released"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# Wd. list FAILS: the configured anchor is kept, so the gate holds and times out.
+D=$(seq_dir wd-list-fails "[$DONE_CI]")
+run "Wd: workflow list fails -> anchor kept, gate holds to timeout" 1 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=Ghost SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1
+WD_CNT=$(grep -cF "could not list this repo's workflows" <<<"$OUT")
+if [[ "$OUT" == *"CI_GATE_TIMEOUT"* && "$OUT" != *"CI_COMPLETE"* && "$OUT" != *"matches no workflow"* ]] \
+  && [ "$WD_CNT" -eq 1 ]; then
+  pass "Wd: CI_GATE_TIMEOUT and the could-not-list warning printed once"
+else
+  fail "Wd: CI_GATE_TIMEOUT and the could-not-list warning printed once (count=$WD_CNT)"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# We. list TRUNCATED: absence cannot be concluded, so the anchor is kept.
+D=$(seq_dir we-list-truncated "[$DONE_CI]")
+run "We: workflow list truncated -> anchor kept, gate holds to timeout" 1 \
+  FAKE_GH_SEQ_DIR="$D" FAKE_GH_WORKFLOWS='{"total":150,"names":["CI"]}' \
+  SYG_CI_ANCHOR=Ghost SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1
+WE_CNT=$(grep -cF "workflow list is incomplete" <<<"$OUT")
+if [[ "$OUT" == *"CI_GATE_TIMEOUT"* && "$OUT" != *"CI_COMPLETE"* && "$OUT" != *"matches no workflow"* ]] \
+  && [ "$WE_CNT" -eq 1 ]; then
+  pass "We: CI_GATE_TIMEOUT and the incomplete-list line printed once"
+else
+  fail "We: CI_GATE_TIMEOUT and the incomplete-list line printed once (count=$WE_CNT)"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# Wf. NOTHING to check (no anchor, review disabled): zero workflow-list calls.
+D=$(seq_dir wf-nothing "[$DONE_CI]")
+WF_LOG="$WORK/workflows-wf.log"
+run "Wf: nothing env-named -> releases without listing workflows" 0 \
+  FAKE_GH_SEQ_DIR="$D" FAKE_GH_WORKFLOWS='{"total":1,"names":["CI"]}' FAKE_GH_WORKFLOWS_LOG="$WF_LOG" \
+  SYG_CI_ANCHOR= SYG_CI_REVIEW=
+if [[ "$OUT" == *"CI_COMPLETE"* && ! -s "$WF_LOG" ]]; then
+  pass "Wf: CI_COMPLETE and zero workflow-list calls"
+else
+  fail "Wf: CI_COMPLETE and zero workflow-list calls (log=$(cat "$WF_LOG" 2>/dev/null))"
   printf '%s\n' "$OUT" | sed 's/^/      /'
 fi
 
