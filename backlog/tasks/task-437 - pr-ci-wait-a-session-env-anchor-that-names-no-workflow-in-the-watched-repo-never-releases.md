@@ -1,9 +1,10 @@
 ---
 id: TASK-437
 title: 'pr-ci-wait: a session-env anchor that names no workflow in the watched repo never releases'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T16:06:30Z'
+updated_date: '2026-12-14T17:56:00Z'
 labels:
   - bins
   - pr-ci-wait
@@ -21,7 +22,11 @@ Fix shape (engineering call at implementation): when the configured anchor (or r
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An anchor name absent from the watched repo's workflows is reported at startup and does not leave the watcher waiting past the repo's real completion (probe: a fixture repo whose workflow list lacks the anchor releases via the fallback).
-- [ ] #2 A present anchor keeps today's anchor rule unchanged (existing probes stay green).
-- [ ] #3 The same check covers SYG_CI_REVIEW (a review workflow absent from the repo does not hold the gate).
+- [x] #1 An anchor name absent from the watched repo's workflows is reported at startup and does not leave the watcher waiting past the repo's real completion (probe: a fixture repo whose workflow list lacks the anchor releases via the fallback).
+- [x] #2 A present anchor keeps today's anchor rule unchanged (existing probes stay green).
+- [x] #3 The same check covers SYG_CI_REVIEW (a review workflow absent from the repo does not hold the gate).
 <!-- AC:END -->
+
+## Final Summary
+
+Shipped in PR #763 (merge 4b502afa): at startup pr-ci-wait lists the watched repo's `actions/workflows` (one `gh api` call, only when an env-set name exists) and an env-set `SYG_CI_ANCHOR` absent from it falls back to the quiet-window rule for that run; an env-set `SYG_CI_REVIEW` absent from it turns the review assertion and the automerge check off; a failed, unparseable or truncated list keeps the names. AC1/AC3 pinned by probe cases Wa/Wc/Wc2 (red at base: CI_GATE_TIMEOUT), AC2 by Wb plus the 182 unchanged rows (`tests/pr-ci-wait.probe.sh`, 196 PASS); cloud suite green on a3593ad9. #614 lows 2-3 folded. Four review lows (default-branch listing note, review-present and auto-detected-review probes, probe header, bool total) carried to the next pr-ci-wait PR.
