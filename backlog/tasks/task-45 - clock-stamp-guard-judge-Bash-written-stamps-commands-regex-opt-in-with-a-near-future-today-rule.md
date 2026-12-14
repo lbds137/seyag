@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-20T19:42:00Z'
+updated_date: '2026-12-14T04:35:00Z'
 labels:
   - hooks
 dependencies: []
@@ -30,3 +31,9 @@ Must block (via SYG_CLOCK_STAMP_NOW): line-leading `11-20 11:13` at 11:10; mid-l
 
 2026-12-06 replay measurement (7-day all-slug corpus): Edit 89/20,525 blocked (0.43% across 1,274 files) + Write 4/1,995 blocked (0.20% across 1,273 files) = 93/93 (100% true positives, 0% false positives; every block caught an x-placeholder clock stamp). Bash-written stamps remain unguarded until this task lands.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Evidence 2026-12-13 (Seyag A): a guessed mid-line clock ('23:25:' written when the clock read 23:20) reached a role file through `claude-role --note` (Bash path) while the Edit path blocked the same stamp. Bash-written stamps stay unjudged until this lands.
+<!-- SECTION:NOTES:END -->
