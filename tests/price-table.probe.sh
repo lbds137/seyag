@@ -28,7 +28,7 @@ mkdir -p "$T/proj/subagents" "$T/proj2" "$T/home/.claude"
 # Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
 mkdir -p "$T/xdg"
 export XDG_CONFIG_HOME="$T/xdg" HOME="$T/home"
-unset CLAUDE_PROJECT_DIR SYG_CONFIG
+unset CLAUDE_PROJECT_DIR SYG_CONFIG PRICE_TABLE_LOCAL_TAGS
 
 recent=$(date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)
 old=$(date -u -d '-60 days' +%Y-%m-%dT%H:%M:%SZ)
@@ -40,7 +40,7 @@ if python3 - "$emit" <<'PY'
 import json, sys
 o = json.loads(sys.argv[1])["modelPricing"]["overrides"]
 rows = list(o.items())
-assert len(rows) == 38, f"row count {len(rows)}"
+assert len(rows) == 46, f"row count {len(rows)}"
 for k, v in rows:
     assert set(v) == {"input", "output", "cacheRead", "cacheWrite"}, f"{k}: fields {sorted(v)}"
     assert all(isinstance(v[f], (int, float)) and 0 <= v[f] <= 10000 for f in v), f"{k}: {v}"
@@ -66,8 +66,12 @@ assert o["~anthropic/claude-fable-latest"] == {"input": 8, "output": 40, "cacheR
 assert o["z-ai/glm-5.3"] == {"input": 0.0697, "output": 1.4, "cacheRead": 0.0689, "cacheWrite": 0.0697}, "glm-5.3 row not the synced OR rates (cacheWrite = prompt-rate assumption)"
 assert o["~z-ai/glm-flash-latest"] == {"input": 0.0356, "output": 0.0784, "cacheRead": 0.03, "cacheWrite": 0.0356}, "glm-flash alias row not the synced OR rates (cacheWrite = prompt-rate assumption)"
 assert o["~z-ai/glm-latest"] == {"input": 1.2, "output": 4.0, "cacheRead": 0.22, "cacheWrite": 1.2}, "glm-latest alias row not the synced OR rates (cacheWrite = prompt-rate assumption)"
+assert o["gemma4:26b"]["output"] == 0.2295, "gemma4:26b list-equivalent output"
+assert o["qwen4:35b-a3b"]["input"] == 0.024, "qwen4:35b-a3b list-equivalent input"
+assert o["gemini-4-neon"]["cacheWrite"] == 3, "direct gemini-4-neon cacheWrite = input rate"
+assert o["google/gemini-4-carbon"]["cacheWrite"] == 0.375, "OR gemini-4-carbon cacheWrite"
 PY
-then ok "--emit: 38 rows, four fields each in range, positive-control keys + corrected rates"
+then ok "--emit: 46 rows, four fields each in range, positive-control keys + corrected rates"
 else bad "--emit: candidate shape"; fi
 if echo "$emit" | python3 -c '
 import json,sys
@@ -80,14 +84,14 @@ assert all(isinstance(x,(int,float)) for r in o.values() for x in r.values()), "
 if python3 - "$PT" <<'PY'
 import json, subprocess, sys
 o = json.loads(subprocess.run([sys.argv[1], "--json"], capture_output=True, text=True).stdout)
-assert set(o) == {"table", "or_keys", "long"}, f"keys {sorted(o)}"
-assert len(o["table"]) == 38, "row count"
-assert len(o["or_keys"]) == 19, f"or_keys count {len(o['or_keys'])}"
+assert set(o) == {"table", "or_keys", "long", "list_equivalent"}, f"keys {sorted(o)}"
+assert len(o["table"]) == 46, "row count"
+assert len(o["or_keys"]) == 22, f"or_keys count {len(o['or_keys'])}"
 assert "~z-ai/glm-flash-latest:nitro" in o["or_keys"], "nitro not an or_key"
 assert "glm-5.3-flash" not in o["or_keys"], "z.ai-direct key is not an or_key"
 assert set(o["long"]) <= set(o["table"]), f"long keys not in table: {set(o['long']) - set(o['table'])}"
 PY
-then ok "--json: table + or_keys + long, 38 rows, 19 OR keys"; else bad "--json: shape"; fi
+then ok "--json: table + or_keys + long + list_equivalent, 46 rows, 22 OR keys"; else bad "--json: shape"; fi
 "$PT" --json | jq -e '.table["claude-haiku-5-5"] == {input:0.1,output:0.5,cacheRead:0.01,cacheWrite:0.125}' >/dev/null \
   && ok "--json: claude-haiku-5-5 priced (0.1 / 0.5 / 0.01 / 0.125)" || bad "--json: claude-haiku-5-5 row"
 "$PT" --json | jq -e '.long["claude-haiku-5-5"] == {above:100000,input:0.5,output:2.5,cacheRead:0.05,cacheWrite:0.625}
@@ -99,6 +103,33 @@ then ok "--json: table + or_keys + long, 38 rows, 19 OR keys"; else bad "--json:
   && ok "--json: gemini-3.8-flash and gemini-3.1-pro-preview priced and OR-checked" || bad "--json: new gemini rows"
 "$PT" --json | jq -e '.table["claude-fable-5-2"] == {input:8,output:40,cacheRead:0.2,cacheWrite:10}' >/dev/null \
   && ok "--json: claude-fable-5-2 priced (8 / 40 / 0.2 / 10)" || bad "--json: claude-fable-5-2 row"
+"$PT" --json | jq -e '(.or_keys | index("google/gemini-4-neon")) != null and (.or_keys | index("gemini-4-neon")) == null
+    and .list_equivalent == ["gemma4:26b","qwen4:35b-a3b"]' >/dev/null \
+  && ok "--json: OR gemini-4 rows OR-checked, direct gemini-4 rows not; list_equivalent = the two family keys with the knob unset" \
+  || bad "--json: gemini-4 or_keys / list_equivalent (knob unset)"
+
+# AC#1: PRICE_TABLE_LOCAL_TAGS expands each valid tag to an exact key with its family's tuple.
+tags="gemma4:26b-cc128k qwen4:35b-a3b-cc64k bogus:1b-x"
+PRICE_TABLE_LOCAL_TAGS="$tags" "$PT" --emit > "$T/tag-emit.json" 2> "$T/tag-emit.err"
+if jq -e '.modelPricing.overrides as $o
+    | $o["gemma4:26b-cc128k"] == $o["gemma4:26b"] and $o["gemma4:26b-cc128k"] == {input:0.0765,output:0.2295,cacheRead:0.03825,cacheWrite:0.0765}
+    and $o["qwen4:35b-a3b-cc64k"] == $o["qwen4:35b-a3b"] and $o["qwen4:35b-a3b-cc64k"] == {input:0.024,output:0.144,cacheRead:0.0012,cacheWrite:0.024}
+    and ($o | has("bogus:1b-x") | not) and ($o | length) == 48' "$T/tag-emit.json" >/dev/null; then
+    ok "--emit with PRICE_TABLE_LOCAL_TAGS: valid tags emitted as exact keys with the family tuple, bogus tag absent (48 rows)"
+else bad "--emit with PRICE_TABLE_LOCAL_TAGS: $(cat "$T/tag-emit.json" "$T/tag-emit.err" | head -c 600)"; fi
+[ "$(cat "$T/tag-emit.err")" = "price-table: PRICE_TABLE_LOCAL_TAGS: bogus:1b-x matches no local family row; skipped" ] \
+  && ok "--emit with PRICE_TABLE_LOCAL_TAGS: stderr carries exactly the skipped line for the invalid tag" \
+  || bad "--emit with PRICE_TABLE_LOCAL_TAGS: stderr: $(cat "$T/tag-emit.err")"
+PRICE_TABLE_LOCAL_TAGS="$tags" "$PT" --json 2>/dev/null | jq -e '.list_equivalent == ["gemma4:26b","gemma4:26b-cc128k","qwen4:35b-a3b","qwen4:35b-a3b-cc64k"]
+    and (.list_equivalent | index("claude-opus-5-5")) == null and (.table | length) == 48' >/dev/null \
+  && ok "--json with PRICE_TABLE_LOCAL_TAGS: list_equivalent = families + expanded tags, not claude-opus-5-5" \
+  || bad "--json with PRICE_TABLE_LOCAL_TAGS: list_equivalent"
+# a size-mismatched or bare-prefix tag is not a family member; an existing TABLE key keeps its row
+PRICE_TABLE_LOCAL_TAGS="gemma4:31b-cc64k gemma4:26bxy gemma4:26b- claude-opus-5-5" "$PT" --emit 2> "$T/tag-bad.err" \
+  | jq -e '(.modelPricing.overrides | length) == 46 and .modelPricing.overrides["claude-opus-5-5"].input == 4' >/dev/null \
+  && [ "$(grep -c 'matches no local family row; skipped' "$T/tag-bad.err")" = 4 ] \
+  && ok "PRICE_TABLE_LOCAL_TAGS: other-size, bare-prefix (no - boundary) and empty-suffix tags skipped; existing TABLE key untouched" \
+  || bad "PRICE_TABLE_LOCAL_TAGS: invalid-tag handling: $(cat "$T/tag-bad.err")"
 
 # --merge: foreign key survives, modelPricing replaced wholesale
 mg="$T/managed.json"
@@ -109,7 +140,7 @@ import json, sys
 m = json.load(open(sys.argv[1]))
 assert m["permissions"] == {"deny": ["Bash(rm)"]}, "foreign key lost"
 assert "stale" not in m["modelPricing"]["overrides"], "stale row survived"
-assert len(m["modelPricing"]["overrides"]) == 38, "merge did not replace wholesale"
+assert len(m["modelPricing"]["overrides"]) == 46, "merge did not replace wholesale"
 PY
 then ok "--merge: foreign key kept, stale modelPricing replaced wholesale"; else bad "--merge"; fi
 if PRICE_TABLE_MANAGED_FILE="$T/absent.json" "$PT" --merge | python3 -c '
@@ -213,6 +244,41 @@ grep -qF 'uncovered: anthropic/claude-haiku-5.5:batch ' <<<"$aout" \
   && ok "--audit: anthropic/claude-* :batch variant flagged (suffix not stripped)" \
   || bad "--audit: anthropic/claude-* :batch variant not flagged: $aout"
 
+# Local families + gemini-4: own corpus, knob = one configured tag. The configured
+# tag and the gemini-4 ids are covered; another tag of the same family is flagged
+# WITH the family hint; same name at another size, and a bare-prefix id with no
+# - boundary, are flagged WITHOUT it.
+mkdir -p "$T/aud/p"
+printf '%s\n' \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"gemma4:26b-cc128k\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"gemma4:26b-cc512k\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"gemma4:31b-cc64k\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"gemma4:26bxy\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"gemini-4-neon\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"google/gemini-4-hydrogen\"},\"timestamp\":\"$recent\"}" \
+  > "$T/aud/p/main.jsonl"
+lout=$(PRICE_TABLE_LOCAL_TAGS="gemma4:26b-cc128k" CLAUDE_PROJECTS_DIR="$T/aud" "$PT" --audit 2>&1); lrc=$?
+[ "$lrc" = 1 ] && ok "--audit (local fixture): exit 1 with uncovered local ids" || bad "--audit (local fixture): exit $lrc: $lout"
+grep -qF 'uncovered: gemma4:26b-cc128k ' <<<"$lout" \
+  && bad "--audit: configured local tag flagged: $lout" \
+  || ok "--audit: configured local tag (PRICE_TABLE_LOCAL_TAGS) not flagged"
+grep -F 'uncovered: gemma4:26b-cc512k ' <<<"$lout" | grep -qF '[local family gemma4:26b has a row; add the tag to PRICE_TABLE_LOCAL_TAGS]' \
+  && ok "--audit: unconfigured tag of a covered family flagged with the hint naming gemma4:26b" \
+  || bad "--audit: cc512k hint missing: $lout"
+grep -F 'uncovered: gemma4:31b-cc64k ' <<<"$lout" | grep -qF 'local family' \
+  && bad "--audit: gemma4:31b-cc64k (other size) got a family hint: $lout" \
+  || { grep -qF 'uncovered: gemma4:31b-cc64k ' <<<"$lout" \
+       && ok "--audit: same name at another size flagged without a hint" \
+       || bad "--audit: gemma4:31b-cc64k not flagged: $lout"; }
+grep -F 'uncovered: gemma4:26bxy ' <<<"$lout" | grep -qF 'local family' \
+  && bad "--audit: gemma4:26bxy (no - boundary) got a family hint: $lout" \
+  || { grep -qF 'uncovered: gemma4:26bxy ' <<<"$lout" \
+       && ok "--audit: bare-prefix id without the - boundary flagged without a hint" \
+       || bad "--audit: gemma4:26bxy not flagged: $lout"; }
+grep -E 'uncovered: (gemini-4-neon|google/gemini-4-hydrogen)( |$)' <<<"$lout" \
+  && bad "--audit: gemini-4 id flagged: $lout" \
+  || ok "--audit: gemini-4-neon and google/gemini-4-hydrogen not flagged"
+
 # --since 90d: window mechanism in the other direction.
 aout90=$(CLAUDE_PROJECTS_DIR="$T" "$PT" --audit --since 90d 2>&1); rc90=$?
 if [ "$rc90" = 1 ] && grep -q 'uncovered: old-model' <<<"$aout90"; then
@@ -255,6 +321,8 @@ rows = [
     ("~openai/gpt-luna-latest", "0.0000001", "0.0000005", "0.00000001", "0.000000225"),
     ("~google/gemini-flash-latest", "0.0000015", "0.0000075", "0.000000075", "0.0000000833333333333333"),
     ("google/gemini-3.1-flash-lite", "0.00000025", "0.0000015", "0.000000025", "0.0000000833333333333333"),
+    # local family source: completion drifted 0.2295 -> 0.3, the rest as the table
+    ("google/gemma-4-26b-a4b-it", "0.0000000765", "0.0000003", "0.00000003825", None),
 ]
 out = []
 for mid, prompt, completion, cr, cw in rows:
@@ -271,7 +339,10 @@ grep -q 'z-ai/glm-5.3-flash output: table 0.24 -> live 9.99' <<<"$sout" \
   && ok "--sync: prompt-rate drift reported with table vs live" || bad "--sync: output drift report wrong: $sout"
 grep -q '~openai/gpt-luna-latest cacheWrite: table 0.125 -> live 0.225' <<<"$sout" \
   && ok "--sync: cacheWrite drift checked and reported" || bad "--sync: cacheWrite drift missing: $sout"
-grep -q '10 row(s) checked' <<<"$sout" && ok "--sync: summary states rows checked" || bad "--sync: summary wrong: $(head -1 <<<"$sout")"
+grep -q '11 row(s) checked' <<<"$sout" && ok "--sync: summary states rows checked (10 OR rows + the gemma4:26b family)" || bad "--sync: summary wrong: $(head -1 <<<"$sout")"
+grep -qF '  gemma4:26b output: table 0.2295 -> live 0.3' <<<"$sout" \
+  && ok "--sync: local family checked against its OR source slug, drift reported under the family key" \
+  || bad "--sync: gemma4:26b family drift missing: $sout"
 grep -q ':nitro' <<<"$(grep 'not in the feed' <<<"$sout")" && bad "--sync: nitro not resolved via its bare alias: $sout" \
                                                            || ok "--sync: :nitro resolved via its bare alias (not in the missing list)"
 grep -q 'z-ai/glm-5.3 cacheWrite' <<<"$sout" && bad "--sync: checked unpublished z-ai cacheWrite: $sout" \
@@ -322,7 +393,7 @@ else
     bad "--apply: line shape wrong: $line"
 fi
 [ -f "$tmp" ] || bad "--apply: tmpfile missing"
-if jq -e '.permissions == {"deny":["Bash(rm)"]} and (.modelPricing.overrides | length == 38)' "$tmp" >/dev/null 2>&1; then
+if jq -e '.permissions == {"deny":["Bash(rm)"]} and (.modelPricing.overrides | length == 46)' "$tmp" >/dev/null 2>&1; then
     ok "--apply: existing managed file's foreign keys survive into the tmpfile"
 else
     bad "--apply: tmpfile did not merge the existing managed content: $(cat "$tmp")"
@@ -336,7 +407,7 @@ if [ "$line2" = "! sudo install -D -m 644 $tmp2 $T/absent.json" ]; then
 else
     bad "--apply: absent-file line shape wrong: $line2"
 fi
-if jq -e 'keys == ["modelPricing"] and (.modelPricing.overrides | length == 38)' "$tmp2" >/dev/null 2>&1; then
+if jq -e 'keys == ["modelPricing"] and (.modelPricing.overrides | length == 46)' "$tmp2" >/dev/null 2>&1; then
     ok "--apply: absent managed file -> bare candidate in tmpfile"
 else
     bad "--apply: absent-file tmpfile wrong: $(cat "$tmp2")"
