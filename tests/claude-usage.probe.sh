@@ -88,7 +88,7 @@ fixture_extra() {
 run() { HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" "$@"; }
 
 # normalize_spans: collapse the two now-derived spans the bin renders
-# ("in <N>h <M>m" and "in <N>d <H>h", plugins/seyag/bin/claude-usage:541/:735/:741)
+# ("in <N>h <M>m" and "in <N>d <H>h", plugins/seyag/bin/claude-usage reset_in and plan_line)
 # to a stable token, so two renders taken across a minute boundary still
 # compare equal (TASK-405 flake 1). Everything else compares byte-exact.
 normalize_spans() {
