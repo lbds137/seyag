@@ -1124,6 +1124,18 @@ assert_blocks "uncited counted-noun numeric claim (380 transcripts) blocks (rule
 run_hook "$REPO" 'gh pr create --base develop --body "Trims 12 KiB across 8 probes in 250 ms."'
 assert_blocks "uncited byte-size/probe/ms numeric claim blocks (rule 2)" "12 KiB"
 
+run_hook "$REPO" 'gh pr create --base develop --body "Adds the cache layer.\n\nCo-Authored-By: Qwen 4 35B-A3B <noreply@example.com>"'
+assert_pass "model size in an attribution footer (35B-A3B) is not a counted-bytes claim"
+
+run_hook "$REPO" 'gh pr create --base develop --body "Runs on Gemma 4 12B (local)."'
+assert_pass "model size in prose (Gemma 4 12B) is not a counted-bytes claim"
+
+run_hook "$REPO" 'gh pr create --base develop --body "Each record grows by 512 b."'
+assert_blocks "uncited bare-b byte count (512 b) blocks (rule 2)" "512 b"
+
+run_hook "$REPO" 'gh pr create --base develop --body "Each record grows by 3 bytes."'
+assert_blocks "uncited spelled-out byte count (3 bytes) blocks (rule 2)" "3 bytes"
+
 run_hook "$REPO" 'gh pr create --base develop --body "Covers 8 probes on the new runner."'
 assert_blocks "uncited probe-count numeric claim (8 probes) blocks (rule 2)" "8 probes"
 
