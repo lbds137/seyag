@@ -1031,6 +1031,13 @@ agy_row pass empty "(b) a plain-statement closing passes"
 # (c) conversion off: the raw agy transcript has no genuine user turn, so the gate fails open silently.
 agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" . SYG_AGY_TRANSCRIPT_EVENTS=off
 agy_row pass empty "(c) SYG_AGY_TRANSCRIPT_EVENTS=off: the agy-shape question passes again, stderr empty"
+# (c2) the same switch set only in the user config file (no env var): run.sh loads the config
+# before the adapter runs, so the config value applies.
+mkdir -p "$AG/xdg-config/seyag"
+printf 'syg_agy_transcript_events = "off"\n' >"$AG/xdg-config/seyag/config.toml"
+agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" .
+rm -f "$AG/xdg-config/seyag/config.toml"
+agy_row pass empty "(c2) SYG_AGY_TRANSCRIPT_EVENTS=off set only in the user config file: the agy-shape question passes, stderr empty"
 # (d) a conversion failure is reported on stderr and keeps the raw path.
 : >"$AG/not-a-dir"
 agy_stop blocking-question-channel-check "$AG/bq-agy.jsonl" . SYG_AGY_TRANSCRIPT_DIR="$AG/not-a-dir/sub"
