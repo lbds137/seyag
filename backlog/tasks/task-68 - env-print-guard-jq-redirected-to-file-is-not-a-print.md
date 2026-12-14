@@ -18,3 +18,9 @@ ordinal: 68000
 
 Fix: treat a jq stage whose stdout is redirected to a file, with no later pipe, as not printing. Keep the block when stdout reaches the terminal, and add probe cases for both.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-14 (lane A, GPU-feeder triage): the Fix line above contradicts the guard's deliberate jq-stderr rule (the "jq stderr" bullet in the `plugins/seyag/hooks/env-print-guard.sh` header). jq error text from a `.K|tonumber` or `fromjson` failure can quote values on fd 2, so a stdout-only file sink does not keep values off the transcript. Do not implement the Fix line as written: it would loosen a secret-exposure guard (security dimension, so the owner's call). Remaining in-bounds option: when the guard blocks a jq file sink whose only gap is fd 2, make the block message name the exact remedy (`2>/dev/null` or `2>file`).
+<!-- SECTION:NOTES:END -->
