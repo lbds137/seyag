@@ -1,9 +1,10 @@
 ---
 id: TASK-428
 title: 'fixup-push: --onto-base dead-ends when the base branch itself was rewritten'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T00:25:00Z'
+updated_date: '2026-12-14T01:53:00Z'
 labels:
   - bin
   - fixup-push
@@ -22,6 +23,15 @@ Fix (B's lane, `plugins/seyag/bin/fixup-push`): first reproduce the refusal in a
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The rewritten-base case either pushes with a proof or refuses naming the rewritten base and the exact recovery command
-- [ ] #2 A probe row pins the rewritten-base case
+- [x] #1 The rewritten-base case either pushes with a proof or refuses naming the rewritten base and the exact recovery command
+- [x] #2 A probe row pins the rewritten-base case
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped in PR #731 (merged `3ac7b1da`, `claude[bot]` PASS `3c612787`, cloud run `b428-3c612787c0-20261214T013715Z` green on tree `458d1ed3aa`).
+
+- `plugins/seyag/bin/fixup-push`: recovers the rewritten base's old fork point from `refs/remotes/origin/<base>` (pre-fetch tip + reflog independent tips + `git merge-base --fork-point`), rebases with `--onto` and ordered `patch-id --verbatim` proof (or refuses naming old fork point, new tip, and exact `manual:` `--onto` recovery command on conflict), and also recovers the remote's old fork point in `rebased` and `--resolved` paths. Folded `#534` carried lows 1–5 and 7.
+- `tests/fixup-push-shapes.probe.sh`: pinned rewritten-base `--onto-base` dry-run/push (`s20a`/`s20b`), fork from ancestor of earlier fetched base tip (`s21`), conflict + end-to-end `--resolved` recovery (`s22a`/`s22b`), already-rebased recovery including backwards base reset (`s23a`/`s23b`), absorbed-commit refusal (`s24`), security refusal when remote is already on new base (`s25`), and `#534` low 4 compositions (`s26a`–`s28c`).
+<!-- SECTION:NOTES:END -->
