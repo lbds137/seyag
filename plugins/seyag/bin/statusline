@@ -363,9 +363,13 @@ if [ -n "$effort" ]; then
     effort_want=""
     if [ -n "$model_id" ]; then
         # Match the exact canonical id first; otherwise strip only declared
-        # variant suffixes ([1m]-style bracket tags and :variant routing tags
-        # such as :nitro) — never arbitrary prefixes, so e.g. glm-5.3-flash-x
-        # never inherits glm-5.3's or glm-5.3-flash's effortLevel.
+        # variant suffixes ([1m]-style bracket tags and trailing letter-initial
+        # colon tags `:[A-Za-z][A-Za-z0-9_-]*` such as `:nitro`, treated as
+        # routing variants) — never arbitrary prefixes, so e.g. glm-5.3-flash-x
+        # never inherits glm-5.3's or glm-5.3-flash's effortLevel, and
+        # dated/snapshot ids extending an alias key (e.g.
+        # claude-opus-5-5-20261101 against claude-opus-5-5) no longer match
+        # (key modelSettings by exact reported id, or id + variant tag).
         effort_want=$(jq -r --arg id "$model_id" '
             (.modelSettings | objects) as $ms |
             ($id | sub("(\\[[^\\[\\]]+\\])+$"; "")) as $no_br |
@@ -423,6 +427,55 @@ vendor_host=$(printf '%s' "$base_url" \
     | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#^.*@##; s#:[0-9]*$##' \
     | LC_ALL=C tr '[:upper:]' '[:lower:]')
 
+# Clean up an active child process and temp cache file inside a cache-writer
+# subshell. Callers set _syg_tmp and _syg_bg_child (subshell-scoped globals so
+# EXIT/signal traps still see them after a helper function returns) and install
+# EXIT/TERM/INT/HUP traps.
+_syg_tmp_cleanup() {
+    if [ -n "${_syg_bg_child:-}" ]; then
+        kill "$_syg_bg_child" 2>/dev/null
+        wait "$_syg_bg_child" 2>/dev/null
+        _syg_bg_child=""
+    fi
+    if [ -n "${_syg_tmp:-}" ] && [ -e "$_syg_tmp" ]; then
+        rm -f -- "$_syg_tmp" 2>/dev/null
+    fi
+    _syg_tmp=""
+}
+
+# _syg_bg_fetch_cache <dest> <jq_filter> <url> [curl_args...]
+# Run inside a backgrounded subshell: fetches <url> into <dest>.tmp.<pid>,
+# validates with <jq_filter>, and renames into place. Running curl and jq as
+# waited children lets bash deliver TERM/INT/HUP traps immediately instead of
+# waiting for curl's timeout; uncatchable SIGKILL residue is swept by
+# sweep_writer_litter (>60m).
+_syg_bg_fetch_cache() {
+    local dest=$1 jq_filter=$2 url=$3 rc
+    shift 3
+    _syg_tmp="$dest.tmp.${BASHPID:-$$}"
+    _syg_bg_child=""
+    trap '_syg_tmp_cleanup' EXIT
+    trap '_syg_tmp_cleanup; exit 143' TERM
+    trap '_syg_tmp_cleanup; exit 130' INT
+    trap '_syg_tmp_cleanup; exit 129' HUP
+
+    curl -sf -m 10 "$url" "$@" -o "$_syg_tmp" &
+    _syg_bg_child=$!
+    wait "$_syg_bg_child"
+    rc=$?
+    _syg_bg_child=""
+    [ "$rc" -eq 0 ] || return "$rc"
+
+    jq -e "$jq_filter" "$_syg_tmp" &>/dev/null &
+    _syg_bg_child=$!
+    wait "$_syg_bg_child"
+    rc=$?
+    _syg_bg_child=""
+    [ "$rc" -eq 0 ] || return "$rc"
+
+    mv -f -- "$_syg_tmp" "$dest"
+}
+
 # credit_balance_json: `api-credit statusline --json`, cached so a render does not
 # start python every time. Cache file: line 1 the key (ns mtime and size of the
 # ledger, the grants file and the anchor file (SYG_CREDIT_ANCHOR, else
@@ -434,7 +487,7 @@ vendor_host=$(printf '%s' "$base_url" \
 # (so expiry and days_left still move). Cache errors never fail the render; an
 # empty answer is not cached.
 credit_balance_json() {
-    local cache key anchor k="" j="" age tmp
+    local cache key anchor k="" j="" age
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/api-credit-balance.json"
     # The anchor file as api-credit resolves it, so a calibrate shows on the next render.
     anchor=${SYG_CREDIT_ANCHOR:-${SYG_CREDIT_LEDGER:-}.anchor.json}
@@ -448,8 +501,20 @@ credit_balance_json() {
     fi
     j=$("$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/api-credit" statusline --json </dev/null 2>/dev/null)
     [ -n "$j" ] || return 0
-    tmp="$cache.tmp.$$"
-    { mkdir -p "${cache%/*}" && printf '%s\n%s\n' "$key" "$j" > "$tmp" && mv -f "$tmp" "$cache"; } 2>/dev/null || rm -f "$tmp" 2>/dev/null
+    (
+        _syg_tmp="$cache.tmp.${BASHPID:-$$}"
+        _syg_bg_child=""
+        trap '_syg_tmp_cleanup' EXIT
+        trap '_syg_tmp_cleanup; exit 143' TERM
+        trap '_syg_tmp_cleanup; exit 130' INT
+        trap '_syg_tmp_cleanup; exit 129' HUP
+        if mkdir -p "${cache%/*}" && printf '%s\n%s\n' "$key" "$j" > "$_syg_tmp"; then
+            mv -f -- "$_syg_tmp" "$cache" &
+            _syg_bg_child=$!
+            wait "$_syg_bg_child"
+            _syg_bg_child=""
+        fi
+    ) 2>/dev/null || true
     printf '%s\n' "$j"
 }
 
@@ -545,14 +610,10 @@ elif [ "$vendor_lane" = or ]; then
         # Touch first so concurrent renders inside the TTL don't stack fetches.
         touch "$or_cache"
         (
-            tmp="$or_cache.tmp.$$"
-            if curl -sf -m 10 "${OPENROUTER_CREDITS_URL:-https://openrouter.ai/api/v1/credits}" \
-                -H "Authorization: Bearer $or_tok" \
-                -o "$tmp" && jq -e '.data | type == "object" and has("total_credits") and has("total_usage")' "$tmp" &>/dev/null; then
-                mv "$tmp" "$or_cache"
-            else
-                rm -f "$tmp"
-            fi
+            _syg_bg_fetch_cache "$or_cache" \
+                '.data | type == "object" and has("total_credits") and has("total_usage")' \
+                "${OPENROUTER_CREDITS_URL:-https://openrouter.ai/api/v1/credits}" \
+                -H "Authorization: Bearer $or_tok"
         ) </dev/null &>/dev/null &
         disown 2>/dev/null
     fi
@@ -643,14 +704,10 @@ else
             if [ -z "$tok" ]; then
                 exit 0
             fi
-            tmp="$usage_cache.tmp.$$"
-            if curl -sf -m 10 https://api.anthropic.com/api/oauth/usage \
-                -H "Authorization: Bearer $tok" -H "anthropic-beta: oauth-2025-04-20" \
-                -o "$tmp" && jq -e '.limits' "$tmp" &>/dev/null; then
-                mv "$tmp" "$usage_cache"
-            else
-                rm -f "$tmp"
-            fi
+            _syg_bg_fetch_cache "$usage_cache" \
+                '.limits' \
+                https://api.anthropic.com/api/oauth/usage \
+                -H "Authorization: Bearer $tok" -H "anthropic-beta: oauth-2025-04-20"
         ) </dev/null &>/dev/null &
         disown 2>/dev/null
     fi
