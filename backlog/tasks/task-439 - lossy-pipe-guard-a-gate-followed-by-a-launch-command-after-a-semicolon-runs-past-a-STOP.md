@@ -1,7 +1,7 @@
 ---
 id: TASK-439
 title: 'lossy-pipe-guard: a gate followed by a launch command after `;` runs past a STOP'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T16:58:10Z'
 labels:
@@ -29,11 +29,13 @@ Recommendation at filing: (a), in this hook, with the `echo done` probe row kept
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `<gate> | tail -1; <launch>` and `<gate>; <launch>` block with a message naming the safe shape (`<gate> && <launch>`), red before the fix
-- [ ] #2 `<gate> | tail -1; <read command>` still passes (the common read-after-gate shape), and `<gate> | tail -1; echo done` is reconsidered explicitly in the PR
-- [ ] #3 The launch word list is a documented knob with a generic default and ships with its toggle
+- [x] #1 `<gate> | tail -1; <launch>` and `<gate>; <launch>` block with a message naming the safe shape (`<gate> && <launch>`), red before the fix
+- [x] #2 `<gate> | tail -1; <read command>` still passes (the common read-after-gate shape), and `<gate> | tail -1; echo done` is reconsidered explicitly in the PR
+- [x] #3 The launch word list is a documented knob with a generic default and ships with its toggle
 <!-- AC:END -->
 
 ## Implementation Notes
 
 Incident launch shapes (platform session, 2026-12-14): (1) `<gate> | tail -1; <suite runner script> …`; (2) `<gate> | tail -n 1; <job runner> run …`. The job runner there is machine-local, so it belongs in that machine's settings list, never the plugin default. Plugin default should cover the generic launchers the plugin itself ships or already knows: the suite words lossy-pipe-guard already reads (`SYG_LOSSY_PIPE_SUITES` family), the plugin's long-job runner `run`, and `cloud-test`; check whether the existing suite/job token lists can be reused instead of a third list. Note `tail -n 1` as well as `tail -1` in probe rows.
+
+Done: PR #764, merged 3dc542fa after 4 review rounds (PASS on 5f88c8a0). AC1: probe rows `gate-discard: piped gate; suite launch blocks`, `…; long-job launch blocks` (`tail -n 1`), `unpiped gate; pytest launch blocks`, `newline form blocks` (lossy-pipe-guard.probe.sh:998-1002), red before the fix (worker red-first, round 1); the banner names `<gate> && <launch>`. AC2: `gate: piped gate ended by semicolon passes` (`… | tail -1; echo done`, :967) kept passing and reconsidered in the PR body; `mem-gate; echo hi` passes. AC3: SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS (extra launch words, unset default) plus toggle SYG_LOSSY_PIPE_GATE_DISCARDS (default 1), both in knobs.tsv and docs/config.md; the default launch list reuses the hook's existing suite and job tokens. Remaining PASS-review lows carried in the repo's carried-lows file under #764.
