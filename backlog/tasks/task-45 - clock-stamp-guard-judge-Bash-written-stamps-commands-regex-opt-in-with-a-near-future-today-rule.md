@@ -3,10 +3,10 @@ id: TASK-45
 title: >-
   clock-stamp-guard: judge Bash-written stamps (commands-regex opt-in) with a
   near-future-today rule
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-20T19:42:00Z'
-updated_date: '2026-12-14T04:35:00Z'
+updated_date: '2026-12-14T22:08:34Z'
 labels:
   - hooks
 dependencies: []
@@ -37,4 +37,5 @@ Must block (via SYG_CLOCK_STAMP_NOW): line-leading `11-20 11:13` at 11:10; mid-l
 <!-- SECTION:NOTES:BEGIN -->
 Evidence 2026-12-13 (Seyag A): a guessed mid-line clock ('23:25:' written when the clock read 23:20) reached a role file through `claude-role --note` (Bash path) while the Edit path blocked the same stamp. Bash-written stamps stay unjudged until this lands.
 Evidence 2026-12-14 (Seyag A), second bite in two days: a guessed line-leading stamp ('12-14 15:45' at 15:25) reached a role file through `claude-role --set --handoff FILE`; the stamp sat inside FILE (written by Write to an unguarded scratch path), so the command-text regex of mechanism 1 would miss it too. The Edit path blocked the same stamp minutes later. Proposed extra mechanism: claude-role itself refuses a line-leading stamp more than 60 s ahead of now on every write path (--note, --handoff FILE, --next, --need), reusing clock-stamp-guard's stamp parser — one check at the one writer, no regex config. Queued next after TASK-407 as the top paper cut.
+Done 2026-12-14 via PR #767 (9ad391d6): claude-role judges every --set write (--note, --next, --need, --handoff FILE) with clock-stamp-guard's checker under the same paths file; an added future or x-placeholder stamp is refused with nothing written. The two recorded bites are both claude-role writes. Mechanisms 1-4 (generic Bash branch, mid-line, near-future-today) move to TASK-445; a bare time with no date stays a known gap there.
 <!-- SECTION:NOTES:END -->
