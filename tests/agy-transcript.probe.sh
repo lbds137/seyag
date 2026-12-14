@@ -397,6 +397,46 @@ recs15, _ = at.convert_records([planner(1, calls=[{"name": "run_command", "args"
 row("15. convert_records uses the passed mapper",
     seen15 and recs15[0]["message"]["content"][0]["name"] == "Fake", recs15)
 
+# 16. shared user_body and is_peer_mail exports
+ub16 = (
+    at.user_body("<USER_REQUEST>hi</USER_REQUEST><ADDITIONAL_METADATA>m"),
+    at.user_body("  <USER_REQUEST>open\n<ADDITIONAL_METADATA>m"),
+    at.user_body("bare\n<ADDITIONAL_METADATA>m"),
+)
+row("16. user_body unwraps closed tag, leading unclosed tag, and strips metadata",
+    ub16 == ("hi", "open", "bare"), ub16)
+row("16. is_peer_mail matches [PEER MAIL prefix with optional leading whitespace",
+    at.is_peer_mail("[PEER MAIL from a] x") and at.is_peer_mail("  \n[PEER MAIL - synthetic]"),
+    (at.is_peer_mail("[PEER MAIL from a] x"), at.is_peer_mail("  \n[PEER MAIL - synthetic]")))
+row("16. is_peer_mail rejects normal text, embedded marker, and non-str",
+    not at.is_peer_mail("hello") and not at.is_peer_mail("see [PEER MAIL")
+    and not at.is_peer_mail(None) and not at.is_peer_mail(123))
+
+# 17. shared parse_ask_answers export
+ask_ok = "Created At: 2026-01-01T00:00:00Z\nCompleted At: 2026-01-01T00:01:00Z\nA1: first\ncont\nA2: second"
+ask_res = at.parse_ask_answers(ask_ok)
+row("17. parse_ask_answers parses Created At, Completed At, and multi-line A1..A2 answers",
+    ask_res == ("2026-01-01T00:01:00Z", [(1, "first\ncont"), (2, "second")]), ask_res)
+ask_skip = "Created At: 2026-01-01T00:00:00Z\nCompleted At: 2026-01-01T00:02:00Z\nA1: User Skipped\nA2: "
+ask_skip_res = at.parse_ask_answers(ask_skip)
+row("17. parse_ask_answers preserves User Skipped and blank answers for caller filtering",
+    ask_skip_res == ("2026-01-01T00:02:00Z", [(1, "User Skipped"), (2, "")]), ask_skip_res)
+ask_bad = [
+    at.parse_ask_answers("Completed At: 2026-01-01T00:01:00Z\nA1: x"),
+    at.parse_ask_answers("Created At: 2026-01-01T00:00:00Z\nA1: x"),
+    at.parse_ask_answers("Created At: 2026-01-01T00:00:00Z\nCompleted At: 2026-01-01T00:01:00Z\n"),
+    at.parse_ask_answers("Created At: 2026-01-01T00:00:00Z\nFoo: bar\nCompleted At: 2026-01-01T00:01:00Z\nA1: x"),
+    at.parse_ask_answers(None),
+]
+row("17. parse_ask_answers rejects missing headers, missing A1, unknown header, and non-str",
+    all(r is None for r in ask_bad), ask_bad)
+
+# 18. shared AGY_STEP_TYPES export
+row("18. AGY_STEP_TYPES contains the 5 real step types and excludes SYSTEM_MESSAGE",
+    at.AGY_STEP_TYPES == ("USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "ERROR_MESSAGE", "CHECKPOINT")
+    and "SYSTEM_MESSAGE" not in at.AGY_STEP_TYPES,
+    at.AGY_STEP_TYPES)
+
 sys.exit(failed)
 PYEOF
 rc=$?
