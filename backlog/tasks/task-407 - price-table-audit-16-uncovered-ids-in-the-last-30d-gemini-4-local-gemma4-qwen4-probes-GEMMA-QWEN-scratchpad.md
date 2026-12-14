@@ -3,7 +3,7 @@ id: TASK-407
 title: >-
   price-table --audit: 16 uncovered ids in the last 30d (gemini-4-*, local
   gemma4/qwen4 probes, GEMMA/QWEN scratchpad)
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-12T06:26:00Z'
 labels:
@@ -30,3 +30,11 @@ Owner ruling 2026-12-14 (relayed by the machine-management session), settles fam
 - [ ] #2 --audit still reports a local tag whose family has no row
 - [ ] #3 Families (a) and (c) each get a recorded disposition
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-14 (Seyag A, lane B parked). Shipped on branch `worktree-agent-t407` (commit cc6a785b, PR pending). CC applies a non-built-in modelPricing key to that one id only (settings-reference docs, not runtime-confirmed), so a family row alone could never price `-cc<N>k` variants in the status line. The family rate tuple is now expanded into exact keys through the user/host knob `PRICE_TABLE_LOCAL_TAGS`. `--audit` hints at the family for an unconfigured tag (AC#2), and `--sync` checks each family against its OR source slug.
+Dispositions (AC#3): (a) gemini-4-* got real rows: OR `google/gemini-4-*` rows from the OR feed, plus direct rows from the AI Studio pricing page. The direct rows' cacheWrite is the input rate until Google's cache-write pricing starts; that re-check is TASK-442. (c) GEMMA / QWEN / probe-main: ruled out. They are stub-server probe sessions (replies in about 150 ms, text "ok", fake `toolu_probe1` ids, no API spend). They get no rows, and the audit stays red on them until they leave the 30-day window. If such ids keep recurring, the trigger is an audit ignore knob.
+Owed after merge: the machine config sets PRICE_TABLE_LOCAL_TAGS to the local tags in use, then the owner runs the `price-table --apply` sudo line. Runtime proof (a local session's status line showing the list-equivalent price) is owed after that.
+<!-- SECTION:NOTES:END -->
