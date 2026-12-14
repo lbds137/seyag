@@ -30,7 +30,7 @@ HOOK="$SCRIPT_DIR/lossy-pipe-guard.sh"
 
 # Hermetic by default: a wrapper list, suite/job toggle or runner alias set in
 # the caller's environment would change the verdicts below.
-unset SYG_LOSSY_PIPE_GH_WRAPPERS SYG_LOSSY_PIPE_STATE_CMDS SYG_LOSSY_PIPE_SUITES SYG_LONG_JOB_CMD SYG_LOSSY_PIPE_JOBS
+unset SYG_LOSSY_PIPE_GH_WRAPPERS SYG_LOSSY_PIPE_STATE_CMDS SYG_LOSSY_PIPE_SUITES SYG_LONG_JOB_CMD SYG_LOSSY_PIPE_JOBS SYG_LOSSY_PIPE_GATES SYG_LOSSY_PIPE_GATE_CMDS
 
 FAILURES=0
 
@@ -927,6 +927,72 @@ if [ "$STATE_RC" -eq 2 ] \
   printf 'PASS  (banner)  state block prints the state-command banner and remedies\n'
 else
   printf 'FAIL  (banner missing state header/remedies)  state block banner\n'
+  FAILURES=$((FAILURES + 1))
+fi
+
+# --- gate family (rule 5): a gate piped to a filter whose status is consumed ---
+# run_gate <env-assignment|-> <expected-exit> <label> <command> — the same check
+# with one env assignment (`NAME=value`, `-` for none) applied for this call.
+run_gate() {
+  local envspec="$1" expected="$2" label="$3" cmd="$4"
+  local -a envs=()
+  [ "$envspec" != "-" ] && envs=("$envspec")
+  jq -n --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}' \
+    | env "${envs[@]}" "$HOOK" >/dev/null 2>&1
+  local actual=$?
+  if [ "$actual" -eq "$expected" ]; then
+    printf 'PASS  (exit %d)  %s\n' "$actual" "$label"
+  else
+    printf 'FAIL  (exit %d, expected %d)  %s\n' "$actual" "$expected" "$label"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+run_gate - 2 "gate: mem-gate | tail && go blocks" 'mem-gate | tail -1 && echo go'
+run_gate - 2 "gate: load-gate | grep || exit blocks" 'load-gate | grep -q go || exit 1'
+run_gate - 2 "gate: if-condition pipeline blocks" 'if mem-gate | grep -q ok; then echo go; fi'
+run_gate - 2 "gate: while-condition pipeline blocks" 'while load-gate | grep -q busy; do sleep 1; done'
+run_gate - 2 "gate: negated if-condition blocks" 'if ! mem-gate | grep -q ok; then echo stop; fi'
+run_gate - 2 "gate: claude-usage --ok | tail && blocks" 'claude-usage --ok | tail -1 && echo go'
+run_gate - 2 "gate: gate-run | sed && blocks" 'gate-run x | sed s/a/b/ && echo go'
+run_gate - 2 "gate: pass-through stage then filter blocks" 'mem-gate | cat | tail -1 && echo go'
+run_gate - 2 "gate: pipe-amp shorthand blocks" 'mem-gate |& tail -1 && echo go'
+run_gate - 2 "gate: uppercase gate and filter block" 'MEM-GATE | TAIL -1 && echo go'
+run_gate - 2 "gate: gate later in a chain blocks" 'cd x && mem-gate | tail -1 && echo go'
+run_gate - 2 "gate: multi-line chain blocks" $'echo a\nmem-gate | tail -1 && echo go'
+run_gate SYG_LOSSY_PIPE_GATE_CMDS=my-gate 2 "gate: knob-listed custom token blocks" 'my-gate | tail -1 && run'
+run_gate SYG_LOSSY_PIPE_GATE_CMDS=my-gate 0 "gate: knob replaces the default list" 'mem-gate | tail -1 && echo go'
+run_gate - 0 "gate: unlisted custom token passes (knob unset)" 'my-gate | tail -1 && run'
+run_gate - 0 "gate: unpiped gate chain passes" 'mem-gate && echo go'
+run_gate - 0 "gate: piped gate with no consumer passes" 'mem-gate | tail -1'
+run_gate - 0 "gate: piped gate ended by semicolon passes" 'mem-gate | tail -1; echo done'
+run_gate - 0 "gate: piped gate ended by newline passes" $'mem-gate | tail -1\necho done'
+run_gate - 0 "gate: piped gate only PRECEDED by && passes" 'echo a && mem-gate | tail -1'
+run_gate - 0 "gate: set -o pipefail before exempts" 'set -o pipefail; mem-gate | tail -1 && echo go'
+run_gate - 0 "gate: set -euo pipefail before exempts" 'set -euo pipefail; load-gate | grep -q go || exit 1'
+run_gate - 0 "gate: set -o errexit -o pipefail before exempts" 'set -o errexit -o pipefail; mem-gate | tail -1 && echo go'
+run_gate - 0 "gate: pipefail set in the same && chain exempts" 'set -o pipefail && mem-gate | tail -1 && echo go'
+run_gate - 2 "gate: pipefail set AFTER the pipeline does not exempt" 'mem-gate | tail -1 && echo go; set -o pipefail'
+run_gate - 2 "gate: set -e without pipefail does not exempt" 'set -e; mem-gate | tail -1 && echo go'
+run_gate SYG_LOSSY_PIPE_GATES=0 0 "gate: toggle off passes" 'mem-gate | tail -1 && echo go'
+run_gate SYG_LOSSY_PIPE_GATE_CMDS= 0 "gate: set-but-empty list passes" 'mem-gate | tail -1 && echo go'
+run_gate - 0 "gate: quoted prose is inert data" 'echo "mem-gate | tail -1 && go"'
+run_gate - 0 "gate: sibling token with a dash suffix passes" 'mem-gate-x | tail -1 && echo go'
+run_gate - 0 "gate: gate in argument position of a non-gate stage still needs a filter" 'echo hi | mem-gate && echo go'
+run_gate - 2 "gate: brace group then && blocks" '{ mem-gate | tail -1; } && go'
+run_gate - 2 "gate: brace group then || blocks" '{ load-gate | grep -q go; } || exit 1'
+run_gate - 2 "gate: brace group as if-condition blocks" 'if { mem-gate | grep -q ok; }; then echo y; fi'
+run_gate - 0 "gate: brace group then ; passes" '{ mem-gate | tail -1; }; go'
+run_gate - 2 "gate: git family verdict unchanged" 'git push | tail'
+BANNER_GATE_ERR=$(printf '%s' 'mem-gate | tail -1 && echo go' \
+  | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
+  | "$HOOK" 2>&1 >/dev/null); BANNER_GATE_RC=$?
+if [ "$BANNER_GATE_RC" -eq 2 ] \
+  && grep -qF "LOSSY PIPE GUARD — gate status piped away" <<<"$BANNER_GATE_ERR" \
+  && grep -qF "set -o pipefail" <<<"$BANNER_GATE_ERR" \
+  && grep -qF "syg_lossy_pipe_gates = 0" <<<"$BANNER_GATE_ERR"; then
+  printf 'PASS  (banner)  gate block prints the gate banner and remedies\n'
+else
+  printf 'FAIL  (banner missing gate header/remedies)  gate block banner\n'
   FAILURES=$((FAILURES + 1))
 fi
 

@@ -1,8 +1,8 @@
 #!/bin/bash
 # PreToolUse hook (matcher: Bash): block commands whose output MUST be read
 # whole from being piped into something that discards part of it. Ported from
-# Tzurot's .claude/hooks/lossy-pipe-guard.sh. Four rules today, each a
-# (target, lossy-stage) pair:
+# Tzurot's .claude/hooks/lossy-pipe-guard.sh. Five rules today, each a
+# (target, lossy-stage) pair (rule 5 adds a status-consumed condition):
 #
 #   1. git commit/push  ×  tail|head|grep|sed|awk
 #      The shape that repeatedly swallowed hook rejections (commitlint,
@@ -44,6 +44,35 @@
 #      SYG_LONG_JOB_CMD's first word) prints its refusals BEFORE the job
 #      starts; a filter can drop that line, and "no output" reads as
 #      "running fine".
+#
+#   5. gate command  ×  tail|head|grep|sed|awk, status consumed (rule name
+#      `gate`, toggle SYG_LOSSY_PIPE_GATES=0 disables the family; default on)
+#      A GATE is a command whose exit code is the verdict (a memory, load or
+#      usage gate). Without `pipefail`, `<gate> | tail -1 && <launch>` hands
+#      `&&` the FILTER's exit code (0), so the launch runs past a gate STOP.
+#      Targets: the command words in SYG_LOSSY_PIPE_GATE_CMDS (whitespace
+#      separated, matched like the STATE_CMDS tokens above: exact command word,
+#      case-insensitive, not preceded or followed by `-` or a word character).
+#      UNSET means the plugin's own gate bins, `mem-gate load-gate gate-run
+#      claude-usage`; SET-BUT-EMPTY means no gate tokens (family inert).
+#      `claude-usage --ok` is its gate form; a non-`--ok` `claude-usage` piped
+#      into a filter inside a chain is an ACCEPTED over-block.
+#      Blocks ONLY when the pipeline's exit status is consumed: the pipeline
+#      is followed by `&&` or `||`, or it is the last pipeline of a bare brace
+#      group so followed (`{ <gate> | tail -1; } && cmd`), or it is the
+#      condition of `if`/`elif`/`while`/`until` (first word, optionally after
+#      `!`; `if { <gate> | grep -q ok; }; then` counts too). A piped
+#      gate whose segment ends at `;`, a newline or the end of the command
+#      feeds nothing and passes; so does one that is only PRECEDED by `&&`.
+#      Exempt when `set -o pipefail` (also `set -euo pipefail`, `set -o errexit
+#      -o pipefail`, any `set -<letters>o pipefail`) appears in the command
+#      text BEFORE the pipeline; pipefail set after it does not help.
+#      Known gaps: a gate pipeline INSIDE a substitution
+#      (`x=$(<gate> | tail) && cmd`) is out of scope (the rule reads the outer
+#      command only), and shapes that read `$?` after a pipe are not this
+#      rule's (TASK-387), and a brace group with a redirect after the closer
+#      (`{ <gate> | tail -1; } > out && cmd`) is not read as consumed. A one-character gate token would over-match the
+#      quote placeholder `S`, as for STATE_CMDS: never list one.
 #
 # Background: the seyag rules (rules/core.md § Lossy steps are for known
 # output shapes) name grep/head/tail/sed pipes as the lossy steps that turn a
@@ -218,6 +247,11 @@ read -r -d '' -a GH_WRAPPERS <<<"${SYG_LOSSY_PIPE_GH_WRAPPERS:-}" || true
 STATE_CMDS=()
 read -r -d '' -a STATE_CMDS <<<"${SYG_LOSSY_PIPE_STATE_CMDS:-}" || true
 
+# Rule 5's gate tokens. `-` (not `:-`) so a SET-BUT-EMPTY knob means "no gate
+# tokens" while UNSET falls back to the plugin's own gate bins.
+GATE_CMDS=()
+read -r -d '' -a GATE_CMDS <<<"${SYG_LOSSY_PIPE_GATE_CMDS-mem-gate load-gate gate-run claude-usage}" || true
+
 mentions_target() { # <text> — 0 when the text could carry a rule's target
   case "$1" in
     *git*commit*|*git*push*|*gh*pr*|*gh*run*|*gh*api*) return 0 ;;
@@ -248,6 +282,11 @@ mentions_target() { # <text> — 0 when the text could carry a rule's target
   for s in "${STATE_CMDS[@]}"; do
     [[ "$1" == *"$s"* ]] && return 0
   done
+  if [ "${SYG_LOSSY_PIPE_GATES:-1}" != "0" ]; then
+    for s in "${GATE_CMDS[@]}"; do
+      [[ "$1" == *"$s"* ]] && return 0
+    done
+  fi
   return 1
 }
 
@@ -791,6 +830,56 @@ def pipeline_block(text, outer=False):
     return None
 
 
+# Rule 5: gate status piped away. Needs the chain operators KEPT (pipeline_block
+# discards them), so it walks its own split. Outer command only.
+GATES_ENABLED = os.environ.get("SYG_LOSSY_PIPE_GATES", "1") != "0"
+_gate_parts = [
+    r"(?<![-\w])" + re.escape(_tok) + r"(?![-\w])"
+    for _tok in re.split(
+        r"[ \t\n]+",
+        os.environ.get("SYG_LOSSY_PIPE_GATE_CMDS", "mem-gate load-gate gate-run claude-usage"),
+    )
+    if _tok
+]
+GATE_TARGET = re.compile("(?i)" + "|".join(_gate_parts)) if (GATES_ENABLED and _gate_parts) else None
+# `set` flags ending in `o pipefail` (`set -o pipefail`, `set -euo pipefail`,
+# `set -o errexit -o pipefail`).
+PIPEFAIL_SET = re.compile(r"(?<![-\w])set(?:\s+[^\s;&|]+)*?\s+-[A-Za-z]*o\s+pipefail(?![-\w])")
+# A segment whose first word (after an optional `!`) makes the pipeline a condition.
+COND_LEAD = re.compile(r"(?i)^\s*(?:if|elif|while|until)(?![-\w])")
+# A segment that is only a closing brace: `{ gate | tail -1; } && cmd`.
+BARE_CLOSE_BRACE = re.compile(r"^\s*\}\s*$")
+
+
+def gate_block(text):
+    """True when a listed gate is piped into a filter whose status is consumed."""
+    if GATE_TARGET is None:
+        return False
+    text = text.replace("|&", "|")
+    parts = re.split(r"(&&|\|\||;|\n)", text)
+    before = ""
+    for idx in range(0, len(parts), 2):
+        segment = parts[idx]
+        nxt = parts[idx + 1] if idx + 1 < len(parts) else ""
+        stages = segment.split("|")
+        lead = segment.lstrip()
+        if lead.startswith("!"):
+            lead = lead[1:]
+        consumed = nxt in ("&&", "||") or COND_LEAD.match(lead) is not None
+        # `{ gate | tail; } && cmd`: the brace group's closing `}` is its own
+        # segment, and the chain operator after it consumes the status.
+        if not consumed and nxt in (";", "\n") and idx + 3 < len(parts):
+            consumed = BARE_CLOSE_BRACE.match(parts[idx + 2]) is not None and parts[idx + 3] in ("&&", "||")
+        if consumed and not PIPEFAIL_SET.search(before):
+            for i, stage in enumerate(stages[:-1]):
+                if GATE_TARGET.search(stage) and any(
+                    FILTERS.match(stage_head(later)) for later in stages[i + 1 :]
+                ):
+                    return True
+        before += segment + nxt
+    return False
+
+
 # A substitution interior is a pipeline bash actually runs, and blanking hides
 # it from the stage split below (`x=$(git push 2>&1 | tail -5)` used to block
 # because the inner pipe stayed visible). Scan every captured interior with the
@@ -840,6 +929,8 @@ while _i < len(_pending):
         raise SystemExit
 
 name = pipeline_block(cmd, outer=True)
+if not name and gate_block(cmd):
+    name = "gate"
 if name:
     print("block:" + name)
     raise SystemExit
@@ -848,7 +939,7 @@ PYEOF
 ) || exit 0
 
 case "$VERDICT" in
-  block:git | block:gh | block:suite | block:job | block:state) ;;
+  block:git | block:gh | block:suite | block:job | block:state | block:gate) ;;
   *) exit 0 ;;
 esac
 
@@ -914,6 +1005,29 @@ This block stopped the WHOLE command: nothing in its && chain ran.
 A project that does not want this family sets
 syg_lossy_pipe_jobs = 0 in .claude/seyag.toml
 (or SYG_LOSSY_PIPE_JOBS=0 in settings.json env).
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MSG
+elif [ "$VERDICT" = "block:gate" ]; then
+  cat >&2 << 'MSG'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+LOSSY PIPE GUARD — gate status piped away
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+This pipes a LISTED gate (SYG_LOSSY_PIPE_GATE_CMDS) into a filter
+(tail/head/grep/sed/awk) whose exit status then feeds `&&`, `||` or an
+`if`/`while` condition. Without `pipefail` the `&&` reads the FILTER's
+exit code (0), not the gate's, so the next command runs past a gate STOP.
+
+Safe shapes:
+  - Run the gate unpiped:   <gate> && <cmd>
+  - Capture, then filter:
+      out=$(<gate>); rc=$?; printf '%s\n' "$out" | tail -1; [ $rc -eq 0 ] && <cmd>
+  - Or run `set -o pipefail;` first in the same command.
+
+A project that does not want this family sets
+syg_lossy_pipe_gates = 0 in .claude/seyag.toml
+(or SYG_LOSSY_PIPE_GATES=0 in settings.json env); the gate word list is
+SYG_LOSSY_PIPE_GATE_CMDS.
+This block stopped the WHOLE command: nothing in its && chain ran.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MSG
 elif [ "$VERDICT" = "block:state" ]; then
