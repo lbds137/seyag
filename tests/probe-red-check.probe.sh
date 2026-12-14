@@ -162,23 +162,17 @@ check_term_interrupt() {
     slow_pid=$(tr -d '[:space:]' <"$ready_file" 2>/dev/null || true)
     sid_alive=0
     if [[ $slow_pid =~ ^[0-9]+$ ]]; then
-      if kill -0 "$slow_pid" 2>/dev/null; then
-        sid_alive=1
-      elif command -v setsid >/dev/null 2>&1; then
-        if kill -0 -- "-$slow_pid" 2>/dev/null; then
-          sid_alive=1
-        else
-          own_sid=$(ps -o sid= -p "$$" 2>/dev/null | tr -d '[:space:]')
-          if [ -n "$own_sid" ] && ps -o stat= --sid "$own_sid" >/dev/null 2>&1; then
-            sid_out=$(ps -o stat= --sid "$slow_pid" 2>/dev/null || true)
-            while IFS= read -r line; do
-              if [ -n "$line" ] && [[ $line != Z* ]]; then
-                sid_alive=1
-                break
-              fi
-            done <<<"$sid_out"
+      own_sid=$(ps -o sid= -p "$$" 2>/dev/null | tr -d '[:space:]')
+      if command -v setsid >/dev/null 2>&1 && [ -n "$own_sid" ] && ps -o stat= --sid "$own_sid" >/dev/null 2>&1; then
+        sid_out=$(ps -o stat= --sid "$slow_pid" 2>/dev/null || true)
+        while IFS= read -r line; do
+          if [ -n "$line" ] && [[ $line != Z* ]]; then
+            sid_alive=1
+            break
           fi
-        fi
+        done <<<"$sid_out"
+      elif kill -0 "$slow_pid" 2>/dev/null || { command -v setsid >/dev/null 2>&1 && kill -0 -- "-$slow_pid" 2>/dev/null; }; then
+        sid_alive=1
       fi
     else
       sid_alive=1
