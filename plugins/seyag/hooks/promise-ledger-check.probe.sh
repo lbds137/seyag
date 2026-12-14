@@ -342,6 +342,12 @@ mktx_bash "$TMP/r5c.jsonl" "$PROMISE_TXT" "printf '%s\n' '- follow up on X' >> T
 check 0 "promise + Bash append to TODO.md is credited" "$TMP/r5c.jsonl"
 mktx_bash "$TMP/r5d.jsonl" "$PROMISE_TXT" "grep -n 'follow up' $HOME/Documents/claude-memory/roles/x.md"
 check 2 "promise + read-only Bash grep of a role file is NOT credited" "$TMP/r5d.jsonl"
+mktx_bash "$TMP/r5d2.jsonl" "$PROMISE_TXT" "grep -n 'follow up' $HOME/Documents/claude-memory/roles/x.md 2>/dev/null"
+check 2 "promise + read-only Bash grep with a 2>/dev/null redirect is NOT credited" "$TMP/r5d2.jsonl"
+mktx_bash "$TMP/r5d3.jsonl" "$PROMISE_TXT" "grep -n 'follow up' $HOME/Documents/claude-memory/roles/x.md 2>&1"
+check 2 "promise + read-only Bash grep with a 2>&1 redirect is NOT credited" "$TMP/r5d3.jsonl"
+mktx_bash "$TMP/r5d4.jsonl" "$PROMISE_TXT" "printf '%s\n' 'x' > $HOME/Documents/claude-memory/roles/x.md"
+check 0 "promise + Bash stdout redirect into a role file is credited" "$TMP/r5d4.jsonl"
 mktx_bash "$TMP/r5e.jsonl" "$PROMISE_TXT" "sed -i 's/a/b/' docs/notes.md"
 check 2 "promise + Bash edit of a NON-ledger file is NOT credited" "$TMP/r5e.jsonl"
 

@@ -126,7 +126,7 @@ TRACKER_CLI_RE = re.compile(r"\b(?:tracker|backlog(?:\.md)?)\s+task\s+(?:create|
 # way. Loose on purpose: a stray credit costs one missed reminder, while a
 # missing one blocks a turn that did file.
 BASH_WRITE_RE = re.compile(
-    r"\bsed\s+(?:-[^\s]*\s+)*-i|\bperl\s+(?:-[^\s]*\s+)*-[^\s]*i|>>?|\btee\b"
+    r"\bsed\s+(?:-[^\s]*\s+)*-i|\bperl\s+(?:-[^\s]*\s+)*-[^\s]*i|(?<![0-9])1?>>?(?!&)|&>>?|\btee\b"
     r"|open\([^)]*,\s*['\"][wa]|write_text\(|writeFileSync\(|appendFileSync\("
 )
 CD_RE = re.compile(r"(?:^|[;&|(]\s*)cd\s+(['\"]?)([^\s'\";&|)]+)\1")
