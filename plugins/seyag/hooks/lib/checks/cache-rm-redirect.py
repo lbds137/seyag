@@ -48,8 +48,8 @@ def check(payload_text):
         return allow
 
     lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    import sys
     try:
-        import sys
         sys.path.insert(0, lib_dir)
         from delete_commands import analyze, cache_lines, worktree_target
         # The analysis is shared with recursive-rm-guard, which defers only on
@@ -60,6 +60,13 @@ def check(payload_text):
     except Exception:
         # An import or analysis failure lets the call through (fail-open).
         return allow
+    finally:
+        # Leave sys.path as found (the bundle runs other members after this):
+        # drop the one entry inserted above, if it is still there.
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
 
     if rc not in (0, 11) or not joined.rstrip("\n"):
         return allow

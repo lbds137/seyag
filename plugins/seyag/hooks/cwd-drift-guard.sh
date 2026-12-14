@@ -89,11 +89,35 @@ command -v jq >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 command -v git >/dev/null 2>&1 || exit 0
 
-# The whole check (raw-JSON and decoded prefilters, the leading-cd resolution,
-# the repo/worktree detection, the segment scan and both banners) is
-# lib/checks/cwd-drift-guard.py's check(); this wrapper delegates and exits
-# with its rc. The same check() runs in-process in event-bundle mode
-# (run.sh --event with runner: "python", lib/event_bundle.py).
+INPUT=$(cat)
+# Raw-JSON prefilter before any jq fork: a call that never spells git (in any
+# case) or a JSON \u escape cannot block. It must be a SUPERSET of the decoded
+# check below. In raw JSON a newline or tab in the command is the two characters
+# \n or \t, so a `git` after one has no space or other class character before
+# it, and no preceding class can be required here. `\u` admits an escaped
+# spelling of a letter of git, such as an escaped g followed by it.
+# Fork order: the raw grep of INPUT is the one fork for a payload with no git
+# anywhere. Only when it matches, the `cwd` and `transcript_path` values are
+# stripped and the stripped copy is grepped again. Those are paths, so a `git`
+# in them (~/git/..., github, a digit) cannot make a command block; the strip
+# keeps them from costing the fast path. Why the strip is sound: inside a JSON
+# string every `"` is escaped, so the pattern `"cwd":"` (real quotes around the
+# key) can only match at an actual object key, never inside the command value;
+# the payload keys are Claude Code's fixed ones. Stripping those two values
+# therefore never removes command text. A sed failure skips the second grep and
+# goes on to jq: the prefilter must stay a superset, so it never exits 0 here.
+grep -qE '[Gg][Ii][Tt]|\\u' <<<"$INPUT" || exit 0
+if PREFILTER_INPUT=$(sed -E 's/"(cwd|transcript_path)"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"//g' <<<"$INPUT"); then
+  grep -qE '[Gg][Ii][Tt]|\\u' <<<"$PREFILTER_INPUT" || exit 0
+fi
+
+# The raw-JSON prefilter above keeps python off the fork path for a call that
+# never spells git; lib/checks/cwd-drift-guard.py's check() repeats it and
+# holds the rest (the decoded prefilter, the leading-cd resolution, the
+# repo/worktree detection, the segment scan and both banners). This wrapper
+# delegates the captured payload and exits with its rc. The same check() runs
+# in-process in event-bundle mode (run.sh --event with runner: "python",
+# lib/event_bundle.py).
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/cwd-drift-guard
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/cwd-drift-guard <<<"$INPUT"
 

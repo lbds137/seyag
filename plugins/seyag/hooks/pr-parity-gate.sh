@@ -49,10 +49,29 @@ set -uo pipefail
 command -v jq >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
-# The whole check (payload reads, prefilters, the candidate walk, the lint
-# loop, skip notes and block text) is lib/checks/pr-parity-gate.py's check();
-# this wrapper delegates and exits with its rc. The same check() runs
+INPUT=$(cat)
+CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || CMD=""
+[ -n "$CMD" ] || exit 0
+
+# Fast path: nothing to judge without gh, pr and create|edit in the text.
+case "$CMD" in
+  *gh*) ;;
+  *) exit 0 ;;
+esac
+case "$CMD" in
+  *pr*) ;;
+  *) exit 0 ;;
+esac
+case "$CMD" in
+  *create* | *edit*) ;;
+  *) exit 0 ;;
+esac
+
+# The fast path above keeps python off the fork path for a call that cannot
+# hit; lib/checks/pr-parity-gate.py's check() repeats it and holds the rest
+# (the candidate walk, the lint loop, skip notes and block text). This wrapper
+# delegates the captured payload and exits with its rc. The same check() runs
 # in-process in event-bundle mode (run.sh --event with runner: "python",
 # lib/event_bundle.py).
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/pr-parity-gate
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/pr-parity-gate <<<"$INPUT"

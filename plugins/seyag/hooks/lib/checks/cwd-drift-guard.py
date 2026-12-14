@@ -87,12 +87,21 @@ def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_d
     lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     import sys
     sys.path.insert(0, lib_dir)
-    from shell_quotes import (
-        ESCAPED_BLANK,
-        QUOTED_SPAN,
-        strip_heredoc_bodies,
-        strip_quoted_indexed,
-    )
+    try:
+        from shell_quotes import (
+            ESCAPED_BLANK,
+            QUOTED_SPAN,
+            strip_heredoc_bodies,
+            strip_quoted_indexed,
+        )
+    finally:
+        # Leave sys.path as found (the bundle runs other members after this):
+        # drop the one entry inserted above, if it is still there. shell_quotes
+        # has no function-level imports, so nothing later needs the entry.
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
 
     stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd))
     if stripped is None:
