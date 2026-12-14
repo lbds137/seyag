@@ -1,8 +1,9 @@
 #!/bin/bash
 # Python isolation: no shipped inline python run by a hook or bin can import a
 # module from the process cwd. Three parts:
-#   A. lint: every inline python3 site under plugins/ passes -I (a positive
-#      control over fixture strings runs first).
+#   A. lint: every inline python3 site in tracked and untracked non-ignored files
+#      under plugins/ passes -I (a positive control over fixture strings and an
+#      untracked-file fixture check A2 also run).
 #   B. runtime: four hooks, one per invocation form, run from a directory that
 #      plants re.py/json.py/shlex.py/subprocess.py; none may import a plant,
 #      and every python3 spawn must carry -I. Then recursive-rm-guard once more
@@ -29,7 +30,8 @@ pyc_files() {
 PYC_BEFORE=$(pyc_files "$REPO/plugins")
 
 # --- A. Lint ------------------------------------------------------------------
-LINT_OUT=$("$REAL_PY3" -I -B - "$REPO" <<'PYEOF'
+run_lint() {
+  "$REAL_PY3" -I -B - "$1" <<'PYEOF'
 import re
 import subprocess
 import sys
@@ -165,14 +167,16 @@ if control_bad:
     sys.exit(3)
 
 files = subprocess.run(
-    ["git", "-C", repo, "ls-files", "-z", "--", "plugins/"],
+    ["git", "-C", repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "plugins/"],
     capture_output=True, check=True,
 ).stdout.decode().split("\0")
 n_files = 0
 found = []
+seen = set()
 for path in files:
-    if not path or path.endswith((".probe.sh", ".md")):
+    if not path or path in seen or path.endswith((".probe.sh", ".md")):
         continue
+    seen.add(path)
     try:
         with open(repo + "/" + path, "rb") as fh:
             text = fh.read().decode("utf-8")
@@ -188,7 +192,9 @@ for v in found:
 print(f"SCANNED {n_files}")
 sys.exit(1 if found else 0)
 PYEOF
-)
+}
+
+LINT_OUT=$(run_lint "$REPO")
 LINT_RC=$?
 if [ "$LINT_RC" = 3 ]; then
   bad "lint positive control misclassified fixtures:"
@@ -198,6 +204,40 @@ elif [ "$LINT_RC" != 0 ]; then
   printf '%s\n' "$LINT_OUT" | grep -v '^SCANNED' | sed 's/^/        /'
 else
   ok "lint: every inline python3 site passes -I and a bytecode guard ($(printf '%s' "$LINT_OUT" | sed -n 's/^SCANNED //p') files scanned)"
+fi
+
+# --- A2. Untracked non-ignored fixture ----------------------------------------
+A2_REPO="$TMP/precommit"
+mkdir -p "$A2_REPO/plugins/seyag/bin" "$A2_REPO/plugins/seyag/hooks/lib"
+git -C "$A2_REPO" init -q
+git -C "$A2_REPO" config user.name probe
+git -C "$A2_REPO" config user.email probe@example.invalid
+printf '%s\n' 'plugins/seyag/hooks/lib/ignored_bad.sh' >"$A2_REPO/.gitignore"
+printf '%s\n' '#!/bin/bash' "python3 -I -B -c 'print(0)'" >"$A2_REPO/plugins/seyag/bin/clean-tracked"
+git -C "$A2_REPO" add .gitignore plugins/seyag/bin/clean-tracked
+git -C "$A2_REPO" commit -q -m init
+
+printf '%s\n' '#!/bin/bash' "python3 -c 'print(1)'" >"$A2_REPO/plugins/seyag/hooks/lib/untracked_bad.sh"
+printf '%s\n' '#!/bin/bash' "python3 -c 'print(2)'" >"$A2_REPO/plugins/seyag/hooks/lib/ignored_bad.sh"
+
+A2_OUT=$(run_lint "$A2_REPO"); A2_RC=$?
+if [ "$A2_RC" -eq 1 ] \
+  && grep -qF "VIOLATION plugins/seyag/hooks/lib/untracked_bad.sh:2: missing -I; missing bytecode guard" <<<"$A2_OUT" \
+  && ! grep -qF "ignored_bad.sh" <<<"$A2_OUT" \
+  && grep -qxF "SCANNED 2" <<<"$A2_OUT"; then
+  ok "A2: lint catches untracked violating file under plugins/ and skips gitignored file"
+else
+  bad "A2: expected rc=1, untracked_bad violation, no ignored_bad, SCANNED 2 (rc=$A2_RC): $A2_OUT"
+fi
+
+rm -f "$A2_REPO/plugins/seyag/hooks/lib/untracked_bad.sh"
+A2B_OUT=$(run_lint "$A2_REPO"); A2B_RC=$?
+if [ "$A2B_RC" -eq 0 ] \
+  && ! grep -qF "VIOLATION" <<<"$A2B_OUT" \
+  && grep -qxF "SCANNED 1" <<<"$A2B_OUT"; then
+  ok "A2: lint passes when only tracked clean file and gitignored violating file remain"
+else
+  bad "A2: expected rc=0, no VIOLATION, SCANNED 1 after removing untracked_bad (rc=$A2B_RC): $A2B_OUT"
 fi
 
 # --- B. Runtime rows ------------------------------------------------------------
