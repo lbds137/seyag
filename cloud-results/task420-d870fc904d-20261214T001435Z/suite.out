@@ -1,0 +1,220 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+FAIL  agy-transcript (exit 1)
+      ok   1. no-tool turn yields 2 records
+      ok   1. user record text is 'Merge?'
+      ok   1. assistant record has a text block
+      ok   2. tool_use ids are agy-1-0 and agy-1-1
+      ok   2. tool_use names map to Bash and Read
+      ok   2. results pair in call order
+      ok   2. closing text present
+      ok   2. pending drained after both results
+      ok   3. exit_code 1 -> is_error true
+      ok   3. error 'x' -> is_error true
+      ok   3. plain result -> is_error false
+      ok   3. exit_code 0 -> is_error false
+      ok   4. one tool_result only
+      ok   4. second id stays pending
+      ok   5. GENERIC after ERROR_MESSAGE is skipped
+      ok   5. pending cleared
+      ok   6. peer mail record has isMeta true
+      ok   6. current_turn starts at the earlier genuine user record
+      ok   7. manage_task kill -> TaskStop with task_id
+      ok   7. manage_task status stays raw
+      ok   7. schedule stays raw
+      ok   7b. thinking-only planner emits an empty-content assistant record
+      ok   8. first conversion wrote 3 records
+      ok   8. unterminated final JSON line is consumed
+      ok   8. earlier bytes unchanged (prefix) after each call
+      ok   8. step 3 and step 4 each appear exactly once
+      ok   8. an idle convert changes nothing
+      FAIL 9. converted content reflects the replacement file only [{'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'first body'}]}, 'agyStep': 0}, {'type': 'assistant', 'message': {'id': 'agy-1', 'role': 'assistant', 'content': [{'type': 'text', 'text': 'one'}]}, 'agyStep': 1}, {'type': 'assistant', 'message': {'id': 'agy-2', 'role': 'assistant', 'content': [{'type': 'text', 'text': 'three'}]}, 'agyStep': 2}]
+      ok   9. same-inode shrink resets out from scratch
+      ok   10. source is over 4 MiB
+      ok   10. conversion from the tail raises nothing
+      ok   10. only tail records converted (ancient ask outside the window)
+      ok   11. converted_path rejects id '../x'
+      ok   11. converted_path rejects id ''
+      ok   11. converted_path rejects id 'a/b'
+      ok   11. converted_path rejects id 'xxxxxxxxxxxx'
+      agy-transcript probe: FAILED (rc=1)
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+PASS  lines-check
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  process-baseline
+FAIL  python-isolation (exit 1)
+      FAIL: lint: inline python3 call without -I or without a bytecode guard (use python3 -I "${SYG_PY_CACHE_ARG:--B}" in hooks, python3 -I -B in bin):
+              VIOLATION plugins/seyag/hooks/lib/agy_transcript.py:8: missing bytecode guard (-B, -Xpycache_prefix=, or SYG_PY_CACHE_ARG): Pure Python 3 standard library; safe under `python3 -I`.
+      ok:   plant control: python3 -c from the plant dir imports a planted module (marker-shlex marker-subprocess marker-re marker-json )
+      ok:   recursive-rm-guard.sh (python3 - 3<<<): 1 python3 spawn(s), all -I, no planted module imported
+      ok:   lossy-pipe-guard.sh (python3 3<<<): 1 python3 spawn(s), all -I, no planted module imported
+      ok:   grep-escaped-dollar-guard.sh (python3 -c): 1 python3 spawn(s), all -I, no planted module imported
+      ok:   live-checkout-guard.sh (python3 -c live_checkout judge): 1 python3 spawn(s), all -I, no planted module imported
+      ok:   promise-ledger-check.sh (python3 <<): 1 python3 spawn(s), all -I, no planted module imported
+      ok:   run.sh recursive-rm-guard (pycache prefix): 1 python3 spawn(s), all -I with the prefix argument, no planted module, bytecode under the prefix
+      ok:   no new *.pyc under plugins/
+      ok:   C2: file check reports a new .pyc in a pre-existing __pycache__ (./seyag/lib/__pycache__/pyc_probe_mod.cpython-313.pyc 176)
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-zai-gate
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+167 passed, 2 failed (of 169)
