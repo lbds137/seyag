@@ -2,6 +2,27 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.324 - 2026-12-13
+
+### Features
+- **agy:** `SYG_AGY_TRANSCRIPT_EVENTS` (default `Stop`; `off` disables) chooses which agy events get a Claude-shaped transcript copy; a project or config-file value is read from the agy workspace (TASK-420) (#726)
+- **replay-hook:** `--max-calls N` caps a replay (newest files first) and `--progress N` sets the stderr progress interval (TASK-317) (#724)
+
+### Bug Fixes
+- **agy:** agy step-record Stop transcripts are converted to Claude shape (`hooks/lib/agy_transcript.py`, incremental, lock-safe pruning) so transcript-reading Stop gates no longer see "no turns" and fail open; a conversion failure keeps the raw path and says so on stderr; `manage_task` kill maps to `TaskStop` (TASK-420) (#726)
+- **backlog-priority-guard:** a backlog program held in a variable (`B=backlog; $B task create …`) is judged like a literal one (TASK-196) (#727)
+- **pr-closeout + security-sweep:** surface branch-sweep fetch failures on stderr, fold #713 lows (dotted subtask ID regex, exported CLAUDE_PROJECT_DIR, END-OF-HELP header, pr-monitoring SKILL.md offer/exit-1 docs, backlog-lint body_start pass-through), and deduplicate paginated alert numbers across open security-sweep surfaces (TASK-91) (#728)
+
+### Improvements
+- **replay-hook:** a replay whose hook is inert (its declared arming env var unset or empty) exits 2 at once instead of replaying calls that can only allow; `--allow-inert` keeps the old behaviour (TASK-317) (#724)
+
+### Chores
+- **docs:** the `CLAUDE.md` gate recipe names the `--max-calls` cap and the README replay-hook paragraph the inert exit, `--max-calls` and `--progress`, within CLAUDE.md's `lines-check` byte budget (TASK-317) (#730)
+- **backlog:** TASK-420, TASK-91 and TASK-120 closed Done; TASK-426, TASK-427 and TASK-428 filed
+
+### Tests
+- **python-isolation + coupling-lint:** the probes include untracked non-ignored files, with store-lint rows (TASK-120) (#725)
+
 ## 0.3.323 - 2026-12-13
 
 ### Features
