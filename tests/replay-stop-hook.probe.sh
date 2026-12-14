@@ -291,4 +291,25 @@ SYG_PR_MONITOR_SEEN_FILE="$T/stop-caller-seen" SYG_PR_BODY_ACK_FILE="$T/stop-cal
   || bad "stop: caller ledger override (SYG_CREDIT_LEDGER) never reaches a replayed hook: the caller's ledger was written: $(cat "$T/stop-caller-credit")"
 rm -rf "$ST2"
 
+# Strict decimal validation for --since: leading zeros and >9-digit ints
+# rejected; 9-digit max accepted (#724 low 1 class).
+for v in -1 abc 00 08 010 9999999999 99999999999999999999; do
+  "$RSH" blocking-question-channel-check --since "$v" --slug proj-slug --projects-dir "$T" \
+    >/dev/null 2>"$T/val.err"; rc=$?
+  [ "$rc" -eq 2 ] && grep -qF "replay-stop-hook: --since needs a whole number of days" "$T/val.err" \
+    && ok "--since $v rejected (exit 2)" \
+    || bad "--since $v: rc=$rc err=$(cat "$T/val.err")"
+done
+
+"$RSH" blocking-question-channel-check --since 999999999 --slug proj-slug --projects-dir "$T" \
+  >"$T/maxint.out" 2>"$T/maxint.err"; rc=$?
+_maxint_exp="replay-stop-hook: blocking-question-channel-check: 2/5 turn ends tripped across 1 files"
+_maxint_exp="$_maxint_exp (0/0 inferred in 0 files without Stop records); 1 live blocks in the logs"
+[ "$rc" -eq 0 ] \
+  && [ ! -s "$T/maxint.err" ] \
+  && _pipe_out=$(tail -1 "$T/maxint.out") \
+  && grep -qxF "$_maxint_exp" <<<"$_pipe_out" \
+  && ok "9-digit upper bound (999999999) accepted for --since" \
+  || bad "9-digit upper bound: rc=$rc err=$(cat "$T/maxint.err") out=$(tail -1 "$T/maxint.out")"
+
 exit $fail

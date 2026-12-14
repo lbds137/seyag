@@ -186,7 +186,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[[ "$SINCE" =~ ^[0-9]+$ ]] || { echo "replay-stop-hook: --since needs a whole number of days" >&2; exit 2; }
+# Strict canonical decimal (0..999999999): rejects leading zeros (bash octal in
+# $((...))) and >=10-digit ints (64-bit overflow in SINCE * 86400).
+[[ "$SINCE" =~ ^(0|[1-9][0-9]{0,8})$ ]] \
+  || { echo "replay-stop-hook: --since needs a whole number of days (0-999999999, no leading zeros)" >&2; exit 2; }
 
 if [ -n "$SLUG" ]; then
   SEARCH_ROOT="$PROJECTS_DIR/$SLUG"
