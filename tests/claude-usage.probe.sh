@@ -614,6 +614,18 @@ zai_stub api 10 74
 out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=74%<75% source=api" ] \
     && ok "z.ai week 74% (api): --ok passes with capped-at-80 verdict" || bad "z.ai week 74%: rc=$rc out=[$out] err=[$err]"
+# An uppercase z.ai host routes to the zai lane under tr_TR too: the host folds in the C locale.
+if syg_tr_locale "$tmp/loc"; then
+    route_url https://API.Z.AI/api/anthropic
+    out=$(env "${SYG_TR_ENV[@]}" CLAUDE_USAGE_MODEL=claude-opus-5-5 HOME="$tmp" XDG_CACHE_HOME="$tmp" "$CU" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+    [ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=74%<75% source=api" ] \
+        && ok "uppercase z.ai host under tr_TR routes to the zai lane" || bad "uppercase z.ai host tr_TR: rc=$rc out=[$out] err=[$err]"
+    route_zai
+elif syg_tr_required; then
+    bad "no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale z.ai host row"
+else
+    echo "SKIP  uppercase z.ai host under tr_TR: no tr_TR locale on this host"
+fi
 zai_stub api 10 75
 out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok FAIL lane=zai meter=week 5h=10%<80% week=75%>=75% source=api" ] \
