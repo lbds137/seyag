@@ -18,6 +18,8 @@ SS="${SECURITY_SWEEP_BIN:-$REPO/plugins/seyag/bin/security-sweep}"
 fail=0
 # SECURITY_SWEEP_STOP_AFTER: newline- or |-separated prefixes of bad()'s $1; exit 1 once each has been seen
 # (a presence-only canary needs nothing past its named FAIL rows).
+# SECURITY_SWEEP_ONLY: |-separated row ids (exact, as in ok/bad text: 1a, 5d, 9i, H8, 3f-strict); only those base rows run and canaries are skipped.
+# Empty/unset runs every row. A listed id that matches no row fails, so a typo cannot make a canary vacuous.
 stop_after_env="${SECURITY_SWEEP_STOP_AFTER:-}"
 stop_pending="${stop_after_env//|/$'\n'}"
 ok() { echo "ok:   $1"; }
@@ -38,6 +40,16 @@ bad() {
     [ -z "$stop_pending" ] && exit 1
   fi
   return 0
+}
+# row_on ID: true when SECURITY_SWEEP_ONLY is empty or lists ID exactly; records ID as seen for the typo check after the rows.
+seen_rows="|"
+row_on() {
+  seen_rows+="$1|"
+  [ -z "${SECURITY_SWEEP_ONLY:-}" ] && return 0
+  case "|${SECURITY_SWEEP_ONLY}|" in
+    *"|$1|"*) return 0 ;;
+  esac
+  return 1
 }
 
 [ -x "$SS" ] || { bad "security-sweep is not executable at $SS"; exit 1; }
@@ -60,7 +72,7 @@ printf '%s\n' "\$*" >> "$T/gh.log"
 printf '%s\n' "\$\$" >> "$T/gh-pids"
 if [ -f "$T/gh-hold" ]; then
   _hold="\$(cat "$T/gh-hold")"
-  for ((_i = 0; _i < 300; _i++)); do
+  for ((_i = 0; _i < 120; _i++)); do
     [ -e "\$_hold" ] && break
     sleep 0.1
   done
@@ -112,8 +124,13 @@ run_ss() {
   rc=$?
 }
 
+# Definitions later rows read stay outside every row guard.
+WANT_LINE="example-org/widget: code-scanning 4 (1 critical: py/sql-injection; 1 high: py/path-injection; 1 medium; 1 none) · dependabot 2 (1 high; 1 low) · secret-scanning 1 (Example Token)"
+CACHE_FILE="$T/state/seyag/security-sweep/example-org_widget.json"
+
 # 1. Claim 1 & 2: code-scanning critical+high+medium+null-severity (rule.security_severity_level, not rule.severity)
 #    and secret-scanning fixture with plaintext secret filtered out at fetch time.
+if row_on 1a; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 cat > "$T/fixtures/example-org_widget/code-scanning.out" <<'EOF'
@@ -137,15 +154,15 @@ cat > "$T/fixtures/example-org_widget/secret-scanning.out" <<'EOF'
 EOF
 
 run_ss -R example-org/widget
-WANT_LINE="example-org/widget: code-scanning 4 (1 critical: py/sql-injection; 1 high: py/path-injection; 1 medium; 1 none) · dependabot 2 (1 high; 1 low) · secret-scanning 1 (Example Token)"
 if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "$WANT_LINE" ] && [ ! -s "$T/err" ]; then
   ok "1a default line lists critical/high rule.ids, severity counts from rule.security_severity_level, dependabot counts, and secret type"
 else
   bad "1a default line (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
 # Positive control: fixture has FIXTURE-SECRET-VALUE-0001 and cache file was written.
-CACHE_FILE="$T/state/seyag/security-sweep/example-org_widget.json"
+if row_on 2; then
 if [ -s "$CACHE_FILE" ] && grep -qF "FIXTURE-SECRET-VALUE-0001" "$T/fixtures/example-org_widget/secret-scanning.out"; then
   if grep -rF "FIXTURE-SECRET-VALUE-0001" "$T/out" "$T/err" "$T/state" >/dev/null 2>&1; then
     bad "2 secret value leaked into stdout, stderr, or state cache" "$(grep -rnF "FIXTURE-SECRET-VALUE-0001" "$T/out" "$T/err" "$T/state")"
@@ -155,8 +172,10 @@ if [ -s "$CACHE_FILE" ] && grep -qF "FIXTURE-SECRET-VALUE-0001" "$T/fixtures/exa
 else
   bad "2 cache file missing at $CACHE_FILE"
 fi
+fi
 
 # JSON output check on the same state
+if row_on 1b; then
 run_ss -R example-org/widget --json
 if [ "$rc" -eq 0 ] \
   && jq -e '
@@ -190,8 +209,10 @@ if [ "$rc" -eq 0 ] \
 else
   bad "1b --json shape (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
 # 1c: --json deduplicates rule ids and package names in cache order while keeping all alert numbers
+if row_on 1c; then
 mkdir -p "$T/fixtures/example-org_dup"
 cat > "$T/fixtures/example-org_dup/code-scanning.out" <<'EOF'
 [
@@ -219,8 +240,10 @@ if [ "$rc" -eq 0 ] \
 else
   bad "1c --json dedup identifiers (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
 # 1d: paginated duplicate alert numbers are deduplicated across all three surfaces
+if row_on 1d; then
 mkdir -p "$T/fixtures/example-org_dup-pages"
 cat > "$T/fixtures/example-org_dup-pages/code-scanning.out" <<'EOF'
 [
@@ -264,8 +287,10 @@ if [ "$rc" -eq 0 ] \
 else
   bad "1d paginated dedup (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
 # 5. Claim 5: Cache freshness, --no-cache, and expiry
+if row_on 5a; then
 : > "$T/gh.log"
 run_ss -R example-org/widget
 if [ "$rc" -eq 0 ] && [ ! -s "$T/gh.log" ] && [ "$(cat "$T/out")" = "$WANT_LINE" ]; then
@@ -273,7 +298,9 @@ if [ "$rc" -eq 0 ] && [ ! -s "$T/gh.log" ] && [ "$(cat "$T/out")" = "$WANT_LINE"
 else
   bad "5a cache hit (rc=$rc, calls=$(wc -l <"$T/gh.log"))" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
+if row_on 5b; then
 : > "$T/gh.log"
 run_ss -R example-org/widget --no-cache
 if [ "$rc" -eq 0 ] && [ "$(wc -l <"$T/gh.log")" -eq 4 ]; then
@@ -281,7 +308,9 @@ if [ "$rc" -eq 0 ] && [ "$(wc -l <"$T/gh.log")" -eq 4 ]; then
 else
   bad "5b --no-cache (rc=$rc, calls=$(wc -l <"$T/gh.log"))"
 fi
+fi
 
+if row_on 5c; then
 python3 - "$CACHE_FILE" <<'PY'
 import json, sys
 p = sys.argv[1]
@@ -296,8 +325,10 @@ if [ "$rc" -eq 0 ] && [ "$(wc -l <"$T/gh.log")" -eq 4 ]; then
 else
   bad "5c expired cache refetch (rc=$rc, calls=$(wc -l <"$T/gh.log"))"
 fi
+fi
 
 # 5d, 5e, 5f, 5g: corrupt cache surface entries (count: "x", by_severity: [], alerts: [1], rules_by_severity: {"critical": [1]}) are rejected by is_valid_cached_surface and refetched
+if row_on 5d; then
 python3 - "$CACHE_FILE" <<'PY'
 import json, sys, time
 p = sys.argv[1]
@@ -317,7 +348,9 @@ if [ "$rc" -eq 0 ] && [ "$(wc -l <"$T/gh.log")" -eq 4 ] && [ "$(cat "$T/out")" =
 else
   bad "5d corrupt cache count: \"x\" (rc=$rc, calls=$(wc -l <"$T/gh.log"))" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
+if row_on 5e; then
 python3 - "$CACHE_FILE" <<'PY'
 import json, sys, time
 p = sys.argv[1]
@@ -337,7 +370,9 @@ if [ "$rc" -eq 0 ] && [ "$(wc -l <"$T/gh.log")" -eq 4 ] && [ "$(cat "$T/out")" =
 else
   bad "5e corrupt cache by_severity: [] (rc=$rc, calls=$(wc -l <"$T/gh.log"))" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
+if row_on 5f; then
 python3 - "$CACHE_FILE" <<'PY'
 import json, sys, time
 p = sys.argv[1]
@@ -357,7 +392,9 @@ if [ "$rc" -eq 0 ] && [ "$(wc -l <"$T/gh.log")" -eq 4 ] && [ "$(cat "$T/out")" =
 else
   bad "5f corrupt cache alerts: [1] (rc=$rc, calls=$(wc -l <"$T/gh.log"))" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
+if row_on 5g; then
 python3 - "$CACHE_FILE" <<'PY'
 import json, sys, time
 p = sys.argv[1]
@@ -377,8 +414,10 @@ if [ "$rc" -eq 0 ] && [ "$(wc -l <"$T/gh.log")" -eq 4 ] && [ "$(cat "$T/out")" =
 else
   bad "5g corrupt cache rules_by_severity: {\"critical\": [1]} (rc=$rc, calls=$(wc -l <"$T/gh.log"))" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 3. Claim 3: off vs error states (code-scanning not enabled -> off; secret-scanning disabled -> off; Not Found -> error)
+if row_on 3a; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf '{"message":"Code scanning is not enabled for this repository. Please enable code scanning in the repository settings."}\n' > "$T/fixtures/example-org_widget/code-scanning.out"
@@ -395,8 +434,10 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "example-org/widget: clean (off: cod
 else
   bad "3a clean with off surfaces (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
 # All three surfaces at 0 -> clean without (off: ...)
+if row_on 3b; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 run_ss -R example-org/widget
@@ -405,8 +446,10 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "example-org/widget: clean" ] && [ !
 else
   bad "3b all-zero clean (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
 # Not Found -> error (never off), stderr has fixed message without gh output text
+if row_on 3c; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf '{"message":"Code scanning is not enabled for this repository."}\n' > "$T/fixtures/example-org_widget/code-scanning.out"
@@ -426,7 +469,9 @@ if [ "$rc" -eq 0 ] \
 else
   bad "3c Not Found error mapping (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
+if row_on 3d; then
 run_ss -R example-org/widget --no-cache --json
 if [ "$rc" -eq 0 ] \
   && jq -e '
@@ -438,8 +483,10 @@ if [ "$rc" -eq 0 ] \
 else
   bad "3d --json off/error shape (rc=$rc)" "$(cat "$T/out")"
 fi
+fi
 
 # 3e: gh timeout via SECURITY_SWEEP_GH_TIMEOUT=1 with stub gh held on a release marker
+if row_on 3e; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 rm -f "$T/gh-release-3e"
@@ -453,6 +500,7 @@ if [ "$rc" -eq 0 ] \
   ok "3e SECURITY_SWEEP_GH_TIMEOUT=1 with held gh maps surface to error, exits 0, and prints fetch failed (gh exit 124)"
 else
   bad "3e gh timeout (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
+fi
 fi
 
 # 3f: every OFF_MARKERS entry maps its surface to off on the default line, and --strict with only off surfaces exits 0
@@ -471,13 +519,14 @@ check_off_marker() {
   fi
 }
 
-check_off_marker "3f-1" "code-scanning" "Code scanning is not enabled"
-check_off_marker "3f-2" "code-scanning" "no analysis found"
-check_off_marker "3f-3" "code-scanning" "Advanced Security must be enabled"
-check_off_marker "3f-4" "secret-scanning" "Secret scanning is disabled"
-check_off_marker "3f-5" "dependabot" "Dependabot alerts are disabled"
-check_off_marker "3f-6" "dependabot" "Dependabot alerts are not available for archived repositories"
+if row_on 3f-1; then check_off_marker "3f-1" "code-scanning" "Code scanning is not enabled"; fi
+if row_on 3f-2; then check_off_marker "3f-2" "code-scanning" "no analysis found"; fi
+if row_on 3f-3; then check_off_marker "3f-3" "code-scanning" "Advanced Security must be enabled"; fi
+if row_on 3f-4; then check_off_marker "3f-4" "secret-scanning" "Secret scanning is disabled"; fi
+if row_on 3f-5; then check_off_marker "3f-5" "dependabot" "Dependabot alerts are disabled"; fi
+if row_on 3f-6; then check_off_marker "3f-6" "dependabot" "Dependabot alerts are not available for archived repositories"; fi
 
+if row_on 3f-strict; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf '{"message":"no analysis found"}\n' > "$T/fixtures/example-org_widget/code-scanning.out"
@@ -492,43 +541,55 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "example-org/widget: clean (off: cod
 else
   bad "3f-strict --strict with only off surfaces (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 4. Claim 4: --strict exit codes and stale cache fallback on error
 # 4a: critical code-scanning -> exit 1
+if row_on 4a; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf '[{"number":1,"rule":{"id":"r1","security_severity_level":"critical"},"tool":{"name":"CodeQL"}}]\n' > "$T/fixtures/example-org_widget/code-scanning.out"
 run_ss -R example-org/widget --strict
 [ "$rc" -eq 1 ] && ok "4a --strict with critical code-scanning exits 1" || bad "4a --strict critical (rc=$rc)"
+fi
 
 # 4b: open secret-scanning -> exit 1
+if row_on 4b; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf '[{"number":1,"secret_type_display_name":"Example Token","secret":"FIXTURE-SECRET-VALUE-0002"}]\n' > "$T/fixtures/example-org_widget/secret-scanning.out"
 run_ss -R example-org/widget --strict
 [ "$rc" -eq 1 ] && ok "4b --strict with open secret-scanning exits 1" || bad "4b --strict secret (rc=$rc)"
+fi
 
 # 4c: only medium code-scanning -> exit 0
+if row_on 4c; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf '[{"number":1,"rule":{"id":"r-med","security_severity_level":"medium"},"tool":{"name":"CodeQL"}}]\n' > "$T/fixtures/example-org_widget/code-scanning.out"
 run_ss -R example-org/widget --strict
 [ "$rc" -eq 0 ] && ok "4c --strict with only medium code-scanning exits 0" || bad "4c --strict medium (rc=$rc)"
+fi
 
 # 4d: error surface with no cache -> exit 2
+if row_on 4d; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf 'gh: Not Found (HTTP 404)\n' > "$T/fixtures/example-org_widget/dependabot.err"
 printf '1\n' > "$T/fixtures/example-org_widget/dependabot.rc"
 run_ss -R example-org/widget --strict
 [ "$rc" -eq 2 ] && ok "4d --strict with an error surface and no cache exits 2" || bad "4d --strict error no cache (rc=$rc)"
+fi
+if row_on 4g; then
 if [ "$rc" -eq 2 ] && grep -qF "fetch failed (gh exit 1)" "$T/err"; then
   ok "4g --strict with an error surface and no cache prints fetch failed (gh exit N) to stderr"
 else
   bad "4g --strict error stderr (rc=$rc)" "err=$(cat "$T/err")"
 fi
+fi
 
 # 4e: same error with a cache holding a non-error value -> uses cache, marked stale age=Nm, no exit 2
+if row_on 4e; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf '[{"number":1,"rule":{"id":"r-med","security_severity_level":"medium"},"tool":{"name":"CodeQL"}}]\n' > "$T/fixtures/example-org_widget/code-scanning.out"
@@ -551,15 +612,19 @@ if [ "$rc" -eq 0 ] && grep -qF "dependabot 1 (1 medium) stale age=6m" "$T/out"; 
 else
   bad "4e --strict stale fallback (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
+if row_on 4f; then
 run_ss -R example-org/widget --strict --json
 if [ "$rc" -eq 0 ] && jq -e '.repos[0].stale == {"dependabot": 6} and .repos[0].surfaces["dependabot"].count == 1' "$T/out" >/dev/null 2>&1; then
   ok "4f --json records stale surface age in minutes"
 else
   bad "4f --json stale age (rc=$rc)" "$(cat "$T/out")"
 fi
+fi
 
 # 6. Claim 6: Origin remote parsing (https with embedded token, ssh, and non-github remote)
+if row_on 6a; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget" "$T/fixtures/example-org_gadget"
 git init -q "$T/repo-https"
@@ -572,7 +637,9 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "example-org/widget: clean" ] \
 else
   bad "6a https origin (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
+if row_on 6b; then
 git init -q "$T/repo-ssh"
 git -C "$T/repo-ssh" remote add origin "git@github.com:example-org/gadget.git"
 (cd "$T/repo-ssh" && SECURITY_SWEEP_GH="$T/bin/gh" XDG_STATE_HOME="$T/state" "$SS") >"$T/out" 2>"$T/err"
@@ -582,7 +649,9 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "example-org/gadget: clean" ]; then
 else
   bad "6b ssh origin (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
+if row_on 6c; then
 git init -q "$T/repo-bad"
 git -C "$T/repo-bad" remote add origin "https://someone:FIXTURE-TOKEN-0002@gitlab.example.com/example-org/widget.git"
 (cd "$T/repo-bad" && SECURITY_SWEEP_GH="$T/bin/gh" XDG_STATE_HOME="$T/state" "$SS") >"$T/out" 2>"$T/err"
@@ -597,8 +666,10 @@ if [ "$rc0" -eq 0 ] && [ "$rc_strict" -eq 2 ] \
 else
   bad "6c non-github origin (rc0=$rc0, rc_strict=$rc_strict, err=$err0)"
 fi
+fi
 
 # 6d & 6e: invalid repo token exits 0 normally and 2 under --strict, with stderr message
+if row_on 6d; then
 reset_state
 run_ss -R not-a-repo
 if [ "$rc" -eq 0 ] && [ ! -s "$T/out" ] && [ "$(cat "$T/err")" = "security-sweep: invalid repo 'not-a-repo' (expected owner/name), skipped" ]; then
@@ -606,15 +677,19 @@ if [ "$rc" -eq 0 ] && [ ! -s "$T/out" ] && [ "$(cat "$T/err")" = "security-sweep
 else
   bad "6d -R not-a-repo (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
+if row_on 6e; then
 run_ss -R not-a-repo --strict
 if [ "$rc" -eq 2 ] && [ ! -s "$T/out" ] && [ "$(cat "$T/err")" = "security-sweep: invalid repo 'not-a-repo' (expected owner/name), skipped" ]; then
   ok "6e -R not-a-repo --strict exits 2 with invalid repo stderr message"
 else
   bad "6e -R not-a-repo --strict (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 6f, 6g, 6h: invalid repo token is skipped and remaining valid repos are swept; under --strict exit is >=2 (1 wins on alert)
+if row_on 6f; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 run_ss -R bad -R example-org/widget
@@ -624,7 +699,9 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "example-org/widget: clean" ] \
 else
   bad "6f skip invalid repo (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
+if row_on 6g; then
 run_ss -R bad -R example-org/widget --no-cache --strict
 if [ "$rc" -eq 2 ] && [ "$(cat "$T/out")" = "example-org/widget: clean" ] \
   && [ "$(cat "$T/err")" = "security-sweep: invalid repo 'bad' (expected owner/name), skipped" ]; then
@@ -632,7 +709,9 @@ if [ "$rc" -eq 2 ] && [ "$(cat "$T/out")" = "example-org/widget: clean" ] \
 else
   bad "6g skip invalid repo --strict clean (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
+if row_on 6h; then
 printf '[{"number":1,"rule":{"id":"r1","security_severity_level":"critical"},"tool":{"name":"CodeQL"}}]\n' > "$T/fixtures/example-org_widget/code-scanning.out"
 run_ss -R bad -R example-org/widget --no-cache --strict
 if [ "$rc" -eq 1 ] && grep -qF "code-scanning 1" "$T/out" \
@@ -641,8 +720,10 @@ if [ "$rc" -eq 1 ] && grep -qF "code-scanning 1" "$T/out" \
 else
   bad "6h skip invalid repo --strict alert wins (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 7. Claim 7: --all-repos-from file with comments and two repos -> two lines
+if row_on 7; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget" "$T/fixtures/example-org_gadget"
 cat > "$T/repos.txt" <<'EOF'
@@ -657,8 +738,10 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "$(printf 'example-org/widget: clean
 else
   bad "7 --all-repos-from (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
 # 7b: non-UTF-8 --all-repos-from file -> --strict exits 2 (0 without --strict) and prints cannot read on stderr
+if row_on 7b; then
 printf '\xff\xfe\n' > "$T/bad-utf8.txt"
 run_ss --all-repos-from "$T/bad-utf8.txt" --strict
 if [ "$rc" -eq 2 ] && [ ! -s "$T/out" ] && grep -qF "security-sweep: cannot read $T/bad-utf8.txt:" "$T/err"; then
@@ -666,14 +749,18 @@ if [ "$rc" -eq 2 ] && [ ! -s "$T/out" ] && grep -qF "security-sweep: cannot read
 else
   bad "7b non-UTF-8 --all-repos-from --strict (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
+if row_on 7c; then
 run_ss --all-repos-from "$T/bad-utf8.txt"
 if [ "$rc" -eq 0 ] && [ ! -s "$T/out" ] && grep -qF "security-sweep: cannot read $T/bad-utf8.txt:" "$T/err"; then
   ok "7c non-UTF-8 --all-repos-from file without --strict exits 0 with cannot read stderr message"
 else
   bad "7c non-UTF-8 --all-repos-from default (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 8. Claim 8: Paginated output ([..][..] concatenated) counts both pages
+if row_on 8; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf '[{"number":1,"security_advisory":{"severity":"high"},"dependency":{"package":{"name":"pkg-a"}}}][{"number":2,"security_advisory":{"severity":"low"},"dependency":{"package":{"name":"pkg-b"}}}]' \
@@ -684,9 +771,11 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "example-org/widget: code-scanning 0
 else
   bad "8 paginated output (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
 # 9. Claim 9: --session-line
 # 9a: all clean / off / error -> empty stdout and empty stderr
+if row_on 9a; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf 'gh: Not Found (HTTP 404)\n' > "$T/fixtures/example-org_widget/dependabot.err"
@@ -699,8 +788,10 @@ if [ "$rc" -eq 0 ] && [ ! -s "$T/out" ] && [ ! -s "$T/err" ]; then
 else
   bad "9a --session-line clean/off/error (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 9b: one repo with open alerts -> one line starting 'security: example-org/widget: ' and ending '— dispositions per skill seyag:security-sweep'
+if row_on 9b; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget" "$T/fixtures/example-org_gadget"
 cat > "$T/fixtures/example-org_widget/code-scanning.out" <<'EOF'
@@ -722,8 +813,10 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "$WANT_SESSION" ] && [ ! -s "$T/err"
 else
   bad "9b --session-line one repo (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 9c: two repos with alerts joined by '; ', medium-only code-scanning omits parenthetical
+if row_on 9c; then
 cat > "$T/fixtures/example-org_gadget/code-scanning.out" <<'EOF'
 [
   {"number": 5, "rule": {"id": "r5", "security_severity_level": "medium"}, "tool": {"name": "CodeQL"}}
@@ -741,8 +834,10 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "$WANT_SESSION_2" ] && [ ! -s "$T/er
 else
   bad "9c --session-line two repos (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 9d: --session-line with an unexpected Exception inside main exits 0 with empty stderr
+if row_on 9d; then
 reset_state
 mkdir -p "$T/state/seyag/security-sweep"
 python3 - "$CACHE_FILE" <<'PY'
@@ -762,8 +857,10 @@ if [ "$rc" -eq 0 ] && [ ! -s "$T/out" ] && [ ! -s "$T/err" ]; then
 else
   bad "9d --session-line exception suppression (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 9e & 9f: outside --session-line, an unexpected Exception from main (TypeError when alerts[].rule.id is an int in format_code_scanning_detail) prints class name only and exits 1 (2 under --strict)
+if row_on 9e; then
 python3 - "$CACHE_FILE" <<'PY'
 import json, sys, time
 json.dump({
@@ -781,14 +878,18 @@ if [ "$rc" -eq 1 ] && [ ! -s "$T/out" ] && [ "$(cat "$T/err")" = "security-sweep
 else
   bad "9e internal error default exit (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
+if row_on 9f; then
 run_ss -R example-org/widget --strict
 if [ "$rc" -eq 2 ] && [ ! -s "$T/out" ] && [ "$(cat "$T/err")" = "security-sweep: internal error: TypeError" ]; then
   ok "9f unexpected Exception under --strict prints class name only and exits 2"
 else
   bad "9f internal error --strict exit (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 9g: --session-line -R -foo/bar (leading-dash token after -R) exits 0 with empty stdout and stderr
+if row_on 9g; then
 reset_state
 run_ss --session-line -R -foo/bar
 if [ "$rc" -eq 0 ] && [ ! -s "$T/out" ] && [ ! -s "$T/err" ]; then
@@ -796,8 +897,10 @@ if [ "$rc" -eq 0 ] && [ ! -s "$T/out" ] && [ ! -s "$T/err" ]; then
 else
   bad "9g --session-line -R -foo/bar (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 9h: --session-line --repo=-foo/bar -R example-org/widget sweeps widget and prints its alert line
+if row_on 9h; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf '[{"number":1,"rule":{"id":"r1","security_severity_level":"critical"},"tool":{"name":"CodeQL"}}]\n' > "$T/fixtures/example-org_widget/code-scanning.out"
@@ -808,8 +911,10 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$T/out")" = "$WANT_9H" ] && [ ! -s "$T/err" ]; t
 else
   bad "9h --session-line --repo=-foo/bar -R example-org/widget (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 9i: --session-line --cap 1 with held gh exits 124 before the hold ends
+if row_on 9i; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 rm -f "$T/gh-release-9i"
@@ -823,8 +928,10 @@ if [ "$rc" -eq 124 ] && [ "$elapsed" -le 8 ] && [ ! -s "$T/out" ] && [ ! -s "$T/
 else
   bad "9i --session-line --cap 1 (rc=$rc, elapsed=${elapsed}s)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 9n: --cap 1 expiry stops the held gh children
+if row_on 9n; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 rm -f "$T/gh-release-9n"
@@ -847,8 +954,10 @@ if [ "$rc" -eq 124 ] && [ -s "$T/gh-pids" ] && [ -z "$live_pids" ]; then
 else
   bad "9n --cap 1 expiry stops the held gh children (rc=$rc, live=$live_pids)"
 fi
+fi
 
 # 9o: --cap firing mid-write finishes the cache write and exits 124 with no .tmp file left behind
+if row_on 9o; then
 rm -rf "$T/state9o"
 python3 - "$SS" "$T/state9o" >"$T/out" 2>"$T/err" <<'PY'
 import importlib.machinery, importlib.util, os, signal, sys
@@ -886,8 +995,10 @@ if [ "$rc9o" -eq 124 ] \
 else
   bad "9o --cap mid-write (rc=$rc9o)" "out=$(cat "$T/out") err=$(cat "$T/err") files=$(find "$T/state9o" 2>/dev/null)"
 fi
+fi
 
 # 9p: _cap_pending set before write_cache skips the write and exits 124 with no cache or .tmp file
+if row_on 9p; then
 rm -rf "$T/state9p"
 python3 - "$SS" "$T/state9p" >"$T/out" 2>"$T/err" <<'PY'
 import importlib.machinery, importlib.util, os, sys
@@ -919,8 +1030,10 @@ if [ "$rc9p" -eq 124 ] \
 else
   bad "9p _cap_pending before write_cache (rc=$rc9p)" "out=$(cat "$T/out") err=$(cat "$T/err") files=$(find "$T/state9p" 2>/dev/null)"
 fi
+fi
 
 # 9q: --cap firing during a worker-thread write_cache finishes the write and exits 124
+if row_on 9q; then
 rm -rf "$T/state9q"
 python3 - "$SS" "$T/state9q" >"$T/out" 2>"$T/err" <<'PY'
 import importlib.machinery, importlib.util, os, signal, sys, threading, time
@@ -968,8 +1081,10 @@ if [ "$rc9q" -eq 124 ] \
 else
   bad "9q --cap worker-thread mid-write (rc=$rc9q)" "out=$(cat "$T/out") err=$(cat "$T/err") files=$(find "$T/state9q" 2>/dev/null)"
 fi
+fi
 
 # 9r: external SIGTERM during a main-thread write_cache finishes the write and exits 124
+if row_on 9r; then
 rm -rf "$T/state9r"
 python3 - "$SS" "$T/state9r" >"$T/out" 2>"$T/err" <<'PY'
 import importlib.machinery, importlib.util, os, signal, sys
@@ -1007,8 +1122,10 @@ if [ "$rc9r" -eq 124 ] \
 else
   bad "9r external SIGTERM mid-write (rc=$rc9r)" "out=$(cat "$T/out") err=$(cat "$T/err") files=$(find "$T/state9r" 2>/dev/null)"
 fi
+fi
 
 # 9s: external SIGTERM during a worker-thread write_cache finishes the write and exits 124
+if row_on 9s; then
 rm -rf "$T/state9s"
 python3 - "$SS" "$T/state9s" >"$T/out" 2>"$T/err" <<'PY'
 import importlib.machinery, importlib.util, os, signal, sys, threading, time
@@ -1056,8 +1173,10 @@ if [ "$rc9s" -eq 124 ] \
 else
   bad "9s external SIGTERM worker-thread mid-write (rc=$rc9s)" "out=$(cat "$T/out") err=$(cat "$T/err") files=$(find "$T/state9s" 2>/dev/null)"
 fi
+fi
 
 # 9t: --cap under stty tostop prints and exits instead of stopping on SIGTTOU
+if row_on 9t; then
 if ! command -v script >/dev/null 2>&1; then
   ok "9t skipped: script(1) not available"
 else
@@ -1075,8 +1194,10 @@ else
     bad "9t --cap under tostop (rc=$rc9t)" "out=$(cat "$T/out") err=$(cat "$T/err")"
   fi
 fi
+fi
 
 # 9u: a racing second entry still signals the group
+if row_on 9u; then
 rm -f "$T/9u.pid"
 python3 - "$SS" "$T/9u.pid" >"$T/out" 2>"$T/err" <<'PY'
 import importlib.machinery, importlib.util, os, signal, subprocess, sys
@@ -1118,8 +1239,10 @@ if [ "$rc9u" -eq 124 ] \
 else
   bad "9u racing second entry (rc=$rc9u)" "alive=$alive9u out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 9v: a second SIGTERM escalates past an in-flight write
+if row_on 9v; then
 rm -rf "$T/state9v"
 python3 - "$SS" "$T/state9v" >"$T/out" 2>"$T/err" <<'PY'
 import importlib.machinery, importlib.util, os, signal, sys, time
@@ -1161,6 +1284,7 @@ if [ "$rc9v" -eq 124 ] \
 else
   bad "9v second SIGTERM mid-write (rc=$rc9v)" "out=$(cat "$T/out") err=$(cat "$T/err") files=$(find "$T/state9v" 2>/dev/null)"
 fi
+fi
 
 # Shared harness for 9w (mode alarm) and 9x (mode term-alarm); the mode picks the signal sequence sent mid-write.
 # SIGALRM is masked on the main thread (pool threads inherit the mask) and unmasked only by the writing worker,
@@ -1192,7 +1316,7 @@ def wrapped_dump(*a, **kw):
         deadline = time.monotonic() + 5
         while mod._cap_alarms < 1 and time.monotonic() < deadline:
             time.sleep(0.005)
-    time.sleep(8)
+    time.sleep(6)
     return real_dump(*a, **kw)
 mod.json.dump = wrapped_dump
 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
@@ -1202,6 +1326,7 @@ sys.exit(0)
 PY
 
 # 9w: --cap expiry during a stalled worker-thread write exits after the grace instead of waiting for the write
+if row_on 9w; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 rm -rf "$T/state9w"
@@ -1218,8 +1343,10 @@ if [ "$rc9w" -eq 124 ] \
 else
   bad "9w --cap grace mid-write (rc=$rc9w, elapsed=${elapsed9w}s)" "out=$(cat "$T/out") err=$(cat "$T/err") files=$(find "$T/state9w" 2>/dev/null)"
 fi
+fi
 
 # 9x: a SIGTERM then the cap alarm during a stalled write still exits after the grace (the re-arm does not depend on _cap_terms)
+if row_on 9x; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 rm -rf "$T/state9x"
@@ -1236,8 +1363,10 @@ if [ "$rc9x" -eq 124 ] \
 else
   bad "9x SIGTERM then cap alarm mid-write (rc=$rc9x, elapsed=${elapsed9x}s)" "out=$(cat "$T/out") err=$(cat "$T/err") files=$(find "$T/state9x" 2>/dev/null)"
 fi
+fi
 
 # 9j & 9k: --warm-cache deduplicates via non-blocking flock and populates cache when unheld
+if row_on 9j; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf '[{"number":1,"rule":{"id":"r1","security_severity_level":"critical"},"tool":{"name":"CodeQL"}}]\n' > "$T/fixtures/example-org_widget/code-scanning.out"
@@ -1271,15 +1400,19 @@ if [ "$rc_held" -eq 0 ] && [ "$calls_held" -eq 0 ] && [ -z "$out_held" ] && [ -z
 else
   bad "9j --warm-cache held lock (rc=$rc_held, calls=$calls_held)" "out=$out_held err=$err_held"
 fi
+fi
 
+if row_on 9k; then
 run_ss --warm-cache -R example-org/widget
 if [ "$rc" -eq 0 ] && [ -s "$CACHE_FILE" ] && [ ! -s "$T/out" ] && [ ! -s "$T/err" ]; then
   ok "9k --warm-cache without lock hold populates cache file with empty stdout and stderr"
 else
   bad "9k --warm-cache unheld (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 9l: --session --repo=-foo/bar (abbreviated flag) is refused with exit 2 and unrecognized arguments on stderr
+if row_on 9l; then
 reset_state
 run_ss --session --repo=-foo/bar
 if [ "$rc" -eq 2 ] && [ ! -s "$T/out" ] && grep -qF "unrecognized arguments: --session" "$T/err"; then
@@ -1287,8 +1420,10 @@ if [ "$rc" -eq 2 ] && [ ! -s "$T/out" ] && grep -qF "unrecognized arguments: --s
 else
   bad "9l abbreviated --session flag (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # 9m: --warm-cache lock digest sorts the repo set so reverse-order -R flags share the same lock
+if row_on 9m; then
 reset_state
 mkdir -p "$T/fixtures/example-org_a" "$T/fixtures/example-org_widget"
 python3 - "$T/state" "$T/lock-ready" "$T/lock-release" <<'PY' &
@@ -1321,27 +1456,36 @@ if [ "$rc_held" -eq 0 ] && [ "$calls_held" -eq 0 ] && [ -z "$out_held" ] && [ -z
 else
   bad "9m --warm-cache sorted repo-set lock (rc=$rc_held, calls=$calls_held)" "out=$out_held err=$err_held"
 fi
+fi
 
 # --help check
+if row_on 10; then
 "$SS" --help >"$T/help" 2>&1; hrc=$?
 if [ "$hrc" -eq 0 ] && grep -qF "SECURITY_SWEEP_GH" "$T/help" && grep -qF -- "--session-line" "$T/help"; then
   ok "10 --help exits 0 and documents options and SECURITY_SWEEP_GH"
 else
   bad "10 --help (rc=$hrc)" "$(cat "$T/help")"
 fi
+fi
+if row_on 10b; then
 if [ "$hrc" -eq 0 ] && grep -qF "SECURITY_SWEEP_GH_TIMEOUT" "$T/help"; then
   ok "10b --help documents SECURITY_SWEEP_GH_TIMEOUT"
 else
   bad "10b --help SECURITY_SWEEP_GH_TIMEOUT (rc=$hrc)" "$(cat "$T/help")"
+fi
 fi
 
 # H1-H9: closed code-scanning alert history (dismissed:fixed ratio, outrun, prior_dismissals, cache, --window, truncation)
 TS_5D="$(date -u -d '-5 days' +%Y-%m-%dT%H:%M:%SZ)"
 TS_10D="$(date -u -d '-10 days' +%Y-%m-%dT%H:%M:%SZ)"
 TS_200D="$(date -u -d '-200 days' +%Y-%m-%dT%H:%M:%SZ)"
+# H6's comment pieces; H9 reads them, so they stay outside the H6 guard.
+H6_C280="$(printf 'c%.0s' $(seq 1 280))"
+H6_C20="TAIL20_NEVER_LEAK_XX"
 
 # H1 bucketing: 2 fixed (10d ago), 1 dismissed with BOTH dismissed_at 10d ago and fixed_at 5d ago,
 # 1 dismissed with dismissed_at 200d ago, 1 item with no state, 1 duplicate number.
+if row_on H1; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 cat > "$T/fixtures/example-org_widget/code-scanning-closed.out" <<EOF
@@ -1373,8 +1517,10 @@ if [ "$rc" -eq 0 ] \
 else
   bad "H1 bucketing (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
 # H2 outrun: 3 dismissed (in window), 1 fixed; zero open alerts on every surface
+if row_on H2; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 cat > "$T/fixtures/example-org_widget/code-scanning-closed.out" <<EOF
@@ -1401,8 +1547,10 @@ if [ "$h2_json_ok" -eq 1 ] \
 else
   bad "H2 outrun (json_ok=$h2_json_ok)" "def=$h2_def_out sess=$h2_sess_out"
 fi
+fi
 
 # H3 threshold: 1 dismissed, 0 fixed -> outrun false, session line empty, default line unchanged
+if row_on H3; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 cat > "$T/fixtures/example-org_widget/code-scanning-closed.out" <<EOF
@@ -1425,8 +1573,10 @@ if [ "$h3_json_ok" -eq 1 ] && [ "$h3_def_out" = "example-org/widget: clean" ] &&
 else
   bad "H3 threshold (json_ok=$h3_json_ok)" "def=$h3_def_out sess=$h3_sess_out err=$h3_sess_err"
 fi
+fi
 
 # H4 history fetch error (code-scanning-closed.rc = 1) with no open alerts
+if row_on H4; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf 'gh: HTTP 502 Bad Gateway\n' > "$T/fixtures/example-org_widget/code-scanning-closed.err"
@@ -1450,8 +1600,10 @@ if [ "$h4_json_rc" -eq 0 ] \
 else
   bad "H4 history fetch error (json_rc=$h4_json_rc, strict_rc=$h4_strict_rc, sess_rc=$h4_sess_rc)" "out=$h4_json_out err=$h4_json_err sess_out=$h4_sess_out sess_err=$h4_sess_err"
 fi
+fi
 
 # H5 history off (code-scanning-closed.err = Code scanning is not enabled, rc 1) -> history state off, no stderr line for it
+if row_on H5; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 printf 'gh: Code scanning is not enabled for this repository. (HTTP 403)\n' > "$T/fixtures/example-org_widget/code-scanning-closed.err"
@@ -1462,12 +1614,12 @@ if [ "$rc" -eq 0 ] && [ ! -s "$T/err" ] && jq -e '.repos[0].history == {"state":
 else
   bad "H5 history off (rc=$rc)" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
+fi
 
 # H6 prior_dismissals: open alert number 20 rule js/x path a/new.js; closed: dismissed 10 rule js/x (300-char comment, fixed_at set, path a/old.js), dismissed 11 rule js/y, fixed 12 rule js/x
+if row_on H6; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
-H6_C280="$(printf 'c%.0s' $(seq 1 280))"
-H6_C20="TAIL20_NEVER_LEAK_XX"
 H6_C300="${H6_C280}${H6_C20}"
 cat > "$T/fixtures/example-org_widget/code-scanning.out" <<'EOF'
 [
@@ -1504,8 +1656,10 @@ if [ "$rc" -eq 0 ] \
 else
   bad "H6 prior_dismissals (rc=$rc)" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
 # H7 old-format cache: fresh cache file with valid surfaces and no history key -> 0 gh calls, exit 0, history {"state":"unknown"}
+if row_on H7; then
 reset_state
 mkdir -p "$T/state/seyag/security-sweep" "$T/fixtures/example-org_widget"
 python3 - "$CACHE_FILE" <<'PY'
@@ -1526,8 +1680,10 @@ if [ "$rc" -eq 0 ] && [ ! -s "$T/gh.log" ] && jq -e '.repos[0].history == {"stat
 else
   bad "H7 old-format cache (rc=$rc, calls=$(wc -l <"$T/gh.log"))" "$(cat "$T/out" "$T/err")"
 fi
+fi
 
 # H8 --window 5 on H1's fixture -> dismissed 0, fixed 0; --window 0 and --window x exit 2
+if row_on H8; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
 cp "$T/h1-closed.json" "$T/fixtures/example-org_widget/code-scanning-closed.out"
@@ -1545,8 +1701,10 @@ if [ "$h8_rc5" -eq 0 ] \
 else
   bad "H8 --window (rc5=$h8_rc5, rc0=$h8_rc0, rcx=$h8_rcx)" "$h8_out5"
 fi
+fi
 
 # H9 leak: the H6 300-char comment's last 20 chars never appear in stdout or the cache file
+if row_on H9; then
 if [ -s "$T/h6.out" ] && [ -s "$T/h6.cache.json" ] \
   && grep -qF "$H6_C280" "$T/h6.out" \
   && grep -qF "$H6_C280" "$T/h6.cache.json" \
@@ -1555,9 +1713,11 @@ if [ -s "$T/h6.out" ] && [ -s "$T/h6.cache.json" ] \
 else
   bad "H9 300-char comment truncation leak check"
 fi
+fi
 
 # H10: --session-line --cap 2 reuses fresh cached history (younger than 6h) when surface cache is expired,
 # skipping the state=closed call even when the closed stub sleeps 5s.
+if row_on H10; then
 rm -rf "$T/state-h10" "$T/fixtures/example-org_widget"
 mkdir -p "$T/state-h10" "$T/fixtures/example-org_widget"
 cat > "$T/fixtures/example-org_widget/code-scanning.out" <<'EOF'
@@ -1611,9 +1771,11 @@ if [ "$h10_rc" -eq 0 ] \
 else
   bad "H10 --session-line history reuse (rc=$h10_rc, calls=$h10_calls)" "out=$h10_out err=$h10_err log=$(cat "$T/gh.log")"
 fi
+fi
 
 # H11: expired history (now - 7*3600) is refetched under --session-line (4 calls, history.fetched_at within 60s of now);
 # fresh history (now - 60) is still refetched on a default (non-session) run (4 calls).
+if row_on H11; then
 rm -rf "$T/state-h11"
 mkdir -p "$T/state-h11"
 SECURITY_SWEEP_GH="$T/bin/gh" XDG_STATE_HOME="$T/state-h11" "$SS" -R example-org/widget --no-cache >"$T/out" 2>"$T/err"
@@ -1657,9 +1819,11 @@ if [ "$h11a_rc" -eq 0 ] && [ "$h11a_calls" -eq 4 ] && [ "$h11a_fresh" = "1" ] \
 else
   bad "H11 history expiry and default refetch (rc_a=$h11a_rc calls_a=$h11a_calls fresh_a=$h11a_fresh rc_b=$h11b_rc calls_b=$h11b_calls)"
 fi
+fi
 
 # H12: history fetch error falls back to cached history without restamping history.fetched_at,
 # and --json reports history.age_minutes from that preserved stamp.
+if row_on H12; then
 rm -rf "$T/state-h12"
 mkdir -p "$T/state-h12"
 SECURITY_SWEEP_GH="$T/bin/gh" XDG_STATE_HOME="$T/state-h12" "$SS" -R example-org/widget --no-cache >"$T/out" 2>"$T/err"
@@ -1694,8 +1858,9 @@ else
   bad "H12 history fallback stamp and age_minutes (def_rc=$h12_def_rc kept=$h12_stamp_kept json_rc=$h12_json_rc)" "$h12_json_out"
 fi
 fi
+fi
 
-if [ -z "${SECURITY_SWEEP_SKIP_NONEXEC:-}" ]; then
+if [ -z "${SECURITY_SWEEP_SKIP_NONEXEC:-}" ] && row_on 11; then
   # 11: probe must not chmod +x a non-executable target bin; it must fail the [ -x ] assertion instead
   cp "$SS" "$T/nonexec-ss" && chmod 644 "$T/nonexec-ss"
   nonexec_out=$(SECURITY_SWEEP_BIN="$T/nonexec-ss" SECURITY_SWEEP_SKIP_NONEXEC=1 SECURITY_SWEEP_EXEC_CHECK_ONLY=1 SECURITY_SWEEP_SKIP_CANARIES=1 bash "${BASH_SOURCE[0]}" 2>&1); nonexec_rc=$?
@@ -1706,16 +1871,31 @@ if [ -z "${SECURITY_SWEEP_SKIP_NONEXEC:-}" ]; then
   fi
 fi
 
-# Positive controls / canaries on mutated copies of security-sweep (skipped during recursive self-calls or when a base row failed)
-if [ -z "${SECURITY_SWEEP_SKIP_CANARIES:-}" ] && [ "$fail" -eq 0 ]; then
+# A listed SECURITY_SWEEP_ONLY id that no row claimed is a typo; fail so a filtered canary cannot pass vacuously.
+if [ -n "${SECURITY_SWEEP_ONLY:-}" ] && [ -z "${SECURITY_SWEEP_NONEXEC_ONLY:-}" ]; then
+  only_ids="${SECURITY_SWEEP_ONLY}"
+  while [ -n "$only_ids" ]; do
+    only_id="${only_ids%%|*}"
+    if [ "$only_ids" = "$only_id" ]; then only_ids=""; else only_ids="${only_ids#*|}"; fi
+    [ -z "$only_id" ] && continue
+    case "$seen_rows" in
+      *"|$only_id|"*) ;;
+      *) bad "SECURITY_SWEEP_ONLY row $only_id matched no row" ;;
+    esac
+  done
+fi
+
+# Positive controls / canaries on mutated copies of security-sweep (skipped during recursive self-calls, a filtered run, or when a base row failed)
+if [ -z "${SECURITY_SWEEP_SKIP_CANARIES:-}" ] && [ -z "${SECURITY_SWEEP_ONLY:-}" ] && [ "$fail" -eq 0 ]; then
   canary_running=0
   launch_canary() {
-    local id="$1" bin="$2" stop_flag="$3" stop_after="${4:-}" probe="${5:-${BASH_SOURCE[0]}}"
+    local id="$1" bin="$2" stop_flag="$3" stop_after="${4:-}" probe="${5:-${BASH_SOURCE[0]}}" only="${6:-}"
     (
+      # An empty $only is passed explicitly so a child never inherits a parent's SECURITY_SWEEP_ONLY.
       if [ "$stop_flag" -eq 1 ]; then
-        SECURITY_SWEEP_BIN="$bin" SECURITY_SWEEP_SKIP_CANARIES=1 SECURITY_SWEEP_STOP_AT_FAIL=1 bash "$probe" >"$T/canary-$id.out" 2>&1
+        SECURITY_SWEEP_ONLY="$only" SECURITY_SWEEP_BIN="$bin" SECURITY_SWEEP_SKIP_CANARIES=1 SECURITY_SWEEP_STOP_AT_FAIL=1 bash "$probe" >"$T/canary-$id.out" 2>&1
       else
-        SECURITY_SWEEP_BIN="$bin" SECURITY_SWEEP_SKIP_CANARIES=1 SECURITY_SWEEP_STOP_AFTER="$stop_after" bash "$probe" >"$T/canary-$id.out" 2>&1
+        SECURITY_SWEEP_ONLY="$only" SECURITY_SWEEP_BIN="$bin" SECURITY_SWEEP_SKIP_CANARIES=1 SECURITY_SWEEP_STOP_AFTER="$stop_after" bash "$probe" >"$T/canary-$id.out" 2>&1
       fi
       echo $? >"$T/canary-$id.rc"
     ) &
@@ -1786,39 +1966,42 @@ if [ -z "${SECURITY_SWEEP_SKIP_CANARIES:-}" ] && [ "$fail" -eq 0 ]; then
   # Space out the hold/timeout-bound canaries (r5-3, r1-3, r7-1, r3-2, r8-1, r7-2) across the full-run
   # canaries so at most ~1 slot is sleeping at a time while the other 3 run CPU work,
   # and finish with the shortest stop-at-fail canaries to avoid tail latency.
+  # Args: id bin stop_flag stop_after probe only. A filtered canary (6th arg) runs only its target rows, so it proves
+  # presence of its target FAIL only (as the presence-only framing at the top); canaries with no only (r2-1, r1-1, r7-2)
+  # keep whole-probe failure counts in phase 2, and r2-6 runs its own NONEXEC_ONLY probe.
   if command -v script >/dev/null 2>&1; then
-    launch_canary "r5-3" "$T/mut-r5-3" 1
+    launch_canary "r5-3" "$T/mut-r5-3" 1 "" "" '9t'
   fi
-  launch_canary "1a" "$T/mut-1a" 0 '1a default line|1b --json shape'
-  launch_canary "purpose" "$T/mut-purpose" 0 '9b --session-line one repo|9c --session-line two repos'
+  launch_canary "1a" "$T/mut-1a" 0 '1a default line|1b --json shape' "" '1a|1b'
+  launch_canary "purpose" "$T/mut-purpose" 0 '9b --session-line one repo|9c --session-line two repos' "" '9b|9c'
   launch_canary "r2-1" "$T/mut-r2-1" 0
-  launch_canary "r1-3" "$T/mut-r1-3" 1
-  launch_canary "r2-3" "$T/mut-r2-3" 0 '7b non-UTF-8 --all-repos-from --strict|9e internal error default exit|9f internal error --strict exit'
-  launch_canary "r2-4" "$T/mut-r2-4" 0 '6f skip invalid repo|6g skip invalid repo --strict clean|6h skip invalid repo --strict alert wins'
-  launch_canary "r7-1" "$T/mut-r7-1" 1
-  launch_canary "r2-5" "$T/mut-r2-5" 0 '1b --json shape|1c --json dedup identifiers'
-  launch_canary "r3-6" "$T/mut-r3-6" 0 '5d corrupt cache count: "x"|5e corrupt cache by_severity: []|5f corrupt cache alerts: [1]|5g corrupt cache rules_by_severity: {"critical": [1]}'
-  launch_canary "r3-2" "$T/mut-r3-2" 1
-  launch_canary "r5-1" "$T/mut-r5-1" 0 '9r external SIGTERM mid-write|9s external SIGTERM worker-thread mid-write'
-  launch_canary "r5-2" "$T/mut-r5-2" 0 '9r'
-  launch_canary "r8-1" "$T/mut-r8-1" 1
-  launch_canary "r6-2" "$T/mut-r6-2" 1
-  launch_canary "r6-1" "$T/mut-r6-1" 1
+  launch_canary "r1-3" "$T/mut-r1-3" 1 "" "" '3e'
+  launch_canary "r2-3" "$T/mut-r2-3" 0 '7b non-UTF-8 --all-repos-from --strict|9e internal error default exit|9f internal error --strict exit' "" '7b|9d|9e|9f'
+  launch_canary "r2-4" "$T/mut-r2-4" 0 '6f skip invalid repo|6g skip invalid repo --strict clean|6h skip invalid repo --strict alert wins' "" '6f|6g|6h'
+  launch_canary "r7-1" "$T/mut-r7-1" 1 "" "" '9w'
+  launch_canary "r2-5" "$T/mut-r2-5" 0 '1b --json shape|1c --json dedup identifiers' "" '1a|1b|1c'
+  launch_canary "r3-6" "$T/mut-r3-6" 0 '5d corrupt cache count: "x"|5e corrupt cache by_severity: []|5f corrupt cache alerts: [1]|5g corrupt cache rules_by_severity: {"critical": [1]}' "" '1a|5d|5e|5f|5g'
+  launch_canary "r3-2" "$T/mut-r3-2" 1 "" "" '9i'
+  launch_canary "r5-1" "$T/mut-r5-1" 0 '9r external SIGTERM mid-write|9s external SIGTERM worker-thread mid-write' "" '9r|9s'
+  launch_canary "r5-2" "$T/mut-r5-2" 0 '9r' "" '9r'
+  launch_canary "r8-1" "$T/mut-r8-1" 1 "" "" '9w'
+  launch_canary "r6-2" "$T/mut-r6-2" 1 "" "" '9v'
+  launch_canary "r6-1" "$T/mut-r6-1" 1 "" "" '9u'
   launch_canary "r7-2" "$T/mut-r7-2" 0
   SECURITY_SWEEP_NONEXEC_ONLY=1 launch_canary "r2-6" "$SS" 1 "" "$T/mut-probe-r2-6.sh"
-  launch_canary "r3-7" "$T/mut-r3-7" 1
-  launch_canary "r3-3" "$T/mut-r3-3" 1
-  launch_canary "r4-4" "$T/mut-r4-4" 1
-  launch_canary "r4-3" "$T/mut-r4-3" 1
-  launch_canary "r4-1" "$T/mut-r4-1" 1
-  launch_canary "r4-2" "$T/mut-r4-2" 0 '9n --cap 1 expiry stops the held gh children'
-  launch_canary "r3-1" "$T/mut-r3-1" 1
-  launch_canary "r1-4" "$T/mut-r1-4" 1
-  launch_canary "r1-2" "$T/mut-r1-2" 1
+  launch_canary "r3-7" "$T/mut-r3-7" 1 "" "" '9m'
+  launch_canary "r3-3" "$T/mut-r3-3" 1 "" "" '9j'
+  launch_canary "r4-4" "$T/mut-r4-4" 1 "" "" '9q'
+  launch_canary "r4-3" "$T/mut-r4-3" 1 "" "" '9p'
+  launch_canary "r4-1" "$T/mut-r4-1" 1 "" "" '9o'
+  launch_canary "r4-2" "$T/mut-r4-2" 0 '9n --cap 1 expiry stops the held gh children' "" '9n'
+  launch_canary "r3-1" "$T/mut-r3-1" 1 "" "" '9g'
+  launch_canary "r1-4" "$T/mut-r1-4" 1 "" "" '9d'
+  launch_canary "r1-2" "$T/mut-r1-2" 1 "" "" '6d'
   launch_canary "r1-1" "$T/mut-r1-1" 0
-  launch_canary "3" "$T/mut-3" 1
-  launch_canary "1b" "$T/mut-1b" 1
-  launch_canary "2" "$T/mut-2" 1
+  launch_canary "3" "$T/mut-3" 1 "" "" '3c'
+  launch_canary "1b" "$T/mut-1b" 1 "" "" '1a|1b'
+  launch_canary "2" "$T/mut-2" 1 "" "" '1a|2'
 
   while [ "$canary_running" -gt 0 ]; do
     wait -n 2>/dev/null || true
