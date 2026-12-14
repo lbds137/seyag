@@ -198,7 +198,13 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
   against `$(git merge-base <target> HEAD)`, not the target's current `HEAD`.
 - **After an automerge lands, close out by hand.** Each step follows the one
   before it (`pr-closeout <N> [--apply]` mechanizes this block — dry run by
-  default; HOLD stays the owner's call):
+  default; HOLD stays the owner's call. It fetches `origin` via `branch-sweep`
+  before judging branch/worktree state, warning on stderr if fetch fails;
+  scans PR title, body, and commit messages against local working-tree
+  `backlog/tasks` — `git pull` first to see post-merge state — and prints an
+  `offer:` line + exits `1` for any mentioned task whose acceptance criteria
+  are all checked while still open, since `pr-closeout` never mutates tracked
+  backlog files):
   - Read the merge:
     `gh pr view <N> --json state,mergeCommit,closingIssuesReferences`.
     `state` must be `MERGED` before anything else.

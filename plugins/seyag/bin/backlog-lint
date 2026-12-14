@@ -136,17 +136,17 @@ def done_open_statuses_from_env():
     return {w.strip().casefold() for w in raw.split(",") if w.strip()}
 
 
-def acceptance_criteria(lines):
+def acceptance_criteria(lines, body_start=None):
     """Count (checked, unchecked) items across closed AC:BEGIN..AC:END body blocks."""
-    if not lines or lines[0].strip() != "---":
-        return (0, 0)
-    body_start = None
-    for idx, line in enumerate(lines[1:], start=1):
-        if line.strip() == "---":
-            body_start = idx + 1
-            break
     if body_start is None:
-        return (0, 0)
+        if not lines or lines[0].strip() != "---":
+            return (0, 0)
+        for idx, line in enumerate(lines[1:], start=1):
+            if line.strip() == "---":
+                body_start = idx + 1
+                break
+        if body_start is None:
+            return (0, 0)
 
     checked = 0
     unchecked = 0
@@ -177,8 +177,10 @@ def parse_task_lines(lines, default_status):
     ident = None
     status = None
     priority = None
-    for line in lines[1:]:
+    body_start = None
+    for idx, line in enumerate(lines[1:], start=1):
         if line.strip() == "---":
+            body_start = idx + 1
             break
         if ident is None:
             m = re.match(r"^id:\s*(.*?)\s*$", line)
@@ -196,7 +198,7 @@ def parse_task_lines(lines, default_status):
                 priority = _unquote(m.group(1))
     if not status:
         status = default_status
-    checked, unchecked = acceptance_criteria(lines)
+    checked, unchecked = acceptance_criteria(lines, body_start=body_start) if body_start is not None else (0, 0)
     return {
         "id": ident,
         "status": status,
