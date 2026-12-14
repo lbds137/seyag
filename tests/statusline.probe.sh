@@ -1791,6 +1791,7 @@ _k_cleanup_ready() {
         done
         _k_wait_dead "${pids[@]}" || true
     fi
+    rm -f "$ready" "$ready.pids"
 }
 _k_cleanup_all() {
     local f
@@ -1804,7 +1805,7 @@ _k_cleanup_all() {
         _k_cleanup_ready "${f%.pids}"
     done
 }
-trap '_k_cleanup_all; rm -rf "$h"' EXIT
+trap '_k_cleanup_all; [ -n "${SRV_PID:-}" ] && kill "$SRV_PID" 2>/dev/null; rm -rf "$h"' EXIT
 
 # 62a. or-credits success path: writes cache and leaves no *.tmp.*
 rm -f "$kcache/or-credits.json" "$kcache"/*.tmp.*
@@ -1833,6 +1834,7 @@ if _k_wait_ready "$kfix/or-term.ready"; then
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62b=y
     [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
     _k_wait_dead "$sub_pid" "$stub_pid" || true
+    rm -f "$kfix/or-term.ready" "$kfix/or-term.ready.pids"
 else
     _k_cleanup_ready "$kfix/or-term.ready"
 fi
@@ -1855,6 +1857,7 @@ if _k_wait_ready "$kfix/usage-term.ready"; then
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62c=y
     [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
     _k_wait_dead "$sub_pid" "$stub_pid" || true
+    rm -f "$kfix/usage-term.ready" "$kfix/usage-term.ready.pids"
 else
     _k_cleanup_ready "$kfix/usage-term.ready"
 fi
@@ -1887,6 +1890,7 @@ if _k_wait_ready "$kfix/cr-term.ready"; then
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62e=y
     [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
     _k_wait_dead "$sub_pid" "$stub_pid" "$sl_pid" || true
+    rm -f "$kfix/cr-term.ready" "$kfix/cr-term.ready.pids"
 else
     _k_cleanup_ready "$kfix/cr-term.ready" "$sl_pid"
 fi
@@ -1910,6 +1914,7 @@ if _k_wait_ready "$kfix/or-kill.ready"; then
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62f=y
     kill -KILL "$sub_pid" "$stub_pid" 2>/dev/null || true
     _k_wait_dead "$sub_pid" "$stub_pid" || true
+    rm -f "$kfix/or-kill.ready" "$kfix/or-kill.ready.pids"
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _leftover_62f=y
     if [ "$_leftover_62f" = y ]; then
         touch -d '2 hours ago' "$tmp_path"
@@ -1935,6 +1940,7 @@ if _k_wait_ready "$kfix/or-mv-term.ready"; then
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62g=y
     [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
     _k_wait_dead "$sub_pid" "$stub_pid" && _dead_62g=y
+    rm -f "$kfix/or-mv-term.ready" "$kfix/or-mv-term.ready.pids"
 else
     _k_cleanup_ready "$kfix/or-mv-term.ready"
 fi
@@ -1950,12 +1956,8 @@ sleep 30 >/dev/null 2>&1 &
 _stub_62h=$!
 printf '%s %s\n' "$$" "$_stub_62h" > "$kfix/timeout-sweep.ready.pids"
 _timed_out_62h=n
-if _k_wait_ready "$kfix/timeout-sweep.ready" 2; then
-    _k_cleanup_ready "$kfix/timeout-sweep.ready"
-else
-    _timed_out_62h=y
-    _k_cleanup_ready "$kfix/timeout-sweep.ready"
-fi
+_k_wait_ready "$kfix/timeout-sweep.ready" 2 || _timed_out_62h=y
+_k_cleanup_ready "$kfix/timeout-sweep.ready"
 _alive_62h=n
 _k_pid_alive "$_stub_62h" && _alive_62h=y
 [ "$_alive_62h" = y ] && kill -KILL "$_stub_62h" 2>/dev/null || true
