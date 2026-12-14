@@ -121,7 +121,7 @@ import sys
 # An import failure exits non-zero, which the caller treats as allow (fail-open).
 sys.path.insert(0, os.environ["HOOK_LIB"])
 from shell_quotes import prose_skip_safe, strip_redirections, unwrap_runners
-from shell_state import State, apply_dir_builtin, resolve_cd, walk
+from shell_state import State, apply_dir_builtin, expand_vars, resolve_cd, walk
 
 cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
 payload_cwd = os.environ.get("CWD") or os.getcwd()
@@ -366,6 +366,8 @@ def judge(cli, reroot, state, ctx):
 def run_command(argv, state, ctx):
     if apply_dir_builtin(argv, state):
         return
+    if argv and argv[0].startswith("$"):
+        argv = [expand_vars(argv[0], state)] + list(argv[1:])
     unwrapped, info = unwrap_runners(argv)
     if not unwrapped:
         return
