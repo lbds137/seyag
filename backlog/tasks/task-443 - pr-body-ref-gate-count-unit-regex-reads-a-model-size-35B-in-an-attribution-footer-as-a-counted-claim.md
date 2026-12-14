@@ -3,9 +3,10 @@ id: TASK-443
 title: >-
   pr-body-ref-gate: count-unit regex reads a model size ("35B") in an
   attribution footer as a counted claim
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T20:37:00Z'
+updated_date: '2026-12-14T21:46:12Z'
 labels:
   - hooks
   - paper-cut
@@ -25,5 +26,11 @@ Fix candidates (decide at work time): drop bare `b` from the unit list, since `b
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A PR body whose only digit run is a model size like 35B-A3B passes pr-body-ref-gate; a probe row pins it and a counted-bytes claim still blocks
+- [x] #1 A PR body whose only digit run is a model size like 35B-A3B passes pr-body-ref-gate; a probe row pins it and a counted-bytes claim still blocks
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Done via PR #766 (540aaaf0): bare `b` counts as a unit only after a space; four probe rows (35B-A3B footer and Gemma 4 12B pass, `512 b` and `3 bytes` block). Review PASS; its two lows ride docs/local/next-pr-lows.md.
+<!-- SECTION:NOTES:END -->
