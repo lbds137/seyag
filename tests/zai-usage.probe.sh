@@ -483,4 +483,13 @@ out=$(zs cal-outage "${TR[@]}" ZAI_SPEND_PEAK_UTC=0-0 -- --calibrate 40 2>&1); r
     && ok "--calibrate 40 with 10m-old API cache and failing API: exits 0, calW lands with numeric winv, cache source is local" \
     || bad "--calibrate 40 outage (rc $rc): out=[$out] state=[$(state cal-outage)] cache=[$(cache cal-outage)]"
 
+# 10. write_json exception-path unlink (#700 low 3): make os.replace fail by
+# placing a directory at the cache path, and assert no .zai-usage.*.tmp survives.
+mkdir -p "$tmp/err-replace/cache/claude-statusline/zai-usage.json"
+out=$(zs err-replace ZAI_SPEND_QUOTA_URL="$QDOWN" -- --sweep 2>&1); rc=$?
+leftover=$(find "$tmp/err-replace/cache/claude-statusline" -maxdepth 1 -name '.zai-usage.*.tmp' 2>/dev/null)
+[ "$rc" -ne 0 ] && [ -z "$leftover" ] \
+    && ok "write_json: failed os.replace unlinks .zai-usage.*.tmp (no residue)" \
+    || bad "write_json unlink (rc=$rc): leftover=[$leftover] out=[$out]"
+
 exit $fail
