@@ -38,6 +38,7 @@ WTA="$TMP/wta"
 WTAX="$TMP/wtax"
 WT_BLIND="$TMP/wt-blind"
 WT_DETACHED="$TMP/wt-detached"
+WT_SPARSE="$TMP/wt-sparse"
 
 mkdir -p "$REPO" "$NOGIT" "$REPO2"
 git -C "$REPO" init -q -b main >/dev/null 2>&1 || { git -C "$REPO" init -q; git -C "$REPO" symbolic-ref HEAD refs/heads/main; }
@@ -85,6 +86,13 @@ git -C "$REPO2" add f
 "${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-blind "$WT_BLIND" >/dev/null 2>&1
 "${GIT[@]}" -C "$REPO" worktree add -q --detach "$WT_DETACHED" HEAD >/dev/null 2>&1
 echo taxmod >> "$WTAX/f"
+# R41/R42: a clean agent worktree with sparse checkout on; e/ is outside the
+# cone, so its tracked files are `S`-tagged by ls-files -v yet absent from disk
+"${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-sparse "$WT_SPARSE" >/dev/null 2>&1
+git -C "$WT_SPARSE" sparse-checkout set --cone d >/dev/null 2>&1
+{ git -C "$WT_SPARSE" ls-files -v | grep -q '^S e/' && [ ! -e "$WT_SPARSE/e" ] \
+  && [ -z "$(git -C "$WT_SPARSE" status --porcelain --untracked-files=all)" ]; } \
+  || { echo "FAIL [setup]: wt-sparse is not a clean sparse tree with an S-tagged absent e/"; exit 1; }
 # R36: a clean agent worktree whose only change is hidden by skip-worktree
 echo sk3base > "$WT_BLIND/sk3"
 git -C "$WT_BLIND" add sk3
@@ -749,6 +757,16 @@ pass "R39: skill block for the clean WT judged from a WT subdirectory cwd" "$WT_
 # reason: no cause is named and no route line is carried (nothing to commit or
 # snapshot).
 deny_no_line "R40: checkout HEAD -- an untracked-only path denies with no route line" "$REPO" "git checkout HEAD -- u-dir/untracked" "route:"
+
+# R41: the clean step-0 block for a sparse-checkout agent worktree. The `S`-tagged
+# files outside the cone are absent from disk, so nothing local can be lost and
+# the tree is allowed.
+pass "R41: skill block for a clean sparse-checkout WT (S-tagged files absent from disk) passes" "$REPO" "$(skill_cmd "$WT_SPARSE")"
+
+# R42: a path-scoped checkout of the excluded directory in the sparse worktree.
+# Porcelain is clean and nothing is on disk under e/: pinned as the verdict the
+# guard gives once absent blind-tagged paths are skipped.
+pass "R42: checkout HEAD -- the sparse-excluded dir passes (nothing on disk to lose)" "$WT_SPARSE" "git checkout HEAD -- e"
 
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
