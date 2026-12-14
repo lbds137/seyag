@@ -20,6 +20,9 @@ cp "$REAL_HOOKS/lib/components.sh" "$TMP/plugin/hooks/lib/components.sh"
 if [ -f "$REAL_HOOKS/lib/agy_adapter.py" ]; then
   cp "$REAL_HOOKS/lib/agy_adapter.py" "$TMP/plugin/hooks/lib/agy_adapter.py"
 fi
+if [ -f "$REAL_HOOKS/lib/agy_transcript.py" ]; then
+  cp "$REAL_HOOKS/lib/agy_transcript.py" "$TMP/plugin/hooks/lib/agy_transcript.py"
+fi
 
 RUN="$TMP/plugin/hooks/run.sh"
 
@@ -725,10 +728,46 @@ OUT_M=$(printf '{not-json' | run_stub --harness agy 2>"$TMP/err16f")
 RC_M=$?
 if [ "$RC_M" -eq 0 ] \
   && [ "$(printf '%s' "$OUT_M" | jq -c '.' 2>/dev/null)" = "{}" ] \
-  && [ -s "$TMP/err16f" ]; then
+  && grep -q "agy_adapter: invalid JSON input" "$TMP/err16f"; then
   pass_msg "16f. agy omitted --event + malformed stdin -> rc 0, {} stdout, diagnostic stderr"
 else
   fail_msg "16f. agy omitted --event malformed stdin (rc=$RC_M out='$OUT_M' err='$(cat "$TMP/err16f" 2>/dev/null || true)')"
+fi
+
+
+# --- 17. manage_task mapping (TASK-420 AC#4) and PreToolUse never converts a transcript
+ADAPTER="$REAL_HOOKS/lib/agy_adapter.py"
+mt_row() { # $1 label, $2 toolCall JSON, $3 jq assertion over .payload
+  local out
+  out=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c17","cwd":"'"$TMP/proj"'","toolCall":'"$2"'}' \
+    | python3 -I "$ADAPTER" in --event PreToolUse 2>&1)
+  if printf '%s' "$out" | jq -e "$3" >/dev/null 2>&1; then
+    pass_msg "17. $1"
+  else
+    fail_msg "17. $1 (out='$out')"
+  fi
+}
+mt_row "manage_task kill -> TaskStop with task_id" \
+  '{"name":"manage_task","args":{"Action":"kill","TaskId":"bg-9"}}' \
+  '.payload.tool_name == "TaskStop" and .payload.tool_input == {"task_id":"bg-9"}'
+mt_row "manage_task kill without TaskId -> TaskStop with empty task_id" \
+  '{"name":"manage_task","args":{"Action":"kill"}}' \
+  '.payload.tool_name == "TaskStop" and .payload.tool_input == {"task_id":""}'
+mt_row "manage_task status stays raw" \
+  '{"name":"manage_task","args":{"Action":"status","TaskId":"bg-9"}}' \
+  '.payload.tool_name == "manage_task" and .payload.tool_input.Action == "status"'
+mt_row "manage_task with no args stays raw" \
+  '{"name":"manage_task"}' \
+  '.payload.tool_name == "manage_task" and .payload.tool_input == {}'
+
+CONV_DIR="$TMP/conv17"
+printf '%s\n' '{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>hi</USER_REQUEST>"}' >"$TMP/t17.jsonl"
+OUT17=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c17","transcriptPath":"'"$TMP/t17.jsonl"'","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/x"}}}' \
+  | SYG_AGY_TRANSCRIPT_DIR="$CONV_DIR" python3 -I "$ADAPTER" in --event PreToolUse 2>&1)
+if [ ! -e "$CONV_DIR" ] && printf '%s' "$OUT17" | jq -e '.payload.transcript_path == "'"$TMP/t17.jsonl"'" and (.payload | has("agy_transcript_path") | not)' >/dev/null 2>&1; then
+  pass_msg "17. PreToolUse keeps the raw transcript path and never creates the converted-transcript dir"
+else
+  fail_msg "17. PreToolUse conversion skip (out='$OUT17' dir-exists=$([ -e "$CONV_DIR" ] && echo yes || echo no))"
 fi
 
 [ "$fail" -eq 0 ]
