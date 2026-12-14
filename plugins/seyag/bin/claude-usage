@@ -547,6 +547,10 @@ reset_in() {
     printf ' (resets %s, in %dh %dm)' "$ri_hm" $((left / 3600)) $(( (left % 3600) / 60 ))
 }
 
+# model_has_name <model> <cap name>: case-insensitive substring match, folded in the C locale:
+# under tr_TR, ${x,,} turns I into a dotless i, and a cap name with a capital I would never match.
+model_has_name() { local LC_ALL=C; [[ ${1,,} == *"${2,,}"* ]]; }
+
 # The gate answers before refresh or the cache check: a routed session needs no plan request.
 # z.ai has its own 5h and weekly windows, read live from z.ai's quota API by zai-usage, so the same
 # thresholds apply there (2026-10-04: a pass-through let the fleet burn a whole z.ai week).
@@ -1035,9 +1039,6 @@ case "${1:-}" in
             fi
         fi
         # A model's own weekly cap ("Fable 100%") blocks only sessions on that model.
-        # Folded in the C locale: under tr_TR, ${x,,} turns I into a dotless i, and a
-        # cap name with a capital I would never match its model.
-        model_has_name() { local LC_ALL=C; [[ ${1,,} == *"${2,,}"* ]]; }
         model=$(caller_model)
         if [ -n "$model" ]; then
             while IFS= read -r cap; do
