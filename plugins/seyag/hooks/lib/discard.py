@@ -114,6 +114,9 @@ _INFO = {}  # per process: several worlds may ask for the same dir
 # and in `step0_heal` — is followed by a `git ls-files -v` check: any `S` or
 # lowercase first tag denies, because the file's working copy holds content
 # porcelain never reports and a checkout or restore can still overwrite it.
+# Only blind-tagged files present on disk count (`_blind_tagged_on_disk`): a
+# tagged file absent from disk (a sparse-checkout entry outside the cone) has no
+# working copy, so nothing local can be lost.
 # Shared by the WT-value check (`_wt_literal`): a WT value carrying a brace or
 # tilde cannot be a literal absolute path, so refusing it there stays correct.
 _LITERAL_BAD = re.compile(r"[$`*?\[\"'{}]")
@@ -319,6 +322,29 @@ def _read_info(d):
     return lines[0], lines[1], lines[2]
 
 
+def _blind_tagged_on_disk(cwd, paths=()):
+    """True when `git ls-files -v` (over `paths`, or the whole tree when none)
+    tags some file `S` or lowercase (skip-worktree / assume-unchanged) AND that
+    path exists on disk; False when none does; None when the git call fails.
+    A blind-tagged file absent from disk holds no working copy, so the command
+    can lose nothing there: that covers sparse-checkout entries outside the
+    cone (with a sparse index, `ls-files` without `--sparse` expands to
+    per-file `S` entries, so no collapsed directory entry reaches here). One
+    on disk still counts. `-z` keeps paths unquoted; they are relative to `cwd`."""
+    args = ["ls-files", "-v", "-z"]
+    if paths:
+        args += ["--", *paths]
+    out = _git_out(cwd, *args)
+    if out is None:
+        return None
+    for entry in out.split("\0"):
+        if not entry:
+            continue
+        if (entry[:1] == "S" or entry[:1].islower()) and os.path.lexists(os.path.join(cwd, entry[2:])):
+            return True
+    return False
+
+
 def _git_out(d, *args):
     """Raw stdout of `git -C d args` (callers strip or compare it themselves), or None on failure."""
     try:
@@ -399,12 +425,10 @@ def heal_tree_verdict(wt, wt_info):
         return "ask", None
     if status != "":
         return "deny", _DIRTY_CAUSE
-    blind = _git_out(wt, "ls-files", "-v")
+    blind = _blind_tagged_on_disk(wt)
     if blind is None:
         return "ask", None
-    if any(
-        line[:1] == "S" or line[:1].islower() for line in blind.splitlines()
-    ):
+    if blind:
         return (
             "deny",
             "Cause: the WT tree holds skip-worktree or assume-unchanged files its status cannot report.",
@@ -739,10 +763,10 @@ def _paths_porcelain(eff_dir, rest, form):
     if status is None:
         return "opaque", None
     if status == "":
-        blind = _git_out(eff_dir, "ls-files", "-v", "--", *paths)
+        blind = _blind_tagged_on_disk(eff_dir, paths)
         if blind is None:
             return "opaque", None
-        if any(line[:1] == "S" or line[:1].islower() for line in blind.splitlines()):
+        if blind:
             return "dirty", status
     return ("clean" if status == "" else "dirty"), status
 
