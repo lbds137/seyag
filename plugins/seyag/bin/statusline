@@ -430,7 +430,7 @@ vendor_host=$(printf '%s' "$base_url" \
 # Clean up an active child process and temp cache file inside a cache-writer
 # subshell. Callers set _syg_tmp and _syg_bg_child (subshell-scoped globals so
 # EXIT/signal traps still see them after a helper function returns) and install
-# EXIT/TERM/INT/HUP traps.
+# EXIT/TERM/INT/HUP traps (INT fires in foreground subshells like credit_balance_json).
 _syg_tmp_cleanup() {
     if [ -n "${_syg_bg_child:-}" ]; then
         kill "$_syg_bg_child" 2>/dev/null
@@ -445,10 +445,11 @@ _syg_tmp_cleanup() {
 
 # _syg_bg_fetch_cache <dest> <jq_filter> <url> [curl_args...]
 # Run inside a backgrounded subshell: fetches <url> into <dest>.tmp.<pid>,
-# validates with <jq_filter>, and renames into place. Running curl and jq as
-# waited children lets bash deliver TERM/INT/HUP traps immediately instead of
-# waiting for curl's timeout; uncatchable SIGKILL residue is swept by
-# sweep_writer_litter (>60m).
+# validates with <jq_filter>, and renames into place. Running curl, jq and mv
+# as waited children lets bash deliver TERM/HUP traps immediately instead of
+# waiting for a child to exit (non-interactive async subshells ignore SIGINT;
+# INT still applies to foreground credit_balance_json); uncatchable SIGKILL
+# residue is swept by sweep_writer_litter (>60m).
 _syg_bg_fetch_cache() {
     local dest=$1 jq_filter=$2 url=$3 rc
     shift 3
@@ -473,7 +474,12 @@ _syg_bg_fetch_cache() {
     _syg_bg_child=""
     [ "$rc" -eq 0 ] || return "$rc"
 
-    mv -f -- "$_syg_tmp" "$dest"
+    mv -f -- "$_syg_tmp" "$dest" &
+    _syg_bg_child=$!
+    wait "$_syg_bg_child"
+    rc=$?
+    _syg_bg_child=""
+    return "$rc"
 }
 
 # credit_balance_json: `api-credit statusline --json`, cached so a render does not
@@ -509,6 +515,8 @@ credit_balance_json() {
         trap '_syg_tmp_cleanup; exit 130' INT
         trap '_syg_tmp_cleanup; exit 129' HUP
         if mkdir -p "${cache%/*}" && printf '%s\n%s\n' "$key" "$j" > "$_syg_tmp"; then
+            # Run mv as a waited child (matching _syg_bg_fetch_cache) so
+            # TERM/INT/HUP traps fire immediately if mv stalls.
             mv -f -- "$_syg_tmp" "$cache" &
             _syg_bg_child=$!
             wait "$_syg_bg_child"
