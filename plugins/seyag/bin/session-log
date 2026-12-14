@@ -118,14 +118,17 @@ _CALLER_AGY_BRAIN = os.environ.get("SYG_AGY_BRAIN_DIR") or ""
 _CALLER_AGY_DB = os.environ.get("SYG_AGY_SUMMARIES_DB") or ""
 
 # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
+_SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 try:
-    _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
     import config_env
 
     config_env.syg_config_env(_SYG_ROOT)
 except Exception:
     pass
+
+sys.path.insert(0, os.path.join(_SYG_ROOT, "hooks", "lib"))
+import agy_transcript
 
 ROOT = Path(os.environ.get("CLAUDE_PROJECTS_DIR", Path.home() / ".claude/projects"))
 LEDGER = Path(os.environ.get("SESSION_LEDGER", Path.home() / ".claude/mined-corpus/ledger.tsv"))
@@ -647,63 +650,15 @@ def parts(e, t):
 
 
 AGY_WORKTREE_RE = re.compile(r"/\.claude/worktrees/[^/]+/?$")
-AGY_A1_RE = re.compile(r"^A1:\s*")
-AGY_ANS_LINE_RE = re.compile(r"^A(\d+):\s*(.*)")
 
 
-def _agy_user_body(raw):
-    start = raw.find("<USER_REQUEST>")
-    if start != -1:
-        end = raw.rfind("</USER_REQUEST>")
-        if end > start:
-            return raw[start + len("<USER_REQUEST>"):end].strip()
-        if raw.lstrip().startswith("<USER_REQUEST>"):
-            raw = raw[start + len("<USER_REQUEST>"):]
-    meta = raw.find("<ADDITIONAL_METADATA>")
-    if meta != -1:
-        raw = raw[:meta]
-    return raw.strip()
-
-
-# Shape-only header heuristic (Created At:/Completed At:/A1:) without PLANNER_RESPONSE tool-call correlation.
+# Shape-only header heuristic (via agy_transcript.parse_ask_answers) without PLANNER_RESPONSE tool-call correlation.
 def _agy_ask_answers(content):
-    """If content is an agy ask_question GENERIC result (Created At + Completed At headers then
-    A1: ...), return non-empty, non-'User Skipped' answer strings; else None."""
-    lines = content.splitlines()
-    created_at, completed_at = "", ""
-    idx = 0
-    while idx < len(lines):
-        ln = lines[idx]
-        if AGY_A1_RE.match(ln):
-            break
-        if ln.strip() == "":
-            idx += 1
-        elif ln.startswith("Created At:"):
-            created_at = ln[len("Created At:"):].strip()
-            idx += 1
-        elif ln.startswith("Completed At:"):
-            completed_at = ln[len("Completed At:"):].strip()
-            idx += 1
-        else:
-            return None
-    else:
+    """Non-empty, non-'User Skipped' answer strings from an agy ask_question GENERIC result, or None."""
+    parsed = agy_transcript.parse_ask_answers(content)
+    if parsed is None:
         return None
-    if not created_at or not completed_at:
-        return None
-    entries = []
-    cur_k, cur_lines = None, []
-    for ln in lines[idx:]:
-        m = AGY_ANS_LINE_RE.match(ln)
-        if m:
-            if cur_k is not None:
-                entries.append("\n".join(cur_lines).strip())
-            cur_k = int(m.group(1))
-            cur_lines = [m.group(2)]
-        elif cur_k is not None:
-            cur_lines.append(ln)
-    if cur_k is not None:
-        entries.append("\n".join(cur_lines).strip())
-    return [ans for ans in entries if ans and ans != "User Skipped"]
+    return [ans for _, ans in parsed[1] if ans and ans != "User Skipped"]
 
 
 def agy_parts(e, roles=None):
@@ -711,8 +666,8 @@ def agy_parts(e, roles=None):
     t = e.get("type")
     if t == "USER_INPUT":
         if e.get("source") == "USER_EXPLICIT" and isinstance(e.get("content"), str):
-            body = _agy_user_body(e["content"])
-            if body and not body.lstrip().startswith("[PEER MAIL"):
+            body = agy_transcript.user_body(e["content"])
+            if body and not agy_transcript.is_peer_mail(body):
                 yield "user", body
     elif t == "PLANNER_RESPONSE":
         c = e.get("content")

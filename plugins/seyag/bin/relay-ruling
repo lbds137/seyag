@@ -66,14 +66,17 @@ import sys
 from datetime import datetime
 
 # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
+_SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 try:
-    _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
     import config_env
 
     config_env.syg_config_env(_SYG_ROOT)
 except Exception:
     pass
+
+sys.path.insert(0, os.path.join(_SYG_ROOT, "hooks", "lib"))
+import agy_transcript
 
 USAGE = "usage: relay-ruling --to SESSION --quote TEXT [--peer] [--supersedes TEXT] [--run CMD --in SESSION (--cwd DIR | --any-cwd)] [--transcript FILE]"
 # No '/' or '.': a long absolute path is not a secret. A run counts only with both a letter and a digit
@@ -86,8 +89,6 @@ FROM_NAME = re.compile(r'<cross-session-message[^>]*\bfrom-name="([^"]*)"')
 FROM_ADDR = re.compile(r'<cross-session-message[^>]*\bfrom="([^"]*)"')
 PEER_WRAP = re.compile(r"^Another Claude session sent a message:\s*|</?cross-session-message[^>]*>")
 SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
-AGY_A1_RE = re.compile(r"^A1:\s*")
-AGY_ANS_LINE_RE = re.compile(r"^A(\d+):\s*(.*)")
 AGY_PEER_RE = re.compile(
     r"(?:^|\n)\[Cross-session message from\s+([^\]\r\n]+)\]\r?\n<peer_message>\s*(.*?)\s*</peer_message>",
     re.S,
@@ -289,20 +290,6 @@ def answers(e, asked):
     return out
 
 
-def extract_agy_user_body(raw):
-    start = raw.find("<USER_REQUEST>")
-    if start != -1:
-        end = raw.rfind("</USER_REQUEST>")
-        if end > start:
-            return raw[start + len("<USER_REQUEST>"):end].strip()
-        if raw.lstrip().startswith("<USER_REQUEST>"):
-            raw = raw[start + len("<USER_REQUEST>"):]
-    meta = raw.find("<ADDITIONAL_METADATA>")
-    if meta != -1:
-        raw = raw[:meta]
-    return raw.strip()
-
-
 def agy_ask_calls(e):
     """Question lists from ask_question tool calls in an agy PLANNER_RESPONSE entry."""
     if e.get("type") != "PLANNER_RESPONSE":
@@ -337,47 +324,6 @@ def agy_ask_calls(e):
         if parsed:
             out.append(parsed)
     return out
-
-
-def parse_agy_ask_result(content):
-    """If content is an agy ask_question GENERIC result, return (completed_at, [(k, ans_text), ...]), else None."""
-    lines = content.splitlines()
-    created_at = ""
-    completed_at = ""
-    idx = 0
-    while idx < len(lines):
-        ln = lines[idx]
-        if AGY_A1_RE.match(ln):
-            break
-        if ln.strip() == "":
-            idx += 1
-        elif ln.startswith("Created At:"):
-            created_at = ln[len("Created At:"):].strip()
-            idx += 1
-        elif ln.startswith("Completed At:"):
-            completed_at = ln[len("Completed At:"):].strip()
-            idx += 1
-        else:
-            return None
-    else:
-        return None
-    if not created_at or not completed_at:
-        return None
-    entries = []
-    cur_k = None
-    cur_lines = []
-    for ln in lines[idx:]:
-        m = AGY_ANS_LINE_RE.match(ln)
-        if m:
-            if cur_k is not None:
-                entries.append((cur_k, "\n".join(cur_lines).strip()))
-            cur_k = int(m.group(1))
-            cur_lines = [m.group(2)]
-        elif cur_k is not None:
-            cur_lines.append(ln)
-    if cur_k is not None:
-        entries.append((cur_k, "\n".join(cur_lines).strip()))
-    return completed_at, entries
 
 
 def parse_agy_peer_header(hdr):
@@ -426,9 +372,9 @@ def matches(path, want_kind, quote):
             if t == "USER_INPUT":
                 pending_agy_asks.clear()
                 if want_kind == "human" and e.get("source") == "USER_EXPLICIT":
-                    body = extract_agy_user_body(str_or_empty(e.get("content")))
+                    body = agy_transcript.user_body(str_or_empty(e.get("content")))
                     sb = squash(body)
-                    if sb and sb not in SYNTHETIC_HUMAN and not body.lstrip().startswith("[PEER MAIL"):
+                    if sb and sb not in SYNTHETIC_HUMAN and not agy_transcript.is_peer_mail(body):
                         if pat.search(sb):
                             out.append((str_or_empty(e.get("created_at")), sb, agy_sid, None, None))
                 continue
@@ -437,7 +383,8 @@ def matches(path, want_kind, quote):
                 continue
             if t == "GENERIC":
                 if want_kind == "human" and pending_agy_asks:
-                    parsed = parse_agy_ask_result(str_or_empty(e.get("content")))
+                    # Positional match assumes call order when ask_question and another tool share one PLANNER_RESPONSE (agy GENERIC carries no tool/call id).
+                    parsed = agy_transcript.parse_ask_answers(str_or_empty(e.get("content")))
                     if parsed is not None:
                         completed_at, ans_entries = parsed
                         q_list = pending_agy_asks[0]

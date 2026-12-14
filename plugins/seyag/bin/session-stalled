@@ -85,14 +85,16 @@ while [ $# -gt 0 ]; do
 done
 
 check_file() { # name file
-  DUE=$due python3 -I -B - "$1" "$2" <<'PY'
+  DUE=$due python3 -I -B - "$1" "$2" "$bin_dir/../hooks/lib" <<'PY'
 import sys
 
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 try:
     import os, re, json, datetime
     from zoneinfo import ZoneInfo
-    name, path = sys.argv[1], sys.argv[2]
+    name, path, hooks_lib_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+    sys.path.insert(0, hooks_lib_dir)
+    import agy_transcript
     raw_now = os.environ.get("SYG_STALLED_NOW")
     if raw_now:
         now = datetime.datetime.fromisoformat(raw_now.replace("Z", "+00:00"))
@@ -102,7 +104,7 @@ try:
     else:
         now = datetime.datetime.now(datetime.timezone.utc)
     CLAUDE_TYPES = ("assistant", "user")
-    AGY_TYPES = ("USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "ERROR_MESSAGE", "CHECKPOINT")
+    AGY_TYPES = agy_transcript.AGY_STEP_TYPES
     last = None
     with open(path, errors="replace") as fh:
         for line in fh:

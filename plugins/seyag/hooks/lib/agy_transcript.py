@@ -14,8 +14,11 @@ Shape facts the conversion rests on (measured over 1411 local transcripts):
     by k GENERIC steps in call order (unless the file ends mid-run or an
     ERROR_MESSAGE arrives first), so the converter keeps a `pending` id queue.
 
-Public functions:
+Public exports:
+    AGY_STEP_TYPES                          real agy step types (excluding SYSTEM_MESSAGE)
     user_body(raw)                          user text out of a USER_INPUT content wrapper
+    is_peer_mail(body)                      True if unwrapped USER_INPUT body is peer mail
+    parse_ask_answers(content)              (completed_at, [(k, ans_text), ...]) or None
     convert_records(steps, state)           pure: step dicts -> (Claude records, state)
     convert_file(src, out, state_path)      incremental, append-only file conversion
     converted_path(conversation_id, ino)    (out, state) paths under the cache dir
@@ -33,8 +36,8 @@ handoff-pick-check treats a stored offset only as "a write at or before this
 offset already fired" (`newest_write_off <= stored`), so a stale offset can
 only suppress one re-fire, never crash or block.
 
-Twin: `_agy_user_body` in plugins/seyag/bin/session-log; unifying the two is
-tracked separately.
+Shared by `plugins/seyag/bin/session-log`, `plugins/seyag/bin/relay-ruling`, and
+`plugins/seyag/bin/session-stalled` via explicit imports of these helpers/constants.
 """
 
 import contextlib
@@ -52,13 +55,15 @@ PRUNE_SECONDS = 14 * 24 * 3600
 # Source fingerprint: sha256 of the first HEAD_BYTES bytes (see Stability).
 HEAD_BYTES = 4096
 _ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+AGY_STEP_TYPES = ("USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "ERROR_MESSAGE", "CHECKPOINT")
+_A1_RE = re.compile(r"^A1:\s*")
+_ANS_LINE_RE = re.compile(r"^A(\d+):\s*(.*)")
 
 
 def user_body(raw):
     """Return the user's text from an agy USER_INPUT content string.
 
-    Behaviour twin of `_agy_user_body` in plugins/seyag/bin/session-log (that
-    copy stays until the two are unified, tracked separately)."""
+    Shared by `plugins/seyag/bin/session-log` and `plugins/seyag/bin/relay-ruling`."""
     start = raw.find("<USER_REQUEST>")
     if start != -1:
         end = raw.rfind("</USER_REQUEST>")
@@ -70,6 +75,56 @@ def user_body(raw):
     if meta != -1:
         raw = raw[:meta]
     return raw.strip()
+
+
+def is_peer_mail(body):
+    """Return True when an unwrapped USER_INPUT body is a peer-mail wakeup nudge."""
+    return isinstance(body, str) and body.lstrip().startswith("[PEER MAIL")
+
+
+# Shape-only header heuristic (Created At:/Completed At:/A1:) without PLANNER_RESPONSE tool-call correlation.
+def parse_ask_answers(content):
+    """If `content` is an agy ask_question GENERIC result (Created At + Completed At
+    headers then A1: ...), return `(completed_at, [(k, ans_text), ...])`; else None."""
+    if not isinstance(content, str):
+        return None
+    lines = content.splitlines()
+    created_at = ""
+    completed_at = ""
+    idx = 0
+    while idx < len(lines):
+        ln = lines[idx]
+        if _A1_RE.match(ln):
+            break
+        if ln.strip() == "":
+            idx += 1
+        elif ln.startswith("Created At:"):
+            created_at = ln[len("Created At:"):].strip()
+            idx += 1
+        elif ln.startswith("Completed At:"):
+            completed_at = ln[len("Completed At:"):].strip()
+            idx += 1
+        else:
+            return None
+    else:
+        return None
+    if not created_at or not completed_at:
+        return None
+    entries = []
+    cur_k = None
+    cur_lines = []
+    for ln in lines[idx:]:
+        m = _ANS_LINE_RE.match(ln)
+        if m:
+            if cur_k is not None:
+                entries.append((cur_k, "\n".join(cur_lines).strip()))
+            cur_k = int(m.group(1))
+            cur_lines = [m.group(2)]
+        elif cur_k is not None:
+            cur_lines.append(ln)
+    if cur_k is not None:
+        entries.append((cur_k, "\n".join(cur_lines).strip()))
+    return completed_at, entries
 
 
 def _map_tool_call(tc):
@@ -125,7 +180,7 @@ def convert_records(steps, state, mapper=None):
                 "type": "user",
                 "message": {"role": "user", "content": [{"type": "text", "text": body}]},
             }
-            if body.lstrip().startswith("[PEER MAIL"):
+            if is_peer_mail(body):
                 rec = {"type": "user", "isMeta": True, "message": rec["message"]}
             records.append(_tag(rec, step))
             pending = []
