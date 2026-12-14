@@ -64,7 +64,7 @@ set -uo pipefail
 
 # Optional config files (config.toml) fill in knobs the environment left unset
 # before any knob below is read; the environment still wins.
-_syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+_syg_self=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || true)
 _syg_root=${_syg_self%/*/*}
 if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
   && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
@@ -87,7 +87,7 @@ For upstream PRs (forks, --repo), use gh pr create directly so upstream-submissi
 EOF
 }
 
-PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PLUGIN_ROOT=$(cd -- "$(dirname -- "${_syg_self:-${BASH_SOURCE[0]}}")/.." && pwd -P)
 LIB="$PLUGIN_ROOT/hooks/lib"
 
 TITLE="" BODY_FILE="" BASE="" HEAD_ARG="" DRAFT=0
@@ -292,6 +292,7 @@ try:
         message = first_hit()
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, signal.SIG_IGN)
 except MatchTimeout:
     message = (f"pr-open: BLOCK: matching the terms took over "
                f"{seconds_text(MATCH_SECONDS)} s; "

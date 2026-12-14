@@ -142,9 +142,10 @@ if ! [[ "$IMPL_VERSION" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+_syg_self=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || true)
+SCRIPT_DIR=$(cd -- "$(dirname -- "${_syg_self:-${BASH_SOURCE[0]}}")" && pwd -P)
 if [ -z "$ROOT" ]; then
-  ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
+  ROOT=$(cd -- "$SCRIPT_DIR/../../.." && pwd -P)
 fi
 if [ ! -d "$ROOT" ]; then
   echo "lines-check: --root directory does not exist: $ROOT" >&2

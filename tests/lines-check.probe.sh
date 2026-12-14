@@ -514,4 +514,19 @@ else
   bad "missing jq/python3 (rc_jq=$rc_jq [$out_jq], rc_py=$rc_py [$out_py])"
 fi
 
+# 17. Chained symlink invocation resolves SCRIPT_DIR, sibling context-audit, and default ROOT.
+mkdir -p "$TMP/symbin"
+ln -s "$BIN" "$TMP/symbin/lines-check"
+ln -s "$TMP/symbin/lines-check" "$TMP/symbin/lines-check-chain"
+out_sym_base=$(cd "$TMP" && env -u LINES_CHECK_CONTEXT_AUDIT "$TMP/symbin/lines-check-chain" --check --root "$TMP/base" 2>&1)
+rc_sym_base=$?
+out_sym_def=$(cd "$TMP" && env -u LINES_CHECK_CONTEXT_AUDIT "$TMP/symbin/lines-check-chain" --check 2>&1)
+rc_sym_def=$?
+if [ "$rc_sym_base" -eq 0 ] && grep -qF 'instructions_total:' <<<"$out_sym_base" \
+  && [ "$rc_sym_def" -eq 0 ] && grep -qF 'instructions_total:' <<<"$out_sym_def"; then
+  ok "symlinked invocation resolves SCRIPT_DIR, context-audit, and default ROOT"
+else
+  bad "symlinked invocation (rc_base=$rc_sym_base, rc_def=$rc_sym_def)" "$out_sym_base / $out_sym_def"
+fi
+
 exit "$fail"

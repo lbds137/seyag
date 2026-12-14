@@ -256,7 +256,6 @@ OPEN_ENV=()
 printf '%s\n' 'secretword' > "$T/plain13b"
 printf '%s\n' 'has secretword here' > "$T/b13b.md"
 OPEN_ENV=(SYG_PRIVATE_TERMS_FILE="$T/plain13b" SYG_PRIVATE_TERMS_MATCH_SECONDS=0.000001)
-git -C "$R" config seyag.publicRepo true
 run_open "Clean title" "$T/b13b.md"
 OPEN_ENV=()
 [ "$rc" -eq 1 ] && [[ "$out" == *"pr-open: BLOCK: "* ]] \
@@ -519,6 +518,33 @@ rc=$?
 [ "$rc" -ne 0 ] && [ ! -s "$GH_LOG" ] && [[ "$out" == *cobalt-zephyr* || "$out" == *private* ]] \
   && ok "case29: config.toml syg_private_terms_file blocks matching PR body before gh" \
   || bad "case29: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
+
+# Case 30 — chained symlink invocation resolves PLUGIN_ROOT through symlinks
+# so both the clean preflight (30a) and hooks/lib private-term scan (30b) work.
+mkdir -p "$T/symbin"
+ln -s "$BIN" "$T/symbin/pr-open"
+ln -s "$T/symbin/pr-open" "$T/symbin/pr-open-chain"
+git -C "$R" config seyag.publicRepo true
+: > "$GH_LOG"
+out=$(cd "$R" && env -i "${BASE_ENV[@]+"${BASE_ENV[@]}"}" \
+  "$T/symbin/pr-open-chain" --title "Clean title" --body-file "$T/b1.md" 2>&1)
+rc=$?
+first_line=$(printf '%s\n' "$out" | sed -n '1p')
+[ "$rc" -eq 0 ] \
+  && [ "$first_line" = "PR #42: https://github.com/example/example/pull/42" ] \
+  && [ "$(wc -l < "$GH_LOG")" -eq 1 ] \
+  && ok "case30a: symlinked invocation passes preflight and creates PR" \
+  || bad "case30a: rc=$rc first=$first_line gh=$(wc -l < "$GH_LOG") out=$out"
+
+: > "$GH_LOG"
+out=$(cd "$R" && env -i "${BASE_ENV[@]+"${BASE_ENV[@]}"}" \
+  "$T/symbin/pr-open-chain" --title "Clean title" --body-file "$T/b23.md" 2>&1)
+rc=$?
+first_line=$(printf '%s\n' "$out" | sed -n '1p')
+[[ "$rc" -eq 1 && "$first_line" == "pr-open: BLOCK: private term in body line 2: "* ]] \
+  && [ ! -s "$GH_LOG" ] \
+  && ok "case30b: symlinked invocation resolves hooks/lib and blocks private term" \
+  || bad "case30b: rc=$rc first=$first_line gh=$(wc -l < "$GH_LOG") out=$out"
 
 echo "---"
 if [ "$fail" -eq 0 ]; then
