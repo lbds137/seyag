@@ -33,3 +33,7 @@ Recommendation at filing: (a), in this hook, with the `echo done` probe row kept
 - [ ] #2 `<gate> | tail -1; <read command>` still passes (the common read-after-gate shape), and `<gate> | tail -1; echo done` is reconsidered explicitly in the PR
 - [ ] #3 The launch word list is a documented knob with a generic default and ships with its toggle
 <!-- AC:END -->
+
+## Implementation Notes
+
+Incident launch shapes (platform session, 2026-12-14): (1) `<gate> | tail -1; <suite runner script> …`; (2) `<gate> | tail -n 1; <job runner> run …`. The job runner there is machine-local, so it belongs in that machine's settings list, never the plugin default. Plugin default should cover the generic launchers the plugin itself ships or already knows: the suite words lossy-pipe-guard already reads (`SYG_LOSSY_PIPE_SUITES` family), the plugin's long-job runner `run`, and `cloud-test`; check whether the existing suite/job token lists can be reused instead of a third list. Note `tail -n 1` as well as `tail -1` in probe rows.
