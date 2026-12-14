@@ -105,11 +105,15 @@ set -uo pipefail
 unset CLAUDE_USAGE_GATES_FILE
 # Optional config files (the config.toml loader) fill in knobs the environment
 # left unset before any knob below is read; the environment still wins.
-bin_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+bin_self=$(readlink -f "${BASH_SOURCE[0]}")
+bin_dir=${bin_self%/*}
+[ -n "$bin_dir" ] || bin_dir=/
 if [ -r "$bin_dir/../hooks/lib/config-env.sh" ] \
     && source "$bin_dir/../hooks/lib/config-env.sh" 2>/dev/null \
     && declare -F syg_config_env >/dev/null; then
-    syg_config_env "$(readlink -f "$bin_dir/..")"
+    bin_parent=${bin_dir%/*}
+    [ -n "$bin_parent" ] || bin_parent=/
+    syg_config_env "$bin_parent"
 fi
 # --session-start: the SessionStart-hook form of the bare mode. Under SYG_STABLE_PROMPT=1 the
 # live line (% / reset dates / countdown) would differ per read and break a byte-identical
@@ -392,7 +396,7 @@ posture_line() {
 
 refresh() {
     local age tok tmp hdr_line ra backoff now retry_at max_ahead
-    now=$(date +%s)
+    printf -v now '%(%s)T' -1
     age=$(( now - $(stat -c %Y "$cache" 2>/dev/null || echo 0) ))
     [ "$age" -lt "$ttl" ] && return 0
     if [ -s "$cache" ] && [ -e "$cache.fail" ]; then
@@ -441,7 +445,7 @@ refresh() {
         fi
         [ "$backoff" -gt 900 ] && backoff=900
         [ "$backoff" -lt "$ttl" ] && backoff=$ttl
-        now=$(date +%s)
+        printf -v now '%(%s)T' -1
         touch -d "@$(( now + backoff ))" "$cache.fail" 2>/dev/null || true
     fi
 }
@@ -479,8 +483,8 @@ else
     base_url=$(jq -r '.env.ANTHROPIC_BASE_URL // empty' "$HOME/.claude/settings.json" 2>/dev/null)
 fi
 vendor_host=$(printf '%s' "$base_url" \
-    | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#^.*@##; s#:[0-9]*$##' \
-    | tr '[:upper:]' '[:lower:]')
+    | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#^.*@##; s#:[0-9]*$##')
+vendor_host=${vendor_host,,}
 vendor_lane=unknown
 case "$vendor_host" in
     z.ai|*.z.ai)                       vendor_lane=zai ;;
@@ -535,10 +539,12 @@ or_remaining() {
 
 # reset_in <epoch>: " (resets HH:MM, in Hh Mm)" in local time, or nothing for an unknown (0) reset.
 reset_in() {
-    local left
+    local left ri_now ri_hm
     [ "${1:-0}" -gt 0 ] 2>/dev/null || return 0
-    left=$(( $1 - $(date +%s) )); [ "$left" -lt 0 ] && left=0
-    printf ' (resets %s, in %dh %dm)' "$(date -d "@$1" +%H:%M)" $((left / 3600)) $(( (left % 3600) / 60 ))
+    printf -v ri_now '%(%s)T' -1
+    left=$(( $1 - ri_now )); [ "$left" -lt 0 ] && left=0
+    printf -v ri_hm '%(%H:%M)T' "$1"
+    printf ' (resets %s, in %dh %dm)' "$ri_hm" $((left / 3600)) $(( (left % 3600) / 60 ))
 }
 
 # The gate answers before refresh or the cache check: a routed session needs no plan request.
@@ -579,7 +585,8 @@ if [ "${1:-}" = --ok ] && [ "$routed" = 1 ]; then
         fi
         if [ -z "$pt_reason" ]; then
             pre_tap_until=$((10#$pt_until))
-            if [ "$(date +%s)" -le "$pre_tap_until" ]; then
+            printf -v pt_now '%(%s)T' -1
+            if [ "$pt_now" -le "$pre_tap_until" ]; then
                 pre_tap_live=1
             else
                 pt_reason="expired (until $pt_until)"
@@ -600,7 +607,8 @@ if [ "${1:-}" = --ok ] && [ "$routed" = 1 ]; then
     zas_of=$(jq -r 'if (.as_of | type) == "number" then (.as_of | floor) else empty end' <<< "$zai" 2>/dev/null)
     zstale_note=""
     if [[ $zas_of =~ ^[0-9]+$ ]]; then
-        zai_age=$(( $(date +%s) - zas_of ))
+        printf -v zai_now '%(%s)T' -1
+        zai_age=$(( zai_now - zas_of ))
         if [ "$zai_age" -gt 1800 ]; then
             echo "claude-usage: --ok pass lane=zai meter=zai-5h source=estimate FAIL-OPEN: z.ai quota cache $((zai_age / 60))m old, local estimate never blocks; gate passes" >&2
             exit 0
@@ -654,7 +662,8 @@ if [ "${1:-}" = --posture ] && [ "$vendor_lane" = zai ]; then
     zpw=$(jq -r '(.week_pct | numbers | round) // empty' <<< "${zj:-null}" 2>/dev/null)
     zstale_note=""
     if [[ $zas_of =~ ^[0-9]+$ ]]; then
-        zai_age=$(( $(date +%s) - zas_of ))
+        printf -v zai_now '%(%s)T' -1
+        zai_age=$(( zai_now - zas_of ))
         [ "$zai_age" -gt "$ttl" ] && zstale_note=" (cache $((zai_age / 60))m old)"
         [ "$zai_age" -gt 1800 ] && zpw=""
     fi
@@ -682,7 +691,10 @@ read -r five five_reset week week_reset no_five < <(jq -r '
 # Per-model weekly caps ("Fable 8%"), read on their own: @tsv would double a backslash in a name.
 scoped=$(jq -r '[ .limits[]? | select(.kind == "weekly_scoped" and .scope.model.display_name != null) | "\(.scope.model.display_name) \(.percent)%" ] | join(", ")' "$cache" 2>/dev/null)
 
-now=$(date +%s)
+printf -v now '%(%s)T' -1
+# The cache's mtime after the one refresh above (nothing writes the cache later): log_reading and
+# cache_clock share it; empty when the cache can't be stat'ed.
+cache_mtime0=$(stat -c %Y "$cache" 2>/dev/null) || cache_mtime0=
 to_reset=$(( five_reset > now ? five_reset - now : 0 ))
 
 # Reading log for usage-sweep --points (2026-09-27): one JSON line per distinct reading, ts = when
@@ -694,7 +706,8 @@ log_reading() {
     local log="${XDG_STATE_HOME:-$HOME/.local/state}/claude-usage/readings.jsonl" line last fetched
     local prev_raw prev tmp r_five="null" r_week="null"
     mkdir -p "${log%/*}" || return 0
-    fetched=$(stat -c %Y "$cache") || return 0
+    [ -n "$cache_mtime0" ] || return 0
+    fetched=$cache_mtime0
     [ "${five_reset:-0}" -gt 0 ] 2>/dev/null && r_five=$(( (five_reset + 30) / 60 * 60 ))
     [ "${week_reset:-0}" -gt 0 ] 2>/dev/null && r_week=$(( (week_reset + 30) / 60 * 60 ))
     # -S sorts keys, so the dedup string comparison can't be fooled by the API's scope order.
@@ -710,7 +723,7 @@ log_reading() {
     [ -n "$line" ] || return 0
     (
         flock -n 8 || exit 0
-        prev_raw=$(cat "$log.last" 2>/dev/null || true)
+        { prev_raw=$(< "$log.last"); } 2>/dev/null || true
         prev=""
         [ -s "$log" ] && [[ "$prev_raw" =~ ^[0-9]+$ ]] && prev=$((10#$prev_raw))
         if [ "$prev_raw" != "$fetched" ]; then
@@ -718,7 +731,7 @@ log_reading() {
             printf '%s\n' "$fetched" > "$tmp" && mv -f "$tmp" "$log.last"
         fi
         last=$(tail -n 1 "$log")
-        [ "$(jq -cS 'del(.ts, .epoch, .prev_epoch)' <<< "$last")" = "$(jq -cS 'del(.ts, .epoch, .prev_epoch)' <<< "$line")" ] && exit 0
+        printf '%s\n%s\n' "$last" "$line" | jq -en '(input|del(.ts, .epoch, .prev_epoch)) == (input|del(.ts, .epoch, .prev_epoch))' >/dev/null 2>&1 && exit 0
         if [ -n "$prev" ] && [ "$prev" -lt "$fetched" ]; then
             line=$(jq -cS --argjson prev "$prev" '. + {prev_epoch: $prev}' <<< "$line" 2>/dev/null || printf '%s' "$line")
         fi
@@ -729,16 +742,19 @@ log_reading 2>/dev/null
 
 # The plan's two windows: "5h N% (resets …) · week N% (resets …)[ · <caps> of its own weekly cap]".
 plan_line() {
-    local five_line week_line to_week
+    local five_line week_line to_week pl_now pl_hm pl_wk
     five_line="5h ${five}%"
     if [ "$five_reset" -gt 0 ]; then
-        five_line="$five_line (resets $(date -d "@$five_reset" +%H:%M), in $((to_reset / 3600))h $(( (to_reset % 3600) / 60 ))m)"
+        printf -v pl_hm '%(%H:%M)T' "$five_reset"
+        five_line="$five_line (resets $pl_hm, in $((to_reset / 3600))h $(( (to_reset % 3600) / 60 ))m)"
     fi
     week_line="week ${week}%"
     # Date and countdown, not just a weekday: "Sun 02:00" read on a Sunday evening looks like tonight.
     if [ "$week_reset" -gt 0 ]; then
-        to_week=$(( week_reset - $(date +%s) )); [ "$to_week" -lt 0 ] && to_week=0
-        week_line="$week_line (resets $(date -d "@$week_reset" '+%a %b %-d %H:%M'), in $((to_week / 86400))d $(( (to_week % 86400) / 3600 ))h)"
+        printf -v pl_now '%(%s)T' -1
+        to_week=$(( week_reset - pl_now )); [ "$to_week" -lt 0 ] && to_week=0
+        printf -v pl_wk '%(%a %b %-d %H:%M)T' "$week_reset"
+        week_line="$week_line (resets $pl_wk, in $((to_week / 86400))d $(( (to_week % 86400) / 3600 ))h)"
     fi
     [ -n "$scoped" ] && week_line="$week_line · $scoped of its own weekly cap"
     if [ "$no_five" = 1 ]; then
@@ -751,8 +767,8 @@ plan_line() {
 # The plan gate's cache clock, shared by --ok and --posture: sets cache_mtime, now, cache_age and
 # gate_max_age (CLAUDE_USAGE_GATE_MAX_AGE, default 6 h, floored at the TTL).
 cache_clock() {
-    cache_mtime=$(stat -c %Y "$cache" 2>/dev/null || echo 0)
-    now=$(date +%s)
+    cache_mtime=${cache_mtime0:-0}
+    printf -v now '%(%s)T' -1
     cache_age=$(( now - cache_mtime ))
     gate_max_age=21600
     if [[ ${CLAUDE_USAGE_GATE_MAX_AGE:-} =~ ^[0-9]+$ ]] && [ "$((10#$CLAUDE_USAGE_GATE_MAX_AGE))" -ge "$ttl" ]; then
@@ -829,7 +845,7 @@ lane_fields() {
             jq -cn --argjson c "${j:-null}" '{lane: "console",
                 api_credit_remaining_usd: ((($c // {}).remaining_usd | numbers) // null)}' ;;
         *)
-            jq -cn --arg l "$vendor_lane" '{lane: $l}' ;;
+            printf '{"lane":"%s"}\n' "$vendor_lane" ;;
     esac
 }
 
