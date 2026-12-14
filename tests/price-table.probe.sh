@@ -262,15 +262,16 @@ lout=$(PRICE_TABLE_LOCAL_TAGS="gemma4:26b-cc128k" CLAUDE_PROJECTS_DIR="$T/aud" "
 grep -qF 'uncovered: gemma4:26b-cc128k ' <<<"$lout" \
   && bad "--audit: configured local tag flagged: $lout" \
   || ok "--audit: configured local tag (PRICE_TABLE_LOCAL_TAGS) not flagged"
-grep -F 'uncovered: gemma4:26b-cc512k ' <<<"$lout" | grep -qF '[local family gemma4:26b has a row; add the tag to PRICE_TABLE_LOCAL_TAGS]' \
+l512=$(grep -F 'uncovered: gemma4:26b-cc512k ' <<<"$lout"); l31=$(grep -F 'uncovered: gemma4:31b-cc64k ' <<<"$lout"); lxy=$(grep -F 'uncovered: gemma4:26bxy ' <<<"$lout")
+grep -qF '[local family gemma4:26b has a row; add the tag to PRICE_TABLE_LOCAL_TAGS]' <<<"$l512" \
   && ok "--audit: unconfigured tag of a covered family flagged with the hint naming gemma4:26b" \
   || bad "--audit: cc512k hint missing: $lout"
-grep -F 'uncovered: gemma4:31b-cc64k ' <<<"$lout" | grep -qF 'local family' \
+grep -qF 'local family' <<<"$l31" \
   && bad "--audit: gemma4:31b-cc64k (other size) got a family hint: $lout" \
   || { grep -qF 'uncovered: gemma4:31b-cc64k ' <<<"$lout" \
        && ok "--audit: same name at another size flagged without a hint" \
        || bad "--audit: gemma4:31b-cc64k not flagged: $lout"; }
-grep -F 'uncovered: gemma4:26bxy ' <<<"$lout" | grep -qF 'local family' \
+grep -qF 'local family' <<<"$lxy" \
   && bad "--audit: gemma4:26bxy (no - boundary) got a family hint: $lout" \
   || { grep -qF 'uncovered: gemma4:26bxy ' <<<"$lout" \
        && ok "--audit: bare-prefix id without the - boundary flagged without a hint" \
