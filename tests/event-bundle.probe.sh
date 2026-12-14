@@ -1,0 +1,440 @@
+#!/bin/bash
+# Probe: TASK-344 event bundle — python-backed PreToolUse hooks that opt in
+# ("runner": "python" in events.json) run in ONE shared python process per
+# event, with per-hook verdicts byte-identical to fork mode. Pins: the run.sh
+# routing (one process serves two members), the migrated check modules and
+# their fork/bundle equivalence, the SYG_EVENT_BUNDLE=0 opt-out, the per-member
+# deadline (rc 124, buffered stdout, no synthetic stderr), and component
+# disablement parity. Never run by tests/run-probes.sh's full form? It is —
+# this file follows the normal probe contract (exit 0, ok:/FAIL: rows).
+# Usage: tests/event-bundle.probe.sh   (from anywhere)
+
+set -uo pipefail
+# Keep bytecode out of the tree the probe copies.
+export PYTHONDONTWRITEBYTECODE=1
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HOOKS="$REPO/plugins/seyag/hooks"
+COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-parity-gate)
+fail=0
+ok() { echo "ok: $1"; }
+bad() { echo "FAIL: $1"; fail=1; }
+
+TMP=$(mktemp -d)
+# SYG_PROBE_KEEP=1 keeps the scratch trees for debugging (off by default).
+if [ "${SYG_PROBE_KEEP:-}" != 1 ]; then trap 'rm -rf "$TMP"' EXIT; fi
+# run.sh's syntax-ok stamps and py cache go under the probe's own cache.
+export XDG_CACHE_HOME="$TMP/xdg-cache"
+PROJ="$TMP/proj"
+mkdir -p "$PROJ"
+
+# make_tree DEST: a runnable copy of the hooks tree (dispatcher, manifest
+# support files, every python lib, the cohort's wrappers and check modules) —
+# pattern from tests/hook-wiring.probe.sh. The wrappers and modules matter:
+# without them syg_hook_ready skips every real hook ("no such seyag hook") and
+# the equivalence rows pass vacuously on both sides.
+make_tree() {
+  local dest=$1 h
+  mkdir -p "$dest/hooks/lib/checks" "$dest/proj"
+  cp "$HOOKS/run.sh" "$dest/hooks/"
+  cp "$HOOKS/components.tsv" "$dest/hooks/" 2>/dev/null || : > "$dest/hooks/components.tsv"
+  for f in "$HOOKS"/lib/*; do
+    [ -f "$f" ] && cp "$f" "$dest/hooks/lib/"
+  done
+  for h in "${COHORT[@]}"; do
+    cp "$HOOKS/$h.sh" "$dest/hooks/"
+  done
+  for f in "$HOOKS"/lib/checks/*.py; do
+    [ -f "$f" ] && cp "$f" "$dest/hooks/lib/checks/"
+  done
+}
+
+# payload TOOL COMMAND [CWD]: a PreToolUse hook payload with invented ids only.
+payload() {
+  jq -nc --arg t "$1" --arg c "$2" --arg d "${3:-$PROJ}" --arg s "event-bundle-probe-fixture" \
+    '{tool_name: $t, tool_input: {command: $c}, cwd: $d, session_id: $s}'
+}
+
+# ev_run TREE OUT ERR [-- env...] -- hook cmd cwd: one run.sh --event call in a
+# temp tree; rc in $EV_RC. Extra env goes through argv (mode toggles etc.).
+ev_run() {
+  local tree=$1 out=$2 err=$3 hook=$4 cmd=$5 cwd=${6:-$PROJ}; shift 6
+  EV_RC=0
+  payload Bash "$cmd" "$cwd" | CLAUDE_PROJECT_DIR="$PROJ" \
+    "$@" bash "$tree/hooks/run.sh" --event PreToolUse --only "$hook" \
+    >"$out" 2>"$err" || EV_RC=$?
+}
+
+# stub_pair TREE NAME: a stub hook .sh (fork marker on stderr) + a check module
+# (bundle marker: one "<name> <pid>" row per call, marker text on member stderr).
+stub_pair() {
+  local tree=$1 name=$2 marker="$1/markers.pids" fork="$1/markers.fork"
+  cat > "$tree/hooks/$name.sh" <<EOF
+#!/bin/bash
+printf '%s\n' "fork-$name" >> "$fork"
+exit 0
+EOF
+  cat > "$tree/hooks/lib/checks/$name.py" <<PYEOF
+import os
+def check(t):
+    with open("$marker", "a") as f:
+        f.write("$name %d\n" % os.getpid())
+    return (0, "", "bundle-$name\n")
+PYEOF
+}
+
+# manifest TREE ENTRY-JSON: a one-group PreToolUse manifest from a JSON array
+# of hook entries (already carrying any runner fields).
+manifest() {
+  local tree=$1 entries=$2
+  jq -n --argjson hs "$entries" '{description: "event-bundle probe", hooks: {PreToolUse: [{matcher: "Bash", hooks: $hs}]}}' \
+    > "$tree/hooks/events.json"
+}
+
+stub_entries() { # NAME...
+  local n out=""
+  for n in "$@"; do
+    out+="$(jq -n --arg n "$n" '{type: "command", command: ("bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" " + $n), runner: "python"}'),"
+  done
+  echo "[${out%,}]"
+}
+
+# --- bundle module rows: each migrated check module exists, imports, callable check ---
+for h in "${COHORT[@]}"; do
+  if [ -f "$HOOKS/lib/checks/$h.py" ] \
+    && python3 -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("syg_probe_check", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+sys.exit(0 if callable(getattr(m, "check", None)) else 1)' "$HOOKS/lib/checks/$h.py" 2>/dev/null; then
+    ok "bundle module $h"
+  else
+    bad "bundle module $h: lib/checks/$h.py missing or check() not importable/callable"
+  fi
+done
+
+# --- routing row: two runner-tagged stub members served by ONE python process ---
+RT="$TMP/route"; make_tree "$RT"
+stub_pair "$RT" zroute-a
+stub_pair "$RT" zroute-b
+manifest "$RT" "$(stub_entries zroute-a zroute-b)"
+payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" bash "$RT/hooks/run.sh" --event PreToolUse >"$RT/out" 2>"$RT/err" || :
+rows=$(grep -c . "$RT/markers.pids" 2>/dev/null)
+rows=${rows:-0}
+pids=$(cut -d' ' -f2 "$RT/markers.pids" 2>/dev/null | sort -u | wc -l)
+if [ "$rows" = 2 ] && [ "$pids" = 1 ] \
+  && grep -q 'bundle-zroute-a' "$RT/err" && grep -q 'bundle-zroute-b' "$RT/err"; then
+  ok "routing run.sh event bundle"
+else
+  bad "routing run.sh event bundle: marker rows=$rows distinct pids=$pids"
+fi
+
+# --- equivalence rows: the migrated hooks, fixtures through run.sh in BOTH modes ---
+# fixture repo builders (invented names only)
+FIX="$TMP/fix"; mkdir -p "$FIX"
+CD_REPO="$FIX/cd-repo"; git init -q "$CD_REPO" 2>/dev/null
+git -C "$CD_REPO" -c user.email=fixture@example -c user.name=Fixture add -A 2>/dev/null
+mkdir -p "$CD_REPO/sub"
+printf 'root\n' > "$CD_REPO/rootfile.txt"; printf 'local\n' > "$CD_REPO/sub/local.txt"
+git -C "$CD_REPO" -c user.email=fixture@example -c user.name=Fixture add -A
+git -C "$CD_REPO" -c user.email=fixture@example -c user.name=Fixture commit -qm fixture
+PP="$FIX/pp-repo"; git init -q "$PP" 2>/dev/null
+mkdir -p "$PP/docs"; printf '# parity fixture\n' > "$PP/docs/harness-parity.md"
+git -C "$PP" -c user.email=fixture@example -c user.name=Fixture add -A
+git -C "$PP" -c user.email=fixture@example -c user.name=Fixture commit -qm fixture
+
+# eq_hook HOOK -- env=VAR=VAL -- CWD1|CMD1 CWD2|CMD2 ...
+# Runs each fixture in bundle mode then fork mode (SYG_EVENT_BUNDLE=0) through
+# the temp tree, and requires identical rc, stdout and stderr — compared as
+# three SEPARATE channels (a concatenated out+err comparison cannot see a
+# member that swapped its stdout and stderr when one side is empty).
+eq_hook() {
+  local h=$1; shift
+  local -a envs=() fxs=()
+  while [ "$1" != "--" ]; do envs+=("$1"); shift; done
+  shift
+  fxs=("$@")
+  local tree="$TMP/eq-$h"; make_tree "$tree"
+  cp "$HOOKS/events.json" "$tree/hooks/events.json"
+  local fx cwd cmd i rc_a rc_b mismatch=""
+  i=0
+  for fx in "${fxs[@]}"; do
+    cwd=${fx%%|*}; cmd=${fx#*|}
+    ev_run "$tree" "$TMP/eq-a.out" "$TMP/eq-a.err" "$h" "$cmd" "$cwd" env "${envs[@]}"
+    rc_a=$EV_RC
+    ev_run "$tree" "$TMP/eq-b.out" "$TMP/eq-b.err" "$h" "$cmd" "$cwd" env SYG_EVENT_BUNDLE=0 "${envs[@]}"
+    rc_b=$EV_RC
+    local div=""
+    [ "$rc_a" = "$rc_b" ] || div+="rc($rc_a/$rc_b) "
+    cmp -s "$TMP/eq-a.out" "$TMP/eq-b.out" || div+="out "
+    cmp -s "$TMP/eq-a.err" "$TMP/eq-b.err" || div+="err "
+    [ -n "$div" ] && mismatch+="#$i($div) "
+    i=$((i + 1))
+  done
+  if [ -z "$mismatch" ]; then
+    ok "bundle equivalence $h"
+  else
+    bad "bundle equivalence $h: fixture(s) $mismatch diverge between bundle and fork"
+  fi
+}
+
+eq_hook cache-rm-redirect -- \
+  "$PROJ|git status --short" \
+  "$PROJ|rm -rf node_modules" \
+  "$PROJ|SYG_ALLOW_CACHE_RM=1 rm -rf __pycache__"
+
+# --- absolute verdict row: the bundle path carries the real block verdict ---
+# Fork parity alone cannot catch a both-sides-wrong conversion; the hook probe
+# covers the wrapper, this row covers the BUNDLE path absolutely: the cache-rm
+# block fixture through bundle mode must exit 2 with the merged banner. The
+# fixture cwd is a GIT REPO — outside one the hook deliberately allows.
+BV="$TMP/blockverdict"; make_tree "$BV"
+cp "$HOOKS/events.json" "$BV/hooks/events.json"
+cp "$HOOKS/cache-rm-redirect.sh" "$BV/hooks/"
+git init -q "$BV/proj" 2>/dev/null && printf 'fixture\n' > "$BV/proj/f.txt" \
+  && git -C "$BV/proj" add -A
+payload Bash 'rm -rf node_modules' "$BV/proj" | CLAUDE_PROJECT_DIR="$BV/proj" \
+  bash "$BV/hooks/run.sh" --event PreToolUse --only cache-rm-redirect \
+  >"$BV/out" 2>"$BV/err"; bv_rc=$?
+bv_hits=$(grep -c 'CACHE-RM REDIRECT' "$BV/err")
+bv_hits=${bv_hits:-0}
+if [ "$bv_rc" = 2 ] && [ "$bv_hits" -ge 1 ]; then
+  ok "bundle block verdict cache-rm-redirect"
+else
+  bad "bundle block verdict cache-rm-redirect: rc=$bv_rc, banner hits=$bv_hits"
+fi
+
+eq_hook force-push-guard -- \
+  "$PROJ|git status --short" \
+  "$REPO|git push -f origin no-such-fixture-branch" \
+  "$REPO|git push origin main:main --quiet"
+
+eq_hook discard-guard -- \
+  "$PROJ|git status --short" \
+  "$REPO|git reset --hard HEAD~1" \
+  "$REPO|git clean -n"
+
+eq_hook cwd-drift-guard -- \
+  "$CD_REPO/sub|git add local.txt" \
+  "$CD_REPO/sub|git add rootfile.txt" \
+  "$CD_REPO/sub|git status --short"
+
+eq_hook pr-parity-gate -- \
+  "$PROJ|git status --short" \
+  "$PP|gh pr create --body-file no-such-body.md" \
+  "$PP|gh pr edit -R other/example --body-file no-such-body.md"
+
+# --- bundle off row: SYG_EVENT_BUNDLE=0 forks; the bundle marker stays absent ---
+OF="$TMP/off"; make_tree "$OF"
+stub_pair "$OF" zoff-a
+manifest "$OF" "$(stub_entries zoff-a)"
+payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" env SYG_EVENT_BUNDLE=0 \
+  bash "$OF/hooks/run.sh" --event PreToolUse >"$OF/out" 2>"$OF/err" || :
+if [ ! -s "$OF/markers.pids" ] && [ -s "$OF/markers.fork" ]; then
+  ok "bundle off falls back to fork"
+else
+  bad "bundle off falls back to fork: bundle marker $([ -s "$OF/markers.pids" ] && echo present || echo absent), fork verdict $([ -s "$OF/markers.fork" ] && echo present || echo absent)"
+fi
+
+# --- deadline row: rc 124, buffered stdout kept, no synthetic stderr, others merge ---
+DL="$TMP/deadline"; make_tree "$DL"
+cat > "$DL/hooks/lib/checks/zsleep.py" <<'PYEOF'
+import sys, time
+def check(t):
+    sys.stdout.write("before-sleep\n")
+    sys.stdout.flush()
+    time.sleep(2)
+    sys.stdout.write("after-sleep\n")
+    return (0, "", "")
+PYEOF
+printf '#!/bin/bash\nexit 0\n' > "$DL/hooks/zsleep.sh"
+stub_pair "$DL" zafter
+jq -n --argjson hs "$(stub_entries zafter)" '{
+  description: "event-bundle probe",
+  hooks: {PreToolUse: [{matcher: "Bash", hooks: ($hs + [{type: "command",
+    command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" zsleep", runner: "python"}])}]}
+}' > "$DL/hooks/events.json"
+# Per-member deadline, through the real bundle runner: rc 124, stdout written
+# before the deadline kept, nothing after it, stderr empty (no synthetic text).
+payload Bash 'git status --short' | python3 -I -B "$DL/hooks/lib/event_bundle.py" zsleep=1 zafter=45 \
+  >"$DL/direct.json" 2>/dev/null || :
+dl_ok=0
+if [ -s "$DL/direct.json" ] && python3 -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+m = {x["name"]: x for x in d["members"]}
+s = m["zsleep"]; a = m["zafter"]
+sys.exit(0 if (s["rc"] == 124 and "before-sleep" in s["out"] and "after-sleep" not in s["out"]
+               and s["err"] == "" and a["rc"] == 0) else 1)' "$DL/direct.json"; then
+  dl_ok=1
+fi
+# The event still merges the others: the timed-out (non-fail-closed) member is
+# dropped, the surviving member's stderr passes through.
+payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" bash "$DL/hooks/run.sh" --event PreToolUse \
+  >"$DL/out" 2>"$DL/err" || :
+grep -q 'bundle-zafter' "$DL/err" || dl_ok=0
+if [ "$dl_ok" = 1 ]; then
+  ok "bundle deadline member reports 124"
+else
+  bad "bundle deadline member reports 124: see $DL"
+fi
+
+# --- component-disabled row: SYG_DISABLE skips the stub in bundle mode like fork mode ---
+CP="$TMP/comp"; make_tree "$CP"
+stub_pair "$CP" zcomp-a
+# Register the stub under its own component inside the full profile of the COPY.
+sed -i $'s/^@profile\tfull\t/&zcomp-comp /' "$CP/hooks/components.tsv"
+printf $'zcomp-a\tzcomp-comp\n' >> "$CP/hooks/components.tsv"
+manifest "$CP" "$(stub_entries zcomp-a)"
+payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" env SYG_DISABLE=zcomp-comp \
+  bash "$CP/hooks/run.sh" --event PreToolUse >"$CP/out.b" 2>"$CP/err.b" || :
+payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" env SYG_DISABLE=zcomp-comp SYG_EVENT_BUNDLE=0 \
+  bash "$CP/hooks/run.sh" --event PreToolUse >"$CP/out.f" 2>"$CP/err.f" || :
+if [ ! -s "$CP/markers.pids" ] && [ ! -s "$CP/markers.fork" ]; then
+  ok "component-disabled hook skipped in bundle"
+else
+  bad "component-disabled hook skipped in bundle: bundle marker $([ -s "$CP/markers.pids" ] && echo present || echo absent), fork marker $([ -s "$CP/markers.fork" ] && echo present || echo absent)"
+fi
+
+# --- member-failure row: a raising check module fails open like fork mode ---
+# Fork mode: cli_runner catches everything from check() -> rc 0 -> allow. The
+# bundle must match byte for byte (a broken check never blocks a Bash call),
+# here for a FAIL-CLOSED member, where the old rc-1 member result would have
+# blocked. Run through the temp tree in BOTH modes and require identical allow.
+RF="$TMP/raise"; make_tree "$RF"
+cat > "$RF/hooks/lib/checks/zraise.py" <<'PYEOF'
+def check(t):
+    raise RuntimeError("fixture: injected check failure")
+PYEOF
+printf '#!/bin/bash\nexit 0\n' > "$RF/hooks/zraise.sh"
+jq -n --argjson hs '[]' '{
+  description: "event-bundle probe",
+  hooks: {PreToolUse: [{matcher: "Bash", hooks: [{type: "command",
+    command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" zraise",
+    runner: "python", onFailure: "block"}]}]}
+}' > "$RF/hooks/events.json"
+rf_ok=1
+payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" \
+  bash "$RF/hooks/run.sh" --event PreToolUse >"$RF/out.b" 2>"$RF/err.b" \
+  && [ ! -s "$RF/out.b" ] || rf_ok=0
+payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" env SYG_EVENT_BUNDLE=0 \
+  bash "$RF/hooks/run.sh" --event PreToolUse >"$RF/out.f" 2>"$RF/err.f" \
+  && [ ! -s "$RF/out.f" ] || rf_ok=0
+# Identical allow: same rc, and stderr identical (the temp tree's config note
+# is on stderr in both modes; the modes must not differ).
+cmp -s "$RF/err.b" "$RF/err.f" || rf_ok=0
+# Direct byte-check too: cli_runner vs event_bundle on the same raising module.
+printf '%s' 'irrelevant payload text' | python3 -I -B "$RF/hooks/lib/cli_runner.py" checks/zraise \
+  >"$RF/cli.out" 2>"$RF/cli.err"; RF_CLI_RC=$?
+printf '%s' 'irrelevant payload text' | python3 -I -B "$RF/hooks/lib/event_bundle.py" zraise=45 \
+  >"$RF/eb.json" 2>"$RF/eb.err"; RF_EB_RC=$?
+[ "$RF_CLI_RC" = 0 ] || rf_ok=0
+[ ! -s "$RF/cli.out" ] && [ ! -s "$RF/cli.err" ] || rf_ok=0
+[ "$RF_EB_RC" = 0 ] || rf_ok=0
+[ ! -s "$RF/eb.err" ] || rf_ok=0
+python3 -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+m = d["members"][0]
+sys.exit(0 if (len(d["members"]) == 1 and m["name"] == "zraise" and m["rc"] == 0
+               and m["out"] == "" and m["err"] == "") else 1)' "$RF/eb.json" || rf_ok=0
+if [ "$rf_ok" = 1 ]; then
+  ok "bundle member failure matches fork fail-open"
+else
+  bad "bundle member failure matches fork fail-open: bundle rc/out/err ($(head -c 120 "$RF/out.b"))/($(head -c 120 "$RF/err.b")), fork ($(head -c 120 "$RF/out.f"))/($(head -c 120 "$RF/err.f")), cli rc $RF_CLI_RC, bundle rc $RF_EB_RC, json $(head -c 120 "$RF/eb.json")"
+fi
+
+# --- slot-mapping row: two members with distinct verdicts each land in their own slot ---
+# The split must attribute rc/out/err per NAME, not positionally bleed one
+# member's channels into another's. One member allows, one blocks (rc 2): the
+# direct bundle JSON carries each member's own triple, and through run.sh the
+# blocked member is dropped from the merge while the allow member's channels
+# stay its own.
+SM="$TMP/slots"; make_tree "$SM"
+cat > "$SM/hooks/lib/checks/zslot-a.py" <<'PYEOF'
+def check(t):
+    return (0, "slot-a-stdout\n", "slot-a-stderr\n")
+PYEOF
+cat > "$SM/hooks/lib/checks/zslot-b.py" <<'PYEOF'
+def check(t):
+    return (2, "slot-b-stdout\n", "slot-b-stderr\n")
+PYEOF
+printf '#!/bin/bash\nexit 0\n' > "$SM/hooks/zslot-a.sh"
+printf '#!/bin/bash\nexit 0\n' > "$SM/hooks/zslot-b.sh"
+manifest "$SM" "$(stub_entries zslot-a zslot-b)"
+sm_ok=1
+payload Bash 'git status --short' | python3 -I -B "$SM/hooks/lib/event_bundle.py" zslot-a=45 zslot-b=45 \
+  >"$SM/direct.json" 2>"$SM/direct.err" || sm_ok=0
+[ -s "$SM/direct.err" ] && sm_ok=0
+python3 -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+m = {x["name"]: x for x in d["members"]}
+a, b = m["zslot-a"], m["zslot-b"]
+sys.exit(0 if (a["rc"] == 0 and a["out"] == "slot-a-stdout\n" and a["err"] == "slot-a-stderr\n"
+               and b["rc"] == 2 and b["out"] == "slot-b-stdout\n" and b["err"] == "slot-b-stderr\n") else 1)' \
+  "$SM/direct.json" || sm_ok=0
+payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" bash "$SM/hooks/run.sh" --event PreToolUse \
+  >"$SM/out" 2>"$SM/err"; SM_RC=$?
+# Merge shapes: the block message is member b's own ERR slot (its stdout is
+# dropped), member a's two channels ride along as notes on stderr, and no
+# marker lands on stdout or crosses to the other member's text.
+[ "$SM_RC" = 2 ] || sm_ok=0
+[ -s "$SM/out" ] && sm_ok=0
+grep -q 'slot-b-stderr' "$SM/err" || sm_ok=0
+grep -q 'slot-b-stdout' "$SM/err" && sm_ok=0
+grep -q 'slot-a-stderr' "$SM/err" || sm_ok=0
+grep -q 'slot-a-stdout' "$SM/err" || sm_ok=0
+if [ "$sm_ok" = 1 ]; then
+  ok "bundle multi-member results map to their slots"
+else
+  bad "bundle multi-member results map to their slots: see $SM"
+fi
+
+# --- mixed row: a plain fork hook and a runner:python hook merge in manifest order ---
+# One member runs as its own fork, the other inside the bundle; both allow, so
+# the merged channels must carry each member's own marker in its own channel,
+# fork member first (manifest order), with no cross-channel bleed.
+MX="$TMP/mixed"; make_tree "$MX"
+MX_FORK="$MX/markers.fork"; MX_PY="$MX/markers.pids"
+cat > "$MX/hooks/zfkit.sh" <<EOF
+#!/bin/bash
+echo "fork-stdout-zfkit"
+echo "fork-stderr-zfkit" 1>&2
+printf '%s\n' "fork-zfkit \$\$" >> "$MX_FORK"
+exit 0
+EOF
+cat > "$MX/hooks/lib/checks/zpyit.py" <<PYEOF
+import os
+def check(t):
+    with open("$MX_PY", "a") as f:
+        f.write("py-zpyit %d\n" % os.getpid())
+    return (0, "py-stdout-zpyit\n", "py-stderr-zpyit\n")
+PYEOF
+printf '#!/bin/bash\nexit 0\n' > "$MX/hooks/zpyit.sh"
+jq -n '{
+  description: "event-bundle probe",
+  hooks: {PreToolUse: [{matcher: "Bash", hooks: [
+    {type: "command", command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" zfkit"},
+    {type: "command", command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" zpyit", runner: "python"}
+  ]}]}}' > "$MX/hooks/events.json"
+mx_ok=1
+payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" bash "$MX/hooks/run.sh" --event PreToolUse \
+  >"$MX/out" 2>"$MX/err"; MX_RC=$?
+[ "$MX_RC" = 0 ] || mx_ok=0
+# Each side actually ran in its own mode: one fork process, one bundle process.
+[ "$(grep -c . "$MX_FORK" 2>/dev/null || true)" = 1 ] || mx_ok=0
+mx_py_rows=$(grep -c . "$MX_PY" 2>/dev/null); mx_py_rows=${mx_py_rows:-0}
+[ "$mx_py_rows" = 1 ] || mx_ok=0
+python3 -c 'import sys
+e = open(sys.argv[1]).read()
+# Plain-text members merge as notes on stderr only, in manifest order: the
+# fork member first, err channel before out channel within each member.
+pos = [e.find(m) for m in ("fork-stderr-zfkit", "fork-stdout-zfkit",
+                           "py-stderr-zpyit", "py-stdout-zpyit")]
+sys.exit(0 if (all(p >= 0 for p in pos) and pos == sorted(pos)) else 1)' \
+  "$MX/err" || mx_ok=0
+[ -s "$MX/out" ] && mx_ok=0
+if [ "$mx_ok" = 1 ]; then
+  ok "mixed fork and bundle merge"
+else
+  bad "mixed fork and bundle merge: rc=$MX_RC, see $MX"
+fi
+
+exit $fail

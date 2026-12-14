@@ -51,35 +51,9 @@ syg_drain_stdin() { IFS= read -r -d '' _ || true; }
 
 type -P jq python3 git >/dev/null 2>&1 || { syg_drain_stdin; exit 0; }
 
-INPUT=$(cat 2>/dev/null) || exit 0
-[ -n "$INPUT" ] || exit 0
-
-TOOL_NAME='' CMD='' CWD='' SESSION_ID=''
-{
-  IFS= read -r -d '' TOOL_NAME \
-    && IFS= read -r -d '' CMD \
-    && IFS= read -r -d '' CWD \
-    && IFS= read -r -d '' SESSION_ID
-} < <(jq -j '
-  def s: if . == null then "" elif type == "string" then . else tostring end
-    | split(([0]|implode)) | join("")
-    | ([10]|implode) as $nl | until((endswith($nl)|not); .[:-1]);
-  "\(.tool_name | s)\u0000\(.tool_input.command | s)\u0000\(.cwd | s)\u0000\(.session_id | s)\u0000"
-' <<<"$INPUT" 2>/dev/null) || exit 0
-[ "$TOOL_NAME" = "Bash" ] || exit 0
-[ -n "$CMD" ] || exit 0
-[ -n "$CWD" ] || exit 0
-
-case "$CMD" in
-  *push*) ;;
-  *) exit 0 ;;
-esac
-
+# The whole check (payload reads, prefilter, ask verdict) is
+# lib/checks/force-push-guard.py's check(); this wrapper delegates and exits
+# with its rc. The same check() runs in-process in event-bundle mode
+# (run.sh --event with runner: "python", lib/event_bundle.py).
 HOOKS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-HOOK_LIB="$HOOKS_DIR/lib"
-
-RESULT=$(CWD="$CWD" FP_SESSION="$SESSION_ID" python3 -I "${SYG_PY_CACHE_ARG:--B}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import force_push' "$HOOK_LIB" 3<<<"$CMD" 2>/dev/null) || exit 0
-[ -n "$RESULT" ] || exit 0
-
-printf '%s\n' "$RESULT"
-exit 0
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOKS_DIR/lib/cli_runner.py" checks/force-push-guard

@@ -63,7 +63,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" cache-rm-redirect"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" cache-rm-redirect",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -110,7 +111,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" cwd-drift-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" cwd-drift-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -122,7 +124,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" discard-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" discard-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -135,7 +138,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" force-push-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" force-push-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -169,7 +173,8 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" pr-parity-gate",
-            "timeout": 30
+            "timeout": 30,
+            "runner": "python"
           }
         ]
       },
