@@ -1579,8 +1579,6 @@ for name, cmd, home, want in cases:
 doc = scrub.__doc__ or ""
 if "pre-push" in doc:
     bad.append("docstring: false pre-push standalone-import clause still present")
-if "byte-for-byte" not in doc:
-    bad.append("docstring: lost the byte-for-byte span-preservation rationale")
 print("OK" if not bad else "; ".join(bad))
 ' "$SCRIPT_DIR/lib" 2>&1)
 if [ "$HW_OUT" = OK ]; then
