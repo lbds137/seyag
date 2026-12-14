@@ -2085,7 +2085,7 @@ echo ok > "$T/cr/mode"
 }
 phase_101
 phase_102() {
-local b43a req43a b43b1 c43b1 h43b1 req43b b43b2 c43b2 h43b2 b43c1 c43c1 h43c1 b43c2 c43c2 h43c2 b43d b43e1 c43e1 h43e1 req43e b43e2 c43e2 h43e2
+local b43a req43a b43b1 c43b1 h43b1 req43b b43b2 c43b2 h43b2 b43c1 c43c1 h43c1 b43c2 c43c2 h43c2 b43d b43e1 c43e1 h43e1 req43e b43e2 c43e2 h43e2 b43f1 c43f1 h43f1 b43f2 c43f2 h43f2
 # 43. Covering-window live cache reuse, single-fetch balance --month, and union failure caching.
 cat > "$T/cr/month43.json" <<'EOF'
 {"data":[
@@ -2161,6 +2161,19 @@ if [ "$c43e1" = 1 ] && [ "$h43e1" = 1 ] && [ "$c43e2" = 1 ] && [ "$h43e2" = 1 ] 
   && jq -e '.source=="ledger" and .month_source=="ledger"' <<< "$b43e2" > /dev/null; then
   ok '43e: failed union fetch on balance --month caches failure under fetch window so follow-up balance --month makes 0 extra key-cmd calls or HTTP hits'
 else bad "43e: c=$c43e1/$c43e2 h=$h43e1/$h43e2 req='$req43e' / $b43e1 / $b43e2"; fi
+
+# 43f. Failed union fetch on balance --month suppresses follow-up bare balance within TTL (0 extra calls/hits).
+echo 401 > "$T/cr/mode"; : > "$T/cr/hits.log"; : > "$T/key-calls"
+b43f1=$(lv c43f balance --month --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl")
+c43f1=$(nlines "$T/key-calls"); h43f1=$(hits)
+b43f2=$(lv c43f balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
+c43f2=$(nlines "$T/key-calls"); h43f2=$(hits)
+echo ok > "$T/cr/mode"
+if [ "$c43f1" = 1 ] && [ "$h43f1" = 1 ] && [ "$c43f2" = 1 ] && [ "$h43f2" = 1 ] \
+  && jq -e '.source=="ledger" and .month_source=="ledger"' <<< "$b43f1" > /dev/null \
+  && jq -e '.source=="ledger"' <<< "$b43f2" > /dev/null; then
+  ok '43f: failed union fetch on balance --month suppresses follow-up bare balance within TTL with 0 extra key-cmd calls or HTTP hits'
+else bad "43f: c=$c43f1/$c43f2 h=$h43f1/$h43f2 / $b43f1 / $b43f2"; fi
 }
 phase_102
 phase_103() {
@@ -2206,4 +2219,66 @@ if jq -e '.source=="provider" and .provider_as_of=="2026-10-11" and .provider_an
 else bad "44b: $b44b1 / $b44b2"; fi
 }
 phase_103
+phase_104() {
+local out45a rc45a err45a ok45a_help ok45a_bad bad_case
+local -a args45a
+local FORBIDDEN_RE CAL_FORBIDDEN_RE rc45b_help rc45b_hook rc45b_st rc45b_bal rc45b_day rc45b_cal ok45b_imp
+# 45a. CLI parser fallback parity: --help (exit 0) and invalid-arg errors (exit 2).
+ok45a_help=1
+out45a=$(ac -- --help); rc45a=$?
+[ "$rc45a" = 0 ] && [[ "$out45a" == *'usage: api-credit'* ]] || ok45a_help=0
+out45a=$(ac -- balance --help); rc45a=$?
+[ "$rc45a" = 0 ] && [[ "$out45a" == *'usage: api-credit balance'* ]] || ok45a_help=0
+out45a=$(ac -- calibrate --help); rc45a=$?
+[ "$rc45a" = 0 ] && [[ "$out45a" == *'--kind KIND=AMOUNT'* ]] || ok45a_help=0
+
+ok45a_bad=1
+ac -- > /dev/null 2> "$T/p45a.err"; rc45a=$?
+err45a=$(cat "$T/p45a.err")
+[ "$rc45a" = 2 ] && [[ "$err45a" == *'usage: api-credit'* ]] || ok45a_bad=0
+for bad_case in "bogus" "hook extra" "statusline --bogus" "balance --bogus" "daily --bogus" "calibrate" "calibrate --bogus" "calibrate 10 --at" "calibrate 10 20"; do
+  read -r -a args45a <<< "$bad_case"
+  ac -- "${args45a[@]}" > /dev/null 2> "$T/p45a.err"; rc45a=$?
+  err45a=$(cat "$T/p45a.err")
+  [ "$rc45a" = 2 ] && [[ "$err45a" == *'usage: api-credit'* ]] || { ok45a_bad=0; break; }
+done
+if [ "$ok45a_help" = 1 ] && [ "$ok45a_bad" = 1 ]; then
+  ok '45a: CLI parser fallback preserves --help (exit 0) and invalid-arg errors (exit 2) across all subcommands'
+else bad "45a: help=$ok45a_help bad=$ok45a_bad rc=$rc45a err='$err45a' out='$out45a'"; fi
+
+# 45b. Lazy-import / pre-parser dispatch pin via -X importtime (positive-controlled).
+FORBIDDEN_RE='\|[[:space:]]+(argparse|_colorize|tempfile|subprocess|zoneinfo|hmac|urllib\.parse|glob|decimal|shlex|signal|fcntl)$'
+CAL_FORBIDDEN_RE='\|[[:space:]]+(argparse|_colorize|subprocess|zoneinfo|hmac|urllib\.parse|glob|decimal|shlex|signal)$'
+env -i PATH="$PATH" HOME="$T" python3 -I -B -X importtime "$AC" --help > /dev/null 2> "$T/imp-help.err"
+rc45b_help=$?
+env -i PATH="$PATH" HOME="$T" SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" \
+  python3 -I -B -X importtime "$AC" hook < /dev/null > /dev/null 2> "$T/imp-hook.err"
+rc45b_hook=$?
+env -i PATH="$PATH" HOME="$T" SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" SYG_CREDIT_GRANTS="$T/g-live.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z \
+  python3 -I -B -X importtime "$AC" statusline < /dev/null > /dev/null 2> "$T/imp-st.err"
+rc45b_st=$?
+env -i PATH="$PATH" HOME="$T" SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" SYG_CREDIT_GRANTS="$T/g-live.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z \
+  python3 -I -B -X importtime "$AC" balance > /dev/null 2> "$T/imp-bal.err"
+rc45b_bal=$?
+env -i PATH="$PATH" HOME="$T" SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" \
+  python3 -I -B -X importtime "$AC" daily > /dev/null 2> "$T/imp-day.err"
+rc45b_day=$?
+env -i PATH="$PATH" HOME="$T" SYG_CREDIT_LEDGER="$T/imp-cal.jsonl" SYG_CREDIT_GRANTS="$T/g-live.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z \
+  python3 -I -B -X importtime "$AC" calibrate --at 2026-10-12T12:00:00Z 50 > /dev/null 2> "$T/imp-cal.err"
+rc45b_cal=$?
+
+ok45b_imp=1
+grep -Eq '\|[[:space:]]+argparse$' "$T/imp-help.err" || ok45b_imp=0
+! grep -Eq "$FORBIDDEN_RE" "$T/imp-hook.err" || ok45b_imp=0
+! grep -Eq "$FORBIDDEN_RE" "$T/imp-st.err" || ok45b_imp=0
+! grep -Eq "$FORBIDDEN_RE" "$T/imp-bal.err" || ok45b_imp=0
+! grep -Eq "$FORBIDDEN_RE" "$T/imp-day.err" || ok45b_imp=0
+! grep -Eq "$CAL_FORBIDDEN_RE" "$T/imp-cal.err" || ok45b_imp=0
+if [ "$rc45b_help" = 0 ] && [ "$rc45b_hook" = 0 ] && [ "$rc45b_st" = 0 ] \
+  && [ "$rc45b_bal" = 0 ] && [ "$rc45b_day" = 0 ] && [ "$rc45b_cal" = 0 ] \
+  && [ "$ok45b_imp" = 1 ]; then
+  ok '45b: fast-path subcommands skip argparse/_colorize and lazy-only stdlib imports (positive-controlled via -X importtime)'
+else bad "45b: rc=$rc45b_help/$rc45b_hook/$rc45b_st/$rc45b_bal/$rc45b_day/$rc45b_cal imp=$ok45b_imp hook=$(grep -E "$FORBIDDEN_RE" "$T/imp-hook.err" | tr '\n' ';') st=$(grep -E "$FORBIDDEN_RE" "$T/imp-st.err" | tr '\n' ';') bal=$(grep -E "$FORBIDDEN_RE" "$T/imp-bal.err" | tr '\n' ';') day=$(grep -E "$FORBIDDEN_RE" "$T/imp-day.err" | tr '\n' ';') cal=$(grep -E "$CAL_FORBIDDEN_RE" "$T/imp-cal.err" | tr '\n' ';')"; fi
+}
+phase_104
 exit $fail
