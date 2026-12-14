@@ -1,10 +1,10 @@
 ---
 id: TASK-419
 title: 'safe-worktree-clean: configurable agent worktree roots (SYG_WORKTREE_ROOTS) and an opt-in steer guard for git worktree add'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-12-13T15:20:00Z'
-updated_date: '2026-12-13T21:42:00Z'
+updated_date: '2026-12-14T21:47:13Z'
 labels:
   - bin
   - hooks
@@ -55,5 +55,6 @@ Sequencing: after the release batch in flight; the cloud gate is currently down,
   - Registered `SYG_WORKTREE_ROOTS` in `plugins/seyag/config/knobs.tsv` (`flags = path`, user-only) and regenerated `docs/config.md`.
   - Added `tests/safe-worktree-clean-roots.probe.sh` (`R1`–`R10`) covering all AC #4 root/boundary/prunable/shared-multi-repo/unset-identity/config-scope cases.
   - Recorded `.claude/worktrees` inventory across `plugins/seyag/` (AC #2): `bin/worktree-transfer` (no hardcoded `.claude/worktrees`), `hooks/worktree-branch-guard.sh` + `hooks/lib/worktree_{add,branch}.py` (Lane A half below), `hooks/live-checkout-guard.sh` (Fix steers to canonical dir), `hooks/dispatch-posture-gate.sh` (scoped to dispatched worker trees), `hooks/{cache-rm-redirect.sh,recursive-rm-guard.sh}` + `hooks/lib/delete_commands.py` (advisory redirect), `bin/driver-retire` (in-clone retirement), `bin/driver-busy-hours` + `bin/session-log` + `lib/agy_discovery.py` (cwd-to-repo normalization), `skills/{delegation,rename-recovery}/*` (canonical layout docs).
+- **Back to To Do 2026-12-14 (fleet claim-stale):** lane B half shipped; the lane A half below is unstarted and waits for the next Seyag A build slot (Anthropic week past its 50% wind-down on 12-14). High: pick it up first after the 0.3.325 release.
 - **Remaining for Lane A:** `hooks/worktree-branch-guard.sh` + `SYG_WORKTREE_STEER=1` (AC #3, steer portion of AC #4, `SYG_WORKTREE_STEER` registration in AC #5), plus adding `SYG_WORKTREE_ROOTS` alongside `SYG_WORKTREE_STEER` in `_SYG_CFG_PROJECT_SECURE` / `_PROJECT_SECURE` / `SECURE_REFUSED_EXTRA` (PR #720 low #3 defense-in-depth).
 <!-- SECTION:NOTES:END -->
