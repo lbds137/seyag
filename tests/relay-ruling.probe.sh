@@ -298,6 +298,7 @@ SYG_OWNER_NAME=Pat run --to alpha --quote "Ship it after the gate" --cwd /tmp --
 # --help and the stderr reply block carry no machine- or person-specific names
 run --help
 grep -q "SYG_OWNER_NAME" <<<"$out" && ok "--help names the owner-name knob" || bad "--help text"
+grep -qF "agy brain dir" <<<"$out" && ok "--help documents SYG_SESSION_ID agy brain dir search" || bad "--help SYG_SESSION_ID agy search"
 run --to alpha --quote "Ship it after the gate" --transcript "$T"
 [ "$rc" = 0 ] && grep -q "^The owner said (" <<<"$out" && ok "default header reads The owner said" || bad "default header (rc $rc: $out)"
 run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "ls" --in delta --transcript "$T"
@@ -764,5 +765,18 @@ out=$(cd "$(dirname "$AGY_LOG1")" && "$RR" --to alpha --quote "freeze the beta r
 [ "$rc" = 0 ] && has "in session agycid11" \
   && ok "relative --transcript transcript_full.jsonl extracts session cid via abspath" \
   || bad "relative agy path (rc $rc: $out $(cat "$t/err"))"
+
+# Agy transcripts outside <brain>/<cid>/.system_generated/logs/ use the full filename instead of truncated "transcri".
+mkdir -p "$t/flat-agy"
+cp "$AGY_LOG2_COMPACT" "$t/flat-agy/transcript.jsonl"
+cp "$AGY_LOG1" "$t/flat-agy/transcript_full.jsonl"
+run --to alpha --quote "fallback compact transcript works" --transcript "$t/flat-agy/transcript.jsonl"
+[ "$rc" = 0 ] && has "in transcript.jsonl):" && ! has "in transcri):" \
+  && ok "agy transcript.jsonl outside brain layout uses full filename instead of truncated 'transcri'" \
+  || bad "agy flat transcript.jsonl fallback (rc $rc: $out $err)"
+run --to alpha --quote "freeze the beta release" --transcript "$t/flat-agy/transcript_full.jsonl"
+[ "$rc" = 0 ] && has "in transcript_full.jsonl):" && ! has "in transcri):" \
+  && ok "agy transcript_full.jsonl outside brain layout uses full filename instead of truncated 'transcri'" \
+  || bad "agy flat transcript_full.jsonl fallback (rc $rc: $out $err)"
 
 exit $fail

@@ -10,12 +10,14 @@
 # In a Claude Code job the dir is $CLAUDE_JOB_DIR/tmp (removed with the job). Otherwise it is
 # $SYG_SCRATCH_ROOT/<session-id> (root default /tmp/seyag-scratch-<uid>; id from SYG_SESSION_ID,
 # CLAUDE_CODE_SESSION_ID, or ANTIGRAVITY_CONVERSATION_ID), made 0700; a path that is a symlink,
-# not a directory, not yours, or open to group/other is refused (exit 1).
+# not a directory, not yours, or open to group/other is refused (exit 1). If SYG_SESSION_ID is
+# set, it must match the harness's real session id or recursive-rm-guard /
+# python-heredoc-edit-guard exemptions and per-session isolation are lost.
 # Exit 2 on a bad option, a bad NAME or more than one argument.
 
 set -uo pipefail
 
-usage() { sed -n '2,14s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; }
 
 # Optional config files fill in SYG_SCRATCH_ROOT the way they do for the hook (environment wins),
 # so this bin and recursive-rm-guard agree on the root.
