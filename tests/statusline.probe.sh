@@ -1684,6 +1684,13 @@ _k_write_curl_stub() {
     local body=$1 ready=${2:-}
     cat > "$kbin/curl" <<EOF
 #!/bin/bash
+EOF
+    if [ -n "$ready" ]; then
+        cat >> "$kbin/curl" <<EOF
+printf '%s %s\n' "\$PPID" "\$\$" >> "$ready.pids"
+EOF
+    fi
+    cat >> "$kbin/curl" <<EOF
 out_path=""
 while [ "\$#" -gt 0 ]; do
     case "\$1" in
@@ -1702,11 +1709,35 @@ EOF
     fi
     chmod +x "$kbin/curl"
 }
+REAL_MV=$(command -v mv)
+_k_write_mv_stub() {
+    local target_glob=$1 ready=$2
+    cat > "$kfix/mv-bin/mv" <<EOF
+#!/bin/bash
+src_arg=""
+last_arg=""
+for a in "\$@"; do
+    case "\$a" in
+        *.tmp.*) src_arg=\$a ;;
+    esac
+    last_arg=\$a
+done
+if [ -n "\$src_arg" ] && [[ "\$last_arg" == $target_glob ]]; then
+    printf '%s %s\n' "\$PPID" "\$\$" >> "$ready.pids"
+    printf '%s %s %s\n' "\$PPID" "\$src_arg" "\$\$" > "$ready.tmp"
+    "$REAL_MV" -f "$ready.tmp" "$ready"
+    exec sleep 30
+fi
+exec "$REAL_MV" "\$@"
+EOF
+    chmod +x "$kfix/mv-bin/mv"
+}
 _k_wait_ready() {
-    local ready=$1
-    for _ in $(seq 1 60); do
+    local ready=$1 max_polls=${2:-60} i=0
+    while (( i < max_polls )); do
         [ -s "$ready" ] && return 0
         sleep 0.05
+        i=$((i + 1))
     done
     return 1
 }
@@ -1733,6 +1764,47 @@ _k_wait_dead() {
     done
     return 1
 }
+_k_cleanup_ready() {
+    local ready=$1 _p1 _p2 _p3 p
+    shift
+    local -a raw=("$@") pids=()
+    if [ -r "$ready" ]; then
+        while read -r _p1 _ _p3 || [ -n "$_p1" ]; do
+            raw+=("$_p1" "$_p3")
+        done < "$ready"
+    fi
+    if [ -r "$ready.pids" ]; then
+        while read -r _p1 _p2 || [ -n "$_p1" ]; do
+            raw+=("$_p1" "$_p2")
+        done < "$ready.pids"
+    fi
+    if [ "${#raw[@]}" -gt 0 ]; then
+        for p in "${raw[@]}"; do
+            if [[ $p =~ ^[1-9][0-9]*$ ]] && [ "$p" != "$$" ] && [ "$p" != "$PPID" ]; then
+                pids+=("$p")
+            fi
+        done
+    fi
+    if [ "${#pids[@]}" -gt 0 ]; then
+        for p in "${pids[@]}"; do
+            kill -KILL "$p" 2>/dev/null || true
+        done
+        _k_wait_dead "${pids[@]}" || true
+    fi
+}
+_k_cleanup_all() {
+    local f
+    for f in "$kfix"/*.ready; do
+        [ -e "$f" ] || continue
+        _k_cleanup_ready "$f"
+    done
+    for f in "$kfix"/*.ready.pids; do
+        [ -e "$f" ] || continue
+        [ -e "${f%.pids}" ] && continue
+        _k_cleanup_ready "${f%.pids}"
+    done
+}
+trap '_k_cleanup_all; rm -rf "$h"' EXIT
 
 # 62a. or-credits success path: writes cache and leaves no *.tmp.*
 rm -f "$kcache/or-credits.json" "$kcache"/*.tmp.*
@@ -1752,7 +1824,7 @@ _left_62a=$(find "$kcache" -maxdepth 1 -name '*.tmp.*' 2>/dev/null)
     || bad "--cache-tmp or-credits success: ok=$_ok_62a left=[$_left_62a]"
 
 # 62b. or-credits SIGTERM between temp create and mv: removes *.tmp.*
-rm -f "$kcache/or-credits.json" "$kcache"/*.tmp.* "$kfix/or-term.ready"
+rm -f "$kcache/or-credits.json" "$kcache"/*.tmp.* "$kfix/or-term.ready" "$kfix/or-term.ready.pids"
 _k_write_curl_stub '{"data":{"total_credits":99,"total_usage":1}}' "$kfix/or-term.ready"
 k_render "$k_plain" PATH="$kbin:$PATH" ANTHROPIC_BASE_URL=https://openrouter.ai/api/v1 ANTHROPIC_AUTH_TOKEN=probe-or-tok >/dev/null
 sub_pid="" tmp_path="" stub_pid="" _seen_62b=n
@@ -1761,6 +1833,8 @@ if _k_wait_ready "$kfix/or-term.ready"; then
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62b=y
     [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
     _k_wait_dead "$sub_pid" "$stub_pid" || true
+else
+    _k_cleanup_ready "$kfix/or-term.ready"
 fi
 _left_62b=$(find "$kcache" -maxdepth 1 -name '*.tmp.*' 2>/dev/null)
 [ "$_seen_62b" = y ] && [ ! -e "$tmp_path" ] && [ -z "$_left_62b" ] \
@@ -1772,7 +1846,7 @@ _left_62b=$(find "$kcache" -maxdepth 1 -name '*.tmp.*' 2>/dev/null)
 printf '{"claudeAiOauth":{"accessToken":"probe-tok"}}\n' > "$khome/.claude/.credentials.json"
 printf '{"limits":[{"kind":"weekly_scoped","percent":11,"scope":{"model":{"display_name":"Fable"}}}]}\n' > "$kcache/usage.json"
 touch -d '-180 seconds' "$kcache/usage.json"
-rm -f "$kcache/usage.json.refreshing" "$kcache"/*.tmp.* "$kfix/usage-term.ready"
+rm -f "$kcache/usage.json.refreshing" "$kcache"/*.tmp.* "$kfix/usage-term.ready" "$kfix/usage-term.ready.pids"
 _k_write_curl_stub '{"limits":[{"kind":"weekly_scoped","percent":88,"scope":{"model":{"display_name":"Fable"}}}]}' "$kfix/usage-term.ready"
 k_render "$k_plan" PATH="$kbin:$PATH" ANTHROPIC_BASE_URL=https://api.anthropic.com >/dev/null
 sub_pid="" tmp_path="" stub_pid="" _seen_62c=n
@@ -1781,6 +1855,8 @@ if _k_wait_ready "$kfix/usage-term.ready"; then
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62c=y
     [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
     _k_wait_dead "$sub_pid" "$stub_pid" || true
+else
+    _k_cleanup_ready "$kfix/usage-term.ready"
 fi
 rm -f "$khome/.claude/.credentials.json"
 _left_62c=$(find "$kcache" -maxdepth 1 -name '*.tmp.*' 2>/dev/null)
@@ -1801,26 +1877,8 @@ _left_62d=$(find "$kcache" -maxdepth 1 -name '*.tmp.*' 2>/dev/null)
     || bad "--cache-tmp credit-balance success: lines=$lines_62d left=[$_left_62d] out=[$out_62d]"
 
 # 62e. credit_balance_json SIGTERM between temp create and mv: removes *.tmp.* and still renders
-rm -f "$kcache/api-credit-balance.json" "$kcache"/*.tmp.* "$kfix/cr-term.ready" "$kfix/cr.out"
-REAL_MV=$(command -v mv)
-cat > "$kfix/mv-bin/mv" <<EOF
-#!/bin/bash
-src_arg=""
-last_arg=""
-for a in "\$@"; do
-    case "\$a" in
-        *.tmp.*) src_arg=\$a ;;
-    esac
-    last_arg=\$a
-done
-if [ -n "\$src_arg" ] && [[ "\$last_arg" == */api-credit-balance.json ]]; then
-    printf '%s %s %s\n' "\$PPID" "\$src_arg" "\$\$" > "$kfix/cr-term.ready.tmp"
-    "$REAL_MV" -f "$kfix/cr-term.ready.tmp" "$kfix/cr-term.ready"
-    exec sleep 30
-fi
-exec "$REAL_MV" "\$@"
-EOF
-chmod +x "$kfix/mv-bin/mv"
+rm -f "$kcache/api-credit-balance.json" "$kcache"/*.tmp.* "$kfix/cr-term.ready" "$kfix/cr-term.ready.pids" "$kfix/cr.out"
+_k_write_mv_stub '*/api-credit-balance.json' "$kfix/cr-term.ready"
 k_render "$k_plain" PATH="$kfix/mv-bin:$PATH" ANTHROPIC_BASE_URL=https://api.anthropic.com ANTHROPIC_API_KEY=sk-probe SYG_CREDIT_LEDGER="$kfix/credit/ledger.jsonl" SYG_CREDIT_GRANTS="$kfix/credit/grants.json" SYG_CREDIT_NOW=2026-10-02T00:00:00Z > "$kfix/cr.out" &
 sl_pid=$!
 sub_pid="" tmp_path="" stub_pid="" _seen_62e=n
@@ -1830,7 +1888,7 @@ if _k_wait_ready "$kfix/cr-term.ready"; then
     [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
     _k_wait_dead "$sub_pid" "$stub_pid" "$sl_pid" || true
 else
-    kill -KILL "$sl_pid" 2>/dev/null || true
+    _k_cleanup_ready "$kfix/cr-term.ready" "$sl_pid"
 fi
 wait "$sl_pid" 2>/dev/null || true
 cr_out=""
@@ -1843,7 +1901,7 @@ _left_62e=$(find "$kcache" -maxdepth 1 -name '*.tmp.*' 2>/dev/null)
     || bad "--cache-tmp credit-balance SIGTERM: seen=$_seen_62e tmp=[$tmp_path] left=[$_left_62e] out=[$cr_out]"
 
 # 62f. or-credits SIGKILL between temp create and mv -> leftover observed & swept by janitor
-rm -f "$kcache/or-credits.json" "$kcache"/*.tmp.* "$kfix/or-kill.ready"
+rm -f "$kcache/or-credits.json" "$kcache"/*.tmp.* "$kfix/or-kill.ready" "$kfix/or-kill.ready.pids"
 _k_write_curl_stub '{"data":{"total_credits":77,"total_usage":1}}' "$kfix/or-kill.ready"
 k_render "$k_plain" PATH="$kbin:$PATH" ANTHROPIC_BASE_URL=https://openrouter.ai/api/v1 ANTHROPIC_AUTH_TOKEN=probe-or-tok >/dev/null
 sub_pid="" tmp_path="" stub_pid="" _seen_62f=n _leftover_62f=n _swept_62f=n
@@ -1859,10 +1917,52 @@ if _k_wait_ready "$kfix/or-kill.ready"; then
         k_render "$k_plain" ANTHROPIC_BASE_URL=https://api.anthropic.com >/dev/null
         [ ! -e "$tmp_path" ] && _swept_62f=y
     fi
+else
+    _k_cleanup_ready "$kfix/or-kill.ready"
 fi
 [ "$_seen_62f" = y ] && [ "$_leftover_62f" = y ] && [ "$_swept_62f" = y ] \
     && ok "--cache-tmp: SIGKILL between create and mv leaves *.tmp.* which sweep_writer_litter removes" \
     || bad "--cache-tmp SIGKILL+janitor: seen=$_seen_62f leftover=$_leftover_62f swept=$_swept_62f tmp=[$tmp_path]"
+
+# 62g. or-credits SIGTERM during mv: waited background mv lets TERM trap remove *.tmp.* (#733 low 1)
+rm -f "$kcache/or-credits.json" "$kcache"/*.tmp.* "$kfix/or-mv-term.ready" "$kfix/or-mv-term.ready.pids"
+_k_write_curl_stub '{"data":{"total_credits":66,"total_usage":1}}'
+_k_write_mv_stub '*/or-credits.json' "$kfix/or-mv-term.ready"
+k_render "$k_plain" PATH="$kbin:$kfix/mv-bin:$PATH" ANTHROPIC_BASE_URL=https://openrouter.ai/api/v1 ANTHROPIC_AUTH_TOKEN=probe-or-tok >/dev/null
+sub_pid="" tmp_path="" stub_pid="" _seen_62g=n _dead_62g=n
+if _k_wait_ready "$kfix/or-mv-term.ready"; then
+    read -r sub_pid tmp_path stub_pid < "$kfix/or-mv-term.ready"
+    [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62g=y
+    [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
+    _k_wait_dead "$sub_pid" "$stub_pid" && _dead_62g=y
+else
+    _k_cleanup_ready "$kfix/or-mv-term.ready"
+fi
+_left_62g=$(find "$kcache" -maxdepth 1 -name '*.tmp.*' 2>/dev/null)
+[ "$_seen_62g" = y ] && [ "$_dead_62g" = y ] && [ ! -e "$tmp_path" ] && [ -z "$_left_62g" ] \
+    && ! grep -q '66' "$kcache/or-credits.json" 2>/dev/null \
+    && ok "--cache-tmp: or-credits SIGTERM during mv removes *.tmp.*" \
+    || bad "--cache-tmp or-credits SIGTERM during mv: seen=$_seen_62g dead=$_dead_62g tmp=[$tmp_path] left=[$_left_62g]"
+
+# 62h. _k_wait_ready timeout cleanup sweep kills stub processes recorded in *.ready.pids (#733 low 5)
+rm -f "$kfix/timeout-sweep.ready" "$kfix/timeout-sweep.ready.pids"
+sleep 30 >/dev/null 2>&1 &
+_stub_62h=$!
+printf '%s %s\n' "$$" "$_stub_62h" > "$kfix/timeout-sweep.ready.pids"
+_timed_out_62h=n
+if _k_wait_ready "$kfix/timeout-sweep.ready" 2; then
+    _k_cleanup_ready "$kfix/timeout-sweep.ready"
+else
+    _timed_out_62h=y
+    _k_cleanup_ready "$kfix/timeout-sweep.ready"
+fi
+_alive_62h=n
+_k_pid_alive "$_stub_62h" && _alive_62h=y
+[ "$_alive_62h" = y ] && kill -KILL "$_stub_62h" 2>/dev/null || true
+wait "$_stub_62h" 2>/dev/null || true
+[ "$_timed_out_62h" = y ] && [ "$_alive_62h" = n ] \
+    && ok "--cache-tmp: _k_wait_ready timeout cleanup kills leaked stub process" \
+    || bad "--cache-tmp timeout cleanup: timed_out=$_timed_out_62h alive=$_alive_62h"
 
 unset TZ LC_ALL
 
