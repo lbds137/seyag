@@ -79,7 +79,11 @@ SYG_CI_AUTOMERGE_JOB is a job `name` inside the review workflow):
                         been unchanged and all-completed for the quiet window
                         (see PR_CI_WAIT_QUIET_S) across polls — weaker than an
                         anchor, because a workflow created after the window
-                        closes is missed.
+                        closes is missed. A name set from the env that matches
+                        no workflow in the watched repo (`actions/workflows`,
+                        by name) is reported at startup and treated as unset
+                        for that run (quiet window); a failed or truncated
+                        workflow list keeps the name.
   SYG_CI_REVIEW         The workflow whose run must exist and complete before
                         release, asserted POSITIVELY (a run that never
                         dispatches is otherwise invisible to "nothing
@@ -89,7 +93,11 @@ SYG_CI_AUTOMERGE_JOB is a job `name` inside the review workflow):
                         found means no review assertion at all (settled ==
                         releasable). Set but EMPTY (SYG_CI_REVIEW=)
                         disables the assertion explicitly, overriding
-                        auto-detection.
+                        auto-detection. A name set from the env that matches
+                        no workflow in the watched repo (`actions/workflows`,
+                        by name) is reported at startup and treated as unset
+                        for that run (no assertion); a failed or truncated
+                        workflow list keeps the name.
   SYG_CI_AUTOMERGE_JOB  The job inside the review workflow's run that merges
                         the PR once checks pass. When set (and a review
                         workflow is active), a green settled release checks
@@ -344,7 +352,7 @@ def resolve_sha(pr, sha_arg):
         if sha_arg == "":
             die(
                 '--sha was passed an empty value (likely a failed command substitution such as '
-                '`$(git rev-parse ...)`). Pass a full 40-character SHA or omit --sha to use the PR head.'
+                '`$(git rev-parse ...)`). Pass a full 40-character SHA (or an unambiguous abbreviated one) or omit --sha to use the PR head.'
             )
         sha = sha_arg.lower()
         if FULL_SHA.match(sha):
@@ -355,7 +363,7 @@ def resolve_sha(pr, sha_arg):
                     f"--sha {sha} is well-formed but does not name a commit in this repo.{hint} "
                     "The runs API will never match it, so the gate would wait out its full "
                     "timeout. Use `$(git rev-parse HEAD)` rather than completing an abbreviated "
-                    "SHA by hand."
+                    "SHA by hand. If the commit was pushed from elsewhere, `git fetch` first."
                 )
             return sha, False
         if SHORT_SHA.match(sha):
@@ -388,7 +396,7 @@ def resolve_sha(pr, sha_arg):
                 f'--sha must be a full 40-character SHA or an unambiguous abbreviated commit SHA in this repo, '
                 f'got "{sha}" ({len(sha)} chars, does not name a local commit). '
                 "The runs API matches nothing on an unresolved abbreviated SHA, so the gate would wait forever. "
-                "Use `$(git rev-parse HEAD)`."
+                "Use `$(git rev-parse HEAD)`. If the commit was pushed from elsewhere, `git fetch` first."
             )
         die(
             f'--sha must be a full 40-character SHA or an unambiguous abbreviated commit SHA (4-39 hex chars), '
@@ -445,7 +453,9 @@ def autodetect_review_workflow():
 
 def resolve_workflow_config():
     """Reads SYG_CI_ANCHOR / SYG_CI_REVIEW / SYG_CI_AUTOMERGE_JOB, prints the effective
-    config, and returns (anchor_or_None, review_workflow_or_None, automerge_job_or_None)."""
+    config, and returns (anchor_or_None, review_workflow_or_None, automerge_job_or_None,
+    review_from_env) — the last is True only when the review name came from a non-empty
+    SYG_CI_REVIEW."""
     anchor_raw = os.environ.get("SYG_CI_ANCHOR")
     anchor = anchor_raw or None
     if anchor:
@@ -462,6 +472,7 @@ def resolve_workflow_config():
     # Presence check, not just value: set-but-EMPTY disables the assertion
     # (overriding auto-detection) rather than falling through to it.
     raw = os.environ.get("SYG_CI_REVIEW")
+    review_from_env = bool(raw)
     if raw is not None:
         if raw == "":
             log("review: disabled (SYG_CI_REVIEW= set empty) — settled == releasable")
@@ -490,7 +501,55 @@ def resolve_workflow_config():
     else:
         log("automerge: no check (SYG_CI_AUTOMERGE_JOB unset)")
 
-    return anchor, review, automerge_job
+    return anchor, review, automerge_job, review_from_env
+
+
+def check_configured_workflows(anchor, review, review_from_env):
+    """SYG_CI_ANCHOR / SYG_CI_REVIEW usually come from the calling session's home-repo
+    settings, so they can name a workflow the WATCHED repo does not have. Checks the
+    env-sourced names (the anchor; the review only when it came from SYG_CI_REVIEW —
+    an auto-detected one is read from this repo's own files) against the repo's
+    workflow names. Returns (anchor, review), either downgraded to None when absent.
+    A failed or truncated list keeps both unchanged; nothing to check makes no gh call."""
+    check_review = bool(review) and review_from_env
+    if not anchor and not check_review:
+        return anchor, review
+    try:
+        raw = gh(
+            ["api", f"repos/{REPO_SPEC}/actions/workflows?per_page=100",
+             "--jq", "{total: .total_count, names: [.workflows[].name]}"],
+            RUNS_FETCH_TIMEOUT_S,
+        )
+        data = json.loads(raw)
+        total, names = data["total"], data["names"]
+        if not isinstance(names, list) or not isinstance(total, int):
+            raise ValueError("unexpected shape")
+    except (GhApiError, ValueError, KeyError, TypeError) as exc:
+        log(
+            f"⚠️  could not list this repo's workflows ({exc}); "
+            "keeping the configured workflow names unchanged."
+        )
+        return anchor, review
+    if total > len(names):
+        log(
+            f"workflow list is incomplete ({len(names)} of {total} returned), so a missing "
+            "name can't be concluded; keeping the configured workflow names unchanged."
+        )
+        return anchor, review
+    if anchor and anchor not in names:
+        log(
+            f'anchor: workflow "{anchor}" (SYG_CI_ANCHOR) matches no workflow in this repo — '
+            f"falling back to the quiet-window rule for this run (settled once nothing is pending "
+            f"and the run set has been unchanged for {QUIET_S:g}s)."
+        )
+        anchor = None
+    if check_review and review not in names:
+        log(
+            f'review: workflow "{review}" (SYG_CI_REVIEW) matches no workflow in this repo — '
+            "review assertion is off for this run (settled == releasable)."
+        )
+        review = None
+    return anchor, review
 
 
 def fetch_runs(sha):
@@ -1003,7 +1062,12 @@ def main():
         die("PR number must be positive")
 
     log(f"⏱️  Waiting for CI on PR #{args.pr}" + (f" @ {args.sha.lower()[:8]}…" if args.sha else " …"))
-    anchor, review, automerge_job = resolve_workflow_config()
+    anchor, review, automerge_job, review_from_env = resolve_workflow_config()
+    review_cfg = review
+    anchor, review = check_configured_workflows(anchor, review, review_from_env)
+    if review is None and review_cfg is not None and automerge_job:
+        log(f'automerge: no check (review workflow "{review_cfg}" absent from this repo)')
+        automerge_job = None
     sha, was_omitted = resolve_sha(args.pr, args.sha)
 
     if not was_omitted:
