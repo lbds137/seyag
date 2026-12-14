@@ -25,9 +25,10 @@ What the hook does now, per form (TASK-395; pinned by `discard-guard.probe.sh`):
 
 - **Path-scoped `checkout <ref> -- <paths>` / `restore`, clean named paths:** silent pass. Nothing under the named paths differs from HEAD or the index, so the command changes no work.
 - **Path-scoped, a named path dirty or staged:** deny. The deny's reason carries a second line, `route: commit or snapshot the named paths first, then retry`; the retry is then a silent pass.
+- **Path-scoped, a named path git hides from porcelain:** a path-scoped checkout/restore of a named path tagged skip-worktree or assume-unchanged (the `S` or lowercase tags of `git ls-files -v`) denies even when porcelain is clean, because the hidden working copy can hold changes the command would overwrite.
 - **Path-scoped, only untracked (or, for a ref source, only ignored) named paths:** deny with the plain reason and no route line. There is nothing to commit or snapshot; the over-deny is a known low, parked with the owner.
 - **Plain branch checkout (`git checkout <branch>`, `checkout -b`):** silent pass by design. It moves HEAD; it does not discard paths. The forced form (`checkout -f <branch>`) still asks.
-- **Delegation step-0 block:** silent pass when the `WT=` tree is a clean linked worktree on a branch matching `SYG_WORKTREE_BRANCH_RE`; deny otherwise.
+- **Delegation step-0 block:** silent pass when the `WT=` tree is a clean linked worktree on a branch matching `SYG_WORKTREE_BRANCH_RE`; deny otherwise, and each deny names its cause: a dirty tree, porcelain-blind files, a branch mismatch or detached HEAD, a different repository, or an unresolvable WT path.
 
 ### The live-stop class and its cause
 
@@ -36,19 +37,21 @@ stop (2026-12-11, 23:20 local) was verified at runtime: the block ran verbatim
 with every allowance condition holding except one — the unit worktree's
 `git status --porcelain --untracked-files=all` was non-empty (one entry). The
 tree was dirty, so the block's reset was unreachable even without the guard.
-The deny was correct, but its reason did not say why. The reason now carries a
-second line for that cause:
+The deny was correct, but its reason did not say why. The first line of the
+reason now ends with the cause sentence `Cause: the WT tree is dirty (git status --porcelain --untracked-files=all is non-empty).`,
+and a second line carries the route:
 
-`cause: the unit worktree is dirty (N path(s) per git status --porcelain --untracked-files=all); route: commit or clean the worktree, then rerun the step-0 block - the block's reset is unreachable while the tree is dirty`
+`route: commit or clean the unit worktree (N path(s) dirty), then rerun the step-0 block - the block's reset is unreachable while the tree is dirty`
 
-The `N` is the hook-time entry count. The trailing clause appears only when
-the judged text still carries the block's own clean check ahead of its reset.
+The `N` is the hook-time entry count. The trailing clause (`- the block's reset
+is unreachable while the tree is dirty`) appears only when the judged text
+still carries the block's own clean check ahead of its reset.
 
 Four earlier stops the same day (16:28 to 19:03) had a different cause,
 reconstructed from the worktree reflog rather than observed at runtime: the
 worktree's branch name fell outside the configured `SYG_WORKTREE_BRANCH_RE`
 pattern, and the block's own branch check would have stopped it too. Those
-denies keep the plain reason. Route: a project whose unit branches are named
+denies now name the cause on the first line (`Cause: the WT tree's branch '<b>' does not match SYG_WORKTREE_BRANCH_RE.`) and carry no route line. Route: a project whose unit branches are named
 differently sets its own pattern through `SYG_WORKTREE_BRANCH_RE`.
 
 ### Notes for anyone replaying or switching the guard off

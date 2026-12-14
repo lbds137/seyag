@@ -242,6 +242,29 @@ deny_line() {
   fi
 }
 
+# deny_no_line <label> <cwd> <command> <prefix>: as `deny`, and no line of the
+# reason starts with <prefix> (e.g. a deny that must carry no route line).
+deny_no_line() {
+  count=$((count + 1))
+  run_hook "$2" "$3"
+  if [ "$LAST_RC" != 0 ] || [ -n "$LAST_ERR" ]; then
+    echo "FAIL [$1]: rc=$LAST_RC stderr=$LAST_ERR (want rc 0, empty stderr)"
+    fail=1
+  elif jq -e --arg pre "$4" '
+      (keys == ["hookSpecificOutput"])
+      and (.hookSpecificOutput | keys == ["hookEventName","permissionDecision","permissionDecisionReason"])
+      and .hookSpecificOutput.hookEventName == "PreToolUse"
+      and .hookSpecificOutput.permissionDecision == "deny"
+      and (.hookSpecificOutput.permissionDecisionReason | startswith("DISCARD GUARD"))
+      and ([.hookSpecificOutput.permissionDecisionReason | split("\n")[] | select(startswith($pre))] | length == 0)
+    ' >/dev/null 2>&1 <<<"$LAST_OUT"; then
+    echo "ok   [$1]: deny, no '$4' line"
+  else
+    echo "FAIL [$1]: no deny JSON of the exact shape without a '$4' line: $LAST_OUT"
+    fail=1
+  fi
+}
+
 # --- reset ---
 ask  "reset --hard"                 "$REPO" "git reset --hard"
 ask  "reset --hard HEAD~1"          "$REPO" "git reset --hard HEAD~1"
@@ -715,6 +738,17 @@ deny_cause "R37: skill block with a detached-HEAD WT tree denies with the detach
 
 # R38: a WT path that resolves to no git repository denies with its cause.
 deny_cause "R38: skill block with an unresolvable WT path denies with the unresolvable cause" "$REPO" "$(skill_cmd '/nonexistent-tdiscardlows-path')" "does not resolve to a git repository"
+
+# R39: the clean step-0 block judged with the payload cwd in an (untracked,
+# empty) subdirectory of the WT tree. Pinned as the verdict the guard gives
+# today: a silent pass (a reviewer expected an ask; the guard allows it).
+mkdir -p "$WT_AGENT/sub-r39"
+pass "R39: skill block for the clean WT judged from a WT subdirectory cwd" "$WT_AGENT/sub-r39" "$(skill_cmd "$WT_AGENT")"
+
+# R40: a path-scoped checkout of an untracked-only path denies with the plain
+# reason: no cause is named and no route line is carried (nothing to commit or
+# snapshot).
+deny_no_line "R40: checkout HEAD -- an untracked-only path denies with no route line" "$REPO" "git checkout HEAD -- u-dir/untracked" "route:"
 
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
