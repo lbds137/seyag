@@ -1,9 +1,10 @@
 ---
 id: TASK-286
 title: 'api-credit: trim per-call Python startup (lazy imports, pre-parser dispatch)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-29T12:12:00Z'
+updated_date: '2026-12-14T09:26:00Z'
 labels:
   - bin
   - api-credit
@@ -24,3 +25,13 @@ Candidate shapes: lazy-import the modules only some subcommands need; dispatch `
 
 Acceptance: the unchanged probe prints the same `ok:` lines; `hooks/api-credit-ledger.probe.sh` and the statusline probe stay green; the before/after user+sys is recorded, measured interleaved.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in PR #748 (`712e3c8f`, cloud suite `b286-927f59dab5-20261214T090950Z` 170/170 green, `claude[bot]` PASS `927f59da`):
+- Moved subcommand-specific stdlib imports (`argparse`, `fcntl`, `glob`, `hmac`, `re`, `shlex`, `signal`, `subprocess`, `tempfile`, `decimal`, `urllib.parse`, `zoneinfo`) into their call sites in `plugins/seyag/bin/api-credit`, keeping core imports, `config_env`, and top-level `_CACHE_ID_KEY` intact.
+- Added pre-parser fast path (`_fast_parse_args` / `_parse_args_argparse`) in `main()` for canonical `hook`, `statusline`, `balance`, `daily`, and `calibrate` calls, bypassing `argparse` and Python 3.14's `_colorize`/`dataclasses`/`inspect` import chain on both local 3.14.6 and `ubuntu-26.04` CI while keeping full `argparse` fallback parity for `--help`, abbreviations, `--`, and invalid args.
+- Interleaved 3-pair `user+sys` on unchanged `tests/api-credit.probe.sh` (byte-identical 149 `ok:` lines; Python 3.14.6): Pair 1 `45.868s -> 31.219s` (`-31.9%`), Pair 2 median `45.084s -> 30.271s` (`-32.9%`), Pair 3 `43.335s -> 29.288s` (`-32.4%`); mean `44.762s -> 30.259s` (`-14.503s`, `-32.4%`). `hooks/api-credit-ledger.probe.sh` and `tests/statusline.probe.sh` green.
+- Added probe cases `43f` (`#722` low 2 covering failure cache hit), `45a` (CLI parser fallback parity), and `45b` (positive-controlled `-X importtime` pin); folded all four `#722` carried lows.
+<!-- SECTION:FINAL_SUMMARY:END -->
