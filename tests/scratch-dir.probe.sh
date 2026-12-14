@@ -53,6 +53,7 @@ sd "" sess-1 "$R" -h >/dev/null 2>&1; [ $? = 0 ] && ok "-h exits 0" || bad "-h"
 out=$(sd "" sess-1 "$R" --help 2>&1); [ $? = 0 ] && case "$out" in 'scratch-dir - '*) true ;; *) false ;; esac \
   && case "$out" in *'Exit 2 on a bad option, a bad NAME or more than one argument.') true ;; *) false ;; esac \
   && ok "--help prints the whole usage header" || bad "--help: $out"
+case "$out" in *'must match the harness'*'per-session isolation are lost.'*) ok "--help documents SYG_SESSION_ID match requirement" ;; *) bad "--help SYG_SESSION_ID note: $out" ;; esac
 for s in '' 'bad sid' 'a/b' '..' "$(printf 'x%.0s' $(seq 129))"; do
   msg=$(sd "" "$s" "$T/r1" 2>&1); rc=$?
   [ $rc = 1 ] && [ "$msg" = "scratch-dir: no usable session id (SYG_SESSION_ID, CLAUDE_CODE_SESSION_ID, or ANTIGRAVITY_CONVERSATION_ID)" ] && [ ! -e "$T/r1" ] \
