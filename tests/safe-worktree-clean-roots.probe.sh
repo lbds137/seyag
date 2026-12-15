@@ -366,7 +366,7 @@ if ! grep -q 'SYG_WORKTREE_ROOTS' <<<"$OUT10_DRY" \
   && [ "$(verdict "$J10" hold10)" = "HOLD:dirty" ] \
   && [ "$(approvable_of "$J10" hold10)" = "True" ] \
   && ! has_tree "$J10" ext10 \
-  && grep -qF "cannot be set from project scope (path knob)" <<<"$ERR10_PROJ" \
+  && grep -qF "cannot be set from project scope (security-material knob)" <<<"$ERR10_PROJ" \
   && grep -qF "SYG_WORKTREE_ROOTS" <<<"$ERR10_PROJ" \
   && ! has_tree "$J10_PROJ" ext10 \
   && [ "$(verdict "$J10_USER" ext10)" = "SAFE" ] \
