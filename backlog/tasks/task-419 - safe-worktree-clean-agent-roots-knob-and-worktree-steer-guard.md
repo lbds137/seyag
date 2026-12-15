@@ -1,10 +1,10 @@
 ---
 id: TASK-419
 title: 'safe-worktree-clean: configurable agent worktree roots (SYG_WORKTREE_ROOTS) and an opt-in steer guard for git worktree add'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-13T15:20:00Z'
-updated_date: '2026-12-14T21:47:13Z'
+updated_date: '2026-12-15T23:05:00Z'
 labels:
   - bin
   - hooks
@@ -42,9 +42,9 @@ Sequencing: after the release batch in flight; the cloud gate is currently down,
 <!-- AC:BEGIN -->
 - [x] #1 SYG_WORKTREE_ROOTS parsed as specified (absolute, `~/`, relative, `{repo}`, `*`), warn-and-ignore on unsafe entries, unset output byte-identical
 - [x] #2 A single `in_agent_root` predicate replaces every hardcoded `.claude/worktrees` site in safe-worktree-clean; the remaining hits in the plugin are listed with a reason each
-- [ ] #3 worktree-branch-guard judges branch names under configured roots; SYG_WORKTREE_STEER=1 denies adds outside `<main>/.claude/worktrees/` with the full corrected command in the Fix line; fixture repos under the temp dir are exempt
-- [ ] #4 Probes cover each root shape (including `{repo}` inside an absolute entry and a shared root holding trees from two repos, each counted only for the repo that lists it), the detached-outside hold, the prefix boundary, a prunable volatile-root tree, the unset-identity check, and steer deny/allow/off
-- [ ] #5 Both knobs registered in knobs.tsv and docs/config.md; probe-suite gate green on a recorded cloud run of the exact tree
+- [x] #3 worktree-branch-guard judges branch names under configured roots; SYG_WORKTREE_STEER=1 denies adds outside `<main>/.claude/worktrees/` with the full corrected command in the Fix line; fixture repos under the temp dir are exempt
+- [x] #4 Probes cover each root shape (including `{repo}` inside an absolute entry and a shared root holding trees from two repos, each counted only for the repo that lists it), the detached-outside hold, the prefix boundary, a prunable volatile-root tree, the unset-identity check, and steer deny/allow/off
+- [x] #5 Both knobs registered in knobs.tsv and docs/config.md; probe-suite gate green on a recorded cloud run of the exact tree
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -56,5 +56,6 @@ Sequencing: after the release batch in flight; the cloud gate is currently down,
   - Added `tests/safe-worktree-clean-roots.probe.sh` (`R1`–`R10`) covering all AC #4 root/boundary/prunable/shared-multi-repo/unset-identity/config-scope cases.
   - Recorded `.claude/worktrees` inventory across `plugins/seyag/` (AC #2): `bin/worktree-transfer` (no hardcoded `.claude/worktrees`), `hooks/worktree-branch-guard.sh` + `hooks/lib/worktree_{add,branch}.py` (Lane A half below), `hooks/live-checkout-guard.sh` (Fix steers to canonical dir), `hooks/dispatch-posture-gate.sh` (scoped to dispatched worker trees), `hooks/{cache-rm-redirect.sh,recursive-rm-guard.sh}` + `hooks/lib/delete_commands.py` (advisory redirect), `bin/driver-retire` (in-clone retirement), `bin/driver-busy-hours` + `bin/session-log` + `lib/agy_discovery.py` (cwd-to-repo normalization), `skills/{delegation,rename-recovery}/*` (canonical layout docs).
 - **Back to To Do 2026-12-14 (fleet claim-stale):** lane B half shipped; the lane A half below is unstarted and waits for the next Seyag A build slot (Anthropic week past its 50% wind-down on 12-14). High: pick it up first after the 0.3.325 release.
+- **Remaining for Lane A (done 2026-12-15, PR #769, merged as rebased commits 3f3e05e7 + 2044580a, tip 692385d1):** shipped by an agy 3p worker spec, full diff read by the driver. `safe-worktree-clean --print-roots` is the single root source; `worktree-branch-guard` judges adds under `SYG_WORKTREE_ROOTS` (only calls it when the knob is set) and `SYG_WORKTREE_STEER=1` denies adds outside `<main>/.claude/worktrees/` with the full corrected command; both knobs joined `_PROJECT_SECURE` / `_SYG_CFG_PROJECT_SECURE` / `SECURE_REFUSED_EXTRA`; `SYG_WORKTREE_STEER` registered (user-ceiling 258) with docs/config.md. Gate: cloud run `t419b-2044580ac6-20261215T224553Z` green on the exact tree (171/172 on the first commit; R10 pinned the old `(path knob)` refusal label, fixed in 2044580a). Automated review: no blockers; six lows carried in docs/local/next-pr-lows.md (invalid-RE drops an earlier steer deny; steer Fix overrides a valid -b; commit-ish/--detach semantics; unquoted Fix paths; --print-roots header; two probe gaps). Original plan text follows.
 - **Remaining for Lane A:** `hooks/worktree-branch-guard.sh` + `SYG_WORKTREE_STEER=1` (AC #3, steer portion of AC #4, `SYG_WORKTREE_STEER` registration in AC #5), plus adding `SYG_WORKTREE_ROOTS` alongside `SYG_WORKTREE_STEER` in `_SYG_CFG_PROJECT_SECURE` / `_PROJECT_SECURE` / `SECURE_REFUSED_EXTRA` (PR #720 low #3 defense-in-depth).
 <!-- SECTION:NOTES:END -->
