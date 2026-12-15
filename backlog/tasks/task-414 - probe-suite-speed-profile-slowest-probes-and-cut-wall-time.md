@@ -31,7 +31,7 @@ Strictly generic and public-safe: no private names, paths, or downstream tooling
 - [x] #1 Fresh per-probe duration profile captured via `tests/run-probes.sh --durations-out` (and `tests/probe-durations.tsv` updated if stale), identifying the top wall-time and parallel-tail bottlenecks
 - [x] #2 Top bottleneck(s) traced to root cause (fixture setup, subprocess/interpreter churn, polling/sleeps, or tool-side overhead) before editing
 - [ ] #3 Measurable, recorded wall-time reduction (interleaved before/after numbers) on the targeted probes and full suite without losing assertions or introducing flakes
-- [ ] #4 Targeted probes and full suite pass cleanly; any deferred product-side follow-ups filed as scoped tasks
+- [x] #4 Targeted probes and full suite pass cleanly; any deferred product-side follow-ups filed as scoped tasks
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -41,4 +41,5 @@ Strictly generic and public-safe: no private names, paths, or downstream tooling
 - AC#2 (security-sweep): each of its 31 mutation canaries re-ran the whole probe up to its target row, which summed to 709 s. Two hold ceilings were also oversized: the gh stub held 30 s against a `<= 8` assertion, and `cap_mid_write` slept 8 s against `<= 4`.
 - AC#3, partly done: PR #735 (7b5e46cf) added the `SECURITY_SWEEP_ONLY` row filter and per-canary dependency lists, and shrank the ceilings. Cloud serial security-sweep went 113.6 → 53.3 s; local probe 4m43s → 1m16s. Serial suite totals went 1510.7 → 1188.7 s; the other probes vary between runs, so that comparison is not interleaved. The interleaved full-suite numbers are still owed.
 - Next targets: claude-usage, private-term-guard, safe-worktree-clean, pr-ci-wait, handoff-pick-check, hook-wiring. The #735 review lows are carried to the next PR in this area: the tsv row → 53.3, the header doc on setup rows, and the row-11 condition order.
+- 2026-12-15 re-profile: a second serial cloud run (`t414dur-692385d14a-20261215T230702Z`, 172 probes, green, rc=0) totals 1185.2 s (security-sweep 51.9 s). The first re-profile run (`t414dur-3445248329-20261215T220654Z`) never pushed a results branch and was treated as dead. `tests/probe-durations.tsv` refresh plus the two code-side #735 lows ride PR #770 (gate `t414g-233e0b00e0-20261215T234046Z`, green). AC#4: the remaining slow probes are filed as TASK-449. AC#3 stays open: the totals 1510.7 s and 1185.2 s come from separate serial runs on different VMs, so they are not the interleaved before/after the criterion asks for. Close this task if the owner accepts the serial before/after; otherwise TASK-449 AC#3 carries the interleaved measurement.
 <!-- SECTION:NOTES:END -->
