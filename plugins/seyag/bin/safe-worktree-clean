@@ -3,6 +3,7 @@
 #
 # Usage:
 #   safe-worktree-clean [--apply] [--repo DIR]... [--repos-file FILE] [--apply-hold ID] [--apply-eligible] [--base REF] [--all] [--only PATH]... [--locks] [--locks-apply] [--json]
+#   safe-worktree-clean --print-roots [--repo DIR]
 #
 # Judges every worktree under <repo>/.claude/worktrees/ or SYG_WORKTREE_ROOTS (--all: every linked worktree wherever it
 # lives; --repo DIR repeatable, default: the current repo; --repos-file FILE reads one repo path
@@ -208,6 +209,13 @@
 # boundary (root itself and sibling prefixes like root-2 do not match). Empty entries or entries
 # resolving to/matching /, $HOME, or the main checkout or its ancestors warn on stderr and are
 # ignored.
+# --print-roots (with at most one --repo DIR; read-only, takes no other mode flag, exits 2 with any
+# other flag or several repos) prints the repo's agent roots and exits 0 before any judging, one
+# tab-separated line each: `exact<TAB><abs path>` for <repo>/.claude/worktrees and every literal
+# SYG_WORKTREE_ROOTS entry (a path is under it when it lies strictly beneath), `re<TAB><ERE>` for
+# every entry with a * (an anchored extended regex that matches a path strictly under the root,
+# read identically by Python re). Unset SYG_WORKTREE_ROOTS prints only the default root. The
+# hook worktree-branch-guard reads it so the roots stay defined here only.
 # In a multi-repo sweep one SYG_WORKTREE_BASE applies to every repo and project scope is
 # refused for it, so a repo that integrates on another branch is swept separately with its own
 # env.
@@ -292,6 +300,7 @@ z_list() {
 }
 
 APPLY=false APPLY_HOLD="" APPLY_ELIGIBLE=false ALL=false LOCKS=false LOCKS_APPLY=false JSON=false BASE_ARG="" BASE_SRC=""
+PRINT_ROOTS=false
 readonly -a ELIGIBLE_UNIVERSE=(branch-name ignored untracked-new untracked-differs pr-merged)
 REPOS=() ONLY_RAW=() ONLY_REAL=()
 
@@ -329,6 +338,7 @@ while [ $# -gt 0 ]; do
     --locks) LOCKS=true ;;
     --locks-apply) LOCKS=true; LOCKS_APPLY=true ;;
     --json) JSON=true ;;
+    --print-roots) PRINT_ROOTS=true ;;
     --repo)
       [ $# -ge 2 ] || { short_usage >&2; exit 2; }
       [ -n "$2" ] || { echo "safe-worktree-clean: --repo needs a path" >&2; short_usage >&2; exit 2; }
@@ -364,6 +374,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ ${#REPOS[@]} -gt 0 ] || REPOS=(.)
+if $PRINT_ROOTS; then
+  if $APPLY || $ALL || $LOCKS || $JSON || [ -n "$BASE_SRC" ] || [ ${#ONLY_RAW[@]} -gt 0 ] || [ ${#REPOS[@]} -gt 1 ]; then
+    echo "safe-worktree-clean: --print-roots takes only one optional --repo DIR" >&2
+    short_usage >&2; exit 2
+  fi
+fi
 if $APPLY_ELIGIBLE; then
   if [ -n "$APPLY_HOLD" ]; then
     echo "safe-worktree-clean: --apply-eligible cannot be used with --apply-hold" >&2
@@ -1012,6 +1028,13 @@ in_agent_root() {
 }
 
 init_extra_roots
+
+if $PRINT_ROOTS; then
+  printf 'exact\t%s\n' "$WT_ROOT"
+  for _pr in "${EXTRA_ROOT_EXACT[@]}"; do printf 'exact\t%s\n' "$_pr"; done
+  for _pr in "${EXTRA_ROOT_RE[@]}"; do printf 're\t%s\n' "$_pr"; done
+  exit 0
+fi
 
 NO_BASE_REASON=""
 if [ -n "$BASE_SRC" ]; then

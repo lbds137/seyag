@@ -1,8 +1,11 @@
 #!/bin/bash
 # PreToolUse hook (matcher: Bash): deny `git worktree add` commands targeting a
-# path under `.claude/worktrees/<x>` when the branch being created fails
+# path under `.claude/worktrees/<x>` (or under an agent root named by
+# `SYG_WORKTREE_ROOTS`) when the branch being created fails
 # `SYG_WORKTREE_BRANCH_RE` (unset or empty: `^worktree-agent-`), the exact
 # extended regex `safe-worktree-clean` and `worktree-transfer` enforce.
+# Opt-in `SYG_WORKTREE_STEER=1` also denies any add whose target is outside
+# `<main>/.claude/worktrees/` (see STEER below).
 #
 # WHY:
 #   `safe-worktree-clean` holds any worktree under `.claude/worktrees/` whose
@@ -17,8 +20,12 @@
 #   `lib/commit_diff.py`, and parses `git worktree add` options:
 #     - Only paths whose normalized resolution has a `.claude/worktrees`
 #       segment pair followed by at least one more segment
-#       (`.../.claude/worktrees/<x>`) are judged; worktrees outside
-#       `.claude/worktrees/` are never gated here.
+#       (`.../.claude/worktrees/<x>`), or that lie strictly under an agent
+#       root from `SYG_WORKTREE_ROOTS`, are judged; other worktrees are not
+#       gated by the branch rule. The roots are read from one lazy call of
+#       `bin/safe-worktree-clean --print-roots --repo <effdir>`, made only when
+#       `SYG_WORKTREE_ROOTS` is set and non-empty (unset: no subprocess); a
+#       failing or timed-out call (5 s) means no extra roots.
 #     - Explicit branch (`-b <name>` or `-B <name>`, separate, attached as
 #       `-b<name>`, or inside a short cluster such as `-qb <name>` / `-qb<name>`,
 #       last flag wins): `<name>` is judged (`explicit`).
@@ -48,6 +55,17 @@
 #     - rc 2 (invalid extended regex): allowed (exit 0) with one non-blocking
 #       `hookSpecificOutput.additionalContext` warning on stdout noting that
 #       `safe-worktree-clean` will HOLD every tree as `branch-name` until fixed.
+#
+# STEER (`SYG_WORKTREE_STEER=1`, opt-in; unset or any other value: off):
+#   Any `git worktree add` (with `-b`, detached, a commit-ish, or implied)
+#   whose resolved target is not strictly under `<main>/.claude/worktrees/` is
+#   denied (exit 2), even under a `SYG_WORKTREE_ROOTS` root: the roots exist to
+#   clean legacy trees, steer is about where new trees go. `<main>` is the main
+#   checkout of the repo at the add's effective dir (`git rev-parse
+#   --git-common-dir`, its parent when the basename is `.git`; any other shape
+#   or a failure: allow). A main checkout under the temp dir
+#   (`tempfile.gettempdir()`, honors TMPDIR) is exempt. The Fix line prints the
+#   whole corrected command.
 #
 # OFF SWITCH:
 #   No per-command bypass env exists by design (the fix is always a branch
@@ -165,19 +183,24 @@ syg_extract_prefix() {
 
 denied=0
 TAB=$(printf '\t')
-while IFS="$TAB" read -r kind branch wt_path; do
+while IFS="$TAB" read -r kind branch wt_path steer_main steer_base; do
   [ -n "$kind" ] && [ -n "$branch" ] && [ -n "$wt_path" ] || continue
-  [[ $branch =~ $RE ]] 2>/dev/null
-  # shellcheck disable=SC2319 # the condition's own status is wanted: 2 means an invalid regex
-  rc=$?
-  case $rc in
-    0) continue ;;
-    2)
-      printf '%s' "worktree-branch-guard: SYG_WORKTREE_BRANCH_RE is not a valid extended regex ($RE); safe-worktree-clean will HOLD every tree as branch-name until it is fixed" \
-        | jq -Rsc '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: .}}'
-      exit 0
-      ;;
-  esac
+  branch_bad=0
+  if [ "$kind" != none ]; then
+    [[ $branch =~ $RE ]] 2>/dev/null
+    # shellcheck disable=SC2319 # the condition's own status is wanted: 2 means an invalid regex
+    rc=$?
+    case $rc in
+      0) ;;
+      2)
+        printf '%s' "worktree-branch-guard: SYG_WORKTREE_BRANCH_RE is not a valid extended regex ($RE); safe-worktree-clean will HOLD every tree as branch-name until it is fixed" \
+          | jq -Rsc '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: .}}'
+        exit 0
+        ;;
+      *) branch_bad=1 ;;
+    esac
+  fi
+  [ "$branch_bad" -eq 1 ] || [ -n "$steer_main" ] || continue
 
   base=${wt_path##*/}
   slug=$(syg_sanitize_slug "$base")
@@ -198,23 +221,36 @@ while IFS="$TAB" read -r kind branch wt_path; do
     fi
   fi
 
-  if [ -n "$cand" ] && syg_valid_ref "$cand" && [[ $cand =~ $RE ]] 2>/dev/null; then
-    fix="name the branch $cand: git worktree add -b $cand $wt_path <base>"
-  else
-    fix="use a branch name matching $RE"
-    [ "$kind" = "implied" ] && fix="$fix (git worktree add -b <branch> $wt_path <base>)"
-  fi
-  if [ "$kind" = "implied" ]; then
-    fix="without -b, git names the new branch after the directory ($branch); $fix"
-  fi
+  if [ "$branch_bad" -eq 1 ]; then
+    if [ -n "$cand" ] && syg_valid_ref "$cand" && [[ $cand =~ $RE ]] 2>/dev/null; then
+      fix="name the branch $cand: git worktree add -b $cand $wt_path <base>"
+    else
+      fix="use a branch name matching $RE"
+      [ "$kind" = "implied" ] && fix="$fix (git worktree add -b <branch> $wt_path <base>)"
+    fi
+    if [ "$kind" = "implied" ]; then
+      fix="without -b, git names the new branch after the directory ($branch); $fix"
+    fi
 
-  cat >&2 <<EOF
+    cat >&2 <<EOF
 WORKTREE-BRANCH GUARD — blocked: branch $branch for $wt_path does not match SYG_WORKTREE_BRANCH_RE ($RE)
-Why: safe-worktree-clean holds a tree under .claude/worktrees/ whose branch fails that pattern (HOLD:branch-name), so removing it later needs the owner's approval.
+Why: safe-worktree-clean holds a tree under .claude/worktrees/ or SYG_WORKTREE_ROOTS whose branch fails that pattern (HOLD:branch-name), so removing it later needs the owner's approval.
 Fix: $fix
 Off switch: SYG_DISABLE=worktree-branch (or set SYG_WORKTREE_BRANCH_RE to the pattern your branches use).
 EOF
-  denied=1
+    denied=1
+  fi
+
+  if [ -n "$steer_main" ]; then
+    steer_branch=${cand:-<branch>}
+    cat >&2 <<EOF
+WORKTREE-BRANCH GUARD — blocked: git worktree add target $wt_path is outside $steer_main/.claude/worktrees/ (SYG_WORKTREE_STEER=1)
+Why: new worktrees belong under the main checkout's .claude/worktrees/, where safe-worktree-clean finds them.
+Fix: git -C $steer_main worktree add -b $steer_branch $steer_main/.claude/worktrees/$slug ${steer_base:-<base>}
+Off switch: SYG_DISABLE=worktree-branch (or unset SYG_WORKTREE_STEER).
+EOF
+    denied=1
+  fi
 done <<<"$RESULT"
 
 [ "$denied" -eq 1 ] && exit 2
