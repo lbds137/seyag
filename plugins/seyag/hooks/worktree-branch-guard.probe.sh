@@ -4,6 +4,7 @@
 # branch `foo` / `existing-branch`, feeds PreToolUse JSON payloads on stdin,
 # and pins deny (exit 2 + stderr message), pass (exit 0 + empty stdout), warn
 # on invalid SYG_WORKTREE_BRANCH_RE (exit 0 + additionalContext JSON on stdout),
+# adds under SYG_WORKTREE_ROOTS roots, the opt-in SYG_WORKTREE_STEER=1 deny,
 # and default-pattern parity across safe-worktree-clean, worktree-transfer,
 # worktree-branch-guard.sh, and knobs.tsv.
 #
@@ -11,7 +12,7 @@
 
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
-unset SYG_WORKTREE_BRANCH_RE
+unset SYG_WORKTREE_BRANCH_RE SYG_WORKTREE_ROOTS SYG_WORKTREE_STEER
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
@@ -389,6 +390,149 @@ else
   fail=1
 fi
 count=$((count + 11))
+
+# --- 6. SYG_WORKTREE_ROOTS: adds under a configured agent root are judged -----
+# The roots come from `bin/safe-worktree-clean --print-roots`; each shape below must deny with
+# the knob set and pass with it unset (the guard then judges only .claude/worktrees/).
+ROOTS_REL=".worktrees"
+ROOTS_SIB="../{repo}-wt"
+ROOTS_GLOB="$TMP/*-glob"
+ROOTS_ALL="$ROOTS_REL:$ROOTS_SIB:$ROOTS_GLOB"
+
+export SYG_WORKTREE_ROOTS="$ROOTS_REL"
+check_deny "roots set: bad -b under a repo-relative .worktrees root denies" \
+  "git worktree add -b bad .worktrees/x HEAD" "$REPO" \
+  "branch bad for $REPO/.worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "under .claude/worktrees/ or SYG_WORKTREE_ROOTS"
+check_pass "roots set: good -b under a repo-relative .worktrees root passes" \
+  "git worktree add -b worktree-agent-x .worktrees/x HEAD" "$REPO"
+export SYG_WORKTREE_ROOTS="$ROOTS_SIB"
+check_deny "roots set: bad -b under a {repo} sibling root denies" \
+  "git worktree add -b bad ../repo-wt/x HEAD" "$REPO" \
+  "branch bad for $TMP/repo-wt/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "name the branch worktree-agent-x"
+check_pass "roots set: the {repo} sibling root itself is not strictly beneath it" \
+  "git worktree add -b bad ../repo-wt HEAD" "$REPO"
+check_pass "roots set: prefix boundary, ../repo-wt-2/x is not under ../repo-wt" \
+  "git worktree add -b bad ../repo-wt-2/x HEAD" "$REPO"
+export SYG_WORKTREE_ROOTS="$ROOTS_GLOB"
+check_deny "roots set: bad -b under an absolute glob root denies" \
+  "git worktree add -b bad $TMP/one-glob/x HEAD" "$REPO" \
+  "branch bad for $TMP/one-glob/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "name the branch worktree-agent-x"
+check_pass "roots set: prefix boundary, a name that only starts like the glob match is not a root" \
+  "git worktree add -b bad $TMP/one-glob-2/x HEAD" "$REPO"
+export SYG_WORKTREE_ROOTS="$ROOTS_ALL"
+check_pass "roots set: bad -b outside every configured root passes" \
+  "git worktree add -b bad $OTHER/x HEAD" "$REPO"
+check_deny "roots set: implied branch under a root denies" \
+  "git worktree add .worktrees/y" "$REPO" \
+  "without -b, git names the new branch after the directory (y)" \
+  "name the branch worktree-agent-y"
+
+# Unwrappable roots call: a plugin copy with no bin/ makes the call fail, so no extra roots.
+FAKE="$TMP/fakeplugin"
+mkdir -p "$FAKE/hooks/lib"
+cp "$HOOK" "$FAKE/hooks/worktree-branch-guard.sh"
+cp "$SCRIPT_DIR"/lib/*.py "$FAKE/hooks/lib/"
+HOOK_REAL="$HOOK"
+HOOK="$FAKE/hooks/worktree-branch-guard.sh"
+export SYG_WORKTREE_ROOTS="$ROOTS_REL"
+check_pass "roots set: unwrappable roots call (bin missing) fails open and passes" \
+  "git worktree add -b bad .worktrees/x HEAD" "$REPO"
+check_deny "roots set: .claude/worktrees still judged when the roots call fails" \
+  "git worktree add -b bad .claude/worktrees/x HEAD" "$REPO" \
+  "does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "name the branch worktree-agent-x"
+HOOK="$HOOK_REAL"
+
+unset SYG_WORKTREE_ROOTS
+check_pass "roots unset: bad -b under a repo-relative root passes" \
+  "git worktree add -b bad .worktrees/x HEAD" "$REPO"
+check_pass "roots unset: bad -b under a {repo} sibling root passes" \
+  "git worktree add -b bad ../repo-wt/x HEAD" "$REPO"
+check_pass "roots unset: bad -b under an absolute glob root passes" \
+  "git worktree add -b bad $TMP/one-glob/x HEAD" "$REPO"
+export SYG_WORKTREE_ROOTS=""
+check_pass "roots empty: bad -b under a repo-relative root passes" \
+  "git worktree add -b bad .worktrees/x HEAD" "$REPO"
+unset SYG_WORKTREE_ROOTS
+
+# --- 7. SYG_WORKTREE_STEER=1: new trees go under <main>/.claude/worktrees/ -----
+# Deny rows need a main checkout that is NOT under the hook's tempfile.gettempdir(), so the
+# hook runs with TMPDIR at a scratch dir apart from the fixture repo.
+HOOK_TMP="$TMP/hooktmp"
+mkdir -p "$HOOK_TMP"
+REPO_P=$(cd "$REPO" && pwd -P)
+export TMPDIR="$HOOK_TMP"
+
+export SYG_WORKTREE_STEER=1
+check_deny "steer=1: add outside .claude/worktrees denies" \
+  "git worktree add -b worktree-agent-s $OTHER/s HEAD" "$REPO" \
+  "is outside $REPO_P/.claude/worktrees/ (SYG_WORKTREE_STEER=1)" \
+  "Fix: git -C $REPO_P worktree add -b worktree-agent-s $REPO_P/.claude/worktrees/s HEAD"
+check_deny "steer=1: bad -b outside .claude/worktrees prints the corrected branch" \
+  "git worktree add -b bad $OTHER/t HEAD" "$REPO" \
+  "Fix: git -C $REPO_P worktree add -b worktree-agent-t $REPO_P/.claude/worktrees/t HEAD" \
+  "SYG_WORKTREE_STEER=1"
+check_deny "steer=1: detached add outside denies, no commit-ish prints the <base> literal" \
+  "git worktree add --detach $OTHER/u" "$REPO" \
+  "Fix: git -C $REPO_P worktree add -b worktree-agent-u $REPO_P/.claude/worktrees/u <base>" \
+  "is outside $REPO_P/.claude/worktrees/"
+check_deny "steer=1: commit-ish add outside denies" \
+  "git worktree add $OTHER/v existing-branch" "$REPO" \
+  "Fix: git -C $REPO_P worktree add -b worktree-agent-v $REPO_P/.claude/worktrees/v existing-branch" \
+  "is outside $REPO_P/.claude/worktrees/"
+check_deny "steer=1: implied add outside denies" \
+  "git worktree add $OTHER/w" "$REPO" \
+  "Fix: git -C $REPO_P worktree add -b worktree-agent-w $REPO_P/.claude/worktrees/w <base>" \
+  "is outside $REPO_P/.claude/worktrees/"
+check_deny "steer=1: -C <repo> add outside denies from another cwd" \
+  "git -C $REPO worktree add -b worktree-agent-x $OTHER/x HEAD" "$OTHER" \
+  "Fix: git -C $REPO_P worktree add -b worktree-agent-x $REPO_P/.claude/worktrees/x HEAD" \
+  "is outside $REPO_P/.claude/worktrees/"
+check_pass "steer=1: add inside .claude/worktrees allows" \
+  "git worktree add -b worktree-agent-s .claude/worktrees/s HEAD" "$REPO"
+check_pass "steer=1: add inside .claude/worktrees allows (absolute target)" \
+  "git worktree add --detach $REPO/.claude/worktrees/s2 HEAD" "$REPO"
+check_pass "steer=1: unresolvable target stays allowed" \
+  "git worktree add -b worktree-agent-s \$UNSET_X/s HEAD" "$REPO"
+check_pass "steer=1: cwd that is not a git repo stays allowed" \
+  "git worktree add -b worktree-agent-s $OTHER/s HEAD" "$OTHER"
+check_deny "steer=1: a bad branch under .claude/worktrees still gets only the branch deny" \
+  "git worktree add -b bad .claude/worktrees/x HEAD" "$REPO" \
+  "does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "name the branch worktree-agent-x"
+if grep -qF "SYG_WORKTREE_STEER=1" <<<"$LAST_ERR"; then
+  echo "FAIL [steer-extra]: steer message printed for a target inside .claude/worktrees (stderr: $LAST_ERR)"
+  fail=1
+fi
+export SYG_WORKTREE_ROOTS="$ROOTS_REL"
+check_deny "steer=1: add under a configured root is still steered into .claude/worktrees" \
+  "git worktree add -b worktree-agent-r .worktrees/r HEAD" "$REPO" \
+  "is outside $REPO_P/.claude/worktrees/ (SYG_WORKTREE_STEER=1)" \
+  "Fix: git -C $REPO_P worktree add -b worktree-agent-r $REPO_P/.claude/worktrees/r HEAD"
+check_deny "steer=1 and roots set: a bad branch under a root gets both denies" \
+  "git worktree add -b bad .worktrees/z HEAD" "$REPO" \
+  "branch bad for $REPO/.worktrees/z does not match SYG_WORKTREE_BRANCH_RE" \
+  "Fix: git -C $REPO_P worktree add -b worktree-agent-z $REPO_P/.claude/worktrees/z HEAD"
+unset SYG_WORKTREE_ROOTS
+
+export TMPDIR="$TMP"
+check_pass "steer=1: a main checkout under tempfile.gettempdir() (TMPDIR) is exempt" \
+  "git worktree add -b worktree-agent-s $OTHER/s HEAD" "$REPO"
+export TMPDIR="$HOOK_TMP"
+
+unset SYG_WORKTREE_STEER
+check_pass "steer unset: add outside .claude/worktrees allows" \
+  "git worktree add -b worktree-agent-s $OTHER/s HEAD" "$REPO"
+export SYG_WORKTREE_STEER=0
+check_pass "steer=0: add outside .claude/worktrees allows" \
+  "git worktree add -b worktree-agent-s $OTHER/s HEAD" "$REPO"
+export SYG_WORKTREE_STEER=true
+check_pass "steer=true (any value but 1): add outside .claude/worktrees allows" \
+  "git worktree add -b worktree-agent-s $OTHER/s HEAD" "$REPO"
+unset SYG_WORKTREE_STEER TMPDIR
 
 echo "---"
 echo "$count cases"

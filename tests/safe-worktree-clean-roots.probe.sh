@@ -2,7 +2,8 @@
 # SYG_WORKTREE_ROOTS and in_agent_root checks for bin/safe-worktree-clean: relative, sibling
 # {repo}, absolute, ~/-relative, single-segment * globs, symlinked prefixes, strict root/?*
 # boundaries, prunable volatile roots, shared multi-repo roots and sweep text, unsafe-entry
-# warnings, unset byte-identity, and project-refusal vs user-config honoring.
+# warnings, unset byte-identity, project-refusal vs user-config honoring, and --print-roots
+# (exact + re lines, exit 0 before judging, other flags refused).
 # Fixture and shared helpers: tests/safe-worktree-clean-fixture.sh.
 # Usage: tests/safe-worktree-clean-roots.probe.sh   (from anywhere)
 
@@ -414,6 +415,82 @@ else
 fi
 }
 
+phase_r12() {
+# R12: --print-roots prints the agent roots (exact + re lines) and exits 0 before any judging.
+mk_repo r12 && [ -d "$T/r12" ] || { bad "R12 setup: mk_repo r12"; return; }
+local R12="$T/r12" M12 TREAL E12 out12 rc12 exp12 err12 re_part help12
+M12=$(cd "$R12" && pwd -P)
+TREAL=$(realpath -m -- "$T")
+git -C "$R12" worktree add -q -b worktree-agent-p12 "$R12/.claude/worktrees/p12" origin/main 2>/dev/null || bad "R12 setup: p12"
+
+# unset: only the default root.
+out12=$(env -u SYG_WORKTREE_ROOTS "$TOOL" --print-roots --repo "$R12"); rc12=$?
+exp12=$(printf 'exact\t%s\n' "$M12/.claude/worktrees")
+if [ "$rc12" -eq 0 ] && [ "$out12" = "$exp12" ]; then
+  ok "R12: --print-roots with SYG_WORKTREE_ROOTS unset prints only the default root"
+else
+  bad "R12 unset: want only '$exp12' with rc 0, got rc=$rc12 out='$out12'"
+fi
+
+# set: exact lines for literal entries (default root first), one re line for the glob.
+re_part=$(printf '%s' "$TREAL/abs12" | sed 's/[.]/\\./g')
+exp12=$(printf 'exact\t%s\nexact\t%s\nexact\t%s\nre\t^%s/[^/]*-wt/.+$\n' \
+  "$M12/.claude/worktrees" "$M12/.worktrees" "$TREAL/r12-wt" "$re_part")
+out12=$(SYG_WORKTREE_ROOTS=".worktrees:../{repo}-wt:$T/abs12/*-wt" "$TOOL" --print-roots --repo "$R12"); rc12=$?
+if [ "$rc12" -eq 0 ] && [ "$out12" = "$exp12" ]; then
+  ok "R12: --print-roots prints exact lines for literal roots and a re line for a glob root"
+else
+  bad "R12 set: rc=$rc12; want:"; printf '%s\n' "$exp12"; echo "got:"; printf '%s\n' "$out12"
+fi
+
+# The re line is an ERE that Python re reads the same as the bash matcher: under matches, boundary does not.
+if printf '%s\n' "$out12" | python3 -I -B -c '
+import re, sys
+lines = [l.rstrip("\n").split("\t", 1) for l in sys.stdin]
+res = [v for k, v in lines if k == "re"]
+base = sys.argv[1]
+ok = len(res) == 1 and re.search(res[0], base + "/one-wt/x") and not re.search(res[0], base + "/one-wt-2/x") and not re.search(res[0], base + "/one-wt")
+sys.exit(0 if ok else 1)
+' "$TREAL/abs12"; then
+  ok "R12: the re line read by Python matches strictly under the glob root and not a sibling prefix or the root itself"
+else
+  bad "R12 re line is not read by Python re as strictly-under (out='$out12')"
+fi
+
+# No judging: only exact/re lines, no verdict or repo header, and the tree is untouched.
+if ! grep -qvE '^(exact|re)[[:space:]]' <<<"$out12" && [ -d "$R12/.claude/worktrees/p12" ] \
+  && ! grep -qE 'SAFE|HOLD|repo:' <<<"$out12"; then
+  ok "R12: --print-roots prints only root lines (no SAFE/HOLD verdicts) and leaves the trees alone"
+else
+  bad "R12 --print-roots judged or printed extra lines: $out12"
+fi
+
+# Mode flags are refused (exit 2, nothing printed on stdout).
+local flags_bad=""
+for E12 in "--apply" "--json" "--all" "--locks" "--only $R12/.claude/worktrees/p12" "--base origin/main" "--repo $T/r1"; do
+  # shellcheck disable=SC2086 # E12 holds word-split flags
+  out12=$("$TOOL" --print-roots --repo "$R12" $E12 2>/dev/null); rc12=$?
+  if [ "$rc12" -ne 2 ] || [ -n "$out12" ]; then
+    flags_bad+=" [$E12: rc=$rc12 out='$out12']"
+  fi
+done
+err12=$("$TOOL" --print-roots --apply --repo "$R12" 2>&1 >/dev/null); rc12=$?
+if [ -z "$flags_bad" ] && [ "$rc12" -eq 2 ] && grep -qF -- '--print-roots takes only one optional --repo DIR' <<<"$err12" \
+  && [ -d "$R12/.claude/worktrees/p12" ]; then
+  ok "R12: --print-roots combined with another mode flag or a second repo exits 2 and removes nothing"
+else
+  bad "R12 --print-roots with another flag: rc=$rc12 err='$err12' flags_bad=$flags_bad"
+fi
+
+# The usage header documents it.
+help12=$("$TOOL" --help)
+if grep -qF -- '--print-roots' <<<"$help12"; then
+  ok "R12: the usage header documents --print-roots"
+else
+  bad "R12 usage header does not mention --print-roots"
+fi
+}
+
 phase_r1
 phase_r2
 phase_r3
@@ -425,4 +502,5 @@ phase_r8
 phase_r9
 phase_r10
 phase_r11
+phase_r12
 exit $fail
