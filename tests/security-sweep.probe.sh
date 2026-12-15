@@ -19,6 +19,7 @@ fail=0
 # SECURITY_SWEEP_STOP_AFTER: newline- or |-separated prefixes of bad()'s $1; exit 1 once each has been seen
 # (a presence-only canary needs nothing past its named FAIL rows).
 # SECURITY_SWEEP_ONLY: |-separated row ids (exact, as in ok/bad text: 1a, 5d, 9i, H8, 3f-strict); only those base rows run and canaries are skipped.
+# Callers must also list each row's setup rows (the rows it reads state from); a row run without them can fail for want of setup.
 # Empty/unset runs every row. A listed id that matches no row fails, so a typo cannot make a canary vacuous.
 stop_after_env="${SECURITY_SWEEP_STOP_AFTER:-}"
 stop_pending="${stop_after_env//|/$'\n'}"
@@ -1860,7 +1861,7 @@ fi
 fi
 fi
 
-if [ -z "${SECURITY_SWEEP_SKIP_NONEXEC:-}" ] && row_on 11; then
+if row_on 11 && [ -z "${SECURITY_SWEEP_SKIP_NONEXEC:-}" ]; then
   # 11: probe must not chmod +x a non-executable target bin; it must fail the [ -x ] assertion instead
   cp "$SS" "$T/nonexec-ss" && chmod 644 "$T/nonexec-ss"
   nonexec_out=$(SECURITY_SWEEP_BIN="$T/nonexec-ss" SECURITY_SWEEP_SKIP_NONEXEC=1 SECURITY_SWEEP_EXEC_CHECK_ONLY=1 SECURITY_SWEEP_SKIP_CANARIES=1 bash "${BASH_SOURCE[0]}" 2>&1); nonexec_rc=$?
