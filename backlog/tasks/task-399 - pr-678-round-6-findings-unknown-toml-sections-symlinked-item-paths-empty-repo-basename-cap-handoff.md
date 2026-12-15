@@ -3,13 +3,11 @@ id: TASK-399
 title: >-
   PR #678 round-6 findings: unknown TOML sections, symlinked item paths, empty
   repo basename (cap handoff, fresh-context round)
-status: To Do
+status: Done
 assignee:
   - seyag
-blocked_on:
-  - "cloud-test outage (cloud gate down; needed for the exact-tree green record, AC#5)"
 created_date: '2026-12-10T00:00:00Z'
-updated_date: '2026-12-13T18:50:00Z'
+updated_date: '2026-12-15T22:10:00Z'
 labels:
   - bug
 dependencies: []
@@ -37,12 +35,14 @@ Round history for the fresh worker: rounds 1-5 each fixed 1 medium + 1-2 low (ve
 - [x] #2 The empty-baseline question is decided and shipped: reject as config error, or document why a requirement-less baseline is legitimate — one of the two, recorded in the header text
 - [x] #3 Symlinked-item behavior is decided and shipped: realpath containment under the repo, drift report, or documented passthrough — one of the three, with a probe row pinning it
 - [x] #4 An empty repo basename (`--repo /`) is a config error, with a probe row
-- [ ] #5 The fixes ship as PR #678 round 7 from a fresh seyag:implementer context (not a resume), through the standard driver flow: full-diff read, gates, recorded green cloud run, push, re-arm
+- [x] #5 The fixes ship as PR #678 round 7 from a fresh seyag:implementer context (not a resume), through the standard driver flow: full-diff read, gates, recorded green cloud run, push, re-arm
 <!-- AC:END -->
 
 ## Implementation Notes
 
 2026-12-13 (fleet CLAIM-STALE, Seyag): AC#1-#4 are on main, shipped in the round-7 commit `c61326bb` and merged with PR #678 at `04c5998c`. Probe rows 57-58 pin symlink containment. AC#5 is NOT met for the merged tree: the only green cloud record is for `bcd286f10e`, and that commit is not an ancestor of `04c5998c` (`04c5998c` adds the TASK-394 r3 fix after it). Exact-tree cloud green for `04c5998c` needs cloud-test, which is down. Set To Do with that blocker. Promote back to In Progress when the cloud record for `04c5998c` exists, or the owner rules the merged tree accepted.
+
+2026-12-15 (Seyag): cloud-test is up again, so the blocker is gone. Ran `cloud-test` on a detached worktree at exactly `04c5998c` (run `t399-04c5998c62-20261215T215329Z`): `head.txt` = `04c5998c6262b28d1688409cb411a1f30affe865`, `suite.rc` = `rc=0`, suite output `167 passed, 0 failed (of 167)`; recorded as a push-gate green tree (`d2bbd5141d`). That is the exact-tree record AC#5 was missing. Evidence covers the cloud-record clause only; the fresh-context clause was not re-audited (the 12-13 note named the cloud record as the only gap). AC#5 ticked, task Done.
 
 ## Progress
 - 2026-12-12 (seyag): claim re-confirmed active; this task queues as the next unit immediately after TASK-409's close (the 12-12 folds #1-#7 are done, all parked on the same push gate). Blocker correction for AC#5: the description's resume trigger ("deck-gate go") predates the 2026-12-02 ruling — the binding gate is the cloud-test route (the recorded green cloud run on the exact pushed tree; suites never run locally, and the flag route is a classifier denial that stands), currently down per DP TASK-761. Resume = route restored, or the owner pre-auths a substitute.
