@@ -418,7 +418,7 @@ stop_setup() { # $1 = session suffix
     printf '%s\n' "$(date +%s)" >"$(done_file "$1")"
     touch -d 'now + 1 hour' "$(done_file "$1")"
 }
-STOP_PICK_TXT="CONTEXT BLOCK: the handoff is written and this session is stopped for a fresh start. Only read-only tools pass."
+STOP_PICK_TXT="CONTEXT BLOCK: the handoff is written and this session is stopped for a fresh start. Only read-only tools and handoff writes pass."
 stop_setup stop1
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
     run_reminder stop1 "$T3"

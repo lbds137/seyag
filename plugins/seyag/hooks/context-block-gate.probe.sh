@@ -466,6 +466,21 @@ T12E=$({ user_row; asst 1 230000 500; } | mk_transcript timeout)
 RG_TRANSCRIPT="$T12E" RG_TUID="toolu_probe5_never" run_gate arm5 Bash "$RMJSON"
 assert_allow "self-arm: stale total in the margin, tool_use_id never appears: allowed after the poll"
 assert_no_armed "poll timeout" arm5
+# Row 5b: after one timeout the session carries a poll-miss note, and the next
+# in-margin call skips the poll (no second ~3 s wait).
+[ -f "$STATE_DIR/context-block-pollmiss-$SESSION_PREFIX-arm5" ] \
+    && echo "ok: the poll timeout left a poll-miss note" || {
+    echo "FAIL: the poll timeout left no poll-miss note"
+    fail=1
+}
+t0=$(date +%s%N)
+RG_TRANSCRIPT="$T12E" RG_TUID="toolu_probe5b_never" run_gate arm5 Bash "$RMJSON"
+ms=$((($(date +%s%N) - t0) / 1000000))
+assert_allow "self-arm: in-margin call after a poll miss: allowed"
+[ "$ms" -lt 1000 ] && echo "ok: in-margin call after a poll miss paid no wait (${ms} ms)" || {
+    echo "FAIL: in-margin call after a poll miss took ${ms} ms (the poll must be skipped)"
+    fail=1
+}
 
 # Row 6: a trailing compact_boundary mutes the arm (the last usage is the
 # discarded context's).
@@ -506,6 +521,10 @@ assert_allow "self-arm on a handoff-path Write: allowed"
     fail=1
 }
 assert_armed_marker "arm on a handoff write" arm10 260001
+# The armed marker is back-dated, so the same-call done marker is strictly
+# newer on any filesystem clock: the next non-reader call runs free.
+RG_TRANSCRIPT="$T12" run_gate arm10 Bash "$RMJSON"
+assert_allow "after arming on the handoff write: the next rm passes (no mtime tie)"
 
 # Row 11: a payload with tool_use_id but NO transcript_path must not shift
 # fields. The id is set to the path of an over-threshold transcript: a shifted
