@@ -144,7 +144,10 @@ ROW=$(jq -r 'def s: if . == "" then "-" else . end;
     [(.session_id // "" | gsub("[^A-Za-z0-9._-]"; "_") | s),
      (.tool_name // "" | s),
      (.transcript_path // "" | tostring | s),
-     (.tool_use_id // "" | tostring | s)] | @tsv' <<<"$INPUT" 2>/dev/null) || ROW=""
+     (if (.agent_id // "" | tostring) != "" then "" else (.tool_use_id // "" | tostring) end | s)] | @tsv' <<<"$INPUT" 2>/dev/null) || ROW=""
+# A subagent's call (non-empty agent_id) carries the parent's transcript_path,
+# but its tool_use_id lands in the subagent's own transcript, so the id is
+# dropped above: polling the parent's file for it would always time out.
 IFS=$'\t' read -r SAFE_SESSION TOOL TRANSCRIPT TOOL_USE_ID <<<"$ROW"
 [ "$TRANSCRIPT" != - ] || TRANSCRIPT=""
 [ "$TOOL_USE_ID" != - ] || TOOL_USE_ID=""
@@ -183,8 +186,12 @@ scan_transcript() {
 # arm_check: 0 when this session is over SYG_CONTEXT_BLOCK and the armed marker
 # was just written; 1 (no arm) for anything else, every failure included.
 arm_check() {
-    local res total i
+    local res total i size
     [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] && [ -r "$TRANSCRIPT" ] && [ -s "$TRANSCRIPT" ] || return 1
+    # Taken before the scan: a row the scan missed can only land past this size,
+    # so each poll try reads only the appended bytes.
+    size=$(wc -c <"$TRANSCRIPT" 2>/dev/null) || size=0
+    case "$size" in '' | *[!0-9]*) size=0 ;; esac
     res=$(scan_transcript) || res=""
     # A trailing compaction (or no usable event) mutes the arm: the last usage
     # describes the context that was just discarded.
@@ -198,7 +205,7 @@ arm_check() {
         && [ "$total" -ge $((10#$BLOCK_THRESHOLD - ARM_POLL_MARGIN)) ] && [ "$total" -lt "$BLOCK_THRESHOLD" ]; then
         for ((i = 0; i < ARM_POLL_TRIES; i++)); do
             sleep "$ARM_POLL_SLEEP"
-            if tail -c 4000000 "$TRANSCRIPT" 2>/dev/null | grep -F -- "\"$TOOL_USE_ID\"" >/dev/null; then
+            if tail -c +"$((size + 1))" "$TRANSCRIPT" 2>/dev/null | grep -F -- "\"$TOOL_USE_ID\"" >/dev/null; then
                 res=$(scan_transcript) || res=""
                 case "$res" in 'A '*) total=${res##* } ;; *) return 1 ;; esac
                 break
@@ -215,6 +222,8 @@ arm_check() {
     # Back-date the armed marker one second: when this same call is the
     # handoff write, the done marker lands microseconds later and a coarse
     # filesystem clock would tie the mtimes (-nt reads a tie as not newer).
+    # `touch -d @epoch` is GNU; elsewhere it fails open and the tie can recur
+    # until the markers compare epochs instead of mtimes.
     touch -d "@$(($(date +%s) - 1))" "$ARMED" 2>/dev/null || true
     return 0
 }
