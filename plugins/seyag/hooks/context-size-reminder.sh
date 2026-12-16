@@ -182,7 +182,7 @@ block_stopped() {
 }
 # block_stop_emit: the stop instruction as UserPromptSubmit JSON.
 block_stop_emit() {
-    local pick="" msg="CONTEXT BLOCK: the handoff is written and this session is stopped for a fresh start. Only read-only tools pass."
+    local pick="" msg="CONTEXT BLOCK: the handoff is written and this session is stopped for a fresh start. Only read-only tools and handoff writes pass."
     pick=$(block_pick_cmd) || pick=""
     if [ -n "$pick" ]; then
         msg="$msg Run '$pick clear' as your last call and end your turn."

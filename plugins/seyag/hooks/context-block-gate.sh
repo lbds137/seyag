@@ -152,6 +152,8 @@ IFS=$'\t' read -r SAFE_SESSION TOOL TRANSCRIPT TOOL_USE_ID <<<"$ROW"
 
 ARMED="$STATE_DIR/context-block-$SAFE_SESSION"
 DONE="$STATE_DIR/context-block-done-$SAFE_SESSION"
+# Poll-miss note: this session's arm poll once timed out (see arm_check).
+POLLMISS="$STATE_DIR/context-block-pollmiss-$SAFE_SESSION"
 
 # scan_transcript: ONE line describing the transcript tail, or nothing. Events
 # are collected in file order: `C` for a compact_boundary, `A <Y|N> <total>` for
@@ -189,7 +191,10 @@ arm_check() {
     case "$res" in 'A '*) ;; *) return 1 ;; esac
     total=${res##* }
     case "$total" in '' | *[!0-9]*) return 1 ;; esac
-    if [ "${res:2:1}" = N ] && [ -n "$TOOL_USE_ID" ] \
+    # A poll that once timed out for this session (its route never writes the
+    # row this way) is not retried: every call in the margin would pay the
+    # full wait. The arm then falls back to the stale total, one request late.
+    if [ "${res:2:1}" = N ] && [ -n "$TOOL_USE_ID" ] && [ ! -e "$POLLMISS" ] \
         && [ "$total" -ge $((10#$BLOCK_THRESHOLD - ARM_POLL_MARGIN)) ] && [ "$total" -lt "$BLOCK_THRESHOLD" ]; then
         for ((i = 0; i < ARM_POLL_TRIES; i++)); do
             sleep "$ARM_POLL_SLEEP"
@@ -199,18 +204,30 @@ arm_check() {
                 break
             fi
         done
+        if [ "$i" -ge "$ARM_POLL_TRIES" ] && state_dir_ok && [ ! -L "$POLLMISS" ]; then
+            : >"$POLLMISS" 2>/dev/null || true
+        fi
     fi
     case "$total" in '' | *[!0-9]*) return 1 ;; esac
     [ "$total" -ge "$BLOCK_THRESHOLD" ] || return 1
-    # Same state-dir hardening as the reminder's arm path: mode set atomically,
-    # a symlinked or foreign directory is never trusted.
+    state_dir_ok || return 1
+    printf '%s %s\n' "$total" "$(date +%s)" >"$ARMED" 2>/dev/null || return 1
+    # Back-date the armed marker one second: when this same call is the
+    # handoff write, the done marker lands microseconds later and a coarse
+    # filesystem clock would tie the mtimes (-nt reads a tie as not newer).
+    touch -d "@$(($(date +%s) - 1))" "$ARMED" 2>/dev/null || true
+    return 0
+}
+
+# state_dir_ok: create the state dir if needed, then trust it only as a
+# non-symlink directory this user owns (same hardening as the reminder's arm
+# path: mode set atomically).
+state_dir_ok() {
     # shellcheck disable=SC2174 # only the leaf holds state; parents take the default mode
     mkdir -p -m 700 "$STATE_DIR" 2>/dev/null || return 1
     [ ! -L "$STATE_DIR" ] || return 1
     [ -O "$STATE_DIR" ] || return 1
     chmod 700 "$STATE_DIR" 2>/dev/null || true
-    printf '%s %s\n' "$total" "$(date +%s)" >"$ARMED" 2>/dev/null || return 1
-    return 0
 }
 
 # Not armed: look at the transcript. If it does not arm, nothing to enforce; if
