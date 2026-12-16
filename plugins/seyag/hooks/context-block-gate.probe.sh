@@ -43,7 +43,7 @@ SESSION_PREFIX="probe-cbg-$$"
 # and its cwd to $PICK_LOG.cwd; it exits $PICK_STUB_RC (default 7).
 PICK_LOG="$TMPDIR_PROBE/pick.log"
 mkdir "$TMPDIR_PROBE/bin"
-printf '#!/bin/sh\nprintf "%%s %%s\\n" "$*" "${CLAUDE_CODE_SESSION_ID:-}" >>"%s"\npwd >"%s.cwd"\necho noise\necho noise >&2\nexit "${PICK_STUB_RC:-7}"\n' "$PICK_LOG" "$PICK_LOG" >"$TMPDIR_PROBE/bin/session-pick"
+printf '#!/bin/sh\nprintf "%%s %%s\\n" "$*" "${CLAUDE_CODE_SESSION_ID:-}" >>"%s"\nreadlink -f . >"%s.cwd"\necho noise\necho noise >&2\nexit "${PICK_STUB_RC:-7}"\n' "$PICK_LOG" "$PICK_LOG" >"$TMPDIR_PROBE/bin/session-pick"
 chmod +x "$TMPDIR_PROBE/bin/session-pick"
 export PATH="$TMPDIR_PROBE/bin:$PATH"
 pick_calls() { [ -f "$PICK_LOG" ] && wc -l <"$PICK_LOG" || echo 0; }
@@ -626,13 +626,14 @@ done
 mkdir -p "$TMPDIR_PROBE/sess-cwd"
 json=$(jq -nc --arg s "$SESSION_PREFIX-st1" --arg c "$TMPDIR_PROBE/sess-cwd" \
     '{hook_event_name: "PreToolUse", session_id: $s, tool_name: "Bash", tool_input: {command: "session-pick clear; true"}, cwd: $c}')
+# shellcheck disable=SC2034 # as in Case 11: the exit code and stderr are the assertion
 OUT=$(printf '%s' "$json" | (cd / && PICK_STUB_RC=0 SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' \
     SYG_CONTEXT_BLOCK_PATHS='*/handoff-notes/*' "$GATE") 2>"$TMPDIR_PROBE/err")
 RC=$?
 ERR=$(cat "$TMPDIR_PROBE/err")
 STOP_RAN=0 assert_stop_blocked "STOP on, stopped near-miss, pick exits 0: still asks for the exact form" "Bash"
-[ "$(cat "$PICK_LOG.cwd" 2>/dev/null)" = "$TMPDIR_PROBE/sess-cwd" ] && echo "ok: the gate ran the pick from the payload's cwd" || {
-    echo "FAIL: pick cwd [$(cat "$PICK_LOG.cwd" 2>/dev/null)] want [$TMPDIR_PROBE/sess-cwd]"
+[ "$(cat "$PICK_LOG.cwd" 2>/dev/null)" = "$(readlink -f "$TMPDIR_PROBE/sess-cwd")" ] && echo "ok: the gate ran the pick from the payload's cwd" || {
+    echo "FAIL: pick cwd [$(cat "$PICK_LOG.cwd" 2>/dev/null)] want [$(readlink -f "$TMPDIR_PROBE/sess-cwd")]"
     fail=1
 }
 [ "$(pick_calls)" = 6 ] && echo "ok: the exit-0 near-miss ran the pick once (6 runs)" || {
