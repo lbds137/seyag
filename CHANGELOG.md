@@ -9,7 +9,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **worktree-branch-guard:** judges `git worktree add` under `SYG_WORKTREE_ROOTS` too; opt-in `SYG_WORKTREE_STEER=1` denies an add outside the main checkout's `.claude/worktrees/` and prints the corrected command (TASK-419) (#769)
 
 ### Chores
-- **docs:** README's context-block rows describe the PreToolUse arm and the opt-in stop state
+- **docs:** README's context-block rows describe the PreToolUse arm and the opt-in stop state (#772)
 - **backlog:** TASK-419 and TASK-399 Done; TASK-448 and TASK-449 filed; TASK-97, TASK-404 and TASK-407 back to To Do
 
 ### Tests
