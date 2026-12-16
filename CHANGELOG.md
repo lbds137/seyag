@@ -2,6 +2,18 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.326 - 2026-12-15
+
+### Features
+- **context-block-gate:** arms on PreToolUse from the transcript tail with output tokens counted, polling briefly for the current call's row when the stale total sits near the threshold (no poll for subagent calls; a timed-out poll leaves a note that skips the next poll); opt-in stop state `SYG_CONTEXT_BLOCK_STOP=1` keeps a session stopped after its handoff write, letting only readers, handoff writes and `$SYG_PICK_CMD clear` through (SYG-11) (#771)
+- **worktree-branch-guard:** judges `git worktree add` under `SYG_WORKTREE_ROOTS` too; opt-in `SYG_WORKTREE_STEER=1` denies an add outside the main checkout's `.claude/worktrees/` and prints the corrected command (TASK-419) (#769)
+
+### Chores
+- **backlog:** TASK-419 and TASK-399 Done; TASK-448 and TASK-449 filed; TASK-97, TASK-404 and TASK-407 back to To Do
+
+### Tests
+- **probe-durations:** refreshed from a serial cloud run; two carried #735 security-sweep probe lows folded (TASK-414) (#770)
+
 ## 0.3.325 - 2026-12-14
 
 ### Features
