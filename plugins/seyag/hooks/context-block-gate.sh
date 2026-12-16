@@ -22,10 +22,11 @@
 # frees the session; it is stopped for a fresh start. While stopped only
 # readers, a further handoff write and "$SYG_PICK_CMD clear" pass, and every
 # block names the pick. A stopped Bash command that starts with
-# "$SYG_PICK_CMD clear" and chains more after it stays blocked, but the gate
-# runs "$SYG_PICK_CMD clear" itself first (a session that keeps chaining the
-# pick would otherwise stay stopped with none recorded). A compact_boundary in the transcript tail newer than
-# the done marker's epoch releases the stop (both markers removed, the next
+# "$SYG_PICK_CMD clear" and adds more after it stays blocked, but the gate runs
+# "$SYG_PICK_CMD clear" once itself first (insurance: a session that keeps
+# chaining the pick would otherwise stay stopped with none recorded), and its
+# block still asks for the exact form. A compact_boundary in the transcript
+# tail newer than the done marker's epoch releases the stop (both markers removed, the next
 # call arms afresh from the post-compaction usage): a backstop auto-compact
 # must never leave a session read-only forever.
 #
@@ -279,8 +280,8 @@ block() {
     pick=$(block_pick_cmd) || pick=""
     if [ "$STOPPED" = 1 ]; then
         msg="context-block-gate: blocked $TOOL: the handoff is written and this session is stopped for a fresh start (SYG_CONTEXT_BLOCK_STOP)."
-        if [ "$PICK_RAN" = 1 ]; then
-            msg="$msg The command chained '$pick clear' with more, so the gate ran '$pick clear' itself; end your turn"
+        if [ -n "$PICK_RC" ]; then
+            msg="$msg The command chained more after '$pick clear', so the gate ran '$pick clear' once itself (exit $PICK_RC). That run is not your pick: run '$pick clear' exactly, as its own command with nothing chained, and end your turn"
         elif [ -n "$pick" ]; then
             msg="$msg Run '$pick clear' exactly, as its own command with nothing chained, and end your turn"
         else
@@ -302,24 +303,35 @@ block() {
     exit 2
 }
 
-# run_pick_clear: run "$PICK clear" for the stopped near-miss, then block with
-# the text that says so. The pick command is split into words with `read -a`
-# (no eval, no pathname expansion) and gets CLAUDE_CODE_SESSION_ID from the
-# payload, because a hook's environment need not carry the session's id. Its
-# output and exit status are discarded: the hook's own stderr and exit code
-# stay the gate's block, and a pick command that fails changes nothing here.
-# `timeout` bounds it where present; a hung pick must not hang the tool call.
-PICK_RAN=0
+# run_pick_clear: run "$PICK clear" once for the stopped near-miss, then block
+# with a text that reports its exit status and still asks for the exact form.
+# The gate's run is insurance, not the pick: the blocked call returns an error
+# result, so a Stop hook that counts the pick from the transcript never sees
+# it, and an exit 0 need not mean the pick was recorded. A repeat of the same
+# clear pick is assumed harmless. The pick command is split into words with
+# `read -a` (no eval, no pathname expansion, so a `~` or `$VAR` in
+# SYG_PICK_CMD is not expanded), runs from the payload's cwd, and gets
+# CLAUDE_CODE_SESSION_ID from the payload, because a hook's environment need
+# not carry the session's id. Its output is discarded: the hook's own stderr
+# and exit code stay the gate's block. `timeout` bounds it where present; on a
+# host without `timeout`, a hung pick holds the tool call until the harness
+# ends the hook.
+PICK_RC=""
 run_pick_clear() {
     local -a pw
+    local cwd
     read -r -a pw <<<"$PICK"
     [ "${#pw[@]}" -gt 0 ] || block
-    if command -v timeout >/dev/null 2>&1; then
-        CLAUDE_CODE_SESSION_ID="$SAFE_SESSION" timeout 10 "${pw[@]}" clear </dev/null >/dev/null 2>&1
-    else
-        CLAUDE_CODE_SESSION_ID="$SAFE_SESSION" "${pw[@]}" clear </dev/null >/dev/null 2>&1
-    fi
-    PICK_RAN=1
+    cwd=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || cwd=""
+    PICK_RC=0
+    (
+        [ -z "$cwd" ] || cd -- "$cwd" 2>/dev/null || true
+        if command -v timeout >/dev/null 2>&1; then
+            CLAUDE_CODE_SESSION_ID="$SAFE_SESSION" exec timeout 10 "${pw[@]}" clear </dev/null >/dev/null 2>&1
+        else
+            CLAUDE_CODE_SESSION_ID="$SAFE_SESSION" exec "${pw[@]}" clear </dev/null >/dev/null 2>&1
+        fi
+    ) || PICK_RC=$?
     block
 }
 
@@ -473,20 +485,24 @@ case "$TOOL" in
             clear_and_allow
         fi
         # Stopped: the one pick that fits a fresh start is "<pick> clear",
-        # matched EXACTLY (trailing whitespace only): the pick command takes
-        # no further arguments, so a prefix match would pass
+        # matched EXACTLY (surrounding whitespace only): the pick command
+        # takes no further arguments, so a prefix match would pass
         # "<pick> clear; rm x". "compact" and "keep" stay blocked. Only with
         # a usable single-line SYG_PICK_CMD.
+        TRIMMED="${CMD#"${CMD%%[![:space:]]*}"}"
+        TRIMMED="${TRIMMED%"${TRIMMED##*[![:space:]]}"}"
         if [ "$STOPPED" = 1 ] && PICK=$(block_pick_cmd) \
-            && [ "${CMD%"${CMD##*[![:space:]]}"}" = "$PICK clear" ]; then
+            && [ "$TRIMMED" = "$PICK clear" ]; then
             exit 0
         fi
-        # Stopped near-miss: "<pick> clear" with something chained after it
-        # ("<pick> clear; echo $?") is still blocked whole, but the pick it
-        # meant is run here first, so a session that keeps chaining is not
-        # left stopped with no pick recorded.
+        # Stopped near-miss: "<pick> clear" followed by whitespace or a chain
+        # operator and anything more ("<pick> clear; echo $?", but also an
+        # extra argument or a "2>&1") is still blocked whole, but the pick it
+        # meant is run here first, so a session that keeps adding to the
+        # command is not left stopped with no pick recorded. "<pick> clear>f"
+        # and "<pick> clear)" do not match and run nothing.
         if [ "$STOPPED" = 1 ] && [ -n "${PICK:-}" ]; then
-            case "${CMD#"${CMD%%[![:space:]]*}"}" in
+            case "$TRIMMED" in
                 "$PICK clear"[[:space:]\;\&\|]*) run_pick_clear ;;
             esac
         fi
