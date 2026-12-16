@@ -28,11 +28,23 @@
 # instead of printing the soft banner — a mandatory handoff instruction, with
 # context-block-gate.sh (PreToolUse) blocking every tool call that is not the
 # handoff write itself or a read until ONE handoff write clears the session.
-# The tier must fire every prompt while over threshold (mining: the soft
-# reminder did not self-execute), so it ignores the cooldown below. It also
-# re-sends on the first prompt after a compaction (a trailing compact_boundary
-# entry): no turn has measured the new context yet, but the gate blocks either
-# way, so the instruction is rendered from the armed marker's stored TOTAL.
+# The gate also arms itself on PreToolUse (an autonomous session gets no user
+# prompt), so this hook is one of two arm paths, not the only one. The hard
+# total counts the last turn's output tokens too — the context the NEXT
+# request carries includes them — while the soft tier keeps the input-only
+# total ("the last turn began at"). The tier must fire every prompt while over
+# threshold (mining: the soft reminder did not self-execute), so it ignores the
+# cooldown below. It also re-sends on the first prompt after a compaction (a
+# trailing compact_boundary entry): no turn has measured the new context yet,
+# but the gate blocks either way, so the instruction is rendered from the armed
+# marker's stored TOTAL.
+#
+# Opt-in stop state (SYG_CONTEXT_BLOCK_STOP=1): once the handoff is written the
+# gate keeps the session stopped for a fresh start (only readers, a further
+# handoff write and "<SYG_PICK_CMD> clear" pass). This hook then tells the
+# session so on every prompt, ahead of the soft cooldown, instead of falling
+# through to the soft tier — unless a compact_boundary newer than the done
+# marker's epoch released the stop (the gate owns the marker removal).
 #
 # Non-interactive / headless sessions (CLAUDE_CODE_ENTRYPOINT=sdk-* or
 # SYG_ROLE_HEADLESS=1) drain stdin and exit 0 immediately (suppressing both
@@ -45,7 +57,9 @@ set -uo pipefail
 
 # Non-interactive / headless sessions have no human watching to act on a
 # context pick or handoff prompt. Drain stdin to avoid SIGPIPE and exit 0
-# before creating state markers (suppresses both soft and hard tiers).
+# before creating state markers (suppresses both soft and hard tiers). The
+# test is _syg_is_headless in lib/components.sh, inlined here and in
+# context-block-gate.sh; change all three together.
 if [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == sdk-* ]] || [ "${SYG_ROLE_HEADLESS:-}" = 1 ]; then
     IFS= read -r -d '' _ || true
     exit 0
@@ -94,6 +108,14 @@ if [ -n "$BLOCK_THRESHOLD" ]; then
         && declare -F syg_enabled >/dev/null; then
         syg_enabled context-block-gate || BLOCK_THRESHOLD=''
     fi
+    # The helper file shared with the gate; a file that cannot be sourced turns
+    # the tier off (fail open) rather than leaving block_join undefined.
+    # shellcheck source=lib/context-block.sh
+    if [ -n "$BLOCK_THRESHOLD" ] && { [ ! -r "$HOOK_DIR/lib/context-block.sh" ] \
+        || ! source "$HOOK_DIR/lib/context-block.sh" 2>/dev/null \
+        || ! declare -F block_join >/dev/null; }; then
+        BLOCK_THRESHOLD=''
+    fi
 fi
 
 # The session id reaches a filesystem path, so anything outside the safe set is
@@ -133,18 +155,7 @@ block_armed_uncleared() {
     fi
     return 0
 }
-# block_join LIST: a colon-separated list rendered with its entries joined
-# by ", " — the machine-config line never prints raw config syntax.
-block_join() {
-    local out="" e
-    local IFS=:
-    read -r -a JE <<<"$1"
-    for e in "${JE[@]+"${JE[@]}"}"; do
-        [ -n "$e" ] || continue
-        out="${out:+$out, }$e"
-    done
-    printf '%s' "$out"
-}
+# (block_join and the shared helpers live in lib/context-block.sh, sourced above.)
 # block_lists_usable: 0 when at least one clear list has an entry — the same
 # condition the gate fails open under and the arm branch refuses to arm with.
 block_lists_usable() {
@@ -154,29 +165,75 @@ block_lists_usable() {
     fi
     return 0
 }
+# block_stopped: 0 when SYG_CONTEXT_BLOCK_STOP is on and the session is stopped
+# for a fresh start — armed, the handoff written (done newer than armed), the
+# lists usable (the gate fails open otherwise) and no compact_boundary newer
+# than the done marker's epoch (the gate's release rule; the gate, not this
+# hook, removes the markers).
+block_stopped() {
+    local epoch=""
+    [ -n "$BLOCK_THRESHOLD" ] || return 1
+    block_stop_on || return 1
+    block_lists_usable || return 1
+    [ -f "$BLOCK_ARMED" ] && [ -f "$BLOCK_DONE" ] && [ "$BLOCK_DONE" -nt "$BLOCK_ARMED" ] || return 1
+    read -r epoch _ <"$BLOCK_DONE" 2>/dev/null || epoch=""
+    block_compact_after "$epoch" "$TRANSCRIPT" && return 1
+    return 0
+}
+# block_stop_emit: the stop instruction as UserPromptSubmit JSON.
+block_stop_emit() {
+    local pick="" msg="CONTEXT BLOCK: the handoff is written and this session is stopped for a fresh start. Only read-only tools pass."
+    pick=$(block_pick_cmd) || pick=""
+    if [ -n "$pick" ]; then
+        msg="$msg Run '$pick clear' as your last call and end your turn."
+    else
+        msg="$msg End your turn."
+    fi
+    jq -nc --arg ctx "$msg" \
+        '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $ctx}}'
+}
 # block_emit TOTAL: print the hard-tier instruction as UserPromptSubmit JSON.
 # Used by the threshold arm path and by the compaction-boundary re-send (which
 # has no live TOTAL and passes the armed marker's stored one). Writes no state.
 block_emit() {
-    local ktok=$(($1 / 1000)) instruction="" live=""
+    local ktok=$(($1 / 1000)) instruction="" live="" pick=""
     local cmds=${SYG_CONTEXT_BLOCK_CMDS:-} paths=${SYG_CONTEXT_BLOCK_PATHS:-}
     read -r -d '' instruction <<EOF || true
 CONTEXT BLOCK: this session is over the hard context limit (~${ktok}k tokens).
 Your next tool calls are blocked except the handoff write itself and read-only
 tools. Write your session handoff now: update your handoff notes (via your
 configured handoff command or a file write to a SYG_CONTEXT_BLOCK_PATHS path).
-After one handoff write, the block lifts for the rest of the session.
 EOF
+    # The closing sentence: today one handoff write frees the session; with the
+    # opt-in stop state it ends the session's work instead.
+    if block_stop_on; then
+        pick=$(block_pick_cmd) || pick=""
+        if [ -n "$pick" ]; then
+            instruction="$instruction
+After the handoff write, run '$pick clear' and end your turn."
+        else
+            instruction="$instruction
+After the handoff write, end your turn: this session needs a fresh start."
+        fi
+    else
+        instruction="$instruction
+After one handoff write, the block lifts for the rest of the session."
+    fi
     # One machine-configured line naming the live clears, each list rendered
     # with its entries joined by ", " — never the raw config syntax; a half
     # with an empty list is omitted.
-    [ -z "${paths//:/}" ] || live="handoff file paths: $(block_join "$paths")"
-    [ -z "${cmds//:/}" ] || live="${live:+$live; }handoff commands: $(block_join "$cmds")"
+    live=$(block_lists_line "$cmds" "$paths")
     [ -z "$live" ] || instruction="$instruction
 Machine config: $live"
     jq -nc --arg ctx "$instruction" \
         '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $ctx}}'
 }
+# A stopped session hears about it on every prompt, ahead of the soft cooldown
+# (which would otherwise swallow the instruction).
+if block_stopped; then
+    block_stop_emit
+    exit 0
+fi
 if [ -f "$STAMP" ] && [ -z "$(find "$STAMP" -mmin +"$COOLDOWN_MIN" 2>/dev/null)" ]; then
     block_armed_uncleared || exit 0
 fi
@@ -195,7 +252,7 @@ LAST_EVENT=$(tail -c 4000000 "$TRANSCRIPT" 2>/dev/null \
     | jq -R -r 'fromjson?
              | if (.type? == "system" and .subtype? == "compact_boundary") then "C"
                elif (.type? == "assistant" and (.message.usage? != null))
-                 then "A \((.message.usage.input_tokens // 0) + (.message.usage.cache_read_input_tokens // 0) + (.message.usage.cache_creation_input_tokens // 0)) \(.message.model // "" | tostring)"
+                 then "A \((.message.usage.input_tokens // 0) + (.message.usage.cache_read_input_tokens // 0) + (.message.usage.cache_creation_input_tokens // 0)) \(.message.usage.output_tokens // 0) \(.message.model // "" | tostring)"
                else empty end' 2>/dev/null \
     | tail -1)
 
@@ -223,15 +280,24 @@ case "$LAST_EVENT" in
     *) exit 0 ;;
 esac
 TOTAL=${REST%% *}
-MODEL=${REST#"$TOTAL"}
+REST=${REST#"$TOTAL"}
+REST=${REST# }
+OUTPUT_TOKENS=${REST%% *}
+MODEL=${REST#"$OUTPUT_TOKENS"}
 MODEL=${MODEL# }
 
 case "$TOTAL" in
     '' | *[!0-9]*) exit 0 ;;
 esac
+case "$OUTPUT_TOKENS" in
+    '' | *[!0-9]*) exit 0 ;;
+esac
+# The hard tier counts the last turn's output too (the context the NEXT request
+# carries); the soft tier keeps the input-only TOTAL and its wording.
+HARD_TOTAL=$((TOTAL + OUTPUT_TOKENS))
 
 # --- Hard context tier --------------------------------------------------------
-# Replaces the soft banner (never stacks with it): the FIRST arm needs TOTAL at
+# Replaces the soft banner (never stacks with it): the FIRST arm needs HARD_TOTAL (output counted) at
 # or above SYG_CONTEXT_BLOCK; after that, an armed-uncleared session re-emits
 # the mandatory instruction on EVERY prompt, even below the threshold — a
 # post-compaction total drop must not leave the gate blocking with only its
@@ -244,7 +310,7 @@ if [ -n "$BLOCK_THRESHOLD" ]; then
     if [ -f "$BLOCK_DONE" ] && [ "$BLOCK_DONE" -nt "$BLOCK_ARMED" ] 2>/dev/null; then
         BLOCK_CLEARED=1
     fi
-    if [ "$BLOCK_CLEARED" = 0 ] && { [ "$TOTAL" -ge "$BLOCK_THRESHOLD" ] || [ -f "$BLOCK_ARMED" ]; }; then
+    if [ "$BLOCK_CLEARED" = 0 ] && { [ "$HARD_TOTAL" -ge "$BLOCK_THRESHOLD" ] || [ -f "$BLOCK_ARMED" ]; }; then
         if ! block_lists_usable; then
             # Fail-open: with both clear lists empty a session could brick
             # with no legal clear, so the tier does not arm — one note (once
@@ -258,8 +324,8 @@ if [ -n "$BLOCK_THRESHOLD" ]; then
             # (Re)write the armed marker — content is diagnostics, the gate
             # decides on existence and mtimes; the rewrite refreshes TOTAL and
             # makes a stale done marker older than this re-arm.
-            printf '%s %s\n' "$TOTAL" "$(date +%s)" >"$BLOCK_ARMED" 2>/dev/null || true
-            block_emit "$TOTAL"
+            printf '%s %s\n' "$HARD_TOTAL" "$(date +%s)" >"$BLOCK_ARMED" 2>/dev/null || true
+            block_emit "$HARD_TOTAL"
             exit 0
         fi
     fi

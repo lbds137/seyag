@@ -21,6 +21,7 @@ GATE="$REPO/plugins/seyag/hooks/context-block-gate.sh"
 # The defaults are pinned below; an ambient override must not skew them.
 unset SYG_CONTEXT_THRESHOLD SYG_CONTEXT_THRESHOLD_FABLE SYG_CONTEXT_COOLDOWN_MIN
 unset SYG_CONTEXT_BLOCK SYG_CONTEXT_BLOCK_CMDS SYG_CONTEXT_BLOCK_PATHS SYG_STATE_DIR
+unset SYG_CONTEXT_BLOCK_STOP SYG_PICK_CMD
 unset CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
 
 command -v jq >/dev/null 2>&1 || {
@@ -176,8 +177,10 @@ esac
     fail=1
 }
 case "$(cat "$(armed_file arm)" 2>/dev/null)" in
-    # assistant_line sums input 1 + cache 300000 = 300001.
-    '300001 '*) echo "ok: armed marker content starts with the total" ;;
+    # assistant_line sums input 1 + cache 300000 + output 100 = 300101: the
+    # hard total counts the last turn's output (deliberate change from 300001,
+    # the input-only total the soft tier still uses).
+    '300101 '*) echo "ok: armed marker content starts with the total" ;;
     *) echo "FAIL: armed marker content is not 'TOTAL epoch'"; fail=1 ;;
 esac
 [ -e "$(done_file arm)" ] && echo "FAIL: arm created a done marker" && fail=1
@@ -397,5 +400,94 @@ assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST"
     echo "FAIL: SYG_ROLE_HEADLESS=0 did not create the armed marker"
     fail=1
 }
+
+# ---- Case 11: opt-in stop state (SYG_CONTEXT_BLOCK_STOP=1) -------------------
+# A stopped session is armed with the done marker newer (stamped out of band
+# with `touch -d`: a natural touch can tie the armed marker's mtime) and the
+# done epoch as its content — the release rule reads that epoch.
+iso_at() { # $1 = epoch offset from now (seconds) → compact_boundary-style timestamp
+    date -u -d "@$(($(date +%s) + $1))" +%Y-%m-%dT%H:%M:%S.536Z
+}
+compact_at() { # $1 = epoch offset → a compact_boundary line carrying a timestamp
+    jq -nc --arg ts "$(iso_at "$1")" '{type: "system", subtype: "compact_boundary", timestamp: $ts}'
+}
+stop_setup() { # $1 = session suffix
+    SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+        run_reminder "$1" "$T3"
+    [ -f "$(armed_file "$1")" ] || { echo "FAIL: stop setup did not arm $1"; fail=1; }
+    printf '%s\n' "$(date +%s)" >"$(done_file "$1")"
+    touch -d 'now + 1 hour' "$(done_file "$1")"
+}
+STOP_PICK_TXT="CONTEXT BLOCK: the handoff is written and this session is stopped for a fresh start. Only read-only tools pass."
+stop_setup stop1
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder stop1 "$T3"
+assert_eq "$(context_of)" "$STOP_PICK_TXT Run 'session-pick clear' as your last call and end your turn." \
+    "STOP on + stopped: the stop instruction names the pick"
+# Even with a fresh soft cooldown stamp (the soft early-exit must not swallow it).
+touch "$(stamp_file stop1)"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder stop1 "$T3"
+assert_eq "$(context_of)" "$STOP_PICK_TXT Run 'session-pick clear' as your last call and end your turn." \
+    "STOP on + stopped: a fresh soft cooldown stamp does not swallow the stop instruction"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder stop1 "$T3"
+assert_eq "$(context_of)" "$STOP_PICK_TXT End your turn." \
+    "STOP on + stopped, no SYG_PICK_CMD: the stop instruction without the pick"
+# Controls: STOP off → the stopped session falls through to today's soft
+# behaviour (cooldown-stamped, 300k under soft → silent), no stop text.
+SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder stop1 "$T3"
+assert_silent_stdout "control: STOP off + done newer than armed: no stop instruction"
+
+# Release: a compact_boundary newer than the done epoch → no stop text; an older
+# one → still stopped. (The reminder never removes markers; the gate owns that.)
+stop_setup stop2
+TNEW="$TMPDIR_PROBE/stop-new.jsonl"
+{ user_line; assistant_line 300000; compact_at 120; } >"$TNEW"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder stop2 "$TNEW"
+assert_silent_stdout "STOP on + stopped + compact_boundary newer than the done epoch: no stop text"
+[ -f "$(armed_file stop2)" ] && echo "ok: the reminder left the armed marker alone on release" || {
+    echo "FAIL: the reminder removed the armed marker"
+    fail=1
+}
+TOLD="$TMPDIR_PROBE/stop-old.jsonl"
+{ user_line; assistant_line 300000; compact_at -3600; } >"$TOLD"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder stop2 "$TOLD"
+assert_eq "$(context_of)" "$STOP_PICK_TXT Run 'session-pick clear' as your last call and end your turn." \
+    "STOP on + stopped + compact_boundary older than the done epoch: still stopped"
+
+# block_emit with STOP on carries the pick sentence in place of "the block lifts".
+expected_stop_instruction() { # $1 = ktok, $2 = pick ("" none)
+    local head tail
+    head=$(expected_instruction "$1" "$PATHS_LIST" "$CMDS_LIST")
+    # Drop the fixed last sentence (line 5) and keep the machine-config line.
+    local l1 l2 l3 l4 l6
+    l1=$(printf '%s\n' "$head" | sed -n 1p)
+    l2=$(printf '%s\n' "$head" | sed -n 2p)
+    l3=$(printf '%s\n' "$head" | sed -n 3p)
+    l4=$(printf '%s\n' "$head" | sed -n 4p)
+    l6=$(printf '%s\n' "$head" | sed -n 6p)
+    if [ -n "$2" ]; then
+        tail="After the handoff write, run '$2 clear' and end your turn."
+    else
+        tail="After the handoff write, end your turn: this session needs a fresh start."
+    fi
+    printf '%s\n%s\n%s\n%s\n%s\n%s' "$l1" "$l2" "$l3" "$l4" "$tail" "$l6"
+}
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder stoparm1 "$T"
+assert_eq "$(context_of)" "$(expected_stop_instruction 300 session-pick)" \
+    "STOP on: the arm instruction ends with the pick sentence"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder stoparm2 "$T"
+assert_eq "$(context_of)" "$(expected_stop_instruction 300 "")" \
+    "STOP on, no SYG_PICK_CMD: the arm instruction ends with the fresh-start sentence"
+SYG_CONTEXT_BLOCK_STOP=0 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder stoparm3 "$T"
+assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST")" \
+    "STOP off (0) with a pick command: the arm instruction is byte-identical to today's"
 
 exit $fail

@@ -20,7 +20,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 GATE="$SCRIPT_DIR/context-block-gate.sh"
 
 # The defaults are pinned below; an ambient override must not skew them.
-unset SYG_CONTEXT_BLOCK SYG_CONTEXT_BLOCK_CMDS SYG_CONTEXT_BLOCK_PATHS SYG_STATE_DIR
+unset SYG_CONTEXT_BLOCK SYG_CONTEXT_BLOCK_CMDS SYG_CONTEXT_BLOCK_PATHS SYG_STATE_DIR SYG_CONTEXT_BLOCK_STOP SYG_PICK_CMD CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
 
 command -v jq >/dev/null 2>&1 || {
     echo "FATAL: jq is required — the hook parses its stdin payload with it" >&2
@@ -70,6 +70,17 @@ disarm() { # $1 = session suffix
 # Run the gate. $1 = session suffix ("" omits session_id), $2 = tool_name,
 # $3 = tool_input JSON. The tier knob and one clear list default ON for these
 # calls (the gate fails open without either); a caller prefix overrides.
+# RG_TRANSCRIPT / RG_TUID, when non-empty, add transcript_path / tool_use_id to
+# the payload (the self-arm reads them); the caller resets them after its row.
+# The effective lists, stop knob and pick command are remembered in LAST_* so
+# block_text renders the line the gate must have printed for THIS call (a
+# caller's env prefix on run_gate is gone by the time the assert runs).
+RG_TRANSCRIPT=""
+RG_TUID=""
+LAST_PATHS=""
+LAST_CMDS=""
+LAST_STOP=""
+LAST_PICK=""
 run_gate() {
     local session="$SESSION_PREFIX-$1" json
     if [ -z "$1" ]; then
@@ -77,17 +88,54 @@ run_gate() {
             '{hook_event_name: "PreToolUse", tool_name: $t, tool_input: $in}')
     else
         json=$(jq -nc --arg s "$session" --arg t "$2" --argjson in "$3" \
-            '{hook_event_name: "PreToolUse", session_id: $s, tool_name: $t, tool_input: $in}')
+            --arg tp "$RG_TRANSCRIPT" --arg tu "$RG_TUID" \
+            '{hook_event_name: "PreToolUse", session_id: $s, tool_name: $t, tool_input: $in}
+             + (if $tp != "" then {transcript_path: $tp} else {} end)
+             + (if $tu != "" then {tool_use_id: $tu} else {} end)')
     fi
+    LAST_PATHS="${SYG_CONTEXT_BLOCK_PATHS:-*/handoff-notes/*}"
+    LAST_CMDS="${SYG_CONTEXT_BLOCK_CMDS:-}"
+    LAST_STOP="${SYG_CONTEXT_BLOCK_STOP:-}"
+    LAST_PICK="${SYG_PICK_CMD:-}"
     OUT=$(printf '%s' "$json" | SYG_CONTEXT_BLOCK="${SYG_CONTEXT_BLOCK:-250000}" \
-        SYG_CONTEXT_BLOCK_PATHS="${SYG_CONTEXT_BLOCK_PATHS:-*/handoff-notes/*}" \
+        SYG_CONTEXT_BLOCK_PATHS="$LAST_PATHS" \
         "$GATE" 2>"$TMPDIR_PROBE/err")
     RC=$?
     ERR=$(cat "$TMPDIR_PROBE/err")
 }
 
+# The armed (pre-handoff) stderr line, rendered from the last run's own list
+# values. DELIBERATE MESSAGE CHANGE: its first sentence is byte-identical to the
+# old pin, but it now continues with ". Handoff file paths: …; handoff
+# commands: …" (a half with an empty list omitted) and, with the stop state on,
+# the pick sentence (names SYG_PICK_CMD when set, else the fresh-start one).
 block_text() { # $1 = tool_name → the pinned stderr line
-    printf 'context-block-gate: blocked %s until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it)' "$1"
+    local t live=""
+    t=$(printf 'context-block-gate: blocked %s until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it)' "$1")
+    [ -z "$LAST_PATHS" ] || live="Handoff file paths: ${LAST_PATHS//:/, }"
+    if [ -n "$LAST_CMDS" ]; then
+        if [ -n "$live" ]; then live="$live; handoff commands: ${LAST_CMDS//:/, }"; else live="Handoff commands: ${LAST_CMDS//:/, }"; fi
+    fi
+    [ -z "$live" ] || t="$t. $live"
+    if [ "$LAST_STOP" = 1 ]; then
+        if [ -n "$LAST_PICK" ]; then
+            t="$t. After the handoff, run '$LAST_PICK clear' and end your turn"
+        else
+            t="$t. After the handoff, end your turn: this session needs a fresh start"
+        fi
+    fi
+    printf '%s' "$t"
+}
+
+# The stop-state stderr line (handoff written, SYG_CONTEXT_BLOCK_STOP on).
+stop_text() { # $1 = tool_name
+    local t
+    t=$(printf "context-block-gate: blocked %s: the handoff is written and this session is stopped for a fresh start (SYG_CONTEXT_BLOCK_STOP)." "$1")
+    if [ -n "$LAST_PICK" ]; then
+        printf "%s Run '%s clear' and end your turn" "$t" "$LAST_PICK"
+    else
+        printf '%s End your turn' "$t"
+    fi
 }
 
 assert_allow() { # $1 = label
@@ -106,6 +154,18 @@ assert_blocked() { # $1 = label, $2 = tool_name for the pinned text
     if [ "$RC" != 2 ] || [ "$ERR" != "$want" ]; then
         echo "FAIL [exit=$RC want=2 | stderr match=$([ "$ERR" = "$want" ] && echo yes || echo no)]: $1"
         [ -n "$ERR" ] && printf '     stderr: %s\n' "$ERR"
+        fail=1
+    else
+        echo "ok: $1"
+    fi
+}
+
+assert_stop_blocked() { # $1 = label, $2 = tool_name for the pinned stop text
+    local want
+    want=$(stop_text "$2")
+    if [ "$RC" != 2 ] || [ "$ERR" != "$want" ]; then
+        echo "FAIL [exit=$RC want=2 | stderr match=$([ "$ERR" = "$want" ] && echo yes || echo no)]: $1"
+        [ -n "$ERR" ] && printf '     stderr: %s\n     want:   %s\n' "$ERR" "$want"
         fail=1
     else
         echo "ok: $1"
@@ -328,6 +388,251 @@ ERR=$(cat "$TMPDIR_PROBE/err")
 assert_allow "unparseable payload: fail open"
 run_gate fo2 Bash '{}'
 assert_allow "Bash payload without a command: fail open"
+
+# ---- Case 12: the gate arms itself from the transcript (PreToolUse) -----------
+# Fixture transcripts live in TMPDIR_PROBE; each row uses a fresh, unarmed
+# session suffix (no markers) and a payload carrying transcript_path (+ a
+# tool_use_id where the row needs one). The default threshold is 250000.
+asst() { # $1 input, $2 cache_read, $3 output, [$4 tool_use_id] → one assistant row
+    jq -nc --argjson i "$1" --argjson r "$2" --argjson o "$3" --arg id "${4:-}" \
+        '{type: "assistant", message: {model: "claude-opus-5-5",
+          content: (if $id == "" then [{type: "text", text: "x"}] else [{type: "tool_use", id: $id, name: "Bash", input: {}}] end),
+          usage: {input_tokens: $i, cache_read_input_tokens: $r, cache_creation_input_tokens: 0, output_tokens: $o}}}'
+}
+user_row() { jq -nc '{type: "user", message: {content: "hello"}}'; }
+compact_row() { # $1 = epoch offset from now → compact_boundary with a real-shaped timestamp
+    jq -nc --arg ts "$(date -u -d "@$(($(date +%s) + $1))" +%Y-%m-%dT%H:%M:%S.536Z)" \
+        '{type: "system", subtype: "compact_boundary", timestamp: $ts}'
+}
+mk_transcript() { # $1 = name, stdin = rows → echoes the path
+    local t="$TMPDIR_PROBE/tr-$1.jsonl"
+    cat >"$t"
+    printf '%s' "$t"
+}
+assert_armed_marker() { # $1 = label, $2 = session suffix, $3 = expected total
+    case "$(cat "$(armed_file "$2")" 2>/dev/null)" in
+        "$3 "*) echo "ok: $1 (armed marker carries total $3)" ;;
+        *) echo "FAIL: $1 — armed marker missing or wrong: '$(cat "$(armed_file "$2")" 2>/dev/null)' want '$3 …'"; fail=1 ;;
+    esac
+}
+assert_no_armed() { # $1 = label, $2 = session suffix
+    if [ -e "$(armed_file "$2")" ]; then
+        echo "FAIL: $1 armed anyway"
+        fail=1
+    else
+        echo "ok: $1 wrote no armed marker"
+    fi
+}
+
+# Row 1: not armed, total over the threshold → rm blocked, marker written.
+T12=$({ user_row; asst 1 259000 1000; } | mk_transcript over)
+RG_TRANSCRIPT="$T12" run_gate arm1 Bash "$RMJSON"
+assert_blocked "self-arm: unarmed session over the threshold: rm blocked with the armed text" "Bash"
+assert_armed_marker "self-arm over threshold" arm1 260001
+
+# Row 2: input+cache is under the threshold, output pushes it over → arms.
+T12B=$({ user_row; asst 1 245000 10000; } | mk_transcript outcount)
+RG_TRANSCRIPT="$T12B" run_gate arm2 Bash "$RMJSON"
+assert_blocked "self-arm: input+cache 245001 + output 10000 crosses 250000 (output counted)" "Bash"
+assert_armed_marker "self-arm output counted" arm2 255001
+
+# Row 3: far below the threshold − 40000 → allow, no marker, no poll wait.
+T12C=$({ user_row; asst 1 100000 500; } | mk_transcript low)
+t0=$(date +%s%N)
+RG_TRANSCRIPT="$T12C" RG_TUID="toolu_probe3" run_gate arm3 Bash "$RMJSON"
+ms=$((($(date +%s%N) - t0) / 1000000))
+assert_allow "self-arm: total far below the threshold: rm passes"
+assert_no_armed "self-arm far below" arm3
+[ "$ms" -lt 1000 ] && echo "ok: far-below call paid no poll wait (${ms} ms)" || {
+    echo "FAIL: far-below call took ${ms} ms (a poll must not run there)"
+    fail=1
+}
+
+# Row 4: the stale total sits inside the 40000 margin, the current turn's row
+# (carrying the payload's tool_use_id, over the threshold) lands on disk 0.3 s
+# after the hook starts → the poll finds it and arms. Without the poll this
+# arms one request late.
+T12D=$({ user_row; asst 1 230000 500; } | mk_transcript poll)
+{ sleep 0.3; asst 1 254000 1000 toolu_probe4 >>"$T12D"; } &
+BGPID=$!
+RG_TRANSCRIPT="$T12D" RG_TUID="toolu_probe4" run_gate arm4 Bash "$RMJSON"
+wait "$BGPID"
+assert_blocked "self-arm: stale total in the margin, current row lands mid-poll and is over → armed" "Bash"
+assert_armed_marker "self-arm poll" arm4 255001
+
+# Row 5 (the ONE timeout row, ~3 s): stale total in the margin, the tool_use_id
+# never appears → allow after the poll gives up, no marker.
+T12E=$({ user_row; asst 1 230000 500; } | mk_transcript timeout)
+RG_TRANSCRIPT="$T12E" RG_TUID="toolu_probe5_never" run_gate arm5 Bash "$RMJSON"
+assert_allow "self-arm: stale total in the margin, tool_use_id never appears: allowed after the poll"
+assert_no_armed "poll timeout" arm5
+
+# Row 6: a trailing compact_boundary mutes the arm (the last usage is the
+# discarded context's).
+T12F=$({ user_row; asst 1 299000 1000; compact_row -10; } | mk_transcript compacted)
+RG_TRANSCRIPT="$T12F" run_gate arm6 Bash "$RMJSON"
+assert_allow "self-arm: trailing compact_boundary, no later assistant row: no arm"
+assert_no_armed "trailing compaction" arm6
+
+# Row 7: headless runs never arm; SYG_ROLE_HEADLESS=0 is the control.
+SYG_ROLE_HEADLESS=1 RG_TRANSCRIPT="$T12" run_gate hl1 Bash "$RMJSON"
+assert_allow "headless (SYG_ROLE_HEADLESS=1) over the threshold: allowed"
+assert_no_armed "SYG_ROLE_HEADLESS=1" hl1
+CLAUDE_CODE_ENTRYPOINT=sdk-cli RG_TRANSCRIPT="$T12" run_gate hl2 Bash "$RMJSON"
+assert_allow "headless (CLAUDE_CODE_ENTRYPOINT=sdk-cli) over the threshold: allowed"
+assert_no_armed "CLAUDE_CODE_ENTRYPOINT=sdk-cli" hl2
+SYG_ROLE_HEADLESS=0 RG_TRANSCRIPT="$T12" run_gate hl3 Bash "$RMJSON"
+assert_blocked "control: SYG_ROLE_HEADLESS=0 arms and blocks" "Bash"
+
+# Row 8: tier off (SYG_CONTEXT_BLOCK unset) over the threshold → allowed, no marker.
+json=$(jq -nc --arg s "$SESSION_PREFIX-off1" --arg tp "$T12" \
+    '{session_id: $s, tool_name: "Bash", tool_input: {command: "rm -rf /tmp/x"}, transcript_path: $tp}')
+OUT=$(printf '%s' "$json" | env -u SYG_CONTEXT_BLOCK SYG_CONTEXT_BLOCK_PATHS='*/handoff-notes/*' "$GATE" 2>"$TMPDIR_PROBE/err")
+RC=$?
+ERR=$(cat "$TMPDIR_PROBE/err")
+assert_allow "tier off over the threshold: allowed"
+assert_no_armed "tier off" off1
+
+# Row 9: arming on a reader call — the reader passes AND the marker lands.
+RG_TRANSCRIPT="$T12" run_gate arm9 Read '{"file_path": "/tmp/probe-fixture/x"}'
+assert_allow "self-arm on a Read call: the reader passes"
+assert_armed_marker "arm on a reader call" arm9 260001
+
+# Row 10: arming on the handoff write itself — allowed, done marker written.
+RG_TRANSCRIPT="$T12" run_gate arm10 Write '{"file_path": "/tmp/probe-fixture/handoff-notes/role.md"}'
+assert_allow "self-arm on a handoff-path Write: allowed"
+[ -f "$(done_file arm10)" ] && echo "ok: the arming handoff write also wrote the done marker" || {
+    echo "FAIL: arming handoff write left no done marker"
+    fail=1
+}
+assert_armed_marker "arm on a handoff write" arm10 260001
+
+# Row 11: a payload with tool_use_id but NO transcript_path must not shift
+# fields. The id is set to the path of an over-threshold transcript: a shifted
+# parse would hand it to the arm check as the transcript and arm. Correct
+# parsing leaves the transcript empty → no arm.
+json=$(jq -nc --arg s "$SESSION_PREFIX-shift1" --arg tu "$T12" \
+    '{session_id: $s, tool_name: "Bash", tool_input: {command: "rm -rf /tmp/x"}, tool_use_id: $tu}')
+# shellcheck disable=SC2034 # as in Case 11: the exit code is the assertion
+OUT=$(printf '%s' "$json" | SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS='*/handoff-notes/*' "$GATE" 2>"$TMPDIR_PROBE/err")
+RC=$?
+ERR=$(cat "$TMPDIR_PROBE/err")
+assert_allow "payload without transcript_path but with tool_use_id: fields not shifted"
+assert_no_armed "shifted-field payload" shift1
+
+# ---- Case 13: opt-in stop state (SYG_CONTEXT_BLOCK_STOP=1) --------------------
+# A stopped session: armed, done newer (stamped out of band — see Case 9) with
+# the done epoch as its content, which the release rule reads.
+stop_state() { # $1 = session suffix
+    arm "$1"
+    printf '%s\n' "$(date +%s)" >"$(done_file "$1")"
+    touch -d 'now + 1 hour' "$(done_file "$1")"
+}
+HOFILE='{"file_path": "/tmp/probe-fixture/handoff-notes/role.md"}'
+
+# Row 12: stopped, with a pick command.
+stop_state st1
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Edit '{"file_path": "/tmp/probe-fixture/other/x.md"}'
+assert_stop_blocked "STOP on, stopped: a non-handoff Edit is blocked with the stop text" "Edit"
+D1=$(stat -c '%Y.%y' "$(done_file st1)")
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Write "$HOFILE"
+assert_allow "STOP on, stopped: a second handoff-path Write passes"
+[ "$(stat -c '%Y.%y' "$(done_file st1)")" = "$D1" ] && echo "ok: the further handoff write left the done marker alone" || {
+    echo "FAIL: the further handoff write rewrote the done marker"
+    fail=1
+}
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick clear"}'
+assert_allow "STOP on, stopped: '<pick> clear' passes"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick clear  "}'
+assert_allow "STOP on, stopped: '<pick> clear' with trailing spaces passes"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick clear; rm x"}'
+assert_stop_blocked "STOP on, stopped: '<pick> clear; rm x' is blocked (exact match, not a prefix)" "Bash"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick clearx"}'
+assert_stop_blocked "STOP on, stopped: '<pick> clearx' is blocked" "Bash"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick compact"}'
+assert_stop_blocked "STOP on, stopped: '<pick> compact' is blocked" "Bash"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick keep"}'
+assert_stop_blocked "STOP on, stopped: '<pick> keep' is blocked" "Bash"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Read '{"file_path": "/tmp/probe-fixture/x"}'
+assert_allow "STOP on, stopped: Read passes"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "ls -la"}'
+assert_allow "STOP on, stopped: an allowlisted Bash reader passes"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "cat /tmp/a | head -1"}'
+assert_stop_blocked "STOP on, stopped: the compound-shape refusal still applies" "Bash"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "rm -rf /tmp/probe-fixture"}'
+assert_stop_blocked "STOP on, stopped: rm is blocked" "Bash"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK_PATHS='/tmp/probe-fixture/handoff-notes/*' \
+    run_gate st1 Edit '{"file_path": "/tmp/probe-fixture/handoff-notes/../../elsewhere/x.md"}'
+assert_stop_blocked "STOP on, stopped: the /../ refusal still applies" "Edit"
+# SYG_PICK_CMD must be a non-empty single line to pass a literal "clear" prefix.
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD=$'session-pick\nrm -rf x' run_gate st1 Bash $'{"command": "session-pick\\nrm -rf x clear"}'
+LAST_PICK="" # the gate treats a multi-line pick as absent, so the text carries none
+assert_stop_blocked "STOP on, stopped: a multi-line SYG_PICK_CMD grants nothing (text has no pick)" "Bash"
+
+# Row 13: stopped, no SYG_PICK_CMD → the stop text without the pick sentence.
+stop_state st2
+SYG_CONTEXT_BLOCK_STOP=1 run_gate st2 Bash "$RMJSON"
+assert_stop_blocked "STOP on, stopped, no SYG_PICK_CMD: stop text ends 'End your turn'" "Bash"
+case "$ERR" in
+    *"Run '"*) echo "FAIL: pick sentence present without SYG_PICK_CMD"; fail=1 ;;
+    *) echo "ok: no pick sentence without SYG_PICK_CMD" ;;
+esac
+
+# Row 14: release on compaction. A compact_boundary newer than the done epoch
+# ends the stop (both markers removed); an older one leaves it in force.
+stop_state st3
+T13N=$({ user_row; asst 1 100000 100; compact_row 120; } | mk_transcript relnew)
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' RG_TRANSCRIPT="$T13N" run_gate st3 Bash "$RMJSON"
+assert_allow "STOP on, stopped, compact_boundary newer than the done epoch: released"
+if [ ! -e "$(armed_file st3)" ] && [ ! -e "$(done_file st3)" ]; then
+    echo "ok: release removed both markers"
+else
+    echo "FAIL: release left a marker behind"
+    fail=1
+fi
+stop_state st4
+T13O=$({ user_row; asst 1 100000 100; compact_row -3600; } | mk_transcript relold)
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' RG_TRANSCRIPT="$T13O" run_gate st4 Bash "$RMJSON"
+assert_stop_blocked "STOP on, stopped, compact_boundary older than the done epoch: still blocked" "Bash"
+[ -f "$(armed_file st4)" ] && [ -f "$(done_file st4)" ] && echo "ok: an older boundary leaves both markers" || {
+    echo "FAIL: an older boundary removed a marker"
+    fail=1
+}
+stop_state st5
+printf 'not-a-number\n' >"$(done_file st5)"
+touch -d 'now + 1 hour' "$(done_file st5)"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' RG_TRANSCRIPT="$T13N" run_gate st5 Bash "$RMJSON"
+assert_stop_blocked "STOP on, stopped, non-numeric done epoch: not released" "Bash"
+
+# Row 15: STOP off (unset) — control for row 12: after the handoff write the
+# session runs free (today's contract).
+stop_state st6
+run_gate st6 Bash "$RMJSON"
+assert_allow "STOP unset: after the handoff write the session runs free (control)"
+SYG_CONTEXT_BLOCK_STOP=0 run_gate st6 Bash "$RMJSON"
+assert_allow "STOP=0: after the handoff write the session runs free (only 1 turns the stop on)"
+
+# Row 16: the armed text names the pick with STOP on, and carries no pick
+# sentence with STOP off. Literal pins beside the block_text-rendered ones.
+arm armtxt
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate armtxt Bash "$RMJSON"
+want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Handoff file paths: */handoff-notes/*. After the handoff, run 'session-pick clear' and end your turn"
+[ "$RC" = 2 ] && [ "$ERR" = "$want" ] && echo "ok: armed text with STOP on names the pick command" || {
+    echo "FAIL: armed STOP-on text: '$ERR'"
+    fail=1
+}
+SYG_CONTEXT_BLOCK_STOP=1 run_gate armtxt Bash "$RMJSON"
+assert_blocked "armed text with STOP on and no SYG_PICK_CMD ends with the fresh-start sentence" "Bash"
+case "$ERR" in
+    *"this session needs a fresh start") echo "ok: fresh-start sentence present" ;;
+    *) echo "FAIL: fresh-start sentence missing: $ERR"; fail=1 ;;
+esac
+SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK_CMDS='handoff-write --set' run_gate armtxt Bash "$RMJSON"
+want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Handoff file paths: */handoff-notes/*; handoff commands: handoff-write --set"
+[ "$RC" = 2 ] && [ "$ERR" = "$want" ] && echo "ok: armed text with STOP off carries the lists and no pick sentence" || {
+    echo "FAIL: armed STOP-off text: '$ERR'"
+    fail=1
+}
 
 # The Case-1 fixture is armed now (reused); leave the trap to clean up.
 exit $fail

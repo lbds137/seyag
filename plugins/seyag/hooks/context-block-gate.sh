@@ -4,26 +4,47 @@
 # The soft context-size reminder demonstrably does not self-execute at long
 # context (the reminder's own header says why it exists), so a session that
 # crosses the hard tier (SYG_CONTEXT_BLOCK) gets a mandatory handoff instead
-# of a nag: context-size-reminder.sh (UserPromptSubmit) arms this gate by
-# writing a state marker, and while armed-and-uncleared every tool call that
-# is not the handoff write itself — and not an unambiguous reader — is blocked
-# here until ONE handoff write lands: a Bash command starting with a
-# SYG_CONTEXT_BLOCK_CMDS prefix, or a Write/Edit/NotebookEdit whose file_path
-# matches a SYG_CONTEXT_BLOCK_PATHS glob. That write creates the done marker
-# (context-block-done-<session>, newer than the armed marker) and the session
-# runs free for the rest of its length. The arm side lives in
-# context-size-reminder.sh; this hook only enforces what it armed.
+# of a nag. Two things arm this gate (write the armed marker): the reminder,
+# context-size-reminder.sh (UserPromptSubmit), and this hook itself on
+# PreToolUse — an autonomous session running one long unit gets no user prompt,
+# so without the self-arm it would run into Claude Code's auto-compact. The
+# hard total counts the last turn's input, cache AND output tokens: the context
+# the NEXT request carries includes that turn's output (a 25k-output thinking
+# turn moved a real session from 188.4k to 214.6k). While armed-and-uncleared
+# every tool call that is not the handoff write itself — and not an
+# unambiguous reader — is blocked here until ONE handoff write lands: a Bash
+# command starting with a SYG_CONTEXT_BLOCK_CMDS prefix, or a
+# Write/Edit/NotebookEdit whose file_path matches a SYG_CONTEXT_BLOCK_PATHS
+# glob. That write creates the done marker (context-block-done-<session>, newer
+# than the armed marker) and the session runs free for the rest of its length.
 #
-# Hot path: this runs on every tool call of every session on the machine, and
-# two early exits keep it cheap. Tier off (SYG_CONTEXT_BLOCK unset or
-# non-numeric, or both clear lists empty) exits before any fork — the whole
-# gate is one bash process, which is also the never-opted-in case. Tier on but
-# nobody armed: one builtin glob over the state dir, no jq, no forks. Note the
-# glob matches done and note markers too (same context-block-* prefix), so the
-# jq path stays live until session-start prunes the family even after every
-# session cleared; that documented steady state is the price of the prefix.
+# Opt-in stop state (SYG_CONTEXT_BLOCK_STOP=1): the handoff write no longer
+# frees the session; it is stopped for a fresh start. While stopped only
+# readers, a further handoff write and "$SYG_PICK_CMD clear" pass, and every
+# block names the pick. A compact_boundary in the transcript tail newer than
+# the done marker's epoch releases the stop (both markers removed, the next
+# call arms afresh from the post-compaction usage): a backstop auto-compact
+# must never leave a session read-only forever.
 #
-# Bash policy while armed is deliberately conservative (the friction window
+# Self-arm: with the tier on and no armed marker, the hook scans the transcript
+# tail for the last assistant usage. A compact_boundary after it mutes the arm
+# (that usage describes the context just discarded). Claude Code buffers its
+# transcript writes, so when PreToolUse fires the current turn's assistant row
+# is usually not on disk yet (it appeared 0.47-0.73 s after the hook started);
+# a stale total within ARM_POLL_MARGIN under the threshold therefore polls
+# briefly for the row carrying this call's tool_use_id, so the arm is not one
+# request late. Ordinary calls far below the threshold pay no wait.
+#
+# Headless runs (CLAUDE_CODE_ENTRYPOINT=sdk-* or SYG_ROLE_HEADLESS=1) exit 0:
+# nobody is there to write a handoff.
+#
+# Hot path: this runs on every tool call of every session on the machine.
+# Tier off (SYG_CONTEXT_BLOCK unset or non-numeric, or both clear lists empty)
+# exits before any fork — the whole gate is one bash process, which is also
+# the never-opted-in case. Tier on costs one jq on the payload plus one
+# transcript-tail scan per tool call; only sessions that opt in pay it.
+#
+# Bash policy while armed (or stopped) is deliberately conservative (the friction window
 # ends at the first handoff write; there is no shell parser here):
 # - Read, Grep and Glob pass.
 # - A Bash command passes only as a SINGLE command whose first word is cat,
@@ -68,6 +89,14 @@ set -uo pipefail
 # this stays fork-free on the every-tool-call path.
 IFS= read -r -d '' INPUT || true
 
+# Headless: no human to act on a handoff. The same test as
+# context-size-reminder.sh and _syg_is_headless in lib/components.sh, kept
+# inline so the hot path sources nothing; change all three together.
+# Builtins only; the drain above already ran.
+if [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == sdk-* ]] || [ "${SYG_ROLE_HEADLESS:-}" = 1 ]; then
+    exit 0
+fi
+
 # Tier-off fails open BEFORE any marker work: an operator unsetting
 # SYG_CONTEXT_BLOCK — or emptying both clear lists, the same condition the
 # reminder refuses to arm under — must release an armed session at once; the
@@ -86,24 +115,110 @@ fi
 # $UID instead of $(id -u) keeps even the armed path fork-free here.
 STATE_DIR="${SYG_STATE_DIR:-/tmp/claude-$UID}"
 
-# O(1) absent path: with nullglob off, an unmatched glob stays literal and the
-# -e test fails, so a machine where no session ever armed costs one builtin
-# and nothing else. A done marker alone never exists without an armed one.
-set -- "$STATE_DIR"/context-block-*
-[ -e "$1" ] || exit 0
-
 command -v jq >/dev/null 2>&1 || exit 0
 
-# One jq for both fields (was two jq forks plus a tr): the session id is
-# folded to the safe set inside jq — it reaches a filesystem path, so anything
-# outside it becomes `_` (same fold as context-size-reminder.sh) — and the
-# tool name needs no folding.
-ROW=$(jq -r '[(.session_id // "" | gsub("[^A-Za-z0-9._-]"; "_")), (.tool_name // "")] | @tsv' <<<"$INPUT" 2>/dev/null) || ROW=""
-IFS=$'\t' read -r SAFE_SESSION TOOL <<<"$ROW"
-[ -n "$SAFE_SESSION" ] && [ -n "$TOOL" ] || exit 0
+# Tier is on: only now is the shared helper file sourced (tier-off stays
+# source-free). A file that cannot be sourced fails open.
+HOOK_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 0
+# shellcheck source=lib/context-block.sh
+[ -r "$HOOK_DIR/lib/context-block.sh" ] && source "$HOOK_DIR/lib/context-block.sh" 2>/dev/null \
+    && declare -F block_join >/dev/null || exit 0
+
+# Arm-poll tunables, in one place. Claude Code buffers its transcript writes, so
+# when PreToolUse fires the current turn's assistant row is usually NOT on disk
+# yet (driver probe: it appeared 0.47-0.73 s after the hook started, n=4);
+# without the poll the arm is one request late. The poll runs only when the
+# stale total is within ARM_POLL_MARGIN tokens under the threshold, so
+# ordinary calls pay no wait: at most ARM_POLL_TRIES sleeps of ARM_POLL_SLEEP.
+ARM_POLL_MARGIN=40000
+ARM_POLL_TRIES=30
+ARM_POLL_SLEEP=0.1
+
+# One jq for all fields (was two jq forks plus a tr): the session id is folded
+# to the safe set inside jq — it reaches a filesystem path, so anything outside
+# it becomes `_` (same fold as context-size-reminder.sh) — and the tool name
+# needs no folding. `read` with IFS=tab collapses consecutive tabs, so an empty
+# field would shift every later one: each field is emitted as `-` when empty
+# and mapped back below (a session id or tool name of `-` reads as absent).
+ROW=$(jq -r 'def s: if . == "" then "-" else . end;
+    [(.session_id // "" | gsub("[^A-Za-z0-9._-]"; "_") | s),
+     (.tool_name // "" | s),
+     (.transcript_path // "" | tostring | s),
+     (.tool_use_id // "" | tostring | s)] | @tsv' <<<"$INPUT" 2>/dev/null) || ROW=""
+IFS=$'\t' read -r SAFE_SESSION TOOL TRANSCRIPT TOOL_USE_ID <<<"$ROW"
+[ "$TRANSCRIPT" != - ] || TRANSCRIPT=""
+[ "$TOOL_USE_ID" != - ] || TOOL_USE_ID=""
+[ -n "$SAFE_SESSION" ] && [ "$SAFE_SESSION" != - ] && [ -n "$TOOL" ] && [ "$TOOL" != - ] || exit 0
 
 ARMED="$STATE_DIR/context-block-$SAFE_SESSION"
 DONE="$STATE_DIR/context-block-done-$SAFE_SESSION"
+
+# scan_transcript: ONE line describing the transcript tail, or nothing. Events
+# are collected in file order: `C` for a compact_boundary, `A <Y|N> <total>` for
+# an assistant row with usage (total = input + cache read + cache creation +
+# OUTPUT tokens; Y when one of the row's content blocks carries this call's
+# tool_use_id). The line is the last `A Y` event if any exists, else the last
+# event of either kind. `inputs | fromjson?` drops malformed and cut lines (the
+# mid-line cut at the start of a >4MB tail, a partial last line mid-write).
+scan_transcript() {
+    tail -c 4000000 "$TRANSCRIPT" 2>/dev/null \
+        | jq -R -n -r --arg tu "$TOOL_USE_ID" '
+            [inputs | fromjson? | objects
+             | if (.type == "system" and .subtype == "compact_boundary") then {k: "C"}
+               elif (.type == "assistant" and ((.message.usage? // null) != null)) then
+                 {k: "A",
+                  y: ($tu != "" and ((.message.content? // []) | if type == "array"
+                        then any(.[]; type == "object" and .id == $tu) else false end)),
+                  t: ((.message.usage.input_tokens // 0) + (.message.usage.cache_read_input_tokens // 0)
+                      + (.message.usage.cache_creation_input_tokens // 0) + (.message.usage.output_tokens // 0))}
+               else empty end]
+            | ((map(select(.k == "A" and .y)) | last) // last)
+            | if . == null then empty
+              elif .k == "C" then "C"
+              else "A \(if .y then "Y" else "N" end) \(.t)" end' 2>/dev/null
+}
+
+# arm_check: 0 when this session is over SYG_CONTEXT_BLOCK and the armed marker
+# was just written; 1 (no arm) for anything else, every failure included.
+arm_check() {
+    local res total i
+    [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] && [ -r "$TRANSCRIPT" ] && [ -s "$TRANSCRIPT" ] || return 1
+    res=$(scan_transcript) || res=""
+    # A trailing compaction (or no usable event) mutes the arm: the last usage
+    # describes the context that was just discarded.
+    case "$res" in 'A '*) ;; *) return 1 ;; esac
+    total=${res##* }
+    case "$total" in '' | *[!0-9]*) return 1 ;; esac
+    if [ "${res:2:1}" = N ] && [ -n "$TOOL_USE_ID" ] \
+        && [ "$total" -ge $((10#$BLOCK_THRESHOLD - ARM_POLL_MARGIN)) ] && [ "$total" -lt "$BLOCK_THRESHOLD" ]; then
+        for ((i = 0; i < ARM_POLL_TRIES; i++)); do
+            sleep "$ARM_POLL_SLEEP"
+            if tail -c 4000000 "$TRANSCRIPT" 2>/dev/null | grep -F -- "\"$TOOL_USE_ID\"" >/dev/null; then
+                res=$(scan_transcript) || res=""
+                case "$res" in 'A '*) total=${res##* } ;; *) return 1 ;; esac
+                break
+            fi
+        done
+    fi
+    case "$total" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$total" -ge "$BLOCK_THRESHOLD" ] || return 1
+    # Same state-dir hardening as the reminder's arm path: mode set atomically,
+    # a symlinked or foreign directory is never trusted.
+    # shellcheck disable=SC2174 # only the leaf holds state; parents take the default mode
+    mkdir -p -m 700 "$STATE_DIR" 2>/dev/null || return 1
+    [ ! -L "$STATE_DIR" ] || return 1
+    [ -O "$STATE_DIR" ] || return 1
+    chmod 700 "$STATE_DIR" 2>/dev/null || true
+    printf '%s %s\n' "$total" "$(date +%s)" >"$ARMED" 2>/dev/null || return 1
+    return 0
+}
+
+# Not armed: look at the transcript. If it does not arm, nothing to enforce; if
+# it arms, fall through to the normal enforcement for THIS SAME call (a reader
+# still passes, a handoff write still clears, everything else blocks).
+if [ ! -f "$ARMED" ]; then
+    arm_check || exit 0
+fi
 
 [ -f "$ARMED" ] || exit 0
 # The state dir path is predictable on a shared /tmp; trust markers only
@@ -112,18 +227,57 @@ DONE="$STATE_DIR/context-block-done-$SAFE_SESSION"
 [ ! -L "$STATE_DIR" ] || exit 0
 [ -O "$STATE_DIR" ] || exit 0
 [ ! -L "$DONE" ] || exit 0
+
+STOPPED=0
 if [ -f "$DONE" ] && [ "$DONE" -nt "$ARMED" ]; then
-    exit 0
+    # Done: today a handoff write frees the session for the rest of its length.
+    block_stop_on || exit 0
+    # Stop state. A compact_boundary newer than the done marker's epoch ends
+    # it (a backstop auto-compact must never leave a session read-only
+    # forever): both markers go, and the next call arms afresh from the
+    # post-compaction usage. A non-numeric epoch counts as not released.
+    read -r DONE_EPOCH _ <"$DONE" 2>/dev/null || DONE_EPOCH=""
+    if block_compact_after "$DONE_EPOCH" "$TRANSCRIPT"; then
+        rm -f "$ARMED" "$DONE"
+        exit 0
+    fi
+    STOPPED=1
 fi
 
+# block: exit 2 with the armed text (pre-handoff) or the stop text (stopped).
 block() {
-    echo "context-block-gate: blocked $TOOL until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it)" >&2
+    local pick="" msg lists
+    pick=$(block_pick_cmd) || pick=""
+    if [ "$STOPPED" = 1 ]; then
+        msg="context-block-gate: blocked $TOOL: the handoff is written and this session is stopped for a fresh start (SYG_CONTEXT_BLOCK_STOP)."
+        if [ -n "$pick" ]; then
+            msg="$msg Run '$pick clear' and end your turn"
+        else
+            msg="$msg End your turn"
+        fi
+    else
+        msg="context-block-gate: blocked $TOOL until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it)"
+        lists=$(block_lists_line "$BLOCK_CMDS" "$BLOCK_PATHS")
+        [ -z "$lists" ] || msg="$msg. ${lists^}"
+        if block_stop_on; then
+            if [ -n "$pick" ]; then
+                msg="$msg. After the handoff, run '$pick clear' and end your turn"
+            else
+                msg="$msg. After the handoff, end your turn: this session needs a fresh start"
+            fi
+        fi
+    fi
+    echo "$msg" >&2
     exit 2
 }
 
-# One handoff write lifts the block for the rest of the session.
+# One handoff write lifts the block for the rest of the session — unless the
+# stop state is on and already stopped, where a further handoff write passes
+# without rewriting the done marker.
 clear_and_allow() {
-    printf '%s\n' "$(date +%s)" >"$DONE" 2>/dev/null || true
+    if [ "$STOPPED" != 1 ]; then
+        printf '%s\n' "$(date +%s)" >"$DONE" 2>/dev/null || true
+    fi
     exit 0
 }
 
@@ -173,6 +327,76 @@ branch_read_only() {
     [ "$bad" = 0 ]
 }
 
+# bash_reader_policy: the Bash reader allowlist, shared by the armed and the
+# stopped state (block() renders whichever text applies). Exits 0 for an
+# unambiguous reader, blocks everything else. Reads CMD.
+bash_reader_policy() {
+    # Compound shapes first, before any allowlist: one of these characters
+    # anywhere in the string (quotes included — there is no parser) means
+    # the command is not a single verb.
+    case "$CMD" in
+        *'|'* | *'&'* | *';'* | *'>'* | *'<'* | *'$('* | *'`'* | *'
+'*) block ;;
+    esac
+    read -r W1 W2 REST <<<"$CMD"
+    case "$W1" in
+        cat | ls | pwd | date | wc | head | tail | grep)
+            exit 0
+            ;;
+        rg)
+            # rg's --pre* flags run a pre-processor command; the reader
+            # is only a reader without them. W2 joins the scan: the
+            # first flag lands there, not in REST.
+            read -r -a RGWORDS <<<"$W2 $REST"
+            for W in "${RGWORDS[@]+"${RGWORDS[@]}"}"; do
+                case "$W" in
+                    --pre*) block ;;
+                esac
+            done
+            exit 0
+            ;;
+        find)
+            # find is a reader except for its acting flags — the same
+            # "arguments must not change the verb" rule as git below.
+            # `read -a` splits without pathname expansion, so a `*`
+            # word stays a literal word (an unquoted for-split would
+            # glob it against the cwd).
+            read -r -a FWORDS <<<"$CMD"
+            for W in "${FWORDS[@]+"${FWORDS[@]}"}"; do
+                case "$W" in
+                    -delete | -exec | -execdir | -ok | -okdir | -fls | -fprint | -fprint0 | -fprintf) block ;;
+                esac
+            done
+            exit 0
+            ;;
+        git)
+            case "$W2" in
+                status | log | diff | show)
+                    # --output* turns the reader into a writer.
+                    read -r -a GWORDS <<<"$REST"
+                    for W in "${GWORDS[@]+"${GWORDS[@]}"}"; do
+                        case "$W" in
+                            --output*) block ;;
+                        esac
+                    done
+                    exit 0
+                    ;;
+                # Read-only forms of a writing verb: bare or listing
+                # flags only (BRANCH_LIST_FLAGS above).
+                branch)
+                    branch_read_only "$REST" && exit 0
+                    block
+                    ;;
+            esac
+            case "$W2 ${REST%% *}" in
+                'stash list' | 'worktree list') exit 0 ;;
+            esac
+            block
+            ;;
+    esac
+    block
+}
+
 case "$TOOL" in
     Read | Grep | Glob)
         exit 0
@@ -196,70 +420,16 @@ case "$TOOL" in
         if match_cmds "$CMD"; then
             clear_and_allow
         fi
-        # Compound shapes first, before any allowlist: one of these characters
-        # anywhere in the string (quotes included — there is no parser) means
-        # the command is not a single verb.
-        case "$CMD" in
-            *'|'* | *'&'* | *';'* | *'>'* | *'<'* | *'$('* | *'`'* | *'
-'*) block ;;
-        esac
-        read -r W1 W2 REST <<<"$CMD"
-        case "$W1" in
-            cat | ls | pwd | date | wc | head | tail | grep)
-                exit 0
-                ;;
-            rg)
-                # rg's --pre* flags run a pre-processor command; the reader
-                # is only a reader without them. W2 joins the scan: the
-                # first flag lands there, not in REST.
-                read -r -a RGWORDS <<<"$W2 $REST"
-                for W in "${RGWORDS[@]+"${RGWORDS[@]}"}"; do
-                    case "$W" in
-                        --pre*) block ;;
-                    esac
-                done
-                exit 0
-                ;;
-            find)
-                # find is a reader except for its acting flags — the same
-                # "arguments must not change the verb" rule as git below.
-                # `read -a` splits without pathname expansion, so a `*`
-                # word stays a literal word (an unquoted for-split would
-                # glob it against the cwd).
-                read -r -a FWORDS <<<"$CMD"
-                for W in "${FWORDS[@]+"${FWORDS[@]}"}"; do
-                    case "$W" in
-                        -delete | -exec | -execdir | -ok | -okdir | -fls | -fprint | -fprint0 | -fprintf) block ;;
-                    esac
-                done
-                exit 0
-                ;;
-            git)
-                case "$W2" in
-                    status | log | diff | show)
-                        # --output* turns the reader into a writer.
-                        read -r -a GWORDS <<<"$REST"
-                        for W in "${GWORDS[@]+"${GWORDS[@]}"}"; do
-                            case "$W" in
-                                --output*) block ;;
-                            esac
-                        done
-                        exit 0
-                        ;;
-                    # Read-only forms of a writing verb: bare or listing
-                    # flags only (BRANCH_LIST_FLAGS above).
-                    branch)
-                        branch_read_only "$REST" && exit 0
-                        block
-                        ;;
-                esac
-                case "$W2 ${REST%% *}" in
-                    'stash list' | 'worktree list') exit 0 ;;
-                esac
-                block
-                ;;
-        esac
-        block
+        # Stopped: the one pick that fits a fresh start is "<pick> clear",
+        # matched EXACTLY (trailing whitespace only): the pick command takes
+        # no further arguments, so a prefix match would pass
+        # "<pick> clear; rm x". "compact" and "keep" stay blocked. Only with
+        # a usable single-line SYG_PICK_CMD.
+        if [ "$STOPPED" = 1 ] && PICK=$(block_pick_cmd) \
+            && [ "${CMD%"${CMD##*[![:space:]]}"}" = "$PICK clear" ]; then
+            exit 0
+        fi
+        bash_reader_policy
         ;;
     *)
         block
