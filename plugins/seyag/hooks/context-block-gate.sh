@@ -21,7 +21,10 @@
 # Opt-in stop state (SYG_CONTEXT_BLOCK_STOP=1): the handoff write no longer
 # frees the session; it is stopped for a fresh start. While stopped only
 # readers, a further handoff write and "$SYG_PICK_CMD clear" pass, and every
-# block names the pick. A compact_boundary in the transcript tail newer than
+# block names the pick. A stopped Bash command that starts with
+# "$SYG_PICK_CMD clear" and chains more after it stays blocked, but the gate
+# runs "$SYG_PICK_CMD clear" itself first (a session that keeps chaining the
+# pick would otherwise stay stopped with none recorded). A compact_boundary in the transcript tail newer than
 # the done marker's epoch releases the stop (both markers removed, the next
 # call arms afresh from the post-compaction usage): a backstop auto-compact
 # must never leave a session read-only forever.
@@ -276,8 +279,10 @@ block() {
     pick=$(block_pick_cmd) || pick=""
     if [ "$STOPPED" = 1 ]; then
         msg="context-block-gate: blocked $TOOL: the handoff is written and this session is stopped for a fresh start (SYG_CONTEXT_BLOCK_STOP)."
-        if [ -n "$pick" ]; then
-            msg="$msg Run '$pick clear' and end your turn"
+        if [ "$PICK_RAN" = 1 ]; then
+            msg="$msg The command chained '$pick clear' with more, so the gate ran '$pick clear' itself; end your turn"
+        elif [ -n "$pick" ]; then
+            msg="$msg Run '$pick clear' exactly, as its own command with nothing chained, and end your turn"
         else
             msg="$msg End your turn"
         fi
@@ -287,7 +292,7 @@ block() {
         [ -z "$lists" ] || msg="$msg. ${lists^}"
         if block_stop_on; then
             if [ -n "$pick" ]; then
-                msg="$msg. After the handoff, run '$pick clear' and end your turn"
+                msg="$msg. After the handoff, run '$pick clear' exactly, as its own command with nothing chained, and end your turn"
             else
                 msg="$msg. After the handoff, end your turn: this session needs a fresh start"
             fi
@@ -295,6 +300,27 @@ block() {
     fi
     echo "$msg" >&2
     exit 2
+}
+
+# run_pick_clear: run "$PICK clear" for the stopped near-miss, then block with
+# the text that says so. The pick command is split into words with `read -a`
+# (no eval, no pathname expansion) and gets CLAUDE_CODE_SESSION_ID from the
+# payload, because a hook's environment need not carry the session's id. Its
+# output and exit status are discarded: the hook's own stderr and exit code
+# stay the gate's block, and a pick command that fails changes nothing here.
+# `timeout` bounds it where present; a hung pick must not hang the tool call.
+PICK_RAN=0
+run_pick_clear() {
+    local -a pw
+    read -r -a pw <<<"$PICK"
+    [ "${#pw[@]}" -gt 0 ] || block
+    if command -v timeout >/dev/null 2>&1; then
+        CLAUDE_CODE_SESSION_ID="$SAFE_SESSION" timeout 10 "${pw[@]}" clear </dev/null >/dev/null 2>&1
+    else
+        CLAUDE_CODE_SESSION_ID="$SAFE_SESSION" "${pw[@]}" clear </dev/null >/dev/null 2>&1
+    fi
+    PICK_RAN=1
+    block
 }
 
 # One handoff write lifts the block for the rest of the session — unless the
@@ -454,6 +480,15 @@ case "$TOOL" in
         if [ "$STOPPED" = 1 ] && PICK=$(block_pick_cmd) \
             && [ "${CMD%"${CMD##*[![:space:]]}"}" = "$PICK clear" ]; then
             exit 0
+        fi
+        # Stopped near-miss: "<pick> clear" with something chained after it
+        # ("<pick> clear; echo $?") is still blocked whole, but the pick it
+        # meant is run here first, so a session that keeps chaining is not
+        # left stopped with no pick recorded.
+        if [ "$STOPPED" = 1 ] && [ -n "${PICK:-}" ]; then
+            case "${CMD#"${CMD%%[![:space:]]*}"}" in
+                "$PICK clear"[[:space:]\;\&\|]*) run_pick_clear ;;
+            esac
         fi
         bash_reader_policy
         ;;
