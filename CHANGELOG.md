@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.327 - 2026-12-16
 
 ### Bug Fixes
-- **context-block-gate:** a stopped session whose Bash command chains more after `$SYG_PICK_CMD clear` is still blocked, but the gate now runs `$SYG_PICK_CMD clear` itself, so a session that keeps chaining the pick is no longer left stopped with none recorded; the armed, stopped and reminder texts say to run the pick exactly, with nothing chained (#773)
+- **context-block-gate:** a stopped session whose Bash command chains more after `$SYG_PICK_CMD clear` is still blocked, but the gate now runs `$SYG_PICK_CMD clear` once itself (from the session's cwd), so a session that keeps chaining the pick is no longer left stopped with none recorded; its block reports that run's exit status and still asks for the exact form, and the armed, stopped and reminder texts say to run the pick exactly, with nothing chained. The exact form now passes with leading whitespace too (#773)
 
 ## 0.3.326 - 2026-12-15
 
