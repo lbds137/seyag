@@ -77,6 +77,7 @@ disarm() { # $1 = session suffix
 # caller's env prefix on run_gate is gone by the time the assert runs).
 RG_TRANSCRIPT=""
 RG_TUID=""
+RG_AGENT=""
 LAST_PATHS=""
 LAST_CMDS=""
 LAST_STOP=""
@@ -88,10 +89,11 @@ run_gate() {
             '{hook_event_name: "PreToolUse", tool_name: $t, tool_input: $in}')
     else
         json=$(jq -nc --arg s "$session" --arg t "$2" --argjson in "$3" \
-            --arg tp "$RG_TRANSCRIPT" --arg tu "$RG_TUID" \
+            --arg tp "$RG_TRANSCRIPT" --arg tu "$RG_TUID" --arg ag "$RG_AGENT" \
             '{hook_event_name: "PreToolUse", session_id: $s, tool_name: $t, tool_input: $in}
              + (if $tp != "" then {transcript_path: $tp} else {} end)
-             + (if $tu != "" then {tool_use_id: $tu} else {} end)')
+             + (if $tu != "" then {tool_use_id: $tu} else {} end)
+             + (if $ag != "" then {agent_id: $ag} else {} end)')
     fi
     LAST_PATHS="${SYG_CONTEXT_BLOCK_PATHS:-*/handoff-notes/*}"
     LAST_CMDS="${SYG_CONTEXT_BLOCK_CMDS:-}"
@@ -479,6 +481,22 @@ ms=$((($(date +%s%N) - t0) / 1000000))
 assert_allow "self-arm: in-margin call after a poll miss: allowed"
 [ "$ms" -lt 1000 ] && echo "ok: in-margin call after a poll miss paid no wait (${ms} ms)" || {
     echo "FAIL: in-margin call after a poll miss took ${ms} ms (the poll must be skipped)"
+    fail=1
+}
+# Row 5c: a subagent's call (agent_id set) in the margin: its tool_use_id lives
+# in the subagent's own transcript, so no poll runs and no poll-miss note is
+# written (the parent's own calls keep their poll).
+t0=$(date +%s%N)
+RG_TRANSCRIPT="$T12E" RG_TUID="toolu_probe5c_sub" RG_AGENT="a1b2c3" run_gate arm5c Bash "$RMJSON"
+ms=$((($(date +%s%N) - t0) / 1000000))
+assert_allow "self-arm: subagent call in the margin: allowed"
+[ "$ms" -lt 1000 ] && echo "ok: subagent call in the margin paid no poll wait (${ms} ms)" || {
+    echo "FAIL: subagent call in the margin took ${ms} ms (no poll for agent_id calls)"
+    fail=1
+}
+[ ! -e "$STATE_DIR/context-block-pollmiss-$SESSION_PREFIX-arm5c" ] \
+    && echo "ok: a subagent call writes no poll-miss note" || {
+    echo "FAIL: a subagent call wrote a poll-miss note (it would mute the parent's poll)"
     fail=1
 }
 
