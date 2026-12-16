@@ -185,7 +185,7 @@ block_stop_emit() {
     local pick="" msg="CONTEXT BLOCK: the handoff is written and this session is stopped for a fresh start. Only read-only tools and handoff writes pass."
     pick=$(block_pick_cmd) || pick=""
     if [ -n "$pick" ]; then
-        msg="$msg Run '$pick clear' as your last call and end your turn."
+        msg="$msg Run '$pick clear' exactly, as your last call with nothing chained, and end your turn."
     else
         msg="$msg End your turn."
     fi
@@ -210,7 +210,7 @@ EOF
         pick=$(block_pick_cmd) || pick=""
         if [ -n "$pick" ]; then
             instruction="$instruction
-After the handoff write, run '$pick clear' and end your turn."
+After the handoff write, run '$pick clear' exactly, as its own command with nothing chained, and end your turn."
         else
             instruction="$instruction
 After the handoff write, end your turn: this session needs a fresh start."

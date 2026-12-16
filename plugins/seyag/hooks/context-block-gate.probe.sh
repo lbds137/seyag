@@ -37,6 +37,16 @@ mkdir -m 700 "$STATE_DIR"
 export SYG_STATE_DIR="$STATE_DIR"
 SESSION_PREFIX="probe-cbg-$$"
 
+# The pick command the stop rows name resolves to this stub, first on PATH: the
+# gate runs "<pick> clear" itself on a stopped near-miss, and a probe must
+# never record a real pick. The stub logs its argv and the session id it got.
+PICK_LOG="$TMPDIR_PROBE/pick.log"
+mkdir "$TMPDIR_PROBE/bin"
+printf '#!/bin/sh\nprintf "%%s %%s\\n" "$*" "${CLAUDE_CODE_SESSION_ID:-}" >>"%s"\necho noise\necho noise >&2\nexit 7\n' "$PICK_LOG" >"$TMPDIR_PROBE/bin/session-pick"
+chmod +x "$TMPDIR_PROBE/bin/session-pick"
+export PATH="$TMPDIR_PROBE/bin:$PATH"
+pick_calls() { [ -f "$PICK_LOG" ] && wc -l <"$PICK_LOG" || echo 0; }
+
 cleanup() {
     rm -rf "$TMPDIR_PROBE"
     rm -f "$STATE_DIR/context-block-$SESSION_PREFIX"-* 2>/dev/null
@@ -121,7 +131,7 @@ block_text() { # $1 = tool_name → the pinned stderr line
     [ -z "$live" ] || t="$t. $live"
     if [ "$LAST_STOP" = 1 ]; then
         if [ -n "$LAST_PICK" ]; then
-            t="$t. After the handoff, run '$LAST_PICK clear' and end your turn"
+            t="$t. After the handoff, run '$LAST_PICK clear' exactly, as its own command with nothing chained, and end your turn"
         else
             t="$t. After the handoff, end your turn: this session needs a fresh start"
         fi
@@ -130,11 +140,13 @@ block_text() { # $1 = tool_name → the pinned stderr line
 }
 
 # The stop-state stderr line (handoff written, SYG_CONTEXT_BLOCK_STOP on).
-stop_text() { # $1 = tool_name
+stop_text() { # $1 = tool_name; STOP_RAN=1 renders the gate-ran-the-pick text
     local t
     t=$(printf "context-block-gate: blocked %s: the handoff is written and this session is stopped for a fresh start (SYG_CONTEXT_BLOCK_STOP)." "$1")
-    if [ -n "$LAST_PICK" ]; then
-        printf "%s Run '%s clear' and end your turn" "$t" "$LAST_PICK"
+    if [ "${STOP_RAN:-0}" = 1 ]; then
+        printf "%s The command chained '%s clear' with more, so the gate ran '%s clear' itself; end your turn" "$t" "$LAST_PICK" "$LAST_PICK"
+    elif [ -n "$LAST_PICK" ]; then
+        printf "%s Run '%s clear' exactly, as its own command with nothing chained, and end your turn" "$t" "$LAST_PICK"
     else
         printf '%s End your turn' "$t"
     fi
@@ -582,14 +594,38 @@ SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"comman
 assert_allow "STOP on, stopped: '<pick> clear' passes"
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick clear  "}'
 assert_allow "STOP on, stopped: '<pick> clear' with trailing spaces passes"
+[ "$(pick_calls)" = 0 ] && echo "ok: the exact '<pick> clear' pass leaves the run to the session (gate ran nothing)" || {
+    echo "FAIL: the gate ran the pick on an exact-form pass"
+    fail=1
+}
+# Stopped near-miss: '<pick> clear' chained with more stays blocked whole, but
+# the gate runs '<pick> clear' itself, once, with the payload's session id; the
+# stub's stdout, stderr and exit 7 do not leak into the gate's block.
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick clear; rm x"}'
-assert_stop_blocked "STOP on, stopped: '<pick> clear; rm x' is blocked (exact match, not a prefix)" "Bash"
-SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick clearx"}'
-assert_stop_blocked "STOP on, stopped: '<pick> clearx' is blocked" "Bash"
-SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick compact"}'
-assert_stop_blocked "STOP on, stopped: '<pick> compact' is blocked" "Bash"
-SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick keep"}'
-assert_stop_blocked "STOP on, stopped: '<pick> keep' is blocked" "Bash"
+STOP_RAN=1 assert_stop_blocked "STOP on, stopped: '<pick> clear; rm x' is blocked (exact match, not a prefix), with the ran-it text" "Bash"
+if [ "$(pick_calls)" = 1 ] && [ "$(cat "$PICK_LOG")" = "clear $SESSION_PREFIX-st1" ]; then
+    echo "ok: the near-miss ran '<pick> clear' once with the payload's session id"
+else
+    echo "FAIL: near-miss pick run: log=[$(cat "$PICK_LOG" 2>/dev/null)] want=[clear $SESSION_PREFIX-st1]"
+    fail=1
+fi
+for NM in 'session-pick clear; echo \"exit: $?\"' 'session-pick clear && echo done' '  session-pick clear | cat' $'session-pick clear\\necho x'; do
+    SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash "{\"command\": \"$NM\"}"
+    STOP_RAN=1 assert_stop_blocked "STOP on, stopped near-miss [$NM]: blocked with the ran-it text" "Bash"
+done
+[ "$(pick_calls)" = 5 ] && echo "ok: each near-miss ran the pick once (5 runs)" || {
+    echo "FAIL: near-miss runs: $(pick_calls), want 5"
+    fail=1
+}
+# Not a near-miss: these run nothing and keep the plain stop text.
+for NN in 'session-pick clearx' 'session-pick compact' 'session-pick keep' 'session-pick compact; echo x' 'echo session-pick clear; true' 'session-pick clearx; true'; do
+    SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash "{\"command\": \"$NN\"}"
+    assert_stop_blocked "STOP on, stopped: [$NN] is blocked, plain stop text" "Bash"
+done
+[ "$(pick_calls)" = 5 ] && echo "ok: non-near-miss commands ran no pick" || {
+    echo "FAIL: a non-near-miss command ran the pick ($(pick_calls) runs, want 5)"
+    fail=1
+}
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Read '{"file_path": "/tmp/probe-fixture/x"}'
 assert_allow "STOP on, stopped: Read passes"
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "ls -la"}'
@@ -605,6 +641,20 @@ assert_stop_blocked "STOP on, stopped: the /../ refusal still applies" "Edit"
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD=$'session-pick\nrm -rf x' run_gate st1 Bash $'{"command": "session-pick\\nrm -rf x clear"}'
 LAST_PICK="" # the gate treats a multi-line pick as absent, so the text carries none
 assert_stop_blocked "STOP on, stopped: a multi-line SYG_PICK_CMD grants nothing (text has no pick)" "Bash"
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD=$'session-pick\nrm -rf x' run_gate st1 Bash $'{"command": "session-pick\\nrm -rf x clear; true"}'
+LAST_PICK=""
+assert_stop_blocked "STOP on, stopped: a multi-line SYG_PICK_CMD near-miss is blocked, plain text" "Bash"
+# Armed but not yet stopped (no handoff written): a near-miss runs no pick.
+arm st5
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate st5 Bash '{"command": "session-pick clear; true"}'
+assert_blocked "STOP on, armed before the handoff: '<pick> clear; true' is blocked with the armed text" "Bash"
+# Stopped markers but the stop knob off: the session is free, nothing runs.
+SYG_PICK_CMD='session-pick' run_gate st1 Bash '{"command": "session-pick clear; true"}'
+assert_allow "STOP off with stopped markers: the session is free"
+[ "$(pick_calls)" = 5 ] && echo "ok: multi-line pick, armed-only and STOP-off near-misses ran no pick" || {
+    echo "FAIL: a non-stopped or multi-line near-miss ran the pick ($(pick_calls) runs, want 5)"
+    fail=1
+}
 
 # Row 13: stopped, no SYG_PICK_CMD → the stop text without the pick sentence.
 stop_state st2
@@ -653,7 +703,7 @@ assert_allow "STOP=0: after the handoff write the session runs free (only 1 turn
 # sentence with STOP off. Literal pins beside the block_text-rendered ones.
 arm armtxt
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate armtxt Bash "$RMJSON"
-want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Handoff file paths: */handoff-notes/*. After the handoff, run 'session-pick clear' and end your turn"
+want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Handoff file paths: */handoff-notes/*. After the handoff, run 'session-pick clear' exactly, as its own command with nothing chained, and end your turn"
 [ "$RC" = 2 ] && [ "$ERR" = "$want" ] && echo "ok: armed text with STOP on names the pick command" || {
     echo "FAIL: armed STOP-on text: '$ERR'"
     fail=1

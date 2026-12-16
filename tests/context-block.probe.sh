@@ -422,13 +422,13 @@ STOP_PICK_TXT="CONTEXT BLOCK: the handoff is written and this session is stopped
 stop_setup stop1
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
     run_reminder stop1 "$T3"
-assert_eq "$(context_of)" "$STOP_PICK_TXT Run 'session-pick clear' as your last call and end your turn." \
+assert_eq "$(context_of)" "$STOP_PICK_TXT Run 'session-pick clear' exactly, as your last call with nothing chained, and end your turn." \
     "STOP on + stopped: the stop instruction names the pick"
 # Even with a fresh soft cooldown stamp (the soft early-exit must not swallow it).
 touch "$(stamp_file stop1)"
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
     run_reminder stop1 "$T3"
-assert_eq "$(context_of)" "$STOP_PICK_TXT Run 'session-pick clear' as your last call and end your turn." \
+assert_eq "$(context_of)" "$STOP_PICK_TXT Run 'session-pick clear' exactly, as your last call with nothing chained, and end your turn." \
     "STOP on + stopped: a fresh soft cooldown stamp does not swallow the stop instruction"
 SYG_CONTEXT_BLOCK_STOP=1 SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
     run_reminder stop1 "$T3"
@@ -456,7 +456,7 @@ TOLD="$TMPDIR_PROBE/stop-old.jsonl"
 { user_line; assistant_line 300000; compact_at -3600; } >"$TOLD"
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
     run_reminder stop2 "$TOLD"
-assert_eq "$(context_of)" "$STOP_PICK_TXT Run 'session-pick clear' as your last call and end your turn." \
+assert_eq "$(context_of)" "$STOP_PICK_TXT Run 'session-pick clear' exactly, as your last call with nothing chained, and end your turn." \
     "STOP on + stopped + compact_boundary older than the done epoch: still stopped"
 
 # block_emit with STOP on carries the pick sentence in place of "the block lifts".
@@ -471,7 +471,7 @@ expected_stop_instruction() { # $1 = ktok, $2 = pick ("" none)
     l4=$(printf '%s\n' "$head" | sed -n 4p)
     l6=$(printf '%s\n' "$head" | sed -n 6p)
     if [ -n "$2" ]; then
-        tail="After the handoff write, run '$2 clear' and end your turn."
+        tail="After the handoff write, run '$2 clear' exactly, as its own command with nothing chained, and end your turn."
     else
         tail="After the handoff write, end your turn: this session needs a fresh start."
     fi
