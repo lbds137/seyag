@@ -9,19 +9,46 @@ An eval is a measurement bought to settle a decision, and it is only worth its c
 
 ## Before running (pre-registration)
 
-Write the design down — in the result doc's own skeleton — and freeze it. Results are appended under it later and never edited into it.
+Write the design down — in the result doc's own skeleton, filled in from the design template below — and freeze it: the design is committed before the first run of any scored arm; a design written after the runs but before grading is not pre-registration. One fresh-context review of the design runs before the freeze, and its findings are folded in before the design commits. Results are appended under it later and never edited into it.
 
 1. **Question and decision.** What is being measured, and which line changes or doesn't because of it: a posture file's lane assignment, a skill's default tier, a hook's fate. An eval with no decision attached is curiosity, and is priced as such.
 2. **Shape.** Pick one; do not force comparison machinery onto the others:
-   - **Comparison** — which X for role Y. Arms run the SAME spec, from the same base, each in its own worktree; the sample's unit class and size are named (and the verdict is scoped to that shape); a failing arm gets exactly one feedback round, verbatim output, no other help.
+   - **Comparison** — which X for role Y. Arms run the SAME spec, from the same base, each in its own worktree; the sample follows the Sample section below (and the verdict is scoped to that shape); a failing arm gets exactly one feedback round, verbatim output, no other help.
    - **Measurement** — is X good enough. A baseline or threshold, a case set or corpus, and a sizing pass before any fan-out (count first, then divide).
    - **Lift (observational)** — did X change behavior. Mined from logs, no arms dispatched; the counterfactual is named or the claim is stated as a bound; the measuring script gets a positive control.
    - **Boundary suite** — does X follow its instructions as written. The case set is designed with the owner BEFORE it is written, and both failure directions are scored (false-pass and false-block).
 3. **Arm conditions are part of the result.** Every arm records its harness: interactive vs headless, tools available, sandbox and read scope, wrapper or runner version, effort level, gates reachable or not, driver-capable vs headless-only, and commands the harness offers only to some roles (a first-party-only advisor command is a harness fact). An arm's number measures the model as that harness allows it at that version — never the model alone. A lane restricted to certain roles is a harness property of its arms.
 4. **Harness control arms.** When an arm runs in a restricted harness, add a same-model control arm where one exists (the same model through an unrestricted harness). For a unit class the harness does not bias — a self-contained task with no user in the loop — a headless run of an interactive product should match its interactive twin, which is what makes the pair a clean control. Holding the model fixed isolates the harness penalty, which a cross-family comparison otherwise confounds with model differences. Where billing route is the only difference, add the cheap expected-equal sanity arm.
-5. **Metrics, scoring and the decision rule — fixed before results.** For comparisons: one blind reviewer, fresh context, label order randomized and recorded apart from the brief, ONE review pass per comparison — scores compare only within a pass (reviewer noise between passes is routinely 1–2 points on identical diffs); the pass's own noise band is measured by re-scoring one diff inside it, and a gap smaller than that band decides nothing; severity weights stated; a decision rule that can output "cannot decide", with what would decide it.
+5. **Metrics, scoring and the decision rule — fixed before results.** For comparisons: one blind reviewer, fresh context, label order randomized and recorded apart from the brief, ONE review pass per comparison — scores compare only within a pass (reviewer noise between passes is routinely 1–2 points on identical diffs); the pass's own noise band is measured by re-scoring one diff inside it, and a gap smaller than that band decides nothing; severity weights stated; machine checks run before judges wherever the output can be checked mechanically, and the judge scores only what machines cannot; a decision rule that can output "cannot decide", with what would decide it; the rule compares rates between arms — no arm loses on a single sampled failure unless a single failure would disqualify any arm, the baseline included, and that disqualification, if claimed, is stated in the design; every outcome the rule names is reachable — before the freeze, dry-run it against plausible truths (arms equal, candidate better, candidate worse) and check each outcome can come out; and the bar matches the next step — a cheap reversible trial may screen, stopping only clearly worse candidates, while the strict bar rides the step that adopts.
 6. **Gate-proof mutation (comparisons).** A comparison's design names its gate-proof mutation before any arm runs: one concrete defect in a class the metric or blind reviewer must catch, placed strictly inside one arm's artifact, to be injected after the arms run and before the scored pass is assembled. The class and form are frozen now; the exact site is chosen in the target arm after it lands and before any review output exists. Freeze what a miss means with the decision rule: if the detection run misses the injected defect, the verdict cannot decide on that class — it narrows to what the evidence still supports, and says so; it becomes a full cannot-decide only when the decision depends on that class.
 7. **Cost capture per arm.** Meter deltas, dollars, quota points, wall seconds — before and after readings; shared meters make every delta an upper bound, and the doc says so; aborted tries are counted too. Review and orchestration costs are recorded apart from arm costs, never inside an arm's mean.
+
+## Sample
+
+The sample is built for this decision: name the work the decision covers — the tasks, edits or judgments the winning arm will actually do — and show the sample contains that work. A sample reused from another eval is re-justified against the new decision or replaced. Distinct items come before repeats: repeats of one item measure luck on that item, so results are counted by item as well as by run, and repeats start only once the distinct items are used up. Every arm runs the same number of tries, the baseline included — an arm's rate is read against the baseline's own. Before the first run, the design states the gap that counts as clear, the gap that is too close to call, and what the sample cannot detect: zero failures in n independent tries still allows a true failure rate near 3/n. It also states what voids a run — a harness error, a timeout, a lost artifact — and how voids count against the rule.
+
+## Design template
+
+One line per required field, so a tool can check a design against it; the result doc opens from it, and results append under it:
+
+```markdown
+decision: <the exact line or file that changes or does not>
+shape: comparison | measurement | lift | boundary-suite
+next-step: <what a pass buys: adopt | proceed to a trial | screen only>
+arms: <one line per arm: name, model, route, effort, harness conditions>
+control-arm: <same-model control for any restricted-harness arm, or "none: no restricted harness">
+sample: <unit class; n distinct items; why they contain the decision's work; "reused from <registry entry>: <re-justification>" when reused>
+tries-per-arm: <same number for every arm, the baseline included>
+machine-checks: <checks that run before any judge, or "none: judge-scored">
+metric: <what is scored, how, and the severity weights>
+decision-rule: <the named outcomes and their thresholds, each reachable> | cannot-decide when <condition> | single failure disqualifies <which arms, or none>
+voids: <what voids a run, how voids count, and what they do to the rule>
+detection-floor: <what the sample cannot detect; zero failures in n independent tries still allows a true rate near 3/n>
+gate-proof: <defect class the detection run must catch, injected into one arm after it lands>
+design-review: <fresh-context reviewer, date, before the freeze>
+preregistration: <commit sha and date of the frozen design, before any scored arm ran>
+cost-capture: <meters or budgets read before and after, per arm>
+```
 
 ## Running
 
@@ -37,7 +64,7 @@ For a comparison, the orchestrator — never an arm — assembles one blind-revi
 
 ## Verdict
 
-Apply the frozen rule to the recorded numbers and say which side each number falls on. Failures are quoted verbatim with their causes; inference is marked as inference, including "the gate would plausibly have caught this". "Cannot decide" is a real verdict — it names the blocker (sample too small, gates unrunnable, noise band larger than the gap, the detection gate blind to a class the decision depends on) and the condition that would reopen the question. Score differences inside the pass's measured noise band decide nothing. An arm that lands after the pass ran joins a FRESH pass that re-scores one stable arm as an anchor; it still compares only within that pass. Scores in one result doc are never compared with another's — a question spanning two docs is a new eval with both as arms.
+Apply the frozen rule to the recorded numbers and say which side each number falls on. Replay-only evidence — single steps replayed out of a whole task — marks an arm a candidate at most; adopting needs whole-task runs over the sample. Failures are quoted verbatim with their causes; inference is marked as inference, including "the gate would plausibly have caught this". "Cannot decide" is a real verdict — it names the blocker (sample too small, gates unrunnable, noise band larger than the gap, the detection gate blind to a class the decision depends on) and the condition that would reopen the question. Score differences inside the pass's measured noise band decide nothing. An arm that lands after the pass ran joins a FRESH pass that re-scores one stable arm as an anchor; it still compares only within that pass. Scores in one result doc are never compared with another's — a question spanning two docs is a new eval with both as arms.
 
 ## Result doc
 
