@@ -572,7 +572,7 @@ EOF
 # carries every ambient PATH entry except `timeout`, so run.sh takes its
 # HAVE_TIMEOUT=0 branch — asserted via its stderr note as a positive control.
 scrub_row() { # TAG MODE(bundle|fork)
-  local tag=$1 mode=$2 tree="$TMP/scrub-$1" nobin d f b
+  local tag=$1 mode=$2 tree="$TMP/scrub-$1" nobin d f b dirs
   make_tree "$tree"
   cat > "$tree/hooks/lib/checks/zscrub.py" <<'PYEOF'
 import os
@@ -583,7 +583,8 @@ PYEOF
   manifest "$tree" "$(stub_entries zscrub)"
   nobin="$tree/nobin"
   mkdir -p "$nobin"
-  for d in ${PATH//:/ }; do
+  IFS=: read -ra dirs <<< "$PATH"
+  for d in "${dirs[@]}"; do
     [ -d "$d" ] || continue
     for f in "$d"/*; do
       [ -e "$f" ] || continue

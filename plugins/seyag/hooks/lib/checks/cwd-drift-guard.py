@@ -29,7 +29,9 @@ def _s(value):
     tostring (bool word, jq's number format — integers without decimals; huge
     ints may format differently from jq, a divergence the probe pins at
     verdict-outcome parity only — compact JSON for objects/arrays, separators
-    without spaces, key order preserved)."""
+    without spaces, key order preserved, and jq's one extra escape: U+007F
+    (DEL) as \\u007f, where json.dumps(ensure_ascii=False) emits the raw
+    byte)."""
     if value is None:
         return ""
     if isinstance(value, str):
@@ -40,7 +42,29 @@ def _s(value):
         return str(value)
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(value, separators=(",", ":"),
+                      ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _normalize_surrogates(value):
+    """Normalize lone surrogates to U+FFFD — one per lone surrogate —
+    recursively (dict keys and values, list items): json.loads keeps a lone
+    \\ud800 escape as a lone surrogate in the str, and any later utf-8
+    encode of it raises UnicodeEncodeError — at the hook's output write, a
+    traceback rc 1 instead of a clean verdict (jq exits non-zero on such a
+    payload, so the old one-jq read failed open; this port judges it
+    normally instead). Valid text (a surrogate PAIR is already combined by
+    json.loads) round-trips byte-unchanged."""
+    if isinstance(value, str):
+        if not any("\ud800" <= ch <= "\udfff" for ch in value):
+            return value
+        return "".join("\ufffd" if "\ud800" <= ch <= "\udfff" else ch
+                       for ch in value)
+    if isinstance(value, list):
+        return [_normalize_surrogates(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _normalize_surrogates(item) for key, item in value.items()}
+    return value
 
 
 def _json_fields(payload_text):
@@ -51,11 +75,14 @@ def _json_fields(payload_text):
     raw_agent_id), or None wherever jq exited non-zero — invalid JSON, a
     top-level non-object, or a non-null non-object tool_input — which check()
     fails open on. `// ""` maps null AND false to ""; 0 and "" are truthy and
-    survive."""
+    survive. A lone-surrogate escape is normalized to U+FFFD right after the
+    load (see _normalize_surrogates) — a divergence from the old read, which
+    exited non-zero on such a payload and failed open."""
     try:
         payload = json.loads(payload_text)
     except ValueError:
         return None
+    payload = _normalize_surrogates(payload)
     if not isinstance(payload, dict):
         return None
     tool_input = payload.get("tool_input")
@@ -349,7 +376,7 @@ def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_d
 
 def check(payload_text):
     allow = (0, "", "")
-    if not all(shutil.which(binary) for binary in ("git",)):
+    if not shutil.which("git"):
         return allow
     payload = payload_text
     # Raw-JSON prefilter before any decode: a call that never spells git (in

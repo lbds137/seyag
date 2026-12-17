@@ -858,6 +858,54 @@ else
   fail=1
 fi
 
+# --- ask JSON lone-surrogate payload: the judge embeds the command text in
+# its reason, so a lone \ud800 escape in the command reaches the ask JSON.
+# The module must normalize the lone surrogate to U+FFFD at the json.loads
+# site and still judge — at base the surrogate crashed the utf-8 write
+# inside _run_judge, check() swallowed it as fail-open, and check()
+# returned the silent allow. The row runs check() IN-PROCESS (the same way
+# event-bundle mode runs it), because the fork-mode wrapper's own jq read
+# fails open on an unpaired escape (jq exits non-zero) before check() is
+# reached — a jq-version-dependent fail-open that is the wrapper's
+# documented design, pinned nowhere here. SYG_DISCARD_TEMP_ROOTS_OVERRIDE=
+# keeps the /tmp fixture repo un-excused, as in every hook row above.
+# After the fix: decision ask, the reason carries U+FFFD, and the emitted
+# bytes equal the old jq construction over that reason. Red at base.
+count=$((count + 1))
+lsout=$(env SYG_DISCARD_TEMP_ROOTS_OVERRIDE= python3 -I -B - \
+  "$SCRIPT_DIR/lib/checks/discard-guard.py" "$REPO" <<'PYEOF' 2>&1
+import importlib.util, json, subprocess, sys
+spec = importlib.util.spec_from_file_location("syg_probe_dg_ls", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+payload = ('{"tool_name":"Bash","tool_input":{"command":"git reset --hard a\\ud800b"},'
+           '"cwd":"%s","session_id":"s-lone-surrogate"}' % sys.argv[2])
+rc, out, err = m.check(payload)
+if rc != 0 or not out:
+    print("FAIL|ask JSON lone-surrogate: check returned (%r, %r, %r)" % (rc, out, err))
+    sys.exit(1)
+decision = json.loads(out)["hookSpecificOutput"]["permissionDecision"]
+reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"]
+if decision != "ask" or "\ufffd" not in reason:
+    print("FAIL|ask JSON lone-surrogate: decision=%r reason=%r" % (decision, reason))
+    sys.exit(1)
+old = subprocess.run(
+    ["jq", "-cn", "--arg", "r", reason, "--arg", "d", "ask",
+     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}'],
+    capture_output=True).stdout.rstrip(b"\n")
+if old != out.rstrip("\n").encode("utf-8"):
+    print("FAIL|ask JSON lone-surrogate: emitter bytes diverge from jq: %r vs %r" % (old, out))
+    sys.exit(1)
+print("PASS|ask JSON lone-surrogate: check() asks with U+FFFD in the reason; emitter bytes match jq")
+PYEOF
+) && ls_rc=0 || ls_rc=$?
+if [ "$ls_rc" = 0 ]; then
+  echo "ok   [ask JSON lone-surrogate]: lone-surrogate command still judges: ask, U+FFFD in the reason (emitter bytes match jq)"
+else
+  echo "FAIL [ask JSON lone-surrogate]: $lsout"
+  fail=1
+fi
+
 # --- the fixture repo is untouched: nothing destructive ever ran ---
 count=$((count + 1))
 if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 2 ] \
