@@ -994,7 +994,8 @@ grep -qF 'platform.claude.com $187.50 est' <<< "$out1" && grep -qF 'platform.cla
 # logs each request path to $h/cr/hits.log. Fixture: one closed-day bucket on
 # 2026-10-07 of 929 cents (USD 9.29). An exact balance shows the bare figure: no
 # "est", no as-of day; the api-key lane's default-N renders (48c-48c3) are not
-# exact — the bucket day 10-07 has no ledger row, an unrecorded settle day.
+# exact — the bucket day 10-07 has no ledger row, an unrecorded settle day — and
+# 48c4 pins the lane's N=0 exact render.
 mkdir -p "$h/cr"
 cat > "$h/cr/srv.py" <<'PY'
 import os, sys
@@ -1119,6 +1120,14 @@ out=$(strip <<< "$raw")
 grep -qF 'platform.claude.com $0.00 est · ' <<< "$out" && grep -qF $'\x1b[31m$0.00 est\x1b[0m' <<< "$raw" \
     && ! grep -qE '~|px' <<< "$out" \
     && ok "api-key lane provider-exact zero: red '\$0.00 est', no px" || bad "api-key provider-exact zero: $out"
+# 48c4. API-key lane, keyed, SYG_CREDIT_SETTLE_DAYS=0: the settle check off -> the bare
+# '$189.71 (exp 10-21, 13d)', no est (mirrors fleet 48a's N=0 render; the default-N
+# rows 48c-48c3 above carry the 0.3.329 est semantics).
+raw=$(cr_render px-ok0 2026-10-08T00:00:00Z "$h/credit/grants.json" "${px_key[@]}" SYG_CREDIT_SETTLE_DAYS=0 <<< 1.00)
+out=$(strip <<< "$raw")
+grep -qF 'platform.claude.com $189.71 (exp 10-21, 13d)' <<< "$out" && grep -qF "$anth_label"$' \x1b[32m$189.71\x1b[0m' <<< "$raw" \
+    && ! grep -qE '~|px| est' <<< "$out" \
+    && ok "api-key lane provider-exact (SETTLE_DAYS=0): bare '\$189.71 (exp 10-21, 13d)', no est, no px" || bad "api-key provider-exact N=0: $out"
 # 48d. Provider failure (the mock answers 401): the estimate shapes return. A fresh
 # cache dir, so neither api-credit's live-sum cache nor the balance cache answers.
 fleet_wk 80
