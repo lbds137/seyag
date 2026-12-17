@@ -9,7 +9,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Bug Fixes
 - **hooks:** lone-surrogate normalization in hook I/O and DEL parity in cwd-drift's silent-continuation paths (#777)
-- **coupling:** license the ported broad-walk gdrive coupling in the allowlist and regen config docs (#779)
+- **coupling:** license the ported broad-walk coupling in the allowlist and regen config docs (#779)
 
 ### Improvements
 - **eval:** add a Sample section (sample built for the decision and shown to contain the work it decides; reused samples re-justified or replaced; distinct items before repeats, results counted by item as well as run; equal tries per arm including the baseline; pre-stated clear/too-close gaps; the detection floor — zero failures in n independent tries still allows a true rate near 3/n; run-void rules) and tighten the decision rule (machine checks before judges; rates compared between arms with no single-strike unless a stated single-failure disqualification covers every arm alike; every named outcome reachable, dry-run against plausible truths before the freeze; the bar matched to the next step — a screen may pass not-clearly-worse, adoption carries the strict bar); the freeze is now a commit before the first run of any scored arm, with a fresh-context design review before it; replay-only evidence caps at candidate; an 18-field copyable design template ships for tool checking (TASK-461) (#780)
