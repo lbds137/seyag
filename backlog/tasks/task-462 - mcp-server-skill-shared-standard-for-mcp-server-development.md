@@ -2,9 +2,11 @@
 id: TASK-462
 title: >-
   mcp-server skill: shared standard for MCP server development
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-17T23:16:00Z'
+updated_date: '2026-12-17T23:42:00Z'
 labels:
   - seyag
   - skills
