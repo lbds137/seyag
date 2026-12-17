@@ -550,6 +550,187 @@ else
   echo "skip: bundle earlier block survives hang-fail-closed (no timeout binary, so no outer bundle timeout)"
 fi
 
+# --- cli_wrapper TREE NAME: a wrapper delegating to cli_runner, the way the
+# real cohort wrappers do, so fork-mode fixtures reach the same check() module
+# the bundle runs in-process.
+cli_wrapper() {
+  cat > "$1/hooks/$2.sh" <<EOF
+#!/bin/bash
+DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+exec python3 -I -B "\$DIR/lib/cli_runner.py" checks/$2
+EOF
+}
+
+# --- no-timeout-env scrub rows: an inherited SYG_HOOK_TIMEOUT_SECONDS must not
+# reach any child when no timeout binary exists. The var's documented semantics
+# are "set only when a timeout binary runs the hooks", and
+# lib/event_bundle.py:183 keys timeout_env on the var's mere presence, so a
+# leaked value hands every member a limit nothing enforces (and arms every
+# member deadline). One row per mode: the bundle member and the fork hook (the
+# same check module). Red at base in both modes (bundle: the member saw the
+# armed deadline; fork: the seed leaked straight through). The stripped PATH
+# carries every ambient PATH entry except `timeout`, so run.sh takes its
+# HAVE_TIMEOUT=0 branch — asserted via its stderr note as a positive control.
+scrub_row() { # TAG MODE(bundle|fork)
+  local tag=$1 mode=$2 tree="$TMP/scrub-$1" nobin d f b
+  make_tree "$tree"
+  cat > "$tree/hooks/lib/checks/zscrub.py" <<'PYEOF'
+import os
+def check(t):
+    return (0, "leak=" + os.environ.get("SYG_HOOK_TIMEOUT_SECONDS", "ABSENT"), "")
+PYEOF
+  cli_wrapper "$tree" zscrub
+  manifest "$tree" "$(stub_entries zscrub)"
+  nobin="$tree/nobin"
+  mkdir -p "$nobin"
+  for d in ${PATH//:/ }; do
+    [ -d "$d" ] || continue
+    for f in "$d"/*; do
+      [ -e "$f" ] || continue
+      b=${f##*/}
+      [ "$b" = timeout ] && continue
+      [ -e "$nobin/$b" ] || ln -s "$f" "$nobin/$b" 2>/dev/null
+    done
+  done
+  if [ "$mode" = fork ]; then
+    ev_run "$tree" "$tree/out" "$tree/err" zscrub 'git status --short' "$PROJ" \
+      env SYG_HOOK_TIMEOUT_SECONDS=9999 SYG_EVENT_BUNDLE=0 PATH="$nobin"
+  else
+    ev_run "$tree" "$tree/out" "$tree/err" zscrub 'git status --short' "$PROJ" \
+      env SYG_HOOK_TIMEOUT_SECONDS=9999 PATH="$nobin"
+  fi
+  if grep -q 'no timeout binary on PATH' "$tree/err" \
+    && grep -q 'leak=ABSENT' "$tree/err" \
+    && ! grep -q '9999' "$tree/err" \
+    && ! grep -q 'leak=45' "$tree/err"; then
+    ok "no-timeout-env scrub ($mode)"
+  else
+    bad "no-timeout-env scrub ($mode): member saw $(grep -o 'leak=[A-Za-z0-9]*' "$tree/err" | head -1), timeout-note $(grep -c 'no timeout binary' "$tree/err")"
+  fi
+}
+scrub_row bundle bundle
+scrub_row fork fork
+
+# --- raised-check row: a raised check() drops the buffered output, matching
+# lib/cli_runner.py, which writes nothing itself when check() raises. The
+# equivalence the two modes share is the RESULT: rc 0 and both returned
+# channels empty (bundle JSON). The raw-stream boundary differs by design and
+# is pinned too: fork mode's capture sits OUTSIDE cli_runner, so a member's
+# direct stdout writes still reach run.sh's notes there, while the bundle's
+# capture drops them — the same asymmetry cli_runner has always had (the
+# shipped modules never print). Red at base: the bundle record kept whatever
+# the member printed before raising, and run.sh's bundle leg carried it.
+RA="$TMP/raisedchk"; make_tree "$RA"
+cat > "$RA/hooks/lib/checks/zraise2.py" <<'PYEOF'
+import sys
+def check(t):
+    sys.stdout.write("bad-stdout-line\n")
+    sys.stderr.write("bad-stderr-line\n")
+    raise RuntimeError("fixture: injected check failure")
+PYEOF
+cli_wrapper "$RA" zraise2
+manifest "$RA" "$(stub_entries zraise2)"
+ra_ok=1
+ev_run "$RA" "$RA/out.b" "$RA/err.b" zraise2 'git status --short' "$PROJ" env
+ev_run "$RA" "$RA/out.f" "$RA/err.f" zraise2 'git status --short' "$PROJ" env SYG_EVENT_BUNDLE=0
+[ ! -s "$RA/out.b" ] || ra_ok=0
+[ ! -s "$RA/out.f" ] || ra_ok=0
+grep -q 'bad-stdout-line\|bad-stderr-line' "$RA/err.b" && ra_ok=0
+grep -q 'bad-stdout-line' "$RA/err.f" || ra_ok=0
+printf '%s' 'irrelevant payload text' | python3 -I -B "$RA/hooks/lib/cli_runner.py" checks/zraise2 \
+  >"$RA/cli.out" 2>"$RA/cli.err"; RA_CLI_RC=$?
+[ "$RA_CLI_RC" = 0 ] || ra_ok=0
+printf '%s' 'irrelevant payload text' | python3 -I -B "$RA/hooks/lib/event_bundle.py" zraise2=45 \
+  >"$RA/eb.json" 2>"$RA/eb.err" || ra_ok=0
+[ ! -s "$RA/eb.err" ] || ra_ok=0
+python3 -c 'import json, sys
+d = {"members": [json.loads(ln) for ln in open(sys.argv[1]) if ln.strip()]}
+m = d["members"][0]
+sys.exit(0 if (len(d["members"]) == 1 and m["name"] == "zraise2" and m["rc"] == 0
+               and m["out"] == "" and m["err"] == "") else 1)' "$RA/eb.json" || ra_ok=0
+if [ "$ra_ok" = 1 ]; then
+  ok "raised-check drops buffered output"
+else
+  bad "raised-check drops buffered output: bundle json $(head -c 120 "$RA/eb.json"), bundle err $(head -c 120 "$RA/err.b"), fork err $(head -c 120 "$RA/err.f")"
+fi
+
+# --- member isolation row: the bundle restores os.environ, sys.path and cwd
+# between members (fork mode never shares a process, so it must pass there
+# trivially). Member A records its entry cwd, sets an env var, appends to
+# sys.path and chdirs away; member B reports what it sees. Red at base in
+# bundle mode: A's mutations leaked into B.
+MI="$TMP/memberswap"; make_tree "$MI"
+mkdir -p "$MI/mutdir"
+cat > "$MI/hooks/lib/checks/zmut.py" <<PYEOF
+import os, sys
+def check(t):
+    with open("$MI/entry-cwd", "w") as f:
+        f.write(os.getcwd())
+    os.environ["SYG_TEST_LEAK"] = "1"
+    sys.path.append("/nonexistent-t438p1")
+    os.chdir("$MI/mutdir")
+    return (0, "", "")
+PYEOF
+cat > "$MI/hooks/lib/checks/zprobe2.py" <<PYEOF
+import os, sys
+def check(t):
+    with open("$MI/entry-cwd") as f:
+        entry = f.read()
+    line = "isoleak=%s isopath=%s isocwd=%s" % (
+        os.environ.get("SYG_TEST_LEAK", "ABSENT"),
+        "/nonexistent-t438p1" in sys.path,
+        os.getcwd() == entry)
+    return (0, line, "")
+PYEOF
+cli_wrapper "$MI" zmut
+cli_wrapper "$MI" zprobe2
+manifest "$MI" "$(stub_entries zmut zprobe2)"
+mi_ok=1
+# Bundle: both members in ONE process, sequential. Fork: two separate
+# dispatches — one run.sh call per hook, sequential, because fork mode runs the
+# hooks of one event in PARALLEL and member B would race member A's entry-cwd
+# write (a race the row must not depend on).
+ev_run "$MI" "$MI/out.b" "$MI/err.b" zmut,zprobe2 'git status --short' "$PROJ" env
+grep -q 'isoleak=ABSENT isopath=False isocwd=True' "$MI/err.b" || mi_ok=0
+ev_run "$MI" "$MI/out.f1" "$MI/err.f1" zmut 'git status --short' "$PROJ" env SYG_EVENT_BUNDLE=0
+ev_run "$MI" "$MI/out.f" "$MI/err.f" zprobe2 'git status --short' "$PROJ" env SYG_EVENT_BUNDLE=0
+grep -q 'isoleak=ABSENT isopath=False isocwd=True' "$MI/err.f" || mi_ok=0
+if [ "$mi_ok" = 1 ]; then
+  ok "member env/sys.path/cwd restored"
+else
+  bad "member env/sys.path/cwd restored: bundle saw $(grep -o 'isoleak=[^ ]* isopath=[^ ]* isocwd=[^ ]*' "$MI/err.b" | head -1), fork saw $(grep -o 'isoleak=[^ ]* isopath=[^ ]* isocwd=[^ ]*' "$MI/err.f" | head -1)"
+fi
+
+# --- non-utf8 row: member stdout carrying bytes that are not valid UTF-8
+# (here: UTF-16-ish bytes surrogate-escaped by check()) and a NUL byte, through
+# the full merge, in BOTH modes. The run shows the merge mangles the two paths
+# IDENTICALLY, so the row pins that equality and the mangled shape: surrogate-
+# escaped bytes arrive as U+FFFD replacement characters and the NUL arrives as
+# the two-character text `\0` (the merge's jq string handling replaces both,
+# the same way for fork and bundle). Green at base: it documents current
+# behavior, it fixes nothing.
+NU="$TMP/nonutf8"; make_tree "$NU"
+cat > "$NU/hooks/lib/checks/zutf.py" <<'PYEOF'
+def check(t):
+    return (0, "good-start\udcff\udcfe\x00mid\udcffend", "")
+PYEOF
+cli_wrapper "$NU" zutf
+manifest "$NU" "$(stub_entries zutf)"
+nu_ok=1
+ev_run "$NU" "$NU/out.b" "$NU/err.b" zutf 'git status --short' "$PROJ" env
+ev_run "$NU" "$NU/out.f" "$NU/err.f" zutf 'git status --short' "$PROJ" env SYG_EVENT_BUNDLE=0
+cmp -s "$NU/err.b" "$NU/err.f" || nu_ok=0
+cmp -s "$NU/out.b" "$NU/out.f" || nu_ok=0
+nu_fffd=$(tr -dc '\357\277\275' <"$NU/err.b" 2>/dev/null | wc -c)
+nu_fffd=${nu_fffd:-0}
+[ "$nu_fffd" -ge 6 ] || nu_ok=0
+grep -qF '\0' "$NU/err.b" || nu_ok=0
+if [ "$nu_ok" = 1 ]; then
+  ok "non-utf8 divergence pinned (merge mangles both modes identically: U+FFFD, NUL as \\0 text)"
+else
+  bad "non-utf8 divergence pinned: modes diverge or shape moved (fffd bytes=$nu_fffd, see $NU)"
+fi
+
 # --- alarm rows: _run_member always returns, timer disarmed, handler restored ---
 # Called directly with a sentinel SIGALRM handler installed. zexcept sleeps
 # past its deadline inside its own except handler (rc 124). zgetvalue makes

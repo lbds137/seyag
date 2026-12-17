@@ -12,11 +12,10 @@ binary runs the bundle, as fork mode exports it only then), the variable is
 set to that member's deadline in fork mode's form (`600`, not `600.0`).
 
 Member-level failure is fork mode's fail-open: a member whose module file is
-missing, fails to import, or raises out of check() reports
-`(0, buffered stdout, buffered stderr)` — byte for byte what lib/cli_runner.py
-(the fork path) returns, which writes nothing and exits 0. Buffered output is
-kept faithful for a module that printed before raising (the shipped modules
-never print). Only two member results block, both matching what fork mode's
+missing, fails to import, or raises out of check() reports `(0, "", "")` —
+byte for byte what lib/cli_runner.py (the fork path) returns, which writes
+nothing and exits 0, dropping whatever the member printed before raising.
+Only two member results block, both matching what fork mode's
 process death produces: a deadline hit `(124, buffered stdout, buffered
 stderr)` — no synthetic stderr text, because run.sh's merge synthesizes the
 fail-closed timeout message from rc 124 and fork mode's `timeout(1)` kills
@@ -29,7 +28,12 @@ Stdout is JSONL: as each member finishes, one line
 flushed, so a bundle that dies later (a timeout kill, os._exit, a crash) keeps
 every verdict already written. run.sh treats a member with no valid record as
 an infra failure (fail-closed for fail-closed members); members that finished
-keep their own verdicts.
+keep their own verdicts. Member stdout/stderr that is not valid UTF-8 is not
+preserved byte for byte through the merge: surrogate-escaped bytes arrive as
+U+FFFD replacement characters and a NUL arrives as the two-character text
+`\0` — and the merge applies the same mangling to fork mode's captured files,
+so the two modes stay identical (pinned by tests/event-bundle.probe.sh's
+non-utf8 row).
 """
 
 import importlib.util
@@ -87,12 +91,16 @@ def _run_member(name, deadline, payload, timeout_env=False):
     """(rc, stdout, stderr) for one member, run in this process.
 
     Member-level failure (missing module, import error, a raised check()) is
-    fork mode's fail-open: (0, buffered stdout, buffered stderr), matching
-    lib/cli_runner.py byte for byte. Only _Deadline (124) and a non-deadline
-    BaseException (1) block, as fork mode's process death would.
+    fork mode's fail-open: (0, "", ""), matching lib/cli_runner.py byte for
+    byte (it writes nothing when check() raises). Only _Deadline (124) and a
+    non-deadline BaseException (1) block, as fork mode's process death would.
 
     SYG_HOOK_TIMEOUT_SECONDS is set to the member's deadline only when
     `timeout_env` is true (fork mode exports it only under timeout(1)).
+
+    The process state a member could mutate for later members — os.environ,
+    sys.path and the cwd — is snapshotted at entry and restored by the
+    cleanup, so members stay as isolated as fork mode's separate processes.
 
     The deadline raises _Deadline at most once. The body only records what
     happened (the returned triple, or the exception that stopped it); every
@@ -100,6 +108,16 @@ def _run_member(name, deadline, payload, timeout_env=False):
     a late alarm cannot escape this function. A check() that returned keeps
     its result even if the alarm fires during cleanup; 124 means the deadline
     interrupted the member before it returned."""
+    # Snapshot before the timeout_env set below: each member must see the
+    # process state its fork-mode counterpart would start from, not the
+    # previous member's leftovers.
+    snap_env = dict(os.environ)
+    snap_path = list(sys.path)
+    try:
+        snap_cwd = os.getcwd()
+    except OSError:
+        # The cwd is gone (a previous member deleted it); nothing to restore.
+        snap_cwd = None
     if timeout_env:
         os.environ["SYG_HOOK_TIMEOUT_SECONDS"] = _deadline_text(deadline)
     out, err = io.StringIO(), io.StringIO()
@@ -128,6 +146,19 @@ def _run_member(name, deadline, payload, timeout_env=False):
         signal.signal(signal.SIGALRM, old_handler)
         sys.stdout, sys.stderr = real_out, real_err
         signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+        # Restore what the member could have mutated for later members. The
+        # outer _Deadline handler may re-run this cleanup verbatim; every step
+        # is idempotent, so the double restore is harmless. The chdir is
+        # guarded because the member may have deleted the directory it is
+        # sitting in; cleanup never raises.
+        sys.path[:] = snap_path
+        if snap_cwd is not None:
+            try:
+                os.chdir(snap_cwd)
+            except OSError:
+                pass
+        os.environ.clear()
+        os.environ.update(snap_env)
 
     try:
         try:
@@ -157,9 +188,10 @@ def _run_member(name, deadline, payload, timeout_env=False):
     if failure is None or isinstance(failure, _Deadline):
         return (124, _buffered(out), _buffered(err))
     if isinstance(failure, Exception):
-        # Fork mode's cli_runner catches everything and allows; so does a
-        # member here, keeping whatever it printed before raising.
-        return (0, _buffered(out), _buffered(err))
+        # Fork mode's cli_runner catches everything from check() and exits 0
+        # writing nothing; so does a member here: buffered output is dropped,
+        # exactly as fork mode drops it.
+        return (0, "", "")
     return (1, _buffered(out),
             "run.sh: bundle member %s raised: %s" % (name, _exc_line(failure)))
 

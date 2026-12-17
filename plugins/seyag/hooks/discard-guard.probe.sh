@@ -814,6 +814,50 @@ out=$(payload "$REPO" "git reset --hard" \
   | env -u SYG_PROFILE -u SYG_ENABLE SYG_DISCARD_TEMP_ROOTS_OVERRIDE= SYG_DISABLE=discard bash "$RUN" discard-guard 2>&1)
 if [ -z "$out" ]; then echo "ok   [SYG_DISABLE=discard via run.sh is silent]"; else echo "FAIL [SYG_DISABLE=discard]: $out"; fail=1; fi
 
+# --- ask JSON U+007F parity: the module's ask JSON must be byte-identical to
+# the old fork construction's (git 3c4132e2: `jq -cn --arg r "$R" --arg d
+# "$DECISION" '{hookSpecificOutput: ...}'`). jq escapes U+007F (DEL) as the
+# six characters \u007f, and the judge embeds the command text verbatim in its
+# reason, so a DEL inside the command reaches the ask JSON. End-to-end: a
+# DEL-carrying ask rebuilt with the old jq construction must equal the hook's
+# bytes. Plus the emitters directly: the module's _jq_dumps vs the same jq
+# construction for DEL, a non-ASCII char, a tab and a backslash. Red at base
+# (the module emitted the raw DEL byte; only the parity fix greens it).
+count=$((count + 1))
+DELCHR=$'\x7f'
+parity_ok=1
+out=$(payload "$REPO" "git reset --hard probe${DELCHR}head" | env "${HOOK_ENV[@]}" bash "$HOOK" 2>&1) && rc=0 || rc=$?
+[ "$rc" = 0 ] || parity_ok=0
+jq -e '.hookSpecificOutput.permissionDecision == "ask"' >/dev/null 2>&1 <<<"$out" || parity_ok=0
+reason=$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out" 2>/dev/null)
+expected=$(jq -cn --arg r "$reason" --arg d "ask" \
+  '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}')
+emitters=$(python3 -I -B - "$SCRIPT_DIR/lib/checks/discard-guard.py" <<'PYEOF' 2>&1
+import importlib.util, subprocess, sys
+spec = importlib.util.spec_from_file_location("syg_probe_dg", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+for r in ["x \x7f y", "caf\xe9", "a\tb", "b\\c and \"q\""]:
+    old = subprocess.run(
+        ["jq", "-cn", "--arg", "r", r, "--arg", "d", "ask",
+         '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}'],
+        capture_output=True).stdout.rstrip(b"\n")
+    new = m._jq_dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "ask",
+        "permissionDecisionReason": r}}).encode("utf-8")
+    if old != new:
+        print("emitters diverge for %r: jq=%r module=%r" % (r, old, new))
+        sys.exit(1)
+print("emitters match jq on all four fixture reasons")
+PYEOF
+) || parity_ok=0
+if [ "$parity_ok" = 1 ] && [ "$out" = "$expected" ]; then
+  echo "ok   [ask JSON U+007F parity]: discard-guard ask JSON U+007F parity ($emitters)"
+else
+  echo "FAIL [ask JSON U+007F parity]: hook=$(head -c 200 <<<"$out") expected=$(head -c 200 <<<"$expected") ${emitters:+; $emitters}"
+  fail=1
+fi
+
 # --- the fixture repo is untouched: nothing destructive ever ran ---
 count=$((count + 1))
 if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 2 ] \

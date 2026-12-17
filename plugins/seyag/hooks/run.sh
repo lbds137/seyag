@@ -257,7 +257,7 @@ esac
 # payload on stdin, under its manifest "timeout" when set to a positive integer,
 # else SYG_EVENT_HOOK_TIMEOUT seconds, default 45, max 600, which each hook sees as
 # SYG_HOOK_TIMEOUT_SECONDS) (a missing timeout binary degrades loudly: one stderr
-# note, hooks unbounded, that variable left as it was), and merges in manifest
+# note, hooks unbounded, that variable unset), and merges in manifest
 # order:
 # - A hook blocks on exit 2 (text: its stderr), or on exit 0 with JSON holding
 #   hookSpecificOutput.permissionDecision "deny" or decision "block" (text: the
@@ -625,10 +625,15 @@ if command -v timeout >/dev/null 2>&1; then
   HAVE_TIMEOUT=1
 else
   echo "run.sh: no timeout binary on PATH; hooks run without a per-hook limit" >&2
+  # SYG_HOOK_TIMEOUT_SECONDS's documented semantics are "set only when a
+  # timeout binary runs the hooks"; scrub an inherited value so no child (a
+  # fork hook or the event bundle) sees a limit nothing enforces
+  # (lib/event_bundle.py keys its per-member deadlines on the var's presence).
+  unset SYG_HOOK_TIMEOUT_SECONDS
 fi
 # Each hook learns its effective limit (manifest timeout when positive integer,
 # capped at 600, else SYG_EVENT_HOOK_TIMEOUT) from SYG_HOOK_TIMEOUT_SECONDS; set
-# only when a timeout binary runs the hooks, otherwise left as it was.
+# only when a timeout binary runs the hooks, otherwise unset.
 for i in "${!SELECTED[@]}"; do
   name=${SELECTED[i]}
   syg_hook_ready "$name" 2>>"$WORK/notes" || continue

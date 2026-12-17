@@ -485,7 +485,8 @@ fi
 # b-c. The cwd and transcript_path values are stripped before the raw prefilter,
 #      so a path that spells git cannot cost the fast path. The git-spelling
 #      payload in c is the positive control: the same payload with a git command
-#      must fork jq, which proves the shim counts and the prefilter lets git through.
+#      must reach the decode stage (a python3 fork), which proves the shim counts
+#      and the prefilter lets git through.
 PATH_PAYLOAD=$(jq -nc '{tool_name:"Bash",tool_input:{command:"ls"},cwd:"/nonexistent/git/digit",transcript_path:"/x/github/t.jsonl"}')
 : >"$JQ_COUNT"
 printf '%s' "$PATH_PAYLOAD" | env -u SYG_CWD_DRIFT_WORKTREE PATH="$JQ_SHIM:$PATH" bash "$HOOK" >/dev/null 2>&1
@@ -500,15 +501,29 @@ else
 fi
 
 GIT_PATH_PAYLOAD=$(jq -nc '{tool_name:"Bash",tool_input:{command:"git status"},cwd:"/nonexistent/git/digit",transcript_path:"/x/github/t.jsonl"}')
-: >"$JQ_COUNT"
-printf '%s' "$GIT_PATH_PAYLOAD" | env -u SYG_CWD_DRIFT_WORKTREE PATH="$JQ_SHIM:$PATH" bash "$HOOK" >/dev/null 2>&1
+# The decode stage no longer forks jq (the module reads fields with
+# json.loads), so the positive control counts the decode fork itself: a
+# python3 shim the way the jq shim above works. Payloads are built before,
+# with the real interpreters.
+PY_REAL=$(command -v python3)
+PY_SHIM="$TMP/py-shim"
+PY_COUNT="$TMP/py-count"
+mkdir -p "$PY_SHIM"
+cat >"$PY_SHIM/python3" <<EOF
+#!/bin/bash
+echo x >>"$PY_COUNT"
+exec "$PY_REAL" "\$@"
+EOF
+chmod +x "$PY_SHIM/python3"
+: >"$PY_COUNT"
+printf '%s' "$GIT_PATH_PAYLOAD" | env -u SYG_CWD_DRIFT_WORKTREE PATH="$PY_SHIM:$PATH" bash "$HOOK" >/dev/null 2>&1
 c_rc=$?
-c_forks=$(wc -l <"$JQ_COUNT" | tr -d ' ')
+c_forks=$(wc -l <"$PY_COUNT" | tr -d ' ')
 count=$((count + 1))
 if [ "$c_rc" = 0 ] && [ "$c_forks" -ge 1 ]; then
-  echo "ok   [0]: positive control: git in the same payload forks jq ($c_forks)"
+  echo "ok   [0]: positive control: git in the same payload reaches the decode stage ($c_forks python3 forks)"
 else
-  echo "FAIL [rc=$c_rc, jq forks=$c_forks]: positive control: git in the same payload forks jq"
+  echo "FAIL [rc=$c_rc, python3 forks=$c_forks]: positive control: git in the same payload reaches the decode stage"
   fail=1
 fi
 
@@ -520,22 +535,192 @@ check 2 "escaped-quote key spoof in the command text: the git step after it stil
 
 # e. The strip ends each cwd value at its real closing quote: a value that ends
 #    in a backslash (JSON \\) or holds an escaped quote must not run on into the
-#    command, so the git in the command survives the strip (>=1 jq fork). cwd is
-#    keyed before tool_input, so an overrunning match would reach the command.
+#    command, so the git in the command survives the strip (>=1 python3 fork,
+#    the decode stage). cwd is keyed before tool_input, so an overrunning match
+#    would reach the command.
 for E_CWD in '/nonexistent/a\' '/nonexistent/a"b'; do
   E_PAYLOAD=$(jq -nc --arg c "$E_CWD" '{tool_name:"Bash",cwd:$c,transcript_path:"/x/t.jsonl",tool_input:{command:"git status"}}')
-  : >"$JQ_COUNT"
-  printf '%s' "$E_PAYLOAD" | env -u SYG_CWD_DRIFT_WORKTREE PATH="$JQ_SHIM:$PATH" bash "$HOOK" >/dev/null 2>&1
+  : >"$PY_COUNT"
+  printf '%s' "$E_PAYLOAD" | env -u SYG_CWD_DRIFT_WORKTREE PATH="$PY_SHIM:$PATH" bash "$HOOK" >/dev/null 2>&1
   e_rc=$?
-  e_forks=$(wc -l <"$JQ_COUNT" | tr -d ' ')
+  e_forks=$(wc -l <"$PY_COUNT" | tr -d ' ')
   count=$((count + 1))
   if [ "$e_forks" -ge 1 ]; then
-    echo "ok   [$e_rc]: cwd value $E_CWD: the strip ends at its closing quote, git in the command survives ($e_forks jq forks)"
+    echo "ok   [$e_rc]: cwd value $E_CWD: the strip ends at its closing quote, git in the command survives ($e_forks python3 forks)"
   else
-    echo "FAIL [rc=$e_rc, jq forks=$e_forks]: cwd value $E_CWD: the strip ends at its closing quote, git in the command survives"
+    echo "FAIL [rc=$e_rc, python3 forks=$e_forks]: cwd value $E_CWD: the strip ends at its closing quote, git in the command survives"
     fail=1
   fi
 done
+
+# --- json-fields parity rows: _json_fields(payload_text) must reproduce the
+# old one-jq read's 5-tuple byte for byte. The reference implementation here
+# invokes jq with the module's _JQ_PROGRAM text (copied verbatim from the
+# module at dispatch, before the port) and parses the @sh assignments the way
+# the old _jq_fields did. At base _json_fields does not exist, so the import
+# is the red (missing-name red). Each fixture is one row.
+PF_OUT="$TMP/pf.out"
+PF_ERR="$TMP/pf.err"
+python3 -I -B - "$SCRIPT_DIR/lib/checks/cwd-drift-guard.py" >"$PF_OUT" 2>"$PF_ERR" <<'PYEOF'
+import importlib.util, shlex, subprocess, sys
+
+spec = importlib.util.spec_from_file_location("syg_probe_cdg", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+# VERBATIM copy of the module's pre-port _JQ_PROGRAM (dispatch-time lines
+# 23-30); the reference invokes jq exactly like the old _jq_fields did.
+PROG = (
+    "def s: if . == null then \"\" elif type == \"string\" then . else tostring end\n"
+    "    | split(([0]|implode)) | join(\"\")\n"
+    "    | ([10]|implode) as $nl | until((endswith($nl)|not); .[:-1]);\n"
+    "  \"TOOL_NAME=\\(.tool_name | s | @sh) CMD=\\(.tool_input.command | s | @sh)"
+    " SHELL_CWD=\\(.cwd | s | @sh) RAW_SESSION_ID=\\((.session_id // \"\") | s | @sh)"
+    " RAW_AGENT_ID=\\((.agent_id // \"\") | s | @sh)\"\n"
+)
+
+
+def ref_fields(text):
+    proc = subprocess.run(["jq", "-r", PROG],
+                          input=text.encode("utf-8", "surrogatepass"),
+                          capture_output=True)
+    if proc.returncode != 0:
+        return None
+    fields = {}
+    for token in shlex.split(proc.stdout.decode("utf-8", "replace")):
+        name, eq, value = token.partition("=")
+        if eq:
+            fields[name] = value
+    return (fields.get("TOOL_NAME", ""), fields.get("CMD", ""),
+            fields.get("SHELL_CWD", ""), fields.get("RAW_SESSION_ID", ""),
+            fields.get("RAW_AGENT_ID", ""))
+
+
+FIXTURES = [
+    ("normal payload",
+     '{"tool_name":"Bash","tool_input":{"command":"git add docs/x.md"},'
+     '"cwd":"/r","session_id":"s1","agent_id":"a1"}',
+     ("Bash", "git add docs/x.md", "/r", "s1", "a1")),
+    ("missing tool_input/session_id/agent_id/cwd keys",
+     '{"tool_name":"Bash"}', ("Bash", "", "", "", "")),
+    ("tool_name null",
+     '{"tool_name":null,"tool_input":{"command":"git status"},"cwd":"/r"}',
+     ("", "git status", "/r", "", "")),
+    ("tool_name 42",
+     '{"tool_name":42,"tool_input":{"command":"git status"},"cwd":"/r"}',
+     ("42", "git status", "/r", "", "")),
+    ("tool_input null",
+     '{"tool_name":"Bash","tool_input":null,"cwd":"/r"}',
+     ("Bash", "", "/r", "", "")),
+    ("tool_input is a string (jq errors)",
+     '{"tool_name":"Bash","tool_input":"str","cwd":"/r"}', None),
+    ("tool_input is an array (jq errors)",
+     '{"tool_name":"Bash","tool_input":[1],"cwd":"/r"}', None),
+    ("tool_input is true (jq errors)",
+     '{"tool_name":"Bash","tool_input":true,"cwd":"/r"}', None),
+    ("command 7",
+     '{"tool_name":"Bash","tool_input":{"command":7},"cwd":"/r"}',
+     ("Bash", "7", "/r", "", "")),
+    ("command object",
+     '{"tool_name":"Bash","tool_input":{"command":{"x":"y"}},"cwd":"/r"}',
+     ("Bash", '{"x":"y"}', "/r", "", "")),
+    ("command array",
+     '{"tool_name":"Bash","tool_input":{"command":["a"]},"cwd":"/r"}',
+     ("Bash", '["a"]', "/r", "", "")),
+    ("command with a NUL escape strips it",
+     '{"tool_name":"Bash","tool_input":{"command":"a\\u0000b"},"cwd":"/r"}',
+     ("Bash", "ab", "/r", "", "")),
+    ("command trailing newlines stripped, embedded kept",
+     '{"tool_name":"Bash","tool_input":{"command":"a\\n\\nb\\n\\n\\n"},"cwd":"/r"}',
+     ("Bash", "a\n\nb", "/r", "", "")),
+    ("session_id false maps to empty",
+     '{"tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"/r","session_id":false}',
+     ("Bash", "git status", "/r", "", "")),
+    ("session_id 0 survives as 0",
+     '{"tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"/r","session_id":0}',
+     ("Bash", "git status", "/r", "0", "")),
+    ("invalid JSON is None",
+     '{"tool_name":"Bash","tool_input":{"command":"git status"', None),
+    ("top-level array is None", "[1,2]", None),
+    ("unicode round-trips",
+     '{"tool_name":"Bash","tool_input":{"command":"git add caf\\u00e9"},"cwd":"/r"}',
+     ("Bash", "git add caf\u00e9", "/r", "", "")),
+]
+
+bad = 0
+for label, text, want in FIXTURES:
+    ref = ref_fields(text)
+    new = m._json_fields(text)
+    if ref != new:
+        print("FAIL|json-fields parity: %s|ref=%r new=%r" % (label, ref, new))
+        bad += 1
+        continue
+    if want is not None and new != want:
+        print("FAIL|json-fields parity: %s|tuple %r misses the pinned value %r" % (label, new, want))
+        bad += 1
+        continue
+    print("PASS|json-fields parity: %s|" % label)
+
+# Huge-int fixture: jq and python may format big integers differently (jq 1.6
+# prints 1e+20; jq 1.7 preserves the literal, matching python str), so the
+# parity floor here is the VERDICT outcome only: both sides yield the same
+# check() verdict — the command carries no git, so both are allow. Whether the
+# two sides' cmd strings are byte-equal is left to the jq version in use.
+ref = ref_fields('{"tool_name":"Bash","tool_input":{"command":100000000000000000000},"cwd":"/r"}')
+new = m._json_fields('{"tool_name":"Bash","tool_input":{"command":100000000000000000000},"cwd":"/r"}')
+if (ref is None or new is None or ref[0] != new[0] or "git" in ref[1] or "git" in new[1]
+        or not ref[1] or not new[1]):
+    print("FAIL|json-fields parity: huge-int command (verdict-outcome only)|ref=%r new=%r" % (ref, new))
+    bad += 1
+else:
+    print("PASS|json-fields parity: huge-int command (verdict-outcome only; big-int byte format is jq-version dependent)|")
+sys.exit(1 if bad else 0)
+PYEOF
+pf_rc=$?
+# A non-zero rc with no row output is a fixture-script crash (at base: the
+# missing-name red); row output always speaks for itself.
+if [ -s "$PF_OUT" ]; then
+  while IFS='|' read -r status label rest; do
+    count=$((count + 1))
+    if [ "$status" = PASS ]; then
+      echo "ok   [json-fields parity]: $label"
+    else
+      echo "FAIL [json-fields parity]: $label $rest"
+      fail=1
+    fi
+  done <"$PF_OUT"
+elif [ "$pf_rc" -ne 0 ]; then
+  count=$((count + 1))
+  echo "FAIL [json-fields parity]: fixture script failed: $(head -c 200 "$PF_ERR")"
+  fail=1
+fi
+
+# --- no-jq functions row: with NO jq binary on PATH the wrapper must still
+# judge normally (the module reads fields with json.loads; jq is gone from the
+# wrapper's preflights and the module's which() tuple). Stripped PATH: every
+# ambient PATH entry except jq (and, like every probe run, nothing else is
+# shimmed). The drift fixture must still block.
+NJ="$TMP/nojq"
+mkdir -p "$NJ/bin"
+for d in ${PATH//:/ }; do
+  [ -d "$d" ] || continue
+  for f in "$d"/*; do
+    [ -e "$f" ] || continue
+    b=${f##*/}
+    [ "$b" = jq ] && continue
+    [ -e "$NJ/bin/$b" ] || ln -s "$f" "$NJ/bin/$b" 2>/dev/null
+  done
+done
+NJ_PAYLOAD=$(jq -nc --arg d "$SUB" '{tool_name:"Bash",tool_input:{command:"git add docs/x.md"},cwd:$d,session_id:"s-nojq"}')
+printf '%s' "$NJ_PAYLOAD" | env -u SYG_CWD_DRIFT_WORKTREE PATH="$NJ/bin" bash "$HOOK" >/dev/null 2>&1
+nj_rc=$?
+count=$((count + 1))
+if ! PATH="$NJ/bin" command -v jq >/dev/null 2>&1 && [ "$nj_rc" = 2 ]; then
+  echo "ok   [2]: no-jq functions: the guard still blocks its drift fixture with no jq binary (rc 2)"
+else
+  echo "FAIL [rc=$nj_rc]: no-jq functions: the guard must still block with no jq on PATH"
+  fail=1
+fi
 
 echo "---"
 echo "$count cases"

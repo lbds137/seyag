@@ -423,7 +423,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_HEADLESS_OFF` | `hooks/lib/components.sh` | Internal constant listing components disabled automatically in headless (CLAUDE_CODE_ENTRYPOINT=sdk-* or SYG_ROLE_HEADLESS=1) runs. |
 | `SYG_HEADLESS_OFF_HOOKS` | `hooks/lib/components.sh`, `hooks/run.sh` | Internal fallback list of hooks disabled in headless runs when components.tsv cannot be read. |
 | `SYG_HOOK` | `hooks/run.sh` | Internal variable holding the resolved hook script path inside run.sh. |
-| `SYG_HOOK_TIMEOUT_SECONDS` | `hooks/lib/event_bundle.py`, `hooks/lib/private_terms.py`, `hooks/private-term-guard.sh`, `hooks/run.sh`, `hooks/session-url-gate.sh` | Set by run.sh event mode for each hook: its effective per-hook timeout in seconds (events.json timeout when set, capped at 600, else SYG_EVENT_HOOK_TIMEOUT); private-term-guard and session-url-gate bound checks below it. |
+| `SYG_HOOK_TIMEOUT_SECONDS` | `hooks/lib/event_bundle.py`, `hooks/lib/private_terms.py`, `hooks/private-term-guard.sh`, `hooks/run.sh`, `hooks/session-url-gate.sh` | run.sh event mode's per-hook timeout (events.json timeout or SYG_EVENT_HOOK_TIMEOUT, max 600); private-term-guard and session-url-gate bound below it; set only when a timeout binary runs the hook (fork and bundle alike). |
 | `SYG_KEYS_CREDS_CMD` | `bin/keys` | Test seam replacing the systemd-creds command in keys. |
 | `SYG_KEYS_RETRY_S` | `bin/keys` | Seconds keys waits before its one retry of a systemd-creds call that failed fast with the generic io.systemd.System error (finite number >= 0). |
 | `SYG_KEYS_STALL_S` | `bin/keys` | Seconds a systemd-creds timeout marker keeps later keys calls failing fast instead of touching the TPM (finite number >= 0). |
