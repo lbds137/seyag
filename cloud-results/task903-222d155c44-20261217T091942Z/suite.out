@@ -1,0 +1,372 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  event-bundle
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  hook-wiring
+PASS  keys
+PASS  lines-check
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  pr-state
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-zai-gate
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+FAIL  statusline (exit 1)
+      ok:   routed: z.ai segment renders api pcts + reset arrows
+      ok:   routed: 5h pct is red at 95
+      ok:   routed: wk pct is yellow at 59
+      ok:   routed: z.ai label wears the brand blue (#0B7FFF)
+      ok:   routed, api dead: local-est fallback renders
+      ok:   unrouted: same template, both reset arrows
+      ok:   unrouted: same traffic lights (red 83, yellow 56)
+      ok:   unrouted: fable cap from the oauth cache
+      ok:   no rate_limits: no window segment
+      ok:   sanity: model name renders
+      ok:   effort: exact modelSettings match renders, no drift hint
+      ok:   effort: [1m] variant suffix resolves to base key (glm-5.3-flash, not glm-5.3)
+      ok:   effort: drift vs stored intent is red with →hint
+      ok:   effort: model absent from map = no opinion, plain render
+      ok:   effort: xhigh boost renders magenta, never flagged drift
+      ok:   effort: prefix-only sibling (glm-5.3-flash-x) gets no drift hint from glm-5.3 or glm-5.3-flash
+      ok:   effort: prefix-only sibling with [1m] (glm-5.3-flash-x[1m]) gets no drift hint
+      ok:   effort: non-delimited prefix share (glm-5.30) gets no drift hint from glm-5.3
+      ok:   effort: malformed bracket/numeric tag (glm-5.3[], glm-5.3:123) gets no drift hint
+      ok:   effort: exact variant key (claude-opus-5-5[1m]) wins over base key (claude-opus-5-5)
+      ok:   effort: colon variant suffix (~z-ai/glm-flash-latest:nitro and :nitro[1m]) resolves to base key
+      ok:   effort: empty key in modelSettings never matches bracket-only id ([1m])
+      ok:   cost: yellow from $50 (color on the dollars)
+      ok:   cost: session keyword labeled $60.00
+      ok:   cost: yellow carries the keyword too
+      ok:   cost: session keyword present, base renders plain, not bold
+      ok:   gradient: glm-5.3 opens gold
+      ok:   gradient: glm flash opens lime
+      ok:   gradient: Sonnet 5.5 opens 223;120;90
+      ok:   gradient: Mistral Large opens 255;112;0
+      ok:   gradient: gemini-2.5-pro opens 140;180;250
+      ok:   gradient: GPT-5 opens 16;163;127
+      ok:   gradient: deepseek-v3 opens 77;107;254
+      ok:   gradient: kimi-k2 opens 120;100;250
+      ok:   gradient: qwen-3 opens 120;100;250
+      ok:   gradient: SomeModel opens 255;255;255
+      /home/cloudtest/cloud/repo/tests/statusline.probe.sh: line 281: warning: setlocale: LC_ALL: cannot change locale (tr_TR.UTF-8): No such file or directory
+      ok:   gradient under tr_TR: GEMINI opens 140;180;250
+      ok:   syg: newer manifest renders yellow ⬆
+      ok:   syg: any seyag@<marketplace> registry key reads
+      ok:   syg: a registry holding only a non-seyag key hides the segment
+      ok:   syg: equal renders plain gray, no nudge
+      ok:   syg: unreadable manifest hides the segment
+      ok:   syg: directory-marketplace mode renders plain at repo version
+      ok:   syg: directory-marketplace path with a trailing slash still matches
+      ok:   syg: a string-valued source entry does not break directory mode
+      ok:   syg: a symlinked marketplace path matches
+      ok:   syg: a marketplace path with a .. segment matches
+      ok:   syg: string-prefix directory marketplace (no / boundary) keeps the nudge
+      ok:   syg: unrelated directory marketplace keeps the nudge
+      ok:   syg: no override resolves the manifest next to the script
+      ok:   cc: newer staged version escalates the whole block, arrow attached
+      ok:   cc: running newest renders the calm gray form, no arrow
+      ok:   ctx: fresh session renders honest 0
+      ok:   ctx: desync zero renders cached last-known-good
+      ok:   order: vendor -> cost -> work-state -> SYG tail
+      ok:   openrouter cold: plain gray host label, no dollars, no quota
+      ok:   openrouter warm: brand-yellow label, $15.23 from the pinned shape, no pct in segment
+      ok:   openrouter malformed: degrade to the plain gray label
+      ok:   openrouter zero: degrade, no fake balance
+      ok:   openrouter negative: degrade, no fake balance
+      ok:   openrouter sub-cent: degrade, no fake $0.00
+      ok:   openrouter no-token: warm cache degrades to gray, stale balance hidden
+      ok:   breadth: evil-z.ai.example.com renders the honest host label
+      ok:   breadth: api.anthropic.com.evil.com renders the honest host label
+      ok:   breadth: empty base_url falls through to the Anthropic windows
+      ok:   host: api.anthropic.com:443 routes to the Anthropic lane, plan segment present
+      ok:   host: HTTPS://API.Z.AI routes to the z.ai lane
+      ok:   host: userinfo stripped, label unknown.host, credential absent
+      ok:   cwd: $HOME-prefixed sibling ($HOME + 2) keeps its full path, no ~
+      ok:   cwd: a path under $HOME/ shortens to ~/x/
+      ok:   join: CC and SYG nudges render yellow ⬆ in one line
+      ok:   git: statusline exports GIT_OPTIONAL_LOCKS=0 (3 git calls recorded)
+      ok:   api-key lane: SYG_CREDIT_LEDGER unset -> 'platform.claude.com' label alone, no ledger
+      ok:   api-key lane: grants -> ivory label, green '$199.00 est (exp 10-21, 13d)', no px, no meters, no fleet segment
+      ok:   api-key lane: <=2 days left -> '1d' in red
+      ok:   api-key lane: no grants -> gray 'platform.claude.com $12.30 spent est'
+      ok:   api-key lane: spend beyond grants -> magenta 'over $3.00 est'
+      ok:   api-key lane: grant without expiry -> '$48.00 est', no (exp text
+      ok:   api-key lane: exhausted expiring grant + non-expiring remainder -> no (exp text
+      ok:   lane: API key, no base URL -> ivory 'platform.claude.com', no plan meters
+      ok:   lane: no API key -> ivory 'claude.ai' label then plan meters
+      ok:   lane: plan lane without rate_limits -> the 'claude.ai' label alone
+      ok:   lane: env OpenRouter URL + empty API key -> openrouter label, no Anthropic labels, no meters
+      ok:   lane: process-env base URL (openrouter) wins over settings.json (z.ai)
+      ok:   lane: API key set but env base URL is z.ai -> z.ai lane, no Anthropic label
+      ok:   z.ai lane: zai-usage silent -> the z.ai label alone
+      ok:   z.ai lane, no override: the sibling zai-usage runs, not $HOME/.local/bin's
+      ok:   z.ai lane: SYG_STATUSLINE_ZAI_USAGE decides which zai-usage refreshes the cache
+      ok:   z.ai lane, override set: --json --bg invoked once per render (legacy path)
+      ok:   z.ai lane, no override: fresh cache read directly, zero zai-usage starts
+      ok:   z.ai lane, no override: stale cache bytes still render
+      ok:   z.ai lane, no override: stale cache -> exactly one detached --json --bg
+      ok:   z.ai lane, no override: refreshed cache -> no new start on the next render
+      ok:   lane: SYG_CREDIT_WHEN matches -> 'platform.claude.com', no plan meters
+      ok:   lane: SYG_CREDIT_WHEN mismatch with a non-empty key -> plan lane 'claude.ai'
+      ok:   lane under tr_TR: SYG_CREDIT_WHEN route variable named with an I matches
+      ok:   lane under tr_TR: base-URL host OpenRouter.AI -> openrouter label
+      ok:   fleet row 1 (dust hidden): $0.05 at week 20 / 30d and at week 80 / 3d -> no segment
+      ok:   fleet row 2 (zero and negative hidden): $0.00, -$0.06 and cached -$3.21 under week 80 -> no segment
+      ok:   fleet row 3 (direct-low shown): $187.50, 13d expiry, week 75 -> gray 'platform.claude.com $187.50 est' after claude.ai, before session
+      ok:   fleet: z.ai lane + both vars + week 75 -> segment after the z.ai segment
+      ok:   fleet row 4 (near-expiry shown): $187.50, week 20, days_left 7 -> gray 'platform.claude.com $187.50 est'
+      ok:   fleet row 5 (healthy-with-direct-open hidden): $187.50, week 74, days 8 -> no segment
+      ok:   fleet purpose canary: $187.50 with SYG_CREDIT_DUST_FLOOR_USD=200 (week 74, days 8) -> no segment
+      ok:   fleet row 6 (stale/missing/corrupt usage cache hidden): week 80 past 120s TTL, missing or unparseable -> no segment
+      ok:   fleet row 6b (unrefreshed stale cache stays stale): stale week 80 re-rendered after a no-op refresh -> no segment
+      ok:   fleet row 6c (failed refresh stays debounced): 1 curl call across 2 renders inside TTL, segment stays hidden
+      ok:   fleet floor env: SYG_CREDIT_DUST_FLOOR_USD=0.25 hides $0.20, =0.05 shows $0.10, invalid falls back to 0.15
+      ok:   fleet: expired-only grants -> no segment
+      ok:   fleet: SYG_CREDIT_GRANTS unset -> no segment
+      ok:   balance cache: written on a miss, reused on a key match, missed after the ledger mtime changes
+      ok:   balance cache: older than 60s -> recomputed despite a matching key
+      ok:   balance cache: an anchor file written or removed inside 60 s is a miss ('$187.50 est' -> '$77.00 est' -> '$187.50 est')
+      ok:   fleet provider-exact: admin key in the render env -> gray 'platform.claude.com $190.71', no est, no px
+      ok:   fleet settle window (default): ledger $12.50 > provider $9.29 on as_of -> gray 'platform.claude.com $187.50 est', not cached '$190.71'
+      ok:   balance cache: keyed and keyless renders keep separate entries (keyless -> '$187.50 est', keyed -> '$190.71')
+      ok:   balance cache: SYG_CREDIT_ADMIN_KEY_CMD and keyless renders use different cache keys (line 1 differs, '$187.50 est' vs '$190.71')
+      ok:   balance cache: another SYG_CREDIT_ADMIN_URL keeps a separate entry
+      ok:   balance cache: a failing SYG_CREDIT_ADMIN_KEY_CMD renders the ledger estimate ('$187.50 est'), caches the estimate JSON, and a succeeding command after it is provider-exact again
+      FAIL: api-key provider-exact: 0% (1k) · X · platform.claude.com $189.71 est (exp 10-21, 13d) · session $1.00 · /tmp/ · ▲0/▼0 · SYG: 0.3.19⬆
+      FAIL: api-key provider-exact overage: 0% (1k) · X · platform.claude.com over $12.29 est · session $8.00 · /tmp/ · ▲0/▼0 · SYG: 0.3.19⬆
+      FAIL: api-key provider-exact zero: 0% (1k) · X · platform.claude.com $0.00 est · session $0.00 · /tmp/ · ▲0/▼0 · SYG: 0.3.19⬆
+      ok:   provider failure: the fetch is attempted and both lanes fall back to the estimate ('$187.50 est', '$199.00 est (exp 10-21, 13d)')
+      ok:   precedence: env OpenRouter URL beats settings.json z.ai with both set, no rate_limits
+      ok:   env token: OpenRouter balance renders from the process-env token
+      ok:   wrap W1: COLUMNS under the setting -> rows, context leads row 1, dir on a later row, none empty, rows fit the budget
+      ok:   wrap W2: COLUMNS above the setting -> one line
+      ok:   wrap W3: setting unset -> one line
+      ok:   wrap W4: width unset -> one line
+      ok:   wrap W5: width between the line and the setting -> one line
+      ok:   wrap W6: greedy split at a fit budget of 98 columns
+      ok:   wrap W7: a segment wider than the budget keeps its own overflowing row, untruncated
+      ok:   wrap W8: a 210-column line with COLUMNS 200 over the setting 160 -> rows within the 195 budget, SYG on the last row
+      ok:   wrap W9: a line within the budget, COLUMNS over the setting -> one line
+      ok:   wrap W10: setting unset, line over the budget -> one line (opt-in kept)
+      ok:   wrap W11: LC_ALL=C, a fitting line -> one row (codepoints, not bytes)
+      ok:   debug D1: flag on, nothing set -> cols= and wrap=off
+      ok:   debug D2: the suffix reports cols, fit and the setting
+      ok:   debug D3: flag unset -> no suffix
+      ok:   extra: SYG_STATUSLINE_EXTRA_USAGE=0 -> segment absent, plan windows intact
+      ok:   extra: the same cache without the toggle still renders the segment
+      ok:   extra: $12.34 of a $50 budget -> green 'extra: $37.66 left'
+      ok:   extra: $60 over a $50 budget -> red 'extra: over $10.00'
+      ok:   extra: no budget -> gray 'extra: $7.50 used'
+      ok:   extra: spend_limit_reached at week >= 100 -> red 'extra: off'
+      ok:   extra: disabled_reason at week >= 100 -> red 'extra: off' even with is_enabled false
+      ok:   extra: the gate passes enabled+reason under the limit, so the display shows the balance, not off
+      ok:   extra: enabled with spend_limit_reached missing -> segment absent (fail-closed)
+      ok:   extra: disabled with no spend -> segment absent, plan windows intact
+      ok:   extra: an invalid budget falls back to the used-only shape
+      ok:   extra: malformed cache -> segment absent, exit 0, no stderr
+      ok:   extra: enabled with spend at week < 100 -> shown (the OR arm)
+      ok:   extra: the segment renders before the plan windows (offset of 'extra:' < offset of '5h:')
+      ok:   extra: a toml budget read fresh wins over the stale env (200 - 12.34, not 150 - 12.34)
+      ok:   extra: used_usd_at_anchor anchors the spend (200 - (62.34 - 50) = 187.66)
+      ok:   extra: an invalid toml number falls through to the env budget
+      ok:   extra: a missing toml file falls back to the env budget, not used-only
+      ok:   extra: used below the anchor drops the budget to used-only, env not consulted (stale toml)
+      ok:   extra: budget 0 with spend -> the over shape wins at b=0
+      ok:   extra: 62% of the budget left-shape renders yellow
+      ok:   extra: 82% of the budget left-shape renders red
+      ok:   config.toml: user syg_statusline_debug=1 shows cols= and env=0 overrides
+      ok:   config.toml: project .claude/seyag.toml resolves via JSON cwd when CLAUDE_PROJECT_DIR is unset (explicit CLAUDE_PROJECT_DIR wins)
+      ok:   golden zai-fresh: byte-identical to the pre-change render
+      ok:   golden zai-stale: byte-identical to the pre-change render
+      ok:   golden zai-fresh: byte-identical to the pre-change render
+      ok:   golden zai-missing: byte-identical to the pre-change render
+      ok:   golden zai-fresh: byte-identical to the pre-change render
+      ok:   golden zai-nopct: byte-identical to the pre-change render
+      ok:   golden anthropic: byte-identical to the pre-change render
+      ok:   golden zai-fresh: byte-identical to the pre-change render
+      ok:   matrix default zai-fresh: cache read directly — zero sibling starts, quota fixture untouched
+      ok:   golden zai-stale: byte-identical to the pre-change render
+      ok:   matrix default zai-stale: exactly one detached --json --bg, stale bytes still golden
+      ok:   golden zai-fresh: byte-identical to the pre-change render
+      ok:   matrix default zai-stale: follow-up render started nothing new
+      ok:   golden zai-missing: byte-identical to the pre-change render
+      ok:   golden zai-fresh: byte-identical to the pre-change render
+      ok:   matrix default zai-nopct: real --line fallback renders, no refresh start
+      ok:   --writer-sweep: ctx-* older than 30d removed, fresh ctx-* kept
+      ok:   --writer-sweep: 1h+ tmp files removed across families, fresh tmp kept
+      ok:   --writer-sweep: frozen fail marker removed, live future backoff kept
+      ok:   --writer-sweep: refreshing >1h removed, 30d+ lock removed, fresh of both kept
+      ok:   --writer-sweep: data caches never swept, whatever their age
+      ok:   --writer-sweep: fresh marker throttles the sweep
+      ok:   --writer-sweep: SYG_STATUSLINE_SWEEP=0 disables the sweep
+      ok:   --writer-sweep: ambient SYG_STATUSLINE_SWEEP=0 is scrubbed by render() (hermeticity)
+      ok:   --cache-tmp: or-credits success writes cache and leaves no *.tmp.*
+      ok:   --cache-tmp: or-credits SIGTERM between create and mv removes *.tmp.*
+      ok:   --cache-tmp: usage.json SIGTERM between create and mv removes *.tmp.*
+      ok:   --cache-tmp: credit-balance success writes cache and leaves no *.tmp.*
+      ok:   --cache-tmp: credit-balance SIGTERM between create and mv removes *.tmp.* and still renders
+      ok:   --cache-tmp: SIGKILL between create and mv leaves *.tmp.* which sweep_writer_litter removes
+      ok:   --cache-tmp: or-credits SIGTERM during mv removes *.tmp.*
+      /home/cloudtest/cloud/repo/tests/statusline.probe.sh: line 1767:  4962 Killed                  sleep 30 > /dev/null 2>&1
+      ok:   --cache-tmp: _k_wait_ready timeout cleanup kills leaked stub process
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+171 passed, 1 failed (of 172)
