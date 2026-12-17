@@ -3,11 +3,11 @@ id: TASK-461
 title: >-
   eval skill: sampling and decision rules, so a small comparison can't be
   settled by luck
-status: In Progress
+status: Done
 assignee:
   - seyag
 created_date: '2026-12-17T20:24:00Z'
-updated_date: '2026-12-17T20:46:00Z'
+updated_date: '2026-12-17T21:21:00Z'
 labels:
   - seyag
   - skills
@@ -39,9 +39,9 @@ Keep the skill near its present length: cut what these replace. The wording stay
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The skill has a Sample section covering items 1-3 and 5, and the decision-rule item covers 4 and 'cannot decide' as a required outcome
-- [ ] #2 Pre-registration names the moment: committed before the first run of any scored arm
-- [ ] #3 Replay-only evidence is limited to 'candidate', with whole-task runs needed to adopt
-- [ ] #4 A design review before the freeze is a listed step
-- [ ] #5 A copyable design template with one line per required field ships with the skill, so a tool can check a design against it
+- [x] #1 The skill has a Sample section covering items 1-3 and 5, and the decision-rule item covers 4 and 'cannot decide' as a required outcome
+- [x] #2 Pre-registration names the moment: committed before the first run of any scored arm
+- [x] #3 Replay-only evidence is limited to 'candidate', with whole-task runs needed to adopt
+- [x] #4 A design review before the freeze is a listed step
+- [x] #5 A copyable design template with one line per required field ships with the skill, so a tool can check a design against it
 <!-- AC:END -->
