@@ -3,9 +3,11 @@ id: TASK-461
 title: >-
   eval skill: sampling and decision rules, so a small comparison can't be
   settled by luck
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-17T20:24:00Z'
+updated_date: '2026-12-17T20:41:00Z'
 labels:
   - seyag
   - skills
