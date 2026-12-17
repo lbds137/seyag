@@ -79,33 +79,33 @@
 # Not ported: the original's refusal of `pnpm tracker` writes from a linked
 # worktree, which is Tzurot-specific. No bypass token (the original has none).
 #
-# FAIL-SAFE: no cwd in the payload, no jq/python3/git, an unreadable command
+# FAIL-SAFE: no cwd in the payload, no python3/git, an unreadable command
 # (unterminated quote) or any internal error → exit 0 (allow).
 #
 # Fixture check: run hooks/cwd-drift-guard.probe.sh after ANY edit to this hook.
 
 set -uo pipefail
-command -v jq >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 command -v git >/dev/null 2>&1 || exit 0
 
 INPUT=$(cat)
-# Raw-JSON prefilter before any jq fork: a call that never spells git (in any
-# case) or a JSON \u escape cannot block. It must be a SUPERSET of the decoded
-# check below. In raw JSON a newline or tab in the command is the two characters
-# \n or \t, so a `git` after one has no space or other class character before
-# it, and no preceding class can be required here. `\u` admits an escaped
-# spelling of a letter of git, such as an escaped g followed by it.
-# Fork order: the raw grep of INPUT is the one fork for a payload with no git
-# anywhere. Only when it matches, the `cwd` and `transcript_path` values are
-# stripped and the stripped copy is grepped again. Those are paths, so a `git`
-# in them (~/git/..., github, a digit) cannot make a command block; the strip
-# keeps them from costing the fast path. Why the strip is sound: inside a JSON
-# string every `"` is escaped, so the pattern `"cwd":"` (real quotes around the
-# key) can only match at an actual object key, never inside the command value;
-# the payload keys are Claude Code's fixed ones. Stripping those two values
-# therefore never removes command text. A sed failure skips the second grep and
-# goes on to jq: the prefilter must stay a superset, so it never exits 0 here.
+# Raw-JSON prefilter before any python fork: a call that never spells git (in
+# any case) or a JSON \u escape cannot block. It must be a SUPERSET of the
+# decoded check below. In raw JSON a newline or tab in the command is the two
+# characters \n or \t, so a `git` after one has no space or other class
+# character before it, and no preceding class can be required here. `\u`
+# admits an escaped spelling of a letter of git, such as an escaped g followed
+# by it. Fork order: the raw grep of INPUT is the one fork for a payload with
+# no git anywhere. Only when it matches, the `cwd` and `transcript_path`
+# values are stripped and the stripped copy is grepped again. Those are paths,
+# so a `git` in them (~/git/..., github, a digit) cannot make a command block;
+# the strip keeps them from costing the fast path. Why the strip is sound:
+# inside a JSON string every `"` is escaped, so the pattern `"cwd":"` (real
+# quotes around the key) can only match at an actual object key, never inside
+# the command value; the payload keys are Claude Code's fixed ones. Stripping
+# those two values therefore never removes command text. A sed failure skips
+# the second grep and goes on to python: the prefilter must stay a superset,
+# so it never exits 0 here.
 grep -qE '[Gg][Ii][Tt]|\\u' <<<"$INPUT" || exit 0
 if PREFILTER_INPUT=$(sed -E 's/"(cwd|transcript_path)"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"//g' <<<"$INPUT"); then
   grep -qE '[Gg][Ii][Tt]|\\u' <<<"$PREFILTER_INPUT" || exit 0

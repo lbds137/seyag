@@ -2,14 +2,17 @@
 
 `check(payload_text)` reproduces, byte for byte, what hooks/cwd-drift-guard.sh
 printed and exited before its python scan moved here: the raw-JSON and decoded
-prefilters, the jq field reads, the leading-`cd` resolution (bash sed/case
-semantics per line), the repo rev-parse and linked-worktree detection (git +
-realpath subprocesses, fail-toward-allow), the session memo wiring, the quote-
-stripped segment scan (lib/shell_quotes), and both block banners. Fail-safe
-like the old wrapper: no cwd in the payload, no jq/python3/git, an unreadable
-command or any internal error -> (0, "", "").
+prefilters, the field reads (json.loads; byte parity with the old one-jq read
+is pinned by hooks/cwd-drift-guard.probe.sh's json-fields rows against a
+reference that still runs that jq program), the leading-`cd`
+resolution (bash sed/case semantics per line), the repo rev-parse and
+linked-worktree detection (git + realpath subprocesses, fail-toward-allow),
+the session memo wiring, the quote-stripped segment scan (lib/shell_quotes),
+and both block banners. Fail-safe like the old wrapper: no cwd in the payload,
+no python3/git, an unreadable command or any internal error -> (0, "", "").
 """
 
+import json
 import os
 import re
 import shutil
@@ -20,44 +23,57 @@ import time
 _BAR = "━" * 67
 
 
-_JQ_PROGRAM = (
-    "def s: if . == null then \"\" elif type == \"string\" then . else tostring end\n"
-    "    | split(([0]|implode)) | join(\"\")\n"
-    "    | ([10]|implode) as $nl | until((endswith($nl)|not); .[:-1]);\n"
-    "  \"TOOL_NAME=\\(.tool_name | s | @sh) CMD=\\(.tool_input.command | s | @sh)"
-    " SHELL_CWD=\\(.cwd | s | @sh) RAW_SESSION_ID=\\((.session_id // \"\") | s | @sh)"
-    " RAW_AGENT_ID=\\((.agent_id // \"\") | s | @sh)\"\n"
-)
+def _s(value):
+    """jq's `s` from the old one-jq read: null -> "", string -> every NUL char
+    stripped then ALL trailing newlines stripped, anything else -> jq's
+    tostring (bool word, jq's number format — integers without decimals; huge
+    ints may format differently from jq, a divergence the probe pins at
+    verdict-outcome parity only — compact JSON for objects/arrays, separators
+    without spaces, key order preserved)."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.replace("\x00", "").rstrip("\n")
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
-def _jq_fields(payload_text):
-    """The one-jq read, verbatim: fork jq -r with the old wrapper's program and
-    parse its @sh assignments. Returns (tool_name, cmd, shell_cwd,
-    raw_session_id, raw_agent_id) or None on a jq failure (`|| exit 0`)."""
+def _json_fields(payload_text):
+    """The field read without jq: json.loads of the payload text, with the
+    exact semantics of the old one-jq read (hooks/cwd-drift-guard.probe.sh
+    keeps a reference that invokes jq with that program and compares
+    5-tuples). Returns (tool_name, cmd, shell_cwd, raw_session_id,
+    raw_agent_id), or None wherever jq exited non-zero — invalid JSON, a
+    top-level non-object, or a non-null non-object tool_input — which check()
+    fails open on. `// ""` maps null AND false to ""; 0 and "" are truthy and
+    survive."""
     try:
-        proc = subprocess.run(
-            ["jq", "-r", _JQ_PROGRAM],
-            input=payload_text.encode("utf-8", "surrogatepass"),
-            capture_output=True)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
-        return None
-    import shlex
-    fields = {}
-    try:
-        for token in shlex.split(proc.stdout.decode("utf-8", "replace")):
-            name, eq, value = token.partition("=")
-            if eq:
-                fields[name] = value
+        payload = json.loads(payload_text)
     except ValueError:
         return None
+    if not isinstance(payload, dict):
+        return None
+    tool_input = payload.get("tool_input")
+    if tool_input is not None and not isinstance(tool_input, dict):
+        return None
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    raw_session = payload.get("session_id")
+    if raw_session is None or raw_session is False:
+        raw_session = ""
+    raw_agent = payload.get("agent_id")
+    if raw_agent is None or raw_agent is False:
+        raw_agent = ""
     return (
-        fields.get("TOOL_NAME", ""),
-        fields.get("CMD", ""),
-        fields.get("SHELL_CWD", ""),
-        fields.get("RAW_SESSION_ID", ""),
-        fields.get("RAW_AGENT_ID", ""),
+        _s(payload.get("tool_name")),
+        _s(command),
+        _s(payload.get("cwd")),
+        _s(raw_session),
+        _s(raw_agent),
     )
 
 
@@ -333,7 +349,7 @@ def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_d
 
 def check(payload_text):
     allow = (0, "", "")
-    if not all(shutil.which(binary) for binary in ("jq", "python3", "git")):
+    if not all(shutil.which(binary) for binary in ("git",)):
         return allow
     payload = payload_text
     # Raw-JSON prefilter before any decode: a call that never spells git (in
@@ -350,7 +366,7 @@ def check(payload_text):
         return allow
     del stripped_input
 
-    fields = _jq_fields(payload)
+    fields = _json_fields(payload)
     if fields is None:
         return allow
     tool_name, cmd, shell_cwd, raw_session_id, raw_agent_id = fields

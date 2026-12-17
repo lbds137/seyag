@@ -22,15 +22,28 @@ import sys
 import tempfile
 
 
+def _jq_dumps(value):
+    """Compact json.dumps with the old fork construction's one extra escape:
+    the old wrapper emitted the ask JSON with `jq -cn --arg r "$R"` (git
+    3c4132e2), and jq escapes U+007F (DEL) as \\u007f where python
+    (ensure_ascii=False) emits the raw byte. Every other byte matches
+    json.dumps compact with ensure_ascii=False — both escape only ", \\ and
+    <0x20, with the same \\b \\f \\n \\r \\t shortcuts and \\u00xx lowercase
+    hex for the rest, leaving all other non-ASCII raw UTF-8. The raw DEL byte
+    is unambiguous in the dumps output, so a plain replace is byte-exact."""
+    return json.dumps(value, separators=(",", ":"),
+                      ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 def _s(value):
-    """jq's `s`: null -> "", non-string -> compact JSON, NUL bytes dropped,
-    every trailing newline stripped."""
+    """jq's `s`: null -> "", non-string -> compact JSON (jq-escaped, like the
+    ask JSON), NUL bytes dropped, every trailing newline stripped."""
     if value is None:
         text = ""
     elif isinstance(value, str):
         text = value
     else:
-        text = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+        text = _jq_dumps(value)
     return text.replace("\x00", "").rstrip("\n")
 
 
@@ -127,11 +140,11 @@ def check(payload_text):
         body = reason.split("\t", 1)[1]
     else:
         decision, body = "ask", reason
-    stdout = json.dumps({
+    stdout = _jq_dumps({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": decision,
             "permissionDecisionReason": body,
         }
-    }, separators=(",", ":"), ensure_ascii=False)
+    })
     return (0, stdout + "\n", "")
