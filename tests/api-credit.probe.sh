@@ -2301,6 +2301,7 @@ spec.loader.exec_module(mod)
 
 cases = [
     ["hook"],
+    ["book", "--session", "book:x"],
     ["statusline"],
     ["statusline", "--json"],
     ["balance"],
@@ -2356,4 +2357,131 @@ else
 fi
 }
 phase_104
+phase_105() {
+# 46. book: one API response per call into a book: session's (session, UTC day) entry.
+local B="$T/bk" L rc out out2 e bad_rcs j
+mkdir -p "$B"
+L="$B/l.jsonl"
+printf '{"currency":"USD","grants":[{"amount":50,"granted":"2026-10-01"}]}\n' > "$B/g.json"
+# bk LEDGER SESSION JSON [VAR=value ...]: book one response; prints stdout, rc in $B/rc.
+bk() {
+  local l=$1 s=$2 j=$3; shift 3
+  printf '%s' "$j" | ac SYG_CREDIT_LEDGER="$l" "$@" -- book --session "$s" 2> "$B/err"
+  echo $? > "$B/rc"
+}
+# jq-free field read: jf JSON EXPR (python expression over d).
+jf() { python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); print(eval(sys.argv[2]))' "$1" "$2"; }
+row() { python3 -I -c 'import json,sys
+for ln in open(sys.argv[1]):
+    e=json.loads(ln)
+    if e["session_id"]==sys.argv[2] and e["day"]==sys.argv[3]: print(json.dumps(e, sort_keys=True))' "$1" "$2" "$3"; }
+U() { printf '{"model":"%s","request_id":"%s","ts":"%s","usage":%s}' "$1" "$2" "$3" "$4"; }
+
+# 46a. A first booking creates the entry: m-a 1000 in + 500 out = $0.002.
+out=$(bk "$L" book:clf "$(U m-a r1 2026-10-12T10:00:00Z '{"input_tokens":1000,"output_tokens":500}')")
+e=$(row "$L" book:clf 2026-10-12)
+if [ "$(cat "$B/rc")" = 0 ] && [ "$(jf "$out" 'd["booked"], d["cost_usd"]')" = "(True, 0.002)" ] \
+   && [ "$(jf "$e" 'd["source"], d["requests"], d["cost_usd"], d["request_ids"], "transcript_path" in d, d["route"]')" = "('book', 1, 0.002, ['r1'], False, 'anthropic-api')" ]; then
+  ok "46a: book creates a source=book entry with the request priced (\$0.002), no transcript_path"
+else bad "46a: rc=$(cat "$B/rc") out=$out entry=$e err=$(cat "$B/err")"; fi
+
+# 46b. A second request the same UTC day adds to the same entry.
+bk "$L" book:clf "$(U m-a r2 2026-10-12T11:00:00Z '{"input_tokens":1000,"output_tokens":500}')" > /dev/null
+e=$(row "$L" book:clf 2026-10-12)
+if [ "$(jf "$e" 'd["requests"], d["cost_usd"], d["request_ids"], d["first_ts"], d["last_ts"], d["models"]["m-a"]["input_tokens"]')" = "(2, 0.004, ['r1', 'r2'], '2026-10-12T10:00:00Z', '2026-10-12T11:00:00Z', 2000)" ] \
+   && [ "$(grep -c '"book:clf"' "$L")" = 1 ]; then
+  ok "46b: a second same-day request adds to the one entry (2 requests, \$0.004, ts span)"
+else bad "46b: entry=$e"; fi
+
+# 46c. A request_id already in the ledger is not counted again; the file is untouched.
+cp "$L" "$B/before"
+out=$(bk "$L" book:clf "$(U m-a r2 2026-10-12T12:00:00Z '{"input_tokens":1000,"output_tokens":500}')")
+if [ "$(cat "$B/rc")" = 0 ] && [ "$(jf "$out" 'd["booked"], d["reason"]')" = "(False, 'request_id already in the ledger')" ] && cmp -s "$L" "$B/before"; then
+  ok "46c: a repeated request_id is not booked twice and the ledger is unchanged"
+else bad "46c: out=$out"; fi
+
+# 46d. Another UTC day gets its own entry.
+bk "$L" book:clf "$(U m-a r3 2026-10-13T00:30:00Z '{"input_tokens":1000}')" > /dev/null
+if [ "$(jf "$(row "$L" book:clf 2026-10-13)" 'd["requests"], d["cost_usd"]')" = "(1, 0.001)" ] \
+   && [ "$(jf "$(row "$L" book:clf 2026-10-12)" 'd["requests"]')" = 2 ]; then
+  ok "46d: a request on the next UTC day books into its own entry"
+else bad "46d: $(cat "$L")"; fi
+
+# 46e. The threshold card follows the prompt size (above 1000): 600 in + 600 cache read is
+#      1200 -> long rates (600*10 + 600*5)/1e6 = 0.009; 600 in alone stays on the base card.
+out=$(bk "$B/long.jsonl" book:clf "$(U m-long r-l1 2026-10-12T10:00:00Z '{"input_tokens":600,"cache_read_input_tokens":600}')" SYG_CREDIT_PRICE_TABLE_CMD="$T/pt-long.sh")
+out2=$(bk "$B/long.jsonl" book:clf "$(U m-long r-l2 2026-10-12T10:01:00Z '{"input_tokens":600}')" SYG_CREDIT_PRICE_TABLE_CMD="$T/pt-long.sh")
+if [ "$(jf "$out" 'd["cost_usd"]')" = 0.009 ] && [ "$(jf "$out2" 'd["cost_usd"]')" = 0.0006 ]; then
+  ok "46e: a 1200-token prompt prices on the long card (\$0.009), a 600-token one on the base card (\$0.0006)"
+else bad "46e: out=$out out2=$out2 err=$(cat "$B/err")"; fi
+
+# 46f. Cache writes: 1h at 2x input ($0.002 for 1000 on m-a), 5m at cacheWrite ($0.00125).
+out=$(bk "$B/cw.jsonl" book:clf "$(U m-a r-w1 2026-10-12T10:00:00Z '{"cache_creation":{"ephemeral_1h_input_tokens":1000,"ephemeral_5m_input_tokens":0}}')")
+out2=$(bk "$B/cw.jsonl" book:clf "$(U m-a r-w2 2026-10-12T10:00:00Z '{"cache_creation_input_tokens":1000}')")
+if [ "$(jf "$out" 'd["cost_usd"]')" = 0.002 ] && [ "$(jf "$out2" 'd["cost_usd"]')" = 0.00125 ]; then
+  ok "46f: a 1h cache write prices at 2x input, a flat cache_creation count at the 5m rate"
+else bad "46f: out=$out out2=$out2"; fi
+
+# 46g. A session without the book: prefix (or the bare prefix) is refused: exit 2, nothing written.
+cp "$L" "$B/before"
+bk "$L" 0b5e-uuid-like "$(U m-a r9 2026-10-12T10:00:00Z '{"input_tokens":1}')" > /dev/null; rc=$(cat "$B/rc")
+bk "$L" book: "$(U m-a r9 2026-10-12T10:00:00Z '{"input_tokens":1}')" > /dev/null
+if [ "$rc" = 2 ] && [ "$(cat "$B/rc")" = 2 ] && grep -q 'must start with' "$B/err" && cmp -s "$L" "$B/before"; then
+  ok "46g: a session id without book: (or bare book:) exits 2 and writes nothing"
+else bad "46g: rc=$rc rc2=$(cat "$B/rc") err=$(cat "$B/err")"; fi
+
+# 46h. Bad input exits 2 and writes nothing: no ledger var, non-JSON, no usage, no model, bad ts.
+printf '%s' "$(U m-a r9 2026-10-12T10:00:00Z '{"input_tokens":1}')" | ac -- book --session book:clf > /dev/null 2>&1; rc=$?
+bad_rcs=$rc
+for j in 'not json' '{"model":"m-a"}' '{"usage":{"input_tokens":1}}' "$(U m-a r9 not-a-time '{"input_tokens":1}')"; do
+  bk "$L" book:clf "$j" > /dev/null; bad_rcs="$bad_rcs $(cat "$B/rc")"
+done
+if [ "$bad_rcs" = "2 2 2 2 2" ] && cmp -s "$L" "$B/before"; then
+  ok "46h: unset SYG_CREDIT_LEDGER, non-JSON stdin, no usage, no model and a bad ts each exit 2, ledger unchanged"
+else bad "46h: rcs=$bad_rcs"; fi
+
+# 46i. A failing price table exits 1 before the ledger exists.
+bk "$B/pf.jsonl" book:clf "$(U m-a r9 2026-10-12T10:00:00Z '{"input_tokens":1}')" SYG_CREDIT_PRICE_TABLE_CMD="$T/pt-fail.sh" > /dev/null
+if [ "$(cat "$B/rc")" = 1 ] && [ ! -e "$B/pf.jsonl" ]; then
+  ok "46i: a failing price table exits 1 and writes nothing"
+else bad "46i: rc=$(cat "$B/rc")"; fi
+
+# 46j. An unpriced model is booked with cost null and listed; a zero-token response is not booked.
+out=$(bk "$B/up.jsonl" book:clf "$(U m-zzz r-u1 2026-10-12T10:00:00Z '{"input_tokens":5}')")
+out2=$(bk "$B/up.jsonl" book:clf "$(U m-a r-u2 2026-10-12T10:00:00Z '{"input_tokens":0}')")
+e=$(row "$B/up.jsonl" book:clf 2026-10-12)
+if [ "$(jf "$out" 'd["booked"], d["cost_usd"], d["reason"]')" = "(True, None, 'unpriced model')" ] \
+   && [ "$(jf "$out2" 'd["booked"], d["reason"]')" = "(False, 'no tokens')" ] \
+   && [ "$(jf "$e" 'd["unpriced_models"], d["requests"], d["cost_usd"]')" = "(['m-zzz'], 1, 0.0)" ]; then
+  ok "46j: an unpriced model books with cost null (listed in unpriced_models); a zero-token response is not booked"
+else bad "46j: out=$out out2=$out2 e=$e"; fi
+
+# 46k. The hook rewriting a transcript session leaves booked entries alone, and balance,
+#      daily and statusline count booked spend: transcript $0.001 (1000 in, m-a) + booked $0.005.
+uline msg-46 req-46 m-a 2026-10-12T09:00:00Z 1000 0 > "$P/S46.jsonl"
+hk S46 "$L" SYG_CREDIT_NOW=2026-10-13T12:00:00Z
+local b d s
+b=$(ac SYG_CREDIT_LEDGER="$L" SYG_CREDIT_GRANTS="$B/g.json" SYG_CREDIT_NOW=2026-10-13T12:00:00Z -- balance --json)
+d=$(ac SYG_CREDIT_LEDGER="$L" -- daily --json)
+s=$(ac SYG_CREDIT_LEDGER="$L" SYG_CREDIT_GRANTS="$B/g.json" SYG_CREDIT_NOW=2026-10-13T12:00:00Z -- statusline --json)
+if [ "$(jf "$(row "$L" book:clf 2026-10-12)" 'd["requests"]')" = 2 ] \
+   && [ "$(jf "$b" 'round(d["spent_usd"], 6)')" = 0.006 ] \
+   && [ "$(jf "$d" 'round(d["total"]["cost_usd"], 6), d["total"]["sessions"]')" = "(0.006, 2)" ] \
+   && [ "$(jf "$s" 'round(d["spent_usd"], 6)')" = 0.006 ]; then
+  ok "46k: the hook keeps booked entries; balance, daily and statusline count booked spend (\$0.006)"
+else bad "46k: b=$b d=$d s=$s"; fi
+
+# 46l. Concurrent bookings under the lock all land: 8 parallel distinct requests.
+local i pids=()
+for i in 1 2 3 4 5 6 7 8; do
+  printf '%s' "$(U m-a "r-c$i" 2026-10-12T10:00:0${i}Z '{"input_tokens":1000}')" \
+    | ac SYG_CREDIT_LEDGER="$B/cc.jsonl" -- book --session book:clf > /dev/null 2>&1 &
+  pids+=($!)
+done
+wait "${pids[@]}"
+if [ "$(jf "$(row "$B/cc.jsonl" book:clf 2026-10-12)" 'd["requests"], d["cost_usd"], len(d["request_ids"])')" = "(8, 0.008, 8)" ]; then
+  ok "46l: 8 concurrent bookings all land in one entry (8 requests, \$0.008)"
+else bad "46l: $(cat "$B/cc.jsonl")"; fi
+}
+phase_105
 exit $fail
