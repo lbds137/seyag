@@ -99,7 +99,8 @@ round to $0.00 are left out of it); grants without one count as "unspecified".
 Ledger: one JSON object per line, one per (session_id, day) where day is the UTC
 date of each request's timestamp, so a session's spend is split by UTC day.
 Fields: session_id, day, route, source ("transcript", or "book" for a booked
-entry, which has no transcript_path or sources_sig), first_ts and last_ts (of
+entry, which has no transcript_path or sources_sig but book_requests: [ts,
+cost_usd or null] per booked request, so calibrate can split it), first_ts and last_ts (of
 that day's requests), cost_usd, requests, request_ids (sorted), models
 ({model: {requests, input_tokens, output_tokens, cache_read_input_tokens,
 cache_write_5m_tokens, cache_write_1h_tokens, web_search_requests,
@@ -136,7 +137,9 @@ threshold cards included) and added to the (session, UTC day) entry, created
 with source "book" and no transcript_path or sources_sig; the whole
 read-modify-write runs under the ledger lock. The session must start with
 "book:" so it can never be a transcript session the hook would replace. A
-request_id already in any entry is not counted again; a request with no
+request_id already in any entry is not counted again (with no request_id, the
+message id is the dedupe key; a request_id or id that is present must be a
+non-empty string); a request with no
 tokens is not booked; the route gate (SYG_CREDIT_WHEN, the metered test) does
 not apply, since the caller says the spend is on the credit. Prints
 {session_id, day, booked, cost_usd[, reason]}: reason is "no tokens",
@@ -814,7 +817,10 @@ def book(ledger, sid, doc, now):
     ts = doc.get("ts")
     if ts is None:
         ts = iso(now)
-    rid = doc.get("request_id")
+    for k in ("request_id", "id"):
+        if doc.get(k) is not None and (not isinstance(doc[k], str) or not doc[k]):
+            raise BookError("%s must be a non-empty string when present" % k)
+    rid = doc.get("request_id") or doc.get("id")   # a response body carries only id: still a dedupe key
     # The transcript line shape, so a booked request is read exactly as the hook reads one.
     r = request_of({"type": "assistant", "timestamp": ts, "requestId": rid,
                     "message": {"model": model, "id": doc.get("id"), "usage": doc["usage"]}})
@@ -859,6 +865,9 @@ def book(ledger, sid, doc, now):
                 m["cost_usd"] = round(m["cost_usd"] + cost, 10)
             e["cost_usd"] = round(e["cost_usd"] + cost, 10)
         e["requests"] += 1
+        # per request, so calibrate can split the entry at an instant (no transcript to re-read)
+        e["book_requests"] = sorted((e.get("book_requests") or []) + [
+            [iso(r["ts"]), None if cost is None else round(cost, 10)]], key=lambda x: x[0])
         if r["request_id"] is not None:
             e["request_ids"] = sorted(set(e["request_ids"]) | {r["request_id"]})
         e["first_ts"] = min(e["first_ts"], iso(r["ts"]))
@@ -1848,6 +1857,14 @@ def pre_anchor_spend(entries, t):
     for e in entries:
         sid = e["session_id"]
         if e["day"] != day or sid in read:
+            continue
+        if isinstance(e.get("book_requests"), list):   # a booked entry splits per request
+            for x in e["book_requests"]:
+                try:
+                    if is_num(x[1]) and parse_ts(x[0]) < t:
+                        total += x[1]
+                except (TypeError, IndexError, ValueError):
+                    pass   # malformed pair: no instant or cost to count
             continue
         try:
             last = parse_ts(e["last_ts"])

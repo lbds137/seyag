@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.328 - 2026-12-16
 
 ### Features
-- **api-credit:** `book --session book:NAME` records API spend that has no Claude Code transcript (a classifier, a script on the same credit): stdin carries the model and a Messages API usage object (optional id, request_id, ts); it is priced as a transcript request is (long-context cards and 1h cache writes included) and added under the ledger lock to the `book:NAME` entry for its UTC day with source `book`, which the transcript hook never replaces; a request_id already in the ledger is not counted again, and a request with no tokens is not booked
+- **api-credit:** `book --session book:NAME` records API spend that has no Claude Code transcript (a classifier, a script on the same credit): stdin carries the model and a Messages API usage object (optional id, request_id, ts); it is priced as a transcript request is (long-context cards and 1h cache writes included) and added under the ledger lock to the `book:NAME` entry for its UTC day with source `book`, which the transcript hook never replaces; a request_id (else the message id) already in the ledger is not counted again, and a request with no tokens is not booked; booked entries keep per-request `book_requests` so `calibrate --at` can split them (#774)
 
 ## 0.3.327 - 2026-12-16
 
