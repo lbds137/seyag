@@ -92,4 +92,35 @@ hint yes 'rm -rf .claude/worktrees/agent-x/node_modules'
 hint yes 'find /srv/repo/.claude/worktrees/agent-x -name __pycache__ -exec rm -rf {} +'
 hint no 'rm -rf node_modules'
 hint no 'cd .claude/worktrees/agent-x && rm -rf node_modules'
+# The lib/json_fields.py port of this module's bare
+# json.loads/json.dumps sites in _jq_raw_str, pinned in-process: the
+# wrapper's own jq prefilter fails open on an unpaired \ud800 escape (jq 1.8.2
+# exits non-zero) before check() is reached, so the fork wrapper cannot
+# observe either divergence. The lone-surrogate row: at base the raw
+# surrogate rode into the block text (the xargs-line embed is the one element
+# that carries the command text; the targets are cache names alone) and
+# crashed the wrapper's utf-8 write; the port normalizes to U+FFFD and the
+# block still names the xargs rm. The emitter row pins the DEL escape a
+# NON-STRING command value now takes through the shared emitter (at base the
+# raw DEL byte). Red at base (json_fields.py does not exist there).
+lsout=$(python3 -I -B - "$(dirname "$HOOK")/lib/checks/cache-rm-redirect.py" <<'PYEOF' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("syg_probe_crr", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+rc, out, err = m.check('{"tool_input":{"command":"find . -name node_modules -print0 | xargs -0 rm -rf probe\\ud800"}}')
+if rc != 2 or any("\ud800" <= c <= "\udfff" for c in err) or "\ufffd" not in err:
+    print("FAIL|lone surrogate: rc=%r err=%r" % (rc, err)); sys.exit(1)
+got = m._jq_raw_str('{"tool_input":{"command":{"x":"rm -rf node_modules a\\u007fb"}}}', "tool_input.command")
+if got != '{"x":"rm -rf node_modules a\\u007fb"}':
+    print("FAIL|DEL escape: %r" % (got,)); sys.exit(1)
+print("PASS|surrogate normalizes to U+FFFD in the block text; non-string command DEL-escapes")
+PYEOF
+) && ls_rc=0 || ls_rc=$?
+if [ "$ls_rc" = 0 ] && grep -q '^PASS|' <<<"$lsout"; then
+  echo "ok   [json_fields port]: lone-surrogate xargs line embeds U+FFFD; non-string command DEL-escapes"
+else
+  echo "FAIL [json_fields port]: $lsout"
+  fail=1
+fi
 exit $fail

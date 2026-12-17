@@ -212,9 +212,12 @@ def git_unanswered_block(calls):
 # ONE DEADLINE for the git work: this hook has no alarm of its own, so the git
 # calls get the hook's limit less headroom to produce a clean diagnostic block
 # ahead of the outer timeout (hooks.json also sets "timeout": 600 and
-# "onFailure": "block"). The limit is SYG_HOOK_TIMEOUT_SECONDS (run.sh event
-# mode) when set, else 600 s (lib/private_terms.py, shared with
-# private-term-guard.sh). A limit at or under the headroom leaves no budget.
+# "onFailure": "block"). The limit is SYG_HOOK_TIMEOUT_SECONDS when set, else
+# 600 s (lib/private_terms.py, shared with private-term-guard.sh); run.sh sets
+# that var only when a timeout binary runs the hook (fork and event-bundle
+# alike, to the per-hook limit or the clamped bundle budget) and unsets an
+# inherited one otherwise, so with it unset the harness default applies.
+# A limit at or under the headroom leaves no budget.
 LIMIT = hook_limit_seconds()
 BUDGET = hook_budget_seconds(LIMIT)
 if BUDGET <= 0:

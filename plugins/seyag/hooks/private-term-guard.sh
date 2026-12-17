@@ -114,9 +114,12 @@
 # catastrophic pattern) blocks with a message naming the terms file. The whole
 # check (reading the terms, collecting items through git, and matching) is also
 # bounded by the hook's own limit less 3 s: the limit is the hooks.json
-# `timeout` (600), or in run.sh event mode SYG_EVENT_HOOK_TIMEOUT (run.sh sets
-# SYG_HOOK_TIMEOUT_SECONDS to it), capped at 600. Either bound blocks with its
-# message; a limit of 3 s or less leaves no budget and always blocks.
+# `timeout` (600), capped at 600 (lib/private_terms.py reads
+# SYG_HOOK_TIMEOUT_SECONDS when run.sh set it — set only when a timeout
+# binary runs the hook, fork mode to the per-hook limit, event mode to the
+# clamped bundle budget; run.sh unsets an inherited value otherwise). Either
+# bound blocks with its message; a limit of 3 s or less leaves no budget and
+# always blocks.
 #
 # BYPASS: `SYG_ALLOW_PRIVATE_TERM=1` as an assignment in the matched command's
 # own prefix (`VAR=1 git commit …`, `env VAR=1 gh …`); a mention elsewhere in

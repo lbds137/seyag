@@ -16,11 +16,30 @@ import shutil
 def _jq_raw_str(payload, path):
     """The value at `path` as `jq -r '... // empty'` prints it, with the
     trailing newlines bash command substitution strips already removed; None
-    when jq would print nothing (null/false) or the payload is unparsable."""
+    when jq would print nothing (null/false) or the payload is unparsable.
+    The load normalizes lone-surrogate escapes and a non-string value dumps
+    through the shared emitter's DEL escape (lib/json_fields.py, the check
+    family's shared home for the jq-parity helpers); None too when the
+    shared import fails (fail-open like the caller)."""
+    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    import sys
+    try:
+        sys.path.insert(0, lib_dir)
+        import json_fields
+    except Exception:
+        return None
+    finally:
+        # Leave sys.path as found (the bundle runs other members after this):
+        # drop the one entry inserted above, if it is still there.
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
     try:
         value = json.loads(payload)
     except Exception:
         return None
+    value = json_fields.normalize_surrogates(value)
     for key in path.split("."):
         value = value.get(key) if isinstance(value, dict) else None
         if value is None or value is False:
@@ -28,7 +47,7 @@ def _jq_raw_str(payload, path):
     if isinstance(value, str):
         text = value
     else:
-        text = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+        text = json_fields.dumps(value)
     return text.rstrip("\n")
 
 

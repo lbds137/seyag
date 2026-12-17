@@ -4,8 +4,10 @@
 printed and exited before its python judge call moved here: the jq field reads
 (NUL-separated, NUL-stripped, trailing-newline-stripped), the bash prefilter,
 the `<verdict>\t<reason>` split on the first tab with the ask fallback, and the
-compact hookSpecificOutput JSON live here now. The block text in the reason is
-owner-pinned and must stay byte-identical. The judgment itself stays in
+compact hookSpecificOutput JSON live here now — the field reads and the ask
+emitter are lib/json_fields.py's, the check family's shared home for the
+jq-parity helpers (dumps, normalize_surrogates, s). The block text in the
+reason is owner-pinned and must stay byte-identical. The judgment itself stays in
 lib/discard.py UNCHANGED: the module runs its judge walk on import, reading
 the command text on fd 3 (the old invocation's contract), so check() feeds fd
 3, captures what the judge prints, and swallows its silent exits — the same
@@ -20,52 +22,6 @@ import os
 import shutil
 import sys
 import tempfile
-
-
-def _jq_dumps(value):
-    """Compact json.dumps with the old fork construction's one extra escape:
-    the old wrapper emitted the ask JSON with `jq -cn --arg r "$R"` (git
-    3c4132e2), and jq escapes U+007F (DEL) as \\u007f where the
-    python emitter (ensure_ascii=False) emits the raw byte. Every other
-    byte matches json.dumps compact with ensure_ascii=False — both escape
-    only ", \\ and <0x20, with the same \\b \\f \\n \\r \\t shortcuts and
-    \\u00xx lowercase hex for the rest, leaving all other non-ASCII raw
-    UTF-8. The raw DEL byte is unambiguous in the dumps output, so a plain
-    replace is byte-exact."""
-    return json.dumps(value, separators=(",", ":"),
-                      ensure_ascii=False).replace("\x7f", "\\u007f")
-
-
-def _normalize_surrogates(value):
-    """Normalize lone surrogates to U+FFFD — one per lone surrogate —
-    recursively (dict keys and values, list items): json.loads keeps a lone
-    \\ud800 escape as a lone surrogate in the str, and any later utf-8
-    encode of it raises UnicodeEncodeError — here the fd-3 command write
-    inside _run_judge, which check() then swallows as fail-open, so the
-    hook would allow silently instead of judging. Valid text (a surrogate
-    PAIR is already combined by json.loads) round-trips byte-unchanged."""
-    if isinstance(value, str):
-        if not any("\ud800" <= ch <= "\udfff" for ch in value):
-            return value
-        return "".join("\ufffd" if "\ud800" <= ch <= "\udfff" else ch
-                       for ch in value)
-    if isinstance(value, list):
-        return [_normalize_surrogates(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _normalize_surrogates(item) for key, item in value.items()}
-    return value
-
-
-def _s(value):
-    """jq's `s`: null -> "", non-string -> compact JSON (jq-escaped, like the
-    ask JSON), NUL bytes dropped, every trailing newline stripped."""
-    if value is None:
-        text = ""
-    elif isinstance(value, str):
-        text = value
-    else:
-        text = _jq_dumps(value)
-    return text.replace("\x00", "").rstrip("\n")
 
 
 def _run_judge(lib_dir, cmd, cwd, session_id):
@@ -129,14 +85,27 @@ def check(payload_text):
     allow = (0, "", "")
     if not all(shutil.which(binary) for binary in ("jq", "python3", "git")):
         return allow
+    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        sys.path.insert(0, lib_dir)
+        import json_fields
+    except Exception:
+        return allow
+    finally:
+        # Leave sys.path as found (the bundle runs other members after this):
+        # drop the one entry inserted above, if it is still there.
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
     try:
         payload = json.loads(payload_text)
-        payload = _normalize_surrogates(payload)
-        tool_name = _s(payload.get("tool_name"))
-        cmd = _s((payload.get("tool_input") or {}).get("command")
-                 if isinstance(payload.get("tool_input"), dict) else None)
-        cwd = _s(payload.get("cwd"))
-        session_id = _s(payload.get("session_id"))
+        payload = json_fields.normalize_surrogates(payload)
+        tool_name = json_fields.s(payload.get("tool_name"))
+        cmd = json_fields.s((payload.get("tool_input") or {}).get("command")
+                            if isinstance(payload.get("tool_input"), dict) else None)
+        cwd = json_fields.s(payload.get("cwd"))
+        session_id = json_fields.s(payload.get("session_id"))
     except Exception:
         return allow
     if tool_name != "Bash" or not cmd or not cwd:
@@ -144,7 +113,6 @@ def check(payload_text):
     if not any(word in cmd for word in ("reset", "restore", "clean", "checkout", "switch")):
         return allow
 
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
         reason_out = _run_judge(lib_dir, cmd, cwd, session_id)
     except Exception:
@@ -162,7 +130,7 @@ def check(payload_text):
         body = reason.split("\t", 1)[1]
     else:
         decision, body = "ask", reason
-    stdout = _jq_dumps({
+    stdout = json_fields.dumps({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": decision,

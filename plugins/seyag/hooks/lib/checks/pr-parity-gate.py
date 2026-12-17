@@ -20,18 +20,37 @@ import time
 
 def _jq_raw_str(payload, *keys):
     """`.a // empty` as `jq -r` prints it, with trailing newlines the shell
-    would strip removed; None when jq prints nothing or fails to parse."""
+    would strip removed; None when jq prints nothing or fails to parse. The
+    load normalizes lone-surrogate escapes and a non-string value dumps
+    through the shared emitter's DEL escape (lib/json_fields.py, the check
+    family's shared home for the jq-parity helpers); None too when the
+    shared import fails (fail-open like the caller)."""
+    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    import sys
+    try:
+        sys.path.insert(0, lib_dir)
+        import json_fields
+    except Exception:
+        return None
+    finally:
+        # Leave sys.path as found (the bundle runs other members after this):
+        # drop the one entry inserted above, if it is still there.
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
     try:
         value = json.loads(payload)
     except Exception:
         return None
+    value = json_fields.normalize_surrogates(value)
     for key in keys:
         value = value.get(key) if isinstance(value, dict) else None
     if value is None or value is False:
         return ""
     if isinstance(value, str):
         return value.rstrip("\n")
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False).rstrip("\n")
+    return json_fields.dumps(value).rstrip("\n")
 
 
 def check(payload_text):

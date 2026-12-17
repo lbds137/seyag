@@ -269,6 +269,61 @@ if [ "$RC" = 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ]; then echo "ok   [6c empty in
 run_hook "$(jq -cn '{tool_name: "Bash", tool_input: {command: "git push --force origin b"}}')"
 if [ "$RC" = 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ]; then echo "ok   [6d no cwd]: exit 0 silent"; else echo "FAIL [6d no cwd]: rc=$RC out=$OUT err=$ERR"; fail=1; fi
 
+# 6.5 The lib/json_fields.py port of this module's bare
+# json.loads/json.dumps sites, pinned in-process (the same way event-bundle
+# mode runs it): the wrapper's own jq prefilter fails open on an unpaired
+# \ud800 escape (jq 1.8.2 exits non-zero) before check() is reached. The
+# lone-surrogate row: at base the raw surrogate rode into the judge's fd-3
+# command text and its emit crashed the write, surfacing as the silent
+# allow; the port normalizes to U+FFFD and the command still judges —
+# decision ask, U+FFFD in the reason. Red at base. The emitter row pins the
+# shared s() the dumps site (the module's inline `_s` at base) now goes
+# through, against jq's tostring for exactly the classes the port changed
+# there — DEL in a non-string value (jq escapes it, bare json.dumps did
+# not) and the bool/int words. The integral-float format is pinned to the
+# DECIDED unified form (cwd-drift's `_s`: 600.0 renders "600") and not to
+# jq, which since 1.7 preserves the literal's decimals ("600.0" on this
+# machine's jq 1.8.2) — the same version-dependent class as the huge ints
+# the cwd-drift probe pins at verdict-outcome parity only. Red at base
+# (json_fields.py does not exist there).
+fpout=$(env SYG_FP_TEMP_ROOTS_OVERRIDE= python3 -I -B - "$SCRIPT_DIR/lib/checks/force-push-guard.py" "$REPO" <<'PYEOF' 2>&1
+import importlib.util, json, os, subprocess, sys
+spec = importlib.util.spec_from_file_location("syg_probe_fpg", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1])))
+sys.path.insert(0, lib_dir)
+import json_fields
+sys.path.remove(lib_dir)
+rc, out, err = m.check('{"tool_name":"Bash","tool_input":{"command":"git push --force origin a\\ud800b"},'
+                       '"cwd":"%s","session_id":"s-lone-surrogate"}' % sys.argv[2])
+if rc != 0 or not out:
+    print("FAIL|lone surrogate: check returned (%r, %r, %r)" % (rc, out, err)); sys.exit(1)
+decision = json.loads(out)["hookSpecificOutput"]["permissionDecision"]
+reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"]
+if decision != "ask" or "\ufffd" not in reason:
+    print("FAIL|lone surrogate: decision=%r reason=%r" % (decision, reason)); sys.exit(1)
+for fixture, prog in [
+    (True, "true | tostring"),
+    (7, "7 | tostring"),
+    ({"x": "a\u007fb"}, '{x: ("a" + ([127] | implode) + "b")} | tostring'),
+]:
+    ref = subprocess.run(["jq", "-jn", prog], capture_output=True).stdout.rstrip(b"\n")
+    new = json_fields.s(fixture).encode("utf-8")
+    if ref != new:
+        print("FAIL|shared emitter: %r jq=%r module=%r" % (fixture, ref, new)); sys.exit(1)
+if json_fields.s(600.0) != "600":
+    print("FAIL|shared emitter: 600.0 rendered %r" % json_fields.s(600.0)); sys.exit(1)
+print("PASS|lone surrogate judges (ask, U+FFFD); shared emitter matches jq tostring")
+PYEOF
+) && fp_rc=0 || fp_rc=$?
+if [ "$fp_rc" = 0 ] && grep -q '^PASS|' <<<"$fpout"; then
+  echo "ok   [json_fields port]: lone-surrogate command still judges (ask, U+FFFD); shared emitter matches jq"
+else
+  echo "FAIL [json_fields port]: $fpout"
+  fail=1
+fi
+
 # 7. Through run.sh: the ask is forwarded; SYG_DISABLE=force-push passes.
 via_run() { # <disable-value>
   payload "$REPO" "git push --force origin b" \

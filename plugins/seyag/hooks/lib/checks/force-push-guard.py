@@ -2,8 +2,10 @@
 reproduces, byte for byte, what hooks/force-push-guard.sh printed and exited
 before its python judge call moved here. The judgment stays in lib/force_push.py
 UNCHANGED (it runs its judge walk on import, reading the command text on fd 3,
-which check() feeds, capturing what the judge prints). Fail-open like the old
-wrapper: malformed JSON, missing jq/python3/git, any internal error -> allow.
+which check() feeds, capturing what the judge prints). The field reads are
+lib/json_fields.py's (the check family's shared home for the jq-parity
+helpers). Fail-open like the old wrapper: malformed JSON, missing
+jq/python3/git, a json_fields import failure, any internal error -> allow.
 """
 
 import io
@@ -12,17 +14,6 @@ import os
 import shutil
 import sys
 import tempfile
-
-
-def _s(value):
-    """jq's `s`: null -> "", non-string -> compact JSON; NUL and trailing newlines stripped."""
-    if value is None:
-        text = ""
-    elif isinstance(value, str):
-        text = value
-    else:
-        text = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
-    return text.replace("\x00", "").rstrip("\n")
 
 
 def _run_judge(lib_dir, cmd, cwd, session_id):
@@ -86,13 +77,27 @@ def check(payload_text):
     allow = (0, "", "")
     if not all(shutil.which(binary) for binary in ("jq", "python3", "git")):
         return allow
+    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        sys.path.insert(0, lib_dir)
+        import json_fields
+    except Exception:
+        return allow
+    finally:
+        # Leave sys.path as found (the bundle runs other members after this):
+        # drop the one entry inserted above, if it is still there.
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
     try:
         payload = json.loads(payload_text)
-        tool_name = _s(payload.get("tool_name"))
-        cmd = _s((payload.get("tool_input") or {}).get("command")
-                 if isinstance(payload.get("tool_input"), dict) else None)
-        cwd = _s(payload.get("cwd"))
-        session_id = _s(payload.get("session_id"))
+        payload = json_fields.normalize_surrogates(payload)
+        tool_name = json_fields.s(payload.get("tool_name"))
+        cmd = json_fields.s((payload.get("tool_input") or {}).get("command")
+                            if isinstance(payload.get("tool_input"), dict) else None)
+        cwd = json_fields.s(payload.get("cwd"))
+        session_id = json_fields.s(payload.get("session_id"))
     except Exception:
         return allow
     if tool_name != "Bash" or not cmd or not cwd:
@@ -100,7 +105,6 @@ def check(payload_text):
     if "push" not in cmd:
         return allow
 
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
         result = _run_judge(lib_dir, cmd, cwd, session_id)
     except Exception:
