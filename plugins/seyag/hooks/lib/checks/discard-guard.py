@@ -25,14 +25,35 @@ import tempfile
 def _jq_dumps(value):
     """Compact json.dumps with the old fork construction's one extra escape:
     the old wrapper emitted the ask JSON with `jq -cn --arg r "$R"` (git
-    3c4132e2), and jq escapes U+007F (DEL) as \\u007f where python
-    (ensure_ascii=False) emits the raw byte. Every other byte matches
-    json.dumps compact with ensure_ascii=False — both escape only ", \\ and
-    <0x20, with the same \\b \\f \\n \\r \\t shortcuts and \\u00xx lowercase
-    hex for the rest, leaving all other non-ASCII raw UTF-8. The raw DEL byte
-    is unambiguous in the dumps output, so a plain replace is byte-exact."""
+    3c4132e2), and jq escapes U+007F (DEL) as \\u007f where the
+    python emitter (ensure_ascii=False) emits the raw byte. Every other
+    byte matches json.dumps compact with ensure_ascii=False — both escape
+    only ", \\ and <0x20, with the same \\b \\f \\n \\r \\t shortcuts and
+    \\u00xx lowercase hex for the rest, leaving all other non-ASCII raw
+    UTF-8. The raw DEL byte is unambiguous in the dumps output, so a plain
+    replace is byte-exact."""
     return json.dumps(value, separators=(",", ":"),
                       ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _normalize_surrogates(value):
+    """Normalize lone surrogates to U+FFFD — one per lone surrogate —
+    recursively (dict keys and values, list items): json.loads keeps a lone
+    \\ud800 escape as a lone surrogate in the str, and any later utf-8
+    encode of it raises UnicodeEncodeError — here the fd-3 command write
+    inside _run_judge, which check() then swallows as fail-open, so the
+    hook would allow silently instead of judging. Valid text (a surrogate
+    PAIR is already combined by json.loads) round-trips byte-unchanged."""
+    if isinstance(value, str):
+        if not any("\ud800" <= ch <= "\udfff" for ch in value):
+            return value
+        return "".join("\ufffd" if "\ud800" <= ch <= "\udfff" else ch
+                       for ch in value)
+    if isinstance(value, list):
+        return [_normalize_surrogates(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _normalize_surrogates(item) for key, item in value.items()}
+    return value
 
 
 def _s(value):
@@ -110,6 +131,7 @@ def check(payload_text):
         return allow
     try:
         payload = json.loads(payload_text)
+        payload = _normalize_surrogates(payload)
         tool_name = _s(payload.get("tool_name"))
         cmd = _s((payload.get("tool_input") or {}).get("command")
                  if isinstance(payload.get("tool_input"), dict) else None)

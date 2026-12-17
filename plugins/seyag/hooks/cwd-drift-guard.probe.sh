@@ -627,6 +627,12 @@ FIXTURES = [
     ("command array",
      '{"tool_name":"Bash","tool_input":{"command":["a"]},"cwd":"/r"}',
      ("Bash", '["a"]', "/r", "", "")),
+    ("command object with a DEL escape stays jq-escaped",
+     '{"tool_name":"Bash","tool_input":{"command":{"x":"a\\u007fb"}},"cwd":"/r"}',
+     ("Bash", '{"x":"a\\u007fb"}', "/r", "", "")),
+    ("command array with a DEL escape stays jq-escaped",
+     '{"tool_name":"Bash","tool_input":{"command":["a\\u007fb"]},"cwd":"/r"}',
+     ("Bash", '["a\\u007fb"]', "/r", "", "")),
     ("command with a NUL escape strips it",
      '{"tool_name":"Bash","tool_input":{"command":"a\\u0000b"},"cwd":"/r"}',
      ("Bash", "ab", "/r", "", "")),
@@ -674,6 +680,45 @@ if (ref is None or new is None or ref[0] != new[0] or "git" in ref[1] or "git" i
     bad += 1
 else:
     print("PASS|json-fields parity: huge-int command (verdict-outcome only; big-int byte format is jq-version dependent)|")
+
+# Lone-surrogate rows (PR round 1, finding 2): json.loads keeps a lone
+# \ud800 escape as a lone surrogate in the str, and a later utf-8 encode
+# (cli_runner's) would raise UnicodeEncodeError — a traceback instead of a
+# clean verdict. The module must NORMALIZE: one lone surrogate -> one
+# U+FFFD, recursively (the container path too, since
+# json.dumps(ensure_ascii=False) on a still-surrogate str re-creates the
+# crash downstream). No jq reference is compared here: the jq on this
+# machine (1.8.2) exits NON-ZERO on an unpaired-escape payload, so the old
+# one-jq read failed open on it and ref_fields is None — byte parity would
+# pin the jq version, not the module. The rows pin the decided port
+# behavior: the normalized field, red at base (the raw lone surrogate).
+for label, text, want_cmd in [
+    ("lone \\ud800 escape normalizes to U+FFFD",
+     '{"tool_name":"Bash","tool_input":{"command":"a\\ud800b"},"cwd":"/r"}',
+     "a\ufffdb"),
+    ("lone \\ud800 inside a container command",
+     '{"tool_name":"Bash","tool_input":{"command":{"x":"a\\ud800b"}},"cwd":"/r"}',
+     '{"x":"a\ufffdb"}'),
+]:
+    new = m._json_fields(text)
+    if new is None or new[1] != want_cmd:
+        print("FAIL|json-fields parity: %s|new=%r want_cmd=%r" % (label, new, want_cmd))
+        bad += 1
+        continue
+    print("PASS|json-fields parity: %s|" % label)
+
+# Surrogate PAIR positive control: json.loads combines the pair (valid
+# input — jq exits 0 on it too), so both sides emit the raw emoji and full
+# byte parity with ref_fields holds — the normalization must leave valid
+# text byte-unchanged.
+PAIR_TEXT = '{"tool_name":"Bash","tool_input":{"command":"git \\ud83d\\ude00 -x"},"cwd":"/r"}'
+ref = ref_fields(PAIR_TEXT)
+new = m._json_fields(PAIR_TEXT)
+if ref != new:
+    print("FAIL|json-fields parity: surrogate pair survives byte-identical|ref=%r new=%r" % (ref, new))
+    bad += 1
+else:
+    print("PASS|json-fields parity: surrogate pair survives byte-identical|")
 sys.exit(1 if bad else 0)
 PYEOF
 pf_rc=$?
@@ -702,7 +747,8 @@ fi
 # shimmed). The drift fixture must still block.
 NJ="$TMP/nojq"
 mkdir -p "$NJ/bin"
-for d in ${PATH//:/ }; do
+IFS=: read -ra NJ_DIRS <<< "$PATH"
+for d in "${NJ_DIRS[@]}"; do
   [ -d "$d" ] || continue
   for f in "$d"/*; do
     [ -e "$f" ] || continue
@@ -719,6 +765,24 @@ if ! PATH="$NJ/bin" command -v jq >/dev/null 2>&1 && [ "$nj_rc" = 2 ]; then
   echo "ok   [2]: no-jq functions: the guard still blocks its drift fixture with no jq binary (rc 2)"
 else
   echo "FAIL [rc=$nj_rc]: no-jq functions: the guard must still block with no jq on PATH"
+  fail=1
+fi
+
+# --- lone-surrogate end-to-end (PR round 1, finding 2): a drift pathspec
+# token carrying a lone \ud800 escape lands verbatim in the block banner
+# (_scan's blocked list prints the token), so at base the hook crashed at
+# the output encode: json.loads kept the lone surrogate in the str and the
+# utf-8 write raised UnicodeEncodeError -> traceback, rc 1. After the fix
+# the field read normalizes and the guard still blocks (rc 2), with the
+# token printed as U+FFFD. Red at base.
+count=$((count + 1))
+LS_PAYLOAD=$(printf '{"tool_name":"Bash","tool_input":{"command":"git add docs/x\\ud800.md"},"cwd":"%s","session_id":"s-lone-surrogate"}' "$SUB")
+printf '%s' "$LS_PAYLOAD" | env -u SYG_CWD_DRIFT_WORKTREE bash "$HOOK" >/dev/null 2>"$TMP/ls.err"
+ls_rc=$?
+if [ "$ls_rc" = 2 ] && ! grep -q Traceback "$TMP/ls.err"; then
+  echo "ok   [2]: lone-surrogate drift token still blocks (rc 2, no traceback)"
+else
+  echo "FAIL [rc=$ls_rc]: lone-surrogate drift token must still block without a traceback $(head -c 160 "$TMP/ls.err")"
   fail=1
 fi
 
