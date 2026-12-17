@@ -9,6 +9,7 @@ gdrive:README.md
 gdrive:plugins/seyag/bin/context-audit
 gdrive:plugins/seyag/hooks/broad-walk-guard.probe.sh
 gdrive:plugins/seyag/hooks/broad-walk-guard.sh
+gdrive:plugins/seyag/hooks/lib/checks/broad-walk-guard.py
 gdrive:tests/context-audit.probe.sh
 # lbds137
 lbds137:.claude-plugin/marketplace.json
