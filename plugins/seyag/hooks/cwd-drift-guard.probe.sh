@@ -562,8 +562,11 @@ done
 PF_OUT="$TMP/pf.out"
 PF_ERR="$TMP/pf.err"
 python3 -I -B - "$SCRIPT_DIR/lib/checks/cwd-drift-guard.py" >"$PF_OUT" 2>"$PF_ERR" <<'PYEOF'
-import importlib.util, shlex, subprocess, sys
+import importlib.util, os, shlex, subprocess, sys
 
+# hooks/lib on sys.path for the module's top-level `import json_fields` (the
+# one-loader contract); entry left in place — check() needs it too.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1]))))
 spec = importlib.util.spec_from_file_location("syg_probe_cdg", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)

@@ -88,24 +88,13 @@ def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_d
     """The quote-stripped segment scan, verbatim from the old wrapper's
     inline interpreter code, with its env inputs as parameters. Returns the
     blocked output text or ""."""
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    import sys
-    sys.path.insert(0, lib_dir)
-    try:
-        from shell_quotes import (
-            ESCAPED_BLANK,
-            QUOTED_SPAN,
-            strip_heredoc_bodies,
-            strip_quoted_indexed,
-        )
-    finally:
-        # Leave sys.path as found (the bundle runs other members after this):
-        # drop the one entry inserted above, if it is still there. shell_quotes
-        # has no function-level imports, so nothing later needs the entry.
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
+    # hooks/lib is already on sys.path (the one-loader contract).
+    from shell_quotes import (
+        ESCAPED_BLANK,
+        QUOTED_SPAN,
+        strip_heredoc_bodies,
+        strip_quoted_indexed,
+    )
 
     stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd))
     if stripped is None:

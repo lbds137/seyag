@@ -37,7 +37,6 @@ def _run_judge(cmd, cwd, state_file):
     mkstemp and the write sit inside the restoring try, so an early error
     closes the fd, unlinks the temp file, restores the saved fd 3, and
     returns None — the old failure value (the caller allows)."""
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
         saved_fd3 = os.dup(3)
     except OSError:
@@ -63,15 +62,16 @@ def _run_judge(cmd, cwd, state_file):
         os.environ["CWD"] = cwd
         os.environ["PT_STATE"] = state_file
         try:
-            sys.path.insert(0, lib_dir)
+            # hooks/lib is already on sys.path: both loaders hold it there for
+            # the whole check() call (the one-loader contract).
             import push_tree  # noqa: F401 - runs the judge walk on import
         except SystemExit:
             pass  # the judge's fail-open exit
     except Exception:
         ok = False
     finally:
-        # Leave sys.path, the environment and fd 3 as found (the bundle runs
-        # other members after this), on EVERY path — early errors included.
+        # Leave the environment and fd 3 as found (the bundle runs other
+        # members after this), on EVERY path — early errors included.
         if fd is not None:
             try:
                 os.close(fd)
@@ -91,10 +91,6 @@ def _run_judge(cmd, cwd, state_file):
                 os.environ[name] = old_env[name]
             else:
                 os.environ.pop(name, None)
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
         if saved_fd3 is not None:
             os.dup2(saved_fd3, 3)
             os.close(saved_fd3)

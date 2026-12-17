@@ -35,7 +35,6 @@ def _run_judge(transcript):
     contract; it reads the environment, not fd 3) and return what it printed:
     one `<id>\\t<label>` line per live task, or nothing. A judge failure is the
     old nonzero exit (the caller allows)."""
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     saved_stdout = os.dup(1)
     buf = io.StringIO()
     old_stdout = sys.stdout
@@ -44,19 +43,15 @@ def _run_judge(transcript):
     os.environ["HT_TRANSCRIPT"] = transcript
     ok = True
     try:
-        sys.path.insert(0, lib_dir)
+        # hooks/lib is already on sys.path (the one-loader contract).
         import handback_tasks  # noqa: F401 - runs the scan on import
     except SystemExit:
         pass  # the judge's fail-open exit
     except Exception:
         ok = False
     finally:
-        # Leave sys.path and the environment as found (the bundle runs other
-        # members after this).
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
+        # Leave the environment as found (the bundle runs other members
+        # after this).
         for name in ("HT_TRANSCRIPT",):
             if name in old_env:
                 os.environ[name] = old_env[name]

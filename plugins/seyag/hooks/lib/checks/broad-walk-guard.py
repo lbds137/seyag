@@ -46,7 +46,6 @@ def _run_scan(cmd, cwd):
     past 64 KiB. mkstemp and the write sit inside the restoring try, so an
     early error closes the fd, unlinks the temp file, restores the saved fd 3,
     and returns None — the old failure value (the caller allows)."""
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
         saved_fd3 = os.dup(3)
     except OSError:
@@ -70,10 +69,10 @@ def _run_scan(cmd, cwd):
         saved_stdout = os.dup(1)
         sys.stdout = buf
         os.environ["CWD"] = cwd
-        sys.path.insert(0, lib_dir)
         # --- the moved inline scan, verbatim (os/sys are this module's own
         # imports; the old body's inline `import os, sys` would make them
-        # function-local and unbind the uses above) ---
+        # function-local and unbind the uses above); hooks/lib is already on
+        # sys.path (the one-loader contract) ---
         from shell_quotes import command_pipelines, strip_redirections, unwrap_runners
 
         HOME = os.path.realpath(os.path.expanduser("~"))
@@ -218,7 +217,7 @@ def _run_scan(cmd, cwd):
     except Exception:
         ok = False  # the old traceback exit: the caller allows
     finally:
-        # Leave sys.path, the environment and fd 3 as found (the bundle runs
+        # Leave the environment and fd 3 as found (the bundle runs
         # other members after this), on EVERY path — an early fd-3 setup error
         # closes the fd, unlinks the temp file, restores the saved fd 3 and
         # returns the failure value below.
@@ -241,10 +240,6 @@ def _run_scan(cmd, cwd):
                 os.environ[name] = old_env[name]
             else:
                 os.environ.pop(name, None)
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
         if saved_fd3 is not None:
             os.dup2(saved_fd3, 3)
             os.close(saved_fd3)

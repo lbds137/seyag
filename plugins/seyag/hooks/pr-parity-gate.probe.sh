@@ -195,7 +195,10 @@ run "lint usage error (unknown base): skipped with a note" 0 'pr-parity-gate: sk
 # escape a NON-STRING command value now takes through the shared emitter (at
 # base the raw DEL byte). Red at base (json_fields.py does not exist there).
 ppout=$(python3 -I -B - "$SCRIPT_DIR/lib/checks/pr-parity-gate.py" "$FX" <<'PYEOF' 2>&1
-import importlib.util, sys
+import importlib.util, os, sys
+# hooks/lib on sys.path for the module's top-level `import json_fields` (the
+# one-loader contract); entry left in place — check() needs it too.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1]))))
 spec = importlib.util.spec_from_file_location("syg_probe_ppg", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)

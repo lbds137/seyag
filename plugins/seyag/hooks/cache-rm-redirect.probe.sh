@@ -104,7 +104,11 @@ hint no 'cd .claude/worktrees/agent-x && rm -rf node_modules'
 # NON-STRING command value now takes through the shared emitter (at base the
 # raw DEL byte). Red at base (json_fields.py does not exist there).
 lsout=$(python3 -I -B - "$(dirname "$HOOK")/lib/checks/cache-rm-redirect.py" <<'PYEOF' 2>&1
-import importlib.util, sys
+import importlib.util, os, sys
+# The module's top-level `import json_fields` needs hooks/lib on sys.path —
+# the one-loader contract puts it there in fork/bundle mode; this direct load
+# puts it there itself (entry left in place: check() needs it too).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1]))))
 spec = importlib.util.spec_from_file_location("syg_probe_crr", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)

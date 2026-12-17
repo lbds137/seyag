@@ -493,6 +493,59 @@ else
   bad "judge fd-3 early error closes every fd and restores fd 3: rc=$fd3_rc, err=$(head -c 200 "$FD3/err")"
 fi
 
+# --- member-state leak row (#781 review medium): the bundle runs members in
+# ONE process, and git_unanswered (arm/deadline/notes) plus commit_diff's
+# toplevel cache survive between members — the per-member cleanup restores
+# env/sys.path/cwd, not sys.modules. session-url-gate is the bundle's only
+# arm() caller, so it owns the reset: here it arms and its scan hits a git
+# call that does not answer (a PATH-shim git sleeping on the %B log call —
+# the only git form the outbound scan runs that no other member uses), and
+# its check() must reset both libs on every exit path. The next
+# commit_diff-based member (temporal-marker-guard, later in the manifest)
+# must then see fresh state and give its fork verdict: the staged-marker
+# block. Without the reset, commit_diff sees tripped() and reads an empty
+# diff, temporal allows, and the banner is absent — the row reddens. The
+# shim and the 1 s git timeout are scoped to THIS one invocation; every
+# other git call in the bundle execs the real git (shim passthrough) and
+# answers in milliseconds. Red with the fix reverted.
+STF="$TMP/stateleak"; make_tree "$STF"
+cp "$HOOKS/events.json" "$STF/hooks/events.json"
+STF_SHIM="$STF/shim"; mkdir -p "$STF_SHIM"
+STF_REAL_GIT=$(command -v git)
+cat > "$STF_SHIM/git" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+  case \$a in *%B*) sleep 300 ;; esac
+done
+exec "$STF_REAL_GIT" "\$@"
+EOF
+chmod +x "$STF_SHIM/git"
+# Fork leg first: temporal alone, fresh state, no shim and no git timeout —
+# its real verdict is the staged-marker block. Same command as the bundle leg
+# (the trailing push makes session-url-gate scan unpushed commit messages —
+# pushed_messages is the scan that hits the shimmed git log).
+ev_run "$STF" "$STF/f.out" "$STF/f.err" temporal-marker-guard \
+  "cd '$TP_REPO' && git commit -m x && git push" "$TP_REPO"
+STF_FORK_RC=$EV_RC
+# Bundle leg: the full event in one process — session-url-gate (arms, trips
+# on the shimmed log call, blocks on git did not answer) runs before
+# temporal-marker-guard. Fresh XDG_STATE_HOME: push-tree's judge writes state.
+mkdir -p "$STF/state"
+STF_RC=0
+payload Bash "cd '$TP_REPO' && git commit -m x && git push" "$TP_REPO" \
+  | CLAUDE_PROJECT_DIR="$PROJ" env PATH="$STF_SHIM:$PATH" SYG_HOOK_GIT_TIMEOUT_SECONDS=1 \
+  XDG_STATE_HOME="$STF/state" \
+  bash "$STF/hooks/run.sh" --event PreToolUse >"$STF/b.out" 2>"$STF/b.err" || STF_RC=$?
+if [ "$STF_FORK_RC" = 2 ] && grep -qF 'TEMPORAL-MARKER GUARD:' "$STF/f.err" \
+  && [ "$STF_RC" = 2 ] \
+  && grep -qF 'git did not answer' "$STF/b.err" \
+  && grep -qF 'TEMPORAL-MARKER GUARD:' "$STF/b.err"; then
+  ok "armed member's state does not leak into the next member's verdict"
+else
+  bad "armed member's state does not leak into the next member's verdict: fork rc=$STF_FORK_RC, bundle rc=$STF_RC, git-unanswered block $(grep -qF 'git did not answer' "$STF/b.err" && echo present || echo absent), temporal banner bundle=$(grep -qF 'TEMPORAL-MARKER GUARD:' "$STF/b.err" && echo present || echo absent) fork=$(grep -qF 'TEMPORAL-MARKER GUARD:' "$STF/f.err" && echo present || echo absent)"
+  fail=1
+fi
+
 # --- bundle off row: SYG_EVENT_BUNDLE=0 forks; the bundle marker stays absent ---
 OF="$TMP/off"; make_tree "$OF"
 stub_pair "$OF" zoff-a

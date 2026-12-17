@@ -61,22 +61,13 @@ def check(payload_text):
     hooks_dir = os.path.dirname(lib_dir)
     lint = os.path.join(hooks_dir, "..", "bin", "parity-matrix-lint")
 
-    import sys
     try:
-        sys.path.insert(0, lib_dir)
+        # hooks/lib is already on sys.path (the one-loader contract).
         from shell_quotes import prose_skip_safe, strip_redirections, unwrap_runners
         from shell_state import State, apply_dir_builtin, walk
         from turn_scan import bash_write_targets
     except Exception:
         return allow
-    finally:
-        # Leave sys.path as found (the bundle runs other members after this):
-        # drop the one entry inserted above, if it is still there. These libs
-        # have no function-level imports, so nothing later needs the entry.
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
 
     # The candidate walk, verbatim from the old inline python with the command
     # text as a parameter instead of fd 3.
