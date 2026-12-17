@@ -993,7 +993,8 @@ grep -qF 'platform.claude.com $187.50 est' <<< "$out1" && grep -qF 'platform.cla
 # $h/cr/<mode>.json (mode read from $h/cr/mode per request; "401" answers 401) and
 # logs each request path to $h/cr/hits.log. Fixture: one closed-day bucket on
 # 2026-10-07 of 929 cents (USD 9.29). An exact balance shows the bare figure: no
-# "est", no as-of day.
+# "est", no as-of day; the api-key lane's default-N renders (48c-48c3) are not
+# exact — the bucket day 10-07 has no ledger row, an unrecorded settle day.
 mkdir -p "$h/cr"
 cat > "$h/cr/srv.py" <<'PY'
 import os, sys
@@ -1093,26 +1094,31 @@ grep -qF 'platform.claude.com $187.50 est' <<< "$out_fail" && ! grep -qF '$190.7
     && ok "balance cache: a failing SYG_CREDIT_ADMIN_KEY_CMD renders the ledger estimate ('\$187.50 est'), caches the estimate JSON, and a succeeding command after it is provider-exact again" \
     || bad "balance cache cmd failure: '$out_fail' / $j_fail / '$out_fail2' / '$out_ok'"
 # 48c. API-key lane, keyed: 200 - (9.29 provider + 1.00 bridged from 10-08) -> green
-# '$189.71 (exp 10-21, 13d)', no est, no px.
+# '$189.71 est (exp 10-21, 13d)', no px. The est is the 0.3.329 settle-window
+# semantics: the fixture's provider bucket day (10-07) has no ledger row (the
+# lane's one entry is dated 10-08, after as_of), so 10-07 is a settle-window day
+# whose provider figure ran above the ledger — provider-billed spend the ledger
+# never recorded, marked est.
 raw=$(cr_render px-ok 2026-10-08T00:00:00Z "$h/credit/grants.json" "${px_key[@]}" <<< 1.00)
 out=$(strip <<< "$raw")
-grep -qF 'platform.claude.com $189.71 (exp 10-21, 13d)' <<< "$out" && grep -qF "$anth_label"$' \x1b[32m$189.71\x1b[0m' <<< "$raw" \
-    && ! grep -qE '~|px| est' <<< "$out" \
-    && ok "api-key lane provider-exact: '\$189.71 (exp 10-21, 13d)', no est, no px" || bad "api-key provider-exact: $out"
-# 48c2. API-key lane, keyed, overage: 5 granted - (9.29 + 8.00 bridged) -> magenta 'over $12.29'.
+grep -qF 'platform.claude.com $189.71 est (exp 10-21, 13d)' <<< "$out" && grep -qF "$anth_label"$' \x1b[32m$189.71 est\x1b[0m' <<< "$raw" \
+    && ! grep -qE '~|px' <<< "$out" \
+    && ok "api-key lane provider-exact: '\$189.71 est (exp 10-21, 13d)', est on the unrecorded settle day, no px" || bad "api-key provider-exact: $out"
+# 48c2. API-key lane, keyed, overage: 5 granted - (9.29 + 8.00 bridged) -> magenta
+# 'over $12.29 est' (est: the unrecorded settle day, as 48c).
 raw=$(cr_render px-over 2026-10-08T00:00:00Z "$h/credit/small.json" "${px_key[@]}" <<< 8.00)
 out=$(strip <<< "$raw")
-grep -qF 'platform.claude.com over $12.29 · ' <<< "$out" && grep -qF $'\x1b[35mover $12.29\x1b[0m' <<< "$raw" \
-    && ! grep -qE '~|px| est' <<< "$out" \
-    && ok "api-key lane provider-exact overage: magenta 'over \$12.29', no est, no px" || bad "api-key provider-exact overage: $out"
+grep -qF 'platform.claude.com over $12.29 est · ' <<< "$out" && grep -qF $'\x1b[35mover $12.29 est\x1b[0m' <<< "$raw" \
+    && ! grep -qE '~|px' <<< "$out" \
+    && ok "api-key lane provider-exact overage: magenta 'over \$12.29 est', no px" || bad "api-key provider-exact overage: $out"
 # 48c3. API-key lane, keyed, exactly spent: 9.29 granted - (9.29 provider + 0 bridged
-# from 10-08) = 0 -> red '$0.00', no est, no px.
+# from 10-08) = 0 -> red '$0.00 est', no px (est: as 48c).
 echo '{"grants":[{"amount":9.29,"granted":"2026-10-01","expires":"2026-10-21"}]}' > "$h/credit/zero.json"
 raw=$(cr_render px-zero 2026-10-08T00:00:00Z "$h/credit/zero.json" "${px_key[@]}" <<< 0)
 out=$(strip <<< "$raw")
-grep -qF 'platform.claude.com $0.00 · ' <<< "$out" && grep -qF $'\x1b[31m$0.00\x1b[0m' <<< "$raw" \
-    && ! grep -qE '~|px| est' <<< "$out" \
-    && ok "api-key lane provider-exact zero: red '\$0.00', no est, no px" || bad "api-key provider-exact zero: $out"
+grep -qF 'platform.claude.com $0.00 est · ' <<< "$out" && grep -qF $'\x1b[31m$0.00 est\x1b[0m' <<< "$raw" \
+    && ! grep -qE '~|px' <<< "$out" \
+    && ok "api-key lane provider-exact zero: red '\$0.00 est', no px" || bad "api-key provider-exact zero: $out"
 # 48d. Provider failure (the mock answers 401): the estimate shapes return. A fresh
 # cache dir, so neither api-credit's live-sum cache nor the balance cache answers.
 fleet_wk 80
