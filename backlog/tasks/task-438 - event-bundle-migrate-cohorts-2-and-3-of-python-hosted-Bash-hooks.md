@@ -1,15 +1,17 @@
 ---
 id: TASK-438
 title: 'event bundle: migrate cohorts 2 and 3 of python-hosted Bash hooks'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-14T16:15:20Z'
+updated_date: '2026-12-17T18:56:00Z'
 labels:
   - hooks
   - performance
-priority: high
 dependencies:
   - TASK-344
+priority: high
 ordinal: 438000
 ---
 
