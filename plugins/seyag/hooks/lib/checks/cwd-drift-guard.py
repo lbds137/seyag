@@ -23,50 +23,6 @@ import time
 _BAR = "━" * 67
 
 
-def _s(value):
-    """jq's `s` from the old one-jq read: null -> "", string -> every NUL char
-    stripped then ALL trailing newlines stripped, anything else -> jq's
-    tostring (bool word, jq's number format — integers without decimals; huge
-    ints may format differently from jq, a divergence the probe pins at
-    verdict-outcome parity only — compact JSON for objects/arrays, separators
-    without spaces, key order preserved, and jq's one extra escape: U+007F
-    (DEL) as \\u007f, where json.dumps(ensure_ascii=False) emits the raw
-    byte)."""
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return value.replace("\x00", "").rstrip("\n")
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return json.dumps(value, separators=(",", ":"),
-                      ensure_ascii=False).replace("\x7f", "\\u007f")
-
-
-def _normalize_surrogates(value):
-    """Normalize lone surrogates to U+FFFD — one per lone surrogate —
-    recursively (dict keys and values, list items): json.loads keeps a lone
-    \\ud800 escape as a lone surrogate in the str, and any later utf-8
-    encode of it raises UnicodeEncodeError — at the hook's output write, a
-    traceback rc 1 instead of a clean verdict (jq exits non-zero on such a
-    payload, so the old one-jq read failed open; this port judges it
-    normally instead). Valid text (a surrogate PAIR is already combined by
-    json.loads) round-trips byte-unchanged."""
-    if isinstance(value, str):
-        if not any("\ud800" <= ch <= "\udfff" for ch in value):
-            return value
-        return "".join("\ufffd" if "\ud800" <= ch <= "\udfff" else ch
-                       for ch in value)
-    if isinstance(value, list):
-        return [_normalize_surrogates(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _normalize_surrogates(item) for key, item in value.items()}
-    return value
-
-
 def _json_fields(payload_text):
     """The field read without jq: json.loads of the payload text, with the
     exact semantics of the old one-jq read (hooks/cwd-drift-guard.probe.sh
@@ -76,13 +32,29 @@ def _json_fields(payload_text):
     top-level non-object, or a non-null non-object tool_input — which check()
     fails open on. `// ""` maps null AND false to ""; 0 and "" are truthy and
     survive. A lone-surrogate escape is normalized to U+FFFD right after the
-    load (see _normalize_surrogates) — a divergence from the old read, which
-    exited non-zero on such a payload and failed open."""
+    load (lib/json_fields.normalize_surrogates — the shared home this module's
+    `_s` and normalizer moved to) — a divergence from the old read, which
+    exited non-zero on such a payload and failed open. A json_fields import
+    failure is None too (fail-open like everything here)."""
+    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    import sys
+    try:
+        sys.path.insert(0, lib_dir)
+        import json_fields
+    except Exception:
+        return None
+    finally:
+        # Leave sys.path as found (the bundle runs other members after this):
+        # drop the one entry inserted above, if it is still there.
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
     try:
         payload = json.loads(payload_text)
     except ValueError:
         return None
-    payload = _normalize_surrogates(payload)
+    payload = json_fields.normalize_surrogates(payload)
     if not isinstance(payload, dict):
         return None
     tool_input = payload.get("tool_input")
@@ -96,11 +68,11 @@ def _json_fields(payload_text):
     if raw_agent is None or raw_agent is False:
         raw_agent = ""
     return (
-        _s(payload.get("tool_name")),
-        _s(command),
-        _s(payload.get("cwd")),
-        _s(raw_session),
-        _s(raw_agent),
+        json_fields.s(payload.get("tool_name")),
+        json_fields.s(command),
+        json_fields.s(payload.get("cwd")),
+        json_fields.s(raw_session),
+        json_fields.s(raw_agent),
     )
 
 

@@ -109,7 +109,8 @@ printf 'not json\n' > "$PMJ"; pm_neg "(e) non-JSON" any
 mkdir -p "$T/pmnogh"
 declare -A pm_seen=()
 pm_targets=()
-for d in ${PATH//:/ }; do
+IFS=: read -ra pm_dirs <<< "$PATH"
+for d in "${pm_dirs[@]}"; do
   [ -d "$d" ] || continue
   for f in "$d"/*; do
     [ -x "$f" ] && [ -f "$f" ] || continue

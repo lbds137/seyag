@@ -184,6 +184,42 @@ unset SYG_PR_PARITY_BUDGET_S
 run "lint usage error (unknown base): skipped with a note" 0 'pr-parity-gate: skipped (parity-matrix-lint exited 2)' \
   'gh pr create --base no-such-branch --body-file miss.md'
 
+# The lib/json_fields.py port of this module's bare
+# json.loads/json.dumps sites in _jq_raw_str, pinned in-process: the
+# wrapper's own jq prefilter fails open on an unpaired \ud800 escape (jq 1.8.2
+# exits non-zero) before check() is reached, so the fork wrapper cannot
+# observe either divergence. The lone-surrogate row: at base the os.access on
+# the still-surrogate body-file path raised UnicodeEncodeError out of
+# check(); the port normalizes to U+FFFD and the gate reports its
+# "body file not readable" skip note instead. The emitter row pins the DEL
+# escape a NON-STRING command value now takes through the shared emitter (at
+# base the raw DEL byte). Red at base (json_fields.py does not exist there).
+ppout=$(python3 -I -B - "$SCRIPT_DIR/lib/checks/pr-parity-gate.py" "$FX" <<'PYEOF' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("syg_probe_ppg", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+pl = ('{"tool_name":"Bash","tool_input":{"command":"gh pr create --base main --body-file \'miss\\ud800.md\'"},'
+      '"cwd":"%s"}' % sys.argv[2])
+try:
+    rc, out, err = m.check(pl)
+except Exception as e:
+    print("FAIL|lone surrogate: check raised %s: %s" % (type(e).__name__, e)); sys.exit(1)
+if rc != 0 or "pr-parity-gate: skipped (body file not readable" not in err or "\ufffd" not in err:
+    print("FAIL|lone surrogate: rc=%r err=%r" % (rc, err)); sys.exit(1)
+got = m._jq_raw_str('{"tool_input":{"command":{"x":"a\\u007fb"}}}', "tool_input", "command")
+if got != '{"x":"a\\u007fb"}':
+    print("FAIL|DEL escape: %r" % (got,)); sys.exit(1)
+print("PASS|surrogate body file skips with U+FFFD; non-string command DEL-escapes")
+PYEOF
+) && pp_rc=0 || pp_rc=$?
+if [ "$pp_rc" = 0 ] && grep -q '^PASS|' <<<"$ppout"; then
+  echo "ok   [json_fields port]: lone-surrogate body-file name skips with U+FFFD; non-string command DEL-escapes"
+else
+  echo "FAIL [json_fields port]: $ppout"
+  fail=1
+fi
+
 # Toggle through run.sh: positive control first (the same command blocks).
 payload=$(jq -nc --arg c 'gh pr create --base main --body-file miss.md' --arg d "$FX" \
   '{tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse", tool_name: "Bash"}')

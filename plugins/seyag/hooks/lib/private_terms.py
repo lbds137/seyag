@@ -51,9 +51,11 @@ def match_seconds():
 def hook_limit_seconds():
     """The hook's own time limit in seconds (private-term-guard.sh's; session-url-gate.sh
     reuses it, its hooks.json entry having no timeout of its own, so the
-    harness default applies, assumed to be 600 s). run.sh event
-    mode sets SYG_HOOK_TIMEOUT_SECONDS to the per-hook timeout it runs the hook
-    under; when that parses as a finite number > 0 the limit is the smaller of
+    harness default applies, assumed to be 600 s). run.sh sets
+    SYG_HOOK_TIMEOUT_SECONDS only when a timeout binary runs the hook (fork
+    mode to the per-hook timeout, event mode to the clamped bundle budget and
+    per-member deadline; it unsets an inherited value otherwise); when the
+    var parses as a finite number > 0 the limit is the smaller of
     it and HOOK_TIMEOUT_SECONDS. The min is there because event mode's own
     dispatcher runs under the harness timeout, assumed to be the 600 s default.
     Otherwise HOOK_TIMEOUT_SECONDS."""

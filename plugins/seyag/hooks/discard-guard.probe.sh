@@ -820,7 +820,9 @@ if [ -z "$out" ]; then echo "ok   [SYG_DISABLE=discard via run.sh is silent]"; e
 # six characters \u007f, and the judge embeds the command text verbatim in its
 # reason, so a DEL inside the command reaches the ask JSON. End-to-end: a
 # DEL-carrying ask rebuilt with the old jq construction must equal the hook's
-# bytes. Plus the emitters directly: the module's _jq_dumps vs the same jq
+# bytes. Plus the emitters directly: the shared emitter the ask JSON goes
+# through (lib/json_fields.dumps, the check family's shared home for the
+# jq-parity helpers; it was this module's inline _jq_dumps) vs the same jq
 # construction for DEL, a non-ASCII char, a tab and a backslash. Red at base
 # (the module emitted the raw DEL byte; only the parity fix greens it).
 count=$((count + 1))
@@ -833,16 +835,20 @@ reason=$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out" 2>/dev/n
 expected=$(jq -cn --arg r "$reason" --arg d "ask" \
   '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}')
 emitters=$(python3 -I -B - "$SCRIPT_DIR/lib/checks/discard-guard.py" <<'PYEOF' 2>&1
-import importlib.util, subprocess, sys
+import importlib.util, os, subprocess, sys
 spec = importlib.util.spec_from_file_location("syg_probe_dg", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1])))
+sys.path.insert(0, lib_dir)
+import json_fields
+sys.path.remove(lib_dir)
 for r in ["x \x7f y", "caf\xe9", "a\tb", "b\\c and \"q\""]:
     old = subprocess.run(
         ["jq", "-cn", "--arg", "r", r, "--arg", "d", "ask",
          '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}'],
         capture_output=True).stdout.rstrip(b"\n")
-    new = m._jq_dumps({"hookSpecificOutput": {
+    new = json_fields.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "ask",
         "permissionDecisionReason": r}}).encode("utf-8")
     if old != new:
