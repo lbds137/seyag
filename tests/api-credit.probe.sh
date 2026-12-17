@@ -2482,6 +2482,36 @@ wait "${pids[@]}"
 if [ "$(jf "$(row "$B/cc.jsonl" book:clf 2026-10-12)" 'd["requests"], d["cost_usd"], len(d["request_ids"])')" = "(8, 0.008, 8)" ]; then
   ok "46l: 8 concurrent bookings all land in one entry (8 requests, \$0.008)"
 else bad "46l: $(cat "$B/cc.jsonl")"; fi
+
+# 46m. calibrate splits a booked entry at --at per request (book_requests): $1 at 10:00 and
+#      $2 at 14:00 booked on one day; an anchor at 12:00 counts only the $1 before it.
+local cal cal2
+bk "$B/cal.jsonl" book:clf "$(U m-a r-k1 2026-10-12T10:00:00Z '{"input_tokens":1000000}')" > /dev/null
+bk "$B/cal.jsonl" book:clf "$(U m-a r-k2 2026-10-12T14:00:00Z '{"input_tokens":2000000}')" > /dev/null
+cal=$(ac SYG_CREDIT_LEDGER="$B/cal.jsonl" SYG_CREDIT_NOW=2026-10-12T16:00:00Z -- calibrate 50 --at 2026-10-12T12:00:00Z 2> "$B/cal.err"); rc=$?
+if [ "$rc" = 0 ] && [[ "$cal" == 'anchored $50.00 at 2026-10-12T12:00:00Z (same-day spend before it $1.00)'* ]] \
+   && [ "$(jf "$(row "$B/cal.jsonl" book:clf 2026-10-12)" 'd["book_requests"]')" = "[['2026-10-12T10:00:00Z', 1.0], ['2026-10-12T14:00:00Z', 2.0]]" ]; then
+  ok "46m: calibrate --at inside a booked day's span splits it per request (\$1.00 before 12:00)"
+else bad "46m: rc=$rc cal=$cal err=$(cat "$B/cal.err")"; fi
+
+# 46n. With no request_id the message id is the dedupe key: the same response booked twice
+#      lands once.
+j='{"model":"m-a","id":"msg-n1","ts":"2026-10-12T10:00:00Z","usage":{"input_tokens":1000}}'
+out=$(bk "$B/n.jsonl" book:clf "$j"); out2=$(bk "$B/n.jsonl" book:clf "$j")
+if [ "$(jf "$out" 'd["booked"]')" = True ] && [ "$(jf "$out2" 'd["booked"], d["reason"]')" = "(False, 'request_id already in the ledger')" ] \
+   && [ "$(jf "$(row "$B/n.jsonl" book:clf 2026-10-12)" 'd["requests"], d["request_ids"]')" = "(1, ['msg-n1'])" ]; then
+  ok "46n: with no request_id, a re-booked response (same message id) is not counted twice"
+else bad "46n: out=$out out2=$out2"; fi
+
+# 46o. A request_id or id that is present but not a non-empty string exits 2, nothing written.
+cp "$L" "$B/before"
+bad_rcs=
+for j in '{"model":"m-a","request_id":123,"usage":{"input_tokens":1}}' '{"model":"m-a","request_id":"","usage":{"input_tokens":1}}' '{"model":"m-a","id":7,"usage":{"input_tokens":1}}'; do
+  bk "$L" book:clf "$j" > /dev/null; bad_rcs="$bad_rcs $(cat "$B/rc")"
+done
+if [ "$bad_rcs" = " 2 2 2" ] && cmp -s "$L" "$B/before"; then
+  ok "46o: a non-string or empty request_id/id exits 2 and writes nothing"
+else bad "46o: rcs=$bad_rcs"; fi
 }
 phase_105
 exit $fail
