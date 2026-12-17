@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.329 - 2026-12-17
+
+### Bug Fixes
+- **api-credit:** a settle-window day whose provider figure ran above the ledger no longer settles silently: those days are now counted (new `--json` field `provider_unrecorded_days`), they mark `remaining_usd` an estimate, and the balance basis line appends "; provider spend without ledger rows on N day(s)" — provider-billed spend the ledger never recorded was previously absorbed by the settle window's max(provider, ledger), and the balance could show exact (#775)
+
 ## 0.3.328 - 2026-12-16
 
 ### Features
