@@ -20,6 +20,8 @@ import subprocess
 import tempfile
 import time
 
+import json_fields
+
 _BAR = "━" * 67
 
 
@@ -34,22 +36,9 @@ def _json_fields(payload_text):
     survive. A lone-surrogate escape is normalized to U+FFFD right after the
     load (lib/json_fields.normalize_surrogates — the shared home this module's
     `_s` and normalizer moved to) — a divergence from the old read, which
-    exited non-zero on such a payload and failed open. A json_fields import
-    failure is None too (fail-open like everything here)."""
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    import sys
-    try:
-        sys.path.insert(0, lib_dir)
-        import json_fields
-    except Exception:
-        return None
-    finally:
-        # Leave sys.path as found (the bundle runs other members after this):
-        # drop the one entry inserted above, if it is still there.
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
+    exited non-zero on such a payload and failed open. (The json_fields import
+    itself sits at module top: a load failure lets the tool call through, the
+    way both check runners fail open.)"""
     try:
         payload = json.loads(payload_text)
     except ValueError:

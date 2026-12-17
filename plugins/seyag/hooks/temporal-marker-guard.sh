@@ -28,8 +28,9 @@
 # per-language because a combined regex would flag a TS private field such as
 # `#count = new Date('2026-…')`. A `#!` line is not a comment line.
 #
-# PATTERN: TEMPORAL_PATTERN below, the one copy (the probe extracts it from
-# this file). The date alternative is decade-scoped so a spec reference such as
+# PATTERN: TEMPORAL_PATTERN in lib/checks/temporal-marker-guard.py, the one
+# copy (the probe extracts it from the module). The date alternative is
+# decade-scoped so a spec reference such as
 # "RFC 3339 (2002-07-15)" passes. A bare `#NNNN` is bounded to 4-5 digits as
 # the hex-colour guard: a CSS hex is 3/4/6/8 characters, so `#123`, `#123456`
 # and `#1a2b3c` pass (the one gap is an all-numeric 4-digit RGBA hex). The bare
@@ -81,155 +82,11 @@ CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || echo "")
 # can commit. Python decides the real structure.
 [[ "$CMD" == *commit* ]] || exit 0
 
-CWD=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || CWD=""
-HOOK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-
-TEMPORAL_PATTERN='PR #[0-9]+|\bPR [0-9]+\b|PR-[0-9]+(\.[0-9a-z]+)*|GH-[0-9]+|[Bb]ug #[0-9]+|[Ii]ssue #[0-9]+|\(#[0-9]+\)|(fix(e[sd])?|close[sd]?|resolve[sd]?) #[0-9]+|#[0-9]{4,5}([^0-9]|$)|202[0-9]-[0-9]{2}-[0-9]{2}|Surfaced 202[0-9]|caught in (round|PR )|flagged by (review|PR)|round[- ][0-9]+ (claude-review|review)|Epic Phase|[Pp]ost-[Pp]hase|Phase [0-9]+[a-z]|Phase [0-9]+ (made|added|introduced|landed|removed|renamed|dropped)'
-
-# The command goes to python on fd 3, never through the environment (one env
-# string is capped at 128 KiB and a failed exec would fail open).
-RESULT=$(CWD="$CWD" HOOK_LIB="$HOOK_LIB" TEMPORAL_PATTERN="$TEMPORAL_PATTERN" \
-  python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$CMD" <<'PYEOF' 2>/dev/null
-import os
-import re
-import subprocess
-import sys
-
-sys.path.insert(0, os.environ["HOOK_LIB"])
-from shell_quotes import command_pipelines, unwrap_runners
-from commit_diff import commit_lines, join_dir, parse_add, parse_commit, parse_git, toplevel
-
-cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
-pattern = os.environ["TEMPORAL_PATTERN"]
-cwd = os.environ.get("CWD") or "."
-
-ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
-MAX_SHOWN = 10
-
-C_EXTS = {"ts", "tsx", "js", "jsx", "mjs", "cjs", "prisma", "go", "rs", "java",
-          "kt", "c", "h", "cpp", "cs", "swift"}
-HASH_EXTS = {"sh", "bash", "rb"}
-CODE_EXTS = C_EXTS | HASH_EXTS | {"py"}
-SHEBANG_RE = re.compile(r"^#!.*\b(bash|sh|python[0-9.]*|node)\b")
-
-C_PREFIX = re.compile(r"^\s*(//|\*|/\*)")
-HASH_PREFIX = re.compile(r"^\s*#(?!!)")
-PY_PREFIX = re.compile(r"^\s*(#(?!!)|\"\"\"|''')")
-
-
-def kind_of(top, path):
-    """Comment-prefix regex for a judged file, None when not judged or generated."""
-    full = os.path.join(top, path)
-    base = os.path.basename(path)
-    ext = base.rsplit(".", 1)[-1].lower() if "." in base else ""
-    try:
-        with open(full, "rb") as fh:
-            head = fh.read(4096).decode("utf-8", errors="replace").split("\n")[:5]
-    except OSError:
-        return None
-    if any("AUTO-GENERATED FILE" in h or "@generated" in h for h in head):
-        return None
-    if ext:
-        if ext not in CODE_EXTS:
-            return None
-        if ext == "py":
-            return PY_PREFIX
-        return HASH_PREFIX if ext in HASH_EXTS else C_PREFIX
-    m = SHEBANG_RE.match(head[0]) if head else None
-    if not m:
-        return None
-    iv = m.group(1)
-    if iv == "node":
-        return C_PREFIX
-    return PY_PREFIX if iv.startswith("python") else HASH_PREFIX
-
-
-def temporal_hits(lines, prefix):
-    cand = [ln for ln in lines if prefix.match(ln)]
-    if not cand:
-        return []
-    r = subprocess.run(["grep", "-Ei", "--binary-files=text", "-e", pattern],
-                       input="\n".join(cand).encode("utf-8", errors="replace"),
-                       capture_output=True)
-    return [h for h in r.stdout.decode("utf-8", errors="replace").split("\n") if h]
-
-
-violations = {}  # path -> [trimmed line]
-seen = set()
-state_cwd = cwd
-adds = []
-
-for pipeline in command_pipelines(cmd):
-    for argv in pipeline:
-        unwrapped, _info = unwrap_runners(argv)
-        if not unwrapped:
-            continue
-        name = os.path.basename(unwrapped[0])
-        if name == "cd":
-            tgt = [a for a in unwrapped[1:] if not a.startswith("-")]
-            if len(tgt) == 1:
-                state_cwd = join_dir(state_cwd, tgt[0])
-            continue
-        if name != "git":
-            continue
-        d, sub, rest = parse_git(unwrapped[1:], state_cwd)
-        if sub in ("add", "stage"):
-            spec = parse_add(rest)
-            spec["dir"] = d
-            adds.append(spec)
-            continue
-        if sub != "commit":
-            continue
-        prefix_words = argv[: max(0, len(argv) - len(unwrapped))]
-        bypass = False
-        for w in prefix_words:
-            m = ASSIGN_RE.match(w)
-            if m and m.group(1) == "SYG_ALLOW_TEMPORAL":
-                bypass = m.group(2) == "1"
-        if bypass:
-            continue
-        top = toplevel(d)
-        if not top:
-            continue
-        by_file = {}
-        for path, line in commit_lines(d, parse_commit(rest), adds):
-            by_file.setdefault(path, []).append(line)
-        for path, lines in by_file.items():
-            prefix = kind_of(top, path)
-            if prefix is None:
-                continue
-            for h in temporal_hits(lines, prefix):
-                key = (top, path, h)
-                if key in seen:
-                    continue
-                seen.add(key)
-                violations.setdefault(path, []).append(h.strip())
-
-if not violations:
-    sys.exit(0)
-
-total = sum(len(v) for v in violations.values())
-print("TEMPORAL-MARKER GUARD: added code-comment line(s) carry a date, PR/issue number or review archaeology:")
-shown = 0
-for path, hits in violations.items():
-    if shown >= MAX_SHOWN:
-        break
-    print(f"  {path}:")
-    for h in hits:
-        if shown >= MAX_SHOWN:
-            break
-        print(f"    {h[:200]}")
-        shown += 1
-if total > shown:
-    print(f"  ... and {total - shown} more")
-print("Dates, PR/issue numbers and review rounds in code comments rot; keep the invariant,")
-print("put the history in the commit message or PR body.")
-if adds:
-    print("A blocked 'git add && git commit' never ran its add: stage alone, check 'git diff --cached', then commit.")
-print("If a marker must stay (a quoted spec date), put SYG_ALLOW_TEMPORAL=1 in the commit command's own prefix.")
-PYEOF
-) || exit 0
-
-[ -n "$RESULT" ] || exit 0
-printf '%s\n' "$RESULT" >&2
-exit 2
+# The reads and prefilter above keep python off the fork path for a call that
+# cannot hit; lib/checks/temporal-marker-guard.py's check() repeats them and
+# holds the rest (the pipeline walk, the pattern, the grep subprocess and the
+# block text). This wrapper delegates the captured payload and exits with its
+# rc. The same check() runs in-process in event-bundle mode (run.sh --event
+# with runner: "python", lib/event_bundle.py).
+HOOKS_DIR=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOKS_DIR/lib/cli_runner.py" checks/temporal-marker-guard <<<"$INPUT"

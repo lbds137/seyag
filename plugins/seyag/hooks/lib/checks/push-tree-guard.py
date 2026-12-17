@@ -21,26 +21,7 @@ import subprocess
 import sys
 import tempfile
 
-
-def _shared():
-    """The shared jq-parity helpers module (lib/json_fields.py, the check
-    family's shared home for the jq-parity helpers), or None when the import
-    fails (fail-open like the caller)."""
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    import sys
-    try:
-        sys.path.insert(0, lib_dir)
-        import json_fields
-    except Exception:
-        return None
-    finally:
-        # Leave sys.path as found (the bundle runs other members after this):
-        # drop the one entry inserted above, if it is still there.
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
-    return json_fields
+import json_fields
 
 
 def _valid_id(value):
@@ -52,54 +33,68 @@ def _valid_id(value):
 def _run_judge(cmd, cwd, state_file):
     """Import the judge with the command on fd 3 (read once, at import) and
     CWD/PT_STATE in the environment, the old invocation's contract. fd 3 is a
-    temp FILE, like bash's 3<<<"$CMD": a pipe would block past 64 KiB. Returns
-    what the judge printed, or None when it failed, which is the old nonzero
-    exit (the caller allows)."""
+    temp FILE, like bash's 3<<<"$CMD": a pipe would block past 64 KiB.
+    mkstemp and the write sit inside the restoring try, so an early error
+    closes the fd, unlinks the temp file, restores the saved fd 3, and
+    returns None — the old failure value (the caller allows)."""
     lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
         saved_fd3 = os.dup(3)
     except OSError:
         saved_fd3 = None
-    fd, tmp_path = tempfile.mkstemp(prefix="syg-judge-cmd.")
+    fd = None
+    tmp_path = None
+    saved_stdout = None
+    buf = io.StringIO()
+    old_stdout = sys.stdout
+    old_env = {name: os.environ[name] for name in ("CWD", "PT_STATE") if name in os.environ}
+    ok = True
     try:
+        fd, tmp_path = tempfile.mkstemp(prefix="syg-judge-cmd.")
         os.write(fd, cmd.encode("utf-8", "surrogateescape") + b"\n")
         os.close(fd)
+        fd = None
         fd3 = os.open(tmp_path, os.O_RDONLY)
         if fd3 != 3:
             os.dup2(fd3, 3)
             os.close(fd3)
-    finally:
-        os.unlink(tmp_path)
-    saved_stdout = os.dup(1)
-    buf = io.StringIO()
-    old_stdout = sys.stdout
-    sys.stdout = buf
-    old_env = {name: os.environ[name] for name in ("CWD", "PT_STATE") if name in os.environ}
-    os.environ["CWD"] = cwd
-    os.environ["PT_STATE"] = state_file
-    ok = True
-    try:
-        sys.path.insert(0, lib_dir)
-        import push_tree  # noqa: F401 - runs the judge walk on import
-    except SystemExit:
-        pass  # the judge's fail-open exit
+        saved_stdout = os.dup(1)
+        sys.stdout = buf
+        os.environ["CWD"] = cwd
+        os.environ["PT_STATE"] = state_file
+        try:
+            sys.path.insert(0, lib_dir)
+            import push_tree  # noqa: F401 - runs the judge walk on import
+        except SystemExit:
+            pass  # the judge's fail-open exit
     except Exception:
         ok = False
     finally:
         # Leave sys.path, the environment and fd 3 as found (the bundle runs
-        # other members after this).
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
+        # other members after this), on EVERY path — early errors included.
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        if saved_stdout is not None:
+            sys.stdout = old_stdout
+            os.dup2(saved_stdout, 1)
+            os.close(saved_stdout)
         for name in ("CWD", "PT_STATE"):
             if name in old_env:
                 os.environ[name] = old_env[name]
             else:
                 os.environ.pop(name, None)
-        sys.stdout = old_stdout
-        os.dup2(saved_stdout, 1)
-        os.close(saved_stdout)
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
         if saved_fd3 is not None:
             os.dup2(saved_fd3, 3)
             os.close(saved_fd3)
@@ -128,22 +123,19 @@ def check(payload_text):
     allow = (0, "", "")
     if not all(shutil.which(binary) for binary in ("jq", "python3", "git")):
         return allow
-    shared = _shared()
-    if shared is None:
-        return allow
     try:
         payload = json.loads(payload_text)
     except Exception:
         return allow
-    payload = shared.normalize_surrogates(payload)
+    payload = json_fields.normalize_surrogates(payload)
     if not isinstance(payload, dict):
         return allow
     tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-    tool_name = shared.s(payload.get("tool_name"))
-    cmd = shared.s(tool_input.get("command"))
-    cwd = shared.s(payload.get("cwd"))
-    session_id = shared.s(payload.get("session_id"))
-    agent_id = shared.s(payload.get("agent_id"))
+    tool_name = json_fields.s(payload.get("tool_name"))
+    cmd = json_fields.s(tool_input.get("command"))
+    cwd = json_fields.s(payload.get("cwd"))
+    session_id = json_fields.s(payload.get("session_id"))
+    agent_id = json_fields.s(payload.get("agent_id"))
     if tool_name != "Bash" or not cmd or not cwd:
         return allow
     if not ("commit" in cmd or "push" in cmd or re.search(r"pr.*create", cmd, re.S)):

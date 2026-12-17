@@ -21,26 +21,7 @@ import re
 import shutil
 import sys
 
-
-def _shared():
-    """The shared jq-parity helpers module (lib/json_fields.py, the check
-    family's shared home for the jq-parity helpers), or None when the import
-    fails (fail-open like the caller)."""
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    import sys
-    try:
-        sys.path.insert(0, lib_dir)
-        import json_fields
-    except Exception:
-        return None
-    finally:
-        # Leave sys.path as found (the bundle runs other members after this):
-        # drop the one entry inserted above, if it is still there.
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
-    return json_fields
+import json_fields
 
 
 def _valid_id(value):
@@ -91,20 +72,17 @@ def check(payload_text):
     allow = (0, "", "")
     if shutil.which("jq") is None or shutil.which("python3") is None:
         return allow
-    shared = _shared()
-    if shared is None:
-        return allow
     try:
         payload = json.loads(payload_text)
     except Exception:
         return allow
-    payload = shared.normalize_surrogates(payload)
+    payload = json_fields.normalize_surrogates(payload)
     if not isinstance(payload, dict):
         return allow
-    tool_name = shared.s(payload.get("tool_name"))
-    session_id = shared.s(payload.get("session_id"))
-    agent_id = shared.s(payload.get("agent_id"))
-    transcript = shared.s(payload.get("transcript_path"))
+    tool_name = json_fields.s(payload.get("tool_name"))
+    session_id = json_fields.s(payload.get("session_id"))
+    agent_id = json_fields.s(payload.get("agent_id"))
+    transcript = json_fields.s(payload.get("transcript_path"))
     if tool_name != "SubagentHandback":
         return allow
     if not session_id or not agent_id or not transcript:

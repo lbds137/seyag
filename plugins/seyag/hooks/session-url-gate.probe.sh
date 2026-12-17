@@ -821,9 +821,12 @@ else
 fi
 
 EXC_DIR="$TMP/exc_copy"
-mkdir -p "$EXC_DIR/lib"
+mkdir -p "$EXC_DIR/lib/checks"
 cp "$HOOK" "$EXC_DIR/session-url-gate.sh"
 cp "$SCRIPT_DIR"/lib/*.py "$EXC_DIR/lib/"
+# The judgment lives in lib/checks/session-url-gate.py now; the wrapper only
+# execs lib/cli_runner.py, so the copy needs the checks dir too.
+cp "$SCRIPT_DIR"/lib/checks/*.py "$EXC_DIR/lib/checks/"
 cat >"$EXC_DIR/lib/outbound.py" <<'PYEOF'
 import os
 import git_unanswered

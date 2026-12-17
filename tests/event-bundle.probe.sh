@@ -15,7 +15,8 @@ export PYTHONDONTWRITEBYTECODE=1
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOKS="$REPO/plugins/seyag/hooks"
 COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-parity-gate
-  recursive-rm-guard broad-walk-guard push-tree-guard handback-live-task-gate)
+  recursive-rm-guard broad-walk-guard push-tree-guard handback-live-task-gate
+  session-url-gate worktree-branch-guard temporal-marker-guard ask-pretext-guard)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -100,13 +101,17 @@ stub_entries() { # NAME...
 }
 
 # --- bundle module rows: each migrated check module exists, imports, callable check ---
+# The loader's contract (cli_runner/event_bundle put hooks/lib on sys.path
+# around the load; TASK-438): the row provides the same path for its direct
+# exec, so the modules' top-level `import json_fields` resolves.
 for h in "${COHORT[@]}"; do
   if [ -f "$HOOKS/lib/checks/$h.py" ] \
     && python3 -c 'import importlib.util, sys
+sys.path.insert(0, sys.argv[2])
 spec = importlib.util.spec_from_file_location("syg_probe_check", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-sys.exit(0 if callable(getattr(m, "check", None)) else 1)' "$HOOKS/lib/checks/$h.py" 2>/dev/null; then
+sys.exit(0 if callable(getattr(m, "check", None)) else 1)' "$HOOKS/lib/checks/$h.py" "$HOOKS/lib" 2>/dev/null; then
     ok "bundle module $h"
   else
     bad "bundle module $h: lib/checks/$h.py missing or check() not importable/callable"
@@ -320,6 +325,173 @@ eq_handback() {
   fi
 }
 eq_handback hb-eq-clean hb-eq-live
+
+# --- TASK-438 cohort-2: session-url-gate, worktree-branch-guard,
+# temporal-marker-guard, ask-pretext-guard ---
+# Fixture repos (invented ids only): a link-free repo for the session-url
+# commit fixture, a plain repo for the worktree fixtures, and a repo with a
+# STAGED (never committed) code-comment line carrying a temporal marker for
+# the temporal fixtures — commit_lines reads the staged diff, so a committed
+# fixture file would read as no change.
+SU_REPO="$FIX/su-repo"; git init -q "$SU_REPO" 2>/dev/null
+printf 'su\n' > "$SU_REPO/su.txt"
+git -C "$SU_REPO" -c user.email=fixture@example -c user.name=Fixture add -A
+git -C "$SU_REPO" -c user.email=fixture@example -c user.name=Fixture commit -qm fixture
+WB_REPO="$FIX/wb-repo"; git init -q "$WB_REPO" 2>/dev/null
+printf 'wb\n' > "$WB_REPO/wb.txt"
+git -C "$WB_REPO" -c user.email=fixture@example -c user.name=Fixture add -A
+git -C "$WB_REPO" -c user.email=fixture@example -c user.name=Fixture commit -qm fixture
+TP_REPO="$FIX/tp-repo"; git init -q "$TP_REPO" 2>/dev/null
+printf 'base\n' > "$TP_REPO/base.txt"
+git -C "$TP_REPO" -c user.email=fixture@example -c user.name=Fixture add -A
+git -C "$TP_REPO" -c user.email=fixture@example -c user.name=Fixture commit -qm fixture
+printf '# Surfaced 2026-01-02\nprint("fixture")\n' > "$TP_REPO/fixture.py"
+git -C "$TP_REPO" -c user.email=fixture@example -c user.name=Fixture add -A
+
+# The fixture link is built by concatenation (session-url-gate.probe.sh's
+# pattern): a literal full URL in this file would match the very SECRET regex
+# the gate scans staged content for, blocking its own commit.
+SU_ID="fixture01"
+SU_LINK="https://claude.ai/code/session_${SU_ID}"
+
+eq_hook session-url-gate -- \
+  "$PROJ|git status --short" \
+  "$SU_REPO|git commit -m 'note $SU_LINK'" \
+  "$PROJ|git status --short; echo gh word"
+
+eq_hook worktree-branch-guard -- \
+  "$PROJ|git status --short" \
+  "$WB_REPO|git worktree add -b main .claude/worktrees/bv-fixture" \
+  "$WB_REPO|git worktree add -d .claude/worktrees/bv-detach"
+
+# Invalid SYG_WORKTREE_BRANCH_RE: both modes must allow with the identical
+# non-blocking additionalContext JSON on stdout (the module renders it with
+# json_fields.dumps, the old wrapper with jq -Rsc).
+eq_hook worktree-branch-guard 'SYG_WORKTREE_BRANCH_RE=[' -- \
+  "$WB_REPO|git worktree add -b main .claude/worktrees/bv-fixture"
+
+eq_hook temporal-marker-guard -- \
+  "$PROJ|git status --short" \
+  "$TP_REPO|git commit -m x" \
+  "$TP_REPO|SYG_ALLOW_TEMPORAL=1 git commit -m x"
+
+# ask-pretext payloads: AskUserQuestion, rule (a) needs only tool_input (no
+# transcript, no state), so the compare is rc + both channels; fresh state
+# homes per mode as everywhere above.
+ask_payload() { # QUESTION SID
+  jq -cn --arg q "$1" --arg s "$2" \
+    '{tool_name: "AskUserQuestion", tool_input: {questions: [{question: $q, options: [{label: "Yes", description: "go ahead"}]}]}, session_id: $s}'
+}
+
+eq_askpretext() { # QUESTION|SID ...
+  local h=ask-pretext-guard fx q sid rc_a rc_b mismatch="" div
+  local tree="$TMP/eq-askpretext"; make_tree "$tree"
+  cp "$HOOKS/events.json" "$tree/hooks/events.json"
+  for fx in "$@"; do
+    q=${fx%%|*}; sid=${fx#*|}
+    rc_a=0; rc_b=0
+    ask_payload "$q" "$sid" | CLAUDE_PROJECT_DIR="$PROJ" env XDG_STATE_HOME="$TMP/eq-state-a" \
+      bash "$tree/hooks/run.sh" --event PreToolUse --only "$h" \
+      >"$TMP/eq-a.out" 2>"$TMP/eq-a.err" || rc_a=$?
+    ask_payload "$q" "$sid" | CLAUDE_PROJECT_DIR="$PROJ" env SYG_EVENT_BUNDLE=0 XDG_STATE_HOME="$TMP/eq-state-b" \
+      bash "$tree/hooks/run.sh" --event PreToolUse --only "$h" \
+      >"$TMP/eq-b.out" 2>"$TMP/eq-b.err" || rc_b=$?
+    div=""
+    [ "$rc_a" = "$rc_b" ] || div+="rc($rc_a/$rc_b) "
+    cmp -s "$TMP/eq-a.out" "$TMP/eq-b.out" || div+="out "
+    cmp -s "$TMP/eq-a.err" "$TMP/eq-b.err" || div+="err "
+    [ -n "$div" ] && mismatch+="$sid($div) "
+  done
+  if [ -z "$mismatch" ]; then
+    ok "bundle equivalence ask-pretext-guard"
+  else
+    bad "bundle equivalence ask-pretext-guard: fixture(s) $mismatch diverge between bundle and fork"
+  fi
+}
+eq_askpretext \
+  'Should I proceed with the fixture?|ask-eq-clean' \
+  'as I said above, should I proceed?|ask-eq-pointer'
+
+# --- TASK-438 block-verdict rows: one per migrated hook, bundle mode only,
+# asserting rc 2 + the real banner on merged stderr (fork parity alone cannot
+# catch a both-sides-wrong conversion; the hook probes cover the wrappers,
+# these rows cover the BUNDLE path absolutely).
+bv_row() { # HOOK CWD CMD BANNER
+  local h=$1 cwd=$2 cmd=$3 banner=$4 rc hits
+  local tree="$TMP/bv-$h"; make_tree "$tree"
+  cp "$HOOKS/events.json" "$tree/hooks/events.json"
+  payload Bash "$cmd" "$cwd" | CLAUDE_PROJECT_DIR="$PROJ" \
+    bash "$tree/hooks/run.sh" --event PreToolUse --only "$h" \
+    >"$tree/out" 2>"$tree/err"; rc=$?
+  hits=$(grep -cF "$banner" "$tree/err")
+  hits=${hits:-0}
+  if [ "$rc" = 2 ] && [ "$hits" -ge 1 ]; then
+    ok "bundle block verdict $h"
+  else
+    bad "bundle block verdict $h: rc=$rc, banner hits=$hits"
+  fi
+}
+bv_row session-url-gate "$SU_REPO" \
+  "git commit -m 'note $SU_LINK'" \
+  "blocked: a Claude session link"
+bv_row worktree-branch-guard "$WB_REPO" \
+  "git worktree add -b main .claude/worktrees/bv-fixture" \
+  "WORKTREE-BRANCH GUARD — blocked"
+bv_row temporal-marker-guard "$TP_REPO" \
+  "git commit -m x" \
+  "TEMPORAL-MARKER GUARD:"
+
+APV="$TMP/bv-askpretext"; make_tree "$APV"
+cp "$HOOKS/events.json" "$APV/hooks/events.json"
+ask_payload 'as I said above, should I proceed?' bv-ask-fixture \
+  | CLAUDE_PROJECT_DIR="$PROJ" bash "$APV/hooks/run.sh" --event PreToolUse --only ask-pretext-guard \
+  >"$APV/out" 2>"$APV/err"; ap_rc=$?
+ap_hits=$(grep -cF 'ASK POINTS OUTSIDE ITSELF' "$APV/err")
+ap_hits=${ap_hits:-0}
+if [ "$ap_rc" = 2 ] && [ "$ap_hits" -ge 1 ]; then
+  ok "bundle block verdict ask-pretext-guard"
+else
+  bad "bundle block verdict ask-pretext-guard: rc=$ap_rc, banner hits=$ap_hits"
+fi
+
+# --- fd-3 early-error row: a judge helper whose temp-file write fails (os.write
+# patched to raise) must leave no fd behind, keep fd 3 usable, and return its
+# failure value (None) — the pre-TASK-438 structure leaked the mkstemp fd and
+# the saved fd-3 dup on this path. Pinned on push-tree's _run_judge, the class
+# representative of the five judge helpers.
+FD3="$TMP/fd3"; make_tree "$FD3"
+python3 -I -B - "$FD3/hooks/lib/checks/push-tree-guard.py" "$FD3/hooks/lib" <<'PYEOF' 2>"$FD3/err"
+import importlib.util, os, sys
+sys.path.insert(0, sys.argv[2])
+spec = importlib.util.spec_from_file_location("syg_probe_fd3", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+# fd 3 open in the test process, like the caller the helper restores for
+# (os.open hands back fd 3 itself when it is the lowest free one — then it
+# already IS the fd 3 we want):
+devnull = os.open(os.devnull, os.O_RDONLY)
+if devnull != 3:
+    os.dup2(devnull, 3)
+    os.close(devnull)
+before = len(os.listdir("/proc/self/fd"))
+real_write = os.write
+def _boom(_fd, _data):
+    raise OSError("fixture: injected write failure")
+os.write = _boom
+try:
+    got = mod._run_judge("git push", "/", "/nonexistent-t438p3/state")
+finally:
+    os.write = real_write
+after = len(os.listdir("/proc/self/fd"))
+os.read(3, 1)  # fd 3 still open and usable
+sys.exit(0 if (got is None and after == before) else 1)
+PYEOF
+fd3_rc=$?
+if [ "$fd3_rc" = 0 ] && [ ! -s "$FD3/err" ]; then
+  ok "judge fd-3 early error closes every fd and restores fd 3"
+else
+  bad "judge fd-3 early error closes every fd and restores fd 3: rc=$fd3_rc, err=$(head -c 200 "$FD3/err")"
+fi
 
 # --- bundle off row: SYG_EVENT_BUNDLE=0 forks; the bundle marker stays absent ---
 OF="$TMP/off"; make_tree "$OF"

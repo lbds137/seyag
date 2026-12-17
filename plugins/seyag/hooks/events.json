@@ -94,6 +94,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" session-url-gate",
+            "runner": "python",
             "timeout": 600,
             "onFailure": "block"
           },
@@ -131,7 +132,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" worktree-branch-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" worktree-branch-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -150,7 +152,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" temporal-marker-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" temporal-marker-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -220,7 +223,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" ask-pretext-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" ask-pretext-guard",
+            "runner": "python"
           }
         ]
       },
