@@ -69,11 +69,13 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" recursive-rm-guard",
+            "runner": "python",
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" broad-walk-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" broad-walk-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -134,6 +136,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" push-tree-guard",
+            "runner": "python",
             "onFailure": "block"
           },
           {
@@ -235,7 +238,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" handback-live-task-gate"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" handback-live-task-gate",
+            "runner": "python"
           }
         ]
       }

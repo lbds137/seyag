@@ -1,0 +1,302 @@
+"""broad-walk-guard check module.
+
+`check(payload_text)` reproduces, byte for byte, what hooks/broad-walk-guard.sh
+printed and exited before its inline python scan moved here: the jq field reads,
+the bypass and walker prefilters, the walker scan itself (the inline body,
+verbatim, with the command on fd 3 and CWD in the environment, the old
+invocation's contract), and the block text. Fail-open like the old wrapper: no
+jq/python3, unparsable input or command, lib import failure -> (0, "", "").
+"""
+
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+
+def _shared():
+    """The shared jq-parity helpers module (lib/json_fields.py, the check
+    family's shared home for the jq-parity helpers), or None when the import
+    fails (fail-open like the caller)."""
+    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    import sys
+    try:
+        sys.path.insert(0, lib_dir)
+        import json_fields
+    except Exception:
+        return None
+    finally:
+        # Leave sys.path as found (the bundle runs other members after this):
+        # drop the one entry inserted above, if it is still there.
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
+    return json_fields
+
+
+def _bare(value, shared):
+    """jq's `// empty` in front of the shared `s` read: null AND false yield
+    nothing, everything else reads like `jq -r`."""
+    return "" if value is None or value is False else shared.s(value)
+
+
+def _fields(payload_text):
+    """(cmd, cwd) as the old wrapper's two jq reads produced them. Returns
+    None wherever the old wrapper exited 0 (an unparsable payload)."""
+    shared = _shared()
+    if shared is None:
+        return None
+    try:
+        payload = json.loads(payload_text)
+    except Exception:
+        return None
+    payload = shared.normalize_surrogates(payload)
+    if not isinstance(payload, dict):
+        return None
+    tool_input = payload.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    return _bare(command, shared), _bare(payload.get("cwd"), shared)
+
+
+def _run_scan(cmd, cwd):
+    """The moved inline scan: run with the command on fd 3 (its read happens
+    once, at body start) and CWD in the environment, the old invocation's
+    contract. fd 3 is a temp FILE, like bash's 3<<<"$CMD": a pipe would block
+    past 64 KiB. Returns the scan's stdout text, or None when the scan failed,
+    which is the old nonzero traceback exit (the caller allows)."""
+    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        saved_fd3 = os.dup(3)
+    except OSError:
+        saved_fd3 = None
+    fd, tmp_path = tempfile.mkstemp(prefix="syg-judge-cmd.")
+    try:
+        os.write(fd, cmd.encode("utf-8", "surrogateescape") + b"\n")
+        os.close(fd)
+        fd3 = os.open(tmp_path, os.O_RDONLY)
+        if fd3 != 3:
+            os.dup2(fd3, 3)
+            os.close(fd3)
+    finally:
+        os.unlink(tmp_path)
+    saved_stdout = os.dup(1)
+    buf = io.StringIO()
+    old_stdout = sys.stdout
+    sys.stdout = buf
+    old_env = {name: os.environ[name] for name in ("CWD",) if name in os.environ}
+    os.environ["CWD"] = cwd
+    ok = True
+    try:
+        sys.path.insert(0, lib_dir)
+        # --- the moved inline scan, verbatim (os/sys are this module's own
+        # imports; the old body's inline `import os, sys` would make them
+        # function-local and unbind the uses above) ---
+        from shell_quotes import command_pipelines, strip_redirections, unwrap_runners
+
+        HOME = os.path.realpath(os.path.expanduser("~"))
+        GDRIVE = os.path.join(HOME, "gdrive")
+        BROAD = {"/", "/home", HOME}
+        CWD = os.environ.get("CWD") or os.getcwd()
+
+
+        def resolve(path):
+            for var in ("${HOME}", "$HOME"):
+                if path == var or path.startswith(var + "/"):
+                    path = HOME + path[len(var):]
+            path = os.path.expanduser(path)
+            glob = min((path.find(c) for c in "*?[" if c in path), default=-1)
+            if glob >= 0:  # the shell expands it: judge the folder it expands in (/* walks /home too)
+                path = os.path.dirname(path[:glob]) or "."
+            if not os.path.isabs(path):
+                path = os.path.join(CWD, path)
+            return os.path.normpath(path)
+
+
+        def in_gdrive(path):
+            path = resolve(path)
+            return path == GDRIVE or path.startswith(GDRIVE + "/")
+
+
+        def broad(path):
+            return resolve(path) in BROAD or in_gdrive(path)
+
+
+        # Per walker: the short and long options that take a SEPARATE value (never a path), and the
+        # options that start another command's args, up to a `;` word (fd -x/-X run it per result).
+        VALUE_OPTS = {
+            "rg": (set("gtTABCmefjMdEr"),
+                   {"--glob", "--iglob", "--type", "--type-not", "--max-depth", "--max-count",
+                    "--context", "--before-context", "--after-context", "--regexp", "--file",
+                    "--threads", "--max-columns", "--encoding", "--replace", "--sort", "--sortr",
+                    "--type-add"},
+                   set()),
+            "grep": (set("ABCmefdD"),
+                     {"--include", "--exclude", "--exclude-dir", "--context", "--before-context",
+                      "--after-context", "--max-count", "--regexp", "--file"},
+                     set()),
+            "fd": (set("eEtdxXjSc"),
+                   {"--extension", "--exclude", "--type", "--max-depth", "--min-depth", "--exact-depth",
+                    "--exec", "--exec-batch", "--threads", "--size", "--changed-within",
+                    "--changed-before", "--owner", "--color", "--base-directory", "--search-path"},
+                   {"-x", "-X", "--exec", "--exec-batch"}),
+        }
+        for _alias, _walker in (("egrep", "grep"), ("fgrep", "grep"), ("ugrep", "grep"), ("fdfind", "fd")):
+            VALUE_OPTS[_alias] = VALUE_OPTS[_walker]
+
+
+        def scan(prog, args):
+            """(positionals, options) of a walker's args: options as (name, value or None), with a
+            value-taking option's value (attached `-C3`/`--context=3`, or the next word) never read
+            as a positional. Short clusters split (`-nC 3` is -n, then -C 3). `--` ends options."""
+            short_values, long_values, stops = VALUE_OPTS.get(prog, (set(), set(), set()))
+            pos, opts = [], []
+            i = 0
+            while i < len(args):
+                a = args[i]
+                i += 1
+                if a == "--":
+                    pos += args[i:]
+                    break
+                if a.startswith("--"):
+                    key, eq, value = a.partition("=")
+                    value = value if eq else None
+                    if key in long_values and not eq and i < len(args):
+                        value, i = args[i], i + 1
+                    opts.append((key, value))
+                elif a.startswith("-") and a != "-":
+                    for j in range(1, len(a)):
+                        if a[j] in short_values:
+                            value = a[j + 1:] or None
+                            if value is None and i < len(args):
+                                value, i = args[i], i + 1
+                            opts.append(("-" + a[j], value))
+                            break
+                        opts.append(("-" + a[j], None))
+                else:
+                    pos.append(a)
+                    continue
+                if opts and opts[-1][0] in stops:
+                    # fd's command runs up to a `;` word (`\;` and `';'` both arrive as `;`), and fd
+                    # parses its own args after it; with no `;`, the rest of argv is the command.
+                    if ";" not in args[i:]:
+                        break
+                    i = args.index(";", i) + 1
+            return pos, opts
+
+        hits = []
+        # With no path operand each walker walks the cwd ("."), except rg fed by a pipe (it reads stdin).
+        command = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
+        cmds = [(argv, k == 0) for pipeline in command_pipelines(command)
+                for k, argv in enumerate(pipeline)]
+        for argv, first_in_pipeline in cmds:
+            argv, _ = unwrap_runners(argv)  # assignments, sudo/env/timeout 60/nice -n 5/xargs -n 1/...
+            if not argv:
+                continue
+            argv = argv[:1] + strip_redirections(argv[1:])
+            prog, args = os.path.basename(argv[0]), argv[1:]
+            roots = []
+            if prog == "find":
+                i = 0
+                while i < len(args) and args[i] in ("-H", "-L", "-P"):
+                    i += 1
+                while i < len(args) and not args[i].startswith(("-", "(", "!")):
+                    roots.append(args[i])
+                    i += 1
+                roots = roots or ["."]
+                if "-maxdepth" in args:
+                    j = len(args) - 1 - args[::-1].index("-maxdepth")
+                    if j + 1 < len(args) and args[j + 1].isdigit() and int(args[j + 1]) <= 2:
+                        if int(args[j + 1]) <= 1:  # one readdir, like ls: only the mount root lists it all
+                            roots = [r for r in roots if resolve(r) == GDRIVE]
+                        else:
+                            roots = [r for r in roots if in_gdrive(r)]  # shallow, but still in the mount
+            elif prog == "du":
+                roots = [a for a in args if not a.startswith("-")] or ["."]
+            elif prog in ("fd", "fdfind"):
+                pos, opts = scan(prog, args)
+                roots = pos[1:]  # the first is the pattern
+                roots += [v for k, v in opts if k in ("--search-path", "--base-directory") and v]
+                roots = roots or ["."]
+            elif prog == "rg":
+                pos, opts = scan(prog, args)
+                names = {k for k, _ in opts}
+                no_pattern = names & {"-e", "--regexp", "-f", "--file", "--files", "--type-list"}
+                roots = pos if no_pattern else pos[1:]
+                roots = roots or (["."] if first_in_pipeline else [])
+            elif prog in ("grep", "egrep", "fgrep", "ugrep"):
+                pos, opts = scan(prog, args)
+                names = {k for k, _ in opts}
+                if names & {"-r", "-R", "--recursive", "--dereference-recursive"}:
+                    roots = pos if names & {"-e", "--regexp", "-f", "--file"} else pos[1:]
+                    roots = roots or ["."]
+            hits += [prog + " " + r for r in roots if broad(r)]
+
+        print("\n".join(hits))
+    except Exception:
+        ok = False  # the old traceback exit: the caller allows
+    finally:
+        # Leave sys.path, the environment and fd 3 as found (the bundle runs
+        # other members after this).
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
+        for name in ("CWD",):
+            if name in old_env:
+                os.environ[name] = old_env[name]
+            else:
+                os.environ.pop(name, None)
+        sys.stdout = old_stdout
+        os.dup2(saved_stdout, 1)
+        os.close(saved_stdout)
+        if saved_fd3 is not None:
+            os.dup2(saved_fd3, 3)
+            os.close(saved_fd3)
+        else:
+            try:
+                os.close(3)
+            except OSError:
+                pass
+    return buf.getvalue() if ok else None
+
+
+def check(payload_text):
+    allow = (0, "", "")
+    if shutil.which("jq") is None or shutil.which("python3") is None:
+        return allow
+    fields = _fields(payload_text)
+    if fields is None:
+        return allow
+    cmd, cwd = fields
+    if not cmd:
+        return allow
+    if "SYG_ALLOW_BROAD_WALK=1" in cmd:
+        return allow
+    # Cheap prefilter: nothing to do unless a walking command appears at all.
+    if not any(word in cmd for word in ("find", "du", "grep", "rg", "fd")):
+        return allow
+
+    hits = _run_scan(cmd, cwd)
+    if hits is None:
+        return allow
+    hits = hits.rstrip("\n")
+    if not hits:
+        return allow
+
+    indented = "".join("  - " + line + "\n" for line in hits.split("\n"))
+    stderr = (
+        "BROAD-WALK GUARD — this walk starts at /, the home folder, or inside ~/gdrive\n"
+        "\n"
+        + indented
+        + "\n"
+        "~/gdrive is an rclone mount of the whole Google Drive: a walk that reaches it lists the Drive\n"
+        "over the network and can wedge the mount. Start the walk where the thing lives instead:\n"
+        "  the project folder, or ~/Documents/dev-docs for environment files;\n"
+        "  Go modules: ~/go/pkg/mod (missing one: go mod download -json <mod>@<ver>);\n"
+        "  mise tools: ~/.local/share/mise; commands on PATH: command -v <name>.\n"
+        "If a broad walk is really meant, prefix the command with SYG_ALLOW_BROAD_WALK=1.\n"
+    )
+    return (2, "", stderr)

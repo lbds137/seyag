@@ -81,45 +81,11 @@ TOOL_NAME='' SESSION_ID='' AGENT_ID='' TRANSCRIPT=''
 AGENT_T="$(dirname "$TRANSCRIPT")/$SESSION_ID/subagents/agent-$AGENT_ID.jsonl"
 [ -r "$AGENT_T" ] || exit 0
 
-HOOKS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-HOOK_LIB="$HOOKS_DIR/lib"
-
-LIVE=$(HT_TRANSCRIPT="$AGENT_T" python3 -I "${SYG_PY_CACHE_ARG:--B}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import handback_tasks' "$HOOK_LIB" 2>/dev/null) || exit 0
-STATE_DIR="${XDG_STATE_HOME:-${HOME:-}/.local/state}/seyag/handback-live-task-gate"
-STATE_FILE="$STATE_DIR/$SESSION_ID/$AGENT_ID"
-
-# A clean pass (no live task) clears this agent's counter, so a resumed agent's
-# next episode starts at refusal 1.
-if [ -z "$LIVE" ]; then
-  rm -f -- "$STATE_FILE" 2>/dev/null
-  exit 0
-fi
-
-COUNT=0
-if [ -r "$STATE_FILE" ]; then
-  read -r RAW <"$STATE_FILE" 2>/dev/null || RAW=''
-  [[ "$RAW" =~ ^[0-9]{1,9}$ ]] && COUNT=$((10#$RAW))
-fi
-
-MAX=3
-MAX_RAW="${SYG_HANDBACK_GATE_MAX_DENIES:-}"
-if [[ "$MAX_RAW" =~ ^[1-9][0-9]{0,8}$ ]]; then
-  MAX=$((10#$MAX_RAW))
-fi
-
-[ "$COUNT" -ge "$MAX" ] && exit 0
-
-NEW=$((COUNT + 1))
-mkdir -p "$STATE_DIR/$SESSION_ID" 2>/dev/null || exit 0
-{ printf '%s\n' "$NEW" >"$STATE_FILE"; } 2>/dev/null || exit 0
-
-{
-  echo "HANDBACK GATE — hand-back refused: background task(s) you started are still running:"
-  while IFS=$'\t' read -r id label; do
-    [ -n "$id" ] && printf '    %s  %s\n' "$id" "$label"
-  done <<<"$LIVE"
-  echo "Your report would reach the caller while they run, and a second hand-back after they finish is refused by the harness, so your final result would be lost."
-  echo "Stop each one now: load TaskStop (ToolSearch \"select:TaskStop\"), then TaskStop with task_id <id>. If you need its output, read its output file first, then stop it. Then hand back."
-  echo "Refusal $NEW of $MAX; after that the hand-back passes. Off switch: SYG_DISABLE=handback-tasks."
-} >&2
-exit 2
+# The reads, id validations and transcript check above keep python off the fork
+# path for a call that cannot hit; lib/checks/handback-live-task-gate.py's
+# check() repeats them and holds the rest (the judge call, the state-file
+# accounting and the block text). This wrapper delegates the captured payload
+# and exits with its rc. The same check() runs in-process in event-bundle mode
+# (run.sh --event with runner: "python", lib/event_bundle.py).
+HOOKS_DIR=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOKS_DIR/lib/cli_runner.py" checks/handback-live-task-gate <<<"$INPUT"

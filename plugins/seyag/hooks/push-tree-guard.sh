@@ -89,40 +89,18 @@ case "$CMD" in
 esac
 
 # State key, validated the way cwd-drift-guard validates its own (no state when
-# either id is invalid: nothing recorded, nothing blocked).
+# either id is invalid: nothing recorded, nothing blocked). The key itself is
+# check()'s to build; this is only the cheap fork-path gate.
 [[ "$SESSION_ID" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$SESSION_ID" != "." ] && [ "$SESSION_ID" != ".." ] || exit 0
-KEY=$SESSION_ID
 if [ -n "$AGENT_ID" ]; then
   [[ "$AGENT_ID" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$AGENT_ID" != "." ] && [ "$AGENT_ID" != ".." ] || exit 0
-  KEY="$SESSION_ID.$AGENT_ID"
 fi
-STATE_BASE="${XDG_STATE_HOME:-${HOME:-}/.local/state}"
-STATE_FILE="$STATE_BASE/seyag/push-tree-guard/$KEY"
 
-HOOKS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-HOOK_LIB="$HOOKS_DIR/lib"
-
-RESULT=$(CWD="$CWD" PT_STATE="$STATE_FILE" python3 -I "${SYG_PY_CACHE_ARG:--B}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import push_tree' "$HOOK_LIB" 3<<<"$CMD" 2>/dev/null) || exit 0
-[ -n "$RESULT" ] || exit 0
-
-TAB=$(printf '\t')
-IFS="$TAB" read -r label commit_top push_top <<<"$RESULT" || exit 0
-[ -n "$label" ] && [ -n "$commit_top" ] && [ -n "$push_top" ] || exit 0
-
-branch_of() {
-  local b
-  b=$(git -C "$1" branch --show-current 2>/dev/null)
-  printf '%s' "${b:-(detached HEAD)}"
-}
-b1=$(branch_of "$commit_top")
-b2=$(branch_of "$push_top")
-
-cat >&2 <<EOF
-PUSH-TREE GUARD — blocked once: '$label' runs in a different worktree than this session's last commit
-    last commit in: $commit_top (branch '$b1')
-    this command in: $push_top (branch '$b2')
-If you meant the committed tree: anchor it (git -C "$commit_top" push ..., or cd "$commit_top" first).
-If this tree is right, re-run the same command: it passes (warn-once per commit tree and push tree).
-Off switch: SYG_DISABLE=push-tree.
-EOF
-exit 2
+# The reads, prefilter and key validation above keep python off the fork path
+# for a call that cannot hit; lib/checks/push-tree-guard.py's check() repeats
+# them and holds the rest (the state-file path, the judge call, the verdict
+# split and the block text). This wrapper delegates the captured payload and
+# exits with its rc. The same check() runs in-process in event-bundle mode
+# (run.sh --event with runner: "python", lib/event_bundle.py).
+HOOKS_DIR=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOKS_DIR/lib/cli_runner.py" checks/push-tree-guard <<<"$INPUT"

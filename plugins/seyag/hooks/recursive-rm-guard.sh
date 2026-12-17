@@ -100,96 +100,13 @@ case "$CMD" in
   *) exit 0 ;;
 esac
 
-CWD=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || CWD=""
-SID=$(jq -r '.session_id // empty' <<<"$INPUT" 2>/dev/null) || SID=""
-
-HOOK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-# The command goes to python on fd 3, never through the environment: Linux caps one env string
-# at 128 KiB (MAX_ARG_STRLEN), and python failing to exec would fail open.
-# Exit 10 (not 0) means "allow, with the worktree-removal nudge"; 11 means "block, and an rm target
-# or find root is in a .claude/worktrees path".
-HITS=$(CWD="$CWD" SID="$SID" HOOK_LIB="$HOOK_LIB" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$CMD" <<'PYEOF'
-import os, re, sys
-
-# An import failure exits non-zero, which the caller treats as allow (fail-open).
-sys.path.insert(0, os.environ["HOOK_LIB"])
-from delete_commands import analyze, cache_lines, cache_only, scratch_target, worktree_target
-from scratch_roots import session_roots
-from shell_quotes import command_pipelines, unwrap_runners
-
-# git's global options that take the next word as their value.
-GIT_VALUE_OPTS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env")
-
-
-def forced_worktree_remove(argv):
-    if not argv or os.path.basename(argv[0]) != "git":
-        return False
-    i = 1
-    while i < len(argv) and argv[i].startswith("-"):
-        i += 2 if argv[i] in GIT_VALUE_OPTS else 1
-    rest = argv[i:]
-    return rest[:2] == ["worktree", "remove"] and any(
-        a == "--force" or re.fullmatch(r"-f+", a) for a in rest[2:])
-
-
-text = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
-hits, dir_changed, relinked = analyze(text)
-try:  # the nudge must never cost the block below
-    ALLOW = 10 if any(forced_worktree_remove(unwrap_runners(raw)[0])
-                      for pipeline in command_pipelines(text) for raw in pipeline) else 0
-except Exception:
-    ALLOW = 0
-if not hits:
-    sys.exit(ALLOW)
-if all(cache_only(h) for h in hits) and cache_lines(hits):
-    sys.exit(ALLOW)  # cache-rm-redirect blocks these with its safe-clean message
-# The session's job scratch dir. Claude Code sets CLAUDE_JOB_DIR in the hook's environment
-# (observed on live hook processes); an interactive session without a job dir gets no exemption.
-cwd = os.environ.get("CWD", "")
-# Job tmp plus the session scratch dir (scratch-dir bin); a failure only drops an exemption.
-roots, job_dir = session_roots(
-    os.environ.get("CLAUDE_JOB_DIR", ""), os.environ.get("SID", ""),
-    os.environ.get("SYG_SCRATCH_ROOT", ""), os.environ.get("SYG_SCRATCH_RM_EXEMPT") != "0")
-if not relinked and all(
-        cache_only(h) or scratch_target(h, roots, cwd, dir_changed, job_dir) for h in hits):
-    sys.exit(ALLOW)
-for h in hits:
-    line = h["line"]
-    print(line if len(line) <= 160 else line[:157] + "...")
-# Exit code carries the hints: 11 = worktree target, 12 = no usable job dir, 13 = both.
-wt = worktree_target(hits)
-sys.exit((13 if wt else 12) if not job_dir else (11 if wt else 0))
-PYEOF
-)
-PY_RC=$?
-if [ "$PY_RC" = 10 ]; then
-  jq -nc --arg ctx "worktree removal is gated by safe-worktree-clean — run it first; it removes SAFE trees on --apply" \
-    '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $ctx}}'
-  exit 0
-fi
-case "$PY_RC" in 0 | 11 | 12 | 13) ;; *) exit 0 ;; esac
-
-[ -n "$HITS" ] || exit 0
-
-NOJOB_HINT=""
-case "$PY_RC" in 12 | 13) NOJOB_HINT=$'\n'"    (this session has no usable job dir: CLAUDE_JOB_DIR is unset or not a directory in the hook, so the \$CLAUDE_JOB_DIR/tmp exemption does not apply)" ;; esac
-WORKTREE_HINT=""
-[ "$PY_RC" = 11 ] || [ "$PY_RC" = 13 ] && WORKTREE_HINT=$'\n'"  - agent worktrees: safe-worktree-clean --repo <repo> [--apply] (it judges its SAFE criteria first)."
-
-cat >&2 <<EOF
-RECURSIVE-RM GUARD — a recursive or mass delete needs the owner's approval
-
-This command deletes recursively, or many files at once:
-$(printf '%s\n' "$HITS" | sed 's/^/  - /')
-
-Gitignored data is unrecoverable once deleted, so every such delete needs approval, scratch included. Instead:
-  - put scratch in the dir \`scratch-dir NAME\` prints (\$CLAUDE_JOB_DIR/tmp/NAME in a job); rm -r there is
-    allowed when each target is a literal path inside it (absolute, \$CLAUDE_JOB_DIR/tmp/<name>, or a
-    single-assignment literal var, not an unassigned \$T or \$(mktemp -d)) and uses plain words
-    (no single quotes, \$(...), or redirects other than >/dev/null and 2>&1);${NOJOB_HINT}
-  - anywhere else, leave scratch where it is or make a NEW directory rather than emptying one;
-  - regenerable caches: safe-clean <path> (safe-clean --dry-run shows what would go).${WORKTREE_HINT}
-Prefix SYG_ALLOW_RM=1 ONLY for a deletion the owner approved in this conversation
-(File Deletion Protocol: list what goes, check gitignored, wait for the owner's yes).
-EOF
-exit 2
+# The read and prefilters above keep python off the fork path for a call that
+# cannot hit; lib/checks/recursive-rm-guard.py's check() repeats them (the
+# command, cwd and session_id reads included) and holds
+# the rest (the delete analysis, the exit-code protocol — rc 10 allows with the
+# worktree-removal nudge, 11/12/13 select the block text's hints — and the
+# block text). This wrapper delegates the captured payload and exits with its
+# rc. The same check() runs in-process in event-bundle mode (run.sh --event
+# with runner: "python", lib/event_bundle.py).
+HOOK_DIR=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/recursive-rm-guard <<<"$INPUT"
