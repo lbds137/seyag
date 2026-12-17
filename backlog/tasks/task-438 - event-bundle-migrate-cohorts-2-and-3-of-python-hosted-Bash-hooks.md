@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - seyag
 created_date: '2026-12-14T16:15:20Z'
-updated_date: '2026-12-17T18:56:00Z'
+updated_date: '2026-12-17T20:08:00Z'
 labels:
   - hooks
   - performance
@@ -17,6 +17,7 @@ ordinal: 438000
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Follow-up to TASK-344 (owner ruling 2026-12-03: hook overhead is high priority, fleet-wide). PR #685 built the event bundle and moved cohort 1 (5 hooks); Bash calls dropped 16% hook CPU in one same-window bench pair. The rest of the python-hosting Bash hooks still fork a fresh interpreter per call. #685's body lists them:
 
 - Cohort 2 (single invocation): quoted-cmdsub-guard, recursive-rm-guard, broad-walk-guard, session-url-gate, local-suite-guard, worktree-branch-guard, push-tree-guard, temporal-marker-guard, backlog-priority-guard, pr-merge-review-check, ask-pretext-guard, handback-live-task-gate.
@@ -24,6 +25,7 @@ Follow-up to TASK-344 (owner ruling 2026-12-03: hook overhead is high priority, 
 - Stays a fork: private-term-guard (its probe pins the bash-side prefilter).
 
 The #685 PR estimated about 0.8–1.0 s CPU saved per Bash call once all cohorts move (unverified extrapolation from cohort 1).
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -32,3 +34,12 @@ The #685 PR estimated about 0.8–1.0 s CPU saved per Bash call once all cohorts
 - [ ] #3 Before/after numbers from `bash tests/hook-overhead-bench.sh --runs 5`, same window, recorded in the PR body and here
 - [ ] #4 The #685 carried lows that touch event_bundle.py (next-pr-lows.md #685 rows) are folded or dispositioned in the first PR
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
+- L163.4 checks libs: Extract the shared surrogate normalizer and dumps emitter, port DEL-escape plus normalization to the sibling checks, and record the restore-cost bench note in TASK-438 PR 2. [hooks/lib/checks/discard-guard.py:25-67 (_jq_dumps/_normalize_surrogates/_s) is duplicated in cwd-drift-guard.py:26-64, and bare json.loads/json.dumps remain at force-push-guard.py:24,90, cache-rm-redirect.py:21,31 ...]
+- L142.1 event bundle: Measure the serial-member delay during TASK-438's AC#3 bench. [entry item (6): members run serially so a slow member delays the rest — measurement assigned to TASK-438 AC#3]
+- L166.3 hook timeout comments: Update the three comments to the 'set only when a timeout binary runs the hook' semantics during the TASK-438 migration. [hooks/session-url-gate.sh:215-216, hooks/private-term-guard.sh:117-119 and hooks/lib/private_terms.py:55-58 still describe only the SYG_HOOK_TIMEOUT_SECONDS set case]
+<!-- SECTION:NOTES:END -->

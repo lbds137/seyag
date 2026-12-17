@@ -6,13 +6,12 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-03T22:20:00Z'
+updated_date: '2026-12-17T20:08:00Z'
 labels: []
 dependencies: []
 priority: medium
 ordinal: 346000
 ---
-
-
 
 ## Ask (owner-approved draft)
 
@@ -29,3 +28,10 @@ The owner approved (via Deck, 2026-12-03 17:25): "Yes, draft the table (Recommen
 Inventory + owner context live in the private dev-docs repo: `plans/versioning-table-draft.md` (commit f8b1e7a6; Deck syncs origin). Private project names stay out of this public store; this task tracks the work, not the data.
 
 Priority: medium, after TASK-344 (or during a 342A PR-wait gap).
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
+- L157.1 versioning skill: Confirm the CHANGELOG date convention in seyag:versioning and align, riding TASK-346's versioning-skill work. [CHANGELOG.md:15 still reads '## 0.3.326 - 2026-12-15' (the local merge date)]
+<!-- SECTION:NOTES:END -->

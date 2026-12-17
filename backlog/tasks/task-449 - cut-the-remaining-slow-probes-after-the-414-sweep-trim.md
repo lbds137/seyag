@@ -4,6 +4,7 @@ title: 'probe speed: trim the slowest remaining probes after the TASK-414 sweep 
 status: To Do
 assignee: []
 created_date: '2026-12-15T23:58:00Z'
+updated_date: '2026-12-17T20:08:00Z'
 labels:
   - test-speed
   - probes
@@ -30,3 +31,10 @@ Also owed from `TASK-414` AC#3: an interleaved before/after full-suite compariso
 - [ ] #2 The top tail probes are trimmed with assertions kept, each checked red-first or by mutation
 - [ ] #3 Interleaved before/after timing recorded for the trimmed probes and the full suite
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
+- L222.1 pr-ci-wait probe: Refresh the pr-ci-wait duration row during TASK-449's --durations-out pass. [tests/probe-durations.tsv carries pr-ci-wait.probe.sh at 39.4 pending the +8s refresh from a --durations-out pass]
+<!-- SECTION:NOTES:END -->

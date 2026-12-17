@@ -4,6 +4,7 @@ title: 'pipe-status guard: ask on `cmd | filter; …$?` with pipefail off'
 status: To Do
 assignee: []
 created_date: '2026-12-09T04:39:00Z'
+updated_date: '2026-12-17T20:08:00Z'
 labels:
   - hooks
 dependencies: []
@@ -27,3 +28,11 @@ Deferred 2026-12-08 by owner direction (no new Anthropic units before the 2026-1
 - [ ] #2 Guard with components.tsv toggle and probe rows: ask on the misread shape; pass process-substitution pipes, a final `grep -c`/`grep -q` stage, and commands with `set -o pipefail` or `PIPESTATUS`
 - [ ] #3 Sampled replay FP rate in the PR body; a core.md § Lossy steps cut of only the prose the guard enforces (net negative bytes)
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
+- L145.1 lossy-pipe-guard: Credit only a segment-leading set -o pipefail (or document the exemptions) on the next lossy-pipe-guard touch (TASK-387). [plugins/seyag/hooks/lossy-pipe-guard.sh:919,:954 PIPEFAIL_SET is still a text search over `before`, so subshell-confined and later `set +o pipefail` and echoed text stay exempt]
+- L146.5 lossy-pipe-guard: Work the five #764 lows (segment-scoped status reads, conditional-exit groups, PIPESTATUS shape, case sensitivity, "$?" anchor) on the next lossy-pipe-guard touch (TASK-387). [plugins/seyag/hooks/lossy-pipe-guard.sh:976 LAUNCH_EXTRA and the rule-5 status logic; Known gaps (:70,:115) name substitution cases but not the intervening-command status read, the conditional-exit group, ...]
+<!-- SECTION:NOTES:END -->

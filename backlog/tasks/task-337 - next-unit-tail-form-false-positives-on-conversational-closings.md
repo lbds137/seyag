@@ -4,6 +4,7 @@ title: next-unit tail form false-positives on conversational closings
 status: To Do
 assignee: []
 created_date: '2026-12-03T15:29:00Z'
+updated_date: '2026-12-17T20:08:00Z'
 labels: []
 dependencies: []
 priority: low
@@ -19,3 +20,10 @@ Options: (a) tighten the tail form (reject speculation contexts — hard to pin 
 
 Also fold in: a bare bold "Next:" heading line matches via \S+ eating the closing markdown asterisks — semantics hold (a Next: heading precedes named next steps) but the match is on punctuation, not a unit name.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
+- L021.1 handoff-pick-check: Fold the DEFAULT_NEXT_RE markup cases (`**Next**:`, `## Next:`, numbered, tail false-positives) into TASK-337's decision. [DEFAULT_NEXT_RE markup cases per entry; TASK-337 (open in backlog) owns the next-unit tail-form tighten/drop/accept call — regex not re-verified line-by-line this run]
+<!-- SECTION:NOTES:END -->

@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-30T04:22:00Z'
+updated_date: '2026-12-17T20:08:00Z'
 labels:
   - bin
   - lane-b
@@ -25,3 +26,10 @@ driver-retire's proc_cwds (#502) embeds a copy of safe-worktree-clean's proc_sca
 - [ ] #1 One implementation of the cwd scan; both tools call it
 - [ ] #2 Both probes still pass; a scan that exits 0 without its end marker refuses in both
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
+- L233.2 driver-retire probe: Fold the two #704 probe lows (r9d refused-helper form, stubbed-python3 feeds-backlog comment) into TASK-308's probe updates. [tests/driver-retire-review.probe.sh:96-98 r9d asserts its message directly rather than via the refused helper r9e uses, and the stubbed-python3 comment note is absent per entry]
+<!-- SECTION:NOTES:END -->

@@ -1,11 +1,13 @@
 ---
 id: TASK-315
-title: 'classifier-ledger probe: "env unset exit 0 + silent" flaked once under CPU load'
+title: >-
+  classifier-ledger probe: "env unset exit 0 + silent" flaked once under CPU
+  load
 status: To Do
 assignee:
   - Seyag
 created_date: '2026-11-30T18:12:48Z'
-updated_date: '2026-12-02T19:59:05Z'
+updated_date: '2026-12-17T20:08:00Z'
 labels:
   - probes
   - flaky
@@ -23,6 +25,10 @@ First step (as TASK-312 did for scope-drift): make the bad line print `$RC` and 
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Notes
+
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-09 (Seyag, backlog sweep): deferred, not active. Step 1 shipped (e90a257c: the FAIL line prints the last RC and OUT head); no recurrence seen since. Trigger: the next `env unset exit 0 + silent` FAIL in any suite run, whose RC and OUT then start the diagnosis.
+
+Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
+- L003.1 classifier-ledger probe: Reword the bad() comment to "the most recent captured RC/OUT" on the next classifier-ledger probe touch (TASK-315). [plugins/seyag/hooks/classifier-ledger.probe.sh:25 comment still says "the most recent run()'s RC" though the probe inlines RC=/OUT= per case]
 <!-- SECTION:NOTES:END -->

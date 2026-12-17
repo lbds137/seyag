@@ -4,6 +4,7 @@ title: 'context-block-gate: compare marker content epochs instead of -nt mtimes'
 status: To Do
 assignee: []
 created_date: '2026-12-03T15:51:00Z'
+updated_date: '2026-12-17T20:08:00Z'
 labels: []
 dependencies: []
 priority: low
@@ -19,3 +20,10 @@ The markers already carry second-resolution epochs in their content (arm() write
 
 Found while diagnosing the 2026-12-03 hpc1 cloud red (context-block-gate case 9, run hpc1-0bff1b65fe-20261203T153212Z: 150/151).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
+- L156.1 context-block-gate: Fold the same-second-compaction release fix into TASK-338's epoch comparison. [hooks/context-block-gate.sh:262 still compares "$DONE" -nt "$ARMED" mtimes]
+<!-- SECTION:NOTES:END -->

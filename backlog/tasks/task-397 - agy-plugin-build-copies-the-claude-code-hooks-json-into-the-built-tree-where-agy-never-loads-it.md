@@ -1,11 +1,12 @@
 ---
 id: TASK-397
 title: >-
-  agy-plugin-build copies the Claude Code hooks.json into the built tree,
-  where agy never loads it (validate warning noise)
+  agy-plugin-build copies the Claude Code hooks.json into the built tree, where
+  agy never loads it (validate warning noise)
 status: To Do
 assignee: []
-created_date: '2026-12-10 13:56'
+created_date: 2026-12-10 13:56
+updated_date: '2026-12-17T20:08:00Z'
 labels:
   - agy
 dependencies: []
@@ -34,7 +35,11 @@ Fix: the build excludes `hooks/hooks.json` (and only that file) from the copy â€
 <!-- AC:END -->
 
 ## Implementation Notes
+
 <!-- SECTION:NOTES:BEGIN -->
 - Found 2026-12-10 while verifying the TASK-384 AC#6 recipe steps (build + validate need no OAuth, so they were run in a scratch dir before the owner's login step).
 - Small enough to fold into any touch of `agy-plugin-build`; not worth its own dispatch alone.
+
+Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
+- L097.1 agy-plugin-build: Prune the copied probe/Claude-wiring files per TASK-397 on the next build touch. [plugins/seyag/bin/agy-plugin-build:52 `cp -a "$SRC/." "$OUT/"` copies the tree whole (no prune of *.probe.sh, .claude-plugin/, hooks/hooks.json); TASK-397 tracks the hooks.json copy noise]
 <!-- SECTION:NOTES:END -->
