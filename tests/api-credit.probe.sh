@@ -2485,7 +2485,7 @@ else bad "46l: $(cat "$B/cc.jsonl")"; fi
 
 # 46m. calibrate splits a booked entry at --at per request (book_requests): $1 at 10:00 and
 #      $2 at 14:00 booked on one day; an anchor at 12:00 counts only the $1 before it.
-local cal cal2
+local cal
 bk "$B/cal.jsonl" book:clf "$(U m-a r-k1 2026-10-12T10:00:00Z '{"input_tokens":1000000}')" > /dev/null
 bk "$B/cal.jsonl" book:clf "$(U m-a r-k2 2026-10-12T14:00:00Z '{"input_tokens":2000000}')" > /dev/null
 cal=$(ac SYG_CREDIT_LEDGER="$B/cal.jsonl" SYG_CREDIT_NOW=2026-10-12T16:00:00Z -- calibrate 50 --at 2026-10-12T12:00:00Z 2> "$B/cal.err"); rc=$?
