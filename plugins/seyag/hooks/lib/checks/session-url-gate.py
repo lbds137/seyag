@@ -25,11 +25,16 @@ modes (fork: cli_runner exits 1). All lib imports (json_fields and the five
 judge libs) sit INSIDE check()'s own try for that reason; only stdlib imports
 stay at module top. Malformed JSON keeps the old wrapper's allow — the jq
 field reads failed before python ever started.
+
+MEMBER-STATE: git_unanswered and commit_diff hold state across calls, and
+bundle mode runs members in one process, so check() resets both on every
+exit path (check() owns the reset; see lib/event_bundle.py).
 """
 
 import json
 import os
 import re
+import sys
 
 _GH_RE = re.compile(r"(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_-]|$)")
 _GIT_RE = re.compile(r"(^|[^A-Za-z0-9_.-])git([^A-Za-z0-9_-]|$)")
@@ -47,6 +52,27 @@ def _bare(value, shared):
 
 
 def check(payload_text):
+    # MEMBER-STATE RESET: git_unanswered (arm/deadline/notes) and commit_diff
+    # (toplevel cache) keep cross-call state, and bundle mode runs members
+    # back-to-back in ONE process — the per-member cleanup restores env,
+    # sys.path and the cwd, not sys.modules. This member is the bundle's only
+    # arm() caller, so it owns the reset: every exit path leaves the two libs
+    # exactly as a fresh fork process would find them (see
+    # lib/event_bundle.py's isolation note). fork mode pays no-op resets.
+    try:
+        return _check_body(payload_text)
+    finally:
+        gu = sys.modules.get("git_unanswered")
+        if gu is not None:
+            gu.reset()
+        cd = sys.modules.get("commit_diff")
+        if cd is not None:
+            # Never import commit_diff here just to clear it: an allow that
+            # never reached the git work must not pay for the import.
+            cd.reset_top()
+
+
+def _check_body(payload_text):
     # rc 1 is the fail-closed mapping: run.sh blocks a fail-closed member on
     # an rc outside {0, 2} in BOTH modes; the old wrapper exited non-2 for the
     # same errors. Must be mapped HERE, never raised: a raised check() allows
@@ -129,6 +155,10 @@ def check(payload_text):
                 "session-url-gate: no time budget to check in (the hook's " + seconds_text(limit)
                 + " s limit is at most the " + str(HOOK_HEADROOM_SECONDS)
                 + " s headroom); blocked so the command does not run unchecked."])
+        # The arming member owns its reset: notes recorded by earlier,
+        # unarmed members would otherwise read as this member's unanswered
+        # git calls.
+        git_unanswered.reset()
         git_unanswered.arm(budget)  # the knob, the breaker and the deadline apply to this member only
 
         # The pre-push bypass shapes, where that hook is in force (this hook

@@ -836,13 +836,15 @@ expected=$(jq -cn --arg r "$reason" --arg d "ask" \
   '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}')
 emitters=$(python3 -I -B - "$SCRIPT_DIR/lib/checks/discard-guard.py" <<'PYEOF' 2>&1
 import importlib.util, os, subprocess, sys
+# hooks/lib on sys.path BEFORE exec_module for the module's top-level
+# `import json_fields` (the one-loader contract); entry left in place —
+# check() and the json_fields read below need it too.
+lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1])))
+sys.path.insert(0, lib_dir)
 spec = importlib.util.spec_from_file_location("syg_probe_dg", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1])))
-sys.path.insert(0, lib_dir)
 import json_fields
-sys.path.remove(lib_dir)
 for r in ["x \x7f y", "caf\xe9", "a\tb", "b\\c and \"q\""]:
     old = subprocess.run(
         ["jq", "-cn", "--arg", "r", r, "--arg", "d", "ask",
@@ -880,7 +882,10 @@ fi
 count=$((count + 1))
 lsout=$(env SYG_DISCARD_TEMP_ROOTS_OVERRIDE= python3 -I -B - \
   "$SCRIPT_DIR/lib/checks/discard-guard.py" "$REPO" <<'PYEOF' 2>&1
-import importlib.util, json, subprocess, sys
+import importlib.util, os, json, subprocess, sys
+# hooks/lib on sys.path for the module's top-level `import json_fields` (the
+# one-loader contract); entry left in place — check() needs it too.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1]))))
 spec = importlib.util.spec_from_file_location("syg_probe_dg_ls", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)

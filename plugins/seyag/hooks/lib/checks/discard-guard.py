@@ -26,7 +26,7 @@ import tempfile
 import json_fields
 
 
-def _run_judge(lib_dir, cmd, cwd, session_id):
+def _run_judge(cmd, cwd, session_id):
     """Import the judge lib with the command text on fd 3 (its contract) and
     return what it printed: one `<verdict>\t<reason>` line, or nothing. fd 3
     is a temp FILE, like bash's 3<<<"$CMD": a pipe would block past 64 KiB,
@@ -64,13 +64,13 @@ def _run_judge(lib_dir, cmd, cwd, session_id):
             sys.stdout = buf
             os.environ["CWD"] = cwd
             os.environ["DG_SESSION"] = session_id
-            sys.path.insert(0, lib_dir)
+            # hooks/lib is already on sys.path (the one-loader contract).
             import discard  # noqa: F401 - runs the judge walk on import
     except SystemExit:
         pass  # the judge's fail-open exit
     finally:
-        # Leave sys.path, the environment and fd 3 as found (the bundle runs
-        # other members after this), on EVERY path — early errors included.
+        # Leave the environment and fd 3 as found (the bundle runs other
+        # members after this), on EVERY path — early errors included.
         if fd is not None:
             try:
                 os.close(fd)
@@ -90,10 +90,6 @@ def _run_judge(lib_dir, cmd, cwd, session_id):
                 os.environ[name] = old_env[name]
             else:
                 os.environ.pop(name, None)
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
         if saved_fd3 is not None:
             os.dup2(saved_fd3, 3)
             os.close(saved_fd3)
@@ -109,7 +105,6 @@ def check(payload_text):
     allow = (0, "", "")
     if not all(shutil.which(binary) for binary in ("jq", "python3", "git")):
         return allow
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
         payload = json.loads(payload_text)
         payload = json_fields.normalize_surrogates(payload)
@@ -126,7 +121,7 @@ def check(payload_text):
         return allow
 
     try:
-        reason_out = _run_judge(lib_dir, cmd, cwd, session_id)
+        reason_out = _run_judge(cmd, cwd, session_id)
     except Exception:
         return allow
     # REASON=$(python): trailing newlines the shell strips come back here.

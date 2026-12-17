@@ -170,6 +170,12 @@ def git(d, *args):
 _top = {}
 
 
+def reset_top():
+    """Clear the toplevel cache: part of the arming member's cross-call-state
+    reset (lib/checks/session-url-gate.py owns it; see lib/event_bundle.py)."""
+    _top.clear()
+
+
 def toplevel(d):
     if d not in _top:
         out = git(d, "rev-parse", "--show-toplevel")

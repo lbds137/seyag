@@ -57,7 +57,6 @@ def _run_body(cmd, cwd, session_id):
     past 64 KiB. mkstemp and the write sit inside the restoring try, so an
     early error closes the fd, unlinks the temp file, restores the saved fd 3,
     and returns (None, "") — the old failure value (the caller allows)."""
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
         saved_fd3 = os.dup(3)
     except OSError:
@@ -82,10 +81,10 @@ def _run_body(cmd, cwd, session_id):
         sys.stdout = buf
         os.environ["CWD"] = cwd
         os.environ["SID"] = session_id
-        sys.path.insert(0, lib_dir)
         # --- the moved inline body, verbatim (os/re/sys are this module's own
         # imports; the old body's inline `import os, re, sys` would make them
-        # function-local and unbind the uses above) ---
+        # function-local and unbind the uses above); hooks/lib is already on
+        # sys.path (the one-loader contract) ---
         from delete_commands import analyze, cache_lines, cache_only, scratch_target, worktree_target
         from scratch_roots import session_roots
         from shell_quotes import command_pipelines, unwrap_runners
@@ -160,10 +159,6 @@ def _run_body(cmd, cwd, session_id):
                 os.environ[name] = old_env[name]
             else:
                 os.environ.pop(name, None)
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
         if saved_fd3 is not None:
             os.dup2(saved_fd3, 3)
             os.close(saved_fd3)

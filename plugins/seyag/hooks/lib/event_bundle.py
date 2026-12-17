@@ -105,6 +105,11 @@ def _run_member(name, deadline, payload, timeout_env=False):
     The process state a member could mutate for later members — os.environ,
     sys.path and the cwd — is snapshotted at entry and restored by the
     cleanup, so members stay as isolated as fork mode's separate processes.
+    That isolation covers env/sys.path/cwd, not sys.modules: a lib with
+    cross-call mutable state (git_unanswered's arm/deadline/notes,
+    commit_diff's toplevel cache) is reset by the member that uses it before
+    it returns — today session-url-gate, the bundle's only arm() caller. A
+    new stateful lib must follow the same rule.
 
     The deadline raises _Deadline at most once. The body only records what
     happened (the returned triple, or the exception that stopped it); every

@@ -42,8 +42,11 @@ def main(argv):
     lib_dir = os.path.dirname(os.path.abspath(__file__))
     try:
         # The one loader (TASK-438): hooks/lib on sys.path for the module's
-        # top-level `import json_fields`, removed again below so nothing this
-        # process spawns inherits it.
+        # top-level `import json_fields`, removed again in the finally to
+        # leave the interpreter as found — the removal is inert here (this
+        # fork process runs one check and exits); the contract exists for
+        # bundle mode, whose single process runs later members (children
+        # inherit no sys.path, and run -I).
         sys.path.insert(0, lib_dir)
         module = _load(name)
         if module is None:
