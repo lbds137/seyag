@@ -20,88 +20,68 @@ import shutil
 import sys
 import tempfile
 
+import json_fields
+
 # The nudge's additionalContext, byte-identical to the old wrapper's jq --arg.
 NUDGE_CONTEXT = ("worktree removal is gated by safe-worktree-clean — run it first; "
                  "it removes SAFE trees on --apply")
 
 
-def _shared():
-    """The shared jq-parity helpers module (lib/json_fields.py, the check
-    family's shared home for the jq-parity helpers), or None when the import
-    fails (fail-open like the caller)."""
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    import sys
-    try:
-        sys.path.insert(0, lib_dir)
-        import json_fields
-    except Exception:
-        return None
-    finally:
-        # Leave sys.path as found (the bundle runs other members after this):
-        # drop the one entry inserted above, if it is still there.
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
-    return json_fields
-
-
-def _bare(value, shared):
+def _bare(value):
     """jq's `// empty` in front of the shared `s` read: null AND false yield
     nothing, everything else reads like `jq -r`."""
-    return "" if value is None or value is False else shared.s(value)
+    return "" if value is None or value is False else json_fields.s(value)
 
 
 def _fields(payload_text):
     """(cmd, cwd, session_id) as the old wrapper's three jq reads produced
     them. Returns None wherever the old wrapper exited 0 (an unparsable
     payload)."""
-    shared = _shared()
-    if shared is None:
-        return None
     try:
         payload = json.loads(payload_text)
     except Exception:
         return None
-    payload = shared.normalize_surrogates(payload)
+    payload = json_fields.normalize_surrogates(payload)
     if not isinstance(payload, dict):
         return None
     tool_input = payload.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    return (_bare(command, shared), _bare(payload.get("cwd"), shared),
-            _bare(payload.get("session_id"), shared))
+    return (_bare(command), _bare(payload.get("cwd")),
+            _bare(payload.get("session_id")))
 
 
 def _run_body(cmd, cwd, session_id):
     """The moved inline body: run with the command on fd 3 (its read happens
     once, at body start) and CWD/SID in the environment, the old invocation's
     contract. fd 3 is a temp FILE, like bash's 3<<<"$CMD": a pipe would block
-    past 64 KiB. Returns (exit code, stdout text); (None, "") when the body
-    failed, which is the old nonzero traceback exit (the caller allows)."""
+    past 64 KiB. mkstemp and the write sit inside the restoring try, so an
+    early error closes the fd, unlinks the temp file, restores the saved fd 3,
+    and returns (None, "") — the old failure value (the caller allows)."""
     lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
         saved_fd3 = os.dup(3)
     except OSError:
         saved_fd3 = None
-    fd, tmp_path = tempfile.mkstemp(prefix="syg-judge-cmd.")
+    fd = None
+    tmp_path = None
+    saved_stdout = None
+    buf = io.StringIO()
+    old_stdout = sys.stdout
+    old_env = {name: os.environ[name] for name in ("CWD", "SID") if name in os.environ}
+    rc = None
     try:
+        fd, tmp_path = tempfile.mkstemp(prefix="syg-judge-cmd.")
         os.write(fd, cmd.encode("utf-8", "surrogateescape") + b"\n")
         os.close(fd)
+        fd = None
         fd3 = os.open(tmp_path, os.O_RDONLY)
         if fd3 != 3:
             os.dup2(fd3, 3)
             os.close(fd3)
-    finally:
-        os.unlink(tmp_path)
-    saved_stdout = os.dup(1)
-    buf = io.StringIO()
-    old_stdout = sys.stdout
-    sys.stdout = buf
-    old_env = {name: os.environ[name] for name in ("CWD", "SID") if name in os.environ}
-    os.environ["CWD"] = cwd
-    os.environ["SID"] = session_id
-    rc = None
-    try:
+        saved_stdout = os.dup(1)
+        sys.stdout = buf
+        os.environ["CWD"] = cwd
+        os.environ["SID"] = session_id
         sys.path.insert(0, lib_dir)
         # --- the moved inline body, verbatim (os/re/sys are this module's own
         # imports; the old body's inline `import os, re, sys` would make them
@@ -158,19 +138,32 @@ def _run_body(cmd, cwd, session_id):
         rc = None  # the old traceback exit: the caller allows
     finally:
         # Leave sys.path, the environment and fd 3 as found (the bundle runs
-        # other members after this).
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
+        # other members after this), on EVERY path — an early fd-3 setup error
+        # closes the fd, unlinks the temp file, restores the saved fd 3 and
+        # returns the failure value below.
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        if saved_stdout is not None:
+            sys.stdout = old_stdout
+            os.dup2(saved_stdout, 1)
+            os.close(saved_stdout)
         for name in ("CWD", "SID"):
             if name in old_env:
                 os.environ[name] = old_env[name]
             else:
                 os.environ.pop(name, None)
-        sys.stdout = old_stdout
-        os.dup2(saved_stdout, 1)
-        os.close(saved_stdout)
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
         if saved_fd3 is not None:
             os.dup2(saved_fd3, 3)
             os.close(saved_fd3)
@@ -204,10 +197,7 @@ def check(payload_text):
         # "Allow, with the worktree-removal nudge": one line of
         # hookSpecificOutput.additionalContext on stdout, byte-identical to the
         # old wrapper's jq -nc construction.
-        shared = _shared()
-        if shared is None:
-            return allow
-        stdout = shared.dumps({
+        stdout = json_fields.dumps({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "additionalContext": NUDGE_CONTEXT,

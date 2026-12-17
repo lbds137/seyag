@@ -6,11 +6,13 @@ lib/checks/cwd-drift-guard.py (`_s`'s dumps branch, `_normalize_surrogates`),
 so the two hooks' emitters cannot drift apart again; the sibling check
 modules' bare json.loads/json.dumps sites go through it too.
 
-`hooks/lib/` is NOT on sys.path when a check module runs (it is loaded via
-spec_from_file_location, by lib/cli_runner.py fork mode and
-lib/event_bundle.py bundle mode alike), so importers do the usual dance:
-insert this file's directory, import, and remove the entry again in a
-`finally`, once per check() call, failing open when the import fails.
+`hooks/lib/` IS on sys.path when a check module runs: both loaders —
+lib/cli_runner.py fork mode and lib/event_bundle.py bundle mode — put it
+there around the module load and the check() call, and remove it again
+afterwards (the one loader; TASK-438). Check modules import json_fields
+plainly at module top; a module-load failure is each runner's own
+fail-open (fork: cli_runner allows; bundle: the member reports failure and
+run.sh merges an allow).
 
 No top-level side effects: importing this module runs nothing.
 """

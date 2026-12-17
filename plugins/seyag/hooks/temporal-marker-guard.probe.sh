@@ -28,9 +28,9 @@ export GIT_COMMITTER_NAME=probe GIT_COMMITTER_EMAIL=probe@example.invalid
 
 FAILURES=0
 
-TEMPORAL_PATTERN=$(sed -n "s/^TEMPORAL_PATTERN='\(.*\)'$/\1/p" "$HOOK")
+TEMPORAL_PATTERN=$(sed -n "s/^TEMPORAL_PATTERN = r'\(.*\)'$/\1/p" "$SCRIPT_DIR/lib/checks/temporal-marker-guard.py")
 if [ -z "$TEMPORAL_PATTERN" ]; then
-  printf 'FATAL: could not extract TEMPORAL_PATTERN from %s (it must stay a single-quoted one-liner).\n' "$HOOK" >&2
+  printf 'FATAL: could not extract TEMPORAL_PATTERN from %s (it must stay a single-quoted raw-string one-liner).\n' "$SCRIPT_DIR/lib/checks/temporal-marker-guard.py" >&2
   exit 1
 fi
 

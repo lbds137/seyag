@@ -346,8 +346,8 @@ KNOB_DEF=$(awk -F'\t' '$1=="SYG_WORKTREE_BRANCH_RE"{print $4}' "$REPO_ROOT/plugi
 if [ "$KNOB_DEF" = "^worktree-agent-" ] \
   && grep -qF "BRANCH_RE='^worktree-agent-'" "$REPO_ROOT/plugins/seyag/bin/safe-worktree-clean" \
   && grep -qF "BRANCH_RE='^worktree-agent-'" "$REPO_ROOT/plugins/seyag/bin/worktree-transfer" \
-  && grep -qF "RE='^worktree-agent-'" "$HOOK"; then
-  echo "ok   [drift]: default ^worktree-agent- matches across knobs.tsv, safe-worktree-clean, worktree-transfer, and worktree-branch-guard.sh"
+  && grep -qF 'RE = "^worktree-agent-"' "$SCRIPT_DIR/lib/checks/worktree-branch-guard.py"; then
+  echo "ok   [drift]: default ^worktree-agent- matches across knobs.tsv, safe-worktree-clean, worktree-transfer, and the worktree-branch-guard check module"
 else
   echo "FAIL [drift]: default pattern mismatch (knobs.tsv='$KNOB_DEF')"
   fail=1
@@ -432,9 +432,12 @@ check_deny "roots set: implied branch under a root denies" \
 
 # Unwrappable roots call: a plugin copy with no bin/ makes the call fail, so no extra roots.
 FAKE="$TMP/fakeplugin"
-mkdir -p "$FAKE/hooks/lib"
+mkdir -p "$FAKE/hooks/lib/checks"
 cp "$HOOK" "$FAKE/hooks/worktree-branch-guard.sh"
 cp "$SCRIPT_DIR"/lib/*.py "$FAKE/hooks/lib/"
+# The judgment lives in lib/checks/worktree-branch-guard.py now; the wrapper
+# only execs lib/cli_runner.py, so the copy needs the checks dir too.
+cp "$SCRIPT_DIR"/lib/checks/*.py "$FAKE/hooks/lib/checks/"
 HOOK_REAL="$HOOK"
 HOOK="$FAKE/hooks/worktree-branch-guard.sh"
 export SYG_WORKTREE_ROOTS="$ROOTS_REL"

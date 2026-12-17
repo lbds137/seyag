@@ -132,16 +132,23 @@
 # cap is not recorded.
 #
 # FAIL-OPEN / FAIL-CLOSED: no jq/python3 or unparsable JSON → exit 0. An
-# internal python error (an import failure included; the git record is read
-# only after the imports succeed) exits non-zero so hooks.json "onFailure":
-# "block" and run.sh fail-closed block the tool call. Prefilter, in bash, before python spawns: a `gh`
+# internal python error blocks: lib/checks/session-url-gate.py's check() maps
+# every import or judgment failure to rc 1 (never a raise, which the check
+# runners turn into an allow), and hooks.json "onFailure": "block" plus
+# run.sh's fail-closed merge block on it in both modes (fork and event
+# bundle). Prefilter, in bash, before python spawns: a `gh`
 # word always goes through; a `git` word goes through only with a word-bounded `commit`,
 # `tag`, `notes`, `push` or `config`, or `hookspath`, `include`, `alias`,
 # `update-ref` or `send-pack` in any case, in the text, so `git status` and
 # the like never start python.
 #
-# The command goes to python on fd 3, never through the environment (Linux
-# caps one env string at 128 KiB). Python's stderr is discarded.
+# The reads, prefilter and TOOL_NAME/CMD checks above keep python off the
+# fork path for a call that cannot hit; lib/checks/session-url-gate.py's
+# check() repeats them and holds the rest (the budget, the git-unanswered
+# arm, the bypass and outbound scans, and every block text). This wrapper
+# delegates the captured payload and exits with its rc. The same check() runs
+# in-process in event-bundle mode (run.sh --event with runner: "python",
+# lib/event_bundle.py).
 #
 # Fixture check: run hooks/session-url-gate.probe.sh after ANY edit here.
 
@@ -177,111 +184,6 @@ else
   exit 0
 fi
 
-CWD=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || CWD=""
+HOOKS_DIR=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOKS_DIR/lib/cli_runner.py" checks/session-url-gate <<<"$INPUT"
 
-HOOK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-PY_RC=0
-RESULT=$(CWD="$CWD" HOOK_LIB="$HOOK_LIB" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$CMD" <<'PYEOF' 2>/dev/null
-import os
-import sys
-
-# An import failure exits non-zero, which propagates out so hooks.json
-# onFailure: "block" and run.sh fail-closed block the tool call.
-sys.path.insert(0, os.environ["HOOK_LIB"])
-import git_unanswered
-from outbound import bypass_block_message, outbound_items, prepush_bypasses
-from prepush_state import enforcing_judge, global_install_present
-from private_terms import HOOK_HEADROOM_SECONDS, hook_budget_seconds, hook_limit_seconds, seconds_text
-from session_link import SECRET, mask, tokens
-
-cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
-payload_cwd = os.environ.get("CWD") or "."
-
-BYPASS = "SYG_ALLOW_SESSION_URL=1"
-
-
-def git_unanswered_block(calls):
-    print("session-url-gate: git did not answer (a timeout, start failure or signal; "
-          + ", ".join(dict.fromkeys(calls))
-          + "); blocked so the command does not run unchecked. Retry; if git is just "
-          "slow here, raise SYG_HOOK_GIT_TIMEOUT_SECONDS (each call is also capped by "
-          "the hook's own time limit).")
-    sys.exit(0)
-
-
-# ONE DEADLINE for the git work: this hook has no alarm of its own, so the git
-# calls get the hook's limit less headroom to produce a clean diagnostic block
-# ahead of the outer timeout (hooks.json also sets "timeout": 600 and
-# "onFailure": "block"). The limit is SYG_HOOK_TIMEOUT_SECONDS when set, else
-# 600 s (lib/private_terms.py, shared with private-term-guard.sh); run.sh sets
-# that var only when a timeout binary runs the hook (fork and event-bundle
-# alike, to the per-hook limit or the clamped bundle budget) and unsets an
-# inherited one otherwise, so with it unset the harness default applies.
-# A limit at or under the headroom leaves no budget.
-LIMIT = hook_limit_seconds()
-BUDGET = hook_budget_seconds(LIMIT)
-if BUDGET <= 0:
-    print(f"session-url-gate: no time budget to check in (the hook's {seconds_text(LIMIT)} s limit is at most "
-          f"the {HOOK_HEADROOM_SECONDS} s headroom); blocked so the command does not run unchecked.")
-    sys.exit(0)
-git_unanswered.arm(BUDGET)  # the knob, the circuit breaker and the deadline apply to this hook only
-
-
-try:
-    # The pre-push bypass shapes, where that hook is in force (this hook needs no
-    # private-terms file, so they block with or without one).
-    bypass_tokens = prepush_bypasses(cmd, payload_cwd, BYPASS,
-                                     dir_filter=enforcing_judge(payload_cwd),
-                                     global_filter=global_install_present)
-    if bypass_tokens:
-        print(bypass_block_message(bypass_tokens, BYPASS))
-        sys.exit(0)
-
-    items = outbound_items(cmd, payload_cwd, BYPASS, net_tokens=tokens)
-
-    # Every git call has run by now (the list is materialized, and the pre-push
-    # reads above are in the record too). A git that did not answer says nothing
-    # about the repo, so the command is not let through unchecked.
-    silent = git_unanswered.unanswered()
-    if silent:
-        git_unanswered_block(silent)
-
-    hits = [item for item in items if SECRET.search(item.text)]
-    findings = [mask(item.label) for item in hits]
-except Exception:
-    # An ordinary error while collecting or matching: with a git call on the
-    # record the command is blocked on it; with none, it is re-raised (non-zero
-    # exit, blocking under hooks.json onFailure: "block" and run.sh fail-closed).
-    silent = git_unanswered.unanswered()
-    if silent:
-        git_unanswered_block(silent)
-    raise
-
-if findings:
-    uniq = list(dict.fromkeys(findings))
-    print("blocked: a Claude session link (claude.ai/code/session_…) would go out; matched in: "
-          + "; ".join(uniq) + ".")
-    # A commit hit is advised to amend the commit; a `push refspec` hit names a
-    # ref, so its advice is to push under another ref name. Both kinds get both.
-    ref_hit = any(item.label == "push refspec" for item in hits)
-    commit_hit = any(item.label != "push refspec" for item in hits)
-    advice = ("Session links are secrets in shared history. Remove the link (relay session links "
-              "in chat only).")
-    if commit_hit:
-        advice += (" For a commit already made, `git commit --amend` (or reword it "
-                   "without an interactive editor) before pushing.")
-    if ref_hit:
-        advice += (" For a ref name, push under a destination name without the link."
-                   if commit_hit else
-                   " Push under a destination ref name without the link.")
-    print(advice)
-    print("Only on the owner's word: prefix the command itself with SYG_ALLOW_SESSION_URL=1.")
-PYEOF
-) || PY_RC=$?
-if [ "$PY_RC" -ne 0 ]; then
-  [ "$PY_RC" -eq 2 ] && exit 1
-  exit "$PY_RC"
-fi
-[ -z "$RESULT" ] && exit 0
-printf '%s\n' "$RESULT" >&2
-exit 2

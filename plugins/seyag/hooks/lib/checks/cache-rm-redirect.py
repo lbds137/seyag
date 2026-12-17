@@ -12,6 +12,8 @@ import json
 import os
 import shutil
 
+import json_fields
+
 
 def _jq_raw_str(payload, path):
     """The value at `path` as `jq -r '... // empty'` prints it, with the
@@ -19,22 +21,7 @@ def _jq_raw_str(payload, path):
     when jq would print nothing (null/false) or the payload is unparsable.
     The load normalizes lone-surrogate escapes and a non-string value dumps
     through the shared emitter's DEL escape (lib/json_fields.py, the check
-    family's shared home for the jq-parity helpers); None too when the
-    shared import fails (fail-open like the caller)."""
-    lib_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    import sys
-    try:
-        sys.path.insert(0, lib_dir)
-        import json_fields
-    except Exception:
-        return None
-    finally:
-        # Leave sys.path as found (the bundle runs other members after this):
-        # drop the one entry inserted above, if it is still there.
-        try:
-            sys.path.remove(lib_dir)
-        except ValueError:
-            pass
+    family's shared home for the jq-parity helpers)."""
     try:
         value = json.loads(payload)
     except Exception:

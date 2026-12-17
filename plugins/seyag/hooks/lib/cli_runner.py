@@ -4,8 +4,11 @@
 reads the hook payload from stdin, loads `lib/checks/<hook-name>.py` (resolved
 from this file's location, never the cwd), calls its `check(payload_text)`
 returning `(rc, stdout, stderr)`, writes the returned bytes to the real
-streams and exits the returned rc. The wrapper shells delegate here; the same
-`check()` is what `lib/event_bundle.py` runs in-process in bundle mode.
+streams and exits the returned rc. hooks/lib is put on sys.path around the
+load and the check() call (the one loader: the check modules' top-level
+`import json_fields`), and removed again afterwards. The wrapper shells
+delegate here; the same `check()` is what `lib/event_bundle.py` runs
+in-process in bundle mode.
 """
 
 import importlib.util
@@ -36,7 +39,12 @@ def main(argv):
     name = argv[0]
     if name.startswith("checks/"):
         name = name[len("checks/"):]
+    lib_dir = os.path.dirname(os.path.abspath(__file__))
     try:
+        # The one loader (TASK-438): hooks/lib on sys.path for the module's
+        # top-level `import json_fields`, removed again below so nothing this
+        # process spawns inherits it.
+        sys.path.insert(0, lib_dir)
         module = _load(name)
         if module is None:
             return 0
@@ -47,6 +55,11 @@ def main(argv):
         # of a hook without its own fail-closed mapping allow the tool call.
         # A check module maps its own conventions inside check().
         return 0
+    finally:
+        try:
+            sys.path.remove(lib_dir)
+        except ValueError:
+            pass
     sys.stdout.buffer.write(out.encode("utf-8", "surrogateescape"))
     sys.stdout.buffer.flush()
     sys.stderr.buffer.write(err.encode("utf-8", "surrogateescape"))

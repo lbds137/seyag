@@ -23,6 +23,10 @@ silently — and a non-deadline BaseException escaping the member `(1, buffered
 stdout, "run.sh: bundle member <name> raised: <exception line>")` (fork's
 analog is a crash rc such as 130).
 
+Each member's module loads with hooks/lib on sys.path (inserted after the
+state snapshot, restored by the cleanup): the check modules' top-level
+`import json_fields`, the one loader cli_runner.py provides on the fork path.
+
 Stdout is JSONL: as each member finishes, one line
 `{"i": <argv index>, "name": n, "rc": r, "out": s, "err": s}` is written and
 flushed, so a bundle that dies later (a timeout kill, os._exit, a crash) keeps
@@ -118,6 +122,10 @@ def _run_member(name, deadline, payload, timeout_env=False):
     except OSError:
         # The cwd is gone (a previous member deleted it); nothing to restore.
         snap_cwd = None
+    # The one loader (TASK-438): hooks/lib on sys.path for the member module's
+    # top-level `import json_fields`; the snapshot above makes _cleanup's
+    # `sys.path[:] = snap_path` restore the path as found.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     if timeout_env:
         os.environ["SYG_HOOK_TIMEOUT_SECONDS"] = _deadline_text(deadline)
     out, err = io.StringIO(), io.StringIO()
