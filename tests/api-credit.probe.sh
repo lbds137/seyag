@@ -591,16 +591,18 @@ phase_24
 phase_25() {
 local cf
 # 19a. Live ok: spent and remaining from one family (13.70289 closed days + 2.50 today).
-#      estimate=true: the provider shows spend the ledger lacks on 1 settle-window day.
-b=$(lv ok balance --json)
-txt=$(lv ok statusline < /dev/null)
+#      estimate=false: lv-exact gives the ledger a row on the as_of day (10-08) that
+#      matches the provider bucket, so no settle-window day runs provider-above-ledger.
+{ entry a 2026-10-06 2026-10-06T12:00:00Z 5; entry m 2026-10-08 2026-10-08T12:00:00Z 10; entry b 2026-10-09 2026-10-09T12:00:00Z 2.5; } > "$T/lv-exact.jsonl"
+b=$(lv ok balance --json SYG_CREDIT_LEDGER="$T/lv-exact.jsonl")
+txt=$(lv ok statusline SYG_CREDIT_LEDGER="$T/lv-exact.jsonl" < /dev/null)
 if near "$(jq .spent_usd <<< "$b")" 16.20289 && near "$(jq .remaining_usd <<< "$b")" 83.79711 \
-  && jq -e '.source=="provider" and .estimate==true and .provider_unrecorded_days==1 and .provider_as_of=="2026-10-08" and .ledger_bridge_days==1
+  && jq -e '.source=="provider" and .estimate==false and .provider_unrecorded_days==0 and .provider_as_of=="2026-10-08" and .ledger_bridge_days==1
       and .overage_usd==0 and .next_expiry=="2026-10-21T00:00:00Z" and .days_left==11 and .live_grants==1' <<< "$b" > /dev/null; then
-  ok "provider: live ok -> spent 16.20289 (13.70289 provider + 2.50 today), remaining 83.79711, source provider, as of 2026-10-08, est (1 unrecorded day)"
+  ok "provider: live ok -> spent 16.20289 (13.70289 provider + 2.50 today), remaining 83.79711, source provider, as of 2026-10-08, exact (ledger matches the provider on the settle-window day)"
 else bad "provider live ok: $b"; fi
-[ "$txt" = 'api credit $83.80 est (exp 10-21, 11d)' ] \
-  && ok "provider: text 'api credit \$83.80 est (exp 10-21, 11d)' (est: 1 unrecorded day; no as-of day)" || bad "provider text: '$txt'"
+[ "$txt" = 'api credit $83.80 (exp 10-21, 11d)' ] \
+  && ok "provider: text 'api credit \$83.80 (exp 10-21, 11d)' (exact: no est, no as-of day)" || bad "provider text: '$txt'"
 req=$(head -n 1 "$T/cr/hits.log")
 [ "$req" = $'/v1/organizations/cost_report?starting_at=2026-10-05T00:00:00Z&ending_at=2026-10-09T00:00:00Z&group_by[]=description&limit=31\tfixture-admin-key\t2023-06-01' ] \
   && ok "provider: request window [earliest live grant day, start of today), group_by description, x-api-key and anthropic-version headers" || bad "provider request: '$req'"
@@ -610,12 +612,36 @@ if [ "$(hits)" = 1 ] && ! grep -q fixture-admin-key "$T/cr/argv.log" && ! grep -
   && { _pipe_out=$(grep -v "http://127.0.0.1:" "$T/cr/argv.log"); [ $? -le 1 ] && ! grep -q . <<<"$_pipe_out"; }; then
   ok "provider: one request (the statusline call reused the cache); key absent from curl argv and from the cache (cache key holds an HMAC of the id); every URL loopback"
 else bad "provider key hygiene: hits $(hits) / argv $(cat "$T/cr/argv.log") / cache $(cat "$cf")"; fi
-b=$(lv ok balance)
-[ "$b" = $'api credit $83.80 est (exp 10-21, 11d)\nspent $16.20, lapsed $0.00, overage $0.00 (provider through 2026-10-08; today from the ledger; provider spend without ledger rows on 1 day(s))' ] \
-  && ok "provider: balance text second line names the provider basis (+1 unrecorded day)" || bad "provider balance text: '$b'"
+b=$(lv ok balance SYG_CREDIT_LEDGER="$T/lv-exact.jsonl")
+[ "$b" = $'api credit $83.80 (exp 10-21, 11d)\nspent $16.20, lapsed $0.00, overage $0.00 (provider through 2026-10-08; today from the ledger)' ] \
+  && ok "provider: balance text second line names the provider basis (no suffix: 0 unrecorded days)" || bad "provider balance text: '$b'"
 
 }
 phase_25
+phase_25b() {
+# 19a2. Direct control for the settle-window predicate: the provider figure equals the
+#       ledger on the as_of day (10-08: 10.00 both) and a provider-above-ledger day
+#       OUTSIDE the window (10-05: provider 5.00, no ledger row) must not mark ->
+#       estimate false, provider_unrecorded_days 0, no basis suffix, no "est". A
+#       comparison that drops the EPS (>= on raw figures), compares against the
+#       wrong day, or counts outside the window would mark here.
+echo '{"data":[{"starting_at":"2026-10-05T00:00:00Z","ending_at":"2026-10-06T00:00:00Z","results":[{"currency":"USD","amount":"500"}]},{"starting_at":"2026-10-08T00:00:00Z","ending_at":"2026-10-09T00:00:00Z","results":[{"currency":"USD","amount":"1000"}]}],"has_more":false}' > "$T/cr/exactctl.json"
+{ entry m 2026-10-08 2026-10-08T12:00:00Z 10; } > "$T/lv-exact-ctl.jsonl"
+echo exactctl > "$T/cr/mode"; : > "$T/cr/hits.log"
+b=$(lv exactctl balance --json SYG_CREDIT_LEDGER="$T/lv-exact-ctl.jsonl")
+txt=$(lv exactctl balance SYG_CREDIT_LEDGER="$T/lv-exact-ctl.jsonl")
+stxt=$(lv exactctl statusline SYG_CREDIT_LEDGER="$T/lv-exact-ctl.jsonl" < /dev/null)
+echo ok > "$T/cr/mode"
+if jq -e '.source=="provider" and .estimate==false and .provider_unrecorded_days==0 and .provider_unsettled_days==0 and .provider_as_of=="2026-10-08"' <<< "$b" > /dev/null \
+  && near "$(jq .spent_usd <<< "$b")" 15.0 && near "$(jq .remaining_usd <<< "$b")" 85.0 \
+  && [ "$(head -n 1 <<< "$txt")" = 'api credit $85.00 (exp 10-21, 11d)' ] \
+  && [ "$(sed -n 2p <<< "$txt")" = 'spent $15.00, lapsed $0.00, overage $0.00 (provider through 2026-10-08; today from the ledger)' ] \
+  && [ "$stxt" = 'api credit $85.00 (exp 10-21, 11d)' ]; then
+  ok "direct control: provider == ledger on the as_of day and a provider>ledger day outside the window -> estimate false, unrecorded 0, no basis suffix, no est"
+else bad "direct control: $b / '$(head -n 1 <<< "$txt")' / '$(sed -n 2p <<< "$txt")' / '$stxt'"; fi
+
+}
+phase_25b
 phase_26() {
 # 19b. TTL: inside 300 s no second request; past it, a refetch; a corrupt cache is refetched.
 : > "$T/cr/hits.log"
@@ -2070,9 +2096,11 @@ if [ "$rc42a" = 0 ] \
   ok '42a: non-zero pre-anchor spend ($2.00) on provider day warns on stderr (exit 0), marks estimate true and provider_anchor_pre true, and names pre-anchor 2026-10-12 in basis'
 else bad "42a: rc=$rc42a '$cal42a' / err=$(cat "$T/anc/pv42a.err" 2>&1) / $b42a / '$txt42a' / '$t2_42a'"; fi
 
-# 42b. Zero pre-anchor spend control: re-anchored at pre == 0 stays silent on stderr;
-#      provider_anchor_pre false; estimate true on the 2 unrecorded settle-window days.
-entry b 2026-10-12 2026-10-12T14:00:00Z 4 > "$T/anc/pv42b.jsonl"
+# 42b. Zero pre-anchor spend control: re-anchored at pre == 0 stays silent on stderr,
+#      keeps provider_anchor_pre false, and stays exact (estimate false, unrecorded 0):
+#      the ledger carries rows matching the provider buckets on the settle-window days
+#      {10-12, 10-13} (the 10-12 rows sit after the 12:00 anchor instant, so pre == 0).
+{ entry b 2026-10-12 2026-10-12T14:00:00Z 4; entry m 2026-10-12 2026-10-12T13:00:00Z 6; entry n 2026-10-13 2026-10-13T12:00:00Z 3; } > "$T/anc/pv42b.jsonl"
 cal42b=$(ac SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" SYG_CREDIT_NOW=2026-10-14T15:00:00Z -- calibrate 50 --at 2026-10-12T12:00:00Z 2> "$T/anc/pv42b.err"); rc42b=$?
 b42b=$(lv anc42b balance --json SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z)
 txt42b=$(lv anc42b statusline SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z < /dev/null)
@@ -2080,10 +2108,10 @@ t2_42b=$(lv anc42b balance SYG_CREDIT_LEDGER="$T/anc/pv42b.jsonl" SYG_CREDIT_GRA
 if [ "$rc42b" = 0 ] && [ ! -s "$T/anc/pv42b.err" ] \
   && [ "$(head -n 1 <<< "$cal42b")" = 'anchored $50.00 at 2026-10-12T12:00:00Z (same-day spend before it $0.00)' ] \
   && near "$(jq .remaining_usd <<< "$b42b")" 37.0 \
-  && jq -e '.source=="provider" and .estimate==true and .provider_unrecorded_days==2 and .provider_anchor_pre==false' <<< "$b42b" > /dev/null \
-  && [ "$txt42b" = 'api credit $37.00 est' ] \
-  && [ "$t2_42b" = 'spent $13.00, lapsed $0.00, overage $0.00 (provider through 2026-10-13; today and lapsed, from the ledger; provider spend without ledger rows on 2 day(s); anchored $50.00 at 2026-10-12T12:00:00Z)' ]; then
-  ok '42b: zero pre-anchor spend ($0.00) on provider day is silent on stderr, keeps provider_anchor_pre false; estimate true on 2 unrecorded settle days'
+  && jq -e '.source=="provider" and .estimate==false and .provider_unrecorded_days==0 and .provider_anchor_pre==false' <<< "$b42b" > /dev/null \
+  && [ "$txt42b" = 'api credit $37.00' ] \
+  && [ "$t2_42b" = 'spent $13.00, lapsed $0.00, overage $0.00 (provider through 2026-10-13; today and lapsed, from the ledger; anchored $50.00 at 2026-10-12T12:00:00Z)' ]; then
+  ok '42b: zero pre-anchor spend ($0.00) on provider day is silent on stderr, keeps provider_anchor_pre false; exact (ledger rows match the provider buckets on the settle-window days)'
 else bad "42b: rc=$rc42b '$cal42b' / err=$(cat "$T/anc/pv42b.err" 2>&1) / $b42b / '$txt42b' / '$t2_42b'"; fi
 echo ok > "$T/cr/mode"
 
@@ -2184,10 +2212,15 @@ phase_102
 phase_103() {
 local cal44a rc44a b44a txt44a cal44a_ctl rc44a_ctl b44a_ctl b44b1 b44b2
 # 44a. Sub-cent pre-anchor spend ($0.001 = 1000 input tokens of m-a) omits stderr warning
-#      and keeps provider_anchor_pre false; $0.01 control warns and flips it. Both carry
-#      estimate true on the 2 unrecorded settle-window days.
+#      and keeps provider_anchor_pre false; the ledger rows matching the provider buckets
+#      on the settle-window days keep estimate false. The $0.01 control warns and flips
+#      provider_anchor_pre (estimate true).
 uline msg-44a1 req-44a1 m-a 2026-10-12T10:00:00Z 1000 0 > "$P/P44A.jsonl"
 hk P44A "$T/anc/pv44a.jsonl" SYG_CREDIT_NOW=2026-10-12T10:30:00Z
+# Match the provider buckets on the settle-window days {10-12, 10-13} so the exact path
+# is what 44a pins: the hook's sub-cent row ($0.001, 10:00, pre-anchor) plus a row after
+# the 12:00 anchor instant bring 10-12 to $10.00; 10-13 gets $3.00.
+{ entry x 2026-10-12 2026-10-12T13:00:00Z 9.999; entry y 2026-10-13 2026-10-13T12:00:00Z 3; } >> "$T/anc/pv44a.jsonl"
 touch -d 2026-10-12T23:00:00Z "$P/P44A.jsonl"
 cal44a=$(ac SYG_CREDIT_LEDGER="$T/anc/pv44a.jsonl" SYG_CREDIT_NOW=2026-10-14T15:00:00Z -- calibrate 50 --at 2026-10-12T12:00:00Z 2> "$T/anc/pv44a.err"); rc44a=$?
 echo anc42 > "$T/cr/mode"
@@ -2201,12 +2234,12 @@ cal44a_ctl=$(ac SYG_CREDIT_LEDGER="$T/anc/pv44b.jsonl" SYG_CREDIT_NOW=2026-10-14
 b44a_ctl=$(lv anc44a_ctl balance --json SYG_CREDIT_LEDGER="$T/anc/pv44b.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-14T15:00:00Z)
 if [ "$rc44a" = 0 ] && [ ! -s "$T/anc/pv44a.err" ] \
   && [ "$(head -n 1 <<< "$cal44a")" = 'anchored $50.00 at 2026-10-12T12:00:00Z (same-day spend before it $0.00)' ] \
-  && jq -e '.source=="provider" and .provider_anchor_pre==false and .estimate==true and .provider_unrecorded_days==2' <<< "$b44a" > /dev/null \
-  && [ "$txt44a" = 'api credit $37.00 est' ] \
+  && jq -e '.source=="provider" and .provider_anchor_pre==false and .estimate==false and .provider_unrecorded_days==0' <<< "$b44a" > /dev/null \
+  && [ "$txt44a" = 'api credit $37.00' ] \
   && [ "$rc44a_ctl" = 0 ] && grep -qF '($0.01 on 2026-10-12)' "$T/anc/pv44b.err" \
   && [ "$(head -n 1 <<< "$cal44a_ctl")" = 'anchored $50.00 at 2026-10-12T12:00:00Z (same-day spend before it $0.01)' ] \
   && jq -e '.source=="provider" and .provider_anchor_pre==true and .estimate==true' <<< "$b44a_ctl" > /dev/null; then
-  ok '44a: sub-cent pre-anchor spend ($0.001) omits stderr warning and keeps provider_anchor_pre false; $0.01 control warns and sets it true; both estimate true (2 unrecorded days)'
+  ok '44a: sub-cent pre-anchor spend ($0.001) omits stderr warning, keeps provider_anchor_pre false and estimate false; the $0.01 control warns, sets provider_anchor_pre true and estimate true'
 else bad "44a: rc=$rc44a/$rc44a_ctl err_a=$(cat "$T/anc/pv44a.err" 2>&1) err_b=$(cat "$T/anc/pv44b.err" 2>&1) / $b44a / '$txt44a' / $b44a_ctl"; fi
 
 # 44b. day > as_of boundary: anchor on 2026-10-12 with $2.00 pre-anchor spend; with nobucket
