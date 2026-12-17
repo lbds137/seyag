@@ -1394,6 +1394,8 @@ grep -qF 'claude-role --set status="…" holds="…" is for a status that is not
 grep -qF 'Never commit role-file stamps yourself' <<< "$out" \
   && bad "default preamble claims machine backup wiring (adopters have no such backup)" \
   || ok "default preamble stays generic (no backup-commit sentence)"
+grep -qF 'only what a fresh session needs to resume' <<< "$out" \
+  && ok "preamble carries the handoff discipline bullet" || bad "preamble handoff-discipline bullet missing"
 # A fenced line that looks like a bullet is not a Next bullet; the real bullet after the fence is.
 printf -- '---\nrole: "Stamp fence2"\n---\n\n## Next\n```sh\n- fenced example\n```\n\n- the real live task\n' > "$roles/stamp-f2.md"
 "$CR" --stamp --file "$roles/stamp-f2.md" >/dev/null
