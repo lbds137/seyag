@@ -14,7 +14,8 @@ set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOKS="$REPO/plugins/seyag/hooks"
-COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-parity-gate)
+COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-parity-gate
+  recursive-rm-guard broad-walk-guard push-tree-guard handback-live-task-gate)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -159,9 +160,15 @@ eq_hook() {
   i=0
   for fx in "${fxs[@]}"; do
     cwd=${fx%%|*}; cmd=${fx#*|}
-    ev_run "$tree" "$TMP/eq-a.out" "$TMP/eq-a.err" "$h" "$cmd" "$cwd" env "${envs[@]}"
+    # Each mode gets its OWN state home: hooks that write state (push-tree's
+    # judge, handback's refusal count) must start every fixture from the same
+    # fresh state in both modes, or the second mode would inherit the first
+    # mode's written state and diverge.
+    ev_run "$tree" "$TMP/eq-a.out" "$TMP/eq-a.err" "$h" "$cmd" "$cwd" \
+      env "${envs[@]}" XDG_STATE_HOME="$TMP/eq-state-a"
     rc_a=$EV_RC
-    ev_run "$tree" "$TMP/eq-b.out" "$TMP/eq-b.err" "$h" "$cmd" "$cwd" env SYG_EVENT_BUNDLE=0 "${envs[@]}"
+    ev_run "$tree" "$TMP/eq-b.out" "$TMP/eq-b.err" "$h" "$cmd" "$cwd" \
+      env SYG_EVENT_BUNDLE=0 "${envs[@]}" XDG_STATE_HOME="$TMP/eq-state-b"
     rc_b=$EV_RC
     local div=""
     [ "$rc_a" = "$rc_b" ] || div+="rc($rc_a/$rc_b) "
@@ -222,6 +229,97 @@ eq_hook pr-parity-gate -- \
   "$PROJ|git status --short" \
   "$PP|gh pr create --body-file no-such-body.md" \
   "$PP|gh pr edit -R other/example --body-file no-such-body.md"
+
+eq_hook recursive-rm-guard -- \
+  "$PROJ|git status --short" \
+  "$PROJ|rm -rf build-output" \
+  "$PROJ|git worktree remove -f ../no-such-wt"
+
+# --- nudge bytes row: the rc-10 nudge JSON is byte-identical to the old
+# wrapper's jq -nc construction (fork mode's exact stdout; the equivalence row
+# above already pins both modes' run.sh-merged channels).
+NB="$TMP/nudge"; make_tree "$NB"
+payload Bash 'git worktree remove -f ../no-such-wt' "$PROJ" \
+  | python3 -I -B "$NB/hooks/lib/cli_runner.py" checks/recursive-rm-guard \
+  >"$NB/out" 2>"$NB/err"; nb_rc=$?
+nb_want=$(jq -nc --arg ctx "worktree removal is gated by safe-worktree-clean — run it first; it removes SAFE trees on --apply" \
+  '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $ctx}}')
+if [ "$nb_rc" = 0 ] && [ ! -s "$NB/err" ] \
+  && [ "$(cat "$NB/out")" = "$nb_want" ] && [ "$(wc -l < "$NB/out")" -eq 1 ]; then
+  ok "recursive-rm nudge bytes match the jq construction"
+else
+  bad "recursive-rm nudge bytes match the jq construction: rc=$nb_rc, out=$(head -c 200 "$NB/out"), want=$nb_want"
+fi
+
+eq_hook broad-walk-guard -- \
+  "$PROJ|git status --short" \
+  "$PROJ|find / -name no-such-fixture" \
+  "$PROJ|find . -maxdepth 2"
+
+# push-tree fixtures: a repo and a linked worktree of it. The fixture's commit
+# sets the session's commit tree in the judge's state; the fixture's push runs
+# from the worktree, so the first run blocks, records the acknowledged pair,
+# and the re-run (same command, fresh in each mode's state home) passes.
+PT_REPO="$FIX/pt-repo"; git init -q "$PT_REPO" 2>/dev/null
+printf 'pt\n' > "$PT_REPO/pt.txt"
+git -C "$PT_REPO" -c user.email=fixture@example -c user.name=Fixture add -A
+git -C "$PT_REPO" -c user.email=fixture@example -c user.name=Fixture commit -qm fixture
+PT_WT="$FIX/pt-wt"
+git -C "$PT_REPO" worktree add -q -b pt-fixture-wt "$PT_WT" >/dev/null 2>&1
+PT_CMD="cd '$PT_REPO' && git commit --allow-empty -m pt-fixture && cd '$PT_WT' && git push"
+
+eq_hook push-tree-guard -- \
+  "$PROJ|git status --short" \
+  "$PROJ|$PT_CMD" \
+  "$PROJ|$PT_CMD"
+
+# handback fixtures: agent transcripts under the payload's transcript_path
+# dir, the record shape hooks/handback-live-task-gate.probe.sh builds (a
+# background launch plus its owned task id; ids invented).
+HB_PARENT="$FIX/hb/main.jsonl"
+mkdir -p "$FIX/hb"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"start"}}' >"$HB_PARENT"
+hb_agent_t() { # SID AID LINE...: write one agent transcript for a fixture
+  mkdir -p "$FIX/hb/$1/subagents"
+  printf '%s\n' "${@:3}" >"$FIX/hb/$1/subagents/agent-$2.jsonl"
+}
+hb_payload() { # SID AID: a SubagentHandback payload
+  jq -cn --arg s "$1" --arg a "$2" --arg t "$HB_PARENT" \
+    '{tool_name: "SubagentHandback", transcript_path: $t, tool_input: {message: "done"}, tool_use_id: "tu-eq", session_id: $s, agent_id: $a}'
+}
+hb_agent_t hb-eq-clean hb-a \
+  '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Report ready."}]}}'
+hb_agent_t hb-eq-live hb-a \
+  '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu-eq1","name":"Bash","input":{"command":"sleep 600; cat build.log","description":"Watch build log","run_in_background":true}}]}}' \
+  '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu-eq1","content":"Command running in background with ID: bfeq0001"}]},"toolUseResult":{"backgroundTaskId":"bfeq0001"}}'
+
+# Same three-channel comparison as eq_hook, on a SubagentHandback payload;
+# each mode gets its own state home so the refusal count starts at 1 in both.
+eq_handback() {
+  local h=handback-live-task-gate sid rc_a rc_b mismatch="" div
+  local tree="$TMP/eq-handback"; make_tree "$tree"
+  cp "$HOOKS/events.json" "$tree/hooks/events.json"
+  for sid in "$@"; do
+    rc_a=0; rc_b=0
+    hb_payload "$sid" hb-a | CLAUDE_PROJECT_DIR="$PROJ" env XDG_STATE_HOME="$TMP/eq-state-a" \
+      bash "$tree/hooks/run.sh" --event PreToolUse --only "$h" \
+      >"$TMP/eq-a.out" 2>"$TMP/eq-a.err" || rc_a=$?
+    hb_payload "$sid" hb-a | CLAUDE_PROJECT_DIR="$PROJ" env SYG_EVENT_BUNDLE=0 XDG_STATE_HOME="$TMP/eq-state-b" \
+      bash "$tree/hooks/run.sh" --event PreToolUse --only "$h" \
+      >"$TMP/eq-b.out" 2>"$TMP/eq-b.err" || rc_b=$?
+    div=""
+    [ "$rc_a" = "$rc_b" ] || div+="rc($rc_a/$rc_b) "
+    cmp -s "$TMP/eq-a.out" "$TMP/eq-b.out" || div+="out "
+    cmp -s "$TMP/eq-a.err" "$TMP/eq-b.err" || div+="err "
+    [ -n "$div" ] && mismatch+="$sid($div) "
+  done
+  if [ -z "$mismatch" ]; then
+    ok "bundle equivalence handback-live-task-gate"
+  else
+    bad "bundle equivalence handback-live-task-gate: fixture(s) $mismatch diverge between bundle and fork"
+  fi
+}
+eq_handback hb-eq-clean hb-eq-live
 
 # --- bundle off row: SYG_EVENT_BUNDLE=0 forks; the bundle marker stays absent ---
 OF="$TMP/off"; make_tree "$OF"
