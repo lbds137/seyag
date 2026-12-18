@@ -279,7 +279,7 @@ Runtime dependencies for the hooks: bash, `jq`, `python3` and GNU grep.
 
 ## AI-assisted development
 
-Development of seyag is AI-assisted, using several AI models from multiple providers, openly labeled as such. Every change lands by pull request after an independent AI review, the automated probe suite and CI; the maintainer decides product and design questions.
+Development of seyag is AI-assisted, using several AI models from multiple providers, openly labeled as such. Every code change lands by pull request after an independent AI review, the automated probe suite and CI — task-store bookkeeping commits are the lint-checked direct-push exception; the maintainer decides product and design questions.
 
 ## License
 
