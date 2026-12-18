@@ -68,4 +68,6 @@ SDK ships an in-memory client/server transport pair (check its docs — not
 probed here), use it; otherwise connect a real client over the real
 transport inside one test process. Either way, layer the transport
 conformance checks (framing on stdio, required headers on streamable HTTP)
-as separate tests.
+as separate tests. For the stdio tier, drive the server as a real
+subprocess in at least one test — stdout-purity bugs (a logger or
+console.log writing to stdout) only show up across a real process boundary.
