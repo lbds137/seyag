@@ -93,8 +93,24 @@ def _scan(cmd, cwd):
     _CMD_ASSIGN_RE = re.compile(
         r"(^|[;&|()\s])(?:export\s+|declare\s+(?:-\S+\s+)*|local\s+(?:-\S+\s+)*|typeset\s+(?:-\S+\s+)*|readonly\s+(?:-\S+\s+)*)?([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?\+?="
     )
+    # The flag run is spelled deterministically: a dash token is branch one
+    # exactly when it is an arg-taking read flag followed by whitespace, and
+    # branch two otherwise, so a failing match cannot re-partition the run
+    # 2^n ways (the old `(?:A|B)*` with both branches opening on the same
+    # dash was exponential on adversarial runs like `read -N -! -N -! ...` —
+    # the CodeQL ReDoS alert on this line; differential and timing evidence
+    # in the unit commit). Atomic groups are not available on the python
+    # floor — lossy-pipe-guard.py carries the full ruling on that trap.
+    # Branch one's class drops `a`: bash `read -a` takes a NAME operand, not
+    # a value — `read -a arr x` fills arr with the whole line and x stays
+    # empty (verified against bash usage errors: -d -i -n -N -p -t -u each
+    # refuse to run without their value; -a -r -e -s do not) — so `-a` is a
+    # lone flag, `arr` belongs in the names, and the old spelling (which
+    # swallowed arr as -a's value and captured only the never-written x) was
+    # over-detection backtracking silently corrected; the deterministic
+    # spelling has no backtracking to correct it.
     _READ_ASSIGN_RE = re.compile(
-        r"read(?:\s+(?:-[A-Za-z]*[adinNptu]\s+\S+|-\S+))*\s+([A-Za-z_][A-Za-z0-9_ ]*)"
+        r"read(?:\s+(?:-[A-Za-z]*[dinNptu]\s+\S+|-(?![A-Za-z]*[dinNptu](?=\s))\S+))*\s+([A-Za-z_][A-Za-z0-9_ ]*)"
     )
     _FOR_ASSIGN_RE = re.compile(
         r"(?:for|select)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+in\b|\s*;|\s+do\b)"
