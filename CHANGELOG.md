@@ -4,8 +4,8 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ## 0.3.333 - 2026-12-18
 
-### Improvements
-- **broad-walk-guard:** the mount walk reads its target from `SYG_BROAD_WALK_MOUNT_DIR` (user knob, env-only path setting) instead of a built-in mount name; unset, no mount is watched and the guard skips the walk. The built-in name and its coupling-allowlist entries leave the tree; the README describes the knob generically (TASK-456) (#790)
+### Breaking Changes
+- **broad-walk-guard:** the mount walk reads its target from `SYG_BROAD_WALK_MOUNT_DIR` (user knob, env-only path setting) instead of a built-in mount name; unset, no mount is watched and the guard skips the walk. The built-in name and its coupling-allowlist entries leave the tree; the README describes the knob generically. Migration: a mount that was watched by default now needs the env var exported to stay watched (config files are refused for envonly rows), e.g. `export SYG_BROAD_WALK_MOUNT_DIR=/path/to/mount` (TASK-456) (#790)
 
 ## 0.3.332 - 2026-12-18
 

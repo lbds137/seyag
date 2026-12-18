@@ -19,13 +19,17 @@ import json_fields
 
 # The directory this machine watches as a network mount (rclone-style), or None
 # when none is configured: unset or empty disables mount watching. Read once,
-# here, not via resolve() at match time: the value gets the same normalization
-# the scan's `~` expansion applies. An envonly knob — read from the environment
-# only; the config loader has no registration for it.
+# here, not via resolve() at match time: the value gets the same literal
+# normalization the scan applies to command paths (expanduser + normpath, no
+# symlink resolution), so a knob spelled through a symlink matches a walk
+# spelled the same way. No realpath here on purpose: it would lstat the mount
+# at import — bundle mode imports this module per Bash call, and a wedged
+# mount would hang the hook in uninterruptible I/O. An envonly knob — read
+# from the environment only; the config loader has no registration for it.
 _MOUNT_VALUE = os.environ.get("SYG_BROAD_WALK_MOUNT_DIR", "")
 MOUNT_DIR = (
     None if _MOUNT_VALUE == ""
-    else os.path.realpath(os.path.expanduser(_MOUNT_VALUE))
+    else os.path.normpath(os.path.expanduser(_MOUNT_VALUE))
 )
 
 
@@ -91,7 +95,7 @@ def _run_scan(cmd, cwd):
         # sys.path (the one-loader contract) ---
         from shell_quotes import command_pipelines, strip_redirections, unwrap_runners
 
-        HOME = os.path.realpath(os.path.expanduser("~"))
+        HOME = os.path.normpath(os.path.expanduser("~"))
         BROAD = {"/", "/home", HOME}
         CWD = os.environ.get("CWD") or os.getcwd()
 
