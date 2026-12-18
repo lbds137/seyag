@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.332 - 2026-12-18
+
+### Improvements
+- **claude-usage:** readings.jsonl self-cleans at a 35-day rolling window — `CLAUDE_USAGE_READINGS_RETENTION_DAYS` (user knob, default 35) prunes rows older than the window after each append, with a 200-line floor so an aggressive window still leaves the meter's recent history intact; a larger value widens or disables the window (removal is not offered). The meter's seven consumers all read month-scale, so nothing anyone reads is lost; at the observed ~33 lines/day the file settles near ~1200 lines / ~200K instead of growing unbounded (TASK-465) (#789)
+
 ## 0.3.331 - 2026-12-18
 
 ### Improvements
