@@ -1,11 +1,12 @@
 ---
 id: TASK-465
 title: >-
-  claude-usage readings.jsonl self-clean: 35-day retention,
-  env-overridable, 200-line floor
-status: To Do
+  claude-usage readings.jsonl self-clean: 35-day retention, env-overridable,
+  200-line floor
+status: Done
 assignee: []
 created_date: '2026-12-18T16:20:00Z'
+updated_date: '2026-12-18T19:38:00Z'
 labels:
   - bin
   - tests
@@ -55,3 +56,10 @@ PR until it has — the two PRs must not collide on plugin.json/CHANGELOG).
   `docs/` beyond the CHANGELOG.
 - No knobs.tsv row (hooks-config knob list; claude-usage env vars are
   documented in PR body + CHANGELOG per existing treatment).
+- CLOSED: PR #789 merged 306b2820 2026-12-18, ships in 0.3.332. In-flock
+  prune after the append (awk `"epoch":` cutoff, 200-line floor, atomic mv,
+  mode-preserving), `CLAUDE_USAGE_READINGS_RETENTION_DAYS` (invalid/0 fall
+  back to 35) + `CLAUDE_USAGE_NOW_EPOCH` test clock; 9 probe rows, negative
+  control reddens the 4 fix-pinning rows on the pre-fix bin. Review r1
+  BLOCK → all findings applied in the round commit; r2 PASS, 4 lows carried
+  to the next same-area PR. Fleet heartbeat branch stays unpruned (above).
