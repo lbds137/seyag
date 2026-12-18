@@ -18,10 +18,11 @@
 #     pr-monitor-reminder.sh).
 #
 # TASK-438: the judge moved to lib/checks/ask-pretext-reminder.py; this wrapper
-# keeps the invocation surface (run.sh ask-pretext-reminder) and the cheap bash
-# fast paths, and the tail execs the check module through cli_runner — the
-# same check() bundle mode runs in-process. Byte parity with the old inline
-# python is pinned by ask-pretext-reminder.probe.sh, unchanged.
+# keeps the invocation surface (run.sh ask-pretext-reminder) and always execs
+# the check module through cli_runner — the same check() bundle mode runs
+# in-process. There are no bash fast paths left: the only pre-exec check is
+# the non-empty INPUT read. Byte parity with the old inline python is pinned
+# by ask-pretext-reminder.probe.sh, unchanged.
 #
 # Rules:
 #   1. Find the payload's `tool_use_id` in the transcript tail (4 MB): the
@@ -54,6 +55,10 @@
 
 set -uo pipefail
 
+# The wrapper no longer forks jq (the module emits the JSON itself), but the
+# guard stays: on a jq-less machine the old wrapper exited 0 right here, and
+# this hook's probe pins byte parity — dropping the guard would let the
+# module emit additionalContext where the old wrapper stayed silent.
 command -v jq >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
@@ -62,7 +67,7 @@ INPUT=$(cat 2>/dev/null) || exit 0
 
 HOOKS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-# Cheap bash fast path: nothing below needs python unless the module decides
-# it does; the whole verdict is the module's now (the check emits the
-# additionalContext JSON itself, byte-identical to the jq line it replaces).
+# The whole verdict is the module's: every payload that gets this far execs
+# the check module (the check emits the additionalContext JSON itself,
+# byte-identical to the jq line it replaces).
 exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOKS_DIR/lib/cli_runner.py" checks/ask-pretext-reminder <<<"$INPUT"

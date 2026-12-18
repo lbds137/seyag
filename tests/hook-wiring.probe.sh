@@ -312,6 +312,22 @@ if [ "$rc" != 0 ] && [ -z "$(cat "$sh/out")" ] && grep -q 'wrapper:ask-pretext-r
 else
   bad "single-hook SYG_PY_RUNNER=0 did not run the wrapper (rc=$rc, out: $(cat "$sh/out"), err: $(cat "$sh/err"))"
 fi
+# Pin the exec's rc passthrough (green at base by design — no red-first row):
+# with SYG_FAIL_CLOSED_HOOKS unset, python's own startup rc reaches the caller
+# where the wrappers capture-and-map a nonzero rc to 0. The spec's
+# SYG_PY_CACHE_ARG=--bogus vector is unbuildable through run.sh —
+# syg_py_cache_setup unconditionally rewrites that flag before the exec — so
+# the genuine startup failure here is cli_runner.py made unreadable (python
+# exits 2 on the open).
+chmod 000 "$sh/hooks/lib/cli_runner.py"
+rc=0
+printf '{}' | "${SH_ENV[@]}" bash "$sh/hooks/run.sh" ask-pretext-reminder >"$sh/out" 2>"$sh/err" || rc=$?
+if [ "$rc" = 2 ]; then
+  ok "single-hook python startup rc 2 passes through exec"
+else
+  bad "single-hook python startup rc 2 passthrough broken (rc=$rc, out: $(cat "$sh/out"), err: $(cat "$sh/err"))"
+fi
+chmod 644 "$sh/hooks/lib/cli_runner.py"
 
 # Staleness check for probe-hook exemptions: an EXEMPT entry of kind probe-hook
 # must still name a probe file that exists, backed by a hook whose name prefixes
