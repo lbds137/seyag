@@ -38,13 +38,19 @@ _ERE_SCRIPT = "b=$1 r=$2; set -f; eval '[[ $b =~ $r ]]'"
 _BAD_REF_GLOBS = (".*", "/*", "-*", "*.", "*/", "*.lock", "*..*", "*//*", "*/.*", "*.lock/*")
 
 
-def _ere_match(text, pattern):
+def _ere_match(text, pattern, cache=None):
     """The wrapper's `[[ $branch =~ $RE ]] 2>/dev/null` in a bash child: its
     output (an invalid-regex error line) is discarded, like the wrapper's
     redirect; the return code is the verdict (0 match, 1 no-match, 2 invalid
-    extended regex)."""
+    extended regex). `cache` (a dict owned by ONE check() call) memoizes
+    (text, pattern) -> rc, so a denied add's repeated verdicts do not respawn
+    the child; it must never be module-level."""
+    if cache is not None and (text, pattern) in cache:
+        return cache[(text, pattern)]
     proc = subprocess.run(["bash", "-c", _ERE_SCRIPT, "syg", text, pattern],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if cache is not None:
+        cache[(text, pattern)] = proc.returncode
     return proc.returncode
 
 
@@ -102,10 +108,12 @@ def _extract_prefix(branch_re):
 def _run_judge(cmd, cwd):
     """Import the judge with the command on fd 3 (read once, at import) and
     CWD in the environment, the old invocation's contract. fd 3 is a temp
-    FILE, like bash's 3<<<"$CMD": a pipe would block past 64 KiB. mkstemp and
-    the write sit inside the restoring try, so an early error closes the fd,
-    unlinks the temp file, restores the saved fd 3, and returns None — the
-    old nonzero exit (the caller allows)."""
+    FILE, like bash's 3<<<"$CMD": a pipe would block past 64 KiB. The temp
+    file is unlinked as soon as fd 3 is dup2'd, so a SIGKILL mid-judge leaves
+    no path in $TMPDIR; the open fd keeps the inode alive for the judge's
+    read. mkstemp and the write sit inside the restoring try, so an early
+    error closes the fd, unlinks the temp file, restores the saved fd 3, and
+    returns None — the old nonzero exit (the caller allows)."""
     try:
         saved_fd3 = os.dup(3)
     except OSError:
@@ -126,6 +134,8 @@ def _run_judge(cmd, cwd):
         if fd3 != 3:
             os.dup2(fd3, 3)
             os.close(fd3)
+        os.unlink(tmp_path)  # fd 3 keeps the inode alive for the judge's read
+        tmp_path = None      # the finally's guarded unlink becomes a no-op
         saved_stdout = os.dup(1)
         sys.stdout = buf
         os.environ["CWD"] = cwd
@@ -199,6 +209,7 @@ def check(payload_text):
     branch_re = os.environ.get("SYG_WORKTREE_BRANCH_RE") or _DEFAULT_BRANCH_RE
 
     stderr = ""
+    ere_cache = {}  # (text, pattern) -> rc, THIS check() call only
     for line in result.split("\n"):
         # bash `IFS=$TAB read -r kind branch wt_path steer_main steer_base`:
         # a 6th field folds into steer_base (read hands the unsplit remainder
@@ -213,7 +224,7 @@ def check(payload_text):
             continue
         branch_bad = False
         if kind != "none":
-            match_rc = _ere_match(branch, branch_re)
+            match_rc = _ere_match(branch, branch_re, ere_cache)
             if match_rc == 0:
                 pass
             elif match_rc == 2:
@@ -237,14 +248,14 @@ def check(payload_text):
         if not slug:
             slug = "branch"
         cand = slug if slug.startswith("worktree-agent-") else "worktree-agent-" + slug
-        if not _valid_ref(cand) or _ere_match(cand, branch_re) != 0:
+        if not _valid_ref(cand) or _ere_match(cand, branch_re, ere_cache) != 0:
             pfx = _extract_prefix(branch_re)
             cand = ""
             if pfx:
                 cand = slug if slug.startswith(pfx) else pfx + slug
 
         if branch_bad:
-            if cand and _valid_ref(cand) and _ere_match(cand, branch_re) == 0:
+            if cand and _valid_ref(cand) and _ere_match(cand, branch_re, ere_cache) == 0:
                 fix = "name the branch " + cand + ": git worktree add -b " + cand + " " + wt_path + " <base>"
             else:
                 fix = "use a branch name matching " + branch_re

@@ -23,12 +23,14 @@ def _run_judge(cmd, cwd, session_id):
     """Import the judge lib with the command text on fd 3 (its contract) and
     return what it printed (the ask JSON, or nothing on a silent exit). fd 3
     is a temp FILE, like bash's 3<<<"$CMD": a pipe would block past 64 KiB,
-    since the judge reads fd 3 only once, at import. mkstemp and the write sit
-    inside the restoring try, so an early error closes the fd, unlinks the
-    temp file, restores the saved fd 3, and returns "" (the caller allows, as
-    it allowed the old raise). A judge import failure still propagates, like
-    the old code, so the caller's own except keeps a printed-then-raised
-    verdict from leaking."""
+    since the judge reads fd 3 only once, at import. The temp file is
+    unlinked as soon as fd 3 is dup2'd, so a SIGKILL mid-judge leaves no
+    path in $TMPDIR; the open fd keeps the inode alive for the judge's read.
+    mkstemp and the write sit inside the restoring try, so an early error
+    closes the fd, unlinks the temp file, restores the saved fd 3, and
+    returns "" (the caller allows, as it allowed the old raise). A judge
+    import failure still propagates, like the old code, so the caller's own
+    except keeps a printed-then-raised verdict from leaking."""
     try:
         saved_fd3 = os.dup(3)
     except OSError:
@@ -50,6 +52,8 @@ def _run_judge(cmd, cwd, session_id):
             if fd3 != 3:
                 os.dup2(fd3, 3)
                 os.close(fd3)
+            os.unlink(tmp_path)  # fd 3 keeps the inode alive for the judge's read
+            tmp_path = None      # the finally's guarded unlink becomes a no-op
         except Exception:
             setup_failed = True
         if not setup_failed:

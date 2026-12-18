@@ -13,6 +13,11 @@ so it must stay a single-quoted raw-string one-liner. The block text is the
 old wrapper's `printf '%s\n' "$RESULT" >&2` bytes. Fail-open like the old
 wrapper (`|| exit 0`): no jq/python3, unparsable input or command, a lib
 import failure, or any internal error -> (0, "", "").
+
+MEMBER-STATE: commit_diff's toplevel cache is reset at ENTRY, before use (the
+reset inside check()): bundle mode runs members in one process, and a
+previous member's cached toplevel — a failure cached as None included — must
+not answer for this member's lookups.
 """
 
 import json
@@ -105,6 +110,13 @@ def check(payload_text):
 
     try:
         from commit_diff import commit_lines, join_dir, parse_add, parse_commit, parse_git, toplevel
+        # MEMBER-STATE (entry reset): commit_diff caches toplevel per
+        # directory INCLUDING failures as None; reset before use so a
+        # previous bundle member's cache cannot answer for this member's
+        # lookups (member order cannot matter). It touches no git_unanswered
+        # state — reset only what it uses.
+        import commit_diff
+        commit_diff.reset_top()
         from shell_quotes import command_pipelines, unwrap_runners
 
         violations = {}  # path -> [trimmed line]

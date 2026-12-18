@@ -27,8 +27,11 @@ stay at module top. Malformed JSON keeps the old wrapper's allow — the jq
 field reads failed before python ever started.
 
 MEMBER-STATE: git_unanswered and commit_diff hold state across calls, and
-bundle mode runs members in one process, so check() resets both on every
-exit path (check() owns the reset; see lib/event_bundle.py).
+bundle mode runs members in one process. Each member resets the libs it
+touches at ENTRY, before use, so member order cannot matter; check() also
+resets both on every exit path — this member is the bundle's only arm()
+caller, so its exit reset is belt-and-braces for the arming side (check()
+owns the reset; see lib/event_bundle.py).
 """
 
 import json
@@ -52,16 +55,26 @@ def _bare(value, shared):
 
 
 def check(payload_text):
-    # MEMBER-STATE RESET: git_unanswered (arm/deadline/notes) and commit_diff
-    # (toplevel cache) keep cross-call state, and bundle mode runs members
-    # back-to-back in ONE process — the per-member cleanup restores env,
-    # sys.path and the cwd, not sys.modules. This member is the bundle's only
-    # arm() caller, so it owns the reset: every exit path leaves the two libs
-    # exactly as a fresh fork process would find them (see
-    # lib/event_bundle.py's isolation note). fork mode pays no-op resets.
+    # MEMBER-STATE RESET, at ENTRY (before use): git_unanswered (arm/deadline/
+    # notes) and commit_diff (toplevel cache) keep cross-call state, and
+    # bundle mode runs members back-to-back in ONE process — the per-member
+    # cleanup restores env, sys.path and the cwd, not sys.modules. Resetting
+    # at entry means member order cannot matter: a commit_diff member ahead
+    # of this one cannot hand its cached toplevels (failed ones included,
+    # cached as None) to this member's lookups. fork mode pays no-op resets.
+    gu = sys.modules.get("git_unanswered")
+    if gu is not None:
+        gu.reset()
+    cd = sys.modules.get("commit_diff")
+    if cd is not None:
+        # Never import commit_diff here just to clear it: an allow that
+        # never reaches the git work must not pay for the import.
+        cd.reset_top()
     try:
         return _check_body(payload_text)
     finally:
+        # Belt-and-braces: the arming member also clears both libs on every
+        # exit path (the entry reset is what makes member order not matter).
         gu = sys.modules.get("git_unanswered")
         if gu is not None:
             gu.reset()

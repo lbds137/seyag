@@ -2,6 +2,19 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.330 - 2026-12-18
+
+### Features
+- **mcp-server:** new skill: a language-neutral MCP server development standard grounded in the 2026-07-28 spec revision, probed live at write time — tool design and naming, schemas, the two error channels, stdio and streamable HTTP transports, hosted-server authorization, logging, timeouts, cancellation, pagination, versioning, testing; TypeScript/Python reference notes split spec-required (cited) from recommended practice (TASK-462) (#783)
+
+### Bug Fixes
+- **mcp-server:** review round 2 — the stateful-handle bullet moves to non-normative design guidance per the spec page's own note; versioning and testing-section cites added; `listChanged` stated as the server's choice; 405 scoped to modern-only servers; per-transport cancellation test row (TASK-462 follow-up) (#784)
+
+### Improvements
+- **claude-role:** the built-in preamble states the handoff discipline — a Handoff holds what a fresh session needs to resume; progress detail goes to the task's notes, standing rulings to a reference file; a full rewrite only at a boundary. Install note: existing role files pick the bullet up at their next `--set` render (claude-role loads its preamble per invocation, no restart); set the role soft-size target before installing, so a near-cap role file trims the same day the discipline text lands instead of a rewrite later (TASK-924) (#782)
+- **event-bundle:** migrate cohort-2 batch 1 — session-url-gate, worktree-branch-guard, temporal-marker-guard and ask-pretext-guard to bundle check modules; fd-3 early-error leak closed in the five judge helpers; one sys.path loader replaces the per-module import dance; absolute rc-2 block-verdict rows per migrated hook; folds the #779 lows (TASK-438 PR 3) (#781)
+- **event-bundle:** migrate the last four cohort-2 hooks — quoted-cmdsub-guard, pr-merge-review-check (keeps its 60 s member timeout and block-on-failure), local-suite-guard and backlog-priority-guard — to bundle check modules; cohort 2 complete (TASK-438 AC#1); folds the #781 lows (member-state entry resets in session-url-gate and temporal-marker-guard, judge temp files unlinked at fd-3 setup so a SIGKILL leaves no path, per-check ERE cache in worktree-branch-guard, IFS-parity edge-tab strip in ask-pretext-guard) and both its test gaps (stateful-reset row, fd-3 row extended to all six helpers) (TASK-438 PR 4) (#785)
+
 ## 0.3.329 - 2026-12-17
 
 ### Features
