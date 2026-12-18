@@ -925,12 +925,19 @@ fi
 
 # lossy-pipe-guard joined the bundle (cohort 3): the scan is purely textual
 # (no forks), so the plain PROJ dir carries every fixture. One allow, three
-# block kinds across the rule families.
+# block kinds across the rule families — plus, after the module picked up the
+# wrapper's decoded-command short-circuit (bundle mode never runs the bash
+# side), a no-target pipe that must still allow through the ported pre-filter's
+# EXCLUSION path (byte-identical to the fork's bash-side exit 0), and a piped
+# listed gate that must still block through its admit path (the GATES arm of
+# mentions_target, which the `;`-chain fixture alone does not reach).
 eq_hook lossy-pipe-guard -- \
   "$PROJ|git status --short" \
   "$PROJ|git commit -m wip | tail -1" \
   "$PROJ|gh pr checks 2000 | tail -30" \
-  "$PROJ|mem-gate; run-probes -j 0"
+  "$PROJ|mem-gate; run-probes -j 0" \
+  "$PROJ|echo hi | tail -1" \
+  "$PROJ|mem-gate | tail -1"
 
 # Absolute verdict row: the git rule's bundle-mode block must exit 2 with the
 # LOSSY PIPE GUARD banner on stderr.

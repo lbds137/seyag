@@ -213,6 +213,56 @@ assert_blocks "unresolved TASK-99999 blocks" "task-99999"
 run_hook "$REPO" 'git status --porcelain'
 assert_pass "non-PR command passes"
 
+# ---- Case 3b: a non-PR payload never reaches the module's _grep forks --------
+# The wrapper's raw pre-filters stayed bash-side after the TASK-438 port, and
+# bundle mode (event_bundle._run_member -> module.check) never runs them — so
+# the module's check() carries the same two substring tests ahead of its first
+# _grep. A wrapper-level call cannot reach _grep for this payload (the bash
+# pre-filters exit first), so the module runs here through lib/cli_runner.py —
+# the same check() surface the bundle calls, with no bash side ahead of it. A
+# counting `grep` shim on PATH (the probe's existing PATH-PREPEND technique;
+# the shim tallies each exec to a file and then execs the real grep) fails
+# this row if a non-PR Bash payload reaches the module's `_grep` forks. The
+# control run first: a PR-write payload MUST show forks, so a silently broken
+# shim cannot make the row pass vacuously.
+SHIM_BIN="$TMPDIR_PROBE/grep-shim-bin"
+mkdir -p "$SHIM_BIN"
+REAL_GREP=$(command -v grep)
+{
+  echo '#!/bin/bash'
+  printf 'n=$(cat %q 2>/dev/null || echo 0)\n' "$TMPDIR_PROBE/grep-fork-count"
+  printf 'echo $(( n + 1 )) >%q\n' "$TMPDIR_PROBE/grep-fork-count"
+  printf 'exec %q "$@"\n' "$REAL_GREP"
+} >"$SHIM_BIN/grep"
+chmod +x "$SHIM_BIN/grep"
+MODULE_RUNNER="$SCRIPT_DIR/lib/cli_runner.py"
+echo 0 >"$TMPDIR_PROBE/grep-fork-count"
+jq -n --arg c 'gh pr create --body "Filed as TASK-100."' \
+  '{tool_name:"Bash",tool_input:{command:$c}}' \
+  | PATH="$SHIM_BIN:$PATH" python3 -I -B "$MODULE_RUNNER" checks/pr-body-ref-gate \
+  >/dev/null 2>&1
+GREP_FORKS=$(cat "$TMPDIR_PROBE/grep-fork-count")
+CASE3B_OK=1
+if [ "$GREP_FORKS" -lt 1 ]; then
+  echo "FAIL [control grep forks=$GREP_FORKS want>=1]: the grep shim did not count the module's forks"
+  fail=1
+  CASE3B_OK=0
+fi
+echo 0 >"$TMPDIR_PROBE/grep-fork-count"
+jq -n --arg c 'git status --porcelain' \
+  '{tool_name:"Bash",tool_input:{command:$c}}' \
+  | PATH="$SHIM_BIN:$PATH" python3 -I -B "$MODULE_RUNNER" checks/pr-body-ref-gate \
+  >/dev/null 2>&1
+GREP_FORKS=$(cat "$TMPDIR_PROBE/grep-fork-count")
+if [ "$GREP_FORKS" != "0" ]; then
+  echo "FAIL [grep forks=$GREP_FORKS want=0]: non-PR payload reached the module's _grep"
+  fail=1
+  CASE3B_OK=0
+fi
+if [ "$CASE3B_OK" = 1 ]; then
+  echo "ok: non-PR payload never reaches the module's _grep"
+fi
+
 # ---- Case 4: --body-file with unresolved ref → block ------------------------
 BODY_FILE="$TMPDIR_PROBE/body-unresolved.txt"
 echo "Closes TASK-99999" >"$BODY_FILE"

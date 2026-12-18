@@ -272,10 +272,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/claim-shapes.sh" || exit 0
 # (via lib/cli_runner.py) with the raw payload and relays its verdict; the
 # module reads its own fields from the payload and sources
 # lib/claim-shapes.sh itself. The `--check` preflight keeps its bash-side
-# argv validation and cannot-read messages here, then execs the module's
-# `__main__` handler directly (body text on stdin) when python3 exists —
-# without it the exec would die with 127, so it falls through to the
-# retained bash judgment body at the bottom, like hook mode.
+# argv validation and cannot-read messages here, then runs the module's
+# `__main__` handler (body text on stdin) when python3 exists — without exec,
+# and relaying only its verdict codes (0 allow, 2 block), so a missing or
+# broken interpreter falls through to the retained bash judgment body at the
+# bottom, like hook mode.
 #
 # The bash judgment body below the relay is retained verbatim as the
 # degraded path for a missing or broken python3: the relay exits on the
@@ -786,12 +787,22 @@ if [ "$#" -gt 0 ]; then
     exit 1
   }
   SCAN_TEXT="$BODY_TEXT"
-  # Same degraded-path contract as the hook relay below: without python3 the
-  # exec would die with 127, so fall through to the retained bash judgment
-  # body at the bottom of the file (CHECK_MODE=1 is already set).
+  # Same degraded-path contract as the hook relay below, one case wider: the
+  # module runs WITHOUT exec, so only its verdict codes relay (0 allow,
+  # 2 block — the only codes the module's __main__ handler can exit with) and
+  # every other exit — no python3 on PATH, a broken interpreter (rc 1, a
+  # traceback) — falls through to the retained bash judgment body at the
+  # bottom of the file (CHECK_MODE=1 is already set). Stdin is fed
+  # byte-exactly with printf '%s': the here-string form appended a newline
+  # the old bash judgment body never scanned, so a body file with no trailing
+  # newline read differently on the two paths.
   if command -v python3 >/dev/null 2>&1; then
     HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/checks/pr-body-ref-gate.py" --check <<<"$SCAN_TEXT"
+    printf '%s' "$SCAN_TEXT" | python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/checks/pr-body-ref-gate.py" --check
+    rc=$?
+    case "$rc" in
+      0 | 2) exit "$rc" ;;
+    esac
   fi
 else
   INPUT=$(cat)

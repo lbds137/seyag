@@ -256,15 +256,15 @@ for raw in open(3, "rb").read().split(b"\0")[:-1]:
     fi
   done
 
-  # SCAN phase: one interpreter spawn executes the unmodified scanner source (fd 4)
-  # across NUL-framed (cwd, command) pairs of admitted payloads (fd 3), emitting
-  # NUL-framed base64(REASON + "\n") per admitted payload on stdout (empty if allowed).
-  _SCAN_OUT=()
   # SCAN phase: one interpreter spawn executes the module source (fd 4) and
-  # calls its _batch_entry per NUL-framed (cwd, command) pair of admitted
+  # then calls its _batch_entry per NUL-framed (cwd, command) pair of admitted
   # payloads (fd 3), emitting NUL-framed base64(REASON + "\n") per admitted
-  # payload on stdout (empty if allowed). __file__ is injected into the exec
-  # globals so the module's guarded lib bootstrap resolves.
+  # payload on stdout (empty if allowed). __name__ is injected as a non-main
+  # token so the module's own `if __name__ == "__main__"` guard stays dormant
+  # inside exec — the explicit _batch_entry() call after the exec is the ONE
+  # real entry, not a second one (under "__main__" the module self-invoked
+  # inside exec and its sys.exit aborted the pair). __file__ is injected into
+  # the exec globals so the module's guarded lib bootstrap resolves.
   _SCAN_OUT=()
   if [ "${#_ADMITTED_PAIRS[@]}" -gt 0 ]; then
     mapfile -d '' _SCAN_OUT < <(
@@ -328,7 +328,7 @@ for idx in range(0, len(raw_pairs), 2):
         os.close(cap_w)
     crashed = False
     try:
-        fresh_globals = {"__name__": "__main__", "__builtins__": __builtins__,
+        fresh_globals = {"__name__": "syg_epg_batch", "__builtins__": __builtins__,
                     "__file__": os.environ["SYG_EPG_SCAN_SRC"]}
         exec(compile(scanner_src, "<env-print-guard>", "exec"), fresh_globals)
         fresh_globals["_batch_entry"]()

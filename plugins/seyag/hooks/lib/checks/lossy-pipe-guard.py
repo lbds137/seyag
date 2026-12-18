@@ -1,10 +1,13 @@
 """lossy-pipe-guard check module (TASK-438 cohort 3).
 
 `check(payload_text)` reproduces, byte for byte, what
-hooks/lossy-pipe-guard.sh decided after its bash fast-path prefilters (kept
-in the wrapper: the raw-payload pipe/`;`/newline case, the knob arrays, the
-mentions_target/mentions_gate short-circuits, the jq field reads and the
-decoded command short-circuit): the structural scan (`_scan` below, the old
+hooks/lossy-pipe-guard.sh decided after its bash fast-path prefilters (the
+wrapper keeps the raw-payload pipe/`;`/newline case, the knob arrays and the
+jq field reads; the decoded command short-circuit — a pipe AND
+mentions_target, or (when the gate-discard sub-check is on) a `;`/newline
+chain AND mentions_gate — is ALSO ported into check() ahead of _scan, because
+bundle mode never runs the wrapper's bash side): the structural scan
+(`_scan` below, the old
 inline heredoc verbatim in shape — the shared quote-scanner helpers, the
 per-rule pipelines for git / gh / suite / job / state, and rule 5's gate and
 gate-discard sub-checks) returns a verdict token, and the seven block
@@ -1007,6 +1010,86 @@ def _fields(payload_text):
     return json_fields.s(tool_name), json_fields.s(command)
 
 
+def _mentions_gate(text):
+    """The wrapper's bash mentions_gate on the decoded command: True when
+    SYG_LOSSY_PIPE_GATES is on and the text names a listed gate word. Same
+    `-` (not `:-`) default as the wrapper's array, so a set-but-empty knob
+    means no gate tokens. Substring, not word-anchored, and case-INSENSITIVE
+    (the wrapper's gate match was case-insensitive at the fork boundary via
+    its file-global `shopt -s nocasematch`; here it guards _scan, whose
+    GATE_TARGET compiles with (?i), so the lowercase compare is what keeps
+    False a guarantee that the gate rules cannot fire)."""
+    if os.environ.get("SYG_LOSSY_PIPE_GATES", "1") == "0":
+        return False
+    gates = os.environ.get(
+        "SYG_LOSSY_PIPE_GATE_CMDS", "mem-gate load-gate gate-run claude-usage")
+    text = text.lower()
+    return any(tok and tok in text
+               for tok in (t.lower() for t in re.split(r"[ \t\n]+", gates)))
+
+
+def _mentions_target(text):
+    """The wrapper's bash mentions_target on the decoded command: True when
+    the text could carry a rule's target. Superset on purpose — every rule
+    regex needs its token literal(s) present in this order, so a False here
+    guarantees the structural scan allows. Case-INSENSITIVE for the same
+    reason as _mentions_gate: the scanner compiles every target with (?i),
+    while the wrapper's fast-path globs guarded only the fork boundary and
+    ran under its file-global `shopt -s nocasematch` (lossy-pipe-guard.sh:250),
+    so the effective match there was case-insensitive too. One deliberate
+    widening from the wrapper's glob:
+    `cargo test` / `go test` use the scanner's `\\s+` rather than bash's
+    literal-space glob, which would have excluded a multi-space spelling the
+    scanner still blocks (verdict preservation outranks wrapper fidelity; the
+    wrapper keeps its literal form). The knobs (SUITES, JOBS, GATES via
+    _mentions_gate, the token lists) are read per call, like _scan's own env
+    reads — the event bundle restores env around each member."""
+    text = text.lower()
+    for first, second in (("git", "commit"), ("git", "push"),
+                          ("gh", "pr"), ("gh", "run"), ("gh", "api")):
+        at = text.find(first)
+        if at != -1 and second in text[at + len(first):]:
+            return True
+    if os.environ.get("SYG_LOSSY_PIPE_SUITES", "1") != "0":
+        for tok in ("run-probes", ".probe.sh", "pytest", "vitest", "jest"):
+            if tok in text:
+                return True
+        if re.search(r"(?:cargo|go)\s+test", text):
+            return True
+    if os.environ.get("SYG_LOSSY_PIPE_JOBS", "1") != "0":
+        if "long-job" in text:
+            return True
+        words = os.environ.get("SYG_LONG_JOB_CMD", "").split()
+        if words:
+            alias = words[0].rsplit("/", 1)[-1]
+            if alias and alias.lower() in text:
+                return True
+    for tok in os.environ.get("SYG_LOSSY_PIPE_GH_WRAPPERS", "").split():
+        if tok and tok.lower() in text:
+            return True
+    for tok in re.split(r"[ \t\n]+", os.environ.get("SYG_LOSSY_PIPE_STATE_CMDS", "")):
+        if tok and tok.lower() in text:
+            return True
+    return _mentions_gate(text)
+
+
+def _prefilter_allows(cmd):
+    """The wrapper's decoded-command short-circuit (which bundle mode never
+    runs): the structural scan only runs for commands that could possibly be
+    guilty — a pipe AND a rule's target, or (only when the gate-discard
+    sub-check is enabled) a `;`/newline chain AND a listed gate word. True ->
+    check() allows immediately. Exclusion is safe on raw bytes: the quote and
+    heredoc strippers inside _scan only mask or remove text, never add a
+    pipe, a `;`/newline terminator, or a rule's target token, so a command
+    without them cannot reach any block verdict."""
+    if "|" in cmd:
+        return not _mentions_target(cmd)
+    if ";" in cmd or "\n" in cmd:
+        return not (os.environ.get("SYG_LOSSY_PIPE_GATE_DISCARDS", "1") != "0"
+                    and _mentions_gate(cmd))
+    return True
+
+
 def check(payload_text):
     allow = (0, "", "")
     fields = _fields(payload_text)
@@ -1014,6 +1097,8 @@ def check(payload_text):
         return allow
     tool_name, cmd = fields
     if tool_name != "Bash" or not cmd:
+        return allow
+    if _prefilter_allows(cmd):
         return allow
     verdict = _scan(cmd)
     if not verdict.startswith("block:"):

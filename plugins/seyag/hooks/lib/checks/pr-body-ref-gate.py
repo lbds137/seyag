@@ -23,8 +23,10 @@ path, and has_gh_pr_short_flag keeps its masked-view grep.
 This file is ALSO exec'd directly by the wrapper's `--check <body-file>`
 preflight (`python3 -I -B checks/pr-body-ref-gate.py --check`, body text on
 stdin): that mode reads no payload, never reads or writes ack state, and
-exits 0/2. The wrapper keeps the argv validation, the cannot-read messages
-and the raw pre-filters. The Preflight hint line names
+exits 0/2. The wrapper keeps the argv validation and the cannot-read
+messages. The raw pre-filters run BOTH sides: in the wrapper (ahead of the
+jq fork, as before) and in check() (ahead of _fields, for bundle mode, which
+never runs the wrapper's bash side). The Preflight hint line names
 <hooks>/pr-body-ref-gate.sh derived from this file's location — the same
 absolute path the old ${BASH_SOURCE[0]} printed wherever the tree is laid
 out as hooks/<wrapper> + hooks/lib/checks/<module>.
@@ -864,6 +866,24 @@ def _fields(payload_text):
 
 def check(payload_text):
     allow = (0, "", "")
+    # Raw pre-filters ported from the wrapper's bash side, which bundle mode
+    # (event_bundle._run_member calling module.check) never runs: they ran on
+    # every Bash payload ahead of any jq fork there, so they run here ahead of
+    # any _grep/_fields call — the same substring tests on the payload text
+    # ($INPUT there), the same env condition, and a failing payload allows
+    # immediately, matching the wrapper's allow. Filter #1 admits the four
+    # body-flag / command-family token shapes; CLI flags have no case variance,
+    # so a case-sensitive substring is not a hole (the wrapper's own reasoning,
+    # kept verbatim). Filter #2 narrows to the PR-write families when no extra
+    # command family is registered; the PATCH/POST shapes always carry the
+    # literal `gh api`, so the cheap test narrows on that.
+    if ("--body" not in payload_text and "body=" not in payload_text
+            and "pr create" not in payload_text and "pr edit" not in payload_text):
+        return allow
+    if not (os.environ.get("SYG_PR_BODY_EXTRA_COMMANDS") or ""):
+        if ("pr create" not in payload_text and "pr edit" not in payload_text
+                and "gh api" not in payload_text):
+            return allow
     fields = _fields(payload_text)
     if fields is None:
         return allow
