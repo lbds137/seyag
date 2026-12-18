@@ -313,4 +313,110 @@ SYG_HARNESS_SHELL_ESCAPE=0 check 2 "SYG_HARNESS_SHELL_ESCAPE=0 omits '! ' prefix
   "Did you merge it?" "[]" "" \
   'ASK AFTER HIDDEN CODE — blocked once' "  $CMD" "!  ! $CMD"
 
+# 18. IFS interior tab run collapses: the verdict parser must read a verdict
+# the way the old wrapper's bash IFS read did — a tab RUN at a separator is
+# ONE separator, not a separator plus a leading tab on the next field. The
+# verdict producers never emit one (ask_detect sanitizes keys and joins with
+# a single tab), so the row pins the parser contract at the seam directly:
+# judge is patched to return a verdict whose header and body carry a
+# separator run. Red at base (strip-then-partition leaves the run's second
+# tab on the parsed field: a leading tab on the ident and the banner key).
+TAB_ERR=$(python3 -I -B - \
+  "$SCRIPT_DIR/lib/checks/ask-pretext-guard.py" "$SCRIPT_DIR/lib" <<'PYEOF' 2>&1
+import hashlib, importlib.util, json, os, sys
+sys.path.insert(0, sys.argv[2])
+spec = importlib.util.spec_from_file_location("syg_probe_tabrun", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+sha = hashlib.sha1(b"C:cmd\tname").hexdigest()
+mod.judge = lambda p: "code:fx-tabrun\t\tu-turn-tabrun:" + sha + "\nC\t\tcmd\tname"
+def payload():
+    return json.dumps({
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": [{"question": "Pick one", "options": []}]},
+        "session_id": "fx-tabrun",
+    })
+one = mod.check(payload())
+two = mod.check(payload())
+if one[0] != 2 or one[1] != "":
+    sys.stderr.write("one=%r\n" % (one,))
+    sys.exit(1)
+# The banner line shows the key WITHOUT the separator run's second tab.
+if "\n  ! cmd\tname" not in one[2] or "\n  ! \tcmd" in one[2]:
+    sys.stderr.write("banner=%r\n" % (one[2],))
+    sys.exit(1)
+# The ack state carries the real ident, so the retry passes.
+if list(two) != [0, "", ""]:
+    sys.stderr.write("two=%r\n" % (two,))
+    sys.exit(1)
+state_file = os.path.join(os.environ["XDG_STATE_HOME"], "seyag",
+                          "ask-pretext-guard", "fx-tabrun")
+with open(state_file, "rb") as f:
+    ident = f.readline().decode("utf-8", "replace").rstrip("\n")
+want = "u-turn-tabrun:" + sha
+if ident != want:
+    sys.stderr.write("ident=%r want=%r\n" % (ident, want))
+    sys.exit(1)
+PYEOF
+); tab_rc=$?
+if [ "$tab_rc" = 0 ] && [ -z "$TAB_ERR" ]; then
+  echo "ok   [0]: IFS interior tab run collapses"
+else
+  echo "FAIL [$tab_rc want 0]: IFS interior tab run collapses"
+  [ -n "$TAB_ERR" ] && printf '     detail: %s\n' "$TAB_ERR"
+  fail=1
+fi
+
+# 19. IFS edge tab run strips: bash `read -r` strips leading/trailing IFS
+# whitespace from the whole line BEFORE field-splitting, so a verdict whose
+# header or body row carries a LEADING tab run proceeds with the run
+# stripped. Splitting on runs alone (row 18) reads the header's first field
+# as "" and silently allows where the wrapper blocked. Same seam as row 18:
+# judge is patched (the producers never emit edge runs either).
+EDGE_ERR=$(python3 -I -B - \
+  "$SCRIPT_DIR/lib/checks/ask-pretext-guard.py" "$SCRIPT_DIR/lib" <<'PYEOF' 2>&1
+import hashlib, importlib.util, json, os, sys
+sys.path.insert(0, sys.argv[2])
+spec = importlib.util.spec_from_file_location("syg_probe_edgetab", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+sha = hashlib.sha1(b"C:cmd\tname").hexdigest()
+mod.judge = lambda p: "code:\t\tfx-edges\tu-edges:" + sha + "\n\tC\t\tcmd\tname"
+def payload():
+    return json.dumps({
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": [{"question": "Pick one", "options": []}]},
+        "session_id": "fx-edges",
+    })
+one = mod.check(payload())
+two = mod.check(payload())
+if one[0] != 2 or one[1] != "":
+    sys.stderr.write("one=%r\n" % (one,))
+    sys.exit(1)
+# The banner line shows the key WITHOUT a stray edge tab.
+if "\n  ! cmd\tname" not in one[2] or "\n  ! \tcmd" in one[2]:
+    sys.stderr.write("banner=%r\n" % (one[2],))
+    sys.exit(1)
+# The ack state carries the real ident, so the retry passes.
+if list(two) != [0, "", ""]:
+    sys.stderr.write("two=%r\n" % (two,))
+    sys.exit(1)
+state_file = os.path.join(os.environ["XDG_STATE_HOME"], "seyag",
+                          "ask-pretext-guard", "fx-edges")
+with open(state_file, "rb") as f:
+    ident = f.readline().decode("utf-8", "replace").rstrip("\n")
+want = "u-edges:" + sha
+if ident != want:
+    sys.stderr.write("ident=%r want=%r\n" % (ident, want))
+    sys.exit(1)
+PYEOF
+); edge_rc=$?
+if [ "$edge_rc" = 0 ] && [ -z "$EDGE_ERR" ]; then
+  echo "ok   [0]: IFS edge tab run strips"
+else
+  echo "FAIL [$edge_rc want 0]: IFS edge tab run strips"
+  [ -n "$EDGE_ERR" ] && printf '     detail: %s\n' "$EDGE_ERR"
+  fail=1
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

@@ -24,7 +24,9 @@ HOOKS="$REPO/plugins/seyag/hooks"
 COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-parity-gate
   recursive-rm-guard broad-walk-guard push-tree-guard handback-live-task-gate
   session-url-gate worktree-branch-guard temporal-marker-guard ask-pretext-guard
-  quoted-cmdsub-guard pr-merge-review-check local-suite-guard backlog-priority-guard)
+  quoted-cmdsub-guard pr-merge-review-check local-suite-guard backlog-priority-guard
+  grep-escaped-dollar-guard long-job-chain-guard live-checkout-guard
+  python-heredoc-edit-guard)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -528,6 +530,82 @@ if [ "$bp_rc" = 2 ] && [ "$bp_hits" -ge 1 ]; then
   ok "bundle block verdict backlog-priority-guard"
 else
   bad "bundle block verdict backlog-priority-guard: rc=$bp_rc, banner hits=$bp_hits"
+fi
+
+# --- TASK-438 cohort 3 part A: grep-escaped-dollar-guard, long-job-chain-guard,
+# live-checkout-guard, python-heredoc-edit-guard ---
+# Fixtures: each wrapper's pinned shapes. The eaten-`$` and inline-python
+# fixtures are single-quoted so the probe's own shell does not eat the
+# backslash; the live-checkout fixture is a fixture repo whose top carries the
+# marketplace.json marker the guard's auto-discovery reads (invented name).
+LV_REPO="$FIX/live-repo"
+git init -q -b main "$LV_REPO" 2>/dev/null
+mkdir -p "$LV_REPO/.claude-plugin"
+printf '{"name":"eq-live","plugins":[{"name":"eq-live","source":"./plugins/eq-live"}]}\n' \
+  > "$LV_REPO/.claude-plugin/marketplace.json"
+printf 'tracked\n' > "$LV_REPO/tracked.txt"
+git -C "$LV_REPO" add .claude-plugin/marketplace.json tracked.txt 2>/dev/null
+git -C "$LV_REPO" -c user.email=fixture@example -c user.name=Fixture commit -qm fixture 2>/dev/null
+
+eq_hook grep-escaped-dollar-guard -- \
+  "$PROJ|git status --short" \
+  '$PROJ|grep -rn "\$extends" src' \
+  '$PROJ|grep -rnF "\$extends" src'
+
+eq_hook long-job-chain-guard -- \
+  "$PROJ|long-job run N -- a && b" \
+  "$PROJ|long-job run N -- bash -c 'a && b'" \
+  "$PROJ|echo hello && pwd -P"
+
+eq_hook live-checkout-guard -- \
+  "$PROJ|git status --short" \
+  "$LV_REPO|git commit -m wip" \
+  "$LV_REPO|git stash list"
+
+eq_hook python-heredoc-edit-guard -- \
+  "$PROJ|git status --short" \
+  '$PROJ|python3 -c '"'"'open("eq-t438.txt","w").write(open("eq-t438.txt").read())'"'"'' \
+  '$PROJ|cat > /tmp/eq-t438-half.py <<'"'"'EOF'"'"'
+open("eq-t438.txt","w").write(open("eq-t438.txt").read())
+EOF
+python3 /tmp/eq-t438-half.py'
+
+# --- #785 low 6: a stubbed-gh BUNDLE-mode pr-merge row. Fork parity alone
+# cannot see what is specific to bundle mode: the module-level shell_quotes/
+# outbound import and the claim_shapes_path resolution from __file__ inside one
+# long-lived process. The fake gh serves the inject path end to end — review
+# found on the first call, diff carrying a claim-shaped added comment, so the
+# claim scan (the claim-shapes.sh source from the module's own directory)
+# really runs. Fresh state home: the row must see the unacked first call.
+STUB="$TMP/stub-gh"; make_tree "$STUB"
+cp "$HOOKS/events.json" "$STUB/hooks/events.json"
+mkdir -p "$STUB/bin" "$STUB/state"
+cat > "$STUB/bin/gh" <<'SHIMEOF'
+#!/bin/bash
+case "$*" in
+  "pr view "*"--json number"*) printf '777\n' ;;
+  "pr view "*"--json baseRefName,headRefName") printf 'main\neq-head\n' ;;
+  "pr view "*"--json author,files") printf 'eq-bot\nfalse\n' ;;
+  "repo view "*"--json"*) printf 'acme-widgets/cli\nmain\n' ;;
+  *"/issues/"*"/comments"*)
+    # Raw single-page slurp shape: the hook pipes gh's pages to a real jq.
+    printf '[[{"id":777,"user":{"login":"claude[bot]"},"created_at":"2026-08-08T12:00:00Z","updated_at":"2026-08-08T12:00:00Z","body":"LGTM. No actionable findings."}]]' ;;
+  "pr diff "*) printf '+ // The suite always runs 42 tests.\n' ;;
+  *) echo "gh stub: unexpected invocation: $*" >&2; exit 64 ;;
+esac
+SHIMEOF
+chmod +x "$STUB/bin/gh"
+STUB_RC=0
+payload Bash 'gh pr merge 777' \
+  | CLAUDE_PROJECT_DIR="$PROJ" env PATH="$STUB/bin:$PATH" XDG_STATE_HOME="$STUB/state" \
+    bash "$STUB/hooks/run.sh" --event PreToolUse --only pr-merge-review-check \
+  >"$STUB/out" 2>"$STUB/err" || STUB_RC=$?
+if [ "$STUB_RC" = 2 ] \
+  && grep -qF 'PR MERGE GATE — latest' "$STUB/err" \
+  && grep -qF 'CLAIM-SHAPED ADDED COMMENTS' "$STUB/err"; then
+  ok "bundle stubbed-gh pr-merge-review-check"
+else
+  bad "bundle stubbed-gh pr-merge-review-check: rc=$STUB_RC, gate banner $(grep -qF 'PR MERGE GATE — latest' "$STUB/err" && echo present || echo absent), claim banner $(grep -qF 'CLAIM-SHAPED ADDED COMMENTS' "$STUB/err" && echo present || echo absent)"
 fi
 
 # --- fd-3 early-error row: a judge helper whose temp-file write fails (os.write

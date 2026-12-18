@@ -234,6 +234,60 @@ case "${1:-}" in
   --*) ;;
   *)
     syg_hook_ready "${1:-}" || { syg_drain_stdin; exit 0; }
+    # runner:python single-hook branch (TASK-438), mirroring event mode's
+    # bundle-eligible check: events.json tags the hook runner=python, python3
+    # exists, and lib/checks/<name>.py is there. The flag comes from
+    # events.json only — single-hook mode parses no manifest, and hooks.json
+    # rows are compared byte-equal to events.json by hook-wiring, so the key
+    # travels in both. SYG_PY_RUNNER is the branch's opt-out (spelled like
+    # SYG_EVENT_BUNDLE): 0 or false runs every single-hook dispatch on its
+    # bash wrapper, even with the flag present. Any doubt — toggle off, no
+    # module, jq missing, events.json missing or unparsable, no flag, no
+    # python3 — stays on the wrapper path (fail open to today's
+    # byte-identical exec). Cheap first: the module [ -f ] runs before the jq
+    # fork, so a hook with no check module pays one test, not a fork. jq -n:
+    # the query needs no payload, so the hook's stdin reaches the check
+    # unread.
+    runner_on=1
+    case "${SYG_PY_RUNNER:-1}" in
+      0 | false) runner_on=0 ;;
+    esac
+    SYG_RUNNER_FLAG=""
+    if [ "$runner_on" = 1 ] \
+      && [ -f "$DIR/lib/checks/${1:-}.py" ] \
+      && command -v jq >/dev/null 2>&1 \
+      && SYG_RSEL=$(jq -nr --slurpfile ej "$DIR/events.json" --arg n "${1:-}" '
+           (($ej[0] | type) == "object" and ($ej[0].hooks | type) == "object") as $ok
+           | if $ok then
+               ([$ej[0].hooks[][].hooks[]?
+                   | (((.command // "") | tostring | capture("hooks/run\\.sh\" *(?<n>[A-Za-z0-9._-]+)") | .n) // "") as $cn
+                   | select($cn == $n)
+                   | (if .runner == "python" then 1 else 0 end)]
+                 | if any(. == 1) then "python" else "" end)
+             else "" end
+             | @sh "SYG_RUNNER_FLAG=\(.)"' 2>/dev/null) \
+      && eval "$SYG_RSEL"; then
+      :
+    else
+      SYG_RUNNER_FLAG=""
+    fi
+    if [ "$SYG_RUNNER_FLAG" = python ] \
+      && command -v python3 >/dev/null 2>&1 \
+      && [ -f "$DIR/lib/checks/${1:-}.py" ]; then
+      if [ -z "${SYG_FAIL_CLOSED_HOOKS+x}" ]; then
+        exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/cli_runner.py" "checks/${1:-}"
+      fi
+      rc=0
+      python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/cli_runner.py" "checks/${1:-}" || rc=$?
+      case "$rc" in
+        0 | 2) exit "$rc" ;;
+      esac
+      if syg_is_fail_closed "${1:-}" 0; then
+        syg_fc_msg "${1:-}" "$rc" >&2
+        exit 2
+      fi
+      exit 0
+    fi
     if [ -z "${SYG_FAIL_CLOSED_HOOKS+x}" ]; then
       exec bash "$SYG_HOOK"
     fi
