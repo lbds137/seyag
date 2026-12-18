@@ -29,7 +29,9 @@ itself; here hooks/lib is already on sys.path (both loaders insert it),
 so the plain import resolves to the same files, and
 SYG_PR_MERGE_LIB_DIR, when set, is inserted first and wins, as before
 (and is removed again after the import, so a sibling member's stdlib
-imports cannot see it).
+imports cannot see it). Fork mode only (#785 low 4): the module loads
+once per bundle process, so a later member's override is a no-op there —
+sys.modules is not reset between members.
 
 Only Python stdlib is imported at the top (plus lib/json_fields.py,
 which the loaders put on sys.path, and the guarded lib imports above), so
@@ -1408,16 +1410,20 @@ def check(payload_text):
     # exit 0`): a missing lib stands the whole check down — a blocking gate
     # must not die on infrastructure. The lib's presence — and the claim
     # scan that needs it — is pinned by this hook's probe.
+    # (#785 low 1) The old code shelled a `bash -c 'source <path>'` here —
+    # a second source of the same file per call on the fork path (the
+    # wrapper already sourced it) and one extra subprocess on every
+    # merge-mentioning call. The source's only observable was its exit
+    # status, so a readable-file check stands down on the same inputs
+    # (missing or unreadable lib) without the fork. A parse-broken lib used
+    # to stand down here; it now degrades to "no claims" in the claim
+    # scan's own `source || exit 0` — still never an unset-regex empty
+    # pattern match.
     claim_shapes_path = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "claim-shapes.sh")
-    try:
-        proc = subprocess.run(["bash", "-c",
-                               "source '" + claim_shapes_path + "'"],
-                              capture_output=True)
-    except OSError:
-        return allow
-    if proc.returncode != 0:
+    if not (os.path.isfile(claim_shapes_path)
+            and os.access(claim_shapes_path, os.R_OK)):
         return allow
 
     # --- extraction -------------------------------------------------------
@@ -2146,12 +2152,16 @@ def check(payload_text):
     # already handled above). False positives cost one paragraph, never a
     # block. Count the FULL match set, THEN cap what gets displayed — the
     # banner names the truncation.
-    claim_script = ("source '" + claim_shapes_path + "'; "
+    # (#785 low 2) The path reaches bash as a POSITIONAL argument ($1), never
+    # spliced into single quotes — a `'` in the plugin path must not break
+    # the scan (the worktree-branch ERE helper's pattern).
+    claim_script = ("source \"$1\" || exit 0; "
                     "grep -E '^\\+[^+]' | "
                     "grep -E \"^\\+[[:space:]]*(//|\\*|/\\*|#|\\\"\\\"\\\""
                     "|''')\" | "
                     "grep -iE \"$CLAIM_SHAPE_CORE_REGEX\"")
-    proc = subprocess.run(["bash", "-c", claim_script],
+    proc = subprocess.run(["bash", "-c", claim_script, "syg",
+                           claim_shapes_path],
                           input=pr_diff.encode("utf-8", "surrogateescape"),
                           capture_output=True)
     claim_all = proc.stdout.decode("utf-8", "replace").rstrip("\n")

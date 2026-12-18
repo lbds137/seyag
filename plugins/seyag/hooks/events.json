@@ -55,7 +55,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" grep-escaped-dollar-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" grep-escaped-dollar-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -80,7 +81,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" python-heredoc-edit-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" python-heredoc-edit-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -111,7 +113,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" long-job-chain-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" long-job-chain-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -125,7 +128,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" live-checkout-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" live-checkout-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -205,7 +209,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" live-checkout-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" live-checkout-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -267,7 +272,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" ask-pretext-reminder"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" ask-pretext-reminder",
+            "runner": "python"
           }
         ]
       }
