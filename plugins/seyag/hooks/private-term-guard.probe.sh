@@ -521,11 +521,11 @@ else
   printf 'FAIL  (output)  worst-case message is %d bytes (>= 2048)\n' "$size"
   FAILURES=$((FAILURES + 1))
 fi
-lines=$(grep -c '^  ' "$TMP/out")
-if [ "$lines" -le 5 ]; then
-  printf 'PASS  (output)  worst case shows %d context lines (<= 5)\n' "$lines"
+ctx_lines=$(grep -c '^  ' "$TMP/out")
+if [ "$ctx_lines" -le 5 ]; then
+  printf 'PASS  (output)  worst case shows %d context lines (<= 5)\n' "$ctx_lines"
 else
-  printf 'FAIL  (output)  worst case shows %d context lines (> 5)\n' "$lines"
+  printf 'FAIL  (output)  worst case shows %d context lines (> 5)\n' "$ctx_lines"
   FAILURES=$((FAILURES + 1))
 fi
 
@@ -552,7 +552,7 @@ ms_since() { echo $(( ($(date +%s%N) - $1) / 1000000 )); }
 EVG="$TMP/evg"
 mkdir -p "$EVG/hooks"
 cp "$SCRIPT_DIR/run.sh" "$EVG/hooks/run.sh"
-cp -r "$SCRIPT_DIR/lib" "$EVG/hooks/lib"
+cp -R "$SCRIPT_DIR/lib" "$EVG/hooks/lib"
 cp "$SCRIPT_DIR/components.tsv" "$HOOK" "$EVG/hooks/"
 printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" private-term-guard"}]}]}}' \
   >"$EVG/hooks/hooks.json"

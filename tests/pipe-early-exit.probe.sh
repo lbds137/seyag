@@ -222,7 +222,7 @@ scan() {
     while IFS= read -r hit; do
       sn=${hit%%:*}
       txt=${units[sn-1]#*:}
-      if printf '%s\n' "$txt" | grep -qE -e "$RE_A"; then
+      if grep -qE -e "$RE_A" < <(printf '%s\n' "$txt"); then
         echo "$f:${units[sn-1]%%:*}"; continue
       fi
       rest=$txt

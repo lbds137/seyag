@@ -183,7 +183,7 @@ GITA="$TMPDIR_PROBE/gita"; GITB="$TMPDIR_PROBE/gitb"
 mkdir -p "$GITA/services/x"
 git -C "$GITA" init -q -b probe
 git -C "$GITA" -c user.email=probe@probe -c user.name=probe commit -q --allow-empty -m one
-cp -r "$GITA" "$GITB"
+cp -R "$GITA" "$GITB"
 [ "$(git -C "$GITA" rev-parse HEAD)" = "$(git -C "$GITB" rev-parse HEAD)" ] || echo "WARN: fixtures differ in HEAD"
 ACK_O10="$TMPDIR_PROBE/ack_o10"
 run 2 "shared ack file: fixture A blocks once" "Edit" "$GITA/services/x/a.ts" "$ACK_O10" "$GITA"

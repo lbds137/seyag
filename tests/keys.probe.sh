@@ -123,9 +123,9 @@ printf '# a comment line\nALPHA_KEY=fixture-legacy-alpha\nDELTA_KEY=fixture-lega
 [ "$(run SYG_KEYS_LEGACY_FILE="$L" "$K" get ALPHA_KEY)" = fixture-key-value-3 ] && ok "the store beats the legacy file" || bad "store second"
 [ "$(run ALPHA_KEY= SYG_KEYS_LEGACY_FILE="$L" "$K" get ALPHA_KEY)" = fixture-key-value-3 ] && ok "an empty env var counts as unset" || bad "empty env"
 [ "$(run SYG_KEYS_LEGACY_FILE="$L" "$K" get DELTA_KEY)" = fixture-legacy-delta ] && ok "a NAME not stored falls to the legacy file" || bad "legacy third"
-lines=$(wc -l < "$LOG")
+log_lines=$(wc -l < "$LOG")
 [ "$(run SYG_KEYS_STORE="$T/none/keys.cred" SYG_KEYS_CREDS_CMD="$T/no-such-creds" SYG_KEYS_LEGACY_FILE="$L" "$K" get ALPHA_KEY)" = fixture-legacy-alpha ] \
-  && [ "$(wc -l < "$LOG")" = "$lines" ] && ok "with no store, the legacy file is read without systemd-creds" || bad "legacy without creds"
+  && [ "$(wc -l < "$LOG")" = "$log_lines" ] && ok "with no store, the legacy file is read without systemd-creds" || bad "legacy without creds"
 [ "$(md5sum < "$L")" = "$(printf '# a comment line\nALPHA_KEY=fixture-legacy-alpha\nDELTA_KEY=fixture-legacy-delta\n' | md5sum)" ] \
   && ok "the legacy file is left untouched" || bad "legacy file changed"
 
@@ -176,25 +176,25 @@ e=$(run SYG_KEYS_CREDS_CMD="$T/no-such-creds" "$K" get BETA_KEY 2>&1); rc=$?
 # --- a fast generic systemd-creds failure is retried once ---
 MK="$T/run/seyag-keys/tpm-stalled"
 rm -f "$LOG.generic1"
-lines=$(wc -l < "$LOG")
+log_lines=$(wc -l < "$LOG")
 o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=generic1 "$K" get BETA_KEY 2>"$T/err"); rc=$?
-[ $rc = 0 ] && [ "$o" = fixture-key-value-2 ] && [ "$(( $(wc -l < "$LOG") - lines ))" = 2 ] \
+[ $rc = 0 ] && [ "$o" = fixture-key-value-2 ] && [ "$(( $(wc -l < "$LOG") - log_lines ))" = 2 ] \
   && ok "a fast generic failure is retried once and the retry's value is returned" \
-  || bad "generic retry rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - lines )): $(cat "$T/err")"
-lines=$(wc -l < "$LOG")
+  || bad "generic retry rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - log_lines )): $(cat "$T/err")"
+log_lines=$(wc -l < "$LOG")
 o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=generic "$K" get BETA_KEY 2>"$T/err"); rc=$?
-[ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - lines ))" = 2 ] && [ ! -e "$MK" ] \
+[ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - log_lines ))" = 2 ] && [ ! -e "$MK" ] \
   && grep -qF 'failed twice (exit 1): Failed to decrypt: io.systemd.System' "$T/err" \
   && grep -qF 'TPM busy/timed out' "$T/err" && grep -qF 'journalctl -k' "$T/err" \
   && grep -qF "With no such kernel line: $DECRYPT_HINT" "$T/err" \
   && ok "a second generic failure names the TPM timeout and leaves no stall marker" \
-  || bad "generic twice rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - lines )): $(cat "$T/err")"
-lines=$(wc -l < "$LOG")
+  || bad "generic twice rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - log_lines )): $(cat "$T/err")"
+log_lines=$(wc -l < "$LOG")
 o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=fail "$K" get BETA_KEY 2>"$T/err"); rc=$?
-[ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - lines ))" = 1 ] \
+[ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - log_lines ))" = 1 ] \
   && grep -qF "failed (exit 1): TPM2 not available. $DECRYPT_HINT" "$T/err" && ! grep -qF 'failed twice' "$T/err" \
   && ok "a specific failure (TPM2 not available) is not retried" \
-  || bad "specific not retried rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - lines )): $(cat "$T/err")"
+  || bad "specific not retried rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - log_lines )): $(cat "$T/err")"
 rm -f "$LOG.generic1"
 names_before=$(run "$K" names)
 enc_before=$(grep -c '^\[encrypt\]' "$LOG")
@@ -203,12 +203,12 @@ printf 'fixture-key-value-2' | run MOCK_MODE=generic1 MOCK_FAIL_VERB=encrypt SYG
   && [ "$(( $(grep -c '^\[encrypt\]' "$LOG") - enc_before ))" = 2 ] \
   && ok "a fast generic encrypt failure is retried and set lands the key" \
   || bad "encrypt retry rc $rc: $(cat "$T/err")"
-lines=$(wc -l < "$LOG")
+log_lines=$(wc -l < "$LOG")
 o=$(run MOCK_MODE=slowgeneric SYG_KEYS_TIMEOUT_S=3 SYG_KEYS_RETRY_S=0 "$K" get BETA_KEY 2>"$T/err"); rc=$?
-[ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - lines ))" = 1 ] \
+[ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - log_lines ))" = 1 ] \
   && grep -qF 'failed (exit 1)' "$T/err" && ! grep -qF 'failed twice' "$T/err" \
   && ok "a slow generic failure (1.6 s of a 3 s timeout) is not retried" \
-  || bad "slow not retried rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - lines )): $(cat "$T/err")"
+  || bad "slow not retried rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - log_lines )): $(cat "$T/err")"
 rm -f "$LOG.generic1"
 t0=$(date +%s%N)
 o=$(run SYG_KEYS_RETRY_S=0.6 MOCK_MODE=generic1 "$K" get BETA_KEY 2>"$T/err"); rc=$?
@@ -224,9 +224,9 @@ e=$(run SYG_KEYS_RETRY_S=nan "$K" get BETA_KEY 2>&1); rc=$?
 M="$T/run/seyag-keys/tpm-stalled"
 e=$(run MOCK_MODE=sleep SYG_KEYS_TIMEOUT_S=1 "$K" get BETA_KEY 2>&1); rc=$?
 [ $rc = 1 ] && grep -qF 'timed out after 1 s' <<<"$e" && [ -e "$M" ] && ok "a timeout fails loudly and leaves the stall marker" || bad "timeout rc $rc: $e"
-lines=$(wc -l < "$LOG")
+log_lines=$(wc -l < "$LOG")
 e=$(run "$K" get BETA_KEY 2>&1); rc=$?
-[ $rc = 1 ] && grep -qF 'the TPM is busy or stuck' <<<"$e" && [ "$(wc -l < "$LOG")" = "$lines" ] \
+[ $rc = 1 ] && grep -qF 'the TPM is busy or stuck' <<<"$e" && [ "$(wc -l < "$LOG")" = "$log_lines" ] \
   && ok "while the marker stands, calls fail fast without touching the TPM" || bad "stalled rc $rc: $e"
 o=$(run SYG_KEYS_STALL_S=30 SYG_KEYS_LEGACY_FILE="$L" "$K" get ALPHA_KEY 2>"$T/err"); rc=$?
 [ $rc = 1 ] && [ -z "$o" ] && grep -qF 'the TPM is busy or stuck' "$T/err" \

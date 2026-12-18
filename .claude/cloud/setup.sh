@@ -106,8 +106,8 @@ sandbox_line() {
   out=$(cd "$d" && timeout 30 "${runner[@]}" bash -c "$probe" 2>/dev/null); rc=$?
   b=$(sed -n 's/^bwrap=//p' <<<"$out"); p=$(sed -n 's/^pasta=//p' <<<"$out")
   if [ "$rc" = 124 ]; then
-    if [ -z "$b" ]; then b=timeout
-    elif [ -z "$p" ]; then p=timeout; fi
+    if [ -z "$b" ]; then b="timeout"
+    elif [ -z "$p" ]; then p="timeout"; fi
   fi
   echo "sandbox as $u: bwrap=${b:-?} pasta=${p:-?}"
   ls -l /dev/net/tun 2>/dev/null || echo "tun: MISSING"

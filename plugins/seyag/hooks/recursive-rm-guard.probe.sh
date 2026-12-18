@@ -559,8 +559,8 @@ for phrase in 'RECURSIVE-RM GUARD' 'rm -rf build-output' 'unrecoverable' 'NEW di
     *) echo "FAIL message lacks: $phrase"; fail=1 ;;
   esac
 done
-lines=$(printf '%s\n' "$msg" | wc -l)
-if [ "$lines" -le 15 ]; then echo "ok   message is $lines lines"; else echo "FAIL message is $lines lines (> 15)"; fail=1; fi
+msg_lines=$(printf '%s\n' "$msg" | wc -l)
+if [ "$msg_lines" -le 15 ]; then echo "ok   message is $msg_lines lines"; else echo "FAIL message is $msg_lines lines (> 15)"; fail=1; fi
 case "$msg" in
   *safe-worktree-clean*) echo "FAIL a non-worktree message names safe-worktree-clean"; fail=1 ;;
   *) echo "ok   a non-worktree message leaves safe-worktree-clean out" ;;
@@ -572,8 +572,8 @@ case "$msg" in
     echo "ok   a worktree delete's message names safe-worktree-clean" ;;
   *) echo "FAIL a worktree delete's message lacks the safe-worktree-clean line"; fail=1 ;;
 esac
-lines=$(printf '%s\n' "$msg" | wc -l)
-if [ "$lines" -le 16 ]; then echo "ok   worktree message is $lines lines"; else echo "FAIL worktree message is $lines lines (> 16)"; fail=1; fi
+msg_lines=$(printf '%s\n' "$msg" | wc -l)
+if [ "$msg_lines" -le 16 ]; then echo "ok   worktree message is $msg_lines lines"; else echo "FAIL worktree message is $msg_lines lines (> 16)"; fail=1; fi
 # The hint follows the delete's TARGET, not the text: a cd into a worktree before an unrelated
 # scratch delete blocks without it.
 c='cd /srv/team/repo/.claude/worktrees/agent-x && T=$(mktemp -d) && rm -r "$T"'

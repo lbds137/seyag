@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.334 - 2026-12-18
+
+### Chores
+- **shellcheck:** pin the gate's uvx fallback and CI's shellcheck job to shellcheck-py==0.12.0.1 (shellcheck 0.12.0) and run the same shellcheck-gate on both sides; main is clean under the pinned version (TASK-455) (#791)
+
 ## 0.3.333 - 2026-12-18
 
 ### Breaking Changes
