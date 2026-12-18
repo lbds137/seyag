@@ -744,6 +744,28 @@ log_reading() {
             line=$(jq -cS --argjson prev "$prev" '. + {prev_epoch: $prev}' <<< "$line" 2>/dev/null || printf '%s' "$line")
         fi
         printf '%s\n' "$line" >> "$log"
+        # Retention: cap the log at the window (default 35 days; CLAUDE_USAGE_READINGS_RETENTION_DAYS
+        # overrides only with a positive integer), never below the last 200 lines (clock-jump floor).
+        # Runs after the append, so a failure here only leaves the file one reading longer. "epoch"
+        # is each line's first key (alphabetical, jq -cS), so the regex below reads it without
+        # parsing JSON. The age filter keeps epoch >= cutoff, so a line exactly on the boundary stays.
+        ret_days=35
+        case ${CLAUDE_USAGE_READINGS_RETENTION_DAYS-} in
+            *[!0-9]*) ;;
+            *) [ "$CLAUDE_USAGE_READINGS_RETENTION_DAYS" -gt 0 ] 2>/dev/null && ret_days=$CLAUDE_USAGE_READINGS_RETENTION_DAYS ;;
+        esac
+        ret_tmp="${log}.retain.tmp.$$"
+        if awk -v cutoff=$(( now - ret_days * 86400 )) \
+            'match($0, /"epoch":[0-9]+/) && substr($0, RSTART + 8, RLENGTH - 8) + 0 >= cutoff' \
+            "$log" > "$ret_tmp" 2>/dev/null \
+            && [ "$(wc -l < "$ret_tmp" 2>/dev/null || echo 0)" -ge 200 ] \
+            && mv -f "$ret_tmp" "$log" 2>/dev/null; then
+            :
+        elif tail -n 200 "$log" > "$ret_tmp" 2>/dev/null && mv -f "$ret_tmp" "$log" 2>/dev/null; then
+            :
+        else
+            rm -f "$ret_tmp" 2>/dev/null
+        fi
     ) 8>"$log.lock"
 }
 log_reading 2>/dev/null
