@@ -138,7 +138,7 @@ fi
 # Host resource profile clamp: when plugins/seyag/bin/resource-profile is present
 # beside tests/run-probes.sh, -j 3 under SYG_MAX_PARALLEL=1 clamps to 1 on stderr
 # and produces output identical to -j 1.
-cp -r "$R" "$RC"
+cp -R "$R" "$RC"
 mkdir -p "$RC/plugins/seyag/bin" "$RC/plugins/seyag/hooks/lib"
 cp "$REPO/plugins/seyag/bin/resource-profile" "$RC/plugins/seyag/bin/resource-profile"
 cp "$REPO/plugins/seyag/hooks/lib/config-env.sh" "$RC/plugins/seyag/hooks/lib/config-env.sh"

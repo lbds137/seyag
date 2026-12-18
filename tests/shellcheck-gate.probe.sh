@@ -389,7 +389,7 @@ real_sc_ok=1
 # Real shellcheck: a runnable binary, else uvx from its local cache only (UV_OFFLINE: an offline
 # sandbox with no cached shellcheck-py skips this half instead of failing on the network).
 if { command -v shellcheck >/dev/null 2>&1 && shellcheck --version >/dev/null 2>&1; } \
-  || { command -v uvx >/dev/null 2>&1 && UV_OFFLINE=1 uvx --from shellcheck-py shellcheck --version >/dev/null 2>&1; }; then
+  || { command -v uvx >/dev/null 2>&1 && UV_OFFLINE=1 uvx --from 'shellcheck-py==0.12.0.1' shellcheck --version >/dev/null 2>&1; }; then
   out17=$(UV_OFFLINE=1 SYG_SHELLCHECK_ROOT="$t/srcfx" SYG_SHELLCHECK_CHUNK=1 "$SG" -S warning 2>&1)
   [ $? = 0 ] && [ -z "$out17" ] || real_sc_ok=0
 fi
@@ -523,6 +523,27 @@ if [ "$rc18" = 0 ] && [ "${#lines18[@]}" = 1 ] && [[ ${lines18[0]} == "nargs=7 a
   ok "SYG_SHELL_FILES_ROOT in the caller env does not redirect the enumerator: stub gets the run root's 7 files"
 else
   bad "stray SYG_SHELL_FILES_ROOT (rc=$rc18 lines=${#lines18[@]} got='${lines18[0]:-}')"
+fi
+
+# (pin) the gate's uvx fallback is pinned to one shellcheck-py wheel (TASK-455): exactly one
+# `shellcheck-py==` occurrence in the gate, the pinned string.
+pin1=$(grep -o 'shellcheck-py==[0-9.]*' "$SG" 2>/dev/null | sort -u)
+if [ "$(grep -o 'shellcheck-py==[0-9.]*' "$SG" 2>/dev/null | sort -u | wc -l)" = 1 ] && [ -n "$pin1" ]; then
+  echo "ok: gate uvx fallback pin present: $pin1"
+else
+  bad "gate uvx fallback pin present (got: [${pin1:-none}])"
+fi
+
+# (pin parity) the gate and the CI workflow pin the same shellcheck-py wheel, so the two pins
+# cannot drift silently (TASK-455).
+SG_PINS=$(grep -o 'shellcheck-py==[0-9.]*' "$SG" 2>/dev/null | sort -u)
+CI_PINS=$(grep -o 'shellcheck-py==[0-9.]*' "$REPO/.github/workflows/probes.yml" 2>/dev/null | sort -u)
+if [ -n "$SG_PINS" ] && [ "$(printf '%s\n' "$SG_PINS" | wc -l)" = 1 ] \
+  && [ -n "$CI_PINS" ] && [ "$(printf '%s\n' "$CI_PINS" | wc -l)" = 1 ] \
+  && [ "$SG_PINS" = "$CI_PINS" ]; then
+  echo "ok: gate and CI pin the same shellcheck-py wheel: $SG_PINS"
+else
+  bad "gate and CI pin the same shellcheck-py wheel (gate: [${SG_PINS:-none}] CI: [${CI_PINS:-none}])"
 fi
 
 exit "$fail"

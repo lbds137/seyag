@@ -342,7 +342,7 @@ if [ -z "$STATE_FILE" ]; then
   # LAM-only call without session_id: skip shared state file, use native once-per-stop-chain rule.
   [ "$ACTIVE" = "true" ] && exit 0
 else
-  if [ -n "$PREV_IDENT" ] && printf '%s\n' "$PREV_IDENT" | grep -Fxq -- "$IDENT"; then
+  if [ -n "$PREV_IDENT" ] && grep -Fxq -- "$IDENT" < <(printf '%s\n' "$PREV_IDENT"); then
     exit 0
   fi
   write_state() {

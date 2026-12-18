@@ -281,7 +281,7 @@ esac
 LANE_NO_RC=0
 LANE_BAD=0
 if [ -n "${SYG_BQ_NO_RC_LANES:-}" ] && [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
-  if printf '%s' "$ANTHROPIC_BASE_URL" | grep -qE "$SYG_BQ_NO_RC_LANES" 2>/dev/null; then
+  if grep -qE "$SYG_BQ_NO_RC_LANES" < <(printf '%s' "$ANTHROPIC_BASE_URL") 2>/dev/null; then
     LANE_NO_RC=1
   elif [ "$?" -eq 2 ]; then
     LANE_BAD=1  # grep rejected the pattern: invalid ERE, not just no match

@@ -20,8 +20,10 @@ name: Probes
 #   instead of being skipped, which would leave the required check pending.
 #
 # Hygiene gates on top of the probes:
-# - shellcheck -S warning over the file set tests/shell-files.sh enumerates (the
-#   same enumeration tests/shell-syntax.probe.sh parses);
+# - shellcheck: the shellcheck job runs plugins/seyag/bin/shellcheck-gate -S warning
+#   (the gate's own file enumeration, -x and chunking) with the shellcheck-py wheel
+#   pinned to the same version the gate's uvx fallback pins (= shellcheck 0.12.0,
+#   installed via pipx);
 # - tests/hook-wiring.probe.sh (hook/probe/hooks.json/bin-tool parity) and
 #   tests/shell-syntax.probe.sh run with the rest of the suite;
 # - release-notes runs tests/release-notes-check.sh: when the plugin version
@@ -52,13 +54,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install shellcheck if missing
-        run: command -v shellcheck >/dev/null || (sudo apt-get update && sudo apt-get install -y shellcheck)
+      - name: Install shellcheck (pinned wheel)
+        run: pipx install shellcheck-py==0.12.0.1
       - name: shellcheck
         run: |
           shellcheck --version
-          # shellcheck disable=SC2046 # the file list has no spaces and must split
-          shellcheck -S warning $(bash tests/shell-files.sh)
+          bash plugins/seyag/bin/shellcheck-gate -S warning
 
   probe-shard:
     name: probe-shard (${{ matrix.shard }}/${{ strategy.job-total }})

@@ -8,7 +8,9 @@
 # heavy test suites. Run root: SYG_SHELLCHECK_ROOT when set (must contain tests/shell-files.sh), else the caller's
 # git toplevel when it has tests/shell-files.sh, else this script's own repo; the pipeline cds to
 # the run root so the enumerator's relative paths resolve.
-# Knobs: SYG_SHELLCHECK_CHUNK (default 20), SYG_SHELLCHECK_BIN (default shellcheck, uvx fallback),
+# Knobs: SYG_SHELLCHECK_CHUNK (default 20), SYG_SHELLCHECK_BIN (default shellcheck, uvx fallback
+# pinned to shellcheck-py 0.12.0.1 = shellcheck 0.12.0; the pin string lives only in the fallback
+# below so the parity probe counts exactly one match),
 # SYG_SHELLCHECK_PEAK_MB (default 981, passed as SYG_GATE_LOCK_PEAK_MB).
 # Exit: 0 clean; 1 findings or an invocation that died (the pipeline's xargs 123/125 mapped to 1);
 # 128+N on a forwarded TERM/INT/HUP; other codes propagate; 125 for own errors (bad knob, no
@@ -77,7 +79,9 @@ case $sc_bin in
 esac
 if [ ${#sc_cmd[@]} = 0 ]; then
   if uvx_bin=$(command -v uvx 2>/dev/null) && [ -n "$uvx_bin" ]; then
-    sc_cmd=("$uvx_bin" --from shellcheck-py shellcheck)
+    # The pin moves deliberately, in the same PR that fixes any new findings it raises;
+    # .github/workflows/probes.yml pins the same wheel — bump both together.
+    sc_cmd=("$uvx_bin" --from 'shellcheck-py==0.12.0.1' shellcheck)
   else
     echo "shellcheck-gate: no shellcheck found (install shellcheck or set SYG_SHELLCHECK_BIN)" >&2
     exit 125
