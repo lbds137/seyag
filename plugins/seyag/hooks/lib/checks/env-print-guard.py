@@ -51,6 +51,62 @@ from shell_quotes import (  # noqa: E402
 # bash =~ was — this hook sets no nocasematch).
 _ADMIT_RE = re.compile(r"(^|[^A-Za-z0-9_])(env|printenv|set|jq)([^A-Za-z0-9_]|$)")
 
+# The read matcher is a token scanner, not a regex: the flag run's regex
+# spelling keeps a quantified alternation that static analysis flags as
+# ReDoS-prone regardless of the lookahead disambiguation (CodeQL rounds 1-2
+# on this line). The scanner is structurally deterministic — one viable
+# treatment per flag token, linear iteration-count backtrack — and its
+# semantics are differential-pinned against the pre-rewrite regex over the
+# corner cases in the unit commit message.
+# The arg-taking class drops `a`: bash `read -a` takes a NAME operand, not a
+# value — `read -a arr x` fills arr with the whole line and x stays empty
+# (verified against bash usage errors: -d -i -n -N -p -t -u each refuse to
+# run without their value; -a -r -e -s do not) — so `-a` is a lone flag and
+# `arr` belongs in the names.
+_READ_HEAD_RE = re.compile(r"read(?=\s)")
+_READ_WS_RE = re.compile(r"\s+")
+_READ_TOKEN_RE = re.compile(r"-\S+")
+_READ_ARG_RE = re.compile(r"\S+")                             # an arg-taking flag's argument: bare \S+
+_READ_ARGFLAG_RE = re.compile(r"-(?:[A-Za-z]*[dinNptu])")   # used with .fullmatch(token)
+_READ_NAMES_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_ ]*")
+
+
+def _match_read_at(cmd, start):
+    """The read match that begins at a `read` head ending at `start` (the
+    regex's leftmost-first path, walked deterministically): the greedy flag
+    run, then the names; a failing match drops one run iteration at a time.
+    Returns (match_end, names_string) or None."""
+    stack = []          # (pos_before_iteration, end_after_iteration) for iteration-count backtrack
+    pos = start
+    while True:
+        ws = _READ_WS_RE.match(cmd, pos)
+        if ws is None:
+            break                                     # cannot reach names or another token
+        tok = _READ_TOKEN_RE.match(cmd, ws.end())
+        if tok is None:
+            break                                     # run ends; ws is the names' leading whitespace
+        consumed_end = tok.end()
+        if _READ_ARGFLAG_RE.fullmatch(tok.group()):
+            arg_ws = _READ_WS_RE.match(cmd, tok.end())
+            if arg_ws is not None:
+                arg = _READ_ARG_RE.match(cmd, arg_ws.end())   # bare \S+ — any non-space token is the arg
+                if arg is not None:
+                    stack.append((pos, arg.end()))
+                    pos = arg.end()
+                    continue
+        stack.append((pos, consumed_end))
+        pos = consumed_end
+    # names after the greedy run, then iteration-count backtrack (drop last token, retry)
+    while True:
+        ws = _READ_WS_RE.match(cmd, pos)
+        if ws is not None:
+            nm = _READ_NAMES_RE.match(cmd, ws.end())
+            if nm is not None:
+                return (nm.end(), nm.group())
+        if not stack:
+            return None
+        pos = stack.pop()[0]
+
 
 def _scan(cmd, cwd):
     """The structural scan: returns the deny reason text (the old heredoc's
@@ -92,25 +148,6 @@ def _scan(cmd, cwd):
     _DEFAULT_ASSIGN_EXP_RE = re.compile(r"\$\{[^}]*=")
     _CMD_ASSIGN_RE = re.compile(
         r"(^|[;&|()\s])(?:export\s+|declare\s+(?:-\S+\s+)*|local\s+(?:-\S+\s+)*|typeset\s+(?:-\S+\s+)*|readonly\s+(?:-\S+\s+)*)?([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?\+?="
-    )
-    # The flag run is spelled deterministically: a dash token is branch one
-    # exactly when it is an arg-taking read flag followed by whitespace, and
-    # branch two otherwise, so a failing match cannot re-partition the run
-    # 2^n ways (the old `(?:A|B)*` with both branches opening on the same
-    # dash was exponential on adversarial runs like `read -N -! -N -! ...` —
-    # the CodeQL ReDoS alert on this line; differential and timing evidence
-    # in the unit commit). Atomic groups are not available on the python
-    # floor — lossy-pipe-guard.py carries the full ruling on that trap.
-    # Branch one's class drops `a`: bash `read -a` takes a NAME operand, not
-    # a value — `read -a arr x` fills arr with the whole line and x stays
-    # empty (verified against bash usage errors: -d -i -n -N -p -t -u each
-    # refuse to run without their value; -a -r -e -s do not) — so `-a` is a
-    # lone flag, `arr` belongs in the names, and the old spelling (which
-    # swallowed arr as -a's value and captured only the never-written x) was
-    # over-detection backtracking silently corrected; the deterministic
-    # spelling has no backtracking to correct it.
-    _READ_ASSIGN_RE = re.compile(
-        r"read(?:\s+(?:-[A-Za-z]*[dinNptu]\s+\S+|-(?![A-Za-z]*[dinNptu](?=\s))\S+))*\s+([A-Za-z_][A-Za-z0-9_ ]*)"
     )
     _FOR_ASSIGN_RE = re.compile(
         r"(?:for|select)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+in\b|\s*;|\s+do\b)"
@@ -159,8 +196,17 @@ def _scan(cmd, cwd):
     _HAS_CHDIR = bool(_CHDIR_RE.search(cmd))
     try:
         _assigned: set[str] = {m.group(2) for m in _CMD_ASSIGN_RE.finditer(cmd)}
-        for _m in _READ_ASSIGN_RE.finditer(cmd):
-            _assigned.update(_m.group(1).split())
+        _read_pos = 0
+        while True:
+            _head = _READ_HEAD_RE.search(cmd, _read_pos)
+            if _head is None:
+                break
+            _res = _match_read_at(cmd, _head.end())
+            if _res is not None:
+                _assigned.update(_res[1].split())
+                _read_pos = _res[0]                # finditer semantics: resume at match end
+            else:
+                _read_pos = _head.start() + 1      # failed start: advance one char
         for _m in _MAPFILE_RE.finditer(cmd):
             _names = (_m.group(1) or "").split()
             _assigned.update(_names if _names else ("MAPFILE",))
