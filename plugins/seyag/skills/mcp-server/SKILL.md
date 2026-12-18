@@ -30,6 +30,7 @@ only as compatibility notes and are never the current answer.
   metadata: clients MUST treat them as untrusted unless they come from a
   trusted server. The server-side duties are not negotiable: validate inputs,
   enforce access controls, rate-limit, and sanitize outputs.
+
 **Design guidance** (Anthropic, Writing tools for agents): choose a few
 high-impact tools over thin API-endpoint wrappers; namespace tool names with
 one consistent prefix; return high-signal fields with semantic names rather
@@ -39,7 +40,7 @@ explicit; and make error messages actionable — include a correctly formatted
 example so the model can self-correct. For servers that need state across
 calls, the stateful-handle pattern applies: a creation tool returns an opaque
 handle, states the handle's bounded lifetime in its description, and surfaces
-expiry as a tool execution error (§ 3), not a protocol error.
+expiry as a tool execution error (§ 3), not a protocol error (spec 2026-07-28, server/tools, non-normative).
 
 ## 2. Input and output schemas
 
@@ -115,7 +116,8 @@ POST only (spec 2026-07-28, basic/transports/streamable-http):
   and `Last-Event-ID` resumability of older revisions are removed. A server
   speaking only this revision responds 405 to GET and DELETE and ignores
   session headers; a dual-era server keeps the legacy GET stream and session
-  handling (§ 10).
+  handling (compatibility guidance — the legacy shape is defined by the older
+  revision, not by this one).
 - **Required headers on every POST**: `MCP-Protocol-Version`, which MUST match
   the protocol version in the request `_meta` (mismatch → 400 with code
   `-32020`, `HeaderMismatch`); `Mcp-Method`, naming the RPC method; and
@@ -223,8 +225,7 @@ is guidance, not a spec citation.
 
 ## 11. Testing
 
-Guidance section. The only spec behaviors it pins are the era probe (spec 2026-07-28, basic/versioning) and the per-transport cancellation semantics
-(spec 2026-07-28, basic/patterns/cancellation).
+Guidance section. The only spec behaviors it pins are the era probe (spec 2026-07-28, basic/versioning) and the cancelled-request receiver rules (spec 2026-07-28, basic/patterns/cancellation); the per-transport split is § 8's guidance.
 
 - Base tier: an in-process client round trip — client and server in one
   process — exercising every tool. This is the tier every change should clear
@@ -239,10 +240,10 @@ Guidance section. The only spec behaviors it pins are the era probe (spec 2026-0
 - Tests for the two error channels' distinct shapes (§ 3): a protocol error is
   a JSON-RPC error response; an execution error is a success response with
   `isError: true`.
-- Cancellation semantics per transport: on stdio, after
-  `notifications/cancelled` the server stops the work and sends no response
-  for that `requestId`; on streamable HTTP, a client disconnect cancels the
-  in-flight request (spec 2026-07-28, basic/patterns/cancellation).
+- Cancelled requests: a receiver MUST NOT send a response for the cancelled
+  `requestId` and SHOULD stop the work and free resources (spec 2026-07-28, basic/patterns/cancellation);
+  per transport — `notifications/cancelled` on stdio, client disconnect on
+  streamable HTTP — is guidance (§ 8).
 - Eval, beyond unit shape: realistic multi-step tasks with verifiable outcomes;
   track tool-call counts and tokens, not just accuracy (Anthropic, Writing
   tools for agents).
