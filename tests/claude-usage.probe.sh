@@ -1196,7 +1196,7 @@ now=$(date +%s)
     done
 } > "$log"
 fixture 30 30 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
-CLAUDE_USAGE_READINGS_RETENTION_DAYS=1 run >/dev/null
+CLAUDE_USAGE_READINGS_RETENTION_DAYS=1 CLAUDE_USAGE_NOW_EPOCH=$now run >/dev/null
 [ "$(wc -l < "$log")" = 205 ] && ! grep -q "\"epoch\":$((now - 172800))," "$log" \
     && [ "$(head -1 "$log" | jq -r '.five_hour_pct')" = 2 ] \
     && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 30 ] \
@@ -1211,7 +1211,7 @@ for i in $(seq 1 250); do
     printf '{"epoch":%s,"five_hour_pct":%s,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 172800 + i))" "$i" >> "$log"
 done
 fixture 31 31 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
-CLAUDE_USAGE_READINGS_RETENTION_DAYS=1 run >/dev/null
+CLAUDE_USAGE_READINGS_RETENTION_DAYS=1 CLAUDE_USAGE_NOW_EPOCH=$now run >/dev/null
 [ "$(wc -l < "$log")" = 200 ] && [ "$(head -1 "$log" | jq -r '.five_hour_pct')" = 52 ] \
     && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 31 ] \
     && ok "retention floor keeps the last 200 lines" \
@@ -1228,12 +1228,126 @@ now=$(date +%s)
     done
 } > "$log"
 fixture 40 40 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
-CLAUDE_USAGE_READINGS_RETENTION_DAYS=abc run >/dev/null
+CLAUDE_USAGE_READINGS_RETENTION_DAYS=abc CLAUDE_USAGE_NOW_EPOCH=$now run >/dev/null
 [ "$(wc -l < "$log")" = 205 ] && ! grep -q "\"epoch\":$((now - 3110400))," "$log" \
     && [ "$(head -1 "$log" | jq -r '.five_hour_pct')" = 2 ] \
     && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 40 ] \
     && ok "invalid retention falls back to 35 days" \
     || ret_bad "retention fallback"
+# =0 keeps the default window: 0 is not a positive integer, so 35 applies — the 36-day-old line
+# is pruned, the line 60 s inside the 35-day boundary survives, the run appends normally.
+rm -f "$log" "$log.last"
+now=$(date +%s)
+{
+    printf '{"epoch":%s,"five_hour_pct":1,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3110400))"
+    printf '{"epoch":%s,"five_hour_pct":2,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3023940))"
+    for i in $(seq 3 205); do
+        printf '{"epoch":%s,"five_hour_pct":%s,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3600 + i))" "$i"
+    done
+} > "$log"
+fixture 41 41 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
+CLAUDE_USAGE_READINGS_RETENTION_DAYS=0 CLAUDE_USAGE_NOW_EPOCH=$now run >/dev/null
+[ "$(wc -l < "$log")" = 205 ] && ! grep -q "\"epoch\":$((now - 3110400))," "$log" \
+    && grep -q "\"epoch\":$((now - 3023940))," "$log" \
+    && [ "$(head -1 "$log" | jq -r '.five_hour_pct')" = 2 ] \
+    && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 41 ] \
+    && ok "retention =0 keeps the default 35-day window" \
+    || ret_bad "retention =0 default"
+# =035 parses as decimal 35 (an octal read gives 29 and would prune the 30-day-old line).
+rm -f "$log" "$log.last"
+now=$(date +%s)
+{
+    printf '{"epoch":%s,"five_hour_pct":1,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3110400))"
+    printf '{"epoch":%s,"five_hour_pct":2,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 2592000))"
+    for i in $(seq 3 205); do
+        printf '{"epoch":%s,"five_hour_pct":%s,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3600 + i))" "$i"
+    done
+} > "$log"
+fixture 42 42 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
+CLAUDE_USAGE_READINGS_RETENTION_DAYS=035 CLAUDE_USAGE_NOW_EPOCH=$now run >/dev/null
+[ "$(wc -l < "$log")" = 205 ] && ! grep -q "\"epoch\":$((now - 3110400))," "$log" \
+    && grep -q "\"epoch\":$((now - 2592000))," "$log" \
+    && [ "$(head -1 "$log" | jq -r '.five_hour_pct')" = 2 ] \
+    && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 42 ] \
+    && ok "retention =035 parses decimal (an octal 29-day window would prune the 30-day-old line)" \
+    || ret_bad "retention =035 decimal"
+# =08 parses as decimal 8 without aborting: the 9-day-old line is pruned, the 7-day-old survives,
+# and the run's own reading is the last line (the prune ran, so the parse did not kill the subshell).
+rm -f "$log" "$log.last"
+now=$(date +%s)
+{
+    printf '{"epoch":%s,"five_hour_pct":1,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 777600))"
+    printf '{"epoch":%s,"five_hour_pct":2,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 604800))"
+    for i in $(seq 3 205); do
+        printf '{"epoch":%s,"five_hour_pct":%s,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3600 + i))" "$i"
+    done
+} > "$log"
+fixture 43 43 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
+CLAUDE_USAGE_READINGS_RETENTION_DAYS=08 CLAUDE_USAGE_NOW_EPOCH=$now run >/dev/null
+[ "$(wc -l < "$log")" = 205 ] && ! grep -q "\"epoch\":$((now - 777600))," "$log" \
+    && grep -q "\"epoch\":$((now - 604800))," "$log" \
+    && [ "$(head -1 "$log" | jq -r '.five_hour_pct')" = 2 ] \
+    && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 43 ] \
+    && ok "retention =08 parses without aborting (an octal read would abort the prune)" \
+    || ret_bad "retention =08"
+# A log under the 200-line floor is rewritten content-unchanged: 5 fixture lines plus the run's
+# appended reading, nothing lost.
+rm -f "$log" "$log.last"
+now=$(date +%s)
+for i in $(seq 1 5); do
+    printf '{"epoch":%s,"five_hour_pct":%s,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3600 + i))" "$i" >> "$log"
+done
+fixture 44 44 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
+CLAUDE_USAGE_NOW_EPOCH=$now run >/dev/null
+[ "$(wc -l < "$log")" = 6 ] \
+    && [ "$(head -1 "$log" | jq -r '.five_hour_pct')" = 1 ] \
+    && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 44 ] \
+    && ok "short log under the floor is rewritten content-unchanged" \
+    || ret_bad "short log"
+# An awk failure rewrites nothing: a PATH shim makes awk exit 1 only on the prune's -v cutoff=
+# invocation (the bin's other awk call sites pass through to /usr/bin/awk), so the 250-line log
+# keeps its ancient lines, gains only the run's appended reading, and leaves no retain-tmp litter.
+rm -f "$log" "$log.last"
+now=$(date +%s)
+{
+    for i in $(seq 1 10); do
+        printf '{"epoch":%s,"five_hour_pct":%s,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3110400 + i))" "$i"
+    done
+    for i in $(seq 1 240); do
+        printf '{"epoch":%s,"five_hour_pct":%s,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3600 + i))" "$((1000 + i))"
+    done
+} > "$log"
+awk_shim="$tmp/awk-shim"
+mkdir -p "$awk_shim"
+printf '#!/bin/sh\ncase " $* " in *" -v cutoff="*) exit 1 ;; esac\nexec /usr/bin/awk "$@"\n' > "$awk_shim/awk"
+chmod +x "$awk_shim/awk"
+fixture 45 45 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
+PATH="$awk_shim:$PATH" CLAUDE_USAGE_READINGS_RETENTION_DAYS=1 CLAUDE_USAGE_NOW_EPOCH=$now run >/dev/null
+[ "$(wc -l < "$log")" = 251 ] && grep -q "\"epoch\":$((now - 3110400 + 1))," "$log" \
+    && [ "$(head -1 "$log" | jq -r '.five_hour_pct')" = 1 ] \
+    && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 45 ] \
+    && ! ls "$log".retain.tmp.* >/dev/null 2>&1 \
+    && ok "awk failure rewrites nothing (log intact, no retain-tmp litter)" \
+    || ret_bad "awk shim"
+# The file's mode survives a prune: log and log.last seeded at 600 stay 600 through a run that
+# prunes (chmod --reference before each replacing mv).
+rm -f "$log" "$log.last"
+now=$(date +%s)
+{
+    printf '{"epoch":%s,"five_hour_pct":1,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3110400))"
+    for i in $(seq 2 205); do
+        printf '{"epoch":%s,"five_hour_pct":%s,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3600 + i))" "$i"
+    done
+} > "$log"
+printf '1\n' > "$log.last"
+chmod 600 "$log" "$log.last"
+fixture 46 46 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
+CLAUDE_USAGE_READINGS_RETENTION_DAYS=1 CLAUDE_USAGE_NOW_EPOCH=$now run >/dev/null
+[ "$(stat -c %a "$log")" = 600 ] && [ "$(stat -c %a "$log.last")" = 600 ] \
+    && [ "$(wc -l < "$log")" = 205 ] && ! grep -q "\"epoch\":$((now - 3110400))," "$log" \
+    && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 46 ] \
+    && ok "mode survives a prune (log and log.last stay 600)" \
+    || ret_bad "mode"
 
 # --- Cross-reader parity: the plain line's ` · extra …` suffix and the statusline's
 # `extra:` segment read the same shared cache, so each shape must classify the same

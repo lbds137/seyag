@@ -374,6 +374,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `CLAUDE_USAGE_API_CREDIT` | `bin/claude-usage` | Test seam overriding the sibling api-credit binary path in claude-usage. |
 | `CLAUDE_USAGE_CMD_TIMEOUT` | `bin/claude-usage` | Timeout in seconds (positive integer, at most 8 digits) for the claude-usage week-gate helpers (the three _CMD variables and the gates overlay); anything else keeps 5. |
 | `CLAUDE_USAGE_GATE_MAX_AGE` | `bin/claude-usage` | Maximum age in seconds (integer >= TTL) of the OAuth usage cache before claude-usage --ok fails with meter=cache. |
+| `CLAUDE_USAGE_NOW_EPOCH` | `bin/claude-usage` | Test-only clock override: pins the epoch the readings retention prune and reset countdowns read; unset = wall clock. Env only, so tests can pin retention boundaries exactly. |
 | `CLAUDE_USAGE_ZAI_USAGE` | `bin/claude-usage` | Test seam overriding the sibling zai-usage binary path in claude-usage. |
 | `CONTEXT_AUDIT_MOUNTS` | `bin/context-audit` | Test seam overriding the mount table path read by context-audit to skip fuse.rclone mounts. |
 | `LINES_CHECK_CONTEXT_AUDIT` | `bin/lines-check` | Test seam overriding the context-audit binary path in lines-check. |

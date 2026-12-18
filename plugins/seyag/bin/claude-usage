@@ -414,6 +414,7 @@ refresh() {
         curl -sf -m 10 -H @- -H "anthropic-beta: oauth-2025-04-20" \
             -D "$tmp.hdr" https://api.anthropic.com/api/oauth/usage -o "$tmp" &&
         jq -e 'type == "object" and (.seven_day.utilization | type) == "number"' "$tmp" >/dev/null 2>&1; then
+        { chmod --reference="$cache" "$tmp" 2>/dev/null || :; }
         mv "$tmp" "$cache"
         rm -f "$tmp.hdr" "$cache.fail"
     else
@@ -702,7 +703,13 @@ read -r five five_reset week week_reset no_five < <(jq -r '
 # Per-model weekly caps ("Fable 8%"), read on their own: @tsv would double a backslash in a name.
 scoped=$(jq -r '[ .limits[]? | select(.kind == "weekly_scoped" and .scope.model.display_name != null) | "\(.scope.model.display_name) \(.percent)%" ] | join(", ")' "$cache" 2>/dev/null)
 
-printf -v now '%(%s)T' -1
+# CLAUDE_USAGE_NOW_EPOCH (test hook): pin the wall clock this path reads, so retention-boundary
+# tests are deterministic (the probe writes its boundary fixtures against the same second).
+if [[ ${CLAUDE_USAGE_NOW_EPOCH:-} =~ ^[0-9]+$ ]]; then
+    now=$((10#$CLAUDE_USAGE_NOW_EPOCH))
+else
+    printf -v now '%(%s)T' -1
+fi
 to_reset=$(( five_reset > now ? five_reset - now : 0 ))
 
 # Reading log for usage-sweep --points (2026-09-27): one JSON line per distinct reading, ts = when
@@ -712,7 +719,7 @@ to_reset=$(( five_reset > now ? five_reset - now : 0 ))
 # caller: all its stderr is dropped, and a busy lock skips this reading (the next call logs).
 log_reading() {
     local log="${XDG_STATE_HOME:-$HOME/.local/state}/claude-usage/readings.jsonl" line last fetched
-    local prev_raw prev tmp r_five="null" r_week="null"
+    local prev_raw prev tmp kept r_five="null" r_week="null"
     mkdir -p "${log%/*}" || return 0
     [ -n "$cache_mtime0" ] || return 0
     fetched=$cache_mtime0
@@ -736,7 +743,8 @@ log_reading() {
         [ -s "$log" ] && [[ "$prev_raw" =~ ^[0-9]+$ ]] && prev=$((10#$prev_raw))
         if [ "$prev_raw" != "$fetched" ]; then
             tmp="${log}.last.tmp.$$"
-            printf '%s\n' "$fetched" > "$tmp" && mv -f "$tmp" "$log.last"
+            printf '%s\n' "$fetched" > "$tmp" &&
+                { chmod --reference="$log.last" "$tmp" 2>/dev/null || :; } && mv -f "$tmp" "$log.last"
         fi
         last=$(tail -n 1 "$log")
         printf '%s\n%s\n' "$last" "$line" | jq -en '(input|del(.ts, .epoch, .prev_epoch)) == (input|del(.ts, .epoch, .prev_epoch))' >/dev/null 2>&1 && exit 0
@@ -745,27 +753,36 @@ log_reading() {
         fi
         printf '%s\n' "$line" >> "$log"
         # Retention: cap the log at the window (default 35 days; CLAUDE_USAGE_READINGS_RETENTION_DAYS
-        # overrides only with a positive integer), never below the last 200 lines (clock-jump floor).
-        # Runs after the append, so a failure here only leaves the file one reading longer. "epoch"
-        # is each line's first key (alphabetical, jq -cS), so the regex below reads it without
-        # parsing JSON. The age filter keeps epoch >= cutoff, so a line exactly on the boundary stays.
+        # overrides only with a positive integer, parsed in decimal so a leading zero cannot read as
+        # octal), never below the last 200 lines (clock-jump floor). Runs after the append, so any
+        # failure here leaves the file exactly one reading longer: an awk failure rewrites nothing,
+        # and a failed mv removes the temp and keeps the original. "epoch" is each line's first key
+        # (alphabetical, jq -cS), so the regex below reads it without parsing JSON. The age filter
+        # keeps epoch >= cutoff, so a line exactly on the boundary stays.
         ret_days=35
         case ${CLAUDE_USAGE_READINGS_RETENTION_DAYS-} in
-            *[!0-9]*) ;;
-            *) [ "$CLAUDE_USAGE_READINGS_RETENTION_DAYS" -gt 0 ] 2>/dev/null && ret_days=$CLAUDE_USAGE_READINGS_RETENTION_DAYS ;;
+            ""|*[!0-9]*) ;;
+            *) [ "$((10#$CLAUDE_USAGE_READINGS_RETENTION_DAYS))" -gt 0 ] 2>/dev/null \
+                && ret_days=$((10#$CLAUDE_USAGE_READINGS_RETENTION_DAYS)) ;;
         esac
         ret_tmp="${log}.retain.tmp.$$"
+        kept=
         if awk -v cutoff=$(( now - ret_days * 86400 )) \
             'match($0, /"epoch":[0-9]+/) && substr($0, RSTART + 8, RLENGTH - 8) + 0 >= cutoff' \
-            "$log" > "$ret_tmp" 2>/dev/null \
-            && [ "$(wc -l < "$ret_tmp" 2>/dev/null || echo 0)" -ge 200 ] \
-            && mv -f "$ret_tmp" "$log" 2>/dev/null; then
-            :
-        elif tail -n 200 "$log" > "$ret_tmp" 2>/dev/null && mv -f "$ret_tmp" "$log" 2>/dev/null; then
-            :
-        else
-            rm -f "$ret_tmp" 2>/dev/null
+            "$log" > "$ret_tmp" 2>/dev/null; then
+            # awk read the log: install the pruned log, or the newest 200 lines when the window
+            # holds fewer than the floor. An awk failure never rewrites the log.
+            if [ "$(wc -l < "$ret_tmp" 2>/dev/null || echo 0)" -ge 200 ]; then
+                kept=$ret_tmp
+            elif tail -n 200 "$log" > "$ret_tmp" 2>/dev/null; then
+                kept=$ret_tmp
+            fi
         fi
+        if [ -n "$kept" ]; then
+            chmod --reference="$log" "$kept" 2>/dev/null || :
+            mv -f "$kept" "$log" 2>/dev/null
+        fi
+        rm -f "$ret_tmp" 2>/dev/null
     ) 8>"$log.lock"
 }
 log_reading 2>/dev/null
