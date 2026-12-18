@@ -13,7 +13,11 @@ Fail-open like the old wrapper: bad JSON, a non-object tool_input, missing
 jq/git, any internal error -> (0, "", "").
 
 The wrapper keeps the env bypass, the one jq fork and the cheap prefilters;
-the discovery and judging moved here unchanged in shape.
+the discovery and judging moved here unchanged in shape. Here the cheap
+exits (missing command / file_path, the Bash prefilter regex) precede
+discovery, because the module is called directly in two modes — bundle
+members and run.sh's single-hook exec — and a plain allow must not pay
+discovery's git+realpath forks.
 """
 
 import json
@@ -281,7 +285,18 @@ def _bash_path(cmd, cwd, roots):
         saved3 = os.dup(3)
     except OSError:
         had_fd3 = False
-        holder = os.open(os.devnull, os.O_RDWR)  # occupies fd 3
+        # os.open grabs the lowest free fd — fd 3 itself when 0-2 are open,
+        # something lower when the caller closed one of those. Either way fd 3
+        # must end up holding the devnull: dup2 the holder onto 3 when os.open
+        # landed elsewhere (3 is free here — os.dup(3) just failed), else leave
+        # it where it is. holder=None both ways — the finally's close(3)
+        # releases it — so the tempfile below can never land on fd 3 and be
+        # closed out from under the judge.
+        holder = os.open(os.devnull, os.O_RDWR)
+        if holder != 3:
+            os.dup2(holder, 3)
+            os.close(holder)
+        holder = None
     try:
         tmp = tempfile.TemporaryFile()
         tmp.write((cmd + "\n").encode("utf-8", "surrogateescape"))
@@ -293,8 +308,14 @@ def _bash_path(cmd, cwd, roots):
         sys.stdout = io.StringIO()
         try:
             import live_checkout  # noqa: F401
-        except SystemExit:
-            pass
+        except SystemExit as exc:
+            # The old wrapper allowed on ANY non-zero judge exit (`|| exit 0`):
+            # a judge that exits nonzero has no verdict, so never parse
+            # whatever stdout it left behind (recursive-rm-guard's pattern).
+            if exc.code not in (None, 0):
+                failed = True
+        except Exception:
+            failed = True
         captured = sys.stdout.getvalue()
     except Exception:
         failed = True
@@ -351,17 +372,22 @@ def check(payload_text):
     tool_name, cmd, file_path, cwd = fields
     if tool_name not in _TOOLS:
         return allow
+    # The cheap exits precede discovery: bundle mode and run.sh's single-hook
+    # branch call this check() directly, so a plain `ls` would otherwise pay
+    # discovery's git+realpath forks before an in-process allow.
+    if tool_name != "Bash":
+        if not file_path:
+            return allow
+    else:
+        if not cmd:
+            return allow
+        # Cheap prefilter: only a command mentioning `git` (case-insensitive) or
+        # ANSI-C / locale quoting that could spell it can ever block.
+        if not re.search(r"(^|[^A-Za-z0-9_.-])[Gg][Ii][Tt]([^A-Za-z0-9_-]|$)|\$[\"']", cmd):
+            return allow
     roots = _discover_live_roots()
     if not roots:
         return allow
     if tool_name != "Bash":
-        if not file_path:
-            return allow
         return _edit_path(tool_name, file_path, cwd, roots)
-    if not cmd:
-        return allow
-    # Cheap prefilter: only a command mentioning `git` (case-insensitive) or
-    # ANSI-C / locale quoting that could spell it can ever block.
-    if not re.search(r"(^|[^A-Za-z0-9_.-])[Gg][Ii][Tt]([^A-Za-z0-9_-]|$)|\$[\"']", cmd):
-        return allow
     return _bash_path(cmd, cwd, roots)

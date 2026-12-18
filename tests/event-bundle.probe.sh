@@ -608,6 +608,104 @@ else
   bad "bundle stubbed-gh pr-merge-review-check: rc=$STUB_RC, gate banner $(grep -qF 'PR MERGE GATE — latest' "$STUB/err" && echo present || echo absent), claim banner $(grep -qF 'CLAIM-SHAPED ADDED COMMENTS' "$STUB/err" && echo present || echo absent)"
 fi
 
+# --- live-checkout's cheap exits precede discovery, an allow never falls off
+# the end of check(), and a nonzero judge exit allows. The marker is
+# a fake git on PATH that logs every invocation then execs the real one
+# (printf pattern from hooks/run.probe.sh's jqshim): bundle mode calls check()
+# directly, so a payload the prefilter rejects must fork git zero times.
+# SYG_LIVE_CHECKOUTS hands discovery one candidate (the eq-live fixture, no
+# auto-discovery): discovery forks git per candidate, so with no candidate the
+# no-fork rows would pass vacuously.
+R3="$TMP/review3"; make_tree "$R3"
+cp "$HOOKS/events.json" "$R3/hooks/events.json"
+mkdir -p "$R3/gitshim" "$R3/marks"
+REAL_GIT=$(command -v git)
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' \
+  "$R3/marks/git.log" "$REAL_GIT" > "$R3/gitshim/git"
+chmod +x "$R3/gitshim/git"
+r3_run() { # $1 payload-json: one bundle-mode live-checkout dispatch through the shim PATH
+  : > "$R3/marks/git.log"
+  local rc=0
+  printf '%s' "$1" \
+    | CLAUDE_PROJECT_DIR="$R3/proj" env PATH="$R3/gitshim:$PATH" \
+      SYG_LIVE_CHECKOUTS="$LV_REPO" SYG_LIVE_CHECKOUT_AUTO=0 \
+      bash "$R3/hooks/run.sh" --event PreToolUse --only live-checkout-guard \
+    >"$R3/out" 2>"$R3/err" || rc=$?
+  printf '%s' "$rc"
+}
+R3_RC=$(r3_run "$(payload Bash 'ls -la' "$R3/proj")")
+if [ "$R3_RC" = 0 ] && [ ! -s "$R3/marks/git.log" ]; then
+  ok "bundle live-checkout non-git Bash pays no discovery forks"
+else
+  bad "bundle live-checkout non-git Bash pays no discovery forks: rc=$R3_RC, git invocations $(wc -l < "$R3/marks/git.log")"
+fi
+R3_RC=$(r3_run "$(jq -nc --arg d "$R3/proj" --arg s "event-bundle-probe-fixture" \
+  '{tool_name: "Edit", tool_input: {file_path: ""}, cwd: $d, session_id: $s}')")
+if [ "$R3_RC" = 0 ] && [ ! -s "$R3/marks/git.log" ]; then
+  ok "bundle live-checkout empty-file_path edit pays no discovery forks"
+else
+  bad "bundle live-checkout empty-file_path edit pays no discovery forks: rc=$R3_RC, git invocations $(wc -l < "$R3/marks/git.log")"
+fi
+R3_RC=$(r3_run "$(payload Bash 'git status --short' "$R3/proj")")
+if [ "$R3_RC" = 0 ] && [ -s "$R3/marks/git.log" ]; then
+  ok "bundle live-checkout git-word Bash still discovers"
+else
+  bad "bundle live-checkout git-word Bash still discovers: rc=$R3_RC, git invocations $(wc -l < "$R3/marks/git.log")"
+fi
+R3_ERR=$(python3 -I -B - "$HOOKS/lib" <<'PYEOF' 2>&1
+import importlib.util, sys
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location(
+    "syg_probe_ged_allow", sys.argv[1] + "/checks/grep-escaped-dollar-guard.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+result = mod.check('{"tool_name":"Bash","tool_input":{"command":"git status --short"}}')
+if list(result) != [0, "", ""]:
+    sys.stderr.write("allow=%r\n" % (result,))
+    sys.exit(1)
+PYEOF
+); R3D_RC=$?
+if [ "$R3D_RC" = 0 ] && [ -z "$R3_ERR" ]; then
+  ok "bundle grep-escaped-dollar-guard check returns the allow triple"
+else
+  bad "bundle grep-escaped-dollar-guard check returns the allow triple: rc=$R3D_RC${R3_ERR:+ detail: $R3_ERR}"
+fi
+R3E="$TMP/review3-exit"
+mkdir -p "$R3E/fakejudge"
+# The fake judge wins the live_checkout import (its dir ends up FIRST on
+# sys.path, hooks/lib second, so json_fields still resolves) and prints a full
+# three-line verdict before exiting nonzero: at the swallowed-SystemExit shape
+# the captured verdict still blocked, where the old wrapper's `|| exit 0`
+# allowed on any nonzero judge exit.
+cat > "$R3E/fakejudge/live_checkout.py" <<'PYEOF'
+import os, sys
+open(3, "rb").read()
+print("ROOT")
+print("main")
+print("some reason")
+sys.exit(1)
+PYEOF
+R3E_ERR=$(env SYG_LIVE_CHECKOUT_AUTO=0 SYG_LIVE_CHECKOUTS="$FIX/live-repo" \
+  python3 -I -B - "$R3E/fakejudge" "$HOOKS/lib" <<'PYEOF' 2>&1
+import importlib.util, os, sys
+sys.path.insert(0, sys.argv[2])
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location(
+    "syg_probe_lc_exit", sys.argv[2] + "/checks/live-checkout-guard.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+rc = mod.check('{"tool_name":"Bash","tool_input":{"command":"git switch -c scratch"}}')[0]
+if rc != 0:
+    sys.stderr.write("rc=%r\n" % (rc,))
+    sys.exit(1)
+PYEOF
+); R3E_RC=$?
+if [ "$R3E_RC" = 0 ] && [ -z "$R3E_ERR" ]; then
+  ok "bundle live-checkout judge SystemExit nonzero allows"
+else
+  bad "bundle live-checkout judge SystemExit nonzero allows: rc=$R3E_RC${R3E_ERR:+ detail: $R3E_ERR}"
+fi
+
 # --- fd-3 early-error row: a judge helper whose temp-file write fails (os.write
 # patched to raise) must leave no fd behind, keep fd 3 usable, and return its
 # failure value (None) — the pre-TASK-438 structure leaked the mkstemp fd and

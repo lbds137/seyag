@@ -247,7 +247,11 @@ case "${1:-}" in
     # byte-identical exec). Cheap first: the module [ -f ] runs before the jq
     # fork, so a hook with no check module pays one test, not a fork. jq -n:
     # the query needs no payload, so the hook's stdin reaches the check
-    # unread.
+    # unread. One divergence from the wrappers' capture-and-map tails: the
+    # unset-SYG_FAIL_CLOSED_HOOKS exec passes python's own startup rc through
+    # (e.g. a broken SYG_PY_CACHE_ARG makes python exit 2 and a PreToolUse
+    # caller sees a block); production risk is small, since
+    # syg_py_cache_setup always rewrites that flag.
     runner_on=1
     case "${SYG_PY_RUNNER:-1}" in
       0 | false) runner_on=0 ;;

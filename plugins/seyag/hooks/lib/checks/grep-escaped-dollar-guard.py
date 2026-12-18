@@ -150,3 +150,4 @@ def check(payload_text):
         if not _EATEN_RE.search(segment):
             continue
         return (2, "", _BANNER)
+    return allow
