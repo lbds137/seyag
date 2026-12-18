@@ -6,7 +6,7 @@
 # /home, the home folder, or anything under the configured mount directory. When
 # SYG_BROAD_WALK_MOUNT_DIR names a directory (this machine's network mount, rclone-style),
 # a walk that reaches it lists the whole share over the network and can wedge the mount
-# in uninterruptible I/O; unset or empty, no mount is watched. `-prune` doesn't help a walk
+# in uninterruptible I/O; unset, empty, relative or /, no mount is watched. `-prune` doesn't help a walk
 # of /: it still crawls every other tree first. Relative paths resolve against the tool
 # call's cwd; a walker given no path walks that cwd (except rg fed by a pipe, which reads
 # stdin). An in-command `cd` is not followed: `cd <mount>/x && grep -r foo` from elsewhere

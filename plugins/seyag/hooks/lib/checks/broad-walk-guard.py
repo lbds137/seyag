@@ -19,19 +19,29 @@ import json_fields
 
 # The directory this machine watches as a network mount (rclone-style), or None
 # when none is configured: unset or empty disables mount watching, and a
-# relative value is treated as unset. Read once,
+# relative value, / or // is treated as unset. Read once,
 # here, not via resolve() at match time: the value gets the same literal
 # normalization the scan applies to command paths (expanduser + normpath, no
 # symlink resolution), so a knob spelled through a symlink matches a walk
-# spelled the same way. No realpath here on purpose: it would lstat the mount
-# at import — bundle mode imports this module per Bash call, and a wedged
-# mount would hang the hook in uninterruptible I/O. An envonly knob — read
-# from the environment only; the config loader has no registration for it.
+# spelled the same way. MOUNT_DIR_RESOLVED holds the second spelling a walk
+# may carry: realpath of the parent components above the mount root, with the
+# leaf kept literal. No realpath of the full knob here on purpose: it would
+# lstat the mount at import — bundle mode imports this module per Bash call,
+# and a wedged mount would hang the hook in uninterruptible I/O. An envonly
+# knob — read from the environment only; the config loader has no
+# registration for it.
 _MOUNT_VALUE = os.environ.get("SYG_BROAD_WALK_MOUNT_DIR", "")
 _MOUNT_EXPANDED = os.path.expanduser(_MOUNT_VALUE)
+_MOUNT_NORMALIZED = os.path.normpath(_MOUNT_EXPANDED)
 MOUNT_DIR = (
     None if _MOUNT_VALUE == "" or not os.path.isabs(_MOUNT_EXPANDED)
-    else os.path.normpath(_MOUNT_EXPANDED)
+                       or _MOUNT_NORMALIZED in ("/", "//")
+    else _MOUNT_NORMALIZED
+)
+MOUNT_DIR_RESOLVED = (
+    None if MOUNT_DIR is None
+    else os.path.join(os.path.realpath(os.path.dirname(MOUNT_DIR)),
+                      os.path.basename(MOUNT_DIR))
 )
 
 
@@ -119,7 +129,9 @@ def _run_scan(cmd, cwd):
             if MOUNT_DIR is None:
                 return False
             path = resolve(path)
-            return path == MOUNT_DIR or path.startswith(MOUNT_DIR + "/")
+            return (path == MOUNT_DIR or path == MOUNT_DIR_RESOLVED
+                    or path.startswith(MOUNT_DIR + "/")
+                    or path.startswith(MOUNT_DIR_RESOLVED + "/"))
 
 
         def broad(path):
@@ -212,7 +224,9 @@ def _run_scan(cmd, cwd):
                     j = len(args) - 1 - args[::-1].index("-maxdepth")
                     if j + 1 < len(args) and args[j + 1].isdigit() and int(args[j + 1]) <= 2:
                         if int(args[j + 1]) <= 1:  # one readdir, like ls: only the mount root lists it all
-                            roots = [r for r in roots if MOUNT_DIR is not None and resolve(r) == MOUNT_DIR]
+                            roots = [r for r in roots if MOUNT_DIR is not None
+                                     and (resolve(r) == MOUNT_DIR
+                                          or resolve(r) == MOUNT_DIR_RESOLVED)]
                         else:
                             roots = [r for r in roots if in_mount(r)]  # shallow, but still in the mount
             elif prog == "du":

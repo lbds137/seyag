@@ -11,7 +11,7 @@ run() { # $1 want-rc, $2 command, $3 cwd (default: a project folder); $4 env mod
         # in (default) the exported knob, off knob unset, empty knob empty,
         # rel knob relative (treated as unset), link knob at the symlinked
         # path, tilde knob '~/mnt' under $THOME, hlink HOME at the symlinked
-        # home
+        # home, mres knob through a symlinked parent, root knob at /
   local rc shown=$2 mode=${4:-in} env_args=() label=""
   case "$mode" in
     in)    label=" (in ${3:-project})" ;;
@@ -21,6 +21,8 @@ run() { # $1 want-rc, $2 command, $3 cwd (default: a project folder); $4 env mod
     link)  env_args=(env SYG_BROAD_WALK_MOUNT_DIR="$LINK"); label=" (knob symlink)" ;;
     tilde) env_args=(env HOME="$THOME" SYG_BROAD_WALK_MOUNT_DIR='~/mnt'); label=" (knob ~-form)" ;;
     hlink) env_args=(env HOME="$HLINK"); label=" (home symlink)" ;;
+    mres)  env_args=(env SYG_BROAD_WALK_MOUNT_DIR="$PLINK/mnt"); label=" (knob symlinked parent)" ;;
+    root)  env_args=(env SYG_BROAD_WALK_MOUNT_DIR=/); label=" (knob /)" ;;
   esac
   # The command reaches jq on stdin, not argv, so a case past 128 KiB is not capped by exec.
   printf '%s' "$2" | jq -Rsc --arg d "${3:-$HOME/Projects/seyag}" '{tool_input: {command: .}, cwd: $d}' |
@@ -38,7 +40,7 @@ BIGDOC=$'git commit -F - <<\'EOF\'\n'"$(printf '%*s' 214000 '' | tr ' ' x)"$'\nE
 # no symlink resolution), so pwd -P keeps the exported knob and the command
 # text on one literal form.
 FIXTURE=$(mktemp -d)
-THOME= HREAL=
+THOME='' HREAL='' PREAL='' PLINK=''
 trap 'rm -rf "$FIXTURE" "$THOME" "$HREAL"' EXIT
 MNT="$FIXTURE/mnt"
 mkdir -p "$MNT/Books"
@@ -60,6 +62,12 @@ HREAL=$(mktemp -d)
 mkdir -p "$HREAL/walked"
 HLINK="$FIXTURE/homelink"
 ln -s "$HREAL" "$HLINK"
+# The same mount behind a symlinked parent folder: the parent resolves to
+# $PREAL, the leaf (mnt) stays literal.
+PREAL="$FIXTURE/preal"
+mkdir -p "$PREAL/mnt/Books"
+PLINK="$FIXTURE/plink"
+ln -s "$PREAL" "$PLINK"
 
 # Blocked: walks of /, /home, the home folder or the configured mount.
 run 2 'find / -name errors.go'
@@ -187,5 +195,11 @@ run 2 "find '$LINK/Books' -name \"*.pdf\"" '' link
 run 2 'find ~/mnt -maxdepth 1' '' tilde
 run 2 'find ~ -name x' '' hlink
 run 2 'find . -name x' "$HREAL" hlink # payload cwd in resolved form: the realpath(HOME) member
+# Round-3 medium: a knob spelled through a symlinked parent also matches the parent-resolved walk spelling; the leaf stays literal (never realpath'd).
+run 2 "find '$PLINK/mnt/Books' -name \"*.pdf\"" '' mres # literal spelling through the symlinked parent still blocks
+run 2 "find '$PREAL/mnt/Books' -name x" '' mres         # the walk in the resolved spelling blocks (the fix)
+run 2 'find . -name x' "$PREAL/mnt/Books" mres          # payload cwd in the resolved spelling blocks (the fix)
+# A knob of / would half-block shallow walks of /: it is treated as unset instead.
+run 0 'find / -maxdepth 2 -name x' '' root
 run 0 ''
 exit $fail
