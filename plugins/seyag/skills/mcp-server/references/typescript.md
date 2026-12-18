@@ -38,8 +38,9 @@ Recommended practice: build one helper that derives the full header set from
 the outgoing message object, so header↔body match holds by construction in a
 single place instead of at every call site — this is also the function to unit
 test against the sentinel cases. HTTP header values are ASCII-restricted,
-which is exactly why the sentinel form exists: tool names outside
-`[A-Za-z0-9_.-]` with non-ASCII characters will hit it. An SDK implementing this
+which is exactly why the sentinel form exists: any `Mcp-Name` value that is
+not header-safe — for example a non-ASCII tool or resource name — uses it.
+An SDK implementing this
 transport necessarily builds these headers — they are part of the transport
 — so reuse its construction when proxying or hand-rolling (e.g. behind a
 framework route) rather than reconstructing headers ad hoc.
@@ -61,10 +62,6 @@ not probed), lean on it; hand-rolled servers need the validation added
 explicitly.
 
 ## Testing hooks
-
-The official TypeScript SDK's README states its main line implements the
-2026-07-28 spec (observed 2026-12-17); verify your installed version targets
-the same revision before building tests against it.
 
 The base tier SKILL.md § 11 calls for is an in-process round trip: if your
 SDK ships an in-memory client/server transport pair (check its docs — not
