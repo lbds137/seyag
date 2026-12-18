@@ -7,40 +7,54 @@ set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/broad-walk-guard.sh"
 fail=0
-run() { # $1 want-rc, $2 command, $3 cwd (default: a project folder)
-  local rc shown=$2
+run() { # $1 want-rc, $2 command, $3 cwd (default: a project folder); $4 env mode:
+        # in (default) the exported knob, off knob unset, empty knob empty,
+        # link knob at the symlinked path, tilde knob '~/mnt' under $THOME,
+        # hlink HOME at the symlinked home
+  local rc shown=$2 mode=${4:-in} env_args=() label=""
+  case "$mode" in
+    in)    label=" (in ${3:-project})" ;;
+    off)   env_args=(env -u SYG_BROAD_WALK_MOUNT_DIR); label=" (knob unset)" ;;
+    empty) env_args=(env SYG_BROAD_WALK_MOUNT_DIR=); label=" (knob empty)" ;;
+    link)  env_args=(env SYG_BROAD_WALK_MOUNT_DIR="$LINK"); label=" (knob symlink)" ;;
+    tilde) env_args=(env HOME="$THOME" SYG_BROAD_WALK_MOUNT_DIR='~/mnt'); label=" (knob ~-form)" ;;
+    hlink) env_args=(env HOME="$HLINK"); label=" (home symlink)" ;;
+  esac
   # The command reaches jq on stdin, not argv, so a case past 128 KiB is not capped by exec.
   printf '%s' "$2" | jq -Rsc --arg d "${3:-$HOME/Projects/seyag}" '{tool_input: {command: .}, cwd: $d}' |
-    bash "$HOOK" >/dev/null 2>&1
+    "${env_args[@]}" bash "$HOOK" >/dev/null 2>&1
   rc=$?
   [ ${#shown} -gt 200 ] && shown="${shown:0:40}...[${#2} bytes]...${shown: -30}"
-  if [ "$rc" = "$1" ]; then echo "ok   [$rc]: $shown (in ${3:-project})"; else echo "FAIL [$rc want $1]: $shown"; fail=1; fi
+  if [ "$rc" = "$1" ]; then echo "ok   [$rc]: $shown$label"; else echo "FAIL [$rc want $1]: $shown"; fail=1; fi
 }
 # A heredoc past Linux's 128 KiB cap on one env string (MAX_ARG_STRLEN) in front of a case.
 BIGDOC=$'git commit -F - <<\'EOF\'\n'"$(printf '%*s' 214000 '' | tr ' ' x)"$'\nEOF\n'
 
 # The mount fixture: a tmp dir the knob points at, so the mount cases never
 # touch a real mount. Exported for the whole run (context-block-gate precedent);
-# pwd -P so the command text matches the module's realpath-normalized value.
+# the module matches path text literally (expanduser + normpath on both sides,
+# no symlink resolution), so pwd -P keeps the exported knob and the command
+# text on one literal form.
 FIXTURE=$(mktemp -d)
+trap 'rm -rf "$FIXTURE" "$THOME" "$HREAL"' EXIT
 MNT="$FIXTURE/mnt"
 mkdir -p "$MNT/Books"
 MNT=$(cd "$MNT" && pwd -P)
 export SYG_BROAD_WALK_MOUNT_DIR="$MNT"
-run_off() { # $1 want-rc, $2 command, $3 cwd (default: a project folder); knob UNSET
-  local rc shown=$2
-  printf '%s' "$2" | jq -Rsc --arg d "${3:-$HOME/Projects/seyag}" '{tool_input: {command: .}, cwd: $d}' |
-    env -u SYG_BROAD_WALK_MOUNT_DIR bash "$HOOK" >/dev/null 2>&1
-  rc=$?
-  if [ "$rc" = "$1" ]; then echo "ok   [$rc]: $shown (knob unset)"; else echo "FAIL [$rc want $1]: $shown"; fail=1; fi
-}
-run_empty() { # $1 want-rc, $2 command, $3 cwd (default: a project folder); knob exported EMPTY
-  local rc shown=$2
-  printf '%s' "$2" | jq -Rsc --arg d "${3:-$HOME/Projects/seyag}" '{tool_input: {command: .}, cwd: $d}' |
-    env SYG_BROAD_WALK_MOUNT_DIR= bash "$HOOK" >/dev/null 2>&1
-  rc=$?
-  if [ "$rc" = "$1" ]; then echo "ok   [$rc]: $shown (knob empty)"; else echo "FAIL [$rc want $1]: $shown"; fail=1; fi
-}
+# The same mount through a symlink path: knob and walk match on the literal
+# spelled text, so this row blocks exactly like the $MNT rows.
+ln -s "$MNT" "$FIXTURE/link"
+LINK="$FIXTURE/link"
+# A temp home holding the mount: a knob spelled '~/mnt' must be expanded at
+# read time, against the invocation's HOME.
+THOME=$(mktemp -d)
+mkdir -p "$THOME/mnt/Books"
+# A symlinked home: HOME normalizes the way resolve() does (no symlink
+# resolution), so a walk of ~ still lands in BROAD.
+HREAL=$(mktemp -d)
+mkdir -p "$HREAL/walked"
+HLINK="$FIXTURE/homelink"
+ln -s "$HREAL" "$HLINK"
 
 # Blocked: walks of /, /home, the home folder or the configured mount.
 run 2 'find / -name errors.go'
@@ -153,10 +167,17 @@ run 0 'SYG_ALLOW_BROAD_WALK=1 find / -name x'
 # Unset or empty knob: no mount watching. The fixture dir WOULD be watched if
 # the knob pointed at it (the blocked rows above prove that); without it the
 # same walk is allowed. These rows name no real mount.
-run_off 0 "find '$MNT'"
-run_off 0 "find '$MNT' -maxdepth 2"
-run_off 0 'du -sh .' "$MNT/Books"
-run_empty 0 "find '$MNT'"
-run_empty 0 'du -sh .' "$MNT/Books"
+run 0 "find '$MNT'" '' off
+run 0 "find '$MNT' -maxdepth 2" '' off
+run 0 'du -sh .' "$MNT/Books" off
+run 0 "find '$MNT'" '' empty
+run 0 'du -sh .' "$MNT/Books" empty
+# Literal-match rows: the knob and the walk must agree on the spelled path
+# (expanduser + normpath both sides, no symlink resolution). Red-first at the
+# realpath version: the knob was realpath'd but the walk was not, so a
+# symlinked mount path never matched and the walk was allowed.
+run 2 "find '$LINK/Books' -name \"*.pdf\"" '' link
+run 2 'find ~/mnt -maxdepth 1' '' tilde
+run 2 'find ~ -name x' '' hlink
 run 0 ''
 exit $fail
