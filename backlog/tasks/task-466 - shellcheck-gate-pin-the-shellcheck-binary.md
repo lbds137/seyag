@@ -1,11 +1,12 @@
 ---
 id: TASK-466
 title: >-
-  shellcheck-gate: pin the shellcheck binary — the unpinned uvx fallback
-  reds untouched files
-status: To Do
+  shellcheck-gate: pin the shellcheck binary — the unpinned uvx fallback reds
+  untouched files
+status: Done
 assignee: []
 created_date: '2026-12-18T16:22:00Z'
+updated_date: '2026-12-18T23:24:00Z'
 labels:
   - bin
   - tests

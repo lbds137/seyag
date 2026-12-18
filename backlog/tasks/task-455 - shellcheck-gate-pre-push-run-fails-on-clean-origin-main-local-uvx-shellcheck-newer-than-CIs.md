@@ -3,9 +3,10 @@ id: TASK-455
 title: >-
   shellcheck-gate pre-push run fails on clean origin/main: local uvx shellcheck
   newer than CI's
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-17T18:19:00Z'
+updated_date: '2026-12-18T23:24:00Z'
 labels:
   - bin
 dependencies: []
