@@ -43,9 +43,12 @@ def _run_scan(cmd, cwd):
     """The moved inline scan: run with the command on fd 3 (its read happens
     once, at body start) and CWD in the environment, the old invocation's
     contract. fd 3 is a temp FILE, like bash's 3<<<"$CMD": a pipe would block
-    past 64 KiB. mkstemp and the write sit inside the restoring try, so an
-    early error closes the fd, unlinks the temp file, restores the saved fd 3,
-    and returns None — the old failure value (the caller allows)."""
+    past 64 KiB. The temp file is unlinked as soon as fd 3 is dup2'd, so a
+    SIGKILL mid-judge leaves no path in $TMPDIR; the open fd keeps the inode
+    alive for the judge's read. mkstemp and the write sit inside the
+    restoring try, so an early error closes the fd, unlinks the temp file,
+    restores the saved fd 3, and returns None — the old failure value (the
+    caller allows)."""
     try:
         saved_fd3 = os.dup(3)
     except OSError:
@@ -66,6 +69,8 @@ def _run_scan(cmd, cwd):
         if fd3 != 3:
             os.dup2(fd3, 3)
             os.close(fd3)
+        os.unlink(tmp_path)  # fd 3 keeps the inode alive for the judge's read
+        tmp_path = None      # the finally's guarded unlink becomes a no-op
         saved_stdout = os.dup(1)
         sys.stdout = buf
         os.environ["CWD"] = cwd

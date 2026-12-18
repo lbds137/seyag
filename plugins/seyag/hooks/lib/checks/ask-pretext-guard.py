@@ -305,6 +305,7 @@ def check(payload_text):
     first_nl = verdict.find("\n")
     header = verdict[len("code:"):] if first_nl == -1 else verdict[len("code:"):first_nl]
     body = "" if first_nl == -1 else verdict[first_nl + 1:]
+    header = header.strip("\t")  # bash IFS read stripped edge tabs; parity insurance
     skey, _, ident = header.partition("\t")
     if not skey or not ident:
         return allow
@@ -338,6 +339,7 @@ def check(payload_text):
         "Not inside the ask:",
     ]
     for row in body.split("\n"):
+        row = row.strip("\t")  # bash IFS read stripped edge tabs; parity insurance
         kind, _, key = row.partition("\t")
         if kind == "C":
             if os.environ.get("SYG_HARNESS_SHELL_ESCAPE") == "0":

@@ -12,11 +12,19 @@
 set -uo pipefail
 # Keep bytecode out of the tree the probe copies.
 export PYTHONDONTWRITEBYTECODE=1
+# Judge the knob-reading members under the knobs' defaults (their own probes
+# unset the same set): a session's SYG_TRACKING_SURFACE / SYG_LONG_JOB_CMD /
+# suite-mode knobs must not skew a row's verdict either way.
+unset CLAUDE_CODE_REMOTE SYG_LOCAL_SUITE_RUNNERS SYG_LOCAL_SUITE_JOB_WRAPPERS \
+  SYG_LOCAL_SUITE_SELECTION_FLAGS SYG_ALLOW_LOCAL_FULL_SUITE SYG_LONG_JOB_CMD \
+  SYG_LOCAL_SUITE_MODE SYG_LOCAL_SUITE_MODE_CMD SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT \
+  SYG_BACKLOG_PRIORITY_STATUSES SYG_QUOTED_CMDSUB_CMDS
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOKS="$REPO/plugins/seyag/hooks"
 COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-parity-gate
   recursive-rm-guard broad-walk-guard push-tree-guard handback-live-task-gate
-  session-url-gate worktree-branch-guard temporal-marker-guard ask-pretext-guard)
+  session-url-gate worktree-branch-guard temporal-marker-guard ask-pretext-guard
+  quoted-cmdsub-guard pr-merge-review-check local-suite-guard backlog-priority-guard)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -454,18 +462,104 @@ else
   bad "bundle block verdict ask-pretext-guard: rc=$ap_rc, banner hits=$ap_hits"
 fi
 
+# --- TASK-438 cohort-2 batch 2: quoted-cmdsub-guard, local-suite-guard,
+# backlog-priority-guard, pr-merge-review-check ---
+# Fixtures (invented names only): an adopted suite dir (the marker file only —
+# adoption is read, the suite never runs), and a backlog.md store dir (config
+# only; default_status pins the judged status explicitly).
+LS_ADOPT="$FIX/ls-adopted"; mkdir -p "$LS_ADOPT/.claude/cloud"
+printf '# fixture adoption marker\n' > "$LS_ADOPT/.claude/cloud/suite.md"
+BL_STORE="$FIX/bl-store"; mkdir -p "$BL_STORE/backlog"
+printf 'default_status: To Do\n' > "$BL_STORE/backlog/config.yml"
+
+# quoted-cmdsub: a plain subject allows, a double-quoted substitution blocks,
+# the env bypass allows — the module honors it too (bundle mode never runs the
+# wrapper's early exit). $(date) is the wrapper's SAFE-date class: the block
+# fixture uses $(id), the hook probe's own pinned shape.
+eq_hook quoted-cmdsub-guard -- \
+  "$PROJ|git commit -m 'plain subject'" \
+  "$PROJ|git commit -m \"fix \$(id)\"" \
+  "$PROJ|SYG_ALLOW_QUOTED_CMDSUB=1 git commit -m \"fix \$(id)\""
+
+# local-suite: a named probe and a --shard slice stay local; a full run in the
+# adopted fixture blocks (the adoption marker, not a real suite, decides).
+eq_hook local-suite-guard -- \
+  "$LS_ADOPT|tests/run some-probe" \
+  "$LS_ADOPT|bash tests/run" \
+  "$LS_ADOPT|tests/run --shard 2/3"
+
+# backlog-priority: only under the backlog-md surface; a create carrying
+# --priority allows, one without blocks against the store fixture.
+eq_hook backlog-priority-guard 'SYG_TRACKING_SURFACE=backlog-md' -- \
+  "$BL_STORE|backlog task create x --priority high" \
+  "$BL_STORE|backlog task create x"
+
+# pr-merge: network-free shapes only. The compound and scope-moved refusals
+# resolve from the extraction alone and exit 2 BEFORE any gh call (verified at
+# base with a loud gh stub that never ran), and `git status --short` never
+# passes the merge-substring prefilter.
+eq_hook pr-merge-review-check -- \
+  "$PROJ|git status --short" \
+  "$PROJ|gh pr merge 1 && gh pr merge 2" \
+  "$PROJ|cd /tmp && gh pr merge 5"
+
+# --- TASK-438 batch-2 block verdicts: bundle mode must carry the real banner ---
+bv_row quoted-cmdsub-guard "$PROJ" \
+  'git commit -m "fix $(id)"' \
+  'QUOTED-CMDSUB GUARD:'
+bv_row local-suite-guard "$LS_ADOPT" \
+  'bash tests/run' \
+  'LOCAL SUITE GUARD'
+bv_row pr-merge-review-check "$PROJ" \
+  'gh pr merge 1 && gh pr merge 2' \
+  'ONE MERGE PER COMMAND'
+
+# backlog needs the activation env, which bv_row does not carry: an inline row
+# on the ask-pretext pattern.
+BPV="$TMP/bv-backlog"; make_tree "$BPV"
+cp "$HOOKS/events.json" "$BPV/hooks/events.json"
+payload Bash 'backlog task create x' "$BL_STORE" \
+  | CLAUDE_PROJECT_DIR="$PROJ" env SYG_TRACKING_SURFACE=backlog-md \
+  bash "$BPV/hooks/run.sh" --event PreToolUse --only backlog-priority-guard \
+  >"$BPV/out" 2>"$BPV/err"; bp_rc=$?
+bp_hits=$(grep -cF 'BACKLOG PRIORITY GUARD' "$BPV/err")
+bp_hits=${bp_hits:-0}
+if [ "$bp_rc" = 2 ] && [ "$bp_hits" -ge 1 ]; then
+  ok "bundle block verdict backlog-priority-guard"
+else
+  bad "bundle block verdict backlog-priority-guard: rc=$bp_rc, banner hits=$bp_hits"
+fi
+
 # --- fd-3 early-error row: a judge helper whose temp-file write fails (os.write
 # patched to raise) must leave no fd behind, keep fd 3 usable, and return its
 # failure value (None) — the pre-TASK-438 structure leaked the mkstemp fd and
-# the saved fd-3 dup on this path. Pinned on push-tree's _run_judge, the class
-# representative of the five judge helpers.
+# the saved fd-3 dup on this path. Pinned on ALL SIX judge helpers (push-tree,
+# broad-walk, recursive-rm, discard, force-push, worktree-branch), each with
+# its real signature and its own failure value.
 FD3="$TMP/fd3"; make_tree "$FD3"
-python3 -I -B - "$FD3/hooks/lib/checks/push-tree-guard.py" "$FD3/hooks/lib" <<'PYEOF' 2>"$FD3/err"
+python3 -I -B - "$FD3/hooks/lib" <<'PYEOF' 2>"$FD3/err"
 import importlib.util, os, sys
-sys.path.insert(0, sys.argv[2])
-spec = importlib.util.spec_from_file_location("syg_probe_fd3", sys.argv[1])
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
+sys.path.insert(0, sys.argv[1])
+checks = sys.argv[1] + "/checks"
+def load(name):
+    spec = importlib.util.spec_from_file_location(
+        "syg_probe_fd3_" + name.replace("-", "_"), checks + "/" + name + ".py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+# (module, helper, args, want): each helper's real signature; want names the
+# failure value its caller treats as allow — none (None), empty ("") or
+# none-tuple ((None, "")).
+TABLE = [
+    ("push-tree-guard", "_run_judge", ("git push", "/", "/nonexistent-t438p3/state"), "none"),
+    ("broad-walk-guard", "_run_scan", ("find / -name no-such-fixture", "/"), "none"),
+    ("recursive-rm-guard", "_run_body", ("rm -rf build-output", "/", "fd3-fixture"), "none-tuple"),
+    ("discard-guard", "_run_judge", ("git reset --hard HEAD~1", "/", "fd3-fixture"), "empty"),
+    ("force-push-guard", "_run_judge", ("git push -f origin no-such-fixture", "/", "fd3-fixture"), "empty"),
+    ("worktree-branch-guard", "_run_judge",
+     ("git worktree add -b main .claude/worktrees/fd3-fixture", "/"), "none"),
+]
+mods = {name: load(name) for name, _f, _a, _w in TABLE}
 # fd 3 open in the test process, like the caller the helper restores for
 # (os.open hands back fd 3 itself when it is the lowest free one — then it
 # already IS the fd 3 we want):
@@ -478,13 +572,26 @@ real_write = os.write
 def _boom(_fd, _data):
     raise OSError("fixture: injected write failure")
 os.write = _boom
+got = {}
 try:
-    got = mod._run_judge("git push", "/", "/nonexistent-t438p3/state")
+    for name, fname, args, _want in TABLE:
+        got[name] = getattr(mods[name], fname)(*args)
 finally:
     os.write = real_write
 after = len(os.listdir("/proc/self/fd"))
 os.read(3, 1)  # fd 3 still open and usable
-sys.exit(0 if (got is None and after == before) else 1)
+def _wrong(value, want):
+    if want == "none":
+        return value is not None
+    if want == "empty":
+        return value != ""
+    return not (isinstance(value, tuple) and len(value) == 2 and value[0] is None)
+bad = [name for name, _f, _a, want in TABLE if _wrong(got[name], want)]
+if after != before:
+    bad.append("fd-count %d -> %d" % (before, after))
+for name in bad:
+    sys.stderr.write("fd3 %s: got %r\n" % (name, got.get(name)))
+sys.exit(1 if bad else 0)
 PYEOF
 fd3_rc=$?
 if [ "$fd3_rc" = 0 ] && [ ! -s "$FD3/err" ]; then
@@ -544,6 +651,50 @@ if [ "$STF_FORK_RC" = 2 ] && grep -qF 'TEMPORAL-MARKER GUARD:' "$STF/f.err" \
 else
   bad "armed member's state does not leak into the next member's verdict: fork rc=$STF_FORK_RC, bundle rc=$STF_RC, git-unanswered block $(grep -qF 'git did not answer' "$STF/b.err" && echo present || echo absent), temporal banner bundle=$(grep -qF 'TEMPORAL-MARKER GUARD:' "$STF/b.err" && echo present || echo absent) fork=$(grep -qF 'TEMPORAL-MARKER GUARD:' "$STF/f.err" && echo present || echo absent)"
   fail=1
+fi
+
+# --- stateful-reset row (#781 review low): each member must reset the
+# stateful libs it touches at ENTRY, before use — commit_diff caches toplevel
+# per directory INCLUDING failures (None), so a member that looked at a cwd
+# before it became a repo must not keep answering from the stale None. Direct
+# loader, one process: check() on a non-git dir (None cached at base), then
+# git init + stage a temporal-marker line in that same dir, then check()
+# again — the second call must block. At base the cached None makes the
+# second call allow; red until temporal resets commit_diff at entry. The
+# third call (after the .git dir is removed) must allow again: the reset must
+# not stick stale data the other way.
+SR="$TMP/stateful-reset"; make_tree "$SR"
+SR_DIR="$SR/dir"; mkdir -p "$SR_DIR"
+python3 -I -B - "$SR/hooks/lib/checks/temporal-marker-guard.py" "$SR/hooks/lib" "$SR_DIR" <<'PYEOF' 2>"$SR/err"
+import importlib.util, json, subprocess, sys
+sys.path.insert(0, sys.argv[2])
+spec = importlib.util.spec_from_file_location("syg_probe_sr", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+sr_dir = sys.argv[3]
+def payload():
+    return json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -m x"},
+                       "cwd": sr_dir, "session_id": "stateful-reset-fixture"})
+one = mod.check(payload())
+subprocess.run(["git", "init", "-q", sr_dir], capture_output=True, check=True)
+with open(sr_dir + "/fixture.py", "w") as f:
+    f.write("# Surfaced 2026-01-02\nprint(\"fixture\")\n")
+subprocess.run(["git", "-C", sr_dir, "add", "-A"], capture_output=True, check=True)
+two = mod.check(payload())
+subprocess.run(["rm", "-rf", sr_dir + "/.git"], check=True)
+three = mod.check(payload())
+ok = (list(one) == [0, "", ""]
+      and two[0] == 2 and "TEMPORAL-MARKER GUARD:" in two[2]
+      and list(three) == [0, "", ""])
+if not ok:
+    sys.stderr.write("one=%r two=%r three=%r\n" % (one, two, three))
+sys.exit(0 if ok else 1)
+PYEOF
+sr_rc=$?
+if [ "$sr_rc" = 0 ] && [ ! -s "$SR/err" ]; then
+  ok "stateful member resets state before use"
+else
+  bad "stateful member resets state before use: rc=$sr_rc, err=$(head -c 200 "$SR/err")"
 fi
 
 # --- bundle off row: SYG_EVENT_BUNDLE=0 forks; the bundle marker stays absent ---

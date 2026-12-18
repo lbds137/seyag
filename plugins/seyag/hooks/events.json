@@ -59,7 +59,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" quoted-cmdsub-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" quoted-cmdsub-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -119,7 +120,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" local-suite-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" local-suite-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -162,11 +164,13 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" backlog-priority-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" backlog-priority-guard",
+            "runner": "python"
           },
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" pr-merge-review-check",
+            "runner": "python",
             "timeout": 60,
             "onFailure": "block"
           },

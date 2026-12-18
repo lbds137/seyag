@@ -2200,20 +2200,20 @@ fi
 # --- The statusCheckRollup --jq filter (review finding 6) --------------------
 # The gh shim above does not run `--jq`, so the filter that reads the review
 # job's conclusion is tested here on its own. It is extracted verbatim from the
-# hook line that selects on the job name, with the ${REVIEW_JOB_JSON} placeholder
-# bound to the literal "claude-review", and run with jq on canned rollups. If the
-# hook line stops matching this extraction, the assertion below fails.
+# check module's _JOB_ROLLUP_FILTER template line (the filter moved there in
+# the event-bundle migration; the fork wrapper now delegates), with the
+# __SYG_REVIEW_JOB_JSON__ marker bound to the literal "claude-review", and run
+# with jq on canned rollups. If the module line stops matching this
+# extraction, the assertion below fails.
 if ! command -v jq >/dev/null 2>&1; then
   printf 'SKIP  statusCheckRollup --jq filter: jq is absent\n'
 else
-  rollup_line=$(grep -F 'select(.name == ${REVIEW_JOB_JSON})' "$HOOK")
+  rollup_line=$(grep -F '_JOB_ROLLUP_FILTER = (' "$SCRIPT_DIR/lib/checks/pr-merge-review-check.py")
   if [ "$(printf '%s\n' "$rollup_line" | grep -c .)" != 1 ]; then
-    bad "rollup filter: the hook has no single statusCheckRollup --jq line to extract"
+    bad "rollup filter: the check module has no single statusCheckRollup --jq line to extract"
   else
-    filter=${rollup_line#*--jq \"}
-    filter=${filter%\" \\}
-    filter=$(printf '%s' "$filter" | sed 's/\\"/"/g')
-    filter=${filter//'${REVIEW_JOB_JSON}'/'"claude-review"'}
+    filter=$(printf '%s' "$rollup_line" | sed -e "s/^.*'\(\[[^']*__SYG_REVIEW_JOB_JSON__[^']*\)'.*/\1/")
+    filter=${filter//'__SYG_REVIEW_JOB_JSON__'/'"claude-review"'}
     rollup_case() { # <label> <canned statusCheckRollup array> <expected jq output>
       local got
       # `gh pr view --json statusCheckRollup` returns the array under that key.
