@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.333 - 2026-12-18
+
+### Improvements
+- **broad-walk-guard:** the mount walk reads its target from `SYG_BROAD_WALK_MOUNT_DIR` (user knob, env-only path setting) instead of a built-in mount name; unset, no mount is watched and the guard skips the walk. The built-in name and its coupling-allowlist entries leave the tree; the README describes the knob generically (TASK-456) (#790)
+
 ## 0.3.332 - 2026-12-18
 
 ### Improvements
