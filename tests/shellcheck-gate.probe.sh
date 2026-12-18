@@ -526,17 +526,17 @@ else
 fi
 
 # (pin) the gate's uvx fallback is pinned to one shellcheck-py wheel (TASK-455): exactly one
-# `shellcheck-py==` occurrence in the gate, the pinned string.
+# distinct `shellcheck-py==` value in the gate, the pinned string.
 pin1=$(grep -o 'shellcheck-py==[0-9.]*' "$SG" 2>/dev/null | sort -u)
-if [ "$(grep -o 'shellcheck-py==[0-9.]*' "$SG" 2>/dev/null | sort -u | wc -l)" = 1 ] && [ -n "$pin1" ]; then
+if [ "$(printf '%s\n' "$pin1" | wc -l)" = 1 ] && [ -n "$pin1" ]; then
   echo "ok: gate uvx fallback pin present: $pin1"
 else
   bad "gate uvx fallback pin present (got: [${pin1:-none}])"
 fi
 
 # (pin parity) the gate and the CI workflow pin the same shellcheck-py wheel, so the two pins
-# cannot drift silently (TASK-455).
-SG_PINS=$(grep -o 'shellcheck-py==[0-9.]*' "$SG" 2>/dev/null | sort -u)
+# cannot drift silently (TASK-455). Shares the gate grep from the row above.
+SG_PINS=$pin1
 CI_PINS=$(grep -o 'shellcheck-py==[0-9.]*' "$REPO/.github/workflows/probes.yml" 2>/dev/null | sort -u)
 if [ -n "$SG_PINS" ] && [ "$(printf '%s\n' "$SG_PINS" | wc -l)" = 1 ] \
   && [ -n "$CI_PINS" ] && [ "$(printf '%s\n' "$CI_PINS" | wc -l)" = 1 ] \
@@ -544,6 +544,15 @@ if [ -n "$SG_PINS" ] && [ "$(printf '%s\n' "$SG_PINS" | wc -l)" = 1 ] \
   echo "ok: gate and CI pin the same shellcheck-py wheel: $SG_PINS"
 else
   bad "gate and CI pin the same shellcheck-py wheel (gate: [${SG_PINS:-none}] CI: [${CI_PINS:-none}])"
+fi
+
+# (CI version assert) CI asserts the shellcheck it resolved IS the pinned one, so a PATH
+# shadow (an unpinned apt shellcheck ahead of pipx's bin dir) fails the job instead of
+# passing silently under the wrong binary (review r1, TASK-455).
+if grep -qF "grep -qx 'version: 0.12.0'" "$REPO/.github/workflows/probes.yml"; then
+  echo "ok: CI asserts the resolved shellcheck version: version: 0.12.0"
+else
+  bad "CI asserts the resolved shellcheck version (no 'version: 0.12.0' assert in probes.yml)"
 fi
 
 exit "$fail"

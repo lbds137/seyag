@@ -23,7 +23,8 @@ name: Probes
 # - shellcheck: the shellcheck job runs plugins/seyag/bin/shellcheck-gate -S warning
 #   (the gate's own file enumeration, -x and chunking) with the shellcheck-py wheel
 #   pinned to the same version the gate's uvx fallback pins (= shellcheck 0.12.0,
-#   installed via pipx);
+#   installed via pipx); the job asserts the resolved binary's version, so a PATH
+#   shadow (an unpinned apt shellcheck ahead of pipx's bin dir) fails the job;
 # - tests/hook-wiring.probe.sh (hook/probe/hooks.json/bin-tool parity) and
 #   tests/shell-syntax.probe.sh run with the rest of the suite;
 # - release-notes runs tests/release-notes-check.sh: when the plugin version
@@ -59,6 +60,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck --version
+          shellcheck --version | grep -qx 'version: 0.12.0'
           bash plugins/seyag/bin/shellcheck-gate -S warning
 
   probe-shard:

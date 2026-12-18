@@ -10,7 +10,7 @@
 # the run root so the enumerator's relative paths resolve.
 # Knobs: SYG_SHELLCHECK_CHUNK (default 20), SYG_SHELLCHECK_BIN (default shellcheck, uvx fallback
 # pinned to shellcheck-py 0.12.0.1 = shellcheck 0.12.0; the pin string lives only in the fallback
-# below so the parity probe counts exactly one match),
+# below so the parity probe finds exactly one distinct pin),
 # SYG_SHELLCHECK_PEAK_MB (default 981, passed as SYG_GATE_LOCK_PEAK_MB).
 # Exit: 0 clean; 1 findings or an invocation that died (the pipeline's xargs 123/125 mapped to 1);
 # 128+N on a forwarded TERM/INT/HUP; other codes propagate; 125 for own errors (bad knob, no
