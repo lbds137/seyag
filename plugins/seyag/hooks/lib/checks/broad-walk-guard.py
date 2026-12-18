@@ -17,6 +17,17 @@ import tempfile
 
 import json_fields
 
+# The directory this machine watches as a network mount (rclone-style), or None
+# when none is configured: unset or empty disables mount watching. Read once,
+# here, not via resolve() at match time: the value gets the same normalization
+# the scan's `~` expansion applies. An envonly knob — read from the environment
+# only; the config loader has no registration for it.
+_MOUNT_VALUE = os.environ.get("SYG_BROAD_WALK_MOUNT_DIR", "")
+MOUNT_DIR = (
+    None if _MOUNT_VALUE == ""
+    else os.path.realpath(os.path.expanduser(_MOUNT_VALUE))
+)
+
 
 def _bare(value):
     """jq's `// empty` in front of the shared `s` read: null AND false yield
@@ -81,7 +92,6 @@ def _run_scan(cmd, cwd):
         from shell_quotes import command_pipelines, strip_redirections, unwrap_runners
 
         HOME = os.path.realpath(os.path.expanduser("~"))
-        GDRIVE = os.path.join(HOME, "gdrive")
         BROAD = {"/", "/home", HOME}
         CWD = os.environ.get("CWD") or os.getcwd()
 
@@ -99,13 +109,15 @@ def _run_scan(cmd, cwd):
             return os.path.normpath(path)
 
 
-        def in_gdrive(path):
+        def in_mount(path):
+            if MOUNT_DIR is None:
+                return False
             path = resolve(path)
-            return path == GDRIVE or path.startswith(GDRIVE + "/")
+            return path == MOUNT_DIR or path.startswith(MOUNT_DIR + "/")
 
 
         def broad(path):
-            return resolve(path) in BROAD or in_gdrive(path)
+            return resolve(path) in BROAD or in_mount(path)
 
 
         # Per walker: the short and long options that take a SEPARATE value (never a path), and the
@@ -194,9 +206,9 @@ def _run_scan(cmd, cwd):
                     j = len(args) - 1 - args[::-1].index("-maxdepth")
                     if j + 1 < len(args) and args[j + 1].isdigit() and int(args[j + 1]) <= 2:
                         if int(args[j + 1]) <= 1:  # one readdir, like ls: only the mount root lists it all
-                            roots = [r for r in roots if resolve(r) == GDRIVE]
+                            roots = [r for r in roots if MOUNT_DIR is not None and resolve(r) == MOUNT_DIR]
                         else:
-                            roots = [r for r in roots if in_gdrive(r)]  # shallow, but still in the mount
+                            roots = [r for r in roots if in_mount(r)]  # shallow, but still in the mount
             elif prog == "du":
                 roots = [a for a in args if not a.startswith("-")] or ["."]
             elif prog in ("fd", "fdfind"):
@@ -280,13 +292,22 @@ def check(payload_text):
         return allow
 
     indented = "".join("  - " + line + "\n" for line in hits.split("\n"))
+    head = "BROAD-WALK GUARD — this walk starts at /, the home folder"
+    if MOUNT_DIR is not None:
+        head += ", or inside the configured mount directory"
+    mount_note = ""
+    if MOUNT_DIR is not None:
+        mount_note = (
+            "The configured directory (SYG_BROAD_WALK_MOUNT_DIR) is a network mount (rclone-style): a walk\n"
+            "that reaches it lists the whole share over the network and can wedge the mount. "
+        )
     stderr = (
-        "BROAD-WALK GUARD — this walk starts at /, the home folder, or inside ~/gdrive\n"
+        head + "\n"
         "\n"
         + indented
         + "\n"
-        "~/gdrive is an rclone mount of the whole Google Drive: a walk that reaches it lists the Drive\n"
-        "over the network and can wedge the mount. Start the walk where the thing lives instead:\n"
+        + mount_note
+        + "Start the walk where the thing lives instead:\n"
         "  the project folder, or ~/Documents/dev-docs for environment files;\n"
         "  Go modules: ~/go/pkg/mod (missing one: go mod download -json <mod>@<ver>);\n"
         "  mise tools: ~/.local/share/mise; commands on PATH: command -v <name>.\n"
