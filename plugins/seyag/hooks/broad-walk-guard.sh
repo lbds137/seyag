@@ -1,20 +1,24 @@
 #!/bin/bash
-# PreToolUse:Bash hook (seyag plugin): block filesystem walks rooted at /, the home folder or ~/gdrive.
+# PreToolUse:Bash hook (seyag plugin): block filesystem walks rooted at /, the home folder, or
+# a configured network-mount directory.
 #
 # Blocks (exit 2) a Bash command that runs find, du, fd, rg, or grep -r/-R starting at /,
-# /home, the home folder, or anything under ~/gdrive. On this machine ~/gdrive is an rclone
-# mount: a walk that reaches it lists the whole Drive over the network and can wedge the
-# mount in uninterruptible I/O. `-prune` doesn't help a walk of /: it still crawls every
-# other tree first. Relative paths resolve against the tool call's cwd; a walker given no path
-# walks that cwd (except rg fed by a pipe, which reads stdin). An in-command `cd` is not
-# followed: `cd ~/gdrive/x && grep -r foo` from elsewhere is a known gap. An option's value
-# (`rg -C 3`, `grep -A 3`, `fd -e md`) is not a path; `rg --files` takes no pattern, so all its
-# operands are paths; fd's --search-path and --base-directory are roots; fd -x/-X's command
-# ends at a `;` word, after which fd reads its own args again.
-# Allowed: find with -maxdepth 2 or less from roots outside ~/gdrive (from / or ~ it reaches at
-# most the mount's top level), and find with -maxdepth 1 or 0 from a folder below the mount's
-# top level (`~/gdrive/<x>/…`: one readdir, like ls). Otherwise a find rooted in ~/gdrive blocks:
-# -maxdepth 2 there lists Drive folders over the network, and any depth at ~/gdrive itself does.
+# /home, the home folder, or anything under the configured mount directory. When
+# SYG_BROAD_WALK_MOUNT_DIR names a directory (this machine's network mount, rclone-style),
+# a walk that reaches it lists the whole share over the network and can wedge the mount
+# in uninterruptible I/O; unset or empty, no mount is watched. `-prune` doesn't help a walk
+# of /: it still crawls every other tree first. Relative paths resolve against the tool
+# call's cwd; a walker given no path walks that cwd (except rg fed by a pipe, which reads
+# stdin). An in-command `cd` is not followed: `cd <mount>/x && grep -r foo` from elsewhere
+# is a known gap. An option's value (`rg -C 3`, `grep -A 3`, `fd -e md`) is not a path;
+# `rg --files` takes no pattern, so all its operands are paths; fd's --search-path and
+# --base-directory are roots; fd -x/-X's command ends at a `;` word, after which fd reads
+# its own args again.
+# Allowed: find with -maxdepth 2 or less from roots outside the mount (from / or ~ it
+# reaches at most the mount's top level), and find with -maxdepth 1 or 0 from a folder
+# below the mount's top level (`<mount>/<x>/…`: one readdir, like ls). Otherwise a find
+# rooted in the mount blocks: -maxdepth 2 there lists the share's folders over the network,
+# and any depth at the mount root itself does.
 #
 # Bypass: put SYG_ALLOW_BROAD_WALK=1 in the command (the walk is meant to be
 # broad).

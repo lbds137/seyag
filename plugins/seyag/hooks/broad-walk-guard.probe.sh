@@ -19,19 +19,42 @@ run() { # $1 want-rc, $2 command, $3 cwd (default: a project folder)
 # A heredoc past Linux's 128 KiB cap on one env string (MAX_ARG_STRLEN) in front of a case.
 BIGDOC=$'git commit -F - <<\'EOF\'\n'"$(printf '%*s' 214000 '' | tr ' ' x)"$'\nEOF\n'
 
-# Blocked: walks of /, /home, the home folder or the Drive mount.
+# The mount fixture: a tmp dir the knob points at, so the mount cases never
+# touch a real mount. Exported for the whole run (context-block-gate precedent);
+# pwd -P so the command text matches the module's realpath-normalized value.
+FIXTURE=$(mktemp -d)
+MNT="$FIXTURE/mnt"
+mkdir -p "$MNT/Books"
+MNT=$(cd "$MNT" && pwd -P)
+export SYG_BROAD_WALK_MOUNT_DIR="$MNT"
+run_off() { # $1 want-rc, $2 command, $3 cwd (default: a project folder); knob UNSET
+  local rc shown=$2
+  printf '%s' "$2" | jq -Rsc --arg d "${3:-$HOME/Projects/seyag}" '{tool_input: {command: .}, cwd: $d}' |
+    env -u SYG_BROAD_WALK_MOUNT_DIR bash "$HOOK" >/dev/null 2>&1
+  rc=$?
+  if [ "$rc" = "$1" ]; then echo "ok   [$rc]: $shown (knob unset)"; else echo "FAIL [$rc want $1]: $shown"; fail=1; fi
+}
+run_empty() { # $1 want-rc, $2 command, $3 cwd (default: a project folder); knob exported EMPTY
+  local rc shown=$2
+  printf '%s' "$2" | jq -Rsc --arg d "${3:-$HOME/Projects/seyag}" '{tool_input: {command: .}, cwd: $d}' |
+    env SYG_BROAD_WALK_MOUNT_DIR= bash "$HOOK" >/dev/null 2>&1
+  rc=$?
+  if [ "$rc" = "$1" ]; then echo "ok   [$rc]: $shown (knob empty)"; else echo "FAIL [$rc want $1]: $shown"; fail=1; fi
+}
+
+# Blocked: walks of /, /home, the home folder or the configured mount.
 run 2 'find / -name errors.go'
-run 2 'find / -path /home/example/gdrive -prune -o -name "*.go" -print 2>/dev/null | head'
+run 2 'find / -path /home/example/share -prune -o -name "*.go" -print 2>/dev/null | head'
 run 2 'find ~ -name foo'
 run 2 'find $HOME -type f'
 run 2 'find "${HOME}/" -newer x'
 run 2 'find /home -name x'
-run 2 'find ~/gdrive/Books -name "*.pdf"'
-run 2 'find ~/gdrive -maxdepth 2 -name x'       # shallow, but inside the mount
-run 2 'find ~/gdrive -maxdepth 1'              # any depth at the mount root lists the Drive
-run 2 'find ~/gdrive/Books -maxdepth 2 -name x' # below the top level, but two levels deep
-run 2 'find /tmp ~/gdrive -maxdepth 1'
-run 2 'find ~/gdrive/Books -maxdepth 1 -maxdepth 5' # GNU find honours the LAST -maxdepth
+run 2 "find '$MNT/Books' -name \"*.pdf\""
+run 2 "find '$MNT' -maxdepth 2 -name x"       # shallow, but inside the mount
+run 2 "find '$MNT' -maxdepth 1"               # any depth at the mount root lists the share
+run 2 "find '$MNT/Books' -maxdepth 2 -name x" # below the top level, but two levels deep
+run 2 "find /tmp '$MNT' -maxdepth 1"
+run 2 "find '$MNT/Books' -maxdepth 1 -maxdepth 5" # GNU find honours the LAST -maxdepth
 run 2 'find ~ -maxdepth 1 -maxdepth 5'
 run 2 'cd /tmp && find -L / -name x'
 run 2 'du -sh ~'
@@ -45,7 +68,7 @@ run 2 'fd errors.go /'
 run 2 'sudo find / -xdev -name x'
 run 2 'timeout 60 find / -name x'
 run 2 'find . -name x' "$HOME"
-run 2 'du -sh .' "$HOME/gdrive"
+run 2 'du -sh .' "$MNT"
 # Command boundaries come from the shared splitter (lib/shell_quotes.py simple_commands).
 run 2 $'cd /tmp\nfind / -name x'               # a newline ends the cd
 run 2 $'cd /tmp && find \\\n/ -name x'         # backslash-newline continues the find
@@ -74,7 +97,7 @@ run 2 "watch -n 5 'find / -name x'"             # watch runs its joined args via
 run 2 "watch -q 3 'find / -name x'"             # -q/--equexit take a value too
 run 0 "watch -n 5 'ls -la'"
 # A walker given no path walks the cwd.
-run 2 'grep -rl "SEB" --include="*.md" 2>/dev/null | head' "$HOME/gdrive/Books"
+run 2 'grep -rl "SEB" --include="*.md" 2>/dev/null | head' "$MNT/Books"
 run 2 'du -sh' "$HOME"
 run 2 'rg pattern' "$HOME"
 run 0 'ls | rg pattern' "$HOME"                 # rg fed by a pipe reads stdin
@@ -96,12 +119,12 @@ run 2 'fd -x rm foo' "$HOME"                     # -x's command is not a path ei
 run 2 'fd -x echo {} \; foo /'
 run 2 "fd -x echo {} ';' foo ~"
 run 2 'fd --exec echo {} \; foo /'
-run 2 'fd -X ls \; -e md . ~/gdrive'
-run 2 'fd foo --search-path ~/gdrive'
+run 2 "fd -X ls \; -e md . '$MNT'"
+run 2 "fd foo --search-path '$MNT'"
 run 2 'fd foo --base-directory /'
 run 2 'rg --files ~'                             # --files takes no pattern: every operand is a path
 run 2 'rg --files /'
-run 2 'rg --files ~/gdrive/Books | head'
+run 2 "rg --files '$MNT/Books' | head"
 run 0 'rg -n foo -g "*.ts" src' "$HOME"
 run 0 'rg -n -C 3 foo src' "$HOME"
 run 0 'fd -e md foo src' "$HOME"
@@ -115,17 +138,25 @@ run 0 'find ~/go/pkg/mod -maxdepth 3 -name errors.go'
 run 0 'find / -maxdepth 1 -type d'
 run 0 'find ~ -maxdepth 2 -name "*.md"'
 # -maxdepth 1 below the mount's top level is one readdir, like ls (the path need not exist).
-run 0 "find '$HOME/gdrive/Shared/Project Files/Archive/Notes' -maxdepth 1 -type d | wc -l"
-run 0 'find ~/gdrive/Books -maxdepth 1'
+run 0 "find '$MNT/Shared/Project Files/Archive/Notes' -maxdepth 1 -type d | wc -l"
+run 0 "find '$MNT/Books' -maxdepth 1"
 run 0 'find ~ -maxdepth 5 -maxdepth 1' # last -maxdepth wins: 1, so only one readdir at the mount root
 run 0 'du -sh /tmp/node-compile-cache'
 run 0 'grep -n foo ~/.bashrc'
 run 0 'grep foo /etc/hosts'
 run 0 'grep -rn TODO .'
 run 0 'rg -n pattern ~/Projects'
-run 0 'ls ~/gdrive'
+run 0 "ls '$MNT'"
 run 0 'echo "find / is dangerous"'
 run 0 'git log --grep=find'
 run 0 'SYG_ALLOW_BROAD_WALK=1 find / -name x'
+# Unset or empty knob: no mount watching. The fixture dir WOULD be watched if
+# the knob pointed at it (the blocked rows above prove that); without it the
+# same walk is allowed. These rows name no real mount.
+run_off 0 "find '$MNT'"
+run_off 0 "find '$MNT' -maxdepth 2"
+run_off 0 'du -sh .' "$MNT/Books"
+run_empty 0 "find '$MNT'"
+run_empty 0 'du -sh .' "$MNT/Books"
 run 0 ''
 exit $fail
