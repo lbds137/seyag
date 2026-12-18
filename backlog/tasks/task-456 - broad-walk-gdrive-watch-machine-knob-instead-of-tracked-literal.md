@@ -1,10 +1,10 @@
 ---
 id: TASK-456
 title: 'broad-walk mount watch: machine knob instead of tracked literal'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-17T19:55:00Z'
-updated_date: '2026-12-17T19:56:00Z'
+updated_date: '2026-12-18T22:05:00Z'
 labels:
   - hooks
   - config
