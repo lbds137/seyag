@@ -277,6 +277,10 @@ The suite runs through `.claude/cloud/suite.md`: a recorded green run there is t
 
 Runtime dependencies for the hooks: bash, `jq`, `python3` and GNU grep.
 
+## AI-assisted development
+
+Development of seyag is AI-assisted, using several AI models from multiple providers, openly labeled as such. Every change lands by pull request after an independent AI review, the automated probe suite and CI; the maintainer decides product and design questions.
+
 ## License
 
 MIT, see `LICENSE`.
