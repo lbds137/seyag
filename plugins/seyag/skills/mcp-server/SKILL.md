@@ -64,7 +64,8 @@ behavior (spec 2026-07-28, server/tools):
 - **Tool execution errors** are *successful responses* with `isError: true` and
   actionable text in the content. Clients SHOULD surface execution errors to
   the model, and MAY surface protocol errors — which is exactly why the split
-  matters: the model can recover from the first channel and not the second.
+  matters: the model can recover from an execution error, but may never see a
+  protocol error.
 
 An execution-error response is inert JSON, shaped like:
 
@@ -87,7 +88,10 @@ UTF-8 JSON-RPC over its stdin and stdout; messages MUST NOT contain embedded
 newlines (spec 2026-07-28, basic/transports/stdio).
 
 - stdout carries MCP messages and nothing else: the server MUST NOT write
-  anything non-MCP to stdout, and MUST NOT write JSON-RPC *requests* to stdout.
+  anything non-MCP to stdout, and MUST NOT write JSON-RPC *requests* to stdout
+  — in this revision a server never originates a JSON-RPC request at all
+  (server-to-client interactions are embedded in results), so conforming
+  stdout carries only responses and notifications (spec 2026-07-28, basic/transports).
   The client, symmetrically, MUST NOT write non-MCP data or JSON-RPC responses
   to the server's stdin.
 - Logging goes to **stderr** as UTF-8 (§ 7).
@@ -163,9 +167,11 @@ is guidance, not a spec citation.
 ## 8. Timeouts and cancellation
 
 - The cancellation message is `notifications/cancelled` with `requestId` and an
-  optional `reason` — in practice a stdio mechanism; on streamable HTTP the
-  client cancels by closing the stream (§ 5). A server MUST send
-  `notifications/cancelled` only to tear down a `subscriptions/listen` stream
+  optional `reason` — in practice a stdio mechanism (guidance, not a spec
+  claim); on streamable HTTP the client cancels by closing the stream (§ 5).
+  A server MUST send `notifications/cancelled` only to tear down a
+  `subscriptions/listen` stream (the 2026-07-28 change-notification request,
+  whose response stream stays open until torn down)
   (spec 2026-07-28, basic/patterns/cancellation).
 - A receiver SHOULD stop processing and free resources; it MUST NOT respond to
   the cancelled request; it MAY ignore cancellations that are unknown, already

@@ -18,12 +18,16 @@ stdout, no embedded newlines in a message, nothing non-MCP on stdout, logs on
 stderr, and prompt exit when stdin reaches EOF.
 
 Recommended practice: an asyncio event loop reading stdin line-wise maps
-directly onto the transport — one task per request, responses serialized in
-order. Python-specific stdout hazards are the real risk here: libraries that
-`print()` diagnostics, warning filters writing to stdout, and buffered stdout
-at EOF all corrupt the transport. Reconfigure stdout/stderr to UTF-8 with
-line buffering at startup, and route every logger to stderr explicitly — the
-default logging configuration does not do this for you. Wire stdin's
+directly onto the transport — one task per request; writes serialized — one
+complete line at a time, never interleaved (JSON-RPC matches responses by
+`id`, so response order is free). Python-specific stdout hazards are the real
+risk here: libraries that `print()` diagnostics, logging handlers bound to
+`sys.stdout`, and buffered stdout at EOF all corrupt the transport.
+Reconfigure stdout/stderr to UTF-8 with line buffering at startup, and make
+sure no logging handler is bound to stdout — the stdlib default is stderr
+(`logging.basicConfig()` and the `lastResort` handler both write there), but
+libraries and copied snippets often configure `StreamHandler(sys.stdout)`, and
+`print()` is the commonest culprit. Wire stdin's
 end-of-stream to prompt process exit; do not wait for SIGTERM, which the
 client only sends after a grace period. The official Python SDK implements
 this transport (see the opening note); adopting it removes the
