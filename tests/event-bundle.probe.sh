@@ -26,7 +26,8 @@ COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-pari
   session-url-gate worktree-branch-guard temporal-marker-guard ask-pretext-guard
   quoted-cmdsub-guard pr-merge-review-check local-suite-guard backlog-priority-guard
   grep-escaped-dollar-guard long-job-chain-guard live-checkout-guard
-  python-heredoc-edit-guard)
+  python-heredoc-edit-guard upstream-submission-guard lossy-pipe-guard
+  env-print-guard pr-body-ref-gate)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -704,6 +705,308 @@ if [ "$R3E_RC" = 0 ] && [ -z "$R3E_ERR" ]; then
   ok "bundle live-checkout judge SystemExit nonzero allows"
 else
   bad "bundle live-checkout judge SystemExit nonzero allows: rc=$R3E_RC${R3E_ERR:+ detail: $R3E_ERR}"
+fi
+
+# --- the same judge-SystemExit shape, one row per remaining import-judge
+# member (discard, force-push, push-tree, worktree-branch, handback): a fake
+# judge module wins the import (its dir FIRST on sys.path, hooks/lib second,
+# so json_fields still resolves), prints a FULL verdict, then exits nonzero.
+# The module must return the allow triple (the old wrapper's `|| exit 0`),
+# never parse the partial verdict into its block or nudge output — for these
+# members "allow" is rc 0 with BOTH channels empty (discard/force-push emit
+# their ask/nudge JSON on stdout at rc 0, so rc alone cannot see the leak).
+# The verdict text is passed per member as a PYTHON string literal, in the
+# shape that member's real parse expects: a verdict the UNFIXED module can
+# mis-parse into its block/ask output is what makes the row red at base —
+# for push-tree (`label<TAB>commit_top<TAB>push_top`) and worktree-branch
+# (`kind<TAB>branch<TAB>wt_path`) a one-word stand-in parses to nothing and
+# the unfixed module allows, hiding the bug.
+se_row() { # NAME JUDGE CMD CWD VERDICT-PYTHON-LITERAL
+  local name=$1 judge=$2 cmd=$3 cwd=$4 verdict=$5 rc detail
+  local dir="$TMP/se-$name"
+  mkdir -p "$dir/fakejudge"
+  {
+    printf 'import sys\n'
+    printf 'print(%s)\n' "$verdict"
+    printf 'sys.exit(1)\n'
+  } > "$dir/fakejudge/$judge.py"
+  detail=$(env XDG_STATE_HOME="$dir/state" python3 -I -B - "$dir/fakejudge" "$HOOKS/lib" \
+    "$HOOKS/lib/checks/$name.py" "$cmd" "$cwd" <<'PYEOF' 2>&1
+import importlib.util, json, sys
+sys.path.insert(0, sys.argv[2])
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location("syg_probe_se_" + sys.argv[3].rsplit("/", 1)[1][:-3],
+                                              sys.argv[3])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[4]},
+                      "cwd": sys.argv[5], "session_id": "se-fixture"})
+rc, out, err = mod.check(payload)
+if (rc, out, err) != (0, "", ""):
+    sys.stderr.write("triple=%r\n" % ((rc, out, err),))
+    sys.exit(1)
+PYEOF
+); rc=$?
+  if [ "$rc" = 0 ] && [ -z "$detail" ]; then
+    ok "bundle $name judge SystemExit nonzero allows"
+  else
+    bad "bundle $name judge SystemExit nonzero allows: rc=$rc${detail:+ detail: $detail}"
+  fi
+}
+se_row discard-guard discard 'git reset --hard HEAD~1' "$PROJ" '"SE-FIXTURE-FULL-VERDICT"'
+se_row force-push-guard force_push 'git push -f origin no-such-fixture-branch' "$CD_REPO" \
+  '"SE-FIXTURE-FULL-VERDICT"'
+se_row push-tree-guard push_tree 'git push' "$PT_REPO" \
+  '"SE-FIXTURE\t/se-commit-top\t/se-push-top"'
+se_row worktree-branch-guard worktree_branch \
+  'git worktree add -b main .claude/worktrees/se-fixture' "$WB_REPO" \
+  '"implied\tse-fixture\t/worktrees/se-fixture"'
+
+# handback's judge is the same import shape, but the payload is a
+# SubagentHandback one with a readable agent transcript.
+SEHB="$TMP/se-handback"
+mkdir -p "$SEHB/fakejudge" "$SEHB/hb/se-fixture/subagents"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"start"}}' > "$SEHB/hb/main.jsonl"
+printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Working."}]}}' \
+  > "$SEHB/hb/se-fixture/subagents/agent-hb-a.jsonl"
+cat > "$SEHB/fakejudge/handback_tasks.py" <<'PYEOF'
+import sys
+print("se-live-task\tBuilding fixture")
+sys.exit(1)
+PYEOF
+SEHB_ERR=$(env XDG_STATE_HOME="$SEHB/state" python3 -I -B - "$SEHB/fakejudge" "$HOOKS/lib" "$SEHB/hb/main.jsonl" <<'PYEOF' 2>&1
+import importlib.util, json, sys
+sys.path.insert(0, sys.argv[2])
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location(
+    "syg_probe_se_handback", sys.argv[2] + "/checks/handback-live-task-gate.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+payload = json.dumps({"tool_name": "SubagentHandback", "tool_input": {"message": "done"},
+                      "transcript_path": sys.argv[3], "session_id": "se-fixture",
+                      "agent_id": "hb-a"})
+rc, out, err = mod.check(payload)
+if (rc, out, err) != (0, "", ""):
+    sys.stderr.write("triple=%r\n" % ((rc, out, err),))
+    sys.exit(1)
+PYEOF
+); SEHB_RC=$?
+if [ "$SEHB_RC" = 0 ] && [ -z "$SEHB_ERR" ]; then
+  ok "bundle handback-live-task-gate judge SystemExit nonzero allows"
+else
+  bad "bundle handback-live-task-gate judge SystemExit nonzero allows: rc=$SEHB_RC${SEHB_ERR:+ detail: $SEHB_ERR}"
+fi
+
+# --- the interpreter marker is searched PER LINE with ASCII \s/\w (the old
+# grep's per-line, C-locale semantics): a `python3` at one line's end and a
+# `-c` on the next line never pair, and a Unicode space (NBSP here) never
+# joins the tokens into one. Both must allow; a same-line control still
+# blocks, so the row cannot pass vacuously.
+HEREDOC_ERR=$(python3 -I -B - "$HOOKS/lib" <<'PYEOF' 2>&1
+import importlib.util, sys
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location(
+    "syg_probe_heredoc", sys.argv[1] + "/checks/python-heredoc-edit-guard.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+rmw = 'open("se-heredoc.txt","w").write(open("se-heredoc.txt").read())'
+multiline = "echo first\npython3\n-c '" + rmw + "'"
+nbsp = "python3 -c '" + rmw + "'"
+control = "python3 -c '" + rmw + "'"
+def payload(cmd):
+    import json
+    return json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+if mod.check(payload(multiline))[0] != 0:
+    sys.stderr.write("multiline paired across the newline: rc=2\n"); sys.exit(1)
+if mod.check(payload(nbsp))[0] != 0:
+    sys.stderr.write("NBSP joined the tokens: rc=2\n"); sys.exit(1)
+if mod.check(payload(control))[0] != 2:
+    sys.stderr.write("same-line control no longer blocks\n"); sys.exit(1)
+PYEOF
+); HEREDOC_RC=$?
+if [ "$HEREDOC_RC" = 0 ] && [ -z "$HEREDOC_ERR" ]; then
+  ok "bundle python-heredoc-edit-guard multi-line and non-ASCII-space input stays per-line"
+else
+  bad "bundle python-heredoc-edit-guard multi-line and non-ASCII-space input stays per-line: rc=$HEREDOC_RC${HEREDOC_ERR:+ detail: $HEREDOC_ERR}"
+fi
+
+# --- pr-monitor-reminder (PostToolUse standalone; never an events.json bundle
+# member): the same three-channel fork/bundle comparison, but with its own
+# event and its own per-mode state — the seen-file lives at
+# SYG_PR_MONITOR_SEEN_FILE, which eq_hook's per-mode XDG_STATE_HOME does not
+# reach, so each mode gets its own seen file or the second mode would inherit
+# the first mode's dedup key and diverge. A gh shim on PATH keeps the module's
+# `timeout … gh pr list` fork off the network in both modes; the verdict row
+# below proves the bundle side is not merely silent-both-sides.
+PMW="$TMP/eq-pr-monitor"
+make_tree "$PMW/hooks-tree"
+cp "$HOOKS/events.json" "$PMW/hooks-tree/hooks/events.json"
+cp "$HOOKS/pr-monitor-reminder.sh" "$PMW/hooks-tree/hooks/"
+mkdir -p "$PMW/bin"
+printf '#!/bin/sh\nprintf "301\\n"\n' > "$PMW/bin/gh"
+chmod +x "$PMW/bin/gh"
+PM_REPO="$PMW/pm-repo"; git init -q "$PM_REPO" 2>/dev/null
+printf 'pm\n' > "$PM_REPO/pm.txt"
+git -C "$PM_REPO" add -A
+git -C "$PM_REPO" -c user.email=fixture@example -c user.name=Fixture commit -qm fixture
+git -C "$PM_REPO" branch feat-y
+pm_run() { # OUT ERR SEEN CMD CWD: one PostToolUse --only run; rc in PM_RC
+  PM_RC=0
+  payload Bash "$4" "$5" | CLAUDE_PROJECT_DIR="$PROJ" \
+    env PATH="$PMW/bin:$PATH" SYG_PR_MONITOR_SEEN_FILE="$3" \
+    bash "$PMW/hooks-tree/hooks/run.sh" --event PostToolUse --only pr-monitor-reminder \
+    >"$1" 2>"$2" || PM_RC=$?
+}
+pm_fx=(
+  "$PM_REPO|git status --short"
+  "$PM_REPO|git push origin feat-y"
+)
+pm_mismatch=""; pm_i=0
+for pm_fx_row in "${pm_fx[@]}"; do
+  pm_cwd=${pm_fx_row%%|*}; pm_cmd=${pm_fx_row#*|}
+  pm_run "$PMW/out-a" "$PMW/err-a" "$PMW/seen-a" "$pm_cmd" "$pm_cwd"; pm_rc_a=$PM_RC
+  pm_run "$PMW/out-b" "$PMW/err-b" "$PMW/seen-b" "$pm_cmd" "$pm_cwd"; pm_rc_b=$PM_RC
+  cp "$PMW/out-a" "$PMW/out-a-$pm_i"; cp "$PMW/err-a" "$PMW/err-a-$pm_i"
+  pm_div=""
+  [ "$pm_rc_a" = "$pm_rc_b" ] || pm_div+="rc($pm_rc_a/$pm_rc_b) "
+  cmp -s "$PMW/out-a" "$PMW/out-b" || pm_div+="out "
+  cmp -s "$PMW/err-a" "$PMW/err-b" || pm_div+="err "
+  [ -n "$pm_div" ] && pm_mismatch+="#$pm_i($pm_div) "
+  pm_i=$((pm_i + 1))
+done
+if [ -z "$pm_mismatch" ]; then
+  ok "bundle equivalence pr-monitor-reminder"
+else
+  bad "bundle equivalence pr-monitor-reminder: fixture(s) $pm_mismatch diverge between bundle and fork"
+fi
+# Bundle mode really fires: the push fixture's bundle stdout is the reminder
+# JSON and its banner names the pushed source branch's rev.
+if jq -e '.hookSpecificOutput.additionalContext' "$PMW/out-a-1" >/dev/null 2>&1 \
+  && grep -qF "refs/heads/feat-y" "$PMW/out-a-1"; then
+  ok "bundle reminder verdict pr-monitor-reminder"
+else
+  bad "bundle reminder verdict pr-monitor-reminder: bundle stdout lacks the feat-y reminder ($(head -c 120 "$PMW/out-a-1" 2>/dev/null))"
+fi
+
+# upstream-submission-guard joined the bundle (cohort 3). The SYG_OWN_OWNERS
+# seam keeps the owner judgment off the machine's real gh hosts.yml; the
+# fixture repos carry fake GitHub remote URLs (never contacted). Fixtures:
+# the allow paths (a read, a create into the own owner's repo, a -R override
+# naming the own owner) and the block path (a non-own origin).
+US_OWN="$FIX/us-own"; git init -q "$US_OWN" 2>/dev/null
+git -C "$US_OWN" remote add origin https://github.com/me-owner/x.git
+US_OTHER="$FIX/us-other"; git init -q "$US_OTHER" 2>/dev/null
+git -C "$US_OTHER" remote add origin https://github.com/other/x.git
+eq_hook upstream-submission-guard 'SYG_OWN_OWNERS=me-owner' -- \
+  "$PROJ|git status --short" \
+  "$US_OWN|gh pr create --fill" \
+  "$US_OTHER|gh pr view 3" \
+  "$US_OTHER|gh pr create -R me-owner/x --fill" \
+  "$US_OTHER|gh pr create --fill"
+
+# Absolute verdict row: the block fixture through BUNDLE mode must exit 2
+# with the guard banner on stderr (fork parity alone cannot catch a
+# both-sides-wrong conversion).
+USV="$TMP/us-verdict"; make_tree "$USV"
+cp "$HOOKS/events.json" "$USV/hooks/events.json"
+git init -q "$USV/repo" 2>/dev/null
+git -C "$USV/repo" remote add origin https://github.com/other/x.git
+payload Bash 'gh pr create --fill' "$USV/repo" | CLAUDE_PROJECT_DIR="$PROJ" \
+  env SYG_OWN_OWNERS=me-owner \
+  bash "$USV/hooks/run.sh" --event PreToolUse --only upstream-submission-guard \
+  >"$USV/out" 2>"$USV/err"; usv_rc=$?
+usv_hits=$(grep -c 'UPSTREAM SUBMISSION GUARD' "$USV/err")
+usv_hits=${usv_hits:-0}
+if [ "$usv_rc" = 2 ] && [ "$usv_hits" -ge 1 ]; then
+  ok "bundle block verdict upstream-submission-guard"
+else
+  bad "bundle block verdict upstream-submission-guard: rc=$usv_rc, banner hits=$usv_hits"
+fi
+
+# lossy-pipe-guard joined the bundle (cohort 3): the scan is purely textual
+# (no forks), so the plain PROJ dir carries every fixture. One allow, three
+# block kinds across the rule families.
+eq_hook lossy-pipe-guard -- \
+  "$PROJ|git status --short" \
+  "$PROJ|git commit -m wip | tail -1" \
+  "$PROJ|gh pr checks 2000 | tail -30" \
+  "$PROJ|mem-gate; run-probes -j 0"
+
+# Absolute verdict row: the git rule's bundle-mode block must exit 2 with the
+# LOSSY PIPE GUARD banner on stderr.
+LPV="$TMP/lp-verdict"; make_tree "$LPV"
+cp "$HOOKS/events.json" "$LPV/hooks/events.json"
+payload Bash 'git commit -m wip | tail -1' | CLAUDE_PROJECT_DIR="$PROJ" \
+  bash "$LPV/hooks/run.sh" --event PreToolUse --only lossy-pipe-guard \
+  >"$LPV/out" 2>"$LPV/err"; lpv_rc=$?
+lpv_hits=$(grep -c 'LOSSY PIPE GUARD' "$LPV/err")
+lpv_hits=${lpv_hits:-0}
+if [ "$lpv_rc" = 2 ] && [ "$lpv_hits" -ge 1 ]; then
+  ok "bundle block verdict lossy-pipe-guard"
+else
+  bad "bundle block verdict lossy-pipe-guard: rc=$lpv_rc, banner hits=$lpv_hits"
+fi
+
+# env-print-guard joined the bundle (cohort 3): the scan is textual, so the
+# plain PROJ dir carries every fixture. One allow, a names-only-selector
+# allow, and the bulk-dump deny (this hook never gated on tool_name, so no
+# Bash-only row is needed).
+eq_hook env-print-guard -- \
+  "$PROJ|git status --short" \
+  "$PROJ|env | cut -s -d= -f1" \
+  "$PROJ|env | tail -1"
+
+# Absolute verdict row: the bulk-dump deny through BUNDLE mode must exit 2
+# with the ENV-PRINT BLOCKED reason on stderr.
+EPV="$TMP/ep-verdict"; make_tree "$EPV"
+cp "$HOOKS/events.json" "$EPV/hooks/events.json"
+payload Bash 'env | tail -1' | CLAUDE_PROJECT_DIR="$PROJ" \
+  bash "$EPV/hooks/run.sh" --event PreToolUse --only env-print-guard \
+  >"$EPV/out" 2>"$EPV/err"; epv_rc=$?
+epv_hits=$(grep -c 'ENV-PRINT BLOCKED' "$EPV/err")
+epv_hits=${epv_hits:-0}
+if [ "$epv_rc" = 2 ] && [ "$epv_hits" -ge 1 ]; then
+  ok "bundle block verdict env-print-guard"
+else
+  bad "bundle block verdict env-print-guard: rc=$epv_rc, banner hits=$epv_hits"
+fi
+
+# pr-body-ref-gate joined the bundle (cohort 3). Its judgment forks git and
+# resolves tracker references against the payload cwd, so the fixtures get a
+# real repo with a tracker (task-100/doc-11 present, TASK-99999 absent) and
+# an origin/main ref; the ack state behind the claim-shape block is covered
+# by eq_hook's per-mode XDG_STATE_HOME, which starts each mode's scan from a
+# fresh state.
+PRB="$FIX/prb-repo"
+mkdir -p "$PRB/tracker/tasks" "$PRB/tracker/docs"
+printf 'x\n' > "$PRB/tracker/tasks/task-100 - Real Task.md"
+printf 'y\n' > "$PRB/tracker/docs/doc-11 - Theme Doc.md"
+printf 'Closes TASK-100\n\n## Acceptance\n- done\n' > "$PRB/body-resolved.txt"
+git -C "$PRB" init -q 2>/dev/null
+git -C "$PRB" add -A
+git -C "$PRB" -c user.email=fixture@example -c user.name=Fixture commit -qm fixture
+git -C "$PRB" update-ref refs/remotes/origin/main HEAD
+eq_hook pr-body-ref-gate -- \
+  "$PROJ|git status --short" \
+  "$PRB|gh pr create --base develop --title t --body \"Filed as TASK-100 for the follow-up.\"" \
+  "$PRB|gh pr create --base develop --title t --body \"Filed as TASK-99999 for the follow-up.\"" \
+  "$PRB|gh pr create --base develop --body-file $PRB/body-resolved.txt" \
+  "$PRB|gh pr create -b \"Closes TASK-99999\""
+
+# Absolute verdict row: the unresolved-reference block through BUNDLE mode
+# must exit 2 with the PR BODY REF GATE banner on stderr.
+PRBV="$TMP/prb-verdict"; make_tree "$PRBV"
+cp "$HOOKS/events.json" "$PRBV/hooks/events.json"
+payload Bash 'gh pr create --base develop --title t --body "Filed as TASK-99999 for the follow-up."' "$PRB" |
+  CLAUDE_PROJECT_DIR="$PROJ" \
+  bash "$PRBV/hooks/run.sh" --event PreToolUse --only pr-body-ref-gate \
+  >"$PRBV/out" 2>"$PRBV/err"; prbv_rc=$?
+prbv_hits=$(grep -c 'PR BODY REF GATE' "$PRBV/err")
+prbv_hits=${prbv_hits:-0}
+if [ "$prbv_rc" = 2 ] && [ "$prbv_hits" -ge 1 ]; then
+  ok "bundle block verdict pr-body-ref-gate"
+else
+  bad "bundle block verdict pr-body-ref-gate: rc=$prbv_rc, banner hits=$prbv_hits"
 fi
 
 # --- fd-3 early-error row: a judge helper whose temp-file write fails (os.write

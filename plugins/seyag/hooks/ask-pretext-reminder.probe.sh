@@ -288,4 +288,41 @@ check_silent "missing transcript is silent" "$OUT" "$?"
 printf 'not json\n' | "$HOOK" >"$TMP/out.bad" 2>"$TMP/stderr.out"
 check_silent "unparseable input is silent" "$(cat "$TMP/out.bad")" "$?"
 
+# 10. a lone surrogate escape in a transcript line still fires: the emit
+# substitutes U+FFFD for it (the old jq --arg construction's behavior)
+# instead of dying on the stdout encode and dropping the reminder silently.
+python3 -I -B - "$TMP/surrogate.jsonl" << 'PY'
+import json, sys
+text = "a" * 249 + "\udcff"
+rows = [
+    {"type": "user", "isMeta": None, "message": {"content": "go"}},
+    {
+        "type": "assistant",
+        "message": {"id": "msg_ask", "content": [{"type": "text", "text": text}]},
+    },
+    {
+        "type": "assistant",
+        "message": {
+            "id": "msg_ask",
+            "content": [{
+                "type": "tool_use",
+                "id": "tu-1",
+                "name": "AskUserQuestion",
+                "input": {"questions": [{"question": "Which option?", "options": []}]},
+            }],
+        },
+    },
+]
+with open(sys.argv[1], "w") as f:
+    for r in rows:
+        f.write(json.dumps(r) + "\n")
+PY
+OUT=$(run_reminder "$TMP/surrogate.jsonl" "tu-1")
+if [ "$?" = 0 ] && grep -qF 'you wrote 250 characters' <<<"$OUT"; then
+  echo "ok   [0]: lone surrogate in transcript still emits"
+else
+  echo "FAIL [silent drop]: lone surrogate in transcript still emits (out: $OUT)"
+  fail=1
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

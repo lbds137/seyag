@@ -70,8 +70,12 @@ def _run_judge(cmd, cwd, session_id):
             os.environ["DG_SESSION"] = session_id
             # hooks/lib is already on sys.path (the one-loader contract).
             import discard  # noqa: F401 - runs the judge walk on import
-    except SystemExit:
-        pass  # the judge's fail-open exit
+    except SystemExit as exc:
+        if exc.code not in (None, 0):
+            # A nonzero judge exit is the judge's failure path: the old
+            # wrapper's `|| exit 0` kept nothing it printed before exiting,
+            # so the buffered partial verdict is dropped too.
+            buf = io.StringIO()
     finally:
         # Leave the environment and fd 3 as found (the bundle runs other
         # members after this), on EVERY path — early errors included.

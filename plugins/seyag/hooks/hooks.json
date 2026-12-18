@@ -50,8 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" ask-pretext-reminder",
-            "runner": "python"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" ask-pretext-reminder"
           }
         ]
       }

@@ -70,8 +70,13 @@ def _run_judge(cmd, cwd, state_file):
             # hooks/lib is already on sys.path: both loaders hold it there for
             # the whole check() call (the one-loader contract).
             import push_tree  # noqa: F401 - runs the judge walk on import
-        except SystemExit:
-            pass  # the judge's fail-open exit
+        except SystemExit as exc:
+            if exc.code not in (None, 0):
+                # A nonzero judge exit is the judge's failure path (the
+                # caller allows): the old wrapper's `|| exit 0` kept nothing
+                # the judge printed before exiting.
+                ok = False
+            # code 0 (or None) is the judge's fail-open exit.
     except Exception:
         ok = False
     finally:

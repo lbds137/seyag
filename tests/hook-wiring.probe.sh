@@ -131,7 +131,12 @@ check_root() {
       case "$ev_name" in
         '' | SessionStart | UserPromptSubmit | PreToolUse | Stop) continue ;;
       esac
-      if ! jq -e --slurpfile mf "$manifest" --arg ev "$ev_name" '.hooks[$ev] == $mf[0].hooks[$ev]' "$hj" >/dev/null 2>&1; then
+      # The runner flag is events.json-only (hooks.json stays strictly
+      # validatable for Claude Code), so it is stripped from the events side
+      # here — the key's presence in events.json alone is not divergence.
+      if ! jq -e --slurpfile mf "$manifest" --arg ev "$ev_name" \
+        '.hooks[$ev] == ($mf[0].hooks[$ev] | walk(if type == "object" then del(.runner) else . end))' \
+        "$hj" >/dev/null 2>&1; then
         report "hooks.json single-hook event $ev_name diverges from events.json"
       fi
     done <<<"$ev_keys"
@@ -328,6 +333,20 @@ else
   bad "single-hook python startup rc 2 passthrough broken (rc=$rc, out: $(cat "$sh/out"), err: $(cat "$sh/err"))"
 fi
 chmod 644 "$sh/hooks/lib/cli_runner.py"
+
+# runner-key hygiene (TASK-438): the runner flag lives only in events.json
+# (seyag-internal). hooks.json is the manifest Claude Code itself reads, so a
+# nonstandard key in it risks the WHOLE manifest under a strictly-validating
+# future release — it carries no runner key anywhere.
+if jq -e '[.. | objects | select(has("runner"))] | length == 0' \
+  "$REPO/plugins/seyag/hooks/hooks.json" >/dev/null 2>&1; then
+  # The pass line is spelled verbatim (not through ok): it is pinned as an
+  # exact ok row, one space after the colon.
+  echo "ok: hooks.json carries no runner key"
+else
+  bad "hooks.json carries no runner key: a runner key is present"
+  fail=1
+fi
 
 # Staleness check for probe-hook exemptions: an EXEMPT entry of kind probe-hook
 # must still name a probe file that exists, backed by a hook whose name prefixes

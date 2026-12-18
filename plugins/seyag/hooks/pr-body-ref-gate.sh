@@ -262,6 +262,30 @@ set -uo pipefail
 # shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/lib/claim-shapes.sh" || exit 0
 
+#
+# TASK-438 port: everything past the raw pre-filters below — the PR-write
+# family detection, the body extraction ladder (find_body_file_flag,
+# resolve_body_word, read_body_path, the `-` / `body=@` /
+# command-substitution / inline / heredoc forms), rule 1's tracker-reference
+# resolution, rule 2's claim-shape scan with its ack state, and the three
+# block banners — lives in lib/checks/pr-body-ref-gate.py. Hook mode runs it
+# (via lib/cli_runner.py) with the raw payload and relays its verdict; the
+# module reads its own fields from the payload and sources
+# lib/claim-shapes.sh itself. The `--check` preflight keeps its bash-side
+# argv validation and cannot-read messages here, then execs the module's
+# `__main__` handler directly (body text on stdin) when python3 exists —
+# without it the exec would die with 127, so it falls through to the
+# retained bash judgment body at the bottom, like hook mode.
+#
+# The bash judgment body below the relay is retained verbatim as the
+# degraded path for a missing or broken python3: the relay exits on the
+# module's verdict codes only (0 allow, 2 block — the only codes
+# cli_runner.py can produce for this module), so any other exit — no
+# python3 on PATH, a crashed interpreter — falls through to it, and the
+# hook behaves exactly as it did before the port. A cli_runner internal
+# failure exits 0 (its fail-open contract), which the relay takes as an
+# allow like any other.
+
 # extract_pr_body: the SINGLE parser for "what is the PR body text", used by
 # BOTH rules — rule 1 folds its output into SCAN_TEXT alongside the command
 # text (unchanged from before this split); rule 2 scans ONLY this output,
@@ -746,7 +770,6 @@ extract_pr_body() {
   # word (BODY_UNRESOLVED_WORD holds the raw word); 3 = grep error, fail-open.
   return 0
 }
-
 CHECK_MODE=0
 if [ "$#" -gt 0 ]; then
   if [ "$1" != "--check" ] || [ "$#" -ne 2 ] || [ -z "${2:-}" ]; then
@@ -763,6 +786,13 @@ if [ "$#" -gt 0 ]; then
     exit 1
   }
   SCAN_TEXT="$BODY_TEXT"
+  # Same degraded-path contract as the hook relay below: without python3 the
+  # exec would die with 127, so fall through to the retained bash judgment
+  # body at the bottom of the file (CHECK_MODE=1 is already set).
+  if command -v python3 >/dev/null 2>&1; then
+    HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/checks/pr-body-ref-gate.py" --check <<<"$SCAN_TEXT"
+  fi
 else
   INPUT=$(cat)
 
@@ -788,6 +818,18 @@ else
     case "$INPUT" in
       *"pr create"* | *"pr edit"* | *"gh api"*) ;;
       *) exit 0 ;;
+    esac
+  fi
+
+  # TASK-438 module relay: the module's verdict (0 allow, 2 block) is final;
+  # anything else — no python3 on PATH, a broken interpreter — falls through
+  # to the retained bash judgment body below.
+  HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/pr-body-ref-gate <<<"$INPUT"
+    rc=$?
+    case "$rc" in
+      0 | 2) exit "$rc" ;;
     esac
   fi
 

@@ -87,6 +87,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" upstream-submission-guard",
+            "runner": "python",
             "onFailure": "block"
           },
           {
@@ -109,7 +110,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" lossy-pipe-guard"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" lossy-pipe-guard",
+            "runner": "python"
           },
           {
             "type": "command",
@@ -164,6 +166,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" env-print-guard",
+            "runner": "python",
             "onFailure": "block"
           },
           {
@@ -181,6 +184,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" pr-body-ref-gate",
+            "runner": "python",
             "timeout": 60,
             "onFailure": "block"
           },
@@ -263,7 +267,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" pr-monitor-reminder"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" pr-monitor-reminder",
+            "runner": "python"
           }
         ]
       },
