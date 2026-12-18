@@ -9,13 +9,15 @@ HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/broad-walk-guard.sh"
 fail=0
 run() { # $1 want-rc, $2 command, $3 cwd (default: a project folder); $4 env mode:
         # in (default) the exported knob, off knob unset, empty knob empty,
-        # link knob at the symlinked path, tilde knob '~/mnt' under $THOME,
-        # hlink HOME at the symlinked home
+        # rel knob relative (treated as unset), link knob at the symlinked
+        # path, tilde knob '~/mnt' under $THOME, hlink HOME at the symlinked
+        # home
   local rc shown=$2 mode=${4:-in} env_args=() label=""
   case "$mode" in
     in)    label=" (in ${3:-project})" ;;
     off)   env_args=(env -u SYG_BROAD_WALK_MOUNT_DIR); label=" (knob unset)" ;;
     empty) env_args=(env SYG_BROAD_WALK_MOUNT_DIR=); label=" (knob empty)" ;;
+    rel)   env_args=(env SYG_BROAD_WALK_MOUNT_DIR=mnt); label=" (knob relative)" ;;
     link)  env_args=(env SYG_BROAD_WALK_MOUNT_DIR="$LINK"); label=" (knob symlink)" ;;
     tilde) env_args=(env HOME="$THOME" SYG_BROAD_WALK_MOUNT_DIR='~/mnt'); label=" (knob ~-form)" ;;
     hlink) env_args=(env HOME="$HLINK"); label=" (home symlink)" ;;
@@ -36,6 +38,7 @@ BIGDOC=$'git commit -F - <<\'EOF\'\n'"$(printf '%*s' 214000 '' | tr ' ' x)"$'\nE
 # no symlink resolution), so pwd -P keeps the exported knob and the command
 # text on one literal form.
 FIXTURE=$(mktemp -d)
+THOME= HREAL=
 trap 'rm -rf "$FIXTURE" "$THOME" "$HREAL"' EXIT
 MNT="$FIXTURE/mnt"
 mkdir -p "$MNT/Books"
@@ -49,8 +52,10 @@ LINK="$FIXTURE/link"
 # read time, against the invocation's HOME.
 THOME=$(mktemp -d)
 mkdir -p "$THOME/mnt/Books"
-# A symlinked home: HOME normalizes the way resolve() does (no symlink
-# resolution), so a walk of ~ still lands in BROAD.
+# A symlinked home: HOME keeps the literal spelling (resolve() never resolves
+# symlinks, so `find ~` matches), and the deny set also holds realpath(HOME)
+# for resolved-form walks: a resolved payload cwd, or `find /var/home/u` on
+# an atomic distro where /home is a symlink.
 HREAL=$(mktemp -d)
 mkdir -p "$HREAL/walked"
 HLINK="$FIXTURE/homelink"
@@ -172,6 +177,8 @@ run 0 "find '$MNT' -maxdepth 2" '' off
 run 0 'du -sh .' "$MNT/Books" off
 run 0 "find '$MNT'" '' empty
 run 0 'du -sh .' "$MNT/Books" empty
+# A relative knob value is treated as unset: only an absolute path watches.
+run 0 "find '$MNT'" '' rel
 # Literal-match rows: the knob and the walk must agree on the spelled path
 # (expanduser + normpath both sides, no symlink resolution). Red-first at the
 # realpath version: the knob was realpath'd but the walk was not, so a
@@ -179,5 +186,6 @@ run 0 'du -sh .' "$MNT/Books" empty
 run 2 "find '$LINK/Books' -name \"*.pdf\"" '' link
 run 2 'find ~/mnt -maxdepth 1' '' tilde
 run 2 'find ~ -name x' '' hlink
+run 2 'find . -name x' "$HREAL" hlink # payload cwd in resolved form: the realpath(HOME) member
 run 0 ''
 exit $fail

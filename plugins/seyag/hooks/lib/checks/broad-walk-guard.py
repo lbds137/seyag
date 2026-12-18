@@ -18,7 +18,8 @@ import tempfile
 import json_fields
 
 # The directory this machine watches as a network mount (rclone-style), or None
-# when none is configured: unset or empty disables mount watching. Read once,
+# when none is configured: unset or empty disables mount watching, and a
+# relative value is treated as unset. Read once,
 # here, not via resolve() at match time: the value gets the same literal
 # normalization the scan applies to command paths (expanduser + normpath, no
 # symlink resolution), so a knob spelled through a symlink matches a walk
@@ -27,9 +28,10 @@ import json_fields
 # mount would hang the hook in uninterruptible I/O. An envonly knob — read
 # from the environment only; the config loader has no registration for it.
 _MOUNT_VALUE = os.environ.get("SYG_BROAD_WALK_MOUNT_DIR", "")
+_MOUNT_EXPANDED = os.path.expanduser(_MOUNT_VALUE)
 MOUNT_DIR = (
-    None if _MOUNT_VALUE == ""
-    else os.path.normpath(os.path.expanduser(_MOUNT_VALUE))
+    None if _MOUNT_VALUE == "" or not os.path.isabs(_MOUNT_EXPANDED)
+    else os.path.normpath(_MOUNT_EXPANDED)
 )
 
 
@@ -96,7 +98,7 @@ def _run_scan(cmd, cwd):
         from shell_quotes import command_pipelines, strip_redirections, unwrap_runners
 
         HOME = os.path.normpath(os.path.expanduser("~"))
-        BROAD = {"/", "/home", HOME}
+        BROAD = {"/", "/home", HOME, os.path.realpath(HOME)}
         CWD = os.environ.get("CWD") or os.getcwd()
 
 
