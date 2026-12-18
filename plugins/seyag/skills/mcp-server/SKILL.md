@@ -17,9 +17,12 @@ only as compatibility notes and are never the current answer.
 
 **Spec norms** (spec 2026-07-28, server/tools):
 
-- A server advertises its tools capability as `{"tools": {"listChanged": true}}`.
-  The tool set MUST NOT vary per-connection (it MAY vary by authorization), and
-  list ordering SHOULD be deterministic.
+- A server that supports tools MUST declare the `tools` capability; whether it
+  sets `listChanged` is the server's choice — claim it only if the server emits
+  notifications when the tool list changes, so a server whose tool set never
+  changes at runtime should not claim it. One valid form:
+  `{"tools": {"listChanged": true}}`. The tool set MUST NOT vary per-connection
+  (it MAY vary by authorization), and list ordering SHOULD be deterministic.
 - Tool names are unique per server and SHOULD be 1–128 characters drawn from
   `[A-Za-z0-9_.-]`, case-sensitive. An optional `title` field carries the
   human-readable name.
@@ -27,17 +30,16 @@ only as compatibility notes and are never the current answer.
   metadata: clients MUST treat them as untrusted unless they come from a
   trusted server. The server-side duties are not negotiable: validate inputs,
   enforce access controls, rate-limit, and sanitize outputs.
-- **Stateful-handle pattern**: a creation tool returns an opaque handle, states
-  the handle's bounded lifetime in its description, and surfaces expiry as a
-  tool execution error (§ 3), not a protocol error.
-
 **Design guidance** (Anthropic, Writing tools for agents): choose a few
 high-impact tools over thin API-endpoint wrappers; namespace tool names with
 one consistent prefix; return high-signal fields with semantic names rather
 than raw IDs; consolidate chained workflows into a single tool; write
 descriptions like onboarding a new teammate, making implicit knowledge
 explicit; and make error messages actionable — include a correctly formatted
-example so the model can self-correct.
+example so the model can self-correct. For servers that need state across
+calls, the stateful-handle pattern applies: a creation tool returns an opaque
+handle, states the handle's bounded lifetime in its description, and surfaces
+expiry as a tool execution error (§ 3), not a protocol error.
 
 ## 2. Input and output schemas
 
@@ -111,8 +113,9 @@ POST only (spec 2026-07-28, basic/transports/streamable-http):
   request-scoped SSE stream; a notification-only POST gets `202 Accepted`.
 - **No sessions in this revision.** The GET stream, `Mcp-Session-Id`, DELETE,
   and `Last-Event-ID` resumability of older revisions are removed. A server
-  receiving older-revision traffic responds 405 to GET and DELETE and ignores
-  session headers.
+  speaking only this revision responds 405 to GET and DELETE and ignores
+  session headers; a dual-era server keeps the legacy GET stream and session
+  handling (§ 10).
 - **Required headers on every POST**: `MCP-Protocol-Version`, which MUST match
   the protocol version in the request `_meta` (mismatch → 400 with code
   `-32020`, `HeaderMismatch`); `Mcp-Method`, naming the RPC method; and
@@ -126,7 +129,7 @@ POST only (spec 2026-07-28, basic/transports/streamable-http):
 - **Security**: the server MUST validate `Origin` (invalid → 403), SHOULD bind
   to localhost only, and SHOULD implement authorization (§ 6). Behind a proxy,
   set `X-Accel-Buffering: no` so SSE is not buffered, and emit keep-alive SSE
-  comment lines on long-idle streams.
+  comment lines on long-idle streams (guidance, not a spec claim).
 
 Header construction differs by language — see the notes:
 [references/typescript.md](references/typescript.md),
@@ -204,13 +207,13 @@ is guidance, not a spec citation.
 - An unsupported version gets error code `-32022`,
   `UnsupportedProtocolVersionError`, whose `data.supported` lists the versions
   the server accepts; the client SHOULD retry with a mutually supported
-  version.
+  version (spec 2026-07-28, basic/versioning).
 - Servers MUST implement `server/discover`; clients MAY probe it first. The
   stdio dual-era probe: `server/discover` returning a modern result or `-32022`
   means a modern server; any other error or a timeout means fall back to the
   legacy `initialize` handshake — never key the fallback on one specific error
   code. Era is a server property: cache it per process (stdio) or per origin
-  (HTTP).
+  (HTTP) (spec 2026-07-28, basic/versioning).
 - **Legacy revisions (2025-11-25 and earlier) used the `initialize` handshake.**
   Treat legacy mechanics strictly as compatibility targets for talking to older
   peers; they are not the current protocol.
@@ -236,6 +239,10 @@ Guidance section. The only spec behaviors it pins are the era probe (spec 2026-0
 - Tests for the two error channels' distinct shapes (§ 3): a protocol error is
   a JSON-RPC error response; an execution error is a success response with
   `isError: true`.
+- Cancellation semantics per transport: on stdio, after
+  `notifications/cancelled` the server stops the work and sends no response
+  for that `requestId`; on streamable HTTP, a client disconnect cancels the
+  in-flight request (spec 2026-07-28, basic/patterns/cancellation).
 - Eval, beyond unit shape: realistic multi-step tasks with verifiable outcomes;
   track tool-call counts and tokens, not just accuracy (Anthropic, Writing
   tools for agents).
