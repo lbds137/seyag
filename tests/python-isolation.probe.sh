@@ -286,8 +286,11 @@ row "recursive-rm-guard.sh (python3 - 3<<<)" recursive-rm-guard.sh \
   '{"tool_name":"Bash","tool_input":{"command":"rm -rf build"}}'
 row "lossy-pipe-guard.sh (python3 3<<<)" lossy-pipe-guard.sh \
   '{"tool_name":"Bash","tool_input":{"command":"git push | tail"}}'
-row "grep-escaped-dollar-guard.sh (python3 -c)" grep-escaped-dollar-guard.sh \
-  '{"tool_name":"Bash","tool_input":{"command":"cat <<'"'"'E'"'"'\nhello\nE"}}'
+# grep-escaped-dollar-guard reaches its python only for text bearing a literal
+# escaped `\$` (the shim's cheap prefilter execs the check module on it): the
+# heredoc body carries one; a body without it exits before python spawns.
+row "grep-escaped-dollar-guard.sh (cli_runner python exec)" grep-escaped-dollar-guard.sh \
+  '{"tool_name":"Bash","tool_input":{"command":"cat <<'"'"'E'"'"'\necho \\$HOME\nE"}}'
 # live-checkout-guard reaches its python3 -c judge only for a git command with the
 # cwd inside a live root: a plant git repo named in SYG_LIVE_CHECKOUTS.
 LIVE="$TMP/live"

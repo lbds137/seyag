@@ -99,9 +99,14 @@
 # closing it needs real shell parsing, which this hook deliberately does not
 # do.
 #
-# Uses `grep -P` (PCRE) with exit statuses captured explicitly. Fail-open on
-# any internal error (grep -P unavailable, a bad pattern, empty input) — a
-# broken gate must not block real work.
+# The three checks run in lib/checks/grep-escaped-dollar-guard.py since the
+# TASK-438 event-bundle migration (the same check() runs there in bundle
+# mode): the shared heredoc-body strip (lib/shell_quotes, previously this
+# wrapper's only python spawn), the segment split, and the three `grep -P`
+# checks translated to python re under re.ASCII. Fail-open on every internal
+# error, as before — a broken gate must not block real work. The check
+# module's docstring carries the pattern-level commentary the old wrapper
+# held beside its regex definitions.
 #
 # Bypass when the double-quoted form is deliberate:
 #
@@ -132,171 +137,15 @@ if [[ "$GUARD_CMD" =~ $BYPASS_RE ]]; then
   exit 0
 fi
 
-# A heredoc BODY is inert DATA — bash executes no word of a quoted-delimiter
-# body however command-shaped it looks — so it comes off the WHOLE command
-# BEFORE the segment split below. Without this, the split's own newline
-# handling makes every body line its own segment, and a `cat <<'EOF' > f`
-# whose body merely QUOTES the failing form false-blocks a command that never
-# runs grep (probe case 26). Only the body goes; a real grep after the
-# terminator is still reached (probe case 27). The SHARED stripper is imported
-# rather than a local regex re-typed here, because it recognizes the bare
-# redirect form as well as the `$(cat <<'EOF' … EOF)` spelling — the same
-# reason lossy-pipe-guard.sh imports the same function.
-#
-# GUARD_CMD reaches python on fd 3 and is never interpolated into the script
-# text: interpolating command text into a script is the class of hazard this
-# hook exists to catch. Not the environment either: Linux caps one env string
-# at 128 KiB (MAX_ARG_STRLEN), and python would fail to exec.
-#
-# Bytecode: python3 -I ignores PYTHONPYCACHEPREFIX, so run.sh hands the per-user
-# cache prefix over as SYG_PY_CACHE_ARG (-Xpycache_prefix=...), and this import
-# writes nothing into hooks/lib; a direct manual run falls back to -B (cache
-# caveats: see run.sh).
-#
-# On ANY python failure — python3 absent, the import failing, a non-zero exit —
-# the RAW command text is kept. That is the conservative direction rather than
-# an allow: the strip only ever REMOVES text, so falling back to the unstripped
-# text can only make the scan see MORE, which preserves the pre-existing
-# blocking behaviour instead of opening a hole in it.
-# A cheap bash-native test gates the spawn: python costs more than every other
-# check in this hook combined, and the overwhelming majority of commands carry
-# no heredoc at all. lossy-pipe-guard.sh gates the SAME import the same way,
-# and states the precedent as do-cheap-checks-first.
-#
-# Behaviour-preserving in both directions, which is why the gate is a substring
-# test rather than anything cleverer. A command with no `<<` has no opener for
-# the shared pattern to find, so the strip would hand back the text unchanged.
-# The one shape that passes this test WITHOUT being a heredoc is a `<<<`
-# here-string: it still spawns python, and the shared opener pattern's `(?<!<)`
-# lookbehind then refuses to match it, so the strip is a no-op there too. The
-# cost of that shape is a wasted spawn, never a changed verdict.
-STRIPPED_CMD="$GUARD_CMD"
+# Cheap bash-native gate before the python spawn (the old `<<` gate over the
+# strip spawn, now gating the whole check): only a literal `\$` in the text
+# can match the eaten check — the other two checks alone never block — so a
+# command without the two-byte sequence has no verdict to change. The module
+# re-checks everything (bundle mode runs no wrapper).
 case "$GUARD_CMD" in
-  *'<<'*)
-    HOOK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-    STRIP_OUT=$(HOOK_LIB="$HOOK_LIB" python3 -I "${SYG_PY_CACHE_ARG:--B}" -c '
-import os
-import sys
-
-sys.path.insert(0, os.environ["HOOK_LIB"])
-from shell_quotes import strip_heredoc_bodies
-
-sys.stdout.write(strip_heredoc_bodies(os.fsdecode(open(3, "rb").read()).removesuffix("\n")))
-' 3<<<"$GUARD_CMD" 2>/dev/null)
-    STRIP_RC=$?
-    if [ "$STRIP_RC" -eq 0 ]; then
-      STRIPPED_CMD="$STRIP_OUT"
-    fi
-    ;;
+  *'\$'*) ;;
+  *) exit 0 ;;
 esac
 
-# Split into command segments on `&&`, `||`, `;`, `|`, a single `&`, and
-# newlines, so a grep in a later pipeline stage is scanned as its own command —
-# probe case 10 pins that, and goes red when the split is removed. The split is
-# also what stops a backslash-dollar in a NON-grep segment from borrowing an
-# earlier segment's grep; probe case 15 exercises that shape but does not
-# ISOLATE the split, because its own `-F` flag blocks it independently — that
-# half is unpinned.
-#
-# The alternation lists `&&` before the single `&` so a chained pair splits
-# once; case 15 keeps the `&&` form exercised, and splitting it twice would
-# only add an empty fragment, which the loop below skips. A `&` that is part
-# of a REDIRECTION (`2>&1`, `>&2`, `&>`) splits too. That is harmless rather
-# than correct-by-construction: the grep-bearing segment keeps its whole
-# pattern, and the stray fragment (`1`, `2`) starts with no grep word, so
-# check (a) drops it (probe case 31). Case 28 is the shape the single `&`
-# exists for, and case 32 is its negative — the split only exposes a grep that
-# is actually there.
-#
-# Newlines in the input already act as splits because `grep -P` is
-# line-oriented.
-SEGMENTED_TEXT=$(sed -E 's/(\&\&|\|\||;|\||\&)/\n/g' <<<"$STRIPPED_CMD" 2>/dev/null)
-SPLIT_RC=$?
-if [ "$SPLIT_RC" -ne 0 ]; then
-  exit 0
-fi
-
-# (a) grep-family at command position, past any leading NAME=value assignments.
-#     The git alternative allows git's own global options between `git` and
-#     `grep` — `git -C services grep …`, `git --no-pager grep …`,
-#     `git -c k=v grep …`. Each intervening token must be option-shaped (a
-#     leading `-`) with at most one non-dash value after it, so a plain
-#     subcommand word does not qualify (probe cases 22, 23, 24).
-#     The optional `[({\x60]?` steps over ONE opening group character, so a grep
-#     that opens a subshell or a brace group is still at command position for
-#     this check — `(grep …)` and `{ grep …; }` (probe cases 29, 30) — and
-#     over ONE bare backtick: an assignment whose value is a span holding a
-#     heredoc (`x=… <<EOF … EOF … grep -rn "\$x" src`) leaves the CLOSING
-#     backtick at the head of the line the body-stripper's emptying produced,
-#     while bash runs the grep at command position right after the assignment
-#     (probe case 34). `\x60` follows the \x27/\x22 convention so the class
-#     survives a single-quoted bash assignment untouched.
-CMDPOS_RE='^\s*[({\x60]?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:grep|egrep|rg|git(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+grep)\b'
-
-# (b) a fixed-strings flag anywhere on the segment; combined short flags such
-#     as `-rnF` count. The prefix is the same quoted-run walk check (c) uses,
-#     so a flag counts only where it sits OUTSIDE every quoted run: without
-#     that scoping, a double-quoted PATTERN containing ` -F ` reads as a flag
-#     and the segment is skipped before the eaten check ever runs (probe case
-#     20). A real flag written AFTER the pattern is still reached, because the
-#     walk consumes the pattern's quoted run whole (probe case 21). The
-#     `(?<![^\s])` states the old `(^|\s)` as a zero-width assertion: the flag
-#     is preceded by whitespace or by the start of the segment.
-FIXED_RE='^(?:[^\x27\x22]|\x27[^\x27]*\x27|\x22(?:[^\x22\\]|\\.)*\x22)*?(?<![^\s])(?:-[A-Za-z]*F[A-Za-z]*(?=\s|$)|--fixed-strings(?=\s|=|$))'
-
-# (c) the failing shape. Quote characters are written as \x27 (') and \x22 (")
-#     so the whole pattern survives a single-quoted bash assignment untouched —
-#     the alternative is escaping quotes and backslashes in a double-quoted
-#     string, which is the very hazard this hook exists to catch.
-#     Reading it left to right: from the start of the segment, consume
-#     non-quote characters and complete single-quoted runs (lazily), open a
-#     double quote, consume non-quote characters with escaped pairs eaten as
-#     pairs, then require a backslash NOT preceded by a backslash, a dollar,
-#     and an identifier character.
-EATEN_RE='^(?:[^\x27\x22]|\x27[^\x27]*\x27|\x22(?:[^\x22\\]|\\.)*\x22)*?\x22(?:[^\x22\\]|\\.)*?(?<!\\)\\\$[A-Za-z_{]'
-
-# grep exit codes: 0 = match, 1 = no match, 2 = error (bad pattern, no PCRE
-# support). Only a clean (a) match + (b) non-match + (c) match blocks; a grep
-# error on any check falls through to allow.
-BLOCKING_SEGMENT=""
-while IFS= read -r SEGMENT; do
-  [ -z "$SEGMENT" ] && continue
-
-  grep -Pq "$CMDPOS_RE" <<<"$SEGMENT" 2>/dev/null
-  CMDPOS_RC=$?
-  [ "$CMDPOS_RC" -ne 0 ] && continue
-
-  grep -Pq "$FIXED_RE" <<<"$SEGMENT" 2>/dev/null
-  FIXED_RC=$?
-  # 0 = a fixed-strings flag is present (allow); 2 = grep error (fail open).
-  [ "$FIXED_RC" -ne 1 ] && continue
-
-  grep -Pq "$EATEN_RE" <<<"$SEGMENT" 2>/dev/null
-  EATEN_RC=$?
-  [ "$EATEN_RC" -ne 0 ] && continue
-
-  BLOCKING_SEGMENT="$SEGMENT"
-  break
-done <<<"$SEGMENTED_TEXT"
-
-[ -z "$BLOCKING_SEGMENT" ] && exit 0
-
-cat >&2 <<'EOF'
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-GREP ESCAPED-DOLLAR GUARD — the shell eats the backslash before grep sees it
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Inside double quotes the shell reduces `\$` to a bare `$`, so grep never
-receives the backslash you typed. An engine that anchors a mid-pattern `$`
-then matches nothing and exits 1 — and that empty result reads as a genuine
-absence rather than as a broken pattern.
-
-Single-quote the pattern, or search for it literally:
-
-  grep -rn '\$extends' <path>
-  grep -rnF '$extends' <path>
-
-Deliberate double-quoted use: prefix the command with
-SYG_ALLOW_GREP_DOLLAR=1 to pass this gate.
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-EOF
-exit 2
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/grep-escaped-dollar-guard <<<"$INPUT"

@@ -305,8 +305,14 @@ def check(payload_text):
     first_nl = verdict.find("\n")
     header = verdict[len("code:"):] if first_nl == -1 else verdict[len("code:"):first_nl]
     body = "" if first_nl == -1 else verdict[first_nl + 1:]
-    header = header.strip("\t")  # bash IFS read stripped edge tabs; parity insurance
-    skey, _, ident = header.partition("\t")
+    # bash IFS read parity (#785 low): `read -r` strips leading/trailing IFS
+    # whitespace from the whole line BEFORE field-splitting, so edge tabs go
+    # first; then a tab RUN is one separator — the old `read -r skey ident`
+    # collapsed interior runs, so split on runs, not the first single tab.
+    header = header.strip("\t")
+    parts = re.split(r"\t+", header, 1)
+    skey = parts[0]
+    ident = parts[1] if len(parts) > 1 else ""
     if not skey or not ident:
         return allow
 
@@ -339,8 +345,12 @@ def check(payload_text):
         "Not inside the ask:",
     ]
     for row in body.split("\n"):
-        row = row.strip("\t")  # bash IFS read stripped edge tabs; parity insurance
-        kind, _, key = row.partition("\t")
+        # bash IFS read parity (#785 low): edge tabs first, then a tab RUN is
+        # one separator — see the header split above.
+        row = row.strip("\t")
+        parts = re.split(r"\t+", row, 1)
+        kind = parts[0]
+        key = parts[1] if len(parts) > 1 else ""
         if kind == "C":
             if os.environ.get("SYG_HARNESS_SHELL_ESCAPE") == "0":
                 lines.append("  " + key)

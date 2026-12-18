@@ -7,8 +7,9 @@
 # quoted prose. A heredoc body fed to a shell on stdin (`cat <<EOF | bash`)
 # counts as code, because the body is that shell's script.
 #
-# The verdict is bin/long-job-chain-check's, which also runs standalone
-# (plain mode exits 3) and behind bin/long-job's own parent-command check;
+# The verdict is hooks/lib/long_job_chain.py's, which bin/long-job-chain-check
+# imports for its standalone CLI (plain mode exits 3) and its --hook mode,
+# and which bin/long-job's own parent-command check also runs;
 # the refusal text names the fix (put the chain inside the job). Component:
 # long-job-chain — on by default in the `full` and `guards` profiles
 # (hooks/components.tsv); a project turns it off with SYG_DISABLE=long-job-chain
@@ -45,14 +46,21 @@ case "$bare" in
     ;;
 esac
 
+# The verdict lives in lib/checks/long-job-chain-guard.py, behind the shared
+# cli_runner (TASK-438 cohort 3): bin/long-job-chain-check, this wrapper and
+# event bundles all run the same core now. The header comment above describes
+# the mechanism, which is unchanged.
+#
 # Bytecode: python3 -I ignores PYTHONPYCACHEPREFIX, so run.sh hands the per-user
 # cache prefix over as SYG_PY_CACHE_ARG (-Xpycache_prefix=...); a direct run
-# falls back to -B (cache caveats: see run.sh). -I also drops the script dir
-# from sys.path, so the checker inserts its lib paths explicitly. The captured
-# INPUT is re-fed on stdin (the read above consumed the payload); the herestring
-# appends one newline, which the JSON parser ignores.
-# Not exec'd: python's own rc 2 (missing script, bad cache arg) must not block.
-err=$(python3 -I "${SYG_PY_CACHE_ARG:--B}" "$(dirname "${BASH_SOURCE[0]}")/../bin/long-job-chain-check" --hook <<<"$INPUT" 2>&1 >/dev/null)
+# falls back to -B (cache caveats: see run.sh). The captured INPUT is re-fed on
+# stdin (the read above consumed the payload); the herestring appends one
+# newline, which the JSON parser ignores.
+# Not exec'd: python's own rc 2 (missing script, bad cache arg) must not block,
+# and the check module's rc 2 carries `refusing:` only on a real refusal, so
+# the capture-and-map tail keeps the old fail-open shape.
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+err=$(python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/long-job-chain-guard <<<"$INPUT" 2>&1 >/dev/null)
 rc=$?
 if [ "$rc" = 2 ] && [[ $err == *"refusing:"* ]]; then
   printf '%s\n' "$err" >&2

@@ -102,6 +102,12 @@
 #   Malformed JSON, missing jq/python3/git, or any internal error -> exit 0
 #   with nothing on stdout.
 #
+# TASK-438 cohort 3: everything after the fast path below — live-root
+# discovery, the judge import, the edit-path walk and the banner — moved to
+# lib/checks/live-checkout-guard.py, behind the shared cli_runner. One module
+# serves both events.json rows (Bash and Edit|Write|MultiEdit|NotebookEdit);
+# the wrapper keeps the env bypass, the one jq fork and the cheap prefilters.
+#
 # Fixture check: run hooks/live-checkout-guard.probe.sh after ANY edit.
 
 set -uo pipefail
@@ -120,17 +126,19 @@ command -v git >/dev/null 2>&1 || { syg_drain_stdin; exit 0; }
 INPUT=$(cat 2>/dev/null) || exit 0
 [ -n "$INPUT" ] || exit 0
 
-TOOL_NAME='' CMD='' FILE_PATH='' CWD=''
+TOOL_NAME='' CMD='' FILE_PATH=''
 # One jq fork reads every field the guard uses, as @sh assignments it evals.
 # Parity with the old $(jq -r ...) reads, which bash $() applied to each field:
 # NUL bytes are dropped and every trailing newline is stripped (both in s).
 # Missing or null -> empty; a non-string scalar or an object -> its JSON text
 # (tostring). FILE_PATH is notebook_path for NotebookEdit, else file_path.
+# The payload's cwd is NOT read here: the check module re-extracts it from
+# INPUT (lib/checks/live-checkout-guard.py), so no env CWD is consumed.
 PAYLOAD_FIELDS=$(jq -r '
   def s: if . == null then "" elif type == "string" then . else tostring end
     | split(([0]|implode)) | join("")
     | ([10]|implode) as $nl | until((endswith($nl)|not); .[:-1]);
-  "TOOL_NAME=\(.tool_name | s | @sh) CMD=\(.tool_input.command | s | @sh) FILE_PATH=\(if .tool_name == "NotebookEdit" then (.tool_input.notebook_path | s) else (.tool_input.file_path | s) end | @sh) CWD=\(.cwd | s | @sh)"
+  "TOOL_NAME=\(.tool_name | s | @sh) CMD=\(.tool_input.command | s | @sh) FILE_PATH=\(if .tool_name == "NotebookEdit" then (.tool_input.notebook_path | s) else (.tool_input.file_path | s) end | @sh)"
 ' <<<"$INPUT" 2>/dev/null) || exit 0
 eval "$PAYLOAD_FIELDS" || exit 0
 case "$TOOL_NAME" in
@@ -149,157 +157,11 @@ else
   [ -n "$FILE_PATH" ] || exit 0
 fi
 
-HOOKS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-HOOK_LIB="$HOOKS_DIR/lib"
-PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$HOOKS_DIR/.." && pwd)}"
-
-LIVE_ROOTS=""
-add_live_root() {
-  local cand="$1" need_marketplace="${2:-0}" info top gd cd gd_real cd_real top_real
-  local -a parts real
-  [ -n "$cand" ] && [ -d "$cand" ] || return 0
-  info=$(git -C "$cand" rev-parse --show-toplevel --git-dir --git-common-dir 2>/dev/null) || return 0
-  IFS=$'\n' read -r -d '' -a parts <<<"$info" || true
-  top=${parts[0]-}
-  gd=${parts[1]-}
-  cd=${parts[2]-}
-  [ -n "$top" ] && [ -n "$gd" ] && [ -n "$cd" ] || return 0
-  case "$gd" in /*) ;; *) gd="$cand/$gd" ;; esac
-  case "$cd" in /*) ;; *) cd="$cand/$cd" ;; esac
-  # One realpath fork for all three. A failure on gd or cd (as before) or on top
-  # (new: it used to fall back to the unresolved top) leaves fewer than three
-  # lines, and the root is skipped.
-  IFS=$'\n' read -r -d '' -a real < <(realpath -- "$gd" "$cd" "$top" 2>/dev/null) || true
-  [ "${#real[@]}" -eq 3 ] || return 0
-  gd_real=${real[0]}
-  cd_real=${real[1]}
-  top_real=${real[2]}
-  # Only the MAIN working tree of a live repo is live; linked worktrees are not.
-  [ -n "$gd_real" ] && [ "$gd_real" = "$cd_real" ] || return 0
-  if [ "$need_marketplace" = "1" ] && [ ! -f "$top_real/.claude-plugin/marketplace.json" ]; then
-    return 0
-  fi
-  case $'\n'"$LIVE_ROOTS"$'\n' in
-    *$'\n'"$top_real"$'\n'*) ;;
-    *) LIVE_ROOTS="${LIVE_ROOTS:+$LIVE_ROOTS$'\n'}$top_real" ;;
-  esac
-}
-
-if [ "${SYG_LIVE_CHECKOUT_AUTO:-1}" != "0" ]; then
-  add_live_root "$PLUGIN_ROOT" 1
-fi
-if [ -n "${SYG_LIVE_CHECKOUTS:-}" ]; then
-  IFS=':' read -r -a _syg_extra_roots <<<"$SYG_LIVE_CHECKOUTS"
-  for _syg_cand in "${_syg_extra_roots[@]}"; do
-    case "$_syg_cand" in
-      /*) add_live_root "$_syg_cand" ;;
-    esac
-  done
-fi
-
-[ -n "$LIVE_ROOTS" ] || exit 0
-
-default_branch_of() {
-  local root="$1" ref
-  ref=$(git -C "$root" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo "")
-  case "$ref" in
-    origin/?*) printf '%s' "${ref#origin/}" ;;
-    *) printf 'main' ;;
-  esac
-}
-
-emit_block() {
-  local root="$1" def_branch="$2" reason="$3" re br
-  re=${SYG_WORKTREE_BRANCH_RE:-}
-  [ -n "$re" ] || re='^worktree-agent-'
-  if [[ worktree-agent-x =~ $re ]] 2>/dev/null; then
-    br='worktree-agent-<name>'
-  else
-    br="<branch matching $re>"
-  fi
-  cat >&2 <<EOF
-LIVE-CHECKOUT GUARD — blocked: $reason
-Live root: $root (default branch: $def_branch)
-Why: this checkout's files are the code every session loads; switching branches, stashing, committing, or leaving tracked edits in it makes that state live in every session on the machine.
-Fix: do the work in a linked worktree (git fetch origin && git worktree add -b $br $root/.claude/worktrees/<name> origin/$def_branch) and commit/push from there; for Edit/Write, edit the same path inside that worktree.
-Bypass (only for an action the owner approved): SYG_ALLOW_LIVE_CHECKOUT=1
-EOF
-  exit 2
-}
-
-if [ "$TOOL_NAME" != "Bash" ]; then
-  case "$FILE_PATH" in
-    /*) RESOLVED="$FILE_PATH" ;;
-    *)
-      [ -n "$CWD" ] || exit 0
-      RESOLVED="${CWD%/}/$FILE_PATH"
-      ;;
-  esac
-  RESOLVED=$(realpath -m -- "$RESOLVED" 2>/dev/null) || exit 0
-  while IFS= read -r root; do
-    [ -n "$root" ] || continue
-    case "$RESOLVED" in
-      "$root"/.git | "$root"/.git/*)
-        REL="${RESOLVED#"$root"/}"
-        emit_block "$root" "$(default_branch_of "$root")" "$TOOL_NAME of $REL in live checkout"
-        ;;
-      "$root"/*)
-        walk_dir=$(dirname "$RESOLVED")
-        while [ ! -d "$walk_dir" ] && [ "$walk_dir" != "$root" ] && [ "$walk_dir" != "/" ]; do
-          walk_dir=$(dirname "$walk_dir")
-        done
-        wt_info=$(git -C "$walk_dir" rev-parse --show-toplevel --git-dir --git-common-dir 2>/dev/null) || continue
-        wt_top='' wt_gd='' wt_cd=''
-        { IFS= read -r wt_top; IFS= read -r wt_gd; IFS= read -r wt_cd; } <<<"$wt_info"
-        case "$wt_gd" in /*) ;; *) wt_gd="$walk_dir/$wt_gd" ;; esac
-        case "$wt_cd" in /*) ;; *) wt_cd="$walk_dir/$wt_cd" ;; esac
-        # One realpath fork for all three. Any failure (top included, which used
-        # to fall back to the unresolved top) drops that argument's line, so the
-        # third stays empty: allow.
-        # A newline inside one of the three paths would shift this line-for-line mapping; the
-        # shifted top then misses the $root match below and allows, like the empty read a
-        # failed resolution leaves.
-        wt_gd_real='' wt_cd_real='' wt_top_real=''
-        { IFS= read -r wt_gd_real; IFS= read -r wt_cd_real; IFS= read -r wt_top_real; } < <(realpath -- "$wt_gd" "$wt_cd" "$wt_top" 2>/dev/null)
-        [ -n "$wt_gd_real" ] && [ -n "$wt_cd_real" ] && [ -n "$wt_top_real" ] || continue
-        if [ "$wt_top_real" != "$root" ] || [ -z "$wt_gd_real" ] || [ "$wt_gd_real" != "$wt_cd_real" ]; then
-          continue
-        fi
-        git -C "$root" check-ignore -q -- "$RESOLVED" 2>/dev/null
-        ci_rc=$?
-        if [ "$ci_rc" -ne 1 ]; then
-          continue
-        fi
-        ignored_parent=0
-        p_dir=$(dirname "$RESOLVED")
-        while [ ! -e "$p_dir" ] && [ "$p_dir" != "$root" ] && [ "$p_dir" != "/" ]; do
-          git -C "$root" check-ignore -q -- "$p_dir/" 2>/dev/null
-          ci_rc=$?
-          if [ "$ci_rc" -ne 1 ]; then
-            ignored_parent=1
-            break
-          fi
-          p_dir=$(dirname "$p_dir")
-        done
-        [ "$ignored_parent" -eq 1 ] && continue
-        REL="${RESOLVED#"$root"/}"
-        emit_block "$root" "$(default_branch_of "$root")" "$TOOL_NAME of $REL in live checkout"
-        ;;
-    esac
-  done <<<"$LIVE_ROOTS"
-  exit 0
-fi
-
-# The judge is hooks/lib/live_checkout.py, imported so CPython caches its
-# bytecode. python3 -I keeps the cwd off sys.path on every Python version and
-# ignores PYTHON* env vars, so run.sh's cache prefix arrives as SYG_PY_CACHE_ARG
-# (-B when unset). The lib dir goes first. Any failure -> exit 0 (fail open).
-RESULT=$(CWD="$CWD" LIVE_ROOTS="$LIVE_ROOTS" python3 -I "${SYG_PY_CACHE_ARG:--B}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import live_checkout' "$HOOK_LIB" 3<<<"$CMD" 2>/dev/null) || exit 0
-
-[ -n "$RESULT" ] || exit 0
-
-BLOCK_ROOT='' BLOCK_DEF='' BLOCK_REASON=''
-{ IFS= read -r BLOCK_ROOT; IFS= read -r BLOCK_DEF; IFS= read -r BLOCK_REASON; } <<<"$RESULT"
-[ -n "$BLOCK_ROOT" ] && [ -n "$BLOCK_REASON" ] || exit 0
-
-emit_block "$BLOCK_ROOT" "${BLOCK_DEF:-main}" "$BLOCK_REASON"
+# The rest is the check module's (see the TASK-438 note above the fixture
+# check). python3 -I ignores PYTHONPYCACHEPREFIX, so run.sh hands the per-user
+# cache prefix over as SYG_PY_CACHE_ARG (-Xpycache_prefix=...); a direct run
+# falls back to -B. The captured INPUT is re-fed on stdin (the read above
+# consumed the payload); the herestring appends one newline, which the JSON
+# parser ignores.
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/live-checkout-guard <<<"$INPUT"

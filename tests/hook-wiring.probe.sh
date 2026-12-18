@@ -269,6 +269,50 @@ else
   while IFS= read -r l; do bad "$l"; done <<<"$out"
 fi
 
+# Single-hook runner:python branch (TASK-438): run.sh's single-hook dispatch
+# execs the check module through cli_runner when events.json tags the hook
+# runner=python (and python3 and lib/checks/<name>.py exist), and runs the
+# wrapper when it does not. Observed the way the dispatch check observes
+# hooks: a stub tree whose wrapper marker names the path that ran.
+sh=$(mktemp -d "$TMP/single-hook.XXXXXX")
+mkdir -p "$sh/hooks/lib/checks" "$sh/proj"
+cp "$REPO/plugins/seyag/hooks/run.sh" "$sh/hooks/"
+cp "$REPO/plugins/seyag/hooks/lib/cli_runner.py" "$sh/hooks/lib/" 2>/dev/null
+cp "$REPO/plugins/seyag/hooks/lib/components.sh" "$sh/hooks/lib/" 2>/dev/null
+cp "$REPO/plugins/seyag/hooks/components.tsv" "$sh/hooks/" 2>/dev/null
+printf '#!/bin/bash\necho wrapper:ask-pretext-reminder >&2\nexit 2\n' > "$sh/hooks/ask-pretext-reminder.sh"
+printf 'def check(payload_text):\n    return (0, "module:ask-pretext-reminder", "")\n' \
+  > "$sh/hooks/lib/checks/ask-pretext-reminder.py"
+SH_ENV=(env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u SYG_PY_RUNNER -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS CLAUDE_PROJECT_DIR="$sh/proj")
+jq -n '{hooks: {"PostToolUse": [{matcher: "AskUserQuestion", hooks: [{type: "command", command: "bash \"hooks/run.sh\" ask-pretext-reminder", runner: "python"}]}]}}' \
+  > "$sh/hooks/events.json"
+got=$(printf '{}' | "${SH_ENV[@]}" bash "$sh/hooks/run.sh" ask-pretext-reminder 2>"$sh/err")
+if [ "$got" = "module:ask-pretext-reminder" ]; then
+  ok "single-hook runner:python flag execs the check module (cli_runner)"
+else
+  bad "single-hook runner:python flag did not exec the module (out: $got, err: $(cat "$sh/err"))"
+fi
+jq -n '{hooks: {"PostToolUse": [{matcher: "AskUserQuestion", hooks: [{type: "command", command: "bash \"hooks/run.sh\" ask-pretext-reminder"}]}]}}' \
+  > "$sh/hooks/events.json"
+rc=0
+printf '{}' | "${SH_ENV[@]}" bash "$sh/hooks/run.sh" ask-pretext-reminder >"$sh/out" 2>"$sh/err" || rc=$?
+if [ "$rc" != 0 ] && [ -z "$(cat "$sh/out")" ] && grep -q 'wrapper:ask-pretext-reminder' "$sh/err"; then
+  ok "single-hook without the runner flag runs the wrapper"
+else
+  bad "single-hook without the flag did not run the wrapper (rc=$rc, out: $(cat "$sh/out"), err: $(cat "$sh/err"))"
+fi
+# SYG_PY_RUNNER=0 opts the whole branch out (spelled like SYG_EVENT_BUNDLE):
+# flag, python3 and module all present, yet the wrapper runs.
+jq -n '{hooks: {"PostToolUse": [{matcher: "AskUserQuestion", hooks: [{type: "command", command: "bash \"hooks/run.sh\" ask-pretext-reminder", runner: "python"}]}]}}' \
+  > "$sh/hooks/events.json"
+rc=0
+printf '{}' | "${SH_ENV[@]}" SYG_PY_RUNNER=0 bash "$sh/hooks/run.sh" ask-pretext-reminder >"$sh/out" 2>"$sh/err" || rc=$?
+if [ "$rc" != 0 ] && [ -z "$(cat "$sh/out")" ] && grep -q 'wrapper:ask-pretext-reminder' "$sh/err"; then
+  ok "single-hook SYG_PY_RUNNER=0 runs the wrapper despite the flag"
+else
+  bad "single-hook SYG_PY_RUNNER=0 did not run the wrapper (rc=$rc, out: $(cat "$sh/out"), err: $(cat "$sh/err"))"
+fi
+
 # Staleness check for probe-hook exemptions: an EXEMPT entry of kind probe-hook
 # must still name a probe file that exists, backed by a hook whose name prefixes
 # the probe's — else the exemption excuses a probe that is gone or renamed.
