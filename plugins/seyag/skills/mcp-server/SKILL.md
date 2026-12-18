@@ -1,6 +1,6 @@
 ---
 name: mcp-server
-description: 'Development standard for MCP servers: tool design, schemas, the two error channels, stdio and streamable HTTP transports, auth for hosted servers, logging, timeouts and cancellation, pagination, versioning, and testing — grounded in MCP spec revision 2026-07-28. Use when building, reviewing or auditing an MCP server in any language, when answering protocol-conformance questions, or before releasing an MCP server.'
+description: 'Development standard for MCP servers, grounded in spec revision 2026-07-28 (per-claim citations): tool design, schemas, the two error channels, stdio and streamable HTTP transports, hosted-server auth, logging, timeouts, pagination, versioning, testing. Use when building, reviewing or auditing an MCP server.'
 ---
 
 A language-neutral development standard for MCP servers, grounded in the Model
