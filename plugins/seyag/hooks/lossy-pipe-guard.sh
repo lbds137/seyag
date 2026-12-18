@@ -385,4 +385,8 @@ esac
 # the way the old fork re-read them per spawn.
 
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Fail open like the other migrated wrappers (pr-monitor-reminder.sh,
+# upstream-submission-guard.sh): no python3 on PATH exits 0 with the empty
+# allow verdict the old inline heredoc produced, instead of the exec's 127.
+command -v python3 >/dev/null 2>&1 || exit 0
 exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/lossy-pipe-guard <<<"$INPUT"
