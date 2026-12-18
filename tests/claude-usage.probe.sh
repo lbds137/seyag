@@ -1178,6 +1178,63 @@ run >/dev/null
     && ok "log: two fetches with identical percentages but resets_at 5h apart log two lines" \
     || bad "log identical pct with 5h reset: want 2 lines, got $(wc -l < "$log") ($(cat "$log"))"
 
+# --- retention: CLAUDE_USAGE_READINGS_RETENTION_DAYS caps the log (default 35 days), never below the last 200 lines ---
+# Ret_line fixtures mimic the writer's line shape (epoch first, the regex-readable key).
+ret_bad() { # ret_bad <label>: shared failure detail for the three retention rows
+    bad "$1: $(wc -l < "$log" 2>/dev/null) lines, head_pct=[$(head -1 "$log" 2>/dev/null | jq -r '.five_hour_pct // "unparsable"' 2>/dev/null)] tail_pct=[$(tail -1 "$log" 2>/dev/null | jq -r '.five_hour_pct // "unparsable"' 2>/dev/null)]"
+}
+# A 2-day-old line among recent ones — one exactly on the 1-day boundary (the age filter keeps
+# epoch >= cutoff, so the boundary line survives) and enough of them (204) that the 200-line
+# floor is not what keeps them — then a new reading under CLAUDE_USAGE_READINGS_RETENTION_DAYS=1.
+rm -f "$log" "$log.last"
+now=$(date +%s)
+{
+    printf '{"epoch":%s,"five_hour_pct":1,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 172800))"
+    printf '{"epoch":%s,"five_hour_pct":2,"weekly_pct":2,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 86400))"
+    for i in $(seq 3 205); do
+        printf '{"epoch":%s,"five_hour_pct":%s,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3600 + i))" "$i"
+    done
+} > "$log"
+fixture 30 30 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
+CLAUDE_USAGE_READINGS_RETENTION_DAYS=1 run >/dev/null
+[ "$(wc -l < "$log")" = 205 ] && ! grep -q "\"epoch\":$((now - 172800))," "$log" \
+    && [ "$(head -1 "$log" | jq -r '.five_hour_pct')" = 2 ] \
+    && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 30 ] \
+    && ok "retention prune drops lines older than the window" \
+    || ret_bad "retention prune"
+# The clock-jump floor: 250 lines all older than the window keep exactly the last 200 lines
+# (fixture lines 52..250 plus the run's own appended reading).
+rm -f "$log" "$log.last"
+now=$(date +%s)
+: > "$log"
+for i in $(seq 1 250); do
+    printf '{"epoch":%s,"five_hour_pct":%s,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 172800 + i))" "$i" >> "$log"
+done
+fixture 31 31 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
+CLAUDE_USAGE_READINGS_RETENTION_DAYS=1 run >/dev/null
+[ "$(wc -l < "$log")" = 200 ] && [ "$(head -1 "$log" | jq -r '.five_hour_pct')" = 52 ] \
+    && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 31 ] \
+    && ok "retention floor keeps the last 200 lines" \
+    || ret_bad "retention floor"
+# A non-integer value falls back to the 35-day default: a 36-day-old line (36 > 35) is dropped
+# when CLAUDE_USAGE_READINGS_RETENTION_DAYS=abc. The log carries 204 recent lines around it so
+# the 200-line floor cannot mask the prune.
+rm -f "$log" "$log.last"
+now=$(date +%s)
+{
+    printf '{"epoch":%s,"five_hour_pct":1,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3110400))"
+    for i in $(seq 2 205); do
+        printf '{"epoch":%s,"five_hour_pct":%s,"weekly_pct":1,"weekly_resets_at":0,"ts":"fixture"}\n' "$((now - 3600 + i))" "$i"
+    done
+} > "$log"
+fixture 40 40 0; touch -d "@$now" "$tmp/claude-statusline/usage.json"
+CLAUDE_USAGE_READINGS_RETENTION_DAYS=abc run >/dev/null
+[ "$(wc -l < "$log")" = 205 ] && ! grep -q "\"epoch\":$((now - 3110400))," "$log" \
+    && [ "$(head -1 "$log" | jq -r '.five_hour_pct')" = 2 ] \
+    && [ "$(tail -1 "$log" | jq -r '.five_hour_pct')" = 40 ] \
+    && ok "invalid retention falls back to 35 days" \
+    || ret_bad "retention fallback"
+
 # --- Cross-reader parity: the plain line's ` · extra …` suffix and the statusline's
 # `extra:` segment read the same shared cache, so each shape must classify the same
 # way (off / shown / hidden) in both tools. Five shapes cover the gate-parity matrix;
