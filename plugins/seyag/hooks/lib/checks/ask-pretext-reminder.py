@@ -1,7 +1,7 @@
-"""ask-pretext-reminder check module (TASK-438 part B).
+"""ask-pretext-reminder check module.
 
-Ported byte-for-byte from the inline python in hooks/ask-pretext-reminder.sh:
-find the payload's tool_use_id in the transcript tail (4 MB, over-4MB first
+The python half of hooks/ask-pretext-reminder.sh (TASK-438): find the
+payload's tool_use_id in the transcript tail (4 MB, over-4MB first
 line dropped), collect same-message pre-ask text of the assistant record that
 carries the tool_use (record texts before the tool_use block, plus earlier
 records sharing its message.id), and fire the advisory reminder when the text
@@ -22,6 +22,7 @@ import os
 import re
 import sys
 
+import json_fields
 from ask_detect import commands_in, fenced_blocks  # noqa: E402  (hooks/lib)
 
 
@@ -116,6 +117,11 @@ def _remind(payload):
             if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
                 texts.append(b["text"])
     texts.extend(same_rec_texts)
+
+    # A lone surrogate escape in a transcript line survives json.loads and
+    # would raise UnicodeEncodeError at the stdout write, silently dropping
+    # the reminder; the wrapper's jq --arg replaced it with U+FFFD instead.
+    texts = [json_fields.normalize_surrogates(t) for t in texts]
 
     n_chars = sum(len(t) for t in texts)
     if n_chars == 0:

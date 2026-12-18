@@ -18,7 +18,12 @@ emulated atomically as a unique-named lookahead capture plus backreference
 (`(?=(?P<aN>SUB))(?P=aN)`). The names are generated per textual site because
 python re breaks a backreference whose group number is redefined in another
 alternation branch (empirically: the branch's own capture does not satisfy a
-backref whose number a sibling branch also defines). Fail-open like the old
+backref whose number a sibling branch also defines). The interpreter-marker
+regex keeps the old grep's per-line, C-locale semantics: INTERP_RE compiles
+with re.ASCII (so \\s and \\w match ASCII only — a Unicode space such as NBSP
+or U+0085 does not join tokens) and is searched one line at a time, so a
+marker at the end of one line never pairs with a -c / -e marker on the next.
+Fail-open like the old
 wrapper: bad JSON, a non-object tool_input, any internal error -> (0, "", "").
 """
 
@@ -89,7 +94,8 @@ def _build_interp_re():
     return re.compile(
         _py_opts(names) + ws1 + r"(?:-[bBdEiIOPqRsSuvx]*c\b|-(?:\s|$))"
         + "|" + _py_opts(names) + ws2 + "(?:-" + ws2b + r")?<<"
-        + "|" + _node_opts(names) + ws3 + r"(?:-pe|-e|--eval|-p|--print)\b"
+        + "|" + _node_opts(names) + ws3 + r"(?:-pe|-e|--eval|-p|--print)\b",
+        re.ASCII,
     )
 
 
@@ -105,9 +111,11 @@ WRITE_RE = re.compile(
     r"|write_text\(|write_bytes\(|writeFileSync\(|appendFileSync\(")
 
 # Interpreter names and script extensions for the written-then-run halves
-# (word-boundary name match, never part of a longer word).
-SCRIPT_NAME_RE = re.compile(r"(?<![\w.])(python3(?:\.\d+t?)?|python|node|perl)(?![\w.])")
-SCRIPT_EXT_RE = re.compile(r"\.(py|mjs|js|cjs|pl)\b")
+# (word-boundary name match, never part of a longer word). re.ASCII: the
+# old grep ran per line under LC_ALL=C, so a non-ASCII byte is never a word
+# character or a boundary here either.
+SCRIPT_NAME_RE = re.compile(r"(?<![\w.])(python3(?:\.\d+t?)?|python|node|perl)(?![\w.])", re.ASCII)
+SCRIPT_EXT_RE = re.compile(r"\.(py|mjs|js|cjs|pl)\b", re.ASCII)
 
 # ---- Check 2 + check 3, shared verbatim by the inline path and both halves.
 
@@ -417,8 +425,10 @@ def check(payload_text):
     # Check 1 (inline): a block ends the check here; an inline PASS falls
     # through to the halves, a written-then-run shape later in the same
     # command may still match (its script file's content is not part of the
-    # command text).
-    if INTERP_RE.search(cmd) and _rmw(cmd, sid):
+    # command text). The interpreter marker is searched PER LINE, one line
+    # at a time — the old grep -P never crossed a newline, so a marker at
+    # one line's end must not pair with the next line's inline marker.
+    if any(INTERP_RE.search(line) for line in cmd.split("\n")) and _rmw(cmd, sid):
         return (2, "", _BANNER)
 
     # Half A: a script file written by a heredoc/redirect, run later in the

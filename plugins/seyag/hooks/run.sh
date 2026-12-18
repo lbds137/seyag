@@ -236,10 +236,12 @@ case "${1:-}" in
     syg_hook_ready "${1:-}" || { syg_drain_stdin; exit 0; }
     # runner:python single-hook branch (TASK-438), mirroring event mode's
     # bundle-eligible check: events.json tags the hook runner=python, python3
-    # exists, and lib/checks/<name>.py is there. The flag comes from
-    # events.json only — single-hook mode parses no manifest, and hooks.json
-    # rows are compared byte-equal to events.json by hook-wiring, so the key
-    # travels in both. SYG_PY_RUNNER is the branch's opt-out (spelled like
+    # exists, and lib/checks/<name>.py is there. The flag lives only in
+    # events.json (seyag-internal) — single-hook mode parses no manifest, and
+    # hooks.json, the manifest Claude Code itself reads, carries no runner key
+    # at all (hook-wiring pins that and strips the key from the events.json
+    # side when it compares the two manifests' shared rows).
+    # SYG_PY_RUNNER is the branch's opt-out (spelled like
     # SYG_EVENT_BUNDLE): 0 or false runs every single-hook dispatch on its
     # bash wrapper, even with the flag present. Any doubt — toggle off, no
     # module, jq missing, events.json missing or unparsable, no flag, no

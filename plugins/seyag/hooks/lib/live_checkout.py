@@ -5,14 +5,14 @@ otherwise mutate a live plugin checkout (the rules are in live-checkout-guard.sh
 header). The body is top-level code with no main(): it runs on import, and
 its functions read the module globals it assigns, so keep it that way.
 
-Two callers import this module. hooks/lib/checks/live-checkout-guard.py
-(the TASK-438 check module) imports it in-process, once per call after
-popping it from sys.modules, with the command text written to fd 3 and CWD
-and LIVE_ROOTS in the environment. The fork wrapper's exec of
-`python3 -I "${SYG_PY_CACHE_ARG:--B}" -c 'import live_checkout'` with hooks/lib
-first on sys.path is the shape the cache-prefix story below still describes:
-being imported (not run as a script or piped through a heredoc) is what lets
-CPython cache its bytecode, and every caller runs `python3 -I`, which keeps
+One caller imports this module: hooks/lib/checks/live-checkout-guard.py
+(the TASK-438 check module), in-process, once per call after popping it
+from sys.modules, with the command text written to fd 3 and CWD and
+LIVE_ROOTS in the environment — the same shape in both dispatch modes,
+since the fork runner and the event bundle load checks through the same
+one-loader contract. Being imported (not run as a script or piped through
+a heredoc) is what lets CPython cache its bytecode, and every caller runs
+`python3 -I`, which keeps
 the process cwd (a session's repo) off sys.path on every Python version and
 passes run.sh's cache prefix as SYG_PY_CACHE_ARG (-I ignores PYTHONPYCACHEPREFIX).
 
