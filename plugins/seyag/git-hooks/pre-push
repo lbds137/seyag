@@ -171,10 +171,12 @@ refuse() {
 }
 
 # Fast path: private repo with backlog-lint disabled in env (or no python3 on
-# PATH) chains straight to the repo's own pre-push without buffering stdin or
-# loading config.
+# PATH) AND the direct-push check off (SYG_DIRECT_PUSH=0) chains straight to the
+# repo's own pre-push without buffering stdin or loading config. The
+# direct-push check (TASK-292) is on by default, so this path is rare.
 if [ "$PUBLIC" != "true" ]; then
-  if [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; then
+  if { [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; } \
+    && [ "${SYG_DIRECT_PUSH:-1}" = "0" ]; then
     own=$(own_hook) || exit 0
     exec "$own" "$@"
   fi
@@ -255,7 +257,7 @@ fi
 # Backlog-lint check (public or private): probe for pushed ranges touching
 # backlog/** BEFORE loading config.toml so non-backlog pushes on private repos
 # never invoke syg_config_env.
-if [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ]; then
+if [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ] && command -v python3 >/dev/null 2>&1; then
   TOUCHED=$(python3 -I -B "$LIB/prepush_backlog.py" --touched "$BUF" "${1:-}")
   rc=$?
   [ "$rc" -eq 0 ] || exit 1
@@ -269,6 +271,39 @@ if [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ]; then
     rc=$?
     [ "$rc" -eq 0 ] || exit 1
   fi
+fi
+
+# Direct-push check (TASK-292): refuses a push to a branch whose rules require a
+# pull request (an admin bypass lands it silently) unless the range is
+# ledger-only, a bypass is set or the branch is skipped; see lib/prepush_direct.py.
+# It runs after the backlog lint, so a lint failure blocks an exempt push first,
+# and before the repo's own hook. The bypass is captured from the environment
+# BEFORE the config loader runs: a config file can never set it.
+# Only a github.com remote can carry such rules, so any other push never loads
+# config.toml here (the config-chain probe pins that for private repos).
+_syg_url=${SYG_DIRECT_PUSH_URL_OVERRIDE:-${2:-}}
+if [ "${SYG_DIRECT_PUSH:-1}" != "0" ] && [[ $_syg_url == *github.com* ]]; then
+  _syg_bypass=${SYG_ALLOW_DIRECT_PUSH:-}
+  if command -v python3 >/dev/null 2>&1; then
+    (
+      _syg_load_config
+      [ "${SYG_DIRECT_PUSH:-1}" != "0" ] || exit 0
+      unset SYG_ALLOW_DIRECT_PUSH
+      [ -z "$_syg_bypass" ] || export SYG_ALLOW_DIRECT_PUSH=$_syg_bypass
+      python3 -I -B "$LIB/prepush_direct.py" "$BUF" "${1:-}" "${2:-}" "$BIN/change-class"
+    )
+    rc=$?
+  else
+    # No python3: the same split as the check's internal-failure path.
+    rc=0
+    if [ "$_syg_bypass" != "1" ] && grep -Eq '^[^ ]+ [^ ]*[1-9a-fA-F][^ ]* refs/heads/(main|master) ' "$BUF"; then
+      printf 'seyag pre-push: blocked: python3 not found, so the direct-push check cannot read the repo rules, and this push updates main or master. Install python3, or (the owner'\''s word only) set SYG_ALLOW_DIRECT_PUSH=1 for this push.\n' >&2
+      rc=1
+    else
+      printf 'seyag pre-push: note: python3 not found; the direct-push check did not run.\n' >&2
+    fi
+  fi
+  [ "$rc" -eq 0 ] || exit 1
 fi
 
 own=$(own_hook) || exit 0

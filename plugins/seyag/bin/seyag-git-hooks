@@ -339,6 +339,9 @@ yn = {True: "yes", False: "no"}
 value = f"{s['value']} ({s['scope']})" if s["value"] else "(unset)"
 print(f"repo {d}: core.hooksPath {value}")
 print(f"  seyag pre-push ACTIVE: {yn[s['active']]}")
+print(f"  direct-push guard (pull-request rule check) IN FORCE here: {yn[s['active']]}")
+if not s["active"]:
+    print("  (a repo-local core.hooksPath, as husky sets, wins: the direct-push guard does not run here)")
 print(f"  marked public (seyag.publicRepo): {yn[s['public']]}")
 for line in s["bad_aliases"]:
     print(f"  alias that skips the hook: {line}")

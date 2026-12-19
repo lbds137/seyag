@@ -27,7 +27,7 @@ To override a config-file value, set the variable in the environment, most often
 A `Config` cell of `user only` marks the variables a project config file cannot set — command-execution knobs, security-material knobs, path-valued and host knobs; they are set in the environment or the user config file only.
 When a project `.claude/seyag.toml` turns the opt-in `security` component off (the session-start security-sweep line would have run under the user scope), session start prints one `Security alerts: not checked` line naming the file and the selection knobs it set; the notice is silenced only by dropping `security` from the user scope — no project-scope setting silences it.
 
-Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself (for example `SYG_ALLOW_RM=1 rm -r build`), not into settings or a config file; they are listed under Command-text bypasses below. `SYG_ALLOW_LIVE_CHECKOUT` and `SYG_ALLOW_QUOTED_CMDSUB` are also read from the environment (environment only: no config file can set them), so they stay in the guards table.
+Exception: the per-command `SYG_ALLOW_*` bypasses of the shell guards are written into the command itself (for example `SYG_ALLOW_RM=1 rm -r build`), not into settings or a config file; they are listed under Command-text bypasses below. `SYG_ALLOW_DIRECT_PUSH`, `SYG_ALLOW_LIVE_CHECKOUT`, and `SYG_ALLOW_QUOTED_CMDSUB` are also read from the environment (environment only: no config file can set them), so they stay in the guards table.
 
 ## Config files (config.toml)
 
@@ -37,6 +37,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 
 | Name | Default | What it does | Found in | Config |
 | --- | --- | --- | --- | --- |
+| `SYG_ALLOW_DIRECT_PUSH` | unset | Set to 1 in the environment of a git push, on the owner's word, to bypass the pre-push direct-push check (a hook cannot tell a command prefix from an export). Environment only (not config.toml). | `git-hooks/pre-push`, `hooks/lib/prepush_direct.py` | env only |
 | `SYG_ALLOW_LIVE_CHECKOUT` | unset | Set to 1 in the command text (git prefix or export) or in the environment to bypass live-checkout-guard. Environment only (not config.toml). | `hooks/lib/checks/live-checkout-guard.py`, `hooks/lib/live_checkout.py`, `hooks/live-checkout-guard.sh` | env only |
 | `SYG_ALLOW_QUOTED_CMDSUB` | unset | Set to 1 in a command prefix or in the environment to allow intentional backtick or $() command substitution inside a double-quoted message argument past quoted-cmdsub-guard. Environment only (not config.toml). | `hooks/lib/checks/quoted-cmdsub-guard.py`, `hooks/quoted-cmdsub-guard.sh` | env only |
 | `SYG_ASK_PRETEXT_MIN_CHARS` | `200` | Minimum characters of same-message text before an AskUserQuestion that make ask-pretext-reminder fire. | `hooks/ask-pretext-reminder.sh`, `hooks/lib/checks/ask-pretext-reminder.py` | user + project |
@@ -47,6 +48,10 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_CLOCK_STAMP_HINT` | unset | Optional line appended to clock-stamp-guard block messages (for example naming a project stamping tool). | `hooks/clock-stamp-guard.sh`, `hooks/lib/clock_stamp.py` | user + project |
 | `SYG_CLOCK_STAMP_PATHS_FILE` | `${XDG_CONFIG_HOME:-$HOME/.config}/seyag/clock-stamp-paths` | Config file of path globs and section: lines arming clock-stamp-guard. | `bin/claude-role`, `hooks/clock-stamp-guard.sh`, `hooks/lib/clock_stamp.py` | user only |
 | `SYG_CWD_DRIFT_WORKTREE` | unset | Set to 0 to disable cwd-drift-guard's once-per-arrival warning for state-changing git commands in linked worktrees. | `hooks/cwd-drift-guard.sh`, `hooks/lib/checks/cwd-drift-guard.py` | user + project |
+| `SYG_DIRECT_PUSH` | `1` | Set to 0 to turn off the git pre-push direct-push check (a push to a branch whose rules require a pull request is refused; a ledger-only push is exempt). Host setting: environment or user config. | `git-hooks/pre-push`, `hooks/lib/prepush_direct.py` | user only |
+| `SYG_DIRECT_PUSH_CACHE_TTL` | `600` | Seconds a direct-push rules lookup (gh api rules/branches) stays cached per repo and branch; an expired entry is still used when a refresh fails. | `hooks/lib/prepush_direct.py` | user only |
+| `SYG_DIRECT_PUSH_EXEMPT_PATHS` | ``backlog/**`` | Whitespace- or comma-separated change-class patterns a push may change alone and still skip the direct-push check; used only when the destination's `.github/change-class.toml` has no `[ledger]` table (that wins). | `hooks/lib/prepush_direct.py` | user only |
+| `SYG_DIRECT_PUSH_SKIP` | ``cloud-test/*`` | Whitespace- or comma-separated branch name patterns (fnmatch wildcards) the direct-push check never judges, such as scratch branches. | `hooks/lib/prepush_direct.py` | user only |
 | `SYG_DISPATCH_SPEC_INLINE` | `0` | Set to 1 to require a ## Premise ledger section on inline isolation: "worktree" Agent prompts. | `hooks/dispatch-spec-ledger-gate.sh` | user + project |
 | `SYG_DISPATCH_SPEC_RE` | `[A-Za-z0-9._~/-]*\.claude/dispatch/[A-Za-z0-9._-]+\.md` | Extended regex extracting the spec file path from Agent prompts in dispatch-spec-ledger-gate. | `hooks/dispatch-spec-ledger-gate.sh` | user + project |
 | `SYG_DISPATCH_SRC_RE` | unset | Extended regex of source paths opting in dispatch-posture-gate to block >5-line inline edits. | `hooks/dispatch-posture-gate.sh` | user + project |
@@ -405,6 +410,8 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_CREDIT_KEY_CMD_TIMEOUT` | `bin/api-credit` | Test seam overriding the timeout in seconds (positive number) for SYG_CREDIT_ADMIN_KEY_CMD in api-credit. |
 | `SYG_CREDIT_NOW` | `bin/api-credit`, `bin/statusline` | Test clock (ISO-8601 UTC timestamp) overriding current time in api-credit and statusline. |
 | `SYG_CREDIT_PRICE_TABLE_CMD` | `bin/api-credit` | Test seam overriding the price-table command run by api-credit. |
+| `SYG_DIRECT_PUSH_GH` | `hooks/lib/prepush_direct.py` | Test seam: the gh binary the direct-push check runs for the rules lookup. |
+| `SYG_DIRECT_PUSH_URL_OVERRIDE` | `git-hooks/pre-push`, `hooks/lib/prepush_direct.py` | Test seam: replaces the remote URL the direct-push check reads (git hands the hook the insteadOf-rewritten URL). |
 | `SYG_DISCARD_TEMP_ROOTS_OVERRIDE` | `hooks/discard-guard.sh`, `hooks/lib/discard.py` | Test seam: replaces discard-guard's temp-root list (newline-separated; empty means none). |
 | `SYG_DISPATCH_ACK_FILE` | `hooks/dispatch-posture-gate.sh` | Test seam overriding the path to dispatch-posture-gate's per-commit acknowledgement and cumulative line ledger file. |
 | `SYG_DRIVER_CLONE_ROLE_BIN` | `bin/driver-clone` | Test seam: the claude-role binary driver-clone calls to file the folder-trust bullet. |
