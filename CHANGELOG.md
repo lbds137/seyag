@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.341 - 2026-12-19
 
 ### Bug Fixes
-- **queued-message-receipt:** a cross-session message that was already a turn's prompt is no longer listed again on the next prompt (its delivery record lands after the hook fires; compaction was not the cause), and a listed cross-session message previews as `from <sender>: <first body line>` instead of the wrapper tag; human-typed messages are unchanged (TASK-467)
+- **queued-message-receipt:** a cross-session message that was already a turn's prompt is no longer listed again on the next prompt (its delivery record lands after the hook fires; compaction was not the cause), and a listed cross-session message previews as `from <sender>: <first body line>` instead of the wrapper tag; human-typed messages are unchanged (TASK-467) (#798)
 
 ## 0.3.340 - 2026-12-19
 
