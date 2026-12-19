@@ -326,6 +326,7 @@ cmd_status() {
   terms_source "$repo"
   repo_warnings "$repo"
   state=$(python3 -I -B - "$LIB" "$repo" <<'PYEOF'
+import os
 import sys
 sys.path.insert(0, sys.argv[1])
 import prepush_state
@@ -339,7 +340,10 @@ yn = {True: "yes", False: "no"}
 value = f"{s['value']} ({s['scope']})" if s["value"] else "(unset)"
 print(f"repo {d}: core.hooksPath {value}")
 print(f"  seyag pre-push ACTIVE: {yn[s['active']]}")
-print(f"  direct-push guard (pull-request rule check) IN FORCE here: {yn[s['active']]}")
+if os.environ.get("SYG_DIRECT_PUSH") == "0":
+    print("  direct-push guard (pull-request rule check) IN FORCE here: no (SYG_DIRECT_PUSH=0 in this environment)")
+else:
+    print(f"  direct-push guard (pull-request rule check) would run here: {yn[s['active']]} (github.com remotes only; SYG_DIRECT_PUSH=0 in a config file turns it off)")
 if not s["active"]:
     print("  (a repo-local core.hooksPath, as husky sets, wins: the direct-push guard does not run here)")
 print(f"  marked public (seyag.publicRepo): {yn[s['public']]}")
