@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.340 - 2026-12-19
+
+### Improvements
+- **statusline:** the prepaid-credit segment no longer renders outside the API-key lane, so a status line shows only the credit its own session can spend; the API-key lane keeps its label and balance, and `SYG_CREDIT_DUST_FLOOR_USD` is removed with the segment (TASK-400)
+
 ## 0.3.339 - 2026-12-19
 
 ### Bug Fixes
