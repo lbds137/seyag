@@ -139,6 +139,55 @@ fresh; FAKE_GH_MODE=err; commit code.txt
 SYG_DIRECT_PUSH_GH="$TMP/no-such-gh" push origin main
 expect_block "no gh binary on the default branch fails closed" "SYG_ALLOW_DIRECT_PUSH=1"
 
+fresh; FAKE_GH_MODE="pr"; commit code.txt
+SYG_ALLOW_DIRECT_PUSH=1 push origin main
+push -f origin HEAD~1:main
+expect_block "force-push rewind (empty range of added commits) is not exempt" "pull request"
+
+fresh; FAKE_GH_MODE="pr"; commit code.txt
+SYG_ALLOW_DIRECT_PUSH=1 push origin main
+git -C "$R" checkout -q -b alt HEAD~1; commit backlog/tasks/swap.md
+push -f origin alt:main
+expect_block "force-push rewrite with a backlog-only commit on top is not exempt" "pull request"
+
+fresh; FAKE_GH_MODE="pr"
+commit .github/change-class.toml 'version = 1
+[ledger]
+paths = ["**"]
+store_lint = ["true"]
+bypass_rules = ["pull_request"]'
+P=$(git -C "$R" rev-parse HEAD); commit code.txt
+git -C "$R" update-ref refs/remotes/origin/main "$P"
+push origin main
+expect_block "a moved remote-tracking ref does not supply the policy (the advertised tip does)" "pull request"
+
+fresh; FAKE_GH_MODE="pr"; commit code.txt
+URLO=https://GitHub.com/o/r.git push origin main
+expect_block "mixed-case github host is still judged" "pull request"
+
+fresh; FAKE_GH_MODE="pr"; commit code.txt
+push "$R.git" main
+expect_block "push to an explicit URL instead of a named remote is judged" "pull request"
+
+fresh; FAKE_GH_MODE="pr"; commit backlog/tasks/t1.md
+push "$R.git" main
+expect_pass "explicit URL, backlog-only range exempt (policy read at the advertised tip)" 0
+
+# no python3 on PATH: the bash fallback blocks main/master only
+mkdir -p "$TMP/nopy"
+ln -s "$(command -v git)" "$TMP/nopy/git"; ln -s "$(command -v bash)" "$TMP/nopy/bash"
+ln -s "$(command -v grep)" "$TMP/nopy/grep"; ln -s "$(command -v sed)" "$TMP/nopy/sed"
+ln -s "$(command -v cat)" "$TMP/nopy/cat"; ln -s "$(command -v mktemp)" "$TMP/nopy/mktemp"
+ln -s "$(command -v dirname)" "$TMP/nopy/dirname"
+ln -s "$(command -v tr)" "$TMP/nopy/tr"; ln -s "$(command -v env)" "$TMP/nopy/env"
+ln -s "$(command -v uname)" "$TMP/nopy/uname"; ln -s "$(command -v head)" "$TMP/nopy/head"
+fresh; FAKE_GH_MODE="pr"; commit code.txt
+TMPDIR="$TMP" PATH="$TMP/nopy" push origin main
+expect_block "no python3: a push to main is refused by the bash fallback" "python3 not found"
+fresh; FAKE_GH_MODE="pr"; commit code.txt
+TMPDIR="$TMP" PATH="$TMP/nopy" push origin HEAD:feat/np
+expect_pass "no python3: a push to another branch passes" 0
+
 # --- passes ------------------------------------------------------------------
 fresh; FAKE_GH_MODE="pr"; commit code.txt
 SYG_ALLOW_DIRECT_PUSH=1 push origin main

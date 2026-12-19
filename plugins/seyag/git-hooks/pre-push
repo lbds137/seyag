@@ -282,7 +282,7 @@ fi
 # Only a github.com remote can carry such rules, so any other push never loads
 # config.toml here (the config-chain probe pins that for private repos).
 _syg_url=${SYG_DIRECT_PUSH_URL_OVERRIDE:-${2:-}}
-if [ "${SYG_DIRECT_PUSH:-1}" != "0" ] && [[ $_syg_url == *github.com* ]]; then
+if [ "${SYG_DIRECT_PUSH:-1}" != "0" ] && [[ ${_syg_url,,} == *github.com* ]]; then
   _syg_bypass=${SYG_ALLOW_DIRECT_PUSH:-}
   if command -v python3 >/dev/null 2>&1; then
     (

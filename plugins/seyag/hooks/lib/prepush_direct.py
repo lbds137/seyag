@@ -17,12 +17,14 @@ Per pushed ref, in this order (cheapest first, no network until needed):
      caller passes the value it captured BEFORE any config file loaded; a hook
      cannot tell a command prefix from an export, so both count; never read
      from config.toml or .claude/seyag.toml);
-  3. exemption (no network): the range being pushed is ledger-only. Every
-     commit in it must pass `change-class ledger` (TASK-295): the `[ledger]`
-     table of `.github/change-class.toml` read at the destination's
-     remote-tracking ref (never the pushed commit or the working tree, so a
-     push cannot exempt itself), which must list `pull_request` in
-     `bypass_rules`; with no table or no policy there, a synthetic policy
+  3. exemption (no network): the range being pushed is ledger-only. The push
+     must fast-forward the remote tip (a rewind or rewrite is never exempt,
+     and neither is a tip missing locally). Every commit in the range must
+     pass `change-class ledger` (TASK-295): the `[ledger]` table of
+     `.github/change-class.toml` read at the remote tip the server advertised
+     (the destination's remote-tracking ref for a new branch; never the pushed
+     commit or the working tree, so a push cannot exempt itself), which must
+     list `pull_request` in `bypass_rules`; with no table or no policy there, a synthetic policy
      from SYG_DIRECT_PUSH_EXEMPT_PATHS (default `backlog/**`). A merge commit,
      a root commit or more than MAX_COMMITS commits is never exempt. An empty
      range is exempt;
@@ -36,9 +38,9 @@ BLOCKS when a destination is the remote's default branch and passes with a
 one-line note elsewhere.
 
 Known bounds: `git push --dry-run` also runs pre-push and cannot be told apart,
-so it is judged too; `--no-verify` skips every pre-push check; a stale
-remote-tracking ref only widens the range (fails toward block); classic branch
-protection (not a ruleset) is not read; github.com remotes only.
+so it is judged too; `--no-verify` skips every pre-push check; classic branch
+protection (not a ruleset) is not read; github.com remotes only (host matched
+case-insensitively, an optional `www.` accepted).
 
 Usage: prepush_direct.py <buf> <remote> <url> <change-class bin>
 Exit: 0 pass (notes on stderr), 1 blocked.
@@ -61,8 +63,10 @@ DEFAULT_SKIP = "cloud-test/*"
 DEFAULT_EXEMPT = "backlog/**"
 DEFAULT_TTL = 600
 GH_TIMEOUT = 8
-HTTPS = re.compile(r"^(?:https?|ssh|git)://(?:[^@/\s]+@)?github\.com(?::\d+)?/([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
-SCP = re.compile(r"^(?:[^@/\s]+@)?github\.com:([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
+HTTPS = re.compile(
+    r"^(?:https?|ssh|git)://(?:[^@/\s]+@)?(?:www\.)?github\.com(?::\d+)?/([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", re.I
+)
+SCP = re.compile(r"^(?:[^@/\s]+@)?(?:www\.)?github\.com:([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", re.I)
 
 
 class Unreadable(Exception):
@@ -258,6 +262,16 @@ def ledger_verdict(cc_bin, commit, policy_args):
 
 def exempt(remote, branch, local_sha, remote_sha, cc_bin):
     """(True|False, reason): is every commit being pushed ledger-only under the trusted policy?"""
+    # A push that drops commits from the remote tip (a rewind, or a rewrite whose new tip
+    # is ledger-only) shows an empty or ledger-only range of ADDED commits, so the range
+    # alone cannot exempt it: the remote tip must be an ancestor of what is pushed.
+    tip = None
+    if not ZERO.match(remote_sha):
+        if git("cat-file", "-e", f"{remote_sha}^{{commit}}").returncode != 0:
+            return False, "the remote tip is not present locally"
+        if git("merge-base", "--is-ancestor", remote_sha, local_sha).returncode != 0:
+            return False, "the push is not a fast-forward of the remote tip"
+        tip = remote_sha
     commits = range_commits(remote, local_sha, remote_sha)
     if commits is None:
         return False, "the pushed range cannot be built"
@@ -270,23 +284,31 @@ def exempt(remote, branch, local_sha, remote_sha, cc_bin):
             return False, f"{sha[:12]} is a {'merge' if parents > 1 else 'root'} commit"
     if not os.path.isfile(cc_bin):
         return False, "change-class is missing"
-    tracking = f"refs/remotes/{remote}/{branch}"
+    # Policy trust anchor: the tip the server advertised (remote_sha, checked present above)
+    # beats the local remote-tracking ref, which a session can move; the tracking ref is the
+    # fallback for a new branch.
+    anchor = tip or f"refs/remotes/{remote}/{branch}"
     policy_args = None
+    first = None
     tmp = None
     try:
-        if git("rev-parse", "--verify", "-q", f"{tracking}^{{commit}}").returncode == 0:
-            rc, data = ledger_verdict(cc_bin, commits[0][0], ["--policy-ref", tracking])
+        if git("rev-parse", "--verify", "-q", f"{anchor}^{{commit}}").returncode == 0:
+            rc, data = ledger_verdict(cc_bin, commits[0][0], ["--policy-ref", anchor])
             if rc in (0, 1):
                 if "pull_request" not in (data.get("bypass_rules") or []):
-                    return False, f"the ledger policy at {tracking} does not list pull_request in bypass_rules"
-                policy_args = ["--policy-ref", tracking]
+                    return False, f"the ledger policy at {anchor} does not list pull_request in bypass_rules"
+                policy_args = ["--policy-ref", anchor]
+                first = (rc, data)
             elif rc not in (3, 4):
-                return False, f"the ledger policy at {tracking} is unusable ({data.get('ledger_reason', 'error')})"
+                return False, f"the ledger policy at {anchor} is unusable ({data.get('ledger_reason', 'error')})"
         if policy_args is None:
             tmp = synthetic_policy()
             policy_args = ["--policy", tmp]
-        for sha, _ in commits:
-            rc, data = ledger_verdict(cc_bin, sha, policy_args)
+        for i, (sha, _) in enumerate(commits):
+            if i == 0 and first is not None:
+                rc, data = first  # the verdict already read for bypass_rules
+            else:
+                rc, data = ledger_verdict(cc_bin, sha, policy_args)
             if rc != 0:
                 return False, f"{sha[:12]}: {data.get('ledger_reason', 'not ledger-only')}"
         return True, "ledger-only"
@@ -311,7 +333,7 @@ BYPASS_HELP = (
 def judge(entries, remote, url, cc_bin):
     """(blocks, notes): message lists for the pushed refs."""
     blocks = []
-    slug = github_repo(os.environ.get("SYG_DIRECT_PUSH_URL_OVERRIDE", url))
+    slug = github_repo(os.environ.get("SYG_DIRECT_PUSH_URL_OVERRIDE") or url)
     if slug is None:
         return blocks
     owner, repo = slug
