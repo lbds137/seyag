@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.336 - 2026-12-19
+
+### Bug Fixes
+- **git-hooks:** direct-push guard review lows from #792 — a new branch no longer reads its ledger policy from the local remote-tracking ref (a session can move it, or a deleted branch can leave one behind), so it takes the synthetic policy; a remote URL that names github but does not parse (an SSH host alias such as `github.com-work`) now prints a one-line "not checked" note instead of passing silently; probe rows pin that a user `config.toml` cannot set `SYG_ALLOW_DIRECT_PUSH`, that a project `.claude/seyag.toml` cannot switch the guard off, the moved-tracking-ref case and the alias note (TASK-292) (#793)
+
 ## 0.3.335 - 2026-12-19
 
 ### Features
