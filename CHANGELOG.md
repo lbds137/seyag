@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.342 - 2026-12-19
+
+### Bug Fixes
+- **broad-walk-guard:** a `SYG_BROAD_WALK_MOUNT_DIR` that is set but watches nothing (relative, or resolving to the filesystem root) is now reported in one SessionStart line instead of failing open silently; what the guard blocks is unchanged (TASK-468)
+
 ## 0.3.341 - 2026-12-19
 
 ### Bug Fixes

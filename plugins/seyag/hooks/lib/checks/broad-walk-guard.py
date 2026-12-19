@@ -16,28 +16,23 @@ import sys
 import tempfile
 
 import json_fields
+import mount_knob
 
 # The directory this machine watches as a network mount (rclone-style), or None
 # when none is configured: unset or empty disables mount watching, and a
-# relative value, / or // is treated as unset. Read once,
-# here, not via resolve() at match time: the value gets the same literal
-# normalization the scan applies to command paths (expanduser + normpath, no
-# symlink resolution), so a knob spelled through a symlink matches a walk
-# spelled the same way. MOUNT_DIR_RESOLVED holds the second spelling a walk
-# may carry: realpath of the parent components above the mount root, with the
-# leaf kept literal. No realpath of the full knob here on purpose: it would
+# relative value, / or // is treated as unset (parsed by mount_knob.mount_dir,
+# shared with session-start.sh which warns when a set value watches nothing).
+# Read once, here, not via resolve() at match time: the value gets the same
+# literal normalization the scan applies to command paths (expanduser +
+# normpath, no symlink resolution), so a knob spelled through a symlink matches
+# a walk spelled the same way. MOUNT_DIR_RESOLVED holds the second spelling a
+# walk may carry: realpath of the parent components above the mount root, with
+# the leaf kept literal. No realpath of the full knob here on purpose: it would
 # lstat the mount at import — bundle mode imports this module per Bash call,
 # and a wedged mount would hang the hook in uninterruptible I/O. An envonly
 # knob — read from the environment only; the config loader has no
 # registration for it.
-_MOUNT_VALUE = os.environ.get("SYG_BROAD_WALK_MOUNT_DIR", "")
-_MOUNT_EXPANDED = os.path.expanduser(_MOUNT_VALUE)
-_MOUNT_NORMALIZED = os.path.normpath(_MOUNT_EXPANDED)
-MOUNT_DIR = (
-    None if _MOUNT_VALUE == "" or not os.path.isabs(_MOUNT_EXPANDED)
-                       or _MOUNT_NORMALIZED in ("/", "//")
-    else _MOUNT_NORMALIZED
-)
+MOUNT_DIR = mount_knob.mount_dir(os.environ.get("SYG_BROAD_WALK_MOUNT_DIR", ""))
 MOUNT_DIR_RESOLVED = (
     None if MOUNT_DIR is None
     else os.path.join(os.path.realpath(os.path.dirname(MOUNT_DIR)),

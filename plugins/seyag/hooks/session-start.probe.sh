@@ -13,7 +13,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # Hermetic: the fixtures below set the SYG_ knobs explicitly, so an ambient
 # SYG_ variable must not override them.
-unset SYG_STATE_DIR SYG_STATE_MAX_DAYS SYG_USER_RULES_DIR SYG_INSTALLED_PLUGINS SYG_PROFILE SYG_ENABLE SYG_DISABLE SYG_MEM_GATE_CMD SYG_LONG_JOB_CMD SYG_CROSS_REVIEW_CMD SYG_POSTURE_CMD SYG_TASK_CLAIM_CMD SYG_CARRIED_LOWS_FILE SYG_PICK_CMD SYG_SECURITY_SWEEP SYG_SECURITY_SWEEP_REPOS SYG_STABLE_PROMPT SECURITY_SWEEP_GH CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
+unset SYG_STATE_DIR SYG_STATE_MAX_DAYS SYG_USER_RULES_DIR SYG_INSTALLED_PLUGINS SYG_PROFILE SYG_ENABLE SYG_DISABLE SYG_MEM_GATE_CMD SYG_LONG_JOB_CMD SYG_CROSS_REVIEW_CMD SYG_POSTURE_CMD SYG_TASK_CLAIM_CMD SYG_CARRIED_LOWS_FILE SYG_PICK_CMD SYG_BROAD_WALK_MOUNT_DIR SYG_SECURITY_SWEEP SYG_SECURITY_SWEEP_REPOS SYG_STABLE_PROMPT SECURITY_SWEEP_GH CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
 # The git-hooks relink acts on ${XDG_DATA_HOME}/seyag/git-hooks: a scratch one,
 # so a run with the real plugin root never re-points a real install.
 export XDG_DATA_HOME="$TMP/xdg"
@@ -36,7 +36,7 @@ bad() { echo "FAIL: $1"; [ -n "${2:-}" ] && printf '      got: %s\n' "$2"; fail=
 
 run() { # $1 source, $2 user rules dir, $3 plugin root (default $TMP/root) → sets OUT, RC
   OUT=$(jq -nc --arg s "$1" '{session_id: "probe", source: $s}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
       CLAUDE_PLUGIN_ROOT="${3:-$TMP/root}" SYG_USER_RULES_DIR="$2" SYG_STATE_DIR="$TMP/state" bash "$HOOK" 2>/dev/null)
   RC=$?
 }
@@ -129,7 +129,7 @@ runenv() { # $1 source, $2 user rules dir, rest = NAME=value env → sets OUT, R
   local src=$1 dir=$2
   shift 2
   OUT=$(jq -nc --arg s "$src" '{session_id: "probe", source: $s}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
       CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$dir" SYG_STATE_DIR="$TMP/state" "$@" bash "$HOOK" 2>/dev/null)
   RC=$?
 }
@@ -1095,5 +1095,96 @@ for _knob in SYG_STABLE_PROMPT=1 SYG_PROFILE=guards SYG_PROFILE=none CLAUDE_CODE
     bad "$_row" "$OUT"
   fi
 done
+
+# SYG_BROAD_WALK_MOUNT_DIR: a set value that watches nothing (relative after ~
+# expansion, or normalizing to / or //) warns on startup, clear and compact
+# when broad-walk-guard is enabled, without echoing the configured value.
+# Unset, empty, valid ~/ or absolute values, SYG_DISABLE=broad-walk-guard and
+# resume stay silent; unset and empty do not start python3.
+MNT_REL_WARN='broad-walk-guard is watching no mount: SYG_BROAD_WALK_MOUNT_DIR is a relative path. Tell the owner; it is read from the environment only and needs an absolute directory below /.'
+MNT_ROOT_WARN='broad-walk-guard is watching no mount: SYG_BROAD_WALK_MOUNT_DIR resolves to the filesystem root. Tell the owner; it is read from the environment only and needs an absolute directory below /.'
+
+runenv startup "$TMP/rules-linked" SYG_BROAD_WALK_MOUNT_DIR="relative/example-share"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$MNT_REL_WARN")" ] \
+  && ! grep -qF "example-share" <<<"$(ctx)"; then
+  ok "SYG_BROAD_WALK_MOUNT_DIR relative value on startup: warns without echoing value"
+else
+  bad "SYG_BROAD_WALK_MOUNT_DIR relative value on startup: expected relative warning" "$OUT"
+fi
+
+runenv clear "$TMP/rules-linked" SYG_BROAD_WALK_MOUNT_DIR="relative/example-share"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$MNT_REL_WARN")" ]; then
+  ok "SYG_BROAD_WALK_MOUNT_DIR relative value on clear: warns"
+else
+  bad "SYG_BROAD_WALK_MOUNT_DIR relative value on clear: expected relative warning" "$OUT"
+fi
+
+runenv compact "$TMP/rules-linked" SYG_BROAD_WALK_MOUNT_DIR="/"
+if [ "$RC" = 0 ] && valid && grep -q '^POST-COMPACTION RECOVERY' <<<"$(ctx)" \
+  && [ "$(ctx | tail -1)" = "$MNT_ROOT_WARN" ]; then
+  ok "SYG_BROAD_WALK_MOUNT_DIR=/ on compact: checklist then root warning"
+else
+  bad "SYG_BROAD_WALK_MOUNT_DIR=/ on compact: expected checklist + root warning" "$OUT"
+fi
+
+runenv startup "$TMP/rules-linked" SYG_BROAD_WALK_MOUNT_DIR="//"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$MNT_ROOT_WARN")" ]; then
+  ok "SYG_BROAD_WALK_MOUNT_DIR=// on startup: warns as filesystem root"
+else
+  bad "SYG_BROAD_WALK_MOUNT_DIR=// on startup: expected root warning" "$OUT"
+fi
+
+runenv startup "$TMP/rules-linked" HOME="$TMP/fakehome" SYG_BROAD_WALK_MOUNT_DIR="~/mnt"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "SYG_BROAD_WALK_MOUNT_DIR=~/mnt on startup: silent (version line only)"
+else
+  bad "SYG_BROAD_WALK_MOUNT_DIR=~/mnt on startup: expected version line only" "$OUT"
+fi
+
+runenv startup "$TMP/rules-linked" SYG_BROAD_WALK_MOUNT_DIR="/mnt/example-share"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "SYG_BROAD_WALK_MOUNT_DIR absolute path below / on startup: silent (version line only)"
+else
+  bad "SYG_BROAD_WALK_MOUNT_DIR absolute path below / on startup: expected version line only" "$OUT"
+fi
+
+# Unset and empty stay silent and do not start python3.
+mkdir -p "$TMP/nopy"
+cat >"$TMP/nopy/python3" <<EOF
+#!/bin/bash
+: >"$TMP/nopy-called"
+exit 1
+EOF
+chmod +x "$TMP/nopy/python3"
+
+rm -f "$TMP/nopy-called"
+runenv startup "$TMP/rules-linked" PATH="$TMP/nopy:$PATH"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ] && [ ! -e "$TMP/nopy-called" ]; then
+  ok "SYG_BROAD_WALK_MOUNT_DIR unset on startup: silent, python3 not started"
+else
+  bad "SYG_BROAD_WALK_MOUNT_DIR unset on startup: expected silent without starting python3" "$OUT"
+fi
+
+rm -f "$TMP/nopy-called"
+runenv startup "$TMP/rules-linked" PATH="$TMP/nopy:$PATH" SYG_BROAD_WALK_MOUNT_DIR=""
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ] && [ ! -e "$TMP/nopy-called" ]; then
+  ok "SYG_BROAD_WALK_MOUNT_DIR empty on startup: silent, python3 not started"
+else
+  bad "SYG_BROAD_WALK_MOUNT_DIR empty on startup: expected silent without starting python3" "$OUT"
+fi
+
+runenv startup "$TMP/rules-linked" SYG_DISABLE=broad-walk-guard SYG_BROAD_WALK_MOUNT_DIR="relative/example-share"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "SYG_BROAD_WALK_MOUNT_DIR relative with SYG_DISABLE=broad-walk-guard: silent"
+else
+  bad "SYG_BROAD_WALK_MOUNT_DIR with SYG_DISABLE=broad-walk-guard: expected version line only" "$OUT"
+fi
+
+runenv resume "$TMP/rules-linked" SYG_BROAD_WALK_MOUNT_DIR="relative/example-share"
+if [ "$RC" = 0 ] && [ -z "$OUT" ]; then
+  ok "SYG_BROAD_WALK_MOUNT_DIR relative on resume: silent (no output)"
+else
+  bad "SYG_BROAD_WALK_MOUNT_DIR relative on resume: expected empty output" "$OUT"
+fi
 
 exit $fail
