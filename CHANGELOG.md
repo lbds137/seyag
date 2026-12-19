@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.337 - 2026-12-19
+
+### Bug Fixes
+- **git-hooks:** direct-push guard review lows from #793 — a push that creates a branch is never ledger-exempt (its commit range was cut from local remote-tracking refs, which a session can move to hide earlier commits; it now goes to the rules lookup, which blocks only where a pull_request rule applies), so the exemption always works from the advertised remote tip; the `SYG_DIRECT_PUSH_EXEMPT_PATHS` description says so; the alias note also names other URL shapes; the two config probe rows gain positive controls (a user `config.toml` host setting is read; the project file's refusal is seen) and a new row pins the hidden-range case (TASK-292) (#794)
+
 ## 0.3.336 - 2026-12-19
 
 ### Bug Fixes

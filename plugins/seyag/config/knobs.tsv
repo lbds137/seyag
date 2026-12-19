@@ -128,7 +128,7 @@ SYG_CROSS_REVIEW_CMD	user	session	unset	Single-line command advertised at Sessio
 SYG_CWD_DRIFT_WORKTREE	user	guards	unset	Set to 0 to disable cwd-drift-guard's once-per-arrival warning for state-changing git commands in linked worktrees.	-
 SYG_DIRECT_PUSH	user	guards	1	Set to 0 to turn off the git pre-push direct-push check (a push to a branch whose rules require a pull request is refused; a ledger-only push is exempt). Host setting: environment or user config.	host
 SYG_DIRECT_PUSH_CACHE_TTL	user	guards	600	Seconds a direct-push rules lookup (gh api rules/branches) stays cached per repo and branch; an expired entry is still used when a refresh fails.	host
-SYG_DIRECT_PUSH_EXEMPT_PATHS	user	guards	`backlog/**`	Whitespace- or comma-separated change-class patterns a push may change alone and still skip the direct-push check; used only when the destination's `.github/change-class.toml` has no `[ledger]` table (that wins).	host
+SYG_DIRECT_PUSH_EXEMPT_PATHS	user	guards	`backlog/**`	Whitespace- or comma-separated change-class patterns a push may change alone and skip the direct-push check; used only with no `[ledger]` table in the destination's `.github/change-class.toml`. Never for a new branch.	host
 SYG_DIRECT_PUSH_GH	internal	guards	gh	Test seam: the gh binary the direct-push check runs for the rules lookup.	-
 SYG_DIRECT_PUSH_SKIP	user	guards	`cloud-test/*`	Whitespace- or comma-separated branch name patterns (fnmatch wildcards) the direct-push check never judges, such as scratch branches.	host
 SYG_DIRECT_PUSH_URL_OVERRIDE	internal	guards	unset	Test seam: replaces the remote URL the direct-push check reads (git hands the hook the insteadOf-rewritten URL).	-
