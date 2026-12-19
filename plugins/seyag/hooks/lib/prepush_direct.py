@@ -24,11 +24,12 @@ Per pushed ref, in this order (cheapest first, no network until needed):
      `.github/change-class.toml` read at the remote tip the server advertised
      (never the pushed commit, the working tree or a local remote-tracking
      ref, so a push cannot exempt itself), which must list `pull_request` in
-     `bypass_rules`; with no table or no policy there, and for a new branch
-     (no advertised tip), a synthetic policy
-     from SYG_DIRECT_PUSH_EXEMPT_PATHS (default `backlog/**`). A merge commit,
+     `bypass_rules`; with no table or no policy there, a synthetic policy
+     from SYG_DIRECT_PUSH_EXEMPT_PATHS (default `backlog/**`). A push that
+     creates the branch has no advertised tip to anchor a range or a policy,
+     so it is never exempt (it goes to the rules lookup). A merge commit,
      a root commit or more than MAX_COMMITS commits is never exempt. An empty
-     range is exempt;
+     range (a fast-forward to the same commit) is exempt;
   4. rules lookup: `gh api repos/O/R/rules/branches/B`, hit = a rule of type
      `pull_request`; cached per (repo, branch) for SYG_DIRECT_PUSH_CACHE_TTL
      seconds; on a lookup error an expired entry is used; errors are never
@@ -213,14 +214,14 @@ def pr_rule(owner, repo, branch):
 # --- ledger-only exemption ---------------------------------------------------
 
 def range_commits(remote, local_sha, remote_sha):
-    """[(sha, n_parents)] oldest first, or None when the range cannot be built."""
-    if not ZERO.match(remote_sha) and git("cat-file", "-e", f"{remote_sha}^{{commit}}").returncode == 0:
-        args = ["rev-list", "--reverse", "--parents", local_sha, "--not", remote_sha]
-    elif remote:
-        args = ["rev-list", "--reverse", "--parents", local_sha, "--not", f"--remotes={remote}"]
-    else:
+    """[(sha, n_parents)] oldest first, or None when the range cannot be built.
+
+    Only against the tip the server advertised: a range cut from local remote-tracking refs
+    could be shrunk by moving one, so a push that creates a branch has no exemptible range.
+    """
+    if ZERO.match(remote_sha) or git("cat-file", "-e", f"{remote_sha}^{{commit}}").returncode != 0:
         return None
-    out = git_out(*args)
+    out = git_out("rev-list", "--reverse", "--parents", local_sha, "--not", remote_sha)
     if out is None:
         return None
     commits = []
@@ -266,13 +267,13 @@ def exempt(remote, branch, local_sha, remote_sha, cc_bin):
     # A push that drops commits from the remote tip (a rewind, or a rewrite whose new tip
     # is ledger-only) shows an empty or ledger-only range of ADDED commits, so the range
     # alone cannot exempt it: the remote tip must be an ancestor of what is pushed.
-    tip = None
-    if not ZERO.match(remote_sha):
-        if git("cat-file", "-e", f"{remote_sha}^{{commit}}").returncode != 0:
-            return False, "the remote tip is not present locally"
-        if git("merge-base", "--is-ancestor", remote_sha, local_sha).returncode != 0:
-            return False, "the push is not a fast-forward of the remote tip"
-        tip = remote_sha
+    if ZERO.match(remote_sha):
+        return False, "a push that creates the branch has no advertised tip to anchor the range"
+    if git("cat-file", "-e", f"{remote_sha}^{{commit}}").returncode != 0:
+        return False, "the remote tip is not present locally"
+    if git("merge-base", "--is-ancestor", remote_sha, local_sha).returncode != 0:
+        return False, "the push is not a fast-forward of the remote tip"
+    tip = remote_sha
     commits = range_commits(remote, local_sha, remote_sha)
     if commits is None:
         return False, "the pushed range cannot be built"
@@ -287,22 +288,20 @@ def exempt(remote, branch, local_sha, remote_sha, cc_bin):
         return False, "change-class is missing"
     # Policy trust anchor: only the tip the server advertised (remote_sha, checked present
     # above). A local remote-tracking ref is never trusted: a session can move it, and one
-    # left behind by a deleted branch is stale. A new branch has no tip, so it takes the
-    # synthetic policy.
+    # left behind by a deleted branch is stale.
     anchor = tip
     policy_args = None
     first = None
     tmp = None
     try:
-        if anchor is not None:
-            rc, data = ledger_verdict(cc_bin, commits[0][0], ["--policy-ref", anchor])
-            if rc in (0, 1):
-                if "pull_request" not in (data.get("bypass_rules") or []):
-                    return False, f"the ledger policy at {anchor} does not list pull_request in bypass_rules"
-                policy_args = ["--policy-ref", anchor]
-                first = (rc, data)
-            elif rc not in (3, 4):
-                return False, f"the ledger policy at {anchor} is unusable ({data.get('ledger_reason', 'error')})"
+        rc, data = ledger_verdict(cc_bin, commits[0][0], ["--policy-ref", anchor])
+        if rc in (0, 1):
+            if "pull_request" not in (data.get("bypass_rules") or []):
+                return False, f"the ledger policy at {anchor} does not list pull_request in bypass_rules"
+            policy_args = ["--policy-ref", anchor]
+            first = (rc, data)
+        elif rc not in (3, 4):
+            return False, f"the ledger policy at {anchor} is unusable ({data.get('ledger_reason', 'error')})"
         if policy_args is None:
             tmp = synthetic_policy()
             policy_args = ["--policy", tmp]
@@ -338,9 +337,11 @@ def judge(entries, remote, url, cc_bin):
     shown = os.environ.get("SYG_DIRECT_PUSH_URL_OVERRIDE") or url
     slug = github_repo(shown)
     if slug is None:
+        # git-hooks/pre-push only runs this check for a URL containing github.com, so the test
+        # below also holds for a direct caller that skips that gate.
         if "github" in (shown or "").lower():
             note("the remote URL names github but does not parse as github.com/OWNER/REPO (an SSH host "
-                 "alias?); the push is not checked.")
+                 "alias or another URL shape?); the push is not checked.")
         return blocks
     owner, repo = slug
     defaults = None

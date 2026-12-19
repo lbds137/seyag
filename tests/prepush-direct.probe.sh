@@ -285,6 +285,13 @@ git -C "$R" update-ref refs/remotes/origin/feat/x "$P"
 push origin HEAD:feat/x
 expect_block "new branch: a moved tracking ref does not supply a permissive policy" "pull request"
 
+# a moved tracking ref must not shrink a new branch's range either: the earlier code commit
+# is hidden, only a backlog-only tip is left
+fresh; FAKE_GH_MODE="pr"; commit code.txt; commit backlog/tasks/tip.md
+git -C "$R" update-ref refs/remotes/origin/feat/h HEAD~1
+push origin HEAD:feat/h
+expect_block "new branch: a moved tracking ref cannot hide earlier commits from the range" "pull request"
+
 # --- a remote URL naming github that does not parse (ssh host alias) ---------
 fresh; FAKE_GH_MODE="pr"; commit code.txt
 URLO=git@github.com-work:o/r.git push origin main
@@ -296,12 +303,17 @@ fresh; FAKE_GH_MODE="pr"; commit code.txt
 mkdir -p "$TMP/xdgcfg/seyag"; printf 'syg_allow_direct_push = "1"\n' >"$TMP/xdgcfg/seyag/config.toml"
 SYG_CONFIG=1 push origin main
 expect_block "user config.toml cannot set SYG_ALLOW_DIRECT_PUSH" "pull request"
+# positive control: the same user config.toml IS read (a host setting there turns the guard off)
+fresh; FAKE_GH_MODE="pr"; commit code.txt
+printf 'syg_direct_push = "0"\n' >"$TMP/xdgcfg/seyag/config.toml"
+SYG_CONFIG=1 push origin main
+expect_pass "control: user config.toml syg_direct_push = 0 is read and turns the guard off" 0
 : >"$TMP/xdgcfg/seyag/config.toml"
 
 fresh; FAKE_GH_MODE="pr"; commit code.txt
 mkdir -p "$R/.claude"; printf 'syg_direct_push = "0"\n' >"$R/.claude/seyag.toml"
 SYG_CONFIG=1 push origin main
-expect_block "project seyag.toml cannot switch the guard off (host setting)" "pull request"
+expect_block "project seyag.toml cannot switch the guard off (host setting)" "pull request" "host knob"
 
 # --- exempt push still meets the backlog lint ------------------------------
 fresh; FAKE_GH_MODE="pr"
