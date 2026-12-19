@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.339 - 2026-12-19
 
 ### Bug Fixes
-- **usage-sweep:** the cache-read weight is per model, not 0.1x for all: 0.025x on fable-5-1/5-2 and mythos-5-1/5-2, 0.05x on opus-5-5 and sonnet-5-5, 0.1x elsewhere, matched by model-ID prefix (TASK-472)
+- **usage-sweep:** the cache-read weight is per model, not 0.1x for all: 0.025x on fable-5-1/5-2 and mythos-5-1/5-2, 0.05x on opus-5-5 and sonnet-5-5, 0.1x elsewhere, matched by model-ID prefix (TASK-472) (#796)
 
 ## 0.3.338 - 2026-12-19
 
