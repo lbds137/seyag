@@ -22,9 +22,10 @@ Per pushed ref, in this order (cheapest first, no network until needed):
      and neither is a tip missing locally). Every commit in the range must
      pass `change-class ledger` (TASK-295): the `[ledger]` table of
      `.github/change-class.toml` read at the remote tip the server advertised
-     (the destination's remote-tracking ref for a new branch; never the pushed
-     commit or the working tree, so a push cannot exempt itself), which must
-     list `pull_request` in `bypass_rules`; with no table or no policy there, a synthetic policy
+     (never the pushed commit, the working tree or a local remote-tracking
+     ref, so a push cannot exempt itself), which must list `pull_request` in
+     `bypass_rules`; with no table or no policy there, and for a new branch
+     (no advertised tip), a synthetic policy
      from SYG_DIRECT_PUSH_EXEMPT_PATHS (default `backlog/**`). A merge commit,
      a root commit or more than MAX_COMMITS commits is never exempt. An empty
      range is exempt;
@@ -284,15 +285,16 @@ def exempt(remote, branch, local_sha, remote_sha, cc_bin):
             return False, f"{sha[:12]} is a {'merge' if parents > 1 else 'root'} commit"
     if not os.path.isfile(cc_bin):
         return False, "change-class is missing"
-    # Policy trust anchor: the tip the server advertised (remote_sha, checked present above)
-    # beats the local remote-tracking ref, which a session can move; the tracking ref is the
-    # fallback for a new branch.
-    anchor = tip or f"refs/remotes/{remote}/{branch}"
+    # Policy trust anchor: only the tip the server advertised (remote_sha, checked present
+    # above). A local remote-tracking ref is never trusted: a session can move it, and one
+    # left behind by a deleted branch is stale. A new branch has no tip, so it takes the
+    # synthetic policy.
+    anchor = tip
     policy_args = None
     first = None
     tmp = None
     try:
-        if git("rev-parse", "--verify", "-q", f"{anchor}^{{commit}}").returncode == 0:
+        if anchor is not None:
             rc, data = ledger_verdict(cc_bin, commits[0][0], ["--policy-ref", anchor])
             if rc in (0, 1):
                 if "pull_request" not in (data.get("bypass_rules") or []):
@@ -331,10 +333,14 @@ BYPASS_HELP = (
 
 
 def judge(entries, remote, url, cc_bin):
-    """(blocks, notes): message lists for the pushed refs."""
+    """Block messages for the pushed refs (a note goes straight to stderr)."""
     blocks = []
-    slug = github_repo(os.environ.get("SYG_DIRECT_PUSH_URL_OVERRIDE") or url)
+    shown = os.environ.get("SYG_DIRECT_PUSH_URL_OVERRIDE") or url
+    slug = github_repo(shown)
     if slug is None:
+        if "github" in (shown or "").lower():
+            note("the remote URL names github but does not parse as github.com/OWNER/REPO (an SSH host "
+                 "alias?); the push is not checked.")
         return blocks
     owner, repo = slug
     defaults = None

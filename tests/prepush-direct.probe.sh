@@ -273,6 +273,36 @@ commit ledger/a.md
 push origin main
 expect_block "policy table without bypass_rules pull_request: not exempt" "pull request"
 
+# --- new branch: a moved remote-tracking ref supplies no policy -------------
+fresh; FAKE_GH_MODE="pr"
+commit .github/change-class.toml 'version = 1
+[ledger]
+paths = ["**"]
+store_lint = ["true"]
+bypass_rules = ["pull_request"]'
+P=$(git -C "$R" rev-parse HEAD); commit code.txt
+git -C "$R" update-ref refs/remotes/origin/feat/x "$P"
+push origin HEAD:feat/x
+expect_block "new branch: a moved tracking ref does not supply a permissive policy" "pull request"
+
+# --- a remote URL naming github that does not parse (ssh host alias) ---------
+fresh; FAKE_GH_MODE="pr"; commit code.txt
+URLO=git@github.com-work:o/r.git push origin main
+expect_pass "ssh host alias: the push is not checked" 0
+case "$ERR" in *"not checked"*) ok "ssh host alias: a note says so" ;; *) bad "ssh host alias: no note: $ERR" ;; esac
+
+# --- config files cannot set the bypass or switch the guard off -------------
+fresh; FAKE_GH_MODE="pr"; commit code.txt
+mkdir -p "$TMP/xdgcfg/seyag"; printf 'syg_allow_direct_push = "1"\n' >"$TMP/xdgcfg/seyag/config.toml"
+SYG_CONFIG=1 push origin main
+expect_block "user config.toml cannot set SYG_ALLOW_DIRECT_PUSH" "pull request"
+: >"$TMP/xdgcfg/seyag/config.toml"
+
+fresh; FAKE_GH_MODE="pr"; commit code.txt
+mkdir -p "$R/.claude"; printf 'syg_direct_push = "0"\n' >"$R/.claude/seyag.toml"
+SYG_CONFIG=1 push origin main
+expect_block "project seyag.toml cannot switch the guard off (host setting)" "pull request"
+
 # --- exempt push still meets the backlog lint ------------------------------
 fresh; FAKE_GH_MODE="pr"
 mkdir -p "$R/backlog/tasks"; printf 'project_name: x\n' >"$R/backlog/config.yml"
