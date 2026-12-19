@@ -1,7 +1,7 @@
 ---
 id: TASK-469
 title: claude-role refuses a write when the calling session cannot be identified
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-19T18:25:00Z'
 labels:
@@ -24,8 +24,16 @@ Wanted: a write (`--set`, `--handoff`, `--next`, `--stamp`) whose caller cannot 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The fallback that picked another role's file is traced and named in the task notes
-- [ ] #2 A write with no `--file`, no cwd match and no identifiable session exits non-zero, changes no role file, and prints the file it would have picked plus the `--file` form
-- [ ] #3 Writes that identify the caller by cwd, by `--file`, or by session id behave as today
-- [ ] #4 Red-first probe: run from `$HOME` with no `--file`, assert a non-zero exit and that no role file changed; plus one row per accepted way of identifying the caller
+- [x] #1 The fallback that picked another role's file is traced and named in the task notes
+- [x] #2 A write with no `--file`, no cwd match and no identifiable session exits non-zero, changes no role file, and prints the file it would have picked plus the `--file` form
+- [x] #3 Writes that identify the caller by cwd, by `--file`, or by session id behave as today
+- [x] #4 Red-first probe: run from `$HOME` with no `--file`, assert a non-zero exit and that no role file changed; plus one row per accepted way of identifying the caller
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Traced (AC#1): there is no fallback. With no CLAUDE_PID the write path takes `$PWD`, and `folder_of` returns its basename. The basename of `$HOME` is the user name, which was also a role name, so the write matched that role file. A missing role file was already refused ("no role file at").
+
+The description said the caller matched no role folder; it matched one by coincidence. The rule built is therefore: no `--file`, no session cwd (CLAUDE_PID), and the resolved folder is `$HOME` itself -> exit 1, nothing written. A session started in `$HOME` still resolves as before. `--size` and `--path` are reads and are unchanged.
+<!-- SECTION:NOTES:END -->
