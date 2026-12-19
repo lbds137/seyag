@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.338 - 2026-12-19
 
 ### Bug Fixes
-- **claude-role:** a write with no `--file` and no session (no `CLAUDE_PID`) from a folder that resolves to `$HOME` is refused with exit 1, naming the file it would have picked and the `--file` form; the basename of `$HOME` is the user name, so it could match an unrelated role file of that name (TASK-469)
+- **claude-role:** a write with no `--file` and no session (no `CLAUDE_PID`) from a folder that resolves to `$HOME` is refused with exit 1, naming the file it would have picked and the `--file` form; the basename of `$HOME` is the user name, so it could match an unrelated role file of that name; applies to every write verb, `--due` and `--deck` included (TASK-469) (#795)
 
 ## 0.3.337 - 2026-12-19
 

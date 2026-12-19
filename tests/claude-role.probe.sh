@@ -890,6 +890,8 @@ out=$(cd "$uhome/sub" && HOME=$uhome CLAUDE_PID='' "$CR" --note "x" 2>&1); rc=$?
 if [ "$rc" = 1 ] && cmp -s "$roles/sam.md" "$home/sam.orig"; then ok "a subfolder of a repo at \$HOME is refused too"
 else bad "repo-at-HOME subfolder: rc=$rc $out"; cp "$home/sam.orig" "$roles/sam.md"; fi
 rm -rf "$uhome/.git"
+home_refused "--due" --next "x" --due 2026-11-20
+home_refused "--deck" --deck --need "another"
 from_home --note "by file" --file "$roles/sam.md" >/dev/null
 grep -q 'by file' "$roles/sam.md" && ok "--file from \$HOME still writes" || bad "--file from \$HOME did not write"
 (cd "$uhome" && exec sleep 30) & sess=$!
