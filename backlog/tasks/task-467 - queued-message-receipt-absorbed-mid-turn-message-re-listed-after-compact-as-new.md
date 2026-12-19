@@ -3,7 +3,7 @@ id: TASK-467
 title: >-
   queued-message-receipt: absorbed mid-turn message re-listed after /compact as
   new
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18T21:21:00Z'
 labels:
@@ -35,8 +35,8 @@ Fix leads (CHECK AGAINST THE HOOK CODE - neither reporter has read it):
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An absorbed message is not re-listed on the first prompt after a simulated compaction
-- [ ] #2 A cross-session message preview shows the sender and body start, not only the wrapper tag
+- [x] #1 An absorbed message is not re-listed on the first prompt after a simulated compaction
+- [x] #2 A cross-session message preview shows the sender and body start, not only the wrapper tag
 <!-- AC:END -->
 
 ## Implementation Notes
