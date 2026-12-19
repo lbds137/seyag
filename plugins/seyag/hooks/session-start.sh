@@ -32,6 +32,10 @@
 #   always-loaded set exceeds it, one `seyag context budget: ` line carries weigh's
 #   OVER BUDGET message verbatim (component `context-budget`; skipped under
 #   `SYG_STABLE_PROMPT=1` or `SYG_DISABLE=context-budget`).
+# - startup / clear / compact: when `SYG_BROAD_WALK_MOUNT_DIR` is non-empty and
+#   `broad-walk-guard` is enabled, runs `lib/mount_knob.py` and appends one
+#   warning line if the value watches no mount (relative after `~` expansion, or
+#   normalizing to `/` or `//`), without echoing the configured value.
 # - resume: outputs nothing.
 # - every source: deletes prompt-hook state files older than 7 days (below),
 #   and runs `seyag-git-hooks relink` (adds one line only when it rewrote
@@ -354,6 +358,19 @@ case "$SOURCE" in
           fi
           ;;
       esac
+    fi
+    # Surface a set-but-inert SYG_BROAD_WALK_MOUNT_DIR (relative after ~
+    # expansion, or normalizing to / or //) instead of letting broad-walk-guard
+    # silently watch no mount. Empty or unset never starts python; stderr and
+    # failures are silent; the configured value is never echoed.
+    if [ -n "${SYG_BROAD_WALK_MOUNT_DIR:-}" ] && syg_enabled broad-walk-guard \
+      && [ -r "$HOOK_DIR/lib/mount_knob.py" ] && command -v python3 >/dev/null 2>&1; then
+      _syg_mnt_cmd=(python3 -I -B "$HOOK_DIR/lib/mount_knob.py")
+      command -v timeout >/dev/null 2>&1 && _syg_mnt_cmd=(timeout 5 "${_syg_mnt_cmd[@]}")
+      _syg_mnt_reason=$("${_syg_mnt_cmd[@]}" 2>/dev/null) || _syg_mnt_reason=""
+      _syg_mnt_reason=${_syg_mnt_reason%%$'\n'*}
+      [ -z "$_syg_mnt_reason" ] || TEXT="${TEXT:+$TEXT
+}broad-walk-guard is watching no mount: SYG_BROAD_WALK_MOUNT_DIR $_syg_mnt_reason. Tell the owner; it is read from the environment only and needs an absolute directory below /."
     fi
     ;;
 esac
