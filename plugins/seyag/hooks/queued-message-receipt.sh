@@ -16,13 +16,16 @@
 # not delivery). Only DELIVERED items (`dequeue` / `remove`) are reported so
 # still-pending undelivered user messages never leak early.
 #
-# State: one file per session holding the highest delivery (`dequeue`/`remove`)
-# timestamp already reported. The FIRST run of a session only baselines that
-# file and stays silent, so pre-existing history never spams. The transcript is
-# written ASYNCHRONOUSLY and may lag the hook, which is why catch-up is the
-# design: a delivery that had not been flushed at this firing is simply picked
-# up at the next one. Do NOT add sleeps or retries here — the state file is
-# what makes lag harmless.
+# State: one file per session. Line 1 holds the highest delivery
+# (`dequeue`/`remove`) timestamp already reported. Optional line 2 holds
+# space-separated enqueue (`at`) timestamps of cross-session messages already
+# carried as a prompt before their delivery flushed, newest last, capped at 20
+# (old and new versions share line 1 seamlessly). The FIRST run of a session
+# only baselines that file and stays silent, so pre-existing history never
+# spams. The transcript is written ASYNCHRONOUSLY and may lag the hook, which
+# is why catch-up is the design: a delivery that had not been flushed at this
+# firing is simply picked up at the next one. Do NOT add sleeps or retries here
+# — the state file is what makes lag harmless.
 #
 # Fail-open everywhere (exit 0, no output): no jq, no/unreadable transcript, no
 # session id. A missed reminder is a missed reminder; a hook that errors on a
@@ -61,15 +64,16 @@ command -v jq >/dev/null 2>&1 || exit 0
 # Load-bearing: the message being submitted RIGHT NOW is itself written to the
 # transcript as an enqueue and delivery (`dequeue` or `remove`), so whenever
 # that delivery lands before this hook runs, the current message would report
-# itself as mid-turn. Matching it by content is what excludes it. Known
-# accepted gap, the flush-order mirror image: when the current message's
-# delivery flushes AFTER this hook ran, the NEXT firing sees its delivery
-# timestamp as newer than state and reports an already-answered ordinary
-# message one turn late. Because `dequeue` flushes slightly later than
-# `enqueue`, this catch-up window is slightly wider; the banner's own wording
-# ("confirm instead of re-answering") still bounds the cost. Upgrading a live
-# session whose prior state file holds an enqueue timestamp may similarly
-# re-report an in-flight item once on delivery, bounded by the same wording.
+# itself as mid-turn. Matching it by content is what excludes it. For
+# cross-session messages whose `remove`/`dequeue` flushes AFTER this firing
+# (~44 ms lag observed live), a still-pending enqueue matching `$PROMPT` has
+# its enqueue timestamp recorded on state line 2 and is skipped once delivered.
+# Known accepted gap (human-typed messages only — kept unchanged by design):
+# when a human message's delivery flushes AFTER this hook ran, the NEXT firing
+# sees its delivery timestamp as newer than state and reports it one turn late;
+# the banner's own wording ("confirm instead of re-answering") bounds the cost.
+# Upgrading a live session whose prior state file holds an enqueue timestamp
+# may similarly re-report an in-flight item once on delivery.
 PROMPT=$(jq -r '.prompt // empty' <<<"$INPUT" 2>/dev/null || echo "")
 
 TRANSCRIPT=$(jq -r '.transcript_path // empty' <<<"$INPUT" 2>/dev/null || echo "")
@@ -101,7 +105,9 @@ mkdir -p -m 700 "$STATE_DIR" 2>/dev/null || exit 0
 chmod 700 "$STATE_DIR" 2>/dev/null || true
 
 # One record per delivered queue item (`dequeue` or `remove`) as
-# `delivery_timestamp<TAB>report|skip<TAB>content`.
+# `delivery_timestamp<TAB>report|skip<TAB>content`, plus at most one trailing
+# `pending<TAB><at>` row when a still-pending cross-session enqueue matches the
+# current prompt (separated in bash before MAX_TS).
 #
 # `jq -Rrn` with `reduce inputs` and `fromjson?` is required rather than a
 # plain `jq -c` stream: `tail -c` cuts on a byte boundary, so the first line of
@@ -110,8 +116,8 @@ chmod 700 "$STATE_DIR" 2>/dev/null || true
 # avoids parsing non-queue lines, and `fromjson?` discards any cut line.
 #
 # Queue simulation across the tail window:
-#   enqueue — pushes `{content}` (or `{content: null}` when `.content` is
-#             absent/non-string so FIFO alignment stays intact).
+#   enqueue — pushes `{content, at}` (or `{content: null, at}` when `.content`
+#             is absent/non-string so FIFO alignment stays intact).
 #   dequeue — pops `.q[0]` and emits `[delivery_ts, flag, content]` (or
 #             `[delivery_ts, "skip", ""]` for a null placeholder). Orphan
 #             dequeues on an empty queue are ignored.
@@ -126,9 +132,11 @@ chmod 700 "$STATE_DIR" 2>/dev/null || true
 #
 # @tsv escapes tabs, newlines and backslashes inside the content, so one
 # delivered entry is always exactly one output line no matter what the user
-# typed.
+# typed. Reported cross-session messages are condensed in jq (where content is
+# intact) to `from <from-name>: <first non-blank body line>` ("peer" when
+# `from-name` is absent).
 #
-# The three non-reportable shapes are CLASSIFIED here rather than filtered out,
+# The non-reportable shapes are CLASSIFIED here rather than filtered out,
 # because a skipped delivery must still advance the state timestamp: it was
 # seen, it is just not worth a receipt. Dropping it instead would pin state
 # below the newest delivery forever and force a full re-evaluation on every
@@ -138,6 +146,9 @@ chmod 700 "$STATE_DIR" 2>/dev/null || true
 #                          57 of 62 queued items in a measured window.
 #   /…                   — a slash command; Claude Code owns it, nothing to ack.
 #   == the current prompt — the message being submitted right now (see $PROMPT).
+#   at in $handled       — a cross-session item whose enqueue `at` was already
+#                          recorded as matching an earlier prompt before its
+#                          delivery flushed.
 #
 # The prompt exclusion matches by CONTENT, not entry identity, so an earlier,
 # genuinely mid-turn message whose text happens to equal the current prompt is
@@ -153,14 +164,32 @@ chmod 700 "$STATE_DIR" 2>/dev/null || true
 # every relayed message reported itself as mid-turn.
 JQ_FILTER='
   def trim: sub("^[[:space:]]+"; "") | sub("[[:space:]]+$"; "");
-  def norm: trim | sub("^(?<head><cross-session-message[^>]*?) hop-chain=\"[^\"]*\""; "\(.head)");
-  def classify($now; $c):
+  def norm: trim | sub("^(?<head><cross-session-message(?:[^\"\u0027>]|\"[^\"]*\"|\u0027[^\u0027]*\u0027)*?) hop-chain=\"[^\"]*\""; "\(.head)");
+  def is_xs: startswith("<cross-session-message");
+  def xs_preview:
+    trim as $t
+    | (($t | capture("\\A(?<tag><cross-session-message(?:[[:space:]](?:[^\"\u0027>]|\"[^\"]*\"|\u0027[^\u0027]*\u0027)*)?)>(?<body>[\\s\\S]*)\\z")) // null) as $m
+    | if $m == null then .
+      else
+        ((($m.tag | capture("(?:^|[[:space:]])from-name=\"(?<v>[^\"]*)\""))
+          // ($m.tag | capture("(?:^|[[:space:]])from-name=\u0027(?<v>[^\u0027]*)\u0027"))
+          // null)
+          | if . != null then (.v | trim) else "" end) as $raw_who
+        | (if ($raw_who | length) > 0 then $raw_who else "peer" end) as $who
+        | ($m.body | sub("</cross-session-message>[[:space:]]*\\z"; "") | split("\n") | map(trim) | map(select(length > 0)) | .[0] // "") as $line
+        | "from \($who): \($line)"
+      end;
+  def preview($c):
+    if ($c | trim | is_xs) then ($c | xs_preview) else $c end;
+  def classify($now; $seen; $c; $at):
     ($c | norm) as $body
     | if ($body | startswith("<task-notification>")) then "skip"
       elif ($body | startswith("/")) then "skip"
       elif $body == $now then "skip"
+      elif ($at != null and ($body | is_xs) and ($seen | has($at))) then "skip"
       else "report" end;
   ($prompt | norm) as $now
+  | ($handled | split(" ") | map(select(length > 0) | {key: ., value: true}) | from_entries) as $seen
   | reduce (
       inputs
       | select(contains("queue-operation"))
@@ -169,13 +198,14 @@ JQ_FILTER='
     ) as $ev (
       {q: [], out: []};
       if $ev.operation == "enqueue" then
-        .q += [{content: (if ($ev.content | type) == "string" then $ev.content else null end)}]
+        .q += [{content: (if ($ev.content | type) == "string" then $ev.content else null end), at: $ev.timestamp}]
       elif $ev.operation == "dequeue" then
         if (.q | length) > 0 then
           .q[0] as $item
           | .q = .q[1:]
           | .out += [(if $item.content != null then
-                        [$ev.timestamp, classify($now; $item.content), $item.content]
+                        classify($now; $seen; $item.content; $item.at) as $flag
+                        | [$ev.timestamp, $flag, (if $flag == "report" then preview($item.content) else "" end)]
                       else
                         [$ev.timestamp, "skip", ""]
                       end)]
@@ -187,11 +217,13 @@ JQ_FILTER='
           ($ev.content | norm) as $target
           | .q as $q
           | ([range(0; ($q | length)) | select($q[.].content != null and ($q[.].content | norm) == $target)][0]) as $idx
+          | (if $idx != null then $q[$idx].at else null end) as $at
           | (if $idx != null then $idx
              else [range(0; ($q | length)) | select($q[.].content == null)][0]
              end) as $rm
           | (if $rm != null then .q = ($q[:$rm] + $q[$rm+1:]) else . end)
-          | .out += [[$ev.timestamp, classify($now; $ev.content), $ev.content]]
+          | classify($now; $seen; $ev.content; $at) as $flag
+          | .out += [[$ev.timestamp, $flag, (if $flag == "report" then preview($ev.content) else "" end)]]
         else
           .q as $q
           | ([range(0; ($q | length)) | select($q[.].content == null)][0]
@@ -205,18 +237,68 @@ JQ_FILTER='
         .
       end
     )
-  | .out[]
+  | (
+      .out[],
+      (
+        [.q[] | select(.content != null) | select((.content | norm) as $n | ($n | is_xs) and $n == $now)][0]
+        | if . != null then ["pending", .at] else empty end
+      )
+    )
   | @tsv
 '
 
+HANDLED_ATS=""
+if [ -f "$STATE_FILE" ]; then
+    HANDLED_ATS=$(sed -n '2p' "$STATE_FILE" 2>/dev/null || echo "")
+fi
+
 mapfile -t ENTRIES < <(
     tail -c "$TAIL_BYTES" "$TRANSCRIPT" 2>/dev/null |
-        jq -Rrn --arg prompt "$PROMPT" "$JQ_FILTER" 2>/dev/null
+        jq -Rrn --arg prompt "$PROMPT" --arg handled "$HANDLED_ATS" "$JQ_FILTER" 2>/dev/null
 )
+
+# Separate any `pending<TAB><at>` row BEFORE computing MAX_TS ("pending" sorts
+# above every ISO8601 timestamp under LC_COLLATE=C).
+PENDING_AT=""
+DELIVERED=()
+for entry in "${ENTRIES[@]}"; do
+    case "$entry" in
+        pending$'\t'*)
+            if [ -z "$PENDING_AT" ]; then
+                PENDING_AT=${entry#*$'\t'}
+            fi
+            ;;
+        *)
+            DELIVERED+=("$entry")
+            ;;
+    esac
+done
+
+update_handled() { # $1 = existing space-separated list, $2 = new enqueue ts
+    local IFS=' '
+    local -a existing=() next=()
+    local tok drop
+    [ -n "$1" ] && read -r -a existing <<<"$1"
+    for tok in "${existing[@]}"; do
+        [ -n "$tok" ] || continue
+        [ "$tok" = "$2" ] && continue
+        next+=("$tok")
+    done
+    next+=("$2")
+    if [ "${#next[@]}" -gt 20 ]; then
+        drop=$((${#next[@]} - 20))
+        next=("${next[@]:drop}")
+    fi
+    printf '%s' "${next[*]}"
+}
+
+if [ -n "$PENDING_AT" ]; then
+    HANDLED_ATS=$(update_handled "$HANDLED_ATS" "$PENDING_AT")
+fi
 
 # Every delivered entry advances the max, skipped ones included.
 MAX_TS=""
-for entry in "${ENTRIES[@]}"; do
+for entry in "${DELIVERED[@]}"; do
     ts=${entry%%$'\t'*}
     [ -n "$ts" ] || continue
     if [ -z "$MAX_TS" ] || [[ "$ts" > "$MAX_TS" ]]; then
@@ -227,13 +309,18 @@ done
 write_state() { # $1 = timestamp to record
     # Never move the high-water mark backward: if a transcript were ever
     # rewritten non-monotonically (no observed trigger — defensive only), a
-    # lower scan max must not re-open already-reported entries.
-    local current=""
+    # lower scan max must not re-open already-reported entries. Still persist
+    # line 2 when handled timestamps exist so a pending match is not lost.
+    local ts="$1" current=""
     [ -f "$STATE_FILE" ] && current=$(head -n 1 "$STATE_FILE" 2>/dev/null || echo "")
-    if [ -n "$current" ] && [[ "$current" > "$1" ]]; then
-        return 0
+    if [ -n "$current" ] && [[ "$current" > "$ts" ]]; then
+        ts="$current"
     fi
-    printf '%s\n' "$1" >"$STATE_FILE" 2>/dev/null || return 0
+    if [ -n "$HANDLED_ATS" ]; then
+        printf '%s\n%s\n' "$ts" "$HANDLED_ATS" >"$STATE_FILE" 2>/dev/null || return 0
+    else
+        printf '%s\n' "$ts" >"$STATE_FILE" 2>/dev/null || return 0
+    fi
     chmod 600 "$STATE_FILE" 2>/dev/null || true
 }
 
@@ -278,7 +365,7 @@ EXCERPTS=()
 # same-millisecond straddle across two separate firings is rare enough that
 # the fail-open posture (a missed reminder is a missed reminder) covers it.
 # >= is not the fix — it would re-report the boundary entry on every firing.
-for entry in "${ENTRIES[@]}"; do
+for entry in "${DELIVERED[@]}"; do
     ts=${entry%%$'\t'*}
     [ -n "$ts" ] || continue
     [[ "$ts" > "$STATE_TS" ]] || continue

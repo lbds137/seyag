@@ -3,7 +3,7 @@ id: TASK-467
 title: >-
   queued-message-receipt: absorbed mid-turn message re-listed after /compact as
   new
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-18T21:21:00Z'
 labels:
@@ -38,3 +38,9 @@ Fix leads (CHECK AGAINST THE HOOK CODE - neither reporter has read it):
 - [ ] #1 An absorbed message is not re-listed on the first prompt after a simulated compaction
 - [ ] #2 A cross-session message preview shows the sender and body start, not only the wrapper tag
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-19: compaction is not the cause. UserPromptSubmit fires as the queued peer message is absorbed, and its `remove` record lands a few ms later, so the current-prompt exclusion cannot match; the next firing (post-compact or not) listed it. Both reported incidents replayed: the old hook re-lists, the fixed one is silent. The fix is scoped to cross-session content; TASK-476 holds what was left.
+<!-- SECTION:NOTES:END -->
