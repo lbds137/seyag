@@ -1005,4 +1005,23 @@ mu_out=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/malformed-u
   && ok "malformed usage token counts and non-list iterations count in unparseable_lines without crashing (10,3)" \
   || bad "malformed usage tokens / non-list iterations failed (rc $mu_rc): $(jq -c '{total_weighted, unparseable_lines}' <<<"$mu_out")"
 
+# 5. Cache-read weight is per model (TASK-472): 1000 cache-read tokens per reply.
+# Weights: opus-5-5 0.05 (50), sonnet-5-5 0.05 (50), fable-5-2 0.025 (25), opus-5 0.1 (100),
+# haiku-5-5 0.1 (100), dated opus-5-5 0.05 (50). Sum 375.
+CR="$T/cache-projects"; mkdir -p "$CR/slugC"
+{ line cr1 2026-09-24T02:00:00Z 0 0 1000 text claude-opus-5-5
+  line cr2 2026-09-24T02:01:00Z 0 0 1000 text claude-sonnet-5-5
+  line cr3 2026-09-24T02:02:00Z 0 0 1000 text claude-fable-5-2
+  line cr4 2026-09-24T02:03:00Z 0 0 1000 text claude-opus-5
+  line cr5 2026-09-24T02:04:00Z 0 0 1000 text claude-haiku-5-5
+  line cr6 2026-09-24T02:05:00Z 0 0 1000 text claude-opus-5-5-20261001
+} > "$CR/slugC/s1.jsonl"
+crj=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$CR" "$US" --since 2026-09-24T01:00Z --json); cr_rc=$?
+[ "$cr_rc" = 0 ] && [ "$(jq .total_weighted <<<"$crj")" = 375 ] \
+  && ok "cache-read weight per model: total 375" \
+  || bad "cache-read total (rc $cr_rc): $(jq -c '{total_weighted, by_model}' <<<"$crj")"
+[ "$(jq -r '[.by_model["claude-opus-5-5"].weighted, .by_model["claude-sonnet-5-5"].weighted, .by_model["claude-fable-5-2"].weighted, .by_model["claude-opus-5"].weighted, .by_model["claude-haiku-5-5"].weighted, .by_model["claude-opus-5-5-20261001"].weighted] | join(",")' <<<"$crj")" = "50,50,25,100,100,50" ] \
+  && ok "cache-read weight per model: opus-5-5 50, sonnet-5-5 50, fable-5-2 25, opus-5 100, haiku-5-5 100, dated opus-5-5 50" \
+  || bad "cache-read per model $(jq -c '[.by_model[].weighted]' <<<"$crj")"
+
 exit $fail

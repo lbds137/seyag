@@ -32,8 +32,10 @@ usage, with output_tokens growing as the reply streams. Summing lines overcounts
 this script counts each reply (message id + request id) once, at its largest
 output_tokens, across all files.
 
-Weights: input 1x, output 5x, cache read 0.1x, cache write 1.25x. They track
-the trend and the delegation ratio; the plan meter is the instrument for pace.
+Weights: input 1x, output 5x, cache write 1.25x. Cache read is per model: 0.025x on
+fable-5-1/5-2 and mythos-5-1/5-2, 0.05x on opus-5-5 and sonnet-5-5, 0.1x on every
+other model (CACHE_READ_WEIGHTS). They track the trend and the delegation
+ratio; the plan meter is the instrument for pace.
 
 Meter-point shares are of the swept set: with --slug the per-slug points sum
 to less than the window's total weekly delta; shares and points cover billed
@@ -80,6 +82,16 @@ except Exception:
 
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 WEIGHTS = {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25}
+# Cache-read weight per model (TASK-472), matched by model-ID prefix so dated IDs match.
+# Models not listed take WEIGHTS["cache_read"].
+CACHE_READ_WEIGHTS = (
+    ("claude-fable-5-1", 0.025),
+    ("claude-fable-5-2", 0.025),
+    ("claude-mythos-5-1", 0.025),
+    ("claude-mythos-5-2", 0.025),
+    ("claude-opus-5-5", 0.05),
+    ("claude-sonnet-5-5", 0.05),
+)
 FITTED_FAMILIES = ("opus", "sonnet", "haiku", "fable", "claude-other")
 
 
@@ -135,11 +147,18 @@ def meter():
         return None
 
 
-def weigh(u):
+def cache_read_weight(model):
+    for prefix, w in CACHE_READ_WEIGHTS:
+        if model.startswith(prefix):
+            return w
+    return WEIGHTS["cache_read"]
+
+
+def weigh(u, model):
     return (
         (u.get("input_tokens") or 0) * WEIGHTS["input"]
         + (u.get("output_tokens") or 0) * WEIGHTS["output"]
-        + (u.get("cache_read_input_tokens") or 0) * WEIGHTS["cache_read"]
+        + (u.get("cache_read_input_tokens") or 0) * cache_read_weight(model)
         + (u.get("cache_creation_input_tokens") or 0) * WEIGHTS["cache_write"]
     )
 
@@ -375,7 +394,7 @@ def extract_ticks_and_intervals(readings, replies, meter_field, max_gap, max_spa
                 rep_epoch = r[5]
                 if t_start <= rep_epoch < t_end:
                     fam = family(r[3])
-                    w = weigh(r[4])
+                    w = weigh(r[4], r[3])
                     if fam in iv_spend:
                         iv_spend[fam] += w
 
@@ -480,7 +499,7 @@ def probe_window(start_str, end_str, readings, meter_field, replies, fit_rates, 
     for r in span_replies:
         f = family(r[3])
         if f in all_spend:
-            all_spend[f] += weigh(r[4])
+            all_spend[f] += weigh(r[4], r[3])
     all_spend_M = {f: round(all_spend[f] / 1e6, 2) for f in FITTED_FAMILIES}
     all_est = sum((all_spend[f] / 1e6) * fit_rates[f] for f in FITTED_FAMILIES)
 
@@ -521,7 +540,7 @@ def probe_window(start_str, end_str, readings, meter_field, replies, fit_rates, 
         for r in scoped_replies:
             f = family(r[3])
             if f in run_spend:
-                run_spend[f] += weigh(r[4])
+                run_spend[f] += weigh(r[4], r[3])
         run_spend_M = {f: round(run_spend[f] / 1e6, 2) for f in FITTED_FAMILIES}
         run_est = sum((run_spend[f] / 1e6) * fit_rates[f] for f in FITTED_FAMILIES)
         run_sample_ests = [
@@ -833,12 +852,12 @@ def main():
     by_slug_billed = defaultdict(float)
     by_session_billed = defaultdict(float)
     for slug, scope, session, model, u, epoch in report_replies.values():
-        w = weigh(u)
+        w = weigh(u, model)
         d = by_model[model]
         d["weighted"] += w
         d["msgs"] += 1
         d["output"] += u.get("output_tokens") or 0
-        d["cache_read_w"] += (u.get("cache_read_input_tokens") or 0) * WEIGHTS["cache_read"]
+        d["cache_read_w"] += (u.get("cache_read_input_tokens") or 0) * cache_read_weight(model)
         by_slug[folder_label(slug)] += w
         by_scope[scope] += w
         if a.by_session:
@@ -909,10 +928,10 @@ def main():
 
         all_reply_list = list(replies.values())
         window_replies = [r for r in all_reply_list if since_ts < r[5] < until_ts]
-        unbilled_weighted = sum(weigh(r[4]) for r in window_replies if family(r[3]) == "unbilled")
+        unbilled_weighted = sum(weigh(r[4], r[3]) for r in window_replies if family(r[3]) == "unbilled")
         unbilled_M = round(unbilled_weighted / 1e6, 2)
         window_spend_M = {
-            f: round(sum(weigh(r[4]) for r in window_replies if family(r[3]) == f) / 1e6, 2)
+            f: round(sum(weigh(r[4], r[3]) for r in window_replies if family(r[3]) == f) / 1e6, 2)
             for f in FITTED_FAMILIES
         }
         fitted_spend_M = {

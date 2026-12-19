@@ -42,7 +42,7 @@ It reads every main-loop session file and every `subagents/` file (subagent spen
 
 Folder names starting with `-tmp` embed a session id, so the sweep prints them as one `-tmp*` row.
 
-Weights (fixed; don't re-derive them mid-audit): input 1x, output 5x, cache read 0.1x, cache write 1.25x. Cache reads are usually 75-80% of the weighted bill, so the lever is the number of main-loop tool calls, not reply length: each call re-reads the whole context.
+Weights (fixed; don't re-derive them mid-audit): input 1x, output 5x, cache write 1.25x, and cache read per model: 0.025x on fable-5-1/5-2 and mythos-5-1/5-2, 0.05x on opus-5-5 and sonnet-5-5, 0.1x on every other model. Ledger rows written before 0.3.339 weighted every cache read 0.1x, so compare totals across that line with care. Cache reads are a large share of the weighted bill (75-80% when every read weighed 0.1x), so the lever is the number of main-loop tool calls, not reply length: each call re-reads the whole context.
 
 What the sweep can't see:
 - **Cloud sessions** (`claude --cloud`, claude.ai/code) leave no local JSONL, and `claude --teleport` without a new turn doesn't write one either (probed 2026-09-25). How they bill has changed as credits came and went, so confirm the current billing with the owner rather than assuming. If they bill the plan, the meter counts them and the sweep doesn't: note cloud units in the row and treat the implied capacity as inflated.
