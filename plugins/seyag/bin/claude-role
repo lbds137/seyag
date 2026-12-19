@@ -26,7 +26,8 @@
 #                          # rendered session-start size (N/10000 UTF-16 units) and headroom
 #   claude-role --set status="…" [holds="…"|--holds TEXT] [route=PRESET] [parked="…"] [week-exempt=true|false] [--handoff FILE] [--file F]
 #                          # checkpoint: set fields in the calling session's role file (its start
-#                          # folder via CLAUDE_PID, else the current folder); status/holds
+#                          # folder via CLAUDE_PID, else the current folder; with no CLAUDE_PID a
+#                          # current folder resolving to $HOME is refused without --file); status/holds
 #                          # stamp updated; status= also stamps status_at (same text too). route=
 #                          # must be a preset-shaped name, is refused when listed in
 #                          # $SYG_ROLE_HEADLESS_ROUTES, and is checked by $SYG_ROUTE_SHOW_CMD when
@@ -127,14 +128,16 @@ need_role_dir() {
     [ -d "$ROLES" ] || { echo "claude-role: no role dir at $ROLES (set SYG_ROLE_DIR)" >&2; exit 1; }
 }
 
-# Project folder name for a directory: the main checkout's name inside a git repo, else the folder's.
-folder_of() {
+# Project folder for a directory: the main checkout inside a git repo, else the folder itself.
+# folder_of prints its name.
+folder_dir() {
     local d=$1 common
     if common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
         d=$(dirname "$common")
     fi
-    basename "$d"
+    printf '%s\n' "$d"
 }
+folder_of() { basename "$(folder_dir "$1")"; }
 
 # field <file> <key>: a value from the file's leading --- frontmatter block. Claude Code's memory
 # system rewrites frontmatter it finds in a memory directory, nesting keys under `metadata:` and quoting
@@ -1018,9 +1021,9 @@ PYEOF
         # The calling session's own folder, not the shell's cwd: a session that cd's into another
         # repo (a commit made elsewhere) would otherwise overwrite that repo's role. Claude Code
         # sets CLAUDE_PID, and its process cwd is the folder the session was started in.
-        home_dir=$PWD
+        home_dir=$PWD; has_session=0
         if [ -n "${CLAUDE_PID:-}" ] && sess=$(readlink "/proc/$CLAUDE_PID/cwd" 2>/dev/null) && [ -d "$sess" ]; then
-            home_dir=$sess
+            home_dir=$sess; has_session=1
         fi
         file="$ROLES/$(folder_of "$home_dir").md"
         pairs=(); handoff=""
@@ -1150,6 +1153,12 @@ PYEOF
                     exit 2 ;;
             esac
         done
+        # With no session and no --file the cwd is all there is, and $HOME is no project folder: its
+        # name is the user name, so matching a role file of that name would be coincidence.
+        if [ "$has_file" -eq 0 ] && [ "$has_session" -eq 0 ] && [ "$(folder_dir "$home_dir")" -ef "${HOME:-}" ]; then
+            echo "claude-role: refused, nothing written: no session identifies the caller and the current folder resolves to \$HOME, so $file is a guess. Name the role file: claude-role --file '$ROLES/<role>.md' …" >&2
+            exit 1
+        fi
         head=$(head_text "$file"; printf x); head=${head%x}
         { printf '%s\n' "$ROLE_FM_PY"; printf '%s\n' "$ROLE_TAG_PY"; cat <<'PYEOF'; } | \
         CR_HANDOFF="$handoff" CR_HAS_NEED="$has_need" CR_NEED="$need_text" \

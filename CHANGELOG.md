@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.338 - 2026-12-19
+
+### Bug Fixes
+- **claude-role:** a write with no `--file` and no session (no `CLAUDE_PID`) from a folder that resolves to `$HOME` is refused with exit 1, naming the file it would have picked and the `--file` form; the basename of `$HOME` is the user name, so it could match an unrelated role file of that name (TASK-469)
+
 ## 0.3.337 - 2026-12-19
 
 ### Bug Fixes

@@ -861,6 +861,44 @@ grep -q 'status: "from mine"' "$roles/mine.md" && grep -q 'status: "old"' "$role
 grep -q 'status: "no session"' "$roles/theirs.md" && ok "--set without CLAUDE_PID still uses the cwd" \
   || bad "--set without CLAUDE_PID: $(grep status "$roles/theirs.md")"
 
+# A write with no --file and no session, resolving to $HOME itself, is refused: $HOME's basename is
+# the user name, which can also be a role's name.
+uhome="$home/users/sam"
+mkdir -p "$uhome/sub"
+printf -- '---\nmetadata:\n  role: "Sam"\n  status: "old"\n---\n\n## Handoff\n- h\n\n## Next\n- step\n\n## Needs Owner\n- x (added 2026-10-01)\n' > "$roles/sam.md"
+cp "$roles/sam.md" "$home/sam.orig"
+printf 'new handoff\n' > "$home/handoff.txt"
+from_home() { (cd "$uhome" && HOME=$uhome CLAUDE_PID='' "$CR" "$@" 2>&1); }
+home_refused() {
+  local label=$1 out rc; shift
+  out=$(from_home "$@"); rc=$?
+  if cmp -s "$roles/sam.md" "$home/sam.orig"; then ok "$label from \$HOME changes no role file"
+  else bad "$label from \$HOME wrote sam.md"; cp "$home/sam.orig" "$roles/sam.md"; fi
+  [ "$rc" = 1 ] && grep -qF "$roles/sam.md" <<< "$out" && grep -qF -- '--file' <<< "$out" \
+    && ok "$label from \$HOME exits 1, naming the file and --file" || bad "$label from \$HOME: rc=$rc $out"
+}
+home_refused "--set" --set status="x"
+home_refused "--stamp" --stamp
+home_refused "--handoff" --set --handoff "$home/handoff.txt"
+home_refused "--next" --next "x"
+home_refused "--note" --note "x"
+home_refused "--need" --need "another"
+home_refused "--need-done" --need-done "x"
+# A repo at $HOME (dotfiles) makes every plain folder under it resolve to $HOME too.
+git -C "$uhome" init -q
+out=$(cd "$uhome/sub" && HOME=$uhome CLAUDE_PID='' "$CR" --note "x" 2>&1); rc=$?
+if [ "$rc" = 1 ] && cmp -s "$roles/sam.md" "$home/sam.orig"; then ok "a subfolder of a repo at \$HOME is refused too"
+else bad "repo-at-HOME subfolder: rc=$rc $out"; cp "$home/sam.orig" "$roles/sam.md"; fi
+rm -rf "$uhome/.git"
+from_home --note "by file" --file "$roles/sam.md" >/dev/null
+grep -q 'by file' "$roles/sam.md" && ok "--file from \$HOME still writes" || bad "--file from \$HOME did not write"
+(cd "$uhome" && exec sleep 30) & sess=$!
+sleep 0.2
+(cd "$uhome" && HOME=$uhome CLAUDE_PID=$sess "$CR" --note "by session" >/dev/null 2>&1)
+kill "$sess" 2>/dev/null; wait "$sess" 2>/dev/null
+grep -q 'by session' "$roles/sam.md" && ok "a session started in \$HOME still writes" || bad "session in \$HOME did not write"
+rm "$roles/sam.md" "$home/sam.orig" "$home/handoff.txt"
+
 # 10. CLAUDE_PID resolution works for --need as for --set.
 (cd "$home/Projects/mine" && exec sleep 30) & sess=$!
 sleep 0.2
