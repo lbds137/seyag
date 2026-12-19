@@ -26,8 +26,9 @@
 #                          # rendered session-start size (N/10000 UTF-16 units) and headroom
 #   claude-role --set status="…" [holds="…"|--holds TEXT] [route=PRESET] [parked="…"] [week-exempt=true|false] [--handoff FILE] [--file F]
 #                          # checkpoint: set fields in the calling session's role file (its start
-#                          # folder via CLAUDE_PID, else the current folder; with no CLAUDE_PID a
-#                          # current folder resolving to $HOME is refused without --file); status/holds
+#                          # folder via CLAUDE_PID, else the current folder; every write verb, not
+#                          # only --set, is refused without --file when there is no CLAUDE_PID and
+#                          # that folder resolves to $HOME); status/holds
 #                          # stamp updated; status= also stamps status_at (same text too). route=
 #                          # must be a preset-shaped name, is refused when listed in
 #                          # $SYG_ROLE_HEADLESS_ROUTES, and is checked by $SYG_ROUTE_SHOW_CMD when
