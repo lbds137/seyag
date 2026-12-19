@@ -1,0 +1,21 @@
+---
+id: TASK-470
+title: >-
+  Refuse git push --no-verify (and core.hooksPath tampering) wherever the
+  direct-push guard applies, private repos included
+status: To Do
+assignee: []
+created_date: '2026-12-19T18:48:00Z'
+labels:
+  - guard
+  - hook
+dependencies: []
+priority: medium
+ordinal: 470000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+TASK-292's pre-push check is skipped by git push --no-verify. Checked 2026-12-19: only hooks/private-term-guard.sh refuses --no-verify, and only where the pre-push is in force in a PUBLIC repo; private repos pass it. The direct-push guard needs the same refusal (and the git -c core.hooksPath / hooksPath config-write tokens that guard already lists) in every repo where the guard is in force, private ones included, so the admin bypass cannot be reached by skipping the hook. Reuse private-term-guard's token list and prepush_state.hooks_state instead of copying. Deck asked for this as its own task (2026-12-19).
+<!-- SECTION:DESCRIPTION:END -->

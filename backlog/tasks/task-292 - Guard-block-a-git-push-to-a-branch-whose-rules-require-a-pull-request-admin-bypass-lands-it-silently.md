@@ -26,7 +26,7 @@ Design inputs (relayed, verify against code before building): resolve each refsp
 <!-- AC:BEGIN -->
 - [ ] #1 A push whose destination branch has a pull_request rule is blocked with a message naming the branch, the rule source and the bypass
 - [ ] #2 Exempt: every commit in remote..local touches only backlog/** (owner ruling 2026-11-19, CLAUDE.md How changes ship); decide whether it also re-runs the store lint and record why
-- [ ] #3 Bypass: a SYG_ALLOW_DIRECT_PUSH=1 assignment in the push's own command prefix
+- [ ] #3 Bypass: SYG_ALLOW_DIRECT_PUSH=1 in the environment of the push (git-hooks/pre-push; a hook cannot tell a prefix from an export, so both count; env only, never config; reworded 2026-12-19 for the pre-push layer per Deck review)
 - [ ] #4 Silent: unprotected branch, the scratch-branch prefix, delete, tag-only, dry-run; gh failure follows the recorded fail direction
-- [ ] #5 Ships with its toggle and knobs.tsv rows; probe covers each case above; replay-hook.sh blocked set sampled
+- [ ] #5 Ships with its toggle and knobs.tsv rows; probe covers each case above with real pushes to a local bare remote; a read-only run over the last 14 days of direct commits to the default branch of each protected repo lists what would have blocked, sent to Deck (reworded 2026-12-19: no replay-hook at this layer)
 <!-- AC:END -->
