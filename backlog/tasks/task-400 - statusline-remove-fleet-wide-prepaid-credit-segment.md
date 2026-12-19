@@ -1,10 +1,10 @@
 ---
 id: TASK-400
 title: 'statusline: remove fleet-wide prepaid credit segment'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-10T22:12:00Z'
-updated_date: '2026-12-10T22:24:00Z'
+updated_date: '2026-12-19T22:47:00Z'
 labels:
   - statusline
 dependencies: []
@@ -20,10 +20,10 @@ Owner ruling 12-10 (AUQ, relayed): the gray label-plus-balance segment in plugin
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The fleet-wide prepaid credit segment no longer renders on any lane except the API-key lane, which keeps its own label and balance
-- [ ] #2 The segment's tests and doc lines are removed in the same diff (docs/config.md, knobs.tsv row, probe rows), each reference re-grepped before editing
-- [ ] #3 credit_balance_json, api-credit-ledger hook and api-credit statusline --json keep working; their probes stay green
-- [ ] #4 Probe expectations pinning the removed render are updated red-first
-- [ ] #5 tests/store-lint.sh exits 0 with no output on the PR branch
-- [ ] #6 PR body generic; version bump + CHANGELOG ride the PR (own batch)
+- [x] #1 The fleet-wide prepaid credit segment no longer renders on any lane except the API-key lane, which keeps its own label and balance
+- [x] #2 The segment's tests and doc lines are removed in the same diff (docs/config.md, knobs.tsv row, probe rows), each reference re-grepped before editing
+- [x] #3 credit_balance_json, api-credit-ledger hook and api-credit statusline --json keep working; their probes stay green
+- [x] #4 Probe expectations pinning the removed render are updated red-first
+- [x] #5 tests/store-lint.sh exits 0 with no output on the PR branch
+- [x] #6 PR body generic; version bump + CHANGELOG ride the PR (own batch)
 <!-- AC:END -->
