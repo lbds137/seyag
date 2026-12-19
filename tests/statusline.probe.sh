@@ -96,7 +96,7 @@ printf '{"env":{"ANTHROPIC_AUTH_TOKEN":"dummy-probe-token"},"modelSettings":{"gl
 export HOME="$h" XDG_CACHE_HOME="$h/cache" XDG_STATE_HOME="$h/state" XDG_STATE_HOME="$h/state"
 export ZAI_SPEND_PROJECTS="$h/projects/empty" ZAI_SPEND_PEAK_UTC="0-24"
 # The API-credit segments read these from the process env; a caller's values must not leak in.
-unset SYG_CREDIT_LEDGER SYG_CREDIT_GRANTS SYG_CREDIT_WHEN SYG_CREDIT_FORCE SYG_CREDIT_NOW SYG_CREDIT_ROUTE SYG_CREDIT_ADMIN_URL ANTHROPIC_ADMIN_API_KEY SYG_CREDIT_ADMIN_KEY_CMD SYG_CREDIT_ANCHOR SYG_CREDIT_SETTLE_DAYS SYG_CREDIT_DUST_FLOOR_USD
+unset SYG_CREDIT_LEDGER SYG_CREDIT_GRANTS SYG_CREDIT_WHEN SYG_CREDIT_FORCE SYG_CREDIT_NOW SYG_CREDIT_ROUTE SYG_CREDIT_ADMIN_URL ANTHROPIC_ADMIN_API_KEY SYG_CREDIT_ADMIN_KEY_CMD SYG_CREDIT_ANCHOR SYG_CREDIT_SETTLE_DAYS
 
 cat > "$h/quota.json" <<'EOF'
 {"code":200,"success":true,"data":{"limits":[
@@ -111,7 +111,7 @@ route_anthropic() { jq '.env.ANTHROPIC_BASE_URL = "https://api.anthropic.com"' "
 route_or() { jq '.env.ANTHROPIC_BASE_URL = "https://openrouter.ai/api/v1"' "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"; }
 route_host() { jq --arg u "$1" '.env.ANTHROPIC_BASE_URL = $u' "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"; }
 render() {
-  local env_args=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u SYG_CREDIT_DUST_FLOOR_USD -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP)
+  local env_args=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP)
   if [ -n "${PROBE_SWEEP:-}" ]; then
     env_args+=("SYG_STATUSLINE_SWEEP=$PROBE_SWEEP")
   fi
@@ -617,7 +617,7 @@ raw=$(cr_render ok 2026-10-08T00:00:00Z "$h/credit/grants.json" <<< 1.00)
 out=$(strip <<< "$raw")
 grep -qF 'platform.claude.com $199.00 est (exp 10-21, 13d)' <<< "$out" && grep -qF "$anth_label"$' \x1b[32m$199.00 est\x1b[0m' <<< "$raw" \
     && ! grep -qE '5h:|wk:|px|~' <<< "$out" && [ "$(grep -o 'platform\.claude\.com' <<< "$out" | wc -l)" = 1 ] \
-    && ok "api-key lane: grants -> ivory label, green '\$199.00 est (exp 10-21, 13d)', no px, no meters, no fleet segment" || bad "api-key credit: $out"
+    && ok "api-key lane: grants -> ivory label, green '\$199.00 est (exp 10-21, 13d)', no px, no meters, one credit figure" || bad "api-key credit: $out"
 # 37. Two days or fewer: the Nd part turns red.
 raw=$(cr_render soon 2026-10-19T12:00:00Z "$h/credit/grants.json" <<< 1.00)
 grep -qF $'\x1b[31m1d\x1b[0m' <<< "$raw" && grep -qF '(exp 10-21, 1d)' <<< "$(strip <<< "$raw")" \
@@ -649,7 +649,7 @@ grep -qF 'platform.claude.com $48.00 est' <<< "$out" && ! grep -qF '(exp' <<< "$
 # 40-44. Lane routing, each with rate_limits in the input. The process env decides.
 lane_in='{"rate_limits":{"five_hour":{"used_percentage":83,"resets_at":1790790548},"seven_day":{"used_percentage":56,"resets_at":1791093600}},"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp"}'
 lane() { # VAR=value ...: render lane_in under exactly these env vars
-    local env_args=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u SYG_CREDIT_DUST_FLOOR_USD -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE)
+    local env_args=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE)
     if [ -n "${PROBE_DEBUG:-}" ]; then
         env_args+=("SYG_STATUSLINE_DEBUG=$PROBE_DEBUG")
     fi
@@ -826,95 +826,34 @@ else
     echo "SKIP  lane under tr_TR: no tr_TR locale on this host"
 fi
 
-# 47. Fleet credit segment on non-API-key lanes (v3.1): needs both vars, a live
-# grant with remaining >= SYG_CREDIT_DUST_FLOOR_USD (default 0.15), and urgency
-# (fresh oauth cache weekly_all >= 75 or days_left <= 7).
-printf '{"session_id":"f1","day":"2026-10-07","first_ts":"2026-10-07T10:00:00Z","last_ts":"2026-10-07T10:00:00Z","cost_usd":12.5,"source":"transcript"}\n' > "$h/credit/fleet.jsonl"
-echo '{"grants":[{"amount":200,"granted":"2026-10-01","expires":"2026-10-05"}]}' > "$h/credit/expired.json"
-echo '{"grants":[{"amount":12.5,"granted":"2026-10-01","expires":"2026-10-21"}]}' > "$h/credit/spent.json"
-echo '{"grants":[{"amount":12.55,"granted":"2026-10-01","expires":"2026-11-07"}]}' > "$h/credit/dust-far.json"
-echo '{"grants":[{"amount":12.55,"granted":"2026-10-01","expires":"2026-10-11"}]}' > "$h/credit/dust-near.json"
-echo '{"grants":[{"amount":12.44,"granted":"2026-10-01","expires":"2026-10-11"}]}' > "$h/credit/debt.json"
+# 47. No prepaid-credit segment outside the API-key lane (TASK-400): a status line shows
+# only the credit its own session can spend. Both credit vars set, plan week 80 and a
+# grant 7 days from expiry; the API-key render of the same fixture is the positive control.
+printf '{"session_id":"f1","day":"2026-10-07","first_ts":"2026-10-07T10:00:00Z","last_ts":"2026-10-07T10:00:00Z","cost_usd":12.5,"source":"transcript"}\n' > "$h/credit/fixed.jsonl"
 echo '{"grants":[{"amount":200,"granted":"2026-10-01","expires":"2026-10-15"}]}' > "$h/credit/near7.json"
-echo '{"grants":[{"amount":200,"granted":"2026-10-01","expires":"2026-10-16"}]}' > "$h/credit/open8.json"
-echo '{"grants":[{"amount":12.7,"granted":"2026-10-01","expires":"2026-10-21"}]}' > "$h/credit/c20.json"
-echo '{"grants":[{"amount":12.6,"granted":"2026-10-01","expires":"2026-10-21"}]}' > "$h/credit/c10.json"
-fleet() { # grants-path-or-empty [VAR=value ...]: render the plan-lane input with the fleet vars
-    lane SYG_CREDIT_LEDGER="$h/credit/fleet.jsonl" ${1:+SYG_CREDIT_GRANTS="$1"} SYG_CREDIT_NOW=2026-10-08T00:00:00Z "${@:2}"
+credit_lane() { # grants-path [VAR=value ...]: render lane_in with a fixed one-entry ledger and these grants
+    lane SYG_CREDIT_LEDGER="$h/credit/fixed.jsonl" SYG_CREDIT_GRANTS="$1" SYG_CREDIT_NOW=2026-10-08T00:00:00Z "${@:2}"
 }
-fleet_wk() { # percent: stub fresh usage.json with weekly_all=percent (plus Fable weekly_scoped)
+week_stub() { # percent: stub fresh usage.json with weekly_all=percent (plus Fable weekly_scoped)
     printf '{"limits":[{"kind":"weekly_all","percent":%s},{"kind":"weekly_scoped","percent":89,"scope":{"model":{"display_name":"Fable"}}}]}\n' "$1" \
         > "$h/cache/claude-statusline/usage.json"
     touch "$h/cache/claude-statusline/usage.json"
 }
-# Row 1: dust HIDDEN (0.05 balance at week 20 / 30d, and at week 80 / 3d).
-fleet_wk 20
-out_d1=$(strip <<< "$(fleet "$h/credit/dust-far.json")")
-fleet_wk 80
-out_d2=$(strip <<< "$(fleet "$h/credit/dust-near.json")")
-! grep -qE 'platform\.claude\.com| est' <<< "$out_d1$out_d2" && grep -q 'claude.ai 5h:' <<< "$out_d1" \
-    && ok "fleet row 1 (dust hidden): \$0.05 at week 20 / 30d and at week 80 / 3d -> no segment" || bad "fleet row 1: d1='$out_d1' d2='$out_d2'"
-# Row 2: zero and negative HIDDEN (0.00, -0.06, and planted -3.21 in the balance cache, ALSO under week 80 -> no segment; rewrites old red-0.00 row).
-fleet_wk 80
-out_z=$(strip <<< "$(fleet "$h/credit/spent.json")")
-out_debt=$(strip <<< "$(fleet "$h/credit/debt.json")")
-{ head -n 1 "$h/cache/claude-statusline/api-credit-balance.json"; echo '{"live_grants":1,"remaining_usd":-3.21,"days_left":3}'; } > "$h/cache/claude-statusline/api-credit-balance.json.new" \
-    && mv "$h/cache/claude-statusline/api-credit-balance.json.new" "$h/cache/claude-statusline/api-credit-balance.json"
-out_neg=$(strip <<< "$(fleet "$h/credit/debt.json")")
-rm -f "$h/cache/claude-statusline/api-credit-balance.json"
-! grep -qE 'platform\.claude\.com| est|-0\.06|3\.21' <<< "$out_z$out_debt$out_neg" && grep -q 'claude.ai 5h:' <<< "$out_z" \
-    && ok "fleet row 2 (zero and negative hidden): \$0.00, -\$0.06 and cached -\$3.21 under week 80 -> no segment" || bad "fleet row 2: z='$out_z' debt='$out_debt' neg='$out_neg'"
-# Row 3: direct-low SHOWN (healthy 187.50, far 13d expiry, stubbed week 75 -> gray segment).
-fleet_wk 75
-raw=$(fleet "$h/credit/grants.json"); out=$(strip <<< "$raw")
-grep -qE 'claude\.ai 5h:.* · platform\.claude\.com \$187\.50 est · session ' <<< "$out" \
-    && grep -qF "$anth_label"$' \x1b[90m$187.50 est\x1b[0m' <<< "$raw" \
-    && ok "fleet row 3 (direct-low shown): \$187.50, 13d expiry, week 75 -> gray 'platform.claude.com \$187.50 est' after claude.ai, before session" || bad "fleet row 3: $out"
+week_stub 80
+ctl=$(strip <<< "$(credit_lane "$h/credit/near7.json" ANTHROPIC_API_KEY=sk-probe)")
+grep -qF 'platform.claude.com $187.50 est (exp 10-15, 7d)' <<< "$ctl" \
+    && ok "credit fixture control: the API-key lane renders '\$187.50 est (exp 10-15, 7d)'" || bad "credit fixture control: $ctl"
+out=$(strip <<< "$(credit_lane "$h/credit/near7.json")")
+grep -q 'claude.ai 5h:' <<< "$out" && ! grep -qE 'platform\.claude\.com|187\.50| est' <<< "$out" \
+    && ok "plan lane: credit vars, week 80, near-expiry grant -> no credit segment" || bad "plan lane credit segment: $out"
 route_zai
-raw=$(fleet "$h/credit/grants.json"); out=$(strip <<< "$raw")
-grep -qE 'z\.ai .* · platform\.claude\.com \$187\.50 est · session ' <<< "$out" \
-    && ok "fleet: z.ai lane + both vars + week 75 -> segment after the z.ai segment" || bad "fleet zai: $out"
+out=$(strip <<< "$(credit_lane "$h/credit/near7.json")")
+grep -q 'z\.ai' <<< "$out" && ! grep -qE 'platform\.claude\.com|187\.50| est' <<< "$out" \
+    && ok "z.ai lane: credit vars, week 80, near-expiry grant -> no credit segment" || bad "z.ai lane credit segment: $out"
 route_anthropic
-# Row 4: near-expiry SHOWN (healthy 187.50, week 20, days_left 7 -> gray segment).
-fleet_wk 20
-raw=$(fleet "$h/credit/near7.json"); out=$(strip <<< "$raw")
-grep -qE 'claude\.ai 5h:.* · platform\.claude\.com \$187\.50 est · session ' <<< "$out" \
-    && grep -qF "$anth_label"$' \x1b[90m$187.50 est\x1b[0m' <<< "$raw" \
-    && ok "fleet row 4 (near-expiry shown): \$187.50, week 20, days_left 7 -> gray 'platform.claude.com \$187.50 est'" || bad "fleet row 4: $out"
-# Row 5: healthy-with-direct-open HIDDEN (above floor, week 74, days 8 -> no segment) + purpose canary (SYG_CREDIT_DUST_FLOOR_USD=200).
-fleet_wk 74
-out_r5=$(strip <<< "$(fleet "$h/credit/open8.json")")
-! grep -qE 'platform\.claude\.com| est' <<< "$out_r5" && grep -q 'claude.ai 5h:' <<< "$out_r5" \
-    && ok "fleet row 5 (healthy-with-direct-open hidden): \$187.50, week 74, days 8 -> no segment" || bad "fleet row 5: $out_r5"
-out_pc=$(strip <<< "$(fleet "$h/credit/open8.json" SYG_CREDIT_DUST_FLOOR_USD=200)")
-! grep -qE 'platform\.claude\.com| est' <<< "$out_pc" && grep -q 'claude.ai 5h:' <<< "$out_pc" \
-    && ok "fleet purpose canary: \$187.50 with SYG_CREDIT_DUST_FLOOR_USD=200 (week 74, days 8) -> no segment" || bad "fleet purpose canary: $out_pc"
-# Row 6: stale/missing/corrupt usage cache -> HIDDEN even with week 80 in the stale body.
-fleet_wk 80
-touch -d '-180 seconds' "$h/cache/claude-statusline/usage.json"
-route_zai
-out_stale_zai=$(strip <<< "$(fleet "$h/credit/grants.json")")
-route_anthropic
-touch -d '-180 seconds' "$h/cache/claude-statusline/usage.json"
-out_stale=$(strip <<< "$(fleet "$h/credit/grants.json")")
-rm -f "$h/cache/claude-statusline/usage.json"
-out_miss=$(strip <<< "$(fleet "$h/credit/grants.json")")
-printf '{not json' > "$h/cache/claude-statusline/usage.json"; touch "$h/cache/claude-statusline/usage.json"
-out_bad=$(strip <<< "$(fleet "$h/credit/grants.json")")
-! grep -qE 'platform\.claude\.com| est' <<< "$out_stale_zai$out_stale$out_miss$out_bad" && grep -q 'claude.ai 5h:' <<< "$out_stale" \
-    && ok "fleet row 6 (stale/missing/corrupt usage cache hidden): week 80 past 120s TTL, missing or unparseable -> no segment" || bad "fleet row 6: zai='$out_stale_zai' stale='$out_stale' miss='$out_miss' bad='$out_bad'"
-# Row 6b: a failed refresh attempt on a stale week-80 cache must not freshen its mtime
-# (the probe HOME has no OAuth credentials file, so the background subshell exits before curl;
-# a second plan-lane render immediately after must still see the cache as stale and hide the segment).
-fleet_wk 80
-touch -d '-180 seconds' "$h/cache/claude-statusline/usage.json"
-out_r1=$(strip <<< "$(fleet "$h/credit/grants.json")")
-out_r2=$(strip <<< "$(fleet "$h/credit/grants.json")")
-! grep -qE 'platform\.claude\.com| est' <<< "$out_r1$out_r2" && grep -q 'claude.ai 5h:' <<< "$out_r2" \
-    && ok "fleet row 6b (unrefreshed stale cache stays stale): stale week 80 re-rendered after a no-op refresh -> no segment" \
-    || bad "fleet row 6b: r1='$out_r1' r2='$out_r2'"
-# Row 6c: a failed refresh attempt stays debounced inside the TTL (marker persists, 1 curl call across 2 renders, segment hidden).
-fleet_wk 80
+# 47b. A failed usage refresh stays debounced inside the TTL (marker persists, 1 curl call
+# across 2 renders) and does not freshen the stale cache's mtime.
+week_stub 80
 touch -d '-180 seconds' "$h/cache/claude-statusline/usage.json"
 printf '{"claudeAiOauth":{"accessToken":"probe-oauth-token"}}\n' > "$h/.claude/.credentials.json"
 rm -f "$h/cache/claude-statusline/usage.json.refreshing"
@@ -922,67 +861,48 @@ mkdir -p "$h/curl-bin"
 printf '#!/bin/bash\necho fetch >> "%s/curl-hits.log"\necho "{}"\nexit 0\n' "$h" > "$h/curl-bin/curl"
 chmod +x "$h/curl-bin/curl"
 : > "$h/curl-hits.log"
-out_db1=$(strip <<< "$(fleet "$h/credit/grants.json" PATH="$h/curl-bin:$PATH")")
+lane PATH="$h/curl-bin:$PATH" >/dev/null
 for _ in $(seq 1 50); do [ -s "$h/curl-hits.log" ] && break; sleep 0.05; done
 sleep 0.05
-out_db2=$(strip <<< "$(fleet "$h/credit/grants.json" PATH="$h/curl-bin:$PATH")")
+out=$(strip <<< "$(lane PATH="$h/curl-bin:$PATH")")
 sleep 0.1
 rm -f "$h/.claude/.credentials.json"
 curl_hits=$(wc -l < "$h/curl-hits.log" | tr -d ' ')
-[ "$curl_hits" = 1 ] && ! grep -qE 'platform\.claude\.com| est' <<< "$out_db1$out_db2" && grep -q 'claude.ai 5h:' <<< "$out_db2" \
-    && ok "fleet row 6c (failed refresh stays debounced): 1 curl call across 2 renders inside TTL, segment stays hidden" \
-    || bad "fleet row 6c: hits=$curl_hits db1='$out_db1' db2='$out_db2'"
-# Floor env override honored + invalid env fallback + silent rows.
-fleet_wk 80
-out_c20_def=$(strip <<< "$(fleet "$h/credit/c20.json")")
-out_c20_hi=$(strip <<< "$(fleet "$h/credit/c20.json" SYG_CREDIT_DUST_FLOOR_USD=0.25)")
-out_c10_def=$(strip <<< "$(fleet "$h/credit/c10.json")")
-out_c10_lo=$(strip <<< "$(fleet "$h/credit/c10.json" SYG_CREDIT_DUST_FLOOR_USD=0.05)")
-out_c10_bad=$(strip <<< "$(fleet "$h/credit/c10.json" SYG_CREDIT_DUST_FLOOR_USD=not-a-number)")
-grep -qF 'platform.claude.com $0.20 est' <<< "$out_c20_def" && ! grep -qE 'platform\.claude\.com| est' <<< "$out_c20_hi" \
-    && ! grep -qE 'platform\.claude\.com| est' <<< "$out_c10_def" && grep -qF 'platform.claude.com $0.10 est' <<< "$out_c10_lo" \
-    && ! grep -qE 'platform\.claude\.com| est' <<< "$out_c10_bad" \
-    && ok "fleet floor env: SYG_CREDIT_DUST_FLOOR_USD=0.25 hides \$0.20, =0.05 shows \$0.10, invalid falls back to 0.15" \
-    || bad "fleet floor env: 20def='$out_c20_def' 20hi='$out_c20_hi' 10def='$out_c10_def' 10lo='$out_c10_lo' 10bad='$out_c10_bad'"
-raw=$(fleet "$h/credit/expired.json"); out=$(strip <<< "$raw")
-! grep -qE 'platform\.claude\.com| est' <<< "$out" && grep -q 'claude.ai 5h:' <<< "$out" \
-    && ok "fleet: expired-only grants -> no segment" || bad "fleet expired: $out"
-raw=$(fleet ""); out=$(strip <<< "$raw")
-! grep -qE 'platform\.claude\.com| est' <<< "$out" && grep -q 'claude.ai 5h:' <<< "$out" \
-    && ok "fleet: SYG_CREDIT_GRANTS unset -> no segment" || bad "fleet no grants: $out"
-# Copy exists so 48d's render has a fresh-week cache under XDG_CACHE_HOME="$h/cache-fail".
-mkdir -p "$h/cache-fail/claude-statusline" && cp -p "$h/cache/claude-statusline/usage.json" "$h/cache-fail/claude-statusline/usage.json" && touch "$h/cache-fail/claude-statusline/usage.json"
+usage_age=$(( $(date +%s) - $(stat -c %Y "$h/cache/claude-statusline/usage.json") ))
+[ "$curl_hits" = 1 ] && [ "$usage_age" -ge 120 ] && grep -q 'claude.ai 5h:' <<< "$out" \
+    && ok "plan lane: failed usage refresh stays debounced (1 curl call across 2 renders inside TTL, cache stays stale)" \
+    || bad "usage refresh debounce: hits=$curl_hits age=$usage_age out='$out'"
 
-# 48. Balance cache: a matching key under 60s is reused (a sentinel planted in the
-# cache shows); a ledger mtime change or a cache older than 60s is a miss.
-fleet_wk 80
+# 48. Balance cache (API-key lane): a matching key under 60s is reused (a sentinel planted in
+# the cache shows); a ledger mtime change or a cache older than 60s is a miss.
 jq 'del(.env.ANTHROPIC_BASE_URL)' "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"
+apik() { credit_lane "$h/credit/grants.json" ANTHROPIC_API_KEY=sk-probe "$@"; }
 cr_cache="$h/cache/claude-statusline/api-credit-balance.json"
 plant() { { head -n 1 "$cr_cache"; echo '{"live_grants":1,"remaining_usd":123.45}'; } > "$cr_cache.new" && mv "$cr_cache.new" "$cr_cache"; }
 rm -f "$cr_cache"
-out1=$(strip <<< "$(fleet "$h/credit/grants.json")")
+out1=$(strip <<< "$(apik)")
 lines=$(wc -l < "$cr_cache" 2>/dev/null | tr -d ' ')
 plant
-out2=$(strip <<< "$(fleet "$h/credit/grants.json")")
-touch -d '+2 seconds' "$h/credit/fleet.jsonl"
-out3=$(strip <<< "$(fleet "$h/credit/grants.json")")
+out2=$(strip <<< "$(apik)")
+touch -d '+2 seconds' "$h/credit/fixed.jsonl"
+out3=$(strip <<< "$(apik)")
 grep -qF 'platform.claude.com $187.50 est' <<< "$out1" && [ "$lines" = 2 ] \
     && grep -qF 'platform.claude.com $123.45 est' <<< "$out2" && grep -qF 'platform.claude.com $187.50 est' <<< "$out3" \
     && ok "balance cache: written on a miss, reused on a key match, missed after the ledger mtime changes" \
     || bad "balance cache: '$out1' / lines=$lines / '$out2' / '$out3'"
 plant
 touch -d '-120 seconds' "$cr_cache"
-out4=$(strip <<< "$(fleet "$h/credit/grants.json")")
+out4=$(strip <<< "$(apik)")
 grep -qF 'platform.claude.com $187.50 est' <<< "$out4" \
     && ok "balance cache: older than 60s -> recomputed despite a matching key" || bad "balance cache TTL: '$out4'"
 # 48e. The anchor file is part of the key: writing one (what calibrate does) shows on the
 # next render, inside 60 s. Anchor 77 at 10-07 12:00 with the day's 12.50 before it.
 rm -f "$cr_cache"
-out1=$(strip <<< "$(fleet "$h/credit/grants.json")")
-printf '{"anchors":[{"amount":77,"at":"2026-10-07T12:00:00Z","pre_anchor_day_usd":12.5,"recorded":"2026-10-07T12:00:00Z"}]}\n' > "$h/credit/fleet.jsonl.anchor.json"
-out2=$(strip <<< "$(fleet "$h/credit/grants.json")")
-rm -f "$h/credit/fleet.jsonl.anchor.json"
-out3=$(strip <<< "$(fleet "$h/credit/grants.json")")
+out1=$(strip <<< "$(apik)")
+printf '{"anchors":[{"amount":77,"at":"2026-10-07T12:00:00Z","pre_anchor_day_usd":12.5,"recorded":"2026-10-07T12:00:00Z"}]}\n' > "$h/credit/fixed.jsonl.anchor.json"
+out2=$(strip <<< "$(apik)")
+rm -f "$h/credit/fixed.jsonl.anchor.json"
+out3=$(strip <<< "$(apik)")
 grep -qF 'platform.claude.com $187.50 est' <<< "$out1" && grep -qF 'platform.claude.com $77.00 est' <<< "$out2" \
     && grep -qF 'platform.claude.com $187.50 est' <<< "$out3" \
     && ok "balance cache: an anchor file written or removed inside 60 s is a miss ('\$187.50 est' -> '\$77.00 est' -> '\$187.50 est')" \
@@ -1030,49 +950,43 @@ for _ in $(seq 1 50); do [ -s "$h/cr/port" ] && break; sleep 0.1; done
 [ -s "$h/cr/port" ] || { echo "statusline.probe: mock server did not start"; exit 2; }
 CR="http://127.0.0.1:$(cat "$h/cr/port")"
 px_key=(ANTHROPIC_ADMIN_API_KEY=fixture-admin-key SYG_CREDIT_ADMIN_URL="$CR")
-# 48a. Fleet, keyed: 200 granted - 9.29 provider spend (the ledger's 10-07 entry is
-# not after the as-of day, so nothing is bridged) -> the bare '$190.71', no est, no px.
-# SYG_CREDIT_SETTLE_DAYS=0 on the keyed renders in 48a/48b/48b1: the fixture's ledger ($12.50) exceeds the provider bucket ($9.29) on as_of.
-raw=$(fleet "$h/credit/grants.json" "${px_key[@]}" SYG_CREDIT_SETTLE_DAYS=0); out=$(strip <<< "$raw")
-grep -qE 'claude\.ai 5h:.* · platform\.claude\.com \$190\.71 · session ' <<< "$out" \
-    && grep -qF "$anth_label"$' \x1b[90m$190.71\x1b[0m' <<< "$raw" && ! grep -qE ' est|px' <<< "$out" \
+# 48a2. Keyed, default settle window (SYG_CREDIT_SETTLE_DAYS unset): the ledger's $12.50 wins
+# over the $9.29 bucket inside the settle window -> '$187.50 est', and a SYG_CREDIT_SETTLE_DAYS=0
+# render immediately before it (provider-exact) does not make this render show '$190.71'.
+# SYG_CREDIT_SETTLE_DAYS=0 on the keyed renders in 48a2/48b/48b1: the fixture's ledger ($12.50)
+# exceeds the provider bucket ($9.29) on as_of.
+apik "${px_key[@]}" SYG_CREDIT_SETTLE_DAYS=0 >/dev/null
+raw=$(apik "${px_key[@]}"); out=$(strip <<< "$raw")
+grep -qF 'platform.claude.com $187.50 est (exp 10-21, 13d) · session ' <<< "$out" \
+    && grep -qF "$anth_label"$' \x1b[32m$187.50 est\x1b[0m' <<< "$raw" && ! grep -qF '$190.71' <<< "$out" \
     && [ "$(wc -l < "$h/cr/hits.log")" -ge 1 ] \
-    && ok "fleet provider-exact: admin key in the render env -> gray 'platform.claude.com \$190.71', no est, no px" \
-    || bad "fleet provider-exact: $out / hits $(wc -l < "$h/cr/hits.log")"
-# 48a2. Fleet, keyed, default settle window (SYG_CREDIT_SETTLE_DAYS unset): the ledger's
-# $12.50 wins over the $9.29 bucket inside the settle window -> '$187.50 est', and a
-# SYG_CREDIT_SETTLE_DAYS=0 render immediately before it does not make this render show '$190.71'.
-fleet "$h/credit/grants.json" "${px_key[@]}" SYG_CREDIT_SETTLE_DAYS=0 >/dev/null
-raw=$(fleet "$h/credit/grants.json" "${px_key[@]}"); out=$(strip <<< "$raw")
-grep -qE 'claude\.ai 5h:.* · platform\.claude\.com \$187\.50 est · session ' <<< "$out" \
-    && grep -qF "$anth_label"$' \x1b[90m$187.50 est\x1b[0m' <<< "$raw" && ! grep -qF '$190.71' <<< "$out" \
-    && ok "fleet settle window (default): ledger \$12.50 > provider \$9.29 on as_of -> gray 'platform.claude.com \$187.50 est', not cached '\$190.71'" \
-    || bad "fleet settle window: $out"
-# 48b. Cache-key separation, seconds after 48a cached the provider JSON: keyless ->
+    && ok "api-key lane settle window (default): ledger \$12.50 > provider \$9.29 on as_of -> '\$187.50 est', not cached '\$190.71'" \
+    || bad "api-key settle window: $out / hits $(wc -l < "$h/cr/hits.log")"
+# 48b. Cache-key separation, seconds after 48a2 cached the provider JSON: keyless ->
 # the ledger estimate (not the cached provider figure); keyed again -> provider again.
 # Only the key differs (SYG_CREDIT_ADMIN_URL stays), so this pins the key-presence field.
-out_nokey=$(strip <<< "$(fleet "$h/credit/grants.json" SYG_CREDIT_ADMIN_URL="$CR")")
-out_key=$(strip <<< "$(fleet "$h/credit/grants.json" "${px_key[@]}" SYG_CREDIT_SETTLE_DAYS=0)")
+out_nokey=$(strip <<< "$(apik SYG_CREDIT_ADMIN_URL="$CR")")
+out_key=$(strip <<< "$(apik "${px_key[@]}" SYG_CREDIT_SETTLE_DAYS=0)")
 grep -qF 'platform.claude.com $187.50 est' <<< "$out_nokey" \
-    && grep -qF 'platform.claude.com $190.71 · ' <<< "$out_key" && ! grep -qF ' est' <<< "$out_key" \
+    && grep -qF 'platform.claude.com $190.71 (exp 10-21, 13d) · ' <<< "$out_key" && ! grep -qF ' est' <<< "$out_key" \
     && ok "balance cache: keyed and keyless renders keep separate entries (keyless -> '\$187.50 est', keyed -> '\$190.71')" \
     || bad "balance cache key separation: keyless '$out_nokey' / keyed '$out_key'"
 # 48b1. SYG_CREDIT_ADMIN_KEY_CMD vs nothing set: different credit cache keys on line 1,
 # and a command-keyed render does not reuse the keyless cache entry.
 printf '#!/bin/bash\nprintf "fixture-admin-key\\n"\n' > "$h/cr/key-cmd.sh"
 chmod +x "$h/cr/key-cmd.sh"
-out_nokey2=$(strip <<< "$(fleet "$h/credit/grants.json" SYG_CREDIT_ADMIN_URL="$CR")")
+out_nokey2=$(strip <<< "$(apik SYG_CREDIT_ADMIN_URL="$CR")")
 k_none=$(head -n 1 "$cr_cache")
-out_cmd=$(strip <<< "$(fleet "$h/credit/grants.json" SYG_CREDIT_ADMIN_KEY_CMD="$h/cr/key-cmd.sh" SYG_CREDIT_ADMIN_URL="$CR" SYG_CREDIT_SETTLE_DAYS=0)")
+out_cmd=$(strip <<< "$(apik SYG_CREDIT_ADMIN_KEY_CMD="$h/cr/key-cmd.sh" SYG_CREDIT_ADMIN_URL="$CR" SYG_CREDIT_SETTLE_DAYS=0)")
 k_cmd=$(head -n 1 "$cr_cache")
 [ -n "$k_none" ] && [ -n "$k_cmd" ] && [ "$k_none" != "$k_cmd" ] \
     && grep -qF 'platform.claude.com $187.50 est' <<< "$out_nokey2" \
-    && grep -qF 'platform.claude.com $190.71 · ' <<< "$out_cmd" && ! grep -qF ' est' <<< "$out_cmd" \
+    && grep -qF 'platform.claude.com $190.71 (exp 10-21, 13d) · ' <<< "$out_cmd" && ! grep -qF ' est' <<< "$out_cmd" \
     && ok "balance cache: SYG_CREDIT_ADMIN_KEY_CMD and keyless renders use different cache keys (line 1 differs, '\$187.50 est' vs '\$190.71')" \
     || bad "balance cache cmd key separation: k_none='$k_none' / k_cmd='$k_cmd' / '$out_nokey2' / '$out_cmd'"
 # 48b2. Same key, another origin (a closed loopback port, so the fetch fails): its own entry,
 # the estimate, not the cached provider figure.
-out_origin=$(strip <<< "$(fleet "$h/credit/grants.json" ANTHROPIC_ADMIN_API_KEY=fixture-admin-key SYG_CREDIT_ADMIN_URL=http://127.0.0.1:1)")
+out_origin=$(strip <<< "$(apik ANTHROPIC_ADMIN_API_KEY=fixture-admin-key SYG_CREDIT_ADMIN_URL=http://127.0.0.1:1)")
 grep -qF 'platform.claude.com $187.50 est' <<< "$out_origin" \
     && ok "balance cache: another SYG_CREDIT_ADMIN_URL keeps a separate entry" || bad "balance cache origin separation: '$out_origin'"
 # 48b3. A FAILING SYG_CREDIT_ADMIN_KEY_CMD: the render shows the ledger estimate (never
@@ -1081,15 +995,15 @@ grep -qF 'platform.claude.com $187.50 est' <<< "$out_origin" \
 #       succeeding command after it (the ledger touched for a fresh key) is provider-exact again.
 printf '#!/bin/bash\nexit 1\n' > "$h/cr/key-fail.sh"
 chmod +x "$h/cr/key-fail.sh"
-out_fail=$(strip <<< "$(fleet "$h/credit/grants.json" SYG_CREDIT_ADMIN_KEY_CMD="$h/cr/key-fail.sh" SYG_CREDIT_ADMIN_URL="$CR" SYG_CREDIT_SETTLE_DAYS=1)")
+out_fail=$(strip <<< "$(apik SYG_CREDIT_ADMIN_KEY_CMD="$h/cr/key-fail.sh" SYG_CREDIT_ADMIN_URL="$CR" SYG_CREDIT_SETTLE_DAYS=1)")
 j_fail=$(sed -n 2p "$cr_cache")
-out_fail2=$(strip <<< "$(fleet "$h/credit/grants.json" SYG_CREDIT_ADMIN_KEY_CMD="$h/cr/key-fail.sh" SYG_CREDIT_ADMIN_URL="$CR" SYG_CREDIT_SETTLE_DAYS=1)")
-touch -d '+2 seconds' "$h/credit/fleet.jsonl"
-out_ok=$(strip <<< "$(fleet "$h/credit/grants.json" SYG_CREDIT_ADMIN_KEY_CMD="$h/cr/key-cmd.sh" SYG_CREDIT_ADMIN_URL="$CR" SYG_CREDIT_SETTLE_DAYS=0)")
+out_fail2=$(strip <<< "$(apik SYG_CREDIT_ADMIN_KEY_CMD="$h/cr/key-fail.sh" SYG_CREDIT_ADMIN_URL="$CR" SYG_CREDIT_SETTLE_DAYS=1)")
+touch -d '+2 seconds' "$h/credit/fixed.jsonl"
+out_ok=$(strip <<< "$(apik SYG_CREDIT_ADMIN_KEY_CMD="$h/cr/key-cmd.sh" SYG_CREDIT_ADMIN_URL="$CR" SYG_CREDIT_SETTLE_DAYS=0)")
 grep -qF 'platform.claude.com $187.50 est' <<< "$out_fail" && ! grep -qF '$190.71' <<< "$out_fail" \
     && jq -e '.source=="ledger" and .estimate==true' > /dev/null <<< "$j_fail" \
     && grep -qF 'platform.claude.com $187.50 est' <<< "$out_fail2" && ! grep -qF '$190.71' <<< "$out_fail2" \
-    && grep -qF 'platform.claude.com $190.71 · ' <<< "$out_ok" && ! grep -qF ' est' <<< "$out_ok" \
+    && grep -qF 'platform.claude.com $190.71 (exp 10-21, 13d) · ' <<< "$out_ok" && ! grep -qF ' est' <<< "$out_ok" \
     && ok "balance cache: a failing SYG_CREDIT_ADMIN_KEY_CMD renders the ledger estimate ('\$187.50 est'), caches the estimate JSON, and a succeeding command after it is provider-exact again" \
     || bad "balance cache cmd failure: '$out_fail' / $j_fail / '$out_fail2' / '$out_ok'"
 # 48c. API-key lane, keyed: 200 - (9.29 provider + 1.00 bridged from 10-08) -> green
@@ -1115,17 +1029,14 @@ grep -qF 'platform.claude.com $0.00 · ' <<< "$out" && grep -qF $'\x1b[31m$0.00\
     && ok "api-key lane provider-exact zero: red '\$0.00', no est, no px" || bad "api-key provider-exact zero: $out"
 # 48d. Provider failure (the mock answers 401): the estimate shapes return. A fresh
 # cache dir, so neither api-credit's live-sum cache nor the balance cache answers.
-fleet_wk 80
 echo 401 > "$h/cr/mode"
 hits0=$(wc -l < "$h/cr/hits.log")
-out_f=$(strip <<< "$(fleet "$h/credit/grants.json" "${px_key[@]}" XDG_CACHE_HOME="$h/cache-fail")")
 out_c=$(strip <<< "$(cr_render px-fail 2026-10-08T00:00:00Z "$h/credit/grants.json" "${px_key[@]}" XDG_CACHE_HOME="$h/cache-fail" <<< 1.00)")
 hits1=$(wc -l < "$h/cr/hits.log")
-grep -qF 'platform.claude.com $187.50 est' <<< "$out_f" \
-    && grep -qF 'platform.claude.com $199.00 est (exp 10-21, 13d)' <<< "$out_c" \
+grep -qF 'platform.claude.com $199.00 est (exp 10-21, 13d)' <<< "$out_c" \
     && [ "$hits1" -gt "$hits0" ] \
-    && ok "provider failure: the fetch is attempted and both lanes fall back to the estimate ('\$187.50 est', '\$199.00 est (exp 10-21, 13d)')" \
-    || bad "provider failure fallback: fleet '$out_f' / api-key '$out_c' / hits $hits0 -> $hits1"
+    && ok "provider failure: the fetch is attempted and the API-key lane falls back to the estimate ('\$199.00 est (exp 10-21, 13d)')" \
+    || bad "provider failure fallback: api-key '$out_c' / hits $hits0 -> $hits1"
 echo ok > "$h/cr/mode"
 
 # 49. Precedence: settings.json says z.ai, the process env says OpenRouter, no
@@ -1414,7 +1325,7 @@ printf '{"code":200,"success":true,"data":{"limits":[{"type":"TOKENS_LIMIT","uni
 gin='{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp","session_id":"t545"}'
 ain='{"rate_limits":{"five_hour":{"used_percentage":83,"resets_at":1790790548},"seven_day":{"used_percentage":56,"resets_at":1791093600}},"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp","session_id":"t545a"}'
 grender() { # payload: render under the matrix env with the counting wrapper
-    printf '%s' "$1" | env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u SYG_CREDIT_DUST_FLOOR_USD -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE \
+    printf '%s' "$1" | env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE \
         SYG_STATUSLINE_ZAI_USAGE="$h/argv-bin/zai-usage" bash "$SL"
 }
 gcheck() { # name out: compare against the golden (or capture it)
@@ -1479,7 +1390,7 @@ gcheck anthropic "$out"
 # Missing: the --line fallback renders the same "…" bytes while the refresh
 # lands. Pct-less: the real --line text renders, no refresh start.
 drender() { # payload: default-path render — no override, the counting shim on PATH
-    printf '%s' "$1" | env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u SYG_CREDIT_DUST_FLOOR_USD -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_ZAI_USAGE \
+    printf '%s' "$1" | env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_ZAI_USAGE \
         PATH="$h/pyshim:$PATH" bash "$SL"
 }
 unset SYG_STATUSLINE_ZAI_USAGE
@@ -1665,7 +1576,7 @@ k_render() {
         -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN
         -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE
         -u SYG_CREDIT_NOW -u SYG_CREDIT_WHEN -u SYG_CREDIT_ANCHOR
-        -u SYG_CREDIT_DUST_FLOOR_USD -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS
+        -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS
         -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN
         -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD
         -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS
