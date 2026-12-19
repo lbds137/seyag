@@ -656,6 +656,184 @@ assert_fires "Case 25b: subsequent dequeue delivers M1 after placeholder splice"
     'CONTENTLESS_REMOVE_M1 stays queued behind placeholder'
 assert_state "Case 25b: state advances to M1 dequeue timestamp" 25 '2026-08-18T10:00:05.000Z'
 
+# --- 26. Peer message carried by its own firing before remove flushes -------
+
+PEER_26_HEAD='<cross-session-message from="uds:/run/user/1000/cc-socks/999026.sock"'
+PEER_26_TAIL='from-name="Peer relay" from-mode="prompting">
+PEER_26_BODY handoff checkpoint acknowledged.
+</cross-session-message>'
+PEER_26_PROMPT="$PEER_26_HEAD $PEER_26_TAIL"
+PEER_26_ENQUEUED="$PEER_26_HEAD hop-chain=\"feedface0123456789abcdef\" $PEER_26_TAIL"
+
+T26="$TMPDIR_PROBE/case26.jsonl"
+{
+    enqueue_line '2026-08-19T10:00:00.000Z' "$PEER_26_ENQUEUED"
+} >"$T26"
+printf '%s\n' "$OLD_TS" >"$(state_file 26)"
+
+run_hook 26 "$T26" "$PEER_26_PROMPT"
+assert_silent "Case 26: peer prompt firing before remove flushes stays silent"
+
+remove_line '2026-08-19T10:00:00.044Z' "$PEER_26_PROMPT" 'absorbed_mid_turn' >>"$T26"
+run_hook 26 "$T26" 'unrelated follow-up prompt'
+assert_silent "Case 26: next firing after lagged peer remove stays silent"
+assert_state "Case 26: state line 1 advances to remove timestamp" 26 '2026-08-19T10:00:00.044Z'
+
+# --- 26b. Same flow with a compact_boundary line after the remove -----------
+
+T26B="$TMPDIR_PROBE/case26b.jsonl"
+{
+    enqueue_line '2026-08-19T11:00:00.000Z' "$PEER_26_ENQUEUED"
+} >"$T26B"
+printf '%s\n' "$OLD_TS" >"$(state_file 26b)"
+
+run_hook 26b "$T26B" "$PEER_26_PROMPT"
+assert_silent "Case 26b: peer prompt firing before remove flushes stays silent"
+
+{
+    remove_line '2026-08-19T11:00:00.044Z' "$PEER_26_PROMPT" 'absorbed_mid_turn'
+    printf '{"type":"system","subtype":"compact_boundary"}\n'
+} >>"$T26B"
+run_hook 26b "$T26B" 'unrelated follow-up after compaction'
+assert_silent "Case 26b: next firing after remove + compact_boundary stays silent"
+assert_state "Case 26b: state line 1 advances to remove timestamp" 26b '2026-08-19T11:00:00.044Z'
+
+# --- 26c. Same flow with no seeded state (baseline run) ---------------------
+
+T26C="$TMPDIR_PROBE/case26c.jsonl"
+{
+    enqueue_line '2026-08-19T12:00:00.000Z' "$PEER_26_ENQUEUED"
+} >"$T26C"
+
+run_hook 26c "$T26C" "$PEER_26_PROMPT"
+assert_silent "Case 26c: baseline firing carrying peer prompt stays silent"
+
+remove_line '2026-08-19T12:00:00.044Z' "$PEER_26_PROMPT" 'absorbed_mid_turn' >>"$T26C"
+run_hook 26c "$T26C" 'unrelated follow-up after baseline'
+assert_silent "Case 26c: next firing after baseline peer remove stays silent"
+assert_state "Case 26c: state line 1 advances to remove timestamp" 26c '2026-08-19T12:00:00.044Z'
+
+# --- 26d. Intervening unrelated firing before the remove lands --------------
+
+T26D="$TMPDIR_PROBE/case26d.jsonl"
+{
+    enqueue_line '2026-08-19T13:00:00.000Z' "$PEER_26_ENQUEUED"
+} >"$T26D"
+printf '%s\n' "$OLD_TS" >"$(state_file 26d)"
+
+run_hook 26d "$T26D" "$PEER_26_PROMPT"
+assert_silent "Case 26d: peer prompt firing before remove flushes stays silent"
+
+run_hook 26d "$T26D" 'unrelated firing before remove lands'
+assert_silent "Case 26d: intervening unrelated firing before remove stays silent"
+
+remove_line '2026-08-19T13:00:00.044Z' "$PEER_26_PROMPT" 'absorbed_mid_turn' >>"$T26D"
+run_hook 26d "$T26D" 'unrelated firing after remove lands'
+assert_silent "Case 26d: firing after remove stays silent across intervening firing"
+assert_state "Case 26d: state line 1 advances to remove timestamp" 26d '2026-08-19T13:00:00.044Z'
+
+# --- 27. Same flow with a human message: still reports on second firing -----
+
+HUMAN_27='HUMAN_27_MSG please review the deployment checklist'
+T27="$TMPDIR_PROBE/case27.jsonl"
+{
+    enqueue_line '2026-08-20T10:00:00.000Z' "$HUMAN_27"
+} >"$T27"
+printf '%s\n' "$OLD_TS" >"$(state_file 27)"
+
+run_hook 27 "$T27" "$HUMAN_27"
+assert_silent "Case 27: human prompt firing before remove flushes stays silent"
+
+remove_line '2026-08-20T10:00:00.044Z' "$HUMAN_27" 'absorbed_mid_turn' >>"$T27"
+run_hook 27 "$T27" 'unrelated follow-up prompt'
+assert_fires "Case 27: human message still reports on next firing" \
+    'MID-TURN MESSAGES: 1' \
+    "$HUMAN_27"
+assert_state "Case 27: state line 1 advances to remove timestamp" 27 '2026-08-20T10:00:00.044Z'
+
+# --- 28. Identical peer message re-sent later (new timestamps) reports ------
+
+T28="$TMPDIR_PROBE/case28.jsonl"
+{
+    enqueue_line '2026-08-21T10:00:00.000Z' "$PEER_26_ENQUEUED"
+} >"$T28"
+printf '%s\n' "$OLD_TS" >"$(state_file 28)"
+
+run_hook 28 "$T28" "$PEER_26_PROMPT"
+remove_line '2026-08-21T10:00:00.044Z' "$PEER_26_PROMPT" 'absorbed_mid_turn' >>"$T28"
+run_hook 28 "$T28" 'unrelated first follow-up'
+
+{
+    enqueue_line '2026-08-21T10:01:00.000Z' "$PEER_26_ENQUEUED"
+    remove_line '2026-08-21T10:01:00.044Z' "$PEER_26_PROMPT" 'absorbed_mid_turn'
+} >>"$T28"
+run_hook 28 "$T28" 'unrelated second follow-up'
+assert_fires "Case 28: identical peer message enqueued and removed again reports" \
+    'MID-TURN MESSAGES: 1' \
+    'from Peer relay: PEER_26_BODY handoff checkpoint acknowledged.'
+assert_state "Case 28: state line 1 advances to second remove timestamp" 28 '2026-08-21T10:01:00.044Z'
+
+# --- 29. Reported peer message preview format -------------------------------
+
+PEER_29_HEAD='<cross-session-message from="uds:/run/user/1000/cc-socks/999029.sock"'
+PEER_29_TAIL='from-name="Peer relay" from-mode="prompting">
+
+PREVIEW_BODY first line
+PREVIEW_BODY second line
+</cross-session-message>'
+PEER_29_PROMPT="$PEER_29_HEAD $PEER_29_TAIL"
+PEER_29_ENQUEUED="$PEER_29_HEAD hop-chain=\"cafebabe0123456789abcdef\" $PEER_29_TAIL"
+
+T29="$TMPDIR_PROBE/case29.jsonl"
+{
+    enqueue_line '2026-08-22T10:00:00.000Z' "$PEER_29_ENQUEUED"
+    remove_line '2026-08-22T10:00:00.044Z' "$PEER_29_PROMPT" 'absorbed_mid_turn'
+} >"$T29"
+printf '%s\n' "$OLD_TS" >"$(state_file 29)"
+
+run_hook 29 "$T29" 'unrelated follow-up prompt'
+assert_fires "Case 29: reported peer message previews as sender and first non-blank body line" \
+    'MID-TURN MESSAGES: 1' \
+    'from Peer relay: PREVIEW_BODY first line'
+assert_absent "Case 29: preview omits opening tag markup" '<cross-session-message'
+assert_absent "Case 29: preview omits closing tag and subsequent lines" 'PREVIEW_BODY second line'
+
+PEER_29B_ENQUEUED='<cross-session-message from="uds:/run/user/1000/cc-socks/999029b.sock" hop-chain="1234567890abcdef">
+MISSING_NAME_BODY fallback sender check
+</cross-session-message>'
+PEER_29B_PROMPT='<cross-session-message from="uds:/run/user/1000/cc-socks/999029b.sock">
+MISSING_NAME_BODY fallback sender check
+</cross-session-message>'
+T29B="$TMPDIR_PROBE/case29b.jsonl"
+{
+    enqueue_line '2026-08-22T11:00:00.000Z' "$PEER_29B_ENQUEUED"
+    remove_line '2026-08-22T11:00:00.044Z' "$PEER_29B_PROMPT" 'absorbed_mid_turn'
+} >"$T29B"
+printf '%s\n' "$OLD_TS" >"$(state_file 29b)"
+
+run_hook 29b "$T29B" 'unrelated follow-up prompt'
+assert_fires "Case 29b: missing from-name defaults to peer" \
+    'MID-TURN MESSAGES: 1' \
+    'from peer: MISSING_NAME_BODY fallback sender check'
+
+PEER_29C_ENQUEUED='<cross-session-message from="uds:/tmp/a>b.sock" hop-chain="abcdef1234567890" from-name="Relay > Two" from-mode="prompting">
+GT_ATTR_BODY attribute angle bracket check
+</cross-session-message>'
+PEER_29C_PROMPT='<cross-session-message from="uds:/tmp/a>b.sock" from-name="Relay > Two" from-mode="prompting">
+GT_ATTR_BODY attribute angle bracket check
+</cross-session-message>'
+T29C="$TMPDIR_PROBE/case29c.jsonl"
+{
+    enqueue_line '2026-08-22T12:00:00.000Z' "$PEER_29C_ENQUEUED"
+    remove_line '2026-08-22T12:00:00.044Z' "$PEER_29C_PROMPT" 'absorbed_mid_turn'
+} >"$T29C"
+printf '%s\n' "$OLD_TS" >"$(state_file 29c)"
+
+run_hook 29c "$T29C" 'unrelated follow-up prompt'
+assert_fires "Case 29c: attribute values containing > parse cleanly" \
+    'MID-TURN MESSAGES: 1' \
+    'from Relay > Two: GT_ATTR_BODY attribute angle bracket check'
+
 [ "$fail" = 0 ] && echo "ALL PASS" || {
     echo "FAILURES"
     exit 1
