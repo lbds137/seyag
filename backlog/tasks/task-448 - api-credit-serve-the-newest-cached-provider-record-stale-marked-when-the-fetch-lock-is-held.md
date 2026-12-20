@@ -3,7 +3,7 @@ id: TASK-448
 title: >-
   api-credit: serve the newest cached provider record, stale-marked, when the
   fetch lock is held
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15T22:05:00Z'
 labels:
@@ -28,9 +28,15 @@ DP-side caller (`lane-meters`) is already fixed (serialized calls, holds the las
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Lock held plus an expired good provider record: the record is served with `provider_stale: true` and its `fetched_at`; no ledger fallback
-- [ ] #2 Lock held with no provider record: ledger estimate, as today
-- [ ] #3 A fresh cached failed record with an older good record present serves the good record, stale-marked
+- [x] #1 Lock held plus an expired good provider record: the record is served with `provider_stale: true` and its `fetched_at`; no ledger fallback
+- [x] #2 Lock held with no provider record: ledger estimate, as today
+- [x] #3 A fresh cached failed record with an older good record present serves the good record, stale-marked
 - [ ] #4 Optional bounded lock wait knob, default 0, listed in the config reference (`bash tests/config-reference.probe.sh`)
-- [ ] #5 Probe rows for each case in the api-credit probe, red-first
+- [x] #5 Probe rows for each case in the api-credit probe, red-first
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-20 (Seyag). Shipped in #804 (e8769655, 0.3.347). AC#4 ruled out (the box stays unticked): the optional lock wait has nothing left to fix once a held lock serves the cached sum. Review lows carried in the main checkout's carried-lows file; the text-output marker is TASK-478.
+<!-- SECTION:NOTES:END -->
