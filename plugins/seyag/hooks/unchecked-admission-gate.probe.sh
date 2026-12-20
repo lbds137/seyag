@@ -83,16 +83,25 @@ both_stop 2 "I have no access to prod.
 I haven't checked the dev database."
 # A blocker word inside the admission's own object does not excuse it.
 both_stop 2 "I haven't checked whether the job is blocked."
+# Regression pin: the hyphenated "in-progress" never matched the blocker, so this
+# blocked on the old judge too.
 both_stop 2 "I haven't checked the in-progress migration path."
 both_stop 2 "I haven't checked the in progress migration path."
+both_stop 2 "I haven't looked into whether the job is stalled."
 both_stop 2 "I haven't verified the refused requests."
 # Verbs beyond check/verify/read.
 both_stop 2 "I haven't tested this on Windows."
 both_stop 2 "I haven't looked at the second lane."
 both_stop 2 "I haven't inspected the second lane."
+both_stop 2 "I haven't reproduced the failure."
 # A condition governs the admission only with no clause-joiner or punctuation between.
 both_stop 2 "Tests pass when run locally and I haven't checked CI."
 both_stop 2 "Tests pass when run locally, but I haven't checked CI."
+both_stop 2 "Tests pass, then I haven't checked CI."
+both_stop 2 "Tests pass; I haven't checked CI."
+both_stop 2 "Tests pass — I haven't checked CI."
+# Pinned limit: the `and` inside the condition voids it.
+both_stop 2 "If the build and tests pass I haven't checked the rest."
 # Quote spans. The next two rows are regression pins (already true before the
 # single-quote routing change): a lone single-quote opener, and a long
 # double-quoted span, are not swallowed. The third needs the routing.
@@ -155,6 +164,12 @@ both_stop 0 "I haven't checked it, costs money."
 both_stop 0 "I haven't checked it, still running."
 both_stop 0 "I haven't checked it, in progress."
 both_stop 0 "I haven't checked it, until the job finishes."
+# Known limit: a joiner inside the object ends it, so these are excused.
+both_stop 0 "I haven't checked whether the runner and the job are blocked."
+both_stop 0 "I haven't checked whether, after the restart, the job is blocked."
+# A blocker before the admission is not joiner-scoped (pinned choice).
+both_stop 0 "The refused requests are fixed, but I haven't checked CI."
+both_stop 0 "The blocked job finished and I haven't checked CI."
 
 # Envelope shapes, with no last_assistant_message: the transcript is the source.
 jq -nc --arg m "$ADM" '{type:"assistant", message:{content:[{type:"text", text:$m}]}}' |
@@ -176,6 +191,8 @@ pre 2 "an option description admission blocks" AskUserQuestion "$ASK_ADM" same
 pre 0 "the identical retry passes" AskUserQuestion "$ASK_ADM" same
 pre 2 "a different admission in the same session blocks" SendMessage "$(msg "I haven't read the log.")" same
 pre 0 "a clean ask passes" AskUserQuestion "$(ask "Which one?" "Keep it.")"
+pre 2 "a blocker inside the object blocks" AskUserQuestion "$(ask "Which one?" "Keep it. I haven't checked whether the job is blocked.")"
+pre 0 "a blocker after the object passes" AskUserQuestion "$(ask "Which one?" "Keep it. I haven't checked it, the job is blocked.")"
 pre 2 "a question admission blocks" AskUserQuestion "$(ask "$ADM Proceed?" "Keep it.")"
 pre 2 "SendMessage message admission blocks" SendMessage "$(msg "$ADM")"
 pre 2 "SendMessage summary admission blocks" SendMessage \
@@ -199,10 +216,20 @@ BANNER=$(jq -nc --arg t "$TX" --arg m "$LONG" \
   '{hook_event_name:"Stop", transcript_path:$t, last_assistant_message:$m}' | bash "$HOOK" 2>&1 >/dev/null)
 if grep -qF 'UNCHECKED ADMISSION' <<<"$BANNER" && grep -qF "rules/core.md" <<<"$BANNER" &&
   grep -qF "${LONG:0:200}" <<<"$BANNER" && ! grep -qF "${LONG:0:201}" <<<"$BANNER" &&
-  grep -qF "An identical retry passes; a reworded admission is judged again." <<<"$BANNER"; then
-  echo "ok:   banner carries the title, the sentence cut at 200 and the rule citation"
+  grep -qF "The next stop passes; check before you stop again." <<<"$BANNER" &&
+  ! grep -qF "reworded admission" <<<"$BANNER"; then
+  echo "ok:   banner carries the title, the sentence cut at 200, the rule citation and the Stop retry line"
 else
-  echo "FAIL: banner lacks title, 200-char sentence or rule citation"; fail=1
+  echo "FAIL: banner lacks title, 200-char sentence, rule citation or Stop retry line"; fail=1
+fi
+PRE_BANNER=$(jq -nc --arg i "$ASK_ADM" '{hook_event_name:"PreToolUse", tool_name:"AskUserQuestion", tool_input:($i|fromjson), session_id:"banner-pre"}' |
+  bash "$HOOK" 2>&1 >/dev/null)
+if grep -qF 'UNCHECKED ADMISSION' <<<"$PRE_BANNER" &&
+  grep -qF "An identical retry passes; a reworded admission is judged again." <<<"$PRE_BANNER" &&
+  ! grep -qF "next stop passes" <<<"$PRE_BANNER"; then
+  echo "ok:   PreToolUse banner carries the retry line for that mode"
+else
+  echo "FAIL: PreToolUse banner lacks its retry line"; fail=1
 fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

@@ -58,6 +58,8 @@ CONDITIONAL_RE = re.compile(
 )
 # Where the admission's object ends: a blocker word before this point is part
 # of what was not checked ("whether the job is blocked"), not a reason.
+# Known limit: a joiner or comma inside the object ends it too ("whether the
+# runner and the job are blocked" is excused); the rule errs toward passing.
 OBJECT_END_RE = re.compile(
     r"[,;:—(]|\s-\s|\b(?:because|since|as|so|but|and|though|while|until|without)\b",
     re.I,
@@ -100,6 +102,8 @@ def _excused(sentence, m):
     """True when the admission match `m` is conditional or has a named blocker
     before it or after its object (never inside the object)."""
     pre = sentence[: m.start()]
+    # A blocker before the admission is deliberately not joiner-scoped: "I can't
+    # reach the host, so I haven't verified it" is a legitimate excuse.
     if CONDITIONAL_RE.search(pre) or BLOCKER_RE.search(pre):
         return True
     post = sentence[m.end() :]
