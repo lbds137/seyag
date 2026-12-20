@@ -5,7 +5,8 @@
 #    the same claude_args (closed tool list);
 #  - the settings check and the two install steps run before the reviewer, and each lane
 #    reports its refused tool calls;
-#  - the repository-settings check accepts plain settings and refuses incompatible ones;
+#  - the repository-settings check accepts plain settings, refuses incompatible ones and
+#    lists the base branch's rules files;
 #  - the review guard, run through the hook command, allows the review's own calls and
 #    refuses others;
 #  - post-review posts only text the guard checked.
@@ -88,7 +89,7 @@ check_case() {
   (cd "$src" && echo x >file && eval "$3" && git add -A -f &&
     git -c user.name=p -c user.email=p@example.invalid commit -qm fixture) || exit 1
   git clone -q "$src" "$work" || exit 1
-  (cd "$work" && BASE_REF=main DEFAULT_REF=main bash "$tmp/check.sh") >"$tmp/log" 2>&1
+  (cd "$work" && PATH="${CHECK_PATH:-$PATH}" BASE_REF=main DEFAULT_REF=main bash "$tmp/check.sh") >"$tmp/log" 2>&1
   rc=$?
   [ "$rc" = 0 ] || rc=1
   is "$1" "$2" "$rc"
@@ -101,6 +102,14 @@ check_case "R2d: the memory variable is refused" 1 'put settings.json "{\"env\":
 check_case "R2e: the personal-config variable is refused" 1 'put settings.local.json "{\"env\":{\"CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG\":\"1\"}}"'
 check_case "R2f: a settings file that is not plain JSON is refused" 1 'put settings.json "// note"'
 check_case "R2g: .claude as a link is refused" 1 'mkdir other && ln -s other .claude'
+check_case "R2h: a settings link is refused even when its target text is plain JSON" 1 'mkdir .claude && ln -s "{}" .claude/settings.json'
+check_case "R2i: rules files of the base branch are listed" 0 'mkdir -p .claude/rules/sub && echo r >.claude/rules/sub/a.md && echo n >.claude/rules/b.txt'
+is "R2j: the list names the markdown files only" ".claude/rules/sub/a.md" "$(cat "$tmp/work$n/.review-context/rules.txt")"
+real_git=$(command -v git)
+mkdir -p "$tmp/nolist"
+printf '#!/bin/sh\n[ "$1 $2" != "ls-tree -z" ] || exit 1\nexec "%s" "$@"\n' "$real_git" >"$tmp/nolist/git"
+chmod +x "$tmp/nolist/git"
+CHECK_PATH="$tmp/nolist:$PATH" check_case "R2k: a failing tree listing fails the step" 1 ':'
 
 # --- R3. review guard through the hook command --------------------------------
 ws="$tmp/ws" lib="$tmp/lib" marks="$tmp/marks"
@@ -128,6 +137,8 @@ is "R3g: Glob at the top is refused" 2 "$(hook Glob '{"pattern":"**/*"}')"
 is "R3h: Bash other than post-review is refused" 2 "$(hook Bash '{"command":"ls"}')"
 is "R3i: a tool outside the list is refused" 2 "$(hook WebFetch '{"url":"https://example.invalid"}')"
 is "R3j: without the memory variable every call is refused" 2 "$(hook Read '{"file_path":"src/app.txt"}' 0)"
+is "R3k: null optional arguments count as omitted" 0 "$(hook Grep '{"pattern":"x","path":null,"glob":null,"type":null}')"
+is "R3l: a null required argument is refused" 2 "$(hook Read '{"file_path":null}')"
 
 # --- R4. post-review ----------------------------------------------------------
 awk '/<<.SH.$/ { on = 1; next } on && /^ *SH$/ { exit } on { sub(/^          /, ""); print }' "$WF" |
@@ -151,6 +162,18 @@ is "R4d: exactly one comment call, on this PR" "pr comment 7 --repo octo/widget"
 echo "Changed." >>"$ws/.review-context/review.md"
 is "R4e: text changed after the check is refused" 1 "$(post)"
 is "R4f: a refused post makes no further call" 1 "$(grep -c . "$tmp/calls")"
+
+# post_text TEXT: exit status of post-review for TEXT, checked by the guard first.
+post_text() {
+  printf '%s\n' "$1" >"$ws/.review-context/review.md"
+  hook Bash '{"command":"post-review"}' >/dev/null
+  post
+}
+filler=abcdefghijklmnopqrstuvwxyz
+is "R4g: a file name holding a token-like run inside a word is posted" 0 "$(post_text "see highs_and_lows_summary_of_the_change.md")"
+is "R4h: a bare token shape is refused" 1 "$(post_text "ghs_$filler")"
+is "R4i: a token shape after punctuation is refused" 1 "$(post_text "x=ghp_$filler")"
+is "R4j: a basic auth header is refused in any case" 1 "$(post_text "authorization: Basic $filler")"
 
 [ "$fail" = 0 ] && echo "review-workflow-reviewer-guard: all checks passed"
 exit "$fail"
