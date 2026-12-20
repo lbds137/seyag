@@ -101,7 +101,8 @@ _VAR_MUTATORS = frozenset(
 # `val_opts` take a non-name optarg (attached or next token) and must not poison
 # or let their attached text be scanned as further option letters (e.g. `read -paD`).
 # Other `_VAR_MUTATORS` entries (unset, declare, typeset, local, export, readonly,
-# getopts, let) have no value-taking short options.
+# getopts, let) have no value-taking short options. `declare -n` namerefs are
+# handled apart, by the `vars_disabled` check in `_prescan_plain`.
 _MUTATOR_OPT_SPECS = {
     "wait": (frozenset({"p"}), frozenset()),
     "read": (frozenset({"a"}), frozenset({"d", "i", "n", "N", "p", "t", "u"})),
