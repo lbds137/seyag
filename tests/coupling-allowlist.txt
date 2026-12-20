@@ -23,6 +23,8 @@ deck-sessions:plugins/seyag/hooks/session-start.sh
 # deck-platform (vendored byte-identical; license by path)
 deck-platform:.claude/hooks/cloud-gate.sh
 deck-platform:.claude/hooks/cloud-guard.sh
+# The CLAUDE.md and vendored cloud-guard.sh licences are permanent by design;
+# the claude-memory hook, knob and doc licences go with TASK-500.
 # dev-docs
 dev-docs:CLAUDE.md
 # claude-memory

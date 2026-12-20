@@ -32,7 +32,7 @@ Deck relay 11-29: a session ended with prose 'My pick is /compact', never ran th
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Incident pointers (Deck 11-29): session Tzurot B 93b9dc08, transcript ~/.claude/projects/-home-deck-Projects-tzurot-b/93b9dc08*.jsonl, its last turn (~23:0x local 11-29, ends 'My pick is /compact'); Anthropic direct, interactive tmux; fleet-health logged the prose pick at 23:20. Unknown: whether that turn wrote the handoff, and whether Tzurot's project settings change the profile. Start: tests/replay-stop-hook.sh on that transcript.
+Incident pointers (Deck 11-29): the incident session (id kept in machine-side notes), its transcript (path kept in machine-side notes), its last turn (~23:0x local 11-29, ends 'My pick is /compact'); Anthropic direct, interactive tmux; fleet-health logged the prose pick at 23:20. Unknown: whether that turn wrote the handoff, and whether Tzurot's project settings change the profile. Start: tests/replay-stop-hook.sh on that transcript.
 
 Deck read (11-29, config + transcript, no replay): the last turn (transcript line 244 on) wrote only claude-role --set status=... (no --handoff, no Edit under roles/), so SYG_HANDOFF_CMDS (claude-role --set\b.*--handoff) never matched and the handoff trigger stayed silent. Open question for the fix: why the separate prose-pick trigger (component prose-pick, on in the full profile) did not fire on 'My pick is /compact'; check whether it runs in emitter mode and what SYG_PROSE_PICK_RE matches. Fix direction is ours: widen the trigger to any claude-role --set, and/or make a named pick in prose require the emitter call.
 
