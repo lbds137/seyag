@@ -1,7 +1,7 @@
 ---
 id: TASK-339
 title: >-
-  claude-usage/deck-gate: pre-tap burn mode — the 5h gate waives when burn aims
+  claude-usage/gate: pre-tap burn mode — the 5h gate waives when burn aims
   at a banked reset
 status: Done
 assignee:
@@ -33,7 +33,7 @@ per-session.
   already resolves at call time — see TASK-180's `WEEK_STOP_CMD` gates-file
   mechanism — with a per-lane `pre-tap-burn` entry carrying the planned tap time),
   set by the coordinator session for a burn window when a banked reset exists.
-  `deck-gate` and `claude-usage --ok` then skip the 5h-only STOP while it is set.
+  the gate and `claude-usage --ok` then skip the 5h-only STOP while it is set.
 - The week hard stop (98) still binds; a 429 still checkpoints and waits.
 - The flag carries an expiry (the planned tap time), so a stale flag cannot hold
   the gate open past the reset.
@@ -46,6 +46,6 @@ throughput; the flag's doc must say so.
 
 ## Repos
 
-`deck-gate` lives in the platform repo (a change there lands via its own session);
+The gate lives in the platform repo (a change there lands via its own session);
 `claude-usage` is this repo's bin and reads the same flag.
 <!-- SECTION:DESCRIPTION:END -->

@@ -21,7 +21,7 @@ Spec from lane B (11-25). Case: `<runner> run NAME -- CMD | grep …` hid a memo
 
 Shape: when a pipeline's first word is `long-job` or matches the first word of `SYG_LONG_JOB_CMD` (so nothing machine-specific enters the repo; the same matching `long-job-chain-check` uses), its second word is `run`, and it is piped into head/tail/sed/grep/awk, block with the advice the commit/push family gives: run it unfiltered, since the output is short when it works.
 
-Evidence it is not covered: `git grep -i 'deck-job\|long-job' plugins/seyag/hooks` on origin/main 6591e61 matches only session-start, not lossy-pipe-guard (per lane B; re-run before building).
+Evidence it is not covered: a `git grep` for the long-job runner names over `plugins/seyag/hooks` on origin/main 6591e61 matches only session-start, not lossy-pipe-guard (per lane B; re-run before building).
 
 Before landing: replay with `tests/replay-hook.sh lossy-pipe-guard --since 7` and sample the blocked set. Owner: hooks lane (A).
 <!-- SECTION:DESCRIPTION:END -->

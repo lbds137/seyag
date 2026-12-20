@@ -323,7 +323,7 @@ def check(payload_text):
         + "\n"
         + mount_note
         + "Start the walk where the thing lives instead:\n"
-        "  the project folder, or ~/Documents/dev-docs for environment files;\n"
+        "  the project folder, or your environment-notes folder for environment files;\n"
         "  Go modules: ~/go/pkg/mod (missing one: go mod download -json <mod>@<ver>);\n"
         "  mise tools: ~/.local/share/mise; commands on PATH: command -v <name>.\n"
         "If a broad walk is really meant, prefix the command with SYG_ALLOW_BROAD_WALK=1.\n"

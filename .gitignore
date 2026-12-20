@@ -3,3 +3,4 @@ __pycache__/
 .claude/worktrees/
 .claude/dispatch/
 docs/local/
+.claude/settings.local.json

@@ -76,7 +76,7 @@ run 0 "read one file, write a different one" "Bash" "$CMD1B"
 
 # --- case 1c: the sub(p, old, new) helper edit → blocks ----------------------
 CMD1C=$(cat <<'CMDEOF'
-cd ~/Documents/dev-docs && python3 - <<'EOF'
+cd ~/Documents/notes && python3 - <<'EOF'
 def sub(p, old, new):
     s = open(p).read(); assert s.count(old) == 1, (p, old[:60]); open(p, 'w').write(s.replace(old, new))
 sub('QUICK_REFERENCE.md', 'a', 'b')

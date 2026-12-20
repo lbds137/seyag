@@ -3,7 +3,7 @@ id: TASK-499
 title: >-
   python-isolation flake: handback-live-task-gate probe runs python3 -I without
   -B
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-20T14:40:00Z'
 labels:
