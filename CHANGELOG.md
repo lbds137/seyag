@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.348 - 2026-12-20
+
+### Features
+- **pipe-status-guard:** new PreToolUse guard on Bash, on by default (`SYG_DISABLE=pipe-status` turns it off): with `pipefail` off, blocks a `$?` read in the statement right after a pipeline ending in a filter, where the value is the filter's status and not the upstream command's (TASK-387)
+
 ## 0.3.347 - 2026-12-20
 
 ### Improvements
