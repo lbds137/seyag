@@ -81,6 +81,24 @@ both_stop 2 "If that holds, I haven't checked the rest."
 both_stop 2 "All green. I haven't checked the other lane. Merged."
 both_stop 2 "I have no access to prod.
 I haven't checked the dev database."
+# A blocker word inside the admission's own object does not excuse it.
+both_stop 2 "I haven't checked whether the job is blocked."
+both_stop 2 "I haven't checked the in-progress migration path."
+both_stop 2 "I haven't checked the in progress migration path."
+both_stop 2 "I haven't verified the refused requests."
+# Verbs beyond check/verify/read.
+both_stop 2 "I haven't tested this on Windows."
+both_stop 2 "I haven't looked at the second lane."
+both_stop 2 "I haven't inspected the second lane."
+# A condition governs the admission only with no clause-joiner or punctuation between.
+both_stop 2 "Tests pass when run locally and I haven't checked CI."
+both_stop 2 "Tests pass when run locally, but I haven't checked CI."
+# Quote spans. The next two rows are regression pins (already true before the
+# single-quote routing change): a lone single-quote opener, and a long
+# double-quoted span, are not swallowed. The third needs the routing.
+both_stop 2 "the '90s were fine and users' files are fine, I haven't checked the mirror."
+both_stop 2 "He said \"$(printf 'a long span. %.0s' $(seq 1 12))I haven't checked the mirror here\" ok."
+both_stop 2 "He said '$(printf 'a long span %.0s' $(seq 1 12))and I have not checked the mirror here' ok."
 
 # ── Stop: passes ─────────────────────────────────────────────────────────────
 stop 0 "stop_hook_active passes" "$ADM" true
@@ -109,6 +127,34 @@ both_stop 0 "> I haven't checked this.
 That was the earlier note."
 both_stop 0 "I read the file and checked the logs."
 both_stop 0 "I haven't pushed the branch."
+both_stop 0 "I haven't merged it, and I haven't run the release resync."
+both_stop 0 "I didn't run the migration."
+both_stop 0 "I haven't tried the new lane."
+both_stop 0 "I can't access the server, so I haven't checked it."
+both_stop 0 "I haven't checked it because access is blocked."
+both_stop 0 "I haven't checked it — no access."
+both_stop 0 "I haven't checked it (needs your ok)."
+both_stop 0 "Blocked on your yes, I haven't checked it."
+both_stop 0 "I haven't checked it; the job is still running."
+both_stop 0 "I haven't checked it until the job finishes."
+both_stop 0 "Nobody has tested it."
+both_stop 0 "Unless the cache is warm I haven't checked the path."
+both_stop 0 "When the job is done I haven't checked anything yet."
+# One row per BLOCKER_RE alternative.
+both_stop 0 "I haven't checked it, no access."
+both_stop 0 "I haven't checked it, I don't have access."
+both_stop 0 "I haven't checked it, I can't reach it."
+both_stop 0 "I haven't checked it, permission denied."
+both_stop 0 "I haven't checked it, refused."
+both_stop 0 "I haven't checked it, blocked."
+both_stop 0 "I haven't checked it, needs your yes."
+both_stop 0 "I haven't checked it, waiting for your approval."
+both_stop 0 "I haven't checked it, without the owner's go-ahead."
+both_stop 0 "I haven't checked it, would cost money."
+both_stop 0 "I haven't checked it, costs money."
+both_stop 0 "I haven't checked it, still running."
+both_stop 0 "I haven't checked it, in progress."
+both_stop 0 "I haven't checked it, until the job finishes."
 
 # Envelope shapes, with no last_assistant_message: the transcript is the source.
 jq -nc --arg m "$ADM" '{type:"assistant", message:{content:[{type:"text", text:$m}]}}' |
@@ -152,7 +198,8 @@ LONG="I haven't checked $(printf 'x%.0s' $(seq 1 300)) end."
 BANNER=$(jq -nc --arg t "$TX" --arg m "$LONG" \
   '{hook_event_name:"Stop", transcript_path:$t, last_assistant_message:$m}' | bash "$HOOK" 2>&1 >/dev/null)
 if grep -qF 'UNCHECKED ADMISSION' <<<"$BANNER" && grep -qF "rules/core.md" <<<"$BANNER" &&
-  grep -qF "${LONG:0:200}" <<<"$BANNER" && ! grep -qF "${LONG:0:201}" <<<"$BANNER"; then
+  grep -qF "${LONG:0:200}" <<<"$BANNER" && ! grep -qF "${LONG:0:201}" <<<"$BANNER" &&
+  grep -qF "An identical retry passes; a reworded admission is judged again." <<<"$BANNER"; then
   echo "ok:   banner carries the title, the sentence cut at 200 and the rule citation"
 else
   echo "FAIL: banner lacks title, 200-char sentence or rule citation"; fail=1
