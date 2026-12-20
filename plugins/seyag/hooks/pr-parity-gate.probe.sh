@@ -132,8 +132,20 @@ run "env GH_REPO= other repo is skipped like -R" 0 "" \
   'env GH_REPO=other/repo gh pr create --base main --body-file miss.md'
 run "empty GH_REPO= still targets this repo and blocks" 2 "$BANNER" \
   'GH_REPO= gh pr create --base main --body-file miss.md'
-run "--head another branch (documented gap)" 0 "" \
+run "--head current branch blocks" 2 "$BANNER" \
+  'gh pr create --head feature --base main --body-file miss.md'
+run "-H current branch blocks" 2 "$BANNER" \
+  'gh pr create -H feature --base main --body-file miss.md'
+run "--head=current branch blocks" 2 "$BANNER" \
+  'gh pr create --head=feature --base main --body-file miss.md'
+run "--head owner:current branch blocks" 2 "$BANNER" \
+  'gh pr create --head owner:feature --base main --body-file miss.md'
+run "--head current branch with hit body passes" 0 "" \
+  'gh pr create --head feature --base main --body-file hit.md'
+run "--head another branch: skipped with a note" 0 'pr-parity-gate: skipped (--head names another branch: other-branch)' \
   'gh pr create --head other-branch --base main --body-file miss.md'
+run "--head another branch in repo without docs/harness-parity.md stays silent" 0 "" \
+  'gh pr create --head other-branch --base main --body-file miss.md' "$PLAIN"
 run "gh pr view mentioning create in prose is untouched" 0 "" \
   'gh pr view 5 --json title && echo create'
 run "repo without docs/harness-parity.md" 0 "" \

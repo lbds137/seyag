@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.343 - 2026-12-19
+
+### Bug Fixes
+- **pr-parity-gate:** `-H`/`--head` naming the checkout's current branch (including `owner:branch` and all flag forms) is now checked like a bare `gh pr create` instead of being skipped silently; `-H`/`--head` naming another branch (or on a detached `HEAD`) in a repo with `docs/harness-parity.md` now skips with a note, while `-R`/`--repo` and repos without the matrix stay silent (TASK-447) (#801)
+
 ## 0.3.342 - 2026-12-19
 
 ### Bug Fixes

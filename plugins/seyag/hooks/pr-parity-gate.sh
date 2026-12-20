@@ -19,7 +19,9 @@
 #   - an inline body (`-b` / `--body`, or none) is not checked;
 #   - `gh pr edit` with a positional PR number, URL or branch is skipped (its
 #     head is not this checkout's HEAD), as is any command with `-R`/`--repo`
-#     (another repository) or `-H`/`--head` (another head branch);
+#     (another repository); `-H`/`--head` naming another branch than this
+#     checkout's HEAD (after any `owner:`, or on a detached HEAD) is skipped
+#     with a note (a `-H`/`--head` matching the current branch is checked);
 #   - a body file the command itself writes (`> b.md`, `tee b.md`, `cat > b.md
 #     <<EOF`, `sed -i`, `cp`/`mv`) is skipped with a note where
 #     `turn_scan.bash_write_targets` recognises the write; a write it cannot see
