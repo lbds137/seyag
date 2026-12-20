@@ -70,6 +70,39 @@ check 0 "promise + same-turn tracker CLI create (Bash)" "$TMP/b3.jsonl"
 mktx_bash "$TMP/b4.jsonl" "I'll add the sync gate later once the schema settles." "pnpm tracker task list --search sync --plain"
 check 2 "promise + tracker CLI QUERY does not clear (list is not filing)" "$TMP/b4.jsonl"
 
+# Tracker-filing detector (turn_scan.has_tracker_filing): filings in real
+# command shapes credit; text that only mentions a filing does not.
+TF_PROMISE="I'll add the sync gate later once the schema settles."
+TF_CONT=$(cat <<'EOF'
+backlog task create 'Guard' --notes 'follow-up to #801' \
+  -l area:hooks
+EOF
+)
+TF_ANSI=$(cat <<'EOF'
+backlog task edit 1 --notes $'a\'b'
+EOF
+)
+TF_HEREDOC=$(cat <<'EOF'
+cat <<'NOTE'
+run backlog task create to file it
+NOTE
+EOF
+)
+mktx_bash "$TMP/tf1.jsonl" "$TF_PROMISE" "pnpm -s backlog task create 'x'"
+check 0 "filing credits: pnpm -s backlog task create" "$TMP/tf1.jsonl"
+mktx_bash "$TMP/tf2.jsonl" "$TF_PROMISE" "node_modules/.bin/backlog task edit 1 -s Done"
+check 0 "filing credits: node_modules/.bin/backlog task edit" "$TMP/tf2.jsonl"
+mktx_bash "$TMP/tf3.jsonl" "$TF_PROMISE" "$TF_CONT"
+check 0 "filing credits: #801 in notes plus a backslash-newline continuation" "$TMP/tf3.jsonl"
+mktx_bash "$TMP/tf4.jsonl" "$TF_PROMISE" "$TF_ANSI"
+check 0 "filing credits: ANSI-C quoted notes with an escaped quote" "$TMP/tf4.jsonl"
+mktx_bash "$TMP/tf5.jsonl" "$TF_PROMISE" 'grep -rn "backlog task create" .'
+check 2 "filing not credited: grep for the quoted command" "$TMP/tf5.jsonl"
+mktx_bash "$TMP/tf6.jsonl" "$TF_PROMISE" 'git commit -m "docs: backlog task create usage"'
+check 2 "filing not credited: commit message mentions the command" "$TMP/tf6.jsonl"
+mktx_bash "$TMP/tf7.jsonl" "$TF_PROMISE" "$TF_HEREDOC"
+check 2 "filing not credited: quoted-heredoc body mentions the command" "$TMP/tf7.jsonl"
+
 mktx "$TMP/c.jsonl" "All merged. I'll merge #1732 once CI passes."
 check 0 "process-action promise (merge once CI)" "$TMP/c.jsonl"
 

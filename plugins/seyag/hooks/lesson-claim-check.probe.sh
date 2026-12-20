@@ -269,6 +269,64 @@ check 0 "pass: r2 cp -t DIR (no trailing slash) credits rules/" "$TMP/r2p3.jsonl
 mktx_bash "$TMP/r2p4.jsonl" "$CLAIM" "pnpm tracker task create 'Guard for X'"
 check 0 "pass: r2 pnpm tracker task create" "$TMP/r2p4.jsonl"
 
+# Tracker-filing detector (turn_scan.has_tracker_filing): filings in real
+# command shapes credit; text that only mentions a filing does not.
+TF_CONT=$(cat <<'EOF'
+backlog task create 'Guard' --notes 'follow-up to #801' \
+  -l area:hooks
+EOF
+)
+TF_ANSI=$(cat <<'EOF'
+backlog task edit 1 --notes $'a\'b'
+EOF
+)
+TF_HEREDOC=$(cat <<'EOF'
+cat <<'NOTE'
+run backlog task create to file it
+NOTE
+EOF
+)
+mktx_bash "$TMP/tf1.jsonl" "$CLAIM" "pnpm -s backlog task create 'x'"
+check 0 "filing credits: pnpm -s backlog task create" "$TMP/tf1.jsonl"
+mktx_bash "$TMP/tf2.jsonl" "$CLAIM" "node_modules/.bin/backlog task edit 1 -s Done"
+check 0 "filing credits: node_modules/.bin/backlog task edit" "$TMP/tf2.jsonl"
+mktx_bash "$TMP/tf3.jsonl" "$CLAIM" "$TF_CONT"
+check 0 "filing credits: #801 in notes plus a backslash-newline continuation" "$TMP/tf3.jsonl"
+mktx_bash "$TMP/tf4.jsonl" "$CLAIM" "$TF_ANSI"
+check 0 "filing credits: ANSI-C quoted notes with an escaped quote" "$TMP/tf4.jsonl"
+mktx_bash "$TMP/tf5.jsonl" "$CLAIM" 'grep -rn "backlog task create" .'
+check 2 "filing not credited: grep for the quoted command" "$TMP/tf5.jsonl"
+mktx_bash "$TMP/tf6.jsonl" "$CLAIM" 'git commit -m "docs: backlog task create usage"'
+check 2 "filing not credited: commit message mentions the command" "$TMP/tf6.jsonl"
+mktx_bash "$TMP/tf7.jsonl" "$CLAIM" "$TF_HEREDOC"
+check 2 "filing not credited: quoted-heredoc body mentions the command" "$TMP/tf7.jsonl"
+
+# Direct calls: the hooks fail open (a crash also exits 0), so the detector's
+# verdict on each shape is pinned here too.
+htf_check() { # $1=cmd $2=expected_repr
+  local got
+  got=$(HOOK_LIB="$SCRIPT_DIR/lib" CMD="$1" python3 -I -B -c '
+import os, sys
+sys.path.insert(0, os.environ["HOOK_LIB"])
+from turn_scan import has_tracker_filing
+print(repr(has_tracker_filing(os.environ["CMD"])))
+')
+  if [ "$got" = "$2" ]; then
+    echo "ok   [htf]: $1 -> $got"
+  else
+    echo "FAIL [htf]: $1 -> got $got, want $2"
+    fail=1
+  fi
+}
+
+htf_check "pnpm -s backlog task create 'x'" True
+htf_check "node_modules/.bin/backlog task edit 1 -s Done" True
+htf_check "$TF_CONT" True
+htf_check "$TF_ANSI" True
+htf_check 'grep -rn "backlog task create" .' False
+htf_check 'git commit -m "docs: backlog task create usage"' False
+htf_check "$TF_HEREDOC" False
+
 check 0 "pass: stop_hook_active true with a claim" "$TMP/b2.jsonl" true
 
 # Process-shaped near misses:

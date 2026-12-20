@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.346 - 2026-12-20
+
+### Bug Fixes
+- **promise-ledger-check, lesson-claim-check:** one shared tracker-filing detector. A filing command that is only quoted or in a heredoc body (`grep "backlog task create"`, a commit message) no longer credits promise-ledger-check; lesson-claim-check now credits real filings it missed (`pnpm -s backlog …`, commands holding `#` or a backslash), and, more loosely than before, unquoted mentions such as `echo backlog task create` (TASK-97) (#803)
+
 ## 0.3.345 - 2026-12-20
 
 ### Bug Fixes
