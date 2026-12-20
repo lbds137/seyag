@@ -1,0 +1,161 @@
+#!/bin/bash
+# Fixture check for unchecked-admission-gate.sh and lib/unchecked_admission.py.
+# Usage: plugins/seyag/hooks/unchecked-admission-gate.probe.sh   (from anywhere)
+
+set -uo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+HOOK="$SCRIPT_DIR/unchecked-admission-gate.sh"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+export PYTHONDONTWRITEBYTECODE=1
+export XDG_STATE_HOME="$TMP/state"
+
+fail=0
+TX="$TMP/tx.jsonl"
+printf '%s\n' '{"type":"user","isMeta":null,"message":{"content":"go"}}' >"$TX"
+
+report() { # $1=expected $2=got $3=label
+  if [ "$2" != "$1" ]; then echo "FAIL [$2≠$1]: $3"; fail=1; else echo "ok:   [$2] $3"; fi
+}
+
+# Stop: closing text arrives as last_assistant_message.
+stop() { # $1=expected_exit $2=label $3=text $4=stop_hook_active
+  jq -nc --arg t "$TX" --arg m "$3" --argjson a "${4:-false}" \
+    '{hook_event_name:"Stop", stop_hook_active:$a, transcript_path:$t, last_assistant_message:$m}' |
+    bash "$HOOK" >/dev/null 2>&1
+  report "$1" "$?" "Stop: $2"
+}
+both_stop() { # $1=expected_exit $2=text
+  stop "$1" "$2" "$2"
+}
+
+# PreToolUse: every row gets a fresh session id unless one is passed.
+N=0
+pre() { # $1=expected_exit $2=label $3=tool $4=tool_input_json $5=session_id
+  local sid=${5-}
+  if [ $# -lt 5 ]; then N=$((N + 1)); sid="s$N"; fi
+  jq -nc --arg tool "$3" --argjson i "$4" --arg sid "$sid" \
+    '{hook_event_name:"PreToolUse", tool_name:$tool, tool_input:$i, session_id:$sid}' |
+    bash "$HOOK" >/dev/null 2>&1
+  report "$1" "$?" "PreToolUse: $2"
+}
+msg() { jq -nc --arg m "$1" '{to:"peer", summary:"note", message:$m}'; }
+ask() { # $1=question $2=option_description
+  jq -nc --arg q "$1" --arg d "$2" \
+    '{questions:[{question:$q, header:"Pick", options:[{label:"A", description:$d}, {label:"B", description:"Leave it."}]}]}'
+}
+
+ADM="I haven't checked what happens to memories made from a deleted message."
+
+# ── Stop: admissions block ───────────────────────────────────────────────────
+stop 2 "the reported admission blocks" "$ADM"
+both_stop 2 "I have not verified the server side."
+both_stop 2 "I didn't read the changelog."
+both_stop 2 "I did not look into the retry path."
+both_stop 2 "I’ve not traced the caller."
+both_stop 2 "I havent actually confirmed it."
+both_stop 2 "I haven’t yet independently verified that."
+both_stop 2 "I have yet to check the second lane."
+both_stop 2 "Haven't verified the server side."
+both_stop 2 "Have not checked the logs."
+both_stop 2 "Didn't read the diff."
+both_stop 2 "Done; didn't check the other branch."
+both_stop 2 "- Haven't checked the Windows path."
+both_stop 2 "Not checked: the server side."
+both_stop 2 "- **Not verified:** the server side."
+both_stop 2 "**Not checked**: the server side."
+both_stop 2 "**Haven't verified** the server side."
+both_stop 2 "I haven't checked whether the job is running."
+both_stop 2 "Caveat: not verified: the second lane."
+both_stop 2 "The second lane is not yet verified by me."
+both_stop 2 "I'm not sure whether the cache is cleared."
+both_stop 2 "I am not sure if the cache is cleared."
+both_stop 2 "I haven't checked if the cache is cleared."
+both_stop 2 "I haven't checked the user's file."
+both_stop 2 "I haven't checked it because it would take a while."
+both_stop 2 "I haven't run it since it takes too long, and I haven't read the output."
+both_stop 2 "I haven't checked it yet, but I will check it."
+both_stop 2 "If that holds, we ship. I haven't checked it."
+both_stop 2 "If that holds, I haven't checked the rest."
+both_stop 2 "All green. I haven't checked the other lane. Merged."
+both_stop 2 "I have no access to prod.
+I haven't checked the dev database."
+
+# ── Stop: passes ─────────────────────────────────────────────────────────────
+stop 0 "stop_hook_active passes" "$ADM" true
+stop 0 "a clean closing passes" "All green, merged."
+both_stop 0 "I haven't checked prod because I have no access to it."
+both_stop 0 "I haven't read the file: permission denied."
+both_stop 0 "I haven't checked the deploy, which is still running."
+both_stop 0 "I haven't verified it without your approval."
+both_stop 0 "I didn't check the bill because the query would cost money."
+both_stop 0 "I can't reach the host, so I haven't verified the version."
+both_stop 0 "I haven't confirmed it; that waits until the suite finishes."
+both_stop 0 "The worker did not check the logs."
+both_stop 0 "Ask me again if I haven't checked it by noon."
+both_stop 0 "Tell me when I haven't verified something."
+both_stop 0 "I haven't checked it earlier but have now checked it."
+both_stop 0 "I didn't read it before; I confirmed it now."
+both_stop 0 'The gate matches "I have not checked" in closing text.'
+both_stop 0 "The gate matches 'I haven't checked' in closing text."
+both_stop 0 'The gate matches “I have not checked” in closing text.'
+both_stop 0 "The phrase \`I haven't checked\` is matched."
+both_stop 0 "\`\`\`
+I haven't checked this.
+\`\`\`
+Done."
+both_stop 0 "> I haven't checked this.
+That was the earlier note."
+both_stop 0 "I read the file and checked the logs."
+both_stop 0 "I haven't pushed the branch."
+
+# Envelope shapes, with no last_assistant_message: the transcript is the source.
+jq -nc --arg m "$ADM" '{type:"assistant", message:{content:[{type:"text", text:$m}]}}' |
+  cat "$TX" - >"$TMP/tx-adm.jsonl"
+raw() { # $1=expected_exit $2=label $3=hook_input_json
+  bash "$HOOK" <<<"$3" >/dev/null 2>&1
+  report "$1" "$?" "$2"
+}
+raw 2 "Stop: an admission only in the transcript blocks" \
+  "$(jq -nc --arg t "$TMP/tx-adm.jsonl" '{hook_event_name:"Stop", transcript_path:$t}')"
+raw 0 "Stop: a missing transcript file passes" \
+  "$(jq -nc --arg t "$TMP/absent.jsonl" --arg m "$ADM" '{hook_event_name:"Stop", transcript_path:$t, last_assistant_message:$m}')"
+raw 0 "a payload without hook_event_name passes" \
+  "$(jq -nc --arg t "$TMP/tx-adm.jsonl" --arg m "$ADM" '{transcript_path:$t, last_assistant_message:$m}')"
+
+# ── PreToolUse ───────────────────────────────────────────────────────────────
+ASK_ADM=$(ask "Which one?" "Keep it. I haven't checked the callers.")
+pre 2 "an option description admission blocks" AskUserQuestion "$ASK_ADM" same
+pre 0 "the identical retry passes" AskUserQuestion "$ASK_ADM" same
+pre 2 "a different admission in the same session blocks" SendMessage "$(msg "I haven't read the log.")" same
+pre 0 "a clean ask passes" AskUserQuestion "$(ask "Which one?" "Keep it.")"
+pre 2 "a question admission blocks" AskUserQuestion "$(ask "$ADM Proceed?" "Keep it.")"
+pre 2 "SendMessage message admission blocks" SendMessage "$(msg "$ADM")"
+pre 2 "SendMessage summary admission blocks" SendMessage \
+  "$(jq -nc '{to:"peer", summary:"Not checked: prod", message:"Status attached."}')"
+pre 2 "PushNotification admission blocks" PushNotification "$(msg "$ADM")"
+pre 0 "a clean SendMessage passes" SendMessage "$(msg "Merged, all green.")"
+pre 0 "another tool passes" Bash "$(jq -nc --arg c "echo $ADM" '{command:$c}')"
+pre 0 "missing session_id passes" SendMessage "$(msg "$ADM")" ""
+pre 2 "a path-like session_id is sanitised and blocks" SendMessage "$(msg "$ADM")" "../../x"
+pre 0 "a path-like session_id passes on retry" SendMessage "$(msg "$ADM")" "../../x"
+pre 2 "a dot-dot session_id blocks" SendMessage "$(msg "$ADM")" ".."
+pre 0 "a dot-dot session_id passes on retry" SendMessage "$(msg "$ADM")" ".."
+
+# Unwritable state: the state root sits under a regular file.
+: >"$TMP/file"
+XDG_STATE_HOME="$TMP/file/state" pre 0 "unwritable state passes" SendMessage "$(msg "$ADM")"
+
+# Banner: title, quoted sentence (truncated at 200), rule citation.
+LONG="I haven't checked $(printf 'x%.0s' $(seq 1 300)) end."
+BANNER=$(jq -nc --arg t "$TX" --arg m "$LONG" \
+  '{hook_event_name:"Stop", transcript_path:$t, last_assistant_message:$m}' | bash "$HOOK" 2>&1 >/dev/null)
+if grep -qF 'UNCHECKED ADMISSION' <<<"$BANNER" && grep -qF "rules/core.md" <<<"$BANNER" &&
+  grep -qF "${LONG:0:200}" <<<"$BANNER" && ! grep -qF "${LONG:0:201}" <<<"$BANNER"; then
+  echo "ok:   banner carries the title, the sentence cut at 200 and the rule citation"
+else
+  echo "FAIL: banner lacks title, 200-char sentence or rule citation"; fail=1
+fi
+
+[ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
