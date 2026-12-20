@@ -1,9 +1,10 @@
 ---
 id: TASK-503
 title: 'architecture practice step 1: a reviewer agent definition and three checklists'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-20T16:45:00Z'
+updated_date: '2026-12-20T22:22:00Z'
 labels:
   - architecture
   - agents

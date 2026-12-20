@@ -1,9 +1,10 @@
 ---
 id: TASK-502
 title: 'architecture practice step 0: ask where new code goes, in review and in the spec'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-20T16:45:00Z'
+updated_date: '2026-12-20T22:22:00Z'
 labels:
   - architecture
   - skills
@@ -27,3 +28,7 @@ Other repos' review templates belong to their own sessions.
 
 A PR that changes the review workflow merges by hand. The spec-gate change that requires the `Existing home?` row is in TASK-504.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+Shipped: #811 (0.3.352). Four review lows carried for TASK-504 and TASK-77 step 3 (homes file read from the merge-ref; twin-notice wording; one probe comment; padding wording).
