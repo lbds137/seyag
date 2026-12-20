@@ -23,3 +23,9 @@ Both run in CI and as a local gate. The token-block location and the file globs 
 
 Pairs with TASK-75.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-20: part 2 (the duplication ratchet) covers literal clones only. It is not the answer to drifted duplicates (same job, implemented differently); do not promote it as that. See TASK-77.
+<!-- SECTION:NOTES:END -->

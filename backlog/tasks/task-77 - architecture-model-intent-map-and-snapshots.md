@@ -37,3 +37,13 @@ A skill and a small tool, per repo. It is shaped by a heavy consumer's report of
 
 Likely splits into one task per letter when it is promoted. (d) and (f) can ship first, since neither needs the map.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Owner direction (2026-12-20): architecture practice comes into this plugin, covering both decision time and periodic review, and a consuming project's architecture audit gets genericized and moved here. The concern: copy-paste checks buy little when one job is implemented slightly differently in several places. **Record only: wait for the design before building.** Sequence: architecture reviews of several codebases, then an audit of which project tooling belongs here, then one design for the whole practice (tested against the real cases the reviews find), then the list of moves.
+
+Inputs so far:
+- `reuse-scout` already says copy-paste detectors cannot see drifted duplicates, but a grep of `plugins/seyag/skills/delegation/` on 2026-12-20 found no spec step asking for that search, so it depends on a session remembering the skill.
+- Reported by a consumer, not checked here: its audit had a 30-day cadence since 2026-09 and no recorded run, so a reminder alone did not get it run.
+<!-- SECTION:NOTES:END -->
