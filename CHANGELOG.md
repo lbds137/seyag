@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.349 - 2026-12-20
 
 ### Bug Fixes
-- **shell-state walker:** guards no longer trust a variable's old value after bash rewrote it without naming it: `getopts` (`OPTARG`, `OPTIND`), `alias` (`BASH_ALIASES`), `hash -p` (`BASH_CMDS`) and `select` (loop variable, `REPLY`) (TASK-430)
+- **shell-state walker:** guards no longer trust a variable's old value after bash rewrote it without naming it: `getopts` (`OPTARG`, `OPTIND`), `alias` (`BASH_ALIASES`), `hash -p` (`BASH_CMDS`) and `select` (loop variable, `REPLY`) (TASK-430, #808)
 
 ## 0.3.348 - 2026-12-20
 
