@@ -1,7 +1,7 @@
 ---
 id: TASK-37
 title: 'coupling-lint: widen TOKENS toward the CLAUDE.md private-name rule'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-19T21:46:00Z'
 updated_date: '2026-12-17T20:08:00Z'
@@ -24,3 +24,5 @@ tests/coupling-lint.probe.sh pins six tokens (the array lives in that probe), bu
 Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
 - L251.3 coupling-lint: Fold the settings.local.json note (or .gitignore entry) and the comment rewrap into TASK-37's coupling-lint probe edit. [per entry (#725 lows: settings.local.json linting note or gitignore entry, parallel-run awareness, the ~100-col comment at tests/coupling-lint.probe.sh:27); item 2 is awareness-only; TASK-37 (open) edits this same ...]
 <!-- SECTION:NOTES:END -->
+
+2026-12-20 (seyag): shipped in 0.3.350. Private names are not listed in the public lint; they stay in the machine-side terms list. Store claim names are not tokens, so need no exemption. Follow-up: TASK-500.

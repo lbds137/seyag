@@ -26,5 +26,5 @@ Delivered 2026-11-27: measurement + analysis in `.claude/dispatch/task199-hook-t
 - [x] #2 Added latency per Bash call and the CPU sum, after verifying whether Claude Code runs matching hooks in parallel
 - [x] #3 List of hooks missing a cheap early exit (like long-job-chain-guard's text pre-check)
 - [x] #4 Consolidation candidates costed, e.g. one Bash dispatcher process running the text checks in one python start versus N bash plus python forks; any redesign stays per-component toggleable
-- [x] #5 Numbers reported to the Deck management session for relay to the owner
+- [x] #5 Numbers reported to the machine-management session for relay to the owner
 <!-- AC:END -->

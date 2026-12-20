@@ -19,7 +19,7 @@ Checks that what every session loads is accurate and worth its cost, and that th
 | plugin skills, project skills | their descriptions every session, the body on invoke | their repo |
 | role files `$SYG_ROLE_DIR/<folder>.md` (handoff + queue only) | every session in that folder (the `claude-role` SessionStart hook) | that role's session; checkpoints via `claude-role --set` |
 | other SessionStart hook output | every session | the hook's repo (`context-audit weigh` inspects Claude always-loaded files and transcripts when present) |
-| `~/Documents/dev-docs` env doc | on purpose | Deck management role |
+| the machine's environment doc | on purpose | the machine-management role |
 
 Pick a destination by audience: every session on the machine (seyag rule, skill or env doc), one project's contributors (that project's rules), one person's context (memory).
 
@@ -49,7 +49,7 @@ Read each memory file and give it one verdict:
 | Move to a doc | a machine fact someone looks up on purpose (env doc) | write the doc first, then propose deleting the memory |
 | Delete | stale, resolved, or already said verbatim in a rule, skill or doc | propose it, with the line that makes it redundant |
 
-**Write the destination before proposing the deletion, and check it carries the whole intent**, including the exception or failure case the memory records. A memory proposed for deletion as "carried elsewhere" is quoted from its carrier at a commit ref (`git show <ref>:<path>`), not a working tree, in the same line as the proposal. A deleted memory whose nuance never reached the destination is lost. If the destination can't take the nuance yet, the verdict is Keep. An approved deletion removes the memory file AND its `MEMORY.md` line in the same change. Commit to `claude-memory` by explicit paths, never `git add -A`: other sessions write there too.
+**Write the destination before proposing the deletion, and check it carries the whole intent**, including the exception or failure case the memory records. A memory proposed for deletion as "carried elsewhere" is quoted from its carrier at a commit ref (`git show <ref>:<path>`), not a working tree, in the same line as the proposal. A deleted memory whose nuance never reached the destination is lost. If the destination can't take the nuance yet, the verdict is Keep. An approved deletion removes the memory file AND its `MEMORY.md` line in the same change. Commit to the memory repo by explicit paths, never `git add -A`: other sessions write there too.
 
 Before calling an entry stale, check it against the code or the machine (the file, flag or unit it names still exists?). A memory that reads fluently can still be wrong.
 
@@ -81,7 +81,7 @@ For each plugin skill and each always-loaded file changed since the last audit: 
 Lead with the numbers (bytes per surface before and after, findings per category). Then one line per proposed move, cut or deletion with its evidence, its verdict, and the piece's purpose in one clause (a piece with no statable purpose is a cut candidate). Ask the owner once for the deletions and promotions as a list. After the owner's answer:
 - apply the approved ones, destination first;
 - send project-rule proposals to the owning session as a message pointing at a file, not as an edit;
-- record every proposal's disposition (done, rejected with the reason, or deferred with a trigger) in the Deck management role file, with the audit's date and the `weigh` totals. That line is the baseline the next audit's Step 4 ("changed since the last audit") and byte comparison read.
+- record every proposal's disposition (done, rejected with the reason, or deferred with a trigger) in the machine-management role file, with the audit's date and the `weigh` totals. That line is the baseline the next audit's Step 4 ("changed since the last audit") and byte comparison read.
 
 ## Anti-patterns
 

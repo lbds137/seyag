@@ -2,7 +2,7 @@
 id: TASK-346
 title: >-
   Draft per-project versioning table for owner review (generic default in
-  versioning skill, table in dev-docs)
+  versioning skill, table in the private notes repo)
 status: To Do
 assignee: []
 created_date: '2026-12-03T22:20:00Z'
@@ -20,12 +20,12 @@ The owner approved (via Deck, 2026-12-03 17:25): "Yes, draft the table (Recommen
 ## Split (seyag is public)
 
 - Generic part — the shared default (semver; the PR completing each batch bumps the version and writes the notes, per the versioning skill) plus how to record a one-line written exception per differing project — goes in the versioning skill (seyag).
-- The per-project table names private projects: draft it in dev-docs, NOT seyag.
+- The per-project table names private projects: draft it in the private notes repo, NOT seyag.
 - The owner reviews the table before any repo changes.
 
 ## Inventory (Deck, 2026-12-03 17:25)
 
-Inventory + owner context live in the private dev-docs repo: `plans/versioning-table-draft.md` (commit f8b1e7a6; Deck syncs origin). Private project names stay out of this public store; this task tracks the work, not the data.
+Inventory + owner context live in the private notes repo: `plans/versioning-table-draft.md` (commit f8b1e7a6; Deck syncs origin). Private project names stay out of this public store; this task tracks the work, not the data.
 
 Priority: medium, after TASK-344 (or during a 342A PR-wait gap).
 
