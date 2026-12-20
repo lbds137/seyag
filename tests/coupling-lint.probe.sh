@@ -127,9 +127,9 @@ if [ -z "${SYG_COUPLING_LINT_REPO:-}" ]; then
     trap 'rm -rf "$t"' EXIT
     git -C "$t" init -q || { echo "FAIL: self-test: git init failed"; exit 1; }
     mkdir -p "$t/tests" && : > "$t/tests/coupling-allowlist.txt"
-    real_id="$(printf '%s-%s-%s-%s-%s' 3f50da50 2ed0 4de4 9829 b38a45f944f3)"
+    real_id="$(printf '%s-%s-%s-%s-%s' 1c2d3e4f 5a6b 4c7d 9e8f 0a1b2c3d4e5f)"
     sess_id="session_$(printf 'Q%.0s' {1..24})"
-    fixture_id="93b9dc08-b2a2-4000-8000-5cab505c28ea"
+    fixture_id="0f1e2d3c-4b5a-4000-8000-123456789abc"
     repeat_id="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
     st_case() {   # $1 label, $2 fail|pass, $3 planted content
       printf '%s\n' "$3" > "$t/planted.txt"
