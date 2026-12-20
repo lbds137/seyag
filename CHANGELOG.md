@@ -2,6 +2,14 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.355 - 2026-12-20
+
+### Bug Fixes
+- **reviewer agent:** the description no longer calls the agent read-only while its tools include Bash, Write and Edit (it says it changes nothing but its one findings file, the shell limit by instruction); the injection rule now names the brief and the checklist it points to as the only instructions; new limits: no network access, no worktrees or directory changes out of the named repository, and a scratch-folder fallback when the brief names none; findings files carry a `PRIVATE: working material, not for publication` first line; the tracker search says "no tracker named" when the brief names none; the checklist-read step is one sentence; the architecture checklist glosses "size line", "the map" and "homes file". The 0.3.353 entry below is corrected to say the agent reads committed refs and hands back the findings path, the top findings and the owner's decisions (TASK-503, #814)
+
+### Tests
+- **reviewer agent:** `tests/reviewer-agent.probe.sh` pins the agent's frontmatter (name, tools, no `model:`), the absence of "Read-only" in its description, the new limit and private-marker text, and the three starter checklists (TASK-503, #814)
+
 ## 0.3.354 - 2026-12-20
 
 ### Bug Fixes
