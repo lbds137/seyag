@@ -346,6 +346,53 @@ try:
 finally:
     del os.environ["D"]
 
+
+def end_state(text):
+    st = run(text, started())[2]
+    return (st.cwd, st.unknown)
+
+
+# An implicit writer (getopts, alias, hash -p, select) rewrites a tracked
+# variable without naming it: the walker must mask it, not keep the old value.
+check(
+    'getopts writes OPTARG: cd "$OPTARG" after it resets, unknown',
+    end_state('OPTARG=a; getopts a: o -a x; cd "$OPTARG"'),
+    (BASE, True),
+)
+check(
+    'getopts writes OPTIND: cd "$OPTIND" after it resets, unknown',
+    end_state('OPTIND=a; getopts a: o -a x; cd "$OPTIND"'),
+    (BASE, True),
+)
+check(
+    'alias NAME=VALUE rewrites BASH_ALIASES: cd "$BASH_ALIASES" resets, unknown',
+    end_state('BASH_ALIASES=a; alias 0=b; cd "$BASH_ALIASES"'),
+    (BASE, True),
+)
+check(
+    'hash -p rewrites BASH_CMDS: cd "$BASH_CMDS" resets, unknown',
+    end_state('BASH_CMDS=a; hash -p /b 0; cd "$BASH_CMDS"'),
+    (BASE, True),
+)
+check(
+    'select writes its loop variable: cd "$D" in the loop resets, unknown',
+    end_state('D=a; select D in b; do cd "$D"; x; done'),
+    (BASE, True),
+)
+check(
+    'select writes REPLY: cd "$REPLY" in the loop resets, unknown',
+    end_state('REPLY=a; select D in b; do cd "$REPLY"; x; done'),
+    (BASE, True),
+)
+check(
+    "plain hash and bare alias leave tracked BASH_CMDS and BASH_ALIASES alone",
+    (
+        end_state('BASH_CMDS=a; hash git; cd "$BASH_CMDS"'),
+        end_state('BASH_ALIASES=a; alias; cd "$BASH_ALIASES"'),
+    ),
+    ((START + "/a", False), (START + "/a", False)),
+)
+
 os.environ["D"] = "env_d"
 try:
     check(

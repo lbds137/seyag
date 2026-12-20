@@ -470,6 +470,18 @@ def _track_vars(argv, state):
             v = args[1].split("[", 1)[0]
             if _IDENT_RE.match(v):
                 state.vars[v] = None
+            # getopts also rewrites OPTARG and OPTIND without naming them.
+            state.vars["OPTARG"] = None
+            state.vars["OPTIND"] = None
+    # Integer-only writers (let, (( )), wait -p, coproc, checkwinsize's
+    # COLUMNS/LINES) are deliberately not modelled: they cannot name a
+    # different directory.
+    elif name == "alias":
+        if any("=" in a for a in args):
+            state.vars["BASH_ALIASES"] = None
+    elif name == "hash":
+        if any(a.startswith("-") and "p" in a[1:] for a in args):
+            state.vars["BASH_CMDS"] = None
 
 
 def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False):
@@ -679,11 +691,13 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                 cur = _dedup(F + S) if list_op else worlds
                 frames.append(("case", [st.copy() for st in cur]))
                 break
-            if w == "for":
+            if w in ("for", "select"):
                 if idx + 1 < len(piece) and not isinstance(piece[idx + 1], _Op):
                     vname = piece[idx + 1]
                     for st in worlds + S + F + list_entry:
                         st.vars[vname] = None
+                        if w == "select":  # select also rewrites REPLY
+                            st.vars["REPLY"] = None
                 cur = _dedup(F + S) if list_op else worlds
                 frames.append(("for", [st.copy() for st in cur]))
                 break

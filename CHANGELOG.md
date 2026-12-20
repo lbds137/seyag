@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.349 - 2026-12-20
+
+### Bug Fixes
+- **shell-state walker:** guards no longer trust a variable's old value after bash rewrote it without naming it: `getopts` (`OPTARG`, `OPTIND`), `alias` (`BASH_ALIASES`), `hash -p` (`BASH_CMDS`) and `select` (loop variable, `REPLY`) (TASK-430)
+
 ## 0.3.348 - 2026-12-20
 
 ### Features
