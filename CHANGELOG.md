@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.353 - 2026-12-20
+
+### Features
+- **reviewer agent:** new read-only `seyag:reviewer` agent for fresh-context code review: it reads a diff against a named checklist, cites `file:line` for every finding, writes its findings to a file and hands back a short verdict, with no `model:` pin so the caller picks the tier. Three starter checklists ship in `reviewer-checklists/` (architecture, security, correctness), kept outside `agents/` so they are not mistaken for agents (TASK-503, #812)
+
 ## 0.3.352 - 2026-12-20
 
 ### Features
