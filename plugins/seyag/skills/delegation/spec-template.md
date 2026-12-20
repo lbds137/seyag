@@ -37,6 +37,8 @@ died-before-assertion (`--expect TEXT` checks that a FAIL line (`FAIL:`, `FAIL  
 - <each absence claim: "no X", "nothing calls Y"> — `<the sweep: every pattern run>`; positive control: `<a known-present instance it matched>`
 - Already built? `<grep for the fix's own name>` → <result>
 - Already covered? `<grep/search for an existing task, PR or branch>` → <result>
+- Existing home? `<search by what the code does, in three wordings, and read the repo's homes file if it has one>` → <result>
+- Open tasks on these files? `<tracker search for the files in scope>` → <result>
 
 ## Files in scope
 <path:line cites, each marked "verify before editing, cites drift">
