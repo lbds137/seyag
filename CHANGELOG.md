@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.351 - 2026-12-20
+
+### Features
+- **unchecked-admission-gate:** new Stop and PreToolUse gate, on by default (`SYG_DISABLE=unchecked-admission` turns it off; off in headless runs): a first-person admission of not having checked something ("I haven't checked X", "Not verified: X", "I'm not sure whether X") in a closing message, an ask (question and every option), a `SendMessage` or a `PushNotification` blocks once, so the agent checks and rewrites with the result. A named blocker in the same sentence (no access, needs the owner's yes, a job still running, a cost needing approval) passes, "it would take a while" does not; quoted, code, blockquoted, third-person and conditional mentions pass. PreToolUse firing on `SendMessage` has not been observed at runtime. The core rule's speculation bullet gains one sentence (TASK-501, #810)
+
 ## 0.3.350 - 2026-12-20
 
 ### Chores
