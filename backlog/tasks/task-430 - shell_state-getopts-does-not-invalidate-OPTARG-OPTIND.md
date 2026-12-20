@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-14T06:32:00Z'
-updated_date: '2026-12-20T14:07:00Z'
+updated_date: '2026-12-20T14:27:00Z'
 labels:
   - hooks
   - shell-state
@@ -33,4 +33,6 @@ Found by the rule-2a class sweep of PR #740's review finding 1 (recursive-rm-gua
 <!-- SECTION:NOTES:BEGIN -->
 AC1: getopts now masks OPTARG and OPTIND. Runtime row: local-suite-guard passed (rc 0) a full-suite run reached through a stale OPTARG before the fix and blocks it (rc 2) after.
 AC2: also handled alias NAME=VALUE (BASH_ALIASES), hash -p (BASH_CMDS) and select (loop variable, REPLY). Not modelled: let, (( )), wait -p, coproc, checkwinsize COLUMNS/LINES write integers only, so they cannot name a chosen directory. source and eval are the module docstring's known gap. ${x:=y} assigns only when x is unset or empty, where the walker already leaves the word unresolved. declare -n namerefs: filed separately.
+
+Review round 1 (#808): the AC2 sweep missed the string writers. $_, BASH_REMATCH, BASH_COMMAND, BASH_ARGV, BASH_ARGV0, BASH_SOURCE, FUNCNAME and DIRSTACK are now always unresolved in expand_vars; unalias and hash -r/-d mask too. The integer-only writers stay unmodelled: a numeric directory name is judged too contrived.
 <!-- SECTION:NOTES:END -->
