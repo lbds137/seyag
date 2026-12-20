@@ -24,3 +24,9 @@ Review low on #804 (TASK-448), user-visible so the owner decides. A stale-served
 <!-- AC:BEGIN -->
 - [ ] #1 Owner's choice recorded and applied
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-20 owner's ruling: mark the balance only. `api-credit balance` adds "provider cached HH:MM" to its second line when the sum is stale; the status line stays unchanged.
+<!-- SECTION:NOTES:END -->
