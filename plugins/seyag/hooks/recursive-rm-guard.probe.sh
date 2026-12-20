@@ -480,6 +480,16 @@ run 2 "D=$SROOT/$SID/gx/a; mapfile D; rm -rf \"\$D\"" "" $SID
 run 2 "D=$SROOT/$SID/gx/a; readarray D; rm -rf \"\$D\"" "" $SID
 run 2 "D=$SROOT/$SID/gx/a; env -u D rm -rf \"\$D\"" "" $SID
 run 2 "D=$SROOT/$SID/gx/a; env --unset=D rm -rf \"\$D\"" "" $SID
+# Attached-option mutator names (wait -pD, read -aD, clusters) poison; non-name option values do not.
+run 2 "D=$SROOT/$SID/gx/a; wait -pD 1; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; wait -npD 1; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; read -aD; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; read -raD; rm -rf \"\$D\"" "" $SID
+run 0 "D=$SROOT/$SID/gx/a; read -pD X; rm -rf \"\$D\"" "" $SID     # attached non-name value (-p prompt)
+run 0 "D=$SROOT/$SID/gx/a; read -paD X; rm -rf \"\$D\"" "" $SID    # -p eats aD; does not trigger -aD
+run 0 "D=$SROOT/$SID/gx/a; read -p D X; rm -rf \"\$D\"" "" $SID    # separate non-name value
+run 0 "D=$SROOT/$SID/gx/a; mapfile -n D arr; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; read -p \"a b\" -aD; rm -rf \"\$D\"" "" $SID
 # Unspaced separators with a same-command bound var:
 run 0 "D=$SROOT/$SID/gx/a&&rm -rf \"\$D\"" "" $SID
 run 0 "D=$SROOT/$SID/gx/a;rm -rf \"\$D\"" "" $SID

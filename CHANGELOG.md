@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.345 - 2026-12-20
+
+### Bug Fixes
+- **recursive-rm-guard:** a variable name glued to its option letter (`wait -pD`, `read -aD`, `read -raD`) no longer keeps its earlier binding; a separate value of a non-name option (`read -p D X`, `mapfile -n D arr`) is no longer read as a written name, so those commands keep the scratch exemption (TASK-433) (#802)
+
 ## 0.3.344 - 2026-12-20
 
 ### Bug Fixes
