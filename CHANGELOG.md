@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.347 - 2026-12-20
+
+### Improvements
+- **api-credit:** a held fetch lock or a failed fetch now serves the newest good provider sum cached for the same UTC day instead of dropping to the ledger estimate, marked `provider_stale`/`provider_fetched_at` (`month_stale`/`month_fetched_at` for `--month`); figures and text are computed as for a fresh sum (TASK-448) (#804)
+
 ## 0.3.346 - 2026-12-20
 
 ### Bug Fixes

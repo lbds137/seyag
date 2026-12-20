@@ -1367,6 +1367,115 @@ else bad "cold-fetch lock: held=$b_held calls=$held_calls hits=$held_hits / free
 
 }
 phase_60
+phase_60b() {
+# 31d. Stale-served sum: a good provider sum of the same UTC day stands in for a fetch
+#      that cannot run (lock held) or failed, marked provider_stale / month_stale.
+local L0=2026-10-09T15:00:00Z L10=2026-10-09T15:10:00Z khold=
+local ck=(ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh")
+local fk=(ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-flip.sh")
+local dir="$T/cache-stlock/claude-statusline" f ft fb s st sb w h0 k0
+printf '#!/bin/bash\n[ -e %q ] && exit 1\necho fixture-admin-key\n' "$T/key-flip.fail" > "$T/key-flip.sh"
+chmod +x "$T/key-flip.sh"
+echo '{"grants":[{"amount":100,"granted":"2026-09-25","expires":"2026-10-21"}]}' > "$T/g-wide.json"
+echo '{"data":[{"starting_at":"2026-09-30T00:00:00Z","results":[{"currency":"USD","amount":"900"}]},{"starting_at":"2026-10-02T00:00:00Z","results":[{"currency":"USD","amount":"400"}]},{"starting_at":"2026-10-05T00:00:00Z","results":[{"currency":"USD","amount":"370.289"}]},{"starting_at":"2026-10-08T00:00:00Z","results":[{"currency":"USD","amount":"1000"}]}],"has_more":false}' > "$T/cr/wide.json"
+# isstale JSON: a provider figure marked with the 15:00 fetch.
+isstale() { jq -e --arg at "$L0" '.source=="provider" and .provider_stale==true and .provider_fetched_at==$at' <<< "$1" > /dev/null; }
+isfresh() { jq -e '.source=="provider" and ([keys[]|select(test("stale|fetched_at"))]|length)==0' <<< "$1" > /dev/null; }
+
+# Lock held: one plain record (command key) and one wider record (env key) in one cache.
+echo ok > "$T/cr/mode"
+f=$(lv stlock balance --json "${ck[@]}")
+ft=$(lv stlock statusline "${ck[@]}" < /dev/null)
+fb=$(lv stlock balance "${ck[@]}")
+echo wide > "$T/cr/mode"
+lv stlock balance --json SYG_CREDIT_GRANTS="$T/g-wide.json" > /dev/null
+echo ok > "$T/cr/mode"
+cp "$dir/api-credit-live.json" "$T/stlock.before"
+h0=$(hits); k0=$(nlines "$T/key-calls")
+( exec 9>"$dir/api-credit-live.json.lock"; flock -x 9; : > "$T/stlock.held"; exec sleep 60 ) & khold=$!
+for _ in $(seq 1 100); do [ -e "$T/stlock.held" ] && break; sleep 0.1; done
+[ -e "$T/stlock.held" ] || bad "stale: lock holder did not start"
+s=$(lv stlock balance --json "${ck[@]}" SYG_CREDIT_NOW=$L10)
+st=$(lv stlock statusline "${ck[@]}" SYG_CREDIT_NOW=$L10 < /dev/null)
+sb=$(lv stlock balance "${ck[@]}" SYG_CREDIT_NOW=$L10)
+w=$(lv stlock balance --month --json SYG_CREDIT_NOW=$L10)
+kill "$khold" 2>/dev/null; wait "$khold" 2>/dev/null
+if isfresh "$f" && isstale "$s" && [ "$(jq -c '[.remaining_usd,.spent_usd,.estimate]' <<< "$s")" = "$(jq -c '[.remaining_usd,.spent_usd,.estimate]' <<< "$f")" ] \
+  && [ "$st" = "$ft" ] && [ "$sb" = "$fb" ] && [ "$(hits)" = "$h0" ] && [ "$(nlines "$T/key-calls")" = "$k0" ] \
+  && cmp -s "$dir/api-credit-live.json" "$T/stlock.before"; then
+  ok "stale: lock held + expired good record -> source provider, provider_stale, the record's fetched_at, same figures and text as fresh, no fetch, no key command; a fresh result has no stale keys"
+else bad "stale lock held: fresh=$f / held=$s / '$st' vs '$ft' / hits $(hits)/$h0"; fi
+if isstale "$w" && jq -e --arg at "$L0" '.provider_window_start=="2026-10-05" and .month_source=="provider" and .month_stale==true and .month_fetched_at==$at' <<< "$w" > /dev/null \
+  && near "$(jq .month_spend_usd <<< "$w")" 20.20289 && [ "$(hits)" = "$h0" ]; then
+  ok "stale: a wider-window stale record is sliced to the window (month 20.20289, 09-30 dropped) and stays marked"
+else bad "stale covering slice: $w"; fi
+
+# Failed fetch after a good one, then the cached failure, then a second failure.
+f=$(lv stfail balance --json)
+echo 401 > "$T/cr/mode"; : > "$T/cr/hits.log"
+s=$(lv stfail balance --json SYG_CREDIT_NOW=$L10)
+if isstale "$s" && [ "$(hits)" = 1 ] && [ "$(jq .remaining_usd <<< "$s")" = "$(jq .remaining_usd <<< "$f")" ]; then
+  ok "stale: a failed fetch after a good one -> that same call serves the stale sum"
+else bad "stale same call: hits $(hits) / $s"; fi
+s=$(lv stfail balance --json SYG_CREDIT_NOW=2026-10-09T15:11:00Z)
+if isstale "$s" && [ "$(hits)" = 1 ]; then
+  ok "stale: the next call (cached failure, no request) serves the stale sum"
+else bad "stale cached failure: hits $(hits) / $s"; fi
+s=$(lv stfail balance --json SYG_CREDIT_NOW=2026-10-09T15:20:00Z); h0=$(hits)
+w=$(lv stfail balance --json SYG_CREDIT_NOW=2026-10-09T15:21:00Z)
+if isstale "$s" && isstale "$w" && [ "$h0" = 2 ] && [ "$(hits)" = 2 ]; then
+  ok "stale: a second failure carries the good sum forward (the failing call and the cached one after it)"
+else bad "stale second failure: hits $h0/$(hits) / $s / $w"; fi
+echo ok > "$T/cr/mode"
+
+# Key-command failure after a good fetch (same command string, so the same ident).
+lv stkey balance --json "${fk[@]}" > /dev/null
+: > "$T/key-flip.fail"; : > "$T/cr/hits.log"
+s=$(lv stkey balance --json "${fk[@]}" SYG_CREDIT_NOW=$L10)
+w=$(lv stkey balance --json "${fk[@]}" SYG_CREDIT_NOW=2026-10-09T15:10:30Z)
+rm -f "$T/key-flip.fail"
+if isstale "$s" && isstale "$w" && [ "$(hits)" = 0 ]; then
+  ok "stale: a key-command failure after a good fetch -> stale (the failing call and the cached one)"
+else bad "stale key-cmd: hits $(hits) / $s / $w"; fi
+
+# Same-end only: stale on the day itself, the ledger after the UTC rollover.
+lv stroll balance --json > /dev/null
+echo 401 > "$T/cr/mode"
+s=$(lv stroll balance --json SYG_CREDIT_NOW=$L10)
+w=$(lv stroll balance --json SYG_CREDIT_NOW=2026-10-10T00:10:00Z)
+echo ok > "$T/cr/mode"
+if isstale "$s" && jq -e '.source=="ledger" and .provider_as_of==null and ([keys[]|select(test("stale|fetched_at"))]|length)==0' <<< "$w" > /dev/null; then
+  ok "stale: served on the same UTC day; after the rollover -> ledger, not yesterday's record"
+else bad "stale rollover: $s / $w"; fi
+
+# Anchored path (phase_40's anchor).
+local an=(SYG_CREDIT_LEDGER="$T/anc/pv.jsonl" SYG_CREDIT_GRANTS="$T/missing.json")
+echo anc > "$T/cr/mode"
+f=$(lv stanc balance --json "${an[@]}" SYG_CREDIT_NOW=2026-10-14T15:00:00Z)
+echo 401 > "$T/cr/mode"
+s=$(lv stanc balance --json "${an[@]}" SYG_CREDIT_NOW=2026-10-14T15:10:00Z)
+echo ok > "$T/cr/mode"
+if isfresh "$f" && jq -e '.anchor_usd==50 and .source=="provider" and .provider_stale==true and .provider_fetched_at=="2026-10-14T15:00:00Z"' <<< "$s" > /dev/null \
+  && [ "$(jq -c '[.remaining_usd,.estimate]' <<< "$s")" = "$(jq -c '[.remaining_usd,.estimate]' <<< "$f")" ]; then
+  ok "stale: the anchored path is marked, same figures as fresh"
+else bad "stale anchored: fresh=$f / $s"; fi
+
+# balance --month after a failed union fetch.
+echo wide > "$T/cr/mode"
+f=$(lv stmonth balance --month --json)
+ft=$(lv stmonth balance --month)
+echo 401 > "$T/cr/mode"; : > "$T/cr/hits.log"
+s=$(lv stmonth balance --month --json SYG_CREDIT_NOW=$L10)
+st=$(lv stmonth balance --month SYG_CREDIT_NOW=$L10)
+echo ok > "$T/cr/mode"
+if isfresh "$f" && isstale "$s" && jq -e --arg at "$L0" '.month_source=="provider" and .month_stale==true and .month_fetched_at==$at' <<< "$s" > /dev/null \
+  && [ "$(jq -c '[.month_spend_usd,.month_estimate]' <<< "$s")" = "$(jq -c '[.month_spend_usd,.month_estimate]' <<< "$f")" ] \
+  && [ "$st" = "$ft" ] && [ "$(hits)" = 1 ]; then
+  ok "stale: balance --month after a failed fetch is marked (month_stale, month_fetched_at), same figures and text as fresh, one request"
+else bad "stale month: hits $(hits) / fresh=$f / $s / '$st' vs '$ft'"; fi
+unset -f isstale isfresh
+}
+phase_60b
 phase_61() {
 # 32. balance --month: month-to-date spend (provider closed days + ledger bridge, else ledger)
 #     and multi-window cache (up to 4 windows; old 2-line cache treated as a miss).
