@@ -27,7 +27,7 @@ COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-pari
   quoted-cmdsub-guard pr-merge-review-check local-suite-guard backlog-priority-guard
   grep-escaped-dollar-guard long-job-chain-guard live-checkout-guard
   python-heredoc-edit-guard upstream-submission-guard lossy-pipe-guard
-  env-print-guard pr-body-ref-gate)
+  env-print-guard pr-body-ref-gate pipe-status-guard)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -952,6 +952,28 @@ if [ "$lpv_rc" = 2 ] && [ "$lpv_hits" -ge 1 ]; then
   ok "bundle block verdict lossy-pipe-guard"
 else
   bad "bundle block verdict lossy-pipe-guard: rc=$lpv_rc, banner hits=$lpv_hits"
+fi
+
+# pipe-status-guard: textual, so the plain PROJ dir carries every fixture. One
+# allow through the prefilter, one through the scan, and a block.
+eq_hook pipe-status-guard -- \
+  "$PROJ|git status --short" \
+  "$PROJ|set -o pipefail; build | tail -1; echo \$?" \
+  "$PROJ|build | tail -1; echo \$?"
+
+# Absolute verdict row: the block through BUNDLE mode must exit 2 with the
+# PIPE STATUS GUARD banner on stderr.
+PSV="$TMP/ps-verdict"; make_tree "$PSV"
+cp "$HOOKS/events.json" "$PSV/hooks/events.json"
+payload Bash 'build | tail -1; echo $?' | CLAUDE_PROJECT_DIR="$PROJ" \
+  bash "$PSV/hooks/run.sh" --event PreToolUse --only pipe-status-guard \
+  >"$PSV/out" 2>"$PSV/err"; psv_rc=$?
+psv_hits=$(grep -c 'PIPE STATUS GUARD' "$PSV/err")
+psv_hits=${psv_hits:-0}
+if [ "$psv_rc" = 2 ] && [ "$psv_hits" -ge 1 ]; then
+  ok "bundle block verdict pipe-status-guard"
+else
+  bad "bundle block verdict pipe-status-guard: rc=$psv_rc, banner hits=$psv_hits"
 fi
 
 # env-print-guard joined the bundle (cohort 3): the scan is textual, so the

@@ -70,8 +70,9 @@
 #      Known gaps: a gate pipeline INSIDE a substitution
 #      (`x=$(<gate> | tail) && cmd`) is out of scope (the rule reads the outer
 #      command only), and shapes that read `$?` after a pipe are not this
-#      rule's (TASK-387), and a brace group with a redirect after the closer
-#      (`{ <gate> | tail -1; } > out && cmd`) is not read as consumed, and
+#      rule's but pipe-status-guard's, and a brace group with a redirect
+#      after the closer (`{ <gate> | tail -1; } > out && cmd`) is not read as
+#      consumed, and
 #      nested groups or `fi && cmd` after a gate condition are not followed
 #      to their consumer. A path-qualified gate (`./bin/mem-gate`) is a
 #      target. `<gate> | grep -c x || true` is exempt (a deliberate advisory
