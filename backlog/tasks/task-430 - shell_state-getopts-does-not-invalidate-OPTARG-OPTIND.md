@@ -1,12 +1,16 @@
 ---
 id: TASK-430
-title: 'shell_state: getopts does not invalidate OPTARG/OPTIND (implicit builtin writes)'
-status: To Do
+title: >-
+  shell_state: getopts does not invalidate OPTARG/OPTIND (implicit builtin
+  writes)
+status: Done
 assignee: []
 created_date: '2026-12-14T06:32:00Z'
+updated_date: '2026-12-20T14:07:00Z'
 labels:
   - hooks
   - shell-state
+dependencies: []
 priority: medium
 type: bug
 ordinal: 430000
@@ -20,6 +24,13 @@ Found by the rule-2a class sweep of PR #740's review finding 1 (recursive-rm-gua
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 shell_state's `getopts` branch sets `OPTARG` and `OPTIND` to unknown (None), with a probe row through one consuming guard that fails before the fix
-- [ ] #2 Remaining implicit-write builtins checked against shell_state and each either handled or recorded as not reaching a guard decision
+- [x] #1 shell_state's `getopts` branch sets `OPTARG` and `OPTIND` to unknown (None), with a probe row through one consuming guard that fails before the fix
+- [x] #2 Remaining implicit-write builtins checked against shell_state and each either handled or recorded as not reaching a guard decision
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+AC1: getopts now masks OPTARG and OPTIND. Runtime row: local-suite-guard passed (rc 0) a full-suite run reached through a stale OPTARG before the fix and blocks it (rc 2) after.
+AC2: also handled alias NAME=VALUE (BASH_ALIASES), hash -p (BASH_CMDS) and select (loop variable, REPLY). Not modelled: let, (( )), wait -p, coproc, checkwinsize COLUMNS/LINES write integers only, so they cannot name a chosen directory. source and eval are the module docstring's known gap. ${x:=y} assigns only when x is unset or empty, where the walker already leaves the word unresolved. declare -n namerefs: filed separately.
+<!-- SECTION:NOTES:END -->
