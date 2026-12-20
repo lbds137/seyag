@@ -118,6 +118,7 @@ def check(payload_text):
         verb = a[2]
         body_file = None
         base = ""
+        head = ""
         positional = False
         other_repo = False
         i = 3
@@ -137,7 +138,7 @@ def check(payload_text):
                 name = w[:2]
                 if len(w) > 2:
                     eq, val = "=", w[2:].removeprefix("=")
-            if name in ("-R", "--repo", "-H", "--head"):
+            if name in ("-R", "--repo"):
                 other_repo = True
             if name in VALUE_FLAGS:
                 if not eq:
@@ -149,6 +150,8 @@ def check(payload_text):
                     body_file = val
                 elif name in ("--base", "-B"):
                     base = val
+                elif name in ("--head", "-H"):
+                    head = val
         if other_repo or (verb == "edit" and positional):
             return
         if not body_file or body_file == "-":
@@ -156,12 +159,13 @@ def check(payload_text):
         if not body_file.startswith("/"):
             body_file = posixpath.normpath(posixpath.join(state.cwd, body_file))
         if "\t" in body_file or "\n" in body_file or "\t" in base or "\n" in base \
+                or "\t" in head or "\n" in head \
                 or "\t" in state.cwd or "\n" in state.cwd:
             return
         if written_here(body_file, state):
-            ctx.add(f"#skip\t-\t{body_file}")
+            ctx.add(f"#skip\t-\t-\t{body_file}")
             return
-        ctx.add(f"{state.cwd}\t{base or '-'}\t{body_file}")
+        ctx.add(f"{state.cwd}\t{base or '-'}\t{head}\t{body_file}")
 
     def run_command(argv, state, ctx):
         if apply_dir_builtin(argv, state):
@@ -197,12 +201,13 @@ def check(payload_text):
         budget = int(budget)
     started = time.monotonic()
     for line in candidates.rstrip("\n").split("\n"):
-        # `while IFS=$'\t' read -r dir base file`: the last variable takes the
-        # remainder; missing fields read as empty.
-        fields = line.split("\t", 2)
+        # `dir\tbase\thead\tfile`: file stays last so it takes any remainder;
+        # missing fields read as empty.
+        fields = line.split("\t", 3)
         directory = fields[0]
         base = fields[1] if len(fields) > 1 else ""
-        file = fields[2] if len(fields) > 2 else ""
+        head = fields[2] if len(fields) > 2 else ""
+        file = fields[3] if len(fields) > 3 else ""
         if not directory:
             continue
         if directory == "#skip":
@@ -220,6 +225,19 @@ def check(payload_text):
         top = top.stdout.decode("utf-8", "replace").rstrip("\n")
         if not os.path.isfile(os.path.join(top, "docs", "harness-parity.md")):
             continue
+        if head:
+            head_branch = head.partition(":")[2] if ":" in head else head
+            try:
+                cur = subprocess.run(
+                    ["git", "-C", directory, "symbolic-ref", "--short", "-q", "HEAD"],
+                    capture_output=True)
+            except OSError:
+                cur = None
+            cur_branch = cur.stdout.decode("utf-8", "replace").rstrip("\n") \
+                if cur is not None and cur.returncode == 0 else ""
+            if not cur_branch or head_branch != cur_branch:
+                err.append(f"pr-parity-gate: skipped (--head names another branch: {head})")
+                continue
         if not os.path.isfile(lint) or not os.access(lint, os.X_OK):
             err.append("pr-parity-gate: skipped (parity-matrix-lint not found)")
             continue
