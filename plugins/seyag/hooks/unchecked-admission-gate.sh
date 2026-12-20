@@ -52,8 +52,8 @@ MSG
   cat << 'MSG'
 Check it now and rewrite with the result. Deleting the sentence without
 checking is worse than leaving it.
-If a real blocker stops you, name it in the same sentence. This check
-fires once.
+If a real blocker stops you, name it in the same sentence.
+An identical retry passes; a reworded admission is judged again.
 (the seyag rules, rules/core.md § "Don't present speculation as fact")
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MSG

@@ -2,6 +2,14 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.354 - 2026-12-20
+
+### Bug Fixes
+- **unchecked-admission-gate:** a blocker word inside the admission's own object no longer excuses it ("I haven't checked whether the job is blocked" now blocks); a blocker counts only before the admission or after the object, which ends at a comma, semicolon, dash, bracket or a joining word. A condition word governs an admission only when no `and`, `but`, `so`, `then` or punctuation sits between them ("Tests pass when run locally and I haven't checked CI" now blocks). More verbs count (test, look at, inspect, reproduce; run and try stay out, since "I haven't run the release resync" reports an action not taken), single-quoted spans get the same length guard as double-quoted ones, and the banner says what a retry does ("An identical retry passes; a reworded admission is judged again."). The `core.md` sentence loses its hook-name parenthetical (TASK-501, #813)
+
+### Chores
+- **parity matrix:** row SYG-11 lists the unchecked-admission gate (#813)
+
 ## 0.3.353 - 2026-12-20
 
 ### Features

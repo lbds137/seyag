@@ -17,7 +17,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ask_detect import ask_fields  # noqa: E402
 from turn_scan import closing_text, current_turn, load_records, strip_code  # noqa: E402
 
-VERB = r"(?:check(?:ed)?|verif(?:y|ied)|look(?:ed)?\s+into|trac(?:e|ed)|read|confirm(?:ed)?)\b"
+VERB = (
+    r"(?:check(?:ed)?|verif(?:y|ied)|look(?:ed)?\s+into|look(?:ed)?\s+at|trac(?:e|ed)"
+    r"|read|confirm(?:ed)?|test(?:ed)?|inspect(?:ed)?|reproduc(?:e|ed))\b"
+)
+# run/ran/try/tried stay out: "I haven't run the release resync" says an action
+# was not taken, which is not an unchecked claim (replay over one day of
+# transcripts showed that shape tripping once they were added).
 ADVERBS = r"(?:(?:yet|actually|fully|personally|independently)\s+)*"
 NEGATION = r"(?:haven['’]?t|have\s+not|didn['’]?t|did\s+not)"
 
@@ -43,8 +49,19 @@ BLOCKER_RE = re.compile(
     r"|\bstill\s+running\b|\bin\s+progress\b|\buntil\b.*?\bfinishes\b",
     re.I,
 )
-# A condition opened before the admission, in the same clause.
-CONDITIONAL_RE = re.compile(r"\b(?:if|unless|when|whenever|in\s+case)\b[^,.]*$", re.I)
+# A condition word before the admission governs it unless punctuation or a
+# clause-joining word sits between them ("Tests pass when run locally and I
+# haven't checked" is not conditional).
+CONDITIONAL_RE = re.compile(
+    r"\b(?:if|unless|when|whenever|in\s+case)\b(?:(?!\b(?:and|but|so|then)\b)[^,.;:—])*$",
+    re.I,
+)
+# Where the admission's object ends: a blocker word before this point is part
+# of what was not checked ("whether the job is blocked"), not a reason.
+OBJECT_END_RE = re.compile(
+    r"[,;:—(]|\s-\s|\b(?:because|since|as|so|but|and|though|while|until|without)\b",
+    re.I,
+)
 RESOLVED_RE = re.compile(
     r"\bnow\s+(?:checked|verified|read|confirmed)\b"
     r"|\b(?:checked|verified|read|confirmed)\s+it\s+now\b",
@@ -74,7 +91,20 @@ def strip_quoted(text):
     lines = [
         ln for ln in strip_code(text).split("\n") if not ln.lstrip().startswith(">")
     ]
-    return "\n".join(SINGLE_QUOTED_RE.sub("", _strip_quotes(ln)) for ln in lines)
+    return "\n".join(
+        SINGLE_QUOTED_RE.sub(_quote_span, _strip_quotes(ln)) for ln in lines
+    )
+
+
+def _excused(sentence, m):
+    """True when the admission match `m` is conditional or has a named blocker
+    before it or after its object (never inside the object)."""
+    pre = sentence[: m.start()]
+    if CONDITIONAL_RE.search(pre) or BLOCKER_RE.search(pre):
+        return True
+    post = sentence[m.end() :]
+    cut = OBJECT_END_RE.search(post)
+    return bool(cut and BLOCKER_RE.search(post[cut.start() :]))
 
 
 def admissions(text):
@@ -82,12 +112,9 @@ def admissions(text):
     found = []
     for sentence in SENTENCE_SPLIT_RE.split(strip_quoted(text)):
         sentence = sentence.strip()
-        if BLOCKER_RE.search(sentence) or RESOLVED_RE.search(sentence):
+        if RESOLVED_RE.search(sentence):
             continue
-        if any(
-            not CONDITIONAL_RE.search(sentence[: m.start()])
-            for m in ADMISSION_RE.finditer(sentence)
-        ):
+        if any(not _excused(sentence, m) for m in ADMISSION_RE.finditer(sentence)):
             found.append(sentence)
     return found
 
