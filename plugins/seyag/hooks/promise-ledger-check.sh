@@ -35,8 +35,10 @@
 #     SYG_LEDGER_PATH_RE (a Python regex, matched with re.search against
 #     the file_path) REPLACES the default when set and non-empty. If it is set
 #     but does not compile, the default is used; the hook never crashes on it.
-#   - a Bash command containing a tracker CLI filing call
-#     (`tracker|backlog task create|edit`). Harmless where no such CLI exists.
+#   - a Bash command holding a tracker CLI filing call
+#     (`tracker|backlog(.md) task create|edit`) outside quoted spans and
+#     heredoc bodies (turn_scan.has_tracker_filing; unreadable quoting searches
+#     the raw command). Harmless where no such CLI exists.
 #   - a Bash command that WRITES a ledger path: it names one (directly, or
 #     relative to an earlier `cd` in the same command) and carries a write
 #     shape (`sed -i`, `perl -i`, `>`/`>>`, `tee`, a python/node file write).
@@ -74,7 +76,14 @@ VERDICT=$(HOOK_LIB="$HOOK_LIB" TRANSCRIPT="$TRANSCRIPT" LAM="$LAM" python3 -I "$
 import os, re, sys
 
 sys.path.insert(0, os.environ["HOOK_LIB"])
-from turn_scan import closing_text, current_turn, load_records, strip_code, tool_uses  # noqa: E402
+from turn_scan import (  # noqa: E402
+    closing_text,
+    current_turn,
+    has_tracker_filing,
+    load_records,
+    strip_code,
+    tool_uses,
+)
 
 records = load_records(os.environ["TRANSCRIPT"])
 if records is None:
@@ -100,14 +109,6 @@ if _override:
         LEDGER_RE = re.compile(_override)
     except (re.error, TypeError, ValueError, RecursionError, OverflowError):
         LEDGER_RE = DEFAULT_LEDGER_RE
-
-# A tracker CLI filing call (e.g. `pnpm tracker task create ...`) reaches the
-# transcript as a Bash tool_use with no file_path to match. Credit the command
-# string instead. Matched loosely (any `tracker task create|edit` /
-# `backlog task create|edit` substring) because the command arrives inside
-# arbitrary shell composition; this is a crediting check, not a gate on the
-# command's shape.
-TRACKER_CLI_RE = re.compile(r"\b(?:tracker|backlog(?:\.md)?)\s+task\s+(?:create|edit)\b")
 
 # (a) same-turn ledger writes. LIMITATION: only direct Edit/Write/MultiEdit/
 # Bash in THIS transcript count — a ledger file written by a delegated
@@ -151,7 +152,7 @@ def is_ledger_write(block):
         return bool(LEDGER_RE.search(str(block.get("input", {}).get("file_path", ""))))
     if block.get("name") == "Bash":
         cmd = str(block.get("input", {}).get("command", ""))
-        return bool(TRACKER_CLI_RE.search(cmd)) or bash_writes_ledger(cmd)
+        return has_tracker_filing(cmd) or bash_writes_ledger(cmd)
     return False
 
 wrote_ledger = any(is_ledger_write(block) for block in tool_uses(turn))

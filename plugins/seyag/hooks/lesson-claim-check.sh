@@ -8,16 +8,17 @@
 # behaviour-change claim is false the moment the context clears. A false pass
 # costs a false belief that survives into future sessions; a false block costs
 # one acknowledged turn (`stop_hook_active` lets the second stop through). This
-# hook therefore fails toward blocking (under-crediting uncertain Bash shapes).
+# hook therefore fails toward blocking (under-crediting uncertain Bash write
+# shapes). Tracker filings are the exception: (c) matches them loosely.
 #
 # What credits the turn (same turn only, in this transcript):
 #   - (a) an Edit, Write, MultiEdit or NotebookEdit whose file_path (or
 #     notebook_path) matches SURFACE_RE;
 #   - (b) a Bash tool_use where some path in turn_scan.bash_write_targets(cmd)
 #     matches SURFACE_RE;
-#   - (c) a Bash tool_use with a simple command whose argv, after runner
-#     unwrapping, is `tracker|backlog(.md)? task create|edit` (an optional
-#     leading `pnpm`, `npx`, or `npm exec|run`);
+#   - (c) a Bash tool_use holding `tracker|backlog(.md)? task create|edit`
+#     outside quoted spans and heredoc bodies (turn_scan.has_tracker_filing;
+#     unreadable quoting searches the raw command);
 #   - (d) a SendMessage tool_use whose input.message matches FILING_RE (an
 #     action verb (file, open, create, add) and a filing noun (task, hook,
 #     rule, skill, guard, gate, check), or a TASK-N id).
@@ -27,8 +28,8 @@
 #     memory directories (notes and memory do not enforce behaviour);
 #   - read-only Bash mentions of an enforcement path (including commands with
 #     stderr redirects such as `2>&1` or writes to `/dev/null`);
-#   - an ambiguous Bash command (an unbalanced quote, a backslash, `$'`, or a
-#     `#` that may start a comment), and a write or filing reached only through
+#   - a write in an ambiguous Bash command (an unbalanced quote, a backslash,
+#     `$'`, or a `#` that may start a comment), and a write reached only through
 #     `cd`, `bash -c`, or a `$(...)` / backtick substitution: under-crediting
 #     costs one acknowledged turn;
 #   - an edit or filing made by a delegated worker subagent, which lands in
@@ -77,8 +78,8 @@ sys.path.insert(0, os.environ["HOOK_LIB"])
 from turn_scan import (  # noqa: E402
     bash_write_targets,
     closing_text,
-    command_argvs,
     current_turn,
+    has_tracker_filing,
     load_records,
     strip_code,
     tool_uses,
@@ -114,21 +115,6 @@ if _filing_override:
     except (re.error, TypeError, ValueError, RecursionError, OverflowError):
         FILING_RE = DEFAULT_FILING_RE
 
-TRACKER_PROGRAMS = ("tracker", "backlog", "backlog.md")
-
-
-def is_tracker_filing(argv):
-    """True when `argv` is `tracker|backlog|backlog.md task create|edit`, reached
-    directly or through `pnpm`, `npx`, or `npm exec|run`."""
-    words = list(argv)
-    if words[:1] == ["pnpm"] or words[:1] == ["npx"]:
-        words = words[1:]
-    elif words[:2] in (["npm", "exec"], ["npm", "run"]):
-        words = words[2:]
-    if not words or os.path.basename(words[0]) not in TRACKER_PROGRAMS:
-        return False
-    return words[1:3] in (["task", "create"], ["task", "edit"])
-
 
 def is_enforcing_credit(block):
     name = block.get("name")
@@ -140,7 +126,7 @@ def is_enforcing_credit(block):
         return bool(SURFACE_RE.search(path))
     if name == "Bash":
         cmd = str(inp.get("command") or "")
-        if any(is_tracker_filing(argv) for argv in command_argvs(cmd)):
+        if has_tracker_filing(cmd):
             return True
         return any(SURFACE_RE.search(p) for p in bash_write_targets(cmd))
     if name == "SendMessage":

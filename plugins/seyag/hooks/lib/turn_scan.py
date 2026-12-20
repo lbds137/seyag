@@ -14,6 +14,7 @@ Public functions:
     bash_write_targets(cmd)     strict list of paths a Bash command writes
     command_argvs(cmd)          argv of each simple command, runners unwrapped
     tail_command_argvs(cmd)     argv of the LAST statement of an ambiguous cmd
+    has_tracker_filing(cmd)     True when cmd holds a tracker CLI filing call
 """
 
 import json
@@ -450,6 +451,24 @@ def command_argvs(cmd):
         if argv:
             out.append([_resolve(w, values) for w in argv])
     return out
+
+
+_TRACKER_FILING_RE = re.compile(
+    r"\b(?:tracker|backlog(?:\.md)?)\s+task\s+(?:create|edit)\b"
+)
+
+
+def has_tracker_filing(cmd):
+    """True when `cmd` holds `tracker|backlog(.md)? task create|edit` outside
+    quoted spans and heredoc bodies, so a grep pattern or commit message that
+    only mentions a filing does not count. When the quoting cannot be read
+    (`strip_quoted_indexed` returns None), the raw `cmd` is searched instead:
+    crediting is loose. Not built on `command_argvs`, which refuses any
+    backslash and any comment-like `#`, and real multi-line filings carry
+    both."""
+    stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd))
+    view = cmd if stripped is None else stripped[0]
+    return bool(_TRACKER_FILING_RE.search(view))
 
 
 # The tail fallback (tail_command_argvs): statement separators at top level of
