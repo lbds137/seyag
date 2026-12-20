@@ -1009,7 +1009,7 @@ grep -qF 'platform.claude.com $187.50 est' <<< "$out_fail" && ! grep -qF '$190.7
     && ok "balance cache: a failing SYG_CREDIT_ADMIN_KEY_CMD renders the ledger estimate ('\$187.50 est'), caches the estimate JSON, and a succeeding command after it is provider-exact again" \
     || bad "balance cache cmd failure: '$out_fail' / $j_fail / '$out_fail2' / '$out_ok'"
 # 48c. API-key lane, keyed: 200 - (9.29 provider + 1.00 bridged from 10-08) -> green
-# '$189.71 est (exp 10-21, 13d)', no px. The est is the 0.3.341 settle-window
+# '$189.71 est (exp 10-21, 13d)', no px. The est is the settle-window
 # semantics: the fixture's provider bucket day (10-07) has no ledger row (the
 # lane's one entry is dated 10-08, after as_of), so 10-07 is a settle-window day
 # whose provider figure ran above the ledger — provider-billed spend the ledger
@@ -1036,7 +1036,7 @@ grep -qF 'platform.claude.com $0.00 est · ' <<< "$out" && grep -qF $'\x1b[31m$0
     && ok "api-key lane provider-exact zero: red '\$0.00 est', no px" || bad "api-key provider-exact zero: $out"
 # 48c4. API-key lane, keyed, SYG_CREDIT_SETTLE_DAYS=0: the settle check off -> the bare
 # '$189.71 (exp 10-21, 13d)', no est (mirrors fleet 48a's N=0 render; the default-N
-# rows 48c-48c3 above carry the 0.3.341 est semantics).
+# rows 48c-48c3 above carry the settle-window est semantics).
 raw=$(cr_render px-ok0 2026-10-08T00:00:00Z "$h/credit/grants.json" "${px_key[@]}" SYG_CREDIT_SETTLE_DAYS=0 <<< 1.00)
 out=$(strip <<< "$raw")
 grep -qF 'platform.claude.com $189.71 (exp 10-21, 13d)' <<< "$out" && grep -qF "$anth_label"$' \x1b[32m$189.71\x1b[0m' <<< "$raw" \
