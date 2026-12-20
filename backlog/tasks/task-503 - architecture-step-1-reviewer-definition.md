@@ -1,10 +1,10 @@
 ---
 id: TASK-503
 title: 'architecture practice step 1: a reviewer agent definition and three checklists'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-20T16:45:00Z'
-updated_date: '2026-12-20T22:22:00Z'
+updated_date: '2026-12-20T23:40:00Z'
 labels:
   - architecture
   - agents
@@ -26,3 +26,7 @@ ordinal: 503000
 
 The shell limit is by instruction only at this step. A hook that enforces it is a later step, after three probes (the `agent_type` string for a plugin agent; whether the hand-back tool survives a `tools:` list; whether a limited agent still gets the deferred connector list).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+Shipped: #812 (0.3.353) and fix-up #814 (0.3.355: description matches its tools, injection rule allows the brief, no-network, private marker, scratch fallback, pinning probe). Eight review lows carried (scratch name per run, probe pins, durations row, checklist wrap, hook enforcement of the shell and network limits).
