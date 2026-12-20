@@ -5,10 +5,10 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.350 - 2026-12-20
 
 ### Chores
-- **coupling-lint:** the machine-coupling probe now also flags a session-id shape in tracked text (a Claude session token, or a v4-shaped UUID outside the fixture shapes) and covers more machine-only names; references that stay are licensed per file, and the rest are scrubbed to generic wording (TASK-37)
+- **coupling-lint:** the machine-coupling probe now also flags a session-id shape in tracked text (a Claude session token, or a v4-shaped UUID outside the fixture shapes) and covers more machine-only names; references that stay are licensed per file, and the rest are scrubbed to generic wording (TASK-37, #809)
 
 ### Tests
-- **probes:** probe calls that run python isolated now also pass -B, so an import cannot write bytecode under the plugin tree and fail the isolation probe (TASK-499)
+- **probes:** probe calls that run python isolated now also pass -B, so an import cannot write bytecode under the plugin tree and fail the isolation probe (TASK-499, #809)
 
 ## 0.3.349 - 2026-12-20
 
