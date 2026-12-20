@@ -32,12 +32,24 @@ _STATUS_READ = re.compile(r"\$(?:\?|\{\?\})")
 _PIPESTATUS_READ = re.compile(r"\$\{?[#!]?PIPESTATUS|(?<![\w])PIPESTATUS\[")
 _REDIRECT_OP = re.compile(r"<<<|<<-|<<|<>|<&|<|>>|>&|>\||>")
 _REDIRECT_WORD = re.compile(r"^(?:\d*|&)(?:<<<|<<-|<<|<>|<&|<|>>|>&|>\||>)(.*)$", re.S)
+_ESAC = re.compile(r"esac(?![\w-])")
 _ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=")
 _FILTER = re.compile(r"(?:[a-z]*grep|head|tail|sed|awk|sort|wc|tee|cut|uniq|jq)\Z")
 # Words that lead a statement but are not its command.
 _KEYWORDS = frozenset(("if", "elif", "while", "until", "then", "do", "else", "!", "{", "time"))
 _READERS = frozenset(
     ("echo", "printf", "[", "[[", "test", "local", "declare", "typeset", "export", "readonly")
+)
+# A line holding only these runs nothing that would replace `$?`. `!` and `time`
+# alone are commands with a status of their own.
+_OPENERS = _KEYWORDS - {"!", "time"}
+# grep long options whose value may be the next word.
+_GREP_VALUE_OPTIONS = frozenset(
+    "--" + name
+    for name in (
+        "regexp file max-count after-context before-context context label binary-files "
+        "devices directories include exclude exclude-from exclude-dir group-separator"
+    ).split()
 )
 
 
@@ -213,17 +225,35 @@ def _code(cmd):
     return "".join(out), pipestatus
 
 
+def _pattern_end(code, k):
+    """Index just past the `)` closing the case pattern that starts at `k`."""
+    depth = 0
+    if code.startswith("(", k):
+        k += 1
+    while k < len(code):
+        if code[k] == "(":
+            depth += 1
+        elif code[k] == ")":
+            if depth == 0:
+                return k + 1
+            depth -= 1
+        k += 1
+    return k
+
+
 def _entries(code):
     """[(stages, terminator)] in text order; a stage is a list of words. `(` and
-    `)` are their own entries with no words."""
+    `)` are their own entries with no words. Case patterns are dropped, so their
+    `)` and `|` are not read as a subshell closer or a pipe."""
     entries = []
     stages, words, word = [[]], None, []
     words = stages[0]
     in_test = False
+    pattern = False  # a case pattern comes next
     k, n = 0, len(code)
 
     def flush():
-        nonlocal in_test
+        nonlocal in_test, pattern
         if word:
             text = "".join(word)
             if text == "[[" and all(w in _KEYWORDS for w in words):
@@ -232,6 +262,9 @@ def _entries(code):
                 in_test = False
             words.append(text)
             word.clear()
+            head = _command(words) if text == "in" else []
+            if len(head) == 3 and head[0] == "case":
+                pattern = True
 
     def end(term):
         nonlocal stages, words, in_test
@@ -244,7 +277,16 @@ def _entries(code):
 
     while k < n:
         ch = code[k]
-        if ch in " \t":
+        if pattern:
+            end("in")
+            # `&` here is the tail of `;;&`.
+            if ch in " \t\n&":
+                k += 1
+                continue
+            pattern = False
+            if not _ESAC.match(code, k):
+                k = _pattern_end(code, k)
+        elif ch in " \t":
             flush()
             k += 1
         elif in_test and ch in "\n;&|()<>":
@@ -271,6 +313,7 @@ def _entries(code):
         elif ch == ";":
             double = code[k + 1 : k + 2] in (";", "&")
             end(";;" if double else ";")
+            pattern = double
             k += 2 if double else 1
         elif code.startswith("&&", k) or code.startswith("||", k):
             end(code[k : k + 2])
@@ -325,6 +368,8 @@ def _verdict_grep(args):
             break
         elif arg in ("--count", "--quiet", "--silent"):
             return True
+        elif arg in _GREP_VALUE_OPTIONS:
+            skip = True
         elif arg.startswith("-") and not arg.startswith("--"):
             for i, letter in enumerate(arg[1:], 1):
                 if letter in "cq":
@@ -381,6 +426,39 @@ def _reads_status(words):
     return _first_is_status(words)
 
 
+def _braces(stages, braces, pipefail, header):
+    """(pipefail, header) after the statement's `{` and `}`. `braces` holds one
+    (function body, pipefail at the `{`) per open group; a function body's `}`
+    restores that state, since defining a function runs nothing. `header` is
+    True between a function's name and its body."""
+    for words in stages:
+        if words and words[0] == "function":
+            header, words = True, words[2:]
+        for word in words:
+            if word == "{":
+                braces.append((header, pipefail))
+                header = False
+            elif word == "}" and braces:
+                function, before = braces.pop()
+                if function:
+                    pipefail = before
+            elif word not in _KEYWORDS:
+                header = False
+                break
+    return pipefail, header
+
+
+def _next_statement(entries, i):
+    """The first stage of the statement after `entries[i]`, past any lines that
+    hold only keywords; [] when there is none."""
+    for stages, _term in entries[i + 1 :]:
+        if not stages:
+            return []
+        if len(stages) > 1 or not all(word in _OPENERS for word in stages[0]):
+            return stages[0]
+    return []
+
+
 def _scan(cmd):
     """The filter whose status a later `$?` read gets, or None."""
     code, pipestatus = _code(cmd)
@@ -388,22 +466,33 @@ def _scan(cmd):
         return None
     entries = _entries(code)
     pipefail = False
-    outer = []
+    header = False
+    subshells, braces = [], []
     for i, (stages, term) in enumerate(entries):
         if not stages:
             if term == "(":
-                outer.append(pipefail)
-            elif outer:
-                pipefail = outer.pop()
+                subshells.append(pipefail)
+                header = False
+            else:
+                # `name()`: empty parentheses after a word that assigns nothing.
+                if i >= 2 and entries[i - 1] == ([], "(") and entries[i - 2][1] == "(":
+                    before = entries[i - 2][0]
+                    if before and before[-1]:
+                        header = not before[-1][-1].endswith("=")
+                if subshells:
+                    pipefail = subshells.pop()
             continue
+        pipefail, header = _braces(stages, braces, pipefail, header)
         if len(stages) == 1:
-            pipefail = _pipefail_after(stages[0], pipefail)
+            words = stages[0]
+            if words[0] == "function":
+                words = words[2:]
+            pipefail = _pipefail_after(words, pipefail)
             continue
-        if pipefail or term not in (";", "\n") or i + 1 >= len(entries):
+        if pipefail or term not in (";", "\n"):
             continue
         name = _filter_name(stages[-1])
-        following = entries[i + 1][0]
-        if name and following and _reads_status(following[0]):
+        if name and _reads_status(_next_statement(entries, i)):
             return name
     return None
 

@@ -7,6 +7,9 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ### Features
 - **pipe-status-guard:** new PreToolUse guard on Bash, on by default (`SYG_DISABLE=pipe-status` turns it off): with `pipefail` off, blocks a `$?` read in the statement right after a pipeline ending in a filter, where the value is the filter's status and not the upstream command's (TASK-387, #806)
 
+### Tests
+- **probes:** refresh `tests/probe-durations.tsv` from a `-j 0` cloud run (TASK-449, #805)
+
 ## 0.3.347 - 2026-12-20
 
 ### Improvements

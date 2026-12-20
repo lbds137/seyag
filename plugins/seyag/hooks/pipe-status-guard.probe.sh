@@ -146,6 +146,48 @@ run 0 "pass: unlisted last stage" 'build | cat; echo $?'
 run 0 "pass: no pipe" 'build; echo $?'
 run 0 "pass: \$? before the pipeline" 'echo $?; build | tail -3'
 
+# --- case patterns: their `)` closes no subshell ---
+run 0 "pass: case in a pipefail subshell" '( set -o pipefail; case $x in a) :;; esac; a | tail -3; echo $? )'
+run 0 "pass: two case branches in a pipefail subshell" $'(\nset -o pipefail\ncase $x in\n  a|b) :;;\n  *) :;;\nesac\na | tail -3; echo $?\n)'
+run 0 "pass: case fall-through terminators in a pipefail subshell" '(set -o pipefail; case $x in a) :;& b) :;;& c) :; esac; a | tail -3; echo $?)'
+run 0 "pass: parenthesised case pattern in a pipefail subshell" '(set -o pipefail; case $x in (a) :;; (b) :;; esac; a | tail -3; echo $?)'
+run 0 "pass: nested case in a pipefail subshell" '(set -o pipefail; case $x in a) case $y in b) :;; esac;; c) :;; esac; a | tail -3; echo $?)'
+run 2 "block: read inside a top-level case branch" 'case $x in a) build | tail -3; echo $?;; esac'
+run 2 "block: after a top-level case" 'case $x in a) :;; *) :;; esac; build | tail -3; echo $?'
+run 2 "block: pipefail set in a subshell holding a case" '(set -o pipefail; case $x in a) :;; esac); build | tail -3; echo $?'
+
+# --- a keyword alone on its line does not hide the next line's read ---
+run 2 "block: then alone on its line" $'if a | tail -3; then\n  echo $?\nfi'
+run 2 "block: do alone on its line" $'while a | tail -3; do\n  echo $?\ndone'
+run 2 "block: else alone on its line" $'a | tail -3; else\n  echo $?'
+run 2 "block: { alone on its line" $'a | tail -3; {\n  echo $?\n}'
+run 2 "block: if alone on its line" $'a | tail -3\nif\n  [ $? -eq 0 ]; then :; fi'
+run 2 "block: elif alone on its line" $'a | tail -3; elif\n  [ $? -eq 0 ]'
+run 2 "block: while alone on its line" $'a | tail -3\nwhile\n  [ $? -ne 0 ]; do :; done'
+run 2 "block: until alone on its line" $'a | tail -3\nuntil\n  [ $? -eq 0 ]; do :; done'
+run 2 "block: two keyword lines" $'if a | tail -3; then\n{\n  echo $?\n}\nfi'
+run 0 "pass: a command after the keyword line" $'if a | tail -3; then\n  ls\n  echo $?\nfi'
+
+# --- a set inside a function body does not count ---
+run 2 "block: set in f() body" 'f() { set -o pipefail; }; a | tail -3; echo $?'
+run 2 "block: set in function f body" 'function f { set -o pipefail; }; a | tail -3; echo $?'
+run 2 "block: set in function f() body" 'function f() { set -o pipefail; }; a | tail -3; echo $?'
+run 2 "block: set in f () body, brace on its own line" $'f ()\n{\n  set -o pipefail\n}\na | tail -3; echo $?'
+run 2 "block: set after a nested group in a function body" 'f() { { x; }; set -o pipefail; }; a | tail -3; echo $?'
+run 2 "block: set in f() subshell body" 'f() ( set -o pipefail ); a | tail -3; echo $?'
+run 0 "pass: set and pipeline both inside a function body" 'f() { set -o pipefail; a | tail -3; echo $?; }'
+run 0 "pass: set before the function, read inside it" 'set -o pipefail; f() { a | tail -3; echo $?; }'
+run 0 "pass: set in a plain brace group persists" '{ set -o pipefail; }; a | tail -3; echo $?'
+run 0 "pass: array assignment is not a function header" 'x=(); { set -o pipefail; }; a | tail -3; echo $?'
+
+# --- grep long options that take a separate value ---
+for o in regexp file max-count after-context before-context context label \
+  binary-files devices directories include exclude exclude-from exclude-dir group-separator; do
+  run 2 "block: grep --$o value is not a flag" "a | grep --$o -c x; echo \$?"
+done
+run 0 "pass: -c after a long option's value" 'a | grep --regexp x -c; echo $?'
+run 0 "pass: attached long option value, then -c" 'a | grep --regexp=x -c; echo $?'
+
 # --- pass: known gaps, named in the hook header ---
 run 0 "gap: piped subshell group" '(build | tail -3); echo $?'
 run 0 "gap: brace group" '{ build | tail -3; }; echo $?'

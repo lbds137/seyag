@@ -16,14 +16,18 @@
 #   2. `;` or a newline follows it, and the IMMEDIATELY next statement reads
 #      `$?` or `${?}`: echo, printf, `var=$?` (also local/declare/typeset/
 #      export/readonly), `[`, `[[`, `test`, `((`. Blank and comment lines are
-#      not statements. `&&`/`||` consumers are lossy-pipe-guard's.
+#      not statements, and a line holding only `then`, `do`, `else`, `{`, `if`,
+#      `elif`, `while` or `until` is read past. `&&`/`||` consumers are
+#      lossy-pipe-guard's.
 #   3. pipefail is not set: no statement-leading `set -o pipefail` (or `set
 #      -euo pipefail` and the like) before the pipeline. A later `set`, a
-#      `set +o pipefail` after it, one inside a subshell, or a mention in
-#      quotes, echo arguments or a comment does not count.
+#      `set +o pipefail` after it, one inside a subshell or a function body
+#      (`f() {`, `function f {`), or a mention in quotes, echo arguments or a
+#      comment does not count. A case pattern's `)` closes no subshell.
 #
 # PASSES: a final grep with -c or -q (bundled too, and --count/--quiet/
-# --silent); any command that reads PIPESTATUS; pipes inside `$( )`, backticks
+# --silent; the value of another option is not a flag); any command that reads
+# PIPESTATUS; pipes inside `$( )`, backticks
 # or `<( )`; a statement between the pipeline and the read; a single-quoted or
 # escaped `$?`; heredoc bodies, comments and quoted pipes; a substitution
 # expanded before the `$?` in the same statement (it replaces the status).
@@ -38,7 +42,15 @@
 #   - a subshell as the next statement: `a | tail; (echo $?)`;
 #   - pipelines inside a substitution, or inside a string run by `bash -c`,
 #     `eval` or `ssh`;
-#   - a quoted `set -o "pipefail"` is not read as set (this one over-blocks).
+#   - a function body that is not `{ }` or `( )` (`f() if ...; fi`): a `set`
+#     inside it counts;
+#   - an abbreviated grep long option (`--regex -c`): its value reads as a flag.
+#
+# KNOWN OVER-BLOCKS:
+#   - a quoted `set -o "pipefail"` is not read as set;
+#   - a `set -o pipefail` in a function that is then called does not count;
+#   - `else` after a pipeline that ends a `then` branch: the `else` branch's
+#     `$?` is not that pipeline's status, yet `a | tail; else echo $?` blocks.
 #
 # FAIL-OPEN:
 #   Malformed JSON, a missing python3 or any internal error -> exit 0 with
