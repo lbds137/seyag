@@ -26,6 +26,10 @@ The impact is small. `wait -pD` writes a pid, so the target becomes a cwd-relati
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 For wait/read/mapfile/readarray, the identifier attached to a name-taking option (`-p`, `-a`, or a cluster ending in one) is poisoned, with probe pins for `wait -pD` and `read -aD` that fail before the fix
-- [ ] #2 Class sweep over the other `_VAR_MUTATORS` entries' name-taking options, recorded here
+- [x] #1 For wait/read/mapfile/readarray, the identifier attached to a name-taking option (`-p`, `-a`, or a cluster ending in one) is poisoned, with probe pins for `wait -pD` and `read -aD` that fail before the fix
+- [x] #2 Class sweep over the other `_VAR_MUTATORS` entries' name-taking options, recorded here
 <!-- AC:END -->
+
+## Sweep (AC #2)
+
+`unset`, `declare`, `typeset`, `local`, `export`, `readonly`, `getopts`, `let`: no option takes a variable name. `mapfile`/`readarray`: the array name is positional; `-d -n -O -s -u -c -C` take non-name values. The `-C` callback gap is TASK-477.

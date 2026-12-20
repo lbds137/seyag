@@ -96,6 +96,19 @@ _VAR_MUTATORS = frozenset(
         "mapfile", "readarray", "getopts", "let", "wait",
     }
 )
+# Per-mutator short option specs: (name_opts, val_opts).
+# `name_opts` take a variable name as their optarg (attached or next token);
+# `val_opts` take a non-name optarg (attached or next token) and must not poison
+# or let their attached text be scanned as further option letters (e.g. `read -paD`).
+# Other `_VAR_MUTATORS` entries (unset, declare, typeset, local, export, readonly,
+# getopts, let) have no value-taking short options. `declare -n` namerefs are
+# handled apart, by the `vars_disabled` check in `_prescan_plain`.
+_MUTATOR_OPT_SPECS = {
+    "wait": (frozenset({"p"}), frozenset()),
+    "read": (frozenset({"a"}), frozenset({"d", "i", "n", "N", "p", "t", "u"})),
+    "mapfile": (frozenset(), frozenset({"d", "n", "O", "s", "u", "c", "C"})),
+    "readarray": (frozenset(), frozenset({"d", "n", "O", "s", "u", "c", "C"})),
+}
 _IDENT_PREFIX = re.compile(r"^(" + _IDENT + r")(?:$|[\[+=])")
 
 
@@ -250,6 +263,53 @@ def _is_standalone_assign(pipeline):
     )
 
 
+def _poison_from_mutator(base, argv, poisoned):
+    """Add to `poisoned` every variable name mutated by a `_VAR_MUTATORS` builtin,
+    including names attached to name-taking options (`wait -pD`, `read -aD`,
+    `read -raD`) while skipping attached or separate values of non-name options
+    (`read -pD`, `-d`, `-n`, `-u`, `mapfile -dD`, ...)."""
+    if base == "let":
+        for a in argv[1:]:
+            poisoned.update(re.findall(_IDENT, a))
+        return
+    name_opts, val_opts = _MUTATOR_OPT_SPECS.get(base, (frozenset(), frozenset()))
+    options_done = False
+    j = 1
+    while j < len(argv):
+        a = argv[j]
+        if not options_done and a == "--":
+            options_done = True
+            j += 1
+            continue
+        if not options_done and len(a) > 1 and a[0] == "-":
+            if name_opts or val_opts:
+                for idx in range(1, len(a)):
+                    ch = a[idx]
+                    if ch in name_opts:
+                        val = a[idx + 1:]
+                        if val:
+                            m = _IDENT_PREFIX.match(val)
+                            if m:
+                                poisoned.add(m.group(1))
+                        elif j + 1 < len(argv):
+                            m = _IDENT_PREFIX.match(argv[j + 1])
+                            if m:
+                                poisoned.add(m.group(1))
+                            j += 1
+                        break
+                    if ch in val_opts:
+                        if idx + 1 == len(a) and j + 1 < len(argv):
+                            j += 1
+                        break
+            j += 1
+            continue
+        options_done = True
+        m = _IDENT_PREFIX.match(a)
+        if m:
+            poisoned.add(m.group(1))
+        j += 1
+
+
 def _poison_from_printf(argv, poisoned):
     """Add to `poisoned` the names `printf -v` (both spellings) writes."""
     j = 1
@@ -341,13 +401,7 @@ def _prescan_plain(lists):
                             if re.match(r"^-[A-Za-z]*n", a):
                                 vars_disabled = True
                     if base in _VAR_MUTATORS:
-                        for a in argv[1:]:
-                            if base == "let":
-                                poisoned.update(re.findall(_IDENT, a))
-                                continue
-                            m = _IDENT_PREFIX.match(a)
-                            if m:
-                                poisoned.add(m.group(1))
+                        _poison_from_mutator(base, argv, poisoned)
                     if base == "printf":
                         _poison_from_printf(argv, poisoned)
                 if os.path.basename(cmd_argv[0]) == "env" or "env" in info["runners"]:
