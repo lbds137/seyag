@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.352 - 2026-12-20
+
+### Features
+- **review:** both pull-request review prompts (the Anthropic reviewer and the z.ai fallback) gain two bullets: "Placement and reuse" (say where each new function, module, table, queue, timer or setting was put and name the existing helper that does a nearby job, reading `.github/homes.toml` where a repo has one) and "Loosened limits" (a raised ceiling, a new `allowed` entry or an unpinned twin is quoted and judged). The delegation spec template's premise ledger gains `Existing home?` and `Open tasks on these files?` rows (TASK-502, #811)
+
 ## 0.3.351 - 2026-12-20
 
 ### Features
