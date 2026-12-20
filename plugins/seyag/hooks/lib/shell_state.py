@@ -62,6 +62,13 @@ _TOPLEVEL_CD = (
     '"`git rev-parse --show-toplevel`"',
 )
 _PWD_PREFIXES = ("$(pwd)/", "`pwd`/")
+# Names bash rewrites itself on every command or match. A tracked value or an
+# environment entry of the same name is not what bash expands, so they stay
+# unresolved.
+_BASH_SET_NAMES = frozenset({
+    "_", "BASH_REMATCH", "BASH_COMMAND", "BASH_ARGV", "BASH_ARGV0",
+    "BASH_SOURCE", "FUNCNAME", "DIRSTACK",
+})
 
 
 _TOPLEVELS = {}  # per process: up to MAX_WORLDS worlds may ask for the same cwd
@@ -120,6 +127,8 @@ def expand_vars(word, state):
             val = state.cwd
         elif name == "OLDPWD":
             val = state.oldpwd
+        elif name in _BASH_SET_NAMES:
+            val = None
         elif name in state.vars:
             val = state.vars[name]
         else:
@@ -390,6 +399,9 @@ def _track_vars(argv, state):
         return
     name = unwrapped[0]
     args = strip_redirections(unwrapped[1:])
+    # Integer-only writers (let, (( )), wait -p, coproc, checkwinsize's
+    # COLUMNS/LINES) are deliberately not modelled: they only write integers,
+    # and a numeric directory name is too contrived to model.
     if name == "unset":
         i = 0
         while i < len(args) and args[i].startswith("-"):
@@ -473,14 +485,11 @@ def _track_vars(argv, state):
             # getopts also rewrites OPTARG and OPTIND without naming them.
             state.vars["OPTARG"] = None
             state.vars["OPTIND"] = None
-    # Integer-only writers (let, (( )), wait -p, coproc, checkwinsize's
-    # COLUMNS/LINES) are deliberately not modelled: they cannot name a
-    # different directory.
-    elif name == "alias":
-        if any("=" in a for a in args):
+    elif name in ("alias", "unalias"):
+        if name == "unalias" or any("=" in a for a in args):
             state.vars["BASH_ALIASES"] = None
     elif name == "hash":
-        if any(a.startswith("-") and "p" in a[1:] for a in args):
+        if any(a.startswith("-") and set(a[1:]) & set("prd") for a in args):
             state.vars["BASH_CMDS"] = None
 
 

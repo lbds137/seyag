@@ -392,6 +392,46 @@ check(
     ),
     ((START + "/a", False), (START + "/a", False)),
 )
+check(
+    'unalias rewrites BASH_ALIASES: cd "$BASH_ALIASES" resets, unknown',
+    end_state('BASH_ALIASES=a; unalias 0; cd "$BASH_ALIASES"'),
+    (BASE, True),
+)
+check(
+    'hash -r rewrites BASH_CMDS: cd "$BASH_CMDS" resets, unknown',
+    end_state('BASH_CMDS=a; hash -r; cd "$BASH_CMDS"'),
+    (BASE, True),
+)
+check(
+    'hash -d rewrites BASH_CMDS: cd "$BASH_CMDS" resets, unknown',
+    end_state('BASH_CMDS=a; hash -d git; cd "$BASH_CMDS"'),
+    (BASE, True),
+)
+# Names bash rewrites itself: a tracked value or an environment entry must not
+# be the expansion.
+check(
+    'a tracked _ is bash-written: cd "$_" resets, unknown',
+    end_state('_=a; true x; cd "$_"'),
+    (BASE, True),
+)
+check(
+    'a tracked BASH_REMATCH is bash-written: cd "$BASH_REMATCH" resets, unknown',
+    end_state('BASH_REMATCH=a; cd "$BASH_REMATCH"'),
+    (BASE, True),
+)
+_saved_underscore = os.environ.get("_")
+os.environ["_"] = "a"
+try:
+    check(
+        'cd "$_" with _ in the environment: still resets, unknown',
+        end_state('cd "$_"'),
+        (BASE, True),
+    )
+finally:
+    if _saved_underscore is None:
+        del os.environ["_"]
+    else:
+        os.environ["_"] = _saved_underscore
 
 os.environ["D"] = "env_d"
 try:
