@@ -1,9 +1,10 @@
 ---
 id: TASK-468
 title: surface an invalid SYG_BROAD_WALK_MOUNT_DIR instead of failing open silently
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18T21:33:00Z'
+updated_date: '2026-12-20T00:07:00Z'
 labels:
   - hooks
 dependencies: []
@@ -21,6 +22,6 @@ Scope is surfacing only - the unset semantics stay. Design notes: the hook runs 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A misconfigured SYG_BROAD_WALK_MOUNT_DIR (relative, or normalizing to the root) is surfaced somewhere the user reads, instead of only silently disabling mount watching
-- [ ] #2 The unset semantics themselves are unchanged and still probe-pinned
+- [x] #1 A misconfigured SYG_BROAD_WALK_MOUNT_DIR (relative, or normalizing to the root) is surfaced somewhere the user reads, instead of only silently disabling mount watching
+- [x] #2 The unset semantics themselves are unchanged and still probe-pinned
 <!-- AC:END -->
