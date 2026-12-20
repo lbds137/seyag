@@ -14,7 +14,7 @@ TMP=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$TMP"' EXIT
 
 OUT="$TMP/out.txt"
-LIB="$LIB" TMP="$TMP" python3 -I - >"$OUT" 2>&1 <<'PYEOF'
+LIB="$LIB" TMP="$TMP" python3 -I -B - >"$OUT" 2>&1 <<'PYEOF'
 import json
 import os
 import sys

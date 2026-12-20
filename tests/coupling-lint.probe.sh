@@ -8,7 +8,8 @@
 # list), not by a hardcoded token here; TOKENS below are the portable ones.
 
 set -uo pipefail
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# SYG_COUPLING_LINT_REPO overrides the scanned repo (the self-test uses it).
+REPO="${SYG_COUPLING_LINT_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 ALLOW="tests/coupling-allowlist.txt"
 fail=0
 ok() { echo "ok:   $1"; }
@@ -90,6 +91,8 @@ done
 # (a fixture carries -4000-8000- or a first group of one repeated character).
 # Judged per match, so a real id never hides behind a fixture on the same line.
 # No allowlist: any real-looking id fails. The id itself is never printed.
+# The lint reads file contents, not file names.
+# The session_ threshold is 20 characters after the prefix.
 SID_TOKEN_RE='session_[A-Za-z0-9]{20,}'
 SID_UUID_RE='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}'
 sid_out="$(git -C "$REPO" -c core.quotePath=false grep --untracked -I -n -E "$SID_TOKEN_RE|$SID_UUID_RE" -- "${PATHSPEC[@]}")"
@@ -112,6 +115,40 @@ while IFS= read -r row; do
   done < <(printf '%s\n' "$text" | grep -o -E "$SID_TOKEN_RE|$SID_UUID_RE")
   [ "$real" -eq 1 ] && bad "SESSION ID: $sid_path:$sid_line"
 done <<< "$sid_out"
+
+# Self-test of the session-id check, run only when REPO is not overridden (so the
+# inner run does not recurse). Each case plants one file in a temp git repo with
+# an empty allowlist and runs this probe against it. Success prints nothing.
+# Real-looking ids are assembled from pieces at runtime, never written whole.
+if [ -z "${SYG_COUPLING_LINT_REPO:-}" ]; then
+  SELF="${BASH_SOURCE[0]}"
+  (
+    t="$(mktemp -d)" || { echo "FAIL: self-test: mktemp failed"; exit 1; }
+    trap 'rm -rf "$t"' EXIT
+    git -C "$t" init -q || { echo "FAIL: self-test: git init failed"; exit 1; }
+    mkdir -p "$t/tests" && : > "$t/tests/coupling-allowlist.txt"
+    real_id="$(printf '%s-%s-%s-%s-%s' 3f50da50 2ed0 4de4 9829 b38a45f944f3)"
+    sess_id="session_$(printf 'Q%.0s' {1..24})"
+    fixture_id="93b9dc08-b2a2-4000-8000-5cab505c28ea"
+    repeat_id="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    st_case() {   # $1 label, $2 fail|pass, $3 planted content
+      printf '%s\n' "$3" > "$t/planted.txt"
+      st_out="$(SYG_COUPLING_LINT_REPO="$t" bash "$SELF" 2>&1)"; st_rc=$?
+      rm -f "$t/planted.txt"
+      if [ "$2" = fail ]; then
+        if [ "$st_rc" -ne 0 ] && grep -q 'FAIL: SESSION ID' <<< "$st_out"; then return 0; fi
+        echo "FAIL: self-test: $1 should fail the session-id check (rc=$st_rc)"; exit 1
+      fi
+      if [ "$st_rc" -eq 0 ]; then return 0; fi
+      echo "FAIL: self-test: $1 should pass (rc=$st_rc)"; exit 1
+    }
+    st_case "real v4 UUID fails" fail "$real_id"
+    st_case "session token fails" fail "$sess_id"
+    st_case "-4000-8000- fixture passes" pass "$fixture_id"
+    st_case "aaaaaaaa- fixture passes" pass "$repeat_id"
+    st_case "fixture plus real id on one line fails" fail "$fixture_id $real_id"
+  ) || fail=1
+fi
 
 if [ "$fail" -ne 0 ]; then exit 1; fi
 ok "coupling lint: $total allowlisted references across ${#FILES[@]} files, $n_new new, $n_stale stale"

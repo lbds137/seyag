@@ -442,7 +442,7 @@ HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE=)
 REQ_SHA=$(git -C "$REPO" rev-parse HEAD)
 SKILL_MD="$SCRIPT_DIR/../skills/delegation/SKILL.md"
 [ -f "$SKILL_MD" ] || { echo "FAIL [setup]: missing $SKILL_MD"; exit 1; }
-SKILL_BLOCK=$(python3 -I - "$SKILL_MD" "$SCRIPT_DIR/lib" <<'PYEOF'
+SKILL_BLOCK=$(python3 -I -B - "$SKILL_MD" "$SCRIPT_DIR/lib" <<'PYEOF'
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
 hits = [b for b in re.findall(r"```bash\n(.*?)\n```", text, re.S) if "REQ=" in b]
