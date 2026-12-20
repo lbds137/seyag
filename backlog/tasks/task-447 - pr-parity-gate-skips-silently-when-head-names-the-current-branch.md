@@ -1,7 +1,7 @@
 ---
 id: TASK-447
 title: pr-parity-gate skips silently when --head names the current branch
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T22:40:00Z'
 labels:
@@ -21,7 +21,7 @@ ordinal: 447000
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `--head B` (and `-H B`, `--head=B`, `owner:B`) where B is the cwd's current branch is judged like a bare `gh pr create`
-- [ ] #2 A `--head` naming another branch still skips, now with a `pr-parity-gate: skipped (...)` note
-- [ ] #3 Probe rows for both cases in `plugins/seyag/hooks/pr-parity-gate.probe.sh`
+- [x] #1 `--head B` (and `-H B`, `--head=B`, `owner:B`) where B is the cwd's current branch is judged like a bare `gh pr create`
+- [x] #2 A `--head` naming another branch still skips, now with a `pr-parity-gate: skipped (...)` note
+- [x] #3 Probe rows for both cases in `plugins/seyag/hooks/pr-parity-gate.probe.sh`
 <!-- AC:END -->

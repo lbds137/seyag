@@ -1,7 +1,7 @@
 ---
 id: TASK-433
 title: 'recursive-rm-guard: attached-option names (wait -pD, read -aD) are not poisoned'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T07:40:00Z'
 labels:
