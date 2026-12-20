@@ -433,8 +433,8 @@ fi
 
 T16="$TMPDIR_PROBE/case16.jsonl"
 cat >"$T16" <<'REALLINE'
-{"type":"queue-operation","operation":"enqueue","timestamp":"2026-08-01T17:44:16.516Z","sessionId":"3f50da50-2ed0-4000-8000-b38a45f944f3","content":"<task-notification>\n<task-id>btdowilck</task-id>\n<summary>Monitor event: \"CI checks on PR #1892 (code-span discriminator family)\"</summary>"}
-{"type":"queue-operation","operation":"remove","timestamp":"2026-08-01T17:44:17.002Z","sessionId":"3f50da50-2ed0-4000-8000-b38a45f944f3","commandUuid":"11111111-2222-4333-8444-555555555555","deliveryId":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","reason":"absorbed_mid_turn","content":"<task-notification>\n<task-id>btdowilck</task-id>\n<summary>Monitor event: \"CI checks on PR #1892 (code-span discriminator family)\"</summary>"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-08-01T17:44:16.516Z","sessionId":"0f1e2d3c-4b5a-4000-8000-abcdef012345","content":"<task-notification>\n<task-id>btdowilck</task-id>\n<summary>Monitor event: \"CI checks on PR #1892 (code-span discriminator family)\"</summary>"}
+{"type":"queue-operation","operation":"remove","timestamp":"2026-08-01T17:44:17.002Z","sessionId":"0f1e2d3c-4b5a-4000-8000-abcdef012345","commandUuid":"11111111-2222-4333-8444-555555555555","deliveryId":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","reason":"absorbed_mid_turn","content":"<task-notification>\n<task-id>btdowilck</task-id>\n<summary>Monitor event: \"CI checks on PR #1892 (code-span discriminator family)\"</summary>"}
 REALLINE
 printf '%s\n' "$OLD_TS" >"$(state_file 16)"
 
