@@ -1,0 +1,156 @@
+#!/bin/bash
+# Fixture check for .github/workflows/claude-code-review.yml: what limits the reviewer in
+# both lanes. The probe pins:
+#  - both lanes pass the same `settings` (PreToolUse on every tool, onFailure block) and
+#    the same claude_args (closed tool list);
+#  - the settings check and the two install steps run before the reviewer, and each lane
+#    reports its refused tool calls;
+#  - the repository-settings check accepts plain settings and refuses incompatible ones;
+#  - the review guard, run through the hook command, allows the review's own calls and
+#    refuses others;
+#  - post-review posts only text the guard checked.
+# Scripts are cut from the workflow and run on fixtures with a stub gh.
+# Usage: tests/review-workflow-reviewer-guard.probe.sh   (writes only in a temp dir)
+
+set -uo pipefail
+REPO="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
+WF="$REPO/.github/workflows/claude-code-review.yml"
+fail=0
+ok() { echo "ok:   $1"; }
+bad() { echo "FAIL: $1"; fail=1; }
+is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$2', got '$3')"; fi; }
+
+tmp=$(mktemp -d) || exit 1
+tmp=$(cd "$tmp" && pwd -P) || exit 1
+trap 'rm -rf -- "$tmp"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+# step_run STEP: the step's `run: |` script, de-indented.
+step_run() {
+  awk -v step="      - name: $1" '
+    $0 == step { on = 1; next }
+    on && /^      - / { exit }
+    on && /^        run: \|[[:space:]]*$/ { body = 1; next }
+    body && /[^[:space:]]/ && !/^          / { exit }
+    body { sub(/^          /, ""); print }' "$WF"
+}
+# settings_of N, args_of N: the `settings:` block or `claude_args:` line of the Nth lane.
+settings_of() {
+  awk -v want="$1" '
+    /^          settings: \|$/ { n++; on = (n == want); next }
+    on && /[^[:space:]]/ && !/^            / { exit }
+    on { sub(/^            /, ""); print }' "$WF"
+}
+args_of() { grep -E '^          claude_args: ' "$WF" | sed -n "$1p"; }
+line_of() { grep -nxF "      - name: $1" "$WF" | cut -d: -f1; }
+
+# --- R1. wiring ---------------------------------------------------------------
+settings_of 1 >"$tmp/settings.json"
+settings_of 2 >"$tmp/settings-zai.json"
+if [ -s "$tmp/settings.json" ] && cmp -s "$tmp/settings.json" "$tmp/settings-zai.json"; then
+  ok "R1a: both lanes pass identical settings"
+else
+  bad "R1a: both lanes pass identical settings"
+fi
+is "R1b: settings hook every tool, block on failure, and set the memory variable" true "$(jq -r '
+  .env.CLAUDE_CODE_DISABLE_CLAUDE_MDS == "1"
+  and (.hooks.PreToolUse | length) == 1 and .hooks.PreToolUse[0].matcher == "*"
+  and (.hooks.PreToolUse[0].hooks[0]
+    | .type == "command" and .onFailure == "block"
+      and (.command | contains("/usr/local/lib/claude-review/review-guard.py")))' "$tmp/settings.json" 2>&1)"
+if [ -n "$(args_of 2)" ] && [ "$(args_of 1)" = "$(args_of 2)" ] && [ -z "$(args_of 3)" ] &&
+  grep -qF -- '--tools "Bash,Read,Write,Grep,Glob" --allowed-tools "Bash(post-review),Edit(.review-context/review.md)"' <<<"$(args_of 1)"; then
+  ok "R1c: both lanes pass the same closed tool list"
+else
+  bad "R1c: both lanes pass the same closed tool list"
+fi
+order="$(line_of "Check the repository's Claude settings") $(line_of "Install the review guard") $(line_of "Install the posting command") $(grep -n -m1 'uses: anthropics/claude-code-action@' "$WF" | cut -d: -f1)"
+# shellcheck disable=SC2086 # four line numbers, split on purpose
+if [ "$(echo $order | wc -w)" = 4 ] && [ "$order" = "$(printf '%s\n' $order | sort -n | paste -sd' ')" ]; then
+  ok "R1d: settings check, guard and posting command are in place before the reviewer"
+else
+  bad "R1d: step order (lines: $order)"
+fi
+if [ -n "$(line_of "Report refused tool calls")" ] && [ -n "$(line_of "Report refused tool calls (z.ai)")" ]; then
+  ok "R1e: each lane reports its refused tool calls"
+else
+  bad "R1e: each lane reports its refused tool calls"
+fi
+
+# --- R2. repository-settings check --------------------------------------------
+step_run "Check the repository's Claude settings" >"$tmp/check.sh"
+n=0
+# check_case LABEL WANT_RC SETUP: SETUP builds .claude in a fresh origin repository.
+check_case() {
+  n=$((n + 1))
+  local src="$tmp/src$n" work="$tmp/work$n" rc
+  git init -q -b main "$src" || exit 1
+  (cd "$src" && echo x >file && eval "$3" && git add -A -f &&
+    git -c user.name=p -c user.email=p@example.invalid commit -qm fixture) || exit 1
+  git clone -q "$src" "$work" || exit 1
+  (cd "$work" && BASE_REF=main DEFAULT_REF=main bash "$tmp/check.sh") >"$tmp/log" 2>&1
+  rc=$?
+  [ "$rc" = 0 ] || rc=1
+  is "$1" "$2" "$rc"
+}
+put() { mkdir -p .claude && printf '%s\n' "$2" >".claude/$1"; }
+check_case "R2a: no .claude folder passes" 0 ':'
+check_case "R2b: plain settings pass" 0 'put settings.json "{\"env\":{\"A\":\"1\"}}"'
+check_case "R2c: disableAllHooks is refused" 1 'put settings.json "{\"disableAllHooks\":false}"'
+check_case "R2d: the memory variable is refused" 1 'put settings.json "{\"env\":{\"CLAUDE_CODE_DISABLE_CLAUDE_MDS\":\"0\"}}"'
+check_case "R2e: the personal-config variable is refused" 1 'put settings.local.json "{\"env\":{\"CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG\":\"1\"}}"'
+check_case "R2f: a settings file that is not plain JSON is refused" 1 'put settings.json "// note"'
+check_case "R2g: .claude as a link is refused" 1 'mkdir other && ln -s other .claude'
+
+# --- R3. review guard through the hook command --------------------------------
+ws="$tmp/ws" lib="$tmp/lib" marks="$tmp/marks"
+mkdir -p "$ws/.git" "$ws/.review-context" "$ws/src" "$lib" "$marks" "$tmp/bin"
+echo code >"$ws/src/app.txt"
+echo cfg >"$ws/.git/config"
+awk '/<<.PY.$/ { on = 1; next } on && /^ *PY$/ { exit } on { sub(/^          /, ""); print }' "$WF" >"$lib/review-guard.py"
+printf '%s\n' "$ws" "$marks" 7 octo/widget >"$lib/paths"
+jq -r '.hooks.PreToolUse[0].hooks[0].command' "$tmp/settings.json" |
+  sed "s|/usr/local/lib/claude-review|$lib|g" >"$tmp/hook.sh"
+# hook TOOL INPUT_JSON [VARIABLE_VALUE]: exit status of the hook command.
+hook() {
+  jq -cn --arg cwd "$ws" --arg tool "$1" --argjson input "$2" \
+    '{hook_event_name: "PreToolUse", cwd: $cwd, tool_name: $tool, tool_input: $input}' |
+    CLAUDE_CODE_DISABLE_CLAUDE_MDS="${3-1}" sh "$tmp/hook.sh" >"$tmp/log" 2>&1
+  echo $?
+}
+is "R3a: Read of a checkout file is allowed" 0 "$(hook Read '{"file_path":"src/app.txt"}')"
+is "R3b: Read inside .git is refused" 2 "$(hook Read '{"file_path":".git/config"}')"
+is "R3c: Read outside the checkout is refused" 2 "$(hook Read '{"file_path":"/etc/hostname"}')"
+is "R3d: Grep with an extension glob is allowed" 0 "$(hook Grep '{"pattern":"x","glob":"**/*.ts"}')"
+is "R3e: Grep with a broader glob is refused" 2 "$(hook Grep '{"pattern":"x","glob":"**/*"}')"
+is "R3f: Glob below the top is allowed" 0 "$(hook Glob '{"pattern":"src/*"}')"
+is "R3g: Glob at the top is refused" 2 "$(hook Glob '{"pattern":"**/*"}')"
+is "R3h: Bash other than post-review is refused" 2 "$(hook Bash '{"command":"ls"}')"
+is "R3i: a tool outside the list is refused" 2 "$(hook WebFetch '{"url":"https://example.invalid"}')"
+is "R3j: without the memory variable every call is refused" 2 "$(hook Read '{"file_path":"src/app.txt"}' 0)"
+
+# --- R4. post-review ----------------------------------------------------------
+awk '/<<.SH.$/ { on = 1; next } on && /^ *SH$/ { exit } on { sub(/^          /, ""); print }' "$WF" |
+  sed "s|/usr/local/lib/claude-review|$lib|g" >"$tmp/post-review"
+cat >"$tmp/bin/gh" <<EOF
+#!/bin/sh
+echo "\$*" >>"$tmp/calls"
+EOF
+chmod +x "$tmp/bin/gh"
+# post: exit status of post-review.
+post() {
+  PATH="$tmp/bin:$PATH" GH_TOKEN='' GITHUB_TOKEN='' sh "$tmp/post-review" >"$tmp/log" 2>&1
+  echo $?
+}
+: >"$tmp/calls"
+echo "Looks good." >"$ws/.review-context/review.md"
+is "R4a: text the guard has not checked is refused" 1 "$(post)"
+is "R4b: the guard allows post-review" 0 "$(hook Bash '{"command":"post-review"}')"
+is "R4c: checked text is posted" 0 "$(post)"
+is "R4d: exactly one comment call, on this PR" "pr comment 7 --repo octo/widget" "$(cut -d' ' -f1-5 "$tmp/calls")"
+echo "Changed." >>"$ws/.review-context/review.md"
+is "R4e: text changed after the check is refused" 1 "$(post)"
+is "R4f: a refused post makes no further call" 1 "$(grep -c . "$tmp/calls")"
+
+[ "$fail" = 0 ] && echo "review-workflow-reviewer-guard: all checks passed"
+exit "$fail"
