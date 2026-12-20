@@ -13,7 +13,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.353 - 2026-12-20
 
 ### Features
-- **reviewer agent:** new read-only `seyag:reviewer` agent for fresh-context code review: it reads a diff against a named checklist, cites `file:line` for every finding, writes its findings to a file and hands back a short verdict, with no `model:` pin so the caller picks the tier. Three starter checklists ship in `reviewer-checklists/` (architecture, security, correctness), kept outside `agents/` so they are not mistaken for agents (TASK-503, #812)
+- **reviewer agent:** new `seyag:reviewer` agent for fresh-context code review: it reads committed refs against a named checklist, cites `file:line` for every finding, writes its findings to one file (changing nothing else, the shell limit by instruction) and hands back the path, the top findings and the owner's decisions, with no `model:` pin so the caller picks the tier. Three starter checklists ship in `reviewer-checklists/` (architecture, security, correctness), kept outside `agents/` so they are not mistaken for agents (TASK-503, #812)
 
 ## 0.3.352 - 2026-12-20
 
