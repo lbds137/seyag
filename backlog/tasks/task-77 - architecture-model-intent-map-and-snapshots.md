@@ -46,4 +46,10 @@ Owner direction (2026-12-20): architecture practice comes into this plugin, cove
 Inputs so far:
 - `reuse-scout` already says copy-paste detectors cannot see drifted duplicates, but a grep of `plugins/seyag/skills/delegation/` on 2026-12-20 found no spec step asking for that search, so it depends on a session remembering the skill.
 - Reported by a consumer, not checked here: its audit had a 30-day cadence since 2026-09 and no recorded run, so a reminder alone did not get it run.
+
+**Design approved (2026-12-20), relayed by a peer session with the design file.** Two questions on every change, one blocking check with one file per repo, one monthly report by timer that reaches the owner only on a problem. Build in steps: TASK-502 (step 0), TASK-503 (step 1), TASK-504 (step 2), all after TASK-501. It covers (a), (e) and (g) above with one file; (c), (d) and (f) got no verdict.
+
+Not filed yet: twin rows and the open-tasks lister (step 3), the monthly report (step 4), the reviewer hook (step 5).
+
+Not to build: a copy-paste ratchet as the answer, a ported audit registry or collector, a session-start reminder for architecture passes, a comment-phrase lint, a long hand-written map, trip wires on commit shares, a block on growth of already-large files, a meaning-based duplicate scanner (until the two questions have run three months), a diagram generator, a second repo-standard checker, empty homes files, one reviewer definition per review type, another shell lexer.
 <!-- SECTION:NOTES:END -->
