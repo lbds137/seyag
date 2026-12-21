@@ -20,7 +20,7 @@ import tempfile
 def judge(cmd, env):
     """Import lib/live_checkout.py once, afresh: it is popped from sys.modules
     and re-imported per call, with the command on fd 3 (one trailing newline,
-    like the old herestring) and each name in `env` set for the duration."""
+    like the old herestring) and each name in `env` set for the duration (a None value unsets it)."""
     sys.modules.pop("live_checkout", None)
     saved_stdout = sys.stdout
     saved_env = {k: os.environ.get(k) for k in env}
@@ -60,7 +60,12 @@ def judge(cmd, env):
         tmp.seek(0)
         os.dup2(tmp.fileno(), 3)
         for k, v in env.items():
-            os.environ[k] = v
+            if v is None:
+                # None = unset for the duration: a name the caller's mode must
+                # never inherit (live-checkout mode vs DECLARED_REPO_IDS).
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
         sys.stdout = io.StringIO()
         try:
             import live_checkout  # noqa: F401

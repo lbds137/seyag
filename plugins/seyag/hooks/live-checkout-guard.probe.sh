@@ -634,6 +634,11 @@ run_hook 2 "a JSON NUL splitting git stash (git sta<NUL>sh) still blocks" "$NUL_
 NL_PAYLOAD=$(printf '{"tool_name":"Bash","tool_input":{"command":"git checkout -b x"},"cwd":"%s%sn"}' "$LIVE" "$BS")
 run_hook 2 "a trailing JSON newline in cwd still judges the live root (blocks)" "$NL_PAYLOAD"
 
+# g. An inherited DECLARED_REPO_IDS (repo-declaration-guard's mode switch for the
+#    shared judge) must not turn live-checkout judging off: `git stash` is a
+#    live-checkout block that declared mode would not judge at all.
+check_bash 2 "an inherited DECLARED_REPO_IDS does not switch off live-root judging (git stash blocks)" "git stash" "$LIVE" DECLARED_REPO_IDS=/nonexistent
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

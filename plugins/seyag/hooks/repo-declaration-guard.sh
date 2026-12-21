@@ -39,6 +39,10 @@
 #     (variable or escaped command names, `eval` of an unexpanded variable).
 #   - `GIT_WORK_TREE` / `--work-tree` alone does not change the target: the
 #     repository is the one git discovers (or `--git-dir` names).
+#   - Dry-run and help detection reads words, not option values: `push` with
+#     a short-option cluster holding `n` (so `-o<opt>` push options), and
+#     `--dry-run` / `-h` / `--help` as a value of `-m` or `-F`, read as a dry
+#     run or help and allow (fail open).
 #   - A `commit` / `push` into a directory created by `git worktree add` in the
 #     same command is not judged (the directory does not exist yet).
 #

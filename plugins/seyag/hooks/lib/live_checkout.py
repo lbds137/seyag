@@ -165,8 +165,8 @@ def is_known_dir(d, ctx):
 
 def worktree_live_root(d):
     """Return the canonical toplevel if `d` is inside a live root's MAIN working
-    tree, else None."""
-    if not is_valid_dir(d):
+    tree, else None. Declared-repos mode has no live roots: no git fork."""
+    if declared_ids is not None or not is_valid_dir(d):
         return None
     if d not in _WT_MEMO:
         root_hit = None
@@ -621,25 +621,19 @@ def repo_identity(git_args):
     resolves, or None when it is not a repository (or git fails)."""
     try:
         r = subprocess.run(
-            ["git", *git_args, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            ["git", *git_args, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"],
             capture_output=True,
             text=True,
             errors="replace",
             timeout=5,
         )
-        if r.returncode != 0 or not r.stdout.strip().startswith("/"):
+        lines = r.stdout.splitlines()
+        # A bare repo (or --git-dir with no work tree) prints the common dir
+        # only, or fails on --show-toplevel: take the identity from line 1.
+        if not lines or not lines[0].startswith("/"):
             return None
-        ident = os.path.realpath(r.stdout.strip())
-        top = ""
-        t = subprocess.run(
-            ["git", *git_args, "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=5,
-        )
-        if t.returncode == 0 and t.stdout.strip().startswith("/"):
-            top = os.path.realpath(t.stdout.strip())
+        ident = os.path.realpath(lines[0])
+        top = os.path.realpath(lines[1]) if len(lines) > 1 and lines[1].startswith("/") else ""
         return ident, top
     except Exception:
         return None
@@ -664,7 +658,9 @@ def judge_declared(subcmd, rest, has_git_dir, gd_expanded, gd_unexpanded, cur_di
     if is_dry_run(subcmd, rest):
         return
     if has_git_dir:
-        if gd_unexpanded or uncertain:
+        # An absolute --git-dir does not depend on the walked directory, so an
+        # uncertain cd before it still leaves the target certain.
+        if gd_unexpanded or (uncertain and not gd_expanded.startswith("/")):
             return
         gd_path = gd_expanded if gd_expanded.startswith("/") else posixpath.join(cur_dir, gd_expanded)
         if not posixpath.isdir(gd_path):
