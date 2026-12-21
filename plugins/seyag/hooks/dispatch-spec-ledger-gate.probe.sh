@@ -1,10 +1,11 @@
 #!/bin/bash
 # Fixture check for dispatch-spec-ledger-gate.sh — run after ANY edit to the hook.
 #
-# Builds a throwaway CLAUDE_PROJECT_DIR fixture and exercises all four checks (the fourth, the opt-in Existing home? row, is case 21):
+# Builds a throwaway CLAUDE_PROJECT_DIR fixture and exercises all four checks:
 #   1. Named spec file presence (default .claude/dispatch/*.md scope + SYG_DISPATCH_SPEC_RE)
 #   2. Inline prompt presence when no path resolves and isolation == "worktree"
 #   3. Premise ledger citation check (non-empty bullet rows, backtick or slash-path cite)
+#   4. Existing home? row (opt-in via SYG_DISPATCH_EXISTING_HOME=1), cases 21 and 22
 #
 # Usage: bash plugins/seyag/hooks/dispatch-spec-ledger-gate.probe.sh   (from anywhere)
 

@@ -8,7 +8,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **dispatch-spec-ledger-gate:** new opt-in check behind `SYG_DISPATCH_EXISTING_HOME=1` (default `0`): a dispatched spec's `## Premise ledger` must carry a `- Existing home?` row (case-insensitive; `n/a: <reason>` is fine but must cite, as every ledger row does), so a unit searches for an existing home of the job, and reads the repo's homes file when it has one, before adding a new copy. It is off by default because 42 of the 48 recent specs with a ledger (measured 2026-12-20) predate the row; a project or machine turns it on when its specs carry it (TASK-504 part 2, #816)
 
 ### Tests
-- **dispatch-spec-ledger-gate:** cases 21a to 21f pin the new check (missing row blocks, row present passes, lower-case n/a form passes, an uncited row still hits the old cite check first, off by default, spec-file form); case 17's template fixtures now carry all six of the template's placeholder rows.
+- **dispatch-spec-ledger-gate:** cases 21a to 21f pin the new check (missing row blocks, row present passes, lower-case n/a form passes, an uncited row still hits the old cite check first, off by default, spec-file form); cases 22a to 22e pin section scoping (a row after the next heading blocks), nested rows, the strict toggle (`0` and `true` stay off) and case-insensitivity; case 17's template fixtures now carry all six of the template's placeholder rows.
 
 ## 0.3.356 - 2026-12-20
 
