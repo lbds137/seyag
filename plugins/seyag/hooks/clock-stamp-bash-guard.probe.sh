@@ -233,6 +233,16 @@ block_has "an arithmetic \$((1<<2)) is not a heredoc: the next command matches" 
   "$T_1035" "$CMDS" "$(jq_bash 'echo $((1<<2)); tasker edit 5 --notes "11-20 10:40"')"
 block_has "a heredoc opener followed by ; : the second command matches" "future: today" \
   "$T_1035" "$CMDS" "$(jq_bash $'cat <<EOF; tasker edit 5 --notes "11-20 10:40"\nbody\nEOF')"
+pass_case "an apostrophe in an unmatched command's heredoc body does not judge the call" \
+  "$T_1035" "$CMDS" "$(jq_bash $'cat >> notes.md <<\'EOF\'\nI don\'t know; 11-20 10:40\nEOF')"
+pass_case "an apostrophe in a git commit -m \$(cat <<EOF) body does not judge the call" \
+  "$T_1035" "$CMDS" "$(jq_bash $'git commit -m "$(cat <<\'EOF\'\nit\'s done 11-20 10:40\nEOF\n)"')"
+block_has "a matched command's heredoc body with an apostrophe still blocks" "future: today" \
+  "$T_1035" "$CMDS" "$(jq_bash $'tasker edit 5 <<\'EOF\'\nI don\'t know; 11-20 10:40\nEOF')"
+pass_case "a trailing comment with an apostrophe does not judge the call" \
+  "$T_1035" "$CMDS" "$(jq_bash $'echo ok  # it\'s fine 11-20 10:40')"
+block_has "an unterminated quote after a comment still judges the whole text" "future: today" \
+  "$T_1035" "$CMDS" "$(jq_bash $'echo ok # it\'s\necho "oops printf x 11-20 10:40')"
 pass_case "an unanchored regex does not select a call from an unrelated heredoc body" \
   "$T_1035" "$CMDS_UNANCH" "$(jq_bash $'cat <<EOF\nrun tasker edit here\n11-20 10:40 later\nEOF')"
 

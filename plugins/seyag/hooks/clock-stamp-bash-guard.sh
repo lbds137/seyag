@@ -13,14 +13,16 @@
 # or line-less file turns the hook off (exit 0 before python starts). One Python
 # regex per line (an invalid regex line is skipped); # comments and blank lines are
 # ignored; surrounding whitespace is trimmed. A call is judged when any simple command
-# of it matches a regex (re.search, leading whitespace stripped). Simple commands are
-# split on newlines, ;, &&, || and | outside quotes; a heredoc body belongs to the
-# command that opens it. An ambiguous split (an unterminated quote) judges the whole
-# text. A line `redirect-paths` (literal) also judges a call that writes to a path
+# of it matches a regex (re.search). Simple commands come from
+# shell_quotes.simple_commands (boundaries: newline ; && || | |& & and command
+# substitutions). A regex is matched against " ".join(argv) of one segment: the word
+# VALUES with quotes removed, redirections dropped, heredoc bodies excluded, so a regex
+# containing a quote character never matches. An unterminated quote (outside heredoc
+# bodies and comments) judges the whole text. A line `redirect-paths` (literal) also judges a call that writes to a path
 # the paths file (SYG_CLOCK_STAMP_PATHS_FILE, as for clock-stamp-guard.sh) lists:
 # a > or >> redirect, tee, or sed -i.
 #
-# In a judged call every stamp in the command text counts, line-leading or
+# In a judged call every stamp in the WHOLE command text counts, line-leading or
 # mid-line (there is no old text to subtract; heredoc bodies are included). Stamp
 # form, x placeholders, impossible dates and inline code spans are those of
 # clock-stamp-guard.sh (lib/clock_stamp.py is shared). An approximation marker
