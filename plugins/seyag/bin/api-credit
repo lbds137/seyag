@@ -52,9 +52,12 @@ Everything is configured by environment variables; nothing is hardcoded.
                      For tests.
   SYG_CREDIT_NOW     ISO-8601 UTC "now" override (tests).
   ANTHROPIC_ADMIN_API_KEY  an organization Admin API key: turns on the provider
-                     balance below for balance and statusline. Unset or empty:
-                     no request is made and the output is the ledger estimate,
-                     unchanged. Never printed, logged or passed in argv.
+                     balance below for balance and statusline. Today's (current
+                     UTC day) spend then comes from the hourly usage report (its
+                     tokens priced locally by the price table) while closed days
+                     stay on cost_report. Unset or empty: no request is made and
+                     the output is the ledger estimate, unchanged. Never printed,
+                     logged or passed in argv.
   SYG_CREDIT_ADMIN_KEY_CMD  a command string (split with shell quoting rules
                      (no ~ or $VAR expansion)): used only when
                      ANTHROPIC_ADMIN_API_KEY is empty; run only on a cache miss,
@@ -220,7 +223,9 @@ ledger replay (that ledger-sourced part is also reported as ledger_lapsed_usd).
 The one-line text shows the bare figure (an estimate carries an "est" suffix)
 and the balance command's second line names the basis and what the ledger
 supplied ("provider through <day>; today[, lapses before <chain start>][, and
-spend before <window start>], from the ledger", plus "; grant times mid-day"
+spend before <window start>], from the ledger" — or "provider through <day>;
+today from the usage report[, <the ledger-supplied parts>, from the ledger]"
+when today's figure comes from the usage report, plus "; grant times mid-day"
 when provider_subday is true and "; provider spend without ledger rows on N
 day(s)" when provider_unrecorded_days is above 0). A failure (curl error,
 timeout, HTTP >= 400,
@@ -259,6 +264,33 @@ SYG_CREDIT_ADMIN_KEY_CMD fails) and covering fresh "failed" entries also apply
 within TTL), so a broken endpoint is not re-asked on every render; a failure
 entry keeps the last good sum of the entry it replaces (under "good"); a
 corrupt or old-format cache, or one without a valid per-day map, is refetched.
+
+Today's figure (the current UTC day): with the provider overlay active (an admin
+key source set and a live grant, as above), today's spend comes from the Admin
+API's /v1/organizations/usage_report/messages (bucket_width=1h,
+group_by[]=model, limit=24, window [today 00:00 UTC, tomorrow 00:00 UTC) —
+the ending_at is stable within the UTC day, so the TTL cache hits across
+renders), its token counts priced locally per model through the sibling
+price-table (the same rates_for/request_cost the hook uses; unpriced models add
+no cost and are listed in today_unpriced_models, the hook's unpriced_models
+rule). The usage figure replaces today's ledger figure in the replay literally:
+today's ledger entries are not replayed and one event dated at now carries the
+usage figure. Any usage failure (no usable key, HTTP >= 400, timeout, bad shape,
+an unparsable token count, a repeated next_page, more pages than MAX_PAGES, a
+failing price table, a non-finite sum) leaves today's figure on the ledger —
+the command never fails — and the failure is cached with the same TTL semantics
+(LIVE_TTL; KEY_CMD_FAIL_TTL with "kind": "key-cmd") in a second cache file
+(${XDG_CACHE_HOME:-~/.cache}/claude-statusline/api-credit-live-usage.json), so
+the two fetch families cannot evict each other's entries; there is no
+stale-serving for the usage figure. The object then carries today_source
+("usage_report" when the usage figure fed the replay, "ledger" when it did not),
+today_spend_usd (today's figure, rounded to 6 places) and, on the usage path,
+today_unpriced_models (sorted). The today keys are present whenever a fetch was
+attempted, like source and provider_window_start; a fetch is attempted on the
+same paths the cost_report one is, so the edge with no closed day since the
+earliest live grant (every live grant granted today) stays fully ledger. The
+estimate flag is unchanged by today's source: the provider path's estimate
+conditions (clamp, subday, settle-window) stand as they are.
 
 Anchor (calibrate): the ledger estimate is the grants minus ledger spend, blind
 to card top-ups and to anything the ledger misprices. `calibrate AMOUNT [--at
@@ -1100,6 +1132,101 @@ def parse_cost_page(doc):
     return total, last, more, nxt, days
 
 
+def parse_usage_page(doc, prices):
+    """(USD total as Decimal, unpriced-model set, has_more, next_page) for one
+    usage_report page: every row's five token counts are priced locally per model
+    through rates_for/request_cost (the hook's pricing, so the usage path and the
+    ledger path price alike); a row whose model has no price-table row adds no
+    cost and puts the model in the unpriced set (the hook's unpriced_models
+    rule: tokens recorded, no cost added). Raises ValueError on a shape that
+    cannot be summed: an unparsable token count or a non-string model makes the
+    sum unknown, so the whole page is unusable rather than undercounted."""
+    from decimal import Decimal
+
+    data = doc.get("data") if isinstance(doc, dict) else None
+    if not isinstance(data, list):
+        raise ValueError("usage_report has no data array")
+    total, unpriced, bad = Decimal(0), set(), 0
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        results = item.get("results")
+        if not isinstance(results, list):
+            continue
+        for r in results:
+            if not isinstance(r, dict):
+                continue
+            cc = r.get("cache_creation")
+            cc = cc if isinstance(cc, dict) else {}
+            toks = (r.get("uncached_input_tokens"), r.get("output_tokens"),
+                    r.get("cache_read_input_tokens"),
+                    cc.get("ephemeral_5m_input_tokens"), cc.get("ephemeral_1h_input_tokens"))
+            model = r.get("model")
+            if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in toks) \
+                    or not isinstance(model, str) or not model:
+                bad += 1
+                continue
+            rates = rates_for(prices, model)
+            if rates is None:
+                unpriced.add(model)
+                continue   # unpriced model: tokens recorded, no cost added (as the hook)
+            r_in = {"input_tokens": toks[0], "output_tokens": toks[1],
+                    "cache_read_input_tokens": toks[2],
+                    "cache_write_5m_tokens": toks[3], "cache_write_1h_tokens": toks[4]}
+            total += Decimal(str(request_cost(r_in, rates)))
+    if bad:
+        raise ValueError("%d malformed usage_report row(s)" % bad)
+    nxt = doc.get("next_page")
+    more = doc.get("has_more") is True
+    if more and (not isinstance(nxt, str) or not nxt):
+        raise ValueError("usage_report has_more without next_page")
+    return total, unpriced, more, nxt
+
+
+def fetch_usage_report(key, start, end):
+    """(USD total as Decimal, sorted unpriced-model list) summed over the
+    usage_report hourly buckets in [start, end), tokens priced locally per model
+    through the sibling price-table, or None on any failure (transport, HTTP >=
+    400, bad shape, a repeated next_page, more pages than MAX_PAGES, a failing
+    price table). The key reaches curl on stdin (a -K config), never in argv;
+    -q keeps ~/.curlrc out."""
+    import subprocess
+    from decimal import Decimal
+    from urllib.parse import quote
+
+    try:
+        prices = load_prices()
+    except Exception:   # a failing price table prices nothing: the ledger fallback
+        return None
+    base = ("%s/v1/organizations/usage_report/messages?starting_at=%s&ending_at=%s"
+            "&bucket_width=1h&group_by[]=model&limit=24" %
+            (admin_origin(), quote(iso(start), safe=":"), quote(iso(end), safe=":")))
+    cfg = 'header = "x-api-key: %s"\n' % key.replace("\\", "\\\\").replace('"', '\\"')
+    total, unpriced, page, seen = Decimal(0), set(), None, set()
+    for _ in range(MAX_PAGES):
+        url = base + ("&page=%s" % quote(page, safe="") if page else "")
+        try:
+            res = subprocess.run(["curl", "-q", "-sfg", "-m", "10", "-K", "-",
+                                  "-H", "anthropic-version: 2023-06-01", url],
+                                 input=cfg, capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if res.returncode != 0:
+            return None   # transport failure, timeout or HTTP >= 400 (-f)
+        try:
+            spent, unp, more, page = parse_usage_page(json.loads(res.stdout), prices)
+        except ValueError:
+            return None
+        total += spent
+        unpriced |= unp
+        if not more:
+            return total, sorted(unpriced)
+        if page in seen:
+            return None   # a repeated next_page makes no progress: a failure, not a loop
+        seen.add(page)
+    return None   # more pages than MAX_PAGES: treat as a failure, not a partial sum
+
+
 def fetch_cost_report(key, start, end):
     """{"spent": Decimal, "as_of": day, "days": {day: Decimal}} summed over the
     closed-day cost_report buckets in [start, end), or None on any failure. as_of
@@ -1151,6 +1278,18 @@ def live_lock_path():
     return live_cache_path() + ".lock"   # guards a fetch in progress; never read as data
 
 
+def usage_cache_path():
+    """The second cache file, beside live_cache_path(), for the usage_report
+    family: a separate file so the two fetch families cannot evict each
+    other's entries (each keeps at most MAX_CACHE_ENTRIES of its own)."""
+    root = os.environ.get("XDG_CACHE_HOME", "") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(root, "claude-statusline", "api-credit-live-usage.json")
+
+
+def usage_lock_path():
+    return usage_cache_path() + ".lock"   # guards a fetch in progress; never read as data
+
+
 def admin_key_source():
     """("env", key) or ("cmd", cmd_string), or None when no usable source is
     configured. An env key containing CR or LF is itself unusable (it could
@@ -1172,9 +1311,20 @@ def key_cmd_timeout():
     return 15
 
 
+_RESOLVED_KEYS = {}   # src -> resolved key or None: the key command runs at most
+                      # once per source per process invocation (both fetch families
+                      # share the resolution, so a cold render runs it once, not twice)
+
+
 def resolve_admin_key(src):
     """The admin key string from src, running the command on demand for ("cmd", ...),
     or None when the command fails or prints an empty or multi-line value."""
+    if src not in _RESOLVED_KEYS:
+        _RESOLVED_KEYS[src] = _resolve_admin_key(src)
+    return _RESOLVED_KEYS[src]
+
+
+def _resolve_admin_key(src):
     kind, val = src
     if kind == "env":
         return val
@@ -1237,11 +1387,13 @@ def settled_days(got, entries, start, end):
     """For each closed day in [start, end) up to got["as_of"], (d, dk, amount)
     where the last SYG_CREDIT_SETTLE_DAYS closed days (as_of and the N-1 days
     before it, limited to [start, end)) take max(provider_day, ledger_day) and
-    older days take provider_day, plus the count of those days where the ledger
-    figure won (ledger > provider + EPS), the count of those days where the
-    provider figure ran above the ledger (provider > ledger + EPS: provider-billed
+    older days take provider_day, plus the count of those settle-window days
+    where the ledger figure won by a material amount (ledger - provider rounds
+    to at least one cent, the pre_anchor_material rule: sub-cent rounding noise
+    between the two figures never marks), the count of those days where the
+    provider figure ran above the ledger by a material amount (provider-billed
     spend the ledger never recorded — the blind spot), and the total excess
-    added."""
+    added (the material ledger-won amounts only)."""
     as_of = got["as_of"]
     days, d = [], start
     while d < end and d.strftime("%Y-%m-%d") <= as_of:
@@ -1264,10 +1416,12 @@ def settled_days(got, entries, start, end):
             led = ledger_by_day.get(dk, 0.0)
             if led > prov + EPS:
                 amount = led
-                unsettled += 1
-                excess += led - prov
+                if money(led - prov) != "0.00":
+                    unsettled += 1
+                    excess += led - prov
             if prov > led + EPS:
-                unrecorded += 1
+                if money(prov - led) != "0.00":
+                    unrecorded += 1
         out.append((d, dk, amount))
     return out, unsettled, excess, unrecorded
 
@@ -1287,7 +1441,9 @@ def load_live_cache(path):
 
 def parse_good(data):
     """{'spent', 'as_of', 'days'} from the sum fields of a good live-cache record,
-    or None when they are missing or malformed. Age is the caller's business."""
+    or None when they are missing or malformed. A usage_report record's "unpriced"
+    list passes through when present (cost_report records carry none). Age is the
+    caller's business."""
     from decimal import Decimal, InvalidOperation
 
     try:
@@ -1300,7 +1456,11 @@ def parse_good(data):
                 return None
             days = {k: Decimal(v) for k, v in raw_days.items()}
             if spent.is_finite() and all(v.is_finite() for v in days.values()):
-                return {"spent": spent, "as_of": data["as_of"], "days": days}
+                got = {"spent": spent, "as_of": data["as_of"], "days": days}
+                unpriced = data.get("unpriced")
+                if isinstance(unpriced, list):
+                    got["unpriced"] = unpriced
+                return got
     except (ValueError, KeyError, TypeError, AttributeError, InvalidOperation):
         pass
     return None
@@ -1548,6 +1708,121 @@ def provider_spend(src, start, end, now, fetch_start=None):
             os.close(lock_fd)   # releases the flock: the lock dies with the fetch
 
 
+def usage_today_spend(src, now):
+    """(USD total as Decimal, sorted unpriced-model list) for the current UTC day
+    from the Admin hourly usage report, tokens priced locally per model, or None
+    on any failure (no usable key, HTTP >= 400, timeout, bad shape, a repeated
+    next_page, more pages than MAX_PAGES, a failing price table, a non-finite
+    sum). The window is [today 00:00 UTC, tomorrow 00:00 UTC) — stable within
+    the UTC day, so the TTL cache hits across renders. Unlike provider_spend
+    there is no stale-serving and no covering-window matching: a failure leaves
+    today's figure on the ledger, and the failure is cached (LIVE_TTL;
+    KEY_CMD_FAIL_TTL with "kind": "key-cmd" when the key command failed) in a
+    separate file (usage_cache_path()), so the two fetch families cannot evict
+    each other's entries. One miss at a time: the fetch holds a non-blocking
+    flock at usage_lock_path() with a double-checked cache lookup after
+    acquiring it, and a caller that finds it held does not queue."""
+    import hmac
+
+    path = usage_cache_path()
+    raw_id = src[1] if src[0] == "env" else "cmd\0" + src[1]
+    id_hash = hmac.new(_CACHE_ID_KEY, raw_id.encode("utf-8"), digestmod="sha256").hexdigest()
+    origin = admin_origin()
+    start = day_start(now)
+    end = start + timedelta(days=1)
+    ident = _live_ident(id_hash, origin, start, iso(end))
+
+    def fresh_hit(records):
+        parsed = parse_live_entry(records.get(ident), now)
+        if parsed is not None and parsed[0] == "ok":
+            return parsed[1]["spent"], parsed[1].get("unpriced") or []
+        return None
+
+    cache = load_live_cache(path)
+    parsed = parse_live_entry(cache.get(ident), now)
+    if parsed is not None:
+        if parsed[0] == "ok":
+            return parsed[1]["spent"], parsed[1].get("unpriced") or []
+        return None   # a cached failure: no re-fetch within the TTL
+    lock_fd = None
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        lock_fd = os.open(usage_lock_path(), os.O_CREAT | os.O_WRONLY, 0o644)
+        try:
+            import fcntl
+
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(lock_fd)
+            lock_fd = None
+            # Another render is mid-fetch: no queue. It may just have written a fresh figure.
+            cache = load_live_cache(path)
+            return fresh_hit(cache)
+    except OSError:
+        pass   # no lock file possible (an unwritable cache dir): fetch unlocked, as provider_spend does
+    try:
+        cache = load_live_cache(path)
+        hit = fresh_hit(cache)
+        if hit is not None:
+            return hit
+        parsed = parse_live_entry(cache.get(ident), now)
+        if parsed is not None:
+            return None   # a cached failure: no re-fetch within the TTL
+        key = resolve_admin_key(src)
+        got = fetch_usage_report(key, start, end) if key else None
+        if got is not None and not math.isfinite(float(got[0])):
+            got = None   # e.g. "1E+400" prices: a finite Decimal, an infinite float
+        if key is None:
+            record = {"fetched_at": iso(now), "failed": True, "kind": "key-cmd"}
+        elif got is None:
+            record = {"fetched_at": iso(now), "failed": True}
+        else:
+            total, unpriced = got
+            day = start.strftime("%Y-%m-%d")
+            record = {"fetched_at": iso(now), "spent": str(total), "as_of": day,
+                      "days": {day: str(total)}, "unpriced": unpriced}
+        cache.pop(ident, None)
+        if len(cache) >= MAX_CACHE_ENTRIES:
+            keep = sorted(cache, key=lambda k: cache[k].get("fetched_at", ""))[-(MAX_CACHE_ENTRIES - 1):]
+            cache = {k: cache[k] for k in keep}
+        cache[ident] = record
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            import tempfile
+
+            fd, tmp = tempfile.mkstemp(prefix=".api-credit-live-usage.", suffix=".tmp",
+                                       dir=os.path.dirname(path))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(json.dumps(cache) + "\n")
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+        except OSError:
+            pass   # an unwritable cache only costs the next call a fetch
+        return got
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)   # releases the flock: the lock dies with the fetch
+
+
+def _today_usage(src, now):
+    """(total Decimal, unpriced tuple) for the current UTC day, or (None, ()):
+    the usage fetch never fails the balance — any failure, unexpected exception
+    included, leaves today's figure on the ledger."""
+    try:
+        got = usage_today_spend(src, now)
+    except Exception:  # the balance must never fail on the live path
+        return None, ()
+    if got is None:
+        return None, ()
+    return got[0], got[1]
+
+
 def with_provider(b, entries, grants_cfg, now, cover_start=None):
     """Overlay the provider balance onto b when an admin key source is set and a
     live grant exists. The fetch window starts at the earliest grant in the
@@ -1586,13 +1861,23 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
     if start >= end:
         return b   # no closed day since the earliest live grant: nothing to fetch
     start_day = start.strftime("%Y-%m-%d")
+    today_key = now.strftime("%Y-%m-%d")
+    today_led = sum(e["cost_usd"] for e in entries if e["day"] == today_key)
     b.update({"source": "ledger", "estimate": True, "provider_as_of": None,
-              "provider_window_start": start_day, "ledger_bridge_days": None})
+              "provider_window_start": start_day, "ledger_bridge_days": None,
+              "today_source": "ledger", "today_spend_usd": round(today_led, 6)})
     try:
         got = provider_spend(src, start, end, now,
                              fetch_start=min(start, cover_start) if cover_start is not None else None)
     except Exception:  # the balance must never fail on the live path
         got = None
+    today_fig, today_unpriced = _today_usage(src, now)
+    if today_fig is not None and got is not None:
+        # today's figure takes the ruling's source: the usage report's. It replaces
+        # today's ledger figure in the replay below; the today fields name it.
+        b.update({"today_source": "usage_report",
+                  "today_spend_usd": round(float(today_fig), 6),
+                  "today_unpriced_models": list(today_unpriced)})
     if got is None:
         return b
     as_of, s_key = got["as_of"], s_day.strftime("%Y-%m-%d")
@@ -1602,6 +1887,15 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
         when = min(d + timedelta(days=1) - timedelta(seconds=1), now)
         events.append({"last_ts": iso(when), "cost_usd": amount})
     bridged = [e for e in entries if e["day"] > as_of]
+    if today_fig is not None:
+        # today's ledger entries are not replayed: one event dated at now carries
+        # the usage figure (the ruling names today's source). It is not a ledger
+        # day: ledger_bridge_days counts the ledger days before it joins.
+        bridged = [e for e in bridged if e["day"] != today_key]
+        bridge_days = len({e["day"] for e in bridged})
+        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig)}]
+    else:
+        bridge_days = len({e["day"] for e in bridged})
     subday = any(
         t is not None and start < t and t.strftime("%Y-%m-%d") <= as_of and t != day_start(t)
         for g in grants_cfg[1] for t in (g["granted"], g["expires"])
@@ -1619,7 +1913,7 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
               "provider_chain_start": s_key,
               "provider_clamped": clamped, "provider_subday": subday,
               "provider_unsettled_days": unsettled, "provider_unrecorded_days": unrecorded,
-              "ledger_bridge_days": len({e["day"] for e in bridged})})
+              "ledger_bridge_days": bridge_days})
     b.update(stale_keys("provider", got))
     return b
 
@@ -1653,8 +1947,13 @@ def with_month(b, entries, now):
         if as_of < month_start:
             return b   # no provider bucket this month yet: the figure is all ledger
         _, unsettled, excess, unrecorded = settled_days(got, entries, start, end)
-        bridged = [e for e in entries if month_start <= e["day"] <= today and e["day"] > as_of]
+        usage_today = b.get("today_source") == "usage_report"
+        bridged = [e for e in entries if month_start <= e["day"] <= today and e["day"] > as_of
+                   and not (usage_today and e["day"] == today)]
         spent = float(got["spent"]) + excess + sum(e["cost_usd"] for e in bridged)
+        if usage_today:
+            # today's portion of the month is the usage figure, not the ledger's
+            spent += float(b["today_spend_usd"])
         b.update({"month_spend_usd": round(spent, 6), "month_as_of": as_of,
                   "month_source": "provider", "month_estimate": unsettled > 0 or unrecorded > 0,
                   "month_bridge_days": len({e["day"] for e in bridged})})
@@ -1847,15 +2146,25 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
     if clamped:
         start = clamp
     start_day = start.strftime("%Y-%m-%d")
+    today_key = now.strftime("%Y-%m-%d")
+    today_led = sum(e["cost_usd"] for e in entries if e["day"] == today_key)
     if start >= end:
         return b   # no closed day since the anchor's day: nothing to fetch
     b.update({"source": "ledger", "estimate": True, "provider_as_of": None,
-              "provider_window_start": start_day, "ledger_bridge_days": None})
+              "provider_window_start": start_day, "ledger_bridge_days": None,
+              "today_source": "ledger", "today_spend_usd": round(today_led, 6)})
     try:
         got = provider_spend(src, start, end, now,
                              fetch_start=min(start, cover_start) if cover_start is not None else None)
     except Exception:  # the balance must never fail on the live path
         got = None
+    today_fig, today_unpriced = _today_usage(src, now)
+    if today_fig is not None and got is not None:
+        # today's figure takes the ruling's source: the usage report's. It replaces
+        # today's ledger figure in the replay below; the today fields name it.
+        b.update({"today_source": "usage_report",
+                  "today_spend_usd": round(float(today_fig), 6),
+                  "today_unpriced_models": list(today_unpriced)})
     if got is None:
         return b
     as_of, events = got["as_of"], []
@@ -1875,9 +2184,25 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
             amount, when = max(0.0, amount - anc["pre"]), max(t, when)
         events.append({"last_ts": iso(when), "cost_usd": amount})
     bridged = [e for e in entries if e["day"] > as_of and e["day"] > day]
-    used = {e["day"] for e in bridged}
+    if today_fig is not None and day < today_key:
+        # the anchor sits on an earlier day: today's ledger entries would be
+        # bridged; the usage figure replaces them (one event dated at now). It
+        # is not a ledger day: used counts the ledger days before it joins.
+        bridged = [e for e in bridged if e["day"] != today_key]
+        used = {e["day"] for e in bridged}
+        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig)}]
+    else:
+        used = {e["day"] for e in bridged}
     if day > as_of:
-        events.append(anchor_day_event(day_entries, anc))
+        if today_fig is not None and day == today_key:
+            # the anchor sits on today's day: the usage figure replaces the
+            # anchor-day ledger event, pre-corrected and clamped exactly as
+            # anchor_day_event does (the anchor amount already holds the
+            # pre-anchor spend).
+            events.append({"last_ts": iso(now),
+                           "cost_usd": max(0.0, float(today_fig) - anc["pre"])})
+        else:
+            events.append(anchor_day_event(day_entries, anc))
         used.update(e["day"] for e in day_entries)
     prov_cfg = cfg()
     subday = any(
@@ -2250,7 +2575,8 @@ def main(argv=None):
         else:
             print(balance_text(b))
             if b.get("source") == "provider":
-                parts = ["today"]
+                usage_today = b.get("today_source") == "usage_report"
+                parts = [] if usage_today else ["today"]
                 if "anchor_at" in b:   # the anchored replay's lapses come from the ledger
                     parts.append("lapsed")
                 if b.get("provider_anchor_pre"):
@@ -2260,8 +2586,13 @@ def main(argv=None):
                 if b.get("provider_clamped"):
                     parts.append("spend before %s" % b.get("provider_window_start"))
                 ledger_part = (parts[0] + " from the ledger" if len(parts) == 1 else
-                               "%s and %s, from the ledger" % (", ".join(parts[:-1]), parts[-1]))
-                basis = "provider through %s; %s" % (b["provider_as_of"], ledger_part)
+                               "%s and %s, from the ledger" % (", ".join(parts[:-1]), parts[-1])) if parts else None
+                if usage_today:
+                    basis = "provider through %s; today from the usage report" % b["provider_as_of"]
+                    if ledger_part:
+                        basis += "; %s" % ledger_part
+                else:
+                    basis = "provider through %s; %s" % (b["provider_as_of"], ledger_part)
                 if b.get("provider_subday"):
                     basis += "; grant times mid-day"
                 if b.get("provider_unrecorded_days", 0) > 0:
