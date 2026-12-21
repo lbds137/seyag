@@ -498,6 +498,9 @@ phase_24() {
 #     per request; "401" answers 401; "paged" serves paged1 then, for page=p2, paged2;
 #     "loop" always answers has_more with the same next_page), drops buckets before
 #     the request's starting_at, and logs path, x-api-key and anthropic-version.
+#     A usage_report path serves usage-<mode>.json, answering 404 when that fixture is
+#     absent: the phases without one get the usage fetch's ledger fallback, so today's
+#     figure stays on the ledger and the basis text is unchanged.
 #     A curl wrapper first on PATH logs each argv, so the key's absence there is checked.
 mkdir -p "$T/cr" "$T/cbin"
 cat > "$T/cr/srv.py" <<'PY'
@@ -514,7 +517,12 @@ class H(BaseHTTPRequestHandler):
             self.send_response(401); self.send_header("Content-Length", "0"); self.end_headers(); return
         if mode == "paged":
             mode = "paged2" if "page=p2" in self.path else "paged1"
-        data = open(os.path.join(d, mode + ".json"), "rb").read()
+        name = mode + ".json"
+        if self.path.startswith("/v1/organizations/usage_report/"):
+            name = "usage-" + name
+            if not os.path.exists(os.path.join(d, name)):
+                self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
+        data = open(os.path.join(d, name), "rb").read()
         start = parse_qs(urlsplit(self.path).query).get("starting_at", [""])[0]
         try:
             doc = json.loads(data)
@@ -607,10 +615,10 @@ req=$(head -n 1 "$T/cr/hits.log")
 [ "$req" = $'/v1/organizations/cost_report?starting_at=2026-10-05T00:00:00Z&ending_at=2026-10-09T00:00:00Z&group_by[]=description&limit=31\tfixture-admin-key\t2023-06-01' ] \
   && ok "provider: request window [earliest live grant day, start of today), group_by description, x-api-key and anthropic-version headers" || bad "provider request: '$req'"
 cf="$T/cache-ok/claude-statusline/api-credit-live.json"
-if [ "$(hits)" = 1 ] && ! grep -q fixture-admin-key "$T/cr/argv.log" && ! grep -q fixture-admin-key "$cf" \
+if [ "$(hits)" = 2 ] && ! grep -q fixture-admin-key "$T/cr/argv.log" && ! grep -q fixture-admin-key "$cf" \
   && [ "$(jq -r 'keys[0]' "$cf" | cut -d' ' -f1)" = "$(printf '%s' fixture-admin-key | cache_ident)" ] \
   && { _pipe_out=$(grep -v "http://127.0.0.1:" "$T/cr/argv.log"); [ $? -le 1 ] && ! grep -q . <<<"$_pipe_out"; }; then
-  ok "provider: one request (the statusline call reused the cache); key absent from curl argv and from the cache (cache key holds an HMAC of the id); every URL loopback"
+  ok "provider: the cost family made one request (the statusline call reused the cache) and the usage family's one request is its 404 fallback; key absent from curl argv and from the cache (cache key holds an HMAC of the id); every URL loopback"
 else bad "provider key hygiene: hits $(hits) / argv $(cat "$T/cr/argv.log") / cache $(cat "$cf")"; fi
 b=$(lv ok balance SYG_CREDIT_LEDGER="$T/lv-exact.jsonl")
 [ "$b" = $'api credit $83.80 (exp 10-21, 11d)\nspent $16.20, lapsed $0.00, overage $0.00 (provider through 2026-10-08; today from the ledger)' ] \
@@ -649,8 +657,8 @@ lv ttl balance --json > /dev/null; lv ttl balance --json SYG_CREDIT_NOW=2026-10-
 lv ttl balance --json SYG_CREDIT_NOW=2026-10-09T15:05:00Z > /dev/null; t2=$(hits)
 echo garbage > "$T/cache-ttl/claude-statusline/api-credit-live.json"
 b=$(lv ttl balance --json SYG_CREDIT_NOW=2026-10-09T15:05:00Z); t3=$(hits)
-[ "$t1" = 1 ] && [ "$t2" = 2 ] && [ "$t3" = 3 ] && jq -e '.source=="provider"' <<< "$b" > /dev/null \
-  && ok "provider TTL: second call at +299 s -> no request (1); at +300 s -> refetch (2); corrupt cache -> refetch (3)" \
+[ "$t1" = 2 ] && [ "$t2" = 4 ] && [ "$t3" = 5 ] && jq -e '.source=="provider"' <<< "$b" > /dev/null \
+  && ok "provider TTL: second call at +299 s -> no request (2: cost + usage); at +300 s -> both families refetch (4); corrupt cost cache -> cost refetches (5; the usage cache is a separate file, untouched)" \
   || bad "provider TTL: hits $t1/$t2/$t3 $b"
 
 }
@@ -686,11 +694,11 @@ txt=$(lv neg statusline SYG_CREDIT_NOW=2026-10-09T15:01:00Z < /dev/null); n3=$(h
 echo ok > "$T/cr/mode"
 b2=$(lv neg balance --json SYG_CREDIT_NOW=2026-10-09T15:05:00Z); n4=$(hits)
 lv neg balance --json SYG_CREDIT_NOW=2026-10-09T15:06:00Z > /dev/null; n5=$(hits)
-if [ "$n1" = 1 ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] && [ "$n4" = 2 ] && [ "$n5" = 2 ] \
-  && [ "$(jq -c 'del(.source, .provider_as_of, .provider_window_start, .ledger_bridge_days)' <<< "$b")" = "$(jq -c . <<< "$nk")" ] \
-  && jq -e '.source=="ledger" and .estimate==true' <<< "$b" > /dev/null && [ "$txt" = "$nkt" ] \
-  && jq -e '.source=="provider"' <<< "$b2" > /dev/null; then
-  ok "provider failure cache: 401 then +60 s -> no request (hits 1), labeled ledger fallback; +300 s -> refetch, success overwrites (hits 2, then reused)"
+if [ "$n1" = 2 ] && [ "$n2" = 2 ] && [ "$n3" = 2 ] && [ "$n4" = 4 ] && [ "$n5" = 4 ] \
+  && [ "$(jq -c 'del(.source, .provider_as_of, .provider_window_start, .ledger_bridge_days, .today_source, .today_spend_usd)' <<< "$b")" = "$(jq -c . <<< "$nk")" ] \
+  && jq -e '.source=="ledger" and .estimate==true and .today_source=="ledger" and .today_spend_usd==2.5' <<< "$b" > /dev/null && [ "$txt" = "$nkt" ] \
+  && jq -e '.source=="provider" and .today_source=="ledger"' <<< "$b2" > /dev/null; then
+  ok "provider failure cache: 401 then +60 s -> no request (hits 2: cost + the usage 404 fallback), labeled ledger fallback with today_source ledger; +300 s -> both families refetch (hits 4), cost success overwrites, today stays on the ledger"
 else bad "provider failure cache: hits $n1/$n2/$n3/$n4/$n5 / $b / '$txt' / $b2"; fi
 
 }
@@ -765,8 +773,8 @@ phase_33() {
 # 19e. Pages: has_more/next_page followed, both summed.
 echo paged > "$T/cr/mode"; : > "$T/cr/hits.log"
 b=$(lv paged balance --json)
-near "$(jq .spent_usd <<< "$b")" 16.20289 && [ "$(hits)" = 2 ] && grep -q 'page=p2' "$T/cr/hits.log" && jq -e '.provider_as_of=="2026-10-08"' <<< "$b" > /dev/null \
-  && ok "provider pages: next_page followed (2 requests), sum 13.70289 + 2.50" || bad "provider pages: $b / $(cat "$T/cr/hits.log")"
+near "$(jq .spent_usd <<< "$b")" 16.20289 && [ "$(hits)" = 3 ] && grep -q 'page=p2' "$T/cr/hits.log" && jq -e '.provider_as_of=="2026-10-08"' <<< "$b" > /dev/null \
+  && ok "provider pages: next_page followed (2 cost requests), sum 13.70289 + 2.50; the usage family's 404 fallback adds 1" || bad "provider pages: $b / $(cat "$T/cr/hits.log")"
 echo loop > "$T/cr/mode"; : > "$T/cr/hits.log"
 b=$(lv loop balance --json)
 [ "$(hits)" -le 3 ] && jq -e '.source=="ledger" and .estimate==true and .spent_usd==7.5' <<< "$b" > /dev/null \
@@ -782,8 +790,8 @@ for m in 401 nonjson nodata badamount inf nostart; do
   echo "$m" > "$T/cr/mode"
   b=$(lv "fb-$m" balance --json); rc=$?
   txt=$(lv "fb-$m" statusline < /dev/null)
-  if [ "$rc" = 0 ] && [ "$(jq -c 'del(.source, .provider_as_of, .provider_window_start, .ledger_bridge_days)' <<< "$b")" = "$(jq -c . <<< "$nk")" ] \
-    && jq -e '.source=="ledger" and .estimate==true and .provider_as_of==null and .ledger_bridge_days==null' <<< "$b" > /dev/null \
+  if [ "$rc" = 0 ] && [ "$(jq -c 'del(.source, .provider_as_of, .provider_window_start, .ledger_bridge_days, .today_source, .today_spend_usd)' <<< "$b")" = "$(jq -c . <<< "$nk")" ] \
+    && jq -e '.source=="ledger" and .estimate==true and .provider_as_of==null and .ledger_bridge_days==null and .today_source=="ledger"' <<< "$b" > /dev/null \
     && [ "$txt" = "$nkt" ]; then :; else fb="$fb $m:$b:'$txt'"; fi
 done
 echo ok > "$T/cr/mode"
@@ -794,6 +802,131 @@ b=$(lv fb-down balance --json SYG_CREDIT_ADMIN_URL=http://127.0.0.1:9); rc=$?
 
 }
 phase_34
+# TASK-518 U1-U4 (AC#1-4): today's spend from the Admin hourly usage report.
+# Globals from phase_24: LNOW pins the fixture's today,
+# g-live.json grant 100 10-05..10-21, lv.jsonl a=10-06 5 / b=10-09 2.5,
+# price stub m-a input 1/output 2/cacheRead 0.5/cacheWrite 1.25 per M
+# (1h writes 2x input). Each phase: own cache dirs, truncates hits.log at
+# start, restores mode ok at end. The usage family is an independent lock+cache:
+# each keyed balance gains +1 hit per distinct usage window fetch, failures
+# cached with the same TTL discipline (LIVE_TTL 300s) as the cost family.
+phase_u1() {
+local u1j u1t u1line u1basis h1 rc
+# U1 AC#1: today's figure from the usage report; closed days stay on cost_report.
+echo uok > "$T/cr/mode"; : > "$T/cr/hits.log"
+cp "$T/cr/ok.json" "$T/cr/uok.json"
+cat > "$T/cr/usage-uok.json" <<'EOF'
+{"data":[{"starting_at":"2026-10-09T00:00:00Z","ending_at":"2026-10-10T00:00:00Z","results":[{"uncached_input_tokens":1000000,"cache_creation":{"ephemeral_5m_input_tokens":1000000,"ephemeral_1h_input_tokens":1000000},"cache_read_input_tokens":2000000,"output_tokens":500000,"server_tool_use":{"web_search_requests":0},"model":"m-a","api_key_id":"k1","workspace_id":"w1","account_id":"a1","service_account_id":null,"service_tier":"standard","context_window":"standard","inference_geo":"global","speed":"standard"}]}],"has_more":false,"next_page":null}
+EOF
+u1j=$(lv uok balance --json); rc=$?
+u1t=$(lv uok balance)
+lv uok statusline < /dev/null > /dev/null
+h1=$(hits)
+u1line=$(sed -n 2p "$T/cr/hits.log")
+u1basis=$(sed -n 2p <<< "$u1t")
+if [ "$rc" = 0 ] && [ "$(hits)" = 2 ] \
+  && [[ "$(sed -n 1p "$T/cr/hits.log")" == *'/v1/organizations/cost_report?'* ]] \
+  && [ "$u1line" = $'/v1/organizations/usage_report/messages?starting_at=2026-10-09T00:00:00Z&ending_at=2026-10-10T00:00:00Z&bucket_width=1h&group_by[]=model&limit=24\tfixture-admin-key\t2023-06-01' ] \
+  && jq -e '.today_source=="usage_report" and .today_spend_usd==6.25 and .estimate==true and .today_unpriced_models==[]' <<< "$u1j" > /dev/null \
+  && near "$(jq .spent_usd <<< "$u1j")" 19.95289 \
+  && [ "$u1basis" = 'spent $19.95, lapsed $0.00, overage $0.00 (provider through 2026-10-08; today from the usage report; provider spend without ledger rows on 1 day(s))' ] \
+  && [ "$(hits)" = "$h1" ] \
+  && [ -s "$T/cache-uok/claude-statusline/api-credit-live-usage.json" ] \
+  && [ -s "$T/cache-uok/claude-statusline/api-credit-live.json" ] \
+  && jq -e 'to_entries | length == 1 and .[0].value.spent == "6.25"' "$T/cache-uok/claude-statusline/api-credit-live-usage.json" > /dev/null; then
+  ok 'U1: today'"'"'s figure from the usage report (1h buckets priced per model: $6.25), closed days stay on cost_report, the basis names today'"'"'s source, the statusline follow-up adds 0 hits, and the usage cache file holds its own record beside the cost one'
+else bad "U1: rc=$rc hits=$(hits) line2='$u1line' / $u1j / '$u1basis'"; fi
+echo ok > "$T/cr/mode"
+}
+phase_u1
+phase_u2() {
+local m j rc txt h1 h2 u2reqs want_reqs want_hits u2basis
+# U2 AC#2: any usage fetch failure leaves today'"'"'s figure on the ledger; the
+# command never fails; the failure is cached (no re-fetch within TTL). Three
+# failure kinds, separate cache dirs: HTTP error, bad shape, repeated next_page.
+for m in u404 ubad uloop; do
+  echo "$m" > "$T/cr/mode"; : > "$T/cr/hits.log"
+  cp "$T/cr/ok.json" "$T/cr/$m.json"
+  case "$m" in
+    ubad) cat > "$T/cr/usage-ubad.json" <<'EOF'
+{"data":[{"starting_at":"2026-10-09T00:00:00Z","ending_at":"2026-10-10T00:00:00Z","results":[{"uncached_input_tokens":"1000","cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},"cache_read_input_tokens":0,"output_tokens":0,"model":"m-a"}]}],"has_more":false,"next_page":null}
+EOF
+    ;; uloop) cat > "$T/cr/usage-uloop.json" <<'EOF'
+{"data":[{"starting_at":"2026-10-09T00:00:00Z","ending_at":"2026-10-10T00:00:00Z","results":[{"uncached_input_tokens":1000000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},"cache_read_input_tokens":0,"output_tokens":0,"model":"m-a"}]}],"has_more":true,"next_page":"same"}
+EOF
+    ;;
+  esac
+  # u404: usage-u404.json deliberately absent -> the mock answers 404.
+  j=$(lv "$m" balance --json); rc=$?
+  txt=$(lv "$m" balance)
+  h1=$(hits)
+  lv "$m" balance --json > /dev/null   # the failure is cached: no re-fetch
+  h2=$(hits)
+  u2reqs=$(grep -c 'usage_report' "$T/cr/hits.log")
+  case "$m" in uloop) want_reqs=2; want_hits=3;; *) want_reqs=1; want_hits=2;; esac
+  u2basis=$(sed -n 2p <<< "$txt")
+  if [ "$rc" = 0 ] && [ "$h1" = "$want_hits" ] && [ "$h2" = "$want_hits" ] \
+    && [ "$u2reqs" = "$want_reqs" ] \
+    && jq -e '.today_source=="ledger" and .today_spend_usd==2.5' <<< "$j" > /dev/null \
+    && [ "$u2basis" = 'spent $16.20, lapsed $0.00, overage $0.00 (provider through 2026-10-08; today from the ledger; provider spend without ledger rows on 1 day(s))' ]; then
+    ok "U2/$m: usage fetch failure -> today's figure stays on the ledger (\$2.50), exit 0, the basis names the ledger for today, and the failure is cached (second call: 0 new hits)"
+  else bad "U2/$m: rc=$rc h=$h1/$h2 reqs=$u2reqs / $j / '$u2basis'"; fi
+done
+echo ok > "$T/cr/mode"
+}
+phase_u2
+phase_u3() {
+local u3j
+# U3 AC#3: an unpriced model in the usage report adds no cost, records its
+# tokens, and is listed (mirrors the hook's unpriced_models); the estimate
+# labeling stays honest (true here via the unrecorded settle day).
+echo uunpriced > "$T/cr/mode"; : > "$T/cr/hits.log"
+cp "$T/cr/ok.json" "$T/cr/uunpriced.json"
+cat > "$T/cr/usage-uunpriced.json" <<'EOF'
+{"data":[{"starting_at":"2026-10-09T00:00:00Z","ending_at":"2026-10-10T00:00:00Z","results":[{"uncached_input_tokens":2000000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},"cache_read_input_tokens":0,"output_tokens":0,"model":"m-a"},{"uncached_input_tokens":500000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},"cache_read_input_tokens":0,"output_tokens":0,"model":"m-z"}]}],"has_more":false,"next_page":null}
+EOF
+u3j=$(lv uunpriced balance --json)
+if jq -e '.today_source=="usage_report" and .today_spend_usd==2 and .today_unpriced_models==["m-z"] and .estimate==true' <<< "$u3j" > /dev/null \
+  && near "$(jq .spent_usd <<< "$u3j")" 15.70289; then
+  ok 'U3: an unpriced model adds no cost (today_spend_usd is the priced part only), is listed in today_unpriced_models, and the estimate labeling stays honest'
+else bad "U3: $u3j"; fi
+echo ok > "$T/cr/mode"
+}
+phase_u3
+phase_u4() {
+local u4j u4c
+# U4 AC#4 (task-459 L162.1): settled_days takes a cent-level tolerance — sub-cent
+# rounding noise no longer counts as unsettled/unrecorded; material deltas still
+# mark. usettle: provider 10-07 $10.00 / 10-08 $10.0001 vs ledger 10.001 / 10.00
+# (the RED-before-fix row: pre-fix unsettled 1 + unrecorded 1, estimate true).
+# ucent control: material $0.01 deltas both directions still mark.
+echo usettle > "$T/cr/mode"; : > "$T/cr/hits.log"
+cat > "$T/cr/usettle.json" <<'EOF'
+{"data":[
+ {"starting_at":"2026-10-07T00:00:00Z","ending_at":"2026-10-08T00:00:00Z","results":[{"currency":"USD","amount":"1000.0"}]},
+ {"starting_at":"2026-10-08T00:00:00Z","ending_at":"2026-10-09T00:00:00Z","results":[{"currency":"USD","amount":"1000.1"}]}
+],"has_more":false,"next_page":null}
+EOF
+{ entry a 2026-10-07 2026-10-07T12:00:00Z 10.001; entry b 2026-10-08 2026-10-08T12:00:00Z 10.00; } > "$T/lv-usettle.jsonl"
+u4j=$(lv usettle balance --json SYG_CREDIT_LEDGER="$T/lv-usettle.jsonl")
+echo ucent > "$T/cr/mode"
+cat > "$T/cr/ucent.json" <<'EOF'
+{"data":[
+ {"starting_at":"2026-10-07T00:00:00Z","ending_at":"2026-10-08T00:00:00Z","results":[{"currency":"USD","amount":"1000.0"}]},
+ {"starting_at":"2026-10-08T00:00:00Z","ending_at":"2026-10-09T00:00:00Z","results":[{"currency":"USD","amount":"1001.0"}]}
+],"has_more":false,"next_page":null}
+EOF
+{ entry a 2026-10-07 2026-10-07T12:00:00Z 10.01; entry b 2026-10-08 2026-10-08T12:00:00Z 10.00; } > "$T/lv-ucent.jsonl"
+u4c=$(lv ucent balance --json SYG_CREDIT_LEDGER="$T/lv-ucent.jsonl")
+if jq -e '.estimate==false and .provider_unsettled_days==0 and .provider_unrecorded_days==0' <<< "$u4j" > /dev/null \
+  && near "$(jq .spent_usd <<< "$u4j")" 20.002 \
+  && jq -e '.estimate==true and .provider_unsettled_days==1 and .provider_unrecorded_days==1' <<< "$u4c" > /dev/null \
+  && near "$(jq .spent_usd <<< "$u4c")" 20.02; then
+  ok 'U4: settled_days cent tolerance — sub-cent provider/ledger deltas no longer mark (estimate false, 0/0), material $0.01 deltas still mark (estimate true, 1/1)'
+else bad "U4: settle=$u4j / control=$u4c"; fi
+echo ok > "$T/cr/mode"
+}
+phase_u4
 phase_35() {
 # 19g. No fetch: hook and daily never request; no live grant or no closed day -> unchanged output.
 : > "$T/cr/hits.log"
@@ -1295,10 +1428,10 @@ kcf="$T/cache-kcmd/claude-statusline/api-credit-live.json"
 want_kid=$(printf 'cmd\0%s' "$T/key-ok.sh" | cache_ident)
 if [ "$(jq -c '[.remaining_usd, .source]' <<< "$b1")" = "$(jq -c '[.remaining_usd, .source]' <<< "$ref_env")" ] \
   && [ "$(jq -c '[.remaining_usd, .source]' <<< "$b2")" = "$(jq -c '[.remaining_usd, .source]' <<< "$ref_env")" ] \
-  && [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 1 ] \
+  && [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 2 ] \
   && [ "$(jq -r 'keys[0]' "$kcf" | cut -d' ' -f1)" = "$want_kid" ] \
   && ! grep -q fixture-admin-key "$kcf" && [ -s "$T/cr/argv.log" ] && ! grep -q fixture-admin-key "$T/cr/argv.log"; then
-  ok "SYG_CREDIT_ADMIN_KEY_CMD: matches env-key provider balance, runs once across TTL cache hit (1 call), cache keyed by cmd HMAC"
+  ok "SYG_CREDIT_ADMIN_KEY_CMD: matches env-key provider balance, runs once across TTL cache hit (1 call; 2 hits: cost + the usage 404 fallback), cache keyed by cmd HMAC"
 else bad "SYG_CREDIT_ADMIN_KEY_CMD ok/lazy: b1=$b1 / b2=$b2 / calls=$(nlines "$T/key-calls") / hits=$(hits)"; fi
 ba=$(lv karg balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-arg.sh 'two words'" SYG_CREDIT_KEY_CMD_TIMEOUT=invalid)
 if [ "$(jq -c '[.remaining_usd, .source]' <<< "$ba")" = "$(jq -c '[.remaining_usd, .source]' <<< "$ref_env")" ] \
@@ -1342,8 +1475,8 @@ phase_59() {
 echo ok > "$T/cr/mode"; : > "$T/cr/hits.log"; : > "$T/key-calls"
 b=$(lv kcr balance --json ANTHROPIC_ADMIN_API_KEY=$'bad\rkey' SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh")
 if [ "$(jq -c '[.remaining_usd, .source, .estimate]' <<< "$b")" = "$(jq -c '[.remaining_usd, .source, .estimate]' <<< "$ref_env")" ] \
-  && [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 1 ]; then
-  ok "CR/LF env key + command: the command source wins -> provider balance, command run once"
+  && [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 2 ]; then
+  ok "CR/LF env key + command: the command source wins -> provider balance, command run once (2 hits: cost + the usage 404 fallback)"
 else bad "CR/LF env key + command: $b / calls=$(nlines "$T/key-calls") / hits=$(hits)"; fi
 }
 phase_59
@@ -1359,10 +1492,10 @@ b_held=$(lv klock balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_C
 wait "$khold"
 held_calls=$(nlines "$T/key-calls"); held_hits=$(hits)
 b_free=$(lv klock balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh")
-if [ "$held_calls" = 0 ] && [ "$held_hits" = 0 ] \
+if [ "$held_calls" = 1 ] && [ "$held_hits" = 1 ] \
   && jq -e '.source=="ledger" and .estimate==true and .provider_as_of==null' <<< "$b_held" > /dev/null \
   && jq -e '.source=="provider" and .estimate==true and .provider_unrecorded_days==1' <<< "$b_free" > /dev/null; then
-  ok "cold-fetch lock: lock held -> no key command, no fetch, ledger estimate, nothing cached; released -> provider fetch (est)"
+  ok "cold-fetch lock: cost lock held -> the cost family runs neither the key command nor a fetch (ledger estimate, nothing cached); the usage family is independent (its own lock and cache): 1 key-cmd call, 1 request (404 fallback); released -> cost fetch (est)"
 else bad "cold-fetch lock: held=$b_held calls=$held_calls hits=$held_hits / free=$b_free"; fi
 
 }
@@ -1401,12 +1534,12 @@ sb=$(lv stlock balance "${ck[@]}" SYG_CREDIT_NOW=$L10)
 w=$(lv stlock balance --month --json SYG_CREDIT_NOW=$L10)
 kill "$khold" 2>/dev/null; wait "$khold" 2>/dev/null
 if isfresh "$f" && isstale "$s" && [ "$(jq -c '[.remaining_usd,.spent_usd,.estimate]' <<< "$s")" = "$(jq -c '[.remaining_usd,.spent_usd,.estimate]' <<< "$f")" ] \
-  && [ "$st" = "$ft" ] && [ "$sb" = "$fb" ] && [ "$(hits)" = "$h0" ] && [ "$(nlines "$T/key-calls")" = "$k0" ] \
+  && [ "$st" = "$ft" ] && [ "$sb" = "$fb" ] && [ "$(hits)" = $((h0 + 2)) ] && [ "$(nlines "$T/key-calls")" = $((k0 + 1)) ] \
   && cmp -s "$dir/api-credit-live.json" "$T/stlock.before"; then
-  ok "stale: lock held + expired good record -> source provider, provider_stale, the record's fetched_at, same figures and text as fresh, no fetch, no key command; a fresh result has no stale keys"
+  ok "stale: cost lock held + expired good record -> source provider, provider_stale, the record's fetched_at, same figures and text as fresh, no cost fetch; the usage family is independent: its cmd-source and env-source failure records both expired at L10 and refetch once each (+2 hits, +1 key-cmd call); a fresh result has no stale keys"
 else bad "stale lock held: fresh=$f / held=$s / '$st' vs '$ft' / hits $(hits)/$h0"; fi
 if isstale "$w" && jq -e --arg at "$L0" '.provider_window_start=="2026-10-05" and .month_source=="provider" and .month_stale==true and .month_fetched_at==$at' <<< "$w" > /dev/null \
-  && near "$(jq .month_spend_usd <<< "$w")" 20.20289 && [ "$(hits)" = "$h0" ]; then
+  && near "$(jq .month_spend_usd <<< "$w")" 20.20289 && [ "$(hits)" = $((h0 + 2)) ]; then
   ok "stale: a wider-window stale record is sliced to the window (month 20.20289, 09-30 dropped) and stays marked"
 else bad "stale covering slice: $w"; fi
 
@@ -1414,17 +1547,17 @@ else bad "stale covering slice: $w"; fi
 f=$(lv stfail balance --json)
 echo 401 > "$T/cr/mode"; : > "$T/cr/hits.log"
 s=$(lv stfail balance --json SYG_CREDIT_NOW=$L10)
-if isstale "$s" && [ "$(hits)" = 1 ] && [ "$(jq .remaining_usd <<< "$s")" = "$(jq .remaining_usd <<< "$f")" ]; then
-  ok "stale: a failed fetch after a good one -> that same call serves the stale sum"
+if isstale "$s" && [ "$(hits)" = 2 ] && [ "$(jq .remaining_usd <<< "$s")" = "$(jq .remaining_usd <<< "$f")" ]; then
+  ok "stale: a failed cost fetch after a good one -> that same call serves the stale sum (2 hits: the 401 + the usage 404)"
 else bad "stale same call: hits $(hits) / $s"; fi
 s=$(lv stfail balance --json SYG_CREDIT_NOW=2026-10-09T15:11:00Z)
-if isstale "$s" && [ "$(hits)" = 1 ]; then
+if isstale "$s" && [ "$(hits)" = 2 ]; then
   ok "stale: the next call (cached failure, no request) serves the stale sum"
 else bad "stale cached failure: hits $(hits) / $s"; fi
 s=$(lv stfail balance --json SYG_CREDIT_NOW=2026-10-09T15:20:00Z); h0=$(hits)
 w=$(lv stfail balance --json SYG_CREDIT_NOW=2026-10-09T15:21:00Z)
-if isstale "$s" && isstale "$w" && [ "$h0" = 2 ] && [ "$(hits)" = 2 ]; then
-  ok "stale: a second failure carries the good sum forward (the failing call and the cached one after it)"
+if isstale "$s" && isstale "$w" && [ "$h0" = 4 ] && [ "$(hits)" = 4 ]; then
+  ok "stale: a second failure carries the good sum forward (the failing call and the cached one after it; 4 hits: both families expired at 15:20 refetch once each)"
 else bad "stale second failure: hits $h0/$(hits) / $s / $w"; fi
 echo ok > "$T/cr/mode"
 
@@ -1470,8 +1603,8 @@ st=$(lv stmonth balance --month SYG_CREDIT_NOW=$L10)
 echo ok > "$T/cr/mode"
 if isfresh "$f" && isstale "$s" && jq -e --arg at "$L0" '.month_source=="provider" and .month_stale==true and .month_fetched_at==$at' <<< "$s" > /dev/null \
   && [ "$(jq -c '[.month_spend_usd,.month_estimate]' <<< "$s")" = "$(jq -c '[.month_spend_usd,.month_estimate]' <<< "$f")" ] \
-  && [ "$st" = "$ft" ] && [ "$(hits)" = 1 ]; then
-  ok "stale: balance --month after a failed fetch is marked (month_stale, month_fetched_at), same figures and text as fresh, one request"
+  && [ "$st" = "$ft" ] && [ "$(hits)" = 2 ]; then
+  ok "stale: balance --month after a failed fetch is marked (month_stale, month_fetched_at), same figures and text as fresh, one cost request (+ the usage 404)"
 else bad "stale month: hits $(hits) / fresh=$f / $s / '$st' vs '$ft'"; fi
 unset -f isstale isfresh
 }
@@ -1499,9 +1632,9 @@ phase_61
 phase_62() {
 # 32a. Without --month: no month_* keys and no month-window request.
 b_nom=$(lv m-off balance --json SYG_CREDIT_LEDGER="$T/lv-month.jsonl")
-if [ "$(hits)" = 1 ] && ! grep -q 'starting_at=2026-10-01T00:00:00Z' "$T/cr/hits.log" \
+if [ "$(hits)" = 2 ] && ! grep -q 'cost_report?starting_at=2026-10-01T00:00:00Z' "$T/cr/hits.log" \
   && jq -e '([keys[]|select(startswith("month_"))]|length)==0' <<< "$b_nom" > /dev/null; then
-  ok "balance --json without --month: no month_* keys and no month-window request"
+  ok "balance --json without --month: no month_* keys and no month-window request (2 hits: balance window + the usage 404 fallback)"
 else bad "balance without --month: hits $(hits) / $(cat "$T/cr/hits.log") / $b_nom"; fi
 }
 phase_62
@@ -1515,7 +1648,7 @@ b_m2=$(lv m-on balance --json SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_N
 txt_m=$(lv m-on balance --month SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
 h_m2=$(hits)
 m_req=$(sed -n 1p "$T/cr/hits.log" | cut -f1)
-if [ "$h_m1" = 1 ] && [ "$h_m2" = 1 ] \
+if [ "$h_m1" = 2 ] && [ "$h_m2" = 2 ] \
   && [[ "$m_req" == *'starting_at=2026-10-01T00:00:00Z&ending_at=2026-10-09T00:00:00Z&'* ]] \
   && near "$(jq .spent_usd <<< "$b_m")" 16.20289 && near "$(jq .month_spend_usd <<< "$b_m")" 20.20289 \
   && jq -e '.provider_window_start=="2026-10-05" and .month_start=="2026-10-01" and .month_as_of=="2026-10-08" and .month_source=="provider" and .month_bridge_days==1 and .month_estimate==true' <<< "$b_m" > /dev/null \
@@ -1544,10 +1677,10 @@ echo '{"grants":[{"amount":100,"granted":"2026-09-25","expires":"2026-10-21"}]}'
 { entry p 2026-09-30 2026-09-30T12:00:00Z 9; entry r 2026-10-01 2026-10-01T08:00:00Z 3; } > "$T/lv-first.jsonl"
 : > "$T/cr/hits.log"
 b_1st=$(lv m-1st balance --month --json SYG_CREDIT_LEDGER="$T/lv-first.jsonl" SYG_CREDIT_GRANTS="$T/g-sep.json" SYG_CREDIT_NOW=2026-10-01T12:00:00Z)
-if [ "$(hits)" = 1 ] && ! grep -q 'starting_at=2026-10-01T00:00:00Z' "$T/cr/hits.log" \
+if [ "$(hits)" = 2 ] && ! grep -q 'cost_report?starting_at=2026-10-01T00:00:00Z' "$T/cr/hits.log" \
   && near "$(jq .month_spend_usd <<< "$b_1st")" 3 \
   && jq -e '.month_start=="2026-10-01" and .month_source=="ledger" and .month_as_of==null and .month_bridge_days==0 and .source=="provider"' <<< "$b_1st" > /dev/null; then
-  ok "balance --month on the 1st of the month: no month-window fetch (only balance window fetched), month_spend_usd 3.00 from ledger, month_source ledger"
+  ok "balance --month on the 1st of the month: no month-window fetch (only the balance window and the usage 404 fallback), month_spend_usd 3.00 from ledger, month_source ledger"
 else bad "balance --month 1st: hits $(hits) / $(cat "$T/cr/hits.log") / $b_1st"; fi
 }
 phase_65
@@ -1593,9 +1726,9 @@ mkdir -p "$T/cache-oldfmt/claude-statusline"
 printf 'deadbeef %s 2026-10-05T00:00:00Z 2026-10-09T00:00:00Z\n{"as_of":"2026-10-08","days":{},"fetched_at":"2026-10-09T15:00:00Z","spent":"0"}\n' "$CR" > "$T/cache-oldfmt/claude-statusline/api-credit-live.json"
 : > "$T/cr/hits.log"
 b_oldc=$(lv oldfmt balance --json)
-if [ "$(hits)" = 1 ] && jq -e 'type=="object" and (keys|length)==1' "$T/cache-oldfmt/claude-statusline/api-credit-live.json" > /dev/null \
+if [ "$(hits)" = 2 ] && jq -e 'type=="object" and (keys|length)==1' "$T/cache-oldfmt/claude-statusline/api-credit-live.json" > /dev/null \
   && near "$(jq .spent_usd <<< "$b_oldc")" 16.20289; then
-  ok "cache: old 2-line format treated as a miss and overwritten with JSON object"
+  ok "cache: old 2-line format treated as a miss and overwritten with JSON object (2 hits: cost + the usage 404 fallback)"
 else bad "cache old format: hits $(hits) / $b_oldc / $(cat "$T/cache-oldfmt/claude-statusline/api-credit-live.json")"; fi
 for d in 06 05 04 03 02; do
   echo "{\"grants\":[{\"amount\":100,\"granted\":\"2026-10-$d\",\"expires\":\"2026-10-21\"}]}" > "$T/g-cap-$d.json"
@@ -2239,15 +2372,15 @@ cat > "$T/cr/month43.json" <<'EOF'
 EOF
 echo '{"grants":[{"amount":100,"granted":"2026-09-25","expires":"2026-10-21"}]}' > "$T/g-43a.json"
 
-# 43a. start_bal (2026-09-25) < start_month (2026-10-01): 1 key-cmd call, 1 hit, sliced month.
+# 43a. start_bal < start_month (the covering balance window is sliced for the month): 1 key-cmd call, 2 hits (cost + the usage 404 fallback), sliced month.
 echo month43 > "$T/cr/mode"; : > "$T/cr/hits.log"; : > "$T/key-calls"
 b43a=$(lv c43a balance --month --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_GRANTS="$T/g-43a.json")
 req43a=$(sed -n 1p "$T/cr/hits.log" | cut -f1)
-if [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 1 ] \
+if [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 2 ] \
   && [[ "$req43a" == *'starting_at=2026-09-25T00:00:00Z&ending_at=2026-10-09T00:00:00Z&'* ]] \
   && near "$(jq .spent_usd <<< "$b43a")" 24.20289 && near "$(jq .month_spend_usd <<< "$b43a")" 20.20289 \
   && jq -e '.source=="provider" and .month_source=="provider" and .month_as_of=="2026-10-08" and .provider_window_start=="2026-09-25"' <<< "$b43a" > /dev/null; then
-  ok '43a: cold balance --month (start_bal < start_month) with SYG_CREDIT_ADMIN_KEY_CMD runs key-cmd once (1 call, 1 hit) and slices month_spend_usd from the covering balance window'
+  ok '43a: cold balance --month (start_bal < start_month) with SYG_CREDIT_ADMIN_KEY_CMD runs key-cmd once (1 call, 2 hits: cost + the usage 404 fallback) and slices month_spend_usd from the covering balance window'
 else bad "43a: calls=$(nlines "$T/key-calls") hits=$(hits) req='$req43a' / $b43a"; fi
 
 # 43b. start_month (2026-10-01) < start_bal (2026-10-05): 1 union fetch, provider_window_start kept at 2026-10-05, follow-up balance reuses cache.
@@ -2257,13 +2390,13 @@ c43b1=$(nlines "$T/key-calls"); h43b1=$(hits)
 req43b=$(sed -n 1p "$T/cr/hits.log" | cut -f1)
 b43b2=$(lv c43b balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
 c43b2=$(nlines "$T/key-calls"); h43b2=$(hits)
-if [ "$c43b1" = 1 ] && [ "$h43b1" = 1 ] && [ "$c43b2" = 1 ] && [ "$h43b2" = 1 ] \
+if [ "$c43b1" = 1 ] && [ "$h43b1" = 2 ] && [ "$c43b2" = 1 ] && [ "$h43b2" = 2 ] \
   && [[ "$req43b" == *'starting_at=2026-10-01T00:00:00Z&ending_at=2026-10-09T00:00:00Z&'* ]] \
   && near "$(jq .spent_usd <<< "$b43b1")" 16.20289 && near "$(jq .month_spend_usd <<< "$b43b1")" 20.20289 \
   && jq -e '.source=="provider" and .provider_window_start=="2026-10-05" and .month_source=="provider" and .month_as_of=="2026-10-08"' <<< "$b43b1" > /dev/null \
   && near "$(jq .spent_usd <<< "$b43b2")" 16.20289 \
   && jq -e '.source=="provider" and .provider_window_start=="2026-10-05"' <<< "$b43b2" > /dev/null; then
-  ok '43b: cold balance --month (start_month < start_bal) with SYG_CREDIT_ADMIN_KEY_CMD prefetches union window once (1 call, 1 hit), keeps provider_window_start at balance start, and follow-up balance reuses cache'
+  ok '43b: cold balance --month (start_month < start_bal) with SYG_CREDIT_ADMIN_KEY_CMD prefetches union window once (1 call, 2 hits: cost + the usage 404 fallback), keeps provider_window_start at balance start, and follow-up balance reuses cache'
 else bad "43b: c=$c43b1/$c43b2 h=$h43b1/$h43b2 req='$req43b' / $b43b1 / $b43b2"; fi
 
 # 43c. Cross-process balance then balance --month (start_bal < start_month): 0 extra calls/hits.
@@ -2272,7 +2405,7 @@ b43c1=$(lv c43c balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD
 c43c1=$(nlines "$T/key-calls"); h43c1=$(hits)
 b43c2=$(lv c43c balance --month --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_GRANTS="$T/g-43a.json" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
 c43c2=$(nlines "$T/key-calls"); h43c2=$(hits)
-if [ "$c43c1" = 1 ] && [ "$h43c1" = 1 ] && [ "$c43c2" = 1 ] && [ "$h43c2" = 1 ] \
+if [ "$c43c1" = 1 ] && [ "$h43c1" = 2 ] && [ "$c43c2" = 1 ] && [ "$h43c2" = 2 ] \
   && near "$(jq .spent_usd <<< "$b43c1")" 24.20289 && near "$(jq .month_spend_usd <<< "$b43c2")" 20.20289 \
   && jq -e '.source=="provider" and .month_source=="provider" and .month_as_of=="2026-10-08"' <<< "$b43c2" > /dev/null; then
   ok '43c: balance then balance --month (start_bal < start_month) reuses covering cache with 0 extra key-cmd calls and 0 extra HTTP hits'
@@ -2282,7 +2415,7 @@ else bad "43c: c=$c43c1/$c43c2 h=$h43c1/$h43c2 / $b43c1 / $b43c2"; fi
 echo '{"data":[{"starting_at":"2026-09-28T00:00:00Z","ending_at":"2026-09-29T00:00:00Z","results":[{"currency":"USD","amount":"400"}]}],"has_more":false}' > "$T/cr/lagsep.json"
 echo lagsep > "$T/cr/mode"; : > "$T/cr/hits.log"; : > "$T/key-calls"
 b43d=$(lv c43d balance --month --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_GRANTS="$T/g-43a.json")
-if [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 1 ] \
+if [ "$(nlines "$T/key-calls")" = 1 ] && [ "$(hits)" = 2 ] \
   && jq -e '.source=="provider" and .provider_as_of=="2026-09-28" and .month_source=="ledger" and .month_as_of==null' <<< "$b43d" > /dev/null \
   && near "$(jq .month_spend_usd <<< "$b43d")" 14.5; then
   ok '43d: lagging covering cache with no buckets in month window yields month_source ledger and month_as_of null in 1 key-cmd call'
@@ -2296,7 +2429,7 @@ req43e=$(sed -n 1p "$T/cr/hits.log" | cut -f1)
 b43e2=$(lv c43e balance --month --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
 c43e2=$(nlines "$T/key-calls"); h43e2=$(hits)
 echo ok > "$T/cr/mode"
-if [ "$c43e1" = 1 ] && [ "$h43e1" = 1 ] && [ "$c43e2" = 1 ] && [ "$h43e2" = 1 ] \
+if [ "$c43e1" = 1 ] && [ "$h43e1" = 2 ] && [ "$c43e2" = 1 ] && [ "$h43e2" = 2 ] \
   && [[ "$req43e" == *'starting_at=2026-10-01T00:00:00Z&ending_at=2026-10-09T00:00:00Z&'* ]] \
   && jq -e 'any(keys[]; contains("2026-10-01T00:00:00Z 2026-10-09T00:00:00Z"))' "$T/cache-c43e/claude-statusline/api-credit-live.json" > /dev/null \
   && jq -e '.source=="ledger" and .month_source=="ledger"' <<< "$b43e1" > /dev/null \
@@ -2311,7 +2444,7 @@ c43f1=$(nlines "$T/key-calls"); h43f1=$(hits)
 b43f2=$(lv c43f balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh" SYG_CREDIT_LEDGER="$T/lv-month.jsonl" SYG_CREDIT_NOW=2026-10-09T15:01:00Z)
 c43f2=$(nlines "$T/key-calls"); h43f2=$(hits)
 echo ok > "$T/cr/mode"
-if [ "$c43f1" = 1 ] && [ "$h43f1" = 1 ] && [ "$c43f2" = 1 ] && [ "$h43f2" = 1 ] \
+if [ "$c43f1" = 1 ] && [ "$h43f1" = 2 ] && [ "$c43f2" = 1 ] && [ "$h43f2" = 2 ] \
   && jq -e '.source=="ledger" and .month_source=="ledger"' <<< "$b43f1" > /dev/null \
   && jq -e '.source=="ledger"' <<< "$b43f2" > /dev/null; then
   ok '43f: failed union fetch on balance --month suppresses follow-up bare balance within TTL with 0 extra key-cmd calls or HTTP hits'

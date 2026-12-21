@@ -128,6 +128,7 @@ sweep_writer_litter() {
         \( -name '*.tmp.*' -mmin +60 \) -o \
         \( -name '.api-credit.*.tmp' -mmin +60 \) -o \
         \( -name '.api-credit-live.*.tmp' -mmin +60 \) -o \
+        \( -name '.api-credit-live-usage.*.tmp' -mmin +60 \) -o \
         \( -name '.zai-usage.*.tmp' -mmin +60 \) -o \
         \( -name 'tmp????????' -mmin +60 \) -o \
         \( -name 'usage.json.refreshing' -mmin +60 \) -o \
