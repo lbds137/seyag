@@ -1106,6 +1106,18 @@ out=$(strip <<< "$(apik SYG_STATUSLINE_CREDIT_STALE_MIN=300)")
 grep -qF 'as of' <<< "$out" && bad "credit age under threshold: $out" || ok "credit age: a 2h-old ledger under a 300-minute threshold carries no word"
 out=$(strip <<< "$(apik SYG_STATUSLINE_CREDIT_STALE_MIN=zzz)")
 grep -qF "as of $cr_old_stamp" <<< "$out" && ok "credit age: a non-numeric threshold falls back to 30 minutes" || bad "credit age non-numeric: $out"
+# A zero-padded threshold is decimal (030 = 30, not octal 24; 08 is no arithmetic error).
+cr_err="$h/credit/thr.err"
+touch -d '25 minutes ago' "$h/credit/fixed.jsonl"
+out=$(strip <<< "$(apik SYG_STATUSLINE_CREDIT_STALE_MIN=030 2>"$cr_err")")
+touch -d '35 minutes ago' "$h/credit/fixed.jsonl"
+out2=$(strip <<< "$(apik SYG_STATUSLINE_CREDIT_STALE_MIN=030 2>>"$cr_err")")
+! grep -qF 'as of' <<< "$out" && grep -qF 'as of' <<< "$out2" \
+    && ok "credit: a zero-padded threshold 030 reads as decimal 30" || bad "credit octal 030: [$out] / [$out2]"
+touch -d "@$cr_old" "$h/credit/fixed.jsonl"
+out=$(strip <<< "$(apik SYG_STATUSLINE_CREDIT_STALE_MIN=08 2>"$cr_err")")
+grep -qF "as of $cr_old_stamp" <<< "$out" && ! grep -qF 'value too great' "$cr_err" \
+    && ok "credit: a zero-padded threshold 08 shows the word for a 2h-old ledger with no arithmetic error" || bad "credit octal 08: [$out] $(cat "$cr_err")"
 touch -d '+2 days' "$h/credit/fixed.jsonl"
 out=$(strip <<< "$(apik)")
 grep -qF 'as of' <<< "$out" && bad "credit age future: $out" || ok "credit age: a future ledger mtime renders no word and no error"
@@ -1259,6 +1271,28 @@ out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto)")
 out2=$(strip <<< "$(nr "$f_in")")
 grep -qF 'extra: off' <<< "$out" && ! grep -qF 'extra:' <<< "$out2" \
     && ok "week: the maxed-week extra segment follows the cache figure (stdin 85 alone shows none)" || bad "week extra maxed: [$out] / [$out2]"
+# The cache never replaces a newer stdin figure (the week's percent only rises within a week).
+wk_cache 85
+out=$(strip <<< "$(nr "$(plan_in 50 86 "$(date -d 2026-12-24T18:30:00+00:00 +%s)")" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF 'wk: 86%!' <<< "$out" && ! grep -qF '85%' <<< "$out" \
+    && ok "week: a stale cache behind a newer stdin figure leaves stdin" || bad "week stale cache: $out"
+wk_cache 87
+out=$(strip <<< "$(nr "$(plan_in 50 85 "$(date -d 2026-12-24T18:30:00+00:00 +%s)")" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF 'wk: 87%!' <<< "$out" \
+    && ok "week: a cache ahead of stdin in the same week wins" || bad "week same-week cache ahead: $out"
+wk_cache 2 2026-12-31T18:30:00+00:00
+out=$(strip <<< "$(nr "$(plan_in 50 99 "$(date -d 2026-12-24T18:30:00+00:00 +%s)")" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF 'wk: 2%' <<< "$out" && ! grep -qF '99%' <<< "$out" \
+    && ok "week: a later cache reset (new week) wins over a higher stale stdin figure" || bad "week new week: $out"
+wk_cache 85 ""
+jq -c '.limits[0] |= del(.resets_at)' "$uc" > "$uc.new" && mv "$uc.new" "$uc"
+out=$(strip <<< "$(nr "$(plan_in 50 86 null 'del(.rate_limits.seven_day.resets_at)')" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF 'wk: 86%!' <<< "$out" && ! grep -qF '85%' <<< "$out" \
+    && ok "week: with no reset epoch anywhere a cache behind stdin leaves stdin" || bad "week no resets: $out"
+wk_cache 40
+out=$(strip <<< "$(nr "$(plan_in 50 0 null 'del(.rate_limits.seven_day)')" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF 'wk: 40%' <<< "$out" \
+    && ok "week: an empty stdin week figure takes the cache" || bad "week stdin empty: $out"
 rm -f "$uc"; [ -e "$uc.aside" ] && mv "$uc.aside" "$uc"
 
 # 49. Precedence: settings.json says z.ai, the process env says OpenRouter, no
