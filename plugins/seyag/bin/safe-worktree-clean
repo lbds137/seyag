@@ -439,7 +439,7 @@ RUN_DIR=$(realpath -m -- "$BACKUP_ROOT/$RUN_STAMP")
 # `pruned:` lines and failures reach stderr; a prune failure warns and never changes the exit code.
 prune_old_backups() {
   local keep=${SYG_WORKTREE_BACKUP_KEEP_DAYS-7} out prc line
-  [ -n "$APPLY_HOLD" ] && [ "${SYG_WORKTREE_BACKUP_PRUNE-}" != 0 ] || return 0
+  { [ -n "$APPLY_HOLD" ] || [ "${1-}" = written ]; } && [ "${SYG_WORKTREE_BACKUP_PRUNE-}" != 0 ] || return 0
   [[ $keep =~ ^0+$ ]] && keep=1
   out=$(SYG_WORKTREE_BACKUP_DIR="$BACKUP_ROOT" SYG_WORKTREE_BACKUP_KEEP_DAYS="$keep" \
     "$SELF_DIR/worktree-backup-prune" --apply --exclude "$RUN_DIR" 2>&1); prc=$?
@@ -863,7 +863,11 @@ print(json.dumps({"repos": repos, "sweep_plan": sweep_plan,
     fi
   fi
 
-  if ! $any_3 && ! $any_2 && ! $all_1; then prune_old_backups; fi
+  # The parent's APPLY_HOLD is empty for --apply-eligible (each child resolves its own plan), so key on backups written.
+  if ! $any_3 && ! $any_2 && ! $all_1 && { [ -n "$APPLY_HOLD" ] || $APPLY_ELIGIBLE; }; then
+    shopt -s nullglob; bk_written=("$RUN_DIR"/*/README.txt); shopt -u nullglob
+    [ ${#bk_written[@]} -eq 0 ] || prune_old_backups written
+  fi
   if $any_3; then exit 3
   elif $any_2; then exit 2
   elif $all_1; then exit 1

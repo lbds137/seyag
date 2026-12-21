@@ -1,7 +1,7 @@
 #!/bin/bash
 # Retention checks for bin/worktree-backup-prune (TASK-524): dry run by default, the strictly-greater-than
 # window, the run-directory name and symlink rules, the knob and --exclude handling, the missing-root note,
-# and the safe-worktree-clean --apply-hold integration, single repo and multi-repo sweep (rows 1-11).
+# and the safe-worktree-clean --apply-hold integration, single repo and multi-repo sweep (rows 1-15).
 # Fixture and shared helpers: tests/safe-worktree-clean-fixture.sh (hermetic HOME, EXIT trap, cd into $T).
 # Usage: tests/worktree-backup-prune.probe.sh   (from anywhere)
 
@@ -167,6 +167,63 @@ if [[ $res11 == old-gone:* ]] && [ -d "${res11#old-gone:}" ]; then
   ok "11: the multi-repo sweep --apply-hold prunes the old run dir and keeps the run it wrote"
 else
   bad "11: sweep integration ($res11)"
+fi
+
+# 12-15 the other triggers and the automatic call's guards. elig_case: $1 backup root, $2 mode (hold|eligible),
+# $3 extra env assignment or empty, then repo names (one = single repo, two = multi-repo sweep). It plants a
+# 10-day-old and a 12-hour-old run dir, runs the tool, and sets OLD_RUN, RECENT_RUN, ELIG_OUT, ELIG_RC. Not run
+# in a subshell: mk_repo builds the shared template in the parent shell.
+elig_case() {
+  local bk=$1 mode=$2 pe=$3 r plan old recent args=()
+  shift 3
+  OLD_RUN="" RECENT_RUN="" ELIG_OUT="setup" ELIG_RC=99
+  for r in "$@"; do
+    mk_repo "$r" && [ -d "$T/$r" ] || return 0
+    add_tree "$r" held && [ -d "$T/$r/.claude/worktrees/held" ] || return 0
+    echo extra > "$T/$r/.claude/worktrees/held/extra.txt"
+    args+=(--repo "$T/$r")
+  done
+  old=$(stamp '10 days ago'); recent=$(stamp '12 hours ago')
+  mkrun "$bk/$old"; mkrun "$bk/$recent"; OLD_RUN="$bk/$old"; RECENT_RUN="$bk/$recent"
+  if [ "$mode" = eligible ]; then
+    ELIG_OUT=$(env SYG_WORKTREE_ELIGIBLE_REASONS=untracked-new $pe SYG_WORKTREE_BACKUP_DIR="$bk" "$TOOL" "${args[@]}" --apply-eligible 2>&1); ELIG_RC=$?
+  else
+    plan=$(SYG_WORKTREE_BACKUP_DIR="$bk" "$TOOL" "${args[@]}" | sed -n -e 's/^sweep plan: \([0-9a-f]\{12\}\)$/\1/p' -e 's/^hold plan: \([0-9a-f]\{12\}\)$/\1/p' | head -n1)
+    [ -n "$plan" ] || { ELIG_OUT="setup-plan"; return 0; }
+    ELIG_OUT=$(env $pe SYG_WORKTREE_BACKUP_DIR="$bk" "$TOOL" "${args[@]}" --apply-hold "$plan" 2>&1); ELIG_RC=$?
+  fi
+}
+
+# 12 single-repo --apply-eligible triggers the prune: the 10-day-old run dir goes, the 12-hour-old one stays.
+BK12=$(newroot b12); elig_case "$BK12" eligible "" bkel12
+if [ "$ELIG_RC" -eq 0 ] && [ ! -e "$OLD_RUN" ] && [ -d "$RECENT_RUN" ] && grep -qxF "pruned: $OLD_RUN" <<<"$ELIG_OUT"; then
+  ok "12: single-repo --apply-eligible prunes the old run dir and keeps the recent one"
+else
+  bad "12: --apply-eligible single repo (rc=$ELIG_RC, old='$OLD_RUN', out='$ELIG_OUT')"
+fi
+
+# 13 a multi-repo --apply-eligible sweep prunes from the parent (the parent holds no plan id of its own).
+BK13=$(newroot b13); elig_case "$BK13" eligible "" bkel13a bkel13b
+if [ "$ELIG_RC" -eq 0 ] && [ ! -e "$OLD_RUN" ] && [ -d "$RECENT_RUN" ]; then
+  ok "13: a multi-repo --apply-eligible sweep prunes the old run dir"
+else
+  bad "13: --apply-eligible sweep (rc=$ELIG_RC, old='$OLD_RUN', out='$ELIG_OUT')"
+fi
+
+# 14 SYG_WORKTREE_BACKUP_KEEP_DAYS=0 is raised to 1 on the automatic call: the 12-hour-old run dir survives.
+BK14=$(newroot b14); elig_case "$BK14" hold "SYG_WORKTREE_BACKUP_KEEP_DAYS=0" bkkd14
+if [ "$ELIG_RC" -eq 0 ] && [ ! -e "$OLD_RUN" ] && [ -d "$RECENT_RUN" ]; then
+  ok "14: KEEP_DAYS=0 on the automatic call keeps the 12-hour-old run dir and prunes the 10-day-old one"
+else
+  bad "14: KEEP_DAYS=0 raise (rc=$ELIG_RC, old='$OLD_RUN', out='$ELIG_OUT')"
+fi
+
+# 15 a prune that fails (an invalid knob value exits 2) only warns: safe-worktree-clean still exits 0 and the old dir stays.
+BK15=$(newroot b15); elig_case "$BK15" hold "SYG_WORKTREE_BACKUP_KEEP_DAYS=abc" bkfl15
+if [ "$ELIG_RC" -eq 0 ] && [ -d "$OLD_RUN" ] && grep -qF "warning: backup prune failed (exit 2)" <<<"$ELIG_OUT"; then
+  ok "15: a failing automatic prune warns on stderr and leaves safe-worktree-clean's exit at 0"
+else
+  bad "15: prune-failure warning (rc=$ELIG_RC, out='$ELIG_OUT')"
 fi
 
 exit $fail
