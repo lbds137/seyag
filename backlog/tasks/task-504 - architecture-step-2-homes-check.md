@@ -1,7 +1,7 @@
 ---
 id: TASK-504
 title: 'architecture practice step 2: homes-check, one file per repo listing jobs with one home'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-20T16:45:00Z'
 labels:
@@ -30,5 +30,5 @@ Seed this repo's rows from the design (size and twin rows; check each pattern an
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-2026-12-20: part 1 shipped as #815 (0.3.356: `homes-check`, its probe, `.github/homes.toml`, the CI job). Part 2 shipped as #816 (0.3.357): `dispatch-spec-ledger-gate` requires an `Existing home?` ledger row behind `SYG_DISPATCH_EXISTING_HOME`, default off because most existing specs predate the row; default-on is Deck's call. Part 3 (review-workflow base-homes staging and padding wording, folded with the TASK-988 review-guard rollout) is still open, so the task stays In Progress.
+2026-12-20: part 1 shipped as #815 (0.3.356: `homes-check`, its probe, `.github/homes.toml`, the CI job). Part 2 shipped as #816 (0.3.357): `dispatch-spec-ledger-gate` requires an `Existing home?` ledger row behind `SYG_DISPATCH_EXISTING_HOME`, default off because most existing specs predate the row; default-on is Deck's call. Part 3 shipped 2026-12-21 as #818 (merge 14761bc9, workflow plus one probe, no version bump): the review workflow stages the base branch's `.github/homes.toml` (regular files only) as `.review-context/homes.toml`, the prompts read that copy, "unit of reach" wording, twin wording trimmed, a deleted or loosened homes row is a loosened limit; folded with the TASK-988 review-guard rollout for this repo. Not folded, still carried in docs/local/next-pr-lows.md under #815: the `homes-check` script lows (deleted homes file passing quietly, self-match, ceiling validation, rev-mode size, probe rows, README note). Done as scoped; the carried lows ride the next homes-check touch.
 <!-- SECTION:NOTES:END -->
