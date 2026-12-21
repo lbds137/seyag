@@ -3,9 +3,10 @@ id: TASK-509
 title: >-
   fleet priority tier definitions for backlog-md: a proposal for the owner to
   rule on
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-21T01:15:00Z'
+updated_date: '2026-12-21T04:57:04Z'
 labels:
   - design
   - needs-owner
@@ -23,3 +24,9 @@ Deliverable: a short proposal doc (not code) containing: each tier's definition 
 
 Measure before recommending: count open tasks per priority in each fleet repo (one command per repo) and state the numbers in the proposal.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Ruled by the owner in the ask tool 12-20 evening: Urgent tier, the most inflated repo first, cap 5, plus a one-time ordinal re-rank of its highs. Follow-ups filed (skill/lint accept Urgent; per-repo audit pass).
+<!-- SECTION:NOTES:END -->
