@@ -229,7 +229,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 
 | Name | Default | What it does | Found in | Config |
 | --- | --- | --- | --- | --- |
-| `ANTHROPIC_ADMIN_API_KEY` | unset | Organization Admin API key enabling provider cost_report balance queries in api-credit and statusline (takes precedence over SYG_CREDIT_ADMIN_KEY_CMD). | `bin/api-credit`, `bin/statusline`, `lib/config_env.py` | env only |
+| `ANTHROPIC_ADMIN_API_KEY` | unset | Organization Admin API key enabling provider balance queries in api-credit and statusline (cost_report for closed days, the hourly usage report for today; takes precedence over SYG_CREDIT_ADMIN_KEY_CMD). | `bin/api-credit`, `bin/statusline`, `lib/config_env.py` | env only |
 | `SYG_CREDIT_ADMIN_KEY_CMD` | unset | Command run on a cache miss (when ANTHROPIC_ADMIN_API_KEY is unset, empty or contains a newline) to print the organization Admin API key on stdout. | `bin/api-credit`, `bin/statusline` | user only |
 | `SYG_CREDIT_ANCHOR` | `<SYG_CREDIT_LEDGER>.anchor.json` | Path to the JSON file storing api-credit calibrate balance anchors. | `bin/api-credit`, `bin/statusline` | user only |
 | `SYG_CREDIT_GRANTS` | unset | Path to the JSON file listing prepaid credit grants, expiries, timezones, and kinds for api-credit and statusline. | `bin/api-credit`, `bin/statusline` | user only |

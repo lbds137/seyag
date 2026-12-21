@@ -2,6 +2,17 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.359 - 2026-12-21
+
+### Features
+- **api-credit:** `balance`, `statusline` and `balance --month` take today's (current UTC day) spend from the Admin hourly usage report (`GET /v1/organizations/usage_report/messages`, `bucket_width=1h`, `group_by[]=model`) when an Admin key source is set and a live grant exists; the report returns tokens, priced locally per model through the sibling price-table (the hook's `rates_for`/`request_cost` machinery), while closed UTC days stay on `cost_report`. New `--json` fields `today_spend_usd`/`today_source` and the `today_unpriced_models` list; the basis line names today's source. Any fetch failure falls open to today's ledger figure, cached with the same TTL discipline in a second cache file (`api-credit-live-usage.json`) so the two fetch families cannot evict each other; unpriced models record their tokens, add no cost and are listed. No new knob: the fail-open fallback is the escape hatch and the flip-back is reverting the PR; the statusline litter sweep covers the new cache file (TASK-518, #819)
+
+### Bug Fixes
+- **api-credit:** `settled_days` takes a cent-level tolerance (the `pre_anchor_material` rounds-to-a-cent rule): a day counts as unsettled, or provider-billed-unrecorded, only when the ledger-vs-provider difference rounds to at least one cent, so ordinary rounding noise stops marking nearly every provider balance as est/unsettled — folded low from task-459 L162.1 (TASK-518, #819)
+
+### Tests
+- **api-credit:** probe phases u1–u4 pin the usage-report family through the loopback mock — today-from-usage with closed days on cost_report, fetch-failure fallback (HTTP error, bad shape, repeated next_page) with its cache TTL, unpriced models, and the settled_days cent tolerance; the month-window phases' hit counts and no-month-fetch check account for the usage fetch, and the phase_62/65 grep now names the `cost_report?` endpoint (the bare `starting_at=` form collided with the usage request's own window on the first of the month) (TASK-518, #819)
+
 ## 0.3.358 - 2026-12-20
 
 ### Improvements
