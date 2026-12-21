@@ -135,10 +135,14 @@ jobs:
               gh api --paginate "repos/$REPO/$path?per_page=100" --jq ".[] | $keep"
             done
           } > .review-context/discussion.md
-          gh pr diff "$PR" --repo "$REPO" > .review-context/diff.patch || {
+          # gh refuses a diff that carries terminal escape bytes (a colour-golden fixture does)
+          # unless told to allow them; the bytes are then made visible so the reviewer reads them as text.
+          gh pr diff "$PR" --repo "$REPO" --allow-escape-sequences > .review-context/diff.raw || {
             echo "::error::The diff could not be fetched (an API error, or the PR is over GitHub's diff size limit). Re-run the job; if it is too large, review and merge it by hand."
             exit 1
           }
+          sed 's/\x1b/<ESC>/g' .review-context/diff.raw > .review-context/diff.patch
+          rm -f .review-context/diff.raw
           # Recent history of the changed files, from the API because the checkout holds one commit.
           {
             gh api "repos/$REPO/pulls/$PR/files?per_page=30" --jq '.[].filename' |
