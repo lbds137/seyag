@@ -1,0 +1,38 @@
+# Homes file: the rules `homes-check` judges every PR against (plugins/seyag/bin/homes-check --help).
+# Seeded 2026-12-20 from `homes-check --report` (TASK-504). A row changes only in a PR that
+# says why; a lower number is always fine.
+schema = 1
+
+# Source files stay under 1500 lines. These six were already over when the rule landed; each
+# may grow to its ceiling (today's line count rounded up to the next hundred) and no further.
+# Shrinking a file below its limit makes the check say to delete its entry.
+[[size]]
+scope = ["plugins/seyag/bin/**", "plugins/seyag/hooks/**", "README.md", "!**/*.probe.sh"]
+limit = 1500
+over = [
+  { path = "plugins/seyag/bin/api-credit", ceiling = 2400, why = "over the limit at seeding (2304 lines); split before it grows" },
+  { path = "plugins/seyag/bin/claude-role", ceiling = 2100, why = "over the limit at seeding (2020 lines); split before it grows" },
+  { path = "plugins/seyag/bin/safe-worktree-clean", ceiling = 3100, why = "over the limit at seeding (3017 lines); split before it grows" },
+  { path = "plugins/seyag/bin/session-log", ceiling = 2400, why = "over the limit at seeding (2359 lines); split before it grows" },
+  { path = "plugins/seyag/hooks/lib/checks/pr-merge-review-check.py", ceiling = 2300, why = "over the limit at seeding (2295 lines); split before it grows" },
+  { path = "plugins/seyag/hooks/lib/shell_quotes.py", ceiling = 3400, why = "over the limit at seeding (3361 lines); split before it grows" },
+]
+
+# The transcript-tail byte count has no single home yet (spelled 4000000 or 4_000_000 in
+# twelve places), so it is a count, not a home: a thirteenth fails, and consolidating lowers the
+# max. A copy spelled any other way (4 * 10**6) is invisible to this row; that is the limit of
+# a pattern check.
+[[count]]
+job = "log-tail-size"
+pattern = "4_?000_?000"
+scope = ["plugins/seyag/**", "!**/*.probe.sh"]
+max = 12
+decided = "seeded 2026-12-20 from homes-check --report; probe files are out of scope"
+
+# Same for the session-log directory spelling.
+[[count]]
+job = "session-log-path"
+pattern = "\\.claude/projects/"
+scope = ["plugins/seyag/**", "!**/*.probe.sh"]
+max = 11
+decided = "seeded 2026-12-20 from homes-check --report; probe files are out of scope"
