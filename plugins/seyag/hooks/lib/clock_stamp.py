@@ -229,19 +229,20 @@ def occurrences(masked, mid=False):
 
     kind is 'placeholder' (any position) or 'leading' (real digits, line-leading). A mid-line
     real stamp is left out, unless mid is true: then it is kind 'mid' (the near-future-today
-    rule judges it), and an approximation marker after the date is dropped first.
+    rule judges it); a stamp reachable only by dropping an approximation marker after its date
+    is always kind 'mid' (or 'placeholder'), never 'leading'.
     """
     out = []
     for idx, line in enumerate(masked):
         if not line.strip():
             continue
-        if mid:
-            line = APPROX_RE.sub(r"\1 ", line)
         markup_end = MARKUP_RE.match(line).end()
+        seen = set()
         for m in STAMP_RE.finditer(line):
             st = parse_stamp(m)
             if st is None:
                 continue
+            seen.add(st.text)
             if st.placeholder:
                 kind = "placeholder"
             elif _is_leading(line, markup_end, m.start()):
@@ -251,6 +252,15 @@ def occurrences(masked, mid=False):
             else:
                 continue
             out.append(Occ(idx, kind, st.text, st))
+        if mid and APPROX_RE.search(line):
+            # A stamp that only exists once its approximation marker is dropped is never
+            # line-leading (it was not a stamp as written): placeholder-checked, and
+            # near-future-today judged as a mid-line stamp, never future-checked at any distance.
+            for m in STAMP_RE.finditer(APPROX_RE.sub(r"\1 ", line)):
+                st = parse_stamp(m)
+                if st is None or st.text in seen:
+                    continue
+                out.append(Occ(idx, "placeholder" if st.placeholder else "mid", st.text, st))
     return out
 
 

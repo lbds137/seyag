@@ -104,6 +104,15 @@ jq_edit() { # FILE OLD NEW
     '{tool_name: "Edit", cwd: $c, tool_input: {file_path: $f, old_string: $o, new_string: $n, replace_all: false}}'
 }
 
+jq_write() { # FILE CONTENT
+  jq -cn --arg f "$1" --arg n "$2" --arg c "$TMP" \
+    '{tool_name: "Write", cwd: $c, tool_input: {file_path: $f, content: $n}}'
+}
+jq_multi() { # FILE OLD1 NEW1 OLD2 NEW2
+  jq -cn --arg f "$1" --arg o1 "$2" --arg n1 "$3" --arg o2 "$4" --arg n2 "$5" --arg c "$TMP" \
+    '{tool_name: "MultiEdit", cwd: $c, tool_input: {file_path: $f, edits: [{old_string: $o1, new_string: $n1}, {old_string: $o2, new_string: $n2}]}}'
+}
+
 # --- Fixtures ---------------------------------------------------------------
 mkdir -p "$TMP/home" "$TMP/cfg" "$TMP/notes" "$TMP/other"
 CMDS="$TMP/cfg/commands.txt"
@@ -207,6 +216,26 @@ pass_case "grace: a stamp 60 s ahead passes" \
 block_has "an invalid NEAR_SECS falls back to the default" "future: today" \
   "$T_1035" "$CMDS" "$(jq_bash 'tasker edit 5 --notes "11-20 10:55"')" "SYG_CLOCK_STAMP_NEAR_SECS=soon"
 
+# --- 4b. Command splitting (shell_quotes.py) ---------------------------------
+CMDS_UNANCH="$TMP/cfg/commands-unanchored.txt"
+printf '%s\n' '\btasker\b' > "$CMDS_UNANCH"
+pass_case "a # comment with an apostrophe does not make the whole text judged" \
+  "$T_1035" "$CMDS" "$(jq_bash $'# it\'s a note\necho "11-20 10:40"')"
+block_has "a |& pipe: the second command matches" "future: today" \
+  "$T_1035" "$CMDS" "$(jq_bash 'echo hi |& tasker edit 5 --notes "11-20 10:40"')"
+block_has "a background &: the next command matches" "future: today" \
+  "$T_1035" "$CMDS" "$(jq_bash 'sleep 1 & tasker edit 5 --notes "11-20 10:40"')"
+block_has "an unanchored regex selects a command inside a command substitution" "future: today" \
+  "$T_1035" "$CMDS_UNANCH" "$(jq_bash 'x=$(tasker edit 5 --notes "11-20 10:40")')"
+block_has "an unanchored regex selects a command inside backticks" "future: today" \
+  "$T_1035" "$CMDS_UNANCH" "$(jq_bash 'echo "11-20 10:40" `tasker edit 5`')"
+block_has "an arithmetic \$((1<<2)) is not a heredoc: the next command matches" "future: today" \
+  "$T_1035" "$CMDS" "$(jq_bash 'echo $((1<<2)); tasker edit 5 --notes "11-20 10:40"')"
+block_has "a heredoc opener followed by ; : the second command matches" "future: today" \
+  "$T_1035" "$CMDS" "$(jq_bash $'cat <<EOF; tasker edit 5 --notes "11-20 10:40"\nbody\nEOF')"
+pass_case "an unanchored regex does not select a call from an unrelated heredoc body" \
+  "$T_1035" "$CMDS_UNANCH" "$(jq_bash $'cat <<EOF\nrun tasker edit here\n11-20 10:40 later\nEOF')"
+
 # --- 5. Edit branch knob ----------------------------------------------------
 MIDLINE=$'- old line\n- note: see 11-20 10:40 later'
 edit_pass "Edit: NEAR_SECS unset leaves a mid-line stamp unjudged (unchanged)" \
@@ -219,6 +248,31 @@ edit_pass "Edit: NEAR_SECS of 60 or less is off" \
   "$T_1035" "$(jq_edit "$EDIT_FILE" '- old line' "$MIDLINE")" "$EDIT_PATHS_ENV" "SYG_CLOCK_STAMP_NEAR_SECS=60"
 edit_block "Edit: NEAR_SECS set, a line-leading future stamp still blocks as before" "future: 300 s ahead of now" \
   "$T_1035" "$(jq_edit "$EDIT_FILE" '- old line' $'- old line\n11-20 10:40 later')" "$EDIT_PATHS_ENV" "SYG_CLOCK_STAMP_NEAR_SECS=10800"
+edit_pass "Edit: NEAR_SECS set, a line-leading approximated stamp stays unjudged by the any-distance rule" \
+  "$T_1035" "$(jq_edit "$EDIT_FILE" '- old line' $'- old line\n- 11-20 ~18:00 x')" "$EDIT_PATHS_ENV" "SYG_CLOCK_STAMP_NEAR_SECS=10800"
+edit_block "Edit: NEAR_SECS set, a line-leading approximated stamp is near-future-today judged" "future: today, 300 s ahead of now" \
+  "$T_1035" "$(jq_edit "$EDIT_FILE" '- old line' $'- old line\n- 11-20 ~10:40 x')" "$EDIT_PATHS_ENV" "SYG_CLOCK_STAMP_NEAR_SECS=10800"
+edit_pass "Edit: NEAR_SECS unset, a line-leading approximated stamp is not a stamp (unchanged)" \
+  "$T_1035" "$(jq_edit "$EDIT_FILE" '- old line' $'- old line\n- 11-20 ~10:40 x')" "$EDIT_PATHS_ENV"
+edit_block "Write: NEAR_SECS set judges a mid-line stamp" "future: today, 300 s ahead of now" \
+  "$T_1035" "$(jq_write "$EDIT_FILE" $'# Log\n\n- old line\n- note: see 11-20 10:40 later')" "$EDIT_PATHS_ENV" "SYG_CLOCK_STAMP_NEAR_SECS=10800"
+edit_pass "Write: NEAR_SECS=300 and a stamp 20 min ahead passes" \
+  "$T_1035" "$(jq_write "$EDIT_FILE" $'# Log\n\n- old line\n- note: see 11-20 10:55 later')" "$EDIT_PATHS_ENV" "SYG_CLOCK_STAMP_NEAR_SECS=300"
+edit_pass "Write: NEAR_SECS unset leaves a mid-line stamp unjudged" \
+  "$T_1035" "$(jq_write "$EDIT_FILE" $'# Log\n\n- old line\n- note: see 11-20 10:40 later')" "$EDIT_PATHS_ENV"
+edit_block "MultiEdit: NEAR_SECS set judges a mid-line stamp" "future: today, 300 s ahead of now" \
+  "$T_1035" "$(jq_multi "$EDIT_FILE" '- old line' $'- old line\n- note: see 11-20 10:40 later' '# Log' '# Log')" "$EDIT_PATHS_ENV" "SYG_CLOCK_STAMP_NEAR_SECS=10800"
+edit_pass "MultiEdit: NEAR_SECS=300 and a stamp 20 min ahead passes" \
+  "$T_1035" "$(jq_multi "$EDIT_FILE" '- old line' $'- old line\n- note: see 11-20 10:55 later' '# Log' '# Log')" "$EDIT_PATHS_ENV" "SYG_CLOCK_STAMP_NEAR_SECS=300"
+edit_pass "MultiEdit: NEAR_SECS unset leaves a mid-line stamp unjudged" \
+  "$T_1035" "$(jq_multi "$EDIT_FILE" '- old line' $'- old line\n- note: see 11-20 10:40 later' '# Log' '# Log')" "$EDIT_PATHS_ENV"
+# A stamp moved between mid-line and line-leading in one Edit changes kind, so it counts as added.
+MOVE_FILE="$TMP/notes/move.md"
+printf '%s\n' '# Log' '- note: see 11-20 10:40 later' '- 11-20 10:41 first' > "$MOVE_FILE"
+edit_block "Edit: NEAR_SECS set, a stamp moved from mid-line to line-leading is judged by the leading rule" "future: 300 s ahead of now" \
+  "$T_1035" "$(jq_edit "$MOVE_FILE" '- note: see 11-20 10:40 later' '- 11-20 10:40 later')" "$EDIT_PATHS_ENV" "SYG_CLOCK_STAMP_NEAR_SECS=10800"
+edit_block "Edit: NEAR_SECS set, a stamp moved from line-leading to mid-line is judged by near-future-today" "future: today, 360 s ahead of now" \
+  "$T_1035" "$(jq_edit "$MOVE_FILE" '- 11-20 10:41 first' '- a note 11-20 10:41')" "$EDIT_PATHS_ENV" "SYG_CLOCK_STAMP_NEAR_SECS=10800"
 # The library run directly without --edit-near (claude-role's invocation) never reads the knob.
 OUT=$(printf '%s' "$(jq_edit "$EDIT_FILE" '- old line' "$MIDLINE")" | env -i PATH="$PATH" HOME="$TMP/home" TZ=UTC \
   SYG_CLOCK_STAMP_NOW="$T_1035" SYG_CLOCK_STAMP_PATHS_FILE="$TMP/cfg/paths.txt" SYG_CLOCK_STAMP_NEAR_SECS=10800 \

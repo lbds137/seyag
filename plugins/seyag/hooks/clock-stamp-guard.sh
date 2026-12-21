@@ -87,7 +87,9 @@
 # above 60, an added MID-LINE stamp dated today (local) whose time is more than 60
 # and at most that many seconds ahead of now is blocked too ("future: today, N s
 # ahead of now"); other days and same-day times further ahead pass, and an
-# approximation marker after the date (`11-20 ~10:40`) still makes a stamp. Unset,
+# approximation marker after the date (`11-20 ~10:40`) still makes a stamp, judged as a
+# mid-line one even at the start of a line (near-future-today only, never the any-distance
+# future rule). Unset,
 # empty, non-integer or 60 or less = off, and nothing above changes. Only this hook
 # reads the knob; claude-role runs the same checker without it. The Bash twin is
 # clock-stamp-bash-guard.sh.

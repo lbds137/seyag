@@ -98,7 +98,7 @@ SYG_CI_WAIT_PRIME_REVIEW	user	pr	1	On CI_COMPLETE (no SYG_CI_AUTOMERGE_JOB) pr-c
 SYG_CLASSIFIER_LEDGER	user	session	unset	JSONL file path opting in classifier-ledger to record PostToolUseFailure events.	path
 SYG_CLOCK_STAMP_COMMANDS_FILE	user	guards	${XDG_CONFIG_HOME:-$HOME/.config}/seyag/clock-stamp-commands	Config file arming clock-stamp-bash-guard: one Python regex per line (a call is judged when a simple command matches), plus an optional redirect-paths line (writes to listed paths). Missing or empty = off.	path
 SYG_CLOCK_STAMP_HINT	user	guards	unset	Optional line appended to clock-stamp-guard block messages (for example naming a project stamping tool).	-
-SYG_CLOCK_STAMP_NEAR_SECS	user	guards	prose:10800 for clock-stamp-bash-guard; unset (off) for clock-stamp-guard	Near-future-today window in seconds (integer above 60): a stamp dated today, over 60 s and at most this far ahead, is blocked. Bash hook: every stamp (default 10800). Edit hook: mid-line stamps, only when set.	-
+SYG_CLOCK_STAMP_NEAR_SECS	user	guards	prose:10800 for clock-stamp-bash-guard; unset (off) for clock-stamp-guard	Near-future-today window in seconds (integer above 60): a stamp dated today, over 60 s and at most this far ahead, is blocked. Bash hook: every stamp (default 10800). Edit hook: mid-line stamps, only when set.	host
 SYG_CLOCK_STAMP_NOW	internal	guards	unset	Test clock (integer epoch seconds) overriding current time in clock-stamp-guard.	-
 SYG_CLOCK_STAMP_PATHS_FILE	user	guards	${XDG_CONFIG_HOME:-$HOME/.config}/seyag/clock-stamp-paths	Config file of path globs and section: lines arming clock-stamp-guard.	path
 SYG_COMPONENTS_TSV	internal	session	<hooks_dir>/components.tsv	Internal variable holding the resolved path to hooks/components.tsv in lib/components.sh.	-
