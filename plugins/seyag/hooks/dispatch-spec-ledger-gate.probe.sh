@@ -550,5 +550,29 @@ run 2 "case 21f: toggle on, spec file without the Existing home? row blocks" \
   "$FIXTURE" "-" "$HEADLINE_NO_HOME" "-" "-" "1"
 assert_err_contains "case 21f: block names the resolved spec path" "$FIXTURE/.claude/dispatch/no-home-row.md"
 
+# --- Case 22: the home-row check counts only rows inside the ledger section (nested rows included), is on only for toggle exactly 1, and is case-insensitive ---
+# shellcheck disable=SC2016
+LEDGER_HOME_OUTSIDE=$'## Premise ledger\n- first premise cited via `git status`\n- second premise cited via plugins/seyag/hooks/run.sh:1\n\n## Next section\n- Existing home? `git grep -n foo` → none'
+# shellcheck disable=SC2016
+LEDGER_HOME_NESTED=$'## Premise ledger\n- first premise cited via `git status`\n  - Existing home? `git grep -n foo` → none'
+# shellcheck disable=SC2016
+LEDGER_HOME_UPPER=$'## Premise ledger\n- first premise cited via `git status`\n- EXISTING HOME? `git grep -n foo` → none'
+
+run 2 "case 22a: toggle on, home row only after the next ## heading blocks" \
+  "$(agent_payload "$LEDGER_HOME_OUTSIDE" "worktree")" \
+  "$FIXTURE" "-" "$HEADLINE_NO_HOME" "1" "-" "1"
+
+run 0 "case 22b: toggle on, nested sub-bullet home row passes" \
+  "$(agent_payload "$LEDGER_HOME_NESTED" "worktree")" "$FIXTURE" "-" "" "1" "-" "1"
+
+run 0 "case 22c: explicit toggle 0, ledger without the row passes" \
+  "$(agent_payload "$LEDGER_NO_HOME" "worktree")" "$FIXTURE" "-" "" "1" "-" "0"
+
+run 0 "case 22d: toggle true (not 1), ledger without the row passes" \
+  "$(agent_payload "$LEDGER_NO_HOME" "worktree")" "$FIXTURE" "-" "" "1" "-" "true"
+
+run 0 "case 22e: toggle on, upper-case EXISTING HOME? row passes" \
+  "$(agent_payload "$LEDGER_HOME_UPPER" "worktree")" "$FIXTURE" "-" "" "1" "-" "1"
+
 echo "failures: $FAILURES"
 exit "$FAILURES"
