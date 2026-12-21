@@ -1,7 +1,7 @@
 ---
 id: TASK-504
 title: 'architecture practice step 2: homes-check, one file per repo listing jobs with one home'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-20T16:45:00Z'
 labels:
