@@ -60,7 +60,7 @@ is "R1b: settings hook every tool, block on failure, and set the memory variable
     | .type == "command" and .onFailure == "block"
       and (.command | contains("/usr/local/lib/claude-review/review-guard.py")))' "$tmp/settings.json" 2>&1)"
 if [ -n "$(args_of 2)" ] && [ "$(args_of 1)" = "$(args_of 2)" ] && [ -z "$(args_of 3)" ] &&
-  grep -qF -- '--tools "Bash,Read,Write,Grep,Glob" --allowed-tools "Bash(post-review),Edit(.review-context/review.md)"' <<<"$(args_of 1)"; then
+  grep -qF -- '--tools "Bash,Read,Write,Grep,Glob" --allowed-tools "Bash(post-review),Edit(/.review-context/review.md)"' <<<"$(args_of 1)"; then
   ok "R1c: both lanes pass the same closed tool list"
 else
   bad "R1c: both lanes pass the same closed tool list"
@@ -105,6 +105,9 @@ check_case "R2g: .claude as a link is refused" 1 'mkdir other && ln -s other .cl
 check_case "R2h: a settings link is refused even when its target text is plain JSON" 1 'mkdir .claude && ln -s "{}" .claude/settings.json'
 check_case "R2i: rules files of the base branch are listed" 0 'mkdir -p .claude/rules/sub && echo r >.claude/rules/sub/a.md && echo n >.claude/rules/b.txt'
 is "R2j: the list names the markdown files only" ".claude/rules/sub/a.md" "$(cat "$tmp/work$n/.review-context/rules.txt")"
+is "R2l: no homes file is staged when the base has none" absent "$([ -e "$tmp/work$n/.review-context/homes.toml" ] && echo present || echo absent)"
+check_case "R2m: the base branch's homes file is staged for the reviewer" 0 'mkdir .github && echo "# base copy" >.github/homes.toml'
+is "R2n: the staged homes file is the base copy" "# base copy" "$(cat "$tmp/work$n/.review-context/homes.toml" 2>&1)"
 real_git=$(command -v git)
 mkdir -p "$tmp/nolist"
 printf '#!/bin/sh\n[ "$1 $2" != "ls-tree -z" ] || exit 1\nexec "%s" "$@"\n' "$real_git" >"$tmp/nolist/git"
