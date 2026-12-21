@@ -10,6 +10,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Chores
 - **ci:** the PR-review workflow follows the guard template and stages the base branch's homes file (TASK-504 part 3, TASK-988). (#818)
+- **ci:** bump `anthropics/claude-code-action` from 1.0.296 to 1.0.298. (#821)
 
 ## 0.3.358 - 2026-12-20
 

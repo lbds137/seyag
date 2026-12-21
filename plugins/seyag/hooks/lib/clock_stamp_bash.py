@@ -86,10 +86,10 @@ def redirect_hit(commands, cwd, globs, home):
 
 
 def judged(command, cwd, regexes, redirect, globs, home):
-    # A comment-only line may hold a lone quote (`# it's`); strip_quoted reads it as an unterminated
-    # quote, so the balance check sees the text without those lines (simple_commands skips them too).
-    code = "\n".join(ln for ln in command.split("\n") if not ln.lstrip().startswith("#"))
-    if sq.strip_quoted(code) is None:
+    # The balance check must not see data: a heredoc body (`I don't know`) and a comment (`# it's`,
+    # whole-line or trailing) can hold a lone quote that strip_quoted reads as an unterminated one.
+    # strip_heredoc_bodies removes the bodies; masked_view blanks the comments (and quoted text).
+    if sq.strip_quoted(sq.masked_view(sq.strip_heredoc_bodies(command))) is None:
         return True        # ambiguous split (an unterminated quote): judge the whole text, the file is opt-in
     commands = sq.simple_commands(command)
     for argv in commands:
