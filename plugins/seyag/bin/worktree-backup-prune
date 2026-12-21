@@ -1,0 +1,154 @@
+#!/bin/bash
+# worktree-backup-prune - prune old safe-worktree-clean --apply-hold backup run directories (TASK-524)
+#
+# Usage:
+#   worktree-backup-prune [--apply] [--exclude DIR]...
+#   worktree-backup-prune --help
+#
+# The backup root is SYG_WORKTREE_BACKUP_DIR, else ${XDG_STATE_HOME:-$HOME/.local/state}/seyag/worktree-backups
+# (the same expression safe-worktree-clean uses). A run directory is a DIRECT child of that root whose name
+# matches %Y-%m-%dT%H%M%S (local time, the stamp safe-worktree-clean writes). Its age is now minus the time
+# parsed from the name, not its mtime. Anything else in the root (other names, files, symlinks) is never
+# touched or listed, and a run directory that is itself a symlink is skipped.
+#
+# SYG_WORKTREE_BACKUP_KEEP_DAYS (default 7) is the window: a run directory is a candidate only when its age
+# is strictly greater than KEEP_DAYS days (86400 s each). Anything newer, or exactly at the window, is kept.
+# A value that is not a non-negative integer exits 2 and removes nothing.
+#
+# Dry run by default: prints `would prune: <dir> (<age>d old, <size>)` per candidate and removes nothing.
+# --apply removes each candidate whole (rm -rf, after re-checking that it is still a direct, non-symlink
+# child of the resolved root whose name matches the pattern) and prints `pruned: <dir>`. A failed removal is
+# reported on stderr, exit 3, and the loop continues. --exclude DIR (repeatable) protects a run directory.
+#
+# Hook point: a timer or any caller runs `worktree-backup-prune --apply`. safe-worktree-clean also calls it
+# once at the end of a successful --apply-hold run, excluding the run directory it just wrote, unless
+# SYG_WORKTREE_BACKUP_PRUNE=0; a failure there warns on stderr and never changes safe-worktree-clean's exit.
+#
+# Exit: 0 ok (a missing backup root prints `no backup dir: <root>` and exits 0); 2 usage or knob error;
+# 3 a removal failed.
+
+set -u
+
+usage() { sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; }
+
+# Optional config files fill in the knobs the way they do for the hooks (environment wins).
+SELF=$(readlink -f "${BASH_SOURCE[0]}")
+SELF_DIR=${SELF%/*}; [ -n "$SELF_DIR" ] || SELF_DIR=/
+_syg_plugin_dir=${SELF_DIR%/*}; [ -n "$_syg_plugin_dir" ] || _syg_plugin_dir=/
+if [ -r "$SELF_DIR/../hooks/lib/config-env.sh" ] \
+    && source "$SELF_DIR/../hooks/lib/config-env.sh" 2>/dev/null \
+    && declare -F syg_config_env >/dev/null; then
+    syg_config_env "$_syg_plugin_dir"
+fi
+
+apply=false
+excludes=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --apply) apply=true ;;
+    --exclude)
+      if [ $# -lt 2 ] || [ -z "$2" ]; then
+        echo "worktree-backup-prune: --exclude needs a directory" >&2
+        echo "usage: worktree-backup-prune [--apply] [--exclude DIR]..." >&2
+        exit 2
+      fi
+      excludes+=("$(realpath -m -- "$2")")
+      shift ;;
+    -h | --help) usage; exit 0 ;;
+    *)
+      echo "worktree-backup-prune: unknown argument: $1" >&2
+      echo "usage: worktree-backup-prune [--apply] [--exclude DIR]...   (full help: worktree-backup-prune --help)" >&2
+      exit 2 ;;
+  esac
+  shift
+done
+
+keep_raw=${SYG_WORKTREE_BACKUP_KEEP_DAYS-7}
+if ! [[ $keep_raw =~ ^[0-9]+$ ]]; then
+  echo "worktree-backup-prune: SYG_WORKTREE_BACKUP_KEEP_DAYS must be a non-negative integer, got '$keep_raw'" >&2
+  exit 2
+fi
+# Clamp absurdly long values: no run directory is that old, and the seconds arithmetic stays in range.
+if [ "${#keep_raw}" -gt 12 ]; then keep=1000000000000; else keep=$((10#$keep_raw)); fi
+window=$((keep * 86400))
+
+root=$(realpath -m -- "${SYG_WORKTREE_BACKUP_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/seyag/worktree-backups}")
+if [ ! -d "$root" ]; then
+  echo "no backup dir: $root"
+  exit 0
+fi
+
+is_run_name() { # $1 name -> 0 when it matches the run-directory stamp shape (C locale)
+  local LC_ALL=C
+  [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}$ ]]
+}
+
+now=$(date +%s)
+cand_dirs=()
+cand_days=()
+kept=0
+shopt -s nullglob
+for dir in "$root"/*; do
+  name=${dir##*/}
+  is_run_name "$name" || continue
+  [ -L "$dir" ] && continue
+  [ -d "$dir" ] || continue
+  iso="${name:0:10} ${name:11:2}:${name:13:2}:${name:15:2}"
+  if ! ts=$(date -d "$iso" +%s 2>/dev/null) || [ -z "$ts" ] \
+    || [ "$(date -d "@$ts" +%Y-%m-%dT%H%M%S)" != "$name" ]; then
+    echo "skipped (name does not parse as a date): $dir"
+    continue
+  fi
+  age=$((now - ts))
+  if [ "$age" -le "$window" ]; then
+    kept=$((kept + 1))
+    continue
+  fi
+  resolved=$(realpath -m -- "$dir")
+  excluded=false
+  for ex in "${excludes[@]}"; do
+    [ "$ex" = "$resolved" ] && excluded=true
+  done
+  if $excluded; then
+    echo "skipped (excluded): $dir"
+    continue
+  fi
+  cand_dirs+=("$dir")
+  cand_days+=("$((age / 86400))")
+done
+shopt -u nullglob
+
+for k in "${!cand_dirs[@]}"; do
+  dir=${cand_dirs[$k]}
+  if ! $apply; then
+    size=$(du -sh -- "$dir" 2>/dev/null | cut -f1)
+    echo "would prune: $dir (${cand_days[$k]}d old, ${size:-unknown size})"
+  fi
+done
+echo "kept: $kept run(s) within $keep days"
+
+failed=0
+pruned=0
+if $apply; then
+  for k in "${!cand_dirs[@]}"; do
+    dir=${cand_dirs[$k]}
+    name=${dir##*/}
+    if ! is_run_name "$name" || [ -L "$dir" ] || [ ! -d "$dir" ] \
+      || [ "$(realpath -m -- "${dir%/*}")" != "$root" ]; then
+      echo "worktree-backup-prune: refusing to remove $dir (no longer a run directory directly under $root)" >&2
+      failed=$((failed + 1))
+      continue
+    fi
+    if rm -rf -- "$dir"; then
+      echo "pruned: $dir"
+      pruned=$((pruned + 1))
+    else
+      echo "worktree-backup-prune: failed to remove $dir" >&2
+      failed=$((failed + 1))
+    fi
+  done
+  echo "pruned count: $pruned run(s)"
+fi
+
+[ "$failed" -eq 0 ] || exit 3
+exit 0
