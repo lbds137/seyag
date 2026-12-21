@@ -1,0 +1,593 @@
+#!/usr/bin/env -S python3 -I -B
+"""homes-check: check a git tree against a repo's homes file (default .github/homes.toml).
+
+Usage:
+  homes-check [--repo DIR] [--rev REV] [--homes FILE | --homes-ref REV[:PATH]]
+              [--report] [--json-only]
+
+Options:
+  --repo DIR          the git repo to check (default: the current directory's toplevel)
+  --rev REV           scan that commit instead of the working tree's tracked files; the
+                      working tree is not read, so a past commit replays without a checkout
+  --homes FILE        read the homes file from a plain file instead of the scanned tree
+  --homes-ref REV[:PATH]
+                      read the homes file as of another commit (PATH default
+                      .github/homes.toml), so the base branch's rows can judge a head tree
+                      (--homes and --homes-ref are mutually exclusive: exit 2)
+  --report            print every finding but exit 0 for findings (config errors still
+                      exit 2); for periodic reports and for seeding a homes file
+  --json-only         print only the final JSON line (the last stdout line either way)
+  -h, --help          this text
+
+Homes file (TOML; `schema = 1` is required; any other top-level key is an error):
+  home rows  job, home, pattern, scope?, allowed? ([{path, why}], why non-empty), decided?
+             FAIL for each hit of `pattern` outside the `home` file and the allowed paths.
+             `home` and every allowed path must exist in the scanned tree.
+  count rows job, pattern, scope?, max, decided, unit? ("lines" default: matching lines;
+             "files": files with at least one match). FAIL when count > max; NOTICE
+             `lower max to N` when count < max.
+  size rows  scope?, limit, over? ([{path, ceiling, why}], why non-empty). Lines are the
+             \\n-terminated lines plus one when the file ends without a newline. FAIL for a
+             file over `limit` with no `over` entry, or a listed file over its ceiling;
+             REPORT for a listed file between limit and ceiling; NOTICE `remove the over
+             entry` for a listed file now at or under limit. Binary files (NUL byte) in
+             scope are skipped.
+  [map]      as_of, text (at most 30 lines), paths? (each must exist).
+  twin rows  job, copies (>= 2 paths), exactly one of test or unpinned (unpinned needs
+             since). Keys and path existence are checked now; the twin check itself is
+             deferred. Unknown keys in any row are an error, so a typo cannot pass silently.
+
+Patterns and scope:
+  Patterns use `git grep -E -I -n --no-color` (POSIX ERE as git implements it; binary files
+  skipped), passed as one `-e` argument, never through a shell. A pattern git rejects is a
+  homes-file error (exit 2), not a pass; no match is a normal zero.
+  scope = [glob, ...] is a list of git `:(glob)` pathspecs; a leading `!` excludes. Empty
+  or absent scope means the whole tree. `**` crosses directories; `*` does not cross `/`.
+
+Output: one finding per line, `homes-check: FAIL|NOTICE|REPORT <job> <facts>` (at most 20
+  per row, then `... N more`); the LAST stdout line is one JSON object with the totals.
+Exit codes: 0 clean (notices allowed), 1 at least one blocking finding, 2 usage or
+  homes-file error (bad TOML, wrong schema, unknown table or key, missing key, bad regex).
+Toggle: SYG_HOMES_CHECK=0 prints `homes-check: disabled (SYG_HOMES_CHECK=0)` and exits 0
+  before reading anything; any other value or unset: on.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+if sys.version_info < (3, 11):
+    print("homes-check: needs python >= 3.11", file=sys.stderr)
+    sys.exit(2)
+
+import tomllib
+
+DEFAULT_HOMES = ".github/homes.toml"
+LINE_CAP = 20
+MAP_MAX_LINES = 30
+SCHEMA = 1
+
+HOME_KEYS = {"job", "home", "pattern", "scope", "allowed", "decided"}
+COUNT_KEYS = {"job", "pattern", "scope", "max", "decided", "unit"}
+SIZE_KEYS = {"scope", "limit", "over"}
+MAP_KEYS = {"as_of", "text", "paths"}
+TWIN_KEYS = {"job", "copies", "test", "unpinned", "since"}
+
+
+class UsageError(Exception):
+    pass
+
+
+def git(repo, *args, env=None, input_bytes=None):
+    full_env = dict(os.environ)
+    full_env["GIT_OPTIONAL_LOCKS"] = "0"
+    if env:
+        full_env.update(env)
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True,
+                          env=full_env, input=input_bytes)
+
+
+def parse_args(argv):
+    opts = {"repo": None, "rev": None, "homes": None, "homes_ref": None,
+            "report": False, "json_only": False}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-h", "--help"):
+            print(__doc__.rstrip())
+            sys.exit(0)
+        if a in ("--report", "--json-only"):
+            opts[a[2:].replace("-", "_")] = True
+        elif a in ("--repo", "--rev", "--homes", "--homes-ref"):
+            i += 1
+            if i >= len(argv):
+                raise UsageError(f"{a} needs a value")
+            opts[a[2:].replace("-", "_")] = argv[i]
+        elif a.startswith("--") and "=" in a and a.split("=", 1)[0] in (
+                "--repo", "--rev", "--homes", "--homes-ref"):
+            k, v = a.split("=", 1)
+            opts[k[2:].replace("-", "_")] = v
+        else:
+            raise UsageError(f"unknown argument: {a}")
+        i += 1
+    if opts["homes"] is not None and opts["homes_ref"] is not None:
+        raise UsageError("--homes and --homes-ref are mutually exclusive")
+    return opts
+
+
+def load_homes(repo, rev_sha, opts):
+    """Return (toml_text or None, where)."""
+    if opts["homes"] is not None:
+        where = opts["homes"]
+        try:
+            with open(where, "rb") as fh:
+                return fh.read().decode("utf-8", "replace"), where
+        except OSError:
+            return None, where
+    if opts["homes_ref"] is not None:
+        ref, _, path = opts["homes_ref"].partition(":")
+        path = path or DEFAULT_HOMES
+        where = f"{ref}:{path}"
+        r = git(repo, "show", f"{ref}:{path}")
+        if r.returncode != 0:
+            return None, where
+        return r.stdout.decode("utf-8", "replace"), where
+    if rev_sha:
+        where = f"{opts['rev']}:{DEFAULT_HOMES}"
+        r = git(repo, "show", f"{rev_sha}:{DEFAULT_HOMES}")
+        if r.returncode != 0:
+            return None, where
+        return r.stdout.decode("utf-8", "replace"), where
+    where = os.path.join(repo, DEFAULT_HOMES)
+    try:
+        with open(where, "rb") as fh:
+            return fh.read().decode("utf-8", "replace"), where
+    except OSError:
+        return None, where
+
+
+# ---- homes file validation -------------------------------------------------
+
+def check_keys(row, allowed, required, label, errs):
+    for k in row:
+        if k not in allowed:
+            errs.append(f"{label}: unknown key '{k}'")
+    for k in required:
+        if k not in row:
+            errs.append(f"{label}: missing required key '{k}'")
+
+
+def is_str(v, nonempty=True):
+    return isinstance(v, str) and (v != "" or not nonempty)
+
+
+def is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def check_scope(row, label, errs):
+    sc = row.get("scope", [])
+    if not isinstance(sc, list) or not all(is_str(s) for s in sc):
+        errs.append(f"{label}: scope must be a list of non-empty strings")
+        return []
+    return sc
+
+
+def check_path_entries(row, key, fields, label, errs):
+    out = []
+    v = row.get(key, [])
+    if not isinstance(v, list):
+        errs.append(f"{label}: {key} must be a list of tables")
+        return out
+    for n, e in enumerate(v, 1):
+        el = f"{label} {key}[{n}]"
+        if not isinstance(e, dict):
+            errs.append(f"{el}: must be a table")
+            continue
+        check_keys(e, fields, fields, el, errs)
+        if "path" in e and not is_str(e["path"]):
+            errs.append(f"{el}: path must be a non-empty string")
+        if "why" in e and not (is_str(e["why"]) and e["why"].strip()):
+            errs.append(f"{el}: why must be a non-empty string")
+        if "ceiling" in e and not is_int(e["ceiling"]):
+            errs.append(f"{el}: ceiling must be an integer")
+        out.append(e)
+    return out
+
+
+def validate(doc):
+    errs = []
+    if doc.get("schema") != SCHEMA or is_bool(doc.get("schema")):
+        errs.append(f"schema must be {SCHEMA} (got {doc.get('schema')!r})")
+    known = {"schema", "map", "home", "count", "size", "twin"}
+    for k in doc:
+        if k not in known:
+            errs.append(f"unknown table or key '{k}'")
+    rows = {"home": [], "count": [], "size": [], "twin": [], "map": None}
+    for kind in ("home", "count", "size", "twin"):
+        v = doc.get(kind, [])
+        if not isinstance(v, list) or not all(isinstance(r, dict) for r in v):
+            errs.append(f"[[{kind}]] must be an array of tables")
+            continue
+        rows[kind] = v
+    m = doc.get("map")
+    if m is not None:
+        if isinstance(m, dict):
+            rows["map"] = m
+        else:
+            errs.append("[map] must be a table")
+    for n, r in enumerate(rows["home"], 1):
+        lb = f"home[{n}] {r.get('job', '?')}"
+        check_keys(r, HOME_KEYS, ("job", "home", "pattern"), lb, errs)
+        for k in ("job", "home", "pattern"):
+            if k in r and not is_str(r[k]):
+                errs.append(f"{lb}: {k} must be a non-empty string")
+        if "decided" in r and not isinstance(r["decided"], str):
+            errs.append(f"{lb}: decided must be a string")
+        check_scope(r, lb, errs)
+        check_path_entries(r, "allowed", {"path", "why"}, lb, errs)
+    for n, r in enumerate(rows["count"], 1):
+        lb = f"count[{n}] {r.get('job', '?')}"
+        check_keys(r, COUNT_KEYS, ("job", "pattern", "max", "decided"), lb, errs)
+        for k in ("job", "pattern"):
+            if k in r and not is_str(r[k]):
+                errs.append(f"{lb}: {k} must be a non-empty string")
+        if "decided" in r and not is_str(r["decided"]):
+            errs.append(f"{lb}: decided must be a non-empty string")
+        if "max" in r and (not is_int(r["max"]) or r["max"] < 0):
+            errs.append(f"{lb}: max must be a non-negative integer")
+        if r.get("unit", "lines") not in ("lines", "files"):
+            errs.append(f"{lb}: unit must be \"lines\" or \"files\"")
+        check_scope(r, lb, errs)
+    for n, r in enumerate(rows["size"], 1):
+        lb = f"size[{n}]"
+        check_keys(r, SIZE_KEYS, ("limit",), lb, errs)
+        if "limit" in r and (not is_int(r["limit"]) or r["limit"] < 0):
+            errs.append(f"{lb}: limit must be a non-negative integer")
+        check_scope(r, lb, errs)
+        check_path_entries(r, "over", {"path", "ceiling", "why"}, lb, errs)
+    if rows["map"] is not None:
+        mp = rows["map"]
+        check_keys(mp, MAP_KEYS, ("as_of", "text"), "map", errs)
+        for k in ("as_of", "text"):
+            if k in mp and not isinstance(mp[k], str):
+                errs.append(f"map: {k} must be a string")
+        p = mp.get("paths", [])
+        if not isinstance(p, list) or not all(is_str(x) for x in p):
+            errs.append("map: paths must be a list of non-empty strings")
+    for n, r in enumerate(rows["twin"], 1):
+        lb = f"twin[{n}] {r.get('job', '?')}"
+        check_keys(r, TWIN_KEYS, ("job", "copies"), lb, errs)
+        c = r.get("copies")
+        if not isinstance(c, list) or len(c) < 2 or not all(is_str(x) for x in c):
+            errs.append(f"{lb}: copies must be a list of at least 2 paths")
+        has_test, has_unp = "test" in r, "unpinned" in r
+        if has_test == has_unp:
+            errs.append(f"{lb}: needs exactly one of test or unpinned")
+        if has_test and not is_str(r["test"]):
+            errs.append(f"{lb}: test must be a non-empty path")
+        if has_unp and not is_str(r["unpinned"]):
+            errs.append(f"{lb}: unpinned must be a non-empty string")
+        if has_unp and not is_str(r.get("since")):
+            errs.append(f"{lb}: unpinned needs since")
+        if "since" in r and not has_unp:
+            errs.append(f"{lb}: since is only valid with unpinned")
+    return rows, errs
+
+
+def is_bool(v):
+    return isinstance(v, bool)
+
+
+# ---- the scanned tree ------------------------------------------------------
+
+class Tree:
+    """A tracked-file view of the working tree or of one commit (never checked out)."""
+
+    def __init__(self, repo, rev_sha):
+        self.repo = repo
+        self.rev = rev_sha
+        self._tmp = None
+        self.env = None
+        if rev_sha:
+            self._tmp = tempfile.TemporaryDirectory(prefix="homes-check.")
+            idx = os.path.join(self._tmp.name, "index")
+            self.env = {"GIT_INDEX_FILE": idx}
+            r = git(repo, "read-tree", rev_sha, env=self.env)
+            if r.returncode != 0:
+                raise UsageError(f"cannot read tree {rev_sha}: {r.stderr.decode().strip()}")
+        self._all = None
+
+    def close(self):
+        if self._tmp:
+            self._tmp.cleanup()
+
+    def pathspecs(self, scope):
+        inc = [f":(glob){g}" for g in scope if not g.startswith("!")]
+        exc = [f":(exclude,glob){g[1:]}" for g in scope if g.startswith("!")]
+        return (inc or ["."]) + exc
+
+    def _ls(self, pathspecs):
+        r = git(self.repo, "ls-files", "-s", "-z", "--", *pathspecs, env=self.env)
+        if r.returncode != 0:
+            raise UsageError("git ls-files failed: " + r.stderr.decode(errors="replace").strip())
+        out = {}
+        for rec in r.stdout.split(b"\0"):
+            if not rec:
+                continue
+            meta, _, path = rec.partition(b"\t")
+            mode, sha = meta.split()[0:2]
+            out[path.decode("utf-8", "surrogateescape")] = (mode.decode(), sha.decode())
+        return out
+
+    def all_paths(self):
+        if self._all is None:
+            self._all = self._ls(["."])
+        return self._all
+
+    def exists(self, path):
+        ent = self.all_paths().get(path)
+        if ent is None or ent[0] in ("120000", "160000"):
+            return False
+        if self.rev:
+            return True
+        return os.path.isfile(os.path.join(self.repo, path))
+
+    def scope_files(self, scope):
+        ent = self._ls(self.pathspecs(scope))
+        return [p for p, (mode, _) in sorted(ent.items())
+                if mode not in ("120000", "160000") and self.exists(p)]
+
+    def read(self, path):
+        if self.rev:
+            sha = self.all_paths()[path][1]
+            r = git(self.repo, "cat-file", "blob", sha)
+            return r.stdout if r.returncode == 0 else None
+        try:
+            with open(os.path.join(self.repo, path), "rb") as fh:
+                return fh.read()
+        except OSError:
+            return None
+
+    def size(self, path):
+        if self.rev:
+            sha = self.all_paths()[path][1]
+            r = git(self.repo, "cat-file", "-s", sha)
+            return int(r.stdout.strip() or 0)
+        try:
+            return os.stat(os.path.join(self.repo, path)).st_size
+        except OSError:
+            return 0
+
+    def grep(self, pattern, scope, label):
+        """Return a list of (path, line) hits; raises UsageError on a rejected pattern."""
+        args = ["grep", "-E", "-I", "-n", "-z", "--no-color", "-e", pattern]
+        if self.rev:
+            args.append(self.rev)
+        args += ["--", *self.pathspecs(scope)]
+        r = git(self.repo, *args)
+        if r.returncode == 1:
+            return []
+        if r.returncode != 0:
+            msg = r.stderr.decode(errors="replace").strip().replace("\n", " ")
+            raise UsageError(f"{label}: git grep rejected the pattern (exit {r.returncode}): {msg}")
+        hits = []
+        prefix = (self.rev + ":").encode() if self.rev else b""
+        for rec in r.stdout.split(b"\n"):
+            if not rec:
+                continue
+            parts = rec.split(b"\0", 2)
+            if len(parts) < 3:
+                continue
+            p = parts[0]
+            if prefix and p.startswith(prefix):
+                p = p[len(prefix):]
+            try:
+                ln = int(parts[1])
+            except ValueError:
+                continue
+            hits.append((p.decode("utf-8", "surrogateescape"), ln))
+        return hits
+
+
+def count_lines(data):
+    n = data.count(b"\n")
+    if data and not data.endswith(b"\n"):
+        n += 1
+    return n
+
+
+# ---- findings ---------------------------------------------------------------
+
+class Findings:
+    def __init__(self):
+        self.lines = []
+        self.fail = 0
+        self.notice = 0
+
+    def add(self, level, job, text, row_key=None):
+        self.lines.append((level, job, text, row_key or job))
+        if level == "FAIL":
+            self.fail += 1
+        elif level == "NOTICE":
+            self.notice += 1
+
+    def emit(self):
+        per_row = {}
+        extra = {}
+        for level, job, text, key in self.lines:
+            n = per_row.get(key, 0)
+            per_row[key] = n + 1
+            if n < LINE_CAP:
+                print(f"homes-check: {level} {job} {text}")
+            else:
+                extra[key] = extra.get(key, 0) + 1
+        for key, n in extra.items():
+            print(f"homes-check: ... {n} more for {key}")
+
+
+def run_checks(tree, rows, fnd, errs):
+    homes_json, counts_json, sizes_json = [], [], []
+
+    def need_path(job, path, what):
+        if not tree.exists(path):
+            fnd.add("FAIL", job, f"path missing: {path} ({what})", job + ":paths")
+            return False
+        return True
+
+    for r in rows["home"]:
+        job = r["job"]
+        need_path(job, r["home"], "home")
+        allowed = set()
+        for a in r.get("allowed", []):
+            need_path(job, a["path"], "allowed")
+            allowed.add(a["path"])
+        try:
+            hits = tree.grep(r["pattern"], r.get("scope", []), f"home {job}")
+        except UsageError as e:
+            errs.append(str(e))
+            continue
+        outside = [(p, ln) for p, ln in hits if p != r["home"] and p not in allowed]
+        for p, ln in outside:
+            fnd.add("FAIL", job, f"{p}:{ln} outside home {r['home']}")
+        homes_json.append({"job": job, "hits": len(hits), "outside": len(outside)})
+
+    for r in rows["count"]:
+        job, mx = r["job"], r["max"]
+        try:
+            hits = tree.grep(r["pattern"], r.get("scope", []), f"count {job}")
+        except UsageError as e:
+            errs.append(str(e))
+            continue
+        n = len({p for p, _ in hits}) if r.get("unit", "lines") == "files" else len(hits)
+        if n > mx:
+            fnd.add("FAIL", job, f"count {n} > max {mx} ({r.get('unit', 'lines')})")
+        elif n < mx:
+            fnd.add("NOTICE", job, f"lower max to {n} (count {n}, max {mx})")
+        counts_json.append({"job": job, "count": n, "max": mx})
+
+    for idx, r in enumerate(rows["size"], 1):
+        job = f"size[{idx}]"
+        limit = r["limit"]
+        over = {o["path"]: o for o in r.get("over", [])}
+        for p in over:
+            need_path(job, p, "over")
+        seen = set()
+        candidates = []
+        for p in tree.scope_files(r.get("scope", [])):
+            if p in over or tree.size(p) > limit:
+                candidates.append(p)
+        for p in over:
+            if p not in candidates and tree.exists(p):
+                candidates.append(p)
+        for p in sorted(candidates):
+            if p in seen:
+                continue
+            seen.add(p)
+            data = tree.read(p)
+            if data is None or (p not in over and b"\0" in data):
+                continue
+            n = count_lines(data)
+            o = over.get(p)
+            if o is None:
+                if n > limit:
+                    fnd.add("FAIL", job, f"{p} has {n} lines > limit {limit}")
+                    sizes_json.append({"path": p, "lines": n, "limit": limit, "ceiling": None})
+                continue
+            ceil = o["ceiling"]
+            sizes_json.append({"path": p, "lines": n, "limit": limit, "ceiling": ceil})
+            if n > ceil:
+                fnd.add("FAIL", job, f"{p} has {n} lines > ceiling {ceil}")
+            elif n > limit:
+                fnd.add("REPORT", job, f"{p} has {n} lines (limit {limit}, ceiling {ceil})")
+            else:
+                fnd.add("NOTICE", job, f"remove the over entry for {p} ({n} lines <= limit {limit})")
+
+    mp = rows["map"]
+    if mp is not None:
+        if len(mp.get("text", "").splitlines()) > MAP_MAX_LINES:
+            fnd.add("FAIL", "map", f"map too long (> {MAP_MAX_LINES} lines)")
+        for p in mp.get("paths", []):
+            need_path("map", p, "map paths")
+
+    for r in rows["twin"]:
+        job = r["job"]
+        for p in r["copies"]:
+            need_path(job, p, "twin copy")
+        if "test" in r:
+            need_path(job, r["test"], "twin test")
+
+    homes_json.sort(key=lambda x: x["job"])
+    counts_json.sort(key=lambda x: x["job"])
+    sizes_json.sort(key=lambda x: x["path"])
+    return homes_json, counts_json, sizes_json
+
+
+def main(argv):
+    if os.environ.get("SYG_HOMES_CHECK") == "0":
+        print("homes-check: disabled (SYG_HOMES_CHECK=0)")
+        return 0
+    try:
+        opts = parse_args(argv)
+    except UsageError as e:
+        print(f"homes-check: usage error: {e}", file=sys.stderr)
+        return 2
+    start = opts["repo"] or "."
+    top = git(start, "rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        print(f"homes-check: not a git repo: {start}", file=sys.stderr)
+        return 2
+    repo = top.stdout.decode().strip()
+    rev_sha = None
+    if opts["rev"]:
+        r = git(repo, "rev-parse", "--verify", "-q", opts["rev"] + "^{commit}")
+        if r.returncode != 0:
+            print(f"homes-check: unknown revision: {opts['rev']}", file=sys.stderr)
+            return 2
+        rev_sha = r.stdout.decode().strip()
+
+    text, where = load_homes(repo, rev_sha, opts)
+    if text is None:
+        print(f"homes-check: no homes file ({where}); nothing to check")
+        return 0
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        print(f"homes-check: homes file error: bad TOML in {where}: {e}", file=sys.stderr)
+        return 2
+    rows, errs = validate(doc)
+    if errs:
+        for e in errs:
+            print(f"homes-check: homes file error: {e}", file=sys.stderr)
+        return 2
+
+    try:
+        tree = Tree(repo, rev_sha)
+    except UsageError as e:
+        print(f"homes-check: {e}", file=sys.stderr)
+        return 2
+    fnd = Findings()
+    try:
+        homes_json, counts_json, sizes_json = run_checks(tree, rows, fnd, errs)
+    except UsageError as e:
+        errs.append(str(e))
+    finally:
+        tree.close()
+    if errs:
+        for e in errs:
+            print(f"homes-check: homes file error: {e}", file=sys.stderr)
+        return 2
+
+    if not opts["json_only"]:
+        fnd.emit()
+    print(json.dumps({"schema": SCHEMA, "rev": rev_sha, "fail": fnd.fail,
+                      "notice": fnd.notice, "homes": homes_json, "counts": counts_json,
+                      "sizes": sizes_json}, sort_keys=True, separators=(",", ":")))
+    if fnd.fail and not opts["report"]:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

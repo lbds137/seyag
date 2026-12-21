@@ -145,24 +145,46 @@ jobs:
             plugins/seyag/bin/parity-matrix-lint
           fi
 
+  homes-check:
+    # One home per job, counts that only fall, files under their size limit
+    # (.github/homes.toml, plugins/seyag/bin/homes-check --help). Judges the
+    # checked-out tree (a PR's merge ref) by that tree's own homes file; a PR that
+    # edits the homes file is read by the reviewer like any other change. Set the
+    # repository variable SYG_HOMES_CHECK to 0 to skip the job (the aggregate below
+    # accepts a skip).
+    if: vars.SYG_HOMES_CHECK != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the tree against the homes file
+        run: plugins/seyag/bin/homes-check
+
   probes:
-    needs: [shellcheck, probe-shard, release-notes, parity-drift]
+    needs: [shellcheck, probe-shard, release-notes, parity-drift, homes-check]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require shellcheck, every probe shard, release notes and parity drift
+      - name: Require shellcheck, every probe shard, release notes, parity drift and homes
         env:
           SC: ${{ needs.shellcheck.result }}
           PS: ${{ needs.probe-shard.result }}
           RN: ${{ needs.release-notes.result }}
           PD: ${{ needs.parity-drift.result }}
+          HC: ${{ needs.homes-check.result }}
         run: |
           echo "shellcheck: $SC"
           echo "probe-shard: $PS"
           echo "release-notes: $RN"
           echo "parity-drift: $PD"
+          echo "homes-check: $HC"
           if [ "$SC" != "success" ] || [ "$PS" != "success" ] || [ "$RN" != "success" ] || [ "$PD" != "success" ]; then
+            exit 1
+          fi
+          if [ "$HC" != "success" ] && [ "$HC" != "skipped" ]; then
             exit 1
           fi
 
