@@ -141,7 +141,9 @@ jobs:
             echo "::error::The diff could not be fetched (an API error, or the PR is over GitHub's diff size limit). Re-run the job; if it is too large, review and merge it by hand."
             exit 1
           }
-          sed 's/\x1b/<ESC>/g' .review-context/diff.raw > .review-context/diff.patch
+          # Through a temp name, so a failing sed never leaves a truncated diff.patch to be reviewed.
+          sed 's/\x1b/<ESC>/g' .review-context/diff.raw > .review-context/diff.tmp
+          mv .review-context/diff.tmp .review-context/diff.patch
           rm -f .review-context/diff.raw
           # Recent history of the changed files, from the API because the checkout holds one commit.
           {
