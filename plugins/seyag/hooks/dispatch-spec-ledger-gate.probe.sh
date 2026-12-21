@@ -1,7 +1,7 @@
 #!/bin/bash
 # Fixture check for dispatch-spec-ledger-gate.sh — run after ANY edit to the hook.
 #
-# Builds a throwaway CLAUDE_PROJECT_DIR fixture and exercises all three checks:
+# Builds a throwaway CLAUDE_PROJECT_DIR fixture and exercises all four checks (the fourth, the opt-in Existing home? row, is case 21):
 #   1. Named spec file presence (default .claude/dispatch/*.md scope + SYG_DISPATCH_SPEC_RE)
 #   2. Inline prompt presence when no path resolves and isolation == "worktree"
 #   3. Premise ledger citation check (non-empty bullet rows, backtick or slash-path cite)
@@ -14,7 +14,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/dispatch-spec-ledger-gate.sh"
 
 # Hermetic: ignore any ambient SYG_DISPATCH_SPEC_* or HOME from the caller's environment.
-unset SYG_DISPATCH_SPEC_RE SYG_DISPATCH_SPEC_INLINE HOME
+unset SYG_DISPATCH_SPEC_RE SYG_DISPATCH_SPEC_INLINE SYG_DISPATCH_EXISTING_HOME HOME
 
 TMPDIR_PROBE=$(mktemp -d)
 cleanup() {
@@ -35,6 +35,8 @@ HEADLINE_MISSING_INLINE='DISPATCH SPEC — no `## Premise ledger` section (inlin
 # shellcheck disable=SC2016
 HEADLINE_EMPTY='DISPATCH SPEC — premise ledger section has no `- ` bullet rows'
 HEADLINE_UNCITED='DISPATCH SPEC — premise row without a citation'
+# shellcheck disable=SC2016
+HEADLINE_NO_HOME='DISPATCH SPEC — premise ledger has no `Existing home?` row'
 
 FAILURES=0
 ERR=""
@@ -51,13 +53,17 @@ agent_payload() {
   fi
 }
 
-# run <expected-exit> <label> <payload-json> [project_dir] [spec_re] [expected_stderr_substring] [inline_opt] [home_opt]
+# run <expected-exit> <label> <payload-json> [project_dir] [spec_re] [expected_stderr_substring] [inline_opt] [home_opt] [ehome_opt]
 # spec_re: `-` means unset SYG_DISPATCH_SPEC_RE; any other string sets SYG_DISPATCH_SPEC_RE.
 # inline_opt: `-` (default) means unset SYG_DISPATCH_SPEC_INLINE; any other string sets SYG_DISPATCH_SPEC_INLINE.
 # home_opt: `-` (default) means unset HOME; any other string sets HOME.
+# ehome_opt: `-` (default) means unset SYG_DISPATCH_EXISTING_HOME; any other string sets it.
 run() {
-  local expected="$1" label="$2" payload="$3" project="${4:-$FIXTURE}" re="${5--}" needle="${6:-}" inline_opt="${7--}" home_opt="${8--}"
-  local env_args=(-u SYG_DISPATCH_SPEC_RE -u SYG_DISPATCH_SPEC_INLINE -u HOME "CLAUDE_PROJECT_DIR=$project")
+  local expected="$1" label="$2" payload="$3" project="${4:-$FIXTURE}" re="${5--}" needle="${6:-}" inline_opt="${7--}" home_opt="${8--}" ehome_opt="${9--}"
+  local env_args=(-u SYG_DISPATCH_SPEC_RE -u SYG_DISPATCH_SPEC_INLINE -u SYG_DISPATCH_EXISTING_HOME -u HOME "CLAUDE_PROJECT_DIR=$project")
+  if [ "$ehome_opt" != "-" ]; then
+    env_args+=("SYG_DISPATCH_EXISTING_HOME=$ehome_opt")
+  fi
   if [ "$re" != "-" ]; then
     env_args+=("SYG_DISPATCH_SPEC_RE=$re")
   fi
@@ -401,7 +407,7 @@ assert_err_lacks "case 16b: block does not quote the continuation line" \
 
 # --- Case 17 (CI F1): delegation skill template verbatim vs filled ------------
 # Copies the skill template's `## Premise ledger` section verbatim as
-# restructured (blockquote guidance + four placeholder `- ` rows): the
+# restructured (blockquote guidance + the template's placeholder `- ` rows): the
 # blockquote is not a `- ` row, while the unfilled `<...>` placeholder row
 # lacks a citation and blocks with HEADLINE_UNCITED. Replacing the `<...>`
 # slots with cited rows passes.
@@ -412,6 +418,8 @@ TEMPLATE_VERBATIM=$(cat <<'EOF'
 - <each absence claim: "no X", "nothing calls Y"> — `<the sweep: every pattern run>`; positive control: `<a known-present instance it matched>`
 - Already built? `<grep for the fix's own name>` → <result>
 - Already covered? `<grep/search for an existing task, PR or branch>` → <result>
+- Existing home? `<search by what the code does, in three wordings, and read the repo's homes file if it has one>` → <result>
+- Open tasks on these files? `<tracker search for the files in scope>` → <result>
 EOF
 )
 run 2 "case 17a: unfilled skill template Premise ledger section blocks on placeholder row" \
@@ -427,6 +435,8 @@ TEMPLATE_FILLED=$(cat <<'EOF'
 - The exact string "Premise ledger" in tracked hooks/*.sh appears only in the gate and its probe — `git grep -n -F -e "Premise ledger" -- plugins/seyag/hooks/*.sh`; positive control: `dispatch-spec-ledger-gate.sh:144`
 - Already built? `grep -rn "Premise ledger" plugins/` → SKILL.md:58 plus the gate and its probe
 - Already covered? `git log --all --grep=ledger-gate` → empty
+- Existing home? `git grep -n -i "premise ledger" -- plugins/seyag/hooks` → the gate itself, extended in place
+- Open tasks on these files? `git grep -l -i "dispatch-spec-ledger" -- backlog` → none open
 EOF
 )
 run 0 "case 17b: filled skill template Premise ledger section (keeping blockquote guidance) passes" \
@@ -506,6 +516,39 @@ run 2 "case 20c: spec file with only a fenced '# check the premise ledger' comme
   "$FIXTURE" "-" "$HEADLINE_MISSING"
 # Accepted limitation (not asserted): the near-miss hint may quote the fenced
 # comment — line matching cannot see fence context. Only the block is pinned.
+
+# --- Case 21: opt-in `Existing home?` row requirement (SYG_DISPATCH_EXISTING_HOME) ---
+# shellcheck disable=SC2016
+LEDGER_NO_HOME=$'## Premise ledger\n- first premise cited via `git status`\n- second premise cited via plugins/seyag/hooks/run.sh:1'
+# shellcheck disable=SC2016
+LEDGER_HOME=$'## Premise ledger\n- first premise cited via `git status`\n- Existing home? `git grep -n foo` → none'
+# shellcheck disable=SC2016
+LEDGER_HOME_LOWER=$'## Premise ledger\n- existing home? n/a: docs only (`README.md`)'
+LEDGER_HOME_UNCITED=$'## Premise ledger\n- Existing home? n/a'
+
+run 2 "case 21a: toggle on, cited rows but no Existing home? row blocks" \
+  "$(agent_payload "$LEDGER_NO_HOME" "worktree")" \
+  "$FIXTURE" "-" "$HEADLINE_NO_HOME" "1" "-" "1"
+assert_err_contains "case 21a: block names the inline target" "(inline prompt, isolation: worktree)"
+
+run 0 "case 21b: toggle on, cited Existing home? row passes" \
+  "$(agent_payload "$LEDGER_HOME" "worktree")" "$FIXTURE" "-" "" "1" "-" "1"
+
+run 0 "case 21c: toggle on, lower-case existing home? n/a row with a cite passes" \
+  "$(agent_payload "$LEDGER_HOME_LOWER" "worktree")" "$FIXTURE" "-" "" "1" "-" "1"
+
+run 2 "case 21d: toggle on, Existing home? n/a without a cite blocks on the uncited headline first" \
+  "$(agent_payload "$LEDGER_HOME_UNCITED" "worktree")" \
+  "$FIXTURE" "-" "$HEADLINE_UNCITED" "1" "-" "1"
+
+run 0 "case 21e: toggle off (unset), ledger without the row passes" \
+  "$(agent_payload "$LEDGER_NO_HOME" "worktree")" "$FIXTURE" "-" "" "1"
+
+printf '# Unit: no home row\n\n%s\n' "$LEDGER_NO_HOME" >"$FIXTURE/.claude/dispatch/no-home-row.md"
+run 2 "case 21f: toggle on, spec file without the Existing home? row blocks" \
+  "$(agent_payload "Execute .claude/dispatch/no-home-row.md")" \
+  "$FIXTURE" "-" "$HEADLINE_NO_HOME" "-" "-" "1"
+assert_err_contains "case 21f: block names the resolved spec path" "$FIXTURE/.claude/dispatch/no-home-row.md"
 
 echo "failures: $FAILURES"
 exit "$FAILURES"

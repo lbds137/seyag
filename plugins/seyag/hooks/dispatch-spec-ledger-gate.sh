@@ -3,7 +3,7 @@
 # to carry a checkable `## Premise ledger` section (see the seyag `delegation`
 # skill, § The spec template).
 #
-# Three checks:
+# Four checks (the fourth is off by default):
 #   1. Named spec file: extracts the FIRST path in `tool_input.prompt` matching
 #      `SYG_DISPATCH_SPEC_RE` (if set and non-empty, an extended regex used with
 #      `grep -oE`) or the built-in default
@@ -32,6 +32,12 @@
 #      Nested `- ` sub-bullets are rows too and must cite; an explanatory note
 #      gets backticks or a `path/to/file.ext[:line]`. Zero bullet rows or any
 #      uncited bullet row blocks.
+#   4. Existing-home row (opt-in via `SYG_DISPATCH_EXISTING_HOME=1`, default
+#      `0`): after the checks above pass, the ledger section must hold at least
+#      one `- ` row whose first words are `Existing home?` (case-insensitive;
+#      the question mark is required). None blocks. The row records the search
+#      for an existing home of the job before the unit adds a new copy; it may
+#      say `n/a: <reason>` but must still cite, as every row does.
 #
 # Fixture check: run plugins/seyag/hooks/dispatch-spec-ledger-gate.probe.sh
 # after ANY edit to this hook.
@@ -116,6 +122,27 @@ EOF
   exit 2
 }
 
+block_missing_home_row() {
+  local target="$1"
+  cat >&2 <<EOF
+$RULE
+DISPATCH SPEC — premise ledger has no \`Existing home?\` row
+$RULE
+  $target
+
+The \`## Premise ledger\` needs a \`- Existing home?\` row: the record of a
+search for an existing home of the job before the unit adds a new copy of it,
+by what the code does in three wordings, plus the repo's homes file
+(\`.github/homes.toml\`) when it has one. A row may say \`n/a: <reason>\` when
+the unit adds no new job, but it must still cite (a backtick span or a
+slash-bearing path), as every ledger row does.
+See the seyag \`delegation\` skill (\`## Premise ledger\`).
+
+$RULE
+EOF
+  exit 2
+}
+
 HITS=$(grep -oE -- "$SPEC_RE" <<<"$PROMPT" 2>/dev/null)
 GREP_RC=$?
 if [ "$GREP_RC" -ge 2 ]; then
@@ -184,6 +211,7 @@ HEADING_RE='^##+ *[Pp][Rr][Ee][Mm][Ii][Ss][Ee] [Ll][Ee][Dd][Gg][Ee][Rr][[:space:
 # edge, real specs rarely hit it.
 NEXT_SEC_RE='^##'
 ROW_RE='^[[:space:]]*- '
+HOME_ROW_RE='^-[[:space:]]+existing[[:space:]]+home\?'
 BLANK_RE='^[[:space:]]*$'
 CONT_RE='^[[:space:]]+'
 # The cite test is a presence floor, not proof of a read: any backticked span or any
@@ -195,6 +223,7 @@ IN_SECTION=0
 IN_ROW=0
 ROW_COUNT=0
 ROW_OPENING=""
+HAS_HOME_ROW=0
 ROW_TEXT=""
 BAD_ROW=""
 
@@ -234,6 +263,9 @@ while IFS= read -r line || [ -n "$line" ]; do
     ROW_COUNT=$((ROW_COUNT + 1))
     ROW_OPENING="${line#"${line%%[![:space:]]*}"}"
     ROW_TEXT="$line"
+    if [[ "${ROW_OPENING,,}" =~ $HOME_ROW_RE ]]; then
+      HAS_HOME_ROW=1
+    fi
     continue
   fi
   if [ "$IN_ROW" -eq 1 ] && [[ "$line" =~ $CONT_RE ]]; then
@@ -256,6 +288,10 @@ fi
 
 if [ "$ROW_COUNT" -eq 0 ]; then
   block_empty_ledger "$TARGET_LABEL"
+fi
+
+if [ "${SYG_DISPATCH_EXISTING_HOME:-0}" = "1" ] && [ "$HAS_HOME_ROW" -eq 0 ]; then
+  block_missing_home_row "$TARGET_LABEL"
 fi
 
 exit 0

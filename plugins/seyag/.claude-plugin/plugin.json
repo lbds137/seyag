@@ -1,6 +1,6 @@
 {
   "name": "seyag",
-  "version": "0.3.356",
+  "version": "0.3.357",
   "description": "Portable Claude Code process layer: shell-safety and turn-shape hooks, shared working rules, statusline, council, usage-audit, session-mining, doc-audit, bug-remediation, reuse-scout, delegation, driver-choice, going-public, review-response, advisor, eval, discord-design-language, railway-ops, rename-recovery, backlog-md, accessibility, versioning, security-sweep, change-lanes, design-boulder, pr-monitoring, mcp-server and testing-discipline skills, implementer and reviewer agents",
   "author": {
     "name": "lbds137"
