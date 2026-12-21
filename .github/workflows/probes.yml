@@ -151,8 +151,9 @@ jobs:
     # checked-out tree (a PR's merge ref) by that tree's own homes file; a PR that
     # edits the homes file is read by the reviewer like any other change. Set the
     # repository variable SYG_HOMES_CHECK to 0 to skip the job (the aggregate below
-    # accepts a skip).
-    if: vars.SYG_HOMES_CHECK != '0'
+    # accepts a skip only then). format() turns an unset variable (null) into an empty
+    # string, so both sides are strings; a bare null != '0' coerces to 0 != 0 and skips.
+    if: format('{0}', vars.SYG_HOMES_CHECK) != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -175,16 +176,18 @@ jobs:
           RN: ${{ needs.release-notes.result }}
           PD: ${{ needs.parity-drift.result }}
           HC: ${{ needs.homes-check.result }}
+          HV: ${{ vars.SYG_HOMES_CHECK }}
         run: |
           echo "shellcheck: $SC"
           echo "probe-shard: $PS"
           echo "release-notes: $RN"
           echo "parity-drift: $PD"
           echo "homes-check: $HC"
+          echo "SYG_HOMES_CHECK: $HV"
           if [ "$SC" != "success" ] || [ "$PS" != "success" ] || [ "$RN" != "success" ] || [ "$PD" != "success" ]; then
             exit 1
           fi
-          if [ "$HC" != "success" ] && [ "$HC" != "skipped" ]; then
+          if [ "$HC" != "success" ] && { [ "$HC" != "skipped" ] || [ "$HV" != "0" ]; }; then
             exit 1
           fi
 
