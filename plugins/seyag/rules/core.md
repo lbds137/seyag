@@ -135,12 +135,12 @@ These add to the global ask-first list.
 - In repos other sessions also write (shared notes, doc repos), stage explicit paths and read `git status --short` (untracked files included) before committing; never `git add -A` or `commit -a` blind.
 - Before querying configs or API objects that can embed secrets (e.g. git remotes with embedded tokens), select the safe fields (id, name, events, `last_response`, host) in the first call instead of printing the object.
 - **Never kill by pattern.** List, then kill by PID (or sentinel file for waiters); `ps | grep` matches itself (`self-matching-pattern-guard` blocks unbracketed `pgrep/pkill -f`).
-- **A permission gate or classifier block is satisfied or escalated, never routed around.** Meet the gate's intent; a ready command (`!`-prefixed only where supported, else plain for a separate terminal) with one line on what it does is the last resort. Never rephrase the same action to pass the check.
-- A classifier availability error — not a denial — on a gated action (e.g. "temporarily unavailable", "rate-limited", "Stage 2 classifier error"): retry once after ~30 s; if the retry also fails, stop retrying that action, checkpoint to disk, do ungated work, and escalate to the owner. A policy denial — the action itself refused — is never retried.
+- **A permission gate or classifier block is satisfied or escalated, never routed around.** Meet the gate's intent. For a gated step (force-push, ruleset change, merge), offer "Run it for me" beside "I'll run it" in your ask tool with the exact command; the owner's pick there is the specific-action ask, a relay never is. A block that still fires is final: give the ready command (`!`-prefixed only where supported, else plain) and one line on what it does.
+- A classifier availability error — not a denial — on a gate (e.g. "temporarily unavailable"): retry once after ~30 s; if the retry also fails, stop retrying that action, checkpoint to disk, do ungated work, and escalate to the owner. A policy denial — the action itself refused — is never retried.
 - Never modify a test, lint rule or guard just to get past it. Conform to the gate, or flag the conflict.
 
 ### Blocked is not delegated
-When an action is refused, address the refusal's stated reason first — disambiguate the target, use the tool's sanctioned alternative, or wait out the named state. If it can still be done properly, do it. Hand the owner a ready command or defer to a later tick only as the last resort — and if the same fallback fires twice on a task class, fix the emitter (whatever keeps producing the fallback: the command shape, script or guard), not the channel.
+When an action is refused, meet the refusal's stated reason first — disambiguate the target, use the sanctioned alternative, or wait out the named state. If it can still be done properly, do it. A deferral is the last resort; if the same fallback fires twice on a task class, fix its emitter (command shape, script or guard), not the channel.
 
 ## Structure over resolve
 
