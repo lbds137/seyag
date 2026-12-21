@@ -56,7 +56,21 @@ live_roots = {
     for line in os.environ.get("LIVE_ROOTS", "").splitlines()
     if line.strip()
 }
-if not live_roots:
+# Declared-repos mode (hooks/lib/checks/repo-declaration-guard.py): DECLARED_REPO_IDS
+# (newline-separated realpaths of git common dirs) in the env turns the live-root
+# judging off and judges `commit` / `push` against that set instead, through the
+# same walk and the same repository resolution. Unset = live-checkout mode.
+_declared_env = os.environ.get("DECLARED_REPO_IDS")
+declared_ids = (
+    {line.strip() for line in _declared_env.splitlines() if line.strip()}
+    if _declared_env is not None
+    else None
+)
+if declared_ids is not None:
+    live_roots = set()
+    if not declared_ids:
+        sys.exit(0)
+elif not live_roots:
     sys.exit(0)
 
 stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd))
@@ -67,7 +81,7 @@ if stripped is None:
 ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 PREV_BRANCH_RE = re.compile(r"^@\{-[0-9]+\}$")
 BUILTIN_RUNNERS = {"builtin", "command"}
-LIVE_TRACKED_ENV = set(TRACKED_ENV) | {"SYG_ALLOW_LIVE_CHECKOUT"}
+LIVE_TRACKED_ENV = set(TRACKED_ENV) | {"SYG_ALLOW_LIVE_CHECKOUT", "SYG_ALLOW_UNDECLARED_REPO"}
 
 GIT_GLOBAL_VALUE_OPTS = {
     "-c",
@@ -602,6 +616,72 @@ def judge_clean(rest):
     return "git clean in live checkout"
 
 
+def repo_identity(git_args):
+    """(common-dir realpath, toplevel or "") of the repository `git <git_args>`
+    resolves, or None when it is not a repository (or git fails)."""
+    try:
+        r = subprocess.run(
+            ["git", *git_args, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=5,
+        )
+        if r.returncode != 0 or not r.stdout.strip().startswith("/"):
+            return None
+        ident = os.path.realpath(r.stdout.strip())
+        top = ""
+        t = subprocess.run(
+            ["git", *git_args, "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=5,
+        )
+        if t.returncode == 0 and t.stdout.strip().startswith("/"):
+            top = os.path.realpath(t.stdout.strip())
+        return ident, top
+    except Exception:
+        return None
+
+
+def is_dry_run(subcmd, rest):
+    before_dd = rest[: rest.index("--")] if "--" in rest else rest
+    for w in before_dd:
+        if w == "--dry-run":
+            return True
+        # `push -n` is the short form; `commit -n` is --no-verify, not a dry run.
+        if subcmd == "push" and w.startswith("-") and not w.startswith("--") and "n" in w[1:]:
+            return True
+    return False
+
+
+def judge_declared(subcmd, rest, has_git_dir, gd_expanded, gd_unexpanded, cur_dir, uncertain, start_dir, ctx):
+    """Declared-repos mode: record a block when a `commit` / `push` resolves to a
+    repository outside `declared_ids`; every unresolvable shape allows."""
+    if subcmd not in ("commit", "push") or "-h" in rest or "--help" in rest:
+        return
+    if is_dry_run(subcmd, rest):
+        return
+    if has_git_dir:
+        if gd_unexpanded or uncertain:
+            return
+        gd_path = gd_expanded if gd_expanded.startswith("/") else posixpath.join(cur_dir, gd_expanded)
+        if not posixpath.isdir(gd_path):
+            return
+        found = repo_identity(["--git-dir=" + gd_path])
+    else:
+        if uncertain or is_in_new_worktree(start_dir, ctx) or not is_valid_dir(start_dir):
+            return
+        found = repo_identity(["-C", start_dir])
+    if not found:
+        return
+    ident, top = found
+    if ident in declared_ids:
+        return
+    ctx.blocking.append((top or ident, "", f"git {subcmd} in a repository not on the declared list"))
+
+
 def judge_subcommand(subcmd, rest, default_br, eff_dir):
     if subcmd == "switch":
         return judge_switch(rest, default_br)
@@ -802,14 +882,18 @@ def judge_git(argv, unwrapped, info, state, ctx):
             env[m.group(1)] = m.group(2)
         p_idx += 1
 
-    if env.get("SYG_ALLOW_LIVE_CHECKOUT") == "1":
+    bypass_name = "SYG_ALLOW_UNDECLARED_REPO" if declared_ids is not None else "SYG_ALLOW_LIVE_CHECKOUT"
+    if env.get(bypass_name) == "1":
         return
 
     cur_dir = state.cwd
     uncertain = state.unknown or not is_known_dir(cur_dir, ctx)
     if uncertain:
         cur_dir = payload_cwd
-        uncertain = not is_known_dir(cur_dir, ctx)
+        # Declared-repos mode fails open on an uncertain walk (an unresolved
+        # `cd $VAR` must not pin the target to the payload cwd); a later
+        # absolute -C / env -C step can still make the directory certain.
+        uncertain = True if declared_ids is not None else not is_known_dir(cur_dir, ctx)
 
     if info.get("chdir"):
         cur_dir, uncertain = apply_runner_chdirs(prefix, cur_dir, uncertain, state, ctx)
@@ -907,6 +991,10 @@ def judge_git(argv, unwrapped, info, state, ctx):
     if subcmd == "worktree":
         base_dir = wt_eff_dir if has_work_tree else (payload_cwd if gd_unexpanded else start_dir)
         record_worktree_add(rest, base_dir, state, ctx)
+
+    if declared_ids is not None:
+        judge_declared(subcmd, rest, has_git_dir, gd_expanded, gd_unexpanded, cur_dir, uncertain, start_dir, ctx)
+        return
 
     live_root = repo_live_root or wt_live_root
     if not live_root:
