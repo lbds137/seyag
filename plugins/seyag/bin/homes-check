@@ -47,7 +47,9 @@ Patterns and scope:
 Output: one finding per line, `homes-check: FAIL|NOTICE|REPORT <job> <facts>` (at most 20
   per row, then `... N more`); the LAST stdout line is one JSON object with the totals.
 Exit codes: 0 clean (notices allowed), 1 at least one blocking finding, 2 usage or
-  homes-file error (bad TOML, wrong schema, unknown table or key, missing key, bad regex).
+  homes-file error (bad TOML, wrong schema, unknown table or key, missing key, bad regex,
+  or an explicit --homes / --homes-ref source that cannot be read). No homes file at the
+  implicit locations (the scanned tree's .github/homes.toml) prints `nothing to check`, exit 0.
 Toggle: SYG_HOMES_CHECK=0 prints `homes-check: disabled (SYG_HOMES_CHECK=0)` and exits 0
   before reading anything; any other value or unset: on.
 """
@@ -549,6 +551,9 @@ def main(argv):
 
     text, where = load_homes(repo, rev_sha, opts)
     if text is None:
+        if opts["homes"] is not None or opts["homes_ref"] is not None:
+            print(f"homes-check: cannot read homes source ({where})", file=sys.stderr)
+            return 2
         print(f"homes-check: no homes file ({where}); nothing to check")
         return 0
     try:

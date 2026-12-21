@@ -442,6 +442,18 @@ expect_rc 0
 expect_out 'homes-check: no homes file \(.*\); nothing to check'
 end_row
 
+begin "explicit unreadable --homes exits 2"
+hc --homes /nonexistent/path.toml
+expect_rc 2
+expect_err 'cannot read homes source'
+end_row
+
+begin "explicit unreadable --homes-ref exits 2"
+hc --homes-ref no-such-ref:.github/homes.toml
+expect_rc 2
+expect_err 'cannot read homes source'
+end_row
+
 # --- 11. scope ---
 mk scope
 put src/home.txt 'HOMEMARK\n'
