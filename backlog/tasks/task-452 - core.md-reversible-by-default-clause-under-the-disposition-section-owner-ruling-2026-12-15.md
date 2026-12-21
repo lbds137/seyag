@@ -20,7 +20,7 @@ Owner preference (memory feedback-reversible-by-default, owner ruling 2026-12-15
 
 Rule candidate: one line under core.md's "Everything not done gets a disposition" section. core.md is always-loaded on every session (paid on every turn): keep it to one sentence, e.g. "A close or disable that is not certainly permanent lands as a toggle keeping its config, with the flip-back named." The implementing session compresses the wording; never grow the section beyond the one line.
 
-Coordination: when promoted and shipped, Deck deletes the memory entry and its index line (feedback-reversible-by-default).
+Coordination: when promoted and shipped, the matching memory entry and its index line are deleted.
 
-Source: DP TASK-850 step 3 inbox (rule candidate, generic), ~/Projects/deck/seyag-inbox-2026-12-15.md.
+Source: a downstream consumer's inbox note (2026-12-15) (rule candidate, generic).
 <!-- SECTION:DESCRIPTION:END -->

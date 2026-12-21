@@ -20,5 +20,5 @@ False positive x2 on 2026-12-17 (10:25, 11:25): a closing status line with no qu
 
 Suggested fix: require a literal '?' or an ask verb aimed at the owner before treating a line as a pending ask.
 
-Source: DP TASK-850 step 3 inbox, ~/Projects/deck/seyag-inbox-2026-12-15.md.
+Source: a downstream consumer's inbox note (2026-12-15).
 <!-- SECTION:DESCRIPTION:END -->
