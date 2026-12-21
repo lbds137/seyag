@@ -111,7 +111,11 @@ route_anthropic() { jq '.env.ANTHROPIC_BASE_URL = "https://api.anthropic.com"' "
 route_or() { jq '.env.ANTHROPIC_BASE_URL = "https://openrouter.ai/api/v1"' "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"; }
 route_host() { jq --arg u "$1" '.env.ANTHROPIC_BASE_URL = $u' "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"; }
 render() {
-  local env_args=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP)
+  local env_args=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE -u SYG_STATUSLINE_SWEEP)
+  # The week figure follows the stdin by default in the older rows, so a usage
+  # cache planted for another case (fable, extra) cannot move their wk: figure;
+  # the week-cache rows (F) pass PROBE_WEEK_SOURCE=auto.
+  env_args+=("SYG_STATUSLINE_WEEK_SOURCE=${PROBE_WEEK_SOURCE:-stdin}")
   if [ -n "${PROBE_SWEEP:-}" ]; then
     env_args+=("SYG_STATUSLINE_SWEEP=$PROBE_SWEEP")
   fi
@@ -156,9 +160,9 @@ warm() {
 }
 warm
 out=$(render '{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"GLM-5.3-Flash"},"cwd":"/tmp"}')
-_pipe_out=$(strip <<< "$out") && grep -Eq 'z\.ai 5h: 95% \(→[0-9:]+\) wk: 59% \(→[^)]+\)' <<<"$_pipe_out" \
+_pipe_out=$(strip <<< "$out") && grep -Eq 'z\.ai 5h: 95%! \(→[0-9:]+\) wk: 59% \(→[^)]+\)' <<<"$_pipe_out" \
     && ok "routed: z.ai segment renders api pcts + reset arrows" || bad "routed text: $(strip <<< "$out" | grep -o 'z.ai.*')"
-grep -q $'\x1b\\[31m95%' <<< "$out" && ok "routed: 5h pct is red at 95" || bad "routed red: $out"
+grep -q $'\x1b\\[31m\x1b\\[1m95%!' <<< "$out" && ok "routed: 5h pct is red at 95" || bad "routed red: $out"
 grep -q $'\x1b\\[33m59%' <<< "$out" && ok "routed: wk pct is yellow at 59" || bad "routed yellow: $out"
 grep -qF $'\x1b[38;2;11;127;255mz.ai' <<< "$out" \
     && ok "routed: z.ai label wears the brand blue (#0B7FFF)" || bad "routed z.ai brand: $out"
@@ -183,9 +187,9 @@ printf '{"limits":[{"kind":"weekly_scoped","percent":89,"scope":{"model":{"displ
     > "$h/cache/claude-statusline/usage.json"
 touch "$h/cache/claude-statusline/usage.json" # fresh mtime: the background curl stays asleep
 out=$(render '{"rate_limits":{"five_hour":{"used_percentage":83,"resets_at":1790790548},"seven_day":{"used_percentage":56,"resets_at":1791093600}},"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp"}')
-_pipe_out=$(strip <<< "$out") && grep -Eq '5h: 83% \(→[0-9:]+\) wk: 56% \(→[^)]+\)' <<<"$_pipe_out" \
+_pipe_out=$(strip <<< "$out") && grep -Eq '5h: 83%! \(→[0-9:]+\) wk: 56% \(→[^)]+\)' <<<"$_pipe_out" \
     && ok "unrouted: same template, both reset arrows" || bad "unrouted text: $(strip <<< "$out" | grep -o '5h:.*')"
-grep -q $'\x1b\\[31m83%' <<< "$out" && grep -q $'\x1b\\[33m56%' <<< "$out" \
+grep -q $'\x1b\\[31m\x1b\\[1m83%!' <<< "$out" && grep -q $'\x1b\\[33m56%' <<< "$out" \
     && ok "unrouted: same traffic lights (red 83, yellow 56)" || bad "unrouted colors: $out"
 _pipe_out=$(strip <<< "$out") && grep -q 'fable: 89%' <<<"$_pipe_out" && ok "unrouted: fable cap from the oauth cache" || bad "fable: $out"
 
@@ -649,7 +653,8 @@ grep -qF 'platform.claude.com $48.00 est' <<< "$out" && ! grep -qF '(exp' <<< "$
 # 40-44. Lane routing, each with rate_limits in the input. The process env decides.
 lane_in='{"rate_limits":{"five_hour":{"used_percentage":83,"resets_at":1790790548},"seven_day":{"used_percentage":56,"resets_at":1791093600}},"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp"}'
 lane() { # VAR=value ...: render lane_in under exactly these env vars
-    local env_args=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE)
+    local env_args=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE)
+    env_args+=("SYG_STATUSLINE_WEEK_SOURCE=${PROBE_WEEK_SOURCE:-stdin}")
     if [ -n "${PROBE_DEBUG:-}" ]; then
         env_args+=("SYG_STATUSLINE_DEBUG=$PROBE_DEBUG")
     fi
@@ -1054,6 +1059,208 @@ grep -qF 'platform.claude.com $199.00 est (exp 10-21, 13d)' <<< "$out_c" \
     || bad "provider failure fallback: api-key '$out_c' / hits $hits0 -> $hits1"
 echo ok > "$h/cr/mode"
 
+# 70-79. Statusline asks (TASK-520..523): the age word on a stale credit figure (A), the opt-in
+# label colour (B), the critical mark (C), the narrow-width version drop (D), the credit-lane
+# pin (E) and the week figure from the fresh usage cache (F). `nr JSON VAR=value ...` renders
+# JSON with the new knobs scrubbed (the later VAR=value assignments win) and the week figure
+# pinned to the stdin unless a row passes SYG_STATUSLINE_WEEK_SOURCE=auto.
+jq 'del(.env.ANTHROPIC_BASE_URL)' "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"
+rm -f "$h/.claude/.credentials.json"
+esc=$'\x1b'
+nr() {
+    local json=$1; shift
+    printf '%s' "$json" | env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_WHEN -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE \
+        SYG_STATUSLINE_WEEK_SOURCE=stdin "$@" bash "$SL"
+}
+plan_in() { # five-hour-pct week-pct [week-reset-epoch] [extra jq filter]
+    jq -c --argjson a "$1" --argjson w "$2" --argjson wr "${3:-1791093600}" \
+        '{rate_limits:{five_hour:{used_percentage:$a,resets_at:1790790548},seven_day:{used_percentage:$w,resets_at:$wr}},context_window:{current_usage:{input_tokens:1000}},model:{display_name:"X"},cwd:"/tmp"} | '"${4:-.}" <<< null
+}
+stamp_of() { # epoch: the age word's stamp, HH:MM today else weekday HH:MM (render_windows' convention)
+    if [ "$(date -d "@$1" +%F)" = "$(date +%F)" ]; then date -d "@$1" +%H:%M; else date -d "@$1" '+%a %H:%M'; fi
+}
+# A. Age word. Ledger-estimate rows age by the ledger file's mtime (plain `touch -d`).
+cr_old=$(( $(date +%s) - 7200 )); cr_old_stamp=$(stamp_of "$cr_old")
+touch "$h/credit/fixed.jsonl"
+raw=$(apik); out=$(strip <<< "$raw")
+grep -qF 'platform.claude.com $187.50 est (exp 10-21, 13d) · ' <<< "$out" && ! grep -qF 'as of' <<< "$out" \
+    && ok "credit age: keyless estimate with a fresh ledger carries no age word" || bad "credit age keyless fresh: $out"
+touch -d "@$cr_old" "$h/credit/fixed.jsonl"
+raw=$(apik); out=$(strip <<< "$raw")
+grep -qF "platform.claude.com \$187.50 est (exp 10-21, 13d) as of $cr_old_stamp · " <<< "$out" \
+    && grep -qF "${esc}[90mas of $cr_old_stamp${esc}[0m" <<< "$raw" \
+    && ok "credit age: keyless estimate with a 2h-old ledger -> gray 'as of <stamp>' after the whole segment" || bad "credit age keyless stale: $out"
+# The other three shapes (spent-only, over, \$0.00) take the same word, as the 2h-old ledger stays.
+echo '{"grants":[{"amount":12.5,"granted":"2026-10-01"}]}' > "$h/credit/exact.json"
+shape_ok=1
+for shape in "nogrants|" "over|$h/credit/small.json" "zero|$h/credit/exact.json"; do
+    g=${shape#*|}
+    out=$(strip <<< "$(lane ANTHROPIC_API_KEY=sk-probe SYG_CREDIT_LEDGER="$h/credit/fixed.jsonl" SYG_CREDIT_NOW=2026-10-08T00:00:00Z ${g:+SYG_CREDIT_GRANTS="$g"})")
+    grep -qF "as of $cr_old_stamp · " <<< "$out" || { shape_ok=0; echo "  shape ${shape%%|*}: $out"; }
+done
+[ "$shape_ok" = 1 ] \
+    && ok "credit age: spent-only, over and \$0.00 shapes carry the age word too" || bad "credit age shapes"
+out=$(strip <<< "$(apik SYG_STATUSLINE_CREDIT_STALE_MIN=0)")
+grep -qF 'as of' <<< "$out" && bad "credit age knob 0: $out" || ok "credit age: SYG_STATUSLINE_CREDIT_STALE_MIN=0 turns the word off"
+out=$(strip <<< "$(apik SYG_STATUSLINE_CREDIT_STALE_MIN=300)")
+grep -qF 'as of' <<< "$out" && bad "credit age under threshold: $out" || ok "credit age: a 2h-old ledger under a 300-minute threshold carries no word"
+out=$(strip <<< "$(apik SYG_STATUSLINE_CREDIT_STALE_MIN=zzz)")
+grep -qF "as of $cr_old_stamp" <<< "$out" && ok "credit age: a non-numeric threshold falls back to 30 minutes" || bad "credit age non-numeric: $out"
+touch -d '+2 days' "$h/credit/fixed.jsonl"
+out=$(strip <<< "$(apik)")
+grep -qF 'as of' <<< "$out" && bad "credit age future: $out" || ok "credit age: a future ledger mtime renders no word and no error"
+touch "$h/credit/fixed.jsonl"
+# Keyed: a fresh provider sum carries no word even with an old ledger; a stale-served one ages by provider_fetched_at.
+touch -d "@$cr_old" "$h/credit/fixed.jsonl"
+out=$(strip <<< "$(apik "${px_key[@]}" SYG_CREDIT_SETTLE_DAYS=0)")
+grep -qF 'platform.claude.com $190.71 (exp 10-21, 13d) · ' <<< "$out" && ! grep -qF 'as of' <<< "$out" \
+    && ok "credit age: a fresh provider sum carries no word (old ledger ignored)" || bad "credit age keyed fresh: $out"
+echo 401 > "$h/cr/mode"
+touch "$h/credit/fixed.jsonl"
+raw=$(apik "${px_key[@]}" SYG_CREDIT_SETTLE_DAYS=0 SYG_CREDIT_NOW=2026-10-08T00:10:00Z); out=$(strip <<< "$raw")
+fetched_stamp=$(date -d 2026-10-08T00:00:00Z '+%a %H:%M')
+grep -qF "as of $fetched_stamp · " <<< "$out" && grep -qE 'platform\.claude\.com \$190\.71 \(exp 10-21, [0-9]+d\) as of' <<< "$out" \
+    && ok "credit age: a stale-served provider sum ages by provider_fetched_at ('as of $fetched_stamp', fresh ledger ignored)" || bad "credit age keyed stale: $out"
+echo ok > "$h/cr/mode"
+# An unparsable provider_fetched_at (planted in the balance cache under the live key): no word, no error.
+apik "${px_key[@]}" SYG_CREDIT_SETTLE_DAYS=0 >/dev/null
+{ head -n 1 "$cr_cache"; echo '{"live_grants":1,"remaining_usd":123.45,"estimate":true,"provider_stale":true,"provider_fetched_at":"not-a-date"}'; } > "$cr_cache.new" && mv "$cr_cache.new" "$cr_cache"
+out=$(strip <<< "$(apik "${px_key[@]}" SYG_CREDIT_SETTLE_DAYS=0)")
+grep -qF 'platform.claude.com $123.45 est' <<< "$out" && ! grep -qF 'as of' <<< "$out" \
+    && ok "credit age: an unparsable provider_fetched_at renders no word" || bad "credit age unparsable: $out"
+touch "$h/credit/fixed.jsonl"
+rm -f "$cr_cache"
+
+# B. Label colour (opt-in).
+b_in=$(plan_in 50 56 1791093600 '.effort = {level: "high"}')
+raw=$(nr "$b_in"); out_unset=$raw
+! grep -qF "${esc}[38;2;208;208;208m" <<< "$raw" && grep -qF "claude.ai${esc}[0m 5h: " <<< "$raw" && grep -qF "${esc}[0m⚡high${esc}[0m" <<< "$raw" \
+    && grep -qF "session${esc}[0m \$0.00" <<< "$raw" \
+    && ok "label colour: unset leaves the default-colour labels as before" || bad "label colour unset: $raw"
+raw=$(nr "$b_in" SYG_STATUSLINE_LABEL_COLOR=d0d0d0)
+lc="${esc}[38;2;208;208;208m"
+grep -qF "${lc}5h:${esc}[0m ${esc}[33m50%" <<< "$raw" && grep -qF "${lc}wk:${esc}[0m ${esc}[33m56%" <<< "$raw" \
+    && grep -qF "${lc}⚡high${esc}[0m" <<< "$raw" && grep -qF "${lc}session${esc}[0m ${lc}\$0.00${esc}[0m" <<< "$raw" \
+    && ok "label colour: d0d0d0 colours 5h:, wk:, the effort mark and session; the figures keep their traffic light" || bad "label colour d0d0d0: $raw"
+raw=$(nr "$(plan_in 50 56 1791093600 '.effort = {level: "max"} | .cost = {total_cost_usd: 60}')" SYG_STATUSLINE_LABEL_COLOR=D0D0D0)
+grep -qF "${esc}[35m⚡max" <<< "$raw" && grep -qF "${esc}[33msession${esc}[0m ${esc}[33m\$60.00" <<< "$raw" && ! grep -qF "${lc}⚡" <<< "$raw" && ! grep -qF "${lc}session" <<< "$raw" \
+    && ok "label colour: magenta effort and yellow session cost are not overridden" || bad "label colour states: $raw"
+bad_lc=0
+for v in 1 zzz d0d0d d0d0d0d '#d0d0d0' ''; do
+    raw=$(nr "$b_in" SYG_STATUSLINE_LABEL_COLOR="$v")
+    [ "$raw" = "$out_unset" ] || { bad_lc=1; echo "  value [$v] changed the bytes"; }
+done
+[ "$bad_lc" = 0 ] && ok "label colour: 1, zzz, 5 or 7 digits, a leading # and empty are off (bytes identical to unset)" || bad "label colour invalid values"
+
+# C. Critical mark (default on).
+raw=$(nr "$(plan_in 79 87)")
+grep -qF "5h: ${esc}[33m79%${esc}[0m" <<< "$raw" && ! grep -qF '79%!' <<< "$raw" \
+    && ok "critical mark: 79% stays unmarked" || bad "critical mark 79: $raw"
+raw=$(nr "$(plan_in 80 87)"); out=$(strip <<< "$raw")
+grep -qF "5h: ${esc}[31m${esc}[1m80%!${esc}[0m" <<< "$raw" && grep -qF "${esc}[0m wk: ${esc}[31m${esc}[1m87%!${esc}[0m" <<< "$raw" && grep -qF '5h: 80%! (→' <<< "$out" \
+    && ok "critical mark: 80% renders bold with a bang" || bad "critical mark 80: $raw"
+grep -qF "wk: ${esc}[31m${esc}[1m87%!${esc}[0m" <<< "$raw" \
+    && ok "critical mark: 87% renders bold with a bang" || bad "critical mark 87: $raw"
+raw=$(nr "$(plan_in 80 87)" SYG_STATUSLINE_CRITICAL_MARK=0); out=$(strip <<< "$raw")
+grep -qF "wk: ${esc}[31m87%${esc}[0m" <<< "$raw" && ! grep -qF '!' <<< "$out" && ! grep -qF "${esc}[1m87%" <<< "$raw" \
+    && ok "critical mark: SYG_STATUSLINE_CRITICAL_MARK=0 turns it off" || bad "critical mark off: $raw"
+printf '{"five_hour_pct":95,"week_pct":59,"five_hour_reset_at":1790790548,"week_reset_at":1791340578}' > "$h/cache/claude-statusline/zai-usage.json"
+raw=$(nr "$lane_in" ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic); out=$(strip <<< "$raw")
+grep -qF "${esc}[31m${esc}[1m95%!${esc}[0m" <<< "$raw" && grep -qF 'z.ai 5h: 95%! (→' <<< "$out" && grep -qF "wk: ${esc}[33m59%${esc}[0m" <<< "$raw" \
+    && ok "critical mark: a z.ai render at 95% is marked, 59% is not" || bad "critical mark z.ai: $raw"
+raw=$(nr "$(jq -c '.context_window.used_percentage = 90 | .session_id = "crit-ctx"' <<< "$lane_in")")
+grep -qF "${esc}[31m90%${esc}[0m" <<< "$raw" && ! grep -qF '90%!' <<< "$raw" \
+    && ok "critical mark: the context percentage is not marked" || bad "critical mark context: $raw"
+rm -f "$h/cache/claude-statusline/zai-usage.json"
+
+# D. Narrow-width version drop (opt-in). A fixture install, manifest and staged-versions dir.
+mkdir -p "$h/vd/versions" && touch "$h/vd/versions/2.1.286"
+printf '{"plugins":{"seyag@example-market":[{"installPath":"%s/.claude/plugins/cache/example-market/seyag/0.3.18"}]}}' "$h" > "$h/vd/installed.json"
+printf '{"version":"0.3.18"}' > "$h/vd/manifest-calm.json"
+printf '{"version":"0.3.19"}' > "$h/vd/manifest-nudge.json"
+d_in=$(plan_in 50 56 1791093600 '.version = "2.1.286"')
+d_env=(CLAUDE_VERSIONS_DIR="$h/vd/versions" CLAUDE_PLUGIN_REGISTRY="$h/vd/installed.json" SYG_PLUGIN_MANIFEST="$h/vd/manifest-calm.json")
+out=$(strip <<< "$(nr "$d_in" "${d_env[@]}" COLUMNS=90 SYG_STATUSLINE_VERSION_MIN_COLUMNS=100)")
+! grep -qE 'CC:|SYG:' <<< "$out" && grep -qF '▲0/▼0' <<< "$out" \
+    && ok "version drop: COLUMNS 90 under a minimum of 100 drops the CC and SYG blocks" || bad "version drop narrow: $out"
+out=$(strip <<< "$(nr "$d_in" "${d_env[@]}" COLUMNS=120 SYG_STATUSLINE_VERSION_MIN_COLUMNS=100)")
+grep -qF 'CC: 2.1.286 SYG: 0.3.18' <<< "$out" \
+    && ok "version drop: COLUMNS 120 over the minimum keeps both blocks" || bad "version drop wide: $out"
+out=$(strip <<< "$(nr "$d_in" "${d_env[@]}" COLUMNS=90)")
+grep -qF 'CC: 2.1.286 SYG: 0.3.18' <<< "$out" \
+    && ok "version drop: the knob unset never drops" || bad "version drop unset: $out"
+out=$(strip <<< "$(nr "$d_in" "${d_env[@]}" SYG_STATUSLINE_VERSION_MIN_COLUMNS=100)")
+grep -qF 'CC: 2.1.286 SYG: 0.3.18' <<< "$out" && ok "version drop: COLUMNS unset never drops" || bad "version drop no columns: $out"
+out=$(strip <<< "$(nr "$d_in" "${d_env[@]}" COLUMNS=abc SYG_STATUSLINE_VERSION_MIN_COLUMNS=100)")
+out2=$(strip <<< "$(nr "$d_in" "${d_env[@]}" COLUMNS=90 SYG_STATUSLINE_VERSION_MIN_COLUMNS=abc)")
+grep -qF 'CC: 2.1.286 SYG: 0.3.18' <<< "$out" && grep -qF 'CC: 2.1.286 SYG: 0.3.18' <<< "$out2" \
+    && ok "version drop: a non-numeric COLUMNS or minimum never drops" || bad "version drop non-numeric: $out / $out2"
+touch "$h/vd/versions/2.1.287"
+raw=$(nr "$d_in" "${d_env[@]}" COLUMNS=90 SYG_STATUSLINE_VERSION_MIN_COLUMNS=100); out=$(strip <<< "$raw")
+grep -qF "${esc}[33mCC: 2.1.286⬆${esc}[0m" <<< "$raw" && ! grep -qF 'SYG:' <<< "$out" && [[ "$out" == *'▲0/▼0 · CC: 2.1.286⬆' ]] \
+    && ok "version drop: a pending CC update nudge survives at COLUMNS 90, the calm SYG block drops, the line is well-formed" || bad "version drop CC nudge: $out"
+rm -f "$h/vd/versions/2.1.287"
+raw=$(nr "$d_in" "${d_env[@]}" SYG_PLUGIN_MANIFEST="$h/vd/manifest-nudge.json" COLUMNS=90 SYG_STATUSLINE_VERSION_MIN_COLUMNS=100); out=$(strip <<< "$raw")
+grep -qF "${esc}[33mSYG: 0.3.18⬆${esc}[0m" <<< "$raw" && ! grep -qF 'CC:' <<< "$out" && [[ "$out" == *'▲0/▼0 · SYG: 0.3.18⬆' ]] \
+    && ok "version drop: a pending SYG update nudge survives at COLUMNS 90, the calm CC block drops, the line is well-formed" || bad "version drop SYG nudge: $out"
+touch "$h/vd/versions/2.1.287"
+out=$(strip <<< "$(nr "$d_in" "${d_env[@]}" SYG_PLUGIN_MANIFEST="$h/vd/manifest-nudge.json" COLUMNS=90 SYG_STATUSLINE_VERSION_MIN_COLUMNS=100)")
+[[ "$out" == *'▲0/▼0 · CC: 2.1.286⬆ SYG: 0.3.18⬆' ]] \
+    && ok "version drop: both nudges survive at COLUMNS 90, joined by the single space" || bad "version drop both nudges: $out"
+rm -f "$h/vd/versions/2.1.287"
+
+# E. Credit lane pin: SYG_CREDIT_WHEN decides the lane; a session that cannot spend the credit omits it.
+out=$(strip <<< "$(credit_lane "$h/credit/grants.json" SYG_CREDIT_WHEN=MY_ROUTE=metered MY_ROUTE=metered)")
+grep -qF 'platform.claude.com $187.50 est' <<< "$out" \
+    && ok "credit: SYG_CREDIT_WHEN match renders the credit figure" || bad "credit WHEN match: $out"
+raw=$(credit_lane "$h/credit/grants.json" SYG_CREDIT_WHEN=MY_ROUTE=metered MY_ROUTE=other ANTHROPIC_API_KEY=sk-probe); out=$(strip <<< "$raw")
+grep -qF "$plan_label 5h:" <<< "$raw" && ! grep -qE '\$[0-9]+\.[0-9]{2} (est|spent)|187|platform\.claude\.com' <<< "$out" && ! grep -q ' est' <<< "$out" \
+    && ok "credit: SYG_CREDIT_WHEN mismatch with a key renders no credit figure" || bad "credit WHEN mismatch: $out"
+
+# F. Week figure from the fresh usage cache (plan lane).
+uc="$h/cache/claude-statusline/usage.json"
+cp -p "$uc" "$uc.aside" 2>/dev/null || true
+wk_cache() { # percent [resets_at] [age-spec for touch -d]
+    jq -nc --argjson p "$1" --arg r "${2:-2026-12-24T18:30:00+00:00}" \
+        '{limits:[{kind:"weekly_all",percent:$p,resets_at:$r},{kind:"weekly_scoped",percent:89,scope:{model:{display_name:"Fable"}}}]}' > "$uc"
+    touch -d "${3:-now}" "$uc"
+}
+cache_stamp=$(date -d 2026-12-24T18:30:00+00:00 '+%a %H:%M'); stdin_stamp=$(date -d @1791093600 '+%a %H:%M')
+f_in=$(plan_in 50 85)
+wk_cache 87
+out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF "wk: 87%! (→$cache_stamp)" <<< "$out" && ! grep -qF '85%' <<< "$out" \
+    && ok "week: fresh usage cache wins over stale stdin figure" || bad "week cache wins: $out"
+wk_cache 87 2026-12-24T18:30:00+00:00 '10 minutes ago'
+out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF "wk: 85%! (→$stdin_stamp)" <<< "$out" \
+    && ok "week: a cache older than the max age leaves the stdin figure" || bad "week old cache: $out"
+out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto SYG_STATUSLINE_WEEK_CACHE_MAX_AGE=900)")
+grep -qF "wk: 87%! (→$cache_stamp)" <<< "$out" \
+    && ok "week: SYG_STATUSLINE_WEEK_CACHE_MAX_AGE=900 accepts a 10-minute-old cache" || bad "week max age knob: $out"
+wk_cache 87
+out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=stdin)")
+grep -qF "wk: 85%! (→$stdin_stamp)" <<< "$out" \
+    && ok "week: SYG_STATUSLINE_WEEK_SOURCE=stdin keeps the stdin figure over a fresh cache" || bad "week source stdin: $out"
+printf '{"limits":[{"kind":"weekly_scoped","percent":89,"scope":{"model":{"display_name":"Fable"}}}]}' > "$uc"; touch "$uc"
+out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF "wk: 85%! (→$stdin_stamp)" <<< "$out" && grep -qF 'fable: 89%' <<< "$out" \
+    && ok "week: a cache without weekly_all leaves the stdin figure (the fable cap still reads)" || bad "week no weekly_all: $out"
+wk_cache 87 garbage
+out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF "wk: 87%! (→$stdin_stamp)" <<< "$out" \
+    && ok "week: an unparsable resets_at keeps the stdin reset arrow" || bad "week bad reset: $out"
+wk_cache 87
+out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF "(→$cache_stamp)" <<< "$out" && ! grep -qF "(→$stdin_stamp)" <<< "$out" \
+    && ok "week: the reset arrow follows the cache's resets_at" || bad "week reset arrow: $out"
+printf '{"limits":[{"kind":"weekly_all","percent":100,"resets_at":"2026-12-24T18:30:00+00:00"}],"extra_usage":{"is_enabled":true,"spend_limit_reached":true,"disabled_reason":null}}' > "$uc"; touch "$uc"
+out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+out2=$(strip <<< "$(nr "$f_in")")
+grep -qF 'extra: off' <<< "$out" && ! grep -qF 'extra:' <<< "$out2" \
+    && ok "week: the maxed-week extra segment follows the cache figure (stdin 85 alone shows none)" || bad "week extra maxed: [$out] / [$out2]"
+rm -f "$uc"; [ -e "$uc.aside" ] && mv "$uc.aside" "$uc"
+
 # 49. Precedence: settings.json says z.ai, the process env says OpenRouter, no
 # rate_limits in the input. Both set and conflicting: the env must win.
 route_zai
@@ -1340,7 +1547,7 @@ printf '{"code":200,"success":true,"data":{"limits":[{"type":"TOKENS_LIMIT","uni
 gin='{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp","session_id":"t545"}'
 ain='{"rate_limits":{"five_hour":{"used_percentage":83,"resets_at":1790790548},"seven_day":{"used_percentage":56,"resets_at":1791093600}},"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp","session_id":"t545a"}'
 grender() { # payload: render under the matrix env with the counting wrapper
-    printf '%s' "$1" | env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE \
+    printf '%s' "$1" | env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE \
         SYG_STATUSLINE_ZAI_USAGE="$h/argv-bin/zai-usage" bash "$SL"
 }
 gcheck() { # name out: compare against the golden (or capture it)
@@ -1405,7 +1612,7 @@ gcheck anthropic "$out"
 # Missing: the --line fallback renders the same "…" bytes while the refresh
 # lands. Pct-less: the real --line text renders, no refresh start.
 drender() { # payload: default-path render — no override, the counting shim on PATH
-    printf '%s' "$1" | env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_ZAI_USAGE \
+    printf '%s' "$1" | env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE -u SYG_STATUSLINE_ZAI_USAGE \
         PATH="$h/pyshim:$PATH" bash "$SL"
 }
 unset SYG_STATUSLINE_ZAI_USAGE
