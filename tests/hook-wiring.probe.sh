@@ -69,9 +69,13 @@ check_root() {
       case "$name" in run | *.probe) continue ;; esac
       printf '#!/bin/bash\necho %s >&2\nexit 2\n' "$name" > "$st/hooks/$name.sh"
     done
+    # Opt-in components start off under every profile, so name them all: the parity
+    # below pins what events.json wires, not what a default install enables.
+    local optin_on
+    optin_on=$(awk -F"\t" '$1 == "@optin" { print $2 }' "$hooks/components.tsv" 2>/dev/null)
     while IFS= read -r ev; do
       want=$(jq -r --arg ev "$ev" '.hooks[$ev][].hooks[].command? // empty' "$manifest" | parse_names | sed '$!G')
-      got=$(env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS CLAUDE_PROJECT_DIR="$st/proj" \
+      got=$(env -u SYG_PROFILE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_CODE_ENTRYPOINT -u SYG_ROLE_HEADLESS SYG_ENABLE="$optin_on" CLAUDE_PROJECT_DIR="$st/proj" \
         bash "$st/hooks/run.sh" --event "$ev" <<<'{}' 2>&1 >/dev/null)
       [ "$got" = "$want" ] \
         || report "run.sh --event $ev runs [$(tr '\n' ' ' <<<"$got")] but events.json wires [$(tr '\n' ' ' <<<"$want")]"
@@ -503,7 +507,7 @@ expect tsv-unwired "components.tsv names publish-gate but events.json does not w
 mutant headless-drift; sed 's/ context-size-reminder"$/"/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/headless-drift/plugins/seyag/hooks/lib/components.sh"
 expect headless-drift "SYG_HEADLESS_OFF_HOOKS differs from the components.tsv hooks of: turn-shape context"
 
-mutant optin-fb-drift; sed 's/^SYG_OPTIN_FALLBACK="security"$/SYG_OPTIN_FALLBACK=""/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/optin-fb-drift/plugins/seyag/hooks/lib/components.sh"
+mutant optin-fb-drift; sed 's/^SYG_OPTIN_FALLBACK="security repo-declaration"$/SYG_OPTIN_FALLBACK=""/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/optin-fb-drift/plugins/seyag/hooks/lib/components.sh"
 expect optin-fb-drift "SYG_OPTIN_FALLBACK () differs from the components.tsv @optin components"
 
 mutant optin-stub-on; sed 's/^  syg_enabled() { .*/  syg_enabled() { return 0; }/' "$REPO/plugins/seyag/hooks/session-start.sh" > "$TMP/optin-stub-on/plugins/seyag/hooks/session-start.sh"

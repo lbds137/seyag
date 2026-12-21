@@ -78,7 +78,7 @@ _syg_pwd=$PWD
 # Components: the rules-link warning and the compact checklist belong to the
 # `rules` component (SYG_PROFILE / SYG_DISABLE); the version line and the
 # machine-gate lines never do. A resolver that will not load leaves everything on
-# except the opt-in `security` component (lib/components.sh SYG_OPTIN_FALLBACK),
+# except the opt-in `security` and `repo-declaration` components (lib/components.sh SYG_OPTIN_FALLBACK),
 # which only its deprecated legacy trigger (--ignore-optin) can still reach.
 HOOK_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/components.sh
@@ -86,7 +86,7 @@ if [ -r "$HOOK_DIR/lib/components.sh" ] && source "$HOOK_DIR/lib/components.sh" 
   && declare -F syg_enabled >/dev/null; then
   :
 else
-  syg_enabled() { [ "$1" != security ] || [ "${2:-}" = --ignore-optin ]; }
+  syg_enabled() { { [ "$1" != security ] && [ "$1" != repo-declaration ]; } || [ "${2:-}" = --ignore-optin ]; }
 fi
 
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"

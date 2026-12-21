@@ -25,11 +25,9 @@ import os
 import re
 import shutil
 import subprocess
-import sys
-import io
-import tempfile
 
 import json_fields
+import live_judge
 
 _TOOLS = ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit")
 allow = (0, "", "")
@@ -259,100 +257,12 @@ def _edit_path(tool_name, file_path, cwd, roots):
 
 
 def _bash_path(cmd, cwd, roots):
-    """The judge import: lib/live_checkout.py is top-level code (its docstring
-    pins the contract), so it is popped from sys.modules and re-imported per
-    call, with the command on fd 3 (one trailing newline, like the old
-    herestring) and CWD/LIVE_ROOTS in the env. Its stdout is captured; a
-    non-zero exit, an empty verdict or any exception allows."""
-    sys.modules.pop("live_checkout", None)
-    saved_stdout = sys.stdout
-    saved_cwd_env = os.environ.get("CWD")
-    saved_roots_env = os.environ.get("LIVE_ROOTS")
-    tmp = None
-    captured = ""
-    failed = False
-    # fd-3 dance: TemporaryFile grabs the lowest free fd — fd 3 itself when the
-    # caller's process has none there — and the judge's open(3) file object is
-    # collected at the end of the import, closing that same fd. So fd 3 is
-    # occupied first (a dup of the caller's fd 3 when it exists, a devnull
-    # holder when it doesn't), the tempfile lands higher, and dup2 re-points
-    # fd 3 at the tempfile; the original is restored in finally. The judge may
-    # close fd 3 on collection, so every restore tolerates EBADF.
-    saved3 = None
-    holder = None
-    had_fd3 = True
-    try:
-        saved3 = os.dup(3)
-    except OSError:
-        had_fd3 = False
-        # os.open grabs the lowest free fd — fd 3 itself when 0-2 are open,
-        # something lower when the caller closed one of those. Either way fd 3
-        # must end up holding the devnull: dup2 the holder onto 3 when os.open
-        # landed elsewhere (3 is free here — os.dup(3) just failed), else leave
-        # it where it is. holder=None both ways — the finally's close(3)
-        # releases it — so the tempfile below can never land on fd 3 and be
-        # closed out from under the judge.
-        holder = os.open(os.devnull, os.O_RDWR)
-        if holder != 3:
-            os.dup2(holder, 3)
-            os.close(holder)
-        holder = None
-    try:
-        tmp = tempfile.TemporaryFile()
-        tmp.write((cmd + "\n").encode("utf-8", "surrogateescape"))
-        tmp.flush()
-        tmp.seek(0)
-        os.dup2(tmp.fileno(), 3)
-        os.environ["CWD"] = cwd
-        os.environ["LIVE_ROOTS"] = "\n".join(roots)
-        sys.stdout = io.StringIO()
-        try:
-            import live_checkout  # noqa: F401
-        except SystemExit as exc:
-            # The old wrapper allowed on ANY non-zero judge exit (`|| exit 0`):
-            # a judge that exits nonzero has no verdict, so never parse
-            # whatever stdout it left behind (recursive-rm-guard's pattern).
-            if exc.code not in (None, 0):
-                failed = True
-        except Exception:
-            failed = True
-        captured = sys.stdout.getvalue()
-    except Exception:
-        failed = True
-    finally:
-        sys.stdout = saved_stdout
-        if saved_cwd_env is None:
-            os.environ.pop("CWD", None)
-        else:
-            os.environ["CWD"] = saved_cwd_env
-        if saved_roots_env is None:
-            os.environ.pop("LIVE_ROOTS", None)
-        else:
-            os.environ["LIVE_ROOTS"] = saved_roots_env
-        if had_fd3 and saved3 is not None:
-            try:
-                os.dup2(saved3, 3)
-                os.close(saved3)
-            except OSError:
-                pass
-        else:
-            try:
-                os.close(3)
-            except OSError:
-                pass
-            if holder is not None:
-                try:
-                    os.close(holder)
-                except OSError:
-                    pass
-        if tmp is not None:
-            try:
-                tmp.close()
-            except OSError:
-                pass
-    if failed:
+    """The judge import (lib/live_judge.py runs lib/live_checkout.py in
+    process): CWD/LIVE_ROOTS in the env, the command on fd 3. A failed judge,
+    an empty verdict or any exception allows."""
+    lines = live_judge.judge(cmd, {"CWD": cwd, "LIVE_ROOTS": "\n".join(roots)})
+    if lines is None:
         return allow
-    lines = captured.split("\n")
     block_root = lines[0] if len(lines) > 0 else ""
     block_def = lines[1] if len(lines) > 1 else ""
     block_reason = lines[2] if len(lines) > 2 else ""
