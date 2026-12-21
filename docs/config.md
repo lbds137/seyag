@@ -197,10 +197,16 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `CLAUDE_PLUGIN_REGISTRY` | `$HOME/.claude/plugins/installed_plugins.json` | Path to installed_plugins.json read by statusline to compare the installed seyag version against the checkout manifest. | `bin/statusline`, `lib/config_env.py` | env only |
 | `CLAUDE_VERSIONS_DIR` | `$HOME/.local/share/claude/versions` | Directory of staged native Claude Code version downloads checked by statusline for the CC update nudge. | `bin/statusline`, `lib/config_env.py` | env only |
 | `SYG_EXTRA_USAGE_TOML` | unset | Path to a TOML file with bought_usd and optional used_usd_at_anchor read on each statusline render. | `bin/statusline` | user only |
+| `SYG_STATUSLINE_CREDIT_STALE_MIN` | `30` | Minutes of data age at which a prepaid-credit figure on the statusline API-key lane gains a gray `as of HH:MM` (weekday word when not today); 0 turns it off, a non-numeric value counts as 30. | `bin/statusline` | user + project |
+| `SYG_STATUSLINE_CRITICAL_MARK` | `1` | Set to 0 to drop the bold figure and `!` mark the statusline puts on a plan or z.ai window at 80% or more. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_DEBUG` | unset | Set to 1 to append terminal column, fit budget, and wrap diagnostics to the statusline. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_EXTRA_USAGE` | unset | Set to 0 to hide the plan extra-usage segment on the statusline. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_FIT_MARGIN` | `5` | Columns subtracted from COLUMNS (non-negative integer) when fitting wrapped statusline rows. | `bin/statusline` | user + project |
+| `SYG_STATUSLINE_LABEL_COLOR` | unset | Six hex digits (no #) opting in a truecolor for the statusline labels that otherwise use the default colour (5h:, wk:, the effort mark, the session cost); any other value leaves them as they were. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_SWEEP` | `1` | Set to 0 to disable the daily writer-litter sweep of the claude-statusline cache. | `bin/statusline` | user + project |
+| `SYG_STATUSLINE_VERSION_MIN_COLUMNS` | unset | Positive integer opting in to omitting the calm CC and SYG version blocks when COLUMNS is a number under it; update-nudge blocks stay. | `bin/statusline` | user + project |
+| `SYG_STATUSLINE_WEEK_CACHE_MAX_AGE` | `300` | Seconds a usage cache may be old and still supply the statusline week figure; a non-numeric value counts as 300. | `bin/statusline` | user + project |
+| `SYG_STATUSLINE_WEEK_SOURCE` | `auto` | Set to stdin to keep the statusline week figure from the harness input; auto (or unset) lets a fresh usage cache with a weekly_all entry supply it, with its reset. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_WRAP_COLUMNS` | unset | Positive integer column threshold opting in multi-row segment wrapping on the statusline. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_ZAI_USAGE` | `<script_dir>/zai-usage` | Override path to the zai-usage binary invoked by statusline on the z.ai lane. | `bin/statusline`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
 

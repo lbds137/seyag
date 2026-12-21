@@ -2,6 +2,17 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.364 - 2026-12-21
+
+### Features
+- **statusline:** a prepaid-credit figure whose data is older than `SYG_STATUSLINE_CREDIT_STALE_MIN` minutes (default 30, `0` off) gains a gray `as of HH:MM` (weekday word when not today): a ledger estimate ages by the ledger file's mtime, a stale-served provider sum by its `provider_fetched_at`, a fresh provider sum carries no word (TASK-520)
+- **statusline:** a plan or z.ai window at 80% or more renders bold with a `!` after the percent, so the signal no longer rests on colour; `SYG_STATUSLINE_CRITICAL_MARK=0` turns it off (TASK-521)
+- **statusline:** opt-in `SYG_STATUSLINE_LABEL_COLOR` (six hex digits) colours the default-colour labels (`5h:`, `wk:`, the effort mark, the session cost), and opt-in `SYG_STATUSLINE_VERSION_MIN_COLUMNS` drops the calm CC and SYG version blocks under that many columns while keeping update nudges (TASK-521; the alert hoist stays open, no alert source exists on this line)
+- **statusline:** on the plan lane the week figure and its reset come from the usage cache's `weekly_all` entry while that cache is at most `SYG_STATUSLINE_WEEK_CACHE_MAX_AGE` seconds old (default 300), so a pane idle for hours no longer shows the harness input's old figure; `SYG_STATUSLINE_WEEK_SOURCE=stdin` keeps the input's figure (TASK-523; the harness-side staleness is inferred from the code, not observed)
+
+### Tests
+- **statusline:** probe rows pin that a session whose env does not match `SYG_CREDIT_WHEN` renders no credit figure, the lane test TASK-522 asked for (no code change); 38 new rows in all
+
 ## 0.3.363 - 2026-12-21
 
 ### Features

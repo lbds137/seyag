@@ -230,6 +230,17 @@ anth_plan_label="claude.ai"
 # Separator shorthand
 sep="${gray} · ${reset}"
 
+# Optional label colour (opt-in, SYG_STATUSLINE_LABEL_COLOR): exactly six hex
+# digits (no leading #) become a truecolor foreground for the labels that would
+# otherwise use the terminal's default colour; anything else leaves the bytes
+# as they were. Checked in the C locale (bracket ranges are locale-dependent).
+label_c=""
+is_hex6() { local LC_ALL=C; [[ $1 =~ ^[0-9A-Fa-f]{6}$ ]]; }
+if is_hex6 "${SYG_STATUSLINE_LABEL_COLOR:-}"; then
+    _lc=${SYG_STATUSLINE_LABEL_COLOR}
+    label_c="\033[38;2;$((16#${_lc:0:2}));$((16#${_lc:2:2}));$((16#${_lc:4:2}))m"
+fi
+
 # Percentage → traffic-light color (shared by context + rate limits)
 pct_color() {
     local p=$1
@@ -295,14 +306,23 @@ wrap_rows() {
 # zero/missing epoch omits its arrow. Colors come from pct_color; formatting changes happen here
 # and nowhere else.
 render_windows() {
-    local p5=$1 r5=$2 pw=$3 rw=$4 seg="" wk=""
+    local p5=$1 r5=$2 pw=$3 rw=$4 seg="" wk="" l5="5h:" lw="wk:" m5="" mw=""
+    # Labels wear the opt-in label colour (SYG_STATUSLINE_LABEL_COLOR) when set.
+    [ -n "$label_c" ] && { l5="${label_c}5h:${reset}"; lw="${label_c}wk:${reset}"; }
+    # Critical mark (opt-out, SYG_STATUSLINE_CRITICAL_MARK=0): a window at or past
+    # the red threshold gets a bang after the % and the figure turns bold, so the
+    # signal does not rest on colour alone.
+    if [ "${SYG_STATUSLINE_CRITICAL_MARK:-}" != 0 ]; then
+        [ "$p5" -ge 80 ] 2>/dev/null && m5="!"
+        [ "$pw" -ge 80 ] 2>/dev/null && mw="!"
+    fi
     if [ -n "$p5" ]; then
-        seg="5h: $(pct_color "$p5")${p5}%${reset}"
+        seg="$l5 $(pct_color "$p5")${m5:+$bold}${p5}%${m5}${reset}"
         [ -n "$r5" ] && [ "$r5" -gt 0 ] 2>/dev/null && \
             seg="$seg ${gray}(→$(date -d "@$r5" +%H:%M 2>/dev/null))${reset}"
     fi
     if [ -n "$pw" ]; then
-        wk="wk: $(pct_color "$pw")${pw}%${reset}"
+        wk="$lw $(pct_color "$pw")${mw:+$bold}${pw}%${mw}${reset}"
         [ -n "$rw" ] && [ "$rw" -gt 0 ] 2>/dev/null && \
             wk="$wk ${gray}(→$(date -d "@$rw" '+%a %H:%M' 2>/dev/null))${reset}"
         [ -n "$seg" ] && seg="$seg "
@@ -390,6 +410,8 @@ if [ -n "$effort" ]; then
                 effort_hint="${gray}→${effort_want}${reset}" ;;
         esac
     fi
+    # Opt-in label colour only where the mark would use the default colour.
+    [ -n "$label_c" ] && [ "$effort_color" = "$reset" ] && effort_color="$label_c"
     output="$output ${effort_color}⚡${effort}${reset}${effort_hint}"
 fi
 if [ "$fast_mode" = "true" ]; then
@@ -655,7 +677,11 @@ elif [ "$vendor_lane" = anthropic-api ]; then
     fi
     if [ -n "$credit_json" ]; then
         cr_remaining="" cr_spent=0 cr_over=0 cr_total=0 cr_exp="" cr_days="" cr_est=true
+        cr_stale=false cr_fetched="" cr_src=""
         eval "$(jq -r '
+            @sh "cr_stale=\(.provider_stale == true)",
+            @sh "cr_fetched=\(.provider_fetched_at // "" | strings)",
+            @sh "cr_src=\(.source // "" | strings)",
             @sh "cr_remaining=\(.remaining_usd // "")",
             @sh "cr_spent=\(.spent_usd // 0)",
             @sh "cr_over=\(.overage_usd // 0)",
@@ -683,17 +709,46 @@ elif [ "$vendor_lane" = anthropic-api ]; then
         else
             output="$output ${red}\$0.00${cr_esttag}${reset}"
         fi
+        # Age word (SYG_STATUSLINE_CREDIT_STALE_MIN minutes, default 30, 0 = off,
+        # non-numeric = 30). The data's age is read at render time, never from the
+        # balance cache: a ledger-derived estimate (keyless, or no provider sum)
+        # is as old as the ledger file's mtime; a keyed render serving a stale
+        # provider sum is as old as its provider_fetched_at (ISO UTC). A fresh
+        # provider sum carries no word. An unparsable or future stamp: no word.
+        cr_thr=${SYG_STATUSLINE_CREDIT_STALE_MIN:-30}
+        [[ "$cr_thr" =~ ^[0-9]+$ ]] || cr_thr=30
+        if [ "$cr_thr" -gt 0 ]; then
+            cr_ts=""
+            if [ "$cr_stale" = true ]; then
+                [ -n "$cr_fetched" ] && cr_ts=$(date -d "$cr_fetched" +%s 2>/dev/null)
+            elif [ -z "$cr_src" ] || [ "$cr_src" = ledger ]; then
+                cr_ts=$(stat -c %Y "$SYG_CREDIT_LEDGER" 2>/dev/null)
+            fi
+            if [[ "$cr_ts" =~ ^[0-9]+$ ]]; then
+                printf -v cr_now '%(%s)T' -1
+                if [ $(( cr_now - cr_ts )) -ge $(( cr_thr * 60 )) ]; then
+                    printf -v cr_today '%(%F)T' -1
+                    printf -v cr_day '%(%F)T' "$cr_ts"
+                    if [ "$cr_day" = "$cr_today" ]; then
+                        printf -v cr_hm '%(%H:%M)T' "$cr_ts"
+                    else
+                        printf -v cr_hm '%(%a %H:%M)T' "$cr_ts"
+                    fi
+                    output="$output ${gray}as of ${cr_hm}${reset}"
+                fi
+            fi
+        fi
     fi
 elif [ -z "$rl_5h" ] && [ -z "$rl_7d" ]; then
     # Plan lane without rate limits in the input: the label alone.
     output="$output${sep}${anth_brand}${anth_plan_label}${reset}"
 else
     # Plan lane: label, then the plan windows.
-    rl_segment=$(render_windows "$rl_5h" "$rl_5h_reset" "$rl_7d" "$rl_7d_reset")
     # Per-model weekly windows (Fable) are not in the statusline input — only
     # /api/oauth/usage carries them, as limits[] kind=weekly_scoped. Read a
     # cached copy; refresh it in the background so the statusline never waits
-    # on the network.
+    # on the network. The refresh and the cache read come before the windows
+    # render because the same cache also carries the current week figure.
     usage_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/usage.json"
     usage_refreshing="$usage_cache.refreshing"
     usage_ttl=120
@@ -719,7 +774,35 @@ else
         ) </dev/null &>/dev/null &
         disown 2>/dev/null
     fi
-    rl_fable=$(jq -r '[.limits[]? | select(.kind == "weekly_scoped" and .scope.model.display_name == "Fable") | .percent][0] // empty | round' "$usage_cache" 2>/dev/null)
+    # One jq pass over the cache: the Fable cap and the weekly_all entry.
+    rl_fable="" wk_cache_pct="" wk_cache_reset=""
+    eval "$(jq -r '
+        ([.limits[]? | select(.kind == "weekly_scoped" and .scope.model.display_name == "Fable") | .percent][0] | if type == "number" then round else null end) as $f |
+        ([.limits[]? | select(.kind == "weekly_all")][0] // {}) as $w |
+        (if ($w.percent | type) == "number" then ($w.percent | round) else null end) as $wp |
+        @sh "rl_fable=\($f // "")",
+        @sh "wk_cache_pct=\($wp // "")",
+        @sh "wk_cache_reset=\(($w.resets_at // "") | strings)"' "$usage_cache" 2>/dev/null)"
+    # Week figure from the fresh usage cache (SYG_STATUSLINE_WEEK_SOURCE: stdin
+    # forces the statusline input's figure; unset or auto lets the cache win).
+    # The input's rate_limits only change when the harness has a new API
+    # response, so an idle pane re-rendering on a timer keeps showing the old
+    # week figure; the cache is refreshed from every render at most each
+    # usage_ttl seconds. A cache older than SYG_STATUSLINE_WEEK_CACHE_MAX_AGE
+    # seconds (default 300; non-numeric = 300), missing, or without a numeric
+    # weekly_all percent leaves the input's figure alone. The reset follows the
+    # entry's resets_at; a parse failure keeps the input's reset.
+    wk_max_age=${SYG_STATUSLINE_WEEK_CACHE_MAX_AGE:-300}
+    [[ "$wk_max_age" =~ ^[0-9]+$ ]] || wk_max_age=300
+    if [ "${SYG_STATUSLINE_WEEK_SOURCE:-auto}" != stdin ] && [ -n "$wk_cache_pct" ] \
+        && [ "$cache_age" -ge 0 ] && [ "$cache_age" -le "$wk_max_age" ]; then
+        rl_7d=$wk_cache_pct
+        if [ -n "$wk_cache_reset" ]; then
+            wk_cache_epoch=$(date -d "$wk_cache_reset" +%s 2>/dev/null)
+            [[ "$wk_cache_epoch" =~ ^[0-9]+$ ]] && rl_7d_reset=$wk_cache_epoch
+        fi
+    fi
+    rl_segment=$(render_windows "$rl_5h" "$rl_5h_reset" "$rl_7d" "$rl_7d_reset")
     if [ -n "$rl_fable" ]; then
         c=$(pct_color "$rl_fable")
         rl_segment="$rl_segment ${gray}fable: ${reset}${c}${rl_fable}%${reset}"
@@ -868,6 +951,8 @@ else
     # Plain, not bold: escalation must LOOK like escalation (bold-white base
     # made the first colored step render less prominent than the base).
     cost_color=""
+    # Opt-in label colour (SYG_STATUSLINE_LABEL_COLOR) only on the plain base.
+    [ -n "$label_c" ] && cost_color="$label_c"
 fi
 output="$output${sep}${cost_color}session${reset} ${cost_color}\$${cost_formatted}${reset}"
 
@@ -897,8 +982,15 @@ fi
 # the toolchain fact. Line grammar: colon = field inside a block, dot = block
 # boundary.)
 cc_shown=0
+# Narrow-width drop (opt-in, SYG_STATUSLINE_VERSION_MIN_COLUMNS=N): with COLUMNS
+# a number under N the calm CC and SYG blocks are omitted; an update nudge (the
+# yellow ⬆ form) always stays. COLUMNS unset or non-numeric never drops.
+drop_ver=0
+if [[ "${SYG_STATUSLINE_VERSION_MIN_COLUMNS:-}" =~ ^[1-9][0-9]*$ ]] && [[ "${COLUMNS:-}" =~ ^[0-9]+$ ]] \
+    && [ "$COLUMNS" -lt "$SYG_STATUSLINE_VERSION_MIN_COLUMNS" ]; then
+    drop_ver=1
+fi
 if [ -n "$version" ]; then
-    cc_shown=1
     # Update nudge: the native install stages downloads in
     # ~/.local/share/claude/versions — a dir entry NEWER than the running
     # version means downloaded-and-waiting-for-restart. Local reads only,
@@ -908,8 +1000,10 @@ if [ -n "$version" ]; then
     # next block's ornament); calm, label pops in brand color, version gray.
     cc_newest=$(ls -1 "${CLAUDE_VERSIONS_DIR:-$HOME/.local/share/claude/versions}" 2>/dev/null | sort -V | tail -1)
     if [ -n "$cc_newest" ] && [ "$cc_newest" != "$version" ] && [ "$cc_newest" = "$(printf '%s\n%s\n' "$version" "$cc_newest" | sort -V | tail -1)" ]; then
+        cc_shown=1
         output="$output${sep}${yellow}CC: ${version}⬆${reset}"
-    else
+    elif [ "$drop_ver" = 0 ]; then
+        cc_shown=1
         output="$output${sep}${cc_brand}CC:${reset} ${gray}${version}${reset}"
     fi
 fi
@@ -954,7 +1048,7 @@ if [ -n "$syg_installed" ] && [ -n "$syg_repo" ]; then
     if [ "$syg_repo" != "$syg_installed" ] && [ "$syg_repo" = "$(printf '%s\n%s\n' "$syg_installed" "$syg_repo" | sort -V | tail -1)" ]; then
         # Nudge stays fully yellow: escalation must look like escalation.
         output="$output${syg_sep}${yellow}SYG: ${syg_installed}⬆${reset}"
-    else
+    elif [ "$drop_ver" = 0 ]; then
         # Label pops in the SYG brand violet; version text stays gray.
         output="$output${syg_sep}${syg_brand}SYG:${reset} ${gray}${syg_installed}${reset}"
     fi
