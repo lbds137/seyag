@@ -58,15 +58,16 @@ fi
 [ ! -e "$tmp/w/.review-context/diff.raw" ] && ok "D2: the raw intermediate file is removed" || bad "D2: diff.raw left behind"
 
 rc=$(run)
-if [ "$rc" = 0 ] && [ "$(cat "$tmp/w/.review-context/diff.patch")" = "$(printf '+plain line\n+another')" ]; then
+printf '+plain line\n+another\n' >"$tmp/plain.expect"
+if [ "$rc" = 0 ] && cmp -s "$tmp/w/.review-context/diff.patch" "$tmp/plain.expect"; then
     ok "D3: a plain diff comes through unchanged"
 else
     bad "D3: rc=$rc diff=$(cat "$tmp/w/.review-context/diff.patch" 2>/dev/null)"
 fi
 
 rc=$(run PROBE_GH_FAIL=1)
-if [ "$rc" != 0 ] && grep -qF 'The diff could not be fetched' "$tmp/out"; then
-    ok "D4: a failing gh stops the step with the diff-could-not-be-fetched error"
+if [ "$rc" != 0 ] && grep -qF 'The diff could not be fetched' "$tmp/out" && [ ! -e "$tmp/w/.review-context/diff.patch" ]; then
+    ok "D4: a failing gh stops the step with the diff-could-not-be-fetched error and leaves no diff.patch"
 else
     bad "D4: rc=$rc out=$(cat "$tmp/out") err=$(cat "$tmp/err")"
 fi
