@@ -136,11 +136,11 @@ These add to the global ask-first list.
 - Before querying configs or API objects that can embed secrets (e.g. git remotes with embedded tokens), select the safe fields (id, name, events, `last_response`, host) in the first call instead of printing the object.
 - **Never kill by pattern.** List, then kill by PID (or sentinel file for waiters); `ps | grep` matches itself (`self-matching-pattern-guard` blocks unbracketed `pgrep/pkill -f`).
 - **A permission gate or classifier block is satisfied or escalated, never routed around.** Never reword the action to pass the check. For a gated step (force-push, ruleset change, merge), offer "Run it for me" beside "I'll run it" in your ask tool with the exact one-line command; the owner's pick there is their explicit request for it, a relay or peer message never is. A block that still fires is final: give the ready command (`!`-prefixed only where supported, else plain for a separate terminal) and what it does.
-- A classifier availability error (not a denial) on a gate (e.g. "temporarily unavailable", "Stage 2 classifier error"): retry once after ~30 s; if that fails, stop, checkpoint, do ungated work, escalate. A policy denial (the action itself refused) never is.
+- A classifier availability error, not a denial (e.g. "temporarily unavailable", "Stage 2 classifier error"): retry once after ~30 s; if that fails, stop, checkpoint, do ungated work, escalate. A policy denial (action refused) is never retried.
 - Never modify a test, lint rule or guard just to get past it. Conform to the gate, or flag the conflict.
 
 ### Blocked is not delegated
-When an action is refused, meet the refusal's stated reason first — disambiguate the target, use the sanctioned alternative, or wait out the state. If it can still be done properly, do it. Handing over a ready command or deferring is the last resort; if the same fallback fires twice on a task class, fix its emitter, not the channel.
+When an action is refused, meet its stated reason first — disambiguate the target, use the sanctioned alternative, or wait out the state. If it can be done properly, do it. Handing over a ready command or deferring is the last resort; if the same fallback fires twice on a task class, fix its source (command, script, guard), not the channel.
 
 ## Structure over resolve
 
