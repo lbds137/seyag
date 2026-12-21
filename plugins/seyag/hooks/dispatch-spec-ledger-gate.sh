@@ -37,7 +37,10 @@
 #      one `- ` row whose first words are `Existing home?` (case-insensitive;
 #      the question mark is required). None blocks. The row records the search
 #      for an existing home of the job before the unit adds a new copy; it may
-#      say `n/a: <reason>` but must still cite, as every row does.
+#      say `n/a: <reason>` but must still cite, as every row does. The row must
+#      open with `- Existing home?` (any ASCII case); `- **Existing home?**`, a
+#      `* ` bullet or `Existing home ?` do not match, and the block message
+#      names the exact form (accepted edge).
 #
 # Fixture check: run plugins/seyag/hooks/dispatch-spec-ledger-gate.probe.sh
 # after ANY edit to this hook.
@@ -211,7 +214,7 @@ HEADING_RE='^##+ *[Pp][Rr][Ee][Mm][Ii][Ss][Ee] [Ll][Ee][Dd][Gg][Ee][Rr][[:space:
 # edge, real specs rarely hit it.
 NEXT_SEC_RE='^##'
 ROW_RE='^[[:space:]]*- '
-HOME_ROW_RE='^-[[:space:]]+existing[[:space:]]+home\?'
+HOME_ROW_RE='^-[[:space:]]+[Ee][Xx][Ii][Ss][Tt][Ii][Nn][Gg][[:space:]]+[Hh][Oo][Mm][Ee]\?'
 BLANK_RE='^[[:space:]]*$'
 CONT_RE='^[[:space:]]+'
 # The cite test is a presence floor, not proof of a read: any backticked span or any
@@ -263,7 +266,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     ROW_COUNT=$((ROW_COUNT + 1))
     ROW_OPENING="${line#"${line%%[![:space:]]*}"}"
     ROW_TEXT="$line"
-    if [[ "${ROW_OPENING,,}" =~ $HOME_ROW_RE ]]; then
+    if [[ "$ROW_OPENING" =~ $HOME_ROW_RE ]]; then
       HAS_HOME_ROW=1
     fi
     continue
