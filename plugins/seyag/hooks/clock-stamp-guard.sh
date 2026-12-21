@@ -83,6 +83,15 @@
 # running text (first the disk text, then what its earlier edits leave); the
 # section scan is built only when a section lookup needs it.
 #
+# Near-future today (opt-in knob): with SYG_CLOCK_STAMP_NEAR_SECS set to an integer
+# above 60, an added MID-LINE stamp dated today (local) whose time is more than 60
+# and at most that many seconds ahead of now is blocked too ("future: today, N s
+# ahead of now"); other days and same-day times further ahead pass, and an
+# approximation marker after the date (`11-20 ~10:40`) still makes a stamp. Unset,
+# empty, non-integer or 60 or less = off, and nothing above changes. Only this hook
+# reads the knob; claude-role runs the same checker without it. The Bash twin is
+# clock-stamp-bash-guard.sh.
+#
 # Probe hook: SYG_CLOCK_STAMP_NOW (integer epoch seconds) overrides "now". It exists
 # for the probe, and a non-integer value falls back to the real clock.
 #
@@ -100,9 +109,13 @@
 # KNOWN GAPS (documented, not fixed):
 #   - Bash writes (printf >>, sed -i) do not go through Edit or Write. claude-role's
 #     own writes are judged too (its verbs run the checker before they write); other
-#     Bash writes are not.
+#     Bash writes are judged only when clock-stamp-bash-guard.sh is armed (its
+#     commands file lists a regex or `redirect-paths`) and matches the call.
 #   - A guess that lands behind the real time passes; all four real misses were ahead.
-#   - A time with no date (a bare 23:05) is not judged.
+#   - A time with no date (a bare 23:05) is not judged, here, in claude-role or in the
+#     Bash hook, on purpose (TASK-445 AC2): schedules, durations and cron-like text
+#     make the false-positive rate unbounded, and a bare time has no date to anchor
+#     "today".
 #   - One leading word is allowed, so a line that starts with a word and then a
 #     scheduled date-time is future-checked: an over-block, escaped with a code span.
 #   - fnmatch's * crosses /.
@@ -129,7 +142,7 @@ DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LIB="$DIR/lib/clock_stamp.py"
 [ -r "$LIB" ] || { IFS= read -r -d '' _ || true; exit 0; }
 
-SYG_CLOCK_STAMP_PATHS_FILE="$CFG" python3 "$LIB"
+SYG_CLOCK_STAMP_PATHS_FILE="$CFG" python3 "$LIB" --edit-near
 RC=$?
 [ "$RC" = 2 ] && exit 2
 exit 0

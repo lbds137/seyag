@@ -2,6 +2,12 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.360 - 2026-12-21
+
+### Features
+- **clock-stamp-bash-guard:** new opt-in PreToolUse hook (component `clock-stamp`, same toggle as clock-stamp-guard) that judges the clock stamps a Bash call writes. Armed by `SYG_CLOCK_STAMP_COMMANDS_FILE` (one regex per line; an optional `redirect-paths` line also judges writes to globs in the clock-stamp paths file); missing or empty file = off. In a judged call every real stamp, line-leading or mid-line, is checked by the new near-future-today rule (a stamp dated today, over 60 s and at most `SYG_CLOCK_STAMP_NEAR_SECS` ahead, default 10800); x-placeholder stamps block anywhere. TASK-445 (#PR)
+- **clock-stamp-guard:** setting `SYG_CLOCK_STAMP_NEAR_SECS` also applies near-future-today to mid-line stamps in Edit|Write; unset, behaviour is unchanged. A bare time with no date stays unjudged everywhere, recorded as a decision.
+
 ## 0.3.358 - 2026-12-20
 
 ### Improvements

@@ -40,6 +40,9 @@ FENCE_RE = re.compile(r"[ \t]*(`{3,}|~{3,})(.*)$")
 HEADING_RE = re.compile(r"^ {0,3}##[ \t]+(.*?)(?:[ \t]+#+)?\s*$")
 # A task checkbox after the markup: its line's stamp is a schedule, never line-leading.
 CHECKBOX_RE = re.compile(r"\[[ xX]\]\s")
+# Mid-line mode only: an approximation marker between the date and the time (`11-20 ~10:40`,
+# `11-20 ca. 10:40`) does not stop the stamp being a stamp; it is dropped before the scan.
+APPROX_RE = re.compile(r"(\d{2}-\d{2}) (?:~|ca\.[ ]?)(?=[\dxX]{2}:)")
 
 Stamp = namedtuple("Stamp", "text year mon day hh mm ss frac zone placeholder")
 Occ = namedtuple("Occ", "line kind text stamp")
@@ -221,16 +224,19 @@ def _is_leading(line, markup_end, start):
     return m is not None and m.end() == start
 
 
-def occurrences(masked):
+def occurrences(masked, mid=False):
     """Occ for each judged stamp in the masked lines.
 
-    kind is 'placeholder' (any position) or 'leading' (real digits, line-leading).
-    Mid-line real stamps are not judged and are left out.
+    kind is 'placeholder' (any position) or 'leading' (real digits, line-leading). A mid-line
+    real stamp is left out, unless mid is true: then it is kind 'mid' (the near-future-today
+    rule judges it), and an approximation marker after the date is dropped first.
     """
     out = []
     for idx, line in enumerate(masked):
         if not line.strip():
             continue
+        if mid:
+            line = APPROX_RE.sub(r"\1 ", line)
         markup_end = MARKUP_RE.match(line).end()
         for m in STAMP_RE.finditer(line):
             st = parse_stamp(m)
@@ -240,6 +246,8 @@ def occurrences(masked):
                 kind = "placeholder"
             elif _is_leading(line, markup_end, m.start()):
                 kind = "leading"
+            elif mid:
+                kind = "mid"
             else:
                 continue
             out.append(Occ(idx, kind, st.text, st))
@@ -249,7 +257,7 @@ def occurrences(masked):
 class Scan:
     """One text, scanned once: lines, fenced flags, judged stamps and headings."""
 
-    def __init__(self, text, fence=None):
+    def __init__(self, text, fence=None, mid=False):
         self.text = text
         self.lines = text.split("\n")
         self.flags = fenced_flags(self.lines, fence)
@@ -264,7 +272,7 @@ class Scan:
                     self.head_start.append(pos)
                     self.head_name.append(m.group(1))
             pos += len(s) + 1
-        self.occ = occurrences(self.masked)
+        self.occ = occurrences(self.masked, mid)
 
     def section_above(self, idx):
         """Name of the last '## ' heading above line idx, or None."""
@@ -344,7 +352,14 @@ def section_matches(sec, names):
                for n in names)
 
 
-def violations_for(new, old, now, names, section_of):
+def same_local_day(a, b):
+    return dt.datetime.fromtimestamp(a).date() == dt.datetime.fromtimestamp(b).date()
+
+
+def violations_for(new, old, now, names, section_of, near=None, near_only=False):
+    """Violations of the added stamps. near (seconds) arms the near-future-today rule: a stamp dated
+    today, more than GRACE_S and at most near seconds ahead. A leading stamp is future-checked at any
+    distance unless near_only (the Bash branch), where every real stamp gets the near rule alone."""
     out = []
     for o in added(new, old):
         if o.kind == "placeholder":
@@ -358,8 +373,14 @@ def violations_for(new, old, now, names, section_of):
             ep = instant(o.stamp, now)
         except Exception:
             continue
-        if ep is not None and ep > now + GRACE_S:
-            out.append((o.text, "future: %d s ahead of now" % int(ep - now), new.lines[o.line]))
+        if ep is None:
+            continue
+        ahead = ep - now
+        if o.kind == "leading" and not near_only:
+            if ahead > GRACE_S:
+                out.append((o.text, "future: %d s ahead of now" % int(ahead), new.lines[o.line]))
+        elif near is not None and GRACE_S < ahead <= near and same_local_day(ep, now):
+            out.append((o.text, "future: today, %d s ahead of now" % int(ahead), new.lines[o.line]))
     return out
 
 
@@ -369,8 +390,9 @@ class Text:
     only if a section lookup needs it, and its per-line fence table only if a fence lookup needs
     it. All cached."""
 
-    def __init__(self, path=None, text=None):
+    def __init__(self, path=None, text=None, mid=False):
         self.path = path
+        self.mid = mid
         self._read = path is None
         self._text = text
         self._scanned = False
@@ -388,7 +410,7 @@ class Text:
     def scan(self):
         if not self._scanned:
             self._scanned = True
-            self._scan = Scan(self.text) if self.text is not None else None
+            self._scan = Scan(self.text, mid=self.mid) if self.text is not None else None
         return self._scan
 
     def fence_at(self, off):
@@ -433,7 +455,7 @@ def replaced(text, old, new_s, replace_all):
     return text.replace(old, new_s) if replace_all else text.replace(old, new_s, 1)
 
 
-def edit_blocks(state, old, new_s, replace_all, now, names):
+def edit_blocks(state, old, new_s, replace_all, now, names, near=None):
     """Violations of one Edit against state's text. Each occurrence of old is judged inside its
     own line: the text before and after it on that line wraps both new_s and old, under the fence
     open at the line's start (no newline is added, so line indexes hold). Blocks identical to one
@@ -441,9 +463,9 @@ def edit_blocks(state, old, new_s, replace_all, now, names):
     text = state.text if old else None
     offs = match_offsets(text, old, replace_all) if text is not None else []
     if not offs:
-        new = Scan(new_s)
-        return violations_for(new, Scan(old), now, names,
-                              lambda i, n=new: section_for_edit(n, i, state, -1))
+        new = Scan(new_s, mid=near is not None)
+        return violations_for(new, Scan(old, mid=near is not None), now, names,
+                              lambda i, n=new: section_for_edit(n, i, state, -1), near)
     blocks = []
     for off in offs:
         ls = text.rfind("\n", 0, off) + 1
@@ -453,10 +475,10 @@ def edit_blocks(state, old, new_s, replace_all, now, names):
             le = len(text)
         prefix, suffix = text[ls:off], text[end:le]
         fence = state.fence_at(ls)
-        new = Scan(prefix + new_s + suffix, fence)
-        old_scan = Scan(prefix + old + suffix, fence)
+        new = Scan(prefix + new_s + suffix, fence, near is not None)
+        old_scan = Scan(prefix + old + suffix, fence, near is not None)
         got = violations_for(new, old_scan, now, names,
-                             lambda i, n=new, o=off: section_for_edit(n, i, state, o))
+                             lambda i, n=new, o=off: section_for_edit(n, i, state, o), near)
         blocks += [b for b in got if b not in blocks]
     return blocks
 
@@ -473,8 +495,8 @@ def local_now(now):
     return d.strftime("%Y-%m-%d %H:%M:%S ") + (d.tzname() or d.strftime("%z"))
 
 
-def render(blocks, now):
-    out = [BANNER]
+def render(blocks, now, banner=BANNER):
+    out = [banner]
     for text, rule, line in blocks:
         out.append("  %s  %s" % (text, rule))
         out.append("      line: %s" % line.strip()[:200])
@@ -486,7 +508,7 @@ def render(blocks, now):
     return "\n".join(out) + "\n"
 
 
-def check(payload):
+def check(payload, near=None):
     if not isinstance(payload, dict):
         return None
     tool = payload.get("tool_name")
@@ -512,11 +534,12 @@ def check(payload):
         return None
 
     now = now_epoch()
-    state = Text(path=abs_path)
+    mid = near is not None
+    state = Text(path=abs_path, mid=mid)
     blocks = []
     if tool == "Write":
-        new = Scan(tin.get("content") if isinstance(tin.get("content"), str) else "")
-        blocks = violations_for(new, state.scan() or Scan(""), now, names, new.section_above)
+        new = Scan(tin.get("content") if isinstance(tin.get("content"), str) else "", mid=mid)
+        blocks = violations_for(new, state.scan() or Scan(""), now, names, new.section_above, near)
     else:
         if tool == "Edit":
             pairs = [(tin.get("old_string"), tin.get("new_string"), tin.get("replace_all") is True)]
@@ -528,24 +551,36 @@ def check(payload):
         for old, new_text, replace_all in pairs:
             old = old if isinstance(old, str) else ""
             new_s = new_text if isinstance(new_text, str) else ""
-            blocks += edit_blocks(state, old, new_s, replace_all, now, names)
+            blocks += edit_blocks(state, old, new_s, replace_all, now, names, near)
             if tool == "MultiEdit":
                 # Only MultiEdit consults this text again (its later edits are judged
                 # against it); a single Edit has no later pair, so the running text is
                 # never rebuilt for it.
                 if old and state.text is not None and old in state.text:
-                    state = Text(text=replaced(state.text, old, new_s, replace_all))
+                    state = Text(text=replaced(state.text, old, new_s, replace_all), mid=mid)
                 elif not old and not state.text:
                     # An empty old_string on a missing or empty file creates it: its text is the new text.
-                    state = Text(text=new_s)
+                    state = Text(text=new_s, mid=mid)
     if not blocks:
         return None
     return render(blocks, now)
 
 
-def main():
+def near_secs(raw):
+    """SYG_CLOCK_STAMP_NEAR_SECS as an integer above GRACE_S, else None."""
+    raw = (raw or "").strip()
+    if re.fullmatch(r"\d+", raw) and int(raw) > GRACE_S:
+        return int(raw)
+    return None
+
+
+def main(argv=None):
+    # The mid-line near-future-today rule is the Edit hook's opt-in: only its wrapper passes
+    # --edit-near, so a caller that runs this file without it (claude-role) never sees the knob.
+    argv = sys.argv[1:] if argv is None else argv
+    near = near_secs(os.environ.get("SYG_CLOCK_STAMP_NEAR_SECS")) if "--edit-near" in argv else None
     try:
-        msg = check(json.loads(sys.stdin.read()))
+        msg = check(json.loads(sys.stdin.read()), near)
     except Exception:
         return 0
     if msg:
