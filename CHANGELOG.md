@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.358 - 2026-12-20
+
+### Improvements
+- **core rules:** the permission-gate rule now has a session offer "Run it for me" beside "I'll run it" in its own ask tool, with the exact one-line command, for a gated step (force-push, ruleset change, merge); the owner's pick there is the specific-action ask, a relay or peer message never is, and a block that still fires is final (the ready command is the fallback, never a reroute). Per the owner's ask-tool answer of 12-20 20:19. `core.md` shrinks by 7 characters: the classifier-error example list and the "Blocked is not delegated" wording are shortened (TASK-514, #817)
+
 ## 0.3.357 - 2026-12-20
 
 ### Features
