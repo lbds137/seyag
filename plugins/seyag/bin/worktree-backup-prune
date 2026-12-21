@@ -21,8 +21,11 @@
 # reported on stderr, exit 3, and the loop continues. --exclude DIR (repeatable) protects a run directory.
 #
 # Hook point: a timer or any caller runs `worktree-backup-prune --apply`. safe-worktree-clean also calls it
-# once at the end of a successful --apply-hold run, excluding the run directory it just wrote, unless
-# SYG_WORKTREE_BACKUP_PRUNE=0; a failure there warns on stderr and never changes safe-worktree-clean's exit.
+# once at the end of a successful --apply-hold or --apply-eligible run (one repo or a whole multi-repo sweep),
+# excluding the run directory it just wrote, unless SYG_WORKTREE_BACKUP_PRUNE=0; that automatic call raises a
+# zero-day window to 1 and passes the backup root explicitly. A failure there warns on stderr and never
+# changes safe-worktree-clean's exit. Ages are local-time based: a changed time zone between the write and the
+# prune shifts an age by the offset (hours, immaterial against a window of days).
 #
 # Exit: 0 ok (a missing backup root prints `no backup dir: <root>` and exits 0); 2 usage or knob error;
 # 3 a removal failed.

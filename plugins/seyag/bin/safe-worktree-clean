@@ -92,6 +92,10 @@
 # dir lies outside the repo and all its listed worktrees and is not on tmpfs/ramfs (unless
 # SYG_WORKTREE_BACKUP_ALLOW_VOLATILE=1) before removing anything; a plan mismatch, a rejected
 # backup dir, or a refused commit-carrying plan exits 2 and removes nothing (SAFE trees included).
+# After a successful --apply-hold or --apply-eligible run (one repo, or a whole multi-repo sweep) it also
+# prunes EARLIER backup run dirs older than SYG_WORKTREE_BACKUP_KEEP_DAYS (default 7; a 0 is raised to 1 for
+# this automatic call) via worktree-backup-prune, never the run dir it just wrote; SYG_WORKTREE_BACKUP_PRUNE=0
+# turns that off, and a prune failure only warns.
 # A plan containing a commit-carrying tree refuses with one line per offending tree (naming the
 # tree and its commit count beyond <base>: `N commit(s) not on <base>`, `? commit(s) not on
 # <base>` when the count failed, or, for a tree held only by per-worktree refs, `N branch
@@ -428,6 +432,27 @@ else
   printf -v RUN_STAMP '%(%Y-%m-%dT%H%M%S)T' -1
 fi
 RUN_DIR=$(realpath -m -- "$BACKUP_ROOT/$RUN_STAMP")
+
+# TASK-524: after a successful --apply-hold / --apply-eligible, prune old backup run dirs once (never the
+# run dir just written; the root is passed explicitly so the two default-root copies cannot drift; a zero-day
+# window is raised to 1 here so an automatic call never deletes the previous run's backups at once). Only
+# `pruned:` lines and failures reach stderr; a prune failure warns and never changes the exit code.
+prune_old_backups() {
+  local keep=${SYG_WORKTREE_BACKUP_KEEP_DAYS-7} out prc line
+  [ -n "$APPLY_HOLD" ] && [ "${SYG_WORKTREE_BACKUP_PRUNE-}" != 0 ] || return 0
+  [[ $keep =~ ^0+$ ]] && keep=1
+  out=$(SYG_WORKTREE_BACKUP_DIR="$BACKUP_ROOT" SYG_WORKTREE_BACKUP_KEEP_DAYS="$keep" \
+    "$SELF_DIR/worktree-backup-prune" --apply --exclude "$RUN_DIR" 2>&1); prc=$?
+  if [ "$prc" -ne 0 ]; then
+    [ -z "$out" ] || printf '%s\n' "$out" >&2
+    echo "safe-worktree-clean: warning: backup prune failed (exit $prc); old backups may remain" >&2
+  else
+    while IFS= read -r line; do
+      case $line in 'pruned: '*) printf '%s\n' "$line" >&2 ;; esac
+    done <<<"$out"
+  fi
+  return 0
+}
 
 sweep_plan_of() {
   local idx _sha
@@ -838,6 +863,7 @@ print(json.dumps({"repos": repos, "sweep_plan": sweep_plan,
     fi
   fi
 
+  if ! $any_3 && ! $any_2 && ! $all_1; then prune_old_backups; fi
   if $any_3; then exit 3
   elif $any_2; then exit 2
   elif $all_1; then exit 1
@@ -3014,12 +3040,5 @@ if $LOCKS; then
     done
   fi
 fi
-# TASK-524: a successful --apply-hold (or --apply-eligible, which writes the same backups) prunes old
-# backup run dirs once, never the run dir it just wrote; a prune failure only warns on stderr.
-if [ -n "$APPLY_HOLD" ] && [ "$rc" -eq 0 ] && [ -z "${SYG_WORKTREE_SWEEP_CHILD:-}" ] \
-  && [ "${SYG_WORKTREE_BACKUP_PRUNE-}" != 0 ]; then
-  prune_out=$("$SELF_DIR/worktree-backup-prune" --apply --exclude "$RUN_DIR" 2>&1); prune_rc=$?
-  [ -z "$prune_out" ] || printf '%s\n' "$prune_out" >&2
-  [ "$prune_rc" -eq 0 ] || echo "safe-worktree-clean: warning: backup prune failed (exit $prune_rc); old backups may remain" >&2
-fi
+if [ "$rc" -eq 0 ] && [ -z "${SYG_WORKTREE_SWEEP_CHILD:-}" ]; then prune_old_backups; fi
 exit $rc

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Retention checks for bin/worktree-backup-prune (TASK-524): dry run by default, the strictly-greater-than
 # window, the run-directory name and symlink rules, the knob and --exclude handling, the missing-root note,
-# and the safe-worktree-clean --apply-hold integration (rows 1-9).
+# and the safe-worktree-clean --apply-hold integration, single repo and multi-repo sweep (rows 1-11).
 # Fixture and shared helpers: tests/safe-worktree-clean-fixture.sh (hermetic HOME, EXIT trap, cd into $T).
 # Usage: tests/worktree-backup-prune.probe.sh   (from anywhere)
 
@@ -37,13 +37,13 @@ else
   bad "2: --apply on a 10-day-old dir (rc=$rc2, out='$out2')"
 fi
 
-# 3 a 6-day-old dir survives --apply, and one exactly at the window (7 days minus 1 minute) survives too.
-BK=$(newroot b3); SIX=$(stamp '6 days ago'); EDGE=$(stamp_secs_ago $((7 * 86400 - 60)))
-mkrun "$BK/$SIX"; mkrun "$BK/$EDGE"
+# 3 a 6-day-old dir and one a minute INSIDE the window survive --apply; one a minute PAST it is pruned (both sides of the strict boundary).
+BK=$(newroot b3); SIX=$(stamp "6 days ago"); EDGE=$(stamp_secs_ago $((7 * 86400 - 60))); PAST=$(stamp_secs_ago $((7 * 86400 + 60)))
+mkrun "$BK/$SIX"; mkrun "$BK/$EDGE"; mkrun "$BK/$PAST"
 out3=$(SYG_WORKTREE_BACKUP_DIR="$BK" "$PRUNE" --apply); rc3=$?
-if [ "$rc3" -eq 0 ] && [ -d "$BK/$SIX" ] && [ -d "$BK/$EDGE" ] \
-  && grep -qxF "kept: 2 run(s) within 7 days" <<<"$out3" && ! grep -q '^pruned: ' <<<"$out3"; then
-  ok "3: a 6-day-old dir and one at the 7-day-minus-1-minute edge both survive --apply"
+if [ "$rc3" -eq 0 ] && [ -d "$BK/$SIX" ] && [ -d "$BK/$EDGE" ] && [ ! -e "$BK/$PAST" ] \
+  && grep -qxF "kept: 2 run(s) within 7 days" <<<"$out3" && grep -qxF "pruned: $BK/$PAST" <<<"$out3"; then
+  ok "3: 6 days and 7-days-minus-1-minute survive --apply; 7-days-plus-1-minute is pruned"
 else
   bad "3: window edges (rc=$rc3, out='$out3')"
 fi
@@ -129,6 +129,44 @@ if [[ $res9 == old-gone:* ]] && [ -d "${res9#old-gone:}" ] && [[ $res9b == old-k
   ok "9: --apply-hold prunes the old run dir and keeps the one it wrote; SYG_WORKTREE_BACKUP_PRUNE=0 keeps the old one"
 else
   bad "9: apply-hold integration (default='$res9', prune-off='$res9b')"
+fi
+
+# 10 a removal that fails exits 3 and leaves the candidate (an unwritable root cannot unlink its children). Skipped as root.
+BK=$(newroot b10); OLD=$(stamp '10 days ago'); mkrun "$BK/$OLD"; chmod a-w "$BK"
+if [ "$(id -u)" -eq 0 ]; then
+  ok "10: skipped (running as root, an unwritable root does not stop rm)"
+else
+  out10=$(SYG_WORKTREE_BACKUP_DIR="$BK" "$PRUNE" --apply 2>&1); rc10=$?
+  if [ "$rc10" -eq 3 ] && [ -d "$BK/$OLD" ] && ! grep -q '^pruned: ' <<<"$out10"; then
+    ok "10: a failing removal exits 3 and the candidate stays"
+  else
+    bad "10: failing removal (rc=$rc10, out='$out10')"
+  fi
+fi
+chmod u+w "$BK"
+
+# 11 the multi-repo sweep parent prunes too: --repo A --repo B --apply-hold <sweep id> removes an old run dir and
+# keeps the run it wrote (the parent never reaches the single-repo tail, so it has its own call).
+sweep_case() { # $1 backup root; sets RES like apply_hold_case
+  local bk=$1 plan old run r
+  RES="setup"
+  for r in bkswa bkswb; do
+    mk_repo "$r" && [ -d "$T/$r" ] || return 0
+    add_tree "$r" held && [ -d "$T/$r/.claude/worktrees/held" ] || return 0
+    echo extra > "$T/$r/.claude/worktrees/held/extra.txt"
+  done
+  plan=$(SYG_WORKTREE_BACKUP_DIR="$bk" "$TOOL" --repo "$T/bkswa" --repo "$T/bkswb" | sed -n 's/^sweep plan: \([0-9a-f]\{12\}\)$/\1/p')
+  [ -n "$plan" ] || { RES="setup-plan"; return 0; }
+  old=$(stamp '10 days ago'); mkrun "$bk/$old"
+  run=$(SYG_WORKTREE_BACKUP_DIR="$bk" "$TOOL" --repo "$T/bkswa" --repo "$T/bkswb" --apply-hold "$plan" | sed -n 's/^backups: //p')
+  if [ -z "$run" ] || [ ! -d "$run" ]; then RES="no-run"; return 0; fi
+  if [ -e "$bk/$old" ]; then RES="old-kept:$run"; else RES="old-gone:$run"; fi
+}
+BK11=$(newroot b11); sweep_case "$BK11"; res11=$RES
+if [[ $res11 == old-gone:* ]] && [ -d "${res11#old-gone:}" ]; then
+  ok "11: the multi-repo sweep --apply-hold prunes the old run dir and keeps the run it wrote"
+else
+  bad "11: sweep integration ($res11)"
 fi
 
 exit $fail
