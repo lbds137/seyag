@@ -27,7 +27,7 @@ COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-pari
   quoted-cmdsub-guard pr-merge-review-check local-suite-guard backlog-priority-guard
   grep-escaped-dollar-guard long-job-chain-guard live-checkout-guard
   python-heredoc-edit-guard upstream-submission-guard lossy-pipe-guard
-  env-print-guard pr-body-ref-gate pipe-status-guard)
+  env-print-guard pr-body-ref-gate pipe-status-guard repo-declaration-guard)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -562,6 +562,16 @@ eq_hook live-checkout-guard -- \
   "$PROJ|git status --short" \
   "$LV_REPO|git commit -m wip" \
   "$LV_REPO|git stash list"
+
+# repo-declaration-guard (opt-in component: SYG_ENABLE names it; one declared
+# repo, LV_REPO stands in as the undeclared one): a non-git word, a commit in
+# the declared repo (allow) and in the undeclared one (block).
+RD_REPO="$FIX/declared-repo"
+git init -q -b main "$RD_REPO" 2>/dev/null
+eq_hook repo-declaration-guard SYG_ENABLE=repo-declaration SYG_DECLARED_REPOS="$RD_REPO" -- \
+  "$PROJ|git status --short" \
+  "$RD_REPO|git commit -m wip" \
+  "$LV_REPO|git commit -m wip"
 
 eq_hook python-heredoc-edit-guard -- \
   "$PROJ|git status --short" \

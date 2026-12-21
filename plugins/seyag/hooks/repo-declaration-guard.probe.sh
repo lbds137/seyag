@@ -178,6 +178,7 @@ check_bash 2 "bypass value other than 1 does not allow" "SYG_ALLOW_UNDECLARED_RE
 
 # --- 8. fail open on an unresolvable target -----------------------------------
 check_bash 0 'unresolvable `cd $VAR && git commit` allows (fail open)' 'cd $SOME_UNSET_DIR && git commit -m x' "$UNDECL" "$D"
+check_bash 2 'unresolvable `cd $VAR` then an absolute --git-dir to an undeclared repo still blocks' "cd \$SOME_UNSET_DIR && git --git-dir=$UNDECL/.git commit -m x" "$DECL" "$D"
 check_bash 0 'unresolvable `git -C $VAR commit` allows (fail open)' 'git -C $SOME_UNSET_DIR commit -m x' "$UNDECL" "$D"
 check_bash 0 "cd into a missing directory allows (fail open)" "cd $TMP/does-not-exist && git commit -m x" "$UNDECL" "$D"
 check_bash 0 "non-repo cwd + commit allows (nothing to resolve)" "git commit -m x" "$NOREPO" "$D"

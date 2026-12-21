@@ -58,8 +58,9 @@ def _declared():
             r = subprocess.run(
                 ["git", "-C", cand, "rev-parse", "--path-format=absolute", "--git-common-dir"],
                 capture_output=True,
+                timeout=5,
             )
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             continue
         out = r.stdout.decode("utf-8", "replace").strip()
         if r.returncode != 0 or not out.startswith("/"):
@@ -87,6 +88,8 @@ def check(payload_text):
         return allow
     if not os.environ.get("SYG_DECLARED_REPOS"):
         return allow
+    # jq is never run here (json is parsed in-process); the check mirrors the
+    # wrapper, which needs it, so both modes fail open in the same environments.
     if not shutil.which("jq") or not shutil.which("git"):
         return allow
     fields = _fields(payload_text)

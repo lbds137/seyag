@@ -260,7 +260,12 @@ def _bash_path(cmd, cwd, roots):
     """The judge import (lib/live_judge.py runs lib/live_checkout.py in
     process): CWD/LIVE_ROOTS in the env, the command on fd 3. A failed judge,
     an empty verdict or any exception allows."""
-    lines = live_judge.judge(cmd, {"CWD": cwd, "LIVE_ROOTS": "\n".join(roots)})
+    lines = live_judge.judge(
+        cmd,
+        # DECLARED_REPO_IDS: None keeps an inherited value from switching the
+        # judge into declared-repos mode (repo-declaration-guard's).
+        {"CWD": cwd, "LIVE_ROOTS": "\n".join(roots), "DECLARED_REPO_IDS": None},
+    )
     if lines is None:
         return allow
     block_root = lines[0] if len(lines) > 0 else ""
