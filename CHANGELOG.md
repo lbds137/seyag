@@ -10,6 +10,9 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ### Bug Fixes
 - **api-credit:** `settled_days` takes a cent-level tolerance (the `pre_anchor_material` rounds-to-a-cent rule): a day counts as unsettled, or provider-billed-unrecorded, only when the ledger-vs-provider difference rounds to at least one cent, so ordinary rounding noise stops marking nearly every provider balance as est/unsettled — folded low from task-459 L162.1 (TASK-518, #819)
 
+### Chores
+- **homes:** the `bin/api-credit` size ceiling rises once from 2400 to 2700 lines to fit the hourly usage-report path; the sibling-module split is filed as TASK-519 (TASK-518, #819)
+
 ### Tests
 - **api-credit:** probe phases u1–u4 pin the usage-report family through the loopback mock — today-from-usage with closed days on cost_report, fetch-failure fallback (HTTP error, bad shape, repeated next_page) with its cache TTL, unpriced models, and the settled_days cent tolerance; the month-window phases' hit counts and no-month-fetch check account for the usage fetch, and the phase_62/65 grep now names the `cost_report?` endpoint (the bare `starting_at=` form collided with the usage request's own window on the first of the month) (TASK-518, #819)
 
