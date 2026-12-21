@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.362 - 2026-12-21
 
 ### Features
-- **repo-declaration-guard:** new opt-in guard (component `repo-declaration`, off under every profile until `SYG_ENABLE` names it) that blocks `git commit` and `git push` whose repository is not on the session's declared list, `SYG_DECLARED_REPOS` (colon-separated absolute paths inside the repos; a repo is identified by its git common dir, so linked worktrees count as their repo). Unset, or no usable entry, means inert; `push -n`/`--dry-run` and `commit --dry-run` pass; a target the walker cannot resolve fails open; `SYG_ALLOW_UNDECLARED_REPO=1` bypasses it for one owner-approved action. It reuses live-checkout-guard's command walker (a declared-repos mode in `lib/live_checkout.py`, the fd-3 judge runner moved to `lib/live_judge.py`).
+- **repo-declaration-guard:** new opt-in guard (component `repo-declaration`, off under every profile until `SYG_ENABLE` names it) that blocks `git commit` and `git push` whose repository is not on the session's declared list, `SYG_DECLARED_REPOS` (colon-separated absolute paths inside the repos; a repo is identified by its git common dir, so linked worktrees count as their repo). Unset, or no usable entry, means inert; `push -n`/`--dry-run` and `commit --dry-run` pass; a target the walker cannot resolve fails open; `SYG_ALLOW_UNDECLARED_REPO=1` bypasses it for one owner-approved action. It reuses live-checkout-guard's command walker (a declared-repos mode in `lib/live_checkout.py`, the fd-3 judge runner moved to `lib/live_judge.py`) (#822)
 
 ## 0.3.361 - 2026-12-21
 
