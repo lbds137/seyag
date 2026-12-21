@@ -717,6 +717,7 @@ elif [ "$vendor_lane" = anthropic-api ]; then
         # provider sum carries no word. An unparsable or future stamp: no word.
         cr_thr=${SYG_STATUSLINE_CREDIT_STALE_MIN:-30}
         [[ "$cr_thr" =~ ^[0-9]+$ ]] || cr_thr=30
+        cr_thr=$((10#$cr_thr))
         if [ "$cr_thr" -gt 0 ]; then
             cr_ts=""
             if [ "$cr_stale" = true ]; then
@@ -796,10 +797,25 @@ else
     [[ "$wk_max_age" =~ ^[0-9]+$ ]] || wk_max_age=300
     if [ "${SYG_STATUSLINE_WEEK_SOURCE:-auto}" != stdin ] && [ -n "$wk_cache_pct" ] \
         && [ "$cache_age" -ge 0 ] && [ "$cache_age" -le "$wk_max_age" ]; then
-        rl_7d=$wk_cache_pct
-        if [ -n "$wk_cache_reset" ]; then
-            wk_cache_epoch=$(date -d "$wk_cache_reset" +%s 2>/dev/null)
-            [[ "$wk_cache_epoch" =~ ^[0-9]+$ ]] && rl_7d_reset=$wk_cache_epoch
+        # The week's percent only rises within a week, so the cache replaces the
+        # input's figure only when the input has none, the cache is from a later
+        # week, or (same week, or a reset missing on a side) it is not behind.
+        wk_cache_epoch=""
+        [ -n "$wk_cache_reset" ] && wk_cache_epoch=$(date -d "$wk_cache_reset" +%s 2>/dev/null)
+        [[ "$wk_cache_epoch" =~ ^[0-9]+$ ]] || wk_cache_epoch=""
+        wk_take=0
+        if ! [[ "$rl_7d" =~ ^[0-9]+$ ]]; then
+            wk_take=1
+        elif [ -n "$wk_cache_epoch" ] && [[ "$rl_7d_reset" =~ ^[0-9]+$ ]]; then
+            if [ "$wk_cache_epoch" -gt $((rl_7d_reset + 120)) ]; then wk_take=1
+            elif [ "$wk_cache_epoch" -ge $((rl_7d_reset - 120)) ] && [ "$wk_cache_pct" -ge "$rl_7d" ]; then wk_take=1
+            fi
+        elif [ "$wk_cache_pct" -ge "$rl_7d" ]; then
+            wk_take=1
+        fi
+        if [ "$wk_take" = 1 ]; then
+            rl_7d=$wk_cache_pct
+            [ -n "$wk_cache_epoch" ] && rl_7d_reset=$wk_cache_epoch
         fi
     fi
     rl_segment=$(render_windows "$rl_5h" "$rl_5h_reset" "$rl_7d" "$rl_7d_reset")
