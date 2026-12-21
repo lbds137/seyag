@@ -275,7 +275,9 @@ price-table (the same rates_for/request_cost the hook uses; unpriced models add
 no cost and are listed in today_unpriced_models, the hook's unpriced_models
 rule). The usage figure replaces today's ledger figure in the replay literally:
 today's ledger entries are not replayed and one event dated at now carries the
-usage figure. Any usage failure (no usable key, HTTP >= 400, timeout, bad shape,
+usage figure. The usage report lags real spend by roughly 30 to 90 minutes (no
+bucket for the current hour), so today's figure can read low and the
+balance slightly high early in the UTC day. Any usage failure (no usable key, HTTP >= 400, timeout, bad shape,
 an unparsable token count, a repeated next_page, more pages than MAX_PAGES, a
 failing price table, a non-finite sum) leaves today's figure on the ledger —
 the command never fails — and the failure is cached with the same TTL semantics
@@ -1386,8 +1388,9 @@ def settle_days():
 def settled_days(got, entries, start, end):
     """For each closed day in [start, end) up to got["as_of"], (d, dk, amount)
     where the last SYG_CREDIT_SETTLE_DAYS closed days (as_of and the N-1 days
-    before it, limited to [start, end)) take max(provider_day, ledger_day) and
-    older days take provider_day, plus the count of those settle-window days
+    before it, limited to [start, end)) take max(provider_day, ledger_day) (a
+    ledger win that rounds to under one cent keeps the provider figure, so the
+    replay and the unsettled excess agree) and older days take provider_day, plus the count of those settle-window days
     where the ledger figure won by a material amount (ledger - provider rounds
     to at least one cent, the pre_anchor_material rule: sub-cent rounding noise
     between the two figures never marks), the count of those days where the
@@ -1414,11 +1417,10 @@ def settled_days(got, entries, start, end):
         amount = prov
         if dk in recent:
             led = ledger_by_day.get(dk, 0.0)
-            if led > prov + EPS:
+            if led > prov + EPS and money(led - prov) != "0.00":
                 amount = led
-                if money(led - prov) != "0.00":
-                    unsettled += 1
-                    excess += led - prov
+                unsettled += 1
+                excess += led - prov
             if prov > led + EPS:
                 if money(prov - led) != "0.00":
                     unrecorded += 1
@@ -1437,6 +1439,68 @@ def load_live_cache(path):
     except (OSError, ValueError):
         pass
     return {}
+
+
+def _cache_id_hash(src):
+    """The live-cache ident of an admin key source: the HMAC-SHA256 hex digest
+    (fixed label) of the env key value, or of the cmd text prefixed with "cmd\\0"."""
+    import hmac
+
+    raw_id = src[1] if src[0] == "env" else "cmd\0" + src[1]
+    return hmac.new(_CACHE_ID_KEY, raw_id.encode("utf-8"), digestmod="sha256").hexdigest()
+
+
+_LOCK_HELD = -1
+
+
+def _try_lock(lock_path):
+    """Take the non-blocking exclusive flock at lock_path (creating its directory
+    and file). Returns the lock fd (close it to release), _LOCK_HELD when another
+    process holds it (no fd is left open), or None when no lock file is possible
+    (an unwritable cache dir): the caller then fetches unlocked."""
+    lock_fd = None
+    try:
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_WRONLY, 0o644)
+        try:
+            import fcntl
+
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(lock_fd)
+            return _LOCK_HELD
+    except OSError:
+        return None
+    return lock_fd
+
+
+def _store_live_record(path, cache, ident, record, prefix):
+    """Replace cache[ident] with record (evicting the oldest by fetched_at past
+    MAX_CACHE_ENTRIES) and write the cache to path atomically (temp file with
+    prefix, then rename). An unwritable cache is ignored: it only costs the next
+    call a fetch."""
+    cache.pop(ident, None)
+    if len(cache) >= MAX_CACHE_ENTRIES:
+        keep = sorted(cache, key=lambda k: cache[k].get("fetched_at", ""))[-(MAX_CACHE_ENTRIES - 1):]
+        cache = {k: cache[k] for k in keep}
+    cache[ident] = record
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        import tempfile
+
+        fd, tmp = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=os.path.dirname(path))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(json.dumps(cache) + "\n")
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        pass
 
 
 def parse_good(data):
@@ -1623,11 +1687,8 @@ def provider_spend(src, start, end, now, fetch_start=None):
     lookup_stale_cache sum (marked "stale_fetched_at"), or None (the labeled
     ledger fallback) when there is none. Cache errors are ignored (a corrupt or
     old-format cache is refetched, never trusted)."""
-    import hmac
-
     path = live_cache_path()
-    raw_id = src[1] if src[0] == "env" else "cmd\0" + src[1]
-    id_hash = hmac.new(_CACHE_ID_KEY, raw_id.encode("utf-8"), digestmod="sha256").hexdigest()
+    id_hash = _cache_id_hash(src)
     origin = admin_origin()
     eff_start = _effective_start(start, fetch_start)
     fetch_ident = _live_ident(id_hash, origin, eff_start, iso(end))
@@ -1639,23 +1700,12 @@ def provider_spend(src, start, end, now, fetch_start=None):
     status, hit = lookup_live_cache(cache, id_hash, origin, start, end, now, fetch_start=fetch_start)
     if status == "hit":
         return hit if hit is not None else stale(cache)   # None: a cached failure
-    lock_fd = None
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        lock_fd = os.open(live_lock_path(), os.O_CREAT | os.O_WRONLY, 0o644)
-        try:
-            import fcntl
-
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            os.close(lock_fd)
-            lock_fd = None
-            # Another render is mid-fetch: no queue. It may just have written a fresh sum.
-            cache = load_live_cache(path)
-            status, hit = lookup_live_cache(cache, id_hash, origin, start, end, now, fetch_start=fetch_start)
-            return hit if hit is not None else stale(cache)
-    except OSError:
-        pass   # no lock file possible (an unwritable cache dir): fetch unlocked, as before
+    lock_fd = _try_lock(live_lock_path())
+    if lock_fd == _LOCK_HELD:
+        # Another render is mid-fetch: no queue. It may just have written a fresh sum.
+        cache = load_live_cache(path)
+        status, hit = lookup_live_cache(cache, id_hash, origin, start, end, now, fetch_start=fetch_start)
+        return hit if hit is not None else stale(cache)
     try:
         cache = load_live_cache(path)
         status, hit = lookup_live_cache(cache, id_hash, origin, start, end, now, fetch_start=fetch_start)
@@ -1678,28 +1728,7 @@ def provider_spend(src, start, end, now, fetch_start=None):
             good = good_data(cache.get(fetch_ident))
             if parse_good(good) is not None:
                 record["good"] = {k: good.get(k) for k in ("fetched_at", "spent", "as_of", "days")}
-        cache.pop(fetch_ident, None)
-        if len(cache) >= MAX_CACHE_ENTRIES:
-            keep = sorted(cache, key=lambda k: cache[k].get("fetched_at", ""))[-(MAX_CACHE_ENTRIES - 1):]
-            cache = {k: cache[k] for k in keep}
-        cache[fetch_ident] = record
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            import tempfile
-
-            fd, tmp = tempfile.mkstemp(prefix=".api-credit-live.", suffix=".tmp", dir=os.path.dirname(path))
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(json.dumps(cache) + "\n")
-                os.replace(tmp, path)
-            except BaseException:
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-                raise
-        except OSError:
-            pass   # an unwritable cache only costs the next call a fetch
+        _store_live_record(path, cache, fetch_ident, record, ".api-credit-live.")
         if got is None:
             return fallback
         return got if eff_start == start else slice_provider_spend(got, start, end)
@@ -1722,11 +1751,8 @@ def usage_today_spend(src, now):
     each other's entries. One miss at a time: the fetch holds a non-blocking
     flock at usage_lock_path() with a double-checked cache lookup after
     acquiring it, and a caller that finds it held does not queue."""
-    import hmac
-
     path = usage_cache_path()
-    raw_id = src[1] if src[0] == "env" else "cmd\0" + src[1]
-    id_hash = hmac.new(_CACHE_ID_KEY, raw_id.encode("utf-8"), digestmod="sha256").hexdigest()
+    id_hash = _cache_id_hash(src)
     origin = admin_origin()
     start = day_start(now)
     end = start + timedelta(days=1)
@@ -1744,22 +1770,10 @@ def usage_today_spend(src, now):
         if parsed[0] == "ok":
             return parsed[1]["spent"], parsed[1].get("unpriced") or []
         return None   # a cached failure: no re-fetch within the TTL
-    lock_fd = None
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        lock_fd = os.open(usage_lock_path(), os.O_CREAT | os.O_WRONLY, 0o644)
-        try:
-            import fcntl
-
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            os.close(lock_fd)
-            lock_fd = None
-            # Another render is mid-fetch: no queue. It may just have written a fresh figure.
-            cache = load_live_cache(path)
-            return fresh_hit(cache)
-    except OSError:
-        pass   # no lock file possible (an unwritable cache dir): fetch unlocked, as provider_spend does
+    lock_fd = _try_lock(usage_lock_path())
+    if lock_fd == _LOCK_HELD:
+        # Another render is mid-fetch: no queue. It may just have written a fresh figure.
+        return fresh_hit(load_live_cache(path))
     try:
         cache = load_live_cache(path)
         hit = fresh_hit(cache)
@@ -1781,29 +1795,7 @@ def usage_today_spend(src, now):
             day = start.strftime("%Y-%m-%d")
             record = {"fetched_at": iso(now), "spent": str(total), "as_of": day,
                       "days": {day: str(total)}, "unpriced": unpriced}
-        cache.pop(ident, None)
-        if len(cache) >= MAX_CACHE_ENTRIES:
-            keep = sorted(cache, key=lambda k: cache[k].get("fetched_at", ""))[-(MAX_CACHE_ENTRIES - 1):]
-            cache = {k: cache[k] for k in keep}
-        cache[ident] = record
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            import tempfile
-
-            fd, tmp = tempfile.mkstemp(prefix=".api-credit-live-usage.", suffix=".tmp",
-                                       dir=os.path.dirname(path))
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(json.dumps(cache) + "\n")
-                os.replace(tmp, path)
-            except BaseException:
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-                raise
-        except OSError:
-            pass   # an unwritable cache only costs the next call a fetch
+        _store_live_record(path, cache, ident, record, ".api-credit-live-usage.")
         return got
     finally:
         if lock_fd is not None:
@@ -1871,15 +1863,15 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
                              fetch_start=min(start, cover_start) if cover_start is not None else None)
     except Exception:  # the balance must never fail on the live path
         got = None
+    if got is None:
+        return b   # no cost figure: the usage report is not fetched either
     today_fig, today_unpriced = _today_usage(src, now)
-    if today_fig is not None and got is not None:
+    if today_fig is not None:
         # today's figure takes the ruling's source: the usage report's. It replaces
         # today's ledger figure in the replay below; the today fields name it.
         b.update({"today_source": "usage_report",
                   "today_spend_usd": round(float(today_fig), 6),
                   "today_unpriced_models": list(today_unpriced)})
-    if got is None:
-        return b
     as_of, s_key = got["as_of"], s_day.strftime("%Y-%m-%d")
     events = [e for e in entries if s_key <= e["day"] < start_day] if clamped else []
     day_rows, unsettled, _, unrecorded = settled_days(got, entries, start, end)
@@ -2158,15 +2150,15 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
                              fetch_start=min(start, cover_start) if cover_start is not None else None)
     except Exception:  # the balance must never fail on the live path
         got = None
+    if got is None:
+        return b   # no cost figure: the usage report is not fetched either
     today_fig, today_unpriced = _today_usage(src, now)
-    if today_fig is not None and got is not None:
+    if today_fig is not None:
         # today's figure takes the ruling's source: the usage report's. It replaces
         # today's ledger figure in the replay below; the today fields name it.
         b.update({"today_source": "usage_report",
                   "today_spend_usd": round(float(today_fig), 6),
                   "today_unpriced_models": list(today_unpriced)})
-    if got is None:
-        return b
     as_of, events = got["as_of"], []
     if clamped:
         # The window opens at the clamp: the anchor's day through the day before it
@@ -2194,15 +2186,8 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
     else:
         used = {e["day"] for e in bridged}
     if day > as_of:
-        if today_fig is not None and day == today_key:
-            # the anchor sits on today's day: the usage figure replaces the
-            # anchor-day ledger event, pre-corrected and clamped exactly as
-            # anchor_day_event does (the anchor amount already holds the
-            # pre-anchor spend).
-            events.append({"last_ts": iso(now),
-                           "cost_usd": max(0.0, float(today_fig) - anc["pre"])})
-        else:
-            events.append(anchor_day_event(day_entries, anc))
+        # an anchor on today's day never reaches here: start == end returned above
+        events.append(anchor_day_event(day_entries, anc))
         used.update(e["day"] for e in day_entries)
     prov_cfg = cfg()
     subday = any(
