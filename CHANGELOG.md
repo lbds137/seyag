@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.363 - 2026-12-21
+
+### Features
+- **worktree-backup-prune:** new `bin/worktree-backup-prune` removes `safe-worktree-clean --apply-hold` backup run directories older than `SYG_WORKTREE_BACKUP_KEEP_DAYS` days (default 7; strictly older, judged by the run directory's name, never its mtime). Dry run by default, `--apply` to delete, `--exclude DIR` to protect a run; symlinks and foreign names under the backup root are never touched. `safe-worktree-clean` calls it once after a successful `--apply-hold` or `--apply-eligible`, excluding the run it just wrote, unless `SYG_WORKTREE_BACKUP_PRUNE=0`; a prune failure only warns. Both knobs are project-refused. Known bound: the multi-repo sweep parent path is not probed. (#823, TASK-524)
+
 ## 0.3.362 - 2026-12-21
 
 ### Features

@@ -3014,4 +3014,12 @@ if $LOCKS; then
     done
   fi
 fi
+# TASK-524: a successful --apply-hold (or --apply-eligible, which writes the same backups) prunes old
+# backup run dirs once, never the run dir it just wrote; a prune failure only warns on stderr.
+if [ -n "$APPLY_HOLD" ] && [ "$rc" -eq 0 ] && [ -z "${SYG_WORKTREE_SWEEP_CHILD:-}" ] \
+  && [ "${SYG_WORKTREE_BACKUP_PRUNE-}" != 0 ]; then
+  prune_out=$("$SELF_DIR/worktree-backup-prune" --apply --exclude "$RUN_DIR" 2>&1); prune_rc=$?
+  [ -z "$prune_out" ] || printf '%s\n' "$prune_out" >&2
+  [ "$prune_rc" -eq 0 ] || echo "safe-worktree-clean: warning: backup prune failed (exit $prune_rc); old backups may remain" >&2
+fi
 exit $rc
