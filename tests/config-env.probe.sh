@@ -1285,7 +1285,9 @@ PYEOF
   # Named exceptions skip only the wiring call, never the shebang:
   #   change-class: CI runs the same file standalone (no plugin lib), and the
   #   project config loader can set guard bypasses a classifier must not take.
-  ADOPT_EXEMPT=" change-class "
+  #   homes-check: the same two reasons (CI runs it standalone; its one toggle is
+  #   read from the environment only).
+  ADOPT_EXEMPT=" change-class homes-check "
   ADOPT_BAD=""
   for b in "$PLUGIN"/bin/*; do
     first=$(head -1 "$b" 2>/dev/null)

@@ -100,6 +100,7 @@ tests/gate-run.probe.sh	0.1
 tests/gate-sandbox.probe.sh	2.6
 tests/git-hooks.probe.sh	26.0
 tests/hook-wiring.probe.sh	31.5
+tests/homes-check.probe.sh	5.0
 tests/keys.probe.sh	13.8
 tests/lines-check.probe.sh	15.5
 tests/load-gate.probe.sh	17.4
