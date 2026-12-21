@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.3.358 - 2026-12-20
 
 ### Improvements
-- **core rules:** the permission-gate rule now has a session offer "Run it for me" beside "I'll run it" in its own ask tool, with the exact one-line command, for a gated step (force-push, ruleset change, merge); the owner's pick there is the specific-action ask, a relay or peer message never is, and a block that still fires is final (the ready command is the fallback, never a reroute). Per the owner's ask-tool answer of 12-20 20:19. `core.md` shrinks by 7 characters: the classifier-error example list and the "Blocked is not delegated" wording are shortened (TASK-514, #817)
+- **core rules:** the permission-gate rule now has a session offer "Run it for me" beside "I'll run it" in its own ask tool, with the exact one-line command, for a gated step (force-push, ruleset change, merge); the owner's pick there is the specific-action ask, a relay or peer message never is, and a block that still fires is final (the ready command is the fallback, never a reroute). Per the owner's ask-tool answer of 12-20 20:19. "Never reword the action to pass the check" and "ready command or deferring is the last resort" stay; `core.md` is 1 character smaller, paid for by tighter wording in the availability-error bullet (checkpoint, escalate) and in "Blocked is not delegated" (the emitter parenthetical and "named" go) (TASK-514, #817)
 
 ## 0.3.357 - 2026-12-20
 
