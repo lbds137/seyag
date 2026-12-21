@@ -26,3 +26,9 @@ The delegation spec gate requires the `Existing home?` row (TASK-502). The check
 
 Seed this repo's rows from the design (size and twin rows; check each pattern and today's count first). Other repos seed their own.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-20: part 1 shipped as #815 (0.3.356: `homes-check`, its probe, `.github/homes.toml`, the CI job). Part 2 shipped as #816 (0.3.357): `dispatch-spec-ledger-gate` requires an `Existing home?` ledger row behind `SYG_DISPATCH_EXISTING_HOME`, default off because most existing specs predate the row; default-on is Deck's call. Part 3 (review-workflow base-homes staging and padding wording, folded with the TASK-988 review-guard rollout) is still open, so the task stays In Progress.
+<!-- SECTION:NOTES:END -->
