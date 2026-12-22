@@ -18,6 +18,9 @@ UTC = timezone.utc
 FAR_PAST, FAR_FUTURE = datetime(1970, 1, 1, tzinfo=UTC), datetime(9999, 1, 1, tzinfo=UTC)
 NOT_OWNER = ("<task-notification>", "<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>")
 
+
+# die and warn print session-log's own prefix because only bin/session-log and
+# lib/session_stats.py call them.
 def die(msg, code=2):
     print(f"session-log: {msg}", file=sys.stderr)
     sys.exit(code)

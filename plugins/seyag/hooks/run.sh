@@ -340,8 +340,9 @@ esac
 #   consolidated --event hooks.json also fails closed (unless
 #   SYG_FAIL_CLOSED_HOOKS is empty or "none"). For other hooks, any other exit
 #   code is ignored (fail open), and so is the whole event when jq or hooks.json
-#   is missing/unparsable, or the event is unknown. An unparsable manifest says
-#   so on stderr.
+#   is missing/unparsable, or the event is unknown. The one exception is
+#   SessionStart without jq, which prints one fixed line saying the hooks are
+#   off. An unparsable manifest says so on stderr.
 EVENT=""
 HARNESS="claude"
 ONLY_SET=0 ONLY_LIST=""
@@ -492,6 +493,16 @@ syg_jq_cause() {
 
 if ! command -v jq >/dev/null 2>&1; then
   syg_drain_stdin
+  if [ "$EVENT" = SessionStart ]; then
+    # Plain text with no double quote or backslash, so the JSON needs no escaping.
+    NOJQ_MSG='seyag: jq is not on PATH, so no seyag hook runs in this session and no tool call is checked. Install jq, then start a new session.'
+    if [ "$HARNESS" = agy ]; then
+      printf '%s\n' "{\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":\"$NOJQ_MSG\"}}]}"
+    else
+      printf '%s\n' "{\"systemMessage\":\"$NOJQ_MSG\",\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"$NOJQ_MSG\"}}"
+    fi
+    exit 0
+  fi
   [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
 fi

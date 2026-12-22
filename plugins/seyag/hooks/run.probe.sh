@@ -579,6 +579,35 @@ OUT=$(env -i PATH="$TMP/nojq-bin" CLAUDE_PROJECT_DIR="$TMP/proj-without" \
   "$BASH" "$TMP/ev-one/hooks/run.sh" --event PreToolUse <"$TMP/ev-payload" 2>"$TMP/ev-err")
 RC=$?
 check "event: no jq on PATH fails open" 0 "$RC" "" "$OUT" "" "$(cat "$TMP/ev-err")"
+
+# No jq, SessionStart: one fixed line says the hooks are off (Claude and agy).
+NOJQ_MSG='seyag: jq is not on PATH, so no seyag hook runs in this session and no tool call is checked. Install jq, then start a new session.'
+NOJQ_CLAUDE='{"systemMessage":"'"$NOJQ_MSG"'","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"'"$NOJQ_MSG"'"}}'
+NOJQ_AGY='{"injectSteps":[{"systemMessage":{"systemMessage":"'"$NOJQ_MSG"'"}}]}'
+OUT=$(env -i PATH="$TMP/nojq-bin" CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+  "$BASH" "$TMP/ev-one/hooks/run.sh" --event SessionStart <"$TMP/ev-payload" 2>"$TMP/ev-err")
+RC=$?
+check "event: no jq on PATH, SessionStart says the hooks are off (Claude)" 0 "$RC" "$NOJQ_CLAUDE" "$OUT" "" "$(cat "$TMP/ev-err")"
+CLAUDE_LINE="$OUT"
+OUT=$(env -i PATH="$TMP/nojq-bin" CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+  "$BASH" "$TMP/ev-one/hooks/run.sh" --harness agy --event SessionStart <"$TMP/ev-payload" 2>"$TMP/ev-err")
+RC=$?
+check "event: no jq on PATH, SessionStart says the hooks are off (agy)" 0 "$RC" "$NOJQ_AGY" "$OUT" "" "$(cat "$TMP/ev-err")"
+AGY_LINE="$OUT"
+# Both lines parse with the probe's own jq, and each carries the message in its fields.
+SAME=$(jq -r '(.systemMessage == .hookSpecificOutput.additionalContext) and (.hookSpecificOutput.hookEventName == "SessionStart")' <<<"$CLAUDE_LINE" 2>"$TMP/ev-jq-err")
+check "event: the Claude SessionStart JSON parses and its two message fields are equal" 0 0 "true" "$SAME" "" "$(cat "$TMP/ev-jq-err")"
+SAME=$(jq -r '.injectSteps[0].systemMessage.systemMessage' <<<"$AGY_LINE" 2>"$TMP/ev-jq-err")
+check "event: the agy SessionStart JSON parses and carries the same message" 0 0 "$NOJQ_MSG" "$SAME" "" "$(cat "$TMP/ev-jq-err")"
+# Other events stay silent without jq: nothing under Claude, the allow row under agy.
+OUT=$(env -i PATH="$TMP/nojq-bin" CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+  "$BASH" "$TMP/ev-one/hooks/run.sh" --event UserPromptSubmit <"$TMP/ev-payload" 2>"$TMP/ev-err")
+RC=$?
+check "event: no jq on PATH, UserPromptSubmit stays silent (Claude)" 0 "$RC" "" "$OUT" "" "$(cat "$TMP/ev-err")"
+OUT=$(env -i PATH="$TMP/nojq-bin" CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+  "$BASH" "$TMP/ev-one/hooks/run.sh" --harness agy --event PreToolUse <"$TMP/ev-payload" 2>"$TMP/ev-err")
+RC=$?
+check "event: no jq on PATH, PreToolUse under agy allows" 0 "$RC" '{"decision":"allow"}' "$OUT" "" "$(cat "$TMP/ev-err")"
 OUT=$(env -i PATH="$PATH" CLAUDE_PROJECT_DIR="$TMP/proj-without" \
   "$BASH" "$TMP/ev-one/hooks/run.sh" --event PreToolUse <"$TMP/ev-payload" 2>"$TMP/ev-err")
 RC=$?

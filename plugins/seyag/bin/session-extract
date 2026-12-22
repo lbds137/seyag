@@ -43,12 +43,14 @@ for f in "$@"; do
   name=$(basename "$f" .jsonl)
   owner="$out/$name.txt"; agent="$out/$name.agent.txt"
 
-  jq -r --arg s "$since" 'select(($s == "") or ((.timestamp // "") > $s))
+  jq -r --arg s "$since" '
+      def texts: map(select(type == "object" and .type == "text") | .text // "") | join("\n");
+      select(($s == "") or ((.timestamp // "") > $s))
     | select(.type == "user" and (.isMeta | not))
     | . as $e
     | ($e.message.content
        | if type == "string" then .
-         elif type == "array" then (map(select(.type == "text") | .text) | join("\n"))
+         elif type == "array" then texts
          else empty end)
     | select(length > 0)
     | "=== \($e.timestamp) ===\n\(.)\n"' "$f" > "$owner" || rc=1
@@ -59,10 +61,11 @@ for f in "$@"; do
   # session logs of hundreds of MB.
   dropped=0
   res=$(jq -c --arg s "$since" '
+      def texts: map(select(type == "object" and .type == "text") | .text // "") | join("\n");
       if .type == "user" and (.isMeta | not) then
         {u: (.message.content
              | if type == "string" then .
-               elif type == "array" then (map(select(.type == "text") | .text) | join("\n"))
+               elif type == "array" then texts
                else "" end)}
       elif .type == "queue-operation" and .operation == "enqueue"
            and (($s == "") or ((.timestamp // "") > $s))
@@ -72,8 +75,8 @@ for f in "$@"; do
            and ((.attachment.origin | type) == "object") and .attachment.origin.kind == "human"
            and ((.attachment.prompt | type) == "array") and (.isMeta | not)
            and (($s == "") or ((.timestamp // "") > $s))
-           and ((.attachment.prompt | map(select(.type == "text") | .text) | join("\n")) | test("\\S"))
-           then {q: (.attachment.prompt | map(select(.type == "text") | .text) | join("\n")), t: .timestamp}
+           and ((.attachment.prompt | texts) | test("\\S"))
+           then {q: (.attachment.prompt | texts), t: .timestamp}
       else empty end' "$f" | jq -s -c '
     reduce (reverse | .[]) as $e ({nx: "", kept: [], dropped: 0};
       if $e | has("u") then (if $e.u != "" then .nx = $e.u else . end)
@@ -88,14 +91,14 @@ for f in "$@"; do
   jq -r --arg s "$since" 'select(($s == "") or ((.timestamp // "") > $s))
     | . as $e
     | if $e.type == "assistant" then
-        ($e.message.content // [])[]
+        ($e.message.content // [])[] | objects
         | if .type == "text" then "=== \($e.timestamp) [agent] ===\n\(.text)\n"
           elif .type == "tool_use" then "--- \($e.timestamp) tool \(.name): \((.input.command // .input.description // .input.file_path // .input.prompt // .input.skill // .input.query // .input.pattern // .input.message // "") | tostring | .[0:160])"
           else empty end
       elif $e.type == "user" then
-        ($e.message.content | if type == "array" then .[] else empty end)
+        ($e.message.content | if type == "array" then .[] | objects else empty end)
         | select(.type == "tool_result" and .is_error == true)
-        | "--- \($e.timestamp) tool-error: \(((.content // "") | if type == "string" then . else (map(.text // "") | join(" ")) end) | .[0:300])"
+        | "--- \($e.timestamp) tool-error: \(((.content // "") | if type == "string" then . else (map(objects | .text // "") | join(" ")) end) | .[0:300])"
       else empty end' "$f" > "$agent" || rc=1
 
   printf '%s…: %s user blocks, %s mid-turn, %s agent blocks, %s tool calls, %s tool errors, %s repeats dropped\n' "${name:0:8}" \

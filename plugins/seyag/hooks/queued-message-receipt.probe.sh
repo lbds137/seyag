@@ -656,6 +656,26 @@ assert_fires "Case 25b: subsequent dequeue delivers M1 after placeholder splice"
     'CONTENTLESS_REMOVE_M1 stays queued behind placeholder'
 assert_state "Case 25b: state advances to M1 dequeue timestamp" 25 '2026-08-18T10:00:05.000Z'
 
+# --- 25c. content-less remove never splices a real message --------------------
+
+T25C="$TMPDIR_PROBE/case25c.jsonl"
+{
+    enqueue_line '2026-08-18T11:00:00.000Z' 'REAL_M1_BODY stays queued past a content-less remove'
+    printf '{"type":"queue-operation","operation":"remove","timestamp":"2026-08-18T11:00:01.000Z"}\n'
+} >"$T25C"
+printf '%s\n' "$OLD_TS" >"$(state_file 25c)"
+
+run_hook 25c "$T25C" 'unrelated prompt three'
+assert_silent "Case 25c: content-less remove with only a real message queued stays silent"
+assert_state "Case 25c: content-less remove advances state watermark" 25c '2026-08-18T11:00:01.000Z'
+
+dequeue_line '2026-08-18T11:00:05.000Z' >>"$T25C"
+run_hook 25c "$T25C" 'unrelated prompt four'
+assert_fires "Case 25d: dequeue after the content-less remove delivers REAL_M1_BODY" \
+    'MID-TURN MESSAGES: 1' \
+    'REAL_M1_BODY stays queued past a content-less remove'
+assert_state "Case 25d: state advances to the dequeue timestamp" 25c '2026-08-18T11:00:05.000Z'
+
 # --- 26. Peer message carried by its own firing before remove flushes -------
 
 PEER_26_HEAD='<cross-session-message from="uds:/run/user/1000/cc-socks/999026.sock"'
