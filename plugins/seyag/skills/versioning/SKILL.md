@@ -13,8 +13,11 @@ The project's CLAUDE.md names its version file (`plugin.json`, `package.json`, `
 
 ## Version scheme
 
-- Pre-1.0: patch per merged batch; a project may reserve minor for breaking changes.
-- Post-1.0: semver — breaking → major, behavior → minor, fixes → patch.
+- Start at 0.1.0. 1.0.0 ships when real users rely on the project; that is the owner's call, so ask when it looks true.
+- Before and after 1.0: a batch with a new feature or changed behavior → minor; fixes and chores only → patch.
+- Major only when something people already use breaks, and only with the owner's yes. Before 1.0 a breaking change is a minor.
+- One bump per batch of work, never per PR or per build.
+- No open-ended prerelease counter: a `-beta.N` suffix names the release it leads to and the condition that ends it. A project already on one, or at a number this scheme would not have given, keeps it until the owner decides.
 
 ## Notes format
 
