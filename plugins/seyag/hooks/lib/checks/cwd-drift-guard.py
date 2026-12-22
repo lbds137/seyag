@@ -1,14 +1,14 @@
 """cwd-drift-guard check module (TASK-344 event bundle).
 
-`check(payload_text)` reproduces, byte for byte, what hooks/cwd-drift-guard.sh
-printed and exited before its python scan moved here: the raw-JSON and decoded
+`check(payload_text)` holds the whole check that hooks/cwd-drift-guard.sh ran
+before its python scan moved here, and the rules added since: the raw-JSON and decoded
 prefilters, the field reads (json.loads; byte parity with the old one-jq read
 is pinned by hooks/cwd-drift-guard.probe.sh's json-fields rows against a
 reference that still runs that jq program), the leading-`cd`
 resolution (bash sed/case semantics per line), the repo rev-parse and
 linked-worktree detection (git + realpath subprocesses, fail-toward-allow),
 the session memo wiring, the quote-stripped segment scan (lib/shell_quotes),
-and both block banners. Fail-safe like the old wrapper: no cwd in the payload,
+and the three block banners. Fail-safe like the old wrapper: no cwd in the payload,
 no python3/git, an unreadable command or any internal error -> (0, "", "").
 """
 
@@ -17,7 +17,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 import time
 
 import json_fields
@@ -84,10 +83,14 @@ def _normalize_path(text):
     return "/" + "/".join(result) if result else "/"
 
 
-def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_dir):
-    """The quote-stripped segment scan, verbatim from the old wrapper's
-    inline interpreter code, with its env inputs as parameters. Returns the
-    blocked output text or ""."""
+def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_dir,
+          stated_cd, wt_root):
+    """The quote-stripped segment scan, from the old wrapper's inline
+    interpreter code, with its env inputs as parameters. stated_cd: the
+    command opens with an absolute `cd`. wt_root: the linked worktree's root
+    spelled like eff, or "" when the nested-add rule does not apply. Returns
+    the blocked output text, ("__NESTED__", path, landing) for a nested
+    `worktree add`, or "" (None for an unreadable command)."""
     # hooks/lib is already on sys.path (the one-loader contract).
     from shell_quotes import (
         ESCAPED_BLANK,
@@ -210,22 +213,57 @@ def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_d
             return any(w in ("--dry-run", "-n") for w in rest)
         return False
 
-    def warn_once_worktree():
+    def nested_add(rest):
+        """(path, landing) when `worktree add <rest>` names a relative path
+        that lands strictly inside wt_root, else None."""
+        path = None
+        after_dd = False
+        skip_next = False
+        for w in rest:
+            if skip_next:
+                skip_next = False
+                continue
+            m = REDIRECT.match(w)
+            if m:
+                if m.end() == len(w):
+                    skip_next = True
+                continue
+            if not after_dd:
+                if w == "--":
+                    after_dd = True
+                    continue
+                if w.startswith("-"):
+                    if w == "--reason" or re.match(r"^-[A-Za-z]*[bB]$", w):
+                        skip_next = True
+                    continue
+            path = w
+            break
+        if not path or QUOTED_SPAN in path or ESCAPED_BLANK in path or "$" in path:
+            return None
+        if path[:1] in ("/", "~") or any(c in GLOB_CHARS for c in path):
+            return None
+        landing = _normalize_path(eff + "/" + path)
+        if not landing.startswith(wt_root.rstrip("/") + "/"):
+            return None
+        return path, landing
+
+    def remember_worktree():
+        """Add eff to the session's set of known directories. True only when
+        it was not there and is recorded now; every failure is False."""
         if not session_id or not state_dir or not re.match(r"^[A-Za-z0-9._-]+$", session_id) \
-                or session_id in (".", ".."):
+                or session_id in (".", "..") or "\n" in eff:
             return False
         state_file = os.path.join(state_dir, session_id)
-        stored = None
+        known = []
         try:
-            with open(state_file, "r", encoding="utf-8", errors="replace") as f:
-                stored = f.readline().rstrip("\r\n")
+            with open(state_file, "r", encoding="utf-8", errors="replace", newline="") as f:
+                known = f.read().split("\n")
         except FileNotFoundError:
             pass
         except OSError:
             return False
-        if stored == eff:
+        if eff in known:
             return False
-        tmp_path = None
         try:
             os.makedirs(state_dir, exist_ok=True)
             cutoff = time.time() - 7 * 86400
@@ -239,27 +277,18 @@ def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_d
                         pass
             except OSError:
                 pass
-            fd, tmp_path = tempfile.mkstemp(prefix=".tmp.", dir=state_dir)
+            # One O_APPEND write: parallel calls cannot lose each other's line.
+            fd = os.open(state_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(eff + "\n")
-            except Exception:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-                return False
-            os.replace(tmp_path, state_file)
+                os.write(fd, (eff + "\n").encode("utf-8"))
+            finally:
+                os.close(fd)
         except OSError:
-            if tmp_path:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
             return False
         return True
 
     blocked = []
+    nested = None
     wt_subcmd = ""
     first_segment = True
     for words in segments:
@@ -292,6 +321,8 @@ def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_d
         if linked_wt and not wt_subcmd and subcmd in STATE_CHANGING \
                 and not wt_read_only(subcmd, args[j + 1:]):
             wt_subcmd = subcmd
+        if wt_root and not nested and subcmd == "worktree" and args[j + 1:j + 2] == ["add"]:
+            nested = nested_add(args[j + 2:])
         if not has_prefix:
             continue
         after_dd = False
@@ -319,7 +350,10 @@ def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_d
 
     if blocked:
         return "\n".join(blocked)
-    if wt_subcmd and warn_once_worktree():
+    if nested:
+        return ("__NESTED__",) + nested
+    # A stated absolute cd is recorded like a warning, without the block.
+    if wt_subcmd and remember_worktree() and not stated_cd:
         return f"__WT_BLOCK__:{wt_subcmd}"
     return ""
 
@@ -360,6 +394,7 @@ def check(payload_text):
     # Leading `cd` resolution, with sed's per-line semantics.
     cmd_head = _sed_per_line(cmd, r"^[\s]+", "")
     leading_cd = 0
+    stated_cd = False
     effective_cwd = shell_cwd
     if any(re.match(r"^cd[\s]", line, flags=re.ASCII) for line in cmd_head.split("\n")):
         cd_target = _sed_per_line(cmd_head, r"^cd[\s]+", "")
@@ -371,6 +406,7 @@ def check(payload_text):
             return allow
         if cd_target.startswith("/"):
             effective_cwd = _normalize_path(cd_target)
+            stated_cd = True
         else:
             base = shell_cwd[:-1] if shell_cwd.endswith("/") else shell_cwd
             effective_cwd = _normalize_path(base + "/" + cd_target)
@@ -435,13 +471,42 @@ def check(payload_text):
             (os.environ.get("HOME") or "") + "/.local/state")
         state_dir = state_base + "/seyag/cwd-drift-guard"
 
+    # The worktree root spelled like effective_cwd (git's --show-toplevel
+    # resolves symlinks): effective_cwd with the prefix taken off.
+    wt_root = ""
+    if linked_wt == 1:
+        norm_cwd = _normalize_path(effective_cwd)
+        suffix = "/" + prefix.rstrip("/") if prefix else ""
+        if norm_cwd.endswith(suffix):
+            wt_root = norm_cwd[:len(norm_cwd) - len(suffix)]
+
     try:
         blocked = _scan(cmd, effective_cwd, root, leading_cd == 1, bool(prefix),
-                        linked_wt == 1, session_id, state_dir)
+                        linked_wt == 1, session_id, state_dir, stated_cd, wt_root)
     except Exception:
         return allow
     if not blocked:
         return allow
+
+    if isinstance(blocked, tuple):
+        _, path, landing = blocked
+        stderr = (
+            _BAR + "\n"
+            "CWD-DRIFT GUARD — nested worktree add blocked\n"
+            + _BAR + "\n"
+            "This 'git worktree add' takes a relative path from inside a linked\n"
+            "worktree, so the new worktree would land inside that one:\n"
+            "    path given:        " + path + "\n"
+            "    would land at:     " + landing + "\n"
+            "    inside worktree:   " + wt_root + "\n"
+            "    main working tree: " + main_tree + "\n"
+            "\n"
+            "Use either:\n"
+            "  - git -C \"" + main_tree + "\" worktree add ..., or\n"
+            "  - an absolute path (this rule never blocks one).\n"
+            + _BAR + "\n"
+        )
+        return (2, "", stderr)
 
     if blocked.startswith("__WT_BLOCK__:"):
         wt_subcmd = blocked[len("__WT_BLOCK__:"):]
