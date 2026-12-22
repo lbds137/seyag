@@ -1,5 +1,5 @@
 name: Claude Code Review
-# Shared claude-review template (adapted from Tzurot's).
+# Shared claude-review template, adapted from the one Tzurot uses.
 
 # Needs the CLAUDE_CODE_OAUTH_TOKEN repo secret and the Claude GitHub App on the repo.
 # The action skips itself on the PR that adds or changes this file (it validates
