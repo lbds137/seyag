@@ -148,4 +148,44 @@ printf '%s\n' '{"message":{"content":[{"type":"tool_result","content":"seen alph
 shown_run --shown "$tmp/t-seen.jsonl"
 [ $rc = 1 ] && grep -qx "UNSEEN $tmp/c.txt 1-3 0/3" <<< "$out" && ok "a word and a space before the text does not count as shown" || bad "seen word: rc $rc $out"
 
+# A transcript named after a mined session in LIST is refused: its extract copies lines out of it.
+printf '%s\n' 'session one line that the sweep printed in full' 'session one second line printed in full' > "$tmp/sess1.txt"
+printf '%s\n' 'session two line that the sweep printed in full' 'session two second line printed in full' > "$tmp/sess2.agent.txt"
+result_jsonl "$tmp/sess1.jsonl" "$tmp/sess1.txt" 2
+result_jsonl "$tmp/sess2.jsonl" "$tmp/sess2.agent.txt" 2
+printf '%s\n' "$tmp/sess1.txt" "$tmp/sess2.agent.txt" > "$tmp/list-sess"
+out=$("$MC" --extracts "$tmp/list-sess" --shown "$tmp/sess1.jsonl" 2>"$tmp/err"); rc=$?
+[ $rc = 2 ] && grep -qF "$tmp/sess1.jsonl" "$tmp/err" && ok "a transcript named after a <session>.txt extract exits 2 naming it" || bad "session txt: rc $rc $(cat "$tmp/err")"
+out=$("$MC" --extracts "$tmp/list-sess" --shown "$tmp/sess2.jsonl" 2>"$tmp/err"); rc=$?
+[ $rc = 2 ] && grep -qF "$tmp/sess2.jsonl" "$tmp/err" && ok "a transcript named after a <session>.agent.txt extract exits 2 naming it" || bad "session agent: rc $rc $(cat "$tmp/err")"
+
+# A subfolder of DIR is not read.
+mkdir -p "$tmp/tdir2/sub"
+printf '%s\n' '{"message":{"content":[{"type":"tool_result","content":"unrelated text that is long enough to check"}]}}' > "$tmp/tdir2/top.jsonl"
+result_jsonl "$tmp/tdir2/sub/full.jsonl" "$tmp/c.txt" 3
+shown_run --shown "$tmp/tdir2"
+[ $rc = 1 ] && grep -qx "UNSEEN $tmp/c.txt 1-3 0/3" <<< "$out" && ok "a jsonl in a subfolder of DIR is not read" || bad "subfolder: rc $rc $out"
+
+# Lines that differ only after character 120 are the same key.
+pfx=$(printf 'p%.0s' $(seq 1 120))
+printf '%s\n' "${pfx}TAIL-ONE" > "$tmp/long.txt"
+printf '%s\n' "${pfx}TAIL-TWO" > "$tmp/long-src.txt"
+result_jsonl "$tmp/t-long.jsonl" "$tmp/long-src.txt" 1
+printf '%s\n' "$tmp/long.txt" > "$tmp/list-long"
+cov "$tmp/long.txt" 1-1 "$tmp/r11"
+out=$("$MC" --extracts "$tmp/list-long" --shown "$tmp/t-long.jsonl" "$tmp/r11" 2>"$tmp/err"); rc=$?
+[ $rc = 0 ] && ok "lines that differ only after character 120 count as the same" || bad "after 120: rc $rc $out"
+
+# A separator past character 300 is not a candidate; one within the limit is.
+p200=$(printf 'a%.0s' $(seq 1 200)); p305=$(printf 'b%.0s' $(seq 1 305))
+printf '%s\n' 'alpha line the miner claims to have read' > "$tmp/y.txt"
+printf '%s\n' "$tmp/y.txt" > "$tmp/list-y"
+cov "$tmp/y.txt" 1-1 "$tmp/r12"
+printf '%s\n' "{\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"${p200}:alpha line the miner claims to have read\"}]}}" > "$tmp/t-near.jsonl"
+printf '%s\n' "{\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"${p305}:alpha line the miner claims to have read\"}]}}" > "$tmp/t-far.jsonl"
+out=$("$MC" --extracts "$tmp/list-y" --shown "$tmp/t-near.jsonl" "$tmp/r12" 2>"$tmp/err"); rc=$?
+[ $rc = 0 ] && ok "text after a separator within 300 characters counts as shown" || bad "near separator: rc $rc $out"
+out=$("$MC" --extracts "$tmp/list-y" --shown "$tmp/t-far.jsonl" "$tmp/r12" 2>"$tmp/err"); rc=$?
+[ $rc = 1 ] && grep -qx "UNSEEN $tmp/y.txt 1-1 0/1" <<< "$out" && ok "text after a separator past 300 characters does not count as shown" || bad "far separator: rc $rc $out"
+
 exit $fail
