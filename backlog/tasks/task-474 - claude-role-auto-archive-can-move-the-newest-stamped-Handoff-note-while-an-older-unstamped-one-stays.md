@@ -21,5 +21,5 @@ Observed: a --note append over the soft target archived a same-day note carrying
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-The archiver now reads a dated stamp however the text goes on (`- **12-21 19:50** (text`, `- 12-21 ~19:50 text`), so an older note of that shape is moved before a newer one. A bare `HH:MM` still needs its colon and a date with no time stays unstamped. The soft-target trim never moves the newest stamped note unless the write adds a `--note`, which is then the newest itself. The hard-cap trim and the age archive keep their rules: the hard cap may still move the newest note when nothing else makes the file fit.
+The archiver now reads a dated stamp however the text goes on (`- **12-21 19:50** (text`, `- 12-21 ~19:50 text`), so an older note of that shape is moved before a newer one. A bare `HH:MM` still needs its colon and a date with no time stays unstamped. The soft-target trim never moves the newest stamped note already in the file, whether or not the write adds a `--note`; the last note in the document counts as the newest, as `--note` appends. The hard-cap trim and the age archive keep their rules: the hard cap may still move the newest note when nothing else makes the file fit.
 <!-- SECTION:FINAL_SUMMARY:END -->
