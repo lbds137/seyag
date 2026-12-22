@@ -184,7 +184,8 @@ def banner_name(body):
 
 
 def hook_label(bracket, body):
-    """hook_name, except an index or event-bundle bracket (command hook <N>, run.sh --event <Event>) names no guard, so its name comes from the banner in the body."""
+    """hook_name, except an index or event-bundle bracket (command hook <N>, run.sh --event <Event>) names no guard,
+    so its name comes from the banner in the body."""
     if HOOK_INDEX_RE.match(bracket) or HOOK_BUNDLE_RE.search(bracket):
         return banner_name(body) or hook_name(bracket)
     return hook_name(bracket)

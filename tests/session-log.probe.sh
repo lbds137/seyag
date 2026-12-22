@@ -434,10 +434,60 @@ xrun CLAUDE_PROJECTS_DIR="$T/bigproj" -- grep --app cse_01BIGCHUNK00000000000000
 big_r1=$rc; cp "$T/out" "$T/big_inproc"
 xrun CLAUDE_PROJECTS_DIR="$T/bigproj" SYG_SESSION_LOG_POOL_MIN_BYTES=0 -- grep --app cse_01BIGCHUNK00000000000000 --no-archive --no-history --no-corpus crosschunkphrase
 big_r2=$rc
+pool_note=""; [ "$(nproc)" = 1 ] && pool_note=" (nproc is 1: no pool starts, so both runs were in-process)"
 [ "$big_r1" = 0 ] && [ "$big_r2" = 0 ] && grep -q "1 hits in 1 transcripts" "$T/out" \
   && grep -q "crosschunkphrase" "$T/out" && cmp -s "$T/out" "$T/big_inproc" \
-  && ok "streaming scan finds hit past 256 KB with chunk-1 bridge-session under both in-process and batched pool" \
+  && ok "streaming scan finds hit past 256 KB with chunk-1 bridge-session under both in-process and batched pool$pool_note" \
   || bad "streaming big chunk: rc=$big_r1/$big_r2 $(cat "$T/big_inproc" "$T/out" "$T/err")"
+# Bridge order: the first bridge id in file order wins, even when the part holding it is skipped by the prefilter.
+# Part 1 holds a hit and no bridge; part 2 (skipped) holds bridge X; part 3 (scanned) holds a hit and bridge Y.
+BO_DIR="$T/bridgeorder/-home-deck-Projects-order"; mkdir -p "$BO_DIR"
+python3 -I -B - "$BO_DIR/99990000-3333-4000-8000-000000000003.jsonl" <<'PY'
+import json, sys
+size = 0
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    def put(obj):
+        global size
+        s = json.dumps(obj) + "\n"
+        fh.write(s)
+        size += len(s.encode("utf-8"))
+    def filler(until):
+        i = 0
+        while size < until:
+            put({"type": "user", "timestamp": "2026-09-24T17:00:00Z", "message": {"content": f"filler {i} " + "f" * 400}})
+            i += 1
+    put({"type": "user", "timestamp": "2026-09-24T17:00:00Z", "message": {"content": "bridgeorderhit in part one"}})
+    filler(300000)
+    put({"type": "bridge-session", "sessionId": "99990000-3333-4000-8000-000000000003", "bridgeSessionId": "cse_01ORDERX000000000000000"})
+    filler(540000)
+    put({"type": "user", "timestamp": "2026-09-24T18:00:00Z", "message": {"content": "bridgeorderhit in part three"}})
+    put({"type": "bridge-session", "sessionId": "99990000-3333-4000-8000-000000000003", "bridgeSessionId": "cse_01ORDERY000000000000000"})
+    filler(800000)
+PY
+xrun CLAUDE_PROJECTS_DIR="$T/bridgeorder" -- grep --app cse_01ORDERX000000000000000 --no-archive --no-history --no-corpus bridgeorderhit
+order_x_rc=$rc; cp "$T/out" "$T/order_x"
+xrun CLAUDE_PROJECTS_DIR="$T/bridgeorder" -- grep --app cse_01ORDERY000000000000000 --no-archive --no-history --no-corpus bridgeorderhit
+order_y_rc=$rc
+[ "$order_x_rc" = 0 ] && grep -q "2 hits in 1 transcripts" "$T/order_x" && [ "$order_y_rc" = 1 ] \
+  && ok "bridge order: first bridge id in file order (X, in a skipped part) wins; --app Y finds nothing" \
+  || bad "bridge order: x rc=$order_x_rc y rc=$order_y_rc $(cat "$T/order_x" "$T/out")"
+rm -f "$BO_DIR/99990000-3333-4000-8000-000000000003.jsonl" && rmdir "$BO_DIR" "$T/bridgeorder/" 2>/dev/null
+# A corpus file past 256 KB: its hit is on a known late line (802), after one line over 600 KB, so the line-pieces loop joins it.
+CORP="$T/corp-big"; mkdir -p "$CORP"
+python3 -I -B - "$CORP/bigcorpus.txt" <<'PY'
+import sys
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    for i in range(1, 801):
+        fh.write(f"corpus filler line {i} " + "y" * 400 + "\n")
+    fh.write("z" * 650000 + "\n")
+    fh.write("the corpuslatehit sits on line 802\n")
+    fh.write("tail line\n")
+PY
+xrun SYG_SESSION_LOG_CORPUS="$CORP" -- grep --no-archive --no-history corpuslatehit
+[ $rc = 0 ] && grep -q "bigcorpus.txt:802" "$T/out" \
+  && ok "corpus file past 256 KB with a line over 600 KB: hit reported at its late line :802" \
+  || bad "corpus big file: rc=$rc $(cat "$T/out" "$T/err")"
+rm -f "$CORP/bigcorpus.txt" && rmdir "$CORP"
 
 # 3g. final line: one fragment per enabled source
 xrun "${P2[@]}" SYG_SESSION_LOG_HISTORY="$T/none.jsonl" SYG_SESSION_LOG_CORPUS="$T/none-root" -- grep nonexistentzzz; [ $rc = 1 ] && [ "$(tail -1 "$T/out")" = "0 hits in 0 transcripts, history: not found, corpus: no roots" ] \
@@ -1141,6 +1191,13 @@ printf '=== 2026-09-24T06:01:00Z [agent] ===\nelsewhere reply\n' > "$EL/$C_ID.ag
 xrun SYG_SESSION_LOG_CORPUS="$T/elsewhere" -- ledger --extract-due --project beta; [ $rc = 0 ] && [ "$(cat "$T/out")" = "# extract-due  window 30d (default)" ] \
   && ok "extract-due looks in the roots SYG_SESSION_LOG_CORPUS names" || bad "extract-due named root: rc=$rc $(cat "$T/out")"
 rm -f "$EL/$C_ID.agent.txt" && rmdir "$EL" "$T/elsewhere" "$SW" "$T/.claude/mined-corpus/sweep-a/extracts" "$T/.claude/mined-corpus/sweep-a" "$T/.claude/mined-corpus"
+# A transcript too fresh to count is not read: its second bridge id would make summarize warn, so no warning means no read.
+FRESH_DIR="$T/projects/-home-deck-Projects-fresh"; FRESH_ID=dddddddd-6666-4000-8000-000000000006; mkdir -p "$FRESH_DIR"
+printf '{"type":"bridge-session","sessionId":"%s","bridgeSessionId":"cse_01FRESHONE00000000000000"}\n{"type":"bridge-session","sessionId":"%s","bridgeSessionId":"cse_01FRESHTWO00000000000000"}\n{"type":"user","timestamp":"2026-09-24T04:00:00Z","message":{"content":"fresh prompt"}}\n' "$FRESH_ID" "$FRESH_ID" > "$FRESH_DIR/$FRESH_ID.jsonl"
+run ledger --extract-due --project fresh; [ $rc = 0 ] && ! grep -q "second bridge id" "$T/err" \
+  && ok "extract-due does not read a transcript that is too fresh (no bridge warning on stderr)" \
+  || bad "extract-due read a fresh transcript: rc=$rc $(cat "$T/out" "$T/err")"
+rm -f "$FRESH_DIR/$FRESH_ID.jsonl" && rmdir "$FRESH_DIR"
 run ledger && cmp -s "$T/ledger.before" "$T/out" \
   && ok "claim canary: default ledger output is byte-identical" || bad "default ledger drifted"
 
