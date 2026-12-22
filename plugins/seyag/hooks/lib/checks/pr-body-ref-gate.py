@@ -26,10 +26,9 @@ stdin): that mode reads no payload, never reads or writes ack state, and
 exits 0/2. The wrapper keeps the argv validation and the cannot-read
 messages. The raw pre-filters run BOTH sides: in the wrapper (ahead of the
 jq fork, as before) and in check() (ahead of _fields, for bundle mode, which
-never runs the wrapper's bash side). The Preflight hint line names
-<hooks>/pr-body-ref-gate.sh derived from this file's location — the same
-absolute path the old ${BASH_SOURCE[0]} printed wherever the tree is laid
-out as hooks/<wrapper> + hooks/lib/checks/<module>.
+never runs the wrapper's bash side). The Preflight hint line names the
+`pr-body-check` command by name, with no path (a home path on the command
+line can be blocked by a private-terms list).
 
 Fail-open everywhere the wrapper failed open: bad JSON, a non-Bash tool, an
 empty command, no PR-write family, no body flag, an unextractable body, a
@@ -62,12 +61,6 @@ from shell_quotes import (
 )
 
 _SEP = "━" * 67
-# The Preflight hint names the wrapper, which still owns the `--check` argv
-# surface — derived from this module's fixed place in the tree.
-_WRAPPER_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "pr-body-ref-gate.sh",
-)
 
 # Moved here whole from the wrapper: the module is now their only consumer.
 # One shell word as a --body-file / -F path (`\x27` is the single quote in
@@ -624,8 +617,8 @@ def _run_ref_check(scan_text, cwd, check_mode):
     if rule_ref:
         banner += "Per %s\n" % rule_ref
     if not check_mode:
-        banner += ("Preflight: bash %s --check <body-file> before composing "
-                   "the command.\n" % _WRAPPER_PATH)
+        banner += ("Preflight: pr-body-check <body-file> before composing "
+                   "the command.\n")
     banner += _SEP + "\n"
     return (2, banner)
 
@@ -808,8 +801,9 @@ def _run_claim_scan(body_text, shapes, check_mode):
         banner += "+%d more\n" % (flagged_count - 20)
     banner += (
         "\n"
-        "Verify each line with a command or a file:line cite on the same\n"
-        'line, or hedge it in place ("unverified", "not verified").\n'
+        "Each line needs, on the same line, a cite in backticks that holds a `/` or a\n"
+        "`:` (`src/file.ts:42`) or starts with a command (`git log -3`). A cite without\n"
+        'backticks does not count. Or hedge it in place ("unverified", "not verified").\n'
     )
     if not check_mode:
         banner += ("A retry proceeds once this body's text is unchanged, "
@@ -821,8 +815,8 @@ def _run_claim_scan(body_text, shapes, check_mode):
     if rule_ref:
         banner += "Per %s\n" % rule_ref
     if not check_mode:
-        banner += ("Preflight: bash %s --check <body-file> before composing "
-                   "the command.\n" % _WRAPPER_PATH)
+        banner += ("Preflight: pr-body-check <body-file> before composing "
+                   "the command.\n")
     banner += _SEP + "\n"
     if ack_state_fault:
         banner += ("WARNING: the pr-body claim-ack state is unusable (%s) — "

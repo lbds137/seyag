@@ -1,0 +1,63 @@
+#!/bin/bash
+# pr-body-check: run the PR-body gate's `--check` preflight on a body file, by
+# name. The gate is a hook script, so it is not on PATH; calling it by its
+# absolute path puts a home path on the command line, which a private-terms
+# list can block. This wrapper resolves the plugin root itself (a symlinked
+# call works) and runs `pr-body-ref-gate.sh --check BODY_FILE`.
+#
+# It covers the tracker-reference and claim-line gate only. A body that passes
+# here can still be stopped by pr-open's session-link and private-term scans.
+#
+# Exit: the gate's own status (0 pass, 2 block, its own codes on a missing or
+# unreadable file). A pass prints `pr-body-check: ok` on stdout. Bad arguments
+# print usage on stderr and exit 2.
+
+set -uo pipefail
+
+# Optional config files (config.toml) fill in knobs the environment left unset;
+# the environment still wins. Same loading as bin/pr-open.
+_syg_self=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || true)
+_syg_root=${_syg_self%/*/*}
+if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
+  && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
+  && declare -F syg_config_env >/dev/null; then
+  syg_config_env "$_syg_root"
+fi
+
+usage() {
+  cat <<'EOF'
+usage: pr-body-check BODY_FILE
+
+Runs the pr-body-ref-gate --check preflight on BODY_FILE. It covers the tracker-reference
+and claim-line gate only: a body that passes can still be stopped by pr-open's
+session-link and private-term scans.
+EOF
+}
+
+PLUGIN_ROOT=$(cd -- "$(dirname -- "${_syg_self:-${BASH_SOURCE[0]}}")/.." && pwd -P)
+GATE="$PLUGIN_ROOT/hooks/pr-body-ref-gate.sh"
+
+case "${1:-}" in
+  -h|--help)
+    usage
+    exit 0
+    ;;
+esac
+
+if [ "$#" -ne 1 ]; then
+  usage >&2
+  exit 2
+fi
+case "$1" in
+  -*)
+    usage >&2
+    exit 2
+    ;;
+esac
+
+bash "$GATE" --check "$1"
+RC=$?
+if [ "$RC" -eq 0 ]; then
+  echo "pr-body-check: ok"
+fi
+exit "$RC"
