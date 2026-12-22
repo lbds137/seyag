@@ -6,11 +6,11 @@ title: >-
 status: To Do
 assignee: []
 created_date: 2026-12-10 13:56
-updated_date: '2026-12-17T20:08:00Z'
+updated_date: '2026-12-22T04:02:00Z'
 labels:
   - agy
 dependencies: []
-priority: low
+priority: medium
 ordinal: 397000
 ---
 
@@ -32,6 +32,7 @@ Fix: the build excludes `hooks/hooks.json` (and only that file) from the copy â€
 <!-- AC:BEGIN -->
 - [ ] #1 a built tree contains no `hooks/hooks.json`; `agy plugin validate OUT --strict` reports no warnings beyond the informational logo note and exits 0
 - [ ] #2 `tests/agy-plugin-build.probe.sh` pins the exclusion, and its existing "generated PreToolUse hook denies env" row stays green
+- [ ] #3 the built `agents/reviewer.md` carries a `tools` value agy loads (or none), pinned by a probe row; the form is chosen from what agy does with it at run time, since `validate` accepts any names
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -42,4 +43,11 @@ Fix: the build excludes `hooks/hooks.json` (and only that file) from the copy â€
 
 Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
 - L097.1 agy-plugin-build: Prune the copied probe/Claude-wiring files per TASK-397 on the next build touch. [plugins/seyag/bin/agy-plugin-build:52 `cp -a "$SRC/." "$OUT/"` copies the tree whole (no prune of *.probe.sh, .claude-plugin/, hooks/hooks.json); TASK-397 tracks the hooks.json copy noise]
+
+Checked 2026-12-21 with agy 1.6.1 on a build from 0.3.365 (lane A, handed to lane B, which owns the file):
+- Leaving out `hooks/hooks.json` is safe: `run.sh` event mode reads `hooks/events.json` and uses `hooks.json` only when that file is missing. SessionStart, PreInvocation, PreToolUse (`env` denied), PostToolUse and Stop gave the same output with and without it.
+- Priority raised low to medium: `validate` now fails without `--strict` too. `agents/reviewer.md` has `tools: Read, Grep, ...` as a string where agy wants a YAML list, so the loader skips the agent. A list passes, and so does dropping the line; a list holding an invented tool name also passes, so `validate` cannot say whether Claude Code's tool names mean anything to agy. agy's names in `hooks/lib/agy_adapter.py`: `read_file`, `run_command`, `write_file`, `edit_file`.
+- The third finding, `rules/core.md` over agy's 24000-byte rule limit, is being fixed in lane A's 0.3.366 PR.
+- Do not prune `.claude-plugin/` from the copy: `hooks/session-start.sh` and `bin/statusline` read the version from its `plugin.json`. The `*.probe.sh` files were not checked for readers.
+- The removal must be a no-op when the file is absent (the probe's `mkfx` fixtures have no `hooks/`), and README's "What the build changes" bullet needs the new behaviour.
 <!-- SECTION:NOTES:END -->
