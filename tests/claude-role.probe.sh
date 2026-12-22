@@ -1865,7 +1865,7 @@ help_m=$("$CR" --help)
 grep -qF 'claude-role --migrate [--dry-run] [--file F]' <<< "$help_m" \
   && ok "--help documents --migrate [--dry-run] [--file F]" || bad "--help missing --migrate"
 
-# 15. TASK-413: --need write-time validation, --lint format check, and items_json parser hardening.
+# 15. TASK-413: --need write-time validation, --lint format check, and bullet parser (ITEM_JQ_DEF) hardening.
 t413="$home/task413"
 mkdir -p "$t413"
 cat > "$t413/valid.md" <<'EOF'
@@ -2072,7 +2072,7 @@ done
 grep -qF 'claude-role --lint [--file F]' <<< "$help_m" \
   && ok "--help documents --lint [--file F]" || bad "--help missing --lint"
 
-# 15.3 items_json parser hardening via --json: malformed bullets, missing separators, repeated unblocks prefixes.
+# 15.3 bullet parser hardening via --json: malformed bullets, missing separators, repeated unblocks prefixes.
 j413="$t413/json-dir"
 mkdir -p "$j413"
 cat > "$j413/quirky.md" <<'EOF'
@@ -2095,8 +2095,8 @@ EOF
 got_q=$(SYG_ROLE_DIR="$j413" "$CR" --json | jq -c '.roles[] | select(.file == "quirky.md") | .needs')
 want_q='[{"what":"Standalone action item","unblocks":"","added":"2026-12-01","due":""},{"what":"Trailing dash","unblocks":"","added":"2026-12-01","due":""},{"what":"","unblocks":"unblocks deploy","added":"2026-12-01","due":""},{"what":"Rotate key","unblocks":"unblocks deploy","added":"2026-12-01","due":""},{"what":"Check logs","unblocks":"unblocks triage","added":"2026-12-01","due":""},{"what":"Multi tags","unblocks":"unblocks ci","added":"2026-12-02","due":""},{"what":"Sloppy tail (added 2026-12-01) (due 2026-1-3)","unblocks":"","added":"","due":""},{"what":"Spaced task","unblocks":"unblocks release","added":"2026-12-01","due":""},{"what":"","unblocks":"","added":"2026-12-01","due":""}]'
 [ "$got_q" = "$want_q" ] \
-  && ok "items_json handles malformed bullets, missing/edge separators, repeated unblocks, and duplicate tags cleanly" \
-  || bad "items_json edge cases:\n  got:  $got_q\n  want: $want_q"
+  && ok "--json handles malformed bullets, missing/edge separators, repeated unblocks, and duplicate tags cleanly" \
+  || bad "--json bullet edge cases:\n  got:  $got_q\n  want: $want_q"
 
 # 16. TASK-45: claude-role judges its own writes with clock-stamp-guard's checker. A future or
 # x-placeholder stamp that a write adds is refused (exit 2, role file byte-identical); with no paths
@@ -2375,12 +2375,29 @@ od_out=$(SYG_ROLE_DIR="$t18/open-dir" "$CR" --lint 2>&1); rc=$?
   && ok "--lint dir mode: an unclosed marked role is linted at line 1" \
   || bad "--lint dir unclosed: rc=$rc out=[$od_out]"
 
-# 18.6 Two tags followed by text: one "trailing text" violation, not one per tag.
+# 18.5b An unclosed code fence in the body: one violation at the opener's line; the lines before it are linted.
+printf -- '---\nrole: "Open fence"\nsyg_role: true\n---\n\n## Needs Owner\n- Undated before the fence\n```\n## Needs Owner\n- Undated inside the fence\n' > "$t18/open-fence.md"
+of_out=$("$CR" --lint --file "$t18/open-fence.md" 2>&1); rc=$?
+of_want=$(printf '%s\n%s' \
+    "$t18/open-fence.md:7: Needs Owner: undated bullet (missing trailing (added YYYY-MM-DD))" \
+    "$t18/open-fence.md:8: body: code fence not closed (no closing line), so the readers see nothing after it")
+[ "$rc" = 1 ] && [ "$(grep -F "$t18/open-fence.md:" <<< "$of_out")" = "$of_want" ] \
+  && ok "--lint: an unclosed code fence is one violation at the opener's line" \
+  || bad "--lint unclosed fence: rc=$rc out=[$of_out]"
+
+# 18.6 Two tags followed by text: the last tag of the run reports the text, once per bullet.
 printf -- '---\nrole: "Two tags"\nsyg_role: true\n---\n\n## Needs Owner\n- Ask Dana (added 2026-12-01) (due 2026-12-05) junk\n' > "$t18/two-tags.md"
 tt_out=$("$CR" --lint --file "$t18/two-tags.md" 2>&1); rc=$?
 [ "$rc" = 1 ] && [ "$(grep -c 'trailing text' <<< "$tt_out")" = 1 ] \
-  && ok "--lint: text after two tags is reported once" \
+  && grep -qxF "$t18/two-tags.md:7: Needs Owner: trailing text after (due 2026-12-05): 'junk'" <<< "$tt_out" \
+  && ok "--lint: text after two tags is reported once, against the last tag" \
   || bad "--lint two tags: rc=$rc out=[$tt_out]"
+printf -- '---\nrole: "Two tags reversed"\nsyg_role: true\n---\n\n## Needs Owner\n- Ask Dana (due 2026-12-05) (added 2026-12-01) junk\n' > "$t18/two-tags-rev.md"
+ttr_out=$("$CR" --lint --file "$t18/two-tags-rev.md" 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$(grep -c 'trailing text' <<< "$ttr_out")" = 1 ] \
+  && grep -qxF "$t18/two-tags-rev.md:7: Needs Owner: trailing text after (added 2026-12-01): 'junk'" <<< "$ttr_out" \
+  && ok "--lint: reversed two tags are reported once, against the last tag" \
+  || bad "--lint reversed two tags: rc=$rc out=[$ttr_out]"
 
 # 18.7 Near-miss tags are noted on stderr, one line each, and do not change the exit code.
 printf -- '---\nrole: "Near miss"\nsyg_role: true\n---\n\n## Needs Owner\n- Ask (due by 2026-12-05) — unblocks x (added 2026-12-01)\n- Read it (added: 2026-12-02) — unblocks y (added 2026-12-01)\n' > "$t18/near.md"
@@ -2444,6 +2461,52 @@ if grep -qF 'You are the "Real alpha" session' <<< "$hook_out" && [ -n "$printed
 else
     bad "hook mode symlink: printed=[$printed] out=[$(head -n 1 <<< "$hook_out")]"
 fi
+
+# 18.12 A bullet with three trailing tags is the same bullet as its text: --need says already there and writes nothing.
+printf -- '---\nrole: "Bare bullet"\nsyg_role: true\n---\n\n## Needs Owner\n- Approve schema — unblocks migration (added 2026-12-01) (due 2026-12-05) (added 2026-12-02)\n' > "$t18/bare.md"
+bare_before=$(cat "$t18/bare.md")
+bare_out=$("$CR" --need "Approve schema — unblocks migration" --file "$t18/bare.md" 2>/dev/null); rc=$?
+[ "$rc" = 0 ] && grep -qxF 'already there: - Approve schema — unblocks migration (added 2026-12-01) (due 2026-12-05) (added 2026-12-02)' <<< "$bare_out" \
+  && [ "$(cat "$t18/bare.md")" = "$bare_before" ] \
+  && ok "--need: a bullet with three trailing tags is already there, and nothing is written" \
+  || bad "--need three-tag bullet: rc=$rc out=[$bare_out]"
+
+# 18.13-18.16 The hint skips the value of each value flag: a flag-like value is not the verb the hint names.
+err=$("$CR" --need x --due --stamp strayword --file "$t18/bare.md" 2>&1 >/dev/null); rc=$?
+[ "$rc" = 2 ] && grep -qxF "claude-role --need: unknown argument 'strayword'" <<< "$err" \
+  && ok "--due: a flag-like --due value is skipped, so the hint names --need" \
+  || bad "--due flag-like hint: rc=$rc err=[$err]"
+err=$("$CR" --set status=ok --holds --stamp strayword --file "$t18/bare.md" 2>&1 >/dev/null); rc=$?
+[ "$rc" = 2 ] && grep -qxF "claude-role --set: unknown argument 'strayword'" <<< "$err" \
+  && ok "--holds: a flag-like --holds value is skipped, so the hint names --set" \
+  || bad "--holds flag-like hint: rc=$rc err=[$err]"
+err=$("$CR" --note hi --file --stamp strayword 2>&1 >/dev/null); rc=$?
+[ "$rc" = 2 ] && grep -qxF "claude-role --note: unknown argument 'strayword'" <<< "$err" \
+  && ok "--file: a flag-like --file value is skipped, so the hint names --note" \
+  || bad "--file flag-like hint: rc=$rc err=[$err]"
+err=$("$CR" --note hi --handoff --stamp strayword 2>&1 >/dev/null); rc=$?
+[ "$rc" = 2 ] && grep -qxF "claude-role --note: unknown argument 'strayword'" <<< "$err" \
+  && ok "--handoff: a flag-like --handoff value is skipped, so the hint names --note" \
+  || bad "--handoff flag-like hint: rc=$rc err=[$err]"
+
+# 18.17 render(): when os.path.samefile raises, the path keeps the spelling it was given; the normalized
+# spelling is used only when the two name the same file (the control run, with samefile intact).
+rh="$t18/render"; mkdir -p "$rh/dir"; printf x > "$rh/x.md"
+rp="$rh/dir/../x.md"
+rh_py='
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import role_head
+if sys.argv[3] == "raise":
+    def boom(a, b):
+        raise OSError("boom")
+    os.path.samefile = boom
+sys.stdout.write(role_head.render("{path}", "r", sys.argv[2], "n", "i"))'
+raised=$(python3 -I -B -c "$rh_py" "$REPO/plugins/seyag/lib" "$rp" raise 2>&1)
+intact=$(python3 -I -B -c "$rh_py" "$REPO/plugins/seyag/lib" "$rp" intact 2>&1)
+[ "$raised" = "$rp" ] && [ "$intact" = "$rh/x.md" ] \
+  && ok "render: a samefile OSError keeps the given path spelling" \
+  || bad "render samefile: raised=[$raised] intact=[$intact]"
 
 echo "claude-role probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]
