@@ -1156,6 +1156,7 @@ for prefix, w in weights:
         compared += 1
         if abs(rows[k]["cacheRead"] / rows[k]["input"] - w) > 1e-9:
             wrong.append("%s: cacheRead/input is not %s" % (k, w))
+# The two prefixes have a cache weight but no price-table row yet; drop each from this set when its row lands.
 allowed = {"claude-mythos-5-1", "claude-mythos-5-2"}
 wrong += ["no price row for %s" % p for p in missing if p not in allowed]
 print("%d rows compared; no row for: %s" % (compared, " ".join(missing) or "none"), *wrong, sep="; ")
