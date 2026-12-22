@@ -2,6 +2,28 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.366 - 2026-12-21
+
+### Features
+- **pr-body-check:** `pr-body-check BODY_FILE` runs the PR body gate's reference and claim check by name, before the `gh` command is composed. A body that passes can still be stopped by `pr-open`'s session-link and private-term scans (TASK-489, #834)
+- **claude-role:** `--set status "x"` works like `status="x"`, `--file F` may stand before the verb, and a positional role name prints the `--file` command to run (TASK-483, #833)
+
+### Bug Fixes
+- **recursive-rm-guard:** a `mapfile` or `readarray` with a `-C` callback stops the scratch exemption trusting variables set in the same command, since bash runs the callback as code and it can rebind them (TASK-477, #834)
+- **pr-body-ref-gate:** the claim block says a cite must be in backticks, and both blocks name the preflight as `pr-body-check` where they printed the hook's absolute path (TASK-489, #834)
+- **dispatch-spec-ledger-gate:** each block prints a ledger shape to copy, and a block on an inline prompt says the prompt itself must hold the section or name a spec file (TASK-489, #834)
+- **rules:** `core.md` is under the 24,000 bytes at which agy cuts a rule file; six lines are worded shorter and a probe row pins the limit (TASK-397, #834)
+- **claude-role:** the soft-target trim never moves the newest stamped Handoff note, and a leading date and time marks a note as stamped however the text goes on (TASK-474, #833)
+
+### Improvements
+- **claude-role:** `--size`, the over-cap warning and the hard-cap refusal say how much of the rendered size is fixed text before the role file (TASK-351, #833)
+
+### Chores
+- **api-credit:** pricing and provider spend moved to `lib/credit_common.py` and `lib/credit_provider.py`, which the size limit now covers; no behaviour change (TASK-519, #832)
+
+### Tests
+- **classifier-ledger:** the probe feeds payloads by here-string, so a hook that closes its input early no longer fails a row at random (TASK-315, #833)
+
 ## 0.3.365 - 2026-12-21
 
 ### Features
