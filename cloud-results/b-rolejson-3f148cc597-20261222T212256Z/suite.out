@@ -1,0 +1,1258 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-bash-guard
+PASS  clock-stamp-guard
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pipe-status-guard
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  repo-declaration-guard
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  unchecked-admission-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  change-class
+PASS  changelog-format
+PASS  chrome-loss-scan
+PASS  classifier-denials
+FAIL  claude-role-archive (exit 1)
+      claude-role: arch.md: fixed text before the file 2030, due lines 0, the file 7370
+      PASS  auto-archive write at cap exits 0
+      PASS  auto-archive keeps curated bullet, un-moved note, and new note
+      PASS  auto-archive moves continuation line with its note
+      PASS  archive file holds moved notes verbatim under the Moved heading
+      PASS  auto-archive prints 'archived K ...' before size line with final size <= 10000
+      PASS  --handoff FILE over the cap is refused even when stamped notes exist
+      PASS  no-stamped-notes fixture over cap is refused with file and archive untouched
+      claude-role: mixed.md: fixed text before the file 2032, due lines 0, the file 7499
+      PASS  mixed stamps: the oldest (plain) note is archived, the newer bold note stays
+      PASS  mixed-stamp archive stdout matches the updated size-line shape
+      claude-role: plain.md: fixed text before the file 2032, due lines 0, the file 7440
+      PASS  plain-only notes roll the oldest without a cap refusal
+      claude-role: bare.md: fixed text before the file 2030, due lines 0, the file 7437
+      PASS  bare-time notes (plain and bold) are archive candidates
+      claude-role: curated.md: fixed text before the file 2036, due lines 0, the file 7061
+      PASS  non-stamp bullets stay in the role file; only the stamped note moves
+      claude-role: fence.md: fixed text before the file 2032, due lines 0, the file 7533
+      PASS  --next over the cap archives the oldest real note and never a fenced lookalike (bold or plain)
+      PASS  --next ignores '## Next steps' and makes its own ## Next
+      PASS  --next created an exact ## Next section
+      PASS  --list: a dated -archive- copy is not a second role; a -archive- role name still lists
+      PASS  --board: shows real.md and data-archive-owner.md, not the dated -archive- copy
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json archive copy: {
+        "syncedAt": "2026-12-22 21:26",
+        "roles": []
+      }
+      PASS  --in-person: a dated -archive- byte copy is not a second role
+      PASS  positive control: a copy without -archive- is a second Real row
+      PASS  unknown top-level argument exits 2 with error and usage on stderr
+      PASS  unknown --set argument exits 2 with error and usage on stderr
+      PASS  --next --due 'YYYY-MM-DD HH:MM' appends bullet with due date and time
+      PASS  --next --due YYYY-MM-DD appends bullet with date-only due
+      PASS  exit 2 + unchanged: --next --due non-leap Feb 29
+      PASS  exit 2 + unchanged: --next --due month 13
+      PASS  exit 2 + unchanged: --next --due hour 24
+      PASS  exit 2 + unchanged: --next --due minute 60
+      PASS  exit 2 + unchanged: --next --due 1-digit hour
+      PASS  exit 2 + unchanged: --need --due with HH:MM
+      PASS  exit 2 + unchanged: --next TEXT already carrying (due with --due
+      PASS  exit 2 + unchanged: --next TEXT already carrying (due without --due
+      PASS  exit 2 + unchanged: --due with both --need and --next
+      PASS  --next --due accepts a later-today time without tripping future_today
+      PASS  hook before due time prints no Due now lines
+      PASS  hook at midday prints date-only Due now, ignores future, fenced, and ## Next steps
+      PASS  hook after due time prints both due bullets (first marker wins) and instruction line
+      PASS  hook places Due now block after preamble and before the role file
+      claude-role: duehook.md: fixed text before the file 2036, due lines 0, the file 328
+      claude-role: duehook.md: fixed text before the file 2036, due lines 264, the file 328
+      PASS  --size counts the Due now lines and matches hook output before and after due time
+      PASS  preamble documents --next --due
+      PASS  --help documents --next TEXT [--due DATE[ HH:MM]]
+      PASS  defaults: hook output starts with the [Role] line (no context line, no blank first line)
+      PASS  defaults: the built-in block names Needs Owner and In Person
+      PASS  defaults: --need writes ## Needs Owner; --in-person and --deck both write ## In Person
+      PASS  --in-person and --deck together count as given more than once
+      PASS  --in-person without --need exits 2
+      PASS  configured: hook output is byte-exact (context line, substituted template with its trailing blank line, role file)
+      PASS  configured: a role name with & and \1 comes through literally
+      claude-role: cfg.md: fixed text before the file 154, due lines 0, the file 59
+      PASS  configured: --size equals the UTF-16 length of the hook output (213)
+      PASS  configured: a template without a final newline is emitted as written
+      PASS  an unreadable template warns on stderr and falls back to the built-in text
+      PASS  non-UTF-8 template: --size exits 0 and equals the hook's own measure (59)
+      PASS  non-UTF-8 template: --set succeeds and prints the hook's count for the rewritten file
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  knob json: 
+      PASS  knobs: --in-person lists the configured section
+      PASS  knobs: --need and --need --in-person append under the configured headings
+      PASS  knobs: --need-done finds a bullet in the configured in-person section
+      PASS  knobs: --need-done does not scan the default-named sections
+      PASS  context cmd unset: no context lines, no unavailable line
+      PASS  context cmd: a JSON-printing stub gives the context: line
+      PASS  context cmd: a role with no running session shows '-'
+      PASS  context cmd: a failing stub prints the unavailable line naming the knob
+      route.md: 2119/10000 chars at session start (rendered, not wc bytes)
+      PASS  route: SYG_ROUTE_SHOW_CMD unset accepts a well-shaped name
+      PASS  route: a failing SYG_ROUTE_SHOW_CMD refuses with its message (leading 'x: ' dropped), file untouched
+      PASS  route: a succeeding SYG_ROUTE_SHOW_CMD accepts
+      PASS  route: SYG_ROLE_HEADLESS_ROUTES refuses a-api
+      PASS  route: SYG_ROLE_HEADLESS_ROUTES refuses b
+      PASS  route: a name outside SYG_ROLE_HEADLESS_ROUTES passes
+      PASS  missing role dir: --list exits 1 with the message
+      PASS  missing role dir: --board exits 1 with the message
+      PASS  missing role dir: --json exits 1 with the message
+      PASS  missing role dir: --in-person exits 1 with the message
+      PASS  missing role dir: --deck exits 1 with the message
+      PASS  missing role dir: hook mode exits 0 and prints nothing
+      PASS  missing role dir: hook mode prints only the context line when one is set
+      PASS  an empty role dir lists nothing, quietly
+      PASS  isolation: --set from a cwd with json.py/re.py/datetime.py works
+      PASS  isolation: --size from the shadowed cwd works
+      PASS  isolation: the hook from the shadowed cwd works and still reads next_due.py
+      PASS  isolation: no shadow module ran
+      PASS  non-UTF-8 role file: --size exits 0 and equals the hook's measure (2080)
+      PASS  non-UTF-8 role file: --set exits 1 with a one-line message, file unchanged
+      PASS  next_due.py json: one due bullet as {stamp, age, text}, the not-due one omitted
+      PASS  age-archive default 7d: exits 0, empty stderr, prints archived 3 notes before size line
+      PASS  age-archive default 7d: archive file holds old bold/plain/YYYY-MM-DD notes and continuations verbatim
+      PASS  age-archive default 7d: exact 7d 0m boundary, recent, bare-time, curated, and fenced stay
+      PASS  SYG_ROLE_NOTE_MAX_AGE_DAYS=3: 4d moves (singular 'note'), 2d stays
+      PASS  SYG_ROLE_NOTE_MAX_AGE_DAYS='0': disables age-based archive
+      PASS  SYG_ROLE_NOTE_MAX_AGE_DAYS='': disables age-based archive
+      PASS  SYG_ROLE_NOTE_MAX_AGE_DAYS='abc': warns on stderr and falls back to default 7d
+      PASS  SYG_ROLE_NOTE_MAX_AGE_DAYS='-1': warns on stderr and falls back to default 7d
+      PASS  year rollover: 12-20 archives, 12-30 stays, invalid 02-30 stays without crashing
+      claude-role: agecap.md: fixed text before the file 2034, due lines 0, the file 7506
+      PASS  combined age + cap archive: both messages print before size line and archive holds both headings
+      claude-role: ageatom.md: fixed text before the file 2036, due lines 0, the file 6650
+      PASS  atomicity on cap refusal: expired note + over-cap write leaves role file and archive untouched
+      PASS  mode contract: config-only --set route=cfg-lane does not age-archive
+      PASS  mode contract: config-only --set parked=on hold does not age-archive
+      PASS  mode contract: config-only --set week-exempt=true does not age-archive
+      PASS  mode contract: --handoff FILE does not age-archive notes in the supplied file
+      PASS  mode contract: --need-done age-archives old notes while removing the matched need
+      PASS  mode contract: --note never archives the newly added note even when SYG_ROLE_NOW_EPOCH is in the future
+      PASS  over-cap stderr warning: --set route=
+      PASS  over-cap stderr warning: --set parked=
+      PASS  over-cap stderr warning: --set week-exempt=true
+      PASS  over-cap stderr warning: --set status= (shrinking)
+      PASS  over-cap stderr warning: --set status= (same-size)
+      PASS  over-cap stderr warning: --need-done
+      PASS  over-cap stderr warning: shrinking --handoff FILE still >10000
+      PASS  under-cap write produces no stderr warning
+      PASS  #516 fence (ff): claude-role write fence_scan() does not close fence
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      PASS  #516 fence (ff): claude-role --json awk FENCE_AWK_LIB does not close fence
+      PASS  #516 fence (ff): next_due.py does not close fence
+      PASS  #516 fence (vt): claude-role write fence_scan() does not close fence
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      PASS  #516 fence (vt): claude-role --json awk FENCE_AWK_LIB does not close fence
+      PASS  #516 fence (vt): next_due.py does not close fence
+      PASS  #516 fence (nbsp): claude-role write fence_scan() does not close fence
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      PASS  #516 fence (nbsp): claude-role --json awk FENCE_AWK_LIB does not close fence
+      PASS  #516 fence (nbsp): next_due.py does not close fence
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  #516 fence positive control: rc=0 needs=0 due='Due now (## Next, due 2020-01-01 00:00): real due after ASCII close (due 2020-01-01 00:00)
+      Do the due item first; when done, delete its bullet or drop its (due …) marker.'
+      PASS  indented fenced block with blank line and continuation paragraph moves whole; top-level fence stays
+      PASS  follow-up --note after archiving indented fenced note exits 0 with balanced fences
+      PASS  5000-digit SYG_ROLE_NOTE_MAX_AGE_DAYS exits 0, emits bounded stderr warning, and falls back to default 7d
+      PASS  yearless 02-29 in non-leap year (2026-06-01) resolves to 2024-02-29 and archives
+      PASS  Dec 31 rollover: 01-01 11:00 (+23h skew) stays while 01-05 11:00 (nearly 1y old) archives
+      claude-role: boundary.md: fixed text before the file 2038, due lines 0, the file 7639
+      PASS  UTF-16 boundary: exact 10000 units (with emoji) prints no stderr warning
+      PASS  UTF-16 boundary: emoji (2 units) crossing 9999 -> 10001 emits stderr warning (over by 1)
+      PASS  pre-existing archive preservation: prior block stays verbatim before appended Moved block
+      PASS  unclosed-fence over-cap write: --set status=ok succeeds and emits stderr warning
+      PASS  adjacent fences: two indented fences archive while immediately adjacent top-level fence stays
+      PASS  adjacent fences: follow-up --note exits 0 with balanced fences
+      PASS  SYG_ROLE_NOTE_MAX_AGE_DAYS=999999999: exits 0 with empty stderr and keeps old notes
+      claude-role: softoff.md: fixed text before the file 2033, due lines 0, the file 1150
+      PASS  soft target unset: a write crossing a would-be target trims nothing, warns nothing
+      claude-role: softhard.md: fixed text before the file 2034, due lines 0, the file 1150
+      PASS  soft target unset: a write crossing 10000 still trims at the cap (hard header, no soft header)
+      claude-role: softtrim.md: fixed text before the file 2034, due lines 0, the file 1182
+      PASS  SYG_ROLE_SOFT_TARGET=7000: crossing write archives 2 oldest notes to <= 7000, soft header, no warning
+      claude-role: softunder.md: fixed text before the file 2035, due lines 0, the file 1150
+      PASS  SYG_ROLE_SOFT_TARGET=7000: a write landing under the target is untouched
+      claude-role: softwarn.md: fixed text before the file 2038, due lines 0, the file 525
+      PASS  no stamped notes: write lands above the target with exactly one soft warning
+      claude-role: softpart.md: fixed text before the file 2034, due lines 0, the file 1532
+      PASS  partial trim: every note but the newest archived, write lands above target with one warning
+      claude-role: softref.md: fixed text before the file 2036, due lines 0, the file 524
+      PASS  knob set: a write pushing above 10000 with no notes still refuses (hard path intact)
+      claude-role: softbad-abc.md: fixed text before the file 2037, due lines 0, the file 1150
+      PASS  SYG_ROLE_SOFT_TARGET=abc: warns once, disabled, no trim, no soft warning
+      claude-role: softbad-20000.md: fixed text before the file 2039, due lines 0, the file 1150
+      PASS  SYG_ROLE_SOFT_TARGET=20000: warns once, disabled, no trim, no soft warning
+      PASS  non-numeric soft value warning names the value (disabled)
+      PASS  at-cap soft value warning names the value and the 10000 cap
+      claude-role: softzero.md: fixed text before the file 2034, due lines 0, the file 1150
+      PASS  SYG_ROLE_SOFT_TARGET=0: disabled silently (no warning, no trim)
+      claude-role: softlive.md: fixed text before the file 2038, due lines 0, the file 1053
+      PASS  SYG_ROLE_SOFT_TARGET=7000: the knob is active (a crossing write archives)
+      claude-role: softstill.md: fixed text before the file 2040, due lines 0, the file 1223
+      PASS  growth guard: an identical status above the target trims nothing, warns nothing
+      PASS  over-cap file + knob: soft trim cannot turn the refusal into a silent above-cap write
+      claude-role: softnext.md: fixed text before the file 2034, due lines 0, the file 1550
+      PASS  SYG_ROLE_SOFT_TARGET=7000: --next crossing target archives oldest stamped Handoff notes
+      claude-role: softneed.md: fixed text before the file 2034, due lines 0, the file 1550
+      PASS  SYG_ROLE_SOFT_TARGET=7000: --need crossing target archives oldest stamped Handoff notes
+      claude-role: softhandoff.md: fixed text before the file 2037, due lines 0, the file 750
+      PASS  SYG_ROLE_SOFT_TARGET=7000: --set --handoff FILE above target does not soft-trim or warn
+      claude-role: softage.md: fixed text before the file 2036, due lines 0, the file 1077
+      PASS  age archive + soft trim on one write: age block before soft block, both stdout lines before size line
+      claude-role: softshape-bold.md: fixed text before the file 2045, due lines 0, the file 1601
+      PASS  archive: an older note stamped without the colon (bold shape) goes before a newer one
+      claude-role: softshape-tilde.md: fixed text before the file 2046, due lines 0, the file 1593
+      PASS  archive: an older note stamped without the colon (tilde shape) goes before a newer one
+      claude-role: softnew.md: fixed text before the file 2036, due lines 0, the file 1554
+      PASS  soft trim without a --note: the newest stamped note stays; the older one moves, one warning
+      claude-role: softbare.md: fixed text before the file 2038, due lines 0, the file 1549
+      PASS  soft trim under a --note: the newest note already in the file stays, a bare-time one too
+      claude-role: softdate.md: fixed text before the file 2038, due lines 0, the file 1500
+      PASS  a date with no time and a range such as 10-15 stay unstamped (never archived)
+      PASS  age-archive: the blank run left by moved notes is one blank line; other blank runs stay
+      claude-role: gaptrim.md: fixed text before the file 2032, due lines 0, the file 813
+      PASS  soft trim: the blank run left by moved notes is one blank line; other blank runs stay
+      claude-role: softthen.md: fixed text before the file 2038, due lines 0, the file 2157
+      PASS  soft trim keeps the newest note, then the cap moves it in the same write
+      claude-role-archive probe: 154 passed, 3 failed
+FAIL  claude-role-escapes (exit 1)
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  round-trip C:\\path\\to -> ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  round-trip say\ \"hi\" -> ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  round-trip a\\\\b -> ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  round-trip ends\ with\ \\ -> ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  round-trip $'tab\there' -> ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  round-trip \\n\ literal -> ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  round-trip plain -> ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  round-trip emoji\ 🙂\ and\ —\ dash -> ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  round-trip $'two\nlines' -> ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  holds: ''
+      PASS  --board flattens a newline in status
+      PASS  --set writes the JSON-escaped form
+      PASS  --board shows one backslash, not doubled
+      PASS  --board keeps one block per role
+      PASS  --list flattens a newline parked value
+      PASS  --list stays one row per role
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  single-quoted: ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  unknown escape: ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  \/: ''
+      claude-role-escapes probe: 6 passed, 13 failed
+FAIL  claude-role-json (exit 1)
+      PASS  --json: one syncedAt line
+      FAIL  --json document (rc 0): 2,164c2
+      <   "roles": [
+      <     {
+      <       "role": "Crlf role",
+      <       "file": "a-crlf.md",
+      <       "status": "one\ntwo",
+      <       "holds": "",
+      <       "updated": "2026-12-01 10:00",
+      <       "status_at": "",
+      <       "privacy": "",
+      <       "route": "",
+      <       "next": "- first\n- second",
+      <       "deck": [],
+      <       "needs": [
+      <         {
+      <           "what": "Read it",
+      <           "unblocks": "unblocks the merge",
+      <           "added": "2026-12-01",
+      <           "due": ""
+      <         }
+      <       ]
+      <     },
+      <     {
+      <       "role": "Fence role",
+      <       "file": "b-fence.md",
+      <       "status": "",
+      <       "holds": "",
+      <       "updated": "",
+      <       "status_at": "",
+      <       "privacy": "",
+      <       "route": "",
+      <       "next": "```text\n## Needs Owner\n- not an item\n```\n- after the fence\n~~~\n## Next\n~~~\n- a second Next section",
+      <       "deck": [
+      <         {
+      <           "what": "Plug it in",
+      <           "unblocks": "",
+      <           "added": ""
+      <         }
+      <       ],
+      <       "needs": [
+      <         {
+      <           "what": "real need",
+      <           "unblocks": "",
+      <           "added": "2026-12-02",
+      <           "due": "2026-12-05"
+      <         },
+      <         {
+      <           "what": "need from the second section",
+      <           "unblocks": "",
+      <           "added": "",
+      <           "due": ""
+      <         }
+      <       ]
+      <     },
+      <     {
+      <       "role": "It's quoted",
+      <       "file": "c-quotes.md",
+      <       "status": "tab\there, quote \", slash /, backslash \\n, other \\q",
+      <       "holds": "",
+      <       "updated": "2026-12-02 11:01",
+      <       "status_at": "2026-12-02 11:00",
+      <       "privacy": "one two three",
+      <       "route": "r",
+      <       "next": "",
+      <       "deck": [
+      <         {
+      <           "what": "Reboot",
+      <           "unblocks": "unblocks the update",
+      <           "added": "",
+      <           "due": "2026-12-09"
+      <         }
+      <       ],
+      <       "needs": [
+      <         {
+      <           "what": "",
+      <           "unblocks": "unblocks only",
+      <           "added": "",
+      <           "due": ""
+      <         },
+      <         {
+      <           "what": "Bare",
+      <           "unblocks": "",
+      <           "added": "",
+      <           "due": ""
+      <         },
+      <         {
+      <           "what": "Ask Dana",
+      <           "unblocks": "",
+      <           "added": "",
+      <           "due": ""
+      <         },
+      <         {
+      <           "what": "unblocks unblocks",
+      <           "unblocks": "unblocks the thing",
+      <           "added": "2026-12-03",
+      <           "due": ""
+      <         },
+      <         {
+      <           "what": "Bad date (added 2026-13-01)",
+      <           "unblocks": "",
+      <           "added": "",
+      <           "due": ""
+      <         },
+      <         {
+      <           "what": "C:\\path \"quoted\"\ttab",
+      <           "unblocks": "",
+      <           "added": "",
+      <           "due": ""
+      <         }
+      <       ]
+      <     },
+      <     {
+      <       "role": "Bytes",
+      <       "file": "d-bytes.md",
+      <       "status": "café — \u001b[0m \u007f",
+      <       "holds": "bare � byte",
+      <       "updated": "",
+      <       "status_at": "",
+      <       "privacy": "",
+      <       "route": "",
+      <       "next": "- raw � byte \u0001 end",
+      <       "deck": [],
+      <       "needs": []
+      <     },
+      <     {
+      <       "role": "No items",
+      <       "file": "e-noitems.md",
+      <       "status": "",
+      <       "holds": "",
+      <       "updated": "",
+      <       "status_at": "",
+      <       "privacy": "",
+      <       "route": "",
+      <       "next": "",
+      <       "deck": [],
+      <       "needs": []
+      <     },
+      <     {
+      <       "role": "Never closed",
+      <       "file": "f-unclosed.md",
+      <       "status": "read to the end",
+      <       "holds": "in the body",
+      <       "updated": "",
+      <       "status_at": "",
+      <       "privacy": "",
+      <       "route": "",
+      <       "next": "",
+      <       "deck": [],
+      <       "needs": []
+      <     },
+      <     {
+      <       "role": "Equals",
+      <       "file": "o=equals.md",
+      <       "status": "",
+      <       "holds": "",
+      <       "updated": "",
+      <       "status_at": "",
+      <       "privacy": "",
+      <       "route": "",
+      <       "next": "- last file",
+      <       "deck": [],
+      <       "needs": []
+      <     }
+      <   ]
+      ---
+      >   "roles": []
+      FAIL  --json stderr: 3c3,7
+      < claude-role: 4 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      ---
+      > awk: line 53: illegal reference to variable fm
+      > awk: line 55: illegal reference to variable fm
+      > awk: line 66: illegal reference to variable fm
+      > awk: line 68: illegal reference to variable fm
+      > awk: line 69: illegal reference to variable fm
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json shared heading: [null,null,null]
+      FAIL  --json processes: 0 roles: awk=1 date=1 dirname=1 jq=1; 0 roles: awk=1 date=1 dirname=1 jq=1
+      PASS  --size --all: every line equals the per-file form
+      PASS  --size: N equals the hook's output length
+      PASS  --size --all: 2 and 9 roles start the same processes
+      PASS  --size --all: refuses --file, and a second --all
+      claude-role-json probe: 5 passed, 4 failed
+FAIL  claude-role (exit 1)
+      claude-role: 1 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --in-person exits 0
+      PASS  role header printed
+      PASS  exactly the 3 In Person bullets (alpha 2, epsilon 1)
+      PASS  placeholder-only section omitted
+      PASS  CRLF role listed
+      PASS  no CR in --in-person output
+      PASS  other sections excluded
+      PASS  empty role omitted
+      PASS  README skipped
+      PASS  look-alike heading ignored
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      PASS  --json exits 0
+      FAIL  --json role count: {
+        "syncedAt": "2026-12-22 21:24",
+        "roles": []
+      }
+      FAIL  --json CRLF role: 
+      FAIL  --json bullet split: 
+      FAIL  --json next: ''
+      claude-role: 1 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --list exits 0
+      PASS  --list carries the parked field
+      PASS  --list carries the privacy field
+      PASS  --list carries the route field
+      PASS  --list: plain role has empty third to fifth columns
+      PASS  --list: 8 roles, no README
+      claude-role: 2 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --list edge cases exit 0
+      PASS  --list: an escaped tab flattens to a space and single-quoted '' unquotes
+      PASS  --list: an escaped trailing newline flattens away
+      PASS  --list: a role: line in the body is not a role
+      PASS  --list: a CRLF file lists cleanly
+      PASS  --list: an unmarked dated -archive- copy with a role is not listed
+      claude-role: 4 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --list: a role-shaped reference file without syg_role is not listed
+      PASS  --list: syg_role: false is not listed
+      PASS  --list: a quoted "true" syg_role is not listed
+      PASS  --list: a marked nested (metadata:) role is listed
+      claude-role: 4 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --board: a role-shaped reference file without syg_role is absent
+      PASS  --board: a marked nested (metadata:) role is shown
+      PASS  --board: syg_role false and quoted "true" are absent
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      PASS  --json: unmarked, false and quoted-true files are absent
+      claude-role: 4 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --in-person: a role-shaped reference file without syg_role is absent (its bullet is not listed)
+      PASS  --in-person: syg_role false and quoted "true" files' bullets are absent
+      PASS  TASK-388 --board: exactly one stderr hint line for the 4 marker skips (refdoc, falsey, quoted + persistent README)
+      PASS  TASK-388 --list: exactly one hint line (not one per file) for the 4 marker skips
+      FAIL  TASK-388 --json hint: rc=0 err=[awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm]
+      PASS  TASK-388 --in-person: exactly one stderr hint line for the 4 marker skips
+      PASS  TASK-388: the hint stays on stderr; stdout unchanged
+      PASS  TASK-388: no hint when every file carries syg_role: true
+      PASS  TASK-388 --board: a dated archive copy is not counted (1 marker skip, not 2)
+      PASS  TASK-388 --list: a dated archive copy is not counted (1 marker skip, not 2)
+      claude-role: 1 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      claude-role: 1 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --list: one awk process (1) in both runs, no cat (0/0), no basename (0/0)
+      PASS  --list: an empty role dir exits 0 with no output, not hanging on stdin
+      PASS  --list: unreadable and dangling role files are skipped with a note; the other four rows stay
+      PASS  --list: relative SYG_ROLE_DIR with '=' lists its roles instead of assigning in awk
+      PASS  --list: a role file vanishing before awk opens it is skipped with a note; later rows stay
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json needs: 
+      FAIL  --json deck with needs: 
+      FAIL  --json needs absent: 
+      claude-role: 1 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --in-person stays in-person only
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json fenced next: ''
+      FAIL  --json fenced needs: 
+      FAIL  --json fenced deck: 
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json inline span: ''
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json fenced-inside next: ''
+      FAIL  --json fenced-inside needs: 
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json frontmatter fence: ''
+      PASS  --set refuses a future leading time
+      PASS  refused status not written
+      epsilon.md: 2218/10000 chars at session start (rendered, not wc bytes)
+      PASS  --set accepts a past leading time
+      epsilon.md: 2224/10000 chars at session start (rendered, not wc bytes)
+      PASS  --set accepts a future time inside the text
+      PASS  --set refuses a future MM-DD leading time
+      PASS  --set accepts a past MM-DD leading time
+      PASS  --handoff ignores a future stamp inside a code fence
+      PASS  --handoff refuses a future stamp, file untouched (fut-h1)
+      PASS  --handoff refuses a future stamp, file untouched (fut-h2)
+      PASS  --handoff refuses a future stamp, file untouched (fut-h4)
+      PASS  --handoff accepts past stamps and a dated future schedule mid-line
+      kappa.md: 2145/10000 chars at session start (rendered, not wc bytes)
+      PASS  --set accepts a known route
+      PASS  route written at the role fields' indent
+      PASS  route= leaves updated alone
+      kappa.md: 2184/10000 chars at session start (rendered, not wc bytes)
+      PASS  --set accepts parked=
+      claude-role: 1 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --list reads back parked and route
+      PASS  --set refuses route -h
+      PASS  route -h refusal says why
+      PASS  --set refuses route --help
+      PASS  route --help refusal says why
+      PASS  --set refuses route lane-two extra
+      PASS  route lane-two extra refusal says why
+      PASS  --set refuses route ZAI
+      PASS  route ZAI refusal says why
+      PASS  --set refuses route a_b
+      PASS  route a_b refusal says why
+      PASS  refused routes leave the file alone
+      kappa.md: 2150/10000 chars at session start (rendered, not wc bytes)
+      PASS  --set clears route and parked
+      claude-role: 1 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  cleared fields read back empty
+      PASS  status= still stamps updated alongside route=
+      PASS  --set accepts week-exempt=true
+      PASS  week-exempt=true writes bare boolean at the role fields' indent
+      PASS  week-exempt=true leaves updated alone
+      PASS  re-setting week-exempt=true keeps a single line
+      PASS  status= preserves bare week-exempt: true and stamps updated
+      PASS  week-exempt=false removes the line and leaves neighboring fields unchanged
+      PASS  week-exempt= (empty) removes the line and leaves neighboring fields unchanged
+      PASS  --set refuses week-exempt=maybe (rc 2, names week-exempt and true/false, file untouched)
+      PASS  --set refuses week-exempt=1 (rc 2, names week-exempt and true/false, file untouched)
+      PASS  --set refuses week-exempt=0 (rc 2, names week-exempt and true/false, file untouched)
+      PASS  --set refuses week-exempt=TRUE (rc 2, names week-exempt and true/false, file untouched)
+      PASS  --set refuses week-exempt=True (rc 2, names week-exempt and true/false, file untouched)
+      PASS  --set refuses week-exempt=yes (rc 2, names week-exempt and true/false, file untouched)
+      PASS  top-level week-exempt=true writes bare week-exempt: true with no indent
+      PASS  top-level week-exempt=false removes week-exempt:
+      PASS  stray top-level week-exempt line is dropped (no week-exempt above metadata:)
+      PASS  week-exempt=true on the stray fixture writes the bare boolean at the role fields' indent
+      PASS  week-exempt=false removes every frontmatter duplicate, body bullet untouched
+      PASS  week-exempt=false with no week-exempt line leaves the file byte-identical
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json week-exempt field: has=
+      claude-role: 1 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --list row for role with week-exempt set keeps the 5-column TSV shape
+      PASS  holds= leaves status_at alone
+      PASS  --note leaves status_at alone
+      PASS  --next leaves status_at alone
+      PASS  same-text status= restamps status_at
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json status_at '' vs file '2026-12-22 21:24'
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      PASS  --json status_at is empty for a role without it
+      PASS  top-level status= writes a bare status_at
+      PASS  --set refuses status_at=
+      PASS  refused status_at leaves the file unchanged
+      PASS  a symlinked claude-role finds lib/next_due.py
+      PASS  --handoff drops the old section
+      PASS  --handoff replaces only its section
+      PASS  --set prints chars/10000 at session start
+      PASS  size line N equals UTF-16 length of actual hook stdout
+      PASS  --handoff adds a missing heading
+      PASS  --handoff refuses a first line that is another ## heading
+      PASS  --handoff refuses a first line of # Handoff
+      PASS  --handoff refuses a first line of ##Handoff
+      PASS  --handoff adds a heading above a first line that names an issue (#649), not a heading
+      PASS  --handoff adds a heading above a hashtag-style first line (#handoff), not a heading
+      PASS  --handoff refuses an indented heading as its first line
+      PASS  --handoff refuses an indented ##Handoff near-miss
+      PASS  --handoff refuses a three-space-indented heading
+      PASS  --handoff adds a heading above a four-space line (code block, not a heading)
+      PASS  a second file after --handoff is an unknown argument, not a file hint
+      PASS  --handoff refuses a second section
+      PASS  refused handoffs leave the file alone
+      PASS  --set FILE prints the --handoff fix
+      PASS  --stamp FILE names --stamp in the fix
+      PASS  the --handoff fix line quotes a path holding a single quote
+      PASS  --handoff skips leading blank lines before its heading
+      PASS  unknown --set argument keeps its message
+      PASS  --handoff: an inline span at line start keeps later sections
+      PASS  --handoff: a heading inside a fence doesn't count
+      PASS  --handoff exits nonzero on an unclosed fence
+      PASS  --handoff names the unclosed fence
+      PASS  a refused unclosed fence leaves the file alone
+      PASS  --handoff exits nonzero on an unclosed new fence
+      PASS  --handoff names the new file's fence
+      PASS  a refused new fence leaves the file alone
+      PASS  --handoff: tilde, info-string, trailing-space and indented cases
+      PASS  --handoff inserts before ## Next
+      PASS  --handoff keeps the final newline when Handoff is last
+      PASS  --handoff adds no newline the file didn't have
+      PASS  --handoff appends after a blank line, newline kept
+      PASS  --handoff skips fenced and look-alike headings
+      PASS  --handoff refuses two Handoff sections
+      PASS  two-Handoff refusal leaves the file alone
+      PASS  --handoff refuses a missing file
+      PASS  --handoff needs a FILE
+      PASS  --handoff inserts before the exact ## Next, one blank line on each side
+      PASS  hook text keeps `date` literal
+      PASS  hook text names the Needs Owner section
+      PASS  preamble names the note-age knob without the (default 7) parenthetical
+      PASS  --help keeps documenting the note-age default 7
+      PASS  hook: a headless run gets the context line, no role identity, never the role file
+      PASS  hook: a task session hears its task name and the context line, never the role file
+      PASS  hook: linked worktree on worktree-agent-* gets the context line and the worker line only
+      PASS  hook: linked worktree on another branch gets the role
+      PASS  hook: main checkout on an agent branch gets the role
+      PASS  hook: SYG_ROLE_WORKER_BRANCHES globs (comma and space separated) skip a matching branch
+      PASS  hook: a custom SYG_ROLE_WORKER_BRANCHES replaces the default glob
+      PASS  hook: an empty SYG_ROLE_WORKER_BRANCHES never skips
+      PASS  hook: a detached-HEAD linked worktree gets the role
+      PASS  hook: CLAUDE_ROLE_HEADLESS is ignored
+      PASS  hook: CLAUDE_ROLE_TASK is ignored
+      PASS  --set follows the session's own folder, not the cwd it was run from
+      PASS  --set without CLAUDE_PID still uses the cwd
+      PASS  --set from $HOME changes no role file
+      PASS  --set from $HOME exits 1, naming the file and --file
+      PASS  --stamp from $HOME changes no role file
+      PASS  --stamp from $HOME exits 1, naming the file and --file
+      PASS  --handoff from $HOME changes no role file
+      PASS  --handoff from $HOME exits 1, naming the file and --file
+      PASS  --next from $HOME changes no role file
+      PASS  --next from $HOME exits 1, naming the file and --file
+      PASS  --note from $HOME changes no role file
+      PASS  --note from $HOME exits 1, naming the file and --file
+      PASS  --need from $HOME changes no role file
+      PASS  --need from $HOME exits 1, naming the file and --file
+      PASS  --need-done from $HOME changes no role file
+      PASS  --need-done from $HOME exits 1, naming the file and --file
+      PASS  a subfolder of a repo at $HOME is refused too
+      PASS  --due from $HOME changes no role file
+      PASS  --due from $HOME exits 1, naming the file and --file
+      PASS  --deck from $HOME changes no role file
+      PASS  --deck from $HOME exits 1, naming the file and --file
+      PASS  --file from $HOME still writes
+      PASS  a session started in $HOME still writes
+      PASS  --need follows CLAUDE_PID to the session's folder
+      PASS  under8k fixture is under 8000 bytes
+      PASS  hook warns on <8000-byte file whose render exceeds 10000 chars
+      PASS  emdash fixture is over 8000 bytes
+      PASS  hook shows >8000-byte multibyte file whole when render <= 10000 units
+      PASS  emdash size line matches hook stdout UTF-16 units
+      PASS  emoji fixture counts 2 UTF-16 units per emoji (1 space + 5 emojis = 11)
+      PASS  growth past 10000 exits 1
+      PASS  refused write leaves file byte-identical
+      PASS  refusal names over-by and top 3 fence-aware sections in order
+      PASS  route=/parked= pass on an over-cap file
+      PASS  first status= write that grows the text by one char still refuses on an over-cap file
+      PASS  same-size write on an over-cap file passes
+      PASS  an over-cap file's first status= write adds status_at
+      PASS  shrinking write on an over-cap file passes
+      PASS  status growth on an over-cap file refuses and leaves file unchanged
+      PASS  over-noupd fixture is over the cap: one char of holds growth refuses
+      PASS  over-cap file without updated: a holds= write that changes nothing else passes and adds updated: and syg_role: true
+      PASS  --need writes bullet with (due D) (added TODAY)
+      PASS  --need creates ## Needs Owner before ## In Person
+      PASS  --need --deck strips leading '- ' and replaces - (none)
+      PASS  --need does not re-add a duplicate bullet
+      PASS  --need keeps existing (added YYYY-MM-DD) without a second tag
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json need.md: 
+      PASS  --need replaces Nothing open. and _(nothing pending)_ and preserves no-final-newline
+      PASS  --need creates missing Needs Owner and In Person at the end
+      PASS  --need-done ignores fenced bullets and lists all candidates on zero match
+      PASS  --need-done refuses multiple matches and lists only the matching bullets
+      PASS  --need-done removes matched bullet and its continuation lines, keeping heading
+      PASS  --note creates ## Handoff before ## Next with stamped bullet
+      PASS  --note appends inside Handoff before ## Next
+      PASS  --note refuses a file with two Handoff sections
+      PASS  --note creates ## Handoff before the exact ## Next
+      PASS  combined --set, --need, and --note writes all three in one pass
+      PASS  combined write is atomic: refusal of one part writes nothing
+      PASS  combined write past the cap writes nothing
+      PASS  --need refuses an unclosed fence, file unchanged
+      PASS  --need-done refuses an unclosed fence, file unchanged
+      PASS  --note refuses an unclosed fence, file unchanged
+      PASS  --set status= still writes past an unclosed fence
+      PASS  --set parked= still writes past an unclosed fence
+      PASS  --need: filler between blanks leaves a single blank
+      PASS  --need: filler as the file's last line
+      PASS  --help ends on text
+      PASS  exit 2 + unchanged: repeated --need
+      PASS  exit 2 + unchanged: repeated --note
+      PASS  exit 2 + unchanged: repeated --need-done
+      PASS  exit 2 + unchanged: repeated --set
+      PASS  exit 2 + unchanged: --due without --need
+      PASS  exit 2 + unchanged: --deck without --need
+      PASS  exit 2 + unchanged: --due with existing (added)
+      PASS  exit 2 + unchanged: multi-line --need
+      PASS  exit 2 + unchanged: multi-line --note
+      PASS  exit 2 + unchanged: empty --need
+      PASS  exit 2 + unchanged: empty --note
+      PASS  exit 2 + unchanged: empty --need-done
+      PASS  exit 2 + unchanged: bad --due (non-leap Feb 29)
+      PASS  exit 2 + unchanged: bad --due (month 13)
+      PASS  exit 2 + unchanged: bad --due (format)
+      PASS  exit 2 + unchanged: unknown top-level flag
+      PASS  exit 2 + unchanged: unknown --set flag
+      PASS  --help exits 0 and documents new verbs and 10000 measure
+      claude-role: size.md: fixed text before the file 2022, due lines 0, the file 135
+      PASS  --size prints '<basename>: N/10000 chars at session start (headroom H)'
+      PASS  --size does not modify the role file
+      PASS  --size N and headroom match no-op --set size line
+      PASS  --size exits 1 when there is no role file
+      claude-role: size.md: fixed text before the file 2022, due lines 0, the file 135
+      claude-role: size.md: fixed text before the file 2022, due lines 0, the file 135
+      PASS  --size --file with bare relative path matches absolute path
+      PASS  --size --file with unnormalized relative path matches absolute path
+      PASS  --set --file with relative path reports the same N/10000 as absolute --size
+      claude-role: size.md: fixed text before the file 2033, due lines 0, the file 135
+      claude-role: size.md: fixed text before the file 2033, due lines 0, the file 135
+      PASS  --size --file from a symlinked PWD preserves logical PWD to match symlinked absolute path
+      PASS  --next strips leading '- ' and appends into existing ## Next
+      PASS  --next creates ## Next before ## Needs Owner when absent
+      PASS  --next refuses multi-line TEXT with exit 2
+      PASS  --next combines with --note in one call
+      PASS  --next accepts (due diligence) prose with a note (exit 0)
+      PASS  --next refuses an inline (due YYYY-MM-DD) tag (exit 2, file untouched)
+      PASS  --stamp exits 0
+      PASS  --stamp writes the first Next bullet verbatim (bold and (due …) stay, second bullet ignored)
+      PASS  --stamp leaves the Next bullets in place, deriving only the first
+      PASS  --stamp bumps updated and status_at to the same stamp
+      PASS  --stamp echoes the derived text on the size line
+      PASS  --stamp skips a placeholder first bullet
+      PASS  --stamp reads a numbered-only Next
+      PASS  --stamp takes a numbered item before a later dash bullet
+      PASS  --stamp reads a star bullet and drops its (added …) tag
+      PASS  --stamp skips a numbered placeholder
+      PASS  --stamp truncates past 120 chars on a whitespace boundary with …
+      PASS  --stamp strips leading padding before the whitespace-boundary cut (no bare-… status)
+      PASS  --stamp strips trailing padding from the derived status
+      PASS  --stamp treats a tab as a truncation boundary (whole words both sides)
+      PASS  --stamp refuses a file with no ## Next section (exit 1, names --set status=, file unchanged)
+      PASS  --stamp refuses an empty ## Next
+      PASS  --stamp refuses an empty ## Next and leaves the file unchanged
+      PASS  --stamp does not take ## Next steps as ## Next (refuses, file unchanged)
+      PASS  --stamp refuses a placeholder-only ## Next
+      PASS  --stamp + status= refuses (exit 1, file unchanged)
+      PASS  --stamp + status= refuses in either argument order
+      PASS  --stamp + status= is refused before the file is resolved
+      PASS  --stamp --holds writes status and holds in one pass
+      PASS  --stamp --next stamps the on-disk bullet and still appends the new one
+      claude-role: stamp-size.md: fixed text before the file 2029, due lines 0, the file 393
+      PASS  --stamp with a >120-char bullet reports the same size as --size (no head clobber)
+      PASS  --stamp names an unclosed fence instead of a missing bullet
+      PASS  --set usage documents --holds TEXT alongside holds=
+      PASS  --stamp usage documents the added-tag strip, first-line-only derivation and skipped bullets
+      PASS  hook preamble leads the checkpoint bullet with claude-role --stamp
+      PASS  hook preamble keeps --set status= as the non-Next fallback
+      PASS  default preamble stays generic (no backup-commit sentence)
+      PASS  preamble carries the handoff discipline bullet
+      PASS  --stamp skips a fenced bullet-lookalike and takes the bullet after the fence
+      PASS  --stamp drops a trailing (added …) tag from the derived status
+      PASS  --stamp keeps (due …) while dropping the (added …) tag
+      PASS  --stamp given twice refuses (exit 2, file unchanged)
+      PASS  --holds given twice refuses (exit 2, file unchanged)
+      PASS  --holds without TEXT refuses (exit 2)
+      PASS  --holds TEXT + holds= refuse as one field twice (exit 1, file unchanged)
+      PASS  --set --holds TEXT (no --stamp) writes holds alone
+      PASS  write path --set stamps bare top-level syg_role: true
+      PASS  write path --stamp stamps bare top-level syg_role: true
+      PASS  write path --handoff stamps bare top-level syg_role: true
+      PASS  write path --need stamps bare top-level syg_role: true
+      PASS  write path --need-done stamps bare top-level syg_role: true
+      PASS  write path --note stamps bare top-level syg_role: true
+      PASS  write path --next stamps bare top-level syg_role: true
+      PASS  write path stamps syg_role: true at nested role: indent
+      PASS  write path inserts nested syg_role: true immediately after role: and before sibling tags:
+      PASS  write path drops stray syg_role: duplicate and normalizes wrong value to bare true
+      PASS  over-cap file with malformed syg_role: 1 normalizes to syg_role: true without cap refusal
+      PASS  write path does not stamp syg_role on frontmatter without role:
+      PASS  write path does not stamp syg_role when role: is empty
+      PASS  --set refuses syg_role=false with exit 2, file untouched
+      PASS  --set refuses syg_role=true with exit 2, file untouched
+      PASS  already-marked role file on no-op write stays byte-identical and preserves mtime
+      PASS  --migrate --dry-run prints plan/summary and writes nothing (bytes and mtimes unchanged)
+      PASS  --migrate stamps 8, keeps 1 already-marked untouched (mtime preserved), skips 6
+      PASS  --migrate writes exact indent after role: (before sibling tags:), normalizes strays/spacing, preserves timestamps/body
+      PASS  --migrate preserves CRLF endings and missing trailing newline verbatim
+      PASS  --migrate stamps over-cap role file without cap refusal or auto-archiving
+      PASS  --migrate leaves dated archives and non-role .md files (including quoted-empty with trailing spaces) untouched
+      PASS  --migrate second run is idempotent (0 stamped, all bytes and mtimes unchanged)
+      PASS  --migrate dir errors: warns + exits 1 on symlink/subdir/non-UTF-8 while stamping valid peers
+      PASS  --migrate exits 1 with missing-dir message when SYG_ROLE_DIR is absent
+      PASS  --migrate --dry-run --file works without SYG_ROLE_DIR and writes nothing
+      PASS  --migrate --file stamps standalone role file without SYG_ROLE_DIR and preserves mode 0600
+      PASS  --migrate --file second run is idempotent and preserves mtime
+      PASS  --migrate --file refuses symlink with exit 1
+      PASS  --migrate --file refuses missing file with exit 1
+      PASS  --migrate --file refuses dated archive filename with exit 1
+      PASS  --migrate --file refuses non-UTF-8 file with exit 1
+      PASS  --migrate --file refuses non-role README.md with exit 1
+      PASS  --migrate --file refuses non-role unclosed.md with exit 1
+      PASS  --migrate --file refuses non-role companion.md with exit 1
+      PASS  --migrate --file refuses non-role empty-role.md with exit 1
+      PASS  --migrate --file refuses non-role empty-role-trail.md with exit 1
+      PASS  --migrate exits 2 on dup dry-run
+      PASS  --migrate exits 2 on dup file
+      PASS  --migrate exits 2 on missing file arg
+      PASS  --migrate exits 2 on unknown flag
+      PASS  --migrate exits 2 on empty --file operand
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json syg_role: 
+      claude-role: 6 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --list row for marked role keeps 5-column TSV shape
+      claude-role: 6 files skipped: no syg_role marker (claude-role --migrate --dry-run)
+      PASS  --list omits an unmarked role file and a dated archive
+      PASS  --help documents --migrate [--dry-run] [--file F]
+      PASS  --need rejects duplicate (added ...) tags (exit 2, file untouched)
+      PASS  --need rejects duplicate (due ...) tags (exit 2, file untouched)
+      PASS  --need rejects inline (due ...) combined with --due (exit 2, file untouched)
+      PASS  --need rejects short MM-DD (added 12-05) tag (exit 2, file untouched)
+      PASS  --need rejects short (due 12-05) tag (exit 2, file untouched)
+      PASS  --need rejects non-calendar (added 2026-02-29) tag (exit 2, file untouched)
+      PASS  --need rejects malformed (due 2026-1-3) tag (exit 2, file untouched)
+      PASS  --need rejects trailing text after (added YYYY-MM-DD) (exit 2, file untouched)
+      PASS  --need rejects tag-only empty description (exit 2, file untouched)
+      PASS  --need rejects placeholder text (none) (exit 2, file untouched)
+      PASS  --need rejects missing description before em-dash (exit 2, file untouched)
+      PASS  --need rejects trailing em-dash with empty unblocks (exit 2, file untouched)
+      PASS  --need rejects embedded Unicode line separator (exit 2, file untouched)
+      PASS  --need notes (due Friday) is read as text (exit 0)
+      PASS  --need notes (due diligence) is read as text (exit 0)
+      PASS  --need notes (added context) is read as text (exit 0)
+      PASS  --need prints no note for a real (due ...) tag
+      PASS  --need rejects tab inside (due<TAB>2026-12-05) tag (exit 2, file untouched)
+      PASS  --need rejects double space in (due  2026-12-05) tag (exit 2, file untouched)
+      PASS  --lint --file passes clean role file (with fenced example and filler)
+      PASS  --lint --file flags all violation classes with exact file:line context (exit 1)
+      PASS  --lint --file names the reason for each class (undated, short date, stray prose, wrapped, trailing text, duplicate, calendar date)
+      PASS  --lint dir mode checks marked roles, skips unmarked/archive, prints skip hint (exit 1)
+      PASS  --lint dir mode exits 0 when all marked role files are clean
+      PASS  --lint respects SYG_NEEDS_OWNER_SECTION and SYG_IN_PERSON_SECTION
+      PASS  --lint accepts (due diligence) prose in a dated bullet
+      PASS  --lint exits 2 on '--lint --bogus'
+      PASS  --lint exits 2 on '--lint --file'
+      PASS  --lint exits 2 on '--lint --file /tmp/claude-role-probe.sZ0131/task413/valid.md --file /tmp/claude-role-probe.sZ0131/task413/valid.md'
+      PASS  --lint --file exits 1 on missing file
+      PASS  --help documents --lint [--file F]
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json bullet edge cases:\n  got:  \n  want: [{"what":"Standalone action item","unblocks":"","added":"2026-12-01","due":""},{"what":"Trailing dash","unblocks":"","added":"2026-12-01","due":""},{"what":"","unblocks":"unblocks deploy","added":"2026-12-01","due":""},{"what":"Rotate key","unblocks":"unblocks deploy","added":"2026-12-01","due":""},{"what":"Check logs","unblocks":"unblocks triage","added":"2026-12-01","due":""},{"what":"Multi tags","unblocks":"unblocks ci","added":"2026-12-02","due":""},{"what":"Sloppy tail (added 2026-12-01) (due 2026-1-3)","unblocks":"","added":"","due":""},{"what":"Spaced task","unblocks":"unblocks release","added":"2026-12-01","due":""},{"what":"","unblocks":"","added":"2026-12-01","due":""}]
+      PASS  --note refuses a future clock stamp (exit 2, banner, file unchanged)
+      PASS  --set --handoff refuses a line-leading future stamp (exit 2, file unchanged)
+      PASS  --next refuses an x-placeholder clock stamp (exit 2, file unchanged)
+      PASS  --note with the current stamp still writes under the paths file
+      PASS  --note with a missing clock paths file writes the future stamp (inert)
+      PASS  --note with a non-matching clock glob writes the future stamp (inert)
+      PASS  --note leaves an already-on-disk future stamp alone (only added stamps are judged)
+      PASS  --note with an identical older line elsewhere: the checker judges the added line and refuses
+      PASS  --need refuses a future clock stamp (exit 2, file unchanged)
+      PASS  --note without the checker file writes the future stamp (fails open)
+      PASS  --set status "x" (space form) writes the status
+      PASS  --set status with no value names the fix, exit 2
+      PASS  --set status followed by a flag says it looks like one, exit 2
+      PASS  --set status followed by a key= form names the fix, exit 2
+      PASS  --set holds followed by a flag says it looks like one, exit 2
+      PASS  refused space-form writes leave the file unchanged
+      PASS  --set status "" (space form) takes the empty string as its value
+      PASS  --set holds "x" with --holds "y" is refused as the same field
+      PASS  --stamp with a space-form status is refused as the = form is
+      PASS  --file before --size works
+      PASS  --file before --set works
+      PASS  --file before the verb and a later --file: given more than once
+      PASS  --file before an unrecognised third argument keeps the unknown-argument error
+      PASS  a positional role name prints the --file command
+      PASS  a positional role name with --stamp names --stamp in the hint
+      PASS  a positional role file path names the --file command
+      PASS  --stamp after the stray word is the verb the hint names
+      PASS  --note: the role hint carries the note text
+      PASS  --need: the role hint carries the need text
+      PASS  --next: the file hint carries the item text
+      PASS  --handoff: the role hint names the handoff file
+      PASS  the unknown-argument line names the verb
+      PASS  --size: the split goes to stderr and adds up to N (2295)
+      PASS  the hard-cap refusal names the fixed text before the file
+      PASS  the over-cap warning names the fixed text before the file
+      PASS  next_due reads "* " and "N) " items as due items
+      PASS  --stamp skips divider lines in ## Next and reads the N) item
+      PASS  --stamp on an over-cap file writes the status and warns
+      FAIL  --stamp round trip: rc=0 got=
+      PASS  --lint: a fenced ## Needs Owner heading with an undated bullet passes
+      PASS  --need refuses 'none..' as a placeholder (exit 2, file untouched)
+      awk: line 53: illegal reference to variable fm
+      awk: line 55: illegal reference to variable fm
+      awk: line 66: illegal reference to variable fm
+      awk: line 68: illegal reference to variable fm
+      awk: line 69: illegal reference to variable fm
+      FAIL  --json nothing open: needs=
+      PASS  --note: a flag-like note text is not read as the hint's verb
+      PASS  --lint: a second syg_role: line does not override the first (true stays a role, false stays out)
+      PASS  --lint: unclosed frontmatter is one violation at line 1
+      PASS  --lint dir mode: an unclosed marked role is linted at line 1
+      PASS  --lint: an unclosed code fence is one violation at the opener's line
+      PASS  --lint: text after two tags is reported once, against the last tag
+      PASS  --lint: reversed two tags are reported once, against the last tag
+      PASS  --lint: a (due by DATE) near miss is noted on stderr, exit 0
+      PASS  --lint accepts (added context) prose beside a real (added YYYY-MM-DD) tag, silently
+      PASS  --need accepts 'Ask (added 2026-10-01) (due 2026-11-01)' unchanged
+      PASS  --need 'Ask (due 2026-11-01)' gets an (added …) tag appended
+      PASS  --board: a dangling symlink is named as not readable and not counted
+      PASS  --in-person: a dangling symlink is named as not readable and not counted
+      PASS  --json: a dangling symlink is named as not readable and not counted
+      PASS  --json: an empty role dir gives roles: []
+      PASS  hook mode: a role dir through a symlink and .. prints a path that opens the real file
+      PASS  --need: a bullet with three trailing tags is already there, and nothing is written
+      PASS  --due: a flag-like --due value is skipped, so the hint names --need
+      PASS  --holds: a flag-like --holds value is skipped, so the hint names --set
+      PASS  --file: a flag-like --file value is skipped, so the hint names --note
+      PASS  --handoff: a flag-like --handoff value is skipped, so the hint names --note
+      PASS  render: a samefile OSError keeps the given path spelling
+      claude-role probe: 437 passed, 22 failed
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  event-bundle
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  homes-check
+PASS  hook-wiring
+PASS  keep-tail
+PASS  keys
+PASS  lines-check
+PASS  lint-checks-doc
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-body-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-open
+PASS  pr-state
+PASS  prepush-direct
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-diff-fetch
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-postmerge
+PASS  review-workflow-reviewer-guard
+PASS  review-workflow-route
+PASS  review-workflow-zai-gate
+PASS  reviewer-agent
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-backup-prune
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+184 passed, 4 failed (of 188)
