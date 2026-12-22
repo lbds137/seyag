@@ -1,31 +1,17 @@
 #!/bin/bash
-# Hermetic probe for plugins/seyag/bin/claude-role (sections 1-13): read/write verbs (--in-person,
-# --json, --list, --set, --stamp, --need, --need-done, --note, --size, --next), hook mode and cap refusal.
-# Archive, config-knob, due-time and age-archive cases live in tests/claude-role-archive.probe.sh.
+# Hermetic probe for plugins/seyag/bin/claude-role (sections 1-18): read/write verbs (--in-person,
+# --json, --list, --set, --stamp, --need, --need-done, --note, --size, --next, --lint), hook mode, cap
+# refusal, migrate and the write-time clock check. Archive, config-knob, due-time, age-archive,
+# soft-target and unknown-argument cases live in tests/claude-role-archive.probe.sh; the shared setup
+# (pass/fail, the unset list, the temp home) is in tests/claude-role-fixture.sh.
 # Every run points SYG_ROLE_DIR at a temp dir, with SYG_CONFIG=0 so no user config leaks in.
 # Usage: tests/claude-role.probe.sh   (from anywhere)
 
 set -uo pipefail
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CR="$REPO/plugins/seyag/bin/claude-role"
-[ -x "$CR" ] || { echo "FAIL  $CR is not executable (chmod +x it)"; exit 1; }
-pass=0; fail=0
-ok() { pass=$((pass + 1)); echo "PASS  $1"; }
-bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
-
-# No ambient knob or session variable may leak into a case; each case sets what it tests.
-unset CLAUDE_PID CLAUDE_ROLE_HEADLESS CLAUDE_ROLE_TASK CLAUDE_ROLE_NOW_EPOCH XDG_DATA_HOME \
-      SYG_ROLE_CONTEXT_LINE SYG_ROLE_PREAMBLE_FILE SYG_NEEDS_OWNER_SECTION SYG_IN_PERSON_SECTION \
-      SYG_ROLE_CONTEXT_CMD SYG_ROUTE_SHOW_CMD SYG_ROLE_HEADLESS_ROUTES SYG_ROLE_HEADLESS SYG_ROLE_TASK \
-      SYG_ROLE_NOW_EPOCH SYG_ROLE_NOTE_MAX_AGE_DAYS SYG_ROLE_SOFT_TARGET SYG_ROLE_WORKER_BRANCHES \
-      SYG_CLOCK_STAMP_PATHS_FILE SYG_CLOCK_STAMP_NOW SYG_CLOCK_STAMP_HINT XDG_CONFIG_HOME
-export SYG_CONFIG=0
-
-home=$(mktemp -d "${TMPDIR:-/tmp}/claude-role-probe.XXXXXX")
-trap 'rm -rf "$home"' EXIT
-roles="$home/roles"
-mkdir -p "$roles"
-export SYG_ROLE_DIR="$roles"
+REPO_TESTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CR_TMP_NAME=claude-role-probe
+# shellcheck source=tests/claude-role-fixture.sh
+. "$REPO_TESTS/claude-role-fixture.sh" || { echo "FAIL: cannot source tests/claude-role-fixture.sh"; exit 1; }
 
 # Nested frontmatter (the memory system's layout), an In Person section between two others.
 cat > "$roles/alpha.md" <<'EOF'
@@ -117,6 +103,8 @@ printf -- '---\nrole: "Refdoc role"\nstatus: "filed"\nupdated: 2026-10-01\n---\n
 printf -- '---\nrole: "Falsey role"\nsyg_role: false\n---\n\n## In Person\n- Falsey bullet — unblocks nothing (added 2026-10-01)\n' > "$roles/falsey.md"
 printf -- '---\nrole: "Quoted role"\nsyg_role: "true"\n---\n\n## In Person\n- Quoted bullet — unblocks nothing (added 2026-10-01)\n' > "$roles/quoted.md"
 printf -- '---\nmetadata:\n  role: "Nested role"\n  status: "nested-ok"\n  syg_role: true\n---\n' > "$roles/nested.md"
+# A marked file with an empty role is no role and no skip: it must not change the TASK-388 counts below.
+printf -- '---\nrole: ""\nsyg_role: true\n---\n' > "$roles/emptyrole.md"
 out=$("$CR" --list)
 ! grep -q 'Refdoc role' <<< "$out" && ok "--list: a role-shaped reference file without syg_role is not listed" || bad "--list unmarked reference: $out"
 ! grep -q 'Falsey role' <<< "$out" && ok "--list: syg_role: false is not listed" || bad "--list syg_role false: $out"
@@ -135,11 +123,11 @@ out=$("$CR" --in-person)
 # TASK-388: each read verb prints exactly ONE stderr hint when it skipped files for the missing
 # syg_role marker. This fixture dir skips 4, not 3: README.md (created at the start of the probe
 # and never removed) is a non-archive .md without the marker, and every is_role failure counts
-# under the one marker-skip class.
+# under the one marker-skip class. The marked file with role "" (emptyrole.md) is neither a skip nor a role.
 hint='claude-role: 4 files skipped: no syg_role marker (claude-role --migrate --dry-run)'
 err=$("$CR" --board 2>&1 >/dev/null); rc=$?
-[ $rc = 0 ] && grep -qxF "$hint" <<< "$err" \
-  && ok "TASK-388 --board: one stderr hint names the 4 marker skips (refdoc, falsey, quoted + persistent README)" \
+[ $rc = 0 ] && [ "$(grep -cxF "$hint" <<< "$err")" = 1 ] \
+  && ok "TASK-388 --board: exactly one stderr hint line for the 4 marker skips (refdoc, falsey, quoted + persistent README)" \
   || bad "TASK-388 --board hint: rc=$rc err=[$err]"
 err=$("$CR" --list 2>&1 >/dev/null); rc=$?
 [ $rc = 0 ] && [ "$(grep -cxF "$hint" <<< "$err")" = 1 ] \
@@ -148,14 +136,14 @@ err=$("$CR" --list 2>&1 >/dev/null); rc=$?
 for verb in --json --in-person; do
     # shellcheck disable=SC2086  # intentional single-word verb
     err=$("$CR" $verb 2>&1 >/dev/null); rc=$?
-    [ $rc = 0 ] && grep -qxF "$hint" <<< "$err" \
-      && ok "TASK-388 $verb: one stderr hint for the 4 marker skips" \
+    [ $rc = 0 ] && [ "$(grep -cxF "$hint" <<< "$err")" = 1 ] \
+      && ok "TASK-388 $verb: exactly one stderr hint line for the 4 marker skips" \
       || bad "TASK-388 $verb hint: rc=$rc err=[$err]"
 done
 out=$("$CR" --board 2>/dev/null)
 ! grep -qF 'files skipped' <<< "$out" && ok "TASK-388: the hint stays on stderr; stdout unchanged" \
   || bad "TASK-388 hint leaked to stdout: $out"
-rm "$roles/refdoc.md" "$roles/falsey.md" "$roles/quoted.md" "$roles/nested.md"
+rm "$roles/refdoc.md" "$roles/falsey.md" "$roles/quoted.md" "$roles/nested.md" "$roles/emptyrole.md"
 
 # TASK-388: a fully marked role dir prints no hint at all (the hint fires only when N > 0).
 marked_roles="$home/marked-roles"; mkdir -p "$marked_roles"
@@ -1260,6 +1248,7 @@ set_rel=$(cd "$roles" && "$CR" --set status="steady" --file size.md); rc3=$?
 ln -s "$roles" "$home/roles-link-extra"
 sz_sym_abs=$("$CR" --size --file "$home/roles-link-extra/size.md"); rc4a=$?
 sz_sym_rel=$(cd -L "$home/roles-link-extra" && "$CR" --size --file size.md); rc4b=$?
+# The != compares printed paths: it relies on the link's name (roles-link-extra) differing in length from roles.
 [ $rc4a = 0 ] && [ $rc4b = 0 ] && [ "$sz_sym_rel" = "$sz_sym_abs" ] && [ "$sz_sym_rel" != "$sz_out" ] \
   && ok "--size --file from a symlinked PWD preserves logical PWD to match symlinked absolute path" \
   || bad "--size symlinked PWD: rca=$rc4a rcb=$rc4b rel='$sz_sym_rel' abs='$sz_sym_abs' phys='$sz_out'"
@@ -1924,26 +1913,9 @@ check_need_refuse "placeholder text (none)" --need "(none)"
 check_need_refuse "missing description before em-dash" --need "— unblocks deploy"
 check_need_refuse "trailing em-dash with empty unblocks" --need "Do task —"
 check_need_refuse "embedded Unicode line separator" --need "$(printf 'line1\342\200\250line2')"
-# TASK-415: a parenthetical is a tag only when whitespace then a digit follows the word; prose like
-# "(due diligence)" or "(added context)" is accepted as description text. Operates on a copy.
-check_need_accept() {
-    local label=$1; shift
-    local want="" prev="" a rc
-    for a in "$@"; do
-        [ "$prev" = --need ] && want=$a
-        prev=$a
-    done
-    cp "$t413/valid.md" "$t413/accept.md"
-    "$CR" "$@" --file "$t413/accept.md" >/dev/null 2>&1; rc=$?
-    if [ "$rc" = 0 ] && grep -qF -- "$want" "$t413/accept.md" && ! cmp -s "$t413/valid.md" "$t413/accept.md"; then
-        ok "--need accepts $label as prose (exit 0)"
-    else
-        bad "--need accepts $label: expected rc=0 & bullet added, got rc=$rc"
-    fi
-}
-check_need_accept "(due diligence) prose" --need "Finish vendor review (due diligence) — unblocks contract"
-check_need_accept "(added context) prose" --need "Read the brief (added context) — unblocks review"
 # Non-date (due|added) text is accepted and named on stderr (one line per token); a real tag is silent.
+# A parenthetical is a tag only when whitespace then a digit follows the word (TASK-415), so prose such
+# as "(due diligence)" is accepted as description text with the note below.
 check_need_note() {
     local label=$1 want=$2; shift 2
     [ "$1" = -- ] && shift
@@ -1964,6 +1936,9 @@ check_need_note() {
 check_need_note "--need notes (due Friday) is read as text (exit 0)" \
     "claude-role --need: note: '(due Friday)' is read as text, not a due date (use --due YYYY-MM-DD)" \
     -- --need "Ask boss (due Friday)"
+check_need_note "--need notes (due diligence) is read as text (exit 0)" \
+    "claude-role --need: note: '(due diligence)' is read as text, not a due date (use --due YYYY-MM-DD)" \
+    -- --need "Finish vendor review (due diligence) — unblocks contract"
 check_need_note "--need notes (added context) is read as text (exit 0)" \
     "claude-role --need: note: '(added context)' is read as text, not an (added ...) tag (the tag is added automatically)" \
     -- --need "Read the brief (added context) — unblocks review"
@@ -2014,6 +1989,23 @@ lint_bad=$("$CR" --lint --file "$t413/broken.md" 2>&1); rc=$?
   && grep -qF "$t413/broken.md:19:" <<< "$lint_bad" \
   && ok "--lint --file flags all violation classes with exact file:line context (exit 1)" \
   || bad "--lint broken: rc=$rc out=$lint_bad"
+# Each class names its reason: one exact line per violation of broken.md.
+reason_miss=0
+for want in \
+    "8: Needs Owner: undated bullet (missing trailing (added YYYY-MM-DD))" \
+    "9: Needs Owner: short MM-DD date '(added 12-05)' (use YYYY-MM-DD)" \
+    "10: Needs Owner: short MM-DD date '(due 11-20)' (use YYYY-MM-DD)" \
+    "11: Needs Owner: stray non-bullet prose" \
+    "12: Needs Owner: wrapped/indented line (items must be single-line top-level '- ' bullets)" \
+    "13: Needs Owner: wrapped/indented line (items must be single-line top-level '- ' bullets)" \
+    "14: Needs Owner: trailing text after (added 2026-12-01): 'extra words'" \
+    "15: Needs Owner: duplicate (added ...) tag" \
+    "16: Needs Owner: invalid calendar date in '(added 2026-02-29)'" \
+    "19: In Person: undated bullet (missing trailing (added YYYY-MM-DD))"; do
+    grep -qxF "$t413/broken.md:$want" <<< "$lint_bad" || { reason_miss=$((reason_miss + 1)); echo "  missing: $want"; }
+done
+[ "$reason_miss" = 0 ] && ok "--lint --file names the reason for each class (undated, short date, stray prose, wrapped, trailing text, duplicate, calendar date)" \
+  || bad "--lint reason text: $reason_miss line(s) differ"
 
 # Directory mode: checks marked roles, skips unmarked + archives, exits 1 when any file violates, 0 when all clean.
 cat > "$t413/notes.md" <<'EOF'
@@ -2326,6 +2318,132 @@ printf -- '---\nrole: "Round role"\nstatus: "old"\nsyg_role: true\n---\n\n## Nex
 got=$("$CR" --json 2>/dev/null | jq -r '.roles[] | select(.file == "round.md") | .status')
 [ "$rc" = 0 ] && [ "$got" = 'say "hi" back\slash: colon' ] \
   && ok "--stamp status round-trips quotes, a backslash and a colon through --json" || bad "--stamp round trip: rc=$rc got=$got"
+
+# 18. Review leftovers: one definition each of fences, filler words, tags and the role marker, the hint's
+# verb, --lint's frontmatter and near-miss notes, unreadable files, --json on an empty dir, and symlinked
+# role dirs in hook mode.
+t18="$home/task18"; mkdir -p "$t18"
+
+# 18.1 A fenced "## Needs Owner" heading is not a heading, so its undated bullet is not linted.
+printf -- '---\nrole: "Fence role"\nsyg_role: true\n---\n\n```markdown\n## Needs Owner\n- Undated example inside a fence\n```\n' > "$t18/fenced.md"
+fence_out=$("$CR" --lint --file "$t18/fenced.md" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qF 'claude-role --lint: ok' <<< "$fence_out" \
+  && ok "--lint: a fenced ## Needs Owner heading with an undated bullet passes" \
+  || bad "--lint fenced heading: rc=$rc out=$fence_out"
+
+# 18.2 Filler words: "none.." is refused by --need, and "nothing open" is no item in --json's needs.
+printf -- '---\nrole: "Filler role"\nsyg_role: true\n---\n\n## Needs Owner\n- nothing open\n- Real ask (added 2026-12-01)\n' > "$t18/filler.md"
+filler_before=$(cat "$t18/filler.md")
+"$CR" --need "none.." --file "$t18/filler.md" >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$t18/filler.md")" = "$filler_before" ] \
+  && ok "--need refuses 'none..' as a placeholder (exit 2, file untouched)" \
+  || bad "--need none..: rc=$rc"
+filler_json=$(SYG_ROLE_DIR="$t18" "$CR" --json)
+needs_n=$(jq -r '.roles[] | select(.file == "filler.md") | .needs | length' <<< "$filler_json")
+[ "$needs_n" = 1 ] && ! grep -qF 'nothing open' <<< "$filler_json" \
+  && ok "--json: 'nothing open' is not a needs item (one real item remains)" \
+  || bad "--json nothing open: needs=$needs_n"
+
+# 18.3 The hint names the verb the user wrote: a flag-like --note text is not the verb.
+err=$(SYG_ROLE_DIR="$t18" "$CR" --note "--stamp" alpha 2>&1 >/dev/null); rc=$?
+[ "$rc" = 2 ] && grep -qxF "claude-role --note: unknown argument 'alpha'" <<< "$err" \
+  && ok "--note: a flag-like note text is not read as the hint's verb" \
+  || bad "--note flag-like hint: rc=$rc err=[$err]"
+
+# 18.4 The first syg_role: line decides the marker, as is_role does.
+mkdir -p "$t18/m1" "$t18/m2"
+printf -- '---\nrole: "Two markers"\nsyg_role: true\nsyg_role: false\n---\n\n## Needs Owner\n- Undated under two markers\n' > "$t18/m1/two.md"
+printf -- '---\nrole: "Reverse markers"\nsyg_role: false\nsyg_role: true\n---\n\n## Needs Owner\n- Undated under reverse markers\n' > "$t18/m2/rev.md"
+m1_out=$(SYG_ROLE_DIR="$t18/m1" "$CR" --lint 2>&1); rc1=$?
+m2_err=$(SYG_ROLE_DIR="$t18/m2" "$CR" --lint 2>&1 >/dev/null); rc2=$?
+[ "$rc1" = 1 ] && grep -qF 'two.md:8: Needs Owner: undated bullet' <<< "$m1_out" \
+  && [ "$rc2" = 0 ] && grep -qxF 'claude-role: 1 files skipped: no syg_role marker (claude-role --migrate --dry-run)' <<< "$m2_err" \
+  && ok "--lint: a second syg_role: line does not override the first (true stays a role, false stays out)" \
+  || bad "--lint first marker: rc1=$rc1 rc2=$rc2 out=[$m1_out] err=[$m2_err]"
+
+# 18.5 Unclosed frontmatter: the marker and role are read to EOF, no body line is linted, one violation at line 1.
+printf -- '---\nrole: "Open role"\nsyg_role: true\nstatus: "ok"\n\n## Needs Owner\n- Undated under open frontmatter\n' > "$t18/open.md"
+open_out=$("$CR" --lint --file "$t18/open.md" 2>&1); rc=$?
+open_n=$(grep -c "open.md:" <<< "$open_out")
+[ "$rc" = 1 ] && [ "$open_n" = 1 ] \
+  && grep -qxF "$t18/open.md:1: frontmatter: not closed (no second '---' line), so the readers see no sections" <<< "$open_out" \
+  && ok "--lint: unclosed frontmatter is one violation at line 1" \
+  || bad "--lint unclosed: rc=$rc n=$open_n out=[$open_out]"
+mkdir -p "$t18/open-dir"; cp "$t18/open.md" "$t18/open-dir/open.md"
+od_out=$(SYG_ROLE_DIR="$t18/open-dir" "$CR" --lint 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -qF "open.md:1: frontmatter: not closed" <<< "$od_out" \
+  && ok "--lint dir mode: an unclosed marked role is linted at line 1" \
+  || bad "--lint dir unclosed: rc=$rc out=[$od_out]"
+
+# 18.6 Two tags followed by text: one "trailing text" violation, not one per tag.
+printf -- '---\nrole: "Two tags"\nsyg_role: true\n---\n\n## Needs Owner\n- Ask Dana (added 2026-12-01) (due 2026-12-05) junk\n' > "$t18/two-tags.md"
+tt_out=$("$CR" --lint --file "$t18/two-tags.md" 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$(grep -c 'trailing text' <<< "$tt_out")" = 1 ] \
+  && ok "--lint: text after two tags is reported once" \
+  || bad "--lint two tags: rc=$rc out=[$tt_out]"
+
+# 18.7 Near-miss tags are noted on stderr, one line each, and do not change the exit code.
+printf -- '---\nrole: "Near miss"\nsyg_role: true\n---\n\n## Needs Owner\n- Ask (due by 2026-12-05) — unblocks x (added 2026-12-01)\n- Read it (added: 2026-12-02) — unblocks y (added 2026-12-01)\n' > "$t18/near.md"
+"$CR" --lint --file "$t18/near.md" >/dev/null 2>"$t18/near.err"; rc=$?
+near_want=$(printf '%s\n%s' \
+    "claude-role --lint: note: $t18/near.md:7: '(due by 2026-12-05)' is read as text, not a (due ...) tag (use (due YYYY-MM-DD))" \
+    "claude-role --lint: note: $t18/near.md:8: '(added: 2026-12-02)' is read as text, not a (added ...) tag (use (added YYYY-MM-DD))")
+[ "$rc" = 0 ] && [ "$(cat "$t18/near.err")" = "$near_want" ] \
+  && ok "--lint: a (due by DATE) near miss is noted on stderr, exit 0" \
+  || bad "--lint near miss: rc=$rc err=[$(cat "$t18/near.err")]"
+printf -- '---\nrole: "Prose tag"\nsyg_role: true\n---\n\n## Needs Owner\n- Read the brief (added context) — unblocks review (added 2026-12-01)\n' > "$t18/prose-added.md"
+pa_err=$("$CR" --lint --file "$t18/prose-added.md" 2>&1 >/dev/null); rc=$?
+[ "$rc" = 0 ] && [ -z "$pa_err" ] \
+  && ok "--lint accepts (added context) prose beside a real (added YYYY-MM-DD) tag, silently" \
+  || bad "--lint (added context): rc=$rc err=[$pa_err]"
+
+# 18.8 --need accepts a dated bullet unchanged, and appends (added …) to a due-only bullet.
+printf -- '---\nrole: "Need role"\nsyg_role: true\n---\n\n## Needs Owner\n' > "$t18/need.md"
+"$CR" --need "Ask (added 2026-10-01) (due 2026-11-01)" --file "$t18/need.md" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -qxF -- '- Ask (added 2026-10-01) (due 2026-11-01)' "$t18/need.md" \
+  && ok "--need accepts 'Ask (added 2026-10-01) (due 2026-11-01)' unchanged" \
+  || bad "--need dated unchanged: rc=$rc"
+printf -- '---\nrole: "Need role"\nsyg_role: true\n---\n\n## Needs Owner\n' > "$t18/need2.md"
+"$CR" --need "Ask (due 2026-11-01)" --file "$t18/need2.md" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -qxF -- "- Ask (due 2026-11-01) (added $(date +%F))" "$t18/need2.md" \
+  && ok "--need 'Ask (due 2026-11-01)' gets an (added …) tag appended" \
+  || bad "--need due-only: rc=$rc $(cat "$t18/need2.md")"
+
+# 18.9 A dangling symlink is named by the three read verbs and not counted as a marker skip.
+dang="$t18/dangling"; mkdir -p "$dang"
+printf -- '---\nrole: "Live dangling"\nsyg_role: true\n---\n' > "$dang/live.md"
+ln -s "$t18/no-such-target.md" "$dang/dangling.md"
+for verb in --board --in-person --json; do
+    # shellcheck disable=SC2086  # intentional single-word verb
+    err=$(SYG_ROLE_DIR="$dang" "$CR" $verb 2>&1 >/dev/null); rc=$?
+    if [ "$rc" = 0 ] && grep -qxF "claude-role: skipping $dang/dangling.md: not a readable file" <<< "$err" \
+        && ! grep -qF 'files skipped' <<< "$err"; then
+        ok "$verb: a dangling symlink is named as not readable and not counted"
+    else
+        bad "$verb dangling symlink: rc=$rc err=[$err]"
+    fi
+done
+
+# 18.10 An empty role dir gives --json an empty roles array.
+mkdir -p "$t18/empty"
+empty_json=$(SYG_ROLE_DIR="$t18/empty" "$CR" --json); rc=$?
+[ "$rc" = 0 ] && [ "$(jq -c '.roles' <<< "$empty_json")" = '[]' ] \
+  && ok "--json: an empty role dir gives roles: []" \
+  || bad "--json empty dir: rc=$rc out=$empty_json"
+
+# 18.11 Hook mode through a symlink and "..": the printed role path opens the real file, not the
+# normalized path of the same name (the decoy beside the role dir).
+sym="$t18/sym"; mkdir -p "$sym/real/inner"
+printf -- '---\nrole: "Real alpha"\nsyg_role: true\n---\n' > "$sym/real/alpha.md"
+printf -- '---\nrole: "Decoy alpha"\nsyg_role: true\n---\n' > "$sym/alpha.md"
+ln -s "$sym/real/inner" "$sym/link"
+hook_out=$(echo '{"source":"startup","cwd":"/nowhere/alpha"}' | SYG_ROLE_DIR="$sym/link/.." "$CR")
+printed=$(sed -n 's/.*Your role file is \(.*\); its contents follow\..*/\1/p' <<< "$hook_out")
+if grep -qF 'You are the "Real alpha" session' <<< "$hook_out" && [ -n "$printed" ] && cmp -s "$printed" "$sym/real/alpha.md"; then
+    ok "hook mode: a role dir through a symlink and .. prints a path that opens the real file"
+else
+    bad "hook mode symlink: printed=[$printed] out=[$(head -n 1 <<< "$hook_out")]"
+fi
 
 echo "claude-role probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

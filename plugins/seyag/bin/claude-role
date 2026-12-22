@@ -94,6 +94,8 @@
 #                          # reports undated bullets, short MM-DD dates, malformed/duplicate tags,
 #                          # trailing text after tags, stray non-bullet prose, and wrapped/indented
 #                          # lines with file:line context; exits 1 on any violation, 0 when clean.
+#                          # A near-miss tag such as "(due by YYYY-MM-DD)" is read as text: a note on
+#                          # stderr with its file:line, no violation, and the exit code is unchanged.
 #
 # Role files are $SYG_ROLE_DIR/<folder>.md (default ${XDG_DATA_HOME:-~/.local/share}/seyag/roles),
 # named after the project folder (the main checkout's name, so agent worktrees find it too).
@@ -237,6 +239,23 @@ is_role() {
         END { exit !r }' "$1"
 }
 
+# SKIP_HINT: the text after the count of files a read verb skipped for lacking the marker. The shell
+# verbs print it through print_skip_hint, --list's awk takes it with -v, and the --lint heredoc gets it
+# through its environment.
+SKIP_HINT="files skipped: no syg_role marker (claude-role --migrate --dry-run)"
+# print_skip_hint N: the stderr line for N skipped files; nothing when N is 0.
+print_skip_hint() { [ "$1" -gt 0 ] && echo "claude-role: $1 $SKIP_HINT" >&2; return 0; }
+# role_gate FILE: success when FILE is a role the read verbs list. A file that is not a readable regular
+# file is named on stderr and left uncounted; any other file without the marker counts as skipped.
+role_gate() {
+    if [ ! -f "$1" ] || [ ! -r "$1" ]; then
+        echo "claude-role: skipping $1: not a readable file" >&2
+        return 1
+    fi
+    is_role "$1" && return 0
+    skipped=$((skipped + 1)); return 1
+}
+
 # flat: field()'s value as one line — a status/holds can carry a newline once \n is unescaped, and
 # a raw newline or tab would break the board's one block per role and --list's TSV columns. --json
 # needs none of this: jq --arg takes the value whole.
@@ -329,7 +348,13 @@ if not os.path.isabs(p):
     except OSError:
         base = os.getcwd()
     p = os.path.join(base, p)
-v["path"] = os.path.normpath(p)
+# normpath folds link/.. into a path that may name another file, so a link keeps the spelling it was given.
+n = os.path.normpath(p)
+try:
+    same = not os.path.exists(p) or os.path.samefile(p, n)
+except OSError:
+    same = False
+v["path"] = n if same else p
 t = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
 t = re.sub(r"\{(role|path|needs|in_person)\}", lambda m: v[m[1]], t)
 sys.stdout.buffer.write(t.encode("utf-8", "surrogateescape"))' "$role" "$f" "$NEEDS_SEC" "$INPERSON_SEC"
@@ -374,7 +399,7 @@ case "${1:-}" in
         skipped=0
         for f in "$ROLES"/*.md; do
             case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac   # dated archive copies (<stem>-...-archive-YYYY-MM-DD.md) are not roles, even when a byte copy carries the marker
-            is_role "$f" || { skipped=$((skipped + 1)); continue; }   # only files marked `syg_role: true` are roles (README, notes are not)
+            role_gate "$f" || continue   # only files marked `syg_role: true` are roles (README, notes are not)
             [ -n "$(field "$f" role)" ] || continue
             printf '%s  (%s, %s)\n    status: %s\n    holds:  %s\n' "$(field "$f" role | flat)" \
                    "${f##*/}" "$(field "$f" updated)" "$(field "$f" status | flat)" "$(field "$f" holds | flat)"
@@ -383,7 +408,7 @@ case "${1:-}" in
                   + (if .flagged then " COMPACT (over \(.flag_at / 1000 | floor)k)" else "" end)] | if length == 0 then "-" else join(", ") end' \
                 <<< "$ctx")"
         done
-        [ "$skipped" -gt 0 ] && echo "claude-role: $skipped files skipped: no syg_role marker (claude-role --migrate --dry-run)" >&2
+        print_skip_hint "$skipped"
         exit 0 ;;
     --in-person|--deck)
         if [ $# -eq 1 ]; then
@@ -392,13 +417,13 @@ case "${1:-}" in
             skipped=0
             for f in "$ROLES"/*.md; do
                 case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
-                is_role "$f" || { skipped=$((skipped + 1)); continue; }
+                role_gate "$f" || continue
                 r=$(field "$f" role | flat)
                 [ -n "$r" ] || continue
                 items=$(deck_items "$f" | sed 's/^/  - /')
                 [ -n "$items" ] && printf '%s  (%s)\n%s\n' "$r" "${f##*/}" "$items"
             done
-            [ "$skipped" -gt 0 ] && echo "claude-role: $skipped files skipped: no syg_role marker (claude-role --migrate --dry-run)" >&2
+            print_skip_hint "$skipped"
             exit 0
         fi ;;&
     --json)
@@ -410,7 +435,7 @@ case "${1:-}" in
         docs=""; skipped=0
         for f in "$ROLES"/*.md; do
             case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
-            is_role "$f" || { skipped=$((skipped + 1)); continue; }
+            role_gate "$f" || continue
             r=$(field "$f" role)
             [ -n "$r" ] || continue
             doc=$(jq -n --arg role "$r" --arg file "${f##*/}" --arg status "$(field "$f" status)" \
@@ -425,7 +450,7 @@ case "${1:-}" in
             docs+="$doc"$'\n'
         done
         printf '%s' "$docs" | jq -s --arg synced "$(date '+%F %H:%M')" '{syncedAt: $synced, roles: .}'
-        [ "$skipped" -gt 0 ] && echo "claude-role: $skipped files skipped: no syg_role marker (claude-role --migrate --dry-run)" >&2
+        print_skip_hint "$skipped"
         exit 0 ;;
     --list)
         need_role_dir
@@ -435,22 +460,26 @@ case "${1:-}" in
         files=()
         for f in "$ROLES"/*.md; do
             case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
+            # Prefix a relative path with ./ before the readability check, so the shell's and awk's
+            # "skipping" lines name the file the same way. The prefix is defence in depth: awk's BEGIN
+            # block exits before it would parse any operand, so name=value is never read as an assignment.
+            case "$f" in
+                /*|./*) ;;
+                *)      f="./$f" ;;
+            esac
             # gawk treats an unopenable file as fatal and would drop every later row with exit 0;
             # skip it here with a note (and again inside awk on a check-to-open race) so callers
-            # still see the rest. Prefix relative paths with ./ so awk can never parse name=value.
+            # still see the rest.
             if [ ! -f "$f" ] || [ ! -r "$f" ]; then
                 echo "claude-role: skipping $f: not a readable file" >&2
                 continue
             fi
-            case "$f" in
-                /*|./*) files+=("$f") ;;
-                *)      files+=("./$f") ;;
-            esac
+            files+=("$f")
         done
         [ "${#files[@]}" -gt 0 ] || exit 0   # awk with no file arguments would read stdin and hang
         # The syg_role marker here is read the same way as is_role's (above, the first `syg_role:` value);
         # a change to one parse must come to the other.
-        awk "$FIELD_AWK_LIB"'
+        awk -v hint="$SKIP_HINT" "$FIELD_AWK_LIB"'
             function strip_flat(v) { sub(/\n+$/, "", v); gsub(/[\t\n]/, " ", v); return v }
             function emit(    name, r, p, y, t) {
                 if (cur == "") return
@@ -489,7 +518,7 @@ case "${1:-}" in
                     }
                     emit()
                 }
-                if (nskipped > 0) printf "claude-role: %d files skipped: no syg_role marker (claude-role --migrate --dry-run)\n", nskipped > "/dev/stderr"
+                if (nskipped > 0) printf "claude-role: %d %s\n", nskipped, hint > "/dev/stderr"
                 exit 0
             }
         ' "${files[@]}"
@@ -761,12 +790,13 @@ PYEOF
         done
         [ "$has_lint_file" -eq 1 ] || need_role_dir
         CR_ROLES_DIR=$ROLES CR_LINT_FILE=$lint_file CR_LIB="$CR_LIB" \
-        CR_NEEDS_SEC=$NEEDS_SEC CR_INPERSON_SEC=$INPERSON_SEC \
+        CR_NEEDS_SEC=$NEEDS_SEC CR_INPERSON_SEC=$INPERSON_SEC CR_SKIP_HINT=$SKIP_HINT \
         python3 -I -B - <<'PYEOF'
 import datetime, os, re, sys
 sys.path.insert(0, os.environ["CR_LIB"])
 from next_due import fence_scan
-from role_text import TAG_ADDED_FIND_RE, TAG_DUE_FIND_RE, TAG_RUN_RE, is_filler
+from role_text import (TAG_ADDED_FIND_RE, TAG_DUE_FIND_RE, TAG_RUN_RE, frontmatter_role_info,
+                       is_filler, tag_prose_tokens)
 
 roles_dir = os.environ["CR_ROLES_DIR"]
 lint_file = os.environ["CR_LINT_FILE"]
@@ -789,27 +819,22 @@ def is_valid_calendar(dstr):
 
 
 def frontmatter_info(lines):
+    """(marker, role, body_start, closed): the frontmatter as the other verbs read it. The marker is the
+    FIRST syg_role: line (is_role's rule), the role is role_text.frontmatter_role_info's. An unclosed
+    block is read to EOF and has no body (body_start is len(lines)); no frontmatter gives (False, False, 0, True)."""
     if not lines or lines[0] != "---":
-        return False, False, 0
-    fm_end = None
-    for idx in range(1, len(lines)):
-        if lines[idx] == "---":
-            fm_end = idx
-            break
-    if fm_end is None:
-        return False, False, 0
-    has_marker = False
-    has_role = False
-    for line in lines[1:fm_end]:
+        return False, False, 0, True
+    fm_end = next((idx for idx in range(1, len(lines)) if lines[idx] == "---"), None)
+    closed = fm_end is not None
+    fm = lines[1:fm_end] if closed else lines[1:]
+    marker = False
+    for line in fm:
         stripped = line.lstrip(" \t")
         if stripped.startswith("syg_role:"):
-            val = stripped[len("syg_role:"):].strip()
-            has_marker = (val == "true")
-        elif stripped.startswith("role:"):
-            val = stripped[len("role:"):].strip().strip('"').strip("'").strip()
-            if val:
-                has_role = True
-    return has_marker, has_role, fm_end + 1
+            marker = stripped[len("syg_role:"):].lstrip(" ").rstrip(" \t") == "true"
+            break
+    has_role = bool(frontmatter_role_info(fm)[2])
+    return marker, has_role, (fm_end + 1 if closed else len(lines)), closed
 
 
 def lint_one(fpath, raw=None):
@@ -823,7 +848,9 @@ def lint_one(fpath, raw=None):
             print(f"claude-role --lint: {fpath} is not UTF-8", file=sys.stderr)
             return None
     lines = [l.rstrip("\r") for l in raw.split("\n")]
-    _, _, body_start = frontmatter_info(lines)
+    _, _, body_start, closed = frontmatter_info(lines)
+    if not closed:
+        return [(1, "frontmatter", "not closed (no second '---' line), so the readers see no sections")]
     _, unfenced, _, _ = fence_scan((i, lines[i]) for i in range(body_start, len(lines)))
     cur_sec = None
     violations = []
@@ -851,8 +878,15 @@ def lint_one(fpath, raw=None):
             continue
 
         body = line[2:]
+        # A near-miss tag such as "(due by YYYY-MM-DD)" is text, not a tag: a note on stderr, no violation.
+        for word in ("added", "due"):
+            for tok in tag_prose_tokens(body, word):
+                if re.search(r"\d{4}-\d{2}-\d{2}", tok):
+                    print(f"claude-role --lint: note: {fpath}:{lineno}: '{tok}' is read as text, not a ({word} ...) tag "
+                          f"(use ({word} YYYY-MM-DD))", file=sys.stderr)
         added_ms = list(TAG_ADDED_FIND_RE.finditer(body))
         due_ms = list(TAG_DUE_FIND_RE.finditer(body))
+        trailing_done = False   # one trailing-text violation per bullet: the added check reports it first
 
         if len(added_ms) > 1:
             violations.append((lineno, cur_sec, "duplicate (added ...) tag"))
@@ -877,6 +911,7 @@ def lint_one(fpath, raw=None):
                     dm = VALID_DUE_RE.fullmatch(after)
                     if not (dm and is_valid_calendar(dm.group(1))):
                         violations.append((lineno, cur_sec, f"trailing text after {tok}: {after!r}"))
+                        trailing_done = True
 
         for m in due_ms:
             tok = m.group(0)
@@ -887,7 +922,7 @@ def lint_one(fpath, raw=None):
                 violations.append((lineno, cur_sec, f"malformed (due ...) tag '{tok}' (use (due YYYY-MM-DD))"))
             elif not is_valid_calendar(vm.group(1)):
                 violations.append((lineno, cur_sec, f"invalid calendar date in '{tok}'"))
-            elif len(due_ms) == 1:
+            elif len(due_ms) == 1 and not trailing_done:
                 after = body[m.end():].strip()
                 if after:
                     am = VALID_ADDED_RE.fullmatch(after)
@@ -934,7 +969,7 @@ else:
             read_errors += 1
             print(f"claude-role --lint: cannot read {fpath}", file=sys.stderr)
             continue
-        has_marker, has_role, _ = frontmatter_info([l.rstrip("\r") for l in raw.split("\n")])
+        has_marker, has_role, _, _ = frontmatter_info([l.rstrip("\r") for l in raw.split("\n")])
         if not has_marker:
             skipped += 1
             continue
@@ -951,7 +986,7 @@ else:
             for lineno, sec, msg in vs:
                 print(f"{fpath}:{lineno}: {sec}: {msg}")
     if skipped > 0:
-        print(f"claude-role: {skipped} files skipped: no syg_role marker (claude-role --migrate --dry-run)", file=sys.stderr)
+        print(f"claude-role: {skipped} {os.environ['CR_SKIP_HINT']}", file=sys.stderr)
 
 if total_violations > 0 or read_errors > 0:
     if total_violations > 0:
@@ -984,9 +1019,15 @@ PYEOF
         # The verb the fix lines name, read from all the arguments so their order does not matter.
         # The text of --note, --next, --need and --need-done follows the verb, and --handoff takes
         # a file, so each suggested command carries it.
-        hint_verb=""
+        # The argument after a value flag is that flag's text, never a verb, so it is skipped.
+        hint_verb=""; hint_skip=0; hint_args=()
+        for a in "$@"; do
+            if [ "$hint_skip" = 1 ]; then hint_skip=0; continue; fi
+            case "$a" in --note|--next|--need|--need-done|--handoff|--holds|--due|--file) hint_skip=1 ;; esac
+            hint_args+=("$a")
+        done
         for v in --stamp --set --note --next --need --need-done --handoff; do
-            for a in "$@"; do
+            for a in "${hint_args[@]}"; do
                 [ "$a" = "$v" ] && { hint_verb=$v; break 2; }
             done
         done

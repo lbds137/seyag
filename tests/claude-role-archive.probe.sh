@@ -1,31 +1,17 @@
 #!/bin/bash
-# Hermetic probe for plugins/seyag/bin/claude-role (sections 13-20): cap auto-archive, unknown arg,
+# Hermetic probe for plugins/seyag/bin/claude-role (sections 13-22): cap auto-archive, unknown arg,
 # due-time Next items, config knobs, age-based auto-archive, over-cap stderr warnings, fence lows,
-# review regressions, and the SYG_ROLE_SOFT_TARGET soft trim. Read/write verb and hook-mode cases
-# live in tests/claude-role.probe.sh.
+# review regressions, the SYG_ROLE_SOFT_TARGET soft trim, and stamped-note shapes. Read/write verb,
+# --lint, migrate and write-time clock cases live in tests/claude-role.probe.sh (sections 1-17); the
+# shared setup is in tests/claude-role-fixture.sh.
 # Every run points SYG_ROLE_DIR at a temp dir, with SYG_CONFIG=0 so no user config leaks in.
 # Usage: tests/claude-role-archive.probe.sh   (from anywhere)
 
 set -uo pipefail
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CR="$REPO/plugins/seyag/bin/claude-role"
-[ -x "$CR" ] || { echo "FAIL  $CR is not executable (chmod +x it)"; exit 1; }
-pass=0; fail=0
-ok() { pass=$((pass + 1)); echo "PASS  $1"; }
-bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
-
-# No ambient knob or session variable may leak into a case; each case sets what it tests.
-unset CLAUDE_PID CLAUDE_ROLE_HEADLESS CLAUDE_ROLE_TASK CLAUDE_ROLE_NOW_EPOCH XDG_DATA_HOME \
-      SYG_ROLE_CONTEXT_LINE SYG_ROLE_PREAMBLE_FILE SYG_NEEDS_OWNER_SECTION SYG_IN_PERSON_SECTION \
-      SYG_ROLE_CONTEXT_CMD SYG_ROUTE_SHOW_CMD SYG_ROLE_HEADLESS_ROUTES SYG_ROLE_HEADLESS SYG_ROLE_TASK \
-      SYG_ROLE_NOW_EPOCH SYG_ROLE_NOTE_MAX_AGE_DAYS SYG_ROLE_SOFT_TARGET SYG_ROLE_WORKER_BRANCHES
-export SYG_CONFIG=0
-
-home=$(mktemp -d "${TMPDIR:-/tmp}/claude-role-archive-probe.XXXXXX")
-trap 'rm -rf "$home"' EXIT
-roles="$home/roles"
-mkdir -p "$roles"
-export SYG_ROLE_DIR="$roles"
+REPO_TESTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CR_TMP_NAME=claude-role-archive-probe
+# shellcheck source=tests/claude-role-fixture.sh
+. "$REPO_TESTS/claude-role-fixture.sh" || { echo "FAIL: cannot source tests/claude-role-fixture.sh"; exit 1; }
 
 # 13. Auto-archive at the cap: moves oldest stamped notes (with continuation lines) to archive, keeps
 # curated bullet, remaining notes, and newly added note.
@@ -117,7 +103,7 @@ err=$("$CR" --note "$(printf '%0400d' 0)" --file "$roles/nonotes.md" 2>&1); rc=$
 rm "$roles/nonotes.md"
 
 # Mixed-stamp Handoffs: the archiver must see all four stamp forms (bold/plain, with or without the
-# MM-DD date) and roll the oldest note in document order, not just the bold dated ones (TASK-405).
+# MM-DD date) and roll the oldest note in document order, not just the bold dated ones.
 # Pad a fixture's Charter so it sits just under the 10000 cap before the write: the rendered head
 # grows over time, so the fixture is measured, never hard-coded.
 pad_under_cap() {
@@ -522,7 +508,7 @@ rm "$roles/sec.md"
 
 # SYG_ROLE_CONTEXT_CMD: unset -> no context lines and no unavailable line; a stub printing JSON -> a
 # context: line per role; a failing stub -> the unavailable line naming the knob.
-printf -- '---\nrole: "Alpha role"\nsyg_role: true\nstatus: "busy"\n---\n' > "$roles/alpha.md"
+printf -- '---\nmetadata:\n  role: "Alpha role"\n  syg_role: true\n  status: "busy"\n---\n' > "$roles/alpha.md"   # nested frontmatter
 printf -- '---\nrole: "Ctx role"\nsyg_role: true\n---\n' > "$roles/ctx.md"
 out=$("$CR" --board)
 ! grep -q 'context' <<< "$out" && grep -q '^Ctx role  (ctx.md' <<< "$out" && ok "context cmd unset: no context lines, no unavailable line" || bad "context unset: $out"
@@ -939,8 +925,8 @@ open(path, "w", encoding="utf-8").write(
 PY
     err=$("$CR" --note "check" --file "$f516_dir/f516.md" 2>&1); rc=$?
     [ $rc = 1 ] && grep -q 'unclosed code fence' <<< "$err" \
-      && ok "#516 fence ($kind): claude-role write scan() does not close fence" \
-      || bad "#516 fence ($kind) write scan(): rc=$rc err='$err'"
+      && ok "#516 fence ($kind): claude-role write fence_scan() does not close fence" \
+      || bad "#516 fence ($kind) write fence_scan(): rc=$rc err='$err'"
     needs_len=$(SYG_ROLE_DIR="$f516_dir" "$CR" --json | jq '.roles[0].needs | length')
     [ "$needs_len" = "0" ] \
       && ok "#516 fence ($kind): claude-role --json awk FENCE_AWK_LIB does not close fence" \
@@ -957,7 +943,7 @@ printf -- '---\nrole: "Fence516Ok"\nstatus: "idle"\n---\n\n## Needs Owner\n```\n
 needs_ok=$(SYG_ROLE_DIR="$f516_ok" "$CR" --json | jq '.roles[0].needs | length')
 due_ok=$(python3 -I "$REPO/plugins/seyag/lib/next_due.py" lines "$f516_ok/ok.md" "$ep_516")
 [ $rc = 0 ] && [ "$needs_ok" = "1" ] && grep -q 'real due after ASCII close' <<< "$due_ok" \
-  && ok "#516 fence positive control: closing fence with ASCII space/tab closes fence in scan(), awk, and next_due.py" \
+  && ok "#516 fence positive control: closing fence with ASCII space/tab closes fence in fence_scan(), awk, and next_due.py" \
   || bad "#516 fence positive control: rc=$rc needs=$needs_ok due='$due_ok'"
 
 # ---- 19. Review round 1 regressions (indented fence, 5000-digit knob, leap/Dec31, UTF-16 boundary,
