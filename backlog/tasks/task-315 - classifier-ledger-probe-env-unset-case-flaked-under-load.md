@@ -3,7 +3,7 @@ id: TASK-315
 title: >-
   classifier-ledger probe: "env unset exit 0 + silent" flaked once under CPU
   load
-status: To Do
+status: Done
 assignee:
   - Seyag
 created_date: '2026-11-30T18:12:48Z'
@@ -32,3 +32,9 @@ First step (as TASK-312 did for scope-drift): make the bad line print `$RC` and 
 Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
 - L003.1 classifier-ledger probe: Reword the bad() comment to "the most recent captured RC/OUT" on the next classifier-ledger probe touch (TASK-315). [plugins/seyag/hooks/classifier-ledger.probe.sh:25 comment still says "the most recent run()'s RC" though the probe inlines RC=/OUT= per case]
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The cause is a race in the probe, not in the hook. With its variable unset the hook exits before it reads stdin, so the probe's `printf` could take SIGPIPE, and `pipefail` made the RC 141. Reproduced every time with a payload larger than the pipe buffer: 141 through a pipe, 0 through a here-string. The probe now feeds every payload by here-string. L003.1's comment is reworded. The rest of the class is TASK-431.
+<!-- SECTION:FINAL_SUMMARY:END -->
