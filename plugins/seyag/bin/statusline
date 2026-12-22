@@ -801,11 +801,12 @@ else
     # response, so an idle pane re-rendering on a timer keeps showing the old
     # week figure; the cache is refreshed from every render at most each
     # usage_ttl seconds. A cache older than SYG_STATUSLINE_WEEK_CACHE_MAX_AGE
-    # seconds (default 300; non-numeric = 300), missing, or without a numeric
+    # seconds (default 1800, since a rate-limited usage API can hold the cache
+    # past 15 minutes; non-numeric = 1800), missing, or without a numeric
     # weekly_all percent leaves the input's figure alone. The reset follows the
     # entry's resets_at; a parse failure keeps the input's reset.
-    wk_max_age=${SYG_STATUSLINE_WEEK_CACHE_MAX_AGE:-300}
-    [[ "$wk_max_age" =~ ^[0-9]{1,9}$ ]] || wk_max_age=300
+    wk_max_age=${SYG_STATUSLINE_WEEK_CACHE_MAX_AGE:-1800}
+    [[ "$wk_max_age" =~ ^[0-9]{1,9}$ ]] || wk_max_age=1800
     if [ "${SYG_STATUSLINE_WEEK_SOURCE:-auto}" != stdin ] && [ -n "$wk_cache_pct" ] \
         && [ "$cache_age" -ge 0 ] && [ "$cache_age" -le "$wk_max_age" ]; then
         # The week's percent only rises within a week, so the cache replaces the

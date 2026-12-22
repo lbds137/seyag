@@ -354,7 +354,7 @@ SYG_STATUSLINE_FIT_MARGIN	user	statusline	5	Columns subtracted from COLUMNS (non
 SYG_STATUSLINE_LABEL_COLOR	user	statusline	unset	Six hex digits (no #) opting in a truecolor for the statusline labels that otherwise use the default colour (5h:, wk:, the effort mark, the session cost); any other value leaves them as they were.	-
 SYG_STATUSLINE_SWEEP	user	statusline	1	Set to 0 to disable the daily writer-litter sweep of the claude-statusline cache.	-
 SYG_STATUSLINE_VERSION_MIN_COLUMNS	user	statusline	unset	Positive integer (up to 9 digits) opting in to omitting the calm CC and SYG version blocks when COLUMNS is a number under it; update-nudge blocks stay.	-
-SYG_STATUSLINE_WEEK_CACHE_MAX_AGE	user	statusline	300	Seconds a usage cache may be old and still supply the statusline week figure; a non-numeric or over-9-digit value counts as 300.	-
+SYG_STATUSLINE_WEEK_CACHE_MAX_AGE	user	statusline	1800	Seconds a usage cache may be old and still supply the statusline week figure; a non-numeric or over-9-digit value counts as 1800.	-
 SYG_STATUSLINE_WEEK_SOURCE	user	statusline	auto	Set to stdin to keep the statusline week figure from the harness input; auto (or unset) lets a fresh usage cache with a weekly_all entry supply it, with its reset.	-
 SYG_STATUSLINE_WRAP_COLUMNS	user	statusline	unset	Positive integer column threshold opting in multi-row segment wrapping on the statusline.	-
 SYG_STATUSLINE_ZAI_USAGE	user	statusline	<script_dir>/zai-usage	Override path to the zai-usage binary invoked by statusline on the z.ai lane.	path

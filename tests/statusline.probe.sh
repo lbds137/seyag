@@ -1277,18 +1277,22 @@ wk_cache 87
 out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto)")
 grep -qF "wk: 87%! (→$cache_stamp)" <<< "$out" && ! grep -qF '85%' <<< "$out" \
     && ok "week: fresh usage cache wins over stale stdin figure" || bad "week cache wins: $out"
-wk_cache 87 2026-12-24T18:30:00+00:00 '10 minutes ago'
+wk_cache 87 2026-12-24T18:30:00+00:00 '20 minutes ago'
+out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF "wk: 87%! (→$cache_stamp)" <<< "$out" \
+    && ok "week: a 20-minute-old cache (a rate-limited refresh) still wins by default" || bad "week 20-minute cache: $out"
+wk_cache 87 2026-12-24T18:30:00+00:00 '40 minutes ago'
 out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto)")
 grep -qF "wk: 85%! (→$stdin_stamp)" <<< "$out" \
     && ok "week: a cache older than the max age leaves the stdin figure" || bad "week old cache: $out"
-out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto SYG_STATUSLINE_WEEK_CACHE_MAX_AGE=900)")
+out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto SYG_STATUSLINE_WEEK_CACHE_MAX_AGE=3600)")
 grep -qF "wk: 87%! (→$cache_stamp)" <<< "$out" \
-    && ok "week: SYG_STATUSLINE_WEEK_CACHE_MAX_AGE=900 accepts a 10-minute-old cache" || bad "week max age knob: $out"
-wk_cache 87 2026-12-24T18:30:00+00:00 '10 minutes ago'
+    && ok "week: SYG_STATUSLINE_WEEK_CACHE_MAX_AGE=3600 accepts a 40-minute-old cache" || bad "week max age knob: $out"
+wk_cache 87 2026-12-24T18:30:00+00:00 '40 minutes ago'
 wk_err="$h/wk-over.err"
 out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=auto SYG_STATUSLINE_WEEK_CACHE_MAX_AGE=99999999999999999999 2>"$wk_err")")
 grep -qF "wk: 85%! (→$stdin_stamp)" <<< "$out" && [ ! -s "$wk_err" ] \
-    && ok "week: an over-long max age falls back to 300 seconds" || bad "week over-long max age: $out $(cat "$wk_err")"
+    && ok "week: an over-long max age falls back to 1800 seconds" || bad "week over-long max age: $out $(cat "$wk_err")"
 wk_cache 87
 out=$(strip <<< "$(nr "$f_in" SYG_STATUSLINE_WEEK_SOURCE=stdin)")
 grep -qF "wk: 85%! (→$stdin_stamp)" <<< "$out" \
