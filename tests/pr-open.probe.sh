@@ -600,6 +600,82 @@ cmp -s "$T/case34.out" "$T/case34.want" && [[ "$(cat "$T/case34.err")" == *"EX-0
   && ok "case34: parity note on stderr only; stdout is exactly the PR and arm lines" \
   || bad "case34: stdout: $(cat "$T/case34.out") stderr: $(cat "$T/case34.err")"
 
+# parity_base DIR MATRIX-TEXT — a repo on main with the matrix and tool.sh, origin/main pinned to it,
+# and an origin remote. Callers add their own branches.
+parity_base() {
+  mkdir -p "$1/docs"
+  git -C "$1" init -q -b main
+  git -C "$1" config user.email t@t
+  git -C "$1" config user.name t
+  git -C "$1" remote add origin https://github.com/fixowner/parityrepo.git
+  printf '%s' "$2" > "$1/docs/harness-parity.md"
+  echo tool1 > "$1/tool.sh"
+  git -C "$1" add -A
+  git -C "$1" commit -qm "main: matrix and tool"
+  git -C "$1" update-ref refs/remotes/origin/main HEAD
+}
+GOOD_MATRIX='# Harness parity
+
+| Row | Surface | Files | Claude | agy | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| EX-01 | Example tool | `tool.sh` | runs | runs | shared script | parity |
+'
+
+# Case 35 — drift alone gets the row hint and never the format hint.
+run_open "Parity title" "$T/p31.md" "$P"
+[ "$rc" -eq 0 ] && [[ "$out" == *"cite the row ids above"* ]] && [[ "$out" != *"fix the matrix format errors"* ]] \
+  && ok "case35: drift prints the row hint only" \
+  || bad "case35: rc=$rc out=$out"
+
+# Case 36 — --head naming a branch that exists only as refs/remotes/origin/feat2: its diff is judged,
+# not HEAD's. HEAD (side) changes no tool.sh, so the old HEAD-based check finds no drift.
+Q="$T/originonly"
+parity_base "$Q" "$GOOD_MATRIX"
+git -C "$Q" checkout -q -b feat2
+echo tool2 > "$Q/tool.sh"
+git -C "$Q" commit -qam "feat2: change the tool"
+git -C "$Q" update-ref refs/remotes/origin/feat2 HEAD
+git -C "$Q" checkout -q main
+git -C "$Q" checkout -q -b side
+echo side > "$Q/side.txt"
+git -C "$Q" add side.txt
+git -C "$Q" commit -qm "side: unrelated file"
+git -C "$Q" branch -D -q feat2
+OPEN_ARGS=(--head feat2)
+run_open "Parity title" "$T/p31.md" "$Q"
+OPEN_ARGS=()
+[ "$rc" -eq 0 ] && [ "$(wc -l < "$GH_LOG")" -eq 1 ] && [[ "$out" == *"EX-01"* ]] \
+  && [[ "$out" == *"cite the row ids above"* ]] \
+  && ok "case36: --head judged on its origin ref, not HEAD" \
+  || bad "case36: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
+
+# Case 37 — --head naming a branch with no ref at all: the skip note names it, the PR is still created.
+OPEN_ARGS=(--head ghost)
+run_open "Parity title" "$T/p31.md" "$Q"
+OPEN_ARGS=()
+[ "$rc" -eq 0 ] && [ "$(wc -l < "$GH_LOG")" -eq 1 ] \
+  && [[ "$out" == *"pr-open: parity check skipped: no local or origin ref for ghost"* ]] \
+  && ok "case37: branch with no ref skips the parity check with a note; PR created" \
+  || bad "case37: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
+
+# Case 38 — a matrix format error (the table lacks its required columns) gets the format hint, never the row hint.
+F="$T/badmatrix"
+parity_base "$F" '# Harness parity
+
+| Row | Surface |
+| --- | --- |
+| EX-01 | Example tool |
+'
+git -C "$F" checkout -q -b feat
+echo tool2 > "$F/tool.sh"
+git -C "$F" commit -qam "feat: change the tool"
+run_open "Parity title" "$T/p31.md" "$F"
+[ "$rc" -eq 0 ] && [ "$(wc -l < "$GH_LOG")" -eq 1 ] \
+  && [[ "$out" == *"pr-open: parity check (not blocking): fix the matrix format errors above, or CI's parity check fails"* ]] \
+  && [[ "$out" != *"cite the row ids above"* ]] \
+  && ok "case38: format error prints the format hint only" \
+  || bad "case38: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
+
 echo "---"
 if [ "$fail" -eq 0 ]; then
   echo "all ok"

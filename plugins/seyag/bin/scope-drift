@@ -54,9 +54,9 @@ backticked span reads its leading list of paths: each backticked span, with sepa
 `;`, `+`, `&`, `/`, `and`, `or`) and an optional parenthetical between them; the list goes on
 only past a real separator, and any other text is prose. Any other bullet takes the text up to
 ` (` or end of line (paths may contain spaces), plus its first word when that word holds a `/`
-or a `.`. Each entry drops a trailing `:<digits>[-<digits>]` line cite (also `:10-20,30` and
-`:3, 7-9`) and any leading `./`. A path mentioned in a bullet's prose needs its own bullet to be
-in scope. Entries ending `/` or `/**`
+or a `.` (a word that is only `/` or that holds a `*` is never taken). Each entry drops a
+trailing `:<digits>[-<digits>]` line cite (also `:10-20,30` and `:3, 7-9`) and any leading `./`.
+A path mentioned in a bullet's prose needs its own bullet to be in scope. Entries ending `/` or `/**`
 cover everything below that directory; entries containing `*` match as globs across `/`;
 entries without `*` match literally (`[` and `?` included), and inside an entry containing
 `*`, `[` and `?` are glob syntax too.
@@ -283,9 +283,11 @@ parse_spec() {
           add_entry "$entry"
           # The first word too, so "- src/a.sh the parser only" and "- README.md, the table row"
           # name their path (trailing , and ; come off it first). Backticked spans are never taken.
+          # A word that is only "/" or that holds a "*" is prose, not a path: "- *.sh files only"
+          # would otherwise put every shell file in scope.
           first=${entry%%[[:space:]]*}
           while [[ $first == *[,\;] ]]; do first=${first%?}; done
-          if [[ $first != "$entry" && ($first == */* || $first == *.*) ]]; then
+          if [[ $first != "$entry" && $first != / && $first != *'*'* && ($first == */* || $first == *.*) ]]; then
             add_entry "$first"
           fi
         fi

@@ -1163,5 +1163,109 @@ run 5 "$SD" --spec "$tmp/spec58.md" --base "$base" --worktree "$wt"
   || bad "case 58: rc=$rc out=$(out)"
 reset_wt
 
+# 59: a bullet's prose "e.g." is no path: an ordinary changed path stays out of scope.
+cat > spec59.md <<'EOF'
+## Files in scope
+- e.g. the parser
+EOF
+echo "a2" > wt/src/a.sh
+run 5 "$SD" --spec "$tmp/spec59.md" --base "$base" --worktree "$wt"
+[ "$rc" = 1 ] && grep -qxF "scope-drift: out of scope (1):" out && grep -qxF "  src/a.sh" out \
+  && ok "case 59: an 'e.g.' prose bullet leaves an ordinary changed path out of scope" \
+  || bad "case 59: rc=$rc out=$(out)"
+reset_wt
+
+# 60: "- *.sh files only" is prose: its first word holds a '*' and is not taken as a glob.
+cat > spec60.md <<'EOF'
+## Files in scope
+- *.sh files only
+EOF
+echo "a2" > wt/src/a.sh
+run 5 "$SD" --spec "$tmp/spec60.md" --base "$base" --worktree "$wt"
+[ "$rc" = 1 ] && grep -qxF "scope-drift: out of scope (1):" out && grep -qxF "  src/a.sh" out \
+  && ok "case 60: '- *.sh files only' does not put a changed .sh file in scope (drift)" \
+  || bad "case 60: rc=$rc out=$(out)"
+reset_wt
+
+# 61: "- / everything" is prose: a lone '/' first word is not taken, so the changed path is out of scope.
+cat > spec61.md <<'EOF'
+## Files in scope
+- / everything
+EOF
+echo "a2" > wt/src/a.sh
+run 5 "$SD" --spec "$tmp/spec61.md" --base "$base" --worktree "$wt"
+[ "$rc" = 1 ] && grep -qxF "scope-drift: out of scope (1):" out && grep -qxF "  src/a.sh" out \
+  && ok "case 61: '- / everything' puts nothing in scope (drift)" \
+  || bad "case 61: rc=$rc out=$(out)"
+reset_wt
+
+# 62: the leading list takes one separator of each kind: ; + & / or.
+cat > spec62.md <<'EOF'
+## Files in scope
+- `src/a.sh` ; `src/b.sh`
+- `README.md` + `lib/x/y.sh`
+- `tests/x.sh` & `tests/x.probe.sh`
+- `docs/task-1 - a name.md` / `src/x.sh`
+- `src/[x].sh` or `src/x.sh`
+EOF
+for f in src/a.sh src/b.sh README.md lib/x/y.sh tests/x.sh tests/x.probe.sh "docs/task-1 - a name.md" src/x.sh "src/[x].sh"; do
+  echo "c2" > "wt/$f"
+done
+run 5 "$SD" --spec "$tmp/spec62.md" --base "$base" --worktree "$wt"
+[ "$rc" = 0 ] && grep -q "clean (9 changed paths" out \
+  && ok "case 62: the leading list reads each separator (; + & / or)" \
+  || bad "case 62: rc=$rc out=$(out)"
+reset_wt
+
+# 63: a later span that holds a blank is skipped; the list goes on and the next span is taken.
+cat > spec63.md <<'EOF'
+## Files in scope
+- `src/a.sh`, `docs/task-1 - a name.md`, `src/b.sh`
+EOF
+echo "a2" > wt/src/a.sh
+echo "b2" > wt/src/b.sh
+echo "t2" > "wt/docs/task-1 - a name.md"
+run 5 "$SD" --spec "$tmp/spec63.md" --base "$base" --worktree "$wt"
+[ "$rc" = 1 ] && grep -qxF "scope-drift: out of scope (1):" out && grep -qxF "  docs/task-1 - a name.md" out \
+  && ok "case 63: a blank-holding span is skipped and the span after it is taken" \
+  || bad "case 63: rc=$rc out=$(out)"
+reset_wt
+
+# 64: an unclosed backtick takes the rest of the line as the path.
+cat > spec64.md <<'EOF'
+## Files in scope
+- `src/a.sh
+EOF
+echo "a2" > wt/src/a.sh
+run 5 "$SD" --spec "$tmp/spec64.md" --base "$base" --worktree "$wt"
+[ "$rc" = 0 ] && grep -q "clean (1 changed paths" out \
+  && ok "case 64: an unclosed backtick still takes its path" \
+  || bad "case 64: rc=$rc out=$(out)"
+reset_wt
+
+# 65: an unclosed parenthesis after a span takes the span and ends the list.
+cat > spec65.md <<'EOF'
+## Files in scope
+- `src/a.sh` (the parser
+EOF
+echo "a2" > wt/src/a.sh
+run 5 "$SD" --spec "$tmp/spec65.md" --base "$base" --worktree "$wt"
+[ "$rc" = 0 ] && grep -q "clean (1 changed paths" out \
+  && ok "case 65: an unclosed parenthesis keeps the span path" \
+  || bad "case 65: rc=$rc out=$(out)"
+reset_wt
+
+# 66: a repeated line cite ("a.sh:3:4") is stripped down to the path.
+cat > spec66.md <<'EOF'
+## Files in scope
+- `src/a.sh:3:4`
+EOF
+echo "a2" > wt/src/a.sh
+run 5 "$SD" --spec "$tmp/spec66.md" --base "$base" --worktree "$wt"
+[ "$rc" = 0 ] && grep -q "clean (1 changed paths" out \
+  && ok "case 66: a repeated line cite is stripped to the path" \
+  || bad "case 66: rc=$rc out=$(out)"
+reset_wt
+
 echo "scope-drift probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

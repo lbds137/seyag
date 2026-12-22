@@ -30,5 +30,5 @@ Block a `git push` whose refspec source is a bare variable or a command substitu
 - [ ] #2 The `${VAR:?}` form passes; literal sha, literal ref name, and `HEAD` sources pass
 - [ ] #3 Explicit `--delete` and literal `:branch` delete forms are unchanged — force-push-guard's deliberate passthrough (force-push-guard.sh:39, probe row 3m) stays intact
 - [ ] #4 Probe rows pin #1-#3, including the degraded reproduction `git push origin "$EMPTY:refs/heads/b"` (blocked, no push executed) and the `${VAR:?}` pass
-- [ ] #5 plugins/seyag/bin/fixup-push's internal push uses the `${NEW:?}` (or equivalent guaranteed-non-empty) form for its refspec source
+- [x] #5 plugins/seyag/bin/fixup-push's internal push uses the `${NEW:?}` (or equivalent guaranteed-non-empty) form for its refspec source
 <!-- AC:END -->
