@@ -154,7 +154,7 @@ agy-plugin-build DIR && agy plugin install DIR
 - **Rebuild on every release.** `agy plugin install` takes a snapshot copy, so each seyag release needs a rebuild and a reinstall. agy has no linked or dev install; `/skills reload` reloads skills only.
 - **Do not install `plugins/seyag` directly.** agy then runs its Claude Code converter, whose hook commands lack `--harness agy`, so the PreToolUse guards fail open and allow everything.
 - **Events agy cannot carry.** SessionEnd has no agy event, so `api-credit-ledger` does not run. agy's PostToolUse takes `{}` and no context, so the `pr-monitor-reminder` and `ask-pretext-reminder` reminders are not shown; side-effect hooks such as `classifier-ledger` still run.
-- **What the build changes.** It maps agent model tiers (opus to pro, sonnet to flash, haiku to flash_lite) and adds `trigger: always_on` to `core.md` so agy loads it as an always-on rule.
+- **What the build changes.** It maps agent model tiers (opus to pro, sonnet to flash, haiku to flash_lite) and adds `trigger: always_on` to `core.md` so agy loads it as an always-on rule. It also maps each agent's `tools` to agy's tool names; an agent without `tools` gets the full list, because agy would otherwise give it a read-only set. It leaves out the Claude Code `hooks/hooks.json`, which agy never loads.
 - **Skill size.** agy loads only the first 24000 bytes of a skill body, so long skills keep their detail in reference files beside `SKILL.md`; `tests/skill-body-cap.probe.sh` fails when a body grows past the cap, or `core.md` past the same limit for a rule file.
 
 ## Project overrides

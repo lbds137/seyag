@@ -51,6 +51,9 @@ MANIFEST="$SRC/.claude-plugin/plugin.json"
 mkdir -p "$OUT" || die "cannot create $OUT"
 cp -a "$SRC/." "$OUT/" || die "cannot copy $SRC into $OUT"
 find "$OUT" -name __pycache__ -type d -prune -exec rm -r -- {} + 2>/dev/null
+# agy reads plugin hooks only from the root hooks.json; hooks/run.sh reads
+# hooks/events.json first, so the Claude Code hooks/hooks.json is dropped here.
+rm -f -- "$OUT/hooks/hooks.json"
 
 # plugin.json: exactly four keys; agy drops unknown ones and wants author as a string.
 jq '(.author | if type == "object" then .name elif type == "string" then . else null end) as $a
@@ -81,17 +84,43 @@ tmp=$(mktemp "$CORE.XXXXXX") || die "cannot create a temp file next to $CORE"
 chmod --reference="$CORE" "$tmp" 2>/dev/null
 mv "$tmp" "$CORE" || die "cannot replace $CORE"
 
-# agents/*.md: map Claude model names to agy's tiers inside the frontmatter only.
+# agents/*.md: inside the frontmatter only, map Claude model names to agy's tiers,
+# Claude Code tool names to agy's, and add the two subagent fields.
 for f in "$OUT"/agents/*.md; do
   [ -e "$f" ] || continue
   tmp=$(mktemp "$f.XXXXXX") || die "cannot create a temp file next to $f"
   awk -v file="agents/$(basename "$f")" '
+    function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+    function agy_tool(t) { # space-separated agy names for one Claude Code name, "" if unknown
+      if (t == "Read" || t == "Glob" || t == "Grep") return "read_file"
+      if (t == "Edit" || t == "MultiEdit") return "edit_file"
+      if (t == "Write") return "write_file"
+      if (t == "Bash") return "run_command manage_task"
+      if (t == "WebSearch" || t == "WebFetch") return "search_web"
+      if (t == "read_file" || t == "edit_file" || t == "write_file" || t == "run_command" || t == "manage_task" || t == "search_web") return t
+      return ""
+    }
+    function tool_fail(t) {
+      printf "agy-plugin-build: %s: unsupported tool \"%s\" (expected Read, Glob, Grep, Edit, MultiEdit, Write, Bash, WebSearch, WebFetch, or agy'\''s read_file, edit_file, write_file, run_command, manage_task, search_web)\n", file, t > "/dev/stderr"
+      exit 1
+    }
+    function empty_fail() {
+      printf "agy-plugin-build: %s: empty tools value; write the tool names on one line\n", file > "/dev/stderr"
+      exit 1
+    }
     function fail(v) {
       printf "agy-plugin-build: %s: unsupported model \"%s\" (expected opus, sonnet, haiku, inherit, pro, flash, flash_lite)\n", file, v > "/dev/stderr"
       exit 1
     }
     NR == 1 { infm = ($0 == "---"); print; next }
-    infm && $0 == "---" { infm = 0; print; next }
+    infm && $0 == "---" {
+      # Claude Code gives an agent without a tools line every tool; agy gives it a
+      # small read-only set, so the full agy list is written in its place.
+      if (!seen_tools) print "tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]"
+      if (!seen_main) print "mainAgent: false"
+      if (!seen_sub) print "subagent: true"
+      infm = 0; print; next
+    }
     infm && $0 ~ /^model:/ {
       v = $0
       sub(/^model:[ \t]*/, "", v)
@@ -104,6 +133,32 @@ for f in "$OUT"/agents/*.md; do
       print "model: " v
       next
     }
+    infm && /^tools:/ {
+      seen_tools = 1
+      v = trim(substr($0, 7))
+      if (v ~ /^\[.*\]$/) v = trim(substr(v, 2, length(v) - 2))
+      n = split(v, parts, ",")
+      out = ""
+      for (i = 1; i <= n; i++) {
+        t = trim(parts[i])
+        if (t ~ /^".*"$/ || t ~ /^\047.*\047$/) t = substr(t, 2, length(t) - 2)
+        if (t == "") continue
+        m = agy_tool(t)
+        if (m == "") tool_fail(t)
+        k = split(m, names, " ")
+        for (j = 1; j <= k; j++) {
+          if (!(names[j] in seen_name)) {
+            seen_name[names[j]] = 1
+            out = out (out == "" ? "" : ", ") names[j]
+          }
+        }
+      }
+      if (out == "") empty_fail()
+      print "tools: [" out "]"
+      next
+    }
+    infm && /^mainAgent:/ { seen_main = 1 }
+    infm && /^subagent:/ { seen_sub = 1 }
     { print }
   ' "$f" >"$tmp"
   rc=$?

@@ -138,6 +138,127 @@ else
   bad "frontmatter-only rewrite: rc=$rc $(cat "$T/out5/agents/b.md" 2>&1)"
 fi
 
+# l. agy reads plugin hooks only from the root hooks.json, so the Claude Code
+# hooks/hooks.json is dropped from the build; run.sh still reads hooks/events.json.
+if [ ! -e "$T/out/hooks/hooks.json" ] && [ -f "$T/out/hooks/run.sh" ] && [ -f "$T/out/hooks/events.json" ] && [ -f "$SRC/hooks/hooks.json" ]; then
+  ok "built tree has no hooks/hooks.json; hooks/run.sh and events.json remain; source keeps hooks.json"
+else
+  bad "hooks in the build: $(ls "$T/out/hooks" 2>&1 | tr '\n' ' ')"
+fi
+
+# m. reviewer's tools map to agy's names in first-appearance order, each name once.
+rev="$T/out/agents/reviewer.md"
+if [ "$(grep -Fxc 'tools: [read_file, run_command, manage_task, write_file, edit_file]' "$rev")" = 1 ]; then
+  ok "reviewer.md tools map to agy's names"
+else
+  bad "reviewer.md tools: $(grep -n '^tools:' "$rev" 2>&1)"
+fi
+
+# n. an agent without a tools line gets agy's full list, and mainAgent and subagent
+# inside the frontmatter; the body is unchanged.
+imp="$T/out/agents/implementer.md"
+fm() { awk 'NR == 1 { next } /^---$/ { exit } { print }' "$1"; }
+body() { awk 'c >= 2 { print } /^---$/ { c++ }' "$1"; }
+impfm=$(fm "$imp")
+if grep -Fxq 'tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]' <<<"$impfm" \
+  && grep -Fxq 'mainAgent: false' <<<"$impfm" && grep -Fxq 'subagent: true' <<<"$impfm" \
+  && body "$imp" | cmp -s - <(body "$SRC/agents/implementer.md"); then
+  ok "implementer.md: agy's full tool list, mainAgent false and subagent true in the frontmatter; body unchanged"
+else
+  bad "implementer.md frontmatter: $impfm"
+fi
+
+# o. tools and subagent fixtures (invented names).
+mkfx "$T/fx6"
+cat >"$T/fx6/agents/f.md" <<'EOF'
+---
+name: f
+tools: ["Read", 'Bash', Grep]
+---
+body
+EOF
+"$T/fx6/bin/agy-plugin-build" "$T/out6" >/dev/null 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -Fxq 'tools: [read_file, run_command, manage_task]' "$T/out6/agents/f.md"; then
+  ok "a flow list with quoted names maps to agy's names"
+else
+  bad "flow list: rc=$rc $(cat "$T/out6/agents/f.md" 2>&1)"
+fi
+
+mkfx "$T/fx7"
+cat >"$T/fx7/agents/g.md" <<'EOF'
+---
+name: g
+tools: Read, Fetch
+---
+body
+EOF
+"$T/fx7/bin/agy-plugin-build" "$T/out7" >/dev/null 2>"$T/err7"; rc=$?
+if [ "$rc" = 1 ] && grep -q 'g\.md' "$T/err7" && grep -q 'Fetch' "$T/err7"; then
+  ok "an unknown tool name exits 1 naming the file and the value"
+else
+  bad "unknown tool: rc=$rc stderr=$(cat "$T/err7")"
+fi
+
+mkfx "$T/fx8"
+cat >"$T/fx8/agents/h.md" <<'EOF'
+---
+name: h
+tools:
+  - Read
+  - Bash
+---
+body
+EOF
+"$T/fx8/bin/agy-plugin-build" "$T/out8" >/dev/null 2>"$T/err8"; rc=$?
+if [ "$rc" = 1 ] && grep -q 'h\.md' "$T/err8" && grep -q 'one line' "$T/err8"; then
+  ok "an empty tools value with a block list exits 1 asking for one line"
+else
+  bad "empty tools: rc=$rc stderr=$(cat "$T/err8")"
+fi
+
+mkfx "$T/fx9"
+cat >"$T/fx9/agents/i.md" <<'EOF'
+---
+name: i
+---
+tools: Read
+EOF
+"$T/fx9/bin/agy-plugin-build" "$T/out9" >/dev/null 2>&1; rc=$?
+fm9=$(fm "$T/out9/agents/i.md")
+if [ "$rc" = 0 ] && grep -Fxq 'tools: Read' "$T/out9/agents/i.md" \
+  && [ "$(grep -c '^tools: ' <<<"$fm9")" = 1 ] && grep -Fxq 'tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]' <<<"$fm9"; then
+  ok "a tools line in the body is left alone; the frontmatter gets the full list"
+else
+  bad "body tools line: rc=$rc $(cat "$T/out9/agents/i.md" 2>&1)"
+fi
+
+mkfx "$T/fx10"
+cat >"$T/fx10/agents/j.md" <<'EOF'
+---
+name: j
+subagent: true
+---
+body
+EOF
+"$T/fx10/bin/agy-plugin-build" "$T/out10" >/dev/null 2>&1; rc=$?
+fm10=$(fm "$T/out10/agents/j.md")
+if [ "$rc" = 0 ] && [ "$(grep -c '^subagent:' <<<"$fm10")" = 1 ] && grep -Fxq 'mainAgent: false' <<<"$fm10"; then
+  ok "an existing subagent key is not written twice; mainAgent is still added"
+else
+  bad "subagent key: rc=$rc $(cat "$T/out10/agents/j.md" 2>&1)"
+fi
+
+# p. agy's own strict validator, when agy is on PATH.
+if command -v agy >/dev/null 2>&1; then
+  if agy plugin validate "$T/out" --strict >"$T/validate.out" 2>"$T/validate.err"; then
+    ok "agy plugin validate --strict passes on the build"
+  else
+    bad "agy plugin validate --strict: $(cat "$T/validate.err" "$T/validate.out" 2>&1)"
+  fi
+else
+  echo "skip: agy is not on PATH; agy plugin validate --strict not run"
+fi
+
 # k. the source tree is untouched by every run above.
 after=$(git -C "$REPO" status --porcelain -- plugins/seyag 2>/dev/null)
 [ "$before" = "$after" ] && ok "the source tree is untouched" || bad "git status of plugins/seyag changed during the runs"
