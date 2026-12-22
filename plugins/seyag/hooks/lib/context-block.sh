@@ -62,3 +62,36 @@ block_compact_after() {
          | select(. > $e)] | length' 2>/dev/null) || return 1
     [ "${n:-0}" -gt 0 ] 2>/dev/null
 }
+
+# block_settle_done DONE_FILE TRANSCRIPT: settle a done marker that still
+# carries the handoff call's tool_use_id ("<epoch> <id>"). Returns 1 when that
+# call's tool_result is an error: the write did not land, and the marker is
+# removed. Any other result landed: the marker is rewritten to its epoch alone,
+# so later calls skip the scan (its mtime moves to now, still newer than the
+# armed marker). No id, no readable transcript or no such row yet: 0 with the
+# marker untouched, because only evidence of a failure re-arms a session. A
+# marker that is gone was settled as failed by a parallel call: 1. Only the
+# parsed block's .tool_use_id counts; the grep is a prefilter, since the id can
+# be quoted inside another result's text. Forks nothing for a marker without an
+# id. The caller has already checked that the marker is no symlink and the
+# state dir is this user's.
+block_settle_done() {
+    local f=$1 t=$2 epoch="" id="" r
+    [ -f "$f" ] || return 1
+    read -r epoch id _ 2>/dev/null <"$f" || true
+    [ -n "$id" ] || return 0
+    [ -n "$t" ] && [ -f "$t" ] && [ -r "$t" ] || return 0
+    r=$(tail -c 4000000 "$t" 2>/dev/null | grep -aF -- "$id" | jq -R -n -r --arg id "$id" '
+        [inputs | fromjson? | objects | select(.type == "user")
+         | .message.content? | arrays | .[] | objects
+         | select(.type == "tool_result" and .tool_use_id == $id)
+         | if .is_error == true then "failed" else "landed" end] | last // empty' 2>/dev/null) || r=""
+    case "$r" in
+        failed)
+            rm -f "$f"
+            return 1
+            ;;
+        landed) printf '%s\n' "$epoch" 2>/dev/null >"$f" || true ;;
+    esac
+    return 0
+}

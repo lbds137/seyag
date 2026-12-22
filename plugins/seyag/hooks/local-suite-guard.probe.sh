@@ -82,6 +82,12 @@ run 2 'timeout 60 tests/run'
 run 2 'nice -n 5 tests/run'
 run 2 'bash tests/run'
 run 2 'bash -eu tests/run'
+run 2 'bash -euo pipefail tests/run'       # a clustered -o takes a value too
+run 2 'bash -O extglob tests/run'
+run 2 'bash -posix tests/run'              # a one-dash long option is no cluster
+run 2 'bash -rcfile x tests/run'
+run 0 'bash -eo noexec tests/run'
+run 2 'long-job run j -- bash -euo pipefail tests/run'
 run 2 'bash -o vi tests/run'
 run 2 '/bin/bash tests/run'
 run 2 'zsh tests/run'
@@ -189,6 +195,31 @@ run 0 'long-job run j -- bash tests/run-probes.sh hooks/x.probe.sh'
                                           # ditto, behind a file-form shell
 run 0 'repjob run j -- /tmp/other/repo/tests/run' "$rep" 'SYG_LOCAL_SUITE_JOB_WRAPPERS=repjob'
                                           # the payload's runner lives in a non-adopted repo
+# Allowed: a noexec shell reads the runner for syntax and runs nothing.
+run 0 'bash -n tests/run'
+run 0 'bash -n ./tests/run'
+run 0 'sh -n tests/run'
+run 0 'bash -xn tests/run'
+run 0 'bash -nu tests/run'
+run 0 'bash -o noexec tests/run'
+run 0 'env FOO=1 bash -n tests/run'
+run 0 'long-job run j -- bash -n tests/run'
+run 0 'long-job run j -- bash -o noexec tests/run'
+# ...and the shapes next to it still run the suite.
+run 2 'bash --norc tests/run'
+run 2 'bash -o errexit tests/run'
+run 2 'bash -n tests/run && tests/run'
+run 2 'bash -n x.sh; bash tests/run'
+run 2 'long-job run j -- bash tests/run'
+run 2 'long-job run j -- bash -eu tests/run'
+run 2 'tests/run -n'
+run 2 'bash tests/run -n'                 # the script's own -n, not the shell's
+run 2 'bash --rcfile -n tests/run'        # -n is the value of --rcfile
+run 2 'source -n tests/run'               # source has no noexec option
+run 2 'bash -norc tests/run'              # one-dash long options, not clusters with n
+run 2 'bash -login tests/run'
+run 2 'long-job run j -- bash -noprofile tests/run'
+run 2 'long-job run j -- bash -n +n tests/run'  # +n turns noexec off again
 # Allowed: elsewhere, informational, or not a suite run at all.
 run 2 'command tests/run'                 # command runs its argument unless -v/-V
 run 2 'command -p tests/run'

@@ -2,9 +2,10 @@
 id: TASK-493
 title: >-
   push-tree guard fires when the command names its own tree
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-20T11:46:08Z'
+updated_date: '2026-12-22T07:33:00Z'
 labels:
   - hooks
   - mining
@@ -20,3 +21,9 @@ Weekly mining row w1220-18, approved by the owner on 2026-12-20 (relayed by the 
 
 Reply to Deck with "w1220-18 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <question + recommendation>".
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+A push whose tree differs from the shell's own directory is named by the command (`cd`, `git -C`) and is skipped. A bare push from a drifted shell still blocks. In three weeks of local logs 17 of 29 trips were of the skipped kind; the other 12 look bare to the hook, because the harness drops a leading `cd` to the current directory, and still ask for a re-run.
+<!-- SECTION:FINAL_SUMMARY:END -->

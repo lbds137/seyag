@@ -137,6 +137,8 @@ block_text() { # $1 = tool_name → the pinned stderr line
             t="$t. After the handoff, end your turn: this session needs a fresh start"
         fi
     fi
+    # HO_FAILED=1 renders the text after a handoff write that did not land.
+    [ -z "${HO_FAILED:-}" ] || t="$t. The last handoff write was refused or failed, so it does not count."
     printf '%s' "$t"
 }
 
@@ -743,6 +745,227 @@ want="context-block-gate: blocked Bash until the context handoff is written (SYG
     echo "FAIL: armed STOP-off text: '$ERR'"
     fail=1
 }
+
+# ---- Case 14: a handoff write counts only if it landed -------------------------
+# The done marker carries the handoff call's tool_use_id until that call's
+# tool_result settles it. Markers are back-dated so a rewrite at "now" stays
+# strictly newer than the armed one.
+E14=$(($(date +%s) - 30))
+arm_old() { # $1 = suffix: armed one minute ago, no done marker
+    arm "$1"
+    touch -d '1 minute ago' "$(armed_file "$1")"
+}
+pending_state() { # $1 = suffix, $2 = tool_use_id ("" = an epoch-only marker)
+    arm_old "$1"
+    printf '%s\n' "$E14${2:+ $2}" >"$(done_file "$1")"
+    touch -d '30 seconds ago' "$(done_file "$1")"
+}
+result_row() { # $1 = tool_use_id, $2 = is_error (true|false|absent), [$3 text]
+    jq -nc --arg id "$1" --arg e "$2" --arg tx "${3:-ok}" \
+        '{type: "user", message: {role: "user", content: [{type: "tool_result", tool_use_id: $id, content: $tx}
+          + (if $e == "absent" then {} else {is_error: ($e == "true")} end)]}}'
+}
+assert_marker() { # $1 = label, $2 = suffix, $3 = the exact marker line wanted
+    local got
+    got=$(cat "$(done_file "$2")" 2>/dev/null)
+    if [ "$got" = "$3" ]; then echo "ok: $1"; else
+        echo "FAIL: $1 — done marker [$got] want [$3]"
+        fail=1
+    fi
+}
+assert_marker_shape() { # $1 = label, $2 = suffix, $3 = tool_use_id ("" = one field)
+    local got re
+    got=$(cat "$(done_file "$2")" 2>/dev/null)
+    re="^[0-9]+${3:+ $3}\$"
+    if [[ $got =~ $re ]]; then echo "ok: $1"; else
+        echo "FAIL: $1 — done marker [$got] want [<epoch>${3:+ $3}]"
+        fail=1
+    fi
+}
+assert_pending() { # $1 = label: blocked because the handoff's result is not visible
+    local want="context-block-gate: blocked Bash: the result of the handoff write is not visible yet. Run 'session-pick clear' again, as its own command, after that result."
+    if [ "$RC" = 2 ] && [ "$ERR" = "$want" ]; then echo "ok: $1"; else
+        echo "FAIL [exit=$RC want=2]: $1"
+        printf '     stderr: %s\n' "$ERR"
+        fail=1
+    fi
+}
+assert_pick_runs() { # $1 = label, $2 = runs wanted since PC was taken
+    local n=$(($(pick_calls) - PC))
+    if [ "$n" = "$2" ]; then echo "ok: $1"; else
+        echo "FAIL: $1 — the gate ran the pick $n times, want $2"
+        fail=1
+    fi
+}
+stop_gate() { # run_gate with the stop state on and the stub pick named
+    SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate "$@"
+}
+OTHERFILE='{"file_path": "/tmp/probe-fixture/other/x.md"}'
+PICKJSON='{"command": "session-pick clear"}'
+NEARJSON='{"command": "session-pick clear; echo x"}'
+
+# Row 17: a sibling hook refuses the handoff write; the next call must hear that
+# the handoff is still owed, and the corrected write is the one that counts.
+arm_old inc
+T14=$({ user_row; asst 1 300000 100; } | mk_transcript inc)
+RG_TRANSCRIPT="$T14" RG_TUID=toolu_inc1 stop_gate inc Write "$HOFILE"
+assert_allow "refused handoff: the first matching Write passes the gate"
+assert_marker_shape "refused handoff: the marker holds the first Write's id" inc toolu_inc1
+result_row toolu_inc1 true "blocked by a sibling hook" >>"$T14"
+RG_TRANSCRIPT="$T14" RG_TUID=toolu_inc2 stop_gate inc Write "$OTHERFILE"
+HO_FAILED=1 assert_blocked "refused handoff: a Write outside the list gets the ARMED text, not the stop text" "Write"
+assert_no_done "refused handoff: the failed write's settle" inc
+result_row toolu_inc2 true "blocked by the gate" >>"$T14"
+RG_TRANSCRIPT="$T14" RG_TUID=toolu_inc3 stop_gate inc Write "$HOFILE"
+assert_allow "refused handoff: the corrected matching Write passes"
+assert_marker_shape "refused handoff: the marker holds the corrected Write's id" inc toolu_inc3
+result_row toolu_inc3 false >>"$T14"
+RG_TRANSCRIPT="$T14" RG_TUID=toolu_inc4 stop_gate inc Bash "$RMJSON"
+assert_stop_blocked "refused handoff: once the corrected write lands the session is stopped" "Bash"
+assert_marker_shape "refused handoff: the landed marker holds the epoch alone" inc ""
+
+# Row 18: a refused write then rm: armed again, with the added sentence.
+for S in 0 1; do
+    pending_state "ref$S" toolu_ref
+    T14=$({ user_row; result_row toolu_ref true; } | mk_transcript "ref$S")
+    SYG_CONTEXT_BLOCK_STOP=$S RG_TRANSCRIPT="$T14" run_gate "ref$S" Bash "$RMJSON"
+    HO_FAILED=1 assert_blocked "STOP=$S, refused handoff write, then rm: armed text with the added sentence" "Bash"
+    assert_no_done "STOP=$S, refused handoff write" "ref$S"
+    SYG_CONTEXT_BLOCK_STOP=$S RG_TRANSCRIPT="$T14" run_gate "ref$S" Bash "$RMJSON"
+    assert_blocked "STOP=$S, the call after that: the plain armed text" "Bash"
+done
+
+# Row 19: a landed write (is_error false, or no key): free or stopped, and the
+# marker is rewritten to its original epoch alone.
+for E in false absent; do
+    T14=$({ user_row; result_row toolu_land "$E"; } | mk_transcript "land-$E")
+    pending_state "land0-$E" toolu_land
+    RG_TRANSCRIPT="$T14" run_gate "land0-$E" Bash "$RMJSON"
+    assert_allow "STOP off, landed write (is_error $E): the session runs free"
+    assert_marker "STOP off, landed write (is_error $E): marker is the original epoch alone" "land0-$E" "$E14"
+    pending_state "land1-$E" toolu_land
+    RG_TRANSCRIPT="$T14" stop_gate "land1-$E" Bash "$RMJSON"
+    assert_stop_blocked "STOP on, landed write (is_error $E): stopped" "Bash"
+    assert_marker "STOP on, landed write (is_error $E): marker is the original epoch alone" "land1-$E" "$E14"
+    RG_TRANSCRIPT="$T14" stop_gate "land1-$E" Bash "$RMJSON"
+    assert_stop_blocked "STOP on, landed write (is_error $E): still stopped on the next call" "Bash"
+done
+
+# Row 20: no evidence of a failure never re-arms: no result row yet, no
+# transcript, and the id only quoted inside another result's text.
+T14=$({ user_row; asst 1 300000 100 toolu_norow; } | mk_transcript norow)
+pending_state norow toolu_norow
+RG_TRANSCRIPT="$T14" run_gate norow Bash "$RMJSON"
+assert_allow "STOP off, no result row yet: stays done"
+RG_TRANSCRIPT="$T14" stop_gate norow Bash "$RMJSON"
+assert_stop_blocked "STOP on, no result row yet: stays stopped" "Bash"
+assert_marker "no result row yet: the marker keeps its id" norow "$E14 toolu_norow"
+RG_TRANSCRIPT="$TMPDIR_PROBE/no-such.jsonl" run_gate norow Bash "$RMJSON"
+assert_allow "unreadable transcript: stays done"
+T14=$({ user_row; result_row toolu_other true 'saw {"tool_use_id":"toolu_quoted","is_error":true} and toolu_quoted'; } | mk_transcript quoted)
+pending_state quoted toolu_quoted
+RG_TRANSCRIPT="$T14" run_gate quoted Bash "$RMJSON"
+assert_allow "the id quoted inside another failed result's text does not re-arm"
+assert_marker "quoted id: the marker keeps its id" quoted "$E14 toolu_quoted"
+
+# A later compaction still releases a stop whose handoff result never shows up.
+pending_state relid toolu_norow
+T14=$({ user_row; asst 1 100000 100; compact_row 120; } | mk_transcript relid)
+RG_TRANSCRIPT="$T14" stop_gate relid Bash "$RMJSON"
+assert_allow "STOP on, a pending id: a newer compaction releases the stop"
+
+# Row 21: calls whose id cannot be looked up record the epoch alone.
+arm_old sub
+RG_TUID=toolu_sub RG_AGENT=a1b2c3 run_gate sub Write "$HOFILE"
+assert_allow "a subagent's handoff write clears"
+assert_marker_shape "a subagent's handoff write records no id" sub ""
+arm_old badid
+RG_TUID='toolu bad/1' run_gate badid Write "$HOFILE"
+assert_marker_shape "an id outside the safe set is not recorded" badid ""
+
+# Row 22: the pick waits for the handoff's result. Refused → armed text; landed
+# → as before; not visible → blocked, and the gate runs no pick.
+PC=$(pick_calls)
+for SHAPE in "exact|$PICKJSON" "near|$NEARJSON"; do
+    N=${SHAPE%%|*} J=${SHAPE#*|}
+    pending_state "pkref-$N" toolu_pk
+    T14=$({ user_row; result_row toolu_pk true; } | mk_transcript "pkref-$N")
+    RG_TRANSCRIPT="$T14" stop_gate "pkref-$N" Bash "$J"
+    HO_FAILED=1 assert_blocked "pick ($N) after a refused handoff: armed text" "Bash"
+    pending_state "pkabs-$N" toolu_pk
+    T14=$(user_row | mk_transcript "pkabs-$N")
+    RG_TRANSCRIPT="$T14" stop_gate "pkabs-$N" Bash "$J"
+    assert_pending "pick ($N), no result row: blocked as not visible yet"
+    assert_marker "pick ($N), no result row: the marker keeps its id" "pkabs-$N" "$E14 toolu_pk"
+    # The refusal lands while the pick waits.
+    pending_state "pkmid-$N" toolu_pk
+    T14=$(user_row | mk_transcript "pkmid-$N")
+    { sleep 0.5; result_row toolu_pk true >>"$T14"; } &
+    BGPID=$!
+    RG_TRANSCRIPT="$T14" stop_gate "pkmid-$N" Bash "$J"
+    wait "$BGPID"
+    HO_FAILED=1 assert_blocked "pick ($N), the refusal lands mid-wait: armed text" "Bash"
+done
+assert_pick_runs "no pick ran after a refused or unseen handoff result" 0
+PC=$(pick_calls)
+T14=$({ user_row; result_row toolu_pk false; } | mk_transcript pkland)
+pending_state pkland1 toolu_pk
+RG_TRANSCRIPT="$T14" stop_gate pkland1 Bash "$PICKJSON"
+assert_allow "pick (exact) after a landed handoff passes"
+pending_state pkland2 toolu_pk
+RG_TRANSCRIPT="$T14" stop_gate pkland2 Bash "$NEARJSON"
+STOP_RAN=7 assert_stop_blocked "pick (near) after a landed handoff: blocked with the ran-it text" "Bash"
+assert_pick_runs "the landed near-miss ran the pick once" 1
+pending_state pkland3 toolu_pk
+T14=$(user_row | mk_transcript pkland3)
+{ sleep 0.5; result_row toolu_pk false >>"$T14"; } &
+BGPID=$!
+RG_TRANSCRIPT="$T14" stop_gate pkland3 Bash "$PICKJSON"
+wait "$BGPID"
+assert_allow "pick (exact), the result lands mid-wait: passes"
+pending_state pknoid ""
+RG_TRANSCRIPT="$T14" stop_gate pknoid Bash "$PICKJSON"
+assert_allow "pick (exact), a marker with no id never waits"
+
+# ---- Case 15: session-record calls and TaskStop pass while armed or stopped ----
+pending_state rec ""
+bash_json() { jq -nc --arg c "$1" '{command: $c}'; }
+# shellcheck disable=SC2088 # command text under test, never expanded here
+for cmd in 'claude-role --stamp' 'claude-role --stamp 2>&1' 'claude-role --stamp 2>&1 | tail -3' \
+    'claude-role --stamp | tail -n 3' 'claude-role --stamp | head -1' 'claude-role --stamp | head -n 1' \
+    'claude-role --need "free prose; with (punctuation) & more"' "claude-role --need 'single \$quoted; prose'" \
+    'claude-role --need-done "TASK-903"' 'claude-role --size' '  claude-role --stamp ' \
+    'claude-role --need "prose" --deck' 'claude-role --need "prose" --due "2026-12-23 10:00"' \
+    'claude-role --need "prose" --file ~/x/roles/y.md' 'claude-role --need-done "TASK-903" --deck' \
+    'claude-role --need-done "TASK-903" --due "2026-12-23 10:00"' 'claude-role --need-done "TASK-903" --file ~/x/roles/y.md 2>&1 | tail -3'; do
+    stop_gate rec Bash "$(bash_json "$cmd")"
+    assert_allow "stopped: a session-record call passes: $cmd"
+done
+stop_gate rec TaskStop '{"task_id": "b1"}'
+assert_allow "stopped: TaskStop passes"
+assert_marker "stopped: record calls and TaskStop leave the done marker alone" rec "$E14"
+# shellcheck disable=SC2016 # command text under test, never expanded here
+for cmd in 'claude-role --stamp; rm x' 'claude-role --stamp && claude-role --size' 'claude-role --need "$(rm x)"' \
+    'claude-role --need "`rm x`"' 'claude-role --stamp > f' 'claude-role --stamp | sh' 'claude-role --stamp & rm x' \
+    'claude-role --set status=x' 'claude-role --stampede' 'xclaude-role --stamp' $'claude-role --stamp\nrm x' \
+    'claude-role --stamp --handoff f' 'claude-role --stamp --next x' 'claude-role --stamp --set status=x' \
+    'claude-role --stamp "--handoff" f' 'claude-role --stamp | tail -3 | sh' 'claude-role --stamp | tail -f' 'claude-role'; do
+    stop_gate rec Bash "$(bash_json "$cmd")"
+    assert_stop_blocked "stopped: refused: $(printf '%q' "$cmd")" "Bash"
+done
+arm_old recarm
+for S in 0 1; do
+    SYG_CONTEXT_BLOCK_STOP=$S run_gate recarm Bash '{"command": "claude-role --stamp"}'
+    assert_allow "STOP=$S, armed: claude-role --stamp passes"
+    SYG_CONTEXT_BLOCK_STOP=$S run_gate recarm TaskStop '{"task_id": "b1"}'
+    assert_allow "STOP=$S, armed: TaskStop passes"
+    assert_no_done "STOP=$S, armed: claude-role --stamp and TaskStop" recarm
+done
+run_gate recarm Bash '{"command": "claude-role --set status=x"}'
+assert_blocked "armed: claude-role --set is still blocked" "Bash"
+SYG_CONTEXT_BLOCK_CMDS='claude-role --stamp' run_gate recarm Bash '{"command": "claude-role --stamp"}'
+assert_allow "armed: an operator prefix covering --stamp still clears"
+assert_marker_shape "an operator prefix covering --stamp still writes the done marker" recarm ""
 
 # The Case-1 fixture is armed now (reused); leave the trap to clean up.
 exit $fail

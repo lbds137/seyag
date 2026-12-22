@@ -12,17 +12,17 @@
 # the NEXT request carries includes that turn's output (a 25k-output thinking
 # turn moved a real session from 188.4k to 214.6k). While armed-and-uncleared
 # every tool call that is not the handoff write itself — and not an
-# unambiguous reader — is blocked here until ONE handoff write lands: a Bash
-# command starting with a SYG_CONTEXT_BLOCK_CMDS prefix, or a
-# Write/Edit/NotebookEdit whose file_path matches a SYG_CONTEXT_BLOCK_PATHS
+# unambiguous reader or a session-record call (below) — is blocked here until
+# ONE handoff write lands: a Bash command starting with a
+# SYG_CONTEXT_BLOCK_CMDS prefix, or a Write/Edit/NotebookEdit whose file_path matches a SYG_CONTEXT_BLOCK_PATHS
 # glob. That write creates the done marker (context-block-done-<session>, newer
 # than the armed marker) and the session runs free for the rest of its length.
 #
 # Opt-in stop state (SYG_CONTEXT_BLOCK_STOP=1): the handoff write no longer
 # frees the session; it is stopped for a fresh start. While stopped only
-# readers, a further handoff write and "$SYG_PICK_CMD clear" pass, and every
-# block names the pick. A stopped Bash command that starts with
-# "$SYG_PICK_CMD clear" and adds more after it stays blocked, but the gate runs
+# readers, session-record calls, a further handoff write and
+# "$SYG_PICK_CMD clear" pass, and every block names the pick. A stopped Bash
+# command that starts with "$SYG_PICK_CMD clear" and adds more after it stays blocked, but the gate runs
 # "$SYG_PICK_CMD clear" once itself first (insurance: a session that keeps
 # chaining the pick would otherwise stay stopped with none recorded), and its
 # block still asks for the exact form. A compact_boundary in the transcript
@@ -67,10 +67,21 @@
 # - The SYG_CONTEXT_BLOCK_CMDS match is a literal prefix with no word
 #   boundary, and a matching compound command clears AND runs whole —
 #   operator-config trust, deliberate: the machine sets its own prefixes.
-# - The clear fires on the ATTEMPTED write: PreToolUse runs before the
-#   permission decision, so a handoff write that is itself denied still
-#   clears (accepted fail-open; a landed-write promotion would be a
-#   PostToolUse follow-up).
+# - The clear counts only if the write lands. PreToolUse sees the attempt, so
+#   the done marker records that call's tool_use_id, and the next call (or the
+#   reminder) looks for its tool_result in the transcript: an error (refused by
+#   another hook, denied, failed, a non-zero exit) removes the marker and the
+#   session is armed again. No result yet leaves it done: only evidence of a
+#   failure re-arms. The pick is the exception: while stopped it waits briefly
+#   for that result and is blocked without one. Bounds: a command whose failure
+#   is masked ("... | tail -3") reads as landed; a subagent's write, or one
+#   without a usable id, is not checked.
+# - TaskStop and a single claude-role call whose first argument is --stamp,
+#   --need, --need-done or --size pass, armed or stopped, without counting as
+#   the handoff. They record state, or stop background work the session must not
+#   leave behind; none of them does the unit's work. record_call has the exact
+#   shape: no chaining, no redirect but 2>&1, no --set, --next or --handoff.
+#   Its bare key=value words (status=, holds=) pass: they too only record state.
 # - Every other tool_name, including unknown ones, is blocked.
 #
 # Known bound: the armed/cleared decision compares marker mtimes, and two
@@ -259,7 +270,11 @@ fi
 [ ! -L "$DONE" ] || exit 0
 
 STOPPED=0
-if [ -f "$DONE" ] && [ "$DONE" -nt "$ARMED" ]; then
+# 1 once the recorded handoff write turned out not to have landed: the done
+# marker is gone, and this same call gets the armed treatment.
+HANDOFF_FAILED=0
+if [ -f "$DONE" ] && [ "$DONE" -nt "$ARMED" ] \
+    && { block_settle_done "$DONE" "$TRANSCRIPT" || { HANDOFF_FAILED=1; false; }; }; then
     # Done: today a handoff write frees the session for the rest of its length.
     block_stop_on || exit 0
     # Stop state. A compact_boundary newer than the done marker's epoch ends
@@ -298,9 +313,37 @@ block() {
                 msg="$msg. After the handoff, end your turn: this session needs a fresh start"
             fi
         fi
+        [ "$HANDOFF_FAILED" != 1 ] || msg="$msg. The last handoff write was refused or failed, so it does not count."
     fi
     echo "$msg" >&2
     exit 2
+}
+
+# await_handoff_result: called before a stopped session's pick passes or runs.
+# A handoff write and the pick can arrive in one message, and a clear after a
+# refused write would lose the session, so a marker that still carries an id
+# waits for that call's result. Returns once the write landed (or the marker
+# never had an id); blocks with the armed text when it failed, and with its own
+# text when no result shows up in ARM_POLL_TRIES polls.
+await_handoff_result() {
+    local i=0 id
+    while :; do
+        if [ ! -f "$DONE" ]; then
+            HANDOFF_FAILED=1
+            STOPPED=0
+            block
+        fi
+        id=""
+        read -r _ id _ 2>/dev/null <"$DONE" || true
+        [ -n "$id" ] || return 0
+        if [ "$i" -ge "$ARM_POLL_TRIES" ]; then
+            echo "context-block-gate: blocked $TOOL: the result of the handoff write is not visible yet. Run '$PICK clear' again, as its own command, after that result." >&2
+            exit 2
+        fi
+        i=$((i + 1))
+        sleep "$ARM_POLL_SLEEP"
+        block_settle_done "$DONE" "$TRANSCRIPT" || true # a failure removes the marker
+    done
 }
 
 # run_pick_clear: run "$PICK clear" once for the stopped near-miss, then block
@@ -337,12 +380,35 @@ run_pick_clear() {
 
 # One handoff write lifts the block for the rest of the session — unless the
 # stop state is on and already stopped, where a further handoff write passes
-# without rewriting the done marker.
+# without rewriting the done marker. The marker records this call's tool_use_id
+# (when it has a usable one), so block_settle_done can check that the write
+# landed; without an id the attempt alone counts.
 clear_and_allow() {
+    local id="" id_re='^[A-Za-z0-9_-]+$'
     if [ "$STOPPED" != 1 ]; then
-        printf '%s\n' "$(date +%s)" >"$DONE" 2>/dev/null || true
+        [[ $TOOL_USE_ID =~ $id_re ]] && id=" $TOOL_USE_ID"
+        printf '%s\n' "$(date +%s)$id" >"$DONE" 2>/dev/null || true
     fi
     exit 0
+}
+
+# record_call COMMAND: 0 when COMMAND is a single `claude-role` call that only
+# records session state. The whole string must match: the first argument is one
+# of the four verbs, and every later word is an allowed flag, a bare word of safe
+# characters, a single-quoted string, or a double-quoted string without $,
+# backtick or backslash. The write verbs combine in one call, so no other word
+# may start with `--`, quoted or not. The only suffix is `2>&1` and then a
+# `| tail` or `| head` with a line count.
+record_call() {
+    local cmd=$1 verb='--(stamp|need|need-done|size)' flag bare sq dq re
+    flag='--(stamp|need|need-done|size|in-person|deck|due|holds|file)'
+    bare='-|-?[A-Za-z0-9_./:=@%+,~][A-Za-z0-9_./:=@%+,~-]*'
+    sq="'(-|-?[^'-][^']*)?'"
+    dq='"(-|-?[^-"$`\][^"$`\]*)?"'
+    re="^[[:blank:]]*claude-role[[:blank:]]+$verb([[:blank:]]+($flag|$bare|$sq|$dq))*"
+    re="$re([[:blank:]]+2>&1)?([[:blank:]]*\\|[[:blank:]]*(tail|head)[[:blank:]]+-(n[[:blank:]]+)?[0-9]+)?[[:blank:]]*\$"
+    case "$cmd" in *$'\n'*) return 1 ;; esac
+    [[ $cmd =~ $re ]]
 }
 
 # match_paths PATH: 0 when PATH matches any SYG_CONTEXT_BLOCK_PATHS glob.
@@ -462,7 +528,7 @@ bash_reader_policy() {
 }
 
 case "$TOOL" in
-    Read | Grep | Glob)
+    Read | Grep | Glob | TaskStop)
         exit 0
         ;;
     Write | Edit | MultiEdit | NotebookEdit)
@@ -484,6 +550,7 @@ case "$TOOL" in
         if match_cmds "$CMD"; then
             clear_and_allow
         fi
+        record_call "$CMD" && exit 0
         # Stopped: the one pick that fits a fresh start is "<pick> clear",
         # matched EXACTLY (surrounding whitespace only): the pick command
         # takes no further arguments, so a prefix match would pass
@@ -493,6 +560,7 @@ case "$TOOL" in
         TRIMMED="${TRIMMED%"${TRIMMED##*[![:space:]]}"}"
         if [ "$STOPPED" = 1 ] && PICK=$(block_pick_cmd) \
             && [ "$TRIMMED" = "$PICK clear" ]; then
+            await_handoff_result
             exit 0
         fi
         # Stopped near-miss: "<pick> clear" followed by whitespace or a chain
@@ -503,7 +571,10 @@ case "$TOOL" in
         # and "<pick> clear)" do not match and run nothing.
         if [ "$STOPPED" = 1 ] && [ -n "${PICK:-}" ]; then
             case "$TRIMMED" in
-                "$PICK clear"[[:space:]\;\&\|]*) run_pick_clear ;;
+                "$PICK clear"[[:space:]\;\&\|]*)
+                    await_handoff_result
+                    run_pick_clear
+                    ;;
             esac
         fi
         bash_reader_policy

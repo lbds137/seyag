@@ -44,7 +44,9 @@
 # handoff write and "<SYG_PICK_CMD> clear" pass). This hook then tells the
 # session so on every prompt, ahead of the soft cooldown, instead of falling
 # through to the soft tier — unless a compact_boundary newer than the done
-# marker's epoch released the stop (the gate owns the marker removal).
+# marker's epoch released the stop (the gate removes the markers then). A
+# handoff write whose result is an error does not count: this hook, like the
+# gate, removes its done marker (block_settle_done) and asks for the handoff.
 #
 # Non-interactive / headless sessions (CLAUDE_CODE_ENTRYPOINT=sdk-* or
 # SYG_ROLE_HEADLESS=1) drain stdin and exit 0 immediately (suppressing both
@@ -168,8 +170,8 @@ block_lists_usable() {
 # block_stopped: 0 when SYG_CONTEXT_BLOCK_STOP is on and the session is stopped
 # for a fresh start — armed, the handoff written (done newer than armed), the
 # lists usable (the gate fails open otherwise) and no compact_boundary newer
-# than the done marker's epoch (the gate's release rule; the gate, not this
-# hook, removes the markers).
+# than the done marker's epoch (the gate's release rule; on a release the gate,
+# not this hook, removes the markers).
 block_stopped() {
     local epoch=""
     [ -n "$BLOCK_THRESHOLD" ] || return 1
@@ -228,6 +230,13 @@ Machine config: $live"
     jq -nc --arg ctx "$instruction" \
         '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $ctx}}'
 }
+# Settle the last handoff write first: one that was refused or failed is no
+# handoff, and the session is armed again for everything below. The state dir
+# was checked above; a symlinked marker is not trusted.
+if [ -n "$BLOCK_THRESHOLD" ] && [ -f "$BLOCK_ARMED" ] && [ -f "$BLOCK_DONE" ] && [ ! -L "$BLOCK_DONE" ] \
+    && [ "$BLOCK_DONE" -nt "$BLOCK_ARMED" ]; then
+    block_settle_done "$BLOCK_DONE" "$TRANSCRIPT" || true
+fi
 # A stopped session hears about it on every prompt, ahead of the soft cooldown
 # (which would otherwise swallow the instruction).
 if block_stopped; then

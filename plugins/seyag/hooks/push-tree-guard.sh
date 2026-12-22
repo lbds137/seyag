@@ -25,6 +25,11 @@
 #     command is recorded as acknowledged, but the record stays where it was,
 #     because the command does not run. The first hit exits 2 once; re-running
 #     the same command passes.
+#   - A push whose toplevel differs from the payload cwd's toplevel is named by
+#     the command itself (`cd`, `pushd`, `git -C`, relative or absolute) and is
+#     skipped: not a hit, and nothing is acknowledged, so a later bare push from
+#     a drifted shell still blocks. A payload cwd outside any repository counts
+#     as different.
 #   - A command whose shell may be in more than one directory (a conditional cd)
 #     judges each occurrence per directory. Occurrences that disagree make a
 #     commit unknown and drop a push.
@@ -32,6 +37,10 @@
 #     is not judged.
 #
 # KNOWN BOUNDS:
+#   - A push in the payload cwd's own tree is judged even when the command says
+#     `cd <that tree> &&` or `git -C <that tree>`: the harness removes a leading
+#     `cd` to the directory the shell is already in, so the hook usually cannot
+#     see one and does not track it. Re-running the command passes.
 #   - The commit is recorded at PreToolUse, so a commit that then fails or has
 #     nothing to commit still moves the record.
 #   - The acknowledgement is per (commit tree, push tree) pair, not per command:

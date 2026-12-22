@@ -56,6 +56,9 @@ JOB_WRAPPERS.update(w for w in re.split(r"[:,\s]+",
 # File-form shell interpreters: `bash tests/run …` runs the runner file. `-c`
 # strings are the walker's job and are not stripped.
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "source", "."}
+# bash's long options holding an `n` or `o`, in the one-dash spelling it also accepts.
+ONE_DASH_LONG = {"-dump-strings", "-dump-po-strings", "-init-file", "-login", "-noediting",
+                 "-noprofile", "-norc", "-posix", "-pretty-print", "-verbose", "-version"}
 # Informational commands: they report on the runner, they do not run it.
 # (`command`/`builtin` are pass-through prefixes, stripped in judge.)
 INFO_CMDS = {"type", "which"}
@@ -203,6 +206,31 @@ def full_run(words):
     return True, ""
 
 
+def shell_script_at(a):
+    """(index, noexec) for a file-form shell command `a` (a[0] is the shell):
+    the index of the script word (len(a) when there is none) and whether an
+    option word before it sets noexec, so the shell only reads the script.
+    `-o`/`-O`, alone or in a cluster (`-euo pipefail`), and `--rcfile` consume a
+    value, `--` ends the options and the scan stops at `-c`. bash also takes its
+    long options with one dash (`-login`), which are no clusters, and a `+` word
+    can unset noexec again, so it never counts then. `source` and `.` take no
+    such option."""
+    i, noexec = 1, False
+    while i < len(a) and a[i].startswith("-") and a[i] not in ("--", "-c"):
+        w = a[i]
+        cluster = not w.startswith("--") and w not in ONE_DASH_LONG
+        if cluster and ("n" in w or "o" in w and a[i + 1:i + 2] == ["noexec"]):
+            noexec = True
+        takes_value = (cluster and ("o" in w or "O" in w)
+                       or w.lstrip("-") in ("rcfile", "init-file"))
+        i += 2 if takes_value else 1
+    if i < len(a) and a[i].startswith("+"):
+        noexec = False
+    if i < len(a) and a[i] == "--":
+        i += 1
+    return i, noexec and a[0].rsplit("/", 1)[-1] not in ("source", ".")
+
+
 def judge(argv, state, ctx):
     if not argv:
         return
@@ -274,6 +302,9 @@ def judge(argv, state, ctx):
         pd = pinfo.get("chdir_dir")
         if pd:
             pcwd = posixpath.join(cwd or "/", pd)
+        # A payload that is a noexec shell runs nothing, as on the direct path.
+        if pargv and pargv[0].rsplit("/", 1)[-1] in SHELLS and shell_script_at(pargv)[1]:
+            return
         for j, w in enumerate(pargv):
             if runner_word(w):
                 root = runner_root(w, pcwd)
@@ -311,16 +342,13 @@ def judge(argv, state, ctx):
                     break
         return
 
-    # A file-form shell prefix: `bash -eu tests/run` runs the runner file;
-    # option words are skipped, `-o`/`--rcfile` consume a value, `--` ends
-    # them, and the loop stops at `-c`: `bash -c '…'` strings are the
+    # A file-form shell prefix: `bash -eu tests/run` runs the runner file, and
+    # `bash -n tests/run` only checks its syntax. `bash -c '…'` strings are the
     # walker's child shells (its walk judges them there), not this branch.
     if name in SHELLS:
-        i = 1
-        while i < len(a) and a[i].startswith("-") and a[i] not in ("--", "-c"):
-            i += 2 if a[i] in ("-o", "--rcfile", "--init-file") else 1
-        if i < len(a) and a[i] == "--":
-            i += 1
+        i, noexec = shell_script_at(a)
+        if noexec:
+            return
         if i < len(a) and runner_word(a[i]):
             a = a[i:]
 

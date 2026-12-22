@@ -53,8 +53,10 @@
 # value-taking non-selectors (`-j 4`, `--durations-out FILE`) are consumed and leave
 # the run full; an informational mention (`type`/`which`, or
 # `command`/`builtin` reporting with `-v`/`-V` — otherwise they run what
-# follows and are judged); any command in a repo without the adoption marker;
-# the cloud entry point itself.
+# follows and are judged); a syntax check, which runs nothing (a file-form
+# shell with noexec set before the script: `bash -n tests/run`, `-xn`,
+# `-o noexec`, also as a job-runner payload); any command in a repo without
+# the adoption marker; the cloud entry point itself.
 #
 # RUNNERS: `tests/run` and `tests/run-probes.sh` by default; SYG_LOCAL_SUITE_RUNNERS
 # names extra runner paths (repo-root-relative or absolute, colon-, comma- or
