@@ -2,7 +2,7 @@
 id: TASK-488
 title: >-
   a re-check time is written down with no wake armed
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-20T11:43:53Z'
 labels:
@@ -20,3 +20,9 @@ Weekly mining row w1213-07, relayed by the Deck mining sweep on 2026-12-20. Coun
 
 Reply to Deck with "w1213-07 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <question + recommendation>".
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Ruled out 2026-12-22. The newest mining sweep has eight rows where a wake was armed or re-armed properly and one miss: a session said it had scheduled a wake and had made no schedule call, which cost 18 minutes. An advisory note on any mention of a later time would mostly fire on turns that need none. Reopen if a later sweep shows two or more misses; the check to build then is "said scheduled, no schedule call in the turn".
+<!-- SECTION:FINAL_SUMMARY:END -->
