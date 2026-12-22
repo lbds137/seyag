@@ -241,11 +241,11 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | --- | --- | --- | --- | --- |
 | `ANTHROPIC_ADMIN_API_KEY` | unset | Organization Admin API key enabling provider balance queries in api-credit and statusline (cost_report for closed days, the hourly usage report for today; takes precedence over SYG_CREDIT_ADMIN_KEY_CMD). | `bin/api-credit`, `bin/statusline`, `lib/config_env.py`, `lib/credit_provider.py` | env only |
 | `SYG_CREDIT_ADMIN_KEY_CMD` | unset | Command run on a cache miss (when ANTHROPIC_ADMIN_API_KEY is unset, empty or contains a newline) to print the organization Admin API key on stdout. | `bin/api-credit`, `bin/statusline`, `lib/credit_provider.py` | user only |
-| `SYG_CREDIT_ANCHOR` | `<SYG_CREDIT_LEDGER>.anchor.json` | Path to the JSON file storing api-credit calibrate balance anchors. | `bin/api-credit`, `bin/statusline` | user only |
-| `SYG_CREDIT_GRANTS` | unset | Path to the JSON file listing prepaid credit grants, expiries, timezones, and kinds for api-credit and statusline. | `bin/api-credit`, `bin/statusline` | user only |
+| `SYG_CREDIT_ANCHOR` | `<SYG_CREDIT_LEDGER>.anchor.json` | Path to the JSON file storing api-credit calibrate balance anchors. | `bin/api-credit`, `bin/statusline`, `lib/credit_balance.py` | user only |
+| `SYG_CREDIT_GRANTS` | unset | Path to the JSON file listing prepaid credit grants, expiries, timezones, and kinds for api-credit and statusline. | `bin/api-credit`, `bin/statusline`, `lib/credit_balance.py` | user only |
 | `SYG_CREDIT_LEDGER` | unset | Path to the JSONL spend ledger file opting in api-credit-ledger, api-credit, and statusline credit display. | `bin/api-credit`, `bin/statusline`, `hooks/api-credit-ledger.sh` | user only |
 | `SYG_CREDIT_ROUTE` | `anthropic-api` | Route label written into each ledger entry by api-credit hook. | `bin/api-credit`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
-| `SYG_CREDIT_SETTLE_DAYS` | `2` | Number of recent closed UTC days (non-negative integer; 0 disables) taking max(provider, ledger) spend in api-credit. | `bin/api-credit`, `bin/statusline`, `lib/credit_provider.py` | user + project |
+| `SYG_CREDIT_SETTLE_DAYS` | `2` | Number of recent closed UTC days (non-negative integer; 0 disables) taking max(provider, ledger) spend in api-credit. | `bin/api-credit`, `bin/statusline`, `lib/credit_balance.py`, `lib/credit_provider.py` | user + project |
 | `SYG_CREDIT_WHEN` | unset | Env match rule (NAME=value) deciding when a session is on the metered API-key route instead of ANTHROPIC_API_KEY. | `bin/api-credit`, `bin/claude-usage`, `bin/statusline`, `hooks/api-credit-ledger.sh`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
 
 ## pr
