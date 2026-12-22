@@ -6,11 +6,12 @@ Usage:
   api-credit hook                read a Stop/SessionEnd hook JSON on stdin and
                                  recompute that session's ledger entries from its
                                  transcripts; prints nothing, never fails the hook
-  api-credit book --session book:NAME
+  api-credit book --session book:NAME [--kind KIND]
                                  add one API response read from stdin (see
                                  Booking) to the ledger entry of session
                                  book:NAME for the response's UTC day, for spend
-                                 on the same credit that no transcript records
+                                 on the same credit that no transcript records;
+                                 --kind: only grants of that kind pay for it
   api-credit statusline [--json] read-only: one line (or, with --json, the balance
                                  object) for a statusline; nothing when
                                  SYG_CREDIT_LEDGER is unset
@@ -102,12 +103,20 @@ with offset or Z. A date-only expiry therefore lapses at the START of that day
 balance reports remaining_by_kind and, when a kind other than "unspecified"
 has a remainder that rounds to a cent or more, a "by kind:" line (kinds that
 round to $0.00 are left out of it); grants without one count as "unspecified".
+A request booked with --kind is paid only by grants of that kind, soonest expiry
+first, and is drawn before the rest of its spend event. What they cannot cover
+is overage_usd and uncovered_by_kind ({kind: USD}, present only when some is
+uncovered; text line "not covered by kind:"); it never draws another kind.
+Unlabelled money (unlabelled grants, and an anchor's cash pool) is of kind
+"unspecified" and never pays for a kinded booking: label the grants, or state the
+kinds with calibrate --kind.
 
 Ledger: one JSON object per line, one per (session_id, day) where day is the UTC
 date of each request's timestamp, so a session's spend is split by UTC day.
 Fields: session_id, day, route, source ("transcript", or "book" for a booked
 entry, which has no transcript_path or sources_sig but book_requests: [ts,
-cost_usd or null] per booked request, so calibrate can split it), first_ts and last_ts (of
+cost_usd or null, then the kind when booked with --kind] per booked request, so
+calibrate and the kind drawdown can split it), first_ts and last_ts (of
 that day's requests), cost_usd, requests, request_ids (sorted), models
 ({model: {requests, input_tokens, output_tokens, cache_read_input_tokens,
 cache_write_5m_tokens, cache_write_1h_tokens, web_search_requests,
@@ -148,15 +157,19 @@ request_id already in any entry is not counted again (with no request_id, the
 message id is the dedupe key; a request_id or id that is present must be a
 non-empty string); a request with no
 tokens is not booked; the route gate (SYG_CREDIT_WHEN, the metered test) does
-not apply, since the caller says the spend is on the credit. Prints
-{session_id, day, booked, cost_usd[, reason]}: reason is "no tokens",
+not apply, since the caller says the spend is on the credit. --kind KIND
+(surrounding whitespace stripped; empty is bad input) names the grant kind that
+pays for this request (see Grants file). The provider's day totals and usage
+figure carry no kind, so on those paths the split comes from that day's ledger
+requests, scaled down to the figure when they exceed it. Prints
+{session_id, day, booked, cost_usd[, kind][, reason]}: reason is "no tokens",
 "request_id already in the ledger" or "unpriced model" (booked, cost null). Exit 2 on bad
 input or an unset SYG_CREDIT_LEDGER, 1 when pricing fails; neither writes.
 
 Pricing (cost is an estimate at the table's rates): `price-table --json` (same
 bin dir) supplies USD per million tokens per model (exact id, else the id with a
-trailing [...] suffix stripped, else with a trailing -YYYYMMDD date stripped,
-after the bracket strip too). Cost = input*input + output*output +
+trailing [...] suffix stripped, else, for claude-* and anthropic/claude-* ids
+only, as price-table's covered() normalizes them). Cost = input*input + output*output +
 cache_read*cacheRead + 5m writes*cacheWrite + 1h writes*(2*input). The 1h write
 rate (2x input) is an assumption from the provider's published multipliers, not
 a table field. A model's second rate card (price-table `long`: an `above`
@@ -233,9 +246,11 @@ non-JSON, no data array, an unparsable USD amount, a bucket with USD amounts
 but no parsable starting_at, a repeated next_page, a non-finite sum, a failed
 key command) or a fetch already in progress elsewhere serves the newest good
 sum cached for the same UTC day (same window end, cached start <= the window's,
-whatever its age): the figures, source, estimate and text are computed as for a
+whatever its age): the figures, source and estimate are computed as for a
 fresh sum, plus provider_stale true and provider_fetched_at (month_stale and
-month_fetched_at for --month), keys that are absent otherwise. With no such sum
+month_fetched_at for --month), keys that are absent otherwise. The status line
+text is that of a fresh sum; balance's second line adds "; provider cached HH:MM"
+(the fetch's local time) to the basis. With no such sum
 it gives the ledger estimate labeled source "ledger", estimate true,
 provider_as_of and ledger_bridge_days null, and provider_window_start set to the
 window's start day. It never fails the command. The fetch-attempt keys (source,
@@ -374,10 +389,10 @@ try:
 except Exception:
     pass
 
-from credit_common import (EPS, is_num, iso, load_prices, money, parse_ts,  # noqa: E402
-                           price_source_paths, rates_for, request_cost)
-from credit_provider import (_today_usage, admin_key_source, day_start,  # noqa: E402
-                             provider_spend, settled_days, stale_keys)
+from credit_common import (EPS, cap_kinds, is_num, iso, kind_spend, load_prices,  # noqa: E402
+                           money, parse_ts, price_source_paths, rates_for, request_cost)
+from credit_provider import (admin_key_source, day_start, provider_spend,  # noqa: E402
+                             settled_days, stale_keys, today_usage)
 
 DEFAULT_ROUTE = "anthropic-api"
 MODEL_FIELDS = ("requests", "input_tokens", "output_tokens", "cache_read_input_tokens",
@@ -713,11 +728,15 @@ class BookError(Exception):
     pass
 
 
-def book(ledger, sid, doc, now):
+def book(ledger, sid, doc, now, kind=None):
     """Add one API response to sid's entry for its UTC day; returns the result
     object `book` prints. Raises BookError on bad input (nothing written)."""
     if not sid.startswith(BOOK_PREFIX) or len(sid) == len(BOOK_PREFIX):
         raise BookError("--session must start with %r and name the caller" % BOOK_PREFIX)
+    if kind is not None:
+        kind = kind.strip()
+        if not kind:
+            raise BookError("--kind must name a credit kind")
     if not isinstance(doc, dict) or not isinstance(doc.get("usage"), dict):
         raise BookError("stdin must be a JSON object with a usage object")
     model = doc.get("model")
@@ -739,6 +758,8 @@ def book(ledger, sid, doc, now):
         raise BookError("ts is not an ISO-8601 time: %r" % (ts,))
     day = r["ts"].strftime("%Y-%m-%d")
     result = {"session_id": sid, "day": day, "booked": False, "cost_usd": None}
+    if kind:
+        result["kind"] = kind
     if not any(r[k] for k in TOKEN_FIELDS):
         result["reason"] = "no tokens"
         return result
@@ -776,7 +797,8 @@ def book(ledger, sid, doc, now):
         e["requests"] += 1
         # per request, so calibrate can split the entry at an instant (no transcript to re-read)
         e["book_requests"] = sorted((e.get("book_requests") or []) + [
-            [iso(r["ts"]), None if cost is None else round(cost, 10)]], key=lambda x: x[0])
+            [iso(r["ts"]), None if cost is None else round(cost, 10)] + ([kind] if kind else [])],
+            key=lambda x: x[0])
         if r["request_id"] is not None:
             e["request_ids"] = sorted(set(e["request_ids"]) | {r["request_id"]})
         e["first_ts"] = min(e["first_ts"], iso(r["ts"]))
@@ -864,11 +886,13 @@ def balance(entries, grants_cfg, now):
     events = []
     for e in entries:
         try:
-            events.append((parse_ts(e["last_ts"]), e["cost_usd"]))
+            events.append((parse_ts(e["last_ts"]), e["cost_usd"],
+                           e["kinds"] if "kinds" in e else kind_spend([e])))
         except ValueError:
             continue
     events.sort(key=lambda ev: ev[0])
     overage = lapsed = 0.0
+    uncovered = {}
 
     def lapse_upto(t):
         nonlocal lapsed
@@ -879,19 +903,32 @@ def balance(entries, grants_cfg, now):
                 g["remaining"] = 0.0
                 g["lapsed"] = True
 
-    for t, amount in events:
-        lapse_upto(t)
-        left = amount
+    def draw(t, left, kind):
+        """Take left from the grants usable at t (of kind only, unless None); the rest."""
         for g in grants:
             if left <= 0:
                 break
             if g["lapsed"] or g["granted"] > t or g["remaining"] <= 0:
                 continue
+            if kind is not None and (g.get("kind") or "unspecified") != kind:
+                continue
             take = min(left, g["remaining"])
             g["remaining"] -= take
             left -= take
-        if left > EPS:
-            overage += left
+        return left
+
+    for t, amount, kinds in events:
+        lapse_upto(t)
+        rest = amount
+        for kind, want in sorted(cap_kinds(kinds, amount).items()):
+            rest -= want
+            short = draw(t, want, kind)
+            if short > EPS:
+                overage += short
+                uncovered[kind] = uncovered.get(kind, 0.0) + short
+        short = draw(t, rest, None)
+        if short > EPS:
+            overage += short
     lapse_upto(now)
     live = live_of(grants, now)
     remaining = sum(g["remaining"] for g in live)
@@ -921,6 +958,8 @@ def balance(entries, grants_cfg, now):
         "next_expiry": iso(nxt) if nxt else None,
         "days_left": max(0, int((nxt - now) // timedelta(days=1))) if nxt else None,
     })
+    if uncovered:
+        result["uncovered_by_kind"] = {k: round(v, 6) for k, v in uncovered.items()}
     return result
 
 
@@ -976,7 +1015,7 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
         got = None
     if got is None:
         return b   # no cost figure: the usage report is not fetched either
-    today_fig, today_unpriced = _today_usage(src, now)
+    today_fig, today_unpriced = today_usage(src, now)
     if today_fig is not None:
         # today's figure takes the ruling's source: the usage report's. It replaces
         # today's ledger figure in the replay below; the today fields name it.
@@ -986,9 +1025,12 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
     as_of, s_key = got["as_of"], s_day.strftime("%Y-%m-%d")
     events = [e for e in entries if s_key <= e["day"] < start_day] if clamped else []
     day_rows, unsettled, _, unrecorded = settled_days(got, entries, start, end)
-    for d, _, amount in day_rows:
+    # The provider's totals and usage figure carry no credit kind: the booked requests give the split.
+    booked = [e for e in entries if e.get("book_requests")]   # few: scanned once per day row
+    for d, dk, amount in day_rows:
         when = min(d + timedelta(days=1) - timedelta(seconds=1), now)
-        events.append({"last_ts": iso(when), "cost_usd": amount})
+        kinds = cap_kinds(kind_spend([e for e in booked if e["day"] == dk]), amount)
+        events.append({"last_ts": iso(when), "cost_usd": amount, "kinds": kinds})
     bridged = [e for e in entries if e["day"] > as_of]
     if today_fig is not None:
         # today's ledger entries are not replayed: one event dated at now carries
@@ -996,7 +1038,8 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
         # day: ledger_bridge_days counts the ledger days before it joins.
         bridged = [e for e in bridged if e["day"] != today_key]
         bridge_days = len({e["day"] for e in bridged})
-        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig)}]
+        kinds = cap_kinds(kind_spend([e for e in booked if e["day"] == today_key]), float(today_fig))
+        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig), "kinds": kinds}]
     else:
         bridge_days = len({e["day"] for e in bridged})
     subday = any(
@@ -1004,6 +1047,7 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
         for g in grants_cfg[1] for t in (g["granted"], g["expires"])
     )
     fresh_cfg = (grants_cfg[0], [dict(g, remaining=g["amount"], lapsed=False, lapsed_usd=0.0) for g in grants_cfg[1]])
+    b.pop("uncovered_by_kind", None)   # the ledger replay's: this replay sets its own
     b.update(balance(events + bridged, fresh_cfg, now))
     # fresh_cfg[1][i] copies grants_cfg[1][i]: pairing by position reads each copy's
     # replayed lapse without stamping an "idx" into the caller's grant dicts.
@@ -1173,7 +1217,8 @@ def anchor_pools(entries, grants, currency, anc):
     t, day = anc["at"], anc["at"].strftime("%Y-%m-%d")
     pre = [dict(g) for g in grants if g["granted"] <= t]
     if pre:
-        replay = [e for e in entries if e["day"] < day] + [{"last_ts": iso(t), "cost_usd": anc["pre"]}]
+        kinds = cap_kinds(kind_spend([e for e in entries if e["day"] == day], before=t), anc["pre"])
+        replay = [e for e in entries if e["day"] < day] + [{"last_ts": iso(t), "cost_usd": anc["pre"], "kinds": kinds}]
         balance(replay, (currency, pre), t)   # sets each copy's remaining and lapsed
     kinds = anc.get("kinds") or {}
     pools = []
@@ -1211,7 +1256,9 @@ def anchor_day_event(day_entries, anc):
         except ValueError:
             continue   # no instant to date it at (balance() and pre_anchor_spend skip it too)
         total += e["cost_usd"]
-    return {"last_ts": iso(when), "cost_usd": max(0.0, total - anc["pre"])}
+    cost = max(0.0, total - anc["pre"])
+    return {"last_ts": iso(when), "cost_usd": cost,
+            "kinds": cap_kinds(kind_spend(day_entries, since=anc["at"]), cost)}
 
 
 def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
@@ -1263,7 +1310,7 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
         got = None
     if got is None:
         return b   # no cost figure: the usage report is not fetched either
-    today_fig, today_unpriced = _today_usage(src, now)
+    today_fig, today_unpriced = today_usage(src, now)
     if today_fig is not None:
         # today's figure takes the ruling's source: the usage report's. It replaces
         # today's ledger figure in the replay below; the today fields name it.
@@ -1279,13 +1326,16 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
         events.append(anchor_day_event(day_entries, anc))
     day_rows, unsettled, _, unrecorded = settled_days(got, entries, start, end)
     anchor_pre_on_provider = False
+    booked = [e for e in entries if e.get("book_requests")]   # the kind split, as in with_provider
     for d, dk, amount in day_rows:
         when = min(d + timedelta(days=1) - timedelta(seconds=1), now)
+        since = None
         if dk == day:
             if pre_anchor_material(anc["pre"]):
                 anchor_pre_on_provider = True
-            amount, when = max(0.0, amount - anc["pre"]), max(t, when)
-        events.append({"last_ts": iso(when), "cost_usd": amount})
+            amount, when, since = max(0.0, amount - anc["pre"]), max(t, when), t
+        kinds = cap_kinds(kind_spend([e for e in booked if e["day"] == dk], since=since), amount)
+        events.append({"last_ts": iso(when), "cost_usd": amount, "kinds": kinds})
     bridged = [e for e in entries if e["day"] > as_of and e["day"] > day]
     if today_fig is not None and day < today_key:
         # the anchor sits on an earlier day: today's ledger entries would be
@@ -1293,7 +1343,8 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
         # is not a ledger day: used counts the ledger days before it joins.
         bridged = [e for e in bridged if e["day"] != today_key]
         used = {e["day"] for e in bridged}
-        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig)}]
+        kinds = cap_kinds(kind_spend([e for e in booked if e["day"] == today_key]), float(today_fig))
+        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig), "kinds": kinds}]
     else:
         used = {e["day"] for e in bridged}
     if day > as_of:
@@ -1305,6 +1356,7 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
         x is not None and x != t and start < x and x.strftime("%Y-%m-%d") <= as_of and x != day_start(x)
         for g in prov_cfg[1] for x in (g["granted"], g["expires"])
     )
+    b.pop("uncovered_by_kind", None)
     b.update(balance(events + bridged, prov_cfg, now))
     b.update({"source": "provider",
               "estimate": clamped or subday or unsettled > 0 or unrecorded > 0 or anchor_pre_on_provider,
@@ -1555,9 +1607,14 @@ def _fast_parse_args(args_list):
     if cmd == "hook":
         return ("hook", {}) if not rest else None
     if cmd == "book":
-        if len(rest) == 2 and rest[0] == "--session" and not rest[1].startswith("-"):
-            return ("book", {"session": rest[1]})
-        return None
+        opts = {"session": None, "kind": None}
+        for flag, val in zip(rest[::2], rest[1::2]):
+            if flag not in ("--session", "--kind") or val.startswith("-") or opts[flag[2:]] is not None:
+                return None
+            opts[flag[2:]] = val
+        if len(rest) % 2 or opts["session"] is None:
+            return None
+        return ("book", opts)
     if cmd in ("statusline", "daily"):
         if not rest:
             return (cmd, {"json": False})
@@ -1614,6 +1671,7 @@ def _parse_args_argparse(argv):
     sub.add_parser("hook")
     kp = sub.add_parser("book")
     kp.add_argument("--session", required=True)
+    kp.add_argument("--kind")
     sp = sub.add_parser("statusline")
     sp.add_argument("--json", action="store_true")
     bp = sub.add_parser("balance")
@@ -1644,7 +1702,7 @@ def main(argv=None):
     if cmd == "book":
         ledger = need_ledger()
         try:
-            res = book(ledger, opts["session"], read_payload(), utcnow())
+            res = book(ledger, opts["session"], read_payload(), utcnow(), opts["kind"])
         except BookError as exc:
             print("api-credit: book: %s" % exc, file=sys.stderr)
             return 2
@@ -1697,12 +1755,23 @@ def main(argv=None):
                 basis = "estimate"
             if "anchor_at" in b:
                 basis += "; anchored $%s at %s" % (money(b["anchor_usd"]), b["anchor_at"])
+            stamp = (b.get("provider_fetched_at") if b.get("provider_stale")
+                     else b.get("month_fetched_at") if b.get("month_stale") else None)
+            if stamp:
+                try:
+                    basis += "; provider cached %s" % parse_ts(stamp).astimezone().strftime("%H:%M")
+                except (AttributeError, TypeError, ValueError, OverflowError):
+                    pass
             print("spent $%s, lapsed $%s, overage $%s (%s)"
                   % (money(b["spent_usd"]), money(b["lapsed_usd"]), money(b["overage_usd"]), basis))
             shown_kinds = [(k, money(v)) for k, v in (b.get("remaining_by_kind") or {}).items()
                            if money(v) != "0.00"]
             if any(k != "unspecified" for k, _ in shown_kinds):
                 print("by kind: %s" % ", ".join("%s $%s" % (k, m) for k, m in shown_kinds))
+            uncovered = [(k, money(v)) for k, v in sorted((b.get("uncovered_by_kind") or {}).items())
+                         if money(v) != "0.00"]
+            if uncovered:
+                print("not covered by kind: %s" % ", ".join("%s $%s" % (k, m) for k, m in uncovered))
         return 0
     if cmd == "calibrate":
         try:
