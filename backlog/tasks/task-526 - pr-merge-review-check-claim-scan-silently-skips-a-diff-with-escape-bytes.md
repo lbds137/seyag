@@ -2,7 +2,7 @@
 id: TASK-526
 title: >-
   pr-merge-review-check: the added-comment claim scan silently skips a diff that carries escape bytes
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-21T23:21:00Z'
 labels:
@@ -27,7 +27,13 @@ Related, same area, optional: with the flag, `gh` no longer neutralizes other co
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A diff with ESC bytes is scanned for added-comment claims, and nothing raw reaches the banner (probe row with a stubbed `gh`)
-- [ ] #2 A failing `gh pr diff` still never blocks a merge
-- [ ] #3 Decision recorded on marking the other control bytes in the workflow's diff file (do it, or rule it out with the reason)
+- [x] #1 A diff with ESC bytes is scanned for added-comment claims, and nothing raw reaches the banner (probe row with a stubbed `gh`)
+- [x] #2 A failing `gh pr diff` still never blocks a merge
+- [x] #3 Decision recorded on marking the other control bytes in the workflow's diff file (do it, or rule it out with the reason)
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in 0.3.365 (#831): `lib/pr_claim_diff.py` asks `gh` for the diff with `--allow-escape-sequences` (retried without it on an older `gh`) and shows control and bidi characters as visible markers before the scan. A failed fetch still never blocks a merge. AC #3, ruled out: the workflow's diff file is read by a model, not printed on a terminal, so marking the other control bytes there would only alter the text under review.
+<!-- SECTION:FINAL_SUMMARY:END -->

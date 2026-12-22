@@ -2,6 +2,26 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.365 - 2026-12-21
+
+### Features
+- **price-table:** `PRICE_TABLE_AUDIT_SKIP` leaves project folders (`dir:GLOB`) and model ids (`id:GLOB`) out of `--audit`, whose last line says what was left out (TASK-446, #830)
+
+### Bug Fixes
+- **relay-ruling:** a quote from an owner message sent while a turn was running is found when the harness stored that message as a list of content blocks; only the string form was read, so such a quote exited 3. The list form is stamped with its delivery time, since its queue record carries no text (TASK-525, TASK-506, #831)
+- **pr-merge-review-check:** the added-comment claim scan reads a PR diff that carries terminal escape bytes, which `gh` refuses by default, so the scan used to find nothing and say nothing. Control and bidi characters in the diff print as `<ESC>` or `<U+XXXX>`; an older `gh` without the flag is retried without it, and a failed fetch still never blocks a merge (TASK-526, #831)
+- **usage-sweep:** one-hour cache writes weigh 2x when the log carries the split, and `claude-opus-5-6` and `claude-sonnet-5-6` cache reads weigh 0.05x (TASK-473, #828)
+- **scope-drift:** a second backticked path, a bare path followed by prose and a cite list in `## Files in scope` no longer read as drift (TASK-479, #829)
+- **claude-role:** `--stamp` reads numbered and `*` list items instead of skipping to a later bullet (TASK-485, #829)
+- **pr-open:** a missing parity-row citation is named before the push instead of first in CI (TASK-486, #829)
+- **price-table:** rows for `claude-opus-5-6` and `claude-sonnet-5-6`, and OpenRouter rows re-synced; the audit names an unusable installed overrides object and unusable kept rows (TASK-446, #830)
+
+### Improvements
+- **price-table:** `--audit` reads transcripts in blocks on up to three processes, with an in-process fallback when the pool fails: 5m10s before, 49s after on one large corpus (TASK-446, #830)
+
+### Chores
+- **clock-stamp-bash-guard:** the header records why a stamp inside a backtick span stays unjudged (in the shell it is a command's argument, in literal text a quoted example) while `$(...)` is judged, with a probe row for each; no behaviour change (TASK-527, #831)
+
 ## 0.3.364 - 2026-12-21
 
 ### Features
