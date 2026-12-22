@@ -619,4 +619,113 @@ if [ "$nvrc" = 0 ] && grep -qF 'installed only: anthropic/claude-nova-9.9-202601
     ok "--audit: installed-only claude id matched through the dotted and dated rules"
 else bad "--audit: installed-only claude id matched through the dotted and dated rules (rc $nvrc): $nvo"; fi
 
+# Scan fallbacks and the scan block: the script is loaded as a module (no new env seam)
+# and the pool, the block size and the scan's own functions are patched in place.
+pyo=$(python3 -I -B - "$PT" "$T" 2>"$T/py.err" <<'PY'
+import concurrent.futures, datetime, importlib.machinery, importlib.util, os, pathlib, sys
+from concurrent.futures.process import BrokenProcessPool
+
+PT, T = sys.argv[1], sys.argv[2]
+loader = importlib.machinery.SourceFileLoader("price_table_probe", PT)
+spec = importlib.util.spec_from_loader("price_table_probe", loader)
+pt = importlib.util.module_from_spec(spec)
+loader.exec_module(pt)
+
+since = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=30)
+files = pt.project_files(pathlib.Path(T), [])[0]
+rows = []
+
+
+def scan_with(min_bytes):
+    os.environ["PRICE_TABLE_POOL_MIN_BYTES"] = str(min_bytes)
+    return pt.scan_all(files, since)
+
+
+class NoPool:
+    calls = 0
+
+    def __init__(self, *args, **kwargs):
+        NoPool.calls += 1
+        raise OSError("no pool here")
+
+
+class BrokenPool:
+    calls = 0
+
+    def __init__(self, *args, **kwargs):
+        BrokenPool.calls += 1
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def map(self, *args, **kwargs):
+        raise BrokenProcessPool("a worker died")
+
+
+inline = scan_with(10 ** 12)
+
+
+def pool_case(cls):
+    real = concurrent.futures.ProcessPoolExecutor
+    concurrent.futures.ProcessPoolExecutor = cls
+    try:
+        got = scan_with(0)
+    finally:
+        concurrent.futures.ProcessPoolExecutor = real
+    if cls.calls == 0:
+        raise AssertionError("the pool was never attempted")
+    if got != inline:
+        raise AssertionError(f"pool result {got} differs from inline {inline}")
+
+
+def block_case():
+    trap = os.path.join(T, "traps", "p", "main.jsonl")
+    normal = pt.scan_file(trap, since)
+    saved = pt.SCAN_BLOCK
+    pt.SCAN_BLOCK = 7
+    try:
+        small = pt.scan_file(trap, since)
+    finally:
+        pt.SCAN_BLOCK = saved
+    if not normal or small != normal:
+        raise AssertionError(f"normal block {normal} differs from 7-byte block {small}")
+
+
+def row(name, fn):
+    try:
+        fn()
+        rows.append(("OK", name, ""))
+    except Exception as exc:
+        rows.append(("BAD", name, f"{type(exc).__name__}: {exc}".replace("\t", " ").replace("\n", " ")))
+
+
+row("--audit scan: a pool that cannot be made gives the inline result", lambda: pool_case(NoPool))
+row("--audit scan: a broken pool gives the inline result", lambda: pool_case(BrokenPool))
+row("--audit scan: a small scan block gives the same ids as the normal block", block_case)
+for verdict, name, detail in rows:
+    print(f"{verdict}\t{name}\t{detail}")
+PY
+); pyrc=$?
+while IFS=$'\t' read -r verdict name detail; do
+    if [ "$verdict" = OK ]; then ok "$name"; else bad "$name: $detail"; fi
+done <<<"$pyo"
+[ "$pyrc" = 0 ] || bad "scan fallback rows: the python harness exited $pyrc: $(cat "$T/py.err")"
+
+# --audit: an id: skip on an id only the managed file prices leaves it out of the installed-only list and names it last.
+nvs=$(PRICE_TABLE_AUDIT_SKIP="id:anthropic/claude-nova-*" PRICE_TABLE_MANAGED_FILE="$T/nova.json" CLAUDE_PROJECTS_DIR="$nv" "$PT" --audit 2>"$T/nvs.err"); nvsrc=$?
+if [ "$nvsrc" = 0 ] && ! grep -qF 'installed only:' <<<"$nvs" && [ ! -s "$T/nvs.err" ] \
+   && [ "$(tail -n 1 <<<"$nvs")" = 'audit: PRICE_TABLE_AUDIT_SKIP left out 0 project dir(s) and 1 model id(s): anthropic/claude-nova-9.9-20260101' ]; then
+    ok "--audit: an id: skip on an installed-only id leaves it out of the installed-only list and names it last"
+else bad "--audit: an id: skip on an installed-only id leaves it out of the installed-only list and names it last (rc $nvsrc): $nvs / $(cat "$T/nvs.err")"; fi
+
+# --audit: a managed file whose top level is not an object is noted without the "fix it first" half.
+printf '%s' '[1,2]' > "$T/list.json"
+PRICE_TABLE_MANAGED_FILE="$T/list.json" CLAUDE_PROJECTS_DIR="$T/traps" "$PT" --audit >/dev/null 2>"$T/lso.err"
+if grep -qxF "price-table: managed file $T/list.json is not a JSON object (top level list) (audit goes on without it)" "$T/lso.err" && ! grep -qF 'fix it first' "$T/lso.err"; then
+    ok "--audit: an unusable managed file is noted with its reason, without the fix-it half"
+else bad "--audit: an unusable managed file is noted with its reason, without the fix-it half: $(cat "$T/lso.err")"; fi
+
 if [ "$fail" = 0 ]; then echo "price-table.probe: PASS"; else echo "price-table.probe: FAIL"; exit 1; fi

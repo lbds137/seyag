@@ -296,6 +296,16 @@ def managed_path():
     return Path(os.environ.get("PRICE_TABLE_MANAGED_FILE") or MANAGED_FILE)
 
 
+class ManagedFileError(SystemExit):
+    """A managed file that cannot be used. The exit code is the full one-line message
+    (reason, then hint); reason is the bare part, for a caller that goes on without
+    the file."""
+
+    def __init__(self, reason, hint=""):
+        self.reason = reason
+        super().__init__(f"{reason}; {hint}" if hint else reason)
+
+
 def load_managed(path):
     """Existing managed settings as a dict. Absent file = {} quietly; unreadable
     or unparseable/non-dict = a loud one-line exit (never a silent {})."""
@@ -305,23 +315,25 @@ def load_managed(path):
     except FileNotFoundError:
         return {}
     except OSError as e:
-        sys.exit(f"price-table: cannot read managed file {path}: {e.strerror or e}")
+        raise ManagedFileError(f"price-table: cannot read managed file {path}: {e.strerror or e}")
     except ValueError:
-        sys.exit(f"price-table: managed file {path} is not valid JSON; fix or remove it first")
+        raise ManagedFileError(f"price-table: managed file {path} is not valid JSON", "fix or remove it first")
     if not isinstance(data, dict):
-        sys.exit(f"price-table: managed file {path} is not a JSON object (top level {type(data).__name__}); fix it first")
+        raise ManagedFileError(
+            f"price-table: managed file {path} is not a JSON object (top level {type(data).__name__})",
+            "fix it first")
     return data
 
 
-def installed_part(container, key, name):
+def installed_part(container, key, name=None):
     """container[key] as a dict: absent = {}; present but not a dict = {} with a
-    stderr line naming the key (name), so the rewrite replaces it."""
+    stderr line naming the key (name, else key), so the rewrite replaces it."""
     if key not in container:
         return {}
     val = container[key]
     if isinstance(val, dict):
         return val
-    print(f"price-table: installed {name} is not usable ({type(val).__name__}); replaced", file=sys.stderr)
+    print(f"price-table: installed {name or key} is not usable ({type(val).__name__}); replaced", file=sys.stderr)
     return {}
 
 
@@ -338,7 +350,7 @@ def merged_content(prune=False):
     keys inside the installed modelPricing stay; other top-level keys untouched."""
     merged = load_managed(managed_path())
     rows = copy.deepcopy(candidate())["modelPricing"]["overrides"]
-    installed_mp = installed_part(merged, "modelPricing", "modelPricing")
+    installed_mp = installed_part(merged, "modelPricing")
     installed = installed_part(installed_mp, "overrides", "modelPricing.overrides")
     extra = sorted(k for k in installed if k not in rows)
     names = ", ".join(extra)
@@ -512,15 +524,22 @@ def scan_file(path, since):
                     cands[raw] = model
             if not cands:
                 continue
+            tried = set()  # (model, line start) pairs already parsed in this block
             for m in MODEL_KEY.finditer(block):
                 model = cands.get(m.group(1))
                 if model is None or model in seen:
                     continue
                 start = block.rfind(b"\n", 0, m.start()) + 1
+                if (model, start) in tried:
+                    continue
+                tried.add((model, start))
                 end = block.find(b"\n", m.end())
                 if end < 0:
                     end = len(block)
-                if confirmed_line(block[start:end], model, since):
+                line = block[start:end]
+                if b'"assistant"' not in line:
+                    continue
+                if confirmed_line(line, model, since):
                     seen.add(model)
                     found.append(model)
     return found
@@ -551,24 +570,30 @@ def pool_min_bytes():
 
 def scan_all(files, since):
     """scan_file() for each file, in file order: inline when the files total under
-    pool_min_bytes(), else on a fork pool (map keeps the order, so the file named
-    for an id stays the first one). A file that vanishes counts as 0 bytes."""
+    pool_min_bytes() or there is one worker only, else on a fork pool (map keeps the
+    order, so the file named for an id stays the first one). A file that vanishes
+    counts as 0 bytes. A pool that cannot be made or breaks scans inline instead."""
     total = 0
     for f in files:
         try:
             total += os.stat(f).st_size
         except OSError:
             pass
-    if total < pool_min_bytes():
-        return [scan_file(f, since) for f in files]
-    import concurrent.futures
-    import multiprocessing
+    cpus = (getattr(os, "process_cpu_count", None) or os.cpu_count)() or 1
+    workers = min(len(files), cpus, 3)
+    if total >= pool_min_bytes() and workers > 1:
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor
+        from concurrent.futures.process import BrokenProcessPool
 
-    table()  # cache the table before forking, so an invalid-tag line prints once
-    workers = min(3, os.cpu_count() or 1)
-    ctx = multiprocessing.get_context("fork")
-    with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
-        return list(pool.map(scan_file, files, itertools.repeat(since), chunksize=8))
+        table()  # cache the table before forking, so an invalid-tag line prints once
+        ctx = multiprocessing.get_context("fork")
+        try:
+            with ProcessPoolExecutor(workers, mp_context=ctx) as pool:
+                return list(pool.map(scan_file, files, itertools.repeat(since), chunksize=8))
+        except (OSError, ValueError, BrokenProcessPool):
+            pass  # the pool could not be made or broke: scan in-process below
+    return [scan_file(f, since) for f in files]
 
 
 def audit_skip():
@@ -592,9 +617,9 @@ def installed_overrides():
     without it."""
     try:
         managed = load_managed(managed_path())
-    except SystemExit as e:
-        # Keep the reason, drop the "fix it first" half: here the run goes on.
-        print(f"{str(e.code).split('; fix')[0]} (audit goes on without it)", file=sys.stderr)
+    except ManagedFileError as e:
+        # The reason alone: here the run goes on without the file.
+        print(f"{e.reason} (audit goes on without it)", file=sys.stderr)
         return {}
     mp = managed.get("modelPricing")
     overrides = mp.get("overrides") if isinstance(mp, dict) else None
