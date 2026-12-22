@@ -45,9 +45,11 @@ def frontmatter_role_info(fm_lines):
 # on stderr.
 TAG_ADDED_FIND_RE = re.compile(r"\(added\s+\d[^)]*\)", re.IGNORECASE)
 TAG_DUE_FIND_RE = re.compile(r"\(due\s+\d[^)]*\)", re.IGNORECASE)
+# The trailing run of (added|due) tags on a bullet: what --lint, --need and the bullet comparison strip.
+TAG_RUN_RE = re.compile(r"(\s*\((?:added|due) \d{4}-\d{2}-\d{2}\))+\s*$")
 def tag_prose_tokens(text, word):
-    """(word ...) parentheticals the tag finders do not take as tags: read as text."""
-    strict = TAG_ADDED_FIND_RE if word == "added" else TAG_DUE_FIND_RE
+    """(word ...) parentheticals the tag finders do not take as tags: read as text. An unknown word raises KeyError."""
+    strict = {"added": TAG_ADDED_FIND_RE, "due": TAG_DUE_FIND_RE}[word]
     loose = re.finditer(r"\(" + word + r"\b[^)]*\)", text, re.IGNORECASE)
     return [m.group(0) for m in loose if not strict.fullmatch(m.group(0))]
 
@@ -59,7 +61,6 @@ def is_filler(line):
     if s.startswith("- "):
         s = s[2:].strip()
     s = re.sub(r"[_*()]", "", s).strip()
-    if s.endswith("."):
-        s = s[:-1].strip()
+    s = s.rstrip(".").strip()
     return s.lower() in {"none", "nothing", "nothing open", "nothing pending", "-", "—"}
 

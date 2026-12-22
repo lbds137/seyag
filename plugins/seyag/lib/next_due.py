@@ -8,6 +8,7 @@ ITEM_MARKER is the one definition of those item markers; claude-role's --stamp i
 CLI:  python3 -I next_due.py lines FILE [NOW_EPOCH]   SessionStart "Due now" lines, or nothing
       python3 -I next_due.py json FILE NOW_EPOCH      [{stamp, age, text}] for a launcher, or nothing
 NOW_EPOCH empty or absent means the real clock.
+It imports no sibling module, because it is run on its own through links and copies from outside this repo.
 """
 import datetime
 import json
@@ -21,21 +22,32 @@ ITEM = re.compile(r"^[ \t]*" + ITEM_MARKER + r"(.*)$")   # leading blanks allowe
 CLOSING = "Do the due item first; when done, delete its bullet or drop its (due …) marker."
 
 
+# CommonMark fences: up to 3 spaces of indent, 3+ backticks or tildes. A backtick opener has no
+# backtick later on its line (else it's an inline span); a fence closes on a bare run of the
+# same character, at least as long as its opener. Returns (headings, unfenced_indices, unclosed, fence_ends).
+def fence_scan(seq):
+    found, unfenced, fence, fence_open, fence_ends = [], set(), "", None, {}
+    for i, line in seq:
+        m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+        if m and not fence and not (m[1][0] == "`" and "`" in m[2]):
+            fence = m[1]
+            fence_open = i
+        elif m and fence and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not m[2].strip(" \t"):
+            fence = ""
+            fence_ends[fence_open] = i + 1
+            fence_open = None
+        elif not fence:
+            unfenced.add(i)
+            if line.startswith("## "):
+                found.append(i)
+    return found, unfenced, bool(fence), fence_ends
+
+
 def due_items(raw, now_ep):
     """(stamp "YYYY-MM-DD HH:MM", due epoch, bullet text) for each passed marker, in file order."""
     lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     body = lines.index("---", 1) + 1 if lines and lines[0] == "---" and "---" in lines[1:] else 0
-    heads, unfenced, fence = [], set(), ""
-    for i in range(body, len(lines)):  # CommonMark fences, as claude-role's own scan reads them
-        m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", lines[i])
-        if m and not fence and not (m[1][0] == "`" and "`" in m[2]):
-            fence = m[1]
-        elif m and fence and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not m[2].strip(" \t"):
-            fence = ""
-        elif not fence:
-            unfenced.add(i)
-            if lines[i].startswith("## "):
-                heads.append(i)
+    heads, unfenced, _, _ = fence_scan((i, lines[i]) for i in range(body, len(lines)))
     out = []
     for start in (i for i in heads if re.match(r"## Next[ \t]*$", lines[i])):
         stop = next((i for i in heads if i > start), len(lines))

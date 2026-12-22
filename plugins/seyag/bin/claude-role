@@ -180,7 +180,7 @@ FIELD_AWK_LIB='
     }
 '
 # FENCE_AWK_LIB: CommonMark fence tracking for the two shell readers of role sections, with exactly
-# the scan() semantics of lib/role_write.py: up to 3 spaces of indent then a run of 3+ backticks or 3+
+# the fence_scan() semantics of lib/next_due.py: up to 3 spaces of indent then a run of 3+ backticks or 3+
 # tildes; the run OPENS a fence when none is open, unless it is backticks and the rest of the line
 # holds a backtick (an inline span); it CLOSES an open fence of the same character when it is at
 # least as long and the rest of the line is blank. Fence lines and lines inside an open fence are
@@ -189,7 +189,7 @@ FIELD_AWK_LIB='
 # readers use it to gate headings and items only, so a fenced block inside the selected section
 # still prints with the section's content. fm_skip() returns 1 for the YAML frontmatter block
 # (FNR == 1 "---" through the closing "---"), which the readers skip FIRST so an unclosed fence in
-# a frontmatter block scalar opens nothing (role_write.py's scan() reads only the body). On unclosed
+# a frontmatter block scalar opens nothing (next_due.py's fence_scan() reads only the body). On unclosed
 # frontmatter, fm_skip() intentionally runs to EOF for read paths (returning no body sections),
 # whereas Python write paths refuse unclosed frontmatter. No interval expressions: "```+" style
 # runs keep this portable across awk implementations.
@@ -246,11 +246,12 @@ flat() { local v; v=$(cat); v=${v//$'\t'/ }; printf '%s' "${v//$'\n'/ }"; }   # 
 
 # section_items <file> <heading>: the bullets of its "## <heading>" section, one per line, without
 # the "- ". A placeholder bullet for an empty section ("(none)", "none", "nothing", "-") isn't an item.
+# The placeholder words are the same set as role_text.is_filler; change both together.
 section_items() {
     awk -v h="## $2" "$FENCE_AWK_LIB"'{ sub(/\r$/, "") } fm_skip($0) { next } { fz = fence_skip($0) }
          !fz && /^## / { t = $0; sub(/[ \t]+$/, "", t); s = (t == h); next }
          s && !fz && /^- / { t = tolower(substr($0, 3)); gsub(/^[ \t_*(]+|[ \t_*.)]+$/, "", t)
-                      if (t !~ /^(none|nothing|-|—)?$/) print substr($0, 3) }' "$1"
+                      if (t !~ /^(none|nothing|nothing open|nothing pending|-|—)?$/) print substr($0, 3) }' "$1"
 }
 deck_items() { section_items "$1" "$INPERSON_SEC"; }   # needs the owner physically present
 needs_items() { section_items "$1" "$NEEDS_SEC"; }     # waits on the owner, doable anywhere
@@ -263,10 +264,11 @@ needs_items() { section_items "$1" "$NEEDS_SEC"; }     # waits on the owner, doa
 items_json() {
     jq -R '
         def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
-        "\\((?:added|due) [0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])\\)" as $tag
+        "[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])" as $date
+        | ("\\((?:added|due) " + $date + "\\)") as $tag
         | (if test("(?:\\s*" + $tag + ")+\\s*$") then capture("(?<tail>(?:\\s*" + $tag + ")+)\\s*$").tail else "" end) as $tail
-        | ([$tail | scan("\\(added ([0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01]))\\)")] | last | .[0] // "") as $added
-        | ([$tail | scan("\\(due ([0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01]))\\)")] | last | .[0] // "") as $due
+        | ([$tail | scan("\\(added (" + $date + ")\\)")] | last | .[0] // "") as $added
+        | ([$tail | scan("\\(due (" + $date + ")\\)")] | last | .[0] // "") as $due
         | (if $tail != "" then sub("(?:\\s*" + $tag + ")+\\s*$"; "") else . end) | trim
         | if test("^—(?:\\s+|$)") then
             { what: "", unblocks: (sub("^—\\s*"; "") | trim) }
@@ -403,12 +405,15 @@ case "${1:-}" in
         need_role_dir
         # Board + in-person (.deck) and needs (.needs) items as one JSON document, for a dashboard to sync.
         # A bullet "what — unblocks (added YYYY-MM-DD)" splits into those three fields.
+        # The loop runs in this shell, so the skip count needs no second pass: each role's jq document
+        # is appended to $docs, and the final jq -s reads them all from stdin.
+        docs=""; skipped=0
         for f in "$ROLES"/*.md; do
             case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
-            is_role "$f" || continue
+            is_role "$f" || { skipped=$((skipped + 1)); continue; }
             r=$(field "$f" role)
             [ -n "$r" ] || continue
-            jq -n --arg role "$r" --arg file "${f##*/}" --arg status "$(field "$f" status)" \
+            doc=$(jq -n --arg role "$r" --arg file "${f##*/}" --arg status "$(field "$f" status)" \
                   --arg holds "$(field "$f" holds)" --arg updated "$(field "$f" updated)" \
                   --arg status_at "$(field "$f" status_at)" \
                   --arg privacy "$(field "$f" privacy | flat)" --arg route "$(field "$f" route | flat)" \
@@ -416,18 +421,10 @@ case "${1:-}" in
                   --argjson deck "$(deck_items "$f" | items_json deck)" \
                   --argjson needs "$(needs_items "$f" | items_json needs)" \
                   '{role: $role, file: $file, status: $status, holds: $holds, updated: $updated, status_at: $status_at,
-                    privacy: $privacy, route: $route, next: $next, deck: $deck, needs: $needs}'
-        done | jq -s --arg synced "$(date '+%F %H:%M')" '{syncedAt: $synced, roles: .}'
-        # The loop above is the left side of the pipeline, so it runs in a subshell and a counter
-        # set inside it would not survive; the skips are recounted here in the main shell with a
-        # second is_role pass over the same glob. The extra fork per file is fine (dashboard verb,
-        # small dirs; the one-process pin is --list's, TASK-178), and a file changing between the
-        # two passes can only skew the hint, never the JSON document.
-        skipped=0
-        for f in "$ROLES"/*.md; do
-            case "${f##*/}" in *-archive-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md) continue ;; esac
-            is_role "$f" || skipped=$((skipped + 1))
+                    privacy: $privacy, route: $route, next: $next, deck: $deck, needs: $needs}')
+            docs+="$doc"$'\n'
         done
+        printf '%s' "$docs" | jq -s --arg synced "$(date '+%F %H:%M')" '{syncedAt: $synced, roles: .}'
         [ "$skipped" -gt 0 ] && echo "claude-role: $skipped files skipped: no syg_role marker (claude-role --migrate --dry-run)" >&2
         exit 0 ;;
     --list)
@@ -768,7 +765,8 @@ PYEOF
         python3 -I -B - <<'PYEOF'
 import datetime, os, re, sys
 sys.path.insert(0, os.environ["CR_LIB"])
-from role_text import TAG_ADDED_FIND_RE, TAG_DUE_FIND_RE, is_filler
+from next_due import fence_scan
+from role_text import TAG_ADDED_FIND_RE, TAG_DUE_FIND_RE, TAG_RUN_RE, is_filler
 
 roles_dir = os.environ["CR_ROLES_DIR"]
 lint_file = os.environ["CR_LINT_FILE"]
@@ -780,7 +778,6 @@ ARCHIVE_RE = re.compile(r".*-archive-\d{4}-\d{2}-\d{2}\.md$")
 VALID_ADDED_RE = re.compile(r"^\(added (\d{4}-\d{2}-\d{2})\)$")
 VALID_DUE_RE = re.compile(r"^\(due (\d{4}-\d{2}-\d{2})\)$")
 SHORT_DATE_RE = re.compile(r"^\((?:added|due)\s+\d{1,2}-\d{1,2}\)$", re.IGNORECASE)
-TAG_RUN_RE = re.compile(r"(\s*\((?:added|due) \d{4}-\d{2}-\d{2}\))+\s*$")
 
 
 def is_valid_calendar(dstr):
@@ -827,24 +824,14 @@ def lint_one(fpath, raw=None):
             return None
     lines = [l.rstrip("\r") for l in raw.split("\n")]
     _, _, body_start = frontmatter_info(lines)
-    fence = None
+    _, unfenced, _, _ = fence_scan((i, lines[i]) for i in range(body_start, len(lines)))
     cur_sec = None
     violations = []
 
     for idx in range(body_start, len(lines)):
         lineno = idx + 1
         line = lines[idx]
-        if fence is None:
-            fm = re.match(r" {0,3}(`{3,}|~{3,})", line)
-            if fm:
-                tok = fm.group(1)
-                if tok[0] != "`" or "`" not in line[fm.end():]:
-                    fence = (tok[0], len(tok))
-                    continue
-        else:
-            ch, n = fence
-            if re.match(rf" {{0,3}}{re.escape(ch)}{{{n},}}[ \t]*$", line):
-                fence = None
+        if idx not in unfenced:   # a fence line, or a line inside a fence
             continue
 
         if line.startswith("## "):
