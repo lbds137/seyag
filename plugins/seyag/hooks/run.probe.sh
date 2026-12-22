@@ -929,6 +929,31 @@ check "event fallback: missing events.json with consolidated hooks.json denies i
   0 "$RC" '{"decision":"deny","reason":"run.sh: events.json missing while hooks.json uses --event; event mode ran nothing"}' "$OUT" \
   "run.sh: events.json missing while hooks.json uses --event; event mode ran nothing" "$(cat "$TMP/ev-agy-missing.err")"
 
+# An agy tree is built without hooks.json, so neither manifest means a damaged
+# tree: the agy deny on PreToolUse, and the Stop and fail-closed-off paths below.
+evplug ev-noman "PreToolUse;Bash;note-err"
+rm "$TMP/ev-noman/hooks/hooks.json"
+printf '%s' "$NOTOOL" > "$TMP/ev-agy-stop-payload"
+OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u SYG_PROFILE \
+  -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+  bash "$TMP/ev-noman/hooks/run.sh" --harness agy --event PreToolUse <"$TMP/ev-agy-payload" 2>"$TMP/ev-agy-noman.err")
+RC=$?
+check "event fallback: agy tree with neither events.json nor hooks.json denies in agy PreToolUse mode" \
+  0 "$RC" '{"decision":"deny","reason":"run.sh: no events.json or hooks.json; event mode ran nothing"}' "$OUT" \
+  "run.sh: no events.json or hooks.json; event mode ran nothing" "$(cat "$TMP/ev-agy-noman.err")"
+OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u SYG_PROFILE \
+  -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+  bash "$TMP/ev-noman/hooks/run.sh" --harness agy --event Stop <"$TMP/ev-agy-stop-payload" 2>"$TMP/ev-agy-noman-stop.err")
+RC=$?
+check "event fallback: agy tree with neither events.json nor hooks.json allows in agy Stop mode" \
+  0 "$RC" '{}' "$OUT" "run.sh: no events.json or hooks.json; event mode ran nothing" "$(cat "$TMP/ev-agy-noman-stop.err")"
+OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u SYG_PROFILE \
+  -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="$TMP/proj-without" SYG_FAIL_CLOSED_HOOKS=none \
+  bash "$TMP/ev-noman/hooks/run.sh" --harness agy --event PreToolUse <"$TMP/ev-agy-payload" 2>"$TMP/ev-agy-noman-fc.err")
+RC=$?
+check "event fallback: SYG_FAIL_CLOSED_HOOKS=none lets an agy tree with no manifest allow in PreToolUse mode" \
+  0 "$RC" '{"decision":"allow"}' "$OUT" "run.sh: no events.json or hooks.json; event mode ran nothing" "$(cat "$TMP/ev-agy-noman-fc.err")"
+
 # 5. Non-positive / non-integer / out-of-range / non-numeric "timeout" values fall back to SYG_EVENT_HOOK_TIMEOUT.
 evplug ev-bad-to "PreToolUse;Bash;echo-to-a echo-to-b echo-to-c echo-to-d"
 cat > "$TMP/ev-bad-to/hooks/events.json" <<'EOF'

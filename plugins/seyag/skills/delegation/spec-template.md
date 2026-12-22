@@ -78,6 +78,10 @@ never an interpreter rewrite script.>
   the base before dispatch and records what it did there (a check that needs
   the change must at least reach its assertion; a must-fail input must fail
   for the stated reason, not on a missing script or fixture)
+- <PROJECT: the lint checks for the kinds of change this unit makes, from the project's
+  table (kind of change -> single-file check). A repo-wide lint reads files no feature test
+  covers, so without this line the first full run is what finds it. The worker runs each
+  one; the full suite stays the driver's>
 - <Gates that run over a few minutes: marked "driver runs after the report".
   The harness can background a long foreground call (seen at 180 s), which
   ends a worker's turn mid-gate>
