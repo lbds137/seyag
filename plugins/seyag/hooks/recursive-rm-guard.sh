@@ -30,12 +30,13 @@
 # job. Resolution: a literal $CLAUDE_JOB_DIR / ${CLAUDE_JOB_DIR} prefix, a same-command
 # single-assignment literal variable prefix (strictly dominating in execution order, non-empty
 # safe literal RHS, no reassignment/append/array/prefix-env/pipeline/loop/eval/mutator/forbidden
-# names), an absolute path, or a relative path against the payload's cwd, then realpath (so `..`
-# and symlinks cannot step out). Not exempt: the tmp dir itself; an unassigned or mutated variable
-# ($T), a substitution, `~`, a brace expansion, a glob whose folder is outside tmp, targets read
-# from stdin; a relative target when the command changes directory (cd/pushd/popd, env -C,
-# sudo -D); anything at all when the command runs ln/mv/install/`cp -s` or assigns, exports or
-# unsets CLAUDE_JOB_DIR. One target that is not exempt blocks the whole command. The job dir comes
+# names, nor a mapfile/readarray -C callback), an absolute path, or a relative path against the
+# payload's cwd, then realpath (so `..` and symlinks cannot step out). Not exempt: the tmp dir
+# itself; an unassigned or mutated variable ($T), a substitution, `~`, a brace expansion, a glob
+# whose folder is outside tmp, targets read from stdin; a relative target when the command
+# changes directory (cd/pushd/popd, env -C, sudo -D); anything at all when the command runs
+# ln/mv/install/`cp -s` or assigns, exports or unsets CLAUDE_JOB_DIR. One target that is not
+# exempt blocks the whole command. The job dir comes
 # from CLAUDE_JOB_DIR in the hook's environment.
 # Globs: only in the LAST path component, which must not start with `.` or `[` (it could match
 # `..` or a dotfile); `*/x`, `*/`, `.*` and `[.][.]` are never exempt. Finds are an allowlist:

@@ -109,6 +109,9 @@ _MUTATOR_OPT_SPECS = {
     "mapfile": (frozenset(), frozenset({"d", "n", "O", "s", "u", "c", "C"})),
     "readarray": (frozenset(), frozenset({"d", "n", "O", "s", "u", "c", "C"})),
 }
+# Options whose value bash runs as code (mapfile/readarray -C callback is
+# evaluated with the index and line appended), so no variable can be trusted.
+_CODE_OPTS = {"mapfile": frozenset({"C"}), "readarray": frozenset({"C"})}
 _IDENT_PREFIX = re.compile(r"^(" + _IDENT + r")(?:$|[\[+=])")
 
 
@@ -267,12 +270,16 @@ def _poison_from_mutator(base, argv, poisoned):
     """Add to `poisoned` every variable name mutated by a `_VAR_MUTATORS` builtin,
     including names attached to name-taking options (`wait -pD`, `read -aD`,
     `read -raD`) while skipping attached or separate values of non-name options
-    (`read -pD`, `-d`, `-n`, `-u`, `mapfile -dD`, ...)."""
+    (`read -pD`, `-d`, `-n`, `-u`, `mapfile -dD`, ...). Returns True when the
+    option walk meets a `_CODE_OPTS` option (a `mapfile`/`readarray` callback,
+    attached, separate or clustered), which bash runs as code; else False."""
     if base == "let":
         for a in argv[1:]:
             poisoned.update(re.findall(_IDENT, a))
-        return
+        return False
     name_opts, val_opts = _MUTATOR_OPT_SPECS.get(base, (frozenset(), frozenset()))
+    code_opts = _CODE_OPTS.get(base, frozenset())
+    runs_code = False
     options_done = False
     j = 1
     while j < len(argv):
@@ -298,6 +305,8 @@ def _poison_from_mutator(base, argv, poisoned):
                             j += 1
                         break
                     if ch in val_opts:
+                        if ch in code_opts:
+                            runs_code = True
                         if idx + 1 == len(a) and j + 1 < len(argv):
                             j += 1
                         break
@@ -308,6 +317,7 @@ def _poison_from_mutator(base, argv, poisoned):
         if m:
             poisoned.add(m.group(1))
         j += 1
+    return runs_code
 
 
 def _poison_from_printf(argv, poisoned):
@@ -401,7 +411,8 @@ def _prescan_plain(lists):
                             if re.match(r"^-[A-Za-z]*n", a):
                                 vars_disabled = True
                     if base in _VAR_MUTATORS:
-                        _poison_from_mutator(base, argv, poisoned)
+                        if _poison_from_mutator(base, argv, poisoned):
+                            vars_disabled = True
                     if base == "printf":
                         _poison_from_printf(argv, poisoned)
                 if os.path.basename(cmd_argv[0]) == "env" or "env" in info["runners"]:
