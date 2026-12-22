@@ -47,4 +47,105 @@ run "$tmp/r6"
 out=$("$MC" --extracts "$tmp/empty-list" "$tmp/r1" 2>&1); rc=$?
 [ $rc = 2 ] && grep -q 'names no extracts' <<< "$out" && ok "an empty list exits 2, never a vacuous pass" || bad "empty list: rc $rc $out"
 
+# --shown: a claimed range whose lines no transcript holds is UNSEEN, exit 1.
+printf '%s\n' 'alpha line the miner claims to have read' 'beta line the miner claims to have read' 'gamma line the miner claims to have read' > "$tmp/c.txt"
+printf '%s\n' "$tmp/c.txt" > "$tmp/list-c"
+cov "$tmp/c.txt" 1-3 "$tmp/r7"
+printf '%s\n' '{"message":{"content":[{"type":"tool_result","content":"unrelated text that is long enough to check"}]}}' > "$tmp/t-other.jsonl"
+out=$("$MC" --extracts "$tmp/list-c" --shown "$tmp/t-other.jsonl" "$tmp/r7" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qx "UNSEEN $tmp/c.txt 1-3 0/3" <<< "$out" && ok "a range no transcript shows is UNSEEN, exit 1" || bad "unseen: rc $rc $out"
+
+# --shown fixtures: result_jsonl FILE SOURCE COUNT writes one transcript whose tool result is the first COUNT
+# lines of SOURCE as list text items (source lines hold no quotes); shown_run runs the bin on the c.txt ledger.
+result_jsonl() {
+  local items="" line
+  while IFS= read -r line; do items="$items{\"type\":\"text\",\"text\":\"$line\"},"; done < <(head -n "$3" "$2")
+  printf '{"message":{"content":[{"type":"tool_result","content":[%s]}]}}\n' "${items%,}" > "$1"
+}
+shown_run() { out=$("$MC" --extracts "$tmp/list-c" "$@" "$tmp/r7" 2>"$tmp/err"); rc=$?; }
+summary_shown='mining-coverage: 1 ranges checked against 1 transcripts, 0 unseen, 0 with no line long enough to check'
+
+printf '%s\n' '{"message":{"content":[{"type":"tool_result","content":"1\talpha line the miner claims to have read\n2\tbeta line the miner claims to have read\n3\tgamma line the miner claims to have read"}]}}' > "$tmp/t-str.jsonl"
+shown_run --shown "$tmp/t-str.jsonl"
+[ $rc = 0 ] && grep -qx "$summary_shown" <<< "$out" && ok "a string tool result with an N<tab> line prefix shows the ledger lines, exit 0" || bad "string tab: rc $rc $out"
+
+awk '{printf "%d\\t%s\n", NR, $0}' "$tmp/c.txt" > "$tmp/c-tab.txt"
+result_jsonl "$tmp/t-list.jsonl" "$tmp/c-tab.txt" 3
+shown_run --shown "$tmp/t-list.jsonl"
+[ $rc = 0 ] && grep -qx "$summary_shown" <<< "$out" && ok "list tool result content with a tab prefix, exit 0" || bad "list tab: rc $rc $out"
+
+awk '{print NR "→" $0}' "$tmp/c.txt" > "$tmp/c-arrow.txt"
+result_jsonl "$tmp/t-arrow.jsonl" "$tmp/c-arrow.txt" 3
+shown_run --shown "$tmp/t-arrow.jsonl"
+[ $rc = 0 ] && grep -qx "$summary_shown" <<< "$out" && ok "list tool result content with an arrow prefix, exit 0" || bad "arrow: rc $rc $out"
+
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"alpha line the miner claims to have read"},{"type":"text","text":"beta line the miner claims to have read"},{"type":"text","text":"gamma line the miner claims to have read"}]}}' > "$tmp/t-asst.jsonl"
+shown_run --shown "$tmp/t-asst.jsonl" --shown "$tmp/t-other.jsonl"
+[ $rc = 1 ] && grep -qx "UNSEEN $tmp/c.txt 1-3 0/3" <<< "$out" && ok "text only in an assistant message does not count as shown" || bad "assistant text: rc $rc $out"
+
+for i in $(seq -w 1 20); do printf 'checkable line %s of the extract under test\n' "$i"; done > "$tmp/d.txt"
+printf '%s\n' "$tmp/d.txt" > "$tmp/list-d"
+cov "$tmp/d.txt" 1-20 "$tmp/r9"
+head -n 19 "$tmp/d.txt" > "$tmp/d19.txt"; result_jsonl "$tmp/t19.jsonl" "$tmp/d19.txt" 19
+head -n 18 "$tmp/d.txt" > "$tmp/d18.txt"; result_jsonl "$tmp/t18.jsonl" "$tmp/d18.txt" 18
+out=$("$MC" --extracts "$tmp/list-d" --shown "$tmp/t19.jsonl" "$tmp/r9" 2>"$tmp/err"); rc=$?
+[ $rc = 0 ] && ok "19 of 20 checkable lines shown passes" || bad "19 of 20: rc $rc $out"
+out=$("$MC" --extracts "$tmp/list-d" --shown "$tmp/t18.jsonl" "$tmp/r9" 2>"$tmp/err"); rc=$?
+[ $rc = 1 ] && grep -qx "UNSEEN $tmp/d.txt 1-20 18/20" <<< "$out" && ok "18 of 20 checkable lines shown does not pass" || bad "18 of 20: rc $rc $out"
+
+mkdir -p "$tmp/tdir"
+echo "not a transcript" > "$tmp/tdir/notes.txt"
+head -n 2 "$tmp/c.txt" > "$tmp/c12.txt"; result_jsonl "$tmp/tdir/t1.jsonl" "$tmp/c12.txt" 2
+tail -n 1 "$tmp/c.txt" > "$tmp/c3.txt"; result_jsonl "$tmp/tdir/t2.jsonl" "$tmp/c3.txt" 1
+result_jsonl "$tmp/t12.jsonl" "$tmp/c12.txt" 2
+result_jsonl "$tmp/t3.jsonl" "$tmp/c3.txt" 1
+shown_run --shown "$tmp/tdir"
+[ $rc = 0 ] && grep -qx 'mining-coverage: 1 ranges checked against 2 transcripts, 0 unseen, 0 with no line long enough to check' <<< "$out" && ok "a directory PATH reads its *.jsonl files only" || bad "directory: rc $rc $out"
+shown_run --shown "$tmp/t12.jsonl" --shown "$tmp/t3.jsonl"
+[ $rc = 0 ] && grep -qx 'mining-coverage: 1 ranges checked against 2 transcripts, 0 unseen, 0 with no line long enough to check' <<< "$out" && ok "two --shown flags together, exit 0" || bad "two flags: rc $rc $out"
+
+mkdir -p "$tmp/empty-dir"
+shown_run --shown "$tmp/empty-dir"
+[ $rc = 2 ] && grep -qF "$tmp/empty-dir" "$tmp/err" && ok "a directory with no transcripts exits 2 naming the path" || bad "empty dir: rc $rc $(cat "$tmp/err")"
+shown_run --shown "$tmp/missing.jsonl"
+[ $rc = 2 ] && grep -qF "$tmp/missing.jsonl" "$tmp/err" && ok "a missing PATH exits 2 naming the path" || bad "missing: rc $rc $(cat "$tmp/err")"
+printf '%s\n' '{"message":{"role":"assistant","content":[{"type":"text","text":"no tool result here"}]}}' > "$tmp/t-noresult.jsonl"
+shown_run --shown "$tmp/t-noresult.jsonl"
+[ $rc = 2 ] && grep -qF "$tmp/t-noresult.jsonl" "$tmp/err" && ok "a transcript with no tool result exits 2 naming the path" || bad "no result: rc $rc $(cat "$tmp/err")"
+
+printf '%s\n' 'ok' 'a short one' > "$tmp/s.txt"
+printf '%s\n' "$tmp/s.txt" > "$tmp/list-s"
+cov "$tmp/s.txt" 1-2 "$tmp/r10"
+out=$("$MC" --extracts "$tmp/list-s" --shown "$tmp/t-other.jsonl" "$tmp/r10" 2>"$tmp/err"); rc=$?
+[ $rc = 0 ] && grep -qx 'mining-coverage: 1 ranges checked against 1 transcripts, 0 unseen, 1 with no line long enough to check' <<< "$out" && ok "a range of only short lines is not checkable, exit 0" || bad "short lines: rc $rc $out"
+
+printf '%s\n' 'not json at all' '{"message":[1,2]}' '{"message":{"content":5}}' '{"message":{"content":["a plain string block"]}}' '{"message":{"content":[{"type":"tool_result","content":5}]}}' '{"message":{"content":[{"type":"tool_result","content":[{"type":"text","text":null}]}]}}' '42' > "$tmp/t-bad.jsonl"
+cat "$tmp/t-str.jsonl" >> "$tmp/t-bad.jsonl"
+shown_run --shown "$tmp/t-bad.jsonl"
+[ $rc = 0 ] && [ ! -s "$tmp/err" ] && ok "malformed entries beside good ones are skipped, no stderr" || bad "malformed: rc $rc err $(cat "$tmp/err") $out"
+
+expected=$(printf '%s\n' "HOLE $tmp/a.txt 1-2" "HOLE $tmp/a.txt 5-6" "HOLE $tmp/a.txt 9-10" "mining-coverage: 2 extracts, 3 holes")
+run "$tmp/r3"
+[ $rc = 1 ] && [ "$out" = "$expected" ] && ok "without --shown the output is unchanged" || bad "no --shown output: rc $rc $out"
+
+# grep -n style prefixes: a line that reads "<name>:<N>:<text>" or "<N><tab><name>:<N>:<text>" counts as shown.
+awk '{print "c.txt:" NR ":" $0}' "$tmp/c.txt" > "$tmp/c-name.txt"
+result_jsonl "$tmp/t-name.jsonl" "$tmp/c-name.txt" 3
+shown_run --shown "$tmp/t-name.jsonl"
+[ $rc = 0 ] && grep -qx "$summary_shown" <<< "$out" && ok "a name:N:text grep prefix counts as shown, exit 0" || bad "name prefix: rc $rc $out"
+
+awk '{printf "%d\\tc.txt:%d:%s\n", NR, NR, $0}' "$tmp/c.txt" > "$tmp/c-tabname.txt"
+result_jsonl "$tmp/t-tabname.jsonl" "$tmp/c-tabname.txt" 3
+shown_run --shown "$tmp/t-tabname.jsonl"
+[ $rc = 0 ] && grep -qx "$summary_shown" <<< "$out" && ok "an N<tab>name:N:text grep prefix counts as shown, exit 0" || bad "tab name prefix: rc $rc $out"
+
+printf '%s\n' '{"message":{"content":[{"type":"tool_result","content":""}]}}' '{"message":{"content":[{"type":"tool_result","content":[{"type":"text","text":""}]}]}}' > "$tmp/t-empty.jsonl"
+shown_run --shown "$tmp/t-empty.jsonl"
+[ $rc = 2 ] && grep -qF "$tmp/t-empty.jsonl" "$tmp/err" && ok "transcripts whose tool results are all empty exit 2 naming the path" || bad "empty results: rc $rc $(cat "$tmp/err")"
+
+# A plain word and a space before the text is not a prefix: the line does not count as shown.
+printf '%s\n' '{"message":{"content":[{"type":"tool_result","content":"seen alpha line the miner claims to have read\nseen beta line the miner claims to have read\nseen gamma line the miner claims to have read"}]}}' > "$tmp/t-seen.jsonl"
+shown_run --shown "$tmp/t-seen.jsonl"
+[ $rc = 1 ] && grep -qx "UNSEEN $tmp/c.txt 1-3 0/3" <<< "$out" && ok "a word and a space before the text does not count as shown" || bad "seen word: rc $rc $out"
+
 exit $fail
