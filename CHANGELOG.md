@@ -62,7 +62,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **homes:** the `bin/api-credit` size ceiling rises once from 2400 to 2700 lines to fit the hourly usage-report path; the sibling-module split is filed as TASK-519 (TASK-518, #819)
 
 ### Tests
-- **api-credit:** probe phases u1–u4 pin the usage-report family through the loopback mock — today-from-usage with closed days on cost_report, fetch-failure fallback (HTTP error, bad shape, repeated next_page) with its cache TTL, unpriced models, and the settled_days cent tolerance; the month-window phases' hit counts and no-month-fetch check account for the usage fetch, and the phase_62/65 grep now names the `cost_report?` endpoint (the bare `starting_at=` form collided with the usage request's own window on the first of the month) (TASK-518, #819)
+- **api-credit:** probe phases U1–U5 and U7–U10 pin the usage-report family through the loopback mock — today-from-usage with closed days on cost_report, fetch-failure fallback (HTTP error, bad shape, repeated next_page) with its cache TTL, unpriced models, and the settled_days cent tolerance; U4b pins the sub-cent ledger win, U5 the anchor on an earlier day, U7 the month's today portion, U8a and U8b paging and the page limit, U9 the long-card price, and U10 that today's source leaves `estimate` alone; the month-window phases' hit counts and no-month-fetch check account for the usage fetch, and the phase_62/65 grep now names the `cost_report?` endpoint (the bare `starting_at=` form collided with the usage request's own window on the first of the month) (TASK-518, #819)
 
 ## 0.3.360 - 2026-12-21
 

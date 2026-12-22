@@ -1,0 +1,165 @@
+"""The time, money and pricing helpers shared by bin/api-credit and
+lib/credit_provider.py: EPS, parse_ts, iso, money, is_num, and the pricing
+section (price_command, which runs the plugin's bin/price-table; load_prices,
+the long-prompt rate cards, rates_for and request_cost).
+
+Heavy stdlib modules (subprocess, shlex, re, urllib) stay imported inside the
+functions that need them, because the hook and the statusline run this path.
+"""
+import json
+import math
+import os
+import sys
+from datetime import datetime, timezone
+
+EPS = 1e-9
+
+
+# ---------------------------------------------------------------- time helpers
+
+def parse_ts(s):
+    s = s.strip()
+    if s.endswith("Z") or s.endswith("z"):
+        s = s[:-1] + "+00:00"
+    dt = datetime.fromisoformat(s)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def iso(dt):
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def money(x):
+    return "{:.2f}".format(x)
+
+
+# ---------------------------------------------------------------- numbers
+
+def is_num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+# ---------------------------------------------------------------- pricing
+
+def price_command():
+    """The price-table argv without --json: SYG_CREDIT_PRICE_TABLE_CMD split when
+    set, else the plugin's bin/price-table program."""
+    override = os.environ.get("SYG_CREDIT_PRICE_TABLE_CMD", "")
+    if override:
+        import shlex
+
+        return shlex.split(override)
+    root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    return [sys.executable, os.path.join(root, "bin", "price-table")]
+
+
+def price_source_paths():
+    """The files whose change means new prices: every token of the override
+    command that is an existing file (so `python3 /x/pt` and `env X=1 /x/pt` both
+    watch the script), else the plugin's bin/price-table file."""
+    cmd = price_command()
+    if os.environ.get("SYG_CREDIT_PRICE_TABLE_CMD", ""):
+        return [t for t in cmd if os.path.isfile(t)]
+    return [cmd[1]]
+
+
+RATE_FIELDS = ("input", "output", "cacheRead", "cacheWrite")
+
+
+def parse_long_card(card):
+    if not isinstance(card, dict):
+        return None
+    above = card.get("above")
+    if not is_num(above) or above <= 0 or above != int(above):
+        return None
+    if not all(is_num(card.get(k)) for k in RATE_FIELDS):
+        return None
+    out = {"above": int(above)}
+    for k in RATE_FIELDS:
+        out[k] = float(card[k])
+    return out
+
+
+def load_prices():
+    """{model: rates} from the plugin's bin/price-table --json. Raises on failure."""
+    import subprocess
+
+    cmd = price_command()
+    res = subprocess.run(cmd + ["--json"], stdin=subprocess.DEVNULL, capture_output=True,
+                         text=True, timeout=30, check=True)
+    doc = json.loads(res.stdout)
+    table = doc.get("table") if isinstance(doc, dict) else None
+    if not isinstance(table, dict):
+        raise ValueError("price-table --json has no table object")
+    out = {k: dict(v) if isinstance(v, dict) else v for k, v in table.items()}
+    long_cards = doc.get("long")
+    if isinstance(long_cards, dict):
+        for model, card in long_cards.items():
+            if isinstance(out.get(model), dict):
+                parsed = parse_long_card(card)
+                if parsed is not None:
+                    out[model]["long"] = parsed
+    return out
+
+
+def rates_for(prices, model):
+    """Rates for a model id: the exact id, else with a trailing [...] suffix
+    stripped, else with a trailing -YYYYMMDD date stripped (after the bracket
+    strip too), else — for claude-* and anthropic/claude-* only — with the
+    anthropic/ prefix stripped and dotted versions normalized (5.5 -> 5-5),
+    with or without a trailing -YYYYMMDD date. Variant suffixes (:batch,
+    :nitro) are never stripped. Mirrors price-table's covered(); keep the two
+    normalization orders in sync."""
+    import re
+
+    base = re.sub(r"\[[^\]]*\]$", "", model)
+    cands = [model, base, re.sub(r"-\d{8}$", "", model), re.sub(r"-\d{8}$", "", base)]
+    if base.startswith("anthropic/claude-"):
+        stripped = base[len("anthropic/"):]
+        dashed = re.sub(r"(?<=\d)\.(?=\d)", "-", stripped)
+        cands.extend((
+            stripped,
+            dashed,
+            re.sub(r"-\d{8}$", "", stripped),
+            re.sub(r"-\d{8}$", "", dashed),
+        ))
+    elif base.startswith("claude-"):
+        dashed = re.sub(r"(?<=\d)\.(?=\d)", "-", base)
+        cands.extend((
+            dashed,
+            re.sub(r"-\d{8}$", "", dashed),
+        ))
+    row = None
+    for cand in cands:
+        row = prices.get(cand)
+        if row is not None:
+            break
+    if not isinstance(row, dict):
+        return None
+    try:
+        out = {k: float(row[k]) for k in RATE_FIELDS}
+    except (KeyError, TypeError, ValueError):
+        return None
+    long_card = parse_long_card(row.get("long"))
+    if long_card is not None:
+        out["long"] = long_card
+    return out
+
+
+def request_cost(r, rates):
+    """USD, an estimate. 1h cache writes at 2x the input rate (an assumption from
+    the provider's published multipliers; the table carries the 5m rate only);
+    per-request threshold cards from the table are applied. Not priced: server
+    tool requests and the fast-mode premium (standard rates are used)."""
+    long_card = rates.get("long")
+    if isinstance(long_card, dict):
+        prompt = (r["input_tokens"] + r["cache_read_input_tokens"]
+                  + r["cache_write_5m_tokens"] + r["cache_write_1h_tokens"])
+        if prompt > long_card["above"]:
+            rates = long_card
+    return (r["input_tokens"] * rates["input"] + r["output_tokens"] * rates["output"]
+            + r["cache_read_input_tokens"] * rates["cacheRead"]
+            + r["cache_write_5m_tokens"] * rates["cacheWrite"]
+            + r["cache_write_1h_tokens"] * 2 * rates["input"]) / 1e6

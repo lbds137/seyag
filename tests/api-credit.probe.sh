@@ -82,8 +82,10 @@ lv() {
     ANTHROPIC_ADMIN_API_KEY=fixture-admin-key SYG_CREDIT_ADMIN_URL="$CR" "$@" python3 -B "$AC" "${args[@]}"
 }
 # HMAC ident the live-cache key uses for a raw id on stdin (_CACHE_ID_KEY
-# extracted once from $AC via ast.parse + ast.literal_eval).
-_CACHE_ID_KEY_HEX=$(python3 -I -B - "$AC" <<'PY'
+# extracted once from the provider module, lib/credit_provider.py beside $AC,
+# via ast.parse + ast.literal_eval).
+CP="$(dirname "$AC")/../lib/credit_provider.py"
+_CACHE_ID_KEY_HEX=$(python3 -I -B - "$CP" <<'PY'
 import ast, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     tree = ast.parse(f.read(), sys.argv[1])
@@ -97,8 +99,8 @@ for node in tree.body:
                 sys.exit(0)
 sys.exit(1)
 PY
-) || { echo "api-credit.probe: failed to extract _CACHE_ID_KEY from $AC"; exit 2; }
-[ -n "$_CACHE_ID_KEY_HEX" ] || { echo "api-credit.probe: empty _CACHE_ID_KEY from $AC"; exit 2; }
+) || { echo "api-credit.probe: failed to extract _CACHE_ID_KEY from $CP"; exit 2; }
+[ -n "$_CACHE_ID_KEY_HEX" ] || { echo "api-credit.probe: empty _CACHE_ID_KEY from $CP"; exit 2; }
 cache_ident() { python3 -I -B -c 'import hmac,sys; print(hmac.new(bytes.fromhex(sys.argv[1]), sys.stdin.buffer.read(), "sha256").hexdigest())' "$_CACHE_ID_KEY_HEX"; }
 fresh() { touch -d "${AD}T23:00:00Z" "$@"; }
 ab() { ac SYG_CREDIT_LEDGER="$T/anc/$1.jsonl" SYG_CREDIT_GRANTS="$T/g-abs.json" SYG_CREDIT_NOW="$2" -- "${@:3}"; }
@@ -2724,6 +2726,34 @@ if [ "$rc45b_help" = 0 ] && [ "$rc45b_hook" = 0 ] && [ "$rc45b_st" = 0 ] \
   && [ "$ok45b_imp" = 1 ]; then
   ok '45b: fast-path subcommands skip argparse/_colorize and lazy-only stdlib imports (positive-controlled via -X importtime)'
 else bad "45b: rc=$rc45b_help/$rc45b_hook/$rc45b_st/$rc45b_bal/$rc45b_day/$rc45b_cal imp=$ok45b_imp hook=$(grep -E "$FORBIDDEN_RE" "$T/imp-hook.err" | tr '\n' ';') st=$(grep -E "$FORBIDDEN_RE" "$T/imp-st.err" | tr '\n' ';') bal=$(grep -E "$FORBIDDEN_RE" "$T/imp-bal.err" | tr '\n' ';') day=$(grep -E "$FORBIDDEN_RE" "$T/imp-day.err" | tr '\n' ';') cal=$(grep -E "$CAL_FORBIDDEN_RE" "$T/imp-cal.err" | tr '\n' ';')"; fi
+
+# 45b2. The split modules load on the fast paths, so the forbidden-import result
+#       above covers them: credit_common and credit_provider appear in the
+#       -X importtime output of statusline, balance and hook (positive control).
+ok45b2_imp=1
+grep -Eq '\|[[:space:]]+credit_common$' "$T/imp-st.err" || ok45b2_imp=0
+grep -Eq '\|[[:space:]]+credit_provider$' "$T/imp-st.err" || ok45b2_imp=0
+grep -Eq '\|[[:space:]]+credit_common$' "$T/imp-bal.err" || ok45b2_imp=0
+grep -Eq '\|[[:space:]]+credit_provider$' "$T/imp-bal.err" || ok45b2_imp=0
+grep -Eq '\|[[:space:]]+credit_common$' "$T/imp-hook.err" || ok45b2_imp=0
+grep -Eq '\|[[:space:]]+credit_provider$' "$T/imp-hook.err" || ok45b2_imp=0
+if [ "$ok45b2_imp" = 1 ]; then
+  ok '45b2: statusline, balance and hook load credit_common and credit_provider (-X importtime)'
+else bad "45b2: credit modules missing from importtime: st='$(grep -E 'credit_' "$T/imp-st.err" | tr '\n' ';')' bal='$(grep -E 'credit_' "$T/imp-bal.err" | tr '\n' ';')' hook='$(grep -E 'credit_' "$T/imp-hook.err" | tr '\n' ';')'"; fi
+
+# 45s. A symlinked bin resolves its lib/ modules and the sibling price-table through
+#      realpath: balance (no SYG_CREDIT_PRICE_TABLE_CMD) and a hook on a priced model
+#      with the real price table both succeed, and the hook writes a non-zero cost.
+mkdir -p "$T/symdir" "$T/sym"
+ln -s "$AC" "$T/symdir/api-credit"
+uline msg-sym req-sym claude-haiku-5-5 ${D1}T10:00:00Z $M 0 > "$P/SYM.jsonl"
+sym_rc=0
+payload SYM | env -i PATH="$PATH" HOME="$T" SYG_CREDIT_FORCE=1 SYG_CREDIT_LEDGER="$T/sym/l.jsonl" python3 -B "$T/symdir/api-credit" hook > /dev/null 2>&1 || sym_rc=2
+sym_cost=$(jq -s 'map(.cost_usd) | add // 0' "$T/sym/l.jsonl" 2>/dev/null)
+sym_bal=$(env -i PATH="$PATH" HOME="$T" SYG_CREDIT_LEDGER="$T/sym/l.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=${D1}T12:00:00Z python3 -B "$T/symdir/api-credit" balance --json 2>&1) || sym_rc=1
+if [ "$sym_rc" = 0 ] && awk -v c="$sym_cost" 'BEGIN{exit !(c > 0)}'; then
+  ok "45s: symlinked api-credit runs balance (no price-table override) and hook with the real price table; hook cost $sym_cost"
+else bad "45s: rc=$sym_rc cost='$sym_cost' balance='$sym_bal'"; fi
 
 # 45c. Fast-path parser parity with _parse_args_argparse across all subcommands.
 env -i PATH="$PATH" HOME="$T" python3 -I -B - "$AC" <<'PY' > /dev/null 2> "$T/p45c.err"
