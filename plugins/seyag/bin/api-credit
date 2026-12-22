@@ -124,7 +124,8 @@ web_fetch_requests, fast_requests, cost_usd}}), unpriced_models (sorted),
 transcript_path, sources_sig (sorted [path, size, mtime_ns] of the transcript
 files read and of the price source), updated_ts. The ledger file keeps its mode across rewrites (a new
 one gets 0644 less the umask). Keys are sorted inside each line and lines are
-sorted by (day, first_ts, session_id). Unparsable lines are preserved verbatim
+sorted by (day, first_ts, session_id). Unparsable lines, and lines whose session_id,
+day or last_ts is not a string or whose cost_usd is not a number, are preserved verbatim
 on rewrite and ignored for the math. Entries written by older versions (no
 source field) still count for balance and daily.
 
@@ -166,7 +167,8 @@ Prints
 {session_id, day, booked, cost_usd[, kind][, reason]}: reason is "no tokens",
 "request_id already in the ledger" or "unpriced model" (booked, cost null). Exit 2 on bad
 input, a malformed existing entry for the session's day (the message names the
-field) or an unset SYG_CREDIT_LEDGER, 1 when pricing fails; neither writes. A booked
+field; a line that is not an entry at all, see Ledger, is kept and a new entry is
+started) or an unset SYG_CREDIT_LEDGER, 1 when pricing fails; neither writes. A booked
 request is priced once and never re-priced, so one booked while its model had no
 price stays uncounted. Every booking rewrites the ledger, so this is for occasional
 calls, not thousands a day.
@@ -754,7 +756,9 @@ def checked_entry(old):
     """The usable keys of the session's existing entry, which book merges its request into.
     A key whose value is null counts as absent, so the default applies; any other wrong type
     raises BookError naming the field. It refuses instead of falling back to a default,
-    because a default would drop recorded spend. The caller writes nothing on a refusal."""
+    because a default would drop recorded spend. The caller writes nothing on a refusal.
+    Only the types book relies on are checked. cost_usd and last_ts need no check here:
+    read_ledger passes on no entry with a bad one (valid_entry)."""
     def bad(field):
         return BookError("the ledger entry for %s %s has a bad %s; fix that line of the ledger"
                          % (old["session_id"], old["day"], field))
