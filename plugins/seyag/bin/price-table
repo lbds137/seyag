@@ -51,7 +51,8 @@ EQUIVALENT rows: the same model's hosted OR rate, never billed. CC prices a
 non-built-in key for that one id only, so variants of a family get rows by
 listing their tags, whitespace-separated, in PRICE_TABLE_LOCAL_TAGS (each must
 be a family key or <family>-<suffix>; invalid tags are skipped with a stderr
-line). --audit hints at a family row for an unconfigured variant.
+line). --audit hints at a family row for an unconfigured variant and names the
+invalid tags on stdout.
 
 All rates are USD per million tokens. cacheWrite covers both cache TTLs in one
 field; the 5-minute rate is set everywhere (CC's default TTL).
@@ -88,7 +89,8 @@ MANAGED_FILE = "/etc/claude-code/managed-settings.json"
 OR_MODELS_URL = "https://openrouter.ai/api/v1/models"
 FIELDS = ("input", "output", "cacheRead", "cacheWrite")
 # OR pricing-block fields checked per row; cacheWrite is checked only when the
-# live entry publishes input_cache_write (z-ai rows do not — see table comment).
+# live entry publishes input_cache_write (z-ai and some Gemini rows do not — see
+# table comments; --sync names a table value that is then not the prompt rate).
 OR_RATE_FIELDS = (("prompt", "input"), ("completion", "output"),
                   ("input_cache_read", "cacheRead"), ("input_cache_write", "cacheWrite"))
 AUDIT_DEFAULT_DAYS = 30
@@ -164,16 +166,18 @@ TABLE = {
     "~openai/gpt-sol-latest":   (2, 10, 0.1, 2.5),      # OR models live 2026-10-02 evening
     "~openai/gpt-terra-latest": (1, 5, 0.05, 1.25),     # OR models re-synced 2026-12-12
     "~openai/gpt-luna-latest":  (0.1, 0.5, 0.01, 0.125),  # OR models live 2026-10-02 evening
-    # OR Gemini aliases (cc-route `or-gemini` preset), OR models live 2026-10-02
-    # evening (cacheWrite = OR's published input_cache_write).
-    "~google/gemini-pro-latest":    (4, 20, 0.2, 0.375),             # OR models re-synced 2026-12-12
-    "~google/gemini-flash-latest":  (1.5, 7.5, 0.075, 0.0833333333333333),  # OR models re-synced 2026-12-12
-    "google/gemini-3.1-flash-lite": (0.25, 1.5, 0.025, 0.0833333333333333),   # OR models live 2026-10-02 evening
-    "google/gemini-3.8-flash":      (0.825, 4.125, 0.0825, 0.0416666666666667),  # OR models re-synced 2026-12-12
-    "google/gemini-3.1-pro-preview": (2, 12, 0.2, 0.375),  # OR models live 2026-10-08; OR lists a >200K-prompt card (4 / 18 / cacheRead 0.4) the table cannot express; <=200K card kept
-    "google/gemini-4-carbon":   (4, 20, 0.2, 0.375),                       # OR models 2026-12-14
-    "google/gemini-4-hydrogen": (1.5, 7.5, 0.075, 0.0833333333333333),     # OR models 2026-12-14
-    "google/gemini-4-neon":     (3, 15, 0.15, 0.0833333333333333),         # OR models 2026-12-14
+    # OR Gemini ids (aliases: cc-route `or-gemini` preset). cacheWrite is OR's
+    # published input_cache_write where the feed carries one; where it publishes
+    # none, the prompt rate, as for every other unpublished row. Each row's note
+    # says which.
+    "~google/gemini-pro-latest":    (4, 20, 0.2, 4),            # OR models re-synced 2026-12-22 (no input_cache_write published — cacheWrite = prompt-rate assumption)
+    "~google/gemini-flash-latest":  (1.5, 7.5, 0.075, 1.5),     # OR models re-synced 2026-12-22 (no input_cache_write published — cacheWrite = prompt-rate assumption)
+    "google/gemini-3.1-flash-lite": (0.25, 1.5, 0.025, 0.0833333333333333),   # OR models live 2026-10-02 evening; re-checked 2026-12-22 (cacheWrite = OR's published input_cache_write)
+    "google/gemini-3.8-flash":      (0.825, 4.125, 0.0825, 0.0416666666666667),  # OR models re-synced 2026-12-12; re-checked 2026-12-22 (cacheWrite = OR's published input_cache_write)
+    "google/gemini-3.1-pro-preview": (2, 12, 0.2, 0.375),  # OR models live 2026-10-08; re-checked 2026-12-22 (cacheWrite = OR's published input_cache_write); OR lists a >200K-prompt card (4 / 18 / cacheRead 0.4) the table cannot express; <=200K card kept
+    "google/gemini-4-carbon":   (4, 20, 0.2, 4),            # OR models re-synced 2026-12-22 (no input_cache_write published — cacheWrite = prompt-rate assumption)
+    "google/gemini-4-hydrogen": (1.5, 7.5, 0.075, 1.5),     # OR models re-synced 2026-12-22 (no input_cache_write published — cacheWrite = prompt-rate assumption)
+    "google/gemini-4-neon":     (3, 15, 0.15, 3),           # OR models re-synced 2026-12-22 (no input_cache_write published — cacheWrite = prompt-rate assumption)
     # Gemini API ids as the agy lane logs them (direct, not OR; not in OR_KEYS).
     # Google AI Studio pricing page (Standard, paid tier). Context caching is implicit
     # only with no separate write charge, so cacheWrite = the input rate; Google has
@@ -185,7 +189,7 @@ TABLE = {
     # model's hosted OR rate, so the status line shows the fair-market value of local
     # work instead of the opus fallback (owner ruling). Never billed;
     # api-credit's metered-route test excludes local sessions.
-    "gemma4:26b":     (0.06375, 0.19125, 0.031875, 0.06375),  # OR google/gemma-4-26b-a4b-it, OR models re-synced 2026-12-21 (no input_cache_write published — cacheWrite = prompt-rate assumption)
+    "gemma4:26b":     (0.075, 0.225, 0.0375, 0.075),   # OR google/gemma-4-26b-a4b-it, OR models re-synced 2026-12-22 (no input_cache_write published — cacheWrite = prompt-rate assumption)
     "qwen4:35b-a3b":  (0.02, 0.15, 0.0012, 0.02),      # OR qwen/qwen4-35b-a3b, OR models re-synced 2026-12-21 (same cacheWrite assumption)
 }
 
@@ -222,6 +226,20 @@ def local_family(tag):
     return None
 
 
+def local_tags():
+    """PRICE_TABLE_LOCAL_TAGS split into (valid, invalid): valid as (tag, family)
+    pairs, invalid as tags no local family row matches. Order and repeats are
+    the variable's own."""
+    valid, invalid = [], []
+    for tag in os.environ.get("PRICE_TABLE_LOCAL_TAGS", "").split():
+        fam = local_family(tag)
+        if fam is None:
+            invalid.append(tag)
+        else:
+            valid.append((tag, fam))
+    return valid, invalid
+
+
 @functools.cache
 def table():
     """The effective table: TABLE plus one exact key per valid tag in
@@ -233,11 +251,10 @@ def table():
     reported once on stderr and skipped. Cached per process: callers must not
     mutate the dict it returns."""
     eff = dict(TABLE)
-    for tag in os.environ.get("PRICE_TABLE_LOCAL_TAGS", "").split():
-        fam = local_family(tag)
-        if fam is None:
-            print(f"price-table: PRICE_TABLE_LOCAL_TAGS: {tag} matches no local family row; skipped", file=sys.stderr)
-            continue
+    valid, invalid = local_tags()
+    for tag in invalid:
+        print(f"price-table: PRICE_TABLE_LOCAL_TAGS: {tag} matches no local family row; skipped", file=sys.stderr)
+    for tag, fam in valid:
         eff.setdefault(tag, TABLE[fam])
     return eff
 
@@ -447,15 +464,28 @@ def cmd_sync():
     if not checked:
         print("sync: no OR rows checked (endpoint returned nothing usable)")
         return 1
+    # A cacheWrite the feed no longer publishes cannot drift; name one that is not
+    # the prompt-rate convention. A note only, never counted as drift.
+    notes = []
+    for k in sorted(checked_keys):
+        if k not in live or live[k].get("input_cache_write") is not None:
+            continue
+        rate, write = TABLE[k][FIELDS.index("input")], TABLE[k][FIELDS.index("cacheWrite")]
+        if abs(write - rate) > 1e-9:
+            notes.append(f"sync: {k} cacheWrite: table {write:g}, not published by the feed (convention: the prompt rate {rate:g})")
     summary = f"sync: {checked} OR row(s) checked"
     if missing:
         summary += f", {len(missing)} not in the feed: " + ", ".join(sorted(missing))
     if not drift:
         print(summary + "; no drift")
+        for note in notes:
+            print(note)
         return 0
     print(f"sync: {len(drift)} rate(s) drifted ({checked} row(s) checked):")
     for k, f, old, new in sorted(drift):
         print(f"  {k} {f}: table {old:g} -> live {new:g}")
+    for note in notes:
+        print(note)
     upd = copy.deepcopy(TABLE)
     for k, f, _old, new in drift:
         upd[k] = upd[k][:FIELDS.index(f)] + (new,) + upd[k][FIELDS.index(f) + 1:]
@@ -497,18 +527,37 @@ def confirmed_line(raw_line, model, since):
     return True
 
 
+def reportable_id(raw):
+    """The model id in a matched "model" value's raw bytes, or None when it does
+    not decode, is empty, is a marker or is covered."""
+    try:
+        model = json.loads('"' + raw.decode("utf-8", errors="replace") + '"')
+    except ValueError:
+        return None
+    if model and not MARKER_ID.match(model) and not covered(model):
+        return model
+    return None
+
+
 def scan_file(path, since):
     """The distinct model ids in one transcript that need a report, in first-seen
     order: not covered, not a marker, confirmed by confirmed_line(). Reads the file
-    in blocks that end on a line end; the regex picks candidate ids (distinct raw
-    values, decoded once), and only the lines that name a candidate are parsed.
+    in blocks that end on a line end; one regex pass per block picks candidate ids
+    (each distinct raw value is decoded once per file), and only the lines that
+    name a candidate are parsed.
     Lines that name a candidate are parsed for that id only until the id is confirmed.
-    An unreadable file yields []."""
+    A file that cannot be opened yields [] and is named on stderr (a vanished one
+    is silent); a read that fails part-way is named on stderr and ends the scan
+    with the ids found so far."""
     found = []
     seen = set()
+    names = {}  # raw bytes -> model id, or None when there is nothing to report
     try:
         fh = open(path, "rb")
-    except OSError:
+    except FileNotFoundError:
+        return found
+    except OSError as e:
+        print(f"price-table: {path}: cannot open ({e}); not checked", file=sys.stderr)
         return found
     with fh:
         while True:
@@ -517,21 +566,16 @@ def scan_file(path, since):
                 if not block:
                     break
                 block += fh.readline()
-            except OSError:
+            except OSError as e:
+                print(f"price-table: {path}: read failed part-way ({e}); the rest of the file is not checked",
+                      file=sys.stderr)
                 break
-            cands = {}
-            for raw in set(MODEL_KEY.findall(block)):
-                try:
-                    model = json.loads('"' + raw.decode("utf-8", errors="replace") + '"')
-                except ValueError:
-                    continue
-                if model and not MARKER_ID.match(model) and not covered(model):
-                    cands[raw] = model
-            if not cands:
-                continue
             tried = set()  # (model, line start) pairs already parsed in this block
             for m in MODEL_KEY.finditer(block):
-                model = cands.get(m.group(1))
+                raw = m.group(1)
+                if raw not in names:
+                    names[raw] = reportable_id(raw)
+                model = names[raw]
                 if model is None or model in seen:
                     continue
                 start = block.rfind(b"\n", 0, m.start()) + 1
@@ -658,8 +702,15 @@ def cmd_audit(args):
         skip_line = f"audit: PRICE_TABLE_AUDIT_SKIP left out {dirs_left} project dir(s) and {len(ids_left)} model id(s)"
         if ids_left:
             skip_line += ": " + ", ".join(sorted(ids_left))
+    bad_tags = list(dict.fromkeys(local_tags()[1]))
+    tag_line = None
+    if bad_tags:
+        tag_line = (f"audit: PRICE_TABLE_LOCAL_TAGS has {len(bad_tags)} invalid tag(s), "
+                    f"matching no local family row: {', '.join(bad_tags)}")
     if not uncovered and not installed_only:
         print(f"audit: every model id in the last {days}d of transcripts has a table row")
+        if tag_line:
+            print(tag_line)
         if skip_line:
             print(skip_line)
         return 0
@@ -677,6 +728,8 @@ def cmd_audit(args):
         print(f"audit: {len(uncovered)} uncovered model id(s) in the last {days}d; add rows or correct the table")
     if installed_only:
         print(f"audit: {len(installed_only)} model id(s) priced only by the managed file")
+    if tag_line:
+        print(tag_line)
     if skip_line:
         print(skip_line)
     return 1 if uncovered else 0
