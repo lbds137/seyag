@@ -4,6 +4,9 @@
 # newest `## ` heading is `## <version> - <YYYY-MM-DD>` with the version equal to
 # plugins/seyag/.claude-plugin/plugin.json's version. Each check runs on the real
 # file, then its matcher runs on a mutated copy that must report bad.
+# version_unique catches a release that reuses an older release's version: a bump
+# that repeats the newest heading's version passes the equality check alone, because
+# both headings carry the same version. It names the later heading that took the version.
 # Usage: tests/changelog-format.probe.sh   (from anywhere)
 
 set -uo pipefail
@@ -32,6 +35,25 @@ heading_ok() {
   [ "${BASH_REMATCH[1]}" = "$2" ]
 }
 
+# version_unique FILE: the first `## ` heading's version appears in no later `## ` heading.
+# The whole version token is compared (0.5.0 never matches 0.5.01 or 10.5.0). On a repeat
+# it prints the later heading's full text: the earlier release that took the version.
+version_unique() {
+  local line v ver n=0
+  while IFS= read -r line; do
+    case "$line" in '## '*) ;; *) continue ;; esac
+    n=$((n + 1))
+    v=${line#'## '}; v=${v%% *}
+    if [ "$n" -eq 1 ]; then
+      ver=$v
+    elif [ "$v" = "$ver" ]; then
+      printf '%s\n' "$line"
+      return 1
+    fi
+  done < "$1"
+  [ "$n" -gt 0 ]
+}
+
 VERSION=$(jq -r '.version // empty' "$PLUGIN_JSON" 2>/dev/null)
 
 if format_ok "$CHANGELOG"; then
@@ -44,6 +66,12 @@ if [ -n "$VERSION" ] && heading_ok "$CHANGELOG" "$VERSION"; then
   ok "first ## heading is ## $VERSION - YYYY-MM-DD (plugin.json version)"
 else
   bad "first ## heading is not ## ${VERSION:-<no plugin.json version>} - YYYY-MM-DD"
+fi
+
+if dup=$(version_unique "$CHANGELOG"); then
+  ok "no later ## heading repeats the first heading's version"
+else
+  bad "first ## heading's version repeats an earlier release: ${dup:-<no ## headings>}"
 fi
 
 # Positive control: mutated copy (format line cites #330; first heading has 0.0.1).
@@ -66,6 +94,47 @@ else
   else
     bad "positive control: heading matcher passed a 0.0.1 heading"
   fi
+fi
+
+# Duplicate-version control: the first heading takes the second heading's version. The
+# matcher must flag it and print the second heading. Same GNU `0,/re/` sed rules as above.
+second=$(awk '/^## / { n++; if (n == 2) { print; exit } }' "$CHANGELOG")
+second_ver=${second#'## '}; second_ver=${second_ver%% *}
+DUP="$T/CHANGELOG-dup.md"
+if [ -z "$second_ver" ]; then
+  bad "duplicate-version control: no second ## heading to take a version from"
+else
+  dup_err=$(sed -e "0,/^## /s/^## [^ ]*/## $second_ver/" "$CHANGELOG" 2>&1 >"$DUP")
+  dup_rc=$?
+  if [ "$dup_rc" -ne 0 ] || [ ! -s "$DUP" ]; then
+    bad "duplicate-version control: the mutation sed failed (rc=$dup_rc): ${dup_err:-empty output}"
+  elif dup_out=$(version_unique "$DUP"); then
+    bad "duplicate-version control: version_unique passed a first heading that repeats $second_ver"
+  elif [ "$dup_out" = "$second" ]; then
+    ok "duplicate-version control: version_unique flags the repeat and prints the later heading"
+  else
+    bad "duplicate-version control: version_unique printed '$dup_out', not '$second'"
+  fi
+fi
+
+# Deep control: the repeat is the last of three headings, so a check of the next one only misses it.
+DEEP="$T/deep.md"
+printf '%s\n' '## 0.5.0 - 2026-01-03' '' '## 0.4.0 - 2026-01-02' '' '## 0.5.0 - 2026-01-01' >"$DEEP"
+if deep_out=$(version_unique "$DEEP"); then
+  bad "deep control: version_unique passed a repeat in the third heading"
+elif [ "$deep_out" = '## 0.5.0 - 2026-01-01' ]; then
+  ok "deep control: a repeat past the second heading is flagged and named"
+else
+  bad "deep control: version_unique printed '$deep_out', not the third heading"
+fi
+
+# Negative control: 0.5.0, 10.5.0 and 0.5.01 share no whole version, so the fixture passes.
+UNIQ="$T/unique.md"
+printf '%s\n' '# Changelog' '' '## 0.5.0 - 2026-01-01' '' '## 10.5.0 - 2026-01-02' '' '## 0.5.01 - 2026-01-03' >"$UNIQ"
+if version_unique "$UNIQ" >/dev/null; then
+  ok "negative control: 0.5.0, 10.5.0 and 0.5.01 pass version_unique"
+else
+  bad "negative control: version_unique flagged distinct versions 0.5.0, 10.5.0, 0.5.01"
 fi
 
 # Shim case: a sed that rejects `0,/re/` must FAIL this probe, not pass its controls vacuously.
