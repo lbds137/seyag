@@ -441,7 +441,7 @@ SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK
 assert_silent_stdout "control: STOP off + done newer than armed: no stop instruction"
 
 # Release: a compact_boundary newer than the done epoch → no stop text; an older
-# one → still stopped. (The reminder never removes markers; the gate owns that.)
+# one → still stopped. (On a release the gate, not the reminder, removes the markers.)
 stop_setup stop2
 TNEW="$TMPDIR_PROBE/stop-new.jsonl"
 { user_line; assistant_line 300000; compact_at 120; } >"$TNEW"
@@ -489,5 +489,56 @@ SYG_CONTEXT_BLOCK_STOP=0 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SY
     run_reminder stoparm3 "$T"
 assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST")" \
     "STOP off (0) with a pick command: the arm instruction is byte-identical to today's"
+
+# ---- Case 12: a refused handoff write is not a handoff -------------------------
+# The gate writes "<epoch> <tool_use_id>" on the handoff write; when that call's
+# result is an error, the next prompt must ask for the handoff again, even under
+# a fresh soft cooldown stamp.
+E12=$(($(date +%s) - 30))
+result_line() { # $1 = tool_use_id, $2 = is_error (true|false)
+    jq -nc --arg id "$1" --argjson e "$2" \
+        '{type: "user", message: {content: [{type: "tool_result", tool_use_id: $id, content: "x", is_error: $e}]}}'
+}
+pending_setup() { # $1 = session suffix, $2 = tool_use_id: armed, handoff write recorded
+    printf '300101 %s\n' "$E12" >"$(armed_file "$1")"
+    touch -d '1 minute ago' "$(armed_file "$1")"
+    printf '%s %s\n' "$E12" "$2" >"$(done_file "$1")"
+    touch -d '30 seconds ago' "$(done_file "$1")"
+    touch "$(stamp_file "$1")"
+}
+TBAD="$TMPDIR_PROBE/handoff-refused.jsonl"
+{ user_line; assistant_line 300000; result_line toolu_ho true; } >"$TBAD"
+TOK="$TMPDIR_PROBE/handoff-landed.jsonl"
+{ user_line; assistant_line 300000; result_line toolu_ho false; } >"$TOK"
+pending_setup refstop toolu_ho
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder refstop "$TBAD"
+assert_eq "$(context_of)" "$(expected_stop_instruction 300 session-pick)" \
+    "STOP on, refused handoff write: the prompt asks for the handoff, not 'the handoff is written'"
+[ ! -e "$(done_file refstop)" ] && echo "ok: the refused write's done marker is gone" || {
+    echo "FAIL: the refused write's done marker is still there"
+    fail=1
+}
+pending_setup reffree toolu_ho
+SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder reffree "$TBAD"
+assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST")" \
+    "STOP off, refused handoff write: the prompt asks for the handoff again"
+pending_setup okstop toolu_ho
+SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder okstop "$TOK"
+assert_eq "$(context_of)" "$STOP_PICK_TXT Run 'session-pick clear' exactly, as your last call with nothing chained, and end your turn." \
+    "STOP on, landed handoff write: still stopped"
+assert_eq "$(cat "$(done_file okstop)" 2>/dev/null)" "$E12" "landed handoff write: the marker is the original epoch alone"
+# A symlinked done marker is not trusted: neither it nor its target is touched.
+pending_setup reflink toolu_ho
+mv "$(done_file reflink)" "$TMPDIR_PROBE/planted"
+ln -s "$TMPDIR_PROBE/planted" "$(done_file reflink)"
+SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder reflink "$TBAD"
+[ -L "$(done_file reflink)" ] && assert_eq "$(cat "$TMPDIR_PROBE/planted")" "$E12 toolu_ho" "a symlinked done marker is left alone" || {
+    echo "FAIL: a symlinked done marker was removed"
+    fail=1
+}
 
 exit $fail

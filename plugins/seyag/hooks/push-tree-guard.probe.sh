@@ -123,9 +123,12 @@ hook 2 "5b git push origin HEAD in B blocks" "$WT_B" "git push origin HEAD" c6
 hook 0 "6a commit A" "$WT_A" "git commit -m x" c7
 hook 0 "6b git push --dry-run in B passes" "$WT_B" "git push --dry-run" c7
 
-# 7. one command from the main checkout, cd-ing through A and then B.
-hook 2 "7 cd A && commit && cd B && push blocks" "$REPO" \
+# 7. one command from the main checkout, cd-ing through A and then B: the command
+# names the tree it pushes, so it passes; the commit in A is still recorded.
+hook 0 "7 cd A && commit && cd B && push passes" "$REPO" \
   "cd ../wt-a && git commit -m x && cd ../wt-b && git push" c8
+hook 2 "7b bare push in B blocks" "$WT_B" "git push" c8
+expect_paths "7b names A as last-commit tree" "$WT_A" "$WT_B"
 
 # 8. git -C A commit from cwd B records A; a later push in B blocks.
 hook 0 "8a git -C A commit in cwd B" "$WT_B" "git -C $WT_A commit -m x" c9
@@ -186,16 +189,44 @@ hook 2 "x2b git push -u origin in B blocks" "$WT_B" "git push -u origin" c17
 hook 0 "x3 commit A" "$WT_A" "git commit -m x" c18
 hook 0 "x3b git push --tags in B passes" "$WT_B" "git push --tags" c18
 
-# r1. One command pushing two other trees from A blocks once; the re-run passes.
+# r1. Two hits in one command (two commit trees, one pushed tree) are both
+# acknowledged: the command blocks once and its re-run passes.
+R1_CMD="git push; git -C $WT_C commit -m x; git push"
 hook 0 "r1a commit A" "$WT_A" "git commit -m x" r1
-hook 2 "r1b git -C B push; git -C C push from cwd A blocks" "$WT_A" "git -C $WT_B push; git -C $WT_C push" r1
-hook 0 "r1c identical re-run passes" "$WT_A" "git -C $WT_B push; git -C $WT_C push" r1
+hook 2 "r1b push B, commit C, push B from cwd B blocks" "$WT_B" "$R1_CMD" r1
+hook 0 "r1c identical re-run passes" "$WT_B" "$R1_CMD" r1
 
 # r2. A denied commit in B is not recorded: the next push in C blocks naming A.
 hook 0 "r2a commit A" "$WT_A" "git commit -m x" r2
-hook 2 "r2b git -C B push; git -C B commit from cwd A blocks" "$WT_A" "git -C $WT_B push; git -C $WT_B commit -m x" r2
-hook 2 "r2c git -C C push from cwd A blocks" "$WT_A" "git -C $WT_C push" r2
+hook 2 "r2b git push; git commit from cwd B blocks" "$WT_B" "git push; git commit -m x" r2
+hook 2 "r2c bare push from cwd C blocks" "$WT_C" "git push" r2
 expect_paths "r2c names A as last-commit tree" "$WT_A"
+
+# n. A push whose tree is not the payload cwd's is named by the command itself:
+# it passes and acknowledges nothing, so a bare push from a drifted shell blocks.
+NOREPO="$TMP/norepo"
+mkdir -p "$NOREPO" "$WT_B/sub"
+named() { # $1 = label, $2 = cwd, $3 = command, $4 = session (fresh: an earlier ack would mask a block)
+  hook 0 "$1: commit A" "$WT_A" "git commit -m x" "$4"
+  hook 0 "$1 passes" "$2" "$3" "$4"
+  hook 2 "$1: a later bare push from cwd B still blocks" "$WT_B" "git push" "$4"
+  expect_paths "$1: block paths" "$WT_A" "$WT_B"
+}
+named "n1 cd B && git push from cwd A" "$WT_A" "cd $WT_B && git push" n1
+named "n2 git -C B push from cwd A" "$WT_A" "git -C $WT_B push" n2
+named "n3 a variable-held cd to B from cwd A" "$WT_A" "W=$WT_B; cd \"\$W\" && git push" n3
+named "n4 relative cd to B && gh pr create from cwd A" "$WT_A" "cd ../wt-b && gh pr create --fill" n4
+named "n5 cd B && git push from outside any repo" "$NOREPO" "cd $WT_B && git push" n5
+
+# d. A push whose tree IS the payload cwd's is judged, whatever moves it makes.
+hook 0 "d1 commit A" "$WT_A" "git commit -m x" d1
+hook 2 "d1 git push from cwd B blocks" "$WT_B" "git push" d1
+hook 0 "d2 commit A" "$WT_A" "git commit -m x" d2
+hook 2 "d2 gh pr create --fill from cwd B blocks" "$WT_B" "gh pr create --fill" d2
+hook 0 "d3 commit A" "$WT_A" "git commit -m x" d3
+hook 2 "d3 cd sub && git push from cwd B blocks" "$WT_B" "cd sub && git push" d3
+hook 0 "d4 commit A" "$WT_A" "git commit -m x" d4
+hook 2 "d4 git -C . push from cwd B blocks" "$WT_B" "git -C . push" d4
 
 # r3. A command ending its commit record in A leaves A as the record.
 hook 0 "r3a commits A, B, A in one command passes" "$WT_A" "git -C $WT_A commit -m x; git -C $WT_B commit -m x; git -C $WT_A commit -m x" r3

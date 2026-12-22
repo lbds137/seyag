@@ -10,7 +10,8 @@ occurrence. An occurrence resolves to one event:
                                            a push that is tree-dependent
 Worlds that agree on the directory collapse to one event. Worlds that disagree
 make the occurrence ambiguous: a commit becomes an unknown-tree commit, and a
-push is dropped.
+push is dropped. A push whose toplevel differs from the payload cwd's is named
+by the command itself and is never a hit.
 
 The events are judged against the session's stored state: line 1 is the last
 commit's toplevel; each following line is one acknowledged pair
@@ -217,7 +218,7 @@ def _main():
             walk(span, depth, State(cwd, dict(env), payload_cwd), ctx, run_command)
 
     if ctx.groups and state_path:
-        judge(ctx.groups, state_path)
+        judge(ctx.groups, state_path, payload_cwd)
 
 
 def resolve(groups):
@@ -283,7 +284,7 @@ def write_state(path, commit_top, acks):
         raise
 
 
-def judge(groups, state_path):
+def judge(groups, state_path, payload_cwd):
     stored = read_state(state_path)
     if stored is None:
         return
@@ -301,6 +302,11 @@ def judge(groups, state_path):
             continue
         top, common = info
         if not sim or top == sim or (sim, top) in acked:
+            continue
+        # A push outside the payload cwd's tree is named by the command itself:
+        # the shell did not drift there. Not a hit, and nothing is acknowledged.
+        home = top_info(payload_cwd)
+        if home is None or home[0] != top:
             continue
         cinfo = top_info(sim)
         if cinfo is None or cinfo[1] != common:

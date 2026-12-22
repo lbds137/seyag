@@ -2,9 +2,10 @@
 id: TASK-491
 title: >-
   context-block gate counts the handoff as done before the write lands
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-20T11:46:08Z'
+updated_date: '2026-12-22T07:33:00Z'
 labels:
   - hooks
   - mining
@@ -20,3 +21,11 @@ Weekly mining row w1220-16, approved by the owner on 2026-12-20 (relayed by the 
 
 Reply to Deck with "w1220-16 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <question + recommendation>".
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The done marker records the handoff call's id, and the next tool call or prompt looks up its result in the transcript: an error removes the marker and the session is armed again. While stopped, the pick waits briefly for that result and is blocked without one. `TaskStop` and a single `claude-role --stamp`, `--need`, `--need-done` or `--size` call pass, armed or stopped, and do not count as the handoff.
+
+Known bounds: a command whose failure is masked by a pipe reads as landed, and a write by a subagent is not checked. Closes TASK-450 too.
+<!-- SECTION:FINAL_SUMMARY:END -->
