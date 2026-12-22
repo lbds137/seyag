@@ -35,7 +35,8 @@
 #     `-l`/`--list`/`-n`, `notes` with no args or `list`/`show` next, `stash`
 #     with `list` or `show` next, `push` with `-n`/`--dry-run`). A command that
 #     opens with `cd <absolute path>` has said where it means to run: it passes,
-#     and that directory is recorded as known. A relative leading `cd` still
+#     and, only when the same command runs a state-changing git subcommand,
+#     that directory is recorded as known. A relative leading `cd` still
 #     warns, because where it lands depends on the drifted directory. Known
 #     directories are recorded, one per line, in
 #     `${XDG_STATE_HOME:-$HOME/.local/state}/seyag/cwd-drift-guard/<session_id>`
@@ -53,6 +54,10 @@
 #     worktree's root blocks every time (with or without a leading `cd`). An
 #     absolute path, a path landing outside (`../sibling`), a path the scan
 #     cannot read (quoted, `$`, glob, `~`, blank escape) and `git -C` pass.
+#     It lives here, not in `worktree-branch-guard`, because this guard already
+#     has "linked worktree, its root, its main tree" from its one `rev-parse`;
+#     that guard judges branch names, and its target steering is opt-in and
+#     about the main checkout's `.claude/worktrees/`.
 #     SYG_CWD_DRIFT_WORKTREE=0 disables both linked-worktree rules (any other
 #     value or unset = on). Requires git >= 2.5 (--git-common-dir in the shared
 #     rev-parse); on older git the whole hook is inert.
