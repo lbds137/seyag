@@ -1,11 +1,13 @@
 ---
 id: TASK-511
 title: >-
-  a PR that changes the review workflow is reviewed by the base branch's copy
-  of the workflow, so it can automerge
-status: To Do
-assignee: []
+  a PR that changes the review workflow is reviewed by the base branch's copy of
+  the workflow, so it can automerge
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-21T01:25:00Z'
+updated_date: '2026-12-22T18:47:00Z'
 labels:
   - ci
   - security
@@ -22,3 +24,9 @@ Requested by the Deck session (12-20, to cut the commands the owner runs by hand
 
 Security-relevant: design under the review-token embargo handling before any build. Questions the design must answer: which trigger runs the base copy and what token it holds (a PR-controlled checkout must never run with the review token); how the verdict is tied to the head sha; what happens when the base copy cannot review the new workflow's own syntax; how the automerge job tells "reviewed by the base copy" from "no review ran". Rides the review-guard rollout PR (TASK-988, queued after TASK-504) only if the design is accepted first; otherwise its own PR. Gate: fresh-context diff review with no medium+ open, and a probe with a PR that tries to weaken its own reviewer (must stay red or held).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped: #860 (a PR that edits the review workflow is reviewed by the default branch's copy, behind the repo variable CLAUDE_REVIEW_MAIN_COPY, now set to review) and #864 (a test pins which severities block). Live tests on 2026-12-22: #861 passed and #862 was blocked, both closed unmerged. Left, not before 2026-12-24 11:46 local: another model family reviews the full #860 diff; if it finds nothing serious, set the variable to merge (owner ruling 2026-12-22) and close this task.
+<!-- SECTION:NOTES:END -->
