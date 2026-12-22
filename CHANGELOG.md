@@ -2,11 +2,42 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.6.0 - 2026-12-22
+
+### Features
+- **backlog-md, backlog-lint:** a priority `urgent` above `high`, for a repo that lists it in `backlog/config.yml`. The skill says what each priority means and caps urgent at 5 open tasks per repo, which nothing enforces. `backlog-lint` refuses a deferred task with priority urgent, and its summary now reads "deferred with priority high or urgent:", so anything that matches the old text must follow (TASK-516, #866)
+
+### Bug Fixes
+- **zai-usage:** glm-5.4 weighs 0.67 off-peak and 2.0 at peak in the local estimate; it was counted as glm-5.3 (1 and 3). Transcripts are rescanned once and calibration is kept, so run `--calibrate` again if you calibrated while using glm-5.4: the old figure can make usage read up to a third low (TASK-459, #865)
+- **price-table:** the cache-write rate of five OpenRouter Gemini ids rises 10 times or more, because the feed no longer publishes one and the prompt rate stands in. `gemma4:26b` follows the feed too. These rates are for display; nothing is billed from them (#865)
+- **price-table:** `--audit` names a file it cannot open or finish reading, and invalid `PRICE_TABLE_LOCAL_TAGS`. `--sync` notes a cache-write rate that the feed does not publish and that differs from the prompt rate (#865)
+- **api-credit:** `book` onto an entry with a wrong-typed field exits 2, names the field and writes nothing; it used to crash or damage the entry. A bad `first_ts` in another entry no longer stops the ledger from being written (#859)
+- **session-log:** a transcript line with wrong-typed ids, model, tool name, content or token counts no longer stops `stats` (#859)
+- **claude-role:** `--lint` reads frontmatter as the other verbs do: frontmatter that never closes is one violation at line 1, where folder mode used to pass over it. Text after two tags is reported once, and a near-miss tag such as `(due by YYYY-MM-DD)` gets a note on stderr (TASK-458, #858)
+- **claude-role:** `--board`, `--in-person` and `--json` name an unreadable file instead of counting it as one without a marker (#858)
+- **claude-role:** `--note "--stamp" extra` hints at `--note`, and "nothing open" and "nothing pending" count as placeholders everywhere (#858)
+- **statusline:** the z.ai refresh starts when the cache is more than 120 s old, as `zai-usage` itself judges it; at exactly 120 s it used to start a refresh that did nothing (TASK-458, #863)
+
+### Improvements
+- **price-table:** `--audit` makes one regex pass per block, about a quarter less CPU time on a month of one machine's logs (#865)
+- **statusline:** up to three fewer forks per render (#863)
+- **pr-ci-wait, pr-monitoring, review-response:** the advice on a skipped automerge job allows for a PR that is held because it edits the review workflow (TASK-511, #860)
+
+### Chores
+- **review workflow:** a PR that edits this repo's own review workflow gets a green check labelled as skipped and is never merged automatically. With the repo variable `CLAUDE_REVIEW_MAIN_COPY` set to `review` or `merge`, the default branch's copy reviews it (TASK-511, #860)
+- **claude-role:** one fence scanner, one filler-word list and one trailing-tag pattern in its Python code (#858)
+- **repo:** `node_modules/` is in the tracked `.gitignore` (TASK-33, #867)
+
+### Tests
+- **review workflow:** the probe pins which severities block, in both copies of the prompt (TASK-511, #864)
+- **changelog:** the format probe fails when the newest release reuses an older version (TASK-40, #867)
+- **statusline:** the probe signals only processes it started itself (#863)
+
 ## 0.5.0 - 2026-12-22
 
 ### Features
 - **lossy-pipe-guard:** with `SYG_LOSSY_PIPE_REWRITE=1` (off by default) a block on git, gh, suite or job output swaps the last `tail -N` or `head -N` for `keep-tail N` instead, when no other hook objects and `keep-tail` is on the hook's PATH (TASK-490, #852, #856)
-- **keep-tail:** new command: prints what `tail -n N` or `head -n N` would, saves the full stream to a private file, and never closes the pipe early (TASK-490, #852)
+- **keep-tail:** new command: prints what `tail -n N` or `head -n N` would, saves the full stream to a private file, and never closes the pipe early; when the saved output cannot be read back, the message names the saved file (TASK-490, #852, #856)
 - **force-push-guard:** a push whose refspec source can expand to nothing is denied, because git reads `:refs/heads/b` as "delete b". `${C:?}`, a literal default and a literal commit id pass (TASK-454, #853, #856)
 - **cwd-drift-guard:** a relative `git worktree add` that would land inside the current linked worktree is blocked (TASK-412, #848)
 
@@ -25,7 +56,6 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **api-credit:** a hand-written `_kinds` key no longer sets the kind split, and `unspecified` means no kind everywhere (#847)
 - **claude-role:** archiving notes leaves no run of blank lines, and the clock-stamp check judges the note the write added (#849)
 - **session-log:** `grep --app` files a transcript under its first bridge id (#854)
-- **keep-tail:** when the saved output cannot be read back, the message names the saved file (#856)
 
 ### Improvements
 - **session-log:** `--extract-due` checks a transcript's age before reading it, about 90 s down to 25 s on one machine's logs (#854)
