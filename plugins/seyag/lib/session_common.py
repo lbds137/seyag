@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 MINEABLE = ("user", "assistant", "queue-operation")
 
-TYPE_RE = re.compile(r'"type": ?"(user|assistant|queue-operation|bridge-session|custom-title|ai-title|agent-name)"')
+TYPE_RE = re.compile(r'"type": ?"(user|assistant|queue-operation|bridge-session|custom-title|ai-title|agent-name|queued_command)"')
 REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 CSE_RE = re.compile(r"cse_[A-Za-z0-9]{24}")
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
@@ -146,14 +146,36 @@ class Reader:
         input can precede the top-level key on the raw line). fast=False (used when a per-line field
         outside TYPE_RE's types is needed, e.g. an archive file's _title, which can sit on any event
         type) parses every line regardless. ts defaults to reading .timestamp only; pass a function for
-        a fallback (archive events: .timestamp or ._created_at)."""
+        a fallback (archive events: .timestamp or ._created_at). Attachment entries are skipped unless
+        their nested type is queued_command, and a list-content one comes back as its enqueue form
+        (see queued_list_enqueue)."""
         tsfn = ts or (lambda e: log_ts(e.get("timestamp")))
         for line in self.lines():
             if fast and not TYPE_RE.search(line) and '"type":' in line:
-                continue  # some other entry type (system, attachment, ...): skipped unparsed
+                continue  # some other entry type (system, other attachments, ...): skipped unparsed
             e = self.parse(line)  # known type, or no type token at all (counted if unparseable)
             if isinstance(e, dict):
+                e = queued_list_enqueue(e)
                 yield e.get("type"), tsfn(e), e
+
+
+def queued_list_enqueue(e):
+    """A mid-turn message the owner sent as a list of blocks, in the enqueue form. Such a message has
+    an enqueue row with no content, and its text is only in an attachment entry (type queued_command,
+    origin human, prompt a list). That attachment comes back as a copy typed queue-operation with
+    operation enqueue and the joined text blocks as content; its timestamp and uuid stay. Any other
+    entry comes back unchanged, and a string prompt is left out on purpose: its enqueue row already
+    carries the text, so a copy would show the message twice."""
+    a = e.get("attachment") if e.get("type") == "attachment" else None
+    if not isinstance(a, dict) or a.get("type") != "queued_command" or e.get("isMeta"):
+        return e
+    origin, prompt = a.get("origin"), a.get("prompt")
+    if not isinstance(origin, dict) or origin.get("kind") != "human" or not isinstance(prompt, list):
+        return e
+    text = "\n".join(p.get("text", "") for p in prompt if isinstance(p, dict) and p.get("type") == "text")
+    if not text.strip():
+        return e
+    return {**e, "type": "queue-operation", "operation": "enqueue", "content": text}
 
 
 def user_text(e):
