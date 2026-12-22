@@ -158,7 +158,7 @@ message id is the dedupe key; a request_id or id that is present must be a
 non-empty string); a request with no
 tokens is not booked; the route gate (SYG_CREDIT_WHEN, the metered test) does
 not apply, since the caller says the spend is on the credit. --kind KIND
-(surrounding whitespace stripped; empty is bad input) names the grant kind that
+(surrounding whitespace stripped; empty or `unspecified` is bad input) names the grant kind that
 pays for this request (see Grants file). The provider's day totals and usage
 figure carry no kind, so on those paths the split comes from that day's ledger
 requests, scaled down to the figure when they exceed it. Prints
@@ -389,8 +389,9 @@ try:
 except Exception:
     pass
 
-from credit_common import (EPS, cap_kinds, is_num, iso, kind_spend, load_prices,  # noqa: E402
-                           money, parse_ts, price_source_paths, rates_for, request_cost)
+from credit_common import (EPS, booked_requests, cap_kinds, is_num, iso, kind_spend,  # noqa: E402
+                           load_prices, money, parse_ts, price_source_paths, rates_for,
+                           request_cost)
 from credit_provider import (admin_key_source, day_start, provider_spend,  # noqa: E402
                              settled_days, stale_keys, today_usage)
 
@@ -737,6 +738,9 @@ def book(ledger, sid, doc, now, kind=None):
         kind = kind.strip()
         if not kind:
             raise BookError("--kind must name a credit kind")
+        if kind == "unspecified":
+            raise BookError("--kind unspecified: 'unspecified' means unlabelled money, which never "
+                            "pays for a kinded booking; leaving out --kind books against any grant")
     if not isinstance(doc, dict) or not isinstance(doc.get("usage"), dict):
         raise BookError("stdin must be a JSON object with a usage object")
     model = doc.get("model")
@@ -887,7 +891,7 @@ def balance(entries, grants_cfg, now):
     for e in entries:
         try:
             events.append((parse_ts(e["last_ts"]), e["cost_usd"],
-                           e["kinds"] if "kinds" in e else kind_spend([e])))
+                           e["_kinds"] if "_kinds" in e else kind_spend([e])))
         except ValueError:
             continue
     events.sort(key=lambda ev: ev[0])
@@ -1030,7 +1034,7 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
     for d, dk, amount in day_rows:
         when = min(d + timedelta(days=1) - timedelta(seconds=1), now)
         kinds = cap_kinds(kind_spend([e for e in booked if e["day"] == dk]), amount)
-        events.append({"last_ts": iso(when), "cost_usd": amount, "kinds": kinds})
+        events.append({"last_ts": iso(when), "cost_usd": amount, "_kinds": kinds})
     bridged = [e for e in entries if e["day"] > as_of]
     if today_fig is not None:
         # today's ledger entries are not replayed: one event dated at now carries
@@ -1039,7 +1043,7 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
         bridged = [e for e in bridged if e["day"] != today_key]
         bridge_days = len({e["day"] for e in bridged})
         kinds = cap_kinds(kind_spend([e for e in booked if e["day"] == today_key]), float(today_fig))
-        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig), "kinds": kinds}]
+        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig), "_kinds": kinds}]
     else:
         bridge_days = len({e["day"] for e in bridged})
     subday = any(
@@ -1218,7 +1222,7 @@ def anchor_pools(entries, grants, currency, anc):
     pre = [dict(g) for g in grants if g["granted"] <= t]
     if pre:
         kinds = cap_kinds(kind_spend([e for e in entries if e["day"] == day], before=t), anc["pre"])
-        replay = [e for e in entries if e["day"] < day] + [{"last_ts": iso(t), "cost_usd": anc["pre"], "kinds": kinds}]
+        replay = [e for e in entries if e["day"] < day] + [{"last_ts": iso(t), "cost_usd": anc["pre"], "_kinds": kinds}]
         balance(replay, (currency, pre), t)   # sets each copy's remaining and lapsed
     kinds = anc.get("kinds") or {}
     pools = []
@@ -1258,7 +1262,7 @@ def anchor_day_event(day_entries, anc):
         total += e["cost_usd"]
     cost = max(0.0, total - anc["pre"])
     return {"last_ts": iso(when), "cost_usd": cost,
-            "kinds": cap_kinds(kind_spend(day_entries, since=anc["at"]), cost)}
+            "_kinds": cap_kinds(kind_spend(day_entries, since=anc["at"]), cost)}
 
 
 def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
@@ -1335,7 +1339,7 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
                 anchor_pre_on_provider = True
             amount, when, since = max(0.0, amount - anc["pre"]), max(t, when), t
         kinds = cap_kinds(kind_spend([e for e in booked if e["day"] == dk], since=since), amount)
-        events.append({"last_ts": iso(when), "cost_usd": amount, "kinds": kinds})
+        events.append({"last_ts": iso(when), "cost_usd": amount, "_kinds": kinds})
     bridged = [e for e in entries if e["day"] > as_of and e["day"] > day]
     if today_fig is not None and day < today_key:
         # the anchor sits on an earlier day: today's ledger entries would be
@@ -1344,7 +1348,7 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
         bridged = [e for e in bridged if e["day"] != today_key]
         used = {e["day"] for e in bridged}
         kinds = cap_kinds(kind_spend([e for e in booked if e["day"] == today_key]), float(today_fig))
-        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig), "kinds": kinds}]
+        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig), "_kinds": kinds}]
     else:
         used = {e["day"] for e in bridged}
     if day > as_of:
@@ -1441,12 +1445,7 @@ def pre_anchor_spend(entries, t):
         if e["day"] != day or sid in read:
             continue
         if isinstance(e.get("book_requests"), list):   # a booked entry splits per request
-            for x in e["book_requests"]:
-                try:
-                    if is_num(x[1]) and parse_ts(x[0]) < t:
-                        total += x[1]
-                except (TypeError, IndexError, ValueError):
-                    pass   # malformed pair: no instant or cost to count
+            total += sum(cost for at, cost, _ in booked_requests(e) if at < t)
             continue
         try:
             last = parse_ts(e["last_ts"])
