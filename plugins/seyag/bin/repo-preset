@@ -1,26 +1,36 @@
 #!/bin/bash
 # repo-preset: apply the house repo-settings preset to a repo via `gh api`.
-# Adopted from Tzurot's live settings (fetched 2026-10-01): rebase-only
-# merges, update-branch on, wiki off; minimal branch protection on the
-# default branch (no forced pushes, no deletions, nothing else required).
+# Defaults: rebase-only merges, update-branch on, wiki off; minimal branch
+# protection on the default branch (no forced pushes, no deletions, nothing
+# else required). The four knobs in the usage text set the merge and branch
+# values; the protection values are fixed here as the preset's safety floor.
 #
 #   repo-preset show  <owner/repo>            print current-vs-preset per key, no writes
 #   repo-preset apply <owner/repo>            PATCH repo settings + PUT branch protection
-#   repo-preset apply --strict <owner/repo>   also require the 'probes' check before merge
-#
-# Tweak here — every preset value is one of the variables below; change one
-# line and `apply` writes the new value everywhere.
+#   repo-preset apply --strict <owner/repo>   also require the strict status check before merge
 
-PRESET_ALLOW_REBASE_MERGE=true
-PRESET_ALLOW_SQUASH_MERGE=false
-PRESET_ALLOW_MERGE_COMMIT=false
-PRESET_ALLOW_UPDATE_BRANCH=true
-PRESET_HAS_WIKI=false
+# Optional config files (config.toml) fill in knobs the environment left unset
+# before any knob below is read; the environment still wins.
+_syg_self=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || true)
+_syg_root=${_syg_self%/*/*}
+if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
+  && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
+  && declare -F syg_config_env >/dev/null; then
+  syg_config_env "$_syg_root"
+fi
+
+# Knobs as read: unset or empty means the default. Validated after the
+# argument checks, before the first gh call.
+PRESET_MERGE_METHODS=${SYG_REPO_PRESET_MERGE_METHODS:-rebase}
+PRESET_UPDATE_BRANCH_IN=${SYG_REPO_PRESET_UPDATE_BRANCH:-1}
+PRESET_WIKI_IN=${SYG_REPO_PRESET_WIKI:-0}
+PRESET_STRICT_CHECK=${SYG_REPO_PRESET_STRICT_CHECK:-probes}
+
 PRESET_ALLOW_FORCE_PUSHES=false
 PRESET_ALLOW_DELETIONS=false
 PRESET_ENFORCE_ADMINS=false
 PRESET_REQUIRED_REVIEWS=null
-PRESET_REQUIRED_CHECKS=null   # --strict overrides this to the probes context at invocation
+PRESET_REQUIRED_CHECKS=null   # --strict sets PRESET_STRICT_CHECK here
 PRESET_RESTRICTIONS=null
 
 set -euo pipefail
@@ -32,17 +42,27 @@ repo-preset: apply the house repo-settings preset to a repo via `gh api`.
 Usage:
   repo-preset show  <owner/repo>            print current-vs-preset per key (no writes)
   repo-preset apply <owner/repo>            PATCH repo settings + PUT branch protection
-  repo-preset apply --strict <owner/repo>   like apply, plus a required status check
+  repo-preset apply --strict <owner/repo>   like apply, plus the strict status check
 
-Preset (adopted from Tzurot's live settings; tweak the variables at the top
-of the script):
+Knobs: set in the environment, or in the user config table [syg_repo_preset]
+(${XDG_CONFIG_HOME:-$HOME/.config}/seyag/config.toml; config keys merge_methods,
+update_branch, wiki, strict_check). The environment wins; unset or empty means
+the default. A project's .claude/seyag.toml cannot set them.
+  SYG_REPO_PRESET_MERGE_METHODS  rebase (default); rebase, squash and/or merge,
+                                 comma- or space-separated; listed ones are allowed
+  SYG_REPO_PRESET_UPDATE_BRANCH  1 (default); 1, 0, true or false
+  SYG_REPO_PRESET_WIKI           0 (default); 1, 0, true or false
+  SYG_REPO_PRESET_STRICT_CHECK   probes (default); the status check --strict requires
+A bad value exits 1 before any gh call.
+
+Preset (the merge and branch lines follow the knobs; the defaults are shown):
   allow_rebase_merge=true   allow_squash_merge=false   allow_merge_commit=false
   allow_update_branch=true  has_wiki=false
   branch protection, default branch: allow_force_pushes=false, allow_deletions=false
   (no required reviews, checks, or push restrictions; issues/projects left as-is)
 
 apply REPLACES the default branch's entire protection with the minimal preset — run show first.
---strict additionally requires the 'probes' check to pass before merge.
+--strict additionally requires the check named by SYG_REPO_PRESET_STRICT_CHECK (default 'probes') before merge.
 Free-plan private repos: branch protection is unavailable there. apply
 still applies the repo settings, reports "protection unavailable (free
 plan): skipped" and exits 0 (--strict dies instead); show reports the
@@ -85,9 +105,35 @@ case "$REPO" in */*) ;; *) die "'$REPO' is not owner/repo" ;; esac
 command -v gh >/dev/null || die "gh required"
 command -v jq >/dev/null || die "jq required"
 
-# --strict: additionally require the 'probes' status check before merge.
+# Knob values. parse_bool sets its out-var directly (a $(...) subshell would
+# swallow the die). Each allowed merge method turns its gh flag on; the rest stay off.
+parse_bool() { # parse_bool <env-name> <value> <out-var>
+  case $2 in
+    1|true)  printf -v "$3" '%s' true ;;
+    0|false) printf -v "$3" '%s' false ;;
+    *) die "$1='$2' is not a boolean (use 1, 0, true or false)" ;;
+  esac
+}
+parse_bool SYG_REPO_PRESET_UPDATE_BRANCH "$PRESET_UPDATE_BRANCH_IN" PRESET_ALLOW_UPDATE_BRANCH
+parse_bool SYG_REPO_PRESET_WIKI "$PRESET_WIKI_IN" PRESET_HAS_WIKI
+PRESET_ALLOW_REBASE_MERGE=false
+PRESET_ALLOW_SQUASH_MERGE=false
+PRESET_ALLOW_MERGE_COMMIT=false
+read -r -d "" -a _methods <<<"${PRESET_MERGE_METHODS//,/ }" || true
+[ "${#_methods[@]}" -gt 0 ] \
+  || die "SYG_REPO_PRESET_MERGE_METHODS names no merge method (use rebase, squash or merge)"
+for _method in "${_methods[@]}"; do
+  case $_method in
+    rebase) PRESET_ALLOW_REBASE_MERGE=true ;;
+    squash) PRESET_ALLOW_SQUASH_MERGE=true ;;
+    merge)  PRESET_ALLOW_MERGE_COMMIT=true ;;
+    *) die "SYG_REPO_PRESET_MERGE_METHODS: unknown merge method '$_method' (use rebase, squash or merge)" ;;
+  esac
+done
+
+# --strict: additionally require the strict status check before merge.
 if [ "$STRICT" = true ]; then
-  PRESET_REQUIRED_CHECKS=probes
+  PRESET_REQUIRED_CHECKS=$PRESET_STRICT_CHECK
 fi
 
 SETTINGS=$(gh api "repos/$REPO") || die "could not read settings of $REPO"
@@ -195,7 +241,8 @@ case "$cmd" in
   apply)
     echo "+ gh api --method PATCH repos/$REPO (repo settings: 5 preset fields)"
     # -F (not -f) on every boolean: gh's magic type conversion turns the
-    # true/false literals into JSON types; -f would ship them as strings.
+    # true/false literals into JSON types; -f would ship them as strings. The
+    # knobs are normalized to true/false above, since -F would send 1 as a number.
     gh api --method PATCH "repos/$REPO" \
       -F allow_rebase_merge="$PRESET_ALLOW_REBASE_MERGE" \
       -F allow_squash_merge="$PRESET_ALLOW_SQUASH_MERGE" \
@@ -208,12 +255,13 @@ case "$cmd" in
     # -F required_status_checks=null -> JSON null; the --strict shape uses
     # bracket keys because -F stringifies a JSON object (measured against a
     # local capture server 2026-10-01) while it expands bracket keys into
-    # the nested object the API wants.
-    if [ "$PRESET_REQUIRED_CHECKS" = null ]; then
+    # the nested object the API wants. The check name goes through -f: it is a
+    # string, and -F would convert a name like 123 and read @name as a file.
+    if [ "$STRICT" = false ]; then
       CHECKS_FLAGS=(-F required_status_checks=null)
       CHECKS_NOTE="checks null"
     else
-      CHECKS_FLAGS=(-F 'required_status_checks[strict]=true' -F "required_status_checks[contexts][]=$PRESET_REQUIRED_CHECKS")
+      CHECKS_FLAGS=(-F 'required_status_checks[strict]=true' -f "required_status_checks[contexts][]=$PRESET_REQUIRED_CHECKS")
       CHECKS_NOTE="required check: $PRESET_REQUIRED_CHECKS"
     fi
     echo "+ gh api --method PUT repos/$REPO/branches/$BRANCH_ENC/protection (minimal protection: the two false flags, reviews null, $CHECKS_NOTE)"
@@ -227,7 +275,7 @@ case "$cmd" in
       -F allow_force_pushes="$PRESET_ALLOW_FORCE_PUSHES" \
       -F allow_deletions="$PRESET_ALLOW_DELETIONS" 2>&1 >/dev/null); then
       if free_plan_wall "$err"; then
-        # strict's contract (merges require the probes check) needs protection
+        # strict's contract (merges require the strict check) needs protection
         [ "$STRICT" = false ] || die "strict requires branch protection, unavailable on the free plan: $REPO"
         echo "protection unavailable (free plan): skipped — repo settings were applied"
         exit 0
