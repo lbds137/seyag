@@ -13,7 +13,8 @@
 #    fail closed and write no route, even with the switch on `merge`;
 #  - only a fresh PASS naming the head commit passes the verdict read;
 #  - the verdict step is a labelled skip on route skip, and sets workflow_edit=false only on
-#    route normal, or on main-copy with the switch on `merge`.
+#    route normal, or on main-copy with the switch on `merge`;
+#  - both prompt copies state which severities block and what may not be loosened.
 # The step scripts are cut from the workflow and run under `bash -e` with stub gh and git.
 # Usage: tests/review-workflow-guard.probe.sh   (writes only in a temp dir)
 
@@ -347,6 +348,12 @@ for route in "" other Normal "normal "; do
   ROUTE_IS="$route" SWITCH_IS=merge FLAG="" \
     verdict "V13: the unknown route '$route' is red and sets no flag, even beside a PASS" 1 "::error::" "$new" "VERDICT: PASS $SHA"
   [ ! -s "$tmp/calls" ] || bad "V13: the unknown route '$route' calls no API ($(tr '\n' ';' <"$tmp/calls"))"
+done
+
+# Changing one of these rules is a decision of its own, so it has to change this row too.
+for rule in 'do not pre-filter by severity.' 'if any finding is critical, high or medium, otherwise exactly' 'is at least a medium finding, whatever reason the PR gives.'; do
+  n=$(grep -cF -- "$rule" "$WF")
+  if [ "$n" = 2 ]; then ok "P1: both prompt copies say '$rule'"; else bad "P1: both prompt copies say '$rule' (found on $n lines, want 2)"; fi
 done
 
 [ "$fail" = 0 ] && echo "review-workflow-guard: all checks passed"
