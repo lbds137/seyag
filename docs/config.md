@@ -198,7 +198,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `CLAUDE_VERSIONS_DIR` | `$HOME/.local/share/claude/versions` | Directory of staged native Claude Code version downloads checked by statusline for the CC update nudge. | `bin/statusline`, `lib/config_env.py` | env only |
 | `SYG_EXTRA_USAGE_TOML` | unset | Path to a TOML file with bought_usd and optional used_usd_at_anchor read on each statusline render. | `bin/statusline` | user only |
 | `SYG_STATUSLINE_CREDIT_STALE_MIN` | `30` | Minutes of data age at which a prepaid-credit figure on the statusline API-key lane gains a gray `as of HH:MM` (weekday, MM-DD past six days); 0 turns it off, a non-numeric or over-9-digit value counts as 30. | `bin/statusline` | user + project |
-| `SYG_STATUSLINE_CRITICAL_MARK` | `1` | Set to 0 to drop the bold figure and `!` mark the statusline puts on a plan or z.ai window at 80% or more. | `bin/statusline` | user + project |
+| `SYG_STATUSLINE_CRITICAL_MARK` | `1` | Set to 0 to drop the bold figure and `!` mark the statusline puts on a plan or z.ai window, or the fable cap, at 80% or more. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_DEBUG` | unset | Set to 1 to append terminal column, fit budget, and wrap diagnostics to the statusline. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_EXTRA_USAGE` | unset | Set to 0 to hide the plan extra-usage segment on the statusline. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_FIT_MARGIN` | `5` | Columns subtracted from COLUMNS (non-negative integer) when fitting wrapped statusline rows. | `bin/statusline` | user + project |
