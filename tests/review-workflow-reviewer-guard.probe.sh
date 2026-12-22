@@ -148,6 +148,14 @@ is "R3i: a tool outside the list is refused" 2 "$(hook WebFetch '{"url":"https:/
 is "R3j: without the memory variable every call is refused" 2 "$(hook Read '{"file_path":"src/app.txt"}' 0)"
 is "R3k: null optional arguments count as omitted" 0 "$(hook Grep '{"pattern":"x","path":null,"glob":null,"type":null}')"
 is "R3l: a null required argument is refused" 2 "$(hook Read '{"file_path":null}')"
+# Pins: a dispatched run keeps the PR's tree in pr-tree/, without its .git.
+mkdir -p "$ws/pr-tree/src" "$tmp/elsewhere"
+echo code >"$ws/pr-tree/src/x" && echo code >"$ws/pr-tree/src/x.sh" && echo secret >"$tmp/elsewhere/file"
+ln -s "$tmp/elsewhere/file" "$ws/pr-tree/src/out"
+is "R3m: Read of a file in pr-tree is allowed" 0 "$(hook Read '{"file_path":"pr-tree/src/x"}')"
+is "R3n: Grep with path pr-tree is allowed" 0 "$(hook Grep '{"pattern":"x","path":"pr-tree"}')"
+is "R3o: Glob below pr-tree is allowed" 0 "$(hook Glob '{"pattern":"pr-tree/**/*.sh"}')"
+is "R3p: Read through a link in pr-tree that leaves the checkout is refused" 2 "$(hook Read '{"file_path":"pr-tree/src/out"}')"
 
 # --- R4. post-review ----------------------------------------------------------
 awk '/<<.SH.$/ { on = 1; next } on && /^ *SH$/ { exit } on { sub(/^          /, ""); print }' "$WF" |

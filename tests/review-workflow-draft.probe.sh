@@ -12,6 +12,7 @@
 #    an empty or failed read -> red;
 #  - the wait and merge steps run only on current=true, and the merge step re-reads isDraft
 #    right before `gh pr merge` (a PR flipped back to draft during the wait is not merged);
+#  - the wait step never counts this workflow's own checks, review-route among them;
 #  - branch delete and post-merge run only when the merge step reports merged=true, and the
 #    job output reads 'false' on every path without one.
 # The step scripts are cut from the workflow and run under `bash -e` with a stub gh.
@@ -178,6 +179,43 @@ if [ "$rc" != 0 ] && ! grep -q '^current=' "$tmp/out"; then
   ok "A6e: empty head read with an empty reviewed SHA -> still red, not current"
 else
   bad "A6e: empty head read with an empty reviewed SHA -> still red, not current (rc=$rc, out: $(cat "$tmp/out"))"
+fi
+
+# --- A7. the wait step needs something besides this workflow's own checks -----
+step_run automerge "Wait for the other checks" >"$tmp/wait.sh"
+mkdir "$tmp/waitbin"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/waitbin/sleep"
+# Stub gh for the wait: no other workflow run, no commit status, check runs from $STUB_CHECKS.
+cat >"$tmp/waitbin/gh" <<'EOF'
+#!/bin/bash
+case "$*" in
+  *"/check-runs?"*) printf '%s\n' "$STUB_CHECKS" ;;
+  *"/actions/runs?"*) echo '[{"workflow_runs":[]}]' ;;
+  *"/actions/runs/"*) echo 1 ;;
+  *"/status "*) echo none ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/waitbin/gh" "$tmp/waitbin/sleep"
+# wait_with NAME...: the wait step when these check runs, all green, are listed.
+wait_with() {
+  local checks
+  checks=$(jq -cn '[{check_runs: [$ARGS.positional | to_entries[]
+    | {id: .key, app: {id: 1}, name: .value, status: "completed", conclusion: "success"}]}]' --args "$@")
+  PATH="$tmp/waitbin:$PATH" STUB_CHECKS="$checks" PR=7 REPO=octo/widget RUN_ID=9 \
+    SHA=0123456789abcdef0123456789abcdef01234567 bash -e "$tmp/wait.sh" >"$tmp/log" 2>&1
+}
+wait_with review-route claude-review; rc=$?
+if [ "$rc" != 0 ] && grep -q 'none besides the review' "$tmp/log"; then
+  ok "A7a: only review-route and claude-review listed -> not merged"
+else
+  bad "A7a: only review-route and claude-review listed -> not merged (rc=$rc, log: $(cat "$tmp/log"))"
+fi
+wait_with review-route claude-review probes; rc=$?
+if [ "$rc" = 0 ] && grep -q 'check probes' "$tmp/log" && ! grep -q 'review-route' "$tmp/log"; then
+  ok "A7b: another green check beside them -> goes on, review-route not counted"
+else
+  bad "A7b: another green check beside them -> goes on, review-route not counted (rc=$rc, log: $(cat "$tmp/log"))"
 fi
 
 # --- A4. the merge step re-reads draft right before merging ------------------
