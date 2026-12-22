@@ -880,6 +880,20 @@ usage_age=$(( $(date +%s) - $(stat -c %Y "$h/cache/claude-statusline/usage.json"
     && ok "plan lane: failed usage refresh stays debounced (1 curl call across 2 renders inside TTL, cache stays stale)" \
     || bad "usage refresh debounce: hits=$curl_hits age=$usage_age out='$out'"
 
+# 47c. A usage refresh with no credentials file makes no curl call: the refresh stops
+# before curl, after it has touched its marker. Same stub and stale usage.json as 47b.
+rm -f "$h/cache/claude-statusline/usage.json.refreshing" "$h/.claude/.credentials.json"
+: > "$h/curl-hits.log"
+touch -d '-180 seconds' "$h/cache/claude-statusline/usage.json"
+out=$(strip <<< "$(lane PATH="$h/curl-bin:$PATH")")
+for _ in $(seq 1 50); do [ -e "$h/cache/claude-statusline/usage.json.refreshing" ] && break; sleep 0.05; done
+sleep 0.2
+curl_hits=$(wc -l < "$h/curl-hits.log" | tr -d ' ')
+marker=n; [ -e "$h/cache/claude-statusline/usage.json.refreshing" ] && marker=y
+[ "$curl_hits" = 0 ] && [ "$marker" = y ] && grep -q 'claude.ai 5h:' <<< "$out" \
+    && ok "plan lane: usage refresh without a credentials file makes no curl call" \
+    || bad "usage refresh without credentials: hits=$curl_hits marker=$marker out='$out'"
+
 # 48. Balance cache (API-key lane): a matching key under 60s is reused (a sentinel planted in
 # the cache shows); a ledger mtime change or a cache older than 60s is a miss.
 jq 'del(.env.ANTHROPIC_BASE_URL)' "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"
@@ -1336,6 +1350,11 @@ wk_cache 40
 out=$(strip <<< "$(nr "$(plan_in 50 0 null 'del(.rate_limits.seven_day)')" SYG_STATUSLINE_WEEK_SOURCE=auto)")
 grep -qF 'wk: 40%' <<< "$out" \
     && ok "week: an empty stdin week figure takes the cache" || bad "week stdin empty: $out"
+wk_cache 87
+out=$(strip <<< "$(nr "$(jq -c 'del(.rate_limits)' <<< "$f_in")" SYG_STATUSLINE_WEEK_SOURCE=auto)")
+grep -qF 'claude.ai' <<< "$out" && ! grep -qF 'wk:' <<< "$out" && ! grep -qF '87%' <<< "$out" \
+    && ok "week source: no rate limits in the input -> the label alone, even with a fresh cache" \
+    || bad "week source without rate limits: $out"
 rm -f "$uc"; [ -e "$uc.aside" ] && mv "$uc.aside" "$uc"
 
 # 49. Precedence: settings.json says z.ai, the process env says OpenRouter, no
@@ -1603,7 +1622,8 @@ grep -qF 'cols=' <<< "$cfg_p" && ! grep -qF 'cols=' <<< "$cfg_cpd" \
     || bad "config.toml project cwd debug: p=[$cfg_p] cpd=[$cfg_cpd]"
 
 # 60. Golden identity for the z.ai data path: fresh / stale / missing /
-# pct-less zai caches and the Anthropic lane must render byte-identically to
+# pct-less zai caches (a stale pct-less one too: its refresh is the one --line
+# call) and the Anthropic lane must render byte-identically to
 # the pre-change render, on BOTH paths — the legacy one (override set: the
 # override binary answers --json --bg per tick, the pre-TASK-545 contract) and
 # the default one (override unset: the cache read directly, the real sibling
@@ -1626,6 +1646,8 @@ ain='{"rate_limits":{"five_hour":{"used_percentage":83,"resets_at":1790790548},"
 # Every render here holds a shared lock that every process it starts inherits, so
 # gquiet waits on the detached refresh processes themselves, not on the cache's
 # mtime: once it returns, no refresh can still write the cache.
+# The week source is left unset on purpose (scrub_env drops it), so the goldens are
+# rendered with the default, auto.
 grender() { # payload: render under the matrix env with the counting wrapper
     ( flock -s 8
       printf '%s' "$1" | env "${scrub_env[@]}" \
@@ -1738,7 +1760,7 @@ gcheck zai-missing "$out"
 gquiet
 zai_line=$(grep -c -- 'zai-usage --line' "$h/py.log" 2>/dev/null || true)
 [ "$zai_line" = 1 ] && [ "$(zai_py)" = 0 ] \
-    && ok "matrix default zai-missing: exactly one refresh start (the --line fallback)" \
+    && ok "matrix default zai-missing: exactly one --line call, zero --json --bg" \
     || bad "matrix default zai-missing starts: line=$zai_line json-bg=$(zai_py) log=[$(tr '\n' '|' < "$h/py.log")]"
 out=$(drender "$gin")
 gcheck zai-fresh "$out"
@@ -1751,9 +1773,26 @@ out=$(strip <<< "$(drender "$gin")")
 grep -q 'uncal' <<< "$out" && grep -q 'local est' <<< "$out" && [ "$(zai_py)" = 0 ] \
     && ok "matrix default zai-nopct: real --line fallback renders, no refresh start" \
     || bad "matrix default zai-nopct: starts=$(zai_py) out=$out"
+# i2. stale pct-less cache: the --line fallback renders the same text, and that
+# one --line call is the refresh (the cache gave no percentages, so no --json --bg). The
+# next render, after the refresh lands, shows the fresh golden.
+gquiet
+printf '{"as_of":%s,"source":"local","five_hour_winv":0.0,"five_hour_inv":0,"five_hour_wtok":0.0,"week_winv":0.0,"week_inv":0,"week_wtok":0.0,"week_reset_at":0}' "$(date +%s)" > "$gcache/zai-usage.json"
+touch -d '10 minutes ago' "$gcache/zai-usage.json"
+: > "$h/py.log"
+out=$(strip <<< "$(drender "$gin")")
+zai_line=$(grep -c -- 'zai-usage --line' "$h/py.log" 2>/dev/null || true)
+grep -q 'uncal' <<< "$out" && grep -q 'local est' <<< "$out" && [ "$zai_line" = 1 ] && [ "$(zai_py)" = 0 ] \
+    && ok "matrix default zai-nopct stale: one --line call, zero --json --bg" \
+    || bad "matrix default zai-nopct stale: line=$zai_line json-bg=$(zai_py) out=$out log=[$(tr '\n' '|' < "$h/py.log")]"
+gquiet
+out=$(drender "$gin")
+gcheck zai-fresh "$out"
 # j. stale cache, slow render: the render shows the cache as it was before the
 # refresh. The cat shim holds the render's cache read for up to 2 s waiting for
-# the cache to turn fresh, so a refresh started before the read would show.
+# the cache to turn fresh, so a refresh started before the read would show. A
+# passing run waits the full 2 s, because the cache stays stale until the read
+# is over; that cost is expected.
 mkdir -p "$h/catshim"
 cat > "$h/catshim/cat" <<SHIM
 #!/bin/bash
@@ -2003,19 +2042,36 @@ _k_pid_alive() {
     [ "$st" = Z ] && return 1
     return 0
 }
+# _k_ours PID: true when PID is this run's own process, so the probe may signal it.
+# PIDs come from files and a number can be reused, and a stranger must never be
+# killed; not killing is the safe side. Ours: a process a render started (it carries
+# this run's XDG_CACHE_HOME) or a direct child of this probe. Unreadable is not ours.
+_k_ours() {
+    local p=${1:-} pp
+    [[ $p =~ ^[1-9][0-9]*$ ]] || return 1
+    grep -qzxF "XDG_CACHE_HOME=$kfix/cache" "/proc/$p/environ" 2>/dev/null && return 0
+    pp=$(awk '/^PPid:/{print $2; exit}' "/proc/$p/status" 2>/dev/null || true)
+    [ "$pp" = "$$" ]
+}
+_k_kill() { # SIG PID...: signal only the PIDs that _k_ours accepts
+    local sig=$1 p
+    shift
+    for p in "$@"; do
+        _k_ours "$p" && kill "-$sig" "$p" 2>/dev/null || true
+    done
+    return 0
+}
 _k_wait_dead() {
     local p alive
     for _ in $(seq 1 60); do
         alive=0
         for p in "$@"; do
-            _k_pid_alive "$p" && alive=1
+            _k_pid_alive "$p" && _k_ours "$p" && alive=1
         done
         [ "$alive" -eq 0 ] && return 0
         sleep 0.05
     done
-    for p in "$@"; do
-        [ -n "$p" ] && kill -KILL "$p" 2>/dev/null || true
-    done
+    _k_kill KILL "$@"
     return 1
 }
 _k_cleanup_ready() {
@@ -2040,9 +2096,7 @@ _k_cleanup_ready() {
         done
     fi
     if [ "${#pids[@]}" -gt 0 ]; then
-        for p in "${pids[@]}"; do
-            kill -KILL "$p" 2>/dev/null || true
-        done
+        _k_kill KILL "${pids[@]}"
         _k_wait_dead "${pids[@]}" || true
     fi
     rm -f "$ready" "$ready.pids"
@@ -2086,15 +2140,17 @@ sub_pid="" tmp_path="" stub_pid="" _seen_62b=n
 if _k_wait_ready "$kfix/or-term.ready"; then
     read -r sub_pid tmp_path stub_pid < "$kfix/or-term.ready"
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62b=y
-    [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
+    _k_kill TERM "$sub_pid"
     _k_wait_dead "$sub_pid" "$stub_pid" || true
     rm -f "$kfix/or-term.ready" "$kfix/or-term.ready.pids"
 else
     _k_cleanup_ready "$kfix/or-term.ready"
 fi
+# The render touches the cache file before it fetches, so after a kill the file is
+# there and empty: a plain `! -e` would be wrong.
 _left_62b=$(find "$kcache" -maxdepth 1 -name '*.tmp.*' 2>/dev/null)
 [ "$_seen_62b" = y ] && [ ! -e "$tmp_path" ] && [ -z "$_left_62b" ] \
-    && ! grep -q '99' "$kcache/or-credits.json" 2>/dev/null \
+    && [ ! -s "$kcache/or-credits.json" ] \
     && ok "--cache-tmp: or-credits SIGTERM between create and mv removes *.tmp.*" \
     || bad "--cache-tmp or-credits SIGTERM: seen=$_seen_62b tmp=[$tmp_path] left=[$_left_62b]"
 
@@ -2109,7 +2165,7 @@ sub_pid="" tmp_path="" stub_pid="" _seen_62c=n
 if _k_wait_ready "$kfix/usage-term.ready"; then
     read -r sub_pid tmp_path stub_pid < "$kfix/usage-term.ready"
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62c=y
-    [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
+    _k_kill TERM "$sub_pid"
     _k_wait_dead "$sub_pid" "$stub_pid" || true
     rm -f "$kfix/usage-term.ready" "$kfix/usage-term.ready.pids"
 else
@@ -2142,7 +2198,7 @@ sub_pid="" tmp_path="" stub_pid="" _seen_62e=n
 if _k_wait_ready "$kfix/cr-term.ready"; then
     read -r sub_pid tmp_path stub_pid < "$kfix/cr-term.ready"
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62e=y
-    [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
+    _k_kill TERM "$sub_pid"
     _k_wait_dead "$sub_pid" "$stub_pid" "$sl_pid" || true
     rm -f "$kfix/cr-term.ready" "$kfix/cr-term.ready.pids"
 else
@@ -2166,7 +2222,7 @@ sub_pid="" tmp_path="" stub_pid="" _seen_62f=n _leftover_62f=n _swept_62f=n
 if _k_wait_ready "$kfix/or-kill.ready"; then
     read -r sub_pid tmp_path stub_pid < "$kfix/or-kill.ready"
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62f=y
-    kill -KILL "$sub_pid" "$stub_pid" 2>/dev/null || true
+    _k_kill KILL "$sub_pid" "$stub_pid"
     _k_wait_dead "$sub_pid" "$stub_pid" || true
     rm -f "$kfix/or-kill.ready" "$kfix/or-kill.ready.pids"
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _leftover_62f=y
@@ -2192,7 +2248,7 @@ sub_pid="" tmp_path="" stub_pid="" _seen_62g=n _dead_62g=n
 if _k_wait_ready "$kfix/or-mv-term.ready"; then
     read -r sub_pid tmp_path stub_pid < "$kfix/or-mv-term.ready"
     [ -n "$tmp_path" ] && [ -e "$tmp_path" ] && _seen_62g=y
-    [ -n "$sub_pid" ] && kill -TERM "$sub_pid" 2>/dev/null || true
+    _k_kill TERM "$sub_pid"
     _k_wait_dead "$sub_pid" "$stub_pid" && _dead_62g=y
     rm -f "$kfix/or-mv-term.ready" "$kfix/or-mv-term.ready.pids"
 else
@@ -2200,7 +2256,7 @@ else
 fi
 _left_62g=$(find "$kcache" -maxdepth 1 -name '*.tmp.*' 2>/dev/null)
 [ "$_seen_62g" = y ] && [ "$_dead_62g" = y ] && [ ! -e "$tmp_path" ] && [ -z "$_left_62g" ] \
-    && ! grep -q '66' "$kcache/or-credits.json" 2>/dev/null \
+    && [ ! -s "$kcache/or-credits.json" ] \
     && ok "--cache-tmp: or-credits SIGTERM during mv removes *.tmp.*" \
     || bad "--cache-tmp or-credits SIGTERM during mv: seen=$_seen_62g dead=$_dead_62g tmp=[$tmp_path] left=[$_left_62g]"
 
@@ -2219,6 +2275,19 @@ wait "$_stub_62h" 2>/dev/null || true
 [ "$_timed_out_62h" = y ] && [ "$_alive_62h" = n ] \
     && ok "--cache-tmp: _k_wait_ready timeout cleanup kills leaked stub process" \
     || bad "--cache-tmp timeout cleanup: timed_out=$_timed_out_62h alive=$_alive_62h"
+
+# 62i. A PID that is not this run's survives the cleanup: a sleep whose parent is not
+# this shell is recorded in a ready.pids file, and _k_cleanup_ready must leave it alone.
+rm -f "$kfix/foreign.ready" "$kfix/foreign.ready.pids"
+_foreign_62i=$(sleep 30 >/dev/null 2>&1 & echo $!)
+printf '%s %s\n' "$_foreign_62i" "$_foreign_62i" > "$kfix/foreign.ready.pids"
+_k_cleanup_ready "$kfix/foreign.ready"
+_alive_62i=n; _k_pid_alive "$_foreign_62i" && _alive_62i=y
+_pids_62i=gone; [ -e "$kfix/foreign.ready.pids" ] && _pids_62i=kept
+kill -KILL "$_foreign_62i" 2>/dev/null || true
+[ "$_alive_62i" = y ] && [ "$_pids_62i" = gone ] \
+    && ok "--cache-tmp: cleanup leaves a PID that is not this run's alone" \
+    || bad "--cache-tmp foreign PID: alive=$_alive_62i pids=$_pids_62i"
 
 unset TZ LC_ALL
 
