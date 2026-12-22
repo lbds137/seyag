@@ -429,9 +429,10 @@ jobs:
           fi
 
       # Checks that the repository's Claude settings on the base and default branches are
-      # compatible with this review. The checked-out tree is the PR merge commit, but the action
-      # restores .claude and the other config paths from the base branch for an untrusted PR, so
-      # the base and default branches are the settings that take effect.
+      # compatible with this review. On a pull_request run the checked-out tree is the PR merge
+      # commit, but the action restores .claude and the other config paths from the base branch
+      # for an untrusted PR; on a dispatched run it is the default branch. So the base and default
+      # branches are the settings that take effect.
       # Also lists the base branch's rules files for the reviewer.
       - name: Check the repository's Claude settings
         if: (github.event_name == 'workflow_dispatch' || needs.review-route.outputs.route == 'normal')
