@@ -10,12 +10,14 @@ the OpenRouter-sourced rows against OR's public models endpoint.
 
 Usage:
   price-table --emit            print {"modelPricing": {"overrides": {...}}}
-  price-table --merge           read the managed file (PRICE_TABLE_MANAGED_FILE,
+  price-table --merge [--prune] read the managed file (PRICE_TABLE_MANAGED_FILE,
                                 default /etc/claude-code/managed-settings.json),
-                                replace only the modelPricing key, print the result
-  price-table --apply           write the merged candidate to a tmpfile and print
+                                replace only the modelPricing key's table rows, keep
+                                installed rows the table lacks (--prune drops them),
+                                print the result
+  price-table --apply [--prune] write the merged candidate to a tmpfile and print
                                 the "! sudo install ..." line for the owner; never
-                                elevates itself
+                                elevates itself; same keep/prune rule as --merge
   price-table --sync            fetch OR /api/v1/models (PRICE_TABLE_MODELS_URL
                                 override), diff the OR-sourced rows, print a drift
                                 report + updated candidate on drift; read-only
@@ -29,6 +31,9 @@ Usage:
                                 dotted-version- and dated-snapshot-normalized;
                                 exit 1 if any uncovered id.
                                 Default window: the last 30 days; --since overrides.
+                                An uncovered id the managed file prices is reported
+                                as "installed only" instead: exit 1 only when an id
+                                is uncovered by both the table and the managed file.
   price-table --json            machine-readable table + OR key list + long cards
                                 + list-equivalent key list
 
@@ -44,6 +49,7 @@ field; the 5-minute rate is set everywhere (CC's default TTL).
 """
 import argparse
 import copy
+import functools
 import json
 import os
 import re
@@ -193,9 +199,7 @@ def local_family(tag):
     return None
 
 
-_TABLE_CACHE = []
-
-
+@functools.cache
 def table():
     """The effective table: TABLE plus one exact key per valid tag in
     PRICE_TABLE_LOCAL_TAGS, each carrying its family's rate tuple (a tag that is
@@ -203,9 +207,8 @@ def table():
     keys exactly (docs: https://code.claude.com/docs/en/settings-reference#modelpricing
     — docs-sourced, not runtime-confirmed), so one family row cannot price its
     variants; the tool expands the configured tags instead. An invalid tag is
-    reported once on stderr and skipped."""
-    if _TABLE_CACHE:
-        return _TABLE_CACHE[0]
+    reported once on stderr and skipped. Cached per process: callers must not
+    mutate the dict it returns."""
     eff = dict(TABLE)
     for tag in os.environ.get("PRICE_TABLE_LOCAL_TAGS", "").split():
         fam = local_family(tag)
@@ -213,7 +216,6 @@ def table():
             print(f"price-table: PRICE_TABLE_LOCAL_TAGS: {tag} matches no local family row; skipped", file=sys.stderr)
             continue
         eff.setdefault(tag, TABLE[fam])
-    _TABLE_CACHE.append(eff)
     return eff
 
 
@@ -221,8 +223,10 @@ def list_equivalent_keys():
     return sorted(k for k in table() if local_family(k) is not None)
 
 
-def covered(model):
-    """Does a table row cover this id for CC or api-credit? Exact,
+def covered(model, keys=None):
+    """Does a table row cover this id for CC or api-credit? `keys` is the key set
+    to look in (default: the table); the audit also checks the managed file's
+    installed rows with the same rules. Exact,
     bracket-stripped, or — claude-* and anthropic/claude-* only — provider
     prefix stripped, dotted version normalized (5.5 -> 5-5), and/or a dated
     snapshot stripped (a bare claude-haiku-4-5 row applies to
@@ -253,7 +257,7 @@ def covered(model):
             DATED_SNAPSHOT.sub("", base),
             DATED_SNAPSHOT.sub("", dashed),
         ))
-    eff = table()
+    eff = table() if keys is None else keys
     return any(s in eff for s in stems)
 
 
@@ -290,19 +294,50 @@ def load_managed(path):
     return data
 
 
-def merged_content():
+def installed_part(container, key):
+    """container[key] as a dict: absent = {}; present but not a dict = {} with a
+    stderr line, so the rewrite replaces it."""
+    if key not in container:
+        return {}
+    val = container[key]
+    if isinstance(val, dict):
+        return val
+    print(f"price-table: installed modelPricing is not usable ({type(val).__name__}); replaced", file=sys.stderr)
+    return {}
+
+
+def merged_content(prune=False):
+    """The managed content with its modelPricing rebuilt: the candidate's rows,
+    plus each installed row the table lacks (kept verbatim unless prune); other
+    keys inside the installed modelPricing stay; other top-level keys untouched."""
     merged = load_managed(managed_path())
-    merged.update(copy.deepcopy(candidate()))
+    rows = copy.deepcopy(candidate())["modelPricing"]["overrides"]
+    installed_mp = installed_part(merged, "modelPricing")
+    installed = installed_part(installed_mp, "overrides")
+    extra = sorted(k for k in installed if k not in rows)
+    names = ", ".join(extra)
+    if extra and prune:
+        print(f"price-table: dropped {len(extra)} installed row(s) the table lacks: {names}", file=sys.stderr)
+    elif extra:
+        for k in extra:
+            rows[k] = copy.deepcopy(installed[k])
+        print(f"price-table: kept {len(extra)} installed row(s) the table lacks: {names} (--prune drops them)", file=sys.stderr)
+        local =[k for k in extra if local_family(k) is not None]
+        if local:
+            print(f"price-table: local tag(s) {', '.join(local)}: list them in PRICE_TABLE_LOCAL_TAGS to keep their rates in step with the table", file=sys.stderr)
+    new_mp = dict(installed_mp)
+    new_mp["overrides"] = rows
+    merged["modelPricing"] = new_mp
     return merged
 
 
-def cmd_merge():
-    print_json(merged_content())
+def cmd_merge(prune=False):
+    print_json(merged_content(prune))
 
 
-def cmd_apply():
+def cmd_apply(prune=False):
     # Load and merge BEFORE mkstemp: an existing-file failure must not leak a tmpfile.
-    merged = merged_content()
+    merged = merged_content(prune)
     fd, tmp = tempfile.mkstemp(prefix="price-table-", suffix=".json")
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(merged, fh, indent=2, sort_keys=True)
@@ -427,6 +462,20 @@ def transcript_models(root, since):
                     yield model, f, ts
 
 
+def installed_overrides():
+    """The managed file's installed modelPricing overrides, or {} when the file is
+    absent. A file that cannot be read is noted on stderr and the audit goes on
+    without it."""
+    try:
+        managed = load_managed(managed_path())
+    except SystemExit as e:
+        print(f"{e.code} (audit goes on without it)", file=sys.stderr)
+        return {}
+    mp = managed.get("modelPricing")
+    overrides = mp.get("overrides") if isinstance(mp, dict) else None
+    return overrides if isinstance(overrides, dict) else {}
+
+
 def cmd_audit(args):
     root = Path(os.environ.get("CLAUDE_PROJECTS_DIR") or Path.home() / ".claude/projects")
     if not root.is_dir():
@@ -438,22 +487,34 @@ def cmd_audit(args):
             sys.exit("price-table: --since takes Nd (days), e.g. --since 7d")
         days = int(m.group(1))
     since = datetime.now(timezone.utc) - timedelta(days=days)
-    seen = {}
+    installed = installed_overrides()
+    uncovered = {}
+    installed_only = {}
     for model, f, _ts in transcript_models(root, since):
         if covered(model):
             continue
-        seen.setdefault(model, f)
-    if not seen:
+        if covered(model, installed):
+            installed_only.setdefault(model, f)
+        else:
+            uncovered.setdefault(model, f)
+    if not uncovered and not installed_only:
         print(f"audit: every model id in the last {days}d of transcripts has a table row")
         return 0
-    for model in sorted(seen):
-        line = f"uncovered: {model}  ({seen[model]})"
+    for model in sorted(uncovered):
+        line = f"uncovered: {model}  ({uncovered[model]})"
         fam = local_family(model)
         if fam is not None:
             line += f"  [local family {fam} has a row; add the tag to PRICE_TABLE_LOCAL_TAGS]"
         print(line)
-    print(f"audit: {len(seen)} uncovered model id(s) in the last {days}d; add rows or correct the table")
-    return 1
+    for model in sorted(installed_only):
+        fix = "add the tag to PRICE_TABLE_LOCAL_TAGS" if local_family(model) is not None else "add a table row"
+        print(f"installed only: {model}  ({installed_only[model]})  "
+              f"[priced by the managed file, not by the table built now; {fix}]")
+    if uncovered:
+        print(f"audit: {len(uncovered)} uncovered model id(s) in the last {days}d; add rows or correct the table")
+    if installed_only:
+        print(f"audit: {len(installed_only)} model id(s) priced only by the managed file")
+    return 1 if uncovered else 0
 
 
 def long_cards():
@@ -468,21 +529,24 @@ def cmd_json():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--emit", action="store_true", help="print the modelPricing candidate")
-    ap.add_argument("--merge", action="store_true", help="merge the candidate into the managed file's content and print it")
-    ap.add_argument("--apply", action="store_true", help="write a merged tmpfile and print the ! sudo install line for the owner")
+    ap.add_argument("--merge", action="store_true", help="merge the candidate into the managed file's modelPricing and print the result; installed rows the table lacks are kept")
+    ap.add_argument("--apply", action="store_true", help="write a merged tmpfile and print the ! sudo install line for the owner; installed rows the table lacks are kept")
+    ap.add_argument("--prune", action="store_true", help="with --merge or --apply: drop installed rows the table lacks instead of keeping them")
     ap.add_argument("--sync", action="store_true", help="diff OR-sourced rows against the live OR models endpoint")
-    ap.add_argument("--audit", action="store_true", help="flag transcript model ids the table does not cover")
+    ap.add_argument("--audit", action="store_true", help="flag transcript model ids the table does not cover; ids only the managed file prices are named as installed only")
     ap.add_argument("--since", help="audit window in days, e.g. 7d (default: 30d)")
     ap.add_argument("--json", action="store_true", help="machine-readable table, OR keys and long cards")
     a = ap.parse_args()
+    if a.prune and not (a.merge or a.apply):
+        ap.error("--prune goes with --merge or --apply")
     if sum(bool(getattr(a, n)) for n in ("emit", "merge", "apply", "sync", "audit", "json")) != 1:
         ap.error("exactly one of --emit --merge --apply --sync --audit --json")
     if a.emit:
         print_json(candidate())
     elif a.merge:
-        cmd_merge()
+        cmd_merge(a.prune)
     elif a.apply:
-        cmd_apply()
+        cmd_apply(a.prune)
     elif a.sync:
         sys.exit(cmd_sync())
     elif a.audit:
