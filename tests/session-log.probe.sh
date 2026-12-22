@@ -910,6 +910,23 @@ CLAUDE_PROJECTS_DIR="$CMDH" run stats --since 2026-10-01 --until 2026-10-01 --js
   || bad "command hook names: $(jq 'dict(sorted(g["anthropic:claude-opus-5-5"]["error_classes"].items()))') $(cat "$T/out")"
 [ "$(python3 -c 'import json,sys; print(sorted(json.load(sys.stdin)["retries"]))' < "$T/out")" = "['15', '7', 'a-b-guard', 'cwd-drift-guard', 'edit-lock', 'lossy-pipe-guard', 'path', 'python-heredoc-edit-guard', 'qwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiop', 't']" ] \
   && ok "retries keys carry the same names as the error classes" || bad "command hook retries keys: $(python3 -c 'import json,sys; print(sorted(json.load(sys.stdin)["retries"]))' < "$T/out")"
+# TASK-484: a block run through the event bundle runner (run.sh --event <Event>) is named by its banner title; a
+# named run.sh <hook> keeps its bracket name. Own fixture root, so no earlier count moves.
+BUN="$T/stats-bundle"; mkdir -p "$BUN/-home-deck-bundle"
+cat > "$BUN/-home-deck-bundle/$S_ID.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-10-01T16:00:01Z","requestId":"b1","message":{"id":"msg_bun1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"tb1","name":"Bash","input":{"command":"a"}},{"type":"tool_use","id":"tb2","name":"Bash","input":{"command":"b"}},{"type":"tool_use","id":"tb3","name":"Bash","input":{"command":"c"}},{"type":"tool_use","id":"tb4","name":"Bash","input":{"command":"d"}}]}}
+{"type":"user","timestamp":"2026-10-01T16:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"tb1","is_error":true,"content":"PreToolUse:Bash hook error: [bash \"/x/plugin/hooks/run.sh\" --event PreToolUse]: ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSAMPLE PIPE GUARD — output filtered\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"}]}}
+{"type":"user","timestamp":"2026-10-01T16:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"tb2","is_error":true,"content":"PreToolUse:Bash hook error: [bash /x/plugin/hooks/run.sh --event PreToolUse]: SAMPLE EDIT GUARD: reason"}]}}
+{"type":"user","timestamp":"2026-10-01T16:00:04Z","message":{"content":[{"type":"tool_result","tool_use_id":"tb3","is_error":true,"content":"PreToolUse:Bash hook error: [bash \"/x/plugin/hooks/run.sh\" --event PreToolUse]: ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"}]}}
+{"type":"user","timestamp":"2026-10-01T16:00:05Z","message":{"content":[{"type":"tool_result","tool_use_id":"tb4","is_error":true,"content":"PreToolUse:Bash hook error: [bash \"/x/plugin/hooks/run.sh\" named-guard]: OTHER TITLE — text"}]}}
+EOF
+CLAUDE_PROJECTS_DIR="$BUN" run stats --since 2026-10-01 --until 2026-10-01 --json
+python3 - "$T/out" <<'PY' && ok "event-bundle runner blocks are named by banner title; a rules-only body falls back to the event, a named hook keeps its bracket name" || bad "bundle names: $(cat "$T/out")"
+import json, sys
+g = json.load(open(sys.argv[1]))
+want = {"hook:sample-pipe-guard": 1, "hook:sample-edit-guard": 1, "hook:PreToolUse": 1, "hook:named-guard": 1}
+sys.exit(0 if [x["error_classes"] for x in g["groups"] if x["key"] == ["anthropic:claude-opus-5-5"]] == [want] else 1)
+PY
 # The usage key is (gk(drv), message.id, requestId): one (id, requestId) pair under two drivers stays two entries.
 DUP="$T/stats-dup"; mkdir -p "$DUP/-home-deck-dup"
 cat > "$DUP/-home-deck-dup/$S_ID.jsonl" <<EOF
@@ -1095,6 +1112,27 @@ run ledger --extract-due --project beta; [ $rc = 1 ] \
   && ok "extract-due: extract file with no === or --- headers is still missing" \
   || bad "extract-due headerless extract: $(cat "$T/out")"
 rm -f "$BETA/$UNKNOWN.jsonl" "$BETA/mined-corpus/corpus/$UNKNOWN.txt" "$BETA/mined-corpus/corpus/$UNKNOWN.agent.txt"
+# TASK-481: a sweep keeps extracts in a corpus root, deeper than the project's own folder. Transcript $C_ID (beta) is
+# 25 days old, its own owner extract is fresh, its own agent extract is absent, its last event is about 06:01Z.
+SW="$T/.claude/mined-corpus/sweep-a/extracts/beta"; mkdir -p "$SW"
+printf '=== 2026-09-24T06:01:00Z [agent] ===\nsweep reply\n' > "$SW/$C_ID.agent.txt"
+xrun -- ledger --extract-due --project beta; [ $rc = 0 ] && [ "$(cat "$T/out")" = "# extract-due  window 30d (default)" ] \
+  && ok "extract-due counts a fresh extract in a sweep folder under the config dir's mined-corpus" || bad "extract-due sweep fresh: rc=$rc $(cat "$T/out")"
+run ledger --extract-due --project beta; [ $rc = 1 ] && grep -q "^Projects-beta  cccccccc  25d  due-in 5d  agent  missing$" "$T/out" \
+  && ok "extract-due with SYG_SESSION_LOG_CORPUS=off reads only the project's own corpus folder" || bad "extract-due corpus off: rc=$rc $(cat "$T/out")"
+printf '=== 2026-09-24T01:01:00Z [agent] ===\nfive hours old\n' > "$BETA/mined-corpus/corpus/$C_ID.agent.txt"
+xrun -- ledger --extract-due --project beta; [ $rc = 0 ] && [ "$(cat "$T/out")" = "# extract-due  window 30d (default)" ] \
+  && ok "extract-due judges by the newest extract when the project's own copy is stale" || bad "extract-due newest: rc=$rc $(cat "$T/out")"
+rm -f "$BETA/mined-corpus/corpus/$C_ID.agent.txt"
+printf '=== 2026-09-24T01:01:00Z [agent] ===\nstale sweep reply\n' > "$SW/$C_ID.agent.txt"
+xrun -- ledger --extract-due --project beta; [ $rc = 1 ] && [ "$(sed -n 2p "$T/out")" = "Projects-beta  cccccccc  25d  due-in 5d  agent  stale by 5h" ] \
+  && [ "$(wc -l < "$T/out")" = 2 ] && ok "extract-due reports a stale sweep-folder extract as stale, not missing" \
+  || bad "extract-due sweep stale: rc=$rc $(cat "$T/out")"
+rm -f "$SW/$C_ID.agent.txt"; EL="$T/elsewhere/s1"; mkdir -p "$EL"
+printf '=== 2026-09-24T06:01:00Z [agent] ===\nelsewhere reply\n' > "$EL/$C_ID.agent.txt"
+xrun SYG_SESSION_LOG_CORPUS="$T/elsewhere" -- ledger --extract-due --project beta; [ $rc = 0 ] && [ "$(cat "$T/out")" = "# extract-due  window 30d (default)" ] \
+  && ok "extract-due looks in the roots SYG_SESSION_LOG_CORPUS names" || bad "extract-due named root: rc=$rc $(cat "$T/out")"
+rm -f "$EL/$C_ID.agent.txt" && rmdir "$EL" "$T/elsewhere" "$SW" "$T/.claude/mined-corpus/sweep-a/extracts" "$T/.claude/mined-corpus/sweep-a" "$T/.claude/mined-corpus"
 run ledger && cmp -s "$T/ledger.before" "$T/out" \
   && ok "claim canary: default ledger output is byte-identical" || bad "default ledger drifted"
 

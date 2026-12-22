@@ -38,6 +38,27 @@ out=$("$SE" --help 2>&1); [ $? = 0 ] && grep -q "Usage:" <<< "$out" && grep -q "
   && ok "--help prints the whole usage and exits 0" || bad "--help"
 "$SE" "$T/o4" >/dev/null 2>&1; [ $? = 2 ] && ok "too few arguments exits 2" || bad "too few args"
 
+# --since keeps entries strictly after a fractional-second bound (TASK-495): the logs stamp .fff + Z.
+F="$T/frac.jsonl"
+cat > "$F" <<'EOF'
+{"type":"user","timestamp":"2026-09-24T01:00:00.122Z","message":{"content":"turn-one"}}
+{"type":"user","timestamp":"2026-09-24T01:00:00.123Z","message":{"content":"turn-two"}}
+{"type":"user","timestamp":"2026-09-24T01:00:00.124Z","message":{"content":"turn-three"}}
+EOF
+"$SE" --since 2026-09-24T01:00:00.123Z "$T/f1" "$F" >/dev/null 2>&1
+grep -q "turn-three" "$T/f1/frac.txt" && ! grep -q "turn-one\|turn-two" "$T/f1/frac.txt" \
+  && ok "--since with milliseconds keeps only entries strictly after it" || bad "--since milliseconds"
+"$SE" --since 2026-09-24T01:00:00.123456Z "$T/f2" "$F" >/dev/null 2>&1
+grep -q "turn-three" "$T/f2/frac.txt" && ! grep -q "turn-one\|turn-two" "$T/f2/frac.txt" \
+  && ok "--since with microseconds is cut to milliseconds" || bad "--since microseconds"
+"$SE" --since 2026-09-24T01:00:00.1 "$T/f3" "$F" >/dev/null 2>&1
+grep -q "turn-one" "$T/f3/frac.txt" && grep -q "turn-two" "$T/f3/frac.txt" && grep -q "turn-three" "$T/f3/frac.txt" \
+  && ok "--since with one fraction digit is zero-padded" || bad "--since one digit"
+"$SE" --since 2026-09-24T01:00.5 "$T/f4" "$F" >/dev/null 2>&1; r4=$?
+"$SE" --since 2026-09-24T01:00:00.123-04:00 "$T/f5" "$F" >/dev/null 2>&1; r5=$?
+[ $r4 = 2 ] && [ $r5 = 2 ] && ok "--since still rejects a fraction without seconds and an offset after a fraction" \
+  || bad "--since rejects: $r4 $r5"
+
 # A headless -p prompt is logged as enqueue + dequeue + an identical user entry (TASK-81).
 R="$T/rep.jsonl"
 cat > "$R" <<'EOF'

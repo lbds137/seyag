@@ -28,6 +28,8 @@ Usage:
                                                     the cleanupPeriodDays window (mtime-approximated;
                                                     procedures-*.txt freshness is out of scope for v1; exits 0
                                                     when nothing due, 1 when rows print, 2 on usage error).
+                                                    --extract-due also accepts an extract found in any corpus root
+                                                    ($SYG_SESSION_LOG_CORPUS); off leaves only the project's own folder.
   session-log mark   --lens L[,L...] [--note TEXT] TRANSCRIPT FROM TO
                                                     record a mined span in the ledger
 
@@ -60,7 +62,8 @@ grep:     Python re over decoded text. Roles: user = owner turns and mid-turn qu
           root>:<line>; time = the file's mtime; files with a NUL byte in their first 8 KB are
           skipped; JSON in a corpus file is NOT decoded; $SYG_SESSION_LOG_CORPUS is a
           colon-separated list of glob entries (~ expanded) replacing the default roots, off or
-          --no-corpus excludes it); and Antigravity (agy) transcripts under
+          --no-corpus excludes it; ledger --extract-due also accepts an extract found in any of these
+          roots, and off leaves only the project's own folder); and Antigravity (agy) transcripts under
           $SYG_AGY_BRAIN_DIR (default ${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/brain;
           off or --no-agy excludes it; skipped when CLAUDE_PROJECTS_DIR is set without
           SYG_AGY_BRAIN_DIR; $SYG_AGY_SUMMARIES_DB overrides the optional SQLite workspace map).
@@ -1054,9 +1057,14 @@ def history_file(a):
 
 
 def corpus_roots(a):
-    """[(dir, label)] of existing corpus roots, or None when the source is off."""
+    """[(dir, label)] of existing corpus roots for grep, or None when --no-corpus, --app or the knob turns it off."""
+    return None if a.no_corpus or a.app else corpus_dirs()
+
+
+def corpus_dirs():
+    """[(dir, label)] of existing corpus roots, or None when the knob is off."""
     knob = os.environ.get("SYG_SESSION_LOG_CORPUS") or ""
-    if a.no_corpus or a.app or knob == "off":
+    if knob == "off":
         return None
     found = []
     if knob:
@@ -1469,19 +1477,20 @@ def cleanup_window():
     return 30, "default"
 
 
-def extract_state(corpus, tid, suf, last_ev):
-    """Extract state for one transcript×lens: 'missing', 'stale by <Nh>|<Nd>', or None (fresh)."""
-    p = corpus / f"{tid}{suf}.txt"
-    if not p.is_file():
-        return "missing"
+def extract_state(paths, last_ev):
+    """Extract state for one transcript×lens over its candidate files: 'missing', 'stale by <Nh>|<Nd>', or None (fresh).
+    The newest header stamp across the candidates that exist decides."""
     last_ext = None
-    with p.open(encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            if line.startswith(("=== ", "--- ")):
-                parts = line.split()
-                ts = log_ts(parts[1]) if len(parts) >= 2 else None
-                if ts and (last_ext is None or ts > last_ext):
-                    last_ext = ts
+    for p in paths:
+        if not p.is_file():
+            continue
+        with p.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith(("=== ", "--- ")):
+                    parts = line.split()
+                    ts = log_ts(parts[1]) if len(parts) >= 2 else None
+                    if ts and (last_ext is None or ts > last_ext):
+                        last_ext = ts
     if last_ext is None:
         return "missing"
     diff = (last_ev - last_ext).total_seconds()
@@ -1504,6 +1513,11 @@ def cmd_extract_due(a, since, until, shown):
     now = datetime.now(UTC).timestamp()
     lenses = [l for l in shown if l in EXTRACT_LENSES]
     print(f"# extract-due  window {window}d ({src})")
+    index = {}   # extract file name -> its paths under every corpus root, at any depth (a sweep keeps them deeper)
+    for root, _label in corpus_dirs() or ():
+        for rel in corpus_files(root):
+            if rel.endswith(".txt"):
+                index.setdefault(os.path.basename(rel), []).append(Path(root) / rel)
     rows = 0
     for s in sorted(summaries(a, since, until), key=lambda s: (project(s["slug"]), s["entries"][0][0], s["id"])):
         age_secs = now - s["path"].stat().st_mtime
@@ -1517,7 +1531,8 @@ def cmd_extract_due(a, since, until, shown):
             last_ev = s.get(key)
             if last_ev is None:
                 continue
-            st = extract_state(corpus, s["id"], suf, last_ev)
+            own = corpus / f"{s['id']}{suf}.txt"
+            st = extract_state([own, *index.get(f"{s['id']}{suf}.txt", [])], last_ev)
             if st:
                 print(f"{project(s['slug'])}  {id8(s['id'])}  {age}d  due-in {due}d  {lens}  {st}")
                 rows += 1
@@ -1668,6 +1683,7 @@ def cmd_mark(a):
 MID_TAG_RE = re.compile(r"^<([a-z][a-z0-9-]*)[\s>/]")
 HOOK_ERR_RE = re.compile(r"^\w+:\w+ hook error: \[(.*?)\]:")
 HOOK_INDEX_RE = re.compile(r"^command hook \d+$")
+HOOK_BUNDLE_RE = re.compile(r"run\.sh[\"']?\s+--event\b")
 RULE_LINE_RE = re.compile(r"[─-╿\-=_\s]*")
 BYPASS_RE = re.compile(r"\b((?:SYG|HARNESS)_(?:ALLOW_[A-Z_]+|[A-Z_]+_CHECKED))=")
 CLASSIFIER_REASON_RE = re.compile(r"Reason: \[([^\]]*)\]")
@@ -1835,8 +1851,8 @@ def banner_name(body):
 
 
 def hook_label(bracket, body):
-    """hook_name, except a "command hook <N>" bracket is an index, so its name comes from the banner in the body."""
-    if HOOK_INDEX_RE.match(bracket):
+    """hook_name, except an index or event-bundle bracket (command hook <N>, run.sh --event <Event>) names no guard, so its name comes from the banner in the body."""
+    if HOOK_INDEX_RE.match(bracket) or HOOK_BUNDLE_RE.search(bracket):
         return banner_name(body) or hook_name(bracket)
     return hook_name(bracket)
 
