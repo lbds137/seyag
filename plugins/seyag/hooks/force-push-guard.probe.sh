@@ -11,6 +11,7 @@
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 unset SYG_DISABLE SYG_ENABLE SYG_PROFILE SYG_FORCE_PUSH_ALLOW SYG_FORCE_PUSH_ALLOW_MODE SYG_FP_TEMP_ROOTS_OVERRIDE
+unset A B C D EMPTY BAR  # test variables: expand_vars reads the environment for names it has no state for
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/force-push-guard.sh"
@@ -96,6 +97,28 @@ ask() {
     fail=1
   else
     echo "ok   [$label]: ask"
+  fi
+}
+
+# deny <label> <cwd> <command> [VAR=val...]: one deny object, shape pinned.
+deny() {
+  local label=$1 cwd=$2 cmd=$3
+  shift 3
+  run_hook "$(payload "$cwd" "$cmd")" "$@"
+  if [ "$RC" != 0 ] || [ -n "$ERR" ]; then
+    echo "FAIL [$label]: rc=$RC stderr=$ERR"
+    fail=1
+  elif ! jq -e '
+      (keys == ["hookSpecificOutput"])
+      and (.hookSpecificOutput | keys == ["hookEventName", "permissionDecision", "permissionDecisionReason"])
+      and .hookSpecificOutput.hookEventName == "PreToolUse"
+      and .hookSpecificOutput.permissionDecision == "deny"
+      and (.hookSpecificOutput.permissionDecisionReason | startswith("EMPTY-SOURCE PUSH GUARD"))
+    ' >/dev/null 2>&1 <<<"$OUT" || [ "$(wc -l <<<"$OUT")" != 1 ]; then
+    echo "FAIL [$label]: no exact deny JSON on stdout: $OUT"
+    fail=1
+  else
+    echo "ok   [$label]: deny"
   fi
 }
 
@@ -344,6 +367,85 @@ if [ "$rc" = 0 ] && [ -z "$out" ] && [ ! -s "$ERRF" ]; then
 else
   echo "FAIL [7b SYG_DISABLE=force-push via run.sh]: rc=$rc out=$out err=$(cat "$ERRF")"
   fail=1
+fi
+
+# 8. Empty-source push (TASK-454): a refspec whose source can expand to nothing
+# is denied before it runs, because git reads ':<dst>' and deletes <dst>.
+deny '8a quoted $C source' "$REPO" 'git push origin "$C:refs/heads/b"'
+reason_has "8a reason names the source" 'takes its source from $C.'
+reason_has "8a reason names the deleted branch" 'deletes b on the remote'
+reason_has "8a reason names the :? form" '${C:?}'
+reason_has "8a reason names the off switch" 'SYG_DISABLE=force-push'
+reason_has "8a reason names a literal commit id" 'A literal commit id works too.'
+deny '8b unquoted $C source' "$REPO" 'git push origin $C:refs/heads/b'
+deny '8c set empty in the same command' "$REPO" 'EMPTY=; git push origin "$EMPTY:refs/heads/b"'
+deny '8d set from a substitution' "$REPO" 'C=$(git rev-parse x) && git push origin "$C:refs/heads/b"'
+deny '8e $(...) source' "$REPO" 'git push origin "$(git rev-parse HEAD):refs/heads/b"'
+deny '8f $(...) source holding a colon' "$REPO" 'git push origin "$(cut -d: -f1 x):refs/heads/b"'
+deny '8g unquoted backtick source' "$REPO" 'git push origin `git rev-parse HEAD`:refs/heads/b'
+deny '8h ${C:0:8} source' "$REPO" 'git push origin "${C:0:8}:refs/heads/b"'
+deny '8i ${C?} only checks unset' "$REPO" 'git push origin "${C?}:refs/heads/b"'
+deny '8j ${C:-$D} default can be empty' "$REPO" 'git push origin "${C:-$D}:refs/heads/b"'
+deny '8k two expansions' "$REPO" 'git push origin "$A$B:refs/heads/b"'
+deny '8l + source is denied, not asked' "$REPO" 'git push origin "+$C:refs/heads/b"'
+deny '8m second refspec' "$REPO" 'git push origin main "$C:refs/heads/b"'
+deny '8n deny wins over an earlier ask' "$REPO" 'git push -f origin x; git push origin "$C:refs/heads/b"'
+deny '8o the force allow list does not excuse it' "$REPO" 'git push origin "$C:refs/heads/feat/x"' SYG_FORCE_PUSH_ALLOW='feat/*'
+deny '8p git -C and bash -c' "$TMP" "bash -c 'git -C $REPO push origin \"\$1:refs/heads/b\"' _ x"
+
+pass '8q ${C:?}' "$REPO" 'git push origin "${C:?}:refs/heads/b"'
+pass '8r ${C:?message}' "$REPO" 'git push origin "${C:?no sha}:refs/heads/b"'
+pass '8s literal sha' "$REPO" "git push origin $SHA:refs/heads/b"
+pass '8t literal ref and HEAD' "$REPO" 'git push origin main:b HEAD:refs/heads/c'
+pass '8u value set from a literal in the same command' "$REPO" 'C=main; git push origin "$C:refs/heads/b"'
+pass '8v literal prefix' "$REPO" 'git push origin "refs/heads/$C:refs/heads/b"'
+pass '8w literal suffix' "$REPO" 'git push origin "$C^{commit}:refs/heads/b"'
+pass '8x no colon' "$REPO" 'git push origin "$C"'
+pass '8y literal :branch delete' "$REPO" 'git push origin :b'
+pass '8z --delete with a variable' "$REPO" 'git push --delete origin "$B"'
+pass '8aa --dry-run' "$REPO" 'git push --dry-run origin "$C:refs/heads/b"'
+pass '8ab literal default' "$REPO" 'git push origin "${C:-main}:refs/heads/b"'
+pass '8ac variable destination, literal source' "$REPO" 'git push origin "main:refs/heads/$B"'
+pass '8ad push text inside a commit message' "$REPO" "git commit -m 'git push origin \"\$C:refs/heads/b\"'"
+SEAM_UNSET=1
+pass '8ae temp-root repo' "$REPO" 'git push origin "$C:refs/heads/b"'
+SEAM_UNSET=0
+
+# 8af: the premise. An empty source with a colon deletes the remote branch.
+# Green on the base too: it pins what the judge guards against, not the judge.
+mkup prem8af
+git -C "$TMP/prem8af" push -q origin feat/x:refs/heads/doomed >/dev/null 2>&1
+pre8af=$(git ls-remote "$TMP/prem8af.git" refs/heads/doomed 2>/dev/null)
+E=
+git -C "$TMP/prem8af" push -q origin "$E:refs/heads/doomed" >/dev/null 2>&1
+post8af=$(git ls-remote "$TMP/prem8af.git" refs/heads/doomed 2>/dev/null)
+if [ -n "$pre8af" ] && [ -z "$post8af" ]; then
+  echo "ok   [8af git deletes the branch when the source is empty]"
+else
+  echo "FAIL [8af git deletes the branch when the source is empty]: before=$pre8af after=$post8af"; fail=1
+fi
+
+# 8ag-8am (TASK-454 round 2): a destination that empties with its source is not a
+# hit (git refuses ':refs/heads/' and deletes nothing); positional parameters count.
+pass '8ag loop: destination empties with the source' "$REPO" 'for b in x y; do git push origin "$b:refs/heads/$b"; done'
+pass '8ah destination is the source' "$REPO" 'git push origin "$B:$B"'
+pass '8ai destination ends in the source after a slash' "$REPO" 'git push origin "$B:refs/heads/feat/$B"'
+pass '8aj ${1:?}' "$REPO" 'git push origin "${1:?}:refs/heads/b"'
+pass '8ak ${1:-main}' "$REPO" 'git push origin "${1:-main}:refs/heads/b"'
+deny '8al destination empties to a real name' "$REPO" 'git push origin "$B:refs/heads/x-$B"'
+deny '8am destination ends in a different variable' "$REPO" 'git push origin "$B:refs/heads/$BAR"'
+
+# 8an: premise. git refuses an emptied destination and keeps the remote branches.
+mkup prem8an
+git -C "$TMP/prem8an" push -q origin feat/x:refs/heads/kept >/dev/null 2>&1
+pre8an=$(git ls-remote "$TMP/prem8an.git" refs/heads/kept 2>/dev/null)
+git -C "$TMP/prem8an" push -q origin ":refs/heads/" >/dev/null 2>&1
+rc8an=$?
+post8an=$(git ls-remote "$TMP/prem8an.git" refs/heads/kept 2>/dev/null)
+if [ "$rc8an" -ne 0 ] && [ -n "$pre8an" ] && [ -n "$post8an" ]; then
+  echo "ok   [8an git refuses an emptied destination and keeps the branch]"
+else
+  echo "FAIL [8an git refuses an emptied destination and keeps the branch]: rc=$rc8an before=$pre8an after=$post8an"; fail=1
 fi
 
 [ "$fail" = 0 ] && echo "force-push-guard probe: all ok" || echo "force-push-guard probe: FAILED"

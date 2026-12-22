@@ -21,7 +21,7 @@ import json_fields
 
 def _run_judge(cmd, cwd, session_id):
     """Import the judge lib with the command text on fd 3 (its contract) and
-    return what it printed (the ask JSON, or nothing on a silent exit). fd 3
+    return what it printed (the ask or deny JSON, or nothing on a silent exit). fd 3
     is a temp FILE, like bash's 3<<<"$CMD": a pipe would block past 64 KiB,
     since the judge reads fd 3 only once, at import. The temp file is
     unlinked as soon as fd 3 is dup2'd, so a SIGKILL mid-judge leaves no

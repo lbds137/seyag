@@ -11,6 +11,11 @@ A forcing push passes when its repo's common git dir lies under a temp root, or
 when every destination branch matches a glob in env SYG_FORCE_PUSH_ALLOW and
 none is the remote's default branch. The first other forcing push is the hit.
 
+A push whose refspec source is only shell expansions, none guaranteed non-empty
+(`"$C:refs/heads/b"` with C empty makes git delete b), is denied (TASK-454).
+Not for -n/--dry-run, --delete/-d, or a temp-root repo; SYG_FORCE_PUSH_ALLOW does
+not excuse it. A deny wins over an ask anywhere in the command.
+
 Imported (not piped) by `force-push-guard.sh` so CPython caches its bytecode.
 Runs on import; any exception prints nothing and exits 0.
 
@@ -19,8 +24,8 @@ Contract:
     payload session id), `SYG_FORCE_PUSH_ALLOW`, `CLAUDE_JOB_DIR`,
     `SYG_SCRATCH_ROOT`, and the test seam `SYG_FP_TEMP_ROOTS_OVERRIDE`
     (newline-separated roots replacing the temp-root list; empty means none).
-  - output: at most one line, a JSON object with the ask decision; nothing
-    otherwise.
+  - output: at most one line, a JSON object with an ask or a deny decision;
+    nothing otherwise.
 """
 
 import fnmatch
@@ -56,6 +61,10 @@ HEAD_ONLY = frozenset(("HEAD", "@"))
 SHA_SHAPED = re.compile(r"^[0-9a-fA-F]{7,40}$")
 LABEL_MAX = 160
 UNRESOLVED = "an unresolved branch"
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+SPECIAL_PARAMS = frozenset("?@*#!$-")
+REQUIRED_SET = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+):\?")  # `${N:?...}`: non-empty or the shell stops
+DEFAULT_SET = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+):[-=][^$`]+\Z")  # `${N:-w}` with a literal non-empty w
 
 
 class Context:
@@ -219,6 +228,132 @@ def push_dest(d, given_remote):
     return push_remote, None
 
 
+def _match_close(s, i, opener, closer):
+    """Index just past the bracket closing s[i] (an opener), honouring nesting; None when unclosed."""
+    depth = 0
+    for j in range(i, len(s)):
+        if s[j] == opener:
+            depth += 1
+        elif s[j] == closer:
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    return None
+
+
+def _guaranteed(body):
+    """True when a `${...}` body cannot expand to nothing: `${N:?...}`, or `${N:-w}` / `${N:=w}` with a non-empty w holding no $ or backtick."""
+    return REQUIRED_SET.match(body) is not None or DEFAULT_SET.match(body) is not None
+
+
+def _expansion_at(s, i):
+    """(end, guaranteed) for the shell expansion starting at s[i] (a `$` or a backtick), or None."""
+    if s[i] == "`":
+        j = s.find("`", i + 1)
+        return None if j < 0 else (j + 1, False)
+    nxt = s[i + 1:i + 2]
+    if nxt == "{":
+        end = _match_close(s, i + 1, "{", "}")
+        return None if end is None else (end, _guaranteed(s[i + 2:end - 1]))
+    if nxt == "(":
+        end = _match_close(s, i + 1, "(", ")")
+        return None if end is None else (end, False)
+    name = NAME.match(s, i + 1)
+    if name:
+        return name.end(), False
+    if nxt and (nxt.isdigit() or nxt in SPECIAL_PARAMS):
+        return i + 2, False
+    return None
+
+
+def _split_source(s):
+    """(colon index, guaranteed flags) when s is one or more expansions then ':'; None otherwise."""
+    i = 0
+    flags = []
+    while i < len(s) and s[i] != ":":
+        if s[i] not in "$`":
+            return None  # a literal character in the source: git rejects it when empty
+        hit = _expansion_at(s, i)
+        if hit is None:
+            return None
+        i, guaranteed = hit
+        flags.append(guaranteed)
+    if i >= len(s) or not flags:
+        return None
+    return i, flags
+
+
+def _empty_refspec(spec, state):
+    """(src, dst) as written when this refspec's source can expand to nothing, else None."""
+    raw = spec[1:] if spec.startswith("+") else spec
+    expanded = expand_vars(raw, state)
+    got = _split_source(expanded)
+    if got is None or not expanded[got[0] + 1:] or any(got[1]):
+        return None
+    src, dst = expanded[:got[0]], expanded[got[0] + 1:]
+    # git refuses ':refs/heads/' and deletes nothing for ':', so a destination that
+    # ends in the source after a '/' (or is the source alone) empties with it.
+    head = dst[:len(dst) - len(src)] if dst.endswith(src) else None
+    if head is not None and (head == "" or head.endswith("/")):
+        return None
+    raw_split = _split_source(raw)
+    text, colon = (raw, raw_split[0]) if raw_split else (expanded, got[0])
+    return text[:colon], text[colon + 1:]
+
+
+def _opens(word):
+    """True when a word holds an unclosed backtick span or an unclosed `$(`."""
+    if word.count("`") % 2:
+        return True
+    return any(_match_close(word, m.start() + 1, "(", ")") is None for m in re.finditer(r"\$\(", word))
+
+
+def rejoin_substitutions(words):
+    """Rejoin the words an unquoted substitution was split into, with single spaces.
+
+    Consecutive words join while the accumulated word is still open; a run that
+    never closes keeps its original words."""
+    out = []
+    i = 0
+    while i < len(words):
+        acc, j = words[i], i + 1
+        while _opens(acc) and j < len(words):
+            acc = acc + " " + words[j]
+            j += 1
+        out.extend([acc] if not _opens(acc) else words[i:j])
+        i = j
+    return out
+
+
+def empty_source_hit(rest, state):
+    """(src, dst) of the first refspec whose source can push an empty source, else None.
+
+    An explicit delete (--delete, -d) and a dry run are never a hit."""
+    words = rejoin_substitutions(rest)
+    if "--delete" in words or "-d" in words:
+        return None
+    _, dry, refspecs, _, _, _ = parse_push(words)
+    if dry:
+        return None
+    for spec in refspecs:
+        hit = _empty_refspec(spec, state)
+        if hit:
+            return hit
+    return None
+
+
+def empty_reason(label, src, dst):
+    dst = dst[len("refs/heads/"):] if dst.startswith("refs/heads/") else dst
+    return (
+        f"EMPTY-SOURCE PUSH GUARD — '{label}' takes its source from {src[:80]}. "
+        f"If that comes out empty, git reads the refspec as ':{dst}' and deletes {dst} on the remote. "
+        'Write the source so the shell stops instead: "${C:?}:refs/heads/b"; put a command '
+        'substitution in a variable first (C=$(...)), then push "${C:?}:refs/heads/b". '
+        "A literal commit id works too. "
+        "To delete on purpose, use git push --delete. Off switch: SYG_DISABLE=force-push."
+    )
+
+
 def judge_git(unwrapped, state, payload_cwd, sid):
     base = payload_cwd if state.unknown else state.cwd
     eff_dir, subcmd, rest = commit_diff.parse_git(strip_redirections(unwrapped[1:]), base)
@@ -226,12 +361,15 @@ def judge_git(unwrapped, state, payload_cwd, sid):
         return None
     forces, dry, refspecs, given_remote, refless, hard = parse_push(rest)
     remote = given_remote or "origin"
-    if dry or not forces:
-        return None
     eff_dir = expand_home(expand_vars(eff_dir, state))
     d = None if (state.unknown or unresolvable_cd_target(eff_dir)) else eff_dir
+    empty = empty_source_hit(rest, state)
+    if not empty and (dry or not forces):
+        return None
     if d and in_temp(d, sid):
         return None
+    if empty:
+        return ("deny", empty_reason(("git push " + " ".join(rest))[:LABEL_MAX], *empty))
     current = None
     if refspecs:
         if any(r.lstrip("+") in HEAD_ONLY or r.lstrip("+").split(":", 1)[0] in HEAD_ONLY for r in refspecs):
@@ -250,7 +388,7 @@ def judge_git(unwrapped, state, payload_cwd, sid):
     named = [x for x in dests if x is not None]
     if any(x is None for x in dests):
         named.append(UNRESOLVED)
-    return ("git push " + " ".join(rest))[:LABEL_MAX], named, in_allow
+    return ("ask", ("git push " + " ".join(rest))[:LABEL_MAX], named, in_allow)
 
 
 def reason(label, named, lease_only=False):
@@ -311,8 +449,17 @@ def _main():
         for cwd, env in states:
             walk(span, depth, State(cwd, dict(env), payload_cwd), ctx, run_command)
 
-    if ctx.events:
-        label, named, lease_only = ctx.events[0]
+    denies = [e for e in ctx.events if e[0] == "deny"]
+    if denies:
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": denies[0][1],
+            }
+        }))
+    elif ctx.events:
+        _, label, named, lease_only = ctx.events[0]
         print(json.dumps({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",

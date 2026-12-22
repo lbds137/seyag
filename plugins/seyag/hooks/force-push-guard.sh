@@ -1,5 +1,6 @@
 #!/bin/bash
-# PreToolUse hook (matcher: Bash): ask the owner before a hand-typed force push.
+# PreToolUse hook (matcher: Bash): ask the owner before a hand-typed force push,
+# and block a push whose refspec source can expand to nothing (TASK-454).
 # Component `force-push`; `SYG_DISABLE=force-push` turns it off.
 #
 # WHY:
@@ -14,6 +15,14 @@
 #   - The hook never exits 2. A hit prints one JSON object on stdout,
 #     `permissionDecision: "ask"` with the reason, and exits 0: a real permission
 #     prompt to the owner. Several hits in one command name the first only.
+#   - An empty-source hit prints `permissionDecision: "deny"` and exits 0: a block,
+#     not a prompt. A refspec whose source is only shell expansions, none of them
+#     guaranteed non-empty (`"$C:refs/heads/b"`), is one: with C empty, git reads
+#     `:refs/heads/b` and deletes b on the remote. `${C:?}` and `${C:-word}` with a
+#     non-empty literal word pass. A deny wins over an ask anywhere in the command.
+#     `-n`/`--dry-run`, `--delete`/`-d` and a temp-root repo are never hits;
+#     `SYG_FORCE_PUSH_ALLOW` does not excuse one. A destination that ends in the
+#     same expansion after a `/` (`"$B:refs/heads/$B"`) passes, because it empties too.
 #   - A hit is a `git push` (not `-n`/`--dry-run`) that forces: `-f`, `--force`,
 #     `--force-with-lease` (bare or `=...`), a short-flag bundle holding `f`, or
 #     any refspec starting with `+`. `--force-if-includes` alone does not force;
@@ -35,6 +44,10 @@
 #     denies the call, and the worker reads the reason.
 #   - The prefilter matches raw `push`, so a word split by quoting (`pu""sh`)
 #     skips the judge.
+#   - Empty-source check: a value set in the same command from literals passes,
+#     because the walk knows it. A value checked some other way (`[ -n "$C" ] &&
+#     git push ...`) is still denied, because the guard does not read conditions.
+#     A single-quoted or escaped `$C` is judged like an expansion.
 #   - Option values that look like flags and git aliases are not expanded.
 #   - `--mirror` and `--delete` without `-f`/`+` are not treated as forcing.
 #   - A push with no refspec is judged by git's own @{push}; when that cannot name one branch (no upstream, push.default matching/nothing, another remote given) the destination is unresolved and asks.
