@@ -76,8 +76,8 @@
 #                          # (refusing --handoff FILE or when no notes are left). With
 #                          # $SYG_ROLE_SOFT_TARGET set (1-9999), a growing guarded write past
 #                          # that target archives the oldest stamped Handoff notes the same way,
-#                          # down to the target, never the newest stamped note unless the write
-#                          # adds a --note (one stderr warning when no notes are left and it still
+#                          # down to the target, never the newest stamped note already in the
+#                          # file (one stderr warning when no notes are left and it still
 #                          # renders above the target).
 #                          # A stamped note is a bullet opening with a time stamp: a bare HH:MM: (the
 #                          # colon is needed), or a MM-DD or YYYY-MM-DD date then HH:MM (an optional ~
@@ -1869,22 +1869,10 @@ if max_age_days > 0 and not handoff_path and (guarded or has_need_done):
 # non-growing post-soft size) instead of refusing as it does with the knob disabled.
 hard_growth = guarded and new_size > old_size + stamp_growth
 
-def newest_note_index(cur_lines, notes):
-    # The latest parsed date and time; on a tie the later one in the document; the last note when none parses.
-    now_dt = datetime.datetime.fromtimestamp(now_ep)
-    best, best_dt = len(notes) - 1, None
-    for k, (s_i, _) in enumerate(notes):
-        m = NOTE_RE.match(cur_lines[s_i])
-        dt = parse_note_dt(m, now_dt) if m else None
-        if dt is not None and (best_dt is None or dt >= best_dt):
-            best, best_dt = k, dt
-    return best
-
 def trim_oldest(cur_lines, target, require_fit=False, keep_newest=False):
     notes = handoff_notes(cur_lines)
-    if keep_newest and notes:
-        newest = newest_note_index(cur_lines, notes)
-        notes = [sp for k, sp in enumerate(notes) if k != newest]
+    if keep_newest:
+        notes = notes[:-1]   # document order is age order; a note this write adds is already left out
     if not notes:
         return None
     cand_lines = list(cur_lines)
@@ -1912,8 +1900,8 @@ def trim_oldest(cur_lines, target, require_fit=False, keep_newest=False):
 soft_over = False
 if soft_target and hard_growth and new_size > soft_target and not handoff_path:
     soft_over = True
-    # A write that adds no note keeps the newest stamped note; a --note write's own note is the newest already.
-    trimmed = trim_oldest(lines, soft_target, require_fit=False, keep_newest=not has_note)
+    # The newest stamped note already in the file stays, under a --note write too.
+    trimmed = trim_oldest(lines, soft_target, require_fit=False, keep_newest=True)
     if trimmed is not None:
         lines, text, new_size, moved_lines, moved_count = trimmed
         arch_blocks.append((

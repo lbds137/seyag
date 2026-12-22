@@ -134,6 +134,9 @@ open(p, "w").write(s)
 PY
     fi
 }
+
+# A soft trim never moves the newest note on disk; this gives a fixture a short one to keep, so the notes above it can move.
+add_kept_note() { sed -i 's/^## Next$/- 23:59: short note that stays\n\n&/' "$1"; }
 # The regression itself: an OLD PLAIN dated note followed by a NEWER BOLD dated note used to roll
 # only the bold one. The first note in document order — here the plain one — must move.
 mmdd_stamp=$(date '+%m-%d %H:%M')
@@ -1258,6 +1261,7 @@ rm -f "$roles/softhard.md" "$softhard_arch"
 # 20.2 Trim to the target (r2): knob=7000, fixture padded over it, a growing --note archives the
 # oldest stamped notes until the render is <= 7000, with the soft header and the existing out-msg.
 soft_note "$roles/softtrim.md" 300 "$d2" "$d1"
+add_kept_note "$roles/softtrim.md"
 pad_under_cap "$roles/softtrim.md" 7400
 softtrim_arch="$roles/archive/softtrim-handoff-archive-$today.md"
 out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "crosses the soft target $(printf '%0150d' 0)" --file "$roles/softtrim.md" 2>"$home/softtrim.err"); rc=$?
@@ -1306,10 +1310,11 @@ out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "pushes past the target with no sta
   && ok "no stamped notes: write lands above the target with exactly one soft warning" \
   || bad "soft warn: rc=$rc out=$out err=$(cat "$home/softwarn.err")"
 rm -f "$roles/softwarn.md"
-# 20.4b Partial trim (driver row): notes exist but archiving ALL of them still leaves the render
+# 20.4b Partial trim (driver row): archiving every note but the newest still leaves the render
 # above the target — the soft path commits what it archived (unlike the hard path's
 # all-or-nothing), the write lands, and the still-above-target warning fires once.
 soft_note "$roles/softpart.md" 475 "$d2" "$d1"
+add_kept_note "$roles/softpart.md"
 pad_under_cap "$roles/softpart.md" 8900
 softpart_arch="$roles/archive/softpart-handoff-archive-$today.md"
 out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "crosses the target, notes cannot reach it $(printf '%0150d' 0)" --file "$roles/softpart.md" 2>"$home/softpart.err"); rc=$?
@@ -1320,7 +1325,7 @@ out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "crosses the target, notes cannot r
   && grep -q 'soft note one' "$softpart_arch" && grep -q 'soft note two' "$softpart_arch" \
   && ! grep -q 'soft note one' "$roles/softpart.md" && ! grep -q 'soft note two' "$roles/softpart.md" \
   && grep -q 'crosses the target, notes cannot reach it' "$roles/softpart.md" \
-  && ok "partial trim: all notes archived, write lands above target with one warning" \
+  && ok "partial trim: every note but the newest archived, write lands above target with one warning" \
   || bad "soft partial: rc=$rc out=$out err=$(cat "$home/softpart.err")"
 rm -f "$roles/softpart.md" "$softpart_arch"
 python3 - "$roles/softref.md" <<'PY'
@@ -1376,6 +1381,7 @@ open(path, "w").write(
     '## Next\n- step\n'
 )
 PY
+add_kept_note "$roles/softlive.md"
 pad_under_cap "$roles/softlive.md" 7200
 softlive_arch="$roles/archive/softlive-handoff-archive-$today.md"
 out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "proves the knob is live $(printf '%0150d' 0)" --file "$roles/softlive.md" 2>"$home/softlive.err"); rc=$?
@@ -1505,6 +1511,7 @@ open(sys.argv[1], "w").write(
     '## Next\n- step\n'
 )
 PY
+add_kept_note "$roles/softage.md"
 pad_under_cap "$roles/softage.md" 7100
 softage_arch="$roles/archive/softage-handoff-archive-$today.md"
 out=$(SYG_ROLE_NOW_EPOCH="$age_now" SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "grows past target despite age trim $(printf '%0300d' 0)" --file "$roles/softage.md" 2>"$home/softage.err"); rc=$?
@@ -1524,8 +1531,8 @@ ln_soft=$(awk '/\(oldest Handoff notes, verbatim, toward the soft target 7000\)$
 rm -f "$roles/softage.md" "$softage_arch"
 
 # 21. Stamped-note shapes and the newest note (TASK-474). A stamp with no colon after its time, or
-# with a ~ before the time, is a stamped note; a date with no time is not. A soft trim under a write
-# that adds no note never moves the newest stamped note.
+# with a ~ before the time, is a stamped note; a date with no time is not. A soft trim
+# never moves the newest stamped note already in the file, --note writes included.
 for shape in bold tilde; do
     case "$shape" in
         bold) older_line="- **$d2 09:00** (no colon) older shape $(printf '%0700d' 0 | tr 0 a)" ;;
@@ -1583,6 +1590,32 @@ out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --next "crosses the target, newest stays $
   && ok "soft trim without a --note: the newest stamped note stays; the older one moves, one warning" \
   || bad "newest protected: rc=$rc out=$out err=$(cat "$home/softnew.err") arch=$(cat "$softnew_arch" 2>/dev/null)"
 rm -f "$roles/softnew.md" "$softnew_arch"
+
+# 21.2b The same under a --note write, with a bare-time newest note: document order says which is newest,
+# not the parsed date (a bare time has none).
+python3 - "$roles/softbare.md" "$d1" <<'PY'
+import sys
+path, d1 = sys.argv[1:3]
+open(path, "w").write(
+    '---\nrole: "Softbare role"\nstatus: "busy"\n---\n\n'
+    f'## Charter\n{"x" * 400}\n\n'
+    '## Handoff\n'
+    f'- **{d1} 10:00:** softbare dated {"a" * 500}\n'
+    f'- **19:50:** softbare hold {"b" * 500}\n\n'
+    '## Next\n- step\n'
+)
+PY
+pad_under_cap "$roles/softbare.md" 7800
+softbare_arch="$roles/archive/softbare-handoff-archive-$today.md"
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "softbare added $(printf '%0150d' 0)" --file "$roles/softbare.md" 2>"$home/softbare.err"); rc=$?
+[ $rc = 0 ] \
+  && grep -qF "archived 1 oldest Handoff notes to archive/softbare-handoff-archive-$today.md" <<< "$out" \
+  && grep -q 'softbare dated' "$softbare_arch" && ! grep -q 'softbare hold' "$softbare_arch" \
+  && grep -q 'softbare hold' "$roles/softbare.md" && grep -q 'softbare added' "$roles/softbare.md" \
+  && ! grep -q 'softbare dated' "$roles/softbare.md" \
+  && ok "soft trim under a --note: the newest note already in the file stays, a bare-time one too" \
+  || bad "newest protected under --note: rc=$rc out=$out err=$(cat "$home/softbare.err") arch=$(cat "$softbare_arch" 2>/dev/null)"
+rm -f "$roles/softbare.md" "$softbare_arch"
 
 # 21.3 Unstamped dated bullet stays: a date with no time (and a range such as 10-15) is never archived.
 python3 - "$roles/softdate.md" "$d2" "$d1" <<'PY'
