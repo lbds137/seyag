@@ -297,8 +297,74 @@ _RESOLVE_BARE_RE = (
 )
 
 
-def _resolve_body_word(raw, tilde_ok):
-    """The shell word's path, or None when it names none this hook can read."""
+_BODY_NAME_RE = re.compile(
+    r"""\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))"""
+)
+_ABSENT = object()
+
+
+def _body_word_names(word):
+    return [m.group(1) or m.group(2) for m in _BODY_NAME_RE.finditer(word)]
+
+
+def _same_command_names(cmd, cwd):
+    """Name -> value for each $NAME a --body-file / -F word names, as the
+    command itself sets it: the walk from cwd records each flag word's names
+    in every state it runs in. A name no state holds is left out (the hook
+    environment decides); a name every state holds as one non-empty literal
+    maps to that value; any other name maps to "" (unresolvable). {} when the
+    walk or its import raises, so the environment decides every name."""
+    recorded = {}
+
+    def run_command(argv, state, ctx):
+        for i, word in enumerate(argv):
+            if not word.startswith(("--body-file", "-F")):
+                continue
+            scanned = [word]
+            if word in ("--body-file", "-F") and i + 1 < len(argv):
+                scanned.append(argv[i + 1])
+            for text in scanned:
+                for name in _body_word_names(text):
+                    recorded.setdefault(name, []).append(
+                        state.vars.get(name, _ABSENT))
+        apply_dir_builtin(argv, state)
+
+    try:
+        from shell_quotes import prose_skip_safe
+        from shell_state import State, apply_dir_builtin, expand_home, walk
+
+        class _Ctx:
+            def __init__(self):
+                self.visited = set()
+                self.leftovers = []
+
+        walk(cmd, 0, State(cwd, payload_cwd=cwd), _Ctx(), run_command,
+             skip_single_quoted_spans=prose_skip_safe(cmd))
+    except Exception:
+        return {}
+    names = {}
+    for name, values in recorded.items():
+        if all(v is _ABSENT for v in values):
+            continue
+        first = values[0]
+        if isinstance(first, str) and first and all(v == first for v in values):
+            if first.startswith("~/"):
+                first = expand_home(first)
+            names[name] = first
+        else:
+            names[name] = ""
+    return names
+
+
+def _is_readable_file(path, cwd):
+    resolved = path if path.startswith("/") else cwd + "/" + path
+    return os.path.isfile(resolved) and os.access(resolved, os.R_OK)
+
+
+def _resolve_body_word(raw, tilde_ok, names):
+    """The shell word's path, or None when it names none this hook can read.
+    `names` maps the names the command itself sets (see _same_command_names);
+    a name in it resolves there, never from the hook environment."""
     if not any(ch in raw for ch in "$\\\"'") and not raw.startswith("~/"):
         return raw
     pieces = re.findall(r"'[^']*'|\"[^\"]*\"|[^'\"]+", raw)
@@ -320,7 +386,10 @@ def _resolve_body_word(raw, tilde_ok):
             name = match.group(2) or match.group(3)
             if name is None:
                 return ""
-            found = os.environ.get(name, "")
+            if name in names:
+                found = names[name]
+            else:
+                found = os.environ.get(name, "")
             if not found:
                 raise LookupError
             return found
@@ -416,8 +485,19 @@ def _extract_pr_body(cmd, cmd_joined, gh_write, cwd):
     if found is not None:
         tilde_ok, raw_word = found
         if raw_word:
-            path = _resolve_body_word(raw_word, tilde_ok)
+            names = {}
+            if "$" in raw_word:
+                raw_names = set(_body_word_names(raw_word))
+                names = {k: v for k, v in _same_command_names(cmd, cwd).items()
+                         if k in raw_names}
+            path = _resolve_body_word(raw_word, tilde_ok, names)
             if path is None:
+                return (2, "", False, raw_word)
+            # A path the command itself names may be written later in the
+            # same command, so an unreadable one blocks rather than passing
+            # the file unscanned. A literal path to a missing file still
+            # fails open.
+            if names and not _is_readable_file(path, cwd):
                 return (2, "", False, raw_word)
             body_file = path
     if body_file == "-":
@@ -922,14 +1002,14 @@ def check(payload_text):
             "PR BODY REF GATE — --body-file path not resolvable\n"
             + _SEP + "\n"
             "This PR command passes a --body-file / -F path that cannot be\n"
-            "resolved from the hook environment:\n"
+            "resolved before the command runs:\n"
             "  " + unresolved + "\n"
             "\n"
-            "Unset or empty variables, command substitutions, and literal $ tokens\n"
-            "are path expressions this hook does not resolve, so the file\n"
-            "cannot be scanned.\n"
+            "This hook reads a literal path, a variable from its environment, or a\n"
+            "variable this command sets to a literal path. It does not run command\n"
+            "substitutions, and a variable path must name a file that already exists.\n"
             "\n"
-            "Fix: use a literal path, or pass the body with --body.\n"
+            "Fix: write the body file in an earlier call, then pass its literal path.\n"
             + _SEP + "\n"
         )
         return (2, "", banner)
