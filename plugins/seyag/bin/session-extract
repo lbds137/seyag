@@ -12,13 +12,14 @@
 #   <name>.agent.txt  agent lens: assistant text in full, one stub per tool call,
 #                     and tool results only when they errored (hook blocks land here)
 # --since keeps only entries strictly after ISO-TS (string comparison against the logs' UTC
-# stamps, so give it in UTC as YYYY-MM-DD[THH:MM[:SS[.fff]]], with or without a final Z; fractions are cut to ms).
+# stamps, so give it in UTC as YYYY-MM-DD[THH:MM[:SS[.fff]]], with or without a final Z).
+# A bound with a fraction assumes the logs' stamps carry .fff; fractions are cut to ms.
 # Prints one count line per session, named by the first 8 characters only (session ids are
 # secrets); a zero count is shown, not hidden. "mid-turn" counts automated traffic too
 # (task notifications, Monitor output), not only the owner's messages.
 
 set -uo pipefail
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
 case "${1:-}" in -h | --help) usage; exit 0 ;; esac
 since=""
 if [ "${1:-}" = "--since" ]; then
