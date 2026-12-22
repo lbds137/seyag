@@ -1526,7 +1526,7 @@ run grep; [ $rc = 2 ] && ok "grep without a pattern exits 2" || bad "grep no pat
 
 # ---- list-content mid-turn messages ----
 # A message the owner sends mid-turn as a list of blocks has a queue-operation enqueue row with no
-# content; its text is only in an attachment entry (type queued_command, origin human, prompt a list).
+# content; its text is in an attachment entry (type queued_command, origin human, prompt a list).
 # Its own fixture root, so the counts above stay as they are.
 GP="$T/gprojects"; GA="$T/garchive"; GID=gggggggg-1111-4000-8000-000000000001
 GPROJ="$GP/-home-deck-Projects-gamma"

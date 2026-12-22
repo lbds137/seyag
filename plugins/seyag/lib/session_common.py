@@ -161,7 +161,7 @@ class Reader:
 
 def queued_list_enqueue(e):
     """A mid-turn message the owner sent as a list of blocks, in the enqueue form. Such a message has
-    an enqueue row with no content, and its text is only in an attachment entry (type queued_command,
+    an enqueue row with no content, and its text is in an attachment entry (type queued_command,
     origin human, prompt a list). That attachment comes back as a copy typed queue-operation with
     operation enqueue and the joined text blocks as content; its timestamp and uuid stay. Any other
     entry comes back unchanged, and a string prompt is left out on purpose: its enqueue row already

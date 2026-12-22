@@ -2,7 +2,7 @@
 id: TASK-533
 title: >-
   agy hooks allow everything when events.json is missing from the built tree
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-22T05:16:22Z'
 labels:
@@ -24,6 +24,12 @@ Run on a fresh build: a bulk `env` call is denied with `events.json` in place an
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 with `--harness agy` and no manifest at all, PreToolUse goes through `syg_manifest_fail` like an unreadable `events.json` does
-- [ ] #2 without `--harness agy`, a missing manifest still exits 0 (the existing `run.probe.sh` row stays as it is)
+- [x] #1 with `--harness agy` and no manifest at all, PreToolUse goes through `syg_manifest_fail` like an unreadable `events.json` does
+- [x] #2 without `--harness agy`, a missing manifest still exits 0 (the existing `run.probe.sh` row stays as it is)
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+With `--harness agy` and neither manifest, `hooks/run.sh` calls `syg_manifest_fail`: PreToolUse is denied with a reason, other events allow, and `SYG_FAIL_CLOSED_HOOKS=none` still lets the call through. Three rows in `run.probe.sh` cover those; the deny row failed before the fix with an allow. Not run in a live agy session.
+<!-- SECTION:FINAL_SUMMARY:END -->

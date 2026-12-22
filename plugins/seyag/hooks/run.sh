@@ -506,7 +506,10 @@ else
   MANIFEST="$DIR/hooks.json"
   if [ ! -r "$MANIFEST" ]; then
     syg_drain_stdin
-    [ "$HARNESS" = agy ] && syg_agy_allow
+    # An agy tree is built without hooks.json, so no manifest means a damaged tree.
+    if [ "$HARNESS" = agy ]; then
+      syg_manifest_fail "run.sh: no events.json or hooks.json; event mode ran nothing"
+    fi
     exit 0
   fi
 fi

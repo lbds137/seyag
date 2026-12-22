@@ -91,7 +91,7 @@ EOF
 n=$(grep -c "fix the path" "$T/r3/rep3.txt")
 [ "$n" = 1 ] && grep -q "1 repeats dropped$" "$T/rlog3" && ok "a tool_result-only user entry does not reset the repeat collapse" || bad "tool_result repeat: $n $(cat "$T/rlog3")"
 
-# A list-content mid-turn message: its enqueue row has no content and its text is only in an
+# A list-content mid-turn message: its enqueue row has no content and its text is in an
 # attachment entry (type queued_command, origin human, prompt a list). Invented content.
 X="$T/xs.jsonl"
 cat > "$X" <<'EOF'
