@@ -903,6 +903,8 @@ def check_automerge(pr, sha, review_workflow, job_name):
             log(f'automerge: job "{job_name}" not found in review run {run_id}')
             return "releasable"
         if matching[0].get("conclusion") != "skipped":
+            if matching[0].get("conclusion") == "success":
+                log(f'automerge job "{job_name}" succeeded: once the PR shows MERGED, close out with: pr-closeout {pr}')
             return "releasable"
 
         green_conclusions = {"success", "neutral", "skipped"}

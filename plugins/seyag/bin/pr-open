@@ -44,8 +44,12 @@
 #      no matrix or no python3) — NON-blocking: it names the matrix rows the
 #      diff impacts that neither the matrix, the PR body nor a commit message
 #      cites, and CI's parity check fails them later; pr-open still creates
-#      the PR. Its base is --base's origin/BRANCH, else origin/HEAD, else
-#      origin/main; a base ref that does not resolve skips it with a note
+#      the PR. Only the default matrix path (docs/harness-parity.md) is
+#      checked: a repo that keeps its matrix elsewhere gets no check. Its
+#      base is --base's origin/BRANCH, else origin/HEAD, else origin/main;
+#      a base ref that does not resolve skips it with a note. The diff head
+#      is --head's local branch, else its origin ref; with neither, the
+#      check is skipped with a note
 #   6. `gh pr create` (gh via PATH)
 #   7. the canonical pr-ci-wait arm line, substitution left unresolved
 #
@@ -346,25 +350,48 @@ if [ -f "$TOP/docs/harness-parity.md" ] && command -v python3 >/dev/null 2>&1; t
   if ! git -C "$TOP" rev-parse --verify --quiet "$parity_ref^{commit}" >/dev/null 2>&1; then
     echo "pr-open: parity check skipped: base ref $parity_ref not found" >&2
   else
+    # The diff is judged on the --head branch itself: its local ref, else
+    # its origin ref. HEAD is never a stand-in for another branch.
+    parity_head=""
     if git -C "$TOP" show-ref --verify --quiet "refs/heads/$BRANCH"; then
       parity_head="refs/heads/$BRANCH"
-    else
-      parity_head=HEAD
+    elif git -C "$TOP" show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
+      parity_head="refs/remotes/origin/$BRANCH"
     fi
-    parity_out=$("$PLUGIN_ROOT/bin/parity-matrix-lint" --root "$TOP" --diff-base "$parity_ref" \
-      --diff-head "$parity_head" --pr-body "$BODY_FILE" 2>&1)
-    parity_rc=$?
-    case "$parity_rc" in
-      0) ;;
-      1)
-        printf '%s\n' "$parity_out" >&2
-        echo "pr-open: parity check (not blocking): cite the row ids above in the PR body or update their rows, or CI's parity check fails" >&2
-        ;;
-      *)
-        [ -n "$parity_out" ] && printf '%s\n' "${parity_out%%$'\n'*}" >&2
-        echo "pr-open: parity check could not run (rc $parity_rc), going on" >&2
-        ;;
-    esac
+    if [ -z "$parity_head" ]; then
+      echo "pr-open: parity check skipped: no local or origin ref for $BRANCH" >&2
+    else
+      parity_out=$("$PLUGIN_ROOT/bin/parity-matrix-lint" --root "$TOP" --diff-base "$parity_ref" \
+        --diff-head "$parity_head" --pr-body "$BODY_FILE" 2>&1)
+      parity_rc=$?
+      case "$parity_rc" in
+        0) ;;
+        1)
+          printf '%s\n' "$parity_out" >&2
+          # rc 1 covers both a matrix format error (error: lines) and an
+          # uncited row (drift: lines); each gets its own hint. Neither
+          # present keeps the row hint.
+          parity_has_error=0
+          parity_has_drift=0
+          case $parity_out in
+            error:* | *$'\n'error:*) parity_has_error=1 ;;
+          esac
+          case $parity_out in
+            drift:* | *$'\n'drift:*) parity_has_drift=1 ;;
+          esac
+          if [ "$parity_has_error" -eq 1 ]; then
+            echo "pr-open: parity check (not blocking): fix the matrix format errors above, or CI's parity check fails" >&2
+          fi
+          if [ "$parity_has_drift" -eq 1 ] || [ "$parity_has_error" -eq 0 ]; then
+            echo "pr-open: parity check (not blocking): cite the row ids above in the PR body or update their rows, or CI's parity check fails" >&2
+          fi
+          ;;
+        *)
+          [ -n "$parity_out" ] && printf '%s\n' "${parity_out%%$'\n'*}" >&2
+          echo "pr-open: parity check could not run (rc $parity_rc), going on" >&2
+          ;;
+      esac
+    fi
   fi
 fi
 

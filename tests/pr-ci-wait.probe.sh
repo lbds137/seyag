@@ -1492,6 +1492,24 @@ else
   printf '%s\n' "$OUT" | sed 's/^/      /'
 fi
 
+# --- AS15. automerge success prints the pr-closeout line; another non-skipped conclusion does not ---
+AS_JOBS_FAILED='[{"name":"claude-review","conclusion":"success"},{"name":"automerge","conclusion":"failure"}]'
+D=$(seq_dir as15-success "$AS_RUNS_GREEN")
+run "AS15: automerge success -> CI_COMPLETE with the pr-closeout line" 0 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=Probes SYG_CI_REVIEW="Claude Code Review" \
+  SYG_CI_AUTOMERGE_JOB=automerge FAKE_GH_JOBLIST="$AS_JOBS_RAN"
+[[ "$OUT" == *"CI_COMPLETE"* && "$OUT" == *'automerge job "automerge" succeeded: once the PR shows MERGED, close out with: pr-closeout 8'* ]] \
+  && pass "AS15: automerge success prints the pr-closeout line with the PR number" \
+  || { fail "AS15: automerge success prints the pr-closeout line with the PR number"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+D=$(seq_dir as15-failure "$AS_RUNS_GREEN")
+run "AS16: automerge failure -> CI_COMPLETE without the pr-closeout line" 0 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=Probes SYG_CI_REVIEW="Claude Code Review" \
+  SYG_CI_AUTOMERGE_JOB=automerge FAKE_GH_JOBLIST="$AS_JOBS_FAILED"
+[[ "$OUT" == *"CI_COMPLETE"* && "$OUT" != *"pr-closeout"* ]] \
+  && pass "AS16: automerge failure stays silent about pr-closeout" \
+  || { fail "AS16: automerge failure stays silent about pr-closeout"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
 echo "---"
 echo "$FAILURES failed"
 [ "$FAILURES" -eq 0 ]
