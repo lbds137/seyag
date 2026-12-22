@@ -2,6 +2,17 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.3.367 - 2026-12-22
+
+### Bug Fixes
+- **pr-body-ref-gate:** a `--body-file` path held in a variable that the same command sets to a literal path is read instead of refused, and the command's value wins over one the hook's environment holds, which used to be scanned in its place. The file must already exist; the block says what the gate reads and names the form that passes (TASK-487, #837)
+- **session-log, session-extract:** mid-turn messages that the harness stored as a list of content blocks are shown; they were missing (TASK-529, #835)
+- **price-table:** an error raised by the scan inside a pool worker reaches the caller instead of starting a second scan in-process (TASK-528, #835)
+- **agy-plugin-build:** built agents carry tool names agy knows, with the full list where an agent names none, an unknown name stops the build, and the `hooks/hooks.json` agy never loads is left out (TASK-397, #836)
+
+### Chores
+- **session-log:** the shared helpers, the stats block and the process-pool runner moved to `session_common.py`, `session_stats.py` and `fork_pool.py` (TASK-528, #835)
+
 ## 0.3.366 - 2026-12-21
 
 ### Features
