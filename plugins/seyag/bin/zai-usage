@@ -7,10 +7,10 @@ weekly (unit==6) utilization percentages plus rolling nextResetTime. This is acc
 the meter polls it (120s TTL, lock, background refresh for the statusline) and prints
 Anthropic-style percentages. When the API is unreachable or its reply unreadable, a reading
 under 30 minutes old is kept; after that it falls back to the local transcript scan
-(weighted-invocation model: GLM-5.3 1x/3x off/peak, flash 0.4x/1.2x, peak Mon-Fri
-14:00-18:00 UTC+8; optional console anchors via --calibrate, which anchors the local estimate
-and refuses while the API answers) and tags the line "local est" — a floor, never confused with
-account truth.
+(weighted-invocation model: GLM-5.3 1x/3x off/peak, GLM-5.4 0.67x/2x, flash 0.4x/1.2x, peak
+Mon-Fri 14:00-18:00 UTC+8; optional console anchors via --calibrate, which anchors the local
+estimate and refuses while the API answers) and tags the line "local est" — a floor, never
+confused with account truth.
 
   zai-usage                refresh if stale (API first), then print the one-line summary
   zai-usage --line         same line, refresh in the background when stale (statusline mode)
@@ -59,13 +59,14 @@ MODELS_URL = os.environ.get("ZAI_SPEND_MODELS_URL", "https://api.z.ai/api/monito
 TTL = 120
 API_KEEP_S = 1800  # matches the z.ai cache-age bound in claude-usage --ok
 SWEEP_LOCK = os.path.join(os.path.dirname(STATE), ".sweep.lock")
-STATE_VERSION = 4
+STATE_VERSION = 5
 ROUTING_EPOCH = 1789900000  # the z.ai routing flip: readings before this stay local-est
 TOK_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
-# Weight table (main = glm-5.3 family, flash = glm-5.3-flash), from the plan's usage-revision
-# notice. The peak window is matched in UTC+8 (hour and weekday both Beijing-side); it is
-# overridable for tests (test mode skips the weekday gate).
-W = {"main": (1.0, 3.0), "flash": (0.4, 1.2)}  # (off-peak, peak)
+# Weight table (main = glm-5.3 family, glm54 = glm-5.4, flash = glm-5.3-flash): the legacy plan
+# rates from https://docs.z.ai/devpack/notice/usage-revision.md. Ids with no
+# rate of their own weigh as glm-5.3. The peak window is matched in UTC+8 (hour and weekday both
+# Beijing-side); it is overridable for tests (test mode skips the weekday gate).
+W = {"main": (1.0, 3.0), "glm54": (0.67, 2.0), "flash": (0.4, 1.2)}  # (off-peak, peak)
 PEAK_UTC = os.environ.get("ZAI_SPEND_PEAK_UTC", "14-18")  # hours in UTC+8 (Beijing), despite the name
 
 
@@ -84,11 +85,15 @@ def is_peak(epoch):
     return g.tm_wday < 5 or PEAK_UTC != "14-18"
 
 
+def new_bucket():
+    return {"i5": 0, "i54": 0, "if": 0, "t5": 0, "t54": 0, "tf": 0, "p": 0}
+
+
 def scan_file(path, offset, hours, glm_seen):
     """Read transcript lines from byte `offset`; fold glm usage into `hours` (hour -> bucket);
-    return (new_offset, glm_seen). Buckets: {"i5","if","t5","tf","p"} — invocations and token
-    sums per model family, prompts (string-content user lines, counted only after the
-    session's first glm reply)."""
+    return (new_offset, glm_seen). Buckets: {"i5","i54","if","t5","t54","tf","p"} — invocations
+    and token sums per weight class (glm-5.3 and unlisted ids, glm-5.4, flash), prompts
+    (string-content user lines, counted only after the session's first glm reply)."""
     try:
         with open(path, "rb") as f:
             f.seek(offset)
@@ -122,16 +127,19 @@ def scan_file(path, offset, hours, glm_seen):
             th = (u.get("output_tokens_details") or {}).get("thinking_tokens") or 0
             if th > (u.get("output_tokens") or 0):
                 toks += th
-            b = hours.setdefault(epoch // 3600, {"i5": 0, "if": 0, "t5": 0, "tf": 0, "p": 0})
+            b = hours.setdefault(epoch // 3600, new_bucket())
             if model.startswith("glm-5.3-flash"):
                 b["if"] += 1
                 b["tf"] += toks
+            elif model.startswith("glm-5.4"):
+                b["i54"] += 1
+                b["t54"] += toks
             else:
                 b["i5"] += 1
                 b["t5"] += toks
         elif ev.get("type") == "user" and glm_seen:
             if isinstance(msg.get("content"), str):  # a real prompt; tool results arrive as arrays
-                hours.setdefault(epoch // 3600, {"i5": 0, "if": 0, "t5": 0, "tf": 0, "p": 0})["p"] += 1
+                hours.setdefault(epoch // 3600, new_bucket())["p"] += 1
     return offset + pos, glm_seen
 
 
@@ -139,8 +147,10 @@ def bucket_weighted(b, epoch):
     """Quota-weighted invocations + raw weighted tokens for one hour bucket."""
     peak = is_peak(epoch * 3600)
     wm = W["main"][1] if peak else W["main"][0]
+    w54 = W["glm54"][1] if peak else W["glm54"][0]
     wf = W["flash"][1] if peak else W["flash"][0]
-    return b["i5"] * wm + b["if"] * wf, b["t5"] * wm + b["tf"] * wf
+    return (b["i5"] * wm + b["i54"] * w54 + b["if"] * wf,
+            b["t5"] * wm + b["t54"] * w54 + b["tf"] * wf)
 
 
 def sweep(state):
@@ -191,7 +201,7 @@ def sweep(state):
                 if age < limit:  # buckets that can overlap the window (hour-approximate)
                     win[name]["w"] += w
                     win[name]["t"] += t
-                    win[name]["i"] += b["i5"] + b["if"]
+                    win[name]["i"] += b["i5"] + b["i54"] + b["if"]
                     win[name]["p"] += b["p"]
     out = {"as_of": int(now), "files": len(files), "week_reset_at": state.get("reset_at", 0)}
     for name in win:

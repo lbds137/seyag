@@ -19,7 +19,9 @@
 # the inline report), the scan traps (quoted, tool-input, escaped and out-of-window
 # lines; an unterminated last line), --merge's non-object overrides and unusable
 # kept rows, --apply --prune, and an installed-only claude id through the dotted
-# and dated rules.
+# and dated rules; --audit's stdout line for invalid local tags; one regex pass
+# per scan block; a part-way read failure and an unopenable file named on stderr;
+# --sync's note on an unpublished cacheWrite that is not the prompt rate.
 # Hermetic: fixture managed files, fixture projects dir and fixture models URL
 # (file:// via PRICE_TABLE_MODELS_URL); no network, no real caches, no sudo.
 # Timestamps are relative to now, so no fixture ever goes stale.
@@ -72,17 +74,21 @@ assert o["~z-ai/glm-latest"]["output"] == 4.4, "glm-latest output not the live r
 assert o["~openai/gpt-astra-latest"]["cacheWrite"] == 10, "astra cacheWrite"
 assert o["~openai/gpt-sol-latest"]["cacheWrite"] == 2.5, "sol cacheWrite"
 assert o["~openai/gpt-luna-latest"]["cacheWrite"] == 0.125, "luna cacheWrite"
-assert o["~google/gemini-pro-latest"]["cacheWrite"] == 0.375, "gemini-pro cacheWrite"
-assert o["~google/gemini-flash-latest"]["cacheWrite"] == 0.0833333333333333, "gemini-flash cacheWrite"
-assert o["google/gemini-3.1-flash-lite"]["cacheWrite"] == 0.0833333333333333, "gemini-lite cacheWrite"
+assert o["~google/gemini-pro-latest"]["cacheWrite"] == 4, "gemini-pro cacheWrite (prompt-rate assumption)"
+assert o["~google/gemini-flash-latest"]["cacheWrite"] == 1.5, "gemini-flash cacheWrite (prompt-rate assumption)"
+assert o["google/gemini-3.1-flash-lite"]["cacheWrite"] == 0.0833333333333333, "gemini-lite cacheWrite (OR's published input_cache_write)"
+assert o["google/gemini-3.8-flash"]["cacheWrite"] == 0.0416666666666667, "gemini-3.8-flash cacheWrite (OR's published input_cache_write)"
+assert o["google/gemini-3.1-pro-preview"]["cacheWrite"] == 0.375, "gemini-3.1-pro-preview cacheWrite (OR's published input_cache_write)"
 assert o["~anthropic/claude-fable-latest"] == {"input": 8, "output": 40, "cacheRead": 0.2, "cacheWrite": 10}, "anthropic alias row not the synced rates"
 assert o["z-ai/glm-5.3"] == {"input": 0.0774, "output": 1.554, "cacheRead": 0.0765, "cacheWrite": 0.0774}, "glm-5.3 row not the synced OR rates (cacheWrite = prompt-rate assumption)"
 assert o["~z-ai/glm-flash-latest"] == {"input": 0.11, "output": 0.6, "cacheRead": 0.02, "cacheWrite": 0.11}, "glm-flash alias row not the synced OR rates (cacheWrite = prompt-rate assumption)"
 assert o["~z-ai/glm-latest"] == {"input": 1.4, "output": 4.4, "cacheRead": 0.26, "cacheWrite": 1.4}, "glm-latest alias row not the synced OR rates (cacheWrite = prompt-rate assumption)"
-assert o["gemma4:26b"]["output"] == 0.19125, "gemma4:26b list-equivalent output"
+assert o["gemma4:26b"] == {"input": 0.075, "output": 0.225, "cacheRead": 0.0375, "cacheWrite": 0.075}, "gemma4:26b list-equivalent row (cacheWrite = prompt-rate assumption)"
 assert o["qwen4:35b-a3b"]["input"] == 0.02, "qwen4:35b-a3b list-equivalent input"
-assert o["gemini-4-neon"]["cacheWrite"] == 3, "direct gemini-4-neon cacheWrite = input rate"
-assert o["google/gemini-4-carbon"]["cacheWrite"] == 0.375, "OR gemini-4-carbon cacheWrite"
+assert o["gemini-4-neon"]["cacheWrite"] == 3, "direct gemini-4-neon cacheWrite (input rate)"
+assert o["google/gemini-4-carbon"]["cacheWrite"] == 4, "OR gemini-4-carbon cacheWrite (prompt-rate assumption)"
+assert o["google/gemini-4-hydrogen"]["cacheWrite"] == 1.5, "OR gemini-4-hydrogen cacheWrite (prompt-rate assumption)"
+assert o["google/gemini-4-neon"]["cacheWrite"] == 3, "OR gemini-4-neon cacheWrite (prompt-rate assumption)"
 assert o["glm-5.4"] == {"input": 1.4, "output": 4.4, "cacheRead": 0.26, "cacheWrite": 0}, "bare glm-5.4 row (cacheWrite 0: the z.ai promo)"
 assert o["~openai/gpt-terra-latest"]["input"] == 1 and o["~openai/gpt-terra-latest"]["output"] == 5, "gpt-terra input/output rates"
 PY
@@ -127,7 +133,7 @@ then ok "--json: table + or_keys + long + list_equivalent, 48 rows, 22 OR keys";
 tags="gemma4:26b-cc128k qwen4:35b-a3b-cc64k bogus:1b-x"
 PRICE_TABLE_LOCAL_TAGS="$tags" "$PT" --emit > "$T/tag-emit.json" 2> "$T/tag-emit.err"
 if jq -e '.modelPricing.overrides as $o
-    | $o["gemma4:26b-cc128k"] == $o["gemma4:26b"] and $o["gemma4:26b-cc128k"] == {input:0.06375,output:0.19125,cacheRead:0.031875,cacheWrite:0.06375}
+    | $o["gemma4:26b-cc128k"] == $o["gemma4:26b"] and $o["gemma4:26b-cc128k"] == {input:0.075,output:0.225,cacheRead:0.0375,cacheWrite:0.075}
     and $o["qwen4:35b-a3b-cc64k"] == $o["qwen4:35b-a3b"] and $o["qwen4:35b-a3b-cc64k"] == {input:0.02,output:0.15,cacheRead:0.0012,cacheWrite:0.02}
     and ($o | has("bogus:1b-x") | not) and ($o | length) == 50' "$T/tag-emit.json" >/dev/null; then
     ok "--emit with PRICE_TABLE_LOCAL_TAGS: valid tags emitted as exact keys with the family tuple, bogus tag absent (50 rows)"
@@ -405,10 +411,10 @@ rows = [
     ("~anthropic/claude-fable-latest", "0.000008", "0.00004", "0.0000002", "0.00001"),
     ("~openai/gpt-sol-latest", "0.000002", "0.00001", "0.0000001", "0.0000025"),
     ("~openai/gpt-luna-latest", "0.0000001", "0.0000005", "0.00000001", "0.000000225"),
-    ("~google/gemini-flash-latest", "0.0000015", "0.0000075", "0.000000075", "0.0000000833333333333333"),
+    ("~google/gemini-flash-latest", "0.0000015", "0.0000075", "0.000000075", None),
     ("google/gemini-3.1-flash-lite", "0.00000025", "0.0000015", "0.000000025", "0.0000000833333333333333"),
-    # local family source: completion drifted 0.19125 -> 0.3, the rest as the table
-    ("google/gemma-4-26b-a4b-it", "0.00000006375", "0.0000003", "0.000000031875", None),
+    # local family source: completion drifted 0.225 -> 0.3, the rest as the table
+    ("google/gemma-4-26b-a4b-it", "0.000000075", "0.0000003", "0.0000000375", None),
 ]
 out = []
 for mid, prompt, completion, cr, cw in rows:
@@ -426,7 +432,7 @@ grep -q 'z-ai/glm-5.3-flash output: table 0.6 -> live 9.99' <<<"$sout" \
 grep -q '~openai/gpt-luna-latest cacheWrite: table 0.125 -> live 0.225' <<<"$sout" \
   && ok "--sync: cacheWrite drift checked and reported" || bad "--sync: cacheWrite drift missing: $sout"
 grep -q '11 row(s) checked' <<<"$sout" && ok "--sync: summary states rows checked (10 OR rows + the gemma4:26b family)" || bad "--sync: summary wrong: $(head -1 <<<"$sout")"
-grep -qF '  gemma4:26b output: table 0.19125 -> live 0.3' <<<"$sout" \
+grep -qF '  gemma4:26b output: table 0.225 -> live 0.3' <<<"$sout" \
   && ok "--sync: local family checked against its OR source slug, drift reported under the family key" \
   || bad "--sync: gemma4:26b family drift missing: $sout"
 grep -q ':nitro' <<<"$(grep 'not in the feed' <<<"$sout")" && bad "--sync: nitro not resolved via its bare alias: $sout" \
@@ -464,6 +470,31 @@ elif ! grep -q 'no OR rows checked' "$T/out"; then
 else
     ok "--sync: empty feed reports no OR rows checked and exits nonzero"
 fi
+
+# --sync: a row whose feed entry publishes no input_cache_write and whose table
+# cacheWrite is not the prompt rate is named; the rows on the convention are not.
+# All feed rates are the table's, so nothing drifts.
+nw="$T/nowrite.json"
+python3 - "$nw" <<'PY'
+import json, sys
+rows = [
+    ("google/gemini-3.1-flash-lite", "0.00000025", "0.0000015", "0.000000025"),
+    ("~google/gemini-pro-latest", "0.000004", "0.00002", "0.0000002"),
+    ("~google/gemini-flash-latest", "0.0000015", "0.0000075", "0.000000075"),
+    ("google/gemini-4-carbon", "0.000004", "0.00002", "0.0000002"),
+    ("google/gemini-4-hydrogen", "0.0000015", "0.0000075", "0.000000075"),
+    ("google/gemini-4-neon", "0.000003", "0.000015", "0.00000015"),
+]
+json.dump({"data": [{"id": m, "pricing": {"prompt": p, "completion": c, "input_cache_read": r}}
+                    for m, p, c, r in rows]}, open(sys.argv[1], "w"))
+PY
+nwo=$(PRICE_TABLE_MODELS_URL="file://$nw" "$PT" --sync 2>&1); nwrc=$?
+if [ "$nwrc" = 0 ] \
+   && grep -qxF 'sync: google/gemini-3.1-flash-lite cacheWrite: table 0.0833333, not published by the feed (convention: the prompt rate 0.25)' <<<"$nwo" \
+   && [ "$(grep -c 'not published by the feed' <<<"$nwo")" = 1 ] \
+   && grep -qF '; no drift' <<<"$nwo"; then
+    ok "--sync: a cacheWrite the feed does not publish and that is not the prompt rate is named"
+else bad "--sync: a cacheWrite the feed does not publish and that is not the prompt rate is named (rc $nwrc): $nwo"; fi
 
 # --apply: merged tmpfile, the ! line with the tmpfile path, -D, no sudo run.
 PATH_NOSUDO="$T/nosudo"
@@ -556,6 +587,24 @@ if [ "$berc" = 1 ] \
     ok "--audit: a bad PRICE_TABLE_AUDIT_SKIP entry is named and ignored"
 else bad "--audit: a bad PRICE_TABLE_AUDIT_SKIP entry is named and ignored (rc $berc): $(cat "$T/be.err") / $be"; fi
 
+# --audit: invalid PRICE_TABLE_LOCAL_TAGS are one stdout line, before the skip
+# line, in both outcomes; a repeated tag is listed once.
+bt="bogus:1b-x gemma4:31b-x bogus:1b-x"
+want_tags='audit: PRICE_TABLE_LOCAL_TAGS has 2 invalid tag(s), matching no local family row: bogus:1b-x, gemma4:31b-x'
+bu=$(PRICE_TABLE_LOCAL_TAGS="$bt" CLAUDE_PROJECTS_DIR="$sk" PRICE_TABLE_AUDIT_SKIP="dir:-tmp-* id:placeholder-b" "$PT" --audit 2>/dev/null); burc=$?
+bc=$(PRICE_TABLE_LOCAL_TAGS="$bt" CLAUDE_PROJECTS_DIR="$sk" PRICE_TABLE_AUDIT_SKIP="dir:-tmp-* id:placeholder-b id:real-uncovered" "$PT" --audit 2>/dev/null); bcrc=$?
+if [ "$burc" = 1 ] && [ "$bcrc" = 0 ] \
+   && grep -qF 'uncovered: real-uncovered  (' <<<"$bu" \
+   && [ "$(tail -n 2 <<<"$bu")" = "$(printf '%s\n%s' "$want_tags" 'audit: PRICE_TABLE_AUDIT_SKIP left out 1 project dir(s) and 1 model id(s): placeholder-b')" ] \
+   && [ "$(tail -n 2 <<<"$bc")" = "$(printf '%s\n%s' "$want_tags" 'audit: PRICE_TABLE_AUDIT_SKIP left out 1 project dir(s) and 2 model id(s): placeholder-b, real-uncovered')" ] \
+   && [ "$(grep -c 'invalid tag(s)' <<<"$bu")" = 1 ] && [ "$(grep -c 'invalid tag(s)' <<<"$bc")" = 1 ]; then
+    ok "--audit: invalid local tags listed on stdout, before the skip line"
+else bad "--audit: invalid local tags listed on stdout, before the skip line (rc $burc/$bcrc): $bu / $bc"; fi
+gt=$(PRICE_TABLE_LOCAL_TAGS="gemma4:26b-cc128k" CLAUDE_PROJECTS_DIR="$sk" "$PT" --audit 2>&1)
+if grep -qF 'uncovered: real-uncovered  (' <<<"$gt" && ! grep -qF 'invalid tag(s)' <<<"$gt"; then
+    ok "--audit: no invalid-tag line when every local tag is valid"
+else bad "--audit: no invalid-tag line when every local tag is valid: $gt"; fi
+
 # --audit: the process pool (PRICE_TABLE_POOL_MIN_BYTES=0) gives the inline report.
 # brand-new-model sits in two files, so the pool must keep the file order.
 pin=$(CLAUDE_PROJECTS_DIR="$T" "$PT" --audit 2>"$T/pin.err"; echo "rc=$?")
@@ -622,7 +671,7 @@ else bad "--audit: installed-only claude id matched through the dotted and dated
 # Scan fallbacks and the scan block: the script is loaded as a module (no new env seam)
 # and the pool, the block size and the scan's own functions are patched in place.
 pyo=$(python3 -I -B - "$PT" "$T" 2>"$T/py.err" <<'PY'
-import concurrent.futures, datetime, importlib.machinery, importlib.util, os, pathlib, sys
+import concurrent.futures, contextlib, datetime, importlib.machinery, importlib.util, io, os, pathlib, sys
 from concurrent.futures.process import BrokenProcessPool
 
 PT, T = sys.argv[1], sys.argv[2]
@@ -744,6 +793,103 @@ def block_case():
         raise AssertionError(f"normal block {normal} differs from 7-byte block {small}")
 
 
+class CountingKey:
+    """MODEL_KEY with its findall and finditer calls counted."""
+
+    def __init__(self, real):
+        self.real, self.calls = real, 0
+
+    def findall(self, *args):
+        self.calls += 1
+        return self.real.findall(*args)
+
+    def finditer(self, *args):
+        self.calls += 1
+        return self.real.finditer(*args)
+
+
+def one_pass_case():
+    trap = os.path.join(T, "traps", "p", "main.jsonl")
+    normal = pt.scan_file(trap, since)
+    real = pt.MODEL_KEY
+    pt.MODEL_KEY = counting = CountingKey(real)
+    try:
+        counted = pt.scan_file(trap, since)
+    finally:
+        pt.MODEL_KEY = real
+    if counting.calls != 1:
+        raise AssertionError(f"{counting.calls} regex passes over one block")
+    if not normal or counted != normal:
+        raise AssertionError(f"counted scan {counted} differs from {normal}")
+
+
+class SecondReadFails:
+    """A binary file whose second read() raises."""
+
+    def __init__(self, path, mode):
+        self.fh, self.reads = open(path, mode), 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.fh.close()
+        return False
+
+    def read(self, size):
+        self.reads += 1
+        if self.reads == 2:
+            raise OSError("disk gone")
+        return self.fh.read(size)
+
+    def readline(self):
+        return self.fh.readline()
+
+
+def scan_stderr(path, opener=None):
+    """scan_file() with the module's open patched: (ids, stderr text)."""
+    err = io.StringIO()
+    if opener is not None:
+        pt.open = opener
+    try:
+        with contextlib.redirect_stderr(err):
+            got = pt.scan_file(path, since)
+    finally:
+        if opener is not None:
+            del pt.open
+    return got, err.getvalue()
+
+
+def part_way_case():
+    path = os.path.join(T, "partway.jsonl")
+    line = '{"type":"assistant","message":{"model":"%s"}}\n'
+    with open(path, "w") as fh:
+        fh.write(line % "first-block-model" + line % "second-block-model")
+    saved = pt.SCAN_BLOCK
+    pt.SCAN_BLOCK = 8  # read(8) then readline(): each block is one line
+    try:
+        got, err = scan_stderr(path, SecondReadFails)
+    finally:
+        pt.SCAN_BLOCK = saved
+    want = f"price-table: {path}: read failed part-way (disk gone); the rest of the file is not checked\n"
+    if got != ["first-block-model"] or err != want:
+        raise AssertionError(f"ids {got}, stderr {err!r}")
+
+
+def cannot_open_case():
+    path = os.path.join(T, "no-such-transcript.jsonl")
+
+    def refuse(*args):
+        raise PermissionError("not allowed")
+
+    got, err = scan_stderr(path, refuse)
+    if got != [] or err != f"price-table: {path}: cannot open (not allowed); not checked\n":
+        raise AssertionError(f"refused open: ids {got}, stderr {err!r}")
+    got, err = scan_stderr(path)
+    if got != [] or err != "":
+        raise AssertionError(f"vanished file: ids {got}, stderr {err!r}")
+
+
 def row(name, fn):
     try:
         fn()
@@ -756,6 +902,9 @@ row("--audit scan: a pool that cannot be made gives the inline result", lambda: 
 row("--audit scan: a broken pool gives the inline result", lambda: pool_case(BrokenPool))
 row("--audit scan: a ValueError from scan_file in a worker propagates without an in-process rescan", value_error_case)
 row("--audit scan: a small scan block gives the same ids as the normal block", block_case)
+row("--audit scan: one regex pass per block", one_pass_case)
+row("--audit scan: a read that fails part-way is named on stderr and keeps the ids found before it", part_way_case)
+row("--audit scan: a file that cannot be opened is named, a vanished one is not", cannot_open_case)
 for verdict, name, detail in rows:
     print(f"{verdict}\t{name}\t{detail}")
 PY

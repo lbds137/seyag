@@ -308,16 +308,22 @@ j=$(cache c3)
 [ $rc = 0 ] && grep -q '· local est$' <<< "$out" && ! grep -qi 'traceback' <<< "$out" \
     && ok "local: line tagged 'local est', exit 0" || bad "local line (rc $rc): $out"
 
-# 4. State format bump: a v3 state with a calW anchor and a stale cache -> v4, calW kept, old files gone.
+# 4. State format bump: an older state with a calW anchor and a stale cache -> v5, calW kept, old files gone.
 mkdir -p "$tmp/c4/state/zai-spend" "$tmp/c4/cache/claude-statusline"
 jq -n '{v: 3, files: {"/gone/old.jsonl": {offset: 9, glm: true, hours: {"1": {"i": 1}}}},
         calW: {pct: 40, at: 123, winv: 50.0}}' > "$tmp/c4/state/zai-spend/state.json"
 echo '{"as_of": 1, "source": "local", "stale_marker": 1}' > "$tmp/c4/cache/claude-statusline/zai-usage.json"
 zs c4 ZAI_SPEND_QUOTA_URL="$QDOWN" -- --sweep; rc=$?
-jq -e '.v == 4 and .calW.pct == 40 and .calW.winv == 50 and (.files | has("/gone/old.jsonl") | not)' <<< "$(state c4)" >/dev/null \
-    && ok "state: v3 -> v4, calW anchor kept, old file entries dropped" || bad "state bump (rc $rc): $(state c4)"
+jq -e '.v == 5 and .calW.pct == 40 and .calW.winv == 50 and (.files | has("/gone/old.jsonl") | not)' <<< "$(state c4)" >/dev/null \
+    && ok "state: v3 -> v5, calW anchor kept, old file entries dropped" || bad "state bump (rc $rc): $(state c4)"
 jq -e '(has("stale_marker") | not) and .source == "local" and .week_pct == 0 and .anchors.calW.pct == 40' <<< "$(cache c4)" >/dev/null \
     && ok "state: stale cache rebuilt, the kept anchor still yields week_pct" || bad "state bump cache: $(cache c4)"
+mkdir -p "$tmp/c4b/state/zai-spend"
+jq -n '{v: 4, files: {"/gone/old.jsonl": {offset: 9, glm: true, hours: {"1": {"i5": 1}}}},
+        calW: {pct: 40, at: 123, winv: 50.0}}' > "$tmp/c4b/state/zai-spend/state.json"
+zs c4b ZAI_SPEND_QUOTA_URL="$QDOWN" -- --sweep; rc=$?
+jq -e '.v == 5 and .calW.pct == 40 and .calW.winv == 50 and (.files | has("/gone/old.jsonl") | not)' <<< "$(state c4b)" >/dev/null \
+    && ok "state: v4 -> v5, calW anchor kept, old file entries dropped" || bad "state bump from v4 (rc $rc): $(state c4b)"
 
 # Transcript fixture (cases 5 and 6): an hour ago, so inside both windows. glm-5.3 twice (thinking
 # above output once: added; below once: not), glm-5.3-flash once (thinking added), a Claude reply
@@ -349,6 +355,22 @@ jq -e '.five_hour_inv == 3 and .five_hour_winv == 2.4 and .week_winv == 2.4 and 
 zs c6 "${TR[@]}" ZAI_SPEND_PEAK_UTC=0-24 -- --sweep
 jq -e '.five_hour_winv == 7.2' <<< "$(cache c6)" >/dev/null \
     && ok "scan: peak weights 3.0/1.2 -> 7.2 winv" || bad "scan peak: $(cache c6)"
+
+# 6a. glm-5.4 has its own weights: ten replies (winv is rounded to one decimal), off-peak then peak.
+mkdir -p "$tmp/g54-projects/slugG"
+for _ in $(seq 1 10); do
+    jq -cn --arg t "$ts" '{type: "assistant", timestamp: $t, message: {model: "glm-5.4[1m]", usage: {input_tokens: 1}}}'
+done > "$tmp/g54-projects/slugG/s.jsonl"
+G54=(ZAI_SPEND_PROJECTS="$tmp/g54-projects" ZAI_SPEND_QUOTA_URL="$QDOWN")
+zs g54 "${G54[@]}" ZAI_SPEND_PEAK_UTC=0-0 -- --sweep
+g_off=$(cache g54)
+zs g54 "${G54[@]}" ZAI_SPEND_PEAK_UTC=0-24 -- --sweep
+g_peak=$(cache g54)
+jq -e '.week_winv == 6.7 and .week_inv == 10' <<< "$g_off" >/dev/null \
+    && jq -e '.week_winv == 20 and .week_inv == 10' <<< "$g_peak" >/dev/null \
+    && jq -e '[.files[].hours[]] | (map(.i54) | add) == 10 and (map(.i5) | add) == 0' <<< "$(state g54)" >/dev/null \
+    && ok "scan: glm-5.4 weights 0.67/2.0 -> 6.7 and 20 winv" \
+    || bad "scan glm-5.4: off=$g_off peak=$g_peak state=$(state g54 | jq -c '.files')"
 
 # 6b. The default window (no override, so the weekday gate is live) is Mon-Fri 14-18 in UTC+8: one
 # glm-5.3 reply at the latest past Beijing-weekday 14:30 weighs 3.0; one at Beijing 22:00 (14:00
