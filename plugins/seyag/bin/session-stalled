@@ -90,7 +90,7 @@ import sys
 
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 try:
-    import os, re, json, datetime
+    import io, os, re, json, datetime
     from zoneinfo import ZoneInfo
     name, path, hooks_lib_dir = sys.argv[1], sys.argv[2], sys.argv[3]
     sys.path.insert(0, hooks_lib_dir)
@@ -105,17 +105,35 @@ try:
         now = datetime.datetime.now(datetime.timezone.utc)
     CLAUDE_TYPES = ("assistant", "user")
     AGY_TYPES = agy_transcript.AGY_STEP_TYPES
-    last = None
-    with open(path, errors="replace") as fh:
-        for line in fh:
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(d, dict):
-                t = d.get("type")
-                if t in CLAUDE_TYPES or t in AGY_TYPES:
-                    last = d
+    def newest_entry(path, size=65536):
+        """Last entry of a known type, read back from the end of the file; None when there is none.
+
+        A block grows only while no newline is found, so memory follows the longest line, not the file.
+        Bytes are split into lines before they are decoded: a block edge can fall inside a character.
+        """
+        with open(path, "rb") as fh:
+            if not fh.seekable():  # --file <(...)
+                fh = io.BytesIO(fh.read())
+            pos, rest, step = fh.seek(0, os.SEEK_END), b"", size
+            while pos > 0:
+                n = min(step, pos)
+                pos = fh.seek(pos - n)
+                rest, *lines = (fh.read(n) + rest).split(b"\n")
+                step = size if lines else step * 2
+                if pos == 0:
+                    lines.insert(0, rest)
+                for raw in reversed(lines):
+                    # a bare \r also ends a line, as in Python's text mode
+                    for line in reversed(raw.decode("utf-8", errors="replace").split("\r")):
+                        try:
+                            d = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(d, dict) and d.get("type") in CLAUDE_TYPES + AGY_TYPES:
+                            return d
+        return None
+
+    last = newest_entry(path)
     if not last:
         sys.exit(0)
     last_type = last.get("type")
