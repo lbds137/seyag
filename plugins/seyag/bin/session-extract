@@ -10,8 +10,8 @@
 #                     prompt is logged both ways) is written once and counted as a repeat
 #   <name>.agent.txt  agent lens: assistant text in full, one stub per tool call,
 #                     and tool results only when they errored (hook blocks land here)
-# --since keeps only entries with a timestamp after ISO-TS (string comparison against
-# the logs' UTC stamps, so give it in UTC, e.g. 2026-09-20T06:00).
+# --since keeps only entries strictly after ISO-TS (string comparison against the logs' UTC
+# stamps, so give it in UTC as YYYY-MM-DD[THH:MM[:SS[.fff]]], with or without a final Z; fractions are cut to ms).
 # Prints one count line per session, named by the first 8 characters only (session ids are
 # secrets); a zero count is shown, not hidden. "mid-turn" counts automated traffic too
 # (task notifications, Monitor output), not only the owner's messages.
@@ -23,10 +23,14 @@ since=""
 if [ "${1:-}" = "--since" ]; then
   since=${2:?--since needs a timestamp}; shift 2
   # The logs stamp UTC as 2026-09-24T01:15:30.123Z and the filter compares strings, so only a
-  # bare UTC prefix of that shape is safe; an offset or a trailing Z would compare wrongly.
-  [[ $since =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2})?)?Z?$ ]] \
-    || { echo "session-extract: --since wants UTC YYYY-MM-DD[THH:MM[:SS]], got: $since" >&2; exit 2; }
+  # UTC prefix of that shape is safe (a fraction of 1-9 digits is allowed); an offset would compare wrongly.
+  [[ $since =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,9})?)?)?Z?$ ]] \
+    || { echo "session-extract: --since wants UTC YYYY-MM-DD[THH:MM[:SS[.fff]]], got: $since" >&2; exit 2; }
   since=${since%Z}
+  # Pad or cut the fraction to exactly 3 digits so a bound like .1 or .123456 compares as .100 or .123.
+  if [[ $since == *.* ]]; then
+    frac=${since#*.}00; since="${since%%.*}.${frac:0:3}Z"
+  fi
 fi
 [ $# -ge 2 ] || { usage; exit 2; }
 out=$1; shift
