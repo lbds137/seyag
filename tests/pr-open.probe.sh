@@ -543,6 +543,63 @@ first_line=$(printf '%s\n' "$out" | sed -n '1p')
   || bad "case30b: rc=$rc first=$first_line gh=$(wc -l < "$GH_LOG") out=$out"
 OPEN_BIN=""
 
+# Parity fixture (TASK-486): its own repo and remote, a one-row docs/harness-parity.md on main
+# (origin/main pinned to it), and a feat branch whose commit changes tool.sh, the row's Files glob.
+P="$T/parity"
+mkdir -p "$P/docs"
+git -C "$P" init -q -b main
+git -C "$P" config user.email t@t
+git -C "$P" config user.name t
+git -C "$P" remote add origin https://github.com/fixowner/parityrepo.git
+printf '# Harness parity\n\n| Row | Surface | Files | Claude | agy | Shared mechanism | State |\n| --- | --- | --- | --- | --- | --- | --- |\n| EX-01 | Example tool | `tool.sh` | runs | runs | shared script | parity |\n' > "$P/docs/harness-parity.md"
+echo tool1 > "$P/tool.sh"
+git -C "$P" add -A
+git -C "$P" commit -qm "main: matrix and tool"
+git -C "$P" update-ref refs/remotes/origin/main HEAD
+git -C "$P" checkout -q -b feat
+echo tool2 > "$P/tool.sh"
+git -C "$P" commit -qam "feat: change the tool"
+
+# Case 31 — the parity check is non-blocking: a body that does not name the impacted row
+# EX-01 still opens the PR (rc 0, one gh call), and the output names the row and the
+# not-blocking line.
+printf 'Changes the tool without naming its row.\n' > "$T/p31.md"
+run_open "Parity title" "$T/p31.md" "$P"
+[ "$rc" -eq 0 ] && [ "$(wc -l < "$GH_LOG")" -eq 1 ] \
+  && [[ "$out" == *"EX-01"* ]] \
+  && [[ "$out" == *"pr-open: parity check (not blocking): cite the row ids above in the PR body or update their rows, or CI's parity check fails"* ]] \
+  && ok "case31: missing parity row named, PR still created" \
+  || bad "case31: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
+
+# Case 32 — a body that cites EX-01 satisfies the check: rc 0, one gh call, no parity text.
+printf 'Changes the tool; the parity row EX-01 covers it.\n' > "$T/p32.md"
+run_open "Parity title" "$T/p32.md" "$P"
+[ "$rc" -eq 0 ] && [ "$(wc -l < "$GH_LOG")" -eq 1 ] && [[ "$out" != *"parity check"* ]] \
+  && ok "case32: cited parity row prints nothing" \
+  || bad "case32: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
+
+# Case 33 — an unresolvable --base skips the parity check with a note; the PR is still created.
+OPEN_ARGS=(--base nosuch)
+run_open "Parity title" "$T/p31.md" "$P"
+OPEN_ARGS=()
+[ "$rc" -eq 0 ] && [ "$(wc -l < "$GH_LOG")" -eq 1 ] \
+  && [[ "$out" == *"pr-open: parity check skipped: base ref origin/nosuch not found"* ]] \
+  && ok "case33: unresolvable base ref skips the parity check with a note" \
+  || bad "case33: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
+
+# Case 34 — case 31 again with the streams captured apart: the parity note goes to stderr only,
+# stdout is exactly the PR line and the arm line (the feat ref is local, so the arm line keeps --sha).
+: > "$GH_LOG"
+(cd "$P" && env -i \
+  "${BASE_ENV[@]}" \
+  "$BIN" --title "Parity title" --body-file "$T/p31.md" \
+  > "$T/case34.out" 2> "$T/case34.err")
+printf '%s\n' "PR #42: https://github.com/example/example/pull/42" \
+  "cd '$P' && pr-ci-wait 42 --sha \$(git rev-parse 'refs/heads/feat')" > "$T/case34.want"
+cmp -s "$T/case34.out" "$T/case34.want" && [[ "$(cat "$T/case34.err")" == *"EX-01"* ]] \
+  && ok "case34: parity note on stderr only; stdout is exactly the PR and arm lines" \
+  || bad "case34: stdout: $(cat "$T/case34.out") stderr: $(cat "$T/case34.err")"
+
 echo "---"
 if [ "$fail" -eq 0 ]; then
   echo "all ok"

@@ -49,9 +49,14 @@ staged and unstaged vs BASE, deletions included) and `git ls-files --others --ex
 `core.excludesFile`, so an untracked manifest matching one is not reported).
 
 Scope entries are `- ` or `* ` bullets under the first `## Files in scope` or `## Files`
-heading (matched case-insensitively) up to the next `## ` line: the first backticked span when
-the entry starts with a backtick, else text up to ` (` or end of line, with any trailing
-`:<digits>[-<digits>]` line cite and any leading `./` stripped. Entries ending `/` or `/**`
+heading (matched case-insensitively) up to the next `## ` line. A bullet that starts with a
+backticked span reads its leading list of paths: each backticked span, with separators (commas,
+`;`, `+`, `&`, `/`, `and`, `or`) and an optional parenthetical between them; the list goes on
+only past a real separator, and any other text is prose. Any other bullet takes the text up to
+` (` or end of line (paths may contain spaces), plus its first word when that word holds a `/`
+or a `.`. Each entry drops a trailing `:<digits>[-<digits>]` line cite (also `:10-20,30` and
+`:3, 7-9`) and any leading `./`. A path mentioned in a bullet's prose needs its own bullet to be
+in scope. Entries ending `/` or `/**`
 cover everything below that directory; entries containing `*` match as globs across `/`;
 entries without `*` match literally (`[` and `?` included), and inside an entry containing
 `*`, `[` and `?` are glob syntax too.
@@ -180,8 +185,18 @@ scope_entries=()
 # fold_lower TEXT: TEXT lowercased into the caller's $lower. Folded in the C locale:
 # under tr_TR, ${x,,} turns I into a dotless i, so "## Files In Scope" never matched.
 fold_lower() { local LC_ALL=C; lower=${1,,}; }
+# add_entry TEXT: append one scope entry. A trailing line cite (":12", ":12-30", ":10-20,30",
+# ":3, 7-9") comes off with its shorter path part, repeatedly; then a leading "./". Empty is dropped.
+add_entry() {
+  local entry=$1 cite_re='^(.+):[0-9]+(-[0-9]+)?(,[[:space:]]*:?[0-9]+(-[0-9]+)?)*$'
+  while [[ $entry =~ $cite_re ]]; do entry=${BASH_REMATCH[1]}; done
+  while [[ $entry == ./* ]]; do entry=${entry#./}; done
+  if [ -n "$entry" ]; then scope_entries+=("$entry"); fi
+  return 0
+}
 parse_spec() {
-  local file=$1 found=0 in_sec=0 raw line lower rest entry
+  local file=$1 found=0 in_sec=0 raw line lower rest entry nspan depth cut i sep first
+  local word_re='^(and|or)([^[:alnum:]_]|$)'
   if [ ! -f "$file" ] || [ ! -r "$file" ]; then
     echo "scope-drift: cannot read spec: $file" >&2
     exit 2
@@ -204,8 +219,59 @@ parse_spec() {
         rest=${line:2}
         rest=${rest#"${rest%%[![:space:]]*}"}
         if [[ $rest == \`* ]]; then
-          rest=${rest#\`}
-          entry=${rest%%\`*}
+          # The leading list: a backticked span, an optional parenthetical, then separators
+          # (blanks, , ; + & / and the words and/or). Another span is taken only after a real
+          # separator; any other text ends the list and is prose.
+          nspan=0
+          while [[ $rest == \`* ]]; do
+            rest=${rest#\`}
+            if [[ $rest == *\`* ]]; then
+              entry=${rest%%\`*}
+              rest=${rest#*\`}
+            else
+              entry=$rest
+              rest=
+            fi
+            # The first span is always taken; a later one that is empty, holds a blank or starts
+            # with ':' (a bare line cite) is skipped and the list goes on.
+            if [ "$nspan" -eq 0 ] || [[ -n $entry && $entry != *[[:blank:]]* && $entry != :* ]]; then
+              add_entry "$entry"
+            fi
+            nspan=$((nspan + 1))
+            rest=${rest#"${rest%%[![:blank:]]*}"}
+            if [[ $rest == \(* ]]; then
+              depth=0
+              cut=${#rest}
+              for ((i = 0; i < ${#rest}; i++)); do
+                case "${rest:i:1}" in
+                  "(") depth=$((depth + 1)) ;;
+                  ")")
+                    depth=$((depth - 1))
+                    if [ "$depth" -eq 0 ]; then
+                      cut=$((i + 1))
+                      break
+                    fi
+                    ;;
+                esac
+              done
+              rest=${rest:cut}
+              rest=${rest#"${rest%%[![:blank:]]*}"}
+            fi
+            sep=0
+            while :; do
+              rest=${rest#"${rest%%[![:blank:]]*}"}
+              if [[ $rest =~ $word_re ]]; then
+                rest=${rest:${#BASH_REMATCH[1]}}
+                sep=1
+              elif [[ $rest == [,\;+\&/]* ]]; then
+                rest=${rest:1}
+                sep=1
+              else
+                break
+              fi
+            done
+            [ "$sep" -eq 1 ] || break
+          done
         else
           if [[ $rest == *" ("* ]]; then
             entry=${rest%%" ("*}
@@ -214,12 +280,15 @@ parse_spec() {
           fi
           entry=${entry#"${entry%%[![:space:]]*}"}
           entry=${entry%"${entry##*[![:space:]]}"}
+          add_entry "$entry"
+          # The first word too, so "- src/a.sh the parser only" and "- README.md, the table row"
+          # name their path (trailing , and ; come off it first). Backticked spans are never taken.
+          first=${entry%%[[:space:]]*}
+          while [[ $first == *[,\;] ]]; do first=${first%?}; done
+          if [[ $first != "$entry" && ($first == */* || $first == *.*) ]]; then
+            add_entry "$first"
+          fi
         fi
-        if [[ $entry =~ ^(.+):[0-9]+(-[0-9]+)?$ ]]; then
-          entry=${BASH_REMATCH[1]}
-        fi
-        while [[ $entry == ./* ]]; do entry=${entry#./}; done
-        [ -n "$entry" ] && scope_entries+=("$entry")
         ;;
     esac
   done <"$file"

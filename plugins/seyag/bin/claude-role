@@ -46,9 +46,9 @@
 #                          # bullet ("- " and padding stripped both ends, a trailing "(added
 #                          # YYYY-MM-DD)" tag dropped; (due …) suffixes and bold markers stay;
 #                          # the bullet's first line only — wrapped continuation lines are not
-#                          # joined, and only "- " bullets count; cut at 120 chars on a
-#                          # whitespace boundary with `…` appended), so keep the live task
-#                          # first there (fenced and filler bullets such as `- none` are
+#                          # joined, and only "- ", "* " and "N. " items count; cut at 120
+#                          # chars on a whitespace boundary with `…` appended), so keep the
+#                          # live task first there (fenced and filler bullets such as `- none` are
 #                          # skipped to the next real one); --holds TEXT sets holds like
 #                          # holds= (--holds and holds= ride a write verb: --set or
 #                          # --stamp); refused (exit 1)
@@ -393,7 +393,7 @@ CR_LIB="$bin_dir/../lib"   # lib/next_due.py: the parser for due-time Next items
 CR_CLOCK_LIB="$bin_dir/../hooks/lib/clock_stamp.py"   # the checker that judges stamps a write adds
 due_lines() {
     [ -f "$1" ] || return 0
-    python3 -I "$CR_LIB/next_due.py" lines "$1" "${SYG_ROLE_NOW_EPOCH:-}"
+    python3 -I -B "$CR_LIB/next_due.py" lines "$1" "${SYG_ROLE_NOW_EPOCH:-}"
 }
 
 case "${1:-}" in
@@ -1364,7 +1364,8 @@ def is_filler(line):
         s = s[:-1].strip()
     return s.lower() in {"none", "nothing", "nothing open", "nothing pending", "-", "—"}
 
-# --stamp: the status text is derived from the file's first `## Next` bullet — "- " and padding
+# --stamp: the status text is derived from the file's first `## Next` item (a "- ", "* " or
+# "N. " line at column 0) — the item marker and padding
 # stripped both ends, a trailing "(added YYYY-MM-DD)" tag dropped (bookkeeping, not status content;
 # a (due …) suffix stays), otherwise verbatim (bold markers stay), cut at 120 chars on a whitespace
 # boundary with `…` appended — so a checkpoint never hand-composes a status. Derived
@@ -1373,6 +1374,8 @@ def is_filler(line):
 # DELIBERATELY: the future-time guard above only covers hand-set statuses, and a Next item's
 # due time is legitimate content, not a mistaken timestamp.
 ADDED_TAG_RE = re.compile(r"\s*\(added \d{4}-\d{2}-\d{2}\)\s*$")
+# The item markers --stamp reads: "- ", "* " and "N. " / "N) " at column 0 (blanks needed after).
+NEXT_ITEM_RE = re.compile(r"(?:[-*]|\d+[.)])\s+")
 stamp_text = ""
 if has_stamp:
     heads0, unfenced0, _, _ = body_scan()
@@ -1382,10 +1385,11 @@ if has_stamp:
         start = nxt0[0]
         stop = next((i for i in heads0 if i > start), len(lines))
         for i in range(start + 1, stop):
-            if i not in unfenced0 or not lines[i].startswith("- "):
+            m = NEXT_ITEM_RE.match(lines[i])
+            if i not in unfenced0 or m is None:
                 continue
-            candidate = lines[i][2:].strip()
-            if not candidate or is_filler(lines[i]):
+            candidate = lines[i][m.end():].strip()
+            if not candidate or is_filler("- " + candidate):
                 continue
             derived = candidate
             break
