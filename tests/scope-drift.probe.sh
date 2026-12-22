@@ -515,8 +515,7 @@ err25=$(err)
 rm -f "$wt/.git/index"
 git -C "$wt" read-tree "$base"
 reset_wt
-if [ "$rc25" = 2 ] && grep -qF "git diff failed" <<<"$err25" \
-  && grep -qE 'git diff failed.*\(exit [0-9]+\)' <<<"$err25"; then
+if [ "$rc25" = 2 ] && grep -qE 'git diff failed.*\(exit [0-9]+\)' <<<"$err25"; then
   ok "case 25: corrupt .git/index exits 2 and stderr names git diff failed with exit code"
 else
   bad "case 25: rc=$rc25 err=$err25"
@@ -765,8 +764,8 @@ reset_wt
 # 39. Bash floor (STATIC check: the guard text is not run under an old bash). The
 # 'needs bash >= 4.4' guard must sit before the first mapfile line.
 # It does not run the version compare itself (no old bash here); it pins only the guard's position.
-guard_ln=$(awk 'index($0, "needs bash >= 4.4") { print NR; exit }' "$SD")
-mapfile_ln=$(awk '/(^|[[:space:]|])mapfile([[:space:]]|$)/ { print NR; exit }' "$SD")
+guard_ln=$(awk 'index($0, "needs bash >= 4.4") && $0 !~ /^[[:space:]]*#/ { print NR; exit }' "$SD")
+mapfile_ln=$(awk '/(^|[[:space:]|])mapfile([[:space:]]|$)/ && $0 !~ /^[[:space:]]*#/ { print NR; exit }' "$SD")
 if [ -n "$guard_ln" ] && [ -n "$mapfile_ln" ] && [ "$guard_ln" -lt "$mapfile_ln" ]; then
   ok "case 39: bash >= 4.4 guard (line $guard_ln) precedes the first mapfile (line $mapfile_ln) [static check]"
 else
@@ -1084,7 +1083,7 @@ rc54b=$rc
 out54b=$(out)
 err54b=$(err)
 reset_wt
-if [ "$rc54a" = 1 ] \
+if [ "$rc54a" = 1 ] && [ -z "$err54a" ] && [ -z "$err54b" ] \
   && ! grep -q "out of scope" <<<"$out54a" \
   && grep -qxF "scope-drift: manifests changed (2):" <<<"$out54a" \
   && grep -qxF "  sub/Cargo.lock (+2 -0)" <<<"$out54a" \
@@ -1101,6 +1100,68 @@ if [ "$rc54a" = 1 ] \
 else
   bad "case 54: a=($rc54a/$err54a) out=$out54a | b=($rc54b/$err54b) out=$out54b"
 fi
+
+# 55. One bullet whose leading backticked list holds two paths, then a third after 'and': every
+# path of the list is in scope (the parenthetical between them is skipped).
+cat > spec55.md <<'EOF'
+## Files in scope
+- `src/a.sh`, `src/b.sh` (both) and `README.md`
+EOF
+echo "a2" > wt/src/a.sh
+echo "b2" > wt/src/b.sh
+echo "readme2" > wt/README.md
+run 5 "$SD" --spec "$tmp/spec55.md" --base "$base" --worktree "$wt"
+[ "$rc" = 0 ] && grep -q "clean (3 changed paths" out \
+  && ok "case 55: every path in a bullet's leading backticked list is in scope" \
+  || bad "case 55: rc=$rc out=$(out)"
+reset_wt
+
+# 56. A bare path followed by prose, and a bare path followed by a comma and prose: both in scope.
+cat > spec56.md <<'EOF'
+## Files in scope
+- src/a.sh the parser only
+- README.md, the table row
+EOF
+echo "a2" > wt/src/a.sh
+echo "readme2" > wt/README.md
+run 5 "$SD" --spec "$tmp/spec56.md" --base "$base" --worktree "$wt"
+[ "$rc" = 0 ] && grep -q "clean (2 changed paths" out \
+  && ok "case 56: a bare path followed by prose is in scope" \
+  || bad "case 56: rc=$rc out=$(out)"
+reset_wt
+
+# 57. Line-cite lists: a backticked path with a multi-range cite, and a bare path with a cite list
+# and a note; both strip to the bare path.
+cat > spec57.md <<'EOF'
+## Files in scope
+- `src/a.sh:10-20,30`
+- src/b.sh:3, 7-9 (two spots)
+EOF
+echo "a2" > wt/src/a.sh
+echo "b2" > wt/src/b.sh
+run 5 "$SD" --spec "$tmp/spec57.md" --base "$base" --worktree "$wt"
+[ "$rc" = 0 ] && grep -q "clean (2 changed paths" out \
+  && ok "case 57: line-cite lists are stripped from backticked and bare paths" \
+  || bad "case 57: rc=$rc out=$(out)"
+reset_wt
+
+# 58 (guard, green at base): a path mentioned only in a bullet's prose, after a backticked path or
+# inside a parenthetical, or in a bullet with no path first, stays out of scope.
+cat > spec58.md <<'EOF'
+## Files in scope
+- `src/a.sh` — copy the shape of `src/b.sh`
+- `README.md` (the `lib/x/y.sh` row only)
+- Do not touch `tests/x.sh`
+EOF
+echo "b2" > wt/src/b.sh
+echo "lib2" > wt/lib/x/y.sh
+echo "t2" > wt/tests/x.sh
+run 5 "$SD" --spec "$tmp/spec58.md" --base "$base" --worktree "$wt"
+[ "$rc" = 1 ] && grep -qxF "scope-drift: out of scope (3):" out \
+  && grep -qxF "  src/b.sh" out && grep -qxF "  lib/x/y.sh" out && grep -qxF "  tests/x.sh" out \
+  && ok "case 58: a path mentioned only in a bullet's prose stays out of scope" \
+  || bad "case 58: rc=$rc out=$(out)"
+reset_wt
 
 echo "scope-drift probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

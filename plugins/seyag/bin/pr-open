@@ -40,8 +40,14 @@
 #      seyag.publicRepo (hook parity); set-but-not-boolean fails closed
 #      (stricter than the hook, which treats the value as public and scans)
 #   4. pr-body-ref-gate --check
-#   5. `gh pr create` (gh via PATH)
-#   6. the canonical pr-ci-wait arm line, substitution left unresolved
+#   5. parity-matrix check (docs/harness-parity.md; skipped when the repo has
+#      no matrix or no python3) — NON-blocking: it names the matrix rows the
+#      diff impacts that neither the matrix, the PR body nor a commit message
+#      cites, and CI's parity check fails them later; pr-open still creates
+#      the PR. Its base is --base's origin/BRANCH, else origin/HEAD, else
+#      origin/main; a base ref that does not resolve skips it with a note
+#   6. `gh pr create` (gh via PATH)
+#   7. the canonical pr-ci-wait arm line, substitution left unresolved
 #
 # The session-link and private-term scans fail open, like the hooks they
 # mirror: no python3 or a lib import failure never blocks. The
@@ -78,9 +84,10 @@ usage: pr-open --title TITLE --body-file FILE [--base BRANCH] [--head BRANCH]
                [--draft]
 
 Runs the PR-open preflight chain (upstream-submission-guard --check,
-session-link scan, private-term scan, pr-body-ref-gate --check), then
-creates the PR with `gh pr create` and prints the pr-ci-wait arm line.
-A failed preflight exits before gh runs.
+session-link scan, private-term scan, pr-body-ref-gate --check), then a
+non-blocking parity-matrix check (names missing harness-parity rows on
+stderr), then creates the PR with `gh pr create` and prints the pr-ci-wait
+arm line. A failed preflight exits before gh runs.
 
 Push the branch first: on an unpushed branch gh pr create prompts interactively for where to push.
 For upstream PRs (forks, --repo), use gh pr create directly so upstream-submission-guard fires.
@@ -326,7 +333,42 @@ if [ "$gate_rc" -ne 0 ]; then
   exit "$gate_rc"
 fi
 
-# 5. Create. gh comes from PATH.
+# 5. Parity-matrix check: non-blocking, so nothing here changes the exit code. It
+# names the matrix rows the diff impacts that the matrix, the PR body and the commit messages do
+# not cite; the rows are cited in the body or updated before CI's parity check runs.
+if [ -f "$TOP/docs/harness-parity.md" ] && command -v python3 >/dev/null 2>&1; then
+  if [ -n "$BASE" ]; then
+    parity_ref="origin/$BASE"
+  else
+    parity_ref=$(git -C "$TOP" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)
+    [ -n "$parity_ref" ] || parity_ref=origin/main
+  fi
+  if ! git -C "$TOP" rev-parse --verify --quiet "$parity_ref^{commit}" >/dev/null 2>&1; then
+    echo "pr-open: parity check skipped: base ref $parity_ref not found" >&2
+  else
+    if git -C "$TOP" show-ref --verify --quiet "refs/heads/$BRANCH"; then
+      parity_head="refs/heads/$BRANCH"
+    else
+      parity_head=HEAD
+    fi
+    parity_out=$("$PLUGIN_ROOT/bin/parity-matrix-lint" --root "$TOP" --diff-base "$parity_ref" \
+      --diff-head "$parity_head" --pr-body "$BODY_FILE" 2>&1)
+    parity_rc=$?
+    case "$parity_rc" in
+      0) ;;
+      1)
+        printf '%s\n' "$parity_out" >&2
+        echo "pr-open: parity check (not blocking): cite the row ids above in the PR body or update their rows, or CI's parity check fails" >&2
+        ;;
+      *)
+        [ -n "$parity_out" ] && printf '%s\n' "${parity_out%%$'\n'*}" >&2
+        echo "pr-open: parity check could not run (rc $parity_rc), going on" >&2
+        ;;
+    esac
+  fi
+fi
+
+# 6. Create. gh comes from PATH.
 create_cmd=(gh pr create --title "$TITLE" --body-file "$BODY_FILE")
 [ -n "$BASE" ] && create_cmd+=(--base "$BASE")
 [ -n "$HEAD_ARG" ] && create_cmd+=(--head "$HEAD_ARG")
@@ -347,7 +389,7 @@ if [ -z "$pr_url" ]; then
 fi
 pr_num=${pr_url##*/}
 
-# 6. The arm line, pr-monitor-reminder's canonical template with the
+# 7. The arm line, pr-monitor-reminder's canonical template with the
 # substitution left as literal text — it resolves when the watcher runs.
 # The toplevel and the ref are single-quoted with embedded quotes escaped
 # the reminder's way, so the printed command pastes cleanly for any path

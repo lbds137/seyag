@@ -1322,6 +1322,28 @@ printf -- '---\nrole: "Stamp ph"\nstatus: "old"\n---\n\n## Next\n- (none)\n- the
 grep -qx 'status: "the live task"' "$roles/stamp-ph.md" \
   && ok "--stamp skips a placeholder first bullet" || bad "--stamp placeholder: $(grep '^status:' "$roles/stamp-ph.md")"
 rm "$roles/stamp-ph.md"
+# Numbered ("1. ", "2) ") and star ("* ") items count as Next items too (TASK-485), so a Next written
+# that way still derives its status. Each row uses its own small file.
+printf -- '---\nrole: "Stamp num"\n---\n\n## Next\n1. first numbered task\n2. second\n' > "$roles/stamp-num.md"
+"$CR" --stamp --file "$roles/stamp-num.md" >/dev/null
+grep -qx 'status: "first numbered task"' "$roles/stamp-num.md" \
+  && ok "--stamp reads a numbered-only Next" || bad "--stamp numbered: $(grep '^status:' "$roles/stamp-num.md")"
+rm "$roles/stamp-num.md"
+printf -- '---\nrole: "Stamp mix"\n---\n\n## Next\n1. numbered first\n- dash second\n' > "$roles/stamp-mix.md"
+"$CR" --stamp --file "$roles/stamp-mix.md" >/dev/null
+grep -qx 'status: "numbered first"' "$roles/stamp-mix.md" \
+  && ok "--stamp takes a numbered item before a later dash bullet" || bad "--stamp mixed: $(grep '^status:' "$roles/stamp-mix.md")"
+rm "$roles/stamp-mix.md"
+printf -- '---\nrole: "Stamp star"\n---\n\n## Next\n* star task (added 2026-01-02)\n' > "$roles/stamp-star.md"
+"$CR" --stamp --file "$roles/stamp-star.md" >/dev/null
+grep -qx 'status: "star task"' "$roles/stamp-star.md" \
+  && ok "--stamp reads a star bullet and drops its (added …) tag" || bad "--stamp star: $(grep '^status:' "$roles/stamp-star.md")"
+rm "$roles/stamp-star.md"
+printf -- '---\nrole: "Stamp numph"\n---\n\n## Next\n1. (none)\n2. the real one\n' > "$roles/stamp-numph.md"
+"$CR" --stamp --file "$roles/stamp-numph.md" >/dev/null
+grep -qx 'status: "the real one"' "$roles/stamp-numph.md" \
+  && ok "--stamp skips a numbered placeholder" || bad "--stamp numbered placeholder: $(grep '^status:' "$roles/stamp-numph.md")"
+rm "$roles/stamp-numph.md"
 # Truncation: >120 chars cut on a whitespace boundary with `…` ("word " * 30 = 150 chars; 24 whole words fit).
 printf -- '---\nrole: "Stamp trunc"\n---\n\n## Next\n- %s\n' "$(printf 'word %.0s' $(seq 30))tail" > "$roles/stamp-trunc.md"
 out=$("$CR" --stamp --file "$roles/stamp-trunc.md")
@@ -1364,6 +1386,19 @@ printf -- '---\nrole: "Stamp empty"\n---\n\n## Next\n' > "$roles/stamp-empty.md"
 err=$("$CR" --stamp --file "$roles/stamp-empty.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'no Next bullet' <<< "$err" \
   && ok "--stamp refuses an empty ## Next" || bad "--stamp empty Next: rc=$rc err=[$err]"
+# An empty first ## Next refuses and leaves the file unchanged; `## Next steps` is not taken as ## Next.
+printf -- '---\nrole: "Stamp empty2"\n---\n\n## Next\n' > "$roles/stamp-empty2.md"
+before_empty2=$(cat "$roles/stamp-empty2.md")
+err=$("$CR" --stamp --file "$roles/stamp-empty2.md" 2>&1); rc=$?
+[ $rc = 1 ] && [ "$(cat "$roles/stamp-empty2.md")" = "$before_empty2" ] \
+  && ok "--stamp refuses an empty ## Next and leaves the file unchanged" || bad "--stamp empty Next unchanged: rc=$rc err=[$err]"
+rm "$roles/stamp-empty2.md"
+printf -- '---\nrole: "Stamp steps"\n---\n\n## Next steps\n- step one\n' > "$roles/stamp-steps.md"
+before_steps=$(cat "$roles/stamp-steps.md")
+err=$("$CR" --stamp --file "$roles/stamp-steps.md" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'no Next bullet' <<< "$err" && [ "$(cat "$roles/stamp-steps.md")" = "$before_steps" ] \
+  && ok "--stamp does not take ## Next steps as ## Next (refuses, file unchanged)" || bad "--stamp Next steps: rc=$rc err=[$err]"
+rm "$roles/stamp-steps.md"
 printf -- '---\nrole: "Stamp fill"\n---\n\n## Next\n- (none)\n' > "$roles/stamp-fill.md"
 err=$("$CR" --stamp --file "$roles/stamp-fill.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'no Next bullet' <<< "$err" \

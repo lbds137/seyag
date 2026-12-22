@@ -17,12 +17,15 @@ classifies and applies reviewer findings).
   PR.** Never wait to be asked whether CI passed or whether a review landed.
 - **Opening a PR:** `pr-open` (plugin bin) runs the preflight chain — the
   upstream-submission-guard --check, the session-link and private-term
-  scans, and the body ref gate — creates the PR, and prints the arm line.
+  scans, and the body ref gate, then a non-blocking parity-matrix check (it
+  names the `docs/harness-parity.md` rows the diff impacts that the body does
+  not cite; the PR is still created) — creates the PR, and prints the arm line.
 - **The pre-PR fold, before the first push of the PR branch** (owner ruling 2026-11-26): check
   the tracking surface and the main checkout's carried-lows file (settings env `SYG_CARRIED_LOWS_FILE`, default `docs/local/next-pr-lows.md`) for low items
   in the same files or area this PR touches and fold the easy ones in,
   under core.md § Fix what you touch's constraints. A carried low folds
   in here or re-carries.
+- **Parity rows, before the first push:** where the repo has `docs/harness-parity.md`, run `parity-matrix-lint --diff-base origin/<default> --pr-body FILE` on the draft body and cite each row id it names; a body edited after the push does not re-run CI.
 - **Verify the push landed first** (the `-> <branch>` ref-update line, or
   `git status -sb` showing the branch in sync with its upstream) — a watcher
   armed on a push that never landed reports a stale run as fresh.

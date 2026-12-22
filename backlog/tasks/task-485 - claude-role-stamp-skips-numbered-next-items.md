@@ -2,7 +2,7 @@
 id: TASK-485
 title: >-
   claude-role --stamp skips numbered Next items
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-20T11:43:52Z'
 labels:
@@ -20,3 +20,9 @@ Weekly mining row w1213-04, relayed by the Deck mining sweep on 2026-12-20. Coun
 
 Reply to Deck with "w1213-04 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <question + recommendation>".
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+`claude-role --stamp` reads `- `, `* `, `N. ` and `N) ` items at column 0, so a numbered or mixed Next derives its status from the first real item. Four probe rows in `tests/claude-role.probe.sh`, red at base.
+<!-- SECTION:FINAL_SUMMARY:END -->

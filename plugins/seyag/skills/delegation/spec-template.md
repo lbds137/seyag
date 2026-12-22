@@ -41,7 +41,7 @@ died-before-assertion (`--expect TEXT` checks that a FAIL line (`FAIL:`, `FAIL  
 - Open tasks on these files? `<tracker search for the files in scope>` → <result>
 
 ## Files in scope
-<path:line cites, each marked "verify before editing, cites drift">
+<one bullet per path: - `path/to/file` (path:line cites and notes in the parentheses, each marked "verify before editing, cites drift"). scope-drift reads the leading path list of each bullet; a path mentioned in its prose is not in scope.>
 Enumerated by: `<exact grep>`; positive control: `<known-present instance it matched>`.
 Cannot see: <structural copies the pattern misses, and the second sweep that covers them>.
 
