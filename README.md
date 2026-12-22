@@ -122,7 +122,7 @@ claude plugin install seyag@lbds137 --scope user
 mkdir -p ~/.claude/rules && ln -s ~/Projects/seyag/plugins/seyag/rules/core.md ~/.claude/rules/seyag-core.md
 ```
 
-**Why a rules link and not a hook:** Claude Code shows a hook's output to the session in full only up to about 10 KB (measured 2026-09-25: 9.5 KB arrived whole, 12 KB became a 2 KB preview). `core.md` is about 22 KB. Files in `~/.claude/rules/` load into every session in full. If the link is missing, the SessionStart hook says so in one line.
+**Why a rules link and not a hook:** Claude Code shows a hook's output to the session in full only up to about 10 KB (measured 2026-09-25: 9.5 KB arrived whole, 12 KB became a 2 KB preview). `core.md` is about 24 KB. Files in `~/.claude/rules/` load into every session in full. If the link is missing, the SessionStart hook says so in one line.
 
 **What loads from where.** Claude Code keeps an install record and a cached copy under `~/.claude/plugins/cache/<marketplace>/seyag/<version>/`, but for this directory marketplace every part of the plugin (`hooks.json` and the hook scripts, agents, skills, `bin/`) loads from the source checkout (`~/Projects/seyag/plugins/seyag`) when a session starts or runs `/reload-plugins`, whatever version the record names. A running session keeps the hooks it started with until `/reload-plugins`; `/clear` does not reload hooks. So a merge to the checkout goes live in a session at its next start or `/reload-plugins`.
 
@@ -155,7 +155,7 @@ agy-plugin-build DIR && agy plugin install DIR
 - **Do not install `plugins/seyag` directly.** agy then runs its Claude Code converter, whose hook commands lack `--harness agy`, so the PreToolUse guards fail open and allow everything.
 - **Events agy cannot carry.** SessionEnd has no agy event, so `api-credit-ledger` does not run. agy's PostToolUse takes `{}` and no context, so the `pr-monitor-reminder` and `ask-pretext-reminder` reminders are not shown; side-effect hooks such as `classifier-ledger` still run.
 - **What the build changes.** It maps agent model tiers (opus to pro, sonnet to flash, haiku to flash_lite) and adds `trigger: always_on` to `core.md` so agy loads it as an always-on rule.
-- **Skill size.** agy loads only the first 24000 bytes of a skill body, so long skills keep their detail in reference files beside `SKILL.md`; `tests/skill-body-cap.probe.sh` fails when a body grows past the cap.
+- **Skill size.** agy loads only the first 24000 bytes of a skill body, so long skills keep their detail in reference files beside `SKILL.md`; `tests/skill-body-cap.probe.sh` fails when a body grows past the cap, or `core.md` past the same limit for a rule file.
 
 ## Project overrides
 
