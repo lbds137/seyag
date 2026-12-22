@@ -26,7 +26,7 @@ Usage:
                                 sweep ~/.claude/projects (CLAUDE_PROJECTS_DIR)
                                 transcripts for assistant model ids the table
                                 does not cover — cover is the covered()
-                                matching rules, which api-credit's rates_for()
+                                matching rules, which lib/credit_common.py's rates_for()
                                 mirrors: exact, bracket-stripped, or for
                                 claude-* / anthropic/claude-* also prefix-,
                                 dotted-version- and dated-snapshot-normalized;
@@ -250,7 +250,7 @@ def covered(model, keys=None):
     prefix stripped, dotted version normalized (5.5 -> 5-5), and/or a dated
     snapshot stripped (a bare claude-haiku-4-5 row applies to
     claude-haiku-4-5-20251001 per CC's documented row semantics; OpenRouter
-    transcripts log resolved anthropic/claude-x.y ids that api-credit
+    transcripts log resolved anthropic/claude-x.y ids that lib/credit_common.py
     rates_for() resolves to the dashed key). Non-Claude ids (dated OR
     permaslugs like z-ai/glm-*-20260826) and variant suffixes (:batch, :nitro)
     are NOT stripped, so flagging one means a real row is missing. Local ids
