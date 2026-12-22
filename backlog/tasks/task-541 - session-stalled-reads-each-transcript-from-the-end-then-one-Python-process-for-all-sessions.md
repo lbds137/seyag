@@ -3,9 +3,10 @@ id: TASK-541
 title: >-
   session-stalled reads each transcript from the end; then one Python process
   for all sessions
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-22T20:13:00Z'
+updated_date: '2026-12-22T23:30:00Z'
 labels:
   - seyag
   - performance
@@ -29,13 +30,15 @@ Notes for the build:
 - The hooks' tail readers (hooks/lib/turn_scan.py load_records and others) read a fixed window from the end, so they can miss an entry longer than the window. This needs an unbounded backwards reader; put it in a shared lib if a second caller wants it.
 - Split on the newline byte and decode whole lines, so a block edge never cuts a character.
 - The reporter's prototype was a scratch file and is gone.
+
+**Disposition:** Shipped in #871 (backwards reader) and #872 (one find and one python process for all sessions). A live run went from 11.7 s of CPU to 0.8 s, on a loaded machine at different times; the before and after on the same real transcripts are in the body of #871. `tests/session-stalled.probe.sh` pins the block edges, the half-written line, the empty and unmatched files, the process count and that one bad transcript does not hide the others.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The result is the same as the full read when the last matching entry is longer than one block
-- [ ] #2 A multi-byte character split across a block edge is read correctly
-- [ ] #3 A half-written last line is skipped, as now
-- [ ] #4 A file with no trailing newline, a file with no matching entry and an empty file each behave as now
-- [ ] #5 CPU time before and after is measured on the same real transcripts and stated in the PR
+- [x] #1 The result is the same as the full read when the last matching entry is longer than one block
+- [x] #2 A multi-byte character split across a block edge is read correctly
+- [x] #3 A half-written last line is skipped, as now
+- [x] #4 A file with no trailing newline, a file with no matching entry and an empty file each behave as now
+- [x] #5 CPU time before and after is measured on the same real transcripts and stated in the PR
 <!-- AC:END -->
