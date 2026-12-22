@@ -43,6 +43,9 @@ block_pick_cmd() {
     printf '%s' "$p"
 }
 
+# How much of the transcript's end the block tier reads.
+BLOCK_TAIL_BYTES=4000000
+
 # block_compact_after EPOCH TRANSCRIPT: 0 when the transcript tail holds a
 # compact_boundary whose .timestamp is strictly newer than EPOCH (seconds).
 # The timestamp is ISO 8601 with fractional seconds
@@ -54,7 +57,7 @@ block_compact_after() {
     local epoch=$1 t=$2 n
     case "$epoch" in '' | *[!0-9]*) return 1 ;; esac
     [ -n "$t" ] && [ -f "$t" ] && [ -r "$t" ] || return 1
-    n=$(tail -c 4000000 "$t" 2>/dev/null | jq -R -n -r --argjson e "$epoch" '
+    n=$(tail -c "$BLOCK_TAIL_BYTES" "$t" 2>/dev/null | jq -R -n -r --argjson e "$epoch" '
         [inputs | fromjson? | objects
          | select(.type == "system" and .subtype == "compact_boundary")
          | ((.timestamp? // "") | tostring | sub("\\.[0-9]+Z$"; "Z")
@@ -81,7 +84,7 @@ block_settle_done() {
     read -r epoch id _ 2>/dev/null <"$f" || true
     [ -n "$id" ] || return 0
     [ -n "$t" ] && [ -f "$t" ] && [ -r "$t" ] || return 0
-    r=$(tail -c 4000000 "$t" 2>/dev/null | grep -aF -- "$id" | jq -R -n -r --arg id "$id" '
+    r=$(tail -c "$BLOCK_TAIL_BYTES" "$t" 2>/dev/null | grep -aF -- "$id" | jq -R -n -r --arg id "$id" '
         [inputs | fromjson? | objects | select(.type == "user")
          | .message.content? | arrays | .[] | objects
          | select(.type == "tool_result" and .tool_use_id == $id)
