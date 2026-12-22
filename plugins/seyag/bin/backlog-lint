@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I -B
 """backlog-lint: scan a backlog.md store and refuse priority-required tasks without a priority,
-deferred tasks carrying priority high, open tasks whose acceptance criteria are all checked,
+deferred tasks carrying priority high or urgent, open tasks whose acceptance criteria are all checked,
 and two task files sharing an id.
 
 Usage:
@@ -15,8 +15,9 @@ backlog/config.yml default_status, else "To Do") is in the required set
 (same has_priority rule as hooks/backlog-priority-guard.sh).
 A task whose frontmatter status is in the deferred set (SYG_BACKLOG_DEFERRED_STATUSES,
 comma-separated, case-insensitive; default "Deferred") and whose priority: value is
-high (paired quotes stripped, case-insensitive) is also refused: high means scheduled
-for work now, so a deferred task drops to medium or lower, or is scheduled instead.
+high or urgent (paired quotes stripped, case-insensitive) is also refused: high and urgent
+both mean scheduled for work now, so a deferred task drops to medium or lower, or is
+scheduled instead.
 A task whose frontmatter status is in the done-open set (SYG_BACKLOG_DONE_OPEN_STATUSES,
 comma-separated, case-insensitive; default "In Progress", or "off" to disable) and
 whose body contains at least one closed <!-- AC:BEGIN --> ... <!-- AC:END --> acceptance
@@ -38,7 +39,7 @@ Options:
 Exit codes:
   0  No findings (stdout is empty).
   1  One or more task files in a required status lack a priority (or cannot be
-     read), a task in a deferred status carries priority high, an open task has
+     read), a task in a deferred status carries priority high or urgent, an open task has
      every acceptance criterion checked, or two task files share an id; findings
      and summary lines are printed to stdout.
   2  Usage error, no backlog/config.yml found, or backlog/tasks/ is missing or
@@ -319,7 +320,7 @@ def main(argv):
     default_status = config_value(store, "default_status") or "To Do"
     findings = []
     unprioritized = 0
-    deferred_high = 0
+    deferred_scheduled = 0
     done_open = 0
     unreadable = 0
     # casefolded id -> [(first-seen spelling, name), ...] in sorted file-name order
@@ -355,11 +356,12 @@ def main(argv):
             )
 
         if status.strip().casefold() in deferred and priority \
-                and priority.casefold() == "high":
-            deferred_high += 1
+                and priority.casefold() in ("high", "urgent"):
+            deferred_scheduled += 1
+            value = priority.casefold()
             findings.append(
                 f'backlog-lint: backlog/tasks/{name}: status "{status}" must not '
-                'carry priority "high" — drop to medium (or lower), or schedule '
+                f'carry priority "{value}" — drop to medium (or lower), or schedule '
                 "the task"
             )
 
@@ -396,9 +398,9 @@ def main(argv):
             f"backlog-lint: {unprioritized} task file(s) need a priority: "
             "backlog task edit <ID> --priority high|medium|low"
         )
-    if deferred_high:
+    if deferred_scheduled:
         print(
-            f"backlog-lint: {deferred_high} task file(s) deferred with priority high: "
+            f"backlog-lint: {deferred_scheduled} task file(s) deferred with priority high or urgent: "
             "backlog task edit <ID> --priority medium|low (or schedule the task)"
         )
     if done_open:

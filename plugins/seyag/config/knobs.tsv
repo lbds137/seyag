@@ -86,7 +86,7 @@ SYG_ALLOW_SESSION_URL	command	guards	unset	Set to 1 in the command's own prefix 
 SYG_ALLOW_TEMPORAL	command	guards	unset	Set to 1 in the git commit command's own prefix in the command text to bypass temporal-marker-guard.	-
 SYG_ALLOW_UNDECLARED_REPO	user	guards	unset	Set to 1 in the command text (git prefix or export) or in the environment to bypass repo-declaration-guard for an owner-approved commit or push. Environment only (not config.toml).	envonly
 SYG_ASK_PRETEXT_MIN_CHARS	user	guards	200	Minimum characters of same-message text before an AskUserQuestion that make ask-pretext-reminder fire.	-
-SYG_BACKLOG_DEFERRED_STATUSES	user	guards	Deferred	Comma-separated backlog.md statuses (case-insensitive) a task must not carry priority high in; read by backlog-lint.	-
+SYG_BACKLOG_DEFERRED_STATUSES	user	guards	Deferred	Comma-separated backlog.md statuses (case-insensitive) a task must not carry priority high or urgent in; read by backlog-lint.	-
 SYG_BACKLOG_DONE_OPEN_STATUSES	user	guards	In Progress	Comma-separated backlog.md statuses (case-insensitive) flagged when every acceptance criterion is checked (off disables); read by backlog-lint and pr-closeout.	-
 SYG_BACKLOG_PRIORITY_STATUSES	user	guards	To Do,In Progress	Comma-separated backlog.md statuses (case-insensitive) a task may not land in without a priority; read by backlog-priority-guard and backlog-lint.	-
 SYG_BQ_NO_RC_LANES	user	stop-gates	unset	Extended regex matched against ANTHROPIC_BASE_URL for lanes without Remote Control, routing asks to SendMessage.	-
