@@ -32,7 +32,8 @@ mkdir -p "$P"
 cat > "$T/prices.json" <<'EOF'
 {"or_keys":[],"table":{
  "m-a":{"input":1,"output":2,"cacheRead":0.5,"cacheWrite":1.25},
- "m-b":{"input":3,"output":15,"cacheRead":0.3,"cacheWrite":3.75}}}
+ "m-b":{"input":3,"output":15,"cacheRead":0.3,"cacheWrite":3.75},
+ "claude-a":{"input":1,"output":2,"cacheRead":0.5,"cacheWrite":1.25}}}
 EOF
 # Each call appends a line to pt-calls, so a probe can count price-table runs.
 printf '#!/bin/bash\n[ "$1" = --json ] || exit 9\necho x >> %q\ncat %q\n' "$T/pt-calls" "$T/prices.json" > "$T/pt.sh"
@@ -258,12 +259,16 @@ else bad "pricing: $e"; fi
 }
 phase_08
 phase_09() {
-# 8b. A trailing -YYYYMMDD date resolves to the base row, after a [...] strip too.
-{ uline msg-dt1 req-dt1 m-a-20251001 ${D1}T10:00:00Z $M 0; uline msg-dt2 req-dt2 'm-a-20251001[1m]' ${D1}T10:01:00Z $M 0; } > "$P/DT.jsonl"
+# 8b. A trailing -YYYYMMDD date resolves to the base row for Claude ids only, after a
+#     [...] strip too: claude-a-20251001 (both forms) is priced as claude-a at $1 each,
+#     while m-a-20251001 has no row of its own and stays unpriced beside the m-a row.
+{ uline msg-dt1 req-dt1 claude-a-20251001 ${D1}T10:00:00Z $M 0; uline msg-dt2 req-dt2 'claude-a-20251001[1m]' ${D1}T10:01:00Z $M 0
+  uline msg-dt3 req-dt3 m-a-20251001 ${D1}T10:02:00Z $M 0; } > "$P/DT.jsonl"
 hk DT "$T/dt/l.jsonl"
 e=$(cat "$T/dt/l.jsonl")
-near "$(jq .cost_usd <<< "$e")" 2 && jq -e '.unpriced_models==[] and .models["m-a-20251001"].cost_usd==1 and .models["m-a-20251001[1m]"].cost_usd==1' <<< "$e" > /dev/null \
-  && ok "pricing: m-a-20251001 and m-a-20251001[1m] priced as m-a" || bad "date suffix: $e"
+near "$(jq .cost_usd <<< "$e")" 2 && jq -e '.unpriced_models==["m-a-20251001"] and .models["claude-a-20251001"].cost_usd==1
+    and .models["claude-a-20251001[1m]"].cost_usd==1 and .models["m-a-20251001"].cost_usd==null' <<< "$e" > /dev/null \
+  && ok "pricing: a dated Claude id prices on its base row; a dated non-Claude id is unpriced" || bad "date suffix: $e"
 
 }
 phase_09
@@ -1676,12 +1681,14 @@ echo '{"data":[{"starting_at":"2026-09-30T00:00:00Z","results":[{"currency":"USD
 # isstale JSON: a provider figure marked with the 15:00 fetch.
 isstale() { jq -e --arg at "$L0" '.source=="provider" and .provider_stale==true and .provider_fetched_at==$at' <<< "$1" > /dev/null; }
 isfresh() { jq -e '.source=="provider" and ([keys[]|select(test("stale|fetched_at"))]|length)==0' <<< "$1" > /dev/null; }
+# cached TEXT: balance text as a stale sum prints it (15:00Z is 18:00 in TZ XYZ-3).
+cached() { sed '2s/)$/; provider cached 18:00)/' <<< "$1"; }
 
 # Lock held: one plain record (command key) and one wider record (env key) in one cache.
 echo ok > "$T/cr/mode"
 f=$(lv stlock balance --json "${ck[@]}")
 ft=$(lv stlock statusline "${ck[@]}" < /dev/null)
-fb=$(lv stlock balance "${ck[@]}")
+fb=$(lv stlock balance "${ck[@]}" TZ=XYZ-3)
 echo wide > "$T/cr/mode"
 lv stlock balance --json SYG_CREDIT_GRANTS="$T/g-wide.json" > /dev/null
 echo ok > "$T/cr/mode"
@@ -1692,13 +1699,13 @@ for _ in $(seq 1 100); do [ -e "$T/stlock.held" ] && break; sleep 0.1; done
 [ -e "$T/stlock.held" ] || bad "stale: lock holder did not start"
 s=$(lv stlock balance --json "${ck[@]}" SYG_CREDIT_NOW=$L10)
 st=$(lv stlock statusline "${ck[@]}" SYG_CREDIT_NOW=$L10 < /dev/null)
-sb=$(lv stlock balance "${ck[@]}" SYG_CREDIT_NOW=$L10)
+sb=$(lv stlock balance "${ck[@]}" TZ=XYZ-3 SYG_CREDIT_NOW=$L10)
 w=$(lv stlock balance --month --json SYG_CREDIT_NOW=$L10)
 kill "$khold" 2>/dev/null; wait "$khold" 2>/dev/null
 if isfresh "$f" && isstale "$s" && [ "$(jq -c '[.remaining_usd,.spent_usd,.estimate]' <<< "$s")" = "$(jq -c '[.remaining_usd,.spent_usd,.estimate]' <<< "$f")" ] \
-  && [ "$st" = "$ft" ] && [ "$sb" = "$fb" ] && [ "$(hits)" = $((h0 + 2)) ] && [ "$(nlines "$T/key-calls")" = $((k0 + 1)) ] \
+  && [ "$st" = "$ft" ] && [ "$sb" = "$(cached "$fb")" ] && [ "$(hits)" = $((h0 + 2)) ] && [ "$(nlines "$T/key-calls")" = $((k0 + 1)) ] \
   && cmp -s "$dir/api-credit-live.json" "$T/stlock.before"; then
-  ok "stale: cost lock held + expired good record -> source provider, provider_stale, the record's fetched_at, same figures and text as fresh, no cost fetch; the usage family is independent: its cmd-source and env-source failure records both expired at L10 and refetch once each (+2 hits, +1 key-cmd call); a fresh result has no stale keys"
+  ok "stale: cost lock held + expired good record -> source provider, provider_stale, the record's fetched_at, same figures as fresh, the same status line, the cached time on balance's second line, no cost fetch; the usage family is independent: its cmd-source and env-source failure records both expired at L10 and refetch once each (+2 hits, +1 key-cmd call); a fresh result has no stale keys"
 else bad "stale lock held: fresh=$f / held=$s / '$st' vs '$ft' / hits $(hits)/$h0"; fi
 if isstale "$w" && jq -e --arg at "$L0" '.provider_window_start=="2026-10-05" and .month_source=="provider" and .month_stale==true and .month_fetched_at==$at' <<< "$w" > /dev/null \
   && near "$(jq .month_spend_usd <<< "$w")" 20.20289 && [ "$(hits)" = $((h0 + 2)) ]; then
@@ -1758,17 +1765,17 @@ else bad "stale anchored: fresh=$f / $s"; fi
 # balance --month after a failed union fetch.
 echo wide > "$T/cr/mode"
 f=$(lv stmonth balance --month --json)
-ft=$(lv stmonth balance --month)
+ft=$(lv stmonth balance --month TZ=XYZ-3)
 echo 401 > "$T/cr/mode"; : > "$T/cr/hits.log"
 s=$(lv stmonth balance --month --json SYG_CREDIT_NOW=$L10)
-st=$(lv stmonth balance --month SYG_CREDIT_NOW=$L10)
+st=$(lv stmonth balance --month TZ=XYZ-3 SYG_CREDIT_NOW=$L10)
 echo ok > "$T/cr/mode"
 if isfresh "$f" && isstale "$s" && jq -e --arg at "$L0" '.month_source=="provider" and .month_stale==true and .month_fetched_at==$at' <<< "$s" > /dev/null \
   && [ "$(jq -c '[.month_spend_usd,.month_estimate]' <<< "$s")" = "$(jq -c '[.month_spend_usd,.month_estimate]' <<< "$f")" ] \
-  && [ "$st" = "$ft" ] && [ "$(hits)" = 2 ]; then
-  ok "stale: balance --month after a failed fetch is marked (month_stale, month_fetched_at), same figures and text as fresh, one cost request (+ the usage 404)"
+  && [ "$st" = "$(cached "$ft")" ] && [ "$(hits)" = 2 ]; then
+  ok "stale: balance --month after a failed fetch is marked (month_stale, month_fetched_at), same figures as fresh, the cached time on the second line, one cost request (+ the usage 404)"
 else bad "stale month: hits $(hits) / fresh=$f / $s / '$st' vs '$ft'"; fi
-unset -f isstale isfresh
+unset -f cached isstale isfresh
 }
 phase_60b
 phase_61() {
@@ -2018,9 +2025,11 @@ phase_78() {
 cat > "$T/prices-long.json" <<'EOF'
 {"or_keys":[],"table":{
  "m-long":{"input":1,"output":2,"cacheRead":0.5,"cacheWrite":1.25},
- "m-bad":{"input":1,"output":2,"cacheRead":0.5,"cacheWrite":1.25}
+ "m-bad":{"input":1,"output":2,"cacheRead":0.5,"cacheWrite":1.25},
+ "claude-long":{"input":1,"output":2,"cacheRead":0.5,"cacheWrite":1.25}
 },"long":{
  "m-long":{"above":1000,"input":10,"output":20,"cacheRead":5,"cacheWrite":12.5},
+ "claude-long":{"above":1000,"input":10,"output":20,"cacheRead":5,"cacheWrite":12.5},
  "m-orphan":{"above":1000,"input":10,"output":20,"cacheRead":5,"cacheWrite":12.5},
  "m-bad":{"above":1000,"input":10,"output":20,"cacheRead":5}
 }}
@@ -2358,18 +2367,18 @@ else bad "35j: $b_35j"; fi
 }
 phase_94
 phase_95() {
-# 36. Long-card pricing on suffixed model ids: m-long-20261006 and m-long[1m] at prompt
+# 36. Long-card pricing on suffixed model ids: claude-long-20261006 and m-long[1m] at prompt
 #     1001 (401 in + 500 out + 300 read + 200 w5m + 100 w1h, > above 1000) each price
-#     on m-long's long card at 0.02001 (as in 34a), total 0.04002.
+#     on its row's long card (claude-long's equals m-long's) at 0.02001 (as in 34a), total 0.04002.
 {
-  uline msg-ls1 req-ls1 m-long-20261006 ${D1}T10:00:00Z 401 500 300 200 100
+  uline msg-ls1 req-ls1 claude-long-20261006 ${D1}T10:00:00Z 401 500 300 200 100
   uline msg-ls2 req-ls2 'm-long[1m]' ${D1}T10:01:00Z 401 500 300 200 100
 } > "$P/LSUF.jsonl"
 hk LSUF "$T/lsuf/l.jsonl" SYG_CREDIT_PRICE_TABLE_CMD="$T/pt-long.sh"
 elsuf=$(cat "$T/lsuf/l.jsonl")
 if near "$(jq .cost_usd <<< "$elsuf")" 0.04002 \
-  && jq -e '.models["m-long-20261006"].cost_usd==0.02001 and .models["m-long[1m]"].cost_usd==0.02001 and .unpriced_models==[]' <<< "$elsuf" > /dev/null; then
-  ok "36: suffixed ids m-long-20261006 and m-long[1m] at prompt 1001 price on m-long's long card (0.02001 each)"
+  && jq -e '.models["claude-long-20261006"].cost_usd==0.02001 and .models["m-long[1m]"].cost_usd==0.02001 and .unpriced_models==[]' <<< "$elsuf" > /dev/null; then
+  ok "36: suffixed ids claude-long-20261006 and m-long[1m] at prompt 1001 price on their row's long card (0.02001 each)"
 else bad "36 long card suffixed ids: $elsuf"; fi
 
 }
@@ -2690,10 +2699,10 @@ if [ "$ok45a_help" = 1 ] && [ "$ok45a_bad" = 1 ]; then
   ok '45a: CLI parser fallback preserves --help (exit 0) and invalid-arg errors (exit 2) across all subcommands'
 else bad "45a: help=$ok45a_help bad=$ok45a_bad rc=$rc45a err='$err45a' out='$out45a'"; fi
 
+# 45b. Lazy-import / pre-parser dispatch pin via -X importtime (positive-controlled).
 # Scope of 45b: covers default-route hook/statusline/balance/daily/calibrate
 # invocations without custom ANTHROPIC_BASE_URL or live provider fetch (host_of
 # imports urllib.parse only when a custom base URL is set).
-# 45b. Lazy-import / pre-parser dispatch pin via -X importtime (positive-controlled).
 FORBIDDEN_RE='\|[[:space:]]+(argparse|_colorize|tempfile|subprocess|zoneinfo|hmac|urllib\.parse|glob|decimal|shlex|signal|fcntl)$'
 CAL_FORBIDDEN_RE='\|[[:space:]]+(argparse|_colorize|subprocess|zoneinfo|hmac|urllib\.parse|glob|decimal|shlex|signal)$'
 env -i PATH="$PATH" HOME="$T" python3 -I -B -X importtime "$AC" --help > /dev/null 2> "$T/imp-help.err"
@@ -2751,7 +2760,8 @@ sym_rc=0
 payload SYM | env -i PATH="$PATH" HOME="$T" SYG_CREDIT_FORCE=1 SYG_CREDIT_LEDGER="$T/sym/l.jsonl" python3 -B "$T/symdir/api-credit" hook > /dev/null 2>&1 || sym_rc=2
 sym_cost=$(jq -s 'map(.cost_usd) | add // 0' "$T/sym/l.jsonl" 2>/dev/null)
 sym_bal=$(env -i PATH="$PATH" HOME="$T" SYG_CREDIT_LEDGER="$T/sym/l.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=${D1}T12:00:00Z python3 -B "$T/symdir/api-credit" balance --json 2>&1) || sym_rc=1
-if [ "$sym_rc" = 0 ] && awk -v c="$sym_cost" 'BEGIN{exit !(c > 0)}'; then
+if [ "$sym_rc" = 0 ] && awk -v c="$sym_cost" 'BEGIN{exit !(c > 0)}' \
+  && jq -e --argjson c "$sym_cost" '.remaining_usd==null and ((.spent_usd - $c) | fabs) < 0.000001' <<< "$sym_bal" > /dev/null; then
   ok "45s: symlinked api-credit runs balance (no price-table override) and hook with the real price table; hook cost $sym_cost"
 else bad "45s: rc=$sym_rc cost='$sym_cost' balance='$sym_bal'"; fi
 
@@ -2773,6 +2783,9 @@ spec.loader.exec_module(mod)
 cases = [
     ["hook"],
     ["book", "--session", "book:x"],
+    ["book", "--session", "book:x", "--kind", "paid"],
+    ["book", "--kind", "paid", "--session", "book:x"],
+    ["book", "--session", "book:x", "--kind", ""],
     ["statusline"],
     ["statusline", "--json"],
     ["balance"],
@@ -2985,4 +2998,214 @@ if [ "$bad_rcs" = " 2 2 2" ] && cmp -s "$L" "$B/before"; then
 else bad "46o: rcs=$bad_rcs"; fi
 }
 phase_105
+phase_106() {
+# 47. book --kind: a kinded request is paid only by grants of that kind.
+local B="$T/bkk" NOW=2026-10-15T12:00:00Z t n rc1 rc2 e1 e2 out
+mkdir -p "$B"
+# Grants: promo $10 (expires first), paid $5.
+echo '{"grants":[{"amount":10,"granted":"2026-10-01","expires":"2026-10-20","kind":"promo"},{"amount":5,"granted":"2026-10-01","expires":"2026-10-25","kind":"paid"}]}' > "$B/g.json"
+echo '{"grants":[{"amount":10,"granted":"2026-10-01"}]}' > "$B/g-plain.json"
+# U USD RID TS: an m-a response costing USD (1M input tokens = $1).
+U() { printf '{"model":"m-a","request_id":"%s","ts":"%s","usage":{"input_tokens":%s}}' "$2" "$3" "$(($1 * M))"; }
+# kb LEDGER USD RID TS [book args ...]: book one response.
+kb() { local l=$1; U "$2" "$3" "$4" | ac SYG_CREDIT_LEDGER="$l" -- book --session book:clf "${@:5}"; }
+kbal() { local l=$1 g=$2; shift 2; ac SYG_CREDIT_LEDGER="$l" SYG_CREDIT_GRANTS="$g" SYG_CREDIT_NOW=$NOW -- balance "$@"; }
+# no_unc JSON: no uncovered_by_kind key (rc >= 2, malformed output, fails).
+no_unc() { jq -e 'has("uncovered_by_kind")' <<< "$1" > /dev/null 2>&1; [ $? = 1 ]; }
+
+# 47a. $2 booked as paid: promo 10, paid 5 - 2 = 3. Without the flag the earlier
+#      expiry pays: promo 8, paid 5.
+kb "$B/a1.jsonl" 2 a1 2026-10-12T10:00:00Z --kind paid > /dev/null 2>&1
+kb "$B/a2.jsonl" 2 a2 2026-10-12T10:00:00Z > /dev/null 2>&1
+e1=$(kbal "$B/a1.jsonl" "$B/g.json" --json); e2=$(kbal "$B/a2.jsonl" "$B/g.json" --json)
+if jq -e '.remaining_by_kind=={"promo":10,"paid":3}' <<< "$e1" > /dev/null && no_unc "$e1" \
+  && jq -e '.remaining_by_kind=={"promo":8,"paid":5}' <<< "$e2" > /dev/null; then
+  ok "47a: book --kind paid draws the paid grant (promo 10, paid 3); without the flag the soonest expiry (promo 8, paid 5)"
+else bad "47a: $e1 / $e2"; fi
+
+# 47b. $7 as paid against paid $5: paid gone, promo 10, uncovered 2, overage 2. A kind no
+#      grant has ($3) is uncovered in full: remaining 15, overage 3. Unlabelled money never
+#      pays a kinded booking: $2 of 'paid' over a plain $10 grant leaves it at 10, and the
+#      line prints with no "by kind:" line.
+kb "$B/b1.jsonl" 7 b1 2026-10-12T10:00:00Z --kind paid > /dev/null 2>&1
+kb "$B/b2.jsonl" 3 b2 2026-10-12T10:00:00Z --kind nosuch > /dev/null 2>&1
+e1=$(kbal "$B/b1.jsonl" "$B/g.json" --json); t=$(kbal "$B/b1.jsonl" "$B/g.json")
+e2=$(kbal "$B/b2.jsonl" "$B/g.json" --json); n=$(kbal "$B/a1.jsonl" "$B/g-plain.json")
+if jq -e '.remaining_by_kind=={"promo":10} and .remaining_usd==10 and .uncovered_by_kind=={"paid":2} and .overage_usd==2 and .spent_usd==7' <<< "$e1" > /dev/null \
+  && [ "$(sed -n 3p <<< "$t")" = 'by kind: promo $10.00' ] && [ "$(sed -n 4p <<< "$t")" = 'not covered by kind: paid $2.00' ] \
+  && jq -e '.remaining_usd==15 and .uncovered_by_kind=={"nosuch":3} and .overage_usd==3' <<< "$e2" > /dev/null \
+  && [ "$(sed -n 3p <<< "$n")" = 'not covered by kind: paid $2.00' ] && [ "$(wc -l <<< "$n")" = 3 ]; then
+  ok "47b: a kinded booking never draws another kind (or unlabelled money); the rest is uncovered_by_kind, overage and a text line"
+else bad "47b: $e1 / '$t' / $e2 / '$n'"; fi
+
+# 47c. One entry, $2 as paid plus $3 with no kind: paid 5 - 2 = 3, promo 10 - 3 = 7.
+kb "$B/c.jsonl" 2 c1 2026-10-12T10:00:00Z --kind paid > /dev/null 2>&1
+kb "$B/c.jsonl" 3 c2 2026-10-12T11:00:00Z > /dev/null 2>&1
+e1=$(kbal "$B/c.jsonl" "$B/g.json" --json)
+if [ "$(nlines "$B/c.jsonl")" = 1 ] && jq -e '.remaining_by_kind=={"promo":7,"paid":3}' <<< "$e1" > /dev/null; then
+  ok "47c: an entry with a kinded and an unkinded request draws each by its own rule (promo 7, paid 3)"
+else bad "47c: $e1 / $(cat "$B/c.jsonl")"; fi
+
+# 47d. Without the flag: two-element items and no "kind" in the line or the printed JSON,
+#      and a hand-written line of that older shape reads the same (promo 8, paid 5).
+out=$(kb "$B/d.jsonl" 2 d1 2026-10-12T10:00:00Z)
+printf '{"session_id":"book:old","day":"2026-10-12","first_ts":"2026-10-12T10:00:00Z","last_ts":"2026-10-12T10:00:00Z","cost_usd":2,"source":"book","book_requests":[["2026-10-12T10:00:00Z",2.0]]}\n' > "$B/d-old.jsonl"
+e1=$(kbal "$B/d-old.jsonl" "$B/g.json" --json)
+if jq -e '(has("kind")|not) and .booked' <<< "$out" > /dev/null && ! grep -q '"kind"' "$B/d.jsonl" \
+  && jq -e '.book_requests==[["2026-10-12T10:00:00Z",2]]' "$B/d.jsonl" > /dev/null \
+  && jq -e '.remaining_by_kind=={"promo":8,"paid":5}' <<< "$e1" > /dev/null; then
+  ok "47d: without --kind the ledger line and printed JSON have no kind; an older two-element line reads the same"
+else bad "47d: $out / $(cat "$B/d.jsonl") / $e1"; fi
+
+# 47d2. With the flag: a third element and "kind" in the printed JSON, whitespace stripped;
+#       --kind before --session works.
+out=$(U 1 d2 2026-10-12T10:00:00Z | ac SYG_CREDIT_LEDGER="$B/d2.jsonl" -- book --kind ' paid ' --session book:clf 2>&1)
+if jq -e '.booked and .kind=="paid"' <<< "$out" > /dev/null 2>&1 \
+  && jq -e '.book_requests==[["2026-10-12T10:00:00Z",1,"paid"]]' "$B/d2.jsonl" > /dev/null 2>&1; then
+  ok "47d2: --kind before --session: stored as [ts, cost, kind] and printed, whitespace stripped"
+else bad "47d2: $out / $(cat "$B/d2.jsonl" 2>&1)"; fi
+
+# 47h. An empty --kind, or one of blanks only, is a booking error: exit 2, file unchanged.
+kb "$B/h.jsonl" 1 h0 2026-10-12T10:00:00Z > /dev/null 2>&1
+cp "$B/h.jsonl" "$B/h.before"
+kb "$B/h.jsonl" 1 h1 2026-10-12T10:00:00Z --kind '' > /dev/null 2> "$B/h1.err"; rc1=$?
+kb "$B/h.jsonl" 1 h2 2026-10-12T10:00:00Z --kind '  ' > /dev/null 2> "$B/h2.err"; rc2=$?
+if [ "$rc1 $rc2" = "2 2" ] && cmp -s "$B/h.jsonl" "$B/h.before" \
+  && grep -q '^api-credit: book: --kind' "$B/h1.err" && grep -q '^api-credit: book: --kind' "$B/h2.err"; then
+  ok "47h: --kind '' and '  ' exit 2 from book itself, nothing written"
+else bad "47h: rc=$rc1/$rc2 $(cat "$B/h1.err" "$B/h2.err")"; fi
+
+# 47i. A third element that is a number, null or "" counts as unkinded, and items of other
+#      shapes are skipped: the $3 entry draws promo (10 - 3 = 7), no traceback.
+printf '{"session_id":"book:x","day":"2026-10-12","last_ts":"2026-10-12T10:00:00Z","cost_usd":3,"book_requests":[["2026-10-12T10:00:00Z",1,5],["2026-10-12T10:00:00Z",1,null],["2026-10-12T10:00:00Z",1,""],7,"abc",[],["x",1,"paid"],[null,1,"paid"],["2026-10-12T10:00:00Z","1","paid"]]}\n' > "$B/i.jsonl"
+e1=$(kbal "$B/i.jsonl" "$B/g.json" --json 2> "$B/i.err"); rc1=$?
+if [ "$rc1" = 0 ] && [ ! -s "$B/i.err" ] && no_unc "$e1" && jq -e '.remaining_by_kind=={"promo":7,"paid":5}' <<< "$e1" > /dev/null; then
+  ok "47i: malformed third elements and items count as unkinded, no traceback"
+else bad "47i: rc=$rc1 $e1 / $(cat "$B/i.err")"; fi
+
+# 47g. calibrate between two paid bookings of one day ($1 at 10:00, $2 at 14:00), no key.
+#      g1, no --kind: the pre-anchor $1 leaves paid 4, promo 10; 12 fills paid 4 + promo 8;
+#      the later $2 draws paid: promo 8, paid 2, remaining 10.
+#      g2, --kind promo=7 --kind paid=5: paid 5 - 2 = 3, promo 7, remaining 10.
+for n in g1 g2; do
+  kb "$B/$n.jsonl" 1 "$n-1" 2026-10-12T10:00:00Z --kind paid > /dev/null 2>&1
+  kb "$B/$n.jsonl" 2 "$n-2" 2026-10-12T14:00:00Z --kind paid > /dev/null 2>&1
+done
+ac SYG_CREDIT_LEDGER="$B/g1.jsonl" SYG_CREDIT_GRANTS="$B/g.json" SYG_CREDIT_NOW=$NOW -- calibrate 12 --at 2026-10-12T12:00:00Z > /dev/null 2>&1
+ac SYG_CREDIT_LEDGER="$B/g2.jsonl" SYG_CREDIT_GRANTS="$B/g.json" SYG_CREDIT_NOW=$NOW -- calibrate 12 --at 2026-10-12T12:00:00Z --kind promo=7 --kind paid=5 > /dev/null 2>&1
+e1=$(kbal "$B/g1.jsonl" "$B/g.json" --json); e2=$(kbal "$B/g2.jsonl" "$B/g.json" --json)
+if jq -e '.anchor_usd==12 and .remaining_by_kind=={"promo":8,"paid":2} and .remaining_usd==10' <<< "$e1" > /dev/null \
+  && jq -e '.anchor_usd==12 and .remaining_by_kind=={"promo":7,"paid":3} and .remaining_usd==10' <<< "$e2" > /dev/null; then
+  ok "47g: calibrate --at between two kinded bookings draws only the later one after the anchor (no --kind: promo 8, paid 2; stated: promo 7, paid 3)"
+else bad "47g: $e1 / $e2"; fi
+
+# 47k. No grants file: the anchor's money is unlabelled, so a later paid $2 is uncovered.
+ac SYG_CREDIT_LEDGER="$B/k.jsonl" SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-12T12:00:00Z -- calibrate 10 > /dev/null 2>&1
+kb "$B/k.jsonl" 2 k1 2026-10-12T13:00:00Z --kind paid > /dev/null 2>&1
+e1=$(kbal "$B/k.jsonl" "$T/missing.json" --json)
+if jq -e '.anchor_usd==10 and .remaining_usd==10 and .uncovered_by_kind=={"paid":2} and .overage_usd==2' <<< "$e1" > /dev/null; then
+  ok "47k: anchored with no grants file, a kinded booking is uncovered (remaining 10, paid 2, overage 2)"
+else bad "47k: $e1"; fi
+unset -f U kb kbal no_unc
+}
+phase_106
+phase_107() {
+# 48. book --kind on the provider path: its day totals and usage figure carry no kind,
+#     so the split comes from the ledger.
+local B="$T/bkp" b l f s ft st t n
+mkdir -p "$B"
+kb() { printf '{"model":"m-a","request_id":"%s","ts":"%s","usage":{"input_tokens":%s}}' "$3" "$4" "$(($2 * M))" \
+  | ac SYG_CREDIT_LEDGER="$1" -- book --session book:clf --kind paid > /dev/null 2>&1; }
+no_unc() { jq -e 'has("uncovered_by_kind")' <<< "$1" > /dev/null 2>&1; [ $? = 1 ]; }
+# ck LEDGER GRANTS AMOUNT [--kind ...]: calibrate at 10-08 12:00 (it reads only the ledger).
+ck() { ac SYG_CREDIT_LEDGER="$1" SYG_CREDIT_GRANTS="$2" SYG_CREDIT_NOW=$LNOW -- calibrate "$3" --at 2026-10-08T12:00:00Z "${@:4}" > /dev/null 2>&1; }
+pvk() { local c=$1 l=$2 g=$3; shift 3; lv "$c" balance --json SYG_CREDIT_LEDGER="$l" SYG_CREDIT_GRANTS="$g" "$@"; }
+lbal() { ac SYG_CREDIT_LEDGER="$1" SYG_CREDIT_GRANTS="$2" SYG_CREDIT_NOW=$LNOW -- balance --json; }
+echo '{"grants":[{"amount":20,"granted":"2026-10-05","expires":"2026-10-15","kind":"promo"},{"amount":80,"granted":"2026-10-05","expires":"2026-10-21","kind":"paid"}]}' > "$B/g.json"
+echo '{"grants":[{"amount":20,"granted":"2026-10-05","expires":"2026-10-15","kind":"promo"},{"amount":11,"granted":"2026-10-05","expires":"2026-10-21","kind":"paid"}]}' > "$B/g11.json"
+echo ok > "$T/cr/mode"
+# 48e. ok.json: 3.70289 (10-05) + 10.00 (10-08). e1: a paid $2 on 10-08 -> paid 78,
+#      promo 20 - 3.70289 - 8 = 8.29711. e2 (no settle window, paid $12): capped at the
+#      day's 10 -> paid 70, promo 16.29711. e3 (paid grant $11): paid 1, promo 16.29711,
+#      nothing uncovered, though the ledger replay alone leaves 1 uncovered. e4: the same
+#      on the anchored path (anchor 31 = promo 20 + paid 11 at 12:00, then the paid $12).
+kb "$B/e1.jsonl" 2 e1 2026-10-08T14:00:00Z
+kb "$B/e2.jsonl" 12 e2 2026-10-08T14:00:00Z
+cp "$B/e2.jsonl" "$B/e4.jsonl"
+b=$(pvk k48e1 "$B/e1.jsonl" "$B/g.json")
+if jq -e '.source=="provider"' <<< "$b" > /dev/null && no_unc "$b" && near "$(jq .remaining_by_kind.paid <<< "$b")" 78 \
+  && near "$(jq .remaining_by_kind.promo <<< "$b")" 8.29711; then
+  ok "48e1: provider day larger than the kinded booking: the booking draws paid, the rest promo"
+else bad "48e1: $b"; fi
+b=$(pvk k48e2 "$B/e2.jsonl" "$B/g.json" SYG_CREDIT_SETTLE_DAYS=0)
+if jq -e '.source=="provider"' <<< "$b" > /dev/null && no_unc "$b" && near "$(jq .remaining_by_kind.paid <<< "$b")" 70 \
+  && near "$(jq .remaining_by_kind.promo <<< "$b")" 16.29711; then
+  ok "48e2: provider day smaller than the kinded booking caps it"
+else bad "48e2: $b"; fi
+l=$(lbal "$B/e2.jsonl" "$B/g11.json")
+b=$(pvk k48e3 "$B/e2.jsonl" "$B/g11.json" SYG_CREDIT_SETTLE_DAYS=0)
+if jq -e '.uncovered_by_kind=={"paid":1}' <<< "$l" > /dev/null && jq -e '.source=="provider"' <<< "$b" > /dev/null && no_unc "$b" \
+  && near "$(jq .remaining_by_kind.paid <<< "$b")" 1 && near "$(jq .remaining_by_kind.promo <<< "$b")" 16.29711; then
+  ok "48e3: the ledger replay's uncovered sum does not survive the provider replay"
+else bad "48e3: $l / $b"; fi
+ck "$B/e4.jsonl" "$B/g11.json" 31 --kind promo=20 --kind paid=11
+l=$(lbal "$B/e4.jsonl" "$B/g11.json")
+b=$(pvk k48e4 "$B/e4.jsonl" "$B/g11.json" SYG_CREDIT_SETTLE_DAYS=0)
+if jq -e '.uncovered_by_kind=={"paid":1}' <<< "$l" > /dev/null && jq -e '.source=="provider" and .anchor_usd==31' <<< "$b" > /dev/null \
+  && no_unc "$b" && jq -e '.remaining_by_kind=={"promo":20,"paid":1}' <<< "$b" > /dev/null; then
+  ok "48e4: anchored: the ledger replay's uncovered sum does not survive the provider replay"
+else bad "48e4: $l / $b"; fi
+
+# 48g3. Anchored with the key: paid $1 at 10:00 and $2 at 14:00, anchor 90 at 12:00 =
+#       promo 15 + paid 75. 10-08 is 10 - 1 = 9: the later paid 2 -> 73, promo 15 - 7 = 8.
+kb "$B/g3.jsonl" 1 g3a 2026-10-08T10:00:00Z
+kb "$B/g3.jsonl" 2 g3b 2026-10-08T14:00:00Z
+ck "$B/g3.jsonl" "$B/g.json" 90 --kind promo=15 --kind paid=75
+b=$(pvk k48g3 "$B/g3.jsonl" "$B/g.json")
+if jq -e '.source=="provider" and .anchor_usd==90 and .remaining_by_kind=={"promo":8,"paid":73} and .remaining_usd==81' <<< "$b" > /dev/null; then
+  ok "48g3: anchored provider day: only the booking after the anchor draws its kind (paid 73, promo 8, remaining 81)"
+else bad "48g3: $b"; fi
+
+# 48f. Today (10-09) from the usage report, with a paid $2 booked today. f1: usage $5 ->
+#      paid 78, promo 20 - 13.70289 - 3 = 3.29711. f2: usage $1 caps the booking -> paid 79,
+#      promo 6.29711. f3 (anchored 10-08 12:00, promo 15 + paid 75; usage $5): 10-08 takes 10
+#      from promo, today paid 2 and promo 3 -> promo 2, paid 73.
+for n in 5 1; do
+  cp "$T/cr/ok.json" "$T/cr/kf$n.json"
+  printf '{"data":[{"starting_at":"2026-10-09T00:00:00Z","ending_at":"2026-10-10T00:00:00Z","results":[{"uncached_input_tokens":%s,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},"cache_read_input_tokens":0,"output_tokens":0,"model":"m-a"}]}],"has_more":false,"next_page":null}\n' "$((n * M))" > "$T/cr/usage-kf$n.json"
+done
+kb "$B/f.jsonl" 2 f1 2026-10-09T10:00:00Z
+cp "$B/f.jsonl" "$B/f3.jsonl"
+ck "$B/f3.jsonl" "$B/g.json" 90 --kind promo=15 --kind paid=75
+echo kf5 > "$T/cr/mode"
+b=$(pvk k48f1 "$B/f.jsonl" "$B/g.json")
+s=$(pvk k48f3-kf5 "$B/f3.jsonl" "$B/g.json")
+echo kf1 > "$T/cr/mode"
+f=$(pvk k48f2 "$B/f.jsonl" "$B/g.json")
+echo ok > "$T/cr/mode"
+if jq -e '.today_source=="usage_report" and .today_spend_usd==5' <<< "$b" > /dev/null && near "$(jq .remaining_by_kind.paid <<< "$b")" 78 \
+  && near "$(jq .remaining_by_kind.promo <<< "$b")" 3.29711 && jq -e '.today_spend_usd==1' <<< "$f" > /dev/null \
+  && near "$(jq .remaining_by_kind.paid <<< "$f")" 79 && near "$(jq .remaining_by_kind.promo <<< "$f")" 6.29711 \
+  && jq -e '.today_source=="usage_report" and .anchor_usd==90 and .remaining_by_kind=={"promo":2,"paid":73}' <<< "$s" > /dev/null; then
+  ok "48f: today's usage figure draws today's kinded booking, capped at the figure (plain and anchored)"
+else bad "48f: $b / $f / $s"; fi
+
+# 48j. A stale sum: balance's second line names the fetch's local time (TZ XYZ-3 is UTC+3,
+#      so 15:00Z is 18:00); the first line and --json are unchanged. j2: only the month sum
+#      is stale (no grants, so the balance itself never fetches).
+f=$(lv k48j balance TZ=XYZ-3); ft=$(lv k48j balance --json TZ=XYZ-3)
+n=$(lv k48j2 balance --month TZ=XYZ-3 SYG_CREDIT_GRANTS="$T/missing.json")
+echo 401 > "$T/cr/mode"
+s=$(lv k48j balance TZ=XYZ-3 SYG_CREDIT_NOW=2026-10-09T15:10:00Z); st=$(lv k48j balance --json TZ=XYZ-3 SYG_CREDIT_NOW=2026-10-09T15:10:00Z)
+t=$(lv k48j2 balance --month TZ=XYZ-3 SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-09T15:10:00Z)
+echo ok > "$T/cr/mode"
+if [ "$(head -n 1 <<< "$s")" = "$(head -n 1 <<< "$f")" ] && [ "$(wc -l <<< "$s")" = 2 ] && ! grep -q cached <<< "$f$ft$n$st" \
+  && [[ "$(sed -n 2p <<< "$f")" == *'(provider through 2026-10-08;'* ]] && [ "$(sed -n 2p <<< "$s")" = "$(sed -n '2s/)$//p' <<< "$f"); provider cached 18:00)" ] \
+  && [ "$(jq -cS 'del(.provider_stale,.provider_fetched_at)' <<< "$st")" = "$(jq -cS . <<< "$ft")" ] \
+  && [[ "$(sed -n 2p <<< "$t")" == *'(estimate; provider cached 18:00)' ]]; then
+  ok "48j: a stale provider or month sum adds '; provider cached HH:MM' (local) to balance's second line only"
+else bad "48j: '$f' / '$s' / '$n' / '$t' / $st"; fi
+unset -f kb no_unc ck pvk lbal
+}
+phase_107
 exit $fail

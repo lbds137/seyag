@@ -1,9 +1,10 @@
-"""The time, money and pricing helpers shared by bin/api-credit and
+"""The time, money, pricing and credit-kind helpers of bin/api-credit and
 lib/credit_provider.py: EPS, parse_ts, iso, money, is_num, and the pricing
 section (price_command, which runs the plugin's bin/price-table; load_prices,
-the long-prompt rate cards, rates_for and request_cost).
+the long-prompt rate cards, rates_for and request_cost), and kind_spend and
+cap_kinds (the kind split of booked spend).
 
-Heavy stdlib modules (subprocess, shlex, re, urllib) stay imported inside the
+Heavy stdlib modules (subprocess, shlex, re) stay imported inside the
 functions that need them, because the hook and the statusline run this path.
 """
 import json
@@ -106,16 +107,16 @@ def load_prices():
 
 def rates_for(prices, model):
     """Rates for a model id: the exact id, else with a trailing [...] suffix
-    stripped, else with a trailing -YYYYMMDD date stripped (after the bracket
-    strip too), else — for claude-* and anthropic/claude-* only — with the
-    anthropic/ prefix stripped and dotted versions normalized (5.5 -> 5-5),
-    with or without a trailing -YYYYMMDD date. Variant suffixes (:batch,
-    :nitro) are never stripped. Mirrors price-table's covered(); keep the two
-    normalization orders in sync."""
+    stripped, else — for claude-* and anthropic/claude-* only — with the
+    anthropic/ prefix stripped, dotted versions normalized (5.5 -> 5-5) and/or a
+    trailing -YYYYMMDD date stripped. Other ids keep their date: a dated id with
+    no row of its own is unpriced. Variant suffixes (:batch, :nitro) are never
+    stripped. Mirrors price-table's covered(); keep the two normalization orders
+    in sync."""
     import re
 
     base = re.sub(r"\[[^\]]*\]$", "", model)
-    cands = [model, base, re.sub(r"-\d{8}$", "", model), re.sub(r"-\d{8}$", "", base)]
+    cands = [model, base]
     if base.startswith("anthropic/claude-"):
         stripped = base[len("anthropic/"):]
         dashed = re.sub(r"(?<=\d)\.(?=\d)", "-", stripped)
@@ -129,6 +130,7 @@ def rates_for(prices, model):
         dashed = re.sub(r"(?<=\d)\.(?=\d)", "-", base)
         cands.extend((
             dashed,
+            re.sub(r"-\d{8}$", "", base),
             re.sub(r"-\d{8}$", "", dashed),
         ))
     row = None
@@ -163,3 +165,33 @@ def request_cost(r, rates):
             + r["cache_read_input_tokens"] * rates["cacheRead"]
             + r["cache_write_5m_tokens"] * rates["cacheWrite"]
             + r["cache_write_1h_tokens"] * 2 * rates["input"]) / 1e6
+
+
+# ---------------------------------------------------------------- credit kinds
+
+def kind_spend(entries, since=None, before=None):
+    """{credit kind: cost} over the entries' book_requests items [ts, cost, kind],
+    for requests at or after since and before before. An item without a non-empty
+    string kind, a positive finite cost and a readable ts is skipped."""
+    out = {}
+    for e in entries:
+        items = e.get("book_requests")
+        for x in items if isinstance(items, list) else ():
+            if not (isinstance(x, list) and len(x) > 2 and isinstance(x[2], str) and x[2]
+                    and is_num(x[1]) and x[1] > 0):
+                continue
+            try:
+                at = parse_ts(x[0])
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                continue
+            if (since is None or at >= since) and (before is None or at < before):
+                out[x[2]] = out.get(x[2], 0.0) + x[1]
+    return out
+
+
+def cap_kinds(kinds, amount):
+    """kinds, scaled down to sum to amount when it sums to more; {} for amount <= 0."""
+    if amount <= 0:
+        return {}
+    total = sum(kinds.values())
+    return kinds if total <= amount else {k: v * amount / total for k, v in kinds.items()}

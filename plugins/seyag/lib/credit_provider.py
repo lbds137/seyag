@@ -575,13 +575,16 @@ def stale_keys(prefix, got):
 
 
 def lookup_live_cache(cache, id_hash, origin, start, end, now, fetch_start=None):
-    """Look up [start, end) in cache -> ('hit', val) or ('miss', None).
-
-    Matches an exact 'ok', a covering fresh 'ok' sliced to [start, end), or an
-    exact/covering fresh 'failed' entry on ident or fetch_ident. Note that a
-    covering fresh "failed" entry (k_start <= start) suppresses narrower
-    [start, end) windows for the failure TTL even if a narrower request might
-    succeed."""
+    """Look up [start, end) in cache -> ('hit', sum), ('hit', None) for a cached
+    failure, or ('miss', None). Only fresh records count (parse_live_entry). A
+    covering record has the same id hash, origin and end and a cached start <=
+    start, so the exact window and the fetch window (from fetch_start when that
+    is earlier) are both covering ones. In order: the exact window's 'ok'; else a
+    covering 'ok', sliced to [start, end); else, when any covering record is
+    'failed', the cached failure. So a failed wider window suppresses narrower
+    ones for its TTL even if a narrower request might succeed, unless a covering
+    'ok' exists, and a failed narrower window (cached start > start) is
+    ignored."""
     end_iso = iso(end)
     ident = _live_ident(id_hash, origin, start, end_iso)
     eff_start = _effective_start(start, fetch_start)
@@ -747,7 +750,7 @@ def usage_today_spend(src, now):
             os.close(lock_fd)   # releases the flock: the lock dies with the fetch
 
 
-def _today_usage(src, now):
+def today_usage(src, now):
     """(total Decimal, unpriced tuple) for the current UTC day, or (None, ()):
     the usage fetch never fails the balance — any failure, unexpected exception
     included, leaves today's figure on the ledger."""

@@ -3,7 +3,7 @@ id: TASK-441
 title: >-
   api-credit rates_for strips dated snapshots from every id while price-table
   covered() strips only claude-* ids
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T20:26:00Z'
 labels:
@@ -28,5 +28,11 @@ Fix: align `rates_for()` with `covered()`, so a non-Claude id gets no date strip
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 rates_for and covered apply the same normalization set; a probe row pins a dated non-Claude id unpriced and a dated Claude id priced
+- [x] #1 rates_for and covered apply the same normalization set; a probe row pins a dated non-Claude id unpriced and a dated Claude id priced
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+`rates_for()` now strips a trailing date only for Claude ids, as `covered()` does. Row 8b pins a dated non-Claude id as unpriced and a dated Claude id as priced.
+<!-- SECTION:FINAL_SUMMARY:END -->
