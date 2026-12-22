@@ -52,7 +52,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - Inside the change, fix missing tests, unclear names, stale comments and smells in the lines you edit. Beyond it, file a task in the project's tracking surface (backlog, board, TODO file, the report, or the skill named by settings env `SYG_TRACKING_SURFACE`); never silently do it or drop it.
 - PR review lows/nits aren't filed — they ride the next same-area PR as one line in the main checkout's carried-lows file (settings env `SYG_CARRIED_LOWS_FILE`, default `docs/local/next-pr-lows.md`) naming source PR and area, listed in the fixing PR's body. Still filed: medium+, user-visible, security/data-touching, cannot-fit-same-area, and flaky-probe/incident findings (not review lows).
 - Before pushing a PR, check the tracking surface and repo's carried-lows file for same-file/area items and fold easy ones in under that PR's review and gate, closing each citing the PR. Never widen into unrelated areas or let the fold delay high-priority work.
-- Never dismiss a problem as "pre-existing"; how it got there is not a reason to ignore it.
+- Never dismiss a problem as "pre-existing".
 - A deliberate design choice you decline to refactor needs no entry. Any unfixed known defect needs one (except review lows, carried above). Unsure: file it.
 
 ### Everything not done gets a disposition when you decide
@@ -78,7 +78,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 ### Advisors give the principle; the code gives the target
 - Reviewers, bots, council and design docs can be wrong, and they name the right principle more often than the right target. Check the source, schema and tests, take the target from the code you read, and record the correction. Never implement a sketch against code you haven't read.
-- A comment or note that names an artifact ("the snapshot test pins this", "the cleanup script") is a pointer. Resolve it with a grep before acting on it.
+- A comment naming an artifact ("the snapshot test pins this") is a pointer: resolve it with a grep before acting on it.
 
 ### Reviews are collaborators
 - When a reviewer catches you mis-reporting your own work, put the correction plainly in your next user-facing message, before the fix.
@@ -112,15 +112,15 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - `PIPESTATUS[0]` is the FIRST stage's exit code. Index the stage you mean, or don't pipe.
 
 ### Presence-then-test after bulk edits
-- After any scripted or multi-site edit, grep for a distinctive token of the NEW text before trusting a green test run. A passing suite can't prove an edit applied. Below ~5 replacements, prefer the edit tool.
+- After any scripted or multi-site edit, grep for a distinctive token of the NEW text before trusting a green test run. Below ~5 replacements, prefer the edit tool.
 - After a rename or move, also grep for the OLD token in its variant forms (bare name, each path depth, backticked mention).
-- A line number computed before an edit to the same file is stale. Find the target again by its content.
-- In `sed` replacements, `&` inserts the matched text, so a literal `&&` in the replacement corrupts the file; use the edit tool for long or `&`-bearing replacements.
+- A line number computed before an edit to the same file is stale: find the target again by content.
+- In a `sed` replacement `&` is the matched text: use the edit tool for long or `&`-bearing replacements.
 - Read edit targets with the file-read tool first, even where a prompt prefers cat/sed (shell views don't count); keep shell edits to guard-allowed shapes (`python-heredoc-edit-guard` blocks interpreter scripts that edit files).
 - After a blocked compound command, the fix on disk is not the fix in the index: a hook block cancels the whole chain, and earlier staging survives it — `git status --short` / `git diff --cached` before retrying.
 
 ### A changed premise sweeps its prose
-- After a design change, a premise correction, or a review finding against something you wrote, find stale prose by GREPPING the old claim's distinctive tokens across code, comments, docs and tracker entries. Stale prose still reads fluently, so re-reading misses it.
+- After a design change, a premise correction, or a review finding against something you wrote, find stale prose by GREPPING the old claim's distinctive tokens across code, comments, docs and tracker entries. Re-reading misses it.
 - A review finding is a SAMPLE, not an inventory. Fix the whole class in the file.
 - When copying a sibling's guard, copy its whole mechanism, not one line of it.
 

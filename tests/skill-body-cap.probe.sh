@@ -1,14 +1,18 @@
 #!/bin/bash
-# Lint probe: every skill body loads whole under agy's skill-body cap.
+# Lint probe: every skill body and the core rules load whole under agy's caps.
 # agy loads only the first 24000 bytes of a skill body (the SKILL.md text after
 # its frontmatter, leading and trailing whitespace stripped). The 24000 figure
 # and the strip rule come from `agy plugin validate` 1.5.27 ("the body is N
 # bytes; only the first 24000 are loaded"), calibrated against delegation
 # 51666, review-response 49661, session-mining 24164.
+# A rule file has the same limit, counted on the text after its frontmatter with
+# nothing stripped (`agy plugin validate` 1.6.1: 24000 bytes load whole, 24001
+# are "cut ... to fit the 24000-byte limit"). agy-plugin-build puts frontmatter
+# in front of core.md, so its source size is the size that counts.
 # Rows: a-c pin body_bytes on fixtures (at the cap, one over, whitespace
 # stripped); d checks every plugins/seyag/skills/*/SKILL.md body; e checks that
 # every other *.md in a skill folder is named (backticked) by that folder's
-# SKILL.md, so a moved section cannot be orphaned.
+# SKILL.md, so a moved section cannot be orphaned; f checks rules/core.md.
 # Usage: tests/skill-body-cap.probe.sh   (from anywhere)
 
 set -uo pipefail
@@ -101,5 +105,16 @@ for d in "$SKILLS"/*/; do
   done
 done
 [ "$orphans" -eq 0 ] && ok "every skill reference file is named by its SKILL.md"
+
+# f. the core rules load whole as an agy rule
+core="$REPO/plugins/seyag/rules/core.md"
+n=$(wc -c < "$core" 2>/dev/null) || n=0
+if [ "$n" -eq 0 ]; then
+  bad "plugins/seyag/rules/core.md is missing or empty"
+elif [ "$n" -gt "$CAP" ]; then
+  bad "plugins/seyag/rules/core.md is $n bytes, over agy's $CAP-byte rule limit: agy drops its end (cut before adding)"
+else
+  ok "rules/core.md is under agy's $CAP-byte rule limit"
+fi
 
 exit $fail
