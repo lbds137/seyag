@@ -2161,6 +2161,34 @@ SYG_CLOCK_STAMP_PATHS_FILE="$t45_paths" "$CR" --note "$t45_now y" --file "$roles
   && ok "--note leaves an already-on-disk future stamp alone (only added stamps are judged)" \
   || bad "--note with pre-existing future stamp: rc=$rc7"
 
+# 16.8 The checker judges the added note's line, the LAST one equal to it: an identical older line
+# in a section the paths file does not list stays as it is. A date shim holds the note's own stamp.
+t45_shim="$home/date-shim"; mkdir -p "$t45_shim"
+printf '#!/bin/sh\n[ "$1" = "+%%F %%H:%%M" ] && { echo "2031-03-05 10:00"; exit 0; }\nexec %s "$@"\n' "$(command -v date)" > "$t45_shim/date"
+chmod +x "$t45_shim/date"
+printf '%s\n' "$roles/*.md" 'section:Handoff' > "$home/t45-section-paths"
+printf -- '---\nrole: "Clock t45-r8"\n---\n\n## Charter\n- **03-05 10:00:** 2031-03-05 12:00 did X\n\n## Handoff\n- curated\n\n## Next\n- step\n' > "$roles/t45-r8.md"
+cp "$roles/t45-r8.md" "$home/t45-r8.before"
+err8=$(PATH="$t45_shim:$PATH" SYG_CLOCK_STAMP_PATHS_FILE="$home/t45-section-paths" SYG_CLOCK_STAMP_NOW="$(date -d '2031-03-05 10:01' +%s)" \
+  "$CR" --note "2031-03-05 12:00 did X" --file "$roles/t45-r8.md" 2>&1 >/dev/null); rc8=$?
+[ "$rc8" = 2 ] && grep -qF 'clock-stamp-guard: BLOCKED' <<< "$err8" && cmp -s "$roles/t45-r8.md" "$home/t45-r8.before" \
+  && ok "--note with an identical older line elsewhere: the checker judges the added line and refuses" \
+  || bad "--note identical older line: rc=$rc8 err=$err8"
+# 16.9 --need goes through the same check.
+t45_role t45-r9; cp "$roles/t45-r9.md" "$home/t45-r9.before"
+err9=$(SYG_CLOCK_STAMP_PATHS_FILE="$t45_paths" "$CR" --need "$t45_future did X" --file "$roles/t45-r9.md" 2>&1 >/dev/null); rc9=$?
+[ "$rc9" = 2 ] && grep -qF 'refused, nothing written' <<< "$err9" && cmp -s "$roles/t45-r9.md" "$home/t45-r9.before" \
+  && ok "--need refuses a future clock stamp (exit 2, file unchanged)" \
+  || bad "--need future stamp: rc=$rc9 err=$err9"
+# 16.10 Without the checker file (a copy of bin/ and lib/ alone) the write lands: the check fails open.
+mkdir -p "$home/nochecker/bin"
+cp "$CR" "$home/nochecker/bin/claude-role"; cp -R "$(dirname "$CR")/../lib" "$home/nochecker/lib"
+t45_role t45-r10
+SYG_CLOCK_STAMP_PATHS_FILE="$t45_paths" "$home/nochecker/bin/claude-role" --note "$t45_future did X" --file "$roles/t45-r10.md" >/dev/null 2>&1; rc10=$?
+[ "$rc10" = 0 ] && grep -qF "$t45_future did X" "$roles/t45-r10.md" \
+  && ok "--note without the checker file writes the future stamp (fails open)" \
+  || bad "--note without the checker: rc=$rc10"
+
 # 17. Guessed flag shapes, the fixed-text share, and carried leftovers (TASK-483, 351; L027.1, L092.1).
 printf -- '---\nrole: "Space role"\nstatus: "old"\nsyg_role: true\n---\n\n## Charter\nspace form\n' > "$roles/space.md"
 # 17.1 The space form of a key takes the next argument as its value.
@@ -2170,15 +2198,18 @@ printf -- '---\nrole: "Space role"\nstatus: "old"\nsyg_role: true\n---\n\n## Cha
 # 17.2 A space-form key with no value (end of arguments, a -- flag, or another key=) names the fix, exit 2.
 want17='claude-role --set: status needs a value: claude-role --set status="…"'
 sp_before=$(cat "$roles/space.md")
-err=$("$CR" --set status --file "$roles/space.md" 2>&1); rc=$?
+err=$("$CR" --set --file "$roles/space.md" status 2>&1); rc=$?
 [ "$rc" = 2 ] && [ "$err" = "$want17" ] \
   && ok "--set status with no value names the fix, exit 2" || bad "status no value: rc=$rc err=$err"
+err=$("$CR" --set status --file "$roles/space.md" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$err" = "claude-role --set: status needs a value, and '--file' looks like a flag: claude-role --set status=\"…\"" ] \
+  && ok "--set status followed by a flag says it looks like one, exit 2" || bad "status then flag: rc=$rc err=$err"
 err=$("$CR" --set status holds="h" --file "$roles/space.md" 2>&1); rc=$?
 [ "$rc" = 2 ] && [ "$err" = "$want17" ] \
   && ok "--set status followed by a key= form names the fix, exit 2" || bad "status then key=: rc=$rc err=$err"
 err=$("$CR" --set holds --file "$roles/space.md" 2>&1); rc=$?
-[ "$rc" = 2 ] && [ "$err" = 'claude-role --set: holds needs a value: claude-role --set holds="…"' ] \
-  && ok "--set holds with no value names the fix, exit 2" || bad "holds no value: rc=$rc err=$err"
+[ "$rc" = 2 ] && [ "$err" = "claude-role --set: holds needs a value, and '--file' looks like a flag: claude-role --set holds=\"…\"" ] \
+  && ok "--set holds followed by a flag says it looks like one, exit 2" || bad "holds then flag: rc=$rc err=$err"
 [ "$(cat "$roles/space.md")" = "$sp_before" ] && ok "refused space-form writes leave the file unchanged" || bad "space refusal changed the file"
 # 17.2b An empty string is a value.
 "$CR" --set status "" --file "$roles/space.md" >/dev/null 2>&1; rc=$?
@@ -2215,6 +2246,26 @@ err=$("$CR" --stamp alpha 2>&1); rc=$?
 err=$("$CR" --set status="x" "$roles/alpha.md" 2>&1); rc=$?
 [ "$rc" = 2 ] && grep -qF "claude-role --set: '$roles/alpha.md' is a role; name its file with --file: claude-role --set --file '$roles/alpha.md'" <<< "$err" \
   && ok "a positional role file path names the --file command" || bad "positional role path: rc=$rc err=$err"
+# 17.4b The fix lines name the verb found anywhere in the arguments, with the text or file it takes.
+printf 'h\n' > "$home/hint.handoff"
+err=$("$CR" --set alpha --stamp 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$err" = "claude-role --stamp: 'alpha' is a role; name its file with --file: claude-role --stamp --file '$roles/alpha.md' …" ] \
+  && ok "--stamp after the stray word is the verb the hint names" || bad "late --stamp: rc=$rc err=$err"
+err=$("$CR" --note "t" alpha 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$err" = "claude-role --note: 'alpha' is a role; name its file with --file: claude-role --note \"…\" --file '$roles/alpha.md' …" ] \
+  && ok "--note: the role hint carries the note text" || bad "--note role hint: rc=$rc err=$err"
+err=$("$CR" --need "t" alpha 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$err" = "claude-role --need: 'alpha' is a role; name its file with --file: claude-role --need \"…\" --file '$roles/alpha.md' …" ] \
+  && ok "--need: the role hint carries the need text" || bad "--need role hint: rc=$rc err=$err"
+err=$("$CR" --next "t" "$home/hint.handoff" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$err" = "claude-role --next: '$home/hint.handoff' is a file; a handoff file goes after --handoff: claude-role --next \"…\" --handoff '$home/hint.handoff'" ] \
+  && ok "--next: the file hint carries the item text" || bad "--next file hint: rc=$rc err=$err"
+err=$("$CR" --handoff "$home/hint.handoff" alpha 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$err" = "claude-role --handoff: 'alpha' is a role; name its file with --file: claude-role --handoff FILE --file '$roles/alpha.md' …" ] \
+  && ok "--handoff: the role hint names the handoff file" || bad "--handoff role hint: rc=$rc err=$err"
+err=$("$CR" --note "t" --bogus 2>&1); rc=$?
+[ "$rc" = 2 ] && grep -qxF "claude-role --note: unknown argument '--bogus'" <<< "$err" \
+  && ok "the unknown-argument line names the verb" || bad "unknown argument verb: rc=$rc err=$err"
 # 17.5 --size: stdout keeps its line; stderr adds the split, which adds up to N.
 printf -- '---\nrole: "Size17 role"\nstatus: "steady"\nsyg_role: true\n---\n\n## Charter\nsize split\n\n## Next\n- due split (due 2000-01-01)\n' > "$roles/size17.md"
 "$CR" --size --file "$roles/size17.md" >"$home/s5.out" 2>"$home/s5.err"; rc=$?
