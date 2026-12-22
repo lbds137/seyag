@@ -47,7 +47,7 @@ PRICE_TABLE_AUDIT_SKIP	user	routing	unset	Whitespace-separated dir:GLOB entries 
 PRICE_TABLE_LOCAL_TAGS	user	routing	unset	Whitespace-separated local model tags price-table emits as exact list-price-equivalent rows; each must be a local family key or <family>-<suffix>; unset: none.	host
 PRICE_TABLE_MANAGED_FILE	user	routing	/etc/claude-code/managed-settings.json	Managed settings JSON path that price-table --merge, --apply and --audit read; --apply prints a sudo install command targeting it (the tool never writes it).	path
 PRICE_TABLE_MODELS_URL	internal	routing	https://openrouter.ai/api/v1/models	Test seam overriding the OpenRouter models endpoint URL for price-table --sync.	-
-PRICE_TABLE_POOL_MIN_BYTES	internal	routing	unset	Test seam: the transcript bytes at which price-table --audit scans on a process pool instead of inline (64 MB by default); a non-integer value falls back to the default.	-
+PRICE_TABLE_POOL_MIN_BYTES	internal	routing	67108864	Test seam: the transcript bytes at which price-table --audit scans on a process pool instead of inline; a non-integer value falls back to the default.	-
 PR_CI_WAIT_FAKE_TICK_S	internal	pr	0	Test seam advancing the quiet-window clock by a fixed number of seconds per poll instead of wall time in pr-ci-wait (0 uses wall time).	-
 PR_CI_WAIT_GRACE_S	internal	pr	300	Review-run grace window in seconds after CI settles before pr-ci-wait fails with CI_GATE_REVIEW_MISSING.	-
 PR_CI_WAIT_HEARTBEAT_S	internal	pr	600	Interval in seconds between progress heartbeat log lines while pr-ci-wait is polling.	-
