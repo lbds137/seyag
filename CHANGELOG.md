@@ -2,6 +2,28 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.4.0 - 2026-12-22
+
+The minor number moves from here on when a release adds a feature or changes behavior; see the versioning entry below.
+
+### Features
+- **mining-coverage:** `--shown PATH` checks each claimed line range against the text the miners' transcripts show they were given, and prints `UNSEEN` for a range mostly not shown (TASK-482, #839)
+- **context-block-gate:** `TaskStop` and a single `claude-role --stamp`, `--need`, `--need-done` or `--size` call pass while the gate is armed or the session is stopped, and do not count as the handoff (TASK-491, #840)
+- **api-credit:** `book --kind KIND` lets only grants of that kind pay for the booked request, and shows the rest as `uncovered_by_kind`; the kind `unspecified` is refused (TASK-536, #841, #842)
+
+### Bug Fixes
+- **context-block-gate:** a handoff write that another hook refuses, or that fails, no longer counts as the handoff, so the corrected write passes. While stopped, the pick waits briefly for the write's result and is blocked without one (TASK-491, TASK-450, #840)
+- **local-suite-guard:** a syntax check (`bash -n`, `-o noexec`) of the suite runner passes, and `bash -euo pipefail` or `bash -O extglob` no longer hides the runner (TASK-492, #840)
+- **push-tree-guard:** a push whose command names another tree with `cd` or `git -C` passes; a bare push from a drifted shell still blocks, and so does a command that commits in one tree and pushes another (TASK-493, #840)
+- **run.sh:** with `--harness agy`, a tree that has no hook manifest at all denies tool calls instead of allowing them (TASK-533, #838)
+- **api-credit:** a trailing date is stripped only from Claude model ids, so a dated id of another provider without its own price row is now unpriced (TASK-441, #841)
+- **api-credit:** `calibrate` skips a malformed entry in the booked requests instead of failing on it (#842)
+
+### Improvements
+- **api-credit:** `balance` adds the time of the cached figure when a provider sum is stale (TASK-478, #841)
+- **delegation:** the spec template asks for the lint check that fits the change, and `adopting.md` asks each project for a table of them (TASK-480, #838)
+- **versioning:** the skill says when 1.0 ships, that a new feature or changed behavior moves the minor before and after 1.0, that a major needs the owner's yes, and that a prerelease suffix names the release it leads to (#843)
+
 ## 0.3.367 - 2026-12-22
 
 ### Bug Fixes
