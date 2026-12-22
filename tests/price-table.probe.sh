@@ -14,6 +14,12 @@
 # drift and a :nitro alias resolution; no write; clean failure on a dead URL),
 # --apply (the ! sudo install -D line printed, merged content in the tmpfile,
 # kept installed rows and the local-tag stderr line, no sudo run).
+# Also: --audit's PRICE_TABLE_AUDIT_SKIP (dir: and id: entries, bad entries, the
+# skip summary line), the process-pool branch (PRICE_TABLE_POOL_MIN_BYTES=0 gives
+# the inline report), the scan traps (quoted, tool-input, escaped and out-of-window
+# lines; an unterminated last line), --merge's non-object overrides and unusable
+# kept rows, --apply --prune, and an installed-only claude id through the dotted
+# and dated rules.
 # Hermetic: fixture managed files, fixture projects dir and fixture models URL
 # (file:// via PRICE_TABLE_MODELS_URL); no network, no real caches, no sudo.
 # Timestamps are relative to now, so no fixture ever goes stale.
@@ -33,7 +39,7 @@ mkdir -p "$T/proj/subagents" "$T/proj2" "$T/home/.claude"
 # Hermetic config: no user or project seyag config file and no inherited knob reach the bin.
 mkdir -p "$T/xdg"
 export XDG_CONFIG_HOME="$T/xdg" HOME="$T/home"
-unset CLAUDE_PROJECT_DIR SYG_CONFIG PRICE_TABLE_LOCAL_TAGS
+unset CLAUDE_PROJECT_DIR SYG_CONFIG PRICE_TABLE_LOCAL_TAGS PRICE_TABLE_AUDIT_SKIP PRICE_TABLE_POOL_MIN_BYTES
 # The audit reads the managed file too: point it at one that does not exist (a per-command setting still wins).
 export PRICE_TABLE_MANAGED_FILE="$T/absent.json"
 
@@ -47,7 +53,7 @@ if python3 - "$emit" <<'PY'
 import json, sys
 o = json.loads(sys.argv[1])["modelPricing"]["overrides"]
 rows = list(o.items())
-assert len(rows) == 46, f"row count {len(rows)}"
+assert len(rows) == 48, f"row count {len(rows)}"
 for k, v in rows:
     assert set(v) == {"input", "output", "cacheRead", "cacheWrite"}, f"{k}: fields {sorted(v)}"
     assert all(isinstance(v[f], (int, float)) and 0 <= v[f] <= 10000 for f in v), f"{k}: {v}"
@@ -56,13 +62,13 @@ assert "~z-ai/glm-flash-latest" in o, "bare alias key missing"
 assert "glm-5.3-flash[1m]" in o, "bracket-suffix key missing"
 assert "google/gemini-3.1-flash-lite" in o, "gemini-lite key missing"
 # corrected rates (the table's current OR values) pinned
-assert o["~z-ai/glm-flash-latest"]["output"] == 0.0784, "alias output not the live rate"
-assert o["~z-ai/glm-flash-latest:nitro"]["output"] == 0.0784, "nitro output not the live rate"
-assert o["z-ai/glm-5.3"]["output"] == 1.4, "glm-5.3 output not the live rate"
+assert o["~z-ai/glm-flash-latest"]["output"] == 0.6, "alias output not the live rate"
+assert o["~z-ai/glm-flash-latest:nitro"]["output"] == 0.6, "nitro output not the live rate"
+assert o["z-ai/glm-5.3"]["output"] == 1.554, "glm-5.3 output not the live rate"
 assert o["glm-5.4[1m]"]["output"] == 4.40, "glm-5.4 output rate"
 assert o["z-ai/glm-5.4"]["output"] == 4.40, "OR glm-5.4 output rate"
 assert o["z-ai/glm-5.4"]["cacheWrite"] == 1.40, "OR glm-5.4 cacheWrite prompt-rate assumption"
-assert o["~z-ai/glm-latest"]["output"] == 4.0, "glm-latest output not the live rate"
+assert o["~z-ai/glm-latest"]["output"] == 4.4, "glm-latest output not the live rate"
 assert o["~openai/gpt-astra-latest"]["cacheWrite"] == 10, "astra cacheWrite"
 assert o["~openai/gpt-sol-latest"]["cacheWrite"] == 2.5, "sol cacheWrite"
 assert o["~openai/gpt-luna-latest"]["cacheWrite"] == 0.125, "luna cacheWrite"
@@ -70,17 +76,17 @@ assert o["~google/gemini-pro-latest"]["cacheWrite"] == 0.375, "gemini-pro cacheW
 assert o["~google/gemini-flash-latest"]["cacheWrite"] == 0.0833333333333333, "gemini-flash cacheWrite"
 assert o["google/gemini-3.1-flash-lite"]["cacheWrite"] == 0.0833333333333333, "gemini-lite cacheWrite"
 assert o["~anthropic/claude-fable-latest"] == {"input": 8, "output": 40, "cacheRead": 0.2, "cacheWrite": 10}, "anthropic alias row not the synced rates"
-assert o["z-ai/glm-5.3"] == {"input": 0.0697, "output": 1.4, "cacheRead": 0.0689, "cacheWrite": 0.0697}, "glm-5.3 row not the synced OR rates (cacheWrite = prompt-rate assumption)"
-assert o["~z-ai/glm-flash-latest"] == {"input": 0.0356, "output": 0.0784, "cacheRead": 0.03, "cacheWrite": 0.0356}, "glm-flash alias row not the synced OR rates (cacheWrite = prompt-rate assumption)"
-assert o["~z-ai/glm-latest"] == {"input": 1.2, "output": 4.0, "cacheRead": 0.22, "cacheWrite": 1.2}, "glm-latest alias row not the synced OR rates (cacheWrite = prompt-rate assumption)"
-assert o["gemma4:26b"]["output"] == 0.2295, "gemma4:26b list-equivalent output"
-assert o["qwen4:35b-a3b"]["input"] == 0.024, "qwen4:35b-a3b list-equivalent input"
+assert o["z-ai/glm-5.3"] == {"input": 0.0774, "output": 1.554, "cacheRead": 0.0765, "cacheWrite": 0.0774}, "glm-5.3 row not the synced OR rates (cacheWrite = prompt-rate assumption)"
+assert o["~z-ai/glm-flash-latest"] == {"input": 0.11, "output": 0.6, "cacheRead": 0.02, "cacheWrite": 0.11}, "glm-flash alias row not the synced OR rates (cacheWrite = prompt-rate assumption)"
+assert o["~z-ai/glm-latest"] == {"input": 1.4, "output": 4.4, "cacheRead": 0.26, "cacheWrite": 1.4}, "glm-latest alias row not the synced OR rates (cacheWrite = prompt-rate assumption)"
+assert o["gemma4:26b"]["output"] == 0.19125, "gemma4:26b list-equivalent output"
+assert o["qwen4:35b-a3b"]["input"] == 0.02, "qwen4:35b-a3b list-equivalent input"
 assert o["gemini-4-neon"]["cacheWrite"] == 3, "direct gemini-4-neon cacheWrite = input rate"
 assert o["google/gemini-4-carbon"]["cacheWrite"] == 0.375, "OR gemini-4-carbon cacheWrite"
 assert o["glm-5.4"] == {"input": 1.4, "output": 4.4, "cacheRead": 0.26, "cacheWrite": 0}, "bare glm-5.4 row (cacheWrite 0: the z.ai promo)"
 assert o["~openai/gpt-terra-latest"]["input"] == 1 and o["~openai/gpt-terra-latest"]["output"] == 5, "gpt-terra input/output rates"
 PY
-then ok "--emit: 46 rows, four fields each in range, positive-control keys + corrected rates"
+then ok "--emit: 48 rows, four fields each in range, positive-control keys + corrected rates"
 else bad "--emit: candidate shape"; fi
 if echo "$emit" | python3 -c '
 import json,sys
@@ -94,13 +100,13 @@ if python3 - "$PT" <<'PY'
 import json, subprocess, sys
 o = json.loads(subprocess.run([sys.argv[1], "--json"], capture_output=True, text=True).stdout)
 assert set(o) == {"table", "or_keys", "long", "list_equivalent"}, f"keys {sorted(o)}"
-assert len(o["table"]) == 46, "row count"
+assert len(o["table"]) == 48, "row count"
 assert len(o["or_keys"]) == 22, f"or_keys count {len(o['or_keys'])}"
 assert "~z-ai/glm-flash-latest:nitro" in o["or_keys"], "nitro not an or_key"
 assert "glm-5.3-flash" not in o["or_keys"], "z.ai-direct key is not an or_key"
 assert set(o["long"]) <= set(o["table"]), f"long keys not in table: {set(o['long']) - set(o['table'])}"
 PY
-then ok "--json: table + or_keys + long + list_equivalent, 46 rows, 22 OR keys"; else bad "--json: shape"; fi
+then ok "--json: table + or_keys + long + list_equivalent, 48 rows, 22 OR keys"; else bad "--json: shape"; fi
 "$PT" --json | jq -e '.table["claude-haiku-5-5"] == {input:0.1,output:0.5,cacheRead:0.01,cacheWrite:0.125}' >/dev/null \
   && ok "--json: claude-haiku-5-5 priced (0.1 / 0.5 / 0.01 / 0.125)" || bad "--json: claude-haiku-5-5 row"
 "$PT" --json | jq -e '.long["claude-haiku-5-5"] == {above:100000,input:0.5,output:2.5,cacheRead:0.05,cacheWrite:0.625}
@@ -121,21 +127,21 @@ then ok "--json: table + or_keys + long + list_equivalent, 46 rows, 22 OR keys";
 tags="gemma4:26b-cc128k qwen4:35b-a3b-cc64k bogus:1b-x"
 PRICE_TABLE_LOCAL_TAGS="$tags" "$PT" --emit > "$T/tag-emit.json" 2> "$T/tag-emit.err"
 if jq -e '.modelPricing.overrides as $o
-    | $o["gemma4:26b-cc128k"] == $o["gemma4:26b"] and $o["gemma4:26b-cc128k"] == {input:0.0765,output:0.2295,cacheRead:0.03825,cacheWrite:0.0765}
-    and $o["qwen4:35b-a3b-cc64k"] == $o["qwen4:35b-a3b"] and $o["qwen4:35b-a3b-cc64k"] == {input:0.024,output:0.144,cacheRead:0.0012,cacheWrite:0.024}
-    and ($o | has("bogus:1b-x") | not) and ($o | length) == 48' "$T/tag-emit.json" >/dev/null; then
-    ok "--emit with PRICE_TABLE_LOCAL_TAGS: valid tags emitted as exact keys with the family tuple, bogus tag absent (48 rows)"
+    | $o["gemma4:26b-cc128k"] == $o["gemma4:26b"] and $o["gemma4:26b-cc128k"] == {input:0.06375,output:0.19125,cacheRead:0.031875,cacheWrite:0.06375}
+    and $o["qwen4:35b-a3b-cc64k"] == $o["qwen4:35b-a3b"] and $o["qwen4:35b-a3b-cc64k"] == {input:0.02,output:0.15,cacheRead:0.0012,cacheWrite:0.02}
+    and ($o | has("bogus:1b-x") | not) and ($o | length) == 50' "$T/tag-emit.json" >/dev/null; then
+    ok "--emit with PRICE_TABLE_LOCAL_TAGS: valid tags emitted as exact keys with the family tuple, bogus tag absent (50 rows)"
 else bad "--emit with PRICE_TABLE_LOCAL_TAGS: $(cat "$T/tag-emit.json" "$T/tag-emit.err" | head -c 600)"; fi
 [ "$(cat "$T/tag-emit.err")" = "price-table: PRICE_TABLE_LOCAL_TAGS: bogus:1b-x matches no local family row; skipped" ] \
   && ok "--emit with PRICE_TABLE_LOCAL_TAGS: stderr carries exactly the skipped line for the invalid tag" \
   || bad "--emit with PRICE_TABLE_LOCAL_TAGS: stderr: $(cat "$T/tag-emit.err")"
 PRICE_TABLE_LOCAL_TAGS="$tags" "$PT" --json 2>/dev/null | jq -e '.list_equivalent == ["gemma4:26b","gemma4:26b-cc128k","qwen4:35b-a3b","qwen4:35b-a3b-cc64k"]
-    and (.list_equivalent | index("claude-opus-5-5")) == null and (.table | length) == 48' >/dev/null \
+    and (.list_equivalent | index("claude-opus-5-5")) == null and (.table | length) == 50' >/dev/null \
   && ok "--json with PRICE_TABLE_LOCAL_TAGS: list_equivalent = families + expanded tags, not claude-opus-5-5" \
   || bad "--json with PRICE_TABLE_LOCAL_TAGS: list_equivalent"
 # a size-mismatched or bare-prefix tag is not a family member; an existing TABLE key keeps its row
 PRICE_TABLE_LOCAL_TAGS="gemma4:31b-cc64k gemma4:26bxy gemma4:26b- claude-opus-5-5" "$PT" --emit 2> "$T/tag-bad.err" \
-  | jq -e '(.modelPricing.overrides | length) == 46 and .modelPricing.overrides["claude-opus-5-5"].input == 4' >/dev/null \
+  | jq -e '(.modelPricing.overrides | length) == 48 and .modelPricing.overrides["claude-opus-5-5"].input == 4' >/dev/null \
   && [ "$(grep -c 'matches no local family row; skipped' "$T/tag-bad.err")" = 4 ] \
   && ok "PRICE_TABLE_LOCAL_TAGS: other-size, bare-prefix (no - boundary) and empty-suffix tags skipped; existing TABLE key untouched" \
   || bad "PRICE_TABLE_LOCAL_TAGS: invalid-tag handling: $(cat "$T/tag-bad.err")"
@@ -153,7 +159,7 @@ assert m["modelPricing"]["note"] == "kept", "other modelPricing key lost"
 o = m["modelPricing"]["overrides"]
 assert o["stale"] == {"input": 1, "output": 1, "cacheRead": 1, "cacheWrite": 1}, "installed row the table lacks not kept verbatim"
 assert o["claude-opus-5-5"]["input"] == 4, "installed table row not replaced by the table"
-assert len(o) == 47, f"row count {len(o)}"
+assert len(o) == 49, f"row count {len(o)}"
 PY
 then ok "--merge: foreign key kept, table rows replaced, installed row the table lacks kept"; else bad "--merge: foreign key kept, table rows replaced, installed row the table lacks kept"; fi
 if [ "$(cat "$T/merge.err")" = "price-table: kept 1 installed row(s) the table lacks: stale (--prune drops them)" ]; then
@@ -166,7 +172,7 @@ import json, sys
 m = json.load(open(sys.argv[1]))
 assert m["permissions"] == {"deny": ["Bash(rm)"]}, "foreign key lost under --prune"
 assert "stale" not in m["modelPricing"]["overrides"], "pruned row survived"
-assert len(m["modelPricing"]["overrides"]) == 46, "pruned row count"
+assert len(m["modelPricing"]["overrides"]) == 48, "pruned row count"
 PY
 fi
 if [ "$prune_ok" = 1 ] && [ "$(cat "$T/prune.err")" = "price-table: dropped 1 installed row(s) the table lacks: stale" ]; then
@@ -179,7 +185,7 @@ if [ "$(cat "$T/ptag.err")" = "price-table: dropped 1 installed row(s) the table
     ok "--merge --prune: dropped local tag gets no keep-in-step line"
 else bad "--merge --prune: dropped local tag line: $(cat "$T/ptag.err")"; fi
 printf '%s' '{"modelPricing":["x"]}' > "$T/nondict.json"
-if PRICE_TABLE_MANAGED_FILE="$T/nondict.json" "$PT" --merge 2> "$T/nd.err" | jq -e '.modelPricing.overrides | length == 46' >/dev/null \
+if PRICE_TABLE_MANAGED_FILE="$T/nondict.json" "$PT" --merge 2> "$T/nd.err" | jq -e '.modelPricing.overrides | length == 48' >/dev/null \
    && [ "$(cat "$T/nd.err")" = "price-table: installed modelPricing is not usable (list); replaced" ]; then
     ok "--merge: an installed modelPricing that is not an object is replaced with a note"
 else bad "--merge: non-object modelPricing: $(cat "$T/nd.err")"; fi
@@ -245,6 +251,10 @@ printf '%s\n' \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"anthropic/claude-unknown-9.9\"},\"timestamp\":\"$recent\"}" \
   "{\"type\":\"assistant\",\"message\":{\"model\":\"anthropic/claude-haiku-5.5:batch\"},\"timestamp\":\"$recent\"}" \
   > "$T/proj/subagents/agent-1.jsonl"
+# A second file for brand-new-model (sorts after proj/): the pool row needs one id
+# in two files, so a reversed file order names a different file.
+printf '%s\n' "{\"type\":\"assistant\",\"message\":{\"model\":\"brand-new-model\"},\"timestamp\":\"$recent\"}" \
+  > "$T/proj2/second.jsonl"
 printf '%s\n' "{\"type\":\"assistant\",\"message\":{\"model\":\"naive-model\"},\"timestamp\":\"$naive\"}" \
   > "$T/proj/extra.jsonl"
 printf '%s\n' "{\"type\":\"assistant\",\"message\":{\"model\":\"old-model\"},\"timestamp\":\"$old\"}" \
@@ -375,7 +385,7 @@ else bad "--audit: installed-only ids alone exit 0 (exit $iorc): $io"; fi
 # an unreadable managed file is noted on stderr and the audit goes on without it.
 ua=$(PRICE_TABLE_MANAGED_FILE="$T/bad.json" CLAUDE_PROJECTS_DIR="$T/proj" "$PT" --audit 2>"$T/ua.err"); uarc=$?
 if [ "$uarc" = 1 ] && grep -qF 'uncovered: brand-new-model' <<<"$ua" \
-   && grep -qF '(audit goes on without it)' "$T/ua.err" && ! grep -q 'Traceback' "$T/ua.err"; then
+   && grep -qF 'is not valid JSON (audit goes on without it)' "$T/ua.err" && ! grep -q 'Traceback' "$T/ua.err"; then
     ok "--audit: unreadable managed file noted, audit goes on"
 else bad "--audit: unreadable managed file noted, audit goes on (exit $uarc): $(cat "$T/ua.err") / $ua"; fi
 
@@ -388,17 +398,17 @@ models="$T/models.json"
 python3 - "$models" <<'PY'
 import json, sys
 rows = [
-    ("z-ai/glm-5.3-flash", "0.000000074", "0.00000999", "0.00000002", None),
-    ("z-ai/glm-5.3", "0.0000000697", "0.0000014", "0.0000000689", None),
-    ("~z-ai/glm-flash-latest", "0.0000000356", "0.0000000784", "0.00000003", None),
-    ("~z-ai/glm-latest", "0.0000012", "0.000004", "0.00000022", None),
+    ("z-ai/glm-5.3-flash", "0.00000011", "0.00000999", "0.00000002", None),
+    ("z-ai/glm-5.3", "0.0000000774", "0.000001554", "0.0000000765", None),
+    ("~z-ai/glm-flash-latest", "0.00000011", "0.0000006", "0.00000002", None),
+    ("~z-ai/glm-latest", "0.0000014", "0.0000044", "0.00000026", None),
     ("~anthropic/claude-fable-latest", "0.000008", "0.00004", "0.0000002", "0.00001"),
     ("~openai/gpt-sol-latest", "0.000002", "0.00001", "0.0000001", "0.0000025"),
     ("~openai/gpt-luna-latest", "0.0000001", "0.0000005", "0.00000001", "0.000000225"),
     ("~google/gemini-flash-latest", "0.0000015", "0.0000075", "0.000000075", "0.0000000833333333333333"),
     ("google/gemini-3.1-flash-lite", "0.00000025", "0.0000015", "0.000000025", "0.0000000833333333333333"),
-    # local family source: completion drifted 0.2295 -> 0.3, the rest as the table
-    ("google/gemma-4-26b-a4b-it", "0.0000000765", "0.0000003", "0.00000003825", None),
+    # local family source: completion drifted 0.19125 -> 0.3, the rest as the table
+    ("google/gemma-4-26b-a4b-it", "0.00000006375", "0.0000003", "0.000000031875", None),
 ]
 out = []
 for mid, prompt, completion, cr, cw in rows:
@@ -411,12 +421,12 @@ PY
 before=$(find "$T" -type f | sort)
 sout=$(PRICE_TABLE_MODELS_URL="file://$models" "$PT" --sync 2>&1); rc=$?
 if [ "$rc" = 0 ]; then ok "--sync: exit 0"; else bad "--sync: exit $rc: $sout"; fi
-grep -q 'z-ai/glm-5.3-flash output: table 0.24 -> live 9.99' <<<"$sout" \
+grep -q 'z-ai/glm-5.3-flash output: table 0.6 -> live 9.99' <<<"$sout" \
   && ok "--sync: prompt-rate drift reported with table vs live" || bad "--sync: output drift report wrong: $sout"
 grep -q '~openai/gpt-luna-latest cacheWrite: table 0.125 -> live 0.225' <<<"$sout" \
   && ok "--sync: cacheWrite drift checked and reported" || bad "--sync: cacheWrite drift missing: $sout"
 grep -q '11 row(s) checked' <<<"$sout" && ok "--sync: summary states rows checked (10 OR rows + the gemma4:26b family)" || bad "--sync: summary wrong: $(head -1 <<<"$sout")"
-grep -qF '  gemma4:26b output: table 0.2295 -> live 0.3' <<<"$sout" \
+grep -qF '  gemma4:26b output: table 0.19125 -> live 0.3' <<<"$sout" \
   && ok "--sync: local family checked against its OR source slug, drift reported under the family key" \
   || bad "--sync: gemma4:26b family drift missing: $sout"
 grep -q ':nitro' <<<"$(grep 'not in the feed' <<<"$sout")" && bad "--sync: nitro not resolved via its bare alias: $sout" \
@@ -431,8 +441,8 @@ out = subprocess.run([pt, "--sync"], capture_output=True, text=True, env=env).st
 c = json.loads(out[out.index("{"):])["modelPricing"]["overrides"]
 assert abs(c["z-ai/glm-5.3-flash"]["output"] - 9.99) < 1e-9, "output drift not in candidate"
 assert abs(c["~openai/gpt-luna-latest"]["cacheWrite"] - 0.225) < 1e-9, "cacheWrite drift not in candidate"
-assert c["z-ai/glm-5.3-flash"]["cacheWrite"] == 0.074, "sync touched unpublished cacheWrite"
-assert c["~z-ai/glm-flash-latest"]["output"] == 0.0784, "non-drift row changed"
+assert c["z-ai/glm-5.3-flash"]["cacheWrite"] == 0.11, "sync touched unpublished cacheWrite"
+assert c["~z-ai/glm-flash-latest"]["output"] == 0.6, "non-drift row changed"
 PY
 then ok "--sync: updated candidate has the drifts, untouched rows and unpublished cacheWrite intact"
 else bad "--sync: updated candidate wrong"; fi
@@ -469,7 +479,7 @@ else
     bad "--apply: line shape wrong: $line"
 fi
 [ -f "$tmp" ] || bad "--apply: tmpfile missing"
-if jq -e '.permissions == {"deny":["Bash(rm)"]} and (.modelPricing.overrides | length == 47)' "$tmp" >/dev/null 2>&1; then
+if jq -e '.permissions == {"deny":["Bash(rm)"]} and (.modelPricing.overrides | length == 49)' "$tmp" >/dev/null 2>&1; then
     ok "--apply: existing managed file's foreign keys survive into the tmpfile"
 else
     bad "--apply: tmpfile did not merge the existing managed content: $(cat "$tmp")"
@@ -483,7 +493,7 @@ if [ "$line2" = "! sudo install -D -m 644 $tmp2 $T/absent.json" ]; then
 else
     bad "--apply: absent-file line shape wrong: $line2"
 fi
-if jq -e 'keys == ["modelPricing"] and (.modelPricing.overrides | length == 46)' "$tmp2" >/dev/null 2>&1; then
+if jq -e 'keys == ["modelPricing"] and (.modelPricing.overrides | length == 48)' "$tmp2" >/dev/null 2>&1; then
     ok "--apply: absent managed file -> bare candidate in tmpfile"
 else
     bad "--apply: absent-file tmpfile wrong: $(cat "$tmp2")"
@@ -509,9 +519,104 @@ lapp=$(PRICE_TABLE_MANAGED_FILE="$lmg" PATH="$PATH_NOSUDO:$PATH" "$PT" --apply 2
 ltmp=$(echo "$lapp" | head -1)
 if [ "$(echo "$lapp" | wc -l)" = 2 ] \
    && [ "$(cat "$T/lapp.err")" = "$(printf '%s\n%s' 'price-table: kept 1 installed row(s) the table lacks: gemma4:26b-cc512k (--prune drops them)' 'price-table: local tag(s) gemma4:26b-cc512k: list them in PRICE_TABLE_LOCAL_TAGS to keep their rates in step with the table')" ] \
-   && jq -e '.modelPricing.overrides["gemma4:26b-cc512k"].input == 0.1 and (.modelPricing.overrides | length == 47)' "$ltmp" >/dev/null 2>&1; then
+   && jq -e '.modelPricing.overrides["gemma4:26b-cc512k"].input == 0.1 and (.modelPricing.overrides | length == 49)' "$ltmp" >/dev/null 2>&1; then
     ok "--apply: kept local tag named with PRICE_TABLE_LOCAL_TAGS, stdout still two lines"
 else bad "--apply: kept local tag named with PRICE_TABLE_LOCAL_TAGS, stdout still two lines: stdout=$lapp stderr=$(cat "$T/lapp.err")"; fi
 rm -f "$ltmp"
+
+# --audit: PRICE_TABLE_AUDIT_SKIP. dir:GLOB leaves out whole project folders, id:GLOB
+# ignores ids; what was left out is named on the last stdout line.
+sk="$T/skip"
+mkdir -p "$sk/-tmp-x-scratchpad-y" "$sk/realproj"
+printf '%s\n' "{\"type\":\"assistant\",\"message\":{\"model\":\"placeholder-a\"},\"timestamp\":\"$recent\"}" > "$sk/-tmp-x-scratchpad-y/main.jsonl"
+printf '%s\n' \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"placeholder-b\"},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"real-uncovered\"},\"timestamp\":\"$recent\"}" \
+  > "$sk/realproj/main.jsonl"
+sko=$(CLAUDE_PROJECTS_DIR="$sk" PRICE_TABLE_AUDIT_SKIP="dir:-tmp-* id:placeholder-b" "$PT" --audit 2>&1); skrc=$?
+wo=$(CLAUDE_PROJECTS_DIR="$sk" "$PT" --audit 2>&1); wrc=$?
+if [ "$skrc" = 1 ] && grep -qF 'uncovered: real-uncovered  (' <<<"$sko" \
+   && ! grep -qF 'placeholder-a' <<<"$sko" && ! grep -qF 'uncovered: placeholder-b' <<<"$sko" \
+   && [ "$(tail -n 1 <<<"$sko")" = 'audit: PRICE_TABLE_AUDIT_SKIP left out 1 project dir(s) and 1 model id(s): placeholder-b' ] \
+   && [ "$wrc" = 1 ] && grep -qF 'uncovered: placeholder-a  (' <<<"$wo" \
+   && grep -qF 'uncovered: placeholder-b  (' <<<"$wo" && grep -qF 'uncovered: real-uncovered  (' <<<"$wo" \
+   && ! grep -qF 'PRICE_TABLE_AUDIT_SKIP' <<<"$wo"; then
+    ok "--audit: PRICE_TABLE_AUDIT_SKIP leaves out a scratch dir and a placeholder id, a real uncovered id still counts"
+else bad "--audit: PRICE_TABLE_AUDIT_SKIP leaves out a scratch dir and a placeholder id (rc $skrc): $sko / $wo"; fi
+s2=$(CLAUDE_PROJECTS_DIR="$sk" PRICE_TABLE_AUDIT_SKIP="dir:-tmp-* id:placeholder-b id:real-uncovered" "$PT" --audit 2>&1); s2rc=$?
+if [ "$s2rc" = 0 ] && grep -qxF 'audit: every model id in the last 30d of transcripts has a table row' <<<"$s2" \
+   && [ "$(tail -n 1 <<<"$s2")" = 'audit: PRICE_TABLE_AUDIT_SKIP left out 1 project dir(s) and 2 model id(s): placeholder-b, real-uncovered' ]; then
+    ok "--audit: only skipped ids left exits 0 and still names them"
+else bad "--audit: only skipped ids left exits 0 and still names them (rc $s2rc): $s2"; fi
+be=$(CLAUDE_PROJECTS_DIR="$sk" PRICE_TABLE_AUDIT_SKIP="dir:-tmp-* bogus-entry id:" "$PT" --audit 2>"$T/be.err"); berc=$?
+if [ "$berc" = 1 ] \
+   && [ "$(cat "$T/be.err")" = "$(printf '%s\n%s' 'price-table: PRICE_TABLE_AUDIT_SKIP: bogus-entry is neither dir:GLOB nor id:GLOB; ignored' 'price-table: PRICE_TABLE_AUDIT_SKIP: id: is neither dir:GLOB nor id:GLOB; ignored')" ] \
+   && grep -qF 'uncovered: real-uncovered  (' <<<"$be" && ! grep -qF 'placeholder-a' <<<"$be" \
+   && [ "$(tail -n 1 <<<"$be")" = 'audit: PRICE_TABLE_AUDIT_SKIP left out 1 project dir(s) and 0 model id(s)' ]; then
+    ok "--audit: a bad PRICE_TABLE_AUDIT_SKIP entry is named and ignored"
+else bad "--audit: a bad PRICE_TABLE_AUDIT_SKIP entry is named and ignored (rc $berc): $(cat "$T/be.err") / $be"; fi
+
+# --audit: the process pool (PRICE_TABLE_POOL_MIN_BYTES=0) gives the inline report.
+# brand-new-model sits in two files, so the pool must keep the file order.
+pin=$(CLAUDE_PROJECTS_DIR="$T" "$PT" --audit 2>"$T/pin.err"; echo "rc=$?")
+ppo=$(PRICE_TABLE_POOL_MIN_BYTES=0 CLAUDE_PROJECTS_DIR="$T" "$PT" --audit 2>"$T/ppo.err"; echo "rc=$?")
+if [ -n "$pin" ] && [ "$pin" = "$ppo" ] && [ ! -s "$T/ppo.err" ] && grep -qF 'uncovered: brand-new-model  (' <<<"$pin"; then
+    ok "--audit: the process pool gives the same report as the inline scan"
+else bad "--audit: the process pool gives the same report as the inline scan: inline <<$pin>> pool <<$ppo>> stderr $(cat "$T/ppo.err")"; fi
+
+# --audit: scan traps. Quoted (user line), tool-input and escaped-text ids are not
+# reported; an id whose first line is outside the window and whose second is inside
+# is; an id on an unterminated last line is.
+mkdir -p "$T/traps/p"
+printf '%s\n' \
+  "{\"type\":\"user\",\"message\":{\"model\":\"quoted-user-model\"},\"timestamp\":\"$recent\"}" \
+  '{"type":"assistant","message":{"model":"claude-haiku-5-5","content":[{"type":"text","text":"say \"model\":\"escaped-text-model\" now"}]}}' \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-haiku-5-5\",\"content\":[{\"type\":\"tool_use\",\"input\":{\"model\":\"tool-input-model\"}}]},\"timestamp\":\"$recent\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"window-model\"},\"timestamp\":\"$old\"}" \
+  "{\"type\":\"assistant\",\"message\":{\"model\":\"window-model\"},\"timestamp\":\"$recent\"}" \
+  > "$T/traps/p/main.jsonl"
+printf '%s' "{\"type\":\"assistant\",\"message\":{\"model\":\"unterminated-model\"},\"timestamp\":\"$recent\"}" >> "$T/traps/p/main.jsonl"
+tro=$(CLAUDE_PROJECTS_DIR="$T/traps" "$PT" --audit 2>&1); trc=$?
+if [ "$trc" = 1 ] && grep -qF 'uncovered: window-model  (' <<<"$tro" \
+   && grep -qF 'uncovered: unterminated-model  (' <<<"$tro" \
+   && [ "$(grep -c '^uncovered:' <<<"$tro")" = 2 ] \
+   && ! grep -qF 'quoted-user-model' <<<"$tro" && ! grep -qF 'escaped-text-model' <<<"$tro" \
+   && ! grep -qF 'tool-input-model' <<<"$tro"; then
+    ok "--audit: only a real assistant model inside the window counts (quoted, tool-input and old lines do not)"
+else bad "--audit: only a real assistant model inside the window counts (rc $trc): $tro"; fi
+
+# --merge: a non-object overrides is named as modelPricing.overrides.
+printf '%s' '{"modelPricing":{"overrides":["x"]}}' > "$T/ovr.json"
+if PRICE_TABLE_MANAGED_FILE="$T/ovr.json" "$PT" --merge > "$T/ovr.out" 2> "$T/ovr.err" \
+   && [ "$(cat "$T/ovr.err")" = "price-table: installed modelPricing.overrides is not usable (list); replaced" ] \
+   && jq -e '.modelPricing.overrides | length == 48' "$T/ovr.out" >/dev/null; then
+    ok "--merge: a non-object overrides is named as modelPricing.overrides"
+else bad "--merge: a non-object overrides is named as modelPricing.overrides: $(cat "$T/ovr.err")"; fi
+
+# --merge: a kept row that is not an object of four numbers is kept and named.
+printf '%s' '{"modelPricing":{"overrides":{"ok-kept":{"input":1,"output":2,"cacheRead":1,"cacheWrite":1},"odd-row":5,"short-row":{"input":1,"output":2,"cacheRead":1},"bool-row":{"input":true,"output":1,"cacheRead":1,"cacheWrite":1}}}}' > "$T/shape.json"
+if PRICE_TABLE_MANAGED_FILE="$T/shape.json" "$PT" --merge > "$T/shape.out" 2> "$T/shape.err" \
+   && grep -qxF 'price-table: kept row(s) with an unusable shape: bool-row, odd-row, short-row (fix or --prune)' "$T/shape.err" \
+   && jq -e '.modelPricing.overrides["ok-kept"].input == 1 and .modelPricing.overrides["odd-row"] == 5 and (.modelPricing.overrides | length == 52)' "$T/shape.out" >/dev/null; then
+    ok "--merge: a kept row with an unusable shape is named"
+else bad "--merge: a kept row with an unusable shape is named: $(cat "$T/shape.err")"; fi
+
+# --apply --prune: the installed row the table lacks is dropped from the tmpfile.
+ap=$(PRICE_TABLE_MANAGED_FILE="$mg" PATH="$PATH_NOSUDO:$PATH" "$PT" --apply --prune 2> "$T/apr.err"); aptmp=$(echo "$ap" | head -1)
+if [ "$(echo "$ap" | wc -l)" = 2 ] && [ "$(cat "$T/apr.err")" = "price-table: dropped 1 installed row(s) the table lacks: stale" ] \
+   && jq -e '.permissions == {"deny":["Bash(rm)"]} and (.modelPricing.overrides | (has("stale") | not) and length == 48)' "$aptmp" >/dev/null 2>&1; then
+    ok "--apply --prune: installed row dropped from the tmpfile"
+else bad "--apply --prune: installed row dropped from the tmpfile: $ap / $(cat "$T/apr.err")"; fi
+rm -f "$aptmp"
+
+# --audit: an installed-only claude id matched through the dotted and dated rules.
+nv="$T/nova"
+mkdir -p "$nv/p"
+printf '%s\n' "{\"type\":\"assistant\",\"message\":{\"model\":\"anthropic/claude-nova-9.9-20260101\"},\"timestamp\":\"$recent\"}" > "$nv/p/main.jsonl"
+printf '%s' '{"modelPricing":{"overrides":{"claude-nova-9-9":{"input":1,"output":2,"cacheRead":0.1,"cacheWrite":1}}}}' > "$T/nova.json"
+nvo=$(PRICE_TABLE_MANAGED_FILE="$T/nova.json" CLAUDE_PROJECTS_DIR="$nv" "$PT" --audit 2>&1); nvrc=$?
+if [ "$nvrc" = 0 ] && grep -qF 'installed only: anthropic/claude-nova-9.9-20260101  (' <<<"$nvo" && ! grep -qF 'uncovered:' <<<"$nvo"; then
+    ok "--audit: installed-only claude id matched through the dotted and dated rules"
+else bad "--audit: installed-only claude id matched through the dotted and dated rules (rc $nvrc): $nvo"; fi
 
 if [ "$fail" = 0 ]; then echo "price-table.probe: PASS"; else echo "price-table.probe: FAIL"; exit 1; fi
