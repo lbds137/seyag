@@ -1165,6 +1165,7 @@ PYEOF
             exit 1
         fi
         head=$(head_text "$file"; printf x); head=${head%x}
+        writer=$CR_LIB/role_write.py
         CR_HANDOFF="$handoff" CR_HAS_NEED="$has_need" CR_NEED="$need_text" \
         CR_HAS_DECK="$has_deck" CR_HAS_DUE="$has_due" CR_DUE="$due_date" \
         CR_HAS_NEED_DONE="$has_need_done" CR_NEED_DONE="$need_done_match" \
@@ -1172,7 +1173,7 @@ PYEOF
         CR_HAS_NEXT="$has_next" CR_NEXT="$next_text" CR_HEAD="$head" CR_LIB="$CR_LIB" \
         CR_HAS_STAMP="$has_stamp" CR_CLOCK_LIB="$CR_CLOCK_LIB" \
         CR_NEEDS_SEC="$NEEDS_SEC" CR_INPERSON_SEC="$INPERSON_SEC" \
-        python3 -I -B "$CR_LIB/role_write.py" "$file" "$(date '+%F %H:%M')" "$SESSION_START_CAP" "${pairs[@]}" </dev/null || exit $?
+        python3 -I -B "$writer" "$file" "$(date '+%F %H:%M')" "$SESSION_START_CAP" "${pairs[@]}" </dev/null || exit $?
         exit 0 ;;
     "") ;;
     *)
