@@ -5,7 +5,7 @@
 # summary count, parity with plugins/seyag/hooks/backlog-priority-guard.sh, live repo store,
 # --store=VAL with a leading -, store-root project config, custom default_status, missing tasks
 # dir, and duplicate task ids (any status, case-insensitive, quoted ids, frontmatter-less skip),
-# deferred-status tasks carrying priority high (SYG_BACKLOG_DEFERRED_STATUSES knob), and
+# deferred-status tasks carrying priority high or urgent (SYG_BACKLOG_DEFERRED_STATUSES knob), and
 # done-but-open tasks with all acceptance criteria checked (SYG_BACKLOG_DONE_OPEN_STATUSES knob).
 # Usage: tests/backlog-lint.probe.sh   (from anywhere)
 set -uo pipefail
@@ -611,6 +611,77 @@ out16e=$("$LINT" --store "$s16e"); rc16e=$?
   && grep -qF 'backlog-lint: backlog/tasks/task-1 - quoted-high.md: status "Deferred" must not carry priority "high"' <<<"$out16e" \
   && ok "case 16e: quoted priority \"high\" on a Deferred task is a finding" \
   || bad "case 16e: quoted priority (rc=$rc16e out=$out16e)"
+
+# 16f. Deferred + urgent is a finding, unquoted and quoted (case-insensitive): exit 1, one
+#      finding per file naming the value in lower case, and the summary counts 2.
+s16f="$t/store-deferred-urgent"
+make_store "$s16f"
+cat >"$s16f/backlog/tasks/task-1 - deferred-urgent.md" <<'EOF'
+---
+id: TASK-1
+title: Deferred with urgent priority
+status: Deferred
+priority: urgent
+---
+EOF
+cat >"$s16f/backlog/tasks/task-2 - deferred-quoted-urgent.md" <<'EOF'
+---
+id: TASK-2
+title: Deferred with quoted Urgent priority
+status: Deferred
+priority: "Urgent"
+---
+EOF
+out16f=$("$LINT" --store "$s16f"); rc16f=$?
+[ "$rc16f" = 1 ] \
+  && grep -qF 'backlog-lint: backlog/tasks/task-1 - deferred-urgent.md: status "Deferred" must not carry priority "urgent"' <<<"$out16f" \
+  && grep -qF 'backlog-lint: backlog/tasks/task-2 - deferred-quoted-urgent.md: status "Deferred" must not carry priority "urgent"' <<<"$out16f" \
+  && grep -qF 'backlog-lint: 2 task file(s) deferred with priority high or urgent' <<<"$out16f" \
+  && ok "case 16f: Deferred + urgent (unquoted and quoted) exits 1 with one finding per file and summary count 2" \
+  || bad "case 16f: deferred urgent (rc=$rc16f out=$out16f)"
+
+# 16g. To Do + urgent is clean: urgent is a valid priority on a task that is not deferred.
+s16g="$t/store-todo-urgent"
+make_store "$s16g"
+cat >"$s16g/backlog/tasks/task-1 - todo-urgent.md" <<'EOF'
+---
+id: TASK-1
+title: To Do with urgent priority
+status: To Do
+priority: urgent
+---
+EOF
+out16g=$("$LINT" --store "$s16g"); rc16g=$?
+[ "$rc16g" = 0 ] && [ -z "$out16g" ] \
+  && ok "case 16g: To Do + urgent exits 0 with empty stdout" \
+  || bad "case 16g: todo urgent (rc=$rc16g out=$out16g)"
+
+# 16h. A capitalised `priority: High`, and a status-less file in a store whose
+#      default_status is Deferred: both are findings, and the value prints in lower case.
+s16h="$t/store-deferred-default"
+make_store "$s16h"
+printf 'default_status: "Deferred"\n' >"$s16h/backlog/config.yml"
+cat >"$s16h/backlog/tasks/task-1 - cased-high.md" <<'EOF'
+---
+id: TASK-1
+title: Deferred with capitalised High
+status: Deferred
+priority: High
+---
+EOF
+cat >"$s16h/backlog/tasks/task-2 - no-status.md" <<'EOF'
+---
+id: TASK-2
+title: No status line, so the default status applies
+priority: high
+---
+EOF
+out16h=$("$LINT" --store "$s16h"); rc16h=$?
+[ "$rc16h" = 1 ] \
+  && grep -qF 'task-1 - cased-high.md: status "Deferred" must not carry priority "high"' <<<"$out16h" \
+  && grep -qF 'task-2 - no-status.md: status "Deferred" must not carry priority "high"' <<<"$out16h" \
+  && ok "case 16h: priority High and a default_status of Deferred are findings" \
+  || bad "case 16h: cased value and default status (rc=$rc16h out=$out16h)"
 
 # 17a. In Progress task with 2 checked ACs -> exit 1, exact finding and summary.
 s17a="$t/store-done-open"
