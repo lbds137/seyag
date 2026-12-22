@@ -1319,7 +1319,7 @@ pad_under_cap "$roles/softpart.md" 8900
 softpart_arch="$roles/archive/softpart-handoff-archive-$today.md"
 out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --note "crosses the target, notes cannot reach it $(printf '%0150d' 0)" --file "$roles/softpart.md" 2>"$home/softpart.err"); rc=$?
 [ $rc = 0 ] \
-  && grep -Eq '^claude-role: warning: softpart\.md still renders [0-9]+/10000, above soft target 7000 \(no archivable stamped Handoff notes\)$' "$home/softpart.err" \
+  && grep -Eq '^claude-role: warning: softpart\.md still renders [0-9]+/10000, above soft target 7000 \(only the newest stamped Handoff note is left, and it stays\)$' "$home/softpart.err" \
   && [ "$(grep -c 'above soft target' "$home/softpart.err")" = 1 ] \
   && grep -qF "archived 2 oldest Handoff notes to archive/softpart-handoff-archive-$today.md" <<< "$out" \
   && grep -q 'soft note one' "$softpart_arch" && grep -q 'soft note two' "$softpart_arch" \
@@ -1586,7 +1586,7 @@ out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --next "crosses the target, newest stays $
   && grep -qF "archived 1 oldest Handoff notes to archive/softnew-handoff-archive-$today.md" <<< "$out" \
   && grep -q 'softnew older' "$softnew_arch" && ! grep -q 'softnew newest' "$softnew_arch" \
   && grep -q 'softnew newest' "$roles/softnew.md" && ! grep -q 'softnew older' "$roles/softnew.md" \
-  && grep -Eq "^claude-role: warning: softnew\.md still renders [0-9]+/10000, above soft target 7000 \(no archivable stamped Handoff notes\)\$" "$home/softnew.err" \
+  && grep -Eq "^claude-role: warning: softnew\.md still renders [0-9]+/10000, above soft target 7000 \(only the newest stamped Handoff note is left, and it stays\)\$" "$home/softnew.err" \
   && ok "soft trim without a --note: the newest stamped note stays; the older one moves, one warning" \
   || bad "newest protected: rc=$rc out=$out err=$(cat "$home/softnew.err") arch=$(cat "$softnew_arch" 2>/dev/null)"
 rm -f "$roles/softnew.md" "$softnew_arch"
@@ -1640,6 +1640,66 @@ out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --next "crosses the target, dates stay $(p
   && ok "a date with no time and a range such as 10-15 stay unstamped (never archived)" \
   || bad "unstamped dates: rc=$rc out=$out err=$(cat "$home/softdate.err")"
 rm -f "$roles/softdate.md" "$roles/archive/softdate-handoff-archive-$today.md"
+
+# 22. A run of blank lines left where archived notes stood becomes one; blank runs elsewhere, fenced
+# ones included, stay.
+printf -- '---\nrole: "Gap role"\nstatus: "busy"\n---\n\n## Charter\nc\n\n\ncharter after two blanks\n\n## Handoff\n- Curated summary stays\n\n- **11-20 09:00:** gap aged one\n\n- **11-20 10:00:** gap aged two\n\n- **11-28 15:00:** gap recent stays\n\n```\nfenced\n\n\nfenced after two blanks\n```\n\n## Next\n- step\n' > "$roles/gapage.md"
+SYG_ROLE_NOW_EPOCH="$age_now" "$CR" --set status="checked" --file "$roles/gapage.md" >/dev/null 2>"$home/gapage.err"; rc=$?
+got=$(sed -n '/^## Charter$/,$p' "$roles/gapage.md")
+want=$(printf '## Charter\nc\n\n\ncharter after two blanks\n\n## Handoff\n- Curated summary stays\n\n- **11-28 15:00:** gap recent stays\n\n```\nfenced\n\n\nfenced after two blanks\n```\n\n## Next\n- step\n')
+[ $rc = 0 ] && [ "$got" = "$want" ] \
+  && ok "age-archive: the blank run left by moved notes is one blank line; other blank runs stay" \
+  || bad "age-archive blank run: rc=$rc err=$(cat "$home/gapage.err") got=$got"
+rm -f "$roles/gapage.md" "$roles/archive/gapage-handoff-archive-$today.md"
+python3 - "$roles/gaptrim.md" "$d2" "$d1" <<'PY'
+import sys
+path, d2, d1 = sys.argv[1:4]
+open(path, "w").write(
+    '---\nrole: "Gap role"\nstatus: "busy"\n---\n\n'
+    '## Charter\nc\n\n\ncharter after two blanks\n\n'
+    '## Handoff\n\n'
+    f'- **{d2} 09:00:** gap trim one {"a" * 300}\n\n'
+    f'- **{d2} 10:00:** gap trim two {"b" * 300}\n\n'
+    f'- **{d1} 10:00:** gap trim newest\n\n'
+    '## Next\n- step\n'
+)
+PY
+pad_under_cap "$roles/gaptrim.md" 7400
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --next "crosses the target $(printf '%0150d' 0)" --file "$roles/gaptrim.md" 2>"$home/gaptrim.err"); rc=$?
+got=$(sed -n '/^## Charter$/,/^## Next$/p' "$roles/gaptrim.md" | sed 's/^x*c$/c/')
+want=$(printf '## Charter\nc\n\n\ncharter after two blanks\n\n## Handoff\n\n- **%s 10:00:** gap trim newest\n\n## Next\n' "$d1")
+[ $rc = 0 ] && grep -q '^archived 2 oldest Handoff notes' <<< "$out" && [ "$got" = "$want" ] \
+  && ok "soft trim: the blank run left by moved notes is one blank line; other blank runs stay" \
+  || bad "soft trim blank run: rc=$rc out=$out err=$(cat "$home/gaptrim.err") got=$got"
+rm -f "$roles/gaptrim.md" "$roles/archive/gaptrim-handoff-archive-$today.md"
+
+# 22.2 The soft trim keeps the newest note, and the cap then forces the hard trim to move it.
+python3 - "$roles/softthen.md" "$d2" "$d1" <<'PY'
+import sys
+path, d2, d1 = sys.argv[1:4]
+open(path, "w").write(
+    '---\nrole: "Softthen role"\nstatus: "busy"\n---\n\n'
+    f'## Charter\n{"x" * 400}\n\n'
+    '## Handoff\n'
+    f'- **{d2} 09:00:** softthen older {"a" * 100}\n'
+    f'- **{d1} 10:00:** softthen newest {"b" * 1500}\n\n'
+    '## Next\n- step\n'
+)
+PY
+pad_under_cap "$roles/softthen.md" 9990
+softthen_arch="$roles/archive/softthen-handoff-archive-$today.md"
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --next "forces the cap $(printf '%0400d' 0)" --file "$roles/softthen.md" 2>"$home/softthen.err"); rc=$?
+ln_soft=$(grep -n 'toward the soft target 7000)$' "$softthen_arch" 2>/dev/null | cut -d: -f1)
+ln_older=$(grep -n 'softthen older' "$softthen_arch" 2>/dev/null | cut -d: -f1)
+ln_hard=$(grep -n 'to fit the 10000 cap)$' "$softthen_arch" 2>/dev/null | cut -d: -f1)
+ln_newest=$(grep -n 'softthen newest' "$softthen_arch" 2>/dev/null | cut -d: -f1)
+[ $rc = 0 ] && [ -n "$ln_soft" ] && [ -n "$ln_older" ] && [ -n "$ln_hard" ] && [ -n "$ln_newest" ] \
+  && [ "$ln_soft" -lt "$ln_older" ] && [ "$ln_older" -lt "$ln_hard" ] && [ "$ln_hard" -lt "$ln_newest" ] \
+  && ! grep -q 'softthen older\|softthen newest' "$roles/softthen.md" \
+  && grep -Eq '^claude-role: warning: softthen\.md still renders [0-9]+/10000, above soft target 7000 \(no archivable stamped Handoff notes\)$' "$home/softthen.err" \
+  && ok "soft trim keeps the newest note, then the cap moves it in the same write" \
+  || bad "soft then hard: rc=$rc out=$out err=$(cat "$home/softthen.err") lines=$ln_soft/$ln_older/$ln_hard/$ln_newest"
+rm -f "$roles/softthen.md" "$softthen_arch"
 
 echo "claude-role-archive probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]
