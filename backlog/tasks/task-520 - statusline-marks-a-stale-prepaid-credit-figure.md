@@ -2,7 +2,7 @@
 id: TASK-520
 title: >-
   statusline: mark a stale prepaid-credit figure with an age word
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-21T17:50:00Z'
 labels:
@@ -22,6 +22,12 @@ Request from a downstream consumer. The credit figure in `bin/statusline` comes 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A credit figure whose data is older than the threshold renders an age-worded time beside it; a fresher figure renders unchanged
-- [ ] #2 Probe rows cover a keyless and a keyed render, fresh and stale
+- [x] #1 A credit figure whose data is older than the threshold renders an age-worded time beside it; a fresher figure renders unchanged
+- [x] #2 Probe rows cover a keyless and a keyed render, fresh and stale
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The credit figure gains a gray `as of HH:MM` when its data is older than `SYG_STATUSLINE_CREDIT_STALE_MIN` minutes (default 30, `0` off): weekday form when not today, `MM-DD HH:MM` past six days. A ledger estimate ages by the ledger file's mtime, a stale-served provider sum by `provider_fetched_at`, a fresh provider sum carries no word. Rows in `tests/statusline.probe.sh` cover keyless and keyed, fresh and stale. Known bound: the ledger mtime moves only when spend is recorded, so an idle key shows an old word on a figure that is still complete. Shipped in 0.3.364 (#824).
+<!-- SECTION:FINAL_SUMMARY:END -->

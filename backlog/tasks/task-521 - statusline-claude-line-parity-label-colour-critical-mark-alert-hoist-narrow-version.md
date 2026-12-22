@@ -23,5 +23,13 @@ Request from a downstream consumer whose second status line already renders thes
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Each of (a)-(d) renders as described, with probe rows for each
-- [ ] #2 Accessibility check recorded for the new label colour and the critical mark
+- [x] #2 Accessibility check recorded for the new label colour and the critical mark
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+(a), (b) and (d) shipped in 0.3.364 (#824): opt-in `SYG_STATUSLINE_LABEL_COLOR`, the default-on critical mark (bold plus `!`, also on the fable cap; `SYG_STATUSLINE_CRITICAL_MARK=0` off) and opt-in `SYG_STATUSLINE_VERSION_MIN_COLUMNS`. Accessibility: `#d0d0d0` is 10.81:1 on `#1e1e1e`, 13.62:1 on black and 1.54:1 on white, so the label colour stays opt-in; the mark carries its signal in `!` and weight.
+
+Open: (c), the alert hoist. Nothing in `bin/statusline` produces `confirm!` or `state:error`, so there is nothing to move. Trigger to resume: the requester names the field or file that feeds those alerts.
+<!-- SECTION:NOTES:END -->

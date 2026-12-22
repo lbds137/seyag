@@ -2,7 +2,7 @@
 id: TASK-522
 title: >-
   statusline: omit the prepaid API-credit figure on sessions whose lane cannot spend that credit
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-21T17:50:00Z'
 labels:
@@ -22,6 +22,12 @@ Request from a downstream consumer. A session whose lane cannot spend the prepai
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A session on a lane that cannot spend the credit renders no credit figure; one that can renders it unchanged
-- [ ] #2 Probe rows cover both cases
+- [x] #1 A session on a lane that cannot spend the credit renders no credit figure; one that can renders it unchanged
+- [x] #2 Probe rows cover both cases
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+No code change was needed: `SYG_CREDIT_WHEN` (`VAR=value`) already makes a session whose environment does not match render no credit figure. New rows in `tests/statusline.probe.sh` pin both cases, including a mismatch with a key set, and the README names the knob as the lane test. Shipped in 0.3.364 (#824).
+<!-- SECTION:FINAL_SUMMARY:END -->
