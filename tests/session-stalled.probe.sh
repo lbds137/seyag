@@ -44,6 +44,35 @@ echo "{\"type\":\"user\",\"timestamp\":\"$ts\",\"message\":{\"role\":\"user\",\"
 out=$("$STALLED" --file "$tmp/ok.jsonl" T); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "recovered should be silent rc 0 (rc=$rc out=$out)"
 
+# the newest entry is read back from the end of the file: block edges, odd endings, pipes
+err_line="{\"type\":\"assistant\",\"timestamp\":\"$ts\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"message\":{\"content\":\"API Error 429\"}}"
+user_line="{\"type\":\"user\",\"timestamp\":\"$ts\",\"message\":{\"role\":\"user\",\"content\":\"go\"}}"
+tail_case() { # label want_rc want_out file
+  local out rc
+  out=$("$STALLED" --file "$4" T 2>&1); rc=$?
+  [ "$rc" = "$2" ] && [ "$out" = "$3" ] && ok || bad "$1 (rc=$rc out=${out:0:200})"
+}
+# 90,000 bytes of 3-byte characters: longer than one 65,536-byte block, and with one of the two
+# paddings a block edge falls inside a character. The error kind is printed, so a cut one shows.
+wide=$(printf '€%.0s' {1..30000})
+for pad in "" x; do
+  printf '%s\n' "$user_line" "{\"type\":\"assistant\",\"timestamp\":\"$ts\",\"isApiErrorMessage\":true,\"error\":\"$wide\",\"message\":{\"content\":\"$pad\"}}" > "$tmp/wide.jsonl"
+  tail_case "entry longer than one block, padding '$pad'" 1 "T stalled 30m $wide" "$tmp/wide.jsonl"
+done
+printf '%s\n' "$err_line" "{\"type\":\"system\",\"text\":\"$wide\"}" "{\"type\":\"system\",\"text\":\"$wide\"}" > "$tmp/far.jsonl"
+tail_case "entry behind two long lines of another type" 1 "T stalled 30m rate_limit" "$tmp/far.jsonl"
+printf '%s\n%s' "$err_line" '{"type":"user","timesta' > "$tmp/half.jsonl"
+tail_case "half-written last line is skipped" 1 "T stalled 30m rate_limit" "$tmp/half.jsonl"
+printf '%s\n%s' "$user_line" "$err_line" > "$tmp/nonl.jsonl"
+tail_case "no trailing newline" 1 "T stalled 30m rate_limit" "$tmp/nonl.jsonl"
+printf '%s\n' '{"type":"system"}' '{"type":"last-prompt"}' > "$tmp/nomatch.jsonl"
+tail_case "no entry of a known type" 0 "" "$tmp/nomatch.jsonl"
+: > "$tmp/empty.jsonl"
+tail_case "empty file" 0 "" "$tmp/empty.jsonl"
+printf '%s\r%s\n' "$user_line" "$err_line" > "$tmp/cr.jsonl"
+tail_case "a bare carriage return ends a line" 1 "T stalled 30m rate_limit" "$tmp/cr.jsonl"
+tail_case "a pipe, which cannot seek" 1 "T stalled 30m rate_limit" <(cat "$tmp/err.jsonl")
+
 # reset parsing: one error entry with the given text, 30 minutes old (or custom timestamp $3)
 err_with() { # file text [timestamp]
   printf '%s\n' "{\"type\":\"assistant\",\"timestamp\":\"${3:-$ts}\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"$2\"}]}}" > "$1"
