@@ -2,9 +2,44 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
-## 0.4.0 - 2026-12-22
+## 0.5.0 - 2026-12-22
 
-The minor number moves from here on when a release adds a feature or changes behavior; see the versioning entry below.
+### Features
+- **lossy-pipe-guard:** with `SYG_LOSSY_PIPE_REWRITE=1` (off by default) a block on git, gh, suite or job output swaps the last `tail -N` or `head -N` for `keep-tail N` instead, when no other hook objects and `keep-tail` is on the hook's PATH (TASK-490, #852, #856)
+- **keep-tail:** new command: prints what `tail -n N` or `head -n N` would, saves the full stream to a private file, and never closes the pipe early (TASK-490, #852)
+- **force-push-guard:** a push whose refspec source can expand to nothing is denied, because git reads `:refs/heads/b` as "delete b". `${C:?}`, a literal default and a literal commit id pass (TASK-454, #853, #856)
+- **cwd-drift-guard:** a relative `git worktree add` that would land inside the current linked worktree is blocked (TASK-412, #848)
+
+### Bug Fixes
+- **cwd-drift-guard:** a command that opens with `cd` to an absolute path passes, and every warned worktree is remembered instead of only the last (TASK-361, #848)
+- **run.sh:** a machine without `jq` gets a message saying that no seyag hook runs, instead of silence (TASK-535, #844)
+- **queued-message-receipt:** a queue `remove` record with no content no longer drops a real waiting message (TASK-435, #844)
+- **session-extract:** list elements that are not objects are skipped (#844)
+- **statusline:** the z.ai cache is read before it is refreshed, with one refresh per render (TASK-440, TASK-505, #845)
+- **usage-sweep:** a non-finite or oversized token count makes its line unparseable instead of crashing the report, and a bad line counts once per reply (#850)
+- **usage-sweep:** a reply with a malformed id or model, or a negative token count, counts as unparseable (#855)
+- **api-credit:** a ledger cost too big for a float is skipped, a booking with no price says so on stderr, and booking onto an entry that lacks newer keys works (#855)
+- **pr-open:** with `--head` naming a branch that has no local ref, the origin ref is judged, or the check is skipped with a note (#851)
+- **fixup-push:** an empty source is refused (#851)
+- **scope-drift:** prose such as "`*.sh` files only" is no longer read as a glob (#851)
+- **api-credit:** a hand-written `_kinds` key no longer sets the kind split, and `unspecified` means no kind everywhere (#847)
+- **claude-role:** archiving notes leaves no run of blank lines, and the clock-stamp check judges the note the write added (#849)
+- **session-log:** `grep --app` files a transcript under its first bridge id (#854)
+- **keep-tail:** when the saved output cannot be read back, the message names the saved file (#856)
+
+### Improvements
+- **session-log:** `--extract-due` checks a transcript's age before reading it, about 90 s down to 25 s on one machine's logs (#854)
+- **pr-monitor-reminder:** after `gh pr create` the reminder names `pr-open` and `pr-closeout` (TASK-494, #846)
+- **pr-ci-wait:** it names `pr-closeout` once the automerge job has succeeded (#851)
+- **council:** the code-review examples show the diff itself being pasted (TASK-496, #846)
+- **session-mining:** the skill counts an ask whose answer carries no clock as unmeasured (#854)
+- **versioning:** the skill says that any batch without a feature or changed behavior is a patch, and that a project at an unusual number keeps it and follows the scheme from its next bump (#857)
+
+### Chores
+- **api-credit:** the balance code moved to `lib/credit_balance.py` (#847)
+- **claude-role:** the writer and the shared text helpers moved to `lib/role_write.py` and `lib/role_text.py` (#849)
+
+## 0.4.0 - 2026-12-22
 
 ### Features
 - **mining-coverage:** `--shown PATH` checks each claimed line range against the text the miners' transcripts show they were given, and prints `UNSEEN` for a range mostly not shown (TASK-482, #839)
@@ -22,7 +57,7 @@ The minor number moves from here on when a release adds a feature or changes beh
 ### Improvements
 - **api-credit:** `balance` adds the time of the cached figure when a provider sum is stale (TASK-478, #841)
 - **delegation:** the spec template asks for the lint check that fits the change, and `adopting.md` asks each project for a table of them (TASK-480, #838)
-- **versioning:** the skill says when 1.0 ships, that a new feature or changed behavior moves the minor before and after 1.0, that a major needs the owner's yes, and that a prerelease suffix names the release it leads to (#843)
+- **versioning:** the skill says when 1.0 ships, that a new feature or changed behavior moves the minor before and after 1.0, that a major needs the owner's yes, and that a prerelease suffix names the release it leads to. This replaces the rule of one patch bump per merged batch before 1.0 (#249, #843)
 
 ## 0.3.367 - 2026-12-22
 
