@@ -7,22 +7,10 @@
 # Usage: tests/claude-role-escapes.probe.sh   (from anywhere)
 
 set -uo pipefail
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CR="$REPO/plugins/seyag/bin/claude-role"
-[ -x "$CR" ] || { echo "FAIL  $CR is not executable (chmod +x it)"; exit 1; }
-pass=0; fail=0
-ok() { pass=$((pass + 1)); echo "PASS  $1"; }
-bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
-
-unset CLAUDE_PID SYG_ROLE_CONTEXT_LINE SYG_ROLE_PREAMBLE_FILE SYG_NEEDS_OWNER_SECTION SYG_IN_PERSON_SECTION \
-      SYG_ROLE_CONTEXT_CMD SYG_ROUTE_SHOW_CMD SYG_ROLE_HEADLESS_ROUTES SYG_ROLE_HEADLESS SYG_ROLE_TASK SYG_ROLE_WORKER_BRANCHES
-export SYG_CONFIG=0
-
-home=$(mktemp -d "${TMPDIR:-/tmp}/claude-role-esc.XXXXXX")
-trap 'rm -rf "$home"' EXIT
-roles="$home/roles"
-mkdir -p "$roles"
-export SYG_ROLE_DIR="$roles"
+REPO_TESTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CR_TMP_NAME=claude-role-esc
+# shellcheck source=tests/claude-role-fixture.sh
+. "$REPO_TESTS/claude-role-fixture.sh" || { echo "FAIL: cannot source tests/claude-role-fixture.sh"; exit 1; }
 
 # Round-trip through the real --set (json.dumps on write) and --json (jq --arg on read): each value
 # must come back byte-for-byte. 'a\\b' is two literal backslashes; '\n literal' is backslash then n;
