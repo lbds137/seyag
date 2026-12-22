@@ -324,6 +324,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | --- | --- | --- | --- | --- |
 | `CC_ROUTE_KEYS` | `~/.claude/lane-keys.env` | Path to the lane key file where zai-usage looks up ZAI_AUTH_TOKEN first. | `bin/zai-usage` | user only |
 | `CC_ROUTE_PRESET` | unset | Route preset name; set to anthropic-api so claude-usage treats a first-party endpoint as the Console API-key lane. | `bin/claude-usage` | user + project |
+| `PRICE_TABLE_AUDIT_SKIP` | unset | Whitespace-separated dir:GLOB entries (project folders) and id:GLOB entries (model ids) that price-table --audit leaves out, such as scratch folders and placeholder ids; the audit's last line names them. | `bin/price-table` | user only |
 | `PRICE_TABLE_LOCAL_TAGS` | unset | Whitespace-separated local model tags price-table emits as exact list-price-equivalent rows; each must be a local family key or <family>-<suffix>; unset: none. | `bin/price-table` | user only |
 | `PRICE_TABLE_MANAGED_FILE` | `/etc/claude-code/managed-settings.json` | Managed settings JSON path that price-table --merge, --apply and --audit read; --apply prints a sudo install command targeting it (the tool never writes it). | `bin/price-table` | user only |
 | `SYG_ROUTE_CHECK_CMD` | unset | Shell command run by route-check at SessionStart when a session requires an approved model route. | `hooks/route-check.sh` | user only |
@@ -401,6 +402,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `OPENROUTER_API_KEY` | `bin/keys` | Example key name mentioned in keys validation error text; not read directly from the environment by keys. |
 | `OPENROUTER_CREDITS_URL` | `bin/statusline` | Test seam overriding the OpenRouter credits endpoint URL in statusline. |
 | `PRICE_TABLE_MODELS_URL` | `bin/price-table` | Test seam overriding the OpenRouter models endpoint URL for price-table --sync. |
+| `PRICE_TABLE_POOL_MIN_BYTES` | `bin/price-table` | Test seam: the transcript bytes at which price-table --audit scans on a process pool instead of inline (64 MB by default); a non-integer value falls back to the default. |
 | `PR_CI_WAIT_FAKE_TICK_S` | `bin/pr-ci-wait` | Test seam advancing the quiet-window clock by a fixed number of seconds per poll instead of wall time in pr-ci-wait (0 uses wall time). |
 | `PR_CI_WAIT_GRACE_S` | `bin/pr-ci-wait` | Review-run grace window in seconds after CI settles before pr-ci-wait fails with CI_GATE_REVIEW_MISSING. |
 | `PR_CI_WAIT_HEARTBEAT_S` | `bin/pr-ci-wait` | Interval in seconds between progress heartbeat log lines while pr-ci-wait is polling. |
