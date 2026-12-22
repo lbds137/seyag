@@ -1,0 +1,30 @@
+---
+id: TASK-530
+title: >-
+  queued-message-receipt: a mid-turn message with list content never gets a
+  receipt
+status: To Do
+assignee: []
+created_date: '2026-12-22T03:48:26Z'
+labels:
+  - hooks
+dependencies: []
+priority: medium
+type: bug
+ordinal: 530000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+`plugins/seyag/hooks/queued-message-receipt.sh` reads a mid-turn message's text from its `queue-operation` rows only. When the message is a list of content blocks, the enqueue row has no content, so its `dequeue` or `remove` is marked `skip` and the reply is never asked to acknowledge it. The text is in the `queued_command` attachment (`attachment.origin.kind` "human", `attachment.prompt` a list).
+
+Counted over three days of local logs: 97 list messages with text against 153 string ones, so about two in five of the owner's mid-turn messages. The attachment's timestamp matches its contentless enqueue row's, which is how the two can be paired. Related: TASK-435 (a contentless `remove`) and TASK-476 (peer messages counted as the user's).
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 a delivered list-content message from the owner is listed once, with its text as the preview
+- [ ] #2 a string message with both an enqueue row and an attachment is still listed once
+- [ ] #3 a peer or task-notification attachment is not listed as the owner's
+<!-- AC:END -->
