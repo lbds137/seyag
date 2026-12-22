@@ -251,6 +251,10 @@ crit_mark() {
     return 0
 }
 
+# A name that is not a valid identifier would make ${!name} an error: no match. Checked in
+# the C locale: under tr_TR the ranges leave out i and I.
+is_ident() { local LC_ALL=C; [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
+
 # Percentage → traffic-light color (shared by context + rate limits)
 pct_color() {
     local p=$1
@@ -360,7 +364,7 @@ gradient() {
     done
     printf '%s' "$out"
 }
-# Folded in the C locale: under tr_TR, ${x,,} turns I into a dotless i (MINIMAX, GEMINI).
+# Folded in the C locale: under tr_TR, ${x,,} turns I into a dotless i (GEMINI, KIMI).
 fold_model() { local LC_ALL=C; model_lc=${model,,}; }
 fold_model
 case "$model_lc" in
@@ -571,9 +575,6 @@ api_lane=0
 if [ -n "${SYG_CREDIT_WHEN:-}" ]; then
     if [[ "$SYG_CREDIT_WHEN" == *=* ]]; then
         cw_name=${SYG_CREDIT_WHEN%%=*} cw_value=${SYG_CREDIT_WHEN#*=}
-        # A name that is not a valid identifier would make ${!name} an error: no match. Checked in
-        # the C locale: under tr_TR the ranges leave out i and I (TASK-374).
-        is_ident() { local LC_ALL=C; [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
         if is_ident "$cw_name" && [ -n "${!cw_name+x}" ] && [ "${!cw_name-}" = "$cw_value" ]; then
             api_lane=1
         fi
@@ -592,30 +593,32 @@ elif [ "$vendor_lane" = zai ]; then
     # z.ai segment: same traffic-light colors as the Anthropic one (pct_color), built here from
     # zai-usage's cache so presentation stays in the statusline. Falls back to the plain
     # --line text (gray) when the json lacks percentages (local-est/uncal modes).
-    # --bg's contract, inlined. Default path: the cache file is read directly
-    # (its --json prints exactly these bytes) and zai-usage only starts to
-    # refresh a stale cache — no python per tick on the warm path. Staleness
-    # mirrors zai-usage's own TTL = 120 (the constant in bin/zai-usage). A
-    # stale or missing cache spawns one detached --json --bg (whose main()
-    # forks the flock-deduped sweep before reporting), and the render still
-    # reads the possibly-stale bytes — what --bg would have printed. A set,
-    # non-empty SYG_STATUSLINE_ZAI_USAGE keeps the legacy data path instead:
-    # the override binary is asked for --json --bg on every tick.
+    # Default path: read the cache file first (its --json prints exactly these
+    # bytes), so no python runs per tick on a warm cache and the render shows
+    # the cache as it was before any refresh. A render starts at most one
+    # refresh, when the cache is stale by zai-usage's own TTL = 120 (the
+    # constant in bin/zai-usage). Who starts it: if the cache gave percentages,
+    # the render starts one detached --json --bg after reading it; if it gave
+    # none (missing or pct-less), the --line fallback below starts its own.
+    # A set, non-empty SYG_STATUSLINE_ZAI_USAGE keeps the legacy data path
+    # instead: the override binary is asked for --json --bg on every tick, and
+    # the render never starts the detached one.
     zai_usage=${SYG_STATUSLINE_ZAI_USAGE:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/zai-usage}
+    zai_age=0 # stays 0 on the override path: no detached refresh there
     if [ -n "${SYG_STATUSLINE_ZAI_USAGE:-}" ]; then
         zai_json=$("$zai_usage" --json --bg 2>/dev/null)
     else
         zai_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/zai-usage.json"
-        zai_age=$(( $(date +%s) - $(stat -c %Y "$zai_cache" 2>/dev/null || echo 0) ))
-        if [ "$zai_age" -ge 120 ]; then
-            setsid "$zai_usage" --json --bg </dev/null >/dev/null 2>&1 &
-            disown 2>/dev/null
-        fi
         zai_json=$(cat "$zai_cache" 2>/dev/null)
+        zai_age=$(( $(date +%s) - $(stat -c %Y "$zai_cache" 2>/dev/null || echo 0) ))
     fi
     # shellcheck disable=SC2154 # z5hr/zwk/zwkr are assigned by the eval on this line
     if [ -n "$zai_json" ] && eval "$(jq -r '@sh "z5h=\(.five_hour_pct // "") zwk=\(.week_pct // "") z5hr=\(.five_hour_reset_at // 0) zwkr=\(.week_reset_at // 0)"' <<< "$zai_json" 2>/dev/null)" && [ -n "$z5h" ]; then
         output="$output${sep}${zai_brand}z.ai${reset} $(render_windows "$z5h" "$z5hr" "$zwk" "$zwkr")"
+        if [ "$zai_age" -ge 120 ]; then
+            setsid "$zai_usage" --json --bg </dev/null >/dev/null 2>&1 &
+            disown 2>/dev/null
+        fi
     else
         zai=$("$zai_usage" --line 2>/dev/null)
         if [ -n "$zai" ]; then

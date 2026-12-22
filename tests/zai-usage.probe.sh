@@ -242,6 +242,51 @@ ms=$(( ($(date +%s%N) - t0) / 1000000 ))
     && ok "--json (no --bg): a stale cache refreshes in the foreground (${ms} ms)" \
     || bad "--json foreground (rc $rc, ${ms} ms): $out"
 
+# 2a2. --line and --json --bg print the state from before the refresh, however fast the refresh is:
+# the tool is loaded as a module and refresh_detached replaced by one that writes a new cache at once.
+out=$(env HOME="$tmp/home" XDG_CACHE_HOME="$tmp/order/cache" XDG_STATE_HOME="$tmp/order/state" \
+    python3 -I -B - "$ZS" <<'PY' 2>&1
+import contextlib, io, json, os, sys, time
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+loader = SourceFileLoader("zai_usage", sys.argv[1])
+z = module_from_spec(spec_from_loader("zai_usage", loader))
+loader.exec_module(z)
+calls = []
+
+
+def cache(pct):
+    z.write_json(z.CACHE, {"as_of": int(time.time()), "source": "api", "five_hour_pct": pct, "week_pct": pct,
+                           "five_hour_reset_at": 1, "week_reset_at": 1})
+
+
+def refresh():
+    calls.append(1)
+    cache(11)
+
+
+def run(*args):
+    del calls[:]
+    sys.argv = ["zai-usage", *args]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = z.main()
+    return {"rc": rc, "out": out.getvalue().strip(), "refreshes": len(calls)}
+
+
+z.refresh_detached = refresh
+line = run("--line")  # empty cache
+cache(77)
+os.utime(z.CACHE, (time.time() - 600,) * 2)
+print(json.dumps({"line": line, "bg": run("--json", "--bg")}))
+PY
+)
+jq -e '.line == {rc: 0, out: "…", refreshes: 1}
+       and .bg.rc == 0 and (.bg.out | fromjson | .five_hour_pct) == 77 and .bg.refreshes == 1' <<< "$out" >/dev/null 2>&1 \
+    && ok "--line, --json --bg: print the state from before the refresh, which runs once" \
+    || bad "refresh order: $out"
+
 # 2b. --models: per-model lines and the total line, from the same loopback server on a models body.
 jq -n '{success: true, data: {modelSummaryList: [{modelName: "glm-5.3", totalTokens: 12345678},
         {modelName: "glm-5.3-flash", totalTokens: 3400000}],

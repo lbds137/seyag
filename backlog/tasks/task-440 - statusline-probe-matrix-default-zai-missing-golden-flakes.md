@@ -1,7 +1,7 @@
 ---
 id: TASK-440
 title: 'statusline probe: matrix-default "golden zai-missing" flakes (rendered the fresh segment)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T19:05:00Z'
 labels:
@@ -33,6 +33,10 @@ Hypothesis (not verified): a detached `--json --bg` refresh from the earlier sta
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Root cause established from runtime evidence (log or repro), not only from reading the code.
-- [ ] #2 The probe waits on the cause directly (no added sleep), and the matrix-default zai-missing check passes 20 of 20 repeated runs on the cloud VM.
+- [x] #1 Root cause established from runtime evidence (log or repro), not only from reading the code.
+- [x] #2 The probe waits on the cause directly (no added sleep), and the matrix-default zai-missing check passes 20 of 20 repeated runs on the cloud VM.
 <!-- AC:END -->
+
+## Final Summary
+
+Root cause, from a repro: the render started the detached refresh first and read the cache second, so a render that stalled between the two showed the refreshed data. A forced 1 s stall there failed this one row with the exact bytes of both cloud failures. A slow refresh alone (the hypothesis above) failed nothing. The render now reads the cache first, and `zai-usage --line` and `--json --bg` print before they refresh. The probe waits for the refresh processes themselves through a lock they inherit. The 20 repeat runs on the cloud VM are cited in the PR.

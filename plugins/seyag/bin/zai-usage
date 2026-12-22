@@ -519,9 +519,17 @@ def main():
     if mode == "--calibrate":
         return calibrate(rest[1:])
     if mode == "--line" or (mode == "--json" and bg):
-        if stale():  # sweep detached; print from the (possibly absent) cache and return at once
-            refresh_detached()
-        return report(mode)
+        # Print from the (possibly absent) cache first, then sweep detached and return at once:
+        # a fast sweep can never change what this call prints. stdout is flushed before the fork.
+        refresh = stale()
+        try:
+            return report(mode)
+        finally:  # a failed print still refreshes
+            if refresh:
+                try:
+                    sys.stdout.flush()
+                finally:
+                    refresh_detached()
     if mode == "--sweep" or stale():
         sweep_locked()
     return report(mode)
