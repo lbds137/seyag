@@ -2,7 +2,7 @@
 id: TASK-529
 title: >-
   session-log and session-extract miss mid-turn messages whose content is a list
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-22T01:22:10Z'
 labels:
@@ -20,12 +20,18 @@ ordinal: 529000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Both tools read a message sent during a running turn only from a `queue-operation` enqueue row with string content. When the message is a list of content blocks (an image with text, for example) the enqueue row has no content, and the text sits only in the `queued_command` attachment. Reported by lane A. Counted over three days of local logs: 94 of 246 `queued_command` attachments with a human origin had a list prompt, and 964 enqueue rows carried no content.
 
-Not checked: how many of those 94 also appear as an ordinary user row, which the tools do read. Measure that first; the count sets the real loss. A fix must not count one message twice when it has both an enqueue row and an attachment, and must keep peer and task-notification attachments out of the owner's messages.
+Measured before the fix, on a later three-day window: 103 human list prompts, 97 of them with text; none had an enqueue row carrying the text and none was repeated as a user row, so all 97 were lost to both tools. A fix must not count one message twice when it has both an enqueue row and an attachment, and must keep peer and task-notification attachments out of the owner's messages.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 a list-content mid-turn message shows up once in `session-log` and once in `session-extract`
-- [ ] #2 a string-content message with both an enqueue row and an attachment still counts once
-- [ ] #3 peer and task-notification attachments do not count as the owner's
+- [x] #1 a list-content mid-turn message shows up once in `session-log` and once in `session-extract`
+- [x] #2 a string-content message with both an enqueue row and an attachment still counts once
+- [x] #3 peer and task-notification attachments do not count as the owner's
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+`queued_list_enqueue` in `plugins/seyag/lib/session_common.py` turns a human `queued_command` attachment with a list prompt into the enqueue form that `session-log` already reads; `session-extract` applies the same conditions in its mid-turn pass. An image-only message has no text and is not shown. Rows in both probes cover a list message shown once, a string message with both rows shown once, and peer and task-notification attachments left out. `bin/relay-ruling` and the receipt hook read these rows too and are unchanged; the hook is TASK-530.
+<!-- SECTION:FINAL_SUMMARY:END -->
