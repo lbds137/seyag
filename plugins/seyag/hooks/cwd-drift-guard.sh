@@ -30,23 +30,32 @@
 #     worktree (`--git-dir` differs from `--git-common-dir`), a bare
 #     state-changing git subcommand (`commit`, `tag`, `notes`, `merge`,
 #     `rebase`, `reset`, `cherry-pick`, `revert`, `stash`, `am`, `checkout`,
-#     `switch`, `branch`, `push`) blocks once per arrival; its read-only forms
-#     do not (bare `branch` or listing flags only, `tag` with no args or
+#     `switch`, `branch`, `push`) blocks once per effective cwd; its read-only
+#     forms do not (bare `branch` or listing flags only, `tag` with no args or
 #     `-l`/`--list`/`-n`, `notes` with no args or `list`/`show` next, `stash`
-#     with `list` or `show` next, `push` with `-n`/`--dry-run`). The last warned
-#     effective cwd is recorded in
+#     with `list` or `show` next, `push` with `-n`/`--dry-run`). A command that
+#     opens with `cd <absolute path>` has said where it means to run: it passes,
+#     and that directory is recorded as known. A relative leading `cd` still
+#     warns, because where it lands depends on the drifted directory. Known
+#     directories are recorded, one per line, in
 #     `${XDG_STATE_HOME:-$HOME/.local/state}/seyag/cwd-drift-guard/<session_id>`
-#     (or `<session_id>.<agent_id>` when `agent_id` is present; last-value memo,
-#     one line): it blocks once per arrival; a repeat in the same session/agent
-#     and effective cwd passes, and an unreadable state file or an unwritable
-#     state dir fails open (a missing file is simply the first warn).
-#     Known bound: a session that drifts back into an already-warned worktree
-#     without an intervening warn elsewhere passes — inherent to any memo; the
-#     confirm-once banner is the mitigation. `--work-tree=`/`GIT_DIR=`-style
-#     anchoring from a worktree cwd is likewise treated as bare (one warn).
-#     SYG_CWD_DRIFT_WORKTREE=0 disables this rule (any other value or unset =
-#     on). Requires git >= 2.5 (--git-common-dir in the shared rev-parse); on
-#     older git the whole hook is inert.
+#     (or `<session_id>.<agent_id>` when `agent_id` is present): a repeat in
+#     any of them in the same session/agent passes, and an unreadable state file
+#     or an unwritable state dir fails open (a missing file is simply the first
+#     warn). Known bound: a session that drifts back into an already-known
+#     worktree passes; the warn-once banner is the mitigation.
+#     `--work-tree=`/`GIT_DIR=`-style anchoring from a worktree cwd is likewise
+#     treated as bare (one warn). Relative `git -C <dir>` is deliberately not
+#     judged: a wrong one normally fails on its own because the directory does
+#     not exist.
+#   - Nested worktree add: when the effective cwd is in a linked worktree, a
+#     bare `git worktree add` whose relative path lands strictly inside that
+#     worktree's root blocks every time (with or without a leading `cd`). An
+#     absolute path, a path landing outside (`../sibling`), a path the scan
+#     cannot read (quoted, `$`, glob, `~`, blank escape) and `git -C` pass.
+#     SYG_CWD_DRIFT_WORKTREE=0 disables both linked-worktree rules (any other
+#     value or unset = on). Requires git >= 2.5 (--git-common-dir in the shared
+#     rev-parse); on older git the whole hook is inert.
 #
 # Tokens that cannot be judged this way are SKIPPED (allowed): an absolute path;
 # one starting with `~`, `-` or `:` (git pathspec magic); one containing a glob
@@ -61,9 +70,9 @@
 # Deliberately NARROW. `pnpm`/`npm` from a subdir never block; `git status`,
 # `git log` with no pathspec never block; for pathspec drift, a linked
 # worktree's ROOT is its own toplevel, so it is not drift. (The linked-worktree
-# rule below is the deliberate exception: it warns once on arrival because a
-# wrong-tree commit is expensive.) For the pathspec rules, when in doubt this
-# hook allows: they may only ever ADD a block on an unambiguous mistake.
+# rules above are the deliberate exception: a wrong-tree commit and a worktree
+# nested inside another are expensive.) For the pathspec rules, when in doubt
+# this hook allows: they may only ever ADD a block on an unambiguous mistake.
 #
 # COMMAND-TEXT SCOPE ONLY: this guard matches the command text's paths only; a
 # wrapper script (or any child process) committing in a different checkout is
@@ -114,7 +123,7 @@ fi
 # The raw-JSON prefilter above keeps python off the fork path for a call that
 # never spells git; lib/checks/cwd-drift-guard.py's check() repeats it and
 # holds the rest (the decoded prefilter, the leading-cd resolution, the
-# repo/worktree detection, the segment scan and both banners). This wrapper
+# repo/worktree detection, the segment scan and the three banners). This wrapper
 # delegates the captured payload and exits with its rc. The same check() runs
 # in-process in event-bundle mode (run.sh --event with runner: "python",
 # lib/event_bundle.py).

@@ -267,7 +267,7 @@ SESSION=s-escape check 0 "linked worktree: later state-changing subcommand in sa
 count=$((count + 1))
 if [ -f "$XDG_STATE_HOME/seyag/cwd-drift-guard/s-escape" ] \
   && [ "$(cat "$XDG_STATE_HOME/seyag/cwd-drift-guard/s-escape")" = "$WT" ]; then
-  echo "ok   [state]: state file records the last warned effective cwd ($WT)"
+  echo "ok   [state]: state file records a warned effective cwd ($WT)"
 else
   echo "FAIL [state]: state file missing or wrong content for s-escape"
   fail=1
@@ -275,7 +275,7 @@ fi
 
 SESSION=s-escape check 2 "linked worktree: switching to another worktree in same session warns again" "git commit -m x" "$WT2"
 SESSION=s-escape check 0 "linked worktree: second call in second worktree allows" "git commit -m x" "$WT2"
-SESSION=s-escape check 2 "linked worktree: returning to first worktree after cwd change re-warns (last-value memo)" "git commit -m x" "$WT"
+SESSION=s-escape check 0 "linked worktree: returning to an already-warned worktree allows" "git commit -m x" "$WT"
 SESSION=s-escape check 2 "linked worktree: subdir inside worktree is a distinct effective cwd and warns" "git commit -m x" "$WT/pkg/sub"
 SESSION=s-other  check 2 "linked worktree: a different session id warns independently" "git commit -m x" "$WT"
 
@@ -286,12 +286,78 @@ AGENT=wb SESSION=s-par check 2 "parallel workers: agent B blocks in WT2 independ
 AGENT=wb SESSION=s-par check 0 "agent B second call allows" "git commit -m x" "$WT2"
 AGENT=wa SESSION=s-par check 0 "agent A still allows after B's warn" "git commit -m x" "$WT"
 
-# Leading `cd <worktree>` with payload cwd in the main checkout:
-SESSION=s-cd check 2 "cd <worktree> && git commit from main checkout blocks once" "cd $WT && git commit -m x" "$ROOT"
-SESSION=s-cd check 0 "cd <worktree> && git commit second time in same session allows" "cd $WT && git commit -m x" "$ROOT"
+# A stated absolute `cd <worktree>` passes and is recorded as known:
+SESSION=s-cd check 0 "cd <worktree> && git commit from main checkout allows on the first call" "cd $WT && git commit -m x" "$ROOT"
+SESSION=s-cd check 0 "then a bare git commit in that worktree allows (recorded as known)" "git commit -m x" "$WT"
+# A relative leading cd lands where the drifted directory says, so it still warns:
+SESSION=s-relcd check 2 "a relative leading cd into a worktree blocks" "cd wt && git commit -m x" "$TMP"
+SESSION=s-relcd check 0 "a relative leading cd into a worktree blocks only once" "cd wt && git commit -m x" "$TMP"
+check 2 "absolute cd into a worktree subdir with a root-only pathspec still blocks" "cd $WT/pkg/sub && git add docs/x.md" "$ROOT"
+
+# The memo is a set: every warned directory stays known.
+SESSION=s-alt check 2 "alternating worktrees: first call in WT blocks" "git commit -m x" "$WT"
+SESSION=s-alt check 2 "alternating worktrees: first call in WT2 blocks" "git commit -m x" "$WT2"
+SESSION=s-alt check 0 "alternating worktrees: back in WT allows" "git commit -m x" "$WT"
+SESSION=s-alt check 0 "alternating worktrees: back in WT2 allows" "git commit -m x" "$WT2"
+
+for par_wt in "$WT" "$WT2"; do
+  jq -nc --arg d "$par_wt" '{tool_name:"Bash",tool_input:{command:"git commit -m x"},cwd:$d,session_id:"s-parallel"}' \
+    | env -u SYG_CWD_DRIFT_WORKTREE bash "$HOOK" >/dev/null 2>&1 &
+done
+wait
+count=$((count + 1))
+if grep -qxF "$WT" "$XDG_STATE_HOME/seyag/cwd-drift-guard/s-parallel" \
+  && grep -qxF "$WT2" "$XDG_STATE_HOME/seyag/cwd-drift-guard/s-parallel"; then
+  echo "ok   [state]: two parallel warnings both stay in the state file"
+else
+  echo "FAIL [state]: two parallel warnings both stay in the state file"
+  fail=1
+fi
+
+mkdir -p "$XDG_STATE_HOME/seyag/cwd-drift-guard"
+echo "$WT" >"$XDG_STATE_HOME/seyag/cwd-drift-guard/s-oneline"
+SESSION=s-oneline check 0 "an older one-line state file naming WT allows there" "git commit -m x" "$WT"
+SESSION=s-oneline check 2 "an older one-line state file naming WT blocks in WT2" "git commit -m x" "$WT2"
+SESSION=s-oneline check 0 "an older one-line state file: WT2 blocks only once" "git commit -m x" "$WT2"
+
+# --- Nested `git worktree add` from inside a linked worktree --------------
+check 2 "nested add: relative path under .claude/worktrees" "git worktree add .claude/worktrees/x" "$WT"
+check 2 "nested add: -b <branch> <relative path> <start>" "git worktree add -b b1 sub/x origin/main" "$WT"
+check 2 "nested add: after a stated cd" "cd $WT && git worktree add -b b1 sub/x" "$WT"
+SESSION=s-nest check 2 "nested add: first call blocks" "git worktree add sub/x" "$WT"
+SESSION=s-nest check 2 "nested add: the repeat blocks too (not warn-once)" "git worktree add sub/x" "$WT"
+check 2 "nested add: --reason value and -- are not the path" "git worktree add --lock --reason why -- sub/x" "$WT"
+check 2 "nested add: a -B value and a redirect are not the path" "git worktree add -B b1 2>err.log sub/x" "$WT"
+check 2 "nested add: from a worktree subdir, landing inside the worktree" "git worktree add ../x" "$WT/pkg/sub"
+check 0 "nested add: an absolute path allows" "git worktree add $WT/sub/x" "$WT"
+check 0 "nested add: ../x from the worktree root allows" "git worktree add ../x" "$WT"
+check 0 "nested add: git -C <main> allows" "git -C $ROOT worktree add sub/x" "$WT"
+check 0 "nested add: the same relative add from the main checkout allows" "git worktree add .claude/worktrees/x" "$ROOT"
+check 0 "nested add: git worktree list allows" "git worktree list" "$WT"
+check 0 "nested add: a quoted path is skipped" "git worktree add \"sub/x\"" "$WT"
+check 0 "nested add: a \$ path is skipped" "git worktree add sub/\$N" "$WT"
+check 0 "nested add: a glob path is skipped" "git worktree add sub/x*" "$WT"
+check 0 "nested add: a ~ path is skipped" "git worktree add ~/x" "$WT"
+check 0 "nested add: a blank-escape path is skipped" "git worktree add sub/a\\ b" "$WT"
+TOGGLE_OFF=1 check 0 "nested add: SYG_CWD_DRIFT_WORKTREE=0 disables the rule" "git worktree add sub/x" "$WT"
+
+NEST_BANNER=$(jq -nc --arg d "$WT" \
+  '{tool_name:"Bash",tool_input:{command:"git worktree add sub/x"},cwd:$d,session_id:"s-nest-banner"}' \
+  | env -u SYG_CWD_DRIFT_WORKTREE bash "$HOOK" 2>&1 >/dev/null)
+NEST_BANNER_RC=$?
+count=$((count + 1))
+if [ "$NEST_BANNER_RC" = 2 ] \
+  && grep -qF 'CWD-DRIFT GUARD — nested worktree add blocked' <<<"$NEST_BANNER" \
+  && grep -qF "$WT/sub/x" <<<"$NEST_BANNER" \
+  && grep -qF "git -C \"$(realpath "$ROOT")\" worktree add" <<<"$NEST_BANNER"; then
+  echo "ok   [banner]: nested-add message names the landing path and the main tree"
+else
+  echo "FAIL [banner]: nested-add message missing required fields (rc=$NEST_BANNER_RC)"
+  fail=1
+fi
 
 # Banner text assertions (names effective cwd, branch, payload/main tree, repair, confirm-once):
-WT_BANNER=$(jq -nc --arg d "$ROOT" --arg c "cd $WT && git commit -m x" --arg s "s-banner" \
+WT_BANNER=$(jq -nc --arg d "$WT" --arg c "git commit -m x" --arg s "s-banner" \
   '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s}' | bash "$HOOK" 2>&1 >/dev/null)
 WT_BANNER_RC=$?
 count=$((count + 1))
