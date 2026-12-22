@@ -337,7 +337,7 @@ assert_blocks "\$(...) path blocks fail-closed, does not evaluate the substituti
 unset E8_SAME_CMD_F
 # shellcheck disable=SC2016
 run_hook "$E8REPO" 'E8_SAME_CMD_F=e8-unset.txt; gh pr create --base develop --body-file "$E8_SAME_CMD_F"'
-assert_blocks "same-command VAR=val; gh pr create --body-file \"\$VAR\" blocks fail-closed naming the raw word" '"$E8_SAME_CMD_F"'
+assert_blocks "same-command VAR=val; gh pr create --body-file \"\$VAR\" reads the file it names (blocks on its dirty id)" "task-99999"
 unset E8_FVAR
 # shellcheck disable=SC2016
 run_hook "$E8REPO" 'gh pr create --base develop -F "$E8_FVAR/e8-f.txt"'
@@ -548,6 +548,81 @@ run_hook "$REPO" 'gh pr create --base develop --body-file "\\$E8_VAR"'
 assert_pass '--body-file "\\$E8_VAR": \\ de-escapes to \ then the variable expands to \<path>, which does not exist (passes)'
 unset E8_VAR
 unset E8_BODY_DIR
+
+# ---- Case 5c: a --body-file variable set in the same command (T487) ---------
+# A $NAME in a body-file word reads the command's own assignment first; only a
+# name the command never sets falls back to the hook environment. The files sit
+# at RELATIVE paths in the fixture repo (the hook's cwd), so a passing row
+# proves the command's value was read, not an environment value.
+T487REPO=$(make_repo t487repo)
+mkdir -p "$T487REPO/t487"
+echo "Closes TASK-99999" >"$T487REPO/t487/dirty.txt"
+echo "Adds a thing." >"$T487REPO/t487/clean.txt"
+unset T487_F
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/clean.txt; gh pr create --base develop --body-file "$T487_F"'
+assert_pass "same-command T487_F=<clean>; --body-file \"\$T487_F\" reads the file and passes"
+run_hook "$T487REPO" 'T487_F=t487/clean.txt && gh pr create --base develop --body-file "$T487_F"'
+assert_pass "same-command T487_F=<clean> && --body-file \"\$T487_F\" passes"
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/clean.txt; gh pr create --base develop --body-file "${T487_F}"'
+assert_pass "same-command T487_F=<clean>; --body-file \"\${T487_F}\" passes"
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/clean.txt; gh pr create --base develop --body-file $T487_F'
+assert_pass "same-command T487_F=<clean>; bare --body-file \$T487_F passes"
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/clean.txt; gh pr create --base develop -F "$T487_F"'
+assert_pass "same-command T487_F=<clean>; -F \"\$T487_F\" passes"
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/clean.txt; gh pr create --base develop --body-file="$T487_F"'
+assert_pass "same-command T487_F=<clean>; --body-file=\"\$T487_F\" passes"
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'D=t487; gh pr create --base develop --body-file "$D/clean.txt"'
+assert_pass "same-command D=<dir>; --body-file \"\$D/clean.txt\" passes"
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'D=t487; T487_F=$D/clean.txt; gh pr create --base develop --body-file "$T487_F"'
+assert_pass "same-command D=<dir>; T487_F=\$D/clean.txt; --body-file \"\$T487_F\" passes"
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/dirty.txt; gh pr create --base develop --body-file "$T487_F"'
+assert_blocks "same-command T487_F=<dirty>; --body-file \"\$T487_F\" blocks naming task-99999" "task-99999"
+# Environment versus command: the command's own value wins over the hook env.
+export T487_F=t487/dirty.txt
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/clean.txt; gh pr create --base develop --body-file "$T487_F"'
+assert_pass "env T487_F=<dirty>, command T487_F=<clean>: the command's value is read (passes)"
+unset T487_F
+export T487_F=t487/clean.txt
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/dirty.txt; gh pr create --base develop --body-file "$T487_F"'
+assert_blocks "env T487_F=<clean>, command T487_F=<dirty>: the command's value is read (blocks task-99999)" "task-99999"
+unset T487_F
+# Shapes that stay unresolvable: each blocks naming the raw word.
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=$(printf x); gh pr create --base develop --body-file "$T487_F"'
+assert_blocks "T487_F=\$(...) (substitution value) blocks naming the raw word" '"$T487_F"'
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/clean.txt gh pr create --base develop --body-file "$T487_F"'
+assert_blocks "prefix assignment T487_F=<clean> gh ... \"\$T487_F\" (not in the command state) blocks naming the raw word" '"$T487_F"'
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/clean.txt; if true; then T487_F=t487/dirty.txt; fi; gh pr create --base develop --body-file "$T487_F"'
+assert_blocks "T487_F set on two if-branches (states disagree) blocks naming the raw word" '"$T487_F"'
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'read T487_F; gh pr create --base develop --body-file "$T487_F"'
+assert_blocks "read T487_F (value unknown) blocks naming the raw word" '"$T487_F"'
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'for T487_F in t487/clean.txt; do gh pr edit 5 --body-file "$T487_F"; done'
+assert_blocks "for-loop variable blocks naming the raw word" '"$T487_F"'
+# shellcheck disable=SC2016
+run_hook "$T487REPO" "T487_F=t487/clean.txt; gh pr create --base develop --body-file '\$T487_F'"
+assert_blocks "single-quoted '\$T487_F' stays literal (unresolved, blocks naming the raw word)" "'\$T487_F'"
+# A must-exist rule: a path the command names but the hook cannot read blocks.
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/missing.txt; gh pr create --base develop --body-file "$T487_F"'
+assert_blocks "T487_F=<missing file> blocks naming the raw word" '"$T487_F"'
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/later.txt; cat >"$T487_F" <<EOF'$'\n''Adds a thing.'$'\n''EOF'$'\n''gh pr create --base develop --body-file "$T487_F"'
+assert_blocks "T487_F=<missing> written by a heredoc in the same command blocks naming the raw word" '"$T487_F"'
+unset T487REPO
 
 # ---- Case 6: resolving doc ref → pass ----------------------------------------
 run_hook "$REPO" 'gh pr create --body "Tracked in doc-11."'

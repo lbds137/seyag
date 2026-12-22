@@ -77,28 +77,32 @@
 #     sees the command text at all, only extract_pr_body's parsed output.
 #   - Bare, "double-quoted" and 'single-quoted' `--body-file` / `-F` paths
 #     without a `$` are read, and bare or double-quoted `$NAME` / `${NAME}`
-#     expand from the hook's own environment (the session's, not the live
-#     shell's): a variable set earlier in the same command
-#     (`F=x; gh pr create --body-file "$F"`) is not seen, and the session's
-#     value, if any, is used instead. When `resolve_body_word` cannot resolve
-#     the word (`BODY_PATH_UNRESOLVED=1`: a `$(...)` or backtick, an unset or
-#     empty `$NAME` / `${NAME}`, or a `$` kept literal by single quotes or
-#     backslash such as `--body-file '$F'` or `--body-file "\$F"`), the hook
-#     BLOCKS (fail-closed, exit 2) with the
+#     expand in this order: a name the command itself sets
+#     (`F=x; gh pr create --body-file "$F"`) takes the command's value, walked
+#     from the payload cwd, when every state the walk reaches holds the same
+#     non-empty literal (a leading `~/` expands); a name the command never sets
+#     expands from the hook's own environment (the session's, not the live
+#     shell's). When `resolve_body_word` cannot resolve the word
+#     (`BODY_PATH_UNRESOLVED=1`: a `$(...)` or backtick, an unset or empty
+#     `$NAME` / `${NAME}`, a name the command sets to different values or to no
+#     known value such as `read` or a `for` variable, or a
+#     `$` kept literal by single quotes or backslash such as `--body-file '$F'`
+#     or `--body-file "\$F"`), the hook BLOCKS (fail-closed, exit 2) with the
 #     `PR BODY REF GATE — --body-file path not resolvable` banner rather than
-#     passing the file unscanned. A resolved-but-missing literal path (a
-#     typo'd or nonexistent file after expansion) stays fail-open and is
-#     intentionally out of scope (rule 1's command-text scan and any inline
-#     `--body` in the same command still run; `python3`-missing shapes also
-#     stay fail-open as documented in the next bullet). A resolved path is not
-#     guaranteed to name the same file the live shell opens: a variable
-#     pre-set in the hook environment but reassigned earlier in the same
-#     command, or a relative path after an in-command cd, resolves to the
-#     stale view (both pinned by rows in this hook's probe: the
-#     same-command reassignment row and the E8_VAR escaped-$ rows). A word
-#     that starts
-#     bare stops at its first quote (`$D/"sub"/x.md` reads `$D/`), so a
-#     wrapper's closing quote is never taken into the path; that word degrades.
+#     passing the file unscanned. A path a command-set name supplies must
+#     already exist when the hook runs, so a file the same command writes
+#     (a heredoc) blocks too; one that exists and is rewritten by the same
+#     command is read as it stood before. `eval` and `source` are not followed.
+#     A resolved-but-missing literal path (a typo'd or
+#     nonexistent file after expansion) stays fail-open and is intentionally
+#     out of scope (rule 1's command-text scan and any inline `--body` in the
+#     same command still run; `python3`-missing shapes also stay fail-open as
+#     documented in the next bullet). A resolved path is not guaranteed to
+#     name the same file the live shell opens: a relative path after an
+#     in-command cd resolves against the payload cwd, so it reads the stale
+#     view. A word that starts bare stops at its first quote
+#     (`$D/"sub"/x.md` reads `$D/`), so a wrapper's closing quote is never
+#     taken into the path; that word degrades.
 #   - When `python3` is missing or fails, the hook itself still runs — only its
 #     `python3` spawns degrade. `find_body_file_flag` falls back to a
 #     `grep -obP` byte-offset scan across `--body-file` and `-F`, but ONLY
@@ -902,14 +906,14 @@ else
       echo "PR BODY REF GATE — --body-file path not resolvable"
       echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
       echo "This PR command passes a --body-file / -F path that cannot be"
-      echo "resolved from the hook environment:"
+      echo "resolved before the command runs:"
       printf '  %s\n' "$BODY_UNRESOLVED_WORD"
       echo
-      echo "Unset or empty variables, command substitutions, and literal \$ tokens"
-      echo "are path expressions this hook does not resolve, so the file"
-      echo "cannot be scanned."
+      echo "This hook reads a literal path, a variable from its environment, or a"
+      echo "variable this command sets to a literal path. It does not run command"
+      echo "substitutions, and a variable path must name a file that already exists."
       echo
-      echo "Fix: use a literal path, or pass the body with --body."
+      echo "Fix: write the body file in an earlier call, then pass its literal path."
       echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     } >&2
     exit 2
