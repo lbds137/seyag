@@ -25,5 +25,5 @@ Reply to Deck with "w1220-18 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-A push whose tree differs from the shell's own directory is named by the command (`cd`, `git -C`) and is skipped. A bare push from a drifted shell still blocks. In three weeks of local logs 17 of 29 trips were of the skipped kind; the other 12 look bare to the hook, because the harness drops a leading `cd` to the current directory, and still ask for a re-run.
+A push whose tree differs from the shell's own directory is named by the command (`cd`, `git -C`) and is skipped. A bare push from a drifted shell still blocks, and so does a command that commits in one tree and pushes another. In the local logs since 2026-11-23, 36 of 67 trips were of the skipped kind and none of them also committed; the other 31 pushed from the shell's own directory and still ask for a re-run.
 <!-- SECTION:FINAL_SUMMARY:END -->

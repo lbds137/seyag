@@ -11,7 +11,8 @@ occurrence. An occurrence resolves to one event:
 Worlds that agree on the directory collapse to one event. Worlds that disagree
 make the occurrence ambiguous: a commit becomes an unknown-tree commit, and a
 push is dropped. A push whose toplevel differs from the payload cwd's is named
-by the command itself and is never a hit.
+by the command itself and is not a hit, unless an earlier commit of the same
+command ran in another tree.
 
 The events are judged against the session's stored state: line 1 is the last
 commit's toplevel; each following line is one acknowledged pair
@@ -291,11 +292,14 @@ def judge(groups, state_path, payload_cwd):
     stored_commit, stored_acks = stored
     acked = set(stored_acks)
     sim = stored_commit
+    committed_here = False  # `sim` was set by a commit in this command
+    home = top_info(payload_cwd)
     hits = []
     for kind, d, label in resolve(groups):
         if kind == "commit":
             info = top_info(d) if d else None
             sim = info[0] if info else ""
+            committed_here = True
             continue
         info = top_info(d)
         if info is None:
@@ -305,8 +309,8 @@ def judge(groups, state_path, payload_cwd):
             continue
         # A push outside the payload cwd's tree is named by the command itself:
         # the shell did not drift there. Not a hit, and nothing is acknowledged.
-        home = top_info(payload_cwd)
-        if home is None or home[0] != top:
+        # A command that also made the commit, in another tree, is still judged.
+        if not committed_here and (home is None or home[0] != top):
             continue
         cinfo = top_info(sim)
         if cinfo is None or cinfo[1] != common:

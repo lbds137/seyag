@@ -123,12 +123,9 @@ hook 2 "5b git push origin HEAD in B blocks" "$WT_B" "git push origin HEAD" c6
 hook 0 "6a commit A" "$WT_A" "git commit -m x" c7
 hook 0 "6b git push --dry-run in B passes" "$WT_B" "git push --dry-run" c7
 
-# 7. one command from the main checkout, cd-ing through A and then B: the command
-# names the tree it pushes, so it passes; the commit in A is still recorded.
-hook 0 "7 cd A && commit && cd B && push passes" "$REPO" \
+# 7. one command from the main checkout, cd-ing through A and then B.
+hook 2 "7 cd A && commit && cd B && push blocks" "$REPO" \
   "cd ../wt-a && git commit -m x && cd ../wt-b && git push" c8
-hook 2 "7b bare push in B blocks" "$WT_B" "git push" c8
-expect_paths "7b names A as last-commit tree" "$WT_A" "$WT_B"
 
 # 8. git -C A commit from cwd B records A; a later push in B blocks.
 hook 0 "8a git -C A commit in cwd B" "$WT_B" "git -C $WT_A commit -m x" c9
@@ -217,6 +214,8 @@ named "n2 git -C B push from cwd A" "$WT_A" "git -C $WT_B push" n2
 named "n3 a variable-held cd to B from cwd A" "$WT_A" "W=$WT_B; cd \"\$W\" && git push" n3
 named "n4 relative cd to B && gh pr create from cwd A" "$WT_A" "cd ../wt-b && gh pr create --fill" n4
 named "n5 cd B && git push from outside any repo" "$NOREPO" "cd $WT_B && git push" n5
+hook 0 "n6 commit A" "$WT_A" "git commit -m x" n6
+hook 0 "n6 commit and push in one named tree passes" "$WT_A" "cd $WT_B && git commit -m x && git push" n6
 
 # d. A push whose tree IS the payload cwd's is judged, whatever moves it makes.
 hook 0 "d1 commit A" "$WT_A" "git commit -m x" d1

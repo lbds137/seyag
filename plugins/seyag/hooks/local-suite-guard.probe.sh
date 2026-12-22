@@ -220,6 +220,14 @@ run 2 'bash -norc tests/run'              # one-dash long options, not clusters 
 run 2 'bash -login tests/run'
 run 2 'long-job run j -- bash -noprofile tests/run'
 run 2 'long-job run j -- bash -n +n tests/run'  # +n turns noexec off again
+run 2 'bash -n +n tests/run'
+run 2 'bash -n +o noexec tests/run'
+run 2 'bash +e tests/run'                 # + words are option words too
+run 2 'bash +o errexit tests/run'         # ...and +o takes a value
+run 2 'bash +eo pipefail tests/run'
+run 0 'bash +n -n tests/run'              # the last setting wins
+run 0 'bash +o noexec -o noexec tests/run'
+run 0 'bash -n +e tests/run'
 # Allowed: elsewhere, informational, or not a suite run at all.
 run 2 'command tests/run'                 # command runs its argument unless -v/-V
 run 2 'command -p tests/run'

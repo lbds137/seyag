@@ -19,14 +19,14 @@ over = [
 ]
 
 # The transcript-tail byte count has no single home yet (spelled 4000000 or 4_000_000 in
-# twelve places), so it is a count, not a home: a thirteenth fails, and consolidating lowers the
+# eleven places), so it is a count, not a home: a twelfth fails, and consolidating lowers the
 # max. A copy spelled any other way (4 * 10**6) is invisible to this row; that is the limit of
 # a pattern check.
 [[count]]
 job = "log-tail-size"
 pattern = "4_?000_?000"
 scope = ["plugins/seyag/**", "!**/*.probe.sh"]
-max = 12
+max = 11
 decided = "seeded 2026-12-20 from homes-check --report; probe files are out of scope"
 
 # Same for the session-log directory spelling.
