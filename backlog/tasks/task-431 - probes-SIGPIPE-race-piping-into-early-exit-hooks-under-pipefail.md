@@ -30,3 +30,9 @@ The class: piping a payload into any hook that can exit before it reads stdin, u
 - [ ] #1 Every early-exit site in the class feeds its payload without a pipe the hook can close first (a here-string or a file redirect), or takes the hook's own status from `PIPESTATUS`
 - [ ] #2 A check (lint or probe helper) stops new pipe-into-hook rows that test an early-exit path under pipefail, or the sweep records why it isn't needed
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+`plugins/seyag/hooks/classifier-ledger.probe.sh` is done under TASK-315 (here-strings). The race is reproduced: a payload larger than the pipe buffer gives RC 141 every time, which also makes a cheap test for each remaining site.
+<!-- SECTION:NOTES:END -->

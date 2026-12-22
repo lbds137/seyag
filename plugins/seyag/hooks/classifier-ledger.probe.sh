@@ -22,9 +22,10 @@ ok() {
   pass=$((pass + 1))
 }
 
-# A FAIL also prints the most recent run()'s RC and the first 200 chars of its
+# A FAIL also prints the most recently captured RC and the first 200 chars of its
 # captured output, so the combined "[ rc ] && [ -z "$OUT" ]" FAIL lines name
-# which half tripped (TASK-315; same shape as TASK-312's scope-drift bad()).
+# which half tripped. Payloads go in by here-string: the hook can exit before it reads stdin, and a
+# pipe would then give printf a SIGPIPE, which pipefail reports as RC 141.
 bad() {
   echo "FAIL: $1" >&2
   {
@@ -56,7 +57,7 @@ PAYLOAD=$(jq -nc \
     duration_ms: 42
   }')
 
-OUT=$( (umask 022; printf '%s' "$PAYLOAD" | env -i PATH="$PATH" HOME="$HOME" SYG_CLASSIFIER_LEDGER="$LEDGER" bash "$HOOK") 2>&1 )
+OUT=$( (umask 022; env -i PATH="$PATH" HOME="$HOME" SYG_CLASSIFIER_LEDGER="$LEDGER" bash "$HOOK" <<< "$PAYLOAD") 2>&1 )
 RC=$?
 
 [ "$RC" -eq 0 ] && ok "write exit 0" || bad "write exit 0"
@@ -83,7 +84,7 @@ TS_VAL=$(printf '%s' "$LINE" | jq -r '.ts')
 
 # --- 2. Non-Bash tool without .tool_input.command ---
 PAYLOAD_READ='{"session_id":"sess-alpha-02","tool_name":"Read","tool_input":{"file_path":"/tmp/missing"},"error":"File not found","is_interrupt":true}'
-OUT=$(printf '%s' "$PAYLOAD_READ" | env -i PATH="$PATH" HOME="$HOME" SYG_CLASSIFIER_LEDGER="$LEDGER" bash "$HOOK" 2>&1)
+OUT=$(env -i PATH="$PATH" HOME="$HOME" SYG_CLASSIFIER_LEDGER="$LEDGER" bash "$HOOK" 2>&1 <<< "$PAYLOAD_READ")
 RC=$?
 LINE2=$(tail -n 1 "$LEDGER")
 HAS_CMD=$(printf '%s' "$LINE2" | jq -r 'has("command")')
@@ -95,27 +96,27 @@ INTR2=$(printf '%s' "$LINE2" | jq -r '.is_interrupt')
 
 # --- 3. Env unset is inert ---
 UNSET_LEDGER="$TMP/should-not-exist.jsonl"
-OUT=$(printf '%s' "$PAYLOAD" | env -i PATH="$PATH" HOME="$HOME" bash "$HOOK" 2>&1)
+OUT=$(env -i PATH="$PATH" HOME="$HOME" bash "$HOOK" 2>&1 <<< "$PAYLOAD")
 RC=$?
 [ "$RC" -eq 0 ] && [ -z "$OUT" ] && ok "env unset exit 0 + silent" || bad "env unset exit 0 + silent"
 [ ! -e "$UNSET_LEDGER" ] && ok "env unset creates no file" || bad "env unset creates no file"
 
 # --- 4. Malformed JSON fails open ---
 BEFORE_LINES=$(wc -l < "$LEDGER")
-OUT=$(printf 'not valid json {' | env -i PATH="$PATH" HOME="$HOME" SYG_CLASSIFIER_LEDGER="$LEDGER" bash "$HOOK" 2>&1)
+OUT=$(env -i PATH="$PATH" HOME="$HOME" SYG_CLASSIFIER_LEDGER="$LEDGER" bash "$HOOK" 2>&1 <<< 'not valid json {')
 RC=$?
 AFTER_LINES=$(wc -l < "$LEDGER")
 [ "$RC" -eq 0 ] && [ -z "$OUT" ] && ok "malformed JSON exit 0 + silent" || bad "malformed JSON exit 0 + silent"
 [ "$BEFORE_LINES" -eq "$AFTER_LINES" ] && ok "malformed JSON appends nothing" || bad "malformed JSON appends nothing"
 
 # --- 5. Unwritable path fails open ---
-OUT=$(printf '%s' "$PAYLOAD" | env -i PATH="$PATH" HOME="$HOME" SYG_CLASSIFIER_LEDGER="/dev/null/impossible/ledger.jsonl" bash "$HOOK" 2>&1)
+OUT=$(env -i PATH="$PATH" HOME="$HOME" SYG_CLASSIFIER_LEDGER="/dev/null/impossible/ledger.jsonl" bash "$HOOK" 2>&1 <<< "$PAYLOAD")
 RC=$?
 [ "$RC" -eq 0 ] && [ -z "$OUT" ] && ok "unwritable path exit 0 + silent" || bad "unwritable path exit 0 + silent"
 
 # --- 6. Dispatch via run.sh --event PostToolUseFailure ---
 WRAP_LEDGER="$TMP/wrapped/ledger.jsonl"
-OUT=$(printf '%s' "$PAYLOAD" | env -i PATH="$PATH" HOME="$HOME" CLAUDE_PROJECT_DIR="$TMP/proj" SYG_CLASSIFIER_LEDGER="$WRAP_LEDGER" bash "$RUNNER" --event PostToolUseFailure 2>&1)
+OUT=$(env -i PATH="$PATH" HOME="$HOME" CLAUDE_PROJECT_DIR="$TMP/proj" SYG_CLASSIFIER_LEDGER="$WRAP_LEDGER" bash "$RUNNER" --event PostToolUseFailure 2>&1 <<< "$PAYLOAD")
 RC=$?
 [ "$RC" -eq 0 ] && [ -z "$OUT" ] && ok "run.sh PostToolUseFailure exit 0 + silent" || bad "run.sh PostToolUseFailure exit 0 + silent"
 [ -f "$WRAP_LEDGER" ] && [ "$(wc -l < "$WRAP_LEDGER")" -eq 1 ] && ok "run.sh PostToolUseFailure wrote 1 line" || bad "run.sh PostToolUseFailure wrote 1 line"
@@ -123,7 +124,7 @@ RC=$?
 # --- 7. Pre-existing loose-permission ledger tightened to 600 on write ---
 LOOSE_LEDGER="$TMP/loose-ledger.jsonl"
 (umask 022; touch "$LOOSE_LEDGER")
-OUT=$( (umask 022; printf '%s' "$PAYLOAD" | env -i PATH="$PATH" HOME="$HOME" SYG_CLASSIFIER_LEDGER="$LOOSE_LEDGER" bash "$HOOK") 2>&1 )
+OUT=$( (umask 022; env -i PATH="$PATH" HOME="$HOME" SYG_CLASSIFIER_LEDGER="$LOOSE_LEDGER" bash "$HOOK" <<< "$PAYLOAD") 2>&1 )
 RC=$?
 [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(stat -c %a "$LOOSE_LEDGER")" = "600" ] && ok "pre-existing loose ledger tightened to 600" || bad "pre-existing loose ledger tightened to 600"
 
