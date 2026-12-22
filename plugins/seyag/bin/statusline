@@ -241,10 +241,20 @@ if is_hex6 "${SYG_STATUSLINE_LABEL_COLOR:-}"; then
     label_c="\033[38;2;$((16#${_lc:0:2}));$((16#${_lc:2:2}));$((16#${_lc:4:2}))m"
 fi
 
+# The red threshold: pct_color's red and the critical mark both start here.
+crit_pct=80
+
+# crit_mark PCT — prints "!" at or past the red threshold unless the opt-out
+# (SYG_STATUSLINE_CRITICAL_MARK=0) is set; the one place that decision lives.
+crit_mark() {
+    [ "${SYG_STATUSLINE_CRITICAL_MARK:-}" != 0 ] && [ "$1" -ge "$crit_pct" ] 2>/dev/null && printf '!'
+    return 0
+}
+
 # Percentage → traffic-light color (shared by context + rate limits)
 pct_color() {
     local p=$1
-    if [ "$p" -ge 80 ] 2>/dev/null; then
+    if [ "$p" -ge "$crit_pct" ] 2>/dev/null; then
         echo "$red"
     elif [ "$p" -ge 50 ] 2>/dev/null; then
         echo "$yellow"
@@ -312,10 +322,8 @@ render_windows() {
     # Critical mark (opt-out, SYG_STATUSLINE_CRITICAL_MARK=0): a window at or past
     # the red threshold gets a bang after the % and the figure turns bold, so the
     # signal does not rest on colour alone.
-    if [ "${SYG_STATUSLINE_CRITICAL_MARK:-}" != 0 ]; then
-        [ "$p5" -ge 80 ] 2>/dev/null && m5="!"
-        [ "$pw" -ge 80 ] 2>/dev/null && mw="!"
-    fi
+    m5=$(crit_mark "$p5")
+    mw=$(crit_mark "$pw")
     if [ -n "$p5" ]; then
         seg="$l5 $(pct_color "$p5")${m5:+$bold}${p5}%${m5}${reset}"
         [ -n "$r5" ] && [ "$r5" -gt 0 ] 2>/dev/null && \
@@ -710,13 +718,14 @@ elif [ "$vendor_lane" = anthropic-api ]; then
             output="$output ${red}\$0.00${cr_esttag}${reset}"
         fi
         # Age word (SYG_STATUSLINE_CREDIT_STALE_MIN minutes, default 30, 0 = off,
-        # non-numeric = 30). The data's age is read at render time, never from the
+        # non-numeric or over 9 digits = 30; a stamp over 6 days old prints MM-DD).
+        # The data's age is read at render time, never from the
         # balance cache: a ledger-derived estimate (keyless, or no provider sum)
         # is as old as the ledger file's mtime; a keyed render serving a stale
         # provider sum is as old as its provider_fetched_at (ISO UTC). A fresh
         # provider sum carries no word. An unparsable or future stamp: no word.
         cr_thr=${SYG_STATUSLINE_CREDIT_STALE_MIN:-30}
-        [[ "$cr_thr" =~ ^[0-9]+$ ]] || cr_thr=30
+        [[ "$cr_thr" =~ ^[0-9]{1,9}$ ]] || cr_thr=30
         cr_thr=$((10#$cr_thr))
         if [ "$cr_thr" -gt 0 ]; then
             cr_ts=""
@@ -732,6 +741,8 @@ elif [ "$vendor_lane" = anthropic-api ]; then
                     printf -v cr_day '%(%F)T' "$cr_ts"
                     if [ "$cr_day" = "$cr_today" ]; then
                         printf -v cr_hm '%(%H:%M)T' "$cr_ts"
+                    elif [ $(( cr_now - cr_ts )) -gt 518400 ]; then
+                        printf -v cr_hm '%(%m-%d %H:%M)T' "$cr_ts"
                     else
                         printf -v cr_hm '%(%a %H:%M)T' "$cr_ts"
                     fi
@@ -794,7 +805,7 @@ else
     # weekly_all percent leaves the input's figure alone. The reset follows the
     # entry's resets_at; a parse failure keeps the input's reset.
     wk_max_age=${SYG_STATUSLINE_WEEK_CACHE_MAX_AGE:-300}
-    [[ "$wk_max_age" =~ ^[0-9]+$ ]] || wk_max_age=300
+    [[ "$wk_max_age" =~ ^[0-9]{1,9}$ ]] || wk_max_age=300
     if [ "${SYG_STATUSLINE_WEEK_SOURCE:-auto}" != stdin ] && [ -n "$wk_cache_pct" ] \
         && [ "$cache_age" -ge 0 ] && [ "$cache_age" -le "$wk_max_age" ]; then
         # The week's percent only rises within a week, so the cache replaces the
@@ -821,7 +832,8 @@ else
     rl_segment=$(render_windows "$rl_5h" "$rl_5h_reset" "$rl_7d" "$rl_7d_reset")
     if [ -n "$rl_fable" ]; then
         c=$(pct_color "$rl_fable")
-        rl_segment="$rl_segment ${gray}fable: ${reset}${c}${rl_fable}%${reset}"
+        mf=$(crit_mark "$rl_fable")
+        rl_segment="$rl_segment ${gray}fable: ${reset}${c}${mf:+$bold}${rl_fable}%${mf}${reset}"
     fi
     # Extra usage (the plan's paid overflow) beside the fable cap, from the same
     # cached oauth/usage body. The jq predicates copy claude-usage's
@@ -1002,7 +1014,7 @@ cc_shown=0
 # a number under N the calm CC and SYG blocks are omitted; an update nudge (the
 # yellow ⬆ form) always stays. COLUMNS unset or non-numeric never drops.
 drop_ver=0
-if [[ "${SYG_STATUSLINE_VERSION_MIN_COLUMNS:-}" =~ ^[1-9][0-9]*$ ]] && [[ "${COLUMNS:-}" =~ ^[0-9]+$ ]] \
+if [[ "${SYG_STATUSLINE_VERSION_MIN_COLUMNS:-}" =~ ^[1-9][0-9]{0,8}$ ]] && [[ "${COLUMNS:-}" =~ ^[0-9]+$ ]] \
     && [ "$COLUMNS" -lt "$SYG_STATUSLINE_VERSION_MIN_COLUMNS" ]; then
     drop_ver=1
 fi
