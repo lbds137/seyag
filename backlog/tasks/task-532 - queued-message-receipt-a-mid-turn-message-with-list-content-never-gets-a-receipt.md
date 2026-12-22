@@ -3,7 +3,7 @@ id: TASK-532
 title: >-
   queued-message-receipt: a mid-turn message with list content never gets a
   receipt
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-22T03:48:26Z'
 labels:
@@ -28,3 +28,9 @@ Counted over three days of local logs: 97 list messages with text against 153 st
 - [ ] #2 a string message with both an enqueue row and an attachment is still listed once
 - [ ] #3 a peer or task-notification attachment is not listed as the owner's
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Obsolete: the premise was wrong, and no code changed. The enqueue row of a list message has no content, but its delivery row (`operation: "remove"`, reason `absorbed_mid_turn`) carries the full text, and the hook reports from that row. Checked over three days of local logs: all 105 list messages with text had a `remove` row holding exactly that text. The hook, run on that row shape, lists the message once. The acceptance criteria are left unticked because nothing was built for them.
+<!-- SECTION:FINAL_SUMMARY:END -->
