@@ -34,9 +34,11 @@ mcp__council__debug({
 
 ## Code Review Procedure
 
+`code` takes the diff text itself, pasted into the call. The server cannot open a path or run a command, so a placeholder ("see the diff above", a file name) gets a review of nothing. Before trusting the reply, check that it names symbols from your change.
+
 ```typescript
 mcp__council__code_review({
-  code: changes,
+  code: '<the full diff text>',
   focus: 'behavior preservation, edge cases',
   language: 'typescript',
   // Omit `model` for the server default, or take an ID verbatim from `list_models` in this session — never from memory.
@@ -47,7 +49,7 @@ mcp__council__code_review({
 
 ```typescript
 mcp__council__refactor({
-  code: myCode,
+  code: '<the full source text>',
   goal: 'reduce_complexity', // extract_method, simplify_logic, improve_naming, etc.
   language: 'typescript',
 });
@@ -134,7 +136,7 @@ Omit `model` to use the server default; when overriding it, call `list_models` i
 
 ```typescript
 mcp__council__code_review({
-  code: myCode,
+  code: '<the full diff text>',
   model: '~deepseek/deepseek-pro-latest', // omit for server default, or take verbatim from list_models first
 });
 ```

@@ -701,4 +701,14 @@ def check(payload_text):
         "Either path: never wait on a hand-written `sleep`/`gh` poll loop — that\n"
         "is exactly what arming the watcher replaces."
     )
+    # The skill names pr-open and pr-closeout, yet most PRs are still opened with
+    # a direct `gh pr create`; a hand-made create is pointed at both tools here.
+    if is_create:
+        text += (
+            "\n"
+            "\n"
+            "This PR was opened by hand. In your own repo, `pr-open` runs the PR body checks first,\n"
+            "creates the PR and prints the watch command. After the merge, `pr-closeout " + pr_num + "` lists\n"
+            "what is left to close (dry run; --apply does it)."
+        )
     return (0, _emit(text), "")

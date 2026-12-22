@@ -234,6 +234,13 @@ CTX9B=$(jq -r '.hookSpecificOutput.additionalContext' <<<"$OUT9B" 2>/dev/null ||
 [[ "$CTX9B" == *"git rev-parse 'refs/heads/feat-x'"* ]] \
   && pass "gh pr create with payload .cwd: banner prints refs/heads/feat-x" \
   || { fail "gh pr create with payload .cwd: banner prints refs/heads/feat-x"; printf '%s\n' "$OUT9B" | sed 's/^/      /'; }
+# A hand-opened PR is told about the PR tools; a plain push is not nagged with them.
+[[ "$CTX9B" == *'`pr-open`'* && "$CTX9B" == *'`pr-closeout 124`'* ]] \
+  && pass "gh pr create: reminder names pr-open and pr-closeout" \
+  || fail "gh pr create: reminder names pr-open and pr-closeout"
+[[ "$CTX8" == *"PR WATCH REMINDER"* && "$CTX8" != *"pr-open"* ]] \
+  && pass "git push: reminder does not name pr-open" \
+  || fail "git push: reminder does not name pr-open"
 
 # --- 9c. detached-HEAD fixture prints HEAD rev ------------------------------
 DETACHED_REPO="$WORK/detached-repo"
