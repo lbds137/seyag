@@ -3121,6 +3121,20 @@ if [ "$(cat "$B/rc")" = 0 ] && [ "$(jf "$(row "$FT" book:mal 2026-10-12)" 'd["co
    && [ "$(jf "$(row "$FT" book:third 2026-10-12)" 'd["first_ts"], d["cost_usd"]')" = "(5, 0.5)" ]; then
   ok "46x: another entry with a null or numeric first_ts does not stop a booking and keeps its values"
 else bad "46x: rc=$(cat "$B/rc") err=$(cat "$B/err") ledger=$(cat "$FT")"; fi
+
+# 46y. A line for the session's day whose cost_usd or last_ts is null or wrong-typed is not a ledger entry: the booking starts a new one and keeps the line as it was.
+UL="$B/unusable.jsonl" ul_n=0 ul_fail=""
+for f in '"last_ts":"2026-10-12T09:00:00Z","cost_usd":"1.5"' '"last_ts":"2026-10-12T09:00:00Z","cost_usd":true' \
+         '"last_ts":"2026-10-12T09:00:00Z","cost_usd":null' '"last_ts":5,"cost_usd":1.5'; do
+  ul_n=$((ul_n + 1)); ul_line='{"session_id":"book:mal","day":"2026-10-12",'"$f}"
+  printf '%s\n' "$ul_line" > "$UL"
+  bk "$UL" book:mal "$(U m-a r-ul 2026-10-12T10:00:00Z '{"input_tokens":1000000}')" > /dev/null
+  { [ "$(cat "$B/rc")" = 0 ] && [ "$(wc -l < "$UL")" = 2 ] && [ "$(tail -n 1 "$UL")" = "$ul_line" ] \
+    && [ "$(jf "$(head -n 1 "$UL")" 'd["requests"], d["cost_usd"]')" = "(1, 1.0)" ]; } || ul_fail="$ul_fail [$f]"
+done
+if [ "$ul_n" = 4 ] && [ -z "$ul_fail" ]; then
+  ok "46y: a line with an unusable cost_usd or last_ts is kept verbatim and a new entry takes the booking"
+else bad "46y: $ul_n shapes, failing:$ul_fail (last err: $(cat "$B/err"))"; fi
 }
 phase_105
 phase_106() {

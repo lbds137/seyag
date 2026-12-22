@@ -1590,6 +1590,9 @@ CLAUDE_PROJECTS_DIR="$STM" "$SL" stats --since 2026-10-01 --until 2026-10-01 > /
 [ "$stm_rc" = 0 ] && [ "$(jq 'g["anthropic:claude-opus-5-5"]["replies"], g["anthropic:claude-opus-5-5"]["tool_calls"], g["anthropic:claude-opus-5-5"]["input_tokens"], g["anthropic:claude-opus-5-5"]["output_tokens"]')" = "(1, 1, 10, 20)" ] && [ "$stm_text" = 0 ] \
   && ok "stats: lines with wrong-typed ids, model, content or usage do not stop the report" \
   || bad "5g malformed stats: rc=$stm_rc text=$stm_text json=$stm_json err=$(cat "$T/err")"
+[ "$(jq '[g["zai:glm-5.3-flash"][k] for k in ("replies","tool_calls","input_tokens","output_tokens","cache_read_input_tokens","cache_creation_input_tokens")]')" = "[6, 2, 4, 0, 0, 0]" ] \
+  && ok "stats: a bool, negative, string or infinite token count reads as 0, and calls with a wrong-typed id or name are counted" \
+  || bad "5g malformed counts: $stm_json"
 
 # 6. no full ids anywhere
 grep -q -e "$A_ID" -e "$B_ID" -e "$C_ID" -e "$D_ID" -e "$UNKNOWN" -e "$BRIDGE" -e "$CLOUD" -e "$ARCH_CLOUD" -e "$SKEW" "$ALL" \
