@@ -3,7 +3,7 @@ id: TASK-351
 title: >-
   render cap: don't count the fixed preamble against role content; echo preamble
   deltas
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-04T13:12:00Z'
 labels: []
@@ -23,3 +23,11 @@ Fix direction (either or both):
 
 Tests beside the existing role-size probes: cap-count rows with an override preamble present; a near-cap role staying under when the preamble grows but the file does not; the delta echo on a preamble change.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped: `--size` prints the split of its number (fixed text before the file, due lines, the file) on stderr, and the over-cap warning and the hard-cap refusal name the size of the fixed text. The stdout line is unchanged because outside readers match it whole.
+
+Ruled out: a separate cap for the preamble. The 10,000 is the limit Claude Code puts on the whole hook output, so the preamble has to count. Ruled out: echoing only what changed in the preamble. It needs a state file per role, and a session that starts fresh has never seen the earlier text.
+<!-- SECTION:FINAL_SUMMARY:END -->

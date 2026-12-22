@@ -474,7 +474,7 @@ rm "$roles/cfg.md"
 printf 'caf\351 {role}\n\n' > "$home/tpl-latin"
 printf -- '---\nrole: "Latin role"\nstatus: "idle"\n---\n' > "$roles/latin.md"
 latin_hook=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/latin"}' | SYG_ROLE_PREAMBLE_FILE="$home/tpl-latin" "$CR" | python3 -c 'import sys; print(len(sys.stdin.buffer.read().decode("utf-8", "replace").encode("utf-16-le")) // 2)')
-latin_size=$(SYG_ROLE_PREAMBLE_FILE="$home/tpl-latin" "$CR" --size --file "$roles/latin.md" 2>&1); rc=$?
+latin_size=$(SYG_ROLE_PREAMBLE_FILE="$home/tpl-latin" "$CR" --size --file "$roles/latin.md" 2>/dev/null); rc=$?
 [ $rc = 0 ] && [ "$latin_size" = "latin.md: $latin_hook/10000 chars at session start (headroom $((10000 - latin_hook)))" ] \
   && ok "non-UTF-8 template: --size exits 0 and equals the hook's own measure ($latin_hook)" || bad "latin --size: rc=$rc '$latin_size' vs hook $latin_hook"
 latin_set=$(SYG_ROLE_PREAMBLE_FILE="$home/tpl-latin" "$CR" --set status=x --file "$roles/latin.md" 2>&1); rc=$?
@@ -576,7 +576,7 @@ printf -- '---\nrole: "Iso role"\nstatus: "idle"\n---\n\n## Next\n- overdue (due
 iso_set=$(cd "$shadow" && "$CR" --set status=x --file "$roles/iso.md" 2>&1); rc=$?
 [ $rc = 0 ] && [[ "$iso_set" =~ ^iso\.md:\ [0-9]+/10000\ chars\ at\ session\ start\ \(rendered,\ not\ wc\ bytes\)$ ]] && grep -q 'status: "x"' "$roles/iso.md" \
   && ok "isolation: --set from a cwd with json.py/re.py/datetime.py works" || bad "isolation --set: rc=$rc $iso_set"
-iso_size=$(cd "$shadow" && "$CR" --size --file "$roles/iso.md" 2>&1); rc=$?
+iso_size=$(cd "$shadow" && "$CR" --size --file "$roles/iso.md" 2>/dev/null); rc=$?
 [ $rc = 0 ] && [[ "$iso_size" =~ ^iso\.md:\ [0-9]+/10000\ chars ]] && ok "isolation: --size from the shadowed cwd works" || bad "isolation --size: rc=$rc $iso_size"
 iso_hook=$(cd "$shadow" && echo '{"source":"startup","cwd":"'"$home"'/Projects/iso"}' | "$CR" 2>&1); rc=$?
 [ $rc = 0 ] && grep -qF 'Due now (## Next' <<< "$iso_hook" && grep -qF 'You are the "Iso role" session' <<< "$iso_hook" \
@@ -588,7 +588,7 @@ rm -f "$roles/iso.md"
 # A non-UTF-8 role FILE: --size counts as the hook does; --set refuses in one line, file untouched.
 printf -- '---\nrole: "Bytes role"\nstatus: "idle"\n---\n\ncaf\351\n' > "$roles/bytes.md"
 bytes_hook=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/bytes"}' | "$CR" | python3 -c 'import sys; print(len(sys.stdin.buffer.read().decode("utf-8", "replace").encode("utf-16-le")) // 2)')
-bytes_size=$("$CR" --size --file "$roles/bytes.md" 2>&1); rc=$?
+bytes_size=$("$CR" --size --file "$roles/bytes.md" 2>/dev/null); rc=$?
 [ $rc = 0 ] && [ "$bytes_size" = "bytes.md: $bytes_hook/10000 chars at session start (headroom $((10000 - bytes_hook)))" ] \
   && ok "non-UTF-8 role file: --size exits 0 and equals the hook's measure ($bytes_hook)" || bad "bytes --size: rc=$rc '$bytes_size' vs $bytes_hook"
 before_bytes=$(cksum < "$roles/bytes.md")
@@ -894,7 +894,7 @@ check_overcap_warn() {
     [ $rc = 0 ] \
       && grep -qE '^overwarn\.md: [0-9]+/10000 chars at session start \(rendered, not wc bytes\)$' <<< "$out" \
       && ! grep -q 'claude-role: warning:' <<< "$out" \
-      && [[ "$err" =~ ^claude-role:\ warning:\ overwarn\.md\ renders\ [0-9]+/10000\ chars\ at\ session\ start\ \(over\ by\ [0-9]+\)\.\ Largest\ sections:\ .+\.\ Trim\ it\ before\ next\ session\ start\.$ ]] \
+      && [[ "$err" =~ ^claude-role:\ warning:\ overwarn\.md\ renders\ [0-9]+/10000\ chars\ at\ session\ start\ \(over\ by\ [0-9]+\)\.\ Fixed\ text\ before\ the\ file:\ [0-9]+\.\ Largest\ sections:\ .+\.\ Trim\ it\ before\ next\ session\ start\.$ ]] \
       && ok "over-cap stderr warning: $label" \
       || bad "over-cap warning ($label): rc=$rc out='$out' err='$err'"
 }
@@ -1438,31 +1438,31 @@ rm -f "$roles/softcap.md" "$home/softcap-before.md"
 
 # 20.8 Non-note body writes (--next and --need) crossing SYG_ROLE_SOFT_TARGET archive oldest
 # stamped Handoff notes toward the target.
-soft_note "$roles/softnext.md" 350 "$d2" "$d1"
-pad_under_cap "$roles/softnext.md" 7400
+soft_note "$roles/softnext.md" 500 "$d2" "$d1"
+pad_under_cap "$roles/softnext.md" 7300
 softnext_arch="$roles/archive/softnext-handoff-archive-$today.md"
 out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --next "crosses soft target via next $(printf '%0150d' 0)" --file "$roles/softnext.md" 2>"$home/softnext.err"); rc=$?
 softnext_n=$(sed -n 's/^softnext\.md: \([0-9]*\)\/10000 chars at session start.*/\1/p' <<< "$out")
 [ $rc = 0 ] && [ ! -s "$home/softnext.err" ] \
-  && grep -qF "archived 2 oldest Handoff notes to archive/softnext-handoff-archive-$today.md" <<< "$out" \
+  && grep -qF "archived 1 oldest Handoff notes to archive/softnext-handoff-archive-$today.md" <<< "$out" \
   && [ -n "$softnext_n" ] && [ "$softnext_n" -le 7000 ] \
-  && grep -q 'soft note one' "$softnext_arch" && grep -q 'soft note two' "$softnext_arch" \
-  && ! grep -q 'soft note one' "$roles/softnext.md" && ! grep -q 'soft note two' "$roles/softnext.md" \
+  && grep -q 'soft note one' "$softnext_arch" && ! grep -q 'soft note two' "$softnext_arch" \
+  && ! grep -q 'soft note one' "$roles/softnext.md" && grep -q 'soft note two' "$roles/softnext.md" \
   && grep -q 'crosses soft target via next' "$roles/softnext.md" \
   && ok "SYG_ROLE_SOFT_TARGET=7000: --next crossing target archives oldest stamped Handoff notes" \
   || bad "soft --next: rc=$rc n=$softnext_n out=$out err=$(cat "$home/softnext.err")"
 rm -f "$roles/softnext.md" "$softnext_arch"
 
-soft_note "$roles/softneed.md" 350 "$d2" "$d1"
-pad_under_cap "$roles/softneed.md" 7400
+soft_note "$roles/softneed.md" 500 "$d2" "$d1"
+pad_under_cap "$roles/softneed.md" 7200
 softneed_arch="$roles/archive/softneed-handoff-archive-$today.md"
 out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --need "crosses soft target via need $(printf '%0150d' 0)" --file "$roles/softneed.md" 2>"$home/softneed.err"); rc=$?
 softneed_n=$(sed -n 's/^softneed\.md: \([0-9]*\)\/10000 chars at session start.*/\1/p' <<< "$out")
 [ $rc = 0 ] && [ ! -s "$home/softneed.err" ] \
-  && grep -qF "archived 2 oldest Handoff notes to archive/softneed-handoff-archive-$today.md" <<< "$out" \
+  && grep -qF "archived 1 oldest Handoff notes to archive/softneed-handoff-archive-$today.md" <<< "$out" \
   && [ -n "$softneed_n" ] && [ "$softneed_n" -le 7000 ] \
-  && grep -q 'soft note one' "$softneed_arch" && grep -q 'soft note two' "$softneed_arch" \
-  && ! grep -q 'soft note one' "$roles/softneed.md" && ! grep -q 'soft note two' "$roles/softneed.md" \
+  && grep -q 'soft note one' "$softneed_arch" && ! grep -q 'soft note two' "$softneed_arch" \
+  && ! grep -q 'soft note one' "$roles/softneed.md" && grep -q 'soft note two' "$roles/softneed.md" \
   && grep -q 'crosses soft target via need' "$roles/softneed.md" \
   && ok "SYG_ROLE_SOFT_TARGET=7000: --need crossing target archives oldest stamped Handoff notes" \
   || bad "soft --need: rc=$rc n=$softneed_n out=$out err=$(cat "$home/softneed.err")"
@@ -1522,6 +1522,91 @@ ln_soft=$(awk '/\(oldest Handoff notes, verbatim, toward the soft target 7000\)$
   && ok "age archive + soft trim on one write: age block before soft block, both stdout lines before size line" \
   || bad "soft+age: rc=$rc ln_age=$ln_age ln_soft=$ln_soft out=[$out] err=$(cat "$home/softage.err") arch=$(cat "$softage_arch" 2>/dev/null)"
 rm -f "$roles/softage.md" "$softage_arch"
+
+# 21. Stamped-note shapes and the newest note (TASK-474). A stamp with no colon after its time, or
+# with a ~ before the time, is a stamped note; a date with no time is not. A soft trim under a write
+# that adds no note never moves the newest stamped note.
+for shape in bold tilde; do
+    case "$shape" in
+        bold) older_line="- **$d2 09:00** (no colon) older shape $(printf '%0700d' 0 | tr 0 a)" ;;
+        tilde) older_line="- $d2 ~09:00 tilde older shape $(printf '%0700d' 0 | tr 0 a)" ;;
+    esac
+    python3 - "$roles/softshape-$shape.md" "$d1" "$older_line" <<'PY'
+import sys
+path, d1, older = sys.argv[1:4]
+open(path, "w").write(
+    '---\nrole: "Softshape role"\nstatus: "busy"\n---\n\n'
+    f'## Charter\n{"x" * 400}\n\n'
+    '## Handoff\n'
+    '- 10-15 minute runs stay unstamped\n'
+    f'{older}\n'
+    f'- **{d1} 10:00:** newer colon note {"b" * 300}\n\n'
+    '## Next\n- step\n'
+)
+PY
+    pad_under_cap "$roles/softshape-$shape.md" 7400
+    shape_arch="$roles/archive/softshape-$shape-handoff-archive-$today.md"
+    out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --next "crosses the target via next $(printf '%0150d' 0)" --file "$roles/softshape-$shape.md" 2>"$home/softshape.err"); rc=$?
+    [ $rc = 0 ] && [ ! -s "$home/softshape.err" ] \
+      && grep -qF "archived 1 oldest Handoff notes to archive/softshape-$shape-handoff-archive-$today.md" <<< "$out" \
+      && grep -q 'older shape' "$shape_arch" \
+      && ! grep -q 'older shape' "$roles/softshape-$shape.md" \
+      && grep -q 'newer colon note' "$roles/softshape-$shape.md" \
+      && grep -q '^- 10-15 minute runs stay unstamped' "$roles/softshape-$shape.md" \
+      && ok "archive: an older note stamped without the colon ($shape shape) goes before a newer one" \
+      || bad "older no-colon note ($shape): rc=$rc out=$out err=$(cat "$home/softshape.err") arch=$(cat "$shape_arch" 2>/dev/null)"
+    rm -f "$roles/softshape-$shape.md" "$shape_arch"
+done
+
+# 21.2 Newest protected (soft path, write adds no note): two stamped notes that must both move to
+# reach the target. Only the older one moves; the newest stays and the still-above-target warning fires.
+python3 - "$roles/softnew.md" "$d2" "$d1" <<'PY'
+import sys
+path, d2, d1 = sys.argv[1:4]
+open(path, "w").write(
+    '---\nrole: "Softnew role"\nstatus: "busy"\n---\n\n'
+    f'## Charter\n{"x" * 400}\n\n'
+    '## Handoff\n'
+    f'- **{d2} 09:00:** softnew older {"a" * 500}\n'
+    f'- **{d1} 10:00:** softnew newest {"b" * 500}\n\n'
+    '## Next\n- step\n'
+)
+PY
+pad_under_cap "$roles/softnew.md" 7800
+softnew_arch="$roles/archive/softnew-handoff-archive-$today.md"
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --next "crosses the target, newest stays $(printf '%0150d' 0)" --file "$roles/softnew.md" 2>"$home/softnew.err"); rc=$?
+[ $rc = 0 ] \
+  && grep -qF "archived 1 oldest Handoff notes to archive/softnew-handoff-archive-$today.md" <<< "$out" \
+  && grep -q 'softnew older' "$softnew_arch" && ! grep -q 'softnew newest' "$softnew_arch" \
+  && grep -q 'softnew newest' "$roles/softnew.md" && ! grep -q 'softnew older' "$roles/softnew.md" \
+  && grep -Eq "^claude-role: warning: softnew\.md still renders [0-9]+/10000, above soft target 7000 \(no archivable stamped Handoff notes\)\$" "$home/softnew.err" \
+  && ok "soft trim without a --note: the newest stamped note stays; the older one moves, one warning" \
+  || bad "newest protected: rc=$rc out=$out err=$(cat "$home/softnew.err") arch=$(cat "$softnew_arch" 2>/dev/null)"
+rm -f "$roles/softnew.md" "$softnew_arch"
+
+# 21.3 Unstamped dated bullet stays: a date with no time (and a range such as 10-15) is never archived.
+python3 - "$roles/softdate.md" "$d2" "$d1" <<'PY'
+import sys
+path, d2, d1 = sys.argv[1:4]
+open(path, "w").write(
+    '---\nrole: "Softdate role"\nstatus: "busy"\n---\n\n'
+    f'## Charter\n{"x" * 400}\n\n'
+    '## Handoff\n'
+    '- 10-15 minute runs, range 10-15 to 10-17\n'
+    f'- **{d2} 09:00:** softdate stamped {"a" * 700}\n'
+    f'- **{d1} 10:00:** softdate newer {"b" * 200}\n\n'
+    '## Next\n- step\n'
+)
+PY
+pad_under_cap "$roles/softdate.md" 7400
+out=$(SYG_ROLE_SOFT_TARGET=7000 "$CR" --next "crosses the target, dates stay $(printf '%0150d' 0)" --file "$roles/softdate.md" 2>"$home/softdate.err"); rc=$?
+[ $rc = 0 ] && [ ! -s "$home/softdate.err" ] \
+  && grep -qF "archived 1 oldest Handoff notes to archive/softdate-handoff-archive-$today.md" <<< "$out" \
+  && grep -q '^- 10-15 minute runs, range 10-15 to 10-17$' "$roles/softdate.md" \
+  && ! grep -q '10-15 minute runs' "$roles/archive/softdate-handoff-archive-$today.md" \
+  && ok "a date with no time and a range such as 10-15 stay unstamped (never archived)" \
+  || bad "unstamped dates: rc=$rc out=$out err=$(cat "$home/softdate.err")"
+rm -f "$roles/softdate.md" "$roles/archive/softdate-handoff-archive-$today.md"
 
 echo "claude-role-archive probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

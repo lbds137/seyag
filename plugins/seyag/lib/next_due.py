@@ -1,8 +1,9 @@
 """Due-time ## Next items: claude-role's parser for them, shared with any launcher that reads the json form.
 
-A role file's "## Next" bullet (a "- " or "N. " line, optionally indented, outside a code fence;
-"## Next steps" is another section) carrying "(due YYYY-MM-DD HH:MM)" or "(due YYYY-MM-DD)"
+A role file's "## Next" item (a "- ", "* ", "N. " or "N) " line, optionally indented, outside a code
+fence; "## Next steps" is another section) carrying "(due YYYY-MM-DD HH:MM)" or "(due YYYY-MM-DD)"
 (00:00 local) is due once that local time has passed. Only the first marker on a line counts.
+ITEM_MARKER is the one definition of those item markers; claude-role's --stamp imports it too.
 
 CLI:  python3 -I next_due.py lines FILE [NOW_EPOCH]   SessionStart "Due now" lines, or nothing
       python3 -I next_due.py json FILE NOW_EPOCH      [{stamp, age, text}] for a launcher, or nothing
@@ -14,7 +15,9 @@ import re
 import sys
 import time
 
+ITEM_MARKER = r"(?:[-*]|\d+[.)])[ \t]+"   # a Next item's marker and the blanks after it
 MARKER = re.compile(r"(?<!\w)\(due (\d{4}-\d{2}-\d{2})(?: (\d{2}):(\d{2}))?\)")  # not "d(due …)"
+ITEM = re.compile(r"^[ \t]*" + ITEM_MARKER + r"(.*)$")   # leading blanks allowed here
 CLOSING = "Do the due item first; when done, delete its bullet or drop its (due …) marker."
 
 
@@ -37,7 +40,7 @@ def due_items(raw, now_ep):
     for start in (i for i in heads if re.match(r"## Next[ \t]*$", lines[i])):
         stop = next((i for i in heads if i > start), len(lines))
         for i in range(start + 1, stop):
-            bm = re.match(r"^[ \t]*(?:-|\d+\.) (.*)$", lines[i]) if i in unfenced else None
+            bm = ITEM.match(lines[i]) if i in unfenced else None
             dm = MARKER.search(bm.group(1)) if bm else None
             if not dm:
                 continue
