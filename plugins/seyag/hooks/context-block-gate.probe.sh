@@ -905,6 +905,14 @@ for SHAPE in "exact|$PICKJSON" "near|$NEARJSON"; do
     RG_TRANSCRIPT="$T14" stop_gate "pkmid-$N" Bash "$J"
     wait "$BGPID"
     HO_FAILED=1 assert_blocked "pick ($N), the refusal lands mid-wait: armed text" "Bash"
+    # A parallel call releases the session (both markers gone) while the pick waits.
+    pending_state "pkrel-$N" toolu_pk
+    T14=$(user_row | mk_transcript "pkrel-$N")
+    { sleep 0.5; rm -f "$(armed_file "pkrel-$N")" "$(done_file "pkrel-$N")"; } &
+    BGPID=$!
+    RG_TRANSCRIPT="$T14" stop_gate "pkrel-$N" Bash "$J"
+    wait "$BGPID"
+    assert_allow "pick ($N), the session is released mid-wait: passes as unarmed"
 done
 assert_pick_runs "no pick ran after a refused or unseen handoff result" 0
 PC=$(pick_calls)

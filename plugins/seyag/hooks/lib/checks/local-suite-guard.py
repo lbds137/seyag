@@ -212,23 +212,23 @@ def shell_script_at(a):
     option word before it sets noexec, so the shell only reads the script.
     `-o`/`-O`, alone or in a cluster (`-euo pipefail`), and `--rcfile` consume a
     value, `--` ends the options and the scan stops at `-c`. bash also takes its
-    long options with one dash (`-login`), which are no clusters, and a `+` word
-    can unset noexec again, so it never counts then. `source` and `.` take no
-    such option."""
+    long options with one dash (`-login`), which are no clusters. A `+` word
+    unsets what the `-` word sets, and the last setting wins. `source` and `.`
+    take no such options: a `+` word is their script, and noexec never holds."""
     i, noexec = 1, False
-    while i < len(a) and a[i].startswith("-") and a[i] not in ("--", "-c"):
+    sources = a[0].rsplit("/", 1)[-1] in ("source", ".")
+    signs = ("-",) if sources else ("-", "+")
+    while i < len(a) and a[i].startswith(signs) and a[i] not in ("--", "-c"):
         w = a[i]
         cluster = not w.startswith("--") and w not in ONE_DASH_LONG
         if cluster and ("n" in w or "o" in w and a[i + 1:i + 2] == ["noexec"]):
-            noexec = True
+            noexec = w[0] == "-"
         takes_value = (cluster and ("o" in w or "O" in w)
                        or w.lstrip("-") in ("rcfile", "init-file"))
         i += 2 if takes_value else 1
-    if i < len(a) and a[i].startswith("+"):
-        noexec = False
     if i < len(a) and a[i] == "--":
         i += 1
-    return i, noexec and a[0].rsplit("/", 1)[-1] not in ("source", ".")
+    return i, noexec and not sources
 
 
 def judge(argv, state, ctx):

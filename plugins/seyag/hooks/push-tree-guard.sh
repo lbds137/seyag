@@ -29,7 +29,8 @@
 #     the command itself (`cd`, `pushd`, `git -C`, relative or absolute) and is
 #     skipped: not a hit, and nothing is acknowledged, so a later bare push from
 #     a drifted shell still blocks. A payload cwd outside any repository counts
-#     as different.
+#     as different. Exception: when the same command already committed in another
+#     tree (`cd A && git commit && cd B && git push`), the push is judged.
 #   - A command whose shell may be in more than one directory (a conditional cd)
 #     judges each occurrence per directory. Occurrences that disagree make a
 #     commit unknown and drop a push.

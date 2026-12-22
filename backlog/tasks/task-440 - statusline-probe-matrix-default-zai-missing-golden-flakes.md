@@ -24,6 +24,8 @@ FAIL: golden zai-missing differs: z.ai 5h: 20% (→15:13) wk: 40% (→Sat 05:20)
 
 The full output is on branch `cloud-test/t439r2-5cfedb7a6e-20261214T185541Z`, in `cloud-results/.../suite.out` at :339. The miss is the second `gcheck zai-missing`, in the matrix-default block of `tests/statusline.probe.sh` (~:1511). That block runs `rm -f "$gcache/zai-usage.json"`, then `drender`, then `gcheck zai-missing`. The render showed a populated z.ai segment, as if the cache was present again.
 
+Seen again on 2026-12-22 with the same row and the same rendered bytes: run `t491-5e57ca82e9-20261222T084154Z` (PR #840, no statusline change), 183 of 184 probes passing, output in that branch's `suite.out` at :396. The same tree passed the probe once locally.
+
 Hypothesis (not verified): a detached `--json --bg` refresh from the earlier stale render in the same block rewrote `zai-usage.json` after the `rm`. The wait loop above it polls only the cache mtime (`-lt 60`), not the exit of the refresh process, so a second write, or a slow first one, can land after the `rm`. Candidates to narrow it down:
 - (a) wait on the refresh's own completion marker or PID before the `rm`;
 - (b) repeat the block N times under load on the cloud VM;

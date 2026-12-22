@@ -82,6 +82,7 @@
 #   leave behind; none of them does the unit's work. record_call has the exact
 #   shape: no chaining, no redirect but 2>&1, no --set, --next or --handoff.
 #   Its bare key=value words (status=, holds=) pass: they too only record state.
+#   So does --file, which may name any role file: that is still only recording.
 # - Every other tool_name, including unknown ones, is blocked.
 #
 # Known bound: the armed/cleared decision compares marker mtimes, and two
@@ -90,6 +91,10 @@
 # (the probe stamps its markers out-of-band to keep the ordering strict; a
 # production handoff write in the same kernel tick as the armed marker would
 # re-block once — TASK-338: compare the markers' content epochs instead).
+#
+# Known bound: a pick sent in the same message as the handoff write may be
+# blocked as "not visible yet", if the harness writes the write's result to the
+# transcript only after the whole batch; sending the pick again passes.
 #
 # Fail-open everywhere: no jq, no session_id or tool_name in the payload, a
 # state dir that is not this user's, an unparsable payload — exit 0. A gate
@@ -181,7 +186,7 @@ POLLMISS="$STATE_DIR/context-block-pollmiss-$SAFE_SESSION"
 # event of either kind. `inputs | fromjson?` drops malformed and cut lines (the
 # mid-line cut at the start of a >4MB tail, a partial last line mid-write).
 scan_transcript() {
-    tail -c 4000000 "$TRANSCRIPT" 2>/dev/null \
+    tail -c "$BLOCK_TAIL_BYTES" "$TRANSCRIPT" 2>/dev/null \
         | jq -R -n -r --arg tu "$TOOL_USE_ID" '
             [inputs | fromjson? | objects
              | if (.type == "system" and .subtype == "compact_boundary") then {k: "C"}
@@ -324,11 +329,13 @@ block() {
 # refused write would lose the session, so a marker that still carries an id
 # waits for that call's result. Returns once the write landed (or the marker
 # never had an id); blocks with the armed text when it failed, and with its own
-# text when no result shows up in ARM_POLL_TRIES polls.
+# text when no result shows up in ARM_POLL_TRIES polls. Both markers gone means
+# a parallel call released the session after a compaction: unarmed, so allow.
 await_handoff_result() {
     local i=0 id
     while :; do
         if [ ! -f "$DONE" ]; then
+            [ -f "$ARMED" ] || exit 0
             HANDOFF_FAILED=1
             STOPPED=0
             block
