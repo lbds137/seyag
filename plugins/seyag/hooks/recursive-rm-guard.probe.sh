@@ -490,6 +490,27 @@ run 0 "D=$SROOT/$SID/gx/a; read -paD X; rm -rf \"\$D\"" "" $SID    # -p eats aD;
 run 0 "D=$SROOT/$SID/gx/a; read -p D X; rm -rf \"\$D\"" "" $SID    # separate non-name value
 run 0 "D=$SROOT/$SID/gx/a; mapfile -n D arr; rm -rf \"\$D\"" "" $SID
 run 2 "D=$SROOT/$SID/gx/a; read -p \"a b\" -aD; rm -rf \"\$D\"" "" $SID
+# mapfile/readarray -C callback: bash runs the callback as code, so it can rebind any variable (attached, separate, clustered, builtin/command-wrapped).
+run 2 "D=$SROOT/$SID/gx/a; mapfile -c1 -C export arr; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; mapfile -c1 -Cexport arr; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; mapfile -tC export arr; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; mapfile -tCexport arr; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; mapfile -C export arr; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; mapfile -c1 -C \"export\" arr; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; readarray -c1 -C export arr; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; readarray -Cexport arr; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; builtin mapfile -C export arr; rm -rf \"\$D\"" "" $SID
+run 2 "D=$SROOT/$SID/gx/a; command readarray -C export arr; rm -rf \"\$D\"" "" $SID
+# Not callbacks: -C as a delimiter value, after an operand, after --, or a non-C option (want 0).
+run 0 "D=$SROOT/$SID/gx/a; mapfile -dC arr; rm -rf \"\$D\"" "" $SID
+run 0 "D=$SROOT/$SID/gx/a; mapfile -d C arr; rm -rf \"\$D\"" "" $SID
+run 0 "D=$SROOT/$SID/gx/a; mapfile -d -C arr; rm -rf \"\$D\"" "" $SID
+run 0 "D=$SROOT/$SID/gx/a; mapfile arr -C export; rm -rf \"\$D\"" "" $SID
+run 0 "D=$SROOT/$SID/gx/a; mapfile -- arr; rm -rf \"\$D\"" "" $SID
+run 0 "D=$SROOT/$SID/gx/a; mapfile -c1 -t arr; rm -rf \"\$D\"" "" $SID
+run 0 "D=$SROOT/$SID/gx/a; readarray -n D arr; rm -rf \"\$D\"" "" $SID
+# read -d "" (an empty delimiter value does not hide the name after it).
+run 2 "D=$SROOT/$SID/gx/a; read -d \"\" D; rm -rf \"\$D\"" "" $SID
 # Unspaced separators with a same-command bound var:
 run 0 "D=$SROOT/$SID/gx/a&&rm -rf \"\$D\"" "" $SID
 run 0 "D=$SROOT/$SID/gx/a;rm -rf \"\$D\"" "" $SID
