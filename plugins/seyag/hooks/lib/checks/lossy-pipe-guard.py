@@ -28,6 +28,7 @@ old wrapper's `|| exit 0` did when the python spawn failed.
 import json
 import os
 import re
+import shutil
 import sys
 
 _LIB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1171,6 +1172,9 @@ def _rewrite_output(payload_text):
     alone turns it into a rewrite; everywhere else exit 2 still blocks. Any
     error here keeps the plain block: raising would let the command run."""
     try:
+        # A missing reader closes the pipe and can kill a running push with SIGPIPE; the hook's PATH stands in for the shell's.
+        if shutil.which("keep-tail") is None:
+            return ""
         tool_input = json.loads(payload_text)["tool_input"]
         command = tool_input["command"]
         # The scan read a normalized copy (NULs, trailing newlines and lone

@@ -1100,11 +1100,14 @@ fi
 # --- the rewrite (SYG_LOSSY_PIPE_REWRITE=1): still exit 2, plus updatedInput ---
 # rw <label> <command> <want> [ENV=V...] — the hook run directly with the knob
 # on. <want> is the exact new command; "" means a plain block, stdout empty.
+# The rewrite needs keep-tail on the hook's PATH, so every row puts the plugin's
+# bin/ first; ENV=V (PATH included) comes after and wins.
+PLUGIN_BIN="$SCRIPT_DIR/../bin"
 rw() {
   local label="$1" cmd="$2" want="$3" out rc
   shift 3
   out=$(printf '%s' "$cmd" | jq -Rs '{tool_name:"Bash",tool_input:{command:.,description:"d é",timeout:5}}' \
-    | env SYG_LOSSY_PIPE_REWRITE=1 "$@" "$HOOK" 2>/dev/null; echo "rc=$?")
+    | env SYG_LOSSY_PIPE_REWRITE=1 PATH="$PLUGIN_BIN:$PATH" "$@" "$HOOK" 2>/dev/null; echo "rc=$?")
   rc=${out##*rc=}
   out=${out%rc=*}
   if [ -n "$want" ]; then
@@ -1177,6 +1180,13 @@ rw "no rewrite: two guilty pipelines" 'git push | tail -5; git commit -m x | tai
 rw "no rewrite: clobber redirect to a file named tail" 'git push >| tail -5' ''
 rw "no rewrite: PATH set in the command" 'export PATH=/x; git push | tail -5' ''
 rw "no rewrite: PATH unset in the command" 'unset PATH; git push | tail -5' ''
+# PATH without any entry holding an executable keep-tail.
+NOBIN=""
+IFS=: read -r -a path_entries <<<"$PATH"
+for d in "${path_entries[@]}"; do
+  [ -x "${d:-.}/keep-tail" ] || NOBIN+="${NOBIN:+:}$d"
+done
+rw "no rewrite: keep-tail is not on PATH" 'git push | tail -5' '' PATH="$NOBIN"
 rw "no rewrite: unterminated heredoc" $'git commit -F - <<EOF\ngit push | tail -5' ''
 rw "no rewrite: open quote" "git commit -m 'open | tail -3" ''
 rw "rewrite: an escaped pipe is not a stage" 'echo \| tail -5; git push | tail -5' 'echo \| tail -5; git push | keep-tail 5'
@@ -1194,7 +1204,7 @@ run 0 "keep-tail on git output passes" 'git push | keep-tail 5'
 # Through the python runner: the wrapper's own jq refuses a lone surrogate.
 for esc in 'x\u0000 | tail -5' 'x | tail -5\ud800' 'x | tail -5","description":"\ud800'; do
   out=$(printf '{"tool_name":"Bash","tool_input":{"command":"git push %s"}}' "$esc" \
-    | SYG_LOSSY_PIPE_REWRITE=1 python3 -I -B "$SCRIPT_DIR/lib/cli_runner.py" checks/lossy-pipe-guard 2>/dev/null; echo "rc=$?")
+    | SYG_LOSSY_PIPE_REWRITE=1 PATH="$PLUGIN_BIN:$PATH" python3 -I -B "$SCRIPT_DIR/lib/cli_runner.py" checks/lossy-pipe-guard 2>/dev/null; echo "rc=$?")
   if [ "$out" = rc=2 ]; then
     printf 'PASS  (exit 2)  no rewrite: input %s\n' "$esc"
   else

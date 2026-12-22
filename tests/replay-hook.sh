@@ -68,7 +68,8 @@
 # an exit-0 `permissionDecision` of "ask" or "deny" in its JSON, OR, for
 # PostToolUse, a non-empty stdout. Output: one section per hit (`command: <first 200 chars>`
 # for Bash, `ask: <first question text, 200 chars, one line>` otherwise; slug;
-# the hook's stderr/stdout, first 3 lines). An exit 2 whose stdout offers a
+# the hook's stdout then stderr, under PostToolUse stderr then stdout, first 3
+# lines). An exit 2 whose stdout offers a
 # rewrite (hookSpecificOutput.updatedInput, no permissionDecision) is counted
 # apart, not as blocked: its section is headed `--- rewritten ---` and shows
 # `to: <new command, first 200 chars>` in place of the hook's output. Then a

@@ -242,8 +242,10 @@
 # after the stage; any other tail/head form (`-n +5`, `-f`, `-c`) or filter;
 # a pipe inside a group, substitution, loop, function or `exec`; two guilty
 # pipelines; a clobber `>|`; an unclosed quote or heredoc;
-# a command that sets PATH (the helper may not be found); a NUL or a lone
-# surrogate in the input; more than 8 candidate stages or 100000 characters.
+# a command that sets PATH (the helper may not be found); `keep-tail` not on
+# the hook's PATH; a NUL or a lone surrogate in the input; more than 8
+# candidate stages or 100000 characters. Known limit: a file the command
+# sources (`. ./env.sh`) that replaces PATH is not seen.
 #
 # Fail-open on any internal error (jq or python3 unavailable, the shared lib
 # failing to import, malformed input) — a broken gate must not block real work.
