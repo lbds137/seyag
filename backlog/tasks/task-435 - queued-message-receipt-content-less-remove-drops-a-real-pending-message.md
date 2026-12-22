@@ -1,7 +1,7 @@
 ---
 id: TASK-435
 title: 'queued-message-receipt: a content-less remove drops a real pending message'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T08:30:00Z'
 updated_date: '2026-12-17T20:08:00Z'
@@ -22,8 +22,8 @@ PR #746 PASS-review low (1), filed because a lost receipt is user-visible. In `p
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A content-less `remove` with no null placeholder in the queue leaves real pending messages in place
-- [ ] #2 A probe row (queue = [real M1], content-less remove, then dequeue of M1) reports M1, red before the fix
+- [x] #1 A content-less `remove` with no null placeholder in the queue leaves real pending messages in place
+- [x] #2 A probe row (queue = [real M1], content-less remove, then dequeue of M1) reports M1, red before the fix
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -32,3 +32,11 @@ PR #746 PASS-review low (1), filed because a lost receipt is user-visible. In `p
 Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
 - L040.1 queued-message-receipt: Fix the content-less remove q[0] fallback per TASK-435 (a lost receipt is user-visible). [TASK-435 (open): the content-less remove branch still splices q[0] when no null placeholder exists, dropping a real pending message]
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The content-less `remove` branch splices a null placeholder or nothing. Cases 25c and 25d in `queued-message-receipt.probe.sh` cover it; 25d fails on the old hook.
+
+Measured on the 400 newest local transcripts: every `remove` row carries its content, so no receipt is known to have been lost this way. The fix is hardening.
+<!-- SECTION:FINAL_SUMMARY:END -->

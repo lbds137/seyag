@@ -108,4 +108,22 @@ EOF
   && ok "a list-content mid-turn message is written once as [mid-turn], text from its attachment" || bad "list mid-turn: $(cat "$T/rx/xs.txt")"
 [ "$(grep -c "string message to keep" "$T/rx/xs.txt")" = 1 ] && ok "a string message with an enqueue row and an attachment is written once" || bad "string once: $(cat "$T/rx/xs.txt")"
 [ "$(grep -c "peer list not to write" "$T/rx/xs.txt")" = 0 ] && ok "a peer attachment with a list prompt is not written" || bad "peer written: $(cat "$T/rx/xs.txt")"
+
+# A bare string beside a text block in a content or prompt list is skipped, not fatal: the
+# other entries and blocks are still written, in both output files. Invented content.
+Z="$T/bare.jsonl"
+cat > "$Z" <<'EOF'
+{"type":"user","timestamp":"2026-09-24T06:00:00Z","message":{"content":["BARE_USER_STRING",{"type":"text","text":"USER_TEXT_BLOCK"}]}}
+{"type":"attachment","timestamp":"2026-09-24T06:01:00Z","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":["BARE_PROMPT_STRING",{"type":"text","text":"ATTACH_TEXT_BLOCK"}]}}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-24T06:02:00Z","content":"LATER_MID_TURN"}
+{"type":"assistant","timestamp":"2026-09-24T06:03:00Z","message":{"content":["BARE_AGENT_STRING",{"type":"text","text":"AGENT_TEXT_BLOCK"}]}}
+{"type":"user","timestamp":"2026-09-24T06:04:00Z","message":{"content":["BARE_RESULT_STRING",{"type":"tool_result","is_error":true,"content":["BARE_ERROR_STRING",{"type":"text","text":"TOOL_ERROR_TEXT"}]}]}}
+EOF
+"$SE" "$T/rz" "$Z" > "$T/rlogz" 2> "$T/rerrz"; rc=$?
+[ "$rc" = 0 ] && grep -q "USER_TEXT_BLOCK" "$T/rz/bare.txt" && grep -q "ATTACH_TEXT_BLOCK" "$T/rz/bare.txt" && grep -q "LATER_MID_TURN" "$T/rz/bare.txt" \
+  && ok "a bare string beside a text block is skipped; the text blocks and the later message are written" \
+  || bad "bare string aborts: rc $rc, $(cat "$T/rlogz") $(cat "$T/rz/bare.txt" 2>/dev/null)"
+[ "$rc" = 0 ] && [ ! -s "$T/rerrz" ] && grep -q "AGENT_TEXT_BLOCK" "$T/rz/bare.agent.txt" && grep -q "TOOL_ERROR_TEXT" "$T/rz/bare.agent.txt" \
+  && ok "a bare string in an assistant, tool-result or error list is skipped with nothing on stderr" \
+  || bad "bare string, agent file: rc $rc, $(cat "$T/rerrz" "$T/rz/bare.agent.txt" 2>/dev/null)"
 exit $fail

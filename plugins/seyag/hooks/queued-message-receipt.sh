@@ -128,6 +128,8 @@ chmod 700 "$STATE_DIR" 2>/dev/null || true
 #             accepted gap: if such a scrolled-off `remove` arrives while an
 #             unrelated content-less `enqueue` placeholder is simultaneously
 #             pending, the `null` fallback can splice that placeholder instead.
+#             Without `.content` it splices only a null placeholder, never a
+#             real message.
 #   popAll  — clears `.q` without emitting (user pull-back/cancel to editor).
 #
 # @tsv escapes tabs, newlines and backslashes inside the content, so one
@@ -226,8 +228,7 @@ JQ_FILTER='
           | .out += [[$ev.timestamp, $flag, (if $flag == "report" then preview($ev.content) else "" end)]]
         else
           .q as $q
-          | ([range(0; ($q | length)) | select($q[.].content == null)][0]
-             // (if ($q | length) > 0 then 0 else null end)) as $rm
+          | ([range(0; ($q | length)) | select($q[.].content == null)][0]) as $rm
           | (if $rm != null then .q = ($q[:$rm] + $q[$rm+1:]) else . end)
           | .out += [[$ev.timestamp, "skip", ""]]
         end

@@ -2,7 +2,7 @@
 id: TASK-535
 title: >-
   say once when jq is missing and every hook is skipped
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-22T05:50:18Z'
 labels:
@@ -22,6 +22,12 @@ The allow is deliberate: the row "event: no jq on PATH fails open" in `plugins/s
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 a session on a machine without `jq` shows one line saying that seyag's hooks are not running and why
-- [ ] #2 tool calls are still allowed in that state
+- [x] #1 a session on a machine without `jq` shows one line saying that seyag's hooks are not running and why
+- [x] #2 tool calls are still allowed in that state
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+`hooks/run.sh --event SessionStart` prints one fixed line when `jq` is missing, as a user-visible message and as context, in the Claude or the agy shape. Every other event is unchanged, so tool calls are still allowed. Rows in `run.probe.sh` pin both shapes and the unchanged events. Checked by probe only, not in a live session without `jq`.
+<!-- SECTION:FINAL_SUMMARY:END -->

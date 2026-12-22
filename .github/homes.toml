@@ -44,3 +44,11 @@ pattern = "ProcessPoolExecutor\\("
 scope = ["plugins/seyag/**", "!**/*.probe.sh"]
 max = 1
 decided = "lib/fork_pool.py is the one place that makes a pool; session-log and price-table call its pool_map"
+
+# A message queued mid-turn is logged as a queued_command attachment; four files read it.
+[[count]]
+job = "queued-command-reader"
+pattern = "\"queued_command\""
+scope = ["plugins/seyag/**", "!**/*.probe.sh"]
+max = 4
+decided = "lib/session_common.py and bin/session-extract (jq) read the owner's list messages, bin/relay-ruling owner and peer messages, hooks/lib/handback_tasks.py task notifications; a new reader of owner messages calls session_common's queued_list_enqueue"

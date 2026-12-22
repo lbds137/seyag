@@ -69,9 +69,10 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+_SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
 # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
 try:
-    _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
     import config_env
 
