@@ -1,8 +1,9 @@
-"""The time, money, pricing and credit-kind helpers of bin/api-credit and
-lib/credit_provider.py: EPS, parse_ts, iso, money, is_num, and the pricing
-section (price_command, which runs the plugin's bin/price-table; load_prices,
-the long-prompt rate cards, rates_for and request_cost), and booked_requests,
-kind_spend and cap_kinds (the kind split of booked spend).
+"""The time, money, pricing and credit-kind helpers of bin/api-credit,
+lib/credit_balance.py and lib/credit_provider.py: EPS, parse_ts, iso, money,
+is_num, and the pricing section (price_command, which runs the plugin's
+bin/price-table; load_prices, the long-prompt rate cards, rates_for and
+request_cost), and booked_requests, kind_spend and cap_kinds (the kind split of
+booked spend).
 
 Heavy stdlib modules (subprocess, shlex, re) stay imported inside the
 functions that need them, because the hook and the statusline run this path.
@@ -172,8 +173,9 @@ def request_cost(r, rates):
 def booked_requests(entry):
     """Yield (at, cost, kind) for each readable book_requests item [ts, cost, kind?]
     of an entry: a list of two or more elements with a finite numeric cost and a ts
-    parse_ts reads. kind is the third element when it is a non-empty string, else
-    None. Any other item is skipped, never raised on."""
+    parse_ts reads. kind is the third element when it is a non-empty string other
+    than "unspecified" (stripped; the name of unlabelled money), else None. Any
+    other item is skipped, never raised on."""
     items = entry.get("book_requests")
     for x in items if isinstance(items, list) else ():
         if not (isinstance(x, list) and len(x) >= 2 and is_num(x[1])):
@@ -182,7 +184,10 @@ def booked_requests(entry):
             at = parse_ts(x[0])
         except (AttributeError, TypeError, ValueError, OverflowError):
             continue
-        yield at, x[1], (x[2] if len(x) > 2 and isinstance(x[2], str) and x[2] else None)
+        kind = x[2] if len(x) > 2 and isinstance(x[2], str) and x[2] else None
+        if kind is not None and kind.strip() == "unspecified":
+            kind = None
+        yield at, x[1], kind
 
 
 def kind_spend(entries, since=None, before=None):

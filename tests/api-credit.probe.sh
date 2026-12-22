@@ -2738,7 +2738,8 @@ else bad "45b: rc=$rc45b_help/$rc45b_hook/$rc45b_st/$rc45b_bal/$rc45b_day/$rc45b
 
 # 45b2. The split modules load on the fast paths, so the forbidden-import result
 #       above covers them: credit_common and credit_provider appear in the
-#       -X importtime output of statusline, balance and hook (positive control).
+#       -X importtime output of statusline, balance and hook (positive control), and
+#       credit_balance in that of statusline and balance.
 ok45b2_imp=1
 grep -Eq '\|[[:space:]]+credit_common$' "$T/imp-st.err" || ok45b2_imp=0
 grep -Eq '\|[[:space:]]+credit_provider$' "$T/imp-st.err" || ok45b2_imp=0
@@ -2746,8 +2747,10 @@ grep -Eq '\|[[:space:]]+credit_common$' "$T/imp-bal.err" || ok45b2_imp=0
 grep -Eq '\|[[:space:]]+credit_provider$' "$T/imp-bal.err" || ok45b2_imp=0
 grep -Eq '\|[[:space:]]+credit_common$' "$T/imp-hook.err" || ok45b2_imp=0
 grep -Eq '\|[[:space:]]+credit_provider$' "$T/imp-hook.err" || ok45b2_imp=0
+grep -Eq '\|[[:space:]]+credit_balance$' "$T/imp-st.err" || ok45b2_imp=0
+grep -Eq '\|[[:space:]]+credit_balance$' "$T/imp-bal.err" || ok45b2_imp=0
 if [ "$ok45b2_imp" = 1 ]; then
-  ok '45b2: statusline, balance and hook load credit_common and credit_provider (-X importtime)'
+  ok '45b2: statusline, balance and hook load credit_common and credit_provider, statusline and balance also credit_balance (-X importtime)'
 else bad "45b2: credit modules missing from importtime: st='$(grep -E 'credit_' "$T/imp-st.err" | tr '\n' ';')' bal='$(grep -E 'credit_' "$T/imp-bal.err" | tr '\n' ';')' hook='$(grep -E 'credit_' "$T/imp-hook.err" | tr '\n' ';')'"; fi
 
 # 45s. A symlinked bin resolves its lib/ modules and the sibling price-table through
@@ -3140,6 +3143,49 @@ e1=$(kbal "$B/k.jsonl" "$T/missing.json" --json)
 if jq -e '.anchor_usd==10 and .remaining_usd==10 and .uncovered_by_kind=={"paid":2} and .overage_usd==2' <<< "$e1" > /dev/null; then
   ok "47k: anchored with no grants file, a kinded booking is uncovered (remaining 10, paid 2, overage 2)"
 else bad "47k: $e1"; fi
+
+# 47o. A hand-written "_kinds" key on a ledger row is not the kind split: the unkinded $3
+#      draws the soonest expiry, here paid (paid 5 - 3 = 2), not the promo it names.
+echo '{"grants":[{"amount":5,"granted":"2026-10-01","expires":"2026-10-20","kind":"paid"},{"amount":10,"granted":"2026-10-01","expires":"2026-10-25","kind":"promo"}]}' > "$B/g-o.json"
+printf '{"session_id":"book:o","day":"2026-10-12","first_ts":"2026-10-12T10:00:00Z","last_ts":"2026-10-12T10:00:00Z","cost_usd":3,"source":"book","_kinds":{"promo":3}}\n' > "$B/o.jsonl"
+e1=$(kbal "$B/o.jsonl" "$B/g-o.json" --json 2> "$B/o.err"); rc1=$?
+if [ "$rc1" = 0 ] && [ ! -s "$B/o.err" ] && jq -e '.remaining_by_kind=={"paid":2,"promo":10}' <<< "$e1" > /dev/null; then
+  ok "47o: a hand-written _kinds key on a ledger row is ignored (paid 2, promo 10)"
+else bad "47o: rc=$rc1 $e1 / $(cat "$B/o.err")"; fi
+
+# 47p. A book_requests item whose kind is "unspecified" (bare or padded) has no kind: any
+#      grant pays for it (promo 10 - 3 = 7), nothing uncovered.
+printf '{"session_id":"book:p","day":"2026-10-12","first_ts":"2026-10-12T10:00:00Z","last_ts":"2026-10-12T10:00:00Z","cost_usd":3,"source":"book","book_requests":[["2026-10-12T10:00:00Z",1,"unspecified"],["2026-10-12T10:00:00Z",2," unspecified "]]}\n' > "$B/p.jsonl"
+e1=$(kbal "$B/p.jsonl" "$B/g.json" --json)
+if jq -e '.remaining_by_kind=={"promo":7,"paid":5}' <<< "$e1" > /dev/null && no_unc "$e1"; then
+  ok '47p: a booked "unspecified" request is paid from any grant (promo 7, paid 5)'
+else bad "47p: $e1"; fi
+
+# 47q. A {} item in book_requests beside a good one: calibrate skips it (before it $2.00).
+printf '{"session_id":"book:q","day":"2026-10-12","first_ts":"2026-10-12T10:00:00Z","last_ts":"2026-10-12T10:00:00Z","cost_usd":2,"source":"book","book_requests":[["2026-10-12T10:00:00Z",2,"paid"],{}]}\n' > "$B/q.jsonl"
+out=$(ac SYG_CREDIT_LEDGER="$B/q.jsonl" SYG_CREDIT_GRANTS="$B/g.json" SYG_CREDIT_NOW=$NOW -- calibrate 12 --at 2026-10-12T12:00:00Z 2>&1); rc1=$?
+if [ "$rc1" = 0 ] && [[ "$out" == *'same-day spend before it $2.00'* ]]; then
+  ok "47q: a {} item in book_requests is skipped by calibrate (exit 0, before it \$2.00)"
+else bad "47q: rc=$rc1 $out"; fi
+
+# 47r. calibrate --kind unspecified=N is a usage error: exit 2, the anchor file unchanged.
+ac SYG_CREDIT_LEDGER="$B/r.jsonl" SYG_CREDIT_GRANTS="$B/g.json" SYG_CREDIT_NOW=$NOW -- calibrate 12 > /dev/null 2>&1
+cp "$B/r.jsonl.anchor.json" "$B/r.before"
+ac SYG_CREDIT_LEDGER="$B/r.jsonl" SYG_CREDIT_GRANTS="$B/g.json" SYG_CREDIT_NOW=$NOW -- calibrate 12 --kind unspecified=1 > /dev/null 2> "$B/r.err"; rc1=$?
+if [ "$rc1" = 2 ] && cmp -s "$B/r.jsonl.anchor.json" "$B/r.before" \
+  && grep -q '^api-credit: --kind unspecified: unlabelled money needs no --kind' "$B/r.err"; then
+  ok "47r: calibrate --kind unspecified=1 exits 2 and leaves the anchor file unchanged"
+else bad "47r: rc=$rc1 $(cat "$B/r.err")"; fi
+
+# 47s. An anchor file that states "unspecified" (an older calibrate could write it) counts
+#      it as unlabelled money: it fills the unlabelled grant and keeps that grant's expiry.
+echo '{"grants":[{"amount":5,"granted":"2026-10-01","expires":"2026-10-25","kind":"unspecified"}]}' > "$B/g-s.json"
+: > "$B/s.jsonl"
+echo '{"anchors":[{"amount":5,"at":"2026-10-12T00:00:00Z","pre_anchor_day_usd":0,"kinds":{"unspecified":5}}]}' > "$B/s.jsonl.anchor.json"
+e1=$(kbal "$B/s.jsonl" "$B/g-s.json" --json)
+if jq -e '.anchor_usd==5 and .remaining_usd==5 and .next_expiry=="2026-10-25T00:00:00Z"' <<< "$e1" > /dev/null; then
+  ok "47s: an anchor's \"unspecified\" kind is unlabelled money and keeps the grant's expiry"
+else bad "47s: $e1"; fi
 unset -f U kb kbal no_unc
 }
 phase_106
@@ -3239,6 +3285,33 @@ if [ "$(head -n 1 <<< "$s")" = "$(head -n 1 <<< "$f")" ] && [ "$(wc -l <<< "$s")
   && [[ "$(sed -n 2p <<< "$t")" == *'(estimate; provider cached 18:00)' ]]; then
   ok "48j: a stale provider or month sum adds '; provider cached HH:MM' (local) to balance's second line only"
 else bad "48j: '$f' / '$s' / '$n' / '$t' / $st"; fi
+
+# 48k. Both sums stale, fetched at different times (the month's window at 14:50Z, the
+#      balance's narrower one at 15:10Z): both stamps. In TZ XYZ-9 (UTC+9) the current day
+#      starts at 15:00Z, so the 14:50Z stamp is from another local date and shows it.
+echo ok > "$T/cr/mode"
+lv k48k balance --month --json SYG_CREDIT_NOW=2026-10-09T14:50:00Z > /dev/null
+lv k48k balance --json SYG_CREDIT_NOW=2026-10-09T15:10:00Z > /dev/null
+echo 401 > "$T/cr/mode"
+s=$(lv k48k balance --month TZ=XYZ-3 SYG_CREDIT_NOW=2026-10-09T15:20:00Z)
+t=$(lv k48k balance --month TZ=XYZ-9 SYG_CREDIT_NOW=2026-10-09T15:20:00Z)
+echo ok > "$T/cr/mode"
+if [[ "$(sed -n 2p <<< "$s")" == *'; provider cached 18:10; month cached 17:50)' ]]; then
+  ok "48k1: both sums stale with different fetch times show both stamps"
+else bad "48k1: '$s'"; fi
+if [[ "$(sed -n 2p <<< "$t")" == *'; provider cached 00:10; month cached 10-09 23:50)' ]]; then
+  ok "48k2: with both stamps, the one from another local date shows the date"
+else bad "48k2: '$t'"; fi
+
+# 48l. Only the month sum stale (no grants), fetched on the previous local day: one stamp,
+#      with its date.
+lv k48l balance --month SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-09T14:50:00Z > /dev/null
+echo 401 > "$T/cr/mode"
+s=$(lv k48l balance --month TZ=XYZ-9 SYG_CREDIT_GRANTS="$T/missing.json" SYG_CREDIT_NOW=2026-10-09T15:10:00Z)
+echo ok > "$T/cr/mode"
+if [[ "$(sed -n 2p <<< "$s")" == *'(estimate; provider cached 10-09 23:50)' ]]; then
+  ok "48l: a single stale stamp from another local date shows the date"
+else bad "48l: '$s'"; fi
 unset -f kb no_unc ck pvk lbal
 }
 phase_107
