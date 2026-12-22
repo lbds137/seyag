@@ -4,6 +4,7 @@ title: backlog-lint enforces the cap on open urgent tasks
 status: To Do
 assignee: []
 created_date: '2026-12-22T20:27:00Z'
+updated_date: '2026-12-22T20:51:00Z'
 labels:
   - seyag
   - backlog
@@ -33,4 +34,11 @@ Fold in from the #866 review (carried lows, same files): the hint 'high|medium|l
 - [ ] #2 Done and deferred urgent tasks do not count towards the cap
 - [ ] #3 A store whose config does not list urgent gives the same output as before
 - [ ] #4 The cap is configurable and can be switched off; the skill, README and knobs table name the knob
+- [ ] #5 The backlog-md skill says when a found item joins an open task as a checklist line and when it is filed separately
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Added 2026-12-22, low, requested by a machine-operations session: the skill (plugins/seyag/skills/backlog-md/SKILL.md, the "Filing a found task" bullet) says to file, and the search bullet covers the same item filed before; neither covers a small, different item in an area that already has an open task. Suggested wording: "If an open task already covers the same tool or file, add a small low or medium item to it as a checklist line, with its evidence and date. File a separate task when the item is high or urgent, security-related, user-visible, asked for by the owner by name, or when no open task fits. Never create a catch-all task." Evidence, reported by that session and not re-counted here: in one downstream store, 82 of 576 tasks filed in three weeks were short low or medium ones whose title named a tool that already had an open task (count by title only). A filing-time check is being tried downstream and is not part of this task.
+<!-- SECTION:NOTES:END -->
