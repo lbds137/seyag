@@ -8,7 +8,7 @@
 # z.ai endpoints and zai-usage (stub) are
 # fixtures — except case 45a, which runs the real sibling under the fixture HOME
 # (file:// quota, missing key file, cache and state under the tmp dir); nothing
-# touches the network or the real caches (cases 48a-48d use a 127.0.0.1-only
+# touches the network or the real caches (cases 48a2-48d use a 127.0.0.1-only
 # Admin API mock and an invented admin key). ZAI_SPEND_BIN overrides
 # the stub to integration-test against the real binary (plugins/seyag/bin/zai-usage).
 # Usage: tests/statusline.probe.sh
@@ -915,7 +915,7 @@ grep -qF 'platform.claude.com $187.50 est' <<< "$out1" && grep -qF 'platform.cla
     && ok "balance cache: an anchor file written or removed inside 60 s is a miss ('\$187.50 est' -> '\$77.00 est' -> '\$187.50 est')" \
     || bad "balance cache anchor key: '$out1' / '$out2' / '$out3'"
 
-# 48a-48d. Provider-exact balance: api-credit reads the Admin API cost_report from a
+# 48a2-48d. Provider-exact balance: api-credit reads the Admin API cost_report from a
 # loopback mock (SYG_CREDIT_ADMIN_URL) with an invented fixture key. The mock serves
 # $h/cr/<mode>.json (mode read from $h/cr/mode per request; "401" answers 401) and
 # logs each request path to $h/cr/hits.log. Fixture: one closed-day bucket on
@@ -1623,9 +1623,17 @@ printf '{"code":200,"success":true,"data":{"limits":[{"type":"TOKENS_LIMIT","uni
     20 1790003600000 40 1790400000000 > "$h/g-quota.json"
 gin='{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp","session_id":"t545"}'
 ain='{"rate_limits":{"five_hour":{"used_percentage":83,"resets_at":1790790548},"seven_day":{"used_percentage":56,"resets_at":1791093600}},"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp","session_id":"t545a"}'
+# Every render here holds a shared lock that every process it starts inherits, so
+# gquiet waits on the detached refresh processes themselves, not on the cache's
+# mtime: once it returns, no refresh can still write the cache.
 grender() { # payload: render under the matrix env with the counting wrapper
-    printf '%s' "$1" | env "${scrub_env[@]}" \
-        SYG_STATUSLINE_ZAI_USAGE="$h/argv-bin/zai-usage" bash "$SL"
+    ( flock -s 8
+      printf '%s' "$1" | env "${scrub_env[@]}" \
+          SYG_STATUSLINE_ZAI_USAGE="$h/argv-bin/zai-usage" bash "$SL"
+    ) 8>>"$h/render.hold"
+}
+gquiet() { # bounded wait until every detached refresh has exited
+    flock -w 20 "$h/render.hold" true || bad "gquiet: a detached refresh still holds render.hold after 20 s"
 }
 gcheck() { # name out: compare against the golden (or capture it)
     if [ "${T545_CAPTURE_GOLDENS:-}" = 1 ]; then
@@ -1642,9 +1650,6 @@ gseed() { # make the zai cache exist, fresh, in the stub's own refresh bytes
     "$h/.local/bin/zai-usage" --json --bg >/dev/null 2>&1 || true
     for _w in $(seq 50); do [ -s "$gcache/zai-usage.json" ] && return 0; sleep 0.1; done
 }
-gfresh() { # bounded wait for the deferred refresh to land
-    for _w in $(seq 100); do [ -s "$gcache/zai-usage.json" ] && [ $(( $(date +%s) - $(stat -c %Y "$gcache/zai-usage.json" 2>/dev/null || echo 0) )) -lt 60 ] && return 0; sleep 0.1; done
-}
 route_zai
 gseed
 # a-d. Legacy matrix, override set (the pre-TASK-545 data path): bytes pinned
@@ -1655,22 +1660,25 @@ gcheck zai-fresh "$out"
 # b. stale cache: the stale bytes still render (same golden); the detached
 # refresh lands and the follow-up render (cache fresh again, same fixture
 # values) renders the fresh golden.
+gquiet
 touch -d '10 minutes ago' "$gcache/zai-usage.json"
 out=$(grender "$gin")
 gcheck zai-stale "$out"
-gfresh
+gquiet
 out=$(grender "$gin")
 gcheck zai-fresh "$out"
 # c. missing cache: the --line fallback on an empty cache (the detached refresh
 # lands right after; the next render shows the fresh segment).
+gquiet
 rm -f "$gcache/zai-usage.json"
 out=$(grender "$gin")
 gcheck zai-missing "$out"
-gfresh
+gquiet
 out=$(grender "$gin")
 gcheck zai-fresh "$out"
 # d. pct-less (local-est) cache: the json eval yields no percentages, the gray
 # --line fallback renders.
+gquiet
 printf '{"as_of":1,"source":"local","five_hour_winv":0.0,"five_hour_inv":0,"five_hour_wtok":0.0,"week_winv":0.0,"week_inv":0,"week_wtok":0.0,"week_reset_at":0}' > "$gcache/zai-usage.json"
 out=$(grender "$gin")
 gcheck zai-nopct "$out"
@@ -1689,12 +1697,15 @@ gcheck anthropic "$out"
 # Missing: the --line fallback renders the same "…" bytes while the refresh
 # lands. Pct-less: the real --line text renders, no refresh start.
 drender() { # payload: default-path render — no override, the counting shim on PATH
-    printf '%s' "$1" | env "${scrub_env[@]}" -u SYG_STATUSLINE_ZAI_USAGE \
-        PATH="$h/pyshim:$PATH" bash "$SL"
+    ( flock -s 8
+      printf '%s' "$1" | env "${scrub_env[@]}" -u SYG_STATUSLINE_ZAI_USAGE \
+          PATH="$h/pyshim:$PATH" bash "$SL"
+    ) 8>>"$h/render.hold"
 }
 unset SYG_STATUSLINE_ZAI_USAGE
 route_zai
 gseed_real() { "$zreal" --sweep 2>/dev/null || true; }
+gquiet
 gseed_real
 [ -s "$gcache/zai-usage.json" ] || { echo "statusline.probe: real zai-usage sweep failed (60f)"; exit 2; }
 quota_touch=$(stat -c %Y "$h/g-quota.json")
@@ -1704,6 +1715,7 @@ gcheck zai-fresh "$out"
 [ "$(zai_py)" = 0 ] && [ "$(stat -c %Y "$h/g-quota.json")" = "$quota_touch" ] \
     && ok "matrix default zai-fresh: cache read directly — zero sibling starts, quota fixture untouched" \
     || bad "matrix default zai-fresh: starts=$(zai_py) log=[$(tr '\n' '|' < "$h/py.log")]"
+gquiet
 touch -d '10 minutes ago' "$gcache/zai-usage.json"
 : > "$h/py.log"
 out=$(drender "$gin")
@@ -1712,26 +1724,58 @@ for _w in $(seq 100); do [ "$(zai_py)" -ge 1 ] && break; sleep 0.1; done
 [ "$(zai_py)" = 1 ] \
     && ok "matrix default zai-stale: exactly one detached --json --bg, stale bytes still golden" \
     || bad "matrix default zai-stale: starts=$(zai_py) log=[$(tr '\n' '|' < "$h/py.log")]"
-for _w in $(seq 100); do [ $(( $(date +%s) - $(stat -c %Y "$gcache/zai-usage.json" 2>/dev/null || echo 0) )) -lt 60 ] && break; sleep 0.1; done
+gquiet
 : > "$h/py.log"
 out=$(drender "$gin")
 gcheck zai-fresh "$out"
 [ "$(zai_py)" = 0 ] && ok "matrix default zai-stale: follow-up render started nothing new" \
     || bad "matrix default follow-up: $(zai_py) log=[$(tr '\n' '|' < "$h/py.log")]"
+gquiet
 rm -f "$gcache/zai-usage.json"
+: > "$h/py.log"
 out=$(drender "$gin")
 gcheck zai-missing "$out"
-gfresh
+gquiet
+zai_line=$(grep -c -- 'zai-usage --line' "$h/py.log" 2>/dev/null || true)
+[ "$zai_line" = 1 ] && [ "$(zai_py)" = 0 ] \
+    && ok "matrix default zai-missing: exactly one refresh start (the --line fallback)" \
+    || bad "matrix default zai-missing starts: line=$zai_line json-bg=$(zai_py) log=[$(tr '\n' '|' < "$h/py.log")]"
 out=$(drender "$gin")
 gcheck zai-fresh "$out"
 # i. pct-less cache, fresh: the real --line text (uncal / local est) renders
 # and no refresh starts; the +Ns staleness suffix is kept off by seeding now.
+gquiet
 printf '{"as_of":%s,"source":"local","five_hour_winv":0.0,"five_hour_inv":0,"five_hour_wtok":0.0,"week_winv":0.0,"week_inv":0,"week_wtok":0.0,"week_reset_at":0}' "$(date +%s)" > "$gcache/zai-usage.json"
 : > "$h/py.log"
 out=$(strip <<< "$(drender "$gin")")
 grep -q 'uncal' <<< "$out" && grep -q 'local est' <<< "$out" && [ "$(zai_py)" = 0 ] \
     && ok "matrix default zai-nopct: real --line fallback renders, no refresh start" \
     || bad "matrix default zai-nopct: starts=$(zai_py) out=$out"
+# j. stale cache, slow render: the render shows the cache as it was before the
+# refresh. The cat shim holds the render's cache read for up to 2 s waiting for
+# the cache to turn fresh, so a refresh started before the read would show.
+mkdir -p "$h/catshim"
+cat > "$h/catshim/cat" <<SHIM
+#!/bin/bash
+for a in "\$@"; do
+    case "\$a" in *zai-usage.json)
+        for _ in \$(seq 20); do
+            [ \$(( \$(date +%s) - \$(stat -c %Y "\$a" 2>/dev/null || echo 0) )) -lt 60 ] && break
+            sleep 0.1
+        done ;;
+    esac
+done
+exec "$(command -v cat)" "\$@"
+SHIM
+chmod +x "$h/catshim/cat"
+gquiet
+printf '{"as_of":%s,"source":"api","five_hour_pct":71,"week_pct":72,"five_hour_reset_at":1790003600,"week_reset_at":1790400000}' "$(date +%s)" > "$gcache/zai-usage.json"
+touch -d '10 minutes ago' "$gcache/zai-usage.json"
+out=$(strip <<< "$(PATH="$h/catshim:$PATH" drender "$gin")")
+grep -q 'z\.ai 5h: 71%.* wk: 72%' <<< "$out" \
+    && ok "matrix default zai-stale, slow render: shows the cache from before the refresh" \
+    || bad "matrix default zai-stale slow render: $out"
+gquiet
 
 # 61. Writer-sweep janitor (TASK-408): the render's daily sweep of this dir's
 # dead artifacts, per the retention classes (ctx-*/lock 30d, tmps/refreshing 1h,
