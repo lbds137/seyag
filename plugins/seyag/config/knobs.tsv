@@ -245,7 +245,7 @@ SYG_LOSSY_PIPE_GATE_DISCARDS	user	guards	1	Set to 0 to disable only the lossy-pi
 SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS	user	guards	unset	Whitespace-separated extra launch command words the lossy-pipe-guard gate-discard check recognizes beside suites and long-job runs; unset or set-but-empty adds none.	-
 SYG_LOSSY_PIPE_GH_WRAPPERS	user	guards	unset	Whitespace-separated read-wrapper command tokens guarded against head/tail/sed truncation in lossy-pipe-guard.	-
 SYG_LOSSY_PIPE_JOBS	user	guards	1	Set to 0 to disable lossy-pipe-guard on long-job runner run commands piped into any filter.	-
-SYG_LOSSY_PIPE_REWRITE	user	guards	0	Set to 1 so lossy-pipe-guard swaps a final tail/head on git, gh, suite or job output for keep-tail (full output saved) instead of blocking. An allowlist must permit keep-tail; unsafe shapes still block.	-
+SYG_LOSSY_PIPE_REWRITE	user	guards	0	Set to 1 so lossy-pipe-guard swaps a final tail/head on git, gh, suite or job output for keep-tail (full output saved) instead of blocking. Needs keep-tail visible to the hook and in any allowlist; unsafe shapes block.	-
 SYG_LOSSY_PIPE_STATE_CMDS	user	guards	unset	Whitespace-separated state-changing command words that lossy-pipe-guard treats like git commit/push: any filter piped off a listed word blocks; unset or empty leaves only git commit/push.	-
 SYG_LOSSY_PIPE_SUITES	user	guards	1	Set to 0 to disable lossy-pipe-guard on test and probe suite commands piped into head/tail/sed.	-
 SYG_MAX_PARALLEL	user	misc	unset	Host cap on parallel jobs, applied by resource-profile on top of any profile.	host

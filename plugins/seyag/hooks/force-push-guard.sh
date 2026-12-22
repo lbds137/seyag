@@ -22,7 +22,8 @@
 #     non-empty literal word pass. A deny wins over an ask anywhere in the command.
 #     `-n`/`--dry-run`, `--delete`/`-d` and a temp-root repo are never hits;
 #     `SYG_FORCE_PUSH_ALLOW` does not excuse one. A destination that ends in the
-#     same expansion after a `/` (`"$B:refs/heads/$B"`) passes, because it empties too.
+#     same parameter expansion after a `/` (`"$B:refs/heads/$B"`) passes, because it
+#     empties too; a command substitution does not, because two runs can differ.
 #   - A hit is a `git push` (not `-n`/`--dry-run`) that forces: `-f`, `--force`,
 #     `--force-with-lease` (bare or `=...`), a short-flag bundle holding `f`, or
 #     any refspec starting with `+`. `--force-if-includes` alone does not force;
@@ -45,7 +46,8 @@
 #   - The prefilter matches raw `push`, so a word split by quoting (`pu""sh`)
 #     skips the judge.
 #   - Empty-source check: a value set in the same command from literals passes,
-#     because the walk knows it. A value checked some other way (`[ -n "$C" ] &&
+#     because the walk knows it. A variable set in the hook's own environment
+#     counts as known too. A value checked some other way (`[ -n "$C" ] &&
 #     git push ...`) is still denied, because the guard does not read conditions.
 #     A single-quoted or escaped `$C` is judged like an expansion.
 #   - Option values that look like flags and git aliases are not expanded.

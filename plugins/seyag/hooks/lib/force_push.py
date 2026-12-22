@@ -78,11 +78,12 @@ class Context:
 
 
 def parse_push(rest):
-    """(forces, dry, refspecs, given_remote, refless, hard) for the words after `git push`.
+    """(forces, dry, refspecs, given_remote, refless, hard, delete) for the words after `git push`.
 
     given_remote is the positional remote, or None when none was given; hard is
-    True when a non-lease force (-f, --force, a +refspec) is present."""
-    dry = False
+    True when a non-lease force (-f, --force, a +refspec) is present; delete is
+    True for --delete or a -d flag, alone or in a short bundle."""
+    dry = delete = False
     hard_at = nohard_at = lease_at = nolease_at = -1
     refless = False
     positional = []
@@ -109,6 +110,7 @@ def parse_push(rest):
             nolease_at = i
         elif w in REFLESS_FLAGS:
             refless = True
+            delete = delete or w in ("--delete", "-d")
         elif w.startswith("--"):
             pass
         elif w.startswith("-") and len(w) > 1:
@@ -117,6 +119,8 @@ def parse_push(rest):
                     hard_at = i
                 elif c == "n":
                     dry = True
+                elif c == "d":
+                    delete = refless = True
                 elif c == "o":
                     if j == len(w) - 2:
                         i += 1  # `-o` last in the bundle: its value is the next word
@@ -128,7 +132,7 @@ def parse_push(rest):
     plus = any(r.startswith("+") for r in refspecs)
     hard = hard_at > nohard_at or plus
     forces = hard or lease_at > nolease_at
-    return forces, dry, refspecs, given_remote, refless, hard
+    return forces, dry, refspecs, given_remote, refless, hard, delete
 
 
 def _git(d, *args):
@@ -229,7 +233,14 @@ def push_dest(d, given_remote):
 
 
 def _match_close(s, i, opener, closer):
-    """Index just past the bracket closing s[i] (an opener), honouring nesting; None when unclosed."""
+    """Index just past the bracket closing s[i] (an opener), honouring nesting; None when unclosed.
+
+    Quotes are ignored, so a bracket inside quotes can leave it unclosed or close it early.
+    Unclosed: _expansion_at gives None, so the refspec is not a hit; _opens calls the word
+    open, so rejoin_substitutions joins the following words and, if it never closes, keeps
+    them as they were. Closed early: _expansion_at ends the expansion there and the rest is
+    read as more of the source (a literal character means no hit, a ':' ends the source);
+    _opens calls the word closed, so no further words are joined."""
     depth = 0
     for j in range(i, len(s)):
         if s[j] == opener:
@@ -293,7 +304,9 @@ def _empty_refspec(spec, state):
     src, dst = expanded[:got[0]], expanded[got[0] + 1:]
     # git refuses ':refs/heads/' and deletes nothing for ':', so a destination that
     # ends in the source after a '/' (or is the source alone) empties with it.
-    head = dst[:len(dst) - len(src)] if dst.endswith(src) else None
+    # Parameter expansions only: two runs of a command substitution can differ.
+    repeats = dst.endswith(src) and "$(" not in src and "`" not in src
+    head = dst[:len(dst) - len(src)] if repeats else None
     if head is not None and (head == "" or head.endswith("/")):
         return None
     raw_split = _split_source(raw)
@@ -330,10 +343,8 @@ def empty_source_hit(rest, state):
 
     An explicit delete (--delete, -d) and a dry run are never a hit."""
     words = rejoin_substitutions(rest)
-    if "--delete" in words or "-d" in words:
-        return None
-    _, dry, refspecs, _, _, _ = parse_push(words)
-    if dry:
+    _, dry, refspecs, _, _, _, delete = parse_push(words)
+    if dry or delete:
         return None
     for spec in refspecs:
         hit = _empty_refspec(spec, state)
@@ -359,7 +370,7 @@ def judge_git(unwrapped, state, payload_cwd, sid):
     eff_dir, subcmd, rest = commit_diff.parse_git(strip_redirections(unwrapped[1:]), base)
     if subcmd != "push":
         return None
-    forces, dry, refspecs, given_remote, refless, hard = parse_push(rest)
+    forces, dry, refspecs, given_remote, refless, hard, _ = parse_push(rest)
     remote = given_remote or "origin"
     eff_dir = expand_home(expand_vars(eff_dir, state))
     d = None if (state.unknown or unresolvable_cd_target(eff_dir)) else eff_dir

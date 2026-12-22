@@ -10,10 +10,11 @@ The whole stream goes to a private file (0600) in the dir `scratch-dir keep-tail
 dropped, one stderr line names their count and that file; when none were, the file is removed and nothing is
 said. stdin is always read to its end, so CMD never gets SIGPIPE, also under --head; output starts only once
 CMD has finished. When the stream cannot be saved (no scratch dir, disk full), everything received goes to
-stdout whole, with one stderr line giving the reason. The newest 20 saved files are kept.
+stdout whole, with one stderr line giving the reason. The newest 20 saved files are kept. The saved files have
+no size limit.
 
 Exit 0 (CMD's own status is not shown: read PIPESTATUS); 2 on bad usage, after printing stdin whole; 1 when
-stdin itself cannot be read.
+stdin itself or the saved output cannot be read.
 """
 import os
 import re
@@ -209,6 +210,8 @@ def keep(count, head):
             if os.fstat(fd).st_nlink:
                 say("stdout failed (%s); full output: %s" % (exc, path))
             return
+        except OSError as exc:
+            raise OSError("could not print the saved output (%s); full output: %s" % (why(exc), path)) from exc
         remove(path)
         return
 
@@ -220,13 +223,15 @@ def keep(count, head):
         except StdoutGone:
             pass
         return
-    cut = cut_point(fd, size, count if head else total - count)
     try:
+        cut = cut_point(fd, size, count if head else total - count)
         emit_range(fd, *((0, cut) if head else (cut, size)))
     except StdoutGone as exc:
         say("stdout failed (%s); full output: %s" % (exc, path))
         prune(path)
         return
+    except OSError as exc:
+        raise OSError("could not print the saved output (%s); full output: %s" % (why(exc), path)) from exc
     say("showed %s %d of %d lines; full output: %s (the command's own exit status is not shown)"
         % ("first" if head else "last", count, total, path))
     prune(path)

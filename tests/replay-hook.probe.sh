@@ -64,7 +64,7 @@ grep -qF "gh pr view 3" <<<"$out" \
   && bad "mined-corpus command leaked into output" || ok "mined-corpus command (gh pr view 3) not replayed"
 
 # A guard that offers a rewrite (exit 2 plus updatedInput) is counted apart.
-outrw=$(SYG_LOSSY_PIPE_REWRITE=1 "$RH" lossy-pipe-guard --since 1 --slug proj-slug --projects-dir "$T")
+outrw=$(SYG_LOSSY_PIPE_REWRITE=1 PATH="$REPO/plugins/seyag/bin:$PATH" "$RH" lossy-pipe-guard --since 1 --slug proj-slug --projects-dir "$T")
 _pipe_out=$(grep -A3 -xF -- "--- rewritten ---" <<<"$outrw") \
   && [ "$(grep -A3 -xF "command: gh pr view 1 --json title | head -5" <<<"$_pipe_out")" = "command: gh pr view 1 --json title | head -5
 to: gh pr view 1 --json title | keep-tail --head 5

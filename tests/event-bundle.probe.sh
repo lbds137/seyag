@@ -949,8 +949,9 @@ eq_hook lossy-pipe-guard -- \
   "$PROJ|echo hi | tail -1" \
   "$PROJ|mem-gate | tail -1"
 # The same guard with the rewrite on: a rewrite, a refusal and an allow, alike
-# in both modes.
-eq_hook lossy-pipe-guard SYG_LOSSY_PIPE_REWRITE=1 -- \
+# in both modes. The rewrite needs keep-tail on the hook's PATH.
+RW_PATH="$REPO/plugins/seyag/bin:$PATH"
+eq_hook lossy-pipe-guard SYG_LOSSY_PIPE_REWRITE=1 PATH="$RW_PATH" -- \
   "$PROJ|git push 2>&1 | tail -5" \
   "$PROJ|git push | tail -1 && echo go" \
   "$PROJ|git status --short"
@@ -978,7 +979,7 @@ mkdir -p "$LPV/config"; cp "$REPO/plugins/seyag/config/knobs.tsv" "$LPV/config/"
 RW_CMD=$'git commit -m "it\'s \\"$x\\" é | tail -5" \\\n  2>&1 | tail -5'
 for mode in 1 0; do
   jq -n --arg c "$RW_CMD" '{tool_name:"Bash",tool_input:{command:$c,description:"d é",timeout:5}}' >"$LPV/payload"
-  CLAUDE_PROJECT_DIR="$PROJ" SYG_EVENT_BUNDLE=$mode SYG_LOSSY_PIPE_REWRITE=1 \
+  CLAUDE_PROJECT_DIR="$PROJ" SYG_EVENT_BUNDLE=$mode SYG_LOSSY_PIPE_REWRITE=1 PATH="$RW_PATH" \
     bash "$LPV/hooks/run.sh" --event PreToolUse --only lossy-pipe-guard \
     <"$LPV/payload" >"$LPV/out" 2>"$LPV/err"; lpv_rc=$?
   if [ "$lpv_rc" = 0 ] && [ ! -s "$LPV/err" ] \
@@ -989,7 +990,7 @@ for mode in 1 0; do
     bad "lossy-pipe-guard rewrite (SYG_EVENT_BUNDLE=$mode): rc=$lpv_rc out=$(cat "$LPV/out") err=$(cat "$LPV/err")"
   fi
 done
-payload Bash 'git push | tail -1 && echo go' | CLAUDE_PROJECT_DIR="$PROJ" SYG_LOSSY_PIPE_REWRITE=1 \
+payload Bash 'git push | tail -1 && echo go' | CLAUDE_PROJECT_DIR="$PROJ" SYG_LOSSY_PIPE_REWRITE=1 PATH="$RW_PATH" \
   bash "$LPV/hooks/run.sh" --event PreToolUse --only lossy-pipe-guard \
   >"$LPV/out" 2>"$LPV/err"; lpv_rc=$?
 if [ "$lpv_rc" = 2 ] && [ ! -s "$LPV/out" ] && grep -q 'LOSSY PIPE GUARD' "$LPV/err"; then

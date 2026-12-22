@@ -391,6 +391,8 @@ deny '8l + source is denied, not asked' "$REPO" 'git push origin "+$C:refs/heads
 deny '8m second refspec' "$REPO" 'git push origin main "$C:refs/heads/b"'
 deny '8n deny wins over an earlier ask' "$REPO" 'git push -f origin x; git push origin "$C:refs/heads/b"'
 deny '8o the force allow list does not excuse it' "$REPO" 'git push origin "$C:refs/heads/feat/x"' SYG_FORCE_PUSH_ALLOW='feat/*'
+# 8p: bash -c positional arguments are not tracked, so this is denied although $1
+# is set there: a known false positive.
 deny '8p git -C and bash -c' "$TMP" "bash -c 'git -C $REPO push origin \"\$1:refs/heads/b\"' _ x"
 
 pass '8q ${C:?}' "$REPO" 'git push origin "${C:?}:refs/heads/b"'
@@ -447,6 +449,21 @@ if [ "$rc8an" -ne 0 ] && [ -n "$pre8an" ] && [ -n "$post8an" ]; then
 else
   echo "FAIL [8an git refuses an emptied destination and keeps the branch]: rc=$rc8an before=$pre8an after=$post8an"; fail=1
 fi
+
+# 8ao-8aq: two runs of a command substitution can differ, so a destination that
+# ends in the same one does not empty with it.
+deny '8ao same $(...) in source and destination' "$REPO" 'git push origin "$(cmd):refs/heads/$(cmd)"'
+deny '8ap same unquoted backtick in source and destination' "$REPO" 'git push origin `cmd`:refs/heads/`cmd`'
+deny '8aq same ${B:-$(cmd)} in source and destination' "$REPO" 'git push origin "${B:-$(cmd)}:refs/heads/${B:-$(cmd)}"'
+
+# 8ar-8au: --delete/-d is read from the push's flags, not from any word.
+deny '8ar -d as the value of -o is not a delete' "$REPO" 'git push -o -d origin "$C:refs/heads/b"'
+ask '8as -fd with a variable source still forces' "$REPO" 'git push -fd origin "$B:refs/heads/b"'
+ask '8at -fd with a literal branch asks' "$REPO" 'git push -fd origin b'
+pass '8au -d with a variable' "$REPO" 'git push -d origin "$B"'
+
+deny '8av push inside a substitution' "$REPO" 'echo "$(git push origin "$C:refs/heads/b")"'
+pass '8aw a variable set in the hook environment counts as known' "$REPO" 'git push origin "$C:refs/heads/b"' C=main
 
 [ "$fail" = 0 ] && echo "force-push-guard probe: all ok" || echo "force-push-guard probe: FAILED"
 exit "$fail"

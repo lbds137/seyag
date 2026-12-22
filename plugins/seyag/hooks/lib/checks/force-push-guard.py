@@ -1,7 +1,7 @@
 """force-push-guard check module (TASK-344 event bundle): check(payload_text)
 reproduces, byte for byte, what hooks/force-push-guard.sh printed and exited
-before its python judge call moved here. The judgment stays in lib/force_push.py
-UNCHANGED (it runs its judge walk on import, reading the command text on fd 3,
+before its python judge call moved here. The judgment lives in lib/force_push.py
+(it runs its judge walk on import, reading the command text on fd 3,
 which check() feeds, capturing what the judge prints). The field reads are
 lib/json_fields.py's (the check family's shared home for the jq-parity
 helpers, imported at module top — a load failure is an allow, the way both

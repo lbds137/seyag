@@ -109,6 +109,25 @@ rm -rf "$STORE"; seq 51 100 >&7; exec 7>&-
 wait "$pid"; rc=$?
 [ "$rc" = 0 ] && cmp -s "$T/plain" "$T/out" && grep -q 'its file was deleted' "$T/err" \
   && ok "a saved file deleted during the run prints everything" || bad "deleted file: rc=$rc err=$(cat "$T/err")"
+# The saved file is emptied under the run: the final read fails, so its path is named. N=2 cuts, N=500 keeps all.
+for n in 2 500; do
+  clear_store; rm -f "${T:?}/fifo"; mkfifo "$T/fifo"
+  "$KT" "$n" <"$T/fifo" >"$T/out" 2>"$T/err" & pid=$!
+  exec 7>"$T/fifo"; seq 1 100 >&7
+  file=""
+  for _ in $(seq 1 100); do
+    file=$(saved)
+    [ -n "$file" ] && [ "$(stat -c %s "$file")" = 292 ] && break
+    sleep 0.1
+  done
+  [ -n "$file" ] && : >"$file"
+  exec 7>&-
+  wait "$pid"; rc=$?
+  [ "$rc" = 1 ] && [ "$(wc -l <"$T/err")" = 1 ] && [ -n "$file" ] && grep -qF "full output: $file" "$T/err" \
+    && ! grep -q Traceback "$T/err" \
+    && ok "a failed final read names the saved file: N=$n" \
+    || bad "failed final read, N=$n: rc=$rc file=$file err=$(cat "$T/err")"
+done
 
 # --- retention ---
 clear_store; run "$T/plain" 1
