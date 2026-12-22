@@ -72,6 +72,11 @@ tail_case "empty file" 0 "" "$tmp/empty.jsonl"
 printf '%s\r%s\n' "$user_line" "$err_line" > "$tmp/cr.jsonl"
 tail_case "a bare carriage return ends a line" 1 "T stalled 30m rate_limit" "$tmp/cr.jsonl"
 tail_case "a pipe, which cannot seek" 1 "T stalled 30m rate_limit" <(cat "$tmp/err.jsonl")
+printf '%s\r\n' "$user_line" "$err_line" > "$tmp/crlf.jsonl"
+tail_case "CRLF line endings" 1 "T stalled 30m rate_limit" "$tmp/crlf.jsonl"
+nested=$(printf '[%.0s' {1..100000})  # nested too deep for json.loads: a full forward read exits 2 on it
+printf '%s\n' "$nested" "$err_line" > "$tmp/nested.jsonl"
+tail_case "a line before the newest entry is not parsed" 1 "T stalled 30m rate_limit" "$tmp/nested.jsonl"
 
 # reset parsing: one error entry with the given text, 30 minutes old (or custom timestamp $3)
 err_with() { # file text [timestamp]
@@ -488,6 +493,31 @@ out=$(PATH="$tmp/stub:$PATH" HOME="$tmp" "$STALLED" 2>"$tmp/live.err"); rc=$?
 err_out=$(cat "$tmp/live.err")
 [ "$rc" = 2 ] && [ "$out" = $'first stalled 30m rate_limit\nsecond stalled 30m rate_limit' ] && [ -n "$err_out" ] \
   && ok || bad "live path continues after check_file exit 2 (rc=$rc out=$out err=$err_out)"
+
+# one scan starts the same number of processes for one session as for three, and finds each transcript
+# by its exact name: a sessionId holding [ ] is its own file, and a file named only ".jsonl" is no session
+many="$tmp/many"; mkdir -p "$many/.claude/projects/proj" "$many/bin"
+for id in sid-1 sid-2 'sid[3]'; do cp "$tmp/err.jsonl" "$many/.claude/projects/proj/$id.jsonl"; done
+: > "$many/.claude/projects/proj/.jsonl"
+for tool in python3 find; do
+  printf '#!/bin/sh\necho %s >> "%s/starts"\nexec "%s" "$@"\n' "$tool" "$many" "$(command -v "$tool")" > "$many/bin/$tool"
+done
+many_run() { # agents JSON: sets rc, out and starts
+  printf '%s\n' "$1" > "$many/agents.json"
+  printf '#!/bin/sh\ncat "%s"\n' "$many/agents.json" > "$many/bin/claude"
+  chmod +x "$many/bin/"*
+  : > "$many/starts"
+  out=$(PATH="$many/bin:$PATH" HOME="$many" "$STALLED" 2>&1); rc=$?
+  starts=$(sort "$many/starts" | uniq -c | tr -s ' \n' ' ')
+}
+many_run '[{"name":"a","sessionId":"sid-1"}]'
+one_starts=$starts
+[ "$rc" = 1 ] && [ "$out" = "a stalled 30m rate_limit" ] && [[ $one_starts == *find* && $one_starts == *python3* ]] \
+  && ok || bad "one session (rc=$rc out=$out starts=$starts)"
+many_run '[{"name":"a","sessionId":"sid-1"},{"name":"b","sessionId":"sid-2"},{"name":"c","sessionId":"sid[3]"}]'
+[ "$rc" = 1 ] && [ "$out" = $'a stalled 30m rate_limit\nb stalled 30m rate_limit\nc stalled 30m rate_limit' ] \
+  && ok || bad "three sessions in list order, one with brackets in its id (rc=$rc out=$out)"
+[ "$starts" = "$one_starts" ] && ok || bad "three sessions start no more processes than one ($one_starts vs $starts)"
 
 # api-request-blob: trailing after an API error still leaves the session stalled; replaying an API error after recovery is not stalled
 { cat "$tmp/err.jsonl"
