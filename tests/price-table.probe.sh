@@ -629,6 +629,7 @@ PT, T = sys.argv[1], sys.argv[2]
 loader = importlib.machinery.SourceFileLoader("price_table_probe", PT)
 spec = importlib.util.spec_from_loader("price_table_probe", loader)
 pt = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = pt  # a pool worker pickles scan_all's functions by module name
 loader.exec_module(pt)
 
 since = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=30)
@@ -668,17 +669,66 @@ class BrokenPool:
 inline = scan_with(10 ** 12)
 
 
+def with_cpus(n):
+    """Patch the CPU count the worker count reads, so a one-CPU machine still attempts a pool."""
+    saved = os.cpu_count, getattr(os, "process_cpu_count", None)
+    os.cpu_count = lambda: n
+    if saved[1] is not None:
+        os.process_cpu_count = lambda: n
+    return saved
+
+
+def restore_cpus(saved):
+    os.cpu_count = saved[0]
+    if saved[1] is not None:
+        os.process_cpu_count = saved[1]
+
+
+# Which rows really fork: the two fake-pool rows below replace ProcessPoolExecutor and never fork;
+# the ValueError row forks a real pool (CPU count faked to 4); the bash row above forks only where
+# the machine has more than one CPU.
 def pool_case(cls):
     real = concurrent.futures.ProcessPoolExecutor
+    cpus = with_cpus(4)
     concurrent.futures.ProcessPoolExecutor = cls
     try:
         got = scan_with(0)
     finally:
         concurrent.futures.ProcessPoolExecutor = real
+        restore_cpus(cpus)
     if cls.calls == 0:
         raise AssertionError("the pool was never attempted")
     if got != inline:
         raise AssertionError(f"pool result {got} differs from inline {inline}")
+
+
+IN_PROCESS = []
+
+
+def failing_scan(path, since_):
+    # Module level so a pool can pickle it by name. Only the parent's own calls land in IN_PROCESS;
+    # a worker's call appends to its own copy.
+    IN_PROCESS.append(path)
+    raise ValueError("line is not JSON in a worker")
+
+
+def value_error_case():
+    in_process = IN_PROCESS
+    real_scan = pt.scan_file
+    pt.scan_file = failing_scan
+    cpus = with_cpus(4)
+    try:
+        scan_with(0)
+    except ValueError as exc:
+        if "not JSON" not in str(exc):
+            raise
+    else:
+        raise AssertionError("the worker's ValueError never reached the caller")
+    finally:
+        pt.scan_file = real_scan
+        restore_cpus(cpus)
+    if in_process:
+        raise AssertionError(f"scan_file ran in-process {len(in_process)} time(s) after the worker's ValueError")
 
 
 def block_case():
@@ -704,6 +754,7 @@ def row(name, fn):
 
 row("--audit scan: a pool that cannot be made gives the inline result", lambda: pool_case(NoPool))
 row("--audit scan: a broken pool gives the inline result", lambda: pool_case(BrokenPool))
+row("--audit scan: a ValueError from scan_file in a worker propagates without an in-process rescan", value_error_case)
 row("--audit scan: a small scan block gives the same ids as the normal block", block_case)
 for verdict, name, detail in rows:
     print(f"{verdict}\t{name}\t{detail}")

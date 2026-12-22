@@ -13,7 +13,7 @@ over = [
   { path = "plugins/seyag/bin/api-credit", ceiling = 1800, why = "over the limit at seeding (2304 lines); TASK-518 raised the ceiling for the hourly usage-report path; TASK-519 split the pricing helpers and the provider-spend code into plugins/seyag/lib/credit_common.py and credit_provider.py (1731 lines now); what is left is grants, the anchor and command code; split before it grows" },
   { path = "plugins/seyag/bin/claude-role", ceiling = 2100, why = "over the limit at seeding (2020 lines); split before it grows" },
   { path = "plugins/seyag/bin/safe-worktree-clean", ceiling = 3100, why = "over the limit at seeding (3017 lines); split before it grows" },
-  { path = "plugins/seyag/bin/session-log", ceiling = 2400, why = "over the limit at seeding (2359 lines); split before it grows" },
+  { path = "plugins/seyag/bin/session-log", ceiling = 1900, why = "over the limit at seeding (2359 lines); TASK-528 moved the time, display and transcript-reading helpers into plugins/seyag/lib/session_common.py and the stats block into session_stats.py, and the pool runner into fork_pool.py (1848 lines now); what is left is the list, grep, ledger, mark and asks commands; split before it grows" },
   { path = "plugins/seyag/hooks/lib/checks/pr-merge-review-check.py", ceiling = 2300, why = "over the limit at seeding (2295 lines); split before it grows" },
   { path = "plugins/seyag/hooks/lib/shell_quotes.py", ceiling = 3400, why = "over the limit at seeding (3361 lines); split before it grows" },
 ]
@@ -36,3 +36,11 @@ pattern = "\\.claude/projects/"
 scope = ["plugins/seyag/**", "!**/*.probe.sh"]
 max = 11
 decided = "seeded 2026-12-20 from homes-check --report; probe files are out of scope"
+
+# One pool for the plugin: lib/fork_pool.py makes it, and session-log and price-table call it.
+[[count]]
+job = "fork-pool"
+pattern = "ProcessPoolExecutor\\("
+scope = ["plugins/seyag/**", "!**/*.probe.sh"]
+max = 1
+decided = "lib/fork_pool.py is the one place that makes a pool; session-log and price-table call its pool_map"

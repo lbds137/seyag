@@ -873,6 +873,14 @@ jq() { python3 -c 'import json,sys; d=json.load(sys.stdin); g={"|".join(x["key"]
 RETRIES="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["retries"])' < "$T/out")"
 [ "$RETRIES" = "{'python-heredoc-edit-guard': {'blocks': 1, 'retried': 1, 'moved_on': 0}, 'pr-body-ref-gate': {'blocks': 1, 'retried': 0, 'moved_on': 1}, 'x-gate': {'blocks': 1, 'retried': 0, 'moved_on': 1}}" ] \
   && ok "hook block then the same tool in the next reply = retried; a different tool = moved_on (a same-name sibling call in the blocked message does not count); all three keys always present" || bad "retries: $RETRIES"
+# The bin finds its lib modules through its real path, so a symlink to it in another directory works.
+LINKBIN="$T/linked-bin"; mkdir -p "$LINKBIN"; ln -s "$SL" "$LINKBIN/session-log"
+CLAUDE_PROJECTS_DIR="$STATS" "$LINKBIN/session-log" stats --since 2026-10-01 --until 2026-10-01 --json > "$T/lk.out" 2> "$T/lk.err"; lkrc=$?
+LKGREP=$(CLAUDE_PROJECTS_DIR="$STATS" "$LINKBIN/session-log" grep --no-archive --no-history --no-corpus --no-agy "plain note" 2> "$T/lk2.err"; echo "rc=$?")
+if [ "$lkrc" = 0 ] && python3 -c 'import json,sys; json.load(sys.stdin)' < "$T/lk.out" && [ ! -s "$T/lk.err" ] \
+   && grep -qF 'plain note' <<<"$LKGREP" && grep -qF 'rc=0' <<<"$LKGREP" && [ ! -s "$T/lk2.err" ]; then
+    ok "stats and grep run through a symlinked bin in another directory (the lib modules load from the real path)"
+else bad "stats and grep through a symlinked bin (stats rc $lkrc: $(cat "$T/lk.err"); grep: $LKGREP / $(cat "$T/lk2.err"))"; fi
 srun stats --since 2026-10-01 --until 2026-10-01 --subagents --json && [ "$(jq 'sorted(g)')" = "['anthropic:claude-opus-5-5', 'openrouter:z-ai/glm-5.3-flash', 'unknown:mystery-1', 'zai:glm-5.3-flash', 'zai:glm-5.3-flash/sub']" ] \
   && ok "--subagents adds the subagent file under a /sub key" || bad "subagents: $(jq 'sorted(g)')"
 [ "$(jq 'g["zai:glm-5.3-flash/sub"]["owner_turns"]')" = 0 ] && ok "a subagent file's user entries (dispatch prompts) are not owner turns" || bad "sub owner turns: $(jq 'g["zai:glm-5.3-flash/sub"]["owner_turns"]')"

@@ -60,7 +60,6 @@ import argparse
 import copy
 import fnmatch
 import functools
-import itertools
 import json
 import os
 import re
@@ -79,6 +78,10 @@ try:
     config_env.syg_config_env(_SYG_ROOT)
 except Exception:
     pass
+
+# The fork-pool runner, kept outside config_env's try/except.
+sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
+from fork_pool import pool_map, worker_count  # noqa: E402
 
 MANAGED_FILE = "/etc/claude-code/managed-settings.json"
 OR_MODELS_URL = "https://openrouter.ai/api/v1/models"
@@ -111,8 +114,8 @@ TABLE = {
     "glm-5.3":              (1.40, 4.40, 0.26, 0),    # z.ai page 2026-10-02, re-verified 2026-10-08
     "glm-5.4[1m]":          (1.40, 4.40, 0.26, 0),    # z.ai page 2026-12-10 (GLM-5.4 row: $1.4 in, $0.26 cached in, $4.4 out; storage "Limited-time Free" — identical to 5.3)
     "glm-5.4":              (1.40, 4.40, 0.26, 0),    # z.ai page 2026-12-10
-    # OpenRouter ids. z-ai rows: OR's /api/v1/models pricing block, fetched
-    # 2026-10-02, rows re-synced 2026-12-12; no input_cache_write published —
+    # OpenRouter ids. z-ai rows: OR's /api/v1/models pricing block;
+    # each row's note gives its own sync date; no input_cache_write published —
     # cacheWrite = prompt-rate assumption on cache_creation (pending the
     # generation-record check).
     "z-ai/glm-5.3-flash":   (0.11, 0.6, 0.02, 0.11),   # OR models re-synced 2026-12-21 (cacheWrite = prompt-rate assumption)
@@ -498,7 +501,8 @@ def scan_file(path, since):
     order: not covered, not a marker, confirmed by confirmed_line(). Reads the file
     in blocks that end on a line end; the regex picks candidate ids (distinct raw
     values, decoded once), and only the lines that name a candidate are parsed.
-    An id is parsed for only until it is confirmed. An unreadable file yields []."""
+    Lines that name a candidate are parsed for that id only until the id is confirmed.
+    An unreadable file yields []."""
     found = []
     seen = set()
     try:
@@ -568,31 +572,29 @@ def pool_min_bytes():
         return POOL_MIN_BYTES
 
 
+def _scan_files(since, files):
+    """scan_file() over one batch of files, in batch order: the function a pool worker runs."""
+    return [scan_file(f, since) for f in files]
+
+
 def scan_all(files, since):
     """scan_file() for each file, in file order: inline when the files total under
-    pool_min_bytes() or there is one worker only, else on a fork pool (map keeps the
-    order, so the file named for an id stays the first one). A file that vanishes
-    counts as 0 bytes. A pool that cannot be made or breaks scans inline instead."""
+    pool_min_bytes() or there is one worker only, else on a fork pool (batches of 8
+    files keep the order, so the file named for an id stays the first one). A file that
+    vanishes counts as 0 bytes. A pool that cannot be made or breaks scans inline instead."""
     total = 0
     for f in files:
         try:
             total += os.stat(f).st_size
         except OSError:
             pass
-    cpus = (getattr(os, "process_cpu_count", None) or os.cpu_count)() or 1
-    workers = min(len(files), cpus, 3)
+    workers = worker_count(len(files), 3)
     if total >= pool_min_bytes() and workers > 1:
-        import multiprocessing
-        from concurrent.futures import ProcessPoolExecutor
-        from concurrent.futures.process import BrokenProcessPool
-
         table()  # cache the table before forking, so an invalid-tag line prints once
-        ctx = multiprocessing.get_context("fork")
-        try:
-            with ProcessPoolExecutor(workers, mp_context=ctx) as pool:
-                return list(pool.map(scan_file, files, itertools.repeat(since), chunksize=8))
-        except (OSError, ValueError, BrokenProcessPool):
-            pass  # the pool could not be made or broke: scan in-process below
+        batches = [files[i:i + 8] for i in range(0, len(files), 8)]
+        results = pool_map(functools.partial(_scan_files, since), batches, workers)
+        if results is not None:
+            return [r for batch_out in results for r in batch_out]
     return [scan_file(f, since) for f in files]
 
 
