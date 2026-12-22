@@ -171,7 +171,7 @@ jobs:
     if: ${{ !cancelled() && github.event.pull_request.user.login != 'dependabot[bot]' }}
 
     runs-on: ubuntu-latest
-    # 12-20: over 30 days and the 11 repos no review job that ended in success or failure ran longer than
+    # 2026-12-20: over 30 days and the 11 repos no review job that ended in success or failure ran longer than
     # 10.8 min (the longest success was 9.1). Jobs cancelled by a newer push are not counted; no cap cut
     # a job short, as this is the first one. 20 is about 1.85x the longest, so a z.ai fallback has room
     # after a slow first attempt, but a very slow attempt followed by a very slow fallback could still
@@ -383,7 +383,7 @@ jobs:
           # gh refuses a diff that carries terminal escape bytes (a colour-golden fixture does)
           # unless told to allow them; the bytes are then made visible so the reviewer reads them as text.
           gh pr diff "$PR" --repo "$REPO" --allow-escape-sequences > .review-context/diff.raw || {
-            echo "::error::The diff could not be fetched (an API error, or the PR is over GitHub's diff size limit). Re-run the job; if it is too large, review and merge it by hand."
+            echo "::error::The diff could not be fetched (an API error, or the PR is over GitHub's diff size limit). Re-run all jobs of the pull request's run; if it is too large, review and merge it by hand."
             exit 1
           }
           # Through a temp name, so a failing sed never leaves a truncated diff.patch to be reviewed.
