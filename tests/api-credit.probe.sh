@@ -3066,14 +3066,18 @@ if jq -e '.booked and .kind=="paid"' <<< "$out" > /dev/null 2>&1 \
 else bad "47d2: $out / $(cat "$B/d2.jsonl" 2>&1)"; fi
 
 # 47h. An empty --kind, or one of blanks only, is a booking error: exit 2, file unchanged.
+#      'unspecified' (bare or padded) is the unlabelled-money name: also exit 2.
 kb "$B/h.jsonl" 1 h0 2026-10-12T10:00:00Z > /dev/null 2>&1
 cp "$B/h.jsonl" "$B/h.before"
 kb "$B/h.jsonl" 1 h1 2026-10-12T10:00:00Z --kind '' > /dev/null 2> "$B/h1.err"; rc1=$?
 kb "$B/h.jsonl" 1 h2 2026-10-12T10:00:00Z --kind '  ' > /dev/null 2> "$B/h2.err"; rc2=$?
-if [ "$rc1 $rc2" = "2 2" ] && cmp -s "$B/h.jsonl" "$B/h.before" \
-  && grep -q '^api-credit: book: --kind' "$B/h1.err" && grep -q '^api-credit: book: --kind' "$B/h2.err"; then
-  ok "47h: --kind '' and '  ' exit 2 from book itself, nothing written"
-else bad "47h: rc=$rc1/$rc2 $(cat "$B/h1.err" "$B/h2.err")"; fi
+kb "$B/h.jsonl" 1 h3 2026-10-12T10:00:00Z --kind unspecified > /dev/null 2> "$B/h3.err"; rc3=$?
+kb "$B/h.jsonl" 1 h4 2026-10-12T10:00:00Z --kind ' unspecified ' > /dev/null 2> "$B/h4.err"; rc4=$?
+if [ "$rc1 $rc2 $rc3 $rc4" = "2 2 2 2" ] && cmp -s "$B/h.jsonl" "$B/h.before" \
+  && grep -q '^api-credit: book: --kind' "$B/h1.err" && grep -q '^api-credit: book: --kind' "$B/h2.err" \
+  && grep -q '^api-credit: book: --kind' "$B/h3.err" && grep -q '^api-credit: book: --kind' "$B/h4.err"; then
+  ok "47h: --kind '', '  ', 'unspecified' and ' unspecified ' exit 2 from book itself, nothing written"
+else bad "47h: rc=$rc1/$rc2/$rc3/$rc4 $(cat "$B/h1.err" "$B/h2.err" "$B/h3.err" "$B/h4.err")"; fi
 
 # 47i. A third element that is a number, null or "" counts as unkinded, and items of other
 #      shapes are skipped: the $3 entry draws promo (10 - 3 = 7), no traceback.
@@ -3082,6 +3086,36 @@ e1=$(kbal "$B/i.jsonl" "$B/g.json" --json 2> "$B/i.err"); rc1=$?
 if [ "$rc1" = 0 ] && [ ! -s "$B/i.err" ] && no_unc "$e1" && jq -e '.remaining_by_kind=={"promo":7,"paid":5}' <<< "$e1" > /dev/null; then
   ok "47i: malformed third elements and items count as unkinded, no traceback"
 else bad "47i: rc=$rc1 $e1 / $(cat "$B/i.err")"; fi
+
+# 47l. A hand-written "kinds" key on a ledger row is not the kind split: a dict ({"paid":3})
+#      or a string ("paid") both read as an unkinded $3 booking, promo 10 - 3 = 7, paid 5.
+for n in l1 l2; do
+  v='{"paid":3}'; [ $n = l2 ] && v='"paid"'
+  printf '{"session_id":"book:l","day":"2026-10-12","first_ts":"2026-10-12T10:00:00Z","last_ts":"2026-10-12T10:00:00Z","cost_usd":3,"source":"book","kinds":%s}\n' "$v" > "$B/$n.jsonl"
+done
+e1=$(kbal "$B/l1.jsonl" "$B/g.json" --json 2> "$B/l1.err"); rc1=$?
+e2=$(kbal "$B/l2.jsonl" "$B/g.json" --json 2> "$B/l2.err"); rc2=$?
+if [ "$rc1 $rc2" = "0 0" ] && [ ! -s "$B/l1.err" ] && [ ! -s "$B/l2.err" ] \
+  && jq -e '.remaining_by_kind=={"promo":7,"paid":5}' <<< "$e1" > /dev/null \
+  && jq -e '.remaining_by_kind=={"promo":7,"paid":5}' <<< "$e2" > /dev/null; then
+  ok "47l: a hand-written kinds key (dict or string) on a ledger row is ignored: an unkinded \$3 (promo 7, paid 5)"
+else bad "47l: rc=$rc1/$rc2 $e1 / $e2 / $(cat "$B/l1.err" "$B/l2.err")"; fi
+
+# 47m. A repeated --kind: the last value wins (argparse fallback), so the booking is 'paid'.
+out=$(U 1 m1 2026-10-12T10:00:00Z | ac SYG_CREDIT_LEDGER="$B/m.jsonl" -- book --session book:clf --kind a --kind paid 2>&1)
+if jq -e '.booked and .kind=="paid"' <<< "$out" > /dev/null 2>&1 \
+  && jq -e '.book_requests==[["2026-10-12T10:00:00Z",1,"paid"]]' "$B/m.jsonl" > /dev/null 2>&1; then
+  ok "47m: a repeated --kind keeps the last value: stored and printed as paid"
+else bad "47m: $out / $(cat "$B/m.jsonl" 2>&1)"; fi
+
+# 47n. A book_requests item with a non-string time ([5,1]) beside a good one ([10:00, $2]):
+#      calibrate --at 12:00 counts only the good one: same-day spend before it $2.00.
+#      The bad item would add $1 (a $3.00 total) if it counted.
+printf '{"session_id":"book:n","day":"2026-10-12","first_ts":"2026-10-12T10:00:00Z","last_ts":"2026-10-12T10:00:00Z","cost_usd":2,"source":"book","book_requests":[["2026-10-12T10:00:00Z",2,"paid"],[5,1]]}\n' > "$B/n.jsonl"
+out=$(ac SYG_CREDIT_LEDGER="$B/n.jsonl" SYG_CREDIT_GRANTS="$B/g.json" SYG_CREDIT_NOW=$NOW -- calibrate 12 --at 2026-10-12T12:00:00Z 2>&1); rc=$?
+if [ "$rc" = 0 ] && grep -q 'same-day spend before it \$2.00' <<< "$out"; then
+  ok "47n: a non-string time in book_requests is skipped: calibrate counts only the good \$2 item (before it \$2.00)"
+else bad "47n: rc=$rc $out"; fi
 
 # 47g. calibrate between two paid bookings of one day ($1 at 10:00, $2 at 14:00), no key.
 #      g1, no --kind: the pre-anchor $1 leaves paid 4, promo 10; 12 fills paid 4 + promo 8;

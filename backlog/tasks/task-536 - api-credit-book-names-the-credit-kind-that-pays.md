@@ -33,5 +33,5 @@ Wanted: an optional `--kind KIND` on `book`. Build it together with TASK-478, wh
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-`api-credit book --kind KIND` stores the kind with the booked request, and `balance` draws that request only from grants of that kind. What they can't cover counts in `overage_usd` and shows as `uncovered_by_kind` and on a "not covered by kind:" line; no other kind pays, and unlabelled money doesn't either. A provider day total carries no kind, so the split comes from that day's booked requests, capped at the total. Rows 47a to 47k and 48e to 48g cover it, calibrate and the provider path included.
+`api-credit book --kind KIND` stores the kind with the booked request, and `balance` draws that request only from grants of that kind. What they can't cover counts in `overage_usd` and shows as `uncovered_by_kind` and on a "not covered by kind:" line; no other kind pays, and unlabelled money doesn't either. A provider day total carries no kind, so the split comes from that day's booked requests, capped at the total. Probe phases 106 and 107 (rows 47a to 48j) cover it, calibrate and the provider path included.
 <!-- SECTION:FINAL_SUMMARY:END -->
