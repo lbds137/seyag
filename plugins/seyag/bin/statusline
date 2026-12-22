@@ -244,10 +244,12 @@ fi
 # The red threshold: pct_color's red and the critical mark both start here.
 crit_pct=80
 
-# crit_mark PCT — prints "!" at or past the red threshold unless the opt-out
-# (SYG_STATUSLINE_CRITICAL_MARK=0) is set; the one place that decision lives.
+# crit_mark VAR PCT — sets VAR to "!" at or past the red threshold unless the opt-out
+# (SYG_STATUSLINE_CRITICAL_MARK=0) is set, else to the empty string; the one place that
+# decision lives. It sets VAR rather than printing, so no command substitution forks.
 crit_mark() {
-    [ "${SYG_STATUSLINE_CRITICAL_MARK:-}" != 0 ] && [ "$1" -ge "$crit_pct" ] 2>/dev/null && printf '!'
+    printf -v "$1" '%s' ''
+    [ "${SYG_STATUSLINE_CRITICAL_MARK:-}" != 0 ] && [ "$2" -ge "$crit_pct" ] 2>/dev/null && printf -v "$1" '%s' '!'
     return 0
 }
 
@@ -326,8 +328,8 @@ render_windows() {
     # Critical mark (opt-out, SYG_STATUSLINE_CRITICAL_MARK=0): a window at or past
     # the red threshold gets a bang after the % and the figure turns bold, so the
     # signal does not rest on colour alone.
-    m5=$(crit_mark "$p5")
-    mw=$(crit_mark "$pw")
+    crit_mark m5 "$p5"
+    crit_mark mw "$pw"
     if [ -n "$p5" ]; then
         seg="$l5 $(pct_color "$p5")${m5:+$bold}${p5}%${m5}${reset}"
         [ -n "$r5" ] && [ "$r5" -gt 0 ] 2>/dev/null && \
@@ -596,13 +598,15 @@ elif [ "$vendor_lane" = zai ]; then
     # Default path: read the cache file first (its --json prints exactly these
     # bytes), so no python runs per tick on a warm cache and the render shows
     # the cache as it was before any refresh. A render starts at most one
-    # refresh, when the cache is stale by zai-usage's own TTL = 120 (the
-    # constant in bin/zai-usage). Who starts it: if the cache gave percentages,
+    # refresh, when the cache is more than 120 s old (the TTL and the comparison
+    # of stale() in bin/zai-usage). Who starts it: if the cache gave percentages,
     # the render starts one detached --json --bg after reading it; if it gave
     # none (missing or pct-less), the --line fallback below starts its own.
     # A set, non-empty SYG_STATUSLINE_ZAI_USAGE keeps the legacy data path
     # instead: the override binary is asked for --json --bg on every tick, and
-    # the render never starts the detached one.
+    # the render never starts the detached one. The override binary may still
+    # start refreshes of its own, from both --json --bg and the --line fallback,
+    # so the limit of one refresh a render holds on the default path only.
     zai_usage=${SYG_STATUSLINE_ZAI_USAGE:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/zai-usage}
     zai_age=0 # stays 0 on the override path: no detached refresh there
     if [ -n "${SYG_STATUSLINE_ZAI_USAGE:-}" ]; then
@@ -615,7 +619,7 @@ elif [ "$vendor_lane" = zai ]; then
     # shellcheck disable=SC2154 # z5hr/zwk/zwkr are assigned by the eval on this line
     if [ -n "$zai_json" ] && eval "$(jq -r '@sh "z5h=\(.five_hour_pct // "") zwk=\(.week_pct // "") z5hr=\(.five_hour_reset_at // 0) zwkr=\(.week_reset_at // 0)"' <<< "$zai_json" 2>/dev/null)" && [ -n "$z5h" ]; then
         output="$output${sep}${zai_brand}z.ai${reset} $(render_windows "$z5h" "$z5hr" "$zwk" "$zwkr")"
-        if [ "$zai_age" -ge 120 ]; then
+        if [ "$zai_age" -gt 120 ]; then
             setsid "$zai_usage" --json --bg </dev/null >/dev/null 2>&1 &
             disown 2>/dev/null
         fi
@@ -755,7 +759,9 @@ elif [ "$vendor_lane" = anthropic-api ]; then
         fi
     fi
 elif [ -z "$rl_5h" ] && [ -z "$rl_7d" ]; then
-    # Plan lane without rate limits in the input: the label alone.
+    # Plan lane without rate limits in the input: the label alone. It stays alone
+    # even when a fresh usage cache holds a week figure, because no plan reading
+    # has reached this session yet.
     output="$output${sep}${anth_brand}${anth_plan_label}${reset}"
 else
     # Plan lane: label, then the plan windows.
@@ -836,7 +842,7 @@ else
     rl_segment=$(render_windows "$rl_5h" "$rl_5h_reset" "$rl_7d" "$rl_7d_reset")
     if [ -n "$rl_fable" ]; then
         c=$(pct_color "$rl_fable")
-        mf=$(crit_mark "$rl_fable")
+        crit_mark mf "$rl_fable"
         rl_segment="$rl_segment ${gray}fable: ${reset}${c}${mf:+$bold}${rl_fable}%${mf}${reset}"
     fi
     # Extra usage (the plan's paid overflow) beside the fable cap, from the same
