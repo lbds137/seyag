@@ -5,7 +5,7 @@ description: 'Release mechanics for a versioned project: the PR that completes t
 
 # Versioning
 
-In a project that versions, the session driving a merge bumps the version and lands the release notes in the PR that completes the batch (core rules § Driving the work). This skill is the how. For a multi-PR batch, one bump per batch: the completing PR — or a dedicated release PR — carries both.
+In a project that versions, the session driving a merge bumps the version and lands the release notes in the PR that completes the batch (core rules § Driving the work). This skill is the how. For a multi-PR batch, one bump per batch, never per PR or per build: the completing PR — or a dedicated release PR — carries both.
 
 ## Defer to the project
 
@@ -14,10 +14,9 @@ The project's CLAUDE.md names its version file (`plugin.json`, `package.json`, `
 ## Version scheme
 
 - Start at 0.1.0. 1.0.0 ships when real users rely on the project; that is the owner's call, so ask when it looks true.
-- Before and after 1.0: a batch with a new feature or changed behavior → minor; fixes and chores only → patch.
+- Before and after 1.0: a batch with a new feature or changed behavior → minor; anything else → patch.
 - Major only when something people already use breaks, and only with the owner's yes. Before 1.0 a breaking change is a minor.
-- One bump per batch of work, never per PR or per build.
-- No open-ended prerelease counter: a `-beta.N` suffix names the release it leads to and the condition that ends it. A project already on one, or at a number this scheme would not have given, keeps it until the owner decides.
+- No open-ended prerelease counter: a `-beta.N` suffix names the release it leads to and the condition that ends it. A project already on one stays on it until the owner decides. A project at a number this scheme would not have given keeps that number and follows the scheme from its next bump.
 
 ## Notes format
 
