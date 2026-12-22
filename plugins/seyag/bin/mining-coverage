@@ -3,13 +3,23 @@
 
 Each miner's report ends with one line per range it read:
     COVERED <extract path> <first line>-<last line>
-Usage: mining-coverage --extracts LIST REPORT...
+Usage: mining-coverage --extracts LIST [--shown PATH]... REPORT...
   LIST is a file naming one extract path per line. Prints HOLE <path> <from>-<to> for every
-  unread range, and a summary line. Exit 0 = complete, 1 = holes, 2 = bad usage or unreadable
+  unread range, and a summary line. Exit 0 = complete, 1 = holes or unseen ranges, 2 = bad usage or unreadable
   input. A range past the end of a file, or naming a file not in LIST, counts as unreadable
   input, since it means a miner's ledger doesn't describe what it read.
+  --shown PATH (repeatable) checks that the claimed lines were shown to a miner. PATH is a
+  Claude Code transcript (.jsonl) or a directory whose *.jsonl files are read. Each COVERED
+  range's lines longer than MIN_CHECK_LENGTH (25) characters must be found in some tool result
+  text in the transcripts, at least SHOWN_MIN_PERCENT (95) of them; a range below that prints
+  UNSEEN <path> <from>-<to> <shown>/<checkable> and exits 1. The 95% allows for page edges and
+  stubs that a miner never shows whole; the 25 characters keep short lines, which match some
+  transcript line by chance, out of the count. A prefix ending in a tab, an arrow or a colon, such
+  as a line number or `file:12:`, is ignored. The check compares text only, so a line repeated
+  in another extract counts as shown, and transcripts from other tools are not read.
 """
 import argparse
+import json
 import os
 import re
 import sys
@@ -25,11 +35,85 @@ except Exception:
     pass
 
 LEDGER = re.compile(r"^COVERED (\S.*) (\d+)-(\d+)\s*$")
+# A range passes --shown when this percentage of its checkable lines was shown; page edges and stubs are never shown whole.
+SHOWN_MIN_PERCENT = 95
+# Only lines longer than this (stripped) are checkable; shorter lines match some transcript line by chance.
+MIN_CHECK_LENGTH = 25
+# Keys are cut to this many characters on both sides of the comparison.
+KEY_LENGTH = 120
+# A reader's prefix (a path plus line numbers) ends well before this, so a separator past it is text, not prefix.
+PREFIX_LIMIT = 300
 
 
 def line_count(path):
     with open(path, "rb") as fh:
         return sum(1 for _ in fh)
+
+
+def line_key(text):
+    return text.strip()[:KEY_LENGTH]
+
+
+def tool_result_texts(entry):
+    """Yield the text of each tool_result block in one transcript entry; wrong-typed parts are skipped."""
+    message = entry.get("message") if isinstance(entry, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return
+    for block in content:
+        if not isinstance(block, dict) or block.get("type") != "tool_result":
+            continue
+        body = block.get("content")
+        if isinstance(body, str):
+            yield body
+        elif isinstance(body, list):
+            for item in body:
+                if isinstance(item, dict) and isinstance(item.get("text"), str):
+                    yield item["text"]
+
+
+def transcript_paths(path):
+    if not os.path.isdir(path):
+        return [path]
+    paths = sorted(os.path.join(path, n) for n in os.listdir(path)
+                   if n.endswith(".jsonl") and os.path.isfile(os.path.join(path, n)))
+    if not paths:
+        raise ValueError(f"{path}: directory holds no *.jsonl transcripts")
+    return paths
+
+
+def candidate_keys(line):
+    """The line itself, and the text after each tab, arrow or colon that starts within PREFIX_LIMIT characters."""
+    yield line_key(line)
+    for i, ch in enumerate(line[:PREFIX_LIMIT]):
+        if ch in "\t→:":
+            yield line_key(line[i + 1:])
+
+
+def shown_keys(paths, wanted):
+    """The keys in wanted that some transcript tool result line shows."""
+    found, found_text = set(), False
+    for path in paths:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                try:
+                    entry = json.loads(raw)
+                except (ValueError, RecursionError):
+                    continue
+                for text in tool_result_texts(entry):
+                    if text:
+                        found_text = True
+                    for line in text.split("\n"):
+                        found.update(k for k in candidate_keys(line) if k in wanted)
+    if not found_text:
+        raise ValueError(f"{', '.join(paths)}: no tool result text in these transcripts")
+    return found
+
+
+def extract_lines(path):
+    """Lines split on \\n only, as line_count counts them."""
+    with open(path, "rb") as fh:
+        return [raw.decode("utf-8", errors="replace") for raw in fh]
 
 
 def holes(total, ranges):
@@ -48,14 +132,17 @@ def main():
     parser = argparse.ArgumentParser(add_help=True, description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--extracts", required=True)
+    parser.add_argument("--shown", action="append", default=[], metavar="PATH")
     parser.add_argument("reports", nargs="*")
     args = parser.parse_args()
+    unseen, skipped, transcripts = [], 0, 0
     try:
         with open(args.extracts, encoding="utf-8") as fh:
             totals = {p: line_count(p) for p in (l.strip() for l in fh) if p}
         if not totals:
             raise ValueError(f"{args.extracts} names no extracts")
         read = {p: [] for p in totals}
+        ranges = []
         for report in args.reports:
             with open(report, encoding="utf-8", errors="replace") as fh:
                 for line in fh:
@@ -68,6 +155,25 @@ def main():
                     if first < 1 or last < first or last > totals[path]:
                         raise ValueError(f"{report}: bad range {first}-{last} for {path} ({totals[path]} lines)")
                     read[path].append((first, last))
+                    ranges.append((path, first, last))
+        if args.shown:
+            paths = [t for p in args.shown for t in transcript_paths(p)]
+            transcripts = len(paths)
+            extracts, checkables = {}, []
+            for path, first, last in ranges:
+                if path not in extracts:
+                    extracts[path] = extract_lines(path)
+                checkable = [text for text in extracts[path][first - 1:last] if len(text.strip()) > MIN_CHECK_LENGTH]
+                checkables.append((path, first, last, checkable))
+            wanted = {line_key(text) for _, _, _, checkable in checkables for text in checkable}
+            found = shown_keys(paths, wanted)
+            for path, first, last, checkable in checkables:
+                if not checkable:
+                    skipped += 1
+                    continue
+                shown = sum(1 for text in checkable if line_key(text) in found)
+                if shown * 100 < SHOWN_MIN_PERCENT * len(checkable):
+                    unseen.append(f"UNSEEN {path} {first}-{last} {shown}/{len(checkable)}")
     except (OSError, ValueError) as e:
         print(f"mining-coverage: {e}", file=sys.stderr)
         return 2
@@ -76,8 +182,13 @@ def main():
         for first, last in holes(total, read[path]):
             print(f"HOLE {path} {first}-{last}")
             count += 1
+    for line in unseen:
+        print(line)
     print(f"mining-coverage: {len(totals)} extracts, {count} holes")
-    return 1 if count else 0
+    if args.shown:
+        print(f"mining-coverage: {len(ranges)} ranges checked against {transcripts} transcripts, "
+              f"{len(unseen)} unseen, {skipped} with no line long enough to check")
+    return 1 if count or unseen else 0
 
 
 if __name__ == "__main__":
