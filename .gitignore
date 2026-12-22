@@ -4,3 +4,4 @@ __pycache__/
 .claude/dispatch/
 docs/local/
 .claude/settings.local.json
+node_modules/
