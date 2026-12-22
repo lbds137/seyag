@@ -3,7 +3,7 @@ id: TASK-444
 title: >-
   price-table --apply silently drops existing modelPricing overrides missing
   from the candidate
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T21:06:00Z'
 labels:
@@ -27,6 +27,12 @@ The audit has the same root problem (Deck found it on 2026-12-14, after the firs
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 --apply/--merge never drops an installed override row silently: a probe row covers an installed key absent from the candidate
-- [ ] #2 --audit tells an id that is installed but missing from the candidate apart from one that is not covered at all, naming the knob; a probe row covers both
+- [x] #1 --apply/--merge never drops an installed override row silently: a probe row covers an installed key absent from the candidate
+- [x] #2 --audit tells an id that is installed but missing from the candidate apart from one that is not covered at all, naming the knob; a probe row covers both
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+`--merge` and `--apply` now rebuild `modelPricing` row by row: table rows replace the installed ones, and an installed row the table lacks is kept verbatim and named on stderr. `--prune` drops such rows instead, also by name. Kept local tags get a second line that names `PRICE_TABLE_LOCAL_TAGS`. `--audit` reads the managed file and prints `installed only:` for an id that only that file prices, with the fix (the knob for a local tag, a table row otherwise); such ids alone exit 0, uncovered ids still exit 1, and an unreadable managed file is noted without stopping the audit. This reverses the older pinned behaviour of replacing `modelPricing` wholesale, which was the bug. Probe rows in `tests/price-table.probe.sh`, red at base. Known bound: rates of a kept row are never refreshed by the table.
+<!-- SECTION:FINAL_SUMMARY:END -->

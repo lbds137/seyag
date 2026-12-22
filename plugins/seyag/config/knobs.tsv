@@ -44,7 +44,7 @@ PLUGIN_RELEASE_FETCH	user	release	1	Set to 0 to skip git fetch --all before comp
 PLUGIN_RELEASE_PROJECTS	user	release	$HOME/.claude/projects	Projects transcript root searched by plugin-release-check for /reload-plugins refresh lines.	path
 PLUGIN_RELEASE_UPSTREAM_REF	user	release	@{upstream}	Git ref compared against the local plugin.json version in plugin-release-check.	-
 PRICE_TABLE_LOCAL_TAGS	user	routing	unset	Whitespace-separated local model tags price-table emits as exact list-price-equivalent rows; each must be a local family key or <family>-<suffix>; unset: none.	host
-PRICE_TABLE_MANAGED_FILE	user	routing	/etc/claude-code/managed-settings.json	Managed settings JSON path that price-table --merge and --apply read; --apply prints a sudo install command targeting it (the tool never writes it).	path
+PRICE_TABLE_MANAGED_FILE	user	routing	/etc/claude-code/managed-settings.json	Managed settings JSON path that price-table --merge, --apply and --audit read; --apply prints a sudo install command targeting it (the tool never writes it).	path
 PRICE_TABLE_MODELS_URL	internal	routing	https://openrouter.ai/api/v1/models	Test seam overriding the OpenRouter models endpoint URL for price-table --sync.	-
 PR_CI_WAIT_FAKE_TICK_S	internal	pr	0	Test seam advancing the quiet-window clock by a fixed number of seconds per poll instead of wall time in pr-ci-wait (0 uses wall time).	-
 PR_CI_WAIT_GRACE_S	internal	pr	300	Review-run grace window in seconds after CI settles before pr-ci-wait fails with CI_GATE_REVIEW_MISSING.	-

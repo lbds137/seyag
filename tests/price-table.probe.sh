@@ -1,14 +1,19 @@
 #!/bin/bash
 # Fixture check for plugins/seyag/bin/price-table — the managed modelPricing
 # table generator. Covers: --emit shape (row count, four fields per row, in
-# range, positive-control keys and rates), --merge (foreign keys survive,
-# modelPricing replaced; unreadable/unparseable managed file fails loudly),
-# --audit (default 30d window; covered ids not flagged; uncovered flagged with
-# its file; <synthetic> markers skipped; garbage/naive timestamps never hide an
-# id; --since both directions), --sync (4-field drift against a fixture OR
-# models JSON incl. a cacheWrite drift and a :nitro alias resolution; no
-# write; clean failure on a dead URL), --apply (the ! sudo install -D line
-# printed, merged content in the tmpfile, no sudo run).
+# range, positive-control keys and rates, the glm-5.4 and gpt-terra pins),
+# --merge (foreign keys survive; table rows replace the installed ones; an
+# installed row the table lacks is kept verbatim unless --prune drops it, named
+# on stderr; --prune refused without --merge or --apply; unreadable/unparseable
+# managed file fails loudly), --audit (default 30d window; covered ids not
+# flagged; uncovered flagged with its file; installed-only ids (priced by the
+# managed file, not the table) told apart from uncovered ones and exit 0; an
+# unreadable managed file is noted and the audit goes on; <synthetic> markers
+# skipped; garbage/naive timestamps never hide an id; --since both directions),
+# --sync (4-field drift against a fixture OR models JSON incl. a cacheWrite
+# drift and a :nitro alias resolution; no write; clean failure on a dead URL),
+# --apply (the ! sudo install -D line printed, merged content in the tmpfile,
+# kept installed rows and the local-tag stderr line, no sudo run).
 # Hermetic: fixture managed files, fixture projects dir and fixture models URL
 # (file:// via PRICE_TABLE_MODELS_URL); no network, no real caches, no sudo.
 # Timestamps are relative to now, so no fixture ever goes stale.
@@ -29,6 +34,8 @@ mkdir -p "$T/proj/subagents" "$T/proj2" "$T/home/.claude"
 mkdir -p "$T/xdg"
 export XDG_CONFIG_HOME="$T/xdg" HOME="$T/home"
 unset CLAUDE_PROJECT_DIR SYG_CONFIG PRICE_TABLE_LOCAL_TAGS
+# The audit reads the managed file too: point it at one that does not exist (a per-command setting still wins).
+export PRICE_TABLE_MANAGED_FILE="$T/absent.json"
 
 recent=$(date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)
 old=$(date -u -d '-60 days' +%Y-%m-%dT%H:%M:%SZ)
@@ -70,6 +77,8 @@ assert o["gemma4:26b"]["output"] == 0.2295, "gemma4:26b list-equivalent output"
 assert o["qwen4:35b-a3b"]["input"] == 0.024, "qwen4:35b-a3b list-equivalent input"
 assert o["gemini-4-neon"]["cacheWrite"] == 3, "direct gemini-4-neon cacheWrite = input rate"
 assert o["google/gemini-4-carbon"]["cacheWrite"] == 0.375, "OR gemini-4-carbon cacheWrite"
+assert o["glm-5.4"] == {"input": 1.4, "output": 4.4, "cacheRead": 0.26, "cacheWrite": 0}, "bare glm-5.4 row (cacheWrite 0: the z.ai promo)"
+assert o["~openai/gpt-terra-latest"]["input"] == 1 and o["~openai/gpt-terra-latest"]["output"] == 5, "gpt-terra input/output rates"
 PY
 then ok "--emit: 46 rows, four fields each in range, positive-control keys + corrected rates"
 else bad "--emit: candidate shape"; fi
@@ -131,18 +140,53 @@ PRICE_TABLE_LOCAL_TAGS="gemma4:31b-cc64k gemma4:26bxy gemma4:26b- claude-opus-5-
   && ok "PRICE_TABLE_LOCAL_TAGS: other-size, bare-prefix (no - boundary) and empty-suffix tags skipped; existing TABLE key untouched" \
   || bad "PRICE_TABLE_LOCAL_TAGS: invalid-tag handling: $(cat "$T/tag-bad.err")"
 
-# --merge: foreign key survives, modelPricing replaced wholesale
+# --merge: foreign key survives, table rows replace the installed ones, an
+# installed row the table lacks is kept verbatim, other modelPricing keys stay.
 mg="$T/managed.json"
-printf '%s' '{"permissions":{"deny":["Bash(rm)"]},"modelPricing":{"overrides":{"stale":{"input":1,"output":1,"cacheRead":1,"cacheWrite":1}}}}' > "$mg"
-if PRICE_TABLE_MANAGED_FILE="$mg" "$PT" --merge > "$T/merged.json" \
+printf '%s' '{"permissions":{"deny":["Bash(rm)"]},"modelPricing":{"note":"kept","overrides":{"stale":{"input":1,"output":1,"cacheRead":1,"cacheWrite":1},"claude-opus-5-5":{"input":99,"output":99,"cacheRead":99,"cacheWrite":99}}}}' > "$mg"
+if PRICE_TABLE_MANAGED_FILE="$mg" "$PT" --merge > "$T/merged.json" 2> "$T/merge.err" \
    && python3 - "$T/merged.json" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1]))
 assert m["permissions"] == {"deny": ["Bash(rm)"]}, "foreign key lost"
-assert "stale" not in m["modelPricing"]["overrides"], "stale row survived"
-assert len(m["modelPricing"]["overrides"]) == 46, "merge did not replace wholesale"
+assert m["modelPricing"]["note"] == "kept", "other modelPricing key lost"
+o = m["modelPricing"]["overrides"]
+assert o["stale"] == {"input": 1, "output": 1, "cacheRead": 1, "cacheWrite": 1}, "installed row the table lacks not kept verbatim"
+assert o["claude-opus-5-5"]["input"] == 4, "installed table row not replaced by the table"
+assert len(o) == 47, f"row count {len(o)}"
 PY
-then ok "--merge: foreign key kept, stale modelPricing replaced wholesale"; else bad "--merge"; fi
+then ok "--merge: foreign key kept, table rows replaced, installed row the table lacks kept"; else bad "--merge: foreign key kept, table rows replaced, installed row the table lacks kept"; fi
+if [ "$(cat "$T/merge.err")" = "price-table: kept 1 installed row(s) the table lacks: stale (--prune drops them)" ]; then
+    ok "--merge: kept rows named on stderr with the --prune hint"
+else bad "--merge: kept rows named on stderr with the --prune hint: $(cat "$T/merge.err")"; fi
+prune_ok=0
+if PRICE_TABLE_MANAGED_FILE="$mg" "$PT" --merge --prune > "$T/pruned.json" 2> "$T/prune.err"; then
+    python3 - "$T/pruned.json" <<'PY' && prune_ok=1
+import json, sys
+m = json.load(open(sys.argv[1]))
+assert m["permissions"] == {"deny": ["Bash(rm)"]}, "foreign key lost under --prune"
+assert "stale" not in m["modelPricing"]["overrides"], "pruned row survived"
+assert len(m["modelPricing"]["overrides"]) == 46, "pruned row count"
+PY
+fi
+if [ "$prune_ok" = 1 ] && [ "$(cat "$T/prune.err")" = "price-table: dropped 1 installed row(s) the table lacks: stale" ]; then
+    ok "--merge --prune: installed row dropped and named on stderr"
+else bad "--merge --prune: installed row dropped and named on stderr: $(cat "$T/prune.err")"; fi
+# A pruned local tag gets no keep-in-step advice; an installed modelPricing that is not an object is replaced aloud.
+printf '%s' '{"modelPricing":{"overrides":{"gemma4:26b-cc512k":{"input":1,"output":1,"cacheRead":1,"cacheWrite":1}}}}' > "$T/ptag.json"
+PRICE_TABLE_MANAGED_FILE="$T/ptag.json" "$PT" --merge --prune > /dev/null 2> "$T/ptag.err"
+if [ "$(cat "$T/ptag.err")" = "price-table: dropped 1 installed row(s) the table lacks: gemma4:26b-cc512k" ]; then
+    ok "--merge --prune: dropped local tag gets no keep-in-step line"
+else bad "--merge --prune: dropped local tag line: $(cat "$T/ptag.err")"; fi
+printf '%s' '{"modelPricing":["x"]}' > "$T/nondict.json"
+if PRICE_TABLE_MANAGED_FILE="$T/nondict.json" "$PT" --merge 2> "$T/nd.err" | jq -e '.modelPricing.overrides | length == 46' >/dev/null \
+   && [ "$(cat "$T/nd.err")" = "price-table: installed modelPricing is not usable (list); replaced" ]; then
+    ok "--merge: an installed modelPricing that is not an object is replaced with a note"
+else bad "--merge: non-object modelPricing: $(cat "$T/nd.err")"; fi
+if "$PT" --prune --emit >"$T/pr.out" 2> "$T/pr.err"; then bad "--prune without --merge or --apply is refused: exit 0"
+elif [ -s "$T/pr.out" ] || ! grep -qF -- '--prune goes with --merge or --apply' "$T/pr.err"; then
+    bad "--prune without --merge or --apply is refused: $(cat "$T/pr.err")"
+else ok "--prune without --merge or --apply is refused"; fi
 if PRICE_TABLE_MANAGED_FILE="$T/absent.json" "$PT" --merge | python3 -c '
 import json,sys
 m=json.load(sys.stdin)
@@ -304,6 +348,37 @@ else
     ok "--audit: missing projects dir fails with a clean one-line error"
 fi
 
+# Installed-only ids: an id the managed file prices but the table does not cover
+# is named as installed only (not uncovered); the local-family tag gets the
+# PRICE_TABLE_LOCAL_TAGS fix, a plain id the table-row fix. Same run as the
+# uncovered local tag gemma4:31b-cc64k (not installed), which stays uncovered.
+amg="$T/aud-managed.json"
+printf '%s' '{"modelPricing":{"overrides":{"gemma4:26b-cc512k":{"input":0.1,"output":0.2,"cacheRead":0.01,"cacheWrite":0.1},"hand-added-model":{"input":1,"output":2,"cacheRead":0.1,"cacheWrite":1}}}}' > "$amg"
+ao=$(PRICE_TABLE_MANAGED_FILE="$amg" PRICE_TABLE_LOCAL_TAGS="gemma4:26b-cc128k" CLAUDE_PROJECTS_DIR="$T/aud" "$PT" --audit 2>&1); arc=$?
+if [ "$arc" = 1 ] \
+   && grep -qF 'installed only: gemma4:26b-cc512k  (' <<<"$ao" \
+   && grep -qF '[priced by the managed file, not by the table built now; add the tag to PRICE_TABLE_LOCAL_TAGS]' <<<"$ao" \
+   && grep -qF 'uncovered: gemma4:31b-cc64k  (' <<<"$ao" \
+   && ! grep -qF 'uncovered: gemma4:26b-cc512k' <<<"$ao"; then
+    ok "--audit: installed-only id told apart from an uncovered one, naming the knob"
+else bad "--audit: installed-only id told apart from an uncovered one, naming the knob (exit $arc): $ao"; fi
+# installed-only ids alone: exit 0, no uncovered line, the summary names them, no 'has a table row' line.
+mkdir -p "$T/io/p"
+printf '%s\n' "{\"type\":\"assistant\",\"message\":{\"model\":\"hand-added-model\"},\"timestamp\":\"$recent\"}" > "$T/io/p/main.jsonl"
+io=$(PRICE_TABLE_MANAGED_FILE="$amg" CLAUDE_PROJECTS_DIR="$T/io" "$PT" --audit 2>&1); iorc=$?
+if [ "$iorc" = 0 ] && grep -qF 'installed only: hand-added-model  (' <<<"$io" \
+   && grep -qF '[priced by the managed file, not by the table built now; add a table row]' <<<"$io" \
+   && grep -qF 'audit: 1 model id(s) priced only by the managed file' <<<"$io" \
+   && ! grep -qF 'uncovered:' <<<"$io" && ! grep -qF 'has a table row' <<<"$io"; then
+    ok "--audit: installed-only ids alone exit 0"
+else bad "--audit: installed-only ids alone exit 0 (exit $iorc): $io"; fi
+# an unreadable managed file is noted on stderr and the audit goes on without it.
+ua=$(PRICE_TABLE_MANAGED_FILE="$T/bad.json" CLAUDE_PROJECTS_DIR="$T/proj" "$PT" --audit 2>"$T/ua.err"); uarc=$?
+if [ "$uarc" = 1 ] && grep -qF 'uncovered: brand-new-model' <<<"$ua" \
+   && grep -qF '(audit goes on without it)' "$T/ua.err" && ! grep -q 'Traceback' "$T/ua.err"; then
+    ok "--audit: unreadable managed file noted, audit goes on"
+else bad "--audit: unreadable managed file noted, audit goes on (exit $uarc): $(cat "$T/ua.err") / $ua"; fi
+
 # --sync: fixture OR models JSON. z-ai/glm-5.3-flash output drifts (9.99);
 # ~openai/gpt-luna-latest cacheWrite drifts (0.125 -> 0.225); ~z-ai alias rows
 # carry the live 0.0000000784 completion (no drift); :nitro absent from the
@@ -394,7 +469,7 @@ else
     bad "--apply: line shape wrong: $line"
 fi
 [ -f "$tmp" ] || bad "--apply: tmpfile missing"
-if jq -e '.permissions == {"deny":["Bash(rm)"]} and (.modelPricing.overrides | length == 46)' "$tmp" >/dev/null 2>&1; then
+if jq -e '.permissions == {"deny":["Bash(rm)"]} and (.modelPricing.overrides | length == 47)' "$tmp" >/dev/null 2>&1; then
     ok "--apply: existing managed file's foreign keys survive into the tmpfile"
 else
     bad "--apply: tmpfile did not merge the existing managed content: $(cat "$tmp")"
@@ -426,5 +501,17 @@ else
     ok "--apply: broken managed file fails loudly, no tmpfile leaked"
 fi
 [ -f "$T/sudo-ran" ] && bad "--apply: sudo stub was invoked" || ok "--apply: sudo never ran"
+# --apply keeps an installed local tag the table lacks, names it on stderr with the
+# PRICE_TABLE_LOCAL_TAGS hint, and keeps stdout at its two lines.
+lmg="$T/local-managed.json"
+printf '%s' '{"modelPricing":{"overrides":{"gemma4:26b-cc512k":{"input":0.1,"output":0.2,"cacheRead":0.01,"cacheWrite":0.1}}}}' > "$lmg"
+lapp=$(PRICE_TABLE_MANAGED_FILE="$lmg" PATH="$PATH_NOSUDO:$PATH" "$PT" --apply 2> "$T/lapp.err")
+ltmp=$(echo "$lapp" | head -1)
+if [ "$(echo "$lapp" | wc -l)" = 2 ] \
+   && [ "$(cat "$T/lapp.err")" = "$(printf '%s\n%s' 'price-table: kept 1 installed row(s) the table lacks: gemma4:26b-cc512k (--prune drops them)' 'price-table: local tag(s) gemma4:26b-cc512k: list them in PRICE_TABLE_LOCAL_TAGS to keep their rates in step with the table')" ] \
+   && jq -e '.modelPricing.overrides["gemma4:26b-cc512k"].input == 0.1 and (.modelPricing.overrides | length == 47)' "$ltmp" >/dev/null 2>&1; then
+    ok "--apply: kept local tag named with PRICE_TABLE_LOCAL_TAGS, stdout still two lines"
+else bad "--apply: kept local tag named with PRICE_TABLE_LOCAL_TAGS, stdout still two lines: stdout=$lapp stderr=$(cat "$T/lapp.err")"; fi
+rm -f "$ltmp"
 
 if [ "$fail" = 0 ]; then echo "price-table.probe: PASS"; else echo "price-table.probe: FAIL"; exit 1; fi
