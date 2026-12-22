@@ -1,16 +1,17 @@
-"""The writer behind the claude-role write verbs (--set, --stamp, --handoff, --need, --need-done,
---note, --next). bin/claude-role runs it as `python3 -I -B role_write.py FILE STAMP CAP PAIRS...`
-(STAMP is the clock as `YYYY-MM-DD HH:MM`, CAP the session-start limit, PAIRS `key=value`).
-
-It reads CR_HANDOFF, CR_HAS_NEED, CR_NEED, CR_HAS_DECK, CR_HAS_DUE, CR_DUE, CR_HAS_NEED_DONE,
-CR_NEED_DONE, CR_HAS_NOTE, CR_NOTE, CR_HAS_NEXT, CR_NEXT, CR_HAS_STAMP, CR_HEAD, CR_LIB,
-CR_CLOCK_LIB, CR_NEEDS_SEC and CR_INPERSON_SEC, plus SYG_ROLE_NOW_EPOCH,
-SYG_ROLE_NOTE_MAX_AGE_DAYS, SYG_ROLE_SOFT_TARGET and SYG_CLOCK_STAMP_PATHS_FILE."""
+"""The writer behind the claude-role write verbs; it is a script, so importing it runs it."""
+# The write verbs (--set, --stamp, --handoff, --need, --need-done, --note, --next) run it as
+# `python3 -I -B role_write.py FILE STAMP CAP PAIRS...` (STAMP is the clock as `YYYY-MM-DD HH:MM`,
+# CAP the session-start limit, PAIRS `key=value`).
+#
+# It reads CR_HANDOFF, CR_HAS_NEED, CR_NEED, CR_HAS_DECK, CR_HAS_DUE, CR_DUE, CR_HAS_NEED_DONE,
+# CR_NEED_DONE, CR_HAS_NOTE, CR_NOTE, CR_HAS_NEXT, CR_NEXT, CR_HAS_STAMP, CR_HEAD, CR_LIB,
+# CR_CLOCK_LIB, CR_NEEDS_SEC and CR_INPERSON_SEC, plus SYG_ROLE_NOW_EPOCH,
+# SYG_ROLE_NOTE_MAX_AGE_DAYS, SYG_ROLE_SOFT_TARGET and SYG_CLOCK_STAMP_PATHS_FILE.
 import datetime, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.environ["CR_LIB"])
-from next_due import due_lines, ITEM_MARKER
-from role_text import (TAG_ADDED_FIND_RE, TAG_DUE_FIND_RE, frontmatter_role_info, is_filler,
-                       tag_prose_tokens)
+from next_due import due_lines, fence_scan, ITEM_MARKER
+from role_text import (TAG_ADDED_FIND_RE, TAG_DUE_FIND_RE, TAG_RUN_RE, frontmatter_role_info,
+                       is_filler, tag_prose_tokens)
 
 def die2(msg):
     sys.stderr.write(msg + "\n")
@@ -77,11 +78,10 @@ if has_need:
         after = need_text[m.end():].strip()
         if after and not re.fullmatch(r"\(added \d{4}-\d{2}-\d{2}\)", after):
             die2(f"claude-role --need: misplaced {m.group(0)} tag (use --due YYYY-MM-DD)")
-    bare_need = re.sub(r"(\s*\((?:added|due) \d{4}-\d{2}-\d{2}\))+\s*$", "", need_text).strip()
+    bare_need = TAG_RUN_RE.sub("", need_text).strip()
     if not bare_need:
         die2("claude-role --need: TEXT has an empty description")
-    norm_need = re.sub(r"[_*()]", "", bare_need).strip().rstrip(".").strip().lower()
-    if norm_need in {"none", "nothing", "nothing open", "nothing pending", "-", "—"}:
+    if is_filler(bare_need):
         die2("claude-role --need: TEXT is a placeholder, not an actionable item")
     if bare_need.startswith("—"):
         die2("claude-role --need: TEXT is missing the description before '—'")
@@ -152,29 +152,9 @@ if m and future_today(*m.groups()):
              f"but it's {stamp[11:]} now (run `date`); `updated` is stamped for you, so "
              "the status needn't carry a time at all")
 
-# CommonMark fences: up to 3 spaces of indent, 3+ backticks or tildes. A backtick opener has no
-# backtick later on its line (else it's an inline span); a fence closes on a bare run of the
-# same character, at least as long as its opener. Returns (headings, unfenced_indices, unclosed, fence_ends).
-def scan(seq):
-    found, unfenced, fence, fence_open, fence_ends = [], set(), "", None, {}
-    for i, line in seq:
-        m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
-        if m and not fence and not (m[1][0] == "`" and "`" in m[2]):
-            fence = m[1]
-            fence_open = i
-        elif m and fence and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not m[2].strip(" \t"):
-            fence = ""
-            fence_ends[fence_open] = i + 1
-            fence_open = None
-        elif not fence:
-            unfenced.add(i)
-            if line.startswith("## "):
-                found.append(i)
-    return found, unfenced, bool(fence), fence_ends
-
 def body_scan(cur_lines=None):
     src = lines if cur_lines is None else cur_lines
-    return scan((i, src[i]) for i in range(end + 1, len(src)))
+    return fence_scan((i, src[i]) for i in range(end + 1, len(src)))
 
 # Only writes that find a section need this; a park must still get through. --stamp needs it too:
 # its derivation reads sections, so an unclosed fence would surface as a misleading "no Next
@@ -251,7 +231,7 @@ if handoff_path:
     # Line-leading stamps only (the heading's parenthetical, a `- **MM-DD HH:MM` bullet): dated today
     # and later than now, they're guessed. A dated schedule mid-line ("opens 11-11 06:43") is fine.
     # Lines inside code fences are examples, not stamps.
-    _, new_unfenced, _, _ = scan(enumerate(new))
+    _, new_unfenced, _, _ = fence_scan(enumerate(new))
     for k, l in enumerate(new):
         if k not in new_unfenced:
             continue
@@ -269,7 +249,7 @@ if handoff_path:
         new = ["## Handoff", ""] + new
     if any(l.startswith("## ") for l in new[1:]):
         sys.exit(f"claude-role --set: {handoff_path} holds a second `## ` section; the handoff is one section")
-    if scan(enumerate(new))[2]:
+    if fence_scan(enumerate(new))[2]:
         sys.exit(f"claude-role --set: {handoff_path} has an unclosed code fence, which would hide later sections; close it first")
     heads, _, _, _ = body_scan()
     hand = [i for i in heads if is_handoff(lines[i])]
@@ -333,13 +313,11 @@ if has_note:
             new_sec = [""] + new_sec
         lines[pos:pos] = new_sec
 
-TAG_RE = re.compile(r"(\s*\((?:added|due) \d{4}-\d{2}-\d{2}\)){1,2}\s*$")
-
 def bare_bullet(line):
     s = line.strip()
     if s.startswith("- "):
         s = s[2:]
-    return TAG_RE.sub("", s).strip()
+    return TAG_RUN_RE.sub("", s).strip()
 
 out_msgs = []
 need_added = False
