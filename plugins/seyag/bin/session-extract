@@ -5,7 +5,8 @@
 #
 # For each session file writes, into OUTDIR:
 #   <name>.txt        owner lens: user turns plus mid-turn queued messages ([mid-turn]),
-#                     deliberately raw (system reminders and compaction summaries kept);
+#                     a list-content one read from its attachment entry; deliberately raw
+#                     (system reminders and compaction summaries kept);
 #                     a queued message identical to the next user turn (a headless -p
 #                     prompt is logged both ways) is written once and counted as a repeat
 #   <name>.agent.txt  agent lens: assistant text in full, one stub per tool call,
@@ -17,7 +18,7 @@
 # (task notifications, Monitor output), not only the owner's messages.
 
 set -uo pipefail
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 case "${1:-}" in -h | --help) usage; exit 0 ;; esac
 since=""
 if [ "${1:-}" = "--since" ]; then
@@ -66,6 +67,13 @@ for f in "$@"; do
       elif .type == "queue-operation" and .operation == "enqueue"
            and (($s == "") or ((.timestamp // "") > $s))
            and ((.content // "") | length > 0) then {q: .content, t: .timestamp}
+      elif .type == "attachment" and ((.attachment | type) == "object")
+           and .attachment.type == "queued_command"
+           and ((.attachment.origin | type) == "object") and .attachment.origin.kind == "human"
+           and ((.attachment.prompt | type) == "array") and (.isMeta | not)
+           and (($s == "") or ((.timestamp // "") > $s))
+           and ((.attachment.prompt | map(select(.type == "text") | .text) | join("\n")) | test("\\S"))
+           then {q: (.attachment.prompt | map(select(.type == "text") | .text) | join("\n")), t: .timestamp}
       else empty end' "$f" | jq -s -c '
     reduce (reverse | .[]) as $e ({nx: "", kept: [], dropped: 0};
       if $e | has("u") then (if $e.u != "" then .nx = $e.u else . end)

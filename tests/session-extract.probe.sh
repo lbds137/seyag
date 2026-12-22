@@ -90,4 +90,22 @@ EOF
 "$SE" "$T/r3" "$R3" > "$T/rlog3"
 n=$(grep -c "fix the path" "$T/r3/rep3.txt")
 [ "$n" = 1 ] && grep -q "1 repeats dropped$" "$T/rlog3" && ok "a tool_result-only user entry does not reset the repeat collapse" || bad "tool_result repeat: $n $(cat "$T/rlog3")"
+
+# A list-content mid-turn message: its enqueue row has no content and its text is only in an
+# attachment entry (type queued_command, origin human, prompt a list). Invented content.
+X="$T/xs.jsonl"
+cat > "$X" <<'EOF'
+{"type":"user","timestamp":"2026-09-24T05:00:00Z","message":{"content":"start the job"}}
+{"type":"assistant","timestamp":"2026-09-24T05:01:00Z","message":{"content":[{"type":"text","text":"Working."}]}}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-24T05:02:00Z"}
+{"type":"attachment","timestamp":"2026-09-24T05:02:00Z","uuid":"xsxsxsxs-0001-4000-8000-000000000001","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}},{"type":"text","text":"list message to keep"}]}}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-24T05:03:00Z","content":"string message to keep"}
+{"type":"attachment","timestamp":"2026-09-24T05:03:00Z","uuid":"xsxsxsxs-0002-4000-8000-000000000002","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":"string message to keep"}}
+{"type":"attachment","timestamp":"2026-09-24T05:04:00Z","uuid":"xsxsxsxs-0003-4000-8000-000000000003","attachment":{"type":"queued_command","origin":{"kind":"peer"},"prompt":[{"type":"text","text":"peer list not to write"}]}}
+EOF
+"$SE" "$T/rx" "$X" > "$T/rlogx"
+[ "$(grep -c "list message to keep" "$T/rx/xs.txt")" = 1 ] && grep -q "^=== 2026-09-24T05:02:00Z \[mid-turn\] ===$" "$T/rx/xs.txt" \
+  && ok "a list-content mid-turn message is written once as [mid-turn], text from its attachment" || bad "list mid-turn: $(cat "$T/rx/xs.txt")"
+[ "$(grep -c "string message to keep" "$T/rx/xs.txt")" = 1 ] && ok "a string message with an enqueue row and an attachment is written once" || bad "string once: $(cat "$T/rx/xs.txt")"
+[ "$(grep -c "peer list not to write" "$T/rx/xs.txt")" = 0 ] && ok "a peer attachment with a list prompt is not written" || bad "peer written: $(cat "$T/rx/xs.txt")"
 exit $fail

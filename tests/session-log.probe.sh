@@ -1523,4 +1523,64 @@ grep -q "blanks the text column (null in --json)" "$T/out" && grep -q "short ses
 run grep -h; [ $rc = 0 ] && grep -q "^Usage:" "$T/out" && ok "verb -h exits 0 with Usage" || bad "grep -h rc=$rc"
 run bogus; [ $rc = 2 ] && ok "unknown verb exits 2" || bad "unknown verb rc=$rc"
 run grep; [ $rc = 2 ] && ok "grep without a pattern exits 2" || bad "grep no pattern rc=$rc"
+
+# ---- list-content mid-turn messages ----
+# A message the owner sends mid-turn as a list of blocks has a queue-operation enqueue row with no
+# content; its text is only in an attachment entry (type queued_command, origin human, prompt a list).
+# Its own fixture root, so the counts above stay as they are.
+GP="$T/gprojects"; GA="$T/garchive"; GID=gggggggg-1111-4000-8000-000000000001
+GPROJ="$GP/-home-deck-Projects-gamma"
+mkdir -p "$GPROJ/mined-corpus/corpus"
+cat > "$GPROJ/$GID.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-09-24T10:00:00Z","message":{"content":"start the refactor"}}
+{"type":"assistant","timestamp":"2026-09-24T10:01:00Z","message":{"id":"msg_g01","model":"claude-opus-5-5","content":[{"type":"text","text":"On it."}]}}
+{"type":"assistant","timestamp":"2026-09-24T10:04:00Z","message":{"id":"msg_g01","model":"claude-opus-5-5","content":[{"type":"text","text":"Should I remove the old folder?"}]}}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-24T10:05:00Z"}
+{"type":"attachment","timestamp":"2026-09-24T10:05:00Z","uuid":"gggggggg-a001-4000-8000-000000000001","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":[{"type":"text","text":"use the staging folder"}]}}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-24T10:06:00Z"}
+{"type":"attachment","timestamp":"2026-09-24T10:06:00Z","uuid":"gggggggg-a002-4000-8000-000000000002","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}},{"type":"text","text":"and the diagram too"}]}}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-24T10:07:00Z"}
+{"type":"attachment","timestamp":"2026-09-24T10:07:00Z","uuid":"gggggggg-a003-4000-8000-000000000003","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}}
+{"type":"attachment","timestamp":"2026-09-24T10:08:00Z","uuid":"gggggggg-a004-4000-8000-000000000004","attachment":{"type":"queued_command","origin":{"kind":"peer"},"prompt":[{"type":"text","text":"peer says hello"}]}}
+{"type":"attachment","timestamp":"2026-09-24T10:09:00Z","uuid":"gggggggg-a005-4000-8000-000000000005","attachment":{"type":"queued_command","origin":{"kind":"task-notification"},"prompt":[{"type":"text","text":"<task-notification>worker done</task-notification>"}]}}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-24T10:10:00Z","content":"string prompt queued"}
+{"type":"attachment","timestamp":"2026-09-24T10:10:00Z","uuid":"gggggggg-a006-4000-8000-000000000006","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":"string prompt queued"}}
+{"type":"attachment","timestamp":"2026-09-24T10:11:00Z","isMeta":true,"uuid":"gggggggg-a007-4000-8000-000000000007","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":[{"type":"text","text":"meta list prompt"}]}}
+{"type":"user","timestamp":"2026-09-24T10:20:00Z","message":{"content":"owner turn after the queue"}}
+{"type":"assistant","timestamp":"2026-09-24T10:21:00Z","message":{"id":"msg_g01","model":"claude-opus-5-5","content":[{"type":"text","text":"Done."}]}}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-24T10:30:00Z"}
+{"type":"attachment","timestamp":"2026-09-24T10:30:00Z","uuid":"gggggggg-a008-4000-8000-000000000008","attachment":{"type":"queued_command","origin":{"kind":"human"},"prompt":[{"type":"text","text":"last word on the folder"}]}}
+EOF
+# An owner extract stamped 09:00Z: its state is "stale by 1h" while the owner's last turn is 10:20Z,
+# and "stale by 2h" once the 10:30Z list message counts as the owner's last.
+printf '%s\n' '=== 2026-09-24T09:00:00Z ===' 'owner extract' > "$GPROJ/mined-corpus/corpus/$GID.txt"
+grun() { CLAUDE_PROJECTS_DIR="$GP" CLAUDE_SESSION_ARCHIVE="$GA" run "$@"; }
+
+grun grep 'staging folder' && grep -q "^2026-09-24 06:05  Projects-gamma  gggggggg  user\[mid-turn\]  use the staging folder$" "$T/out" \
+  && ok "list message with a contentless enqueue row shows once as user[mid-turn], text read from the attachment" \
+  || bad "list message grep: rc=$rc $(cat "$T/out")"
+grun grep 'and the diagram too' && grep -q "^2026-09-24 06:06  Projects-gamma  gggggggg  user\[mid-turn\]  and the diagram too$" "$T/out" \
+  && ok "list with an image and a text block shows its text block as user[mid-turn]" \
+  || bad "image+text list: rc=$rc $(cat "$T/out")"
+grun grep 'string prompt queued' && [ "$(grep -c 'string prompt queued' "$T/out")" = 1 ] \
+  && ok "string message with both an enqueue row and an attachment shows once" \
+  || bad "string both: $(cat "$T/out")"
+grun grep 'peer says hello|worker done|meta list prompt'; [ $rc = 1 ] \
+  && ok "peer and task-notification attachments with a list prompt, and an isMeta list attachment, show nowhere" \
+  || bad "peer/task/meta leaked: rc=$rc $(cat "$T/out")"
+grun grep .; [ "$(tail -1 "$T/out")" = "6 hits in 1 transcripts" ] \
+  && ok "image-only list shows nowhere: the whole user-hit count is 6 (no image-only row)" \
+  || bad "total user hits: $(tail -1 "$T/out")"
+grun asks && grep -qxF "$(printf 'Projects-gamma\tgggggggg\t2026-09-24 06:04\tproseask\tother\t60\t0\ttext\tShould I remove the old folder?')" "$T/out" \
+  && ok "asks: the list message is the answer that ends the wait (wait_s 60, not the later string answer)" \
+  || bad "asks answer: rc=$rc $(cat "$T/out")"
+grun stats --json && [ "$(jq 'g["anthropic:claude-opus-5-5"]["midturn_plain"]')" = 4 ] \
+  && ok "stats counts the list messages in midturn_plain (3 with text, plus the string message)" \
+  || bad "stats midturn_plain: $(jq 'g["anthropic:claude-opus-5-5"]["midturn_plain"]')"
+grun ledger --extract-due --within 36500; grep -q "^Projects-gamma  gggggggg  0d  due-in 30d  owner  stale by 2h$" "$T/out" \
+  && ok "extract-due counts the list message as the owner's last turn (stale by 2h, not 1h)" \
+  || bad "extract-due owner last: $(cat "$T/out")"
+grun list && sed -n 2p "$T/out" | grep -q "^2026-09-24 06:00  09-24 06:30  Projects-gamma  gggggggg" \
+  && ok "list's last-entry column reads the list message's time" \
+  || bad "list last column: $(sed -n 2p "$T/out")"
 exit $fail

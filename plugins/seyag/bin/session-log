@@ -140,7 +140,8 @@ except Exception:
 sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
 from session_common import (FAR_FUTURE, FAR_PAST, MINEABLE, REMINDER_RE, TYPE_RE, UTC,  # noqa: E402
                             Reader, app_short, bounds, clean, cut, die, id8, is_owner_turn, iso_utc, kb,
-                            log_ts, mask, parse_time, project, result_text, user_text, utc_min, warn)
+                            log_ts, mask, parse_time, project, queued_list_enqueue, result_text, user_text,
+                            utc_min, warn)
 from session_stats import parse_expected_exits, render_stats, stats_file  # noqa: E402
 from fork_pool import pool_map, worker_count  # noqa: E402
 
@@ -716,6 +717,7 @@ def _scan_part_lines(part, line_no, kind, q, info, pre, json_kind, rx, res):
             continue
         if not isinstance(e, dict):
             continue
+        e = queued_list_enqueue(e)
         if kind == "history":
             _history_hits(e, n, q, rx, info, res)
             continue
