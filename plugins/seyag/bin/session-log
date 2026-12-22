@@ -117,11 +117,9 @@ import json
 import mmap
 import os
 import re
-import shlex
 import stat
 import sys
-from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # Capture caller-supplied agy knobs before config.toml loads so CLAUDE_PROJECTS_DIR hermeticity ignores config.toml.
@@ -138,6 +136,14 @@ try:
 except Exception:
     pass
 
+# The shared time, display and transcript-reading helpers, and the stats block; kept outside config_env's try/except.
+sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
+from session_common import (FAR_FUTURE, FAR_PAST, MINEABLE, REMINDER_RE, TYPE_RE, UTC,  # noqa: E402
+                            Reader, app_short, bounds, clean, cut, die, id8, is_owner_turn, iso_utc, kb,
+                            log_ts, mask, parse_time, project, result_text, user_text, utc_min, warn)
+from session_stats import parse_expected_exits, render_stats, stats_file  # noqa: E402
+from fork_pool import pool_map, worker_count  # noqa: E402
+
 # Intentional hard coupling to hooks/lib/agy_transcript; keep outside config_env's try/except.
 sys.path.insert(0, os.path.join(_SYG_ROOT, "hooks", "lib"))
 import agy_transcript
@@ -148,155 +154,10 @@ ARCHIVE_DIR = Path(os.environ.get("CLAUDE_SESSION_ARCHIVE", Path.home() / "Docum
 ARCHIVE_FILE_RE = re.compile(r"^cse_[A-Za-z0-9]{24}\.jsonl$")
 LEDGER_HEADER = "# marked_at_utc\tlens\ttranscript_id\tapp_id\tslug\tfrom_utc\tto_utc\tnote"
 LENSES = ("owner", "agent", "procedure")
-MINEABLE = ("user", "assistant", "queue-operation")
 TITLE_KEYS = {"custom-title": "customTitle", "ai-title": "aiTitle", "agent-name": "agentName"}
-TYPE_RE = re.compile(r'"type": ?"(user|assistant|queue-operation|bridge-session|custom-title|ai-title|agent-name)"')
-REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
-CSE_RE = re.compile(r"cse_[A-Za-z0-9]{24}")
-UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-TIME_FORMS = "today, yesterday, Nd, YYYY-MM-DD, YYYY-MM-DDTHH:MM, YYYY-MM-DDTHH:MM:SS (local; trailing Z = UTC)"
-UTC = timezone.utc
-FAR_PAST, FAR_FUTURE = datetime(1970, 1, 1, tzinfo=UTC), datetime(9999, 1, 1, tzinfo=UTC)
-
-
-def die(msg, code=2):
-    print(f"session-log: {msg}", file=sys.stderr)
-    sys.exit(code)
-
-
-def warn(msg):
-    print(f"session-log: {msg}", file=sys.stderr)
-
-
-# ---- time values -----------------------------------------------------------------------
-
-def parse_time(s, upper=False):
-    """A CLI time value as an aware UTC datetime; upper=True gives the exclusive end of its precision."""
-    now = datetime.now().astimezone()
-    if m := re.fullmatch(r"(\d+)d", s):
-        return (now - timedelta(days=int(m.group(1)))).astimezone(UTC)
-    utc = False
-    if s in ("today", "yesterday"):
-        day = now.date() - timedelta(days=int(s == "yesterday"))
-        naive, unit = datetime(day.year, day.month, day.day), timedelta(days=1)
-    else:
-        utc = s.endswith("Z")
-        core = s[:-1] if utc else s
-        for fmt, unit in (("%Y-%m-%d", timedelta(days=1)), ("%Y-%m-%dT%H:%M", timedelta(minutes=1)),
-                          ("%Y-%m-%dT%H:%M:%S", timedelta(seconds=1))):
-            try:
-                naive = datetime.strptime(core, fmt)
-                break
-            except ValueError:
-                continue
-        else:
-            die(f"bad time {s!r}; accepted: {TIME_FORMS}")
-    if upper:
-        naive += unit
-    aware = naive.replace(tzinfo=UTC) if utc else naive.astimezone()  # naive.astimezone() = local wall time
-    return aware.astimezone(UTC)
-
-
-def log_ts(s):
-    """A log timestamp string as an aware UTC datetime, or None."""
-    try:
-        dt = datetime.fromisoformat(s)
-    except (TypeError, ValueError):
-        return None
-    return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).astimezone(UTC)
-
-
-def utc_min(dt):
-    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%MZ")
-
-
-def iso_utc(dt):
-    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-
-def bounds(a):
-    return (parse_time(a.since) if a.since else FAR_PAST, parse_time(a.until, upper=True) if a.until else FAR_FUTURE)
-
-
-# ---- display ---------------------------------------------------------------------------
-
-def id8(x):
-    return x[:8] if x and x != "-" else "-"
-
-
-def app_short(x):
-    return x[:14] if x and x != "-" else "local"
-
-
-def project(slug):
-    if slug == "-":
-        return "-"
-    return "~" if slug == "-home-deck" else slug.removeprefix("-home-deck-")
-
-
-def kb(path):
-    return f"{(path.stat().st_size + 512) // 1024}K"
-
-
-def clean(text, raw=False):
-    if not raw:
-        text = REMINDER_RE.sub("", text)
-    return " ".join(text.split())
-
-
-def mask(text):
-    """A full bridge id or transcript uuid that appears INSIDE message-derived text (a prompt, a tool
-    output path, a title) is shortened the same way ids are shortened everywhere else. Matching runs
-    on the unmasked text; this is applied only to what gets printed."""
-    text = CSE_RE.sub(lambda m: m.group()[:14] + "…", text)
-    return UUID_RE.sub(lambda m: m.group()[:8] + "…", text)
-
-
-def cut(s, n):
-    return s if len(s) <= n else s[: n - 1] + "…"
 
 
 # ---- transcript scanning ---------------------------------------------------------------
-
-class Reader:
-    """Raw lines of one transcript; parse() decodes a line and counts failures for one warning."""
-
-    def __init__(self, path):
-        self.path, self.bad = path, 0
-
-    def lines(self):
-        with open(self.path, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                if line.strip():
-                    yield line
-        if self.bad:
-            warn(f"{id8(self.path.stem)}: {self.bad} unparseable lines skipped")
-
-    def parse(self, line):
-        try:
-            return json.loads(line)
-        except ValueError:
-            self.bad += 1
-            return None
-
-    def scan(self, fast=True, ts=None):
-        """Yield (type, ts, entry) for every parsed line. With fast=True, a line without any known
-        "type":"X" token is skipped unparsed (a known-type entry always carries its own token, whether
-        compact like local transcripts' "type":"user" or spaced like the archive's "type": "user" —
-        TYPE_RE and this pre-check both allow the optional space); everything else is parsed, and type,
-        timestamp and isMeta are read from the parsed entry only (a nested "type":"user" inside a tool
-        input can precede the top-level key on the raw line). fast=False (used when a per-line field
-        outside TYPE_RE's types is needed, e.g. an archive file's _title, which can sit on any event
-        type) parses every line regardless. ts defaults to reading .timestamp only; pass a function for
-        a fallback (archive events: .timestamp or ._created_at)."""
-        tsfn = ts or (lambda e: log_ts(e.get("timestamp")))
-        for line in self.lines():
-            if fast and not TYPE_RE.search(line) and '"type":' in line:
-                continue  # some other entry type (system, attachment, ...): skipped unparsed
-            e = self.parse(line)  # known type, or no type token at all (counted if unparseable)
-            if isinstance(e, dict):
-                yield e.get("type"), tsfn(e), e
-
 
 def transcripts(subagents=False):
     """(slug, path, parent) for every top-level transcript (parent None), plus subagent files when
@@ -333,16 +194,6 @@ def file_ok(slug, path, a, since):
 
 def app_ok(app, a):
     return not a.app or (app or "").startswith(a.app)
-
-
-def user_text(e):
-    m = e.get("message")
-    c = m.get("content") if isinstance(m, dict) else None
-    if isinstance(c, str):
-        return c
-    if isinstance(c, list):
-        return "\n".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
-    return ""
 
 
 def summarize(path, slug, since, until):
@@ -983,17 +834,8 @@ POOL_MIN_BYTES = _pool_min_bytes()
 POOL_MAX_WORKERS = 4
 
 
-def _scan_outcome(t):
-    """scan_file, with its exception returned rather than raised, so run_scan can tell an error
-    from scan_file apart from a failure of the pool itself."""
-    try:
-        return True, scan_file(t)
-    except Exception as e:
-        return False, e
-
-
 def _scan_batch(batch):
-    return [_scan_outcome(t) for t in batch]
+    return [scan_file(t) for t in batch]
 
 
 def _pool_batches(tasks, sizes, workers):
@@ -1021,23 +863,11 @@ def run_scan(tasks):
             sz = 0
         total += sz
         sizes.append(sz)
-    cpus = (getattr(os, "process_cpu_count", None) or os.cpu_count)() or 1
-    workers = min(len(tasks), cpus, POOL_MAX_WORKERS)
+    workers = worker_count(len(tasks), POOL_MAX_WORKERS)
     if total >= POOL_MIN_BYTES and workers > 1:
-        import multiprocessing  # imported here: about 60 ms that an in-process scan never needs
-        from concurrent.futures import ProcessPoolExecutor
-        from concurrent.futures.process import BrokenProcessPool
-        batches = _pool_batches(tasks, sizes, workers)
-        try:
-            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as ex:
-                outcomes = [o for batch_out in ex.map(_scan_batch, batches) for o in batch_out]
-        except (OSError, ValueError, BrokenProcessPool):
-            pass  # the pool could not be made or broke: scan in-process below
-        else:
-            for ok, value in outcomes:
-                if not ok:
-                    raise value
-            return [value for _, value in outcomes]
+        results = pool_map(_scan_batch, _pool_batches(tasks, sizes, workers), workers)
+        if results is not None:
+            return [r for batch_out in results for r in batch_out]
     return [scan_file(t) for t in tasks]
 
 
@@ -1677,363 +1507,6 @@ def cmd_mark(a):
 
 
 # ---- stats -----------------------------------------------------------------------------
-# Per-driver process metrics over local transcripts. The driver is the (model, message-id prefix)
-# pair: the same model name can come from several lanes, and the id prefix tells them apart.
-
-MID_TAG_RE = re.compile(r"^<([a-z][a-z0-9-]*)[\s>/]")
-HOOK_ERR_RE = re.compile(r"^\w+:\w+ hook error: \[(.*?)\]:")
-HOOK_INDEX_RE = re.compile(r"^command hook \d+$")
-HOOK_BUNDLE_RE = re.compile(r"run\.sh[\"']?\s+--event\b")
-RULE_LINE_RE = re.compile(r"[─-╿\-=_\s]*")
-BYPASS_RE = re.compile(r"\b((?:SYG|HARNESS)_(?:ALLOW_[A-Z_]+|[A-Z_]+_CHECKED))=")
-CLASSIFIER_REASON_RE = re.compile(r"Reason: \[([^\]]*)\]")
-ERROR_CLASSES = (("classifier-unavailable", re.compile(r"is temporarily unavailable")),
-                 ("edit-miss", re.compile(r"String to replace not found")),
-                 ("edit-multimatch", re.compile(r"Found \d+ matches of the string to replace")),
-                 ("edit-noop", re.compile(r"No changes to make")), ("read-first", re.compile(r"File has not been read yet")),
-                 ("stale-read", re.compile(r"File has been modified since read")),
-                 ("missing-file", re.compile(r"File does not exist")), ("exit-code", re.compile(r"^Exit code \d+")))
-EXIT_CODE_RE = re.compile(r"^Exit code (\d+)")
-ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-SHORT_FLAG_RE = re.compile(r"-[A-Za-z]")
-VALUE_SHORT_FLAGS = {"grep": frozenset("efmABCDd"), "rg": frozenset("efmABCgtTjM")}
-COMPOUND_TOKS = frozenset((";", "&&", "||", "&"))
-DEFAULT_EXPECTED_EXITS = (("grep", ("-c",), 1), ("grep", ("-q",), 1), ("diff", (), 1), ("test", (), 1), ("[", (), 1))
-NOT_OWNER = ("<task-notification>", "<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>")
-TOKEN_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
-
-
-def parse_expected_exits(raw):
-    """Return [(cmd_head, args_tuple, code), ...] from SYG_SESSION_LOG_EXPECTED_EXITS."""
-    if raw is None or raw.strip() == "":
-        return list(DEFAULT_EXPECTED_EXITS)
-    if raw.strip().lower() == "off":
-        return []
-    rules = list(DEFAULT_EXPECTED_EXITS)
-    for raw_item in raw.split(","):
-        item = raw_item.strip()
-        if not item:
-            continue
-        if "=" not in item:
-            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
-            continue
-        prefix, code_str = item.rsplit("=", 1)
-        code_str = code_str.strip()
-        if not re.fullmatch(r"\d+", code_str):
-            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
-            continue
-        code = int(code_str)
-        if not (1 <= code <= 255):
-            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
-            continue
-        try:
-            prefix_tokens = shlex.split(prefix)
-        except ValueError:
-            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
-            continue
-        if not prefix_tokens:
-            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
-            continue
-        head = os.path.basename(prefix_tokens[0])
-        if not head:
-            warn(f"ignoring malformed SYG_SESSION_LOG_EXPECTED_EXITS entry {item!r}")
-            continue
-        rules.append((head, tuple(prefix_tokens[1:]), code))
-    return rules
-
-
-def _has_leading_short_flag(rest, flag_char, cmd_name):
-    """Return True if short flag -<flag_char> appears in leading option tokens of rest."""
-    val_flags = VALUE_SHORT_FLAGS.get(cmd_name, frozenset())
-    i = 0
-    while i < len(rest):
-        tok = rest[i]
-        if tok == "--" or not tok.startswith("-") or tok == "-":
-            break
-        if tok.startswith("--"):
-            i += 1
-            continue
-        for idx, ch in enumerate(tok[1:]):
-            if ch == flag_char:
-                return True
-            if ch in val_flags:
-                if idx == len(tok) - 2:
-                    i += 1
-                break
-        i += 1
-    return False
-
-
-def expected_nonzero_label(result_text, cmd_str, rules):
-    """Return the matching expected non-zero rule label for a Bash exit-code error, or None."""
-    if not rules or not isinstance(cmd_str, str) or not cmd_str or "\n" in cmd_str or "\r" in cmd_str:
-        return None
-    text = result_text.strip()
-    if HOOK_ERR_RE.match(text):
-        return None
-    m = EXIT_CODE_RE.match(text)
-    if not m:
-        return None
-    code = int(m.group(1))
-    try:
-        lex = shlex.shlex(cmd_str, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        tokens = list(lex)
-    except ValueError:
-        return None
-    if not tokens or any(tok in COMPOUND_TOKS for tok in tokens):
-        return None
-    pipe_idxs = [idx for idx, tok in enumerate(tokens) if tok in ("|", "|&")]
-    if pipe_idxs:
-        tokens = tokens[pipe_idxs[-1] + 1:]
-    i = 0
-    while i < len(tokens):
-        tok = tokens[i]
-        if ENV_ASSIGN_RE.match(tok):
-            i += 1
-        elif tok in ("command", "env"):
-            if i + 1 < len(tokens) and tokens[i + 1].startswith("-"):
-                break
-            i += 1
-        else:
-            break
-    tokens = tokens[i:]
-    if not tokens:
-        return None
-    head, rest = os.path.basename(tokens[0]), tokens[1:]
-    for rule_cmd, rule_args, rule_code in rules:
-        if code != rule_code or head != rule_cmd:
-            continue
-        matched = False
-        if not rule_args:
-            matched = True
-        elif rest[:len(rule_args)] == list(rule_args):
-            matched = True
-        elif (
-            len(rule_args) == 1
-            and SHORT_FLAG_RE.fullmatch(rule_args[0])
-            and _has_leading_short_flag(rest, rule_args[0][1], head)
-        ):
-            matched = True
-        if matched:
-            return f"{' '.join((rule_cmd, *rule_args))}={rule_code}"
-    return None
-
-
-def driver_key(m, sub=False):
-    """The lane of one assistant message, or None for the <synthetic> placeholder."""
-    model, mid = m.get("model") or "?", m.get("id") or ""
-    if model == "<synthetic>":
-        return None
-    if mid.startswith("gen-"):
-        key = f"openrouter:{model}"
-    elif mid.startswith("msg_"):
-        key = f"{'anthropic' if model.startswith('claude') else 'zai'}:{model}"
-    else:
-        key = f"unknown:{model}"
-    return key + "/sub" if sub else key
-
-
-def hook_name(bracket):
-    tok = bracket.split()[-1].strip("\"'") if bracket.split() else "?"
-    return re.sub(r"\.(sh|py|js)$", "", os.path.basename(tok)) or "?"
-
-
-def banner_name(body):
-    """The guard name from a plugin block's banner: the first body line that is not blank or a rule (box-drawing,
-    dash, equals or underscore run), cut at the title's separator, lowercased and slugged, with runs of dashes
-    collapsed, edge dashes stripped and the result capped at 60 characters (edge dashes stripped again after the
-    cap). "" when there is none, so the caller falls back to the index."""
-    line = next((ln for ln in body.splitlines() if not RULE_LINE_RE.fullmatch(ln)), "")
-    title = re.split(r" — | - |:", line, maxsplit=1)[0].strip().lower()
-    slug = re.sub(r"-+", "-", re.sub(r"[^a-z0-9-]", "", re.sub(r"[\s_]+", "-", title))).strip("-")
-    return slug[:60].strip("-")
-
-
-def hook_label(bracket, body):
-    """hook_name, except an index or event-bundle bracket (command hook <N>, run.sh --event <Event>) names no guard, so its name comes from the banner in the body."""
-    if HOOK_INDEX_RE.match(bracket) or HOOK_BUNDLE_RE.search(bracket):
-        return banner_name(body) or hook_name(bracket)
-    return hook_name(bracket)
-
-
-def error_class(text):
-    text = text.strip()
-    if m := HOOK_ERR_RE.match(text):
-        return "hook:" + mask(hook_label(m.group(1), text[m.end():]))
-    if "denied by the Claude Code auto mode classifier" in text or "server-side auto mode classifier" in text:
-        r = CLASSIFIER_REASON_RE.search(text)
-        return "classifier-denied:" + (mask(r.group(1))[:60] if r else "unbracketed")
-    return next((name for name, rx in ERROR_CLASSES if rx.search(text)), "other")
-
-
-def result_text(p):
-    c = p.get("content")
-    return c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict))
-
-
-def is_owner_turn(t, e, sub=False, enqueue=False):
-    if sub or e.get("isMeta"):
-        return False
-    if t == "user":
-        raw = user_text(e)
-    elif enqueue and t == "queue-operation" and e.get("operation") == "enqueue" and isinstance(e.get("content"), str):
-        raw = e["content"]
-    else:
-        return False
-    text = clean(raw)
-    return bool(text and not text.startswith(NOT_OWNER))
-
-
-def new_group():
-    return {"ids": set(), "anon": 0, "tool_calls": 0, "tool_errors": 0, "expected_nonzero": 0,
-            "owner": 0, "tagged": 0, "plain": 0,
-            "tags": Counter(), "classes": Counter(), "expected": Counter(), "bypass": Counter()}
-
-
-def stats_file(path, sub, gk, since, until, st, expected_rules=DEFAULT_EXPECTED_EXITS):
-    """Fold one transcript into st; returns True when it contributed anything in the window."""
-    seq, tool_drv, tool_pos, tool_cmd, tool_names, used = [], {}, {}, {}, [], False
-    msgno, last_mid = 0, None  # tool_names entries are (name, reply number): a reply = one message.id
-    for t, ts, e in Reader(path).scan():
-        inwin = bool(ts and since <= ts < until)
-        m = e.get("message")
-        m = m if isinstance(m, dict) else {}
-        if t == "assistant":
-            drv = driver_key(m, sub)
-            if drv is None:
-                continue
-            seq.append(("a", drv))
-            g = st["groups"].setdefault(gk(drv), new_group()) if inwin else None
-            mid = m.get("id")
-            if not mid or mid != last_mid:
-                msgno += 1
-            last_mid = mid
-            for p in m.get("content") or []:
-                if isinstance(p, dict) and p.get("type") == "tool_use":
-                    if p.get("id"):
-                        tool_drv[p["id"]], tool_pos[p["id"]] = drv, len(tool_names)
-                        if p.get("name") == "Bash" and isinstance(p.get("input"), dict) and isinstance(p["input"].get("command"), str):
-                            tool_cmd[p["id"]] = p["input"]["command"]
-                    tool_names.append((p.get("name"), msgno))
-                    if inwin:
-                        g["tool_calls"] += 1
-                        text = json.dumps(p.get("input"), ensure_ascii=False)
-                        for name in set(BYPASS_RE.findall(f'{p.get("name", "")} {text}')):
-                            g["bypass"][name] += 1
-            if inwin:
-                used = True
-                if mid:
-                    g["ids"].add(mid)
-                else:
-                    g["anon"] += 1
-                st["anon"] += not mid
-                u = m.get("usage") or {}
-                key = (gk(drv), mid, e.get("requestId")) if mid else ("anon", st["anon"])
-                cur = st["usage"].setdefault(key, [gk(drv)] + [0] * len(TOKEN_FIELDS))
-                for i, f in enumerate(TOKEN_FIELDS, 1):
-                    cur[i] = max(cur[i], u.get(f) or 0)
-        elif not inwin:
-            continue
-        elif t == "user":
-            c = m.get("content")
-            for p in c if isinstance(c, list) else []:
-                if isinstance(p, dict) and p.get("type") == "tool_result" and p.get("is_error"):
-                    seq.append(("e", p.get("tool_use_id"), result_text(p)))
-            if is_owner_turn(t, e, sub):
-                seq.append(("o",))
-        elif t == "queue-operation" and e.get("operation") == "enqueue" and isinstance(e.get("content"), str):
-            seq.append(("m", e["content"]))
-    nxt, n = [None] * len(seq), None
-    for i in range(len(seq) - 1, -1, -1):
-        n = seq[i][1] if seq[i][0] == "a" else n
-        nxt[i] = n
-    prev = None
-    for i, it in enumerate(seq):
-        if it[0] == "a":
-            prev = it[1]
-            continue
-        used = True
-        if it[0] == "e":
-            drv = tool_drv.get(it[1]) or prev or "unknown:?"
-        else:
-            drv = nxt[i] or prev or "unknown:?"
-        g = st["groups"].setdefault(gk(drv), new_group())
-        if it[0] == "o":
-            g["owner"] += 1
-        elif it[0] == "m":
-            tag = MID_TAG_RE.match(it[1].lstrip())
-            g["tagged" if tag else "plain"] += 1
-            if tag:
-                g["tags"][tag.group(1)] += 1
-        else:
-            exp = expected_nonzero_label(it[2], tool_cmd.get(it[1]), expected_rules)
-            if exp is not None:
-                g["expected_nonzero"] += 1
-                g["expected"][exp] += 1
-            else:
-                cls = error_class(it[2])
-                g["tool_errors"] += 1
-                g["classes"][cls] += 1
-                if cls.startswith("hook:"):
-                    r = st["retries"].setdefault(cls[5:], Counter())
-                    r["blocks"] += 1
-                    pos = tool_pos.get(it[1])
-                    later = next((n for n, k in tool_names[pos + 1:] if k > tool_names[pos][1]), None) if pos is not None else None
-                    r["retried" if later is not None and later == tool_names[pos][0] else "moved_on"] += 1
-    return used
-
-
-def label(key):
-    return "|".join(key)
-
-
-def render_stats(a, since, until, st, files, subs):
-    rows = sorted(st["groups"].items(), key=lambda kv: -len(kv[1]["ids"]) - kv[1]["anon"])
-    tok = {k: [0] * len(TOKEN_FIELDS) for k in st["groups"]}
-    for gkey, *vals in st["usage"].values():
-        for i, v in enumerate(vals):
-            tok[gkey][i] += v
-    if a.json:
-        out = {"since": iso_utc(since), "until": iso_utc(until), "by": a.by, "groups": [], "retries": {h: {k: c[k] for k in ("blocks", "retried", "moved_on")} for h, c in st["retries"].items()},
-               "transcripts": files, "subagent_files": subs}
-        for key, g in rows:
-            out["groups"].append({"key": list(key), "replies": len(g["ids"]) + g["anon"], "tool_calls": g["tool_calls"],
-                                  "tool_errors": g["tool_errors"], "expected_nonzero": g["expected_nonzero"],
-                                  "owner_turns": g["owner"], "midturn_tagged": g["tagged"],
-                                  "midturn_plain": g["plain"], "midturn_tags": dict(g["tags"]),
-                                  **dict(zip(TOKEN_FIELDS, tok[key])), "error_classes": dict(g["classes"]),
-                                  "expected_nonzero_classes": dict(g["expected"]), "bypass": dict(g["bypass"])})
-        print(json.dumps(out, indent=1))
-        return
-    fmt = lambda dt, edge: edge if dt in (FAR_PAST, FAR_FUTURE) else dt.astimezone().strftime("%Y-%m-%d %H:%M")
-    tz = datetime.now().astimezone().tzname()
-    print(f"# session-log stats  {fmt(since, 'beginning')} → {fmt(until, 'end')}  (local transcripts{' + subagents' if a.subagents else ''}; times local ({tz}))")
-    ncols = 1 if a.by == "driver" else 2
-    heads = ["project" if a.by == "slug" else "session"] * (a.by != "driver") + ["driver"]
-    w = [max([len(k[i]) for k, _ in rows] + [len(heads[i])]) for i in range(ncols)]
-    print("  ".join(h.ljust(x) for h, x in zip(heads, w))
-          + "  replies  tools  errors  err%  owner  mid(tag/plain)  in_tok  out_tok")
-    for key, g in rows:
-        t = tok[key]
-        pct = f"{g['tool_errors'] / g['tool_calls'] * 100:.1f}" if g["tool_calls"] else "-"
-        print("  ".join(k.ljust(x) for k, x in zip(key, w)) + f"  {len(g['ids']) + g['anon']:>7}  {g['tool_calls']:>5}  {g['tool_errors']:>6}  {pct:>4}  "
-              f"{g['owner']:>5}  {str(g['tagged']) + '/' + str(g['plain']):>14}  {round((t[0] + t[1] + t[2]) / 1000):>5}K  {round(t[3] / 1000):>6}K")
-    for title, field in (("error classes", "classes"), ("expected non-zero", "expected"), ("bypass prefixes", "bypass")):
-        print(f"## {title}")
-        tot = Counter()
-        for _, g in rows:
-            tot.update(g[field])
-        for name, n in tot.most_common():
-            pairs = " ".join(f"{label(k)}={g[field][name]}" for k, g in rows if g[field][name])
-            print(f"{name}  {pairs}  total={n}")
-        if not tot:
-            print("none")
-    print("## retry after hook block")
-    for h, c in sorted(st["retries"].items(), key=lambda kv: -kv[1]["blocks"]):
-        print(f"{h}  blocks={c['blocks']} retried={c['retried']} moved_on={c['moved_on']}")
-    print(f"{len(rows)} groups, {files} transcripts" + (f", {subs} subagent files" if a.subagents else ""))
-
 
 def cmd_stats(a):
     since, until = bounds(a)
