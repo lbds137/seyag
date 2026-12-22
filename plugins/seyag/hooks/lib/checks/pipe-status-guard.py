@@ -34,7 +34,7 @@ _REDIRECT_OP = re.compile(r"<<<|<<-|<<|<>|<&|<|>>|>&|>\||>")
 _REDIRECT_WORD = re.compile(r"^(?:\d*|&)(?:<<<|<<-|<<|<>|<&|<|>>|>&|>\||>)(.*)$", re.S)
 _ESAC = re.compile(r"esac(?![\w-])")
 _ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=")
-_FILTER = re.compile(r"(?:[a-z]*grep|head|tail|sed|awk|sort|wc|tee|cut|uniq|jq)\Z")
+_FILTER = re.compile(r"(?:[a-z]*grep|head|tail|sed|awk|sort|wc|tee|cut|uniq|jq|keep-tail)\Z")
 # Words that lead a statement but are not its command.
 _KEYWORDS = frozenset(("if", "elif", "while", "until", "then", "do", "else", "!", "{", "time"))
 _READERS = frozenset(

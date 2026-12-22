@@ -40,7 +40,7 @@ run() {
 }
 
 # --- block: every filter on the list, as the last stage ---
-for f in grep egrep fgrep zgrep head tail sed awk sort wc tee cut uniq jq; do
+for f in grep egrep fgrep zgrep head tail sed awk sort wc tee cut uniq jq keep-tail; do
   run 2 "block: last stage $f" "build | $f x; echo \$?"
 done
 

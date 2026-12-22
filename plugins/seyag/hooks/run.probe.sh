@@ -400,6 +400,16 @@ evstub route-shaped "echo '{\"systemMessage\":\"SYS-MSG\",\"hookSpecificOutput\"
 evstub sys-only     "echo '{\"systemMessage\":\"SYS-ONLY\"}'"
 evstub odd-key      "echo '{\"continue\":false,\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"ODD-CTX\"}}'"
 evstub odd-nested   "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{}}}'"
+# Rewrite candidates: exit 2 with an updatedInput on stdout (run.sh's merge contract).
+RW_JSON='{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"command\":\"NEW\",\"timeout\":5}}}'
+evstub rw-a         "echo \"$RW_JSON\"; echo BANNER-RW-A >&2; exit 2"
+evstub rw-b         "echo \"$RW_JSON\"; echo BANNER-RW-B >&2; exit 2"
+evstub rw-silent    "echo \"$RW_JSON\"; exit 2"
+evstub rw-perm      "echo \"${RW_JSON/\\\"updatedInput/\\\"permissionDecision\\\":\\\"allow\\\",\\\"updatedInput}\"; echo BANNER-RW-PERM >&2; exit 2"
+evstub rw-decision  "echo \"${RW_JSON/\{/\{\\\"decision\\\":\\\"approve\\\",}\"; echo BANNER-RW-DEC >&2; exit 2"
+evstub rw-string    "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":\"NEW\"}}'; echo BANNER-RW-STR >&2; exit 2"
+evstub rw-nocmd     "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"timeout\":5}}}'; echo BANNER-RW-NOCMD >&2; exit 2"
+evstub rw-badcmd    "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"command\":5}}}'; echo BANNER-RW-BAD >&2; exit 2"
 evstub exit-one     'echo OUT-ONE; echo ERR-ONE >&2; exit 1'
 evstub exit-one-quiet 'exit 1'
 evstub note-err     'echo NOTE-ERR >&2; exit 0'
@@ -862,6 +872,52 @@ check "event manifest: unparsable events.json denies in agy PreToolUse mode" \
   0 "$RC" '{"decision":"deny","reason":"run.sh: events.json unparsable; event mode ran nothing"}' "$OUT" \
   "jq: Bad JSON in --slurpfile hj $TMP/ev-prec/hooks/events.json: Invalid numeric literal at line 1, column 5
 run.sh: events.json unparsable; event mode ran nothing" "$(cat "$TMP/ev-agy-unparsable.err")"
+
+# --- the rewrite upgrade: an exit 2 that offers an updatedInput, alone, passes ---
+RW_OUT='{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"NEW","timeout":5}}}'
+evplug ev-rw "PreToolUse;Bash;quiet-one rw-a" "PostToolUse;Bash;rw-a"
+ev ev-rw PreToolUse "$(pl Bash)"
+check "event rewrite: a lone candidate passes with its updatedInput and no banner" 0 "$EVRC" "$RW_OUT" "$EVOUT" "" "$EVERR"
+ev ev-rw PostToolUse "$(pl Bash)"
+check "event rewrite: the same JSON on PostToolUse blocks" 2 "$EVRC" "" "$EVOUT" "BANNER-RW-A" "$EVERR"
+mkdir -p "$TMP/ev-rw/hooks/lib"; cp "$SCRIPT_DIR/lib/agy_adapter.py" "$TMP/ev-rw/hooks/lib/"
+OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u SYG_PROFILE \
+  -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+  bash "$TMP/ev-rw/hooks/run.sh" --harness agy --event PreToolUse <"$TMP/ev-agy-payload" 2>"$TMP/ev-agy-rw.err")
+RC=$?
+check "event rewrite: under agy the candidate is a deny" 0 "$RC" '{"decision": "deny", "reason": "BANNER-RW-A"}' "$OUT" "" "$(cat "$TMP/ev-agy-rw.err")"
+evplug ev-rw-blk "PreToolUse;Bash;rw-a block-a"
+ev ev-rw-blk PreToolUse "$(pl Bash)"
+check "event rewrite: another blocker keeps the block, both texts" 2 "$EVRC" "" "$EVOUT" $'BANNER-RW-A\n\nBLOCK-A' "$EVERR"
+evplug ev-rw-deny "PreToolUse;Bash;deny-json rw-a"
+ev ev-rw-deny PreToolUse "$(pl Bash)"
+check "event rewrite: a JSON deny keeps the block, both texts" 2 "$EVRC" "" "$EVOUT" $'DENY-JSON\n\nBANNER-RW-A' "$EVERR"
+evplug ev-rw-ask "PreToolUse;Bash;rw-a ask-json"
+ev ev-rw-ask PreToolUse "$(pl Bash)"
+check "event rewrite: a hook that asks keeps the block" 2 "$EVRC" "" "$EVOUT" $'BANNER-RW-A\n\nAlso from seyag hooks:\nASK-WHY' "$EVERR"
+evplug ev-rw-two "PreToolUse;Bash;rw-a rw-b"
+ev ev-rw-two PreToolUse "$(pl Bash)"
+check "event rewrite: two candidates both block" 2 "$EVRC" "" "$EVOUT" $'BANNER-RW-A\n\nBANNER-RW-B' "$EVERR"
+evplug ev-rw-quietblk "PreToolUse;Bash;rw-a rw-silent"
+ev ev-rw-quietblk PreToolUse "$(pl Bash)"
+check "event rewrite: a second candidate with no stderr still counts" 2 "$EVRC" "" "$EVOUT" $'BANNER-RW-A\n\n' "$EVERR"$'\n\n'
+evplug ev-rw-ctx "PreToolUse;Bash;warn-json rw-a note-err"
+ev ev-rw-ctx PreToolUse "$(pl Bash)"
+check "event rewrite: additionalContext and an exit-0 stderr pass beside it" 0 "$EVRC" \
+  '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"WARN-JSON","updatedInput":{"command":"NEW","timeout":5}}}' "$EVOUT" "NOTE-ERR" "$EVERR"
+evplug ev-rw-fc "PreToolUse;Bash;rw-a exit-one"
+ev_mark_fc ev-rw-fc exit-one
+ev ev-rw-fc PreToolUse "$(pl Bash)"
+check "event rewrite: a crashed fail-closed hook keeps the block" 2 "$EVRC" "" "$EVOUT" \
+  $'BANNER-RW-A\n\nrun.sh: fail-closed hook \'exit-one\' failed (exit 1); blocked\nERR-ONE' "$EVERR"
+for row in "rw-perm BANNER-RW-PERM a candidate carrying permissionDecision" "rw-decision BANNER-RW-DEC a candidate carrying a top-level decision" \
+  "rw-string BANNER-RW-STR an updatedInput that is a string" "rw-nocmd BANNER-RW-NOCMD an updatedInput without a command" \
+  "rw-badcmd BANNER-RW-BAD an updatedInput whose command is not a string"; do
+  read -r stub text label <<<"$row"
+  evplug "ev-$stub" "PreToolUse;Bash;$stub"
+  ev "ev-$stub" PreToolUse "$(pl Bash)"
+  check "event rewrite: $label blocks" 2 "$EVRC" "" "$EVOUT" "$text" "$EVERR"
+done
 
 # root reads a mode-000 file, so the unreadable case cannot be built there.
 if [ "$(id -u)" -ne 0 ]; then
