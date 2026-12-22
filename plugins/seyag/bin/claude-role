@@ -26,6 +26,9 @@
 #                          # rendered session-start size (N/10000 UTF-16 units) and headroom on stdout;
 #                          # the split of N (fixed text before the file, due lines, the file) goes to stderr;
 #                          # --all prints that line for every role --list names, in the same order
+#                          # --size exits 1 when its file cannot be opened. --all skips an unreadable file,
+#                          # names it on stderr and still exits 0; it exits 1 when awk fails, or when a file
+#                          # it had already listed can no longer be opened (the other lines still print)
 #   claude-role --set status="…" [holds="…"|--holds TEXT] [route=PRESET] [parked="…"] [week-exempt=true|false] [--handoff FILE] [--file F]
 #                          # checkpoint: set fields in the calling session's role file (its start
 #                          # folder via CLAUDE_PID, else the current folder; every write verb, not
@@ -481,6 +484,7 @@ case "${1:-}" in
         if [ "${#files[@]}" -gt 0 ]; then
             docs=$(awk -v hint="$SKIP_HINT" -v deck_h="## $INPERSON_SEC" -v needs_h="## $NEEDS_SEC" \
                 "$FIELD_AWK_LIB$FENCE_AWK_LIB$ITEM_AWK_LIB$SCAN_AWK_LIB"'
+                # jstr appends one character at a time, so its cost grows with the square of the string length, which is fine at role-file sizes.
                 function jstr(s,    out, i, n, c) {
                     out = ""; n = length(s)
                     for (i = 1; i <= n; i++) {
@@ -579,7 +583,7 @@ case "${1:-}" in
                 if (nskipped > 0) printf "claude-role: %d %s\n", nskipped, hint > "/dev/stderr"
                 exit 0
             }
-        ' "${files[@]}"
+        ' "${files[@]}" || { echo "claude-role --list: awk failed, so the list is not complete" >&2; exit 1; }
         exit 0 ;;
     --path)
         echo "$ROLES/$(folder_of "$PWD").md"; exit 0 ;;
@@ -636,7 +640,9 @@ case "${1:-}" in
                 }
             ' "${files[@]}" \
             | CR_CONTEXT="$ctx" CR_TPL="$tpl" python3 -I -B "$CR_LIB/role_head.py" size "$SESSION_START_CAP" "$NEEDS_SEC" "$INPERSON_SEC" "${SYG_ROLE_NOW_EPOCH:-}"
-            exit $?
+            rcs=("${PIPESTATUS[@]}")
+            [ "${rcs[0]}" -eq 0 ] || { echo "claude-role --size --all: awk failed, so the list is not complete" >&2; exit 1; }
+            exit "${rcs[1]}"
         fi
         [ -f "$file" ] || { echo "claude-role --size: no role file at $file" >&2; exit 1; }
         preamble_template
@@ -976,7 +982,7 @@ def lint_one(fpath, raw=None):
                           f"(use ({word} YYYY-MM-DD))", file=sys.stderr)
         added_ms = list(TAG_ADDED_FIND_RE.finditer(body))
         due_ms = list(TAG_DUE_FIND_RE.finditer(body))
-        trailing_done = False   # one trailing-text violation per bullet: the added check reports it first
+        trailing_done = False   # one trailing-text violation per bullet: once the added check reports one, the due check does not
 
         if len(added_ms) > 1:
             violations.append((lineno, cur_sec, "duplicate (added ...) tag"))

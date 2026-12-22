@@ -310,6 +310,22 @@ bad_out=$(SYG_ROLE_DIR="$roles" PATH="$home/badawk:$PATH" "$CR" --json 2>/dev/nu
   && ok "--json: a failing awk exits 1 and prints no document" \
   || bad "--json failing awk: rc=$bad_rc out=[$bad_out]"
 
+# The shell's own skip lines (for unreadable entries) would precede the message, so these rows use a directory
+# with one readable role: the exact stderr is the message alone.
+badawk_roles="$home/badawk-roles"; mkdir -p "$badawk_roles"
+printf -- '---\nrole: "One"\nsyg_role: true\n---\n## Next\n- x\n' > "$badawk_roles/one.md"
+bad_all_out=$(SYG_ROLE_DIR="$badawk_roles" PATH="$home/badawk:$PATH" "$CR" --size --all 2>"$home/bad-all.err"); bad_all_rc=$?
+bad_all_err=$(cat "$home/bad-all.err")
+[ "$bad_all_rc" = 1 ] && [ -z "$bad_all_out" ] && [ "$bad_all_err" = 'claude-role --size --all: awk failed, so the list is not complete' ] \
+  && ok "--size --all: a failing awk exits 1 with a message" \
+  || bad "--size --all failing awk: rc=$bad_all_rc out=[$bad_all_out] err=[$bad_all_err]"
+
+bad_list_out=$(SYG_ROLE_DIR="$badawk_roles" PATH="$home/badawk:$PATH" "$CR" --list 2>"$home/bad-list.err"); bad_list_rc=$?
+bad_list_err=$(cat "$home/bad-list.err")
+[ "$bad_list_rc" = 1 ] && [ -z "$bad_list_out" ] && [ "$bad_list_err" = 'claude-role --list: awk failed, so the list is not complete' ] \
+  && ok "--list: a failing awk exits 1 with a message" \
+  || bad "--list failing awk: rc=$bad_list_rc out=[$bad_list_out] err=[$bad_list_err]"
+
 # --- 3. --size --all: one line per role, the per-file line, from a fixed number of processes ---------
 # o=equals.md gets a due item, so the due lines are measured too; the context line and the preamble
 # template put text before the file.
@@ -328,6 +344,24 @@ done < <(size_env "$CR" --list 2>/dev/null)
 [ "$all_rc" = 0 ] && [ "$all_out" = "${want_all%$'\n'}" ] && [ "$(grep -c '' <<< "$all_out")" = 7 ] \
   && ok "--size --all: every line equals the per-file form" \
   || bad "--size --all (rc $all_rc): got [$all_out] want [${want_all%$'\n'}]"
+
+# stderr: the skipped files and their count (what --list prints for this directory), then each role's split line.
+skip_err=$(size_env "$CR" --list 2>&1 >/dev/null)
+want_err_all=""
+[ -n "$skip_err" ] && want_err_all="$skip_err"$'\n'
+while IFS=$'\t' read -r name _; do
+    want_err_all+="$(size_env "$CR" --size --file "$roles/$name.md" 2>&1 >/dev/null)"$'\n'
+done < <(size_env "$CR" --list 2>/dev/null)
+all_err=$(cat "$home/all.err")
+[ "$all_err" = "${want_err_all%$'\n'}" ] \
+  && ok "--size --all: stderr names the skipped files, then each role's split line" \
+  || bad "--size --all stderr: got [$all_err] want [${want_err_all%$'\n'}]"
+
+# A bare role directory name, read from its parent, lists the same roles as the absolute path.
+rel_out=$(cd "$(dirname "$roles")" && size_env env SYG_ROLE_DIR="$(basename "$roles")" "$CR" --size --all 2>/dev/null)
+[ "$rel_out" = "$all_out" ] \
+  && ok "--size --all: a relative role directory gives the same lines" \
+  || bad "--size --all relative directory: got [$rel_out] want [$all_out]"
 
 # The hook measures the same head and file: its output's UTF-16 length is the N --all prints for the role.
 hook_proj="$home/hook/o=equals"; mkdir -p "$hook_proj"
