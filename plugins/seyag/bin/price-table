@@ -14,7 +14,8 @@ Usage:
                                 default /etc/claude-code/managed-settings.json),
                                 replace only the modelPricing key's table rows, keep
                                 installed rows the table lacks (--prune drops them),
-                                print the result
+                                print the result. A renamed table key leaves its old
+                                installed row in place until --prune drops it.
   price-table --apply [--prune] write the merged candidate to a tmpfile and print
                                 the "! sudo install ..." line for the owner; never
                                 elevates itself; same keep/prune rule as --merge
@@ -34,6 +35,14 @@ Usage:
                                 An uncovered id the managed file prices is reported
                                 as "installed only" instead: exit 1 only when an id
                                 is uncovered by both the table and the managed file.
+                                PRICE_TABLE_AUDIT_SKIP (whitespace-separated dir:GLOB
+                                and id:GLOB entries) leaves out project folders and
+                                model ids a machine keeps on purpose, such as scratch
+                                folders and placeholder ids; what it left out is named
+                                on the last line. Each transcript is read in 16 MB
+                                blocks, and only the lines naming a candidate id are
+                                parsed; corpora over PRICE_TABLE_POOL_MIN_BYTES (64 MB
+                                by default) are scanned on three processes.
   price-table --json            machine-readable table + OR key list + long cards
                                 + list-equivalent key list
 
@@ -49,7 +58,9 @@ field; the 5-minute rate is set everywhere (CC's default TTL).
 """
 import argparse
 import copy
+import fnmatch
 import functools
+import itertools
 import json
 import os
 import re
@@ -77,6 +88,12 @@ FIELDS = ("input", "output", "cacheRead", "cacheWrite")
 OR_RATE_FIELDS = (("prompt", "input"), ("completion", "output"),
                   ("input_cache_read", "cacheRead"), ("input_cache_write", "cacheWrite"))
 AUDIT_DEFAULT_DAYS = 30
+# The audit reads transcripts in blocks of this size and runs on a process pool
+# once the listed files total POOL_MIN_BYTES or more (env PRICE_TABLE_POOL_MIN_BYTES
+# overrides it: an internal test seam).
+SCAN_BLOCK = 16 * 1024 * 1024
+POOL_MIN_BYTES = 64 * 1024 * 1024
+MODEL_KEY = re.compile(rb'"model"\s*:\s*"((?:[^"\\\n]|\\.)*)"')
 
 # The data table. Rows exactly as specced (owner session 2026-10-02); provenance
 # comment on each row: source + verified date.
@@ -98,24 +115,26 @@ TABLE = {
     # 2026-10-02, rows re-synced 2026-12-12; no input_cache_write published —
     # cacheWrite = prompt-rate assumption on cache_creation (pending the
     # generation-record check).
-    "z-ai/glm-5.3-flash":   (0.074, 0.24, 0.02, 0.074),   # OR models re-synced 2026-12-12 (cacheWrite = prompt-rate assumption)
-    "z-ai/glm-5.3":         (0.0697, 1.4, 0.0689, 0.0697),  # OR models re-synced 2026-12-12 (z.ai direct stays 1.40/4.40/0.26 on its own rows; cacheWrite = prompt-rate assumption)
+    "z-ai/glm-5.3-flash":   (0.11, 0.6, 0.02, 0.11),   # OR models re-synced 2026-12-21 (cacheWrite = prompt-rate assumption)
+    "z-ai/glm-5.3":         (0.0774, 1.554, 0.0765, 0.0774),  # OR models re-synced 2026-12-21 (z.ai direct stays 1.40/4.40/0.26 on its own rows; cacheWrite = prompt-rate assumption)
     "z-ai/glm-5.4":         (1.40, 4.40, 0.26, 1.40),     # OR models 2026-12-10 (prompt 0.0000014, completion 0.0000044, input_cache_read 0.00000026; no input_cache_write published — cacheWrite = prompt-rate assumption)
-    # OR glm-flash alias: re-synced against the live OR models feed. The 0.0784 output is OR's
-    # own computed rate for the alias (what --sync records), not a rounded list
-    # price. No input_cache_write published; cacheWrite stays the prompt-rate
+    # OR glm-flash alias: re-synced against the live OR models feed. The alias's
+    # output rate is OR's own computed rate (what --sync records), not a rounded
+    # list price. No input_cache_write published; cacheWrite stays the prompt-rate
     # assumption. :nitro is the same alias via OR's nitro variant (the feed lists
     # no :nitro entry; --sync checks it against the bare alias).
-    "~z-ai/glm-flash-latest:nitro": (0.0356, 0.0784, 0.03, 0.0356),  # OR models re-synced 2026-12-12 (cacheWrite = prompt-rate assumption)
-    "~z-ai/glm-flash-latest":       (0.0356, 0.0784, 0.03, 0.0356),  # OR models re-synced 2026-12-12 (cacheWrite = prompt-rate assumption)
-    "~z-ai/glm-latest":     (1.2, 4.0, 0.22, 1.2),        # OR models re-synced 2026-12-12 (cacheWrite = prompt-rate assumption)
+    "~z-ai/glm-flash-latest:nitro": (0.11, 0.6, 0.02, 0.11),  # OR models re-synced 2026-12-21 (cacheWrite = prompt-rate assumption)
+    "~z-ai/glm-flash-latest":       (0.11, 0.6, 0.02, 0.11),  # OR models re-synced 2026-12-21 (cacheWrite = prompt-rate assumption)
+    "~z-ai/glm-latest":     (1.4, 4.4, 0.26, 1.4),        # OR models re-synced 2026-12-21 (cacheWrite = prompt-rate assumption)
     # Anthropic direct ids: list price (claude-api skill cache 2026-09-25).
     # cacheWrite = the 5-min 1.25x rate (the setting cannot express the TTL split).
     # Haiku 5.5 has two rate cards split at a 100K-token prompt ($0.50/$2.50 above, cache rates scaling with input); the table carries the <=100K card only; the >100K card is in LONG_CARDS (api-credit only).
     "claude-fable-5-2":     (8, 40, 0.20, 10),        # OR models live 2026-12-01 (anthropic/claude-fable-5.2); list-price confirmed 2026-12-12 (claude-api cache: $8/$40, cacheRead $0.20, cacheWrite = 5-min 1.25x)
     "claude-fable-5-1":     (10, 50, 0.25, 12.5),     # list price 2026-09-25
     "claude-opus-5-5":      (4, 20, 0.20, 5),         # list price 2026-09-25
+    "claude-opus-5-6":      (4, 20, 0.20, 5),         # platform.claude.com pricing page 2026-12-21
     "claude-sonnet-5-5":    (2, 10, 0.10, 2.5),       # list price 2026-09-25; cacheRead 0.10 measured from the provider cost_report 2026-10-21
+    "claude-sonnet-5-6":    (2, 10, 0.10, 2.5),       # platform.claude.com pricing page 2026-12-21
     "claude-haiku-4-5":     (1, 5, 0.10, 1.25),       # list price 2026-09-25
     "claude-haiku-5-5":     (0.10, 0.50, 0.01, 0.125),  # list price 2026-10-06 (<=100K-token prompts)
     # Anthropic direct ids, current-model generation: platform.claude.com pricing
@@ -162,8 +181,8 @@ TABLE = {
     # model's hosted OR rate, so the status line shows the fair-market value of local
     # work instead of the opus fallback (owner ruling). Never billed;
     # api-credit's metered-route test excludes local sessions.
-    "gemma4:26b":     (0.0765, 0.2295, 0.03825, 0.0765),  # OR google/gemma-4-26b-a4b-it 2026-12-14 (no input_cache_write published — cacheWrite = prompt-rate assumption)
-    "qwen4:35b-a3b":  (0.024, 0.144, 0.0012, 0.024),      # OR qwen/qwen4-35b-a3b 2026-12-14 (same cacheWrite assumption)
+    "gemma4:26b":     (0.06375, 0.19125, 0.031875, 0.06375),  # OR google/gemma-4-26b-a4b-it, OR models re-synced 2026-12-21 (no input_cache_write published — cacheWrite = prompt-rate assumption)
+    "qwen4:35b-a3b":  (0.02, 0.15, 0.0012, 0.02),      # OR qwen/qwen4-35b-a3b, OR models re-synced 2026-12-21 (same cacheWrite assumption)
 }
 
 # Second rate cards for prompts over a token threshold, priced per request by
@@ -294,16 +313,23 @@ def load_managed(path):
     return data
 
 
-def installed_part(container, key):
+def installed_part(container, key, name):
     """container[key] as a dict: absent = {}; present but not a dict = {} with a
-    stderr line, so the rewrite replaces it."""
+    stderr line naming the key (name), so the rewrite replaces it."""
     if key not in container:
         return {}
     val = container[key]
     if isinstance(val, dict):
         return val
-    print(f"price-table: installed modelPricing is not usable ({type(val).__name__}); replaced", file=sys.stderr)
+    print(f"price-table: installed {name} is not usable ({type(val).__name__}); replaced", file=sys.stderr)
     return {}
+
+
+def usable_row(row):
+    """A modelPricing row the rates can be read from: an object holding the four
+    FIELDS as numbers (not booleans)."""
+    return isinstance(row, dict) and all(
+        isinstance(row.get(f), (int, float)) and not isinstance(row.get(f), bool) for f in FIELDS)
 
 
 def merged_content(prune=False):
@@ -312,8 +338,8 @@ def merged_content(prune=False):
     keys inside the installed modelPricing stay; other top-level keys untouched."""
     merged = load_managed(managed_path())
     rows = copy.deepcopy(candidate())["modelPricing"]["overrides"]
-    installed_mp = installed_part(merged, "modelPricing")
-    installed = installed_part(installed_mp, "overrides")
+    installed_mp = installed_part(merged, "modelPricing", "modelPricing")
+    installed = installed_part(installed_mp, "overrides", "modelPricing.overrides")
     extra = sorted(k for k in installed if k not in rows)
     names = ", ".join(extra)
     if extra and prune:
@@ -322,7 +348,10 @@ def merged_content(prune=False):
         for k in extra:
             rows[k] = copy.deepcopy(installed[k])
         print(f"price-table: kept {len(extra)} installed row(s) the table lacks: {names} (--prune drops them)", file=sys.stderr)
-        local =[k for k in extra if local_family(k) is not None]
+        unusable = [k for k in extra if not usable_row(installed[k])]
+        if unusable:
+            print(f"price-table: kept row(s) with an unusable shape: {', '.join(unusable)} (fix or --prune)", file=sys.stderr)
+        local = [k for k in extra if local_family(k) is not None]
         if local:
             print(f"price-table: local tag(s) {', '.join(local)}: list them in PRICE_TABLE_LOCAL_TAGS to keep their rates in step with the table", file=sys.stderr)
     new_mp = dict(installed_mp)
@@ -427,39 +456,134 @@ def parse_ts(s):
     return dt
 
 
-def transcript_models(root, since):
-    """(model id, file, timestamp) tuples from every assistant entry in the
-    transcript corpus: main files and subagents/ files, mined-corpus skipped.
-    <synthetic>-style marker ids are not API ids and never get a table row."""
-    for proj in sorted(p for p in root.iterdir() if p.is_dir()):
-        for f in proj.rglob("*.jsonl"):
-            if "mined-corpus" in f.parts:
-                continue
+def confirmed_line(raw_line, model, since):
+    """Today's checks on one transcript line that names a candidate id: an assistant
+    entry whose message.model is that id, inside the window (an unparseable or
+    missing timestamp keeps it)."""
+    try:
+        e = json.loads(raw_line.decode("utf-8", errors="replace"))
+    except ValueError:
+        return False
+    if not isinstance(e, dict) or e.get("type") != "assistant":
+        return False
+    msg = e.get("message")
+    if not isinstance(msg, dict) or msg.get("model") != model:
+        return False
+    ts = e.get("timestamp")
+    if since and ts:
+        try:
+            when = parse_ts(ts)
+        except (TypeError, ValueError):
+            pass  # unparseable timestamp: the window filter is best-effort — keep the entry
+        else:
+            if when < since:
+                return False
+    return True
+
+
+def scan_file(path, since):
+    """The distinct model ids in one transcript that need a report, in first-seen
+    order: not covered, not a marker, confirmed by confirmed_line(). Reads the file
+    in blocks that end on a line end; the regex picks candidate ids (distinct raw
+    values, decoded once), and only the lines that name a candidate are parsed.
+    An id is parsed for only until it is confirmed. An unreadable file yields []."""
+    found = []
+    seen = set()
+    try:
+        fh = open(path, "rb")
+    except OSError:
+        return found
+    with fh:
+        while True:
             try:
-                fh = open(f, errors="replace")
+                block = fh.read(SCAN_BLOCK)
+                if not block:
+                    break
+                block += fh.readline()
             except OSError:
+                break
+            cands = {}
+            for raw in set(MODEL_KEY.findall(block)):
+                try:
+                    model = json.loads('"' + raw.decode("utf-8", errors="replace") + '"')
+                except ValueError:
+                    continue
+                if model and not MARKER_ID.match(model) and not covered(model):
+                    cands[raw] = model
+            if not cands:
                 continue
-            with fh:
-                for raw in fh:
-                    try:
-                        e = json.loads(raw)
-                        if e.get("type") != "assistant":
-                            continue
-                        model = (e.get("message") or {}).get("model")
-                    except (AttributeError, TypeError, ValueError):
-                        continue
-                    if not isinstance(model, str) or not model or MARKER_ID.match(model):
-                        continue
-                    ts = e.get("timestamp")
-                    if since and ts:
-                        try:
-                            when = parse_ts(ts)
-                        except (TypeError, ValueError):
-                            pass  # unparseable timestamp: the window filter is
-                        else:     # best-effort — keep the entry
-                            if when < since:
-                                continue
-                    yield model, f, ts
+            for m in MODEL_KEY.finditer(block):
+                model = cands.get(m.group(1))
+                if model is None or model in seen:
+                    continue
+                start = block.rfind(b"\n", 0, m.start()) + 1
+                end = block.find(b"\n", m.end())
+                if end < 0:
+                    end = len(block)
+                if confirmed_line(block[start:end], model, since):
+                    seen.add(model)
+                    found.append(model)
+    return found
+
+
+def project_files(root, skip_dirs):
+    """The transcripts under the projects root in today's order (projects sorted,
+    rglob, mined-corpus skipped), leaving out the project folders a dir: glob names.
+    Returns (files, number of folders left out)."""
+    files = []
+    left_out = 0
+    for proj in sorted(p for p in root.iterdir() if p.is_dir()):
+        if any(fnmatch.fnmatchcase(proj.name, g) for g in skip_dirs):
+            left_out += 1
+            continue
+        files.extend(f for f in proj.rglob("*.jsonl") if "mined-corpus" not in f.parts)
+    return files, left_out
+
+
+def pool_min_bytes():
+    """The byte total at which the scan goes to a process pool; a non-integer
+    PRICE_TABLE_POOL_MIN_BYTES falls back to the constant."""
+    try:
+        return int(os.environ.get("PRICE_TABLE_POOL_MIN_BYTES", POOL_MIN_BYTES))
+    except ValueError:
+        return POOL_MIN_BYTES
+
+
+def scan_all(files, since):
+    """scan_file() for each file, in file order: inline when the files total under
+    pool_min_bytes(), else on a fork pool (map keeps the order, so the file named
+    for an id stays the first one). A file that vanishes counts as 0 bytes."""
+    total = 0
+    for f in files:
+        try:
+            total += os.stat(f).st_size
+        except OSError:
+            pass
+    if total < pool_min_bytes():
+        return [scan_file(f, since) for f in files]
+    import concurrent.futures
+    import multiprocessing
+
+    table()  # cache the table before forking, so an invalid-tag line prints once
+    workers = min(3, os.cpu_count() or 1)
+    ctx = multiprocessing.get_context("fork")
+    with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+        return list(pool.map(scan_file, files, itertools.repeat(since), chunksize=8))
+
+
+def audit_skip():
+    """(dir globs, id globs) from PRICE_TABLE_AUDIT_SKIP; any other entry, or an
+    empty glob, is named on stderr and ignored."""
+    dirs, ids = [], []
+    for entry in os.environ.get("PRICE_TABLE_AUDIT_SKIP", "").split():
+        kind, sep, glob = entry.partition(":")
+        if sep and glob and kind == "dir":
+            dirs.append(glob)
+        elif sep and glob and kind == "id":
+            ids.append(glob)
+        else:
+            print(f"price-table: PRICE_TABLE_AUDIT_SKIP: {entry} is neither dir:GLOB nor id:GLOB; ignored", file=sys.stderr)
+    return dirs, ids
 
 
 def installed_overrides():
@@ -469,7 +593,8 @@ def installed_overrides():
     try:
         managed = load_managed(managed_path())
     except SystemExit as e:
-        print(f"{e.code} (audit goes on without it)", file=sys.stderr)
+        # Keep the reason, drop the "fix it first" half: here the run goes on.
+        print(f"{str(e.code).split('; fix')[0]} (audit goes on without it)", file=sys.stderr)
         return {}
     mp = managed.get("modelPricing")
     overrides = mp.get("overrides") if isinstance(mp, dict) else None
@@ -488,17 +613,27 @@ def cmd_audit(args):
         days = int(m.group(1))
     since = datetime.now(timezone.utc) - timedelta(days=days)
     installed = installed_overrides()
+    skip_dirs, skip_ids = audit_skip()
+    files, dirs_left = project_files(root, skip_dirs)
     uncovered = {}
     installed_only = {}
-    for model, f, _ts in transcript_models(root, since):
-        if covered(model):
-            continue
-        if covered(model, installed):
-            installed_only.setdefault(model, f)
-        else:
-            uncovered.setdefault(model, f)
+    ids_left = set()
+    for f, models in zip(files, scan_all(files, since)):
+        for model in models:
+            bucket = installed_only if covered(model, installed) else uncovered
+            if any(fnmatch.fnmatchcase(model, g) for g in skip_ids):
+                ids_left.add(model)
+            else:
+                bucket.setdefault(model, f)
+    skip_line = None
+    if dirs_left or ids_left:
+        skip_line = f"audit: PRICE_TABLE_AUDIT_SKIP left out {dirs_left} project dir(s) and {len(ids_left)} model id(s)"
+        if ids_left:
+            skip_line += ": " + ", ".join(sorted(ids_left))
     if not uncovered and not installed_only:
         print(f"audit: every model id in the last {days}d of transcripts has a table row")
+        if skip_line:
+            print(skip_line)
         return 0
     for model in sorted(uncovered):
         line = f"uncovered: {model}  ({uncovered[model]})"
@@ -514,6 +649,8 @@ def cmd_audit(args):
         print(f"audit: {len(uncovered)} uncovered model id(s) in the last {days}d; add rows or correct the table")
     if installed_only:
         print(f"audit: {len(installed_only)} model id(s) priced only by the managed file")
+    if skip_line:
+        print(skip_line)
     return 1 if uncovered else 0
 
 
@@ -529,11 +666,11 @@ def cmd_json():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--emit", action="store_true", help="print the modelPricing candidate")
-    ap.add_argument("--merge", action="store_true", help="merge the candidate into the managed file's modelPricing and print the result; installed rows the table lacks are kept")
+    ap.add_argument("--merge", action="store_true", help="merge the candidate into the managed file's modelPricing and print the result; installed rows the table lacks are kept (a renamed key's old row stays until --prune)")
     ap.add_argument("--apply", action="store_true", help="write a merged tmpfile and print the ! sudo install line for the owner; installed rows the table lacks are kept")
     ap.add_argument("--prune", action="store_true", help="with --merge or --apply: drop installed rows the table lacks instead of keeping them")
     ap.add_argument("--sync", action="store_true", help="diff OR-sourced rows against the live OR models endpoint")
-    ap.add_argument("--audit", action="store_true", help="flag transcript model ids the table does not cover; ids only the managed file prices are named as installed only")
+    ap.add_argument("--audit", action="store_true", help="flag transcript model ids the table does not cover; ids only the managed file prices are named as installed only; PRICE_TABLE_AUDIT_SKIP leaves out folders and ids")
     ap.add_argument("--since", help="audit window in days, e.g. 7d (default: 30d)")
     ap.add_argument("--json", action="store_true", help="machine-readable table, OR keys and long cards")
     a = ap.parse_args()
