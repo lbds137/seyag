@@ -12,6 +12,7 @@
 set -uo pipefail
 # Keep bytecode out of the tree the probe copies.
 export PYTHONDONTWRITEBYTECODE=1
+export SYG_CONFIG=0
 # Judge the knob-reading members under the knobs' defaults (their own probes
 # unset the same set): a session's SYG_TRACKING_SURFACE / SYG_LONG_JOB_CMD /
 # suite-mode knobs must not skew a row's verdict either way.

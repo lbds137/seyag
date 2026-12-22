@@ -16,6 +16,7 @@ HOOK="${HOOK:-$SCRIPT_DIR/ask-pretext-guard.sh}"
 RUN_SH="$SCRIPT_DIR/run.sh"
 CLAUDE_PROJECT_DIR=$(cd "$SCRIPT_DIR/../.." && pwd)
 export CLAUDE_PROJECT_DIR
+export SYG_CONFIG=0
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 

@@ -22,6 +22,7 @@ set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/self-matching-pattern-guard.sh"
+export SYG_CONFIG=0
 
 FAILURES=0
 
@@ -228,7 +229,7 @@ mkdir -p "$TR_TMP/proj"
 tr_run() {
   local label="$1" cmd="$2" actual
   actual=$(cd "$TR_TMP/proj" && jq -n --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}' \
-    | env "${SYG_TR_ENV[@]}" CLAUDE_PROJECT_DIR="$TR_TMP/proj" SYG_ENABLE=self-matching-pattern-guard \
+    | env -u SYG_DISABLE -u SYG_PROFILE "${SYG_TR_ENV[@]}" CLAUDE_PROJECT_DIR="$TR_TMP/proj" SYG_ENABLE=self-matching-pattern-guard \
       bash "$SCRIPT_DIR/run.sh" self-matching-pattern-guard >/dev/null 2>&1; echo $?)
   if [ "$actual" -eq 2 ]; then
     printf 'ok: tr_TR: run.sh pins C, %s blocks\n' "$label"

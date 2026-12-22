@@ -28,6 +28,7 @@ command -v jq >/dev/null 2>&1 || {
 
 TMPDIR_PROBE=$(mktemp -d)
 STATE_DIR="/tmp/claude-$(id -u)"
+export SYG_STATE_DIR="$STATE_DIR"
 SESSION_PREFIX="probe-queued-$$"
 
 cleanup() {

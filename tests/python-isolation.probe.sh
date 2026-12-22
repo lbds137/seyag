@@ -21,6 +21,7 @@ bad() { echo "FAIL: $1"; fail=1; }
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 REAL_PY3=$(command -v python3) || { bad "python3 not on PATH"; exit 1; }
+export SYG_CONFIG=0
 
 # Sorted "relative-path size" lines for every *.pyc under $1. Files, not directory
 # names: a new .pyc in a __pycache__ that already exists is the case to catch.

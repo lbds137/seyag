@@ -61,6 +61,7 @@ set -uo pipefail
 # Never leave __pycache__ in the hooks lib when run standalone (run-probes.sh
 # exports this too; this probe is also runnable directly).
 export PYTHONDONTWRITEBYTECODE=1
+export SYG_CONFIG=0
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/pr-merge-review-check.sh"

@@ -10,6 +10,7 @@
 
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
+export SYG_CONFIG=0
 unset SYG_DISABLE SYG_ENABLE SYG_PROFILE SYG_FORCE_PUSH_ALLOW SYG_FORCE_PUSH_ALLOW_MODE SYG_FP_TEMP_ROOTS_OVERRIDE
 unset A B C D EMPTY BAR  # test variables: expand_vars reads the environment for names it has no state for
 
