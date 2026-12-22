@@ -1,7 +1,7 @@
 ---
 id: TASK-362
 title: 'lossy-pipe-guard: evaluate built-in defaults for remaining state-changing shapes beyond SYG_LOSSY_PIPE_STATE_CMDS'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-07T00:18:00Z'
 labels:
@@ -21,4 +21,6 @@ Partially landed via TASK-174 (`c731a46f`, filtered long-job runs) and TASK-328 
 Disposition: test-runner and `tsc` pipes are already covered by existing rules, and opt-in `SYG_LOSSY_PIPE_STATE_CMDS` covers project-specific mutating CLIs. Ruled out as a built-in default widening for the remaining low-volume shapes (`git worktree add` 8, `git branch -d/-D` 12, `gh run view` 10) unless opt-in adoption surfaces missed failures.
 
 Reopened 2026-12-22: the next-touch trigger fired (TASK-436, TASK-439 and TASK-490 all changed the guard). Build after TASK-490: with its helper a guarded shape can be rewritten instead of refused, so adding the remaining shapes costs far less than the replay above assumed. Re-measure the shapes first.
+
+Closed 2026-12-22: ruled out as a built-in default, on a measurement. The one shape where a filter does harm beyond hiding text is a git write whose filter status feeds `&&` (`git rebase origin/main | tail -3 && next`): the chain runs on after a failed write. 14 days of local logs hold 267 such commands with no `pipefail` (checkout family 57, fetch/pull 78, rebase family 54, worktree 78). Read by hand, 10 of them ran on past a failed git write (checkout family 4, cherry-pick 1, rebase 1, worktree 2, pull 2, plain `fetch` 0). In 9 of the 10 the filter still showed the error line, and one went on to change something (a commit after an aborted pull). A block would fire about 19 times a day to catch those 10 in two weeks. The reopening reason does not hold for this shape: the TASK-490 rewrite skips a stage whose status feeds `&&`, and `keep-tail` exits 0. Limit: failures were found by an error word in the output, so a silent one is not counted. Reopen when a masked git write causes real damage, or once `SYG_LOSSY_PIPE_REWRITE=1` has run for two weeks on a machine without a bad rewrite: then add `[ "${PIPESTATUS[0]}" -eq 0 ]` after that one pipe instead of blocking.
 <!-- SECTION:DESCRIPTION:END -->
