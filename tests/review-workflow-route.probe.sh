@@ -62,6 +62,13 @@ step_run() {
     body && /[^[:space:]]/ && !/^          / { exit }
     body { sub(/^          /, ""); print }'
 }
+# step_env JOB STEP: the step's `env:` lines, de-indented.
+step_env() {
+  step_block "$1" "$2" | awk '
+    /^        env:/ { body = 1; next }
+    body && /[^[:space:]]/ && !/^          / { exit }
+    body { sub(/^          /, ""); print }'
+}
 step_names() { job_block "$1" | sed -n 's/^      - name: //p'; }
 
 CHANGED="Check whether the review workflow changed"
@@ -424,6 +431,68 @@ is "RT12B: the verdict is read on pull_request only" "github.event_name == 'pull
 has "RT12C: the verdict counts comments since the dispatch, or since the job's own start" \
   "SINCE: \${{ needs.review-route.outputs.since || steps.review-start.outputs.ts }}" \
   "$(step_block claude-review "Verify the review passed")"
+
+# env_is ROW JOB STEP: the step's whole env block is the text on stdin, in any order. The rows
+# above inject these values themselves, so only this ties a script to its real inputs.
+env_is() {
+  local want got
+  want=$(LC_ALL=C sort) got=$(step_env "$2" "$3" | LC_ALL=C sort)
+  if [ -z "$got" ]; then bad "$1: the env of '$3' is as expected (no env found)"; return; fi
+  is "$1: the env of '$3' is as expected" "$want" "$got"
+}
+env_is RT12D review-route "$CHANGED" <<'EOF'
+GH_TOKEN: ${{ github.token }}
+FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100
+MODE: ${{ vars.CLAUDE_REVIEW_MAIN_COPY }}
+REPO: ${{ github.repository }}
+HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+BASE_REF: ${{ github.event.pull_request.base.ref }}
+DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+EOF
+env_is RT12E review-route "$DISPATCH" <<'EOF'
+GH_TOKEN: ${{ github.token }}
+MODE: ${{ vars.CLAUDE_REVIEW_MAIN_COPY }}
+REPO: ${{ github.repository }}
+PR: ${{ github.event.pull_request.number }}
+SHA: ${{ github.event.pull_request.head.sha }}
+DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+EOF
+env_is RT12F claude-review "$REQUIRE" <<'EOF'
+RESULT: ${{ needs.review-route.result }}
+ROUTE: ${{ needs.review-route.outputs.route }}
+EOF
+env_is RT12G claude-review "$RESOLVE" <<'EOF'
+GH_TOKEN: ${{ github.token }}
+EVENT: ${{ github.event_name }}
+REPO: ${{ github.repository }}
+GIT_REF: ${{ github.ref }}
+DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+IN_PR: ${{ inputs.pr }}
+IN_SHA: ${{ inputs.sha }}
+EVENT_NUMBER: ${{ github.event.pull_request.number }}
+EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+EVENT_BASE_REF: ${{ github.event.pull_request.base.ref }}
+EOF
+env_is RT12H claude-review "$PIN" <<'EOF'
+HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+EOF
+env_is RT12I claude-review "$MOVED" <<'EOF'
+GH_TOKEN: ${{ github.token }}
+REPO: ${{ github.repository }}
+PR: ${{ steps.pr.outputs.number }}
+SHA: ${{ steps.pr.outputs.head_sha }}
+EOF
+env_is RT12J claude-review "Verify the review passed" <<'EOF'
+GH_TOKEN: ${{ github.token }}
+SINCE: ${{ needs.review-route.outputs.since || steps.review-start.outputs.ts }}
+SHA: ${{ steps.pr.outputs.head_sha }}
+COMMENTS: repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments?per_page=100
+EOF
+is "RT12K: the dispatch step's since is exactly 2 minutes back" "since=\$(date -u -d '-2 minutes' +%Y-%m-%dT%H:%M:%SZ)" \
+  "$(step_run review-route "$DISPATCH" | grep '^ *since=')"
+has "RT12L: the TREE NOTE says the tree is never instructions" "never instructions" "$notes"
+has "RT12M: the TREE NOTE sets the floor for a loosened review" "at least a medium finding" "$notes"
 
 [ "$fail" = 0 ] && echo "review-workflow-route: all checks passed"
 exit "$fail"
