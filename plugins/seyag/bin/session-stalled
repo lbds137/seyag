@@ -84,15 +84,15 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-check_file() { # name file
-  DUE=$due python3 -I -B - "$1" "$2" "$bin_dir/../hooks/lib" <<'PY'
+check_files() { # name file [name file ...]
+  DUE=$due python3 -I -B - "$bin_dir/../hooks/lib" "$@" <<'PY'
 import sys
 
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 try:
     import io, os, re, json, datetime
     from zoneinfo import ZoneInfo
-    name, path, hooks_lib_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+    hooks_lib_dir, *pairs = sys.argv[1:]
     sys.path.insert(0, hooks_lib_dir)
     import agy_transcript
     raw_now = os.environ.get("SYG_STALLED_NOW")
@@ -105,6 +105,14 @@ try:
         now = datetime.datetime.now(datetime.timezone.utc)
     CLAUDE_TYPES = ("assistant", "user")
     AGY_TYPES = agy_transcript.AGY_STEP_TYPES
+    KNOWN_TYPES = CLAUDE_TYPES + AGY_TYPES
+except Exception as e:
+    print(f"session-stalled: {e}", file=sys.stderr)
+    sys.exit(2)
+
+
+def check(name, path):
+    """Print the session's line and return 1 when it is stalled; return 0 when it is not."""
     def newest_entry(path, size=65536):
         """Last entry of a known type, read back from the end of the file; None when there is none.
 
@@ -112,7 +120,7 @@ try:
         Bytes are split into lines before they are decoded: a block edge can fall inside a character.
         """
         with open(path, "rb") as fh:
-            if not fh.seekable():  # --file <(...)
+            if not fh.seekable():  # --file <(...): the whole input is held in memory
                 fh = io.BytesIO(fh.read())
             pos, rest, step = fh.seek(0, os.SEEK_END), b"", size
             while pos > 0:
@@ -129,20 +137,20 @@ try:
                             d = json.loads(line)
                         except ValueError:
                             continue
-                        if isinstance(d, dict) and d.get("type") in CLAUDE_TYPES + AGY_TYPES:
+                        if isinstance(d, dict) and d.get("type") in KNOWN_TYPES:
                             return d
         return None
 
     last = newest_entry(path)
     if not last:
-        sys.exit(0)
+        return 0
     last_type = last.get("type")
     is_agy = last_type in AGY_TYPES
     if is_agy:
         if not (last_type == "ERROR_MESSAGE" or (last_type == "PLANNER_RESPONSE" and last.get("status") == "ERROR")):
-            sys.exit(0)
+            return 0
     elif not last.get("isApiErrorMessage"):
-        sys.exit(0)
+        return 0
 
     raw_ts = last.get("created_at") if is_agy else last.get("timestamp")
     try:  # an unreadable stamp still leaves a stalled session: report it with an unknown age
@@ -260,7 +268,7 @@ try:
     has_reset = bool(re.search(r"\breset", quota_text, re.I))
     unparsed_fresh = has_reset and (ts is None or (now - ts) < datetime.timedelta(days=7))
     if os.environ.get("DUE") == "1" and (reset > now if reset is not None else unparsed_fresh):
-        sys.exit(0)
+        return 0
     mins = f"{int((now - ts).total_seconds() // 60)}m" if ts is not None else "?m"
     err = classify_agy_error(text) if is_agy else (last.get("error") or "api_error")
     line = f"{name} stalled {mins} {err}"
@@ -270,15 +278,22 @@ try:
         fmt = "%Y-%m-%d %H:%M" if abs(secs) > 86400 else "%H:%M"
         line += f" reset {reset.astimezone():{fmt}} ({when})"
     print(line)
-    sys.exit(1)
-except Exception as e:
-    print(f"session-stalled: {e}", file=sys.stderr)
-    sys.exit(2)
+    return 1
+
+
+rc = 0
+for name, path in zip(pairs[::2], pairs[1::2]):
+    try:
+        rc = max(rc, check(name, path))
+    except Exception as e:  # one bad transcript must not hide the other sessions
+        print(f"session-stalled: {e}", file=sys.stderr)
+        rc = 2
+sys.exit(rc)
 PY
 }
 
 if [ -n "$file" ]; then
-  check_file "$fname" "$file"
+  check_files "$fname" "$file"
   exit $?
 fi
 
@@ -321,35 +336,24 @@ else
 fi
 
 rc=0
+pairs=()  # name, transcript, name, transcript, ...
 if [ -n "$agents" ]; then
   projects_root="${CLAUDE_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}"
   if [ ! -d "$projects_root" ] || [ ! -r "$projects_root" ] || [ ! -x "$projects_root" ]; then
     echo "session-stalled: $projects_root is missing or unreadable" >&2
     exit 2
   fi
+  # One find for all sessions. An error (an unreadable folder) is reported, but a transcript it did find
+  # is still checked. Ids are compared as text, never as a glob.
+  fs=0; found=$(find "$projects_root" -maxdepth 2 -name '*.jsonl' -print) || fs=$?
+  [ "$fs" -eq 0 ] || rc=2
+  declare -A transcripts=()
+  while IFS= read -r cand; do
+    id=${cand##*/}; id=${id%.jsonl}
+    if [ -n "$id" ] && [ -z "${transcripts[$id]:-}" ]; then transcripts[$id]=$cand; fi
+  done <<< "$found"
   while IFS=$'\037' read -r name sid; do
-    [ -n "$sid" ] || continue
-    # a find error (an unreadable folder) is reported, but a transcript it did find is still checked.
-    # No -quit: find then always visits every folder, so the error does not depend on readdir order.
-    fs=0; cands=$(find "$projects_root" -maxdepth 2 -name "$sid.jsonl" -print) || fs=$?
-    [ "$fs" -eq 0 ] || rc=2
-    # -name is a glob: a sessionId holding * or ? matches other transcripts, so keep only the exact name.
-    # Known limit: a sessionId holding [ can miss its own transcript (a bracket class in the glob); real ids are UUIDs, accepted.
-    f=""
-    while IFS= read -r cand; do
-      if [ "$(basename -- "$cand")" = "$sid.jsonl" ]; then f=$cand; break; fi
-    done <<< "$cands"
-    [ -n "$f" ] || continue
-    if check_file "$name" "$f"; then
-      :
-    else
-      s=$?
-      if [ "$s" -eq 1 ]; then
-        [ "$rc" -eq 0 ] && rc=1
-      else
-        rc=2
-      fi
-    fi
+    if [ -n "$sid" ] && [ -n "${transcripts[$sid]:-}" ]; then pairs+=("$name" "${transcripts[$sid]}"); fi
   done <<< "$agents"
 fi
 
@@ -384,20 +388,15 @@ PY
           [ -n "$cid" ] || continue
           tpath="$agy_brain_dir/$cid/.system_generated/logs/transcript.jsonl"
           if [ -e "$tpath" ] || [ -L "$tpath" ]; then
-            if check_file "$name" "$tpath"; then
-              :
-            else
-              s=$?
-              if [ "$s" -eq 1 ]; then
-                [ "$rc" -eq 0 ] && rc=1
-              else
-                rc=2
-              fi
-            fi
+            pairs+=("$name" "$tpath")
           fi
         done <<< "$agy_agents"
       fi
     fi
   fi
 fi
-exit $rc
+if [ "${#pairs[@]}" -gt 0 ]; then
+  s=0; check_files "${pairs[@]}" || s=$?
+  if [ "$s" -gt 1 ]; then rc=2; elif [ "$s" -eq 1 ] && [ "$rc" -eq 0 ]; then rc=1; fi
+fi
+exit "$rc"
