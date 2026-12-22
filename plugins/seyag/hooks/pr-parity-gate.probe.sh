@@ -14,6 +14,7 @@
 
 set -uo pipefail
 unset SYG_DISABLE SYG_ENABLE SYG_PROFILE SYG_ROLE_HEADLESS CLAUDE_CODE_ENTRYPOINT
+export SYG_CONFIG=0
 # Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
 export PYTHONDONTWRITEBYTECODE=1
 

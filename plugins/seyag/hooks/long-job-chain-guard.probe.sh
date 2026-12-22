@@ -8,6 +8,7 @@
 set -uo pipefail
 # Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
 export PYTHONDONTWRITEBYTECODE=1
+export SYG_CONFIG=0
 HOOKS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$HOOKS/long-job-chain-guard.sh"
 # A missing hook is a loud failure, never a vacuous pass.

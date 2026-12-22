@@ -9,6 +9,7 @@
 
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
+export SYG_CONFIG=0
 unset SYG_DISABLE SYG_ENABLE SYG_PROFILE
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

@@ -36,6 +36,7 @@ trap 'rm -rf "$TMP"' EXIT
 # run.sh's syntax-ok stamps go under the cache dir: every run.sh call here writes
 # to the probe's own cache, never the real ~/.cache/seyag.
 export XDG_CACHE_HOME="$TMP/xdg-cache"
+export SYG_CONFIG=0
 
 # The hook name in an events.json command: the word after `hooks/run.sh"`. run.sh
 # --event parses it the same way; check_root's dispatch check pins the agreement.
