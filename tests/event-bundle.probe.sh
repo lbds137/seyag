@@ -18,7 +18,7 @@ export PYTHONDONTWRITEBYTECODE=1
 unset CLAUDE_CODE_REMOTE SYG_LOCAL_SUITE_RUNNERS SYG_LOCAL_SUITE_JOB_WRAPPERS \
   SYG_LOCAL_SUITE_SELECTION_FLAGS SYG_ALLOW_LOCAL_FULL_SUITE SYG_LONG_JOB_CMD \
   SYG_LOCAL_SUITE_MODE SYG_LOCAL_SUITE_MODE_CMD SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT \
-  SYG_BACKLOG_PRIORITY_STATUSES SYG_QUOTED_CMDSUB_CMDS
+  SYG_BACKLOG_PRIORITY_STATUSES SYG_QUOTED_CMDSUB_CMDS SYG_LOSSY_PIPE_REWRITE
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOKS="$REPO/plugins/seyag/hooks"
 COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-parity-gate
@@ -948,6 +948,12 @@ eq_hook lossy-pipe-guard -- \
   "$PROJ|mem-gate; run-probes -j 0" \
   "$PROJ|echo hi | tail -1" \
   "$PROJ|mem-gate | tail -1"
+# The same guard with the rewrite on: a rewrite, a refusal and an allow, alike
+# in both modes.
+eq_hook lossy-pipe-guard SYG_LOSSY_PIPE_REWRITE=1 -- \
+  "$PROJ|git push 2>&1 | tail -5" \
+  "$PROJ|git push | tail -1 && echo go" \
+  "$PROJ|git status --short"
 
 # Absolute verdict row: the git rule's bundle-mode block must exit 2 with the
 # LOSSY PIPE GUARD banner on stderr.
@@ -962,6 +968,34 @@ if [ "$lpv_rc" = 2 ] && [ "$lpv_hits" -ge 1 ]; then
   ok "bundle block verdict lossy-pipe-guard"
 else
   bad "bundle block verdict lossy-pipe-guard: rc=$lpv_rc, banner hits=$lpv_hits"
+fi
+
+# Absolute rows for the rewrite, in both modes: the command comes back whole
+# (quotes, a dollar, a newline, non-ASCII) with only the tail stage changed,
+# and every other tool_input key with it. A status that is consumed still blocks.
+# The registry beside the hooks, so run.sh has nothing to say on stderr.
+mkdir -p "$LPV/config"; cp "$REPO/plugins/seyag/config/knobs.tsv" "$LPV/config/"
+RW_CMD=$'git commit -m "it\'s \\"$x\\" é | tail -5" \\\n  2>&1 | tail -5'
+for mode in 1 0; do
+  jq -n --arg c "$RW_CMD" '{tool_name:"Bash",tool_input:{command:$c,description:"d é",timeout:5}}' >"$LPV/payload"
+  CLAUDE_PROJECT_DIR="$PROJ" SYG_EVENT_BUNDLE=$mode SYG_LOSSY_PIPE_REWRITE=1 \
+    bash "$LPV/hooks/run.sh" --event PreToolUse --only lossy-pipe-guard \
+    <"$LPV/payload" >"$LPV/out" 2>"$LPV/err"; lpv_rc=$?
+  if [ "$lpv_rc" = 0 ] && [ ! -s "$LPV/err" ] \
+    && jq -e --arg w "${RW_CMD%tail -5}keep-tail 5" '. == {hookSpecificOutput:{hookEventName:"PreToolUse",
+      updatedInput:{command:$w,description:"d é",timeout:5}}}' "$LPV/out" >/dev/null 2>&1; then
+    ok "lossy-pipe-guard rewrite keeps the rest of the tool input (SYG_EVENT_BUNDLE=$mode)"
+  else
+    bad "lossy-pipe-guard rewrite (SYG_EVENT_BUNDLE=$mode): rc=$lpv_rc out=$(cat "$LPV/out") err=$(cat "$LPV/err")"
+  fi
+done
+payload Bash 'git push | tail -1 && echo go' | CLAUDE_PROJECT_DIR="$PROJ" SYG_LOSSY_PIPE_REWRITE=1 \
+  bash "$LPV/hooks/run.sh" --event PreToolUse --only lossy-pipe-guard \
+  >"$LPV/out" 2>"$LPV/err"; lpv_rc=$?
+if [ "$lpv_rc" = 2 ] && [ ! -s "$LPV/out" ] && grep -q 'LOSSY PIPE GUARD' "$LPV/err"; then
+  ok "lossy-pipe-guard refusal still blocks with the rewrite on"
+else
+  bad "lossy-pipe-guard refusal with the rewrite on: rc=$lpv_rc out=$(cat "$LPV/out")"
 fi
 
 # pipe-status-guard: textual, so the plain PROJ dir carries every fixture. One

@@ -324,6 +324,12 @@ esac
 #   permissionDecisionReason or reason). Any block: every blocker's text, then the
 #   other hooks' context, ask reasons and systemMessage under "Also from seyag
 #   hooks:", go to stderr, and the exit is 2 (stderr is what reaches the model).
+# - The one exit 2 that may not block is a REWRITE CANDIDATE: on PreToolUse, outside
+#   agy, its stdout is JSON with an object hookSpecificOutput.updatedInput holding a
+#   string `command`, and no permissionDecision or decision. When no other hook
+#   blocks or asks and no second hook offers one, the call goes on (exit 0) with
+#   that updatedInput and the candidate's stderr is not printed. In every other
+#   case it is an ordinary block. An exit-0 hook's updatedInput is never forwarded.
 # - Otherwise each exit-0 hook's additionalContext is joined into one, and so is
 #   each systemMessage and each permissionDecision "ask" reason (PreToolUse).
 #   Plain stdout counts as context only for SessionStart and UserPromptSubmit,
@@ -497,6 +503,7 @@ if ! command -v jq >/dev/null 2>&1; then
     # Plain text with no double quote or backslash, so the JSON needs no escaping.
     NOJQ_MSG='seyag: jq is not on PATH, so no seyag hook runs in this session and no tool call is checked. Install jq, then start a new session.'
     if [ "$HARNESS" = agy ]; then
+      # Same shape as the SessionStart injectSteps in lib/agy_adapter.py; keep the two alike.
       printf '%s\n' "{\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":\"$NOJQ_MSG\"}}]}"
     else
       printf '%s\n' "{\"systemMessage\":\"$NOJQ_MSG\",\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"$NOJQ_MSG\"}}"
@@ -860,6 +867,7 @@ if [ -n "$BUNDLE_PID" ]; then
 fi
 
 ARGS+=(--arg sq "'")
+ARGS+=(--arg harness "$HARNESS")
 # One jq pass computes the whole result; @sh makes its output safe to eval.
 MERGED=$(jq -rn "${ARGS[@]}" '
   def chomp: sub("\n+$"; "");
@@ -872,7 +880,12 @@ MERGED=$(jq -rn "${ARGS[@]}" '
       out: $ARGS.named["o\($i)"], err: $ARGS.named["e\($i)"]}
    | select(.rc == "0" or .rc == "2" or .fc)
    | .name as $name
-   | if .rc == "2" then {block: (.err | chomp), notes: []}
+   | if .rc == "2" then
+       {block: (.err | chomp), notes: [],
+        cand: ((select($ev == "PreToolUse" and $harness != "agy")
+                | .out | try fromjson catch null | objects | select(has("decision") | not)
+                | .hookSpecificOutput | objects | select(has("permissionDecision") | not)
+                | .updatedInput | objects | select(.command | type == "string")) // null)}
      elif .rc != "0" then
        ((if .rc == "124" then
            "run.sh: fail-closed hook \($sq)\($name)\($sq) timed out (exit 124); blocked"
@@ -915,9 +928,14 @@ MERGED=$(jq -rn "${ARGS[@]}" '
             + [if ($j // {}) | has("systemMessage") and ($j.systemMessage | type) != "string"
                then "systemMessage that is not a string" | warn($name) else empty end])}
      end]
-  | ([.[] | .block | strings]) as $blocks
+  | ([.[] | .block | strings]) as $all
   | ([.[] | select(.block == null) | .ctx | strings]) as $ctx
   | ([.[] | select(.block == null) | .ask | strings]) as $asks
+  | ([.[] | .cand | objects]) as $cands
+  # A candidate is itself a block, so a count of 1 means no other blocker and no second candidate.
+  | (if ($all | length) == 1 and ($asks | length) == 0
+     then $cands[0] else null end) as $new
+  | (if $new == null then $all else [] end) as $blocks
   | ([.[] | .sys | strings]) as $sys
   | ([.[] | .notes[]]) as $notes
   | ([$asks[] | select(length > 0)] | join("\n\n")) as $askr
@@ -932,7 +950,8 @@ MERGED=$(jq -rn "${ARGS[@]}" '
              | join("\n\n"))}
     else
       ((if $ctxok and ($ctx | length) > 0 then {additionalContext: ($ctx | join("\n\n"))} else {} end)
-       + (if ($asks | length) > 0 then {permissionDecision: "ask", permissionDecisionReason: $askr} else {} end)) as $hso
+       + (if ($asks | length) > 0 then {permissionDecision: "ask", permissionDecisionReason: $askr} else {} end)
+       + (if $new != null then {updatedInput: $new} else {} end)) as $hso
       | {rc: 0,
          err: ((if ($ctxok | not) and ($ctx | length) > 0 then [$ctx | join("\n\n")] else [] end) + $notes | join("\n")),
          out: ((if ($sys | length) > 0 then {systemMessage: ($sys | join("\n"))} else {} end)

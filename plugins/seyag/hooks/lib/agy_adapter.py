@@ -331,6 +331,7 @@ def translate_out(event, rc, out_text, err_text):
                 parts.append(out_text.strip())
         if parts:
             text = "\n\n".join(parts)
+            # run.sh writes this same shape by hand in its no-jq SessionStart branch; keep the two alike.
             return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
         return {}
 

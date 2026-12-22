@@ -228,8 +228,26 @@
 # the rule text (rules/core.md § Lossy steps are for known output shapes),
 # not to this hook. Do not read a green run as "the class is covered."
 #
+# THE REWRITE (SYG_LOSSY_PIPE_REWRITE=1, off by default: a permission allowlist
+# without `keep-tail` refuses the rewritten command). A block by rule git, gh,
+# suite or job still exits 2 with its banner, and ALSO prints on stdout
+#   {"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{…}}}
+# the whole tool_input with only the `tail -N`/`head -N` words of one last
+# stage changed to `keep-tail N`/`keep-tail --head N` (bin/keep-tail: the same
+# lines, and the full output in a private file). Only run.sh's event merge
+# turns that into a rewrite, when no other hook blocks, asks or rewrites; run
+# directly, by an older run.sh or under agy, the exit 2 blocks as before.
+# Still blocked, with stdout empty: rules gate, gate-discard and state; a
+# status fed to `&&`, `||` or a condition; `&`, a redirect or a further pipe
+# after the stage; any other tail/head form (`-n +5`, `-f`, `-c`) or filter;
+# a pipe inside a group, substitution, loop, function or `exec`; two guilty
+# pipelines; a clobber `>|`; an unclosed quote or heredoc;
+# a command that sets PATH (the helper may not be found); a NUL or a lone
+# surrogate in the input; more than 8 candidate stages or 100000 characters.
+#
 # Fail-open on any internal error (jq or python3 unavailable, the shared lib
 # failing to import, malformed input) — a broken gate must not block real work.
+# An error while building the rewrite keeps the plain block.
 #
 # Fixture check: run hooks/lossy-pipe-guard.probe.sh after ANY edit to this
 # hook.

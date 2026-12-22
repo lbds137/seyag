@@ -11,8 +11,8 @@
 # THE RULE (judged by `hooks/lib/checks/pipe-status-guard.py`). Blocks (exit 2,
 # stderr) when all of these hold:
 #   1. A pipeline's LAST stage is one of the grep family (`[a-z]*grep`), head,
-#      tail, sed, awk, sort, wc, tee, cut, uniq, jq. Redirections and `|&` are
-#      fine.
+#      tail, sed, awk, sort, wc, tee, cut, uniq, jq, keep-tail. Redirections and
+#      `|&` are fine.
 #   2. `;` or a newline follows it, and the IMMEDIATELY next statement reads
 #      `$?` or `${?}`: echo, printf, `var=$?` (also local/declare/typeset/
 #      export/readonly), `[`, `[[`, `test`, `((`. Blank and comment lines are

@@ -11,11 +11,13 @@ bundle mode never runs the wrapper's bash side): the structural scan
 inline heredoc verbatim in shape — the shared quote-scanner helpers, the
 per-rule pipelines for git / gh / suite / job / state, and rule 5's gate and
 gate-discard sub-checks) returns a verdict token, and the seven block
-banners (the old wrapper's stderr heredocs, unmodified) ride the rc-2
-stderr. The knobs (SYG_LOSSY_PIPE_*, SYG_LONG_JOB_CMD) are read from the
-environment inside _scan on every call — the old fork re-read them per
-spawn, and the event bundle restores env around each member, so per-call
-reads keep both modes faithful.
+banners (the old wrapper's stderr heredocs, plus the keep-tail line in four)
+ride the rc-2 stderr. With SYG_LOSSY_PIPE_REWRITE=1 a git, gh, suite or job
+block may also carry a rewritten tool_input on stdout (`_rewrite` below;
+contract in the wrapper's header). The knobs (SYG_LOSSY_PIPE_*,
+SYG_LONG_JOB_CMD) are read from the environment inside _scan on every call —
+the old fork re-read them per spawn, and the event bundle restores env around
+each member, so per-call reads keep both modes faithful.
 
 Fail-open everywhere the wrapper failed open: bad JSON, a non-Bash tool, an
 empty command, an unrecognized verdict token, or any internal error (the
@@ -35,7 +37,9 @@ if _LIB not in sys.path:
 import json_fields
 from shell_quotes import (
     MAX_WRAPPER_DEPTH,
+    _strip_heredoc,
     heredoc_openers,
+    masked_view,
     span_overruns_quotes,
     strip_heredoc_bodies,
     strip_quoted,
@@ -564,8 +568,11 @@ def _scan(cmd):
     # `|| true` / `|| :` right after a gate pipeline swallows its status on
     # purpose (the read is advisory); it is not a consumer.
     NOOP_SEGMENT = re.compile(r"^\s*(?:true|:)\s*$")
-    
-    
+    # keep-tail loses no output, so no lossy set lists it, but its exit status
+    # hides the gate's as any filter's does.
+    KEEP_TAIL = re.compile(r"^\s*(?:\S*/)?keep-tail(?![-\w])")
+
+
     def gate_block(text):
         """True when a listed gate is piped into a filter whose status is consumed."""
         if GATE_TARGET is None:
@@ -594,7 +601,8 @@ def _scan(cmd):
             if consumed and not PIPEFAIL_SET.search(before):
                 for i, stage in enumerate(stages[:-1]):
                     if GATE_TARGET.search(stage) and any(
-                        FILTERS.match(stage_head(later)) for later in stages[i + 1 :]
+                        FILTERS.match(stage_head(later)) or KEEP_TAIL.match(stage_head(later))
+                        for later in stages[i + 1 :]
                     ):
                         return True
             before += segment + nxt
@@ -834,7 +842,7 @@ def _scan(cmd):
         return "block:" + name
     return "ok"
 
-# The seven block banners, the old wrapper's stderr heredocs verbatim (the
+# The seven block banners, the old wrapper's stderr heredocs plus the keep-tail lines (the
 # `case`/`elif` ladder keyed on the verdict token; anything else allowed).
 
 _BANNERS = {}
@@ -852,6 +860,7 @@ Per the seyag rules (rules/core.md § Lossy steps are for known
 output shapes):
   - Run `git commit` / `git push` with UNFILTERED output. It is short
     when things work and essential when they don't.
+  - Or pipe into `keep-tail N`: prints the last N lines, saves the rest.
 
 This block stopped the WHOLE command: nothing in its && chain ran,
 including any `git add` or test step before the commit. Re-run the
@@ -872,6 +881,7 @@ redirect to a file and read it whole:
   pytest -q | grep -E '^(FAILED|ERROR)'
   pytest -q > "${CLAUDE_JOB_DIR:-/tmp}/suite-$$.out" 2>&1; rc=$?; cat "${CLAUDE_JOB_DIR:-/tmp}/suite-$$.out"; echo "rc=$rc"
 
+Or pipe into `keep-tail N`: prints the last N lines, saves the rest.
 Or run the suite unfiltered. A project that does not want this family
 sets syg_lossy_pipe_suites = 0 in .claude/seyag.toml
 (or SYG_LOSSY_PIPE_SUITES=0 in settings.json env).
@@ -889,6 +899,7 @@ then reads as "running fine".
 
   - Run it UNFILTERED. Its output is short when it works and
     essential when it doesn't.
+  - Or pipe into `keep-tail N`: prints the last N lines, saves the rest.
   - To filter the job's own output, filter inside the job
     (`... run NAME -- bash -c 'CMD | grep X'`) or filter its log
     afterwards.
@@ -982,6 +993,7 @@ emptiness is itself an answer:
   gh pr checks N | grep -v pass                   # same idea, cruder
   gh api ... --jq '...'                           # select server-side
 
+Or pipe into `keep-tail N`: prints the last N lines, saves the rest.
 Or just run it unfiltered and read the whole thing.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 """
@@ -1090,6 +1102,94 @@ def _prefilter_allows(cmd):
     return True
 
 
+# The rewrite (SYG_LOSSY_PIPE_REWRITE=1): `| tail -5` becomes `| keep-tail 5`
+# (bin/keep-tail prints the same lines and saves the rest). Only these rules
+# lose OUTPUT, which keep-tail gives back; the gate rules lose an exit status,
+# and a listed state command is the project's own call.
+_REWRITABLE = ("block:git", "block:gh", "block:suite", "block:job")
+# Any of these in command text (quoted text is masked) means a group, a
+# substitution, a function or a brace word: the pipe's status or output may
+# feed something this reader does not follow.
+_REWRITE_GROUPING = re.compile(r"[(){}`]")
+_REWRITE_KEYWORD = re.compile(
+    r"(?:^|[;&|\n])[ \t]*(?:if|elif|while|until|for|case|select|then|do|else"
+    r"|function|coproc|time|!|exec)(?![^\s;&|<>])"
+)
+# A command that changes PATH may leave the shell unable to find keep-tail,
+# which would lose the output. Read on the raw text: `export "PATH=x"` counts.
+_REWRITE_PATH = re.compile(r"(?<!\w)PATH\+?=")
+_REWRITE_STAGE = re.compile(
+    r"(?<![|>])\|&?[ \t]*(?P<words>(?P<name>tail|head)"
+    r"(?:[ \t]+(?:-n[ \t]*|--lines=|--lines[ \t]+|-)(?P<count>[1-9][0-9]{0,4}))?)"
+    r"[ \t]*(?=\Z|\n|;(?![;&]))"
+)
+# Each candidate costs one more _scan, and a hook that runs out of time allows.
+_REWRITE_MAX_STAGES = 8
+_REWRITE_MAX_CHARS = 100000
+
+
+def _escaped(text, at):
+    """True when the character at `at` follows an odd run of backslashes."""
+    start = at
+    while start > 0 and text[start - 1] == "\\":
+        start -= 1
+    return (at - start) % 2 == 1
+
+
+def _rewrite(cmd):
+    """`cmd` with one final `tail`/`head` stage swapped for `keep-tail`, every
+    other character as it was, or None when no single swap makes _scan pass or
+    the command has a shape this reader does not follow (the caller blocks)."""
+    if len(cmd) > _REWRITE_MAX_CHARS or _REWRITE_PATH.search(cmd):
+        return None
+    if "unset" in cmd and re.search(r"(?<!\w)PATH(?!\w)", cmd):
+        return None
+    view = masked_view(cmd)
+    if _REWRITE_GROUPING.search(view) or _REWRITE_KEYWORD.search(view):
+        return None
+    # A quote or heredoc left open: its text is data, but the view shows it as
+    # commands, so an edit could land inside a message.
+    if any(ch in "'\"" and not _escaped(view, i) for i, ch in enumerate(view)):
+        return None
+    if len(_strip_heredoc(cmd)[1]) != len(heredoc_openers(cmd)):
+        return None
+    stages = [m for m in _REWRITE_STAGE.finditer(view) if not _escaped(view, m.start())]
+    if len(stages) > _REWRITE_MAX_STAGES:
+        return None
+    for m in stages:
+        flag = "--head " if m.group("name") == "head" else ""
+        swapped = (cmd[: m.start("words")] + "keep-tail " + flag + (m.group("count") or "10")
+                   + cmd[m.end("words") :])
+        if _scan(swapped) == "ok":
+            return swapped
+    return None
+
+
+def _rewrite_output(payload_text):
+    """The stdout beside a block: the whole tool_input with only its command
+    rewritten, as hookSpecificOutput.updatedInput, or "". run.sh's event merge
+    alone turns it into a rewrite; everywhere else exit 2 still blocks. Any
+    error here keeps the plain block: raising would let the command run."""
+    try:
+        tool_input = json.loads(payload_text)["tool_input"]
+        command = tool_input["command"]
+        # The scan read a normalized copy (NULs, trailing newlines and lone
+        # surrogates replaced). Rewrite only a command it saw as written, and
+        # only an input that survives the trip through JSON unchanged.
+        if (json_fields.normalize_surrogates(tool_input) != tool_input
+                or json_fields.s(command) != command.rstrip("\n")):
+            return ""
+        swapped = _rewrite(command)
+        if swapped is None:
+            return ""
+        return json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "updatedInput": {**tool_input, "command": swapped},
+        }}) + "\n"
+    except Exception:
+        return ""
+
+
 def check(payload_text):
     allow = (0, "", "")
     fields = _fields(payload_text)
@@ -1106,4 +1206,6 @@ def check(payload_text):
     banner = _BANNERS.get(verdict)
     if banner is None:
         return allow
+    if verdict in _REWRITABLE and os.environ.get("SYG_LOSSY_PIPE_REWRITE", "0") == "1":
+        return (2, _rewrite_output(payload_text), banner)
     return (2, "", banner)

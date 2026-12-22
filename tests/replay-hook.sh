@@ -68,8 +68,12 @@
 # an exit-0 `permissionDecision` of "ask" or "deny" in its JSON, OR, for
 # PostToolUse, a non-empty stdout. Output: one section per hit (`command: <first 200 chars>`
 # for Bash, `ask: <first question text, 200 chars, one line>` otherwise; slug;
-# the hook's stderr/stdout, first 3 lines), then a summary line:
-#   replay-hook: <hook-name>: <blocked>/<total> commands|asks blocked across <files> files[ (capped at --max-calls N)][ (INERT: <VAR> unset or empty)]
+# the hook's stderr/stdout, first 3 lines). An exit 2 whose stdout offers a
+# rewrite (hookSpecificOutput.updatedInput, no permissionDecision) is counted
+# apart, not as blocked: its section is headed `--- rewritten ---` and shows
+# `to: <new command, first 200 chars>` in place of the hook's output. Then a
+# summary line, whose `, R rewritten` appears only when R > 0:
+#   replay-hook: <hook-name>: <blocked>/<total> commands|asks blocked[, R rewritten] across <files> files[ (capped at --max-calls N)][ (INERT: <VAR> unset or empty)]
 # A hook that exits 0 unless a switch is set blocks nothing in a run without
 # it, so its header may carry `# REPLAY-ARMED-BY: VAR [VAR...]`. The field
 # names only the variables, not every condition: a gate may also need its
@@ -209,9 +213,11 @@ HOOK_CMD=(
 # whenever an early-exit hook closes stdin before printf finishes writing (under
 # load or deterministically for payloads >64 KB), falsely counting as a block.
 # Writes $REPLAY_STATE/payload.json (outside state/runtime so per-file wipes
-# leave it alone; cleaned by the EXIT trap) and sets caller-visible `out` and `hit`.
+# leave it alone; cleaned by the EXIT trap) and sets caller-visible `out`, `hit`
+# and `rewrite` (the new command when a PreToolUse block offers one, else empty).
 run_hook() {
   local hout herr rc
+  rewrite=""
   printf '%s' "$1" > "$REPLAY_STATE/payload.json" || { echo "replay-hook: cannot write payload file" >&2; exit 2; }
   if [ "$EVENT" = "PostToolUse" ]; then
     hout=$("${HOOK_CMD[@]}" < "$REPLAY_STATE/payload.json" 2>"$REPLAY_STATE/hook.err")
@@ -221,10 +227,17 @@ run_hook() {
     hit=0
     if [ "$rc" -ne 0 ] || [ -n "$hout" ]; then hit=1; fi
   else
-    out=$("${HOOK_CMD[@]}" < "$REPLAY_STATE/payload.json" 2>&1)
+    "${HOOK_CMD[@]}" < "$REPLAY_STATE/payload.json" >"$REPLAY_STATE/hook.out" 2>"$REPLAY_STATE/hook.err"
     rc=$?
     hit=0
     if [ "$rc" -ne 0 ]; then hit=1; fi
+    out=$(cat "$REPLAY_STATE/hook.out" "$REPLAY_STATE/hook.err")
+    # Exit 2 with a rewrite candidate on stdout, by the test run.sh's event merge applies.
+    if [ "$rc" -eq 2 ] && [ -s "$REPLAY_STATE/hook.out" ]; then
+      rewrite=$(jq -r 'objects | select(has("decision") | not) | .hookSpecificOutput | objects
+        | select(has("permissionDecision") | not) | .updatedInput | objects | .command | strings' \
+        "$REPLAY_STATE/hook.out" 2>/dev/null || true)
+    fi
     # An exit-0 ask/deny decision (permissionDecision JSON) is a hit too.
     if [ "$hit" -eq 0 ] && [[ "$out" == *permissionDecision* ]] \
       && jq -e 'select(type == "object") | .hookSpecificOutput.permissionDecision | IN("ask", "deny")' >/dev/null 2>&1 <<<"$out"; then
@@ -235,6 +248,7 @@ run_hook() {
 
 TOTAL=0
 BLOCKED=0
+REWRITTEN=0
 FILES=0
 CAPPED=0
 UNIT_LABEL="commands"
@@ -263,6 +277,14 @@ maybe_progress() {
     [ "$MAX_CALLS" -gt 0 ] && cap_part="/$MAX_CALLS"
     echo "replay-hook: progress: ${TOTAL}${cap_part} ${UNIT_LABEL} (${BLOCKED} blocked, ${FILES}/${TOTAL_FILES} files, ${elapsed}s)" >&2
   fi
+}
+
+# report_rewrite <first line> — one section for a hit that offers a rewrite.
+report_rewrite() {
+  local new="${rewrite//$'\n'/ }"
+  new="${new//$'\r'/ }"; new="${new//$'\t'/ }"
+  REWRITTEN=$((REWRITTEN + 1))
+  printf '%s\n' "--- rewritten ---" "$1" "to: ${new:0:200}" "$slug_label" ""
 }
 
 for f in ${ELIGIBLE_FILES[@]+"${ELIGIBLE_FILES[@]}"}; do
@@ -310,14 +332,18 @@ for f in ${ELIGIBLE_FILES[@]+"${ELIGIBLE_FILES[@]}"}; do
       run_hook "$payload"
 
       if [ "$hit" -eq 1 ]; then
-        BLOCKED=$((BLOCKED + 1))
         cmd=$(jq -r '.tool_input.command' <<<"$payload")
         cmd="${cmd//$'\n'/ }"; cmd="${cmd//$'\r'/ }"; cmd="${cmd//$'\t'/ }"
-        echo "--- blocked ---"
-        echo "command: ${cmd:0:200}"
-        echo "$slug_label"
-        printf '%s\n' "$out" | head -3
-        echo
+        if [ -n "$rewrite" ]; then
+          report_rewrite "command: ${cmd:0:200}"
+        else
+          BLOCKED=$((BLOCKED + 1))
+          echo "--- blocked ---"
+          echo "command: ${cmd:0:200}"
+          echo "$slug_label"
+          printf '%s\n' "$out" | head -3
+          echo
+        fi
       fi
       maybe_progress
     done < <(jq -Rc --arg home "$HOME" --arg sid "$sess_id" --arg ev "$EVENT" '
@@ -346,14 +372,18 @@ for f in ${ELIGIBLE_FILES[@]+"${ELIGIBLE_FILES[@]}"}; do
       run_hook "$payload"
 
       if [ "$hit" -eq 1 ]; then
-        BLOCKED=$((BLOCKED + 1))
         ask_q=$(jq -r '.tool_input.questions[0].question // ""' <<<"$payload")
         ask_q="${ask_q//$'\n'/ }"; ask_q="${ask_q//$'\r'/ }"; ask_q="${ask_q//$'\t'/ }"
-        echo "--- blocked ---"
-        echo "ask: ${ask_q:0:200}"
-        echo "$slug_label"
-        printf '%s\n' "$out" | head -3
-        echo
+        if [ -n "$rewrite" ]; then
+          report_rewrite "ask: ${ask_q:0:200}"
+        else
+          BLOCKED=$((BLOCKED + 1))
+          echo "--- blocked ---"
+          echo "ask: ${ask_q:0:200}"
+          echo "$slug_label"
+          printf '%s\n' "$out" | head -3
+          echo
+        fi
       fi
       maybe_progress
     done < <(jq -Rnr --arg home "$HOME" --arg sid "$sess_id" --arg tool "$TOOL" --arg ev "$EVENT" --arg pfx "$PREFIX_FILE" '
@@ -377,7 +407,9 @@ for f in ${ELIGIBLE_FILES[@]+"${ELIGIBLE_FILES[@]}"}; do
   fi
 done
 
+REWRITE_PART=""
+[ "$REWRITTEN" -gt 0 ] && REWRITE_PART=", $REWRITTEN rewritten"
 CAP_SUFFIX=""
 [ "$CAPPED" -eq 1 ] && CAP_SUFFIX=" (capped at --max-calls $MAX_CALLS)"
-echo "replay-hook: $HOOK_NAME: $BLOCKED/$TOTAL $UNIT_LABEL blocked across $FILES files$CAP_SUFFIX$INERT_SUFFIX"
+echo "replay-hook: $HOOK_NAME: $BLOCKED/$TOTAL $UNIT_LABEL blocked$REWRITE_PART across $FILES files$CAP_SUFFIX$INERT_SUFFIX"
 exit 0
