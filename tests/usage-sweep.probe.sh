@@ -1000,7 +1000,7 @@ mkdir -p "$T/malformed-usage/slugA"
   printf '{"type":"assistant","timestamp":"2026-09-24T02:02:00Z","requestId":"r-iter5","message":{"id":"m-iter5","model":"claude-sonnet-4-6","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"iterations":5}}}\n'
   printf '{"type":"assistant","timestamp":"2026-09-24T02:03:00Z","requestId":"r-bad-it","message":{"id":"m-bad-it","model":"claude-sonnet-4-6","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"iterations":[{"type":"advisor_message","model":"claude-opus-4-6","input_tokens":"bad","output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}]}}}\n'
 } > "$T/malformed-usage/slugA/s1.jsonl"
-mu_out=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/malformed-usage" "$US" --since 2026-09-24T01:00Z --json); mu_rc=$?
+mu_out=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/malformed-usage" "$US" --since 2026-09-24T01:00Z --json); mu_rc=$?
 [ "$mu_rc" = 0 ] && [ "$(jq -r '[.total_weighted, .unparseable_lines] | join(",")' <<<"$mu_out")" = "10,3" ] \
   && ok "malformed usage token counts and non-list iterations count in unparseable_lines without crashing (10,3)" \
   || bad "malformed usage tokens / non-list iterations failed (rc $mu_rc): $(jq -c '{total_weighted, unparseable_lines}' <<<"$mu_out")"
@@ -1055,5 +1055,90 @@ w1j=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$W1" "$US" --sinc
 [ "$w1_rc" = 0 ] && [ "$(jq -r '.by_model["claude-opus-5-6-adv"].weighted' <<<"$w1j")" = "2000" ] \
   && ok "an advisor iteration's one-hour cache writes weigh 2x" \
   || bad "advisor iteration one-hour: $(jq -c '.by_model["claude-opus-5-6-adv"]' <<<"$w1j" 2>/dev/null)"
+
+# 7. Counts that are not finite numbers, and what unparseable_lines counts.
+run_in() { local p=$1; shift; timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$p" "$US" "$@"; }
+ul() { # id usage-json
+  printf '{"type":"assistant","timestamp":"2026-09-24T02:00:00Z","requestId":"r-%s","message":{"id":"%s","model":"claude-sonnet-4-6","usage":%s}}\n' "$1" "$1" "$2"
+}
+uj() { # in out cache_creation [more usage members]
+  printf '{"input_tokens":%s,"output_tokens":%s,"cache_read_input_tokens":0,"cache_creation_input_tokens":%s%s}' "$1" "$2" "$3" "${4:-}"
+}
+# The NaN one-hour split is no split: its line stays counted, at 1.25x (1250).
+NF="$T/nonfinite-projects"; mkdir -p "$NF/slugA"
+{ ul nf-ok   "$(uj 10 0 0)"
+  ul nf-nan  "$(uj 0 NaN 0)"
+  ul nf-inf  "$(uj 0 Infinity 0)"
+  ul nf-split "$(uj 0 0 1000 ',"cache_creation":{"ephemeral_1h_input_tokens":NaN}')"
+  ul nf-bool "$(uj 0 true 0)"
+  ul nf-big  "$(uj "$(printf '1%0399d' 0)" 0 0)"
+  ul nf-huge "$(uj 0 1e308 0)"
+} > "$NF/slugA/s1.jsonl"
+nfj=$(run_in "$NF" --since 2026-09-24T01:00Z --json 2>&1); nf_rc=$?
+[ "$nf_rc" = 0 ] && [ "$(jq -r '[.total_weighted, .main_weighted, .unparseable_lines] | join(",")' <<<"$nfj")" = "1260,1260,5" ] \
+  && ok "NaN, Infinity, boolean, 400-digit and 1e308 counts are unparseable, a NaN one-hour split is no split (1260, 5)" \
+  || bad "non-finite counts (rc $nf_rc): $(tail -n 3 <<<"$nfj")"
+
+SA="$T/skip-adv-projects"; mkdir -p "$SA/slugA"
+bad_adv='{"type":"advisor_message","model":"claude-opus-4-6","input_tokens":"bad","output_tokens":0}'
+ul sa-1 "$(uj 10 0 0 ",\"iterations\":[$bad_adv,$bad_adv]")" > "$SA/slugA/s1.jsonl"
+sa_got="$(run_in "$SA" --since 2026-09-24T01:00Z --json | jq -r '[.total_weighted, .unparseable_lines] | join(",")')"
+sa_got="$sa_got $(run_in "$SA" --since 2026-09-24T01:00Z --no-dedupe --json | jq -r '[.total_weighted, .unparseable_lines] | join(",")')"
+[ "$sa_got" = "10,1 10,1" ] \
+  && ok "one line with two bad advisor entries adds 1 to unparseable_lines, with and without --no-dedupe" \
+  || bad "two bad advisor entries: $sa_got"
+
+SR="$T/skip-reply-projects"; mkdir -p "$SR/slugA"
+{ for _ in 1 2 3; do ul sr-1 "$(uj 0 '"bad"' 0)"; done; } > "$SR/slugA/s1.jsonl"
+sr_got="$(run_in "$SR" --since 2026-09-24T01:00Z --json | jq .unparseable_lines)"
+sr_got="$sr_got,$(run_in "$SR" --since 2026-09-24T01:00Z --no-dedupe --json | jq .unparseable_lines)"
+[ "$sr_got" = "1,3" ] \
+  && ok "three streamed records of one reply with a bad value add 1, and 3 under --no-dedupe" \
+  || bad "streamed bad records: $sr_got, want 1,3"
+
+# A bad usage and a bad iterations line before --since and inside the --probe window.
+SW="$T/skip-window-projects"; mkdir -p "$SW"; cp -R "$PF/slugA" "$PF/slugB" "$SW/"
+{ printf '{"type":"assistant","timestamp":"%s","requestId":"r-sw1","message":{"id":"sw-1","model":"claude-opus-4-6","usage":%s}}\n' "$(iso 1790300400)" "$(uj 0 '"bad"' 0)"
+  printf '{"type":"assistant","timestamp":"%s","requestId":"r-sw2","message":{"id":"sw-2","model":"claude-opus-4-6","usage":%s}}\n' "$(iso 1790300400)" "$(uj 0 0 0 ',"iterations":5')"
+} >> "$SW/slugA/s.jsonl"
+run_sw() { timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$SW" XDG_STATE_HOME="$T/fit-state" "$US" "$@"; }
+sw_out=$(run_sw --since "$(iso 1790300600)" --until "$END_WIN" --probe "$P_START" "$P_END" --json)
+sw_in=$(run_sw --since "$START_WIN" --until "$END_WIN" --probe "$P_START" "$P_END" --json)
+sw_got="$(jq -r '[.unparseable_lines, has("probe")] | join(",")' <<<"$sw_out") $(jq .unparseable_lines <<<"$sw_in")"
+[ "$sw_got" = "0,true 2" ] \
+  && ok "bad lines outside the report window but inside the --probe window add 0 (2 when the report covers them)" \
+  || bad "bad lines vs report window: $sw_got, want 0,true 2"
+
+# 8. A dated 5.6 id takes its family's cache-read weight.
+DC="$T/dated-cache-projects"; mkdir -p "$DC/slugA"
+{ line dc1 2026-09-24T02:00:00Z 0 0 1000 text claude-opus-5-6-20260924
+  line dc2 2026-09-24T02:00:00Z 0 0 1000 text claude-sonnet-5-6-20260924
+} > "$DC/slugA/s1.jsonl"
+dc_got=$(run_in "$DC" --since 2026-09-24T01:00Z --json | jq -r '[.by_model["claude-opus-5-6-20260924"].weighted, .by_model["claude-sonnet-5-6-20260924"].weighted] | join(",")')
+[ "$dc_got" = "50,50" ] \
+  && ok "dated 5.6 ids take the 0.05x cache-read weight" \
+  || bad "dated 5.6 cache-read weight: $dc_got"
+
+# 9. The sweep's cache-read weights agree with price-table's per-token rates.
+prices=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin "$(dirname "$US")/price-table" --emit)
+xc=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin python3 -I -B -c '
+import json, runpy, sys
+weights = runpy.run_path(sys.argv[1], run_name="usage_sweep")["CACHE_READ_WEIGHTS"]
+rows = json.load(sys.stdin)["modelPricing"]["overrides"]
+compared, missing, wrong = 0, [], []
+for prefix, w in weights:
+    keys = [k for k in rows if k.startswith(prefix)]
+    if not keys:
+        missing.append(prefix)
+    for k in keys:
+        compared += 1
+        if abs(rows[k]["cacheRead"] / rows[k]["input"] - w) > 1e-9:
+            wrong.append("%s: cacheRead/input is not %s" % (k, w))
+print("%d rows compared; no row for: %s" % (compared, " ".join(missing) or "none"), *wrong, sep="; ")
+sys.exit(1 if wrong or not compared else 0)
+' "$US" <<<"$prices" 2>&1); xc_rc=$?
+[ "$xc_rc" = 0 ] \
+  && ok "CACHE_READ_WEIGHTS matches price-table cacheRead / input ($xc)" \
+  || bad "cache-read weights vs price-table (rc $xc_rc): $xc"
 
 exit $fail
