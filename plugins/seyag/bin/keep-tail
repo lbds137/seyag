@@ -1,0 +1,264 @@
+#!/usr/bin/env -S python3 -I -B
+"""keep-tail: print the last (or first) N lines of stdin and keep the full stream in a file.
+Probe: tests/keep-tail.probe.sh.
+
+Usage:
+  CMD 2>&1 | keep-tail N          print what `tail -n N` would
+  CMD 2>&1 | keep-tail --head N   print what `head -n N` would
+
+The whole stream goes to a private file (0600) in the dir `scratch-dir keep-tail` prints. When lines were
+dropped, one stderr line names their count and that file; when none were, the file is removed and nothing is
+said. stdin is always read to its end, so CMD never gets SIGPIPE, also under --head; output starts only once
+CMD has finished. When the stream cannot be saved (no scratch dir, disk full), everything received goes to
+stdout whole, with one stderr line giving the reason. The newest 20 saved files are kept.
+
+Exit 0 (CMD's own status is not shown: read PIPESTATUS); 2 on bad usage, after printing stdin whole; 1 when
+stdin itself cannot be read.
+"""
+import os
+import re
+import select
+import stat
+import subprocess
+import sys
+import tempfile
+
+# config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
+try:
+    _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
+    import config_env
+
+    config_env.syg_config_env(_SYG_ROOT)
+except Exception:
+    pass
+
+CHUNK = 65536
+KEEP = 20
+
+
+class StdoutGone(Exception):
+    """stdout takes no more bytes (closed pipe, full disk)."""
+
+
+def say(text):
+    try:
+        os.write(2, os.fsencode("keep-tail: " + text + "\n"))
+    except OSError:
+        pass
+
+
+def why(exc):
+    return getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
+
+
+read_errors = []
+
+
+def read_stdin():
+    """The next chunk of stdin, b"" at its end. A read error ends the stream there, so what came before it
+    is still printed; main() then exits 1."""
+    while not read_errors:
+        try:
+            return os.read(0, CHUNK)
+        except BlockingIOError:
+            select.select([0], [], [])
+        except OSError as exc:
+            say("stdin stopped early (%s)" % why(exc))
+            read_errors.append(exc)
+    return b""
+
+
+def emit(data):
+    """Write all of `data` to stdout."""
+    view = memoryview(data)
+    while view:
+        try:
+            view = view[os.write(1, view):]
+        except BlockingIOError:
+            select.select([], [1], [])
+        except OSError as exc:
+            raise StdoutGone(why(exc)) from exc
+
+
+def pass_through(first=b""):
+    """Print `first` and the rest of stdin; a dead stdout still drains stdin."""
+    alive = True
+    chunk = first or read_stdin()
+    while chunk:
+        if alive:
+            try:
+                emit(chunk)
+            except StdoutGone:
+                alive = False
+        chunk = read_stdin()
+
+
+def open_log():
+    """(fd, path) of a new private file in this session's keep-tail dir."""
+    scratch = os.path.join(os.path.dirname(os.path.realpath(__file__)), "scratch-dir")
+    run = subprocess.run([scratch, "keep-tail"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, timeout=20)
+    where = os.fsdecode(run.stdout).rstrip("\n")
+    if run.returncode != 0 or not os.path.isabs(where):
+        raise OSError(" ".join(os.fsdecode(run.stderr).split()) or "scratch-dir gave no directory")
+    return tempfile.mkstemp(prefix="out-", suffix=".log", dir=where)
+
+
+def emit_range(fd, start, end):
+    while start < end:
+        data = os.pread(fd, min(CHUNK, end - start), start)
+        if not data:
+            raise OSError("the saved file is shorter than what was written")
+        emit(data)
+        start += len(data)
+
+
+def cut_point(fd, size, skip):
+    """The offset just past the `skip`-th newline of the file (0 for skip 0)."""
+    at = 0
+    while skip > 0 and at < size:
+        data = os.pread(fd, min(CHUNK, size - at), at)
+        if not data:
+            raise OSError("the saved file is shorter than what was written")
+        found = data.count(b"\n")
+        if found < skip:
+            skip -= found
+            at += len(data)
+            continue
+        pos = -1
+        for _ in range(skip):
+            pos = data.index(b"\n", pos + 1)
+        return at + pos + 1
+    return at
+
+
+def prune(current):
+    """Keep the newest KEEP saved files, `current` always among them."""
+    where = os.path.dirname(current)
+    others = []
+    try:
+        for entry in os.scandir(where):
+            if not (entry.name.startswith("out-") and entry.name.endswith(".log")) or entry.path == current:
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                others.append((info.st_mtime_ns, entry.path))
+    except OSError:
+        return
+    others.sort(reverse=True)
+    for _mtime, path in others[KEEP - 1:]:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def remove(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def keep(count, head):
+    try:
+        fd, path = open_log()
+    except (OSError, subprocess.SubprocessError) as exc:
+        say("could not save the full output (%s); printing all of it" % why(exc))
+        pass_through()
+        return
+
+    size = newlines = 0
+    last = b""
+    while True:
+        chunk = read_stdin()
+        if not chunk:
+            break
+        done = 0
+        try:
+            while done < len(chunk):
+                wrote = os.write(fd, chunk[done:])
+                if wrote <= 0:
+                    raise OSError("the file took no bytes")
+                done += wrote
+        except OSError as exc:
+            # The bytes saved so far, the rest of this chunk, then the rest of stdin.
+            say("could not save the full output (%s); printing all of it" % why(exc))
+            try:
+                emit_range(fd, 0, size + done)
+                remove(path)
+            except StdoutGone:
+                remove(path)
+            except OSError as exc2:
+                say("could not read back the start of the output (%s); it is in %s" % (why(exc2), path))
+            pass_through(chunk[done:])
+            return
+        size += done
+        newlines += chunk.count(b"\n")
+        last = chunk[-1:]
+
+    total = newlines + (1 if size and last != b"\n" else 0)
+    if total <= count:
+        try:
+            emit_range(fd, 0, size)
+        except StdoutGone as exc:
+            if os.fstat(fd).st_nlink:
+                say("stdout failed (%s); full output: %s" % (exc, path))
+            return
+        remove(path)
+        return
+
+    if not os.fstat(fd).st_nlink:
+        # Another run's pruning, or a cleanup, took the file while CMD ran.
+        say("could not save the full output (its file was deleted); printing all of it")
+        try:
+            emit_range(fd, 0, size)
+        except StdoutGone:
+            pass
+        return
+    cut = cut_point(fd, size, count if head else total - count)
+    try:
+        emit_range(fd, *((0, cut) if head else (cut, size)))
+    except StdoutGone as exc:
+        say("stdout failed (%s); full output: %s" % (exc, path))
+        prune(path)
+        return
+    say("showed %s %d of %d lines; full output: %s (the command's own exit status is not shown)"
+        % ("first" if head else "last", count, total, path))
+    prune(path)
+
+
+def main(argv):
+    if argv in (["-h"], ["--help"]):
+        emit(__doc__.encode())
+        return 0
+    head = argv[:1] == ["--head"]
+    rest = argv[1:] if head else argv
+    if len(rest) != 1 or not re.fullmatch(r"[0-9]{1,15}", rest[0]):
+        say("usage: keep-tail [--head] N (N = a number of lines); printing stdin whole")
+        pass_through()
+        return 2
+    keep(int(rest[0]), head)
+    return 1 if read_errors else 0
+
+
+if __name__ == "__main__":
+    # A closed 0, 1 or 2 would hand its number to the saved file.
+    for _fd in (0, 1, 2):
+        try:
+            os.fstat(_fd)
+        except OSError:
+            os.open(os.devnull, os.O_RDWR)
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except StdoutGone:
+        sys.exit(1)
+    except OSError as exc:
+        say("stopped: %s" % why(exc))
+        sys.exit(1)

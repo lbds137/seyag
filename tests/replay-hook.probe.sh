@@ -6,6 +6,8 @@
 set -uo pipefail
 # Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
 export PYTHONDONTWRITEBYTECODE=1
+# The knob changes what lossy-pipe-guard, the hook replayed here, prints.
+unset SYG_LOSSY_PIPE_REWRITE
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 RH="$REPO/tests/replay-hook.sh"
@@ -60,6 +62,20 @@ _pipe_out=$(grep -A1 -xF "command: gh pr view 1 --json title | head -5" <<<"$out
   && ok "top-level block still shows exact slug: proj-slug (no suffix)" || bad "top-level exact slug line missing"
 grep -qF "gh pr view 3" <<<"$out" \
   && bad "mined-corpus command leaked into output" || ok "mined-corpus command (gh pr view 3) not replayed"
+
+# A guard that offers a rewrite (exit 2 plus updatedInput) is counted apart.
+outrw=$(SYG_LOSSY_PIPE_REWRITE=1 "$RH" lossy-pipe-guard --since 1 --slug proj-slug --projects-dir "$T")
+_pipe_out=$(grep -A3 -xF -- "--- rewritten ---" <<<"$outrw") \
+  && [ "$(grep -A3 -xF "command: gh pr view 1 --json title | head -5" <<<"$_pipe_out")" = "command: gh pr view 1 --json title | head -5
+to: gh pr view 1 --json title | keep-tail --head 5
+slug: proj-slug" ] \
+  && ! grep -qF -- "--- blocked ---" <<<"$outrw" \
+  && ok "rewritten section: header, command, new command, slug; no blocked section" \
+  || bad "rewritten section: $outrw"
+_pipe_out=$(tail -1 <<<"$outrw") && grep -qxF "replay-hook: lossy-pipe-guard: 0/6 commands blocked, 2 rewritten across 2 files" <<<"$_pipe_out" \
+  && ok "summary line counts 2 rewritten apart from 0 blocked" || bad "rewritten summary line: $_pipe_out"
+grep -qF "rewritten" <<<"$out" \
+  && bad "a run with no rewrite mentions one" || ok "a run with no rewrite keeps the old summary and sections"
 
 outall=$("$RH" lossy-pipe-guard --since 1 --projects-dir "$T")
 _pipe_out=$(tail -1 <<<"$outall") && grep -qxF "replay-hook: lossy-pipe-guard: 2/6 commands blocked across 2 files" <<<"$_pipe_out" \

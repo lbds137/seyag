@@ -30,7 +30,7 @@ HOOK="$SCRIPT_DIR/lossy-pipe-guard.sh"
 
 # Hermetic by default: a wrapper list, suite/job toggle or runner alias set in
 # the caller's environment would change the verdicts below.
-unset SYG_LOSSY_PIPE_GH_WRAPPERS SYG_LOSSY_PIPE_STATE_CMDS SYG_LOSSY_PIPE_SUITES SYG_LONG_JOB_CMD SYG_LOSSY_PIPE_JOBS SYG_LOSSY_PIPE_GATES SYG_LOSSY_PIPE_GATE_CMDS SYG_LOSSY_PIPE_GATE_DISCARDS SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS
+unset SYG_LOSSY_PIPE_GH_WRAPPERS SYG_LOSSY_PIPE_STATE_CMDS SYG_LOSSY_PIPE_SUITES SYG_LONG_JOB_CMD SYG_LOSSY_PIPE_JOBS SYG_LOSSY_PIPE_GATES SYG_LOSSY_PIPE_GATE_CMDS SYG_LOSSY_PIPE_GATE_DISCARDS SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS SYG_LOSSY_PIPE_REWRITE
 
 FAILURES=0
 
@@ -1096,6 +1096,122 @@ else
   printf 'FAIL  (banner missing gate header/remedies)  gate block banner\n'
   FAILURES=$((FAILURES + 1))
 fi
+
+# --- the rewrite (SYG_LOSSY_PIPE_REWRITE=1): still exit 2, plus updatedInput ---
+# rw <label> <command> <want> [ENV=V...] — the hook run directly with the knob
+# on. <want> is the exact new command; "" means a plain block, stdout empty.
+rw() {
+  local label="$1" cmd="$2" want="$3" out rc
+  shift 3
+  out=$(printf '%s' "$cmd" | jq -Rs '{tool_name:"Bash",tool_input:{command:.,description:"d é",timeout:5}}' \
+    | env SYG_LOSSY_PIPE_REWRITE=1 "$@" "$HOOK" 2>/dev/null; echo "rc=$?")
+  rc=${out##*rc=}
+  out=${out%rc=*}
+  if [ -n "$want" ]; then
+    # Compared inside jq: $(...) would drop the command's trailing newlines.
+    jq -e --arg w "$want" --arg c "$cmd" '. == {hookSpecificOutput:{hookEventName:"PreToolUse",
+      updatedInput:{command:$w,description:"d é",timeout:5}}}' <<<"$out" >/dev/null 2>&1 || rc="$rc, wrong stdout: $out"
+  elif [ -n "$out" ]; then
+    rc="$rc, stdout not empty: $out"
+  fi
+  if [ "$rc" = 2 ]; then
+    printf 'PASS  (exit 2)  %s\n' "$label"
+  else
+    printf 'FAIL  (exit %s)  %s\n' "$rc" "$label"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+rw "rewrite: knob 0 blocks with empty stdout" 'git push | tail -5' '' SYG_LOSSY_PIPE_REWRITE=0
+out=$(jq -n '{tool_name:"Bash",tool_input:{command:"git push | tail -5"}}' | "$HOOK" 2>/dev/null; echo "rc=$?")
+if [ "$out" = rc=2 ]; then
+  printf 'PASS  (exit 2)  rewrite: knob unset blocks with empty stdout\n'
+else
+  printf 'FAIL  (%s)  rewrite: knob unset blocks with empty stdout\n' "$out"
+  FAILURES=$((FAILURES + 1))
+fi
+rw "rewrite: git" 'git push 2>&1 | tail -5' 'git push 2>&1 | keep-tail 5'
+rw "rewrite: gh" 'gh pr checks 5 | tail -n 20' 'gh pr checks 5 | keep-tail 20'
+rw "rewrite: suite" 'pytest -q | tail -n3; echo done' 'pytest -q | keep-tail 3; echo done'
+rw "rewrite: job" 'long-job run x -- make | tail --lines=7' 'long-job run x -- make | keep-tail 7' SYG_LONG_JOB_CMD=long-job
+rw "rewrite: --lines N" 'git push | tail --lines 7' 'git push | keep-tail 7'
+rw "rewrite: head" 'gh pr checks 5 | head -3' 'gh pr checks 5 | keep-tail --head 3'
+rw "rewrite: |&" 'git push |& tail -5' 'git push |& keep-tail 5'
+rw "rewrite: no blanks around the pipe" 'git push|tail -5' 'git push|keep-tail 5'
+rw "rewrite: default count, tail" 'git push | tail' 'git push | keep-tail 10'
+rw "rewrite: default count, head" 'git push | head; git status' 'git push | keep-tail --head 10; git status'
+rw "rewrite: largest count" 'git push | tail -99999' 'git push | keep-tail 99999'
+rw "rewrite: quoted text that looks like the pipe is untouched" \
+  'git commit -m "a | tail -5" | tail -5' 'git commit -m "a | tail -5" | keep-tail 5'
+rw "rewrite: ANSI-C quoted text is untouched" $'git commit -m $\'a\\n | tail -5\' | tail -5' \
+  $'git commit -m $\'a\\n | tail -5\' | keep-tail 5'
+rw "no rewrite: escaped quote inside ANSI-C quotes (the scan over-blocks it)" $'git push $\'\\\'a | tail -5; b\' | tail -5' ''
+rw "rewrite: heredoc message plus the real tail" \
+  $'git commit -F - <<\'EOF\' 2>&1 | tail -3\nit\'s (x) | tail -5\nEOF\ngit log -1' \
+  $'git commit -F - <<\'EOF\' 2>&1 | keep-tail 3\nit\'s (x) | tail -5\nEOF\ngit log -1'
+rw "rewrite: only the guilty tail of two is swapped" 'ls | tail -5; git push | tail -5' 'ls | tail -5; git push | keep-tail 5'
+rw "rewrite: trailing newlines survive" $'git push | tail -5\n\n' $'git push | keep-tail 5\n\n'
+rw "rewrite: && before the pipeline" 'git add x && git push | tail -5' 'git add x && git push | keep-tail 5'
+
+rw "no rewrite: status consumed by &&" 'git push | tail -1 && x' ''
+rw "no rewrite: status consumed by ||" 'git push | tail -1 || x' ''
+rw "no rewrite: if condition" 'if git push | tail -1; then x; fi' ''
+rw "no rewrite: substitution" 'x=$(git push | tail -5)' ''
+rw "no rewrite: subshell" '(git push | tail -5; x)' ''
+rw "no rewrite: brace group" '{ git push | tail -1; } && x' ''
+rw "no rewrite: loop body" $'for i in 1 2; do\ngit push | tail -5\ndone' ''
+rw "no rewrite: negated pipeline" '! git push | tail -5' ''
+rw "no rewrite: exec" 'exec 2>f; git push | tail -5' ''
+rw "no rewrite: tail -n +5" 'git push | tail -n +5' ''
+rw "no rewrite: tail -f" 'git push | tail -f' ''
+rw "no rewrite: tail -c 50" 'git push | tail -c 50' ''
+rw "no rewrite: tail -5f" 'git push | tail -5f' ''
+rw "no rewrite: tail with a file operand" 'git push | tail -5 f' ''
+rw "no rewrite: count 0" 'git push | tail -0' ''
+rw "no rewrite: count 100000" 'git push | tail -100000' ''
+rw "no rewrite: grep" 'git push | grep x' ''
+rw "no rewrite: redirect" 'git push | tail -5 > f' ''
+rw "no rewrite: a further pipe" 'git push | tail -5 | cat' ''
+rw "no rewrite: background" 'git push | tail -5 &' ''
+rw "no rewrite: line continuation then &&" $'git push | tail -5 \\\n && x' ''
+rw "no rewrite: two guilty pipelines" 'git push | tail -5; git commit -m x | tail -5' ''
+rw "no rewrite: clobber redirect to a file named tail" 'git push >| tail -5' ''
+rw "no rewrite: PATH set in the command" 'export PATH=/x; git push | tail -5' ''
+rw "no rewrite: PATH unset in the command" 'unset PATH; git push | tail -5' ''
+rw "no rewrite: unterminated heredoc" $'git commit -F - <<EOF\ngit push | tail -5' ''
+rw "no rewrite: open quote" "git commit -m 'open | tail -3" ''
+rw "rewrite: an escaped pipe is not a stage" 'echo \| tail -5; git push | tail -5' 'echo \| tail -5; git push | keep-tail 5'
+rw "no rewrite: more than 8 candidate stages" \
+  'ls|tail;ls|tail;ls|tail;ls|tail;ls|tail;ls|tail;ls|tail;ls|tail;git push|tail' ''
+rw "no rewrite: over 100000 characters" "$(printf 'git push | tail -5; echo %0100000d' 0)" ''
+rw "no rewrite: a state command" 'stamp-cli | tail -5' '' SYG_LOSSY_PIPE_STATE_CMDS=stamp-cli
+rw "no rewrite: gate" 'mem-gate | tail -1 && x' ''
+rw "no rewrite: gate discard" 'mem-gate; run-probes -j 0' ''
+rw "no rewrite: a git tail beside a gate block" 'git push | tail -1; mem-gate | tail -1 && x' ''
+rw "keep-tail does not hide a gate from &&" 'mem-gate | keep-tail 1 && go' ''
+rw "keep-tail does not hide a gate from if" 'if mem-gate | keep-tail 1; then x; fi' ''
+rw "keep-tail does not hide a gate discard" 'mem-gate | keep-tail 1; run-probes -j 0' ''
+run 0 "keep-tail on git output passes" 'git push | keep-tail 5'
+# Through the python runner: the wrapper's own jq refuses a lone surrogate.
+for esc in 'x\u0000 | tail -5' 'x | tail -5\ud800' 'x | tail -5","description":"\ud800'; do
+  out=$(printf '{"tool_name":"Bash","tool_input":{"command":"git push %s"}}' "$esc" \
+    | SYG_LOSSY_PIPE_REWRITE=1 python3 -I -B "$SCRIPT_DIR/lib/cli_runner.py" checks/lossy-pipe-guard 2>/dev/null; echo "rc=$?")
+  if [ "$out" = rc=2 ]; then
+    printf 'PASS  (exit 2)  no rewrite: input %s\n' "$esc"
+  else
+    printf 'FAIL  (%s)  no rewrite: input %s\n' "$out" "$esc"
+    FAILURES=$((FAILURES + 1))
+  fi
+done
+for c in 'git push | tail -5' 'gh pr checks 5 | tail -5' 'pytest -q | tail -5' 'long-job run x -- make | tail -5'; do
+  err=$(jq -n --arg c "$c" '{tool_name:"Bash",tool_input:{command:$c}}' | SYG_LONG_JOB_CMD=long-job "$HOOK" 2>&1 >/dev/null)
+  # shellcheck disable=SC2016  # the banner's own backticks
+  if [ "$(grep -cF 'pipe into `keep-tail N`' <<<"$err")" = 1 ]; then
+    printf 'PASS  (banner)  names keep-tail: %s\n' "$c"
+  else
+    printf 'FAIL  (banner)  names keep-tail: %s\n' "$c"
+    FAILURES=$((FAILURES + 1))
+  fi
+done
 
 # --- malformed / non-Bash input fails OPEN --------------------------------
 printf '{"tool_name":"Read","tool_input":{"file_path":"x"}}' | "$HOOK" >/dev/null 2>&1
