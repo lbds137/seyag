@@ -1,0 +1,36 @@
+---
+id: TASK-542
+title: backlog-lint enforces the cap on open urgent tasks
+status: To Do
+assignee: []
+created_date: '2026-12-22T20:27:00Z'
+labels:
+  - seyag
+  - backlog
+dependencies: []
+priority: medium
+ordinal: 542000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Requested by a machine-operations session on 2026-12-22, following TASK-516 (#866). The backlog-md skill caps open urgent tasks at 5 per repo (owner ruling, TASK-509), but nothing counts them. Checked on origin/main: backlog-lint's only use of urgent is the deferred check (plugins/seyag/bin/backlog-lint:359).
+
+Work: when backlog/config.yml lists an urgent priority (case-insensitive) and more open tasks than the cap carry it, the lint fails and lists each one's id and title, so the owner can choose which moves down. The message never picks one. A repo whose config does not list it is unaffected.
+
+Decide in the unit:
+- The cap is a knob with default 5 (for example SYG_BACKLOG_URGENT_MAX), with an off value, not a fixed number.
+- 'Open' uses the lint's own existing meaning of an open task; a deferred urgent task is already its own finding and is not counted twice.
+- The finding blocks every commit or push gated on the lint until one task moves down. Say so in the docs row.
+
+Fold in from the #866 review (carried lows, same files): the hint 'high|medium|low (backlog.md's configured priorities)' in hooks/lib/checks/backlog-priority-guard.py and bin/backlog-lint is untrue where a repo configures urgent; a probe row for urgent under a custom deferred status, beside 16c.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 At the cap the lint is clean; one over it fails and names every open urgent task by id and title
+- [ ] #2 Done and deferred urgent tasks do not count towards the cap
+- [ ] #3 A store whose config does not list urgent gives the same output as before
+- [ ] #4 The cap is configurable and can be switched off; the skill, README and knobs table name the knob
+<!-- AC:END -->
