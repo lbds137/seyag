@@ -3,7 +3,7 @@ id: TASK-397
 title: >-
   agy-plugin-build copies the Claude Code hooks.json into the built tree, where
   agy never loads it (validate warning noise)
-status: To Do
+status: Done
 assignee: []
 created_date: 2026-12-10 13:56
 updated_date: '2026-12-22T04:02:00Z'
@@ -30,9 +30,9 @@ Fix: the build excludes `hooks/hooks.json` (and only that file) from the copy â€
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 a built tree contains no `hooks/hooks.json`; `agy plugin validate OUT --strict` reports no warnings beyond the informational logo note and exits 0
-- [ ] #2 `tests/agy-plugin-build.probe.sh` pins the exclusion, and its existing "generated PreToolUse hook denies env" row stays green
-- [ ] #3 the built `agents/reviewer.md` carries a `tools` value agy loads (or none), pinned by a probe row; the form is chosen from what agy does with it at run time, since `validate` accepts any names
+- [x] #1 a built tree contains no `hooks/hooks.json`; `agy plugin validate OUT --strict` reports no warnings beyond the informational logo note and exits 0
+- [x] #2 `tests/agy-plugin-build.probe.sh` pins the exclusion, and its existing "generated PreToolUse hook denies env" row stays green
+- [x] #3 the built `agents/reviewer.md` carries a `tools` value agy loads (or none), pinned by a probe row; the form is chosen from what agy does with it at run time, since `validate` accepts any names
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -51,3 +51,11 @@ Checked 2026-12-21 with agy 1.6.1 on a build from 0.3.365 (lane A, handed to lan
 - Do not prune `.claude-plugin/` from the copy: `hooks/session-start.sh` and `bin/statusline` read the version from its `plugin.json`. The `*.probe.sh` files were not checked for readers.
 - The removal must be a no-op when the file is absent (the probe's `mkfx` fixtures have no `hooks/`), and README's "What the build changes" bullet needs the new behaviour.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The build leaves out `hooks/hooks.json` and rewrites each agent's `tools` as a list of agy's names (`read_file`, `edit_file`, `write_file`, `run_command`, `manage_task`, `search_web`). An agent without the line gets the full list, and an unknown name stops the build. `mainAgent: false` and `subagent: true` are added when absent. The form comes from the converter guide shipped with agy 1.6.1, which says an omitted `tools` gets only a small read-only set. That a built agent can now edit files in a live agy session was not checked: no agy run was made.
+
+`agy plugin validate --strict` passes on the build (agy 1.6.1, on the 0.3.366 tree); `tests/agy-plugin-build.probe.sh` runs it where agy is installed. The copied `*.probe.sh` files and `.claude-plugin/` stay: the version is read from the second, and the first are harmless.
+<!-- SECTION:FINAL_SUMMARY:END -->
