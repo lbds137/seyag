@@ -129,7 +129,7 @@ SYG_CREDIT_ROUTE	user	credit	anthropic-api	Route label written into each ledger 
 SYG_CREDIT_SETTLE_DAYS	user	credit	2	Number of recent closed UTC days (non-negative integer; 0 disables) taking max(provider, ledger) spend in api-credit.	-
 SYG_CREDIT_WHEN	user	credit	unset	Env match rule (NAME=value) deciding when a session is on the metered API-key route instead of ANTHROPIC_API_KEY.	-
 SYG_CROSS_REVIEW_CMD	user	session	unset	Single-line command advertised at SessionStart that names the route to a reviewer from a different model family than the author's.	-
-SYG_CWD_DRIFT_WORKTREE	user	guards	unset	Set to 0 to disable cwd-drift-guard's once-per-arrival warning for state-changing git commands in linked worktrees.	-
+SYG_CWD_DRIFT_WORKTREE	user	guards	unset	Set to 0 to disable cwd-drift-guard's linked-worktree rules: the once-per-directory warning for state-changing git commands and the block on a nested `git worktree add`.	-
 SYG_DECLARED_REPOS	user	guards	unset	Colon-separated absolute paths inside the git repositories this session may commit and push to; with SYG_ENABLE=repo-declaration, repo-declaration-guard blocks commit and push elsewhere (worktrees share their repo).	path
 SYG_DIRECT_PUSH	user	guards	1	Set to 0 to turn off the git pre-push direct-push check (a push to a branch whose rules require a pull request is refused; a ledger-only push is exempt). Host setting: environment or user config.	host
 SYG_DIRECT_PUSH_CACHE_TTL	user	guards	600	Seconds a direct-push rules lookup (gh api rules/branches) stays cached per repo and branch; an expired entry is still used when a refresh fails.	host
