@@ -48,6 +48,10 @@ to less than the window's total weekly delta; shares and points cover billed
 (Anthropic-family) weight only — unbilled-family and unknown-model tokens are
 excluded.
 
+unparseable_lines: a line that does not decode, or whose time cannot be read,
+counts once per line. A reply with a bad token count, id or model counts once
+per reply inside the report window (once per line under --no-dedupe).
+
 The tick method fits per-model meter rates (points per M weighted tokens) from
 precise meter ticks. claude-usage records prev_epoch to bracket each tick in
 [prev_epoch, epoch]. Ticks with bracket width <= --max-gap seconds (default 180s)
@@ -175,23 +179,29 @@ def weigh(u, model):
 
 
 def is_count(v):
-    # A usable token count: an int or float below 10**15, not a bool. json.loads reads NaN and
-    # Infinity as floats; NaN fails the comparison, and a huge value would overflow the weighting.
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 10**15
+    # A usable token count: an int or float from 0 below 10**15, not a bool. json.loads reads
+    # NaN and Infinity as floats; NaN fails the comparison, and a huge value would overflow the
+    # weighting. Not credit_common.is_num, which is for money and allows any sign and size.
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 10**15
+
+
+def bad_model(model):
+    # Truthy and not a string: it cannot key a row or match a prefix. Missing, null or empty reads as "?".
+    return bool(model) and not isinstance(model, str)
 
 
 def cache_creation_1h(d, cache_write_total):
     # The one-hour share of the cache writes (cache_creation.ephemeral_1h_input_tokens),
-    # clamped to 0..cache_write_total. A missing or non-dict split, or a value that is
-    # not a usable count, counts as 0, so the whole total still weighs at the
-    # five-minute rate.
+    # clamped to cache_write_total. A missing or non-dict split, or a value that is not
+    # a usable count (a negative one included), counts as 0, so the whole total still
+    # weighs at the five-minute rate.
     split = d.get("cache_creation")
     if not isinstance(split, dict):
         return 0
     v = split.get("ephemeral_1h_input_tokens")
     if not is_count(v):
         return 0
-    return min(max(v, 0), cache_write_total)
+    return min(v, cache_write_total)
 
 
 def extract_usage(d):
@@ -834,7 +844,9 @@ def main():
                     key = (msg.get("id"), e.get("requestId"))
                 # only the counted fields and the derived cache_creation_1h, to keep RAM small
                 usage = extract_usage(u)
-                if usage is None:
+                if (usage is None or isinstance(msg.get("id"), (list, dict))
+                        or isinstance(e.get("requestId"), (list, dict))
+                        or bad_model(msg.get("model"))):
                     if counted:
                         bad_replies.add(repr(key))  # repr: a bad line's id may be unhashable
                     continue
@@ -859,7 +871,7 @@ def main():
                     if not isinstance(it, dict) or it.get("type") != "advisor_message":
                         continue
                     it_usage = extract_usage(it)
-                    if it_usage is None:
+                    if it_usage is None or bad_model(it.get("model")):
                         if counted:
                             bad_replies.add(repr(key))
                         continue

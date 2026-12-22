@@ -1109,6 +1109,28 @@ sw_got="$(jq -r '[.unparseable_lines, has("probe")] | join(",")' <<<"$sw_out") $
   && ok "bad lines outside the report window but inside the --probe window add 0 (2 when the report covers them)" \
   || bad "bad lines vs report window: $sw_got, want 0,true 2"
 
+# A list id, an object requestId, a list model and an advisor iteration with a numeric model each
+# make their line unparseable, with and without --no-dedupe; a negative count is unparseable too.
+BI="$T/bad-identity-projects"; mkdir -p "$BI/slugA"
+{ ul bi-ok "$(uj 10 0 0)"
+  printf '{"type":"assistant","timestamp":"2026-09-24T02:00:00Z","requestId":"r-bi-1","message":{"id":["bi-1"],"model":"claude-sonnet-4-6","usage":%s}}\n' "$(uj 0 0 0)"
+  printf '{"type":"assistant","timestamp":"2026-09-24T02:00:00Z","requestId":{"x":1},"message":{"id":"bi-2","model":"claude-sonnet-4-6","usage":%s}}\n' "$(uj 0 0 0)"
+  printf '{"type":"assistant","timestamp":"2026-09-24T02:00:00Z","requestId":"r-bi-3","message":{"id":"bi-3","model":["claude-sonnet-4-6"],"usage":%s}}\n' "$(uj 0 0 0)"
+  printf '{"type":"assistant","timestamp":"2026-09-24T02:00:00Z","requestId":"r-bi-4","message":{"id":"bi-4","model":"claude-sonnet-4-6","usage":%s}}\n' "$(uj 0 0 0 ',"iterations":[{"type":"advisor_message","model":7,"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}]')"
+} > "$BI/slugA/s1.jsonl"
+bi_got=$(run_in "$BI" --since 2026-09-24T01:00Z --json | jq -r '[.total_weighted, .unparseable_lines] | join(",")')
+bi_got="$bi_got $(run_in "$BI" --since 2026-09-24T01:00Z --no-dedupe --json | jq -r '[.total_weighted, .unparseable_lines] | join(",")')"
+[ "$bi_got" = "10,4 10,4" ] \
+  && ok "list id, object requestId, list model and numeric advisor model are unparseable, with and without --no-dedupe (10,4)" \
+  || bad "bad identity or model values: $bi_got, want 10,4 10,4"
+
+NG="$T/negative-projects"; mkdir -p "$NG/slugA"
+{ ul ng-ok "$(uj 10 0 0)"; ul ng-neg "$(uj 0 -5 0)"; } > "$NG/slugA/s1.jsonl"
+ng_got=$(run_in "$NG" --since 2026-09-24T01:00Z --json | jq -r '[.total_weighted, .unparseable_lines] | join(",")')
+[ "$ng_got" = "10,1" ] \
+  && ok "a negative output_tokens is unparseable (10,1)" \
+  || bad "negative output_tokens: $ng_got, want 10,1"
+
 # 8. A dated 5.6 id takes its family's cache-read weight.
 DC="$T/dated-cache-projects"; mkdir -p "$DC/slugA"
 { line dc1 2026-09-24T02:00:00Z 0 0 1000 text claude-opus-5-6-20260924
@@ -1134,6 +1156,8 @@ for prefix, w in weights:
         compared += 1
         if abs(rows[k]["cacheRead"] / rows[k]["input"] - w) > 1e-9:
             wrong.append("%s: cacheRead/input is not %s" % (k, w))
+allowed = {"claude-mythos-5-1", "claude-mythos-5-2"}
+wrong += ["no price row for %s" % p for p in missing if p not in allowed]
 print("%d rows compared; no row for: %s" % (compared, " ".join(missing) or "none"), *wrong, sep="; ")
 sys.exit(1 if wrong or not compared else 0)
 ' "$US" <<<"$prices" 2>&1); xc_rc=$?

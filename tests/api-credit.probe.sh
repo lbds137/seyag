@@ -404,6 +404,14 @@ cat > "$G" <<'EOF'
 ]}
 EOF
 
+# A 400-digit cost_usd is an unreadable row: balance skips it and reports the good row's spend.
+local bg_out bg_rc
+printf '{"session_id":"big-ok","day":"2026-10-05","first_ts":"2026-10-05T10:00:00Z","last_ts":"2026-10-05T10:00:00Z","cost_usd":1,"raw_last":0}\n{"session_id":"big-bad","day":"2026-10-05","first_ts":"2026-10-05T10:00:00Z","last_ts":"2026-10-05T10:00:00Z","cost_usd":1%0399d,"raw_last":0}\n' 0 > "$T/big-cost.jsonl"
+bg_out=$(bal "$T/big-cost.jsonl" 2026-10-06T12:00:00Z); bg_rc=$?
+if [ "$bg_rc" = 0 ] && near "$(jq .spent_usd <<< "$bg_out")" 1; then
+  ok "balance: a 400-digit cost_usd row is skipped; balance exits 0 with the good row's spend (1.00)"
+else bad "balance with a 400-digit cost_usd: rc $bg_rc '$bg_out'"; fi
+
 }
 phase_17
 phase_18() {
@@ -2737,9 +2745,8 @@ if [ "$rc45b_help" = 0 ] && [ "$rc45b_hook" = 0 ] && [ "$rc45b_st" = 0 ] \
 else bad "45b: rc=$rc45b_help/$rc45b_hook/$rc45b_st/$rc45b_bal/$rc45b_day/$rc45b_cal imp=$ok45b_imp hook=$(grep -E "$FORBIDDEN_RE" "$T/imp-hook.err" | tr '\n' ';') st=$(grep -E "$FORBIDDEN_RE" "$T/imp-st.err" | tr '\n' ';') bal=$(grep -E "$FORBIDDEN_RE" "$T/imp-bal.err" | tr '\n' ';') day=$(grep -E "$FORBIDDEN_RE" "$T/imp-day.err" | tr '\n' ';') cal=$(grep -E "$CAL_FORBIDDEN_RE" "$T/imp-cal.err" | tr '\n' ';')"; fi
 
 # 45b2. The split modules load on the fast paths, so the forbidden-import result
-#       above covers them: credit_common and credit_provider appear in the
-#       -X importtime output of statusline, balance and hook (positive control), and
-#       credit_balance in that of statusline and balance.
+#       above covers them: credit_common, credit_provider and credit_balance appear
+#       in the -X importtime output of statusline, balance and hook (positive control).
 ok45b2_imp=1
 grep -Eq '\|[[:space:]]+credit_common$' "$T/imp-st.err" || ok45b2_imp=0
 grep -Eq '\|[[:space:]]+credit_provider$' "$T/imp-st.err" || ok45b2_imp=0
@@ -2749,8 +2756,9 @@ grep -Eq '\|[[:space:]]+credit_common$' "$T/imp-hook.err" || ok45b2_imp=0
 grep -Eq '\|[[:space:]]+credit_provider$' "$T/imp-hook.err" || ok45b2_imp=0
 grep -Eq '\|[[:space:]]+credit_balance$' "$T/imp-st.err" || ok45b2_imp=0
 grep -Eq '\|[[:space:]]+credit_balance$' "$T/imp-bal.err" || ok45b2_imp=0
+grep -Eq '\|[[:space:]]+credit_balance$' "$T/imp-hook.err" || ok45b2_imp=0
 if [ "$ok45b2_imp" = 1 ]; then
-  ok '45b2: statusline, balance and hook load credit_common and credit_provider, statusline and balance also credit_balance (-X importtime)'
+  ok '45b2: statusline, balance and hook load credit_common, credit_provider and credit_balance (-X importtime)'
 else bad "45b2: credit modules missing from importtime: st='$(grep -E 'credit_' "$T/imp-st.err" | tr '\n' ';')' bal='$(grep -E 'credit_' "$T/imp-bal.err" | tr '\n' ';')' hook='$(grep -E 'credit_' "$T/imp-hook.err" | tr '\n' ';')'"; fi
 
 # 45s. A symlinked bin resolves its lib/ modules and the sibling price-table through
@@ -2846,7 +2854,7 @@ fi
 phase_104
 phase_105() {
 # 46. book: one API response per call into a book: session's (session, UTC day) entry.
-local B="$T/bk" L rc out out2 e bad_rcs j
+local B="$T/bk" L rc out out2 e bad_rcs j unpriced_err
 mkdir -p "$B"
 L="$B/l.jsonl"
 printf '{"currency":"USD","grants":[{"amount":50,"granted":"2026-10-01"}]}\n' > "$B/g.json"
@@ -2935,13 +2943,17 @@ else bad "46i: rc=$(cat "$B/rc")"; fi
 
 # 46j. An unpriced model is booked with cost null and listed; a zero-token response is not booked.
 out=$(bk "$B/up.jsonl" book:clf "$(U m-zzz r-u1 2026-10-12T10:00:00Z '{"input_tokens":5}')")
+unpriced_err=$(cat "$B/err")
 out2=$(bk "$B/up.jsonl" book:clf "$(U m-a r-u2 2026-10-12T10:00:00Z '{"input_tokens":0}')")
 e=$(row "$B/up.jsonl" book:clf 2026-10-12)
+bk "$B/up2.jsonl" book:clf "$(U m-a r-u3 2026-10-12T10:00:00Z '{"input_tokens":5}')" > /dev/null
 if [ "$(jf "$out" 'd["booked"], d["cost_usd"], d["reason"]')" = "(True, None, 'unpriced model')" ] \
    && [ "$(jf "$out2" 'd["booked"], d["reason"]')" = "(False, 'no tokens')" ] \
-   && [ "$(jf "$e" 'd["unpriced_models"], d["requests"], d["cost_usd"]')" = "(['m-zzz'], 1, 0.0)" ]; then
-  ok "46j: an unpriced model books with cost null (listed in unpriced_models); a zero-token response is not booked"
-else bad "46j: out=$out out2=$out2 e=$e"; fi
+   && [ "$(jf "$e" 'd["unpriced_models"], d["requests"], d["cost_usd"]')" = "(['m-zzz'], 1, 0.0)" ] \
+   && [ "$unpriced_err" = "api-credit: book: model m-zzz is unpriced, so its cost is not counted" ] \
+   && [ ! -s "$B/err" ]; then
+  ok "46j: an unpriced model books with cost null (listed in unpriced_models) and says so on stderr; a priced booking prints nothing there; a zero-token response is not booked"
+else bad "46j: out=$out out2=$out2 e=$e err='$unpriced_err'"; fi
 
 # 46k. The hook rewriting a transcript session leaves booked entries alone, and balance,
 #      daily and statusline count booked spend: transcript $0.001 (1000 in, m-a) + booked $0.005.
@@ -2999,6 +3011,50 @@ done
 if [ "$bad_rcs" = " 2 2 2" ] && cmp -s "$L" "$B/before"; then
   ok "46o: a non-string or empty request_id/id exits 2 and writes nothing"
 else bad "46o: rcs=$bad_rcs"; fi
+
+# 46p. A model booked while unpriced is not re-priced when its price arrives: the booked
+#      request stays uncounted, and the model stays listed as unpriced.
+printf '{"or_keys":[],"table":{"m-zzz":{"input":2,"output":2,"cacheRead":0.5,"cacheWrite":1.25}}}\n' > "$B/prz.json"
+printf '#!/bin/bash\ncat %q\n' "$B/prz.json" > "$B/pt-zzz.sh"; chmod +x "$B/pt-zzz.sh"
+bk "$B/pu.jsonl" book:clf "$(U m-zzz r-p1 2026-10-12T10:00:00Z '{"input_tokens":1000000}')" > /dev/null
+bk "$B/pu.jsonl" book:clf "$(U m-zzz r-p2 2026-10-12T11:00:00Z '{"input_tokens":1000000}')" SYG_CREDIT_PRICE_TABLE_CMD="$B/pt-zzz.sh" > /dev/null
+e=$(row "$B/pu.jsonl" book:clf 2026-10-12)
+if [ "$(jf "$e" 'd["cost_usd"], d["models"]["m-zzz"]["cost_usd"], d["unpriced_models"], d["requests"]')" = "(2.0, 2.0, ['m-zzz'], 2)" ]; then
+  ok "46p: a model booked unpriced and then priced: the entry and model cost count only the priced request; the model stays in unpriced_models"
+else bad "46p: e=$e"; fi
+
+# 46q. Booking onto a hand-written book: row that holds only session_id, day, last_ts and
+#      cost_usd: exit 0, one ledger line for it, the cost added.
+printf '%s\n' '{"session_id":"book:hw","day":"2026-10-12","last_ts":"2026-10-12T09:00:00Z","cost_usd":1.5}' > "$B/hw.jsonl"
+bk "$B/hw.jsonl" book:hw "$(U m-a r-h1 2026-10-12T10:00:00Z '{"input_tokens":1000000}')"
+if [ "$(cat "$B/rc")" = 0 ] && [ "$(nlines "$B/hw.jsonl")" = 1 ] \
+   && [ "$(jf "$(row "$B/hw.jsonl" book:hw 2026-10-12)" 'd["cost_usd"], d["requests"]')" = "(2.5, 1)" ]; then
+  ok "46q: booking onto a hand-written book: row (session_id, day, last_ts, cost_usd only) exits 0, keeps one ledger line and adds the cost (2.5)"
+else bad "46q: rc=$(cat "$B/rc") lines=$(nlines "$B/hw.jsonl") e=$(row "$B/hw.jsonl" book:hw 2026-10-12)"; fi
+
+# 46r. The hook does not count a transcript request whose requestId a booking already holds.
+printf '%s\n' \
+  '{"type":"assistant","timestamp":"2026-10-12T10:00:00Z","requestId":"req-bk1","message":{"model":"m-a","id":"msg-bk1","usage":{"input_tokens":1000000,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}' \
+  '{"type":"assistant","timestamp":"2026-10-12T11:00:00Z","requestId":"req-dup2","message":{"model":"m-a","id":"msg-dup2","usage":{"input_tokens":1000000,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}' > "$P/hkdup.jsonl"
+bk "$B/hd.jsonl" book:hb "$(U m-a req-bk1 2026-10-12T10:00:00Z '{"input_tokens":1000000}')" > /dev/null
+hk hkdup "$B/hd.jsonl" > /dev/null 2> "$B/hd.err"
+if [ "$(jf "$(row "$B/hd.jsonl" hkdup 2026-10-12)" 'd["requests"], d["cost_usd"]')" = "(1, 1.0)" ]; then
+  ok "46r: the hook counts only the transcript request its booking does not already hold (requests 1, cost 1.0)"
+else bad "46r: e=$(row "$B/hd.jsonl" hkdup 2026-10-12) err=$(cat "$B/hd.err")"; fi
+
+# 46s. A booked ts with an offset lands on its UTC day: 23:30 at -02:00 is 01:30 the next day.
+bk "$B/tz.jsonl" book:tz "$(U m-a r-t1 2026-10-12T23:30:00-02:00 '{"input_tokens":1}')" > /dev/null
+if [ "$(jf "$(row "$B/tz.jsonl" book:tz 2026-10-13)" 'd["requests"]')" = 1 ] && [ -z "$(row "$B/tz.jsonl" book:tz 2026-10-12)" ]; then
+  ok "46s: a booked ts of 2026-10-12T23:30:00-02:00 lands on 2026-10-13"
+else bad "46s: $(cat "$B/tz.jsonl")"; fi
+
+# 46t. calibrate --at over a booked entry holding a null-cost request exits 0 and counts only the priced one.
+bk "$B/cn.jsonl" book:clf "$(U m-zzz r-n1 2026-10-12T10:00:00Z '{"input_tokens":1000000}')" > /dev/null
+bk "$B/cn.jsonl" book:clf "$(U m-a r-n2 2026-10-12T11:00:00Z '{"input_tokens":1000000}')" > /dev/null
+cal=$(ac SYG_CREDIT_LEDGER="$B/cn.jsonl" SYG_CREDIT_NOW=2026-10-12T16:00:00Z -- calibrate 50 --at 2026-10-12T12:00:00Z 2> "$B/cn.err"); rc=$?
+if [ "$rc" = 0 ] && [[ "$cal" == 'anchored $50.00 at 2026-10-12T12:00:00Z (same-day spend before it $1.00)'* ]]; then
+  ok "46t: calibrate --at over a booked entry with a null-cost request exits 0 and counts only the priced request (\$1.00 before 12:00)"
+else bad "46t: rc=$rc cal=$cal err=$(cat "$B/cn.err")"; fi
 }
 phase_105
 phase_106() {
@@ -3161,6 +3217,13 @@ if jq -e '.remaining_by_kind=={"promo":7,"paid":5}' <<< "$e1" > /dev/null && no_
   ok '47p: a booked "unspecified" request is paid from any grant (promo 7, paid 5)'
 else bad "47p: $e1"; fi
 
+# 47p2. A hand-written padded kind (" paid ") is the paid kind: it draws the paid grant (promo 10, paid 3).
+printf '{"session_id":"book:p2","day":"2026-10-12","first_ts":"2026-10-12T10:00:00Z","last_ts":"2026-10-12T10:00:00Z","cost_usd":2,"source":"book","book_requests":[["2026-10-12T10:00:00Z",2," paid "]]}\n' > "$B/p2.jsonl"
+e2=$(kbal "$B/p2.jsonl" "$B/g.json" --json)
+if jq -e '.remaining_by_kind=={"promo":10,"paid":3}' <<< "$e2" > /dev/null && no_unc "$e2"; then
+  ok '47p2: a hand-written padded kind " paid " draws the paid grant (promo 10, paid 3)'
+else bad "47p2: $e2"; fi
+
 # 47q. A {} item in book_requests beside a good one: calibrate skips it (before it $2.00).
 printf '{"session_id":"book:q","day":"2026-10-12","first_ts":"2026-10-12T10:00:00Z","last_ts":"2026-10-12T10:00:00Z","cost_usd":2,"source":"book","book_requests":[["2026-10-12T10:00:00Z",2,"paid"],{}]}\n' > "$B/q.jsonl"
 out=$(ac SYG_CREDIT_LEDGER="$B/q.jsonl" SYG_CREDIT_GRANTS="$B/g.json" SYG_CREDIT_NOW=$NOW -- calibrate 12 --at 2026-10-12T12:00:00Z 2>&1); rc1=$?
@@ -3312,6 +3375,24 @@ echo ok > "$T/cr/mode"
 if [[ "$(sed -n 2p <<< "$s")" == *'(estimate; provider cached 10-09 23:50)' ]]; then
   ok "48l: a single stale stamp from another local date shows the date"
 else bad "48l: '$s'"; fi
+
+# 48m. A stale sum fetched at 0001-01-01T00:00:00Z (parse_ts reads it, so it is served): west of
+#      UTC its stamp cannot be shown, and balance still exits 0 with no traceback and no
+#      "provider cached" on line 2. The same cache in an east zone shows a stamp (positive control).
+local f48 rw48 w48 e48 rc48
+echo ok > "$T/cr/mode"
+lv k48m balance SYG_CREDIT_NOW=2026-10-09T15:00:00Z > /dev/null
+f48="$T/cache-k48m/claude-statusline/api-credit-live.json"
+jq -c 'walk(if type == "object" and has("fetched_at") then .fetched_at = "0001-01-01T00:00:00Z" else . end)' "$f48" > "$f48.new" && mv "$f48.new" "$f48" && rw48=1 || rw48=0
+echo 401 > "$T/cr/mode"
+w48=$(lv k48m balance TZ=XYZ5 SYG_CREDIT_NOW=2026-10-09T15:10:00Z 2>&1); rc48=$?
+e48=$(lv k48m balance TZ=XYZ-3 SYG_CREDIT_NOW=2026-10-09T15:10:00Z 2>&1)
+echo ok > "$T/cr/mode"
+if [ "$rw48" = 1 ] && [ "$rc48" = 0 ] && ! grep -q Traceback <<< "$w48" \
+  && [[ "$(sed -n 2p <<< "$w48")" != *'provider cached'* ]] \
+  && [[ "$(sed -n 2p <<< "$e48")" == *'; provider cached '* ]]; then
+  ok "48m: a stale sum fetched at 0001-01-01 is shown without a stamp west of UTC (exit 0, no traceback); east shows one"
+else bad "48m: rewrite $rw48 rc $rc48 west='$w48' east='$e48'"; fi
 unset -f kb no_unc ck pvk lbal
 }
 phase_107
