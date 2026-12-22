@@ -208,6 +208,13 @@ assert_pass "resolving TASK-100 passes"
 # ---- Case 2: unresolved TASK ref → block ------------------------------------
 run_hook "$REPO" 'gh pr create --base develop --title "feat: x" --body "Filed as TASK-99999 for the follow-up."'
 assert_blocks "unresolved TASK-99999 blocks" "task-99999"
+if [[ "$OUT" == *"Preflight: pr-body-check"* ]] && [[ "$OUT" != *"pr-body-ref-gate.sh"* ]]; then
+  echo "ok: reference banner names the preflight by name and prints no hook path"
+else
+  echo "FAIL: reference banner does not name 'Preflight: pr-body-check' without the hook path"
+  printf '     got: %s\n' "$OUT"
+  fail=1
+fi
 
 # ---- Case 3: non-PR command → pass -------------------------------------------
 run_hook "$REPO" 'git status --porcelain'
@@ -697,6 +704,25 @@ if [[ "$OUT" == *"A retry proceeds"* ]]; then
 else
   echo "FAIL: uncited count line blocks (rule 2) message does not contain 'A retry proceeds'"
   fail=1
+fi
+if [[ "$OUT" == *"A cite without"* ]]; then
+  echo "ok: claim banner names the backticked-cite rule ('A cite without')"
+else
+  echo "FAIL: claim banner does not name the backticked-cite rule ('A cite without')"
+  fail=1
+fi
+if [[ "$OUT" == *"Preflight: pr-body-check"* ]]; then
+  echo "ok: claim banner names the preflight by name (Preflight: pr-body-check)"
+else
+  echo "FAIL: claim banner does not name the preflight by name (Preflight: pr-body-check)"
+  fail=1
+fi
+if [[ "$OUT" == *"pr-body-ref-gate.sh"* ]]; then
+  echo "FAIL: claim banner prints the hook's own path (pr-body-ref-gate.sh)"
+  printf '     got: %s\n' "$OUT"
+  fail=1
+else
+  echo "ok: claim banner does not print the hook's own path"
 fi
 run_hook_fixed_ack "$ACK_A" "$REPO" "gh pr create --base develop --body-file $BODY_FILE_A"
 assert_pass "identical retry with the same ack file passes"

@@ -191,12 +191,23 @@ run 2 "case 2: resolving spec file without ## Premise ledger blocks" \
   "$(agent_payload "Execute the spec at .claude/dispatch/no-ledger.md")" \
   "$FIXTURE" "-" "$HEADLINE_MISSING"
 assert_err_contains "case 2: block names resolved spec path" "$FIXTURE/.claude/dispatch/no-ledger.md"
+assert_err_contains "case 2: block prints the copyable row shape" "- <what the spec assumes>"
+assert_err_lacks "case 2: file variant omits the inline-only sentence" "The prompt names no spec file this gate can read"
+# The printed shape, fed back unfilled as an inline worktree spec, must block as
+# uncited: row 1 keeps its <...> placeholders (backticked <...> spans are dropped
+# before the cite test) and the shape's row 2 would pass on its path token.
+SHAPE_SPEC=$(sed -n '/^## Premise ledger$/,/^- <what the code does today>/p' <<<"$ERR")
+run 2 "case 2b: printed shape fed back unfilled as an inline spec blocks as uncited" \
+  "$(agent_payload "$SHAPE_SPEC" "worktree")" \
+  "$FIXTURE" "-" "$HEADLINE_UNCITED" "1"
+assert_err_contains "case 2b: first offending row is the unfilled shape row 1" "- <what the spec assumes>"
 
 # --- Case 3: resolving spec file, section present, zero rows → 2 --------------
 run 2 "case 3: resolving spec file with empty ## Premise ledger section blocks" \
   "$(agent_payload "Execute the spec at .claude/dispatch/empty-ledger.md")" \
   "$FIXTURE" "-" "$HEADLINE_EMPTY"
 assert_err_contains "case 3: block names resolved spec path" "$FIXTURE/.claude/dispatch/empty-ledger.md"
+assert_err_contains "case 3: empty-ledger block prints the copyable row shape" "- <what the spec assumes>"
 
 # --- Case 3b (F4.6): inline worktree prompt whose ledger section is empty → 2 -
 run 2 "case 3b: inline worktree prompt with empty ## Premise ledger section blocks" \
@@ -210,6 +221,7 @@ run 2 "case 4: premise row without backtick or slash-path citation blocks" \
   "$(agent_payload "Execute the spec at .claude/dispatch/uncited-row.md")" \
   "$FIXTURE" "-" "$HEADLINE_UNCITED"
 assert_err_contains "case 4: block quotes the first offending row" "$OFFENDING_ROW"
+assert_err_contains "case 4: uncited block prints the copyable row shape" "- <what the spec assumes>"
 
 # --- Case 4b: inline prompt with uncited row in ledger → 2 --------------------
 run 2 "case 4b: inline worktree prompt with uncited premise row blocks" \
@@ -269,6 +281,15 @@ run 2 "case 6: inline prompt without ledger and isolation=worktree blocks when S
   "$FIXTURE" "-" "$HEADLINE_MISSING_INLINE" "1"
 assert_err_contains "case 6: block names (inline prompt, isolation: worktree)" \
   "(inline prompt, isolation: worktree)"
+assert_err_contains "case 6: inline block tells the session the prompt must hold the section" \
+  "The prompt names no spec file this gate can read, so the prompt itself must hold the section. Or save the spec under .claude/dispatch/ and name its path in the prompt."
+assert_err_contains "case 6: inline block prints the copyable row shape" "- <what the spec assumes>"
+run 2 "case 6d: inline block with SYG_DISPATCH_SPEC_RE set names that variable instead of .claude/dispatch/" \
+  "$(agent_payload "$INLINE_BAD" "worktree")" \
+  "$FIXTURE" '[A-Za-z0-9._/-]*specs/[A-Za-z0-9._-]+\.md' "$HEADLINE_MISSING_INLINE" "1"
+assert_err_contains "case 6d: names SYG_DISPATCH_SPEC_RE in the save sentence" \
+  "Or save the spec to a file whose path matches SYG_DISPATCH_SPEC_RE and name it in the prompt."
+assert_err_lacks "case 6d: drops the .claude/dispatch/ save sentence" "Or save the spec under .claude/dispatch/"
 
 # --- Case 6b (F2): inline + isolation=worktree + no ledger + env UNSET → 0 ----
 run 0 "case 6b: inline prompt without ledger and isolation=worktree passes when SYG_DISPATCH_SPEC_INLINE is unset" \

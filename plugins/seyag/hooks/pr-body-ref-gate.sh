@@ -1063,7 +1063,7 @@ done <<<"$IDS"
     printf 'Per %s\n' "$rule_ref"
   fi
   if [ "$CHECK_MODE" -eq 0 ]; then
-    printf 'Preflight: bash %s --check <body-file> before composing the command.\n' "${BASH_SOURCE[0]}"
+    echo 'Preflight: pr-body-check <body-file> before composing the command.'
   fi
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 } >&2
@@ -1260,8 +1260,9 @@ run_claim_scan() {
       printf '+%s more\n' "$((flagged_count - 20))"
     fi
     echo
-    echo "Verify each line with a command or a file:line cite on the same"
-    echo "line, or hedge it in place (\"unverified\", \"not verified\")."
+    echo "Each line needs, on the same line, a cite in backticks that holds a \`/\` or a"
+    echo "\`:\` (\`src/file.ts:42\`) or starts with a command (\`git log -3\`). A cite without"
+    echo "backticks does not count. Or hedge it in place (\"unverified\", \"not verified\")."
     if [ "$CHECK_MODE" -eq 0 ]; then
       echo "A retry proceeds once this body's text is unchanged, within the"
       echo "same UTC day."
@@ -1274,7 +1275,7 @@ run_claim_scan() {
       printf 'Per %s\n' "$rule_ref"
     fi
     if [ "$CHECK_MODE" -eq 0 ]; then
-      printf 'Preflight: bash %s --check <body-file> before composing the command.\n' "${BASH_SOURCE[0]}"
+      echo 'Preflight: pr-body-check <body-file> before composing the command.'
     fi
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     if [ -n "$ack_state_fault" ]; then

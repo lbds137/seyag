@@ -68,6 +68,20 @@ SPEC_RE="${SYG_DISPATCH_SPEC_RE:-$DEFAULT_SPEC_RE}"
 
 RULE='━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
 
+# The copyable row shape, printed by every block that describes the row form
+# (a session learns the format from this text, not from the skill).
+print_row_shape() {
+  cat >&2 <<'EOF'
+Copy this shape (`- ` rows only, no table and no numbers; every row has a
+cite: a `backticked command or token`, or a path/to/file.ext:LINE):
+
+## Premise ledger
+- <what the spec assumes> — `<command you ran>` printed <result>
+- <what the code does today> — path/to/file.ext:LINE
+
+EOF
+}
+
 block_missing_section() {
   local suffix="$1" target="$2" near_miss="${3:-}"
   near_miss="${near_miss%$'\r'}"
@@ -78,12 +92,21 @@ block_missing_section() {
     printf '  Found heading:    %s\n' "$near_miss" >&2
   fi
   printf '  Expected heading: ## Premise ledger\n\n' >&2
+  if [ "$suffix" = " (inline prompt)" ]; then
+    if [ -n "${SYG_DISPATCH_SPEC_RE:-}" ]; then
+      printf '%s\n\n' "The prompt names no spec file this gate can read, so the prompt itself must hold the section. Or save the spec to a file whose path matches SYG_DISPATCH_SPEC_RE and name it in the prompt." >&2
+    else
+      printf '%s\n\n' "The prompt names no spec file this gate can read, so the prompt itself must hold the section. Or save the spec under .claude/dispatch/ and name its path in the prompt." >&2
+    fi
+  fi
   cat >&2 <<'EOF'
 Every dispatched implementation spec must carry a `## Premise ledger`
-section: one `- ` bullet row per runtime premise the spec asserts, naming
-the read or probe that established it (a backticked command/token or a
-slash-bearing `path/to/file.ext[:line]` reference). An inline prompt
-(`isolation: "worktree"`) is a spec too, when `SYG_DISPATCH_SPEC_INLINE=1`.
+section. An inline prompt (`isolation: "worktree"`) is a spec too, when
+`SYG_DISPATCH_SPEC_INLINE=1`.
+
+EOF
+  print_row_shape
+  cat >&2 <<'EOF'
 See the seyag `delegation` skill (`## Premise ledger`).
 
 EOF
@@ -99,14 +122,15 @@ DISPATCH SPEC — premise ledger section has no \`- \` bullet rows
 $RULE
   $target
 
-An empty \`## Premise ledger\` section is not a ledger. Include at least one
-\`- \` bullet row naming a runtime premise the spec asserts and citing the
-read or probe that established it (a backtick span or a slash-bearing
-\`path/to/file.ext[:line]\` token).
-See the seyag \`delegation\` skill (\`## Premise ledger\`).
+An empty \`## Premise ledger\` section is not a ledger.
 
-$RULE
 EOF
+  print_row_shape
+  cat >&2 <<'EOF'
+See the seyag `delegation` skill (`## Premise ledger`).
+
+EOF
+  printf '%s\n' "$RULE" >&2
   exit 2
 }
 
@@ -116,8 +140,11 @@ block_uncited_row() {
     "$RULE" "$RULE" "$target" "$row" >&2
   cat >&2 <<'EOF'
 Every `- ` bullet row in `## Premise ledger` must cite the read or probe
-that established the premise: include a `` `backtick` `` span or a
-slash-bearing `path/to/file.ext[:line]` token.
+that established the premise.
+
+EOF
+  print_row_shape
+  cat >&2 <<'EOF'
 See the seyag `delegation` skill (`## Premise ledger`).
 
 EOF
