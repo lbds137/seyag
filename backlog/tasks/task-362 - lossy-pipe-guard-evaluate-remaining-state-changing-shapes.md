@@ -1,13 +1,13 @@
 ---
 id: TASK-362
 title: 'lossy-pipe-guard: evaluate built-in defaults for remaining state-changing shapes beyond SYG_LOSSY_PIPE_STATE_CMDS'
-status: Deferred
+status: To Do
 assignee: []
 created_date: '2026-12-07T00:18:00Z'
 labels:
   - hooks
-  - deferred
 dependencies: []
+priority: low
 ordinal: 362000
 ---
 
@@ -19,4 +19,6 @@ Deferred; trigger: opt-in adoption of `SYG_LOSSY_PIPE_STATE_CMDS` shows a real g
 Partially landed via TASK-174 (`c731a46f`, filtered long-job runs) and TASK-328 (`19b6a58b`, opt-in `SYG_LOSSY_PIPE_STATE_CMDS`, currently unset fleet-wide). 2026-12-06 7-day all-slug replay of `plugins/seyag/hooks/lossy-pipe-guard.sh` (72,482 Bash commands across 1,281 files) produced 1,060 blocks (1.46%): 188 `tests/run`/`run-probes`/`probe.sh` (17.7%), 12 `git branch -d/-D` (1.1%), 11 `tsc` (1.0%), 10 `gh run view` (0.9%), 8 `git worktree add` (0.8%); 173 read-only `git` pipes (16.3%), 166 read-only `gh` pipes (15.7%), 364 other `git` pipes (34.3%), 46 other `gh` pipes (4.3%), 311 non-`git`/`gh` pipes (29.3%).
 
 Disposition: test-runner and `tsc` pipes are already covered by existing rules, and opt-in `SYG_LOSSY_PIPE_STATE_CMDS` covers project-specific mutating CLIs. Ruled out as a built-in default widening for the remaining low-volume shapes (`git worktree add` 8, `git branch -d/-D` 12, `gh run view` 10) unless opt-in adoption surfaces missed failures.
+
+Reopened 2026-12-22: the next-touch trigger fired (TASK-436, TASK-439 and TASK-490 all changed the guard). Build after TASK-490: with its helper a guarded shape can be rewritten instead of refused, so adding the remaining shapes costs far less than the replay above assumed. Re-measure the shapes first.
 <!-- SECTION:DESCRIPTION:END -->
