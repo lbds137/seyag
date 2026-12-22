@@ -33,5 +33,5 @@ Measured before the fix, on a later three-day window: 103 human list prompts, 97
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-`queued_list_enqueue` in `plugins/seyag/lib/session_common.py` turns a human `queued_command` attachment with a list prompt into the enqueue form that `session-log` already reads; `session-extract` applies the same conditions in its mid-turn pass. An image-only message has no text and is not shown. Rows in both probes cover a list message shown once, a string message with both rows shown once, and peer and task-notification attachments left out. `bin/relay-ruling` and the receipt hook read these rows too and are unchanged; the hook is TASK-530.
+`queued_list_enqueue` in `plugins/seyag/lib/session_common.py` turns a human `queued_command` attachment with a list prompt into the enqueue form that `session-log` already reads; `session-extract` applies the same conditions in its mid-turn pass. An image-only message has no text and is not shown. Rows in both probes cover a list message shown once, a string message with both rows shown once, and peer and task-notification attachments left out. `bin/relay-ruling` and the receipt hook read these rows too and are unchanged; the hook is TASK-532.
 <!-- SECTION:FINAL_SUMMARY:END -->

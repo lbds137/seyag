@@ -1,5 +1,5 @@
 ---
-id: TASK-530
+id: TASK-532
 title: >-
   queued-message-receipt: a mid-turn message with list content never gets a
   receipt
@@ -11,7 +11,7 @@ labels:
 dependencies: []
 priority: medium
 type: bug
-ordinal: 530000
+ordinal: 532000
 ---
 
 ## Description
