@@ -623,8 +623,8 @@ cmp -s "$roles/lam.md" "$home/lam.before" && ok "refused status_at leaves the fi
 # hooks/lib/config-env.sh: --size counts the "Due now" line of a due bullet.
 ln -s "$CR" "$home/claude-role-link"
 printf -- '---\nrole: "Link role"\n---\n\n## Next\n- overdue step (due 2020-01-01)\n' > "$roles/link.md"
-via_link=$("$home/claude-role-link" --size --file "$roles/link.md" 2>&1)
-direct=$("$CR" --size --file "$roles/link.md" 2>&1)
+via_link=$("$home/claude-role-link" --size --file "$roles/link.md" 2>/dev/null)
+direct=$("$CR" --size --file "$roles/link.md" 2>/dev/null)
 grep -q '^link.md: [0-9]*/10000 chars at session start' <<< "$via_link" && [ "$via_link" = "$direct" ] \
     && ok "a symlinked claude-role finds lib/next_due.py" || bad "symlinked --size: '$via_link' vs '$direct'"
 rm "$roles/link.md"
@@ -972,7 +972,7 @@ before=$(cat "$roles/cap.md")
 err=$("$CR" --note "$(printf '%0200d' 0)" --file "$roles/cap.md" 2>&1); rc=$?
 [ $rc = 1 ] && ok "growth past 10000 exits 1" || bad "growth past 10000 rc=$rc ($err)"
 [ "$(cat "$roles/cap.md")" = "$before" ] && ok "refused write leaves file byte-identical" || bad "refused write modified cap.md"
-[[ "$err" =~ ^claude-role:\ refused,\ nothing\ written:\ cap\.md\ would\ render\ [0-9]+/10000\ chars\ at\ session\ start\ \(over\ by\ [0-9]+\)\.\ Largest\ sections:\ Handoff\ [0-9]+,\ Next\ [0-9]+,\ Charter\ [0-9]+\.\ Trim\ one\ \(rewrite\ Handoff,\ don\'t\ append\),\ then\ rerun\.$ ]] \
+[[ "$err" =~ ^claude-role:\ refused,\ nothing\ written:\ cap\.md\ would\ render\ [0-9]+/10000\ chars\ at\ session\ start\ \(over\ by\ [0-9]+\)\.\ Fixed\ text\ before\ the\ file:\ [0-9]+\.\ Largest\ sections:\ Handoff\ [0-9]+,\ Next\ [0-9]+,\ Charter\ [0-9]+\.\ Trim\ one\ \(rewrite\ Handoff,\ don\'t\ append\),\ then\ rerun\.$ ]] \
   && ok "refusal names over-by and top 3 fence-aware sections in order" || bad "refusal message: $err"
 
 # Over-cap file: already > 10000 units.
@@ -2160,6 +2160,121 @@ SYG_CLOCK_STAMP_PATHS_FILE="$t45_paths" "$CR" --note "$t45_now y" --file "$roles
 [ "$rc7" = 0 ] && grep -qF "$t45_now y" "$roles/t45-r7.md" \
   && ok "--note leaves an already-on-disk future stamp alone (only added stamps are judged)" \
   || bad "--note with pre-existing future stamp: rc=$rc7"
+
+# 17. Guessed flag shapes, the fixed-text share, and carried leftovers (TASK-483, 351; L027.1, L092.1).
+printf -- '---\nrole: "Space role"\nstatus: "old"\nsyg_role: true\n---\n\n## Charter\nspace form\n' > "$roles/space.md"
+# 17.1 The space form of a key takes the next argument as its value.
+"$CR" --set status "x" --file "$roles/space.md" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -qx 'status: "x"' "$roles/space.md" \
+  && ok "--set status \"x\" (space form) writes the status" || bad "space form: rc=$rc $(grep status: "$roles/space.md")"
+# 17.2 A space-form key with no value (end of arguments, a -- flag, or another key=) names the fix, exit 2.
+want17='claude-role --set: status needs a value: claude-role --set status="…"'
+sp_before=$(cat "$roles/space.md")
+err=$("$CR" --set status --file "$roles/space.md" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$err" = "$want17" ] \
+  && ok "--set status with no value names the fix, exit 2" || bad "status no value: rc=$rc err=$err"
+err=$("$CR" --set status holds="h" --file "$roles/space.md" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$err" = "$want17" ] \
+  && ok "--set status followed by a key= form names the fix, exit 2" || bad "status then key=: rc=$rc err=$err"
+err=$("$CR" --set holds --file "$roles/space.md" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$err" = 'claude-role --set: holds needs a value: claude-role --set holds="…"' ] \
+  && ok "--set holds with no value names the fix, exit 2" || bad "holds no value: rc=$rc err=$err"
+[ "$(cat "$roles/space.md")" = "$sp_before" ] && ok "refused space-form writes leave the file unchanged" || bad "space refusal changed the file"
+# 17.2b An empty string is a value.
+"$CR" --set status "" --file "$roles/space.md" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -qx 'status: ""' "$roles/space.md" \
+  && ok "--set status \"\" (space form) takes the empty string as its value" || bad "empty space value: rc=$rc"
+printf -- '---\nrole: "Space role"\nstatus: "old"\nsyg_role: true\n---\n\n## Charter\nspace form\n' > "$roles/space.md"
+# 17.2c The space form feeds the same checks as the = form: holds with --holds, and status with --stamp.
+err=$("$CR" --set holds "x" --holds "y" --file "$roles/space.md" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q 'set the same field' <<< "$err" \
+  && ok "--set holds \"x\" with --holds \"y\" is refused as the same field" || bad "space holds clash: rc=$rc err=$err"
+err=$("$CR" --stamp status "x" --file "$roles/space.md" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q -- '--stamp derives the status' <<< "$err" \
+  && ok "--stamp with a space-form status is refused as the = form is" || bad "space status with stamp: rc=$rc err=$err"
+# 17.3 --file before the verb: --size, and a write verb, move the pair to the end.
+out=$("$CR" --file "$roles/space.md" --size 2>/dev/null); rc=$?
+[[ "$out" =~ ^space\.md:\ [0-9]+/10000\ chars ]] && [ "$rc" = 0 ] \
+  && ok "--file before --size works" || bad "--file --size: rc=$rc out=$out"
+"$CR" --file "$roles/space.md" --set status="moved" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -qx 'status: "moved"' "$roles/space.md" \
+  && ok "--file before --set works" || bad "--file --set: rc=$rc"
+err=$("$CR" --file "$roles/space.md" --set status="z" --file "$roles/space.md" 2>&1); rc=$?
+[ "$rc" = 2 ] && grep -q 'given more than once' <<< "$err" \
+  && ok "--file before the verb and a later --file: given more than once" || bad "double --file: rc=$rc err=$err"
+err=$("$CR" --file "$roles/space.md" --bogus 2>&1); rc=$?
+[ "$rc" = 2 ] && grep -qF "unknown argument '--file'" <<< "$err" \
+  && ok "--file before an unrecognised third argument keeps the unknown-argument error" || bad "--file --bogus: rc=$rc err=$err"
+# 17.4 A positional role name (or role file) with a write verb names the --file form, exit 2.
+err=$("$CR" --set status="x" alpha 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$err" = "claude-role --set: 'alpha' is a role; name its file with --file: claude-role --set --file '$roles/alpha.md' …" ] \
+  && ok "a positional role name prints the --file command" || bad "positional role name: rc=$rc err=$err"
+err=$("$CR" --stamp alpha 2>&1); rc=$?
+[ "$rc" = 2 ] && grep -qF "claude-role --stamp: 'alpha' is a role; name its file with --file: claude-role --stamp --file" <<< "$err" \
+  && ok "a positional role name with --stamp names --stamp in the hint" || bad "stamp positional: rc=$rc err=$err"
+err=$("$CR" --set status="x" "$roles/alpha.md" 2>&1); rc=$?
+[ "$rc" = 2 ] && grep -qF "claude-role --set: '$roles/alpha.md' is a role; name its file with --file: claude-role --set --file '$roles/alpha.md'" <<< "$err" \
+  && ok "a positional role file path names the --file command" || bad "positional role path: rc=$rc err=$err"
+# 17.5 --size: stdout keeps its line; stderr adds the split, which adds up to N.
+printf -- '---\nrole: "Size17 role"\nstatus: "steady"\nsyg_role: true\n---\n\n## Charter\nsize split\n\n## Next\n- due split (due 2000-01-01)\n' > "$roles/size17.md"
+"$CR" --size --file "$roles/size17.md" >"$home/s5.out" 2>"$home/s5.err"; rc=$?
+sn=$(sed -n 's/^size17\.md: \([0-9]*\)\/10000 .*/\1/p' "$home/s5.out")
+se=$(cat "$home/s5.err")
+sum=x
+if [[ "$se" =~ ^claude-role:\ size17\.md:\ fixed\ text\ before\ the\ file\ ([0-9]+),\ due\ lines\ ([0-9]+),\ the\ file\ ([0-9]+)$ ]]; then
+    sum=$(( ${BASH_REMATCH[1]} + ${BASH_REMATCH[2]} + ${BASH_REMATCH[3]} ))
+fi
+[ "$rc" = 0 ] && [ -n "$sn" ] && [ "$sum" = "$sn" ] \
+  && ok "--size: the split goes to stderr and adds up to N ($sn)" || bad "--size split: rc=$rc n=$sn sum=$sum err=$se"
+# 17.6 The hard-cap refusal and the over-cap warning name the fixed text before the file.
+stamp17=$(date '+%F %H:%M')
+python3 - "$roles/cap17.md" "$roles/over17.md" "$stamp17" <<'PY'
+import sys
+cap, over, stamp = sys.argv[1:4]
+open(cap, "w").write(
+    f'---\nrole: "Cap17 role"\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
+    f'## Charter\n{"c" * 400}\n\n## Handoff\n```sh\n## Ignored\n```\n'
+    f'- curated handoff bullet {"h" * 6000}\n\n## Next\n{"n" * 2100}\n'
+)
+open(over, "w").write(
+    f'---\nrole: "Over17 role"\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
+    f'## Charter\n{"c" * 500}\n\n## Handoff\n{"h" * 6300}\n\n## Next\n{"n" * 2200}\n'
+)
+PY
+err=$("$CR" --note "$(printf '%0200d' 0)" --file "$roles/cap17.md" 2>&1); rc=$?
+[ "$rc" = 1 ] && [[ "$err" =~ refused,\ nothing\ written:\ cap17\.md\ would\ render\ [0-9]+/10000\ chars\ at\ session\ start\ \(over\ by\ [0-9]+\)\.\ Fixed\ text\ before\ the\ file:\ [0-9]+\.\ Largest\ sections: ]] \
+  && ok "the hard-cap refusal names the fixed text before the file" || bad "refusal fixed text: rc=$rc err=$err"
+err=$("$CR" --set route=lane-two --file "$roles/over17.md" 2>&1 >/dev/null); rc=$?
+[ "$rc" = 0 ] && [[ "$err" =~ warning:\ over17\.md\ renders\ [0-9]+/10000\ chars\ at\ session\ start\ \(over\ by\ [0-9]+\)\.\ Fixed\ text\ before\ the\ file:\ [0-9]+\.\ Largest\ sections: ]] \
+  && ok "the over-cap warning names the fixed text before the file" || bad "over-cap fixed text: rc=$rc err=$err"
+# 17.7 next_due reads "* " and "N) " items as due items too.
+printf -- '---\nrole: "Due role"\n---\n\n## Next\n* starred due item (due 2000-01-01)\n1) numbered paren item (due 2000-01-01)\n- plain due item (due 2000-01-01)\n' > "$roles/due17.md"
+dl=$(python3 -I -B "$REPO/plugins/seyag/lib/next_due.py" lines "$roles/due17.md" 2000000000)
+[ "$(grep -c '^Due now' <<< "$dl")" = 3 ] && grep -q 'starred due item' <<< "$dl" && grep -q 'numbered paren item' <<< "$dl" \
+  && ok "next_due reads \"* \" and \"N) \" items as due items" || bad "next_due markers: $dl"
+# 17.8 --stamp skips a divider line in ## Next; a "N) " item still derives the status.
+printf -- '---\nrole: "Stamp17 role"\nstatus: "old"\nsyg_role: true\n---\n\n## Next\n* * *\n- - -\n___\n1) numbered live task\n- later step\n' > "$roles/stamp17.md"
+"$CR" --stamp --file "$roles/stamp17.md" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -qx 'status: "numbered live task"' "$roles/stamp17.md" \
+  && ok "--stamp skips divider lines in ## Next and reads the N) item" || bad "--stamp divider: rc=$rc $(grep status: "$roles/stamp17.md")"
+# 17.9 --stamp on a file already over the cap: a status that shrinks writes it and warns.
+python3 - "$roles/stover.md" "$stamp17" <<'PY'
+import sys
+path, stamp = sys.argv[1:3]
+open(path, "w").write(
+    f'---\nrole: "Stover role"\nstatus: "an old status text that is longer than the live task"\nupdated: {stamp}\nstatus_at: {stamp}\nsyg_role: true\n---\n\n'
+    f'## Charter\n{"c" * 500}\n\n## Handoff\n{"h" * 6300}\n\n## Next\n- live task\n{"n" * 2200}\n'
+)
+PY
+err=$("$CR" --stamp --file "$roles/stover.md" 2>&1 >/dev/null); rc=$?
+[ "$rc" = 0 ] && grep -qx 'status: "live task"' "$roles/stover.md" && grep -q 'warning: stover.md renders' <<< "$err" \
+  && ok "--stamp on an over-cap file writes the status and warns" || bad "--stamp over cap: rc=$rc err=$err"
+# 17.10 --stamp's status survives a --json round trip: quotes, a backslash and a colon come back unchanged.
+printf -- '---\nrole: "Round role"\nstatus: "old"\nsyg_role: true\n---\n\n## Next\n- say "hi" back\\slash: colon\n' > "$roles/round.md"
+"$CR" --stamp --file "$roles/round.md" >/dev/null 2>&1; rc=$?
+got=$("$CR" --json 2>/dev/null | jq -r '.roles[] | select(.file == "round.md") | .status')
+[ "$rc" = 0 ] && [ "$got" = 'say "hi" back\slash: colon' ] \
+  && ok "--stamp status round-trips quotes, a backslash and a colon through --json" || bad "--stamp round trip: rc=$rc got=$got"
 
 echo "claude-role probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

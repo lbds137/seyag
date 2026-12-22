@@ -23,7 +23,8 @@
 #                          # stderr line when it skipped files for the missing marker.
 #   claude-role --path     # the role file for the current folder
 #   claude-role --size [--file F]
-#                          # rendered session-start size (N/10000 UTF-16 units) and headroom
+#                          # rendered session-start size (N/10000 UTF-16 units) and headroom on stdout;
+#                          # the split of N (fixed text before the file, due lines, the file) goes to stderr
 #   claude-role --set status="…" [holds="…"|--holds TEXT] [route=PRESET] [parked="…"] [week-exempt=true|false] [--handoff FILE] [--file F]
 #                          # checkpoint: set fields in the calling session's role file (its start
 #                          # folder via CLAUDE_PID, else the current folder; every write verb, not
@@ -46,7 +47,8 @@
 #                          # bullet ("- " and padding stripped both ends, a trailing "(added
 #                          # YYYY-MM-DD)" tag dropped; (due …) suffixes and bold markers stay;
 #                          # the bullet's first line only — wrapped continuation lines are not
-#                          # joined, and only "- ", "* " and "N. " items count; cut at 120
+#                          # joined, and only "- ", "* ", "N. " and "N) " items count (a divider line
+#                          # such as "* * *" is skipped); cut at 120
 #                          # chars on a whitespace boundary with `…` appended), so keep the
 #                          # live task first there (fenced and filler bullets such as `- none` are
 #                          # skipped to the next real one); --holds TEXT sets holds like
@@ -74,10 +76,13 @@
 #                          # (refusing --handoff FILE or when no notes are left). With
 #                          # $SYG_ROLE_SOFT_TARGET set (1-9999), a growing guarded write past
 #                          # that target archives the oldest stamped Handoff notes the same way,
-#                          # down to the target (one stderr warning when no notes are left and
-#                          # it still renders above the target).
-#                          # A stamped note is a bullet opening with a time stamp: bold **HH:MM:**,
-#                          # **MM-DD HH:MM:**, or **YYYY-MM-DD HH:MM:**, or the same without **.
+#                          # down to the target, never the newest stamped note unless the write
+#                          # adds a --note (one stderr warning when no notes are left and it still
+#                          # renders above the target).
+#                          # A stamped note is a bullet opening with a time stamp: a bare HH:MM: (the
+#                          # colon is needed), or a MM-DD or YYYY-MM-DD date then HH:MM (an optional ~
+#                          # may stand before the time; no digit may follow it), bold or not.
+#                          # A date with no time is not stamped.
 #   claude-role --migrate [--dry-run] [--file F]
 #                          # stamp the bare YAML boolean `syg_role: true` (at the `role:` line's
 #                          # indent) into every confirmed role file under $SYG_ROLE_DIR (or one file
@@ -273,7 +278,8 @@ field() {
 
 # is_role FILE: success when the frontmatter's first `syg_role:` value (indent allowed, like field)
 # is the bare boolean true. Reads the RAW value: field() would unquote "true" into true, and a
-# quoted string is not the marker --migrate and the write verbs stamp.
+# quoted string is not the marker --migrate and the write verbs stamp. The --list awk parses the same
+# marker in its own loop (its syg_role branch); a change to either parse must come to the other.
 is_role() {
     awk '
         { sub(/\r$/, "") } NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { exit }
@@ -396,6 +402,16 @@ due_lines() {
     python3 -I -B "$CR_LIB/next_due.py" lines "$1" "${SYG_ROLE_NOW_EPOCH:-}"
 }
 
+# `--file F` ahead of the verb: move the pair to the end, so `claude-role --file F --size` reads as
+# `--size --file F`. Only for the verbs that take --file; any other third argument is left as it is.
+if [ "${1:-}" = --file ] && [ $# -ge 3 ] && [ -n "${2:-}" ]; then
+    case "$3" in
+        --size|--migrate|--lint|--set|--stamp|--handoff|--need|--need-done|--note|--next|--due|--in-person|--deck)
+            first=$3; pair1=$1; pair2=$2; shift 3
+            set -- "$first" "$@" "$pair1" "$pair2" ;;
+    esac
+fi
+
 case "${1:-}" in
     --board)
         need_role_dir
@@ -488,6 +504,8 @@ case "${1:-}" in
             esac
         done
         [ "${#files[@]}" -gt 0 ] || exit 0   # awk with no file arguments would read stdin and hang
+        # The syg_role marker here is read the same way as is_role's (above, the first `syg_role:` value);
+        # a change to one parse must come to the other.
         awk "$FIELD_AWK_LIB"'
             function strip_flat(v) { sub(/\n+$/, "", v); gsub(/[\t\n]/, " ", v); return v }
             function emit(    name, r, p, y, t) {
@@ -555,14 +573,22 @@ case "${1:-}" in
             esac
         done
         [ -f "$file" ] || { echo "claude-role --size: no role file at $file" >&2; exit 1; }
-        head=$(head_text "$file"; due_lines "$file"; printf x); head=${head%x}
-        CR_HEAD="$head" python3 -I -B - "$file" "$SESSION_START_CAP" <<'PYEOF'
+        pre=$(head_text "$file"; printf x); pre=${pre%x}
+        due=$(due_lines "$file"; printf x); due=${due%x}
+        head=$pre$due
+        CR_HEAD="$head" CR_PRE="$pre" CR_DUE="$due" python3 -I -B - "$file" "$SESSION_START_CAP" <<'PYEOF'
 import os, sys
 path, cap = sys.argv[1], int(sys.argv[2])
 raw = open(path, "rb").read().decode("utf-8", "surrogateescape")   # bad bytes are measured, not fatal
 # Measure as the hook does: bytes decoded with errors="replace" (a non-UTF-8 head byte counts one unit).
-n = len((os.environ["CR_HEAD"] + raw).encode("utf-8", "surrogateescape").decode("utf-8", "replace").encode("utf-16-le")) // 2
+def u16(s):
+    return len(s.encode("utf-8", "surrogateescape").decode("utf-8", "replace").encode("utf-16-le")) // 2
+n = u16(os.environ["CR_HEAD"] + raw)
+# The split on stderr: fixed text (context line and preamble), the Due now lines, then the file (the rest of N).
+fixed = u16(os.environ["CR_PRE"])
+due = u16(os.environ["CR_DUE"])
 print(f"{os.path.basename(path)}: {n}/{cap} chars at session start (headroom {cap - n})")
+sys.stderr.write(f"claude-role: {os.path.basename(path)}: fixed text before the file {fixed}, due lines {due}, the file {n - fixed - due}\n")
 PYEOF
         exit $? ;;
     --migrate)
@@ -1073,10 +1099,31 @@ PYEOF
                     [ "$has_next" -eq 0 ] || { echo "claude-role: --next given more than once" >&2; exit 2; }
                     [ $# -ge 2 ] || { echo "claude-role: --next needs TEXT" >&2; exit 2; }
                     has_next=1; next_text=$2; shift 2 ;;
+                status|holds|route|parked|week-exempt)
+                    # The space form: the next argument is the value, so it must be one and not a flag or another key.
+                    if [ $# -lt 2 ] || case "$2" in --*|status=*|holds=*|route=*|parked=*|week-exempt=*) true ;; *) false ;; esac; then
+                        echo "claude-role --set: $1 needs a value: claude-role --set $1=\"…\"" >&2
+                        exit 2
+                    fi
+                    case "$1" in holds) has_holds_eq=1 ;; esac
+                    pairs+=("$1=$2"); shift 2 ;;
                 status=* | holds=* | route=* | parked=* | week-exempt=*)
                     case "$1" in holds=*) has_holds_eq=1 ;; esac
                     pairs+=("$1"); shift ;;
                 *)
+                    # A role name or role file given where its --file goes: name the file, do not read the name as junk.
+                    if [ "$has_file" -eq 0 ]; then
+                        role_path=""
+                        if [ -f "$1" ] && is_role "$1"; then role_path=$1
+                        elif [ "${1#*/}" = "$1" ] && [ -f "$ROLES/$1.md" ]; then role_path=$ROLES/$1.md
+                        fi
+                        if [ -n "$role_path" ]; then
+                            verb=--set; [ "$has_stamp" -eq 1 ] && verb=--stamp
+                            q=${role_path//\'/\'\\\'\'}   # pasteable when the path holds a '
+                            echo "claude-role $verb: '$1' is a role; name its file with --file: claude-role $verb --file '$q' …" >&2
+                            exit 2
+                        fi
+                    fi
                     if [ "$has_handoff" -eq 0 ] && [ -f "$1" ]; then
                         verb=--set; [ "$has_stamp" -eq 1 ] && verb=--stamp
                         q=${1//\'/\'\\\'\'}   # the suggested command stays pasteable when the path holds a '
@@ -1172,7 +1219,7 @@ PYEOF
         python3 -I -B - "$file" "$(date '+%F %H:%M')" "$SESSION_START_CAP" "${pairs[@]}" || exit $?
 import datetime, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.environ["CR_LIB"])
-from next_due import due_lines
+from next_due import due_lines, ITEM_MARKER
 
 def die2(msg):
     sys.stderr.write(msg + "\n")
@@ -1374,8 +1421,11 @@ def is_filler(line):
 # DELIBERATELY: the future-time guard above only covers hand-set statuses, and a Next item's
 # due time is legitimate content, not a mistaken timestamp.
 ADDED_TAG_RE = re.compile(r"\s*\(added \d{4}-\d{2}-\d{2}\)\s*$")
-# The item markers --stamp reads: "- ", "* " and "N. " / "N) " at column 0 (blanks needed after).
-NEXT_ITEM_RE = re.compile(r"(?:[-*]|\d+[.)])\s+")
+# The item markers --stamp reads: "- ", "* ", "N. " and "N) " at column 0 (blanks needed after), from
+# next_due.py's ITEM_MARKER, the one definition the due-time parser shares.
+NEXT_ITEM_RE = re.compile(ITEM_MARKER)
+# A divider line (three or more of one `*`, `-` or `_`, blanks allowed between) is not a status.
+DIVIDER_RE = re.compile(r"(\*|-|_)(?:[ \t]*\1){2,}")
 stamp_text = ""
 if has_stamp:
     heads0, unfenced0, _, _ = body_scan()
@@ -1386,7 +1436,7 @@ if has_stamp:
         stop = next((i for i in heads0 if i > start), len(lines))
         for i in range(start + 1, stop):
             m = NEXT_ITEM_RE.match(lines[i])
-            if i not in unfenced0 or m is None:
+            if i not in unfenced0 or m is None or DIVIDER_RE.fullmatch(lines[i].strip()):
                 continue
             candidate = lines[i][m.end():].strip()
             if not candidate or is_filler("- " + candidate):
@@ -1695,8 +1745,8 @@ old_size = rendered_u16(raw)
 new_size = rendered_u16(text)
 guarded = bool({"status", "holds"} & values.keys() or handoff_path or has_need or has_note or has_next)
 NOTE_RE = re.compile(
-    r"^- (?:\*\*)?(?:(?:(\d{4})-)?(\d{2})-(\d{2}) )?(\d{2}):(\d{2}):(?:\*\*)?"
-)   # bold/plain, YYYY-MM-DD/MM-DD or bare time; document order is age order (the tool appends) — never sort by the stamp
+    r"^- (?:\*\*)?(?:(?:(\d{4})-)?(\d{2})-(\d{2}) ~?)?(\d{2}):(\d{2})(?(2)(?!\d)|:)"
+)   # bold/plain; a leading YYYY-MM-DD/MM-DD date, then the time however the text goes on (no digit after it), or a bare HH:MM: that needs its colon; document order is age order (the tool appends) — never sort by the stamp
 
 def parse_note_dt(m, now_dt):
     if m.group(2) is None:
@@ -1819,8 +1869,22 @@ if max_age_days > 0 and not handoff_path and (guarded or has_need_done):
 # non-growing post-soft size) instead of refusing as it does with the knob disabled.
 hard_growth = guarded and new_size > old_size + stamp_growth
 
-def trim_oldest(cur_lines, target, require_fit=False):
+def newest_note_index(cur_lines, notes):
+    # The latest parsed date and time; on a tie the later one in the document; the last note when none parses.
+    now_dt = datetime.datetime.fromtimestamp(now_ep)
+    best, best_dt = len(notes) - 1, None
+    for k, (s_i, _) in enumerate(notes):
+        m = NOTE_RE.match(cur_lines[s_i])
+        dt = parse_note_dt(m, now_dt) if m else None
+        if dt is not None and (best_dt is None or dt >= best_dt):
+            best, best_dt = k, dt
+    return best
+
+def trim_oldest(cur_lines, target, require_fit=False, keep_newest=False):
     notes = handoff_notes(cur_lines)
+    if keep_newest and notes:
+        newest = newest_note_index(cur_lines, notes)
+        notes = [sp for k, sp in enumerate(notes) if k != newest]
     if not notes:
         return None
     cand_lines = list(cur_lines)
@@ -1848,7 +1912,8 @@ def trim_oldest(cur_lines, target, require_fit=False):
 soft_over = False
 if soft_target and hard_growth and new_size > soft_target and not handoff_path:
     soft_over = True
-    trimmed = trim_oldest(lines, soft_target, require_fit=False)
+    # A write that adds no note keeps the newest stamped note; a --note write's own note is the newest already.
+    trimmed = trim_oldest(lines, soft_target, require_fit=False, keep_newest=not has_note)
     if trimmed is not None:
         lines, text, new_size, moved_lines, moved_count = trimmed
         arch_blocks.append((
@@ -1872,6 +1937,7 @@ if hard_growth and new_size > cap:
     sys.exit(
         f"claude-role: refused, nothing written: {os.path.basename(path)} would render "
         f"{new_size}/{cap} chars at session start (over by {new_size - cap}). "
+        f"Fixed text before the file: {u16(head)}. "
         f"Largest sections: {top}. Trim one (rewrite Handoff, don't append), then rerun."
     )
 
@@ -1958,7 +2024,7 @@ if new_size > cap:
     top_part = f" Largest sections: {top}." if top else ""
     sys.stderr.write(
         f"claude-role: warning: {os.path.basename(path)} renders {new_size}/{cap} chars at session start "
-        f"(over by {new_size - cap}).{top_part} Trim it before next session start.\n"
+        f"(over by {new_size - cap}). Fixed text before the file: {u16(head)}.{top_part} Trim it before next session start.\n"
     )
 PYEOF
         exit 0 ;;
