@@ -960,7 +960,8 @@ def check_automerge(pr, sha, review_workflow, job_name):
         "it will not merge itself. Likely cause: the run's event payload predates "
         "a draft-to-ready flip (a push and `gh pr ready` seconds apart). "
         f"Re-trigger the workflow with `gh pr close {pr} && gh pr reopen {pr}`; "
-        "do not merge around the gate."
+        "do not merge around the gate. Exception: a PR that edits the review workflow itself can be "
+        "held on purpose; its review check then says so, and re-triggering changes nothing."
     )
     return "automerge-skipped"
 

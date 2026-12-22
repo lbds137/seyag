@@ -185,14 +185,16 @@ fi
 step_run automerge "Wait for the other checks" >"$tmp/wait.sh"
 mkdir "$tmp/waitbin"
 printf '#!/bin/sh\nexit 0\n' >"$tmp/waitbin/sleep"
-# Stub gh for the wait: no other workflow run, no commit status, check runs from $STUB_CHECKS.
+# Stub gh for the wait: no other workflow run, no commit status, no list of required ones,
+# check runs from $STUB_CHECKS.
 cat >"$tmp/waitbin/gh" <<'EOF'
 #!/bin/bash
 case "$*" in
   *"/check-runs?"*) printf '%s\n' "$STUB_CHECKS" ;;
   *"/actions/runs?"*) echo '[{"workflow_runs":[]}]' ;;
   *"/actions/runs/"*) echo 1 ;;
-  *"/status "*) echo none ;;
+  *"/status?"*) echo '{"state":"pending","statuses":[],"total_count":0}' ;;
+  *"/contents/.github/required-statuses?ref=main "*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -202,7 +204,7 @@ wait_with() {
   local checks
   checks=$(jq -cn '[{check_runs: [$ARGS.positional | to_entries[]
     | {id: .key, app: {id: 1}, name: .value, status: "completed", conclusion: "success"}]}]' --args "$@")
-  PATH="$tmp/waitbin:$PATH" STUB_CHECKS="$checks" PR=7 REPO=octo/widget RUN_ID=9 \
+  PATH="$tmp/waitbin:$PATH" STUB_CHECKS="$checks" PR=7 REPO=octo/widget RUN_ID=9 BASE=main \
     SHA=0123456789abcdef0123456789abcdef01234567 bash -e "$tmp/wait.sh" >"$tmp/log" 2>&1
 }
 wait_with review-route claude-review; rc=$?
