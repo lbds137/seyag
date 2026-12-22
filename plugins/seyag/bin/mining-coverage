@@ -15,7 +15,10 @@ Usage: mining-coverage --extracts LIST [--shown PATH]... REPORT...
   UNSEEN <path> <from>-<to> <shown>/<checkable> and exits 1. The 95% allows for page edges and
   stubs that a miner never shows whole; the 25 characters keep short lines, which match some
   transcript line by chance, out of the count. A prefix ending in a tab, an arrow or a colon, such
-  as a line number or `file:12:`, is ignored. The check compares text only, so a line repeated
+  as a line number or `file:12:`, is ignored. A transcript named after a session in LIST (`<session>.jsonl`
+  for `<session>.txt` or `<session>.agent.txt`) exits 2, since extracts copy lines out of those
+  transcripts; text the sweep's own session printed counts as shown if its transcript is passed under
+  another name. The no-tool-result check is over all PATHs together. The check compares text only, so a line repeated
   in another extract counts as shown, and transcripts from other tools are not read.
 """
 import argparse
@@ -55,7 +58,10 @@ def line_key(text):
 
 
 def tool_result_texts(entry):
-    """Yield the text of each tool_result block in one transcript entry; wrong-typed parts are skipped."""
+    """Yield the text of each tool_result block in one transcript entry; wrong-typed parts are skipped.
+
+    Not session_common.result_text: it joins list items with a space, which would merge separate lines.
+    """
     message = entry.get("message") if isinstance(entry, dict) else None
     content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, list):
@@ -83,15 +89,19 @@ def transcript_paths(path):
 
 
 def candidate_keys(line):
-    """The line itself, and the text after each tab, arrow or colon that starts within PREFIX_LIMIT characters."""
-    yield line_key(line)
+    """The line itself, and the text after each tab, arrow or colon that starts within PREFIX_LIMIT characters.
+
+    Each candidate is cut to PREFIX_LIMIT characters before stripping, so a long line is not copied once per
+    separator. Text indented more than PREFIX_LIMIT - KEY_LENGTH characters is not matched in full.
+    """
+    yield line_key(line[:PREFIX_LIMIT])
     for i, ch in enumerate(line[:PREFIX_LIMIT]):
         if ch in "\t→:":
-            yield line_key(line[i + 1:])
+            yield line_key(line[i + 1:i + 1 + PREFIX_LIMIT])
 
 
 def shown_keys(paths, wanted):
-    """The keys in wanted that some transcript tool result line shows."""
+    """Return the keys in wanted that some transcript tool result line shows, and whether any tool result text was read."""
     found, found_text = set(), False
     for path in paths:
         with open(path, encoding="utf-8", errors="replace") as fh:
@@ -105,9 +115,23 @@ def shown_keys(paths, wanted):
                         found_text = True
                     for line in text.split("\n"):
                         found.update(k for k in candidate_keys(line) if k in wanted)
-    if not found_text:
-        raise ValueError(f"{', '.join(paths)}: no tool result text in these transcripts")
-    return found
+    return found, found_text
+
+
+def session_name(extract):
+    """The <session> of an extract named <session>.txt or <session>.agent.txt, else None."""
+    name = os.path.basename(extract)
+    for suffix in (".agent.txt", ".txt"):
+        if name.endswith(suffix):
+            return name[:-len(suffix)]
+    return None
+
+
+def mined_session_transcripts(paths, extracts):
+    """The transcripts, among paths, whose name without .jsonl is the <session> of an extract in extracts."""
+    sessions = {s for s in map(session_name, extracts) if s}
+    return [t for t in paths
+            if t.endswith(".jsonl") and os.path.basename(t)[:-len(".jsonl")] in sessions]
 
 
 def extract_lines(path):
@@ -158,6 +182,11 @@ def main():
                     ranges.append((path, first, last))
         if args.shown:
             paths = [t for p in args.shown for t in transcript_paths(p)]
+            named = mined_session_transcripts(paths, totals)
+            if named:
+                raise ValueError(f"{named[0]} is named after a mined session in LIST ({len(named)} such "
+                                 "transcripts); pass the miners' own transcripts instead (for subagent miners, "
+                                 "the sweep session's subagents/ folder)")
             transcripts = len(paths)
             extracts, checkables = {}, []
             for path, first, last in ranges:
@@ -166,7 +195,9 @@ def main():
                 checkable = [text for text in extracts[path][first - 1:last] if len(text.strip()) > MIN_CHECK_LENGTH]
                 checkables.append((path, first, last, checkable))
             wanted = {line_key(text) for _, _, _, checkable in checkables for text in checkable}
-            found = shown_keys(paths, wanted)
+            found, found_text = shown_keys(paths, wanted)
+            if not found_text:
+                raise ValueError(f"{', '.join(args.shown)}: no tool result text in these transcripts")
             for path, first, last, checkable in checkables:
                 if not checkable:
                     skipped += 1
