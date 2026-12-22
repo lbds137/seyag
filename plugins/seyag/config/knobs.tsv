@@ -347,7 +347,7 @@ SYG_STALLED_ZAI_TZ	user	session	Asia/Shanghai	IANA time zone in which session-st
 SYG_STATE_DIR	internal	session	/tmp/claude-<uid>	Test seam overriding the directory session-start prunes and the prompt hooks (queued-message-receipt, context-size-reminder, context-block-gate) write their per-session state into.	-
 SYG_STATE_MAX_DAYS	internal	session	7	Age in whole days after which session-start deletes stale prompt-hook state files in SYG_STATE_DIR.	-
 SYG_STATUSLINE_CREDIT_STALE_MIN	user	statusline	30	Minutes of data age at which a prepaid-credit figure on the statusline API-key lane gains a gray `as of HH:MM` (weekday, MM-DD past six days); 0 turns it off, a non-numeric or over-9-digit value counts as 30.	-
-SYG_STATUSLINE_CRITICAL_MARK	user	statusline	1	Set to 0 to drop the bold figure and `!` mark the statusline puts on a plan or z.ai window at 80% or more.	-
+SYG_STATUSLINE_CRITICAL_MARK	user	statusline	1	Set to 0 to drop the bold figure and `!` mark the statusline puts on a plan or z.ai window, or the fable cap, at 80% or more.	-
 SYG_STATUSLINE_DEBUG	user	statusline	unset	Set to 1 to append terminal column, fit budget, and wrap diagnostics to the statusline.	-
 SYG_STATUSLINE_EXTRA_USAGE	user	statusline	unset	Set to 0 to hide the plan extra-usage segment on the statusline.	-
 SYG_STATUSLINE_FIT_MARGIN	user	statusline	5	Columns subtracted from COLUMNS (non-negative integer) when fitting wrapped statusline rows.	-

@@ -11,6 +11,9 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 - **statusline:** on the plan lane the week figure and its reset come from the usage cache's `weekly_all` entry while that cache is at most `SYG_STATUSLINE_WEEK_CACHE_MAX_AGE` seconds old (default 300), so a pane idle for hours no longer shows the harness input's old figure; the cache never replaces a figure that is ahead of it in the same week (the weekly percent only rises), and a later reset in the cache (a new week) always wins; `SYG_STATUSLINE_WEEK_SOURCE=stdin` keeps the input's figure (TASK-523, #824; the harness-side staleness is inferred from the code, not observed)
 
 ### Bug Fixes
+- **price-table:** `--merge` and `--apply` keep an installed `modelPricing` row the table lacks, naming it on stderr, instead of replacing the whole object; `--prune` drops such rows. `--audit` prints ids only the managed file prices as `installed only:`, apart from `uncovered:`, and exits 0 when there is nothing else (TASK-444, #826)
+- **session-log:** `ledger --extract-due` looks for an extract under every corpus root `session-log grep` searches, not only the project's own folder; `stats` names a guard run through the event bundle runner by its banner title instead of the event (TASK-481, TASK-484, #827)
+- **session-extract:** `--since` takes the fractional seconds `session-log mark` writes, 1 to 9 digits, padded or cut to milliseconds (TASK-495, #827)
 - **review-workflow:** the Claude review job fetches a PR diff that carries terminal escape bytes (`gh pr diff --allow-escape-sequences`) and writes each ESC byte as `<ESC>` before the reviewer reads it; such a PR used to fail its review at the fetch step (#825)
 
 ### Tests
