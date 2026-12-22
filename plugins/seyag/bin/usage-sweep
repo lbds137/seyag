@@ -32,10 +32,11 @@ usage, with output_tokens growing as the reply streams. Summing lines overcounts
 this script counts each reply (message id + request id) once, at its largest
 output_tokens, across all files.
 
-Weights: input 1x, output 5x, cache write 1.25x. Cache read is per model: 0.025x on
-fable-5-1/5-2 and mythos-5-1/5-2, 0.05x on opus-5-5 and sonnet-5-5, 0.1x on every
-other model (CACHE_READ_WEIGHTS). They track the trend and the delegation
-ratio; the plan meter is the instrument for pace.
+Weights: input 1x, output 5x, cache write 1.25x for the five-minute lifetime, and 2x
+for the one-hour lifetime when the log carries the split (cache_creation). Cache read
+is per model: 0.025x on fable-5-1/5-2 and mythos-5-1/5-2, 0.05x on opus-5-5/5-6 and
+sonnet-5-5/5-6, 0.1x on every other model (CACHE_READ_WEIGHTS). They track the trend
+and the delegation ratio; the plan meter is the instrument for pace.
 
 Meter-point shares are of the swept set: with --slug the per-slug points sum
 to less than the window's total weekly delta; shares and points cover billed
@@ -81,7 +82,7 @@ except Exception:
     pass
 
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-WEIGHTS = {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25}
+WEIGHTS = {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25, "cache_write_1h": 2.0}
 # Cache-read weight per model (TASK-472), matched by model-ID prefix so dated IDs match.
 # Models not listed take WEIGHTS["cache_read"].
 CACHE_READ_WEIGHTS = (
@@ -90,7 +91,9 @@ CACHE_READ_WEIGHTS = (
     ("claude-mythos-5-1", 0.025),
     ("claude-mythos-5-2", 0.025),
     ("claude-opus-5-5", 0.05),
+    ("claude-opus-5-6", 0.05),
     ("claude-sonnet-5-5", 0.05),
+    ("claude-sonnet-5-6", 0.05),
 )
 FITTED_FAMILIES = ("opus", "sonnet", "haiku", "fable", "claude-other")
 
@@ -155,12 +158,28 @@ def cache_read_weight(model):
 
 
 def weigh(u, model):
+    cache_write_total = u.get("cache_creation_input_tokens") or 0
+    cache_write_1h = u.get("cache_creation_1h") or 0
     return (
         (u.get("input_tokens") or 0) * WEIGHTS["input"]
         + (u.get("output_tokens") or 0) * WEIGHTS["output"]
         + (u.get("cache_read_input_tokens") or 0) * cache_read_weight(model)
-        + (u.get("cache_creation_input_tokens") or 0) * WEIGHTS["cache_write"]
+        + cache_write_1h * WEIGHTS["cache_write_1h"]
+        + (cache_write_total - cache_write_1h) * WEIGHTS["cache_write"]
     )
+
+
+def cache_creation_1h(d, cache_write_total):
+    # The one-hour share of the cache writes (cache_creation.ephemeral_1h_input_tokens),
+    # clamped to 0..cache_write_total. A missing, non-dict, boolean or non-numeric split
+    # counts as 0, so the whole total still weighs at the five-minute rate.
+    split = d.get("cache_creation")
+    if not isinstance(split, dict):
+        return 0
+    v = split.get("ephemeral_1h_input_tokens")
+    if v is None or isinstance(v, bool) or not isinstance(v, (int, float)):
+        return 0
+    return min(max(v, 0), cache_write_total)
 
 
 def extract_usage(d):
@@ -175,6 +194,7 @@ def extract_usage(d):
         elif isinstance(v, bool) or not isinstance(v, (int, float)):
             return None
         usage[k] = v
+    usage["cache_creation_1h"] = cache_creation_1h(d, usage["cache_creation_input_tokens"])
     return usage
 
 

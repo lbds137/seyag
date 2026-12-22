@@ -1024,4 +1024,36 @@ crj=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$CR" "$US" --sinc
   && ok "cache-read weight per model: opus-5-5 50, sonnet-5-5 50, fable-5-2 25, opus-5 100, haiku-5-5 100, dated opus-5-5 50" \
   || bad "cache-read per model $(jq -c '[.by_model[].weighted]' <<<"$crj")"
 
+# 6. One-hour cache writes weigh 2x and 5.6 cache reads 0.05x (TASK-473). Every row has its own model id.
+W1="$T/onehour-projects"; mkdir -p "$W1/slugD"
+wl() { # id model cache_read cache_creation [raw cache_creation split JSON]
+  printf '{"type":"assistant","timestamp":"2026-09-24T02:00:00Z","requestId":"r-%s","message":{"id":"%s","model":"%s","content":[{"type":"text"}],"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":%s,"cache_creation_input_tokens":%s%s}}}\n' \
+    "$1" "$1" "$2" "$3" "$4" "${5:+,\"cache_creation\":$5}"
+}
+{ wl w56o claude-opus-5-6 1000 0
+  wl w56s claude-sonnet-5-6 1000 0
+  wl w1h-all claude-sonnet-4-6-all 0 1000 '{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":1000}'
+  wl w1h-mix claude-sonnet-4-6-mix 0 1000 '{"ephemeral_5m_input_tokens":600,"ephemeral_1h_input_tokens":400}'
+  wl w1h-none claude-sonnet-4-6-none 0 1000
+  wl w-bad-cc claude-sonnet-4-6-badcc 0 1000 '"oops"'
+  wl w-bad-str claude-sonnet-4-6-badstr 0 1000 '{"ephemeral_1h_input_tokens":"400"}'
+  wl w-bad-true claude-sonnet-4-6-badtrue 0 1000 '{"ephemeral_1h_input_tokens":true}'
+  wl w-bad-neg claude-sonnet-4-6-badneg 0 1000 '{"ephemeral_1h_input_tokens":-400}'
+  wl w-over claude-sonnet-4-6-over 0 1000 '{"ephemeral_1h_input_tokens":5000}'
+  printf '%s\n' '{"type":"assistant","timestamp":"2026-09-24T02:00:00Z","requestId":"r-w-adv","message":{"id":"w-adv","model":"claude-sonnet-4-6-adv","content":[{"type":"text"}],"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"iterations":[{"type":"advisor_message","model":"claude-opus-5-6-adv","input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":1000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":1000}}]}}}'
+} > "$W1/slugD/s1.jsonl"
+w1j=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$W1" "$US" --since 2026-09-24T01:00Z --json); w1_rc=$?
+[ "$w1_rc" = 0 ] && [ "$(jq -r '[.by_model["claude-opus-5-6"].weighted, .by_model["claude-sonnet-5-6"].weighted] | join(",")' <<<"$w1j")" = "50,50" ] \
+  && ok "cache-read weight: opus-5-6 50, sonnet-5-6 50" \
+  || bad "5.6 cache-read weight (rc $w1_rc): $(jq -c '[.by_model["claude-opus-5-6"].weighted, .by_model["claude-sonnet-5-6"].weighted]' <<<"$w1j" 2>/dev/null)"
+[ "$w1_rc" = 0 ] && [ "$(jq -r '[.by_model["claude-sonnet-4-6-all"].weighted, .by_model["claude-sonnet-4-6-mix"].weighted, .by_model["claude-sonnet-4-6-none"].weighted] | join(",")' <<<"$w1j")" = "2000,1550,1250" ] \
+  && ok "one-hour cache writes weigh 2x: all 2000, mixed 1550, no split 1250" \
+  || bad "one-hour cache writes: $(jq -c '[.by_model["claude-sonnet-4-6-all"].weighted, .by_model["claude-sonnet-4-6-mix"].weighted, .by_model["claude-sonnet-4-6-none"].weighted]' <<<"$w1j" 2>/dev/null)"
+[ "$w1_rc" = 0 ] && [ "$(jq -r '[.by_model["claude-sonnet-4-6-badcc"].weighted, .by_model["claude-sonnet-4-6-badstr"].weighted, .by_model["claude-sonnet-4-6-badtrue"].weighted, .by_model["claude-sonnet-4-6-badneg"].weighted, .by_model["claude-sonnet-4-6-over"].weighted, .unparseable_lines] | join(",")' <<<"$w1j")" = "1250,1250,1250,1250,2000,0" ] \
+  && ok "a bad or oversize one-hour split never hides the line or overcharges it: 1250 x4, oversize 2000, unparseable 0" \
+  || bad "bad or oversize splits: $(jq -c '[.by_model["claude-sonnet-4-6-badcc"].weighted, .by_model["claude-sonnet-4-6-badstr"].weighted, .by_model["claude-sonnet-4-6-badtrue"].weighted, .by_model["claude-sonnet-4-6-badneg"].weighted, .by_model["claude-sonnet-4-6-over"].weighted, .unparseable_lines]' <<<"$w1j" 2>/dev/null)"
+[ "$w1_rc" = 0 ] && [ "$(jq -r '.by_model["claude-opus-5-6-adv"].weighted' <<<"$w1j")" = "2000" ] \
+  && ok "an advisor iteration's one-hour cache writes weigh 2x" \
+  || bad "advisor iteration one-hour: $(jq -c '.by_model["claude-opus-5-6-adv"]' <<<"$w1j" 2>/dev/null)"
+
 exit $fail
