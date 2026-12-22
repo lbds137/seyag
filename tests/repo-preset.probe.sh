@@ -38,8 +38,11 @@ mkdir -p "$FAKE_BIN"
 #   FAKE_GH_LOG           every write call's argv appended here, one line per call
 #   FAKE_GH_FAIL_WRITE    set -> every write call is logged but FAILS (exit 1):
 #                         the gh-write-failure shape
+#   FAKE_GH_ALL_LOG       set -> every call, reads included, appended here: the
+#                         proof that a case reached gh at all
 cat > "$FAKE_BIN/gh" <<'SHIM'
 #!/bin/bash
+[ -n "${FAKE_GH_ALL_LOG:-}" ] && printf '%s\n' "$*" >> "$FAKE_GH_ALL_LOG"
 if [ "${1:-}" = api ]; then
   if [ "${2:-}" = "--method" ]; then
     printf '%s\n' "$*" >> "${FAKE_GH_LOG:?FAKE_GH_LOG unset}"
@@ -116,19 +119,29 @@ cat > "$PROTECTION_WITH_CHECKS" <<'JSON'
 {"url":"https://api.github.com/repos/example/one/branches/main/protection","enforce_admins":{"url":"https://api.github.com/repos/example/one/branches/main/protection/enforce_admins","enabled":false},"allow_force_pushes":{"url":"https://api.github.com/repos/example/one/branches/main/protection/allow_force_pushes","enabled":false},"allow_deletions":{"url":"https://api.github.com/repos/example/one/branches/main/protection/allow_deletions","enabled":false},"required_pull_request_reviews":null,"required_status_checks":{"url":"https://api.github.com/repos/example/one/branches/main/protection/required_status_checks","strict":false,"contexts":["ci"]},"restrictions":null}
 JSON
 
+# The bin reads config.toml from $HOME and the project's .claude/seyag.toml, so
+# both are sandboxed: an empty home and an empty project dir unless a case
+# points XDG_CONFIG_HOME or CLAUDE_PROJECT_DIR at its own fixture.
+mkdir -p "$WORK/home" "$WORK/no-project"
+
 # run <label> <expected-rc> [script args...] — with RUN_PATH overriding PATH
 # (default: the fake bin first, the real tools behind it) and the FAKE_* vars
-# handed through explicitly, since env -i clears everything else.
+# handed through explicitly, since env -i clears everything else. A case adds
+# NAME=value settings through the EXTRA_ENV array (set it, run, then reset it).
+EXTRA_ENV=()
 run() {
   local label="$1" expected_rc="$2"; shift 2
   OUT=$(timeout 15 env -i \
-    PATH="${RUN_PATH:-$FAKE_BIN:$PATH}" HOME="$HOME" \
+    PATH="${RUN_PATH:-$FAKE_BIN:$PATH}" HOME="$WORK/home" \
+    CLAUDE_PROJECT_DIR="$WORK/no-project" \
     FAKE_SETTINGS_FILE="${FAKE_SETTINGS_FILE:-}" \
     FAKE_PROTECTION_FILE="${FAKE_PROTECTION_FILE:-}" \
     FAKE_PROTECTION_ERROR="${FAKE_PROTECTION_ERROR:-}" \
     FAKE_PROTECTION_ERROR_TEXT="${FAKE_PROTECTION_ERROR_TEXT:-}" \
     FAKE_GH_LOG="${FAKE_GH_LOG:-}" \
     FAKE_GH_FAIL_WRITE="${FAKE_GH_FAIL_WRITE:-}" \
+    FAKE_GH_ALL_LOG="${FAKE_GH_ALL_LOG:-}" \
+    "${EXTRA_ENV[@]}" \
     "$BIN" "$@" 2>&1)
   RC=$?
   if [ "$RC" -eq "$expected_rc" ]; then
@@ -142,7 +155,7 @@ run() {
 # --- 1-2. --help prints usage, exit 0 ------------------------------------------
 run "--help exits 0" 0 --help
 [[ "$OUT" == *"Usage:"* && "$OUT" == *"apply REPLACES the default branch's entire protection"* \
-   && "$OUT" == *"--strict additionally requires the 'probes' check"* ]] \
+   && "$OUT" == *"--strict additionally requires the check named by SYG_REPO_PRESET_STRICT_CHECK"* ]] \
   && pass "--help: usage names the replace warning and the --strict flag" \
   || fail "--help: usage names the replace warning and the --strict flag"
 
@@ -271,7 +284,7 @@ STRICT_PUT=$(grep -F -- '--method PUT' "$WORK/apply-strict.log")
 [[ "$STRICT_PUT" == *'-F required_status_checks[strict]=true'* ]] \
   && pass "apply --strict: PUT carries required_status_checks[strict]=true" \
   || fail "apply --strict: PUT carries required_status_checks[strict]=true"
-[[ "$STRICT_PUT" == *'-F required_status_checks[contexts][]=probes'* ]] \
+[[ "$STRICT_PUT" == *'-f required_status_checks[contexts][]=probes'* ]] \
   && pass "apply --strict: PUT carries required_status_checks[contexts][]=probes" \
   || fail "apply --strict: PUT carries required_status_checks[contexts][]=probes"
 grep -qF 'required_status_checks=null' "$WORK/apply-strict.log" \
@@ -280,10 +293,11 @@ grep -qF 'required_status_checks=null' "$WORK/apply-strict.log" \
 [[ "$OUT" == *"applied: o/r now matches the house preset"* && "$OUT" == *"strict:"*"probes"* ]] \
   && pass "apply --strict: success line notes the strict requirement" \
   || fail "apply --strict: success line notes the strict requirement"
-if grep -qE '(^| )-f( |$)' "$WORK/apply-strict.log"; then
-  fail "apply --strict: still no -f flag anywhere"
+STRICT_CALLS=$(< "$WORK/apply-strict.log")
+if [[ " ${STRICT_CALLS/ -f required_status_checks\[contexts\]\[\]=/ } " == *" -f "* ]]; then
+  fail "apply --strict: no -f flag but the check name"
 else
-  pass "apply --strict: still no -f flag anywhere"
+  pass "apply --strict: no -f flag but the check name"
 fi
 
 # --- 13. a trailing --strict AFTER the repo arg is a usage error, not a drop ---
@@ -399,6 +413,160 @@ FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_ERROR_TEXT="$PERMISSION_
 [[ "$OUT" == *"protection.allow_force_pushes"*"unknown (api error)"* && "$OUT" != *"$SKIPPED"* ]] \
   && pass "permissions-403 show: still unknown (api error), not skipped" \
   || { fail "permissions-403 show: still unknown (api error), not skipped"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+# --- 19. the knobs: env and user config set the merge and branch values ---------
+# check_flags <label-prefix> <argv-line> <flag>... — one pass/fail row per flag
+check_flags() {
+  local prefix=$1 line=$2; shift 2
+  local flag
+  for flag in "$@"; do
+    [[ "$line" == *"$flag"* ]] && pass "$prefix: $flag" || fail "$prefix: $flag"
+  done
+}
+# user_cfg <name> — stdin becomes $WORK/xdg-<name>/seyag/config.toml
+user_cfg() {
+  mkdir -p "$WORK/xdg-$1/seyag"
+  cat > "$WORK/xdg-$1/seyag/config.toml"
+}
+user_cfg table <<'TOML'
+[syg_repo_preset]
+merge_methods = "squash"
+wiki = true
+update_branch = false
+TOML
+
+# env MERGE_METHODS="squash,merge": rebase off, squash and merge on
+EXTRA_ENV=(SYG_REPO_PRESET_MERGE_METHODS="squash,merge")
+FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_FILE="$PROTECTION_PRESET" \
+  FAKE_GH_LOG="$WORK/env-methods.log" \
+  run "apply, env merge methods squash,merge: exits 0" 0 apply o/r
+EXTRA_ENV=()
+check_flags "env merge methods PATCH" "$(grep -F -- '--method PATCH' "$WORK/env-methods.log")" \
+  '-F allow_rebase_merge=false' '-F allow_squash_merge=true' '-F allow_merge_commit=true'
+
+# user config.toml [syg_repo_preset]: the PATCH follows it
+EXTRA_ENV=(XDG_CONFIG_HOME="$WORK/xdg-table")
+FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_FILE="$PROTECTION_PRESET" \
+  FAKE_GH_LOG="$WORK/cfg-table.log" \
+  run "apply, user config table: exits 0" 0 apply o/r
+check_flags "user config PATCH" "$(grep -F -- '--method PATCH' "$WORK/cfg-table.log")" \
+  '-F allow_rebase_merge=false' '-F allow_squash_merge=true' '-F allow_merge_commit=false' \
+  '-F allow_update_branch=false' '-F has_wiki=true'
+
+# show compares against the same config values
+EXTRA_ENV=(XDG_CONFIG_HOME="$WORK/xdg-table")
+FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_FILE="$PROTECTION_PRESET" \
+  run "show, user config table: exits 0" 0 show o/r
+EXTRA_ENV=()
+[[ "$(show_line allow_squash_merge)" == *"preset=true"* \
+   && "$(show_line allow_rebase_merge)" == *"preset=false"* \
+   && "$(show_line allow_update_branch)" == *"preset=false"* \
+   && "$(show_line has_wiki)" == *"preset=true"* ]] \
+  && pass "show, user config table: preset= values follow the config file" \
+  || { fail "show, user config table: preset= values follow the config file"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+# env wins over the same keys in the config file
+EXTRA_ENV=(XDG_CONFIG_HOME="$WORK/xdg-table" SYG_REPO_PRESET_MERGE_METHODS=merge SYG_REPO_PRESET_WIKI=0)
+FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_FILE="$PROTECTION_PRESET" \
+  FAKE_GH_LOG="$WORK/env-wins.log" \
+  run "apply, env over config table: exits 0" 0 apply o/r
+EXTRA_ENV=()
+check_flags "env wins PATCH" "$(grep -F -- '--method PATCH' "$WORK/env-wins.log")" \
+  '-F allow_squash_merge=false' '-F allow_merge_commit=true' '-F has_wiki=false'
+
+# project .claude/seyag.toml: a host knob, refused with a stderr line, PATCH unchanged
+mkdir -p "$WORK/project/.claude"
+printf '%s\n' 'syg_repo_preset_merge_methods = "squash"' > "$WORK/project/.claude/seyag.toml"
+EXTRA_ENV=(CLAUDE_PROJECT_DIR="$WORK/project")
+FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_FILE="$PROTECTION_PRESET" \
+  FAKE_GH_LOG="$WORK/project-file.log" \
+  run "apply, project file sets merge methods: exits 0" 0 apply o/r
+EXTRA_ENV=()
+[[ "$OUT" == *"host knob"* ]] \
+  && pass "project file: stderr says host knob" \
+  || { fail "project file: stderr says host knob"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+check_flags "project file PATCH" "$(grep -F -- '--method PATCH' "$WORK/project-file.log")" \
+  '-F allow_rebase_merge=true' '-F allow_squash_merge=false' '-F allow_merge_commit=false'
+
+# STRICT_CHECK=ci: --strict requires ci in place of probes, and the success line names it
+EXTRA_ENV=(SYG_REPO_PRESET_STRICT_CHECK=ci)
+FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_FILE="$PROTECTION_PRESET" \
+  FAKE_GH_LOG="$WORK/strict-ci.log" \
+  run "apply --strict, strict check ci: exits 0" 0 apply --strict o/r
+EXTRA_ENV=()
+PUT_CI=$(grep -F -- '--method PUT' "$WORK/strict-ci.log")
+[[ "$PUT_CI" == *'-f required_status_checks[contexts][]=ci'* && "$PUT_CI" != *'contexts][]=probes'* ]] \
+  && pass "strict check ci: PUT requires ci, not probes" \
+  || { fail "strict check ci: PUT requires ci, not probes"; printf '%s\n' "$PUT_CI" | sed 's/^/      /'; }
+[[ "$OUT" == *"strict: merges additionally require the 'ci' check"* ]] \
+  && pass "strict check ci: success line names ci" \
+  || { fail "strict check ci: success line names ci"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+
+# a newline separates methods as a space does: no entry is dropped
+EXTRA_ENV=(SYG_REPO_PRESET_MERGE_METHODS=$'rebase\nsquash')
+FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_FILE="$PROTECTION_PRESET" \
+  FAKE_GH_LOG="$WORK/newline-methods.log" \
+  run "apply, newline-separated merge methods: exits 0" 0 apply o/r
+EXTRA_ENV=()
+check_flags "newline merge methods PATCH" "$(grep -F -- '--method PATCH' "$WORK/newline-methods.log")" \
+  '-F allow_rebase_merge=true' '-F allow_squash_merge=true' '-F allow_merge_commit=false'
+
+# a check named null is still a required check, sent as a string
+EXTRA_ENV=(SYG_REPO_PRESET_STRICT_CHECK=null)
+FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_FILE="$PROTECTION_PRESET" \
+  FAKE_GH_LOG="$WORK/strict-null.log" \
+  run "apply --strict, strict check null: exits 0" 0 apply --strict o/r
+EXTRA_ENV=()
+check_flags "strict check null PUT" "$(grep -F -- '--method PUT' "$WORK/strict-null.log")" \
+  '-f required_status_checks[contexts][]=null'
+
+# booleans: 1 and 0 are accepted and reach gh as true and false
+EXTRA_ENV=(SYG_REPO_PRESET_WIKI=1 SYG_REPO_PRESET_UPDATE_BRANCH=0)
+FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_FILE="$PROTECTION_PRESET" \
+  FAKE_GH_LOG="$WORK/bool-digits.log" \
+  run "apply, WIKI=1 UPDATE_BRANCH=0: exits 0" 0 apply o/r
+EXTRA_ENV=()
+check_flags "boolean 1/0 PATCH" "$(grep -F -- '--method PATCH' "$WORK/bool-digits.log")" \
+  '-F has_wiki=true' '-F allow_update_branch=false'
+
+# empty values equal the defaults (apply --strict: the default check is probes)
+EXTRA_ENV=(SYG_REPO_PRESET_MERGE_METHODS= SYG_REPO_PRESET_UPDATE_BRANCH= SYG_REPO_PRESET_WIKI= SYG_REPO_PRESET_STRICT_CHECK=)
+FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_FILE="$PROTECTION_PRESET" \
+  FAKE_GH_LOG="$WORK/empty-knobs.log" \
+  run "apply --strict, every knob empty: exits 0" 0 apply --strict o/r
+EXTRA_ENV=()
+check_flags "empty knobs PATCH" "$(grep -F -- '--method PATCH' "$WORK/empty-knobs.log")" \
+  '-F allow_rebase_merge=true' '-F allow_squash_merge=false' '-F allow_merge_commit=false' \
+  '-F allow_update_branch=true' '-F has_wiki=false'
+check_flags "empty knobs PUT" "$(grep -F -- '--method PUT' "$WORK/empty-knobs.log")" \
+  '-f required_status_checks[contexts][]=probes'
+
+# bad values: exit 1, the variable named, and no gh call of any kind
+for pair in "SYG_REPO_PRESET_MERGE_METHODS=bogus" "SYG_REPO_PRESET_MERGE_METHODS=," \
+            "SYG_REPO_PRESET_MERGE_METHODS=squash,maybe" "SYG_REPO_PRESET_UPDATE_BRANCH=yes" \
+            "SYG_REPO_PRESET_WIKI=on" "SYG_REPO_PRESET_WIKI=True"; do
+  name=${pair%%=*}
+  rm -f "$WORK/bad.log"
+  EXTRA_ENV=("$pair")
+  FAKE_SETTINGS_FILE="$SETTINGS_MATCHING" FAKE_PROTECTION_FILE="$PROTECTION_PRESET" \
+    FAKE_GH_LOG="$WORK/bad-write.log" FAKE_GH_ALL_LOG="$WORK/bad.log" \
+    run "apply with bad $pair: exits 1" 1 apply o/r
+  EXTRA_ENV=()
+  [[ "$OUT" == *"$name"* ]] \
+    && pass "bad $pair: message names $name" \
+    || { fail "bad $pair: message names $name"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
+  [ ! -s "$WORK/bad.log" ] \
+    && pass "bad $pair: no gh call of any kind" \
+    || { fail "bad $pair: no gh call of any kind"; sed 's/^/      /' "$WORK/bad.log"; }
+done
+
+# --help still works with a bad value set
+EXTRA_ENV=(SYG_REPO_PRESET_MERGE_METHODS=bogus)
+run "--help with a bad knob value: exits 0" 0 --help
+EXTRA_ENV=()
+[[ "$OUT" == *"SYG_REPO_PRESET_MERGE_METHODS"* ]] \
+  && pass "--help with a bad knob value: usage names the knob" \
+  || fail "--help with a bad knob value: usage names the knob"
 
 echo "---"
 echo "$FAILURES failed"

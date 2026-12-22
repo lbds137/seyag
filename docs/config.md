@@ -268,6 +268,10 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_PR_BODY_RULE_REF` | unset | Optional project rule citation printed in pr-body-ref-gate block banners. | `hooks/lib/checks/pr-body-ref-gate.py`, `hooks/pr-body-ref-gate.sh` | user + project |
 | `SYG_PR_BODY_TASK_PATHS` | `tracker/tasks tracker/archive/tasks` | Whitespace-separated repo paths searched on SYG_PR_BODY_BASE_REF for TASK-N references in pr-body-ref-gate. | `hooks/lib/checks/pr-body-ref-gate.py`, `hooks/pr-body-ref-gate.sh` | user only |
 | `SYG_PR_OPEN_UPSTREAM_CHECK` | `1` | Set to 0 to skip pr-open's upstream-submission-guard --check preflight; the default judges the publish target first (PASS proceeds; BLOCK or UNKNOWN exits before gh runs). | `bin/pr-open` | user + project |
+| `SYG_REPO_PRESET_MERGE_METHODS` | `rebase` | Merge methods repo-preset apply allows: a whitespace- or comma-separated subset of rebase, squash and merge; a listed method is allowed, the others are off. | `bin/repo-preset` | user only |
+| `SYG_REPO_PRESET_STRICT_CHECK` | `probes` | Status check name that repo-preset apply --strict requires before merge. | `bin/repo-preset` | user only |
+| `SYG_REPO_PRESET_UPDATE_BRANCH` | `1` | Whether repo-preset sets allow_update_branch: 1, 0, true or false. | `bin/repo-preset` | user only |
+| `SYG_REPO_PRESET_WIKI` | `0` | Whether repo-preset sets has_wiki: 1, 0, true or false. | `bin/repo-preset` | user only |
 
 ## worktrees
 
