@@ -83,21 +83,23 @@ def _normalize_path(text):
     return "/" + "/".join(result) if result else "/"
 
 
-def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_dir,
-          stated_cd, wt_root):
+def _scan(cmd, eff, root, leading_cd, prefix, linked_wt, session_id, state_dir,
+          stated_cd):
     """The quote-stripped segment scan, from the old wrapper's inline
-    interpreter code, with its env inputs as parameters. stated_cd: the
-    command opens with an absolute `cd`. wt_root: the linked worktree's root
-    spelled like eff, or "" when the nested-add rule does not apply. Returns
-    the blocked output text, ("__NESTED__", path, landing) for a nested
-    `worktree add`, or "" (None for an unreadable command)."""
+    interpreter code, with its env inputs as parameters. root and prefix:
+    git's --show-toplevel and --show-prefix (both physical). stated_cd: the
+    command opens with an absolute `cd`. Returns the blocked output text,
+    ("__NESTED__", path, landing) for a nested `worktree add`, or "" (None for
+    an unreadable command)."""
     # hooks/lib is already on sys.path (the one-loader contract).
     from shell_quotes import (
         ESCAPED_BLANK,
         QUOTED_SPAN,
         strip_heredoc_bodies,
         strip_quoted_indexed,
+        strip_redirections,
     )
+    from worktree_add import parse_worktree_add
 
     stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd))
     if stripped is None:
@@ -214,36 +216,16 @@ def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_d
         return False
 
     def nested_add(rest):
-        """(path, landing) when `worktree add <rest>` names a relative path
-        that lands strictly inside wt_root, else None."""
-        path = None
-        after_dd = False
-        skip_next = False
-        for w in rest:
-            if skip_next:
-                skip_next = False
-                continue
-            m = REDIRECT.match(w)
-            if m:
-                if m.end() == len(w):
-                    skip_next = True
-                continue
-            if not after_dd:
-                if w == "--":
-                    after_dd = True
-                    continue
-                if w.startswith("-"):
-                    if w == "--reason" or re.match(r"^-[A-Za-z]*[bB]$", w):
-                        skip_next = True
-                    continue
-            path = w
-            break
+        """(path, landing) when `git worktree <rest>` is an add of a relative
+        path that lands strictly inside root, else None."""
+        parsed = parse_worktree_add(strip_redirections(rest))
+        path = parsed["path"] if parsed else None
         if not path or QUOTED_SPAN in path or ESCAPED_BLANK in path or "$" in path:
             return None
         if path[:1] in ("/", "~") or any(c in GLOB_CHARS for c in path):
             return None
-        landing = _normalize_path(eff + "/" + path)
-        if not landing.startswith(wt_root.rstrip("/") + "/"):
+        landing = _normalize_path(root + "/" + prefix + "/" + path)
+        if not landing.startswith(root.rstrip("/") + "/"):
             return None
         return path, landing
 
@@ -278,7 +260,7 @@ def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_d
             except OSError:
                 pass
             # One O_APPEND write: parallel calls cannot lose each other's line.
-            fd = os.open(state_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            fd = os.open(state_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:
                 os.write(fd, (eff + "\n").encode("utf-8"))
             finally:
@@ -321,9 +303,9 @@ def _scan(cmd, eff, root, leading_cd, has_prefix, linked_wt, session_id, state_d
         if linked_wt and not wt_subcmd and subcmd in STATE_CHANGING \
                 and not wt_read_only(subcmd, args[j + 1:]):
             wt_subcmd = subcmd
-        if wt_root and not nested and subcmd == "worktree" and args[j + 1:j + 2] == ["add"]:
-            nested = nested_add(args[j + 2:])
-        if not has_prefix:
+        if linked_wt and not nested and subcmd == "worktree":
+            nested = nested_add(args[j + 1:])
+        if not prefix:
             continue
         after_dd = False
         skip_next = False
@@ -471,18 +453,9 @@ def check(payload_text):
             (os.environ.get("HOME") or "") + "/.local/state")
         state_dir = state_base + "/seyag/cwd-drift-guard"
 
-    # The worktree root spelled like effective_cwd (git's --show-toplevel
-    # resolves symlinks): effective_cwd with the prefix taken off.
-    wt_root = ""
-    if linked_wt == 1:
-        norm_cwd = _normalize_path(effective_cwd)
-        suffix = "/" + prefix.rstrip("/") if prefix else ""
-        if norm_cwd.endswith(suffix):
-            wt_root = norm_cwd[:len(norm_cwd) - len(suffix)]
-
     try:
-        blocked = _scan(cmd, effective_cwd, root, leading_cd == 1, bool(prefix),
-                        linked_wt == 1, session_id, state_dir, stated_cd, wt_root)
+        blocked = _scan(cmd, effective_cwd, root, leading_cd == 1, prefix,
+                        linked_wt == 1, session_id, state_dir, stated_cd)
     except Exception:
         return allow
     if not blocked:
@@ -498,7 +471,7 @@ def check(payload_text):
             "worktree, so the new worktree would land inside that one:\n"
             "    path given:        " + path + "\n"
             "    would land at:     " + landing + "\n"
-            "    inside worktree:   " + wt_root + "\n"
+            "    inside worktree:   " + root + "\n"
             "    main working tree: " + main_tree + "\n"
             "\n"
             "Use either:\n"
