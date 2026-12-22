@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-22T18:35:00Z'
+updated_date: '2026-12-22T18:38:00Z'
 labels:
   - usage
 dependencies: []
@@ -40,3 +41,9 @@ To settle in the spec:
 - [ ] #4 No fresh reading, no reset or a past reset never burns, and a lift never lowers a cap
 - [ ] #5 The command and the importable function give the same result for the same input
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Settled with the requester on 2026-12-22: the caller passes the reading's time and the tool judges staleness, with the limit as an optional input (default today's 2 h). Caller values without a reading time count as stale: no burn. A cap above the ceiling stays as it is (no lift). A week at or past the ceiling never burns. Still open: where the Python function lives.
+<!-- SECTION:NOTES:END -->
