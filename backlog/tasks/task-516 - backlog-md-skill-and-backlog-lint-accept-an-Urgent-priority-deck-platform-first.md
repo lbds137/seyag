@@ -3,9 +3,10 @@ id: TASK-516
 title: >-
   backlog-md skill and backlog-lint accept an Urgent priority (the first repo
   first)
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-21T04:57:03Z'
+updated_date: '2026-12-22T18:57:00Z'
 labels:
   - skills
   - backlog
