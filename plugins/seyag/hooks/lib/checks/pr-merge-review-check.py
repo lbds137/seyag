@@ -33,8 +33,8 @@ imports cannot see it). Fork mode only (#785 low 4): the module loads
 once per bundle process, so a later member's override is a no-op there —
 sys.modules is not reset between members.
 
-Only Python stdlib is imported at the top (plus lib/json_fields.py,
-which the loaders put on sys.path, and the guarded lib imports above), so
+Only Python stdlib is imported at the top (plus lib/json_fields.py and
+lib/pr_claim_diff.py, which the loaders put on sys.path, and the guarded lib imports above), so
 -I -B writes zero bytecode.
 """
 
@@ -45,6 +45,7 @@ import subprocess
 import sys
 
 import json_fields
+import pr_claim_diff
 
 # The late import (lib/shell_quotes.py + lib/outbound.py), kept late and
 # guarded: an import-time failure must fall back to the legacy scan rather
@@ -2139,14 +2140,10 @@ def check(payload_text):
             "earlier call.")
 
     # --- added-comment claim scan -------------------------------------------
-    # `gh pr diff <number>` writes the unified diff to stdout; a fetch that
-    # fails leaves PR_DIFF empty and the scan silently produces nothing —
-    # it must never block a merge nor warn about itself.
-    proc = subprocess.run(
-        ["timeout", "10", "gh", "pr", "diff", *repo_scope_args, pr_num],
-        capture_output=True)
-    pr_diff = (proc.stdout.decode("utf-8", "replace").rstrip("\n")
-               if proc.returncode == 0 else "")
+    # The PR's diff, with control bytes made visible (matched lines are
+    # printed in the banner). A failed fetch leaves it empty: the scan
+    # silently produces nothing, and it never blocks a merge nor warns.
+    pr_diff = pr_claim_diff.claim_diff(repo_scope_args, pr_num)
     # The comment lines this diff ADDS, filtered to claim vocabulary. The
     # vocabulary and its anchoring live in lib/claim-shapes.sh (stand-down
     # already handled above). False positives cost one paragraph, never a

@@ -170,6 +170,18 @@ case "$*" in
     # output is the fail-open case: the hook must degrade to "no scan", never
     # to a warning or a block.
     [ "${SHIM_DIFF_EXIT:-0}" = "0" ] || exit "${SHIM_DIFF_EXIT}"
+    # Real gh (2.101) refuses a diff holding terminal escape bytes unless --allow-escape-sequences is
+    # passed; an older gh has no such flag and rejects it as an unknown flag.
+    allow=0
+    case "$*" in *" --allow-escape-sequences"*) allow=1 ;; esac
+    if [ "$allow" = 1 ] && [ "${SHIM_GH_OLD:-0}" = "1" ]; then
+      echo "unknown flag: --allow-escape-sequences" >&2
+      exit 1
+    fi
+    if [ "$allow" = 0 ] && [[ "${SHIM_PR_DIFF:-}" == *$'\033'* ]]; then
+      echo "the diff contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2
+      exit 1
+    fi
     printf '%s' "${SHIM_PR_DIFF:-}"
     ;;
   *)
@@ -249,6 +261,7 @@ SHIM_GIT_EXIT=0
 SHIM_WORKTREE_EXIT=0
 SHIM_PR_DIFF=''
 SHIM_DIFF_EXIT=0
+SHIM_GH_OLD=0
 SHIM_REVIEW_JOB_STATE=''
 REMINDER_OVERRIDE=''
 # Same pattern for the two configurable identities: an empty override means
@@ -311,6 +324,7 @@ invoke() {
     SHIM_WORKTREE_EXIT="$SHIM_WORKTREE_EXIT" \
     SHIM_PR_DIFF="$SHIM_PR_DIFF" \
     SHIM_DIFF_EXIT="$SHIM_DIFF_EXIT" \
+    SHIM_GH_OLD="$SHIM_GH_OLD" \
     SYG_MERGE_REVIEW_RELEASE_REMINDER="${REMINDER_OVERRIDE:-}" \
     SYG_MERGE_REVIEW_LOGIN="${LOGIN_OVERRIDE:-}" \
     SYG_MERGE_REVIEW_WORKFLOW="${WORKFLOW_OVERRIDE:-}" \
@@ -353,6 +367,7 @@ invoke_via_runner() {
     SHIM_WORKTREE_EXIT="$SHIM_WORKTREE_EXIT" \
     SHIM_PR_DIFF="$SHIM_PR_DIFF" \
     SHIM_DIFF_EXIT="$SHIM_DIFF_EXIT" \
+    SHIM_GH_OLD="$SHIM_GH_OLD" \
     SYG_MERGE_REVIEW_RELEASE_REMINDER="${REMINDER_OVERRIDE:-}" \
     SYG_MERGE_REVIEW_LOGIN="${LOGIN_OVERRIDE:-}" \
     SYG_MERGE_REVIEW_WORKFLOW="${WORKFLOW_OVERRIDE:-}" \
@@ -396,6 +411,7 @@ invoke_in() {
       SHIM_WORKTREE_EXIT="$SHIM_WORKTREE_EXIT" \
       SHIM_PR_DIFF="$SHIM_PR_DIFF" \
       SHIM_DIFF_EXIT="$SHIM_DIFF_EXIT" \
+      SHIM_GH_OLD="$SHIM_GH_OLD" \
       SYG_MERGE_REVIEW_RELEASE_REMINDER="${REMINDER_OVERRIDE:-}" \
       SYG_MERGE_REVIEW_LOGIN="${LOGIN_OVERRIDE:-}" \
       SYG_MERGE_REVIEW_WORKFLOW="${WORKFLOW_OVERRIDE:-}" \
@@ -946,6 +962,35 @@ assert_stderr_has "…review still injected" 'LGTM. No actionable findings.'
 assert_stderr_lacks "…and no claim paragraph" 'CLAIM-SHAPED'
 SHIM_DIFF_EXIT=0
 SHIM_PR_DIFF=''
+
+# Control bytes in an added comment (an escape for a colour, a right-to-left override) make real gh refuse the
+# plain diff, so the scan asks for the diff with --allow-escape-sequences and shows those bytes visibly in the
+# banner: ESC as <ESC>, C1 and bidi controls as <U+XXXX>. No raw control byte may reach stderr.
+ESC_CLAIM=$(printf 'diff --git a/src/e.ts b/src/e.ts\n--- a/src/e.ts\n+++ b/src/e.ts\n@@ -1,2 +1,3 @@\n const a = 1;\n+  // \033[31mthis value always comes from the catalog\302\233\342\200\256\n+const b = resolve(a);\n')
+raw_esc=$(printf '\033'); raw_c1=$(printf '\302\233'); raw_bidi=$(printf '\342\200\256')
+new_case; SHIM_PR_DIFF="$ESC_CLAIM"
+invoke 'gh pr merge 2002 --rebase'
+assert_exit "control bytes in a claim line: still blocks to surface the review" 2
+assert_stderr_has "control bytes in a claim line: the claim paragraph fires" 'CLAIM-SHAPED ADDED COMMENTS'
+assert_stderr_has "…the ESC byte is shown as <ESC>" '<ESC>[31m'
+assert_stderr_has "…the U+009B byte is shown as <U+009B>" '<U+009B>'
+assert_stderr_has "…the U+202E byte is shown as <U+202E>" '<U+202E>'
+if LC_ALL=C grep -qF "$raw_esc" "$STDERR_FILE" || LC_ALL=C grep -qF "$raw_c1" "$STDERR_FILE" \
+  || LC_ALL=C grep -qF "$raw_bidi" "$STDERR_FILE"; then
+  bad "…no raw ESC, U+009B or U+202E byte reaches stderr (byte-exact)"
+else ok "…no raw ESC, U+009B or U+202E byte reaches stderr (byte-exact)"; fi
+# Positive control for that byte-exact grep: the raw bytes are in the fixture it is checked against.
+if LC_ALL=C grep -qF "$raw_esc" <<<"$ESC_CLAIM" && LC_ALL=C grep -qF "$raw_c1" <<<"$ESC_CLAIM" \
+  && LC_ALL=C grep -qF "$raw_bidi" <<<"$ESC_CLAIM"; then
+  ok "byte-exact grep positive control: the raw bytes are in the fixture"
+else bad "byte-exact grep positive control: the raw bytes are missing from the fixture"; fi
+
+# An older gh rejects --allow-escape-sequences as an unknown flag; the scan retries the diff without it.
+new_case; SHIM_PR_DIFF="$DIFF_CLAIM"; SHIM_GH_OLD=1
+invoke 'gh pr merge 2002 --rebase'
+assert_exit "older gh (unknown flag): still blocks to surface the review" 2
+assert_stderr_has "older gh (unknown flag): the claim paragraph still fires" 'CLAIM-SHAPED ADDED COMMENTS'
+SHIM_GH_OLD=0
 
 # ===========================================================================
 # 7. Body fidelity — the printf-not-heredoc decision

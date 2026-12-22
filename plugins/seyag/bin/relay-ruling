@@ -40,7 +40,10 @@ header names the owner by SYG_OWNER_NAME (default "The owner").
                     ${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/brain)
 
 The owner's turns in Claude Code transcripts are entries with origin.kind "human"; a queued turn is
-stamped with the time they sent it (its enqueue entry), not when it was dequeued. A peer message is
+stamped with the time they sent it (its enqueue entry), not when it was dequeued. An owner message
+delivered mid-turn is a queued_command attachment of origin.kind "human", its prompt a string or a list
+of content blocks (the text blocks are read); the list form's enqueue entry carries no text, so such a
+message is stamped with its delivery time. A peer message is
 origin.kind "peer", delivered as a user entry or, mid-turn, as a queued_command attachment; a
 subagent's hand-back (also "peer", with handback) never counts. The owner's AskUserQuestion answers
 count as their words too (a result whose tool_use_id is an AskUserQuestion call of this session),
@@ -126,14 +129,19 @@ def str_or_empty(v):
     return v if isinstance(v, str) else ""
 
 
-def entry_text(e):
-    c = obj(e.get("message")).get("content")
+def content_text(c):
+    """The text of a message's content: a string as it is, or the text parts of a list of content blocks
+    (joined by newlines; a non-string text reads as ""). Anything else reads as ""."""
     if isinstance(c, str):
         return c
     if isinstance(c, list):
         texts = (p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
         return "\n".join(t if isinstance(t, str) else "" for t in texts)
     return ""
+
+
+def entry_text(e):
+    return content_text(obj(e.get("message")).get("content"))
 
 
 def validate_sid(sid, env_name):
@@ -232,7 +240,8 @@ def candidates(e):
     """(kind, isMeta, timestamp, body, sender) of one transcript entry that carries a message, else None.
 
     A turn is a `user` entry with top-level origin; a message delivered mid-turn is an `attachment`
-    entry of type queued_command whose attachment.origin carries the kind, sender name and body."""
+    entry of type queued_command whose attachment.origin carries the kind, sender name and body, and
+    whose prompt is a string or a list of content blocks."""
     t = e.get("type")
     if t == "user":
         o = obj(e.get("origin"))
@@ -250,7 +259,7 @@ def candidates(e):
         o = obj(a.get("origin"))
         if o.get("handback"):
             return None
-        prompt = a.get("prompt") if isinstance(a.get("prompt"), str) else ""
+        prompt = content_text(a.get("prompt"))
         body = o.get("body") if isinstance(o.get("body"), str) else PEER_WRAP.sub("", prompt)
         return (o.get("kind"), bool(a.get("isMeta")) and o.get("kind") != "peer",
                 str_or_empty(e.get("timestamp")) or str_or_empty(a.get("timestamp")), body, o.get("name") or o.get("from"))
