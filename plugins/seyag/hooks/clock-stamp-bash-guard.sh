@@ -18,9 +18,9 @@
 # substitutions). A regex is matched against " ".join(argv) of one segment: the word
 # VALUES with quotes removed, redirections dropped, heredoc bodies excluded, so a regex
 # containing a quote character never matches. An unterminated quote (outside heredoc
-# bodies and comments) judges the whole text. A line `redirect-paths` (literal) also judges a call that writes to a path
-# the paths file (SYG_CLOCK_STAMP_PATHS_FILE, as for clock-stamp-guard.sh) lists:
-# a > or >> redirect, tee, or sed -i.
+# bodies and comments) judges the whole text. A line `redirect-paths` (literal) also
+# judges a call that writes to a path the paths file (SYG_CLOCK_STAMP_PATHS_FILE, as for
+# clock-stamp-guard.sh) lists: a > or >> redirect, tee, or sed -i.
 #
 # In a judged call every stamp in the WHOLE command text counts, line-leading or
 # mid-line (there is no old text to subtract; heredoc bodies are included). Stamp
@@ -29,6 +29,12 @@
 # between date and time (`11-20 ~10:40`, `11-20 ca. 10:40`) still makes a stamp.
 # Only the near-future-today rule judges a real stamp here: a line-leading stamp
 # gets no distance-free future check.
+#
+# Decision: a stamp inside an inline backtick span stays unjudged. In the shell an
+# unescaped backtick span is a command, so a time in it is an argument such as
+# `date -d "11-20 10:40"`, not a stamp being written; a literal one (single quotes, a
+# quoted heredoc) is markdown code, quoted as an example, the same exemption the Edit
+# hook has. `$(...)` has no markdown reading and stays judged as text.
 #
 # A time with no date (a bare 23:25) is NOT judged here, in claude-role or in the Edit
 # hook (decision, TASK-445 AC2): schedules, durations and cron-like text ("resets
@@ -46,7 +52,8 @@
 #   - A stamp written by a command that no regex matches, or from a file the command
 #     reads (`--file notes.md`), is not seen.
 #   - A guess that lands behind the real time passes.
-#   - A command substitution or an unquoted heredoc expansion is judged as text.
+#   - `$(...)` or an unquoted heredoc expansion is judged as text.
+#   - A stamp written only inside backticks is not seen (the decision above).
 
 set -uo pipefail
 

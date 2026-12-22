@@ -779,4 +779,32 @@ run --to alpha --quote "freeze the beta release" --transcript "$t/flat-agy/trans
   && ok "agy transcript_full.jsonl outside brain layout uses full filename instead of truncated 'transcri'" \
   || bad "agy flat transcript_full.jsonl fallback (rc $rc: $out $err)"
 
+# Mid-turn owner messages stored as queued_command attachments whose prompt is a list of content blocks: the text
+# blocks are read. The list form's enqueue entry has no content, so the delivery time is the attachment's own.
+lp="$t/listprompt.jsonl"
+cat >"$lp" <<'EOF'
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-03T09:14:00.000Z","sessionId":"eeff-3333"}
+{"type":"attachment","timestamp":"2026-11-03T09:15:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","humanTurn":true,"commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"paint the shed\nblue instead"}]}}
+{"type":"attachment","timestamp":"2026-11-03T10:00:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","humanTurn":true,"commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}},"stray bare string",{"type":"text","text":5},{"type":"text","text":"keep the green door"}]}}
+{"type":"attachment","timestamp":"2026-11-03T11:00:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","humanTurn":true,"commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}}
+{"type":"attachment","timestamp":"2026-11-03T12:00:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"task-notification"},"prompt":[{"type":"text","text":"sell the shed now"}]}}
+{"type":"attachment","timestamp":"2026-11-03T12:01:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"peer","name":"sender-d","handback":true},"prompt":[{"type":"text","text":"sell the shed now"}]}}
+{"type":"user","timestamp":"2026-11-03T12:02:00.000Z","sessionId":"eeff-3333","message":{"role":"user","content":[{"type":"tool_result","content":"sell the shed now","tool_use_id":"x9"}]}}
+EOF
+run --to alpha --quote "paint the shed blue instead" --transcript "$lp"
+[ "$rc" = 0 ] && has "The owner said (Tue 2026-11-03 09:15 UTC" && has '"paint the shed blue instead"' && ! has "excerpt" \
+  && ! grep -q Traceback "$t/err" \
+  && ok "a mid-turn owner message stored as a list of content blocks is found, stamped with its delivery time" \
+  || bad "mid-turn list prompt, first quote (rc $rc: $out $err)"
+run --to alpha --quote "keep the green door" --transcript "$lp"
+[ "$rc" = 0 ] && has '"keep the green door"' && ! grep -q Traceback "$t/err" \
+  && ok "a mid-turn list prompt with image, bare-string and non-string parts still yields its text" \
+  || bad "mid-turn list prompt, image and non-string parts (rc $rc: $out $err)"
+run --to alpha --quote "sell the shed now" --transcript "$lp"
+rc_plain=$rc
+run --peer --to alpha --quote "sell the shed now" --transcript "$lp"
+[ "$rc_plain" = 3 ] && [ "$rc" = 3 ] && ! grep -q Traceback "$t/err" \
+  && ok "a task-notification, a peer handback or a tool result with the same text is never quoted, with or without --peer" \
+  || bad "sell-the-shed rows (plain rc $rc_plain, peer rc $rc: $out $err)"
+
 exit $fail

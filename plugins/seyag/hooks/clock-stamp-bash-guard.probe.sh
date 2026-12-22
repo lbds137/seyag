@@ -141,6 +141,15 @@ pass_case "must-pass: same-day 18:00 read at 14:00 (4 h > 10800 s)" \
   "$T_1400" "$CMDS" "$(jq_bash 'tasker edit 5 --notes "plan 11-20 18:00"')"
 pass_case "must-pass: stamp in an inline code span" \
   "$T_1035" "$CMDS" "$(jq_bash 'tasker edit 5 --notes "see `11-20 10:40` here"')"
+# A backtick span is a command in the shell, so a time in it is an argument (the date a command is given), not a
+# stamp being written. A literal code span in single quotes is markdown quoted as an example. $(...) has no
+# markdown reading and stays judged as text.
+pass_case "must-pass: a single-quoted note with a markdown code span" \
+  "$T_1035" "$CMDS" "$(jq_bash "tasker edit 5 --notes 'see \`11-20 10:40\` here'")"
+pass_case "must-pass: an unquoted backtick date substitution as an argument" \
+  "$T_1035" "$CMDS" "$(jq_bash 'tasker edit 5 --when `date -d "11-20 10:40" +%s`')"
+block_has "must-block: the same date in a \$(...) substitution is judged (future: today)" "future: today" \
+  "$T_1035" "$CMDS" "$(jq_bash 'tasker edit 5 --when $(date -d "11-20 10:40" +%s)')"
 pass_case "must-pass: command no regex matches" \
   "$T_1035" "$CMDS" "$(jq_bash 'echo "11-20 10:40 later"')"
 pass_case "must-pass: commands file missing" \
