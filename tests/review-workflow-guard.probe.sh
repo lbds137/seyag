@@ -8,10 +8,12 @@
 #  - step script never invokes git (`git fetch` / `FETCH_HEAD` absent, stub git fails);
 #  - normal/stale-base, near-miss filenames, and empty PR file lists route to normal;
 #  - with the switch off, page-1 edits, page-2 edits, and renames away from the workflow file
-#    fail closed and write no route;
+#    route to skip with a reason;
 #  - 3000-file truncated responses, API errors, empty/non-array/empty-pages/malformed JSON
 #    fail closed and write no route, even with the switch on `merge`;
-#  - only a fresh PASS naming the head commit passes the verdict read.
+#  - only a fresh PASS naming the head commit passes the verdict read;
+#  - the verdict step is a labelled skip on route skip, and sets workflow_edit=false only on
+#    route normal, or on main-copy with the switch on `merge`.
 # The step scripts are cut from the workflow and run under `bash -e` with stub gh and git.
 # Usage: tests/review-workflow-guard.probe.sh   (writes only in a temp dir)
 
@@ -129,6 +131,12 @@ run_changed() {
 is_normal() { [ "$(cat "$tmp/out")" = route=normal ]; }
 # no_route: nothing decided, and nothing asked of the API beyond the file list.
 no_route() { ! grep -q '^route=' "$tmp/out" && ! grep -qv 'pulls/7/files' "$tmp/calls"; }
+# skipped RC: route skip and a one-line reason, decided on the file list alone.
+skipped() {
+  [ "$1" = 0 ] && [ "$(grep -c . "$tmp/out")" = 2 ] && grep -qx 'route=skip' "$tmp/out" &&
+    grep -q '^reason=.' "$tmp/out" && [ "$(tr '\n' ';' <"$tmp/calls")" = "$expected_calls" ]
+}
+run_state() { echo "rc=$rc, out='$(tr '\n' ';' <"$tmp/out")', calls='$(tr '\n' ';' <"$tmp/calls")', log='$(cat "$tmp/log")'"; }
 
 # --- G2. normal / stale-base PR passes without calling git -------------------
 run_changed '[[{"filename":"README.md"},{"filename":"tests/foo.sh"}]]'; rc=$?
@@ -159,34 +167,28 @@ else
   bad "G4: empty PR file list (rc=$rc, log='$(cat "$tmp/log")')"
 fi
 
-# --- G5. PR edits workflow on page 1 -> red, no route written ----------------
+# --- G5. PR edits workflow on page 1 -> skip with a reason -------------------
 SWITCH=off run_changed '[[{"filename":".github/workflows/claude-code-review.yml"}]]'; rc=$?
-if [ "$rc" != 0 ] \
-  && grep -qF "This PR changes the review workflow" "$tmp/log" \
-  && no_route; then
-  ok "G5: workflow edit on page 1 fails closed, no route written"
+if skipped "$rc"; then
+  ok "G5: workflow edit on page 1 routes to skip with a reason"
 else
-  bad "G5: workflow edit on page 1 (rc=$rc, calls='$(tr '\n' ';' <"$tmp/calls")', log='$(cat "$tmp/log")')"
+  bad "G5: workflow edit on page 1 ($(run_state))"
 fi
 
-# --- G6. PR edits workflow on page 2 -> red, no route written ----------------
+# --- G6. PR edits workflow on page 2 -> skip with a reason -------------------
 SWITCH=off run_changed '[[{"filename":"a.md"}],[{"filename":".github/workflows/claude-code-review.yml"}]]'; rc=$?
-if [ "$rc" != 0 ] \
-  && grep -qF "This PR changes the review workflow" "$tmp/log" \
-  && no_route; then
-  ok "G6: workflow edit on page 2 fails closed, no route written"
+if skipped "$rc"; then
+  ok "G6: workflow edit on page 2 routes to skip with a reason"
 else
-  bad "G6: workflow edit on page 2 (rc=$rc, calls='$(tr '\n' ';' <"$tmp/calls")', log='$(cat "$tmp/log")')"
+  bad "G6: workflow edit on page 2 ($(run_state))"
 fi
 
-# --- G7. PR renames workflow away -> red, no route written -------------------
+# --- G7. PR renames workflow away -> skip with a reason ----------------------
 SWITCH=off run_changed '[[{"filename":".github/workflows/other.yml","status":"renamed","previous_filename":".github/workflows/claude-code-review.yml"}]]'; rc=$?
-if [ "$rc" != 0 ] \
-  && grep -qF "This PR changes the review workflow" "$tmp/log" \
-  && no_route; then
-  ok "G7: rename away from workflow file fails closed, no route written"
+if skipped "$rc"; then
+  ok "G7: rename away from workflow file routes to skip with a reason"
 else
-  bad "G7: rename away from workflow file (rc=$rc, calls='$(tr '\n' ';' <"$tmp/calls")', log='$(cat "$tmp/log")')"
+  bad "G7: rename away from workflow file ($(run_state))"
 fi
 
 # --- G8a. 3000-file truncated response (30x100 pages) -> red, no route written
@@ -212,12 +214,10 @@ fi
 # --- G8c. 3000 files ending with workflow file -> changed takes precedence ---
 jq -n '[range(29) as $p | [range(100) | {filename: "p\($p)/f\(.)"}]] + [[range(99) | {filename: "p29/f\(.)"}] + [{filename: ".github/workflows/claude-code-review.yml"}]]' >"$tmp/3000-wf.json"
 SWITCH=off run_changed "" "" "$tmp/3000-wf.json"; rc=$?
-if [ "$rc" != 0 ] \
-  && grep -qF "This PR changes the review workflow" "$tmp/log" \
-  && no_route; then
+if skipped "$rc"; then
   ok "G8c: workflow match at 3000th entry reports changed (takes precedence over truncated)"
 else
-  bad "G8c: workflow match at 3000th entry (rc=$rc, calls='$(tr '\n' ';' <"$tmp/calls")', log='$(cat "$tmp/log")')"
+  bad "G8c: workflow match at 3000th entry ($(run_state))"
 fi
 
 # --- G9a. gh api fails -> red, no route written ------------------------------
@@ -283,17 +283,25 @@ fi
 
 # --- V. the verdict read -------------------------------------------------------
 # verdict LABEL WANT_RC MESSAGE CREATED BODY [SINCE]: one claude[bot] comment (none when BODY
-# is empty) against the head commit; the step must end WANT_RC and print MESSAGE.
+# is empty) against the head commit; the step must end WANT_RC and print MESSAGE. The route is
+# $ROUTE_IS (default normal) with the switch on $SWITCH_IS (default unset); $FLAG is the wanted
+# workflow_edit output (default false), empty for none.
 verdict() {
-  local comments='[[]]' rc
+  local comments='[[]]' rc flag="${FLAG-false}"
   [ -z "$5" ] || comments=$(jq -cn --arg at "$4" --arg body "$5" '[[{user: {login: "claude[bot]"}, created_at: $at, body: $body}]]')
-  : >"$tmp/calls"
+  : >"$tmp/calls"; : >"$tmp/out"; : >"$tmp/summary"
   PATH="$tmp:$PATH" STUB_COMMENTS="$comments" GH_TOKEN=tok SHA="$SHA" SINCE="${6-2026-01-01T00:00:00Z}" \
     COMMENTS="repos/octo/widget/issues/7/comments?per_page=100" \
+    ROUTE="${ROUTE_IS-normal}" MODE="${SWITCH_IS-}" REASON="${REASON_IS-}" \
+    GITHUB_OUTPUT="$tmp/out" GITHUB_STEP_SUMMARY="$tmp/summary" \
     bash -e "$tmp/verify.sh" >"$tmp/log" 2>&1
   rc=$?
   [ "$rc" = 0 ] || rc=1
-  if [ "$rc" = "$2" ] && grep -qF -- "$3" "$tmp/log"; then ok "$1"; else bad "$1 (rc=$rc, log='$(cat "$tmp/log")')"; fi
+  if [ "$rc" = "$2" ] && grep -qF -- "$3" "$tmp/log" && [ "$(cat "$tmp/out")" = "${flag:+workflow_edit=$flag}" ]; then
+    ok "$1"
+  else
+    bad "$1 ($(run_state))"
+  fi
 }
 new=2026-01-01T00:01:00Z old=2025-12-31T23:59:00Z
 rerun="Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review)."
@@ -305,6 +313,41 @@ verdict "V5: a PASS from before the start does not count" 1 "without posting a c
 verdict "V6: a comment without a verdict line is red and says to re-run all jobs" 1 "$rerun" "$new" "Looks good."
 verdict "V7: a PASS naming another commit is red" 1 "No VERDICT line naming $SHA" "$new" "VERDICT: PASS ${SHA//0/f}"
 verdict "V8: without a start time no PASS counts" 1 "start time" "$new" "VERDICT: PASS $SHA" ""
+
+# On a skip there is no start time, as no review ran.
+skip_text="Review skipped: this PR edits the review workflow, and the switch is off. It is not merged automatically: merge it by hand after a fresh-context review."
+ROUTE_IS=skip REASON_IS="the switch is off" FLAG=true \
+  verdict "V9a: route skip is green, holds the PR and prints a notice with the reason" 0 "::notice::$skip_text" "$new" "" ""
+if [ "$(cat "$tmp/summary")" = "$skip_text" ]; then ok "V9b: the same text is the step summary"; else bad "V9b: the same text is the step summary (got '$(cat "$tmp/summary")')"; fi
+if [ -s "$tmp/log" ] && [ ! -s "$tmp/calls" ]; then ok "V9c: a skip calls no API"; else bad "V9c: a skip calls no API ($(tr '\n' ';' <"$tmp/calls"))"; fi
+ROUTE_IS=skip SWITCH_IS=merge REASON_IS="its head is elsewhere" FLAG=true \
+  verdict "V9d: route skip holds the PR with the switch on merge too" 0 "::notice::Review skipped: this PR edits the review workflow" "$new" "VERDICT: PASS $SHA"
+
+held="a hand merge"
+ROUTE_IS=main-copy SWITCH_IS=merge FLAG=false \
+  verdict "V10a: main-copy with merge: a PASS counts, the flag is false" 0 "Review of $SHA passed." "$new" "VERDICT: PASS $SHA"
+if [ -s "$tmp/log" ] && ! grep -q '::notice::' "$tmp/log"; then ok "V10b: and nothing says it waits"; else bad "V10b: and nothing says it waits (log='$(cat "$tmp/log")')"; fi
+for switch in review "" off Merge "merge "; do
+  ROUTE_IS=main-copy SWITCH_IS="$switch" FLAG=true \
+    verdict "V11a: main-copy with the switch at '$switch': a PASS is green, the flag is true" 0 "Review of $SHA passed." "$new" "VERDICT: PASS $SHA"
+  if grep '^::notice::' "$tmp/log" | grep -F "$held" >/dev/null; then
+    ok "V11b: '$switch': a notice says the PR waits for a hand merge"
+  else
+    bad "V11b: '$switch': a notice says the PR waits for a hand merge (log='$(cat "$tmp/log")')"
+  fi
+done
+for pair in review:true merge:false; do
+  export ROUTE_IS=main-copy SWITCH_IS="${pair%%:*}" FLAG="${pair#*:}"
+  verdict "V12a: main-copy with $SWITCH_IS: a BLOCK is red" 1 "The review found critical, high or medium issues" "$new" "VERDICT: BLOCK $SHA"
+  verdict "V12b: main-copy with $SWITCH_IS: no comment is red" 1 "$rerun" "$new" ""
+  verdict "V12c: main-copy with $SWITCH_IS: no verdict line is red" 1 "$rerun" "$new" "Looks good."
+done
+unset ROUTE_IS SWITCH_IS FLAG
+for route in "" other Normal "normal "; do
+  ROUTE_IS="$route" SWITCH_IS=merge FLAG="" \
+    verdict "V13: the unknown route '$route' is red and sets no flag, even beside a PASS" 1 "::error::" "$new" "VERDICT: PASS $SHA"
+  [ ! -s "$tmp/calls" ] || bad "V13: the unknown route '$route' calls no API ($(tr '\n' ';' <"$tmp/calls"))"
+done
 
 [ "$fail" = 0 ] && echo "review-workflow-guard: all checks passed"
 exit "$fail"

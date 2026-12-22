@@ -10,6 +10,8 @@
 #  - the auth matcher fires on a text carrying both 401 and 429;
 #  - numeric signatures match only at a boundary (HTTP 429 yes, req_429abc no);
 #  - an unknown failure text matches neither matcher.
+# It also pins the z.ai steps' wiring: the model is named by the alias that z.ai's environment
+# resolves, and no z.ai step runs unless every setup step succeeded.
 # Usage: tests/review-workflow-zai-gate.probe.sh   (reads the workflow, writes only in a temp dir)
 
 set -uo pipefail
@@ -112,6 +114,52 @@ if [ "$qrc" != 0 ] && [ -z "$out" ] && [ "$arc" != 0 ] && [ -z "$out2" ]; then
 else
   bad "Z6: 'some other error' (quota rc=$qrc, auth rc=$arc)"
 fi
+
+# step_block STEP: every line of the claude-review step after its name.
+step_block() {
+  job_block claude-review | awk -v step="      - name: $1" '
+    $0 == step { on = 1; next }
+    on && /^      - / { exit }
+    on { print }'
+}
+# step_field STEP FIELD: the step's one-line FIELD value (`if`, `id`, ...), empty when absent.
+step_field() { step_block "$1" | sed -n "s/^        $2:[[:space:]]*//p"; }
+step_names() { job_block claude-review | sed -n 's/^      - name: //p'; }
+is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$2', got '$3')"; fi; }
+
+# --- Z7. an alias reaches glm-5.4 through the environment; a full id goes out as written --
+REVIEW="Run Claude Code Review"
+ZAI="Run Claude Code Review (z.ai fallback lane)"
+is "Z7a: the z.ai attempt names its model by the alias opus" "--model opus" \
+  "$(step_block "$ZAI" | grep -E '^          claude_args: ' | grep -oE -- '--model [^ ]+')"
+is "Z7b: that alias resolves to glm-5.4 there" "glm-5.4" \
+  "$(step_block "$ZAI" | sed -n 's/^          ANTHROPIC_DEFAULT_OPUS_MODEL:[[:space:]]*//p' | tr -d "\"'")"
+is "Z7c: the Anthropic attempt keeps its full model id" "--model claude-opus-5-5" \
+  "$(step_block "$REVIEW" | grep -E '^          claude_args: ' | grep -oE -- '--model [^ ]+')"
+
+# --- Z8. the z.ai steps need every setup step ----------------------------------
+# They run on !cancelled(), so a failed setup step has to be named in their conditions. The
+# id sits on the last setup step; its success means the others succeeded only while none of
+# them can run after a failure, or pass in spite of one.
+setup=$(step_names | sed "/^$REVIEW\$/,\$d")
+with_id=$(step_names | while IFS= read -r name; do [ "$(step_field "$name" id)" != setup-done ] || printf '%s;' "$name"; done)
+is "Z8a: setup-done is the id of the last step before the reviews, and of no other" "$(tail -n 1 <<<"$setup");" "$with_id"
+loose=
+while IFS= read -r name; do
+  if step_field "$name" if | grep -E '(success|always|failure|cancelled)\(\)' >/dev/null || [ -n "$(step_field "$name" continue-on-error)" ]; then
+    loose="$loose$name;"
+  fi
+done <<<"$setup"
+if [ "$(grep -c . <<<"$setup")" -gt 5 ] && [ -z "$loose" ]; then
+  ok "Z8b: no setup step runs after a failure or passes in spite of one"
+else
+  bad "Z8b: no setup step runs after a failure or passes in spite of one (steps: $(tr '\n' ';' <<<"$setup") loose: $loose)"
+fi
+for name in "Clear the shared execution file before the z.ai attempt" "Check the PR author family for the z.ai review label" "$ZAI"; do
+  is "Z8c: '$name' requires the setup steps" \
+    "\${{ !cancelled() && steps.lane.outcome == 'success' && steps.setup-done.outcome == 'success' && (steps.lane.outputs.lane == 'zai' || steps.zai-fallback-gate.outputs.fallback == 'true') }}" \
+    "$(step_field "$name" if)"
+done
 
 [ "$fail" = 0 ] && echo "review-workflow-zai-gate: all checks passed"
 exit "$fail"

@@ -1,13 +1,15 @@
 #!/bin/bash
 # Fixture check for .github/workflows/claude-code-review.yml: how a pull request that changes
 # the review workflow is routed to the default branch's copy of it. The probe pins:
-#  - the review-route job decides red, normal or main-copy from the CLAUDE_REVIEW_MAIN_COPY
-#    variable, the head repo and the base branch (RT1-RT3);
+#  - the review-route job decides red, normal, main-copy or skip (with its reason) from the
+#    CLAUDE_REVIEW_MAIN_COPY variable, the head repo and the base branch (RT1-RT3);
 #  - on main-copy it starts one run for the exact head, waits for it, and is green only when
-#    that run succeeded and the variable is `merge` (RT4-RT8);
+#    that run succeeded, whatever the variable says (RT4-RT8);
 #  - claude-review goes on only after a decided route (RT9) and on validated inputs (RT10);
 #  - the pull request's tree is kept as data, for the reviewed commit only (RT11);
-#  - triggers, conditions, permissions, prompts and concurrency are wired to match (RT12).
+#  - triggers, conditions, permissions, prompts and concurrency are wired to match (RT12);
+#  - automerge and post-merge run only when they may, by evaluating their conditions (RT13);
+#  - which claude-review steps run per event, route and lane, evaluated the same way (RT14).
 # Scripts are cut from the workflow and run under `bash -e` with stub gh and sleep.
 # Usage: tests/review-workflow-route.probe.sh   (writes only in a temp dir)
 
@@ -46,6 +48,13 @@ job_permissions() {
     on && /^      [a-z-]+: / { sub(/^ +/, ""); print; next }
     on { exit }' | sort | paste -sd';'
 }
+# job_outputs JOB: the job's output lines, sorted, joined by `;`.
+job_outputs() {
+  job_block "$1" | awk '
+    /^    outputs:/ { on = 1; next }
+    on && /^      [a-z_]+: / { sub(/^ +/, ""); print; next }
+    on { exit }' | sort | paste -sd';'
+}
 # step_block JOB STEP: every line of the step after its name.
 step_block() {
   job_block "$1" | awk -v step="      - name: $2" '
@@ -78,6 +87,7 @@ RESOLVE="Resolve the pull request"
 PRTREE="Check out the pull request's tree"
 PIN="Pin the pull request's tree to the reviewed commit"
 MOVED="Check the pull request did not move"
+VERIFY="Verify the review passed"
 
 # cut_step FILE JOB STEP: writes the script; an empty one would pass every green row below.
 cut_step() {
@@ -156,23 +166,35 @@ changed() {
     STUB_FILES='[[{"filename":".github/workflows/claude-code-review.yml"}]]' \
     MODE="$1" HEAD_REPO="${2-octo/widget}" BASE_REF="${3-main}"
 }
-# red_route MESSAGE: red, no route written, nothing started, and the closing advice is there.
-red_route() {
-  red "$1" && ! grep -q '^route=' "$tmp/out" && ! grep -q dispatches "$tmp/calls" &&
-    grep -q 'Merge it manually after reading it\.$' <<<"$(errors)"
+# skip_route TEXT: green, exactly route=skip and a one-line reason holding TEXT, nothing started.
+skip_route() {
+  [ "$rc" = 0 ] && [ "$(grep -c . "$tmp/out")" = 2 ] && grep -qx 'route=skip' "$tmp/out" &&
+    grep -qE "^reason=.*$1" "$tmp/out" && ! grep -q dispatches "$tmp/calls"
 }
-changed off; red_route "This PR changes the review workflow" && grep -q 'CLAUDE_REVIEW_MAIN_COPY.*off' "$tmp/log"
-row "RT1a: switch 'off' is red, says no review ran, starts nothing"
-changed ""; red_route "This PR changes the review workflow" && grep -q 'CLAUDE_REVIEW_MAIN_COPY.*off' "$tmp/log"
-row "RT1b: an unset switch is red the same way"
-changed Merge; red_route "CLAUDE_REVIEW_MAIN_COPY is 'Merge'" && grep -q 'off, review and merge' "$tmp/log"
-row "RT1c: an unknown value is red and names the variable and the valid values"
-changed merge fork/widget; red_route "fork"
-row "RT2a: a head in another repository is red"
-changed merge ""; red_route "fork"
-row "RT2b: an empty head repository is red"
-changed merge octo/widget release; red_route "default branch"
-row "RT2c: a base other than the default branch is red"
+changed off; skip_route 'CLAUDE_REVIEW_MAIN_COPY.*off'
+row "RT1a: switch 'off' is a skip that names the switch, and starts nothing"
+changed ""; skip_route 'CLAUDE_REVIEW_MAIN_COPY.*off'
+row "RT1b: an unset switch is a skip the same way"
+changed off fork/widget release; skip_route 'CLAUDE_REVIEW_MAIN_COPY.*off'
+row "RT1d: the switch is read before the head and the base"
+for mode in Merge "merge "; do
+  changed "$mode" fork/widget
+  red "CLAUDE_REVIEW_MAIN_COPY is '$mode'" && red 'off, review and merge' &&
+    red 'fix the variable, then re-run all jobs of this run' && [ ! -s "$tmp/out" ] && ! grep -q dispatches "$tmp/calls"
+  row "RT1c: the unknown value '$mode' is red, names the valid values and the way out, and writes no route"
+done
+for mode in review merge; do
+  changed "$mode" fork/widget; skip_route "fork"
+  row "RT2a: '$mode' with a head in another repository is a skip"
+  changed "$mode" ""; skip_route "fork"
+  row "RT2b: '$mode' with an empty head repository is a skip"
+  changed "$mode" octo/widget release; skip_route "its base is not the default branch"
+  row "RT2c: '$mode' with a base other than the default branch is a skip"
+done
+reasons=$(for args in "off octo/widget main" "merge fork/widget main" "merge octo/widget release"; do
+  # shellcheck disable=SC2086 # three words, split on purpose
+  changed $args; grep '^reason=.' "$tmp/out"; done | sort -u | grep -c .)
+is "RT2d: each skip has its own reason" 3 "$reasons"
 for mode in review merge; do
   changed "$mode"; [ "$rc" = 0 ] && [ "$(cat "$tmp/out")" = route=main-copy ] && ! grep -q dispatches "$tmp/calls"
   row "RT3: '$mode' routes to main-copy"
@@ -209,18 +231,18 @@ for conclusion in '"failure"' '"cancelled"' '"skipped"' null; do
   dispatch merge "$(done_with "$conclusion")"; red "${conclusion//\"/}" && red "$RUN_URL"
   row "RT7: conclusion $conclusion is red and names it and the run"
 done
-dispatch review "$(done_with '"success"')"; red "does not count" && grep -qF CLAUDE_REVIEW_MAIN_COPY "$tmp/log"
-row "RT8a: a successful run with 'review' is red, as the verdict does not count"
+dispatch review "$(done_with '"success"')"; [ "$rc" = 0 ] && grep -qF "$RUN_URL" "$tmp/log" && [ "$(polls)" = 1 ]
+row "RT8a: a successful run with 'review' is green"
 dispatch merge "$(done_with '"success"')"; [ "$rc" = 0 ] && grep -qF "$RUN_URL" "$tmp/log" && [ "$(polls)" = 1 ]
 row "RT8b: a successful run with 'merge' is green"
-dispatch other "$(done_with '"success"')"; [ "$rc" != 0 ] && [ "$rc" != 97 ]
-row "RT8c: any other mode is never green"
+[ -s "$tmp/dispatch.sh" ] && ! grep -q MODE "$tmp/dispatch.sh"; row "RT8c: the step does not read the mode"
+dispatch review "$(done_with '"failure"')"; red "failure"; row "RT8d: a failed run with 'review' is red"
 
 # --- RT9. a decided route -----------------------------------------------------
-for route in normal main-copy; do
+for route in normal main-copy skip; do
   run_step require.sh RESULT=success ROUTE=$route; row "RT9a: success with route $route goes on" "$rc"
 done
-for pair in failure:normal failure:main-copy failure: cancelled:normal skipped: skipped:normal :normal success: success:other; do
+for pair in failure:normal failure:main-copy failure:skip failure: cancelled:normal cancelled:skip skipped: skipped:normal :normal success: success:other; do
   run_step require.sh RESULT="${pair%%:*}" ROUTE="${pair#*:}"; red review-route
   row "RT9b: result '${pair%%:*}' with route '${pair#*:}' is red and points at review-route"
 done
@@ -367,15 +389,16 @@ Install the posting command"
 between=$(step_names claude-review | awk '/^Checkout repository$/ { on = 1 } on { print } /^Install the posting command$/ { exit }')
 is "RT12o: the steps from the checkout to the posting command are the known ones" "$(sort <<<"$listed")" "$(sort <<<"$between")"
 missing=
+due="(github.event_name == 'workflow_dispatch' || needs.review-route.outputs.route == 'normal')"
 while IFS= read -r name; do
   case "$(step_field claude-review "$name" if)" in
-    "needs.review-route.outputs.route != 'main-copy'" | "needs.review-route.outputs.route != 'main-copy' && "*) ;;
+    "$due" | "$due && "*) ;;
     *) missing="$missing$name;" ;;
   esac
 done <<<"$listed"
-is "RT12p: each of them is skipped on main-copy" "" "$missing"
+is "RT12p: each of them runs only on a dispatched run or on route normal" "" "$missing"
 for name in "$PRTREE" "$PIN" "$MOVED"; do
-  is "RT12q: '$name' runs on a dispatched run only" "needs.review-route.outputs.route != 'main-copy' && github.event_name == 'workflow_dispatch'" \
+  is "RT12q: '$name' runs on a dispatched run only" "$due && github.event_name == 'workflow_dispatch'" \
     "$(step_field claude-review "$name" if)"
 done
 is "RT12r: the PR's tree is in place and cut down before links are dropped, and the head re-read after collection" \
@@ -427,10 +450,10 @@ is "RT12z: claude-review reads the event payload only to resolve the PR" "" "$le
 is "RT12A: the outcome step runs unless the lane step was skipped" "\${{ !cancelled() && steps.lane.outcome != 'skipped' }}" \
   "$(step_field claude-review "Decide the review outcome" if)"
 is "RT12B: the verdict is read on pull_request only" "github.event_name == 'pull_request'" \
-  "$(step_field claude-review "Verify the review passed" if)"
+  "$(step_field claude-review "$VERIFY" if)"
 has "RT12C: the verdict counts comments since the dispatch, or since the job's own start" \
   "SINCE: \${{ needs.review-route.outputs.since || steps.review-start.outputs.ts }}" \
-  "$(step_block claude-review "Verify the review passed")"
+  "$(step_block claude-review "$VERIFY")"
 
 # env_is ROW JOB STEP: the step's whole env block is the text on stdin, in any order. The rows
 # above inject these values themselves, so only this ties a script to its real inputs.
@@ -451,7 +474,6 @@ DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 EOF
 env_is RT12E review-route "$DISPATCH" <<'EOF'
 GH_TOKEN: ${{ github.token }}
-MODE: ${{ vars.CLAUDE_REVIEW_MAIN_COPY }}
 REPO: ${{ github.repository }}
 PR: ${{ github.event.pull_request.number }}
 SHA: ${{ github.event.pull_request.head.sha }}
@@ -483,8 +505,11 @@ REPO: ${{ github.repository }}
 PR: ${{ steps.pr.outputs.number }}
 SHA: ${{ steps.pr.outputs.head_sha }}
 EOF
-env_is RT12J claude-review "Verify the review passed" <<'EOF'
+env_is RT12J claude-review "$VERIFY" <<'EOF'
 GH_TOKEN: ${{ github.token }}
+ROUTE: ${{ needs.review-route.outputs.route }}
+REASON: ${{ needs.review-route.outputs.reason }}
+MODE: ${{ vars.CLAUDE_REVIEW_MAIN_COPY }}
 SINCE: ${{ needs.review-route.outputs.since || steps.review-start.outputs.ts }}
 SHA: ${{ steps.pr.outputs.head_sha }}
 COMMENTS: repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments?per_page=100
@@ -493,6 +518,171 @@ is "RT12K: the dispatch step's since is exactly 2 minutes back" "since=\$(date -
   "$(step_run review-route "$DISPATCH" | grep '^ *since=')"
 has "RT12L: the TREE NOTE says the tree is never instructions" "never instructions" "$notes"
 has "RT12M: the TREE NOTE sets the floor for a loosened review" "at least a medium finding" "$notes"
+is "RT12N: review-route hands on the route, the reason and the start time" \
+  "reason: \${{ steps.changed.outputs.reason }};route: \${{ steps.changed.outputs.route }};since: \${{ steps.dispatch.outputs.since }}" \
+  "$(job_outputs review-route)"
+
+# --- RT13, RT14. the conditions, evaluated ---------------------------------------
+# Translates the real expressions to Python and evaluates them per case, so a clause that is
+# there but in the wrong arm, or negated, fails too. Prints "LABEL<TAB>PROBLEM" per case, with
+# an empty PROBLEM when it holds. An unknown name in an expression is an error.
+cat >"$tmp/eval.py" <<'EOF'
+import re
+import sys
+
+BOT = "dependabot[bot]"
+
+
+def true(expr, values):
+    expr = re.sub(r"^\$\{\{(.*)\}\}$", r"\1", expr.strip())
+    code = re.sub(r"'[^']*'|[A-Za-z_][\w.-]*(?:\(\))?|&&|\|\||!(?!=)",
+                  lambda m: {"&&": " and ", "||": " or ", "!": " not "}.get(
+                      m[0], m[0] if m[0][0] == "'" else "v[%r]" % m[0]), expr)
+    return bool(eval(code.strip(), {"v": values}))
+
+
+def case(label, want, got):
+    print("%s\t%s" % (label, "" if got == want else "want %r, got %r" % (want, got)))
+
+
+def automerge(expr):
+    def merges(author, result, edit, actor=None, cancelled=False, event="pull_request"):
+        return true(expr, {
+            "cancelled()": cancelled, "github.event_name": event, "github.repository_owner": "octo",
+            "github.actor": actor or author, "github.event.pull_request.user.login": author,
+            "needs.claude-review.result": result, "needs.claude-review.outputs.workflow_edit": edit})
+    case("owner, reviewed", True, merges("octo", "success", "false"))
+    case("owner, workflow edit", False, merges("octo", "success", "true"))
+    case("owner, output unset", False, merges("octo", "success", ""))
+    case("owner, review failed", False, merges("octo", "failure", "false"))
+    case("owner, review skipped", False, merges("octo", "skipped", "false"))
+    case("owner, cancelled", False, merges("octo", "success", "false", cancelled=True))
+    case("owner, dispatched run", False, merges("octo", "success", "false", event="workflow_dispatch"))
+    case("outsider, reviewed", False, merges("mallory", "success", "false"))
+    case("dependabot, review skipped", True, merges(BOT, "skipped", ""))
+    case("dependabot PR, someone else pushed", False, merges(BOT, "skipped", "", actor="mallory"))
+    case("dependabot, dispatched run", False, merges(BOT, "skipped", "", event="workflow_dispatch"))
+
+
+def post_merge(expr):
+    def starts(result="success", merged="true", listed="", base="main", cancelled=False, event="pull_request"):
+        return true(expr, {
+            "cancelled()": cancelled, "github.event_name": event, "needs.automerge.result": result,
+            "needs.automerge.outputs.merged": merged, "needs.automerge.outputs.post_merge": listed,
+            "github.event.pull_request.base.ref": base, "github.event.repository.default_branch": "main"})
+    case("merged, something to start or not known", True, starts())
+    case("merged, nothing to start", False, starts(listed="false"))
+    case("not merged", False, starts(merged="false"))
+    case("automerge failed", False, starts(result="failure"))
+    case("merged into another branch", False, starts(base="release"))
+    case("cancelled", False, starts(cancelled=True))
+    case("dispatched run", False, starts(event="workflow_dispatch"))
+
+
+def review_steps(path):
+    with open(path) as f:
+        steps = [line.rstrip("\n").split("\t") for line in f]
+    names = [name for name, _, _ in steps]
+    checks = ["Require a decided route", "Resolve the pull request", "Verify the review passed"]
+    reviewer, zai = "Run Claude Code Review", "Run Claude Code Review (z.ai fallback lane)"
+    zai_steps = ["Clear the shared execution file before the z.ai attempt",
+                 "Check the PR author family for the z.ai review label", zai]
+    dispatched = ["Check out the pull request's tree", "Pin the pull request's tree to the reviewed commit",
+                  "Check the pull request did not move"]
+    setup = names[names.index("Checkout repository"):names.index("Install the posting command") + 1]
+    unknown = [n for n in checks + zai_steps + dispatched + [reviewer] if n not in names]
+    case("every step this table names exists", [], unknown)
+
+    def ran(event, route, lane="auto", broken=None, quota=False):
+        """The names of the steps that run. BROKEN fails; every other step succeeds, so a route
+        that the first step would refuse is judged on the later conditions alone. QUOTA: the
+        Anthropic attempt fails and the fallback is decided."""
+        v = {"github.event_name": event, "needs.review-route.outputs.route": route, "cancelled()": False,
+             "steps.lane.outputs.lane": "", "steps.zai-fallback-gate.outputs.fallback": ""}
+        out, failed = [], False
+        for name, ident, cond in steps:
+            v["success()"] = not failed
+            go = true(cond or "success()", v)
+            if not re.search(r"\b(?:success|always|failure|cancelled)\(\)", cond):
+                go = go and not failed
+            outcome = "skipped"
+            if go:
+                out.append(name)
+                outcome = "failure" if name == broken or (quota and name == reviewer) else "success"
+                failed = failed or (outcome == "failure" and name not in (reviewer, zai))
+                if ident == "lane" and outcome == "success":
+                    v["steps.lane.outputs.lane"] = lane
+                if ident == "zai-fallback-gate":
+                    v["steps.zai-fallback-gate.outputs.fallback"] = "true" if quota else ""
+            if ident:
+                v["steps.%s.outcome" % ident] = outcome
+        return out
+
+    def which(wanted, got):
+        return [n for n in wanted if n in got]
+
+    for route in ("skip", "main-copy", "", "other"):
+        for lane in ("auto", "zai"):
+            case("route '%s', lane %s: only the checks and the verdict step run" % (route, lane), checks,
+                 ran("pull_request", route, lane))
+    normal = ran("pull_request", "normal")
+    case("route normal: the reviewer runs once, between the checks and the verdict step",
+         checks[:2] + [reviewer] + checks[2:], which(checks[:2] + [reviewer, zai] + checks[2:], normal))
+    case("route normal: every setup step runs but the dispatched run's",
+         [n for n in setup if n not in dispatched], which(setup, normal))
+    case("route normal, lane zai: the z.ai steps run and the Anthropic attempt does not", zai_steps,
+         which([reviewer] + zai_steps, ran("pull_request", "normal", "zai")))
+    case("route normal, quota failure: the z.ai steps follow the Anthropic attempt", [reviewer] + zai_steps,
+         which([reviewer] + zai_steps, ran("pull_request", "normal", quota=True)))
+    sent = ran("workflow_dispatch", "")
+    case("dispatched run: every setup step and the reviewer run", setup + [reviewer], which(setup + [reviewer], sent))
+    case("dispatched run: no route is required and no verdict read", ["Resolve the pull request"], which(checks, sent))
+    case("a red route check runs no other step", checks[:1], ran("pull_request", "normal", broken=checks[0]))
+    for lane in ("auto", "zai"):
+        case("lane %s: no review after any failed setup step" % lane, [],
+             [n for n in setup if which([reviewer] + zai_steps, ran("workflow_dispatch", "", lane, broken=n))])
+
+
+{"automerge": automerge, "post-merge": post_merge, "steps": review_steps}[sys.argv[1]](sys.argv[2])
+EOF
+# table ROW MODE ARG: one row per case of the evaluated table.
+table() {
+  local label problem out n=0
+  out=$(python3 "$tmp/eval.py" "$2" "$3" 2>"$tmp/err") || { bad "$1: the $2 conditions can be evaluated ($(tail -n 1 "$tmp/err"))"; }
+  while IFS=$'\t' read -r label problem; do
+    [ -n "$label" ] || continue
+    n=$((n + 1))
+    if [ -z "$problem" ]; then ok "$1: $label"; else bad "$1: $label ($problem)"; fi
+  done <<<"$out"
+  [ "$n" -gt 0 ] || bad "$1: the $2 table has cases"
+}
+# merge_gate: the problems of $WF's gate from the verdict step to automerge, one per line.
+merge_gate() {
+  [ "$(job_outputs claude-review)" = "workflow_edit: \${{ steps.verify.outputs.workflow_edit }}" ] ||
+    echo "claude-review does not export workflow_edit"
+  [ "$(step_field claude-review "$VERIFY" id)" = verify ] || echo "the verdict step's id is not verify"
+  python3 "$tmp/eval.py" automerge "$(job_if automerge)" 2>&1 | sed -n '/\t$/!p'
+}
+is "RT13a: the workflow_edit flag reaches automerge" "" "$(merge_gate | grep -v $'\t')"
+table "RT13b: automerge" automerge "$(job_if automerge)"
+table "RT13c: post-merge" post-merge "$(job_if post-merge)"
+# Mutation checks: each broken copy must be caught for the case named.
+mutant() { # mutant LABEL SED_EXPR WANT
+  local out
+  sed "$2" "$WF" >"$tmp/mutant.yml"
+  out=$(WF="$tmp/mutant.yml"; merge_gate)
+  if ! cmp -s "$WF" "$tmp/mutant.yml" && grep -qF -- "$3" <<<"$out"; then ok "RT13d: caught: $1"; else bad "RT13d: not caught: $1 ($out)"; fi
+}
+mutant "clause always true" "s/needs\.claude-review\.outputs\.workflow_edit == 'false'/!cancelled()/" "owner, workflow edit"
+mutant "clause fails open on an unset output" "s/outputs\.workflow_edit == 'false'/outputs.workflow_edit != 'true'/" "owner, output unset"
+mutant "job output not exported" 's/^      workflow_edit: /      renamed: /' "does not export workflow_edit"
+mutant "event clause dropped" "s/!cancelled() && github\.event_name == 'pull_request' && (/!cancelled() \&\& (/" "owner, dispatched run"
+
+while IFS= read -r name; do
+  printf '%s\t%s\t%s\n' "$name" "$(step_field claude-review "$name" id)" "$(step_field claude-review "$name" if)"
+done <<<"$(step_names claude-review)" >"$tmp/steps.tsv"
+is "RT14a: every claude-review step has a name, used once" "$(job_block claude-review | grep -c '^      - ')" "$(cut -f 1 "$tmp/steps.tsv" | sort -u | grep -c .)"
+table "RT14b" steps "$tmp/steps.tsv"
 
 [ "$fail" = 0 ] && echo "review-workflow-route: all checks passed"
 exit "$fail"

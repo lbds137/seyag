@@ -2,7 +2,7 @@
 # Fixture check for .github/workflows/claude-code-review.yml: what limits the reviewer in
 # both lanes. The probe pins:
 #  - both lanes pass the same `settings` (PreToolUse on every tool, onFailure block) and
-#    the same claude_args (closed tool list);
+#    the same claude_args (closed tool list) but for the model name;
 #  - the settings check and the two install steps run before the reviewer, and each lane
 #    reports its refused tool calls;
 #  - the repository-settings check accepts plain settings, refuses incompatible ones and
@@ -59,11 +59,14 @@ is "R1b: settings hook every tool, block on failure, and set the memory variable
   and (.hooks.PreToolUse[0].hooks[0]
     | .type == "command" and .onFailure == "block"
       and (.command | contains("/usr/local/lib/claude-review/review-guard.py")))' "$tmp/settings.json" 2>&1)"
-if [ -n "$(args_of 2)" ] && [ "$(args_of 1)" = "$(args_of 2)" ] && [ -z "$(args_of 3)" ] &&
-  grep -qF -- '--tools "Bash,Read,Write,Grep,Glob" --allowed-tools "Bash(post-review),Edit(/.review-context/review.md)"' <<<"$(args_of 1)"; then
-  ok "R1c: both lanes pass the same closed tool list"
+# Only the model name may differ: a full id on the Anthropic lane, an alias on z.ai's.
+args1=$(args_of 1)
+if [ -n "$(args_of 2)" ] && [ "$(args_of 2)" = "${args1/--model claude-opus-5-5 /--model opus }" ] && [ "$(args_of 2)" != "$args1" ] &&
+  [ -z "$(args_of 3)" ] &&
+  grep -qF -- '--tools "Bash,Read,Write,Grep,Glob" --allowed-tools "Bash(post-review),Edit(/.review-context/review.md)"' <<<"$args1"; then
+  ok "R1c: both lanes pass the same closed tool list, and only the model name differs"
 else
-  bad "R1c: both lanes pass the same closed tool list"
+  bad "R1c: both lanes pass the same closed tool list, and only the model name differs ($args1 | $(args_of 2))"
 fi
 order="$(line_of "Check the repository's Claude settings") $(line_of "Install the review guard") $(line_of "Install the posting command") $(grep -n -m1 'uses: anthropics/claude-code-action@' "$WF" | cut -d: -f1)"
 # shellcheck disable=SC2086 # four line numbers, split on purpose

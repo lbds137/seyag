@@ -838,7 +838,7 @@ run "AS1: automerge skipped on green open non-draft PR -> CI_GATE_AUTOMERGE_SKIP
   FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=Probes SYG_CI_REVIEW="Claude Code Review" \
   SYG_CI_AUTOMERGE_JOB=automerge FAKE_GH_JOBLIST="$AS_JOBS_SKIPPED" \
   FAKE_GH_JOBLIST_LOG="$JOBLIST_LOG_AS1"
-[[ "$OUT" == *"CI_GATE_AUTOMERGE_SKIPPED"* && "$OUT" != *"CI_COMPLETE"* && "$OUT" == *"gh pr close"* ]] \
+[[ "$OUT" == *"CI_GATE_AUTOMERGE_SKIPPED"* && "$OUT" != *"CI_COMPLETE"* && "$OUT" == *"gh pr close"* && "$OUT" == *"held on purpose"* ]] \
   && pass "AS1: CI_GATE_AUTOMERGE_SKIPPED sentinel and gh pr close instruction" \
   || { fail "AS1: CI_GATE_AUTOMERGE_SKIPPED sentinel and gh pr close instruction"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
 JOBLIST_LINES_AS1=$({ wc -l < "$JOBLIST_LOG_AS1"; } 2>/dev/null || echo 0)
