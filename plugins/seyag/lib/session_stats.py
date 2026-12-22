@@ -153,9 +153,14 @@ def expected_nonzero_label(result_text, cmd_str, rules):
     return None
 
 
+def str_or_none(v):
+    """v when it is a string, else None: a value of another type counts as missing."""
+    return v if isinstance(v, str) else None
+
+
 def driver_key(m, sub=False):
     """The lane of one assistant message, or None for the <synthetic> placeholder."""
-    model, mid = m.get("model") or "?", m.get("id") or ""
+    model, mid = str_or_none(m.get("model")) or "?", str_or_none(m.get("id")) or ""
     if model == "<synthetic>":
         return None
     if mid.startswith("gen-"):
@@ -221,22 +226,25 @@ def stats_file(path, sub, gk, since, until, st, expected_rules=DEFAULT_EXPECTED_
                 continue
             seq.append(("a", drv))
             g = st["groups"].setdefault(gk(drv), new_group()) if inwin else None
-            mid = m.get("id")
+            mid = str_or_none(m.get("id"))
             if not mid or mid != last_mid:
                 msgno += 1
             last_mid = mid
-            for p in m.get("content") or []:
+            content = m.get("content")
+            for p in content if isinstance(content, list) else []:
                 if isinstance(p, dict) and p.get("type") == "tool_use":
-                    if p.get("id"):
-                        tool_drv[p["id"]], tool_pos[p["id"]] = drv, len(tool_names)
-                        if p.get("name") == "Bash" and isinstance(p.get("input"), dict) and isinstance(p["input"].get("command"), str):
-                            tool_cmd[p["id"]] = p["input"]["command"]
-                    tool_names.append((p.get("name"), msgno))
+                    pid = str_or_none(p.get("id"))
+                    name = p.get("name") if isinstance(p.get("name"), str) else "?"
+                    if pid:
+                        tool_drv[pid], tool_pos[pid] = drv, len(tool_names)
+                        if name == "Bash" and isinstance(p.get("input"), dict) and isinstance(p["input"].get("command"), str):
+                            tool_cmd[pid] = p["input"]["command"]
+                    tool_names.append((name, msgno))
                     if inwin:
                         g["tool_calls"] += 1
                         text = json.dumps(p.get("input"), ensure_ascii=False)
-                        for name in set(BYPASS_RE.findall(f'{p.get("name", "")} {text}')):
-                            g["bypass"][name] += 1
+                        for bypass in set(BYPASS_RE.findall(f'{name} {text}')):
+                            g["bypass"][bypass] += 1
             if inwin:
                 used = True
                 if mid:
@@ -244,18 +252,21 @@ def stats_file(path, sub, gk, since, until, st, expected_rules=DEFAULT_EXPECTED_
                 else:
                     g["anon"] += 1
                 st["anon"] += not mid
-                u = m.get("usage") or {}
-                key = (gk(drv), mid, e.get("requestId")) if mid else ("anon", st["anon"])
+                u = m.get("usage")
+                u = u if isinstance(u, dict) else {}
+                key = (gk(drv), mid, str_or_none(e.get("requestId"))) if mid else ("anon", st["anon"])
                 cur = st["usage"].setdefault(key, [gk(drv)] + [0] * len(TOKEN_FIELDS))
                 for i, f in enumerate(TOKEN_FIELDS, 1):
-                    cur[i] = max(cur[i], u.get(f) or 0)
+                    n = u.get(f)   # a count that is not a finite, non-negative int or float (a bool included) is 0
+                    n = n if isinstance(n, (int, float)) and not isinstance(n, bool) and 0 <= n < float("inf") else 0
+                    cur[i] = max(cur[i], n)
         elif not inwin:
             continue
         elif t == "user":
             c = m.get("content")
             for p in c if isinstance(c, list) else []:
                 if isinstance(p, dict) and p.get("type") == "tool_result" and p.get("is_error"):
-                    seq.append(("e", p.get("tool_use_id"), result_text(p)))
+                    seq.append(("e", str_or_none(p.get("tool_use_id")), result_text(p)))
             if is_owner_turn(t, e, sub):
                 seq.append(("o",))
         elif t == "queue-operation" and e.get("operation") == "enqueue" and isinstance(e.get("content"), str):

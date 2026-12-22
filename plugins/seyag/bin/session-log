@@ -1352,8 +1352,11 @@ def cmd_extract_due(a, since, until, shown):
     print(f"# extract-due  window {window}d ({src})")
     min_age = (window - within) * 86400
 
+    mtimes = {}   # path -> the mtime keep read, so each transcript is stat'ed once
+
     def keep(path):
-        return now - path.stat().st_mtime >= min_age
+        mtimes[path] = path.stat().st_mtime
+        return now - mtimes[path] >= min_age
 
     def corpus_index():
         # extract file name -> its paths under every corpus root, at any depth (a sweep keeps them deeper).
@@ -1368,7 +1371,7 @@ def cmd_extract_due(a, since, until, shown):
     index = None   # built on the first transcript x lens that needs it
     rows = 0
     for s in sorted(summaries(a, since, until, keep), key=lambda s: (project(s["slug"]), s["entries"][0][0], s["id"])):
-        age_secs = now - s["path"].stat().st_mtime
+        age_secs = now - mtimes[s["path"]]
         age = int(age_secs // 86400)
         due = window - age
         corpus = s["path"].parent / "mined-corpus/corpus"

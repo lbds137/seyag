@@ -165,7 +165,8 @@ that day's ledger requests, scaled down to the figure when they exceed it.
 Prints
 {session_id, day, booked, cost_usd[, kind][, reason]}: reason is "no tokens",
 "request_id already in the ledger" or "unpriced model" (booked, cost null). Exit 2 on bad
-input or an unset SYG_CREDIT_LEDGER, 1 when pricing fails; neither writes. A booked
+input, a malformed existing entry for the session's day (the message names the
+field) or an unset SYG_CREDIT_LEDGER, 1 when pricing fails; neither writes. A booked
 request is priced once and never re-priced, so one booked while its model had no
 price stays uncounted. Every booking rewrites the ledger, so this is for occasional
 calls, not thousands a day.
@@ -183,7 +184,8 @@ premium (fast requests are counted and priced at standard rates), server tool
 requests (web search, web fetch: counted only), and models with no table row
 (tokens recorded, no cost added, listed in unpriced_models). A failing price
 table aborts the call (no write), so a transient failure cannot zero recorded
-spend.
+spend. A booked entry's unpriced_models lists every model booked at least once
+while it had no price, so such a model's cost_usd can still be a number.
 
 Balance (an estimate): each ledger entry is a spend event at its last_ts. Events
 are replayed in time order against the grants, drawing from the soonest-expiring
@@ -495,7 +497,10 @@ def read_ledger(path):
 
 
 def write_ledger(path, entries, garbage):
-    entries = sorted(entries, key=lambda e: (e["day"], e.get("first_ts", ""), e["session_id"]))
+    def first(e):   # a missing, null or wrong-typed first_ts sorts first: one bad entry must not stop every write
+        return e["first_ts"] if isinstance(e.get("first_ts"), str) else ""
+
+    entries = sorted(entries, key=lambda e: (e["day"], first(e), e["session_id"]))
     lines = [json.dumps(e, sort_keys=True, ensure_ascii=False) for e in entries] + garbage
     write_atomic(path, lines)
 
@@ -745,9 +750,48 @@ class BookError(Exception):
     pass
 
 
+def checked_entry(old):
+    """The usable keys of the session's existing entry, which book merges its request into.
+    A key whose value is null counts as absent, so the default applies; any other wrong type
+    raises BookError naming the field. It refuses instead of falling back to a default,
+    because a default would drop recorded spend. The caller writes nothing on a refusal."""
+    def bad(field):
+        return BookError("the ledger entry for %s %s has a bad %s; fix that line of the ledger"
+                         % (old["session_id"], old["day"], field))
+
+    usable = {k: v for k, v in old.items() if v is not None}
+    if "models" in usable:
+        if not isinstance(usable["models"], dict):
+            raise bad("models")
+        models = {}
+        for name, rec in usable["models"].items():
+            if not isinstance(rec, dict):
+                raise bad("models.%s" % name)
+            for k in MODEL_FIELDS:
+                if rec.get(k) is not None and not is_num(rec[k]):
+                    raise bad("models.%s.%s" % (name, k))
+            if rec.get("cost_usd") is not None and not is_num(rec["cost_usd"]):
+                raise bad("models.%s.cost_usd" % name)
+            models[name] = {k: v for k, v in rec.items() if v is not None}
+        usable["models"] = models
+    if "requests" in usable and not is_num(usable["requests"]):
+        raise bad("requests")
+    for k in ("request_ids", "unpriced_models"):
+        if k in usable and not (isinstance(usable[k], list) and all(isinstance(x, str) for x in usable[k])):
+            raise bad(k)
+    if "book_requests" in usable and not (
+            isinstance(usable["book_requests"], list)
+            and all(isinstance(x, list) and len(x) >= 2 and isinstance(x[0], str) for x in usable["book_requests"])):
+        raise bad("book_requests")
+    if "first_ts" in usable and not isinstance(usable["first_ts"], str):
+        raise bad("first_ts")
+    return usable
+
+
 def book(ledger, sid, doc, now, kind=None):
     """Add one API response to sid's entry for its UTC day; returns the result
-    object `book` prints. Raises BookError on bad input (nothing written)."""
+    object `book` prints. Raises BookError on bad input, or on a malformed existing
+    entry (checked_entry; nothing written)."""
     if not sid.startswith(BOOK_PREFIX) or len(sid) == len(BOOK_PREFIX):
         raise BookError("--session must start with %r and name the caller" % BOOK_PREFIX)
     if kind is not None:
@@ -797,11 +841,12 @@ def book(ledger, sid, doc, now, kind=None):
             return result
         mine = [e for e in entries if e["session_id"] == sid and e["day"] == day]
         old = mine[0] if mine else {}
+        kept = checked_entry(old)   # before the merge: a malformed entry refuses, nothing is written
         # Defaults under the old entry's keys: an entry written by another version still loads.
         e = {
             "session_id": sid, "day": day, "route": os.environ.get("SYG_CREDIT_ROUTE", "") or DEFAULT_ROUTE,
             "source": "book", "first_ts": iso(r["ts"]), "last_ts": iso(r["ts"]), "cost_usd": 0.0,
-            "requests": 0, "request_ids": [], "models": {}, "unpriced_models": [], **old}
+            "requests": 0, "request_ids": [], "models": {}, "unpriced_models": [], **kept}
         e["models"] = {n: model_record(mm) for n, mm in e["models"].items()}
         cost = add_request(e["models"], r, rates)
         if cost is not None:

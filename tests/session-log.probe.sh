@@ -434,7 +434,7 @@ xrun CLAUDE_PROJECTS_DIR="$T/bigproj" -- grep --app cse_01BIGCHUNK00000000000000
 big_r1=$rc; cp "$T/out" "$T/big_inproc"
 xrun CLAUDE_PROJECTS_DIR="$T/bigproj" SYG_SESSION_LOG_POOL_MIN_BYTES=0 -- grep --app cse_01BIGCHUNK00000000000000 --no-archive --no-history --no-corpus crosschunkphrase
 big_r2=$rc
-pool_note=""; [ "$(nproc)" = 1 ] && pool_note=" (nproc is 1: no pool starts, so both runs were in-process)"
+pool_note=""; [ "$(nproc 2>/dev/null)" = 1 ] && pool_note=" (nproc is 1: no pool starts, so both runs were in-process)"
 [ "$big_r1" = 0 ] && [ "$big_r2" = 0 ] && grep -q "1 hits in 1 transcripts" "$T/out" \
   && grep -q "crosschunkphrase" "$T/out" && cmp -s "$T/out" "$T/big_inproc" \
   && ok "streaming scan finds hit past 256 KB with chunk-1 bridge-session under both in-process and batched pool$pool_note" \
@@ -1194,6 +1194,12 @@ rm -f "$EL/$C_ID.agent.txt" && rmdir "$EL" "$T/elsewhere" "$SW" "$T/.claude/mine
 # A transcript too fresh to count is not read: its second bridge id would make summarize warn, so no warning means no read.
 FRESH_DIR="$T/projects/-home-deck-Projects-fresh"; FRESH_ID=dddddddd-6666-4000-8000-000000000006; mkdir -p "$FRESH_DIR"
 printf '{"type":"bridge-session","sessionId":"%s","bridgeSessionId":"cse_01FRESHONE00000000000000"}\n{"type":"bridge-session","sessionId":"%s","bridgeSessionId":"cse_01FRESHTWO00000000000000"}\n{"type":"user","timestamp":"2026-09-24T04:00:00Z","message":{"content":"fresh prompt"}}\n' "$FRESH_ID" "$FRESH_ID" > "$FRESH_DIR/$FRESH_ID.jsonl"
+# Positive control: the same transcript at 25 days old is read, so its warning shows; then its mtime is reset to now.
+touch -d '25 days ago' "$FRESH_DIR/$FRESH_ID.jsonl"
+run ledger --extract-due --project fresh; grep -q "second bridge id" "$T/err" \
+  && ok "extract-due positive control: the same transcript at 25 days old prints the bridge warning on stderr" \
+  || bad "extract-due positive control: rc=$rc $(cat "$T/out" "$T/err")"
+touch "$FRESH_DIR/$FRESH_ID.jsonl"
 run ledger --extract-due --project fresh; [ $rc = 0 ] && ! grep -q "second bridge id" "$T/err" \
   && ok "extract-due does not read a transcript that is too fresh (no bridge warning on stderr)" \
   || bad "extract-due read a fresh transcript: rc=$rc $(cat "$T/out" "$T/err")"
@@ -1561,6 +1567,29 @@ assert summary[("deny", "hook-block")]["count"] == 1, summary[("deny", "hook-blo
 ' < "$T/out" \
   && ok "asks --json emits hook-block row, null expired on clockless rows, and non-zero unmeasured in summary" \
   || bad "asks --json low 3: rc=$rc $(cat "$T/out" "$T/err")"
+
+# 5g. stats over one malformed line per wrong-typed value (ids, model, content, usage, tool ids, names, counts) and one valid line.
+STM="$T/stats-malformed"; STM_DIR="$STM/-home-deck-Projects-stmalformed"; STM_ID=ffffffff-1111-4000-8000-000000000011
+mkdir -p "$STM_DIR"
+cat > "$STM_DIR/$STM_ID.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-10-01T16:00:01Z","requestId":"rok","message":{"id":"msg_ok","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":20},"content":[{"type":"tool_use","id":"tu_ok","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"assistant","timestamp":"2026-10-01T16:00:02Z","requestId":"r1","message":{"id":["m1"],"model":"glm-5.3-flash","usage":{"input_tokens":1}},"content":[]}
+{"type":"assistant","timestamp":"2026-10-01T16:00:03Z","requestId":"r2","message":{"id":7,"model":"glm-5.3-flash","usage":{"input_tokens":1}},"content":[]}
+{"type":"assistant","timestamp":"2026-10-01T16:00:04Z","requestId":{"x":1},"message":{"id":"msg_m3","model":"glm-5.3-flash","usage":{"input_tokens":1}}}
+{"type":"assistant","timestamp":"2026-10-01T16:00:05Z","requestId":"r4","message":{"id":"msg_m4","model":["x"],"usage":{"input_tokens":1}}}
+{"type":"assistant","timestamp":"2026-10-01T16:00:06Z","requestId":"r5","message":{"id":"msg_m5","model":"glm-5.3-flash","usage":{"input_tokens":1},"content":[{"type":"tool_use","id":["t5"],"name":"Bash","input":{"command":"x"}}]}}
+{"type":"user","timestamp":"2026-10-01T16:00:07Z","message":{"content":[{"type":"tool_result","tool_use_id":["t5"],"is_error":true,"content":"Exit code 2"}]}}
+{"type":"assistant","timestamp":"2026-10-01T16:00:08Z","requestId":"r6","message":{"id":"msg_m6","model":"glm-5.3-flash","usage":{"input_tokens":1},"content":[{"type":"tool_use","id":"tu_m6","name":["Bash"],"input":{}}]}}
+{"type":"assistant","timestamp":"2026-10-01T16:00:09Z","requestId":"r7","message":{"id":"msg_m7","model":"glm-5.3-flash","usage":{"input_tokens":1},"content":5}}
+{"type":"assistant","timestamp":"2026-10-01T16:00:10Z","requestId":"r8","message":{"id":"msg_m8","model":"glm-5.3-flash","usage":[1,2],"content":[]}}
+{"type":"assistant","timestamp":"2026-10-01T16:00:11Z","requestId":"r9","message":{"id":"msg_m9","model":"glm-5.3-flash","usage":{"input_tokens":true,"output_tokens":-5,"cache_read_input_tokens":"9","cache_creation_input_tokens":1e999},"content":[]}}
+EOF
+CLAUDE_PROJECTS_DIR="$STM" run stats --since 2026-10-01 --until 2026-10-01 --json; stm_rc=$rc
+stm_json=$(cat "$T/out")
+CLAUDE_PROJECTS_DIR="$STM" "$SL" stats --since 2026-10-01 --until 2026-10-01 > /dev/null 2>&1; stm_text=$?
+[ "$stm_rc" = 0 ] && [ "$(jq 'g["anthropic:claude-opus-5-5"]["replies"], g["anthropic:claude-opus-5-5"]["tool_calls"], g["anthropic:claude-opus-5-5"]["input_tokens"], g["anthropic:claude-opus-5-5"]["output_tokens"]')" = "(1, 1, 10, 20)" ] && [ "$stm_text" = 0 ] \
+  && ok "stats: lines with wrong-typed ids, model, content or usage do not stop the report" \
+  || bad "5g malformed stats: rc=$stm_rc text=$stm_text json=$stm_json err=$(cat "$T/err")"
 
 # 6. no full ids anywhere
 grep -q -e "$A_ID" -e "$B_ID" -e "$C_ID" -e "$D_ID" -e "$UNKNOWN" -e "$BRIDGE" -e "$CLOUD" -e "$ARCH_CLOUD" -e "$SKEW" "$ALL" \

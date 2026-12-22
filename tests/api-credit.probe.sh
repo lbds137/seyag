@@ -3055,6 +3055,72 @@ cal=$(ac SYG_CREDIT_LEDGER="$B/cn.jsonl" SYG_CREDIT_NOW=2026-10-12T16:00:00Z -- 
 if [ "$rc" = 0 ] && [[ "$cal" == 'anchored $50.00 at 2026-10-12T12:00:00Z (same-day spend before it $1.00)'* ]]; then
   ok "46t: calibrate --at over a booked entry with a null-cost request exits 0 and counts only the priced request (\$1.00 before 12:00)"
 else bad "46t: rc=$rc cal=$cal err=$(cat "$B/cn.err")"; fi
+
+# 46u. A wrong-typed field in the session's existing entry is refused by name: exit 2, ledger bytes unchanged.
+# mal_entry LEDGER KEY VALUE_JSON: one valid book:mal entry with the top-level KEY set to VALUE_JSON.
+mal_entry() {
+  python3 -I -c 'import json,sys
+base={"session_id":"book:mal","day":"2026-10-12","last_ts":"2026-10-12T09:00:00Z","first_ts":"2026-10-12T09:00:00Z",
+"cost_usd":1.5,"requests":1,"request_ids":["r0"],"unpriced_models":[],"book_requests":[["2026-10-12T09:00:00Z",1.5]],
+"models":{"m-a":{"requests":1,"input_tokens":1000000,"cost_usd":1.5}}}
+base[sys.argv[2]]=json.loads(sys.argv[3])
+open(sys.argv[1],"w").write(json.dumps(base,sort_keys=True)+"\n")' "$1" "$2" "$3"
+}
+# KEY|VALUE_JSON|FIELD: one row per bad shape.
+bad_shapes='models|[]|models
+models|{"m-a":[]}|models.m-a
+models|{"m-a":{"requests":"1","cost_usd":1.5}}|models.m-a.requests
+models|{"m-a":{"requests":1,"input_tokens":true,"cost_usd":1.5}}|models.m-a.input_tokens
+models|{"m-a":{"requests":1,"input_tokens":1000000,"cost_usd":"1.5"}}|models.m-a.cost_usd
+requests|"1"|requests
+request_ids|"r0"|request_ids
+request_ids|[1]|request_ids
+unpriced_models|{}|unpriced_models
+book_requests|[["2026-10-12T09:00:00Z",1.5],"x"]|book_requests
+book_requests|[["2026-10-12T09:00:00Z"]]|book_requests
+book_requests|[[7,1.5]]|book_requests
+first_ts|5|first_ts'
+mal_fail="" mal_n=0 mb="$B/mal"
+mkdir -p "$mb"
+while IFS='|' read -r key val field; do
+  mal_n=$((mal_n+1)); ML="$mb/s$mal_n.jsonl"
+  mal_entry "$ML" "$key" "$val"; cp "$ML" "$mb/s$mal_n.before"
+  bk "$ML" book:mal "$(U m-a r-new 2026-10-12T10:00:00Z '{"input_tokens":1000000}')"
+  if [ "$(cat "$B/rc")" = 2 ] && grep -qF "the ledger entry for book:mal 2026-10-12 has a bad $field; fix that line of the ledger" "$B/err" \
+     && cmp -s "$ML" "$mb/s$mal_n.before"; then :; else mal_fail="$mal_fail $field(rc=$(cat "$B/rc"))"; fi
+done <<< "$bad_shapes"
+if [ -z "$mal_fail" ] && [ "$mal_n" = 13 ]; then
+  ok "book: a ledger entry with a wrong-typed field exits 2, names the field and writes nothing"
+else bad "46u: $mal_n shapes, failing:$mal_fail (last err: $(cat "$B/err"))"; fi
+
+# 46v. Null forms count as absent: the defaults apply and the booking lands with right sums.
+NL="$B/null.jsonl"
+printf '%s\n' '{"session_id":"book:mal","day":"2026-10-12","last_ts":"2026-10-12T09:00:00Z","cost_usd":1.5,"requests":null,"request_ids":null,"models":{"m-a":{"requests":null,"input_tokens":null,"cost_usd":null}},"unpriced_models":null,"book_requests":null,"first_ts":null}' > "$NL"
+bk "$NL" book:mal "$(U m-a r-nl 2026-10-12T10:00:00Z '{"input_tokens":1000000}')"
+e=$(row "$NL" book:mal 2026-10-12)
+if [ "$(cat "$B/rc")" = 0 ] && [ "$(jf "$e" 'd["requests"], d["request_ids"], d["models"]["m-a"]["requests"], d["models"]["m-a"]["input_tokens"], d["models"]["m-a"]["cost_usd"], d["cost_usd"], d["unpriced_models"], len(d["book_requests"]), d["first_ts"]')" = "(1, ['r-nl'], 1, 1000000, 1.0, 2.5, [], 1, '2026-10-12T10:00:00Z')" ]; then
+  ok "46v: null entry keys and null model fields count as absent: the booking lands (requests 1, m-a \$1.00, entry \$2.50 with the kept \$1.50)"
+else bad "46v: rc=$(cat "$B/rc") e=$e err=$(cat "$B/err")"; fi
+
+# 46w. A model record missing some MODEL_FIELDS is filled with zeros and the sums are right.
+PM="$B/partial.jsonl"
+printf '%s\n' '{"session_id":"book:mal","day":"2026-10-12","last_ts":"2026-10-12T09:00:00Z","first_ts":"2026-10-12T09:00:00Z","cost_usd":0.5,"requests":2,"request_ids":["r0","r1"],"models":{"m-a":{"requests":2,"cost_usd":0.5}}}' > "$PM"
+bk "$PM" book:mal "$(U m-a r-pm 2026-10-12T10:00:00Z '{"input_tokens":1000000}')"
+e=$(row "$PM" book:mal 2026-10-12)
+if [ "$(cat "$B/rc")" = 0 ] && [ "$(jf "$e" 'd["requests"], d["cost_usd"], d["models"]["m-a"]["requests"], d["models"]["m-a"]["input_tokens"], d["models"]["m-a"]["output_tokens"], d["models"]["m-a"]["cost_usd"]')" = "(3, 1.5, 3, 1000000, 0, 1.5)" ]; then
+  ok "46w: a model record lacking MODEL_FIELDS books onto zeros: requests 3, input 1000000, cost \$1.50"
+else bad "46w: rc=$(cat "$B/rc") e=$e err=$(cat "$B/err")"; fi
+
+# 46x. Another session's entry on the same day with a null or numeric first_ts does not stop the write, and is kept as it was.
+FT="$B/first-ts.jsonl"
+printf '%s\n' '{"session_id":"book:other","day":"2026-10-12","last_ts":"2026-10-12T09:00:00Z","first_ts":null,"cost_usd":1.5}' \
+  '{"session_id":"book:third","day":"2026-10-12","last_ts":"2026-10-12T09:00:00Z","first_ts":5,"cost_usd":0.5}' > "$FT"
+bk "$FT" book:mal "$(U m-a r-ft 2026-10-12T10:00:00Z '{"input_tokens":1000000}')"
+if [ "$(cat "$B/rc")" = 0 ] && [ "$(jf "$(row "$FT" book:mal 2026-10-12)" 'd["cost_usd"]')" = 1.0 ] \
+   && [ "$(jf "$(row "$FT" book:other 2026-10-12)" 'd["first_ts"], d["cost_usd"]')" = "(None, 1.5)" ] \
+   && [ "$(jf "$(row "$FT" book:third 2026-10-12)" 'd["first_ts"], d["cost_usd"]')" = "(5, 0.5)" ]; then
+  ok "46x: another entry with a null or numeric first_ts does not stop a booking and keeps its values"
+else bad "46x: rc=$(cat "$B/rc") err=$(cat "$B/err") ledger=$(cat "$FT")"; fi
 }
 phase_105
 phase_106() {
