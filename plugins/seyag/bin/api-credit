@@ -165,7 +165,10 @@ that day's ledger requests, scaled down to the figure when they exceed it.
 Prints
 {session_id, day, booked, cost_usd[, kind][, reason]}: reason is "no tokens",
 "request_id already in the ledger" or "unpriced model" (booked, cost null). Exit 2 on bad
-input or an unset SYG_CREDIT_LEDGER, 1 when pricing fails; neither writes.
+input or an unset SYG_CREDIT_LEDGER, 1 when pricing fails; neither writes. A booked
+request is priced once and never re-priced, so one booked while its model had no
+price stays uncounted. Every booking rewrites the ledger, so this is for occasional
+calls, not thousands a day.
 
 Pricing (cost is an estimate at the table's rates): `price-table --json` (same
 bin dir) supplies USD per million tokens per model (exact id, else the id with a
@@ -252,8 +255,8 @@ fresh sum, plus provider_stale true and provider_fetched_at (month_stale and
 month_fetched_at for --month), keys that are absent otherwise. The status line
 text is that of a fresh sum; balance's second line adds "; provider cached HH:MM"
 (the fetch's local time, "MM-DD HH:MM" when its local date is not today's) to
-the basis, and "; month cached HH:MM" after it when both sums are stale and were
-fetched at different times. With no such sum
+the basis, and "; month cached HH:MM" after it when both sums are stale and their
+shown times differ (two fetches in the same minute show one). With no such sum
 it gives the ledger estimate labeled source "ledger", estimate true,
 provider_as_of and ledger_bridge_days null, and provider_window_start set to the
 window's start day. It never fails the command. The fetch-attempt keys (source,
@@ -396,8 +399,8 @@ except Exception:
 from credit_balance import (anchor_path, anchored_balance, balance, governing_anchor,  # noqa: E402
                             load_grants, pre_anchor_material, read_anchor_doc, with_month,
                             with_provider)
-from credit_common import (EPS, booked_requests, is_num, iso, load_prices, money,  # noqa: E402
-                           parse_ts, price_source_paths, rates_for, request_cost)
+from credit_common import (EPS, UNSPECIFIED, booked_requests, is_num, iso, load_prices,  # noqa: E402
+                           money, parse_ts, price_source_paths, rates_for, request_cost)
 from credit_provider import day_start  # noqa: E402
 
 DEFAULT_ROUTE = "anthropic-api"
@@ -623,7 +626,9 @@ def extract(paths):
 def sources_sig(paths, price_paths=()):
     """Sorted [path, size, mtime_ns] of the transcript files and the price source
     files that exist (os.stat only), stored in each entry so an unchanged session
-    is not re-read; the price source is included so a table change re-prices."""
+    is not re-read; the price source is included so a table change re-prices.
+    price-table's local-tag setting is left out on purpose: it only adds rows for
+    local model tags, so changing it leaves every other model's price as it was."""
     out = []
     for p in list(paths) + list(price_paths):
         try:
@@ -632,6 +637,29 @@ def sources_sig(paths, price_paths=()):
             continue
         out.append([p, st.st_size, st.st_mtime_ns])
     return sorted(out)
+
+
+def model_record(rec=None):
+    """A model's record in an entry: MODEL_FIELDS at 0 and cost_usd None (unpriced),
+    with the keys rec already holds kept."""
+    return {**dict.fromkeys(MODEL_FIELDS, 0), "cost_usd": None, **(rec or {})}
+
+
+def add_request(models, r, rates):
+    """Add request r to models[r["model"]], a new record on first use. Returns its
+    cost, or None when rates is None; cost_usd stays None until a request is priced."""
+    m = models.get(r["model"])
+    if m is None:
+        m = models[r["model"]] = model_record()
+    m["requests"] += 1
+    for k in TOKEN_FIELDS + ("web_search_requests", "web_fetch_requests"):
+        m[k] += r[k]
+    m["fast_requests"] += 1 if r["fast"] else 0
+    if rates is None:
+        return None
+    cost = request_cost(r, rates)
+    m["cost_usd"] = (m["cost_usd"] or 0.0) + cost
+    return cost
 
 
 def build_entries(sid, requests, prices, tpath, now, sig):
@@ -644,19 +672,8 @@ def build_entries(sid, requests, prices, tpath, now, sig):
     for day, rs in sorted(days.items()):
         models, total = {}, 0.0
         for r in rs:
-            rates = rates_for(prices, r["model"])
-            m = models.get(r["model"])
-            if m is None:
-                # An unpriced model's cost_usd is null: unknown, not zero.
-                m = models[r["model"]] = dict(dict.fromkeys(MODEL_FIELDS, 0),
-                                              cost_usd=None if rates is None else 0.0)
-            m["requests"] += 1
-            for k in TOKEN_FIELDS + ("web_search_requests", "web_fetch_requests"):
-                m[k] += r[k]
-            m["fast_requests"] += 1 if r["fast"] else 0
-            if rates is not None:
-                c = request_cost(r, rates)
-                m["cost_usd"] += c
+            c = add_request(models, r, rates_for(prices, r["model"]))
+            if c is not None:
                 total += c
         for m in models.values():
             if m["cost_usd"] is not None:
@@ -737,7 +754,7 @@ def book(ledger, sid, doc, now, kind=None):
         kind = kind.strip()
         if not kind:
             raise BookError("--kind must name a credit kind")
-        if kind == "unspecified":
+        if kind == UNSPECIFIED:
             raise BookError("--kind unspecified: 'unspecified' means unlabelled money, which never "
                             "pays for a kinded booking; leaving out --kind books against any grant")
     if not isinstance(doc, dict) or not isinstance(doc.get("usage"), dict):
@@ -779,23 +796,17 @@ def book(ledger, sid, doc, now, kind=None):
             result["reason"] = "request_id already in the ledger"
             return result
         mine = [e for e in entries if e["session_id"] == sid and e["day"] == day]
-        e = mine[0] if mine else {
+        old = mine[0] if mine else {}
+        # Defaults under the old entry's keys: an entry written by another version still loads.
+        e = {
             "session_id": sid, "day": day, "route": os.environ.get("SYG_CREDIT_ROUTE", "") or DEFAULT_ROUTE,
             "source": "book", "first_ts": iso(r["ts"]), "last_ts": iso(r["ts"]), "cost_usd": 0.0,
-            "requests": 0, "request_ids": [], "models": {}, "unpriced_models": []}
-        m = e["models"].get(model)
-        if m is None:
-            m = e["models"][model] = dict(dict.fromkeys(MODEL_FIELDS, 0),
-                                          cost_usd=None if rates is None else 0.0)
-        m["requests"] += 1
-        for k in TOKEN_FIELDS + ("web_search_requests", "web_fetch_requests"):
-            m[k] += r[k]
-        m["fast_requests"] += 1 if r["fast"] else 0
-        cost = None
-        if rates is not None:
-            cost = request_cost(r, rates)
-            if m["cost_usd"] is not None:
-                m["cost_usd"] = round(m["cost_usd"] + cost, 10)
+            "requests": 0, "request_ids": [], "models": {}, "unpriced_models": [], **old}
+        e["models"] = {n: model_record(mm) for n, mm in e["models"].items()}
+        cost = add_request(e["models"], r, rates)
+        if cost is not None:
+            m = e["models"][model]
+            m["cost_usd"] = round(m["cost_usd"], 10)
             e["cost_usd"] = round(e["cost_usd"] + cost, 10)
         e["requests"] += 1
         # per request, so calibrate can split the entry at an instant (no transcript to re-read)
@@ -806,12 +817,13 @@ def book(ledger, sid, doc, now, kind=None):
             e["request_ids"] = sorted(set(e["request_ids"]) | {r["request_id"]})
         e["first_ts"] = min(e["first_ts"], iso(r["ts"]))
         e["last_ts"] = max(e["last_ts"], iso(r["ts"]))
-        e["unpriced_models"] = sorted(n for n, mm in e["models"].items() if mm["cost_usd"] is None)
+        e["unpriced_models"] = sorted(set(e["unpriced_models"]) | ({model} if rates is None else set()))
         e["updated_ts"] = iso(now)
-        write_ledger(ledger, [x for x in entries if x is not e] + [e], garbage)
+        write_ledger(ledger, [x for x in entries if x is not old] + [e], garbage)
     result.update(booked=True, cost_usd=None if cost is None else round(cost, 10))
     if cost is None:
         result["reason"] = "unpriced model"
+        print("api-credit: book: model %s is unpriced, so its cost is not counted" % model, file=sys.stderr)
     return result
 
 
@@ -962,7 +974,7 @@ def calibrate(amount_raw, at_raw, kind_raws=()):
             v = float("nan")
         if not k or not math.isfinite(v) or v < 0:
             usage_exit("--kind needs non-empty KIND and finite AMOUNT >= 0, got %r" % item)
-        if k == "unspecified":
+        if k == UNSPECIFIED:
             usage_exit("--kind unspecified: unlabelled money needs no --kind: leave it out and "
                        "the rest of AMOUNT is unlabelled")
         if k in kinds:
@@ -1242,7 +1254,7 @@ def main(argv=None):
                   % (money(b["spent_usd"]), money(b["lapsed_usd"]), money(b["overage_usd"]), basis))
             shown_kinds = [(k, money(v)) for k, v in (b.get("remaining_by_kind") or {}).items()
                            if money(v) != "0.00"]
-            if any(k != "unspecified" for k, _ in shown_kinds):
+            if any(k != UNSPECIFIED for k, _ in shown_kinds):
                 print("by kind: %s" % ", ".join("%s $%s" % (k, m) for k, m in shown_kinds))
             uncovered = [(k, money(v)) for k, v in sorted((b.get("uncovered_by_kind") or {}).items())
                          if money(v) != "0.00"]

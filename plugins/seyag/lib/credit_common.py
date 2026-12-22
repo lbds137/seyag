@@ -9,12 +9,13 @@ Heavy stdlib modules (subprocess, shlex, re) stay imported inside the
 functions that need them, because the hook and the statusline run this path.
 """
 import json
-import math
 import os
 import sys
 from datetime import datetime, timezone
 
 EPS = 1e-9
+# The name of unlabelled money: a grant or booking with no kind counts as this.
+UNSPECIFIED = "unspecified"
 
 
 # ---------------------------------------------------------------- time helpers
@@ -40,7 +41,8 @@ def money(x):
 # ---------------------------------------------------------------- numbers
 
 def is_num(x):
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    # False for NaN, infinities and ints too large for a float; never raises.
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) <= sys.float_info.max
 
 
 # ---------------------------------------------------------------- pricing
@@ -173,9 +175,9 @@ def request_cost(r, rates):
 def booked_requests(entry):
     """Yield (at, cost, kind) for each readable book_requests item [ts, cost, kind?]
     of an entry: a list of two or more elements with a finite numeric cost and a ts
-    parse_ts reads. kind is the third element when it is a non-empty string other
-    than "unspecified" (stripped; the name of unlabelled money), else None. Any
-    other item is skipped, never raised on."""
+    parse_ts reads. kind is the third element, stripped, when it is a string that
+    is not empty and not UNSPECIFIED; otherwise None. Any other item is skipped,
+    never raised on."""
     items = entry.get("book_requests")
     for x in items if isinstance(items, list) else ():
         if not (isinstance(x, list) and len(x) >= 2 and is_num(x[1])):
@@ -184,8 +186,8 @@ def booked_requests(entry):
             at = parse_ts(x[0])
         except (AttributeError, TypeError, ValueError, OverflowError):
             continue
-        kind = x[2] if len(x) > 2 and isinstance(x[2], str) and x[2] else None
-        if kind is not None and kind.strip() == "unspecified":
+        kind = x[2].strip() if len(x) > 2 and isinstance(x[2], str) else ""
+        if kind in ("", UNSPECIFIED):
             kind = None
         yield at, x[1], kind
 

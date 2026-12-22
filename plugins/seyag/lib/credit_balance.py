@@ -10,7 +10,8 @@ import os
 import sys
 from datetime import date, datetime, timedelta, timezone
 
-from credit_common import EPS, cap_kinds, is_num, iso, kind_spend, money, parse_ts
+from credit_common import (EPS, UNSPECIFIED, cap_kinds, is_num, iso, kind_spend, money,
+                           parse_ts)
 from credit_provider import (admin_key_source, day_start, provider_spend, settled_days,
                              stale_keys, today_usage)
 
@@ -69,7 +70,7 @@ def load_grants():
             continue
         raw_kind = g.get("kind")
         kind = raw_kind.strip() or None if isinstance(raw_kind, str) else None
-        if kind == "unspecified":
+        if kind == UNSPECIFIED:
             kind = None   # the name of unlabelled money, not a kind of its own
         out.append({"amount": float(g["amount"]), "granted": granted, "expires": expires,
                     "kind": kind, "remaining": float(g["amount"]), "lapsed": False})
@@ -132,7 +133,7 @@ def balance(entries, grants_cfg, now):
                 break
             if g["lapsed"] or g["granted"] > t or g["remaining"] <= 0:
                 continue
-            if kind is not None and (g.get("kind") or "unspecified") != kind:
+            if kind is not None and (g.get("kind") or UNSPECIFIED) != kind:
                 continue
             take = min(left, g["remaining"])
             g["remaining"] -= take
@@ -158,7 +159,7 @@ def balance(entries, grants_cfg, now):
     nxt = min(exps) if exps else None
     by_kind, kind_exp = {}, {}
     for g in live:
-        k = g.get("kind") or "unspecified"
+        k = g.get("kind") or UNSPECIFIED
         by_kind[k] = by_kind.get(k, 0.0) + g["remaining"]
         if g["remaining"] > EPS:
             exp = g["expires"] or FAR
@@ -186,6 +187,50 @@ def balance(entries, grants_cfg, now):
 
 
 # ---------------------------------------------------------------- provider balance
+
+def _provider_fallback(b, src, entries, start, end, now, cover_start):
+    """The ledger fallback fields on b, then provider_spend for [start, end) and
+    today_usage. Returns (got, today_fig); got is None when there is no cost
+    figure, and then the usage report is not fetched either."""
+    start_day = start.strftime("%Y-%m-%d")
+    today_key = now.strftime("%Y-%m-%d")
+    today_led = sum(e["cost_usd"] for e in entries if e["day"] == today_key)
+    b.update({"source": "ledger", "estimate": True, "provider_as_of": None,
+              "provider_window_start": start_day, "ledger_bridge_days": None,
+              "today_source": "ledger", "today_spend_usd": round(today_led, 6)})
+    try:
+        got = provider_spend(src, start, end, now,
+                             fetch_start=min(start, cover_start) if cover_start is not None else None)
+    except Exception:  # the balance must never fail on the live path
+        got = None
+    if got is None:
+        return None, None
+    today_fig, today_unpriced = today_usage(src, now)
+    if today_fig is not None:
+        # today's figure takes the ruling's source: the usage report's. It replaces
+        # today's ledger figure in the replay below; the today fields name it.
+        b.update({"today_source": "usage_report",
+                  "today_spend_usd": round(float(today_fig), 6),
+                  "today_unpriced_models": list(today_unpriced)})
+    return got, today_fig
+
+
+def _bridged_ledger(entries, as_of, now, today_fig, booked, after_day=None):
+    """The ledger entries after as_of (and after after_day, when given) that the
+    provider replay bridges, and the set of their days. With a usage figure,
+    today's entries are replaced by one event dated at now carrying it."""
+    today_key = now.strftime("%Y-%m-%d")
+    bridged = [e for e in entries if e["day"] > as_of and (after_day is None or e["day"] > after_day)]
+    if today_fig is None:
+        return bridged, {e["day"] for e in bridged}
+    # today's ledger entries are not replayed: one event dated at now carries
+    # the usage figure (the ruling names today's source). It is not a ledger
+    # day: ledger_bridge_days counts the ledger days before it joins.
+    bridged = [e for e in bridged if e["day"] != today_key]
+    used = {e["day"] for e in bridged}
+    kinds = cap_kinds(kind_spend(booked.get(today_key, ())), float(today_fig))
+    return bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig), _KINDS: kinds}], used
+
 
 def with_provider(b, entries, grants_cfg, now, cover_start=None):
     """Overlay the provider balance onto b when an admin key source is set and a
@@ -225,25 +270,9 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
     if start >= end:
         return b   # no closed day since the earliest live grant: nothing to fetch
     start_day = start.strftime("%Y-%m-%d")
-    today_key = now.strftime("%Y-%m-%d")
-    today_led = sum(e["cost_usd"] for e in entries if e["day"] == today_key)
-    b.update({"source": "ledger", "estimate": True, "provider_as_of": None,
-              "provider_window_start": start_day, "ledger_bridge_days": None,
-              "today_source": "ledger", "today_spend_usd": round(today_led, 6)})
-    try:
-        got = provider_spend(src, start, end, now,
-                             fetch_start=min(start, cover_start) if cover_start is not None else None)
-    except Exception:  # the balance must never fail on the live path
-        got = None
+    got, today_fig = _provider_fallback(b, src, entries, start, end, now, cover_start)
     if got is None:
-        return b   # no cost figure: the usage report is not fetched either
-    today_fig, today_unpriced = today_usage(src, now)
-    if today_fig is not None:
-        # today's figure takes the ruling's source: the usage report's. It replaces
-        # today's ledger figure in the replay below; the today fields name it.
-        b.update({"today_source": "usage_report",
-                  "today_spend_usd": round(float(today_fig), 6),
-                  "today_unpriced_models": list(today_unpriced)})
+        return b
     as_of, s_key = got["as_of"], s_day.strftime("%Y-%m-%d")
     events = [e for e in entries if s_key <= e["day"] < start_day] if clamped else []
     day_rows, unsettled, _, unrecorded = settled_days(got, entries, start, end)
@@ -253,17 +282,8 @@ def with_provider(b, entries, grants_cfg, now, cover_start=None):
         when = min(d + timedelta(days=1) - timedelta(seconds=1), now)
         kinds = cap_kinds(kind_spend(booked.get(dk, ())), amount)
         events.append({"last_ts": iso(when), "cost_usd": amount, _KINDS: kinds})
-    bridged = [e for e in entries if e["day"] > as_of]
-    if today_fig is not None:
-        # today's ledger entries are not replayed: one event dated at now carries
-        # the usage figure (the ruling names today's source). It is not a ledger
-        # day: ledger_bridge_days counts the ledger days before it joins.
-        bridged = [e for e in bridged if e["day"] != today_key]
-        bridge_days = len({e["day"] for e in bridged})
-        kinds = cap_kinds(kind_spend(booked.get(today_key, ())), float(today_fig))
-        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig), _KINDS: kinds}]
-    else:
-        bridge_days = len({e["day"] for e in bridged})
+    bridged, used = _bridged_ledger(entries, as_of, now, today_fig, booked)
+    bridge_days = len(used)
     subday = any(
         t is not None and start < t and t.strftime("%Y-%m-%d") <= as_of and t != day_start(t)
         for g in grants_cfg[1] for t in (g["granted"], g["expires"])
@@ -373,7 +393,7 @@ def anchor_of(rec):
                 ok = False
                 break
             sk = k.strip()
-            if sk == "unspecified":
+            if sk == UNSPECIFIED:
                 continue   # unlabelled money: part of the remainder, as in load_grants
             if sk in kinds:
                 ok = False
@@ -502,25 +522,9 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
     start_day = start.strftime("%Y-%m-%d")
     if start >= end:
         return b   # no closed day since the anchor's day: nothing to fetch
-    today_key = now.strftime("%Y-%m-%d")
-    today_led = sum(e["cost_usd"] for e in entries if e["day"] == today_key)
-    b.update({"source": "ledger", "estimate": True, "provider_as_of": None,
-              "provider_window_start": start_day, "ledger_bridge_days": None,
-              "today_source": "ledger", "today_spend_usd": round(today_led, 6)})
-    try:
-        got = provider_spend(src, start, end, now,
-                             fetch_start=min(start, cover_start) if cover_start is not None else None)
-    except Exception:  # the balance must never fail on the live path
-        got = None
+    got, today_fig = _provider_fallback(b, src, entries, start, end, now, cover_start)
     if got is None:
-        return b   # no cost figure: the usage report is not fetched either
-    today_fig, today_unpriced = today_usage(src, now)
-    if today_fig is not None:
-        # today's figure takes the ruling's source: the usage report's. It replaces
-        # today's ledger figure in the replay below; the today fields name it.
-        b.update({"today_source": "usage_report",
-                  "today_spend_usd": round(float(today_fig), 6),
-                  "today_unpriced_models": list(today_unpriced)})
+        return b
     as_of, events = got["as_of"], []
     if clamped:
         # The window opens at the clamp: the anchor's day through the day before it
@@ -540,17 +544,7 @@ def anchored_balance(entries, grants_cfg, now, anc, cover_start=None):
             amount, when, since = max(0.0, amount - anc["pre"]), max(t, when), t
         kinds = cap_kinds(kind_spend(booked.get(dk, ()), since=since), amount)
         events.append({"last_ts": iso(when), "cost_usd": amount, _KINDS: kinds})
-    bridged = [e for e in entries if e["day"] > as_of and e["day"] > day]
-    if today_fig is not None and day < today_key:
-        # the anchor sits on an earlier day: today's ledger entries would be
-        # bridged; the usage figure replaces them (one event dated at now). It
-        # is not a ledger day: used counts the ledger days before it joins.
-        bridged = [e for e in bridged if e["day"] != today_key]
-        used = {e["day"] for e in bridged}
-        kinds = cap_kinds(kind_spend(booked.get(today_key, ())), float(today_fig))
-        bridged = bridged + [{"last_ts": iso(now), "cost_usd": float(today_fig), _KINDS: kinds}]
-    else:
-        used = {e["day"] for e in bridged}
+    bridged, used = _bridged_ledger(entries, as_of, now, today_fig, booked, after_day=day)
     if day > as_of:
         # an anchor on today's day never reaches here: start == end returned above
         events.append(anchor_day_event(day_entries, anc))
