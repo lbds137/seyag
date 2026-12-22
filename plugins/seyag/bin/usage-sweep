@@ -11,7 +11,10 @@ Usage:
   usage-sweep                      since the current weekly window opened
   usage-sweep --since 2026-09-24T01:15Z
   usage-sweep --since 2026-09-24T01:15-05:00 --until 2026-09-24T12:00Z
-                                   (--since/--until/--probe accept Z or numeric UTC offsets, normalized to UTC)
+                                   (--since/--until/--probe take extended ISO-8601,
+                                   YYYY-MM-DD[THH[:MM[:SS[.fff]]]] with Z or a numeric
+                                   offset, UTC when none is given, normalized to UTC;
+                                   compact forms such as 20260924T0115Z are refused)
   usage-sweep --slug -home-deck-Projects-tzurot   (repeatable; default: all)
   usage-sweep --session ID         only sessions whose id starts with ID (repeatable; default: all)
   usage-sweep --points             also convert each folder's share into meter points,
@@ -25,6 +28,8 @@ Usage:
   usage-sweep --boot N             bootstrap resamples for CI (default: 1000)
   usage-sweep --json               machine-readable output
   usage-sweep --no-dedupe          count every usage line (the old, inflated method)
+                                   A transcript reachable by two paths (symlinks) is counted once
+                                   per path here, and always in the file and line counts.
 
 Claude Code writes each content block of one reply (thinking, text, tool_use)
 as its own JSONL line, and every one of those lines repeats the reply's full
@@ -108,7 +113,7 @@ def family(model):
 
 
 _ISO_TS_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}(?::\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:[Zz]|[+-]\d{2}(?::?\d{2}(?::?\d{2}(?:\.\d+)?)?)?)?)?$"
+    r"\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}(?::\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:[Zz]|[+-]\d{2}(?::?\d{2}(?::?\d{2}(?:\.\d+)?)?)?)?)?"
 )
 
 
@@ -116,7 +121,7 @@ def parse_ts(s):
     if not isinstance(s, str):
         raise ValueError(f"expected string timestamp, got {type(s).__name__}")
     s = s.strip()
-    if not _ISO_TS_RE.match(s):
+    if not _ISO_TS_RE.fullmatch(s):
         raise ValueError(f"invalid ISO timestamp: {s!r}")
     if s.endswith(("Z", "z")):
         s = s[:-1] + "+00:00"
@@ -169,33 +174,48 @@ def weigh(u, model):
     )
 
 
+def is_count(v):
+    # A usable token count: an int or float below 10**15, not a bool. json.loads reads NaN and
+    # Infinity as floats; NaN fails the comparison, and a huge value would overflow the weighting.
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 10**15
+
+
 def cache_creation_1h(d, cache_write_total):
     # The one-hour share of the cache writes (cache_creation.ephemeral_1h_input_tokens),
-    # clamped to 0..cache_write_total. A missing, non-dict, boolean or non-numeric split
-    # counts as 0, so the whole total still weighs at the five-minute rate.
+    # clamped to 0..cache_write_total. A missing or non-dict split, or a value that is
+    # not a usable count, counts as 0, so the whole total still weighs at the
+    # five-minute rate.
     split = d.get("cache_creation")
     if not isinstance(split, dict):
         return 0
     v = split.get("ephemeral_1h_input_tokens")
-    if v is None or isinstance(v, bool) or not isinstance(v, (int, float)):
+    if not is_count(v):
         return 0
     return min(max(v, 0), cache_write_total)
 
 
 def extract_usage(d):
-    # Maps a usage dict to the counted fields only: None becomes 0, and any
-    # boolean or non-numeric value makes the whole line unparseable (returns
-    # None) instead of raising TypeError in later comparisons or weighting.
+    # Maps a usage dict to the counted fields only, plus the derived
+    # cache_creation_1h key: None becomes 0, and any value that is not a usable
+    # count makes the whole line unparseable (returns None) instead of raising
+    # in later comparisons or weighting.
     usage = {}
     for k in USAGE_FIELDS:
         v = d.get(k)
         if v is None:
             v = 0
-        elif isinstance(v, bool) or not isinstance(v, (int, float)):
+        elif not is_count(v):
             return None
         usage[k] = v
     usage["cache_creation_1h"] = cache_creation_1h(d, usage["cache_creation_input_tokens"])
     return usage
+
+
+def keep_largest(store, key, row):
+    # A reply's streamed records collapse to the one with the largest output_tokens.
+    prev = store.get(key)
+    if prev is None or row[4]["output_tokens"] > prev[4]["output_tokens"]:
+        store[key] = row
 
 
 def folder_label(name):
@@ -490,7 +510,7 @@ def fit_meter_rates(intervals, boot_n=1000):
 
 
 def probe_window(start_str, end_str, readings, meter_field, replies, fit_rates, boot_samples,
-                 slug_filter=None, session_filter=None, run_replies=None):
+                 run_replies=None):
     start_dt = parse_ts(start_str)
     end_dt = parse_ts(end_str)
     start_ts = start_dt.timestamp()
@@ -548,16 +568,9 @@ def probe_window(start_str, end_str, readings, meter_field, replies, fit_rates, 
         "unexplained": round(observed - all_est, 2),
     }
 
-    if run_replies is not None or slug_filter or session_filter:
-        if run_replies is not None:
-            scoped_replies = list(run_replies.values())
-        else:
-            scoped_replies = [
-                r for r in span_replies
-                if (not slug_filter or r[0] in slug_filter) and session_matches(r[2], session_filter)
-            ]
+    if run_replies is not None:
         run_spend = {f: 0.0 for f in FITTED_FAMILIES}
-        for r in scoped_replies:
+        for r in run_replies.values():
             f = family(r[3])
             if f in run_spend:
                 run_spend[f] += weigh(r[4], r[3])
@@ -748,6 +761,9 @@ def main():
     replies = {}
     report_replies = {}
     lines = files_read = skipped = anon = 0
+    # Replies (or, with no id or under --no-dedupe, lines) with a bad usage or
+    # iterations in the report window: each adds one to unparseable_lines.
+    bad_replies = set()
 
     since_ts = since.timestamp()
     until_ts = until.timestamp()
@@ -805,65 +821,56 @@ def main():
                 if not (sweep_since_ts <= rep_epoch <= sweep_until_ts):
                     continue
                 in_report_window = since_ts < rep_epoch < until_ts  # strict, as the report always was
+                counted = is_report_target and in_report_window
                 in_probe_run = (
                     probe_run_replies is not None
                     and is_report_target
                     and p_start_ts <= rep_epoch <= p_end_ts
                 )
-                usage = extract_usage(u)  # only the counted fields, to keep RAM small
-                if usage is None:
-                    if is_report_target:
-                        skipped += 1
-                    continue
-                if is_report_target and in_report_window:
-                    lines += 1
                 if a.no_dedupe or not msg.get("id"):
                     anon += 1
                     key = ("line", anon)
                 else:
                     key = (msg.get("id"), e.get("requestId"))
-                prev = replies.get(key)
-                if prev is None or usage["output_tokens"] > prev[4]["output_tokens"]:
-                    replies[key] = (slug, scope, session, msg.get("model") or "?", usage, rep_epoch)
-
-                if is_report_target and in_report_window:
-                    prev_rep = report_replies.get(key)
-                    if prev_rep is None or usage["output_tokens"] > prev_rep[4]["output_tokens"]:
-                        report_replies[key] = (slug, scope, session, msg.get("model") or "?", usage, rep_epoch)
-
+                # only the counted fields and the derived cache_creation_1h, to keep RAM small
+                usage = extract_usage(u)
+                if usage is None:
+                    if counted:
+                        bad_replies.add(repr(key))  # repr: a bad line's id may be unhashable
+                    continue
+                if counted:
+                    lines += 1
+                row = (slug, scope, session, msg.get("model") or "?", usage, rep_epoch)
+                keep_largest(replies, key, row)
+                if counted:
+                    keep_largest(report_replies, key, row)
                 if in_probe_run:
-                    prev_pr = probe_run_replies.get(key)
-                    if prev_pr is None or usage["output_tokens"] > prev_pr[4]["output_tokens"]:
-                        probe_run_replies[key] = (slug, scope, session, msg.get("model") or "?", usage, rep_epoch)
+                    keep_largest(probe_run_replies, key, row)
 
                 # Advisor-tool sub-inference rides usage.iterations[] (type
                 # "advisor_message"), each entry with its own model and token
                 # fields; the top-level usage above covers the executor only.
                 iters = u.get("iterations")
                 if iters is not None and not isinstance(iters, list):
-                    if is_report_target:
-                        skipped += 1
+                    if counted:
+                        bad_replies.add(repr(key))
                     continue
                 for idx, it in enumerate(iters or []):
                     if not isinstance(it, dict) or it.get("type") != "advisor_message":
                         continue
-                    it_key = (*key, idx)
                     it_usage = extract_usage(it)
                     if it_usage is None:
-                        if is_report_target:
-                            skipped += 1
+                        if counted:
+                            bad_replies.add(repr(key))
                         continue
-                    prev_it = replies.get(it_key)
-                    if prev_it is None or it_usage["output_tokens"] > prev_it[4]["output_tokens"]:
-                        replies[it_key] = (slug, scope, session, it.get("model") or "?", it_usage, rep_epoch)
-                    if is_report_target and in_report_window:
-                        prev_it_rep = report_replies.get(it_key)
-                        if prev_it_rep is None or it_usage["output_tokens"] > prev_it_rep[4]["output_tokens"]:
-                            report_replies[it_key] = (slug, scope, session, it.get("model") or "?", it_usage, rep_epoch)
+                    it_key = (*key, idx)
+                    row = (slug, scope, session, it.get("model") or "?", it_usage, rep_epoch)
+                    keep_largest(replies, it_key, row)
+                    if counted:
+                        keep_largest(report_replies, it_key, row)
                     if in_probe_run:
-                        prev_it_pr = probe_run_replies.get(it_key)
-                        if prev_it_pr is None or it_usage["output_tokens"] > prev_it_pr[4]["output_tokens"]:
-                            probe_run_replies[it_key] = (slug, scope, session, it.get("model") or "?", it_usage, rep_epoch)
+                        keep_largest(probe_run_replies, it_key, row)
+    skipped += len(bad_replies)
 
     by_model = defaultdict(lambda: defaultdict(float))
     by_slug = defaultdict(float)
@@ -987,7 +994,6 @@ def main():
         if a.probe:
             probe_obj = probe_window(
                 a.probe[0], a.probe[1], readings, meter_field, replies, rates, boot_samples,
-                slug_filter=slug_set, session_filter=a.session,
                 run_replies=probe_run_replies,
             )
 
