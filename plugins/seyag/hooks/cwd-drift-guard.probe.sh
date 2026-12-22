@@ -356,6 +356,54 @@ else
   fail=1
 fi
 
+# The shared argv parser: long-option prefixes, attached values, -h.
+REAS_BANNER=$(jq -nc --arg d "$WT" \
+  '{tool_name:"Bash",tool_input:{command:"git worktree add --lock --reas why sub/x"},cwd:$d,session_id:"s-reas"}' \
+  | env -u SYG_CWD_DRIFT_WORKTREE bash "$HOOK" 2>&1 >/dev/null)
+REAS_BANNER_RC=$?
+count=$((count + 1))
+if [ "$REAS_BANNER_RC" = 2 ] && grep -qE 'path given: +sub/x$' <<<"$REAS_BANNER"; then
+  echo "ok   [banner]: nested add: an abbreviated --reason keeps its value out of the path"
+else
+  echo "FAIL [banner]: nested add: an abbreviated --reason keeps its value out of the path (rc=$REAS_BANNER_RC)"
+  fail=1
+fi
+check 2 "nested add: --reason=<value> blocks" "git worktree add --lock --reason=why sub/x" "$WT"
+check 0 "nested add: -h prints help and allows" "git worktree add -h sub/x" "$WT"
+
+# The landing is computed physically, from git's root and prefix.
+ln -s "$WT/pkg/sub" "$TMP/link-sub"
+ln -s "$WT" "$TMP/link-root"
+check 2 "nested add: ../x from a symlink to a worktree subdir, landing inside" "git worktree add ../x" "$TMP/link-sub"
+check 0 "nested add: ../x from a symlink to the worktree root allows" "git worktree add ../x" "$TMP/link-root"
+
+SESSION=__NONE__ check 0 "a stated absolute cd with no session_id allows" "cd $WT && git commit -m x" "$ROOT"
+
+BOTH_BANNER=$(jq -nc --arg d "$WT/pkg/sub" \
+  '{tool_name:"Bash",tool_input:{command:"git worktree add sub/x && git add docs/x.md"},cwd:$d,session_id:"s-both"}' \
+  | env -u SYG_CWD_DRIFT_WORKTREE bash "$HOOK" 2>&1 >/dev/null)
+BOTH_BANNER_RC=$?
+count=$((count + 1))
+if [ "$BOTH_BANNER_RC" = 2 ] \
+  && grep -qF 'CWD-DRIFT GUARD — command blocked' <<<"$BOTH_BANNER" \
+  && ! grep -qF 'nested worktree add blocked' <<<"$BOTH_BANNER"; then
+  echo "ok   [banner]: a root-only pathspec and a nested add: the pathspec banner wins"
+else
+  echo "FAIL [banner]: a root-only pathspec and a nested add: the pathspec banner wins (rc=$BOTH_BANNER_RC)"
+  fail=1
+fi
+
+echo untouched >"$TMP/link-target"
+ln -s "$TMP/link-target" "$XDG_STATE_HOME/seyag/cwd-drift-guard/s-symlink"
+SESSION=s-symlink check 0 "a state file that is a symlink allows" "git commit -m x" "$WT"
+count=$((count + 1))
+if [ "$(cat "$TMP/link-target")" = untouched ]; then
+  echo "ok   [state]: a symlinked state file leaves the link's target unchanged"
+else
+  echo "FAIL [state]: a symlinked state file leaves the link's target unchanged"
+  fail=1
+fi
+
 # Banner text assertions (names effective cwd, branch, payload/main tree, repair, confirm-once):
 WT_BANNER=$(jq -nc --arg d "$WT" --arg c "git commit -m x" --arg s "s-banner" \
   '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s}' | bash "$HOOK" 2>&1 >/dev/null)
