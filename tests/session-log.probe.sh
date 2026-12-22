@@ -1580,7 +1580,7 @@ grun stats --json && [ "$(jq 'g["anthropic:claude-opus-5-5"]["midturn_plain"]')"
 grun ledger --extract-due --within 36500; grep -q "^Projects-gamma  gggggggg  0d  due-in 30d  owner  stale by 2h$" "$T/out" \
   && ok "extract-due counts the list message as the owner's last turn (stale by 2h, not 1h)" \
   || bad "extract-due owner last: $(cat "$T/out")"
-grun list && sed -n 2p "$T/out" | grep -q "^2026-09-24 06:00  09-24 06:30  Projects-gamma  gggggggg" \
+grun list && grep -q "^2026-09-24 06:00  09-24 06:30  Projects-gamma  gggggggg" <<<"$(sed -n 2p "$T/out")" \
   && ok "list's last-entry column reads the list message's time" \
   || bad "list last column: $(sed -n 2p "$T/out")"
 exit $fail
