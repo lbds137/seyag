@@ -137,7 +137,7 @@ SYG_DIRECT_PUSH_EXEMPT_PATHS	user	guards	`backlog/**`	Whitespace- or comma-separ
 SYG_DIRECT_PUSH_GH	internal	guards	gh	Test seam: the gh binary the direct-push check runs for the rules lookup.	-
 SYG_DIRECT_PUSH_SKIP	user	guards	`cloud-test/*`	Whitespace- or comma-separated branch name patterns (fnmatch wildcards) the direct-push check never judges, such as scratch branches.	host
 SYG_DIRECT_PUSH_URL_OVERRIDE	internal	guards	unset	Test seam: replaces the remote URL the direct-push check reads (git hands the hook the insteadOf-rewritten URL).	-
-SYG_DISABLE	user	session	unset	Whitespace- or comma-separated components or hook names to disable; wins over SYG_ENABLE.	-
+SYG_DISABLE	user	session	unset	Whitespace- or comma-separated components or hook names to disable; wins over SYG_ENABLE. Components without a hook of their own count too, such as compact-streak (the after-compaction advice to clear); README lists all.	-
 SYG_DISCARD_TEMP_ROOTS_OVERRIDE	internal	guards	unset	Test seam: replaces discard-guard's temp-root list (newline-separated; empty means none).	-
 SYG_DISPATCH_ACK_FILE	internal	guards	/tmp/claude-<uid>/dispatch-posture-ack	Test seam overriding the path to dispatch-posture-gate's per-commit acknowledgement and cumulative line ledger file.	-
 SYG_DISPATCH_EXISTING_HOME	user	guards	0	Set to 1 to make dispatch-spec-ledger-gate also require an Existing home? row in the Premise ledger.	-

@@ -26,7 +26,7 @@
 # SYG_PROFILE is trimmed of surrounding whitespace; a trailing CR on a registry
 # line (CRLF file) is stripped. Sourcing this file must not change shell options.
 
-SYG_HEADLESS_OFF="turn-shape context handoff-pick-check ask-command-echo ask-pretext ask-pretext-reminder lesson-claim unchecked-admission security"
+SYG_HEADLESS_OFF="turn-shape context handoff-pick-check ask-command-echo ask-pretext ask-pretext-reminder lesson-claim unchecked-admission security compact-streak"
 SYG_OPTIN_FALLBACK="security repo-declaration"
 SYG_HEADLESS_OFF_HOOKS="blocking-question-channel-check turn-end-shape-gate promise-ledger-check queued-message-receipt bare-token-binding-reminder handoff-pick-check ask-command-echo-check ask-pretext-guard ask-pretext-reminder lesson-claim-check unchecked-admission-gate context-size-reminder"
 # No subshell or dirname here (each is a fork on every tool call); a source path

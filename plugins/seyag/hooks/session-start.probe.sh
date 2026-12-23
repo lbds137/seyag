@@ -1285,4 +1285,129 @@ else
   bad "SYG_BROAD_WALK_MOUNT_DIR relative on resume: expected empty output" "$OUT"
 fi
 
+# compact-streak: the last three compactions each followed by fewer than 10 calls → one line, once per
+# session, telling the session to name /clear. streak_log OUT [-t TRIGGER] [-k K] [-x] N...: two calls at
+# 200000, then for each N a compact_boundary and 1 + N calls (the rebuild at 150000, the last at 180000,
+# the ones between rising evenly; N 0 is one call at 150000), then one more boundary unless -x. -t sets
+# every boundary's trigger (default auto); -k K makes boundary K (1-based; the trailing one counts) manual.
+SL_OUT="" SL_I=0 SL_C=0 SL_B=0
+sl_stamp() { printf -v SL_TS '2026-09-24T%02d:%02d:00Z' $((SL_I / 60)) $((SL_I % 60)); }
+sl_call() { # context
+  SL_I=$((SL_I + 1)); SL_C=$((SL_C + 1)); sl_stamp
+  printf '{"type":"assistant","timestamp":"%s","requestId":"r%d","message":{"id":"m%d","model":"claude-opus-5-6","usage":{"input_tokens":0,"output_tokens":10,"cache_read_input_tokens":%d,"cache_creation_input_tokens":0}}}\n' \
+    "$SL_TS" "$SL_C" "$SL_C" "$1" >>"$SL_OUT"
+}
+sl_bound() { # trigger
+  SL_I=$((SL_I + 1)); SL_B=$((SL_B + 1)); sl_stamp
+  printf '{"type":"system","subtype":"compact_boundary","timestamp":"%s","uuid":"b%d","compactMetadata":{"trigger":"%s","postTokens":20000}}\n' \
+    "$SL_TS" "$SL_B" "$1" >>"$SL_OUT"
+}
+streak_log() {
+  local trig=auto kman=0 trail=1 b=0 n j
+  SL_OUT=$1
+  shift
+  : >"$SL_OUT"
+  SL_I=0 SL_C=0 SL_B=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -t) trig=$2; shift 2 ;;
+      -k) kman=$2; shift 2 ;;
+      -x) trail=0; shift ;;
+      *) break ;;
+    esac
+  done
+  sl_call 200000
+  sl_call 200000
+  for n in "$@"; do
+    b=$((b + 1))
+    sl_bound "$([ "$b" = "$kman" ] && echo manual || echo "$trig")"
+    if [ "$n" = 0 ]; then
+      sl_call 150000
+    else
+      for ((j = 0; j <= n; j++)); do sl_call $((150000 + 30000 * j / n)); done
+    fi
+  done
+  if [ "$trail" = 1 ]; then
+    b=$((b + 1))
+    sl_bound "$([ "$b" = "$kman" ] && echo manual || echo "$trig")"
+  fi
+}
+runlog() { # SESSION LOG [NAME=value env…] → sets OUT, RC; a compact start with rules off unless the env turns them on
+  local sid=$1 log=$2
+  shift 2
+  OUT=$(jq -nc --arg s "$sid" --arg t "$log" '{session_id: $s, source: "compact", transcript_path: $t}' \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
+      CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" SYG_DISABLE=rules "$@" bash "$HOOK" 2>/dev/null)
+  RC=$?
+}
+EXP_STREAK='Compaction streak: the last 3 compactions of this session were followed by only 5, 3 and 8 calls. The context is already about 150k tokens right after a compaction, with about 30k of room before the next one, so compacting again buys little. At the next clean boundary, write the handoff to disk and name /clear, not /compact.'
+SL="$TMP/streak-538.jsonl"
+streak_log "$SL" 5 3 8
+runlog streak-a "$SL"
+[ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] && [ -e "$TMP/state/compact-streak-streak-a" ] \
+  && ok "compact-streak: 5 3 8 gives the line and leaves the once-per-session marker" \
+  || bad "compact-streak 5 3 8: expected the line and a marker" "$OUT"
+runlog streak-a "$SL"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: the same session again gives nothing" || bad "compact-streak repeat: expected empty output" "$OUT"
+SL2="$TMP/streak-538-nolast.jsonl"
+streak_log "$SL2" -x 5 3 8
+runlog streak-b "$SL2"
+[ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] && ok "compact-streak: without the last boundary, same line" || bad "compact-streak without last boundary: expected the line" "$OUT"
+SL3="$TMP/streak-5-30-8.jsonl"
+streak_log "$SL3" 5 30 8
+runlog streak-c "$SL3"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: 5 30 8 gives nothing" || bad "compact-streak 5 30 8: expected empty output" "$OUT"
+SL4="$TMP/streak-53.jsonl"
+streak_log "$SL4" 5 3
+runlog streak-e "$SL4"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: 5 3 (two runs) gives nothing" || bad "compact-streak 5 3: expected empty output" "$OUT"
+SL5="$TMP/streak-30-538.jsonl"
+streak_log "$SL5" 30 5 3 8
+runlog streak-f "$SL5"
+[ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] && ok "compact-streak: 30 5 3 8 gives the line for the last three" || bad "compact-streak 30 5 3 8: expected the line" "$OUT"
+SL6="$TMP/streak-manual.jsonl"
+streak_log "$SL6" -t manual 5 3 8
+runlog streak-g "$SL6"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: every compaction manual gives nothing" || bad "compact-streak manual: expected empty output" "$OUT"
+SL7="$TMP/streak-k1.jsonl"
+streak_log "$SL7" -k 1 5 3 8
+runlog streak-k1 "$SL7"
+[ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] && ok "compact-streak: only the first boundary manual still gives the line" || bad "compact-streak first boundary manual: expected the line" "$OUT"
+SL8="$TMP/streak-k2.jsonl"
+streak_log "$SL8" -k 2 5 3 8
+runlog streak-k2 "$SL8"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: only the second boundary manual gives nothing" || bad "compact-streak second boundary manual: expected empty output" "$OUT"
+SL9="$TMP/streak-k4.jsonl"
+streak_log "$SL9" -k 4 5 3 8
+runlog streak-k4 "$SL9"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: only the last, pending boundary manual gives nothing" || bad "compact-streak last boundary manual: expected empty output" "$OUT"
+runlog streak-h "$SL" SYG_DISABLE=rules,compact-streak
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ ! -e "$TMP/state/compact-streak-streak-h" ] \
+  && ok "SYG_DISABLE=rules,compact-streak: no line and no marker file" || bad "compact-streak disabled: expected empty output and no marker" "$OUT"
+runlog streak-i "$SL" SYG_DISABLE=rules,compact-notice
+[ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] && ok "SYG_DISABLE=rules,compact-notice: the line still comes" || bad "compact-streak with compact-notice off: expected the line" "$OUT"
+runlog streak-j "$SL" SYG_ROLE_HEADLESS=1
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: a headless run gives nothing" || bad "compact-streak headless: expected empty output" "$OUT"
+mkdir -p "$TMP/state-real" && ln -s "$TMP/state-real" "$TMP/state-link"
+runlog streak-q "$SL" SYG_STATE_DIR="$TMP/state-link"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ -z "$(ls -A "$TMP/state-real")" ] \
+  && ok "compact-streak: a symlinked state dir gives nothing and writes no marker" || bad "compact-streak symlinked state dir: expected empty output and no marker" "$OUT"
+mkdir -p "$TMP/state/compact-streak-streak-r"
+runlog streak-r "$SL"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: a marker path that is taken gives nothing" || bad "compact-streak taken marker: expected empty output" "$OUT"
+runlog streak-l "$TMP/no-such-transcript.jsonl"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: a missing log path gives nothing and exits 0" || bad "compact-streak missing log: expected empty output, exit 0" "$OUT"
+runlog streak-m "$SL" SYG_DISABLE=
+[ "$RC" = 0 ] && grep -q '^POST-COMPACTION RECOVERY' <<<"$(ctx)" && [ "$(ctx | tail -n 1)" = "$EXP_STREAK" ] \
+  && ok "compact-streak with rules on: the checklist first, the line last" || bad "compact-streak with rules on: expected checklist then the line" "$OUT"
+SLT="$TMP/streak-cut.jsonl"
+cp "$SL" "$SLT"
+printf '%s' '{"type":"assistant","timestamp":"2026-09-24T09:00:00Z","requestId":"r99","message":{"id":"m99","model":"claude-opus-5-6","usage":{"input_tokens":0,"output_tokens":10,"cache_read_input_tokens":18' >>"$SLT"
+runlog streak-n "$SLT"
+[ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] && ok "compact-streak: a log whose last line is cut in half still gives the line" || bad "compact-streak cut last line: expected the line" "$OUT"
+OUT=$(jq -nc --arg t "$SL" '{session_id: "streak-p", source: "startup", transcript_path: $t}' \
+  | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
+    CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" SYG_DISABLE=rules bash "$HOOK" 2>/dev/null)
+[ "$?" = 0 ] && ! grep -q 'Compaction streak:' <<<"$OUT" && ok "compact-streak: a startup source gets no streak line" || bad "compact-streak on startup: expected no streak line" "$OUT"
+
 exit $fail
