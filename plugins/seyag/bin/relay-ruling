@@ -280,7 +280,7 @@ def asked_ids(e):
 
 
 def answers(e, asked):
-    """(how, question, body, labels, typed, ticked) for each answer and note of the owner in an AskUserQuestion result entry.
+    """(how, question, body, labels, typed, beside) for each answer and note of the owner in an AskUserQuestion result entry.
 
     The harness logs the result as a user entry whose message carries the tool_result (its
     tool_use_id one of `asked`, the AskUserQuestion calls seen so far) and whose toolUseResult holds
@@ -290,8 +290,9 @@ def answers(e, asked):
     words); a plain string on a multi-select question is picks, not typed (the older form). A pick
     ("picked") matches whole: labels is the set its quote must equal, the ticked items only when the
     answer also holds typed text. A typed answer ("typed") matches its whole answer (labels is that
-    joined text) or a run of one typed item (typed lists the typed items); ticked is the ticked items
-    joined, or None. A note ("noted") matches like a turn (labels and typed None)."""
+    joined text) or a run of one typed item (typed lists the typed items). beside is the other half of a
+    mixed answer, joined: the typed text for a pick, the ticked items for typed text; else None. A note
+    ("noted") matches like a turn (labels and typed None). Every body is squashed."""
     r = e.get("toolUseResult")
     if e.get("type") != "user" or e.get("isSidechain") or not isinstance(r, dict):
         return []
@@ -319,14 +320,14 @@ def answers(e, asked):
         joined = "; ".join(items)
         if typed:
             if ticked:
-                out.append(("picked", q, joined, set(ticked), None, None))
+                out.append(("picked", q, "; ".join(ticked), set(ticked), None, "; ".join(typed)))
             out.append(("typed", q, joined, {joined}, typed, "; ".join(ticked) or None))
         else:
             out.append(("picked", q, joined, set(items) | {joined}, None, None))
     notes = r.get("annotations")
     for q, n in (notes.items() if isinstance(notes, dict) else ()):
         if isinstance(n, dict) and isinstance(n.get("notes"), str) and n["notes"].strip():
-            out.append(("noted", q, n["notes"], None, None, None))
+            out.append(("noted", q, squash(n["notes"]), None, None, None))
     return out
 
 
@@ -337,7 +338,7 @@ def answer_hit(sq, pat, labels, typed, body):
         return sq in labels or any(pat.search(t) for t in typed)
     if labels is not None:
         return sq in labels
-    return bool(pat.search(squash(body)))
+    return bool(pat.search(body))
 
 
 def agy_ask_calls(e):
@@ -389,7 +390,7 @@ def parse_agy_peer_header(hdr):
 
 def matches(path, want_kind, quote):
     """Hits in file order: (ts, body, sessionId, sender, asked); asked is None for a turn or message,
-    else (how, [(question, body, typed items, ticked)], tool_name) for one answer entry: how is the best
+    else (how, [(question, body, typed items, beside)], tool_name) for one answer entry: how is the best
     match in it ("picked", else "typed", else "noted")."""
     sq = squash(quote)
     pat = quote_pattern(sq)
@@ -481,8 +482,8 @@ def matches(path, want_kind, quote):
                 asked.update(asked_ids(e))
                 # A pick matches only as a whole label (or the whole multi-select answer): a fragment
                 # ("allow" of "Don't allow") would relay the opposite of the answer. Typed text matches like a turn.
-                got = [(how, squash(q), body, typed, ticked)
-                       for how, q, body, labels, typed, ticked in answers(e, asked)
+                got = [(how, squash(q), body, typed, beside)
+                       for how, q, body, labels, typed, beside in answers(e, asked)
                        if answer_hit(sq, pat, labels, typed, body)]
                 if got:
                     # One hit per answer entry; each matched question keeps its own answer (two
@@ -753,19 +754,19 @@ def main(argv):
     else:
         lines.append(f"{owner} said ({local_time(ts)}, in {src}{many}):")
     if asked:
-        # Records: (question, body, typed items, ticked); the Antigravity records are (question, answer) pairs.
+        # Records: (question, body, typed items, beside); the Antigravity records are (question, answer) pairs.
         recs = [tuple(r) + (None,) * (4 - len(r)) for r in asked[1]]
         typed_answer = asked[0] == "typed"
         excerpt = typed_answer and not any(quote == b or quote in tl for _, b, tl, _ in recs)
         lines.append(f'"{quote}"' + (" (excerpt of what they typed)" if excerpt else ""))
         whole = {"picked": "all the options they picked for it", "typed": "all they typed"}.get(asked[0], "their whole note on it")
-        for q, b, tl, ticked in recs:
+        for q, b, tl, beside in recs:
             lines.append(f'The question (the asking session\'s words, not theirs): "{q}"')
             shown = "; ".join(tl) if typed_answer else b
             if shown != quote:
                 lines.append(f'  {whole}: "{shown}"')
-            if ticked:
-                lines.append(f'  they also picked: "{ticked}"')
+            if beside:
+                lines.append(f'  they also {"picked" if typed_answer else "wrote"}: "{beside}"')
     elif quote == body:
         lines.append(f'"{quote}"')
     else:
