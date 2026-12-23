@@ -181,6 +181,14 @@ else
   fail=1
 fi
 check_bash 2 "switch -c new branch blocks" "git switch -c feat-x" "$LIVE"
+# An odd quote: bash skips a comment and runs the lines before an open quote.
+check_bash 2 "switch -c behind a comment with an apostrophe blocks" $'# it\'s\ngit switch -c feat-x' "$LIVE"
+check_bash 2 "switch -c before a line that opens a quote blocks" $'git switch -c feat-x\necho "open' "$LIVE"
+check_bash 2 "switch -c after an escaped quote in \$'...' blocks" $'echo $\'it\\\'s\'\ngit switch -c feat-x' "$LIVE"
+check_bash 0 "switch -c on the line that opens a quote allows" $'git switch -c feat-x; echo "open' "$LIVE"
+check_bash 0 "switch -c after the line that opens a quote allows" $'echo "open\ngit switch -c feat-x' "$LIVE"
+check_bash 0 "quoted switch -c behind a comment with an apostrophe allows" $'# it\'s\necho "git switch -c feat-x"' "$LIVE"
+check_bash 0 "quoted switch -c before a line that opens a quote allows" $'echo "git switch -c feat-x"\necho "open' "$LIVE"
 check_bash 2 "switch -C existing branch blocks" "git switch -C main" "$LIVE"
 check_bash 2 "switch --create blocks" "git switch --create feat-x" "$LIVE"
 check_bash 2 "switch --detach blocks" "git switch --detach main" "$LIVE"

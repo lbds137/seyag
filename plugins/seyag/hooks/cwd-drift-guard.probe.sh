@@ -156,6 +156,18 @@ check 2 "a comment-hidden opener does not swallow git add" \
   $'# <<x\ngit add docs/x.md\nx' "$SUB"
 check 2 "a quote-hidden opener does not swallow git add" \
   $'echo "<<x"\ngit add docs/x.md\nx' "$SUB"
+# An odd quote: bash skips a comment and runs the lines before an open quote.
+check 2 "git add behind a comment with an apostrophe" $'# it\'s\ngit add docs/x.md' "$SUB"
+check 2 "git add before a line that opens a quote" $'git add docs/x.md\necho "open' "$SUB"
+check 2 "git add before a cd that opens a quote" $'git add docs/x.md\ncd "open' "$SUB"
+check 2 "git add after an escaped quote in \$'...'" $'echo $\'it\\\'s\'\ngit add docs/x.md' "$SUB"
+check 2 "git add after an apostrophe in a quoted substitution" $'x="$(echo "it\'s")"\ngit add docs/x.md' "$SUB"
+check 2 "git add beside a heredoc message with an apostrophe, before an open quote" \
+  $'git commit -m "$(cat <<\'EOF\'\nit\'s x\nEOF\n)" && git add docs/x.md\necho "open' "$SUB"
+check 0 "git add on the line that opens a quote" $'git add docs/x.md; echo "open' "$SUB"
+check 0 "git add after the line that opens a quote" $'echo "open\ngit add docs/x.md' "$SUB"
+check 0 "quoted git add behind a comment with an apostrophe" $'# it\'s\necho "git add docs/x.md"' "$SUB"
+check 0 "quoted git add before a line that opens a quote" $'echo "git add docs/x.md"\necho "open' "$SUB"
 
 # --- Case and anchor flags -----------------------------------------------
 check 2 "uppercase GIT is still detected" "GIT ADD docs/x.md" "$SUB"

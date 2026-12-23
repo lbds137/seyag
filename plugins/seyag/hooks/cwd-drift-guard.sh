@@ -94,7 +94,8 @@
 # worktree, which is Tzurot-specific. No bypass token (the original has none).
 #
 # FAIL-SAFE: no cwd in the payload, no python3/git, an unreadable command
-# (unterminated quote) or any internal error → exit 0 (allow).
+# or any internal error → exit 0 (allow). A command with an unclosed quote is
+# judged up to the line that opens it.
 #
 # Fixture check: run hooks/cwd-drift-guard.probe.sh after ANY edit to this hook.
 

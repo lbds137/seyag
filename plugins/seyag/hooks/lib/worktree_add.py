@@ -1,8 +1,9 @@
 """Pure argv parser for `git worktree add`.
 
 Shared by `hooks/lib/live_checkout.py` (to record a new linked worktree path created
-earlier in the same Bash command) and `hooks/lib/worktree_branch.py` (to judge the
-branch a `git worktree add` under `.claude/worktrees/` creates).
+earlier in the same Bash command), `hooks/lib/worktree_branch.py` (to judge the
+branch a `git worktree add` under `.claude/worktrees/` creates) and
+`hooks/lib/checks/cwd-drift-guard.py` (to find a nested `git worktree add`).
 
 No top-level side effects, no git calls, no globals.
 """
