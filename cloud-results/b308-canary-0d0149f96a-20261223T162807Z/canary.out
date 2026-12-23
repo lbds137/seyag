@@ -1,0 +1,357 @@
+=== no_exe
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/no_exe/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: liveexe: got 'SAFE', want 'HOLD:live-process' (criterion 2, a program run from inside the tree (exe))
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/no_exe/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== no_exe rc=0
+=== no_exe_retire
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/no_exe_retire/.git/mutation-canary
+CAUGHT: bash tests/driver-retire.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL  a process running a program inside the clone (R3) (rc 0, want 'refuse: pid 10092 runs a program inside /tmp/driver-retire-probe.Pk5ETN/case-b3a/projects/widget-b'): clone: /tmp/driver-retire-probe.Pk5ETN/case-b3a/projects/widget-b
+FAIL  b3a more refusals: clone: /tmp/driver-retire-probe.Pk5ETN/case-b3a/projects/widget-b
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/no_exe_retire/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== no_exe_retire rc=0
+=== no_arg
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/no_arg/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 7 new failing lines)
+FAIL: livescript: got 'SAFE', want 'HOLD:live-process' (criterion 2, a script path inside the tree in arguments)
+FAIL: liverel: got 'SAFE', want 'HOLD:live-process' (criterion 2, the same script by a path relative to the cwd)
+FAIL: liveopt: got 'SAFE', want 'HOLD:live-process' (criterion 2, --root=<tree> in arguments)
+FAIL: livelink: got 'SAFE', want 'HOLD:live-process' (criterion 2, a path outside that is a symlink into the tree)
+FAIL: livelinkin: got 'SAFE', want 'HOLD:live-process' (criterion 2, a path inside the tree that is a symlink out of it)
+FAIL: livescript: detail text lacks the pid
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/no_arg/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== no_arg rc=0
+=== no_arg_retire
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/no_arg_retire/.git/mutation-canary
+CAUGHT: bash tests/driver-retire.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL  a process naming a path inside the clone in its arguments (R3) (rc 0, want 'refuse: pid 15190 names a path inside /tmp/driver-retire-probe.5wQKvz/case-b3b/projects/widget-b in its arguments'): clone: /tmp/driver-retire-probe.5wQKvz/case-b3b/projects/widget-b
+FAIL  b3b more refusals: clone: /tmp/driver-retire-probe.5wQKvz/case-b3b/projects/widget-b
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/no_arg_retire/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== no_arg_retire rc=0
+=== ancestors_count
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/ancestors_count/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: safe: got 'HOLD:live-process', want 'SAFE' (criterion 2, the cleaner's own ancestor names the tree in its arguments)
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/ancestors_count/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== ancestors_count rc=0
+=== ancestors_count_retire
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/ancestors_count_retire/.git/mutation-canary
+CAUGHT: bash tests/driver-retire.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL  b3d parent argument (rc 1)
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/ancestors_count_retire/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== ancestors_count_retire rc=0
+=== newline_counts
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/newline_counts/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: livetext: got 'HOLD:live-process', want 'SAFE' (criterion 2, an argument with a newline is skipped)
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/newline_counts/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== newline_counts rc=0
+=== options_skipped
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/options_skipped/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: liveopt: got 'SAFE', want 'HOLD:live-process' (criterion 2, --root=<tree> in arguments)
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/options_skipped/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== options_skipped rc=0
+=== no_realpath
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/no_realpath/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: livelink: got 'SAFE', want 'HOLD:live-process' (criterion 2, a path outside that is a symlink into the tree)
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/no_realpath/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== no_realpath rc=0
+=== no_normpath
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/no_normpath/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: livelinkin: got 'SAFE', want 'HOLD:live-process' (criterion 2, a path inside the tree that is a symlink out of it)
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/no_normpath/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== no_normpath rc=0
+=== others_as_use
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/others_as_use/.git/mutation-canary
+CAUGHT: bash tests/proc-scan.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: 8a others
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/others_as_use/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== others_as_use rc=0
+=== no_deadline
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/no_deadline/.git/mutation-canary
+CAUGHT: bash tests/proc-scan.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: safe: got '', want 'HOLD:proc-unreadable' (7 SHIM=hang: the scan dies at its deadline and the tree is held)
+FAIL: 7 deadline (rc 124, 40 s, detail '')
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/no_deadline/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== no_deadline rc=0
+=== no_end_check
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/no_end_check/.git/mutation-canary
+CAUGHT: bash tests/proc-scan.probe.sh fails under the mutation (rc 1, 10 new failing lines)
+FAIL: safe: got 'SAFE', want 'HOLD:proc-unreadable' (2a SHIM=empty: a scan that prints nothing holds the tree)
+FAIL: 2a detail ''
+FAIL: 3 SHIM=empty --apply removed the tree
+FAIL: 4 re-check (rc=0, scans=2, action='backed up to /tmp/tmp.7Gs2jRjajq/bk4/2026-12-23T162916/pscan4--held--c1ac4a0b; removed, branch worktree-agent-held deleted')
+FAIL: 5 SHIM=empty --locks-apply
+FAIL: 5 control without SHIM
+FAIL: safe: got '', want 'HOLD:proc-unreadable' (6 a copy with no lib/ holds the tree)
+FAIL: 6 detail ''
+FAIL: safe: got '', want 'HOLD:proc-unreadable' (7 SHIM=hang: the scan dies at its deadline and the tree is held)
+FAIL: 7 deadline (rc 0, 0 s, detail '')
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/no_end_check/plugins/seyag/lib/proc_scan.sh
+mutation-canary: caught
+=== no_end_check rc=0
+=== no_end_check_retire
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/no_end_check_retire/.git/mutation-canary
+CAUGHT: bash tests/driver-retire-remote.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL  a /proc scan without its end marker (rc 1, want 'refuse: cannot scan /proc (no end marker)'): clone: /tmp/driver-retire-probe.KrL26N/case-s5/projects/widget-b
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/no_end_check_retire/plugins/seyag/lib/proc_scan.sh
+mutation-canary: caught
+=== no_end_check_retire rc=0
+=== no_rc_check
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/no_rc_check/.git/mutation-canary
+CAUGHT: bash tests/proc-scan.probe.sh fails under the mutation (rc 1, 4 new failing lines)
+FAIL: safe: got 'SAFE', want 'HOLD:proc-unreadable' (2b SHIM=rc7: a scan that exits 7 holds the tree)
+FAIL: 2b detail ''
+FAIL: safe: got 'SAFE', want 'HOLD:proc-unreadable' (7 SHIM=hang: the scan dies at its deadline and the tree is held)
+FAIL: 7 deadline (rc 0, 1 s, detail '')
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/no_rc_check/plugins/seyag/lib/proc_scan.sh
+mutation-canary: caught
+=== no_rc_check rc=0
+=== descendants_count
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/descendants_count/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 162 new failing lines)
+FAIL: safe: got 'HOLD:live-process', want 'SAFE' (clean tree at base)
+FAIL: dirtysame: got 'HOLD:live-process', want 'SAFE' (dirty file equal to base (criterion 4 positive))
+FAIL: untrackedsame: got 'HOLD:live-process', want 'SAFE' (untracked file equal to base's blob)
+FAIL: ignoredcache: got 'HOLD:live-process', want 'SAFE' (ignored __pycache__ is a safe-clean cache name)
+FAIL: squashed: got 'HOLD:live-process', want 'SAFE' (cherry + but base contains the branch's changes (squash merge))
+FAIL: netempty: got 'HOLD:live-process', want 'SAFE' (cherry + but net branch change is empty (added then removed))
+FAIL: lockdead: got 'HOLD:live-process', want 'SAFE' (lock pid dead)
+FAIL: detachedok: got 'HOLD:live-process', want 'SAFE' (detached HEAD reachable from base)
+FAIL: locklive: got 'HOLD:locked-live,live-process', want 'HOLD:locked-live' (criterion 1)
+FAIL: locknopid: got 'HOLD:lock-unparsable,live-process', want 'HOLD:lock-unparsable' (criterion 1, fails closed)
+FAIL: sib: got 'HOLD:live-process', want 'SAFE' (criterion 2, an argument naming <tree>-2 is not inside the tree)
+FAIL: livetext: got 'HOLD:live-process', want 'SAFE' (criterion 2, an argument with a newline is skipped)
+FAIL: unmerged: got 'HOLD:live-process,unmerged', want 'HOLD:unmerged' (criterion 3)
+FAIL: subjdiff: got 'HOLD:live-process,unmerged', want 'HOLD:unmerged' (subject on base but content differs)
+FAIL: generic: got 'HOLD:live-process,unmerged', want 'HOLD:unmerged' (generic subject that is a substring of a base message)
+FAIL: drvours: got 'HOLD:live-process,unmerged', want 'HOLD:unmerged' (criterion 3, working-tree .gitattributes merge=ours driver ignored)
+FAIL: dirty: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (criterion 4, worktree content)
+FAIL: stagedonly: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (criterion 4, index content)
+FAIL: untrackednew: got 'HOLD:live-process,untracked-new', want 'HOLD:untracked-new' (criterion 4, new untracked file)
+FAIL: untrackeddiff: got 'HOLD:live-process,untracked-differs', want 'HOLD:untracked-differs' (criterion 4, untracked differs from base)
+FAIL: ignored: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (criterion 5)
+FAIL: oddbranch: got 'HOLD:live-process,branch-name', want 'HOLD:branch-name' (criterion 6)
+FAIL: detachedunref: got 'HOLD:live-process,detached-unreferenced', want 'HOLD:detached-unreferenced' (criterion 7)
+FAIL: oddbranch: got 'HOLD:live-process', want 'SAFE' (SYG_WORKTREE_BRANCH_RE override)
+FAIL: safe: got 'HOLD:live-process,branch-name', want 'HOLD:branch-name' (the override replaces the default pattern)
+FAIL: safe: got 'HOLD:live-process,branch-name', want 'HOLD:branch-name' (an invalid regex fails closed)
+FAIL: text dry run
+FAIL: safe: got 'HOLD:live-process', want 'SAFE' (criterion 2, the cleaner's own ancestor names the tree in its arguments)
+FAIL: infoattr: got 'HOLD:live-process,unmerged', want 'HOLD:unmerged' (criterion 3, info/attributes merge=ours holds)
+FAIL: mergedefault: got 'HOLD:live-process,unmerged', want 'HOLD:unmerged' (criterion 3, merge.default ours driver holds)
+FAIL: n: got 'HOLD:live-process,no-base', want 'HOLD:no-base' (no origin: fails closed)
+FAIL: merged: got 'HOLD:live-process,unmerged', want 'HOLD:unmerged' (flow default: merged unmerged against origin/main)
+FAIL: dirtydev: got 'HOLD:live-process,untracked-new', want 'HOLD:untracked-new' (flow default: dirtydev untracked-new against origin/main)
+FAIL: regen: got 'HOLD:live-process,unmerged,ignored', want 'HOLD:unmerged,ignored' (flow default: develop commits not on main, regenerable file only on develop)
+FAIL: detdev: got 'HOLD:live-process,detached-unreferenced', want 'HOLD:detached-unreferenced' (flow default: detdev detached-unreferenced against origin/main)
+FAIL: merged: got 'HOLD:live-process', want 'SAFE' (flow SYG_WORKTREE_BASE: merged SAFE)
+FAIL: dirtydev: got 'HOLD:live-process', want 'SAFE' (flow SYG_WORKTREE_BASE: dirtydev SAFE)
+FAIL: regen: got 'HOLD:live-process', want 'SAFE' (flow SYG_WORKTREE_BASE: regen SAFE)
+FAIL: detdev: got 'HOLD:live-process', want 'SAFE' (flow SYG_WORKTREE_BASE: detdev SAFE)
+FAIL: merged: got 'HOLD:live-process', want 'SAFE' (flow --base: merged SAFE)
+FAIL: dirtydev: got 'HOLD:live-process', want 'SAFE' (flow --base: dirtydev SAFE)
+FAIL: regen: got 'HOLD:live-process', want 'SAFE' (flow --base: regen SAFE)
+FAIL: detdev: got 'HOLD:live-process', want 'SAFE' (flow --base: detdev SAFE)
+FAIL: merged: got 'HOLD:live-process', want 'SAFE' (flow --base= wins over SYG_WORKTREE_BASE)
+FAIL: merged: got 'HOLD:live-process,unmerged', want 'HOLD:unmerged' (flow SYG_WORKTREE_BASE empty counts as unset)
+FAIL: merged: got 'HOLD:live-process,no-base', want 'HOLD:no-base' (SYG_WORKTREE_BASE unresolvable ref fails closed)
+FAIL: reason message: got 'pid 21088 names a path inside the tree in its arguments', want 'base ref origin/nope (from SYG_WORKTREE_BASE) does not resolve to a commit'
+FAIL: merged: got 'HOLD:live-process,no-base', want 'HOLD:no-base' (--base unresolvable ref fails closed)
+FAIL: reason message: got 'pid 21885 names a path inside the tree in its arguments', want 'base ref origin/nope (from --base) does not resolve to a commit'
+FAIL: --apply (rc 1)
+FAIL: --apply zero SAFE (rc 1)
+FAIL: subset: got 'HOLD:live-process', want 'SAFE' (4: base subsumes the worker's edit plus a later driver edit)
+FAIL: extrahunk: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (4: a worker hunk the base lacks)
+FAIL: conflict: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (4: worker and base edit the same line differently)
+FAIL: stagedsubset: got 'HOLD:live-process', want 'SAFE' (4: staged-only subset of the base)
+FAIL: stagedextra: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (4: staged-only hunk the base lacks)
+FAIL: untrackedsubset: got 'HOLD:live-process', want 'SAFE' (4: untracked prefix of base's file)
+FAIL: untrackedinterleaved: got 'HOLD:live-process', want 'SAFE' (4: untracked file, base adds a line between its lines)
+FAIL: untrackedempty: got 'HOLD:live-process', want 'SAFE' (4: an empty untracked file is subsumed by base's file)
+FAIL: untrackedextra: got 'HOLD:live-process,untracked-differs', want 'HOLD:untracked-differs' (4: untracked file with a line base lacks)
+FAIL: untrackedreorder: got 'HOLD:live-process,untracked-differs', want 'HOLD:untracked-differs' (4: untracked file, base has the same lines reordered)
+FAIL: untrackednlok: got 'HOLD:live-process', want 'SAFE' (4: untracked prefix of a base file without a final newline)
+FAIL: untrackednl: got 'HOLD:live-process,untracked-differs', want 'HOLD:untracked-differs' (4: base's last shared line lacks the tree's trailing newline)
+FAIL: untrackedbinary: got 'HOLD:live-process,untracked-differs', want 'HOLD:untracked-differs' (4: untracked binary prefix of base's file)
+FAIL: deletion: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (4: a deletion the base doesn't have)
+FAIL: binary: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (4: the subset change in a binary file)
+FAIL: modechmod: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (4: a worktree mode change the base lacks (content subsumed))
+FAIL: modestaged: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (4: a staged mode change the base lacks (content subsumed))
+FAIL: modetype: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (4: a staged file-to-symlink type change, blob unchanged)
+FAIL: hiddenassume: got 'HOLD:live-process,hidden', want 'HOLD:hidden' (4: an edit hidden by assume-unchanged)
+FAIL: hiddenskip: got 'HOLD:live-process,hidden', want 'HOLD:hidden' (4: an edit hidden by skip-worktree)
+FAIL: hiddenboth: got 'HOLD:live-process,hidden', want 'HOLD:hidden' (4: an edit hidden by skip-worktree and assume-unchanged)
+FAIL: reason message: got 'pid 31961 names a path inside the tree in its arguments', want 'f.txt is marked skip-worktree and assume-unchanged; its edits are not visible'
+FAIL: untrackedexec: got 'HOLD:live-process,untracked-differs', want 'HOLD:untracked-differs' (4: untracked file with base's bytes but the executable bit base lacks)
+FAIL: modeonly: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (4: chmod +x at base, blob equal to base's)
+FAIL: modeonlystaged: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (4: staged chmod +x at base, blob equal to base's)
+FAIL: modecontrol: got 'HOLD:live-process', want 'SAFE' (4: dirty and staged file equal to base's blob and mode)
+FAIL: nofile: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (5: no .claude/worktree-regenerable on base: dist/ holds)
+FAIL: nofile: got 'HOLD:live-process', want 'SAFE' (5: the nofile twin once base lists dist)
+FAIL: regenok: got 'HOLD:live-process', want 'SAFE' (5: base lists dist and .husky/_ (after a malformed line))
+FAIL: regenother: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (5: other/ is not listed on base (main's working copy is not read))
+FAIL: widened: got 'HOLD:live-process,dirty,ignored', want 'HOLD:dirty,ignored' (5: the tree's own widened list is not honoured)
+FAIL: envfiles: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (5: files/ without the env)
+FAIL: envok: got 'HOLD:live-process', want 'SAFE' (5: .env byte-equal to base's .env.example)
+FAIL: envdiff: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (5: .env differs from its template)
+FAIL: tmplmissing: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (5: the declared template is absent on base)
+FAIL: envfiles: got 'HOLD:live-process', want 'SAFE' (5: SYG_WORKTREE_REGENERABLE='files')
+FAIL: envfiles: got 'HOLD:live-process', want 'SAFE' (5: SYG_WORKTREE_REGENERABLE entries after a newline are honoured)
+FAIL: 5: --json shape
+FAIL: cregensafe: got 'HOLD:live-process', want 'SAFE' (5: collapsed dist/ passes when every inner path is declared (dist/cache/))
+FAIL: cregenother: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (5: collapsed dist/ holds an undeclared inner path)
+FAIL: cregenempty: got 'HOLD:live-process', want 'SAFE' (5: an empty ignored dist/ is listed collapsed but has no inner path to fail)
+FAIL: cregengen: got 'HOLD:live-process', want 'SAFE' (5: a glob naming the collapsed directory itself covers its subtree)
+FAIL: cregendeep: got 'HOLD:live-process', want 'SAFE' (5: a dir-glob covers deeper inner paths (ancestor match))
+FAIL: cregentmplsame: got 'HOLD:live-process', want 'SAFE' (5: a template key under a collapsed dir, byte-equal)
+FAIL: cregentmpldiff: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (5: a template key under a collapsed dir, differing bytes)
+FAIL: cregenpycache: got 'HOLD:live-process', want 'SAFE' (5: a cache-named ancestor dir passes under a collapsed entry)
+FAIL: cregenfifo: got 'HOLD:live-process', want 'SAFE' (5: a fifo and a symlink inner path pass under a collapsed entry (files+symlinks are the content model))
+FAIL: cregennm: got 'HOLD:live-process', want 'SAFE' (5: a cache-named collapsed entry passes as a whole without enumeration (node_modules))
+FAIL: cregenfail: got 'HOLD:live-process,gitfile', want 'HOLD:gitfile' (5: an unreadable inner directory holds via the whole-tree gitfile guard before check 5)
+FAIL: secret: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (5: base lists *, .* and **: an ignored .env still holds)
+FAIL: secret: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (5: SYG_WORKTREE_REGENERABLE='**' is refused too)
+FAIL: secret: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (5: '*/' is still match-all once its trailing / is dropped)
+FAIL: inside: got 'HOLD:live-process', want 'SAFE' (without --all: inside agent tree judged SAFE)
+FAIL: inside: got 'HOLD:live-process', want 'SAFE' (--all: inside agent tree SAFE)
+FAIL: agent-x: got 'HOLD:live-process', want 'SAFE' (--all: outside agent tree SAFE)
+FAIL: feature-y: got 'HOLD:live-process,branch-name', want 'HOLD:branch-name' (--all: outside non-agent tree HOLD:branch-name)
+FAIL: det: got 'HOLD:live-process,detached-outside', want 'HOLD:detached-outside' (--all: outside detached tree HOLD:detached-outside)
+FAIL: --all text
+FAIL: --all --apply (rc 1)
+FAIL: lockrapid: got 'HOLD:lock-unparsable,live-process', want 'HOLD:lock-unparsable' (lock reason 'rapid 99999' does not parse as a dead pid)
+FAIL: cachenotes: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (node_modules/mine/notes.log holds (leaf is not cache name))
+FAIL: cachehand: got 'HOLD:live-process,ignored', want 'HOLD:ignored' (data/node_modules/hand-written.log holds (leaf is not cache name))
+FAIL: midrebase: got 'HOLD:live-process,in-progress', want 'HOLD:in-progress' (mid-rebase worktree holds)
+FAIL: midmerge: got 'HOLD:live-process,in-progress', want 'HOLD:in-progress' (mid-merge worktree holds)
+FAIL: midcherry: got 'HOLD:live-process,in-progress', want 'HOLD:in-progress' (mid-cherry-pick worktree holds)
+FAIL: midseq: got 'HOLD:live-process,in-progress', want 'HOLD:in-progress' (sequencer with no CHERRY_PICK_HEAD holds)
+FAIL: pytestcache: got 'HOLD:live-process', want 'SAFE' (.pytest_cache self-ignored stays SAFE)
+FAIL: cleanlinked: got 'HOLD:live-process', want 'SAFE' (main-tree rebase does not hold a linked tree)
+FAIL: midrebase: got 'HOLD:live-process,in-progress', want 'HOLD:in-progress' (batched --git-path with a wrong line count falls back to the per-op loop (mid-rebase))
+FAIL: midmerge: got 'HOLD:live-process,in-progress', want 'HOLD:in-progress' (batched --git-path with a wrong line count falls back to the per-op loop (mid-merge))
+FAIL: pytestcache: got 'HOLD:live-process', want 'SAFE' (batched --git-path fallback keeps a clean tree SAFE)
+FAIL: midrebase: got 'HOLD:live-process,in-progress', want 'HOLD:in-progress' (batched --git-path fast path detects mid-rebase)
+FAIL: midmerge: got 'HOLD:live-process,in-progress', want 'HOLD:in-progress' (batched --git-path fast path detects mid-merge)
+FAIL: pytestcache: got 'HOLD:live-process', want 'SAFE' (batched --git-path fast path keeps a clean tree SAFE)
+FAIL: midrebase: got 'HOLD:live-process,in-progress', want 'HOLD:in-progress' (batched --git-path with rc 1 and absent paths falls back (mid-rebase))
+FAIL: midmerge: got 'HOLD:live-process,in-progress', want 'HOLD:in-progress' (batched --git-path with rc 1 and absent paths falls back (mid-merge))
+FAIL: pytestcache: got 'HOLD:live-process', want 'SAFE' (batched --git-path rc 1 fallback keeps a clean tree SAFE)
+FAIL: wtorphan: got 'HOLD:live-process,worktree-refs', want 'HOLD:worktree-refs' (batched for-each-ref fast path detects orphan refs/worktree)
+FAIL: wtclean: got 'HOLD:live-process', want 'SAFE' (batched for-each-ref fast path keeps a clean tree SAFE)
+FAIL: batched for-each-ref rc 1 fallback keeps verdicts (wtorphan=HOLD:live-process,worktree-refs, wtclean=HOLD:live-process)
+FAIL: batched for-each-ref fallback preserves per-namespace error hold (wtorphan=HOLD:live-process,worktree-refs,git-error, wtclean=HOLD:live-process,git-error)
+FAIL: lshidden: got 'HOLD:live-process,hidden', want 'HOLD:hidden' (batched ls-files -v -s fast path detects assume-unchanged)
+FAIL: lsclean: got 'HOLD:live-process', want 'SAFE' (batched ls-files -v -s fast path keeps a clean tree SAFE)
+FAIL: batched ls-files -v -s rc 1 fallback keeps verdicts (lshidden=HOLD:live-process,hidden, lsclean=HOLD:live-process)
+FAIL: subclean: got 'HOLD:live-process', want 'SAFE' (clean initialised submodule at recorded commit with remote stays SAFE)
+FAIL: subuntracked: got 'HOLD:live-process,submodule', want 'HOLD:submodule' (untracked file in initialised submodule holds)
+FAIL: subbranch: got 'HOLD:live-process,submodule', want 'HOLD:submodule' (submodule branch commit with gitlink unchanged holds)
+FAIL: substash: got 'HOLD:live-process,submodule', want 'HOLD:submodule' (stash in submodule holds)
+FAIL: subcustomref: got 'HOLD:live-process,submodule', want 'HOLD:submodule' (custom ref commit in submodule holds)
+FAIL: subreflog: got 'HOLD:live-process,submodule', want 'HOLD:submodule' (reflog-only commit in submodule holds)
+FAIL: subnogit: got 'HOLD:live-process,submodule', want 'HOLD:submodule' (populated gitlink directory with no .git holds)
+FAIL: subnested: got 'HOLD:live-process,submodule', want 'HOLD:submodule' (nested submodule stash holds)
+FAIL: subhead: got 'HOLD:live-process,submodule', want 'HOLD:submodule' (clean pushed submodule detached at different commit than gitlink holds)
+FAIL: subnestedhead: got 'HOLD:live-process,submodule', want 'HOLD:submodule' (nested clean pushed submodule detached at different commit than gitlink holds)
+FAIL: substaged: got 'HOLD:live-process,dirty', want 'HOLD:dirty' (staged submodule gitlink bump still holds as dirty via diff --cached)
+FAIL: subfile: got 'HOLD:live-process,submodule', want 'HOLD:submodule' (regular file replacing gitlink path holds)
+FAIL: subuntracked: got 'HOLD:live-process,submodule', want 'HOLD:submodule' (status.showUntrackedFiles=no in global config with untracked file in submodule still holds)
+FAIL: subbranch --apply (rc 1)
+FAIL: fsmbad: got 'HOLD:live-process,gitfile', want 'HOLD:gitfile' (repointed .git with core.fsmonitor holds as gitfile)
+FAIL: fsmclean: got 'HOLD:live-process', want 'SAFE' (clean sibling alongside repointed tree is still SAFE)
+FAIL: safe-worktree-clean --apply on repointed tree (rc=1, marker=absent)
+FAIL: fsmnestbad: got 'HOLD:live-process,gitfile', want 'HOLD:gitfile' (nested real .git with core.fsmonitor holds as gitfile)
+FAIL: safe-worktree-clean --apply on nested .git tree (rc=1, marker=absent)
+FAIL: fsmplantbad: got 'HOLD:live-process,gitfile', want 'HOLD:gitfile' (planted repo at sub/ (no .git) holds as gitfile)
+FAIL: safe-worktree-clean --apply on planted-repo tree (rc=1, marker=absent)
+FAIL: --only <tree1> dry run (rc 0)
+FAIL: --only relative path (rc 0)
+FAIL: --only=<tree2> dry run (rc 0)
+FAIL: --only <tree1> --apply (rc 1)
+FAIL: two --only flags dry run (rc 0)
+FAIL: --json --only <tree2> (rc 0)
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/descendants_count/plugins/seyag/lib/proc_scan.py
+mutation-canary: caught
+=== descendants_count rc=0
+=== judge_ignores_failure
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/judge_ignores_failure/.git/mutation-canary
+CAUGHT: bash tests/proc-scan.probe.sh fails under the mutation (rc 1, 9 new failing lines)
+FAIL: safe: got 'SAFE', want 'HOLD:proc-unreadable' (2a SHIM=empty: a scan that prints nothing holds the tree)
+FAIL: 2a detail ''
+FAIL: safe: got 'SAFE', want 'HOLD:proc-unreadable' (2b SHIM=rc7: a scan that exits 7 holds the tree)
+FAIL: 2b detail ''
+FAIL: 3 SHIM=empty --apply removed the tree
+FAIL: safe: got '', want 'HOLD:proc-unreadable' (6 a copy with no lib/ holds the tree)
+FAIL: 6 detail ''
+FAIL: safe: got '', want 'HOLD:proc-unreadable' (7 SHIM=hang: the scan dies at its deadline and the tree is held)
+FAIL: 7 deadline (rc 0, 0 s, detail '')
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/judge_ignores_failure/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== judge_ignores_failure rc=0
+=== recheck_ignores_failure
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/recheck_ignores_failure/.git/mutation-canary
+CAUGHT: bash tests/proc-scan.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: 4 re-check (rc=0, scans=2, action='backed up to /tmp/tmp.whIdd4k6RR/bk4/2026-12-23T162918/pscan4--held--42442952; removed, branch worktree-agent-held deleted')
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/recheck_ignores_failure/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== recheck_ignores_failure rc=0
+=== locks_ignore_failure
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/locks_ignore_failure/.git/mutation-canary
+CAUGHT: bash tests/proc-scan.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: 5 SHIM=empty --locks-apply
+FAIL: 5 control without SHIM
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/locks_ignore_failure/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== locks_ignore_failure rc=0
+=== retire_ignores_failure
+baseline: green
+mutation-canary: journal /tmp/tmp.D2GMWLJeq8/retire_ignores_failure/.git/mutation-canary
+CAUGHT: bash tests/driver-retire-remote.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL  a /proc scan without its end marker (rc 1, want 'refuse: cannot scan /proc (no end marker)'): clone: /tmp/driver-retire-probe.mZWawf/case-s5/projects/widget-b
+restore: byte-identical /tmp/tmp.D2GMWLJeq8/retire_ignores_failure/plugins/seyag/bin/driver-retire
+mutation-canary: caught
+=== retire_ignores_failure rc=0
+=== done
