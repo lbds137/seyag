@@ -171,10 +171,10 @@ def burn_state(week, reset, now, *, ceiling, rate, margin_min=30, cap=None, read
 
     Settings that are not usable raise ValueError naming the setting: ceiling a finite number
     1-100, rate finite and > 0, margin_min and stale_s finite and >= 0, cap None or a finite
-    number 0-100. Readings that are not usable are not errors: week not a finite number >= 0,
-    reset not a finite number or int(reset) <= now, read_at not a finite number, more than
-    stale_s old, or more than SKEW_S ahead of now, or week >= ceiling all return
-    BurnState(cap, False, None, None).
+    number 0-100. A finite week < 0 raises too: it is a bad value, not a reading. Other
+    readings that are not usable are not errors: week None or not finite (not known), reset not
+    a finite number or int(reset) <= now, read_at not a finite number, more than stale_s old,
+    or more than SKEW_S ahead of now, or week >= ceiling all return BurnState(cap, False, None, None).
 
     The caller passes its own clock (now, read_at: epoch seconds); nothing here reads the clock.
     """
@@ -199,8 +199,10 @@ def burn_state(week, reset, now, *, ceiling, rate, margin_min=30, cap=None, read
     week_f = _number(week)
     reset_f = _number(reset)
     read_f = _number(read_at)
-    if week_f is None or week_f < 0:
+    if week_f is None:
         return BurnState(cap, False, None, None)
+    if week_f < 0:
+        raise ValueError(f"week={week!r} must be a finite number >= 0, or not known")
     if reset_f is None or int(reset_f) <= now:
         return BurnState(cap, False, None, None)
     if read_f is None or now - read_f > stale or read_f - now > SKEW_S:
@@ -241,19 +243,23 @@ def _lane_parser():
         description="Caller mode: the burn state of one lane from the caller's own values. "
                     "No log-mode setting applies.",
         epilog="Output: CAP STATE, STATE burning or hold; with --times, CAP STATE START LIFT. "
-               "start is the epoch second the burn window opens (reset minus the window); lift is "
+               "start is the epoch second the burn window opens (reset minus the window, 0 when the "
+               "window reaches back past the epoch); lift is "
                "the epoch second the normal cap gives way to the ceiling (start itself when no cap "
                "is given, - when the cap is at or over the ceiling). burning means work should "
                "spend this lane now (start <= now); between start and lift the normal cap still "
                "holds. - means none or not known. For --week, --reset, --read-at and --cap an "
                "empty value or - means not known (none). T is epoch seconds (1-12 digits, 0 = not "
                "known) or a UTC stamp such as 2026-12-26T22:51:16Z. Exit 0 on a decided state; "
-               "exit 2 with the reason on stderr for a bad value.")
+               "exit 2 with the reason on stderr for a bad flag value; exit 1 for a failure that is "
+               "not a flag value (a missing python3 or lib file, an invalid test clock).")
     parser.add_argument("--ceiling", type=float, required=True, help="the cap the week burns to, 1-100")
     parser.add_argument("--rate", type=float, required=True, help="burn capacity in percent per hour, > 0")
     parser.add_argument("--week", help="the week's used percent now, >= 0 (- or empty: not known)")
     parser.add_argument("--reset", help="the weekly reset as T (- or empty: not known)")
-    parser.add_argument("--read-at", dest="read_at", help="when the week was read, as T (- or empty: not known)")
+    parser.add_argument("--read-at", dest="read_at",
+                        help="when the week was read, as T (- or empty: not known); a call without "
+                             "--read-at never burns")
     parser.add_argument("--cap", help="the normal cap in force, 0-100 (- or empty: none)")
     parser.add_argument("--margin-min", dest="margin_min", type=float, default=30,
                         help="minutes added to the window (default 30)")

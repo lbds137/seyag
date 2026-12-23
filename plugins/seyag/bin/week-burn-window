@@ -8,8 +8,9 @@
 # one line "CAP STATE" (STATE burning or hold; CAP the cap in force now, - when none), or with
 # --times "CAP STATE START LIFT" (start: the epoch second the burn window opens; lift: the epoch
 # second the normal cap gives way to the ceiling). Exit 0 on every decided state; exit 2 with
-# the reason on stderr for a bad value. Empty or - for --week, --reset, --read-at or --cap means
-# not known (none).
+# the reason on stderr for a bad value; exit 1 with the reason on stderr for a failure that is not
+# a flag value (a missing python3 or lib file, an invalid SYG_WEEK_BURN_NOW). Empty or - for
+# --week, --reset, --read-at or --cap means not known (none).
 #
 # Log mode (no arguments): the reference helper for CLAUDE_USAGE_WEEK_RESERVE_CMD (claude-usage's
 # plan --ok branch reads it per gate check): it prints 99 — a reserve the week stays under, so
@@ -20,7 +21,7 @@
 # reserve (CLAUDE_USAGE_WEEK_RESERVE when that is an integer 1-99, else 75). Exit 1 with nothing
 # on stdout is crash-class only: a set-but-invalid SYG_WEEK_BURN_NOW, SYG_WEEK_BURN_RATE (not a
 # number > 0) or SYG_WEEK_BURN_MARGIN_MIN (not an integer >= 0, or longer than bash arithmetic
-# can do), a missing python3, or an unexpected failure — the gate then names it on stderr
+# can do), a missing python3 or lib file, or an unexpected failure — the gate then names it on stderr
 # instead of holding silently. The clock knob applies to both modes.
 #
 # Input (log mode): the readings log ${XDG_STATE_HOME:-$HOME/.local/state}/claude-usage/readings.jsonl
@@ -49,6 +50,10 @@ if [ -n "${SYG_WEEK_BURN_NOW:-}" ]; then
     [ "${#SYG_WEEK_BURN_NOW}" -le 12 ] || die "SYG_WEEK_BURN_NOW='$SYG_WEEK_BURN_NOW' is not an epoch"
     now=$((10#$SYG_WEEK_BURN_NOW))
 fi
+
+# Environment failures, not flag values: both modes need python3 and the lib file.
+command -v python3 >/dev/null 2>&1 || die "python3 not found"
+[ -r "$_syg_root/lib/week_burn.py" ] || die "lib file not readable: $_syg_root/lib/week_burn.py"
 
 # Caller mode: it returns before any log-mode knob is read, so none of those knobs can change
 # or fail a call that brings its own values.
