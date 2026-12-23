@@ -123,6 +123,15 @@ def cut(s, n):
 
 
 # ---- transcript reading ---------------------------------------------------------------
+def load_json(text):
+    """json.loads, except that text nested too deep (RecursionError) raises ValueError, so one
+    handler for a bad line also covers it."""
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise ValueError("nested too deep") from None
+
+
 class Reader:
     """Raw lines of one transcript; parse() decodes a line and counts failures for one warning."""
 
@@ -139,7 +148,7 @@ class Reader:
 
     def parse(self, line):
         try:
-            return json.loads(line)
+            return load_json(line)
         except ValueError:
             self.bad += 1
             return None

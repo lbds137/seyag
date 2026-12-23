@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import datetime
 
 from credit_common import is_count
-from session_common import FAR_FUTURE, FAR_PAST, Reader, is_owner_turn, iso_utc, mask, result_text, warn
+from session_common import FAR_FUTURE, FAR_PAST, REMINDER_RE, Reader, is_owner_turn, iso_utc, mask, result_text, warn
 
 # Per-driver process metrics over local transcripts. The driver is the (model, message-id prefix)
 # pair: the same model name can come from several lanes, and the id prefix tells them apart.
@@ -22,9 +22,18 @@ HOOK_BUNDLE_RE = re.compile(r"run\.sh[\"']?\s+--event\b")
 RULE_LINE_RE = re.compile(r"[─-╿\-=_\s]*")
 BYPASS_RE = re.compile(r"\b((?:SYG|HARNESS)_(?:ALLOW_[A-Z_]+|[A-Z_]+_CHECKED))=")
 CLASSIFIER_REASON_RE = re.compile(r"Reason: \[([^\]]*)\]")
-# How the harness opens a refusal. Matched at the start only: an error that quotes one of these
-# sentences (a grep, a log) is not a refusal.
+# How the harness opens a refusal. Matched at the start only (after reminders are stripped): an error
+# that quotes one of these sentences (a grep, a log) is not a refusal. A prefix the harness adds in
+# front of this sentence would show up as a drop in classifier-denied.
 CLASSIFIER_DENIED_RE = re.compile(r"Permission (?:for this \w+ was )?denied by the Claude Code auto mode classifier")
+# The openers of a refusal the owner declined or a hook or classifier denied, for asks. Matched at the
+# start of the text after reminders are stripped; "Permission to use" ... "denied" stays on one line.
+DENY = re.compile(
+    r"(Permission to use [^\n]*?denied|Permission for this tool use was denied|"
+    r"Permission denied by (?:the )?(?:auto-mode )?classifier|The user doesn't want to proceed|"
+    r"user rejected|\[Destructive|The tool use was rejected)",
+    re.I,
+)
 CLASSIFIER_NO_VERDICT_RE = re.compile(r"The server-side auto mode classifier gave no verdict")
 OTHER_DENIED_RE = re.compile(r"Permission for this \w+ was denied by a built-in Claude Code |Permission to read \S[^\n]* has been denied\.")
 ERROR_CLASSES = (("classifier-unavailable", re.compile(r"is temporarily unavailable")),
@@ -202,9 +211,14 @@ def hook_label(bracket, body):
     return hook_name(bracket)
 
 
+def is_deny(text):
+    """True when a tool error opens with one of the DENY refusal openers, reminders stripped."""
+    return DENY.match(REMINDER_RE.sub("", text).strip()[:600]) is not None
+
+
 def refusal(text):
     """The kind of refusal a tool error opens with: classifier, no-verdict, other, or None."""
-    text = text.strip()
+    text = REMINDER_RE.sub("", text).strip()
     if CLASSIFIER_DENIED_RE.match(text):
         return "classifier"
     if CLASSIFIER_NO_VERDICT_RE.match(text):
@@ -215,7 +229,7 @@ def refusal(text):
 
 
 def error_class(text):
-    text = text.strip()
+    text = REMINDER_RE.sub("", text).strip()
     if m := HOOK_ERR_RE.match(text):
         return "hook:" + mask(hook_label(m.group(1), text[m.end():]))
     kind = refusal(text)

@@ -1663,6 +1663,35 @@ assert summary[("auq", "prod-deploy")]["unmeasured"] == 2, summary[("auq", "prod
   && ok "asks --json has no hook-block row or summary, null expired on clockless rows, and non-zero unmeasured in summary" \
   || bad "asks --json low 3: rc=$rc $(cat "$T/out" "$T/err")"
 
+# 5g (refusal wording): a refusal with a system-reminder in front is one deny row and a classifier denial
+# in stats; a harness opener the DENY list carries is one deny row; a quoted refusal after other text is none.
+REF_DIR="$T/refusal-projects"; REF_ARCH="$T/refusal-archive"
+mkdir -p "$REF_DIR/-home-deck-Projects-proj12" "$REF_ARCH"
+cat > "$REF_DIR/-home-deck-Projects-proj12/cccccccc-0013-4000-8000-000000000013.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-09-29T10:00:00Z","requestId":"rq2","message":{"id":"msg_ref1","model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":1},"content":[{"type":"tool_use","id":"tr_1","name":"Bash","input":{"command":"x"}},{"type":"tool_use","id":"tr_2","name":"Bash","input":{"command":"x"}},{"type":"tool_use","id":"tr_3","name":"Bash","input":{"command":"x"}}]}}
+{"type":"user","timestamp":"2026-09-29T10:01:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tr_1","is_error":true,"content":"<system-reminder>remblock</system-reminder>Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Reminder front]"}]}}
+{"type":"user","timestamp":"2026-09-29T10:01:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"tr_2","is_error":true,"content":"Permission for this tool use was denied. The tool use was rejected"}]}}
+{"type":"user","timestamp":"2026-09-29T10:01:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"tr_3","is_error":true,"content":"Exit code 1\nPermission to use Bash was denied by the classifier, quoted after other text"}]}}
+EOF
+refrun() { CLAUDE_PROJECTS_DIR="$REF_DIR" CLAUDE_SESSION_ARCHIVE="$REF_ARCH" run "$@"; }
+refrun asks --project proj12 --kinds deny; ref_rc=$?; cp "$T/out" "$T/ref_asks"
+[ "$ref_rc" = 0 ] && [ "$(awk -F'\t' '$4 == "deny" && $5 == "other"' "$T/ref_asks" | wc -l)" = 2 ] \
+  && grep -q 'Reminder front' "$T/ref_asks" && ! grep -q 'quoted after other text' "$T/ref_asks" \
+  && ok "a reminder-fronted refusal and a harness opener are one deny row each (category other); a quoted refusal is none" \
+  || bad "refusal deny rows: rc=$ref_rc $(cat "$T/ref_asks" "$T/err")"
+refrun stats --since 2026-09-29 --until 2026-09-29 --json; ref_st=$?
+if [ "$ref_st" = 0 ] && python3 -I -B -c '
+import json, sys
+d = json.load(sys.stdin)
+ec = {}
+for g in d["groups"]:
+    for k, v in g["error_classes"].items():
+        ec[k] = ec.get(k, 0) + v
+assert ec.get("classifier-denied:Reminder front") == 1 and ec.get("other") == 1 and ec.get("exit-code") == 1, ec
+' < "$T/out"; then
+  ok "stats counts the reminder-fronted refusal as classifier-denied, and the quoted one as no denial"
+else bad "refusal stats classes: rc=$ref_st $(cat "$T/out" "$T/err")"; fi
+
 # 5g. stats over one malformed line per wrong-typed value (ids, model, content, usage, tool ids, names, counts) and one valid line.
 STM="$T/stats-malformed"; STM_DIR="$STM/-home-deck-Projects-stmalformed"; STM_ID=ffffffff-1111-4000-8000-000000000011
 mkdir -p "$STM_DIR"
@@ -1704,6 +1733,63 @@ CLAUDE_PROJECTS_DIR="$OOR_P" run list --since 2026-10-01 --until 2026-10-01; oor
 if [ "$oor_rc" = 0 ] && ! grep -q Traceback "$T/err" && grep -q "Projects-oorlist .* good entry kept$" "$T/out"; then
   ok "list: an entry with an out-of-range time does not stop the listing"
 else bad "list out-of-range entry: rc=$oor_rc out=$(cat "$T/out") err=$(cat "$T/err")"; fi
+
+# Deep lines: json.loads raises RecursionError on text nested too deep. That costs one record, never the run.
+DEEP_PROJ="$T/deep-projects"; DEEP_ARCH="$T/deep-archive"
+mkdir -p "$DEEP_PROJ/-home-deck-Projects-deep" "$DEEP_ARCH"
+python3 -I -B - "$DEEP_PROJ/-home-deck-Projects-deep/dddddddd-0014-4000-8000-000000000014.jsonl" <<'PY'
+import sys
+deep = "[" * 100000 + "]" * 100000
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    fh.write('{"type":"user","timestamp":"2026-09-24T04:00:00Z","message":{"content":"goodline deeprowneedle one"}}\n')
+    fh.write('{"type":"user","timestamp":"2026-09-24T04:01:00Z","note":"deeprowneedle","message":' + deep + '}\n')
+    fh.write('{"type":"user","timestamp":"2026-09-24T04:02:00Z","message":{"content":"goodline deeprowneedle two"}}\n')
+    # one denial, so asks has a row to exit 0 on (asks exits 1 when it finds none)
+    fh.write('{"type":"user","timestamp":"2026-09-24T04:03:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_deep_deny","is_error":true,"content":"Permission to use Bash was denied by classifier: rm -rf /tmp/deep"}]}}\n')
+PY
+xrun CLAUDE_PROJECTS_DIR="$DEEP_PROJ" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" -- list; r=$?
+[ $r = 0 ] && ! grep -q Traceback "$T/err" \
+  && ok "list survives a transcript line nested too deep" || bad "list deep line: rc=$r $(cat "$T/err")"
+xrun CLAUDE_PROJECTS_DIR="$DEEP_PROJ" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" -- stats --json; r=$?
+[ $r = 0 ] && ! grep -q Traceback "$T/err" && grep -q '1 unparseable lines skipped' "$T/err" \
+  && ok "stats reads past a line nested too deep, and warns that 1 line was skipped" || bad "stats deep line: rc=$r $(cat "$T/err")"
+xrun CLAUDE_PROJECTS_DIR="$DEEP_PROJ" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" -- asks; r=$?
+[ $r = 0 ] && ! grep -q Traceback "$T/err" && grep -q '1 unparseable lines skipped' "$T/err" \
+  && ok "asks survives a deep line and warns that 1 line was skipped" || bad "asks deep line: rc=$r $(cat "$T/err")"
+CLAUDE_PROJECTS_DIR="$DEEP_PROJ" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" run grep deeprowneedle; r=$?
+[ $r = 0 ] && [ "$(tail -1 "$T/out")" = "2 hits in 1 transcripts" ] && ! grep -q Traceback "$T/err" && grep -q '1 unparseable lines skipped' "$T/err" \
+  && ok "grep finds both good lines past a deep line that holds the needle, and warns that 1 line was skipped" \
+  || bad "grep deep line: rc=$r tail '$(tail -1 "$T/out")' $(cat "$T/err")"
+
+# Deep workspace_uris in the agy summaries DB: that row reads as no project and the good row keeps its own.
+# A URI urlparse refuses (file://[bad) is skipped the same way, so the good row still keeps its project.
+AGY_D_DB="$T/agy-deep.db"; AGY_BAD_DB="$T/agy-baduri.db"; AGY_D_BRAIN="$T/agy-deep-brain"
+DEEP_CID=77778888-8888-4000-8000-000000000088; GOOD_CID=77779999-9999-4000-8000-000000000099
+mkdir -p "$AGY_D_BRAIN/$DEEP_CID/.system_generated/logs" "$AGY_D_BRAIN/$GOOD_CID/.system_generated/logs"
+printf '%s\n' '{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T17:00:00Z","content":"<USER_REQUEST>\nagydeeprowdeep97\n</USER_REQUEST>"}' > "$AGY_D_BRAIN/$DEEP_CID/.system_generated/logs/transcript.jsonl"
+printf '%s\n' '{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T17:01:00Z","content":"<USER_REQUEST>\nagydeeprowgood96\n</USER_REQUEST>"}' > "$AGY_D_BRAIN/$GOOD_CID/.system_generated/logs/transcript.jsonl"
+python3 -I -B - "$AGY_D_DB" "$AGY_BAD_DB" "$DEEP_CID" "$GOOD_CID" <<'PY'
+import sqlite3, sys
+deep_db, bad_db, deep_cid, good_cid = sys.argv[1:5]
+GOOD = '["file:///srv/work/gamma"]'
+for path, uri in ((deep_db, "[" * 100000 + "]" * 100000), (bad_db, '["file://[bad"]')):
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, nesting_depth INTEGER, parent_conversation_id TEXT)")
+    con.execute("CREATE TABLE conversation_parents (conversation_id TEXT PRIMARY KEY, parent_id TEXT)")
+    con.execute("INSERT INTO conversation_summaries VALUES (?, ?, 0, '')", (deep_cid, uri))
+    con.execute("INSERT INTO conversation_summaries VALUES (?, ?, 0, '')", (good_cid, GOOD))
+    con.commit()
+    con.close()
+PY
+agyrun SYG_AGY_BRAIN_DIR="$AGY_D_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_D_DB" -- grep 'agydeeprowgood96|agydeeprowdeep97'; r=$?
+[ $r = 0 ] && grep -q 'gamma  77779999  user  agydeeprowgood96$' "$T/out" && grep -q 'agy  77778888  user  agydeeprowdeep97$' "$T/out" \
+  && [ "$(tail -1 "$T/out")" = "2 hits in 0 transcripts, 2 agy transcripts" ] && ! grep -q Traceback "$T/err" \
+  && ok "agy: a deep workspace_uris row reads as no project; the good row keeps its project" \
+  || bad "agy deep uris: rc=$r $(cat "$T/out" "$T/err")"
+agyrun SYG_AGY_BRAIN_DIR="$AGY_D_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_BAD_DB" -- grep 'agydeeprowgood96|agydeeprowdeep97'; r=$?
+[ $r = 0 ] && grep -q 'gamma  77779999  user  agydeeprowgood96$' "$T/out" && grep -q 'agy  77778888  user  agydeeprowdeep97$' "$T/out" && ! grep -q Traceback "$T/err" \
+  && ok "agy: a workspace_uris URI urlparse refuses is skipped; the good row keeps its project" \
+  || bad "agy bad uri: rc=$r $(cat "$T/out" "$T/err")"
 
 # 6. no full ids anywhere
 grep -q -e "$A_ID" -e "$B_ID" -e "$C_ID" -e "$D_ID" -e "$UNKNOWN" -e "$BRIDGE" -e "$CLOUD" -e "$ARCH_CLOUD" -e "$SKEW" "$ALL" \

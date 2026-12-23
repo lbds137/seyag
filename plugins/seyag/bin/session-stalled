@@ -133,7 +133,7 @@ def newest_entry(path, size=65536):
                 for line in reversed(raw.decode("utf-8", errors="replace").split("\r")):
                     try:
                         d = json.loads(line)
-                    except ValueError:
+                    except (ValueError, RecursionError):  # RecursionError: a line nested too deep
                         continue
                     if isinstance(d, dict) and d.get("type") in KNOWN_TYPES:
                         return d
