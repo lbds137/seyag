@@ -2,9 +2,10 @@
 id: TASK-550
 title: >-
   A session that compacts every few calls is told to name /clear, not /compact
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-23T07:22:00Z'
+updated_date: '2026-12-23T12:50:20Z'
 labels:
   - usage
 dependencies: []

@@ -2,9 +2,10 @@
 id: TASK-552
 title: >-
   live-checkout and cwd-drift guards: judge a command that holds an odd quote
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T09:42:15Z'
+updated_date: '2026-12-23T12:50:20Z'
 updated_date: '2026-12-23T11:47:01Z'
 labels:
   - guard
@@ -27,8 +28,18 @@ The comment "a bash syntax error anyway" in `cwd-drift-guard.py` gives a false r
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 In each guard, a command it blocks still blocks behind a comment with an apostrophe, pinned by a row
-- [ ] #2 In each guard, a command it blocks still blocks when a later line opens a quote, pinned by a row
-- [ ] #3 A quoted mention of the command (a commit message, an echo) still passes in both cases, pinned by a row
-- [ ] #4 A replay of the logged commands with an odd quote lists every changed verdict, each one read
+- [x] #1 In each guard, a command it blocks still blocks behind a comment with an apostrophe, pinned by a row
+- [x] #2 In each guard, a command it blocks still blocks when a later line opens a quote, pinned by a row
+- [x] #3 A quoted mention of the command (a commit message, an echo) still passes in both cases, pinned by a row
+- [x] #4 A replay of the logged commands with an odd quote lists every changed verdict, each one read
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in #899. `before_open_quote` in `plugins/seyag/hooks/lib/open_quote.py` cuts a command at the line that opens a quote nothing closes; live-checkout-guard, repo-declaration-guard and cwd-drift-guard judge what is left, with comments skipped as bash skips them.
+
+AC #4: of 114 logged commands with an odd quote, 26 changed, all from pass to block, each read in full; 1,500 commands with even quotes gave no change. Against `bash -n` on 3,114 commands the cut hit all 10 real open quotes and none of the 3,000 even ones.
+
+Known limit: an open quote inside an unfinished `if`, loop or `&&` list keeps the lines before it, so the guard can block a command bash would refuse to run. The review lows are in the carried-lows file.
+<!-- SECTION:FINAL_SUMMARY:END -->
