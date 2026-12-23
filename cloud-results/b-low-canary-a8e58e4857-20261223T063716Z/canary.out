@@ -1,0 +1,74 @@
+=== baseline
+=== baseline week-burn-window ok=66 fail=0
+=== baseline session-log ok=352 fail=0
+=== baseline driver-busy-hours ok=37 fail=0
+=== baseline api-credit ok=238 fail=0
+=== negative_week
+mutation-canary: journal /tmp/tmp.cv8wX9kVtE/negative_week/.git/mutation-canary
+CAUGHT: bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane: a negative week is refused, an unreadable one holds
+restore: byte-identical /tmp/tmp.cv8wX9kVtE/negative_week/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== negative_week rc=0
+=== no_python_check
+mutation-canary: journal /tmp/tmp.cv8wX9kVtE/no_python_check/.git/mutation-canary
+CAUGHT: bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: missing python3: log rc=1 out=[] err=[/tmp/tmp.cv8wX9kVtE/no_python_check/plugins/seyag/bin/week-burn-window: line 95: python3: command not found] caller rc=127 out=[] err=[/tmp/tmp.cv8wX9kVtE/no_python_check/plugins/seyag/bin/week-burn-window: line 61: python3: command not found]
+restore: byte-identical /tmp/tmp.cv8wX9kVtE/no_python_check/plugins/seyag/bin/week-burn-window
+mutation-canary: caught
+=== no_python_check rc=0
+=== no_lib_check
+mutation-canary: journal /tmp/tmp.cv8wX9kVtE/no_lib_check/.git/mutation-canary
+CAUGHT: bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: missing lib: log rc=1 out=[] err=[python3: can't open file '/tmp/tmp.UvbDuEkYyc/nolib/lib/week_burn.py': [Errno 2] No such file or directory] caller rc=2 out=[] err=[python3: can't open file '/tmp/tmp.UvbDuEkYyc/nolib/lib/week_burn.py': [Errno 2] No such file or directory]
+restore: byte-identical /tmp/tmp.cv8wX9kVtE/no_lib_check/plugins/seyag/bin/week-burn-window
+mutation-canary: caught
+=== no_lib_check rc=0
+=== help_read_at
+mutation-canary: journal /tmp/tmp.cv8wX9kVtE/help_read_at/.git/mutation-canary
+CAUGHT: bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane --help: rc=0 err=
+restore: byte-identical /tmp/tmp.cv8wX9kVtE/help_read_at/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== help_read_at rc=0
+=== deny_hook
+mutation-canary: journal /tmp/tmp.cv8wX9kVtE/deny_hook/.git/mutation-canary
+CAUGHT: bash tests/session-log.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: asks hook block: rc=0 Projects-proj5	bbbbbbbb	2026-09-26 04:00	deny	prod-deploy		0	text	PreToolUse:Bash hook error: [guard.sh]: refusing deploy to prod env
+FAIL: asks --json low 3: rc=0 {"rows": [{"project": "Projects-proj1", "session": "bbbbbbbb", "ts": "2026-09-26 00:00", "kind": "auq", "category": "prod-deploy", "wait_s": null, "expired": 1, "privacy": "text", "text": "Deploy service now?"}, {"project": "Projects-proj2", "session": "bbbbbbbb", "ts": "2026-09-26 01:00", "kind": "auq", "category": "other", "wait_s": 60, "expired": 0, "privacy": "text", "text": "Clean up old branch?"}, {"project": "Projects-proj3", "session": "bbbbbbbb", "ts": "2026-09-26 02:00", "kind": "auq", "category": "other", "wait_s": null, "expired": 1, "privacy": "text", "text": "Proceed with step 1?"}, {"project": "Projects-proj3", "session": "bbbbbbbb", "ts": "2026-09-26 02:00", "kind": "deny", "category": "scratch-delete", "wait_s": null, "expired": 0, "privacy": "text", "text": "Permission to use Bash was denied by classifier: rm -rf /tmp/scratch"}, {"project": "claude.ai", "session": "cse_02ARCH0000", "ts": "2026-09-26 03:00", "kind": "auq", "category": "prod-deploy", "wait_s": null, "expired": null, "privacy": "text", "text": "Deploy docs to prod?"}, {"project": "claude.ai", "session": "cse_02ARCH0000", "ts": "2026-09-26 03:10", "kind": "auq", "category": "prod-deploy", "wait_s": null, "expired": null, "privacy": "text", "text": "Deploy archive hotfix?"}, {"project": "Projects-proj5", "session": "bbbbbbbb", "ts": "2026-09-26 04:00", "kind": "deny", "category": "prod-deploy", "wait_s": null, "expired": 0, "privacy": "text", "text": "PreToolUse:Bash hook error: [guard.sh]: refusing deploy to prod env"}, {"project": "Projects-proj6", "session": "bbbbbbbb", "ts": "2026-09-26 05:00", "kind": "proseask", "category": "other", "wait_s": null, "expired": 1, "privacy": "text", "text": "Should I clean up the file that was blocked by pre-tool hook?"}, {"project": "Projects-proj7", "session": "bbbbbbbb", "ts": "2026-09-26 06:00", "kind": "deny", "category": "other", "wait_s": null, "expired": 0, "privacy": "text", "text": "Permission to use Bash was denied by classifier: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"}, {"project": "Projects-proj8", "session": "bbbbbbbb", "ts": "2026-09-26 07:00", "kind": "auq", "category": "prod-deploy", "wait_s": null, "expired": 1, "privacy": "text", "text": "Deploy matched app?"}, {"project": "Projects-proj8", "session": "bbbbbbbb", "ts": "2026-09-26 07:05", "kind": "auq", "category": "prod-deploy", "wait_s": null, "expired": 1, "privacy": "text", "text": "Deploy other app?"}, {"project": "Projects-proj9", "session": "bbbbbbbb", "ts": "2026-09-26 08:00", "kind": "deny", "category": "scratch-delete", "wait_s": null, "expired": 0, "privacy": "text", "text": "Permission to use Bash was denied by classifier: blocked by firewall. Now run rm -rf /tmp/scratch --hook"}], "summary": [{"kind": "auq", "category": "prod-deploy", "count": 5, "unanswered": 3, "expired": 3, "unmeasured": 2, "median_wait": null, "max_wait": null}, {"kind": "auq", "category": "other", "count": 2, "unanswered": 1, "expired": 1, "unmeasured": 0, "median_wait": 60, "max_wait": 60}, {"kind": "deny", "category": "scratch-delete", "count": 2, "unanswered": 0, "expired": 0, "unmeasured": 0, "median_wait": null, "max_wait": null}, {"kind": "deny", "category": "other", "count": 1, "unanswered": 0, "expired": 0, "unmeasured": 0, "median_wait": null, "max_wait": null}, {"kind": "deny", "category": "prod-deploy", "count": 1, "unanswered": 0, "expired": 0, "unmeasured": 0, "median_wait": null, "max_wait": null}, {"kind": "proseask", "category": "other", "count": 1, "unanswered": 1, "expired": 1, "unmeasured": 0, "median_wait": null, "max_wait": null}], "total": 12}
+restore: byte-identical /tmp/tmp.cv8wX9kVtE/deny_hook/plugins/seyag/bin/session-log
+mutation-canary: caught
+=== deny_hook rc=0
+=== category_back
+mutation-canary: journal /tmp/tmp.cv8wX9kVtE/category_back/.git/mutation-canary
+CAUGHT: bash tests/session-log.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: asks --category hook-block: rc=1 session-log: bbbbbbbb: 1 unparseable lines skipped
+restore: byte-identical /tmp/tmp.cv8wX9kVtE/category_back/plugins/seyag/bin/session-log
+mutation-canary: caught
+=== category_back rc=0
+=== range_session
+mutation-canary: journal /tmp/tmp.cv8wX9kVtE/range_session/.git/mutation-canary
+CAUGHT: bash tests/session-log.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL: --since 99999999d: rc=2 err=session-log: bad time '99999999d'; accepted: today, yesterday, Nd, YYYY-MM-DD, YYYY-MM-DDTHH:MM, YYYY-MM-DDTHH:MM:SS (local; trailing Z = UTC)
+FAIL: --since 0001-01-01: rc=2 err=session-log: bad time '0001-01-01'; accepted: today, yesterday, Nd, YYYY-MM-DD, YYYY-MM-DDTHH:MM, YYYY-MM-DDTHH:MM:SS (local; trailing Z = UTC)
+FAIL: --until 9999-12-31: rc=2 err=session-log: bad time '9999-12-31'; accepted: today, yesterday, Nd, YYYY-MM-DD, YYYY-MM-DDTHH:MM, YYYY-MM-DDTHH:MM:SS (local; trailing Z = UTC)
+restore: byte-identical /tmp/tmp.cv8wX9kVtE/range_session/plugins/seyag/lib/session_common.py
+mutation-canary: caught
+=== range_session rc=0
+=== range_busy
+mutation-canary: journal /tmp/tmp.cv8wX9kVtE/range_busy/.git/mutation-canary
+CAUGHT: bash tests/driver-busy-hours.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL: year 1 since: rc=2 driver-busy-hours: bad time '0001-01-01' (YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], optional Z or offset)
+FAIL: until 9999 NY: rc=2 driver-busy-hours: bad time '9999-12-31' (YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], optional Z or offset)
+FAIL: until 9999 Tokyo: rc=2 driver-busy-hours: bad time '9999-12-31' (YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], optional Z or offset)
+restore: byte-identical /tmp/tmp.cv8wX9kVtE/range_busy/plugins/seyag/bin/driver-busy-hours
+mutation-canary: caught
+=== range_busy rc=0
+=== calibrate_text
+mutation-canary: journal /tmp/tmp.cv8wX9kVtE/calibrate_text/.git/mutation-canary
+CAUGHT: bash tests/api-credit.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: calibrate --at out-of-range: rc=2 err=api-credit: --at needs a full ISO-8601 timestamp with an offset or Z, not 9999 in UTC (an anchor is a precise instant), got '0001-01-01T00:00:00+01:00'
+restore: byte-identical /tmp/tmp.cv8wX9kVtE/calibrate_text/plugins/seyag/bin/api-credit
+mutation-canary: caught
+=== calibrate_text rc=0
+=== done
