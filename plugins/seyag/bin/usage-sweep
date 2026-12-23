@@ -5,7 +5,8 @@ Sweeps every project folder under ~/.claude/projects (or CLAUDE_PROJECTS_DIR),
 main-loop session files and subagents/ files alike (following symlinked
 transcript directories with cycle protection), and prints weighted totals
 per model, per project folder and main-vs-subagent, plus the live plan meter
-from `claude-usage --json` when it is on PATH.
+from `claude-usage --json` when it is on PATH. Files last written more than an hour before the
+window start are not opened; files_skipped_old counts them.
 
 Usage:
   usage-sweep                      since the current weekly window opened
@@ -27,6 +28,9 @@ Usage:
   usage-sweep --max-span SEC       max interval span in seconds (default: 18000)
   usage-sweep --boot N             bootstrap resamples for CI (default: 1000)
   usage-sweep --json               machine-readable output
+  usage-sweep --process            what drives the weighted bill: the four token kinds, context per call,
+                                   and whether each compaction paid for its rebuilt cache (not with
+                                   --fit, --probe or --no-dedupe)
   usage-sweep --no-dedupe          count every usage line (the old, inflated method)
                                    A transcript reachable by two paths (symlinks) is counted once
                                    per path here, and always in the file and line counts.
@@ -42,6 +46,11 @@ for the one-hour lifetime when the log carries the split (cache_creation). Cache
 is per model: 0.025x on fable-5-1/5-2 and mythos-5-1/5-2, 0.05x on opus-5-5/5-6 and
 sonnet-5-5/5-6, 0.1x on every other model (CACHE_READ_WEIGHTS). They track the trend
 and the delegation ratio; the plan meter is the instrument for pace.
+
+--process (Claude models only) follows each main-loop file's call sequence (lib/usage_process.py):
+a compact_boundary line is a compaction, and its first call's cache rebuild is measured against the
+old context it replaced; break-even is the later calls needed to repay the extra cache write. Its
+summary-writing call is not in the logs, so that cost is not counted.
 
 Meter-point shares are of the swept set: with --slug the per-slug points sum
 to less than the window's total weekly delta; shares and points cover billed
@@ -92,6 +101,8 @@ except Exception:
 
 # lib/ is required here: the try above covers only the config knobs, so a missing lib/ fails this import.
 from credit_common import is_count  # noqa: E402
+from credit_common import parse_ts as credit_parse_ts  # noqa: E402
+from usage_process import ProcessTracker, percentile, process_report, process_text, session_block  # noqa: E402
 
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 WEIGHTS = {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25, "cache_write_1h": 2.0}
@@ -130,17 +141,7 @@ def parse_ts(s):
     s = s.strip()
     if not _ISO_TS_RE.fullmatch(s):
         raise ValueError(f"invalid ISO timestamp: {s!r}")
-    if s.endswith(("Z", "z")):
-        s = s[:-1] + "+00:00"
-    dt = datetime.fromisoformat(s)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    else:
-        try:
-            dt = dt.astimezone(timezone.utc)
-        except OverflowError as exc:
-            raise ValueError(f"timestamp out of UTC range: {s!r}") from exc
-    return dt
+    return credit_parse_ts(s)
 
 
 def parse_cli_ts(ap, flag, val):
@@ -169,16 +170,20 @@ def cache_read_weight(model):
     return WEIGHTS["cache_read"]
 
 
-def weigh(u, model):
+def weigh_kinds(u, model):
+    # (input, output, cache_read, cache_write) weighted; weigh() is their sum.
     cache_write_total = u.get("cache_creation_input_tokens") or 0
     cache_write_1h = u.get("cache_creation_1h") or 0
     return (
-        (u.get("input_tokens") or 0) * WEIGHTS["input"]
-        + (u.get("output_tokens") or 0) * WEIGHTS["output"]
-        + (u.get("cache_read_input_tokens") or 0) * cache_read_weight(model)
-        + cache_write_1h * WEIGHTS["cache_write_1h"]
-        + (cache_write_total - cache_write_1h) * WEIGHTS["cache_write"]
+        (u.get("input_tokens") or 0) * WEIGHTS["input"],
+        (u.get("output_tokens") or 0) * WEIGHTS["output"],
+        (u.get("cache_read_input_tokens") or 0) * cache_read_weight(model),
+        cache_write_1h * WEIGHTS["cache_write_1h"] + (cache_write_total - cache_write_1h) * WEIGHTS["cache_write"],
     )
+
+
+def weigh(u, model):
+    return sum(weigh_kinds(u, model))
 
 
 def bad_model(model):
@@ -349,17 +354,6 @@ def nnls(X, y):
                     best_rss = rss
                     best_beta = full_beta
     return best_beta, best_rss
-
-
-def percentile(vals, p):
-    if not vals:
-        return 0.0
-    sv = sorted(vals)
-    k = (len(sv) - 1) * (p / 100.0)
-    f = int(k)
-    c = min(f + 1, len(sv) - 1)
-    d = k - f
-    return sv[f] * (1.0 - d) + sv[c] * d
 
 
 def extract_ticks_and_intervals(readings, replies, meter_field, max_gap, max_span, since_ts, until_ts):
@@ -724,12 +718,16 @@ def main():
                     help="bootstrap resamples for CI (default: 1000)")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--no-dedupe", action="store_true")
+    ap.add_argument("--process", action="store_true",
+                    help="what drives the weighted bill: token kinds, context per call, compactions and whether each paid off (Claude models; not with --fit, --probe or --no-dedupe)")
     # Every slug starts with "-", which argparse reads as an option; join "--slug X" into "--slug=X".
     argv, rest = [], sys.argv[1:]
     while rest:
         arg = rest.pop(0)
         argv.append(f"--slug={rest.pop(0)}" if arg == "--slug" and rest else arg)
     a = ap.parse_args(argv)
+    if a.process and (a.fit or a.probe or a.no_dedupe):
+        ap.error("--process cannot be combined with --fit, --probe or --no-dedupe")
 
     if any(p == "" for p in a.session):
         ap.error("--session cannot be empty")
@@ -782,6 +780,9 @@ def main():
         sweep_since_ts = min(since_ts, min(p_start_ts, p_end_ts))
         sweep_until_ts = max(until_ts, max(p_start_ts, p_end_ts))
     probe_run_replies = {} if (a.probe and (slug_set or a.session)) else None
+    files_skipped_old = 0
+    ptracker = ProcessTracker(weigh_kinds, family) if a.process else None
+    ptrack = None  # the tracker for the file being read: set for a main-scope report target under --process
 
     # The meter is global, so --fit sweeps every folder and session; --slug/--session then filter only the report.
     for slug, scope, f in files(root, set() if a.fit else slug_set):
@@ -792,11 +793,23 @@ def main():
         is_report_target = (not slug_set or slug in slug_set) and session_matches(session, a.session)
         if not a.fit and not is_report_target:
             continue
+        try:
+            old_file = f.stat().st_mtime < sweep_since_ts - 3600  # a log holds nothing newer than its last write
+        except OSError:
+            old_file = False
+        if old_file:
+            if is_report_target:
+                files_skipped_old += 1
+            continue
         if is_report_target:
             files_read += 1
+        ptrack = None
+        if ptracker is not None and scope == "main" and is_report_target:
+            ptrack = ptracker
+            ptracker.begin_file(f"{folder_label(slug)}/{session}")
         with open(f, errors="replace") as fh:
             for raw in fh:
-                if '"usage"' not in raw:
+                if '"usage"' not in raw and not (a.process and '"compact_boundary"' in raw):
                     continue
                 try:
                     e = json.loads(raw)
@@ -807,6 +820,22 @@ def main():
                 if not isinstance(e, dict):
                     if is_report_target:
                         skipped += 1
+                    continue
+                if ptrack is not None and e.get("type") == "system" and e.get("subtype") == "compact_boundary":
+                    if e.get("timestamp") is None:
+                        continue
+                    try:
+                        b_epoch = parse_ts(e["timestamp"]).timestamp()
+                    except ValueError:
+                        skipped += 1
+                        continue
+                    if b_epoch < until_ts:  # fed before the window filter, as the calls are
+                        cm = e.get("compactMetadata")
+                        cm = cm if isinstance(cm, dict) else {}
+                        post = cm.get("postTokens")
+                        ptrack.boundary(e.get("uuid") if isinstance(e.get("uuid"), str) else None, b_epoch,
+                                        cm.get("trigger"), post if is_count(post) else None,
+                                        since_ts < b_epoch < until_ts)
                     continue
                 msg = e.get("message")
                 if not isinstance(msg, dict):
@@ -824,6 +853,13 @@ def main():
                         skipped += 1
                     continue
                 rep_epoch = ts_dt.timestamp()
+                if ptrack is not None and not e.get("isSidechain") and rep_epoch < until_ts:
+                    # Fed before the window filter, so a call before the window can be a predecessor.
+                    pu = extract_usage(u)
+                    if (pu is not None and not isinstance(msg.get("id"), (list, dict))
+                            and not isinstance(e.get("requestId"), (list, dict)) and not bad_model(msg.get("model"))):
+                        pkey = (msg.get("id"), e.get("requestId")) if msg.get("id") else None
+                        ptrack.call(pkey, rep_epoch, msg.get("model") or "?", pu, since_ts < rep_epoch < until_ts)
                 if not (sweep_since_ts <= rep_epoch <= sweep_until_ts):
                     continue
                 in_report_window = since_ts < rep_epoch < until_ts  # strict, as the report always was
@@ -878,6 +914,9 @@ def main():
                         keep_largest(report_replies, it_key, row)
                     if in_probe_run:
                         keep_largest(probe_run_replies, it_key, row)
+        if ptrack is not None:
+            ptrack.end_file()
+            ptrack = None
     skipped += len(bad_replies)
 
     by_model = defaultdict(lambda: defaultdict(float))
@@ -1026,6 +1065,17 @@ def main():
         result["fit"] = fit_obj
     if probe_obj is not None:
         result["probe"] = probe_obj
+    result["files_skipped_old"] = files_skipped_old
+    proc = None
+    if a.process:
+        kind_rows = [(model, scope, u) for _slug, scope, _sess, model, u, _ep in report_replies.values()]
+        proc = process_report(ptracker, kind_rows, weigh_kinds, family)
+        if a.by_session:
+            sessions = session_block(ptracker)
+            empty = {"calls": 0, "context_mean": None, "compactions": 0, "paid_off": 0}
+            proc["by_session"] = {k: {"weighted": round(by_session_billed.get(k, 0.0)), **sessions.get(k, empty)}
+                                  for k in set(by_session_billed) | set(sessions)}
+        result["process"] = proc
     if a.json:
         print(json.dumps(result, indent=2))
         return
@@ -1054,6 +1104,8 @@ def main():
         print("window assumed = weekly reset - 7 days; an applied mid-week reset moves the start (pass --since)")
     if skipped:
         print(f"note: {skipped} unparseable line(s) skipped")
+    if proc is not None:
+        print("\n".join(process_text(proc, a.by_session)))
     if points is not None:
         print(f"\nmeter points: weekly {points['weekly_delta']:+.1f} pts"
               f" ({points['readings_used']} readings, {points['readings_skipped']} skipped)")
