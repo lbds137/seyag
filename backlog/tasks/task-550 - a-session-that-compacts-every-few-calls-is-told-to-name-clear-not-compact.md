@@ -2,10 +2,10 @@
 id: TASK-550
 title: >-
   A session that compacts every few calls is told to name /clear, not /compact
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-23T07:22:00Z'
-updated_date: '2026-12-23T12:50:20Z'
+updated_date: '2026-12-23T14:22:23Z'
 labels:
   - usage
 dependencies: []
@@ -28,7 +28,13 @@ It advises only: it never blocks and never clears.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A fixture log whose last three compactions are each followed by under 10 calls gets the line, with the room left; one with 30 calls between them does not
-- [ ] #2 A replay over local logs names the sessions it fires on and how often, before the threshold is fixed
-- [ ] #3 The check has its own toggle, documented in `docs/config.md`
+- [x] #1 A fixture log whose last three compactions are each followed by under 10 calls gets the line, with the room left; one with 30 calls between them does not
+- [x] #2 A replay over local logs names the sessions it fires on and how often, before the threshold is fixed
+- [x] #3 The check has its own toggle, documented in `docs/config.md`
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in #901 (961c72d2). On a compact start, a session whose last three compactions were each followed by fewer than 10 calls gets one line, once per session, with the room left and the advice to name `/clear`. The rule is `short_streak` in `plugins/seyag/lib/usage_process.py`, and its own switch is the component `compact-streak`. A 14-day replay (378 sessions that compacted) fired on 8 sessions once streaks ended by a requested compaction were left out.
+<!-- SECTION:FINAL_SUMMARY:END -->

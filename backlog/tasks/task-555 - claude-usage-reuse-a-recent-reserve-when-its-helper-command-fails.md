@@ -2,9 +2,10 @@
 id: TASK-555
 title: >-
   claude-usage: reuse a recent reserve when its helper command fails
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-23T10:20:57Z'
+updated_date: '2026-12-23T14:22:23Z'
 labels:
   - tooling
 dependencies: []
