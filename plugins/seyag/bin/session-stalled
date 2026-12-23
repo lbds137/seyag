@@ -111,36 +111,64 @@ except Exception as e:
     sys.exit(2)
 
 
+def newest_entry(path, size=65536):
+    """Last entry of a known type, read back from the end of the file; None when there is none.
+
+    A block grows only while no newline is found, so memory follows the longest line, not the file.
+    Bytes are split into lines before they are decoded: a block edge can fall inside a character.
+    """
+    with open(path, "rb") as fh:
+        if not fh.seekable():  # --file <(...): the whole input is held in memory
+            fh = io.BytesIO(fh.read())
+        pos, rest, step = fh.seek(0, os.SEEK_END), b"", size
+        while pos > 0:
+            n = min(step, pos)
+            pos = fh.seek(pos - n)
+            rest, *lines = (fh.read(n) + rest).split(b"\n")
+            step = size if lines else step * 2
+            if pos == 0:
+                lines.insert(0, rest)
+            for raw in reversed(lines):
+                # a bare \r also ends a line, as in Python's text mode
+                for line in reversed(raw.decode("utf-8", errors="replace").split("\r")):
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(d, dict) and d.get("type") in KNOWN_TYPES:
+                        return d
+    return None
+
+
+def classify_agy_error(err_text):
+    if re.search(r"\b429\b|resource_?exhausted|quota|rate[ _-]?limit", err_text, re.I):
+        return "rate_limit"
+    if re.search(r"\b503\b|unavailable|overloaded", err_text, re.I):
+        return "overloaded"
+    if re.search(r"\b(?:500|502|504)\b|\binternal\b|deadline_?exceeded", err_text, re.I):
+        return "server_error"
+    if re.search(r"content safety|safety filters|prohibited use", err_text, re.I):
+        return "safety_block"
+    if re.search(r"output token limit", err_text, re.I):
+        return "output_limit"
+    if re.search(
+        r"unexpected eof|connection reset|use of closed network|stream reading error|stream was interrupted|timeout",
+        err_text,
+        re.I,
+    ):
+        return "stream_error"
+    return "api_error"
+
+
+def instants(y, mon, day, hour, minute, zone):
+    """UTC instants of a wall time: both on a fall-back day, the normalised one in a spring gap."""
+    u0 = datetime.datetime(y, mon, day, hour, minute, tzinfo=zone, fold=0).astimezone(datetime.timezone.utc)
+    u1 = datetime.datetime(y, mon, day, hour, minute, tzinfo=zone, fold=1).astimezone(datetime.timezone.utc)
+    return [u0, u1] if u0 < u1 else [u0]
+
+
 def check(name, path):
     """Print the session's line and return 1 when it is stalled; return 0 when it is not."""
-    def newest_entry(path, size=65536):
-        """Last entry of a known type, read back from the end of the file; None when there is none.
-
-        A block grows only while no newline is found, so memory follows the longest line, not the file.
-        Bytes are split into lines before they are decoded: a block edge can fall inside a character.
-        """
-        with open(path, "rb") as fh:
-            if not fh.seekable():  # --file <(...): the whole input is held in memory
-                fh = io.BytesIO(fh.read())
-            pos, rest, step = fh.seek(0, os.SEEK_END), b"", size
-            while pos > 0:
-                n = min(step, pos)
-                pos = fh.seek(pos - n)
-                rest, *lines = (fh.read(n) + rest).split(b"\n")
-                step = size if lines else step * 2
-                if pos == 0:
-                    lines.insert(0, rest)
-                for raw in reversed(lines):
-                    # a bare \r also ends a line, as in Python's text mode
-                    for line in reversed(raw.decode("utf-8", errors="replace").split("\r")):
-                        try:
-                            d = json.loads(line)
-                        except ValueError:
-                            continue
-                        if isinstance(d, dict) and d.get("type") in KNOWN_TYPES:
-                            return d
-        return None
-
     last = newest_entry(path)
     if not last:
         return 0
@@ -176,25 +204,6 @@ def check(name, path):
             )
         else:
             text = str(content or "")
-
-    def classify_agy_error(err_text):
-        if re.search(r"\b429\b|resource_?exhausted|quota|rate[ _-]?limit", err_text, re.I):
-            return "rate_limit"
-        if re.search(r"\b503\b|unavailable|overloaded", err_text, re.I):
-            return "overloaded"
-        if re.search(r"\b(?:500|502|504)\b|\binternal\b|deadline_?exceeded", err_text, re.I):
-            return "server_error"
-        if re.search(r"content safety|safety filters|prohibited use", err_text, re.I):
-            return "safety_block"
-        if re.search(r"output token limit", err_text, re.I):
-            return "output_limit"
-        if re.search(
-            r"unexpected eof|connection reset|use of closed network|stream reading error|stream was interrupted|timeout",
-            err_text,
-            re.I,
-        ):
-            return "stream_error"
-        return "api_error"
 
     def reset_time():
         m = re.search(r"reset at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", text)
@@ -253,12 +262,6 @@ def check(name, path):
                     return None
         return None
 
-    def instants(y, mon, day, hour, minute, zone):
-        """UTC instants of a wall time: both on a fall-back day, the normalised one in a spring gap."""
-        u0 = datetime.datetime(y, mon, day, hour, minute, tzinfo=zone, fold=0).astimezone(datetime.timezone.utc)
-        u1 = datetime.datetime(y, mon, day, hour, minute, tzinfo=zone, fold=1).astimezone(datetime.timezone.utc)
-        return [u0, u1] if u0 < u1 else [u0]
-
     try:
         reset = reset_time()
     except (ValueError, KeyError, OSError, OverflowError):  # unknown zone or malformed stamp: report without it
@@ -277,7 +280,7 @@ def check(name, path):
         when = f"in {max(1, int(secs // 60))}m" if secs > 0 else f"passed {int(-secs // 60)}m ago"
         fmt = "%Y-%m-%d %H:%M" if abs(secs) > 86400 else "%H:%M"
         line += f" reset {reset.astimezone():{fmt}} ({when})"
-    print(line)
+    print(line, flush=True)  # a later hang or kill must not lose it
     return 1
 
 

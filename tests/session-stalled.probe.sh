@@ -316,10 +316,10 @@ out=$("$STALLED" --file "$tmp/ovf_zai.jsonl" Z 2>&1); rc=$?
 out=$("$STALLED" --due --file "$tmp/ovf_zai.jsonl" Z 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "OverflowError on z.ai 0001-01-01 under --due fails closed (rc=$rc out=$out)"
 
-# unexpected exception in check_file (e.g. invalid SYG_STALLED_NOW) prints 'session-stalled: ...' to stderr and exits 2
+# unexpected exception in check_files (e.g. invalid SYG_STALLED_NOW) prints 'session-stalled: ...' to stderr and exits 2
 out=$(SYG_STALLED_NOW="not-a-timestamp" "$STALLED" --file "$tmp/err.jsonl" T 2>&1 >/dev/null); rc=$?
 [ "$rc" = 2 ] && case "$out" in "session-stalled: "*) true ;; *) false ;; esac \
-  && ok || bad "unexpected exception in check_file must exit 2 with session-stalled: message (rc=$rc out=$out)"
+  && ok || bad "unexpected exception in check_files must exit 2 with session-stalled: message (rc=$rc out=$out)"
 
 # crash inputs: non-object JSON lines, missing/null/naive/malformed timestamp, text null, message not a dict, error null
 cat > "$tmp/nonobj.jsonl" <<'J'
@@ -481,7 +481,7 @@ out=$(PATH="$tmp/stub:$PATH" HOME="$tmp/glob" "$STALLED" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "glob sessionId matches no other transcript (rc=$rc out=$out)"
 
 
-# live path: check_file exit 2 does not abort the scan; stalled lines are still printed and exit is 2
+# live path: check_files exit 2 does not abort the scan; stalled lines are still printed and exit is 2
 ln -s "$tmp/nonexistent.jsonl" "$tmp/.claude/projects/proj/sid-bad.jsonl"
 cp "$tmp/err.jsonl" "$tmp/.claude/projects/proj/sid-2.jsonl"
 cat > "$tmp/stub/claude" <<'EOF'
@@ -492,7 +492,28 @@ chmod +x "$tmp/stub/claude"
 out=$(PATH="$tmp/stub:$PATH" HOME="$tmp" "$STALLED" 2>"$tmp/live.err"); rc=$?
 err_out=$(cat "$tmp/live.err")
 [ "$rc" = 2 ] && [ "$out" = $'first stalled 30m rate_limit\nsecond stalled 30m rate_limit' ] && [ -n "$err_out" ] \
-  && ok || bad "live path continues after check_file exit 2 (rc=$rc out=$out err=$err_out)"
+  && ok || bad "live path continues after check_files exit 2 (rc=$rc out=$out err=$err_out)"
+
+# a stalled line is out before the next transcript is read: the second one is a FIFO held open with nothing
+# in it, so its read blocks until the row closes it
+flush="$tmp/flush"; mkdir -p "$flush/.claude/projects/proj" "$flush/bin"
+cp "$tmp/err.jsonl" "$flush/.claude/projects/proj/sid-1.jsonl"
+mkfifo "$flush/.claude/projects/proj/sid-2.jsonl"
+printf '#!/bin/sh\necho %s\n' "'[{\"name\":\"a\",\"sessionId\":\"sid-1\"},{\"name\":\"b\",\"sessionId\":\"sid-2\"}]'" > "$flush/bin/claude"
+chmod +x "$flush/bin/claude"
+exec 9<>"$flush/.claude/projects/proj/sid-2.jsonl"
+PATH="$flush/bin:$PATH" HOME="$flush" "$STALLED" > "$flush/out" 2>&1 9>&- &
+flush_pid=$!
+tries=0
+while [ ! -s "$flush/out" ] && [ "$tries" -lt 100 ] && kill -0 "$flush_pid" 2>/dev/null; do
+  sleep 0.05
+  tries=$((tries + 1))
+done
+early=$(cat "$flush/out"); alive=0; kill -0 "$flush_pid" 2>/dev/null && alive=1
+exec 9>&-
+wait "$flush_pid"; rc=$?
+[ "$alive" = 1 ] && [ "$early" = "a stalled 30m rate_limit" ] && [ "$rc" = 1 ] \
+  && ok || bad "a stalled line is printed before the next transcript is read (alive=$alive early=$early rc=$rc)"
 
 # one scan starts the same number of processes for one session as for three, and finds each transcript
 # by its exact name: a sessionId holding [ ] is its own file, and a file named only ".jsonl" is no session
