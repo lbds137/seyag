@@ -1,0 +1,65 @@
+=== no_comments
+baseline: green
+mutation-canary: journal /tmp/tmp.dQHxcYDG1G/no_comments/.git/mutation-canary
+CAUGHT: bash tests/shell_quotes.probe.sh fails under the mutation (rc 1, 8 new failing lines)
+FAIL fallback: a span carrying a #: got ['echo x # ', 'git commit'] want ['echo x # )\n', 'git commit']
+FAIL S6: a ) inside a $() comment never ends the span: got ['echo # '] want ['echo # )\n']
+FAIL simple_commands: a backtick span inside a comment is not surfaced: got [['b'], ['a']] want [['b']]
+FAIL strip_comments: drops a comment with an apostrophe and keeps the newline: got "echo a # it's\necho b" want 'echo a \necho b'
+FAIL strip_comments: drops an apostrophe comment inside backticks: got "echo `echo a # it's` b" want 'echo `echo a ` b'
+FAIL strip_comments: drops an apostrophe comment inside backticks in double quotes: got 'echo "`echo a # it\'s` b"' want 'echo "`echo a ` b"'
+FAIL strip_comments: drops an apostrophe comment inside a $() that spans a newline: got 'echo "$(echo a # it\'s\n)" b' want 'echo "$(echo a \n)" b'
+FAIL simple_commands: a quoted $(…) in a real comment is not run: got True want False
+restore: byte-identical /tmp/tmp.dQHxcYDG1G/no_comments/plugins/seyag/hooks/lib/shell_quotes.py
+mutation-canary: caught
+=== no_comments rc=0
+=== every_hash_outside
+baseline: green
+mutation-canary: journal /tmp/tmp.dQHxcYDG1G/every_hash_outside/.git/mutation-canary
+SURVIVED: bash tests/shell_quotes.probe.sh passes under the mutation; a vacuous canary: the mutated code is not on the path bash tests/shell_quotes.probe.sh runs, or no assertion covers it
+restore: byte-identical /tmp/tmp.dQHxcYDG1G/every_hash_outside/plugins/seyag/hooks/lib/shell_quotes.py
+mutation-canary: survived
+=== every_hash_outside rc=1
+=== every_hash_inside
+baseline: green
+mutation-canary: journal /tmp/tmp.dQHxcYDG1G/every_hash_inside/.git/mutation-canary
+CAUGHT: bash tests/shell_quotes.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL simple_commands: sees a command beside ${x:-a #b} in one $(…): got False want True
+FAIL simple_commands: sees a command beside $(( 1 #b )) in one $(…): got False want True
+restore: byte-identical /tmp/tmp.dQHxcYDG1G/every_hash_inside/plugins/seyag/hooks/lib/shell_quotes.py
+mutation-canary: caught
+=== every_hash_inside rc=0
+=== bodies_read
+baseline: green
+mutation-canary: journal /tmp/tmp.dQHxcYDG1G/bodies_read/.git/mutation-canary
+SURVIVED: bash tests/shell_quotes.probe.sh passes under the mutation; a vacuous canary: the mutated code is not on the path bash tests/shell_quotes.probe.sh runs, or no assertion covers it
+restore: byte-identical /tmp/tmp.dQHxcYDG1G/bodies_read/plugins/seyag/hooks/lib/shell_quotes.py
+mutation-canary: survived
+=== bodies_read rc=1
+=== lexer_no_comment
+baseline: green
+mutation-canary: journal /tmp/tmp.dQHxcYDG1G/lexer_no_comment/.git/mutation-canary
+CAUGHT: bash tests/shell_quotes.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL simple_commands: a backtick span inside a comment is not surfaced: got [['b'], ['a']] want [['b']]
+FAIL simple_commands: a quoted $(…) in a real comment is not run: got True want False
+restore: byte-identical /tmp/tmp.dQHxcYDG1G/lexer_no_comment/plugins/seyag/hooks/lib/shell_quotes.py
+mutation-canary: caught
+=== lexer_no_comment rc=0
+=== view_keeps_comments
+baseline: green
+mutation-canary: journal /tmp/tmp.dQHxcYDG1G/view_keeps_comments/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/pr-merge-review-check.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL  comment mentioning GH_REPO=$(pick) before a bare GH_REPO=$(pick); does not refuse (block should NOT contain: MERGE SCOPE UNRESOLVABLE)
+FAIL  …and the merge gates on the cwd repo (api log missing: repos/acme-widgets/cli/issues/2002/comments)
+restore: byte-identical /tmp/tmp.dQHxcYDG1G/view_keeps_comments/plugins/seyag/hooks/lib/checks/pr-merge-review-check.py
+mutation-canary: caught
+=== view_keeps_comments rc=0
+=== claim_import_unguarded
+baseline: green
+mutation-canary: journal /tmp/tmp.dQHxcYDG1G/claim_import_unguarded/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/pr-merge-review-check-review.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL  claim-diff lib cannot load: still blocks to surface the review (exit 0, expected 2)
+restore: byte-identical /tmp/tmp.dQHxcYDG1G/claim_import_unguarded/plugins/seyag/hooks/lib/checks/pr-merge-review-check.py
+mutation-canary: caught
+=== claim_import_unguarded rc=0
+=== done
