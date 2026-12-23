@@ -59,6 +59,12 @@ cat >"$T" <<'EOF'
 {"type":"assistant","timestamp":"2026-11-02T22:45:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"assistant","content":[{"type":"tool_result","content":"x","tool_use_id":"t2"}]},"toolUseResult":{"questions":[{"question":"A?"}],"answers":{"A?":"assistant entry zz9"}}}
 {"type":"user","timestamp":"2026-11-02T22:50:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"ok","tool_use_id":"t7"}]},"toolUseResult":{"questions":[{"question":"Q one?"},{"question":"Q two?"}],"answers":{"Q one?":"A zz4","Q two?":["A zz4","B zz4"]}}}
 {"type":"user","timestamp":"2026-11-02T22:55:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"ok","tool_use_id":["t8"]},{"type":"tool_result","content":"ok","tool_use_id":"t8"}]},"toolUseResult":{"questions":[{"question":"P?"},{"question":"N?"}],"answers":{"P?":"Go zz5","N?":"Other"},"annotations":{"N?":{"notes":"Go zz5 but later"}}}}
+{"type":"assistant","timestamp":"2026-11-02T23:00:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"assistant","content":[{"type":"tool_use","id":"t9","name":"AskUserQuestion","input":{}},{"type":"tool_use","id":"t10","name":"AskUserQuestion","input":{}},{"type":"tool_use","id":"t11","name":"AskUserQuestion","input":{}},{"type":"tool_use","id":"t12","name":"AskUserQuestion","input":{}},{"type":"tool_use","id":"t13","name":"AskUserQuestion","input":{}}]}}
+{"type":"user","timestamp":"2026-11-02T23:01:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"t9"}]},"toolUseResult":{"questions":[{"question":"Which aliases zz1?","multiSelect":true,"options":[{"label":"Aliases zz1"},{"label":"Don't allow zz1"}]}],"answers":{"Which aliases zz1?":["Aliases zz1","Don't allow zz1","keep the old ones, but only until Friday zz1"]}}}
+{"type":"user","timestamp":"2026-11-02T23:02:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"t10"}]},"toolUseResult":{"questions":[{"question":"Proceed zz2?","options":[{"label":"Yes zz2"},{"label":"No zz2"}]}],"answers":{"Proceed zz2?":"Neither: wait for the review zz2"}}}
+{"type":"user","timestamp":"2026-11-02T23:03:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"t11"}]},"toolUseResult":{"questions":[{"question":"Allow zz3?","options":[{"label":"Allow zz3"},{"label":"Don't allow zz3"}]}],"answers":{"Allow zz3?":"Don't allow zz3"}}}
+{"type":"user","timestamp":"2026-11-02T23:04:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"t12"}]},"toolUseResult":{"questions":[{"question":"Deploy zz4b?","multiSelect":true,"options":[{"label":"Allow zz4b"},{"label":"Don't deploy zz4b"}]}],"answers":{"Deploy zz4b?":"Allow zz4b, Don't deploy zz4b"}}}
+{"type":"user","timestamp":"2026-11-02T23:05:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"t13"}]},"toolUseResult":{"questions":[{"question":"Free words zz5b?"}],"answers":{"Free words zz5b?":"free words here zz5b"}}}
 {"type":"api-request-blob","timestamp":null,"sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"Ship it after the gate"}}
 {"type":"api-request-blob","timestamp":null,"sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"blob only ruling zz7"}}
 not json
@@ -273,6 +279,59 @@ run --to alpha --quote "Your questions have been answered" --transcript "$T"
 
 run --to alpha --quote "blob only ruling zz7" --transcript "$T"
 [ "$rc" = 3 ] && ok "an api-request-blob entry never matches" || bad "api-request-blob matched (rc $rc: $out)"
+
+# TASK-566: typed text in an answer is the owner's words (matches like a turn, introduced as written); a fragment of a
+# ticked label never matches. Mixed lists: the labels are ticked, the last item is typed.
+run --to alpha --quote "only until Friday zz1" --transcript "$T"
+[ "$rc" = 0 ] && has "The owner wrote in their answer (" && has '"only until Friday zz1" (excerpt of what they typed)' \
+  && has '  all they typed: "keep the old ones, but only until Friday zz1"' \
+  && has "  they also picked: \"Aliases zz1; Don't allow zz1\"" \
+  && ok "a fragment of a typed item in a mixed answer: wrote in their answer, excerpt marked, the ticked items named" \
+  || bad "typed excerpt mixed (rc $rc: $out $err)"
+
+run --to alpha --quote "keep the old ones, but only until Friday zz1" --transcript "$T"
+[ "$rc" = 0 ] && has "The owner wrote in their answer (" && ! has "excerpt" \
+  && has "  they also picked: \"Aliases zz1; Don't allow zz1\"" \
+  && ok "the whole typed item in a mixed answer: wrote in their answer, no excerpt, the ticked items named" \
+  || bad "typed whole mixed (rc $rc: $out $err)"
+
+run --to alpha --quote "allow zz1" --transcript "$T"
+[ "$rc" = 3 ] && [ -z "$out" ] && ok "a fragment of a ticked label in a mixed answer never matches (exit 3)" \
+  || bad "label fragment mixed (rc $rc: $out)"
+
+run --to alpha --quote "Aliases zz1" --transcript "$T"
+[ "$rc" = 0 ] && has "The owner picked (" && has '  all the options they picked for it: "Aliases zz1; Don'"'"'t allow zz1; keep the old ones, but only until Friday zz1"' \
+  && ok "a ticked label in a mixed answer: picked, the whole answer listed as before" || bad "ticked label mixed (rc $rc: $out $err)"
+
+run --to alpha --quote "Aliases zz1; Don't allow zz1; keep the old ones, but only until Friday zz1" --transcript "$T"
+[ "$rc" = 0 ] && has "The owner wrote in their answer (" && ! has "excerpt" \
+  && ok "the three items joined by '; ': wrote in their answer, no excerpt" || bad "joined mixed (rc $rc: $out $err)"
+
+run --to alpha --quote "wait for the review zz2" --transcript "$T"
+[ "$rc" = 0 ] && has "The owner wrote in their answer (" && has '(excerpt of what they typed)' \
+  && has '  all they typed: "Neither: wait for the review zz2"' && ! has "they also picked" \
+  && ok "a fragment of a typed single-select answer: wrote in their answer, excerpt, no ticked line" \
+  || bad "typed excerpt single (rc $rc: $out $err)"
+
+run --to alpha --quote "allow zz3" --transcript "$T"
+[ "$rc" = 3 ] && [ -z "$out" ] && ok "a fragment of a single-select option never matches (exit 3)" \
+  || bad "option fragment single (rc $rc: $out)"
+
+run --to alpha --quote "deploy zz4b" --transcript "$T"
+[ "$rc" = 3 ] && [ -z "$out" ] && ok "a fragment of a multi-select string that holds a label never matches (exit 3)" \
+  || bad "multi string fragment (rc $rc: $out)"
+
+run --to alpha --quote "Allow zz4b, Don't deploy zz4b" --transcript "$T"
+[ "$rc" = 0 ] && has "The owner picked (" && ! has "excerpt" \
+  && ok "a multi-select answer given as one string is a pick, matched whole" || bad "multi string whole (rc $rc: $out $err)"
+
+run --to alpha --quote "words here zz5b" --transcript "$T"
+[ "$rc" = 3 ] && [ -z "$out" ] && ok "a fragment of an answer to a question without options never matches (exit 3)" \
+  || bad "no-options fragment (rc $rc: $out)"
+
+run --to alpha --quote "free words here zz5b" --transcript "$T"
+[ "$rc" = 0 ] && has "The owner picked (" && ok "an answer to a question without options is a pick, matched whole" \
+  || bad "no-options whole (rc $rc: $out $err)"
 
 # Owner name and needs-section knobs: the header name, the destructive-step line's section.
 run --to alpha --quote "Ship it after the gate" --transcript "$T"
@@ -780,10 +839,11 @@ run --to alpha --quote "freeze the beta release" --transcript "$t/flat-agy/trans
   || bad "agy flat transcript_full.jsonl fallback (rc $rc: $out $err)"
 
 # Mid-turn owner messages stored as queued_command attachments whose prompt is a list of content blocks: the text
-# blocks are read. The list form's enqueue entry has no content, so the delivery time is the attachment's own.
+# blocks are read. The list form's enqueue entry has no content, so the stamp is the attachment's own time, which is
+# the time it was sent (the enqueue and the attachment share a minute here, as the logs do within milliseconds).
 lp="$t/listprompt.jsonl"
 cat >"$lp" <<'EOF'
-{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-03T09:14:00.000Z","sessionId":"eeff-3333"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-03T09:15:00.000Z","sessionId":"eeff-3333"}
 {"type":"attachment","timestamp":"2026-11-03T09:15:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","humanTurn":true,"commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"paint the shed\nblue instead"}]}}
 {"type":"attachment","timestamp":"2026-11-03T10:00:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","humanTurn":true,"commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}},"stray bare string",{"type":"text","text":5},{"type":"text","text":"keep the green door"}]}}
 {"type":"attachment","timestamp":"2026-11-03T11:00:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","humanTurn":true,"commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}}
@@ -794,7 +854,7 @@ EOF
 run --to alpha --quote "paint the shed blue instead" --transcript "$lp"
 [ "$rc" = 0 ] && has "The owner said (Tue 2026-11-03 09:15 UTC" && has '"paint the shed blue instead"' && ! has "excerpt" \
   && ! grep -q Traceback "$t/err" \
-  && ok "a mid-turn owner message stored as a list of content blocks is found, stamped with its delivery time" \
+  && ok "a mid-turn owner message stored as a list of content blocks is found, stamped with the time it was sent" \
   || bad "mid-turn list prompt, first quote (rc $rc: $out $err)"
 run --to alpha --quote "keep the green door" --transcript "$lp"
 [ "$rc" = 0 ] && has '"keep the green door"' && ! grep -q Traceback "$t/err" \
