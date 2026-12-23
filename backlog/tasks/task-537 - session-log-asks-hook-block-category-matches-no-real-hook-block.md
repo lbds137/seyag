@@ -2,9 +2,10 @@
 id: TASK-537
 title: >-
   session-log asks: the hook-block category matches no real hook block
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-22T12:06:39Z'
+updated_date: '2026-12-23T07:26:10Z'
 labels:
   - bin
   - mining
@@ -24,6 +25,14 @@ ordinal: 537000
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 the category is removed, or a fixture in the harness's real wording lands in it
-- [ ] #2 the help text and the session-mining skill say where hook blocks are counted
+- [x] #1 the category is removed, or a fixture in the harness's real wording lands in it
+- [x] #2 the help text and the session-mining skill say where hook blocks are counted
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done in #890: the category is gone, and the help and the session-mining skill say that `stats` counts local hook blocks reported as `hook error: [<hook>]:`, any other wording as `other`.
+
+Premise corrected: over the whole local corpus the old pattern matched four errors, not none. One was a real hook block (counted by `stats`), two were tool output quoting the words, and one was a classifier denial. That denial no longer shows in `asks`; TASK-549 covers the denial wordings `asks` misses.
+<!-- SECTION:FINAL_SUMMARY:END -->
