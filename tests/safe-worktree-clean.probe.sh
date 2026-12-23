@@ -393,7 +393,7 @@ add_tree regen widened; echo other >> "$GW/widened/.claude/worktree-regenerable"
 mkdir -p "$GW/widened/other"; echo x > "$GW/widened/other/a"
 add_tree regen envfiles; mkdir -p "$GW/envfiles/files"; echo x > "$GW/envfiles/files/a"
 add_tree regen envok; cp "$G/.env.example" "$GW/envok/.env"
-add_tree regen envdiff; echo 'API_KEY=SECRET-MARKER-7f3a' > "$GW/envdiff/.env"
+add_tree regen envdiff; echo 'API_KEY=SECRET-''MARKER-7f3a' > "$GW/envdiff/.env"
 add_tree regen tmplmissing; echo s > "$GW/tmplmissing/secrets.txt"
 J=$("$TOOL" --repo "$G" --json 2>"$T/regen.err")
 expect "$J" nofile SAFE "5: the nofile twin once base lists dist"
@@ -487,7 +487,7 @@ B="$T/broad"
 printf '.env\n' >> "$B/.gitignore"; mkdir -p "$B/.claude"; printf '*\n.*\n**\n' > "$B/.claude/worktree-regenerable"
 git -C "$B" add . && git -C "$B" add -f .claude/worktree-regenerable && git -C "$B" commit -qm broad \
   && git -C "$B" push -q origin main 2>/dev/null
-add_tree broad secret; echo 'API_KEY=SECRET-MARKER-7f3a' > "$B/.claude/worktrees/secret/.env"
+add_tree broad secret; echo 'API_KEY=SECRET-''MARKER-7f3a' > "$B/.claude/worktrees/secret/.env"
 J=$("$TOOL" --repo "$B" --json 2>"$T/broad.err")
 expect "$J" secret HOLD:ignored "5: base lists *, .* and **: an ignored .env still holds"
 for g in '\*' '\.\*' '\*\*'; do

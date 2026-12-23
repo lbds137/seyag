@@ -40,7 +40,7 @@ Findings go to the owner as a list with severities. Before the flip, each blocki
 
 After the flip, mark every local clone public with `git config seyag.publicRepo true`: it arms `private-term-guard`, which blocks the owner's listed private terms from that repo's outbound text. A repo flipped back to private gets `git config --unset seyag.publicRepo`.
 
-Then run `seyag-git-hooks status` in the clone: the pre-push enforcement (the private-term and session-link scan of what a push sends) is active only under the global install (`seyag-git-hooks install --global`) and without a repo-local `core.hooksPath`.
+Then run `seyag-git-hooks status` in the clone: the pre-push enforcement (the private-term and session-link scan of what a push sends) is active only under the global install (`seyag-git-hooks install --global`) and without a repo-local `core.hooksPath`. Setting `SYG_PRE_PUSH_SECRET_SCAN=1` (environment or user `config.toml`; needs gitleaks installed) makes that same hook also scan every push for secrets.
 
 ## Rename is not publish
 

@@ -25,7 +25,7 @@ check "CLAUDE_CODE_REMOTE=false: exit 2, no env file" '[ $rc -eq 2 ] && [ ! -e "
 
 # Shared tool stubs (no real apt-get calls)
 stub="$T/stub"; mkdir -p "$stub"
-for t in jq python3 bwrap pasta ip column flock script; do printf '#!/bin/sh\nexit 0\n' > "$stub/$t"; chmod +x "$stub/$t"; done
+for t in jq python3 bwrap pasta ip column flock script gitleaks; do printf '#!/bin/sh\nexit 0\n' > "$stub/$t"; chmod +x "$stub/$t"; done
 cat > "$stub/apt-get" <<EOF
 #!/bin/sh
 echo called > "$T/apt3.called"
@@ -188,7 +188,8 @@ esac
 EOF
 chmod +x "$minbin/id" "$minbin/sudo" "$minbin/apt-get"
 
-out=$(env PATH="$minbin" CLAUDE_CODE_REMOTE=true CLOUD_APT_RETRY_SLEEP=0 CLOUD_ENV_FILE="$T/env6.sh" \
+mkdir -p "$T/ghome"   # a scratch HOME: gitleaks is missing here, and its install goes to ~/.local/bin
+out=$(env PATH="$minbin" HOME="$T/ghome" CLAUDE_CODE_REMOTE=true CLOUD_APT_RETRY_SLEEP=0 CLOUD_ENV_FILE="$T/env6.sh" \
   bash "$fx/.claude/cloud/setup.sh" 2>&1); rc=$?
 apt_calls=$(wc -l < "$T/apt.calls" 2>/dev/null || echo 0)
 apt_err_cnt=$(grep -cxF '  apt: E: fake mirror down' <<<"$out")
@@ -196,6 +197,24 @@ check "apt retry: exit 0, 2 update calls, both failure messages and apt tails pr
   '[ $rc -eq 0 ] && [ "$apt_calls" -eq 2 ] && grep -qxF "apt-get update failed (status 100), retrying in 0 s:" <<<"$out" && grep -qxF "apt-get update failed again (status 100):" <<<"$out" && [ "$apt_err_cnt" -eq 2 ]'
 check "apt install: installed jq cleared from STILL MISSING; failed bubblewrap reported and STILL MISSING" \
   'grep -qxF "installed jq" <<<"$out" && grep -qxF "install FAILED: bubblewrap (status 100)" <<<"$out" && grep -qxF "  apt: E: Unable to locate package bubblewrap" <<<"$out" && grep -qxF "bwrap: STILL MISSING after installs" <<<"$out" && ! grep -qxF "jq: STILL MISSING after installs" <<<"$out"'
+
+# 6b. gitleaks comes from tests/install-gitleaks.sh; a stub script stands in, so nothing is downloaded
+gl_setup() { # gl_setup: runs setup.sh with the fixture's stub install script; sets out and rc
+  out=$(env PATH="$minbin" HOME="$T/ghome" CLAUDE_CODE_REMOTE=true CLOUD_APT_RETRY_SLEEP=0 \
+    CLOUD_ENV_FILE="$T/env6b.sh" bash "$fx/.claude/cloud/setup.sh" 2>&1); rc=$?
+}
+printf 'echo "no pinned build" >&2\nexit 3\n' > "$fx/tests/install-gitleaks.sh"
+gl_setup
+check "gitleaks install failed: exit 0, status and last line printed, STILL MISSING" \
+  '[ $rc -eq 0 ] && grep -qxF "gitleaks: MISSING" <<<"$out" && grep -qxF "install FAILED: gitleaks (status 3)" <<<"$out" && grep -qxF "  gitleaks: no pinned build" <<<"$out" && grep -qxF "gitleaks: STILL MISSING after installs" <<<"$out"'
+cat > "$fx/tests/install-gitleaks.sh" <<EOF
+"$(type -P mkdir)" -p "\$1" && printf '#!/bin/sh\nexit 0\n' > "\$1/gitleaks" && chmod +x "\$1/gitleaks"
+EOF
+gl_setup
+got=$(env PATH=/nowhere "$(type -P bash)" -c '. "$1" && command -v gitleaks' _ "$T/env6b.sh" 2>&1)
+check "gitleaks installed into ~/.local/bin when not root: said so, not STILL MISSING, on the env file's PATH" \
+  '[ $rc -eq 0 ] && [ "$got" = "$T/ghome/.local/bin/gitleaks" ] && grep -qxF "installed gitleaks" <<<"$out" && ! grep -q "FAILED: gitleaks\|gitleaks: STILL MISSING" <<<"$out"'
+rm -f "$fx/tests/install-gitleaks.sh"
 
 # 7. Existing directory as CLOUD_ENV_FILE: exit 1 and no leftover temp file (hermetic non-root id stub)
 mkdir -p "$T/envdir" "$T/nrid"

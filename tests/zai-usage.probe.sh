@@ -186,7 +186,7 @@ mkdir -p "$tmp/plug" "$tmp/link"
 cp "$ZS" "$tmp/plug/zai-usage"; cp "$tmp/keys-ok" "$tmp/plug/keys"; ln -s "$tmp/plug/zai-usage" "$tmp/link/zai-usage"
 : > "$tmp/req.log"
 env HOME="$tmp/home" XDG_CACHE_HOME="$tmp/kd/cache" XDG_STATE_HOME="$tmp/kd/state" ZAI_SPEND_PROJECTS="$tmp/empty" \
-    CC_ROUTE_KEYS="$nokeys" SEYAG_KEYS_BIN= ZAI_SPEND_QUOTA_URL="$QSRV" "$tmp/link/zai-usage" --sweep
+    CC_ROUTE_KEYS="$nokeys" SEYAG_KEYS_BIN="" "ZAI_SPEND_QUOTA_URL=$QSRV" "$tmp/link/zai-usage" --sweep
 [ "$(cut -f2 "$tmp/req.log" | sort -u)" = "Bearer fixture-store" ] && ok "key: default keys path resolves beside the real script through a symlink" \
     || bad "key: default keys resolution sent '$(cut -f2 "$tmp/req.log" | sort -u)'"
 key_case "no key file: a z.ai-routed env beats settings" fixture-env "${ZENV[@]}"

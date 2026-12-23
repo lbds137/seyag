@@ -2,7 +2,8 @@ name: Probes
 
 # The probe suite is this repo's whole gate (tests/run-probes.sh: every
 # plugins/seyag/hooks/*.probe.sh and tests/*.probe.sh). Runtime deps are bash,
-# jq, python3 and GNU grep, all on ubuntu-latest.
+# jq, python3 and GNU grep, all on ubuntu-latest, plus gitleaks, which each
+# probe-shard job installs (tests/install-gitleaks.sh).
 #
 # The suite is split so the slowest part sets the critical path, not their sum:
 # - shellcheck: its own job, in parallel with the probes;
@@ -78,6 +79,10 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install gitleaks (pinned release, checksum checked)
+        run: |
+          bash tests/install-gitleaks.sh "${RUNNER_TEMP:?}/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Run probe shard
         env:
           JOB_INDEX: ${{ strategy.job-index }}
