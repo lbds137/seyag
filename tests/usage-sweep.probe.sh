@@ -1166,4 +1166,97 @@ sys.exit(1 if wrong or not compared else 0)
   && ok "CACHE_READ_WEIGHTS matches price-table cacheRead / input ($xc)" \
   || bad "cache-read weights vs price-table (rc $xc_rc): $xc"
 
+# --- --process (TASK-46): the call sequence behind the weighted bill ---
+# Every write is one-hour; every call has output 100 and input 0 unless a row says otherwise.
+pc() { # id ts input output cache_read cache_write [model]
+  printf '{"type":"assistant","timestamp":"%s","requestId":"r-%s","message":{"id":"%s","model":"%s","content":[{"type":"text"}],"usage":{"input_tokens":%s,"output_tokens":%s,"cache_read_input_tokens":%s,"cache_creation_input_tokens":%s,"cache_creation":{"ephemeral_1h_input_tokens":%s}}}}\n' \
+    "$2" "$1" "$1" "${7:-claude-opus-5-6}" "$3" "$4" "$5" "$6" "$6"
+}
+pb() { # uuid ts trigger postTokens
+  printf '{"type":"system","subtype":"compact_boundary","uuid":"%s","timestamp":"%s","compactMetadata":{"trigger":"%s","postTokens":%s}}\n' "$1" "$2" "$3" "$4"
+}
+PR="$T/process-projects"; mkdir -p "$PR/slugP/a/subagents"
+{ pc c1 2026-09-24T10:00:00Z 0 100 0 100000
+  pc c2 2026-09-24T10:01:00Z 0 100 100000 100000
+  pb b1 2026-09-24T10:02:00Z auto 40000
+  pc c3 2026-09-24T10:03:00Z 0 100 20000 80000
+  pc c4 2026-09-24T10:04:00Z 0 100 100000 0
+  pc c5 2026-09-24T10:05:00Z 0 100 100000 4000
+  pb b2 2026-09-24T10:06:00Z manual 30000
+  pc c6 2026-09-24T12:00:00Z 0 100 0 50000
+  pc c7 2026-09-24T12:01:00Z 0 100 50000 0
+  pb b3 2026-09-24T12:02:00Z auto 10000
+  pc c8 2026-09-24T12:03:00Z 0 100 10000 10000
+} > "$PR/slugP/a.jsonl"
+{ pc c9 2026-09-24T10:00:00Z 0 100 0 60000
+  pc c10 2026-09-24T12:00:00Z 0 100 0 60000
+  pc c11 2026-09-24T12:01:00Z 0 100 0 60000
+} > "$PR/slugP/b.jsonl"
+head -n 4 "$PR/slugP/a.jsonl" > "$PR/slugP/c.jsonl"; pc c12 2026-09-24T13:00:00Z 0 100 100000 0 >> "$PR/slugP/c.jsonl"
+{ pb b4 2026-09-24T14:00:00Z auto 5000
+  printf '{"type":"assistant","timestamp":"2026-09-24T14:01:00Z","requestId":"r-c13","message":{"id":"c13","model":"claude-opus-5-6","content":[{"type":"text"}],"usage":{"input_tokens":0,"output_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":10000,"cache_creation":{"ephemeral_1h_input_tokens":10000},"iterations":[{"type":"advisor_message","model":"claude-opus-5-6","input_tokens":200,"output_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}]}}}\n'
+} > "$PR/slugP/d.jsonl"
+pc e1 2026-09-24T11:00:00Z 5000 0 0 0 glm-5.3 > "$PR/slugP/e.jsonl"
+pc sa1 2026-09-24T10:30:00Z 1000 100 0 0 > "$PR/slugP/a/subagents/agent-x.jsonl"
+
+pj=$(run_in "$PR" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process --json)
+W='{"count":4,"auto":3,"manual":1,"unmeasured":1,"open":1,"closed":2,"paid_off":1,"old_context_median":104000,"new_context_median":50000,"summary_median":20000,"write_median":50000,"break_even_median":12,"calls_after_median":1.5,"rebuild_write_weighted":280000,"growth_per_call":1333.3}'
+jq -e --argjson want "$W" '.process.compactions | {count,auto,manual,unmeasured,open,closed,paid_off,old_context_median,new_context_median,summary_median,write_median,break_even_median,calls_after_median,rebuild_write_weighted,growth_per_call} == $want' <<<"$pj" >/dev/null \
+  && ok "--process: compactions match the hand count" || bad "--process: compactions $(jq -c '.process.compactions' <<<"$pj")"
+K='{"kinds":{"input":{"tokens":1200,"weighted":1200},"output":{"tokens":1410,"weighted":7050},"cache_read":{"tokens":480000,"weighted":24000},"cache_write":{"tokens":534000,"weighted":1068000}},"billed_weighted":1100250,"unbilled_weighted":5000,"main_weighted":1098750,"subagent_weighted":1500}'
+jq -e --argjson want "$K" '(.process | {kinds,billed_weighted,unbilled_weighted,main_weighted,subagent_weighted}) == $want and .total_weighted == 1105250' <<<"$pj" >/dev/null \
+  && ok "--process: the four kinds and the totals match the hand count" || bad "--process: kinds $(jq -c '.process | {kinds,billed_weighted,unbilled_weighted,main_weighted,subagent_weighted}' <<<"$pj")"
+jq -e '.process.calls == {count:13, context_mean:78000, context_median:60000} and .process.starts == {count:2, context_median:80000, write_weighted:320000}' <<<"$pj" >/dev/null \
+  && ok "--process: calls and starts match the hand count" || bad "--process: calls/starts $(jq -c '.process | {calls,starts}' <<<"$pj")"
+jq -e '.process.rewrites == {idle:{count:1, write_weighted:120000}, other:{count:1, write_weighted:120000}}' <<<"$pj" >/dev/null \
+  && ok "--process: rewrites match the hand count" || bad "--process: rewrites $(jq -c '.process.rewrites' <<<"$pj")"
+
+pu=$(run_in "$PR" --since 2026-09-24T01:00Z --until 2026-09-24T10:05:30Z --process --json)
+jq -e '.process.compactions | .closed == 0 and .paid_off == 0 and .open == 1' <<<"$pu" >/dev/null \
+  && ok "--process: an --until before b2 leaves b1's segment open (closed 0, paid_off 0, open 1)" || bad "--process: until 10:05:30 $(jq -c '.process.compactions' <<<"$pu")"
+ps=$(run_in "$PR" --since 2026-09-24T10:01:30Z --until 2026-09-25T00:00Z --process --json)
+jq -e '.process.compactions.old_context_median == 104000 and .process.starts.count == 0 and .process.calls.count == 10' <<<"$ps" >/dev/null \
+  && ok "--process: a --since after c2 still measures b1 against c2 (old-context median 104000) and drops the a.jsonl start" || bad "--process: since 10:01:30 $(jq -c '.process | {compactions: .compactions.old_context_median, starts, calls: .calls.count}' <<<"$ps")"
+run_in "$PR" --since 2026-09-24T01:00Z --process --no-dedupe >/dev/null 2>&1; x1=$?
+run_in "$PR" --since 2026-09-24T01:00Z --process --fit >/dev/null 2>&1; x2=$?
+run_in "$PR" --since 2026-09-24T01:00Z --process --probe 2026-09-24T10:00Z 2026-09-24T11:00Z >/dev/null 2>&1; x3=$?
+[ "$x1 $x2 $x3" = "2 2 2" ] && ok "--process with --no-dedupe, --fit or --probe exits 2" || bad "--process conflicts exit codes: $x1 $x2 $x3"
+pn=$(run_in "$PR" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --json)
+jq -e 'has("process") | not' <<<"$pn" >/dev/null && ok "without --process the JSON has no process key" || bad "process key present without --process"
+ptxt=$(run_in "$PR" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process)
+grep -qF "process (Claude models only):" <<<"$ptxt" && grep -qF "note: the call that writes a compaction's summary is not in the logs, so its cost is not counted" <<<"$ptxt" \
+  && ok "--process text output has the process heading and the summary-cost note" || bad "--process text output"
+
+OF="$T/old-file-projects"; mkdir -p "$OF/slugO"
+{ pc o9 2026-09-24T10:00:00Z 0 100 0 60000
+  pc o10 2026-09-24T12:00:00Z 0 100 0 60000
+  pc o11 2026-09-24T12:01:00Z 0 100 0 60000
+} > "$OF/slugO/old.jsonl"; touch -d 2026-09-23T00:00Z "$OF/slugO/old.jsonl"
+pc n1 2026-09-24T10:00:00Z 0 100 0 1000 > "$OF/slugO/new.jsonl"
+jo=$(run_in "$OF" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --json)
+jq -e '.files_skipped_old == 1 and .files == 1' <<<"$jo" >/dev/null && ok "a file last written before the window is skipped and counted in files_skipped_old" || bad "old-file skip: $(jq -c '{files, files_skipped_old}' <<<"$jo")"
+jo2=$(run_in "$OF" --since 2026-09-22T00:00Z --until 2026-09-25T00:00Z --json)
+jq -e '.files_skipped_old == 0 and .files == 2' <<<"$jo2" >/dev/null && ok "the same old-mtime file is read when --since starts before it" || bad "old-file read: $(jq -c '{files, files_skipped_old}' <<<"$jo2")"
+
+FM="$T/five-min-projects"; mkdir -p "$FM/slugF"
+printf '{"type":"assistant","timestamp":"2026-09-24T10:00:00Z","requestId":"r-x1","message":{"id":"x1","model":"claude-opus-5-6","usage":{"input_tokens":0,"output_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":100000}}}\n' > "$FM/slugF/f.jsonl"
+printf '{"type":"assistant","timestamp":"2026-09-24T10:10:00Z","requestId":"r-x2","message":{"id":"x2","model":"claude-opus-5-6","usage":{"input_tokens":0,"output_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":60000}}}\n' >> "$FM/slugF/f.jsonl"
+jf=$(run_in "$FM" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process --json)
+jq -e '.process.rewrites == {idle:{count:1, write_weighted:75000}, other:{count:0, write_weighted:0}}' <<<"$jf" >/dev/null \
+  && ok "five-minute lifetime: a write 10 minutes after the last one is an idle rewrite at 1.25x (75000)" || bad "five-minute rewrite: $(jq -c '.process.rewrites' <<<"$jf")"
+
+# A copied call resolves a waiting boundary the way an original call does: in a forked file the
+# first original call after a copied boundary is the rewrite candidate, not the post-compaction call.
+CP="$T/copy-projects"; mkdir -p "$CP/slugC"
+{ pc c1 2026-09-24T10:00:00Z 0 100 0 100000
+  pb b1 2026-09-24T10:01:00Z auto 40000
+  pc c3 2026-09-24T10:02:00Z 0 100 0 80000
+} > "$CP/slugC/a.jsonl"
+{ cat "$CP/slugC/a.jsonl"
+  pc c4 2026-09-24T12:02:00Z 0 100 0 80000
+} > "$CP/slugC/b.jsonl"
+pcp=$(run_in "$CP" --since 2026-09-24T09:00Z --until 2026-09-25T00:00Z --process --json)
+jq -e '.process.rewrites == {idle:{count:1, write_weighted:160000}, other:{count:0, write_weighted:0}} and .process.starts.count == 1 and .process.compactions.count == 1' <<<"$pcp" >/dev/null \
+  && ok "--process: a copied call resolves a waiting boundary (idle 1 / 160000, starts 1, compactions 1)" || bad "--process: copy resolves boundary $(jq -c '{rewrites: .process.rewrites, starts: .process.starts.count, compactions: .process.compactions.count}' <<<"$pcp")"
+
 exit $fail
