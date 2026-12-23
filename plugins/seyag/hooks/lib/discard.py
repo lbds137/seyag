@@ -515,8 +515,9 @@ def _step0_structure_matches(raw):
     shipped structure only; it does not simulate bash, and a bespoke script
     that shadows these shapes differently still asks."""
     body_free = strip_heredoc_bodies(raw)
-    # An apostrophe in a comment leaves the plain view unbalanced; bash never reads it.
-    res = strip_quoted_indexed(body_free) or strip_quoted_indexed(strip_comments(body_free))
+    # Comments go first: their apostrophes would pair up and hide the code between
+    # them, or leave the view unbalanced. bash never reads them.
+    res = strip_quoted_indexed(strip_comments(body_free))
     if res is None:
         return False
     view, values = res
