@@ -59,6 +59,10 @@ import tempfile
 import time
 import urllib.parse
 
+# Run as a script under `python3 -I`, which leaves this folder off sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import prepush_env  # noqa: E402
+
 ZERO = re.compile(r"^0+$")
 MAX_COMMITS = 200
 DEFAULT_SKIP = "cloud-test/*"
@@ -79,15 +83,9 @@ def note(msg):
     print(f"seyag pre-push: note: {msg}", file=sys.stderr)
 
 
-def _env():
-    env = dict(os.environ)
-    env["GIT_NO_REPLACE_OBJECTS"] = "1"
-    return env
-
-
 def git(*args):
     """CompletedProcess of `git args` (stdout bytes); never raises on a nonzero rc."""
-    return subprocess.run(["git", *args], capture_output=True, timeout=30, env=_env())
+    return subprocess.run(["git", *args], capture_output=True, timeout=30, env=prepush_env.git_env())
 
 
 def git_out(*args):
@@ -256,7 +254,7 @@ def ledger_verdict(cc_bin, commit, policy_args):
     r = subprocess.run(
         [sys.executable, "-I", "-B", cc_bin, "ledger", "--repo", ".", "--base", f"{commit}^",
          "--head", commit, "--json", *policy_args],
-        capture_output=True, timeout=60, env=_env(),
+        capture_output=True, timeout=60, env=prepush_env.git_env(),
     )
     try:
         data = json.loads(r.stdout.decode("utf-8", "replace") or "{}")

@@ -35,11 +35,15 @@ WHAT IS SCANNED, for each stdin line `<local ref> <local sha> <remote ref>
     not have yet. An update of a ref the remote already has is not scanned
     (its name is out already), and neither is a delete (it sends no local sha).
 
-Every git call runs with GIT_NO_REPLACE_OBJECTS=1 (a replace ref cannot
-hand the scan a clean stand-in), and the line diff uses `-a`, so a file git
-calls binary (by content or a `-diff`/`binary` attribute) is read as text.
+Every git call runs with the environment of prepush_env.git_env(): GIT_NO_REPLACE_OBJECTS=1
+(a replace ref cannot hand the scan a clean stand-in) and GIT_GRAFT_FILE (a grafts file cannot
+hide a commit), and the line diff uses `-a`, so a file git calls binary (by
+content or a `-diff`/`binary` attribute) is read as text.
 A pushed local sha that peels to a tree or blob raises Refusal: that is not
 scanned, so it is not sent.
+
+prepush_secrets.py also calls `_parse_stdin`, `_commits`, `_run`, `_object_type` and
+`_peeled_type`, so a change to one of them changes both scans.
 
 NOT SCANNED (accepted): a commit whose `encoding` header is not UTF-8 is
 decoded as UTF-8 with replacement. git-hooks/pre-push's header has the
@@ -49,13 +53,13 @@ No top-level side effects: importing this module runs nothing.
 """
 
 from collections import Counter
-import os
 import re
 import signal
 import subprocess
 import threading
 
 import commit_diff
+import prepush_env
 import private_terms
 import session_link
 
@@ -81,9 +85,9 @@ def _on_alarm(_signum, _frame):
     raise MatchTimeout()
 
 
-# Every git call reads the real objects: a replace ref must not show the scan
-# a clean stand-in for the commit git actually sends.
-GIT_ENV = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
+# Every git call reads the real objects and parents (prepush_env.git_env): neither a
+# replace ref nor a grafts file shows the scan a clean stand-in or hides a commit.
+GIT_ENV = prepush_env.git_env()
 
 
 def _run(args, stdin=b""):

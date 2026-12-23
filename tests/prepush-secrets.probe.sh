@@ -18,6 +18,8 @@ export SYG_CONFIG=0   # the host's config.toml must not leak into the fixtures
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOKS="$REPO/plugins/seyag/git-hooks"
 export PYTHONDONTWRITEBYTECODE=1
+GREP=$(type -P grep) || GREP=
+[ -n "$GREP" ] || { echo "FAIL: no grep on PATH"; exit 1; }
 
 TMP=$(mktemp -d) || { echo "FAIL: mktemp"; exit 1; }
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
@@ -156,6 +158,14 @@ failed "a missing gitleaks binary is a failure" "is not installed"
 SYG_PRE_PUSH_SECRET_SCAN="$TMP/no-such.toml" push origin main
 if [ "$(runs)" = 0 ]; then failed "a missing config path is a failure and starts no gitleaks" "no-such.toml"
 else bad "missing config path: gitleaks ran"; fi
+fresh; commit b.txt x; newlog
+SYG_PRE_PUSH_SECRET_SCAN=true push origin main
+if [ "$(runs)" = 0 ]; then failed "a knob value that is no path is a failure that names it" "not 1, 0, an absolute path"
+else bad "knob value true: gitleaks ran"; fi
+fresh; commit b.txt x; newlog; printf '[extend]\nuseDefault = true\n' >"$R/gl.toml"
+SYG_PRE_PUSH_SECRET_SCAN=gl.toml push origin main
+if [ "$(runs)" = 0 ]; then failed "a relative config path is a failure that names it" "not 1, 0, an absolute path"
+else bad "relative config path: gitleaks ran"; fi
 push origin 'HEAD^{tree}:refs/tags/tree'
 failed "a pushed tree is a failure" "is a tree"
 
@@ -179,16 +189,17 @@ fresh; newlog
 } | git -C "$R" fast-import --quiet || bad "fast-import fixture"
 GITLEAKS_CONFIG=/nowhere GITLEAKS_CONFIG_TOML=x GIT_TRACE="$TMP/trace.log" GIT_EXTERNAL_DIFF=/bin/true push origin main
 git -C "$R" rev-list "$C..main" | sort >"$TMP/want.shas"
-gitruns=$(/usr/bin/grep -lx git "$FLOG"/argv.* | wc -l)
-/usr/bin/grep -hoE '[0-9a-f]{40}' "$FLOG"/argv.* | sort >"$TMP/got.shas"
+gitruns=$("$GREP" -lx git "$FLOG"/argv.* | wc -l)
+"$GREP" -hoE '[0-9a-f]{40}' "$FLOG"/argv.* | sort >"$TMP/got.shas"
 if [ "$RC" -eq 0 ] && [ "$gitruns" -eq 2 ] && [ "$(wc -l <"$TMP/want.shas")" -eq 1005 ] && cmp -s "$TMP/want.shas" "$TMP/got.shas"; then
   ok "1005 commits make two commit runs that name exactly the rev-list, once each"
 else bad "1005 commits: rc=$RC, $gitruns commit runs, $(wc -l <"$TMP/got.shas") shas: $OUT"; fi
-if /usr/bin/grep -qE '^(GITLEAKS_|GIT_TRACE|GIT_WORK_TREE=|GIT_INDEX_FILE=|GIT_PREFIX=|GIT_EXTERNAL_DIFF=|GIT_DIFF_OPTS=)' "$FLOG"/env.*; then
+if "$GREP" -qE '^(GITLEAKS_|GIT_TRACE|GIT_WORK_TREE=|GIT_INDEX_FILE=|GIT_PREFIX=|GIT_EXTERNAL_DIFF=|GIT_DIFF_OPTS=)' "$FLOG"/env.*; then
   bad "the caller's gitleaks or git settings reach gitleaks"
-elif [ "$(/usr/bin/grep -lxF "GIT_DIR=$R/.git" "$FLOG"/env.* | wc -l)" = 3 ] \
-  && [ "$(/usr/bin/grep -lx 'GIT_NO_REPLACE_OBJECTS=1' "$FLOG"/env.* | wc -l)" = 3 ]; then
-  ok "GITLEAKS_CONFIG, GIT_TRACE and the like do not reach gitleaks; the git dir does"
+elif [ "$("$GREP" -lxF "GIT_DIR=$R/.git" "$FLOG"/env.* | wc -l)" = 3 ] \
+  && [ "$("$GREP" -lx 'GIT_NO_REPLACE_OBJECTS=1' "$FLOG"/env.* | wc -l)" = 3 ] \
+  && [ "$("$GREP" -lx 'GIT_GRAFT_FILE=/dev/null/none' "$FLOG"/env.* | wc -l)" = 3 ]; then
+  ok "GITLEAKS_CONFIG, GIT_TRACE and the like do not reach gitleaks; the git dir, the replace and the graft settings do"
 else bad "gitleaks environment: GIT_DIR or GIT_NO_REPLACE_OBJECTS is missing"; fi
 if [ -f "$FLOG/cwd.3" ] && [ -z "$(cat "$FLOG"/cwd.*)" ]; then ok "gitleaks runs in an empty directory"
 else bad "gitleaks cwd holds: $(cat "$FLOG"/cwd.*)"; fi
@@ -239,12 +250,12 @@ passed "a delete push passes"
 # A first message that puts "ustar" at byte 257 of the message stream: gitleaks
 # takes such a stream for a tar file and skips it.
 fresh; commit b.txt x m
-head_len=$(git -C "$R" cat-file commit HEAD | sed '/^$/q' | /usr/bin/grep -vE '^(tree|parent) ' | wc -c)
+head_len=$(git -C "$R" cat-file commit HEAD | sed '/^$/q' | "$GREP" -vE '^(tree|parent) ' | wc -c)
 pad=$(printf '%*s' "$((257 - head_len))" ''); pad=${pad// /x}
 git -C "$R" commit -q --amend -m "${pad}ustar
 
 $KEY"; C=$(git -C "$R" rev-parse HEAD)
-at=$(git -C "$R" cat-file commit HEAD | /usr/bin/grep -vaE '^(tree|parent) ' | /usr/bin/grep -abo ustar)
+at=$(git -C "$R" cat-file commit HEAD | "$GREP" -vaE '^(tree|parent) ' | "$GREP" -abo ustar)
 [ "$at" = 257:ustar ] || bad "filler fixture: ustar is at $at"
 push origin main
 refused "a key in messages that start like a tar file is refused" "commit ${C:0:12} message line 3 (rule github-pat)"
@@ -334,6 +345,21 @@ for vis in private public; do
     refused "$vis: user config.toml '${form//$'\n'/ }' turns the scan on" "commit ${C:0:12} dir/sub/file:3"
   done
 done
+# The user file under HOME alone: XDG_CONFIG_HOME unset for the push, so the loader's
+# own rule (hooks/lib/config-env.sh) takes $HOME/.config. The XDG file names no scan.
+HUCFG="$HOME/.config/seyag/config.toml"; mkdir -p "${HUCFG%/*}"; printf '%s\n' "$FLAT" >"$HUCFG"
+printf '# no scan here\n' >"$UCFG"
+fresh; keyfile
+XDG_SAVE=$XDG_CONFIG_HOME; unset XDG_CONFIG_HOME; push origin main; export XDG_CONFIG_HOME=$XDG_SAVE
+rm -f "$HUCFG"
+refused "a user config under HOME alone turns the scan on" "commit ${C:0:12} dir/sub/file:3"
+# The two lines that choose the user file: the hook copies the loader's rule, so both must match.
+ufile_rule() { "$GREP" -F -A1 'if [ -n "${XDG_CONFIG_HOME:-}" ]' "$1" | sed 's/^[[:space:]]*//'; }
+PP_RULE=$(ufile_rule "$HOOKS/pre-push"); LIB_RULE=$(ufile_rule "$REPO/plugins/seyag/hooks/lib/config-env.sh")
+if [ "$(printf '%s\n' "$PP_RULE" | wc -l)" -eq 2 ] && [ "$(printf '%s\n' "$LIB_RULE" | wc -l)" -eq 2 ] \
+  && [ "$PP_RULE" = "$LIB_RULE" ]; then
+  ok "the hook finds the user config by the loader's own rule"
+else bad "the user-file rule differs: pre-push [$PP_RULE] config-env.sh [$LIB_RULE]"; fi
 printf '%s\n' "$FLAT" >"$UCFG"
 for v in 0 "$HOME/gl.toml"; do
   fresh; keyfile; mkdir -p "$R/.claude"; printf 'syg_pre_push_secret_scan = "%s"\n' "$v" >"$R/.claude/seyag.toml"; push origin main
