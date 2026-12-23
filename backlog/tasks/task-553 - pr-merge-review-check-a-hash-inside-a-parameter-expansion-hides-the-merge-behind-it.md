@@ -3,9 +3,10 @@ id: TASK-553
 title: >-
   pr-merge-review-check: a hash inside a parameter expansion hides the merge
   behind it
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T09:46:31Z'
+updated_date: '2026-12-23T11:47:01Z'
 labels:
   - guard
   - security
@@ -33,9 +34,19 @@ The two readers: `_lexer_regions` in `plugins/seyag/hooks/lib/shell_quotes.py` (
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A merge inside a quoted or backtick substitution behind `${x:-a #b}` reaches the gate, pinned by a row that is red before the fix
-- [ ] #2 `GH_REPO=$(...)` behind `${x:-a #b}` is refused as an unresolvable scope, pinned by a row that is red before the fix
-- [ ] #3 A merge named in a real comment still does not arm the gate, pinned by a row
-- [ ] #4 One reader decides where a comment starts, and `_strip_comments_for_view` is gone
-- [ ] #5 Every guard that uses `_unsplit_span_interiors` is checked with the same shape and a firing control
+- [x] #1 A merge inside a quoted or backtick substitution behind `${x:-a #b}` reaches the gate, pinned by a row that is red before the fix
+- [x] #2 `GH_REPO=$(...)` behind `${x:-a #b}` is refused as an unresolvable scope, pinned by a row that is red before the fix
+- [x] #3 A merge named in a real comment still does not arm the gate, pinned by a row
+- [x] #4 One reader decides where a comment starts, and `_strip_comments_for_view` is gone
+- [x] #5 Every guard that uses `_unsplit_span_interiors` is checked with the same shape and a firing control
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in #897. `_comment_ranges` in `plugins/seyag/hooks/lib/shell_quotes.py` is the one reader that decides where a comment starts; `strip_comments`, `_lexer_regions` and `_extract_spans` use it, and `_strip_comments_for_view` is gone.
+
+AC #5: with the command inside a substitution behind `${x:-a #b}`, recursive-rm, broad-walk, env-print, cache-rm-redirect, clock-stamp-bash and temporal-marker went from missed to blocked; lossy-pipe did for a commit and its pipe inside one substitution. The other guards already caught it. `turn_scan.py` returns nothing for any command with a word-start `#`, before it reaches the changed readers.
+
+After review: 720 generated commands with quotes in heredoc bodies, read raw, lose nothing against the version before the fix. A lone backtick in a heredoc body hides a later backtick span from `substitution_spans` on raw text, before and after the fix; the open review lows are in the carried-lows file.
+<!-- SECTION:FINAL_SUMMARY:END -->

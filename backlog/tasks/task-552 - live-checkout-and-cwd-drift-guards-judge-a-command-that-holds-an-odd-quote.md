@@ -5,6 +5,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-23T09:42:15Z'
+updated_date: '2026-12-23T11:47:01Z'
 labels:
   - guard
 dependencies:
@@ -19,7 +20,7 @@ ordinal: 552000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Both guards exit silently when the whole command holds an odd quote, the class TASK-401 closed in discard, force-push, push-tree and worktree-branch. Seen on the running hooks: `git switch -c foo` in a live checkout blocks, and the same command behind the comment `# it's`, or before a line with an open quote, passes. `git add` of a root-relative path from a subfolder does the same in `cwd-drift-guard`. bash skips the comment and runs the lines before an open quote.
 
-Not fixed with TASK-401 because here the exit cannot simply go: `plugins/seyag/hooks/lib/live_checkout.py` and `_scan` in `plugins/seyag/hooks/lib/checks/cwd-drift-guard.py` read the quote-stripped view itself, so they need a view that exists for such a command. `strip_comments` in `shell_quotes.py` gives one for the comment case. For an open quote, the text up to the line that opens it is what bash runs.
+Not fixed with TASK-401 because the exit cannot simply go. In `plugins/seyag/hooks/lib/live_checkout.py` the stripped view is only that exit (the walk splits the command itself), but without it a `git switch -c foo` on or after the line that opens the quote blocks, and bash runs nothing from that line on (checked with `bash -c` and `eval`; the lines before it do run). `_scan` in `plugins/seyag/hooks/lib/checks/cwd-drift-guard.py` reads the view itself. Both need the text up to the start of the line that opens the quote, with the comments out: one shared helper beside `strip_comments` in `shell_quotes.py`. `repo-declaration-guard.py` runs the same `live_checkout.py`, so it is a third guard with this gap.
 
 The comment "a bash syntax error anyway" in `cwd-drift-guard.py` gives a false reason and goes with the fix.
 <!-- SECTION:DESCRIPTION:END -->
