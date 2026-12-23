@@ -3,7 +3,7 @@ id: TASK-452
 title: >-
   core.md: reversible-by-default clause under the disposition section (owner
   ruling 2026-12-15)
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-17T16:04:00Z'
 labels:
@@ -24,3 +24,9 @@ Coordination: when promoted and shipped, the matching memory entry and its index
 
 Source: a downstream consumer's inbox note (2026-12-15) (rule candidate, generic).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Done: PR #907, merged e6f6080b (review PASS on ec78bc27). The line: "Turn things off with a toggle that keeps the config, unless certainly permanent; name the flip-back." The room came from shortening neighbouring lines; core.md stands at 23,989 of 24,000 bytes. Three review lows are carried in the repo's carried-lows file under #907.
+<!-- SECTION:NOTES:END -->
