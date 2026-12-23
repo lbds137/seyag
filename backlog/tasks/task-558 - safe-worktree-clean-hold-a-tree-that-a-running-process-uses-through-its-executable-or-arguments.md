@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-23T12:17:00Z'
+updated_date: '2026-12-23T13:18:00Z'
 labels:
   - worktrees
   - hooks
@@ -21,7 +22,9 @@ A tree can be judged SAFE while a running process still depends on files in it. 
 
 Suggested rule: hold the tree (live-cwd, or a new code such as live-process) when any process has inside the tree: its cwd (as now), its /proc/PID/exe target, or a command-line argument that is a path. Resolve a relative argument against that process cwd, and take the value of --opt=/path. Match whole path components, so /x/tree-2 does not hold /x/tree. Skip arguments that contain a newline (script text).
 
-To settle: the cleaner names tree paths in its own arguments and in those of its parents, so its own process chain must not hold the tree it was asked about. The requester guards its own unattended sweep already; the gap left is a session that runs the cleaner directly. Related: TASK-308 (one shared /proc scan with driver-retire).
+To settle: the cleaner names tree paths in its own arguments and in those of its parents, so its own process chain must not hold the tree it was asked about. Suggested by the requester, not tested: for the argument rule only, skip the cleaner itself, its ancestors (parent pid from /proc/PID/stat, up to 1) and every process whose parent chain reaches the cleaner (its python3 and git children carry the paths too). Keep the cwd and executable rules for ancestors, so a session sitting in a tree still holds it. A separate waiter or log watcher that names the tree would hold it; that errs towards keeping the tree.
+
+Both ways in are open today: an unattended sweep and a session that runs the cleaner directly. Related: TASK-308 (one shared /proc scan with driver-retire).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
