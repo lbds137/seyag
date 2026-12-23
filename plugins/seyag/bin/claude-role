@@ -8,7 +8,8 @@
 #                          # every role's in-person section ($SYG_IN_PERSON_SECTION, default "In Person"):
 #                          # what needs the owner physically present (--deck is an alias)
 #   claude-role --json     # board + the in-person items (.deck) and the "Needs Owner" items (.needs;
-#                          # section $SYG_NEEDS_OWNER_SECTION) as JSON (the source for a dashboard)
+#                          # section $SYG_NEEDS_OWNER_SECTION) as JSON (the source for a dashboard); a role
+#                          # named on stderr as skipped is left out, so a consumer must not read its absence as a deletion
 #   claude-role --list     # "<folder><TAB><role name><TAB><parked><TAB><privacy><TAB><route>" for every
 #                          # role file (launchers and dashboards read it); <parked> is the file's
 #                          # `parked:` field, <privacy> its `privacy:` field (set on the non-code
@@ -223,18 +224,24 @@ FENCE_AWK_LIB='
 # SCAN_AWK_LIB: one role file read with getline, the way --list's BEGIN loop reads it; --list and --json
 # share it. It needs FIELD_AWK_LIB (fm_value) in the same program. read_front(path) clears front_kv, then stores
 # the FIRST value of each frontmatter key, even an empty one; syg_role keeps its raw value (trailing blanks
-# stripped, not unquoted), so is_marked() is the bare boolean. read_front returns -1 when a read fails, 1
-# when the block closed (the file is left open at the body), and 0 otherwise (no frontmatter, or a block
-# read to EOF). Every line loses its trailing \r first. The array is not named fm: FENCE_AWK_LIB has a scalar fm,
-# and mawk refuses one name as both in a program that loads the two libraries.
+# stripped, not unquoted), so is_marked() is the bare boolean. read_front returns -1 when its first read fails
+# (the path cannot be read at all), -2 when a later read fails (the file was cut short), 1 when the block
+# closed (the file is left open at the body), and 0 otherwise (no frontmatter, or a block read to EOF).
+# skip_note(path, rc) names a -1 or -2 file on stderr. Every line loses its trailing \r first. The array is
+# not named fm: FENCE_AWK_LIB has a scalar fm, and mawk refuses one name as both in a program that loads the two libraries.
 # shellcheck disable=SC2016  # awk source: the single-quoted shell string is the point
 SCAN_AWK_LIB='
     function strip_nl(v) { sub(/\n+$/, "", v); return v }
     function flat(v) { v = strip_nl(v); gsub(/[\t\n]/, " ", v); return v }
     function is_marked() { return front_kv["syg_role"] == "true" }
-    function read_front(path,    rc, line, key, val, front) {
-        delete front_kv; front = 0
+    function skip_note(path, rc) {
+        if (rc == -2) print "claude-role: skipping " path ": read failed part-way" > "/dev/stderr"
+        else print "claude-role: skipping " path ": not a readable file" > "/dev/stderr"
+    }
+    function read_front(path,    rc, line, key, val, front, got) {
+        delete front_kv; front = 0; got = 0
         while ((rc = (getline line < path)) > 0) {
+            got = 1
             sub(/\r$/, "", line)
             if (front == 0) {
                 if (line != "---") return 0
@@ -249,7 +256,7 @@ SCAN_AWK_LIB='
             if (key == "syg_role") { sub(/[ \t]+$/, "", val); front_kv[key] = val }
             else front_kv[key] = fm_value(val)
         }
-        return rc < 0 ? -1 : 0
+        return rc < 0 ? (got ? -2 : -1) : 0
     }
 '
 # ITEM_AWK_LIB: the placeholder test for a bullet's text, shared by section_items and --json's body reader.
@@ -504,7 +511,7 @@ case "${1:-}" in
                 }
                 # The body after the frontmatter: the Next section (fence lines included) and the bullets of
                 # the deck and needs headings. Each heading sets the three flags afresh; a fenced line is
-                # neither a heading nor a bullet. Returns -1 when a read fails, else 0.
+                # neither a heading nor a bullet. Returns -2 when a read fails, else 0.
                 function read_body(path,    rc, line, t, fz, deck_on, needs_on) {
                     f_run = ""; nxt = ""; ndeck = 0; nneed = 0; nxt_on = 0; deck_on = 0; needs_on = 0
                     while ((rc = (getline line < path)) > 0) {
@@ -522,7 +529,7 @@ case "${1:-}" in
                         }
                     }
                     sub(/^\n+/, "", nxt); nxt = strip_nl(nxt)
-                    return rc < 0 ? -1 : 0
+                    return rc < 0 ? -2 : 0
                 }
                 BEGIN {
                     for (i = 1; i <= 31; i++) CTL[sprintf("%c", i)] = sprintf("\\u%04x", i)
@@ -535,7 +542,7 @@ case "${1:-}" in
                         if (rc == 1 && is_marked() && strip_nl(front_kv["role"]) != "") rc = read_body(cur)
                         close(cur)
                         if (rc < 0) {
-                            print "claude-role: skipping " cur ": not a readable file" > "/dev/stderr"
+                            skip_note(cur, rc)
                             continue
                         }
                         if (!is_marked()) { nskipped++; continue }
@@ -549,8 +556,10 @@ case "${1:-}" in
                 }
             ' "${files[@]}") || { echo "claude-role --json: awk failed, so no document is printed" >&2; exit 1; }
         fi
-        printf '%s' "$docs" | jq -s --arg synced "$(date '+%F %H:%M')" "$ITEM_JQ_DEF"'{syncedAt: $synced, roles: map(.deck |= map(item("deck")) | .needs |= map(item("needs")))}' \
+        # jq's output is held until it succeeds, so a jq that fails part-way prints no partial document.
+        doc_json=$(printf '%s' "$docs" | jq -s --arg synced "$(date '+%F %H:%M')" "$ITEM_JQ_DEF"'{syncedAt: $synced, roles: map(.deck |= map(item("deck")) | .needs |= map(item("needs")))}') \
             || { echo "claude-role --json: jq failed, so no document is printed" >&2; exit 1; }
+        printf '%s\n' "$doc_json"
         exit 0 ;;
     --list)
         need_role_dir
@@ -577,7 +586,7 @@ case "${1:-}" in
                     rc = read_front(cur)
                     close(cur)
                     if (rc < 0) {
-                        print "claude-role: skipping " cur ": not a readable file" > "/dev/stderr"
+                        skip_note(cur, rc)
                         continue
                     }
                     emit()
@@ -629,7 +638,7 @@ case "${1:-}" in
                         rc = read_front(cur)
                         close(cur)
                         if (rc < 0) {
-                            print "claude-role: skipping " cur ": not a readable file" > "/dev/stderr"
+                            skip_note(cur, rc)
                             continue
                         }
                         if (!is_marked()) { nskipped++; continue }

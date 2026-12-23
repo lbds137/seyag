@@ -116,7 +116,7 @@ mkfx() { # $1 dir
 mkfx "$T/fx"
 printf -- '---\nname: a\nmodel: gpt-9\n---\nbody\n' >"$T/fx/agents/a.md"
 "$T/fx/bin/agy-plugin-build" "$T/out3" >/dev/null 2>"$T/err3"; rc=$?
-if [ "$rc" = 1 ] && grep -q 'a\.md' "$T/err3" && grep -q 'gpt-9' "$T/err3"; then
+if [ "$rc" = 1 ] && grep -q 'a\.md' "$T/err3" && grep -q 'gpt-9' "$T/err3" && ! grep -q 'never closes' "$T/err3"; then
   ok "unknown agent model exits 1 naming the file and value"
 else
   bad "unknown model: rc=$rc stderr=$(cat "$T/err3")"
@@ -290,6 +290,21 @@ agent_refused emptyfile 'no frontmatter' ''
 agent_refused emptylist 'empty tools value' '---\nname: e\ntools: []\n---\nbody\n'
 grep -qF 'or drop the tools line to allow every tool' "$T/err-emptylist" \
   && ok "an empty tools list: the message says what dropping the line does" || bad "empty list message: $(cat "$T/err-emptylist")"
+
+# s. a CRLF agent file builds as an LF one does: each line's trailing \r is dropped before the rules run,
+# so model and tools map the same way and the output has no \r.
+mkfx "$T/fx13"
+printf -- '---\r\nname: c\r\nmodel: sonnet\r\ntools: Read, Bash\r\n---\r\nbody\r\n' >"$T/fx13/agents/c.md"
+"$T/fx13/bin/agy-plugin-build" "$T/out13" >/dev/null 2>"$T/err13"; rc=$?
+fm13=$(fm "$T/out13/agents/c.md")
+if [ "$rc" = 0 ] && grep -Fxq 'model: flash' <<<"$fm13" \
+  && grep -Fxq 'tools: [read_file, run_command, manage_task]' <<<"$fm13" \
+  && grep -Fxq 'mainAgent: false' <<<"$fm13" && grep -Fxq 'subagent: true' <<<"$fm13" \
+  && ! grep -q "$(printf '\r')" "$T/out13/agents/c.md"; then
+  ok "a CRLF agent file builds with its model and tools mapped, and no \\r in the output"
+else
+  bad "CRLF agent: rc=$rc stderr=$(cat "$T/err13") output: $(cat "$T/out13/agents/c.md" 2>&1)"
+fi
 
 # r. an OUT inside the plugin is refused before anything is written: a copy into itself would leave a
 # half-copied tree in the source. A path through a symlink is the same place.

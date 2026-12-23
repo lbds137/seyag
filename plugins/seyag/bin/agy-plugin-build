@@ -133,6 +133,7 @@ for f in "$OUT"/agents/*.md; do
       failed = 1
       exit 1
     }
+    { sub(/\r$/, "") }   # a CRLF agent file: every later rule and the output see LF
     NR == 1 { if ($0 != "---") front_fail("no frontmatter"); infm = 1; print; next }
     infm && $0 == "---" {
       # Claude Code gives an agent without a tools line every tool; agy gives it a

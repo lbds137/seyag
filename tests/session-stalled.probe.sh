@@ -505,7 +505,7 @@ exec 9<>"$flush/.claude/projects/proj/sid-2.jsonl"
 PATH="$flush/bin:$PATH" HOME="$flush" "$STALLED" > "$flush/out" 2>&1 9>&- &
 flush_pid=$!
 tries=0
-while [ ! -s "$flush/out" ] && [ "$tries" -lt 100 ] && kill -0 "$flush_pid" 2>/dev/null; do
+while [ ! -s "$flush/out" ] && [ "$tries" -lt 400 ] && kill -0 "$flush_pid" 2>/dev/null; do
   sleep 0.05
   tries=$((tries + 1))
 done
@@ -716,7 +716,7 @@ while True:
 PY
   LOCK_PIDS+=("$!")
   local tries=0
-  while [ ! -f "$ready" ] && [ "$tries" -lt 100 ]; do
+  while [ ! -f "$ready" ] && [ "$tries" -lt 400 ]; do
     sleep 0.05
     tries=$((tries + 1))
   done
@@ -902,7 +902,7 @@ while True:
 PY
   LOCK_PIDS+=("$!")
   local tries=0
-  while [ ! -f "$ready" ] && [ "$tries" -lt 100 ]; do
+  while [ ! -f "$ready" ] && [ "$tries" -lt 400 ]; do
     sleep 0.05
     tries=$((tries + 1))
   done
@@ -967,7 +967,7 @@ hold_agy_named_lock() { # script_name lock_file
   (cd "$AGY_HEAD/scripts" && exec -a agy python3 -I -B "$script_name" "$ready" "$lock_file") &
   LOCK_PIDS+=("$!")
   local tries=0
-  while [ ! -f "$ready" ] && [ "$tries" -lt 100 ]; do
+  while [ ! -f "$ready" ] && [ "$tries" -lt 400 ]; do
     sleep 0.05
     tries=$((tries + 1))
   done

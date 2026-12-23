@@ -887,7 +887,8 @@ rm -f "$h/cache/claude-statusline/usage.json.refreshing" "$h/.claude/.credential
 touch -d '-180 seconds' "$h/cache/claude-statusline/usage.json"
 out=$(strip <<< "$(lane PATH="$h/curl-bin:$PATH")")
 for _ in $(seq 1 50); do [ -e "$h/cache/claude-statusline/usage.json.refreshing" ] && break; sleep 0.05; done
-sleep 0.2
+# Watch for a curl call for up to 1 s; a hit (a bug) ends the wait early, no hit runs the full second.
+for _ in $(seq 1 20); do [ -s "$h/curl-hits.log" ] && break; sleep 0.05; done
 curl_hits=$(wc -l < "$h/curl-hits.log" | tr -d ' ')
 marker=n; [ -e "$h/cache/claude-statusline/usage.json.refreshing" ] && marker=y
 [ "$curl_hits" = 0 ] && [ "$marker" = y ] && grep -q 'claude.ai 5h:' <<< "$out" \
@@ -2155,7 +2156,7 @@ if _k_wait_ready "$kfix/or-term.ready"; then
 else
     _k_cleanup_ready "$kfix/or-term.ready"
 fi
-# The render touches the cache file before it fetches, so after a kill the file is
+# The render touches the cache file before it fetches (62b and 62g), so after a kill the file is
 # there and empty: a plain `! -e` would be wrong.
 _left_62b=$(find "$kcache" -maxdepth 1 -name '*.tmp.*' 2>/dev/null)
 [ "$_seen_62b" = y ] && [ ! -e "$tmp_path" ] && [ -z "$_left_62b" ] \
@@ -2297,6 +2298,19 @@ kill -KILL "$_foreign_62i" 2>/dev/null || true
 [ "$_alive_62i" = y ] && [ "$_pids_62i" = gone ] \
     && ok "--cache-tmp: cleanup leaves a PID that is not this run's alone" \
     || bad "--cache-tmp foreign PID: alive=$_alive_62i pids=$_pids_62i"
+
+# 62j. _k_wait_dead on a live PID that is not this run's returns 0 well before its 3 s limit, and the
+# process is still alive afterwards. Started and stopped as 62i does.
+_foreign_62j=$(sleep 30 >/dev/null 2>&1 & echo $!)
+_t0_62j=$(date +%s%N)
+_k_wait_dead "$_foreign_62j"; _rc_62j=$?
+_t1_62j=$(date +%s%N)
+_ms_62j=$(( (_t1_62j - _t0_62j) / 1000000 ))
+_alive_62j=n; _k_pid_alive "$_foreign_62j" && _alive_62j=y
+kill -KILL "$_foreign_62j" 2>/dev/null || true
+[ "$_rc_62j" = 0 ] && [ "$_ms_62j" -lt 1000 ] && [ "$_alive_62j" = y ] \
+    && ok "--cache-tmp: _k_wait_dead returns 0 at once for a PID that is not this run's, and leaves it alive" \
+    || bad "--cache-tmp _k_wait_dead foreign PID: rc=$_rc_62j ms=$_ms_62j alive=$_alive_62j"
 
 unset TZ LC_ALL
 

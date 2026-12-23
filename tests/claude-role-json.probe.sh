@@ -335,6 +335,19 @@ jq_err=$(cat "$home/bad-jq.err")
   && ok "--json: a failing jq exits 1 with a message" \
   || bad "--json failing jq: rc=$jq_rc out=[$jq_out] err=[$jq_err]"
 
+# A jq that prints part of its document and then fails: none of that part reaches stdout.
+mkdir -p "$home/partjq"; cat > "$home/partjq/jq" <<'EOF_PJ'
+#!/bin/sh
+printf '{"partial":'
+exit 5
+EOF_PJ
+chmod +x "$home/partjq/jq"
+partjq_out=$(SYG_ROLE_DIR="$badawk_roles" PATH="$home/partjq:$PATH" "$CR" --json 2>"$home/partjq.err"); partjq_rc=$?
+partjq_err=$(cat "$home/partjq.err")
+[ "$partjq_rc" = 1 ] && [ -z "$partjq_out" ] && [ "$partjq_err" = 'claude-role --json: jq failed, so no document is printed' ] \
+  && ok "--json: a jq that fails after printing part of a document prints none of it" \
+  || bad "--json partial jq: rc=$partjq_rc out=[$partjq_out] err=[$partjq_err]"
+
 # A read that fails part-way through a body: the file is named and left out, never printed with its lists cut
 # short. No plain file fails that way on demand, so an awk wrapper makes read_body's second getline return -1.
 # The first role has no body to read (its frontmatter never closes), so it must still be printed.
@@ -357,7 +370,7 @@ EOF_AWK
 chmod +x "$home/cutawk/awk"
 cut_out=$(SYG_ROLE_DIR="$cut_roles" PATH="$home/cutawk:$PATH" "$CR" --json 2>"$home/cut.err" | jq -c '[.roles[].role]')
 cut_err=$(cat "$home/cut.err")
-[ -s "$home/cutawk/hits" ] && [ "$cut_out" = '["Kept"]' ] && [ "$cut_err" = "claude-role: skipping $cut_roles/b.md: not a readable file" ] \
+[ -s "$home/cutawk/hits" ] && [ "$cut_out" = '["Kept"]' ] && [ "$cut_err" = "claude-role: skipping $cut_roles/b.md: read failed part-way" ] \
   && ok "--json: a file whose read fails part-way is named and left out" \
   || bad "--json read failing part-way: out=[$cut_out] err=[$cut_err] wrapper hits=[$(cat "$home/cutawk/hits" 2>/dev/null)]"
 
