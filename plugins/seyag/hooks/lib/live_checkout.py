@@ -32,9 +32,8 @@ import re
 import subprocess
 import sys
 
+from open_quote import before_open_quote
 from shell_quotes import (
-    strip_heredoc_bodies,
-    strip_quoted_indexed,
     strip_redirections,
     unwrap_runners,
 )
@@ -73,10 +72,8 @@ if declared_ids is not None:
 elif not live_roots:
     sys.exit(0)
 
-stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd))
-if stripped is None:
-    # Unterminated quote: fail open.
-    sys.exit(0)
+# An unclosed quote: judge the lines bash runs before the one that opens it.
+cmd = before_open_quote(cmd)
 
 ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 PREV_BRANCH_RE = re.compile(r"^@\{-[0-9]+\}$")

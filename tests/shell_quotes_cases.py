@@ -47,6 +47,7 @@ from shell_quotes import (  # noqa: E402
     unwrap_runners,
     wrapped_command_strings,
 )
+from open_quote import before_open_quote  # noqa: E402
 
 QUOTED_SPAN = "\ue000"
 ESCAPED_BLANK = "\ue001"
@@ -1110,6 +1111,26 @@ INDEXED_CASES = [
 
 for label, inp, want in INDEXED_CASES:
     check_equal(label, strip_quoted_indexed(inp), want)
+check_equal(
+    "strip_quoted_indexed, bash words: an escaped quote in $'…' closes",
+    strip_quoted_indexed("echo $'it\\'s' b", bash_words=True),
+    ("echo " + QUOTED_SPAN + " b", ["it's"]),
+)
+check_equal(
+    "strip_quoted_indexed, bash words: a comment is left out",
+    strip_quoted_indexed("# it's\ngit x", bash_words=True),
+    ("\ngit x", []),
+)
+check_equal(
+    "strip_quoted_indexed, bash words: an open quote is a plain character",
+    strip_quoted_indexed('git x "o', bash_words=True),
+    ('git x "o', []),
+)
+check_equal(
+    "strip_quoted_indexed, bash words: a literal placeholder still returns null",
+    strip_quoted_indexed("echo " + QUOTED_SPAN, bash_words=True),
+    None,
+)
 
 # ---------------------------------------------------------------------------
 # masked_view — [label, input, join_continuations, expected]; `F` is MASK_FILL.
@@ -1932,6 +1953,50 @@ check_equal(
     _merge_seen("cat <<'E'\nsay \"\nE\necho # \"$(gh pr merge 2002)\""),
     False,
 )
+
+# ---------------------------------------------------------------------------
+# before_open_quote — [label, input, expected]: the text bash runs before the
+# line that opens an unclosed quote; `R` is the first line of the cases below.
+R = "echo x"
+BEFORE_OPEN_QUOTE_CASES = [
+    ("no quote at all", "# a\necho x", "# a\necho x"),
+    ("an apostrophe in a comment", "# it's\necho x", "# it's\necho x"),
+    ("a later line opens a double quote", 'echo x\necho "open', R + "\n"),
+    ("a later line opens a single quote", "echo x\necho 'open", R + "\n"),
+    ("the only line opens the quote", 'echo x; echo "open', ""),
+    ("the opening line is a continued line", 'echo a\necho x \\\n "open', "echo a\n"),
+    (
+        "the opening line starts inside a closed quote",
+        'echo a\nX="p\nq"; echo "open',
+        "echo a\n",
+    ),
+    ("the quote opens inside a subshell", 'echo a\n(\necho x\necho "open\n)', "echo a\n"),
+    ("the quote opens inside $(…)", 'echo a\necho $(echo "x)', "echo a\n"),
+    (
+        "an escaped quote in $'…'",
+        "echo $'it\\'s'\necho x",
+        "echo $'it\\'s'\necho x",
+    ),
+    (
+        "an apostrophe in a quoted $(…)",
+        "x=\"$(echo \"it's\")\"\necho x",
+        "x=\"$(echo \"it's\")\"\necho x",
+    ),
+    ("a stray quote inside backticks", 'echo `echo "x`\necho x', 'echo `echo "x`\necho x'),
+    ("an apostrophe in a heredoc body", "cat <<E\nit's\nE\necho x", "cat <<E\nit's\nE\necho x"),
+    (
+        "a heredoc body, then an open quote",
+        "cat <<E\nit's\nE\necho x\necho \"o",
+        "cat <<E\nit's\nE\necho x\n",
+    ),
+    (
+        "an open quote in an if block keeps the lines before it",
+        'if true; then\necho x\necho "open\nfi',
+        "if true; then\necho x\n",
+    ),
+]
+for label, inp, want in BEFORE_OPEN_QUOTE_CASES:
+    check_equal("before_open_quote: " + label, before_open_quote(inp), want)
 
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

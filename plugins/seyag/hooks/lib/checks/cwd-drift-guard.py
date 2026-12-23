@@ -20,6 +20,7 @@ import subprocess
 import time
 
 import json_fields
+from open_quote import before_open_quote
 
 _BAR = "━" * 67
 
@@ -101,9 +102,9 @@ def _scan(cmd, eff, root, leading_cd, prefix, linked_wt, session_id, state_dir,
     )
     from worktree_add import parse_worktree_add
 
-    stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd))
+    stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd), bash_words=True)
     if stripped is None:
-        # Unterminated quote (a bash syntax error anyway): allow.
+        # A literal placeholder character in the command: allow.
         return None
     view = stripped[0]
 
@@ -224,6 +225,7 @@ def _scan(cmd, eff, root, leading_cd, prefix, linked_wt, session_id, state_dir,
             return None
         if path[:1] in ("/", "~") or any(c in GLOB_CHARS for c in path):
             return None
+        # A symlinked folder inside the given path is resolved as text.
         landing = _normalize_path(root + "/" + prefix + "/" + path)
         if not landing.startswith(root.rstrip("/") + "/"):
             return None
@@ -238,7 +240,8 @@ def _scan(cmd, eff, root, leading_cd, prefix, linked_wt, session_id, state_dir,
         state_file = os.path.join(state_dir, session_id)
         known = []
         try:
-            with open(state_file, "r", encoding="utf-8", errors="replace", newline="") as f:
+            fd = os.open(state_file, os.O_RDONLY | os.O_NOFOLLOW)
+            with open(fd, "r", encoding="utf-8", errors="replace", newline="") as f:
                 known = f.read().split("\n")
         except FileNotFoundError:
             pass
@@ -259,7 +262,9 @@ def _scan(cmd, eff, root, leading_cd, prefix, linked_wt, session_id, state_dir,
                         pass
             except OSError:
                 pass
-            # One O_APPEND write: parallel calls cannot lose each other's line.
+            # One O_APPEND write: parallel calls cannot lose each other's line
+            # (two first calls at once can both warn and write the line twice,
+            # which is harmless).
             fd = os.open(state_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:
                 os.write(fd, (eff + "\n").encode("utf-8"))
@@ -373,6 +378,7 @@ def check(payload_text):
     if not re.search(r"(^|[\s&|;(`/])[Gg][Ii][Tt]\s", cmd, flags=re.ASCII):
         return allow
 
+    cmd = before_open_quote(cmd)
     # Leading `cd` resolution, with sed's per-line semantics.
     cmd_head = _sed_per_line(cmd, r"^[\s]+", "")
     leading_cd = 0

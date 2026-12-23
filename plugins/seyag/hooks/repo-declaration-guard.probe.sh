@@ -134,6 +134,11 @@ err_has "block names the repo toplevel" "$UNDECL_REAL"
 err_has "block names the declared list" "$DECL"
 err_has "block names the fix variable" "SYG_DECLARED_REPOS"
 err_has "block names the one-shot bypass" "SYG_ALLOW_UNDECLARED_REPO=1"
+check_bash 2 "commit behind a comment with an apostrophe blocks" $'# it\'s\ngit commit -m x' "$UNDECL" "$D"
+check_bash 2 "commit before a line that opens a quote blocks" $'git commit -m x\necho "open' "$UNDECL" "$D"
+check_bash 0 "commit after the line that opens a quote allows" $'echo "open\ngit commit -m x' "$UNDECL" "$D"
+check_bash 0 "quoted commit behind a comment with an apostrophe allows" $'# it\'s\necho "git commit -m x"' "$UNDECL" "$D"
+check_bash 0 "quoted commit before a line that opens a quote allows" $'echo "git commit -m x"\necho "open' "$UNDECL" "$D"
 
 # --- 3. push and read-only subcommands ----------------------------------------
 check_bash 2 "undeclared + git push blocks" "git push origin main" "$UNDECL" "$D"

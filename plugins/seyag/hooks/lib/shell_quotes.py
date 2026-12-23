@@ -94,6 +94,7 @@ import bisect
 import collections
 import functools
 import re
+import types
 
 
 def _scan_events(text, bash_words=False):
@@ -995,7 +996,7 @@ QUOTED_SPAN = "\ue000"
 ESCAPED_BLANK = "\ue001"
 
 
-def strip_quoted_indexed(text):
+def strip_quoted_indexed(text, bash_words=False):
     """Like `strip_quoted`, but RESOLVABLE: each quoted span becomes
     `QUOTED_SPAN` and each backslash-escaped space/tab outside quotes becomes
     `ESCAPED_BLANK`, so a caller that splits the view on whitespace keeps
@@ -1020,6 +1021,10 @@ def strip_quoted_indexed(text):
     `S` output is pinned by packages/tooling/src/dev/shellQuotes.test.ts and
     read by three other hooks, so its output shape is a contract this
     function must not disturb.
+
+    With `bash_words=True` the text is read as `_scan_events` describes for that
+    mode (comments left out, `$'…'` decoded, an unclosed quote a plain
+    character), so only a literal placeholder returns `None`.
     """
     # A private-use codepoint already in the INPUT is indistinguishable from a
     # placeholder in the view and would shift every LATER token's value index,
@@ -1029,7 +1034,7 @@ def strip_quoted_indexed(text):
         return None
     out = []
     values = []
-    for kind, payload in _scan_events(text):
+    for kind, payload in _scan_events(text, bash_words=bash_words):
         if kind == "char":
             out.append(payload)
         elif kind == "quoted":
@@ -1353,16 +1358,15 @@ def _extract_spans(text, skip_single_quoted, regions=None):
     and a commented-out `)` closes no span. With it True this returns None,
     meaning "fall back", on reaching a construct whose quoting it cannot model:
 
-    - an unquoted, unescaped `#`: a comment makes its apostrophes literal, but
-      whether a `#` starts one depends on word boundaries the scanner does not
-      track, and guessing wrong in either direction desyncs the quote state.
+    - an unquoted, unescaped `#`: a comment makes its apostrophes literal, and
+      this path does not work out whether the `#` starts one.
     - a single-quoted region preceded by `$` whose content ends in a backslash:
       in ANSI-C quoting (`$'a\\''`) that backslash escapes the quote, so the
       region really closes later. Plain `'…'` closing at the first quote is
       right for every other case, including `$$'a\\'` where the `$` is the PID
       parameter and the region is plain; that case falls back too, harmlessly.
     """
-    comments = _comment_ranges(text, tuple(regions or ()))
+    comments = {} if skip_single_quoted else _comment_ranges(text, tuple(regions or ()))
     spans = []
     i = 0
     end_of_text = len(text)
@@ -2833,26 +2837,31 @@ def _dq_regions(text, offsets, heredoc_regions):
     return _lexer_regions(text, offsets, heredoc_regions)[0]
 
 
+def _blank_ranges(text, ranges):
+    """`text` with each `(start, end)` range turned to spaces, at the same length."""
+    pieces = []
+    last = 0
+    for start, end in ranges:
+        pieces += (text[last:start], " " * (end - start))
+        last = end
+    pieces.append(text[last:])
+    return "".join(pieces)
+
+
 @functools.lru_cache(maxsize=16)
 def _comment_ranges(text, bodies=()):
     """`{start: end}` of every comment in `text`, in text order: the ones the
     bash-words scanner skips, so a `#` inside `${…}` or arithmetic starts none.
     The one place that decides where a comment starts. `bodies` (a tuple of
     consumed heredoc-body ranges, `_strip_heredoc`) are blanked first, at the
-    same length, so their quotes and `#`s are not read. Cached and shared:
-    callers must not change the result."""
+    same length, so their quotes and `#`s are not read. Cached and shared, so
+    the mapping is read-only."""
     if "#" not in text:
-        return {}
-    pieces = []
-    last = 0
-    for start, end in bodies:
-        pieces += (text[last:start], " " * (end - start))
-        last = end
-    pieces.append(text[last:])
+        return types.MappingProxyType({})
     state = _ScanState(None, len(text))
-    for _event in _scan("".join(pieces), descend_dq=True, state=state):
+    for _event in _scan(_blank_ranges(text, bodies), descend_dq=True, state=state):
         pass
-    return dict(state.comments)
+    return types.MappingProxyType(dict(state.comments))
 
 
 def strip_comments(text):
