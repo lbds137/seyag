@@ -87,4 +87,20 @@ out=$(echo caller-input | "$GR" --out "$t/stdin-out" 'rd:cat' 2>&1); rc=$?
 out=$("$GR" --help 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "gate-run" <<<"$out" && ok "--help prints usage and exits 0" || bad "--help (rc $rc: $out)"
 
+# Under tr_TR the range [a-z] leaves out i, so a step name with an i must still pass the name check.
+# shellcheck source=tests/tr-locale.sh
+. "$(dirname "${BASH_SOURCE[0]}")/tr-locale.sh"
+if syg_tr_locale "$t/trloc"; then
+  out=$(env "${SYG_TR_ENV[@]}" "$GR" --out "$t/tr-out" 'lint-i:echo hi' 2>&1); rc=$?
+  if [ "$rc" = 0 ] && grep -qxF 'lint-i exit 0' <<<"$out"; then
+    ok "tr_TR: step name lint-i passes the name check"
+  else
+    bad "tr_TR: step name lint-i (rc $rc): $out"
+  fi
+elif syg_tr_required; then
+  bad "tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
+else
+  echo "skip: tr_TR: no tr_TR locale on this host"
+fi
+
 exit $fail

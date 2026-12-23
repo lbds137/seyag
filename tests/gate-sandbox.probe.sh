@@ -37,6 +37,22 @@ out=$(SYG_GATE_SANDBOX_ENV='FOO_Y *' "$B/gate-sandbox" "$R" -- true 2>&1); rc=$?
   && ok "SYG_GATE_SANDBOX_ENV entry '*' refused with exit 125 naming the knob" \
   || bad "ENV name shape: rc=$rc out=[$out]"
 
+# Under tr_TR the range [A-Za-z] leaves out i and I: a name with an i must still pass, and the glob after it is refused.
+# shellcheck source=tests/tr-locale.sh
+. "$(dirname "${BASH_SOURCE[0]}")/tr-locale.sh"
+if syg_tr_locale "$T/trloc"; then
+  out=$(env "${SYG_TR_ENV[@]}" SYG_GATE_SANDBOX_ENV='mi_var *' "$B/gate-sandbox" "$R" -- true 2>&1); rc=$?
+  if [ "$rc" = 125 ] && [[ $out == *'not a variable name: *'* ]] && [[ $out != *mi_var* ]]; then
+    ok "tr_TR: SYG_GATE_SANDBOX_ENV name mi_var passes, the entry after it is the one refused"
+  else
+    bad "tr_TR: SYG_GATE_SANDBOX_ENV name mi_var (rc=$rc out=[$out])"
+  fi
+elif syg_tr_required; then
+  bad "tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
+else
+  echo "skip: tr_TR: no tr_TR locale on this host"
+fi
+
 # 4c. A SYG_GATE_SANDBOX_TOOLCHAIN entry resolving inside the worktree refused (the wt stays the only
 # writable tree), exit 125, message names the rule
 out=$(SYG_GATE_SANDBOX_TOOLCHAIN="$R/in-wt" "$B/gate-sandbox" "$R" -- true 2>&1); rc=$?

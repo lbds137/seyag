@@ -220,7 +220,7 @@ if syg_tr_locale "$T/trloc"; then
   else
     bad "tr_TR: name validation (rc $rc): $out"
   fi
-elif [ "${SYG_PROBE_REQUIRE_SANDBOX:-}" = 1 ]; then
+elif syg_tr_required; then
   bad "tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
 else
   echo "skip: tr_TR: no tr_TR locale on this host"

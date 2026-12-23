@@ -179,6 +179,23 @@ out=$(timeout 5 env SYG_LONG_JOB_UNIT_PREFIX=pfx PATH="$tmp/stub-rec:$PATH" "$LJ
   && ok "SYG_LONG_JOB_UNIT_PREFIX=pfx passes --unit=pfx-NAME.service to systemd-run and pfx-NAME.service to systemctl" \
   || bad "SYG_LONG_JOB_UNIT_PREFIX=pfx (rc=$rc, argv=$(tr '\n' ' ' <"$tmp/argv" 2>/dev/null), sysctl=$(tr '\n' ' ' <"$tmp/systemctl-argv" 2>/dev/null))"
 
+# Under tr_TR the ranges [a-z] and [A-Za-z] leave out i and I: a NAME and a prefix with an i must still pass.
+# shellcheck source=tests/tr-locale.sh
+. "$(dirname "${BASH_SOURCE[0]}")/tr-locale.sh"
+if syg_tr_locale "$tmp/trloc"; then
+  rm -f "$tmp/argv" "$tmp/systemctl-argv"
+  out=$(timeout 5 env "${SYG_TR_ENV[@]}" SYG_LONG_JOB_UNIT_PREFIX=pfi PATH="$tmp/stub-rec:$PATH" "$LJ" run unit-i --min-mb 0 -- true 2>&1); rc=$?
+  if [ "$rc" = 0 ] && grep -qxF -- "--unit=pfi-unit-i.service" "$tmp/argv"; then
+    ok "tr_TR: NAME unit-i and prefix pfi pass the name checks"
+  else
+    bad "tr_TR: NAME unit-i and prefix pfi (rc=$rc, out=[$out], argv=$(tr '\n' ' ' <"$tmp/argv" 2>/dev/null))"
+  fi
+elif syg_tr_required; then
+  bad "tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
+else
+  echo "skip: tr_TR: no tr_TR locale on this host"
+fi
+
 # --- long-job run --heavy: argv shape against the recording stub (no unit starts)
 cat >"$tmp/load-gate-stub" <<EOF
 #!/bin/bash

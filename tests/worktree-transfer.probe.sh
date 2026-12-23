@@ -1532,5 +1532,26 @@ else
   record_case 1 "case 59: config.toml syg_worktree_branch_re = ^feat-" "rc=$rc59 out=$out59"
 fi
 
+# Case 60: under tr_TR the range [a-z] leaves out i: SYG_WORKTREE_BRANCH_RE='^feat-[a-z]+$' must match branch feat-i.
+# shellcheck source=tests/tr-locale.sh
+. "$(dirname "${BASH_SOURCE[0]}")/tr-locale.sh"
+if syg_tr_locale "$T/trloc"; then
+  mk_fixture r60
+  R60="$T/r60"
+  (cd "$R60" && git worktree add -q -b feat-i .wt-feat-i >/dev/null 2>&1)
+  populate_wt "$R60/.wt-feat-i"
+  out60=$(cd "$R60" && env "${SYG_TR_ENV[@]}" SYG_WORKTREE_BRANCH_RE='^feat-[a-z]+$' CLAUDE_PROJECT_DIR="$R60" bash "$TOOL" .wt-feat-i 2>&1)
+  rc60=$?
+  if [ "$rc60" -eq 0 ] && grep -qF 'branch feat-i deleted' <<<"$out60"; then
+    record_case 0 "case 60: tr_TR: a [a-z] range in SYG_WORKTREE_BRANCH_RE matches branch feat-i"
+  else
+    record_case 1 "case 60: tr_TR: a [a-z] range in SYG_WORKTREE_BRANCH_RE matches branch feat-i" "rc=$rc60 out=$out60"
+  fi
+elif syg_tr_required; then
+  record_case 1 "case 60: tr_TR locale required" "no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
+else
+  echo "skip: case 60: tr_TR: no tr_TR locale on this host"
+fi
+
 [ "$fail" -eq 0 ] || exit 1
 echo "PASS: worktree-transfer ($pass cases)"

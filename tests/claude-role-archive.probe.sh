@@ -532,6 +532,22 @@ printf '#!/usr/bin/env bash\necho "x: nope $1" >&2\nexit 1\n' > "$home/show-fail
 err=$(SYG_ROUTE_SHOW_CMD="$home/show-fail" "$CR" --set route=preset-q --file "$roles/route.md" 2>&1); rc=$?
 [ $rc = 2 ] && grep -qF "route 'preset-q' refused: nope preset-q" <<< "$err" && grep -q 'route: "any-well-shaped-name"' "$roles/route.md" \
   && ok "route: a failing SYG_ROUTE_SHOW_CMD refuses with its message (leading 'x: ' dropped), file untouched" || bad "route show fail: rc=$rc $err"
+# Under tr_TR the range [a-z] leaves out i: the class check must still accept the prefix "cli" and drop it.
+# shellcheck source=tests/tr-locale.sh
+. "$REPO_TESTS/tr-locale.sh"
+if syg_tr_locale "$home/trloc"; then
+  printf '#!/usr/bin/env bash\necho "cli: nope $1" >&2\nexit 1\n' > "$home/show-cli"; chmod +x "$home/show-cli"
+  err=$(env "${SYG_TR_ENV[@]}" SYG_ROUTE_SHOW_CMD="$home/show-cli" "$CR" --set route=preset-q --file "$roles/route.md" 2>&1); rc=$?
+  if [ $rc = 2 ] && grep -qF "route 'preset-q' refused: nope preset-q" <<< "$err"; then
+    ok "tr_TR: route: a leading 'cli: ' is still dropped from the refusal"
+  else
+    bad "tr_TR: route cli prefix: rc=$rc $err"
+  fi
+elif syg_tr_required; then
+  bad "tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
+else
+  echo "skip: tr_TR: no tr_TR locale on this host"
+fi
 printf '#!/usr/bin/env bash\nexit 0\n' > "$home/show-ok"; chmod +x "$home/show-ok"
 SYG_ROUTE_SHOW_CMD="$home/show-ok" "$CR" --set route=preset-q --file "$roles/route.md" >/dev/null && grep -q 'route: "preset-q"' "$roles/route.md" \
   && ok "route: a succeeding SYG_ROUTE_SHOW_CMD accepts" || bad "route show ok: $(cat "$roles/route.md")"
