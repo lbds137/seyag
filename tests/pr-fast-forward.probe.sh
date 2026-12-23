@@ -27,6 +27,9 @@
 set -uo pipefail
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset SYG_ALLOW_DIRECT_PUSH GH_REPO GH_HOST
+# git config carried in the environment (a url rewrite) or another ssh command would
+# send the fixtures' GitHub-style URLs past the stub ssh
+unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_ALLOW_PROTOCOL GIT_SSH GIT_SSH_VARIANT GIT_PROXY_COMMAND
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILL="$REPO/plugins/seyag/skills/pr-monitoring/SKILL.md"
@@ -83,7 +86,7 @@ cmd="${*: -1}"
 cd "$FF_REMOTES" && eval "git ${cmd#git-}"
 STUB
 chmod +x "$TMP/bin/ssh"
-export PATH="$TMP/bin:$PATH"
+export PATH="$TMP/bin:$PATH" GIT_SSH_COMMAND="$TMP/bin/ssh"
 
 # gh: the block asks for the branch rules of its base and nothing else. The host
 # is the --hostname value, else GH_HOST, else github.com; the slug is the last
