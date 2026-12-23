@@ -1,7 +1,8 @@
 #!/bin/bash
 # Fixture check for plugins/seyag/bin/statusline — the plugin's copy (override with
 # STATUSLINE_BIN, e.g. to test the deployed ~/.claude/statusline.sh; a copy needs zai-usage
-# beside it, or case 45a fails by design). Covers the provider split: routing decides
+# beside it, or case 45a fails by design; it also needs ../lib/statusline_lanes.sh, else the
+# lanes show their label alone). Covers the provider split: routing decides
 # the data backend (z.ai quota API vs harness stdin rate_limits), while rendering goes through
 # the shared render_windows template — colors, hybrid format, reset arrows and the fable cap.
 # Hermetic: HOME, caches, the token, the keys store (a missing binary and key file), both

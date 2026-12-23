@@ -197,20 +197,20 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | --- | --- | --- | --- | --- |
 | `CLAUDE_PLUGIN_REGISTRY` | `$HOME/.claude/plugins/installed_plugins.json` | Path to installed_plugins.json read by statusline to compare the installed seyag version against the checkout manifest. | `bin/statusline`, `lib/config_env.py` | env only |
 | `CLAUDE_VERSIONS_DIR` | `$HOME/.local/share/claude/versions` | Directory of staged native Claude Code version downloads checked by statusline for the CC update nudge. | `bin/statusline`, `lib/config_env.py` | env only |
-| `SYG_EXTRA_USAGE_TOML` | unset | Path to a TOML file with bought_usd and optional used_usd_at_anchor read on each statusline render. | `bin/statusline` | user only |
-| `SYG_STATUSLINE_CREDIT_STALE_MIN` | `30` | Minutes of data age at which a prepaid-credit figure on the statusline API-key lane gains a gray `as of HH:MM` (weekday, MM-DD past six days); 0 turns it off, a non-numeric or over-9-digit value counts as 30. | `bin/statusline` | user + project |
+| `SYG_EXTRA_USAGE_TOML` | unset | Path to a TOML file with bought_usd and optional used_usd_at_anchor read on each statusline render. | `bin/statusline`, `lib/statusline_lanes.sh` | user only |
+| `SYG_STATUSLINE_CREDIT_STALE_MIN` | `30` | Minutes of data age at which a prepaid-credit figure on the statusline API-key lane gains a gray `as of HH:MM` (weekday, MM-DD past six days); 0 turns it off, a non-numeric or over-9-digit value counts as 30. | `lib/statusline_lanes.sh` | user + project |
 | `SYG_STATUSLINE_CRITICAL_MARK` | `1` | Set to 0 to drop the bold figure and `!` mark the statusline puts on a plan or z.ai window, or the fable cap, at 80% or more. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_DEBUG` | unset | Set to 1 to append terminal column, fit budget, and wrap diagnostics to the statusline. | `bin/statusline` | user + project |
-| `SYG_STATUSLINE_EXTRA_USAGE` | unset | Set to 0 to hide the plan extra-usage segment on the statusline. | `bin/statusline` | user + project |
+| `SYG_STATUSLINE_EXTRA_USAGE` | unset | Set to 0 to hide the plan extra-usage segment on the statusline. | `lib/statusline_lanes.sh` | user + project |
 | `SYG_STATUSLINE_FIT_MARGIN` | `5` | Columns subtracted from COLUMNS (non-negative integer) when fitting wrapped statusline rows. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_LABEL_COLOR` | unset | Six hex digits (no #) opting in a truecolor for the statusline labels that otherwise use the default colour (5h:, wk:, the effort mark, the session cost); any other value leaves them as they were. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_REUSE_MAX_AGE` | `60` | Seconds an unchanged statusline redraw may reuse the last full line (0 = off; not 1-4 digits = 60); git marks and clock-only marks (credit `as of`, whether the cached week figure is fresh enough) may lag by that much. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_SWEEP` | `1` | Set to 0 to disable the daily writer-litter sweep of the claude-statusline cache. | `bin/statusline` | user + project |
 | `SYG_STATUSLINE_VERSION_MIN_COLUMNS` | unset | Positive integer (up to 9 digits) opting in to omitting the calm CC and SYG version blocks when COLUMNS is a number under it; update-nudge blocks stay. | `bin/statusline` | user + project |
-| `SYG_STATUSLINE_WEEK_CACHE_MAX_AGE` | `1800` | Seconds a usage cache may be old and still supply the statusline week figure; a non-numeric or over-9-digit value counts as 1800. | `bin/statusline` | user + project |
-| `SYG_STATUSLINE_WEEK_SOURCE` | `auto` | Set to stdin to keep the statusline week figure from the harness input; auto (or unset) lets a fresh usage cache with a weekly_all entry supply it, with its reset. | `bin/statusline` | user + project |
+| `SYG_STATUSLINE_WEEK_CACHE_MAX_AGE` | `1800` | Seconds a usage cache may be old and still supply the statusline week figure; a non-numeric or over-9-digit value counts as 1800. | `lib/statusline_lanes.sh` | user + project |
+| `SYG_STATUSLINE_WEEK_SOURCE` | `auto` | Set to stdin to keep the statusline week figure from the harness input; auto (or unset) lets a fresh usage cache with a weekly_all entry supply it, with its reset. | `lib/statusline_lanes.sh` | user + project |
 | `SYG_STATUSLINE_WRAP_COLUMNS` | unset | Positive integer column threshold opting in multi-row segment wrapping on the statusline. | `bin/statusline` | user + project |
-| `SYG_STATUSLINE_ZAI_USAGE` | `<script_dir>/zai-usage` | Override path to the zai-usage binary invoked by statusline on the z.ai lane. | `bin/statusline`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
+| `SYG_STATUSLINE_ZAI_USAGE` | `<script_dir>/zai-usage` | Override path to the zai-usage binary invoked by statusline on the z.ai lane. | `bin/statusline`, `hooks/lib/config-env.sh`, `lib/config_env.py`, `lib/statusline_lanes.sh` | user only |
 
 ## usage
 
@@ -231,8 +231,8 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `CLAUDE_USAGE_ZAI_WEEK_RESERVE` | `<CLAUDE_USAGE_WEEK_RESERVE>` | Static weekly quota reserve percentage (integer 1-99) for claude-usage --ok and --posture on the z.ai lane. | `bin/claude-usage` | user + project |
 | `CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD` | unset | Shell command (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) printing a dynamic weekly reserve integer 1-99 for the z.ai lane in claude-usage. | `bin/claude-usage` | user only |
 | `SEYAG_KEYS_BIN` | `<script_dir>/keys` | Override path to the keys binary invoked by zai-usage to read ZAI_AUTH_TOKEN from the encrypted credential store. | `bin/zai-usage`, `lib/config_env.py` | env only |
-| `SYG_EXTRA_USAGE_BUDGET_CMD` | unset | Shell command printing the extra-usage USD budget as a non-negative decimal for claude-usage. | `bin/claude-usage`, `bin/statusline` | user only |
-| `SYG_EXTRA_USAGE_BUDGET_USD` | unset | Static extra-usage budget in USD (non-negative decimal) for claude-usage and statusline. | `bin/claude-usage`, `bin/statusline` | user only |
+| `SYG_EXTRA_USAGE_BUDGET_CMD` | unset | Shell command printing the extra-usage USD budget as a non-negative decimal for claude-usage. | `bin/claude-usage`, `lib/statusline_lanes.sh` | user only |
+| `SYG_EXTRA_USAGE_BUDGET_USD` | unset | Static extra-usage budget in USD (non-negative decimal) for claude-usage and statusline. | `bin/claude-usage`, `lib/statusline_lanes.sh` | user only |
 | `SYG_WEEK_BURN_MARGIN_MIN` | `30` | Margin in minutes (integer >= 0) added to the computed burn window in week-burn-window. | `bin/week-burn-window` | user + project |
 | `SYG_WEEK_BURN_RATE` | unset | Override burn rate in %/h (number > 0) for week-burn-window, replacing the 6-hour log slope. | `bin/week-burn-window` | user + project |
 | `ZAI_AUTH_TOKEN` | unset | z.ai API bearer token for zai-usage. Lookup order: lane key file, then keys get (which prefers this env var over the store), then session env or settings.json when routed to z.ai. | `bin/zai-usage`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
@@ -241,13 +241,13 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 
 | Name | Default | What it does | Found in | Config |
 | --- | --- | --- | --- | --- |
-| `ANTHROPIC_ADMIN_API_KEY` | unset | Organization Admin API key enabling provider balance queries in api-credit and statusline (cost_report for closed days, the hourly usage report for today; takes precedence over SYG_CREDIT_ADMIN_KEY_CMD). | `bin/api-credit`, `bin/statusline`, `lib/config_env.py`, `lib/credit_provider.py` | env only |
-| `SYG_CREDIT_ADMIN_KEY_CMD` | unset | Command run on a cache miss (when ANTHROPIC_ADMIN_API_KEY is unset, empty or contains a newline) to print the organization Admin API key on stdout. | `bin/api-credit`, `bin/statusline`, `lib/credit_provider.py` | user only |
-| `SYG_CREDIT_ANCHOR` | `<SYG_CREDIT_LEDGER>.anchor.json` | Path to the JSON file storing api-credit calibrate balance anchors. | `bin/api-credit`, `bin/statusline`, `lib/credit_balance.py` | user only |
-| `SYG_CREDIT_GRANTS` | unset | Path to the JSON file listing prepaid credit grants, expiries, timezones, and kinds for api-credit and statusline. | `bin/api-credit`, `bin/statusline`, `lib/credit_balance.py` | user only |
-| `SYG_CREDIT_LEDGER` | unset | Path to the JSONL spend ledger file opting in api-credit-ledger, api-credit, and statusline credit display. | `bin/api-credit`, `bin/statusline`, `hooks/api-credit-ledger.sh` | user only |
+| `ANTHROPIC_ADMIN_API_KEY` | unset | Organization Admin API key enabling provider balance queries in api-credit and statusline (cost_report for closed days, the hourly usage report for today; takes precedence over SYG_CREDIT_ADMIN_KEY_CMD). | `bin/api-credit`, `bin/statusline`, `lib/config_env.py`, `lib/credit_provider.py`, `lib/statusline_lanes.sh` | env only |
+| `SYG_CREDIT_ADMIN_KEY_CMD` | unset | Command run on a cache miss (when ANTHROPIC_ADMIN_API_KEY is unset, empty or contains a newline) to print the organization Admin API key on stdout. | `bin/api-credit`, `lib/credit_provider.py`, `lib/statusline_lanes.sh` | user only |
+| `SYG_CREDIT_ANCHOR` | `<SYG_CREDIT_LEDGER>.anchor.json` | Path to the JSON file storing api-credit calibrate balance anchors. | `bin/api-credit`, `bin/statusline`, `lib/credit_balance.py`, `lib/statusline_lanes.sh` | user only |
+| `SYG_CREDIT_GRANTS` | unset | Path to the JSON file listing prepaid credit grants, expiries, timezones, and kinds for api-credit and statusline. | `bin/api-credit`, `bin/statusline`, `lib/credit_balance.py`, `lib/statusline_lanes.sh` | user only |
+| `SYG_CREDIT_LEDGER` | unset | Path to the JSONL spend ledger file opting in api-credit-ledger, api-credit, and statusline credit display. | `bin/api-credit`, `bin/statusline`, `hooks/api-credit-ledger.sh`, `lib/statusline_lanes.sh` | user only |
 | `SYG_CREDIT_ROUTE` | `anthropic-api` | Route label written into each ledger entry by api-credit hook. | `bin/api-credit`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
-| `SYG_CREDIT_SETTLE_DAYS` | `2` | Number of recent closed UTC days (non-negative integer; 0 disables) taking max(provider, ledger) spend in api-credit. | `bin/api-credit`, `bin/statusline`, `lib/credit_balance.py`, `lib/credit_provider.py` | user + project |
+| `SYG_CREDIT_SETTLE_DAYS` | `2` | Number of recent closed UTC days (non-negative integer; 0 disables) taking max(provider, ledger) spend in api-credit. | `bin/api-credit`, `lib/credit_balance.py`, `lib/credit_provider.py`, `lib/statusline_lanes.sh` | user + project |
 | `SYG_CREDIT_WHEN` | unset | Env match rule (NAME=value) deciding when a session is on the metered API-key route instead of ANTHROPIC_API_KEY. | `bin/api-credit`, `bin/claude-usage`, `bin/statusline`, `hooks/api-credit-ledger.sh`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
 
 ## pr
@@ -406,7 +406,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `LINES_CHECK_CONTEXT_AUDIT` | `bin/lines-check` | Test seam overriding the context-audit binary path in lines-check. |
 | `LINES_CHECK_IMPL_VERSION` | `bin/lines-check` | Test seam overriding the implementation version compared against the baseline in lines-check. |
 | `OPENROUTER_API_KEY` | `bin/keys` | Example key name mentioned in keys validation error text; not read directly from the environment by keys. |
-| `OPENROUTER_CREDITS_URL` | `bin/statusline` | Test seam overriding the OpenRouter credits endpoint URL in statusline. |
+| `OPENROUTER_CREDITS_URL` | `bin/statusline`, `lib/statusline_lanes.sh` | Test seam overriding the OpenRouter credits endpoint URL in statusline. |
 | `PRICE_TABLE_MODELS_URL` | `bin/price-table` | Test seam overriding the OpenRouter models endpoint URL for price-table --sync. |
 | `PRICE_TABLE_POOL_MIN_BYTES` | `bin/price-table` | Test seam: the transcript bytes at which price-table --audit scans on a process pool instead of inline; a non-integer value falls back to the default. |
 | `PR_CI_WAIT_FAKE_TICK_S` | `bin/pr-ci-wait` | Test seam advancing the quiet-window clock by a fixed number of seconds per poll instead of wall time in pr-ci-wait (0 uses wall time). |
@@ -426,10 +426,10 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_CI_WAIT_PRIME_CMD` | `bin/pr-ci-wait` | Test seam: path to an executable pr-ci-wait runs instead of hooks/run.sh pr-merge-review-check when priming the merge gate (same stdin). |
 | `SYG_CLOCK_STAMP_NOW` | `hooks/clock-stamp-bash-guard.sh`, `hooks/clock-stamp-guard.sh`, `hooks/lib/clock_stamp.py`, `hooks/lib/clock_stamp_bash.py` | Test clock (integer epoch seconds) overriding current time in clock-stamp-guard. |
 | `SYG_COMPONENTS_TSV` | `hooks/lib/components.sh` | Internal variable holding the resolved path to hooks/components.tsv in lib/components.sh. |
-| `SYG_CREDIT_ADMIN_URL` | `bin/api-credit`, `bin/statusline`, `lib/credit_provider.py` | Test seam overriding the Anthropic Admin API origin URL in api-credit and statusline. |
+| `SYG_CREDIT_ADMIN_URL` | `bin/api-credit`, `lib/credit_provider.py`, `lib/statusline_lanes.sh` | Test seam overriding the Anthropic Admin API origin URL in api-credit and statusline. |
 | `SYG_CREDIT_FORCE` | `bin/api-credit`, `hooks/api-credit-ledger.sh` | Test seam (set to 1) forcing api-credit to record regardless of the route rule. |
 | `SYG_CREDIT_KEY_CMD_TIMEOUT` | `bin/api-credit`, `lib/credit_provider.py` | Test seam overriding the timeout in seconds (positive number) for SYG_CREDIT_ADMIN_KEY_CMD in api-credit. |
-| `SYG_CREDIT_NOW` | `bin/api-credit`, `bin/statusline` | Test clock (ISO-8601 UTC timestamp) overriding current time in api-credit and statusline. |
+| `SYG_CREDIT_NOW` | `bin/api-credit`, `lib/statusline_lanes.sh` | Test clock (ISO-8601 UTC timestamp) overriding current time in api-credit and statusline. |
 | `SYG_CREDIT_PRICE_TABLE_CMD` | `bin/api-credit`, `lib/credit_common.py` | Test seam overriding the price-table command run by api-credit. |
 | `SYG_DIRECT_PUSH_GH` | `hooks/lib/prepush_direct.py` | Test seam: the gh binary the direct-push check runs for the rules lookup. |
 | `SYG_DIRECT_PUSH_URL_OVERRIDE` | `git-hooks/pre-push`, `hooks/lib/prepush_direct.py` | Test seam: replaces the remote URL the direct-push check reads (git hands the hook the insteadOf-rewritten URL). |
