@@ -2,6 +2,25 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.10.0 - 2026-12-23
+
+### Features
+- **pre-push secret scan:** opt-in `SYG_PRE_PUSH_SECRET_SCAN` (user setting; 1 = gitleaks' default rules, an absolute or `~/` path = your own gitleaks config). The global pre-push hook runs gitleaks over the pushed commits and tags, in public and private repos. A hit refuses the push, and so does a scan that cannot run. Needs gitleaks installed (TASK-538, #900; TASK-560, #904)
+- **compact-streak:** on a compact start, a session whose last three compactions were each followed by fewer than 10 calls gets one line, once per session, telling it to name /clear at its next boundary. A new component, on by default and off in headless runs (TASK-550, #901)
+- **claude-usage:** when a gate helper (plan reserve, z.ai reserve, week stop) fails or times out, its last good value is reused if it is at most 6 hours old, from the same command and lane, and saved in the same plan week. The note names its age (TASK-555, #902)
+
+### Bug Fixes
+- **pre-push:** every check ignores a grafts file, as it ignores replace refs. With one, code commits already on a side branch could reach a pull-request-only branch behind a backlog-only tip (TASK-560, #904)
+- **safe-worktree-clean:** holds a tree while a process runs a program from it or has a path inside it in its arguments, even when that process was started from another folder. The new reason code is `live-process`; it names the pid and cannot be approved (TASK-558, #903)
+- **guards:** a `#` inside `${…}` or arithmetic is read as text. The merge gate, recursive-rm, broad-walk, env-print, cache-rm-redirect, clock-stamp-bash, temporal-marker and lossy-pipe guards missed a command in a substitution behind `${x:-a #b}` (TASK-553, #897)
+- **merge gate:** its ack file is opened with O_NOFOLLOW, and the gate still works if its claim-paragraph library fails to load (TASK-553, #897)
+- **live-checkout, repo-declaration and cwd-drift guards:** they judge a command that holds an odd quote (an apostrophe in a comment, or a later line that opens a quote) instead of letting it pass unread (TASK-552, #899)
+- **statusline:** values of variables named `*PRIVATE*`, `*COOKIE*` or `*_PWD` never reach the saved line (TASK-547, #898)
+- **usage-sweep:** `claude-opus-5-50` is no longer read as `claude-opus-5-5`, and a still-open compaction that can never repay counts as judged (TASK-550, #901)
+
+### Chores
+- **statusline:** the vendor lanes live in `lib/statusline_lanes.sh` (TASK-547, #898)
+
 ## 0.9.0 - 2026-12-23
 
 ### Breaking Changes
