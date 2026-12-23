@@ -1,0 +1,33 @@
+=== baseline
+=== baseline week-burn-window ok=68 fail=0
+=== baseline session-log ok=353 fail=0
+=== flag_name
+mutation-canary: journal /tmp/tmp.f6T3D5A4J3/flag_name/.git/mutation-canary
+CAUGHT: bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane: a refused value is named by its flag
+restore: byte-identical /tmp/tmp.f6T3D5A4J3/flag_name/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== flag_name rc=0
+=== neg_inf
+mutation-canary: journal /tmp/tmp.f6T3D5A4J3/neg_inf/.git/mutation-canary
+CAUGHT: bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane: an infinite week holds like nan
+restore: byte-identical /tmp/tmp.f6T3D5A4J3/neg_inf/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== neg_inf rc=0
+=== old_wording_ask
+mutation-canary: journal /tmp/tmp.f6T3D5A4J3/old_wording_ask/.git/mutation-canary
+CAUGHT: bash tests/session-log.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: asks rejected auq: Projects-proj1	bbbbbbbb	2026-09-26 00:00	auq	prod-deploy		1	text	Deploy service now?
+FAIL: blocked-by-hook other: asks rc=0 out=[Projects-proj10	bbbbbbbb	2026-09-27 04:00	deny	other		0	text	blocked by pre-tool-use hook: refusing the push] stats rc=0 {
+restore: byte-identical /tmp/tmp.f6T3D5A4J3/old_wording_ask/plugins/seyag/bin/session-log
+mutation-canary: caught
+=== old_wording_ask rc=0
+=== old_wording_stats
+mutation-canary: journal /tmp/tmp.f6T3D5A4J3/old_wording_stats/.git/mutation-canary
+CAUGHT: bash tests/session-log.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: blocked-by-hook other: asks rc=1 out=[] stats rc=1 Traceback (most recent call last):
+restore: byte-identical /tmp/tmp.f6T3D5A4J3/old_wording_stats/plugins/seyag/lib/session_stats.py
+mutation-canary: caught
+=== old_wording_stats rc=0
+=== done
