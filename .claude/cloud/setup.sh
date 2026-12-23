@@ -13,6 +13,8 @@
 #   <tool>: <path|MISSING>; installed <pkg>; install FAILED: <pkg> (status N) and apt's last lines;
 #   apt-get update failed (status N), retrying in <S> s; apt-get update failed again (status N);
 #   no apt-get; still missing: <pkgs>; <tool>: STILL MISSING after installs;
+#   installed gitleaks; install FAILED: gitleaks (status N) and the last lines of
+#   tests/install-gitleaks.sh (into /usr/local/bin as root, else ~/.local/bin);
 #   sandbox prep: <what changed>; sandbox prep FAILED: <what>; test user note: <info>; test user FAILED: <why>;
 #   sandbox as <user>: bwrap=ok|no|timeout|? pasta=ok|no|timeout|?; tun: MISSING (or the ls -l line);
 #   suite as <user>: runuser -u <user> -- bash -c <command>
@@ -24,7 +26,7 @@ envf=${CLOUD_ENV_FILE:-/tmp/cloud-env.sh}
 echo "== host"
 uname -n; nproc; . /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-unknown}"
 echo "bash: $BASH_VERSION"
-for t in jq python3 git grep bwrap pasta ip column timeout flock script; do
+for t in jq python3 git grep bwrap pasta ip column timeout flock script gitleaks; do
   printf '%s: %s\n' "$t" "$(command -v "$t" || echo MISSING)"
 done
 
@@ -56,7 +58,17 @@ if [ ${#need[@]} -gt 0 ]; then
     echo "no apt-get; still missing: ${need[*]}"
   fi
 fi
-for cp in $pairs; do
+# gitleaks has no apt package: the repo's own script installs the pinned release.
+gpath=
+if ! command -v gitleaks >/dev/null; then
+  if [ "$(id -u)" = 0 ]; then gdest=/usr/local/bin; else gdest="$HOME/.local/bin"; fi
+  if gout=$(timeout -k 10 420 bash tests/install-gitleaks.sh "$gdest" 2>&1); then
+    echo "installed gitleaks"
+    # Not on PATH yet (~/.local/bin on many hosts): put it there, here and in the env file.
+    command -v gitleaks >/dev/null || { gpath=$gdest; PATH="$gdest:$PATH"; }
+  else rc=$?; echo "install FAILED: gitleaks (status $rc)"; tail -n 3 <<<"$gout" | cut -c1-200 | sed 's/^/  gitleaks: /'; fi
+fi
+for cp in $pairs gitleaks; do
   command -v "${cp%%:*}" >/dev/null || echo "${cp%%:*}: STILL MISSING after installs"
 done
 
@@ -87,6 +99,7 @@ write_env_exports() {
     'export SYG_PROBE_REQUIRE_SANDBOX=1' \
     'export PYTHONDONTWRITEBYTECODE=1' \
     'export LC_ALL=C.UTF-8'
+  [ -z "$gpath" ] || printf 'export PATH=%q:"$PATH"\n' "$gpath"
 }
 
 tmp=$(mktemp "$envf.XXXXXX") || { echo "cloud setup: can't create a temp file beside $envf" >&2; exit 1; }

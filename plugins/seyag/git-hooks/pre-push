@@ -1,12 +1,20 @@
 #!/bin/bash
-# git pre-push hook — two layers on what git itself sends:
+# git pre-push hook — layers on what git itself sends (the direct-push check
+# is described where it runs, below):
 #   1. Public-repo outbound scan (an added layer under the PreToolUse text
 #      guards): in a repo marked public, refuses a push that would send a
 #      private term (the list hooks/private-term-guard.sh reads) or a Claude
 #      session link, whatever command built the commit. The text guards
 #      (hooks/private-term-guard.sh, hooks/session-url-gate.sh) keep every
 #      check they had; this hook adds the check on what git itself sends.
-#   2. Backlog store lint: in any repo (public or private), when a pushed
+#   2. Secret scan (opt-in, any repo): with SYG_PRE_PUSH_SECRET_SCAN set (1 =
+#      gitleaks' default rules, a path = your own gitleaks config; from the
+#      environment or the user's config.toml, never the project file), runs
+#      gitleaks over the pushed commits' added lines and the commit and tag
+#      objects via `lib/prepush_secrets.py`, and refuses the push on a hit. An
+#      in-repo `.gitleaks.toml`, `.gitleaksignore` or `gitleaks:allow` does
+#      not count.
+#   3. Backlog store lint: in any repo (public or private), when a pushed
 #      range touches `backlog/**` and the pushed commit holds
 #      `backlog/config.yml`, runs `bin/backlog-lint` against that pushed
 #      commit's `backlog/` tree via `lib/prepush_backlog.py` (ignoring
@@ -60,9 +68,20 @@
 # (exit 1, the error on stderr). For the backlog-lint check (public or private),
 # git/extraction/linter errors refuse the push (exit 1); in a private repo with
 # no python3 on PATH (or SYG_PRE_PUSH_BACKLOG_LINT=0), the check is skipped and
-# the repo's own pre-push runs directly.
+# the repo's own pre-push runs directly. With the secret scan on, a scan that
+# did not run (no gitleaks, no python3, a broken gitleaks config, any git or
+# gitleaks error, a user config that names the scan but did not load) refuses
+# the push in public and private repos, with a message that says the scan did
+# not run.
 #
 # KNOWN GAPS (accepted):
+#   - Secret scan: gitleaks' own rules decide what is a secret (the default ones
+#     skip whole paths such as *.bin, *.pdf and images); archives are not
+#     unpacked, and file names and Git LFS content are not scanned. git older
+#     than 2.35 has no remerge diff, so the scan refuses there. A merge of more
+#     than two parents that adds changes of its own, or has more than 32
+#     parents, is refused, because gitleaks cannot scan it. A repo-local
+#     core.hooksPath skips this layer like every other one here.
 #   - The range trusts the remote-tracking refs: a stale or forged
 #     `refs/remotes/<remote>/…` (one the remote does not really have) hides
 #     the commits it reaches; a remote whose pushurl differs from its url is
@@ -170,12 +189,54 @@ refuse() {
   exit 1
 }
 
-# Fast path: private repo with backlog-lint disabled in env (or no python3 on
-# PATH) AND the direct-push check off (SYG_DIRECT_PUSH=0) chains straight to the
-# repo's own pre-push without buffering stdin or loading config. The
-# direct-push check (TASK-292) is on by default, so this path is rare.
+secret_refuse() {
+  printf 'seyag pre-push: secret scan did not run: %s; refusing the push (SYG_PRE_PUSH_SECRET_SCAN is set).\n' "$1" >&2
+  exit 1
+}
+
+# Prints the secret-scan knob: the environment's value when set there (even
+# empty), else the user config's. Call ONLY inside $(…): it loads the config,
+# and refuses by exit. The config is loaded only when the user file says
+# "secret" somewhere, so a push elsewhere never loads it. A file that names the
+# scan (in one key, or spread over a section header) while the loader set
+# nothing refuses: a typo must not switch the scan off without a word.
+secret_knob() {
+  local ufile="" rc
+  if [ -z "${SYG_PRE_PUSH_SECRET_SCAN+x}" ]; then
+    [ "${SYG_CONFIG:-}" != 0 ] || return 0
+    # The loader's own rule for the user file (hooks/lib/config-env.sh, ufile).
+    if [ -n "${XDG_CONFIG_HOME:-}" ]; then ufile=$XDG_CONFIG_HOME/seyag/config.toml
+    elif [ -n "${HOME:-}" ]; then ufile=$HOME/.config/seyag/config.toml; fi
+    [ -f "$ufile" ] || return 0
+    LC_ALL=C grep -aiq 'secret' -- "$ufile" 2>/dev/null
+    rc=$?
+    [ "$rc" -ne 1 ] || return 0
+    [ "$rc" -eq 0 ] || secret_refuse "the user config $ufile cannot be read"
+    _syg_load_config
+    if [ -z "${SYG_PRE_PUSH_SECRET_SCAN+x}" ]; then
+      LC_ALL=C grep -aiqE \
+        -e '^[[:space:]]*([^#[:space:]].*)?secret[-_. ]*scan' \
+        -e '^[[:space:]]*\[.*pre[-_. ]*push[-_. ]*secret' -- "$ufile"
+      rc=$?
+      [ "$rc" -ne 1 ] || return 0
+      secret_refuse "the user config names the secret scan but it did not load"
+    fi
+  fi
+  printf '%s' "$SYG_PRE_PUSH_SECRET_SCAN"
+}
+
+_syg_secret=$(secret_knob) || exit 1
+[ "$_syg_secret" != 0 ] || _syg_secret=""
+if [ -n "$_syg_secret" ] && ! command -v python3 >/dev/null 2>&1; then
+  secret_refuse "python3 not found"
+fi
+
+# Fast path: private repo with the secret scan off AND backlog-lint disabled in
+# env (or no python3 on PATH) AND the direct-push check off (SYG_DIRECT_PUSH=0)
+# chains straight to the repo's own pre-push without buffering stdin or loading
+# config. The direct-push check (TASK-292) is on by default, so this path is rare.
 if [ "$PUBLIC" != "true" ]; then
-  if { [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; } \
+  if [ -z "$_syg_secret" ] && { [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; } \
     && [ "${SYG_DIRECT_PUSH:-1}" = "0" ]; then
     own=$(own_hook) || exit 0
     exec "$own" "$@"
@@ -252,6 +313,11 @@ PYEOF
   )
   rc=$?
   [ "$rc" -eq 0 ] || exit 1
+fi
+
+# Secret scan (public or private): off unless SYG_PRE_PUSH_SECRET_SCAN is set.
+if [ -n "$_syg_secret" ]; then
+  python3 -I -B "$LIB/prepush_secrets.py" "$BUF" "${1:-}" "$_syg_secret" || exit 1
 fi
 
 # Backlog-lint check (public or private): probe for pushed ranges touching
