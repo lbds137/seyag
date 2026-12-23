@@ -1,9 +1,10 @@
 ---
 id: TASK-567
 title: 'shellcheck-gate declares half its real peak memory'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T19:32:03Z'
+updated_date: '2026-12-23T20:32:44Z'
 labels:
   - tooling
   - lane-b
@@ -29,8 +30,20 @@ Fix shape: raise the default to a fresh measurement, and have the gate measure e
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The default covers the measured peak of today's script set, and the knob row carries the new measurement
-- [ ] #2 A run whose chunk passes the declared peak prints one line naming both numbers and the knob; the exit code does not change
-- [ ] #3 A run under the declared peak prints nothing
-- [ ] #4 TERM, INT and HUP still reach shellcheck and leave no process behind
+- [x] #1 The default covers the measured peak of today's script set, and the knob row carries the new measurement
+- [x] #2 A run whose chunk passes the declared peak prints one line naming both numbers and the knob; the exit code does not change
+- [x] #3 A run under the declared peak prints nothing
+- [x] #4 TERM, INT and HUP still reach shellcheck and leave no process behind
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in #919 (4f85bd20). `SYG_SHELLCHECK_PEAK_MB` defaults to 2048 (was 981), so with the default memory gate shellcheck-gate wants 4096 MB available before it starts, up from 3029. A small python parent runs the pipeline, reads its peak, and prints one stderr line when it passes the declared number.
+
+- #1: 1,919 MB measured on 324 scripts; the knob row carries it. The margin is about 6.7%, so expect the note after a few dozen more scripts.
+- #2, #3: probe rows for a run over the peak (exit 0 and exit 1 kept) and one under it.
+- #4: TERM has a probe row. INT and HUP were checked by hand on the merged gate, not by a row: both reached shellcheck and left no process.
+
+Without `python3` on PATH the check is skipped silently. The review lows are carried for the next same-area PR.
+<!-- SECTION:FINAL_SUMMARY:END -->
