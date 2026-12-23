@@ -1311,9 +1311,9 @@ class ExecutingSpansVoidTheRead(unittest.TestCase):
 
     def test_unquoted_heredoc_body_substitution_voids_the_read(self):
         # Compensating entry, FN-executing axis: bash expands `$(...)` and
-        # backticks in the body of an UNQUOTED-delimiter heredoc, but the
-        # scanner strips every heredoc body as data (a documented under-arm on
-        # strip_heredoc_bodies), so the walk would see no substitution at all.
+        # backticks in the body of an UNQUOTED-delimiter heredoc. The stripped
+        # text the view checks read has no such substitution, so
+        # `_unquoted_heredoc` voids the read.
         for opener in ("<<EOF", "<<-EOF"):
             self._assert_voided(f"cd /other && git commit -F - {opener}\n$(git commit -m z)\nEOF")
             self._assert_voided(f"git -C /other commit -F - {opener}\n`git commit -m z`\nEOF")

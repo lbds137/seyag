@@ -307,8 +307,8 @@ run 2 "skip bypass: a span that ends early cannot desync the quote state" "$SKIP
 # The heredoc is left UNTERMINATED here (its last line is not the bare marker),
 # which is the shape the whole-command heredoc strip keeps rather than drops, so
 # the body text reaches the span scan. A TERMINATED unquoted-marker body is
-# stripped before the scan on every version of the helper (a documented
-# under-arm in strip_heredoc_bodies), so it could not exercise the skip at all.
+# stripped before the scan on every version of the helper (its `$( )` spans
+# come back through `heredoc_body_spans`), so it could not exercise the skip at all.
 read -r -d '' SKIP_BYPASS_HEREDOC <<'FIX'
 cat <<EOF | tail
 it's $(git push) 'x'
@@ -676,14 +676,15 @@ run 0 "fenced git push | tail inside a heredoc body is data" $'cat > notes.md <<
 # can be made quiet, not that it still fires — a fix that simply disarmed the
 # gh rule would pass the prose case identically.
 run 2 "the SAME text as a real command still blocks" 'gh pr checks 42 | tail -30'
-# An UNQUOTED delimiter is stripped too. Bash DOES substitute inside such a
-# body, so treating it as inert is an accepted under-arm rather than an exact
-# model — documented on strip_heredoc_bodies and pinned here as behaviour, so
-# a future narrowing of the stripper to quoted delimiters alone shows up as a
-# probe change rather than a silent one.
+# An UNQUOTED delimiter's body is stripped too, but bash substitutes inside
+# it: its `$( )` spans come back through `heredoc_body_spans` (the rows after
+# this one). Plain prose in it stays inert; pinned so a future narrowing of
+# the stripper to quoted delimiters alone shows up as a probe change.
 run 0 "prose inside an UNQUOTED-delimiter heredoc"   'cat <<TAG
 the documented example is: gh pr checks 42 | tail -30
 TAG'
+run 2 "a piped push substituted in an UNQUOTED-delimiter body" $'cat <<E\n\'$(git push | tail -3)\'\nE'
+run 0 "a piped push under a quoted delimiter: not substituted" $'cat <<\'E\'\n\'$(git push | tail -3)\'\nE'
 
 # --- sed truncation in its real spellings --------------------------------
 # `\b` cannot fire mid-token, so a standalone-first-flag regex matched none of

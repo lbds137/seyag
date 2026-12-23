@@ -413,8 +413,8 @@ def check(payload_text):
     global prose_skip_safe, strip_redirections, unwrap_runners
     global State, apply_dir_builtin, walk
     try:
-        from shell_quotes import (prose_skip_safe, strip_redirections,
-                                  unwrap_runners)
+        from prose_skip import prose_skip_safe
+        from shell_quotes import strip_redirections, unwrap_runners
         from shell_state import State, apply_dir_builtin, walk
     except Exception:
         return allow

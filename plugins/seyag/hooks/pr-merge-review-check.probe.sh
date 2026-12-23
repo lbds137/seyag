@@ -1587,6 +1587,14 @@ new_case; invoke $'echo $$\'a\\\'; echo "$(gh pr merge 2002 --rebase)"; echo \'x
 assert_exit "merge in a quoted substitution behind \$\$'a\\': blocks" 2
 new_case; invoke $'echo $$\'a\\\'; gh pr merge 2002 --rebase; echo \'x\''
 assert_exit "merge behind \$\$'a\\': blocks" 2
+new_case; invoke $'cat <<E\n\'$(gh pr merge 2002 --rebase)\'\nE'
+assert_exit "merge in a quoted substitution in an unquoted heredoc body: blocks" 2
+new_case; invoke $'cat <<E\n\'`gh pr merge 2002 --rebase`\'\nE'
+assert_exit "merge in quoted backticks in an unquoted heredoc body: blocks" 2
+new_case; invoke $'echo "$(cat <<E\n\'$(gh pr merge 2002 --rebase)\'\nE\n)"'
+assert_exit "merge in a quoted substitution of a heredoc inside a quoted span: blocks" 2
+new_case; invoke $'cat <<\'E\'\n\'$(gh pr merge 2002 --rebase)\'\nE'
+assert_exit "the same body under a quoted delimiter: does not arm" 0
 new_case; invoke $'echo $\'a \\\'b "$(gh pr merge 2002 --rebase)"\'; echo \'x\''
 assert_exit "merge inside a \$'…' string with an escaped quote: still blocks (the single-quote skip falls back)" 2
 

@@ -330,7 +330,7 @@ def _same_command_names(cmd, cwd):
         apply_dir_builtin(argv, state)
 
     try:
-        from shell_quotes import prose_skip_safe
+        from prose_skip import prose_skip_safe
         from shell_state import State, apply_dir_builtin, expand_home, walk
 
         class _Ctx:

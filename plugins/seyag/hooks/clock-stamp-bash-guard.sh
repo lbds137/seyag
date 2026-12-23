@@ -52,7 +52,7 @@
 #   - A stamp written by a command that no regex matches, or from a file the command
 #     reads (`--file notes.md`), is not seen.
 #   - A guess that lands behind the real time passes.
-#   - `$(...)` or an unquoted heredoc expansion is judged as text.
+#   - `$(...)` is judged as text.
 #   - A stamp written only inside backticks is not seen (the decision above).
 
 set -uo pipefail
