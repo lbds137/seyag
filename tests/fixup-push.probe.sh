@@ -439,6 +439,24 @@ git -C "$CLONE" push -q origin feat
 git -C "$CLONE" reset -q --hard HEAD~1
 assert_refusal "10. remote ahead of local" "remote branch has commits not in local" run_fp
 
+# 10b. Case 10 with a grafts file that makes the remote's commit look like the parent of the
+# local fixup: the push would drop what that commit added.
+reset_fixture
+git -C "$CLONE" config advice.graftFileDeprecated false
+printf 'remote-only\n' > "$CLONE/x.txt"
+git -C "$CLONE" add x.txt
+git -C "$CLONE" commit -qm "remote extra commit"
+git -C "$CLONE" push -q origin feat
+EXTRA=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" reset -q --hard HEAD~1
+printf 'feat1-grafted\n' > "$CLONE/f1.txt"
+git -C "$CLONE" commit -qam "fixup! remote extra commit"
+mkdir -p "$CLONE/.git/info"
+printf '%s %s\n' "$(git -C "$CLONE" rev-parse HEAD)" "$EXTRA" > "$CLONE/.git/info/grafts"
+git -C "$CLONE" merge-base --is-ancestor "$EXTRA" HEAD \
+  || bad "10b. graft control: git does not read the grafts file"
+assert_refusal "10b. a graft that hides the remote's extra commit" "remote branch has commits not in local" run_fp
+
 # 11. Dirty tracked file.
 reset_fixture
 printf 'dirty-line\n' >> "$CLONE/f1.txt"
