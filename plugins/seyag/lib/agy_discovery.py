@@ -228,7 +228,7 @@ def cwd_of_uris(raw_uris):
     if isinstance(raw_uris, str):
         try:
             uris = json.loads(raw_uris)
-        except ValueError:
+        except (ValueError, RecursionError):  # RecursionError: text nested too deep
             return ""
     if not isinstance(uris, list):
         return ""
@@ -397,5 +397,6 @@ def discover_agy_sessions(presence_dir, summaries_db, *, proc_locks_path="/proc/
                 "name": name,
             })
         except Exception as exc:
-            print(f"agy_discovery: skipping session {cid}: {exc}", file=sys.stderr)
+            skipped = re.sub(r"[\x00-\x1f\x7f]", "_", f"{cid}: {exc}")
+            print(f"agy_discovery: skipping session {skipped}", file=sys.stderr)
     return sessions

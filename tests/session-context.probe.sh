@@ -820,10 +820,41 @@ PY
 hold_lock "$AGY_DEEP/presence/agy-deep-bad.lock"
 hold_lock "$AGY_DEEP/presence/agy-deep-ok.lock"
 deepj=$(SYG_AGY_PRESENCE_DIR="$AGY_DEEP/presence" SYG_AGY_BRAIN_DIR="$AGY_DEEP/brain" SYG_AGY_SUMMARIES_DB="$AGY_DEEP/conversation_summaries.db" "$BIN/session-context" --json 2>"$TMP/deep.err"); rc=$?
-[ "$rc" = 0 ] && jq -e 'any(.[]; .sessionId == "agy-deep-ok")' <<< "$deepj" >/dev/null \
-    && grep -qF 'agy_discovery: skipping session agy-deep-bad:' "$TMP/deep.err" \
-    && ok "agy_discovery: one session that raises is skipped, the others stay listed" \
+# A deep workspace_uris row is not a failure: its session is listed with no folder from the row, beside the good one.
+[ "$rc" = 0 ] && jq -e 'any(.[]; .sessionId == "agy-deep-ok") and any(.[]; .sessionId == "agy-deep-bad")' <<< "$deepj" >/dev/null \
+    && [ ! -s "$TMP/deep.err" ] \
+    && ok "agy_discovery: a deep workspace_uris row lists its session beside the good one, with nothing on stderr" \
     || bad "agy deep: rc $rc, err '$(cat "$TMP/deep.err")', json $deepj"
+
+# The per-session skip keeps its own row: the message shows the exception text with control characters as "_".
+SKIP_ERR="$TMP/skip.err"
+python3 -I -B - "$BIN/../lib/agy_discovery.py" "$AGY_DEEP/presence" "$AGY_DEEP/conversation_summaries.db" 2>"$SKIP_ERR" <<'PY'
+import importlib.machinery
+import importlib.util
+import sys
+
+path, presence, db = sys.argv[1:4]
+loader = importlib.machinery.SourceFileLoader("agy_discovery_mod", path)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+real_folder_of = mod.folder_of
+
+
+def folder_of(cwd, cache=None):
+    if "deep-ok" in cwd:
+        raise RuntimeError("bad\nline\x1bend")
+    return real_folder_of(cwd, cache=cache)
+
+
+mod.folder_of = folder_of
+ids = sorted(s["cid"] for s in mod.discover_agy_sessions(presence, db))
+assert "agy-deep-ok" not in ids and "agy-deep-bad" in ids, ids
+PY
+skip_rc=$?
+[ "$skip_rc" = 0 ] && [ "$(wc -l < "$SKIP_ERR")" = 1 ] && grep -qxF 'agy_discovery: skipping session agy-deep-ok: bad_line_end' "$SKIP_ERR" \
+    && ok "agy_discovery: a skipped session's message has its control characters replaced" \
+    || bad "agy skip message: rc $skip_rc err '$(cat "$SKIP_ERR")'"
 
 [ $fail = 0 ] && echo "all ok" || echo "FAILURES above"
 exit $fail

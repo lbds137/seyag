@@ -47,8 +47,9 @@ next few minutes fail fast instead of queueing behind a stuck TPM; a reboot
 clears a stuck TPM. A call that fails fast with systemd-creds' generic error
 (io.systemd.System, which a TPM device timeout produces) is retried once after
 a second; a second such failure names the TPM timeout as the usual cause and
-leaves no marker. One call can take up to the lock wait, plus one and a half
-timeouts, plus the retry wait (46 s with the defaults).
+leaves no marker. The worst case for one systemd-creds call is the lock wait, plus
+one and a half timeouts, plus the retry wait (46 s with the defaults); `set` makes
+two such calls and also waits for the store lock below.
 `set` and `delete` also hold a lock file beside the store
 (.<store name>.lock) from reading it to replacing it, so concurrent writers
 never drop each other's keys.
@@ -364,9 +365,9 @@ class TpmLock:
             if transient and attempt == 1 and elapsed < timeout / 2:
                 time.sleep(min(self.retry_s, timeout / 2))
                 continue
+            # Name attempt 1's message when attempt 2 differs from it, so a first error is not lost
+            first_note = f" (first attempt: {first_detail})" if attempt == 2 and first_detail != detail else ""
             if transient and attempt == 2:
-                # Name attempt 1's message too when the second one differs, so a first error is not lost
-                first_note = f" (first attempt: {first_detail})" if first_detail != detail else ""
                 raise KeysError(
                     f"systemd-creds {verb} of {what} failed twice (exit {proc.returncode}): {detail}{first_note}. "
                     f"TPM busy/timed out is the usual cause of this generic error: the kernel log "
@@ -378,7 +379,7 @@ class TpmLock:
                 "The kernel log (journalctl -k) shows 'tpm tpm0: Operation Timed out' when the TPM was busy. "
                 if transient else ""
             )
-            raise KeysError(f"systemd-creds {verb} of {what} failed (exit {proc.returncode}): {detail}. {kernel}{hint}")
+            raise KeysError(f"systemd-creds {verb} of {what} failed (exit {proc.returncode}): {detail}{first_note}. {kernel}{hint}")
 
     def decrypt(self, path):
         return self.run("decrypt", ["--user", f"--name={credential_name()}", str(path), "-"], None, path)

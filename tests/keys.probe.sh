@@ -16,7 +16,8 @@ bad() { echo "FAIL: $1"; fail=1; }
 # generic (every call fails with systemd-creds' generic io.systemd.System error),
 # generic1 (that error once, for verb MOCK_FAIL_VERB or any verb, then works),
 # generic2 (the generic error once, then "Operation Timed out" on every later call),
-# slowgeneric (the generic error after 1.6 s).
+# slowgeneric (the generic error after 1.6 s), generic-then-fail (the generic error once, then
+# "TPM2 not available" on every later call).
 MOCK="$T/mock-creds"
 cat > "$MOCK" <<'EOF'
 #!/bin/bash
@@ -34,6 +35,11 @@ case "${MOCK_MODE:-}" in
     if [ ! -e "$MOCK_LOG.generic2" ]; then
       : > "$MOCK_LOG.generic2"; echo "Failed to $1: io.systemd.System" >&2
     else echo "Operation Timed out" >&2; fi
+    exit 1 ;;
+  generic-then-fail)
+    if [ ! -e "$MOCK_LOG.gtf" ]; then
+      : > "$MOCK_LOG.gtf"; echo "Failed to $1: io.systemd.System" >&2
+    else echo "TPM2 not available" >&2; fi
     exit 1 ;;
   slowgeneric) sleep 1.6; echo "Failed to $1: io.systemd.System" >&2; exit 1 ;;
 esac
@@ -202,6 +208,13 @@ o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=generic2 "$K" get BETA_KEY 2>"$T/err"); rc=
   && grep -qF "failed twice (exit 1): Operation Timed out (first attempt: Failed to decrypt: io.systemd.System). TPM busy/timed out" "$T/err" \
   && ok "failed twice names the first attempt's different message" \
   || bad "generic2 rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - log_lines )): $(cat "$T/err")"
+rm -f "$LOG.gtf"
+log_lines=$(wc -l < "$LOG")
+o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=generic-then-fail "$K" get BETA_KEY 2>"$T/err"); rc=$?
+[ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - log_lines ))" = 2 ] \
+  && grep -qF "failed (exit 1): TPM2 not available (first attempt: Failed to decrypt: io.systemd.System). $DECRYPT_HINT" "$T/err" \
+  && ok "a transient first attempt then a specific second failure names both messages" \
+  || bad "transient then specific rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - log_lines )): $(cat "$T/err")"
 rm -f "$LOG.generic2"
 log_lines=$(wc -l < "$LOG")
 o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=fail "$K" get BETA_KEY 2>"$T/err"); rc=$?
@@ -231,14 +244,45 @@ t1=$(date +%s%N)
   && ok "the retry waits SYG_KEYS_RETRY_S before the second attempt" \
   || bad "backoff rc $rc out '$o' elapsed $(( (t1 - t0) / 1000000 )) ms: $(cat "$T/err")"
 rm -f "$LOG.generic1"
-t0=$(date +%s%N)
-o=$(timeout 30 env -i HOME="$T/home" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$T/run" \
-  SYG_KEYS_STORE="$S" SYG_KEYS_CREDS_CMD="$MOCK" MOCK_LOG="$LOG" \
-  SYG_KEYS_TIMEOUT_S=4 SYG_KEYS_RETRY_S=60 MOCK_MODE=generic1 "$K" get BETA_KEY 2>"$T/err"); rc=$?
-t1=$(date +%s%N)
-[ $rc = 0 ] && [ "$o" = fixture-key-value-2 ] && [ "$(( (t1 - t0) / 1000000 ))" -lt 20000 ] \
+# The retry cap is read from the recorded time.sleep argument, not from a stopwatch: this row loads keys
+# as a module in a Python child, started through run() like the CLI rows, so it gets the same clean
+# environment.
+py_out=$(run MOCK_MODE=generic1 SYG_KEYS_TIMEOUT_S=40 SYG_KEYS_RETRY_S=60 python3 -I -B - "$K" "$S" <<'PYEOF' 2>&1
+import importlib.machinery
+import importlib.util
+import sys
+import time
+
+keys_path, store_path = sys.argv[1], sys.argv[2]
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("keys_mod", keys_path)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+keys_mod = importlib.util.module_from_spec(spec)
+loader.exec_module(keys_mod)
+
+sleeps = []
+
+
+class Clock:
+    """The time module as keys sees it: sleep is recorded, not taken. Only keys gets it, because
+    subprocess polls a slow child with the real time.sleep."""
+    sleep = staticmethod(sleeps.append)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+keys_mod.time = Clock()
+with keys_mod.TpmLock() as tpm:
+    out = tpm.decrypt(store_path)
+assert sleeps == [20.0], sleeps
+assert out, out
+print("slept", sleeps)
+PYEOF
+); rc=$?
+[ $rc = 0 ] && [ "$py_out" = "slept [20.0]" ] \
   && ok "the retry wait is capped at half of SYG_KEYS_TIMEOUT_S" \
-  || bad "retry cap rc $rc out '$o' elapsed $(( (t1 - t0) / 1000000 )) ms: $(cat "$T/err")"
+  || bad "retry cap rc $rc: $py_out"
 e=$(run SYG_KEYS_RETRY_S=nan "$K" get BETA_KEY 2>&1); rc=$?
 [ $rc = 2 ] && [ "$e" = "keys: SYG_KEYS_RETRY_S='nan' is not a finite, non-negative number of seconds (keys --help for usage)" ] \
   && ok "a non-finite retry wait is a usage error" || bad "nan retry rc $rc: $e"

@@ -74,9 +74,12 @@ tail_case "a bare carriage return ends a line" 1 "T stalled 30m rate_limit" "$tm
 tail_case "a pipe, which cannot seek" 1 "T stalled 30m rate_limit" <(cat "$tmp/err.jsonl")
 printf '%s\r\n' "$user_line" "$err_line" > "$tmp/crlf.jsonl"
 tail_case "CRLF line endings" 1 "T stalled 30m rate_limit" "$tmp/crlf.jsonl"
-nested=$(printf '[%.0s' {1..100000})  # nested too deep for json.loads: a full forward read exits 2 on it
+nested=$(printf '[%.0s' {1..100000})  # nested too deep for json.loads: json raises RecursionError on it
 printf '%s\n' "$nested" "$err_line" > "$tmp/nested.jsonl"
 tail_case "a line before the newest entry is not parsed" 1 "T stalled 30m rate_limit" "$tmp/nested.jsonl"
+# The backward read reaches the deep line only when no known entry sits behind it: it is skipped like a bad line.
+printf '%s\n%s\n' "$nested" '{"type":"system"}' > "$tmp/nested-reached.jsonl"
+tail_case "a deep line the backward read reaches is skipped, with no traceback" 0 "" "$tmp/nested-reached.jsonl"
 
 # reset parsing: one error entry with the given text, 30 minutes old (or custom timestamp $3)
 err_with() { # file text [timestamp]
