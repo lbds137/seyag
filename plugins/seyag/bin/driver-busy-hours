@@ -78,13 +78,13 @@ def parse_time(text, end):
                 t += dt.timedelta(days=1) - dt.timedelta(microseconds=1)
         else:
             t = dt.datetime.fromisoformat(body)
-    except ValueError:
+        if utc:
+            if t.tzinfo is not None:
+                usage_error(f"bad time {text!r}: Z and an offset together")
+            return t.replace(tzinfo=dt.timezone.utc)
+        return t if t.tzinfo is not None else t.astimezone()
+    except (OverflowError, ValueError):  # a time outside the calendar (year 1 west of UTC) is the same error
         usage_error(f"bad time {text!r} (YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], optional Z or offset)")
-    if utc:
-        if t.tzinfo is not None:
-            usage_error(f"bad time {text!r}: Z and an offset together")
-        return t.replace(tzinfo=dt.timezone.utc)
-    return t if t.tzinfo is not None else t.astimezone()
 
 
 def find_folder(root, slug, allow_missing=False):

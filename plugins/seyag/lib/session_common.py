@@ -33,39 +33,43 @@ def warn(msg):
 # ---- time values -----------------------------------------------------------------------
 
 def parse_time(s, upper=False):
-    """A CLI time value as an aware UTC datetime; upper=True gives the exclusive end of its precision."""
+    """A CLI time value as an aware UTC datetime; upper=True gives the exclusive end of its precision.
+    A value that leaves the calendar (a day count past the date range, year 1 west of UTC) is a bad time."""
     now = datetime.now().astimezone()
-    if m := re.fullmatch(r"(\d+)d", s):
-        return (now - timedelta(days=int(m.group(1)))).astimezone(UTC)
-    utc = False
-    if s in ("today", "yesterday"):
-        day = now.date() - timedelta(days=int(s == "yesterday"))
-        naive, unit = datetime(day.year, day.month, day.day), timedelta(days=1)
-    else:
-        utc = s.endswith("Z")
-        core = s[:-1] if utc else s
-        for fmt, unit in (("%Y-%m-%d", timedelta(days=1)), ("%Y-%m-%dT%H:%M", timedelta(minutes=1)),
-                          ("%Y-%m-%dT%H:%M:%S", timedelta(seconds=1))):
-            try:
-                naive = datetime.strptime(core, fmt)
-                break
-            except ValueError:
-                continue
+    try:
+        if m := re.fullmatch(r"(\d+)d", s):
+            return (now - timedelta(days=int(m.group(1)))).astimezone(UTC)
+        utc = False
+        if s in ("today", "yesterday"):
+            day = now.date() - timedelta(days=int(s == "yesterday"))
+            naive, unit = datetime(day.year, day.month, day.day), timedelta(days=1)
         else:
-            die(f"bad time {s!r}; accepted: {TIME_FORMS}")
-    if upper:
-        naive += unit
-    aware = naive.replace(tzinfo=UTC) if utc else naive.astimezone()  # naive.astimezone() = local wall time
-    return aware.astimezone(UTC)
+            utc = s.endswith("Z")
+            core = s[:-1] if utc else s
+            for fmt, unit in (("%Y-%m-%d", timedelta(days=1)), ("%Y-%m-%dT%H:%M", timedelta(minutes=1)),
+                              ("%Y-%m-%dT%H:%M:%S", timedelta(seconds=1))):
+                try:
+                    naive = datetime.strptime(core, fmt)
+                    break
+                except ValueError:
+                    continue
+            else:
+                die(f"bad time {s!r}; accepted: {TIME_FORMS}")
+        if upper:
+            naive += unit
+        aware = naive.replace(tzinfo=UTC) if utc else naive.astimezone()  # naive.astimezone() = local wall time
+        return aware.astimezone(UTC)
+    except (OverflowError, ValueError):  # die raises SystemExit, which this does not catch
+        die(f"bad time {s!r}; accepted: {TIME_FORMS}")
 
 
 def log_ts(s):
-    """A log timestamp string as an aware UTC datetime, or None."""
+    """A log timestamp string as an aware UTC datetime, or None (also for a time outside the UTC calendar)."""
     try:
         dt = datetime.fromisoformat(s)
-    except (TypeError, ValueError):
+        return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).astimezone(UTC)
+    except (TypeError, ValueError, OverflowError):
         return None
-    return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).astimezone(UTC)
 
 
 def utc_min(dt):

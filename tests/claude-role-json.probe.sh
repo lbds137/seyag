@@ -356,15 +356,20 @@ printf -- '---\nrole: "Kept"\nsyg_role: true\n' > "$cut_roles/a.md"
 printf -- '---\nrole: "Cut"\nsyg_role: true\n---\n## Next\n- one\n- two\n' > "$cut_roles/b.md"
 cat > "$home/cutawk/awk" <<EOF_AWK
 #!/bin/bash
-args=(); hit=0
+args=(); hit=0; hitf=0
 for a in "\$@"; do
     if [[ \$a == *'function read_body('*'(getline line < path)'* ]]; then
         head=\${a%%'function read_body('*}; tail=\${a#"\$head"}
         a=\$head\${tail/'(getline line < path)'/'(++cut_reads > 1 ? -1 : (getline line < path))'}; hit=1
     fi
+    if [[ \$a == *'function read_front('*'(getline line < path)'* ]]; then
+        head=\${a%%'function read_front('*}; tail=\${a#"\$head"}
+        a=\$head\${tail/'(getline line < path)'/'(path ~ /b[.]md\$/ && ++cut_front == 2 ? -1 : (getline line < path))'}; hitf=1
+    fi
     args+=("\$a")
 done
 [ "\$hit" = 0 ] || echo hit >> "$home/cutawk/hits"
+[ "\$hitf" = 0 ] || echo hit >> "$home/cutawk/front-hits"
 exec "$(command -v awk)" "\${args[@]}"
 EOF_AWK
 chmod +x "$home/cutawk/awk"
@@ -373,6 +378,26 @@ cut_err=$(cat "$home/cut.err")
 [ -s "$home/cutawk/hits" ] && [ "$cut_out" = '["Kept"]' ] && [ "$cut_err" = "claude-role: skipping $cut_roles/b.md: read failed part-way" ] \
   && ok "--json: a file whose read fails part-way is named and left out" \
   || bad "--json read failing part-way: out=[$cut_out] err=[$cut_err] wrapper hits=[$(cat "$home/cutawk/hits" 2>/dev/null)]"
+
+# A read cut inside b.md's frontmatter (read_front's second read of b.md; the first role still reads whole).
+# Each reader names b.md on stderr with "read failed part-way" and still prints the other role. The front
+# hits file is reset per command, so a pass shows the wrapper hit in that command.
+cut_skip="claude-role: skipping $cut_roles/b.md: read failed part-way"
+rm -f "$home/cutawk/front-hits"
+fm_json=$(SYG_ROLE_DIR="$cut_roles" PATH="$home/cutawk:$PATH" "$CR" --json 2>"$home/fm-json.err" | jq -c '[.roles[].role]')
+if [ -s "$home/cutawk/front-hits" ] && [ "$fm_json" = '["Kept"]' ] && grep -qxF "$cut_skip" "$home/fm-json.err"; then
+  ok "--json: a read cut inside the frontmatter names the file, skips it, and prints the other role"
+else bad "--json frontmatter cut: out=[$fm_json] err=[$(cat "$home/fm-json.err")] hits=[$(cat "$home/cutawk/front-hits" 2>/dev/null)]"; fi
+rm -f "$home/cutawk/front-hits"
+fm_list=$(SYG_ROLE_DIR="$cut_roles" PATH="$home/cutawk:$PATH" "$CR" --list 2>"$home/fm-list.err")
+if [ -s "$home/cutawk/front-hits" ] && grep -q 'Kept' <<< "$fm_list" && ! grep -q 'Cut' <<< "$fm_list" && grep -qxF "$cut_skip" "$home/fm-list.err"; then
+  ok "--list: a read cut inside the frontmatter names the file, skips it, and lists the other role"
+else bad "--list frontmatter cut: out=[$fm_list] err=[$(cat "$home/fm-list.err")] hits=[$(cat "$home/cutawk/front-hits" 2>/dev/null)]"; fi
+rm -f "$home/cutawk/front-hits"
+fm_size=$(SYG_ROLE_DIR="$cut_roles" PATH="$home/cutawk:$PATH" "$CR" --size --all 2>"$home/fm-size.err")
+if [ -s "$home/cutawk/front-hits" ] && grep -q '^a[.]md:' <<< "$fm_size" && ! grep -q 'b[.]md' <<< "$fm_size" && grep -qxF "$cut_skip" "$home/fm-size.err"; then
+  ok "--size --all: a read cut inside the frontmatter names the file, skips it, and prints the other role"
+else bad "--size --all frontmatter cut: out=[$fm_size] err=[$(cat "$home/fm-size.err")] hits=[$(cat "$home/cutawk/front-hits" 2>/dev/null)]"; fi
 
 # A NUL byte in a bullet is dropped and the text around it kept, under each awk this machine has.
 nul_roles="$home/nul-roles"; mkdir -p "$nul_roles"

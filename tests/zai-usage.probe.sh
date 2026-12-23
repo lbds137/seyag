@@ -321,6 +321,19 @@ jq -e '(has("stale_marker") | not) and .source == "local" and (has("week_pct") |
 line4=$(zs c4 ZAI_SPEND_QUOTA_URL="$QDOWN" -- --line 2>&1)
 [[ "$line4" == *"· local est · weights changed since --calibrate: recalibrate" ]] \
     && ok "state: the local-estimate line ends with the recalibrate hint" || bad "stale anchor --line hint: $line4"
+# 4a. The same fresh cache with a stale anchor: an api-source line names no recalibrate (its line has
+#    no local estimate to qualify); the local-source cache with the same fields does (positive control).
+rst=$(( $(date +%s) + 3600 ))
+for src in api local; do
+  mkdir -p "$tmp/c8-$src/cache/claude-statusline"
+  printf '{"as_of": %s, "source": "%s", "five_hour_pct": 77, "week_pct": 8, "five_hour_reset_at": %s, "week_reset_at": %s, "stale_anchors": ["calW"]}\n' \
+    "$(date +%s)" "$src" "$rst" "$rst" > "$tmp/c8-$src/cache/claude-statusline/zai-usage.json"
+done
+line8a=$(zs c8-api ZAI_SPEND_QUOTA_URL="$QDOWN" -- --line 2>&1); rc8a=$?
+line8l=$(zs c8-local ZAI_SPEND_QUOTA_URL="$QDOWN" -- --line 2>&1); rc8l=$?
+if [ "$rc8a" = 0 ] && [[ "$line8a" != *recalibrate* ]] && [ "$rc8l" = 0 ] && [[ "$line8l" == *"weights changed since --calibrate: recalibrate" ]]; then
+  ok "stale anchor: an api-source --line has no recalibrate hint; the local form has it"
+else bad "stale anchor api/local: rc=$rc8a/$rc8l api='$line8a' local='$line8l'"; fi
 mkdir -p "$tmp/c4b/state/zai-spend"
 jq -n '{v: 4, files: {"/gone/old.jsonl": {offset: 9, glm: true, hours: {"1": {"i5": 1}}}},
         calW: {pct: 40, at: 123, winv: 50.0}}' > "$tmp/c4b/state/zai-spend/state.json"

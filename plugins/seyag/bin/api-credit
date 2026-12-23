@@ -403,8 +403,8 @@ except Exception:
 from credit_balance import (anchor_path, anchored_balance, balance, governing_anchor,  # noqa: E402
                             load_grants, pre_anchor_material, read_anchor_doc, with_month,
                             with_provider)
-from credit_common import (EPS, UNSPECIFIED, booked_requests, is_num, iso, load_prices,  # noqa: E402
-                           money, parse_ts, price_source_paths, rates_for, request_cost)
+from credit_common import (EPS, UNSPECIFIED, booked_requests, is_count, is_num, iso,  # noqa: E402
+                           load_prices, money, parse_ts, price_source_paths, rates_for, request_cost)
 from credit_provider import day_start  # noqa: E402
 
 DEFAULT_ROUTE = "anthropic-api"
@@ -549,7 +549,7 @@ def transcript_sources(sid, tpath):
 
 
 def count(x):
-    return int(x) if is_num(x) and x > 0 else 0
+    return int(x) if is_count(x) else 0
 
 
 def request_of(e):
@@ -758,8 +758,9 @@ def checked_entry(old):
     raises BookError naming the field. It refuses instead of falling back to a default,
     because a default would drop recorded spend. The caller writes nothing on a refusal.
     first_ts and last_ts must be times: book compares them as strings, so each is parsed and
-    stored back in UTC, and a bad one raises rather than being read as absent. cost_usd needs
-    no check here: read_ledger passes on no entry with a bad one (valid_entry)."""
+    stored back in UTC to the second (a fraction is dropped), and a bad one raises rather than
+    being read as absent. cost_usd needs no check here: read_ledger passes on no entry with a
+    bad one (valid_entry)."""
     def bad(field):
         return BookError("the ledger entry for %s %s has a bad %s; fix that line of the ledger"
                          % (old["session_id"], old["day"], field))
@@ -792,7 +793,7 @@ def checked_entry(old):
         if k in usable:
             try:
                 usable[k] = iso(parse_ts(usable[k]))
-            except (AttributeError, TypeError, ValueError, OverflowError):
+            except (AttributeError, TypeError, ValueError):
                 raise bad(k)
     return usable
 
@@ -923,7 +924,7 @@ def usage_exit(msg):
 
 def parse_instant(raw):
     """A full ISO-8601 timestamp with an offset or Z -> UTC datetime; None for a
-    date-only value, a missing offset or garbage."""
+    date-only value, a missing offset, garbage or a time outside the UTC calendar."""
     s = raw.strip()
     t = s[:-1] + "+00:00" if s[-1:] in ("Z", "z") else s
     try:
@@ -932,7 +933,10 @@ def parse_instant(raw):
         return None
     if dt.tzinfo is None or len(s) <= 10:
         return None
-    return dt.astimezone(timezone.utc)
+    try:
+        return dt.astimezone(timezone.utc)
+    except OverflowError:
+        return None
 
 
 def pre_anchor_spend(entries, t):
