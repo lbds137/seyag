@@ -3,9 +3,10 @@ id: TASK-401
 title: >-
   discard-guard: fail loud or closed on unbalanced quotes instead of silently
   judging nothing
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-10T22:34:00Z'
+updated_date: '2026-12-23T09:42:15Z'
 labels:
   - hooks
 dependencies: []
@@ -25,6 +26,14 @@ Ask: make the odd-quote case fail closed (ask, with a message naming the unbalan
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An odd quote count in the judged command no longer exits silently: the guard asks (fail closed) or emits a visible stderr line, pinned by a probe row
-- [ ] #2 Balanced-quote commands judge exactly as before (existing 106 probe rows stay green)
+- [x] #1 An odd quote count in the judged command no longer exits silently: the guard asks (fail closed) or emits a visible stderr line, pinned by a probe row
+- [x] #2 Balanced-quote commands judge exactly as before (existing 106 probe rows stay green)
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in #894. The early exit on an odd quote is gone from the discard, force-push, push-tree and worktree-branch guards, so the walk below it judges the command. The step-0 check reads comment-free text (`strip_comments` in `shell_quotes.py`, which takes comments from the bash-words scanner). Review found that a rebind behind `${x:-a #b}` would have passed; that is fixed, and so is an older hole where two apostrophes in comments hid the lines between them.
+
+Every existing discard-guard row stayed green. On 252 logged heal blocks none stopped matching and nine started to; on 64 logged commands with an odd quote six verdicts changed, each one read. The same exit in the live-checkout and cwd-drift guards is TASK-552. The open review lows are in the carried-lows file.
+<!-- SECTION:FINAL_SUMMARY:END -->

@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-11T01:36:00Z'
+updated_date: '2026-12-23T09:42:15Z'
 labels:
   - guard
 dependencies:
@@ -24,4 +25,6 @@ Repro shape: shipped step-0 block (clean WT, agent branch) chained with 'cd <mai
 Why not fixed in #680: closing it needs either (a) threading the walk state into the scan, or (b) conservatively counting variable-bearing git stages - which re-opens the false-ask class TASK-395 closes (a harmless 'git log $REF' chained after the block would refuse the allowance and ask). Both are larger than the round; this task owns the decision.
 
 Trigger: next discard-guard touch, or any review round raising a variable-carried bypass. The guard's documented boundary ('does not simulate bash') covers variable-carried flags until this lands.
+
+Looked at again with #894 and still deferred: closing it needs the walk state in the scan, and counting every variable-bearing git stage would bring back the false asks TASK-395 removed. Same trigger, or a logged command that carries its reset flag in a variable.
 <!-- SECTION:DESCRIPTION:END -->
