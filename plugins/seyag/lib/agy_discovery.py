@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
 import tempfile
 import urllib.parse
 from pathlib import Path
@@ -28,7 +29,6 @@ VALUE_FLAGS = {
     "--log-file", "--mode", "--model", "--output-format", "--print-timeout",
     "--project", "--settings",
 }
-_folder_cache = {}
 
 
 class PresenceDirUnreadableError(OSError):
@@ -263,7 +263,7 @@ def folder_of(cwd, cache=None):
     """Resolve main-checkout folder name for cwd (mapping worktrees to their repo)."""
     if not cwd:
         return ""
-    store = _folder_cache if cache is None else cache
+    store = {} if cache is None else cache
     if cwd in store:
         return store[cwd]
     stripped = re.sub(r"/\.claude/worktrees/[^/]+/?$", "", cwd)
@@ -288,18 +288,22 @@ def folder_of(cwd, cache=None):
     return result
 
 
+def _is_root_row(row):
+    """A summary row of a root session: no nesting depth, no parent, not killed."""
+    depth = row.get("nesting_depth")
+    depth_num = depth if isinstance(depth, (int, float)) and not isinstance(depth, bool) else 0
+    parent_cid = row.get("parent_conversation_id")
+    parent_str = parent_cid.strip() if isinstance(parent_cid, str) else ""
+    return depth_num <= 0 and parent_str == "" and not bool(row.get("killed"))
+
+
 def filter_root_locks(live_locks, child_ids, db_rows):
     """Drop child/subagent/killed/in-process-child locks, keeping root sessions."""
     summarized_pids = set()
     for cid, pid, _is_agy in live_locks:
         if pid is None or cid in child_ids or cid not in db_rows:
             continue
-        row = db_rows[cid]
-        depth = row.get("nesting_depth")
-        depth_num = depth if isinstance(depth, (int, float)) and not isinstance(depth, bool) else 0
-        parent_cid = row.get("parent_conversation_id")
-        parent_str = parent_cid.strip() if isinstance(parent_cid, str) else ""
-        if depth_num == 0 and parent_str == "" and not bool(row.get("killed")):
+        if _is_root_row(db_rows[cid]):
             summarized_pids.add(pid)
 
     roots = []
@@ -307,12 +311,7 @@ def filter_root_locks(live_locks, child_ids, db_rows):
         if cid in child_ids:
             continue
         if cid in db_rows:
-            row = db_rows[cid]
-            depth = row.get("nesting_depth")
-            depth_num = depth if isinstance(depth, (int, float)) and not isinstance(depth, bool) else 0
-            parent_cid = row.get("parent_conversation_id")
-            parent_str = parent_cid.strip() if isinstance(parent_cid, str) else ""
-            if depth_num > 0 or parent_str != "" or bool(row.get("killed")):
+            if not _is_root_row(db_rows[cid]):
                 continue
         else:
             if pid is not None and pid in summarized_pids:
@@ -354,6 +353,10 @@ def discover_agy_sessions(presence_dir, summaries_db, *, proc_locks_path="/proc/
         else:
             # Either /proc/locks is unavailable or (st_dev, st_ino) did not match
             # (e.g. btrfs subvolumes, overlayfs, PID namespaces): fall back to flock.
+            # This fallback also runs on every stale lock file. Its probe holds a shared lock for
+            # microseconds, so an agy that takes its lock without waiting in that window would fail.
+            # Accepted: without the fallback, a held lock whose device number differs in /proc/locks
+            # is missed.
             held = is_lock_held_flock(lock_path)
             pid = None
         if not held:
@@ -373,22 +376,26 @@ def discover_agy_sessions(presence_dir, summaries_db, *, proc_locks_path="/proc/
     folder_cache = {}
     sessions = []
     for cid, pid, is_agy in roots:
-        row = db_rows.get(cid, {})
-        cwd = cwd_of_uris(row.get("workspace_uris"))
-        if not cwd and pid is not None and is_agy:
-            try:
-                cwd = os.readlink(os.path.join(proc_root, str(pid), "cwd"))
-            except OSError:
-                cwd = ""
-        folder = re.sub(r"[\x00-\x1f\x7f]", "_", folder_of(cwd, cache=folder_cache))
-        name = f"agy:{folder}" if folder else f"agy:{cid[:8]}"
-        sessions.append({
-            "cid": cid,
-            "pid": pid,
-            "is_agy": is_agy,
-            "row": row,
-            "cwd": cwd,
-            "folder": folder,
-            "name": name,
-        })
+        # One session that raises (say, a summary row too deep to parse) is skipped; the rest stay listed
+        try:
+            row = db_rows.get(cid, {})
+            cwd = cwd_of_uris(row.get("workspace_uris"))
+            if not cwd and pid is not None and is_agy:
+                try:
+                    cwd = os.readlink(os.path.join(proc_root, str(pid), "cwd"))
+                except OSError:
+                    cwd = ""
+            folder = re.sub(r"[\x00-\x1f\x7f]", "_", folder_of(cwd, cache=folder_cache))
+            name = f"agy:{folder}" if folder else f"agy:{cid[:8]}"
+            sessions.append({
+                "cid": cid,
+                "pid": pid,
+                "is_agy": is_agy,
+                "row": row,
+                "cwd": cwd,
+                "folder": folder,
+                "name": name,
+            })
+        except Exception as exc:
+            print(f"agy_discovery: skipping session {cid}: {exc}", file=sys.stderr)
     return sessions

@@ -205,7 +205,7 @@ exec "$@"'
     # with no child (seen on a VM with a root-only crw------- /dev/net/tun), so refuse before launch.
     # A real O_RDWR open, not permission bits (ACLs and LSMs make those lie); -e first, since <> creates.
     tun=${SYG_GATE_SANDBOX_TUN:-/dev/net/tun}
-    [ -e "$tun" ] || { echo "$me: $tun is missing or a dangling link; pasta needs it to give the worker sandbox a network" >&2; exit 125; }
+    [ -e "$tun" ] || { echo "$me: $tun is missing, a dangling or looping link, or not reachable; pasta needs it to give the worker sandbox a network" >&2; exit 125; }
     ( exec 3<>"$tun" ) 2>/dev/null \
       || { echo "$me: $tun cannot be opened read-write; pasta needs it to give the worker sandbox a network" >&2; exit 125; }
     # --dns none: pasta only uses its DNS list for its own DNS mapping; the namespace reads the

@@ -15,6 +15,7 @@ bad() { echo "FAIL: $1"; fail=1; }
 # call, then works), corrupt (the encrypted file decrypts to something else),
 # generic (every call fails with systemd-creds' generic io.systemd.System error),
 # generic1 (that error once, for verb MOCK_FAIL_VERB or any verb, then works),
+# generic2 (the generic error once, then "Operation Timed out" on every later call),
 # slowgeneric (the generic error after 1.6 s).
 MOCK="$T/mock-creds"
 cat > "$MOCK" <<'EOF'
@@ -29,6 +30,11 @@ case "${MOCK_MODE:-}" in
     if [ "$1" = "${MOCK_FAIL_VERB:-$1}" ] && [ ! -e "$MOCK_LOG.generic1" ]; then
       : > "$MOCK_LOG.generic1"; echo "Failed to $1: io.systemd.System" >&2; exit 1
     fi ;;
+  generic2)
+    if [ ! -e "$MOCK_LOG.generic2" ]; then
+      : > "$MOCK_LOG.generic2"; echo "Failed to $1: io.systemd.System" >&2
+    else echo "Operation Timed out" >&2; fi
+    exit 1 ;;
   slowgeneric) sleep 1.6; echo "Failed to $1: io.systemd.System" >&2; exit 1 ;;
 esac
 name=; for a in "$@"; do case "$a" in --name=*) name=${a#--name=} ;; esac; done
@@ -185,14 +191,22 @@ log_lines=$(wc -l < "$LOG")
 o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=generic "$K" get BETA_KEY 2>"$T/err"); rc=$?
 [ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - log_lines ))" = 2 ] && [ ! -e "$MK" ] \
   && grep -qF 'failed twice (exit 1): Failed to decrypt: io.systemd.System' "$T/err" \
-  && grep -qF 'TPM busy/timed out' "$T/err" && grep -qF 'journalctl -k' "$T/err" \
+  && grep -qF 'TPM busy/timed out' "$T/err" && grep -qF 'journalctl -k' "$T/err" && ! grep -qF 'first attempt:' "$T/err" \
   && grep -qF "With no such kernel line: $DECRYPT_HINT" "$T/err" \
   && ok "a second generic failure names the TPM timeout and leaves no stall marker" \
   || bad "generic twice rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - log_lines )): $(cat "$T/err")"
+rm -f "$LOG.generic2"
+log_lines=$(wc -l < "$LOG")
+o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=generic2 "$K" get BETA_KEY 2>"$T/err"); rc=$?
+[ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - log_lines ))" = 2 ] \
+  && grep -qF "failed twice (exit 1): Operation Timed out (first attempt: Failed to decrypt: io.systemd.System). TPM busy/timed out" "$T/err" \
+  && ok "failed twice names the first attempt's different message" \
+  || bad "generic2 rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - log_lines )): $(cat "$T/err")"
+rm -f "$LOG.generic2"
 log_lines=$(wc -l < "$LOG")
 o=$(run SYG_KEYS_RETRY_S=0 MOCK_MODE=fail "$K" get BETA_KEY 2>"$T/err"); rc=$?
 [ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - log_lines ))" = 1 ] \
-  && grep -qF "failed (exit 1): TPM2 not available. $DECRYPT_HINT" "$T/err" && ! grep -qF 'failed twice' "$T/err" \
+  && grep -qF "failed (exit 1): TPM2 not available. $DECRYPT_HINT" "$T/err" && ! grep -qF 'failed twice' "$T/err" && ! grep -qF 'journalctl -k' "$T/err" \
   && ok "a specific failure (TPM2 not available) is not retried" \
   || bad "specific not retried rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - log_lines )): $(cat "$T/err")"
 rm -f "$LOG.generic1"
@@ -206,7 +220,7 @@ printf 'fixture-key-value-2' | run MOCK_MODE=generic1 MOCK_FAIL_VERB=encrypt SYG
 log_lines=$(wc -l < "$LOG")
 o=$(run MOCK_MODE=slowgeneric SYG_KEYS_TIMEOUT_S=3 SYG_KEYS_RETRY_S=0 "$K" get BETA_KEY 2>"$T/err"); rc=$?
 [ $rc = 1 ] && [ -z "$o" ] && [ "$(( $(wc -l < "$LOG") - log_lines ))" = 1 ] \
-  && grep -qF 'failed (exit 1)' "$T/err" && ! grep -qF 'failed twice' "$T/err" \
+  && grep -qF "failed (exit 1): Failed to decrypt: io.systemd.System. The kernel log (journalctl -k) shows 'tpm tpm0: Operation Timed out' when the TPM was busy. $DECRYPT_HINT" "$T/err" && ! grep -qF 'failed twice' "$T/err" \
   && ok "a slow generic failure (1.6 s of a 3 s timeout) is not retried" \
   || bad "slow not retried rc $rc out '$o' new log lines $(( $(wc -l < "$LOG") - log_lines )): $(cat "$T/err")"
 rm -f "$LOG.generic1"
@@ -216,6 +230,15 @@ t1=$(date +%s%N)
 [ $rc = 0 ] && [ "$o" = fixture-key-value-2 ] && [ "$(( (t1 - t0) / 1000000 ))" -ge 600 ] \
   && ok "the retry waits SYG_KEYS_RETRY_S before the second attempt" \
   || bad "backoff rc $rc out '$o' elapsed $(( (t1 - t0) / 1000000 )) ms: $(cat "$T/err")"
+rm -f "$LOG.generic1"
+t0=$(date +%s%N)
+o=$(timeout 30 env -i HOME="$T/home" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$T/run" \
+  SYG_KEYS_STORE="$S" SYG_KEYS_CREDS_CMD="$MOCK" MOCK_LOG="$LOG" \
+  SYG_KEYS_TIMEOUT_S=4 SYG_KEYS_RETRY_S=60 MOCK_MODE=generic1 "$K" get BETA_KEY 2>"$T/err"); rc=$?
+t1=$(date +%s%N)
+[ $rc = 0 ] && [ "$o" = fixture-key-value-2 ] && [ "$(( (t1 - t0) / 1000000 ))" -lt 20000 ] \
+  && ok "the retry wait is capped at half of SYG_KEYS_TIMEOUT_S" \
+  || bad "retry cap rc $rc out '$o' elapsed $(( (t1 - t0) / 1000000 )) ms: $(cat "$T/err")"
 e=$(run SYG_KEYS_RETRY_S=nan "$K" get BETA_KEY 2>&1); rc=$?
 [ $rc = 2 ] && [ "$e" = "keys: SYG_KEYS_RETRY_S='nan' is not a finite, non-negative number of seconds (keys --help for usage)" ] \
   && ok "a non-finite retry wait is a usage error" || bad "nan retry rc $rc: $e"

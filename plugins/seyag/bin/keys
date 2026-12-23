@@ -47,7 +47,9 @@ next few minutes fail fast instead of queueing behind a stuck TPM; a reboot
 clears a stuck TPM. A call that fails fast with systemd-creds' generic error
 (io.systemd.System, which a TPM device timeout produces) is retried once after
 a second; a second such failure names the TPM timeout as the usual cause and
-leaves no marker. `set` and `delete` also hold a lock file beside the store
+leaves no marker. One call can take up to the lock wait, plus one and a half
+timeouts, plus the retry wait (46 s with the defaults).
+`set` and `delete` also hold a lock file beside the store
 (.<store name>.lock) from reading it to replacing it, so concurrent writers
 never drop each other's keys.
 
@@ -68,7 +70,8 @@ Environment:
   SYG_KEYS_LOCK_WAIT_S  seconds to wait for the TPM lock (default 15)
   SYG_KEYS_STALL_S      seconds a timeout keeps calls off the TPM (default 300)
   SYG_KEYS_RETRY_S      seconds before the one retry of a call that failed fast (in under
-                        half of SYG_KEYS_TIMEOUT_S) with systemd-creds' generic error (default 1)
+                        half of SYG_KEYS_TIMEOUT_S) with systemd-creds' generic error (default 1;
+                        the wait is capped at half of SYG_KEYS_TIMEOUT_S)
 """
 
 import argparse
@@ -318,6 +321,7 @@ class TpmLock:
                 "the TPM is unavailable or was reset, or the file was written by another user "
                 "or machine."
             )
+        first_detail = ""
         for attempt in (1, 2):
             started = time.monotonic()
             try:
@@ -353,19 +357,28 @@ class TpmLock:
                 return out
             stderr_text = err.decode(errors="replace")
             detail = stderr_text.strip() or "no message"
+            if attempt == 1:
+                first_detail = detail
             transient = TRANSIENT_PATTERN.search(stderr_text) is not None
             # A slow failure is not the transient's signature, and retrying it could blow the caller's budget
             if transient and attempt == 1 and elapsed < timeout / 2:
-                time.sleep(self.retry_s)
+                time.sleep(min(self.retry_s, timeout / 2))
                 continue
             if transient and attempt == 2:
+                # Name attempt 1's message too when the second one differs, so a first error is not lost
+                first_note = f" (first attempt: {first_detail})" if first_detail != detail else ""
                 raise KeysError(
-                    f"systemd-creds {verb} of {what} failed twice (exit {proc.returncode}): {detail}. "
+                    f"systemd-creds {verb} of {what} failed twice (exit {proc.returncode}): {detail}{first_note}. "
                     f"TPM busy/timed out is the usual cause of this generic error: the kernel log "
                     f"(journalctl -k) then shows 'tpm tpm0: Operation Timed out'. Retry in a moment; "
                     f"a reboot clears a TPM that keeps timing out. With no such kernel line: {hint}"
                 )
-            raise KeysError(f"systemd-creds {verb} of {what} failed (exit {proc.returncode}): {detail}. {hint}")
+            # A slow transient failure (not retried) points at the kernel log; a specific one is unchanged
+            kernel = (
+                "The kernel log (journalctl -k) shows 'tpm tpm0: Operation Timed out' when the TPM was busy. "
+                if transient else ""
+            )
+            raise KeysError(f"systemd-creds {verb} of {what} failed (exit {proc.returncode}): {detail}. {kernel}{hint}")
 
     def decrypt(self, path):
         return self.run("decrypt", ["--user", f"--name={credential_name()}", str(path), "-"], None, path)
