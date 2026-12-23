@@ -75,6 +75,7 @@ run widget b --archive "$C/archive/other"; refused "a dry run beside a journal w
 mkdir -p "$T/stubs/pybad" "$T/stubs/pyempty"
 printf '#!/bin/bash\nexit 1\n' > "$T/stubs/pybad/python3"; printf '#!/bin/bash\nexit 0\n' > "$T/stubs/pyempty/python3"
 chmod +x "$T/stubs/pybad/python3" "$T/stubs/pyempty/python3"
+# the stubbed python3 also feeds the backlog read, so this case shows two refusals
 mkcase r9; PATH=$T/stubs/pybad:$PATH dry
 refused "a /proc scan whose python fails" "cannot scan /proc (exit 1)"
 grep -qF "refuse: can't read the backlog at refs/remotes/origin/HEAD" <<<"$OUT" && ok "a backlog read whose python fails is refused" || bad "backlog python failure: $OUT"
@@ -94,11 +95,12 @@ EOF2
 printf '#!/bin/bash\nexit 7\n' > "$T/stubs/pyexit7/python3"
 chmod +x "$T/stubs/pymisaligned/python3" "$T/stubs/pyexit7/python3"
 mkcase r9d; PATH=$T/stubs/pymisaligned:$PATH dry
-[ "$RC" = 1 ] && grep -qF "cannot scan /proc (no exit status)" <<<"$OUT" \
-  && ok "a /proc scan with misaligned output reports no exit status" \
-  || bad "misaligned proc scan (rc $RC): $OUT"
+refused "a /proc scan with misaligned output (no end marker)" "cannot scan /proc (no end marker)"
 mkcase r9e; PATH=$T/stubs/pyexit7:$PATH dry
 refused "a /proc scan whose python exits 7" "cannot scan /proc (exit 7)"
+mkcase r9f; mkdir -p "$C/plug"; cp -a "$REPO/plugins/seyag/bin" "$REPO/plugins/seyag/hooks" "$C/plug/"
+DR=$C/plug/bin/driver-retire dry
+refused "a driver-retire copy with no lib/ (no scan helper)" "cannot scan /proc (no scan helper)"
 # M6: same size, same second, different content: the content sums catch it
 late t6 'f=$D/.claude/dispatch/s.md; m=$(stat -c %Y "$f"); echo t > "$f"; touch -d "@$m" "$f"' 'echo s > "$f"; touch -d "@$m" "$f"' "the ignored state changed"
 # L1, L4, L5: the usage text and the archive's git metadata
@@ -147,7 +149,7 @@ refused "a failing find on .claude/worktrees" "can't list $D/.claude/worktrees (
 # L10: a second --yes or --cancel while another run holds the journal lock is refused
 mkcase r14; mkdir -p "$C/state"; dry; id=$(plan_id)
 ( exec 9>>"$J.lock"; flock -n 9 && exec sleep 30 ) & lpid=$!
-sleep 0.5
+wait_exec "$lpid"
 yes_run "$id"; refused "--yes while another run holds the lock" "another driver-retire run holds $J.lock"
 untouched && ok "the refused --yes wrote nothing" || bad "--yes under lock wrote: $(ls "$C" "$C/state")"
 run widget b --archive "$AR" --cancel; refused "--cancel while another run holds the lock" "another driver-retire run holds $J.lock"

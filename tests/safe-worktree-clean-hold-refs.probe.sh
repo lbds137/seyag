@@ -376,7 +376,7 @@ done
 if \$is_czf && [ -n "\$c_dir" ]; then
   (cd "\$c_dir" && exec sleep 60) >/dev/null 2>&1 </dev/null &
   echo \$! >> "$PIDFILE_P27"
-  sleep 0.2
+  for _i in \$(seq 1 250); do case \$(readlink /proc/\$(tail -n 1 "$PIDFILE_P27")/cwd 2>/dev/null) in "\$c_dir"|"\$c_dir"/*) break ;; esac; sleep 0.02; done
 fi
 exit \$rc
 EOF
@@ -433,7 +433,7 @@ for a in "\$@"; do
 done
 if \$is_czf && [ -n "\$c_dir" ]; then
   ( cd / || exit 1; setsid python3 -c 'import time; time.sleep(60)' "\$c_dir/x" >/dev/null 2>&1 </dev/null & echo "\$!" >> "$PIDFILE_P27B" )
-  sleep 0.2
+  for _i in \$(seq 1 250); do tr '\0' ' ' < "/proc/\$(tail -n 1 "$PIDFILE_P27B")/cmdline" 2>/dev/null | grep -qF -- "\$c_dir/x" && break; sleep 0.02; done
 fi
 exit \$rc
 EOF

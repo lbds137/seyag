@@ -309,77 +309,29 @@ check_identity() {
       done
     fi
   fi
-  proc_cwds "${scan_paths[@]}"
+  proc_users "${scan_paths[@]}"
 }
 
-# R3: every process whose cwd lies inside a given path, except this tool and its own subprocesses.
-# The scan is an inline cwd-only walk in this file; it does not call safe-worktree-clean's proc_scan.
-proc_cwds() {
-  if ! readlink /proc/self/cwd >/dev/null 2>&1; then refuse "cannot read /proc"; return; fi
-  local p pid prc="" end=0
-  while IFS= read -r -d '' p && IFS= read -r -d '' pid; do
-    # the scan's last record is the end marker (an empty path and the word END): proof it ran to its end
-    if [ -z "$p" ] && [ "$pid" = END ]; then end=1; continue; fi
-    if [ -z "$p" ] && [[ $pid == RC:* ]]; then prc=${pid#RC:}; continue; fi
-    refuse "pid $pid has its cwd in $p"
-  done < <(python3 -I -B - cwd "$$" "$@" <<'PYEOF'
-import os, sys
+# The /proc scan: lib/proc_scan.sh (see its header). Without the helper every scan reports "no scan helper".
+# shellcheck source=../lib/proc_scan.sh
+if ! { [ -r "$bin_dir/../lib/proc_scan.sh" ] && . "$bin_dir/../lib/proc_scan.sh"; } 2>/dev/null; then
+  proc_scan() { PROC_SCAN_ERR="no scan helper"; return 1; }
+fi
 
-mode, me, paths = sys.argv[1], int(sys.argv[2]), [os.path.realpath(p) for p in sys.argv[3:]]
-try:
-    os.readlink("/proc/self/cwd")
-except OSError:
-    sys.exit(3)
-
-
-def inside(p, root):
-    return p == root or p.startswith(root.rstrip("/") + "/")
-
-
-_parents = {}
-
-
-def ppid(d):
-    if d not in _parents:
-        try:
-            with open(f"/proc/{d}/stat", "rb") as f:
-                _parents[d] = int(f.read().rsplit(b")", 1)[1].split()[1])
-        except (OSError, ValueError, IndexError):
-            _parents[d] = 0
-    return _parents[d]
-
-
-def mine(d):
-    # this tool or anything it started: walk the parent chain up to it
-    seen = 0
-    while d > 1 and seen < 64:
-        if d == me:
-            return True
-        d = ppid(d)
-        seen += 1
-    return False
-
-
-out = sys.stdout.buffer
-for d in os.listdir("/proc"):
-    if not d.isdigit():
-        continue
-    try:
-        cwd = os.readlink(f"/proc/{d}/cwd")
-    except OSError:
-        continue
-    hits = [p for p in paths if inside(cwd, p)]
-    if hits and not mine(int(d)):
-        for p in hits:
-            out.write(os.fsencode(p) + b"\0" + d.encode() + b"\0")
-out.write(b"\0END\0")
-out.flush()
-PYEOF
-printf '\0RC:%d\0' "$?"
-)
-  if [ -z "$prc" ] || ! [[ $prc =~ ^[0-9]+$ ]]; then refuse "cannot scan /proc (no exit status)"
-  elif [ "$prc" -ne 0 ]; then refuse "cannot scan /proc (exit $prc)"
-  elif [ "$end" -eq 0 ]; then refuse "cannot scan /proc (no end marker)"; fi
+# R3: a process whose cwd, executable or argument lies inside a given path uses it: refused, except this tool
+# and its own subprocesses. A scan that does not finish is refused as well.
+proc_users() {
+  local -a rec=()
+  local i rc=0
+  proc_scan rec others "$$" "$@" || rc=1
+  for ((i = 0; i + 2 < ${#rec[@]}; i += 3)); do
+    case ${rec[i + 2]} in
+      cwd) refuse "pid ${rec[i + 1]} has its cwd in ${rec[i]}" ;;
+      exe) refuse "pid ${rec[i + 1]} runs a program inside ${rec[i]}" ;;
+      *) refuse "pid ${rec[i + 1]} names a path inside ${rec[i]} in its arguments" ;;
+    esac
+  done
+  [ "$rc" = 0 ] || refuse "cannot scan /proc ($PROC_SCAN_ERR)"
 }
 
 # is_regen PATH: the LAST component of an ignored entry (git's collapsed form: node_modules/, sub/node_modules/,

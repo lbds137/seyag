@@ -60,9 +60,31 @@ mkcase b2b; OUT=$(CLAUDE_PROJECT_DIR="$D/sub" "$DR" widget b --archive "$AR" 2>&
 mkcase b3
 git -C "$D" worktree add -q -b worktree-agent-x "$D/.claude/worktrees/x" 2>/dev/null
 ( cd "$D/.claude/worktrees/x" && exec sleep 30 ) & spid=$!
-sleep 0.3
+wait_exec "$spid"
 dry; kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
 refused "a live process with its cwd in a worktree (R3)" "pid $spid has its cwd in"
+# R3 by what a process runs or names, not only its cwd; every process starts with its cwd at $T
+mkcase b3a
+mkdir -p "$D/__pycache__" && cp "$(type -P bash)" "$D/__pycache__/sh"
+(cd "$T" && exec -a waiter "$D/__pycache__/sh" -c 'trap "kill \$!" TERM EXIT; sleep 300 & wait') & wpid=$!
+wait_exec "$wpid"
+dry; kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
+refused "a process running a program inside the clone (R3)" "pid $wpid runs a program inside $D"
+[ "$(grep -c '^refuse: ' <<<"$OUT")" = 1 ] && ok "that is the only refuse line: the cache copy is ignored" || bad "b3a more refusals: $OUT"
+mkcase b3b
+(cd "$T" && exec bash -c 'trap "kill \$!" TERM EXIT; sleep 300 & wait' "$D/x") & wpid=$!
+wait_exec "$wpid"
+dry; kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
+refused "a process naming a path inside the clone in its arguments (R3)" "pid $wpid names a path inside $D in its arguments"
+[ "$(grep -c '^refuse: ' <<<"$OUT")" = 1 ] && ok "that is the only refuse line" || bad "b3b more refusals: $OUT"
+mkcase b3c
+(cd "$T" && exec bash -c 'trap "kill \$!" TERM EXIT; sleep 300 & wait' "$D-2/x") & wpid=$!
+wait_exec "$wpid"
+dry; kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
+[ "$RC" = 0 ] && ok "a sibling name ($D-2/x) in an argument is not inside the clone" || bad "b3c sibling argument (rc $RC): $OUT"
+mkcase b3d
+bash -c '"$1" widget b --archive "$2" >/dev/null 2>&1; echo "$?" > "$3"' parent "$DR" "$AR" "$C/b3d.rc" "$D"
+[ "$(cat "$C/b3d.rc" 2>/dev/null)" = 0 ] && ok "a tool started from a parent bash that has the clone as an argument exits 0" || bad "b3d parent argument (rc $(cat "$C/b3d.rc" 2>/dev/null))"
 mkcase b4
 git -C "$D" worktree add -q -b outside "$C/outside-wt" 2>/dev/null
 dry; refused "a worktree outside the clone (R4)" "worktree $C/outside-wt lies outside the clone: move or remove it first"
