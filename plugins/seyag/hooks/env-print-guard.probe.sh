@@ -640,6 +640,8 @@ expect_allow "SYG_ALLOW_ENV_PRINT=1 jq . .env" "SYG_ALLOW_ENV_PRINT=1 jq . .env"
 # lib/shell_quotes.py command_pipelines; single-quoted and selector/sink forms pass. ---
 # shellcheck disable=SC2016
 expect_deny "double-quoted command substitution" 'echo "$(env)"' "bulk environment dump via"
+expect_deny "env in a quoted substitution behind a \${x:-a #b}" 'echo ${x:-a #b}; echo "$(env)"' "bulk environment dump via"
+expect_deny "env beside a \${x:-a #b} in one substitution" 'echo "$(echo ${x:-a #b}; env)"' "bulk environment dump via"
 # shellcheck disable=SC2016
 expect_deny 'x="$(env)"' 'x="$(env)"' "bulk environment dump via"
 # shellcheck disable=SC2016

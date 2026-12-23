@@ -33,9 +33,9 @@ imports cannot see it). Fork mode only (#785 low 4): the module loads
 once per bundle process, so a later member's override is a no-op there —
 sys.modules is not reset between members.
 
-Only Python stdlib is imported at the top (plus lib/json_fields.py and
-lib/pr_claim_diff.py, which the loaders put on sys.path, and the guarded lib imports above), so
--I -B writes zero bytecode.
+Only Python stdlib is imported at the top (plus lib/json_fields.py, which
+the loaders put on sys.path, and the guarded lib imports above), so -I -B
+writes zero bytecode.
 """
 
 import json
@@ -45,7 +45,6 @@ import subprocess
 import sys
 
 import json_fields
-import pr_claim_diff
 
 # The late import (lib/shell_quotes.py + lib/outbound.py), kept late and
 # guarded: an import-time failure must fall back to the legacy scan rather
@@ -58,6 +57,11 @@ _lib_dir = os.environ.get("SYG_PR_MERGE_LIB_DIR") or ""
 if _lib_dir:
     sys.path.insert(0, _lib_dir)
 try:
+    try:
+        from pr_claim_diff import claim_diff  # noqa: E402
+    except Exception:
+        def claim_diff(_repo_scope_args, _pr_num):
+            return ""  # as after a failed fetch: no claims shown, gate intact
     from outbound import git_parts  # noqa: E402
     from shell_quotes import (  # noqa: E402
         MAX_WRAPPER_DEPTH,
@@ -75,6 +79,7 @@ try:
         resolve_placeholders,
         simple_commands,
         simple_commands_context,
+        strip_comments,
         strip_heredoc_bodies,
         strip_quoted,
         strip_quoted_indexed,
@@ -664,45 +669,8 @@ def scan_invocations(text):
     branchmove = False
     commands = simple_commands_context(text)
 
-    def _strip_comments_for_view(s):
-        out = []
-        i = 0
-        n = len(s)
-        q = None
-        while i < n:
-            ch = s[i]
-            if q is None:
-                if ch == "\\" and i + 1 < n:
-                    out.append(s[i : i + 2])
-                    i += 2
-                    continue
-                if ch in "\"'":
-                    q = ch
-                    out.append(ch)
-                    i += 1
-                    continue
-                if ch == "#" and (i == 0 or s[i - 1] in " \t\n;&|()"):
-                    nl = s.find("\n", i)
-                    if nl == -1:
-                        break
-                    i = nl
-                    continue
-            elif q == '"':
-                if ch == "\\" and i + 1 < n:
-                    out.append(s[i : i + 2])
-                    i += 2
-                    continue
-                if ch == '"':
-                    q = None
-            else:
-                if ch == "'":
-                    q = None
-            out.append(ch)
-            i += 1
-        return "".join(out)
-
     def _quote_stripped_view(s):
-        uncommented = _strip_comments_for_view(strip_heredoc_bodies(s))
+        uncommented = strip_comments(strip_heredoc_bodies(s))
         indexed = strip_quoted_indexed(uncommented)
         return indexed[0] if indexed is not None else uncommented
 
@@ -1525,8 +1493,10 @@ def check(payload_text):
             pass
         old_umask = os.umask(0o077)
         try:
-            fd = os.open(state_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
-                         0o600)
+            fd = os.open(
+                state_file,
+                os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW,
+                0o600)
         except OSError:
             os.umask(old_umask)
             return False
@@ -2143,7 +2113,7 @@ def check(payload_text):
     # The PR's diff, with control bytes made visible (matched lines are
     # printed in the banner). A failed fetch leaves it empty: the scan
     # silently produces nothing, and it never blocks a merge nor warns.
-    pr_diff = pr_claim_diff.claim_diff(repo_scope_args, pr_num)
+    pr_diff = claim_diff(repo_scope_args, pr_num)
     # The comment lines this diff ADDS, filtered to claim vocabulary. The
     # vocabulary and its anchoring live in lib/claim-shapes.sh (stand-down
     # already handled above). False positives cost one paragraph, never a

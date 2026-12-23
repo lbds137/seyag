@@ -1893,5 +1893,45 @@ check_equal(
     'echo "$(echo a \n)" b',
 )
 
+def _merge_seen(text):
+    return any("merge" in argv for argv in simple_commands(text))
+
+
+check_equal(
+    "simple_commands: sees a quoted $(…) behind ${x:-a #b}",
+    _merge_seen("echo ${x:-a #b}; echo \"$(gh pr merge 2002)\""),
+    True,
+)
+check_equal(
+    "simple_commands: sees a command beside ${x:-a #b} in one $(…)",
+    _merge_seen("echo \"$(echo ${x:-a #b}; gh pr merge 2002)\""),
+    True,
+)
+check_equal(
+    "simple_commands: sees a command beside $(( 1 #b )) in one $(…)",
+    _merge_seen("echo \"$(echo $(( 1 #b )); gh pr merge 2002)\""),
+    True,
+)
+check_equal(
+    "simple_commands: a quote in a heredoc body does not hide a # in a string",
+    _merge_seen("cat <<'E'\nsay \"\nE\necho \"a #b\"; echo \"$(gh pr merge 2002)\""),
+    True,
+)
+check_equal(
+    "simple_commands: a quoted $(…) in a real comment is not run",
+    _merge_seen("echo ${x:-a #b} # \"$(gh pr merge 2002)\""),
+    False,
+)
+check_equal(
+    "simple_commands: a single-quoted `…` behind ${x:-a #b} is not run",
+    _merge_seen("echo ${x:-a #b}; echo '`gh pr merge 2002`'"),
+    False,
+)
+check_equal(
+    "simple_commands: a quote in a heredoc body does not hide a real comment",
+    _merge_seen("cat <<'E'\nsay \"\nE\necho # \"$(gh pr merge 2002)\""),
+    False,
+)
+
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

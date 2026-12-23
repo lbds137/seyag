@@ -258,6 +258,8 @@ git -C "$r" config diff.srcPrefix src/
 printf '// base\n' > "$r/sub/t.ts"; git -C "$r" add sub/t.ts; git -C "$r" commit -q -m base
 printf '// base\n// PR #123\n' > "$r/sub/t.ts"
 expect block 'diff.relative + srcPrefix, commit -a from a subdirectory' 'git commit -a -m x' "$r/sub"
+expect block 'commit in a quoted substitution behind a ${x:-a #b}' 'echo ${x:-a #b}; echo "$(git commit -a -m x)"' "$d"
+expect block 'commit beside a ${x:-a #b} in one substitution' 'echo "$(echo ${x:-a #b}; git commit -a -m x)"' "$d"
 
 printf '\n--- bypass ---\n'
 expect pass 'SYG_ALLOW_TEMPORAL=1 in the commit prefix' 'SYG_ALLOW_TEMPORAL=1 git commit -a -m x' "$d"
