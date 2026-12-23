@@ -13,6 +13,11 @@
 # real time are never touched (the .last fixtures are content writes carrying the fetch epoch,
 # the same way); host-set SYG_WEEK_BURN_NOW / SYG_WEEK_BURN_RATE / SYG_WEEK_BURN_MARGIN_MIN /
 # CLAUDE_USAGE_WEEK_RESERVE are cleared, since rows that need them set their own.
+# Caller mode (any arguments: `lane` rows, the last block): the caller's own --ceiling, --rate,
+# --week, --reset, --read-at, --cap, --margin-min, --stale-min and --times, checked at the test
+# clock T against the burn-state rules: exit 0 with "CAP STATE [START LIFT]", exit 2 with the
+# reason on stderr for a bad value, and no log-mode knob applied. The Python function
+# burn_state (plugins/seyag/lib/week_burn.py) is compared with the command on a grid of values.
 # Usage: tests/week-burn-window.probe.sh   (from anywhere)
 
 set -uo pipefail
@@ -287,5 +292,177 @@ env_out=$(env -u SYG_CONFIG -u SYG_WEEK_BURN_MARGIN_MIN SYG_WEEK_BURN_RATE=20 \
 [ "$cfg_rc" = 0 ] && [ "$cfg_out" = 99 ] && [ "$env_rc" = 0 ] && [ "$env_out" = 75 ] \
     && ok "config.toml sets syg_week_burn_rate=10 and syg_week_burn_margin_min=60 (99) and env rate overrides (75)" \
     || bad "config.toml week-burn-window: cfg(rc=$cfg_rc out=[$cfg_out]) env(rc=$env_rc out=[$env_out])"
+
+# ---- Caller mode (lane). Base lane: ceiling 98, rate 4, margin 30 min, read at T, week 80, cap
+# 90: start is reset - 18000 and lift is reset - 9000. Each row is one group; lane_check records
+# a mismatch in lane_fail and lane_end prints the row's one line.
+lane_fail=0
+lane_check() {  # <want stdout> <flags...>: one run at the test clock; a mismatch marks the row
+    local want=$1 out rc err
+    shift
+    out=$(env XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW" "$@" 2>"$tmp/err"); rc=$?
+    err=$(cat "$tmp/err")
+    if [ "$rc" = 0 ] && [ "$out" = "$want" ] && [ -z "$err" ]; then return 0; fi
+    lane_fail=1
+    echo "  detail: [$*] rc=$rc out=[$out] want=[$want] err=[$err]"
+}
+lane_err() {  # <needle> <flags...>: exit 2, nothing on stdout, the error line (not the usage text, which lists every flag) names the needle
+    local needle=$1 out rc
+    shift
+    out=$(env XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW" "$@" 2>"$tmp/err"); rc=$?
+    if [ "$rc" = 2 ] && [ -z "$out" ] && grep "^week-burn-window: error:" "$tmp/err" | grep -q -- "$needle"; then return 0; fi
+    lane_fail=1
+    echo "  detail: [$*] rc=$rc out=[$out] needle=[$needle] err=[$(cat "$tmp/err")]"
+}
+lane_end() {  # <label>: the row's one line
+    if [ "$lane_fail" = 0 ]; then ok "$1"; else bad "$1"; fi
+    lane_fail=0
+}
+B=(--ceiling 98 --rate 4 --margin-min 30 --read-at "$T")
+
+lane_check "90 hold $((T+2000)) $((T+11000))" "${B[@]}" --week 80 --cap 90 --reset $((T+20000)) --times
+lane_end "lane: before the start the cap holds, and both times are given"
+
+lane_check "90 burning $((T-8000)) $((T+1000))" "${B[@]}" --week 80 --cap 90 --reset $((T+10000)) --times
+lane_end "lane: between start and lift it burns under the normal cap"
+
+lane_check "98 burning" "${B[@]}" --week 80 --cap 90 --reset $((T+9000))
+lane_check "90 burning" "${B[@]}" --week 80 --cap 90 --reset $((T+9001))
+lane_end "lane: the cap gives way to the ceiling at the lift, not a second before"
+
+lane_check "- hold $((T+1)) $((T+1))" "${B[@]}" --week 80 --reset $((T+18001)) --times
+lane_check "98 burning" "${B[@]}" --week 80 --reset $((T+18000))
+lane_end "lane: with no cap, start and lift are the same time"
+
+lane_check "90 hold $((T+1)) $((T+1))" "${B[@]}" --week 95 --cap 90 --reset $((T+4501)) --times
+lane_check "98 burning" "${B[@]}" --week 95 --cap 90 --reset $((T+4500))
+lane_end "lane: a week past the cap lifts when it starts"
+
+lane_check "99 burning $((T-17000)) -" "${B[@]}" --week 80 --cap 99 --reset $((T+1000)) --times
+lane_end "lane: a cap over the ceiling is never lowered"
+
+lane_check "90 hold - -" "${B[@]}" --week 98 --cap 90 --reset $((T+60)) --times
+lane_check "90 hold - -" "${B[@]}" --week 99 --cap 90 --reset $((T+60)) --times
+lane_end "lane: a week at or past the ceiling never burns"
+
+lane_check "98 burning" --ceiling 98 --rate 7 --margin-min 0 --read-at "$T" --week 97 --reset $((T+514))
+lane_check "- hold" --ceiling 98 --rate 7 --margin-min 0 --read-at "$T" --week 97 --reset $((T+515))
+lane_end "lane: a window with a fraction of a second opens on the whole second inside it"
+
+lane_check "90 hold - -" --ceiling 98 --rate 4 --margin-min 30 --week 80 --cap 90 --reset $((T+1000)) --times
+lane_check "90 hold - -" --ceiling 98 --rate 4 --margin-min 30 --week 80 --cap 90 --reset $((T+1000)) --read-at $((T-7201)) --times
+lane_check "90 hold - -" --ceiling 98 --rate 4 --margin-min 30 --week 80 --cap 90 --reset $((T+1000)) --read-at $((T+301)) --times
+lane_check "98 burning" --ceiling 98 --rate 4 --margin-min 30 --week 80 --cap 90 --reset $((T+1000)) --read-at $((T-7200))
+lane_check "98 burning" --ceiling 98 --rate 4 --margin-min 30 --week 80 --cap 90 --reset $((T+1000)) --read-at $((T+300))
+lane_check "98 burning" --ceiling 98 --rate 4 --margin-min 30 --week 80 --cap 90 --reset $((T+1000)) --read-at $((T-7201)) --stale-min 121
+lane_end "lane: a missing, stale or future reading never burns"
+
+L=(--ceiling 98 --rate 4 --margin-min 30 --read-at "$T" --cap 90 --times)
+lane_check "90 hold - -" "${L[@]}" --week 80 --reset ""
+lane_check "90 hold - -" "${L[@]}" --week 80 --reset -
+lane_check "90 hold - -" "${L[@]}" --week 80 --reset 0
+lane_check "90 hold - -" "${L[@]}" --week 80 --reset "$T"
+lane_check "90 hold - -" "${L[@]}" --week 80 --reset $((T-1))
+lane_check "90 hold - -" "${L[@]}" --week 80
+lane_check "90 hold - -" "${L[@]}" --week "" --reset $((T+1000))
+lane_check "90 hold - -" "${L[@]}" --week - --reset $((T+1000))
+lane_check "90 hold - -" --ceiling 98 --rate 4 --margin-min 30 --read-at "$T" --cap 90 --reset $((T+1000)) --times
+lane_end "lane: an unknown or past reset, or an unknown week, never burns"
+
+stamp=$(date -u -d @$((T+20000)) +%Y-%m-%dT%H:%M:%SZ)
+lane_check "90 hold $((T+2000)) $((T+11000))" "${B[@]}" --week 80 --cap 90 --reset "$stamp" --times
+lane_end "lane: a UTC stamp reads the same as its epoch"
+
+out=$(env SYG_WEEK_BURN_RATE=lots SYG_WEEK_BURN_MARGIN_MIN=-5 CLAUDE_USAGE_WEEK_RESERVE=50 \
+  XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW" "${B[@]}" --week 80 --cap 90 --reset $((T+9000)) 2>"$tmp/err"); rc=$?
+[ "$rc" = 0 ] && [ "$out" = "98 burning" ] && [ ! -s "$tmp/err" ] || { lane_fail=1; echo "  detail: rc=$rc out=[$out] err=[$(cat "$tmp/err")]"; }
+out=$(env SYG_WEEK_BURN_RATE=0.1 SYG_WEEK_BURN_MARGIN_MIN=600 \
+  XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW" "${B[@]}" --week 80 --cap 90 --reset $((T+20000)) 2>"$tmp/err"); rc=$?
+[ "$rc" = 0 ] && [ "$out" = "90 hold" ] && [ ! -s "$tmp/err" ] || { lane_fail=1; echo "  detail: rc=$rc out=[$out] err=[$(cat "$tmp/err")]"; }
+lane_end "lane: the log mode's settings neither change nor fail it"
+
+L2=(--read-at "$T" --week 80 --cap 90 --reset $((T+20000)))
+lane_err ceiling --ceiling 0 --rate 4 "${L2[@]}"
+lane_err ceiling --ceiling 101 --rate 4 "${L2[@]}"
+lane_err rate --ceiling 98 --rate 0 "${L2[@]}"
+lane_err rate --ceiling 98 --rate -1 "${L2[@]}"
+lane_err rate --ceiling 98 --rate nan "${L2[@]}"
+lane_err margin --ceiling 98 --rate 4 --margin-min -1 "${L2[@]}"
+lane_err --stale-min --ceiling 98 --rate 4 --stale-min -1 "${L2[@]}"
+lane_err --stale-min --ceiling 98 --rate 4 --stale-min nan "${L2[@]}"
+lane_err cap --ceiling 98 --rate 4 --read-at "$T" --week 80 --cap 101 --reset $((T+20000))
+lane_err --week --ceiling 98 --rate 4 --read-at "$T" --week abc --cap 90 --reset $((T+20000))
+lane_err --reset --ceiling 98 --rate 4 --read-at "$T" --week 80 --cap 90 --reset soon
+lane_err --rate --ceiling 98 "${L2[@]}"
+lane_err --bogus --ceiling 98 --rate 4 "${L2[@]}" --bogus
+lane_end "lane: a bad value is exit 2, named on stderr, nothing on stdout"
+
+# The function and the command agree on a grid: every decided state from burn_state (imported
+# with the lib dir on sys.path, which must print nothing) equals the command's line.
+cat > "$tmp/agree.py" <<'PY'
+import contextlib
+import io
+import os
+import subprocess
+import sys
+
+lib, ww, T = sys.argv[1], sys.argv[2], int(sys.argv[3])
+sys.path.insert(0, lib)
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    from week_burn import burn_state
+if buf.getvalue():
+    print("import printed:", repr(buf.getvalue()))
+    sys.exit(1)
+try:
+    burn_state(80, T + 1, T, ceiling=0, rate=4)
+    print("a ceiling of 0 did not raise")
+    sys.exit(1)
+except ValueError:
+    pass
+except BaseException as e:
+    print("a ceiling of 0 raised", type(e).__name__)
+    sys.exit(1)
+
+
+def fmt(v):
+    if v is None:
+        return "-"
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
+env = dict(os.environ, SYG_WEEK_BURN_NOW=str(T))
+fails = []
+n = 0
+for week in [0, 80, 90, 97.5, 98]:
+    for cap in [None, 0, 90, 99]:
+        for reset in [T - 1, T + 500, T + 9000, T + 18000, T + 90000]:
+            for read in [None, T]:
+                if read is None and cap not in (None, 90):
+                    continue
+                n += 1
+                st = burn_state(week, reset, T, ceiling=98, rate=4, margin_min=30, cap=cap, read_at=read)
+                want = f"{fmt(st.cap)} {'burning' if st.burning else 'hold'} {fmt(st.start)} {fmt(st.lift)}"
+                args = [ww, "--ceiling", "98", "--rate", "4", "--margin-min", "30",
+                        "--week", str(week), "--reset", str(reset), "--times"]
+                if cap is not None:
+                    args += ["--cap", str(cap)]
+                if read is not None:
+                    args += ["--read-at", str(read)]
+                got = subprocess.run(args, env=env, capture_output=True, text=True)
+                if got.returncode != 0 or got.stderr or got.stdout != want + "\n":
+                    fails.append((args, want, got.returncode, got.stdout, got.stderr))
+for f in fails[:5]:
+    print("mismatch:", f)
+print("agree" if not fails else f"{len(fails)} of {n} disagree")
+sys.exit(1 if fails else 0)
+PY
+agree=$(python3 -I -B "$tmp/agree.py" "$REPO/plugins/seyag/lib" "$WW" "$T" 2>&1); agree_rc=$?
+if [ "$agree_rc" = 0 ] && [ "$agree" = agree ]; then ok "lane: the command and burn_state agree"; else bad "lane: the command and burn_state agree: rc=$agree_rc $agree"; fi
+
+lane_check "98 burning" --ceiling 98 --rate 1e-320 --margin-min 30 --read-at "$T" --week 80 --cap 90 --reset $((T+20000))
+lane_end "lane: a tiny rate burns without a traceback"
 
 exit $fail
