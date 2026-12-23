@@ -464,13 +464,16 @@ def cmd_sync():
     if not checked:
         print("sync: no OR rows checked (endpoint returned nothing usable)")
         return 1
+    upd = copy.deepcopy(TABLE)
+    for k, f, _old, new in drift:
+        upd[k] = upd[k][:FIELDS.index(f)] + (new,) + upd[k][FIELDS.index(f) + 1:]
     # A cacheWrite the feed no longer publishes cannot drift; name one that is not
-    # the prompt-rate convention. A note only, never counted as drift.
+    # the prompt-rate convention, at the prompt rate after drift (upd). A note only, never counted as drift.
     notes = []
     for k in sorted(checked_keys):
         if k not in live or live[k].get("input_cache_write") is not None:
             continue
-        rate, write = TABLE[k][FIELDS.index("input")], TABLE[k][FIELDS.index("cacheWrite")]
+        rate, write = upd[k][FIELDS.index("input")], upd[k][FIELDS.index("cacheWrite")]
         if abs(write - rate) > 1e-9:
             notes.append(f"sync: {k} cacheWrite: table {write:g}, not published by the feed (convention: the prompt rate {rate:g})")
     summary = f"sync: {checked} OR row(s) checked"
@@ -486,9 +489,6 @@ def cmd_sync():
         print(f"  {k} {f}: table {old:g} -> live {new:g}")
     for note in notes:
         print(note)
-    upd = copy.deepcopy(TABLE)
-    for k, f, _old, new in drift:
-        upd[k] = upd[k][:FIELDS.index(f)] + (new,) + upd[k][FIELDS.index(f) + 1:]
     cand = {"modelPricing": {"overrides": {k: dict(zip(FIELDS, v)) for k, v in sorted(upd.items())}}}
     print("updated candidate (not written anywhere):")
     print_json(cand)
@@ -548,10 +548,12 @@ def scan_file(path, since):
     Lines that name a candidate are parsed for that id only until the id is confirmed.
     A file that cannot be opened yields [] and is named on stderr (a vanished one
     is silent); a read that fails part-way is named on stderr and ends the scan
-    with the ids found so far."""
+    with the ids found so far. A read that fails on the first block checked nothing,
+    and says so."""
     found = []
     seen = set()
     names = {}  # raw bytes -> model id, or None when there is nothing to report
+    blocks = 0  # blocks read so far: a failure before the first one leaves nothing checked
     try:
         fh = open(path, "rb")
     except FileNotFoundError:
@@ -567,9 +569,13 @@ def scan_file(path, since):
                     break
                 block += fh.readline()
             except OSError as e:
-                print(f"price-table: {path}: read failed part-way ({e}); the rest of the file is not checked",
-                      file=sys.stderr)
+                if blocks:
+                    print(f"price-table: {path}: read failed part-way ({e}); the rest of the file is not checked",
+                          file=sys.stderr)
+                else:
+                    print(f"price-table: {path}: read failed ({e}); not checked", file=sys.stderr)
                 break
+            blocks += 1
             tried = set()  # (model, line start) pairs already parsed in this block
             for m in MODEL_KEY.finditer(block):
                 raw = m.group(1)
@@ -626,7 +632,9 @@ def scan_all(files, since):
     """scan_file() for each file, in file order: inline when the files total under
     pool_min_bytes() or there is one worker only, else on a fork pool (batches of 8
     files keep the order, so the file named for an id stays the first one). A file that
-    vanishes counts as 0 bytes. A pool that cannot be made or breaks scans inline instead."""
+    vanishes counts as 0 bytes. A pool that cannot be made or breaks scans inline instead:
+    a pool that breaks part-way is followed by an inline scan, so its stderr lines can
+    appear twice."""
     total = 0
     for f in files:
         try:

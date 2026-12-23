@@ -3079,7 +3079,10 @@ unpriced_models|{}|unpriced_models
 book_requests|[["2026-10-12T09:00:00Z",1.5],"x"]|book_requests
 book_requests|[["2026-10-12T09:00:00Z"]]|book_requests
 book_requests|[[7,1.5]]|book_requests
-first_ts|5|first_ts'
+first_ts|5|first_ts
+first_ts|"0"|first_ts
+first_ts|"zzz"|first_ts
+last_ts|"zzz"|last_ts'
 mal_fail="" mal_n=0 mb="$B/mal"
 mkdir -p "$mb"
 while IFS='|' read -r key val field; do
@@ -3089,7 +3092,7 @@ while IFS='|' read -r key val field; do
   if [ "$(cat "$B/rc")" = 2 ] && grep -qF "the ledger entry for book:mal 2026-10-12 has a bad $field; fix that line of the ledger" "$B/err" \
      && cmp -s "$ML" "$mb/s$mal_n.before"; then :; else mal_fail="$mal_fail $field(rc=$(cat "$B/rc"))"; fi
 done <<< "$bad_shapes"
-if [ -z "$mal_fail" ] && [ "$mal_n" = 13 ]; then
+if [ -z "$mal_fail" ] && [ "$mal_n" = 16 ]; then
   ok "book: a ledger entry with a wrong-typed field exits 2, names the field and writes nothing"
 else bad "46u: $mal_n shapes, failing:$mal_fail (last err: $(cat "$B/err"))"; fi
 
@@ -3098,9 +3101,18 @@ NL="$B/null.jsonl"
 printf '%s\n' '{"session_id":"book:mal","day":"2026-10-12","last_ts":"2026-10-12T09:00:00Z","cost_usd":1.5,"requests":null,"request_ids":null,"models":{"m-a":{"requests":null,"input_tokens":null,"cost_usd":null}},"unpriced_models":null,"book_requests":null,"first_ts":null}' > "$NL"
 bk "$NL" book:mal "$(U m-a r-nl 2026-10-12T10:00:00Z '{"input_tokens":1000000}')"
 e=$(row "$NL" book:mal 2026-10-12)
-if [ "$(cat "$B/rc")" = 0 ] && [ "$(jf "$e" 'd["requests"], d["request_ids"], d["models"]["m-a"]["requests"], d["models"]["m-a"]["input_tokens"], d["models"]["m-a"]["cost_usd"], d["cost_usd"], d["unpriced_models"], len(d["book_requests"]), d["first_ts"]')" = "(1, ['r-nl'], 1, 1000000, 1.0, 2.5, [], 1, '2026-10-12T10:00:00Z')" ]; then
+if [ "$(cat "$B/rc")" = 0 ] && [ "$(jf "$e" 'd["requests"], d["request_ids"], d["models"]["m-a"]["requests"], d["models"]["m-a"]["input_tokens"], d["models"]["m-a"]["cost_usd"], d["cost_usd"], d["unpriced_models"], len(d["book_requests"]), d["first_ts"]')" = "(1, ['r-nl'], 1, 1000000, 1.0, 2.5, [], 1, '2026-10-12T09:00:00Z')" ]; then
   ok "46v: null entry keys and null model fields count as absent: the booking lands (requests 1, m-a \$1.00, entry \$2.50 with the kept \$1.50)"
 else bad "46v: rc=$(cat "$B/rc") e=$e err=$(cat "$B/err")"; fi
+
+# 46v2. An existing first_ts with an offset is compared in UTC: 11:00+02:00 is 09:00Z, so a 10:00Z booking keeps first_ts at 09:00Z.
+OFF="$B/offset.jsonl"
+printf '%s\n' '{"session_id":"book:mal","day":"2026-10-12","last_ts":"2026-10-12T09:00:00Z","cost_usd":1.5,"requests":1,"request_ids":["r0"],"models":{"m-a":{"requests":1,"input_tokens":1000000,"cost_usd":1.5}},"unpriced_models":[],"book_requests":[["2026-10-12T09:00:00Z",1.5]],"first_ts":"2026-10-12T11:00:00+02:00"}' > "$OFF"
+bk "$OFF" book:mal "$(U m-a r-off 2026-10-12T10:00:00Z '{"input_tokens":1000000}')"
+e=$(row "$OFF" book:mal 2026-10-12)
+if [ "$(cat "$B/rc")" = 0 ] && [ "$(jf "$e" 'd["first_ts"]')" = "2026-10-12T09:00:00Z" ]; then
+  ok "46v2: an offset first_ts is stored as UTC (11:00+02:00 is 09:00Z), so a 10:00Z booking keeps first_ts 09:00Z"
+else bad "46v2: rc=$(cat "$B/rc") e=$e err=$(cat "$B/err")"; fi
 
 # 46w. A model record missing some MODEL_FIELDS is filled with zeros and the sums are right.
 PM="$B/partial.jsonl"

@@ -757,8 +757,9 @@ def checked_entry(old):
     A key whose value is null counts as absent, so the default applies; any other wrong type
     raises BookError naming the field. It refuses instead of falling back to a default,
     because a default would drop recorded spend. The caller writes nothing on a refusal.
-    Only the types book relies on are checked. cost_usd and last_ts need no check here:
-    read_ledger passes on no entry with a bad one (valid_entry)."""
+    first_ts and last_ts must be times: book compares them as strings, so each is parsed and
+    stored back in UTC, and a bad one raises rather than being read as absent. cost_usd needs
+    no check here: read_ledger passes on no entry with a bad one (valid_entry)."""
     def bad(field):
         return BookError("the ledger entry for %s %s has a bad %s; fix that line of the ledger"
                          % (old["session_id"], old["day"], field))
@@ -787,8 +788,12 @@ def checked_entry(old):
             isinstance(usable["book_requests"], list)
             and all(isinstance(x, list) and len(x) >= 2 and isinstance(x[0], str) for x in usable["book_requests"])):
         raise bad("book_requests")
-    if "first_ts" in usable and not isinstance(usable["first_ts"], str):
-        raise bad("first_ts")
+    for k in ("first_ts", "last_ts"):
+        if k in usable:
+            try:
+                usable[k] = iso(parse_ts(usable[k]))
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                raise bad(k)
     return usable
 
 
@@ -849,7 +854,7 @@ def book(ledger, sid, doc, now, kind=None):
         # Defaults under the old entry's keys: an entry written by another version still loads.
         e = {
             "session_id": sid, "day": day, "route": os.environ.get("SYG_CREDIT_ROUTE", "") or DEFAULT_ROUTE,
-            "source": "book", "first_ts": iso(r["ts"]), "last_ts": iso(r["ts"]), "cost_usd": 0.0,
+            "source": "book", "first_ts": None, "last_ts": iso(r["ts"]), "cost_usd": 0.0,
             "requests": 0, "request_ids": [], "models": {}, "unpriced_models": [], **kept}
         e["models"] = {n: model_record(mm) for n, mm in e["models"].items()}
         cost = add_request(e["models"], r, rates)
@@ -864,7 +869,8 @@ def book(ledger, sid, doc, now, kind=None):
             key=lambda x: x[0])
         if r["request_id"] is not None:
             e["request_ids"] = sorted(set(e["request_ids"]) | {r["request_id"]})
-        e["first_ts"] = min(e["first_ts"], iso(r["ts"]))
+        # An entry with no first_ts started no later than its last_ts.
+        e["first_ts"] = min(e["first_ts"] or e["last_ts"], iso(r["ts"]))
         e["last_ts"] = max(e["last_ts"], iso(r["ts"]))
         e["unpriced_models"] = sorted(set(e["unpriced_models"]) | ({model} if rates is None else set()))
         e["updated_ts"] = iso(now)

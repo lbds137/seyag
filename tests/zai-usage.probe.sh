@@ -316,14 +316,25 @@ echo '{"as_of": 1, "source": "local", "stale_marker": 1}' > "$tmp/c4/cache/claud
 zs c4 ZAI_SPEND_QUOTA_URL="$QDOWN" -- --sweep; rc=$?
 jq -e '.v == 5 and .calW.pct == 40 and .calW.winv == 50 and (.files | has("/gone/old.jsonl") | not)' <<< "$(state c4)" >/dev/null \
     && ok "state: v3 -> v5, calW anchor kept, old file entries dropped" || bad "state bump (rc $rc): $(state c4)"
-jq -e '(has("stale_marker") | not) and .source == "local" and .week_pct == 0 and .anchors.calW.pct == 40' <<< "$(cache c4)" >/dev/null \
-    && ok "state: stale cache rebuilt, the kept anchor still yields week_pct" || bad "state bump cache: $(cache c4)"
+jq -e '(has("stale_marker") | not) and .source == "local" and (has("week_pct") | not) and (.anchors | has("calW") | not) and .stale_anchors == ["calW"]' <<< "$(cache c4)" >/dev/null \
+    && ok "state: stale cache rebuilt, the anchor with no weights gives no week_pct and is listed in stale_anchors" || bad "state bump cache: $(cache c4)"
+line4=$(zs c4 ZAI_SPEND_QUOTA_URL="$QDOWN" -- --line 2>&1)
+[[ "$line4" == *"· local est · weights changed since --calibrate: recalibrate" ]] \
+    && ok "state: the local-estimate line ends with the recalibrate hint" || bad "stale anchor --line hint: $line4"
 mkdir -p "$tmp/c4b/state/zai-spend"
 jq -n '{v: 4, files: {"/gone/old.jsonl": {offset: 9, glm: true, hours: {"1": {"i5": 1}}}},
         calW: {pct: 40, at: 123, winv: 50.0}}' > "$tmp/c4b/state/zai-spend/state.json"
 zs c4b ZAI_SPEND_QUOTA_URL="$QDOWN" -- --sweep; rc=$?
 jq -e '.v == 5 and .calW.pct == 40 and .calW.winv == 50 and (.files | has("/gone/old.jsonl") | not)' <<< "$(state c4b)" >/dev/null \
     && ok "state: v4 -> v5, calW anchor kept, old file entries dropped" || bad "state bump from v4 (rc $rc): $(state c4b)"
+# 4w. An anchor whose weights match the current table still yields week_pct after the format bump.
+mkdir -p "$tmp/c4w/state/zai-spend"
+jq -n '{v: 4, files: {}, calW: {pct: 40, at: 123, winv: 50.0, weights: {main: [1.0, 3.0], glm54: [0.67, 2.0], flash: [0.4, 1.2]}}}' > "$tmp/c4w/state/zai-spend/state.json"
+zs c4w ZAI_SPEND_QUOTA_URL="$QDOWN" -- --sweep; rc=$?
+jq -e '.v == 5 and .calW.pct == 40' <<< "$(state c4w)" >/dev/null \
+    && jq -e '(.week_pct | type) == "number" and .anchors.calW.pct == 40 and (has("stale_anchors") | not)' <<< "$(cache c4w)" >/dev/null \
+    && ok "state: an anchor with the current weights survives the bump and still yields week_pct" \
+    || bad "state bump with current weights (rc $rc): state=[$(state c4w)] cache=[$(cache c4w)]"
 
 # Transcript fixture (cases 5 and 6): an hour ago, so inside both windows. glm-5.3 twice (thinking
 # above output once: added; below once: not), glm-5.3-flash once (thinking added), a Claude reply
@@ -404,6 +415,8 @@ jq -e --argjson r "$want_reset" '.calW.pct == 40 and .calW.winv == 2.4 and .cal5
 jq -e --argjson r "$want_reset" '.week_pct == 40 and .five_hour_pct == 20 and .week_reset_at == $r and .source == "local"' \
     <<< "$(cache c5)" >/dev/null \
     && ok "calibrate: cache gains week_pct/five_hour_pct derived from winv" || bad "calibrate cache: $(cache c5)"
+jq -e '.calW.weights == {main: [1.0, 3.0], glm54: [0.67, 2.0], flash: [0.4, 1.2]} and .cal5.weights == .calW.weights' <<< "$(state c5)" >/dev/null \
+    && ok "calibrate: each anchor saves the weight table it was taken under" || bad "calibrate weights: $(state c5)"
 
 # 7. --calibrate waits for the sweep lock before its state write: held externally, no calW lands;
 # released, calibrate finishes and calW does. (The holder gives up after 10 s on its own.)
@@ -521,7 +534,7 @@ out=$(zs c5 "${TR[@]}" -- --calibrate 40 0 2>&1); rc=$?
     && ok "--calibrate 40 0: rc 2, usage line, existing state unchanged" || bad "--calibrate 40 0 (rc $rc): out=[$out] state=[$(state c5)]"
 
 mkdir -p "$tmp/cal-zero/state/zai-spend"
-jq -n '{v: 4, files: {}, calW: {pct: 0, at: 123, winv: 2.4}}' > "$tmp/cal-zero/state/zai-spend/state.json"
+jq -n '{v: 4, files: {}, calW: {pct: 0, at: 123, winv: 2.4, weights: {main: [1.0, 3.0], glm54: [0.67, 2.0], flash: [0.4, 1.2]}}}' > "$tmp/cal-zero/state/zai-spend/state.json"
 err1=$(zs cal-zero "${TR[@]}" -- --sweep 2>&1); rc1=$?
 out2=$(zs cal-zero "${TR[@]}" -- --json 2>"$tmp/cal-zero.err"); rc2=$?; err2=$(cat "$tmp/cal-zero.err")
 [ $rc1 = 0 ] && [ $rc2 = 0 ] && [ -z "$err1$err2" ] && jq -e '.source == "local" and (has("week_pct") | not)' <<< "$out2" >/dev/null \
