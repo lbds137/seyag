@@ -1,9 +1,10 @@
 ---
 id: TASK-560
 title: 'pre-push: a grafts file can hide a commit from the public-repo scan'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T13:18:00Z'
+updated_date: '2026-12-23T15:17:56Z'
 labels:
   - hooks
   - security
@@ -24,6 +25,14 @@ Fix used in TASK-538 (`prepush_secrets.py`, NO_GRAFTS): GIT_GRAFT_FILE set to a 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A public-repo push whose private term sits in a commit that a grafts file hides is refused
-- [ ] #2 The setting lives in one place, GIT_ENV, and the TASK-538 graft rows still pass
+- [x] #1 A public-repo push whose private term sits in a commit that a grafts file hides is refused
+- [x] #2 The setting lives in one place, GIT_ENV, and the TASK-538 graft rows still pass
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in #904 (6e731641). `hooks/lib/prepush_env.py` sets the git environment (no replace refs, no grafts) for all four pre-push checks, so the shared home is that module and not GIT_ENV, which now calls it. The TASK-538 graft rows still pass.
+
+Measured on local bare repos: a grafted-out commit the remote lacks is left out of the pack and the remote refuses the push, so no way was found to leak an unread commit through the public-repo scan. Code commits already on a side branch did reach main behind a backlog-only tip; the direct-push check now refuses that. The #900 review lows went in with it.
+<!-- SECTION:FINAL_SUMMARY:END -->
