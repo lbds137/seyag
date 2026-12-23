@@ -1,9 +1,10 @@
 ---
 id: TASK-475
 title: A held live checkout refuses a fast-forward
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-19T22:20:00Z'
+updated_date: '2026-12-23T21:15:23Z'
 labels:
   - guards
 dependencies: []
@@ -19,7 +20,19 @@ A hold on the live checkout (do not pull until told) exists only as prose in a r
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With the hold set, `git pull --ff-only` (with and without extra flags) on the live checkout is refused and names the reason
-- [ ] #2 With no hold set, pulls behave as before
-- [ ] #3 Probe rows cover both, and the refusal is seen red first
+- [x] #1 With the hold set, `git pull --ff-only` (with and without extra flags) on the live checkout is refused and names the reason
+- [x] #2 With no hold set, pulls behave as before
+- [x] #3 Probe rows cover both, and the refusal is seen red first
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in #922 (97091ef0). `checkout-hold set REASON` holds a repo's main working tree, `lift` releases it and `status` prints it. The hold is opt-in per checkout; `SYG_ALLOW_LIVE_CHECKOUT=1` still bypasses.
+
+- #1: `live-checkout-guard` refuses a pull or merge in an agent session, and a `reference-transaction` hook refuses it in a plain terminal; both print the reason. The hook refuses the `ORIG_HEAD` update, because by the time the branch ref moves the new files are already written.
+- #2: the 237 earlier guard rows pass unedited, and a control row pulls normally with no hold.
+- #3: rows cover both, seen red first; refusal rows check file content, status and HEAD.
+
+Known gaps, in the tool's header: an up-to-date pull is refused too; a plain terminal's `reset --hard`, `checkout` and `rebase` are not stopped; a repo-local `core.hooksPath` skips the hook. The review lows are carried for the next same-area PR.
+<!-- SECTION:FINAL_SUMMARY:END -->
