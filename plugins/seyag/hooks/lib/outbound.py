@@ -158,9 +158,10 @@ import re
 import subprocess
 from collections import namedtuple
 
-from shell_quotes import (command_pipelines, strip_redirections, substitution_spans,
+from shell_quotes import (command_pipelines, strip_redirections,
                           unwrap_runners)
 from shell_state import State, apply_dir_builtin, expand_vars, walk
+from prose_skip import executed_spans, names_shell
 import commit_diff
 import git_unanswered
 from prepush_scan import short_ref
@@ -716,11 +717,16 @@ def pushed_messages(sources, directory):
     return out
 
 
-def all_pipelines(text, depth=0):
+def all_pipelines(text, depth=0, shell_fed=None):
+    """The pipelines of `text` and of its command-substitution spans, two levels
+    deep. `shell_fed` (None: `names_shell(text)`, decided on the outermost text)
+    is carried down, so a span nested in text a shell runs is read too."""
+    if shell_fed is None:
+        shell_fed = names_shell(text)
     result = list(command_pipelines(text))
     if depth < 2:
-        for span in substitution_spans(text):
-            result.extend(all_pipelines(span, depth + 1))
+        for span in executed_spans(text, shell_fed):
+            result.extend(all_pipelines(span, depth + 1, shell_fed))
     return result
 
 

@@ -114,10 +114,10 @@ from shell_quotes import (
     resolve_placeholders,
     strip_heredoc_bodies,
     strip_quoted_indexed,
-    substitution_spans,
     substitution_spans_matching,
     wrapped_command_strings,
 )
+from prose_skip import executed_spans, names_shell
 
 # Characters that end the first command in the quote-stripped view. `&` covers
 # both `&&` (checked for explicitly below) and a background `&`; `(`/`)` a
@@ -276,7 +276,7 @@ def _erased_executing_heredoc(text):
 _MAX_SUBSTITUTION_DEPTH = 8
 
 
-def _substitution_hides_execution(text, predicate, keep_bodies=False, depth=0):
+def _substitution_hides_execution(text, predicate, keep_bodies=False, depth=0, shell_fed=None):
     """True when a command substitution of `text`, at any nesting depth, holds
     an executing span that `substitution_spans_matching` strips past: it
     cleans each OUTERMOST span with `strip_quoted`, which erases a quoted
@@ -293,13 +293,17 @@ def _substitution_hides_execution(text, predicate, keep_bodies=False, depth=0):
     caller that found an unquoted heredoc delimiter: bash expands
     `$(…)`/backticks in that body, so a substitution there runs, and the
     strip would have erased it (a quoted body's span is data; reading it too
-    only over-voids, the direction `_unquoted_heredoc` already takes)."""
+    only over-voids, the direction `_unquoted_heredoc` already takes).
+    `shell_fed` (None: `names_shell` on `text` as received) is carried down, so a
+    span nested in text a shell runs is followed too."""
     if depth > _MAX_SUBSTITUTION_DEPTH:
         return True
-    for span in substitution_spans(text if keep_bodies else strip_heredoc_bodies(text)):
+    if shell_fed is None:
+        shell_fed = names_shell(text)
+    for span in executed_spans(text if keep_bodies else strip_heredoc_bodies(text), shell_fed):
         if wrapped_command_strings(span) or substitution_spans_matching(f"$({span})", predicate):
             return True
-        if _substitution_hides_execution(span, predicate, depth=depth + 1):
+        if _substitution_hides_execution(span, predicate, depth=depth + 1, shell_fed=shell_fed):
             return True
     return False
 

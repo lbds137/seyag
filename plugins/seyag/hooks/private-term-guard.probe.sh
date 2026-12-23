@@ -427,6 +427,12 @@ run 2 "body file: gh pr create --body-file with env var" "$PUB" "${T[@]}" JOB_DI
   'gh pr create --title t --body-file "$JOB_DIR/body.txt"'
 run 2 "body file: B=body.txt; gh pr create --body-file \"\$B\"" "$PUB" "${T[@]}" -- \
   'B=body.txt; gh pr create --title t --body-file "$B"'
+# TASK-200: a body file named in a command a shell runs is read at any depth; the same
+# text printed by echo runs nothing and is not read. The term sits only in body.txt.
+run 2 "TASK-200: a body file named in text fed to bash is read" "$PUB" "${T[@]}" -- \
+  "bash -c \"\$(echo 'x=\$(gh pr create --title t --body-file body.txt)')\""
+run 0 "TASK-200: a body file named in printed text is not read" "$PUB" "${T[@]}" -- \
+  "echo \"\$(echo 'x=\$(gh pr create --title t --body-file body.txt)')\""
 run 2 "unknown dir: staged file holding a term in public cwd" "$STG" -u UNSETVAR "${T[@]}" -- \
   'cd $UNSETVAR && git commit -m ok'
 run 2 "unknown dir: unpushed commit message holding a term in public cwd" "$PMSG" -u UNSETVAR "${T[@]}" -- \

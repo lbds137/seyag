@@ -1309,6 +1309,25 @@ class ExecutingSpansVoidTheRead(unittest.TestCase):
             self._assert_voided(f"cd /other && {inner}")
             self._assert_voided(f"git -C /other commit -m a && {inner}")
 
+    def test_span_fed_to_a_shell_hides_execution_at_depth(self):
+        # TASK-200: `echo 'x=$(git commit …)'` is inert prose on its own, but a
+        # `bash -c` around it runs the text, so the shell word on the outermost
+        # text carries down and the nested commit is seen. The control, printed
+        # by echo, stays clear.
+        def commit(s):
+            return branch_switch._COMMIT_WORD.search(s) is not None
+
+        self.assertTrue(
+            branch_switch._substitution_hides_execution(
+                "bash -c \"$(echo 'x=$(git commit -m x)')\"", commit
+            )
+        )
+        self.assertFalse(
+            branch_switch._substitution_hides_execution(
+                "echo \"$(echo 'x=$(git commit -m x)')\"", commit
+            )
+        )
+
     def test_unquoted_heredoc_body_substitution_voids_the_read(self):
         # Compensating entry, FN-executing axis: bash expands `$(...)` and
         # backticks in the body of an UNQUOTED-delimiter heredoc. The stripped

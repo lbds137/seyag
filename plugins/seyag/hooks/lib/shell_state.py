@@ -38,10 +38,10 @@ from shell_quotes import (
     strip_heredoc_bodies,
     strip_redirections,
     substitution_span_offsets,
-    substitution_spans,
     unwrap_runners,
     wrapped_command_strings,
 )
+from prose_skip import executed_spans, names_shell
 
 GLOB_CHARS = set("*?[")
 MAX_WORLDS = 64
@@ -118,7 +118,8 @@ def expand_vars(word, state):
     """Replace `$NAME` and `${NAME}` in `word` from `state` (`PWD`, `OLDPWD`,
     `state.vars`, else `os.environ`). A name with no value, a `vars` entry of
     None, or any other `$` form leaves `$` in the word so it stays
-    unresolvable."""
+    unresolvable. A name in `_BASH_SET_NAMES` always stays unresolved, even
+    when `state.vars` or the environment holds a value for it."""
     if word is None or "$" not in word:
         return word
 
@@ -509,9 +510,14 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
     unchanged to every recursive walk), a `$(…)` or backtick span whose opener
     sits strictly inside a `single_quoted_regions(scan_text)` region is dropped
     from `pending` as inert prose; otherwise `pending` comes from
-    `substitution_spans(scan_text)` unchanged. Defaults to `False` so other
-    callers keep the fail-closed extract-everything fallback."""
+    `executed_spans(scan_text, ctx.shell_fed)`. `ctx.shell_fed` is decided
+    once per depth-0 walk by `names_shell` on the outermost text: when a shell
+    word appears there, single quotes hide nothing at any depth, and the span
+    fed to it is walked. A replay of `ctx.leftovers` keeps that verdict.
+    Defaults to `False` so other callers keep the fail-closed extract-everything fallback."""
     tokens, _, scan_text = _tokens_of(text)
+    if depth == 0 or not hasattr(ctx, "shell_fed"):
+        ctx.shell_fed = names_shell(text)
     if skip_single_quoted_spans:
         sq_regions = single_quoted_regions(scan_text)
         pending = []
@@ -527,7 +533,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                 continue
             pending.append(scan_text[s:e])
     else:
-        pending = list(substitution_spans(scan_text))
+        pending = list(executed_spans(scan_text, ctx.shell_fed))
     if scan_text != text:
         pending.extend(heredoc_body_spans(text))
     merged = []

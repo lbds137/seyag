@@ -231,6 +231,44 @@ check(
     ([n for n, _, _ in recs], ctx.leftovers),
     (["echo", "bash"], [("cd a", MAX_WRAPPER_DEPTH + 1)]),
 )
+# --- TASK-200: a span nested in text a shell runs is walked; the verdict is decided once per depth-0 walk ---
+def walk_names(text, ctx, depth=0):
+    names = []
+
+    def run_command(argv, st, c):
+        names.append(argv[0])
+        verb = {"cd": do_cd}.get(argv[0])
+        if verb:
+            verb(st, argv[1:])
+
+    walk(text, depth, State(BASE, payload_cwd=BASE), ctx, run_command)
+    return names
+
+
+check(
+    "TASK-200: a span nested in text fed to a shell is walked",
+    "cd" in walk_names("bash -c \"$(echo 'x=$(cd a)')\"", Ctx()),
+    True,
+)
+check(
+    "TASK-200: a span nested in printed text is not walked",
+    "cd" in walk_names("echo \"$(echo 'x=$(cd a)')\"", Ctx()),
+    False,
+)
+leftover_ctx = Ctx()
+leftover_names = walk_names("eval \"$(printf \"%s\" 'x=$(cd a)')\"", leftover_ctx)
+for leftover_span, leftover_depth in list(leftover_ctx.leftovers):
+    leftover_names += walk_names(leftover_span, leftover_ctx, leftover_depth)
+check("TASK-200: a leftover replay with the same ctx keeps the verdict", "cd" in leftover_names, True)
+shared_ctx = Ctx()
+first_names = walk_names("bash -c \"$(echo 'x=$(cd a)')\"", shared_ctx)
+second_names = walk_names("echo \"$(echo 'x=$(cd a)')\"", shared_ctx)
+check(
+    "TASK-200: a new depth-0 walk decides again",
+    ("cd" in first_names, "cd" in second_names),
+    (True, False),
+)
+
 _, ctx, _ = run("cd a; true")
 check(
     "walk records each state it passes through in ctx.visited",

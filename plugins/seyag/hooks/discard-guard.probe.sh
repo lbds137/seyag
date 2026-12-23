@@ -659,6 +659,17 @@ git -C '$REPO' reset HEAD --hard"
 ask  "R23: verbatim block chained with bash -c git -C reset --hard, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
 bash -c 'git -C \"$REPO\" reset --hard \"$REQ_SHA\"'"
 
+# R23b (TASK-200): the same chained reset with a reset nested in text a shell runs. The
+# view collapses bash -c "$(echo ...)", so the walk must reach the nested span.
+ask  "R23b: verbatim block chained with a reset nested in text fed to bash, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+bash -c \"\$(echo 'x=\$(git -C \"$REPO\" reset --hard HEAD~1)')\""
+# R23c (TASK-200): the same nested reset with no block in front.
+ask  "R23c: nested reset --hard HEAD~1 in text fed to bash, asks" "$REPO" "bash -c \"\$(echo 'x=\$(git reset --hard HEAD~1)')\""
+# R23d (TASK-200): the block chained with a quoted-path reset in a double-quoted
+# substitution. The span keeps its inner quotes; the tokenizer's word does not.
+ask  "R23d: verbatim block chained with a quoted-path reset in a double-quoted substitution, asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+X=\"\$(git -C \"$REPO\" reset --hard HEAD~1)\""
+
 # R24: a ref-source restore over the ignored file, `=` spelling: the source
 # is neither HEAD nor the index, so the clean check must consult ignored
 # files and the hit stands.
