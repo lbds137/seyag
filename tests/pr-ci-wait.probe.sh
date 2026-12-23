@@ -113,6 +113,8 @@ FIXTURE_HEAD_SHA=$(git -C "$FIXTURE_REPO" rev-parse HEAD)
 #                       (default `MERGEABLE`)
 #   FAKE_GH_MERGEABLE_EXIT its exit code (default 0; non-zero also prints
 #                       `gh: HTTP 502` to stderr)
+#   FAKE_GH_MERGEABLE_ONCE a file path: while it exists, the next mergeable
+#                       call deletes it and prints `UNKNOWN`
 #   FAKE_GH_CALL_LOG    file every gh invocation is appended to, one line per
 #                       call (unset: not logged)
 #   FAKE_GH_WORKFLOWS_LOG file the workflow-list endpoints are appended to, one
@@ -217,6 +219,11 @@ case "$CMD" in
             if [ "${FAKE_GH_MERGEABLE_EXIT:-0}" -ne 0 ]; then
               echo "gh: HTTP 502" >&2
               exit "$FAKE_GH_MERGEABLE_EXIT"
+            fi
+            if [ -n "${FAKE_GH_MERGEABLE_ONCE:-}" ] && [ -e "$FAKE_GH_MERGEABLE_ONCE" ]; then
+              rm -f "$FAKE_GH_MERGEABLE_ONCE"
+              echo "UNKNOWN"
+              exit 0
             fi
             echo "${FAKE_GH_MERGEABLE:-MERGEABLE}"
             exit 0
@@ -513,9 +520,9 @@ run "stuck-check lookup error: no warning, no crash" 1 \
   && pass "stuck-check lookup error: no warning, no crash, still waits" \
   || fail "stuck-check lookup error: no warning, no crash, still waits"
 N_LOOKUPS=$(wc -l < "$JL")
-[ "$N_LOOKUPS" -ge 1 ] \
-  && pass "stuck-check lookup error: jobs lookup attempted before the error (lookups=$N_LOOKUPS)" \
-  || fail "stuck-check lookup error: jobs lookup attempted before the error (lookups=$N_LOOKUPS)"
+[ "$N_LOOKUPS" -ge 1 ] && grep -qF "runs/20/" "$JL" \
+  && pass "stuck-check lookup error: jobs lookup attempted for run 20 before the error (lookups=$N_LOOKUPS)" \
+  || fail "stuck-check lookup error: jobs lookup attempted for run 20 before the error (lookups=$N_LOOKUPS)"
 
 # a queued run with no created_at: no warning, no crash
 NO_CREATED='{"id":23,"name":"CodeQL","status":"queued","conclusion":null,"run_attempt":1}'
@@ -533,13 +540,15 @@ run "queued run without created_at: no warning, no crash" 1 \
 
 # the stuck-queued hint: push first, then re-run on the new head SHA
 D=$(seq_dir stuck-queued-hint "[$DONE_CI,$STUCK_QUEUED]")
+SQH_JL="$WORK/stuck-queued-hint.jobs.log"; : > "$SQH_JL"
 run "stuck queued hint wording" 1 \
   FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1 \
-  FAKE_GH_JOBS_TOTAL=0
+  FAKE_GH_JOBS_TOTAL=0 FAKE_GH_JOBS_LOG="$SQH_JL"
 [[ "$OUT" == *"push a commit"* && "$OUT" == *"gh pr update-branch --rebase"* \
-   && "$OUT" == *"re-run pr-ci-wait on the new head SHA"* && "$OUT" == *"gh run cancel 20"* ]] \
-  && pass "stuck queued hint: push a commit, rebase fallback, re-run on new SHA, cancel hint" \
-  || fail "stuck queued hint: push a commit, rebase fallback, re-run on new SHA, cancel hint"
+   && "$OUT" == *"re-run pr-ci-wait on the new head SHA"* && "$OUT" == *"gh run cancel 20"* \
+   && "$OUT" == *"the cancel may be refused"* ]] && grep -qF "runs/20/" "$SQH_JL" \
+  && pass "stuck queued hint: push a commit, rebase fallback, re-run on new SHA, cancel hint, job lookup for run 20" \
+  || fail "stuck queued hint: push a commit, rebase fallback, re-run on new SHA, cancel hint, job lookup for run 20"
 
 # --- 7b. positive control: a failed run WITH jobs releases, and the job-count
 #          lookup is cached across polls and pins the attempt. Step 1 holds a
@@ -1317,7 +1326,7 @@ SHA_ARG="${S9_BLOB_SHA:0:10}" run "S9: short SHA naming a blob rejected" 2 \
   || { fail "S9: blob short SHA rejected as non-commit with no gh calls"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
 SHA_ARG="$FIXTURE_HEAD_SHA"
 
-# --- M1..M5. startup mergeable state reporting ------------------------------
+# --- M1..M6. startup mergeable state reporting ------------------------------
 
 # M1. MERGEABLE prints once before CI_COMPLETE and exits 0.
 D=$(seq_dir m1-mergeable "[$DONE_CI]")
@@ -1344,15 +1353,20 @@ else
   printf '%s\n' "$OUT" | sed 's/^/      /'
 fi
 
-# M3. UNKNOWN prints mergeable: UNKNOWN once.
+# M3. UNKNOWN prints mergeable: UNKNOWN once, names pr-state, and is read a second time (two pr view calls).
 D=$(seq_dir m3-unknown "[$DONE_CI]")
+GH_LOG_M3="$WORK/gh-m3.log"; : > "$GH_LOG_M3"
 run "M3: UNKNOWN prints at startup" 0 \
-  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= FAKE_GH_MERGEABLE=UNKNOWN
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= FAKE_GH_MERGEABLE=UNKNOWN \
+  FAKE_GH_CALL_LOG="$GH_LOG_M3"
 M3_CNT=$(grep -cF 'mergeable: UNKNOWN' <<<"$OUT")
-if [ "$M3_CNT" -eq 1 ] && [[ "$OUT" == *"CI_COMPLETE"* ]]; then
-  pass "M3: mergeable: UNKNOWN printed once"
+M3_VIEW_CNT=$(grep -c '^pr view ' "$GH_LOG_M3" 2>/dev/null || true)
+M3_VIEW_CNT=${M3_VIEW_CNT:-0}
+if [ "$M3_CNT" -eq 1 ] && [ "$M3_VIEW_CNT" -eq 2 ] && [[ "$OUT" == *"CI_COMPLETE"* ]] \
+  && [[ "$OUT" == *"still computing it"* && "$OUT" == *"pr-state 8"* ]]; then
+  pass "M3: mergeable: UNKNOWN printed once, pr view read twice, names pr-state 8"
 else
-  fail "M3: mergeable: UNKNOWN printed once (count=$M3_CNT)"
+  fail "M3: mergeable: UNKNOWN printed once, pr view read twice, names pr-state 8 (count=$M3_CNT view_cnt=$M3_VIEW_CNT)"
   printf '%s\n' "$OUT" | sed 's/^/      /'
 fi
 
@@ -1392,7 +1406,21 @@ else
   printf '%s\n' "$OUT" | sed 's/^/      /'
 fi
 
-# --- W1..W6. env-named workflows absent from the watched repo (TASK-437) -----
+# M6. UNKNOWN on the first read, CONFLICTING on the re-read: one CONFLICTING warning, no UNKNOWN line.
+D=$(seq_dir m6-unknown-then-conflicting "[$DONE_CI]")
+M6_ONCE="$WORK/m6-mergeable-once"; : > "$M6_ONCE"
+run "M6: UNKNOWN then CONFLICTING -> one CONFLICTING warning, exits 0" 0 \
+  FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=CI SYG_CI_REVIEW= FAKE_GH_MERGEABLE=CONFLICTING \
+  FAKE_GH_MERGEABLE_ONCE="$M6_ONCE"
+M6_CNT=$(grep -cF 'mergeable: CONFLICTING' <<<"$OUT")
+if [ "$M6_CNT" -eq 1 ] && [[ "$OUT" != *"mergeable: UNKNOWN"* ]]; then
+  pass "M6: UNKNOWN re-read to CONFLICTING: one CONFLICTING warning, no UNKNOWN line"
+else
+  fail "M6: UNKNOWN re-read to CONFLICTING: one CONFLICTING warning, no UNKNOWN line (count=$M6_CNT)"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# --- Wa..Wg (with Wc2, Wc3). env-named workflows absent from the watched repo (TASK-437) ---
 # FAKE_GH_WORKFLOWS stands in for the post-`--jq` workflow list. Unset, the
 # list call fails, which is the path every case above takes (names kept).
 
@@ -1452,6 +1480,19 @@ else
   printf '%s\n' "$OUT" | sed 's/^/      /'
 fi
 
+# Wc3. review AUTO-DETECTED (SYG_CI_REVIEW unset) from the fixture repo, absent from the list: the
+#      review check is held and reported missing, not dropped as if it were an env-named name.
+D=$(seq_dir wc3-review-autodetected-absent "[$DONE_CI]")
+run "Wc3: auto-detected review absent from the list -> review missing, not dropped" 1 \
+  FAKE_GH_SEQ_DIR="$D" FAKE_GH_WORKFLOWS='{"total":1,"names":["CI"]}' \
+  SYG_CI_ANCHOR=CI PR_CI_WAIT_GRACE_S=0.3 PR_CI_WAIT_MAX_S=5
+if [[ "$OUT" == *"CI_GATE_REVIEW_MISSING"* && "$OUT" != *"matches no workflow"* ]]; then
+  pass "Wc3: CI_GATE_REVIEW_MISSING and no 'matches no workflow' line"
+else
+  fail "Wc3: CI_GATE_REVIEW_MISSING and no 'matches no workflow' line"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
 # Wd. list FAILS: the configured anchor is kept, so the gate holds and times out.
 D=$(seq_dir wd-list-fails "[$DONE_CI]")
 run "Wd: workflow list fails -> anchor kept, gate holds to timeout" 1 \
@@ -1492,17 +1533,30 @@ else
   printf '%s\n' "$OUT" | sed 's/^/      /'
 fi
 
-# --- AS15. automerge success prints the pr-closeout line; another non-skipped conclusion does not ---
+# Wg. the list's total is JSON true (a boolean, not a count): the list is unusable, so the anchor is kept.
+D=$(seq_dir wg-boolean-total "[$DONE_CI]")
+run "Wg: boolean total in the workflow list -> anchor kept, gate holds to timeout" 1 \
+  FAKE_GH_SEQ_DIR="$D" FAKE_GH_WORKFLOWS='{"total":true,"names":["CI"]}' \
+  SYG_CI_ANCHOR=Ghost SYG_CI_REVIEW= PR_CI_WAIT_MAX_S=1
+if [[ "$OUT" == *"CI_GATE_TIMEOUT"* && "$OUT" == *"could not list this repo's workflows"* \
+  && "$OUT" != *"matches no workflow"* ]]; then
+  pass "Wg: CI_GATE_TIMEOUT and the could-not-list warning, no 'matches no workflow' line"
+else
+  fail "Wg: CI_GATE_TIMEOUT and the could-not-list warning, no 'matches no workflow' line"
+  printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+# --- AS15-AS16. automerge success prints the pr-closeout line; another non-skipped conclusion does not ---
 AS_JOBS_FAILED='[{"name":"claude-review","conclusion":"success"},{"name":"automerge","conclusion":"failure"}]'
 D=$(seq_dir as15-success "$AS_RUNS_GREEN")
 run "AS15: automerge success -> CI_COMPLETE with the pr-closeout line" 0 \
   FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=Probes SYG_CI_REVIEW="Claude Code Review" \
   SYG_CI_AUTOMERGE_JOB=automerge FAKE_GH_JOBLIST="$AS_JOBS_RAN"
-[[ "$OUT" == *"CI_COMPLETE"* && "$OUT" == *'automerge job "automerge" succeeded: once the PR shows MERGED, close out with: pr-closeout 8'* ]] \
+[[ "$OUT" == *"CI_COMPLETE"* && "$OUT" == *'automerge: job "automerge" succeeded: once the PR shows MERGED, close out with: pr-closeout 8'* ]] \
   && pass "AS15: automerge success prints the pr-closeout line with the PR number" \
   || { fail "AS15: automerge success prints the pr-closeout line with the PR number"; printf '%s\n' "$OUT" | sed 's/^/      /'; }
 
-D=$(seq_dir as15-failure "$AS_RUNS_GREEN")
+D=$(seq_dir as16-failure "$AS_RUNS_GREEN")
 run "AS16: automerge failure -> CI_COMPLETE without the pr-closeout line" 0 \
   FAKE_GH_SEQ_DIR="$D" SYG_CI_ANCHOR=Probes SYG_CI_REVIEW="Claude Code Review" \
   SYG_CI_AUTOMERGE_JOB=automerge FAKE_GH_JOBLIST="$AS_JOBS_FAILED"

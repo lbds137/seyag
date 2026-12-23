@@ -20,7 +20,8 @@ used instead, and a log line says so (after the always-first "Waiting for CI..."
 line and the anchor/review config lines). At startup (right after the PR head
 check), pr-ci-wait also prints the PR's `mergeable` state once, warning if
 `CONFLICTING` (since GitHub does not dispatch `pull_request` workflows on a
-conflicting PR) or if unavailable.
+conflicting PR) or if unavailable. An `UNKNOWN` (GitHub has not computed it
+yet) is read once more after a few seconds.
 
 Sentinels (printed on their own line, exactly, once): CI_COMPLETE,
 CI_GATE_TIMEOUT, CI_GATE_STARTUP_FAILURE, CI_GATE_REVIEW_MISSING,
@@ -97,7 +98,10 @@ SYG_CI_AUTOMERGE_JOB is a job `name` inside the review workflow):
                         no workflow in the watched repo (`actions/workflows`,
                         by name) is reported at startup and treated as unset
                         for that run (no assertion); a failed or truncated
-                        workflow list keeps the name.
+                        workflow list keeps the name. An auto-detected review
+                        is never dropped this way. A workflow file added only
+                        on the PR's branch may be missing from that list; its
+                        env-set name is then treated as unset.
   SYG_CI_AUTOMERGE_JOB  The job inside the review workflow's run that merges
                         the PR once checks pass. When set (and a review
                         workflow is active), a green settled release checks
@@ -307,12 +311,18 @@ def fetch_pr_mergeable(pr):
 
 
 def report_pr_mergeable(pr):
-    """Print the PR's mergeable state once at startup, warning if CONFLICTING or unavailable."""
+    """Print the PR's mergeable state once at startup, warning if CONFLICTING or unavailable.
+    GitHub computes it after a push and says UNKNOWN until then, so UNKNOWN is read once more."""
     m = fetch_pr_mergeable(pr)
+    if m == "UNKNOWN":
+        time.sleep(HEAD_RECHECK_S)
+        m = fetch_pr_mergeable(pr)
     if m == "CONFLICTING":
         log(
             f"⚠️  mergeable: CONFLICTING — PR #{pr} has merge conflicts; GitHub does not dispatch pull_request workflows on a conflicting PR (rebase and push, or check with `pr-state {pr}`)."
         )
+    elif m == "UNKNOWN":
+        log(f"mergeable: UNKNOWN (GitHub is still computing it; check later with `pr-state {pr}`)")
     elif m:
         log(f"mergeable: {m}")
     else:
@@ -522,7 +532,7 @@ def check_configured_workflows(anchor, review, review_from_env):
         )
         data = json.loads(raw)
         total, names = data["total"], data["names"]
-        if not isinstance(names, list) or not isinstance(total, int):
+        if not isinstance(names, list) or isinstance(total, bool) or not isinstance(total, int):
             raise ValueError("unexpected shape")
     except (GhApiError, ValueError, KeyError, TypeError) as exc:
         log(
@@ -904,7 +914,7 @@ def check_automerge(pr, sha, review_workflow, job_name):
             return "releasable"
         if matching[0].get("conclusion") != "skipped":
             if matching[0].get("conclusion") == "success":
-                log(f'automerge job "{job_name}" succeeded: once the PR shows MERGED, close out with: pr-closeout {pr}')
+                log(f'automerge: job "{job_name}" succeeded: once the PR shows MERGED, close out with: pr-closeout {pr}')
             return "releasable"
 
         green_conclusions = {"success", "neutral", "skipped"}
@@ -941,7 +951,7 @@ def check_automerge(pr, sha, review_workflow, job_name):
     if pr_state.get("state") != "open" or pr_state.get("merged"):
         return "releasable"
     if pr_state.get("draft"):
-        log(f'automerge job "{job_name}" skipped on a draft PR: held by design')
+        log(f'automerge: job "{job_name}" skipped on a draft PR: held by design')
         return "releasable"
     head = (pr_state.get("head") or "").strip().lower()
     if head != sha:
@@ -950,7 +960,7 @@ def check_automerge(pr, sha, review_workflow, job_name):
     author = (pr_state.get("author") or "").strip()
     if author != viewer:
         log(
-            f'automerge job "{job_name}" skipped on a PR by {author}, not the authenticated gh user: '
+            f'automerge: job "{job_name}" skipped on a PR by {author}, not the authenticated gh user: '
             "the workflow's own author rules may skip it by design; reporting CI_COMPLETE"
         )
         return "releasable"
