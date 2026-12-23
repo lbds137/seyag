@@ -1857,6 +1857,41 @@ check_equal(
     strip_comments("git status && git log -1"),
     "git status && git log -1",
 )
+check_equal(
+    "strip_comments: keeps the # of a ${x#y} prefix removal",
+    strip_comments("echo ${x#y} b"),
+    "echo ${x#y} b",
+)
+check_equal(
+    "strip_comments: keeps a # in a ${...} default (: ${x:-a #b}; cd /y)",
+    strip_comments(": ${x:-a #b}; cd /y"),
+    ": ${x:-a #b}; cd /y",
+)
+check_equal(
+    "strip_comments: keeps a # in arithmetic (echo $(( 1 #b )); cd /y)",
+    strip_comments("echo $(( 1 #b )); cd /y"),
+    "echo $(( 1 #b )); cd /y",
+)
+check_equal(
+    "strip_comments: keeps a # in an ANSI-C quote (echo $'a #b' c)",
+    strip_comments("echo $'a #b' c"),
+    "echo $'a #b' c",
+)
+check_equal(
+    "strip_comments: drops an apostrophe comment inside backticks",
+    strip_comments("echo `echo a # it's` b"),
+    "echo `echo a ` b",
+)
+check_equal(
+    "strip_comments: drops an apostrophe comment inside backticks in double quotes",
+    strip_comments('echo "`echo a # it\'s` b"'),
+    'echo "`echo a ` b"',
+)
+check_equal(
+    "strip_comments: drops an apostrophe comment inside a $() that spans a newline",
+    strip_comments('echo "$(echo a # it\'s\n)" b'),
+    'echo "$(echo a \n)" b',
+)
 
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

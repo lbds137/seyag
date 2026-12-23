@@ -498,6 +498,9 @@ deny_line "checkout HEAD -- an unstaged path denies with the commit-or-snapshot 
 apos_cmd() {  # the extracted block with an apostrophe in its REQ comment
   skill_cmd "$1" | sed "s|^REQ=\(.*\)# probe\$|REQ=\1# round-1's lows|"
 }
+block_with() {  # $1: a block; $2: text put on its own line(s) just before its head_sha= line
+  printf '%s\n' "$1" | TXT="$2" awk 'index($0, "head_sha=") == 1 && !done { print ENVIRON["TXT"]; done = 1 } { print }'
+}
 ask  "apostrophe in a comment before a reset asks" "$REPO" $'# it\'s\ngit reset --hard HEAD~1'
 ask  "apostrophe in a trailing comment asks" "$REPO" "git reset --hard HEAD~1 # it's"
 ask  "reset before a later open quote asks" "$REPO" $'git reset --hard HEAD~1\necho \'oops'
@@ -510,6 +513,10 @@ deny "step-0 block with an apostrophe in a comment, dirty WT tree" "$REPO" "$(ap
 ask  "step-0 block with an apostrophe in a comment and a second reset asks" "$REPO" "$(apos_cmd "$WT_AGENT")"$'\n'"git reset --hard HEAD~1"
 ask  "step-0 block with an apostrophe in a comment and a cd before the reset asks" "$REPO" "$(apos_cmd "$WT_AGENT" | sed "s|^head_sha=.*|echo x#y; cd $REPO|")"
 ask  "step-0 block with an open quote after it asks" "$REPO" "$(skill_cmd "$WT_AGENT")"$'\n'"echo 'oops"
+ask  "step-0 block with a WT_REAL rebind behind a \${x:-a #b} asks" "$REPO" "$(block_with "$(apos_cmd "$WT_AGENT")" ': ${x:-a #b}; WT_REAL=$WT_DIRTY')"
+ask  "step-0 block with a GIT_DIR rebind behind an arithmetic # asks" "$REPO" "$(block_with "$(apos_cmd "$WT_AGENT")" ': $(( 1 #b )); GIT_DIR=$WT_DIRTY/.git')"
+ask  "step-0 block with a WT_REAL rebind between two comment apostrophes asks" "$REPO" "$(block_with "$(skill_cmd "$WT_AGENT")" $'# it\'s\nWT_REAL=$WT_DIRTY\n# don\'t')"
+pass "step-0 block with two comment apostrophes and no rebind between passes" "$REPO" "$(block_with "$(skill_cmd "$WT_AGENT")" $'# it\'s\necho ok\n# don\'t')"
 
 # --- rows pin the fail-closed sides of the WT-literal allowance's identity-
 # --- gate requirement (the gate must sit in the quote-stripped text before

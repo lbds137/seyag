@@ -336,10 +336,10 @@ class _ScanState:
     __slots__ = (
         "stack", "spans", "dq_fail_from", "sq_fail_from", "ansi_fail_from",
         "bt_fail_from", "la_dq_fail_from", "paren_match", "budget",
-        "pending_openers",
+        "pending_openers", "comments",
     )
 
-    def __init__(self, root, size):
+    def __init__(self, root, size, comments=None):
         self.stack = [] if root is None else [root]
         self.spans = []
         self.dq_fail_from = None
@@ -353,6 +353,8 @@ class _ScanState:
         # an outer line's openers stay pending while a $(…)-family span holds
         # the newlines, each with the construct-stack depth it was read at.
         self.pending_openers = []
+        # `(start, end)` of each comment passed, shared with backtick children.
+        self.comments = [] if comments is None else comments
 
 
 def _scan(text, start=0, *, descend_dq=False, state=None):
@@ -646,7 +648,8 @@ def _bash_scan(text, start, bound, descend, st, in_bt):
                     yield ("quoted", value, q, ctx)
                 st.spans.append((p + 1, extra))
                 yield from _bash_scan(
-                    text, p + 1, extra, descend, _ScanState("backtick", extra - p), True
+                    text, p + 1, extra, descend,
+                    _ScanState("backtick", extra - p, st.comments), True,
                 )
                 dq_from = extra
             continue
@@ -682,6 +685,7 @@ def _bash_scan(text, start, bound, descend, st, in_bt):
             continue
         if ch == "#" and word_start and ctx[0] not in _NO_COMMENT:
             newline = text.find("\n", i, n)
+            st.comments.append((i, n if newline == -1 else newline))
             if newline == -1:
                 break
             i = newline
@@ -748,7 +752,8 @@ def _bash_scan(text, start, bound, descend, st, in_bt):
                 yield ("char", "`", i, bt_ctx)
                 st.spans.append((i + 1, end))
                 yield from _bash_scan(
-                    text, i + 1, end, descend, _ScanState("backtick", end - i), True
+                    text, i + 1, end, descend,
+                    _ScanState("backtick", end - i, st.comments), True,
                 )
                 yield ("char", "`", end, bt_ctx)
                 i = end + 1
@@ -2902,10 +2907,15 @@ def _dq_regions(text, offsets, heredoc_regions):
 def strip_comments(text):
     """`text` with its word-start `#` comments removed; newlines and every
     other byte stay. Pass heredoc-free text (`strip_heredoc_bodies` first), so
-    a `#` inside a consumed heredoc body is not read as a comment."""
+    a `#` inside a consumed heredoc body is not read as a comment. The comments
+    are the ones the bash-words scanner skips, so a `#` inside `${…}` or
+    arithmetic is kept."""
     out = []
     last = 0
-    for start, end in _lexer_regions(text, substitution_span_offsets(text), [])[1]:
+    state = _ScanState(None, len(text))
+    for _event in _scan(text, descend_dq=True, state=state):
+        pass
+    for start, end in state.comments:
         out.append(text[last:start])
         last = end
     out.append(text[last:])
