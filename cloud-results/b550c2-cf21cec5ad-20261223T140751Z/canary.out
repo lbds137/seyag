@@ -1,0 +1,50 @@
+=== rebuilt_counts
+baseline: green
+mutation-canary: journal /tmp/tmp.A6AEObSNiI/rebuilt_counts/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: compact-streak 30 5 3 0: expected empty output
+FAIL: compact-streak 5 3 8 0: expected the line
+restore: byte-identical /tmp/tmp.A6AEObSNiI/rebuilt_counts/plugins/seyag/lib/usage_process.py
+mutation-canary: caught
+=== rebuilt_counts rc=0
+=== any_open_popped
+baseline: green
+mutation-canary: journal /tmp/tmp.A6AEObSNiI/any_open_popped/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: compact-streak without last boundary: expected the line
+restore: byte-identical /tmp/tmp.A6AEObSNiI/any_open_popped/plugins/seyag/lib/usage_process.py
+mutation-canary: caught
+=== any_open_popped rc=0
+=== tail_ignored
+baseline: green
+mutation-canary: journal /tmp/tmp.A6AEObSNiI/tail_ignored/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: compact-streak before the tail: expected empty output
+restore: byte-identical /tmp/tmp.A6AEObSNiI/tail_ignored/plugins/seyag/hooks/lib/turn_scan.py
+mutation-canary: caught
+=== tail_ignored rc=0
+=== tail_too_small
+baseline: green
+mutation-canary: journal /tmp/tmp.A6AEObSNiI/tail_too_small/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 9 new failing lines)
+FAIL: compact-streak 5 3 8: expected the line and a marker
+FAIL: compact-streak without last boundary: expected the line
+FAIL: compact-streak 30 5 3 8: expected the line
+FAIL: compact-streak first boundary manual: expected the line
+FAIL: compact-streak 5 3 8 0: expected the line
+FAIL: compact-streak long log: expected the line
+FAIL: compact-streak with compact-notice off: expected the line
+FAIL: compact-streak with rules on: expected checklist then the line
+FAIL: compact-streak cut last line: expected the line
+restore: byte-identical /tmp/tmp.A6AEObSNiI/tail_too_small/plugins/seyag/hooks/lib/compaction_streak.py
+mutation-canary: caught
+=== tail_too_small rc=0
+=== no_noclobber
+baseline: green
+mutation-canary: journal /tmp/tmp.A6AEObSNiI/no_noclobber/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: compact-streak symlinked marker: expected empty output and no target
+restore: byte-identical /tmp/tmp.A6AEObSNiI/no_noclobber/plugins/seyag/hooks/session-start.sh
+mutation-canary: caught
+=== no_noclobber rc=0
+=== done
