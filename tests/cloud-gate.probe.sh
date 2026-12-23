@@ -39,7 +39,7 @@ reading() { printf '{"as_of":%s,"verdict":"%s","week_pct":%s,"wind_down_pct":75}
 # pins the body digest (first 16 hex of sha256 over every line after the marker). The canonical upstream's
 # bin/cloud-gate changes first, this copy re-vendors after, and this constant moves in the same PR
 # as the re-copy (canonical also pins it as CLOUD_GATE_BODY_DIGEST in the canonical upstream's bin/cloud-launch).
-want_digest=6e40c860afcad804
+want_digest=13025869eac367f5
 markers=$(grep -c '^# body-sha256: [0-9a-f]\{16\}' "$GATE")
 [ "$markers" = 1 ] && ok "the vendored copy carries exactly one body-sha256 marker" || bad "body-sha256 marker count: $markers"
 hdr=$(sed -n 's/^# body-sha256: \([0-9a-f]\{16\}\).*/\1/p' "$GATE")
@@ -140,8 +140,8 @@ CLOUD_GATE_WEEK_STOP=0 "$GATE" --file "$j" >/dev/null 2>&1; [ $? = 2 ] && ok "CL
 CLOUD_GATE_WEEK_STOP=100 "$GATE" --file "$j" >/dev/null 2>&1; [ $? = 2 ] && ok "CLOUD_GATE_WEEK_STOP=100 exits 2" || bad "week_stop upper bound"
 
 # --class test-only judges week_pct >= the effective stop -- the CLOUD_GATE_WEEK_STOP seam when
-# set, else the fleet hard stop 98 -- and ignores the verdict: the cloud-test exemption. The
-# reading's own stop_pct is validated for reading integrity but judges nothing here and is never
+# set, else 98, or the reading's stop_pct when that is higher (at most 99) -- and ignores the verdict: the
+# cloud-test exemption. A stop_pct under 98 judges nothing here and is never
 # displayed; the displayed stop is always the effective stop.
 printf '{"as_of":%s,"verdict":"go","week_pct":88,"wind_down_pct":75,"stop_pct":80}' "$(($(date +%s) - 60))" >"$j"
 out=$(CLOUD_GATE_WEEK_STOP=50 "$GATE" --class test-only --file "$j" 2>&1); rc=$?
@@ -165,6 +165,15 @@ out=$("$GATE" --class test-only --file "$j" 2>&1); rc=$?
 printf '{"as_of":%s,"verdict":"go","week_pct":45,"wind_down_pct":75,"stop_pct":40}' "$(($(date +%s) - 60))" >"$j"
 out=$(CLOUD_GATE_WEEK_STOP=50 "$GATE" --class test-only --file "$j" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "go week=45% stop 50%, test-only" <<<"$out" && ok "test-only: the seam overrides the reading's stop_pct" || bad "seam over stop_pct (rc $rc: $out)"
+# A published stop above 98 raises the test-only stop with it, never past 99.
+stop_row() { # week_pct stop_pct want_rc want_stop label
+  printf '{"as_of":%s,"verdict":"stop","week_pct":%s,"wind_down_pct":75,"stop_pct":%s}' "$(($(date +%s) - 60))" "$1" "$2" >"$j"
+  out=$("$GATE" --class test-only --file "$j" 2>&1); rc=$?
+  [ $rc = "$3" ] && grep -q "week=$1% stop $4%, test-only" <<<"$out" && ok "$5" || bad "$5 (rc $rc: $out)"
+}
+stop_row 98 99 0 99 "test-only: a published stop of 99 lets week 98 pass"
+stop_row 99 99 1 99 "test-only: week 99 is refused at a published stop of 99"
+stop_row 99 100 1 99 "test-only: a published stop of 100 is capped at 99"
 printf '{"as_of":%s,"verdict":"go","week_pct":40,"wind_down_pct":75,"stop_pct":80}' "$(($(date +%s) - 2400))" >"$j"
 err=$t/stale-under.err
 out=$(CLOUD_GATE_WEEK_STOP=50 "$GATE" --class test-only --file "$j" 2>"$err"); rc=$?
