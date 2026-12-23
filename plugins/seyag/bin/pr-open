@@ -48,8 +48,8 @@
 #      checked: a repo that keeps its matrix elsewhere gets no check. Its
 #      base is --base's origin/BRANCH, else origin/HEAD, else origin/main;
 #      a base ref that does not resolve skips it with a note. The diff head
-#      is --head's local branch, else its origin ref; with neither, the
-#      check is skipped with a note
+#      is --head's local branch, else its origin ref (the last-fetched tip);
+#      with neither, the check is skipped with a note
 #   6. `gh pr create` (gh via PATH)
 #   7. the canonical pr-ci-wait arm line, substitution left unresolved
 #
