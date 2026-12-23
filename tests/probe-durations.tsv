@@ -125,6 +125,7 @@ tests/prepush-direct.probe.sh	13.3
 tests/price-table.probe.sh	2.4
 tests/probe-red-check.probe.sh	3.4
 tests/probe-timeout.probe.sh	2.5
+tests/proc-scan.probe.sh	5.0
 tests/process-baseline.probe.sh	3.9
 tests/python-isolation.probe.sh	1.0
 tests/railway-ops.probe.sh	5.7

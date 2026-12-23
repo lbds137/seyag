@@ -58,3 +58,10 @@ pattern = "GIT_NO_REPLACE_OBJECTS=?[\"']"
 scope = ["plugins/seyag/hooks/lib/**"]
 max = 1
 decided = "lib/prepush_env.py is the one place that sets it, so every pre-push check ignores replace refs and grafts alike"
+
+[[count]]
+job = "proc-walk"
+pattern = "listdir\\(\"/proc\"\\)"
+scope = ["plugins/seyag/**", "!**/*.probe.sh"]
+max = 1
+decided = "lib/proc_scan.py is the one walk; both tools call it"

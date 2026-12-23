@@ -52,6 +52,22 @@ echo "extra-data" > "$3/note.txt"
 exit "${EXTRA_RC:-0}"
 EOF
 chmod +x "$T"/stubs/*
+# wait_exec PID...: each pid has exec'd its own program (its cmdline differs from this shell's), at most 5 s each;
+# a `( cd X && exec CMD ) &` child carries this shell's cmdline until the exec.
+wait_exec() {
+  local p i cur="" mine
+  mine=$(tr '\0' '\n' < "/proc/$$/cmdline" 2>/dev/null)
+  for p in "$@"; do
+    cur=""
+    for ((i = 0; i < 250; i++)); do
+      cur=$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null)
+      if [ -n "$cur" ] && [ "$cur" != "$mine" ]; then break; fi
+      [ -d "/proc/$p" ] || break
+      sleep 0.02
+    done
+    if [ -z "$cur" ] || [ "$cur" = "$mine" ]; then bad "wait_exec: pid $p never started its program"; return 1; fi
+  done
+}
 
 # ---- the one fixture -------------------------------------------------------------------------------
 F=$T/fixture; mkdir -p "$F/projects" "$F/roles"
