@@ -1,0 +1,668 @@
+=== baseline
+ok   [reset --hard]: ask
+ok   [reset --hard HEAD~1]: ask
+ok   [73 KB command still asks]: ask
+ok   [reset --merge]: ask
+ok   [reset --soft passes]: pass
+ok   [reset --mixed passes]: pass
+ok   [bare reset passes]: pass
+ok   [reset pathspec passes]: pass
+ok   [restore f (clean path passes silently)]: pass
+ok   [restore --worktree f (clean path passes silently)]: pass
+ok   [restore -SW f (clean path passes silently)]: pass
+ok   [restore --staged --worktree f (clean path passes silently)]: pass
+ok   [restore --source=HEAD~1 f (clean path passes silently)]: pass
+ok   [restore --source=HEAD~1 -- f (clean path passes silently)]: pass
+ok   [restore --staged f passes]: pass
+ok   [restore -S f passes]: pass
+ok   [restore -sStash~1 a dirty path denies]: deny
+ok   [restore -S -sHEAD f passes]: pass
+ok   [restore a dirty path denies]: deny
+ok   [restore :/ in a dirty tree denies]: deny
+ok   [restore :(exclude) with other dirty files denies]: deny
+ok   [restore :/ in a clean tree passes]: pass
+ok   [restore --staged --worktree a staged path denies]: deny
+ok   [restore an untracked path denies]: deny
+ok   [restore $P (variable path) asks]: ask
+ok   [clean -fd]: ask
+ok   [clean -xdf]: ask
+ok   [clean -n passes]: pass
+ok   [clean -nfd passes]: pass
+ok   [clean --dry-run passes]: pass
+ok   [clean -fdx -enode_modules asks]: ask
+ok   [clean -fd -e notes asks]: ask
+ok   [checkout <sha> -- a clean path passes silently]: pass
+ok   [checkout -- f (clean path passes silently)]: pass
+ok   [checkout HEAD -- f (clean path passes silently)]: pass
+ok   [checkout HEAD -- d (clean dir passes silently)]: pass
+ok   [checkout HEAD -- an unstaged path denies]: deny
+ok   [checkout HEAD -- a staged path denies]: deny
+ok   [checkout HEAD -- an untracked path denies]: deny
+ok   [checkout HEAD -- a dir holding one dirty file denies]: deny
+ok   [checkout <sha> -- $P (variable path) asks]: ask
+ok   [checkout .]: ask
+ok   [checkout :/]: ask
+ok   [checkout -f main]: ask
+ok   [checkout --force]: ask
+ok   [checkout -p]: ask
+ok   [checkout main passes]: pass
+ok   [checkout -b new passes]: pass
+ok   [checkout trailing -- passes]: pass
+ok   [checkout HEAD f (paths)]: ask
+ok   [checkout main f (paths)]: ask
+ok   [checkout --pathspec-from-file=list]: ask
+ok   [checkout --pathspec-from-file list]: ask
+ok   [checkout --ours f]: ask
+ok   [checkout --theirs f]: ask
+ok   [checkout f (tracked file, not a ref)]: ask
+ok   [checkout -b nb main passes]: pass
+ok   [checkout d (branch named like a dir) passes]: pass
+ok   [checkout nosuchthing passes]: pass
+ok   [checkout $X (unexpanded var) passes]: pass
+ok   [switch --discard-changes x]: ask
+ok   [switch -f x]: ask
+ok   [switch x passes]: pass
+ok   [switch -c x passes]: pass
+ok   [switch -fc x (mixed bundle)]: ask
+ok   [checkout -fb x (mixed bundle)]: ask
+ok   [checkout -bf x (branch name f...) passes]: pass
+ok   [stash drop is not judged]: pass
+ok   [echo reset is not git]: pass
+ok   [git status passes]: pass
+ok   [no git word at all passes]: pass
+ok   [git -C repo restore a dirty path]: deny
+ok   [cd repo && clean -xdf]: ask
+ok   [chain: status then reset]: ask
+ok   [git -c opt reset --hard]: ask
+ok   [destructive in a non-repo passes]: pass
+ok   [unresolvable cd from a non-repo payload cwd passes]: pass
+ok   [unresolvable cd is judged in the payload cwd repo]: deny
+ok   [cd $(git rev-parse --show-toplevel) && clean -fdx]: ask
+ok   [git -C $(toplevel) reset --hard]: ask
+ok   [reason names the git words, the toplevel and the off switch]
+ok   [reason truncates the git words]
+ok   [temp-root repo, seam unset: reset --hard passes]: pass
+ok   [temp-root repo, seam unset: clean -fd passes]: pass
+ok   [temp-root payload repo, unresolvable cd: temp excuse passes]: pass
+ok   [temp-root linked worktree of a temp repo passes]: pass
+ok   [seam names another root: the repo is not excused]: ask
+ok   [seam names the repo's parent: excused (newline list)]: pass
+ok   [heal: clean linked worktree-agent-x tree, reset --hard <sha>]: pass
+ok   [heal: via git -C from another dir]: pass
+ok   [heal does not cover --merge]: ask
+ok   [heal does not cover clean]: ask
+ok   [restore a dirty directory path denies]: deny
+ok   [same reset asks on a dirty linked agent tree]: ask
+ok   [same reset asks on a linked tree on a non-agent branch]: ask
+ok   [same reset asks on the main tree]: ask
+ok   [custom SYG_WORKTREE_BRANCH_RE honoured (wt- branch heals)]: pass
+ok   [custom SYG_WORKTREE_BRANCH_RE: worktree-agent- no longer matches]: ask
+ok   [invalid SYG_WORKTREE_BRANCH_RE matches nothing]: ask
+ok   [skill step-0 block verbatim, clean linked agent worktree, payload cwd is the main repo]: pass
+ok   [skill step-0 block with a dirty WT tree]: deny
+ok   [skill step-0 block with a wrong-branch WT tree]: deny
+ok   [skill step-0 block with WT naming the main tree (not linked)]: deny
+ok   [skill step-0 block with a variable in the WT value]: ask
+ok   [skill step-0 block with a dirty WT tree names the dirty count and route]: deny
+ok   [checkout HEAD -- an unstaged path denies with the commit-or-snapshot route]: deny
+ok   [apostrophe in a comment before a reset asks]: ask
+ok   [apostrophe in a trailing comment asks]: ask
+ok   [reset before a later open quote asks]: ask
+ok   [reset after an open quote on its line asks]: ask
+ok   [private-use character does not switch the guard off]: ask
+ok   [73 KB command with an open quote still asks]: ask
+ok   [apostrophe in a comment before a harmless git command passes]: pass
+ok   [step-0 block with an apostrophe in a comment, clean agent worktree]: pass
+ok   [step-0 block with an apostrophe in a comment, dirty WT tree]: deny
+ok   [step-0 block with an apostrophe in a comment and a second reset asks]: ask
+ok   [step-0 block with an apostrophe in a comment and a cd before the reset asks]: ask
+ok   [step-0 block with an open quote after it asks]: ask
+ok   [step-0 block with a WT_REAL rebind behind a ${x:-a #b} asks]: ask
+ok   [step-0 block with a GIT_DIR rebind behind an arithmetic # asks]: ask
+ok   [step-0 block with a WT_REAL rebind between two comment apostrophes asks]: ask
+ok   [step-0 block with two comment apostrophes and no rebind between passes]: pass
+ok   [R1: WT literal + cd to the main checkout, no identity gate, asks]: ask
+ok   [R2: reset in a clean linked sibling tree, WT names a valid tree, no gate, asks]: ask
+ok   [R3: WT names another repo's worktree (verbatim block), denies]: deny + cause
+ok   [R4: two distinct WT values, asks]: ask
+ok   [R5: double-quoted WT value, asks]: ask
+ok   [R6: relative WT value, asks]: ask
+ok   [R7: verbatim block minus the identity-gate line, asks]: ask
+ok   [R8: identity gate inside quotes (inert), asks]: ask
+ok   [R9: reset before the gate text, asks]: ask
+ok   [R10: untracked file under the path with showUntrackedFiles=no, denies]: deny
+ok   [R11: ignored file under a ref-source path, denies]: deny
+ok   [R12: ignored file under a HEAD-source path passes silently]: pass
+ok   [R13: identity gate without an abort arm, asks]: ask
+ok   [R14: cd between the abort arm and the reset, asks]: ask
+ok   [R15: WT_REAL re-bound from pwd -P (gate passes vacuously), asks]: ask
+ok   [R16: verbatim block with a dead cd inside the else branch passes]: pass
+ok   [R17: brace path word e/{a,b} with a dirty tracked e/a, asks]: ask
+ok   [R18: brace single-positional checkout e/{a,b}, asks]: ask
+ok   [R19: verbatim block chained with cd + reset --hard, asks]: ask
+ok   [R20: verbatim block chained with git -C reset --hard, asks]: ask
+ok   [R21: verbatim block chained with git -C reset -q --hard, asks]: ask
+ok   [R22: verbatim block chained with git -C reset HEAD --hard, asks]: ask
+ok   [R23: verbatim block chained with bash -c git -C reset --hard, asks]: ask
+ok   [R24: restore --source=d over the ignored file, denies]: deny
+ok   [R25: restore --source d over the ignored file, denies]: deny
+ok   [R26: restore -sd over the ignored file, denies]: deny
+ok   [R27: checkout @{-1} (brace-bearing revision) passes]: pass
+ok   [R28: checkout HEAD@{1} (brace-bearing revision) passes]: pass
+ok   [R29: checkout main^{} (peeled revision) passes]: pass
+ok   [R30: git --work-tree re-pointer in the block's reset line, asks]: ask
+ok   [R31: decoy textual reset + real reset after a post-fi cd (payload cwd $REPO), asks]: ask
+ok   [R31b: decoy + post-fi cd judged from the worktree itself (payload cwd $WT_AGENT), asks]: ask
+ok   [R32: decoy textual reset + real reset via git -C to the main checkout, asks]: ask
+ok   [R32b: second reset hidden in a collapsed wrapper (payload cwd $WT_AGENT), asks]: ask
+ok   [R33: trailing junk after the quoted WT value refuses the parse (parses wta, executes dirty wtax; payload cwd $WTAX), asks]: ask
+ok   [R34: second reset form + dirty WT tree denies with the dirty cause]: deny + cause
+ok   [R35: checkout HEAD -- a skip-worktree file (porcelain-blind), denies]: deny
+ok   [R35b: checkout HEAD -- an assume-unchanged file (porcelain-blind), denies]: deny
+ok   [R36: skill block with a skip-worktree file in the WT tree denies with the blind cause]: deny + cause
+ok   [R37: skill block with a detached-HEAD WT tree denies with the detached cause]: deny + cause
+ok   [R38: skill block with an unresolvable WT path denies with the unresolvable cause]: deny + cause
+ok   [R39: skill block for the clean WT judged from a WT subdirectory cwd]: pass
+ok   [R40: checkout HEAD -- an untracked-only path denies with no route line]: deny, no 'route:' line
+ok   [R41: skill block for a clean sparse-checkout WT (S-tagged files absent from disk) passes]: pass
+ok   [R42: checkout HEAD -- the sparse-excluded dir passes (nothing on disk to lose)]: pass
+ok   [R43: skill block from a WT subdirectory, root skip-worktree file, denies with the blind cause]: deny + cause
+ok   [R43b: bare reset --hard from a WT subdirectory, root skip-worktree file, asks]: ask
+ok   [non-Bash tool passes]
+ok   [malformed JSON is silent]
+ok   [empty stdin is silent]
+ok   [run.sh forwards the ask]
+ok   [SYG_DISABLE=discard via run.sh is silent]
+ok   [ask JSON U+007F parity]: discard-guard ask JSON U+007F parity (emitters match jq on all four fixture reasons)
+ok   [ask JSON lone-surrogate]: lone-surrogate command still judges: ask, U+FFFD in the reason (emitter bytes match jq)
+ok   [fixtures untouched]
+---
+177 cases
+ALL PASS
+ok   leaves an unquoted command alone
+ok   replaces a double-quoted span
+ok   replaces a single-quoted span
+ok   an apostrophe inside double quotes is literal
+ok   the mirror: a double quote inside single quotes is literal
+ok   apostrophes straddling an unquoted token do not swallow it
+ok   an escaped letter keeps its value
+ok   an escaped quote cannot open a span
+ok   an even backslash run is not an escaped quote
+ok   an escaped pipe is not a pipeline operator
+ok   an escaped semicolon is not a separator
+ok   a real pipe survives untouched
+ok   no escapes inside single quotes
+ok   a backslash escapes the closing double quote
+ok   an escaped apostrophe in $'...' desyncs to null, not a swallow
+ok   ...also when it straddles the target
+ok   ...also on the pipe form rule 1 protects
+ok   two escapes in one $'...' span still desync to null
+ok   two $'...' constructs straddling the target desync to null
+ok   $'...' with no escape behaves like a plain single-quoted span
+ok   the documented tracker shape strips cleanly
+ok   a line continuation splices, preserving word adjacency
+ok   ...and splices words TOGETHER when no space surrounds it
+ok   a continuation inside a double-quoted span stays inside it
+ok   an unterminated double quote strips nothing
+ok   an unterminated single quote strips nothing
+ok   a trailing lone backslash is emitted as itself
+ok   leaves no quote character behind in any successful strip
+ok   no substitution yields no spans
+ok   a $( ) span inside double quotes
+ok   a backtick span inside double quotes
+ok   an unquoted $( ) span
+ok   two spans in one command
+ok   a nested span is returned inside its outer span, verbatim
+ok   an escaped backtick opens nothing
+ok   an escaped dollar opens nothing
+ok   an unterminated $( runs to end of text
+ok   an unterminated backtick runs to end of text
+ok   a span inside single quotes is not extracted
+ok   a backtick span inside single quotes is not extracted
+ok   the same span inside double quotes is still extracted
+ok   a span after a closed single-quoted region is still extracted
+ok   a plain-content $'…' region is skipped
+ok   an apostrophe inside double quotes opens no region
+ok   an unterminated single quote skips nothing
+ok   an escaped apostrophe opens no region
+ok   fallback: a heredoc operator turns the skip off
+ok   a here-string is not a heredoc operator
+ok   fallback: bash -c executes its single-quoted argument
+ok   fallback: eval executes its single-quoted argument
+ok   fallback: single-quoted text piped into a shell is executed
+ok   a .sh file name is not a shell word
+ok   fallback: an unquoted # turns the skip off
+ok   a comment's trailing backslash does not hide the next line's span
+ok   a # inside single quotes is prose
+ok   fallback: a $'…' region ending in a backslash
+ok   a $$ before a plain region does not hide a span
+ok   fallback: a span with unbalanced inner quotes
+ok   fallback: a span holding a quoted paren
+ok   fallback: a span carrying a case word
+ok   fallback: a span carrying a #
+ok   a quoted `)` inside a span ends it early
+ok   substitution_span_offsets: records interior offsets outside single quotes
+ok   substitution_span_offsets: flags fallback span opening inside single quotes
+ok   substitution_span_offsets: keeps fallback span outside single quotes unflagged
+ok   substitution_span_offsets: marks unterminated span end as None
+ok   span_overruns_quotes: an unbalanced interior quote overruns
+ok   span_overruns_quotes: a quoted region holding a paren overruns
+ok   span_overruns_quotes: a comment-heredoc interior is blankable
+ok   span_overruns_quotes: plain text does not overrun
+ok   single_quoted_regions: records a plain single-quoted region
+ok   single_quoted_regions: records both halves of a '"'"' splice
+ok   single_quoted_regions: excludes ANSI-C $'…' regions
+ok   single_quoted_regions: returns no region for an unterminated single quote
+ok   single_quoted_regions: ignores an apostrophe inside a word-start # comment
+ok   prose_skip_safe: npx backlog task create with eval in double-quoted title
+ok   prose_skip_safe: variable-held backlog task edit with bash and <<EOF in quoted args
+ok   prose_skip_safe: backlog draft promote with shell word in quoted arg
+ok   prose_skip_safe: real chain with create carrying bash/<<EOF/eval in quoted prose and trailing pipeline
+ok   prose_skip_safe: shell word in quoted arg outside backlog zone closes the gate
+ok   prose_skip_safe: shell word in variable assignment outside backlog zone closes the gate
+ok   prose_skip_safe: reading $_ after a backlog zone closes the gate
+ok   prose_skip_safe: reading ${_} after a backlog zone closes the gate
+ok   prose_skip_safe: function definition f(){...} closes the gate
+ok   prose_skip_safe: function keyword closes the gate
+ok   prose_skip_safe: alias keyword closes the gate
+ok   prose_skip_safe: unbalanced quote closes the gate
+ok   prose_skip_safe: zone ended by ; then unquoted bash -c closes the gate
+ok   prose_skip_safe: live command substitution with bash inside backlog zone double quotes closes the gate
+ok   prose_skip_safe: double-quoted "$_" after a backlog zone closes the gate
+ok   prose_skip_safe: double-quoted "${_}" after a backlog zone closes the gate
+ok   prose_skip_safe: parameter expansion ${_%} after a backlog zone closes the gate
+ok   prose_skip_safe: parameter expansion ${_:-} after a backlog zone closes the gate
+ok   prose_skip_safe: command substitution "$(echo $_)" after a backlog zone closes the gate
+ok   prose_skip_safe: reading "$0" after a backlog zone closes the gate
+ok   prose_skip_safe: reading $BASH after a backlog zone closes the gate
+ok   prose_skip_safe: reading ${SHELL} after a backlog zone closes the gate
+ok   prose_skip_safe: indirect expansion ${!x} after a backlog zone closes the gate
+ok   prose_skip_safe: $_x and $BASH_VERSION prefix lookalikes stay open
+ok   prose_skip_safe: zone ended by ) then unquoted bash -c closes the gate
+ok   prose_skip_safe: zone ended by newline then unquoted bash -c closes the gate
+ok   text with no heredoc is returned unchanged
+ok   a quoted marker's body is dropped
+ok   a bare marker's body is dropped
+ok   a double-quoted marker works too
+ok   the <<- form accepts an indented terminator
+ok   an indented terminator leaves a plain heredoc unterminated; tail kept
+ok   an unterminated heredoc keeps its tail (over-arm, not dropped)
+ok   the rest of the opener line survives
+ok   a here-string is not read as an opener
+ok   the canonical commit-message span keeps its skeleton and loses its body
+ok   two heredoc openers on a line drop both bodies in order
+ok   a comment-hidden <<x opener leaves the following lines unchanged
+ok   a double-quoted <<x opener leaves the following lines unchanged
+ok   a single-quoted <<x opener leaves the following lines unchanged
+ok   an arithmetic shift $((1<<2)) is not a heredoc opener
+ok   a <<y inside ${…} is pattern text, not a heredoc opener
+ok   an opener after a quoted 'it''s' arg on the same line is still stripped
+ok   an opener inside "$(…)" strips its body at top level (H1)
+ok   an opener inside $(…) inside ${…} is still stripped (M1)
+ok   an opener inside backticks is not collected for the outer line (M2)
+ok   a heredoc inside a backtick span takes its body from the span's own lines
+ok   a partially double-quoted <<E"OF" delimiter strips its EOF body
+ok   a partially single-quoted <<'E'OF delimiter strips its EOF body
+ok   <<- strips leading tabs only, not spaces
+ok   a terminator line with trailing whitespace does not close the heredoc
+ok   a single-quoted <<'END-X' delimiter with a non-word char strips its END-X body
+ok   an unquoted <<END-X delimiter strips its END-X body
+ok   a backslash-quoted <<\EOF delimiter strips its EOF body
+ok   suppresses a commit-shaped message body inside a canonical commit span
+ok   numbers its groups indent-flag, quote-char, marker
+ok   does not match a here-string
+ok   heredoc_openers ignores comment, quote, and arithmetic <<
+ok   heredoc_openers(bodies_stripped=True) does not skip openers across a later line matching an earlier marker (M4)
+ok   heredoc_openers(bodies_stripped=True, include_spans=True) returns an opener inside a backtick span
+ok   heredoc_openers(bodies_stripped=True) omits an opener inside a backtick span by default
+ok   matches a target hidden in a real substitution span
+ok   does NOT match a target in an inert heredoc body — heredocs are stripped FIRST
+ok   does NOT match a target that is only quoted prose inside a span — strip_quoted runs
+ok   still matches when a real invocation sits beside quoted prose in the span
+ok   is span-only: a top-level target with no substitution does not match
+ok   a target after an unterminated heredoc opener still matches (no truncation bypass)
+ok   returns the quote-stripped command as the first segment
+ok   unwraps the argument bash -c executes
+ok   unwraps the argument sh -c executes
+ok   unwraps the argument zsh -c executes
+ok   unwraps the argument eval executes
+ok   leaves a non-wrapper argument stripped — echo does not execute its argument
+ok   recognizes a wrapper only at command position
+ok   recognizes a wrapper after a separator
+ok   tolerates a path-qualified wrapper and a short-option cluster
+ok   resolves escaped quotes so a nested wrapper unwraps to a real command
+ok   stops recursing at the depth cap instead of running away
+ok   falls back to the raw text when a quote is unterminated
+ok   yields no wrapper segment when -c has no following word
+ok   returns the unquoted argument of a bash -c invocation
+ok   returns the unquoted argument of a sh -c invocation
+ok   returns the unquoted argument of a eval invocation
+ok   recognizes a wrapper only at command position
+ok   does not let a leading env-assignment hide the wrapper behind it
+ok   skips more than one leading assignment before the wrapper
+ok   wrapped_command_strings: returns a trap action
+ok   wrapped_command_strings: returns a trap action after --
+ok   wrapped_command_strings: reads trap -p as a listing, not an action
+ok   wrapped_command_strings: reads trap -l as a listing, not an action
+ok   wrapped_command_strings: returns the - of a trap reset, which runs nothing
+ok   wrapped_command_strings: returns the empty action of an ignored signal
+ok   wrapped_command_strings: returns no trap action from a bare trap
+ok   wrapped_command_strings: recognizes trap only at command position
+ok   wrapped_command_strings: returns a trap action behind builtin
+ok   wrapped_command_strings: returns an eval string behind builtin
+ok   wrapped_command_strings: returns a quoted watch command
+ok   wrapped_command_strings: returns a watch command after -n
+ok   wrapped_command_strings: joins an unquoted watch command
+ok   wrapped_command_strings: reads watch -x as argv, not a string
+ok   wrapped_command_strings: reads watch --exec as argv, not a string
+ok   wrapped_command_strings: reads watch -tx as argv, not a string
+ok   simple_commands: a trap action is split as commands
+ok   simple_commands: an unquoted newline ends a command
+ok   simple_commands: every chain operator ends a command
+ok   simple_commands: a subshell paren ends a command
+ok   simple_commands: a newline inside quotes does not end a command
+ok   simple_commands: a backslash-newline continues the same command
+ok   simple_commands: quotes are removed from word values
+ok   simple_commands: leading reserved words are dropped
+ok   simple_commands: a heredoc body fed to cat is data
+ok   simple_commands: a heredoc body piped to bash is commands
+ok   simple_commands: a heredoc body redirected into sh is commands
+ok   simple_commands: a heredoc fed to a bash SCRIPT is that script's stdin, not commands
+ok   simple_commands: a bash --rcfile value is not the script: the heredoc body is commands
+ok   simple_commands: a bash --init-file value is not the script: the heredoc body is commands
+ok   simple_commands: bash --rcfile with a script operand still feeds the heredoc to that script
+ok   simple_commands: a bash -c string is split as commands
+ok   simple_commands: a quoted command is an argument, not a command
+ok   simple_commands: an unterminated quote ends the scan where it opens
+ok   simple_commands: a # starting a word begins a comment
+ok   simple_commands: a comment after a command
+ok   simple_commands: a # mid-word or in $# is not a comment
+ok   simple_commands: a quoted # is not a comment
+ok   simple_commands: $'…' is decoded
+ok   simple_commands: $"…" is a double-quoted string
+ok   simple_commands: the & of a redirection is not a separator
+ok   simple_commands: a background & still ends a command
+ok   simple_commands: a wrapper behind a runner
+ok   simple_commands: eval joins its arguments
+ok   simple_commands: a here-string fed to a shell
+ok   simple_commands: echo piped into a shell
+ok   simple_commands: echo into a shell running a script is data
+ok   simple_commands: text glued after $(…) is not a new command
+ok   simple_commands: a subshell paren is still a boundary
+ok   simple_commands: a quoted watch command is split as commands
+ok   simple_commands: watch -n 5 ls stays one command
+ok   simple_commands: after $(…), # is literal and does not swallow the next command
+ok   simple_commands: after <(…), # is literal and does not swallow the next command
+ok   simple_commands: after (…), # starts a comment to end of line
+ok   simple_commands: inside ${…}, # does not start a comment
+ok   simple_commands: inside ${#var}, # does not start a comment
+ok   simple_commands: a comment inside backticks ends at the closing backtick
+ok   simple_commands: a comment inside $(…) ends at the newline
+ok   simple_commands: arithmetic $((1<<2)) shift and base # literal do not swallow following commands
+ok   simple_commands: two heredoc openers on one line consume both bodies then see the next command
+ok   simple_commands: quoted <<x does not consume following commands
+ok   simple_commands: single-quoted arg before real <<x opener keeps command after body
+ok   simple_commands: comment-hidden <<x does not consume following commands
+ok   simple_commands: H1: stray quote inside "$(cat <<EOF …)" body does not hide following command
+ok   simple_commands: H2a: after ((…)), # starts a comment so an apostrophe cannot hide the next command
+ok   simple_commands: H2b: after a case pattern's ), # starts a comment
+ok   simple_commands: H3: an escaped backtick inside a backtick comment does not end the backtick span
+ok   simple_commands: M1: heredoc opener inside $(…) inside ${…} strips its body so quotes inside do not hide following commands
+ok   simple_commands: M2: heredoc opener inside backticks does not consume lines after the outer heredoc
+ok   simple_commands: M3: closing ) inside <(…) does not insert a placeholder before the command word
+ok   simple_commands: $${ does not open a ${…} parameter expansion
+ok   simple_commands: partially quoted <<E"OF" delimiter strips body so stray quote inside does not hide next command
+ok   simple_commands: space-indented line does not terminate <<-EOF early
+ok   simple_commands: terminator line with trailing space does not terminate <<EOF early
+ok   simple_commands: unterminated quote rewinds and exposes later commands
+ok   command_pipelines: pipes group, list operators split
+ok   unwrap_runners: assignments and sudo with a value
+ok   unwrap_runners: timeout duration
+ok   unwrap_runners: nice -n value
+ok   unwrap_runners: xargs short value
+ok   unwrap_runners: xargs long value
+ok   unwrap_runners: xargs unknown long option consumes a value
+ok   unwrap_runners: xargs known no-value long option
+ok   unwrap_runners: xargs -a is an arg file
+ok   unwrap_runners: env -C changes directory
+ok   unwrap_runners: env -C captures its directory
+ok   unwrap_runners: env --chdir= captures its directory
+ok   unwrap_runners: env -CDIR glued captures its directory
+ok   unwrap_runners: sudo -D captures its directory
+ok   unwrap_runners: sudo --chdir= changes directory
+ok   unwrap_runners: env -S splits its string
+ok   unwrap_runners: stdbuf value
+ok   unwrap_runners: setsid and coproc
+ok   unwrap_runners: distrobox enter NAME --
+ok   unwrap_runners: parallel inputs after :::
+ok   unwrap_runners: watch -n value
+ok   unwrap_runners: watch --interval value
+ok   unwrap_runners: watch -q value
+ok   unwrap_runners: watch --equexit value
+ok   unwrap_runners: watch without -x joins a string
+ok   unwrap_runners: watch -x runs argv
+ok   unwrap_runners: watch --exec runs argv
+ok   unwrap_runners: builtin prefix
+ok   unwrap_runners: pkexec --user value
+ok   unwrap_runners: unbuffer flag
+ok   unwrap_runners: not a runner
+ok   strip_redirections drops operators, their targets and glued forms
+ok   a double-quoted span becomes one placeholder carrying its value
+ok   a single-quoted span becomes one placeholder carrying its value
+ok   two spans resolve to values in TEXT order
+ok   a backslash-escaped space outside quotes becomes ESCAPED_BLANK
+ok   an escaped pipe outside quotes is still Q, same as strip_quoted
+ok   an unterminated quote returns null, same as strip_quoted
+ok   a literal QUOTED_SPAN codepoint outside quotes returns null
+ok   a literal ESCAPED_BLANK codepoint outside quotes returns null
+ok   a double-quoted span is filled, quotes included
+ok   an escaped \" does not end a double-quoted span
+ok   a multi-line double-quoted span is filled across its newline
+ok   a gh inside a quoted title stays filled
+ok   a single-quoted span and a # comment are filled
+ok   a heredoc body and its terminator are filled; the opener line stays
+ok   cat <<A <<B fills both bodies
+ok   a <<\EOF body is filled
+ok   a <<'END-X' body is filled
+ok   join_continuations turns a command-text backslash-newline into two spaces
+ok   without join_continuations a backslash-newline is kept as written
+ok   a heredoc body's trailing backslash stays inside the filled body while the opener line's continuation joins
+ok   an unterminated quote is left unfilled, as bash_words reads a stray quote
+ok   a backtick substitution inside a double-quoted span is filled with it
+ok   a $(...) substitution inside a double-quoted span is filled with it
+ok   an unquoted $(...) and backtick substitution stay visible
+ok   round-trips a token holding TWO placeholders, index advances by two
+ok   a token with no placeholder is returned unchanged, index unchanged
+ok   a surplus placeholder (more than remaining values) is left in place, index clamped at len(values)
+ok   ESCAPED_BLANK resolves to a real space
+ok   perf: command_pipelines on 40k $${ finishes in <2s and yields env
+ok   perf: command_pipelines and heredoc_openers on 16k unterminated <<A finishes in <2s
+ok   simple_commands: BT0: an apostrophe inside a backtick span does not pair past its closing backtick
+ok   simple_commands: BT1: a stray apostrophe in a heredoc body inside backticks stays inside the span
+ok   simple_commands: BT2: ...and a stray double quote
+ok   simple_commands: BT3: a case clause heredoc inside backticks
+ok   simple_commands: AR1: ((echo a) … is two subshells, so # starts a comment
+ok   simple_commands: AR2: ...with double quotes in the comments
+ok   simple_commands: ((1)+(2)) is subshell syntax, not arithmetic
+ok   simple_commands: (( (1) )) is still arithmetic, so # after it starts a comment
+ok   simple_commands: CS1: a case pattern ) inside "$(…)" does not close the substitution
+ok   simple_commands: CAP: 256 nested subshells do not skip the "$(" descent
+ok   simple_commands: M2: a heredoc opener inside backticks does not swallow the outer body
+ok   S1: a heredoc body starts after the newline ending the OUTER logical line, not one inside an open $()
+ok   S1 control: a single-line $() keeps the body where it always was
+ok   S3: a newline inside a backtick span does not cut the pipeline pairing
+ok   S6: a ) inside a $() comment never ends the span
+ok   S7: newlines inside nested substitution spans separate the interior commands
+ok   simple_commands: a newline inside $() separates the interior commands (recursive-rm shape)
+ok   simple_commands: ...and the env dump on the interior's second line (env-print shape)
+ok   simple_commands: ...the backtick twin: later interior lines surface beside the glued word
+ok   a plain ( subshell collects the heredoc body at its own newline
+ok   ...so the subshell interior's commands stay visible
+ok   a case frame does not defer the heredoc body either
+ok   ...case twin keeps the marker visible
+ok   a quoted # inside a $(…) span does not start a comment (span terminates)
+ok   a double-quoted word keeps the text before a backtick span
+ok   ...so a path guard sees the whole target, not the span alone
+ok   fenced code inside a heredoc body is not commands
+ok   a backtick nested inside $(…) surfaces its later lines again
+ok   a span deep inside a quoted -m word is data (env not a command)
+ok   ...and a same-line separator in the quoted prose keeps it data
+ok   a span opening its quoted word under bash -c stays code
+ok   perf: command_pipelines on '( ' * 40000 around echo a; env finishes in <2.0s and yields env
+ok   perf: command_pipelines on '$(' * 40000 around env finishes in <2.0s and yields env
+ok   perf: strip_heredoc_bodies on '"$(' * 256 + ')' * 256 + 'a' * 130000 finishes in <2.0s
+ok   perf: command_pipelines on '"$(' * 256 + ')' * 256 + 'a' * 130000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '"$(' * 20000 + 'a' * 60000 finishes in <2.0s
+ok   perf: command_pipelines on '"$(' * 20000 + 'a' * 60000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on "'" + 'a' * 130000 finishes in <2.0s
+ok   perf: command_pipelines on "'" + 'a' * 130000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '"' + '$(' * 10000 + 'a' * 100000 finishes in <2.0s
+ok   perf: command_pipelines on '"' + '$(' * 10000 + 'a' * 100000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '`' + 'a' * 130000 finishes in <2.0s
+ok   perf: command_pipelines on '`' + 'a' * 130000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on 'echo "a" $(cat <<E)\nE\n' * 6000 finishes in <2.0s
+ok   perf: command_pipelines on 'echo "a" $(cat <<E)\nE\n' * 6000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '"$(' * 256 + ')' * 256 + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on '"$(' * 256 + ')' * 256 + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '"$(' * 20000 + 'a' * 60000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on '"$(' * 20000 + 'a' * 60000 + ' <<E' finishes in <2.0s
+ok   perf: strip_heredoc_bodies on "'" + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on "'" + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '"' + '$(' * 10000 + 'a' * 100000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on '"' + '$(' * 10000 + 'a' * 100000 + ' <<E' finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '`' + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on '`' + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: strip_heredoc_bodies on 'echo "a" $(cat <<E)\nE\n' * 6000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on 'echo "a" $(cat <<E)\nE\n' * 6000 + ' <<E' finishes in <2.0s
+ok   perf canary: the perf bound stays under 2.5s
+ok   a (#N) commit body does not unterminate the span and drop later spans
+ok   a (closes #N) commit body keeps the span terminated at its real close
+ok   an eval span over a (#1) body terminates; its interior lines surface (over-arm)
+ok   a dead frame's pending heredoc body is collected at the next physical newline
+ok   a data span after a same-line separator inside quoted prose stays data
+ok   a data span after a quoted pipe character in an earlier argument stays data
+ok   simple_commands: a quoted eval of a heredoc span executes the body
+ok   simple_commands: a shell -c script behind a runner
+ok   simple_commands: an assignment prefix leaves a command-position backtick span executed
+ok   simple_commands == command_pipelines flat: a wrapper inside a backtick-line interior
+ok   simple_commands == command_pipelines flat: a wrapper inside an executed heredoc span
+ok   simple_commands_context: subshell parens (a) -> child True
+ok   simple_commands_context: command substitution $(a) -> inner command child True
+ok   simple_commands_context: backtick command substitution `a` -> child True
+ok   simple_commands_context: process substitution <(a) -> inner command child True
+ok   simple_commands_context: double-quoted command substitution "$(a)" -> child True
+ok   simple_commands_context: surfaced double-quoted substitution interior has child True
+ok   simple_commands_context: surfaced non-command-position backtick interior has child True
+ok   simple_commands_context: arithmetic expansion $((1)) -> child False
+ok   simple_commands_context: brace group { a; } -> child False
+ok   simple_commands_context: case arm case x in y) a;; esac -> child False
+ok   simple_commands_context: multi-command pipeline a | b -> each element child True
+ok   simple_commands_context: backgrounded command a & b -> a child True, b child False
+ok   simple_commands_context: trailing backgrounded command a & -> child True
+ok   simple_commands_context: backgrounded and-or list a && b & c -> a and b child True, c child False
+ok   simple_commands_context: sequential backgrounded commands a & b & c -> a and b child True, c child False
+ok   simple_commands_context: semicolon before backgrounded command a; b & c -> a child False, b child True, c child False
+ok   simple_commands_context: backgrounded brace group { a; } & b -> a child True, b child False
+ok   simple_commands_context: piped brace group { a; } | b; c -> a and b child True, c child False
+ok   simple_commands_context: piped if compound if true; then a; fi | b; c -> compound and pipe child True, c child False
+ok   simple_commands_context: bare brace group followed by command { a; }; b -> child False
+ok   simple_commands_context: bare if compound followed by command if true; then a; fi; b -> child False
+ok   simple_commands_context: foreground and-or list followed by command a && b; c -> child False
+ok   simple_commands_context: bare while compound followed by command while true; do a; break; done; b -> child False
+ok   simple_commands_context: bare for compound followed by command for i in 1; do a; done; b -> child False
+ok   simple_commands_context: bare case compound followed by command case x in x) a;; esac; b -> child False
+ok   a heredoc body inside a surfaced double-quoted span is not a command
+ok   a heredoc body inside a surfaced backtick span is not a command
+ok   command_pipelines matches strip_heredoc_bodies on double-quoted commit heredoc
+ok   command_pipelines matches strip_heredoc_bodies on backtick commit heredoc
+ok   unwrap_runners: glued single-word backtick
+ok   unwrap_runners: glued multi-word backtick
+ok   unwrap_runners: lone backtick delimiter
+ok   unwrap_runners: assignment before glued backtick
+ok   strip_backtick_glue: glued single-word backtick
+ok   strip_backtick_glue: assignment before glued backtick
+ok   strip_backtick_glue: plain argv unchanged
+ok   strip_backtick_glue: trailing backtick on last word
+ok   strip_backtick_glue: lone backtick delimiter
+ok   strip_backtick_glue: closed backtick span in wrapper string unchanged
+ok   strip_backtick_glue: lone trailing backtick word dropped
+ok   strip_backtick_glue: trailing backtick on last arg stripped
+ok   inline_command_count: surfaced backtick span not counted inline
+ok   inline_command_count: semicolon-separated inline commands counted
+ok   inline_command_count: wrapper string not unwrapped inline
+ok   simple_commands: a backtick span inside a comment is not surfaced
+ok   simple_commands: time -p before a backtick span does not double-count
+ok   simple_commands: function header before a backtick span does not double-count
+ok   simple_commands: case arm before a backtick span does not double-count
+ok   simple_commands: escaped backslash before ) before a backtick span does not double-count
+ok   simple_commands: heredoc fed to bash surfaces quoted span inside body
+ok   simple_commands: backtick inside double quotes unescapes \"
+ok   simple_commands: backtick unescapes \$
+ok   simple_commands: multi-line backtick span with \$ holds later-line merge once
+ok   simple_commands: multi-line backtick span with heredoc and \$ holds later-line merge once
+ok   simple_commands: multi-line backtick span with shell heredoc holds merge once
+ok   simple_commands: multi-line backtick span with nested escaped backtick holds merge once
+ok   simple_commands: multi-line backtick span with eval heredoc holds merge once
+ok   simple_commands: escaped-backtick pair across newline in backtick span holds merge at least once
+ok   simple_commands: x=`a\na` holds ['a'] twice
+ok   simple_commands: two backtick spans keep second span merge when first is in backtick_seen
+ok   simple_commands: two backtick spans keep second span merge when first has \$a
+ok   strip_comments: drops a comment with an apostrophe and keeps the newline
+ok   strip_comments: keeps a mid-word # (echo x#y)
+ok   strip_comments: keeps # inside single and double quotes
+ok   strip_comments: keeps a # in $(echo '#x')
+ok   strip_comments: text without a comment is unchanged
+ok   strip_comments: keeps the # of a ${x#y} prefix removal
+ok   strip_comments: keeps a # in a ${...} default (: ${x:-a #b}; cd /y)
+ok   strip_comments: keeps a # in arithmetic (echo $(( 1 #b )); cd /y)
+ok   strip_comments: keeps a # in an ANSI-C quote (echo $'a #b' c)
+ok   strip_comments: drops an apostrophe comment inside backticks
+ok   strip_comments: drops an apostrophe comment inside backticks in double quotes
+ok   strip_comments: drops an apostrophe comment inside a $() that spans a newline
+440 passed, 0 failed
+=== baseline rc=0
+=== plain_first
+mutation-canary: journal /tmp/tmp.LKrPyv6FP4/plain_first/.git/mutation-canary
+CAUGHT: bash -c rc=0; for p in plugins/seyag/hooks/discard-guard.probe.sh tests/shell_quotes.probe.sh; do bash $p || rc=1; done; exit $rc fails under the mutation (rc 1, 1 new failing lines)
+FAIL [step-0 block with a WT_REAL rebind between two comment apostrophes asks]: no ask JSON of the exact shape on stdout: 
+restore: byte-identical /tmp/tmp.LKrPyv6FP4/plain_first/plugins/seyag/hooks/lib/discard.py
+mutation-canary: caught
+=== plain_first rc=0
+=== comments_kept
+mutation-canary: journal /tmp/tmp.LKrPyv6FP4/comments_kept/.git/mutation-canary
+CAUGHT: bash -c rc=0; for p in plugins/seyag/hooks/discard-guard.probe.sh tests/shell_quotes.probe.sh; do bash $p || rc=1; done; exit $rc fails under the mutation (rc 1, 3 new failing lines)
+FAIL [step-0 block with an apostrophe in a comment, clean agent worktree]: rc=0 stdout={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"DISCARD GUARD — 'git reset --hard $REQ' can discard uncommitted work or move a branch in /tmp/tmp.K1ycYUz6xM/repo. Ask the owner before git reset/restore/clean/checkout of paths. If the owner already said yes, approve the prompt. Unstage-only (restore --staged) and reset --soft/--mixed pass; so do temp-dir fixture repos and the delegation step-0 heal. Off switch: SYG_DISABLE=discard."}} stderr= (want silent exit 0)
+FAIL [step-0 block with an apostrophe in a comment, dirty WT tree]: no deny JSON of the exact shape on stdout: {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"DISCARD GUARD — 'git reset --hard $REQ' can discard uncommitted work or move a branch in /tmp/tmp.K1ycYUz6xM/repo. Ask the owner before git reset/restore/clean/checkout of paths. If the owner already said yes, approve the prompt. Unstage-only (restore --staged) and reset --soft/--mixed pass; so do temp-dir fixture repos and the delegation step-0 heal. Off switch: SYG_DISABLE=discard."}}
+FAIL [step-0 block with a WT_REAL rebind between two comment apostrophes asks]: no ask JSON of the exact shape on stdout: 
+restore: byte-identical /tmp/tmp.LKrPyv6FP4/comments_kept/plugins/seyag/hooks/lib/shell_quotes.py
+mutation-canary: caught
+=== comments_kept rc=0
+=== region_reader
+mutation-canary: journal /tmp/tmp.LKrPyv6FP4/region_reader/.git/mutation-canary
+CAUGHT: bash -c rc=0; for p in plugins/seyag/hooks/discard-guard.probe.sh tests/shell_quotes.probe.sh; do bash $p || rc=1; done; exit $rc fails under the mutation (rc 1, 1 new failing lines)
+FAIL [step-0 block with a WT_REAL rebind behind a ${x:-a #b} asks]: no ask JSON of the exact shape on stdout: 
+restore: byte-identical /tmp/tmp.LKrPyv6FP4/region_reader/plugins/seyag/hooks/lib/shell_quotes.py
+mutation-canary: caught
+=== region_reader rc=0
+=== child_private
+mutation-canary: journal /tmp/tmp.LKrPyv6FP4/child_private/.git/mutation-canary
+INCONCLUSIVE: bash -c rc=0; for p in plugins/seyag/hooks/discard-guard.probe.sh tests/shell_quotes.probe.sh; do bash $p || rc=1; done; exit $rc failed (rc 1) with no new line matching ^FAIL(:|  | \[); it may have died before any assertion
+ok   simple_commands: two backtick spans keep second span merge when first is in backtick_seen
+ok   simple_commands: two backtick spans keep second span merge when first has \$a
+ok   strip_comments: drops a comment with an apostrophe and keeps the newline
+ok   strip_comments: keeps a mid-word # (echo x#y)
+ok   strip_comments: keeps # inside single and double quotes
+ok   strip_comments: keeps a # in $(echo '#x')
+ok   strip_comments: text without a comment is unchanged
+ok   strip_comments: keeps the # of a ${x#y} prefix removal
+ok   strip_comments: keeps a # in a ${...} default (: ${x:-a #b}; cd /y)
+ok   strip_comments: keeps a # in arithmetic (echo $(( 1 #b )); cd /y)
+ok   strip_comments: keeps a # in an ANSI-C quote (echo $'a #b' c)
+FAIL strip_comments: drops an apostrophe comment inside backticks: got "echo `echo a # it's` b" want 'echo `echo a ` b'
+FAIL strip_comments: drops an apostrophe comment inside backticks in double quotes: got 'echo "`echo a # it\'s` b"' want 'echo "`echo a ` b"'
+ok   strip_comments: drops an apostrophe comment inside a $() that spans a newline
+438 passed, 2 failed
+restore: byte-identical /tmp/tmp.LKrPyv6FP4/child_private/plugins/seyag/hooks/lib/shell_quotes.py
+mutation-canary: inconclusive
+=== child_private rc=2
+=== done
