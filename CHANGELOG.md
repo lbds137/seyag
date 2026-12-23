@@ -2,6 +2,31 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.7.0 - 2026-12-22
+
+### Features
+- **session-start:** after a compaction the session's first line says that it just ran, when, and whether it was automatic or manual, and that earlier advice to compact is done. After an automatic one the owner is told by a line in the terminal and by one sentence in the first reply; after a manual one nothing is announced. New PreCompact hook `compact-trigger` and component `compact-notice` (on in `full`, needs `rules`). Hand-made dispatcher wiring needs a PreCompact entry, shown in the README (TASK-545, #877)
+- **repo-preset:** the merge methods, the update-branch button, the wiki and the `--strict` check name are settings (`SYG_REPO_PRESET_*`, or a `[syg_repo_preset]` table in the user's `config.toml`). Defaults are unchanged, a project's own `.claude/seyag.toml` cannot set them, and a bad value exits 1 before any call to GitHub (TASK-19, #874)
+- **claude-role:** `--size --all` prints the `--size` line of every role in one call (TASK-540, #869)
+
+### Bug Fixes
+- **claude-role:** `--json`, `--list` and `--size --all` exit 1 with a message when a helper program fails, instead of printing an empty result and exiting 0. A role file whose read fails part-way is named on stderr and left out of `--json` (#869, #875)
+- **claude-role:** `--lint` names the last tag on a bullet and flags a code fence that is never closed, so a role file that passed before can fail (#869)
+- **session-stalled:** a session id that holds a bracket finds its transcript (TASK-541, #872)
+- **agy-plugin-build:** refuses an agent file with no frontmatter or an unclosed one and an OUT inside the plugin, names an empty `tools: []`, and names a part-built OUT when it fails (#873)
+- **mining-coverage:** refuses `--shown` transcripts from a mined session's own `subagents/` folder (#873)
+- **pr-state:** reads the review verdict by the merge gate's own rule, so a near miss that it used to accept shows as "last line is not an exact VERDICT…". With an unknown head SHA the verdict shows as not compared instead of STALE, and an UNKNOWN mergeable gets a note that GitHub is still computing it (#876)
+- **pr-ci-wait:** an UNKNOWN mergeable is read once more after 3 seconds at startup, so a conflict that shows by then is named. A workflow list with a boolean `total` is refused (#876)
+
+### Improvements
+- **claude-role:** `--json` reads every role file in one pass: 16 to 37 s down to under 1 s on a copy of 24 role files (TASK-540, #869)
+- **session-stalled:** reads each transcript back from its end, in one python process for all sessions, and prints each stalled line as soon as it is known. One live run went from 11.7 s of CPU to 0.8 s (TASK-541, #871, #872, #875)
+- **claude-role:** with a relative role directory, the skipped-file lines of `--board` and `--in-person` start with `./` (#869)
+- **pr-ci-wait, pr-open, scope-drift, fixup-push:** clearer help and messages; the automerge notes start with `automerge: ` (#876)
+
+### Tests
+- **hook probes:** they run with config loading off, and the hermeticity lint requires it (TASK-22, #870)
+
 ## 0.6.0 - 2026-12-22
 
 ### Features
