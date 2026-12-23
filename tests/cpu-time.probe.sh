@@ -50,8 +50,8 @@ fi
 # shellcheck source=tests/tr-locale.sh
 . "$SCRIPT_DIR/tr-locale.sh"
 if syg_tr_locale "$TMPDIR_PROBE/loc" && [ "$(env "${SYG_TR_ENV[@]}" bash -c "printf '%.1f' 1")" = "1,0" ]; then
-  # The locale is exported in the shell that runs `time`, since that shell prints the timing.
-  COMMA_RES=$(export "${SYG_TR_ENV[@]}"; syg_cpu_run timeout 60 python3 -I -B -c "$BUSY"; printf 'rc=%s ms=%s' "$?" "$SYG_CPU_MS")
+  # A child bash started under the locale, as in the check above, runs `time` and prints the timing.
+  COMMA_RES=$(env "${SYG_TR_ENV[@]}" bash -c '. "$1"; syg_cpu_run timeout 60 python3 -I -B -c "$2"; printf "rc=%s ms=%s" "$?" "$SYG_CPU_MS"' _ "$SCRIPT_DIR/cpu-time.sh" "$BUSY")
   rc=${COMMA_RES%% *}; rc=${rc#rc=}
   cms=${COMMA_RES##*ms=}
   # 1400 ms, not 1000: whole-second parsing reads this child as exactly 1000 ms, so only the fractional parse clears it.
