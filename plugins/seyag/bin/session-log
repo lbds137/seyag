@@ -375,7 +375,7 @@ def tail_title(path, tail_bytes=TITLE_TAIL_BYTES):
             e = load_json(line)
         except ValueError:
             continue  # a line truncated at the window's start: keep looking backward
-        if e.get("_title"):
+        if isinstance(e, dict) and e.get("_title"):
             return str(e["_title"])
     return None
 
@@ -492,13 +492,25 @@ WANT_TYPES = {"user": {"user", "queue-operation"}, "agent": {"assistant"}, "tool
               "all": set(MINEABLE)}
 
 
+def _content(e):
+    """The content of an entry's message, or None when the message is not an object."""
+    m = e.get("message")
+    return m.get("content") if isinstance(m, dict) else None
+
+
+def _block_text(p):
+    """The text of a content block, "" when it is not a string."""
+    s = p.get("text")
+    return s if isinstance(s, str) else ""
+
+
 def parts(e, t):
     """(role, text) pairs of one parsed entry that grep can search; thinking is never included."""
     if t == "queue-operation":
         if e.get("operation") == "enqueue" and isinstance(e.get("content"), str):
             yield "user[mid-turn]", e["content"]
     elif t == "user":
-        c = (e.get("message") or {}).get("content")
+        c = _content(e)
         if isinstance(c, str):
             if not e.get("isMeta"):
                 yield "user", c
@@ -507,17 +519,18 @@ def parts(e, t):
                 if not isinstance(p, dict):
                     continue
                 if p.get("type") == "text" and not e.get("isMeta"):
-                    yield "user", p.get("text", "")
+                    yield "user", _block_text(p)
                 elif p.get("type") == "tool_result" and p.get("is_error"):
                     cc = p.get("content")
                     yield "tool", cc if isinstance(cc, str) else " ".join(
-                        x.get("text", "") for x in (cc or []) if isinstance(x, dict))
+                        _block_text(x) for x in (cc if isinstance(cc, list) else []) if isinstance(x, dict))
     elif t == "assistant":
-        for p in (e.get("message") or {}).get("content") or []:
+        c = _content(e)
+        for p in c if isinstance(c, list) else []:
             if not isinstance(p, dict):
                 continue
             if p.get("type") == "text":
-                yield "agent", p.get("text", "")
+                yield "agent", _block_text(p)
             elif p.get("type") == "tool_use":
                 yield "tool", f'{p.get("name", "")} {json.dumps(p.get("input"), ensure_ascii=False)}'
 
