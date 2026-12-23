@@ -94,17 +94,23 @@ run() { HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$C
 # ("in <N>h <M>m" and "in <N>d <H>h", plugins/seyag/bin/claude-usage reset_in and plan_line)
 # to a stable token, so two renders taken across a minute boundary still
 # compare equal (TASK-405 flake 1). Everything else compares byte-exact.
+# The two forms get distinct tokens (SPAN_HM, SPAN_DH), so a render that swaps the 5h form for
+# the week form no longer compares equal. A render cannot cross from one form to the other between
+# two compared runs: the fixtures' resets are decades away, so the form is fixed for each fixture.
 normalize_spans() {
-    sed -E -e 's/in [0-9]+h [0-9]+m/in SPAN/g' -e 's/in [0-9]+d [0-9]+h/in SPAN/g'
+    sed -E -e 's/in [0-9]+h [0-9]+m/in SPAN_HM/g' -e 's/in [0-9]+d [0-9]+h/in SPAN_DH/g'
 }
 
 # normalize_spans self-tests (TASK-405): pin the helper against silent regex rot. Placed here,
 # before S3, so a helper regression reddens before the mode-equivalence rows that depend on it.
 t=$(printf 'x (resets 03:00, in 1h 59m) y (resets Mon Jan 7 00:00, in 26543d 4h) z' | normalize_spans)
 u=$(printf 'x (resets 03:00, in 2h 3m) y (resets Mon Jan 7 00:00, in 26544d 5h) z' | normalize_spans)
-[ "$t" = 'x (resets 03:00, in SPAN) y (resets Mon Jan 7 00:00, in SPAN) z' ] && [ "$t" = "$u" ] \
+[ "$t" = 'x (resets 03:00, in SPAN_HM) y (resets Mon Jan 7 00:00, in SPAN_DH) z' ] && [ "$t" = "$u" ] \
     && ok "normalize_spans strips the two ticking span forms (TASK-405)" \
     || bad "normalize_spans strips the two ticking span forms (TASK-405): got [$t] / [$u]"
+t=$(printf 'x in 1h 59m' | normalize_spans); u=$(printf 'x in 1d 5h' | normalize_spans)
+[ "$t" != "$u" ] && ok "normalize_spans keeps the two span forms apart" \
+    || bad "normalize_spans keeps the two span forms apart: got [$t] / [$u]"
 t=$(printf 'claude-usage: 5h 10%% (resets 03:00) week 50%% in 2026-12-11T19:00Z, in the end' | normalize_spans)
 [ "$t" = 'claude-usage: 5h 10% (resets 03:00) week 50% in 2026-12-11T19:00Z, in the end' ] \
     && ok "normalize_spans passes span-free text through unchanged (TASK-405)" \
@@ -617,17 +623,26 @@ zai_stub api 10 74
 out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=74%<75% source=api" ] \
     && ok "z.ai week 74% (api): --ok passes with capped-at-80 verdict" || bad "z.ai week 74%: rc=$rc out=[$out] err=[$err]"
-# An uppercase z.ai host routes to the zai lane under tr_TR too: the host folds in the C locale.
+# An uppercase vendor host (z.ai, OpenRouter, Anthropic) routes to its lane under tr_TR too: the
+# host folds in the C locale once for all vendors (fold_host).
 if syg_tr_locale "$tmp/loc"; then
     route_url https://API.Z.AI/api/anthropic
     out=$(env "${SYG_TR_ENV[@]}" CLAUDE_USAGE_MODEL=claude-opus-5-5 HOME="$tmp" XDG_CACHE_HOME="$tmp" "$CU" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
     [ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=74%<75% source=api" ] \
         && ok "uppercase z.ai host under tr_TR routes to the zai lane" || bad "uppercase z.ai host tr_TR: rc=$rc out=[$out] err=[$err]"
+    route_url https://OPENROUTER.AI/api
+    out=$(env "${SYG_TR_ENV[@]}" CLAUDE_USAGE_MODEL=claude-opus-5-5 HOME="$tmp" XDG_CACHE_HOME="$tmp" "$CU" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+    [ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=or gate=pass-through source=none (provider enforces its own cap)" ] \
+        && ok "uppercase OpenRouter host under tr_TR routes to the or lane" || bad "uppercase OpenRouter host tr_TR: rc=$rc out=[$out] err=[$err]"
+    route_url https://API.ANTHROPIC.COM
+    out=$(env "${SYG_TR_ENV[@]}" CLAUDE_USAGE_MODEL=claude-opus-5-5 HOME="$tmp" XDG_CACHE_HOME="$tmp" "$CU" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+    [ $rc = 1 ] && [ -z "$out" ] && [[ $err == "claude-usage: --ok FAIL lane=anthropic meter=week"* ]] \
+        && ok "uppercase Anthropic host under tr_TR routes to the anthropic lane" || bad "uppercase Anthropic host tr_TR: rc=$rc out=[$out] err=[$err]"
     route_zai
 elif syg_tr_required; then
-    bad "no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale z.ai host row"
+    bad "no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale uppercase vendor-host rows"
 else
-    echo "SKIP  uppercase z.ai host under tr_TR: no tr_TR locale on this host"
+    echo "SKIP  uppercase vendor host under tr_TR: no tr_TR locale on this host"
 fi
 zai_stub api 10 75
 out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")

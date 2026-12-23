@@ -643,6 +643,14 @@ out=$("$CC" ledger --repo "$FX" --base "$BASE" --head "$C_LEDGER_ONE" --policy-r
   && ok "ledger --policy-ref unknown ref -> exit 5 error policy-unreadable" \
   || bad "ledger unknown policy ref (rc=$rc): $out"
 
+# 19.8b ledger past its --timeout -> exit 5 error timeout; classify on the same input exits 0 verdict=full
+out=$("$CC" ledger --repo "$FX" --base "$BASE" --head "$C_LEDGER_ONE" --policy "$LPOL" --timeout 1e-9); rc=$?
+cout=$("$CC" classify --repo "$FX" --base "$BASE" --head "$C_LEDGER_ONE" --policy "$LPOL" --timeout 1e-9); crc=$?
+[ "$rc" = 5 ] && [ "$(field "$out" ledger)" = error ] && [[ "$(field "$out" reason)" == timeout:* ]] \
+  && [ "$crc" = 0 ] && [ "$(field "$cout" verdict)" = full ] && [[ "$(field "$cout" reason)" == timeout:* ]] \
+  && ok "ledger past its --timeout -> exit 5 error timeout; classify exit 0 verdict=full" \
+  || bad "ledger past its --timeout (rc=$rc crc=$crc): $out / $cout"
+
 # 19.9 invalid [ledger] tables -> exit 5 error with the policy-invalid reason; classify on the same input exits 0 verdict=full
 check_bad_ledger() {
   local label=$1 content=$2 want=$3 pfile="$tmp/bad-ledger.toml"
@@ -753,19 +761,24 @@ check_bad_ledger "store_lint[0] with leading space" \
 # 19.18 --policy naming a directory -> exit 5 error policy-unreadable (a missing file stays exit 4, case 19.7a)
 mkdir -p "$tmp/policy-dir"
 out=$("$CC" ledger --repo "$FX" --base "$BASE" --head "$C_LEDGER_ONE" --policy "$tmp/policy-dir"); rc=$?
+cout=$("$CC" classify --repo "$FX" --base "$BASE" --head "$C_LEDGER_ONE" --policy "$tmp/policy-dir"); crc=$?
 [ "$rc" = 5 ] && [ "$(field "$out" ledger)" = error ] && [[ "$(field "$out" reason)" == policy-unreadable:* ]] \
-  && ok "ledger --policy directory -> exit 5 error policy-unreadable" \
-  || bad "ledger policy directory (rc=$rc): $out"
+  && [ "$crc" = 0 ] && [ "$(field "$cout" verdict)" = full ] \
+  && ok "ledger --policy directory -> exit 5 error policy-unreadable; classify exit 0 verdict=full" \
+  || bad "ledger policy directory (rc=$rc crc=$crc): $out / $cout"
 
 # 19.18b --policy-ref with a tree policy-path (docs/ committed in HEAD) -> exit 5 error policy-unreadable
+start_case "$BASE" c-ledger-tree-policy
 mkdir -p "$FX/docs"
 printf 'tree policy path\n' >"$FX/docs/tree.md"
 g add docs/tree.md
 g commit -q -m "add docs/ tree for --policy-ref tree policy-path"
 out=$("$CC" ledger --repo "$FX" --base "$BASE" --head HEAD --policy-ref HEAD --policy-path docs); rc=$?
+cout=$("$CC" classify --repo "$FX" --base "$BASE" --head HEAD --policy-ref HEAD --policy-path docs); crc=$?
 [ "$rc" = 5 ] && [ "$(field "$out" ledger)" = error ] && [[ "$(field "$out" reason)" == policy-unreadable:* ]] \
-  && ok "ledger --policy-ref with tree policy-path -> exit 5 error policy-unreadable" \
-  || bad "ledger --policy-ref tree policy-path (rc=$rc): $out"
+  && [ "$crc" = 0 ] && [ "$(field "$cout" verdict)" = full ] \
+  && ok "ledger --policy-ref with tree policy-path -> exit 5 error policy-unreadable; classify exit 0 verdict=full" \
+  || bad "ledger --policy-ref tree policy-path (rc=$rc crc=$crc): $out / $cout"
 
 # 19.19 gaps from review (behaviour already implemented; must pass)
 LPOL_LIM="$tmp/policy-ledger-lim.toml"
