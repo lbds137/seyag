@@ -1,0 +1,298 @@
+=== baseline
+ok:   positive controls: extracted block holds the push and the ancestor check
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: a linear head on top of the base is pushed (rc=1, base=refs/heads/main, want 6de325663aeeab2da19d2de4c8eb7f3a9d460c2c)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: a head that merged the base in is stopped, though the base is its ancestor (rc=1, base unmoved=yes)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: a base that moved past the head is stopped (rc=1)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: a head that is not the reviewed commit is stopped (rc=1)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: a refused push fails and leaves the base alone (rc=1)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+ok:   ff: a PR that does not exist is stopped
+ok:   ff: the block never forces, and the bullet keeps its guardrails
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: a base with a pull-request rule is stopped without the owner's word (rc=1)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: with the owner's word the same push lands, and the hook sees the variable (rc=1, base=refs/heads/main, want a6c06a384e951bb24454fd47f754c12630ac59bd)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: unreadable branch rules are stopped (rc=1)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: a STOP does not close the shell the block is pasted into (rc=0)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+still-here
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: an allow variable inherited from the caller does not pass the pull-request rule (rc=1)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+fatal: unable to access 'https://github.com/fork/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: the rules come from the repository origin pushes to (rc=1)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: a pull-request rule on the second page is stopped (rc=1)
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: the rules come from the host origin pushes to (rc=1)
+fatal: couldn't find remote ref refs/heads/main
+STOP: fetch failed
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: unable to access 'https://github.com/o/r.git/': error setting certificate file: /root/.ccr/ca-bundle.crt
+fatal: ambiguous argument 'refs/heads/main': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+FAIL: ff: an origin that names no host is stopped (rc=1)
+fatal: couldn't find remote ref refs/heads/main
+STOP: fetch failed
+=== baseline rc=1
+=== unset_var
+mutation-canary: journal /tmp/tmp.YUHIlZv6lY/unset_var/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 14 new failing lines)
+FAIL: ff: a linear head on top of the base is pushed (rc=1, base=refs/heads/main, want feedeadd0b77c35cb431105c22f523d4ebe939e5)
+FAIL: ff: a head that merged the base in is stopped, though the base is its ancestor (rc=1, base unmoved=yes)
+FAIL: ff: a base that moved past the head is stopped (rc=1)
+FAIL: ff: a head that is not the reviewed commit is stopped (rc=1)
+FAIL: ff: a refused push fails and leaves the base alone (rc=1)
+FAIL: ff: a base with a pull-request rule is stopped without the owner's word (rc=1)
+FAIL: ff: with the owner's word the same push lands, and the hook sees the variable (rc=1, base=refs/heads/main, want 05c6909e9a7a461c95f1a2beacc8a7cb241062d9)
+FAIL: ff: unreadable branch rules are stopped (rc=1)
+FAIL: ff: a STOP does not close the shell the block is pasted into (rc=0)
+FAIL: ff: an allow variable inherited from the caller does not pass the pull-request rule (rc=1)
+FAIL: ff: the rules come from the repository origin pushes to (rc=1)
+FAIL: ff: a pull-request rule on the second page is stopped (rc=1)
+FAIL: ff: the rules come from the host origin pushes to (rc=1)
+FAIL: ff: an origin that names no host is stopped (rc=1)
+restore: byte-identical /tmp/tmp.YUHIlZv6lY/unset_var/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== unset_var rc=0
+=== push_url
+mutation-canary: journal /tmp/tmp.YUHIlZv6lY/push_url/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 14 new failing lines)
+FAIL: ff: a linear head on top of the base is pushed (rc=1, base=refs/heads/main, want feedeadd0b77c35cb431105c22f523d4ebe939e5)
+FAIL: ff: a head that merged the base in is stopped, though the base is its ancestor (rc=1, base unmoved=yes)
+FAIL: ff: a base that moved past the head is stopped (rc=1)
+FAIL: ff: a head that is not the reviewed commit is stopped (rc=1)
+FAIL: ff: a refused push fails and leaves the base alone (rc=1)
+FAIL: ff: a base with a pull-request rule is stopped without the owner's word (rc=1)
+FAIL: ff: with the owner's word the same push lands, and the hook sees the variable (rc=1, base=refs/heads/main, want 05c6909e9a7a461c95f1a2beacc8a7cb241062d9)
+FAIL: ff: unreadable branch rules are stopped (rc=1)
+FAIL: ff: a STOP does not close the shell the block is pasted into (rc=0)
+FAIL: ff: an allow variable inherited from the caller does not pass the pull-request rule (rc=1)
+FAIL: ff: the rules come from the repository origin pushes to (rc=1)
+FAIL: ff: a pull-request rule on the second page is stopped (rc=1)
+FAIL: ff: the rules come from the host origin pushes to (rc=1)
+FAIL: ff: an origin that names no host is stopped (rc=1)
+restore: byte-identical /tmp/tmp.YUHIlZv6lY/push_url/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== push_url rc=0
+=== gh_repo
+mutation-canary: journal /tmp/tmp.YUHIlZv6lY/gh_repo/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 14 new failing lines)
+FAIL: ff: a linear head on top of the base is pushed (rc=1, base=refs/heads/main, want bf3722fe4a06638f0ec2d5217579befb73244fa6)
+FAIL: ff: a head that merged the base in is stopped, though the base is its ancestor (rc=1, base unmoved=yes)
+FAIL: ff: a base that moved past the head is stopped (rc=1)
+FAIL: ff: a head that is not the reviewed commit is stopped (rc=1)
+FAIL: ff: a refused push fails and leaves the base alone (rc=1)
+FAIL: ff: a base with a pull-request rule is stopped without the owner's word (rc=1)
+FAIL: ff: with the owner's word the same push lands, and the hook sees the variable (rc=1, base=refs/heads/main, want 05c6909e9a7a461c95f1a2beacc8a7cb241062d9)
+FAIL: ff: unreadable branch rules are stopped (rc=1)
+FAIL: ff: a STOP does not close the shell the block is pasted into (rc=0)
+FAIL: ff: an allow variable inherited from the caller does not pass the pull-request rule (rc=1)
+FAIL: ff: the rules come from the repository origin pushes to (rc=1)
+FAIL: ff: a pull-request rule on the second page is stopped (rc=1)
+FAIL: ff: the rules come from the host origin pushes to (rc=1)
+FAIL: ff: an origin that names no host is stopped (rc=1)
+restore: byte-identical /tmp/tmp.YUHIlZv6lY/gh_repo/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== gh_repo rc=0
+=== gh_host
+mutation-canary: journal /tmp/tmp.YUHIlZv6lY/gh_host/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 14 new failing lines)
+FAIL: ff: a linear head on top of the base is pushed (rc=1, base=refs/heads/main, want bf3722fe4a06638f0ec2d5217579befb73244fa6)
+FAIL: ff: a head that merged the base in is stopped, though the base is its ancestor (rc=1, base unmoved=yes)
+FAIL: ff: a base that moved past the head is stopped (rc=1)
+FAIL: ff: a head that is not the reviewed commit is stopped (rc=1)
+FAIL: ff: a refused push fails and leaves the base alone (rc=1)
+FAIL: ff: a base with a pull-request rule is stopped without the owner's word (rc=1)
+FAIL: ff: with the owner's word the same push lands, and the hook sees the variable (rc=1, base=refs/heads/main, want 05c6909e9a7a461c95f1a2beacc8a7cb241062d9)
+FAIL: ff: unreadable branch rules are stopped (rc=1)
+FAIL: ff: a STOP does not close the shell the block is pasted into (rc=0)
+FAIL: ff: an allow variable inherited from the caller does not pass the pull-request rule (rc=1)
+FAIL: ff: the rules come from the repository origin pushes to (rc=1)
+FAIL: ff: a pull-request rule on the second page is stopped (rc=1)
+FAIL: ff: the rules come from the host origin pushes to (rc=1)
+FAIL: ff: an origin that names no host is stopped (rc=1)
+restore: byte-identical /tmp/tmp.YUHIlZv6lY/gh_host/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== gh_host rc=0
+=== block_page
+mutation-canary: journal /tmp/tmp.YUHIlZv6lY/block_page/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 14 new failing lines)
+FAIL: ff: a linear head on top of the base is pushed (rc=1, base=refs/heads/main, want bf3722fe4a06638f0ec2d5217579befb73244fa6)
+FAIL: ff: a head that merged the base in is stopped, though the base is its ancestor (rc=1, base unmoved=yes)
+FAIL: ff: a base that moved past the head is stopped (rc=1)
+FAIL: ff: a head that is not the reviewed commit is stopped (rc=1)
+FAIL: ff: a refused push fails and leaves the base alone (rc=1)
+FAIL: ff: a base with a pull-request rule is stopped without the owner's word (rc=1)
+FAIL: ff: with the owner's word the same push lands, and the hook sees the variable (rc=1, base=refs/heads/main, want 05c6909e9a7a461c95f1a2beacc8a7cb241062d9)
+FAIL: ff: unreadable branch rules are stopped (rc=1)
+FAIL: ff: a STOP does not close the shell the block is pasted into (rc=0)
+FAIL: ff: an allow variable inherited from the caller does not pass the pull-request rule (rc=1)
+FAIL: ff: the rules come from the repository origin pushes to (rc=1)
+FAIL: ff: a pull-request rule on the second page is stopped (rc=1)
+FAIL: ff: the rules come from the host origin pushes to (rc=1)
+FAIL: ff: an origin that names no host is stopped (rc=1)
+restore: byte-identical /tmp/tmp.YUHIlZv6lY/block_page/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== block_page rc=0
+=== empty_host
+mutation-canary: journal /tmp/tmp.YUHIlZv6lY/empty_host/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 14 new failing lines)
+FAIL: ff: a linear head on top of the base is pushed (rc=1, base=refs/heads/main, want bf3722fe4a06638f0ec2d5217579befb73244fa6)
+FAIL: ff: a head that merged the base in is stopped, though the base is its ancestor (rc=1, base unmoved=yes)
+FAIL: ff: a base that moved past the head is stopped (rc=1)
+FAIL: ff: a head that is not the reviewed commit is stopped (rc=1)
+FAIL: ff: a refused push fails and leaves the base alone (rc=1)
+FAIL: ff: a base with a pull-request rule is stopped without the owner's word (rc=1)
+FAIL: ff: with the owner's word the same push lands, and the hook sees the variable (rc=1, base=refs/heads/main, want 05c6909e9a7a461c95f1a2beacc8a7cb241062d9)
+FAIL: ff: unreadable branch rules are stopped (rc=1)
+FAIL: ff: a STOP does not close the shell the block is pasted into (rc=0)
+FAIL: ff: an allow variable inherited from the caller does not pass the pull-request rule (rc=1)
+FAIL: ff: the rules come from the repository origin pushes to (rc=1)
+FAIL: ff: a pull-request rule on the second page is stopped (rc=1)
+FAIL: ff: the rules come from the host origin pushes to (rc=1)
+FAIL: ff: an origin that names no host is stopped (rc=1)
+restore: byte-identical /tmp/tmp.YUHIlZv6lY/empty_host/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== empty_host rc=0
+=== rules_check
+mutation-canary: journal /tmp/tmp.YUHIlZv6lY/rules_check/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 14 new failing lines)
+FAIL: ff: a linear head on top of the base is pushed (rc=1, base=refs/heads/main, want bf3722fe4a06638f0ec2d5217579befb73244fa6)
+FAIL: ff: a head that merged the base in is stopped, though the base is its ancestor (rc=1, base unmoved=yes)
+FAIL: ff: a base that moved past the head is stopped (rc=1)
+FAIL: ff: a head that is not the reviewed commit is stopped (rc=1)
+FAIL: ff: a refused push fails and leaves the base alone (rc=1)
+FAIL: ff: a base with a pull-request rule is stopped without the owner's word (rc=1)
+FAIL: ff: with the owner's word the same push lands, and the hook sees the variable (rc=1, base=refs/heads/main, want 05c6909e9a7a461c95f1a2beacc8a7cb241062d9)
+FAIL: ff: unreadable branch rules are stopped (rc=1)
+FAIL: ff: a STOP does not close the shell the block is pasted into (rc=0)
+FAIL: ff: an allow variable inherited from the caller does not pass the pull-request rule (rc=1)
+FAIL: ff: the rules come from the repository origin pushes to (rc=1)
+FAIL: ff: a pull-request rule on the second page is stopped (rc=1)
+FAIL: ff: the rules come from the host origin pushes to (rc=1)
+FAIL: ff: an origin that names no host is stopped (rc=1)
+restore: byte-identical /tmp/tmp.YUHIlZv6lY/rules_check/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== rules_check rc=0
+=== hook_page
+mutation-canary: journal /tmp/tmp.YUHIlZv6lY/hook_page/.git/mutation-canary
+CAUGHT: bash -c bash tests/prepush-direct.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: a pull-request rule past the first page blocks: push went through
+restore: byte-identical /tmp/tmp.YUHIlZv6lY/hook_page/plugins/seyag/hooks/lib/prepush_direct.py
+mutation-canary: caught
+=== hook_page rc=0
+=== hook_host
+mutation-canary: journal /tmp/tmp.YUHIlZv6lY/hook_host/.git/mutation-canary
+CAUGHT: bash -c bash tests/prepush-direct.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: GH_HOST does not move the rules lookup off github.com: push went through
+restore: byte-identical /tmp/tmp.YUHIlZv6lY/hook_host/plugins/seyag/hooks/lib/prepush_direct.py
+mutation-canary: caught
+=== hook_host rc=0
+=== done
