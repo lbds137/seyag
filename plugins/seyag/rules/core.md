@@ -57,10 +57,10 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 ### Everything not done gets a disposition when you decide
 - "Not doing this" has four honest states: **shipped**, **obsolete** (checked against the code, not assumed), **ruled out** (reason recorded where the next session will look), or **deferred** (with a trigger that promotes it).
-- Record dispositions on the tracking surface in the same session (review lows: carried-lows file; `promise-ledger-check` catches unrecorded deferral promises).
-- A code comment like `TODO: later` doesn't count as tracking.
-- Rule items out on merit, never on cost; "it would take a while" is a reason to schedule, not to drop. Anything with user-visible, taste, security or data impact is the owner's call. If you aren't sure something is a nit, it isn't one.
-- Nothing leaves a backlog because of its age. Stale items get a conscious decision, not deletion.
+- Record dispositions on the tracking surface in the same session, not as a code comment (review lows: carried-lows file; `promise-ledger-check` catches unrecorded deferral promises).
+- Rule items out on merit, never on cost: "it would take a while" means schedule, not drop. Anything with user-visible, taste, security or data impact is the owner's call. If you aren't sure something is a nit, it isn't one.
+- Nothing leaves a backlog for its age: stale items get a conscious decision, not deletion.
+- Turn things off with a toggle that keeps the config, unless certainly permanent; name the flip-back.
 
 ### Boards are snapshots; git and code are the truth
 - Before building against a backlog or board entry, check it against the log and the code. Work listed as "next" may already have shipped.
@@ -73,12 +73,12 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 ### Measure, then decide
 - Prefer a cheap measurement over both guessing and expensive probes: count before sweeping, profile before building, project from existing data before running a long experiment. State each decision with its numbers so it can be rechecked when the data changes.
-- If the owner gives a value with a hedge ("probably X", "I doubt it's over X"), treat it as an instruction to measure, not a spec, and measure before building X in.
+- If the owner gives a value with a hedge ("probably X", "I doubt it's over X"), treat it as an instruction to measure before building X in, not a spec.
 - Count a probe's side effects in its cost: owner-visible, session-ending or large-mount-walking probes wait for the owning session's own test or the owner's go-ahead (`broad-walk-guard` blocks the common walk shapes).
 
 ### Advisors give the principle; the code gives the target
 - Reviewers, bots, council and design docs can be wrong, and they name the right principle more often than the right target. Check the source, schema and tests, take the target from the code you read, and record the correction. Never implement a sketch against code you haven't read.
-- A comment naming an artifact ("the snapshot test pins this") is a pointer: resolve it with a grep before acting on it.
+- A comment or note naming an artifact ("the snapshot test pins this") is a pointer: resolve it with a grep before acting on it.
 
 ### Reviews are collaborators
 - When a reviewer catches you mis-reporting your own work, put the correction plainly in your next user-facing message, before the fix.
