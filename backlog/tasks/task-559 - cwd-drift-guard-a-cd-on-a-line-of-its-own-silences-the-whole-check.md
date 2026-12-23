@@ -2,9 +2,10 @@
 id: TASK-559
 title: >-
   cwd-drift-guard: a cd on a line of its own silences the whole check
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T12:34:16Z'
+updated_date: '2026-12-23T15:38:31Z'
 labels:
   - guard
 dependencies: []
@@ -30,8 +31,16 @@ live-checkout-guard walks the command in order and follows each `cd`; reuse that
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the three passing shapes above blocks, pinned by a row that is red before the fix
-- [ ] #2 A `cd` on its own line to a folder where the path is right still passes, pinned by a row
-- [ ] #3 A target the guard cannot read (a variable, a substitution) still allows
-- [ ] #4 A replay of logged multi-line commands with a `cd` line counts the new blocks, with a sample of them read
+- [x] #1 Each of the three passing shapes above blocks, pinned by a row that is red before the fix
+- [x] #2 A `cd` on its own line to a folder where the path is right still passes, pinned by a row
+- [x] #3 A target the guard cannot read (a variable, a substitution) still allows
+- [x] #4 A replay of logged multi-line commands with a `cd` line counts the new blocks, with a sample of them read
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in #906 (3c316a04). The guard takes one leading `cd`, only as the first command, from the start of the quote-stripped view it scans; blank and comment lines before it do not count. A later `cd` still stops the scan, after the git steps before it are judged. The ordered walk of live-checkout-guard did not fit: it removes quotes this guard needs to see, and sends an unreadable `cd` back to the payload folder, where this guard must allow.
+
+Replay of 30 days (about 115,000 git commands, 16,650 of several lines with a `cd` line): two new blocks, both read. One was a real silent miss (`git ls-tree` with a root path from a package folder, exit 0 and an empty list), one a harmless read the one-line form also blocks. The count is a floor, since commands in folders that are gone pass. The review lows are carried for the next change to this guard.
+<!-- SECTION:FINAL_SUMMARY:END -->
