@@ -199,5 +199,24 @@ yes_run "$id"
 [ "$RC" = 1 ] && grep -qF 'archive verification failed' <<<"$OUT" && [ "$(nlines "$CLAIM_LOG")" = "$before" ] && [ -d "$D" ] \
   && ok "a corrupted archive stops a resume before any claim call" || bad "corrupt resume (rc $RC): $OUT"
 
+# Under tr_TR the ranges [a-z] and [A-Za-z] leave out i and I: a LANE and a REPO with an i must pass the name checks.
+# The empty projects dir means the run stops at the later "no lane clone" refusal, not at the name checks.
+# shellcheck source=tests/tr-locale.sh
+. "$REPO_TESTS/tr-locale.sh"
+if syg_tr_locale "$T/trloc"; then
+  mkdir -p "$T/tr-empty"
+  OUT=$(env "${SYG_TR_ENV[@]}" SYG_DRIVER_CLONE_PROJECTS="$T/tr-empty" "$DR" kit-hub bi --archive "$T/tr-arch" 2>&1); RC=$?
+  if [ "$RC" != 0 ] && grep -qF 'no lane clone at' <<<"$OUT" \
+    && ! grep -qE 'must be lowercase letters|must be a folder name' <<<"$OUT"; then
+    ok "tr_TR: LANE bi and REPO kit-hub pass the name validation"
+  else
+    bad "tr_TR: name validation (rc $RC): $OUT"
+  fi
+elif syg_tr_required; then
+  bad "tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
+else
+  echo "skip: tr_TR: no tr_TR locale on this host"
+fi
+
 echo "driver-retire probe: $pass passed, $fail failed ($((SECONDS - start)) s)"
 [ "$fail" = 0 ]

@@ -127,7 +127,7 @@ if syg_tr_locale "$T/trloc"; then
   out=$(env -u SYG_SESSION_ID "${SYG_TR_ENV[@]}" SYG_CONFIG=0 CLAUDE_JOB_DIR="" CLAUDE_CODE_SESSION_ID="sess-Ii" SYG_SCRATCH_ROOT="$T/rtr" "$SD" unit-i 2>&1); rc=$?
   [ $rc = 0 ] && [ "$out" = "$T/rtr/sess-Ii/unit-i" ] \
     && ok "tr_TR: NAME unit-i and session id sess-Ii pass the name checks" || bad "tr_TR: rc=$rc out=$out"
-elif [ "${SYG_PROBE_REQUIRE_SANDBOX:-}" = 1 ]; then
+elif syg_tr_required; then
   bad "tr_TR: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the Turkish-locale rows"
 else
   echo "skip: tr_TR: no tr_TR locale on this host"
