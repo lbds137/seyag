@@ -19,8 +19,7 @@
 # In --both mode, --expect applies to every named probe, and "here" runs in the
 # current working tree (not the committed HEAD) so an uncommitted fix counts.
 #
-# A FAIL line is one starting "FAIL:" or "FAIL" plus two spaces, or "FAIL [" (one space
-# plus a square bracket — the assertion-detail family), at column 0.
+# A FAIL line is "FAIL" followed by a colon or a space, at column 0.
 #
 # Exit-code inversion, the pr-ci-wait precedent (plugins/seyag/bin/pr-ci-wait exits
 # 0 only on its good sentinel):
@@ -45,7 +44,7 @@
 # assertion failure — every FAIL line is echoed, so judge which kind ran.
 
 set -uo pipefail
-FAIL_RE='^FAIL(:|  | \[)'   # a probe's failing line: "FAIL: x", "FAIL  x", or the "FAIL [" prefix, column 0
+FAIL_RE='^FAIL[: ]'   # a probe's failing line: "FAIL" plus a colon or a space, column 0
 usage() { awk 'NR > 1 { if (/^#/) { sub(/^# ?/, ""); print } else exit }' "$0"; }
 
 BOTH_MODE=0
