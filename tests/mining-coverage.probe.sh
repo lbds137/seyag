@@ -63,7 +63,7 @@ result_jsonl() {
   printf '{"message":{"content":[{"type":"tool_result","content":[%s]}]}}\n' "${items%,}" > "$1"
 }
 shown_run() { out=$("$MC" --extracts "$tmp/list-c" "$@" "$tmp/r7" 2>"$tmp/err"); rc=$?; }
-summary_shown='mining-coverage: 1 ranges checked against 1 transcripts, 0 unseen, 0 with no line long enough to check'
+summary_shown='mining-coverage: 1 range checked against 1 transcript, 0 unseen, 0 with no line long enough to check'
 
 printf '%s\n' '{"message":{"content":[{"type":"tool_result","content":"1\talpha line the miner claims to have read\n2\tbeta line the miner claims to have read\n3\tgamma line the miner claims to have read"}]}}' > "$tmp/t-str.jsonl"
 shown_run --shown "$tmp/t-str.jsonl"
@@ -100,9 +100,9 @@ tail -n 1 "$tmp/c.txt" > "$tmp/c3.txt"; result_jsonl "$tmp/tdir/t2.jsonl" "$tmp/
 result_jsonl "$tmp/t12.jsonl" "$tmp/c12.txt" 2
 result_jsonl "$tmp/t3.jsonl" "$tmp/c3.txt" 1
 shown_run --shown "$tmp/tdir"
-[ $rc = 0 ] && grep -qx 'mining-coverage: 1 ranges checked against 2 transcripts, 0 unseen, 0 with no line long enough to check' <<< "$out" && ok "a directory PATH reads its *.jsonl files only" || bad "directory: rc $rc $out"
+[ $rc = 0 ] && grep -qx 'mining-coverage: 1 range checked against 2 transcripts, 0 unseen, 0 with no line long enough to check' <<< "$out" && ok "a directory PATH reads its *.jsonl files only" || bad "directory: rc $rc $out"
 shown_run --shown "$tmp/t12.jsonl" --shown "$tmp/t3.jsonl"
-[ $rc = 0 ] && grep -qx 'mining-coverage: 1 ranges checked against 2 transcripts, 0 unseen, 0 with no line long enough to check' <<< "$out" && ok "two --shown flags together, exit 0" || bad "two flags: rc $rc $out"
+[ $rc = 0 ] && grep -qx 'mining-coverage: 1 range checked against 2 transcripts, 0 unseen, 0 with no line long enough to check' <<< "$out" && ok "two --shown flags together, exit 0" || bad "two flags: rc $rc $out"
 
 mkdir -p "$tmp/empty-dir"
 shown_run --shown "$tmp/empty-dir"
@@ -117,7 +117,7 @@ printf '%s\n' 'ok' 'a short one' > "$tmp/s.txt"
 printf '%s\n' "$tmp/s.txt" > "$tmp/list-s"
 cov "$tmp/s.txt" 1-2 "$tmp/r10"
 out=$("$MC" --extracts "$tmp/list-s" --shown "$tmp/t-other.jsonl" "$tmp/r10" 2>"$tmp/err"); rc=$?
-[ $rc = 0 ] && grep -qx 'mining-coverage: 1 ranges checked against 1 transcripts, 0 unseen, 1 with no line long enough to check' <<< "$out" && ok "a range of only short lines is not checkable, exit 0" || bad "short lines: rc $rc $out"
+[ $rc = 0 ] && grep -qx 'mining-coverage: 1 range checked against 1 transcript, 0 unseen, 1 with no line long enough to check' <<< "$out" && ok "a range of only short lines is not checkable, exit 0" || bad "short lines: rc $rc $out"
 
 printf '%s\n' 'not json at all' '{"message":[1,2]}' '{"message":{"content":5}}' '{"message":{"content":["a plain string block"]}}' '{"message":{"content":[{"type":"tool_result","content":5}]}}' '{"message":{"content":[{"type":"tool_result","content":[{"type":"text","text":null}]}]}}' '42' > "$tmp/t-bad.jsonl"
 cat "$tmp/t-str.jsonl" >> "$tmp/t-bad.jsonl"
@@ -158,6 +158,34 @@ out=$("$MC" --extracts "$tmp/list-sess" --shown "$tmp/sess1.jsonl" 2>"$tmp/err")
 [ $rc = 2 ] && grep -qF "$tmp/sess1.jsonl" "$tmp/err" && ok "a transcript named after a <session>.txt extract exits 2 naming it" || bad "session txt: rc $rc $(cat "$tmp/err")"
 out=$("$MC" --extracts "$tmp/list-sess" --shown "$tmp/sess2.jsonl" 2>"$tmp/err"); rc=$?
 [ $rc = 2 ] && grep -qF "$tmp/sess2.jsonl" "$tmp/err" && ok "a transcript named after a <session>.agent.txt extract exits 2 naming it" || bad "session agent: rc $rc $(cat "$tmp/err")"
+
+# The same goes for a mined session's subagent transcripts, which sit under <session>/subagents/ and carry
+# other names; another session's subagents folder is the miners' own and is read.
+mkdir -p "$tmp/sess1/subagents/deep" "$tmp/sweep/subagents"
+result_jsonl "$tmp/sess1/subagents/agent-1.jsonl" "$tmp/sess1.txt" 2
+result_jsonl "$tmp/sess1/subagents/deep/agent-2.jsonl" "$tmp/sess1.txt" 2
+result_jsonl "$tmp/sweep/subagents/agent-3.jsonl" "$tmp/sess1.txt" 2
+cov "$tmp/sess1.txt" 1-2 "$tmp/r13"; cov "$tmp/sess2.agent.txt" 1-2 "$tmp/r13"
+sub_refused=0
+for p in "$tmp/sess1/subagents" "$tmp/sess1/subagents/deep/agent-2.jsonl"; do
+  out=$("$MC" --extracts "$tmp/list-sess" --shown "$p" "$tmp/r13" 2>"$tmp/err"); rc=$?
+  [ $rc = 2 ] && grep -qF "$p" "$tmp/err" && sub_refused=$((sub_refused + 1))
+done
+out=$(cd "$tmp/sess1/subagents" && "$MC" --extracts "$tmp/list-sess" --shown . "$tmp/r13" 2>"$tmp/err"); rc=$?
+[ $rc = 2 ] && [ $sub_refused = 2 ] && ok "a mined session's subagents folder, a file under it, and it as the working folder exit 2" \
+  || bad "mined subagents: refused $sub_refused of 2, relative rc $rc $(cat "$tmp/err")"
+
+# Holes are printed before unseen ranges, then the two summary lines, which count one of a thing in the singular.
+out=$("$MC" --extracts "$tmp/list-sess" --shown "$tmp/sweep/subagents" "$tmp/r13" 2>"$tmp/err"); rc=$?
+expected=$(printf '%s\n' "UNSEEN $tmp/sess2.agent.txt 1-2 0/2" "mining-coverage: 2 extracts, 0 holes" \
+  "mining-coverage: 2 ranges checked against 1 transcript, 1 unseen, 0 with no line long enough to check")
+[ $rc = 1 ] && [ "$out" = "$expected" ] && ok "another session's subagents folder is read" || bad "sweep subagents: rc $rc $out $(cat "$tmp/err")"
+cov "$tmp/c.txt" 1-2 "$tmp/r14"
+out=$("$MC" --extracts "$tmp/list-c" --shown "$tmp/t-other.jsonl" "$tmp/r14" 2>"$tmp/err"); rc=$?
+expected=$(printf '%s\n' "HOLE $tmp/c.txt 3-3" "UNSEEN $tmp/c.txt 1-2 0/2" "mining-coverage: 1 extract, 1 hole" \
+  "mining-coverage: 1 range checked against 1 transcript, 1 unseen, 0 with no line long enough to check")
+[ $rc = 1 ] && [ "$out" = "$expected" ] && ok "a hole and an unseen range in one run: the hole first, counts of one in the singular" \
+  || bad "hole and unseen: rc $rc $out"
 
 # A subfolder of DIR is not read.
 mkdir -p "$tmp/tdir2/sub"
