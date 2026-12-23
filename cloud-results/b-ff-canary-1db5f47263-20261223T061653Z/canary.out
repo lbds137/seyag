@@ -1,0 +1,46 @@
+=== baseline
+ok:   positive controls: extracted block holds the push and the ancestor check
+ok:   ff: a linear head on top of the base is pushed
+ok:   ff: a head that merged the base in is stopped, though the base is its ancestor
+ok:   ff: a base that moved past the head is stopped
+ok:   ff: a head that is not the reviewed commit is stopped
+ok:   ff: a refused push fails and leaves the base alone
+ok:   ff: a PR that does not exist is stopped
+ok:   ff: the block never forces, and the bullet keeps its guardrails
+=== baseline rc=0
+=== merge_count
+mutation-canary: journal /tmp/tmp.Q8AdY8fYy6/merge_count/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: ff: a head that merged the base in is stopped, though the base is its ancestor (rc=0, base unmoved=no)
+restore: byte-identical /tmp/tmp.Q8AdY8fYy6/merge_count/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== merge_count rc=0
+=== ancestor
+mutation-canary: journal /tmp/tmp.Q8AdY8fYy6/ancestor/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: ff: a base that moved past the head is stopped (rc=1)
+restore: byte-identical /tmp/tmp.Q8AdY8fYy6/ancestor/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== ancestor rc=0
+=== head_check
+mutation-canary: journal /tmp/tmp.Q8AdY8fYy6/head_check/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: ff: a head that is not the reviewed commit is stopped (rc=0)
+restore: byte-identical /tmp/tmp.Q8AdY8fYy6/head_check/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== head_check rc=0
+=== fetch_check
+mutation-canary: journal /tmp/tmp.Q8AdY8fYy6/fetch_check/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: ff: a PR that does not exist is stopped (rc=1)
+restore: byte-identical /tmp/tmp.Q8AdY8fYy6/fetch_check/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== fetch_check rc=0
+=== forced_push
+mutation-canary: journal /tmp/tmp.Q8AdY8fYy6/forced_push/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: ff: the block never forces, and the bullet keeps its guardrails (forced=yes missing= push-line-found=yes)
+restore: byte-identical /tmp/tmp.Q8AdY8fYy6/forced_push/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== forced_push rc=0
+=== done
