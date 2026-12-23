@@ -1,9 +1,11 @@
 ---
 id: TASK-538
 title: 'pre-push: opt-in secret scan of the pushed commits with gitleaks'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-12-22T14:17:00Z'
+updated_date: '2026-12-23T12:17:00Z'
 labels:
   - hooks
   - probes
