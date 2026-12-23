@@ -17,6 +17,8 @@ set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/turn-end-shape-gate.sh"
+# shellcheck source=tests/cpu-time.sh
+. "$SCRIPT_DIR/../../../tests/cpu-time.sh"
 
 TMPDIR_PROBE=$(mktemp -d)
 cleanup() { rm -rf "$TMPDIR_PROBE"; }
@@ -114,7 +116,7 @@ run() {
     jq -n --arg p "$path" --argjson a "$active" --arg l "$lam" \
       '{transcript_path:$p,stop_hook_active:$a}
        + (if $l == "-" then {} else {last_assistant_message:($l | fromjson)} end)' \
-      | ${PROBE_TIMEOUT:+timeout "$PROBE_TIMEOUT"} "$HOOK" 2>&1
+      | "$HOOK" 2>&1
   )
   actual=$?
   if [ "$actual" -ne "$expected" ]; then
@@ -294,6 +296,23 @@ FIX_Y="$TMPDIR_PROBE/long-space-run.jsonl"
       message:{id:"m1",role:"assistant",content:[{type:"text",text:$s},$u]}}'
   user_tool_result
 } >"$FIX_Y"
-PROBE_TIMEOUT=5 run 0 - "(payload-y) a 200000-space text run finishes inside 5 s → passes" "$FIX_Y" false '"x"'
+# (payload-y): the hook's CPU time bounds the run, not its wall time, so a busy machine
+# cannot fail it. `timeout 60` is only the hang backstop. The payload is built into a file
+# so the measured call is the hook alone, not the jq that builds its input.
+Y_CPU_LIMIT_MS=5000
+Y_PAYLOAD="$TMPDIR_PROBE/payload-y.json"
+jq -n --arg p "$FIX_Y" --argjson a false --arg l '"x"' \
+  '{transcript_path:$p,stop_hook_active:$a,last_assistant_message:($l | fromjson)}' >"$Y_PAYLOAD"
+syg_cpu_run timeout 60 "$HOOK" <"$Y_PAYLOAD" >/dev/null 2>&1
+actual=$?
+if [ "$actual" -ne 0 ]; then
+  printf 'FAIL  (exit %d, expected 0)  (payload-y) a 200000-space text run passes\n' "$actual"
+  FAILURES=$((FAILURES + 1))
+elif [ "$SYG_CPU_MS" -lt 0 ] || [ "$SYG_CPU_MS" -ge "$Y_CPU_LIMIT_MS" ]; then
+  printf 'FAIL  (cpu %d ms, expected <%d ms)  (payload-y) a 200000-space text run passes\n' "$SYG_CPU_MS" "$Y_CPU_LIMIT_MS"
+  FAILURES=$((FAILURES + 1))
+else
+  printf 'PASS  (exit 0, cpu %d ms)  (payload-y) a 200000-space text run passes under %d ms CPU\n' "$SYG_CPU_MS" "$Y_CPU_LIMIT_MS"
+fi
 
 exit $FAILURES

@@ -23,6 +23,8 @@ export PYTHONDONTWRITEBYTECODE=1
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/pr-body-ref-gate.sh"
+# shellcheck source=tests/cpu-time.sh
+. "$SCRIPT_DIR/../../../tests/cpu-time.sh"
 
 TMPDIR_PROBE=$(mktemp -d)
 cleanup() { rm -rf "$TMPDIR_PROBE"; }
@@ -111,7 +113,7 @@ run_hook() {
   local cmd="$2"
   CLAIM_ACK_SEQ=$((CLAIM_ACK_SEQ + 1))
   local ack_file="$TMPDIR_PROBE/claim-ack-seq-$CLAIM_ACK_SEQ"
-  OUT=$(jq -n --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}' | (cd "$repo" && SYG_PR_BODY_ACK_FILE="$ack_file" bash "$HOOK") 2>&1)
+  OUT=$(jq -n --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}' | (cd "$repo" && SYG_PR_BODY_ACK_FILE="$ack_file" timeout 60 bash "$HOOK") 2>&1)
   RC=$?
 }
 
@@ -1661,19 +1663,19 @@ assert_pass 'gh api repos/o/r/pulls --jq . ; gh issue create --body "<claim>" pa
 run_hook "$REPO" 'gh api repos/o/r/pulls --jq . && gh api repos/o/r/issues/1/comments -f body="This fixes all 4 call sites."'
 assert_pass 'gh api repos/o/r/pulls --jq . && gh api repos/o/r/issues/1/comments -f body="<claim>" passes'
 
-# ---- Time bound: 16 KB gh pr create -b command finishes under 20 s ---------
+# ---- CPU bound: 16 KB gh pr create -b command finishes under 20 s of CPU ---
 # Guards against a catastrophic regex backtracking regression on a large
 # command string, not micro-timing.
 PAD_16K=$(printf 'word %.0s' {1..3300})
-SECONDS=0
-run_hook "$REPO" "gh pr create --title \"feat: x\" -b \"$PAD_16K This fixes all 4 call sites.\""
-ELAPSED_16K=$SECONDS
+syg_cpu_run run_hook "$REPO" "gh pr create --title \"feat: x\" -b \"$PAD_16K This fixes all 4 call sites.\""
+CPU_16K=$SYG_CPU_MS
+CPU_16K_LIMIT_MS=20000
 assert_blocks "16 KB gh pr create -b command blocks" "all 4 call sites"
-if [ "$ELAPSED_16K" -ge 20 ]; then
-  echo "FAIL [elapsed=${ELAPSED_16K}s want=<20s]: 16 KB gh pr create -b command finishes under 20 s"
-  fail=1
+if [ "$CPU_16K" -ge 0 ] && [ "$CPU_16K" -lt "$CPU_16K_LIMIT_MS" ]; then
+  echo "ok: 16 KB gh pr create -b command finishes under ${CPU_16K_LIMIT_MS} ms CPU (${CPU_16K} ms)"
 else
-  echo "ok: 16 KB gh pr create -b command finishes under 20 s (${ELAPSED_16K}s)"
+  echo "FAIL [cpu=${CPU_16K}ms want=<${CPU_16K_LIMIT_MS}ms]: 16 KB gh pr create -b command finishes under ${CPU_16K_LIMIT_MS} ms CPU"
+  fail=1
 fi
 
 exit $fail

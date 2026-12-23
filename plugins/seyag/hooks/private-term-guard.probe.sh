@@ -597,17 +597,20 @@ else
 fi
 
 # c. Degenerate budget: limit 2 s less 3 s leaves -1 s; blocks before any check runs.
-C_T0=$(date +%s%N)
-run 2 "degenerate budget: SYG_HOOK_TIMEOUT_SECONDS=2 blocks before any check" "$PUB" \
+# The message proves which path blocked; the CPU limit proves it did no real work first, on a busy machine too.
+# shellcheck source=tests/cpu-time.sh
+. "$SCRIPT_DIR/../../../tests/cpu-time.sh"
+C_CPU_LIMIT_MS=2000
+syg_cpu_run run 2 "degenerate budget: SYG_HOOK_TIMEOUT_SECONDS=2 blocks before any check" "$PUB" \
   SYG_HOOK_TIMEOUT_SECONDS=2 "${T[@]}" -- \
   "git commit -m ok"
-C_MS=$(ms_since "$C_T0")
+C_MS=$SYG_CPU_MS
 assert_out "degenerate budget message names the no-budget case" present \
   "no time budget to check in (the hook's 2 s limit is at most the 3 s headroom)"
-if [ "$C_MS" -lt 2000 ]; then
-  printf 'PASS  (timing)  degenerate budget decided in %s ms (under 2000)\n' "$C_MS"
+if [ "$C_MS" -ge 0 ] && [ "$C_MS" -lt "$C_CPU_LIMIT_MS" ]; then
+  printf 'PASS  (cpu)  degenerate budget decided at %s ms CPU (under %s)\n' "$C_MS" "$C_CPU_LIMIT_MS"
 else
-  printf 'FAIL  (timing)  degenerate budget took %s ms (want under 2000)\n' "$C_MS"
+  printf 'FAIL  (cpu)  degenerate budget used %s ms CPU (want under %s)\n' "$C_MS" "$C_CPU_LIMIT_MS"
   FAILURES=$((FAILURES + 1))
 fi
 

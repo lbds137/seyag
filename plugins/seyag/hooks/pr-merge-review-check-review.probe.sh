@@ -67,6 +67,8 @@ export SYG_CONFIG=0
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/pr-merge-review-check.sh"
 RUNNER="$SCRIPT_DIR/run.sh"
+# shellcheck source=tests/cpu-time.sh
+. "$SCRIPT_DIR/../../../tests/cpu-time.sh"
 
 FAILURES=0
 
@@ -331,7 +333,7 @@ invoke() {
     SYG_MERGE_REVIEW_WORKFLOW="${WORKFLOW_OVERRIDE:-}" \
     SYG_MERGE_REVIEW_JOB="${JOB_OVERRIDE:-}" \
     SYG_PR_MERGE_LIB_DIR="${LIB_DIR_OVERRIDE:-}" \
-    bash "$HOOK" >"$STDOUT_FILE" 2>"$STDERR_FILE"
+    timeout 60 bash "$HOOK" >"$STDOUT_FILE" 2>"$STDERR_FILE"
   LAST_EXIT=$?
 }
 
@@ -2010,15 +2012,15 @@ SHIM_REPO_EXIT=0
 
 new_case; SHIM_PR_BASE='develop'; SHIM_REVIEW_JSON="$LGTM"
 LONG_SUB_CMD="gh $(printf -- '-R $(a) %.0s' {1..2000})x merge"
-t0=$SECONDS
-invoke "$LONG_SUB_CMD"
-elapsed=$((SECONDS - t0))
+syg_cpu_run invoke "$LONG_SUB_CMD"
+cpu_ms=$SYG_CPU_MS
 assert_exit "R4: 2000x -R \$(a) x merge is not killed (exits 0)" 0
 assert_no_fetch "…no fetch"
-if [ "$elapsed" -lt 20 ]; then
-  ok "R4: 2000x -R \$(a) x merge finishes under 20s (${elapsed}s) and is not killed"
+LONG_CPU_LIMIT_MS=20000
+if [ "$cpu_ms" -ge 0 ] && [ "$cpu_ms" -lt "$LONG_CPU_LIMIT_MS" ]; then
+  ok "R4: 2000x -R \$(a) x merge finishes under ${LONG_CPU_LIMIT_MS} ms CPU (${cpu_ms} ms) and is not killed"
 else
-  bad "R4: 2000x -R \$(a) x merge took ${elapsed}s (>= 20s)"
+  bad "R4: 2000x -R \$(a) x merge used ${cpu_ms} ms CPU (>= ${LONG_CPU_LIMIT_MS} ms)"
 fi
 
 new_case; SHIM_PR_BASE='develop'; SHIM_REVIEW_JSON="$LGTM"
@@ -2131,15 +2133,15 @@ assert_silent "…and silent"
 
 new_case; SHIM_PR_BASE='develop'; SHIM_REVIEW_JSON="$LGTM"
 DEEP_SUB_CMD="$(printf '$(%.0s' {1..2000})gh -R \$(a) pr merge 5"
-t0=$SECONDS
-invoke "$DEEP_SUB_CMD"
-elapsed=$((SECONDS - t0))
+syg_cpu_run invoke "$DEEP_SUB_CMD"
+cpu_ms=$SYG_CPU_MS
 assert_exit "R4: 2000x \$( then gh -R \$(a) pr merge 5 is not killed (exits 0)" 0
 assert_no_fetch "…no fetch"
-if [ "$elapsed" -lt 20 ]; then
-  ok "R4: 2000x \$( then gh -R \$(a) pr merge 5 finishes under 20s (${elapsed}s) and is not killed"
+DEEP_CPU_LIMIT_MS=20000
+if [ "$cpu_ms" -ge 0 ] && [ "$cpu_ms" -lt "$DEEP_CPU_LIMIT_MS" ]; then
+  ok "R4: 2000x \$( then gh -R \$(a) pr merge 5 finishes under ${DEEP_CPU_LIMIT_MS} ms CPU (${cpu_ms} ms) and is not killed"
 else
-  bad "R4: 2000x \$( then gh -R \$(a) pr merge 5 took ${elapsed}s (>= 20s)"
+  bad "R4: 2000x \$( then gh -R \$(a) pr merge 5 used ${cpu_ms} ms CPU (>= ${DEEP_CPU_LIMIT_MS} ms)"
 fi
 
 new_case; SHIM_PR_BASE='develop'; SHIM_REVIEW_JSON="$LGTM"
