@@ -223,26 +223,44 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
   - Try the rebase merge first and let it fail with that error, so the review
     gate has run. Where a workflow does the merging, its failed merge step is
     that attempt.
+  - Check that `<sha>` is the commit that passed: `gh pr checks <N>` shows
+    every check green apart from the merge job that failed, and the review's
+    verdict names that commit. A hand-run `gh pr merge --rebase` can fail with
+    this error before any gate is read, so its failure proves nothing about
+    them.
   - Then run the block below. It pushes the exact commit CI and the review
     passed on, never with force, and stops when the head moved, holds a merge
-    commit, or the base moved past it. The merge-commit count is needed: a
-    head that merged the base in still has the base as an ancestor, so the
-    ancestor check alone lets it through.
+    commit, the base moved past it, the base has a pull-request rule and the
+    owner has not approved, or its rules cannot be read. The merge-commit count
+    is needed: a head that merged the base in still has the base as an
+    ancestor, so the ancestor check alone lets it through.
   - `STOP: merge commit`: cut a linear branch from the current base and open a
     new PR. `STOP: base moved`: rebase the head, then CI and the review run
     again.
+  - `STOP: PR rule`: the base takes changes only through a pull request, so
+    this push is a ruleset bypass and works only for an account that may
+    bypass. Ask the owner. On a yes for this one push, add
+    `export SYG_ALLOW_DIRECT_PUSH=1` as the first line inside the parentheses;
+    the seyag pre-push hook reads the same variable. Never set it on your own
+    word.
   - A push the server, a hook or a permission check refuses is final: ask the
-    owner, and never add force or bypass a rule. After the push,
-    `gh pr view <N> --json state` must read `MERGED`; GitHub marks the PR
-    merged once its head is on the base.
+    owner, and never add force or bypass a rule. Classic branch protection is
+    not in the rules list the block reads, so when the push prints
+    `Bypassed rule violations` without the owner's yes, stop and tell the
+    owner. After the push, `gh pr view <N> --json state` must read `MERGED`;
+    GitHub marks the PR merged once its head is on the base.
 
   ```bash
   PR=<N>; BASE=<base branch>; SHA=<full sha that CI and the review passed on>
+  (
   git fetch -q origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" "+refs/pull/$PR/head:refs/remotes/origin/pr-$PR" || { echo 'STOP: fetch failed'; exit 1; }
   [ "$(git rev-parse "refs/remotes/origin/pr-$PR")" = "$SHA" ] || { echo "STOP: head moved: PR $PR is no longer at $SHA"; exit 1; }
   merges=$(git rev-list --merges --count "refs/remotes/origin/$BASE..$SHA") && [ "$merges" = 0 ] || { echo 'STOP: merge commit in the head (or the count failed)'; exit 1; }
   git merge-base --is-ancestor "refs/remotes/origin/$BASE" "$SHA" || { echo "STOP: base moved: $BASE is not an ancestor of the head"; exit 1; }
+  rules=$(gh api "repos/{owner}/{repo}/rules/branches/$BASE" --jq '.[].type') || { echo "STOP: rules unreadable for $BASE"; exit 1; }
+  case "$rules" in *pull_request*) [ "${SYG_ALLOW_DIRECT_PUSH:-}" = 1 ] || { echo "STOP: PR rule on $BASE: this push needs the owner's yes"; exit 1; } ;; esac
   git push origin "$SHA:refs/heads/$BASE"
+  )
   ```
 
 - **After an automerge lands, close out by hand.** Each step follows the one
