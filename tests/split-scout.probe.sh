@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Hermetic probe for plugins/seyag/bin/split-scout.
-# Covers all 14 behavioral areas: help, exit-2 errors, unborn HEAD, size/file filters,
+# Covers: help, exit-2 errors, unborn HEAD, size/file filters,
 # nesting collapse, churn + --now clock seam, mass-commit cap, chained renames,
 # cohesion states (unmeasured/cohesive/low), cross-dir hidden units + subtree boundary,
 # junk-drawer detection, import-graph adapters (dep-cruiser + generic), spaced paths,
-# and table/JSON output contracts.
+# table/JSON output contracts, the stderr note for an import graph that matches no
+# counted file (12d), and chunked line counts with binary detection (23).
 # Usage: tests/split-scout.probe.sh   (from anywhere)
 set -uo pipefail
 
@@ -366,6 +367,20 @@ t12_yes=$("$SCOUT" "$r12" --min-lines 100 --min-files 5 --import-graph "$TMP/dep
   && ok "case 12c: table includes FAN_IN/FAN_OUT only when --import-graph is provided" \
   || bad "case 12c: table import columns"
 
+# 12d. An import graph whose edges touch no counted file says so on stderr; the run still exits 0.
+cat >"$TMP/subdir-edges.json" <<'EOF'
+{"edges":[{"from":"c1.ts","to":"c2.ts"}]}
+EOF
+printf 'split-scout: note: no --import-graph edge touches a counted file, so fan_in and fan_out read 0; its paths must be relative to the repo root\n' >"$TMP/note12d"
+"$SCOUT" "$r12" --json --min-lines 100 --min-files 5 --import-graph "$TMP/subdir-edges.json" --now "$NOW" >"$TMP/out12d" 2>"$TMP/err12d"; rc12d=$?
+"$SCOUT" "$r12" --json --min-lines 100 --min-files 5 --import-graph "$TMP/generic-edges.json" --now "$NOW" >/dev/null 2>"$TMP/err12d-generic"
+if [ "$rc12d" = 0 ] && cmp -s "$TMP/note12d" "$TMP/err12d" && [ ! -s "$TMP/err12d-generic" ] \
+  && jq -e '.candidates[] | select(.dir == "core") | .fan_in == 0 and .fan_out == 0' "$TMP/out12d" >/dev/null 2>&1; then
+  ok "case 12d: an import graph that touches no counted file says so on stderr"
+else
+  bad "case 12d: no-match import graph note (rc=$rc12d stderr=$(cat "$TMP/err12d"))"
+fi
+
 # --- 13. Filenames with spaces ------------------------------------------------
 r13="$TMP/r13-spaces"
 init_repo "$r13"
@@ -669,6 +684,30 @@ then
 else
   bad "case 22c: parse_git_log_z strict framing/status validation"
 fi
+
+# --- 23. Chunked line counts: chunk edges, a missing final newline, an early and a late NUL ---
+r23="$TMP/r23-big"
+init_repo "$r23"
+mkdir -p "$r23/big"
+awk 'BEGIN { for (i = 0; i < 70000; i++) print "abcdefghijklmnop" }' >"$r23/big/long.py"
+printf 'tail' >>"$r23/big/long.py"
+awk 'BEGIN { for (i = 0; i < 524288; i++) print "x" }' >"$r23/big/edge.py"
+awk 'BEGIN { for (i = 0; i < 3000; i++) print "line text here" }' >"$r23/big/late.py"
+printf '\000\n' >>"$r23/big/late.py"
+head -c 8191 /dev/zero | tr '\0' 'a' >"$r23/big/early.py"
+printf '\000\nmore text\n' >>"$r23/big/early.py"
+commit_at "$r23" "$T_OLD" "init big-file fixture"
+
+want23=0
+for f in long.py edge.py late.py; do
+  n=$(wc -l <"$r23/big/$f")
+  if [ "$(tail -c1 "$r23/big/$f" | od -An -tx1 | tr -d ' ')" != "0a" ]; then n=$((n + 1)); fi
+  want23=$((want23 + n))
+done
+jq_check "case 23a: chunked line counts match wc across chunk edges, and only an early NUL is binary" \
+  "$("$SCOUT" "$r23" --json --min-lines 1 --min-files 1 --now "$NOW")" \
+  '.summary.counted_files == 3 and .summary.skipped_binary_files == 1 and .summary.counted_lines == $want' \
+  --argjson want "$want23"
 
 echo ""
 if [ "$fail" -eq 0 ]; then

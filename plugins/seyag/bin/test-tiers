@@ -4,9 +4,10 @@
   test-tiers classify [--map MAP] [--tiers LIST] PATH...
       One line per PATH on stdout: TIER<TAB>PATH, or -<TAB>PATH when no suffix matches (not a test file). Exit 0.
   test-tiers report [--map MAP] [--tiers LIST] [--repo DIR] [--stdin]
-      Per-package tier distribution, report only, exit 0. Paths come from `git -C DIR ls-files -z` (DIR
-      defaults to the current directory), or with --stdin from newline-separated paths on stdin (blank lines
-      ignored; --stdin wins over --repo). Only paths the classifier matches are counted. A git failure exits 2.
+      Per-package tier distribution, report only, exit 0. Paths come from `git -C DIR ls-files --full-name -z`
+      (DIR defaults to the current directory), or with --stdin from newline-separated paths on stdin (blank lines
+      ignored; --stdin wins over --repo). With DIR below the top level only the files under DIR are counted, still
+      named from the top level. Only paths the classifier matches are counted. A git failure exits 2.
   test-tiers check --doc FILE [--tiers LIST]
       Compare the tier names in the doc's marker table with the tier list. The table is the rows between
       <!-- test-tiers:start --> and <!-- test-tiers:end --> (each marker alone on its line); column 1 is the
@@ -15,11 +16,13 @@
 Classification is a pure suffix match on the path (backslashes are not normalized). The longest matching
 suffix wins, so map order does not matter. Prefix conventions (test_foo.py) are out of scope: they classify as -.
 A path's package is D/child when it sits under a package directory D (longest D wins); otherwise its first
-path segment; a root-level file is (root).
+path segment; a root-level file is (root). A test file directly in a package directory has no child to name, so
+with package directory apps/web the path apps/web/top.test.ts counts under apps.
 
 Limits: check compares column 1 as plain text (a backtick or an escaped pipe in it reads as a different name);
 marker lines inside fenced code blocks count; an empty --map or SYG_TEST_TIERS_MAP means not configured (it does
-not fall back to the other source), and an empty tier list is a config error.
+not fall back to the other source), and an empty tier list is a config error. The last row of a report is the
+total, so a package that is itself named TOTAL shows as a second TOTAL row above it.
 
 Knobs (read after config.toml is loaded; flags override them):
   SYG_TEST_TIERS_MAP           SUFFIX=TIER entries, whitespace- or comma-separated (--map overrides). Unset or
@@ -174,7 +177,7 @@ def package_label(path, package_dirs):
 
 def git_paths(repo):
     try:
-        result = subprocess.run(["git", "-C", repo, "ls-files", "-z"], capture_output=True)
+        result = subprocess.run(["git", "-C", repo, "ls-files", "--full-name", "-z"], capture_output=True)
     except OSError as err:
         warn(f"cannot run git ls-files in {repo}: {err.strerror}")
         sys.exit(2)

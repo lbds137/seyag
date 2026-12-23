@@ -66,6 +66,7 @@ NON_CODE_EXTS = frozenset({
     ".log", ".snap",
 })
 NON_CODE_SUFFIXES = (".min.js", ".min.css")
+READ_CHUNK = 1 << 20
 ISO_NOW_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?$"
 )
@@ -191,18 +192,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--coupling-days", type=non_negative_int, default=180, metavar="D", help="Co-change window in days (default: 180).")
     p.add_argument("--min-lines", type=non_negative_int, default=500, metavar="N", help="Min total lines per candidate (default: 500).")
     p.add_argument("--min-files", type=positive_int, default=5, metavar="N", help="Min total files per candidate (default: 5).")
-    p.add_argument("--min-support", type=positive_int, default=3, metavar="N", help="Min commits for cohesion and cross-dir pairs (default: 3).")
+    p.add_argument("--min-support", type=positive_int, default=3, metavar="N", help="Min commits before a directory's cohesion is measured, and min co-changes for a cross-dir pair; inside a directory one co-change links two files (default: 3).")
     p.add_argument("--min-jaccard", type=unit_interval_float, default=0.25, metavar="F", help="Min Jaccard in (0, 1] for cross-dir pairs (default: 0.25).")
-    p.add_argument("--max-commit-files", type=positive_int, default=50, metavar="N", help="Skip commits touching > N files (default: 50).")
+    p.add_argument("--max-commit-files", type=positive_int, default=50, metavar="N", help="Skip commits touching > N files; a merged PR counts as one commit (default: 50).")
     p.add_argument("--collapse-ratio", type=unit_interval_float, default=0.80, metavar="R", help="Nesting collapse threshold in (0, 1] (default: 0.80).")
     p.add_argument("--no-collapse", action="store_true", help="Disable nesting collapse.")
     p.add_argument("--junk-names", default=DEFAULT_JUNK_NAMES, metavar="LIST", help=f"Junk-drawer dir basenames (default: {DEFAULT_JUNK_NAMES}).")
-    p.add_argument("--junk-min-lines", type=non_negative_int, default=500, metavar="N", help="Min lines to flag a junk-drawer dir (default: 500).")
+    p.add_argument("--junk-min-lines", type=non_negative_int, default=500, metavar="N", help="Min lines to flag a junk-drawer dir; only ranked dirs are checked, so --min-lines, --min-files and the collapse apply first (default: 500).")
     p.add_argument("--ext", default=None, metavar="LIST", help="Only count files matching these extensions (e.g. ts,tsx).")
     p.add_argument("--all-files", action="store_true", help="Disable default non-code filter.")
     p.add_argument("--include-tests", action="store_true", help="Include test files instead of skipping them.")
     p.add_argument("--test-pattern", default=None, metavar="REGEX", help="Custom regex on repo-relative path for test files.")
-    p.add_argument("--import-graph", default=None, metavar="FILE", help="Optional JSON file with file-level import edges.")
+    p.add_argument("--import-graph", default=None, metavar="FILE", help="Optional JSON file with file-level import edges, paths relative to the repo root.")
     p.add_argument("--now", default=None, metavar="TIMESTAMP", help="Reference UTC timestamp (Unix epoch or ISO-8601).")
     return p
 
@@ -313,6 +314,23 @@ def in_dir(path: str, directory: str) -> bool:
     return True if directory == "." else path.startswith(directory + "/")
 
 
+def count_lines(path: str) -> int | None:
+    """Newlines, plus one when the file is non-empty and its last byte is not a newline.
+    Reads READ_CHUNK bytes at a time. None when the first 8192 bytes hold a NUL (binary).
+    OSError propagates to the caller."""
+    newlines = 0
+    last = b""
+    with open(path, "rb") as fh:
+        chunk = fh.read(READ_CHUNK)
+        if b"\x00" in chunk[:8192]:
+            return None
+        while chunk:
+            newlines += chunk.count(b"\n")
+            last = chunk[-1:]
+            chunk = fh.read(READ_CHUNK)
+    return newlines + (1 if last and last != b"\n" else 0)
+
+
 def collect_files(
     repo_root: str,
     *,
@@ -350,15 +368,13 @@ def collect_files(
             skipped_non_code += 1
             continue
         try:
-            with open(full, "rb") as fh:
-                data = fh.read()
+            lines = count_lines(full)
         except OSError:
             continue
-        if b"\x00" in data[:8192]:
+        if lines is None:
             skipped_binary += 1
             continue
 
-        lines = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
         counted_files[relpath] = lines
         chain = ancestors(relpath)
         direct_lines[chain[0]] += lines
@@ -909,6 +925,14 @@ def main(argv: list[str] | None = None) -> int:
             repo_root, include_tests=args.include_tests, test_regex=test_regex,
             ext_set=ext_set, all_files=args.all_files,
         )
+        if import_edges is not None and files.counted_files and not any(
+            src in files.counted_files or dst in files.counted_files for src, dst in import_edges
+        ):
+            print(
+                "split-scout: note: no --import-graph edge touches a counted file, so fan_in and fan_out read 0; "
+                "its paths must be relative to the repo root",
+                file=sys.stderr,
+            )
         hist = walk_history(
             repo_root, files.counted_files, now_epoch=now_epoch, churn_days=args.churn_days,
             coupling_days=args.coupling_days, max_commit_files=args.max_commit_files,
