@@ -88,13 +88,16 @@
 #      <launch>` and `<gate>; <launch>` run the launch whatever the gate said.
 #      Blocks when a listed gate is the first word of a stage in a segment
 #      whose and-or list (segments joined by `&&`/`||`) ends at `;`/newline
-#      (not an `if`/`while` condition, not the last statement of a group
+#      (not an `if`/`while` condition, at the top level or first in a `then`/
+#      `do`/`else` body; not the last statement of a group
 #      whose closer feeds `&&`/`||`) and a LATER segment is a launch: a
 #      suite or long-job run (the same recognizers as rules 3
 #      and 4, used whether or not those families are on), or a command word in
 #      SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS (whitespace separated, matched like the
 #      gate tokens; UNSET or SET-BUT-EMPTY adds none, so a machine lists its
-#      own launchers there). `<gate> && echo ok; <launch>` and `<gate> || true;
+#      own launchers there; a listed word followed by status, wait, results,
+#      list, show, log, logs, help, --help, -h or --version only reads and is no
+#      launch). `<gate> && echo ok; <launch>` and `<gate> || true;
 #      <launch>` block: the verdict guards only the list. Exempt: a `||` in
 #      the list followed by `exit`/`return` (`<gate> || exit 1; <launch>`)
 #      or by a `{ ...; exit 1; }` group holding one (a `( ... )` subshell

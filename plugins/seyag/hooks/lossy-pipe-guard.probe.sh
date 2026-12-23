@@ -1053,6 +1053,18 @@ run_gate - 0 "gate-discard: gate in argument position passes" 'echo mem-gate; py
 run_gate SYG_LOSSY_PIPE_GATE_DISCARDS=0 0 "gate-discard: toggle off passes" 'mem-gate; pytest -q'
 run_gate SYG_LOSSY_PIPE_GATES=0 0 "gate-discard: gate family off passes" 'mem-gate; pytest -q'
 run_gate - 0 "gate-discard: unlisted launch word passes (knob unset)" 'mem-gate; my-launch go'
+run_gate - 0 "gate-discard: if-gate-then-launch in a for body passes" 'for i in 1 2; do if mem-gate; then pytest -q; fi; done'
+run_gate - 0 "gate-discard: if-gate-then-launch in a while body passes" 'while true; do if mem-gate; then pytest -q; break; fi; sleep 5; done'
+run_gate - 0 "gate-discard: if-gate-then-launch in a multi-line loop passes" $'for i in 1 2; do\n  if mem-gate; then\n    pytest -q\n  fi\ndone'
+run_gate - 0 "gate-discard: if-gate-then-launch in a then and an else body passes" 'if x; then if mem-gate; then pytest a; fi; else if mem-gate; then pytest b; fi; fi'
+run_gate - 0 "gate-discard: wait-for-the-gate loop in a for body passes" 'for t in a b; do while ! mem-gate; do sleep 5; done; pytest $t; done'
+run_gate - 2 "gate-discard: bare gate then launch in a while body blocks" 'while true; do mem-gate; pytest -q; done'
+run_gate - 2 "gate-discard: bare gate in a loop's then body blocks" 'for t in a; do if x; then mem-gate; pytest -q; fi; done'
+run_gate - 2 "gate: piped if-condition in a loop body blocks" 'for t in a; do if mem-gate | tail -1; then echo go; fi; done'
+run_gate SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS=my-launch 0 "gate-discard: gate && launch in a loop, then a status read passes" 'while [ ! -s f ]; do mem-gate >/dev/null 2>&1 && my-launch go; [ -s f ] || sleep 20; done; my-launch status x'
+run_gate SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS=my-launch 0 "gate-discard: a launch word's help read is not a launch" 'mem-gate; my-launch --help'
+run_gate SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS=my-launch 2 "gate-discard: a status read does not hide a later launch" 'mem-gate; my-launch status x; my-launch go'
+run_gate SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS=my-launch 2 "gate-discard: a name starting with a read verb is a launch" 'mem-gate; my-launch status-page'
 BANNER_DISCARD_ERR=$(printf '%s' 'mem-gate; pytest -q' \
   | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
   | "$HOOK" 2>&1 >/dev/null); BANNER_DISCARD_RC=$?
