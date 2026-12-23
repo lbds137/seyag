@@ -1,0 +1,131 @@
+=== baseline
+ok:   burn-on: converging week near the reset prints 99 (got 99)
+ok:   hold-when-far: reset 20000s out sits beyond the 9000s window (got 75)
+ok:   no log: holds at the default 75 (got 75)
+ok:   empty log: no parsable rows holds (got 75)
+ok:   mixed parsable/unparsable: garbage skipped, parsable rows hold (far reset) (got 75)
+ok:   mixed parsable/unparsable: garbage skipped, parsable rows still burn (got 99)
+ok:   epoch 1e999 (inf): the row is skipped, no parsable rows holds quietly
+ok:   weekly_resets_at 1e999 (inf): the row is kept with the reset unknown, holds quietly
+ok:   weekly_pct NaN on the latest row: non-finite drops the row, holds quietly
+ok:   stale latest row (7 h old): holds (got 75)
+ok:   future-dated latest row (now + 100 min): untrusted clock skew holds despite the reset inside the slope window (got 75)
+ok:   SYG_WEEK_BURN_RATE unset: slope 5 %/h window (9000s) < 33000s to reset, holds (got 75)
+ok:   SYG_WEEK_BURN_RATE=0.1 slows the window past the reset and flips to burn (got 99)
+ok:   SYG_WEEK_BURN_RATE=0.5 (sub-floor): override taken as given, never floored — window 73800s covers the reset 50000s out, burns (got 99)
+ok:   (a) one fresh row, no other row in the 6 h slope window: holds (got 75)
+ok:   (b) two fresh rows spanning 600 s < 1800 s: holds despite the reset inside a guessed window (got 75)
+ok:   (c) latest row fresh but every other row older than 6 h: the slope window holds one row (got 75)
+ok:   SYG_WEEK_BURN_MARGIN_MIN=0 shrinks the window to 7200s: reset 7260s out holds (got 75)
+ok:   SYG_WEEK_BURN_MARGIN_MIN=30 (default) covers the same reset (got 99)
+ok:   boundary: time-to-reset exactly the window burns (<= (got 99)
+ok:   raw slope 110 %/h clamps to 100: reset 1800 s out sits inside both windows, burns (got 99)
+ok:   rate <= 0 (falling week): the floored window (55800s) covers the reset 1000s out, burns (got 99)
+ok:   parked meter: one 7 h-old row, .last fetched now, reset 73000s out beyond the 37800s floored window (floor 1.0), holds (got 75)
+ok:   parked meter: same shape, reset 74600s out also beyond the 37800s floored window, holds (got 75)
+ok:   parked meter, empty slope window: one 7 h-old row, .last fetched now, floored window (37800s) covers the reset 37000s out, burns (got 99)
+ok:   parked meter, one row in the slope window: climb stopped 3 h ago, .last fetched now, floored window (37800s) covers the reset 37000s out, burns (got 99)
+ok:   latest row 3 h old but .last fetched now: the fetch record keeps the reading decidable, floored window (37800s) short of the 73000s reset, holds (got 75)
+ok:   latest row 3 h old and .last missing: stale row with no fetch record, holds (got 75)
+ok:   parked-after-climb: fresh fetch makes the slope's endpoint now (span 5.5 h, rate ~1.82 %/h, window ~6 h), reset 20000s out burns (got 99)
+ok:   held meter, tiny positive decay rate ~0.17 %/h: floored window 19.5h, reset 77h out holds (the burn-days-early class) (got 75)
+ok:   content freshness: .last content fetched now but mtime a day old — content leg wins, the floored window (37800s) covers the reset 37000s out, burns (got 99)
+ok:   unparsable .last content: fresh mtime does not save it — fetch unread, stale row holds (the mtime world would burn on the 37000s reset) (got 75)
+ok:   week 100: holds even with the reset inside the (empty-tail) window (got 75)
+ok:   reset already past: holds (got 75)
+ok:   weekly_resets_at missing: holds (got 75)
+ok:   null weekly_resets_at on the latest row: row kept, reset unknown, holds (got 75)
+ok:   hold value follows CLAUDE_USAGE_WEEK_RESERVE=82 (got 82)
+ok:   hold value ignores a non-integer CLAUDE_USAGE_WEEK_RESERVE=abc (got 75)
+ok:   set-but-invalid SYG_WEEK_BURN_NOW: crash-class exit 1, nothing on stdout
+ok:   set-but-invalid SYG_WEEK_BURN_RATE: crash-class exit 1, nothing on stdout
+ok:   SYG_WEEK_BURN_RATE=0 (numeric, not > 0): crash-class exit 1
+ok:   set-but-invalid SYG_WEEK_BURN_MARGIN_MIN: crash-class exit 1
+ok:   30-digit SYG_WEEK_BURN_NOW (past bash arithmetic): crash-class exit 1, nothing on stdout
+ok:   30-digit SYG_WEEK_BURN_MARGIN_MIN (past bash arithmetic): crash-class exit 1
+ok:   config.toml sets syg_week_burn_rate=10 and syg_week_burn_margin_min=60 (99) and env rate overrides (75)
+ok:   lane: before the start the cap holds, and both times are given
+ok:   lane: between start and lift it burns under the normal cap
+ok:   lane: the cap gives way to the ceiling at the lift, not a second before
+ok:   lane: with no cap, start and lift are the same time
+ok:   lane: a week past the cap lifts when it starts
+ok:   lane: a cap over the ceiling is never lowered
+ok:   lane: a week at or past the ceiling never burns
+ok:   lane: a window with a fraction of a second opens on the whole second inside it
+ok:   lane: a missing, stale or future reading never burns
+ok:   lane: an unknown or past reset, or an unknown week, never burns
+ok:   lane: a UTC stamp reads the same as its epoch
+ok:   lane: the log mode's settings neither change nor fail it
+ok:   lane: a bad value is exit 2, named on stderr, nothing on stdout
+ok:   lane: the command and burn_state agree
+ok:   lane: a tiny rate burns without a traceback
+=== baseline rc=0
+=== lift_ignores_cap
+mutation-canary: journal /tmp/tmp.2KEszk1CWH/lift_ignores_cap/.git/mutation-canary
+CAUGHT: bash -c bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 4 new failing lines)
+FAIL: lane: before the start the cap holds, and both times are given
+FAIL: lane: between start and lift it burns under the normal cap
+FAIL: lane: the cap gives way to the ceiling at the lift, not a second before
+FAIL: lane: a UTC stamp reads the same as its epoch
+restore: byte-identical /tmp/tmp.2KEszk1CWH/lift_ignores_cap/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== lift_ignores_cap rc=0
+=== ceiling_reached
+mutation-canary: journal /tmp/tmp.2KEszk1CWH/ceiling_reached/.git/mutation-canary
+CAUGHT: bash -c bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane: a week at or past the ceiling never burns
+restore: byte-identical /tmp/tmp.2KEszk1CWH/ceiling_reached/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== ceiling_reached rc=0
+=== cap_over_ceiling
+mutation-canary: journal /tmp/tmp.2KEszk1CWH/cap_over_ceiling/.git/mutation-canary
+CAUGHT: bash -c bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane: a cap over the ceiling is never lowered
+restore: byte-identical /tmp/tmp.2KEszk1CWH/cap_over_ceiling/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== cap_over_ceiling rc=0
+=== stale
+mutation-canary: journal /tmp/tmp.2KEszk1CWH/stale/.git/mutation-canary
+CAUGHT: bash -c bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane: a missing, stale or future reading never burns
+restore: byte-identical /tmp/tmp.2KEszk1CWH/stale/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== stale rc=0
+=== skew
+mutation-canary: journal /tmp/tmp.2KEszk1CWH/skew/.git/mutation-canary
+CAUGHT: bash -c bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane: a missing, stale or future reading never burns
+restore: byte-identical /tmp/tmp.2KEszk1CWH/skew/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== skew rc=0
+=== burning_means_lifted
+mutation-canary: journal /tmp/tmp.2KEszk1CWH/burning_means_lifted/.git/mutation-canary
+CAUGHT: bash -c bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL: lane: between start and lift it burns under the normal cap
+FAIL: lane: the cap gives way to the ceiling at the lift, not a second before
+FAIL: lane: a cap over the ceiling is never lowered
+restore: byte-identical /tmp/tmp.2KEszk1CWH/burning_means_lifted/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== burning_means_lifted rc=0
+=== infinite_window
+mutation-canary: journal /tmp/tmp.2KEszk1CWH/infinite_window/.git/mutation-canary
+CAUGHT: bash -c bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane: a tiny rate burns without a traceback
+restore: byte-identical /tmp/tmp.2KEszk1CWH/infinite_window/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== infinite_window rc=0
+=== stale_flag_named
+mutation-canary: journal /tmp/tmp.2KEszk1CWH/stale_flag_named/.git/mutation-canary
+CAUGHT: bash -c bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane: a bad value is exit 2, named on stderr, nothing on stdout
+restore: byte-identical /tmp/tmp.2KEszk1CWH/stale_flag_named/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== stale_flag_named rc=0
+=== branch_reads_knobs
+mutation-canary: journal /tmp/tmp.2KEszk1CWH/branch_reads_knobs/.git/mutation-canary
+CAUGHT: bash -c bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane: the log mode's settings neither change nor fail it
+restore: byte-identical /tmp/tmp.2KEszk1CWH/branch_reads_knobs/plugins/seyag/bin/week-burn-window
+mutation-canary: caught
+=== branch_reads_knobs rc=0
+=== done
