@@ -1,0 +1,89 @@
+=== baseline
+ok:   positive controls: extracted block holds the push and the ancestor check
+ok:   ff: a linear head on top of the base is pushed
+ok:   ff: a head that merged the base in is stopped, though the base is its ancestor
+ok:   ff: a base that moved past the head is stopped
+ok:   ff: a head that is not the reviewed commit is stopped
+ok:   ff: a refused push fails and leaves the base alone
+ok:   ff: a PR that does not exist is stopped
+ok:   ff: the block never forces, and the bullet keeps its guardrails
+ok:   ff: a base with a pull-request rule is stopped without the owner's word
+ok:   ff: with the owner's word the same push lands, and the hook sees the variable
+ok:   ff: unreadable branch rules are stopped
+ok:   ff: a STOP does not close the shell the block is pasted into
+ok:   ff: an allow variable inherited from the caller does not pass the pull-request rule
+ok:   ff: the rules come from the repository origin pushes to
+ok:   ff: a pull-request rule on the second page is stopped
+ok:   ff: the rules come from the host origin pushes to
+ok:   ff: an origin that names no host is stopped
+=== baseline rc=0
+=== unset_var
+mutation-canary: journal /tmp/tmp.RMftvbPWBK/unset_var/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: ff: with the owner's word the same push lands, and the hook sees the variable (rc=1, base=18ee809ae97d4c0b98296db1cc57d80f3b509434, want bc9e30a19560a38a6bb82f45bb9c36e2dc63f494)
+FAIL: ff: an allow variable inherited from the caller does not pass the pull-request rule (rc=0)
+restore: byte-identical /tmp/tmp.RMftvbPWBK/unset_var/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== unset_var rc=0
+=== push_url
+mutation-canary: journal /tmp/tmp.RMftvbPWBK/push_url/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: ff: the rules come from the repository origin pushes to (rc=0)
+restore: byte-identical /tmp/tmp.RMftvbPWBK/push_url/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== push_url rc=0
+=== gh_repo
+mutation-canary: journal /tmp/tmp.RMftvbPWBK/gh_repo/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 6 new failing lines)
+FAIL: ff: a base with a pull-request rule is stopped without the owner's word (rc=0)
+FAIL: ff: a STOP does not close the shell the block is pasted into (rc=0)
+FAIL: ff: an allow variable inherited from the caller does not pass the pull-request rule (rc=0)
+FAIL: ff: the rules come from the repository origin pushes to (rc=0)
+FAIL: ff: a pull-request rule on the second page is stopped (rc=0)
+FAIL: ff: the rules come from the host origin pushes to (rc=1)
+restore: byte-identical /tmp/tmp.RMftvbPWBK/gh_repo/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== gh_repo rc=0
+=== gh_host
+mutation-canary: journal /tmp/tmp.RMftvbPWBK/gh_host/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: ff: the rules come from the host origin pushes to (rc=0)
+restore: byte-identical /tmp/tmp.RMftvbPWBK/gh_host/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== gh_host rc=0
+=== block_page
+mutation-canary: journal /tmp/tmp.RMftvbPWBK/block_page/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: ff: a pull-request rule on the second page is stopped (rc=0)
+restore: byte-identical /tmp/tmp.RMftvbPWBK/block_page/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== block_page rc=0
+=== empty_host
+mutation-canary: journal /tmp/tmp.RMftvbPWBK/empty_host/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: ff: an origin that names no host is stopped (rc=0)
+restore: byte-identical /tmp/tmp.RMftvbPWBK/empty_host/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== empty_host rc=0
+=== rules_check
+mutation-canary: journal /tmp/tmp.RMftvbPWBK/rules_check/.git/mutation-canary
+CAUGHT: bash -c bash tests/pr-fast-forward.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: ff: unreadable branch rules are stopped (rc=0)
+restore: byte-identical /tmp/tmp.RMftvbPWBK/rules_check/plugins/seyag/skills/pr-monitoring/SKILL.md
+mutation-canary: caught
+=== rules_check rc=0
+=== hook_page
+mutation-canary: journal /tmp/tmp.RMftvbPWBK/hook_page/.git/mutation-canary
+CAUGHT: bash -c bash tests/prepush-direct.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: a pull-request rule past the first page blocks: push went through
+restore: byte-identical /tmp/tmp.RMftvbPWBK/hook_page/plugins/seyag/hooks/lib/prepush_direct.py
+mutation-canary: caught
+=== hook_page rc=0
+=== hook_host
+mutation-canary: journal /tmp/tmp.RMftvbPWBK/hook_host/.git/mutation-canary
+CAUGHT: bash -c bash tests/prepush-direct.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: GH_HOST does not move the rules lookup off github.com: push went through
+restore: byte-identical /tmp/tmp.RMftvbPWBK/hook_host/plugins/seyag/hooks/lib/prepush_direct.py
+mutation-canary: caught
+=== hook_host rc=0
+=== done
