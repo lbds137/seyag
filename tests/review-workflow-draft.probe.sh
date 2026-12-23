@@ -21,44 +21,14 @@
 set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WF="$REPO/.github/workflows/claude-code-review.yml"
+# shellcheck source=tests/workflow-steps.sh
+. "$REPO/tests/workflow-steps.sh"
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-
-# job_block JOB: the lines of top-level job JOB (2-space key under jobs:).
-job_block() {
-  awk -v job="  $1:" '
-    $0 == job { on = 1; print; next }
-    on && /^  [A-Za-z0-9_-]+:/ { exit }
-    on { print }' "$WF"
-}
-# job_if JOB: the job-level `if:` value (folded or inline), joined into one line.
-job_if() {
-  job_block "$1" | awk '
-    /^    if:/ { on = 1; sub(/^    if:[[:space:]]*/, ""); print; next }
-    on && /^    [A-Za-z0-9_-]+:/ { exit }
-    on && /^      / { print; next }
-    on { exit }' | tr '\n' ' '
-}
-# step_field JOB STEP FIELD: the step's FIELD line value (one line, e.g. `if`, `id`).
-step_field() {
-  job_block "$1" | awk -v step="      - name: $2" -v field="$3" '
-    $0 == step { on = 1; next }
-    on && /^      - / { exit }
-    on && $0 ~ "^        " field ":" { sub("^        " field ":[[:space:]]*", ""); print; exit }'
-}
-# step_run JOB STEP: the step's `run: |` script, de-indented.
-step_run() {
-  job_block "$1" | awk -v step="      - name: $2" '
-    $0 == step { on = 1; next }
-    on && /^      - / { exit }
-    on && /^        run: \|/ { body = 1; next }
-    body && /^        [A-Za-z0-9_-]+:/ { exit }
-    body { sub(/^          /, ""); print }'
-}
 
 # --- A1. the job-level gate never reads the payload's draft flag ------------
 am_if=$(job_if automerge)

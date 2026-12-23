@@ -13,6 +13,8 @@
 set -uo pipefail
 REPO="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
 WF="$REPO/.github/workflows/claude-code-review.yml"
+# shellcheck source=tests/workflow-steps.sh
+. "$REPO/tests/workflow-steps.sh"
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -22,37 +24,6 @@ tmp=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir "$tmp/bin" "$tmp/pbin"
 
-# job_block JOB: the lines of top-level job JOB (2-space key under jobs:).
-job_block() {
-  awk -v job="  $1:" '
-    $0 == job { on = 1; print; next }
-    on && /^  [A-Za-z0-9_-]+:/ { exit }
-    on { print }' "$WF"
-}
-# job_map JOB FIELD: the entries of the job's FIELD mapping (`env`, ...), sorted, joined by `;`.
-job_map() {
-  job_block "$1" | awk -v field="    $2:" '
-    $0 == field { on = 1; next }
-    on && /^      #/ { next }
-    on && /^      [A-Za-z_-]+: / { sub(/^ +/, ""); print; next }
-    on { exit }' | sort | paste -sd';'
-}
-# step_field JOB STEP FIELD: the step's one-line FIELD value (`if`, `id`, ...).
-step_field() {
-  job_block "$1" | awk -v step="      - name: $2" -v field="$3" '
-    $0 == step { on = 1; next }
-    on && /^      - / { exit }
-    on && $0 ~ "^        " field ":" { sub("^        " field ":[[:space:]]*", ""); print; exit }'
-}
-# step_run JOB STEP: the step's `run: |` script, de-indented.
-step_run() {
-  job_block "$1" | awk -v step="      - name: $2" '
-    $0 == step { on = 1; next }
-    on && /^      - / { exit }
-    on && /^        run: \|[[:space:]]*$/ { body = 1; next }
-    body && /[^[:space:]]/ && !/^          / { exit }
-    body { sub(/^          /, ""); print }'
-}
 step_run automerge "Wait for the other checks" >"$tmp/wait.sh"
 step_run automerge "Pick the post-merge workflows" >"$tmp/pick.sh"
 step_run post-merge "Start the listed workflows" >"$tmp/start.sh"

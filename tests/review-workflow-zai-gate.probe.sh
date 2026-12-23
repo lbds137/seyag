@@ -20,29 +20,14 @@
 set -uo pipefail
 REPO="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
 WF="$REPO/.github/workflows/claude-code-review.yml"
+# shellcheck source=tests/workflow-steps.sh
+. "$REPO/tests/workflow-steps.sh"
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$tmp"' EXIT
-
-# job_block JOB: the lines of top-level job JOB (2-space key under jobs:).
-job_block() {
-  awk -v job="  $1:" '
-    $0 == job { on = 1; print; next }
-    on && /^  [A-Za-z0-9_-]+:/ { exit }
-    on { print }' "$WF"
-}
-# step_run JOB STEP: the step's `run: |` script, de-indented.
-step_run() {
-  job_block "$1" | awk -v step="      - name: $2" '
-    $0 == step { on = 1; next }
-    on && /^      - / { exit }
-    on && /^        run: \|[[:space:]]*$/ { body = 1; next }
-    body && /[^[:space:]]/ && !/^          / { exit }
-    body { sub(/^          /, ""); print }'
-}
 
 # The gate's definitions: the step script from QUOTA_SIGNS= through sig_matched()'s
 # closing brace — the three definitions and nothing after them.
@@ -118,38 +103,28 @@ else
   bad "Z6: 'some other error' (quota rc=$qrc, auth rc=$arc)"
 fi
 
-# step_block STEP: every line of the claude-review step after its name.
-step_block() {
-  job_block claude-review | awk -v step="      - name: $1" '
-    $0 == step { on = 1; next }
-    on && /^      - / { exit }
-    on { print }'
-}
-# step_field STEP FIELD: the step's one-line FIELD value (`if`, `id`, ...), empty when absent.
-step_field() { step_block "$1" | sed -n "s/^        $2:[[:space:]]*//p"; }
-step_names() { job_block claude-review | sed -n 's/^      - name: //p'; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$2', got '$3')"; fi; }
 
 # --- Z7. an alias reaches glm-5.4 through the environment; a full id goes out as written --
 REVIEW="Run Claude Code Review"
 ZAI="Run Claude Code Review (z.ai fallback lane)"
 is "Z7a: the z.ai attempt names its model by the alias opus" "--model opus" \
-  "$(step_block "$ZAI" | grep -E '^          claude_args: ' | grep -oE -- '--model [^ ]+')"
+  "$(step_block claude-review "$ZAI" | grep -E '^          claude_args: ' | grep -oE -- '--model [^ ]+')"
 is "Z7b: that alias resolves to glm-5.4 there" "glm-5.4" \
-  "$(step_block "$ZAI" | sed -n 's/^          ANTHROPIC_DEFAULT_OPUS_MODEL:[[:space:]]*//p' | tr -d "\"'")"
+  "$(step_block claude-review "$ZAI" | sed -n 's/^          ANTHROPIC_DEFAULT_OPUS_MODEL:[[:space:]]*//p' | tr -d "\"'")"
 is "Z7c: the Anthropic attempt keeps its full model id" "--model claude-opus-5-5" \
-  "$(step_block "$REVIEW" | grep -E '^          claude_args: ' | grep -oE -- '--model [^ ]+')"
+  "$(step_block claude-review "$REVIEW" | grep -E '^          claude_args: ' | grep -oE -- '--model [^ ]+')"
 
 # --- Z8. the z.ai steps need every setup step ----------------------------------
 # They run on !cancelled(), so a failed setup step has to be named in their conditions. The
 # id sits on the last setup step; its success means the others succeeded only while none of
 # them can run after a failure, or pass in spite of one.
-setup=$(step_names | sed "/^$REVIEW\$/,\$d")
-with_id=$(step_names | while IFS= read -r name; do [ "$(step_field "$name" id)" != setup-done ] || printf '%s;' "$name"; done)
+setup=$(step_names claude-review | sed "/^$REVIEW\$/,\$d")
+with_id=$(step_names claude-review | while IFS= read -r name; do [ "$(step_field claude-review "$name" id)" != setup-done ] || printf '%s;' "$name"; done)
 is "Z8a: setup-done is the id of the last step before the reviews, and of no other" "$(tail -n 1 <<<"$setup");" "$with_id"
 loose=
 while IFS= read -r name; do
-  if step_field "$name" if | grep -E '(success|always|failure|cancelled)\(\)' >/dev/null || [ -n "$(step_field "$name" continue-on-error)" ]; then
+  if step_field claude-review "$name" if | grep -E '(success|always|failure|cancelled)\(\)' >/dev/null || [ -n "$(step_field claude-review "$name" continue-on-error)" ]; then
     loose="$loose$name;"
   fi
 done <<<"$setup"
@@ -161,7 +136,7 @@ fi
 for name in "Clear the shared execution file before the z.ai attempt" "Check the PR author family for the z.ai review label" "$ZAI"; do
   is "Z8c: '$name' requires the setup steps" \
     "\${{ !cancelled() && steps.lane.outcome == 'success' && steps.setup-done.outcome == 'success' && (steps.lane.outputs.lane == 'zai' || steps.zai-fallback-gate.outputs.fallback == 'true') }}" \
-    "$(step_field "$name" if)"
+    "$(step_field claude-review "$name" if)"
 done
 
 # --- Z9-Z12. the lane, fallback and outcome steps, run whole ------------------
@@ -209,6 +184,7 @@ lane_case() {
   run_step "$file" "$@"
   [ "$rc" = "$want_rc" ] || why="$why rc=$rc;"
   [ "$gh" = "$want_gh" ] || why="$why gh=[$gh];"
+  if [ "$want_rc" = 0 ]; then case "$out" in *"::error::"*) why="$why out holds ::error::;" ;; esac; fi
   case "$out" in "$prefix"*) ;; *) why="$why out does not start with [$prefix];" ;; esac
   case "$out" in *"$mention"*) ;; *) why="$why out does not name [$mention];" ;; esac
   case "$out$gh" in *fixture-token*) why="$why the token leaked;" ;; esac
@@ -217,6 +193,7 @@ lane_case() {
 # lane_rows FILE: the Z9 rows for the lane step script FILE.
 lane_rows() {
   local f=$1
+  # GitHub always sets LANE (empty when the variable is missing), so an unset LANE is only a defence.
   lane_case "$f" "Z9b: LANE unset: lane=auto, rc 0, no token needed" 0 "lane=auto" "" ""
   lane_case "$f" "Z9c: LANE empty: lane=auto, rc 0, no token needed" 0 "lane=auto" "" "" LANE=
   lane_case "$f" "Z9d: LANE auto: lane=auto, rc 0, no token needed" 0 "lane=auto" "" "" LANE=auto
@@ -249,6 +226,9 @@ fallback_rows() {
   printf '%s' '[{"type":"result","result":"something unrelated happened"}]' >"$tmp/exec-other.json"
   printf '%s' 'this is not JSON {' >"$tmp/exec-notjson.json"
   : >"$tmp/exec-empty.json"
+  printf '%s' '[{"type":"system"}]' >"$tmp/exec-noresult.json"
+  printf '%s' '{}' >"$tmp/exec-object-empty.json"
+  printf '%s' '{"result":"HTTP 429"}' >"$tmp/exec-object.json"
   printf '%s' '[{"type":"result","result":"HTTP 429"}]' >"$default"
   fallback_case "$f" "Z10a: quota text in the last result, with a token: fallback=true" "fallback=true" "falling back to the z.ai lane" EXEC_FILE="$tmp/exec-quota.json" ZAI_TOKEN=fixture-token
   fallback_case "$f" "Z10b: the same text at RUNNER_TEMP, EXEC_FILE empty: fallback=true" "fallback=true" "falling back to the z.ai lane" EXEC_FILE= ZAI_TOKEN=fixture-token
@@ -260,6 +240,9 @@ fallback_rows() {
   fallback_case "$f" "Z10g: auth text with a quota sign beside it: not falling back" "" "Auth/config-shaped failure" EXEC_FILE="$tmp/exec-auth.json" ZAI_TOKEN=fixture-token
   fallback_case "$f" "Z10h: other text: not falling back" "" "not quota-shaped" EXEC_FILE="$tmp/exec-other.json" ZAI_TOKEN=fixture-token
   fallback_case "$f" "Z10i: quota text only in an earlier result entry: not falling back" "" "not quota-shaped" EXEC_FILE="$tmp/exec-earlier.json" ZAI_TOKEN=fixture-token
+  fallback_case "$f" "Z10j: valid JSON with no result entry: not falling back" "" "not quota-shaped" EXEC_FILE="$tmp/exec-noresult.json" ZAI_TOKEN=fixture-token
+  fallback_case "$f" "Z10k: an empty JSON object: not falling back" "" "not quota-shaped" EXEC_FILE="$tmp/exec-object-empty.json" ZAI_TOKEN=fixture-token
+  fallback_case "$f" "Z10l: a JSON object (not an array) holding quota text: not falling back" "" "not the expected JSON" EXEC_FILE="$tmp/exec-object.json" ZAI_TOKEN=fixture-token
 }
 
 # outcome_rows FILE: the Z11 table over the full product, and the green count.
