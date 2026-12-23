@@ -221,12 +221,27 @@ run_case FAKE_PR_VIEW_JSON="$PR5" FAKE_RUNS_JSON="$EMPTY_LIST" FAKE_CHECKS_JSON=
 if [ "$RC" -eq 0 ] \
   && grep -qF "PR #44: OPEN (draft) feat/draft -> main @ $SHA_HEAD" <<<"$OUT" \
   && grep -qF "mergeable: UNKNOWN (mergeStateStatus: UNKNOWN)" <<<"$OUT" \
+  && grep -qF "GitHub is still computing mergeable" <<<"$OUT" \
   && grep -qF "pr reviews: 2" <<<"$OUT" \
   && grep -qF "  APPROVED by alice (2026-08-01T11:00:00Z)" <<<"$OUT" \
   && grep -qF "  CHANGES_REQUESTED by bob (2026-08-01T12:00:00Z)" <<<"$OUT"; then
-  ok "draft + UNKNOWN + formal PR reviews: prints draft tag, UNKNOWN, and all reviews"
+  ok "draft + UNKNOWN + formal PR reviews: prints draft tag, UNKNOWN with the still-computing note, and all reviews"
 else
   bad "draft + UNKNOWN + formal PR reviews (rc=$RC out=$OUT)"
+fi
+
+# --- 5b. MERGED PR with UNKNOWN mergeable: no still-computing note (the note is OPEN-only)
+PR5B="$WORK/pr5b.json"
+jq -nc --arg sha "$SHA_HEAD" \
+  '{number:46,state:"MERGED",isDraft:false,mergeable:"UNKNOWN",mergeStateStatus:"UNKNOWN",headRefName:"feat/merged",headRefOid:$sha,baseRefName:"main",url:"https://github.example/acme/widget/pull/46",reviews:[]}' \
+  > "$PR5B"
+run_case FAKE_PR_VIEW_JSON="$PR5B" FAKE_RUNS_JSON="$EMPTY_LIST" FAKE_CHECKS_JSON="$EMPTY_LIST" FAKE_COMMENTS_JSON="$EMPTY_PAGES" -- 46
+if [ "$RC" -eq 0 ] \
+  && grep -qF "mergeable: UNKNOWN (mergeStateStatus: UNKNOWN)" <<<"$OUT" \
+  && ! grep -qF "GitHub is still computing mergeable" <<<"$OUT"; then
+  ok "MERGED + UNKNOWN: prints UNKNOWN without the still-computing note"
+else
+  bad "MERGED + UNKNOWN (rc=$RC out=$OUT)"
 fi
 
 # --- 6. VERDICT: BLOCK wrapped in markdown **\`...\`**\\r\\n ---------------
@@ -255,15 +270,15 @@ else
   bad "stale verdict (rc=$RC out=$OUT)"
 fi
 
-# --- 8. VERDICT only mid-body -> no VERDICT line ----------------------------
+# --- 8. VERDICT only mid-body -> last line is not an exact VERDICT line -----
 COMMENTS8="$WORK/comments8.json"
 jq -nc --arg sha "$SHA_HEAD" \
   '[[{id:801,user:{login:"claude[bot]"},created_at:"2026-08-01T10:00:00Z",updated_at:"2026-08-01T10:05:00Z",body:("VERDICT: PASS " + $sha + "\nTrailing explanation line.")}]]' \
   > "$COMMENTS8"
 run_case FAKE_PR_VIEW_JSON="$PR3" FAKE_RUNS_JSON="$RUNS3" FAKE_CHECKS_JSON="$CHECKS3" FAKE_COMMENTS_JSON="$COMMENTS8" -- 42
 if [ "$RC" -eq 0 ] \
-  && grep -qF "review (claude[bot]): comment 801 present (updated 2026-08-01T10:05:00Z), no VERDICT line" <<<"$OUT"; then
-  ok "mid-body VERDICT: reports no VERDICT line"
+  && grep -qF 'review (claude[bot]): comment 801 present (updated 2026-08-01T10:05:00Z), last line is not an exact "VERDICT: PASS|BLOCK <sha>"' <<<"$OUT"; then
+  ok "mid-body VERDICT: reports the last line is not an exact VERDICT line"
 else
   bad "mid-body VERDICT (rc=$RC out=$OUT)"
 fi
@@ -275,11 +290,47 @@ jq -nc --arg sha "$SHA_HEAD" \
   > "$COMMENTS9"
 run_case FAKE_PR_VIEW_JSON="$PR3" FAKE_RUNS_JSON="$RUNS3" FAKE_CHECKS_JSON="$CHECKS3" FAKE_COMMENTS_JSON="$COMMENTS9" -- 42
 if [ "$RC" -eq 0 ] \
-  && grep -qF "review (claude[bot]): comment 902 present (updated 2026-08-01T11:00:00Z), no VERDICT line" <<<"$OUT" \
+  && grep -qF 'review (claude[bot]): comment 902 present (updated 2026-08-01T11:00:00Z), last line is not an exact "VERDICT: PASS|BLOCK <sha>"' <<<"$OUT" \
   && grep -qF "⚠️  earlier BLOCK verdict for head $SHA_HEAD in comment 901 (a BLOCK for the head SHA stands until a new commit is pushed)" <<<"$OUT"; then
   ok "earlier BLOCK: warns that earlier BLOCK verdict stands for head SHA"
 else
   bad "earlier BLOCK (rc=$RC out=$OUT)"
+fi
+
+# --- 8b. near-miss last lines are not an exact VERDICT line: each its own fixture, no head match
+# The PR's head SHA has letters, so the upper-case variant differs from it.
+SHA_LETTERS="abcdef0123456789abcdef0123456789abcdef01"
+PR8B="$WORK/pr8b.json"
+jq -nc --arg sha "$SHA_LETTERS" \
+  '{number:47,state:"OPEN",isDraft:false,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",headRefName:"feat/near",headRefOid:$sha,baseRefName:"main",url:"https://github.example/acme/widget/pull/47",reviews:[]}' \
+  > "$PR8B"
+N8B=0
+for near in "verdict: PASS $SHA_LETTERS" "VERDICT:  PASS $SHA_LETTERS" \
+  "VERDICT: PASS  $SHA_LETTERS" " VERDICT: PASS $SHA_LETTERS" "VERDICT: PASS ${SHA_LETTERS^^}"; do
+  N8B=$((N8B + 1))
+  C8B="$WORK/comments8b-$N8B.json"
+  jq -nc --arg body "$near" --argjson cid "$((8100 + N8B))" \
+    '[[{id:$cid,user:{login:"claude[bot]"},created_at:"2026-08-01T10:00:00Z",updated_at:"2026-08-01T10:00:00Z",body:$body}]]' \
+    > "$C8B"
+  run_case FAKE_PR_VIEW_JSON="$PR8B" FAKE_RUNS_JSON="$RUNS3" FAKE_CHECKS_JSON="$CHECKS3" FAKE_COMMENTS_JSON="$C8B" -- 47
+  if [ "$RC" -eq 0 ] && grep -qF 'last line is not an exact "VERDICT: PASS|BLOCK <sha>"' <<<"$OUT" \
+    && ! grep -qF "matches head" <<<"$OUT"; then
+    ok "8b-$N8B: near-miss last line is not an exact VERDICT line, no head match"
+  else
+    bad "8b-$N8B: near-miss last line ($near) (rc=$RC out=$OUT)"
+  fi
+done
+
+# --- 8c. trailing blanks after the SHA still match head (the review workflow's own rule)
+C8C="$WORK/comments8c.json"
+jq -nc --arg sha "$SHA_LETTERS" \
+  '[[{id:8201,user:{login:"claude[bot]"},created_at:"2026-08-01T10:00:00Z",updated_at:"2026-08-01T10:00:00Z",body:("VERDICT: PASS " + $sha + "  \t")}]]' \
+  > "$C8C"
+run_case FAKE_PR_VIEW_JSON="$PR8B" FAKE_RUNS_JSON="$RUNS3" FAKE_CHECKS_JSON="$CHECKS3" FAKE_COMMENTS_JSON="$C8C" -- 47
+if [ "$RC" -eq 0 ] && grep -qF "review (claude[bot]): VERDICT: PASS $SHA_LETTERS (matches head, comment 8201, updated 2026-08-01T10:00:00Z)" <<<"$OUT"; then
+  ok "8c: trailing blanks after the SHA still match head"
+else
+  bad "8c: trailing blanks after the SHA (rc=$RC out=$OUT)"
 fi
 
 # --- 10. Multi-page --paginate --slurp comments -----------------------------
@@ -363,11 +414,17 @@ fi
 PR13D="$WORK/pr13d.json"
 jq -nc '{number:45,state:"OPEN",isDraft:false,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",headRefName:"feat/bad",headRefOid:"not-a-40-hex-sha",baseRefName:"main",url:"https://github.example/acme/widget/pull/45",reviews:[]}' \
   > "$PR13D"
-run_case FAKE_PR_VIEW_JSON="$PR13D" FAKE_COMMENTS_JSON="$EMPTY_PAGES" -- 45
+COMMENTS13D="$WORK/comments13d.json"
+jq -nc --arg sha "$SHA_HEAD" \
+  '[[{id:1301,user:{login:"claude[bot]"},created_at:"2026-08-01T10:00:00Z",updated_at:"2026-08-01T10:00:00Z",body:("VERDICT: PASS " + $sha)}]]' \
+  > "$COMMENTS13D"
+run_case FAKE_PR_VIEW_JSON="$PR13D" FAKE_COMMENTS_JSON="$COMMENTS13D" -- 45
 if [ "$RC" -eq 1 ] \
   && grep -qF "workflow runs: skipped (missing valid 40-char headRefOid)" <<<"$OUT" \
-  && grep -qF "check runs: skipped (missing valid 40-char headRefOid)" <<<"$OUT"; then
-  ok "failure (malformed headRefOid): skips runs and checks and exits 1"
+  && grep -qF "check runs: skipped (missing valid 40-char headRefOid)" <<<"$OUT" \
+  && grep -qF "head SHA unknown, so not compared" <<<"$OUT" \
+  && ! grep -qF "STALE" <<<"$OUT"; then
+  ok "failure (malformed headRefOid): skips runs and checks, verdict not compared, exits 1"
 else
   bad "failure (malformed headRefOid) (rc=$RC out=$OUT)"
 fi
