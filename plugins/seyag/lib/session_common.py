@@ -60,7 +60,7 @@ def parse_time(s, upper=False):
         aware = naive.replace(tzinfo=UTC) if utc else naive.astimezone()  # naive.astimezone() = local wall time
         return aware.astimezone(UTC)
     except (OverflowError, ValueError):  # die raises SystemExit, which this does not catch
-        die(f"bad time {s!r}; accepted: {TIME_FORMS}")
+        die(f"bad time {s!r}: outside the supported date range (years 1 to 9999)")
 
 
 def log_ts(s):

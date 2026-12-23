@@ -106,16 +106,21 @@ run list --project BETA && [ "$(tail -1 "$T/out")" = "1 transcripts (0 app sessi
   && ok "--project substring, case-insensitive" || bad "--project: $(tail -1 "$T/out")"
 run list --app cse_01AAAA && [ "$(tail -1 "$T/out")" = "2 transcripts (1 app sessions, 0 local-only); archive: none ($T/archive)" ] \
   && ok "--app prefix" || bad "--app: $(tail -1 "$T/out")"
-run list --since 2026-13-01; [ $rc = 2 ] && grep -q "YYYY-MM-DD" "$T/err" && ok "bad time exits 2 naming the forms" || bad "bad time: rc=$rc $(cat "$T/err")"
+run list --since 2026-13-01; [ $rc = 2 ] && grep -q "YYYY-MM-DD" "$T/err" && ! grep -q "outside the supported date range" "$T/err" && ok "bad time exits 2 naming the forms" || bad "bad time: rc=$rc $(cat "$T/err")"
 # A --since outside the calendar (a day count past the date range; year 1 in a zone west of UTC) is the bad-time usage error, not a traceback.
 run list --since 99999999d; rc=$?
-if [ "$rc" = 2 ] && grep -q "bad time" "$T/err"; then
-  ok "a --since outside the calendar is a bad time"
+if [ "$rc" = 2 ] && grep -q "bad time '99999999d': outside the supported date range (years 1 to 9999)" "$T/err"; then
+  ok "a --since outside the calendar says it is outside the supported date range"
 else bad "--since 99999999d: rc=$rc err=$(cat "$T/err")"; fi
 run list --since 0001-01-01; rc=$?
-if [ "$rc" = 2 ] && grep -q "bad time" "$T/err"; then
-  ok "--since 0001-01-01 is a bad time"
+if [ "$rc" = 2 ] && grep -q "bad time '0001-01-01': outside the supported date range (years 1 to 9999)" "$T/err"; then
+  ok "--since 0001-01-01 is outside the supported date range (TZ America/New_York: year 1 leaves the calendar)"
 else bad "--since 0001-01-01: rc=$rc err=$(cat "$T/err")"; fi
+# --until 9999-12-31: the exclusive end (+1 day) is added to the naive date before any zone conversion, so it leaves the calendar in every zone.
+run list --until 9999-12-31; rc=$?
+if [ "$rc" = 2 ] && grep -q "bad time '9999-12-31': outside the supported date range (years 1 to 9999)" "$T/err"; then
+  ok "--until 9999-12-31 is outside the supported date range (its end-of-day bound leaves the calendar)"
+else bad "--until 9999-12-31: rc=$rc err=$(cat "$T/err")"; fi
 
 # 3. grep
 run grep 'fix the parser' && grep -q "^2026-09-24 00:30  Projects-alpha  aaaaaaaa  user  please fix the parser$" "$T/out" \
@@ -1489,7 +1494,7 @@ cat > "$ASKS2_ARCH/$BRIDGE2_ARCH.jsonl" <<EOF
 {"type":"user","timestamp":"2026-09-26T07:15:00Z","message":{"content":"second real-clock turn"},"_session":"$BRIDGE2_ARCH","_title":"Clockless Answer"}
 EOF
 cat > "$ASKS2_DIR/-home-deck-Projects-proj5/bbbbbbbb-0005-4000-8000-000000000005.jsonl" <<'EOF'
-{"type":"user","timestamp":"2026-09-26T08:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_hb1","is_error":true,"content":"blocked by pre-tool-use hook: refusing deploy to prod env"}]}}
+{"type":"user","timestamp":"2026-09-26T08:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_hb1","is_error":true,"content":"PreToolUse:Bash hook error: [guard.sh]: refusing deploy to prod env"}]}}
 EOF
 cat > "$ASKS2_DIR/-home-deck-Projects-proj6/bbbbbbbb-0006-4000-8000-000000000006.jsonl" <<'EOF'
 {"type":"assistant","timestamp":"2026-09-26T09:00:00Z","message":{"content":[{"type":"text","text":"Should I clean up the file that was blocked by pre-tool hook?"}]}}
@@ -1536,15 +1541,26 @@ arun2 asks --project claude && [ "$(wc -l < "$T/out")" = 2 ] \
   && ok "asks clockless answer marks ask unmeasured and does not pair with later real-clock turn" \
   || bad "asks clockless answer: $(cat "$T/out" "$T/err")"
 
-arun2 asks --project proj5 --category hook-block && [ "$(wc -l < "$T/out")" = 1 ] \
-  && [ "$(sed -n 1p "$T/out")" = "$(printf 'Projects-proj5\tbbbbbbbb\t2026-09-26 04:00\tdeny\thook-block\t\t0\ttext\tblocked by pre-tool-use hook: refusing deploy to prod env')" ] \
-  && { arun2 asks --project proj5 --category prod-deploy; [ "$rc" = 1 ] && [ ! -s "$T/out" ]; } \
-  && ok "asks deny hook block classifies as hook-block instead of inflating other categories" \
-  || bad "asks hook-block: $(cat "$T/out" "$T/err")"
+arun2 asks --project proj5; [ "$rc" = 1 ] && [ ! -s "$T/out" ] \
+  && ok "asks prints no row for a hook block (hook blocks are not asks)" \
+  || bad "asks hook block: rc=$rc $(cat "$T/out" "$T/err")"
+
+arun2 asks --category hook-block; [ "$rc" = 2 ] && [ ! -s "$T/out" ] && grep -q "unknown category 'hook-block'" "$T/err" \
+  && ok "asks --category hook-block is an unknown category, exit 2" \
+  || bad "asks --category hook-block: rc=$rc $(cat "$T/out" "$T/err")"
+
+arun2 stats --since 2026-09-26 --until 2026-09-26 --json && python3 -I -B -c '
+import json, sys
+d = json.load(sys.stdin)
+blocks = sum(g["error_classes"].get("hook:guard", 0) for g in d["groups"])
+assert blocks == 1 and d["retries"]["guard"]["blocks"] == 1, d
+' < "$T/out" \
+  && ok "stats counts the proj5 hook block once under hook:guard (the .sh is stripped)" \
+  || bad "stats hook block: rc=$rc $(cat "$T/out" "$T/err")"
 
 arun2 asks --project proj6 && [ "$(wc -l < "$T/out")" = 1 ] \
   && [ "$(sed -n 1p "$T/out")" = "$(printf 'Projects-proj6\tbbbbbbbb\t2026-09-26 05:00\tproseask\tother\t\t1\ttext\tShould I clean up the file that was blocked by pre-tool hook?')" ] \
-  && ok "asks non-deny mentioning blocked by hook does not get hook-block category" \
+  && ok "asks non-deny mentioning blocked by hook stays proseask and other" \
   || bad "asks non-deny hook wording: $(cat "$T/out" "$T/err")"
 
 arun2 asks --project proj7 && [ "$(wc -l < "$T/out")" = 1 ] \
@@ -1560,21 +1576,21 @@ arun2 asks --app cse_02MATCH --no-archive && [ "$(wc -l < "$T/out")" = 1 ] \
 
 arun2 asks --project proj9 && [ "$(wc -l < "$T/out")" = 1 ] \
   && [ "$(cut -f4,5 "$T/out")" = "$(printf 'deny\tscratch-delete')" ] \
-  && ok "asks bounded HOOK_BLOCK_RE keeps classifier denial with distant hook out of hook-block and ignores non-denial tool error" \
-  || bad "asks bounded HOOK_BLOCK_RE: rc=$rc $(cat "$T/out" "$T/err")"
+  && ok "asks classifier denial with a distant hook word stays scratch-delete and ignores non-denial tool error" \
+  || bad "asks classifier denial with distant hook word: rc=$rc $(cat "$T/out" "$T/err")"
 
 arun2 asks --json && python3 -I -B -c '
 import json, sys
 d = json.load(sys.stdin)
 rows, summary = d["rows"], {(s["kind"], s["category"]): s for s in d["summary"]}
 p5 = [r for r in rows if r["project"] == "Projects-proj5"]
-assert len(p5) == 1 and p5[0]["category"] == "hook-block" and p5[0]["expired"] == 0, p5
+assert p5 == [], p5
+assert not any(c == "hook-block" for (_, c) in summary), sorted(summary)
 cl = [r for r in rows if r["project"] == "claude.ai"]
 assert len(cl) == 2 and all(r["expired"] is None for r in cl), cl
 assert summary[("auq", "prod-deploy")]["unmeasured"] == 2, summary[("auq", "prod-deploy")]
-assert summary[("deny", "hook-block")]["count"] == 1, summary[("deny", "hook-block")]
 ' < "$T/out" \
-  && ok "asks --json emits hook-block row, null expired on clockless rows, and non-zero unmeasured in summary" \
+  && ok "asks --json has no hook-block row or summary, null expired on clockless rows, and non-zero unmeasured in summary" \
   || bad "asks --json low 3: rc=$rc $(cat "$T/out" "$T/err")"
 
 # 5g. stats over one malformed line per wrong-typed value (ids, model, content, usage, tool ids, names, counts) and one valid line.
@@ -1629,8 +1645,9 @@ grep -q "cse_01BBBBBBBB" "$ALL" && ok "(leak check positive control: the short a
 # 7. help / usage
 run --help; [ $rc = 0 ] && grep -q "^Usage:" "$T/out" && grep -q -- "--extract-due" "$T/out" && grep -q "mtime-approximated" "$T/out" && grep -q "session-log asks" "$T/out" \
   && grep -q -- "--rows|--summary|--json" "$T/out" \
-  && grep -q "unmeasured" "$T/out" && grep -q "hook-block" "$T/out" \
-  && ok "--help exits 0 with Usage, asks and --extract-due notes, mutually exclusive asks output flags" || bad "--help rc=$rc"
+  && grep -q "unmeasured" "$T/out" && ! grep -q "hook-block" "$T/out" \
+  && grep -q "Hook blocks are corrections to the agent, not asks" "$T/out" \
+  && ok "--help exits 0 with Usage, asks and --extract-due notes, mutually exclusive asks output flags, hook-block gone and the hook-blocks sentence present" || bad "--help rc=$rc"
 grep -q "blanks the text column (null in --json)" "$T/out" && grep -q "short session id" "$T/out" \
   && ok "asks --help documents --no-text blanking and short session ids" \
   || bad "asks --help --no-text: $(cat "$T/out")"

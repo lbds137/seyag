@@ -3531,7 +3531,7 @@ else bad "balance out-of-range last_ts: rc=$rc49c err=$(cat "$T/bo.err") out=$b4
 # 49d. calibrate --at with an out-of-range time is a usage error: exit 2, the message, no anchor.
 rm -f "$T/cal-oor.jsonl.anchor.json"
 ac SYG_CREDIT_LEDGER="$T/cal-oor.jsonl" SYG_CREDIT_NOW=2026-10-12T16:00:00Z -- calibrate 10 --at 0001-01-01T00:00:00+01:00 > /dev/null 2> "$T/cal-oor.err"; rc49d=$?
-if [ "$rc49d" = 2 ] && grep -q -- '--at needs a full ISO-8601 timestamp' "$T/cal-oor.err" && [ ! -e "$T/cal-oor.jsonl.anchor.json" ]; then
+if [ "$rc49d" = 2 ] && grep -q -- '--at needs a full ISO-8601 timestamp with an offset or Z, within years 1 to 9999 in UTC' "$T/cal-oor.err" && [ ! -e "$T/cal-oor.jsonl.anchor.json" ]; then
   ok "calibrate --at with an out-of-range time is a usage error"
 else bad "calibrate --at out-of-range: rc=$rc49d err=$(cat "$T/cal-oor.err")"; fi
 

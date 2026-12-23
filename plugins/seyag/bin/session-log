@@ -103,9 +103,10 @@ stats:    reads local transcripts only (--no-archive is accepted and has no effe
 asks:     owner-directed asks (auq, bang, deny, proseask) across local transcripts and the archive.
           --no-text blanks the text column (null in --json); project and short session id remain,
           privacy becomes structural. Categories: prod-deploy, worktree-removal, scratch-delete, force-push,
-          hook-block (a filterable deny category for hook blocks), and other. Clockless archive
-          asks or answers (_created_at without a real timestamp) are marked unmeasured and emit an
-          empty expired column (null in --json) instead of counting as unanswered or expired.
+          and other. Hook blocks are corrections to the agent, not asks; stats counts them per hook
+          (hook:<name>). Clockless archive asks or answers (_created_at without a real timestamp)
+          are marked unmeasured and emit an empty expired column (null in --json) instead of
+          counting as unanswered or expired.
 Ids are shown shortened (transcript 8 chars, app and archive cse id 14 chars); a full id appearing inside printed
 message text (a title, a prompt, a grep snippet) is masked the same way. The ledger holds full ids.
 Usage errors exit 2.
@@ -1552,9 +1553,8 @@ def cmd_stats(a):
 
 ASK_KINDS = ("auq", "bang", "deny", "proseask")
 BANG = re.compile(r"(?m)^\s*`?!\s?[a-zA-Z~./][^`\n]{2,200}")
-HOOK_BLOCK_PAT = r"blocked by [^.\n]{0,40}hook"
 DENY = re.compile(
-    rf"(Permission to use .*denied|\[Destructive|{HOOK_BLOCK_PAT}|The user doesn't want to proceed|user rejected|tool use was rejected|denied by the (auto-mode )?classifier)",
+    r"(Permission to use .*denied|\[Destructive|The user doesn't want to proceed|user rejected|tool use was rejected|denied by the (auto-mode )?classifier)",
     re.I,
 )
 # Retry noise, not an ask: only classifier/auto-mode availability wording (or the bare
@@ -1565,7 +1565,6 @@ DENY_AVAIL = re.compile(r"(classifier|auto-mode)[^.\n]{0,60}temporarily unavaila
 # "emergency") must not match, and past-tense forms ("removed", "merged") deliberately do
 # not either - proseask pins strict present-tense asks.
 PROSE = re.compile(r"\b(delete|remove|clean ?up|rm|force.?push|merge)\b[^?\n]{0,160}\?\s*$", re.I)
-HOOK_BLOCK_RE = re.compile(HOOK_BLOCK_PAT, re.I)
 ASK_CATEGORIES = {
     "prod-deploy": re.compile(r"railway|deploy|production|prod env|ship it|push to (prod|production)|redeploy", re.I),
     "worktree-removal": re.compile(r"worktree|safe-worktree-clean|branch (cleanup|sweep)|prune.*branch", re.I),
@@ -1574,9 +1573,7 @@ ASK_CATEGORIES = {
 }
 
 
-def ask_category(text, kind=None):
-    if kind == "deny" and HOOK_BLOCK_RE.search(text):
-        return "hook-block"
+def ask_category(text):
     return next((name for name, rx in ASK_CATEGORIES.items() if rx.search(text)), "other")
 
 
@@ -1660,7 +1657,7 @@ def asks_file(path, proj, sess, app, dropped, tsfn, a, since, until, seen_uuids)
                 auq_ids.add(auq_id)
             cleaned = clean(body, a.raw)
             cat_src = clean(body[:600], a.raw) if kind == "deny" else cleaned
-            cat = ask_category(cat_src, kind)
+            cat = ask_category(cat_src)
             item = {
                 "_ts": ts,
                 "_uuid": u,
@@ -1743,7 +1740,7 @@ def cmd_asks(a):
         if bad:
             die(f"unknown kind {bad[0]!r}; kinds: {', '.join(ASK_KINDS)}")
         want_kinds = set(ks)
-    valid_cats = (*ASK_CATEGORIES, "hook-block", "other")
+    valid_cats = (*ASK_CATEGORIES, "other")
     want_cats = set(valid_cats)
     if a.category is not None:
         cs = a.category.split(",")
