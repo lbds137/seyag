@@ -240,9 +240,13 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
   - `STOP: PR rule`: the base takes changes only through a pull request, so
     this push is a ruleset bypass and works only for an account that may
     bypass. Ask the owner. On a yes for this one push, add
-    `export SYG_ALLOW_DIRECT_PUSH=1` as the first line inside the parentheses;
-    the seyag pre-push hook reads the same variable. Never set it on your own
-    word.
+    `export SYG_ALLOW_DIRECT_PUSH=1` on the line after
+    `unset SYG_ALLOW_DIRECT_PUSH`, which is there so a value inherited from the
+    shell never counts as the yes; the seyag pre-push hook reads the same
+    variable. Never set it on your own word.
+  - The rules are read from the repository `origin` pushes to; an origin behind
+    an SSH host alias, or with several push URLs, stops as `rules unreadable`:
+    ask the owner.
   - A push the server, a hook or a permission check refuses is final: ask the
     owner, and never add force or bypass a rule. Classic branch protection is
     not in the rules list the block reads, so when the push prints
@@ -253,11 +257,15 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
   ```bash
   PR=<N>; BASE=<base branch>; SHA=<full sha that CI and the review passed on>
   (
+  unset SYG_ALLOW_DIRECT_PUSH
   git fetch -q origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" "+refs/pull/$PR/head:refs/remotes/origin/pr-$PR" || { echo 'STOP: fetch failed'; exit 1; }
   [ "$(git rev-parse "refs/remotes/origin/pr-$PR")" = "$SHA" ] || { echo "STOP: head moved: PR $PR is no longer at $SHA"; exit 1; }
   merges=$(git rev-list --merges --count "refs/remotes/origin/$BASE..$SHA") && [ "$merges" = 0 ] || { echo 'STOP: merge commit in the head (or the count failed)'; exit 1; }
   git merge-base --is-ancestor "refs/remotes/origin/$BASE" "$SHA" || { echo "STOP: base moved: $BASE is not an ancestor of the head"; exit 1; }
-  rules=$(gh api "repos/{owner}/{repo}/rules/branches/$BASE" --jq '.[].type') || { echo "STOP: rules unreadable for $BASE"; exit 1; }
+  url=$(git remote get-url --push --all origin | sed -E 's#//[^@/]*@#//#')
+  host=$(printf '%s\n' "$url" | sed -E 's#^[A-Za-z+]+://##; s#^[^@/]*@##; s#[:/].*##')
+  [ -n "$host" ] || { echo 'STOP: origin names no host'; exit 1; }
+  rules=$(GH_REPO="$url" gh api --hostname "$host" --paginate "repos/{owner}/{repo}/rules/branches/$BASE?per_page=100" --jq '.[].type') || { echo "STOP: rules unreadable for $BASE"; exit 1; }
   case "$rules" in *pull_request*) [ "${SYG_ALLOW_DIRECT_PUSH:-}" = 1 ] || { echo "STOP: PR rule on $BASE: this push needs the owner's yes"; exit 1; } ;; esac
   git push origin "$SHA:refs/heads/$BASE"
   )
