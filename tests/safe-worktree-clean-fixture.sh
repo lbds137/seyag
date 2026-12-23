@@ -60,6 +60,22 @@ add_tree() { # $1 repo, $2 tree name, $3 start point (default origin/main), $4 b
   git -C "$T/$1" worktree add -q -b "${4:-worktree-agent-$2}" "$T/$1/.claude/worktrees/$2" "${3:-origin/main}" 2>/dev/null
 }
 dead_pid() { sleep 0 & local p=$!; wait "$p"; echo "$p"; }
+# wait_exec PID...: each pid has exec'd its own program (its cmdline differs from this shell's), at most 5 s each;
+# a `( cd X && exec CMD ) &` child carries this shell's cmdline until the exec.
+wait_exec() {
+  local p i cur="" mine
+  mine=$(tr '\0' '\n' < "/proc/$$/cmdline" 2>/dev/null)
+  for p in "$@"; do
+    cur=""
+    for ((i = 0; i < 250; i++)); do
+      cur=$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null)
+      if [ -n "$cur" ] && [ "$cur" != "$mine" ]; then break; fi
+      [ -d "/proc/$p" ] || break
+      sleep 0.02
+    done
+    if [ -z "$cur" ] || [ "$cur" = "$mine" ]; then bad "wait_exec: pid $p never started its program"; return 1; fi
+  done
+}
 _SWC_CACHED_JSON_SET=0
 _SWC_CACHED_JSON=""
 _SWC_HOLD_PLAN=""

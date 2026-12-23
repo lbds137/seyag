@@ -1177,85 +1177,12 @@ keep_date_past() {
   [ -n "$1" ] && [ "$1" \< "$_today" ]
 }
 
-# /proc scan. Mode use (proc_scan use CLEANER_PID PATH...): prints "path NUL pid NUL how NUL" per process and
-# path where the process has its cwd, exe or an argument inside the path (how: cwd, exe or arg, the first
-# that applies). Arguments skip the cleaner, its ancestors and descendants (they name trees without using
-# them). Mode git: prints "pid NUL" for each git process whose cwd or argument lies inside a path. Unreadable
-# foreign pids are skipped; exit 3 when /proc cannot be read (callers turn that into HOLD).
-proc_scan() {
-  python3 -I -B - "$@" <<'PYEOF'
-import os, sys
-
-mode = sys.argv[1]
-me, paths = (int(sys.argv[2]), sys.argv[3:]) if mode == "use" else (0, sys.argv[2:])
-paths = [os.path.realpath(p) for p in paths]
-try:
-    os.readlink("/proc/self/cwd")
-except OSError:
-    sys.exit(3)
-
-
-def inside(p, root):
-    return p == root or p.startswith(root.rstrip("/") + "/")
-
-
-def proc(d, name, link=False):  # /proc/PID/NAME bytes or link target; None when unreadable
-    try:
-        if link:
-            return os.readlink(f"/proc/{d}/{name}")
-        with open(f"/proc/{d}/{name}", "rb") as f:
-            return f.read()
-    except OSError:
-        return None
-
-
-def ppid(d):
-    try:
-        return int((proc(d, "stat") or b"").rsplit(b")", 1)[1].split()[1])
-    except (IndexError, ValueError):
-        return 0
-
-
-def chain(pid, parents):  # pid and its ancestors, at most 64 deep
-    found = []
-    while pid > 0 and pid not in found and len(found) < 64:
-        found.append(pid)
-        pid = parents.get(pid, 0)
-    return found
-
-
-out = sys.stdout.buffer
-pids = [d for d in os.listdir("/proc") if d.isdigit()]
-parents = {int(d): ppid(d) for d in pids}
-skip = set(chain(me, parents))
-for d in pids:
-    pid = int(d)
-    cwd, raw = proc(d, "cwd", True), proc(d, "cmdline")
-    if cwd is None:
-        continue
-    argv = [os.fsdecode(a) for a in (raw or b"").split(b"\0") if a]
-    if mode != "use":
-        prog = os.path.basename(argv[0]) if argv else ""
-        words = [cwd] + [a for a in argv[1:] if a.startswith("/")]
-        if (prog == "git" or prog.startswith("git-")) and any(inside(os.path.realpath(w), p) for w in words for p in paths):
-            out.write(d.encode() + b"\0")
-        continue
-    exe = proc(d, "exe", True) or ""
-    hit = set()
-    if pid not in skip and me not in chain(pid, parents):
-        for a in argv:
-            if "\n" in a or (a.startswith("-") and "=" not in a):
-                continue
-            text = a.split("=", 1)[1] if a.startswith("-") else a
-            if "/" in text:
-                joined = os.path.join(cwd, text)
-                hit |= {i for i, p in enumerate(paths) if inside(os.path.normpath(joined), p) or inside(os.path.realpath(joined), p)}
-    for i, p in enumerate(paths):
-        how = "cwd" if inside(cwd, p) else "exe" if inside(exe, p) else "arg" if i in hit else ""
-        if how:
-            out.write(os.fsencode(p) + b"\0" + d.encode() + b"\0" + how.encode() + b"\0")
-PYEOF
-}
+# /proc scan (proc_scan OUT MODE CALLER_PID PATH...): the one walk, in lib/proc_scan.sh. Without that helper
+# every scan reports "no scan helper", which holds the tree (never read as "no process").
+# shellcheck source=../lib/proc_scan.sh
+if ! { [ -r "$SELF_DIR/../lib/proc_scan.sh" ] && . "$SELF_DIR/../lib/proc_scan.sh"; } 2>/dev/null; then
+  proc_scan() { PROC_SCAN_ERR="no scan helper"; return 1; }
+fi
 
 # True when mode $1 equals the given path's mode on BASE ("" for absent; both absent is equal).
 mode_as_base() {
@@ -1887,13 +1814,13 @@ if [ ${#ONLY_RAW[@]} -gt 0 ]; then
   TREES=("${only_trees[@]}")
 fi
 declare -A CWD_PID=() CWD_HOW=()
-CWD_SCAN_OK=true
+CWD_SCAN_OK=true CWD_SCAN_ERR=""
 if [ ${#TREES[@]} -gt 0 ]; then
   tree_paths=()
   for i in "${TREES[@]}"; do tree_paths+=("${WT_REAL[$i]}"); done
   _cwd_scan=()
-  if ! z_list _cwd_scan proc_scan use "$$" "${tree_paths[@]}"; then
-    CWD_SCAN_OK=false
+  if ! proc_scan _cwd_scan use "$$" "${tree_paths[@]}"; then
+    CWD_SCAN_OK=false CWD_SCAN_ERR=$PROC_SCAN_ERR
   fi
   # Records are path, pid, how; a cwd match wins over an exe or arg match on the same tree.
   for ((_ci = 0; _ci + 2 < ${#_cwd_scan[@]}; _ci += 3)); do
@@ -2072,7 +1999,7 @@ for i in "${TREES[@]}"; do
     fi
     # 2: a live process: its cwd, executable or an argument is inside the tree.
     if ! $CWD_SCAN_OK; then
-      hold proc-unreadable "cannot read /proc to check for processes inside the tree"
+      hold proc-unreadable "cannot scan /proc for processes inside the tree ($CWD_SCAN_ERR)"
     elif [ -n "${CWD_PID[${WT_REAL[$i]}]:-}" ]; then
       case ${CWD_HOW[${WT_REAL[$i]}]} in
         cwd) hold live-cwd "pid ${CWD_PID[${WT_REAL[$i]}]} has its cwd inside the tree" ;;
@@ -2781,10 +2708,10 @@ if $APPLY; then
       fi
       backed_up=$((backed_up + 1))
       live_pid="" live_how=""
-      cwd_ok=true
+      cwd_ok=true cwd_err=""
       _cwd_scan=()
-      if ! z_list _cwd_scan proc_scan use "$$" "$t"; then
-        cwd_ok=false
+      if ! proc_scan _cwd_scan use "$$" "$t"; then
+        cwd_ok=false cwd_err=$PROC_SCAN_ERR
       fi
       for ((_ci = 0; _ci + 2 < ${#_cwd_scan[@]}; _ci += 3)); do
         if [ -z "$live_pid" ] || { [ "${_cwd_scan[$((_ci + 2))]}" = cwd ] && [ "$live_how" != cwd ]; }; then
@@ -2799,9 +2726,12 @@ if $APPLY; then
         esac
         V_ACTION[k]="backed up to $BK_DIR; kept: pid $live_pid $live_text"; rc=3; continue
       fi
+      if ! $cwd_ok; then
+        V_ACTION[k]="backed up to $BK_DIR; kept: cannot scan /proc ($cwd_err)"; rc=3; continue
+      fi
       now_head=$(git -C "$t" rev-parse HEAD 2>/dev/null)
       now_state=$(tree_state_sha "$t")
-      if ! $cwd_ok || [ "$now_head" != "${V_HEAD_SHA[$k]}" ] || [ "$now_state" != "${V_STATE_SHA[$k]}" ]; then
+      if [ "$now_head" != "${V_HEAD_SHA[$k]}" ] || [ "$now_state" != "${V_STATE_SHA[$k]}" ]; then
         V_ACTION[k]="backed up to $BK_DIR; kept: tree changed during backup"; rc=3; continue
       fi
       now_porcelain=()
@@ -2868,8 +2798,10 @@ L_PATH=() L_VERDICT=() L_DETAIL=() L_ACTION=()
 if $LOCKS; then
   repo_paths=("$MAIN" "$COMMON")
   for ((i = 1; i <= cur; i++)); do repo_paths+=("${WT_REAL[$i]}"); done
-  git_live=$(proc_scan git "${repo_paths[@]}" | tr '\0' ' ')
-  git_scan_rc=$?
+  git_pids=()
+  proc_scan git_pids git "$$" "${repo_paths[@]}"; git_scan_rc=$?
+  git_scan_err=$PROC_SCAN_ERR
+  git_live="${git_pids[*]}"
   printf -v now '%(%s)T' -1
   shopt -s nullglob
   for l in "$COMMON/index.lock" "$COMMON"/worktrees/*/index.lock; do
@@ -2883,7 +2815,7 @@ if $LOCKS; then
     elif [ $((now - mtime)) -le $((AGE_MIN * 60)) ]; then
       L_VERDICT+=(HOLD:fresh); L_DETAIL+=("${age} min old, stale after $AGE_MIN")
     elif [ "$git_scan_rc" -ne 0 ]; then
-      L_VERDICT+=(HOLD:proc-unreadable); L_DETAIL+=("cannot read /proc to check for live git")
+      L_VERDICT+=(HOLD:proc-unreadable); L_DETAIL+=("cannot scan /proc for live git ($git_scan_err)")
     elif [ -n "$git_live" ]; then
       L_VERDICT+=(HOLD:git-live); L_DETAIL+=("live git pid(s) in the repo: ${git_live% }")
     else

@@ -88,7 +88,7 @@ add_tree judge detachedunref; git -C "$R/.claude/worktrees/detachedunref" checko
 git -C "$R" branch -q -D worktree-agent-detachedunref
 echo z > "$R/.claude/worktrees/detachedunref/z.txt"
 git -C "$R/.claude/worktrees/detachedunref" add z.txt && git -C "$R/.claude/worktrees/detachedunref" commit -qm z
-sleep 0.3   # let the live-cwd subshell finish its cd before the /proc walk
+wait_exec "${PIDS[@]}"   # the live-cwd children have exec'd before the /proc walk
 
 # Positive control: git's porcelain reports the lock the fixture set.
 grep -qx locked <<<"$(git -C "$R" worktree list --porcelain | sed -n '/locknopid$/,/^$/p')" \
@@ -329,7 +329,7 @@ out=$(SYG_WORKTREE_LOCK_AGE_MIN=30 "$TOOL" --repo "$L" --locks)
 grep -q "HOLD:fresh  $lc/worktrees/w1/index.lock" <<<"$out" && ok "SYG_WORKTREE_LOCK_AGE_MIN raises the age floor" || bad "lock age override"
 out=$(SYG_WORKTREE_LOCK_AGE_MIN=soon "$TOOL" --repo "$L" --locks)
 grep -q "STALE  $lc/worktrees/w1/index.lock" <<<"$out" && ok "a non-numeric SYG_WORKTREE_LOCK_AGE_MIN falls back to 10" || bad "lock age fallback"
-(cd "$L" && exec -a git sleep 300) & PIDS+=("$!"); sleep 0.3
+(cd "$L" && exec -a git sleep 300) & PIDS+=("$!"); wait_exec "$!"
 out=$("$TOOL" --repo "$L" --locks-apply); rc=$?
 [ -e "$lc/worktrees/w1/index.lock" ] && grep -q "HOLD:git-live  $lc/worktrees/w1/index.lock" <<<"$out" \
   && ok "a live git process in the repo holds an otherwise stale lock" || { bad "live git lock (rc $rc)"; printf '%s\n' "$out"; }

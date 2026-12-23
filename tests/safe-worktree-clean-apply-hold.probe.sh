@@ -36,7 +36,7 @@ add_tree sweepone busy && [ -d "$SW1W/busy" ] || bad "P1 setup: add_tree busy"
 (cd "$SW1W/busy" && exec sleep 300) &
 BUSY_PID=$!
 PIDS+=("$BUSY_PID")
-sleep 0.3
+wait_exec "$BUSY_PID"
 kill -0 "$BUSY_PID" 2>/dev/null || bad "P1 setup: busy sleep process"
 
 J_P1=$("$TOOL" --repo "$SW1" --json); rc_p1j=$?
