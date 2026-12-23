@@ -23,7 +23,7 @@ export HOME="$TMP/home" GIT_CEILING_DIRECTORIES="$TMP" GIT_CONFIG_SYSTEM=/dev/nu
 export XDG_CACHE_HOME="$TMP/cache" XDG_CONFIG_HOME="$TMP/xdgcfg"
 mkdir -p "$HOME" "$TMP/bin"
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_EDITOR
-unset SYG_ALLOW_DIRECT_PUSH SYG_DIRECT_PUSH SYG_DIRECT_PUSH_SKIP SYG_DIRECT_PUSH_EXEMPT_PATHS SYG_DIRECT_PUSH_CACHE_TTL
+unset SYG_ALLOW_DIRECT_PUSH SYG_DIRECT_PUSH SYG_DIRECT_PUSH_SKIP SYG_DIRECT_PUSH_EXEMPT_PATHS SYG_DIRECT_PUSH_CACHE_TTL GH_HOST
 printf '[user]\n\tname = probe\n\temail = probe@example.invalid\n' >"$TMP/gbase"
 cp "$TMP/gbase" "$TMP/ghook"
 printf '[core]\n\thooksPath = %s\n' "$HOOKS" >>"$TMP/ghook"
@@ -36,6 +36,23 @@ echo "$*" >>"$GHLOG"
 case "${FAKE_GH_MODE:-none}" in
   pr) echo '[{"type":"deletion","ruleset_source":"o/r","ruleset_source_type":"Repository","ruleset_id":42},{"type":"pull_request","ruleset_source":"o/r","ruleset_source_type":"Repository","ruleset_id":42}]' ;;
   none) echo '[]' ;;
+  page2)
+    # page 1 holds the deletion rule; the pull_request rule is on page 2, reached by --paginate
+    paged=0; for a in "$@"; do [ "$a" = --paginate ] && paged=1; done
+    if [ "$paged" = 1 ]; then
+      echo '[{"type":"deletion","ruleset_source":"o/r","ruleset_source_type":"Repository","ruleset_id":42},{"type":"pull_request","ruleset_source":"o/r","ruleset_source_type":"Repository","ruleset_id":42}]'
+    else
+      echo '[{"type":"deletion","ruleset_source":"o/r","ruleset_source_type":"Repository","ruleset_id":42}]'
+    fi ;;
+  host)
+    # the pr array only for github.com: the --hostname value, else GH_HOST, else github.com
+    h="${GH_HOST:-github.com}"; prev=""
+    for a in "$@"; do [ "$prev" = --hostname ] && h="$a"; prev="$a"; done
+    if [ "$h" = github.com ]; then
+      echo '[{"type":"deletion","ruleset_source":"o/r","ruleset_source_type":"Repository","ruleset_id":42},{"type":"pull_request","ruleset_source":"o/r","ruleset_source_type":"Repository","ruleset_id":42}]'
+    else
+      echo '[]'
+    fi ;;
   *) echo "gh: boom" >&2; exit 1 ;;
 esac
 SHIM
@@ -187,6 +204,16 @@ expect_block "no python3: a push to main is refused by the bash fallback" "pytho
 fresh; FAKE_GH_MODE="pr"; commit code.txt
 TMPDIR="$TMP" PATH="$TMP/nopy" push origin HEAD:feat/np
 expect_pass "no python3: a push to another branch passes" 0
+
+fresh; FAKE_GH_MODE="page2"; commit code.txt
+push origin main
+expect_block "a pull-request rule past the first page blocks" "pull request"
+
+fresh; FAKE_GH_MODE="host"; commit code.txt
+export GH_HOST=ghe.example.invalid
+push origin main
+unset GH_HOST
+expect_block "GH_HOST does not move the rules lookup off github.com" "pull request"
 
 # --- passes ------------------------------------------------------------------
 fresh; FAKE_GH_MODE="pr"; commit code.txt

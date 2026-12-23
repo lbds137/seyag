@@ -30,10 +30,10 @@ Per pushed ref, in this order (cheapest first, no network until needed):
      so it is never exempt (it goes to the rules lookup). A merge commit,
      a root commit or more than MAX_COMMITS commits is never exempt. An empty
      range (a fast-forward to the same commit) is exempt;
-  4. rules lookup: `gh api repos/O/R/rules/branches/B`, hit = a rule of type
-     `pull_request`; cached per (repo, branch) for SYG_DIRECT_PUSH_CACHE_TTL
-     seconds; on a lookup error an expired entry is used; errors are never
-     cached.
+  4. rules lookup: `gh api --hostname github.com --paginate repos/O/R/rules/branches/B?per_page=100`,
+     hit = a rule of type `pull_request`; cached per (repo, branch) for
+     SYG_DIRECT_PUSH_CACHE_TTL seconds; on a lookup error an expired entry is
+     used; errors are never cached.
 
 Fail direction: rules unreadable (no gh, error, no cache) or an internal crash
 BLOCKS when a destination is the remote's default branch and passes with a
@@ -164,9 +164,12 @@ def cache_write(path, rules):
 
 def fetch_rules(owner, repo, branch):
     gh = os.environ.get("SYG_DIRECT_PUSH_GH") or "gh"
-    endpoint = f"repos/{owner}/{repo}/rules/branches/{urllib.parse.quote(branch, safe='/')}"
+    endpoint = f"repos/{owner}/{repo}/rules/branches/{urllib.parse.quote(branch, safe='/')}?per_page=100"
+    # --paginate: gh prints one merged JSON array for a paged list; output that is not one list
+    # (unmerged pages) fails the parse below and is refused as unreadable.
     try:
-        r = subprocess.run([gh, "api", endpoint], capture_output=True, timeout=GH_TIMEOUT)
+        r = subprocess.run([gh, "api", "--hostname", "github.com", "--paginate", endpoint],
+                           capture_output=True, timeout=GH_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as e:
         raise Unreadable(f"gh: {type(e).__name__}") from e
     if r.returncode != 0:

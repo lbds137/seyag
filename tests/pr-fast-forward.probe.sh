@@ -3,8 +3,10 @@
 # (the bullet that starts "This branch can't be rebased" in "## Merge
 # mechanics"). Extracts the one ```bash fence whose body contains refs/pull/,
 # dedents it by two spaces, swaps its first line for real values, and runs it
-# against fixture repos (a bare origin plus a clone). The block's branch-rules
-# call goes to a stub gh first on PATH. Pins:
+# against fixture repos: a bare origin plus a clone whose origin is a GitHub-style
+# URL that a stub ssh carries to the local bare. The block's branch-rules call
+# goes to a stub gh first on PATH, which models the host, repo slug and rules
+# pages of the call. Pins:
 #   - rows 1-6: a linear head is pushed to the base with its own SHA; a head
 #     holding a merge commit, a base that moved past the head, a head that is
 #     not the reviewed commit, a refused push, and a PR with no head ref each
@@ -16,11 +18,15 @@
 #     word (SYG_ALLOW_DIRECT_PUSH unset), and with it the push lands and the
 #     pre-push hook sees the variable;
 #   - row 10: unreadable branch rules stop the block;
-#   - row 11: a STOP ends the block's subshell and not the shell it runs in.
+#   - row 11: a STOP ends the block's subshell and not the shell it runs in;
+#   - rows 12-16: an allow variable inherited from the caller does not pass the
+#     rule; the rules come from the repository origin pushes to (row 13), from a
+#     second rules page (row 14) and from the host origin pushes to (row 15); an
+#     origin that names no host is stopped (row 16).
 # Usage: tests/pr-fast-forward.probe.sh   (from anywhere)
 set -uo pipefail
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-unset SYG_ALLOW_DIRECT_PUSH
+unset SYG_ALLOW_DIRECT_PUSH GH_REPO GH_HOST
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILL="$REPO/plugins/seyag/skills/pr-monitoring/SKILL.md"
@@ -66,39 +72,95 @@ else
   exit 1
 fi
 
-# --- stub gh -------------------------------------------------------------------
-# The block asks for the branch rules of its base and nothing else. The stub
-# prints $FF_STUB_DIR/rules and exits with the number in $FF_STUB_DIR/rules.rc.
+# --- stub transport and gh -----------------------------------------------------
+# ssh: the last argument is the remote command (git-receive-pack 'o/r.git' and
+# the like); it runs in $FF_REMOTES, so every GitHub-style origin lands on the
+# local bare at $FF_REMOTES/o/r.git (or a sibling path) whatever its host.
 mkdir -p "$TMP/bin"
+cat > "$TMP/bin/ssh" <<'STUB'
+#!/usr/bin/env bash
+cmd="${*: -1}"
+cd "$FF_REMOTES" && eval "git ${cmd#git-}"
+STUB
+chmod +x "$TMP/bin/ssh"
+export PATH="$TMP/bin:$PATH"
+
+# gh: the block asks for the branch rules of its base and nothing else. The host
+# is the --hostname value, else GH_HOST, else github.com; the slug is the last
+# two path segments of GH_REPO, else fallback/repo. Page 1 is
+# $FF_STUB_DIR/rules/<host>/<slug>.1 and page 2 (with --paginate) the .2 file;
+# $FF_STUB_DIR/rules.rc, when not 0, is the exit code.
 cat > "$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-want='api repos/{owner}/{repo}/rules/branches/main --jq .[].type'
-if [ "$*" != "$want" ]; then
-  echo "stub gh: unexpected call: $*" >&2
-  exit 9
+[ "${1:-}" = api ] || { echo "stub gh: not an api call: $*" >&2; exit 9; }
+shift
+hostflag=""
+paginate=""
+endpoint=""
+jq=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --hostname) hostflag="${2:-}"; shift ;;
+    --paginate) paginate=1 ;;
+    --jq) jq="${2:-}"; shift ;;
+    -*) echo "stub gh: unexpected flag: $1" >&2; exit 9 ;;
+    *) endpoint="$1" ;;
+  esac
+  shift
+done
+case "$endpoint" in
+  'repos/{owner}/{repo}/rules/branches/main'|'repos/{owner}/{repo}/rules/branches/main?per_page=100') ;;
+  *) echo "stub gh: unexpected endpoint: $endpoint" >&2; exit 9 ;;
+esac
+[ "$jq" = '.[].type' ] || { echo "stub gh: unexpected --jq: $jq" >&2; exit 9; }
+host="${hostflag:-${GH_HOST:-github.com}}"
+slug=fallback/repo
+if [ -n "${GH_REPO:-}" ]; then
+  p=${GH_REPO%.git}
+  p=${p%/}
+  last=${p##*/}
+  p=${p%/*}
+  slug="${p##*[/:]}/$last"
 fi
-cat "$FF_STUB_DIR/rules"
-exit "$(cat "$FF_STUB_DIR/rules.rc")"
+rc=$(cat "$FF_STUB_DIR/rules.rc")
+[ "$rc" = 0 ] || { echo "stub gh: rules unreadable" >&2; exit "$rc"; }
+page1="$FF_STUB_DIR/rules/$host/$slug.1"
+[ -f "$page1" ] || { echo "stub gh: no rules for $host $slug" >&2; exit 9; }
+cat "$page1"
+if [ -n "$paginate" ] && [ -f "$FF_STUB_DIR/rules/$host/$slug.2" ]; then
+  cat "$FF_STUB_DIR/rules/$host/$slug.2"
+fi
 STUB
 chmod +x "$TMP/bin/gh"
 
-# set_rules TEXT RC: the stub's rules output (TEXT, %b escapes) and exit code
+# set_rules TEXT RC: page 1 of github.com o/r (TEXT, %b escapes) and the stub's
+# exit code. Every other rules file is cleared, except github.com fallback/repo
+# page 1, which always holds deletion. Rows write other hosts, slugs or pages
+# after this call.
 set_rules() {
-  printf '%b\n' "$1" > "$TMP/rules"
+  mkdir -p "$TMP/rules/github.com/o" "$TMP/rules/github.com/fallback"
+  find "$TMP/rules" -type f ! -path "$TMP/rules/github.com/fallback/repo.1" -delete
+  printf 'deletion\n' > "$TMP/rules/github.com/fallback/repo.1"
+  printf '%b\n' "$1" > "$TMP/rules/github.com/o/r.1"
   echo "$2" > "$TMP/rules.rc"
 }
 set_rules 'deletion' 0
 
 # --- fixture helpers -----------------------------------------------------------
-# new_fixture NAME: a fresh bare origin and a clone of it (the clone is the
-# working repo the block runs in). Sets BARE and CLONE.
+# new_fixture NAME: a fresh bare repo at $FF_REMOTES/o/r.git and a clone of it
+# (the clone is the working repo the block runs in) whose origin is the
+# GitHub-style URL git@github.com:o/r.git, carried to the bare by the stub ssh.
+# Sets BARE, CLONE and FF_REMOTES (exported for the ssh stub).
 new_fixture() {
   local d="$TMP/$1"
-  mkdir -p "$d"
-  BARE="$d/origin.git"
+  FF_REMOTES="$d/remotes"
+  export FF_REMOTES
+  mkdir -p "$FF_REMOTES/o"
+  BARE="$FF_REMOTES/o/r.git"
   CLONE="$d/clone"
   git init -q --bare -b main "$BARE"
   git clone -q "$BARE" "$CLONE" 2>/dev/null
+  git -C "$CLONE" remote set-url origin git@github.com:o/r.git
   git -C "$CLONE" config user.name "Test Author"
   git -C "$CLONE" config user.email "test@example.invalid"
   git -C "$CLONE" config commit.gpgsign false
@@ -123,10 +185,11 @@ linear_pr_fixture() {
 }
 
 # make_script SHA [LINE]: the block with its placeholder line replaced by real
-# values; LINE, when given, is inserted right after the block's "(" line
+# values; LINE, when given, is inserted right after the block's
+# "unset SYG_ALLOW_DIRECT_PUSH" line
 make_script() {
   { printf 'PR=7; BASE=main; SHA=%s\n' "$1"; tail -n +2 "$TMP/block.raw" \
-      | awk -v add="${2:-}" '{ print } add != "" && $0 == "(" { print add }'; } > "$TMP/ff.sh"
+      | awk -v add="${2:-}" '{ print } add != "" && $0 == "unset SYG_ALLOW_DIRECT_PUSH" { print add }'; } > "$TMP/ff.sh"
 }
 
 # run_block OUT: runs the block in the clone with the stub gh first on PATH;
@@ -140,11 +203,7 @@ base_sha() { git -C "$BARE" rev-parse refs/heads/main; }
 
 # --- rows ----------------------------------------------------------------------
 # row 1: a linear head on top of the base is pushed
-new_fixture r1
-commit_file a; git -C "$CLONE" push -q origin main
-commit_file b1; commit_file b2
-HEAD_SHA=$(git -C "$CLONE" rev-parse HEAD)
-git -C "$CLONE" push -q origin "$HEAD_SHA:refs/pull/7/head"
+linear_pr_fixture r1
 make_script "$HEAD_SHA"
 run_block "$TMP/r1.out"
 if [ "$RC" = 0 ] && [ "$(base_sha)" = "$HEAD_SHA" ]; then
@@ -229,7 +288,7 @@ chmod +x "$BARE/hooks/pre-receive"
 BASE_BEFORE=$(base_sha)
 make_script "$HEAD_SHA"
 run_block "$TMP/r5.out"
-if [ "$RC" != 0 ] && [ "$(base_sha)" = "$BASE_BEFORE" ]; then
+if [ "$RC" != 0 ] && [ "$(base_sha)" = "$BASE_BEFORE" ] && ! grep -qF 'STOP:' "$TMP/r5.out"; then
   ok "ff: a refused push fails and leaves the base alone"
 else
   bad "ff: a refused push fails and leaves the base alone (rc=$RC)"
@@ -342,6 +401,81 @@ if grep -qF 'STOP: PR rule' "$TMP/r11.out" && grep -qF 'still-here' "$TMP/r11.ou
 else
   bad "ff: a STOP does not close the shell the block is pasted into (rc=$RC)"
   cat "$TMP/r11.out"
+fi
+
+# row 12: an allow variable inherited from the caller does not pass the rule
+linear_pr_fixture r12
+set_rules 'deletion\npull_request' 0
+make_script "$HEAD_SHA"
+export SYG_ALLOW_DIRECT_PUSH=1
+run_block "$TMP/r12.out"
+unset SYG_ALLOW_DIRECT_PUSH
+if [ "$RC" != 0 ] && grep -qF 'STOP: PR rule' "$TMP/r12.out" && [ "$(base_sha)" = "$BASE_BEFORE" ]; then
+  ok "ff: an allow variable inherited from the caller does not pass the pull-request rule"
+else
+  bad "ff: an allow variable inherited from the caller does not pass the pull-request rule (rc=$RC)"
+  cat "$TMP/r12.out"
+fi
+
+# row 13: the rules come from the repository origin pushes to, not the fallback
+linear_pr_fixture r13
+set_rules 'deletion' 0
+mkdir -p "$FF_REMOTES/fork" "$TMP/rules/github.com/fork"
+git init -q --bare -b main "$FF_REMOTES/fork/r.git"
+git -C "$CLONE" push -q git@github.com:fork/r.git "$BASE_BEFORE:refs/heads/main"
+FORK_BEFORE=$(git -C "$FF_REMOTES/fork/r.git" rev-parse refs/heads/main)
+[ "$FORK_BEFORE" = "$BASE_BEFORE" ] || bad "ff: fixture: the fork holds the base (fork main=$FORK_BEFORE)"
+git -C "$CLONE" remote set-url --push origin git@github.com:fork/r.git
+printf 'pull_request\n' > "$TMP/rules/github.com/fork/r.1"
+make_script "$HEAD_SHA"
+run_block "$TMP/r13.out"
+if [ "$RC" != 0 ] && grep -qF 'STOP: PR rule' "$TMP/r13.out" \
+   && [ "$(git -C "$FF_REMOTES/fork/r.git" rev-parse refs/heads/main)" = "$FORK_BEFORE" ]; then
+  ok "ff: the rules come from the repository origin pushes to"
+else
+  bad "ff: the rules come from the repository origin pushes to (rc=$RC)"
+  cat "$TMP/r13.out"
+fi
+
+# row 14: a pull-request rule on the second page is stopped
+linear_pr_fixture r14
+set_rules 'deletion' 0
+printf 'pull_request\n' > "$TMP/rules/github.com/o/r.2"
+make_script "$HEAD_SHA"
+run_block "$TMP/r14.out"
+if [ "$RC" != 0 ] && grep -qF 'STOP: PR rule' "$TMP/r14.out" && [ "$(base_sha)" = "$BASE_BEFORE" ]; then
+  ok "ff: a pull-request rule on the second page is stopped"
+else
+  bad "ff: a pull-request rule on the second page is stopped (rc=$RC)"
+  cat "$TMP/r14.out"
+fi
+
+# row 15: the rules come from the host origin pushes to, not github.com
+linear_pr_fixture r15
+git -C "$CLONE" remote set-url origin git@ghe.example.invalid:o/r.git
+set_rules 'deletion' 0
+mkdir -p "$TMP/rules/ghe.example.invalid/o"
+printf 'pull_request\n' > "$TMP/rules/ghe.example.invalid/o/r.1"
+make_script "$HEAD_SHA"
+run_block "$TMP/r15.out"
+if [ "$RC" != 0 ] && grep -qF 'STOP: PR rule' "$TMP/r15.out" && [ "$(base_sha)" = "$BASE_BEFORE" ]; then
+  ok "ff: the rules come from the host origin pushes to"
+else
+  bad "ff: the rules come from the host origin pushes to (rc=$RC)"
+  cat "$TMP/r15.out"
+fi
+
+# row 16: an origin that names no host is stopped
+linear_pr_fixture r16
+git -C "$CLONE" remote set-url origin "$BARE"
+set_rules 'deletion' 0
+make_script "$HEAD_SHA"
+run_block "$TMP/r16.out"
+if [ "$RC" != 0 ] && grep -qF 'STOP: origin names no host' "$TMP/r16.out" && [ "$(base_sha)" = "$BASE_BEFORE" ]; then
+  ok "ff: an origin that names no host is stopped"
+else
+  bad "ff: an origin that names no host is stopped (rc=$RC)"
+  cat "$TMP/r16.out"
 fi
 
 exit $fail
