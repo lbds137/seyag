@@ -85,7 +85,8 @@ and check-runs for the head SHA, the review bot's `VERDICT:`, and formal PR
 reviews.
 
 `pr-ci-wait` also prints the PR's `mergeable` state once at startup next to its
-PR head check. Its zero-job handling covers `startup_failure`, completed
+PR head check. `UNKNOWN` there means GitHub had not computed it yet, also on a
+second read: run `pr-state <N>` before reading silence as slow CI. Its zero-job handling covers `startup_failure`, completed
 `failure` with 0 jobs, and runs stuck `queued` for >15m with 0 jobs, whereas a
 `CONFLICTING` PR causes GitHub to create 0 workflow runs at all — rebase onto
 the base branch and push rather than waiting for runs that never dispatch.
