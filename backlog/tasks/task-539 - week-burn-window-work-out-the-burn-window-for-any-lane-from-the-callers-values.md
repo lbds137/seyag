@@ -3,10 +3,10 @@ id: TASK-539
 title: >-
   week-burn-window: work out the burn window for any lane from the caller's
   values
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-22T18:35:00Z'
-updated_date: '2026-12-22T18:38:00Z'
+updated_date: '2026-12-23T06:14:00Z'
 labels:
   - usage
 dependencies: []
@@ -35,15 +35,15 @@ To settle in the spec:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With no caller values the output and exit codes are unchanged and the existing probe rows pass unedited
-- [ ] #2 With caller values it reports the cap in force, whether it is burning, and on request the start and lift times, each pinned by a row
-- [ ] #3 With a cap, start comes before lift while the week is under the cap; with no cap the two are equal
-- [ ] #4 No fresh reading, no reset or a past reset never burns, and a lift never lowers a cap
-- [ ] #5 The command and the importable function give the same result for the same input
+- [x] #1 With no caller values the output and exit codes are unchanged and the existing probe rows pass unedited
+- [x] #2 With caller values it reports the cap in force, whether it is burning, and on request the start and lift times, each pinned by a row
+- [x] #3 With a cap, start comes before lift while the week is under the cap; with no cap the two are equal
+- [x] #4 No fresh reading, no reset or a past reset never burns, and a lift never lowers a cap
+- [x] #5 The command and the importable function give the same result for the same input
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Settled with the requester on 2026-12-22: the caller passes the reading's time and the tool judges staleness, with the limit as an optional input (default today's 2 h). Caller values without a reading time count as stale: no burn. A cap above the ceiling stays as it is (no lift). A week at or past the ceiling never burns. Still open: where the Python function lives.
+Settled with the requester on 2026-12-22: the caller passes the reading's time and the tool judges staleness, with the limit as an optional input (default today's 2 h). Caller values without a reading time count as stale: no burn. A cap above the ceiling stays as it is (no lift). A week at or past the ceiling never burns. The Python function is `burn_state` in `plugins/seyag/lib/week_burn.py`, which the command runs too. Shipped in #887.
 <!-- SECTION:NOTES:END -->
