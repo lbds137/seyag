@@ -4,6 +4,7 @@ Extracted from promise-ledger-check.sh (with its behaviour preserved byte-for-by
 and shared with lesson-claim-check.sh.
 
 Public functions:
+    tail_lines(path, n)         the lines (bytes) in the last n bytes of a log
     load_records(path)          tail-bounded JSONL read (TAIL_BYTES = 4_000_000)
     is_genuine_user(entry)      True for a non-meta user record carrying text
     current_turn(records)       slice from the last genuine user record (or [])
@@ -62,25 +63,26 @@ def is_genuine_user(entry):
     return False
 
 
+def tail_lines(path, tail_bytes=TAIL_BYTES):
+    """The lines, as bytes, in the last `tail_bytes` of `path`, without the partial
+    first one when the file is longer. Raises OSError."""
+    with open(path, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - tail_bytes))
+        lines = f.read().split(b"\n")
+    return lines[1:] if size > tail_bytes else lines
+
+
 def load_records(path):
     """Read up to TAIL_BYTES from the end of `path` and return parsed JSON records,
-    or None on OSError. Drops the partial first line when truncated and skips
-    undecodable lines."""
+    or None on OSError. Skips lines that are not JSON."""
     try:
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            size = f.tell()
-            f.seek(max(0, size - TAIL_BYTES))
-            data = f.read()
+        lines = tail_lines(path)
     except OSError:
         return None
-    truncated = size > TAIL_BYTES
-    lines = data.decode("utf-8", "replace").splitlines()
-    if truncated and lines:
-        lines = lines[1:]  # the first line is cut mid-record
     records = []
     for ln in lines:
-        ln = ln.strip()
+        ln = ln.decode("utf-8", "replace").strip()
         if not ln:
             continue
         try:
