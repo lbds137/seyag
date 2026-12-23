@@ -27,6 +27,8 @@ export PYTHONDONTWRITEBYTECODE=1
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/lossy-pipe-guard.sh"
+# shellcheck source=tests/cpu-time.sh
+. "$SCRIPT_DIR/../../../tests/cpu-time.sh"
 
 # Hermetic by default: a wrapper list, suite/job toggle or runner alias set in
 # the caller's environment would change the verdicts below.
@@ -394,24 +396,27 @@ long_flags=$(python3 -c "print(' '.join(f'--flag{i} val{i}' for i in range(60)))
 # this case exists to report. `timeout` converts the hang into exit 124.
 #
 # GIT_TARGET and GH_READ_TARGET compile separately, so each gets its own call.
-bounded_run() { # <label> <command> [want-rc, default 0]
-  local label="$1" cmd="$2" want="${3:-0}" start elapsed_ms rc
-  start=$(date +%s%N)
-  jq -n --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}' \
-    | timeout 5 "$HOOK" >/dev/null 2>&1
+# The bound is the hook's CPU time (tests/cpu-time.sh), not elapsed time: a busy machine
+# makes a wall clock fail with no defect, and CPU time does not move with load. The 60 s
+# `timeout` is only the hang backstop; the 2000 ms CPU limit is what catches backtracking.
+BOUNDED_CPU_LIMIT_MS=2000
+bounded_run() { # <label> <command> [want-rc, default 0] [cpu-limit-ms, default BOUNDED_CPU_LIMIT_MS]
+  local label="$1" cmd="$2" want="${3:-0}" limit="${4:-$BOUNDED_CPU_LIMIT_MS}" json cpu_ms rc
+  json=$(jq -n --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}')
+  syg_cpu_run timeout 60 "$HOOK" <<<"$json" >/dev/null 2>&1
   rc=$?
-  elapsed_ms=$(( ($(date +%s%N) - start) / 1000000 ))
+  cpu_ms=$SYG_CPU_MS
   if [ "$rc" -eq 124 ]; then
-    printf 'FAIL  (timed out at 5s)  %s is backtracking\n' "$label"
+    printf 'FAIL  (timed out at 60s)  %s is backtracking\n' "$label"
     FAILURES=$((FAILURES + 1))
   elif [ "$rc" -ne "$want" ]; then
     printf 'FAIL  (exit %d, expected %d)  %s\n' "$rc" "$want" "$label"
     FAILURES=$((FAILURES + 1))
-  elif [ "$elapsed_ms" -ge 2000 ]; then
-    printf 'FAIL  (%dms, expected <2000ms)  %s is backtracking\n' "$elapsed_ms" "$label"
+  elif [ "$cpu_ms" -lt 0 ] || [ "$cpu_ms" -ge "$limit" ]; then
+    printf 'FAIL  (cpu %dms, expected <%dms)  %s is backtracking\n' "$cpu_ms" "$limit" "$label"
     FAILURES=$((FAILURES + 1))
   else
-    printf 'PASS  (%dms)  %s stays well inside the bound\n' "$elapsed_ms" "$label"
+    printf 'PASS  (cpu %dms)  %s stays well inside the bound\n' "$cpu_ms" "$label"
   fi
 }
 
@@ -626,26 +631,27 @@ run 2 "5-level nested \$( with the pipe inside the cap-depth span still surfaces
 run 2 "quoted # inside the span keeps the interior scan" \
   "echo \"\$(git push 2>&1 | grep -v 'a #b' | tail -5)\""
 
-# Rejoin regression bound: N=64000 unterminated `cat <<A` lines + `git push | tail`
-# stays linear (~1.5 s; quadratic slicing ran ~10 s; assert < 5 s). Sent via
-# stdin so the ~500 KiB command never hits Linux's 128 KiB MAX_ARG_STRLEN cap.
-rejoin_64k=$(python3 -c "print('cat <<A\n' * 64000 + 'git push | tail', end='')")
-rejoin_start=$(date +%s%N)
-printf '%s' "$rejoin_64k" | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
-  | timeout 10 "$HOOK" >/dev/null 2>&1
+# Rejoin regression bound: N=128000 unterminated `cat <<A` lines + `git push | tail`
+# stays linear (~4 s CPU; quadratic slicing ran ~10 s at half this N, so ~40 s here). Sent via
+# stdin so the ~1 MB command never hits Linux's 128 KiB MAX_ARG_STRLEN cap.
+rejoin_128k=$(python3 -c "print('cat <<A\n' * 128000 + 'git push | tail', end='')")
+# The jq wrap runs before the timed call, so the CPU reading is the hook's own.
+rejoin_json=$(printf '%s' "$rejoin_128k" | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}')
+syg_cpu_run timeout 60 "$HOOK" <<<"$rejoin_json" >/dev/null 2>&1
 rejoin_rc=$?
-rejoin_ms=$(( ($(date +%s%N) - rejoin_start) / 1000000 ))
+rejoin_cpu_ms=$SYG_CPU_MS
+REJOIN_CPU_LIMIT_MS=16000
 if [ "$rejoin_rc" -eq 124 ]; then
-  printf 'FAIL  (timed out at 10s)  rejoin on 64k <<A openers is quadratic\n'
+  printf 'FAIL  (timed out at 60s)  rejoin on 128k <<A openers is quadratic\n'
   FAILURES=$((FAILURES + 1))
 elif [ "$rejoin_rc" -ne 2 ]; then
-  printf 'FAIL  (exit %d, expected 2)  rejoin on 64k <<A openers + git push | tail\n' "$rejoin_rc"
+  printf 'FAIL  (exit %d, expected 2)  rejoin on 128k <<A openers + git push | tail\n' "$rejoin_rc"
   FAILURES=$((FAILURES + 1))
-elif [ "$rejoin_ms" -ge 5000 ]; then
-  printf 'FAIL  (%dms, expected <5000ms)  rejoin on 64k <<A openers is quadratic\n' "$rejoin_ms"
+elif [ "$rejoin_cpu_ms" -lt 0 ] || [ "$rejoin_cpu_ms" -ge "$REJOIN_CPU_LIMIT_MS" ]; then
+  printf 'FAIL  (cpu %dms, expected <%dms)  rejoin on 128k <<A openers is quadratic\n' "$rejoin_cpu_ms" "$REJOIN_CPU_LIMIT_MS"
   FAILURES=$((FAILURES + 1))
 else
-  printf 'PASS  (%dms, exit 2)  rejoin on 64k <<A openers stays linear (<5000ms)\n' "$rejoin_ms"
+  printf 'PASS  (cpu %dms, exit 2)  rejoin on 128k <<A openers stays linear (<%dms CPU)\n' "$rejoin_cpu_ms" "$REJOIN_CPU_LIMIT_MS"
 fi
 
 # Every queued interior is blanked again over its own full text,
@@ -656,7 +662,7 @@ fi
 # blanking's leavings, so the deep pipeline is still SEEN and the row blocks
 # within the time bound — only the per-level re-blanking stops.
 nest_20k=$(python3 -c "print('\$('*20000 + 'git push | tail -5' + ')'*20000, end='')")
-bounded_run "20k nested \$( around a pushed pipeline" "$nest_20k" 2
+bounded_run "20k nested \$( around a pushed pipeline" "$nest_20k" 2 4000
 
 # --- a BARE heredoc body is prose, not a pipeline -------------------------
 # The reproducer: writing up the incident this guard exists for — a body line
