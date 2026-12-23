@@ -156,7 +156,8 @@ fi
 # $((10#...)) silently wraps on huge digit strings.) The per-deployment command override
 # CLAUDE_USAGE_WEEK_RESERVE_CMD is consulted in the --ok plan branch and --posture only (see
 # resolve_plan_week_reserve; --posture on a routed non-z.ai lane never runs it): it wins the slot
-# in success and failure, and this static is the fallback it names.
+# in success and failure (a failing run reuses a recent good value first, see gate_helper), and
+# this static is the fallback it names.
 # parse_week_statics (re)sets the two static week gates and their notes from the current env:
 # run once at load, and again after apply_gates_file has overlaid the gates file, so the
 # statics and notes reflect what this call actually uses.
@@ -211,40 +212,74 @@ if [[ ${CLAUDE_USAGE_CMD_TIMEOUT:-} =~ ^[0-9]+$ ]] && [ "${#CLAUDE_USAGE_CMD_TIM
     cmd_timeout=$((10#$CLAUDE_USAGE_CMD_TIMEOUT))
 fi
 
+# gate_helper VAR SLOT RESET: run the week-gate helper named by VAR. Sets gate_value (empty when
+# there is none), gate_rc (the helper's exit) and gate_age (empty for a live value, else the age in
+# seconds of the saved one). A failing helper gives its last good value instead when that is at most
+# 6 hours old, came from the same command on the same lane, and the weekly reset it was saved under
+# is still the one ahead: a static fallback can be looser than what the helper said a moment ago.
+# RESET is the lane's weekly reset (epoch, 0 = unknown); a value is saved only under a known one.
+gate_helper() {
+    local out dir file key now_s s_ver s_key s_val s_at s_reset reset=${3%%.*}
+    gate_value="" gate_age=""
+    out=$(timeout -k 1 "$cmd_timeout" bash -c "${!1}" 2>/dev/null); gate_rc=$?
+    out=${out#"${out%%[![:space:]]*}"}; out=${out%"${out##*[![:space:]]}"}
+    [[ $reset =~ ^[0-9]{1,12}$ ]] || reset=0
+    reset=$((10#$reset))
+    if [[ ${CLAUDE_USAGE_NOW_EPOCH:-} =~ ^[0-9]+$ ]]; then now_s=$((10#$CLAUDE_USAGE_NOW_EPOCH)); else printf -v now_s '%(%s)T' -1; fi
+    dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-usage"
+    file="$dir/gate-$2.last"
+    key=$(printf '%s' "${!1}" | cksum); key=${key// /-}
+    # The 8-digit guard runs before the arithmetic: [ -ge ] on a longer digit string would print
+    # "integer expected" on this script's stderr ahead of the note.
+    if [ "$gate_rc" -eq 0 ] && [[ $out =~ ^[0-9]{1,8}$ ]] && [ "$((10#$out))" -ge 1 ] && [ "$((10#$out))" -le 99 ]; then
+        gate_value=$((10#$out))
+        if [ "$reset" -gt "$now_s" ]; then
+            { mkdir -p "$dir" && printf 'v1 %s %s %s %s\n' "$key" "$gate_value" "$now_s" "$reset" > "$file.$$" && mv -f "$file.$$" "$file"; } 2>/dev/null
+        fi
+        return 0
+    fi
+    { read -r s_ver s_key s_val s_at s_reset < "$file"; } 2>/dev/null || return 0
+    [ "$s_ver" = v1 ] && [ "$s_key" = "$key" ] || return 0
+    [[ "$s_val $s_at $s_reset" =~ ^[1-9][0-9]?\ [1-9][0-9]{0,11}\ [1-9][0-9]{0,11}$ ]] || return 0
+    [ "$s_at" -le "$now_s" ] && [ $((now_s - s_at)) -le 21600 ] && [ "$s_reset" -gt "$now_s" ] || return 0
+    # The reported reset wobbles by seconds; a larger move is another week.
+    if [ "$reset" -gt 0 ] && { [ $((reset - s_reset)) -gt 300 ] || [ $((s_reset - reset)) -gt 300 ]; }; then return 0; fi
+    gate_value=$s_val gate_age=$((now_s - s_at))
+}
+# The stderr note for a reused value (gate_helper set gate_age): VAR, then NOUN (reserve or stop).
+gate_reuse_note() {
+    echo "claude-usage: $1 gave no usable $2 (exit $gate_rc); reusing its value from $((gate_age / 60))m ago ($gate_value)$(gates_note_suffix "$1")" >&2
+}
+
 # The plan week's reserve can follow a deployment command, the way the z.ai lane's can:
-# CLAUDE_USAGE_WEEK_RESERVE_CMD runs per gate check (--ok, --posture) under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s), stderr
-# dropped so a chatty helper can't corrupt the value. A trimmed integer 1-99 on stdout becomes the
-# reserve; anything else — non-zero exit, timeout, empty, non-integer, over-length, out of
-# 1-99 — keeps $week_reserve (this static override's value, else the default 75) with one
-# stderr note. The length guard runs before the arithmetic: the [-ge] comparison on a huge
-# digit string would print "integer expected" on this script's stderr ahead of the note.
-# The command wins the slot in success and failure: the static is only the fallback it
-# names, and non-gate runs never fork it. Sets global week_reserve.
+# CLAUDE_USAGE_WEEK_RESERVE_CMD runs per gate check (--ok, --posture) under the helper timeout
+# (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s), stderr dropped. A usable value becomes the reserve, and
+# a failing run reuses a recent good one (see gate_helper); otherwise $week_reserve stays with one
+# stderr note. The command wins the slot in success and failure; non-gate runs never fork it. Sets
+# global week_reserve. $1 is the plan's weekly reset (epoch, 0 = unknown).
 resolve_plan_week_reserve() {
-    local wr_out wr_rc
     [ -n "${CLAUDE_USAGE_WEEK_RESERVE_CMD:-}" ] || return 0
-    wr_out=$(timeout -k 1 "$cmd_timeout" bash -c "$CLAUDE_USAGE_WEEK_RESERVE_CMD" 2>/dev/null); wr_rc=$?
-    wr_out=${wr_out#"${wr_out%%[![:space:]]*}"}; wr_out=${wr_out%"${wr_out##*[![:space:]]}"}
-    if [ "$wr_rc" -eq 0 ] && [[ "$wr_out" =~ ^[0-9]+$ ]] && [ "${#wr_out}" -le 8 ] \
-        && [ "$wr_out" -ge 1 ] && [ "$wr_out" -le 99 ]; then
-        week_reserve=$((10#$wr_out))
+    gate_helper CLAUDE_USAGE_WEEK_RESERVE_CMD plan-reserve "$1"
+    if [ -n "$gate_value" ]; then
+        week_reserve=$gate_value
+        if [ -n "$gate_age" ]; then gate_reuse_note CLAUDE_USAGE_WEEK_RESERVE_CMD reserve; fi
     else
-        echo "claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit $wr_rc); plan week reserve falls back to week_reserve ($week_reserve)$(gates_note_suffix CLAUDE_USAGE_WEEK_RESERVE_CMD)" >&2
+        echo "claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit $gate_rc); plan week reserve falls back to week_reserve ($week_reserve)$(gates_note_suffix CLAUDE_USAGE_WEEK_RESERVE_CMD)" >&2
     fi
 }
 
-# The z.ai lane's week reserve (the block above documents it): CMD, else static, else week_reserve.
-# Sets global zai_week_reserve.
+# The z.ai lane's week reserve (the block above documents it): CMD (a failing run reuses a recent
+# good value, see gate_helper), else static, else week_reserve. Sets global zai_week_reserve. $1 is
+# the z.ai lane's weekly reset (epoch, 0 = unknown).
 resolve_zai_week_reserve() {
-    local zwr_out zwr_rc
     zai_week_reserve=$week_reserve
     if [ -n "${CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD:-}" ]; then
-        zwr_out=$(timeout -k 1 "$cmd_timeout" bash -c "$CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD" 2>/dev/null); zwr_rc=$?
-        zwr_out=${zwr_out#"${zwr_out%%[![:space:]]*}"}; zwr_out=${zwr_out%"${zwr_out##*[![:space:]]}"}
-        if [ "$zwr_rc" -eq 0 ] && [[ "$zwr_out" =~ ^[0-9]+$ ]] && [ "${#zwr_out}" -le 8 ] && [ "$zwr_out" -ge 1 ] && [ "$zwr_out" -le 99 ]; then
-            zai_week_reserve=$((10#$zwr_out))
+        gate_helper CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD zai-reserve "$1"
+        if [ -n "$gate_value" ]; then
+            zai_week_reserve=$gate_value
+            if [ -n "$gate_age" ]; then gate_reuse_note CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD reserve; fi
         else
-            echo "claude-usage: CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD gave no usable reserve (exit $zwr_rc); z.ai week reserve falls back to week_reserve ($week_reserve)$(gates_note_suffix CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD)" >&2
+            echo "claude-usage: CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD gave no usable reserve (exit $gate_rc); z.ai week reserve falls back to week_reserve ($week_reserve)$(gates_note_suffix CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD)" >&2
         fi
     elif [[ ${CLAUDE_USAGE_ZAI_WEEK_RESERVE:-} =~ ^[0-9]+$ ]] && [ "${#CLAUDE_USAGE_ZAI_WEEK_RESERVE}" -le 8 ] \
         && [ "$((10#$CLAUDE_USAGE_ZAI_WEEK_RESERVE))" -ge 1 ] && [ "$((10#$CLAUDE_USAGE_ZAI_WEEK_RESERVE))" -le 99 ]; then
@@ -256,22 +291,19 @@ resolve_zai_week_reserve() {
 
 # The week's hard stop can follow a deployment command the way the reserve can:
 # CLAUDE_USAGE_WEEK_STOP_CMD runs per gate check (--posture only — no gate reads the stop, so
-# --ok never forks it) under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s), stderr dropped so a chatty helper can't corrupt the
-# value. A trimmed integer 1-99 on stdout becomes the stop; anything else — non-zero exit,
-# timeout, empty, non-integer, over-length, out of 1-99 — keeps $week_stop (the static override's
-# value, else the default 80) with one stderr note. The command wins the slot in success and
-# failure: the static is only the fallback it names, and non-gate runs never fork it. Sets
-# global week_stop.
+# --ok never forks it) under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s), stderr
+# dropped. A usable value becomes the stop, and a failing run reuses a recent good one (see
+# gate_helper); otherwise $week_stop stays (the static override, else the default 80) with one
+# stderr note. Non-gate runs never fork the command. Sets global week_stop. $1 is the lane's weekly
+# reset (epoch, 0 = unknown); $2 is the lane word, plan or zai.
 resolve_week_stop() {
-    local ws_out ws_rc
     [ -n "${CLAUDE_USAGE_WEEK_STOP_CMD:-}" ] || return 0
-    ws_out=$(timeout -k 1 "$cmd_timeout" bash -c "$CLAUDE_USAGE_WEEK_STOP_CMD" 2>/dev/null); ws_rc=$?
-    ws_out=${ws_out#"${ws_out%%[![:space:]]*}"}; ws_out=${ws_out%"${ws_out##*[![:space:]]}"}
-    if [ "$ws_rc" -eq 0 ] && [[ "$ws_out" =~ ^[0-9]+$ ]] && [ "${#ws_out}" -le 8 ] \
-        && [ "$ws_out" -ge 1 ] && [ "$ws_out" -le 99 ]; then
-        week_stop=$((10#$ws_out))
+    gate_helper CLAUDE_USAGE_WEEK_STOP_CMD "$2-stop" "$1"
+    if [ -n "$gate_value" ]; then
+        week_stop=$gate_value
+        if [ -n "$gate_age" ]; then gate_reuse_note CLAUDE_USAGE_WEEK_STOP_CMD stop; fi
     else
-        echo "claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit $ws_rc); week stop falls back to week_stop ($week_stop)$(gates_note_suffix CLAUDE_USAGE_WEEK_STOP_CMD)" >&2
+        echo "claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit $gate_rc); week stop falls back to week_stop ($week_stop)$(gates_note_suffix CLAUDE_USAGE_WEEK_STOP_CMD)" >&2
     fi
 }
 
@@ -623,7 +655,7 @@ if [ "${1:-}" = --ok ] && [ "$routed" = 1 ]; then
         [ "$zai_age" -gt "$ttl" ] && zstale_note=" (cache $((zai_age / 60))m old)"
     fi
     zfive=$(jq -r '.five_hour_pct // 0' <<< "$zai"); zweek=$(jq -r '.week_pct // 0' <<< "$zai")
-    resolve_zai_week_reserve
+    resolve_zai_week_reserve "$(jq -r '.week_reset_at // 0' <<< "$zai")"
     zlimit=${2:-90}; [ "$zlimit" -gt "$zai_five_cap" ] 2>/dev/null && zlimit=$zai_five_cap
     if ! { { [ "$pre_tap_live" = 1 ] || [ "$zfive" -lt "$zlimit" ]; } && [ "$zweek" -lt "$zai_week_reserve" ]; } 2>/dev/null; then
         zfive_op=">="; [ "$zfive" -lt "$zlimit" ] 2>/dev/null && zfive_op="<"
@@ -662,11 +694,12 @@ if [ "${1:-}" = --posture ] && [ "$vendor_lane" = zai ]; then
     apply_gates_file
     if [ -n "$week_reserve_note" ]; then echo "$week_reserve_note" >&2; fi
     if [ -n "$week_stop_note" ]; then echo "$week_stop_note" >&2; fi
-    resolve_zai_week_reserve
-    resolve_week_stop
     zj=$(zai_api_json)
     zas_of=$(jq -r 'if (.as_of | type) == "number" then (.as_of | floor) else empty end' <<< "${zj:-null}" 2>/dev/null)
     zpw=$(jq -r '(.week_pct | numbers | round) // empty' <<< "${zj:-null}" 2>/dev/null)
+    zreset=$(jq -r '.week_reset_at // 0' <<< "${zj:-null}" 2>/dev/null)
+    resolve_zai_week_reserve "$zreset"
+    resolve_week_stop "$zreset" zai
     zstale_note=""
     if [[ $zas_of =~ ^[0-9]+$ ]]; then
         printf -v zai_now '%(%s)T' -1
@@ -1055,7 +1088,7 @@ case "${1:-}" in
         [ "$no_five" = 1 ] && pass_meter="week"
         week_op="<"
         # The plan week's reserve may follow CLAUDE_USAGE_WEEK_RESERVE_CMD (see the resolver).
-        resolve_plan_week_reserve
+        resolve_plan_week_reserve "${week_reset:-0}"
         extra_used=""
         extra_ok=""
         if ! { { [ "$no_five" = 1 ] || [ "$five" -lt "$thr" ]; } && [ "$week" -lt "$week_reserve" ]; } 2>/dev/null; then
@@ -1144,8 +1177,8 @@ case "${1:-}" in
         apply_gates_file
         if [ -n "$week_reserve_note" ]; then echo "$week_reserve_note" >&2; fi
         if [ -n "$week_stop_note" ]; then echo "$week_stop_note" >&2; fi
-        resolve_plan_week_reserve
-        resolve_week_stop
+        resolve_plan_week_reserve "${week_reset:-0}"
+        resolve_week_stop "${week_reset:-0}" plan
         # "now" follows --ok's cache rules: the age tag, a week reset since the cache reads 0%, and
         # a cache past the gate's max age (or with no weekly figure) reads "?".
         # The extra clause (under CLAUDE_USAGE_EXTRA_OK=1) is --ok's extra-usage verdict, classified only in
