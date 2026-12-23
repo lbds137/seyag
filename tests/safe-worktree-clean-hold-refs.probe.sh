@@ -414,6 +414,64 @@ fi
 
 }
 phase_45
+phase_45b() {
+local PIDFILE_P27B SW27B SW27BW pids_p27b p27b
+# P27b twin of P27 with an argument instead of a cwd: a process started from / with a path inside the tree as an argument appears during backup -> apply rc 3, tree stays, action names the pid. It is started with setsid from a subshell that exits, so it is not a child of the shim or the cleaner; its pid is recorded and killed.
+mkdir -p "$T/shim27b" && [ -n "$REAL_TAR" ] || bad "P27b setup: shim27b dir"
+PIDFILE_P27B="$T/p27b-sleep.pid"
+cat > "$T/shim27b/tar" <<EOF
+#!/bin/bash
+"$REAL_TAR" "\$@"
+rc=\$?
+is_czf=false
+c_dir=""
+prev=""
+for a in "\$@"; do
+  [ "\$prev" = "-C" ] && c_dir=\$a
+  [ "\$a" = "-czf" ] && is_czf=true
+  prev=\$a
+done
+if \$is_czf && [ -n "\$c_dir" ]; then
+  ( cd / || exit 1; setsid python3 -c 'import time; time.sleep(60)' "\$c_dir/x" >/dev/null 2>&1 </dev/null & echo "\$!" >> "$PIDFILE_P27B" )
+  sleep 0.2
+fi
+exit \$rc
+EOF
+chmod +x "$T/shim27b/tar" && [ -x "$T/shim27b/tar" ] || bad "P27b setup: chmod tar shim27b"
+mk_repo sweepargrace && [ -d "$T/sweepargrace" ] || bad "P27b setup: mk_repo sweepargrace"
+SW27B="$T/sweepargrace"
+SW27BW="$SW27B/.claude/worktrees"
+add_tree sweepargrace wca && [ -d "$SW27BW/wca" ] || bad "P27b setup: add_tree wca"
+echo u > "$SW27BW/wca/u.txt" && [ -f "$SW27BW/wca/u.txt" ] || bad "P27b setup: u.txt"
+PLAN_P27B=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["hold_plan"] or "")' < <("$TOOL" --repo "$SW27B" --json))
+[ -n "$PLAN_P27B" ] || bad "P27b setup: PLAN_P27B"
+J_P27B=$(PATH="$T/shim27b:$PATH" SYG_WORKTREE_BACKUP_DIR="$T/bk27b" "$TOOL" --repo "$SW27B" --apply-hold "$PLAN_P27B" --json); rc_p27b=$?
+pids_p27b=()
+if [ -s "$PIDFILE_P27B" ]; then
+  while IFS= read -r p27b || [ -n "$p27b" ]; do
+    [ -n "$p27b" ] || continue
+    PIDS+=("$p27b")
+    pids_p27b+=("$p27b")
+  done < "$PIDFILE_P27B"
+fi
+if [ "${#pids_p27b[@]}" -gt 0 ]; then
+  for p27b in "${pids_p27b[@]}"; do
+    kill "$p27b" 2>/dev/null
+    wait "$p27b" 2>/dev/null
+  done
+else
+  bad "P27b setup: recorded argument process pid missing"
+fi
+act_p27b=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["worktrees"][0]["action"] or "")' "$J_P27B")
+if [ "$rc_p27b" -eq 3 ] && [ -d "$SW27BW/wca" ] && [ "${#pids_p27b[@]}" -gt 0 ] \
+  && [[ $act_p27b == *"kept: pid ${pids_p27b[0]} names a path inside the tree in its arguments"* ]]; then
+  ok "P27b: a process named in the tree's path in its arguments appearing during backup exits 3, keeps the tree, and the action names its pid"
+else
+  bad "P27b: argument process during backup (rc=$rc_p27b, action='$act_p27b')"
+fi
+
+}
+phase_45b
 phase_46() {
 local BK28 SW28 SW28W bk28_dirs
 # P28 branch-name approvable: tree on branch feature/x (not matching ^worktree-agent-) with an untracked file -> approvable true; apply -> rc 0, tree removed, feature/x deleted, bundle/README name feature/x.

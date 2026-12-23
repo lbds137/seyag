@@ -313,7 +313,7 @@ check_identity() {
 }
 
 # R3: every process whose cwd lies inside a given path, except this tool and its own subprocesses.
-# The scan is safe-worktree-clean's proc_scan, cwd mode only.
+# The scan is an inline cwd-only walk in this file; it does not call safe-worktree-clean's proc_scan.
 proc_cwds() {
   if ! readlink /proc/self/cwd >/dev/null 2>&1; then refuse "cannot read /proc"; return; fi
   local p pid prc="" end=0
