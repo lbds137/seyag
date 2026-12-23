@@ -15,7 +15,7 @@
 #     backtick, then at least one space (`!flag` is code negation), then a
 #     first token that is not prose ("the one ! line"). Inside
 #     a backtick span the command ends at the closing backtick, else at the end
-#     of the line. A `!` followed by a backtick (`! `cmd``) is not detected.
+#     of the line. A `!` whose command starts with a backtick is not detected.
 #   - a URL (http/https), unless it is a placeholder (`/i/<code>`), an RFC 2606
 #     example/test host, localhost or 127.0.0.1.
 # Multi-word backtick spans are NOT a trigger: measured, they are mostly command
@@ -23,14 +23,18 @@
 #
 # What satisfies it, in the closing text (the Stop envelope's
 # last_assistant_message when non-blank, else the last text block after the last
-# AskUserQuestion): a fenced code block line carrying the command (after
-# dropping a leading `!` or `$ `), or for a URL a fenced line holding it or a
-# line that is the URL alone (list bullet and wrapping `` ` ``, `<`, `>`, `*`, `_`
-# allowed). Inline backticks and prose mentions do not count. A fenced line
-# satisfies a URL when it contains it as a substring, so a longer URL that starts
-# with the key also passes. Only the last text block is the closing message: a
-# repeat in an earlier block after the ask does not count. An envelope field that
-# only repeats the text written before the ask is blank.
+# AskUserQuestion): a fenced code block line carrying the command (after dropping
+# a leading `!` or `$ `), or for a URL a fenced line holding it or a line that is
+# the URL alone (list bullet and surrounded by any of the marks `` ` ``, `<`,
+# `>`, `*`, `_`, balanced or not). The link taken from the ask loses a trailing
+# `*` always, and trailing `_` only when a `_` stands right before the link, so a
+# real URL ending in `*`, or in `_` after such a mark, is shown without it.
+# Inline backticks and prose mentions do not count. A fenced line satisfies a URL
+# when it contains it as a substring, so a longer URL that starts with the key
+# also passes. Only the last text block is the closing message: a repeat in an
+# earlier block after the ask does not count. An envelope field equal to the text
+# written before the ask is still judged as the closing: a lagging transcript
+# cannot tell a repeat after the ask from the older text, so the hook fails open.
 # The command match is loose: a fenced line that CONTAINS the key satisfies it,
 # and so does a fenced line of at least 6 chars that is a whole-word prefix of
 # the key (the ask's unbackticked line can run on into prose), so a shorter echo
@@ -120,7 +124,6 @@ def judge():
     last_ask_id = ""
     text_after_ask = ""
     last_text = ""
-    pre_ask_text = ""
     turn_id = "lam"
     closing_any = ""
 
@@ -194,8 +197,7 @@ def judge():
                 turn = [rec for rec, _ in records[turn_start:] if not rec.get("isSidechain")]
 
                 # Walk the turn's assistant blocks in order: asks, the last text after
-                # the last ask, the text just before the last ask, and the last text
-                # block in the turn overall.
+                # the last ask, and the last text block in the turn overall.
                 for entry in turn:
                     if entry.get("type") != "assistant":
                         continue
@@ -209,16 +211,11 @@ def judge():
                             ask_inputs.append(block.get("input") or {})
                             last_ask_id = block.get("id") if isinstance(block.get("id"), str) else ""
                             text_after_ask = ""
-                            pre_ask_text = last_text
                         elif block.get("type") == "text":
                             t = block.get("text", "") or ""
                             text_after_ask = t
                             last_text = t
 
-                # An envelope field that only repeats the text written before the ask
-                # is not a closing: blank it, so the turn is judged as having none.
-                if ask_inputs and not text_after_ask and lam.strip() and lam.strip() == pre_ask_text.strip():
-                    lam = ""
                 # Empty-closing disposition (TASK-262): blank LAM and a turn ending on a
                 # signed-empty thinking entry means a closing exists that the transcript
                 # does not carry, so pass (fail open) rather than demand a repeat that

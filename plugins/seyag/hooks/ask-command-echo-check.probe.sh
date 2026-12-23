@@ -224,6 +224,14 @@ mktx "$TMP/emph1.jsonl" "Open **$PURL** and tell me." "Link:
 
 $PURL"
 check 0 "bold ask link, plain URL alone on its line passes" "$TMP/emph1.jsonl"
+mktx "$TMP/emph1s.jsonl" "Open *$PURL* and tell me." "Link:
+
+$PURL"
+check 0 "single-star ask link, plain URL alone on its line passes" "$TMP/emph1s.jsonl"
+mktx "$TMP/emph1u.jsonl" "Open _${PURL}_ and tell me." "Link:
+
+$PURL"
+check 0 "single-underscore ask link, plain URL alone on its line passes" "$TMP/emph1u.jsonl"
 mktx "$TMP/emph2.jsonl" "Open __${PURL}__ and tell me." "Link:
 
 $PURL"
@@ -232,6 +240,10 @@ mktx "$TMP/emph3.jsonl" "Open **$PURL** and tell me." "Done."
 check 2 "bold ask link, closing Done. fires with the URL at line end, no star" "$TMP/emph3.jsonl" "" "${PURL}"'$' '!\*'
 mktx "$TMP/emph4.jsonl" "Open __${PURL}__ and tell me." "Done."
 check 2 "double-underscore ask link, closing Done. fires with the URL at line end, no underscore" "$TMP/emph4.jsonl" "" "${PURL}"'$' '!1_'
+mktx "$TMP/emph3s.jsonl" "Open *$PURL* and tell me." "Done."
+check 2 "single-star ask link, closing Done. fires with the URL at line end, no star" "$TMP/emph3s.jsonl" "" "${PURL}"'$' '!\*'
+mktx "$TMP/emph4u.jsonl" "Open _${PURL}_ and tell me." "Done."
+check 2 "single-underscore ask link, closing Done. fires with the URL at line end, no underscore" "$TMP/emph4u.jsonl" "" "${PURL}"'$' '!1_'
 PUNDER='https://github.com/o/r/wiki/Foo_'
 mktx "$TMP/emph5.jsonl" "Open $PUNDER and tell me." "Done."
 check 2 "plain URL ending in underscore keeps the underscore" "$TMP/emph5.jsonl" "" "${PUNDER}"'$'
@@ -408,14 +420,20 @@ PY
   echo "ok   [$got]: $2"
 }
 
-# Pre-ask closing text: text written before the last ask never counts as the closing.
+# Pre-ask closing text: an envelope field equal to the text written before the last
+# ask is judged as the closing (transcript lag: the hook cannot tell a repeat after the
+# ask from the older text, so it fails open). The transcript's own closing is judged
+# as before: nothing after the ask blocks unless the envelope field carries the command.
 PRE="Here it is:
 ${FENCE}
 ! $CMD
 ${FENCE}"
 mkseq "$TMP/pre1.jsonl" "u:go" "a:$PRE" "ask:$Q1"
-check_lam 2 "envelope field equal to the pre-ask text does not close a turn with nothing after the ask" \
-  "$TMP/pre1.jsonl" "$PRE" false "ASK-DIALOG COMMAND" "$CMD"
+check_lam 0 "envelope field equal to the pre-ask text is judged as the closing (transcript lag, fail open)" \
+  "$TMP/pre1.jsonl" "$PRE" false
+mkseq "$TMP/pre1b.jsonl" "u:go" "a:Checking the branch first." "ask:$Q1"
+check_lam 2 "envelope field equal to pre-ask text that does not carry the command is judged and blocks" \
+  "$TMP/pre1b.jsonl" "Checking the branch first." false "ASK-DIALOG COMMAND" "$CMD"
 mkseq "$TMP/pre2.jsonl" "u:go" "a:$PRE" "ask:$Q1" "est"
 check_lam 0 "envelope field equal to the pre-ask text, then a signed-empty closing, passes" \
   "$TMP/pre2.jsonl" "$PRE" false
