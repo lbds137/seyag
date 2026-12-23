@@ -562,8 +562,9 @@ def _scan(cmd):
     # `set` flags ending in `o pipefail` (`set -o pipefail`, `set -euo pipefail`,
     # `set -o errexit -o pipefail`).
     PIPEFAIL_SET = re.compile(r"(?<![-\w])set(?:\s+[^\s;&|]+)*?\s+-[A-Za-z]*o\s+pipefail(?![-\w])")
-    # A segment whose first word (after an optional `!`) makes the pipeline a condition.
-    COND_LEAD = re.compile(r"(?i)^\s*(?:if|elif|while|until)(?![-\w])")
+    # A segment whose first word (after an optional `!`) makes the pipeline a condition,
+    # also as the first statement of a block body (`do if gate; then ...`).
+    COND_LEAD = re.compile(r"(?i)^\s*(?:(?:then|do|else)\s+)*(?:if|elif|while|until)(?![-\w])")
     # A segment that is only a closing brace: `{ gate | tail -1; } && cmd`.
     BARE_CLOSE_BRACE = re.compile(r"^\s*[})]\s*$")
     # `|| true` / `|| :` right after a gate pipeline swallows its status on
@@ -617,6 +618,7 @@ def _scan(cmd):
     # A launch is a suite or long-job target (compiled above, used here whether or
     # not their own family toggles are on), or a command word the machine lists in
     # SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS (unset and set-but-empty both: no extras).
+    # A listed word whose next word only reads (`<launch> status RUN`) is no launch.
     _launch_parts = [
         re.escape(_tok)
         for _tok in re.split(r"[ \t\n]+", os.environ.get("SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS", ""))
@@ -626,7 +628,7 @@ def _scan(cmd):
         re.compile(
             r"(?i)(?:^|[;&|\n(])\s*(?:" + SUITE_RUNNER + r"\s+)*(?:[A-Za-z0-9._/-]+/)?(?<![-\w])(?:"
             + "|".join(_launch_parts)
-            + r")(?![-\w])"
+            + r")(?![-\w])(?!\s+(?:status|wait|results|list|show|logs?|help|--help|-h|--version)(?![-\w]))"
         )
         if _launch_parts
         else None
