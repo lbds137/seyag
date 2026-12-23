@@ -1568,6 +1568,20 @@ assert_no_fetch "…no fetch ran"
 assert_api_lacks "…no repos/ lookup in the api log" 'repos/'
 assert_ack_lacks "…and no ack line written" '2002:777:2026-08-08T12:00:00Z'
 
+# A `#` inside ${…} or arithmetic starts no comment, so these rows must block.
+new_case; invoke 'echo ${x:-a #b}; echo "$(gh pr merge 2002 --rebase)"'
+assert_exit "merge in a quoted substitution behind a \${x:-a #b}: blocks" 2
+new_case; invoke 'echo "$(echo ${x:-a #b}; gh pr merge 2002 --rebase)"'
+assert_exit "merge beside a \${x:-a #b} in one quoted substitution: blocks" 2
+new_case; invoke 'echo ${x:-a #b}; echo "`gh pr merge 2002 --rebase`"'
+assert_exit "merge in quoted backticks behind a \${x:-a #b}: blocks" 2
+new_case; invoke 'echo ${x:-a #b}; GH_REPO=$(calc) gh pr merge 2002 --rebase'
+assert_stderr_has "GH_REPO=\$(calc) behind a \${x:-a #b}: refused as unresolvable" 'MERGE SCOPE UNRESOLVABLE'
+new_case; invoke 'echo ${x:-a #b}; x="$(gh -R $(calc) pr merge 2002)"'
+assert_stderr_has "gh -R \$(calc) behind a \${x:-a #b}: refused as unresolvable" 'MERGE SCOPE UNRESOLVABLE'
+new_case; invoke 'echo ${x:-a #b} # "$(gh pr merge 2002 --rebase)"'
+assert_exit "merge in a real comment after a \${x:-a #b}: does not arm" 0
+
 new_case; invoke 'GH_REPO=$(calc) gh pr merge 2002 --rebase'
 assert_exit "non-literal GH_REPO=\$(calc) prefix: refused" 2
 assert_stderr_has "…with the unresolvable-scope banner" 'MERGE SCOPE UNRESOLVABLE'

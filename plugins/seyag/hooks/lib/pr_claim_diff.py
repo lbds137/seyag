@@ -5,7 +5,8 @@ with --allow-escape-sequences, so the scan asks for it that way (an older gh has
 such flag and is retried without it). The scan's matched lines are printed in the
 banner, so every control or bidi-override byte is shown as a visible marker first:
 ESC as <ESC>, any other control as <U+XXXX>, and the same for the C1 range, the bidi
-controls and the line and paragraph separators. Tabs and newlines stay as they are.
+controls and the line and paragraph separators. CRLF becomes LF first; tabs and
+newlines stay as they are.
 
 Stdlib only. Written with \\u escapes in the source, never raw control characters.
 """

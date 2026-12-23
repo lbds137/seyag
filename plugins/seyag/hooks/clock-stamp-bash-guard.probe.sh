@@ -150,6 +150,10 @@ pass_case "must-pass: an unquoted backtick date substitution as an argument" \
   "$T_1035" "$CMDS" "$(jq_bash 'tasker edit 5 --when `date -d "11-20 10:40" +%s`')"
 block_has "must-block: the same date in a \$(...) substitution is judged (future: today)" "future: today" \
   "$T_1035" "$CMDS" "$(jq_bash 'tasker edit 5 --when $(date -d "11-20 10:40" +%s)')"
+block_has "must-block: a stamp in a quoted substitution behind a \${x:-a #b}" "future: today" \
+  "$T_1035" "$CMDS" "$(jq_bash 'echo ${x:-a #b}; echo "$(tasker edit 5 --notes 11-20T10:40)"')"
+block_has "must-block: a stamp beside a \${x:-a #b} in one substitution" "future: today" \
+  "$T_1035" "$CMDS" "$(jq_bash 'echo "$(echo ${x:-a #b}; tasker edit 5 --notes 11-20T10:40)"')"
 pass_case "must-pass: command no regex matches" \
   "$T_1035" "$CMDS" "$(jq_bash 'echo "11-20 10:40 later"')"
 pass_case "must-pass: commands file missing" \

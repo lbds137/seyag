@@ -101,6 +101,8 @@ run 2 $'cd /tmp\nfind / -name x'               # a newline ends the cd
 run 2 $'cd /tmp && find \\\n/ -name x'         # backslash-newline continues the find
 run 2 "bash -c 'find / -name x'"
 run 2 'echo "$(find / -name x)"'
+run 2 'echo ${x:-a #b}; echo "$(find / -name x)"'
+run 2 'echo "$(echo ${x:-a #b}; find / -name x)"'
 run 2 'x="$(find / -name x)"'
 run 2 'echo `find / -name x`'
 run 2 'x=`find / -name x`'

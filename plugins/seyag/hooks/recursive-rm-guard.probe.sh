@@ -54,6 +54,8 @@ run 2 'rm -rf "$TMPDIR/scratch"'
 run 2 $'cd /tmp\nrm -rf x'                      # a newline ends the cd
 run 2 $'x=$(cd b\nrm -rf n)'                    # a newline inside $() separates the interior's rm
 run 2 'echo "$(rm -rf X)"'
+run 2 'echo ${x:-a #b}; echo "$(rm -rf X)"'
+run 2 'echo "$(echo ${x:-a #b}; rm -rf X)"'
 run 2 $'echo "$(cat <<EOF | bash\nrm -rf X\nEOF\n)"'  # a body fed to a shell inside a quoted span runs
 run 2 $'echo `bash <<EOF\nrm -rf X\nEOF\n`'
 run 2 'x="$(rm -rf X)"'

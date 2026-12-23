@@ -32,6 +32,8 @@ run 2 $'cd /tmp\nrm -rf x/__pycache__'           # a newline ends the cd
 run 2 $'cd /tmp && rm -rf \\\nx/__pycache__'     # backslash-newline continues the rm
 run 2 "bash -c 'rm -rf node_modules'"
 run 2 'echo "$(rm -rf node_modules)"'
+run 2 'echo ${x:-a #b}; echo "$(rm -rf node_modules)"'
+run 2 'echo "$(echo ${x:-a #b}; rm -rf node_modules)"'
 run 2 'x="$(rm -rf node_modules)"'
 run 2 'echo `rm -rf node_modules`'
 run 2 'x=`rm -rf node_modules`'
