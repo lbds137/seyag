@@ -1,0 +1,81 @@
+=== parse_ts (tests/api-credit.probe.sh)
+baseline: green
+mutation-canary: journal /home/cloudtest/cloud/repo/.git/mutation-canary
+CAUGHT: bash tests/api-credit.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL: book out-of-range ts: rc=1 err=api-credit: book failed: date value out of range
+FAIL: hook out-of-range time: rc=0 err=api-credit: hook failed: date value out of range ledger=
+FAIL: balance out-of-range last_ts: rc=1 err=Traceback (most recent call last):
+restore: byte-identical /home/cloudtest/cloud/repo/plugins/seyag/lib/credit_common.py
+mutation-canary: caught
+=== parse_ts rc=0
+=== count (tests/api-credit.probe.sh)
+baseline: green
+mutation-canary: journal /home/cloudtest/cloud/repo/.git/mutation-canary
+CAUGHT: bash tests/api-credit.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: hook 1e300: rc=0 err= ledger={"cost_usd": 1e+294, "day": "2026-10-10", "first_ts": "2026-10-10T10:00:00Z", "last_ts": "2026-10-10T10:05:00Z", "models": {"m-a": {"cache_read_input_tokens": 0, "cache_write_1h_tokens": 0, "cache_write_5m_tokens": 0, "cost_usd": 1e+294, "fast_requests": 0, "input_tokens": 1000000000000000052504760255204420248704468581108159154915854115511802457988908195786371375080447864043704443832883878176942523235360430575644792184786706982848387200926575803737830233794788090059368953234970799945081119038967640880074652742780142494579258788820056842838115669472196386865459401540160, "output_tokens": 0, "requests": 2, "web_fetch_requests": 0, "web_search_requests": 0}}, "request_ids": ["req-hg1", "req-hg2"], "requests": 2, "route": "anthropic-api", "session_id": "HUGE", "source": "transcript", "sources_sig": [["/tmp/tmp.kc3kesWa5v/proj/HUGE.jsonl", 616, 1798002765689934524], ["/tmp/tmp.kc3kesWa5v/pt.sh", 115, 1798002725651176780]], "transcript_path": "/tmp/tmp.kc3kesWa5v/proj/HUGE.jsonl", "unpriced_models": [], "updated_ts": "2026-12-23T05:12:45Z"}
+restore: byte-identical /home/cloudtest/cloud/repo/plugins/seyag/bin/api-credit
+mutation-canary: caught
+=== count rc=0
+=== parse_instant (tests/api-credit.probe.sh)
+baseline: green
+mutation-canary: journal /home/cloudtest/cloud/repo/.git/mutation-canary
+CAUGHT: bash tests/api-credit.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: calibrate --at out-of-range: rc=1 err=api-credit: calibrate failed: date value out of range
+restore: byte-identical /home/cloudtest/cloud/repo/plugins/seyag/bin/api-credit
+mutation-canary: caught
+=== parse_instant rc=0
+=== log_ts (tests/session-log.probe.sh)
+baseline: green
+mutation-canary: journal /home/cloudtest/cloud/repo/.git/mutation-canary
+CAUGHT: bash tests/session-log.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: list out-of-range entry: rc=1 out= err=Traceback (most recent call last):
+restore: byte-identical /home/cloudtest/cloud/repo/plugins/seyag/lib/session_common.py
+mutation-canary: caught
+=== log_ts rc=0
+=== parse_time (tests/session-log.probe.sh)
+baseline: green
+mutation-canary: journal /home/cloudtest/cloud/repo/.git/mutation-canary
+CAUGHT: bash tests/session-log.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: --since 99999999d: rc=1 err=Traceback (most recent call last):
+FAIL: --since 0001-01-01: rc=1 err=Traceback (most recent call last):
+restore: byte-identical /home/cloudtest/cloud/repo/plugins/seyag/lib/session_common.py
+mutation-canary: caught
+=== parse_time rc=0
+=== busy_hours (tests/driver-busy-hours.probe.sh)
+baseline: green
+mutation-canary: journal /home/cloudtest/cloud/repo/.git/mutation-canary
+CAUGHT: bash tests/driver-busy-hours.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: bad time: rc=1 Traceback (most recent call last):
+FAIL: year 1 since: rc=1 Traceback (most recent call last):
+restore: byte-identical /home/cloudtest/cloud/repo/plugins/seyag/bin/driver-busy-hours
+mutation-canary: caught
+=== busy_hours rc=0
+=== zai_api_line (tests/zai-usage.probe.sh)
+baseline: green
+mutation-canary: journal /home/cloudtest/cloud/repo/.git/mutation-canary
+CAUGHT: bash tests/zai-usage.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: stale anchor api/local: rc=0/0 api='5h: 77% (→06:17) wk: 8% (→Wed 06:17) · weights changed since --calibrate: recalibrate' local='5h: 77% wk: 8% · local est (→Wed 06:17) · weights changed since --calibrate: recalibrate'
+restore: byte-identical /home/cloudtest/cloud/repo/plugins/seyag/bin/zai-usage
+mutation-canary: caught
+=== zai_api_line rc=0
+=== read_front (tests/claude-role-json.probe.sh)
+baseline: green
+mutation-canary: journal /home/cloudtest/cloud/repo/.git/mutation-canary
+CAUGHT: bash tests/claude-role-json.probe.sh fails under the mutation (rc 1, 4 new failing lines)
+FAIL  --json read failing part-way: out=[["Kept"]] err=[claude-role: skipping /tmp/claude-role-json.Uces7F/cut-roles/b.md: not a readable file] wrapper hits=[hit]
+FAIL  --json frontmatter cut: out=[["Kept"]] err=[claude-role: skipping /tmp/claude-role-json.Uces7F/cut-roles/b.md: not a readable file] hits=[hit]
+FAIL  --list frontmatter cut: out=[a	Kept			] err=[claude-role: skipping /tmp/claude-role-json.Uces7F/cut-roles/b.md: not a readable file] hits=[hit]
+FAIL  --size --all frontmatter cut: out=[a.md: 2049/10000 chars at session start (headroom 7951)] err=[claude-role: skipping /tmp/claude-role-json.Uces7F/cut-roles/b.md: not a readable file
+restore: byte-identical /home/cloudtest/cloud/repo/plugins/seyag/bin/claude-role
+mutation-canary: caught
+=== read_front rc=0
+=== folder_arm (tests/lint-checks-doc.probe.sh)
+baseline: green
+mutation-canary: journal /home/cloudtest/cloud/repo/.git/mutation-canary
+CAUGHT: bash tests/lint-checks-doc.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: positive control checked a folder token in the first column: P docs/harness-parity.md M docs/no-such-first.md P docs/ 
+FAIL: positive control: first-column docs/ path or tests/ folder token: P tests/ M docs/no-such-first.md P tests/ 
+restore: byte-identical /home/cloudtest/cloud/repo/tests/lint-checks-doc.probe.sh
+mutation-canary: caught
+=== folder_arm rc=0
+=== done
