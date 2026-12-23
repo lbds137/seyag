@@ -2,7 +2,34 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.9.0 - 2026-12-23
+
+### Breaking Changes
+- **context-size-reminder:** the default of `SYG_CONTEXT_THRESHOLD` is 300000 instead of 500000, so a session with no setting of its own is reminded earlier. Set it to 500000 to keep the old value (TASK-46, #891)
+- **session-log asks, stats:** every current refusal wording counts as a deny. The deny count jumps with this version, so weekly asks counts are not comparable across it (TASK-549, #893)
+- **session-log asks:** the hook-block category is gone, because a hook block is not an ask. `stats` counts local hook blocks reported as `hook error: [<hook>]:`, and any other wording as `other` (TASK-537, #890)
+
+### Features
+- **usage-sweep:** `--process` shows what drives the weighted bill on Claude models: the four token kinds, context per call, cache starts and rewrites, and whether each compaction repaid its rebuilt cache (TASK-46, #889, #891)
+- **usage-audit, context-size-reminder:** the skill states when a compaction pays for itself, and the reminder repeats it (TASK-46, #891)
+- **week-burn-window:** works out the burn window for any lane from the caller's own values (`--week`, `--reset`, `--ceiling`, `--rate`, `--margin-min`, optional `--cap`, `--read-at`, `--stale-min`). It prints the cap in force and whether the lane is burning, and with `--times` the start and lift times. `burn_state` in `lib/week_burn.py` is the same calculation for import. With no arguments nothing changes (TASK-539, #887)
+- **pr-monitoring:** a tested fast-forward fallback for when GitHub refuses a rebase merge with "This branch can't be rebased". It stops on a merge commit in the PR, a base that moved, a head that isn't the PR's, rules it can't read, and a base rule that requires a pull request (TASK-508, #888)
+
+### Bug Fixes
+- **discard, force-push, push-tree and worktree-branch guards:** they judge a command that holds an odd quote (an apostrophe in a comment, or a later open quote); before, they exited silently (TASK-401, #894)
+- **discard guard:** the worktree self-heal check reads the block without its comments. A genuine block with an apostrophe in a comment is recognised, and a line hidden between two such comments no longer slips through (TASK-401, #894)
+- **pr-monitoring, pre-push guard:** branch rules are read from the repository that origin pushes to, on every page. The fast-forward block also ignores an inherited `SYG_ALLOW_DIRECT_PUSH` (TASK-548, #892)
+- **mutation-canary, probe-red-check:** `FAIL <label>` with one space counts as a failing line; a probe that printed that form was reported as inconclusive even when it failed for the right reason. An indented `FAIL:` and `FAILED` still do not count. In `probe-red-check`, a setup line such as `FAIL hook missing` now reads as red too (TASK-554, #895)
+- **session-log, driver-busy-hours, api-credit:** a time outside years 1 to 9999 is named as such, `api-credit calibrate --at` included (TASK-537, #890)
+- **week-burn-window:** names a missing python3 or lib file, refuses a negative `--week`, and names a refused value by its flag (TASK-537, #890)
+
+### Improvements
+- **usage-sweep:** every run skips log files last written before the window; the JSON output counts them in `files_skipped_old` (TASK-46, #889)
+
 ## 0.8.0 - 2026-12-23
+
+### Breaking Changes
+- **zai-usage:** calibration anchors made before this version give no percentage until `zai-usage --calibrate` is run again, because they don't record their weight table (#881)
 
 ### Features
 - **statusline:** an unchanged redraw prints the saved line and starts one process instead of about 60. A changed context size, model or usage figure redraws at once; the `*` for uncommitted changes and marks that depend only on the clock can be up to 60 seconds late. New setting `SYG_STATUSLINE_REUSE_MAX_AGE` (seconds, default 60, 0 turns it off) (TASK-546, #880, #885)
@@ -19,7 +46,6 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Improvements
 - **statusline:** a redraw that does change starts 6 processes instead of 27 (TASK-546, #885)
-- **zai-usage:** calibration anchors made before this version give no percentage until `zai-usage --calibrate` is run again, because they don't record their weight table (#881)
 
 ### Chores
 - **cloud-gate:** this repo's vendored copy is refreshed from its source: after a fetch that times out it judges its last fetched reading, under the same age limits (#882)
