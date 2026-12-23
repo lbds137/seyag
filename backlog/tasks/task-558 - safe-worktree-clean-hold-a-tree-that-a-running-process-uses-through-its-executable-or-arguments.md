@@ -3,9 +3,10 @@ id: TASK-558
 title: >-
   safe-worktree-clean: hold a tree that a running process uses through its
   executable or arguments
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-23T12:17:00Z'
+updated_date: '2026-12-23T14:38:20Z'
 updated_date: '2026-12-23T13:18:00Z'
 labels:
   - worktrees
