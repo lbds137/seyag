@@ -178,8 +178,9 @@ _CANONICAL_CAT = re.compile(r"\s*cat\s+<<-?\s*\w+\s*\Z")
 # A heredoc opener (`<<WORD` / `<<-WORD`, not a here-string `<<<`) and the
 # first character of its delimiter word. Bash expands `$(…)`, backticks and
 # parameters in the body unless that word is quoted, and the body is stripped
-# before every other check here, so an UNQUOTED delimiter hides a substitution
-# that runs before the commit. A delimiter opening with `'`, `"` or `\` is
+# before the checks that read the stripped text, so an UNQUOTED delimiter hides
+# a substitution that runs before the commit from them (`_unquoted_heredoc`
+# refuses such a command). A delimiter opening with `'`, `"` or `\` is
 # quoted; anything else (including a partly-quoted `E"OF"`, which bash would
 # also treat as quoted) counts as unquoted, the direction that keeps the live
 # branch. Read on the RAW text: the canonical message's heredoc sits inside a
@@ -267,7 +268,7 @@ def _erased_executing_heredoc(text):
     stripped = strip_heredoc_bodies(text)
     if stripped == text:
         return False
-    return command_pipelines(text) != command_pipelines(stripped)
+    return command_pipelines(text, body_spans=False) != command_pipelines(stripped)
 
 
 # The deepest command-substitution nesting `_substitution_hides_execution`
@@ -406,10 +407,10 @@ def switch_target(text):
         return None
     if wrapped_command_strings(text):
         return None
-    # The heredoc strip below removes every body before any check sees it, and
-    # the substitution scan above runs on the stripped text too, so a
-    # substitution in an UNQUOTED-delimiter body (which bash expands before
-    # the commit runs) is otherwise invisible. Refuse any such heredoc.
+    # The heredoc strip below removes every body before the view checks see
+    # it, so a substitution in an UNQUOTED-delimiter body (which bash expands
+    # before the commit runs) is invisible to them, though the scan above reads
+    # it. Refuse any such heredoc.
     if _unquoted_heredoc(text):
         return None
     scanned = _view(strip_heredoc_bodies(text))

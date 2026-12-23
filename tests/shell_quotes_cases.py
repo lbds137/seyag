@@ -28,7 +28,6 @@ from shell_quotes import (  # noqa: E402
     heredoc_openers,
     inline_command_count,
     masked_view,
-    prose_skip_safe,
     resolve_placeholders,
     single_quoted_regions,
     strip_backtick_glue,
@@ -48,6 +47,7 @@ from shell_quotes import (  # noqa: E402
     wrapped_command_strings,
 )
 from open_quote import before_open_quote  # noqa: E402
+from prose_skip import prose_skip_safe  # noqa: E402
 
 QUOTED_SPAN = "\ue000"
 ESCAPED_BLANK = "\ue001"
@@ -273,6 +273,12 @@ SPAN_CASES = [
         ['echo x # )\n', 'git commit'],
     ),
     ('a quoted `)` inside a span ends it early', 'echo "$(echo ")" && git commit)"', ['echo "']),
+    ('$$( is left to the substitution reading', 'echo $$(git commit)', ['git commit']),
+    (
+        'an unclosed $( in single quotes swallows later spans on the fallback path (ruled out)',
+        "echo 'a $('; echo \"$(rm -rf X)\" # it",
+        ["'; echo \"$(rm -rf X)\" # it"],
+    ),
 ]
 
 for label, inp, want in SPAN_CASES:
@@ -692,6 +698,11 @@ check_equal(
     True,
 )
 check_equal(
+    'matches a target in a $( ) inside an unquoted-delimiter heredoc body',
+    spans_match_git_commit("cat <<E\n'$(git commit -m x)'\nE"),
+    True,
+)
+check_equal(
     'does NOT match a target in an inert heredoc body — heredocs are stripped FIRST',
     spans_match_git_commit(
         "\n".join(["cat <<'EOF' > notes.md", 'we fixed the $(git commit -m x) bypass', 'EOF'])
@@ -918,6 +929,12 @@ SIMPLE_COMMAND_CASES += [
      [['echo', "a 'b"], ['echo', '$(rm -rf X)'], ['echo', 'x'], ['rm', '-rf', 'X']]),
     ("$$ before a quote is the PID, not an ANSI-C string", "echo $$'a\\'; rm -rf X; echo 'x'",
      [['echo', '$$a\\'], ['rm', '-rf', 'X'], ['echo', 'x']]),
+    ('a $( ) in an unquoted-delimiter heredoc body runs as a command', "cat <<E\n'$(rm -rf X)'\nE",
+     [['cat', '<<E'], ['rm', '-rf', 'X']]),
+    ('a quoted paren inside $( ) in an unquoted-delimiter heredoc body', "cat <<E\n$(echo ')'; rm -rf X)\nE",
+     [['cat', '<<E'], ['echo', ')'], ['rm', '-rf', 'X']]),
+    ('a nested $(( )) in an unquoted-delimiter heredoc body', "cat <<E\n$((1+$(rm -rf X)))\nE",
+     [['cat', '<<E'], ['rm', '-rf', 'X']]),
     ('$"…" is a double-quoted string', 'rm $"-rf" x', [['rm', '-rf', 'x']]),
     ('the & of a redirection is not a separator', 'rm -rf 2>&1 x &>/dev/null y',
      [['rm', '-rf', '2>&1', 'x', '&>/dev/null', 'y']]),

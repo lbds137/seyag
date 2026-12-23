@@ -42,6 +42,7 @@ from shell_quotes import (
     heredoc_openers,
     masked_view,
     span_overruns_quotes,
+    heredoc_body_spans,
     strip_heredoc_bodies,
     strip_quoted,
     substitution_span_offsets,
@@ -169,6 +170,8 @@ def _scan(cmd):
     
     
     cmd, _span_interiors = _blank_spans(cmd)
+    # A substitution in an unquoted heredoc body runs; its text left with the body.
+    _span_interiors += heredoc_body_spans(raw_cmd)
     
     # Quote stripping is a single left-to-right SCAN, not a pair of regex passes:
     # the two-pass version failed on ordinary English (an apostrophe in one

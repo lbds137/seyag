@@ -1129,6 +1129,11 @@ def substitution_spans(text):
     directions; the threat model here is habitual command shapes, matching the
     boundary the consuming hooks already state.
 
+    An unclosed `$(` inside single quotes runs to the end of the text on the
+    fallback path and hides later spans. Ruled out, since ending it at the
+    closing quote would cut a real span short when the quote is only an
+    apostrophe in a kept heredoc body (`it's $(rm 'x' -rf y)`).
+
     Nesting is handled by PAREN DEPTH and nothing else: `$(a $(b))` yields the
     single span `a $(b)`, inner text verbatim. The callers run a regex over the
     content, and a regex sees the inner text just as well inside the outer —
@@ -1187,94 +1192,6 @@ def single_quoted_regions(text):
         for kind, payload, pos, _ctx in _scan(text)
         if kind == "quoted" and text[pos] == "'" and (pos == 0 or text[pos - 1] != "$")
     ]
-
-
-_BACKLOG_ZONE = re.compile(
-    r"(?:^|(?<=[\s;&|(]))(?:npx\s+)?(?:\S*/)?(?:backlog|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)"
-    r"\s+(?:task\s+(?:create|edit)|draft\s+promote)\b"
-)
-_ZONE_END = re.compile(r"[;&|\n)]")
-_FUNC_OR_ALIAS = re.compile(
-    r"\(\s*\)|(?<![\w.-])(?:function|alias)(?![\w.-])"
-)
-# Deliberate fail-closed reads on the raw text (`$_` expands inside `"…"` and
-# `$(…)`): `$_` carries the previous command's last argument (a discounted
-# backlog-title word), `${!x}` can read `_` indirectly, and `$0`, `$BASH` and
-# `$SHELL` expand to a shell. Over-blocking `'$_'` only restores pre-TASK-191.
-_SHELL_VALUE_READ = re.compile(
-    r"\$\{?(?:_|0|BASH|SHELL)(?![A-Za-z0-9_])|\$\{!"
-)
-
-
-def _quoted_regions(text):
-    """Return `(open, close)` offsets of every single- or double-quoted region
-    `_scan(text)` emits (ANSI-C `$'…'` and `$"…"` excluded), with `close` taken
-    from the next event's `pos` (or `len(text)`), or `None` if any region does
-    not end on its opening quote character."""
-    events = list(_scan(text))
-    regions = []
-    for idx, (kind, _payload, pos, _ctx) in enumerate(events):
-        quote = text[pos]
-        if (
-            kind != "quoted"
-            or quote not in "'\""
-            or (pos > 0 and text[pos - 1] == "$")
-        ):
-            continue
-        close = events[idx + 1][2] if idx + 1 < len(events) else len(text)
-        if text[close - 1] != quote:
-            return None
-        regions.append((pos, close))
-    return regions
-
-
-def prose_skip_safe(text):
-    """Gate for `shell_state.walk`'s `skip_single_quoted_spans` drop; any
-    exception or unexpected scanner shape returns False (fail closed).
-
-    A shell word or `<<` inside a quoted argument of a `backlog … task create|edit` or
-    `draft promote` command (the command running up to the next unquoted `;`, `&`, `|`, `)` or
-    newline) no longer sends the scan to extract-everything; every other occurrence is honoured
-    as before. A command that defines a function or alias, or reads `$_`, `$0`, `$BASH`,
-    `$SHELL` (any form, even as literal text inside single quotes) or a `${!…}` indirection, keeps the old
-    behaviour. A shell word outside a backlog argument still catches what it caught before;
-    one inside a backlog argument no longer arms the catch for a wrapper the scanner does not
-    know (`source`, `flock -c`; an accepted gap in the guard's header)."""
-    try:
-        regions = _quoted_regions(text)
-        if regions is None:
-            return False
-        if _SHELL_VALUE_READ.search(text):
-            return False
-        fully = list(text)
-        for o, c in regions:
-            for i in range(o, c):
-                fully[i] = " "
-        fully = "".join(fully)
-        if _FUNC_OR_ALIAS.search(fully):
-            return False
-        zones = []
-        for m in _BACKLOG_ZONE.finditer(fully):
-            e = _ZONE_END.search(fully, m.end())
-            zones.append((m.start(), e.start() if e else len(text)))
-        sq_regions = single_quoted_regions(text)
-        blanked = list(text)
-        for o, c in regions:
-            if any(zs <= o < ze for zs, ze in zones):
-                for i in range(o, c):
-                    blanked[i] = " "
-        for start, end, _ in substitution_span_offsets(text):
-            # A wrong opener only fails to restore the span, so the gate over-arms (the safe direction).
-            opener = start - 1 if text[start - 1] == "`" else start - 2
-            if any(o < opener < c - 1 for o, c in sq_regions):
-                continue
-            stop = len(text) if end is None else end + 1
-            for i in range(max(opener, 0), stop):
-                if i < len(text):
-                    blanked[i] = text[i]
-        return not _SKIP_UNSAFE_TEXT.search("".join(blanked))
-    except Exception:
-        return False
 
 
 # Constructs the single-quote skip cannot model. Any match anywhere in the text
@@ -1336,6 +1253,12 @@ def _span_desyncs(span):
         if kind == "quoted" and ("(" in payload or ")" in payload):
             return True
     return False
+
+
+def _is_pid(text, i):
+    """True when `$$` starts at `i` and is not `$$(`: the PID parameter, which
+    opens no substitution and no ANSI-C string."""
+    return text.startswith("$$", i) and text[i + 2 : i + 3] != "("
 
 
 def _extract_spans(text, skip_single_quoted, regions=None):
@@ -1411,7 +1334,7 @@ def _extract_spans(text, skip_single_quoted, regions=None):
                     continue
                 if ch == "$" and text[i + 1 : i + 2] == "'":
                     ansi_quote = i + 1
-                elif ch == "$" and text[i + 1 : i + 2] == "$" and text[i + 2 : i + 3] != "(":
+                elif _is_pid(text, i):
                     # `$$` is the PID parameter: its second `$` opens nothing.
                     i += 2
                     continue
@@ -1422,6 +1345,8 @@ def _extract_spans(text, skip_single_quoted, regions=None):
                         if skip_single_quoted:
                             return None
                         ansi_close = _ansi_c_span(text, i + 1)[1]
+                        # Unlike `_lexer_regions`, an unterminated `$'…'` is read as a
+                        # literal apostrophe on purpose, so later spans are still extracted.
                         close = -1 if ansi_close is None else ansi_close
                     if close != -1:
                         if skip_single_quoted:
@@ -1673,7 +1598,12 @@ def _next_heredoc_line(text, pos, state):
     return None, -1
 
 
-def _consume_bodies(text, openers, cursor, no_terminator_from, regions=None):
+# An opener whose delimiter has a quoted part anywhere (`<<'E'`, `<<\E`,
+# `<<E"F"`): bash expands nothing in its body.
+_QUOTED_DELIMITER = re.compile(r"<<-?\s*[^\s;&|()<>'\"\\]*(?:['\"]|\\(?!\n))")
+
+
+def _consume_bodies(text, openers, cursor, no_terminator_from, regions=None, expanded=None):
     """Consume the bodies of `openers`, in order, from `cursor` (just past the
     newline ending their line). Returns `(end, True)` past the last
     terminator, or `(cursor, False)` at the first body with no terminator.
@@ -1684,13 +1614,17 @@ def _consume_bodies(text, openers, cursor, no_terminator_from, regions=None):
     repeated. `regions`, when a list, also collects the `(start, end)` range
     of each body consumed (body plus terminator, no trailing newline), the
     ranges `_strip_heredoc` hands to the span readers that must not pair
-    delimiters across heredoc DATA."""
+    delimiters across heredoc DATA. `expanded`, when a list, collects the
+    `(start, end)` of each UNQUOTED-delimiter body, terminator excluded; one
+    with no terminator runs to the end of the text, as in bash."""
     for match in openers:
         key = (match.group(1) == "-", _heredoc_marker(match))
         failed = no_terminator_from.get(key)
         if failed is not None and cursor >= failed:
             return cursor, False
         end = _terminator_re(match).search(text, cursor)
+        if expanded is not None and not _QUOTED_DELIMITER.match(text, match.start()):
+            expanded.append((cursor, len(text) if end is None else end.start()))
         if end is None:
             no_terminator_from[key] = cursor
             return cursor, False
@@ -1798,13 +1732,10 @@ def strip_heredoc_bodies(text):
     a target" in hooks/lossy-pipe-guard.probe.sh.
 
     An UNQUOTED delimiter (`<<EOF`) is the one exception to "body is data": bash
-    performs command/parameter substitution inside it exactly as in a
-    double-quoted string, so a genuinely-executing `$(git …)` there is stripped
-    as if inert — an accepted UNDER-arm. It matches what the guards' own
-    top-level heredoc collapse already does, needs deliberate nested
-    construction to reach, and sits inside the habitual-shapes threat model the
-    consumers state; not verified against a runtime repro, argued from bash's
-    documented expansion rules.
+    runs the `$( )` and backtick spans in it, as in a double-quoted string. The
+    body is still removed here; `heredoc_body_spans` returns what bash runs in
+    it, and the splitter, `substitution_spans_matching`, `shell_state.walk` and
+    lossy-pipe-guard read that.
 
     Handles `<<MARKER`, `<<'MARKER'`, `<<"MARKER"` and the `<<-` indent form.
     The terminator must be the whole line; leading tabs are tolerated only
@@ -1837,7 +1768,7 @@ def strip_heredoc_bodies(text):
     return _strip_heredoc(text)[0]
 
 
-def _strip_heredoc(text):
+def _strip_heredoc(text, expanded=None):
     """`strip_heredoc_bodies` plus what it removed: `(stripped, regions)`,
     each region the `(start, end)` offsets in `text` of one consumed body
     (body plus terminator, no trailing newline), in text order. MAIN-LOOP
@@ -1864,7 +1795,7 @@ def _strip_heredoc(text):
         # carrying them; only what the operators INTRODUCE is data.
         out.append(_strip_span_bodies(text, pos, newline + 1, state.spans))
         cursor, terminated = _consume_bodies(
-            text, openers, newline + 1, no_terminator_from, regions
+            text, openers, newline + 1, no_terminator_from, regions, expanded
         )
         if not terminated:
             # Unterminated: keep everything after the last consumed body (or
@@ -1872,6 +1803,64 @@ def _strip_heredoc(text):
             out.append(text[cursor:])
             return "".join(out), regions
         pos = cursor
+
+
+_BODY_STOP = re.compile(r"[\\$`]")
+
+
+def heredoc_body_spans(text):
+    """The interior of every `$(…)` and backtick span bash RUNS while it
+    expands an UNQUOTED-delimiter heredoc body of `text`, outermost spans only,
+    in order. Such a body reads like a double-quoted string whose `"` is
+    literal: `'`, `"` and `#` protect nothing, a backslash does. Inside a span
+    normal parsing resumes, so its end is `_scan`'s. A span nested in `$((…))`
+    or `${…}` is found; one with no end takes the rest of the body, the
+    over-arm direction. A body with no terminator counts, to the end of the text. One
+    inside a backtick span is not listed: `strip_heredoc_bodies` keeps its text.
+    Known malformed case, not handled: a stray backtick in a body inside an
+    unquoted backtick span at command position (`` x=`cat <<E … ` … E` ``) can
+    still hide a quoted span."""
+    if "<<" not in text:
+        return []
+    bodies = []
+    _strip_heredoc(text, bodies)
+    found = []
+    for start, end in bodies:
+        st = _ScanState(None, end - start)
+        m = _BODY_STOP.search(text, start, end)
+        while m is not None:
+            p = m.start()
+            i = p + 1
+            if text[p] == "\\" or text.startswith("$$", p):
+                i = p + 2
+            elif text[p] == "`":
+                close = _backtick_end(text, i, end, st)
+                close = end if close == -1 else close
+                found.append(_backtick_unescape(text[i:close], False))
+                i = close + 1
+            else:
+                k, nxt = _peek_char(text, i, end)
+                if nxt == "(":
+                    i = k + 1
+                    k, nxt = _peek_char(text, i, end)
+                    if nxt == "(" and _dparen_is_arith(text, k, end, st):
+                        i = k + 1  # arithmetic: only a span nested in it runs
+                    else:
+                        close = _subst_end(text, i, end)
+                        found.append(text[i:close])
+                        i = close + 1
+            m = _BODY_STOP.search(text, i, end)
+    return found
+
+
+def _subst_end(text, start, end):
+    """Index of the `)` closing the `$(` whose interior starts at `start`, or
+    `end` when none does before it."""
+    st = _ScanState("subst", end - start)
+    for kind, ch, i, ctx in _bash_scan(text, start, end, True, st, False):
+        if kind == "char" and ch == ")" and not ctx[1] and st.stack == ["subst"]:
+            return i
+    return end
 
 
 # The fill `masked_view` writes over data: a private-use codepoint next to
@@ -1956,7 +1945,9 @@ def substitution_spans_matching(raw_text, predicate):
        sitting in inert heredoc DATA is gone before extraction and cannot be
        pulled out as a span (a per-span strip cannot see it — the extracted span
        carries no heredoc marker). This is what keeps a documented bypass
-       example inside a heredoc'd commit message from false-blocking.
+       example inside a heredoc'd commit message from false-blocking. The `$( )`
+       spans bash runs in an UNQUOTED-delimiter body are added back from
+       `heredoc_body_spans` below.
     2. extract the substitution spans that remain, and strip heredoc bodies from
        each extracted span as well (an opener inside a quoted `"$(cat <<'EOF'
        …)"` span is inside outer quotes at step 1 and becomes top-level once the
@@ -1970,7 +1961,7 @@ def substitution_spans_matching(raw_text, predicate):
     (heredoc-body, single-quoted-span and quoted-prose cases) and in
     tests/shell_quotes_cases.py.
     """
-    for span in substitution_spans(strip_heredoc_bodies(raw_text)):
+    for span in substitution_spans(strip_heredoc_bodies(raw_text)) + heredoc_body_spans(raw_text):
         span = strip_heredoc_bodies(span)
         scanned = strip_quoted(span)
         if predicate(scanned if scanned is not None else span):
@@ -2814,7 +2805,7 @@ def _lexer_regions(text, offsets, heredoc_regions):
                     continue
                 i = close + 1
                 continue
-            if ch == "$" and text[i + 1 : i + 2] == "$" and text[i + 2 : i + 3] != "(":
+            if _is_pid(text, i):
                 i += 2  # `$$`, as in `_extract_spans`
                 continue
             if ch == "$" and text[i + 1 : i + 2] == "'":
@@ -3222,11 +3213,11 @@ def simple_commands(text):
       commands, heredoc bodies still data unless fed to a shell
       (`_unsplit_span_interiors` and `_backtick_line_interiors`);
     - a span whose output bash EXECUTES contributes its heredoc bodies as
-      commands too (`_executed_span_interiors`).
+      commands too (`_executed_span_interiors`);
+    - a `$( )` or backtick span in an UNQUOTED-delimiter heredoc body, which
+      bash runs (`heredoc_body_spans`).
 
     NOT SEEN:
-    - a command inside an UNQUOTED-delimiter heredoc body's substitution
-      (`cat <<EOF\n$(…)\nEOF`, stripped as data by `strip_heredoc_bodies`);
     - a substitution or wrapper nested deeper than `MAX_WRAPPER_DEPTH`;
     - a command a script FILE runs;
     - commands in a quoted span after a `)` inside single quotes or a `case`
@@ -3262,14 +3253,16 @@ def simple_commands_context(text):
     ]
 
 
-def command_pipelines(text):
+def command_pipelines(text, body_spans=True):
     """`simple_commands`, grouped by pipeline: a list of pipelines, each the
     list of argv lists `|`/`|&` join, in order. A consumer that must know what
-    feeds a command's stdin (`find … | xargs rm`) reads this."""
-    return _command_pipelines(text, 0)
+    feeds a command's stdin (`find … | xargs rm`) reads this. `body_spans=False`
+    leaves out the spans of UNQUOTED-delimiter bodies; `branch_switch`'s
+    `_erased_executing_heredoc` reads those itself."""
+    return _command_pipelines(text, 0, body_spans)
 
 
-def _command_pipelines_context(text, depth):
+def _command_pipelines_context(text, depth, body_spans=True):
     # The heredoc-body regions and substitution-span offsets are shared with
     # both span readers below: each one used to recompute `_strip_heredoc`
     # and `substitution_span_offsets` over the same text, on every call and
@@ -3321,12 +3314,19 @@ def _command_pipelines_context(text, depth):
         for interior in unsplit_interiors:
             if interior in backtick_seen:
                 continue
-            for pipeline in _command_pipelines_context(interior, depth + 1):
+            for pipeline in _command_pipelines_context(interior, depth + 1, body_spans):
                 key = tuple(tuple(c) for c, _ in pipeline)
                 if line_counts[key] > 0:
                     line_counts[key] -= 1
                     continue
                 pipelines.append([(c, True) for c, _ in pipeline])
+        # A command already read (a body inside a span just walked, a body kept
+        # as text) is not listed twice.
+        for interior in heredoc_body_spans(text) if body_spans else ():
+            for pipeline in _command_pipelines_context(interior, depth + 1):
+                child = [(c, True) for c, _ in pipeline]
+                if child not in pipelines:
+                    pipelines.append(child)
     # `plain_pipelines` is built AFTER the interior extensions above, so the
     # wrapper walk descends into `bash -c`/`eval` strings that live inside
     # executed-span and backtick-line interiors. Building it earlier dropped
@@ -3334,12 +3334,12 @@ def _command_pipelines_context(text, depth):
     plain_pipelines = [[c for c, _ in pipeline] for pipeline in pipelines]
     if depth < MAX_WRAPPER_DEPTH:
         for inner in _wrapped_strings(plain_pipelines):
-            pipelines.extend(_command_pipelines_context(inner, depth + 1))
+            pipelines.extend(_command_pipelines_context(inner, depth + 1, body_spans))
     return pipelines
 
 
-def _command_pipelines(text, depth):
+def _command_pipelines(text, depth, body_spans=True):
     return [
         [argv for argv, _ in pipeline]
-        for pipeline in _command_pipelines_context(text, depth)
+        for pipeline in _command_pipelines_context(text, depth, body_spans)
     ]

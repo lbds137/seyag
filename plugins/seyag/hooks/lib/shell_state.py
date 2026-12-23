@@ -33,6 +33,7 @@ from shell_quotes import (
     _pipelines,
     _reads_script_from_stdin,
     _tokens,
+    heredoc_body_spans,
     single_quoted_regions,
     strip_heredoc_bodies,
     strip_redirections,
@@ -354,8 +355,9 @@ def pipelines_of(text):
     WITHOUT its trailing wrapper expansion — the walk below places each
     wrapper's commands right after the pipeline that runs them.
     Also returns the text the walk scans for substitutions: the same
-    body-free text, since a heredoc body is data (the lib's convention; an
-    unquoted-delimiter body's `$(…)` is an accepted under-arm)."""
+    body-free text, since a heredoc body is data (the lib's convention);
+    `walk` adds the `$( )` spans an unquoted-delimiter body runs
+    (`heredoc_body_spans`)."""
     _, pipelines, scan_text = _tokens_of(text)
     return pipelines, scan_text
 
@@ -526,6 +528,8 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
             pending.append(scan_text[s:e])
     else:
         pending = list(substitution_spans(scan_text))
+    if scan_text != text:
+        pending.extend(heredoc_body_spans(text))
     merged = []
     t_idx = 0
     while t_idx < len(tokens):

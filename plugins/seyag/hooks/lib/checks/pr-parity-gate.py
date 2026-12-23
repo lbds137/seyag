@@ -63,7 +63,8 @@ def check(payload_text):
 
     try:
         # hooks/lib is already on sys.path (the one-loader contract).
-        from shell_quotes import prose_skip_safe, strip_redirections, unwrap_runners
+        from prose_skip import prose_skip_safe
+        from shell_quotes import strip_redirections, unwrap_runners
         from shell_state import State, apply_dir_builtin, walk
         from turn_scan import bash_write_targets
     except Exception:

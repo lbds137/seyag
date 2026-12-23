@@ -137,8 +137,8 @@
 # commands by `lib/shell_quotes.py` (`command_pipelines`) and blocked. Heredoc
 # bodies written to a file (`cat > f <<EOF`) are stripped as data by
 # `command_pipelines` (unless fed to a stdin-script shell or inside an executed
-# substitution span), so guard-shaped text inside a written file passes, and an
-# unquoted heredoc body's `$(env)` also passes, as a gap in the shared parser.
+# substitution span), so guard-shaped text inside a written file passes. An
+# unquoted heredoc body's `$(env)` is read as a command, as elsewhere.
 # A bash array initialization like `scrub=(env …)` is parsed
 # as a parenthesized subshell, so an array whose literal elements start with
 # `env`/`printenv` blocks the assignment (observed on real fleet tooling in

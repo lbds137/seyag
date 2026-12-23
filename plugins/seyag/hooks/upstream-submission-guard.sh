@@ -191,9 +191,9 @@
 #     decide the target.
 #   - a heredoc BODY is data (the splitter's convention): substitutions are
 #     scanned in the body-stripped text, so a script written to disk through
-#     `cat > f <<'EOF'` or a PR body mentioning `$(gh …)` passes. The cost is
-#     an accepted UNDER-arm: an UNQUOTED-delimiter body (`<<EOF`) really runs
-#     its `$(gh …)`, and that is not seen. A body a shell reads as its script
+#     `cat > f <<'EOF'` or a PR body mentioning `$(gh …)` passes. An
+#     UNQUOTED-delimiter body (`<<EOF`) is the exception: bash runs its
+#     `$( )` spans, and those are scanned like any other span. A body a shell reads as its script
 #     (`cat <<'EOF' | bash`, `bash <<'EOF'`) is scanned in full.
 #   - OVER-BLOCK: when the text also holds a shell word (`bash`, `sh`, …),
 #     `eval` or a heredoc, the splitter extracts substitutions from

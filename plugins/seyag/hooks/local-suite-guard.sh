@@ -116,7 +116,7 @@
 # target the walker cannot resolve leaves the command running at the payload
 # cwd — judged there, which may block an adopted-repo command whose cd went
 # elsewhere; fail-open beats fail-closed on uncertainty. Quoted prose is
-# skipped when shell_quotes.prose_skip_safe holds, decided once per command;
+# skipped when prose_skip.prose_skip_safe holds, decided once per command;
 # ACCEPTED OVER-BLOCK, as in backlog-priority-guard: a single-quoted span
 # that holds a shell word elsewhere in the command (a commit subject like
 # `git commit -m 'bash: run tests/run first'` next to any shell word) is

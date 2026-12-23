@@ -259,15 +259,9 @@ class RuntimeConstruction(ParityCase):
         self.check_inert("captured span", f"out=$({body})")
         self.check_inert("argument span", f'echo "$({body})"')
 
-    @unittest.expectedFailure
-    def test_known_gap_unquoted_heredoc_body_substitution(self):
-        # KNOWN GAP, recorded rather than hidden: bash expands `$(...)` in the
-        # body of an UNQUOTED-delimiter heredoc, so this commit runs, but the
-        # strip treats every heredoc body as data (shell_quotes.py documents
-        # it as an accepted under-arm on `strip_heredoc_bodies`). The vector
-        # states the behaviour the walk wants; it is an expected failure so
-        # the suite reddens ("unexpected success") the day the scanner closes
-        # the gap and this marker must come off. Reported with this suite.
+    def test_unquoted_heredoc_body_substitution_surfaces(self):
+        # Bash expands `$(...)` in an UNQUOTED-delimiter heredoc body, so this
+        # commit runs; the scanner reads that span via `heredoc_body_spans`.
         command = "cat <<EOF\n$(git commit -m x)\nEOF"
         self.assertTrue(span_mentions(command, "git commit") or runs(command, COMMIT))
 

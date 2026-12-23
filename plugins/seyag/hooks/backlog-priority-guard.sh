@@ -40,7 +40,7 @@
 # included; the store is looked up per command by walking up from that
 # command's effective cwd (state.cwd) to the first directory holding
 # backlog/config.yml (stop at /). A `$(…)`/backtick span opening inside single
-# quotes is prose and is not walked when `shell_quotes.prose_skip_safe` holds,
+# quotes is prose and is not walked when `prose_skip.prose_skip_safe` holds,
 # decided once per command. Its rule: a shell word or `<<` inside a quoted
 # argument of a `backlog … task create|edit` or `draft promote` command (the
 # command running up to the next unquoted `;`, `&`, `|`, `)` or newline) no
