@@ -45,6 +45,27 @@ else
   fail "busy python under timeout 60: exit $rc, CPU ${SYG_CPU_MS} ms (want exit 0, at least 1000 ms)"
 fi
 
+# Comma-decimal locale: bash prints the timing with a comma, so the reading must still come out in ms
+# (the same busy child, under tr_TR). Skipped where the host has no such locale.
+# shellcheck source=tests/tr-locale.sh
+. "$SCRIPT_DIR/tr-locale.sh"
+if syg_tr_locale "$TMPDIR_PROBE/loc" && [ "$(env "${SYG_TR_ENV[@]}" bash -c "printf '%.1f' 1")" = "1,0" ]; then
+  # The locale is exported in the shell that runs `time`, since that shell prints the timing.
+  COMMA_RES=$(export "${SYG_TR_ENV[@]}"; syg_cpu_run timeout 60 python3 -I -B -c "$BUSY"; printf 'rc=%s ms=%s' "$?" "$SYG_CPU_MS")
+  rc=${COMMA_RES%% *}; rc=${rc#rc=}
+  cms=${COMMA_RES##*ms=}
+  # 1400 ms, not 1000: whole-second parsing reads this child as exactly 1000 ms, so only the fractional parse clears it.
+  if [ "$rc" -eq 0 ] && [ "$cms" -ge 1400 ]; then
+    pass "busy python under timeout 60 with a comma-decimal locale reads at least 1400 ms CPU (${cms} ms)"
+  else
+    fail "busy python under timeout 60, comma-decimal locale: ${COMMA_RES} (want rc 0, at least 1400 ms)"
+  fi
+elif syg_tr_required; then
+  fail "no comma-decimal locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the comma-decimal row"
+else
+  printf 'skip: tr_TR: no tr_TR locale on this host\n'
+fi
+
 # Exit code, stdout, stderr and stdin pass through unchanged.
 printf 'in-line\n' | syg_cpu_run sh -c 'read -r x; printf "out:%s\n" "$x"; printf "err:%s\n" "$x" >&2; exit 3' \
   >"$TMPDIR_PROBE/out" 2>"$TMPDIR_PROBE/err"

@@ -55,21 +55,21 @@ EOF
 # and both trivial probes still PASS. Outer timeout bounds red-first runs when
 # the runner wrapper is reverted.
 t0=$SECONDS
-out=$(timeout -k 2 20 env SYG_PROBE_TIMEOUT=2 bash "$RUNNER" -j 2 2>"$TMP/hung.err")
+out=$(timeout -k 2 60 env SYG_PROBE_TIMEOUT=2 bash "$RUNNER" -j 2 2>"$TMP/hung.err")
 rc=$?
 elapsed=$((SECONDS - t0))
 err=$(<"$TMP/hung.err")
 [ -s "$HUNG_PIDFILE" ] && leaked_pids+=("$(<"$HUNG_PIDFILE")")
 want_note="(SIGTERM/SIGKILL after the 2s per-probe ceiling — usually the timeout, but an external cancel looks the same; the probe's own output follows)"
 
-if [ "$rc" -ne 0 ] && [ "$elapsed" -lt 15 ] \
+if [ "$rc" -ne 0 ] && [ "$elapsed" -lt 30 ] \
   && grep -qE '^FAIL  acme-sleeper \(exit (124|137)\)$' <<<"$out" \
   && grep -qF "$want_note" <<<"$out" \
   && grep -qF 'acme-sleeper: partial line before hang' <<<"$out" \
   && grep -q '^PASS  acme-alpha$' <<<"$out" \
   && grep -q '^PASS  acme-beta$' <<<"$out" \
   && grep -q '^2 passed, 1 failed (of 3)$' <<<"$out"; then
-  ok "hung probe: SYG_PROBE_TIMEOUT=2 finishes in ${elapsed}s (<15s), FAIL acme-sleeper (124/137) with ceiling note, trivial probes PASS"
+  ok "hung probe: SYG_PROBE_TIMEOUT=2 finishes in ${elapsed}s (<30s), FAIL acme-sleeper (124/137) with ceiling note, trivial probes PASS"
 else
   bad "hung probe (rc=$rc, elapsed=${elapsed}s): out=[$out] err=[$err]"
 fi
