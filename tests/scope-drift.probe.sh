@@ -1187,6 +1187,30 @@ run 5 "$SD" --spec "$tmp/spec60.md" --base "$base" --worktree "$wt"
   || bad "case 60: rc=$rc out=$(out)"
 reset_wt
 
+# 60b: "- src/*.sh the scripts" is prose too: a glob with prose after it is not taken unless backticked.
+cat > spec60b.md <<'EOF'
+## Files in scope
+- src/*.sh the scripts
+EOF
+echo "a2" > wt/src/a.sh
+run 5 "$SD" --spec "$tmp/spec60b.md" --base "$base" --worktree "$wt"
+[ "$rc" = 1 ] && grep -qxF "scope-drift: out of scope (1):" out && grep -qxF "  src/a.sh" out \
+  && ok "case 60b: an unbackticked glob with prose after it does not put a changed .sh file in scope (drift)" \
+  || bad "case 60b: rc=$rc out=$(out)"
+reset_wt
+
+# 60c: the same glob in backticks is a glob: the changed .sh file is in scope, so the check is clean.
+cat > spec60c.md <<'EOF'
+## Files in scope
+- `src/*.sh` the scripts
+EOF
+echo "a2" > wt/src/a.sh
+run 5 "$SD" --spec "$tmp/spec60c.md" --base "$base" --worktree "$wt"
+[ "$rc" = 0 ] \
+  && ok "case 60c: a backticked glob with prose after it puts a changed .sh file in scope (clean)" \
+  || bad "case 60c: rc=$rc out=$(out)"
+reset_wt
+
 # 61: "- / everything" is prose: a lone '/' first word is not taken, so the changed path is out of scope.
 cat > spec61.md <<'EOF'
 ## Files in scope

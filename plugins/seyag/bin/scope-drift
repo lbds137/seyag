@@ -54,8 +54,9 @@ backticked span reads its leading list of paths: each backticked span, with sepa
 `;`, `+`, `&`, `/`, `and`, `or`) and an optional parenthetical between them; the list goes on
 only past a real separator, and any other text is prose. Any other bullet takes the text up to
 ` (` or end of line (paths may contain spaces), plus its first word when that word holds a `/`
-or a `.` (a word that is only `/` or that holds a `*` is never taken). Each entry drops a
-trailing `:<digits>[-<digits>]` line cite (also `:10-20,30` and `:3, 7-9`) and any leading `./`.
+or a `.` (a word that is only `/` or that holds a `*` is never taken, so a glob with
+prose after it needs backticks). Each entry drops a trailing `:<digits>[-<digits>]` line
+cite (also `:10-20,30` and `:3, 7-9`) and any leading `./`.
 A path mentioned in a bullet's prose needs its own bullet to be in scope. Entries ending `/` or `/**`
 cover everything below that directory; entries containing `*` match as globs across `/`;
 entries without `*` match literally (`[` and `?` included), and inside an entry containing

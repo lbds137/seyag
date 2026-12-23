@@ -264,6 +264,31 @@ OPEN_ENV=()
   || bad "case13b: rc $rc, out: $out"
 [ ! -s "$GH_LOG" ] && ok "case13b: gh never called" || bad "case13b: gh called"
 
+# Case 13c — the late seam: a sleep right after first_hit returns and before the timer is disarmed,
+# so the alarm lands after the match returned. case13b can pass by either block message; 13c pins the late one.
+SEAM="$T/seam"
+mkdir -p "$SEAM/bin"
+sed '/^        message = first_hit()$/a\        __import__("time").sleep(2)' "$BIN" > "$SEAM/bin/pr-open"
+chmod +x "$SEAM/bin/pr-open"
+ln -s "$(cd "$SCRIPT_DIR/.." && pwd)/plugins/seyag/hooks" "$SEAM/hooks"
+ln -s "$(cd "$SCRIPT_DIR/.." && pwd)/plugins/seyag/lib" "$SEAM/lib"
+[ "$(grep -cxF '        __import__("time").sleep(2)' "$SEAM/bin/pr-open")" -eq 1 ] \
+  && ok "case13c: the seam copy has exactly one sleep line" \
+  || bad "case13c: the seam copy does not have exactly one sleep line"
+printf 'Clean body.\n' > "$T/b13c.md"
+OPEN_BIN="$SEAM/bin/pr-open"
+OPEN_ENV=(SYG_PRIVATE_TERMS_FILE="$T/plain13b" SYG_PRIVATE_TERMS_MATCH_SECONDS=0.3)
+run_open "Clean title" "$T/b13b.md"
+[ "$rc" -eq 1 ] && [[ "$out" == *"pr-open: BLOCK: matching the terms took over"* ]] && [ ! -s "$GH_LOG" ] \
+  && ok "case13c: hitting body, alarm after the match returned: blocks with the time-box message, gh never called" \
+  || bad "case13c hit: rc $rc, out: $out"
+run_open "Clean title" "$T/b13c.md"
+[ "$rc" -eq 1 ] && [[ "$out" == *"pr-open: BLOCK: matching the terms took over"* ]] && [ ! -s "$GH_LOG" ] \
+  && ok "case13c: clean body, alarm after the match returned: blocks with the time-box message, gh never called" \
+  || bad "case13c clean: rc $rc, out: $out"
+OPEN_ENV=()
+OPEN_BIN=""
+
 # Case 14 — every supported option forwards to gh in one call: the shim
 # logs the whole command line, so one positive control pins the five.
 printf 'Clean body.\n' > "$T/b14.md"

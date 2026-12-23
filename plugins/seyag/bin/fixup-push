@@ -1135,7 +1135,7 @@ fi
 
 # Push the proven SHA directly to the verified URL to close the window between ref check and push and ignore remote.* config.
 # The source is required: an empty one would delete the remote branch.
-if ! git -c push.followTags=false -c push.recurseSubmodules=no push --no-follow-tags --no-recurse-submodules --force-with-lease="refs/heads/$b:$R" "$origin_url" "${NEW:?}:refs/heads/$b"; then
+if ! git -c push.followTags=false -c push.recurseSubmodules=no push --no-follow-tags --no-recurse-submodules --force-with-lease="refs/heads/$b:$R" "$origin_url" "${NEW:?fixup-push: the rewritten commit is unset, so nothing was pushed}:refs/heads/$b"; then
   fail_exit_3 "push failed"
 fi
 
