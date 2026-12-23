@@ -42,13 +42,29 @@ It reads every main-loop session file and every `subagents/` file (subagent spen
 
 Folder names starting with `-tmp` embed a session id, so the sweep prints them as one `-tmp*` row.
 
-Weights (fixed; don't re-derive them mid-audit): input 1x, output 5x, cache write 1.25x for the five-minute lifetime and 2x for the one-hour lifetime when the log carries the split, and cache read per model: 0.025x on fable-5-1/5-2 and mythos-5-1/5-2, 0.05x on opus-5-5/5-6 and sonnet-5-5/5-6, 0.1x on every other model. Ledger rows written before 0.3.339 weighted every cache read 0.1x, so compare totals across that line with care. Rows written before 0.3.365 counted those writes at 1.25x, so main-loop shares read lower there. Cache reads are a large share of the weighted bill (75-80% when every read weighed 0.1x), so the lever is the number of main-loop tool calls, not reply length: each call re-reads the whole context.
+Weights (fixed; don't re-derive them mid-audit): input 1x, output 5x, cache write 1.25x for the five-minute lifetime and 2x for the one-hour lifetime when the log carries the split, and cache read per model: 0.025x on fable-5-1/5-2 and mythos-5-1/5-2, 0.05x on opus-5-5/5-6 and sonnet-5-5/5-6, 0.1x on every other model. Ledger rows written before 0.3.339 weighted every cache read 0.1x, so compare totals across that line with care. Rows written before 0.3.365 counted those writes at 1.25x, so main-loop shares read lower there. Which token kind carries the bill changes with the models and the way sessions run, so read it from `usage-sweep --process` (§ What drives the bill) before naming a lever.
 
 What the sweep can't see:
 - **Cloud sessions** (`claude --cloud`, claude.ai/code) leave no local JSONL, and `claude --teleport` without a new turn doesn't write one either (probed 2026-09-25). How they bill has changed as credits came and went, so confirm the current billing with the owner rather than assuming. If they bill the plan, the meter counts them and the sweep doesn't: note cloud units in the row and treat the implied capacity as inflated.
 - **Other devices** on the same plan.
 
 An empty or tiny total indicts the invocation first: a wrong `--since`, or a wrong `--slug` (an unknown one is rejected). It doesn't show a quiet week.
+
+### What drives the bill
+
+```bash
+usage-sweep --process --by-session
+```
+
+It covers Claude models only and reports the four token kinds, the context per call, cache starts and rewrites, and whether each compaction repaid its rebuilt cache. Read it in this order:
+
+1. **The floor**: the context right after a compaction (the "new" median). Everything that loads on every start sits in it: rules, memory, tool lists, the summary, and each skill the session has invoked, which a compaction attaches again. When the floor is close to the compaction trigger, the session compacts again within a few calls and nothing is repaid. Two sessions measured in December 2026 started at about 170-195k tokens with the trigger near 217k: they compacted every 6-8 calls, and 1 of 289 compactions paid off. Lower the floor first: move rules to skills or path-scoped rules, and prefer `/clear` with a handoff over `/compact` when skills have piled up.
+2. **Break-even**: a compaction pays once the calls after it exceed (what the rebuild call read and wrote, minus what keeping the old context would have cost on that call) ÷ ((old context − new context) × the read weight). The medians measured in December 2026 were 32-46 calls. Compact when the thread will run longer than that; `/clear` when the next unit does not need the thread. After an idle gap longer than the cache lifetime the old context would be written again anyway, so compacting there costs nothing extra.
+3. **The trigger**: the cheapest one is about new context + √(2 × rebuild cost × growth per call ÷ read weight), where the rebuild cost is the write median × its write weight. Use one model's own medians: December 2026 gave 200-240k at 1.2-1.9k tokens of growth per call, and 310-330k at 3.7k.
+
+The call that writes a compaction's summary is not in the logs, so the real break-even and the cheapest trigger are both somewhat higher.
+
+**Guardrail check**: every cost cut you propose names the rule, hook or guard it would weaken. If there is one, drop the cut or take it to the owner.
 
 **Per-tool attribution** (optional, for finding the lever inside one main loop): group the output tokens of one session file by tool name.
 
@@ -90,7 +106,7 @@ If a project stamps its audit cadence somewhere (Tzurot: `pnpm ops cadence:mark 
 | Trust `weekly_resets_at - 7d` after an applied reset | The window start moved |
 | Adopt a new capacity from one reading | A wrong window looks identical to moved limits |
 | Commit the ledger or quote a session id | Machine-local by design; ids are secrets |
-| Count output tokens only | Cache reads carry most of the weighted bill (§ Step 2); a low-output session can still be the expensive one |
+| Count output tokens only | Cache writes and reads were about three quarters of the weighted bill in December 2026; a low-output session can still be the expensive one |
 
 ## Related
 

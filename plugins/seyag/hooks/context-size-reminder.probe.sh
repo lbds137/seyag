@@ -9,7 +9,7 @@
 # context-block-gate) is pinned by tests/context-block.probe.sh; this file
 # pins the soft tier.
 #
-# Threshold boundary cases pin 499_999 (silent) vs 500_001 (fires) so a drift
+# Threshold boundary cases pin 299_999 (silent) vs 300_001 (fires) so a drift
 # in the constant or the summation reddens a specific assertion, not a vague
 # one. Session ids are unique per case; stamps and fixtures are removed on
 # exit.
@@ -100,23 +100,23 @@ assert_fires() { # $1 = label, $2 = required substring
     fi
 }
 
-# ---- Case 1: below threshold (499,999 total) → silent -----------------------
+# ---- Case 1: below threshold (299,999 total) → silent -----------------------
 T="$TMPDIR_PROBE/below.jsonl"
 {
     user_line
-    assistant_line 99999 300000 100000 # sums to 499,999
+    assistant_line 99999 100000 100000 # sums to 299,999
 } >"$T"
 run_hook below "$T"
-assert_silent "499,999 total stays silent (boundary, below)"
+assert_silent "299,999 total stays silent (boundary, below)"
 
-# ---- Case 2: above threshold (500,001) → fires with the ~k figure ----------
+# ---- Case 2: above threshold (300,001) → fires with the ~k figure ----------
 T="$TMPDIR_PROBE/above.jsonl"
 {
     user_line
-    assistant_line 1 400000 100000 # sums to 500,001
+    assistant_line 1 200000 100000 # sums to 300,001
 } >"$T"
 run_hook above "$T"
-assert_fires "500,001 total fires" "~500k tokens"
+assert_fires "300,001 total fires" "~300k tokens"
 [ -f "$(stamp_file above)" ] && echo "ok: firing created the throttle stamp" || {
     echo "FAIL: no throttle stamp after firing"
     fail=1
@@ -130,7 +130,7 @@ assert_silent "second run inside the cooldown is throttled"
 touch -d '45 minutes ago' "$(stamp_file above)" 2>/dev/null ||
     touch -t "$(date -d '45 minutes ago' +%Y%m%d%H%M 2>/dev/null || echo 197001010000)" "$(stamp_file above)"
 run_hook above "$T"
-assert_fires "aged stamp fires again" "~500k tokens"
+assert_fires "aged stamp fires again" "~300k tokens"
 
 # ---- Case 5: missing transcript_path → silent -------------------------------
 run_hook nopath ""
@@ -232,6 +232,7 @@ assert_fires "banner asks for the pick with its reason" "name the
 pick and its reason: /clear (next unit unrelated), /compact (it continues
 this thread) or keep (the owner's next message is due within the hour, so
 the cache is warm)."
+assert_fires "banner states the break-even rule" "repays its rebuilt cache only after about 30-50 more calls"
 
 # ---- Case 14: SYG_CONTEXT_THRESHOLD lowers the threshold ----------------
 T="$TMPDIR_PROBE/envthr.jsonl"
@@ -246,7 +247,7 @@ assert_fires "SYG_CONTEXT_THRESHOLD=150000 fires at 200k" "threshold 150k"
 
 # ---- Case 15: non-numeric threshold falls back to the default ---------------
 SYG_CONTEXT_THRESHOLD=abc run_hook envbad "$T"
-assert_silent "non-numeric SYG_CONTEXT_THRESHOLD falls back to 500k"
+assert_silent "non-numeric SYG_CONTEXT_THRESHOLD falls back to 300k"
 
 # ---- Case 16: SYG_CONTEXT_COOLDOWN_MIN is honored -----------------------
 # A 45-minute-old stamp is past the default 30 but inside a 60-minute cooldown.
@@ -264,7 +265,7 @@ assert_fires "default 30-minute cooldown lets the same stamp fire" "~600k tokens
 
 # ---- Case 17: the threshold follows the LAST assistant entry's model -------
 # A model starting with claude-fable uses SYG_CONTEXT_THRESHOLD_FABLE
-# (default 200k); any other model keeps SYG_CONTEXT_THRESHOLD (default 500k).
+# (default 200k); any other model keeps SYG_CONTEXT_THRESHOLD (default 300k).
 model_line() { # $1 model, $2 cache_read (input 1, creation 0)
     jq -nc --arg m "$1" --argjson r "$2" \
         '{type: "assistant", message: {model: $m, usage: {input_tokens: 1, cache_read_input_tokens: $r, cache_creation_input_tokens: 0, output_tokens: 100}}}'
@@ -276,11 +277,11 @@ assert_fires "Fable at 250k fires (Fable default 200k)" "threshold 200k, claude-
 T="$TMPDIR_PROBE/opus250.jsonl"
 { user_line; model_line claude-opus-5-5 250000; } >"$T"
 run_hook opus250 "$T"
-assert_silent "Opus at 250k stays silent (default 500k)"
+assert_silent "Opus at 250k stays silent (default 300k)"
 T="$TMPDIR_PROBE/opus550.jsonl"
 { user_line; model_line claude-opus-5-5 550000; } >"$T"
 run_hook opus550 "$T"
-assert_fires "Opus at 550k fires" "threshold 500k, claude-opus-5-5"
+assert_fires "Opus at 550k fires" "threshold 300k, claude-opus-5-5"
 T="$TMPDIR_PROBE/fable250env.jsonl"
 { user_line; model_line claude-fable-5-1 250000; } >"$T"
 SYG_CONTEXT_THRESHOLD_FABLE=300000 run_hook fable250env "$T"

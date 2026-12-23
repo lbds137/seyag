@@ -18,8 +18,11 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOK="$REPO/plugins/seyag/hooks/context-size-reminder.sh"
 GATE="$REPO/plugins/seyag/hooks/context-block-gate.sh"
 
-# The defaults are pinned below; an ambient override must not skew them.
-unset SYG_CONTEXT_THRESHOLD SYG_CONTEXT_THRESHOLD_FABLE SYG_CONTEXT_COOLDOWN_MIN
+# An ambient override must not skew the rows. The soft threshold is set here, not
+# left at its default (context-size-reminder.probe.sh pins that): the rows need a
+# 300k session over the 250k hard tier and under the soft one.
+export SYG_CONTEXT_THRESHOLD=500000
+unset SYG_CONTEXT_THRESHOLD_FABLE SYG_CONTEXT_COOLDOWN_MIN
 unset SYG_CONTEXT_BLOCK SYG_CONTEXT_BLOCK_CMDS SYG_CONTEXT_BLOCK_PATHS SYG_STATE_DIR
 unset SYG_CONTEXT_BLOCK_STOP SYG_PICK_CMD
 unset CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS

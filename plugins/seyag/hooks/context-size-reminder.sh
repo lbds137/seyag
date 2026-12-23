@@ -77,17 +77,18 @@ SESSION=$(jq -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || echo "")
 [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] && [ -r "$TRANSCRIPT" ] || exit 0
 [ -n "$SESSION" ] || exit 0
 
-# Tunables (env): SYG_CONTEXT_THRESHOLD (tokens, default 500000 — tuned for
-# a 1M-context model), SYG_CONTEXT_THRESHOLD_FABLE (tokens, default 200000 —
-# used instead when the LAST assistant entry's model starts with
-# `claude-fable`, the lane that burns the week fastest; measured Fable
-# sessions peaked at p50 272K / p90 655K, so 500K caught them late) and
-# SYG_CONTEXT_COOLDOWN_MIN (minutes, default 30). A non-numeric or empty
-# value falls back to its default.
-THRESHOLD_DEFAULT=${SYG_CONTEXT_THRESHOLD:-500000}
+# Tunables (env): SYG_CONTEXT_THRESHOLD (tokens, default 300000: the cheapest
+# compaction point measured 200-330K by how fast the context grows, see the
+# usage-audit skill, "What drives the bill"),
+# SYG_CONTEXT_THRESHOLD_FABLE (tokens, default 200000 — used instead when the
+# LAST assistant entry's model starts with `claude-fable`, the lane that burns
+# the week fastest; measured Fable sessions peaked at p50 272K / p90 655K, so
+# a 500K default caught them late) and SYG_CONTEXT_COOLDOWN_MIN (minutes,
+# default 30). A non-numeric or empty value falls back to its default.
+THRESHOLD_DEFAULT=${SYG_CONTEXT_THRESHOLD:-300000}
 THRESHOLD_FABLE=${SYG_CONTEXT_THRESHOLD_FABLE:-200000}
 COOLDOWN_MIN=${SYG_CONTEXT_COOLDOWN_MIN:-30}
-case "$THRESHOLD_DEFAULT" in '' | *[!0-9]*) THRESHOLD_DEFAULT=500000 ;; esac
+case "$THRESHOLD_DEFAULT" in '' | *[!0-9]*) THRESHOLD_DEFAULT=300000 ;; esac
 case "$THRESHOLD_FABLE" in '' | *[!0-9]*) THRESHOLD_FABLE=200000 ;; esac
 case "$COOLDOWN_MIN" in '' | *[!0-9]*) COOLDOWN_MIN=30 ;; esac
 
@@ -358,5 +359,8 @@ echo "There, with the handoff on disk (your role file's Handoff/Next), name the"
 echo "pick and its reason: /clear (next unit unrelated), /compact (it continues"
 echo "this thread) or keep (the owner's next message is due within the hour, so"
 echo "the cache is warm). The owner runs it."
+echo "A compaction repays its rebuilt cache only after about 30-50 more calls in"
+echo "the same thread (usage-sweep --process measures yours). After an idle gap"
+echo "past the cache lifetime it costs nothing extra."
 echo "This reminder throttles for ${COOLDOWN_MIN} minutes."
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
