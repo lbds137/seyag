@@ -46,7 +46,7 @@
 # 43. mtime restore on the already-restored path: CMD rebuilds mutant output then restores the original with cp -p (stale mtime, bytes equal) -> make -q exits 1, rebuild holds the original token only
 # 44. default --fail-pattern with a bracket "FAIL [" probe line (tests/bracket.probe.sh) -> caught, exit 0, subject intact
 # 45. opt-out --fail-pattern '^FAIL:' with tests/bracket.probe.sh -> INCONCLUSIVE, exit 2, subject intact
-# 46. default --fail-pattern negative pins (indented '  FAIL:', 'FAILED:', bare one-space 'FAIL ') -> INCONCLUSIVE, exit 2, subject intact
+# 46. default --fail-pattern negative pins (indented '  FAIL:', 'FAILED:') -> INCONCLUSIVE, exit 2, subject intact; one-space 'FAIL ' is caught (46c)
 # 47. live no-op patch does not bump target mtime when mutation was never applied -> rc 2, did not change, mtime unchanged
 # 48. apply-time recount with post-backup edit (pre-apply seam appends a second old) -> rc 3, journal kept, edited subject preserved
 # 49. apply-time recount zero-count (pre-apply seam rewrites the standalone old away) -> rc 3, not found at apply time, journal kept
@@ -370,7 +370,7 @@ check_intact "2. survived"
 # 3. inconclusive
 out=$( (cd "$FIX" && bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/inconclusive.probe.sh) 2>&1 ); rc=$?
 [ "$rc" -eq 2 ] && ok "3. inconclusive: exit 2" || bad "3. inconclusive: exit $rc (out: $out)"
-grep -qF "INCONCLUSIVE: bash tests/inconclusive.probe.sh failed (rc 1) with no new line matching ^FAIL(:|  | \[); it may have died before any assertion" <<<"$out" \
+grep -qF "INCONCLUSIVE: bash tests/inconclusive.probe.sh failed (rc 1) with no new line matching ^FAIL[: ]; it may have died before any assertion" <<<"$out" \
   && ok "3. inconclusive: verdict line" || bad "3. inconclusive: verdict line (out: $out)"
 grep -qF "fatal: died before any assertion" <<<"$out" \
   && ok "3. inconclusive: tail shown" || bad "3. inconclusive: tail (out: $out)"
@@ -1030,7 +1030,7 @@ out=$( (cd "$FIX" && bash "$TOOL" --fail-pattern '^FAIL:' --file tools/subject.s
   || bad "45. --fail-pattern opt-out bracket: rc=$rc (out: $out)"
 check_intact "45. --fail-pattern opt-out bracket"
 
-# 46. default --fail-pattern negative pins (TASK-155's three negatives stay unrecognized -> inconclusive exit 2)
+# 46. default --fail-pattern negative pins (indented and FAILED: stay unrecognized -> inconclusive exit 2); one-space FAIL is caught (46c below)
 neg='  FAIL: indented'
 out=$( (cd "$FIX" && NEG_LINE="$neg" bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/neg-fail.probe.sh) 2>&1 ); rc=$?
 [ "$rc" -eq 2 ] && grep -q '^mutation-canary: inconclusive$' <<<"$out" \
@@ -1045,10 +1045,12 @@ out=$( (cd "$FIX" && NEG_LINE="$neg" bash "$TOOL" --file tools/subject.sh --old 
   || bad "46b. default --fail-pattern negative (FAILED: prefix): rc=$rc (out: $out)"
 neg='FAIL one space'
 out=$( (cd "$FIX" && NEG_LINE="$neg" bash "$TOOL" --file tools/subject.sh --old old --new new -- bash tests/neg-fail.probe.sh) 2>&1 ); rc=$?
-[ "$rc" -eq 2 ] && grep -q '^mutation-canary: inconclusive$' <<<"$out" \
-  && grep -qF "with no new line matching" <<<"$out" && grep -qF "$neg" <<<"$out" \
-  && ok "46c. default --fail-pattern negative (bare one-space FAIL): inconclusive exit 2" \
-  || bad "46c. default --fail-pattern negative (bare one-space FAIL): rc=$rc (out: $out)"
+[ "$rc" -eq 0 ] \
+  && grep -qF "CAUGHT: bash tests/neg-fail.probe.sh fails under the mutation (rc 1, 1 new failing lines)" <<<"$out" \
+  && grep -qF "$neg" <<<"$out" \
+  && grep -q '^mutation-canary: caught$' <<<"$out" \
+  && ok "46c. default --fail-pattern: one-space FAIL line caught exit 0" \
+  || bad "46c. default --fail-pattern one-space: rc=$rc (out: $out)"
 check_intact "46. default --fail-pattern negatives"
 
 # 47. live no-op patch does not bump target mtime when mutation was never applied
@@ -1426,7 +1428,7 @@ rc=$?
 if [ -e "$T/chmod58.ready" ] && [ "$rc" -eq 143 ] && [ ! -e "$FIX/tools/.subject.sh.mutation-canary.tmp" ] && [ ! -e "$JDIR" ] && cmp -s "$FIX/tools/subject.sh" "$T/subject.orig"; then
   ok "58. signal after literal ttmp write: exit 143, .mutation-canary.tmp removed"
 else
-  bad "58. signal after literal ttmp write: rc=$rc ready=$([ -e "$T/chmod58.ready" ] && echo y || echo n) ttmp=$([ -e "$FIX/tools/.subject.sh.mutation-canary.tmp" ] && echo exists || echo gone) (out: $(cat "$T/case58.out"))"
+  bad "58. signal after literal ttmp write: rc=$rc ready=$([ -e "$T/chmod58.ready" ] && echo y || echo n) ttmp=$([ -e "$FIX/tools/.subject.sh.mutation-canary.tmp" ] && echo exists || echo gone) journal=$([ -e "$JDIR" ] && echo exists || echo gone) subject=$(cmp -s "$FIX/tools/subject.sh" "$T/subject.orig" && echo intact || echo changed) (out: $(cat "$T/case58.out"))"
 fi
 rm -f "$FIX/tools/.subject.sh.mutation-canary.tmp"
 check_intact "58. signal after literal ttmp write"

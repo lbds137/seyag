@@ -47,11 +47,19 @@ out=$(bash "$D/tools/subject.sh")
 [ "$out" = "new" ] && echo "ok:   subject fixed" || { echo "FAIL  subject printed: $out"; fail=1; }
 exit $fail
 PROBE
+cat > "$FIX/tests/red1sp.probe.sh" <<'PROBE'
+#!/bin/bash
+set -uo pipefail
+D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+fail=0
+out=$(bash "$D/tools/subject.sh")
+[ "$out" = "new" ] && echo "ok:   subject fixed" || { echo "FAIL subject printed: $out"; fail=1; }
+exit $fail
+PROBE
 cat > "$FIX/tests/notfail.probe.sh" <<'PROBE'
 #!/bin/bash
 echo "  FAIL: indented colon form"
 echo "FAILED not a fail line"
-echo "FAIL one-space form"
 exit 1
 PROBE
 cat > "$FIX/tests/green.probe.sh" <<'PROBE'
@@ -93,7 +101,7 @@ out=$(bash "$D/tools/subject.sh")
 exit $fail
 PROBE
 # Here-side unrecognized failure: passes at base (subject "old"), fails on the
-# fix with a bare one-space FAIL line the checker does not recognize — the
+# fix with a FAILED line the checker does not recognize — the
 # here evidence must print the labeled tail, not FAIL lines.
 cat > "$FIX/tests/unrec.probe.sh" <<'PROBE'
 #!/bin/bash
@@ -101,7 +109,7 @@ set -uo pipefail
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 fail=0
 out=$(bash "$D/tools/subject.sh")
-[ "$out" = "old" ] && echo "ok:   subject unfixed" || { echo "FAIL one-space subject printed: $out"; fail=1; }
+[ "$out" = "old" ] && echo "ok:   subject unfixed" || { echo "FAILED subject printed: $out"; fail=1; }
 exit $fail
 PROBE
 # Dies at base: it sources a helper file only the fix adds, under set -e, so
@@ -232,16 +240,22 @@ out=$( (cd "$FIX" && bash "$TOOL" --expect 'subject printed' tests/red2sp.probe.
   && ok "--expect on two-space FAIL line: exit 0" \
   || bad "--expect two-space match (rc $rc; out: $out)"
 
+# --expect matches a one-space FAIL line: exit 0.
+out=$( (cd "$FIX" && bash "$TOOL" --expect 'subject printed' tests/red1sp.probe.sh main) 2>&1 ); rc=$?
+[ $rc = 0 ] && grep -qF "probe-red-check: red confirmed (expected text found)" <<<"$out" \
+  && ok "--expect on one-space FAIL line: exit 0" \
+  || bad "--expect one-space match (rc $rc; out: $out)"
+
 # --expect missing from the two-space FAIL line: exit 3 (WRONG REASON).
 out=$( (cd "$FIX" && bash "$TOOL" --expect 'no such text' tests/red2sp.probe.sh main) 2>&1 ); rc=$?
 [ $rc = 3 ] && grep -qF "WRONG REASON: tests/red2sp.probe.sh fails at main" <<<"$out" \
   && ok "--expect miss on two-space FAIL line: exit 3" \
   || bad "--expect miss two-space (rc $rc; out: $out)"
 
-# Not FAIL lines: indented, FAILED, one space; rc 1 without a FAIL line is INCONCLUSIVE.
+# Not FAIL lines: indented, FAILED; rc 1 without a FAIL line is INCONCLUSIVE.
 out=$( (cd "$FIX" && bash "$TOOL" tests/notfail.probe.sh main) 2>&1 ); rc=$?
 [ $rc = 2 ] && grep -qF "INCONCLUSIVE: tests/notfail.probe.sh" <<<"$out" \
-  && ok "non-FAIL lines (indented, FAILED, one space): exit 2 INCONCLUSIVE" \
+  && ok "non-FAIL lines (indented, FAILED): exit 2 INCONCLUSIVE" \
   || bad "non-FAIL lines (rc $rc; out: $out)"
 
 # NOT RED: an already-green probe at base; exit 1.
@@ -424,13 +438,13 @@ brk_block=$'  base FAIL lines:\n  FAIL [exit=1 want=0]: subject printed: old'
   || bad "--both redbrk --expect miss (rc $rc; out: $out)"
 
 # 8d. --both here-side unrecognized failure: unrec passes at base (NOT RED, rc 0)
-# and fails here with a bare one-space FAIL line, so the here evidence prints the
+# and fails here with a FAILED line, so the here evidence prints the
 # labeled tail instead of FAIL lines.
 out=$( (cd "$FIX" && bash "$TOOL" --both --base main tests/unrec.probe.sh) 2>&1 ); rc=$?
 [ $rc = 1 ] \
   && grep -qxF "tests/unrec.probe.sh: base main NOT RED (rc 0) | here FAIL (rc 1)" <<<"$out" \
   && grep -qxF "  here output tail:" <<<"$out" \
-  && grep -qxF "  FAIL one-space subject printed: new" <<<"$out" \
+  && grep -qxF "  FAILED subject printed: new" <<<"$out" \
   && ok "--both here unrecognized failure: exit 1, labeled here output tail" \
   || bad "--both here unrecognized (rc $rc; out: $out)"
 
