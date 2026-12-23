@@ -189,6 +189,8 @@ echo "hook-stderr-note" >&2
 exit 0
 EOF
 
+# The five stubs under the "*" matcher share it on purpose: a PreToolUse row picks its stub
+# with --only, so no row runs the whole set. JSON takes no comments, so this sits here.
 cat >"$TMP/plugin/hooks/hooks.json" <<'EOF'
 {
   "hooks": {

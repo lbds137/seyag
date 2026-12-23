@@ -95,7 +95,12 @@ def call_flags(toks):
 
 
 def problems(line):
-    """Missing guard classes for the first inline python3 call on the line that lacks any; [] when clean."""
+    """Missing guard classes for the first inline python3 call on the line that lacks any; [] when clean.
+
+    Known limit: a docstring or prose line whose last token is a bare python3 reads as a
+    call and reddens the lint, so reword such a line. (A bare python3 on a line by
+    itself is in MUST_FLAG on purpose.)
+    """
     if line.lstrip().startswith("#"):
         return []
     for m in PY3.finditer(line):

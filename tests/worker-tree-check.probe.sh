@@ -9,6 +9,11 @@ T=$(realpath "$(mktemp -d)"); trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
 ok() { pass=$((pass+1)); }
 bad() { fail=$((fail+1)); echo "FAIL: $*"; }
+# The mode-000 rows run only where a mode-000 file is unreadable. Root, and a non-root user with
+# CAP_DAC_OVERRIDE, read through mode 000 and would fail those rows, so the guard tests the effect.
+mode000_probe="$T/mode000-probe"; echo x >"$mode000_probe"; chmod 000 "$mode000_probe"
+if ! cat "$mode000_probe" >/dev/null 2>&1; then mode000_ok=1; else mode000_ok=0; fi
+chmod 644 "$mode000_probe"; rm -f "$mode000_probe"
 expect() { # WANT_RC NAME CMD...
   local want=$1 name=$2; shift 2
   local out rc; out=$("$@" 2>&1); rc=$?
@@ -147,12 +152,14 @@ out=$("$C" "$T/main" 2>&1); rc=$?
 printf '%s\0/extra\n' "$T/nowhere" >"$T/main/.git/worktrees/broken/gitdir"
 out=$("$C" "$T/main" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "another entry's NUL pointer must stay silent: rc $rc: $out"
-if [ "$(id -u)" != 0 ]; then
+if [ "$mode000_ok" = 1 ]; then
   echo "$T/nowhere" >"$T/main/.git/worktrees/broken/gitdir"
   chmod 000 "$T/main/.git/worktrees/broken/gitdir"
   out=$("$C" "$T/main" 2>&1); rc=$?
   chmod 644 "$T/main/.git/worktrees/broken/gitdir"
   [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "another entry's unreadable pointer must stay silent: rc $rc: $out"
+else
+  echo "skip: another entry's unreadable pointer: this reader reads mode-000 files (root or CAP_DAC_OVERRIDE)"
 fi
 rm -rf "$T/main/.git/worktrees/broken" "$T/main/.git/worktrees/good/gitdir.bak" "$T/main/.git/worktrees/good/gitdir.orig"
 
@@ -175,8 +182,8 @@ printf '%s\0/../nul/.git\n' "$T/nowhere" >"$T/main/.git/worktrees/nul/gitdir"
 out=$("$C" --linked --repo "$T/main" "$T/nul" 2>&1); rc=$?
 [ "$rc" = 1 ] && [[ $out == *"the entry's gitdir holds a NUL byte"* ]] && ok || bad "T2 NUL in the entry's gitdir: rc $rc: $out"
 printf '%s\n' "$T/nul/.git" >"$T/main/.git/worktrees/nul/gitdir"
-# mode-000 cases mean nothing to root, who reads through them
-if [ "$(id -u)" != 0 ]; then
+# mode-000 rows: skipped where mode000_ok (set at the top) is 0, since a reader that passes mode 000 fails them
+if [ "$mode000_ok" = 1 ]; then
 chmod 000 "$T/main/.git/worktrees/nul/gitdir"
 out=$("$C" --linked --repo "$T/main" "$T/nul" 2>&1); rc=$?
 chmod 644 "$T/main/.git/worktrees/nul/gitdir"
@@ -185,6 +192,8 @@ chmod 000 "$T/main/.git/worktrees/nul/commondir"
 out=$("$C" --linked --repo "$T/main" "$T/nul" 2>&1); rc=$?
 chmod 644 "$T/main/.git/worktrees/nul/commondir"
 [ "$rc" = 1 ] && [[ $out == *"the entry's commondir is unreadable"* ]] && ok || bad "T3b unreadable entry commondir: rc $rc: $out"
+else
+  echo "skip: T3/T3b unreadable entry gitdir and commondir: this reader reads mode-000 files (root or CAP_DAC_OVERRIDE)"
 fi
 { printf '.'; head -c 4969 /dev/zero | tr '\0' /; printf '../../nulcommon\0/../main/.git\n'; } >"$T/main/.git/worktrees/nul/commondir"
 out=$("$C" --linked --repo "$T/main" "$T/nul" 2>&1); rc=$?
@@ -236,7 +245,11 @@ expect 1 "a nested .git symlink" "$C" "$T/sub5"
 newtree sub6; plant "$T/sub6/sub"
 expect 1 "DIR inside the nested repo, which a walk up alone would pass" "$C" "$T/sub6/sub"
 newtree sub7; mkdir -p "$T/sub7/locked/x"; chmod 000 "$T/sub7/locked"
-expect 1 "a directory the check can't read" "$C" "$T/sub7"
+if [ "$mode000_ok" = 1 ]; then
+  expect 1 "a directory the check can't read" "$C" "$T/sub7"
+else
+  echo "skip: a directory the check can't read: this reader reads mode-000 files (root or CAP_DAC_OVERRIDE)"
+fi
 chmod 755 "$T/sub7/locked"
 expect 0 "the same tree once it can be read" "$C" "$T/sub7"
 rm -rf "$T/sub1/sub"; git -C "$T/sub1" rm -q --cached sub 2>/dev/null
