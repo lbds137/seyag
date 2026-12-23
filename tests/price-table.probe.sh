@@ -453,6 +453,16 @@ PY
 then ok "--sync: updated candidate has the drifts, untouched rows and unpublished cacheWrite intact"
 else bad "--sync: updated candidate wrong"; fi
 [ "$before" = "$(find "$T" -type f | sort)" ] && ok "--sync: wrote nothing (no new or changed fixture files)" || bad "--sync: wrote something: $(diff <(echo "$before") <(find "$T" -type f | sort))"
+# --sync: a model that publishes no cacheWrite drifts in its prompt rate. Its unpublished-cacheWrite note comes after
+# the drift list and names the NEW prompt rate (the convention follows the candidate, not the old table row).
+sdm="$T/models-drift-note.json"
+printf '%s' '{"data":[{"id":"~google/gemini-flash-latest","pricing":{"prompt":"0.000002","completion":"0.0000075","input_cache_read":"0.000000075"}}]}' > "$sdm"
+sdo=$(PRICE_TABLE_MODELS_URL="file://$sdm" "$PT" --sync 2>&1); sdrc=$?
+sd_drift=$(grep -n '^  ~google/gemini-flash-latest input: table 1.5 -> live 2$' <<<"$sdo" | cut -d: -f1)
+sd_note=$(grep -n '^sync: ~google/gemini-flash-latest cacheWrite: table 1.5, not published by the feed (convention: the prompt rate 2)$' <<<"$sdo" | cut -d: -f1)
+[ "$sdrc" = 0 ] && [ -n "$sd_drift" ] && [ -n "$sd_note" ] && [ "$sd_note" -gt "$sd_drift" ] \
+  && ok "--sync: an unpublished cacheWrite note follows the drift list and names the new prompt rate" \
+  || bad "--sync: drift-then-note (rc $sdrc, drift line $sd_drift, note line $sd_note): $sdo"
 # S6: dead URL -> clean one-line failure.
 if PRICE_TABLE_MODELS_URL="file://$T/no-such-models.json" "$PT" --sync > "$T/out" 2>&1; then
     bad "--sync: dead URL did not fail"
@@ -876,6 +886,26 @@ def part_way_case():
         raise AssertionError(f"ids {got}, stderr {err!r}")
 
 
+class FirstReadFails(SecondReadFails):
+    """A binary file whose first read() raises."""
+
+    def read(self, size):
+        self.reads += 1
+        if self.reads == 1:
+            raise OSError("disk gone")
+        return self.fh.read(size)
+
+
+def first_read_case():
+    path = os.path.join(T, "firstread.jsonl")
+    with open(path, "w") as fh:
+        fh.write('{"type":"assistant","message":{"model":"first-block-model"}}\n')
+    got, err = scan_stderr(path, FirstReadFails)
+    want = f"price-table: {path}: read failed (disk gone); not checked\n"
+    if got != [] or err != want:
+        raise AssertionError(f"ids {got}, stderr {err!r}")
+
+
 def cannot_open_case():
     path = os.path.join(T, "no-such-transcript.jsonl")
 
@@ -904,6 +934,7 @@ row("--audit scan: a ValueError from scan_file in a worker propagates without an
 row("--audit scan: a small scan block gives the same ids as the normal block", block_case)
 row("--audit scan: one regex pass per block", one_pass_case)
 row("--audit scan: a read that fails part-way is named on stderr and keeps the ids found before it", part_way_case)
+row("--audit scan: a read that fails on the first block is named as not checked", first_read_case)
 row("--audit scan: a file that cannot be opened is named, a vanished one is not", cannot_open_case)
 for verdict, name, detail in rows:
     print(f"{verdict}\t{name}\t{detail}")

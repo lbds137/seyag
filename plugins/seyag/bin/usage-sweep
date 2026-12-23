@@ -90,6 +90,8 @@ try:
 except Exception:
     pass
 
+from credit_common import is_count  # noqa: E402
+
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 WEIGHTS = {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25, "cache_write_1h": 2.0}
 # Cache-read weight per model (TASK-472), matched by model-ID prefix so dated IDs match.
@@ -176,13 +178,6 @@ def weigh(u, model):
         + cache_write_1h * WEIGHTS["cache_write_1h"]
         + (cache_write_total - cache_write_1h) * WEIGHTS["cache_write"]
     )
-
-
-def is_count(v):
-    # A usable token count: an int or float from 0 below 10**15, not a bool. json.loads reads
-    # NaN and Infinity as floats; NaN fails the comparison, and a huge value would overflow the
-    # weighting. Not credit_common.is_num, which is for money and allows any sign and size.
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 10**15
 
 
 def bad_model(model):

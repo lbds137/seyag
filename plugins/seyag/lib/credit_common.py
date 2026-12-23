@@ -1,6 +1,6 @@
 """The time, money, pricing and credit-kind helpers of bin/api-credit,
 lib/credit_balance.py and lib/credit_provider.py: EPS, parse_ts, iso, money,
-is_num, and the pricing section (price_command, which runs the plugin's
+is_num, is_count, and the pricing section (price_command, which runs the plugin's
 bin/price-table; load_prices, the long-prompt rate cards, rates_for and
 request_cost), and booked_requests, kind_spend and cap_kinds (the kind split of
 booked spend).
@@ -43,6 +43,13 @@ def money(x):
 def is_num(x):
     # False for NaN, infinities and ints too large for a float; never raises.
     return isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) <= sys.float_info.max
+
+
+def is_count(v):
+    # A usable token count: an int or float from 0 below 10**15, not a bool. json.loads reads
+    # NaN and Infinity as floats; NaN fails the comparison, and a huge value would overflow the
+    # weighting. Not is_num, which is for money: it allows a negative and anything up to the float maximum.
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 10**15
 
 
 # ---------------------------------------------------------------- pricing

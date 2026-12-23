@@ -9,6 +9,7 @@ import shlex
 from collections import Counter
 from datetime import datetime
 
+from credit_common import is_count
 from session_common import FAR_FUTURE, FAR_PAST, Reader, is_owner_turn, iso_utc, mask, result_text, warn
 
 # Per-driver process metrics over local transcripts. The driver is the (model, message-id prefix)
@@ -257,8 +258,10 @@ def stats_file(path, sub, gk, since, until, st, expected_rules=DEFAULT_EXPECTED_
                 key = (gk(drv), mid, str_or_none(e.get("requestId"))) if mid else ("anon", st["anon"])
                 cur = st["usage"].setdefault(key, [gk(drv)] + [0] * len(TOKEN_FIELDS))
                 for i, f in enumerate(TOKEN_FIELDS, 1):
-                    n = u.get(f)   # a count that is not a finite, non-negative int or float (a bool included) is 0
-                    n = n if isinstance(n, (int, float)) and not isinstance(n, bool) and 0 <= n < float("inf") else 0
+                    # A count that is not a usable one is 0: a bool, a negative, or 10**15 or more. The bound
+                    # is below the float range because the sums and the text report's division overflow on a huge int.
+                    n = u.get(f)
+                    n = n if is_count(n) else 0
                     cur[i] = max(cur[i], n)
         elif not inwin:
             continue
