@@ -16,8 +16,14 @@ SL="${STATUSLINE_BIN:-$REPO/plugins/seyag/bin/statusline}"
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
-# The starts one full redraw logs (pinned from a measured run of the reuse build).
-FULL_MAX=27
+# The starts one full plan-lane redraw logs (measured): readlink, jq twice, stat, git, mv.
+FULL_MAX=6
+# A saved line whose key still matches but whose files changed: the reuse check's own stat
+# comes on top. A changed key misses before that stat, so it stays at FULL_MAX.
+MISS_MAX=7
+# The subshells of that redraw (measured): one per command substitution that starts
+# readlink, jq (twice), stat and git. The mv is a plain child.
+SUB_MAX=5
 
 h=$(mktemp -d)
 trap 'rm -rf "$h"' EXIT
@@ -75,12 +81,14 @@ git -C "$h/work" -c user.name=probe -c user.email=probe@example.test commit -q -
 
 # run NAME PAYLOAD [VAR=value ...]: one render from the fixture. Output, stderr, rc and
 # the starts land in $h/run/NAME.{out,err,rc,starts}; RUN_SL picks another script,
-# RUN_DIR another working directory (default $h/work).
+# RUN_DIR another working directory (default $h/work), RUN_TRACE a file that gets a bash -x
+# trace whose lines start with +@<process id>@.
 RUN_SL=""
 run() {
     local name=$1 payload=$2
     shift 2
-    local sl=${RUN_SL:-$SL}
+    local -a cmd=("${RUN_SL:-$SL}")
+    [ -z "${RUN_TRACE:-}" ] || cmd=(env PS4='+@$BASHPID@ ' BASH_XTRACEFD=9 bash -x "${cmd[@]}")
     local -a envs=(PATH="$STAND:/usr/bin:/bin" HOME="$h/home" XDG_CACHE_HOME="$h/home/cache"
         XDG_CONFIG_HOME="$h/home/cfg" TZ=UTC LC_ALL=C SYG_PROBE_STARTS="$STARTS"
         CLAUDE_PLUGIN_REGISTRY="$h/home/.claude/plugins/installed_plugins.json"
@@ -88,8 +96,8 @@ run() {
         SYG_STATUSLINE_WEEK_SOURCE=stdin)
     [ "${PROBE_LOAD_CONFIG:-}" = 1 ] || envs+=(SYG_CONFIG=0)
     : > "$STARTS"
-    ( cd "${RUN_DIR:-$h/work}" && printf '%s\n' "$payload" | env -i "${envs[@]}" "$@" "$sl" ) \
-        > "$h/run/$name.out" 2> "$h/run/$name.err"
+    ( cd "${RUN_DIR:-$h/work}" && printf '%s\n' "$payload" | env -i "${envs[@]}" "$@" "${cmd[@]}" ) \
+        > "$h/run/$name.out" 2> "$h/run/$name.err" 9> "${RUN_TRACE:-/dev/null}"
     echo $? > "$h/run/$name.rc"
     cp "$STARTS" "$h/run/$name.starts"
 }
@@ -325,15 +333,62 @@ run sec2.base "$(payload sess-sec2 40 56 Opus high 125000)" \
 [ -z "$(grep -rl INVENTED "$CACHE" 2>/dev/null)" ] && ok "secret URLs: no secret value under the cache directory" \
     || bad "secret URLs: a password or query secret reached the cache directory"
 
+# ---- Secret-looking names: the key holds that they are set, never what they hold. ----
+run sec3.base "$(payload sess-sec3 40 56 Opus high 125000)" \
+    SYG_PROBE_PASSWORD=PwINVENTED5 SYG_PROBE_PASSPHRASE=PpINVENTED5 SYG_PROBE_CREDENTIAL_X=CrINVENTED5 \
+    SYG_PROBE_AUTH=AuINVENTED5 SYG_PROBE_AUTH_HDR=AhINVENTED5 SYG_PROBE_PASS=PaINVENTED5 \
+    SYG_PROBE_PASS_X=PxINVENTED5
+[ -f "$CACHE/line-sess-sec3" ] && ok "secret names: the line was saved (so the check below is not vacuous)" \
+    || bad "secret names: no line saved, so the secret check would prove nothing"
+[ -z "$(grep -rl INVENTED "$CACHE" 2>/dev/null)" ] && ok "secret names: no password, passphrase, credential or auth value under the cache directory" \
+    || bad "secret names: a masked name's value reached the cache directory: $(grep -aoh 'SYG_PROBE_[A-Z_]*=.*INVENTED5' "$CACHE/line-sess-sec3" | tr '\n' ' ')"
+rm -f "$CACHE/line-sess-sec3"
+TB=(SYG_CREDIT_NOW=2026-10-08T00:00:00Z); TC=(SYG_CREDIT_NOW=2026-10-09T00:00:00Z)
+triple creditnow "$(payload sess-cnow 40 56 Opus high 125000)" "$(payload sess-cnow 40 56 Opus high 125000)"
+TB=(SYG_PROBE_BYPASS=1); TC=(SYG_PROBE_BYPASS=2)
+triple bypass "$(payload sess-bypass 40 56 Opus high 125000)" "$(payload sess-bypass 40 56 Opus high 125000)"
+TB=(); TC=()
+
+# ---- Git: the folder's repository appears or moves, and the branch forms. ------------
+# cwdpay DIR ...: the payload with another cwd.
+cwdpay() { local d=$1; shift; payload "$@" | sed "s|\"cwd\":\"$h/work\"|\"cwd\":\"$d\"|"; }
+mkdir -p "$h/plain" "$h/repoint" "$h/unreadable"
+mut_init() { git init -q -b inited-branch "$h/plain"; }
+triple gitinit "$(cwdpay "$h/plain" sess-init 40 56 Opus high 125000)" "$(cwdpay "$h/plain" sess-init 40 56 Opus high 125000)" mut_init
+grep -qF '⎇ inited-branch' "$h/run/gitinit.change.out" && ok "gitinit: a git init in a plain folder shows the unborn branch" \
+    || bad "gitinit: the new repository's branch is not shown"
+git init -q -b other-branch "$h/other"
+git -C "$h/other" -c user.name=probe -c user.email=probe@example.test commit -q --allow-empty -m init
+printf 'gitdir: %s\n' "$h/work/.git" > "$h/repoint/.git"
+mut_repoint() { printf 'gitdir: %s\n' "$h/other/.git" > "$h/repoint/.git"; }
+triple repoint "$(cwdpay "$h/repoint" sess-rep 40 56 Opus high 125000)" "$(cwdpay "$h/repoint" sess-rep 40 56 Opus high 125000)" mut_repoint
+grep -qF '⎇ other-branch' "$h/run/repoint.change.out" && ok "repoint: a re-pointed .git file shows the new branch" \
+    || bad "repoint: the old branch is still shown"
+printf 'gitdir: %s\n' "$h/work/.git" > "$h/unreadable/.git"
+chmod 000 "$h/unreadable/.git"
+run unread.base "$(cwdpay "$h/unreadable" sess-unread 40 56 Opus high 125000)"
+[ -s "$h/run/unread.base.out" ] && [ ! -s "$h/run/unread.base.err" ] \
+    && ok "an unreadable .git file: the line prints and stderr stays empty" \
+    || bad "an unreadable .git file: stderr says $(tr '\n' ' ' < "$h/run/unread.base.err")"
+git -C "$h/other" worktree add -q --detach "$h/detached"
+run det.base "$(cwdpay "$h/detached" sess-det 40 56 Opus high 125000)"
+grep -qF "$h/detached/" "$h/run/det.base.out" && ! grep -qF -e '⎇' -e '(detached)' "$h/run/det.base.out" \
+    && [ -e "$CACHE/line-sess-det" ] && ok "detached HEAD: no branch, and the line is saved" \
+    || bad "detached HEAD: a branch is shown or no line is saved"
+
 # ---- Linked worktree: .git is a file there, and a failing git must not save a line (A4).
 git -C "$h/work" worktree add -q -b lw-branch "$h/linked"
-lwpay() { payload "$@" | sed "s|\"cwd\":\"$h/work\"|\"cwd\":\"$h/linked\"|"; }
+lwpay() { cwdpay "$h/linked" "$@"; }
 mut_lw_head() { git -C "$h/linked" checkout -q -b "lw-$RANDOM"; }
 RUN_DIR="$h/linked" triple lw "$(lwpay sess-lw 40 56 Opus high 125000)" "$(lwpay sess-lw 40 56 Opus high 125000)" mut_lw_head
+: > "$h/linked/untracked"
+RUN_DIR="$h/linked" run lwf.dirty "$(lwpay sess-lwd 40 56 Opus high 125000)"
 RUN_DIR="$h/linked" run lwf.fail "$(lwpay sess-lwf 40 56 Opus high 125000)" SYG_PROBE_GIT_FAIL=status
-RUN_DIR="$h/linked" run lwf.revparse "$(lwpay sess-lwr 40 56 Opus high 125000)" SYG_PROBE_GIT_FAIL=--git-dir
-grep -qF lw- "$h/run/lwf.revparse.out" && ok "linked worktree: a failing rev-parse still shows the branch" \
-    || bad "linked worktree: a failing rev-parse dropped the branch"
+grep -qE '⎇ lw-[0-9]+\*' "$h/run/lwf.dirty.out" && ok "linked worktree: an untracked file marks the branch dirty" \
+    || bad "linked worktree: the dirty mark is missing (the next row would prove nothing)"
+grep -qE '⎇ lw-[0-9]+' "$h/run/lwf.fail.out" && ! grep -qE '⎇ lw-[0-9]+\*' "$h/run/lwf.fail.out" \
+    && ok "linked worktree: a failing git status still shows the branch, with no dirty mark" \
+    || bad "linked worktree: a failing git status dropped the branch or marked it dirty"
 [ ! -e "$CACHE/line-sess-lwf" ] && ok "linked worktree: a failing git status saves no line" \
     || bad "linked worktree: a failing git status saved a line"
 
@@ -358,6 +413,75 @@ reused_ok wrap.same wrap.base && [ "$(awk 'END{print NR}' "$h/run/wrap.base.out"
     && ok "wrapped: two-row line reused byte-identical" \
     || bad "wrapped: two-row line not reused byte-identical"
 
+# ---- Versions: the newest name in the versions folder against the running one. ----
+# versions_row NAME RUNNING_VERSION FOLDER_NAME...: one render; the nudge has to show
+# exactly when sort -V puts another name above the running version.
+versions_row() {
+    local name=$1 cur=$2 want got=calm
+    shift 2
+    mkdir -p "$h/v-$name"
+    ( cd "$h/v-$name" && mkdir -- "$@" )
+    want=$(printf '%s\n' "$cur" "$@" | sort -V | tail -1)
+    [ "$want" = "$cur" ] && want=calm || want=nudge
+    run "v.$name" "$(payload "sess-v-$name" 40 56 Opus high 125000 | sed "s|\"version\":\"2.1.0\"|\"version\":\"$cur\"|")" \
+        CLAUDE_VERSIONS_DIR="$h/v-$name"
+    grep -qF "CC: ${cur}⬆" "$h/run/v.$name.out" && got=nudge
+    if [ "$got" = "$want" ] && [ "$want" = "$VWANT" ] && grep -qF 'CC:' "$h/run/v.$name.out"; then
+        ok "versions: $cur beside $* is $got, as sort -V orders them"
+    else
+        bad "versions: $cur beside $* is $got (sort -V says $want, the row expects $VWANT)"
+    fi
+}
+VWANT=nudge versions_row newer 2.1.0 2.1.0 2.1.3
+VWANT=nudge versions_row ten 2.1.9 2.1.9 2.1.10
+VWANT=calm versions_row nine 2.1.10 2.1.9 2.1.10
+VWANT=nudge versions_row odd 2.1.9 2.1.8 2.1.9-rc1
+VWANT=calm versions_row oddten 2.1.10 2.1.9-rc1 2.1.10
+VWANT=nudge versions_row longer 2.1 2.1 2.1.0
+
+# ---- One damaged file loses only its own fields. ------------------------------------
+# A second HOME whose good state shows a week figure from the cache (63%), an effort hint
+# (→low), and an update nudge from the registry and the manifest (SYG: 2.0.0⬆).
+H2="$h/home2"; C2="$H2/cache/claude-statusline"
+mkdir -p "$H2/.claude/plugins" "$C2" "$H2/versions"
+dmg_state() {
+    printf '{"modelSettings":{"claude-opus-5-5":{"effortLevel":"low"}}}\n' > "$H2/.claude/settings.json"
+    printf '{"plugins":{"seyag@m":[{"installPath":"/x/seyag/2.0.0"}]}}\n' > "$H2/.claude/plugins/installed_plugins.json"
+    printf '{"limits":[{"kind":"weekly_all","percent":63,"resets_at":"2026-10-04T06:00:00Z"}]}\n' > "$C2/usage.json"
+}
+# dmg_row NAME WORDS...: render that state; every WORD has to be in the line.
+dmg_row() {
+    local name=$1 word miss=""
+    shift
+    run "dmg.$name" "$(payload "sess-dmg-$name" 40 56 Opus high 125000)" HOME="$H2" XDG_CACHE_HOME="$H2/cache" \
+        CLAUDE_PLUGIN_REGISTRY="$H2/.claude/plugins/installed_plugins.json" CLAUDE_VERSIONS_DIR="$H2/versions" \
+        SYG_STATUSLINE_WEEK_SOURCE=auto
+    for word in "$@"; do grep -qF -- "$word" "$h/run/dmg.$name.out" || miss+=" '$word'"; done
+    [ -s "$h/run/dmg.$name.err" ] && miss+=" (stderr not empty)"
+    [ -z "$miss" ] && ok "damaged input: $name keeps $*" || bad "damaged input: $name lost$miss"
+}
+dmg_state; dmg_row none 'CC:' 'SYG: 2.0.0⬆' '→low' '63%'
+dmg_state; printf '{"limits":[{"kind"' > "$C2/usage.json"; dmg_row usage-cut 'CC:' 'SYG: 2.0.0⬆' '→low' '56%'
+dmg_state; printf '{"limits":[{"kind":"weekly_scoped","scope":"x"}]}\n' > "$C2/usage.json"
+dmg_row usage-shape 'CC:' 'SYG: 2.0.0⬆' '→low' '56%'
+dmg_state; printf '{"plugins":{"seyag@m"' > "$H2/.claude/plugins/installed_plugins.json"; dmg_row registry-cut 'CC:' '→low' '63%'
+dmg_state; printf '{"plugins":{"seyag@m":5}}\n' > "$H2/.claude/plugins/installed_plugins.json"
+dmg_row registry-shape 'CC:' '→low' '63%'
+dmg_state; printf '{"env":{}}\n' > "$H2/.claude/settings.json"; dmg_row settings-no-model-settings 'CC:' 'SYG: 2.0.0⬆' '63%'
+dmg_state; printf '{"x":"\036"}\n' > "$H2/.claude/settings.json"; dmg_row settings-raw-separator 'CC:' 'SYG: 2.0.0⬆' '63%'
+
+# ---- API-key lane: a render that rewrites its old balance cache still saves its line. ----
+CR=(ANTHROPIC_API_KEY=sk-INVENTED-api SYG_CREDIT_LEDGER="$h/credit/l2.jsonl" SYG_CREDIT_GRANTS="$h/credit/grants.json"
+    SYG_CREDIT_NOW=2026-10-08T00:00:00Z)
+printf '{"session_id":"f1","day":"2026-10-07","first_ts":"2026-10-07T10:00:00Z","last_ts":"2026-10-07T10:00:00Z","cost_usd":12.5,"source":"transcript"}\n' > "$h/credit/l2.jsonl"
+printf '{"grants":[{"amount":200,"granted":"2026-10-01","expires":"2026-10-15"}]}\n' > "$h/credit/grants.json"
+run credit.base "$(payload sess-cr0 40 56 Opus high 125000)" "${CR[@]}"
+touch -d "@$(( $(date +%s) - 300 ))" "$CACHE/api-credit-balance.json"
+run credit.old "$(payload sess-cr1 40 56 Opus high 125000)" "${CR[@]}"
+grep -qF '$187.50 est' "$h/run/credit.old.out" && [ -e "$CACHE/line-sess-cr1" ] \
+    && ok "credit: a render that rewrites its old balance cache saves its line" \
+    || bad "credit: no line saved after the balance cache was rewritten"
+
 # ---- Counts and the static shape of the reuse block. ----------------------------
 [ "$(cat "$h/run/five.same.starts")" = stat ] && [ "$(nstarts five.same)" -eq 1 ] \
     && ok "count: an unchanged redraw logs exactly one start, stat" \
@@ -365,6 +489,20 @@ reused_ok wrap.same wrap.base && [ "$(awk 'END{print NR}' "$h/run/wrap.base.out"
 n_full=$(nstarts five.base)
 [ "$n_full" -le "$FULL_MAX" ] && ok "count: a full redraw logs $n_full starts (pinned max $FULL_MAX)" \
     || bad "count: a full redraw logs $n_full starts, over the pinned max $FULL_MAX"
+n_miss=$(nstarts five.change)
+[ "$n_miss" -le "$FULL_MAX" ] && ok "count: a changed key after a saved line logs $n_miss starts (pinned max $FULL_MAX: the check misses before its stat)" \
+    || bad "count: a changed key after a saved line logs $n_miss starts, over the pinned max $FULL_MAX"
+n_miss=$(nstarts usage.change)
+[ "$n_miss" -le "$MISS_MAX" ] && ok "count: a changed file after a saved line logs $n_miss starts (pinned max $MISS_MAX: the check's stat is one more)" \
+    || bad "count: a changed file after a saved line logs $n_miss starts, over the pinned max $MISS_MAX"
+gone='cat date dirname head ls sed sort tail tr'
+used=$(grep -xE "${gone// /|}" "$h/run/five.base.starts" | sort -u | tr '\n' ' ')
+[ "$n_full" -gt 0 ] && [ -z "$used" ] && ok "count: a full redraw starts none of $gone" \
+    || bad "count: a full redraw starts none of $gone: it started ${used:-nothing at all}"
+RUN_TRACE="$h/trace" run sub.base "$(payload sess-sub 40 56 Opus high 125000)"
+n_sub=$(sed -nE 's/^\++@([0-9]+)@.*/\1/p' "$h/trace" | sort -u | awk 'END { print NR - 1 }')
+[ "$n_sub" -ge 1 ] && [ "$n_sub" -le "$SUB_MAX" ] && ok "count: a full redraw runs $n_sub subshells (pinned max $SUB_MAX)" \
+    || bad "count: a full redraw runs $n_sub subshells (pinned max $SUB_MAX)"
 blk=$(awk '/# >>> reuse-check/{f=1} f{print} /# <<< reuse-check/{f=0}' "$SL")
 if [ -z "$blk" ]; then
     bad "static: no reuse-check markers in the script"

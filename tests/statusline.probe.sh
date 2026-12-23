@@ -1790,28 +1790,29 @@ gquiet
 out=$(drender "$gin")
 gcheck zai-fresh "$out"
 # j. stale cache, slow render: the render shows the cache as it was before the
-# refresh. The cat shim holds the render's cache read for up to 2 s waiting for
-# the cache to turn fresh, so a refresh started before the read would show. A
-# passing run waits the full 2 s, because the cache stays stale until the read
-# is over; that cost is expected.
-mkdir -p "$h/catshim"
-cat > "$h/catshim/cat" <<SHIM
+# refresh. The stat shim holds the render's one stat, which comes right before its
+# file reads, for up to 2 s waiting for the cache to turn fresh, so a refresh
+# started before the stat would show. A passing run waits the full 2 s, because
+# the cache stays stale until the read is over; that cost is expected.
+mkdir -p "$h/statshim"
+real_stat=$(command -v stat)
+cat > "$h/statshim/stat" <<SHIM
 #!/bin/bash
 for a in "\$@"; do
     case "\$a" in *zai-usage.json)
         for _ in \$(seq 20); do
-            [ \$(( \$(date +%s) - \$(stat -c %Y "\$a" 2>/dev/null || echo 0) )) -lt 60 ] && break
+            [ \$(( \$(date +%s) - \$("$real_stat" -c %Y "\$a" 2>/dev/null || echo 0) )) -lt 60 ] && break
             sleep 0.1
         done ;;
     esac
 done
-exec "$(command -v cat)" "\$@"
+exec "$real_stat" "\$@"
 SHIM
-chmod +x "$h/catshim/cat"
+chmod +x "$h/statshim/stat"
 gquiet
 printf '{"as_of":%s,"source":"api","five_hour_pct":71,"week_pct":72,"five_hour_reset_at":1790003600,"week_reset_at":1790400000}' "$(date +%s)" > "$gcache/zai-usage.json"
 touch -d '10 minutes ago' "$gcache/zai-usage.json"
-out=$(strip <<< "$(PATH="$h/catshim:$PATH" drender "$gin")")
+out=$(strip <<< "$(PATH="$h/statshim:$PATH" drender "$gin")")
 grep -q 'z\.ai 5h: 71%.* wk: 72%' <<< "$out" \
     && ok "matrix default zai-stale, slow render: shows the cache from before the refresh" \
     || bad "matrix default zai-stale slow render: $out"
