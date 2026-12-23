@@ -2,6 +2,25 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.11.1 - 2026-12-23
+
+### Bug Fixes
+- **guards:** a command in a `$(…)` or backtick span in the body of a heredoc with an unquoted marker (`<<EOF`) is judged, because bash runs it. Before, every guard on the shared shell reader missed it. A body under a quoted marker (`<<'EOF'`) stays text (TASK-565, #916)
+- **fixup-push:** ignores a grafts file. With one, it could force-push over a commit that only the remote had (TASK-563, #913)
+- **lossy-pipe-guard:** reads an `if` or `while` condition inside a loop or a `then` body, so a gate tested there no longer blocks the launch behind it, and a piped gate there does. A listed launch word followed by a word that only reads, such as `status`, is not a launch (TASK-564, #914)
+- **relay-ruling:** finds an excerpt of text the owner typed into a structured question, marks it as an excerpt, and prints the whole text and the options they ticked beside it. An option label still matches only whole (TASK-566, #918)
+- **keys:** "failed twice" names the first attempt's message when the two differ, the wait before the retry is at most half of `SYG_KEYS_TIMEOUT_S`, and a slow failure with no clear cause points at the kernel log (TASK-459, #917)
+- **agy sessions:** one session that cannot be read is skipped with a line on stderr, instead of hiding every agy session. In `session-context`, a GENERIC row's own `id` no longer counts as a tool-call id (TASK-459, #917)
+- **gate-sandbox:** the refusal about the tun device also names looping and unreachable links (TASK-459, #917)
+- **test-tiers:** `report --repo SUBDIR` names paths from the repo's top level, so `SYG_TEST_TIERS_PACKAGE_DIRS` matches there too (TASK-459, #915)
+
+### Improvements
+- **split-scout:** `--import-graph` says on stderr when no edge touches a counted file; the exit code is unchanged. Lines are counted in chunks instead of whole files, and the help says what `--min-support`, `--max-commit-files` and `--junk-min-lines` really gate (TASK-459, #915, #917)
+
+### Tests
+- **change-class, claude-usage, process-baseline:** rows pin a run past `--timeout`, uppercase vendor hosts under a Turkish locale, and each `--json` outcome (TASK-459, #915)
+- **six more scripts** are pinned under a Turkish locale (TASK-459, #917)
+
 ## 0.11.0 - 2026-12-23
 
 ### Features
