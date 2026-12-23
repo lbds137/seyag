@@ -8,13 +8,15 @@ Usage:
 Fetches and prints in one invocation:
   1. PR metadata (state, draft, head -> base @ sha, mergeable, mergeStateStatus)
      with an explicit callout when mergeable is CONFLICTING (GitHub does not
-     dispatch pull_request workflows while a PR has merge conflicts).
+     dispatch pull_request workflows while a PR has merge conflicts), and a
+     note when an open PR's mergeable is still UNKNOWN (GitHub is computing it).
   2. Workflow runs for the head SHA (`actions/runs?head_sha=<sha>&per_page=100`).
   3. Check runs for the head SHA (`commits/<sha>/check-runs?per_page=100`).
   4. Review bot verdict from paginated issue comments (`SYG_MERGE_REVIEW_LOGIN`,
-     default `claude[bot]`), matching the trailing `VERDICT: PASS|BLOCK <sha>`
-     line, flagging stale-SHA verdicts, and warning on an earlier `BLOCK`
-     verdict for the current head SHA.
+     default `claude[bot]`), matching the last line against the review
+     workflow's exact `VERDICT: PASS|BLOCK <sha>` form, flagging stale-SHA
+     verdicts, and warning on an earlier `BLOCK` verdict for the current head
+     SHA.
   5. Formal PR reviews (APPROVED, CHANGES_REQUESTED, COMMENTED, etc.).
 
 Exit codes:
@@ -43,7 +45,8 @@ except Exception:
 GH_TIMEOUT_S = 15
 FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}\Z", re.I)
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\Z")
-VERDICT_RE = re.compile(r"^VERDICT:\s*(PASS|BLOCK)\s+([0-9a-f]{40})\s*\Z", re.I)
+# The review workflow's own rule: this case, single spaces, lower-case SHA, nothing before it.
+VERDICT_RE = re.compile(r"^VERDICT: (PASS|BLOCK) ([0-9a-f]{40})[ \t\v\f]*\Z")
 PR_VIEW_FIELDS = (
     "number,state,isDraft,mergeable,mergeStateStatus,"
     "headRefName,headRefOid,baseRefName,url,reviews"
@@ -110,15 +113,15 @@ def extract_verdict(body):
         return None
     cleaned = body.replace("\r", "").replace("*", "").replace("`", "")
     last_line = ""
-    for line in cleaned.splitlines():
+    for line in cleaned.split("\n"):
         if line.strip():
-            last_line = line.strip()
+            last_line = line
     if not last_line:
         return None
     match = VERDICT_RE.match(last_line)
     if not match:
         return None
-    return match.group(1).upper(), match.group(2).lower()
+    return match.group(1), match.group(2)
 
 
 def print_workflow_runs(repo_spec, head_sha):
@@ -240,15 +243,20 @@ def print_review_verdict(repo_spec, pr, head_sha):
             f"review ({review_login}): VERDICT: {verdict[0]} {verdict[1]} "
             f"(matches head, comment {cid}, updated {updated})"
         )
+    elif verdict is not None and not head_sha:
+        out(
+            f"review ({review_login}): VERDICT: {verdict[0]} {verdict[1]} "
+            f"(head SHA unknown, so not compared; comment {cid}, updated {updated})"
+        )
     elif verdict is not None:
         out(
             f"review ({review_login}): VERDICT: {verdict[0]} {verdict[1]} "
-            f"(STALE — head is {head_sha or '?'}, comment {cid}, updated {updated})"
+            f"(STALE — head is {head_sha}, comment {cid}, updated {updated})"
         )
     else:
         out(
             f"review ({review_login}): comment {cid} present "
-            f"(updated {updated}), no VERDICT line"
+            f'(updated {updated}), last line is not an exact "VERDICT: PASS|BLOCK <sha>"'
         )
 
     if head_sha and verdict != ("BLOCK", head_sha):
@@ -336,6 +344,8 @@ def main():
         out(
             f"⚠️  CONFLICTING: GitHub does not dispatch pull_request workflows while a PR has merge conflicts — rebase onto {base_ref} and push before diagnosing silent CI."
         )
+    elif mergeable == "UNKNOWN" and state == "OPEN":
+        out("GitHub is still computing mergeable; run pr-state again in a few seconds.")
 
     repo_spec = repo or "{owner}/{repo}"
     had_error = False
