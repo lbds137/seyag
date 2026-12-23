@@ -905,6 +905,61 @@ expect "item symlinked inside the repo is clean (containment satisfied)" 0 "clea
 expect "--repo / is a config error (empty basename)" 2 "is the filesystem root and has no basename to name" \
   pbrun --repo /
 
+# 60. --json prints one object for each outcome: not configured, clean, warning-only, and a bad repo.
+mkdir -p "$T/xdg-empty"
+json_unset=$(env -u SYG_PROCESS_BASELINE -u SYG_PROCESS_EXEMPTIONS XDG_CONFIG_HOME="$T/xdg-empty" "$PB" --json --repo "$T/alpha-repo" 2>/dev/null)
+json_rc=$?
+if [ "$json_rc" -eq 0 ] && printf '%s' "$json_unset" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d == {"status": "not_configured", "repos": [], "config_errors": [], "findings": []}, d
+'; then
+  ok "--json without a baseline prints not_configured and exits 0"
+else
+  fail "--json without a baseline: rc=$json_rc out=$json_unset"
+fi
+
+json_clean=$(pbrun --json --repo "$T/alpha-repo" --repo "$T/beta-repo" 2>/dev/null)
+json_rc=$?
+if [ "$json_rc" -eq 0 ] && printf '%s' "$json_clean" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["status"] == "clean", d
+assert d["config_errors"] == [] and d["findings"] == [], d
+'; then
+  ok "--json on clean repos prints clean with no findings and exits 0"
+else
+  fail "--json on clean repos: rc=$json_rc out=$json_clean"
+fi
+
+json_warn=$(EXFILE="$T/ex-stale.toml" pbrun --json --repo "$T/alpha-repo" --repo "$T/beta-repo" 2>/dev/null)
+json_rc=$?
+if [ "$json_rc" -eq 0 ] && printf '%s' "$json_warn" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["status"] == "clean", d
+assert len(d["findings"]) == 1, d
+assert d["findings"][0]["level"] == "warning" and d["findings"][0]["repo"] == "alpha-repo", d
+'; then
+  ok "--json with only a warning stays clean and exits 0"
+else
+  fail "--json with only a warning: rc=$json_rc out=$json_warn"
+fi
+
+json_bad=$(pbrun --json --repo "$T/alpha-repo" --repo "$T/no-such-repo" 2>/dev/null)
+json_rc=$?
+if [ "$json_rc" -eq 2 ] && printf '%s' "$json_bad" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["status"] == "config_error", d
+assert any("repo is not a directory" in e for e in d["config_errors"]), d
+assert d["findings"] == [], d
+'; then
+  ok "--json with a bad repo prints config_error with no findings and exits 2"
+else
+  fail "--json with a bad repo: rc=$json_rc out=$json_bad"
+fi
+
 if [ "$FAILURES" -eq 0 ]; then
   echo "=== process-baseline probe: all passed ==="
   exit 0

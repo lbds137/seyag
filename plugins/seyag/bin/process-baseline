@@ -61,9 +61,8 @@ error in every section.
 
 Repos come from repeatable --repo DIR or --repos-file FILE (one directory per line; blank lines
 and lines starting with # are skipped). A repo is named by its directory basename, which must
-be non-empty (the filesystem root is a config error). Relative
-paths inside a --repos-file resolve against the process working directory, not the file's
-directory.
+be non-empty (the filesystem root is a config error). Relative paths inside a --repos-file
+resolve against the process working directory, not the file's directory.
 
 Checks per repo:
   1. A required item that is missing and not exempt is drift.
@@ -117,7 +116,9 @@ def valid_rel(path):
 def readable_regular(path, label, errors):
     """Stat-first guard before opening a config-side file: a config error when the file
     is unreadable or not a regular file (an open on a FIFO with no writer blocks forever).
-    Keeps the open's existing OSError guard as race safety."""
+    Keeps the open's existing OSError guard as race safety. The stat and the open are two
+    steps, so a file swapped for a FIFO between them could still block the open; accepted,
+    because the files are the user's own and the tool only reports."""
     try:
         st = os.stat(path)
     except OSError as exc:
@@ -309,7 +310,9 @@ def automerge_problems(text, job):
     # gate. The expression wrapper must be complete: ${{ }} never mixes with
     # literal text on the line (a mixed or half-wrapped line is a string template,
     # truthy for every actor). Chained comparisons and negations of any form fail
-    # the whitelist. Comments and step names never qualify.
+    # the whitelist. Comments and step names never qualify. Both quote styles match on
+    # purpose: GitHub refuses a double-quoted string in an expression, so such a job never
+    # runs and passing it opens no merge path.
     if_line = next((line for line in block if re.match(r"^ {4}if:", line)), "")
     whitelist = re.fullmatch(
         r"\s*if:\s*(\$\{\{\s*)?github\.actor == ['\"]dependabot\[bot\]['\"]"

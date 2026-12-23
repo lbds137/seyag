@@ -102,6 +102,18 @@ if git -c init.defaultBranch=main init -q "$t/repo" && printf 'x\n' >"$t/repo/pk
   [ "$rc6" = 0 ] && grep -qE '^TOTAL +1 +1 +0 +0 +0 +2$' "$t/o6" && [ ! -s "$t/e6" ] \
     && ok "report from git ls-files: the untracked test file is not counted" \
     || bad "report from git (rc $rc6: $(cat "$t/o6"))"
+  # 6b. report --repo SUBDIR: paths are named from the top level, so the package dirs match
+  if mkdir -p "$t/repo/svc/inner" && printf 'x\n' >"$t/repo/svc/inner/c.test.ts" \
+    && git -C "$t/repo" add svc/inner/c.test.ts \
+    && git -C "$t/repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m fixture-nested; then
+    SYG_TEST_TIERS_MAP="$MAP3" SYG_TEST_TIERS_PACKAGE_DIRS=svc "$TT" report --repo "$t/repo/svc" >"$t/o6b" 2>"$t/e6b"; rc6b=$?
+    [ "$rc6b" = 0 ] && grep -qE '^svc +0 +1 ' "$t/o6b" && grep -qE '^svc/inner +1 +0 ' "$t/o6b" \
+      && grep -qE '^TOTAL +1 +1 +0 +0 +0 +2$' "$t/o6b" && [ ! -s "$t/e6b" ] \
+      && ok "report --repo SUBDIR: paths stay relative to the top level, so package dirs match" \
+      || bad "report --repo SUBDIR (rc $rc6b: $(cat "$t/o6b"))"
+  else
+    bad "report --repo SUBDIR: fixture setup failed"
+  fi
 else
   bad "report from git: fixture setup failed"
 fi
@@ -182,11 +194,6 @@ printf '%s\n' '<!-- test-tiers:start -->' '| H |' '|---' '| Unit' '<!-- test-tie
   && ok "check: bare rows parse; a separator without a trailing pipe is recognised" \
   || bad "check bare rows (rc $r7l: $(cat "$t/o7l"))"
 
-SYG_TEST_TIERS_MAP='.t=smoke' "$TT" check --doc d5.md >"$t/o7c2" 2>"$t/e7c2"; r7c2=$?
-[ "$r7c2" = 0 ] && grep -qxF 'test-tiers: check: d5.md: in sync (5 tiers)' "$t/o7c2" && [ ! -s "$t/e7c2" ] \
-  && ok "check: an unrelated SYG_TEST_TIERS_MAP does not break check" \
-  || bad "check with unrelated SYG_TEST_TIERS_MAP (rc $r7c2: $(cat "$t/e7c2"))"
-
 # 7d. output encoding: a non-UTF-8 argv byte is written back out as the same byte
 "$TT" classify --map '.t=unit' $'\xff.t' >"$t/o7m" 2>"$t/e7m"; r7m=$?
 printf 'unit\t\xff.t\n' >"$t/exp7m"
@@ -199,6 +206,17 @@ printf 'a.t\r\nb.t\n' | "$TT" report --stdin --map '.t=unit' >"$t/o7n" 2>"$t/e7n
 [ "$r7n" = 0 ] && grep -qE '^TOTAL +2 +0 +0 +0 +0 +2$' "$t/o7n" \
   && ok "report --stdin: a CRLF line is counted (TOTAL 2)" \
   || bad "report --stdin CRLF (rc $r7n: $(cat "$t/o7n"))"
+
+# 7f. check never loads the map: a configured or malformed SYG_TEST_TIERS_MAP does not reach it
+SYG_TEST_TIERS_MAP='.t=smoke' "$TT" check --doc d5.md >"$t/o7o" 2>"$t/e7o"; r7o=$?
+[ "$r7o" = 0 ] && grep -qxF 'test-tiers: check: d5.md: in sync (5 tiers)' "$t/o7o" && [ ! -s "$t/e7o" ] \
+  && ok "check: an unrelated SYG_TEST_TIERS_MAP does not break check" \
+  || bad "check with unrelated SYG_TEST_TIERS_MAP (rc $r7o: $(cat "$t/e7o"))"
+
+SYG_TEST_TIERS_MAP=garbage "$TT" check --doc d5.md >"$t/o7p" 2>"$t/e7p"; r7p=$?
+[ "$r7p" = 0 ] && grep -qxF 'test-tiers: check: d5.md: in sync (5 tiers)' "$t/o7p" && [ ! -s "$t/e7p" ] \
+  && ok "check: a malformed SYG_TEST_TIERS_MAP does not break check" \
+  || bad "check with malformed SYG_TEST_TIERS_MAP (rc $r7p: $(cat "$t/e7p"))"
 
 # 8. The repo's own tier doc is in sync with the default tier list
 DOC="$REPO/plugins/seyag/skills/testing-discipline/references/test-tiers.md"
