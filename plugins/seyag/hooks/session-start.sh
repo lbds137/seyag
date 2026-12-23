@@ -19,6 +19,8 @@
 # - compact: adds the post-compaction recovery checklist (the failure class
 #   where re-suggested settings, dropped promises and lost work-stack pointers
 #   keep recurring; component `rules`). Adapted from Tzurot's session-start.sh.
+#   With `compact-notice` (inside `rules`) it first says the session just compacted,
+#   from the trigger file compact-trigger wrote at PreCompact; auto adds a systemMessage.
 # - startup / clear / compact: appends the memory-gate (SYG_MEM_GATE_CMD),
 #   long-job runner (SYG_LONG_JOB_CMD), cross-family reviewer route
 #   (SYG_CROSS_REVIEW_CMD), model/usage posture (SYG_POSTURE_CMD),
@@ -49,7 +51,8 @@ set -uo pipefail
 
 # Age out the per-session state files the prompt hooks leave in the shared state
 # dir (queued-message-receipt, context-size-reminder; Tzurot's copies use the same
-# names): nothing removes them when a session ends. A live session rewrites its
+# names; compact-trigger, which the compact start normally reads and removes first):
+# nothing removes them when a session ends. A live session rewrites its
 # receipt state on every prompt; a context-reminder stamp older than the cutoff is
 # far past its cooldown anyway. The context-block markers (armed/done/note) age
 # out with them: one stale armed marker would keep context-block-gate's
@@ -63,7 +66,7 @@ case "$MAX_DAYS" in '' | *[!0-9]*) MAX_DAYS=7 ;; esac
 if [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] && [ -O "$STATE_DIR" ]; then
   find "$STATE_DIR" -maxdepth 1 -type f \
     \( -name 'queued-receipt-state-*' -o -name 'context-reminder-*' \
-       -o -name 'context-block-*' \) \
+       -o -name 'context-block-*' -o -name 'compact-trigger-*' \) \
     -mmin +$((MAX_DAYS * 1440)) -delete 2>/dev/null
 fi
 
@@ -111,6 +114,8 @@ if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ "$CLAUDE_PLUGIN_ROOT" -ef "$HOOK_DIR/..
 fi
 
 TEXT=""
+# The top-level systemMessage (compact-notice, automatic compaction only); set in the compact branch.
+_syg_ct_sys=""
 case "$SOURCE" in
   startup | clear)
     # Printed on every startup/clear as the first line; deck-sessions
@@ -213,6 +218,44 @@ case "$SOURCE" in
     ;;
   compact)
     if syg_enabled rules; then
+      # compact-notice: what started this compaction, from the file compact-trigger
+      # wrote at PreCompact. The file is removed whatever it held; the word is used
+      # only when the file is fresh (15 min) and holds exactly auto or manual.
+      _syg_ct_word=""
+      _syg_ct_note=""
+      if syg_enabled compact-notice; then
+        _syg_ct_sid=$(jq -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || echo "")
+        _syg_ct_file="$STATE_DIR/compact-trigger-$_syg_ct_sid"
+        case $_syg_ct_sid in
+          '' | *[!A-Za-z0-9_-]*) ;;
+          *)
+            if [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] && [ -O "$STATE_DIR" ] \
+              && [ -f "$_syg_ct_file" ] && [ ! -L "$_syg_ct_file" ]; then
+              if [ -n "$(find "$_syg_ct_file" -maxdepth 0 -mmin -15 2>/dev/null)" ]; then
+                _syg_ct_word=$(cat "$_syg_ct_file" 2>/dev/null)
+              fi
+              rm -f "$_syg_ct_file" 2>/dev/null
+            fi
+            ;;
+        esac
+        case $_syg_ct_word in
+          auto | manual) ;;
+          *) _syg_ct_word="" ;;
+        esac
+        _syg_ct_hm=$(date +%H:%M)
+        _syg_ct_note="This session was compacted just now ($_syg_ct_hm${_syg_ct_word:+, $_syg_ct_word}). Any earlier suggestion, plan or pick to compact is done: don't repeat it."
+        if [ "$_syg_ct_word" = auto ]; then
+          _syg_ct_sys="This session compacted automatically at $_syg_ct_hm. No need to compact it again."
+          # A headless run's reply is not read by anyone, and a launcher may parse it.
+          if ! { declare -F _syg_is_headless >/dev/null && _syg_is_headless; }; then
+            _syg_ct_note="$_syg_ct_note
+It was automatic: in your first reply, tell the owner in one short sentence that the session compacted."
+          fi
+        elif [ "$_syg_ct_word" = manual ]; then
+          _syg_ct_note="$_syg_ct_note
+It was requested: don't announce it."
+        fi
+      fi
       TEXT=$(cat <<'EOF'
 POST-COMPACTION RECOVERY (structural checklist — act before new work):
 0. Undelivered reports FIRST: if the compaction summary names a user-facing
@@ -233,6 +276,8 @@ POST-COMPACTION RECOVERY (structural checklist — act before new work):
    a fresh Read of any file first.
 EOF
 )
+      [ -z "$_syg_ct_note" ] || TEXT="$_syg_ct_note
+$TEXT"
     fi
     ;;
 esac
@@ -380,5 +425,5 @@ esac
 
 [ -n "$TEXT" ] || exit 0
 
-jq -n --arg ctx "$TEXT" \
-  '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $ctx}}'
+jq -n --arg ctx "$TEXT" --arg sys "$_syg_ct_sys" \
+  '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $ctx}} + (if $sys == "" then {} else {systemMessage: $sys} end)'
