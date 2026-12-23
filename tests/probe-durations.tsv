@@ -68,6 +68,7 @@ tests/branch-switch.probe.sh	0.6
 tests/brief-fields.probe.sh	3.4
 tests/change-class.probe.sh	7.3
 tests/changelog-format.probe.sh	0.1
+tests/checkout-hold.probe.sh	3.1
 tests/chrome-loss-scan.probe.sh	2.1
 tests/classifier-denials.probe.sh	0.7
 tests/claude-role-archive.probe.sh	16.5

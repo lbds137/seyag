@@ -314,6 +314,47 @@ check_bash 2 "pull --ff-only -r blocks" "git pull --ff-only -r" "$LIVE"
 check_bash 2 "pull -qr --ff-only blocks" "git pull -qr --ff-only" "$LIVE"
 check_bash 0 "pull --ff-only --no-rebase allows" "git pull --ff-only --no-rebase" "$LIVE"
 
+# --- held live checkout (checkout-hold's marker in the main .git) ------------
+printf 'freeze for release review\n' >"$LIVE/.git/seyag-checkout-hold"
+check_bash 2 "held: git pull --ff-only blocks" "git pull --ff-only" "$LIVE"
+count=$((count + 1))
+if grep -qxF 'Hold: freeze for release review' <<<"$LAST_ERR" \
+  && grep -qF 'checkout-hold lift --repo '"$LIVE_REAL" <<<"$LAST_ERR" \
+  && grep -qF 'Why: a pull here puts the new files live in every session on the machine' <<<"$LAST_ERR" \
+  && ! grep -qF "this checkout's files are the code every session loads" <<<"$LAST_ERR"; then
+  echo "ok   [2]: held banner holds the reason, the lift command, and no worktree banner text"
+else
+  echo "FAIL [held-banner]: held banner missing its reason or lift command: $LAST_ERR"
+  fail=1
+fi
+check_bash 2 "held: git pull --ff-only -n blocks" "git pull --ff-only -n" "$LIVE"
+check_bash 2 "held: git pull --ff-only origin main blocks" "git pull --ff-only origin main" "$LIVE"
+check_bash 2 "held: git -C <live> pull --ff-only from an unrelated cwd blocks" "git -C $LIVE pull --ff-only" "$NOREPO"
+check_bash 0 "held: git fetch allows" "git fetch origin" "$LIVE"
+check_bash 0 "held: git merge --abort allows" "git merge --abort" "$LIVE"
+check_bash 0 "held: a pull in a linked worktree allows" "git pull --ff-only" "$WT"
+check_bash 0 "held: SYG_ALLOW_LIVE_CHECKOUT=1 prefix on pull allows" "SYG_ALLOW_LIVE_CHECKOUT=1 git pull --ff-only" "$LIVE"
+: >"$LIVE/.git/seyag-checkout-hold"
+check_bash 2 "held with an empty marker blocks" "git pull --ff-only" "$LIVE"
+count=$((count + 1))
+if grep -qxF 'Hold: (no reason recorded)' <<<"$LAST_ERR"; then
+  echo "ok   [2]: an empty hold marker says (no reason recorded)"
+else
+  echo "FAIL [empty-hold]: empty marker banner lacks (no reason recorded): $LAST_ERR"
+  fail=1
+fi
+rm -f "$LIVE/.git/seyag-checkout-hold"
+check_bash 0 "with the hold marker removed, pull --ff-only allows" "git pull --ff-only" "$LIVE"
+check_bash 2 "with the hold marker removed, merge prints the old worktree banner" "git merge x" "$LIVE"
+count=$((count + 1))
+if grep -qF "this checkout's files are the code every session loads" <<<"$LAST_ERR" \
+  && ! grep -qF 'Hold:' <<<"$LAST_ERR"; then
+  echo "ok   [2]: unheld merge banner is the worktree banner"
+else
+  echo "FAIL [unheld-banner]: unheld merge banner: $LAST_ERR"
+  fail=1
+fi
+
 check_bash 0 "apply --check allows" "git apply --check patch.diff" "$LIVE"
 check_bash 0 "apply --stat allows" "git apply --stat patch.diff" "$LIVE"
 check_bash 0 "apply --numstat allows" "git apply --numstat patch.diff" "$LIVE"

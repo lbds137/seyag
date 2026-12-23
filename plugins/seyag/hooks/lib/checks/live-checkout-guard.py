@@ -8,7 +8,8 @@ fork per candidate, fail-toward-skip, dedupe in discovery order), the
 default-branch fallback, the file-path resolution and per-root
 check-ignore/linked-worktree walk for the edit tools, the judge import
 (lib/live_checkout.py — top-level code re-imported per call, cmd on fd 3, CWD
-and LIVE_ROOTS in the env, three-line stdout verdict), and the block banner.
+and LIVE_ROOTS in the env, three-line stdout verdict, a fourth line for a held
+checkout), and the block banner (the hold banner when that fourth line is set).
 Fail-open like the old wrapper: bad JSON, a non-object tool_input, missing
 jq/git, any internal error -> (0, "", "").
 
@@ -168,7 +169,20 @@ def _branch_label():
     return "<branch matching " + re_val + ">"
 
 
-def _banner(root, def_branch, reason):
+def _hold_banner(root, def_branch, reason, hold):
+    return (
+        "LIVE-CHECKOUT GUARD — blocked: " + reason + "\n"
+        "Live root: " + root + " (default branch: " + def_branch + ")\n"
+        "Hold: " + hold + "\n"
+        "Why: a pull here puts the new files live in every session on the machine, and someone asked for that to wait.\n"
+        "Fix: leave the checkout as it is (git fetch still works). When the hold no longer applies: checkout-hold lift --repo " + root + "\n"
+        "Bypass (only for an action the owner approved): SYG_ALLOW_LIVE_CHECKOUT=1\n"
+    )
+
+
+def _banner(root, def_branch, reason, hold=""):
+    if hold:
+        return _hold_banner(root, def_branch, reason, hold)
     return (
         "LIVE-CHECKOUT GUARD — blocked: " + reason + "\n"
         "Live root: " + root + " (default branch: " + def_branch + ")\n"
@@ -271,9 +285,10 @@ def _bash_path(cmd, cwd, roots):
     block_root = lines[0] if len(lines) > 0 else ""
     block_def = lines[1] if len(lines) > 1 else ""
     block_reason = lines[2] if len(lines) > 2 else ""
+    block_hold = lines[3] if len(lines) > 3 else ""
     if not block_root or not block_reason:
         return allow
-    return (2, "", _banner(block_root, block_def or "main", block_reason))
+    return (2, "", _banner(block_root, block_def or "main", block_reason, block_hold))
 
 
 def check(payload_text):
