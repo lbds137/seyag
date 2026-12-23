@@ -43,18 +43,21 @@ The owner's turns in Claude Code transcripts are entries with origin.kind "human
 stamped with the time they sent it (its enqueue entry), not when it was dequeued. An owner message
 delivered mid-turn is a queued_command attachment of origin.kind "human", its prompt a string or a list
 of content blocks (the text blocks are read); the list form's enqueue entry carries no text, so such a
-message is stamped with its delivery time. A peer message is
+message is stamped with its attachment's time, which is the time it was sent (within milliseconds of
+its enqueue entry). A peer message is
 origin.kind "peer", delivered as a user entry or, mid-turn, as a queued_command attachment; a
 subagent's hand-back (also "peer", with handback) never counts. The owner's AskUserQuestion answers
 count as their words too (a result whose tool_use_id is an AskUserQuestion call of this session),
-stamped when the answer was logged: the picked label or their free-text "Other" answer, quoted whole
-(one label of a multi-select, or all of them joined by "; "), and any note they added, quoted like a
-turn. In Antigravity (agy) transcripts (transcript_full.jsonl or transcript.jsonl), owner turns are
+stamped when the answer was logged. A pick matches whole: the picked label (one label of a multi-select,
+or all of them joined by "; "). Free text they typed (an answer that is none of the question's labels)
+matches like a turn: a quote may be a run of it, and it is introduced as what they wrote, not as a pick
+("wrote in their answer"), with any labels they ticked in the same answer named beside it. Any note they
+added is quoted like a turn. In Antigravity (agy) transcripts (transcript_full.jsonl or transcript.jsonl), owner turns are
 USER_INPUT entries (source "USER_EXPLICIT", <USER_REQUEST> body, excluding [PEER MAIL wakeup nudges);
 ask_question calls (PLANNER_RESPONSE) and their GENERIC A1: results count like AskUserQuestion
 answers; peer messages are <peer_message> blocks preceded by [Cross-session message from ...] in
-SYSTEM_MESSAGE entries. The relay says they picked it (or wrote it in a note) and prints each question
-it answers. Summaries, other tool results, task notifications and cron prompts never match. When the
+SYSTEM_MESSAGE entries. The relay says they picked it, wrote it in their answer, or wrote it in a note, and prints each
+question it answers. Summaries, other tool results, task notifications and cron prompts never match. When the
 quote matches several turns or answers, the latest is used and the count is printed (turns and answers
 counted apart).
 Exit codes: 0 relay printed, 2 usage error or an unusable --run, 3 quote not found, 4 no transcript.
@@ -131,12 +134,12 @@ def str_or_empty(v):
 
 def content_text(c):
     """The text of a message's content: a string as it is, or the text parts of a list of content blocks
-    (joined by newlines; a non-string text reads as ""). Anything else reads as ""."""
+    (joined by newlines; a text block whose text is not a string is left out). Anything else reads as ""."""
     if isinstance(c, str):
         return c
     if isinstance(c, list):
-        texts = (p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
-        return "\n".join(t if isinstance(t, str) else "" for t in texts)
+        texts = [p.get("text") for p in c if isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str)]
+        return "\n".join(texts)
     return ""
 
 
@@ -277,13 +280,18 @@ def asked_ids(e):
 
 
 def answers(e, asked):
-    """(how, question, body, labels) for each answer and note of the owner in an AskUserQuestion result entry.
+    """(how, question, body, labels, typed, ticked) for each answer and note of the owner in an AskUserQuestion result entry.
 
     The harness logs the result as a user entry whose message carries the tool_result (its
     tool_use_id one of `asked`, the AskUserQuestion calls seen so far) and whose toolUseResult holds
-    questions + answers (question -> label, or a list of labels for a multi-select);
-    annotations[q].notes is the owner's own text, annotations[q].preview is the asker's. labels is the
-    set a pick's quote must equal whole (None for a note, which matches like a turn)."""
+    questions + answers (question -> label, or a list of labels for a multi-select, or the owner's free
+    text under "Other"); annotations[q].notes is the owner's own text, annotations[q].preview is the asker's.
+    An item is typed when its question has option labels and the item is none of them (the owner's own
+    words); a plain string on a multi-select question is picks, not typed (the older form). A pick
+    ("picked") matches whole: labels is the set its quote must equal, the ticked items only when the
+    answer also holds typed text. A typed answer ("typed") matches its whole answer (labels is that
+    joined text) or a run of one typed item (typed lists the typed items); ticked is the ticked items
+    joined, or None. A note ("noted") matches like a turn (labels and typed None)."""
     r = e.get("toolUseResult")
     if e.get("type") != "user" or e.get("isSidechain") or not isinstance(r, dict):
         return []
@@ -295,17 +303,41 @@ def answers(e, asked):
     a = r.get("answers")
     if not isinstance(a, dict) or not isinstance(r.get("questions"), list):
         return []
+    specs = {q["question"]: q for q in r["questions"] if isinstance(q, dict) and isinstance(q.get("question"), str)}
     out = []
     for q, v in a.items():
-        labels = [squash(x) for x in (v if isinstance(v, list) else [v]) if isinstance(x, str) and x.strip()]
-        if labels:
-            joined = "; ".join(labels)
-            out.append(("picked", q, joined, set(labels) | {joined}))
+        spec = obj(specs.get(q))
+        opts = spec.get("options")
+        label_set = {squash(o["label"]) for o in (opts if isinstance(opts, list) else [])
+                     if isinstance(o, dict) and isinstance(o.get("label"), str) and o["label"].strip()}
+        items = [squash(x) for x in (v if isinstance(v, list) else [v]) if isinstance(x, str) and x.strip()]
+        if not items:
+            continue
+        free = bool(label_set) and not (isinstance(v, str) and bool(spec.get("multiSelect")))
+        typed = [i for i in items if free and i not in label_set]
+        ticked = [i for i in items if not (free and i not in label_set)]
+        joined = "; ".join(items)
+        if typed:
+            if ticked:
+                out.append(("picked", q, joined, set(ticked), None, None))
+            out.append(("typed", q, joined, {joined}, typed, "; ".join(ticked) or None))
+        else:
+            out.append(("picked", q, joined, set(items) | {joined}, None, None))
     notes = r.get("annotations")
     for q, n in (notes.items() if isinstance(notes, dict) else ()):
         if isinstance(n, dict) and isinstance(n.get("notes"), str) and n["notes"].strip():
-            out.append(("noted", q, n["notes"], None))
+            out.append(("noted", q, n["notes"], None, None, None))
     return out
+
+
+def answer_hit(sq, pat, labels, typed, body):
+    """Whether the squashed quote sq matches one answer from answers(): a typed answer matches its whole
+    answer or a run of a typed item; a pick matches one of its labels whole; a note matches like a turn."""
+    if typed is not None:
+        return sq in labels or any(pat.search(t) for t in typed)
+    if labels is not None:
+        return sq in labels
+    return bool(pat.search(squash(body)))
 
 
 def agy_ask_calls(e):
@@ -357,7 +389,8 @@ def parse_agy_peer_header(hdr):
 
 def matches(path, want_kind, quote):
     """Hits in file order: (ts, body, sessionId, sender, asked); asked is None for a turn or message,
-    else (how, [questions], tool_name) for one answer entry ("picked" if any pick in it matched, else "noted")."""
+    else (how, [(question, body, typed items, ticked)], tool_name) for one answer entry: how is the best
+    match in it ("picked", else "typed", else "noted")."""
     sq = squash(quote)
     pat = quote_pattern(sq)
     out = []
@@ -447,15 +480,17 @@ def matches(path, want_kind, quote):
             if want_kind == "human":
                 asked.update(asked_ids(e))
                 # A pick matches only as a whole label (or the whole multi-select answer): a fragment
-                # ("allow" of "Don't allow") would relay the opposite of the answer.
-                got = [(how, squash(q), squash(body)) for how, q, body, labels in answers(e, asked)
-                       if (sq in labels if labels is not None else pat.search(squash(body)))]
+                # ("allow" of "Don't allow") would relay the opposite of the answer. Typed text matches like a turn.
+                got = [(how, squash(q), body, typed, ticked)
+                       for how, q, body, labels, typed, ticked in answers(e, asked)
+                       if answer_hit(sq, pat, labels, typed, body)]
                 if got:
                     # One hit per answer entry; each matched question keeps its own answer (two
-                    # questions can match one quote with different whole answers).
-                    how = "picked" if any(g[0] == "picked" for g in got) else "noted"
+                    # questions can match one quote with different whole answers). picked > typed > noted.
+                    rank = {"picked": 0, "typed": 1, "noted": 2}
+                    how = min((g[0] for g in got), key=rank.get)
                     out.append((str_or_empty(e.get("timestamp")), None, str_or_empty(e.get("sessionId")), None,
-                                (how, [(g[1], g[2]) for g in got if g[0] == how], "AskUserQuestion")))
+                                (how, [g[1:] for g in got if g[0] == how], "AskUserQuestion")))
             c = candidates(e)
             if not c:
                 continue
@@ -698,7 +733,7 @@ def main(argv):
     if len(hits) == 1:
         many = ""
     elif not n_ans or not n_said:
-        many = f"; {'picked or noted' if n_ans else 'said'} {len(hits)} times, latest shown"
+        many = f"; {'answered' if n_ans else 'said'} {len(hits)} times, latest shown"
     else:
         times = "once" if n_said == 1 else f"{n_said} times"
         ans_tools = {h[4][2] for h in hits if h[4]}
@@ -713,17 +748,24 @@ def main(argv):
         lines.append(f"Forwarded from {sender or 'a peer session'} (its message at {local_time(ts)}, "
                      f"received in {src}{many}):")
     elif asked:
-        what = "picked" if asked[0] == "picked" else "wrote in a note on their answer"
+        what = {"picked": "picked", "typed": "wrote in their answer"}.get(asked[0], "wrote in a note on their answer")
         lines.append(f"{owner} {what} ({local_time(ts)}, answering an {asked[2]} in {src}{many}):")
     else:
         lines.append(f"{owner} said ({local_time(ts)}, in {src}{many}):")
     if asked:
-        lines.append(f'"{quote}"')
-        whole = "all the options they picked for it" if asked[0] == "picked" else "their whole note on it"
-        for q, b in asked[1]:
+        # Records: (question, body, typed items, ticked); the Antigravity records are (question, answer) pairs.
+        recs = [tuple(r) + (None,) * (4 - len(r)) for r in asked[1]]
+        typed_answer = asked[0] == "typed"
+        excerpt = typed_answer and not any(quote == b or quote in tl for _, b, tl, _ in recs)
+        lines.append(f'"{quote}"' + (" (excerpt of what they typed)" if excerpt else ""))
+        whole = {"picked": "all the options they picked for it", "typed": "all they typed"}.get(asked[0], "their whole note on it")
+        for q, b, tl, ticked in recs:
             lines.append(f'The question (the asking session\'s words, not theirs): "{q}"')
-            if b != quote:
-                lines.append(f'  {whole}: "{b}"')
+            shown = "; ".join(tl) if typed_answer else b
+            if shown != quote:
+                lines.append(f'  {whole}: "{shown}"')
+            if ticked:
+                lines.append(f'  they also picked: "{ticked}"')
     elif quote == body:
         lines.append(f'"{quote}"')
     else:
