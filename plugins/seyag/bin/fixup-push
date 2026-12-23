@@ -100,7 +100,9 @@ while [ $# -gt 0 ]; do
 done
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_REPLACE_REF_BASE GIT_DIFF_OPTS GIT_EXTERNAL_DIFF
-export GIT_NO_REPLACE_OBJECTS=1
+# Read the real objects and parents. The path cannot exist: git opens a plain /dev/null as a
+# grafts file and prints a deprecation hint.
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none
 
 refuse() {
   printf 'fixup-push: refused: %s\n' "$1" >&2
