@@ -60,6 +60,33 @@ git init -q --bare "$t/none.git"
 git init -q "$t/empty" && git -C "$t/empty" remote add origin "$t/none.git"
 out=$(cd "$t/empty" && "$GATE" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "no usage reading" <<<"$out" && ok "refuses when the branch is missing" || bad "missing branch (rc $rc: $out)"
+# A time-out is a slow machine, not a missing reading; any other fetch failure is.
+real_git=$(command -v git)
+mkdir -p "$t/slowgit"
+printf '#!/bin/bash\nif [ "$1" = fetch ]; then exec sleep 30; fi\nexec %s "$@"\n' "$real_git" >"$t/slowgit/git"
+chmod +x "$t/slowgit/git"
+git init -q "$t/slow1" && git -C "$t/slow1" remote add origin "$R"
+meter "$(reading go 60 46)"
+(cd "$t/slow1" && "$GATE") >/dev/null 2>&1
+meter "$(reading stop 60 90)"
+err=$t/slow1.err
+out=$(cd "$t/slow1" && PATH="$t/slowgit:$PATH" CLOUD_GATE_FETCH_S=1 "$GATE" 2>"$err"); rc=$?
+[ $rc = 0 ] && grep -q "go week=46%" <<<"$out" && grep -q "judging the last reading fetched" "$err" && ! grep -q "judging the last reading fetched" <<<"$out" \
+  && ok "a timed-out fetch judges the last reading fetched" || bad "timed-out fetch (rc $rc: $out / stderr: $(cat "$err"))"
+git init -q "$t/slow2" && git -C "$t/slow2" remote add origin "$R"
+meter "$(reading go 3000 46)"
+(cd "$t/slow2" && "$GATE") >/dev/null 2>&1
+out=$(cd "$t/slow2" && PATH="$t/slowgit:$PATH" CLOUD_GATE_FETCH_S=1 "$GATE" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "past the 30 min implementation bound" <<<"$out" && ok "a timed-out fetch does not extend a reading's age limit" || bad "timed-out stale (rc $rc: $out)"
+git init -q "$t/slow3" && git -C "$t/slow3" remote add origin "$R"
+out=$(cd "$t/slow3" && PATH="$t/slowgit:$PATH" CLOUD_GATE_FETCH_S=1 "$GATE" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "no usage reading" <<<"$out" && grep -q "timed out after 1 s" <<<"$out" && ok "a timed-out fetch with no earlier reading refuses" || bad "timed-out no reading (rc $rc: $out)"
+meter "$(reading go 60 46)"
+(cd "$t/slow1" && "$GATE") >/dev/null 2>&1
+have=$(git -C "$t/slow1" rev-parse -q --verify refs/cloud-gate/usage-meter)
+git -C "$t/slow1" remote set-url origin "$t/none.git"
+out=$(cd "$t/slow1" && "$GATE" 2>&1); rc=$?
+[ -n "$have" ] && [ $rc = 1 ] && grep -q "no usage reading" <<<"$out" && ok "a fetch that fails for another reason refuses, even with an earlier reading" || bad "fetch fails other reason (rc $rc: $out)"
 
 # Staleness tiers (default 30 min / 2 h).
 j=$t/u.json
