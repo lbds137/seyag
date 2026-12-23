@@ -1,0 +1,31 @@
+=== cases_only
+baseline: green
+mutation-canary: journal /tmp/tmp.o9yL4UJkEr/cases_only/.git/mutation-canary
+CAUGHT: bash tests/shell_quotes.probe.sh fails under the mutation (rc 1, 4 new failing lines)
+FAIL strip_comments: drops a comment with an apostrophe and keeps the newline: got "echo a # it's\necho b" want 'echo a \necho b'
+FAIL strip_comments: drops an apostrophe comment inside backticks: got "echo `echo a # it's` b" want 'echo `echo a ` b'
+FAIL strip_comments: drops an apostrophe comment inside backticks in double quotes: got 'echo "`echo a # it\'s` b"' want 'echo "`echo a ` b"'
+FAIL strip_comments: drops an apostrophe comment inside a $() that spans a newline: got 'echo "$(echo a # it\'s\n)" b' want 'echo "$(echo a \n)" b'
+restore: byte-identical /tmp/tmp.o9yL4UJkEr/cases_only/plugins/seyag/hooks/lib/shell_quotes.py
+mutation-canary: caught
+=== cases_only rc=0
+=== canary_pattern
+baseline: green
+mutation-canary: journal /tmp/tmp.o9yL4UJkEr/canary_pattern/.git/mutation-canary
+CAUGHT: bash tests/mutation-canary.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL: 3. inconclusive: verdict line (out: baseline: green
+FAIL: 46c. default --fail-pattern one-space: rc=2 (out: baseline: green
+FAIL one space
+restore: byte-identical /tmp/tmp.o9yL4UJkEr/canary_pattern/plugins/seyag/bin/mutation-canary
+mutation-canary: caught
+=== canary_pattern rc=0
+=== redcheck_pattern
+baseline: green
+mutation-canary: journal /tmp/tmp.o9yL4UJkEr/redcheck_pattern/.git/mutation-canary
+CAUGHT: bash tests/probe-red-check.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: --expect one-space match (rc 2; out: INCONCLUSIVE: tests/red1sp.probe.sh exited rc 1 with no recognizable FAIL line
+FAIL subject printed: old
+restore: byte-identical /tmp/tmp.o9yL4UJkEr/redcheck_pattern/plugins/seyag/bin/probe-red-check
+mutation-canary: caught
+=== redcheck_pattern rc=0
+=== done
