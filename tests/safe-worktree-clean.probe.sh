@@ -36,6 +36,37 @@ sleep 300 & LIVE=$!; PIDS+=("$LIVE")
 add_tree judge locklive; git -C "$R" worktree lock --reason "claude agent agent-y (pid $LIVE)" "$R/.claude/worktrees/locklive"
 add_tree judge locknopid; git -C "$R" worktree lock "$R/.claude/worktrees/locknopid"
 add_tree judge livecwd; (cd "$R/.claude/worktrees/livecwd" && exec sleep 300) & PIDS+=("$!")
+# Live-process rows: each process starts with its cwd at $T (outside every tree). Copies and
+# scripts live under __pycache__/ (an ignored cache name), so each tree breaks only the process rule.
+live_waiter() { # $1 file: a script that holds a sleep child until TERM, then cleans the child up
+  cat > "$1" <<'WAITSH'
+trap 'kill "$child" 2>/dev/null' TERM INT EXIT
+sleep 300 & child=$!
+wait "$child"
+WAITSH
+}
+add_tree judge liveexe; mkdir -p "$R/.claude/worktrees/liveexe/__pycache__"
+cp "$(type -P bash)" "$R/.claude/worktrees/liveexe/__pycache__/sh"
+(cd "$T" && exec -a waiter "$R/.claude/worktrees/liveexe/__pycache__/sh" -c 'trap "kill \$!" TERM EXIT; sleep 300 & wait') & PIDS+=("$!")  # only its exe is inside
+add_tree judge livescript; mkdir -p "$R/.claude/worktrees/livescript/__pycache__"
+live_waiter "$R/.claude/worktrees/livescript/__pycache__/wait.sh"
+(cd "$T" && exec bash "$R/.claude/worktrees/livescript/__pycache__/wait.sh") & PIDS+=("$!")
+add_tree judge liverel; mkdir -p "$R/.claude/worktrees/liverel/__pycache__"
+live_waiter "$R/.claude/worktrees/liverel/__pycache__/wait.sh"
+(cd "$T" && exec bash "${R#"$T"/}/.claude/worktrees/liverel/__pycache__/wait.sh") & PIDS+=("$!")
+add_tree judge liveopt
+(cd "$T" && exec bash -c 'trap "kill \$!" TERM EXIT; sleep 300 & wait' "--root=$R/.claude/worktrees/liveopt") & PIDS+=("$!")
+add_tree judge livelink; ln -s "$R/.claude/worktrees/livelink" "$T/livelink-out"
+(cd "$T" && exec bash -c 'trap "kill \$!" TERM EXIT; sleep 300 & wait' "$T/livelink-out/x") & PIDS+=("$!")
+add_tree judge livelinkin; mkdir -p "$R/.claude/worktrees/livelinkin/__pycache__"; ln -s "$T" "$R/.claude/worktrees/livelinkin/__pycache__/out"
+(cd "$T" && exec bash -c 'trap "kill \$!" TERM EXIT; sleep 300 & wait' "$R/.claude/worktrees/livelinkin/__pycache__/out/x") & PIDS+=("$!")
+add_tree judge sib
+(cd "$T" && exec bash -c 'trap "kill \$!" TERM EXIT; sleep 300 & wait' "$R/.claude/worktrees/sib-2/x") & PIDS+=("$!")
+add_tree judge livetext
+(cd "$T" && exec bash -c 'trap "kill \$!" TERM EXIT; sleep 300 & wait' "$R/.claude/worktrees/livetext/a"$'\n'"x") & PIDS+=("$!")
+add_tree judge livecwdarg
+(cd "$T" && exec bash -c 'trap "kill \$!" TERM EXIT; sleep 300 & wait' "$R/.claude/worktrees/livecwdarg/y") & PIDS+=("$!")  # started first: a cwd match by a later process still wins
+(cd "$R/.claude/worktrees/livecwdarg" && exec bash -c 'trap "kill \$!" TERM EXIT; sleep 300 & wait' "$R/.claude/worktrees/livecwdarg/x") & PIDS+=("$!")
 add_tree judge unmerged; echo new > "$R/.claude/worktrees/unmerged/c.txt"
 git -C "$R/.claude/worktrees/unmerged" add c.txt && git -C "$R/.claude/worktrees/unmerged" commit -qm "unique work"
 add_tree judge subjdiff "$C1"; echo v2-pre > "$R/.claude/worktrees/subjdiff/a.txt"
@@ -76,6 +107,17 @@ expect "$J" detachedok SAFE "detached HEAD reachable from base"
 expect "$J" locklive HOLD:locked-live "criterion 1"
 expect "$J" locknopid HOLD:lock-unparsable "criterion 1, fails closed"
 expect "$J" livecwd HOLD:live-cwd "criterion 2"
+expect "$J" liveexe HOLD:live-process "criterion 2, a program run from inside the tree (exe)"
+expect "$J" livescript HOLD:live-process "criterion 2, a script path inside the tree in arguments"
+expect "$J" liverel HOLD:live-process "criterion 2, the same script by a path relative to the cwd"
+expect "$J" liveopt HOLD:live-process "criterion 2, --root=<tree> in arguments"
+expect "$J" livelink HOLD:live-process "criterion 2, a path outside that is a symlink into the tree"
+expect "$J" livelinkin HOLD:live-process "criterion 2, a path inside the tree that is a symlink out of it"
+expect "$J" livecwdarg HOLD:live-cwd "criterion 2, cwd and argument inside one tree: cwd wins"
+expect "$J" sib SAFE "criterion 2, an argument naming <tree>-2 is not inside the tree"
+expect "$J" livetext SAFE "criterion 2, an argument with a newline is skipped"
+live_detail=$(reason_msg "$J" livescript) && grep -Eq '^pid [0-9]+ names a path inside the tree in its arguments$' <<<"$live_detail" \
+  && ok "livescript: the detail names the pid (criterion 2 arg text)" || bad "livescript: detail text lacks the pid"
 expect "$J" unmerged HOLD:unmerged "criterion 3"
 expect "$J" subjdiff HOLD:unmerged "subject on base but content differs"
 expect "$J" generic HOLD:unmerged "generic subject that is a substring of a base message"
@@ -94,10 +136,15 @@ expect "$(SYG_WORKTREE_BRANCH_RE='([' "$TOOL" --repo "$R" --json 2>/dev/null)" s
 
 out=$("$TOOL" --repo "$R"); rc=$?
 grep -q '^SAFE  .claude/worktrees/safe  \[worktree-agent-safe\]$' <<<"$out" \
-  && grep -q '^HOLD report: 14 tree(s) left in place$' <<<"$out" \
+  && grep -q '^HOLD report: 21 tree(s) left in place$' <<<"$out" \
   && grep -q '^    HOLD:untracked-new  notes.md is untracked and not on origin/main$' <<<"$out" \
   && [ -d "$R/.claude/worktrees/safe" ] && ok "text dry run: SAFE lines, one batched HOLD report, nothing removed" \
   || { bad "text dry run"; printf '%s\n' "$out"; }
+
+# Criterion 2, own chain: the cleaner's parent bash -c names the safe tree as an argument. An ancestor
+# of the cleaner names a tree without using it, so the tree stays SAFE.
+J_OWN=$(bash -c '"$0" --repo "$1" --only "$2" --json; :' "$TOOL" "$R" "$R/.claude/worktrees/safe")
+expect "$J_OWN" safe SAFE "criterion 2, the cleaner's own ancestor names the tree in its arguments"
 
 }
 phase_01

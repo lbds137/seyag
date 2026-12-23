@@ -16,7 +16,8 @@
 # A tree is SAFE only when ALL hold, and any check that cannot run is a HOLD:
 #   1 lock      no lock, or the first "pid <N>" in the lock reason is a dead process
 #               (a lock reason without a pid is HOLD:lock-unparsable)
-#   2 cwd       no process has its cwd inside the tree (/proc walk)
+#   2 use       no process has its cwd, executable or an argument inside the tree (/proc walk); the argument
+#               rule skips the cleaner, its ancestors and its descendants (they name trees without using them)
 #   3 commits   `git cherry <base> <branch>` shows no +, or no path the branch changed from its
 #               merge-base with <base> differs between <base> and the branch tip (net tip content:
 #               a commit the branch itself reverted is not kept); squash/rebase-merged work passes
@@ -1176,15 +1177,18 @@ keep_date_past() {
   [ -n "$1" ] && [ "$1" \< "$_today" ]
 }
 
-# /proc scan. Mode cwd: prints "path NUL pid NUL" for each given path some process has its cwd
-# inside. Mode git: prints "pid NUL" for each process whose argv[0] is git (or git-*) and whose
-# cwd or any argument lies inside a given path. Unreadable foreign pids are skipped; exit 3 when
-# /proc itself cannot be read, which callers turn into HOLD.
+# /proc scan. Mode use (proc_scan use CLEANER_PID PATH...): prints "path NUL pid NUL how NUL" per process and
+# path where the process has its cwd, exe or an argument inside the path (how: cwd, exe or arg, the first
+# that applies). Arguments skip the cleaner, its ancestors and descendants (they name trees without using
+# them). Mode git: prints "pid NUL" for each git process whose cwd or argument lies inside a path. Unreadable
+# foreign pids are skipped; exit 3 when /proc cannot be read (callers turn that into HOLD).
 proc_scan() {
   python3 -I -B - "$@" <<'PYEOF'
 import os, sys
 
-mode, paths = sys.argv[1], [os.path.realpath(p) for p in sys.argv[2:]]
+mode = sys.argv[1]
+me, paths = (int(sys.argv[2]), sys.argv[3:]) if mode == "use" else (0, sys.argv[2:])
+paths = [os.path.realpath(p) for p in paths]
 try:
     os.readlink("/proc/self/cwd")
 except OSError:
@@ -1195,30 +1199,61 @@ def inside(p, root):
     return p == root or p.startswith(root.rstrip("/") + "/")
 
 
+def proc(d, name, link=False):  # /proc/PID/NAME bytes or link target; None when unreadable
+    try:
+        if link:
+            return os.readlink(f"/proc/{d}/{name}")
+        with open(f"/proc/{d}/{name}", "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def ppid(d):
+    try:
+        return int((proc(d, "stat") or b"").rsplit(b")", 1)[1].split()[1])
+    except (IndexError, ValueError):
+        return 0
+
+
+def chain(pid, parents):  # pid and its ancestors, at most 64 deep
+    found = []
+    while pid > 0 and pid not in found and len(found) < 64:
+        found.append(pid)
+        pid = parents.get(pid, 0)
+    return found
+
+
 out = sys.stdout.buffer
-for d in os.listdir("/proc"):
-    if not d.isdigit():
+pids = [d for d in os.listdir("/proc") if d.isdigit()]
+parents = {int(d): ppid(d) for d in pids}
+skip = set(chain(me, parents))
+for d in pids:
+    pid = int(d)
+    cwd, raw = proc(d, "cwd", True), proc(d, "cmdline")
+    if cwd is None:
         continue
-    try:
-        cwd = os.readlink(f"/proc/{d}/cwd")
-    except OSError:
+    argv = [os.fsdecode(a) for a in (raw or b"").split(b"\0") if a]
+    if mode != "use":
+        prog = os.path.basename(argv[0]) if argv else ""
+        words = [cwd] + [a for a in argv[1:] if a.startswith("/")]
+        if (prog == "git" or prog.startswith("git-")) and any(inside(os.path.realpath(w), p) for w in words for p in paths):
+            out.write(d.encode() + b"\0")
         continue
-    if mode == "cwd":
-        for p in paths:
-            if inside(cwd, p):
-                out.write(os.fsencode(p) + b"\0" + d.encode() + b"\0")
-        continue
-    try:
-        with open(f"/proc/{d}/cmdline", "rb") as f:
-            argv = [os.fsdecode(a) for a in f.read().split(b"\0") if a]
-    except OSError:
-        continue
-    prog = os.path.basename(argv[0]) if argv else ""
-    if prog != "git" and not prog.startswith("git-"):
-        continue
-    words = [cwd] + [a for a in argv[1:] if a.startswith("/")]
-    if any(inside(os.path.realpath(w), p) for w in words for p in paths):
-        out.write(d.encode() + b"\0")
+    exe = proc(d, "exe", True) or ""
+    hit = set()
+    if pid not in skip and me not in chain(pid, parents):
+        for a in argv:
+            if "\n" in a or (a.startswith("-") and "=" not in a):
+                continue
+            text = a.split("=", 1)[1] if a.startswith("-") else a
+            if "/" in text:
+                joined = os.path.join(cwd, text)
+                hit |= {i for i, p in enumerate(paths) if inside(os.path.normpath(joined), p) or inside(os.path.realpath(joined), p)}
+    for i, p in enumerate(paths):
+        how = "cwd" if inside(cwd, p) else "exe" if inside(exe, p) else "arg" if i in hit else ""
+        if how:
+            out.write(os.fsencode(p) + b"\0" + d.encode() + b"\0" + how.encode() + b"\0")
 PYEOF
 }
 
@@ -1851,17 +1886,21 @@ if [ ${#ONLY_RAW[@]} -gt 0 ]; then
   done
   TREES=("${only_trees[@]}")
 fi
-declare -A CWD_PID=()
+declare -A CWD_PID=() CWD_HOW=()
 CWD_SCAN_OK=true
 if [ ${#TREES[@]} -gt 0 ]; then
   tree_paths=()
   for i in "${TREES[@]}"; do tree_paths+=("${WT_REAL[$i]}"); done
   _cwd_scan=()
-  if ! z_list _cwd_scan proc_scan cwd "${tree_paths[@]}"; then
+  if ! z_list _cwd_scan proc_scan use "$$" "${tree_paths[@]}"; then
     CWD_SCAN_OK=false
   fi
-  for ((_ci = 0; _ci + 1 < ${#_cwd_scan[@]}; _ci += 2)); do
-    CWD_PID[${_cwd_scan[$_ci]}]=${_cwd_scan[$((_ci + 1))]}
+  # Records are path, pid, how; a cwd match wins over an exe or arg match on the same tree.
+  for ((_ci = 0; _ci + 2 < ${#_cwd_scan[@]}; _ci += 3)); do
+    _cp=${_cwd_scan[$_ci]}
+    if [ -z "${CWD_HOW[$_cp]:-}" ] || [ "${_cwd_scan[$((_ci + 2))]}" = cwd ]; then
+      CWD_PID[$_cp]=${_cwd_scan[$((_ci + 1))]} CWD_HOW[$_cp]=${_cwd_scan[$((_ci + 2))]}
+    fi
   done
 fi
 
@@ -2031,11 +2070,15 @@ for i in "${TREES[@]}"; do
         hold lock-unparsable "lock reason names no pid: '${WT_LOCK_REASON[$i]}'"
       fi
     fi
-    # 2: a live cwd.
+    # 2: a live process: its cwd, executable or an argument is inside the tree.
     if ! $CWD_SCAN_OK; then
       hold proc-unreadable "cannot read /proc to check for processes inside the tree"
     elif [ -n "${CWD_PID[${WT_REAL[$i]}]:-}" ]; then
-      hold live-cwd "pid ${CWD_PID[${WT_REAL[$i]}]} has its cwd inside the tree"
+      case ${CWD_HOW[${WT_REAL[$i]}]} in
+        cwd) hold live-cwd "pid ${CWD_PID[${WT_REAL[$i]}]} has its cwd inside the tree" ;;
+        exe) hold live-process "pid ${CWD_PID[${WT_REAL[$i]}]} runs a program inside the tree" ;;
+        *) hold live-process "pid ${CWD_PID[${WT_REAL[$i]}]} names a path inside the tree in its arguments" ;;
+      esac
     fi
     judge_git "$i"
     pr_merged_check "$i"
@@ -2737,17 +2780,24 @@ if $APPLY; then
         V_ACTION[k]="failed: backup: ${BACKUP_ERR//$'\n'/ }"; rc=3; continue
       fi
       backed_up=$((backed_up + 1))
-      live_pid=""
+      live_pid="" live_how=""
       cwd_ok=true
       _cwd_scan=()
-      if ! z_list _cwd_scan proc_scan cwd "$t"; then
+      if ! z_list _cwd_scan proc_scan use "$$" "$t"; then
         cwd_ok=false
       fi
-      for ((_ci = 0; _ci + 1 < ${#_cwd_scan[@]}; _ci += 2)); do
-        live_pid=${_cwd_scan[$((_ci + 1))]}
+      for ((_ci = 0; _ci + 2 < ${#_cwd_scan[@]}; _ci += 3)); do
+        if [ -z "$live_pid" ] || { [ "${_cwd_scan[$((_ci + 2))]}" = cwd ] && [ "$live_how" != cwd ]; }; then
+          live_pid=${_cwd_scan[$((_ci + 1))]} live_how=${_cwd_scan[$((_ci + 2))]}
+        fi
       done
       if [ -n "$live_pid" ]; then
-        V_ACTION[k]="backed up to $BK_DIR; kept: pid $live_pid has its cwd inside the tree"; rc=3; continue
+        case $live_how in
+          cwd) live_text="has its cwd inside the tree" ;;
+          exe) live_text="runs a program inside the tree" ;;
+          *) live_text="names a path inside the tree in its arguments" ;;
+        esac
+        V_ACTION[k]="backed up to $BK_DIR; kept: pid $live_pid $live_text"; rc=3; continue
       fi
       now_head=$(git -C "$t" rev-parse HEAD 2>/dev/null)
       now_state=$(tree_state_sha "$t")
