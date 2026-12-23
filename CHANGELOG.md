@@ -2,6 +2,25 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.8.0 - 2026-12-23
+
+### Features
+- **statusline:** an unchanged redraw prints the saved line and starts one process instead of about 60. A changed context size, model or usage figure redraws at once; the `*` for uncommitted changes and marks that depend only on the clock can be up to 60 seconds late. New setting `SYG_STATUSLINE_REUSE_MAX_AGE` (seconds, default 60, 0 turns it off) (TASK-546, #880, #885)
+
+### Bug Fixes
+- **ask-command-echo-check:** a link shown in bold in a dialog is satisfied by a plain repeat in the closing message, and a link alone on its line may be wrapped in `*` or `_` (TASK-63, #879)
+- **credit hook, api-credit, session-log:** a time that is valid ISO but outside the UTC calendar costs only its own record. One such transcript line made the credit hook book nothing for the session, one such ledger row stopped `api-credit balance`, and one such log entry stopped `session-log list` (#884)
+- **api-credit:** a ledger entry whose `first_ts` or `last_ts` is not a time is refused with the field named, and good times are stored in UTC (#881). A token count of 1e15 or more is read as 0 instead of being booked (#884)
+- **session-log, driver-busy-hours, api-credit:** a `--since`, `--until` or `calibrate --at` outside the calendar gives a usage error instead of a traceback or a generic failure (#884)
+- **session-log stats:** a huge token count no longer crashes the text report (#881)
+- **price-table:** a file whose first read fails is reported as not checked, and the `--sync` cacheWrite note uses the prompt rate after drift (#881)
+- **claude-role:** a role file whose read fails part-way is reported as "read failed part-way", and `--json` prints no partial document when jq fails (#883)
+- **agy-plugin-build:** an agent file with CRLF line endings builds instead of being refused as "no frontmatter" (#883)
+
+### Improvements
+- **statusline:** a redraw that does change starts 6 processes instead of 27 (TASK-546, #885)
+- **zai-usage:** calibration anchors made before this version give no percentage until `zai-usage --calibrate` is run again, because they don't record their weight table (#881)
+
 ## 0.7.0 - 2026-12-22
 
 ### Features

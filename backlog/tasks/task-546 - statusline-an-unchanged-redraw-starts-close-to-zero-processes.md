@@ -1,9 +1,10 @@
 ---
 id: TASK-546
 title: 'statusline: an unchanged redraw starts close to zero processes'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-23T01:59:57Z'
+updated_date: '2026-12-23T05:33:05Z'
 labels:
   - perf
 dependencies: []
@@ -37,7 +38,7 @@ A reuse path must keep:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A probe counts helper starts with logging stand-ins on PATH, for an unchanged redraw and a full one, and fails when either count grows
-- [ ] #2 One probe row per part of the reuse key shows that a change to it redraws
-- [ ] #3 The maximum age of a reused line is stated in the docs
+- [x] #1 A probe counts helper starts with logging stand-ins on PATH, for an unchanged redraw and a full one, and fails when either count grows
+- [x] #2 One probe row per part of the reuse key shows that a change to it redraws
+- [x] #3 The maximum age of a reused line is stated in the docs
 <!-- AC:END -->
