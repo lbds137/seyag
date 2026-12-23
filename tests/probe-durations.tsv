@@ -163,6 +163,7 @@ tests/shellcheck-gate.probe.sh	7.3
 tests/skill-body-cap.probe.sh	0.6
 tests/skill-name-lint.probe.sh	0.1
 tests/split-scout.probe.sh	5.8
+tests/statusline-reuse.probe.sh	13.5
 tests/statusline.probe.sh	23.1
 tests/store-lint.probe.sh	1.0
 tests/suite-time.probe.sh	4.2

@@ -27,7 +27,7 @@ fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 # The one env scrub: render, lane, nr, grender and drender all expand it (env -u ...).
-scrub_env=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_WHEN -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE)
+scrub_env=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_WHEN -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE -u SYG_STATUSLINE_REUSE_MAX_AGE)
 # Requires a C.UTF-8 locale on the host (present on glibc/Ubuntu) so ${#1} counts codepoints.
 char_len() { local -x LC_ALL=C.UTF-8; printf '%s' "${#1}"; }
 if [ "$(char_len 'é')" != 1 ]; then
@@ -1843,6 +1843,15 @@ sweep_render "$sweep_payload"
 [ ! -e "$sfix/ctx-old" ] && [ -e "$sfix/ctx-fresh" ] \
     && ok "--writer-sweep: ctx-* older than 30d removed, fresh ctx-* kept" \
     || bad "--writer-sweep: ctx old-present=$([ -e "$sfix/ctx-old" ] && echo y || echo n) fresh-present=$([ -e "$sfix/ctx-fresh" ] && echo y || echo n)"
+
+# 1b. line-* (TASK-546 saved statusline lines): 30d retention like ctx-*.
+sweep_backdate
+sweep_plant line-old '31 days ago'
+sweep_plant line-fresh 'now'
+sweep_render "$sweep_payload"
+[ ! -e "$sfix/line-old" ] && [ -e "$sfix/line-fresh" ] \
+    && ok "--writer-sweep: line-* older than 30d removed, fresh line-* kept" \
+    || bad "--writer-sweep: line-* old-present=$([ -e "$sfix/line-old" ] && echo y || echo n) fresh-present=$([ -e "$sfix/line-fresh" ] && echo y || echo n)"
 
 # 2. tmp families across every writer here, 1h retention.
 sweep_backdate
