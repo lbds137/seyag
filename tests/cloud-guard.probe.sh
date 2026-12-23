@@ -10,7 +10,7 @@ pass=0; fail=0
 ok() { pass=$((pass + 1)); echo "ok:   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL: $1"; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
-want_sha=7163e7553dd6d1e902dc84ce9ce76fa4320b45f76e96d4c01b34abfabe44996b
+want_sha=d5c26097558129f11cd71387f0fd9d20071611ff656c7dd440727589704cfba9
 check "vendored body is byte-identical to the canonical (sha256 pinned)" '[ "$(sha256sum <"$G" | cut -d" " -f1)" = "$want_sha" ]'
 
 mkdir -p "$T/stub" "$T/proj"
@@ -254,6 +254,34 @@ check "settings PreToolUse, seam unset: judges through .claude/hooks/cloud-gate.
 rm -f "$T/p3/.claude/hooks/cloud-guard.sh" "$T/p3/.claude/hooks/cloud-gate.sh"
 so=$(hin k7 PreToolUse | GATE_MODE=stop CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$T/p3" env -u CLOUD_GUARD_GATE_CMD bash -c "$PRE" 2>"$T/se"); rc=$?; se=$(cat "$T/se")
 check ".claude/hooks dropped, new session: the state bundle judges through its own cloud-gate (stop denies)" 'denied && [ "$(calls)" = 2 ] && grep -q "^deny	" "$CLOUD_GUARD_STATE/k7.decision"'
+# --- a refused test-only run is reported on its run branch by the hook itself
+mr=$T/mrepo; git init -q --bare "$T/morigin.git"; git init -q "$mr"
+(cd "$mr" && echo a >a && mkdir -p .git/hooks && printf '#!/bin/sh\nexit 1\n' >.git/hooks/pre-push && chmod +x .git/hooks/pre-push \
+  && git add a && git -c user.name=p -c user.email=p@x commit -q -m a && git remote add origin "$T/morigin.git") >/dev/null 2>&1
+msha=$(git -C "$mr" rev-parse HEAD); mrun=lbl-0123456789-20261223T000000Z
+mprompt() { printf '{"session_id":"%s","prompt":"# Cloud unit: x\\nLaunch class: %s\\nRefusal marker: %s %s\\n"}' "$1" "$2" "$3" "$msha" | CLAUDE_CODE_REMOTE=true bash "$G" --user-prompt-submit; }
+mpre() { so=$(hin "$1" PreToolUse | CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$mr" bash "$G" --pre-tool-use 2>"$T/se"); rc=$?; se=$(cat "$T/se"); }
+mrefs() { git -C "$T/morigin.git" for-each-ref --format='%(refname)' | wc -l; }
+fresh; mprompt m1 test-only "cloud-test/$mrun"; GATE_MODE=stop mpre m1
+mt=$(git -C "$T/morigin.git" show "cloud-test/$mrun:cloud-results/$mrun/refused.txt" 2>&1)
+check "refused test-only: denied, and the marker is on the run branch with the gate line" \
+  'denied && grep -q "refusal marker pushed to cloud-test/$mrun" <<<"$se" && grep -q "^cloud-gate: stop: week=77%" <<<"$mt"'
+check "the marker commit adds that one file to the base, and leaves the checkout alone" \
+  '[ "$(git -C "$T/morigin.git" rev-parse "cloud-test/$mrun^")" = "$msha" ] && [ "$(git -C "$T/morigin.git" diff --name-only "$msha" "cloud-test/$mrun")" = "cloud-results/$mrun/refused.txt" ] && [ -z "$(git -C "$mr" status --porcelain)" ] && [ "$(git -C "$mr" rev-parse HEAD)" = "$msha" ]'
+tip=$(git -C "$T/morigin.git" rev-parse "cloud-test/$mrun"); GATE_MODE=stop mpre m1
+check "the next denied call pushes nothing more" 'denied && [ "$(git -C "$T/morigin.git" rev-parse "cloud-test/$mrun")" = "$tip" ] && ! grep -q "refusal marker" <<<"$se"'
+n0=$(mrefs)
+fresh; mprompt m2 implementation "cloud-test/$mrun-b"; GATE_MODE=stop mpre m2
+check "a refused implementation unit pushes no marker" 'denied && [ "$(mrefs)" = "$n0" ]'
+fresh; mprompt m3 test-only main; GATE_MODE=stop mpre m3
+check "a marker line naming any branch outside cloud-test/ is ignored" 'denied && [ "$(mrefs)" = "$n0" ] && [ ! -e "$CLOUD_GUARD_STATE/m3.marker" ]'
+fresh; mprompt m4 test-only "cloud-test/$mrun-d"; GATE_MODE=go mpre m4
+check "an admitted run pushes no marker" '[ $rc -eq 0 ] && [ "$(mrefs)" = "$n0" ]'
+fresh; mprompt m5 test-only "cloud-test/$mrun-e"; git -C "$mr" remote set-url origin "$T/gone.git"; GATE_MODE=stop mpre m5
+check "a marker that can't be pushed still denies, and says so" 'denied && grep -q "refusal marker NOT pushed (exit" <<<"$se"'
+fresh; mprompt m6 test-only "cloud-test/$mrun-f"; hin m6 SessionStart ',"source":"clear"' | CLAUDE_CODE_REMOTE=true bash "$G" --session-start
+check "a /clear drops the marker with the class" '[ ! -e "$CLOUD_GUARD_STATE/m6.marker" ] && [ ! -e "$CLOUD_GUARD_STATE/m6.class" ]'
+
 # --- the vendor layout under a fresh tree
 mkdir -p "$T/p4/.claude/hooks" && cp "$G" "$T/p4/.claude/hooks/cloud-guard.sh" && cp "$T/stub/gate" "$T/p4/.claude/hooks/cloud-gate.sh"
 V="$T/p4/.claude/hooks/cloud-guard.sh"
