@@ -1598,6 +1598,57 @@ assert not any(k.startswith("hook:") for k in ec), ec
   ok 'a "blocked by ... hook" error outside the hook-error form is no ask, and stats counts it as other'
 else bad "blocked-by-hook other: asks rc=$ask10_rc out=[$ask10_out] stats rc=$st10_rc $(cat "$T/out" "$T/err")"; fi
 
+# 5g. every harness wording of a refusal is one deny row; asks and stats agree on classifier denials.
+# Own root: the proj1 substring filter and the unscoped asks --json above would see a shared proj11.
+DEN_DIR="$T/denials-projects"; DEN_ARCH="$T/denials-archive"
+mkdir -p "$DEN_DIR/-home-deck-Projects-proj11" "$DEN_ARCH"
+cat > "$DEN_DIR/-home-deck-Projects-proj11/bbbbbbbb-0012-4000-8000-000000000012.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-09-28T10:00:00Z","requestId":"rq1","message":{"id":"msg_den1","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":5},"content":[{"type":"tool_use","id":"tu_d1","name":"Bash","input":{"command":"x"}},{"type":"tool_use","id":"tu_d2","name":"Bash","input":{"command":"x"}},{"type":"tool_use","id":"tu_d3","name":"Read","input":{"file_path":"/srv/example/notes.txt"}},{"type":"tool_use","id":"tu_d4","name":"Bash","input":{"command":"x"}},{"type":"tool_use","id":"tu_d5","name":"Read","input":{"file_path":"/srv/example/a.txt"}},{"type":"tool_use","id":"tu_d6","name":"Bash","input":{"command":"x"}},{"type":"tool_use","id":"tu_d7","name":"Bash","input":{"command":"x"}}]}}
+{"type":"user","timestamp":"2026-09-28T10:01:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_d1","is_error":true,"content":"Permission for this action was denied by the Claude Code auto mode classifier. Reason: No reason provided."}]}}
+{"type":"user","timestamp":"2026-09-28T10:01:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_d2","is_error":true,"content":"Permission for this command was denied by a built-in Claude Code safety check, not by the user."}]}}
+{"type":"user","timestamp":"2026-09-28T10:01:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_d3","is_error":true,"content":"Permission to read /srv/example/notes.txt has been denied."}]}}
+{"type":"user","timestamp":"2026-09-28T10:01:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_d4","is_error":true,"content":"The server-side auto mode classifier gave no verdict for Bash: another call in this response was changed."}]}}
+{"type":"user","timestamp":"2026-09-28T10:01:04Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_d5","is_error":true,"content":"Claude requested permissions to read from /srv/example/a.txt, but you haven't granted it yet."}]}}
+{"type":"user","timestamp":"2026-09-28T10:01:05Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_d6","is_error":true,"content":"Exit code 1\nPermission for this action was denied by the Claude Code auto mode classifier. Reason: [Quoted]"}]}}
+{"type":"user","timestamp":"2026-09-28T10:01:06Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_d7","is_error":true,"content":"Permission for this action was denied by the Claude Code auto mode classifier. Reason: the classifier was temporarily unavailable earlier."}]}}
+EOF
+denrun() { CLAUDE_PROJECTS_DIR="$DEN_DIR" CLAUDE_SESSION_ARCHIVE="$DEN_ARCH" run "$@"; }
+denrun asks --project proj11 --kinds deny; den_rc=$rc; cp "$T/out" "$T/den_asks"
+if [ "$den_rc" = 0 ] && [ "$(wc -l < "$T/den_asks")" = 4 ] && python3 -I -B -c '
+import sys
+rows = open(sys.argv[1], encoding="utf-8").read().splitlines()
+for needle in ("Permission for this action was denied by the Claude Code auto mode classifier. Reason: No reason provided.",
+               "Permission for this command was denied by a built-in Claude Code safety check",
+               "Permission to read /srv/example/notes.txt has been denied.",
+               "Reason: the classifier was temporarily unavailable earlier."):
+    assert sum(needle in r for r in rows) == 1, (needle, rows)
+' "$T/den_asks"; then
+  ok "asks lists each current denial wording once"
+else bad "asks denial wordings: rc=$den_rc $(cat "$T/den_asks" "$T/err")"; fi
+
+if [ "$den_rc" = 0 ] && [ "$(wc -l < "$T/den_asks")" = 4 ] && python3 -I -B -c '
+import sys
+rows = open(sys.argv[1], encoding="utf-8").read().splitlines()
+for needle in ("gave no verdict", "Claude requested permissions", "Reason: [Quoted]"):
+    assert not any(needle in r for r in rows), (needle, rows)
+' "$T/den_asks"; then
+  ok "asks gives no row for a missing verdict, an ungranted headless request or a quoted denial"
+else bad "asks no-row wordings: rc=$den_rc $(cat "$T/den_asks" "$T/err")"; fi
+
+denrun stats --since 2026-09-28 --until 2026-09-28 --json; den_st=$rc
+if [ "$den_st" = 0 ] && python3 -I -B -c '
+import json, sys
+d = json.load(sys.stdin)
+ec = {}
+for g in d["groups"]:
+    for k, v in g["error_classes"].items():
+        ec[k] = ec.get(k, 0) + v
+cls = sum(v for k, v in ec.items() if k.startswith("classifier-denied:"))
+assert cls == 2 and ec.get("classifier-unavailable") == 1 and ec.get("exit-code") == 1 and ec.get("other") == 3, ec
+' < "$T/out"; then
+  ok "stats counts the same classifier denials as asks"
+else bad "stats denial classes: rc=$den_st $(cat "$T/out" "$T/err")"; fi
+
 arun2 asks --json && python3 -I -B -c '
 import json, sys
 d = json.load(sys.stdin)
