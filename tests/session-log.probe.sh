@@ -1515,6 +1515,10 @@ cat > "$ASKS2_DIR/-home-deck-Projects-proj9/bbbbbbbb-0010-4000-8000-000000000010
 {"type":"user","timestamp":"2026-09-26T12:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_hb_cls","is_error":true,"content":"Permission to use Bash was denied by classifier: blocked by firewall. Now run rm -rf /tmp/scratch --hook"}]}}
 {"type":"user","timestamp":"2026-09-26T12:01:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_hb_err","is_error":true,"content":"error: blocked by upstream. Failed while testing my hook"}]}}
 EOF
+mkdir -p "$ASKS2_DIR/-home-deck-Projects-proj10"
+cat > "$ASKS2_DIR/-home-deck-Projects-proj10/bbbbbbbb-0011-4000-8000-000000000011.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-09-27T08:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_hb_other","is_error":true,"content":"blocked by pre-tool-use hook: refusing the push"}]}}
+EOF
 arun2() { CLAUDE_PROJECTS_DIR="$ASKS2_DIR" CLAUDE_SESSION_ARCHIVE="$ASKS2_ARCH" run "$@"; }
 
 arun2 asks --project proj1 && [ "$(wc -l < "$T/out")" = 1 ] \
@@ -1578,6 +1582,21 @@ arun2 asks --project proj9 && [ "$(wc -l < "$T/out")" = 1 ] \
   && [ "$(cut -f4,5 "$T/out")" = "$(printf 'deny\tscratch-delete')" ] \
   && ok "asks classifier denial with a distant hook word stays scratch-delete and ignores non-denial tool error" \
   || bad "asks classifier denial with distant hook word: rc=$rc $(cat "$T/out" "$T/err")"
+
+arun2 asks --project proj10; ask10_rc=$rc; ask10_out=$(cat "$T/out")
+arun2 stats --since 2026-09-27 --until 2026-09-27 --json; st10_rc=$rc
+if [ "$ask10_rc" = 1 ] && [ -z "$ask10_out" ] && [ "$st10_rc" = 0 ] && python3 -I -B -c '
+import json, sys
+d = json.load(sys.stdin)
+ec = {}
+for g in d["groups"]:
+    for k, v in g["error_classes"].items():
+        ec[k] = ec.get(k, 0) + v
+assert ec.get("other") == 1, ec
+assert not any(k.startswith("hook:") for k in ec), ec
+' < "$T/out"; then
+  ok 'a "blocked by ... hook" error outside the hook-error form is no ask, and stats counts it as other'
+else bad "blocked-by-hook other: asks rc=$ask10_rc out=[$ask10_out] stats rc=$st10_rc $(cat "$T/out" "$T/err")"; fi
 
 arun2 asks --json && python3 -I -B -c '
 import json, sys

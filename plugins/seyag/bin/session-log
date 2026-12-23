@@ -103,8 +103,9 @@ stats:    reads local transcripts only (--no-archive is accepted and has no effe
 asks:     owner-directed asks (auq, bang, deny, proseask) across local transcripts and the archive.
           --no-text blanks the text column (null in --json); project and short session id remain,
           privacy becomes structural. Categories: prod-deploy, worktree-removal, scratch-delete, force-push,
-          and other. Hook blocks are corrections to the agent, not asks; stats counts them per hook
-          (hook:<name>). Clockless archive asks or answers (_created_at without a real timestamp)
+          and other. Hook blocks are corrections to the agent, not asks; stats counts the local ones
+          reported as "hook error: [<hook>]:" per hook (hook:<name>), any other wording as other.
+          Clockless archive asks or answers (_created_at without a real timestamp)
           are marked unmeasured and emit an empty expired column (null in --json) instead of
           counting as unanswered or expired.
 Ids are shown shortened (transcript 8 chars, app and archive cse id 14 chars); a full id appearing inside printed

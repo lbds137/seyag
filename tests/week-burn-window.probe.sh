@@ -397,6 +397,13 @@ lane_err --rate --ceiling 98 "${L2[@]}"
 lane_err --bogus --ceiling 98 --rate 4 "${L2[@]}" --bogus
 lane_end "lane: a bad value is exit 2, named on stderr, nothing on stdout"
 
+lane_err "--ceiling=" --ceiling 0 --rate 4 "${L2[@]}"
+lane_err "--rate=" --ceiling 98 --rate 0 "${L2[@]}"
+lane_err "--margin-min=" --ceiling 98 --rate 4 --margin-min -1 "${L2[@]}"
+lane_err "--cap=" --ceiling 98 --rate 4 --read-at "$T" --week 80 --cap 101 --reset $((T+20000))
+lane_err "--week=" "${B[@]}" --week -1 --cap 90 --reset $((T+20000))
+lane_end "lane: a refused value is named by its flag"
+
 # The function and the command agree on a grid: every decided state from burn_state (imported
 # with the lib dir on sys.path, which must print nothing) equals the command's line.
 cat > "$tmp/agree.py" <<'PY'
@@ -471,6 +478,10 @@ lane_end "lane: a tiny rate prints start 0"
 lane_err "week=" "${B[@]}" --week -1 --cap 90 --reset $((T+20000))
 lane_check "90 hold - -" "${B[@]}" --week nan --cap 90 --reset $((T+20000)) --times
 lane_end "lane: a negative week is refused, an unreadable one holds"
+
+lane_check "90 hold - -" "${B[@]}" --week=-inf --cap 90 --reset $((T+20000)) --times
+lane_check "90 hold - -" "${B[@]}" --week=inf --cap 90 --reset $((T+20000)) --times
+lane_end "lane: an infinite week holds like nan"
 
 hout=$(env XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW" --help 2>"$tmp/err"); hrc=$?
 hfold=$(tr -s '[:space:]' ' ' <<< "$hout")
