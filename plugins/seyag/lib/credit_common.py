@@ -3,7 +3,7 @@ lib/credit_balance.py and lib/credit_provider.py: EPS, parse_ts, iso, money,
 is_num, is_count, and the pricing section (price_command, which runs the plugin's
 bin/price-table; load_prices, the long-prompt rate cards, rates_for and
 request_cost), and booked_requests, kind_spend and cap_kinds (the kind split of
-booked spend).
+booked spend). is_count is also used by bin/usage-sweep and lib/session_stats.py.
 
 Heavy stdlib modules (subprocess, shlex, re) stay imported inside the
 functions that need them, because the hook and the statusline run this path.
@@ -21,13 +21,17 @@ UNSPECIFIED = "unspecified"
 # ---------------------------------------------------------------- time helpers
 
 def parse_ts(s):
+    """An ISO-8601 time as UTC; a time outside the UTC calendar raises ValueError."""
     s = s.strip()
     if s.endswith("Z") or s.endswith("z"):
         s = s[:-1] + "+00:00"
     dt = datetime.fromisoformat(s)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+    try:
+        return dt.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise ValueError("time is outside the calendar: %s" % s) from exc
 
 
 def iso(dt):
@@ -191,7 +195,7 @@ def booked_requests(entry):
             continue
         try:
             at = parse_ts(x[0])
-        except (AttributeError, TypeError, ValueError, OverflowError):
+        except (AttributeError, TypeError, ValueError):
             continue
         kind = x[2].strip() if len(x) > 2 and isinstance(x[2], str) else ""
         if kind in ("", UNSPECIFIED):

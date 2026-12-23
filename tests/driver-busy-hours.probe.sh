@@ -57,6 +57,9 @@ out=$("$BIN" --slug demo --since 2026-10-26T10:03Z --until 2026-10-26T10:31:10Z 
 [ $rc = 2 ] && grep -q 'no folder' "$tmp/err" && ok "an unknown slug exits 2" || bad "unknown: rc=$rc $(cat "$tmp/err")"
 "$BIN" --slug demo --since 10/26 --until 2026-10-26 > /dev/null 2> "$tmp/err"; rc=$?
 [ $rc = 2 ] && grep -q 'bad time' "$tmp/err" && ok "a bad time is refused" || bad "bad time: rc=$rc $(cat "$tmp/err")"
+# A date outside the calendar in a zone west of UTC (year 1 local) is the same usage error, not a traceback.
+TZ=America/New_York "$BIN" --slug demo --since 0001-01-01 --until 2026-10-26 > /dev/null 2> "$tmp/err"; rc=$?
+[ $rc = 2 ] && grep -q 'bad time' "$tmp/err" && ! grep -q Traceback "$tmp/err" && ok "--since 0001-01-01 is a bad time" || bad "year 1 since: rc=$rc $(cat "$tmp/err")"
 "$BIN" --slug demo > /dev/null 2>&1; rc=$?
 [ $rc = 2 ] && ok "missing --since/--until exits 2" || bad "missing args: rc=$rc"
 help=$("$BIN" --help)   # captured first: under pipefail, grep -q exiting early would SIGPIPE the producer

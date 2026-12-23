@@ -66,6 +66,7 @@ TOK_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_t
 # Weight table (main = glm-5.3 family, glm54 = glm-5.4, flash = glm-5.3-flash): the legacy plan
 # rates from https://docs.z.ai/devpack/notice/usage-revision.md. Ids with no
 # rate of their own weigh as glm-5.3. Every id starting glm-5.4 takes the glm-5.4 weight.
+# Any edit to W makes every saved --calibrate anchor stale until it is recalibrated.
 # The peak window is matched in UTC+8 (hour and weekday both
 # Beijing-side); it is overridable for tests (test mode skips the weekday gate).
 W = {"main": (1.0, 3.0), "glm54": (0.67, 2.0), "flash": (0.4, 1.2)}  # (off-peak, peak)

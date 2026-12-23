@@ -107,6 +107,15 @@ run list --project BETA && [ "$(tail -1 "$T/out")" = "1 transcripts (0 app sessi
 run list --app cse_01AAAA && [ "$(tail -1 "$T/out")" = "2 transcripts (1 app sessions, 0 local-only); archive: none ($T/archive)" ] \
   && ok "--app prefix" || bad "--app: $(tail -1 "$T/out")"
 run list --since 2026-13-01; [ $rc = 2 ] && grep -q "YYYY-MM-DD" "$T/err" && ok "bad time exits 2 naming the forms" || bad "bad time: rc=$rc $(cat "$T/err")"
+# A --since outside the calendar (a day count past the date range; year 1 in a zone west of UTC) is the bad-time usage error, not a traceback.
+run list --since 99999999d; rc=$?
+if [ "$rc" = 2 ] && grep -q "bad time" "$T/err"; then
+  ok "a --since outside the calendar is a bad time"
+else bad "--since 99999999d: rc=$rc err=$(cat "$T/err")"; fi
+run list --since 0001-01-01; rc=$?
+if [ "$rc" = 2 ] && grep -q "bad time" "$T/err"; then
+  ok "--since 0001-01-01 is a bad time"
+else bad "--since 0001-01-01: rc=$rc err=$(cat "$T/err")"; fi
 
 # 3. grep
 run grep 'fix the parser' && grep -q "^2026-09-24 00:30  Projects-alpha  aaaaaaaa  user  please fix the parser$" "$T/out" \
@@ -1596,6 +1605,19 @@ CLAUDE_PROJECTS_DIR="$STM" "$SL" stats --since 2026-10-01 --until 2026-10-01 > /
 [ "$(jq '[g["zai:glm-5.3-flash"][k] for k in ("replies","tool_calls","input_tokens","output_tokens","cache_read_input_tokens","cache_creation_input_tokens")]')" = "[7, 2, 4, 0, 0, 0]" ] \
   && ok "stats: a bool, negative, string or infinite token count reads as 0, and calls with a wrong-typed id or name are counted" \
   || bad "5g malformed counts: $stm_json"
+
+# 5h. A log entry whose time is valid ISO but outside the UTC calendar (before year 1 in UTC) is
+#     skipped; the good entry beside it is still listed, and nothing tracebacks.
+OOR_P="$T/oor-projects"; OOR_DIR="$OOR_P/-home-deck-Projects-oorlist"; OOR_ID=eeeeeeee-1111-4000-8000-000000000021
+mkdir -p "$OOR_DIR"
+cat > "$OOR_DIR/$OOR_ID.jsonl" <<'EOF'
+{"type":"user","timestamp":"0001-01-01T00:00:00+01:00","message":{"role":"user","content":"stray early line"}}
+{"type":"user","timestamp":"2026-10-01T16:00:00Z","message":{"role":"user","content":"good entry kept"}}
+EOF
+CLAUDE_PROJECTS_DIR="$OOR_P" run list --since 2026-10-01 --until 2026-10-01; oor_rc=$?
+if [ "$oor_rc" = 0 ] && ! grep -q Traceback "$T/err" && grep -q "Projects-oorlist .* good entry kept$" "$T/out"; then
+  ok "list: an entry with an out-of-range time does not stop the listing"
+else bad "list out-of-range entry: rc=$oor_rc out=$(cat "$T/out") err=$(cat "$T/err")"; fi
 
 # 6. no full ids anywhere
 grep -q -e "$A_ID" -e "$B_ID" -e "$C_ID" -e "$D_ID" -e "$UNKNOWN" -e "$BRIDGE" -e "$CLOUD" -e "$ARCH_CLOUD" -e "$SKEW" "$ALL" \

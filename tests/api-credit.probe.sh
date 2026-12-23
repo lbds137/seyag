@@ -2935,6 +2935,14 @@ if [ "$bad_rcs" = "2 2 2 2 2" ] && cmp -s "$L" "$B/before"; then
   ok "46h: unset SYG_CREDIT_LEDGER, non-JSON stdin, no usage, no model and a bad ts each exit 2, ledger unchanged"
 else bad "46h: rcs=$bad_rcs"; fi
 
+# 46h2. An out-of-range ts (valid ISO, but before year 1 in UTC) is refused by name: exit 2,
+#       the ts message on stderr, nothing written.
+cp "$L" "$B/before"
+bk "$L" book:clf "$(U m-a r9 0001-01-01T00:00:00+01:00 '{"input_tokens":1}')" > /dev/null
+if [ "$(cat "$B/rc")" = 2 ] && grep -q 'ts is not an ISO-8601 time' "$B/err" && cmp -s "$L" "$B/before"; then
+  ok "book: an out-of-range ts is refused by name, nothing written"
+else bad "book out-of-range ts: rc=$(cat "$B/rc") err=$(cat "$B/err")"; fi
+
 # 46i. A failing price table exits 1 before the ledger exists.
 bk "$B/pf.jsonl" book:clf "$(U m-a r9 2026-10-12T10:00:00Z '{"input_tokens":1}')" SYG_CREDIT_PRICE_TABLE_CMD="$T/pt-fail.sh" > /dev/null
 if [ "$(cat "$B/rc")" = 1 ] && [ ! -e "$B/pf.jsonl" ]; then
@@ -3485,6 +3493,48 @@ if [ "$rw48" = 1 ] && [ "$rc48" = 0 ] && ! grep -q Traceback <<< "$w48" \
   && [[ "$(sed -n 2p <<< "$e48")" == *'; provider cached '* ]]; then
   ok "48m: a stale sum fetched at 0001-01-01 is shown without a stamp west of UTC (exit 0, no traceback); east shows one"
 else bad "48m: rewrite $rw48 rc $rc48 west='$w48' east='$e48'"; fi
+
+# 49a. One bad record costs only itself: a line with an out-of-range time is skipped by the hook,
+#      the good line is booked at its price, and stderr is empty.
+mkdir -p "$T/oor"
+uline msg-og1 req-og1 m-a ${D1}T10:00:00Z $M 0 > "$P/OOR.jsonl"
+uline msg-og2 req-og2 m-a 0001-01-01T00:00:00+01:00 $M 0 >> "$P/OOR.jsonl"
+hk OOR "$T/oor/l.jsonl" 2> "$T/oor/err"; rc49a=$?
+if [ "$rc49a" = 0 ] && [ ! -s "$T/oor/err" ] \
+  && jq -s -e --arg d "$D1" '([.[]|select(.session_id=="OOR" and .day==$d)|.cost_usd]|add) == 1' "$T/oor/l.jsonl" > /dev/null; then
+  ok "hook: a line with an out-of-range time costs only itself"
+else bad "hook out-of-range time: rc=$rc49a err=$(cat "$T/oor/err") ledger=$(cat "$T/oor/l.jsonl" 2>/dev/null)"; fi
+
+# 49b. A count of 1e300 tokens reads as 0: the bad line has no usable tokens, so only the good
+#      line's cost and its input tokens are booked.
+mkdir -p "$T/huge"
+uline msg-hg1 req-hg1 m-a ${D1}T10:00:00Z $M 0 > "$P/HUGE.jsonl"
+uline msg-hg2 req-hg2 m-a ${D1}T10:05:00Z 1e300 0 >> "$P/HUGE.jsonl"
+hk HUGE "$T/huge/l.jsonl" 2> "$T/huge/err"; rc49b=$?
+if [ "$rc49b" = 0 ] \
+  && jq -s -e --arg d "$D1" '([.[]|select(.session_id=="HUGE" and .day==$d)|.cost_usd]|add) == 1' "$T/huge/l.jsonl" > /dev/null \
+  && jq -s -e --arg d "$D1" '([.[]|select(.session_id=="HUGE" and .day==$d)|.models["m-a"].input_tokens]|add) == 1000000' "$T/huge/l.jsonl" > /dev/null; then
+  ok "hook: a 1e300 token count reads as 0"
+else bad "hook 1e300: rc=$rc49b err=$(cat "$T/huge/err") ledger=$(cat "$T/huge/l.jsonl" 2>/dev/null)"; fi
+
+# 49c. balance skips a ledger row whose last_ts is out of range (it would otherwise raise) and
+#      still subtracts the good entry: 10 granted, 3 spent -> 7 remaining; exit 0, no traceback.
+printf '{"currency":"USD","grants":[{"amount":10,"granted":"2026-10-01"}]}\n' > "$T/bo-g.json"
+{ entry bg 2026-10-10 2026-10-10T10:00:00Z 3
+  printf '{"session_id":"bo","day":"2026-10-10","first_ts":"0001-01-01T00:00:00+01:00","last_ts":"0001-01-01T00:00:00+01:00","cost_usd":50,"raw_last":0}\n'
+} > "$T/bo.jsonl"
+b49c=$(ac SYG_CREDIT_LEDGER="$T/bo.jsonl" SYG_CREDIT_GRANTS="$T/bo-g.json" SYG_CREDIT_NOW=2026-10-12T12:00:00Z -- balance --json 2> "$T/bo.err"); rc49c=$?
+if [ "$rc49c" = 0 ] && ! grep -q Traceback "$T/bo.err" && near "$(jq .remaining_usd <<< "$b49c")" 7; then
+  ok "balance: a ledger row with an out-of-range last_ts is skipped"
+else bad "balance out-of-range last_ts: rc=$rc49c err=$(cat "$T/bo.err") out=$b49c"; fi
+
+# 49d. calibrate --at with an out-of-range time is a usage error: exit 2, the message, no anchor.
+rm -f "$T/cal-oor.jsonl.anchor.json"
+ac SYG_CREDIT_LEDGER="$T/cal-oor.jsonl" SYG_CREDIT_NOW=2026-10-12T16:00:00Z -- calibrate 10 --at 0001-01-01T00:00:00+01:00 > /dev/null 2> "$T/cal-oor.err"; rc49d=$?
+if [ "$rc49d" = 2 ] && grep -q -- '--at needs a full ISO-8601 timestamp' "$T/cal-oor.err" && [ ! -e "$T/cal-oor.jsonl.anchor.json" ]; then
+  ok "calibrate --at with an out-of-range time is a usage error"
+else bad "calibrate --at out-of-range: rc=$rc49d err=$(cat "$T/cal-oor.err")"; fi
+
 unset -f kb no_unc ck pvk lbal
 }
 phase_107

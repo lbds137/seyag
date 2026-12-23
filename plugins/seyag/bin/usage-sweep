@@ -90,6 +90,7 @@ try:
 except Exception:
     pass
 
+# lib/ is required here: the try above covers only the config knobs, so a missing lib/ fails this import.
 from credit_common import is_count  # noqa: E402
 
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")

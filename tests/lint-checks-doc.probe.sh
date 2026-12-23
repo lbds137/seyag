@@ -14,6 +14,7 @@ fail=0
 check_doc() {
   local tok t word line col cells c1 c2 n=0
   while IFS= read -r line; do
+    # IFS='|' splits on every pipe: an escaped pipe (\|) in a cell would shift the columns.
     IFS='|' read -r _ c1 c2 _ <<<"$line"
     for col in 1 2; do
       if [ "$col" = 1 ]; then cells=$c1; else cells=$c2; fi
@@ -38,12 +39,18 @@ while IFS= read -r line; do echo "FAIL: docs/lint-checks.md names an untracked p
 cp "$DOC" "$POS"
 printf '%s\n' '| control | `tests/no-such-control.probe.sh` |' \
   '| `docs/no-such-first.md` | `tests/pipe-early-exit.probe.sh` |' \
-  '| a folder | `tests/` |' >> "$POS"
+  '| a folder | `tests/` |' \
+  '| `docs/` | `tests/pipe-early-exit.probe.sh` |' >> "$POS"
 pos_out=$(check_doc "$POS")
 if grep -Fxq 'M tests/no-such-control.probe.sh' <<<"$pos_out"; then
   echo "ok:   positive control reports an invented path"
 else
   echo "FAIL: positive control did not report the invented path"; fail=1
+fi
+if ! grep -Exq '[PM] docs/' <<<"$pos_out"; then
+  echo "ok:   positive control: a folder token in the first column is not checked"
+else
+  echo "FAIL: positive control checked a folder token in the first column: $(grep -E '[PM] docs/' <<<"$pos_out" | tr '\n' ' ')"; fail=1
 fi
 if grep -Fxq 'M docs/no-such-first.md' <<<"$pos_out" && ! grep -Exq '[PM] tests/' <<<"$pos_out"; then
   echo "ok:   positive control reports an invented docs/ first-column path and no tests/ folder token"
