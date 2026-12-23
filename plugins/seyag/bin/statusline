@@ -751,8 +751,9 @@ elif [ "$vendor_lane" = zai ]; then
     # Default path: read the cache file first (its --json prints exactly these
     # bytes), so no python runs per tick on a warm cache and the render shows
     # the cache as it was before any refresh. A render starts at most one
-    # refresh, when the cache is more than 120 s old (the TTL and the comparison
-    # of stale() in bin/zai-usage). Who starts it: if the cache gave percentages,
+    # refresh, when the cache is more than 120 s old (the TTL, and the comparison
+    # of stale() in bin/zai-usage, which holds to the second: whole seconds here,
+    # floats there). Who starts it: if the cache gave percentages,
     # the render starts one detached --json --bg after reading it; if it gave
     # none (missing or pct-less), the --line fallback below starts its own.
     # A set, non-empty SYG_STATUSLINE_ZAI_USAGE keeps the legacy data path
@@ -938,6 +939,8 @@ else
     usage_mt=$(stat -c %Y "$usage_cache" 2>/dev/null || echo 0)
     refresh_mt=$(stat -c %Y "$usage_refreshing" 2>/dev/null || echo 0)
     cache_age=$(( $(date +%s) - usage_mt ))
+    # -ge because this TTL is the file's own, with no helper to agree with: a cache exactly
+    # usage_ttl seconds old is due.
     if [ "$cache_age" -ge "$usage_ttl" ] \
         && [ "$(( $(date +%s) - refresh_mt ))" -ge "$usage_ttl" ] \
         && command -v curl &>/dev/null; then

@@ -163,9 +163,9 @@ CHECKS_REPORT_TIMEOUT_S = 60
 # Floor on the `gh pr checks --watch` bound, which is otherwise whatever is left
 # of PR_CI_WAIT_MAX_S once the gate releases.
 WATCH_MIN_S = 5
-# Re-read delay before believing a head-SHA mismatch (see confirm_head_sha).
-# Not exposed as a knob: it fires at most once per run, so it costs the
-# probe a few real seconds rather than minutes.
+# Re-read delay for two re-reads, each at most once a run: the head-SHA mismatch
+# re-read (see confirm_head_sha) and the UNKNOWN mergeable re-read (see
+# report_pr_mergeable). Not exposed as a knob: each costs a few real seconds, not minutes.
 HEAD_RECHECK_S = 3
 
 SENTINELS = {
