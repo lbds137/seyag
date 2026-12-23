@@ -56,6 +56,15 @@ run 2 $'x=$(cd b\nrm -rf n)'                    # a newline inside $() separates
 run 2 'echo "$(rm -rf X)"'
 run 2 'echo ${x:-a #b}; echo "$(rm -rf X)"'
 run 2 'echo "$(echo ${x:-a #b}; rm -rf X)"'
+# The quote readers must find the end of an ANSI-C string, and `$$` before a quote is the PID.
+run 2 $'echo $\'a \\\'b\'; echo "$(rm -rf X)"; echo \'x\''
+run 2 $'echo $\'a \\\'b\'; echo "`rm -rf X`"; echo \'x\''
+run 2 $'echo $\'a\\\\\'; echo "$(rm -rf X)"; echo \'x\''
+run 2 $'echo $$\'a\\\'; echo "$(rm -rf X)"; echo \'x\''
+run 2 $'echo $$\'a\\\'; rm -rf X; echo \'x\''
+run 2 $'echo $$$\'a \\\'b\'; echo "$(rm -rf X)"; echo \'x\''
+run 0 $'echo $\'a \\\'b "$(rm -rf X)"\'; echo \'x\''
+run 0 $'echo \'a $(rm -rf X)\'; echo \'x\''
 run 2 $'echo "$(cat <<EOF | bash\nrm -rf X\nEOF\n)"'  # a body fed to a shell inside a quoted span runs
 run 2 $'echo `bash <<EOF\nrm -rf X\nEOF\n`'
 run 2 'x="$(rm -rf X)"'

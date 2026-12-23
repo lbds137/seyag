@@ -1581,6 +1581,14 @@ new_case; invoke 'echo ${x:-a #b}; x="$(gh -R $(calc) pr merge 2002)"'
 assert_stderr_has "gh -R \$(calc) behind a \${x:-a #b}: refused as unresolvable" 'MERGE SCOPE UNRESOLVABLE'
 new_case; invoke 'echo ${x:-a #b} # "$(gh pr merge 2002 --rebase)"'
 assert_exit "merge in a real comment after a \${x:-a #b}: does not arm" 0
+new_case; invoke $'echo $\'a \\\'b\'; echo "$(gh pr merge 2002 --rebase)"; echo \'x\''
+assert_exit "merge in a quoted substitution behind an escaped quote in $'…': blocks" 2
+new_case; invoke $'echo $$\'a\\\'; echo "$(gh pr merge 2002 --rebase)"; echo \'x\''
+assert_exit "merge in a quoted substitution behind \$\$'a\\': blocks" 2
+new_case; invoke $'echo $$\'a\\\'; gh pr merge 2002 --rebase; echo \'x\''
+assert_exit "merge behind \$\$'a\\': blocks" 2
+new_case; invoke $'echo $\'a \\\'b "$(gh pr merge 2002 --rebase)"\'; echo \'x\''
+assert_exit "merge inside a \$'…' string with an escaped quote: still blocks (the single-quote skip falls back)" 2
 
 new_case; invoke 'GH_REPO=$(calc) gh pr merge 2002 --rebase'
 assert_exit "non-literal GH_REPO=\$(calc) prefix: refused" 2
