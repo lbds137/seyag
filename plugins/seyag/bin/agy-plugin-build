@@ -7,8 +7,10 @@
 # plugin hooks only from there), so agy installs it natively.
 #
 # Usage: agy-plugin-build OUT
-#   Exit 0 on success, 1 on a build error (message on stderr naming the file),
-#   2 on a usage error (OUT exists and is not an empty directory included).
+#   Exit 0 on success, 1 on a build error (message on stderr naming the file;
+#   once OUT exists, a failed build leaves it part-built and the message names
+#   it), 2 on a usage error (OUT exists and is not an empty directory, or lies
+#   inside this plugin).
 
 set -uo pipefail
 
@@ -16,7 +18,8 @@ usage() {
   cat <<'EOF'
 Usage: agy-plugin-build OUT
 Writes a native agy plugin tree built from this plugin into OUT (which must not
-exist, or be an empty directory), then: agy plugin install OUT
+exist, or be an empty directory, and lie outside this plugin), then: agy plugin
+install OUT
 EOF
 }
 
@@ -35,7 +38,17 @@ if [ "$#" -ne 1 ] || [ -z "$1" ]; then
   usage >&2
   exit 2
 fi
+SELF=$(readlink -f "${BASH_SOURCE[0]}") || die "cannot resolve ${BASH_SOURCE[0]}"
+SRC=$(cd "$(dirname "$SELF")/.." && pwd -P) || die "cannot resolve the plugin root"
 OUT=$1
+# A copy into itself would leave a half-copied tree in the source.
+OUT_REAL=$(readlink -m -- "$OUT") || die "cannot resolve $OUT"
+case "$OUT_REAL/" in
+  "$SRC"/*)
+    echo "agy-plugin-build: $OUT is inside the plugin ($SRC); choose a directory outside it" >&2
+    exit 2
+    ;;
+esac
 if [ -e "$OUT" ] || [ -L "$OUT" ]; then
   if [ ! -d "$OUT" ] || [ -L "$OUT" ] || [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
     echo "agy-plugin-build: $OUT exists and is not an empty directory" >&2
@@ -43,12 +56,12 @@ if [ -e "$OUT" ] || [ -L "$OUT" ]; then
   fi
 fi
 
-SELF=$(readlink -f "${BASH_SOURCE[0]}") || die "cannot resolve ${BASH_SOURCE[0]}"
-SRC=$(cd "$(dirname "$SELF")/.." && pwd -P) || die "cannot resolve the plugin root"
 MANIFEST="$SRC/.claude-plugin/plugin.json"
 [ -f "$MANIFEST" ] || die "$MANIFEST is missing"
 
 mkdir -p "$OUT" || die "cannot create $OUT"
+# From here on a failure leaves a part-built tree; name it, so it is not installed.
+trap 'rc=$?; [ "$rc" -eq 0 ] || echo "agy-plugin-build: $OUT is incomplete; remove it before building again" >&2' EXIT
 cp -a "$SRC/." "$OUT/" || die "cannot copy $SRC into $OUT"
 find "$OUT" -name __pycache__ -type d -prune -exec rm -r -- {} + 2>/dev/null
 # agy reads plugin hooks only from the root hooks.json; hooks/run.sh reads
@@ -102,17 +115,25 @@ for f in "$OUT"/agents/*.md; do
     }
     function tool_fail(t) {
       printf "agy-plugin-build: %s: unsupported tool \"%s\" (expected Read, Glob, Grep, Edit, MultiEdit, Write, Bash, WebSearch, WebFetch, or agy'\''s read_file, edit_file, write_file, run_command, manage_task, search_web)\n", file, t > "/dev/stderr"
+      failed = 1
       exit 1
     }
     function empty_fail() {
-      printf "agy-plugin-build: %s: empty tools value; write the tool names on one line\n", file > "/dev/stderr"
+      printf "agy-plugin-build: %s: empty tools value; write the tool names on one line, or drop the tools line to allow every tool\n", file > "/dev/stderr"
+      failed = 1
       exit 1
     }
     function fail(v) {
       printf "agy-plugin-build: %s: unsupported model \"%s\" (expected opus, sonnet, haiku, inherit, pro, flash, flash_lite)\n", file, v > "/dev/stderr"
+      failed = 1
       exit 1
     }
-    NR == 1 { infm = ($0 == "---"); print; next }
+    function front_fail(what) {
+      printf "agy-plugin-build: %s: %s; an agent file starts with a --- line, its keys, and a second --- line\n", file, what > "/dev/stderr"
+      failed = 1
+      exit 1
+    }
+    NR == 1 { if ($0 != "---") front_fail("no frontmatter"); infm = 1; print; next }
     infm && $0 == "---" {
       # Claude Code gives an agent without a tools line every tool; agy gives it a
       # small read-only set, so the full agy list is written in its place.
@@ -160,6 +181,11 @@ for f in "$OUT"/agents/*.md; do
     infm && /^mainAgent:/ { seen_main = 1 }
     infm && /^subagent:/ { seen_sub = 1 }
     { print }
+    END {
+      if (failed) exit 1
+      if (NR == 0) front_fail("no frontmatter")
+      if (infm) front_fail("the frontmatter never closes")
+    }
   ' "$f" >"$tmp"
   rc=$?
   if [ "$rc" -ne 0 ]; then

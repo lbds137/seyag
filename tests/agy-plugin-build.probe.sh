@@ -1,7 +1,8 @@
 #!/bin/bash
-# Fixture check for bin/agy-plugin-build: the generated native agy tree (manifest,
-# hooks.json, always-on core rule, agent model tiers), the PreToolUse guard it
-# wires (deny/allow through the generated command), and every refusal.
+# Fixture check for bin/agy-plugin-build: the generated native agy tree
+# (manifest, hooks.json, always-on core rule, agent model tiers, tool names and
+# subagent fields, no hooks/hooks.json), the PreToolUse guard it wires
+# (deny/allow through the generated command), and every refusal.
 # Usage: tests/agy-plugin-build.probe.sh   (from anywhere)
 
 set -uo pipefail
@@ -247,6 +248,64 @@ if [ "$rc" = 0 ] && [ "$(grep -c '^subagent:' <<<"$fm10")" = 1 ] && grep -Fxq 'm
 else
   bad "subagent key: rc=$rc $(cat "$T/out10/agents/j.md" 2>&1)"
 fi
+
+mkfx "$T/fx11"
+cat >"$T/fx11/agents/k.md" <<'EOF_K'
+---
+name: k
+mainAgent: true
+tools: run_command, WebSearch, MultiEdit, WebFetch
+---
+body
+EOF_K
+"$T/fx11/bin/agy-plugin-build" "$T/out11" >/dev/null 2>&1; rc=$?
+fm11=$(fm "$T/out11/agents/k.md")
+if [ "$rc" = 0 ] && [ "$(grep '^mainAgent:' <<<"$fm11")" = 'mainAgent: true' ] && grep -Fxq 'subagent: true' <<<"$fm11"; then
+  ok "an existing mainAgent key keeps its value and is not written twice"
+else
+  bad "mainAgent key: rc=$rc $(cat "$T/out11/agents/k.md" 2>&1)"
+fi
+if grep -Fxq 'tools: [run_command, search_web, edit_file]' <<<"$fm11"; then
+  ok "an agy-native tool name is kept; WebSearch, WebFetch and MultiEdit map to agy's names"
+else
+  bad "native and mapped tools: $(grep '^tools:' <<<"$fm11")"
+fi
+
+# q. an agent file agy would get unmapped stops the build: no frontmatter, a block that never closes, an
+# empty file. Each message names the file, and the half-built OUT is named so it is not installed.
+agent_refused() { # $1 name, $2 text the message must hold, $3 file content (printf format)
+  mkfx "$T/fx-$1"
+  # shellcheck disable=SC2059  # the content is a printf format on purpose
+  printf -- "$3" >"$T/fx-$1/agents/$1.md"
+  "$T/fx-$1/bin/agy-plugin-build" "$T/out-$1" >/dev/null 2>"$T/err-$1"; rc=$?
+  if [ "$rc" = 1 ] && grep -qF "agents/$1.md: $2" "$T/err-$1" && grep -qF "$T/out-$1 is incomplete" "$T/err-$1"; then
+    ok "agent refused ($1): exit 1 naming the file and the incomplete OUT"
+  else
+    bad "agent refused ($1): rc=$rc stderr=$(cat "$T/err-$1")"
+  fi
+}
+agent_refused nofront 'no frontmatter' 'just a body\nmodel: opus\n'
+agent_refused unclosed 'the frontmatter never closes' '---\nname: u\nmodel: opus\nbody\n'
+agent_refused emptyfile 'no frontmatter' ''
+agent_refused emptylist 'empty tools value' '---\nname: e\ntools: []\n---\nbody\n'
+grep -qF 'or drop the tools line to allow every tool' "$T/err-emptylist" \
+  && ok "an empty tools list: the message says what dropping the line does" || bad "empty list message: $(cat "$T/err-emptylist")"
+
+# r. an OUT inside the plugin is refused before anything is written: a copy into itself would leave a
+# half-copied tree in the source. A path through a symlink is the same place.
+mkfx "$T/fx12"; ln -s "$T/fx12" "$T/fx12-link"
+"$T/fx12/bin/agy-plugin-build" "$T/fx12/build" >/dev/null 2>"$T/err12"; rc1=$?
+"$T/fx12/bin/agy-plugin-build" "$T/fx12-link/new/build" >/dev/null 2>&1; rc2=$?
+if [ "$rc1" = 2 ] && [ "$rc2" = 2 ] && grep -qF "$T/fx12/build is inside the plugin" "$T/err12" \
+  && [ ! -e "$T/fx12/build" ] && [ ! -e "$T/fx12/new" ]; then
+  ok "an OUT inside the plugin exits 2 and writes nothing"
+else
+  bad "OUT inside the plugin: rc=$rc1/$rc2 stderr=$(cat "$T/err12") left: $(ls "$T/fx12")"
+fi
+# A sibling whose name only starts like the plugin folder's is outside it.
+"$T/fx12/bin/agy-plugin-build" "$T/fx12-out" >/dev/null 2>"$T/err12b"; rc=$?
+[ "$rc" = 0 ] && [ ! -s "$T/err12b" ] && ok "an OUT beside the plugin builds, with no incomplete note" \
+  || bad "OUT beside the plugin: rc=$rc stderr=$(cat "$T/err12b")"
 
 # p. agy's own strict validator, when agy is on PATH.
 if command -v agy >/dev/null 2>&1; then
