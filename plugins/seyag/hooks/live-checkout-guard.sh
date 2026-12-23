@@ -53,6 +53,10 @@
 #         `--ff-only`, or with `--rebase` / `-r` (except `--rebase=false`), or
 #         `pull --ff-only` with a remote other than `origin` or a refspec other
 #         than the default branch;
+#       - `pull` or `merge` (any form, except `-h`/`--help` and `merge --abort`
+#         or `--quit`) while a checkout-hold marker is set on the main working
+#         tree (`<root>/.git/seyag-checkout-hold`, written by bin/checkout-hold);
+#         the banner names the hold and its reason;
 #       - `apply` with `--apply` or `--index`, or without `--check` / `--stat` /
 #         `--numstat` / `--summary`;
 #       - `clean` without `-n` / `--dry-run`;
@@ -65,7 +69,8 @@
 #       - `merge` / `rebase` / `cherry-pick` / `revert` / `am` with `--abort`
 #         or `--quit`;
 #       - `pull --ff-only` (with no positional, `origin` alone, or `origin`
-#         plus the default branch), `fetch`, all read-only subcommands;
+#         plus the default branch, and no hold set), `fetch`, all read-only
+#         subcommands;
 #       - `worktree add|list|remove|prune`;
 #       - `branch` (creating a branch ref does not move the checkout).
 #

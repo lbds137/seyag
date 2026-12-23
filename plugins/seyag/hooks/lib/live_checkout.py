@@ -19,9 +19,12 @@ passes run.sh's cache prefix as SYG_PY_CACHE_ARG (-I ignores PYTHONPYCACHEPREFIX
 Contract:
   - input: the command text on fd 3; env CWD (the payload cwd) and LIVE_ROOTS
     (newline-separated live roots, each already a realpath).
-  - output: when the command blocks, exactly three lines on stdout: the live
-    root, its default branch, and the reason. Otherwise nothing; the module
-    exits 0 by sys.exit(0) when there is nothing to judge.
+  - output: when the command blocks, three lines on stdout: the live root, its
+    default branch, and the reason. A block for a held checkout (a pull or
+    merge while <live root>/.git/seyag-checkout-hold exists) adds a fourth
+    line: the hold's reason, its first line with whitespace collapsed and at
+    most 500 characters, or "(no reason recorded)". Otherwise nothing; the
+    module exits 0 by sys.exit(0) when there is nothing to judge.
   - fail-open is the caller's job: any exception here exits non-zero with
     stdout empty, and the caller treats that as allow.
 """
@@ -675,6 +678,35 @@ def judge_declared(subcmd, rest, has_git_dir, gd_expanded, gd_unexpanded, cur_di
     ctx.blocking.append((top or ident, "", f"git {subcmd} in a repository not on the declared list"))
 
 
+HOLD_FILE = "seyag-checkout-hold"
+HOLD_REASON_MAX = 500
+NO_HOLD_REASON = "(no reason recorded)"
+
+
+def hold_reason(path):
+    """The hold's reason for the fourth output line: the marker's first line,
+    whitespace collapsed, at most 500 characters; empty or unreadable marker
+    gives NO_HOLD_REASON."""
+    try:
+        with open(path, "rb") as fh:
+            first = fh.readline()
+    except OSError:
+        return NO_HOLD_REASON
+    text = " ".join(first.decode("utf-8", "replace").split())[:HOLD_REASON_MAX]
+    return text or NO_HOLD_REASON
+
+
+def hold_exempt(subcmd, rest):
+    """A help request is never a pull into the checkout; a merge that aborts or
+    quits (before any `--`) does not move its files either."""
+    if "-h" in rest or "--help" in rest:
+        return True
+    if subcmd == "merge":
+        before_dd = rest[: rest.index("--")] if "--" in rest else rest
+        return "--abort" in before_dd or "--quit" in before_dd
+    return False
+
+
 def judge_subcommand(subcmd, rest, default_br, eff_dir):
     if subcmd == "switch":
         return judge_switch(rest, default_br)
@@ -997,6 +1029,11 @@ def judge_git(argv, unwrapped, info, state, ctx):
     # repository was discovered from there and no other work tree is named.
     eff_dir = start_dir if (repo_live_root and not has_git_dir and not has_work_tree) else live_root
     def_br = default_branch(live_root)
+    if subcmd in ("pull", "merge") and not hold_exempt(subcmd, rest):
+        hold = os.path.join(live_root, ".git", HOLD_FILE)
+        if os.path.exists(hold):
+            ctx.blocking.append((live_root, def_br, f"git {subcmd} in a held live checkout", hold_reason(hold)))
+            return
     reason = judge_subcommand(subcmd, rest, def_br, eff_dir)
     if reason:
         ctx.blocking.append((live_root, def_br, reason))
@@ -1057,7 +1094,10 @@ while ctx.leftovers:
 if not ctx.blocking:
     sys.exit(0)
 
-root, def_br, reason = ctx.blocking[0]
+first = ctx.blocking[0]
+root, def_br, reason = first[:3]
 print(root)
 print(def_br)
 print(reason)
+if len(first) > 3:
+    print(first[3])
