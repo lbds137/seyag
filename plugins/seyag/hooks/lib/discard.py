@@ -82,6 +82,7 @@ import commit_diff
 import scratch_roots
 from shell_quotes import (
     QUOTED_SPAN,
+    strip_comments,
     strip_heredoc_bodies,
     strip_quoted_indexed,
     strip_redirections,
@@ -513,7 +514,9 @@ def _step0_structure_matches(raw):
     refuses the allowance (fail closed: the command asks). This matches the
     shipped structure only; it does not simulate bash, and a bespoke script
     that shadows these shapes differently still asks."""
-    res = strip_quoted_indexed(strip_heredoc_bodies(raw))
+    body_free = strip_heredoc_bodies(raw)
+    # An apostrophe in a comment leaves the plain view unbalanced; bash never reads it.
+    res = strip_quoted_indexed(body_free) or strip_quoted_indexed(strip_comments(body_free))
     if res is None:
         return False
     view, values = res
@@ -894,9 +897,6 @@ def _main():
     cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
     payload_cwd = os.environ.get("CWD", "")
     session_id = os.environ.get("DG_SESSION", "")
-
-    if strip_quoted_indexed(strip_heredoc_bodies(cmd)) is None:  # unbalanced quotes: fail open
-        sys.exit(0)
 
     def run_command(argv, state, ctx):
         unwrapped, _ = unwrap_runners(argv)

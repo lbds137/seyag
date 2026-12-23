@@ -254,6 +254,11 @@ fi
 hook 0 "y2 commit A, session '..' (invalid)" "$WT_A" "git commit -m x" ".."
 hook 0 "y2b push B, session '..' (invalid)" "$WT_B" "git push" ".."
 hook 0 "y3 push B in a session with no prior commit, on a non-commit command" "$WT_B" "ls" c20
+# An odd quote anywhere does not hide the commit or the push from the walk.
+hook 0 "oq1 commit A" "$WT_A" "git commit -m x" oq1
+hook 2 "oq1b apostrophe in a comment before a push in B blocks" "$WT_B" $'# it\'s\ngit push' oq1
+hook 0 "oq2 commit A behind a comment with an apostrophe" "$WT_A" $'# it\'s\ngit commit -m x' oq2
+hook 2 "oq2b that commit is recorded, so a push in B blocks" "$WT_B" "git push" oq2
 
 echo "---"
 echo "$count cases"

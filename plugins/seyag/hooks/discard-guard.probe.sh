@@ -304,6 +304,9 @@ pass "restore -S f passes"          "$REPO" "git restore -S f"
 deny "restore -sStash~1 a dirty path denies" "$WT_DIRTY" "git restore -sStash~1 f"
 pass "restore -S -sHEAD f passes"   "$REPO" "git restore -S -sHEAD f"
 deny "restore a dirty path denies"    "$WT_DIRTY" "git restore f"
+deny "restore :/ in a dirty tree denies" "$WT_DIRTY" "git restore :/"
+deny "restore :(exclude) with other dirty files denies" "$WT_DIRTY" "git restore ':(exclude)f'"
+pass "restore :/ in a clean tree passes" "$WT_AGENT" "git restore :/"
 deny "restore --staged --worktree a staged path denies" "$WT_DIRTY" "git restore --staged --worktree staged-f"
 deny "restore an untracked path denies" "$WT_DIRTY" "git restore new-file"
 ask  "restore \$P (variable path) asks" "$REPO" "git restore \$P"
@@ -437,9 +440,9 @@ HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE=)
 # --- the single fenced bash block containing REQ= — so a drift there (an
 # --- apostrophe back in a comment, the identity gate gone) is caught by
 # --- these rows, because the extracted text is what they test. Extraction
-# --- fails the probe loudly. The block's comments carry no apostrophe: an
-# --- odd quote anywhere in the raw command makes the guard fail open
-# --- (unjudged silent pass) before the judge runs. ---
+# --- fails the probe loudly. The shipped block is kept quote-balanced so
+# --- the other quote-reading guards can parse it; the setup check below
+# --- holds that. ---
 REQ_SHA=$(git -C "$REPO" rev-parse HEAD)
 SKILL_MD="$SCRIPT_DIR/../skills/delegation/SKILL.md"
 [ -f "$SKILL_MD" ] || { echo "FAIL [setup]: missing $SKILL_MD"; exit 1; }
@@ -457,7 +460,7 @@ sys.path.insert(0, sys.argv[2])
 from shell_quotes import strip_quoted_indexed
 if strip_quoted_indexed(hits[0]) is None:
     sys.stderr.write(
-        "FAIL [setup]: the SKILL.md step-0 block is quote-unbalanced; the guard fails open on odd quotes\n"
+        "FAIL [setup]: the SKILL.md step-0 block is quote-unbalanced; keep it balanced so the quote-reading guards can parse it\n"
     )
     sys.exit(1)
 sys.stdout.write(hits[0])
@@ -487,6 +490,26 @@ deny_line "skill step-0 block with a dirty WT tree names the dirty count and rou
   "route: commit or clean the unit worktree (4 path(s) dirty), then rerun the step-0 block - the block's reset is unreachable while the tree is dirty"
 deny_line "checkout HEAD -- an unstaged path denies with the commit-or-snapshot route" "$WT_DIRTY" \
   "git checkout HEAD -- f" "route: commit or snapshot the named paths first, then retry"
+
+# --- an odd quote anywhere in the command does not switch the guard off: the
+# --- walk handles comments and open quotes, so a git form is judged wherever
+# --- it sits. The step-0 block is judged with an apostrophe in its comment too.
+# --- Bounds: an unterminated quote is judged as written. ---
+apos_cmd() {  # the extracted block with an apostrophe in its REQ comment
+  skill_cmd "$1" | sed "s|^REQ=\(.*\)# probe\$|REQ=\1# round-1's lows|"
+}
+ask  "apostrophe in a comment before a reset asks" "$REPO" $'# it\'s\ngit reset --hard HEAD~1'
+ask  "apostrophe in a trailing comment asks" "$REPO" "git reset --hard HEAD~1 # it's"
+ask  "reset before a later open quote asks" "$REPO" $'git reset --hard HEAD~1\necho \'oops'
+ask  "reset after an open quote on its line asks" "$REPO" "echo 'oops; git reset --hard HEAD~1"
+ask  "private-use character does not switch the guard off" "$REPO" "echo "$'\xee\x80\x80'"; git reset --hard HEAD~1"
+ask  "73 KB command with an open quote still asks" "$REPO" "$BIGPAD; git reset --hard HEAD~1; echo 'oops"
+pass "apostrophe in a comment before a harmless git command passes" "$REPO" $'# it\'s\ngit checkout main'
+pass "step-0 block with an apostrophe in a comment, clean agent worktree" "$REPO" "$(apos_cmd "$WT_AGENT")"
+deny "step-0 block with an apostrophe in a comment, dirty WT tree" "$REPO" "$(apos_cmd "$WT_DIRTY")"
+ask  "step-0 block with an apostrophe in a comment and a second reset asks" "$REPO" "$(apos_cmd "$WT_AGENT")"$'\n'"git reset --hard HEAD~1"
+ask  "step-0 block with an apostrophe in a comment and a cd before the reset asks" "$REPO" "$(apos_cmd "$WT_AGENT" | sed "s|^head_sha=.*|echo x#y; cd $REPO|")"
+ask  "step-0 block with an open quote after it asks" "$REPO" "$(skill_cmd "$WT_AGENT")"$'\n'"echo 'oops"
 
 # --- rows pin the fail-closed sides of the WT-literal allowance's identity-
 # --- gate requirement (the gate must sit in the quote-stripped text before

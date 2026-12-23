@@ -38,8 +38,6 @@ import time
 
 import commit_diff
 from shell_quotes import (
-    strip_heredoc_bodies,
-    strip_quoted_indexed,
     strip_redirections,
     unwrap_runners,
 )
@@ -162,10 +160,6 @@ def _main():
     cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
     payload_cwd = os.environ.get("CWD", "")
     state_path = os.environ.get("PT_STATE", "")
-
-    stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd))
-    if stripped is None:
-        sys.exit(0)
 
     def run_command(argv, state, ctx):
         # A call whose argv differs from the previous call's starts a new

@@ -40,8 +40,6 @@ import tempfile
 import commit_diff
 import scratch_roots
 from shell_quotes import (
-    strip_heredoc_bodies,
-    strip_quoted_indexed,
     strip_redirections,
     unwrap_runners,
 )
@@ -421,9 +419,6 @@ def _main():
     cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
     payload_cwd = os.environ.get("CWD", "")
     sid = os.environ.get("FP_SESSION", "")
-
-    if strip_quoted_indexed(strip_heredoc_bodies(cmd)) is None:  # unbalanced quotes: fail open
-        sys.exit(0)
 
     def run_command(argv, state, ctx):
         unwrapped, _ = unwrap_runners(argv)
