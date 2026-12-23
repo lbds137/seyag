@@ -3,11 +3,13 @@ id: TASK-511
 title: >-
   a PR that changes the review workflow is reviewed by the base branch's copy of
   the workflow, so it can automerge
-status: In Progress
+status: To Do
 assignee:
   - seyag
+blocked_on:
+  - event:"another model family's weekly limit resets 2026-12-24 11:46 local; its review of #860 is the last step"
 created_date: '2026-12-21T01:25:00Z'
-updated_date: '2026-12-22T18:47:00Z'
+updated_date: '2026-12-23T19:01:43Z'
 labels:
   - ci
   - security
