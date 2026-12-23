@@ -196,6 +196,43 @@ triple head "$(payload sess-head 40 56 Opus high 125000)" "$(payload sess-head 4
 RUN_SL="$h/tree/bin/statusline"
 triple script "$(payload sess-script 40 56 Opus high 125000)" "$(payload sess-script 40 56 Opus high 125000)" mut_script
 RUN_SL=""
+# The lane lib (TASK-547): a change to it redraws (C1). A copy with no lib, or one cut in the
+# middle of a function, shows the vendor lanes as their label alone (C2).
+mut_lib() { printf '# changed\n' >> "$h/tree/lib/statusline_lanes.sh"; }
+RUN_SL="$h/tree/bin/statusline"
+triple lib "$(payload sess-lib 40 56 Opus high 125000)" "$(payload sess-lib 40 56 Opus high 125000)" mut_lib
+RUN_SL=""
+REPO_PLUGIN="$(cd "$(dirname "$SL")/.." && pwd)"
+cp -R "$REPO_PLUGIN" "$h/nolib"
+rm -f "$h/nolib/lib/statusline_lanes.sh"
+cp -R "$REPO_PLUGIN" "$h/cut"
+head -c 3000 "$REPO_PLUGIN/lib/statusline_lanes.sh" > "$h/cut/lib/statusline_lanes.sh"
+# lib_row NAME SESSION LABEL [VAR=value ...]: one render; rc 0, empty stderr, the lane's label and CC:.
+lib_row() {
+    local name=$1 sess=$2 label=$3
+    shift 3
+    run "$name" "$(payload "$sess" 40 56 Opus high 125000)" "$@"
+    if [ "$(cat "$h/run/$name.rc")" = 0 ] && [ ! -s "$h/run/$name.err" ] \
+        && grep -qF -- "$label" "$h/run/$name.out" && grep -qF 'CC:' "$h/run/$name.out" \
+        && ! grep -qF -e '5h:' -e 'est' "$h/run/$name.out"; then
+        ok "$name: lib missing or cut, the lane shows its label alone (rc 0, stderr empty)"
+    else
+        bad "$name: rc $(cat "$h/run/$name.rc"), stderr '$(tr '\n' ' ' < "$h/run/$name.err")', label '$label' or CC: missing, or more than the label shown"
+    fi
+}
+RUN_SL="$h/nolib/bin/statusline"
+lib_row nolib.plan sess-nolib-plan "claude.ai"
+lib_row nolib.zai sess-nolib-zai "z.ai" ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic
+lib_row nolib.or sess-nolib-or "openrouter.ai" ANTHROPIC_BASE_URL=https://openrouter.ai/api
+lib_row nolib.api sess-nolib-api "platform.claude.com" ANTHROPIC_API_KEY=sk-INVENTED-api
+cp "$REPO_PLUGIN/lib/statusline_lanes.sh" "$h/nolib/lib/statusline_lanes.sh"
+run nolib.back "$(payload sess-nolib-plan 40 56 Opus high 125000)"
+full_ok nolib.back && grep -qF '5h:' "$h/run/nolib.back.out" \
+    && ok "nolib: lib put back, the next plan render is full and shows 5h:" \
+    || bad "nolib: after the lib came back the plan render was not full with 5h:"
+RUN_SL="$h/cut/bin/statusline"
+lib_row cut.plan sess-cut-plan "claude.ai"
+RUN_SL=""
 triple missing "$(payload sess-missing 40 56 Opus high 125000)" "$(payload sess-missing 40 56 Opus high 125000)" mut_missing
 triple older "$(payload sess-older 40 56 Opus high 125000)" "$(payload sess-older 40 56 Opus high 125000)" mut_older
 usage_future
@@ -343,6 +380,21 @@ run sec3.base "$(payload sess-sec3 40 56 Opus high 125000)" \
 [ -z "$(grep -rl INVENTED "$CACHE" 2>/dev/null)" ] && ok "secret names: no password, passphrase, credential or auth value under the cache directory" \
     || bad "secret names: a masked name's value reached the cache directory: $(grep -aoh 'SYG_PROBE_[A-Z_]*=.*INVENTED5' "$CACHE/line-sess-sec3" | tr '\n' ' ')"
 rm -f "$CACHE/line-sess-sec3"
+# Masked names (TASK-547 B1): PRIVATE, COOKIE and a name ending in _PWD keep their values out of the key.
+run mask.base "$(payload sess-mask 40 56 Opus high 125000)" \
+    SYG_PROBE_PRIVATE_X=PrINVENTED6 SYG_PROBE_COOKIE=CoINVENTED6 SYG_PROBE_PWD=PwINVENTED6
+[ -f "$CACHE/line-sess-mask" ] && ok "masking: the line was saved (so the checks below are not vacuous)" \
+    || bad "masking: no line saved, so the masking checks would prove nothing"
+[ -z "$(grep -rl PrINVENTED6 "$CACHE" 2>/dev/null)" ] && ok "masking: SYG_PROBE_PRIVATE_X's value is not in the cache directory" \
+    || bad "masking: SYG_PROBE_PRIVATE_X's value reached the cache directory"
+[ -z "$(grep -rl CoINVENTED6 "$CACHE" 2>/dev/null)" ] && ok "masking: SYG_PROBE_COOKIE's value is not in the cache directory" \
+    || bad "masking: SYG_PROBE_COOKIE's value reached the cache directory"
+[ -z "$(grep -rl PwINVENTED6 "$CACHE" 2>/dev/null)" ] && ok "masking: SYG_PROBE_PWD's value is not in the cache directory" \
+    || bad "masking: SYG_PROBE_PWD's value reached the cache directory"
+# A near miss of *_PWD (XPWD is not _PWD) stays in the key: its change redraws.
+TB=(SYG_PROBE_XPWD=1); TC=(SYG_PROBE_XPWD=2)
+triple xpwd "$(payload sess-xpwd 40 56 Opus high 125000)" "$(payload sess-xpwd 40 56 Opus high 125000)"
+TB=(); TC=()
 TB=(SYG_CREDIT_NOW=2026-10-08T00:00:00Z); TC=(SYG_CREDIT_NOW=2026-10-09T00:00:00Z)
 triple creditnow "$(payload sess-cnow 40 56 Opus high 125000)" "$(payload sess-cnow 40 56 Opus high 125000)"
 TB=(SYG_PROBE_BYPASS=1); TC=(SYG_PROBE_BYPASS=2)
@@ -375,6 +427,18 @@ run det.base "$(cwdpay "$h/detached" sess-det 40 56 Opus high 125000)"
 grep -qF "$h/detached/" "$h/run/det.base.out" && ! grep -qF -e '⎇' -e '(detached)' "$h/run/det.base.out" \
     && [ -e "$CACHE/line-sess-det" ] && ok "detached HEAD: no branch, and the line is saved" \
     || bad "detached HEAD: a branch is shown or no line is saved"
+
+# ---- Git starts (TASK-547 B6): outside any repository the branch is asked after the failed status.
+mkdir -p "$h/nogit" "$h/work/sub"
+run gitn.nogit "$(cwdpay "$h/nogit" sess-gitn 40 56 Opus high 125000)"
+[ "$(grep -cx git "$h/run/gitn.nogit.starts")" = 2 ] \
+    && ok "git starts: outside any repository, git starts twice" \
+    || bad "git starts: outside any repository, git starts $(grep -cx git "$h/run/gitn.nogit.starts") times"
+run gitn.sub "$(cwdpay "$h/work/sub" sess-gits 40 56 Opus high 125000)"
+br=$(git -C "$h/work" branch --show-current)
+[ "$(grep -cx git "$h/run/gitn.sub.starts")" = 1 ] && grep -qF "⎇ $br" "$h/run/gitn.sub.out" \
+    && ok "git starts: in a subfolder of a repository, git starts once and the branch shows" \
+    || bad "git starts: in a subfolder git starts $(grep -cx git "$h/run/gitn.sub.starts") times or the branch is missing"
 
 # ---- Linked worktree: .git is a file there, and a failing git must not save a line (A4).
 git -C "$h/work" worktree add -q -b lw-branch "$h/linked"
@@ -470,7 +534,7 @@ dmg_row registry-shape 'CC:' '→low' '63%'
 dmg_state; printf '{"env":{}}\n' > "$H2/.claude/settings.json"; dmg_row settings-no-model-settings 'CC:' 'SYG: 2.0.0⬆' '63%'
 dmg_state; printf '{"x":"\036"}\n' > "$H2/.claude/settings.json"; dmg_row settings-raw-separator 'CC:' 'SYG: 2.0.0⬆' '63%'
 
-# ---- API-key lane: a render that rewrites its old balance cache still saves its line. ----
+# ---- API-key lane: a render that rewrites its old balance cache saves no line; the next one does. ----
 CR=(ANTHROPIC_API_KEY=sk-INVENTED-api SYG_CREDIT_LEDGER="$h/credit/l2.jsonl" SYG_CREDIT_GRANTS="$h/credit/grants.json"
     SYG_CREDIT_NOW=2026-10-08T00:00:00Z)
 printf '{"session_id":"f1","day":"2026-10-07","first_ts":"2026-10-07T10:00:00Z","last_ts":"2026-10-07T10:00:00Z","cost_usd":12.5,"source":"transcript"}\n' > "$h/credit/l2.jsonl"
@@ -478,9 +542,52 @@ printf '{"grants":[{"amount":200,"granted":"2026-10-01","expires":"2026-10-15"}]
 run credit.base "$(payload sess-cr0 40 56 Opus high 125000)" "${CR[@]}"
 touch -d "@$(( $(date +%s) - 300 ))" "$CACHE/api-credit-balance.json"
 run credit.old "$(payload sess-cr1 40 56 Opus high 125000)" "${CR[@]}"
-grep -qF '$187.50 est' "$h/run/credit.old.out" && [ -e "$CACHE/line-sess-cr1" ] \
-    && ok "credit: a render that rewrites its old balance cache saves its line" \
-    || bad "credit: no line saved after the balance cache was rewritten"
+grep -qF '$187.50 est' "$h/run/credit.old.out" && [ ! -e "$CACHE/line-sess-cr1" ] \
+    && ok "credit: a render that rewrites its old balance cache saves no line for its session" \
+    || bad "credit: the rewriting render saved a line, or its figure is missing"
+run credit.same "$(payload sess-cr1 40 56 Opus high 125000)" "${CR[@]}"
+full_ok credit.same && [ -e "$CACHE/line-sess-cr1" ] \
+    && ok "credit: the next same render is full and saves its line" \
+    || bad "credit: the next same render was not a full render that saves"
+run credit.third "$(payload sess-cr1 40 56 Opus high 125000)" "${CR[@]}"
+reused_ok credit.third credit.same && ok "credit: the third render is reused" \
+    || bad "credit: the third render was not reused"
+
+# A symlinked ledger (C5): its age is the link's own mtime, not the target's, so the line says as of.
+cp "$h/credit/l2.jsonl" "$h/credit/fresh.jsonl"
+ln -sfn "$h/credit/fresh.jsonl" "$h/credit/linked.jsonl"
+touch -h -d "@$(( $(date +%s) - 7200 ))" "$h/credit/linked.jsonl"
+CRL=(ANTHROPIC_API_KEY=sk-INVENTED-api SYG_CREDIT_GRANTS="$h/credit/grants.json" SYG_CREDIT_NOW=2026-10-08T00:00:00Z)
+run cl.link "$(payload sess-cl-link 40 56 Opus high 125000)" "${CRL[@]}" SYG_CREDIT_LEDGER="$h/credit/linked.jsonl"
+grep -qF '$187.50 est' "$h/run/cl.link.out" && grep -qF 'as of' "$h/run/cl.link.out" \
+    && ok "symlink: a ledger link 2 hours old (target fresh) shows as of" \
+    || bad "symlink: the link's line has no as of, or no estimate to test"
+run cl.target "$(payload sess-cl-target 40 56 Opus high 125000)" "${CRL[@]}" SYG_CREDIT_LEDGER="$h/credit/fresh.jsonl"
+grep -qF '$187.50 est' "$h/run/cl.target.out" && ! grep -qF 'as of' "$h/run/cl.target.out" \
+    && ok "symlink: the target path itself (written now) shows no as of" \
+    || bad "symlink: the target's line shows as of, or no estimate to test"
+
+# ---- Helpers (TASK-547 B2): a path the snapshot never asked about is stat'ed, not read as missing.
+# The two helpers load from the script itself, with empty snapshot arrays.
+helper_m="" helper_s="" helper_g="" helper_gs=""
+# shellcheck disable=SC2034 # read by the two functions the evals below load
+declare -A snap_ns=() snap_size=() snap_asked=()
+eval "$(sed -n '/^file_mtime() {/,/^}/p' "$SL")"
+eval "$(sed -n '/^file_stamp() {/,/^}/p' "$SL")"
+helper_real="$h/helper.txt"
+printf 'abc' > "$helper_real" && touch -d "@1700000000" "$helper_real"
+file_mtime helper_m "$helper_real" MISSING
+file_stamp helper_s "$helper_real"
+[ "$helper_m" = 1700000000 ] && [ "$helper_s" = "1700000000.000000000 3" ] \
+    && ok "helpers: a real file the snapshot never asked about gives its real mtime and size" \
+    || bad "helpers: a real file not in the snapshot gave mtime '$helper_m' and stamp '$helper_s'"
+# shellcheck disable=SC2034 # read by file_mtime and file_stamp
+snap_asked[$h/helper-gone.txt]=1
+file_mtime helper_g "$h/helper-gone.txt" MISSING
+file_stamp helper_gs "$h/helper-gone.txt"
+[ "$helper_g" = MISSING ] && [ "$helper_gs" = "0 0" ] \
+    && ok "helpers: a path marked asked but absent from the snapshot gives the MISSING value" \
+    || bad "helpers: an asked path absent from the snapshot gave '$helper_g' and '$helper_gs'"
 
 # ---- Counts and the static shape of the reuse block. ----------------------------
 [ "$(cat "$h/run/five.same.starts")" = stat ] && [ "$(nstarts five.same)" -eq 1 ] \
