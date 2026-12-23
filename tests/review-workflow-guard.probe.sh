@@ -21,38 +21,14 @@
 set -uo pipefail
 REPO="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
 WF="$REPO/.github/workflows/claude-code-review.yml"
+# shellcheck source=tests/workflow-steps.sh
+. "$REPO/tests/workflow-steps.sh"
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$tmp"' EXIT
-
-# job_block JOB: the lines of top-level job JOB (2-space key under jobs:).
-job_block() {
-  awk -v job="  $1:" '
-    $0 == job { on = 1; print; next }
-    on && /^  [A-Za-z0-9_-]+:/ { exit }
-    on { print }' "$WF"
-}
-# step_env JOB STEP: the step's `env:` block lines, de-indented.
-step_env() {
-  job_block "$1" | awk -v step="      - name: $2" '
-    $0 == step { on = 1; next }
-    on && /^      - / { exit }
-    on && /^        env:/ { body = 1; next }
-    body && /[^[:space:]]/ && !/^          / { exit }
-    body { sub(/^          /, ""); print }'
-}
-# step_run JOB STEP: the step's `run: |` script, de-indented.
-step_run() {
-  job_block "$1" | awk -v step="      - name: $2" '
-    $0 == step { on = 1; next }
-    on && /^      - / { exit }
-    on && /^        run: \|[[:space:]]*$/ { body = 1; next }
-    body && /[^[:space:]]/ && !/^          / { exit }
-    body { sub(/^          /, ""); print }'
-}
 
 STEP="Check whether the review workflow changed"
 SHA="0123456789abcdef0123456789abcdef01234567"

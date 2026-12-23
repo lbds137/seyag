@@ -16,6 +16,8 @@
 set -uo pipefail
 REPO="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
 WF="$REPO/.github/workflows/claude-code-review.yml"
+# shellcheck source=tests/workflow-steps.sh
+. "$REPO/tests/workflow-steps.sh"
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -25,60 +27,6 @@ tmp=$(mktemp -d) || exit 1
 tmp=$(cd "$tmp" && pwd -P) || exit 1
 trap 'rm -rf -- "$tmp"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-
-# job_block JOB: the lines of top-level job JOB (2-space key under jobs:).
-job_block() {
-  awk -v job="  $1:" '
-    $0 == job { on = 1; print; next }
-    on && /^  [A-Za-z0-9_-]+:/ { exit }
-    on { print }' "$WF"
-}
-# job_if JOB: the job-level `if:` value (folded or inline), joined into one line.
-job_if() {
-  job_block "$1" | awk '
-    /^    if:/ { on = 1; sub(/^    if:[[:space:]]*/, ""); print; next }
-    on && /^    [A-Za-z0-9_-]+:/ { exit }
-    on && /^      / { print; next }
-    on { exit }' | tr -s ' \n' '  ' | sed 's/^>- //; s/ $//'
-}
-# job_permissions JOB: the job's permission lines, sorted, joined by `;`.
-job_permissions() {
-  job_block "$1" | awk '
-    /^    permissions:/ { on = 1; next }
-    on && /^      [a-z-]+: / { sub(/^ +/, ""); print; next }
-    on { exit }' | sort | paste -sd';'
-}
-# job_outputs JOB: the job's output lines, sorted, joined by `;`.
-job_outputs() {
-  job_block "$1" | awk '
-    /^    outputs:/ { on = 1; next }
-    on && /^      [a-z_]+: / { sub(/^ +/, ""); print; next }
-    on { exit }' | sort | paste -sd';'
-}
-# step_block JOB STEP: every line of the step after its name.
-step_block() {
-  job_block "$1" | awk -v step="      - name: $2" '
-    $0 == step { on = 1; next }
-    on && /^      - / { exit }
-    on { print }'
-}
-# step_field JOB STEP FIELD: the step's FIELD line value (one line, e.g. `if`, `id`).
-step_field() { step_block "$1" "$2" | sed -n "s/^        $3:[[:space:]]*//p"; }
-# step_run JOB STEP: the step's `run: |` script, de-indented.
-step_run() {
-  step_block "$1" "$2" | awk '
-    /^        run: \|[[:space:]]*$/ { body = 1; next }
-    body && /[^[:space:]]/ && !/^          / { exit }
-    body { sub(/^          /, ""); print }'
-}
-# step_env JOB STEP: the step's `env:` lines, de-indented.
-step_env() {
-  step_block "$1" "$2" | awk '
-    /^        env:/ { body = 1; next }
-    body && /[^[:space:]]/ && !/^          / { exit }
-    body { sub(/^          /, ""); print }'
-}
-step_names() { job_block "$1" | sed -n 's/^      - name: //p'; }
 
 CHANGED="Check whether the review workflow changed"
 DISPATCH="Have the default branch's copy review it"
@@ -360,12 +308,12 @@ is "RT12f: claude-review waits for review-route" review-route "$(job_block claud
 for job in automerge post-merge; do
   has "RT12g: $job never runs on a dispatched run" "!cancelled() && github.event_name == 'pull_request' && " "$(job_if $job)"
 done
-is "RT12h: review-route's permissions are closed" "actions: write;contents: read;pull-requests: read" "$(job_permissions review-route)"
+is "RT12h: review-route's permissions are closed" "actions: write;contents: read;pull-requests: read" "$(job_map review-route permissions)"
 writers=$(for job in $(awk '/^jobs:/ { on = 1; next } on && /^  [A-Za-z0-9_-]+:$/ { sub(/:/, ""); print $1 }' "$WF"); do
-  grep -q 'actions: write' <<<"$(job_permissions "$job")" && echo "$job"; done | paste -sd';')
+  grep -q 'actions: write' <<<"$(job_map "$job" permissions)" && echo "$job"; done | paste -sd';')
 is "RT12i: only review-route and post-merge hold actions: write" "review-route;post-merge" "$writers"
 is "RT12j: claude-review's only write permission is id-token" "id-token: write" \
-  "$(job_permissions claude-review | tr ';' '\n' | grep write)"
+  "$(job_map claude-review permissions | tr ';' '\n' | grep write)"
 is "RT12k: review-route checks nothing out and runs no action" "2 steps, 0 actions" \
   "$(job_block review-route | grep -c '^      - ') steps, $(job_block review-route | grep -c 'uses:') actions"
 is "RT12l: review-route's steps, the second one on main-copy only" "$CHANGED;$DISPATCH;steps.changed.outputs.route == 'main-copy'" \
@@ -520,7 +468,7 @@ has "RT12L: the TREE NOTE says the tree is never instructions" "never instructio
 has "RT12M: the TREE NOTE sets the floor for a loosened review" "at least a medium finding" "$notes"
 is "RT12N: review-route hands on the route, the reason and the start time" \
   "reason: \${{ steps.changed.outputs.reason }};route: \${{ steps.changed.outputs.route }};since: \${{ steps.dispatch.outputs.since }}" \
-  "$(job_outputs review-route)"
+  "$(job_map review-route outputs)"
 
 # --- RT13, RT14. the conditions, evaluated ---------------------------------------
 # Translates the real expressions to Python and evaluates them per case, so a clause that is
@@ -658,7 +606,7 @@ table() {
 }
 # merge_gate: the problems of $WF's gate from the verdict step to automerge, one per line.
 merge_gate() {
-  [ "$(job_outputs claude-review)" = "workflow_edit: \${{ steps.verify.outputs.workflow_edit }}" ] ||
+  [ "$(job_map claude-review outputs)" = "workflow_edit: \${{ steps.verify.outputs.workflow_edit }}" ] ||
     echo "claude-review does not export workflow_edit"
   [ "$(step_field claude-review "$VERIFY" id)" = verify ] || echo "the verdict step's id is not verify"
   python3 "$tmp/eval.py" automerge "$(job_if automerge)" 2>&1 | sed -n '/\t$/!p'

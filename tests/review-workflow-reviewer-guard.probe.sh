@@ -16,6 +16,8 @@
 set -uo pipefail
 REPO="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
 WF="$REPO/.github/workflows/claude-code-review.yml"
+# shellcheck source=tests/workflow-steps.sh
+. "$REPO/tests/workflow-steps.sh"
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -26,15 +28,6 @@ tmp=$(cd "$tmp" && pwd -P) || exit 1
 trap 'rm -rf -- "$tmp"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
-# step_run STEP: the step's `run: |` script, de-indented.
-step_run() {
-  awk -v step="      - name: $1" '
-    $0 == step { on = 1; next }
-    on && /^      - / { exit }
-    on && /^        run: \|[[:space:]]*$/ { body = 1; next }
-    body && /[^[:space:]]/ && !/^          / { exit }
-    body { sub(/^          /, ""); print }' "$WF"
-}
 # settings_of N, args_of N: the `settings:` block or `claude_args:` line of the Nth lane.
 settings_of() {
   awk -v want="$1" '
@@ -82,7 +75,7 @@ else
 fi
 
 # --- R2. repository-settings check --------------------------------------------
-step_run "Check the repository's Claude settings" >"$tmp/check.sh"
+step_run claude-review "Check the repository's Claude settings" >"$tmp/check.sh"
 n=0
 # check_case LABEL WANT_RC SETUP: SETUP builds .claude in a fresh origin repository.
 check_case() {
