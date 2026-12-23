@@ -22,7 +22,8 @@ non-zero exit did.
 The mode probe runs only when SYG_LOCAL_SUITE_MODE is auto/unset/empty and
 SYG_LOCAL_SUITE_MODE_CMD is set, ONLY after a blocking full-suite match in
 an adopted repo, with the identical timeout argv, and its ASCII-trimmed
-output decides local (allow) / cloud (block) / note (enforce cloud).
+output decides local (allow) / held (block, with the on-hold message) /
+cloud (block) / note (enforce cloud).
 
 Only Python stdlib is imported at the top (plus lib/json_fields.py, which
 the loaders put on sys.path), so -I -B writes zero bytecode.
@@ -427,16 +428,20 @@ def check(payload_text):
     # cloud VM's own suite launch must not block itself.
     if os.environ.get("CLAUDE_CODE_REMOTE", "") == "true":
         return allow
-    # Config-time backup mode: `local` allows immediately; `cloud` enforces
-    # cloud-first; `auto` or unset/empty delegates to SYG_LOCAL_SUITE_MODE_CMD
-    # only when a command would otherwise block. Unrecognized values fail
-    # closed to `cloud` with a note.
+    # Config-time backup mode: `local` allows immediately; `held` refuses a
+    # blocking full suite with a says-on-hold message (no route is offered);
+    # `cloud` enforces cloud-first; `auto` or unset/empty delegates to
+    # SYG_LOCAL_SUITE_MODE_CMD only when a command would otherwise block.
+    # Unrecognized values fail closed to `cloud` with a note.
     mode = os.environ.get("SYG_LOCAL_SUITE_MODE") or ""
     mode_note = ""
     mode_consult_cmd = False
+    held_by = ""
     if mode == "local":
         return allow
-    if mode == "cloud":
+    if mode == "held":
+        held_by = "SYG_LOCAL_SUITE_MODE"
+    elif mode == "cloud":
         pass
     elif mode in ("", "auto"):
         mode_consult_cmd = True
@@ -445,8 +450,8 @@ def check(payload_text):
         disp = "".join(ch for ch in mode[:40]
                        if not (ch < " " or ch == "\x7f"))
         mode_note = ("Note: SYG_LOCAL_SUITE_MODE '" + disp
-                     + "' is unrecognized (expected cloud, local, or auto); "
-                       "enforcing cloud mode.")
+                     + "' is unrecognized (expected cloud, local, held, or "
+                       "auto); enforcing cloud mode.")
     # Cheap prefilter: nothing to judge without a runner mention. The runners
     # SYG_LOCAL_SUITE_RUNNERS names join the default token, so the shortcut
     # survives the knob.
@@ -515,10 +520,12 @@ def check(payload_text):
                     "utf-8", "replace").strip(" \t\n\r\f\v")
                 if trimmed == "local":
                     return allow
-                if trimmed != "cloud":
+                if trimmed == "held":
+                    held_by = "SYG_LOCAL_SUITE_MODE_CMD"
+                elif trimmed != "cloud":
                     mode_note = ("Note: SYG_LOCAL_SUITE_MODE_CMD returned "
-                                 "an unrecognized mode (expected 'local' or "
-                                 "'cloud'); enforcing cloud mode.")
+                                 "an unrecognized mode (expected 'local', "
+                                 "'cloud' or 'held'); enforcing cloud mode.")
             elif proc.returncode in (124, 137):
                 mode_note = ("Note: SYG_LOCAL_SUITE_MODE_CMD timed out after "
                              + str(mode_to) + "s; enforcing cloud mode.")
@@ -530,6 +537,18 @@ def check(payload_text):
             mode_note = ("Note: SYG_LOCAL_SUITE_MODE_CMD skipped (no timeout "
                          "binary on PATH); enforcing cloud mode.")
 
+    # The two closing lines both banners share.
+    probe_tail = ("Single probes stay local: run the probe file directly, e.g."
+                  " bash tests/<name>.probe.sh.\n"
+                  + "--shard is a suite slice, not a canary: --shard 1/1 (one "
+                    "shard of one) runs the whole suite.\n")
+    if held_by:
+        return (2, "", "LOCAL SUITE GUARD — full suites are on hold\n"
+                + body
+                + "Full suites are on hold on every route (" + held_by
+                + " says held), for example until the usage limit resets.\n"
+                + "Keep the run for later; nothing here can start it now.\n"
+                + probe_tail)
     banner = ("LOCAL SUITE GUARD — full suite on the local machine\n"
               + body
               + "This repo adopted cloud-first tests (.claude/cloud/suite.md):"
@@ -537,10 +556,7 @@ def check(payload_text):
               + "  run the suite through this repo's cloud entry point (see "
                 ".claude/cloud/suite.md)\n"
               + "  a green run there becomes the push-gate stamp\n"
-              + "Single probes stay local: run the probe file directly, e.g."
-                " bash tests/<name>.probe.sh.\n"
-              + "--shard is a suite slice, not a canary: --shard 1/1 (one "
-                "shard of one) runs the whole suite.\n"
+              + probe_tail
               + "When cloud runs are unavailable, switch to backup local mode"
                 " in seyag config\n"
               + "(SYG_LOCAL_SUITE_MODE=local or SYG_LOCAL_SUITE_MODE_CMD), or"

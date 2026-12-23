@@ -93,14 +93,16 @@
 # injecting SYG_ALLOW_LOCAL_FULL_SUITE=1 into every command:
 #   - SYG_LOCAL_SUITE_MODE (user or project config.toml, or env; default
 #     `cloud`): `local` exits 0 immediately before the prefilter (zero forks);
-#     `cloud` enforces cloud-first and never runs SYG_LOCAL_SUITE_MODE_CMD;
+#     `held` refuses with a message that suites are on hold, naming no other
+#     route; `cloud` enforces cloud-first and never runs SYG_LOCAL_SUITE_MODE_CMD;
 #     `auto` (or unset/empty) delegates to SYG_LOCAL_SUITE_MODE_CMD when set.
 #     Any other value fails closed to `cloud` with a stderr note.
 #   - SYG_LOCAL_SUITE_MODE_CMD (user config or env only — refused from project
 #     `.claude/seyag.toml`): run via `bash -c` with cwd set to the command's
 #     cwd and passed as `$1` (`</dev/null`, stderr discarded) ONLY when a
 #     command would otherwise block. Exit 0 printing `local` (ASCII-trimmed)
-#     allows; `cloud` blocks quietly; other output, non-zero exit, or timeout
+#     allows; `held` refuses with a message that suites are on hold, naming no
+#     other route; `cloud` blocks quietly; other output, non-zero exit, or timeout
 #     enforces `cloud` with a stderr note.
 #   - SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT (internal, default 5; ASCII integer
 #     1..600 of at most 8 digits, else 5): timeout in seconds for the mode probe.

@@ -348,10 +348,33 @@ run_msg 0 'MODE unset + CMD whitespace/CR local allows wrapper suite' 'long-job 
 run_msg 2 'CMD=cloud blocks without Note' 'tests/run' "$rep" 'LOCAL SUITE GUARD' 'Note:' \
   'SYG_LOCAL_SUITE_MODE=auto' 'SYG_LOCAL_SUITE_MODE_CMD=echo cloud'
 
+# held: no route may run a full suite now, so both settings refuse with a message of their own.
+run_msg 2 'CMD=held says suites are on hold' 'tests/run' "$rep" 'Full suites are on hold on every route' 'Note:' \
+  'SYG_LOCAL_SUITE_MODE=auto' 'SYG_LOCAL_SUITE_MODE_CMD=echo held'
+held_marker="$fx/held-mode-marker"
+run_msg 2 'MODE=held says suites are on hold' 'tests/run' "$rep" 'Full suites are on hold on every route' '-' \
+  'SYG_LOCAL_SUITE_MODE=held' "SYG_LOCAL_SUITE_MODE_CMD=touch '$held_marker'; echo local"
+if [ ! -e "$held_marker" ]; then echo "ok   [no-fork]: MODE=held did not run MODE_CMD"; else
+  echo "FAIL [no-fork]: MODE=held executed MODE_CMD"; fail=1
+fi
+# The held message names no other route and no bypass, from either setting.
+for held_src in MODE CMD; do
+  if [ "$held_src" = MODE ]; then held_env=('SYG_LOCAL_SUITE_MODE=held')
+  else held_env=('SYG_LOCAL_SUITE_MODE=auto' 'SYG_LOCAL_SUITE_MODE_CMD=echo held'); fi
+  for held_txt in cloud SYG_ALLOW_LOCAL_FULL_SUITE 'backup local mode'; do
+    run_msg 2 "held ($held_src) message does not say $held_txt" 'tests/run' "$rep" 'on hold' "$held_txt" "${held_env[@]}"
+  done
+done
+# held refuses only full suites: a named canary and a partial shard stay allowed.
+run_env 0 'tests/run probe-a' "$rep" 'SYG_LOCAL_SUITE_MODE=held'
+run_env 0 'tests/run --shard 1/4' "$rep" 'SYG_LOCAL_SUITE_MODE=held'
+
 # Unrecognized CMD output fails closed with diagnostic note (no substring matching).
-unrec_cmd_note="Note: SYG_LOCAL_SUITE_MODE_CMD returned an unrecognized mode (expected 'local' or 'cloud'); enforcing cloud mode."
+unrec_cmd_note="Note: SYG_LOCAL_SUITE_MODE_CMD returned an unrecognized mode (expected 'local', 'cloud' or 'held'); enforcing cloud mode."
 run_msg 2 'CMD="not local" blocks with note' 'tests/run' "$rep" "$unrec_cmd_note" '-' \
   'SYG_LOCAL_SUITE_MODE_CMD=echo not local'
+run_msg 2 'CMD="held on" is not held' 'tests/run' "$rep" "$unrec_cmd_note" '-' \
+  'SYG_LOCAL_SUITE_MODE_CMD=echo held on'
 run_msg 2 'CMD multiline "local\\nextra" blocks with note' 'tests/run' "$rep" "$unrec_cmd_note" '-' \
   'SYG_LOCAL_SUITE_MODE_CMD=printf "local\nextra\n"'
 run_msg 2 'CMD empty stdout blocks with note' 'tests/run' "$rep" "$unrec_cmd_note" '-' \
@@ -372,7 +395,7 @@ run_msg 2 'CMD timeout=1 blocks with timeout note' 'tests/run' "$rep" \
 # Unrecognized SYG_LOCAL_SUITE_MODE fails closed with sanitized note and skips MODE_CMD.
 bogus_marker="$fx/bogus-mode-marker"
 run_msg 2 'MODE=bogus blocks with note' 'tests/run' "$rep" \
-  "Note: SYG_LOCAL_SUITE_MODE 'bogus' is unrecognized (expected cloud, local, or auto); enforcing cloud mode." '-' \
+  "Note: SYG_LOCAL_SUITE_MODE 'bogus' is unrecognized (expected cloud, local, held, or auto); enforcing cloud mode." '-' \
   'SYG_LOCAL_SUITE_MODE=bogus' "SYG_LOCAL_SUITE_MODE_CMD=touch '$bogus_marker'; echo local"
 if [ ! -e "$bogus_marker" ]; then echo "ok   [no-fork]: MODE=bogus did not run MODE_CMD"; else
   echo "FAIL [no-fork]: MODE=bogus executed MODE_CMD"; fail=1
