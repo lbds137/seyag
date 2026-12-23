@@ -2,9 +2,10 @@
 id: TASK-548
 title: >-
   pr-monitoring's fast-forward block: close the three gaps in its PR-rule guard
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T06:53:00Z'
+updated_date: '2026-12-23T08:14:35Z'
 labels:
   - skill
 dependencies: []
@@ -24,7 +25,13 @@ From the round 2 review of #888 (TASK-508), three lows. They are filed, not carr
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With the variable exported by the caller and a pull-request rule on the base, the block stops, pinned by a row
-- [ ] #2 The rules are read from the repository that `origin` pushes to, or the block stops, pinned by a row
-- [ ] #3 A pull-request rule on the second page stops the block and the pre-push hook, pinned by a row each
+- [x] #1 With the variable exported by the caller and a pull-request rule on the base, the block stops, pinned by a row
+- [x] #2 The rules are read from the repository that `origin` pushes to, or the block stops, pinned by a row
+- [x] #3 A pull-request rule on the second page stops the block and the pre-push hook, pinned by a row each
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done in #892. The fast-forward block unsets an inherited `SYG_ALLOW_DIRECT_PUSH`, reads the rules of the repository that `origin` pushes to, and reads every page. `fetch_rules` in the pre-push hook has the same two fixes. Rows in `tests/pr-fast-forward.probe.sh` and the pre-push probe pin each gap.
+<!-- SECTION:FINAL_SUMMARY:END -->

@@ -2,9 +2,10 @@
 id: TASK-549
 title: >-
   session-log asks misses the current wordings of a permission denial
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T07:01:00Z'
+updated_date: '2026-12-23T08:14:35Z'
 labels:
   - usage
 dependencies: []
@@ -33,7 +34,15 @@ To settle: `The server-side auto mode classifier gave no verdict` (21 local) is 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each missed sentence in the table gives one `deny` row, pinned by a fixture with that wording and nothing else that matches
-- [ ] #2 A classifier that gave no verdict gives no row, pinned
-- [ ] #3 `asks` and `stats` agree on every classifier denial over the local transcripts
+- [x] #1 Each missed sentence in the table gives one `deny` row, pinned by a fixture with that wording and nothing else that matches
+- [x] #2 A classifier that gave no verdict gives no row, pinned
+- [x] #3 `asks` and `stats` agree on every classifier denial over the local transcripts
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done in #893. `refusal()` in `plugins/seyag/lib/session_stats.py` recognises the current wordings for both `asks` and `stats`. It matches only where the error opens, so quoting one of these sentences no longer counts. A classifier that gave no verdict gives no row in `asks` and counts as `classifier-unavailable` in `stats`.
+
+One comparison over the local transcripts: 225 classifier denials, each a deny row in `asks`, no mismatch. The deny count jumps with this version, so weekly counts are not comparable across it.
+<!-- SECTION:FINAL_SUMMARY:END -->
