@@ -95,9 +95,9 @@ jobs:
   release-notes:
     # The newest CHANGELOG section must cite every PR merged since the previous
     # release (tests/release-notes-check.sh; it skips when the version did not
-    # change). On a pull request it checks against the PR's base commit (a release
-    # PR that carries code must cite itself). On a push it checks the commits
-    # since the pushed-before SHA.
+    # change). On a pull request it compares the PR head with the merge base of the
+    # merge ref's two parents to decide if it is a release (a release PR with code
+    # must cite itself). On a push it checks the commits since the pushed-before SHA.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

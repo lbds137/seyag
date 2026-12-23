@@ -458,19 +458,23 @@ else
 fi
 
 # NTFS and HFS+ resolve more names to the git dir; look-alikes stay valid.
-mkspec gitalias 'schema: 1\nallowed_paths:\n- .git./config\n- a/.git /x\n- GIT~1/config\n- b/.git:ads\n- c/.g\xe2\x80\x8cit/x\n- d/.GIT../x\nproof_commands:\n- b\nred_rows:\n- c\n'
+mkspec gitalias 'schema: 1\nallowed_paths:\n- .git./config\n- a/.git /x\n- GIT~1/config\n- b/.git:ads\n- c/.g\xe2\x80\x8cit/x\n- d/.GIT../x\n- e/\xe2\x80\x8c.git/x\n- f/.gi\xef\xbb\xbft/x\n- git~1/config\nproof_commands:\n- b\nred_rows:\n- c\n'
 mkspec gitaliasok 'schema: 1\nallowed_paths:\n- .git-blame-ignore-revs\n- .git.bak/x\n- git~10/x\n- a/.gitattributes\n- .github/x\n- e/zw\xe2\x80\x8cj/x\nproof_commands:\n- b\nred_rows:\n- c\n'
 run "$BF" gitalias
 rc_ga=$rc
 n_ga=$(grep -c 'allowed_paths: invalid path:' err)
 zw=$(printf '\xe2\x80\x8c')
-if [ "$rc_ga" = 1 ] && [ "$n_ga" = 6 ] \
+bom=$(printf '\xef\xbb\xbf')
+if [ "$rc_ga" = 1 ] && [ "$n_ga" = 9 ] \
   && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: .git./config" err \
   && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: a/.git /x" err \
   && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: GIT~1/config" err \
   && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: b/.git:ads" err \
   && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: c/.g${zw}it/x" err \
-  && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: d/.GIT../x" err; then
+  && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: d/.GIT../x" err \
+  && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: e/${zw}.git/x" err \
+  && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: f/.gi${bom}t/x" err \
+  && grep -qxF "brief-fields: gitalias: allowed_paths: invalid path: git~1/config" err; then
   run "$BF" gitaliasok
   if [ "$rc" = 0 ]; then
     ok "allowed_paths: NTFS and HFS+ aliases of .git are rejected, look-alikes kept"
