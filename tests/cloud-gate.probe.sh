@@ -39,7 +39,7 @@ reading() { printf '{"as_of":%s,"verdict":"%s","week_pct":%s,"wind_down_pct":75}
 # pins the body digest (first 16 hex of sha256 over every line after the marker). The canonical upstream's
 # bin/cloud-gate changes first, this copy re-vendors after, and this constant moves in the same PR
 # as the re-copy (canonical also pins it as CLOUD_GATE_BODY_DIGEST in the canonical upstream's bin/cloud-launch).
-want_digest=e8c39f09cdb4cf01
+want_digest=6e40c860afcad804
 markers=$(grep -c '^# body-sha256: [0-9a-f]\{16\}' "$GATE")
 [ "$markers" = 1 ] && ok "the vendored copy carries exactly one body-sha256 marker" || bad "body-sha256 marker count: $markers"
 hdr=$(sed -n 's/^# body-sha256: \([0-9a-f]\{16\}\).*/\1/p' "$GATE")
@@ -76,10 +76,10 @@ out=$(tier go -86400); rc=$?; [ $rc = 1 ] && grep -q "in the future" <<<"$out" &
 # week through at or over that gate; a reading with no gate judges by the verdict alone.
 printf '{"as_of":%s,"verdict":"go","week_pct":63,"wind_down_pct":61}' "$(($(date +%s) - 60))" >"$j"
 out=$("$GATE" --file "$j" 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "week=63% over the published gate 61%" <<<"$out" && ok "a fresh go at the reading's own gate still refuses" || bad "impl gate seam (rc $rc: $out)"
+[ $rc = 1 ] && grep -q "week=63% at or over the published gate 61%" <<<"$out" && ok "a fresh go at the reading's own gate still refuses" || bad "impl gate seam (rc $rc: $out)"
 printf '{"as_of":%s,"verdict":"go","week_pct":61,"wind_down_pct":61}' "$(($(date +%s) - 60))" >"$j"
 out=$("$GATE" --file "$j" 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "week=61% over the published gate 61%" <<<"$out" && ok "a fresh go AT the reading's own gate refuses (equality included)" || bad "impl gate equality (rc $rc: $out)"
+[ $rc = 1 ] && grep -q "week=61% at or over the published gate 61%" <<<"$out" && ok "a fresh go AT the reading's own gate refuses (equality included)" || bad "impl gate equality (rc $rc: $out)"
 printf '{"as_of":%s,"verdict":"go","week_pct":44,"wind_down_pct":75}' "$(($(date +%s) - 60))" >"$j"
 out=$("$GATE" --file "$j" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "go week=44%" <<<"$out" && ok "a fresh go under the reading's own gate passes" || bad "impl under gate (rc $rc: $out)"
@@ -146,7 +146,7 @@ out=$(CLOUD_GATE_WEEK_STOP=50 "$GATE" --class test-only --file "$j" 2>"$err"); r
   && ok "test-only stale under the seam passes, warning on stderr only" || bad "test-only stale under (rc $rc: $out / stderr: $(cat "$err"))"
 printf '{"as_of":%s,"verdict":"go","week_pct":60,"wind_down_pct":75}' "$(($(date +%s) - 2400))" >"$j"
 out=$(CLOUD_GATE_WEEK_STOP=50 "$GATE" --class test-only --file "$j" 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "is over the test-only stop 50%" <<<"$out" && grep -q "meter stale since" <<<"$out" \
+[ $rc = 1 ] && grep -q "is at or over the test-only stop 50%" <<<"$out" && grep -q "meter stale since" <<<"$out" \
   && ok "test-only stale over the seam still refuses" || bad "test-only stale over (rc $rc: $out)"
 
 # --session-start: silent off the VM, an instruction on stop on the VM, exit 0 either way. stdin is
