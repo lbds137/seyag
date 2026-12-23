@@ -69,9 +69,12 @@ log="$tmp/state/claude-usage/readings.jsonl"
 
 # fixture <5h %> <week %> <fable %>: a fresh cache (mtime now), so the script never refreshes.
 fixture() {
-    jq -n --argjson f "$1" --argjson w "$2" --argjson m "$3" '{
+    # an optional 4th arg is the weekly resets_at as JSON (a quoted string, or null); default 2099
+    local wr_json='"2099-01-07T00:00:00.000000+00:00"'
+    [ -z "${4:-}" ] || wr_json=$4
+    jq -n --argjson f "$1" --argjson w "$2" --argjson m "$3" --argjson wr "$wr_json" '{
         five_hour: {utilization: $f, resets_at: "2099-01-01T00:00:00.000000+00:00"},
-        seven_day: {utilization: $w, resets_at: "2099-01-07T00:00:00.000000+00:00"},
+        seven_day: {utilization: $w, resets_at: $wr},
         limits: [{kind: "weekly_scoped", percent: $m, scope: {model: {display_name: "Fable"}}}]}' \
         > "$tmp/claude-statusline/usage.json"
 }
@@ -2279,6 +2282,130 @@ t1=${EPOCHREALTIME/./}; elapsed=$(( (t1 - t0) / 1000 ))
     && [ "$err" = "claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit 124); week stop falls back to week_stop (80)" ] \
     && ok "CLAUDE_USAGE_WEEK_STOP_CMD 'sleep 3' under CLAUDE_USAGE_CMD_TIMEOUT=1: exit 124 note, stop falls back to 80, in ${elapsed}ms" \
     || bad "WEEK_STOP timeout: rc=$rc elapsed=${elapsed}ms out=[$out] err=[$err]"
+# Week-gate reuse: a failing _CMD helper reuses its last good value for up to 6 h, within the
+# same week, from the same command and lane. The helper reads $tmp/hv (61 for a good run, absent
+# for a failing one); each case has its own state folder; the clock is pinned by CLAUDE_USAGE_NOW_EPOCH.
+gr_t=1800000000
+gr_r=$((gr_t + 604800))
+gr_cmd='cat "'"$tmp"'/hv" 2>/dev/null || exit 7'
+gr_alt='cat "'"$tmp"'/hv" 2>/dev/null || exit 7 # other'
+gr_iso() { printf '"%s"' "$(date -u -d "@$1" '+%Y-%m-%dT%H:%M:%S.000000+00:00')"; }
+# gr_plan <case> <clock> <week reset epoch|null> <args...>: one plan run at 65% week, cache pinned to the clock
+gr_plan() {
+    local c=$1 t=$2 r=$3; shift 3
+    if [ "$r" = null ]; then fixture 10 65 0 null; else fixture 10 65 0 "$(gr_iso "$r")"; fi
+    touch -d "@$t" "$tmp/claude-statusline/usage.json"
+    XDG_STATE_HOME="$tmp/gr-$c" CLAUDE_USAGE_NOW_EPOCH=$t run "$@"
+}
+gr_fail_note() { printf 'claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); reusing its value from 12m ago (61)%s' "$1"; }
+gr_fall75='claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); plan week reserve falls back to week_reserve (75)'
+# good run saves 61 under the plan's reset; the helper then fails 12 minutes later: 61 is reused
+echo 61 > "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan a "$gr_t" "$gr_r" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && grep -q 'FAIL lane=anthropic meter=week .*week=65%>=61%' "$tmp/err" \
+    && ok "plan reserve good run (61, reset ahead): --ok fails at week 65%" || bad "plan reserve good run: rc=$rc out=[$out] err=[$err]"
+rm -f "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan a "$((gr_t + 720))" "$gr_r" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && grep -qxF "$(gr_fail_note '')" "$tmp/err" \
+    && ok "plan reserve: helper gone 12 m later reuses 61 (still fails at 65%)" || bad "plan reserve reuse 12m: rc=$rc out=[$out] err=[$err]"
+# the same, 6 h 1 min later: too old, falls back to the static 75 (passes at 65%)
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan a "$((gr_t + 21660))" "$gr_r" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && grep -qxF "$gr_fall75" "$tmp/err" && ! grep -q 'reusing' "$tmp/err" \
+    && ok "plan reserve 6h1m later: falls back to 75 with today's note" || bad "plan reserve 6h1m: rc=$rc out=[$out] err=[$err]"
+# the same, saved from a time after the clock (clock moved back): falls back
+echo 61 > "$tmp/hv"
+CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan b "$((gr_t + 600))" "$gr_r" --ok 90 >/dev/null 2>&1
+rm -f "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan b "$gr_t" "$gr_r" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && grep -qxF "$gr_fall75" "$tmp/err" && ! grep -q 'reusing' "$tmp/err" \
+    && ok "plan reserve: saved value from after the clock (clock moved back) falls back to 75" || bad "plan reserve clock back: rc=$rc out=[$out] err=[$err]"
+# another command string that also exits 7 does not reuse the saved value
+echo 61 > "$tmp/hv"
+CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan c "$gr_t" "$gr_r" --ok 90 >/dev/null 2>&1
+rm -f "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_alt" gr_plan c "$((gr_t + 720))" "$gr_r" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && grep -qxF "$gr_fall75" "$tmp/err" && ! grep -q 'reusing' "$tmp/err" \
+    && ok "plan reserve: another command string that also exits 7 falls back to 75" || bad "plan reserve other command: rc=$rc out=[$out] err=[$err]"
+# a weekly reset passed since the save (saved reset ahead of the save, the clock now past it): falls back
+echo 61 > "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan d "$gr_t" "$((gr_t + 3600))" --ok 90 2>"$tmp/err"); rc=$?
+rm -f "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan d "$((gr_t + 7200))" "$((gr_t + 608400))" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && grep -qxF "$gr_fall75" "$tmp/err" && ! grep -q 'reusing' "$tmp/err" \
+    && ok "plan reserve: a weekly reset passed since the save falls back to 75" || bad "plan reserve reset passed: rc=$rc out=[$out] err=[$err]"
+# the same with no reset in the current reading: the saved one has passed, so it falls back; while the
+# saved one is still ahead, the value is reused
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan d "$((gr_t + 7200))" null --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && grep -qxF "$gr_fall75" "$tmp/err" && ! grep -q 'reusing' "$tmp/err" \
+    && ok "plan reserve: the saved reset has passed and none is known now: falls back to 75" || bad "plan reserve reset passed, none now: rc=$rc out=[$out] err=[$err]"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan d "$((gr_t + 720))" null --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && grep -qxF "$(gr_fail_note '')" "$tmp/err" \
+    && ok "plan reserve: the saved reset is ahead and none is known now: 61 is reused" || bad "plan reserve reset ahead, none now: rc=$rc out=[$out] err=[$err]"
+# the reset moved by a day while the saved one is still ahead: falls back
+echo 61 > "$tmp/hv"
+CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan e "$gr_t" "$gr_r" --ok 90 >/dev/null 2>&1
+rm -f "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan e "$((gr_t + 720))" "$((gr_r + 86400))" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && grep -qxF "$gr_fall75" "$tmp/err" && ! grep -q 'reusing' "$tmp/err" \
+    && ok "plan reserve: the weekly reset moved by a day falls back to 75" || bad "plan reserve reset moved: rc=$rc out=[$out] err=[$err]"
+# no weekly reset in the good reading: nothing is saved, so the later failure falls back
+echo 61 > "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan f "$gr_t" null --ok 90 2>"$tmp/err"); rc=$?
+rm -f "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan f "$((gr_t + 720))" "$gr_r" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && grep -qxF "$gr_fall75" "$tmp/err" && ! grep -q 'reusing' "$tmp/err" \
+    && ok "plan reserve: no reset in the good reading saves nothing; the later failure falls back" || bad "plan reserve no reset: rc=$rc out=[$out] err=[$err]"
+# a damaged saved file falls back, with no other stderr line than the pass line
+echo 61 > "$tmp/hv"
+CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan g "$gr_t" "$gr_r" --ok 90 >/dev/null 2>&1
+for gr_f in "$tmp/gr-g/claude-usage"/gate-*.last; do sed -i 's/^\(v1 [^ ]*\) .*/\1 x y z/' "$gr_f"; done
+rm -f "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan g "$((gr_t + 720))" "$gr_r" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ "$(grep -c '' "$tmp/err")" = 2 ] && grep -qxF "$gr_fall75" "$tmp/err" && grep -q '^claude-usage: --ok pass ' "$tmp/err" \
+    && ok "plan reserve: a damaged saved file falls back to 75 with no other stderr" || bad "plan reserve damaged file: rc=$rc out=[$out] err=[$err]"
+# a state folder that cannot be written (its path is a file): the good run gives 61 and prints nothing extra
+echo 61 > "$tmp/hv"
+mkdir -p "$tmp/gr-h"; : > "$tmp/gr-h/claude-usage"
+out=$(CLAUDE_USAGE_WEEK_RESERVE_CMD="$gr_cmd" gr_plan h "$gr_t" "$gr_r" --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [[ $out == *"wind-down 61%"* ]] && [ -z "$err" ] \
+    && ok "plan reserve: an unwritable state folder gives 61 and prints nothing extra" || bad "plan reserve unwritable state: rc=$rc out=[$out] err=[$err]"
+rm -f "$tmp/hv"
+# z.ai reserve: good run saves 61, the failing run reuses it under the z.ai variable's name
+route_zai
+echo 61 > "$tmp/hv"
+zai_stub api 10 65 0 "$gr_r"
+out=$(CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD="$gr_cmd" XDG_STATE_HOME="$tmp/gr-z" CLAUDE_USAGE_NOW_EPOCH=$gr_t run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+rm -f "$tmp/hv"
+out=$(CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD="$gr_cmd" XDG_STATE_HOME="$tmp/gr-z" CLAUDE_USAGE_NOW_EPOCH=$((gr_t + 720)) run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && grep -qxF 'claude-usage: CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD gave no usable reserve (exit 7); reusing its value from 12m ago (61)' "$tmp/err" \
+    && ok "z.ai reserve: the failing run reuses 61 with the z.ai variable's name in the note" || bad "z.ai reserve reuse: rc=$rc out=[$out] err=[$err]"
+route_anthropic
+# week stop, --posture: good run saves 61, the failing run reuses it with the stop note
+echo 61 > "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_STOP_CMD="$gr_cmd" gr_plan s "$gr_t" "$gr_r" --posture 2>"$tmp/err"); rc=$?
+[[ $out == *"stop 61%"* ]] && ok "week stop good run: stop 61" || bad "week stop good run: rc=$rc out=[$out]"
+rm -f "$tmp/hv"
+out=$(CLAUDE_USAGE_WEEK_STOP_CMD="$gr_cmd" gr_plan s "$((gr_t + 720))" "$gr_r" --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [[ $out == *"stop 61%"* ]] && grep -qxF 'claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit 7); reusing its value from 12m ago (61)' "$tmp/err" \
+    && ok "week stop failing run reuses 61 with the stop note" || bad "week stop reuse: rc=$rc out=[$out] err=[$err]"
+# the stop saved on the plan lane is not reused on the z.ai lane
+echo 61 > "$tmp/hv"
+CLAUDE_USAGE_WEEK_STOP_CMD="$gr_cmd" gr_plan zx "$gr_t" "$gr_r" --posture >/dev/null 2>&1
+rm -f "$tmp/hv"
+route_zai
+zai_stub api 10 65 0 "$gr_r"
+out=$(CLAUDE_USAGE_WEEK_STOP_CMD="$gr_cmd" XDG_STATE_HOME="$tmp/gr-zx" CLAUDE_USAGE_NOW_EPOCH=$((gr_t + 720)) run --posture 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [[ $out == *"stop 80%"* ]] && grep -qxF 'claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit 7); week stop falls back to week_stop (80)' "$tmp/err" \
+    && ok "week stop saved on the plan lane is not reused on the z.ai lane" || bad "week stop plan-to-zai: rc=$rc out=[$out] err=[$err]"
+route_anthropic
+# a helper named in the gates file: the reuse note ends with the gates-file suffix
+echo 61 > "$tmp/hv"
+gates_print "CLAUDE_USAGE_WEEK_RESERVE_CMD=$gr_cmd"
+gr_plan gf "$gr_t" "$gr_r" --ok 90 >/dev/null 2>&1
+rm -f "$tmp/hv"
+out=$(gr_plan gf "$((gr_t + 720))" "$gr_r" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && grep -qxF "$(gr_fail_note ' (from the gates file)')" "$tmp/err" \
+    && ok "gates-file helper: the reuse note ends with ' (from the gates file)'" || bad "gates-file reuse note: rc=$rc out=[$out] err=[$err]"
 gates_rm
 # --wait follows the gates file (each inner --ok re-reads it): at week 85%, which fails the
 # default 75, the file's reserve 95 lets --wait return at once; without the file it blocks.
