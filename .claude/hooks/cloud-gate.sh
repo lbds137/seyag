@@ -3,7 +3,7 @@
 # usage-meter branch; run with --help for the full usage). VENDORED: the body below the marker is kept
 # byte-identical to deck-platform's bin/cloud-gate — its header names seyag as a vendoring consumer;
 # change it there first, then copy the body and keep this marker digest current.
-# body-sha256: e8c39f09cdb4cf01 (first 16 hex of sha256 over every line after this one; tests/cloud-gate.probe.sh checks it)
+# body-sha256: 6e40c860afcad804 (first 16 hex of sha256 over every line after this one; tests/cloud-gate.probe.sh checks it)
 set -u
 
 usage() {
@@ -16,9 +16,9 @@ usage: cloud-gate [--file PATH] [--class implementation|test-only] [--quiet] [--
                as claude-usage --ok — the verdict and week_pct against the reading's wind_down_pct — on a
                reading up to 30 min old; an older one refuses, because the reserve moves under the meter
                (TASK-514). test-only: judges week_pct against the week hard stop (see CLOUD_GATE_WEEK_STOP
-               below) — fresh, the verdict is ignored (it is the implementation class's own judgment); in the
-               30 min-2 h warn tier a published stop verdict refuses too, and week over the stop refuses at
-               either age. The age tiers and the malformed-reading checks still apply to both.
+               below) — fresh, the verdict is ignored (it is the implementation class's own judgment);
+               week at or over the stop refuses at either age. The age tiers and the malformed-reading
+               checks still apply to both.
   --quiet      no stdout on pass.
   --session-start  the repo SessionStart hook: does nothing unless CLAUDE_CODE_REMOTE=true, or when the hook input
                on stdin names a continuing session (source compact or resume); otherwise it runs the gate and
@@ -114,11 +114,20 @@ else
 	ref=refs/cloud-gate/usage-meter
 	err=$(GIT_TERMINAL_PROMPT=0 timeout -k 5 "$fetch_s" git fetch -q --no-write-fetch-head origin "+refs/heads/usage-meter:$ref" 2>&1)
 	frc=$?
+	kept=
 	if [ $frc -ne 0 ]; then
 		# 124: TERM on time; 137: KILL after the grace, for a fetch that ignored TERM.
 		case $frc in 124 | 137) err="timed out after $fetch_s s" ;; esac
-		echo "cloud-gate: stop: no usage reading (git fetch origin usage-meter failed: $(printf '%s' "$err" | sed -E 's#//[^@/]*@#//***@#g' | head -c 200))"
-		exit 1
+		# A slow machine is not a missing reading: after a time-out the last one fetched is judged instead. Its
+		# as_of still says how old it is, so the age limits below decide whether it may be used.
+		case $frc in
+		124 | 137) git rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 && kept=1 ;;
+		esac
+		if [ -z "$kept" ]; then
+			echo "cloud-gate: stop: no usage reading (git fetch origin usage-meter failed: $(printf '%s' "$err" | sed -E 's#//[^@/]*@#//***@#g' | head -c 200))"
+			exit 1
+		fi
+		echo "cloud-gate: note: the usage fetch $err; judging the last reading fetched" >&2
 	fi
 	reading=$(git show "$ref:usage.json" 2>/dev/null) || { echo "cloud-gate: stop: usage-meter has no usage.json"; exit 1; }
 fi
@@ -172,7 +181,7 @@ if cls == "test-only":
     over = week >= eff
     if age > warn:
         if over:
-            out(1, f"stop: meter stale since {since} ({age // 60} min) and week={week}% is over the test-only stop {eff}% ({fig})")
+            out(1, f"stop: meter stale since {since} ({age // 60} min) and week={week}% is at or over the test-only stop {eff}% ({fig})")
         print(f"cloud-gate: warning: meter stale since {since} ({age // 60} min); week under the test-only stop ({fig})", file=sys.stderr)
         out(0, f"go (stale) {fig}")
     if over:
@@ -189,6 +198,6 @@ if age > warn:
 if verdict == "stop":
     out(1, f"stop: the published verdict was stop ({fig}; reading {age // 60} min old)")
 if wind is not None and week >= wind:
-    out(1, f"stop: week={week}% over the published gate {wind}% (reading {age // 60} min old)")
+    out(1, f"stop: week={week}% at or over the published gate {wind}% (reading {age // 60} min old)")
 out(0, f"go {fig} (reading {age // 60} min old)")
 PY
