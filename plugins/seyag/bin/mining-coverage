@@ -14,12 +14,14 @@ Usage: mining-coverage --extracts LIST [--shown PATH]... REPORT...
   text in the transcripts, at least SHOWN_MIN_PERCENT (95) of them; a range below that prints
   UNSEEN <path> <from>-<to> <shown>/<checkable> and exits 1. The 95% allows for page edges and
   stubs that a miner never shows whole; the 25 characters keep short lines, which match some
-  transcript line by chance, out of the count. A prefix ending in a tab, an arrow or a colon, such
-  as a line number or `file:12:`, is ignored. A transcript named after a session in LIST (`<session>.jsonl`
-  for `<session>.txt` or `<session>.agent.txt`) exits 2, since extracts copy lines out of those
-  transcripts; text the sweep's own session printed counts as shown if its transcript is passed under
-  another name. The no-tool-result check is over all PATHs together. The check compares text only, so a line repeated
-  in another extract counts as shown, and transcripts from other tools are not read.
+  transcript line by chance, out of the count. A prefix ending in a tab, an arrow or a colon, such as a
+  line number or `file:12:`, is ignored. So text after any tab, arrow or colon in a line's first 300
+  characters counts as shown text, not only text after a line number. Lines are compared on their first
+  120 characters. A transcript of a session in LIST (`<session>.jsonl`, or any file under
+  `<session>/subagents/`, for `<session>.txt` or `<session>.agent.txt`) exits 2, since extracts copy lines
+  out of those transcripts; text the sweep's own session printed counts as shown if its transcript is
+  passed under another name. The no-tool-result check is over all PATHs together. The check compares text
+  only, so a line repeated in another extract counts as shown, and transcripts from other tools are not read.
 """
 import argparse
 import json
@@ -127,11 +129,18 @@ def session_name(extract):
     return None
 
 
+def in_mined_subagents(path, sessions):
+    """Whether path lies anywhere under a <session>/subagents/ folder of a session in sessions."""
+    parts = os.path.abspath(path).split(os.sep)
+    return any(a in sessions and b == "subagents" for a, b in zip(parts, parts[1:]))
+
+
 def mined_session_transcripts(paths, extracts):
-    """The transcripts, among paths, whose name without .jsonl is the <session> of an extract in extracts."""
+    """The transcripts, among paths, of an extract's own <session>: <session>.jsonl, or under <session>/subagents/."""
     sessions = {s for s in map(session_name, extracts) if s}
     return [t for t in paths
-            if t.endswith(".jsonl") and os.path.basename(t)[:-len(".jsonl")] in sessions]
+            if (t.endswith(".jsonl") and os.path.basename(t)[:-len(".jsonl")] in sessions)
+            or in_mined_subagents(t, sessions)]
 
 
 def extract_lines(path):
@@ -150,6 +159,10 @@ def holes(total, ranges):
     if next_line <= total:
         missing.append((next_line, total))
     return missing
+
+
+def counted(n, noun):
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
 
 
 def main():
@@ -184,8 +197,8 @@ def main():
             paths = [t for p in args.shown for t in transcript_paths(p)]
             named = mined_session_transcripts(paths, totals)
             if named:
-                raise ValueError(f"{named[0]} is named after a mined session in LIST ({len(named)} such "
-                                 "transcripts); pass the miners' own transcripts instead (for subagent miners, "
+                raise ValueError(f"{named[0]} belongs to a mined session in LIST ({counted(len(named), 'such transcript')}); "
+                                 "pass the miners' own transcripts instead (for subagent miners, "
                                  "the sweep session's subagents/ folder)")
             transcripts = len(paths)
             extracts, checkables = {}, []
@@ -215,9 +228,9 @@ def main():
             count += 1
     for line in unseen:
         print(line)
-    print(f"mining-coverage: {len(totals)} extracts, {count} holes")
+    print(f"mining-coverage: {counted(len(totals), 'extract')}, {counted(count, 'hole')}")
     if args.shown:
-        print(f"mining-coverage: {len(ranges)} ranges checked against {transcripts} transcripts, "
+        print(f"mining-coverage: {counted(len(ranges), 'range')} checked against {counted(transcripts, 'transcript')}, "
               f"{len(unseen)} unseen, {skipped} with no line long enough to check")
     return 1 if count or unseen else 0
 
