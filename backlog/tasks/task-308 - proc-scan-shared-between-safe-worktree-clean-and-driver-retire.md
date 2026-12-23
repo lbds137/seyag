@@ -6,12 +6,12 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-30T04:22:00Z'
-updated_date: '2026-12-17T20:08:00Z'
+updated_date: '2026-12-23T14:50:25Z'
 labels:
   - bin
   - lane-b
 dependencies: []
-priority: low
+priority: medium
 ordinal: 308000
 ---
 
@@ -25,6 +25,7 @@ driver-retire's proc_cwds (#502) embeds a copy of safe-worktree-clean's proc_sca
 <!-- AC:BEGIN -->
 - [ ] #1 One implementation of the cwd scan; both tools call it
 - [ ] #2 Both probes still pass; a scan that exits 0 without its end marker refuses in both
+- [ ] #3 driver-retire refuses while a process started from another folder runs a program, or names a path, inside the clone; pinned by a row that is red before the change
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -32,4 +33,6 @@ driver-retire's proc_cwds (#502) embeds a copy of safe-worktree-clean's proc_sca
 <!-- SECTION:NOTES:BEGIN -->
 Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
 - L233.2 driver-retire probe: Fold the two #704 probe lows (r9d refused-helper form, stubbed-python3 feeds-backlog comment) into TASK-308's probe updates. [tests/driver-retire-review.probe.sh:96-98 r9d asserts its message directly rather than via the refused helper r9e uses, and the stubbed-python3 comment note is absent per entry]
+- Since #903, proc_scan also counts a process executable and its path arguments. driver-retire still reads only the cwd, so it can move a clone away under a running program that was started from another folder. The shared helper should give it the same rule. Raised from low to medium for that reason.
+- #903 review lows for the same helper: compute normpath and realpath once per argument instead of once per tree; realpath on an argument under a hung mount can block the scan; say in the README that a script inside a tree that runs the cleaner itself does not hold that tree; replace the fixed 0.3 s sleep in the probe with a readiness wait. safe-worktree-clean is at 3098 of its 3100 lines, so moving the scan out also makes room.
 <!-- SECTION:NOTES:END -->
