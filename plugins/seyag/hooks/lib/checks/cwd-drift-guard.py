@@ -5,7 +5,7 @@ before its python scan moved here, and the rules added since: the raw-JSON and d
 prefilters, the field reads (json.loads; byte parity with the old one-jq read
 is pinned by hooks/cwd-drift-guard.probe.sh's json-fields rows against a
 reference that still runs that jq program), the leading-`cd`
-resolution (bash sed/case semantics per line), the repo rev-parse and
+resolution (the first command of the quote-stripped view), the repo rev-parse and
 linked-worktree detection (git + realpath subprocesses, fail-toward-allow),
 the session memo wiring, the quote-stripped segment scan (lib/shell_quotes),
 and the three block banners. Fail-safe like the old wrapper: no cwd in the payload,
@@ -65,11 +65,6 @@ def _json_fields(payload_text):
     )
 
 
-def _sed_per_line(text, pattern, repl):
-    """sed without -z: apply one regex substitution to every line."""
-    return "\n".join(re.sub(pattern, repl, line) for line in text.split("\n"))
-
-
 def _normalize_path(text):
     # Word-splitting on `/`, dropping `.` and empty segments, `..` popping.
     result = []
@@ -84,29 +79,18 @@ def _normalize_path(text):
     return "/" + "/".join(result) if result else "/"
 
 
-def _scan(cmd, eff, root, leading_cd, prefix, linked_wt, session_id, state_dir,
+def _scan(view, eff, root, leading_cd, prefix, linked_wt, session_id, state_dir,
           stated_cd):
-    """The quote-stripped segment scan, from the old wrapper's inline
-    interpreter code, with its env inputs as parameters. root and prefix:
-    git's --show-toplevel and --show-prefix (both physical). stated_cd: the
-    command opens with an absolute `cd`. Returns the blocked output text,
-    ("__NESTED__", path, landing) for a nested `worktree add`, or "" (None for
-    an unreadable command)."""
+    """The segment scan over the quote-stripped view of the command (check
+    builds it, with the leading `cd` read from its start), from the old
+    wrapper's inline interpreter code, with its env inputs as parameters.
+    root and prefix: git's --show-toplevel and --show-prefix (both physical).
+    stated_cd: the command opens with an absolute `cd`. Returns the blocked
+    output text, ("__NESTED__", path, landing) for a nested `worktree add`, or
+    ""."""
     # hooks/lib is already on sys.path (the one-loader contract).
-    from shell_quotes import (
-        ESCAPED_BLANK,
-        QUOTED_SPAN,
-        strip_heredoc_bodies,
-        strip_quoted_indexed,
-        strip_redirections,
-    )
+    from shell_quotes import ESCAPED_BLANK, QUOTED_SPAN, strip_redirections
     from worktree_add import parse_worktree_add
-
-    stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd), bash_words=True)
-    if stripped is None:
-        # A literal placeholder character in the command: allow.
-        return None
-    view = stripped[0]
 
     segments = [[]]
     word = []
@@ -379,17 +363,31 @@ def check(payload_text):
         return allow
 
     cmd = before_open_quote(cmd)
-    # Leading `cd` resolution, with sed's per-line semantics.
-    cmd_head = _sed_per_line(cmd, r"^[\s]+", "")
+    # The quote-stripped view _scan judges (the same build, once here), so the
+    # leading `cd` is read from its start: blank and comment lines do not count.
+    try:
+        from shell_quotes import (
+            ESCAPED_BLANK,
+            QUOTED_SPAN,
+            strip_heredoc_bodies,
+            strip_quoted_indexed,
+        )
+        stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd), bash_words=True)
+    except Exception:
+        return allow
+    if stripped is None:
+        # A literal placeholder character in the command: allow.
+        return allow
+    view = stripped[0]
     leading_cd = 0
     stated_cd = False
     effective_cwd = shell_cwd
-    if any(re.match(r"^cd[\s]", line, flags=re.ASCII) for line in cmd_head.split("\n")):
-        cd_target = _sed_per_line(cmd_head, r"^cd[\s]+", "")
-        cd_target = _sed_per_line(cd_target, r"[\s]*[|&;].*$", "")
-        cd_target = _sed_per_line(cd_target, r"[\s]+$", "")
+    cd_match = re.match(r"[\s]*cd[ \t]+([^|&;\n]*)", view, flags=re.ASCII)
+    if cd_match:
+        cd_target = cd_match.group(1).rstrip(" \t")
         if (cd_target == "" or cd_target.startswith("-")
-                or any(ch in cd_target for ch in ("$", "`", "*", "?", "[", "~", '"', "'", "\\", " "))):
+                or QUOTED_SPAN in cd_target or ESCAPED_BLANK in cd_target
+                or any(ch in cd_target for ch in ("$", "`", "*", "?", "[", "~", '"', "'", "\\", " ", "\t"))):
 
             return allow
         if cd_target.startswith("/"):
@@ -460,7 +458,7 @@ def check(payload_text):
         state_dir = state_base + "/seyag/cwd-drift-guard"
 
     try:
-        blocked = _scan(cmd, effective_cwd, root, leading_cd == 1, prefix,
+        blocked = _scan(view, effective_cwd, root, leading_cd == 1, prefix,
                         linked_wt == 1, session_id, state_dir, stated_cd)
     except Exception:
         return allow
