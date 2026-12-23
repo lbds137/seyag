@@ -1381,6 +1381,22 @@ SL9="$TMP/streak-k4.jsonl"
 streak_log "$SL9" -k 4 5 3 8
 runlog streak-k4 "$SL9"
 [ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: only the last, pending boundary manual gives nothing" || bad "compact-streak last boundary manual: expected empty output" "$OUT"
+SL10="$TMP/streak-rebuilt.jsonl"
+streak_log "$SL10" -x 30 5 3 0
+runlog streak-s "$SL10"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: 30 5 3 and a compaction that only has its rebuild call gives nothing" || bad "compact-streak 30 5 3 0: expected empty output" "$OUT"
+SL11="$TMP/streak-538-rebuilt.jsonl"
+streak_log "$SL11" -x 5 3 8 0
+runlog streak-t "$SL11"
+[ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] && ok "compact-streak: 5 3 8 and a compaction that only has its rebuild call gives the same line" || bad "compact-streak 5 3 8 0: expected the line" "$OUT"
+SL12="$TMP/streak-long.jsonl"
+{ printf '{"type":"filler","pad":"'; head -c 17000000 /dev/zero | tr '\0' x; printf '"}\n'; cat "$SL"; } >"$SL12"
+runlog streak-u "$SL12"
+[ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] && ok "compact-streak: a log longer than the tail still gives the line" || bad "compact-streak long log: expected the line" "$OUT"
+{ cat "$SL"; printf '{"type":"filler","pad":"'; head -c 17000000 /dev/zero | tr '\0' x; printf '"}\n'; } >"$SL12"
+runlog streak-v "$SL12"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: a streak before the tail gives nothing" || bad "compact-streak before the tail: expected empty output" "$OUT"
+rm -f "$SL12"
 runlog streak-h "$SL" SYG_DISABLE=rules,compact-streak
 [ "$RC" = 0 ] && [ -z "$OUT" ] && [ ! -e "$TMP/state/compact-streak-streak-h" ] \
   && ok "SYG_DISABLE=rules,compact-streak: no line and no marker file" || bad "compact-streak disabled: expected empty output and no marker" "$OUT"
@@ -1395,6 +1411,10 @@ runlog streak-q "$SL" SYG_STATE_DIR="$TMP/state-link"
 mkdir -p "$TMP/state/compact-streak-streak-r"
 runlog streak-r "$SL"
 [ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: a marker path that is taken gives nothing" || bad "compact-streak taken marker: expected empty output" "$OUT"
+ln -s "$TMP/state-dangling" "$TMP/state/compact-streak-streak-w"
+runlog streak-w "$SL"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ ! -e "$TMP/state-dangling" ] \
+  && ok "compact-streak: a symlink at the marker path gives nothing and is not followed" || bad "compact-streak symlinked marker: expected empty output and no target" "$OUT"
 runlog streak-l "$TMP/no-such-transcript.jsonl"
 [ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: a missing log path gives nothing and exits 0" || bad "compact-streak missing log: expected empty output, exit 0" "$OUT"
 runlog streak-m "$SL" SYG_DISABLE=

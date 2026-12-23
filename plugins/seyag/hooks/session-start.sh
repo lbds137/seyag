@@ -296,12 +296,11 @@ $TEXT"
             mkdir -p -m 700 "$STATE_DIR" 2>/dev/null
             if [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] && [ -O "$STATE_DIR" ] \
               && [ ! -e "$STATE_DIR/compact-streak-$_syg_cs_sid" ]; then
-              _syg_cs_cmd=(python3 -I -B "$HOOK_DIR/lib/compaction_streak.py" "$_syg_cs_log")
-              command -v timeout >/dev/null 2>&1 && _syg_cs_cmd=(timeout 5 "${_syg_cs_cmd[@]}")
-              _syg_cs_line=$("${_syg_cs_cmd[@]}" 2>/dev/null) || _syg_cs_line=""
+              # The script stops itself after 5 s. noclobber makes the marker's check and write one step.
+              _syg_cs_line=$(python3 -I -B "$HOOK_DIR/lib/compaction_streak.py" "$_syg_cs_log" 2>/dev/null) || _syg_cs_line=""
               _syg_cs_line=${_syg_cs_line%%$'\n'*}
-              if [ -n "$_syg_cs_line" ] && [ ! -L "$STATE_DIR/compact-streak-$_syg_cs_sid" ] \
-                && : 2>/dev/null >"$STATE_DIR/compact-streak-$_syg_cs_sid"; then
+              if [ -n "$_syg_cs_line" ] \
+                && (set -C; : >"$STATE_DIR/compact-streak-$_syg_cs_sid") 2>/dev/null; then
                 TEXT="${TEXT:+$TEXT
 }$_syg_cs_line"
               fi

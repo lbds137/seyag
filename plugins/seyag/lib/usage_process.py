@@ -271,8 +271,10 @@ def short_streak(recs, runs, calls):
     # record's run is ended by the next record. A run that a requested ("manual") compaction ended says
     # nothing about room, so a streak that holds one is None. The compaction that just ran may not be in
     # the log yet: an automatic one gives the same answer either way, a requested one then goes unseen.
-    # Read it before end_file().
+    # With only its rebuild call logged it has no run yet and does not count. Read it before end_file().
     done = [r for r in recs if r["measured"] is not None]
+    if done and done[-1]["measured"] and not done[-1]["closed"] and done[-1]["calls_after"] == 0:
+        done.pop()
     last = done[-runs:]
     if len(last) < runs or not all(r["measured"] and r["calls_after"] < calls for r in last):
         return None
