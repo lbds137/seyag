@@ -26,7 +26,18 @@ export GIT_OPTIONAL_LOCKS=0
 # process start, the stat over the saved input paths; any miss falls through to the
 # full render, which saves the line after it prints. Builtins only otherwise.
 reuse_sid_ok() { local LC_ALL=C; [[ $1 =~ ^[A-Za-z0-9_-]{1,64}$ ]]; }
-reuse_ident() { local LC_ALL=C; [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
+# A name that is not a valid identifier would make ${!name} an error: no match. Checked in
+# the C locale: under tr_TR the ranges leave out i and I.
+is_ident() { local LC_ALL=C; [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
+# credit_route VAR: sets VAR to 1 when SYG_CREDIT_WHEN, as it is at the call, is NAME=value and
+# the variable NAME is set and equals value; else to 0 (no "=" matches nothing).
+credit_route() {
+    local _cr_v=${SYG_CREDIT_WHEN:-} _cr_n
+    printf -v "$1" '%s' 0
+    [[ $_cr_v == *=* ]] || return 0
+    _cr_n=${_cr_v%%=*} _cr_v=${_cr_v#*=}
+    if is_ident "$_cr_n" && [ -n "${!_cr_n+x}" ] && [ "${!_cr_n-}" = "$_cr_v" ]; then printf -v "$1" '%s' 1; fi
+}
 # reuse_window VALUE: sets reuse_max to the reuse window in seconds; anything but 1-4 digits is 60.
 reuse_window() { local v=$1; [[ $v =~ ^[0-9]{1,4}$ ]] || v=60; (( v = 10#$v )); reuse_max=$v; }
 # Read JSON from stdin; trailing newlines go, as a cat in a command substitution would strip them.
@@ -42,6 +53,8 @@ if (( reuse_max > 0 )) && reuse_sid_ok "$reuse_sid"; then
     reuse_file="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/line-$reuse_sid"
     # Key: the input without its total_duration_ms pair, plus that pair's whole minutes;
     # then the env the render reads. Secret values and SYG_CREDIT_WHEN's value never go in.
+    # A SYG_CREDIT_WHEN from a config file is not known yet, so the variable it names is not in
+    # the key: a session resumed on another route can show the old lane for one reuse window.
     reuse_re_dur='"total_duration_ms"[[:space:]]*:[[:space:]]*([0-9]+)'
     reuse_body=$json reuse_dur=-
     if [[ $json =~ $reuse_re_dur ]]; then
@@ -58,16 +71,13 @@ if (( reuse_max > 0 )) && reuse_sid_ok "$reuse_sid"; then
             if [ -z "${SYG_CREDIT_WHEN+x}" ]; then
                 reuse_line=$reuse_n
             else
-                reuse_cw=0 reuse_cw_v=$SYG_CREDIT_WHEN
-                if [[ $reuse_cw_v == *=* ]]; then
-                    reuse_cw_n=${reuse_cw_v%%=*} reuse_cw_v=${reuse_cw_v#*=}
-                    if reuse_ident "$reuse_cw_n" && [ -n "${!reuse_cw_n+x}" ] && [ "${!reuse_cw_n-}" = "$reuse_cw_v" ]; then
-                        reuse_cw=1
-                    fi
-                fi
+                reuse_cw=0; credit_route reuse_cw
                 reuse_line="SYG_CREDIT_WHEN=set route=$reuse_cw"
             fi
-        elif [[ $reuse_n == *KEY* || $reuse_n == *TOKEN* || $reuse_n == *SECRET* || $reuse_n == *_CMD ]]; then
+        elif [[ $reuse_n == *KEY* || $reuse_n == *TOKEN* || $reuse_n == *SECRET* || $reuse_n == *_CMD
+            || $reuse_n == *PASSW* || $reuse_n == *PASSPHRASE* || $reuse_n == *CREDENTIAL*
+            || $reuse_n == *_AUTH || $reuse_n == *_AUTH_* || $reuse_n == *_PASS || $reuse_n == *_PASS_* ]]; then
+            # Not *CRED*, which would hide a change of the SYG_CREDIT_ settings, nor *PASS* (BYPASS).
             if [ -z "${!reuse_n+x}" ]; then
                 reuse_line=$reuse_n
             elif [ -z "${!reuse_n}" ]; then
@@ -116,7 +126,7 @@ fi
 if command -v jq &> /dev/null; then
     # One jq pass for all scalar fields (statusline runs often; keep it cheap).
     # Fallbacks: percent prefers the native used_percentage, else computed below.
-    eval "$(echo "$json" | jq -r '
+    eval "$(jq -r '
         def n(x): x // 0;
         @sh "current_tokens=\(
             (.context_window.current_usage // {}) as $u
@@ -140,7 +150,7 @@ if command -v jq &> /dev/null; then
         @sh "rl_7d=\(.rate_limits.seven_day.used_percentage // "" | if . == "" then "" else round end)",
         @sh "rl_7d_reset=\(.rate_limits.seven_day.resets_at // "")",
         "reuse_jq_ok=1"
-    ')"
+    ' <<< "$json")"
 else
     # Fallback without jq
     current_tokens=0
@@ -166,6 +176,10 @@ fi
 # before any knob below is read; the environment still wins.
 _syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
 _syg_root=${_syg_self%/*/*}
+# This script's own folder (for the sibling bins) and its parent; as invoked when readlink failed.
+_syg_bin=${_syg_self%/*}
+[ -n "$_syg_self" ] || { _syg_bin=.; [[ ${BASH_SOURCE[0]} == */* ]] && _syg_bin=${BASH_SOURCE[0]%/*}; }
+_syg_home=${_syg_root:-$_syg_bin/..}
 # The project folder the loader reads .claude/seyag.toml from, computed once: the payload
 # cwd when CLAUDE_PROJECT_DIR is unset and cwd is an existing absolute directory.
 reuse_pdir=${CLAUDE_PROJECT_DIR:-$PWD}
@@ -186,45 +200,178 @@ fi
 reuse_window "${SYG_STATUSLINE_REUSE_MAX_AGE:-60}"
 (( reuse_max > 0 )) || reuse_file=""
 
-# The input snapshot the saved line is checked against (TASK-546): one stat over the
-# inputs, taken before any of them is read below. Empty names are skipped; a missing
-# file stays in the list so that its creation is seen. The refresh markers are not inputs.
-if [ -n "$reuse_file" ]; then
-    reuse_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline"
-    reuse_in=("$_syg_self" "$_syg_root/hooks/lib/config-env.sh" "$_syg_root/config/knobs.tsv"
-        "${XDG_CONFIG_HOME:-$HOME/.config}/seyag/config.toml" "$reuse_pdir/.claude/seyag.toml"
-        "$HOME/.claude/settings.json" "$reuse_cache_dir/usage.json" "$reuse_cache_dir/zai-usage.json"
-        "$reuse_cache_dir/or-credits.json" "$reuse_cache_dir/api-credit-balance.json"
-        "${SYG_CREDIT_GRANTS:-}" "${SYG_CREDIT_ANCHOR:-}" "${SYG_EXTRA_USAGE_TOML:-}"
-        "${CLAUDE_PLUGIN_REGISTRY:-$HOME/.claude/plugins/installed_plugins.json}"
-        "${SYG_PLUGIN_MANIFEST:-$_syg_root/.claude-plugin/plugin.json}"
-        "${CLAUDE_VERSIONS_DIR:-$HOME/.local/share/claude/versions}")
-    if [ -n "${SYG_CREDIT_LEDGER:-}" ]; then
-        reuse_in+=("$SYG_CREDIT_LEDGER" "${SYG_CREDIT_ANCHOR:-$SYG_CREDIT_LEDGER.anchor.json}")
-    fi
-    if [ -n "$cwd" ]; then
-        reuse_gd=""
-        if [ -d "$cwd/.git" ]; then
-            reuse_gd="$cwd/.git"
-        elif [ -f "$cwd/.git" ]; then
-            IFS= read -r reuse_gl < "$cwd/.git"
-            reuse_gd=${reuse_gl#gitdir: }
-            [[ $reuse_gd == /* ]] || reuse_gd="$cwd/$reuse_gd"
-        fi
-        [ -n "$reuse_gd" ] && reuse_in+=("$reuse_gd/HEAD" "$reuse_gd/index")
-    fi
-    reuse_paths=()
-    for reuse_p in "${reuse_in[@]}"; do
-        [ -n "$reuse_p" ] && reuse_paths+=("$reuse_p")
-    done
-    reuse_snap=$(stat -L -c '%n %.9Y %s %i' -- "${reuse_paths[@]}" 2>/dev/null)
-    reuse_snapped=1
+# The input snapshot (TASK-546): one stat over the inputs, taken before any of them is read
+# below, so a file that changes in between costs one extra redraw and never a kept stale line.
+# The saved line is checked against it, and every file age below comes from it. A missing file
+# stays in the list so that its creation is seen; stat prints no line for it and exits non-zero.
+reuse_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline"
+syg_reg="${CLAUDE_PLUGIN_REGISTRY:-$HOME/.claude/plugins/installed_plugins.json}"
+# The manifest next to this script; SYG_PLUGIN_MANIFEST overrides the path (the hermetic probe).
+syg_manifest="${SYG_PLUGIN_MANIFEST:-$_syg_home/.claude-plugin/plugin.json}"
+reuse_in=("$_syg_self" "$_syg_root/hooks/lib/config-env.sh" "$_syg_root/config/knobs.tsv"
+    "${XDG_CONFIG_HOME:-$HOME/.config}/seyag/config.toml" "$reuse_pdir/.claude/seyag.toml"
+    "$HOME/.claude/settings.json" "$reuse_cache_dir/usage.json" "$reuse_cache_dir/zai-usage.json"
+    "$reuse_cache_dir/or-credits.json" "$reuse_cache_dir/api-credit-balance.json"
+    "${SYG_CREDIT_GRANTS:-}" "${SYG_CREDIT_ANCHOR:-}" "${SYG_EXTRA_USAGE_TOML:-}"
+    "$syg_reg" "$syg_manifest" "${CLAUDE_VERSIONS_DIR:-$HOME/.local/share/claude/versions}")
+if [ -n "${SYG_CREDIT_LEDGER:-}" ]; then
+    reuse_in+=("$SYG_CREDIT_LEDGER" "${SYG_CREDIT_ANCHOR:-$SYG_CREDIT_LEDGER.anchor.json}")
 fi
+if [ -n "${cwd:-}" ]; then
+    # .git itself is an input when it is missing (a git init shows) or a file (a worktree can be
+    # re-pointed), not when it is a folder, whose mtime moves with every lock file in it.
+    reuse_gd="$cwd/.git" reuse_gl=""
+    if [ ! -d "$reuse_gd" ]; then
+        reuse_in+=("$reuse_gd")
+        [ -f "$reuse_gd" ] && IFS= read -r reuse_gl 2>/dev/null < "$reuse_gd"
+        reuse_gd=${reuse_gl#gitdir: }
+        [[ -z $reuse_gd || $reuse_gd == /* ]] || reuse_gd="$cwd/$reuse_gd"
+    fi
+    [ -n "$reuse_gd" ] && reuse_in+=("$reuse_gd/HEAD" "$reuse_gd/index")
+fi
+reuse_paths=()
+for reuse_p in "${reuse_in[@]}"; do
+    [ -n "$reuse_p" ] && reuse_paths+=("$reuse_p")
+done
+# Two markers whose ages are read below, not inputs: a refresh or a sweep touches them, and a
+# saved line must survive that. Their lines are dropped by name, never by position.
+reuse_mark_refresh="$reuse_cache_dir/usage.json.refreshing"
+reuse_mark_swept="$reuse_cache_dir/.writer-swept"
+snap_out=$(stat -L -c '%n %.9Y %s %i' -- "${reuse_paths[@]}" "$reuse_mark_refresh" "$reuse_mark_swept" 2>/dev/null)
+declare -A snap_ns=() snap_size=()
+reuse_snap="" snap_lines=()
+[ -n "$snap_out" ] && mapfile -t snap_lines <<< "$snap_out"
+for snap_l in "${snap_lines[@]}"; do
+    # From the right, since a name may hold spaces: inode, size, mtime, the rest is the name.
+    snap_p=${snap_l% *}
+    snap_s=${snap_p##* } snap_p=${snap_p% *}
+    snap_m=${snap_p##* } snap_p=${snap_p% *}
+    [ -n "$snap_p" ] && snap_ns[$snap_p]=$snap_m snap_size[$snap_p]=$snap_s
+    [[ $snap_p == "$reuse_mark_refresh" || $snap_p == "$reuse_mark_swept" ]] \
+        || reuse_snap+="${reuse_snap:+$'\n'}$snap_l"
+done
+[ -n "$reuse_file" ] && reuse_snapped=1
+
+# The helpers from here on set the variable their first argument names, so nothing forks. Their
+# locals carry a per-helper prefix: one that shadowed the caller's variable would swallow the
+# result, and so would a call in a pipe.
+
+# trim_nl VAR — drops VAR's trailing newlines, as a command substitution does.
+trim_nl() {
+    local _tn_v=${!1}
+    while [[ $_tn_v == *$'\n' ]]; do _tn_v=${_tn_v%$'\n'}; done
+    printf -v "$1" '%s' "$_tn_v"
+}
+
+# file_mtime VAR PATH MISSING — PATH's whole-second mtime from the snapshot, MISSING when there
+# is no such file. An age is that of the name itself, and the snapshot follows links, so a
+# symlink gets a stat of its own.
+file_mtime() {
+    local _fm_v=""
+    if [ -L "$2" ]; then _fm_v=$(stat -c %Y -- "$2" 2>/dev/null)
+    elif [ -n "$2" ]; then _fm_v=${snap_ns[$2]-} _fm_v=${_fm_v%%[!0123456789-]*}; fi
+    printf -v "$1" '%s' "${_fm_v:-$3}"
+}
+
+# file_stamp VAR PATH — PATH's nanosecond mtime and size, `0 0` when missing; links as above.
+file_stamp() {
+    local _fs_v=""
+    if [ -L "$2" ]; then _fs_v=$(stat -c '%.9Y %s' -- "$2" 2>/dev/null)
+    elif [ -n "$2" ] && [ -n "${snap_ns[$2]-}" ]; then _fs_v="${snap_ns[$2]} ${snap_size[$2]}"; fi
+    printf -v "$1" '%s' "${_fs_v:-0 0}"
+}
+
+# The second jq pass: every file the render reads as JSON, right after the snapshot. Each
+# variable gets its fallback first, so a failing jq leaves that and nothing leaks in from the
+# environment. The token in settings.json is a secret: only the OpenRouter lane reads it. Each
+# group has its own try, and a list or an object is made text before @sh (bare words could run).
+set_base_url="" effort_want="" syg_mps=() syg_installed="" syg_repo=""
+rl_fable="" wk_cache_pct="" wk_cache_reset="" wk_iso_epoch=""
+ex_enabled=false ex_lim=false ex_lim_ok=false ex_reason=false ex_used=0
+z5h="" zwk="" z5hr=0 zwkr=0 or_remaining=""
+zai_fields='[.five_hour_pct // "", .week_pct // "", .five_hour_reset_at // 0, .week_reset_at // 0]
+    | select(all(.[]; type != "array" and type != "object"))
+    | @sh "z5h=\(.[0]) zwk=\(.[1]) z5hr=\(.[2]) zwkr=\(.[3])"'
+# iso_epoch answers only for a plain, existing ISO time (the round trip refuses February 30);
+# for any other text the render asks date.
+# Effort: the exact canonical id first, else without its variant suffixes ([1m]-style bracket
+# tags and letter-initial colon tags such as `:nitro`) — never arbitrary prefixes, so
+# glm-5.3-flash-x never inherits the effortLevel of glm-5.3 or glm-5.3-flash, nor a dated id
+# (claude-opus-5-5-20261101) that of its alias: key modelSettings by the exact reported id.
+p2_defs='
+def text: if type == "array" or type == "object" then tojson else . end;
+def iso_epoch:
+    capture("^(?<t>[12][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})([.][0-9]+)?(Z|(?<s>[+-])(?<h>0[0-9]|1[0-4]):(?<m>[0-5][0-9]))\\z")
+    | (.t + "Z") as $utc | ($utc | fromdateiso8601) as $e | select(($e | todate) == $utc)
+    | if .s == null then $e else $e - (.s + "1" | tonumber) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) end;
+def g_url: (.env.ANTHROPIC_BASE_URL // empty) | @sh "set_base_url=\(text)";
+def g_effort:
+    (.modelSettings | objects) as $ms |
+    ($id | sub("(\\[[^\\[\\]]+\\])+$"; "")) as $no_br |
+    ($id | sub("(\\[[^\\[\\]]+\\]|:[A-Za-z][A-Za-z0-9_-]*)+$"; "")) as $base |
+    (first([$id, $no_br, $base][] | select(length > 0) | ($ms[.] | objects | .effortLevel | strings | select(length > 0))) // empty)
+    | @sh "effort_want=\(.)";
+def g_market:
+    [(.extraKnownMarketplaces | objects | .[]) | objects | .source | objects | select(.source == "directory")
+        | .path | strings | split("\n")[]]
+    | @sh "syg_mps+=(\(.))";
+def g_usage:
+    ([.limits[]? | select(.kind == "weekly_scoped" and .scope.model.display_name == "Fable") | .percent][0] | if type == "number" then round else null end) as $f |
+    ([.limits[]? | select(.kind == "weekly_all")][0] // {}) as $w |
+    (if ($w.percent | type) == "number" then ($w.percent | round) else null end) as $wp |
+    @sh "rl_fable=\($f // "")",
+    @sh "wk_cache_pct=\($wp // "")",
+    (($w.resets_at // "") | strings | @sh "wk_cache_reset=\(.)", @sh "wk_iso_epoch=\((try iso_epoch catch null) // "")");
+def g_extra:
+    if type == "object" and (.extra_usage | type) == "object" then
+        .extra_usage as $x |
+        (if (.spend | type) == "object" and (.spend.used | type) == "object" then .spend.used else {} end) as $u |
+        (if $u.currency == "USD"
+            and ($u.amount_minor | type) == "number" and ($u.amount_minor | floor) == $u.amount_minor and $u.amount_minor >= 0
+            and ($u.exponent | type) == "number" and ($u.exponent | floor) == $u.exponent and $u.exponent >= 0 and $u.exponent <= 6
+            then (($u.amount_minor * 100 / pow(10; $u.exponent)) | round) / 100
+            else null end) as $used |
+        (if ($x.disabled_reason | type) == "string" and ($x.disabled_reason | length) > 0
+            then true else false end) as $off |
+        @sh "ex_enabled=\($x.is_enabled == true) ex_lim=\($x.spend_limit_reached == true) ex_lim_ok=\($x.spend_limit_reached == false) ex_reason=\($off) ex_used=\($used // 0)"
+    else empty end;
+def f0: (try g_url catch empty), (try g_effort catch empty), (try g_market catch empty);
+def f1: (try g_usage catch empty), (try g_extra catch empty);
+def f2: try ('"$zai_fields"') catch empty;
+def f3: try (.data | if type == "object" and (.total_credits|type) == "number" and (.total_usage|type) == "number" and (.total_credits - .total_usage) > 0 then (.total_credits - .total_usage) else empty end
+    | @sh "or_remaining=\(.)") catch empty;
+def f4: try ([.plugins // {} | to_entries[] | select(.key | startswith("seyag@")) | (.value[0].installPath // empty)] | map(select(length > 0)) | last // empty
+    | @sh "syg_installed=\(text)") catch empty;
+def f5: try ((.version // empty) | @sh "syg_repo=\(text)") catch empty;'
+# p2_files[N] is read by group fN. A 0x1e byte, never legal inside JSON, separates the files
+# in the one input, so a file that holds one is left out of it.
+p2_files=("$HOME/.claude/settings.json" "$reuse_cache_dir/usage.json" "$reuse_cache_dir/zai-usage.json"
+    "$reuse_cache_dir/or-credits.json" "$syg_reg" "$syg_manifest")
+p2_in="" p2_odd=()
+for p2_i in "${!p2_files[@]}"; do
+    p2_text=""
+    # read succeeds only at a NUL byte, so success means text that is not JSON.
+    if IFS= read -r -d '' p2_text 2>/dev/null < "${p2_files[p2_i]}" || [[ $p2_text == *$'\x1e'* ]]; then
+        p2_text="" p2_odd+=("$p2_i")
+    fi
+    p2_in+="$p2_text"$'\x1e'
+done
+eval "$(jq -Rrs --arg id "$model_id" "$p2_defs"'
+    [split("\u001e")[] | if . == "" then [null, false] else (try [fromjson, false] catch [null, true]) end] as $s
+    | ($s[0][0] | f0), ($s[1][0] | f1), ($s[2][0] | f2), ($s[3][0] | f3), ($s[4][0] | f4), ($s[5][0] | f5),
+      ($s[:6] | to_entries[] | select(.value[1]) | "p2_odd+=(\(.key))")
+' <<< "$p2_in" 2>/dev/null)"
+# A file that is not one JSON text gets a jq of its own, which reads up to the damage.
+for p2_i in "${p2_odd[@]}"; do
+    eval "$(jq -r --arg id "$model_id" "$p2_defs f$p2_i" "${p2_files[p2_i]}" 2>/dev/null)"
+done
+for p2_i in set_base_url effort_want syg_repo syg_installed; do trim_nl "$p2_i"; done
+syg_installed=${syg_installed##*/}
 
 # Context percentage: prefer the harness's own number (it understands the 1M
 # window and overflow states); fall back to the token-sum computation.
 if [ -n "$native_percent" ]; then
-    percent=$(printf "%.0f" "$native_percent")
+    printf -v percent '%.0f' "$native_percent"
 elif [ "$context_max" -gt 0 ] 2>/dev/null; then
     percent=$((current_tokens * 100 / context_max))
 else
@@ -248,11 +395,11 @@ fi
 if [ -z "$ctx_cache" ]; then
     :
 elif [ "${percent:-0}" -gt 0 ] 2>/dev/null; then
-    mkdir -p "${ctx_cache%/*}" 2>/dev/null
+    [ -d "${ctx_cache%/*}" ] || mkdir -p "${ctx_cache%/*}" 2>/dev/null
     printf '%s\n%s\n' "$percent" "$current_tokens" > "$ctx_cache" 2>/dev/null
 elif [ -s "$ctx_cache" ]; then
-    percent=$(sed -n 1p "$ctx_cache")
-    current_tokens=$(sed -n 2p "$ctx_cache")
+    percent="" current_tokens=""
+    { IFS= read -r percent; IFS= read -r current_tokens; } 2>/dev/null < "$ctx_cache"
 fi
 
 # Daily janitor for this dir's writer litter (TASK-408): per-session ctx and saved-line files,
@@ -268,7 +415,7 @@ sweep_writer_litter() {
     [ "${SYG_STATUSLINE_SWEEP:-1}" = 0 ] && return 0
     if [ -e "$marker" ]; then
         printf -v now '%(%s)T' -1
-        mtime=$(stat -c %Y "$marker" 2>/dev/null || echo 0)
+        file_mtime mtime "$marker" 0
         [ $(( now - mtime )) -lt 86400 ] && return 0
     fi
     { mkdir -p "$sdir" && touch "$marker" && find "$sdir" -maxdepth 1 \( \
@@ -287,32 +434,35 @@ sweep_writer_litter() {
 }
 sweep_writer_litter
 
-# Format tokens as human-readable (e.g., 50k, 120k)
+# format_tokens VAR TOKENS — human-readable (e.g., 50k, 120k)
 format_tokens() {
-    local tokens=$1
-    if [ "$tokens" -ge 1000 ] 2>/dev/null; then
-        echo "$((tokens / 1000))k"
+    local _ft_n=$2
+    if [ "$_ft_n" -ge 1000 ] 2>/dev/null; then
+        printf -v "$1" '%s' "$((_ft_n / 1000))k"
     else
-        echo "$tokens"
+        printf -v "$1" '%s' "$_ft_n"
     fi
 }
 
-# Format duration as 1h23m or 45m
+# format_duration VAR MS — 1h 23m or 45m
 format_duration() {
-    local ms=$1
-    local total_secs=$((ms / 1000))
-    local hours=$((total_secs / 3600))
-    local mins=$(((total_secs % 3600) / 60))
-
-    if [ "$hours" -gt 0 ]; then
-        printf "%dh %dm" "$hours" "$mins"
+    local _fd_ms=$2
+    local _fd_secs=$((_fd_ms / 1000))
+    local _fd_h=$((_fd_secs / 3600))
+    local _fd_m=$(((_fd_secs % 3600) / 60))
+    if [ "$_fd_h" -gt 0 ]; then
+        printf -v "$1" '%dh %dm' "$_fd_h" "$_fd_m"
     else
-        printf "%dm" "$mins"
+        printf -v "$1" '%dm' "$_fd_m"
     fi
 }
 
-tokens_display=$(format_tokens "$current_tokens")
-duration_display=$(format_duration "$duration_ms")
+# What the helpers set below, declared here because they set it by name.
+tokens_display="" duration_display="" ctx_color="" model_display="" zai_windows="" cr_c="" ex_c="" c=""
+zai_mt=0 or_mt=0 usage_mt=0 refresh_mt=0 line_width=0 or_fmt=""
+format_tokens tokens_display "$current_tokens"
+# A command of its own: a non-numeric duration is an arithmetic error, which abandons it.
+format_duration duration_display "$duration_ms"
 
 # Get directory path, shortened with ~ for home, trailing slash. Only $HOME
 # itself or a path under $HOME/ shortens: a sibling sharing the prefix
@@ -331,16 +481,19 @@ fi
 git_branch=""
 git_dirty=""
 if [ -n "$cwd" ] && [ -d "$cwd" ]; then
-    if [ -e "$cwd/.git" ] || git -C "$cwd" rev-parse --git-dir &>/dev/null 2>&1; then
-        # A failing git in a dir with .git means the line is not saved (TASK-546).
-        git_branch=$(git -C "$cwd" branch --show-current 2>/dev/null) \
-            || { [ -e "$cwd/.git" ] && reuse_git_failed=1; }
-        # Check for uncommitted changes
-        git_status=$(git -C "$cwd" status --porcelain 2>/dev/null) \
-            || { [ -e "$cwd/.git" ] && reuse_git_failed=1; }
-        if [ -n "$git_status" ]; then
-            git_dirty="*"
-        fi
+    if git_status=$(git -C "$cwd" status --porcelain=v2 --branch --no-ahead-behind 2>/dev/null); then
+        # Header lines (`# branch.head main`) come first; any line after them is a change.
+        while [[ $git_status == '# '* ]]; do
+            git_line=${git_status%%$'\n'*}
+            [[ $git_line == '# branch.head '* ]] && git_branch=${git_line#'# branch.head '}
+            git_status=${git_status#"$git_line"} git_status=${git_status#$'\n'}
+        done
+        [ "$git_branch" = "(detached)" ] && git_branch=""
+        [ -n "$git_status" ] && git_dirty="*"
+    else
+        # No repository, or only `status` failed: that still has a branch, and is not saved.
+        git_branch=$(git -C "$cwd" branch --show-current 2>/dev/null)
+        [ -e "$cwd/.git" ] && reuse_git_failed=1
     fi
 fi
 
@@ -406,100 +559,115 @@ crit_mark() {
     return 0
 }
 
-# A name that is not a valid identifier would make ${!name} an error: no match. Checked in
-# the C locale: under tr_TR the ranges leave out i and I.
-is_ident() { local LC_ALL=C; [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
-
-# Percentage → traffic-light color (shared by context + rate limits)
+# pct_color VAR PCT — percentage → traffic-light color (shared by context + rate limits)
 pct_color() {
-    local p=$1
-    if [ "$p" -ge "$crit_pct" ] 2>/dev/null; then
-        echo "$red"
-    elif [ "$p" -ge 50 ] 2>/dev/null; then
-        echo "$yellow"
+    if [ "$2" -ge "$crit_pct" ] 2>/dev/null; then
+        printf -v "$1" '%s' "$red"
+    elif [ "$2" -ge 50 ] 2>/dev/null; then
+        printf -v "$1" '%s' "$yellow"
     else
-        echo "$green"
+        printf -v "$1" '%s' "$green"
     fi
 }
 
-# visible_width TEXT — TEXT's visible width as wrap_rows and the wrap gate count
+# visible_width VAR TEXT — TEXT's visible width as wrap_rows and the wrap gate count
 # it: the LITERAL \033[...m color text stripped, codepoints counted. ${#} counts
 # bytes under a non-UTF-8 locale (` · `, ⎇ and ▲ are multibyte), so the count
 # runs under C.UTF-8, scoped to this function; where that locale is missing,
 # the locale assignment's setlocale warning is silenced and the count falls
-# back to the inherited locale.
+# back to the inherited locale. Split once at each \033[ (0x1f stands for it), so the cost
+# stays linear. A marker without the rest of a color code is text and counts.
 visible_width() {
-    local stripped
-    stripped=$(printf '%s' "$1" | sed 's/\\033\[[0-9;]*m//g')
     local LC_ALL=C.UTF-8 2>/dev/null
-    printf '%s' "${#stripped}"
+    local _vw_text=${2//$'\x1f'/x} _vw_out _vw_p _vw_rest _vw_parts=()
+    _vw_text=${_vw_text//'\033['/$'\x1f'}
+    mapfile -d $'\x1f' -t _vw_parts <<< "$_vw_text"
+    _vw_out=${_vw_parts[0]}
+    for _vw_p in "${_vw_parts[@]:1}"; do
+        _vw_rest=${_vw_p#"${_vw_p%%[!0123456789;]*}"}
+        if [[ $_vw_rest == m* ]]; then _vw_out+=${_vw_rest#m}; else _vw_out+="\\033[$_vw_p"; fi
+    done
+    trim_nl _vw_out
+    printf -v "$1" '%s' "${#_vw_out}"
 }
 
-# wrap_rows <budget> — re-flow stdin's sep-joined segment line into rows that
-# fit <budget> visible columns, breaking only at segment boundaries. Visible
+# wrap_rows VAR BUDGET TEXT — re-flow TEXT, a sep-joined segment line, into rows that
+# fit BUDGET visible columns, breaking only at segment boundaries. Visible
 # width counts codepoints (an emoji renders two cells; the threshold is a
 # setting, a few columns of slack is fine).
 # A single segment wider than the budget gets its own overflowing row — the
 # terminal's own hard wrap keeps it visible; truncating would lose content.
-# The strip matches the LITERAL \033
-# text the color variables carry: echo -e interprets escapes only after
-# wrap_rows has run. Rows stay escape-self-contained
-# (each segment carries its own resets), per the docs' multi-line-with-escapes
-# caveat.
+# The strip matches the LITERAL \033 text the color variables carry: echo -e
+# interprets escapes only after wrap_rows has run. Rows stay escape-self-contained
+# (each segment carries its own resets), per the docs' multi-line-with-escapes caveat.
 wrap_rows() {
-    local budget=$1 seg row="" roww=0 segw out="" sepw
-    local -a segs=()
-    local all
-    all=$(cat)
-    all=${all//"$sep"/$'\n'}
-    mapfile -t segs <<< "$all"
-    sepw=$(visible_width "$sep")
-    for seg in "${segs[@]}"; do
-        [ -n "$seg" ] || continue
-        segw=$(visible_width "$seg")
-        if [ -z "$row" ]; then
-            row=$seg roww=$segw
-        elif [ $((roww + sepw + segw)) -le "$budget" ]; then
-            row+="$sep$seg" roww=$((roww + sepw + segw))
+    local _wr_budget=$2 _wr_all=$3 _wr_seg _wr_row="" _wr_roww=0 _wr_segw _wr_out="" _wr_sepw _wr_segs=()
+    trim_nl _wr_all
+    _wr_all=${_wr_all//"$sep"/$'\n'}
+    mapfile -t _wr_segs <<< "$_wr_all"
+    visible_width _wr_sepw "$sep"
+    for _wr_seg in "${_wr_segs[@]}"; do
+        [ -n "$_wr_seg" ] || continue
+        visible_width _wr_segw "$_wr_seg"
+        if [ -z "$_wr_row" ]; then
+            _wr_row=$_wr_seg _wr_roww=$_wr_segw
+        elif [ $((_wr_roww + _wr_sepw + _wr_segw)) -le "$_wr_budget" ]; then
+            _wr_row+="$sep$_wr_seg" _wr_roww=$((_wr_roww + _wr_sepw + _wr_segw))
         else
-            out+="${out:+$'\n'}$row"
-            row=$seg roww=$segw
+            _wr_out+="${_wr_out:+$'\n'}$_wr_row"
+            _wr_row=$_wr_seg _wr_roww=$_wr_segw
         fi
     done
-    out+="${out:+$'\n'}$row"
-    printf '%s' "$out"
+    _wr_out+="${_wr_out:+$'\n'}$_wr_row"
+    printf -v "$1" '%s' "$_wr_out"
 }
 
-# render_windows 5H_PCT 5H_RESET_EPOCH WK_PCT WK_RESET_EPOCH — the one window-segment template
+# fmt_epoch VAR FORMAT EPOCH — EPOCH as a strftime text. The builtin takes a plain epoch only: an
+# out-of-range or oddly spelled one (`+5`, a leading zero) gets another answer from date.
+fmt_epoch() {
+    local _fe_v
+    if [[ $3 =~ ^[123456789][0123456789]{0,10}$ ]]; then printf -v "$1" "%($2)T" "$3"; return; fi
+    _fe_v=$(date -d "@$3" "+$2" 2>/dev/null)
+    printf -v "$1" '%s' "$_fe_v"
+}
+
+# render_windows VAR 5H_PCT 5H_RESET_EPOCH WK_PCT WK_RESET_EPOCH — the one window-segment template
 # both providers use (the hybrid: colon + space, arrow parens). Empty pct omits that half; a
 # zero/missing epoch omits its arrow. Colors come from pct_color; formatting changes happen here
 # and nowhere else.
 render_windows() {
-    local p5=$1 r5=$2 pw=$3 rw=$4 seg="" wk="" l5="5h:" lw="wk:" m5="" mw=""
+    local _rw_p5=$2 _rw_r5=$3 _rw_pw=$4 _rw_rw=$5 _rw_seg="" _rw_wk="" _rw_l5="5h:" _rw_lw="wk:"
+    local _rw_m5="" _rw_mw="" _rw_c="" _rw_t=""
     # Labels wear the opt-in label colour (SYG_STATUSLINE_LABEL_COLOR) when set.
-    [ -n "$label_c" ] && { l5="${label_c}5h:${reset}"; lw="${label_c}wk:${reset}"; }
+    [ -n "$label_c" ] && { _rw_l5="${label_c}5h:${reset}"; _rw_lw="${label_c}wk:${reset}"; }
     # Critical mark (opt-out, SYG_STATUSLINE_CRITICAL_MARK=0): a window at or past
     # the red threshold gets a bang after the % and the figure turns bold, so the
     # signal does not rest on colour alone.
-    crit_mark m5 "$p5"
-    crit_mark mw "$pw"
-    if [ -n "$p5" ]; then
-        seg="$l5 $(pct_color "$p5")${m5:+$bold}${p5}%${m5}${reset}"
-        [ -n "$r5" ] && [ "$r5" -gt 0 ] 2>/dev/null && \
-            seg="$seg ${gray}(→$(date -d "@$r5" +%H:%M 2>/dev/null))${reset}"
+    crit_mark _rw_m5 "$_rw_p5"
+    crit_mark _rw_mw "$_rw_pw"
+    if [ -n "$_rw_p5" ]; then
+        pct_color _rw_c "$_rw_p5"
+        _rw_seg="$_rw_l5 ${_rw_c}${_rw_m5:+$bold}${_rw_p5}%${_rw_m5}${reset}"
+        if [ -n "$_rw_r5" ] && [ "$_rw_r5" -gt 0 ] 2>/dev/null; then
+            fmt_epoch _rw_t '%H:%M' "$_rw_r5"
+            _rw_seg="$_rw_seg ${gray}(→${_rw_t})${reset}"
+        fi
     fi
-    if [ -n "$pw" ]; then
-        wk="$lw $(pct_color "$pw")${mw:+$bold}${pw}%${mw}${reset}"
-        [ -n "$rw" ] && [ "$rw" -gt 0 ] 2>/dev/null && \
-            wk="$wk ${gray}(→$(date -d "@$rw" '+%a %H:%M' 2>/dev/null))${reset}"
-        [ -n "$seg" ] && seg="$seg "
-        seg="$seg$wk"
+    if [ -n "$_rw_pw" ]; then
+        pct_color _rw_c "$_rw_pw"
+        _rw_wk="$_rw_lw ${_rw_c}${_rw_mw:+$bold}${_rw_pw}%${_rw_mw}${reset}"
+        if [ -n "$_rw_rw" ] && [ "$_rw_rw" -gt 0 ] 2>/dev/null; then
+            fmt_epoch _rw_t '%a %H:%M' "$_rw_rw"
+            _rw_wk="$_rw_wk ${gray}(→${_rw_t})${reset}"
+        fi
+        [ -n "$_rw_seg" ] && _rw_seg="$_rw_seg "
+        _rw_seg="$_rw_seg$_rw_wk"
     fi
-    printf '%s' "$seg"
+    printf -v "$1" '%s' "$_rw_seg"
 }
 
 # Context: color-code by usage level
-ctx_color=$(pct_color "$percent")
+pct_color ctx_color "$percent"
 output="${ctx_color}${percent}%${reset} ${gray}(${tokens_display})${reset}"
 
 # Model + effort + fast mode (primary info)
@@ -507,34 +675,36 @@ output="${ctx_color}${percent}%${reset} ${gray}(${tokens_display})${reset}"
 # model switch (Fable exhaustion → Opus) is visible without reading.
 # Emits 24-bit color unconditionally — fine for Konsole (full truecolor);
 # a terminal without truecolor support would render the model uncolored.
+# gradient VAR TEXT R1 G1 B1 R2 G2 B2
 gradient() {
-    local text=$1 r1=$2 g1=$3 b1=$4 r2=$5 g2=$6 b2=$7
-    local len=${#text} out="" i r g b
-    local denom=$(( len > 1 ? len - 1 : 1 ))
-    for (( i=0; i<len; i++ )); do
-        r=$(( r1 + (r2 - r1) * i / denom ))
-        g=$(( g1 + (g2 - g1) * i / denom ))
-        b=$(( b1 + (b2 - b1) * i / denom ))
-        out+="\033[38;2;${r};${g};${b}m${text:i:1}"
+    local _gr_text=$2 _gr_r1=$3 _gr_g1=$4 _gr_b1=$5 _gr_r2=$6 _gr_g2=$7 _gr_b2=$8
+    local _gr_len=${#_gr_text} _gr_out="" _gr_i _gr_r _gr_g _gr_b
+    local _gr_d=$(( _gr_len > 1 ? _gr_len - 1 : 1 ))
+    for (( _gr_i=0; _gr_i<_gr_len; _gr_i++ )); do
+        _gr_r=$(( _gr_r1 + (_gr_r2 - _gr_r1) * _gr_i / _gr_d ))
+        _gr_g=$(( _gr_g1 + (_gr_g2 - _gr_g1) * _gr_i / _gr_d ))
+        _gr_b=$(( _gr_b1 + (_gr_b2 - _gr_b1) * _gr_i / _gr_d ))
+        _gr_out+="\033[38;2;${_gr_r};${_gr_g};${_gr_b}m${_gr_text:_gr_i:1}"
     done
-    printf '%s' "$out"
+    trim_nl _gr_out
+    printf -v "$1" '%s' "$_gr_out"
 }
 # Folded in the C locale: under tr_TR, ${x,,} turns I into a dotless i (GEMINI, KIMI).
 fold_model() { local LC_ALL=C; model_lc=${model,,}; }
 fold_model
 case "$model_lc" in
-    *fable*) model_display="$(gradient "$model" 255 95 215 175 95 255)" ;;  # hot pink → violet
-    *opus*)  model_display="$(gradient "$model" 95 215 255 95 135 255)" ;;  # cyan → blue
-    *haiku*) model_display="$(gradient "$model" 95 255 175 0 200 190)" ;;   # spring green → teal
-    *glm*flash*) model_display="$(gradient "$model" 215 255 130 0 185 160)" ;; # lime → teal (workhorse)
-    *glm*)  model_display="$(gradient "$model" 255 210 100 230 120 30)" ;;  # gold → amber (strong lane)
-    *sonnet*) model_display="$(gradient "$model" 223 120 90 235 95 130)" ;;  # coral → rose
-    *mistral*) model_display="$(gradient "$model" 255 112 0 210 80 20)" ;;   # Mistral orange
-    *gemini*) model_display="$(gradient "$model" 140 180 250 66 133 244)" ;; # Gemini blue
-    *gpt*)   model_display="$(gradient "$model" 16 163 127 110 225 175)" ;;  # emerald
-    *deepseek*) model_display="$(gradient "$model" 77 107 254 150 170 255)" ;; # blue → periwinkle
-    *kimi*|*qwen*) model_display="$(gradient "$model" 120 100 250 185 150 255)" ;; # violet
-    *)       model_display="$(gradient "$model" 255 255 255 170 170 170)" ;; # silver fade
+    *fable*) gradient model_display "$model" 255 95 215 175 95 255 ;;  # hot pink → violet
+    *opus*)  gradient model_display "$model" 95 215 255 95 135 255 ;;  # cyan → blue
+    *haiku*) gradient model_display "$model" 95 255 175 0 200 190 ;;   # spring green → teal
+    *glm*flash*) gradient model_display "$model" 215 255 130 0 185 160 ;; # lime → teal (workhorse)
+    *glm*)  gradient model_display "$model" 255 210 100 230 120 30 ;;  # gold → amber (strong lane)
+    *sonnet*) gradient model_display "$model" 223 120 90 235 95 130 ;;  # coral → rose
+    *mistral*) gradient model_display "$model" 255 112 0 210 80 20 ;;   # Mistral orange
+    *gemini*) gradient model_display "$model" 140 180 250 66 133 244 ;; # Gemini blue
+    *gpt*)   gradient model_display "$model" 16 163 127 110 225 175 ;;  # emerald
+    *deepseek*) gradient model_display "$model" 77 107 254 150 170 255 ;; # blue → periwinkle
+    *kimi*|*qwen*) gradient model_display "$model" 120 100 250 185 150 255 ;; # violet
+    *)       gradient model_display "$model" 255 255 255 170 170 170 ;; # silver fade
 esac
 output="$output${sep}${bold}${model_display}${reset}"
 if [ -n "$effort" ]; then
@@ -547,23 +717,6 @@ if [ -n "$effort" ]; then
     # real drift vs the stored per-model intent (a model switch that left the
     # old session's effort behind). Deliberate boosts are never drift.
     effort_hint=""
-    effort_want=""
-    if [ -n "$model_id" ]; then
-        # Match the exact canonical id first; otherwise strip only declared
-        # variant suffixes ([1m]-style bracket tags and trailing letter-initial
-        # colon tags `:[A-Za-z][A-Za-z0-9_-]*` such as `:nitro`, treated as
-        # routing variants) — never arbitrary prefixes, so e.g. glm-5.3-flash-x
-        # never inherits glm-5.3's or glm-5.3-flash's effortLevel, and
-        # dated/snapshot ids extending an alias key (e.g.
-        # claude-opus-5-5-20261101 against claude-opus-5-5) no longer match
-        # (key modelSettings by exact reported id, or id + variant tag).
-        effort_want=$(jq -r --arg id "$model_id" '
-            (.modelSettings | objects) as $ms |
-            ($id | sub("(\\[[^\\[\\]]+\\])+$"; "")) as $no_br |
-            ($id | sub("(\\[[^\\[\\]]+\\]|:[A-Za-z][A-Za-z0-9_-]*)+$"; "")) as $base |
-            first([$id, $no_br, $base][] | select(length > 0) | ($ms[.] | objects | .effortLevel | strings | select(length > 0))) // empty
-        ' "$HOME/.claude/settings.json" 2>/dev/null)
-    fi
     case "$effort" in
         xhigh|max) effort_color="$magenta" ;;  # deliberate boost, never drift
         high)      effort_color="$reset" ;;
@@ -602,7 +755,7 @@ fi
 if [ -n "${ANTHROPIC_BASE_URL+x}" ]; then
     base_url=$ANTHROPIC_BASE_URL
 else
-    base_url=$(jq -r '.env.ANTHROPIC_BASE_URL // empty' "$HOME/.claude/settings.json" 2>/dev/null)
+    base_url=$set_base_url
 fi
 # Vendor routing is anchored on the base_url HOST (scheme, path, userinfo@ and
 # :port stripped, then lowercased), end-anchored so a lookalike like
@@ -610,11 +763,22 @@ fi
 # userinfo strip also keeps a credential out of the unknown-lane label.
 # Empty/absent base_url = the Anthropic lane (no override configured); with an
 # ANTHROPIC_API_KEY it is the anthropic-api lane (label + credit, no plan meters).
-# tr runs in the C locale: under tr_TR it leaves I unchanged, so a host spelled
-# with a capital I fell to the unknown lane (TASK-374).
-vendor_host=$(printf '%s' "$base_url" \
-    | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#^.*@##; s#:[0-9]*$##' \
-    | LC_ALL=C tr '[:upper:]' '[:lower:]')
+# Folded in the C locale: under tr_TR a host spelled with a capital I fell to the unknown
+# lane (TASK-374). A line at a time. Also sets vendor, the host without a leading api. The
+# call is quiet: under a locale that is missing, restoring LC_ALL prints a warning.
+split_host() {
+    local LC_ALL=C _sh_l
+    vendor_host="" vendor=""
+    while IFS= read -r _sh_l; do
+        [[ $_sh_l =~ ^[a-zA-Z]+:// ]] && _sh_l=${_sh_l#*://}
+        _sh_l=${_sh_l%%/*} _sh_l=${_sh_l##*@}
+        [[ $_sh_l =~ ^(.*):[0-9]*$ ]] && _sh_l=${BASH_REMATCH[1]}
+        _sh_l=${_sh_l,,}
+        vendor_host+=$_sh_l$'\n' vendor+=${_sh_l#api.}$'\n'
+    done <<< "$base_url"
+    trim_nl vendor_host; trim_nl vendor
+}
+split_host 2>/dev/null
 
 # Clean up an active child process and temp cache file inside a cache-writer
 # subshell. Callers set _syg_tmp and _syg_bg_child (subshell-scoped globals so
@@ -671,7 +835,7 @@ _syg_bg_fetch_cache() {
     return "$rc"
 }
 
-# credit_balance_json: `api-credit statusline --json`, cached so a render does not
+# credit_balance_json VAR: `api-credit statusline --json`, cached so a render does not
 # start python every time. Cache file: line 1 the key (ns mtime and size of the
 # ledger, the grants file and the anchor file (SYG_CREDIT_ANCHOR, else
 # <ledger>.anchor.json), `0 0` when missing, plus the three paths,
@@ -682,37 +846,46 @@ _syg_bg_fetch_cache() {
 # (so expiry and days_left still move). Cache errors never fail the render; an
 # empty answer is not cached.
 credit_balance_json() {
-    local cache key anchor k="" j="" age
-    cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/api-credit-balance.json"
+    local _cb_cache _cb_key _cb_anchor _cb_k="" _cb_j="" _cb_age _cb_mt _cb_s1 _cb_s2 _cb_s3
+    _cb_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/api-credit-balance.json"
     # The anchor file as api-credit resolves it, so a calibrate shows on the next render.
-    anchor=${SYG_CREDIT_ANCHOR:-${SYG_CREDIT_LEDGER:-}.anchor.json}
+    _cb_anchor=${SYG_CREDIT_ANCHOR:-${SYG_CREDIT_LEDGER:-}.anchor.json}
     # Nanosecond mtimes: two ledger writes within one second can leave the size equal.
-    key="$(stat -c '%.9Y %s' "${SYG_CREDIT_LEDGER:-}" 2>/dev/null || echo 0 0) $(stat -c '%.9Y %s' "${SYG_CREDIT_GRANTS:-}" 2>/dev/null || echo 0 0) $(stat -c '%.9Y %s' "$anchor" 2>/dev/null || echo 0 0) ${SYG_CREDIT_LEDGER:-} ${SYG_CREDIT_GRANTS:-} $anchor ${SYG_CREDIT_NOW:-} admin-key=${ANTHROPIC_ADMIN_API_KEY:+set}${SYG_CREDIT_ADMIN_KEY_CMD:+cmd} admin-url=${SYG_CREDIT_ADMIN_URL:-} settle=${SYG_CREDIT_SETTLE_DAYS:-}"
-    age=$(( $(date +%s) - $(stat -c %Y "$cache" 2>/dev/null || echo 0) ))
-    if [ "$age" -ge 0 ] && [ "$age" -lt 60 ] && { IFS= read -r k && IFS= read -r j; } 2>/dev/null < "$cache" \
-        && [ "$k" = "$key" ] && [ -n "$j" ]; then
-        printf '%s\n' "$j"
+    file_stamp _cb_s1 "${SYG_CREDIT_LEDGER:-}"
+    file_stamp _cb_s2 "${SYG_CREDIT_GRANTS:-}"
+    file_stamp _cb_s3 "$_cb_anchor"
+    _cb_key="$_cb_s1 $_cb_s2 $_cb_s3 ${SYG_CREDIT_LEDGER:-} ${SYG_CREDIT_GRANTS:-} $_cb_anchor ${SYG_CREDIT_NOW:-} admin-key=${ANTHROPIC_ADMIN_API_KEY:+set}${SYG_CREDIT_ADMIN_KEY_CMD:+cmd} admin-url=${SYG_CREDIT_ADMIN_URL:-} settle=${SYG_CREDIT_SETTLE_DAYS:-}"
+    file_mtime _cb_mt "$_cb_cache" 0
+    printf -v _cb_age '%(%s)T' -1
+    # The cache's refresh is due 60 s after its mtime; a rewrite below moves it (TASK-546).
+    reuse_due=$(( _cb_mt + 60 ))
+    _cb_age=$(( _cb_age - _cb_mt ))
+    if [ "$_cb_age" -ge 0 ] && [ "$_cb_age" -lt 60 ] && { IFS= read -r _cb_k && IFS= read -r _cb_j; } 2>/dev/null < "$_cb_cache" \
+        && [ "$_cb_k" = "$_cb_key" ] && [ -n "$_cb_j" ]; then
+        printf -v "$1" '%s' "$_cb_j"
         return 0
     fi
-    j=$("$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/api-credit" statusline --json </dev/null 2>/dev/null)
-    [ -n "$j" ] || return 0
+    _cb_j=$("$_syg_bin/api-credit" statusline --json </dev/null 2>/dev/null)
+    [ -n "$_cb_j" ] || return 0
     (
-        _syg_tmp="$cache.tmp.${BASHPID:-$$}"
+        _syg_tmp="$_cb_cache.tmp.${BASHPID:-$$}"
         _syg_bg_child=""
         trap '_syg_tmp_cleanup' EXIT
         trap '_syg_tmp_cleanup; exit 143' TERM
         trap '_syg_tmp_cleanup; exit 130' INT
         trap '_syg_tmp_cleanup; exit 129' HUP
-        if mkdir -p "${cache%/*}" && printf '%s\n%s\n' "$key" "$j" > "$_syg_tmp"; then
+        if mkdir -p "${_cb_cache%/*}" && printf '%s\n%s\n' "$_cb_key" "$_cb_j" > "$_syg_tmp"; then
             # Run mv as a waited child (matching _syg_bg_fetch_cache) so
             # TERM/INT/HUP traps fire immediately if mv stalls.
-            mv -f -- "$_syg_tmp" "$cache" &
+            mv -f -- "$_syg_tmp" "$_cb_cache" &
             _syg_bg_child=$!
             wait "$_syg_bg_child"
             _syg_bg_child=""
         fi
     ) 2>/dev/null || true
-    printf '%s\n' "$j"
+    # The snapshot holds the replaced file's time: the new one is as old as now.
+    printf -v reuse_due '%(%s)T' -1; reuse_due=$(( reuse_due + 60 ))
+    printf -v "$1" '%s' "$_cb_j"
 }
 
 vendor_lane=unknown
@@ -723,17 +896,11 @@ case "$vendor_host" in
     '') [ -z "$base_url" ] &&                 vendor_lane=anthropic ;;
 esac
 # A first-party host or no override is the metered API-key lane when the route
-# rule api-credit uses matches: SYG_CREDIT_WHEN (NAME=value) when it is set and
-# non-empty (the var NAME is set and equals value; no "=" matches nothing), else
+# rule api-credit uses matches: SYG_CREDIT_WHEN (credit_route) when non-empty, else
 # a non-empty API key in the process env. An empty key (gateway presets) stays put.
 api_lane=0
 if [ -n "${SYG_CREDIT_WHEN:-}" ]; then
-    if [[ "$SYG_CREDIT_WHEN" == *=* ]]; then
-        cw_name=${SYG_CREDIT_WHEN%%=*} cw_value=${SYG_CREDIT_WHEN#*=}
-        if is_ident "$cw_name" && [ -n "${!cw_name+x}" ] && [ "${!cw_name-}" = "$cw_value" ]; then
-            api_lane=1
-        fi
-    fi
+    credit_route api_lane
 elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then
     api_lane=1
 fi
@@ -742,7 +909,6 @@ if [ "$vendor_lane" = unknown ]; then
     # Unknown third vendor: label the lane from the base_url host so the
     # segment stays honest — no z.ai branding, no borrowed quota data. A
     # malformed base_url has no host to label, so it renders no label.
-    vendor=$(printf '%s' "$vendor_host" | sed 's/^api\.//')
     [ -n "$vendor" ] && output="$output${sep}${gray}${vendor}${reset}"
 elif [ "$vendor_lane" = zai ]; then
     # z.ai segment: same traffic-light colors as the Anthropic one (pct_color), built here from
@@ -761,21 +927,22 @@ elif [ "$vendor_lane" = zai ]; then
     # the render never starts the detached one. The override binary may still
     # start refreshes of its own, from both --json --bg and the --line fallback,
     # so the limit of one refresh a render holds on the default path only.
-    zai_usage=${SYG_STATUSLINE_ZAI_USAGE:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/zai-usage}
+    zai_usage=${SYG_STATUSLINE_ZAI_USAGE:-$_syg_bin/zai-usage}
     zai_age=0 # stays 0 on the override path: no detached refresh there
     if [ -n "${SYG_STATUSLINE_ZAI_USAGE:-}" ]; then
         zai_json=$("$zai_usage" --json --bg 2>/dev/null)
+        z5h="" zwk="" z5hr=0 zwkr=0
+        [ -n "$zai_json" ] && eval "$(jq -r "$zai_fields" <<< "$zai_json" 2>/dev/null)"
         reuse_nosave=1 # the override's data is not the cache: no saved line (TASK-546)
     else
-        zai_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/zai-usage.json"
-        zai_json=$(cat "$zai_cache" 2>/dev/null)
-        zai_mt=$(stat -c %Y "$zai_cache" 2>/dev/null || echo 0)
-        zai_age=$(( $(date +%s) - zai_mt ))
+        file_mtime zai_mt "$reuse_cache_dir/zai-usage.json" 0
+        printf -v now_s '%(%s)T' -1
+        zai_age=$(( now_s - zai_mt ))
         reuse_due=$(( zai_mt + 121 )) # the refresh starts past this (zai_age > 120)
     fi
-    # shellcheck disable=SC2154 # z5hr/zwk/zwkr are assigned by the eval on this line
-    if [ -n "$zai_json" ] && eval "$(jq -r '@sh "z5h=\(.five_hour_pct // "") zwk=\(.week_pct // "") z5hr=\(.five_hour_reset_at // 0) zwkr=\(.week_reset_at // 0)"' <<< "$zai_json" 2>/dev/null)" && [ -n "$z5h" ]; then
-        output="$output${sep}${zai_brand}z.ai${reset} $(render_windows "$z5h" "$z5hr" "$zwk" "$zwkr")"
+    if [ -n "$z5h" ]; then
+        render_windows zai_windows "$z5h" "$z5hr" "$zwk" "$zwkr"
+        output="$output${sep}${zai_brand}z.ai${reset} ${zai_windows}"
         if [ "$zai_age" -gt 120 ]; then
             setsid "$zai_usage" --json --bg </dev/null >/dev/null 2>&1 &
             disown 2>/dev/null
@@ -807,8 +974,9 @@ elif [ "$vendor_lane" = or ]; then
     or_tok=${ANTHROPIC_AUTH_TOKEN:-$(jq -r '.env.ANTHROPIC_AUTH_TOKEN // empty' "$HOME/.claude/settings.json" 2>/dev/null)}
     or_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/or-credits.json"
     or_ttl=120
-    or_mt=$(stat -c %Y "$or_cache" 2>/dev/null || echo 0)
-    or_age=$(( $(date +%s) - or_mt ))
+    file_mtime or_mt "$or_cache" 0
+    printf -v now_s '%(%s)T' -1
+    or_age=$(( now_s - or_mt ))
     # The refresh's due time (TASK-546), when this render has a token and curl to refresh with.
     if [ -n "$or_tok" ] && command -v curl &>/dev/null; then reuse_due=$(( or_mt + or_ttl )); fi
     if [ "$or_age" -ge "$or_ttl" ] && [ -n "$or_tok" ] && command -v curl &>/dev/null; then
@@ -823,12 +991,10 @@ elif [ "$vendor_lane" = or ]; then
         ) </dev/null &>/dev/null &
         disown 2>/dev/null
     fi
-    or_remaining=$(jq -r '.data | if type == "object" and (.total_credits|type) == "number" and (.total_usage|type) == "number" and (.total_credits - .total_usage) > 0 then (.total_credits - .total_usage) else empty end' "$or_cache" 2>/dev/null)
-    or_fmt=""
     if [ -n "$or_tok" ] && [ -n "$or_remaining" ]; then
         # LC_ALL=C: builtin printf honors LC_NUMERIC — a comma-decimal locale
         # would render the dollars as garbage.
-        or_fmt=$(LC_ALL=C printf '%.2f' "$or_remaining")
+        LC_ALL=C printf -v or_fmt '%.2f' "$or_remaining"
         # A sub-cent balance formats to 0.00 — that is not a balance we can
         # show honestly either (jq may also hand over e-notation); degrade.
         [ "$or_fmt" = "0.00" ] && or_fmt=""
@@ -846,12 +1012,9 @@ elif [ "$vendor_lane" = anthropic-api ]; then
     # estimate is followed by ` est` inside the figure's color; a provider-exact
     # balance (estimate false, the admin key in the render env) is the bare figure.
     output="$output${sep}${anth_brand}${anth_api_label}${reset}"
+    credit_json=""
     if [ -n "${SYG_CREDIT_LEDGER:-}" ]; then
-        credit_json=$(credit_balance_json)
-        # The balance cache's refresh is due 60 s after its mtime (TASK-546).
-        reuse_due=$(( $(stat -c %Y "${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/api-credit-balance.json" 2>/dev/null || echo 0) + 60 ))
-    else
-        credit_json=""
+        credit_balance_json credit_json # sets reuse_due as well
     fi
     if [ -n "$credit_json" ]; then
         cr_remaining="" cr_spent=0 cr_over=0 cr_total=0 cr_exp="" cr_days="" cr_est=true
@@ -873,17 +1036,21 @@ elif [ "$vendor_lane" = anthropic-api ]; then
         [ "$cr_est" = false ] || cr_esttag=" est"
         # LC_ALL=C: a comma-decimal locale would make printf reject "1.5" (see the OpenRouter block).
         if [ -z "${cr_remaining:-}" ]; then
-            output="$output ${gray}\$$(LC_ALL=C printf '%.2f' "$cr_spent") spent${cr_esttag}${reset}"
+            LC_ALL=C printf -v cr_fig '%.2f' "$cr_spent"
+            output="$output ${gray}\$${cr_fig} spent${cr_esttag}${reset}"
         elif LC_ALL=C awk -v r="$cr_remaining" 'BEGIN{exit !(r > 0.000001)}'; then
             cr_used=$(LC_ALL=C awk -v r="$cr_remaining" -v t="$cr_total" 'BEGIN{ if (t > 0) printf "%d", 100 - 100*r/t + 0.5; else print 100 }')
-            output="$output $(pct_color "$cr_used")\$$(LC_ALL=C printf '%.2f' "$cr_remaining")${cr_esttag}${reset}"
+            pct_color cr_c "$cr_used"
+            LC_ALL=C printf -v cr_fig '%.2f' "$cr_remaining"
+            output="$output ${cr_c}\$${cr_fig}${cr_esttag}${reset}"
             if [ -n "$cr_exp" ]; then
                 cr_dcolor="$gray"
                 [ "${cr_days:-99}" -le 2 ] 2>/dev/null && cr_dcolor="$red"
                 output="$output ${gray}(exp ${cr_exp}, ${reset}${cr_dcolor}${cr_days}d${reset}${gray})${reset}"
             fi
         elif LC_ALL=C awk -v o="$cr_over" 'BEGIN{exit !(o > 0.000001)}'; then
-            output="$output ${magenta}over \$$(LC_ALL=C printf '%.2f' "$cr_over")${cr_esttag}${reset}"
+            LC_ALL=C printf -v cr_fig '%.2f' "$cr_over"
+            output="$output ${magenta}over \$${cr_fig}${cr_esttag}${reset}"
         else
             output="$output ${red}\$0.00${cr_esttag}${reset}"
         fi
@@ -902,7 +1069,7 @@ elif [ "$vendor_lane" = anthropic-api ]; then
             if [ "$cr_stale" = true ]; then
                 [ -n "$cr_fetched" ] && cr_ts=$(date -d "$cr_fetched" +%s 2>/dev/null)
             elif [ -z "$cr_src" ] || [ "$cr_src" = ledger ]; then
-                cr_ts=$(stat -c %Y "$SYG_CREDIT_LEDGER" 2>/dev/null)
+                file_mtime cr_ts "$SYG_CREDIT_LEDGER" ""
             fi
             if [[ "$cr_ts" =~ ^[0-9]+$ ]]; then
                 printf -v cr_now '%(%s)T' -1
@@ -936,13 +1103,13 @@ else
     usage_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/usage.json"
     usage_refreshing="$usage_cache.refreshing"
     usage_ttl=120
-    usage_mt=$(stat -c %Y "$usage_cache" 2>/dev/null || echo 0)
-    refresh_mt=$(stat -c %Y "$usage_refreshing" 2>/dev/null || echo 0)
-    cache_age=$(( $(date +%s) - usage_mt ))
-    # -ge because this TTL is the file's own, with no helper to agree with: a cache exactly
-    # usage_ttl seconds old is due.
+    file_mtime usage_mt "$usage_cache" 0
+    file_mtime refresh_mt "$usage_refreshing" 0
+    printf -v now_s '%(%s)T' -1
+    cache_age=$(( now_s - usage_mt ))
+    # -ge: this TTL is the file's own, no helper to agree with; exactly usage_ttl seconds old is due.
     if [ "$cache_age" -ge "$usage_ttl" ] \
-        && [ "$(( $(date +%s) - refresh_mt ))" -ge "$usage_ttl" ] \
+        && [ "$(( now_s - refresh_mt ))" -ge "$usage_ttl" ] \
         && command -v curl &>/dev/null; then
         mkdir -p "${usage_cache%/*}"
         # Debounce on a sidecar marker so concurrent renders inside the TTL don't
@@ -967,15 +1134,6 @@ else
     if command -v curl &>/dev/null; then
         reuse_due=$(( (usage_mt > refresh_mt ? usage_mt : refresh_mt) + usage_ttl ))
     fi
-    # One jq pass over the cache: the Fable cap and the weekly_all entry.
-    rl_fable="" wk_cache_pct="" wk_cache_reset=""
-    eval "$(jq -r '
-        ([.limits[]? | select(.kind == "weekly_scoped" and .scope.model.display_name == "Fable") | .percent][0] | if type == "number" then round else null end) as $f |
-        ([.limits[]? | select(.kind == "weekly_all")][0] // {}) as $w |
-        (if ($w.percent | type) == "number" then ($w.percent | round) else null end) as $wp |
-        @sh "rl_fable=\($f // "")",
-        @sh "wk_cache_pct=\($wp // "")",
-        @sh "wk_cache_reset=\(($w.resets_at // "") | strings)"' "$usage_cache" 2>/dev/null)"
     # Week figure from the fresh usage cache (SYG_STATUSLINE_WEEK_SOURCE: stdin
     # forces the statusline input's figure; unset or auto lets the cache win).
     # The input's rate_limits only change when the harness has a new API
@@ -993,8 +1151,8 @@ else
         # The week's percent only rises within a week, so the cache replaces the
         # input's figure only when the input has none, the cache is from a later
         # week, or (same week, or a reset missing on a side) it is not behind.
-        wk_cache_epoch=""
-        [ -n "$wk_cache_reset" ] && wk_cache_epoch=$(date -d "$wk_cache_reset" +%s 2>/dev/null)
+        wk_cache_epoch=$wk_iso_epoch
+        [ -z "$wk_cache_epoch" ] && [ -n "$wk_cache_reset" ] && wk_cache_epoch=$(date -d "$wk_cache_reset" +%s 2>/dev/null)
         [[ "$wk_cache_epoch" =~ ^[0-9]+$ ]] || wk_cache_epoch=""
         wk_take=0
         if ! [[ "$rl_7d" =~ ^[0-9]+$ ]]; then
@@ -1011,9 +1169,9 @@ else
             [ -n "$wk_cache_epoch" ] && rl_7d_reset=$wk_cache_epoch
         fi
     fi
-    rl_segment=$(render_windows "$rl_5h" "$rl_5h_reset" "$rl_7d" "$rl_7d_reset")
+    render_windows rl_segment "$rl_5h" "$rl_5h_reset" "$rl_7d" "$rl_7d_reset"
     if [ -n "$rl_fable" ]; then
-        c=$(pct_color "$rl_fable")
+        pct_color c "$rl_fable"
         crit_mark mf "$rl_fable"
         rl_segment="$rl_segment ${gray}fable: ${reset}${c}${mf:+$bold}${rl_fable}%${mf}${reset}"
     fi
@@ -1035,20 +1193,6 @@ else
     # never renders it.
     ex_seg=""
     if [ "${SYG_STATUSLINE_EXTRA_USAGE:-}" != 0 ]; then
-        ex_enabled=false ex_lim=false ex_lim_ok=false ex_reason=false ex_used=0
-        eval "$(jq -r '
-            if type == "object" and (.extra_usage | type) == "object" then
-                .extra_usage as $x |
-                (if (.spend | type) == "object" and (.spend.used | type) == "object" then .spend.used else {} end) as $u |
-                (if $u.currency == "USD"
-                    and ($u.amount_minor | type) == "number" and ($u.amount_minor | floor) == $u.amount_minor and $u.amount_minor >= 0
-                    and ($u.exponent | type) == "number" and ($u.exponent | floor) == $u.exponent and $u.exponent >= 0 and $u.exponent <= 6
-                    then (($u.amount_minor * 100 / pow(10; $u.exponent)) | round) / 100
-                    else null end) as $used |
-                (if ($x.disabled_reason | type) == "string" and ($x.disabled_reason | length) > 0
-                    then true else false end) as $off |
-                @sh "ex_enabled=\($x.is_enabled == true) ex_lim=\($x.spend_limit_reached == true) ex_lim_ok=\($x.spend_limit_reached == false) ex_reason=\($off) ex_used=\($used // 0)"
-            else empty end' "$usage_cache" 2>/dev/null)"
         ex_week_maxed=0
         [ -n "$rl_7d" ] && [ "$rl_7d" -ge 100 ] 2>/dev/null && ex_week_maxed=1
         if [ "$ex_week_maxed" = 1 ] && { [ "$ex_lim" = true ] || { [ "$ex_enabled" != true ] && [ "$ex_reason" = true ]; }; }; then
@@ -1134,9 +1278,11 @@ else
                 if [ -n "$ex_budget" ] && [ "$ex_shape" = over ]; then
                     ex_seg="${gray}extra: ${reset}${red}over \$${ex_a}${reset}"
                 elif [ -n "$ex_budget" ]; then
-                    ex_seg="${gray}extra: ${reset}$(pct_color "$ex_a")\$${ex_b} left${reset}"
+                    pct_color ex_c "$ex_a"
+                    ex_seg="${gray}extra: ${reset}${ex_c}\$${ex_b} left${reset}"
                 else
-                    ex_seg="${gray}extra: ${reset}${gray}\$$(LC_ALL=C printf '%.2f' "$ex_used") used${reset}"
+                    LC_ALL=C printf -v ex_fig '%.2f' "$ex_used"
+                    ex_seg="${gray}extra: ${reset}${gray}\$${ex_fig} used${reset}"
                 fi
             fi
         fi
@@ -1151,7 +1297,7 @@ fi
 
 # Cost (session spend — sits at the edge of the vendor economy cluster:
 # budget remaining, then spent-this-session)
-cost_formatted=$(printf "%.2f" "$cost_usd")
+printf -v cost_formatted '%.2f' "$cost_usd"
 cost_int=${cost_formatted%%.*}
 if [ "$cost_int" -ge 150 ] 2>/dev/null; then
     cost_color="$magenta"
@@ -1200,6 +1346,22 @@ if [[ "${SYG_STATUSLINE_VERSION_MIN_COLUMNS:-}" =~ ^[1-9][0-9]{0,8}$ ]] && [[ "$
     && [ "$COLUMNS" -lt "$SYG_STATUSLINE_VERSION_MIN_COLUMNS" ]; then
     drop_ver=1
 fi
+# ver_plain NAME — succeeds for dotted decimal parts only, of at most 9 digits, no leading zero.
+ver_plain() { [[ $1 =~ ^(0|[123456789][0123456789]{0,8})([.](0|[123456789][0123456789]{0,8}))*$ ]]; }
+# ver_after A B — succeeds when A, another name than B, sorts after B as `sort -V` has it: part
+# by part, a longer name after its own prefix. Any name that is not plain is left to sort.
+ver_after() {
+    if ver_plain "$1" && ver_plain "$2"; then
+        local i a b
+        IFS=. read -r -a a <<< "$1"; IFS=. read -r -a b <<< "$2"
+        for (( i = 0; i < ${#a[@]}; i++ )); do
+            (( i < ${#b[@]} )) || return 0
+            (( a[i] == b[i] )) || return $(( a[i] < b[i] ))
+        done
+        return 1
+    fi
+    [ "$1" = "$(printf '%s\n%s\n' "$2" "$1" | sort -V | tail -1)" ]
+}
 if [ -n "$version" ]; then
     # Update nudge: the native install stages downloads in
     # ~/.local/share/claude/versions — a dir entry NEWER than the running
@@ -1208,8 +1370,17 @@ if [ -n "$version" ]; then
     # Pending, the WHOLE block escalates to yellow with the arrow attached
     # (mirroring SYG's nudge — a floating ⬆ between gray blocks read as the
     # next block's ornament); calm, label pops in brand color, version gray.
-    cc_newest=$(ls -1 "${CLAUDE_VERSIONS_DIR:-$HOME/.local/share/claude/versions}" 2>/dev/null | sort -V | tail -1)
-    if [ -n "$cc_newest" ] && [ "$cc_newest" != "$version" ] && [ "$cc_newest" = "$(printf '%s\n%s\n' "$version" "$cc_newest" | sort -V | tail -1)" ]; then
+    cc_dir=${CLAUDE_VERSIONS_DIR:-$HOME/.local/share/claude/versions}
+    cc_newest="" cc_odd=0
+    [ ! -d "$cc_dir" ] && { [ -e "$cc_dir" ] || [ -L "$cc_dir" ]; } && cc_odd=1
+    for cc_f in "$cc_dir"/*; do
+        [ -e "$cc_f" ] || [ -L "$cc_f" ] || continue # no entry: the pattern itself
+        cc_f=${cc_f##*/}
+        ver_plain "$cc_f" || { cc_odd=1; break; }
+        if [ -z "$cc_newest" ] || ver_after "$cc_f" "$cc_newest"; then cc_newest=$cc_f; fi
+    done
+    [ "$cc_odd" = 0 ] || cc_newest=$(ls -1 "$cc_dir" 2>/dev/null | sort -V | tail -1)
+    if [ -n "$cc_newest" ] && [ "$cc_newest" != "$version" ] && ver_after "$cc_newest" "$version"; then
         cc_shown=1
         output="$output${sep}${yellow}CC: ${version}⬆${reset}"
     elif [ "$drop_ver" = 0 ]; then
@@ -1224,38 +1395,38 @@ fi
 # cache dir's version — two tiny local reads, no network. Run from an
 # installed cache the manifest IS the install, so it never nudges. The
 # segment hides when either side is unreadable (no opinion).
-# SYG_PLUGIN_MANIFEST overrides the manifest path (the hermetic probe).
-syg_reg="${CLAUDE_PLUGIN_REGISTRY:-$HOME/.claude/plugins/installed_plugins.json}"
-syg_manifest="${SYG_PLUGIN_MANIFEST:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.claude-plugin/plugin.json}"
 # The marketplace name is the installer's choice, so any registry key
 # starting with seyag@ is this plugin; the last non-empty installPath wins.
-syg_installed=$(jq -r '[.plugins // {} | to_entries[] | select(.key | startswith("seyag@")) | (.value[0].installPath // empty)] | map(select(length > 0)) | last // empty' "$syg_reg" 2>/dev/null | awk -F/ '{print $NF}')
-syg_repo=$(jq -r '.version // empty' "$syg_manifest" 2>/dev/null)
 # Directory-marketplace wiring (a settings.json extraKnownMarketplaces
 # entry with a "directory" source containing the manifest): the running
 # plugin IS the repo tip — /reload-plugins loads it straight from the tree
 # and no install record is written, so a recorded install says nothing
 # about staleness. In this mode the nudge can never be true; render plain
 # at the repo version. Both the manifest and each marketplace path are
-# resolved with readlink -f (symlinks, ..), and the marketplace must be a
+# compared resolved (symlinks, ..), and the marketplace must be a
 # path-prefix of the manifest at a / boundary, so an unrelated directory
-# marketplace does not switch the nudge off. jq only emits candidate paths
-# (string-valued source entries and non-string paths are skipped there, not
-# fatal); the comparison is bash.
-syg_real=$(readlink -f "$syg_manifest" 2>/dev/null)
-if [ -n "$syg_real" ]; then
-    while IFS= read -r syg_mp; do
-        syg_mp=$(readlink -f "$syg_mp" 2>/dev/null)
-        [ -n "$syg_mp" ] || continue
-        case "$syg_real/" in
-            "${syg_mp%/}"/*) syg_installed="$syg_repo"; break ;;
-        esac
-    done < <(jq -r '(.extraKnownMarketplaces | objects | .[]) | objects | .source | objects | select(.source == "directory") | .path | strings' \
-        "$HOME/.claude/settings.json" 2>/dev/null)
+# marketplace does not switch the nudge off.
+if [ "${#syg_mps[@]}" -gt 0 ]; then
+    # The default manifest sits under the resolved root: only a link in its last two parts moves it.
+    syg_real=$syg_manifest
+    if [ -n "${SYG_PLUGIN_MANIFEST:-}" ] || [ -z "$_syg_self" ] || [ -L "$_syg_home/.claude-plugin" ] || [ -L "$syg_manifest" ]; then
+        syg_real=$(readlink -f "$syg_manifest" 2>/dev/null)
+    fi
+    # A literal prefix of a resolved path is itself resolved, so the paths are tried as they
+    # are first, and readlink runs only when none matches.
+    for syg_pass in literal resolved; do
+        for syg_mp in "${syg_mps[@]}"; do
+            [ "$syg_pass" = resolved ] && syg_mp=$(readlink -f "$syg_mp" 2>/dev/null)
+            [ -n "$syg_real" ] && [ -n "$syg_mp" ] || continue
+            case "$syg_real/" in
+                "${syg_mp%/}"/*) syg_installed="$syg_repo"; break 2 ;;
+            esac
+        done
+    done
 fi
 if [ -n "$syg_installed" ] && [ -n "$syg_repo" ]; then
     syg_sep="$sep"; [ "$cc_shown" = 1 ] && syg_sep=" "
-    if [ "$syg_repo" != "$syg_installed" ] && [ "$syg_repo" = "$(printf '%s\n%s\n' "$syg_installed" "$syg_repo" | sort -V | tail -1)" ]; then
+    if [ "$syg_repo" != "$syg_installed" ] && ver_after "$syg_repo" "$syg_installed"; then
         # Nudge stays fully yellow: escalation must look like escalation.
         output="$output${syg_sep}${yellow}SYG: ${syg_installed}⬆${reset}"
     elif [ "$drop_ver" = 0 ]; then
@@ -1288,8 +1459,8 @@ if [ -n "${SYG_STATUSLINE_WRAP_COLUMNS:-}" ] && [ -n "$fit_budget" ] \
     && [[ "$SYG_STATUSLINE_WRAP_COLUMNS" =~ ^[1-9][0-9]*$ ]] \
     && [ "$fit_budget" -ge 1 ]; then
     if [ "$COLUMNS" -lt "$SYG_STATUSLINE_WRAP_COLUMNS" ] \
-        || [ "$(visible_width "$output")" -gt "$fit_budget" ]; then
-        output=$(printf '%s' "$output" | wrap_rows "$fit_budget")
+        || { visible_width line_width "$output"; [ "$line_width" -gt "$fit_budget" ]; }; then
+        wrap_rows output "$fit_budget" "$output"
     fi
 fi
 
@@ -1318,11 +1489,10 @@ save_reuse_line() {
     [ "$valid" -gt "$now" ] || return 0
     [ -d "${reuse_file%/*}" ] || mkdir -p "${reuse_file%/*}" 2>/dev/null || return 0
     tmp="$reuse_file.tmp.$$"
-    (
-        umask 077
-        printf '%s\0' statusline-reuse-1 "$now" "$valid" "$reuse_key" "$reuse_snap" "$output" end \
-            "${reuse_paths[@]}" > "$tmp" && mv -f -- "$tmp" "$reuse_file"
-    ) 2>/dev/null
+    # In the main shell, no subshell: this is the last thing the script does.
+    umask 077
+    { printf '%s\0' statusline-reuse-1 "$now" "$valid" "$reuse_key" "$reuse_snap" "$output" end \
+        "${reuse_paths[@]}" > "$tmp" && mv -f -- "$tmp" "$reuse_file"; } 2>/dev/null
     return 0
 }
 
