@@ -465,4 +465,43 @@ if [ "$agree_rc" = 0 ] && [ "$agree" = agree ]; then ok "lane: the command and b
 lane_check "98 burning" --ceiling 98 --rate 1e-320 --margin-min 30 --read-at "$T" --week 80 --cap 90 --reset $((T+20000))
 lane_end "lane: a tiny rate burns without a traceback"
 
+lane_check "98 burning 0 0" --ceiling 98 --rate 1e-320 --margin-min 30 --read-at "$T" --week 80 --cap 90 --reset $((T+20000)) --times
+lane_end "lane: a tiny rate prints start 0"
+
+lane_err "week=" "${B[@]}" --week -1 --cap 90 --reset $((T+20000))
+lane_check "90 hold - -" "${B[@]}" --week nan --cap 90 --reset $((T+20000)) --times
+lane_end "lane: a negative week is refused, an unreadable one holds"
+
+hout=$(env XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW" --help 2>"$tmp/err"); hrc=$?
+hfold=$(tr -s '[:space:]' ' ' <<< "$hout")
+if [ "$hrc" = 0 ] && [[ $hfold == *"a call without --read-at never burns"* ]] && [[ $hfold == *"exit 1 for a failure that is not a flag value"* ]]; then
+  ok "lane: --help exits 0 and says a call without --read-at never burns"
+else bad "lane --help: rc=$hrc err=$(cat "$tmp/err")"; fi
+
+lane_err "arguments are required" bogus
+lane_err "unrecognized arguments: bogus" --ceiling 98 --rate 4 --read-at "$T" bogus
+lane_end "lane: a bare word is a usage error"
+
+# A copy of the command alone (no lib beside it) names the missing lib file and exits 1, in both modes.
+mkdir -p "$tmp/nolib/bin" && cp "$WW" "$tmp/nolib/bin/week-burn-window"
+nl_out=$(env XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$tmp/nolib/bin/week-burn-window" 2>"$tmp/err"); nl_rc=$?
+nl_err=$(cat "$tmp/err")
+nlc_out=$(env XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$tmp/nolib/bin/week-burn-window" "${B[@]}" --week 80 --reset $((T+20000)) 2>"$tmp/err"); nlc_rc=$?
+nlc_err=$(cat "$tmp/err")
+if [ "$nl_rc" = 1 ] && [ -z "$nl_out" ] && [[ $nl_err == "week-burn-window: lib file not readable: "*"/nolib/lib/week_burn.py" ]] \
+  && [ "$nlc_rc" = 1 ] && [ -z "$nlc_out" ] && [[ $nlc_err == "week-burn-window: lib file not readable: "*"/nolib/lib/week_burn.py" ]]; then
+  ok "a missing lib file is exit 1 with a named reason, in both modes"
+else bad "missing lib: log rc=$nl_rc out=[$nl_out] err=[$nl_err] caller rc=$nlc_rc out=[$nlc_out] err=[$nlc_err]"; fi
+
+# A PATH holding only date and readlink (what the script runs before its check) has no python3: exit 1 with a named reason, in both modes.
+mkdir -p "$tmp/nopy" && ln -sf "$(command -v date)" "$tmp/nopy/date" && ln -sf "$(command -v readlink)" "$tmp/nopy/readlink"
+np_out=$(env -i PATH="$tmp/nopy" XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW" 2>"$tmp/err"); np_rc=$?
+np_err=$(cat "$tmp/err")
+npc_out=$(env -i PATH="$tmp/nopy" XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW" "${B[@]}" --week 80 --reset $((T+20000)) 2>"$tmp/err"); npc_rc=$?
+npc_err=$(cat "$tmp/err")
+if [ "$np_rc" = 1 ] && [ -z "$np_out" ] && [ "$np_err" = "week-burn-window: python3 not found" ] \
+  && [ "$npc_rc" = 1 ] && [ -z "$npc_out" ] && [ "$npc_err" = "week-burn-window: python3 not found" ]; then
+  ok "a missing python3 is exit 1 with a named reason, in both modes"
+else bad "missing python3: log rc=$np_rc out=[$np_out] err=[$np_err] caller rc=$npc_rc out=[$npc_out] err=[$npc_err]"; fi
+
 exit $fail
