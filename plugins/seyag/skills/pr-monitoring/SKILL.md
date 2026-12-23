@@ -216,6 +216,35 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
 - **Re-derive diffstats against the MERGE-BASE.** When the target branch
   moved under a long-lived feature branch, re-derive diffstats and counts
   against `$(git merge-base <target> HEAD)`, not the target's current `HEAD`.
+- **`This branch can't be rebased` on a green, reviewed PR.** GitHub gives
+  this one error for two causes: a commit range too large for its rebase
+  (seen at about 200 commits), and a merge commit in the head's history. Only
+  the first has a fallback: fast-forward the base to the head.
+  - Try the rebase merge first and let it fail with that error, so the review
+    gate has run. Where a workflow does the merging, its failed merge step is
+    that attempt.
+  - Then run the block below. It pushes the exact commit CI and the review
+    passed on, never with force, and stops when the head moved, holds a merge
+    commit, or the base moved past it. The merge-commit count is needed: a
+    head that merged the base in still has the base as an ancestor, so the
+    ancestor check alone lets it through.
+  - `STOP: merge commit`: cut a linear branch from the current base and open a
+    new PR. `STOP: base moved`: rebase the head, then CI and the review run
+    again.
+  - A push the server, a hook or a permission check refuses is final: ask the
+    owner, and never add force or bypass a rule. After the push,
+    `gh pr view <N> --json state` must read `MERGED`; GitHub marks the PR
+    merged once its head is on the base.
+
+  ```bash
+  PR=<N>; BASE=<base branch>; SHA=<full sha that CI and the review passed on>
+  git fetch -q origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" "+refs/pull/$PR/head:refs/remotes/origin/pr-$PR" || { echo 'STOP: fetch failed'; exit 1; }
+  [ "$(git rev-parse "refs/remotes/origin/pr-$PR")" = "$SHA" ] || { echo "STOP: head moved: PR $PR is no longer at $SHA"; exit 1; }
+  merges=$(git rev-list --merges --count "refs/remotes/origin/$BASE..$SHA") && [ "$merges" = 0 ] || { echo 'STOP: merge commit in the head (or the count failed)'; exit 1; }
+  git merge-base --is-ancestor "refs/remotes/origin/$BASE" "$SHA" || { echo "STOP: base moved: $BASE is not an ancestor of the head"; exit 1; }
+  git push origin "$SHA:refs/heads/$BASE"
+  ```
+
 - **After an automerge lands, close out by hand.** Each step follows the one
   before it (`pr-closeout <N> [--apply]` mechanizes this block — dry run by
   default; HOLD stays the owner's call. It fetches `origin` via `branch-sweep`
