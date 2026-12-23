@@ -5,7 +5,7 @@ status: Done
 assignee:
   - Seyag B
 created_date: '2026-11-25T03:50:00Z'
-updated_date: '2026-12-02T20:30:11Z'
+updated_date: '2026-12-23T10:20:57Z'
 labels:
   - bin
   - tests
@@ -32,4 +32,6 @@ Shipped: `FAIL_RE='^FAIL(:|  )'` at every site where the bin reads a failing lin
 Carve recorded 2026-12-02 (#545, merged b7294175, TASK-261): the column-0 contract deliberately widens to `^FAIL(:|  | \[)` — the `FAIL [exit=... want=...]: label` assertion-detail family (35 probe files at the 11-27 inventory) now counts as FAIL lines; the three negatives above still read INCONCLUSIVE and remain pinned in tests/probe-red-check.probe.sh.
 
 Companion carve recorded 2026-12-06 (TASK-325): `plugins/seyag/bin/mutation-canary`'s default `--fail-pattern` mirrors the same `^FAIL(:|  | \[)` widen beside `probe-red-check`; the three negatives above (`  FAIL:`, `FAILED:`, bare one-space `FAIL `) still read INCONCLUSIVE and remain pinned in `tests/mutation-canary.probe.sh`.
+
+Reversed 2026-12-23 (TASK-554, #895): the bare one-space `FAIL ` form is now a FAIL line in both tools (`^FAIL[: ]`), because eleven tests and probes print it. `  FAIL:` and `FAILED` are still not FAIL lines and stay pinned.
 <!-- SECTION:NOTES:END -->
