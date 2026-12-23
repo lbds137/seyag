@@ -11,13 +11,106 @@
 # followed by `est` while it is an estimate) and no
 # plan meters; other lanes show no credit. The statusline only reads the ledger;
 # the api-credit-ledger hook records it.
+#
+# Reuse (TASK-546): an unchanged redraw prints the line the last full render saved for
+# this session, after one stat over its inputs (the reuse check below, and the save at
+# the end). The saved line lives at most SYG_STATUSLINE_REUSE_MAX_AGE seconds (default 60).
 
 # git status would otherwise take index.lock to refresh the index; a render
 # killed mid-refresh leaves a stale lock, and the statusline only reads.
 export GIT_OPTIONAL_LOCKS=0
 
-# Read JSON from stdin
-json=$(cat)
+# >>> reuse-check
+# Reuse check (TASK-546): an unchanged redraw prints the line the last full render
+# saved for this session. It runs before jq and the config loader and costs one
+# process start, the stat over the saved input paths; any miss falls through to the
+# full render, which saves the line after it prints. Builtins only otherwise.
+reuse_sid_ok() { local LC_ALL=C; [[ $1 =~ ^[A-Za-z0-9_-]{1,64}$ ]]; }
+reuse_ident() { local LC_ALL=C; [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
+# reuse_window VALUE: sets reuse_max to the reuse window in seconds; anything but 1-4 digits is 60.
+reuse_window() { local v=$1; [[ $v =~ ^[0-9]{1,4}$ ]] || v=60; (( v = 10#$v )); reuse_max=$v; }
+# Read JSON from stdin; trailing newlines go, as a cat in a command substitution would strip them.
+IFS= read -r -d '' json || true
+while [[ $json == *$'\n' ]]; do json=${json%$'\n'}; done
+reuse_jq_ok=0 reuse_nosave=0 reuse_git_failed=0 reuse_snapped=0 reuse_due=""
+reuse_sid=""
+reuse_re_sid='"session_id"[[:space:]]*:[[:space:]]*"([^"]*)"'
+[[ $json =~ $reuse_re_sid ]] && reuse_sid=${BASH_REMATCH[1]}
+reuse_window "${SYG_STATUSLINE_REUSE_MAX_AGE:-60}"
+reuse_file=""
+if (( reuse_max > 0 )) && reuse_sid_ok "$reuse_sid"; then
+    reuse_file="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/line-$reuse_sid"
+    # Key: the input without its total_duration_ms pair, plus that pair's whole minutes;
+    # then the env the render reads. Secret values and SYG_CREDIT_WHEN's value never go in.
+    reuse_re_dur='"total_duration_ms"[[:space:]]*:[[:space:]]*([0-9]+)'
+    reuse_body=$json reuse_dur=-
+    if [[ $json =~ $reuse_re_dur ]]; then
+        reuse_pair=${BASH_REMATCH[0]}
+        (( reuse_dur = 10#${BASH_REMATCH[1]} / 60000 ))
+        reuse_body=${json/"$reuse_pair"/}
+    fi
+    reuse_key="$reuse_body"$'\n'"dur_min=$reuse_dur"$'\n'
+    reuse_env_names=(ANTHROPIC_BASE_URL ANTHROPIC_ADMIN_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
+        COLUMNS HOME PATH PWD TZ LANG LANGUAGE XDG_CACHE_HOME XDG_CONFIG_HOME CLAUDE_PLUGIN_REGISTRY
+        CLAUDE_PROJECT_DIR CLAUDE_VERSIONS_DIR OPENROUTER_CREDITS_URL)
+    for reuse_n in "${reuse_env_names[@]}" "${!LC_@}" "${!SYG_@}" "${!ZAI_@}"; do
+        if [ "$reuse_n" = SYG_CREDIT_WHEN ]; then
+            if [ -z "${SYG_CREDIT_WHEN+x}" ]; then
+                reuse_line=$reuse_n
+            else
+                reuse_cw=0 reuse_cw_v=$SYG_CREDIT_WHEN
+                if [[ $reuse_cw_v == *=* ]]; then
+                    reuse_cw_n=${reuse_cw_v%%=*} reuse_cw_v=${reuse_cw_v#*=}
+                    if reuse_ident "$reuse_cw_n" && [ -n "${!reuse_cw_n+x}" ] && [ "${!reuse_cw_n-}" = "$reuse_cw_v" ]; then
+                        reuse_cw=1
+                    fi
+                fi
+                reuse_line="SYG_CREDIT_WHEN=set route=$reuse_cw"
+            fi
+        elif [[ $reuse_n == *KEY* || $reuse_n == *TOKEN* || $reuse_n == *SECRET* || $reuse_n == *_CMD ]]; then
+            if [ -z "${!reuse_n+x}" ]; then
+                reuse_line=$reuse_n
+            elif [ -z "${!reuse_n}" ]; then
+                reuse_line="$reuse_n=''"
+            else
+                reuse_line="$reuse_n=*"
+            fi
+        elif [[ $reuse_n == *_URL ]]; then
+            # A URL keeps its scheme and host and path: the userinfo (up to the last @) and
+            # the query (from the first ?) can carry a password, so both go (TASK-546).
+            if [ -z "${!reuse_n+x}" ]; then
+                reuse_line=$reuse_n
+            elif [ -z "${!reuse_n}" ]; then
+                reuse_line="$reuse_n=''"
+            else
+                reuse_url=${!reuse_n}
+                reuse_url=${reuse_url##*@}
+                reuse_url=${reuse_url%%\?*}
+                printf -v reuse_line '%s=%q' "$reuse_n" "$reuse_url"
+            fi
+        elif [ -z "${!reuse_n+x}" ]; then
+            reuse_line=$reuse_n
+        else
+            printf -v reuse_line '%s=%q' "$reuse_n" "${!reuse_n}"
+        fi
+        reuse_key+="$reuse_line"$'\n'
+    done
+    printf -v reuse_line 'self=%q' "${BASH_SOURCE[0]}"
+    reuse_key+="$reuse_line"$'\n'
+    if [ -r "$reuse_file" ]; then
+        mapfile -d '' -t reuse_f 2>/dev/null < "$reuse_file"
+        printf -v reuse_now '%(%s)T' -1
+        if (( ${#reuse_f[@]} >= 8 )) && [ "${reuse_f[0]}" = statusline-reuse-1 ] && [ "${reuse_f[6]}" = end ] \
+            && [[ ${reuse_f[1]} =~ ^[1-9][0-9]{0,11}$ ]] && [[ ${reuse_f[2]} =~ ^[1-9][0-9]{0,11}$ ]] \
+            && (( reuse_f[1] <= reuse_now && reuse_now < reuse_f[2] )) \
+            && [ "${reuse_f[3]}" = "$reuse_key" ] \
+            && [ "$(exec stat -L -c '%n %.9Y %s %i' -- "${reuse_f[@]:7}" 2>/dev/null)" = "${reuse_f[4]}" ]; then
+            echo -e "${reuse_f[5]}"
+            exit 0
+        fi
+    fi
+fi
+# <<< reuse-check
 
 # Extract values using jq
 if command -v jq &> /dev/null; then
@@ -45,7 +138,8 @@ if command -v jq &> /dev/null; then
         @sh "rl_5h=\(.rate_limits.five_hour.used_percentage // "" | if . == "" then "" else round end)",
         @sh "rl_5h_reset=\(.rate_limits.five_hour.resets_at // "")",
         @sh "rl_7d=\(.rate_limits.seven_day.used_percentage // "" | if . == "" then "" else round end)",
-        @sh "rl_7d_reset=\(.rate_limits.seven_day.resets_at // "")"
+        @sh "rl_7d_reset=\(.rate_limits.seven_day.resets_at // "")",
+        "reuse_jq_ok=1"
     ')"
 else
     # Fallback without jq
@@ -72,6 +166,12 @@ fi
 # before any knob below is read; the environment still wins.
 _syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
 _syg_root=${_syg_self%/*/*}
+# The project folder the loader reads .claude/seyag.toml from, computed once: the payload
+# cwd when CLAUDE_PROJECT_DIR is unset and cwd is an existing absolute directory.
+reuse_pdir=${CLAUDE_PROJECT_DIR:-$PWD}
+if [ -z "${CLAUDE_PROJECT_DIR:-}" ] && [[ "${cwd:-}" == /* ]] && [ -d "$cwd" ]; then
+    reuse_pdir=$cwd
+fi
 if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
   && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
   && declare -F syg_config_env >/dev/null; then
@@ -80,6 +180,45 @@ if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
   else
     syg_config_env "$_syg_root"
   fi
+fi
+# The loader may have filled the window from config.toml: recompute it. A window of 0
+# turns reuse off for this render, so nothing is saved (the top check above stays).
+reuse_window "${SYG_STATUSLINE_REUSE_MAX_AGE:-60}"
+(( reuse_max > 0 )) || reuse_file=""
+
+# The input snapshot the saved line is checked against (TASK-546): one stat over the
+# inputs, taken before any of them is read below. Empty names are skipped; a missing
+# file stays in the list so that its creation is seen. The refresh markers are not inputs.
+if [ -n "$reuse_file" ]; then
+    reuse_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline"
+    reuse_in=("$_syg_self" "$_syg_root/hooks/lib/config-env.sh" "$_syg_root/config/knobs.tsv"
+        "${XDG_CONFIG_HOME:-$HOME/.config}/seyag/config.toml" "$reuse_pdir/.claude/seyag.toml"
+        "$HOME/.claude/settings.json" "$reuse_cache_dir/usage.json" "$reuse_cache_dir/zai-usage.json"
+        "$reuse_cache_dir/or-credits.json" "$reuse_cache_dir/api-credit-balance.json"
+        "${SYG_CREDIT_GRANTS:-}" "${SYG_CREDIT_ANCHOR:-}" "${SYG_EXTRA_USAGE_TOML:-}"
+        "${CLAUDE_PLUGIN_REGISTRY:-$HOME/.claude/plugins/installed_plugins.json}"
+        "${SYG_PLUGIN_MANIFEST:-$_syg_root/.claude-plugin/plugin.json}"
+        "${CLAUDE_VERSIONS_DIR:-$HOME/.local/share/claude/versions}")
+    if [ -n "${SYG_CREDIT_LEDGER:-}" ]; then
+        reuse_in+=("$SYG_CREDIT_LEDGER" "${SYG_CREDIT_ANCHOR:-$SYG_CREDIT_LEDGER.anchor.json}")
+    fi
+    if [ -n "$cwd" ]; then
+        reuse_gd=""
+        if [ -d "$cwd/.git" ]; then
+            reuse_gd="$cwd/.git"
+        elif [ -f "$cwd/.git" ]; then
+            IFS= read -r reuse_gl < "$cwd/.git"
+            reuse_gd=${reuse_gl#gitdir: }
+            [[ $reuse_gd == /* ]] || reuse_gd="$cwd/$reuse_gd"
+        fi
+        [ -n "$reuse_gd" ] && reuse_in+=("$reuse_gd/HEAD" "$reuse_gd/index")
+    fi
+    reuse_paths=()
+    for reuse_p in "${reuse_in[@]}"; do
+        [ -n "$reuse_p" ] && reuse_paths+=("$reuse_p")
+    done
+    reuse_snap=$(stat -L -c '%n %.9Y %s %i' -- "${reuse_paths[@]}" 2>/dev/null)
+    reuse_snapped=1
 fi
 
 # Context percentage: prefer the harness's own number (it understands the 1M
@@ -98,8 +237,17 @@ fi
 # /clear does that, and it starts a new session id. So: nonzero is trusted
 # and cached per session; zero with a cached value renders the cache; zero
 # with no cache is a genuinely fresh session and renders 0.
-ctx_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/ctx-${session_id:-nosession}"
-if [ "${percent:-0}" -gt 0 ] 2>/dev/null; then
+# A session id that fails the reuse check's pattern gets no cache file: no read, no write.
+# An absent id keeps the nosession name; an empty one counts as absent.
+ctx_cache=""
+if [ -z "${session_id:-}" ]; then
+    ctx_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/ctx-nosession"
+elif reuse_sid_ok "$session_id"; then
+    ctx_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/ctx-$session_id"
+fi
+if [ -z "$ctx_cache" ]; then
+    :
+elif [ "${percent:-0}" -gt 0 ] 2>/dev/null; then
     mkdir -p "${ctx_cache%/*}" 2>/dev/null
     printf '%s\n%s\n' "$percent" "$current_tokens" > "$ctx_cache" 2>/dev/null
 elif [ -s "$ctx_cache" ]; then
@@ -107,7 +255,7 @@ elif [ -s "$ctx_cache" ]; then
     current_tokens=$(sed -n 2p "$ctx_cache")
 fi
 
-# Daily janitor for this dir's writer litter (TASK-408): per-session ctx files,
+# Daily janitor for this dir's writer litter (TASK-408): per-session ctx and saved-line files,
 # crash-window tmp files from every writer here, a frozen backoff marker, a
 # never-unlinked lock, a dead refreshing marker. Retention: ctx-*/lock 30d,
 # tmps/refreshing 1h, fail 24h past-mtime only (a future mtime is a live
@@ -125,6 +273,7 @@ sweep_writer_litter() {
     fi
     { mkdir -p "$sdir" && touch "$marker" && find "$sdir" -maxdepth 1 \( \
         \( -name 'ctx-*' -mmin +43200 \) -o \
+        \( -name 'line-*' -mmin +43200 \) -o \
         \( -name '*.tmp.*' -mmin +60 \) -o \
         \( -name '.api-credit.*.tmp' -mmin +60 \) -o \
         \( -name '.api-credit-live.*.tmp' -mmin +60 \) -o \
@@ -182,10 +331,14 @@ fi
 git_branch=""
 git_dirty=""
 if [ -n "$cwd" ] && [ -d "$cwd" ]; then
-    if [ -d "$cwd/.git" ] || git -C "$cwd" rev-parse --git-dir &>/dev/null 2>&1; then
-        git_branch=$(git -C "$cwd" branch --show-current 2>/dev/null)
+    if [ -e "$cwd/.git" ] || git -C "$cwd" rev-parse --git-dir &>/dev/null 2>&1; then
+        # A failing git in a dir with .git means the line is not saved (TASK-546).
+        git_branch=$(git -C "$cwd" branch --show-current 2>/dev/null) \
+            || { [ -e "$cwd/.git" ] && reuse_git_failed=1; }
         # Check for uncommitted changes
-        if [ -n "$(git -C "$cwd" status --porcelain 2>/dev/null)" ]; then
+        git_status=$(git -C "$cwd" status --porcelain 2>/dev/null) \
+            || { [ -e "$cwd/.git" ] && reuse_git_failed=1; }
+        if [ -n "$git_status" ]; then
             git_dirty="*"
         fi
     fi
@@ -611,10 +764,13 @@ elif [ "$vendor_lane" = zai ]; then
     zai_age=0 # stays 0 on the override path: no detached refresh there
     if [ -n "${SYG_STATUSLINE_ZAI_USAGE:-}" ]; then
         zai_json=$("$zai_usage" --json --bg 2>/dev/null)
+        reuse_nosave=1 # the override's data is not the cache: no saved line (TASK-546)
     else
         zai_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/zai-usage.json"
         zai_json=$(cat "$zai_cache" 2>/dev/null)
-        zai_age=$(( $(date +%s) - $(stat -c %Y "$zai_cache" 2>/dev/null || echo 0) ))
+        zai_mt=$(stat -c %Y "$zai_cache" 2>/dev/null || echo 0)
+        zai_age=$(( $(date +%s) - zai_mt ))
+        reuse_due=$(( zai_mt + 121 )) # the refresh starts past this (zai_age > 120)
     fi
     # shellcheck disable=SC2154 # z5hr/zwk/zwkr are assigned by the eval on this line
     if [ -n "$zai_json" ] && eval "$(jq -r '@sh "z5h=\(.five_hour_pct // "") zwk=\(.week_pct // "") z5hr=\(.five_hour_reset_at // 0) zwkr=\(.week_reset_at // 0)"' <<< "$zai_json" 2>/dev/null)" && [ -n "$z5h" ]; then
@@ -624,6 +780,7 @@ elif [ "$vendor_lane" = zai ]; then
             disown 2>/dev/null
         fi
     else
+        reuse_nosave=1 # the --line fallback is not the cache's reading: no saved line (TASK-546)
         zai=$("$zai_usage" --line 2>/dev/null)
         if [ -n "$zai" ]; then
             output="$output${sep}${zai_brand}z.ai${reset} ${gray}${zai}${reset}"
@@ -649,7 +806,10 @@ elif [ "$vendor_lane" = or ]; then
     or_tok=${ANTHROPIC_AUTH_TOKEN:-$(jq -r '.env.ANTHROPIC_AUTH_TOKEN // empty' "$HOME/.claude/settings.json" 2>/dev/null)}
     or_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/or-credits.json"
     or_ttl=120
-    or_age=$(( $(date +%s) - $(stat -c %Y "$or_cache" 2>/dev/null || echo 0) ))
+    or_mt=$(stat -c %Y "$or_cache" 2>/dev/null || echo 0)
+    or_age=$(( $(date +%s) - or_mt ))
+    # The refresh's due time (TASK-546), when this render has a token and curl to refresh with.
+    if [ -n "$or_tok" ] && command -v curl &>/dev/null; then reuse_due=$(( or_mt + or_ttl )); fi
     if [ "$or_age" -ge "$or_ttl" ] && [ -n "$or_tok" ] && command -v curl &>/dev/null; then
         mkdir -p "${or_cache%/*}"
         # Touch first so concurrent renders inside the TTL don't stack fetches.
@@ -687,6 +847,8 @@ elif [ "$vendor_lane" = anthropic-api ]; then
     output="$output${sep}${anth_brand}${anth_api_label}${reset}"
     if [ -n "${SYG_CREDIT_LEDGER:-}" ]; then
         credit_json=$(credit_balance_json)
+        # The balance cache's refresh is due 60 s after its mtime (TASK-546).
+        reuse_due=$(( $(stat -c %Y "${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/api-credit-balance.json" 2>/dev/null || echo 0) + 60 ))
     else
         credit_json=""
     fi
@@ -773,9 +935,11 @@ else
     usage_cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/usage.json"
     usage_refreshing="$usage_cache.refreshing"
     usage_ttl=120
-    cache_age=$(( $(date +%s) - $(stat -c %Y "$usage_cache" 2>/dev/null || echo 0) ))
+    usage_mt=$(stat -c %Y "$usage_cache" 2>/dev/null || echo 0)
+    refresh_mt=$(stat -c %Y "$usage_refreshing" 2>/dev/null || echo 0)
+    cache_age=$(( $(date +%s) - usage_mt ))
     if [ "$cache_age" -ge "$usage_ttl" ] \
-        && [ "$(( $(date +%s) - $(stat -c %Y "$usage_refreshing" 2>/dev/null || echo 0) ))" -ge "$usage_ttl" ] \
+        && [ "$(( $(date +%s) - refresh_mt ))" -ge "$usage_ttl" ] \
         && command -v curl &>/dev/null; then
         mkdir -p "${usage_cache%/*}"
         # Debounce on a sidecar marker so concurrent renders inside the TTL don't
@@ -794,6 +958,11 @@ else
                 -H "Authorization: Bearer $tok" -H "anthropic-beta: oauth-2025-04-20"
         ) </dev/null &>/dev/null &
         disown 2>/dev/null
+    fi
+    # The refresh's due time (TASK-546): the later of the two markers, plus the TTL, read
+    # before this render's own touch.
+    if command -v curl &>/dev/null; then
+        reuse_due=$(( (usage_mt > refresh_mt ? usage_mt : refresh_mt) + usage_ttl ))
     fi
     # One jq pass over the cache: the Fable cap and the weekly_all entry.
     rl_fable="" wk_cache_pct="" wk_cache_reset=""
@@ -1129,4 +1298,30 @@ if [ "${SYG_STATUSLINE_DEBUG:-}" = "1" ]; then
     output+="${sep}${gray}cols=${COLUMNS:-unset} fit=${fit_budget:-unset} wrap=${SYG_STATUSLINE_WRAP_COLUMNS:-off}${reset}"
 fi
 
+# save_reuse_line (TASK-546): after the line prints, keep it for the reuse check. It saves
+# only when the snapshot was taken and nothing this render used is uncertain (git did not
+# fail in a repo, the jq pass produced values, the z.ai lane had no override or fallback),
+# and only while the line is still within its lifetime. Any failure is silent and the
+# exit code stays 0.
+save_reuse_line() {
+    local now valid tmp
+    if [ "$reuse_snapped" != 1 ] || [ -z "$reuse_snap" ] || [ "$reuse_nosave" != 0 ] || [ "$reuse_git_failed" != 0 ] \
+        || [ "$reuse_jq_ok" != 1 ] || [ -z "$output" ] || [ "${session_id:-}" != "$reuse_sid" ]; then
+        return 0
+    fi
+    printf -v now '%(%s)T' -1
+    valid=$(( now + reuse_max ))
+    if [ -n "$reuse_due" ] && [ "$reuse_due" -lt "$valid" ]; then valid=$reuse_due; fi
+    [ "$valid" -gt "$now" ] || return 0
+    [ -d "${reuse_file%/*}" ] || mkdir -p "${reuse_file%/*}" 2>/dev/null || return 0
+    tmp="$reuse_file.tmp.$$"
+    (
+        umask 077
+        printf '%s\0' statusline-reuse-1 "$now" "$valid" "$reuse_key" "$reuse_snap" "$output" end \
+            "${reuse_paths[@]}" > "$tmp" && mv -f -- "$tmp" "$reuse_file"
+    ) 2>/dev/null
+    return 0
+}
+
 echo -e "$output"
+save_reuse_line || true
