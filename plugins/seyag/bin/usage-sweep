@@ -80,7 +80,6 @@ import argparse
 import json
 import os
 import random
-import re
 import stat
 import subprocess
 import sys
@@ -100,13 +99,12 @@ except Exception:
     pass
 
 # lib/ is required here: the try above covers only the config knobs, so a missing lib/ fails this import.
-from credit_common import is_count  # noqa: E402
-from credit_common import parse_ts as credit_parse_ts  # noqa: E402
+from usage_lines import bad_model, extract_usage, feed_boundary, feed_call, is_boundary, parse_ts  # noqa: E402
 from usage_process import ProcessTracker, percentile, process_report, process_text, session_block  # noqa: E402
 
-USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 WEIGHTS = {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25, "cache_write_1h": 2.0}
-# Cache-read weight per model (TASK-472), matched by model-ID prefix so dated IDs match.
+# Cache-read weight per model (TASK-472), matched by model-ID prefix: a listed id matches itself or
+# itself plus "-", so dated IDs match and claude-opus-5-50 does not match claude-opus-5-5.
 # Models not listed take WEIGHTS["cache_read"].
 CACHE_READ_WEIGHTS = (
     ("claude-fable-5-1", 0.025),
@@ -130,20 +128,6 @@ def family(model):
     return "claude-other"
 
 
-_ISO_TS_RE = re.compile(
-    r"\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}(?::\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:[Zz]|[+-]\d{2}(?::?\d{2}(?::?\d{2}(?:\.\d+)?)?)?)?)?"
-)
-
-
-def parse_ts(s):
-    if not isinstance(s, str):
-        raise ValueError(f"expected string timestamp, got {type(s).__name__}")
-    s = s.strip()
-    if not _ISO_TS_RE.fullmatch(s):
-        raise ValueError(f"invalid ISO timestamp: {s!r}")
-    return credit_parse_ts(s)
-
-
 def parse_cli_ts(ap, flag, val):
     try:
         return parse_ts(val)
@@ -165,7 +149,7 @@ def meter():
 
 def cache_read_weight(model):
     for prefix, w in CACHE_READ_WEIGHTS:
-        if model.startswith(prefix):
+        if model == prefix or model.startswith(prefix + "-"):
             return w
     return WEIGHTS["cache_read"]
 
@@ -184,42 +168,6 @@ def weigh_kinds(u, model):
 
 def weigh(u, model):
     return sum(weigh_kinds(u, model))
-
-
-def bad_model(model):
-    # Truthy and not a string: it cannot key a row or match a prefix. Missing, null or empty reads as "?".
-    return bool(model) and not isinstance(model, str)
-
-
-def cache_creation_1h(d, cache_write_total):
-    # The one-hour share of the cache writes (cache_creation.ephemeral_1h_input_tokens),
-    # clamped to cache_write_total. A missing or non-dict split, or a value that is not
-    # a usable count (a negative one included), counts as 0, so the whole total still
-    # weighs at the five-minute rate.
-    split = d.get("cache_creation")
-    if not isinstance(split, dict):
-        return 0
-    v = split.get("ephemeral_1h_input_tokens")
-    if not is_count(v):
-        return 0
-    return min(v, cache_write_total)
-
-
-def extract_usage(d):
-    # Maps a usage dict to the counted fields only, plus the derived
-    # cache_creation_1h key: None becomes 0, and any value that is not a usable
-    # count makes the whole line unparseable (returns None) instead of raising
-    # in later comparisons or weighting.
-    usage = {}
-    for k in USAGE_FIELDS:
-        v = d.get(k)
-        if v is None:
-            v = 0
-        elif not is_count(v):
-            return None
-        usage[k] = v
-    usage["cache_creation_1h"] = cache_creation_1h(d, usage["cache_creation_input_tokens"])
-    return usage
 
 
 def keep_largest(store, key, row):
@@ -814,6 +762,7 @@ def main():
                 try:
                     e = json.loads(raw)
                 except ValueError:
+                    # The '"usage"' test is a heuristic: a broken line counts only when its text names usage.
                     if is_report_target and '"usage"' in raw:
                         skipped += 1  # a live session's half-written last line
                     continue
@@ -821,20 +770,8 @@ def main():
                     if is_report_target and '"usage"' in raw:
                         skipped += 1
                     continue
-                if ptrack is not None and e.get("type") == "system" and e.get("subtype") == "compact_boundary":
-                    if e.get("timestamp") is None:
-                        continue
-                    try:
-                        b_epoch = parse_ts(e["timestamp"]).timestamp()
-                    except ValueError:
-                        continue
-                    if b_epoch < until_ts:  # fed before the window filter, as the calls are
-                        cm = e.get("compactMetadata")
-                        cm = cm if isinstance(cm, dict) else {}
-                        post = cm.get("postTokens")
-                        ptrack.boundary(e.get("uuid") if isinstance(e.get("uuid"), str) else None, b_epoch,
-                                        cm.get("trigger"), post if is_count(post) else None,
-                                        since_ts < b_epoch < until_ts)
+                if ptrack is not None and is_boundary(e):
+                    feed_boundary(ptrack, e, since_ts, until_ts)
                     continue
                 msg = e.get("message")
                 if not isinstance(msg, dict):
@@ -852,13 +789,8 @@ def main():
                         skipped += 1
                     continue
                 rep_epoch = ts_dt.timestamp()
-                if ptrack is not None and not e.get("isSidechain") and rep_epoch < until_ts:
-                    # Fed before the window filter, so a call before the window can be a predecessor.
-                    pu = extract_usage(u)
-                    if (pu is not None and not isinstance(msg.get("id"), (list, dict))
-                            and not isinstance(e.get("requestId"), (list, dict)) and not bad_model(msg.get("model"))):
-                        pkey = (msg.get("id"), e.get("requestId")) if msg.get("id") else None
-                        ptrack.call(pkey, rep_epoch, msg.get("model") or "?", pu, since_ts < rep_epoch < until_ts)
+                if ptrack is not None:
+                    feed_call(ptrack, e, rep_epoch, since_ts, until_ts)
                 if not (sweep_since_ts <= rep_epoch <= sweep_until_ts):
                     continue
                 in_report_window = since_ts < rep_epoch < until_ts  # strict, as the report always was
