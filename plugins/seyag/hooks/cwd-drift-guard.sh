@@ -83,12 +83,14 @@
 # wrapper script (or any child process) committing in a different checkout is
 # outside its surface — see the delegation skill's wrapper caveat.
 #
-# EFFECTIVE CWD. A command that OPENS with `cd <dir>` runs its later steps from
-# <dir>, so that target (resolved lexically) is judged instead of the payload
-# cwd. A target this cannot read with certainty (a variable, substitution,
-# glob, `~`, quote or backslash) allows the whole command. A `cd`/`pushd`/
-# `popd` LATER in the chain stops the scan there: git steps after it run from
-# a directory this hook does not track.
+# EFFECTIVE CWD. A command whose first command is `cd <dir>` (blank and
+# comment lines before it do not count) runs its later steps from <dir>, so
+# that target (resolved lexically) is judged instead of the payload cwd; the
+# lines after it are judged from there. A target this cannot read with
+# certainty (a variable, substitution, glob, `~`, quote or backslash) allows
+# the whole command. A `cd`/`pushd`/`popd` LATER in the text stops the scan
+# there: git steps before it are judged, git steps after it run from a
+# directory this hook does not track.
 #
 # Not ported: the original's refusal of `pnpm tracker` writes from a linked
 # worktree, which is Tzurot-specific. No bypass token (the original has none).

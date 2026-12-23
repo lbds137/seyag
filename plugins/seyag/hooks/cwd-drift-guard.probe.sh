@@ -226,6 +226,20 @@ check 0 "an escaped separator in a cd target falls open" \
   "cd foo\\&bar && git add docs/x.md" "$SUB"
 check 0 "a cd later in the chain stops the scan" "ls && cd $ROOT && git add docs/x.md" "$SUB"
 check 0 "a subshell cd stops the scan" "(cd $ROOT && git add docs/x.md)" "$SUB"
+# A leading cd on its own line (or after blank and comment lines) is read like
+# one on the first line; a cd later in the text still stops the scan.
+check 2 "cd on its own line, then a root-only path" $'cd .\ngit add docs/x.md' "$SUB"
+check 2 "a root-only git step before a cd on its own line" $'git add docs/x.md\ncd /tmp' "$SUB"
+check 2 "cd with && on the first line, then an echo line" $'cd pkg/sub && git add docs/x.md\necho a' "$ROOT"
+check 2 "comment and blank lines before a leading cd" $'# note\n\ncd pkg/sub\ngit add docs/x.md' "$ROOT"
+check 2 "a root-only git step before a cd to a literal quoted variable" $'git add docs/x.md\ncd "$V"' "$SUB"
+check 0 "cd to the expanded repo root on its own line" "cd $ROOT"$'\n'"git add docs/x.md" "$SUB"
+check 0 "cd to a literal quoted variable on its own line" "cd \"\$V\""$'\n'"git add docs/x.md" "$SUB"
+check 0 "cd to a literal unquoted variable on its own line" "cd \$V"$'\n'"git add docs/x.md" "$SUB"
+check 0 "cd to a command substitution on its own line" "cd \$(git rev-parse --show-toplevel)"$'\n'"git add docs/x.md" "$SUB"
+check 0 "a cd in a subshell is not a leading cd" "(cd pkg/sub && true); git add docs/x.md" "$ROOT"
+check 0 "a later cd on its own line still stops the scan" \
+  "cd pkg/sub"$'\n'"ls"$'\n'"cd $ROOT"$'\n'"git add docs/x.md" "$ROOT"
 
 # --- Stray copies ----------------------------------------------------------
 # pkg/stray/docs/x.md is an UNTRACKED leftover of a drifted write, shadowing
@@ -304,6 +318,9 @@ SESSION=s-cd check 0 "then a bare git commit in that worktree allows (recorded a
 # A relative leading cd lands where the drifted directory says, so it still warns:
 SESSION=s-relcd check 2 "a relative leading cd into a worktree blocks" "cd wt && git commit -m x" "$TMP"
 SESSION=s-relcd check 0 "a relative leading cd into a worktree blocks only once" "cd wt && git commit -m x" "$TMP"
+# A stated absolute cd on its own line is recorded like one on the first line:
+SESSION=s-cdline check 0 "cd <worktree> on its own line, then git commit from the main checkout allows" "cd $WT"$'\n'"git commit -m x" "$ROOT"
+SESSION=s-cdline check 0 "then a bare git commit in that worktree allows (recorded as known)" "git commit -m x" "$WT"
 check 2 "absolute cd into a worktree subdir with a root-only pathspec still blocks" "cd $WT/pkg/sub && git add docs/x.md" "$ROOT"
 
 # The memo is a set: every warned directory stays known.
