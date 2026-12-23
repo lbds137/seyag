@@ -521,7 +521,7 @@ if ! systemctl --user show-environment >/dev/null 2>&1; then
   exit $?
 fi
 p=probe-$$
-cleanup_units() { for s in ok bad stop gate race wq wr dollar heavy heavyq heavymem heavyld heavylf heavyln plainld disp heavydisp; do systemctl --user stop "long-job-$p-$s.service" 2>/dev/null; systemctl --user reset-failed "long-job-$p-$s.service" 2>/dev/null; done; cleanup; }
+cleanup_units() { for s in ok bad stop gate race wq wa wr dollar heavy heavyq heavymem heavyld heavylf heavyln plainld disp heavydisp; do systemctl --user stop "long-job-$p-$s.service" 2>/dev/null; systemctl --user reset-failed "long-job-$p-$s.service" 2>/dev/null; done; cleanup; }
 trap cleanup_units EXIT
 
 timeout 60 "$LJ" run "$p-gate" --min-mb 99999999 -- true >/dev/null 2>&1; rc=$?
@@ -624,18 +624,18 @@ printf 'MemTotal: 15000000 kB\nMemAvailable: 1048576 kB\nSwapTotal: 2097152 kB\n
 export SYG_MEM_GATE_MEMINFO="$tmp/meminfo-wait"
 
 # A: fixture MemAvailable low (1 GB), --wait-mem 5 times out inside unit, CMD not run
-# (the 5 s gate stays on this job; "at once" is proved on its own job in A2, so this row checks rc only)
+# (rc only: nothing here may depend on being inside the 5 s; "at once" and "running" are proved in A2)
 timeout 60 "$LJ" run "$p-wq" --min-mb 4000 --wait-mem 5 --no-inhibit -- touch "$tmp/ran-wq" >/dev/null; rc=$?
 [ "$rc" = 0 ] && ok "run --wait-mem 5 returns 0" || bad "run --wait-mem start (rc $rc)"
-# A2: the same low fixture with --wait-mem 60 on a job of its own: the start returns at once, then the job is stopped.
+# A2: the same low fixture with --wait-mem 60 on a job of its own: the start returns at once, the job shows as running, then it is stopped.
 s=$SECONDS
 timeout 60 "$LJ" run "$p-wa" --min-mb 4000 --wait-mem 60 --no-inhibit -- touch "$tmp/ran-wa" >/dev/null; rc=$?
 elapsed=$((SECONDS - s))
 [ "$rc" = 0 ] && [ "$elapsed" -le 30 ] && ok "run --wait-mem 60 returns 0 at once (${elapsed}s <= 30s)" || bad "run --wait-mem 60 start (rc $rc in ${elapsed}s)"
+out=$(timeout 60 "$LJ" status "$p-wa")
+grep -q "running" <<<"$out" && ok "status right after shows running while the gate waits" || bad "status wa right after ($out)"
 timeout 60 systemctl --user stop "long-job-$p-wa.service"
 if systemctl --user is-active --quiet "long-job-$p-wa.service"; then bad "wait-mem 60 job still active after stop"; else ok "wait-mem 60 job is gone after stop"; fi
-out=$(timeout 60 "$LJ" status "$p-wq")
-grep -q "running" <<<"$out" && ok "status wq right after shows running" || bad "status wq right after ($out)"
 out=$(timeout 25 "$LJ" wait "$p-wq" --interval 1 --timeout 20 --owner ""); rc=$?
 [ "$rc" = 1 ] && grep -q "failed, exit 1" <<<"$out" && ok "wait exits 1 on gate timeout" || bad "wait wq timeout (rc $rc: $out)"
 [ ! -e "$tmp/ran-wq" ] && ok "command did not run when gate timed out" || bad "ran-wq exists"
