@@ -25,13 +25,13 @@ CLAUDE_USAGE_PRE_TAP_BURN_UNTIL	user	usage	unset	Planned tap time ending the pre
 CLAUDE_USAGE_READINGS_RETENTION_DAYS	user	usage	35	Readings-log (readings.jsonl) retention window in days for claude-usage: a positive integer; unset, non-integer or 0 keeps the default 35, and a prune never keeps fewer than the last 200 lines.	-
 CLAUDE_USAGE_TTL	user	usage	120	Refresh TTL in seconds (integer >= 30) for the OAuth usage cache in claude-usage.	-
 CLAUDE_USAGE_WEEK_RESERVE	user	usage	75	Weekly usage percentage threshold (integer 1-99) at which claude-usage --ok blocks new work; week-burn-window also uses it as its hold threshold.	-
-CLAUDE_USAGE_WEEK_RESERVE_CMD	user	usage	unset	Shell command (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) printing a dynamic weekly reserve integer 1-99 for claude-usage --ok and --posture.	-
+CLAUDE_USAGE_WEEK_RESERVE_CMD	user	usage	unset	Shell command (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) printing a dynamic weekly reserve integer 1-99 for claude-usage --ok and --posture. When it fails, its last good value of the same week serves for up to 6 hours.	-
 CLAUDE_USAGE_WEEK_STOP	user	usage	80	Hard-stop weekly usage percentage (integer 1-99) reported by claude-usage --posture.	-
-CLAUDE_USAGE_WEEK_STOP_CMD	user	usage	unset	Shell command (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) printing a dynamic weekly hard stop integer 1-99 for claude-usage --posture.	-
+CLAUDE_USAGE_WEEK_STOP_CMD	user	usage	unset	Shell command (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) printing a dynamic weekly hard stop integer 1-99 for claude-usage --posture. When it fails, its last good value of the same week serves for up to 6 hours.	-
 CLAUDE_USAGE_ZAI_FIVE_CAP	user	usage	80	Maximum 5-hour quota threshold percentage (non-negative integer) allowed by claude-usage --ok on the z.ai lane.	-
 CLAUDE_USAGE_ZAI_USAGE	internal	usage	<script_dir>/zai-usage	Test seam overriding the sibling zai-usage binary path in claude-usage.	-
 CLAUDE_USAGE_ZAI_WEEK_RESERVE	user	usage	<CLAUDE_USAGE_WEEK_RESERVE>	Static weekly quota reserve percentage (integer 1-99) for claude-usage --ok and --posture on the z.ai lane.	-
-CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD	user	usage	unset	Shell command (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) printing a dynamic weekly reserve integer 1-99 for the z.ai lane in claude-usage.	-
+CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD	user	usage	unset	Shell command (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) printing a dynamic weekly reserve integer 1-99 for the z.ai lane in claude-usage. When it fails, its last good value of the same week serves for up to 6 hours.	-
 CLAUDE_VERSIONS_DIR	user	statusline	$HOME/.local/share/claude/versions	Directory of staged native Claude Code version downloads checked by statusline for the CC update nudge.	path
 CONTEXT_AUDIT_BUDGET	user	misc	unset	Budget for context-audit weigh's TOTAL (rules, CLAUDE.md, memory index, skill descriptions, role text, SessionStart hook output); over it weigh exits 1; session-start warns once when over it (component context-budget).	-
 CONTEXT_AUDIT_MOUNTS	internal	misc	/proc/self/mounts	Test seam overriding the mount table path read by context-audit to skip fuse.rclone mounts.	-
