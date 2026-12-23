@@ -1,9 +1,10 @@
 ---
 id: TASK-564
 title: 'lossy-pipe-guard: `if <gate>; then <launch>` is refused inside a loop'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T16:06:46Z'
+updated_date: '2026-12-23T18:00:37Z'
 labels:
   - hooks
   - lossy-pipe-guard
@@ -30,7 +31,17 @@ Waiting for a busy machine is the case where a loop around a gate is the right s
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A probe row with `if <gate>; then <launch>; fi` inside a `for` and inside a `while` body is allowed, red before the change
-- [ ] #2 `<gate>; <launch>` inside a loop body still blocks
-- [ ] #3 The second live shape is reduced to its cause, and either allowed or explained in the block text
+- [x] #1 A probe row with `if <gate>; then <launch>; fi` inside a `for` and inside a `while` body is allowed, red before the change
+- [x] #2 `<gate>; <launch>` inside a loop body still blocks
+- [x] #3 The second live shape is reduced to its cause, and either allowed or explained in the block text
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in #914 (4c99e168). An `if` or `while` condition that opens a `then`, `do` or `else` body is now read as a condition. The same gap had let `do if <gate> | tail -1; then` pass the piped-gate check; that blocks now.
+
+The second live shape: the `cloud-test status` after the loop was read as the launch, because any use of a listed word counted. A listed word followed by a word that only reads (status, wait, results, list, show, log, logs, help and the help and version flags) is no longer a launch.
+
+A replay of 700 recent commands gave 10 blocks before and 9 after; the one that went is a loop of the first shape. The review lows are carried for the next same-area PR.
+<!-- SECTION:FINAL_SUMMARY:END -->
