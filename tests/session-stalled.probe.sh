@@ -74,6 +74,8 @@ tail_case "a bare carriage return ends a line" 1 "T stalled 30m rate_limit" "$tm
 tail_case "a pipe, which cannot seek" 1 "T stalled 30m rate_limit" <(cat "$tmp/err.jsonl")
 printf '%s\r\n' "$user_line" "$err_line" > "$tmp/crlf.jsonl"
 tail_case "CRLF line endings" 1 "T stalled 30m rate_limit" "$tmp/crlf.jsonl"
+# How deep that is follows the stack size, so pin it: with 16 MB the same text parses.
+ulimit -Ss 8192
 nested=$(printf '[%.0s' {1..100000})  # nested too deep for json.loads: json raises RecursionError on it
 printf '%s\n' "$nested" "$err_line" > "$tmp/nested.jsonl"
 tail_case "a line before the newest entry is not parsed" 1 "T stalled 30m rate_limit" "$tmp/nested.jsonl"

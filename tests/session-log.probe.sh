@@ -1735,6 +1735,8 @@ if [ "$oor_rc" = 0 ] && ! grep -q Traceback "$T/err" && grep -q "Projects-oorlis
 else bad "list out-of-range entry: rc=$oor_rc out=$(cat "$T/out") err=$(cat "$T/err")"; fi
 
 # Deep lines: json.loads raises RecursionError on text nested too deep. That costs one record, never the run.
+# How deep is too deep follows the stack size, so pin it: with 16 MB the same text parses.
+ulimit -Ss 8192
 DEEP_PROJ="$T/deep-projects"; DEEP_ARCH="$T/deep-archive"
 mkdir -p "$DEEP_PROJ/-home-deck-Projects-deep" "$DEEP_ARCH"
 python3 -I -B - "$DEEP_PROJ/-home-deck-Projects-deep/dddddddd-0014-4000-8000-000000000014.jsonl" <<'PY'
@@ -1760,6 +1762,27 @@ CLAUDE_PROJECTS_DIR="$DEEP_PROJ" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" run grep de
 [ $r = 0 ] && [ "$(tail -1 "$T/out")" = "2 hits in 1 transcripts" ] && ! grep -q Traceback "$T/err" && grep -q '1 unparseable lines skipped' "$T/err" \
   && ok "grep finds both good lines past a deep line that holds the needle, and warns that 1 line was skipped" \
   || bad "grep deep line: rc=$r tail '$(tail -1 "$T/out")' $(cat "$T/err")"
+
+# A field of the wrong type costs that line, not the run: each line below holds the needle, and only the last is well formed.
+WT_PROJ="$T/wrongtype-projects"; mkdir -p "$WT_PROJ/-home-deck-Projects-wrongtype"
+{
+  for m in '["x"]' '"x"' 5 '{"content":5}' '{"content":{"a":1}}' '{"content":[5,{"type":"text","text":5},{"type":"text","text":null}]}' '{"content":[{"type":"tool_result","is_error":true,"content":5}]}' '{"content":[{"type":"tool_result","is_error":true,"content":[5,{"text":5}]}]}'; do
+    for t in user assistant; do printf '{"type":"%s","timestamp":"2026-09-24T04:00:00Z","note":"wrongtypeneedle","message":%s}\n' "$t" "$m"; done
+  done
+  printf '%s\n' '{"type":"user","timestamp":"2026-09-24T04:02:00Z","message":{"content":"wrongtypeneedle good"}}'
+} > "$WT_PROJ/-home-deck-Projects-wrongtype/eeeeeeee-0015-4000-8000-000000000015.jsonl"
+CLAUDE_PROJECTS_DIR="$WT_PROJ" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" run grep --role all wrongtypeneedle; r=$?
+[ $r = 0 ] && [ "$(tail -1 "$T/out")" = "1 hits in 1 transcripts" ] && ! grep -q Traceback "$T/err" \
+  && ok "grep skips 16 lines whose message has a wrong type and finds the good one" \
+  || bad "grep wrong types: rc=$r $(cat "$T/out" "$T/err")"
+
+# The archive title is read from the file's tail: a last line that is JSON but no object is passed over.
+WT_ARCH="$T/wrongtype-archive"; mkdir -p "$WT_ARCH" "$T/no-projects"
+printf '%s\n' '{"type":"user","timestamp":"2026-09-24T04:00:00Z","message":{"content":"archive turn"},"_session":"cse_01DDDDDDDDDDDDDDDDDDDDDD","_title":"Title Before A List"}' '["x"]' > "$WT_ARCH/cse_01DDDDDDDDDDDDDDDDDDDDDD.jsonl"
+CLAUDE_PROJECTS_DIR="$T/no-projects" CLAUDE_SESSION_ARCHIVE="$WT_ARCH" run list --since 2026-09-20; r=$?
+[ $r = 0 ] && grep -q "Title Before A List" "$T/out" && ! grep -q Traceback "$T/err" \
+  && ok "list reads an archive title past a last line that is not an object" \
+  || bad "archive title, wrong type: rc=$r $(cat "$T/out" "$T/err")"
 
 # Deep workspace_uris in the agy summaries DB: that row reads as no project and the good row keeps its own.
 # A URI urlparse refuses (file://[bad) is skipped the same way, so the good row still keeps its project.

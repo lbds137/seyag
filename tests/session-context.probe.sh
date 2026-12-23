@@ -796,6 +796,8 @@ idj=$(SYG_AGY_PRESENCE_DIR="$AGY_ID/presence" SYG_AGY_BRAIN_DIR="$AGY_ID/brain" 
     || bad "agy-ask-toolid: rc $rc, json $idj"
 
 # agy_discovery: a summary row that raises is skipped; the other session stays listed
+# How deep is too deep for json.loads follows the stack size, so pin it: with 16 MB the same text parses.
+ulimit -Ss 8192
 AGY_DEEP="$TMP/agy-deep"
 mkdir -p "$AGY_DEEP/presence" "$AGY_DEEP/brain/agy-deep-bad/.system_generated/logs" "$AGY_DEEP/brain/agy-deep-ok/.system_generated/logs"
 printf '{"type":"USER_INPUT","content":"go"}\n' > "$AGY_DEEP/brain/agy-deep-bad/.system_generated/logs/transcript.jsonl"
