@@ -1,7 +1,7 @@
 ---
 id: TASK-546
 title: 'statusline: an unchanged redraw starts close to zero processes'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-23T01:59:57Z'
 labels:
