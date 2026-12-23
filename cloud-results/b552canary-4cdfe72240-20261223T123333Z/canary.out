@@ -1,0 +1,94 @@
+=== cut_nothing
+baseline: green
+mutation-canary: journal /tmp/tmp.reHZAbp5a7/cut_nothing/.git/mutation-canary
+CAUGHT: bash tests/shell_quotes.probe.sh fails under the mutation (rc 1, 9 new failing lines)
+FAIL before_open_quote: a later line opens a double quote: got 'echo x\necho "open' want 'echo x\n'
+FAIL before_open_quote: a later line opens a single quote: got "echo x\necho 'open" want 'echo x\n'
+FAIL before_open_quote: the only line opens the quote: got 'echo x; echo "open' want ''
+FAIL before_open_quote: the opening line is a continued line: got 'echo a\necho x \\\n "open' want 'echo a\n'
+FAIL before_open_quote: the opening line starts inside a closed quote: got 'echo a\nX="p\nq"; echo "open' want 'echo a\n'
+FAIL before_open_quote: the quote opens inside a subshell: got 'echo a\n(\necho x\necho "open\n)' want 'echo a\n'
+FAIL before_open_quote: the quote opens inside $(…): got 'echo a\necho $(echo "x)' want 'echo a\n'
+FAIL before_open_quote: a heredoc body, then an open quote: got 'cat <<E\nit\'s\nE\necho x\necho "o' want "cat <<E\nit's\nE\necho x\n"
+FAIL before_open_quote: an open quote in an if block keeps the lines before it: got 'if true; then\necho x\necho "open\nfi' want 'if true; then\necho x\n'
+restore: byte-identical /tmp/tmp.reHZAbp5a7/cut_nothing/plugins/seyag/hooks/lib/open_quote.py
+mutation-canary: caught
+=== cut_nothing rc=0
+=== cut_everything
+baseline: green
+mutation-canary: journal /tmp/tmp.reHZAbp5a7/cut_everything/.git/mutation-canary
+CAUGHT: bash tests/shell_quotes.probe.sh fails under the mutation (rc 1, 8 new failing lines)
+FAIL before_open_quote: a later line opens a double quote: got '' want 'echo x\n'
+FAIL before_open_quote: a later line opens a single quote: got '' want 'echo x\n'
+FAIL before_open_quote: the opening line is a continued line: got '' want 'echo a\n'
+FAIL before_open_quote: the opening line starts inside a closed quote: got '' want 'echo a\n'
+FAIL before_open_quote: the quote opens inside a subshell: got '' want 'echo a\n'
+FAIL before_open_quote: the quote opens inside $(…): got '' want 'echo a\n'
+FAIL before_open_quote: a heredoc body, then an open quote: got '' want "cat <<E\nit's\nE\necho x\n"
+FAIL before_open_quote: an open quote in an if block keeps the lines before it: got '' want 'if true; then\necho x\n'
+restore: byte-identical /tmp/tmp.reHZAbp5a7/cut_everything/plugins/seyag/hooks/lib/open_quote.py
+mutation-canary: caught
+=== cut_everything rc=0
+=== newline_in_parens
+baseline: green
+mutation-canary: journal /tmp/tmp.reHZAbp5a7/newline_in_parens/.git/mutation-canary
+CAUGHT: bash tests/shell_quotes.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL before_open_quote: the quote opens inside a subshell: got 'echo a\n(\necho x\n' want 'echo a\n'
+restore: byte-identical /tmp/tmp.reHZAbp5a7/newline_in_parens/plugins/seyag/hooks/lib/open_quote.py
+mutation-canary: caught
+=== newline_in_parens rc=0
+=== backtick_counts
+baseline: green
+mutation-canary: journal /tmp/tmp.reHZAbp5a7/backtick_counts/.git/mutation-canary
+CAUGHT: bash tests/shell_quotes.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL before_open_quote: a stray quote inside backticks: got '' want 'echo `echo "x`\necho x'
+restore: byte-identical /tmp/tmp.reHZAbp5a7/backtick_counts/plugins/seyag/hooks/lib/open_quote.py
+mutation-canary: caught
+=== backtick_counts rc=0
+=== bodies_read
+baseline: green
+mutation-canary: journal /tmp/tmp.reHZAbp5a7/bodies_read/.git/mutation-canary
+CAUGHT: bash tests/shell_quotes.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL before_open_quote: an apostrophe in a heredoc body: got 'cat <<E\n' want "cat <<E\nit's\nE\necho x"
+FAIL before_open_quote: a heredoc body, then an open quote: got 'cat <<E\n' want "cat <<E\nit's\nE\necho x\n"
+restore: byte-identical /tmp/tmp.reHZAbp5a7/bodies_read/plugins/seyag/hooks/lib/open_quote.py
+mutation-canary: caught
+=== bodies_read rc=0
+=== live_no_cut
+baseline: green
+mutation-canary: journal /tmp/tmp.reHZAbp5a7/live_no_cut/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/live-checkout-guard.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL [2≠0]: switch -c on the line that opens a quote allows (stderr: LIVE-CHECKOUT GUARD — blocked: git switch -c in live checkout
+FAIL [2≠0]: switch -c after the line that opens a quote allows (stderr: LIVE-CHECKOUT GUARD — blocked: git switch -c in live checkout
+restore: byte-identical /tmp/tmp.reHZAbp5a7/live_no_cut/plugins/seyag/hooks/lib/live_checkout.py
+mutation-canary: caught
+=== live_no_cut rc=0
+=== decl_no_cut
+baseline: green
+mutation-canary: journal /tmp/tmp.reHZAbp5a7/decl_no_cut/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/repo-declaration-guard.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL [2≠0]: commit after the line that opens a quote allows (stderr: REPO-DECLARATION GUARD — blocked: git commit in a repository not on the declared list
+restore: byte-identical /tmp/tmp.reHZAbp5a7/decl_no_cut/plugins/seyag/hooks/lib/live_checkout.py
+mutation-canary: caught
+=== decl_no_cut rc=0
+=== drift_no_cut
+baseline: green
+mutation-canary: journal /tmp/tmp.reHZAbp5a7/drift_no_cut/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/cwd-drift-guard.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL [0≠2]: git add before a cd that opens a quote
+FAIL [2≠0]: git add on the line that opens a quote
+FAIL [2≠0]: git add after the line that opens a quote
+restore: byte-identical /tmp/tmp.reHZAbp5a7/drift_no_cut/plugins/seyag/hooks/lib/checks/cwd-drift-guard.py
+mutation-canary: caught
+=== drift_no_cut rc=0
+=== drift_plain_view
+baseline: green
+mutation-canary: journal /tmp/tmp.reHZAbp5a7/drift_plain_view/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/cwd-drift-guard.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL [0≠2]: git add behind a comment with an apostrophe
+FAIL [0≠2]: git add after an escaped quote in $'...'
+FAIL [0≠2]: git add after an apostrophe in a quoted substitution
+restore: byte-identical /tmp/tmp.reHZAbp5a7/drift_plain_view/plugins/seyag/hooks/lib/checks/cwd-drift-guard.py
+mutation-canary: caught
+=== drift_plain_view rc=0
+=== done
