@@ -669,7 +669,7 @@ def _bash_scan(text, start, bound, descend, st, in_bt):
                 break
             i = newline
             continue
-        if ch == "$" and i + 1 < n and text[i + 1] in "\"'":
+        if ch == "$" and not lone_dollar and i + 1 < n and text[i + 1] in "\"'":
             if word_begin < 0:
                 word_begin = i
             word_plain = False
@@ -1107,9 +1107,9 @@ def substitution_spans(text):
     - an unquoted `#`: a comment makes its apostrophes and double quotes
       literal, and whether a `#` starts one is not modelled;
     - a `$'…'` region whose content ends in a backslash: ANSI-C quoting escapes
-      that quote, so the region really ends later (the escape itself is not
-      modelled — every other region closes at its first `'`, which is also
-      right for `$'…'` without a trailing backslash);
+      that quote, so the region really ends later (the extract-everything pass
+      finds the real end; every other region closes at its first `'`, which is
+      also right for `$'…'` without a trailing backslash);
     - any extracted span that may have ended at the wrong character: its own
       quotes are unbalanced, a quoted region in it holds a paren, or it carries
       a `#` or a `case` word (the structural paren count below then resumes the
@@ -1360,11 +1360,10 @@ def _extract_spans(text, skip_single_quoted, regions=None):
 
     - an unquoted, unescaped `#`: a comment makes its apostrophes literal, and
       this path does not work out whether the `#` starts one.
-    - a single-quoted region preceded by `$` whose content ends in a backslash:
-      in ANSI-C quoting (`$'a\\''`) that backslash escapes the quote, so the
-      region really closes later. Plain `'…'` closing at the first quote is
-      right for every other case, including `$$'a\\'` where the `$` is the PID
-      parameter and the region is plain; that case falls back too, harmlessly.
+    - a single-quoted region preceded by `$` whose first closing quote follows
+      a backslash: this path falls back, since that backslash may escape the
+      quote; on the other path `_ansi_c_span` finds the real end. `$$` before
+      the quote is the PID, so that region is plain and does not fall back.
     """
     comments = {} if skip_single_quoted else _comment_ranges(text, tuple(regions or ()))
     spans = []
@@ -1373,6 +1372,7 @@ def _extract_spans(text, skip_single_quoted, regions=None):
     in_double = False
     single_end = -1
     comment_end = -1
+    ansi_quote = -1
     # Into `regions`: the first body range not yet passed. One index serves
     # both loops — the scan's positions advance monotonically from here on.
     body_ri = 0
@@ -1409,24 +1409,27 @@ def _extract_spans(text, skip_single_quoted, regions=None):
                         comment_end = close
                     i += 1
                     continue
+                if ch == "$" and text[i + 1 : i + 2] == "'":
+                    ansi_quote = i + 1
+                elif ch == "$" and text[i + 1 : i + 2] == "$" and text[i + 2 : i + 3] != "(":
+                    # `$$` is the PID parameter: its second `$` opens nothing.
+                    i += 2
+                    continue
                 if ch == "'":
                     close = text.find("'", i + 1)
+                    if i == ansi_quote and close != -1 and text[close - 1] == "\\":
+                        # The backslash may escape this quote.
+                        if skip_single_quoted:
+                            return None
+                        ansi_close = _ansi_c_span(text, i + 1)[1]
+                        close = -1 if ansi_close is None else ansi_close
                     if close != -1:
-                        if (
-                            i > 0
-                            and text[i - 1] == "$"
-                            and close - 1 > i
-                            and text[close - 1] == "\\"
-                        ):
-                            if skip_single_quoted:
-                                return None
-                        elif skip_single_quoted:
+                        if skip_single_quoted:
                             i = close + 1
                             continue
-                        else:
-                            single_end = close
-                            i += 1
-                            continue
+                        single_end = close
+                        i += 1
+                        continue
                     # Unterminated: read the apostrophe as literal and keep
                     # scanning; skipping to end of text would hide every span.
         if ch == "$" and i + 1 < end_of_text and text[i + 1] == "(":
@@ -2810,6 +2813,9 @@ def _lexer_regions(text, offsets, heredoc_regions):
                     i += 1  # literal apostrophe: bash keeps parsing
                     continue
                 i = close + 1
+                continue
+            if ch == "$" and text[i + 1 : i + 2] == "$" and text[i + 2 : i + 3] != "(":
+                i += 2  # `$$`, as in `_extract_spans`
                 continue
             if ch == "$" and text[i + 1 : i + 2] == "'":
                 _value, end = _ansi_c_span(text, i + 2)
