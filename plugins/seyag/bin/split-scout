@@ -194,7 +194,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-files", type=positive_int, default=5, metavar="N", help="Min total files per candidate (default: 5).")
     p.add_argument("--min-support", type=positive_int, default=3, metavar="N", help="Min commits before a directory's cohesion is measured, and min co-changes for a cross-dir pair; inside a directory one co-change links two files (default: 3).")
     p.add_argument("--min-jaccard", type=unit_interval_float, default=0.25, metavar="F", help="Min Jaccard in (0, 1] for cross-dir pairs (default: 0.25).")
-    p.add_argument("--max-commit-files", type=positive_int, default=50, metavar="N", help="Skip commits touching > N files; a merged PR counts as one commit (default: 50).")
+    p.add_argument("--max-commit-files", type=positive_int, default=50, metavar="N", help="Skip commits touching > N files; a PR merged with a merge commit counts as one (default: 50).")
     p.add_argument("--collapse-ratio", type=unit_interval_float, default=0.80, metavar="R", help="Nesting collapse threshold in (0, 1] (default: 0.80).")
     p.add_argument("--no-collapse", action="store_true", help="Disable nesting collapse.")
     p.add_argument("--junk-names", default=DEFAULT_JUNK_NAMES, metavar="LIST", help=f"Junk-drawer dir basenames (default: {DEFAULT_JUNK_NAMES}).")
