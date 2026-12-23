@@ -3,10 +3,10 @@ id: TASK-46
 title: >-
   Token-cost reduction: weighted usage lens + cost-driving process patterns
   (skill split for Seyag to decide)
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-20T19:58:00Z'
-updated_date: '2026-11-20T20:04:00Z'
+updated_date: '2026-12-23T07:22:00Z'
 labels:
   - mining
 dependencies: []
@@ -41,4 +41,12 @@ Owner addendum (2026-11-20): the owner keeps cost reduction (e.g. trimming alway
 Guidance deliverable (owner question 2026-11-20): today the clear/compact/keep pick is semantic only (core rule 'Sessions and handoffs': /clear for an unrelated next unit, /compact for the same thread, keep for a reply due within the hour; context-size-reminder fires at a size threshold). Nothing says when compacting pays for itself. Turn the compaction-payoff measurement into a written break-even rule wherever the split puts it (core rule line or the cost skill), and make context-size-reminder's banner state it. Shape: a rebuild costs about W written tokens at the write ratio; staying large costs (current context - post-compact context) x read ratio per call; compact once the expected remaining calls in the thread exceed the break-even count, and /clear when the next unit doesn't need the thread. Include the idle-gap case: past the cache TTL the next call rewrites the whole context anyway, so the boundary costs nothing extra. Derive the numbers from measured sessions, not this sketch.
 
 Owner ruling (2026-11-20): the existing context thresholds (watch from ~20% of the window, compact past ~25%) are provisional, not decisions to preserve. If the measured break-even says otherwise, the data wins: update the thresholds and the reminder to match and record the reason.
+
+Shipped 2026-12-23 in two parts: #889 (`usage-sweep --process`: the four kinds, context per call, compaction payoff, idle rewrites) and #891 (the written rule in the `usage-audit` skill, the break-even lines in the `context-size-reminder` banner, the reminder threshold).
+
+- Split: option (b), the cost lens extends `usage-audit`. It already owns the weights and the sweep, so the rule sits beside the numbers it comes from. `doc-audit` keeps the cost of always-loaded text and `session-mining` keeps behaviour. The `usage-audit` skill carries the guardrail check: every proposed cut names the rule, hook or guard it would weaken.
+- Thresholds, under the ruling that the data wins: `SYG_CONTEXT_THRESHOLD` went from 500000 to 300000. The model's cheapest trigger was 200-240k for claude-opus-5-5 and claude-sonnet-5-5 and 310-330k for claude-opus-5-6. It is a model fed with medians, not an experiment.
+- Measured over 2026-12-20 06:00Z to 2026-12-23 05:50Z: 1,075 compactions, 891 judged, 170 paid off; median break-even 47 calls against 17 calls after. Over 2026-12-13 to 2026-12-16: 145 of 192 paid off, 31 against 71.
+- Ruled out by measurement: a detector for repeated file reads and large outputs. Identical re-reads were 0.2% of the weighted bill and outputs over 5k tokens about 2.4%, in one three-day window.
+- Follow-ups filed: TASK-550 (a session that compacts every few calls) and TASK-551 (what is loaded again after a compaction).
 <!-- SECTION:NOTES:END -->
