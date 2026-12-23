@@ -1023,6 +1023,17 @@ crj=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$CR" "$US" --sinc
 [ "$(jq -r '[.by_model["claude-opus-5-5"].weighted, .by_model["claude-sonnet-5-5"].weighted, .by_model["claude-fable-5-2"].weighted, .by_model["claude-opus-5"].weighted, .by_model["claude-haiku-5-5"].weighted, .by_model["claude-opus-5-5-20261001"].weighted] | join(",")' <<<"$crj")" = "50,50,25,100,100,50" ] \
   && ok "cache-read weight per model: opus-5-5 50, sonnet-5-5 50, fable-5-2 25, opus-5 100, haiku-5-5 100, dated opus-5-5 50" \
   || bad "cache-read per model $(jq -c '[.by_model[].weighted]' <<<"$crj")"
+# Model ids match by whole family prefix: opus-5-50 is a different model from opus-5-5 and reads at the 0.1x default.
+C50="$T/cache-opus50-projects"; mkdir -p "$C50/slugC"
+{ line c1 2026-09-24T02:00:00Z 0 0 1000 text claude-fable-5-1
+  line c2 2026-09-24T02:01:00Z 0 0 1000 text claude-mythos-5-1
+  line c3 2026-09-24T02:02:00Z 0 0 1000 text claude-mythos-5-2
+  line c4 2026-09-24T02:03:00Z 0 0 1000 text claude-opus-5-50
+} > "$C50/slugC/s1.jsonl"
+c50j=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$C50" "$US" --since 2026-09-24T01:00Z --json); c50_rc=$?
+[ "$c50_rc" = 0 ] && [ "$(jq -r '[.by_model["claude-fable-5-1"].weighted, .by_model["claude-mythos-5-1"].weighted, .by_model["claude-mythos-5-2"].weighted, .by_model["claude-opus-5-50"].weighted] | join(",")' <<<"$c50j")" = "25,25,25,100" ] \
+  && ok "cache-read weight: fable-5-1 and both mythos 25; opus-5-50 is not opus-5-5" \
+  || bad "cache-read weight fable-5-1/mythos/opus-5-50 (rc $c50_rc): $(jq -c '[.by_model[].weighted]' <<<"$c50j" 2>/dev/null)"
 
 # 6. One-hour cache writes weigh 2x and 5.6 cache reads 0.05x (TASK-473). Every row has its own model id.
 W1="$T/onehour-projects"; mkdir -p "$W1/slugD"
@@ -1289,6 +1300,11 @@ NV="$T/never-projects"; mkdir -p "$NV/slugV"
 pnv=$(run_in "$NV" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process --json)
 jq -e '.process.compactions | .never == 1 and .judged == 2 and .paid_off == 1 and .break_even_median == null' <<<"$pnv" >/dev/null \
   && ok "--process: a compaction that can never repay counts as never 1 and makes the break-even median null" || bad "--process: never $(jq -c '.process.compactions' <<<"$pnv")"
+# The same fixture cut after the never-repaid compaction's first call (v4, 10:04) and before the next
+# boundary (v5, 10:05): its segment is still open, and a compaction that can never repay is judged anyway.
+pnc=$(run_in "$NV" --since 2026-09-24T01:00Z --until 2026-09-24T10:04:30Z --process --json)
+jq -e '.process.compactions | .never == 1 and (.judged - .paid_off) == 1 and .open == 0' <<<"$pnc" >/dev/null \
+  && ok "--process: a still-open compaction that can never repay is judged" || bad "--process: still-open never $(jq -c '.process.compactions' <<<"$pnc")"
 pnt=$(run_in "$NV" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process)
 grep -qF "median break-even never calls vs median 0 calls after; 1 of 2 judged ones paid off (1 can never repay); 0 still open" <<<"$pnt" \
   && ok "--process text prints 'median break-even never' for a never-repaid compaction" || bad "--process text never line"

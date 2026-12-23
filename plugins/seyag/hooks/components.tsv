@@ -18,6 +18,9 @@
 # folder's always-loaded set exceeds CONTEXT_AUDIT_BUDGET).
 # "compact-notice" gates the post-compaction notice in session-start (inside `rules`, so it
 # needs `rules` too); its hook compact-trigger records the PreCompact trigger it reads.
+# "compact-streak" gates the compaction-streak line in session-start (on a compact start: one line,
+# once per session, when the last three compactions were each followed by fewer than 10 calls). It has
+# no hook of its own, and it is headless-off like the other advice lines.
 # Env: SYG_PROFILE (base set, default full), SYG_ENABLE, SYG_DISABLE (DISABLE wins).
 session-start	session
 compact-trigger	compact-notice
@@ -76,7 +79,7 @@ long-job-chain-guard	long-job-chain
 local-suite-guard	local-suite
 quoted-cmdsub-guard	quoted-cmdsub
 pipe-status-guard	pipe-status
-@profile	full	session driver-lines rules compact-notice context-budget route turn-shape context context-block guards-shell guards-outbound guards-commit guards-pr pr-parity pr-watch dispatch api-credit launch-record classifier-ledger handoff-pick-check stale-pick prose-pick next-unit ask-command-echo ask-pretext ask-pretext-reminder status-claim-cite clock-stamp section-write dispatch-spec live-checkout discard worktree-branch push-tree force-push handback-tasks memory-route security lesson-claim unchecked-admission backlog-priority long-job-chain local-suite quoted-cmdsub pipe-status repo-declaration
+@profile	full	session driver-lines rules compact-notice compact-streak context-budget route turn-shape context context-block guards-shell guards-outbound guards-commit guards-pr pr-parity pr-watch dispatch api-credit launch-record classifier-ledger handoff-pick-check stale-pick prose-pick next-unit ask-command-echo ask-pretext ask-pretext-reminder status-claim-cite clock-stamp section-write dispatch-spec live-checkout discard worktree-branch push-tree force-push handback-tasks memory-route security lesson-claim unchecked-admission backlog-priority long-job-chain local-suite quoted-cmdsub pipe-status repo-declaration
 @profile	guards	driver-lines guards-shell guards-outbound guards-commit guards-pr pr-parity context context-block dispatch route session api-credit launch-record classifier-ledger live-checkout discard worktree-branch push-tree force-push handback-tasks backlog-priority long-job-chain local-suite quoted-cmdsub section-write pipe-status
 @profile	none	session driver-lines api-credit launch-record classifier-ledger
 @optin	security repo-declaration

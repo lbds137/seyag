@@ -21,6 +21,8 @@
 #   keep recurring; component `rules`). Adapted from Tzurot's session-start.sh.
 #   With `compact-notice` (inside `rules`) it first says the session just compacted,
 #   from the trigger file compact-trigger wrote at PreCompact; auto adds a systemMessage.
+#   Then `compact-streak` adds one line, once per session, to name /clear when the last
+#   three compactions were each followed by fewer than 10 calls.
 # - startup / clear / compact: appends the memory-gate (SYG_MEM_GATE_CMD),
 #   long-job runner (SYG_LONG_JOB_CMD), cross-family reviewer route
 #   (SYG_CROSS_REVIEW_CMD), model/usage posture (SYG_POSTURE_CMD),
@@ -51,7 +53,8 @@ set -uo pipefail
 
 # Age out the per-session state files the prompt hooks leave in the shared state
 # dir (queued-message-receipt, context-size-reminder; Tzurot's copies use the same
-# names; compact-trigger, which the compact start normally reads and removes first):
+# names; compact-trigger, which the compact start normally reads and removes first;
+# compact-streak, the once-per-session marker of the compaction-streak advice):
 # nothing removes them when a session ends. A live session rewrites its
 # receipt state on every prompt; a context-reminder stamp older than the cutoff is
 # far past its cooldown anyway. The context-block markers (armed/done/note) age
@@ -66,7 +69,7 @@ case "$MAX_DAYS" in '' | *[!0-9]*) MAX_DAYS=7 ;; esac
 if [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] && [ -O "$STATE_DIR" ]; then
   find "$STATE_DIR" -maxdepth 1 -type f \
     \( -name 'queued-receipt-state-*' -o -name 'context-reminder-*' \
-       -o -name 'context-block-*' -o -name 'compact-trigger-*' \) \
+       -o -name 'context-block-*' -o -name 'compact-trigger-*' -o -name 'compact-streak-*' \) \
     -mmin +$((MAX_DAYS * 1440)) -delete 2>/dev/null
 fi
 
@@ -278,6 +281,34 @@ EOF
 )
       [ -z "$_syg_ct_note" ] || TEXT="$_syg_ct_note
 $TEXT"
+    fi
+    # compact-streak: when the last three compactions were each followed by fewer than 10 calls, one
+    # line tells the session to name /clear at its next boundary. Once per session, because the advice
+    # does not change: the marker is written only when the line is known to print.
+    if syg_enabled compact-streak && command -v python3 >/dev/null 2>&1; then
+      _syg_cs_sid=$(jq -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || echo "")
+      _syg_cs_log=$(jq -r '.transcript_path // empty' <<<"$INPUT" 2>/dev/null || echo "")
+      case $_syg_cs_sid in
+        '' | *[!A-Za-z0-9_-]*) ;;
+        *)
+          if [ -n "$_syg_cs_log" ] && [ -f "$_syg_cs_log" ] && [ -r "$_syg_cs_log" ]; then
+            # shellcheck disable=SC2174 # only the leaf holds state; parents take the default mode
+            mkdir -p -m 700 "$STATE_DIR" 2>/dev/null
+            if [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] && [ -O "$STATE_DIR" ] \
+              && [ ! -e "$STATE_DIR/compact-streak-$_syg_cs_sid" ]; then
+              _syg_cs_cmd=(python3 -I -B "$HOOK_DIR/lib/compaction_streak.py" "$_syg_cs_log")
+              command -v timeout >/dev/null 2>&1 && _syg_cs_cmd=(timeout 5 "${_syg_cs_cmd[@]}")
+              _syg_cs_line=$("${_syg_cs_cmd[@]}" 2>/dev/null) || _syg_cs_line=""
+              _syg_cs_line=${_syg_cs_line%%$'\n'*}
+              if [ -n "$_syg_cs_line" ] && [ ! -L "$STATE_DIR/compact-streak-$_syg_cs_sid" ] \
+                && : 2>/dev/null >"$STATE_DIR/compact-streak-$_syg_cs_sid"; then
+                TEXT="${TEXT:+$TEXT
+}$_syg_cs_line"
+              fi
+            fi
+          fi
+          ;;
+      esac
     fi
     ;;
 esac

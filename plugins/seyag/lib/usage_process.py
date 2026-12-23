@@ -55,8 +55,8 @@ def _paid(r):
 
 
 def _judged(r):
-    # The outcome is known: the segment ended, or it has already paid off.
-    return r["closed"] or _paid(r)
+    # The outcome is known: the segment ended, it can never repay, or it has already paid off.
+    return r["closed"] or r["break_even"] is None or _paid(r)
 
 
 class ProcessTracker:
@@ -232,7 +232,8 @@ def kinds_report(rows, weigh_kinds, family):
 def _break_even_median(recs):
     # A never-repaid compaction (break_even None) counts as infinite, so it pulls the median up; the
     # median is None when it lands on one. The middle one or two values are taken directly, because
-    # percentile() would interpolate inf * 0.0, which is nan.
+    # percentile() would interpolate inf * 0.0, which is nan. A null result with never above 0 means
+    # the median is never; with no measured compaction at all it means there is no data.
     vals = sorted(float("inf") if r["break_even"] is None else r["break_even"] for r in recs)
     if not vals:
         return None
@@ -263,6 +264,23 @@ def compaction_stats(recs):
         "rebuild_write_weighted": round(sum(r["write_w"] for r in measured)),
         "growth_per_call": growth,
     }
+
+
+def short_streak(recs, runs, calls):
+    # The last `runs` compactions, when each was followed by fewer than `calls` calls; else None. Each
+    # record's run is ended by the next record. A run that a requested ("manual") compaction ended says
+    # nothing about room, so a streak that holds one is None. The compaction that just ran may not be in
+    # the log yet: an automatic one gives the same answer either way, a requested one then goes unseen.
+    # Read it before end_file().
+    done = [r for r in recs if r["measured"] is not None]
+    last = done[-runs:]
+    if len(last) < runs or not all(r["measured"] and r["calls_after"] < calls for r in last):
+        return None
+    if any(r["trigger"] == "manual" for r in recs[len(done) - runs + 1:]):
+        return None
+    first = percentile([r["new"] for r in last], 50)
+    return {"calls": [r["calls_after"] for r in last], "first": round(first),
+            "room": max(0, round(max(r["last"] for r in last) - first))}
 
 
 def process_report(tracker, kind_rows, weigh_kinds, family):
