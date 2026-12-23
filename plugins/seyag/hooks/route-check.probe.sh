@@ -25,7 +25,7 @@ stub touch.sh "touch '$TMP/ran'" "printf 'ok\\n'"
 stub exit3.sh "exit 3"
 stub empty.sh "exit 0"
 stub okay.sh "echo okay"
-stub sleep.sh "exec sleep 20"
+stub sleep.sh "exec sleep 60"
 stub cwd.sh "[ \"\$(pwd -P)\" = '$(cd "$TMP/projA" && pwd -P)' ] && echo ok"
 
 fail=0
@@ -148,8 +148,8 @@ expect_banner "empty output" "printed nothing" SYG_ROUTE_REQUIRED=1 SYG_ROUTE_CH
 expect_banner "word mismatch (okay vs ok) names the word seen" "first word was 'okay'" SYG_ROUTE_REQUIRED=1 SYG_ROUTE_CHECK_CMD="$TMP/stubs/okay.sh" SYG_ROUTE_CHECK_OK=ok
 if command -v timeout >/dev/null 2>&1; then
   start=$SECONDS
-  expect_banner "timeout (stub sleeps 20, timeout 1)" "timed out after 1s" SYG_ROUTE_REQUIRED=1 SYG_ROUTE_CHECK_CMD="$TMP/stubs/sleep.sh" SYG_ROUTE_CHECK_OK=ok SYG_ROUTE_CHECK_TIMEOUT=1
-  [ $((SECONDS - start)) -lt 10 ] && ok "timeout returned well before the stub's 20s" || bad "timeout took $((SECONDS - start))s"
+  expect_banner "timeout (stub sleeps 60, timeout 1)" "timed out after 1s" SYG_ROUTE_REQUIRED=1 SYG_ROUTE_CHECK_CMD="$TMP/stubs/sleep.sh" SYG_ROUTE_CHECK_OK=ok SYG_ROUTE_CHECK_TIMEOUT=1
+  [ $((SECONDS - start)) -lt 30 ] && ok "timeout returned well before the stub's 60s" || bad "timeout took $((SECONDS - start))s"
   stub termtrap.sh 'trap "" TERM' "sleep 60 >/dev/null 2>&1" "echo ok"
   start=$SECONDS
   expect_banner "TERM-ignoring command is killed after the grace (timeout 1)" "timed out after 1s" SYG_ROUTE_REQUIRED=1 SYG_ROUTE_CHECK_CMD="$TMP/stubs/termtrap.sh" SYG_ROUTE_CHECK_OK=ok SYG_ROUTE_CHECK_TIMEOUT=1

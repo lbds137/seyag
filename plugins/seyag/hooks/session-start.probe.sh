@@ -680,6 +680,7 @@ if [ -n "${STUB_GH_HOLD:-}" ]; then
     [ -e "$STUB_GH_HOLD" ] && break
     sleep 0.1
   done
+  [ -e "$STUB_GH_HOLD" ] || : > "$STUB_GH_HOLD.expired"
 fi
 case "$*" in
   *repos/example-org/widget/code-scanning/alerts*)
@@ -826,14 +827,12 @@ else
   bad "security-sweep headless + SYG_SECURITY_SWEEP=1: expected version line only" "$OUT"
 fi
 
-rm -f "$TMP/gh-release"
-t0=$SECONDS
+rm -f "$TMP/gh-release" "$TMP/gh-release.expired"
 runsec startup SYG_ENABLE=security STUB_GH_HOLD="$TMP/gh-release"
-elapsed=$((SECONDS - t0))
-if [ "$RC" = 0 ] && [ "$elapsed" -le 8 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
-  ok "security-sweep held stub times out within 2s cap (${elapsed}s <= 8s), exit 0, no security line"
+if [ "$RC" = 0 ] && [ ! -e "$TMP/gh-release.expired" ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "security-sweep held stub times out within 2s cap before the hold ended, exit 0, no security line"
 else
-  bad "security-sweep timeout (rc=$RC, elapsed=${elapsed}s)" "$OUT"
+  bad "security-sweep timeout (rc=$RC, hold ran out: $([ -e "$TMP/gh-release.expired" ] && echo yes || echo no))" "$OUT"
 fi
 : > "$TMP/gh-release"
 

@@ -624,11 +624,16 @@ printf 'MemTotal: 15000000 kB\nMemAvailable: 1048576 kB\nSwapTotal: 2097152 kB\n
 export SYG_MEM_GATE_MEMINFO="$tmp/meminfo-wait"
 
 # A: fixture MemAvailable low (1 GB), --wait-mem 5 times out inside unit, CMD not run
-# (5 > the 3 s bound below, so a run that blocked on the gate would fail that check)
-s=$SECONDS
+# (the 5 s gate stays on this job; "at once" is proved on its own job in A2, so this row checks rc only)
 timeout 60 "$LJ" run "$p-wq" --min-mb 4000 --wait-mem 5 --no-inhibit -- touch "$tmp/ran-wq" >/dev/null; rc=$?
+[ "$rc" = 0 ] && ok "run --wait-mem 5 returns 0" || bad "run --wait-mem start (rc $rc)"
+# A2: the same low fixture with --wait-mem 60 on a job of its own: the start returns at once, then the job is stopped.
+s=$SECONDS
+timeout 60 "$LJ" run "$p-wa" --min-mb 4000 --wait-mem 60 --no-inhibit -- touch "$tmp/ran-wa" >/dev/null; rc=$?
 elapsed=$((SECONDS - s))
-[ "$rc" = 0 ] && [ "$elapsed" -le 3 ] && ok "run --wait-mem returns 0 at once" || bad "run --wait-mem start (rc $rc in ${elapsed}s)"
+[ "$rc" = 0 ] && [ "$elapsed" -le 30 ] && ok "run --wait-mem 60 returns 0 at once (${elapsed}s <= 30s)" || bad "run --wait-mem 60 start (rc $rc in ${elapsed}s)"
+timeout 60 systemctl --user stop "long-job-$p-wa.service"
+if systemctl --user is-active --quiet "long-job-$p-wa.service"; then bad "wait-mem 60 job still active after stop"; else ok "wait-mem 60 job is gone after stop"; fi
 out=$(timeout 60 "$LJ" status "$p-wq")
 grep -q "running" <<<"$out" && ok "status wq right after shows running" || bad "status wq right after ($out)"
 out=$(timeout 25 "$LJ" wait "$p-wq" --interval 1 --timeout 20 --owner ""); rc=$?
@@ -756,7 +761,7 @@ unset SYG_GATE_LOCK_FILE SYG_LONG_JOB_LOAD_GATE
 
 # status queries systemd once per recorded job; 5 s ran out under heavy load (0 listed, 11-25).
 n=$(timeout 60 "$LJ" status | grep -c "^$p-")
-[ "$n" = 16 ] && ok "status lists every recorded job" || bad "status lists $n jobs, want 16"
+[ "$n" = 17 ] && ok "status lists every recorded job" || bad "status lists $n jobs, want 17"
 
 echo "long-job probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -18,6 +18,8 @@ export PYTHONDONTWRITEBYTECODE=1
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/session-url-gate.sh"
+# shellcheck source=tests/cpu-time.sh
+. "$SCRIPT_DIR/../../../tests/cpu-time.sh"
 
 TMP=$(mktemp -d) || { echo "FAIL [setup]: mktemp"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
@@ -316,8 +318,6 @@ run 2 "git commit -F \"\$PWD/leaky.txt\" expands PWD" "$TMP/files" "${NOENV[@]}"
 run 2 "pushd away then popd back to leaky dir before relative -F" "$TMP/files" "${NOENV[@]}" -- \
   "pushd $TMP/plain >/dev/null && popd >/dev/null && git commit -F leaky.txt"
 CHAIN60=$(printf 'cd m%d && x; ' $(seq 1 60))"git commit -F $TMP/files/leaky.txt"
-# shellcheck source=tests/cpu-time.sh
-. "$SCRIPT_DIR/../../../tests/cpu-time.sh"
 CHAIN60_CPU_MS=5000
 syg_cpu_run run 2 "latency: 60 missing-directory cds before git commit -F leaky file" "$WORK" "${NOENV[@]}" -- \
   "$CHAIN60"

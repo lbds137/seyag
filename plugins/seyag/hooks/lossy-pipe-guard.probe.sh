@@ -662,6 +662,7 @@ fi
 # blanking's leavings, so the deep pipeline is still SEEN and the row blocks
 # within the time bound — only the per-level re-blanking stops.
 nest_20k=$(python3 -c "print('\$('*20000 + 'git push | tail -5' + ')'*20000, end='')")
+# CPU limit 4000 ms: this row measured 701 ms CPU once; the regression it guards ran past 120 s.
 bounded_run "20k nested \$( around a pushed pipeline" "$nest_20k" 2 4000
 
 # --- a BARE heredoc body is prose, not a pipeline -------------------------
