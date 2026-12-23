@@ -292,6 +292,11 @@ run_hook ''
 if [ "$RC" = 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ]; then echo "ok   [6c empty input]: exit 0 silent"; else echo "FAIL [6c empty input]: rc=$RC out=$OUT err=$ERR"; fail=1; fi
 run_hook "$(jq -cn '{tool_name: "Bash", tool_input: {command: "git push --force origin b"}}')"
 if [ "$RC" = 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ]; then echo "ok   [6d no cwd]: exit 0 silent"; else echo "FAIL [6d no cwd]: rc=$RC out=$OUT err=$ERR"; fail=1; fi
+# An odd quote anywhere does not switch the guard off: the walk handles the
+# comment and the open quote, so the force push is judged wherever it sits.
+ask  "6e apostrophe in a comment before a force push asks" "$REPO" $'# it\'s\ngit push --force origin b'
+ask  "6f force push before a later open quote asks" "$REPO" $'git push --force origin b\necho \'oops'
+pass "6g apostrophe in a comment before a plain push passes" "$REPO" $'# it\'s\ngit push origin b'
 
 # 6.5 The lib/json_fields.py port of this module's bare
 # json.loads/json.dumps sites, pinned in-process (the same way event-bundle

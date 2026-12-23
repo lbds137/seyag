@@ -59,6 +59,10 @@
 #     a word split by quoting (`p""ush`) skips the judge.
 #   - A bare push in a linked worktree can trip cwd-drift-guard and this guard
 #     in the same call, so it may take two re-runs.
+#   - A command with an unterminated quote is judged as written, so a git form
+#     inside or after the open quote can be flagged although bash would stop at
+#     the syntax error; the lines before the open quote do run, which is why
+#     the guard judges at all.
 #
 # FAIL-OPEN:
 #   No session id (or an invalid one), an invalid agent id, unreadable or

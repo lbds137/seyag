@@ -86,6 +86,10 @@
 #     tracked cwd.
 #   - A child script or binary that runs `git worktree add` internally is not
 #     visible on the Bash command line.
+#   - A command with an unterminated quote is judged as written, so a git form
+#     inside or after the open quote can be flagged although bash would stop at
+#     the syntax error; the lines before the open quote do run, which is why
+#     the guard judges at all.
 #
 # FAIL-OPEN:
 #   Malformed JSON, missing jq/python3/git, or any internal error -> exit 0

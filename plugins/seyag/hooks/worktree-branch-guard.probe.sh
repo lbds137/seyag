@@ -238,6 +238,18 @@ check_deny "--detach followed by --no-detach cancels detach and denies implied b
   "branch nodet for $REPO/.claude/worktrees/nodet does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
   "without -b, git names the new branch after the directory (nodet); name the branch worktree-agent-nodet"
 
+# An odd quote anywhere does not switch the guard off: the walk handles the
+# comment and the open quote, so the bad add is judged wherever it sits.
+check_deny "apostrophe in a comment before a bad add denies" \
+  $'# it\'s\ngit worktree add -b bad .claude/worktrees/x HEAD' "$REPO" \
+  "branch bad for $REPO/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "name the branch worktree-agent-x"
+
+check_deny "bad add before a later open quote denies" \
+  $'git worktree add -b bad .claude/worktrees/x HEAD\necho \'oops' "$REPO" \
+  "branch bad for $REPO/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "name the branch worktree-agent-x"
+
 # --- 2. Pass cases ------------------------------------------------------------
 check_pass "matching -b worktree-agent-x passes" \
   "git worktree add -b worktree-agent-x .claude/worktrees/x HEAD" "$REPO"

@@ -53,6 +53,10 @@
 #   - Option values that look like flags and git aliases are not expanded.
 #   - `--mirror` and `--delete` without `-f`/`+` are not treated as forcing.
 #   - A push with no refspec is judged by git's own @{push}; when that cannot name one branch (no upstream, push.default matching/nothing, another remote given) the destination is unresolved and asks.
+#   - A command with an unterminated quote is judged as written, so a git form
+#     inside or after the open quote can be flagged although bash would stop at
+#     the syntax error; the lines before the open quote do run, which is why
+#     the guard judges at all.
 #
 # FAIL-OPEN:
 #   Malformed JSON, missing jq/python3/git, or any internal error -> exit 0 with

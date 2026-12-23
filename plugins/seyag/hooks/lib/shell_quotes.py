@@ -2899,6 +2899,19 @@ def _dq_regions(text, offsets, heredoc_regions):
     return _lexer_regions(text, offsets, heredoc_regions)[0]
 
 
+def strip_comments(text):
+    """`text` with its word-start `#` comments removed; newlines and every
+    other byte stay. Pass heredoc-free text (`strip_heredoc_bodies` first), so
+    a `#` inside a consumed heredoc body is not read as a comment."""
+    out = []
+    last = 0
+    for start, end in _lexer_regions(text, substitution_span_offsets(text), [])[1]:
+        out.append(text[last:start])
+        last = end
+    out.append(text[last:])
+    return "".join(out)
+
+
 def _last_command_boundary(text, lo, boundary, dq_regions):
     """The last `\\n;&|` before `boundary` that sits OUTSIDE the double-quoted
     `dq_regions` (in text order), or -1 when there is none in `[lo, boundary)`.

@@ -135,6 +135,10 @@
 #     `GIT_DIR=` assignment the walk judges at the wrapper's base) is not
 #     followed by the join check; the allowance validates the WT and
 #     payload-cwd trees only.
+#   - A command with an unterminated quote is judged as written, so a git form
+#     inside or after the open quote can be flagged although bash would stop at
+#     the syntax error; the lines before the open quote do run, which is why
+#     the guard judges at all.
 #
 # FAIL-OPEN:
 #   Malformed JSON, a non-Bash tool, no command, missing jq/python3/git, or any

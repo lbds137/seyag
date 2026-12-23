@@ -31,8 +31,6 @@ import sys
 
 import commit_diff
 from shell_quotes import (
-    strip_heredoc_bodies,
-    strip_quoted_indexed,
     strip_redirections,
     unwrap_runners,
 )
@@ -245,10 +243,6 @@ def judge_git(unwrapped, state, ctx, payload_cwd):
 def _main():
     cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
     payload_cwd = os.environ.get("CWD", "")
-
-    stripped = strip_quoted_indexed(strip_heredoc_bodies(cmd))
-    if stripped is None:
-        sys.exit(0)
 
     def run_command(argv, state, ctx):
         unwrapped, _ = unwrap_runners(argv)

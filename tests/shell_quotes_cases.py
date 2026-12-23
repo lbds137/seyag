@@ -32,6 +32,7 @@ from shell_quotes import (  # noqa: E402
     resolve_placeholders,
     single_quoted_regions,
     strip_backtick_glue,
+    strip_comments,
     strip_heredoc_bodies,
     strip_quoted,
     strip_quoted_indexed,
@@ -1829,6 +1830,33 @@ for _label, _inp in [
         _got,
         "['gh', 'pr', 'merge', '5'] appearing twice",
     )
+
+# strip_comments: word-start comments go; every other byte and newline stays.
+check_equal(
+    "strip_comments: drops a comment with an apostrophe and keeps the newline",
+    strip_comments("echo a # it's\necho b"),
+    "echo a \necho b",
+)
+check_equal(
+    "strip_comments: keeps a mid-word # (echo x#y)",
+    strip_comments("echo x#y"),
+    "echo x#y",
+)
+check_equal(
+    "strip_comments: keeps # inside single and double quotes",
+    strip_comments("echo '# not' \"# nor\""),
+    "echo '# not' \"# nor\"",
+)
+check_equal(
+    "strip_comments: keeps a # in $(echo '#x')",
+    strip_comments("echo $(echo '#x')"),
+    "echo $(echo '#x')",
+)
+check_equal(
+    "strip_comments: text without a comment is unchanged",
+    strip_comments("git status && git log -1"),
+    "git status && git log -1",
+)
 
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
