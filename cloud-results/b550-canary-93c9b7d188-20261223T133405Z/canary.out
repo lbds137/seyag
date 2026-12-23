@@ -1,0 +1,97 @@
+=== threshold
+baseline: green
+mutation-canary: journal /tmp/tmp.qRfryehwi9/threshold/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: compact-streak 5 30 8: expected empty output
+restore: byte-identical /tmp/tmp.qRfryehwi9/threshold/plugins/seyag/hooks/lib/compaction_streak.py
+mutation-canary: caught
+=== threshold rc=0
+=== two_runs
+baseline: green
+mutation-canary: journal /tmp/tmp.qRfryehwi9/two_runs/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 9 new failing lines)
+FAIL: compact-streak 5 3 8: expected the line and a marker
+FAIL: compact-streak without last boundary: expected the line
+FAIL: compact-streak 5 3: expected empty output
+FAIL: compact-streak 30 5 3 8: expected the line
+FAIL: compact-streak first boundary manual: expected the line
+FAIL: compact-streak second boundary manual: expected empty output
+FAIL: compact-streak with compact-notice off: expected the line
+FAIL: compact-streak with rules on: expected checklist then the line
+FAIL: compact-streak cut last line: expected the line
+restore: byte-identical /tmp/tmp.qRfryehwi9/two_runs/plugins/seyag/hooks/lib/compaction_streak.py
+mutation-canary: caught
+=== two_runs rc=0
+=== manual_off_by_one
+baseline: green
+mutation-canary: journal /tmp/tmp.qRfryehwi9/manual_off_by_one/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: compact-streak first boundary manual: expected the line
+restore: byte-identical /tmp/tmp.qRfryehwi9/manual_off_by_one/plugins/seyag/lib/usage_process.py
+mutation-canary: caught
+=== manual_off_by_one rc=0
+=== manual_ignored
+baseline: green
+mutation-canary: journal /tmp/tmp.qRfryehwi9/manual_ignored/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL: compact-streak manual: expected empty output
+FAIL: compact-streak second boundary manual: expected empty output
+FAIL: compact-streak last boundary manual: expected empty output
+restore: byte-identical /tmp/tmp.qRfryehwi9/manual_ignored/plugins/seyag/lib/usage_process.py
+mutation-canary: caught
+=== manual_ignored rc=0
+=== pending_counts
+baseline: green
+mutation-canary: journal /tmp/tmp.qRfryehwi9/pending_counts/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 6 new failing lines)
+FAIL: compact-streak 5 3 8: expected the line and a marker
+FAIL: compact-streak 30 5 3 8: expected the line
+FAIL: compact-streak first boundary manual: expected the line
+FAIL: compact-streak with compact-notice off: expected the line
+FAIL: compact-streak with rules on: expected checklist then the line
+FAIL: compact-streak cut last line: expected the line
+restore: byte-identical /tmp/tmp.qRfryehwi9/pending_counts/plugins/seyag/lib/usage_process.py
+mutation-canary: caught
+=== pending_counts rc=0
+=== always_again
+baseline: green
+mutation-canary: journal /tmp/tmp.qRfryehwi9/always_again/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: compact-streak repeat: expected empty output
+restore: byte-identical /tmp/tmp.qRfryehwi9/always_again/plugins/seyag/hooks/session-start.sh
+mutation-canary: caught
+=== always_again rc=0
+=== no_toggle
+baseline: green
+mutation-canary: journal /tmp/tmp.qRfryehwi9/no_toggle/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: compact-streak disabled: expected empty output and no marker
+FAIL: compact-streak headless: expected empty output
+restore: byte-identical /tmp/tmp.qRfryehwi9/no_toggle/plugins/seyag/hooks/session-start.sh
+mutation-canary: caught
+=== no_toggle rc=0
+=== headless_on
+baseline: green
+mutation-canary: journal /tmp/tmp.qRfryehwi9/headless_on/.git/mutation-canary
+CAUGHT: bash plugins/seyag/hooks/session-start.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: compact-streak headless: expected empty output
+restore: byte-identical /tmp/tmp.qRfryehwi9/headless_on/plugins/seyag/hooks/lib/components.sh
+mutation-canary: caught
+=== headless_on rc=0
+=== judged_open
+baseline: green
+mutation-canary: journal /tmp/tmp.qRfryehwi9/judged_open/.git/mutation-canary
+CAUGHT: bash tests/usage-sweep.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: --process: still-open never {"count":2,"auto":1,"manual":1,"unmeasured":0,"open":1,"judged":1,"paid_off":1,"never":1,"old_context_median":50000.0,"new_context_median":55000.0,"summary_median":10000.0,"write_median":30000.0,"break_even_median":null,"calls_after_median":0.0,"rebuild_write_weighted":120000,"growth_per_call":null}
+restore: byte-identical /tmp/tmp.qRfryehwi9/judged_open/plugins/seyag/lib/usage_process.py
+mutation-canary: caught
+=== judged_open rc=0
+=== plain_prefix
+baseline: green
+mutation-canary: journal /tmp/tmp.qRfryehwi9/plain_prefix/.git/mutation-canary
+CAUGHT: bash tests/usage-sweep.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: cache-read weight fable-5-1/mythos/opus-5-50 (rc 0): [25,25,25,50]
+restore: byte-identical /tmp/tmp.qRfryehwi9/plain_prefix/plugins/seyag/bin/usage-sweep
+mutation-canary: caught
+=== plain_prefix rc=0
+=== done
