@@ -1,0 +1,410 @@
+=== baseline
+ok:   list exits 0
+ok:   list header names the local zone
+ok:   list summary groups A+B by bridge id; archive dir absent is never silent
+ok:   A: later custom-title beats ai-title; first prompt
+ok:   A first/last in local time
+ok:   C shows app=local
+ok:   A turn count ignores the nested "type":"user" inside a tool input
+ok:   list title masks a full uuid embedded in message-derived text
+ok:   non-mineable-only transcript has no list row
+ok:   malformed line warned once, not fatal
+ok:   --since 2026-09-24 is local midnight (03:30Z out, 04:30Z in)
+ok:   --since minute precision
+ok:   --until rounds up through the stated minute (B's 05:00Z entry is in)
+ok:   --since today (fixtures are dated)
+ok:   --since yesterday --until yesterday
+ok:   --project substring, case-insensitive
+ok:   --app prefix
+ok:   bad time exits 2 naming the forms
+ok:   a --since outside the calendar says it is outside the supported date range
+ok:   --since 0001-01-01 is outside the supported date range (TZ America/New_York: year 1 leaves the calendar)
+ok:   --until 9999-12-31 is outside the supported date range (its end-of-day bound leaves the calendar)
+ok:   grep default role finds owner text
+ok:   grep skips <system-reminder> text
+ok:   grep --raw searches reminder text
+ok:   grep matches decoded text (— written as \u2014 on disk)
+ok:   queue enqueue hit is user[mid-turn]
+ok:   --role agent finds assistant text
+ok:   --role agent skips user text and thinking
+ok:   type and timestamp come from the parsed entry, not the first raw token
+ok:   nested "type":"user" does not make the entry a user turn
+ok:   --max 0 exits 2
+ok:   --role tool finds a Bash command
+ok:   --role tool finds an errored tool result
+ok:   no hits exits 1
+ok:   -i ignores case
+ok:   --max reports the hidden remainder
+ok:   subagent files skipped by default
+ok:   --subagents reads them as project/sub
+ok:   subagent hits inherit the parent's bridge id for --app
+ok:   --app still filters subagent hits
+ok:   grep honours --since
+ok:   grep snippet masks a full bridge id and uuid embedded in message text
+ok:   grep snippet widens past a window boundary that lands mid-id
+ok:   ledger appends archive: none too, never silent, before the archive dir exists
+ok:   list summary counts a cloud-only and a partial (deduped) archive row
+ok:   partial archive row's entries are exactly the 2 undeduped extras
+ok:   archive row title is the file's own _title
+ok:   index.tsv's title column is never shown, even though it has an entry for this cse id
+ok:   duplicated archive event (same uuid as A's) is dropped: still 1 hit, the local one
+ok:   duplicated archive event (same uuid as B's) is dropped too
+ok:   grep finds the undeduped archive-only user event
+ok:   grep finds the undeduped archive-only assistant event (timestamp from _created_at)
+ok:   an event with only _created_at passes a --since its _created_at satisfies
+ok:   --no-archive: no suffix at all
+ok:   --no-archive: grep excludes archive hits
+ok:   --project claude keeps archive rows only
+ok:   --project claude still dedups using the FULL local uuid set, not a project-filtered one
+ok:   --project alpha drops archive rows
+ok:   a window matching the real timestamp still finds a row whose index is skewed 10 days later
+ok:   a window matching only the skewed index (not the real timestamp) correctly excludes it
+ok:   prefilter equivalence: fix the parser (1 hits)
+ok:   prefilter equivalence: -i FIX THE PARSER (1 hits)
+ok:   prefilter equivalence: dash — phrase (2 hits)
+ok:   prefilter equivalence: foo\s+bar (1 hits)
+ok:   prefilter equivalence: alpha beta (1 hits)
+ok:   prefilter equivalence: (?i)kelvin (2 hits)
+ok:   prefilter equivalence: -i risk (2 hits)
+ok:   prefilter equivalence: joinedword (1 hits)
+ok:   prefilter equivalence: multijoined (1 hits)
+ok:   prefilter equivalence: (?:abc|xyz)def (1 hits)
+ok:   prefilter equivalence: (ghi)?jkl (1 hits)
+ok:   prefilter equivalence: mno(?=pqr) (1 hits)
+ok:   prefilter equivalence: visible text (1 hits)
+ok:   prefilter equivalence: "quoted" (1 hits)
+ok:   pool path (POOL_MIN_BYTES=0) gives the same output as the in-process path
+ok:   --raw keeps the reminder block, so joinedword is not found
+ok:   fold self-check: exactly four non-ASCII codepoints fold onto [A-Za-z0-9] under IGNORECASE
+ok:   prefilter: --scan-stats decodes fewer lines (4) than it reads (33)
+ok:   --no-prefilter decodes every known-type (and untyped) line: 31
+ok:   prefilter keeps the bridge line: --app still finds the hit
+ok:   --app with another id finds nothing
+ok:   history-only phrase is found (default role), role history, project slug maps every non-alnum char to -
+ok:   --no-history finds nothing
+ok:   SYG_SESSION_LOG_HISTORY=off finds nothing
+ok:   SYG_SESSION_LOG_HISTORY reads another file
+ok:   the knob replaces the default history file
+ok:   text only in pastedContents.1.content is found (a contentHash-only entry is skipped)
+ok:   history is searched only for --role user or all
+ok:   --role all searches history
+ok:   --app excludes history
+ok:   --project matches the history slug
+ok:   --project filters history
+ok:   --until uses the history timestamp
+ok:   an unparseable history line that passes the prefilter is counted and warned
+ok:   an unparseable line the prefilter skips is not counted
+ok:   history dedup: same session 1 s from a transcript hit is dropped; 10 s away, no transcript hit, or another session is reported
+ok:   history dedup: agent hit within 2 s under --role all does not hide a history prompt
+ok:   history dedup: user[mid-turn] hit within 2 s still drops the history prompt
+ok:   history entry matching both display and pastedContents emits one hit
+ok:   SYG_SESSION_LOG_HISTORY expands leading tilde
+ok:   corpus-only phrase found, labelled mined-corpus with <path in root>:<line>; a symlinked file is not followed
+ok:   a per-project mined-corpus root is labelled <project>/mined-corpus
+ok:   corpus is searched for every --role
+ok:   --no-corpus excludes the corpus
+ok:   SYG_SESSION_LOG_CORPUS=off excludes the corpus
+ok:   --app excludes the corpus
+ok:   a corpus file with a NUL byte in its first 8 KB is skipped
+ok:   --project filters corpus roots by label
+ok:   --until uses the corpus file's mtime
+ok:   SYG_SESSION_LOG_CORPUS: colon-separated glob entries, labelled by their last two path parts
+ok:   the corpus knob replaces the default roots
+ok:   SYG_SESSION_LOG_CORPUS expands leading tilde
+ok:   corpus_files skips and warns on lstat OSError without crashing
+ok:   grep_tasks skips and warns on corpus os.stat OSError without crashing
+ok:   streaming scan finds hit past 256 KB with chunk-1 bridge-session under both in-process and batched pool
+ok:   bridge order: first bridge id in file order (X, in a skipped part) wins; --app Y finds nothing
+ok:   corpus file past 256 KB with a line over 600 KB: hit reported at its late line :802
+ok:   final line: history: not found and corpus: no roots
+ok:   final line: today's exact form with both sources excluded
+ok:   final line: an enabled source with no hits reports 0
+ok:   agy USER_INPUT matched with --role user, <USER_REQUEST>/<ADDITIONAL_METADATA> stripped, workspace resolved (.git/ and worktree stripped)
+ok:   agy unclosed <USER_REQUEST> strips tag and <ADDITIONAL_METADATA> tail
+ok:   agy <ADDITIONAL_METADATA> text is excluded even with --role all
+ok:   agy [PEER MAIL wakeup nudge excluded
+ok:   agy non-USER_EXPLICIT USER_INPUT excluded
+ok:   agy SYSTEM_MESSAGE excluded even with --role all
+ok:   agy PLANNER_RESPONSE thinking never searched even with --role all
+ok:   agy PLANNER_RESPONSE content matched with --role agent
+ok:   agy PLANNER_RESPONSE tool_calls matched with --role tool
+ok:   agy PLANNER_RESPONSE tool_calls[].args as string scans cleanly under --role tool
+ok:   agy PLANNER_RESPONSE tool_calls[].args as null scans cleanly under --role tool
+ok:   agy GENERIC tool output matched with --role tool
+ok:   agy ask_question GENERIC answer matched with --role user
+ok:   agy --role all ask_question GENERIC emits 1 user hit (no duplicate tool hit)
+ok:   agy ask_question User Skipped ignored for --role user
+ok:   agy ask_question GENERIC content still searchable with --role tool
+ok:   agy bare A1: in GENERIC without Created At/Completed At headers ignored for --role user
+ok:   agy prefers transcript_full.jsonl over transcript.jsonl and masks full cid inside snippet
+ok:   agy does not also scan transcript.jsonl when transcript_full.jsonl exists
+ok:   agy falls back to transcript.jsonl when transcript_full.jsonl is absent, and project label 'agy' when DB has no row
+ok:   agy --project matches resolved workspace label
+ok:   agy --project filters out non-matching workspace
+ok:   agy subagents (conversation_parents and nesting_depth>0) excluded by default
+ok:   agy --subagents includes child conversations labelled <proj>/sub
+ok:   agy --subagents --project sub does not match /sub suffix
+ok:   agy --subagents --project orbit keeps only matching workspace subagent
+ok:   agy --since excludes earlier agy entries
+ok:   agy --until excludes later agy entries
+ok:   agy --since/--until window includes matching entry
+ok:   agy read-only summaries DB query creates no -wal/-shm sidecars
+ok:   agy unparseable JSON line warns with id8(cid)
+ok:   agy grep output is byte-identical with and without prefilter
+ok:   agy corrupt summaries DB falls back cleanly to project 'agy' with no stderr
+ok:   agy minimal-schema summaries DB (no conversation_parents or nesting_depth) resolves workspace cleanly
+ok:   agy symlinked WAL-only DB (non-empty -wal, no -shm) resolves WAL row without creating -shm sidecar
+ok:   missing SYG_AGY_BRAIN_DIR prints ', 0 agy transcripts' in summary
+ok:   agy --since 2099-01-01 defers DB open with 0 hits and no sidecars
+ok:   --no-agy disables agy source and omits agy suffix
+ok:   SYG_AGY_BRAIN_DIR=off disables agy source and omits agy suffix
+ok:   --app excludes agy source and omits agy suffix
+ok:   hermeticity: CLAUDE_PROJECTS_DIR set with SYG_AGY_BRAIN_DIR unset skips default agy brain and omits agy suffix
+ok:   config.toml hermeticity: with CLAUDE_PROJECTS_DIR set and no caller SYG_AGY_BRAIN_DIR, config.toml syg_agy_brain_dir stays off
+ok:   config.toml hermeticity: with CLAUDE_PROJECTS_DIR + caller SYG_AGY_BRAIN_DIR and no caller SYG_AGY_SUMMARIES_DB, config.toml syg_agy_summaries_db is ignored
+ok:   default discovery via ANTIGRAVITY_APP_DATA_DIR when CLAUDE_PROJECTS_DIR is unset
+ok:   no full agy conversation id in any output
+ok:   ambiguous prefix exits 2 listing candidates
+ok:   ambiguous mark wrote nothing
+ok:   8-char prefix resolves; start/end are the first/last entries
+ok:   ledger created with its header
+ok:   ledger row has full ids and ISO UTC
+ok:   minute-precision mark accepted
+ok:   note tabs/newlines become spaces
+ok:   minute-precision TO covers the entry at HH:MM:30
+ok:   a filtered-out on-disk transcript's mark is not an orphan
+ok:   unknown full id exits 2 with id8 only
+ok:   malformed cse_ id exits 2 naming the shape
+ok:   note form feed becomes a space
+ok:   FROM > TO exits 2
+ok:   unknown lens exits 2
+ok:   mark FROM > TO catches start vs an early TO
+ok:   start/end refused for a cse_ target
+ok:   unknown transcript exits 2
+ok:   --lens owner,agent writes and echoes two rows
+ok:   cse_ target records transcript -
+ok:   ledger exits 0
+ok:   ledger header says UTC
+ok:   A owner: mined
+ok:   B owner: gaps with exact entry bounds
+ok:   A, B, C, and all three archive rows agent: unmined
+ok:   groups: app header and local header
+ok:   BRIDGE's archive row joins A/B's app group, deduped entries only
+ok:   the cloud-only archive row gets its own app group
+ok:   aged-out transcript mark shown
+ok:   cloud mark shown under its app group
+ok:   malformed ledger line warned, rest rendered; a form feed inside a row does not split it
+ok:   the hand row with a form feed is applied
+ok:   non-mineable-only transcript has no ledger row
+ok:   ledger summary counts include archive rows (SKEW's own group too)
+ok:   --app shows the matching cloud mark only
+ok:   --since hides marks that end before the window, and the archive rows too (dated before it)
+ok:   an on-disk transcript outside the window is not an orphan even when its mark overlaps the window (SKEW's real timestamp is inside this window too)
+ok:   --unmined --lens owner hides A and other lenses
+ok:   ledger honours --project (archive rows excluded too)
+ok:   filtered-out on-disk transcripts' marks are not orphans
+ok:   cloud-only archive row starts unmined in its own app group
+ok:   start/end resolve to the archive row's first/last event (after dedup)
+ok:   the cse mark is applied as coverage, not shown as an orphan
+ok:   stats --json parses
+ok:   four lanes keyed by (model, id prefix); <synthetic> and the subagent file are not groups
+ok:   replies per lane; the split gen- reply counts once; an assistant entry after --until is not counted
+ok:   split reply tokens deduped by (id, requestId): out 40, not 45
+ok:   input and cache fields are per-key maxima, not sums
+ok:   errors follow their tool_use's driver (run.sh-form hook, classifier denial, edit-miss on opus though an openrouter reply came last); a uuid in a classifier reason is masked to 8 chars
+ok:   classifier-unavailable and Exit code land on the openrouter lane
+ok:   project-hook-form block names the hook (pr-body-ref-gate) on the zai lane
+ok:   an error whose tool_use predates --since goes to that tool_use's driver (not the zai reply before it); a result with no tool_use_id is not matched to an id-less tool_use (previous driver)
+ok:   owner turns (text and a <command-name> slash command, not the <task-notification> user entry) count under the next reply's driver (glm)
+ok:   task-notification enqueue is tagged, plain enqueue is plain
+ok:   SYG_ALLOW_RM= prefix counted once under its driver
+ok:   hook block then the same tool in the next reply = retried; a different tool = moved_on (a same-name sibling call in the blocked message does not count); all three keys always present
+ok:   stats and grep run through a symlinked bin in another directory (the lib modules load from the real path)
+ok:   --subagents adds the subagent file under a /sub key
+ok:   a subagent file's user entries (dispatch prompts) are not owner turns
+ok:   text table: opus row, a class row, a retry row and the summary
+ok:   --by session shows the 8-char id, never the full id
+ok:   --by slug groups by project and driver
+ok:   --by slug with a 2-char project keeps header and data aligned (min width = header word)
+ok:   command hook <N> blocks are named by banner title (rule lines skipped, em dash, colon and dash cuts, underscores to dashes); a rules-only body falls back to the index
+ok:   retries keys carry the same names as the error classes
+ok:   event-bundle runner blocks are named by banner title; a rules-only body falls back to the event, a named hook keeps its bracket name
+ok:   a shared (message.id, requestId) under two drivers counts each driver's output_tokens separately (7 and 9)
+ok:   stats default expected non-zero exits (grep -q/-qF/-i -q/-e pat -q/-c, pipeline grep -q, diff, test, [) excluded from tool_errors; bare grep, attached/separate value-arg flags, --, |&, exit 2, compound, multiline, non-Bash stay in exit-code
+ok:   stats text table err% excludes expected non-zero and prints ## expected non-zero section
+ok:   SYG_SESSION_LOG_EXPECTED_EXITS env extends defaults (job-runner wait --poll=4 and rg -q=1 bucketed; exit 1 stays in exit-code)
+ok:   SYG_SESSION_LOG_EXPECTED_EXITS works from user config.toml
+ok:   SYG_SESSION_LOG_EXPECTED_EXITS=off disables expected non-zero bucketing
+ok:   malformed SYG_SESSION_LOG_EXPECTED_EXITS entries warn once per invocation and valid entries still apply
+ok:   an empty window exits 1 with 0 groups, 0 transcripts
+ok:   list --paths-to writes the full paths, and prints the paths: line after the summary
+ok:   paths count matches the summary's transcript count (archive rows excluded)
+ok:   an unwritable --paths-to exits 2 with a one-line message, no traceback
+ok:   no full transcript id, message id or uuid fragment past id8 in any stats output
+ok:   (leak check positive control: the masked uuid does appear)
+ok:   extract-due: default 30d window, fresh mtimes exit 0 with header only
+ok:   extract-due: transcript at age >= window-7 with no extract exits 1 with owner+agent missing rows only
+ok:   extract-due purpose canary: same transcript mutated to age < window-7 exits 0 printing no rows
+ok:   extract-due --within N widens the edge
+ok:   extract-due --within < 0 exits 2
+ok:   extract-due reads cleanupPeriodDays from settings.json (25d < 45-7 exits 0)
+ok:   extract-due with settings window 45d prints row at 40d
+ok:   extract-due honors CLAUDE_CONFIG_DIR over HOME/.claude (40d < 50-7 exits 0)
+ok:   extract-due cleanupPeriodDays=true falls back to window 30d (default)
+ok:   extract-due cleanupPeriodDays=false falls back to window 30d (default)
+ok:   extract-due cleanupPeriodDays=0 falls back to window 30d (default)
+ok:   extract-due cleanupPeriodDays=-5 falls back to window 30d (default)
+ok:   extract-due hides fresh owner (<1h gap) and reports stale agent (stale by 2d)
+ok:   extract-due reports hours when gap is in [1h, 24h) (stale by 5h)
+ok:   extract-due exits 0 when both extracts are fresh
+ok:   extract-due groups rows by slug
+ok:   extract-due --lens owner filters to owner
+ok:   extract-due --since exits 2
+ok:   extract-due --until exits 2
+ok:   extract-due --unmined exits 2
+ok:   ledger --within without --extract-due exits 2
+ok:   extract-due --lens procedure exits 2
+ok:   extract-due skips owner lens when transcript holds only assistant entries
+ok:   extract-due: trailing tool_result user entry does not make owner stale; agent evaluated per its own predicate
+ok:   extract-due: tool_use-only assistant tail with --- <ts> stub after last === keeps agent fresh
+ok:   extract-due: extract file with no === or --- headers is still missing
+ok:   extract-due counts a fresh extract in a sweep folder under the config dir's mined-corpus
+ok:   extract-due with SYG_SESSION_LOG_CORPUS=off reads only the project's own corpus folder
+ok:   extract-due judges by the newest extract when the project's own copy is stale
+ok:   extract-due reports a stale sweep-folder extract as stale, not missing
+ok:   extract-due looks in the roots SYG_SESSION_LOG_CORPUS names
+rmdir: failed to remove '/tmp/tmp.PVlLZVYnG3/.claude/mined-corpus': Directory not empty
+ok:   extract-due positive control: the same transcript at 25 days old prints the bridge warning on stderr
+ok:   extract-due does not read a transcript that is too fresh (no bridge warning on stderr)
+ok:   claim canary: default ledger output is byte-identical
+ok:   asks exits 0 and emits 15 deduped rows across local + archive
+ok:   asks --rows matches default row output
+ok:   asks auq row: joins questions with ' | ', classifies prod-deploy, skips non-owner entries for wait_s=60
+ok:   asks bang row: bang takes precedence over proseask on same block, pairs with mid-turn enqueue (wait_s=45)
+ok:   asks deny row: strips reminder, masks ids, classifies scratch-delete; a deny is a block event, not a waiting ask - even followed by an owner turn it carries no wait_s and expired=0
+ok:   asks proseask row: unanswered in same transcript has empty wait_s and expired=1 (no cross-transcript pairing)
+ok:   asks auq row: input.question fallback (no questions list) emits one row with the question text
+ok:   asks auq row: tool_result answer with the matching tool_use id resolves at the answer (wait_s=40), not the later plain owner turn (would be 60)
+ok:   asks auq row: ERROR tool_result for the same tool_use id does not resolve - the owner never answered (empty wait_s, expired=1)
+ok:   asks other category and 400-char text cut with ellipsis
+ok:   asks second force-push proseask row (wait_s=30)
+ok:   asks archive row: _created_at-only ask carries no real clock, is unmeasured (empty wait_s, empty expired); archive dup of a local uuid stays suppressed
+ok:   asks archive row: locally-duplicated owner turn still resolves the ask (wait_s=30) while the duplicate event itself stays suppressed
+ok:   asks archive row answered by a _created_at-only owner entry: no real clock on the answer, marked unmeasured (empty wait_s, empty expired; not the clock-mixed 30)
+ok:   asks deny row: a genuine denial whose text mentions 'rate limited' in the COMMAND still emits (the availability guard needs 'temporarily unavailable' first) and stays wait-less even with an owner turn right after
+ok:   asks proseask row: an isCompactSummary user entry between ask and owner turn is not an owner turn - the wait resolves at the real turn (360), not at the summary (would be 300)
+ok:   asks proseask row: an ask followed only by a compaction summary never resolves (empty wait_s, expired=1)
+ok:   asks ignores thinking blocks, >600-char deny tail, non-error tool_result, and subagent files
+ok:   asks proseask needs a destructive/cleanup/merge keyword: 'Shall I reword the paragraph?' is an ordinary question and emits no row
+ok:   asks proseask word boundaries: 'Can you confirm the plan?' matches no keyword ('rm' inside 'confirm' has no word boundary) and emits no row
+ok:   asks proseask word boundaries: 'Should I perform the migration?' matches no keyword ('rm' inside 'perform') and emits no row
+ok:   asks proseask word boundaries: 'Is this an emergency?' matches no keyword ('merge' inside 'emergency') and emits no row
+ok:   asks proseask word boundaries: 'Want me to inform the team?' matches no keyword ('rm' inside 'inform') and emits no row
+ok:   asks deny skips classifier-availability retry noise and bare-classifier echo text
+ok:   asks --raw keeps <system-reminder> text while still masking ids
+ok:   asks --no-text sets privacy=structural, empties text column, preserves categories
+ok:   asks --no-archive drops archive rows
+ok:   asks --project claude keeps archive rows only and still dedups against full local uuid set
+ok:   asks --summary prints sorted kind*category aggregate table plus TOTAL instead of rows; deny rows carry no wait so they sit out unanswered/expired/median/max entirely
+ok:   asks --summary with only unanswered rows leaves median_wait/max_wait empty
+ok:   asks --json emits rows, summary and total with null for unknown wait_s
+ok:   asks --json --no-text sets text=null and unknown median_wait/max_wait=null
+ok:   asks --kinds filters comma-separated kinds
+ok:   asks --category filters comma-separated categories
+ok:   asks --max caps printed rows and warns 'N more suppressed' to stderr
+ok:   asks --max never caps --summary and emits no suppression warning
+ok:   asks --max --json caps rows only, leaving summary and total uncapped
+ok:   asks with no matching rows exits 1
+ok:   asks unknown --kinds exits 2
+ok:   asks unknown --category exits 2
+ok:   asks --summary --json conflict: the output flags are mutually exclusive, exit 2
+ok:   asks --rows alone stays valid (the explicit default form)
+ok:   asks --max 0 exits 2
+ok:   asks rejected auq does not emit duplicate deny row
+ok:   asks rejected auq with owner text does not emit duplicate deny and resolves wait
+ok:   asks rejected auq skips only its own tool_use_id while sibling deny still emits
+ok:   asks clockless answer marks ask unmeasured and does not pair with later real-clock turn
+ok:   asks prints no row for a hook block (hook blocks are not asks)
+ok:   asks --category hook-block is an unknown category, exit 2
+ok:   stats counts the proj5 hook block once under hook:guard (the .sh is stripped)
+ok:   asks non-deny mentioning blocked by hook stays proseask and other
+ok:   asks deny classifies on first 600 chars only, ignoring keywords past 600
+ok:   asks --app skips non-matching local transcript without decoding malformed JSON
+ok:   asks classifier denial with a distant hook word stays scratch-delete and ignores non-denial tool error
+ok:   a "blocked by ... hook" error outside the hook-error form is no ask, and stats counts it as other
+ok:   asks lists each current denial wording once
+ok:   asks gives no row for a missing verdict, an ungranted headless request or a quoted denial
+ok:   stats counts the same classifier denials as asks
+ok:   asks --json has no hook-block row or summary, null expired on clockless rows, and non-zero unmeasured in summary
+ok:   stats: lines with wrong-typed ids, model, content or usage do not stop the report
+ok:   stats: a bool, negative, string or infinite token count reads as 0, and calls with a wrong-typed id or name are counted
+ok:   list: an entry with an out-of-range time does not stop the listing
+ok:   no full transcript/bridge/archive id in any output
+ok:   (leak check positive control: the short app id does appear)
+ok:   (leak check positive control: the short archive cse id does appear)
+ok:   --help exits 0 with Usage, asks and --extract-due notes, mutually exclusive asks output flags, hook-block gone and the hook-blocks sentence present
+ok:   asks --help documents --no-text blanking and short session ids
+ok:   verb -h exits 0 with Usage
+ok:   unknown verb exits 2
+ok:   grep without a pattern exits 2
+ok:   list message with a contentless enqueue row shows once as user[mid-turn], text read from the attachment
+ok:   list with an image and a text block shows its text block as user[mid-turn]
+ok:   string message with both an enqueue row and an attachment shows once
+ok:   peer and task-notification attachments with a list prompt, and an isMeta list attachment, show nowhere
+ok:   image-only list shows nowhere: the whole user-hit count is 6 (no image-only row)
+ok:   asks: the list message is the answer that ends the wait (wait_s 60, not the later string answer)
+ok:   stats counts the list messages in midturn_plain (3 with text, plus the string message)
+ok:   extract-due counts the list message as the owner's last turn (stale by 2h, not 1h)
+ok:   list's last-entry column reads the list message's time
+=== baseline rc=0
+=== quoted
+mutation-canary: journal /tmp/tmp.sgWOolNxJJ/quoted/.git/mutation-canary
+CAUGHT: bash -c bash tests/session-log.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL: asks denial wordings: rc=0 Projects-proj11	bbbbbbbb	2026-09-28 06:01	deny	other		0	text	Permission for this action was denied by the Claude Code auto mode classifier. Reason: No reason provided.
+FAIL: asks no-row wordings: rc=0 Projects-proj11	bbbbbbbb	2026-09-28 06:01	deny	other		0	text	Permission for this action was denied by the Claude Code auto mode classifier. Reason: No reason provided.
+FAIL: stats denial classes: rc=0 {
+restore: byte-identical /tmp/tmp.sgWOolNxJJ/quoted/plugins/seyag/lib/session_stats.py
+mutation-canary: caught
+=== quoted rc=0
+=== old_wording
+mutation-canary: journal /tmp/tmp.sgWOolNxJJ/old_wording/.git/mutation-canary
+CAUGHT: bash -c bash tests/session-log.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL: asks denial wordings: rc=0 Projects-proj11	bbbbbbbb	2026-09-28 06:01	deny	other		0	text	Permission for this command was denied by a built-in Claude Code safety check, not by the user.
+FAIL: asks no-row wordings: rc=0 Projects-proj11	bbbbbbbb	2026-09-28 06:01	deny	other		0	text	Permission for this command was denied by a built-in Claude Code safety check, not by the user.
+FAIL: stats denial classes: rc=0 {
+restore: byte-identical /tmp/tmp.sgWOolNxJJ/old_wording/plugins/seyag/lib/session_stats.py
+mutation-canary: caught
+=== old_wording rc=0
+=== no_verdict_kind
+mutation-canary: journal /tmp/tmp.sgWOolNxJJ/no_verdict_kind/.git/mutation-canary
+CAUGHT: bash -c bash tests/session-log.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL: asks denial wordings: rc=0 Projects-proj11	bbbbbbbb	2026-09-28 06:01	deny	other		0	text	Permission for this action was denied by the Claude Code auto mode classifier. Reason: No reason provided.
+FAIL: asks no-row wordings: rc=0 Projects-proj11	bbbbbbbb	2026-09-28 06:01	deny	other		0	text	Permission for this action was denied by the Claude Code auto mode classifier. Reason: No reason provided.
+FAIL: stats denial classes: rc=0 {
+restore: byte-identical /tmp/tmp.sgWOolNxJJ/no_verdict_kind/plugins/seyag/lib/session_stats.py
+mutation-canary: caught
+=== no_verdict_kind rc=0
+=== other_kind
+mutation-canary: journal /tmp/tmp.sgWOolNxJJ/other_kind/.git/mutation-canary
+CAUGHT: bash -c bash tests/session-log.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: asks denial wordings: rc=0 Projects-proj11	bbbbbbbb	2026-09-28 06:01	deny	other		0	text	Permission for this action was denied by the Claude Code auto mode classifier. Reason: No reason provided.
+FAIL: asks no-row wordings: rc=0 Projects-proj11	bbbbbbbb	2026-09-28 06:01	deny	other		0	text	Permission for this action was denied by the Claude Code auto mode classifier. Reason: No reason provided.
+restore: byte-identical /tmp/tmp.sgWOolNxJJ/other_kind/plugins/seyag/lib/session_stats.py
+mutation-canary: caught
+=== other_kind rc=0
+=== unavailable_class
+mutation-canary: journal /tmp/tmp.sgWOolNxJJ/unavailable_class/.git/mutation-canary
+CAUGHT: bash -c bash tests/session-log.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: stats denial classes: rc=0 {
+restore: byte-identical /tmp/tmp.sgWOolNxJJ/unavailable_class/plugins/seyag/lib/session_stats.py
+mutation-canary: caught
+=== unavailable_class rc=0
+=== deny_first
+mutation-canary: journal /tmp/tmp.sgWOolNxJJ/deny_first/.git/mutation-canary
+CAUGHT: bash -c bash tests/session-log.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: asks denial wordings: rc=1 
+FAIL: asks no-row wordings: rc=1 
+restore: byte-identical /tmp/tmp.sgWOolNxJJ/deny_first/plugins/seyag/bin/session-log
+mutation-canary: caught
+=== deny_first rc=0
+=== done
