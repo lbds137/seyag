@@ -111,7 +111,7 @@ SYG_CONTEXT_BLOCK_CMDS	user	session	unset	Colon-separated Bash command prefixes 
 SYG_CONTEXT_BLOCK_PATHS	user	session	unset	Colon-separated path globs matched literally (no tilde or variable expansion) against a Write, Edit, MultiEdit or NotebookEdit file path to lift an armed context block; unset or empty means no file write can clear it.	path
 SYG_CONTEXT_BLOCK_STOP	user	session	unset	1 keeps a session stopped after its handoff write: only readers, `claude-role` record calls, handoff writes and `$SYG_PICK_CMD clear` pass (the gate runs a chained pick) until a newer compaction; else one write frees it.	-
 SYG_CONTEXT_COOLDOWN_MIN	user	session	30	Cooldown in minutes between context-size-reminder banners in a session.	-
-SYG_CONTEXT_THRESHOLD	user	session	500000	Context token threshold at which context-size-reminder fires on non-Fable models.	-
+SYG_CONTEXT_THRESHOLD	user	session	300000	Context token threshold at which context-size-reminder fires on non-Fable models.	-
 SYG_CONTEXT_THRESHOLD_FABLE	user	session	200000	Context token threshold at which context-size-reminder fires when the model starts with claude-fable.	-
 SYG_SESSION_CONTEXT_THRESHOLD	user	session	500000	Context token threshold at which session-context flags a session on non-Fable models (a whole number of at most 15 digits; separate from the in-session reminder's SYG_CONTEXT_THRESHOLD).	-
 SYG_SESSION_CONTEXT_THRESHOLD_AGY	user	session	150000	Context token threshold at which session-context flags a native Antigravity (agy) session (a whole number of at most 15 digits).	-
