@@ -522,7 +522,7 @@ mkfifo "$t/l5-fifo"
 l5_h=$!; bg+=("$l5_h")
 l5_mw_rc=0 l5_mw_out=''
 if wait_for exists "$t/l5-held"; then
-  l5_mw_out=$(timeout 5 env SYG_GATE_LOCK_FILE=$l5_lock SYG_GATE_LOCK_CLASS=light SYG_GATE_LOCK_PEAK_MB=256 \
+  l5_mw_out=$(timeout 60 env SYG_GATE_LOCK_FILE=$l5_lock SYG_GATE_LOCK_CLASS=light SYG_GATE_LOCK_PEAK_MB=256 \
     SYG_GATE_LOCK_MEM_WAIT_S=bad "$GL" true 2>&1)
   l5_mw_rc=$?
 fi

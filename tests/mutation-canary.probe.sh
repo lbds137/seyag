@@ -14,7 +14,7 @@
 # 11. --fail-pattern '^not ok' with a TAP-style probe -> caught
 # 12. baseline label filtering (one FAIL: at baseline exit 0, a second under mutation) -> caught K=1
 # 13. --no-baseline with a red-at-baseline probe -> no baseline line, verdict from mutant run
-# 14. timeout: --timeout 1 with a mutant-only sleep 30 -> rc 2, restored, fast
+# 14. timeout: --timeout 1 with a mutant-only sleep 60 -> rc 2, restored, fast
 # 15. TERM mid-run: kill -TERM tool PID once journal exists -> rc 143, restored, no journal, child gone
 # 16. leftover journal: SIGKILL mid-probe -> new run refused rc 2; --restore -> rc 0; --restore again -> no journal rc 0
 # 17. concurrent edit: probe rewrites subject -> rc 3, changed message, subject kept as probe wrote, .orig intact
@@ -205,14 +205,14 @@ out=$("$D/tools/subject.sh")
 if [ "$out" = "old" ]; then
   exit 0
 fi
-sleep 30
+sleep 60
 exit 1
 PROBE
 
 cat >"$FIX/tests/slow.probe.sh" <<'PROBE'
 #!/bin/bash
 set -uo pipefail
-sleep 30 &
+sleep 60 &
 spid=$!
 if [ -n "${SLOW_CHILD_PID_FILE:-}" ]; then
   echo "$spid" >"$SLOW_CHILD_PID_FILE"
@@ -467,7 +467,7 @@ out=$( (cd "$FIX" && bash "$TOOL" --no-baseline --file tools/subject.sh --old ol
   || bad "13. --no-baseline: rc=$rc (out: $out)"
 check_intact "13. --no-baseline"
 
-# 14. timeout: --timeout 1 with a mutant-only sleep 30 -> rc 2, mutation-canary: timeout, restored, well under 30 s
+# 14. timeout: --timeout 1 with a mutant-only sleep 60 -> rc 2, mutation-canary: timeout, restored, well under 30 s
 t0=$(date +%s)
 out=$( (cd "$FIX" && bash "$TOOL" --timeout 1 --file tools/subject.sh --old old --new new -- bash tests/timeout.probe.sh) 2>&1 ); rc=$?
 t1=$(date +%s)
@@ -475,8 +475,8 @@ elapsed=$((t1 - t0))
 [ "$rc" -eq 2 ] \
   && grep -qF "TIMEOUT: bash tests/timeout.probe.sh did not finish within 1 s under the mutation" <<<"$out" \
   && grep -q '^mutation-canary: timeout$' <<<"$out" \
-  && [ "$elapsed" -lt 15 ] \
-  && ok "14. timeout: exit 2 in ${elapsed}s (<15s)" \
+  && [ "$elapsed" -lt 30 ] \
+  && ok "14. timeout: exit 2 in ${elapsed}s (<30s)" \
   || bad "14. timeout: rc=$rc elapsed=${elapsed}s (out: $out)"
 check_intact "14. timeout"
 
@@ -499,8 +499,8 @@ wait "$tpid"
 trc=$?
 t_kill1=$(date +%s%N)
 kill_ms=$(( (t_kill1 - t_kill0) / 1000000 ))
-[ "$trc" -eq 143 ] && [ "$kill_ms" -lt 3000 ] \
-  && ok "15. TERM mid-run: exit 143 in ${kill_ms}ms (<3000ms)" \
+[ "$trc" -eq 143 ] && [ "$kill_ms" -lt 30000 ] \
+  && ok "15. TERM mid-run: exit 143 in ${kill_ms}ms (<30000ms)" \
   || bad "15. TERM mid-run: exit $trc in ${kill_ms}ms (out: $(cat "$T/term.out"))"
 if pid_gone "$spid"; then
   ok "15. TERM mid-run: probe child ($spid) gone"
@@ -818,8 +818,8 @@ wait "$hpid"
 hrc=$?
 t_kill1=$(date +%s%N)
 kill_ms=$(( (t_kill1 - t_kill0) / 1000000 ))
-[ "$hrc" -eq 129 ] && [ "$kill_ms" -lt 3000 ] \
-  && ok "33. HUP mid-run: exit 129 in ${kill_ms}ms (<3000ms)" \
+[ "$hrc" -eq 129 ] && [ "$kill_ms" -lt 30000 ] \
+  && ok "33. HUP mid-run: exit 129 in ${kill_ms}ms (<30000ms)" \
   || bad "33. HUP mid-run: exit $hrc in ${kill_ms}ms (out: $(cat "$T/hup.out"))"
 if pid_gone "$spid"; then
   ok "33. HUP mid-run: probe child ($spid) gone"

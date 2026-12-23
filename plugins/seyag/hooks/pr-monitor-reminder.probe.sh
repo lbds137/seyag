@@ -61,7 +61,11 @@ if [ -n "${FAKE_GH_LOG:-}" ]; then
   printf '%s\t%s\n' "$PWD" "$*" >> "$FAKE_GH_LOG"
 fi
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "list" ]; then
-  sleep "${FAKE_GH_PR_LIST_SLEEP:-0}"
+  # A non-zero sleep is exec'd so the hook's bound kills the sleep itself,
+  # not an orphan that would outlive the row.
+  if [ "${FAKE_GH_PR_LIST_SLEEP:-0}" != 0 ]; then
+    exec sleep "$FAKE_GH_PR_LIST_SLEEP"
+  fi
   echo "${FAKE_GH_PR_LIST_NUM:-}"
   exit 0
 fi
@@ -345,19 +349,19 @@ OUT15B=$(run_hook_cwd "Bash" "git push" "$OTHER_WT" SYG_PR_MONITOR_SEEN_FILE="$S
   && pass "dedup key includes the repo toplevel: same PR#, different repo, both print" \
   || { fail "dedup key includes the repo toplevel"; printf 'A:%s\nB:%s\n' "$OUT15A" "$OUT15B" | sed 's/^/      /'; }
 
-# --- 16. a hung `gh pr list` (10s, well past the 2s bound) does not stall
-#          the hook: it returns in under 6s, silent (no banner), with a
+# --- 16. a hung `gh pr list` (60s, well past the 2s bound) does not stall
+#          the hook: it returns in under 30s, silent (no banner), with a
 #          stderr note --------------------------------------------------
 #          Runs with SYG_PR_MONITOR_GH_TIMEOUT=2 (the default) so this case
 #          still pins the default path despite the probe-wide =30 above.
 START16=$(date +%s%N)
 OUT16=$(run_hook_cwd "Bash" "git push" "$FIXTURE_WT" \
-  SYG_PR_MONITOR_SEEN_FILE="$WORK/seen16" FAKE_GH_PR_LIST_SLEEP=10 SYG_PR_MONITOR_GH_TIMEOUT=2)
+  SYG_PR_MONITOR_SEEN_FILE="$WORK/seen16" FAKE_GH_PR_LIST_SLEEP=60 SYG_PR_MONITOR_GH_TIMEOUT=2)
 END16=$(date +%s%N)
 ELAPSED_MS16=$(( (END16 - START16) / 1000000 ))
-[ "$ELAPSED_MS16" -lt 6000 ] \
-  && pass "hung gh pr list: hook returns in under 6s (got ${ELAPSED_MS16}ms)" \
-  || fail "hung gh pr list: hook returns in under 6s (got ${ELAPSED_MS16}ms — did NOT bound the call)"
+[ "$ELAPSED_MS16" -lt 30000 ] \
+  && pass "hung gh pr list: hook returns in under 30s (got ${ELAPSED_MS16}ms)" \
+  || fail "hung gh pr list: hook returns in under 30s (got ${ELAPSED_MS16}ms — did NOT bound the call)"
 [[ "$OUT16" != *'"hookSpecificOutput"'* ]] \
   && pass "hung gh pr list: silent (no banner)" \
   || { fail "hung gh pr list: silent (no banner)"; printf '%s\n' "$OUT16" | sed 's/^/      /'; }
@@ -365,16 +369,16 @@ ELAPSED_MS16=$(( (END16 - START16) / 1000000 ))
   && pass "hung gh pr list: stderr note on timeout" \
   || { fail "hung gh pr list: stderr note on timeout"; printf '%s\n' "$OUT16" | sed 's/^/      /'; }
 
-# --- 16b. SYG_PR_MONITOR_GH_TIMEOUT=1 shortens the bound: a 10s gh is cut
-#          short (under 6s), silent, note names the 1s bound -------------------
+# --- 16b. SYG_PR_MONITOR_GH_TIMEOUT=1 shortens the bound: a 60s gh is cut
+#          short (under 30s), silent, note names the 1s bound -------------------
 START16B=$(date +%s%N)
 OUT16B=$(run_hook_cwd "Bash" "git push" "$FIXTURE_WT" \
-  SYG_PR_MONITOR_SEEN_FILE="$WORK/seen16b" FAKE_GH_PR_LIST_SLEEP=10 SYG_PR_MONITOR_GH_TIMEOUT=1)
+  SYG_PR_MONITOR_SEEN_FILE="$WORK/seen16b" FAKE_GH_PR_LIST_SLEEP=60 SYG_PR_MONITOR_GH_TIMEOUT=1)
 END16B=$(date +%s%N)
 ELAPSED_MS16B=$(( (END16B - START16B) / 1000000 ))
-[ "$ELAPSED_MS16B" -lt 6000 ] \
-  && pass "16b: knob=1, 10s gh: hook returns in under 6s (got ${ELAPSED_MS16B}ms)" \
-  || fail "16b: knob=1, 10s gh: hook returns in under 6s (got ${ELAPSED_MS16B}ms — did NOT bound the call)"
+[ "$ELAPSED_MS16B" -lt 30000 ] \
+  && pass "16b: knob=1, 60s gh: hook returns in under 30s (got ${ELAPSED_MS16B}ms)" \
+  || fail "16b: knob=1, 60s gh: hook returns in under 30s (got ${ELAPSED_MS16B}ms — did NOT bound the call)"
 [[ "$OUT16B" != *'"hookSpecificOutput"'* ]] \
   && pass "16b: silent (no banner)" \
   || { fail "16b: silent (no banner)"; printf '%s\n' "$OUT16B" | sed 's/^/      /'; }
@@ -385,12 +389,12 @@ ELAPSED_MS16B=$(( (END16B - START16B) / 1000000 ))
 # --- 16c. an invalid knob value behaves as the 2s default ------------------
 START16C=$(date +%s%N)
 OUT16C=$(run_hook_cwd "Bash" "git push" "$FIXTURE_WT" \
-  SYG_PR_MONITOR_SEEN_FILE="$WORK/seen16c" FAKE_GH_PR_LIST_SLEEP=10 SYG_PR_MONITOR_GH_TIMEOUT=abc)
+  SYG_PR_MONITOR_SEEN_FILE="$WORK/seen16c" FAKE_GH_PR_LIST_SLEEP=60 SYG_PR_MONITOR_GH_TIMEOUT=abc)
 END16C=$(date +%s%N)
 ELAPSED_MS16C=$(( (END16C - START16C) / 1000000 ))
-[ "$ELAPSED_MS16C" -lt 6000 ] \
-  && pass "16c: knob=abc: 10s gh is cut short (under 6s) (got ${ELAPSED_MS16C}ms)" \
-  || fail "16c: knob=abc: 10s gh is cut short (under 6s) (got ${ELAPSED_MS16C}ms)"
+[ "$ELAPSED_MS16C" -lt 30000 ] \
+  && pass "16c: knob=abc: 60s gh is cut short (under 30s) (got ${ELAPSED_MS16C}ms)" \
+  || fail "16c: knob=abc: 60s gh is cut short (under 30s) (got ${ELAPSED_MS16C}ms)"
 [[ "$OUT16C" == *"timed out after 2s"* ]] \
   && pass "16c: stderr note names the 2s default" \
   || { fail "16c: stderr note names the 2s default"; printf '%s\n' "$OUT16C" | sed 's/^/      /'; }

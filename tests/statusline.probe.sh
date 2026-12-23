@@ -2301,18 +2301,17 @@ kill -KILL "$_foreign_62i" 2>/dev/null || true
     && ok "--cache-tmp: cleanup leaves a PID that is not this run's alone" \
     || bad "--cache-tmp foreign PID: alive=$_alive_62i pids=$_pids_62i"
 
-# 62j. _k_wait_dead on a live PID that is not this run's returns 0 well before its 3 s limit, and the
-# process is still alive afterwards. Started and stopped as 62i does.
+# 62j. _k_wait_dead on a live PID that is not this run's returns 0, and the process is still
+# alive afterwards. No time bound: rc 0 is the foreign-PID answer (its loop never waits on a
+# PID that is not ours), while a regression that waits on it ends in rc 1 after 60 polls.
+# Started and stopped as 62i does.
 _foreign_62j=$(sleep 30 >/dev/null 2>&1 & echo $!)
-_t0_62j=$(date +%s%N)
 _k_wait_dead "$_foreign_62j"; _rc_62j=$?
-_t1_62j=$(date +%s%N)
-_ms_62j=$(( (_t1_62j - _t0_62j) / 1000000 ))
 _alive_62j=n; _k_pid_alive "$_foreign_62j" && _alive_62j=y
 kill -KILL "$_foreign_62j" 2>/dev/null || true
-[ "$_rc_62j" = 0 ] && [ "$_ms_62j" -lt 1000 ] && [ "$_alive_62j" = y ] \
-    && ok "--cache-tmp: _k_wait_dead returns 0 at once for a PID that is not this run's, and leaves it alive" \
-    || bad "--cache-tmp _k_wait_dead foreign PID: rc=$_rc_62j ms=$_ms_62j alive=$_alive_62j"
+[ "$_rc_62j" = 0 ] && [ "$_alive_62j" = y ] \
+    && ok "--cache-tmp: _k_wait_dead returns 0 for a PID that is not this run's, and leaves it alive" \
+    || bad "--cache-tmp _k_wait_dead foreign PID: rc=$_rc_62j alive=$_alive_62j"
 
 unset TZ LC_ALL
 

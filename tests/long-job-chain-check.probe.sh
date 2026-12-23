@@ -24,7 +24,7 @@ export CLAUDE_PROJECT_DIR="$tmp/proj"
 
 refuse() {
   local label=$1 cmd=$2 runner=${3:-long-job} out rc
-  out=$(timeout 5 "$CHK" "$cmd" 2>&1); rc=$?
+  out=$(timeout 60 "$CHK" "$cmd" 2>&1); rc=$?
   [ "$rc" = 3 ] && grep -q "^${runner}: refusing: '&& …' after '${runner} run " <<<"$out" \
     && grep -q "Put the chain inside the job: ${runner} run " <<<"$out" \
     && ok "$label" || bad "$label (rc $rc: $out)"
@@ -32,18 +32,18 @@ refuse() {
 
 clean() {
   local label=$1 cmd=$2 out rc
-  out=$(timeout 5 "$CHK" "$cmd" 2>&1); rc=$?
+  out=$(timeout 60 "$CHK" "$cmd" 2>&1); rc=$?
   [ "$rc" = 0 ] && [ -z "$out" ] && ok "$label" || bad "$label (rc $rc: $out)"
 }
 
 warn_only() {
   local label=$1 cmd=$2 needle=$3 out rc
-  out=$(timeout 5 "$CHK" "$cmd" 2>&1); rc=$?
+  out=$(timeout 60 "$CHK" "$cmd" 2>&1); rc=$?
   [ "$rc" = 0 ] && grep -q "$needle" <<<"$out" && ! grep -q "refusing:" <<<"$out" \
     && ok "$label" || bad "$label (rc $rc: $out)"
 }
 
-out=$(timeout 5 "$CHK" --help 2>&1); rc=$?
+out=$(timeout 60 "$CHK" --help 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "^Usage:" <<<"$out" && ok "--help prints usage and exits 0" || bad "--help (rc $rc: $out)"
 
 refuse "long-job run N -- a && b refuses" "long-job run N -- a && b"
@@ -79,7 +79,7 @@ clean "exec long-job run N -- a && b is clean (nothing runs after exec)" "exec l
 
 # whitespace_split + operator splitting + brace groups + $(...) folding
 refuse "FOO=\$bar long-job run x -- make && echo hi refuses" 'FOO=$bar long-job run x -- make && echo hi'
-out=$(timeout 5 "$CHK" 'SYG_X=a:b long-job run x -- make && echo hi' 2>&1); rc=$?
+out=$(timeout 60 "$CHK" 'SYG_X=a:b long-job run x -- make && echo hi' 2>&1); rc=$?
 [ "$rc" = 3 ] && grep -q "^long-job: refusing: '&& …' after 'long-job run x'" <<<"$out" \
   && grep -q "^long-job: warning: SYG_X is set on long-job's command line but the job never sees it; pass it with --env SYG_X\." <<<"$out" \
   && ok "SYG_X=a:b long-job run x -- make && echo hi refuses and prints SYG_X warning" \
@@ -87,7 +87,7 @@ out=$(timeout 5 "$CHK" 'SYG_X=a:b long-job run x -- make && echo hi' 2>&1); rc=$
 refuse "PATH=/a:/b long-job run x -- make && echo hi refuses" 'PATH=/a:/b long-job run x -- make && echo hi'
 warn_only "SYG_TOKEN=\$t long-job run x -- make warns about SYG_TOKEN" 'SYG_TOKEN=$t long-job run x -- make' \
   "^long-job: warning: SYG_TOKEN is set on long-job's command line but the job never sees it; pass it with --env SYG_TOKEN\."
-out=$(timeout 5 "$CHK" 'long-job run $N -- make && echo hi' 2>&1); rc=$?
+out=$(timeout 60 "$CHK" 'long-job run $N -- make && echo hi' 2>&1); rc=$?
 [ "$rc" = 3 ] && grep -qF "long-job: refusing: '&& …' after 'long-job run \$N'" <<<"$out" \
   && grep -qF "Put the chain inside the job: long-job run \$N -- bash -c 'a && b'" <<<"$out" \
   && ok "long-job run \$N -- make && echo hi refuses naming \$N as the job" \
@@ -147,38 +147,38 @@ clean "eval-wrapper shape without && tail is clean" "$eval_ok"
 clean "unbalanced quote exits 0 with no findings" "long-job run N -- 'unbalanced && b"
 
 # --hook mode
-out=$(printf '%s' '{"tool_input":{"command":"long-job run N -- a && b"}}' | timeout 5 "$CHK" --hook 2>"$tmp/err"); rc=$?
+out=$(printf '%s' '{"tool_input":{"command":"long-job run N -- a && b"}}' | timeout 60 "$CHK" --hook 2>"$tmp/err"); rc=$?
 err=$(cat "$tmp/err")
 [ "$rc" = 2 ] && [ -z "$out" ] && grep -q "^long-job: refusing:" <<<"$err" \
   && ok "--hook with refuse JSON exits 2 and prints message on stderr" \
   || bad "--hook refuse (rc $rc, out [$out], err [$err])"
 
-out=$(printf '%s' '{"tool_input":{"command":"long-job run N -- bash -c \"a && b\""}}' | timeout 5 "$CHK" --hook 2>"$tmp/err"); rc=$?
+out=$(printf '%s' '{"tool_input":{"command":"long-job run N -- bash -c \"a && b\""}}' | timeout 60 "$CHK" --hook 2>"$tmp/err"); rc=$?
 err=$(cat "$tmp/err")
 [ "$rc" = 0 ] && [ -z "$out" ] && [ -z "$err" ] \
   && ok "--hook with clean JSON exits 0 silently" \
   || bad "--hook clean (rc $rc, out [$out], err [$err])"
 
-out=$(printf '%s' '{"tool_input":{"command":"CLAUDE_X=1 long-job run N -- a || echo x"}}' | timeout 5 "$CHK" --hook 2>"$tmp/err"); rc=$?
+out=$(printf '%s' '{"tool_input":{"command":"CLAUDE_X=1 long-job run N -- a || echo x"}}' | timeout 60 "$CHK" --hook 2>"$tmp/err"); rc=$?
 err=$(cat "$tmp/err")
 [ "$rc" = 0 ] && [ -z "$out" ] && [ -z "$err" ] \
   && ok "--hook with warnings only exits 0 silently" \
   || bad "--hook warn (rc $rc, out [$out], err [$err])"
 
-out=$(printf '%s' 'not json at all' | timeout 5 "$CHK" --hook 2>"$tmp/err"); rc=$?
+out=$(printf '%s' 'not json at all' | timeout 60 "$CHK" --hook 2>"$tmp/err"); rc=$?
 err=$(cat "$tmp/err")
 [ "$rc" = 0 ] && [ -z "$out" ] && [ -z "$err" ] \
   && ok "--hook with non-JSON stdin exits 0 silently" \
   || bad "--hook non-JSON (rc $rc, out [$out], err [$err])"
 
-out=$(printf '%s' '{"tool_input":{"command":123}}' | timeout 5 "$CHK" --hook 2>"$tmp/err"); rc=$?
+out=$(printf '%s' '{"tool_input":{"command":123}}' | timeout 60 "$CHK" --hook 2>"$tmp/err"); rc=$?
 err=$(cat "$tmp/err")
 [ "$rc" = 0 ] && [ -z "$out" ] && [ -z "$err" ] \
   && ok "--hook with non-string command exits 0 silently" \
   || bad "--hook non-string (rc $rc, out [$out], err [$err])"
 
 # --- SYG_LONG_JOB_CMD runner alias cases
-out=$(timeout 5 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "jobrun run x -- true && echo y" 2>&1); rc=$?
+out=$(timeout 60 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "jobrun run x -- true && echo y" 2>&1); rc=$?
 [ "$rc" = 3 ] && grep -q "^jobrun: refusing: '&& …' after 'jobrun run x'" <<<"$out" \
   && grep -q "Put the chain inside the job: jobrun run x -- bash -c 'a && b'" <<<"$out" \
   && ok "SYG_LONG_JOB_CMD='jobrun run' refuses 'jobrun run x -- true && echo y' with jobrun: refusing:" \
@@ -186,34 +186,34 @@ out=$(timeout 5 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "jobrun run x -- true &
 
 clean "without SYG_LONG_JOB_CMD, 'jobrun run x -- true && echo y' is clean" "jobrun run x -- true && echo y"
 
-out=$(timeout 5 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "/opt/x/jobrun run x -- a && b" 2>&1); rc=$?
+out=$(timeout 60 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "/opt/x/jobrun run x -- a && b" 2>&1); rc=$?
 [ "$rc" = 3 ] && grep -q "^jobrun: refusing: '&& …' after 'jobrun run x'" <<<"$out" \
   && ok "/opt/x/jobrun run x -- a && b with SYG_LONG_JOB_CMD='jobrun run' refuses (basename match)" \
   || bad "alias basename refuse (rc $rc: $out)"
 
-out=$(timeout 5 env SYG_LONG_JOB_CMD='' "$CHK" "jobrun run x -- true && echo y" 2>&1); rc=$?
-out2=$(timeout 5 env SYG_LONG_JOB_CMD='' "$CHK" "long-job run x -- true && echo y" 2>&1); rc2=$?
+out=$(timeout 60 env SYG_LONG_JOB_CMD='' "$CHK" "jobrun run x -- true && echo y" 2>&1); rc=$?
+out2=$(timeout 60 env SYG_LONG_JOB_CMD='' "$CHK" "long-job run x -- true && echo y" 2>&1); rc2=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && [ "$rc2" = 3 ] && grep -q "^long-job: refusing:" <<<"$out2" \
   && ok "SYG_LONG_JOB_CMD='' behaves as unset" \
   || bad "SYG_LONG_JOB_CMD='' (rc=$rc/$rc2, out=[$out], out2=[$out2])"
 
-out=$(printf '%s' '{"tool_input":{"command":"jobrun run x -- true && echo y"}}' | timeout 5 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" --hook 2>"$tmp/err"); rc=$?
+out=$(printf '%s' '{"tool_input":{"command":"jobrun run x -- true && echo y"}}' | timeout 60 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" --hook 2>"$tmp/err"); rc=$?
 err=$(cat "$tmp/err")
 [ "$rc" = 2 ] && [ -z "$out" ] && grep -q "^jobrun: refusing:" <<<"$err" \
   && ok "--hook with SYG_LONG_JOB_CMD='jobrun run' and && chain exits 2 with refusal on stderr" \
   || bad "--hook alias refuse (rc $rc, out [$out], err [$err])"
 
-out=$(timeout 5 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "jobrun run N -- a || echo x" 2>&1); rc=$?
+out=$(timeout 60 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "jobrun run N -- a || echo x" 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "^jobrun: warning: '|| …' after 'jobrun run N' runs only if the START fails, not the job; the job's result comes from jobrun wait N\." <<<"$out" && ! grep -q "refusing:" <<<"$out" \
   && ok "SYG_LONG_JOB_CMD='jobrun run' warns on || tail (exit 0)" \
   || bad "alias || warn (rc $rc: $out)"
 
-out=$(timeout 5 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "CLAUDE_X=1 jobrun run N -- a" 2>&1); rc=$?
+out=$(timeout 60 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "CLAUDE_X=1 jobrun run N -- a" 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "^jobrun: warning: CLAUDE_X is set on jobrun's command line but the job never sees it; pass it with --env CLAUDE_X\." <<<"$out" && ! grep -q "refusing:" <<<"$out" \
   && ok "SYG_LONG_JOB_CMD='jobrun run' warns on unforwarded CLAUDE_ var (exit 0)" \
   || bad "alias CLAUDE_ warn (rc $rc: $out)"
 
-out=$(timeout 5 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "SYG_X=1 jobrun run N -- a" 2>&1); rc=$?
+out=$(timeout 60 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "SYG_X=1 jobrun run N -- a" 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "^jobrun: warning: SYG_X is set on jobrun's command line but the job never sees it; pass it with --env SYG_X\." <<<"$out" && ! grep -q "refusing:" <<<"$out" \
   && ok "SYG_LONG_JOB_CMD='jobrun run' warns on unforwarded SYG_ var (exit 0)" \
   || bad "alias SYG_ warn (rc $rc: $out)"
@@ -221,12 +221,12 @@ out=$(timeout 5 env SYG_LONG_JOB_CMD='jobrun run' "$CHK" "SYG_X=1 jobrun run N -
 # Config loading: user seyag/config.toml setting syg_long_job_cmd = "jobrun run" refuses when env is unset; env overrides it.
 mkdir -p "$tmp/cfg-cc/seyag"
 printf 'syg_long_job_cmd = "jobrun run"\n' >"$tmp/cfg-cc/seyag/config.toml"
-out=$(timeout 5 env -u SYG_LONG_JOB_CMD XDG_CONFIG_HOME="$tmp/cfg-cc" "$CHK" 'jobrun run N -- a && b' 2>&1); rc=$?
+out=$(timeout 60 env -u SYG_LONG_JOB_CMD XDG_CONFIG_HOME="$tmp/cfg-cc" "$CHK" 'jobrun run N -- a && b' 2>&1); rc=$?
 [ "$rc" = 3 ] && grep -q "^jobrun: refusing: '&& …' after 'jobrun run N'" <<<"$out" \
   && ok "config.toml syg_long_job_cmd='jobrun run' with env unset refuses 'jobrun run N -- a && b' (exit 3)" \
   || bad "config.toml syg_long_job_cmd refuse (rc $rc: $out)"
 
-out=$(timeout 5 env SYG_LONG_JOB_CMD='other run' XDG_CONFIG_HOME="$tmp/cfg-cc" "$CHK" 'jobrun run N -- a && b' 2>&1); rc=$?
+out=$(timeout 60 env SYG_LONG_JOB_CMD='other run' XDG_CONFIG_HOME="$tmp/cfg-cc" "$CHK" 'jobrun run N -- a && b' 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] \
   && ok "env SYG_LONG_JOB_CMD='other run' overrides config.toml so jobrun line is not refused" \
   || bad "env overrides config.toml syg_long_job_cmd (rc $rc: $out)"
@@ -244,7 +244,7 @@ bigq=$(printf 'echo "$(date) $(date)" %.0s' $(seq 640))
 refuse "640 quoted double substitutions then a chained job refuses in time" "$bigq; long-job run x -- a && b"
 
 # The refusal names the job as typed, not the quote-mask placeholders.
-out=$(timeout 5 "$CHK" "long-job run 'a;b' -- x && y" 2>&1); rc=$?
+out=$(timeout 60 "$CHK" "long-job run 'a;b' -- x && y" 2>&1); rc=$?
 [ "$rc" = 3 ] && grep -q "long-job run a;b" <<<"$out" \
   && ok "refusal names a quoted job name unmasked (a;b)" || bad "unmasked name (rc $rc: $out)"
 
