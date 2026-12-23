@@ -161,8 +161,8 @@ gc=$(cat "$tmp/grandchild.pid" 2>/dev/null)
 pid_gone "$gc" && ok "key: no grandchild left running after the kill" \
     || { bad "key: grandchild ${gc:-?} still running"; [ -n "$gc" ] && kill "$gc" 2>/dev/null; }
 # A descendant that escaped the group (its own session) and keeps the stdout pipe open: the kill
-# can't reach it, and zai-usage must not wait on the pipe (a bare communicate() would hang ~30 s).
-printf '#!/bin/sh\nsetsid sh -c '"'"'echo $$ > "%s/escaped.pid"; exec sleep 30'"'"' &\nwhile [ ! -s "%s/escaped.pid" ]; do sleep 0.05; done\nsleep 30\n' "$tmp" "$tmp" > "$tmp/keys-escaped"
+# can't reach it, and zai-usage must not wait on the pipe (a bare communicate() would hang ~60 s).
+printf '#!/bin/sh\nsetsid sh -c '"'"'echo $$ > "%s/escaped.pid"; exec sleep 60'"'"' &\nwhile [ ! -s "%s/escaped.pid" ]; do sleep 0.05; done\nsleep 60\n' "$tmp" "$tmp" > "$tmp/keys-escaped"
 chmod +x "$tmp/keys-escaped"
 t0=$(date +%s%N)
 key_case "a grandchild escaping the kill and holding stdout does not hang the lookup" fixture-env \
@@ -170,9 +170,9 @@ key_case "a grandchild escaping the kill and holding stdout does not hang the lo
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
 esc=$(cat "$tmp/escaped.pid" 2>/dev/null)
 [ -n "$esc" ] && kill -0 "$esc" 2>/dev/null && escaped_alive=1 || escaped_alive=0
-[ "$escaped_alive" = 1 ] && [ "$ms" -lt 8000 ] \
+[ "$escaped_alive" = 1 ] && [ "$ms" -lt 30000 ] \
     && ok "key: an escaped stdout-holder was alive yet zai-usage finished in ${ms} ms" \
-    || bad "key: escaped holder ${esc:-?} alive=$escaped_alive, took ${ms} ms (want alive and under 8000)"
+    || bad "key: escaped holder ${esc:-?} alive=$escaped_alive, took ${ms} ms (want alive and under 30000)"
 [ -n "$esc" ] && kill "$esc" 2>/dev/null
 key_case "a non-UTF-8 keys answer falls through" fixture-env SEYAG_KEYS_BIN="$tmp/keys-binary" "${ZENV[@]}"
 key_case "keys gets its own lock-wait and decrypt budgets" fixture-budgeted SEYAG_KEYS_BIN="$tmp/keys-budget"

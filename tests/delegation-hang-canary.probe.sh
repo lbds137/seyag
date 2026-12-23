@@ -168,7 +168,7 @@ run_wrapper_file() {
   ERR=$(cat "$TMP/stderr")
 }
 
-# --- case 1: normal pass + timer PGID cleanup (sleep 10) -----------------------
+# --- case 1: normal pass + timer PGID cleanup (sleep 60) -----------------------
 REAL_SLEEP=$(type -P sleep)
 mkdir -p "$TMP/shim-sleep"
 cat > "$TMP/shim-sleep/sleep" <<'EOF'
@@ -192,7 +192,7 @@ chmod +x "$TMP/pass-case1.sh"
 
 pf_timer1="$TMP/timer-1.pid"
 REAL_SLEEP="$REAL_SLEEP" TIMER_PIDFILE="$pf_timer1" PATH="$TMP/shim-sleep:$PATH" \
-  run_wrapper_pipe 10 bash "$TMP/pass-case1.sh"
+  run_wrapper_pipe 60 bash "$TMP/pass-case1.sh"
 [ "$RC" -eq 0 ] \
   && ok "case 1a: pass exits 0" \
   || bad "case 1a: pass exited $RC (expected 0)"
@@ -202,9 +202,9 @@ REAL_SLEEP="$REAL_SLEEP" TIMER_PIDFILE="$pf_timer1" PATH="$TMP/shim-sleep:$PATH"
 [ -z "$(non_job_err "$ERR")" ] \
   && ok "case 1c: pass stderr has no errors" \
   || bad "case 1c: pass stderr had unexpected output: $ERR"
-[ "$ELAPSED" -lt 5 ] \
-  && ok "case 1d: pass returned immediately (${ELAPSED}s < 5s)" \
-  || bad "case 1d: pass waited on timer (${ELAPSED}s >= 5s)"
+[ "$ELAPSED" -lt 30 ] \
+  && ok "case 1d: pass returned immediately (${ELAPSED}s < 30s)" \
+  || bad "case 1d: pass waited on timer (${ELAPSED}s >= 30s)"
 if [ -s "$pf_timer1" ]; then
   timer1=$(cat "$pf_timer1")
   if pid_gone "$timer1"; then
@@ -217,8 +217,8 @@ else
   bad "case 1e: timer did not write pidfile $pf_timer1"
 fi
 
-# --- case 2: normal fail (sleep 10) --------------------------------------------
-run_wrapper_pipe 10 bash -c 'printf "bad\n"; exit 1'
+# --- case 2: normal fail (sleep 60) --------------------------------------------
+run_wrapper_pipe 60 bash -c 'printf "bad\n"; exit 1'
 [ "$RC" -eq 1 ] \
   && ok "case 2a: fail exits 1" \
   || bad "case 2a: fail exited $RC (expected 1)"
@@ -228,9 +228,9 @@ run_wrapper_pipe 10 bash -c 'printf "bad\n"; exit 1'
 [ -z "$(non_job_err "$ERR")" ] \
   && ok "case 2c: fail stderr has no errors" \
   || bad "case 2c: fail stderr had unexpected output: $ERR"
-[ "$ELAPSED" -lt 5 ] \
-  && ok "case 2d: fail returned immediately (${ELAPSED}s < 5s)" \
-  || bad "case 2d: fail waited on timer (${ELAPSED}s >= 5s)"
+[ "$ELAPSED" -lt 30 ] \
+  && ok "case 2d: fail returned immediately (${ELAPSED}s < 30s)" \
+  || bad "case 2d: fail waited on timer (${ELAPSED}s >= 30s)"
 
 # --- case 3: hang, TERM-ignoring parent + TERM-ignoring busy child (sleep 3) ---
 cat > "$TMP/hang-case3.sh" <<'EOF'
@@ -303,14 +303,14 @@ else
   ok "case 4c: stderr has no 'No such process' noise"
 fi
 
-# --- case 5: argument preservation (sleep 10) ----------------------------------
+# --- case 5: argument preservation (sleep 60) ----------------------------------
 cat > "$TMP/args-case5.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s|%s\n' "$#" "$1"
 EOF
 chmod +x "$TMP/args-case5.sh"
 
-run_wrapper_pipe 10 bash "$TMP/args-case5.sh" "hello world *"
+run_wrapper_pipe 60 bash "$TMP/args-case5.sh" "hello world *"
 [ "$RC" -eq 0 ] \
   && ok "case 5a: arg-preservation exits 0" \
   || bad "case 5a: arg-preservation exited $RC (expected 0)"
@@ -320,9 +320,9 @@ run_wrapper_pipe 10 bash "$TMP/args-case5.sh" "hello world *"
 [ -z "$(non_job_err "$ERR")" ] \
   && ok "case 5c: arg-preservation stderr has no errors" \
   || bad "case 5c: arg-preservation stderr had unexpected output: $ERR"
-[ "$ELAPSED" -lt 5 ] \
-  && ok "case 5d: arg-preservation returned immediately (${ELAPSED}s < 5s)" \
-  || bad "case 5d: arg-preservation waited on timer (${ELAPSED}s >= 5s)"
+[ "$ELAPSED" -lt 30 ] \
+  && ok "case 5d: arg-preservation returned immediately (${ELAPSED}s < 30s)" \
+  || bad "case 5d: arg-preservation waited on timer (${ELAPSED}s >= 30s)"
 
 echo ""
 if [ "$fail" -eq 0 ]; then

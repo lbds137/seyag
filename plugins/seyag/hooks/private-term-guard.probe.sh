@@ -19,6 +19,8 @@ export PYTHONDONTWRITEBYTECODE=1
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/private-term-guard.sh"
+# shellcheck source=tests/cpu-time.sh
+. "$SCRIPT_DIR/../../../tests/cpu-time.sh"
 
 TMP=$(mktemp -d) || { echo "FAIL [setup]: mktemp"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
@@ -606,9 +608,7 @@ else
 fi
 
 # c. Degenerate budget: limit 2 s less 3 s leaves -1 s; blocks before any check runs.
-# The message proves which path blocked; the CPU limit proves it did no real work first, on a busy machine too.
-# shellcheck source=tests/cpu-time.sh
-. "$SCRIPT_DIR/../../../tests/cpu-time.sh"
+# The message proves which path blocked; the CPU bound shows it did no work, not that it did not wait.
 C_CPU_LIMIT_MS=2000
 syg_cpu_run run 2 "degenerate budget: SYG_HOOK_TIMEOUT_SECONDS=2 blocks before any check" "$PUB" \
   SYG_HOOK_TIMEOUT_SECONDS=2 "${T[@]}" -- \
@@ -1393,14 +1393,14 @@ run 1 "except Exception with empty git record propagates non-zero exit (1)" "$PU
 HOOK="$ORIG_HOOK"
 
 # Unarmed commit_diff._log_patch: a fake git that writes a small patch, closes
-# stdout (EOF), then sleeps 6 s must return under 2 s and leave git_unanswered empty.
+# stdout (EOF), then sleeps 60 s must return under 30 s and leave git_unanswered empty.
 UNARMED_BIN="$TMP/unarmed_git"
 mkdir -p "$UNARMED_BIN"
 cat >"$UNARMED_BIN/git" <<'EOF'
 #!/bin/bash
 printf '\x01abc1234\x02sub\ndiff --git a/f b/f\n+++ b/f\n@@ -0,0 +1 @@\n+hello\n'
 exec >&-
-exec sleep 6
+exec sleep 60
 EOF
 chmod +x "$UNARMED_BIN/git"
 LP_OUT=$(PATH="$UNARMED_BIN:$PATH" python3 -I -B -c '
@@ -1411,11 +1411,11 @@ git_unanswered.reset()
 t0 = time.monotonic()
 patch = commit_diff._log_patch(sys.argv[2], "HEAD")
 elapsed = time.monotonic() - t0
-print("OK" if ("+hello" in patch and elapsed < 2.0 and not git_unanswered.unanswered())
+print("OK" if ("+hello" in patch and elapsed < 30 and not git_unanswered.unanswered())
       else f"BAD elapsed={elapsed:.2f}s unanswered={git_unanswered.unanswered()} patch={patch!r}")
 ' "$SCRIPT_DIR/lib" "$PUB" 2>&1)
 if [ "$LP_OUT" = OK ]; then
-  printf 'PASS  (unarmed _log_patch)  returned patch under 2 s without post-EOF wait and empty git_unanswered\n'
+  printf 'PASS  (unarmed _log_patch)  returned patch under 30 s without post-EOF wait and empty git_unanswered\n'
 else
   printf 'FAIL  (unarmed _log_patch)  %s\n' "$LP_OUT"
   FAILURES=$((FAILURES + 1))

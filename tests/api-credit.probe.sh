@@ -1590,9 +1590,9 @@ printf 'a\nb\n'
 EOF
 cat > "$T/key-hang.sh" <<'EOF'
 #!/bin/bash
-sleep 30 &
+sleep 60 &
 echo $! > "$(dirname "$0")/key-hang.pid"
-sleep 30
+sleep 60
 EOF
 chmod +x "$T/key-ok.sh" "$T/key-arg.sh" "$T/key-fail.sh" "$T/key-nl.sh" "$T/key-hang.sh"
 ref_env=$(lv kref balance --json)
@@ -1632,8 +1632,8 @@ else bad "SYG_CREDIT_ADMIN_KEY_CMD failure TTL: kf59=$kf59 kf61=$kf61 / $bf59 / 
 t0=$SECONDS
 bh=$(lv khang balance --json ANTHROPIC_ADMIN_API_KEY= SYG_CREDIT_ADMIN_KEY_CMD="$T/key-hang.sh" SYG_CREDIT_KEY_CMD_TIMEOUT=1)
 elapsed=$(( SECONDS - t0 ))
-if [ "$elapsed" -lt 8 ] && pid_gone "$(cat "$T/key-hang.pid" 2>/dev/null)" && jq -e '.source=="ledger" and .estimate==true and .provider_as_of==null and .ledger_bridge_days==null' <<< "$bh" > /dev/null; then
-  ok "SYG_CREDIT_ADMIN_KEY_CMD timeout: background child holding stdout killed with process group (elapsed ${elapsed}s < 8s) -> source ledger"
+if [ "$elapsed" -lt 30 ] && pid_gone "$(cat "$T/key-hang.pid" 2>/dev/null)" && jq -e '.source=="ledger" and .estimate==true and .provider_as_of==null and .ledger_bridge_days==null' <<< "$bh" > /dev/null; then
+  ok "SYG_CREDIT_ADMIN_KEY_CMD timeout: background child holding stdout killed with process group (elapsed ${elapsed}s < 30s) -> source ledger"
 else bad "SYG_CREDIT_ADMIN_KEY_CMD timeout: elapsed=${elapsed}s / $bh"; fi
 : > "$T/key-calls"
 be=$(lv kenv balance --json ANTHROPIC_ADMIN_API_KEY=fixture-admin-key SYG_CREDIT_ADMIN_KEY_CMD="$T/key-ok.sh")

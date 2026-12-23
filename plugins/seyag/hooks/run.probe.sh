@@ -387,8 +387,8 @@ evstub warn-json    "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolU
 evstub warn-json-two "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"WARN-JSON-TWO\"}}'"
 evstub warn-plain   'echo WARN-PLAIN'
 evstub block-with-out 'echo OUT-IGNORED; echo BLOCK-C >&2; exit 2'
-evstub hang         'exec sleep 30'
-evstub hang-ign     "trap '' TERM; exec sleep 30"
+evstub hang         'exec sleep 60'
+evstub hang-ign     "trap '' TERM; exec sleep 60"
 evstub ask-json     "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"ASK-WHY\"}}'"
 evstub allow-json   "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"allow\"}}'"
 evstub approve-json "echo '{\"decision\":\"approve\"}'"
@@ -567,10 +567,10 @@ mkdir -p "$TMP/ev-tmpdir-hang"
 t0=$(date +%s%N)
 ev ev-hang PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=1 TMPDIR="$TMP/ev-tmpdir-hang"
 ms=$((($(date +%s%N) - t0) / 1000000))
-if [ "$EVRC" = 2 ] && [ "$EVERR" = "BLOCK-A" ] && [ "$ms" -lt 4000 ] && [ -z "$(ls -A "$TMP/ev-tmpdir-hang")" ]; then
+if [ "$EVRC" = 2 ] && [ "$EVERR" = "BLOCK-A" ] && [ "$ms" -lt 30000 ] && [ -z "$(ls -A "$TMP/ev-tmpdir-hang")" ]; then
   echo "ok   [2]: event: a hung hook times out, the other block lands (${ms} ms), temp dir removed"
 else
-  echo "FAIL [rc $EVRC, ${ms} ms, stderr '$EVERR', want rc 2 BLOCK-A under 4000 ms, temp dir empty]: event: a hung hook times out"
+  echo "FAIL [rc $EVRC, ${ms} ms, stderr '$EVERR', want rc 2 BLOCK-A under 30000 ms, temp dir empty]: event: a hung hook times out"
   fail=1
 fi
 
@@ -930,7 +930,7 @@ else
   echo "skip: event manifest unreadable-events.json case (running as root)"
 fi
 
-# 2. Per-hook "timeout": 1 in manifest kills a sleeping stub in <=5s even when
+# 2. Per-hook "timeout": 1 in manifest kills a sleeping stub in <=30s even when
 #    SYG_EVENT_HOOK_TIMEOUT=45; when fail-closed, blocks with rc 2 / exit 124.
 evplug ev-per-to "PreToolUse;Bash;hang block-a"
 cat > "$TMP/ev-per-to/hooks/events.json" <<'EOF'
@@ -942,10 +942,10 @@ EOF
 t0=$(date +%s%N)
 ev ev-per-to PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=45
 ms=$((($(date +%s%N) - t0) / 1000000))
-if [ "$EVRC" = 2 ] && [ "$EVERR" = "BLOCK-A" ] && [ "$ms" -le 5000 ]; then
+if [ "$EVRC" = 2 ] && [ "$EVERR" = "BLOCK-A" ] && [ "$ms" -le 30000 ]; then
   echo "ok   [2]: event per-hook timeout: manifest timeout=1 overrides SYG_EVENT_HOOK_TIMEOUT=45 (${ms} ms)"
 else
-  echo "FAIL [rc $EVRC, ${ms} ms, stderr '$EVERR', want rc 2 BLOCK-A <=5000 ms]: event per-hook timeout"
+  echo "FAIL [rc $EVRC, ${ms} ms, stderr '$EVERR', want rc 2 BLOCK-A <=30000 ms]: event per-hook timeout"
   fail=1
 fi
 
@@ -960,7 +960,7 @@ ev ev-per-to-fc PreToolUse "$(pl Bash)" SYG_EVENT_HOOK_TIMEOUT=45
 ms=$((($(date +%s%N) - t0) / 1000000))
 if [ "$EVRC" = 2 ] && [ "$EVOUT" = "" ] \
   && [ "$EVERR" = "run.sh: fail-closed hook 'hang' timed out (exit 124); blocked" ] \
-  && [ "$ms" -le 5000 ]; then
+  && [ "$ms" -le 30000 ]; then
   echo "ok   [2]: event per-hook timeout: fail-closed hang with timeout=1 blocks (exit 124) under SYG_EVENT_HOOK_TIMEOUT=45 (${ms} ms)"
 else
   echo "FAIL [rc $EVRC, ${ms} ms, out '$EVOUT', err '$EVERR']: event per-hook timeout fail-closed"

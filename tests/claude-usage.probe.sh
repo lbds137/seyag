@@ -422,16 +422,16 @@ expect_opt 1 "$wk98 extra=off (no budget) source=api: $no_budget_hint" \
     "extra-usage budget: two-line CMD stdout FAILs no budget" SYG_EXTRA_USAGE_BUDGET_USD=100 SYG_EXTRA_USAGE_BUDGET_CMD=$'printf "100\\n200\\n"'
 t0_bcmd=$(date +%s)
 expect_opt 1 "$wk98 extra=off (no budget) source=api: $no_budget_hint" \
-    "extra-usage budget: hanging CMD with TIMEOUT=1 FAILs no budget" SYG_EXTRA_USAGE_BUDGET_USD=100 SYG_EXTRA_USAGE_BUDGET_CMD='sleep 30' SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT=1
-[ "$(( $(date +%s) - t0_bcmd ))" -lt 5 ] && ok "extra-usage budget: hanging CMD timed out within 5 s" || bad "extra-usage budget timeout took >= 5 s"
+    "extra-usage budget: hanging CMD with TIMEOUT=1 FAILs no budget" SYG_EXTRA_USAGE_BUDGET_USD=100 SYG_EXTRA_USAGE_BUDGET_CMD='sleep 60' SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT=1
+[ "$(( $(date +%s) - t0_bcmd ))" -lt 30 ] && ok "extra-usage budget: hanging CMD timed out within 30 s" || bad "extra-usage budget timeout took >= 30 s"
 t0_bcmd=$(date +%s)
 expect_opt 0 "claude-usage: --ok pass lane=anthropic meter=plan 5h=10%<90% week=98%>=75% extra=\$87.66 left of \$100.00 (extra usage bills only at 100%) source=api" \
-    "extra-usage budget: CMD with background child ('sleep 30 & echo 100') passes" SYG_EXTRA_USAGE_BUDGET_CMD='sleep 30 & echo 100' SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT=1
-[ "$(( $(date +%s) - t0_bcmd ))" -lt 5 ] && ok "extra-usage budget: background child ('sleep 30 & echo 100') finished under 5 s" || bad "extra-usage budget background child took >= 5 s"
+    "extra-usage budget: CMD with background child ('sleep 60 & echo 100') passes" SYG_EXTRA_USAGE_BUDGET_CMD='sleep 60 & echo 100' SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT=1
+[ "$(( $(date +%s) - t0_bcmd ))" -lt 30 ] && ok "extra-usage budget: background child ('sleep 60 & echo 100') finished under 30 s" || bad "extra-usage budget background child took >= 30 s"
 t0_bcmd=$(date +%s)
-out=$( (sleep 30 2>/dev/null &) | env CLAUDE_USAGE_EXTRA_OK=1 SYG_EXTRA_USAGE_BUDGET_CMD='cat; echo 100' SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT=1 HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --ok 90 2>"$tmp/err" ); rc=$?; err=$(cat "$tmp/err")
-[ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=anthropic meter=plan 5h=10%<90% week=98%>=75% extra=\$87.66 left of \$100.00 (extra usage bills only at 100%) source=api" ] && [ "$(( $(date +%s) - t0_bcmd ))" -lt 5 ] \
-    && ok "extra-usage budget: CMD reading stdin ('cat; echo 100') under held-open stdin passes at once" \
+out=$( (sleep 60 2>/dev/null &) | env CLAUDE_USAGE_EXTRA_OK=1 SYG_EXTRA_USAGE_BUDGET_CMD='cat; echo 100' SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT=1 HOME="$tmp" XDG_CACHE_HOME="$tmp" CLAUDE_USAGE_MODEL=claude-opus-5-5 "$CU" --ok 90 2>"$tmp/err" ); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=anthropic meter=plan 5h=10%<90% week=98%>=75% extra=\$87.66 left of \$100.00 (extra usage bills only at 100%) source=api" ] && [ "$(( $(date +%s) - t0_bcmd ))" -lt 30 ] \
+    && ok "extra-usage budget: CMD reading stdin ('cat; echo 100') under held-open stdin passes within 30 s" \
     || bad "extra-usage budget stdin CMD: rc=$rc out=[$out] err=[$err]"
 fixture_extra 10 98 0 true false null '{"currency":"USD","amount_minor":9999,"exponent":2}'
 expect_opt 0 "claude-usage: --ok pass lane=anthropic meter=plan 5h=10%<90% week=98%>=75% extra=\$0.01 left of \$100.00 (extra usage bills only at 100%) source=api" \

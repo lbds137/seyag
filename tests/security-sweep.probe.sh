@@ -79,6 +79,7 @@ if [ -f "$T/gh-hold" ]; then
     [ -e "\$_hold" ] && break
     sleep 0.1
   done
+  [ -e "\$_hold" ] || : > "\$_hold.expired"
 fi
 ep=""
 for arg in "\$@"; do
@@ -920,16 +921,14 @@ fi
 if row_on 9i; then
 reset_state
 mkdir -p "$T/fixtures/example-org_widget"
-rm -f "$T/gh-release-9i"
+rm -f "$T/gh-release-9i" "$T/gh-release-9i.expired"
 printf '%s\n' "$T/gh-release-9i" > "$T/gh-hold"
-t0=$SECONDS
 run_ss --session-line --cap 1 -R example-org/widget
-elapsed=$((SECONDS - t0))
 : > "$T/gh-release-9i"
-if [ "$rc" -eq 124 ] && [ "$elapsed" -le 8 ] && [ ! -s "$T/out" ] && [ ! -s "$T/err" ]; then
-  ok "9i --session-line --cap 1 with held gh exits 124 before hold ends (${elapsed}s <= 8s)"
+if [ "$rc" -eq 124 ] && [ ! -e "$T/gh-release-9i.expired" ] && [ ! -s "$T/out" ] && [ ! -s "$T/err" ]; then
+  ok "9i --session-line --cap 1 with held gh exits 124 before the hold ended"
 else
-  bad "9i --session-line --cap 1 (rc=$rc, elapsed=${elapsed}s)" "out=$(cat "$T/out") err=$(cat "$T/err")"
+  bad "9i --session-line --cap 1 (rc=$rc, hold ran out: $([ -e "$T/gh-release-9i.expired" ] && echo yes || echo no))" "out=$(cat "$T/out") err=$(cat "$T/err")"
 fi
 fi
 
