@@ -3,10 +3,10 @@ id: TASK-308
 title: >-
   One /proc cwd scan for safe-worktree-clean and driver-retire (driver-retire
   copies proc_scan's cwd mode)
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-30T04:22:00Z'
-updated_date: '2026-12-23T14:50:25Z'
+updated_date: '2026-12-23T17:19:01Z'
 labels:
   - bin
   - lane-b
@@ -23,9 +23,9 @@ driver-retire's proc_cwds (#502) embeds a copy of safe-worktree-clean's proc_sca
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One implementation of the cwd scan; both tools call it
-- [ ] #2 Both probes still pass; a scan that exits 0 without its end marker refuses in both
-- [ ] #3 driver-retire refuses while a process started from another folder runs a program, or names a path, inside the clone; pinned by a row that is red before the change
+- [x] #1 One implementation of the cwd scan; both tools call it
+- [x] #2 Both probes still pass; a scan that exits 0 without its end marker refuses in both
+- [x] #3 driver-retire refuses while a process started from another folder runs a program, or names a path, inside the clone; pinned by a row that is red before the change
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -36,3 +36,13 @@ Review leftovers that belong to this task (read against the code 2026-12-17, sti
 - Since #903, proc_scan also counts a process executable and its path arguments. driver-retire still reads only the cwd, so it can move a clone away under a running program that was started from another folder. The shared helper should give it the same rule. Raised from low to medium for that reason.
 - #903 review lows for the same helper: compute normpath and realpath once per argument instead of once per tree; realpath on an argument under a hung mount can block the scan; say in the README that a script inside a tree that runs the cleaner itself does not hold that tree; replace the fixed 0.3 s sleep in the probe with a readiness wait. safe-worktree-clean is at 3098 of its 3100 lines, so moving the scan out also makes room.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped in #911 (ac7e4c7c). Both tools call `lib/proc_scan.sh`, which runs the one walk in `lib/proc_scan.py`; a homes row fails a second `/proc` listing. driver-retire now also refuses for a program run from, or a path named, inside the clone, and still leaves out itself and its children.
+
+A scan without its end marker, with a non-zero exit, past 30 seconds, or with no helper file is "unknown": the cleaner holds the tree or lock, driver-retire refuses. The cleaner used to accept an empty scan with exit 0 in all three places it scans.
+
+Twenty mutations were caught in the cloud. A 21st (driver-retire scanning in the cleaner's mode, so counting itself) survived until case b2 in `tests/driver-retire.probe.sh` gained a row. The hung-mount deadline is tested with a sleeping stand-in, not a real mount. The review lows are carried for the next change to these files.
+<!-- SECTION:FINAL_SUMMARY:END -->
