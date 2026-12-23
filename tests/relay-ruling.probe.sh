@@ -64,7 +64,7 @@ cat >"$T" <<'EOF'
 {"type":"user","timestamp":"2026-11-02T23:02:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"t10"}]},"toolUseResult":{"questions":[{"question":"Proceed zz2?","options":[{"label":"Yes zz2"},{"label":"No zz2"}]}],"answers":{"Proceed zz2?":"Neither: wait for the review zz2"}}}
 {"type":"user","timestamp":"2026-11-02T23:03:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"t11"}]},"toolUseResult":{"questions":[{"question":"Allow zz3?","options":[{"label":"Allow zz3"},{"label":"Don't allow zz3"}]}],"answers":{"Allow zz3?":"Don't allow zz3"}}}
 {"type":"user","timestamp":"2026-11-02T23:04:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"t12"}]},"toolUseResult":{"questions":[{"question":"Deploy zz4b?","multiSelect":true,"options":[{"label":"Allow zz4b"},{"label":"Don't deploy zz4b"}]}],"answers":{"Deploy zz4b?":"Allow zz4b, Don't deploy zz4b"}}}
-{"type":"user","timestamp":"2026-11-02T23:05:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"t13"}]},"toolUseResult":{"questions":[{"question":"Free words zz5b?"}],"answers":{"Free words zz5b?":"free words here zz5b"}}}
+{"type":"user","timestamp":"2026-11-02T23:05:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"t13"}]},"toolUseResult":{"questions":[{"question":"Free words zz5b?"}],"answers":{"Free words zz5b?":"free words here zz5b"},"annotations":{"Free words zz5b?":{"notes":"first line zz8b\nsecond  line zz8b"}}}}
 {"type":"api-request-blob","timestamp":null,"sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"Ship it after the gate"}}
 {"type":"api-request-blob","timestamp":null,"sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"blob only ruling zz7"}}
 not json
@@ -300,8 +300,9 @@ run --to alpha --quote "allow zz1" --transcript "$T"
   || bad "label fragment mixed (rc $rc: $out)"
 
 run --to alpha --quote "Aliases zz1" --transcript "$T"
-[ "$rc" = 0 ] && has "The owner picked (" && has '  all the options they picked for it: "Aliases zz1; Don'"'"'t allow zz1; keep the old ones, but only until Friday zz1"' \
-  && ok "a ticked label in a mixed answer: picked, the whole answer listed as before" || bad "ticked label mixed (rc $rc: $out $err)"
+[ "$rc" = 0 ] && has "The owner picked (" && has '  all the options they picked for it: "Aliases zz1; Don'"'"'t allow zz1"' \
+  && has '  they also wrote: "keep the old ones, but only until Friday zz1"' \
+  && ok "a ticked label in a mixed answer: picked, the ticked options and the typed text named apart" || bad "ticked label mixed (rc $rc: $out $err)"
 
 run --to alpha --quote "Aliases zz1; Don't allow zz1; keep the old ones, but only until Friday zz1" --transcript "$T"
 [ "$rc" = 0 ] && has "The owner wrote in their answer (" && ! has "excerpt" \
@@ -332,6 +333,14 @@ run --to alpha --quote "words here zz5b" --transcript "$T"
 run --to alpha --quote "free words here zz5b" --transcript "$T"
 [ "$rc" = 0 ] && has "The owner picked (" && ok "an answer to a question without options is a pick, matched whole" \
   || bad "no-options whole (rc $rc: $out $err)"
+
+run --to alpha --quote "first line zz8b second line zz8b" --transcript "$T"
+[ "$rc" = 0 ] && has "The owner wrote in a note on their answer (" && ! has "their whole note" \
+  && ok "a note over two lines, quoted whole: no second copy of it" || bad "multi-line note whole (rc $rc: $out $err)"
+
+run --to alpha --quote "second line zz8b" --transcript "$T"
+[ "$rc" = 0 ] && has '  their whole note on it: "first line zz8b second line zz8b"' \
+  && ok "a run of a note over two lines: the whole note printed on one line" || bad "multi-line note run (rc $rc: $out $err)"
 
 # Owner name and needs-section knobs: the header name, the destructive-step line's section.
 run --to alpha --quote "Ship it after the gate" --transcript "$T"
@@ -840,10 +849,10 @@ run --to alpha --quote "freeze the beta release" --transcript "$t/flat-agy/trans
 
 # Mid-turn owner messages stored as queued_command attachments whose prompt is a list of content blocks: the text
 # blocks are read. The list form's enqueue entry has no content, so the stamp is the attachment's own time, which is
-# the time it was sent (the enqueue and the attachment share a minute here, as the logs do within milliseconds).
+# the time it was sent (in the logs the two are milliseconds apart; a minute here shows which one is read).
 lp="$t/listprompt.jsonl"
 cat >"$lp" <<'EOF'
-{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-03T09:15:00.000Z","sessionId":"eeff-3333"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-03T09:14:00.000Z","sessionId":"eeff-3333"}
 {"type":"attachment","timestamp":"2026-11-03T09:15:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","humanTurn":true,"commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"paint the shed\nblue instead"}]}}
 {"type":"attachment","timestamp":"2026-11-03T10:00:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","humanTurn":true,"commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}},"stray bare string",{"type":"text","text":5},{"type":"text","text":"keep the green door"}]}}
 {"type":"attachment","timestamp":"2026-11-03T11:00:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","humanTurn":true,"commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}}
