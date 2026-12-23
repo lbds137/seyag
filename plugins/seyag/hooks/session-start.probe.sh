@@ -139,6 +139,104 @@ runenv compact "$TMP/rules-linked" SYG_PROFILE=none
 [ "$RC" = 0 ] && [ -z "$OUT" ] && ok "SYG_PROFILE=none, compact: no checklist" || bad "profile none compact: expected empty output" "$OUT"
 runenv compact "$TMP/rules-linked" SYG_PROFILE=none SYG_ENABLE=rules
 [ "$RC" = 0 ] && valid && grep -q 'POST-COMPACTION RECOVERY' <<<"$(ctx)" && ok "SYG_PROFILE=none SYG_ENABLE=rules, compact: checklist back" || bad "enable rules compact: expected the checklist" "$OUT"
+# Post-compaction notice (component compact-notice, inside `rules`). compact-trigger
+# writes $STATE_DIR/compact-trigger-<session_id> at PreCompact; session-start reads
+# it once, only when it is fresh (15 min) and holds exactly auto or manual.
+CT_HM='[0-2][0-9]:[0-5][0-9]'
+CT_CHECK_L1='POST-COMPACTION RECOVERY (structural checklist — act before new work):'
+CT_AUTO_L2='It was automatic: in your first reply, tell the owner in one short sentence that the session compacted.'
+CT_MAN_L2="It was requested: don't announce it."
+CT_SYS_RE='^This session compacted automatically at [0-2][0-9]:[0-5][0-9]\. No need to compact it again\.$'
+CT_FILE="$TMP/state/compact-trigger-probe"
+mkdir -p "$TMP/state"
+ct_l1() { # $1 = auto | manual | (empty: trigger unknown) → regex for line 1
+  printf '^This session was compacted just now \\(%s%s\\)\\. Any earlier suggestion, plan or pick to compact is done: don'\''t repeat it\\.$' "$CT_HM" "${1:+, $1}"
+}
+rm -f "$CT_FILE"
+printf 'auto' >"$CT_FILE"
+runenv compact "$TMP/rules-linked"
+if [ "$RC" = 0 ] && valid && grep -qxE "$(ct_l1 auto)" <<<"$(ctx | sed -n 1p)" \
+  && [ "$(ctx | sed -n 2p)" = "$CT_AUTO_L2" ] && [ "$(ctx | sed -n 3p)" = "$CT_CHECK_L1" ] \
+  && grep -qxE "$CT_SYS_RE" <<<"$(jq -r '.systemMessage // empty' <<<"$OUT")" && [ ! -e "$CT_FILE" ]; then
+  ok "compact, trigger auto (fresh): notice line 1, automatic line 2, systemMessage, file deleted after the read"
+else
+  bad "compact, trigger auto: expected notice lines 1-2, the checklist from line 3, systemMessage, file gone" "$OUT"
+fi
+printf 'manual' >"$CT_FILE"
+runenv compact "$TMP/rules-linked"
+if [ "$RC" = 0 ] && valid && grep -qxE "$(ct_l1 manual)" <<<"$(ctx | sed -n 1p)" \
+  && [ "$(ctx | sed -n 2p)" = "$CT_MAN_L2" ] && [ "$(ctx | sed -n 3p)" = "$CT_CHECK_L1" ] \
+  && jq -e 'has("systemMessage") | not' <<<"$OUT" >/dev/null 2>&1 && [ ! -e "$CT_FILE" ]; then
+  ok "compact, trigger manual: line 1 manual, \"don't announce it\", no systemMessage"
+else
+  bad "compact, trigger manual: expected manual notice, no systemMessage" "$OUT"
+fi
+rm -f "$CT_FILE"
+runenv compact "$TMP/rules-linked"
+if [ "$RC" = 0 ] && valid && grep -qxE "$(ct_l1)" <<<"$(ctx | sed -n 1p)" \
+  && [ "$(ctx | sed -n 2p)" = "$CT_CHECK_L1" ] && jq -e 'has("systemMessage") | not' <<<"$OUT" >/dev/null 2>&1; then
+  ok "compact, no trigger file: line 1 with the time only, no line 2, no systemMessage"
+else
+  bad "compact, no trigger file: expected time-only line 1 and no line 2" "$OUT"
+fi
+printf 'auto' >"$CT_FILE"
+touch -d '20 minutes ago' "$CT_FILE"
+runenv compact "$TMP/rules-linked"
+if [ "$RC" = 0 ] && valid && grep -qxE "$(ct_l1)" <<<"$(ctx | sed -n 1p)" \
+  && [ "$(ctx | sed -n 2p)" = "$CT_CHECK_L1" ] && jq -e 'has("systemMessage") | not' <<<"$OUT" >/dev/null 2>&1; then
+  ok "compact, trigger file older than 15 minutes: treated as no file"
+else
+  bad "compact, stale trigger file: expected the unknown-trigger notice" "$OUT"
+fi
+rm -f "$CT_FILE"
+printf 'junk' >"$CT_FILE"
+runenv compact "$TMP/rules-linked"
+if [ "$RC" = 0 ] && valid && grep -qxE "$(ct_l1)" <<<"$(ctx | sed -n 1p)" \
+  && [ "$(ctx | sed -n 2p)" = "$CT_CHECK_L1" ] && jq -e 'has("systemMessage") | not' <<<"$OUT" >/dev/null 2>&1; then
+  ok "compact, trigger file with junk content: treated as no file"
+else
+  bad "compact, junk trigger file: expected the unknown-trigger notice" "$OUT"
+fi
+rm -f "$CT_FILE"
+printf 'auto' >"$TMP/state/compact-trigger-other-session"
+runenv compact "$TMP/rules-linked"
+if [ "$RC" = 0 ] && valid && grep -qxE "$(ct_l1)" <<<"$(ctx | sed -n 1p)" \
+  && jq -e 'has("systemMessage") | not' <<<"$OUT" >/dev/null 2>&1 \
+  && [ "$(cat "$TMP/state/compact-trigger-other-session" 2>/dev/null)" = auto ]; then
+  ok "compact, another session's trigger file: not used and not deleted"
+else
+  bad "compact, another session's trigger file: expected unknown notice and the file kept" "$OUT"
+fi
+rm -f "$TMP/state/compact-trigger-other-session"
+printf 'auto' >"$CT_FILE"
+runenv compact "$TMP/rules-linked" SYG_DISABLE=compact-notice
+if [ "$RC" = 0 ] && valid && [ "$(ctx | sed -n 1p)" = "$CT_CHECK_L1" ] \
+  && jq -e 'has("systemMessage") | not' <<<"$OUT" >/dev/null 2>&1; then
+  ok "SYG_DISABLE=compact-notice, compact: checklist first, no systemMessage"
+else
+  bad "SYG_DISABLE=compact-notice: expected the checklist as line 1 and no systemMessage" "$OUT"
+fi
+rm -f "$CT_FILE"
+printf 'auto' >"$CT_FILE"
+runenv startup "$TMP/rules-linked"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ] \
+  && jq -e 'has("systemMessage") | not' <<<"$OUT" >/dev/null 2>&1; then
+  ok "startup with a trigger file present: no notice, no systemMessage"
+else
+  bad "startup with a trigger file: expected the version line alone" "$OUT"
+fi
+rm -f "$CT_FILE"
+printf 'auto' >"$CT_FILE"
+runenv compact "$TMP/rules-linked" SYG_ROLE_HEADLESS=1
+if [ "$RC" = 0 ] && valid && grep -qxE "$(ct_l1 auto)" <<<"$(ctx | sed -n 1p)" \
+  && [ "$(ctx | sed -n 2p)" = "$CT_CHECK_L1" ] \
+  && grep -qxE "$CT_SYS_RE" <<<"$(jq -r '.systemMessage // empty' <<<"$OUT")"; then
+  ok "headless auto compact: line 1 and systemMessage, no automatic line 2"
+else
+  bad "headless auto compact: expected line 1 and systemMessage, no line 2" "$OUT"
+fi
+rm -f "$CT_FILE"
+
 runenv startup "$TMP/rules-empty" SYG_DISABLE=rules
 if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
   ok "SYG_DISABLE=rules, startup, link missing: version line present, warning absent"

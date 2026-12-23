@@ -154,7 +154,7 @@ agy-plugin-build DIR && agy plugin install DIR
 
 - **Rebuild on every release.** `agy plugin install` takes a snapshot copy, so each seyag release needs a rebuild and a reinstall. agy has no linked or dev install; `/skills reload` reloads skills only.
 - **Do not install `plugins/seyag` directly.** agy then runs its Claude Code converter, whose hook commands lack `--harness agy`, so the PreToolUse guards fail open and allow everything.
-- **Events agy cannot carry.** SessionEnd has no agy event, so `api-credit-ledger` does not run. agy's PostToolUse takes `{}` and no context, so the `pr-monitor-reminder` and `ask-pretext-reminder` reminders are not shown; side-effect hooks such as `classifier-ledger` still run.
+- **Events agy cannot carry.** SessionEnd and PreCompact have no agy event, so `api-credit-ledger` does not run and the post-compaction notice gets no trigger. agy's PostToolUse takes `{}` and no context, so the `pr-monitor-reminder` and `ask-pretext-reminder` reminders are not shown; side-effect hooks such as `classifier-ledger` still run.
 - **What the build changes.** It maps agent model tiers (opus to pro, sonnet to flash, haiku to flash_lite) and adds `trigger: always_on` to `core.md` so agy loads it as an always-on rule. It also maps each agent's `tools` to agy's tool names; an agent without `tools` gets the full list, because agy would otherwise give it a read-only set. It leaves out the Claude Code `hooks/hooks.json`, which agy never loads.
 - **Skill size.** agy loads only the first 24000 bytes of a skill body, so long skills keep their detail in reference files beside `SKILL.md`; `tests/skill-body-cap.probe.sh` fails when a body grows past the cap, or `core.md` past the same limit for a rule file.
 
@@ -170,6 +170,7 @@ Every hook belongs to one component, and each component switches on its own, so 
 |---|---|---|
 | `session` | `session-start` | The version line other tools read, optional machine-gate lines (`SYG_MEM_GATE_CMD`, `SYG_LONG_JOB_CMD`, `SYG_CROSS_REVIEW_CMD`, `SYG_POSTURE_CMD`, `SYG_TASK_CLAIM_CMD`, `SYG_PICK_CMD`; the four driver-only ones gated by `driver-lines`), and aging out state files. Always runs; it cannot be disabled. |
 | `rules` | (none: gates parts of `session-start`) | The rules-link warning at startup/clear and the post-compaction checklist. |
+| `compact-notice` | `compact-trigger` | Inside `rules`, so it needs `rules` too. `compact-trigger` (PreCompact) records whether the compaction was automatic or manual; session start reads that file once (only while it is 15 minutes old or less) and puts a line saying the session just compacted above the checklist. An automatic one also adds a top-level `systemMessage`, and the owner is told in the first reply; a headless run gets no request to announce it. |
 | `security` | (none: gates part of `session-start`) | Opt-in component (`SYG_ENABLE=security`; `SYG_SECURITY_SWEEP=1` and bare `SYG_SECURITY_SWEEP_REPOS` are deprecated), headless-off: runs `security-sweep --session-line --cap 2` (a built-in 2 s cap; no `timeout` binary needed) at startup/clear (`SYG_SECURITY_SWEEP_REPOS` scopes it) and appends one line when open GitHub security alerts exist. Under `SYG_STABLE_PROMPT=1` the sweep is skipped and a fixed pointer line is printed instead. When a project `.claude/seyag.toml` turns it off (the user scope would have run it), session start names that file (the notice is silenced only by dropping `security` from the user scope). |
 | `driver-lines` | (none: gates part of `session-start`) | The memory-gate, long-job, cross-family review and pick-command lines (`SYG_MEM_GATE_CMD`, `SYG_LONG_JOB_CMD`, `SYG_CROSS_REVIEW_CMD`, `SYG_PICK_CMD`): driver-only, so a headless-worker launcher sets `SYG_DISABLE=driver-lines`. |
 | `route` | `route-check` | Approved model route check at session start. |
@@ -237,6 +238,7 @@ A project that keeps the plugin disabled, so that its skills and agents do not l
     "PostToolUse": [{"hooks": [{"type": "command", "command": "bash /path/to/seyag/plugins/seyag/hooks/run.sh --event PostToolUse"}]}],
     "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "bash /path/to/seyag/plugins/seyag/hooks/run.sh --event PostToolUseFailure"}]}],
     "Stop": [{"hooks": [{"type": "command", "command": "bash /path/to/seyag/plugins/seyag/hooks/run.sh --event Stop"}]}],
+    "PreCompact": [{"hooks": [{"type": "command", "command": "bash /path/to/seyag/plugins/seyag/hooks/run.sh --event PreCompact"}]}],
     "SessionEnd": [{"hooks": [{"type": "command", "command": "bash /path/to/seyag/plugins/seyag/hooks/run.sh --event SessionEnd"}]}]
   }
 }
