@@ -1016,8 +1016,8 @@ def calibrate(amount_raw, at_raw, kind_raws=()):
     now = utcnow()
     t = now if at_raw is None else parse_instant(at_raw)
     if t is None:
-        usage_exit("--at needs a full ISO-8601 timestamp with an offset or Z (an anchor is a "
-                   "precise instant), got %r" % at_raw)
+        usage_exit("--at needs a full ISO-8601 timestamp with an offset or Z, within years 1 to "
+                   "9999 in UTC (an anchor is a precise instant), got %r" % at_raw)
     t = t.replace(microsecond=0)   # the stored instant has whole seconds; compute with that one
     if t > now:
         usage_exit("--at %s is later than now (%s)" % (iso(t), iso(now)))
