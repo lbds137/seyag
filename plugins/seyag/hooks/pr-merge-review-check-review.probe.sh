@@ -961,6 +961,15 @@ invoke 'gh pr merge 2002 --rebase'
 assert_exit "diff fetch fails: gate unchanged, still blocks on the review" 2
 assert_stderr_has "…review still injected" 'LGTM. No actionable findings.'
 assert_stderr_lacks "…and no claim paragraph" 'CLAIM-SHAPED'
+
+# A claim-diff lib that cannot load costs the claim paragraph, never the gate.
+new_case; SHIM_PR_DIFF="$DIFF_CLAIM"; SHIM_DIFF_EXIT=0
+LIB_DIR_OVERRIDE="$WORK/badclaimlib.$CASE_N"; mkdir -p "$LIB_DIR_OVERRIDE"
+printf 'raise ImportError("broken on purpose")\n' > "$LIB_DIR_OVERRIDE/pr_claim_diff.py"
+invoke 'gh pr merge 2002'
+assert_exit "claim-diff lib cannot load: still blocks to surface the review" 2
+assert_stderr_lacks "…and no claim paragraph" 'CLAIM-SHAPED'
+LIB_DIR_OVERRIDE=''
 SHIM_DIFF_EXIT=0
 SHIM_PR_DIFF=''
 

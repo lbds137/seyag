@@ -235,6 +235,7 @@ run 2 "backslash before a closing single quote" "git commit -m 'a\\' | grep 'x'"
 # does truncate the commit output that `echo` prints.
 run 2 "quoted substitution hides the commit from the pipe scan" 'echo "$(git commit -m x)" | tail -5'
 run 2 "same via a backtick substitution"                        'echo "`git push origin b`" | head -3'
+run 2 "commit beside a \${x:-a #b} in one substitution"         'echo "$(echo ${x:-a #b}; git commit -m x | tail -5)"'
 # RULE 2 gets the SAME span protection: a gh read captured via a substitution and
 # piped to a truncator truncates the read exactly as the direct pipe would, so it
 # must block too — the git-only version of this scan left it exposed.

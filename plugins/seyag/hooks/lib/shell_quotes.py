@@ -1,11 +1,10 @@
 """Shell quote stripping, shared by every hook that has to scan a command line.
 
 SEYAG PLUGIN COPY: vendored from the Tzurot repo's .claude/hooks/lib. In this
-plugin its consumers are the hooks listed under CONSUMERS below, each pinned by
-its .probe.sh; this module is also pinned directly by tests/shell_quotes.probe.sh
-(all run via tests/run-probes.sh). The CONSUMERS list below names this
-plugin's consumers first, then Tzurot's; mentions of Tzurot hooks and of the
-TS test are kept for provenance and say so.
+plugin its consumers are the files that import it, each pinned by its own
+.probe.sh; this module is also pinned directly by tests/shell_quotes.probe.sh
+(all run via tests/run-probes.sh). Mentions of Tzurot hooks and of the TS test
+are kept for provenance and say so.
 
 WHY THIS IS A MODULE AND NOT THREE COPIES
 -----------------------------------------
@@ -58,30 +57,8 @@ bash treats them as. `strip_heredoc_bodies` is its companion — without it a
 span holding the repo's canonical `$(cat <<'EOF' … EOF)` commit message would
 be scanned including the message body.
 
-CONSUMERS
----------
-In this plugin (hooks/):
-    lossy-pipe-guard.sh           strip_quoted, strip_heredoc_bodies,
-                                  substitution_span_offsets,
-                                  substitution_spans_matching, heredoc_openers,
-                                  HEREDOC_OPENER
-    cwd-drift-guard.sh            strip_quoted_indexed, strip_heredoc_bodies,
-                                  QUOTED_SPAN, ESCAPED_BLANK (substitution-blind,
-                                  the lower-stakes drift-warning case)
-    grep-escaped-dollar-guard.sh  strip_heredoc_bodies
-    pr-body-ref-gate.sh           MASK_FILL, MAX_WRAPPER_DEPTH, masked_view,
-                                  simple_commands, unwrap_runners,
-                                  wrapped_command_strings
-    pr-monitor-reminder.sh        _words, strip_heredoc_bodies
-    broad-walk-guard.sh           command_pipelines (the shared command splitter),
-                                  unwrap_runners, strip_redirections
-    lib/delete_commands.py        command_pipelines, unwrap_runners,
-    (for cache-rm-redirect.sh     strip_redirections
-     and recursive-rm-guard.sh)
-    lib/turn_scan.py              strip_quoted_indexed, QUOTED_SPAN, ESCAPED_BLANK,
-    (for lesson-claim-check.sh)   simple_commands, unwrap_runners, strip_redirections,
-                                  strip_heredoc_bodies, heredoc_openers,
-                                  substitution_spans, wrapped_command_strings
+The importers are found with `git grep -lE "shell_quotes" -- plugins`; each is
+pinned by its own .probe.sh.
 Tzurot's own copy of this module also serves its develop-code-commit-guard and
 board-commit-branch-gate (the latter uses strip_quoted_indexed plus
 wrapped_command_strings, deliberately not executed_segments, because it
@@ -115,6 +92,7 @@ and in `pnpm quality`.
 
 import bisect
 import collections
+import functools
 import re
 
 
@@ -1370,18 +1348,10 @@ def _extract_spans(text, skip_single_quoted, regions=None):
 
     With `skip_single_quoted` False this extracts every span, recording whether
     its opening delimiter sat inside a closed single-quoted region. On this
-    path an unquoted `#` starts a comment only at a word start (after
-    whitespace or a separator); quote tracking pauses to the newline there and
-    resumes after, and a `#` elsewhere (`${#f[@]}`, `$#`, `a#b`) is a literal
-    whose quotes are tracked normally. It does not model the substitution
-    stack of `_scan_events(bash_words=True)`, so a `#` after a `)` that closed
-    a substitution is read as a word-start comment where bash would not — the
-    blanking consumer treats such spans as never-blankable anyway. The `$(…)`
-    depth walk applies the same word-start comment rule inside the span (a
-    `)` in the comment never closes it; the real close sits past the newline),
-    so a commented-out `)` cannot end a span early any more. It also
-    returns None, meaning "fall back", on reaching a construct whose quoting
-    it cannot model:
+    path the comments are the bash-words scanner's (`_comment_ranges`), outside
+    a span and in its depth walk alike: quote tracking pauses to the newline,
+    and a commented-out `)` closes no span. With it True this returns None,
+    meaning "fall back", on reaching a construct whose quoting it cannot model:
 
     - an unquoted, unescaped `#`: a comment makes its apostrophes literal, but
       whether a `#` starts one depends on word boundaries the scanner does not
@@ -1392,6 +1362,7 @@ def _extract_spans(text, skip_single_quoted, regions=None):
       right for every other case, including `$$'a\\'` where the `$` is the PID
       parameter and the region is plain; that case falls back too, harmlessly.
     """
+    comments = _comment_ranges(text, tuple(regions or ()))
     spans = []
     i = 0
     end_of_text = len(text)
@@ -1427,20 +1398,11 @@ def _extract_spans(text, skip_single_quoted, regions=None):
                 if ch == "#":
                     if skip_single_quoted:
                         return None
-                    # A `#` starts a comment only at a word start — after
-                    # whitespace, a separator or nothing. `${#f[@]}`, `$#` and
-                    # `a#b` are parameter expansions or mid-word text whose
-                    # quotes bash tracks fully; guessing a comment there turned
-                    # quote tracking off for the rest of the line and made a
-                    # later single-quoted region look blankable. This
-                    # approximates _scan_events(bash_words=True), which also
-                    # models the substitution stack; a false "not a comment"
-                    # only leaves quote tracking ON (the over-block direction
-                    # for the blanking consumer).
-                    prev = text[i - 1] if i else ""
-                    if not prev or prev in " \t\f\v;&|()\n":
-                        nl = text.find("\n", i + 1)
-                        comment_end = end_of_text if nl == -1 else nl
+                    # Quote tracking is off to the end of a real comment, and
+                    # stays on past any other `#` (`${#f[@]}`, `$#`, `a#b`).
+                    close = comments.get(i)
+                    if close is not None:
+                        comment_end = close
                     i += 1
                     continue
                 if ch == "'":
@@ -1467,24 +1429,15 @@ def _extract_spans(text, skip_single_quoted, regions=None):
             in_single = i < single_end
             j = i + 2
             depth = 1
-            # Word-start tracking for the comment rule inside the span: a `#`
-            # that begins a word (after a separator, or at the span's start,
-            # which is command position) opens a comment to end-of-line, so a
-            # `)` inside the comment never closes the span and the real close
-            # sits past the newline. Same separator set the single-quote
-            # fallback's `#` rule settled; an escape pair keeps the word
-            # going. Quote state: a `#` inside '…'/"…" is literal, so the
-            # walk tracks quotes — a quoted ` #` used to read as a comment,
-            # skip the span's real `)` and leave it unterminated, which the
-            # blanking consumer then drops from its scan entirely. A quote
-            # that never closes simply stays open to end of text: the `#`s
-            # past it stay gated while the structural `)` count still ends
+            # A comment inside the span (`_comment_ranges`) is skipped whole, so
+            # a `)` in it never closes the span. The walk tracks quotes too: a
+            # quote that never closes stays open to end of text, so the `#`s
+            # past it stay literal while the structural `)` count still ends
             # the span, the over-read direction (a span that opened inside
             # single quotes is inert prose to every consumer anyway). Parens
             # still count inside quotes — the structural rule and its known
             # under-arm (a quoted `)` ends a span early) are unchanged. A
             # consumed heredoc body is skipped whole (`regions` above).
-            word_start = True
             quote = None
             while j < end_of_text:
                 if regions:
@@ -1495,20 +1448,15 @@ def _extract_spans(text, skip_single_quoted, regions=None):
                         # `(#N)` body line read as a comment, swallowed its
                         # `)` and left the span unterminated.
                         j = regions[body_ri][1]
-                        word_start = True
                         continue
                 if text[j] == "\\" and j + 1 < end_of_text:
                     j += 2
-                    word_start = False
                     continue
-                if text[j] == "#" and word_start and quote is None:
-                    nl = text.find("\n", j, end_of_text)
-                    if nl == -1:
-                        j = end_of_text
-                        break
-                    j = nl + 1
-                    word_start = True
-                    continue
+                if text[j] == "#" and quote is None:
+                    close = comments.get(j)
+                    if close is not None:
+                        j = close
+                        continue
                 if text[j] == "(":
                     depth += 1
                 elif text[j] == ")":
@@ -1522,7 +1470,6 @@ def _extract_spans(text, skip_single_quoted, regions=None):
                         quote = '"'
                 elif text[j] == quote:
                     quote = None
-                word_start = text[j] in " \t\f\v\n;&|()"
                 j += 1
             if j >= end_of_text:
                 spans.append((i + 2, None, in_single))
@@ -2802,12 +2749,9 @@ def _lexer_regions(text, offsets, heredoc_regions):
     text: bash reports unexpected EOF, so nothing after runs either way and
     reading its contents as inside-quotes takes the over-arm-removal with
     it. `$"…"` opens a region at its `"` (the `$` stays before it, so a span
-    after `$"` still OPENS the word for the caller's check), a `#`
-    glued directly after a span's closing delimiter is a literal, not a
-    comment (`_tokens`' `$(…)#` rule), and a `#` right after a `\\`-newline
-    continuation pair (or consecutive pairs) takes the character before the
-    continuation as its preceding character, so `echo a\\\n#` is mid-word,
-    not a comment.
+    after `$"` still OPENS the word for the caller's check). A comment is one
+    the bash-words scanner reads (`_comment_ranges`) and this walk reaches
+    outside double quotes: where the two disagree, the text stays code.
 
     Deliberately approximate, and toward NOT-in-quotes whenever unsure —
     a misread span then cuts its window at a raw separator, the over-arm
@@ -2837,15 +2781,8 @@ def _lexer_regions(text, offsets, heredoc_regions):
     si = 0
     i = 0
     q = None
-    literal_hash = False  # a `#` glued to a span's closing delimiter
-    cont_at = -1
-    cont_prev = ""
+    ends = _comment_ranges(text, tuple(heredoc_regions))
     while i < n:
-        if literal_hash:
-            literal_hash = False
-            if text[i] == "#":
-                i += 1
-                continue
         while si < len(spans) and spans[si][0] < i:
             si += 1
         while bi < len(bodies) and bodies[bi][1] <= i:
@@ -2853,7 +2790,6 @@ def _lexer_regions(text, offsets, heredoc_regions):
         if si < len(spans) and spans[si][0] == i:
             i = spans[si][1] + 1
             si += 1
-            literal_hash = True
             continue
         if bi < len(bodies) and bodies[bi][0] <= i:
             i = bodies[bi][1]  # past the terminator line
@@ -2861,10 +2797,6 @@ def _lexer_regions(text, offsets, heredoc_regions):
             continue
         ch = text[i]
         if ch == "\\" and i + 1 < n:
-            if text[i + 1] == "\n":
-                if i != cont_at:
-                    cont_prev = text[i - 1] if i else ""
-                cont_at = i + 2
             i += 2
             continue
         if q is None:
@@ -2881,13 +2813,10 @@ def _lexer_regions(text, offsets, heredoc_regions):
                     break  # bash stays inside $'…' to the end
                 i = end + 1
                 continue
-            if ch == "#":
-                prev = cont_prev if i == cont_at else (text[i - 1] if i else "")
-                if not prev or prev in " \t\f\v;&|()\n":
-                    newline = text.find("\n", i + 1)
-                    comments.append((i, n if newline == -1 else newline))
-                    i = n if newline == -1 else newline + 1
-                    continue
+            if i in ends:
+                comments.append((i, ends[i]))
+                i = ends[i]
+                continue
             if ch == '"':
                 q = i
         elif ch == '"':
@@ -2904,18 +2833,35 @@ def _dq_regions(text, offsets, heredoc_regions):
     return _lexer_regions(text, offsets, heredoc_regions)[0]
 
 
+@functools.lru_cache(maxsize=16)
+def _comment_ranges(text, bodies=()):
+    """`{start: end}` of every comment in `text`, in text order: the ones the
+    bash-words scanner skips, so a `#` inside `${…}` or arithmetic starts none.
+    The one place that decides where a comment starts. `bodies` (a tuple of
+    consumed heredoc-body ranges, `_strip_heredoc`) are blanked first, at the
+    same length, so their quotes and `#`s are not read. Cached and shared:
+    callers must not change the result."""
+    if "#" not in text:
+        return {}
+    pieces = []
+    last = 0
+    for start, end in bodies:
+        pieces += (text[last:start], " " * (end - start))
+        last = end
+    pieces.append(text[last:])
+    state = _ScanState(None, len(text))
+    for _event in _scan("".join(pieces), descend_dq=True, state=state):
+        pass
+    return dict(state.comments)
+
+
 def strip_comments(text):
     """`text` with its word-start `#` comments removed; newlines and every
     other byte stay. Pass heredoc-free text (`strip_heredoc_bodies` first), so
-    a `#` inside a consumed heredoc body is not read as a comment. The comments
-    are the ones the bash-words scanner skips, so a `#` inside `${…}` or
-    arithmetic is kept."""
+    a `#` inside a consumed heredoc body is not read as a comment."""
     out = []
     last = 0
-    state = _ScanState(None, len(text))
-    for _event in _scan(text, descend_dq=True, state=state):
-        pass
-    for start, end in state.comments:
+    for start, end in _comment_ranges(text).items():
         out.append(text[last:start])
         last = end
     out.append(text[last:])

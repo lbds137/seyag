@@ -64,8 +64,9 @@
 # and the claim-shape stand-down, so python stays off the non-merge path in
 # fork mode; bundle mode (hooks/run.sh with runner "python") runs check()
 # directly and never sees this file. Only Python stdlib is imported there
-# (plus lib/json_fields.py, lib/shell_quotes.py and lib/outbound.py, put on
-# sys.path by the loaders), so -I -B writes zero bytecode.
+# (plus lib/json_fields.py, lib/shell_quotes.py, lib/outbound.py and
+# lib/pr_claim_diff.py, put on sys.path by the loaders), so -I -B writes
+# zero bytecode.
 
 set -uo pipefail
 
