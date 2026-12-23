@@ -1,0 +1,1060 @@
+=== baseline
+ok   [reset --hard]: ask
+ok   [reset --hard HEAD~1]: ask
+ok   [73 KB command still asks]: ask
+ok   [reset --merge]: ask
+ok   [reset --soft passes]: pass
+ok   [reset --mixed passes]: pass
+ok   [bare reset passes]: pass
+ok   [reset pathspec passes]: pass
+ok   [restore f (clean path passes silently)]: pass
+ok   [restore --worktree f (clean path passes silently)]: pass
+ok   [restore -SW f (clean path passes silently)]: pass
+ok   [restore --staged --worktree f (clean path passes silently)]: pass
+ok   [restore --source=HEAD~1 f (clean path passes silently)]: pass
+ok   [restore --source=HEAD~1 -- f (clean path passes silently)]: pass
+ok   [restore --staged f passes]: pass
+ok   [restore -S f passes]: pass
+ok   [restore -sStash~1 a dirty path denies]: deny
+ok   [restore -S -sHEAD f passes]: pass
+ok   [restore a dirty path denies]: deny
+ok   [restore :/ in a dirty tree denies]: deny
+ok   [restore :(exclude) with other dirty files denies]: deny
+ok   [restore :/ in a clean tree passes]: pass
+ok   [restore --staged --worktree a staged path denies]: deny
+ok   [restore an untracked path denies]: deny
+ok   [restore $P (variable path) asks]: ask
+ok   [clean -fd]: ask
+ok   [clean -xdf]: ask
+ok   [clean -n passes]: pass
+ok   [clean -nfd passes]: pass
+ok   [clean --dry-run passes]: pass
+ok   [clean -fdx -enode_modules asks]: ask
+ok   [clean -fd -e notes asks]: ask
+ok   [checkout <sha> -- a clean path passes silently]: pass
+ok   [checkout -- f (clean path passes silently)]: pass
+ok   [checkout HEAD -- f (clean path passes silently)]: pass
+ok   [checkout HEAD -- d (clean dir passes silently)]: pass
+ok   [checkout HEAD -- an unstaged path denies]: deny
+ok   [checkout HEAD -- a staged path denies]: deny
+ok   [checkout HEAD -- an untracked path denies]: deny
+ok   [checkout HEAD -- a dir holding one dirty file denies]: deny
+ok   [checkout <sha> -- $P (variable path) asks]: ask
+ok   [checkout .]: ask
+ok   [checkout :/]: ask
+ok   [checkout -f main]: ask
+ok   [checkout --force]: ask
+ok   [checkout -p]: ask
+ok   [checkout main passes]: pass
+ok   [checkout -b new passes]: pass
+ok   [checkout trailing -- passes]: pass
+ok   [checkout HEAD f (paths)]: ask
+ok   [checkout main f (paths)]: ask
+ok   [checkout --pathspec-from-file=list]: ask
+ok   [checkout --pathspec-from-file list]: ask
+ok   [checkout --ours f]: ask
+ok   [checkout --theirs f]: ask
+ok   [checkout f (tracked file, not a ref)]: ask
+ok   [checkout -b nb main passes]: pass
+ok   [checkout d (branch named like a dir) passes]: pass
+ok   [checkout nosuchthing passes]: pass
+ok   [checkout $X (unexpanded var) passes]: pass
+ok   [switch --discard-changes x]: ask
+ok   [switch -f x]: ask
+ok   [switch x passes]: pass
+ok   [switch -c x passes]: pass
+ok   [switch -fc x (mixed bundle)]: ask
+ok   [checkout -fb x (mixed bundle)]: ask
+ok   [checkout -bf x (branch name f...) passes]: pass
+ok   [stash drop is not judged]: pass
+ok   [echo reset is not git]: pass
+ok   [git status passes]: pass
+ok   [no git word at all passes]: pass
+ok   [git -C repo restore a dirty path]: deny
+ok   [cd repo && clean -xdf]: ask
+ok   [chain: status then reset]: ask
+ok   [git -c opt reset --hard]: ask
+ok   [destructive in a non-repo passes]: pass
+ok   [unresolvable cd from a non-repo payload cwd passes]: pass
+ok   [unresolvable cd is judged in the payload cwd repo]: deny
+ok   [cd $(git rev-parse --show-toplevel) && clean -fdx]: ask
+ok   [git -C $(toplevel) reset --hard]: ask
+ok   [reason names the git words, the toplevel and the off switch]
+ok   [reason truncates the git words]
+ok   [temp-root repo, seam unset: reset --hard passes]: pass
+ok   [temp-root repo, seam unset: clean -fd passes]: pass
+ok   [temp-root payload repo, unresolvable cd: temp excuse passes]: pass
+ok   [temp-root linked worktree of a temp repo passes]: pass
+ok   [seam names another root: the repo is not excused]: ask
+ok   [seam names the repo's parent: excused (newline list)]: pass
+ok   [heal: clean linked worktree-agent-x tree, reset --hard <sha>]: pass
+ok   [heal: via git -C from another dir]: pass
+ok   [heal does not cover --merge]: ask
+ok   [heal does not cover clean]: ask
+ok   [restore a dirty directory path denies]: deny
+ok   [same reset asks on a dirty linked agent tree]: ask
+ok   [same reset asks on a linked tree on a non-agent branch]: ask
+ok   [same reset asks on the main tree]: ask
+ok   [custom SYG_WORKTREE_BRANCH_RE honoured (wt- branch heals)]: pass
+ok   [custom SYG_WORKTREE_BRANCH_RE: worktree-agent- no longer matches]: ask
+ok   [invalid SYG_WORKTREE_BRANCH_RE matches nothing]: ask
+ok   [skill step-0 block verbatim, clean linked agent worktree, payload cwd is the main repo]: pass
+ok   [skill step-0 block with a dirty WT tree]: deny
+ok   [skill step-0 block with a wrong-branch WT tree]: deny
+ok   [skill step-0 block with WT naming the main tree (not linked)]: deny
+ok   [skill step-0 block with a variable in the WT value]: ask
+ok   [skill step-0 block with a dirty WT tree names the dirty count and route]: deny
+ok   [checkout HEAD -- an unstaged path denies with the commit-or-snapshot route]: deny
+ok   [apostrophe in a comment before a reset asks]: ask
+ok   [apostrophe in a trailing comment asks]: ask
+ok   [reset before a later open quote asks]: ask
+ok   [reset after an open quote on its line asks]: ask
+ok   [private-use character does not switch the guard off]: ask
+ok   [73 KB command with an open quote still asks]: ask
+ok   [apostrophe in a comment before a harmless git command passes]: pass
+ok   [step-0 block with an apostrophe in a comment, clean agent worktree]: pass
+ok   [step-0 block with an apostrophe in a comment, dirty WT tree]: deny
+ok   [step-0 block with an apostrophe in a comment and a second reset asks]: ask
+ok   [step-0 block with an apostrophe in a comment and a cd before the reset asks]: ask
+ok   [step-0 block with an open quote after it asks]: ask
+ok   [R1: WT literal + cd to the main checkout, no identity gate, asks]: ask
+ok   [R2: reset in a clean linked sibling tree, WT names a valid tree, no gate, asks]: ask
+ok   [R3: WT names another repo's worktree (verbatim block), denies]: deny + cause
+ok   [R4: two distinct WT values, asks]: ask
+ok   [R5: double-quoted WT value, asks]: ask
+ok   [R6: relative WT value, asks]: ask
+ok   [R7: verbatim block minus the identity-gate line, asks]: ask
+ok   [R8: identity gate inside quotes (inert), asks]: ask
+ok   [R9: reset before the gate text, asks]: ask
+ok   [R10: untracked file under the path with showUntrackedFiles=no, denies]: deny
+ok   [R11: ignored file under a ref-source path, denies]: deny
+ok   [R12: ignored file under a HEAD-source path passes silently]: pass
+ok   [R13: identity gate without an abort arm, asks]: ask
+ok   [R14: cd between the abort arm and the reset, asks]: ask
+ok   [R15: WT_REAL re-bound from pwd -P (gate passes vacuously), asks]: ask
+ok   [R16: verbatim block with a dead cd inside the else branch passes]: pass
+ok   [R17: brace path word e/{a,b} with a dirty tracked e/a, asks]: ask
+ok   [R18: brace single-positional checkout e/{a,b}, asks]: ask
+ok   [R19: verbatim block chained with cd + reset --hard, asks]: ask
+ok   [R20: verbatim block chained with git -C reset --hard, asks]: ask
+ok   [R21: verbatim block chained with git -C reset -q --hard, asks]: ask
+ok   [R22: verbatim block chained with git -C reset HEAD --hard, asks]: ask
+ok   [R23: verbatim block chained with bash -c git -C reset --hard, asks]: ask
+ok   [R24: restore --source=d over the ignored file, denies]: deny
+ok   [R25: restore --source d over the ignored file, denies]: deny
+ok   [R26: restore -sd over the ignored file, denies]: deny
+ok   [R27: checkout @{-1} (brace-bearing revision) passes]: pass
+ok   [R28: checkout HEAD@{1} (brace-bearing revision) passes]: pass
+ok   [R29: checkout main^{} (peeled revision) passes]: pass
+ok   [R30: git --work-tree re-pointer in the block's reset line, asks]: ask
+ok   [R31: decoy textual reset + real reset after a post-fi cd (payload cwd $REPO), asks]: ask
+ok   [R31b: decoy + post-fi cd judged from the worktree itself (payload cwd $WT_AGENT), asks]: ask
+ok   [R32: decoy textual reset + real reset via git -C to the main checkout, asks]: ask
+ok   [R32b: second reset hidden in a collapsed wrapper (payload cwd $WT_AGENT), asks]: ask
+ok   [R33: trailing junk after the quoted WT value refuses the parse (parses wta, executes dirty wtax; payload cwd $WTAX), asks]: ask
+ok   [R34: second reset form + dirty WT tree denies with the dirty cause]: deny + cause
+ok   [R35: checkout HEAD -- a skip-worktree file (porcelain-blind), denies]: deny
+ok   [R35b: checkout HEAD -- an assume-unchanged file (porcelain-blind), denies]: deny
+ok   [R36: skill block with a skip-worktree file in the WT tree denies with the blind cause]: deny + cause
+ok   [R37: skill block with a detached-HEAD WT tree denies with the detached cause]: deny + cause
+ok   [R38: skill block with an unresolvable WT path denies with the unresolvable cause]: deny + cause
+ok   [R39: skill block for the clean WT judged from a WT subdirectory cwd]: pass
+ok   [R40: checkout HEAD -- an untracked-only path denies with no route line]: deny, no 'route:' line
+ok   [R41: skill block for a clean sparse-checkout WT (S-tagged files absent from disk) passes]: pass
+ok   [R42: checkout HEAD -- the sparse-excluded dir passes (nothing on disk to lose)]: pass
+ok   [R43: skill block from a WT subdirectory, root skip-worktree file, denies with the blind cause]: deny + cause
+ok   [R43b: bare reset --hard from a WT subdirectory, root skip-worktree file, asks]: ask
+ok   [non-Bash tool passes]
+ok   [malformed JSON is silent]
+ok   [empty stdin is silent]
+ok   [run.sh forwards the ask]
+ok   [SYG_DISABLE=discard via run.sh is silent]
+ok   [ask JSON U+007F parity]: discard-guard ask JSON U+007F parity (emitters match jq on all four fixture reasons)
+ok   [ask JSON lone-surrogate]: lone-surrogate command still judges: ask, U+FFFD in the reason (emitter bytes match jq)
+ok   [fixtures untouched]
+---
+173 cases
+ALL PASS
+ok   [1a git push --force origin b]: ask
+ok   [1b git push -f origin b]: ask
+ok   [1c -fu bundle]: ask
+ok   [1d -uf bundle]: ask
+ok   [1e +b refspec]: ask
+ok   [1f --force-with-lease]: ask
+ok   [1g --force-with-lease=b:sha]: ask
+ok   [1h bare --force-with-lease (no refspec)]: ask
+ok   [1i chained cd && true && push <sha>:refs/heads/b]: ask
+ok   [1j git -C repo push --force]: ask
+ok   [1k +refs/heads refspec]: ask
+ok   [1l -f after --no-force-with-lease]: ask
+ok   [1m lease after --no-force-with-lease]: ask
+ok   [1n push inside bash -c]: ask
+ok   [1o push with option value first]: ask
+ok   [1p attached -o value holding n is not dry-run]: ask
+ok   [1q bundle ending in o consumes the next word]: ask
+ok   [1r --no-force before -f still forces]: ask
+ok   [1s --no-force does not cancel a lease]: ask
+ok   [1t --mirror with -f]: ask
+ok   [1u 73 KB command still asks]: ask
+ok   [2a two pushes]: ask
+ok   [2a first hit named]: reason names 'first-b'
+ok   [2a second hit not named]: reason omits 'second-b'
+ok   [2b refs/heads prefix stripped]: ask
+ok   [2b destination]: reason names 'rewrites remote history on dst-b.'
+ok   [2c no refspec names the upstream branch]: ask
+ok   [2c current branch]: reason names 'on feat/x.'
+ok   [2d detached HEAD, no refspec]: ask
+ok   [2d unresolved]: reason names 'an unresolved branch'
+ok   [2e label is capped at 160 chars]: ask
+ok   [2e label cut at 160 chars (24 of command + 136 x)]: reason names 'origin xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' rewrites'
+ok   [2f no upstream, no refspec]: ask
+ok   [2f unresolved]: reason names 'an unresolved branch'
+ok   [2g remote.origin.push sends feat/x to main]: ask
+ok   [2g destination]: reason names 'on main.'
+ok   [2h push.default=matching is unresolved]: ask
+ok   [2i a remote that is not the push remote]: ask
+ok   [3a plain git push origin b]: pass
+ok   [3b --dry-run]: pass
+ok   [3c -n]: pass
+ok   [3d --force-if-includes alone]: pass
+ok   [3e lease cancelled by a later --no-force-with-lease]: pass
+ok   [3f fixup-push]: pass
+ok   [3g push word inside an echo string]: pass
+ok   [3h git commit message naming a force push]: pass
+ok   [3i git status (no push)]: pass
+ok   [3j -u push]: pass
+ok   [3k attached -o value holding f does not force]: pass
+ok   [3l --no-force after -f cancels it]: pass
+ok   [3m --delete]: pass
+ok   [3n -d]: pass
+ok   [3o --mirror without force]: pass
+ok   [4a feat/* allows feat/x]: pass
+ok   [4b comma-separated list]: pass
+ok   [4c +refspec to an allowed branch]: pass
+ok   [4d no refspec: current branch feat/x allowed]: pass
+ok   [4e glob * still asks for main (default branch)]: ask
+ok   [4f glob * still asks for master (default branch)]: ask
+ok   [4g one unmatched destination asks]: ask
+ok   [4h glob * asks for a $VAR destination]: ask
+ok   [4i glob * asks for a bare SHA source]: ask
+ok   [4j glob * asks for detached HEAD with no refspec]: ask
+ok   [4k glob * asks for --all]: ask
+ok   [4l empty allow list asks]: ask
+ok   [4m origin/HEAD names the default: trunk asks under *]: ask
+ok   [4n origin/HEAD names the default: main passes under *]: pass
+ok   [4o other remote without origin/HEAD: main still the default]: ask
+ok   [4p unresolvable cwd asks even when the branch matches]: ask
+ok   [4q lease mode: --force-with-lease passes]: pass
+ok   [4r lease mode: --force-with-lease=ref:sha passes]: pass
+ok   [4s lease mode: lease plus --force-if-includes passes]: pass
+ok   [4t lease mode: --force asks]: ask
+ok   [4u lease mode: -f asks]: ask
+ok   [4v lease mode: -uf bundle asks]: ask
+ok   [4w lease mode: +refspec asks]: ask
+ok   [4x lease mode: lease plus --force asks (hard wins)]: ask
+ok   [4y mode typo (leese) is lease mode: --force asks]: ask
+ok   [4z mode any: --force passes as before]: pass
+ok   [4aa lease mode: a lease to the default branch still asks]: ask
+ok   [4ab lease-mode ask names the clause]
+ok   [4ac unallowed branch: ask without the lease clause]
+ok   [5a fixture under the temp dir passes with the seam unset]: pass
+ok   [5b same for -C]: pass
+ok   [5c asks with the seam empty]: ask
+ok   [5d asks with the seam naming another root]: ask
+ok   [5e passes with the seam naming a root above the repo]: pass
+ok   [5f a non-repo cwd is not excused]: ask
+ok   [5g worktree under a temp root of a repo outside one asks]: ask
+ok   [5h worktree outside the temp roots of a repo under one passes]: pass
+ok   [6a non-Bash tool]: pass
+ok   [6b malformed JSON]: exit 0 silent
+ok   [6c empty input]: exit 0 silent
+ok   [6d no cwd]: exit 0 silent
+ok   [6e apostrophe in a comment before a force push asks]: ask
+ok   [6f force push before a later open quote asks]: ask
+ok   [6g apostrophe in a comment before a plain push passes]: pass
+ok   [json_fields port]: lone-surrogate command still judges (ask, U+FFFD); shared emitter matches jq
+ok   [7a run.sh forwards the ask]: ask
+ok   [7b SYG_DISABLE=force-push via run.sh]: pass
+ok   [8a quoted $C source]: deny
+ok   [8a reason names the source]: reason names 'takes its source from $C.'
+ok   [8a reason names the deleted branch]: reason names 'deletes b on the remote'
+ok   [8a reason names the :? form]: reason names '${C:?}'
+ok   [8a reason names the off switch]: reason names 'SYG_DISABLE=force-push'
+ok   [8a reason names a literal commit id]: reason names 'A literal commit id works too.'
+ok   [8b unquoted $C source]: deny
+ok   [8c set empty in the same command]: deny
+ok   [8d set from a substitution]: deny
+ok   [8e $(...) source]: deny
+ok   [8f $(...) source holding a colon]: deny
+ok   [8g unquoted backtick source]: deny
+ok   [8h ${C:0:8} source]: deny
+ok   [8i ${C?} only checks unset]: deny
+ok   [8j ${C:-$D} default can be empty]: deny
+ok   [8k two expansions]: deny
+ok   [8l + source is denied, not asked]: deny
+ok   [8m second refspec]: deny
+ok   [8n deny wins over an earlier ask]: deny
+ok   [8o the force allow list does not excuse it]: deny
+ok   [8p git -C and bash -c]: deny
+ok   [8q ${C:?}]: pass
+ok   [8r ${C:?message}]: pass
+ok   [8s literal sha]: pass
+ok   [8t literal ref and HEAD]: pass
+ok   [8u value set from a literal in the same command]: pass
+ok   [8v literal prefix]: pass
+ok   [8w literal suffix]: pass
+ok   [8x no colon]: pass
+ok   [8y literal :branch delete]: pass
+ok   [8z --delete with a variable]: pass
+ok   [8aa --dry-run]: pass
+ok   [8ab literal default]: pass
+ok   [8ac variable destination, literal source]: pass
+ok   [8ad push text inside a commit message]: pass
+ok   [8ae temp-root repo]: pass
+ok   [8af git deletes the branch when the source is empty]
+ok   [8ag loop: destination empties with the source]: pass
+ok   [8ah destination is the source]: pass
+ok   [8ai destination ends in the source after a slash]: pass
+ok   [8aj ${1:?}]: pass
+ok   [8ak ${1:-main}]: pass
+ok   [8al destination empties to a real name]: deny
+ok   [8am destination ends in a different variable]: deny
+ok   [8an git refuses an emptied destination and keeps the branch]
+ok   [8ao same $(...) in source and destination]: deny
+ok   [8ap same unquoted backtick in source and destination]: deny
+ok   [8aq same ${B:-$(cmd)} in source and destination]: deny
+ok   [8ar -d as the value of -o is not a delete]: deny
+ok   [8as -fd with a variable source still forces]: ask
+ok   [8at -fd with a literal branch asks]: ask
+ok   [8au -d with a variable]: pass
+ok   [8av push inside a substitution]: deny
+ok   [8aw a variable set in the hook environment counts as known]: pass
+force-push-guard probe: all ok
+ok   [1a commit A]: exit 0
+ok   [1b push B blocks]: exit 2
+ok   [1b paths]: stderr names both trees
+ok   [1c identical re-run passes]: exit 0
+ok   [2a commit A]: exit 0
+ok   [2b push A]: exit 0
+ok   [3 push B with no prior commit]: exit 0
+ok   [4a commit A]: exit 0
+ok   [4a gh pr create --fill in B blocks]: exit 2
+ok   [4b commit A (fresh session)]: exit 0
+ok   [4b gh pr create --head foo in B passes]: exit 0
+ok   [4c gh pr create --head=foo in B passes]: exit 0
+ok   [5a commit A]: exit 0
+ok   [5a git push origin some-branch in B passes]: exit 0
+ok   [5b git push origin HEAD in B blocks]: exit 2
+ok   [6a commit A]: exit 0
+ok   [6b git push --dry-run in B passes]: exit 0
+ok   [7 cd A && commit && cd B && push blocks]: exit 2
+ok   [8a git -C A commit in cwd B]: exit 0
+ok   [8b push in B blocks]: exit 2
+ok   [9a commit A]: exit 0
+ok   [9b push in unrelated repo O passes]: exit 0
+ok   [10a commit A as agent ag1]: exit 0
+ok   [10b push B with no agent id passes]: exit 0
+ok   [11a commit in main checkout]: exit 0
+ok   [11b push in B blocks]: exit 2
+ok   [12a commit A, no session id]: exit 0
+ok   [12b push B, no session id]: exit 0
+ok   [13a git -C A commit (cwd B), commit only]: exit 0
+ok   [13b same command, first run blocks]: exit 2
+ok   [13c same command, second run passes]: exit 0
+ok   [14a commit A]: exit 0
+ok   [14b SYG_DISABLE=push-tree via run.sh passes]: exit 0
+ok   [14c commit A]: exit 0
+ok   [14d no disable via run.sh blocks]: exit 2
+ok   [fo1 commit A]: exit 0
+ok   [fo1 push B with read-only state dir fails open]: exit 0
+ok   [fo1 control: the failed write acked nothing, so the push blocks once writable]: exit 2
+ok   [fo2 commit A, state path is a file]: exit 0
+ok   [fo2 push B, state path is a file passes silently (no record possible)]: exit 0
+ok   [pf1 commit A]: exit 0
+ok   [pf1 gh pr create in B still judged]: exit 2
+ok   [x1 commit A]: exit 0
+ok   [x1b git push origin HEAD:main in B blocks]: exit 2
+ok   [x2 commit A]: exit 0
+ok   [x2b git push -u origin in B blocks]: exit 2
+ok   [x3 commit A]: exit 0
+ok   [x3b git push --tags in B passes]: exit 0
+ok   [r1a commit A]: exit 0
+ok   [r1b push B, commit C, push B from cwd B blocks]: exit 2
+ok   [r1c identical re-run passes]: exit 0
+ok   [r2a commit A]: exit 0
+ok   [r2b git push; git commit from cwd B blocks]: exit 2
+ok   [r2c bare push from cwd C blocks]: exit 2
+ok   [r2c names A as last-commit tree]: stderr names both trees
+ok   [n1 cd B && git push from cwd A: commit A]: exit 0
+ok   [n1 cd B && git push from cwd A passes]: exit 0
+ok   [n1 cd B && git push from cwd A: a later bare push from cwd B still blocks]: exit 2
+ok   [n1 cd B && git push from cwd A: block paths]: stderr names both trees
+ok   [n2 git -C B push from cwd A: commit A]: exit 0
+ok   [n2 git -C B push from cwd A passes]: exit 0
+ok   [n2 git -C B push from cwd A: a later bare push from cwd B still blocks]: exit 2
+ok   [n2 git -C B push from cwd A: block paths]: stderr names both trees
+ok   [n3 a variable-held cd to B from cwd A: commit A]: exit 0
+ok   [n3 a variable-held cd to B from cwd A passes]: exit 0
+ok   [n3 a variable-held cd to B from cwd A: a later bare push from cwd B still blocks]: exit 2
+ok   [n3 a variable-held cd to B from cwd A: block paths]: stderr names both trees
+ok   [n4 relative cd to B && gh pr create from cwd A: commit A]: exit 0
+ok   [n4 relative cd to B && gh pr create from cwd A passes]: exit 0
+ok   [n4 relative cd to B && gh pr create from cwd A: a later bare push from cwd B still blocks]: exit 2
+ok   [n4 relative cd to B && gh pr create from cwd A: block paths]: stderr names both trees
+ok   [n5 cd B && git push from outside any repo: commit A]: exit 0
+ok   [n5 cd B && git push from outside any repo passes]: exit 0
+ok   [n5 cd B && git push from outside any repo: a later bare push from cwd B still blocks]: exit 2
+ok   [n5 cd B && git push from outside any repo: block paths]: stderr names both trees
+ok   [n6 commit A]: exit 0
+ok   [n6 commit and push in one named tree passes]: exit 0
+ok   [d1 commit A]: exit 0
+ok   [d1 git push from cwd B blocks]: exit 2
+ok   [d2 commit A]: exit 0
+ok   [d2 gh pr create --fill from cwd B blocks]: exit 2
+ok   [d3 commit A]: exit 0
+ok   [d3 cd sub && git push from cwd B blocks]: exit 2
+ok   [d4 commit A]: exit 0
+ok   [d4 git -C . push from cwd B blocks]: exit 2
+ok   [r3a commits A, B, A in one command passes]: exit 0
+ok   [r3b git push in A passes]: exit 0
+ok   [r4 old-format state: git push in B blocks]: exit 2
+ok   [r5 replay shape with a new-line list passes]: exit 0
+ok   [y1 Bash push with no prior commit passes]: exit 0
+ok   [y1b]: non-Bash tool exits 0
+ok   [y2 commit A, session '..' (invalid)]: exit 0
+ok   [y2b push B, session '..' (invalid)]: exit 0
+ok   [y3 push B in a session with no prior commit, on a non-commit command]: exit 0
+ok   [oq1 commit A]: exit 0
+ok   [oq1b apostrophe in a comment before a push in B blocks]: exit 2
+ok   [oq2 commit A behind a comment with an apostrophe]: exit 0
+ok   [oq2b that commit is recorded, so a push in B blocks]: exit 2
+---
+91 cases
+ALL PASS
+ok   [2]: explicit -b bad under .claude/worktrees/ denies
+ok   [msg]: explicit -b bad under .claude/worktrees/ denies (does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); Fix: name the branch worktree-agent-x: git worktree add -b worktree-agent-x /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x <base>)
+ok   [2]: attached -bbad denies
+ok   [msg]: attached -bbad denies (branch bad for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [2]: uppercase -B bad denies
+ok   [msg]: uppercase -B bad denies (branch bad for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [2]: clustered -qb bad denies
+ok   [msg]: clustered -qb bad denies (branch bad for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [2]: git -C <repo> worktree add -b bad from another cwd denies
+ok   [msg]: git -C <repo> worktree add -b bad from another cwd denies (branch bad for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [2]: cd <repo> && git worktree add -b bad from another cwd denies
+ok   [msg]: cd <repo> && git worktree add -b bad from another cwd denies (branch bad for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [2]: two bad adds in one command lists both
+ok   [msg]: two bad adds in one command lists both (branch bad1 for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/one; branch bad2 for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/two)
+ok   [2]: implied branch with no existing local branch foo denies with implied prefix
+ok   [msg]: implied branch with no existing local branch foo denies with implied prefix (without -b, git names the new branch after the directory (foo); name the branch worktree-agent-foo: git worktree add -b worktree-agent-foo /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/foo <base>; does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-))
+ok   [2]: custom knob ^feat- with -b worktree-agent-x derives compliant feat-x retry
+ok   [msg]: custom knob ^feat- with -b worktree-agent-x derives compliant feat-x retry (does not match SYG_WORKTREE_BRANCH_RE (^feat-); Fix: name the branch feat-x: git worktree add -b feat-x /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x <base>)
+ok   [2]: tracked variable B=bad in -b "$B" expands and denies naming bad
+ok   [msg]: tracked variable B=bad in -b "$B" expands and denies naming bad (branch bad for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [2]: custom alternation knob ^(wt-|cmp-) derives compliant wt-x retry
+ok   [msg]: custom alternation knob ^(wt-|cmp-) derives compliant wt-x retry (does not match SYG_WORKTREE_BRANCH_RE (^(wt-|cmp-)); Fix: name the branch wt-x: git worktree add -b wt-x /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x <base>)
+ok   [2]: non-prefix regex ^[a-z]+-[0-9]+$ falls back to matching pattern message
+ok   [msg]: non-prefix regex ^[a-z]+-[0-9]+$ falls back to matching pattern message (does not match SYG_WORKTREE_BRANCH_RE (^[a-z]+-[0-9]+$); Fix: use a branch name matching ^[a-z]+-[0-9]+$)
+ok   [2]: non-prefix regex ^[a-z]+-[0-9]+$ on implied branch includes -b hint
+ok   [msg]: non-prefix regex ^[a-z]+-[0-9]+$ on implied branch includes -b hint (does not match SYG_WORKTREE_BRANCH_RE (^[a-z]+-[0-9]+$); Fix: without -b, git names the new branch after the directory (x); use a branch name matching ^[a-z]+-[0-9]+$ (git worktree add -b <branch> /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x <base>))
+ok   [2]: custom knob ^feat-.* drops quantified wildcard and derives feat-x
+ok   [msg]: custom knob ^feat-.* drops quantified wildcard and derives feat-x (does not match SYG_WORKTREE_BRANCH_RE (^feat-.*); Fix: name the branch feat-x: git worktree add -b feat-x /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x <base>)
+ok   [2]: ref sanitization strips trailing .lock from basename
+ok   [msg]: ref sanitization strips trailing .lock from basename (does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); Fix: name the branch worktree-agent-foo: git worktree add -b worktree-agent-foo /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/foo.lock <base>)
+ok   [2]: ref sanitization strips chained .lock.lock from basename
+ok   [msg]: ref sanitization strips chained .lock.lock from basename (does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); Fix: name the branch worktree-agent-foo: git worktree add -b worktree-agent-foo /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/foo.lock.lock <base>)
+ok   [2]: ref sanitization collapses .. in basename
+ok   [msg]: ref sanitization collapses .. in basename (does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); Fix: name the branch worktree-agent-a-b: git worktree add -b worktree-agent-a-b /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/a..b <base>)
+ok   [2]: ref sanitization falls back to branch when basename sanitizes empty (...)
+ok   [msg]: ref sanitization falls back to branch when basename sanitizes empty (...) (does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); Fix: name the branch worktree-agent-branch: git worktree add -b worktree-agent-branch /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/... <base>)
+ok   [2]: --orphan without -b denies implied branch
+ok   [msg]: --orphan without -b denies implied branch (branch orph-full for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/orph-full does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); without -b, git names the new branch after the directory (orph-full); name the branch worktree-agent-orph-full)
+ok   [2]: unique prefix --orph without -b denies implied branch
+ok   [msg]: unique prefix --orph without -b denies implied branch (branch orph-pfx for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/orph-pfx does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); without -b, git names the new branch after the directory (orph-pfx); name the branch worktree-agent-orph-pfx)
+ok   [2]: unique prefix --reas consumes reason arg and still denies implied branch
+ok   [msg]: unique prefix --reas consumes reason arg and still denies implied branch (branch reas1 for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/reas1 does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); without -b, git names the new branch after the directory (reas1); name the branch worktree-agent-reas1)
+ok   [2]: --detach followed by --no-detach cancels detach and denies implied branch
+ok   [msg]: --detach followed by --no-detach cancels detach and denies implied branch (branch nodet for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/nodet does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); without -b, git names the new branch after the directory (nodet); name the branch worktree-agent-nodet)
+ok   [2]: apostrophe in a comment before a bad add denies
+ok   [msg]: apostrophe in a comment before a bad add denies (branch bad for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [2]: bad add before a later open quote denies
+ok   [msg]: bad add before a later open quote denies (branch bad for /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [0]: matching -b worktree-agent-x passes
+ok   [0]: custom knob ^feat- with -b feat-x passes
+ok   [0]: commitish given without -b passes (existing-branch)
+ok   [0]: implied branch where local branch foo already exists passes
+ok   [0]: git -C <repo> implied branch where local branch foo already exists passes
+ok   [0]: GIT_COMMON_DIR/GIT_CEILING_DIRECTORIES/GIT_INDEX_FILE do not break local_branch_exists for git -C <repo>/sub
+ok   [0]: GIT_COMMON_DIR/GIT_CEILING_DIRECTORIES/GIT_INDEX_FILE do not break local_branch_exists for git -C <repo>
+ok   [0]: leaked GIT_CONFIG_* env vars do not break local_branch_exists
+ok   [0]: --detach passes
+ok   [0]: unique prefix --det passes
+ok   [0]: -d passes
+ok   [0]: clustered -fd passes
+ok   [0]: path outside .claude/worktrees/ with bad -b passes
+ok   [0]: git worktree list passes
+ok   [0]: git worktree add -h passes
+ok   [0]: git worktree add --he (unique prefix of --help) passes
+ok   [0]: path with unexpanded $VAR passes
+ok   [0]: tracked variable B=worktree-agent-x in -b "$B" expands and passes
+ok   [0]: command substitution in -b "$(echo worktree-agent-x)" is unresolvable and passes
+ok   [0]: for-loop variable in -b $b is unresolvable and passes
+ok   [0]: non-Bash tool passes
+ok   [0]: malformed JSON fails open
+ok   [0]: empty command passes
+ok   [0]: invalid regex knob '(' exits 0 with additionalContext JSON
+ok   [warn]: invalid regex emits exact additionalContext JSON and empty stderr
+ok   [drift]: default ^worktree-agent- matches across knobs.tsv, safe-worktree-clean, worktree-transfer, and the worktree-branch-guard check module
+ok   [parse]: --orph sets orphan
+ok   [parse]: --orph --no-orphan clears orphan
+ok   [parse]: --det sets detach
+ok   [parse]: --det --no-det clears detach
+ok   [parse]: --reas consumes reason arg
+ok   [parse]: --reas=why does not consume next arg
+ok   [parse]: ambiguous --re does not consume wt
+ok   [parse]: --he returns None
+ok   [parse]: -- --help treats --help as path
+ok   [parse]: -- -h treats -h as path
+ok   [parse]: --reason --help treats --help as reason arg
+ok   [2]: roots set: bad -b under a repo-relative .worktrees root denies
+ok   [msg]: roots set: bad -b under a repo-relative .worktrees root denies (branch bad for /tmp/tmp.RjBh3PEOfl/repo/.worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); under .claude/worktrees/ or SYG_WORKTREE_ROOTS)
+ok   [0]: roots set: good -b under a repo-relative .worktrees root passes
+ok   [2]: roots set: bad -b under a {repo} sibling root denies
+ok   [msg]: roots set: bad -b under a {repo} sibling root denies (branch bad for /tmp/tmp.RjBh3PEOfl/repo-wt/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [0]: roots set: the {repo} sibling root itself is not strictly beneath it
+ok   [0]: roots set: prefix boundary, ../repo-wt-2/x is not under ../repo-wt
+ok   [2]: roots set: bad -b under an absolute glob root denies
+ok   [msg]: roots set: bad -b under an absolute glob root denies (branch bad for /tmp/tmp.RjBh3PEOfl/one-glob/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [0]: roots set: prefix boundary, a name that only starts like the glob match is not a root
+ok   [0]: roots set: bad -b outside every configured root passes
+ok   [2]: roots set: implied branch under a root denies
+ok   [msg]: roots set: implied branch under a root denies (without -b, git names the new branch after the directory (y); name the branch worktree-agent-y)
+ok   [0]: roots set: unwrappable roots call (bin missing) fails open and passes
+ok   [2]: roots set: .claude/worktrees still judged when the roots call fails
+ok   [msg]: roots set: .claude/worktrees still judged when the roots call fails (does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [0]: roots unset: bad -b under a repo-relative root passes
+ok   [0]: roots unset: bad -b under a {repo} sibling root passes
+ok   [0]: roots unset: bad -b under an absolute glob root passes
+ok   [0]: roots empty: bad -b under a repo-relative root passes
+ok   [2]: steer=1: add outside .claude/worktrees denies
+ok   [msg]: steer=1: add outside .claude/worktrees denies (is outside /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/ (SYG_WORKTREE_STEER=1); Fix: git -C /tmp/tmp.RjBh3PEOfl/repo worktree add -b worktree-agent-s /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/s HEAD)
+ok   [2]: steer=1: bad -b outside .claude/worktrees prints the corrected branch
+ok   [msg]: steer=1: bad -b outside .claude/worktrees prints the corrected branch (Fix: git -C /tmp/tmp.RjBh3PEOfl/repo worktree add -b worktree-agent-t /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/t HEAD; SYG_WORKTREE_STEER=1)
+ok   [2]: steer=1: detached add outside denies, no commit-ish prints the <base> literal
+ok   [msg]: steer=1: detached add outside denies, no commit-ish prints the <base> literal (Fix: git -C /tmp/tmp.RjBh3PEOfl/repo worktree add -b worktree-agent-u /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/u <base>; is outside /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/)
+ok   [2]: steer=1: commit-ish add outside denies
+ok   [msg]: steer=1: commit-ish add outside denies (Fix: git -C /tmp/tmp.RjBh3PEOfl/repo worktree add -b worktree-agent-v /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/v existing-branch; is outside /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/)
+ok   [2]: steer=1: implied add outside denies
+ok   [msg]: steer=1: implied add outside denies (Fix: git -C /tmp/tmp.RjBh3PEOfl/repo worktree add -b worktree-agent-w /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/w <base>; is outside /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/)
+ok   [2]: steer=1: -C <repo> add outside denies from another cwd
+ok   [msg]: steer=1: -C <repo> add outside denies from another cwd (Fix: git -C /tmp/tmp.RjBh3PEOfl/repo worktree add -b worktree-agent-x /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/x HEAD; is outside /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/)
+ok   [0]: steer=1: add inside .claude/worktrees allows
+ok   [0]: steer=1: add inside .claude/worktrees allows (absolute target)
+ok   [0]: steer=1: unresolvable target stays allowed
+ok   [0]: steer=1: cwd that is not a git repo stays allowed
+ok   [2]: steer=1: a bad branch under .claude/worktrees still gets only the branch deny
+ok   [msg]: steer=1: a bad branch under .claude/worktrees still gets only the branch deny (does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-); name the branch worktree-agent-x)
+ok   [2]: steer=1: add under a configured root is still steered into .claude/worktrees
+ok   [msg]: steer=1: add under a configured root is still steered into .claude/worktrees (is outside /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/ (SYG_WORKTREE_STEER=1); Fix: git -C /tmp/tmp.RjBh3PEOfl/repo worktree add -b worktree-agent-r /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/r HEAD)
+ok   [2]: steer=1 and roots set: a bad branch under a root gets both denies
+ok   [msg]: steer=1 and roots set: a bad branch under a root gets both denies (branch bad for /tmp/tmp.RjBh3PEOfl/repo/.worktrees/z does not match SYG_WORKTREE_BRANCH_RE; Fix: git -C /tmp/tmp.RjBh3PEOfl/repo worktree add -b worktree-agent-z /tmp/tmp.RjBh3PEOfl/repo/.claude/worktrees/z HEAD)
+ok   [0]: steer=1: a main checkout under tempfile.gettempdir() (TMPDIR) is exempt
+ok   [0]: steer unset: add outside .claude/worktrees allows
+ok   [0]: steer=0: add outside .claude/worktrees allows
+ok   [0]: steer=true (any value but 1): add outside .claude/worktrees allows
+---
+131 cases
+ALL PASS
+ok   leaves an unquoted command alone
+ok   replaces a double-quoted span
+ok   replaces a single-quoted span
+ok   an apostrophe inside double quotes is literal
+ok   the mirror: a double quote inside single quotes is literal
+ok   apostrophes straddling an unquoted token do not swallow it
+ok   an escaped letter keeps its value
+ok   an escaped quote cannot open a span
+ok   an even backslash run is not an escaped quote
+ok   an escaped pipe is not a pipeline operator
+ok   an escaped semicolon is not a separator
+ok   a real pipe survives untouched
+ok   no escapes inside single quotes
+ok   a backslash escapes the closing double quote
+ok   an escaped apostrophe in $'...' desyncs to null, not a swallow
+ok   ...also when it straddles the target
+ok   ...also on the pipe form rule 1 protects
+ok   two escapes in one $'...' span still desync to null
+ok   two $'...' constructs straddling the target desync to null
+ok   $'...' with no escape behaves like a plain single-quoted span
+ok   the documented tracker shape strips cleanly
+ok   a line continuation splices, preserving word adjacency
+ok   ...and splices words TOGETHER when no space surrounds it
+ok   a continuation inside a double-quoted span stays inside it
+ok   an unterminated double quote strips nothing
+ok   an unterminated single quote strips nothing
+ok   a trailing lone backslash is emitted as itself
+ok   leaves no quote character behind in any successful strip
+ok   no substitution yields no spans
+ok   a $( ) span inside double quotes
+ok   a backtick span inside double quotes
+ok   an unquoted $( ) span
+ok   two spans in one command
+ok   a nested span is returned inside its outer span, verbatim
+ok   an escaped backtick opens nothing
+ok   an escaped dollar opens nothing
+ok   an unterminated $( runs to end of text
+ok   an unterminated backtick runs to end of text
+ok   a span inside single quotes is not extracted
+ok   a backtick span inside single quotes is not extracted
+ok   the same span inside double quotes is still extracted
+ok   a span after a closed single-quoted region is still extracted
+ok   a plain-content $'…' region is skipped
+ok   an apostrophe inside double quotes opens no region
+ok   an unterminated single quote skips nothing
+ok   an escaped apostrophe opens no region
+ok   fallback: a heredoc operator turns the skip off
+ok   a here-string is not a heredoc operator
+ok   fallback: bash -c executes its single-quoted argument
+ok   fallback: eval executes its single-quoted argument
+ok   fallback: single-quoted text piped into a shell is executed
+ok   a .sh file name is not a shell word
+ok   fallback: an unquoted # turns the skip off
+ok   a comment's trailing backslash does not hide the next line's span
+ok   a # inside single quotes is prose
+ok   fallback: a $'…' region ending in a backslash
+ok   a $$ before a plain region does not hide a span
+ok   fallback: a span with unbalanced inner quotes
+ok   fallback: a span holding a quoted paren
+ok   fallback: a span carrying a case word
+ok   fallback: a span carrying a #
+ok   a quoted `)` inside a span ends it early
+ok   substitution_span_offsets: records interior offsets outside single quotes
+ok   substitution_span_offsets: flags fallback span opening inside single quotes
+ok   substitution_span_offsets: keeps fallback span outside single quotes unflagged
+ok   substitution_span_offsets: marks unterminated span end as None
+ok   span_overruns_quotes: an unbalanced interior quote overruns
+ok   span_overruns_quotes: a quoted region holding a paren overruns
+ok   span_overruns_quotes: a comment-heredoc interior is blankable
+ok   span_overruns_quotes: plain text does not overrun
+ok   single_quoted_regions: records a plain single-quoted region
+ok   single_quoted_regions: records both halves of a '"'"' splice
+ok   single_quoted_regions: excludes ANSI-C $'…' regions
+ok   single_quoted_regions: returns no region for an unterminated single quote
+ok   single_quoted_regions: ignores an apostrophe inside a word-start # comment
+ok   prose_skip_safe: npx backlog task create with eval in double-quoted title
+ok   prose_skip_safe: variable-held backlog task edit with bash and <<EOF in quoted args
+ok   prose_skip_safe: backlog draft promote with shell word in quoted arg
+ok   prose_skip_safe: real chain with create carrying bash/<<EOF/eval in quoted prose and trailing pipeline
+ok   prose_skip_safe: shell word in quoted arg outside backlog zone closes the gate
+ok   prose_skip_safe: shell word in variable assignment outside backlog zone closes the gate
+ok   prose_skip_safe: reading $_ after a backlog zone closes the gate
+ok   prose_skip_safe: reading ${_} after a backlog zone closes the gate
+ok   prose_skip_safe: function definition f(){...} closes the gate
+ok   prose_skip_safe: function keyword closes the gate
+ok   prose_skip_safe: alias keyword closes the gate
+ok   prose_skip_safe: unbalanced quote closes the gate
+ok   prose_skip_safe: zone ended by ; then unquoted bash -c closes the gate
+ok   prose_skip_safe: live command substitution with bash inside backlog zone double quotes closes the gate
+ok   prose_skip_safe: double-quoted "$_" after a backlog zone closes the gate
+ok   prose_skip_safe: double-quoted "${_}" after a backlog zone closes the gate
+ok   prose_skip_safe: parameter expansion ${_%} after a backlog zone closes the gate
+ok   prose_skip_safe: parameter expansion ${_:-} after a backlog zone closes the gate
+ok   prose_skip_safe: command substitution "$(echo $_)" after a backlog zone closes the gate
+ok   prose_skip_safe: reading "$0" after a backlog zone closes the gate
+ok   prose_skip_safe: reading $BASH after a backlog zone closes the gate
+ok   prose_skip_safe: reading ${SHELL} after a backlog zone closes the gate
+ok   prose_skip_safe: indirect expansion ${!x} after a backlog zone closes the gate
+ok   prose_skip_safe: $_x and $BASH_VERSION prefix lookalikes stay open
+ok   prose_skip_safe: zone ended by ) then unquoted bash -c closes the gate
+ok   prose_skip_safe: zone ended by newline then unquoted bash -c closes the gate
+ok   text with no heredoc is returned unchanged
+ok   a quoted marker's body is dropped
+ok   a bare marker's body is dropped
+ok   a double-quoted marker works too
+ok   the <<- form accepts an indented terminator
+ok   an indented terminator leaves a plain heredoc unterminated; tail kept
+ok   an unterminated heredoc keeps its tail (over-arm, not dropped)
+ok   the rest of the opener line survives
+ok   a here-string is not read as an opener
+ok   the canonical commit-message span keeps its skeleton and loses its body
+ok   two heredoc openers on a line drop both bodies in order
+ok   a comment-hidden <<x opener leaves the following lines unchanged
+ok   a double-quoted <<x opener leaves the following lines unchanged
+ok   a single-quoted <<x opener leaves the following lines unchanged
+ok   an arithmetic shift $((1<<2)) is not a heredoc opener
+ok   a <<y inside ${…} is pattern text, not a heredoc opener
+ok   an opener after a quoted 'it''s' arg on the same line is still stripped
+ok   an opener inside "$(…)" strips its body at top level (H1)
+ok   an opener inside $(…) inside ${…} is still stripped (M1)
+ok   an opener inside backticks is not collected for the outer line (M2)
+ok   a heredoc inside a backtick span takes its body from the span's own lines
+ok   a partially double-quoted <<E"OF" delimiter strips its EOF body
+ok   a partially single-quoted <<'E'OF delimiter strips its EOF body
+ok   <<- strips leading tabs only, not spaces
+ok   a terminator line with trailing whitespace does not close the heredoc
+ok   a single-quoted <<'END-X' delimiter with a non-word char strips its END-X body
+ok   an unquoted <<END-X delimiter strips its END-X body
+ok   a backslash-quoted <<\EOF delimiter strips its EOF body
+ok   suppresses a commit-shaped message body inside a canonical commit span
+ok   numbers its groups indent-flag, quote-char, marker
+ok   does not match a here-string
+ok   heredoc_openers ignores comment, quote, and arithmetic <<
+ok   heredoc_openers(bodies_stripped=True) does not skip openers across a later line matching an earlier marker (M4)
+ok   heredoc_openers(bodies_stripped=True, include_spans=True) returns an opener inside a backtick span
+ok   heredoc_openers(bodies_stripped=True) omits an opener inside a backtick span by default
+ok   matches a target hidden in a real substitution span
+ok   does NOT match a target in an inert heredoc body — heredocs are stripped FIRST
+ok   does NOT match a target that is only quoted prose inside a span — strip_quoted runs
+ok   still matches when a real invocation sits beside quoted prose in the span
+ok   is span-only: a top-level target with no substitution does not match
+ok   a target after an unterminated heredoc opener still matches (no truncation bypass)
+ok   returns the quote-stripped command as the first segment
+ok   unwraps the argument bash -c executes
+ok   unwraps the argument sh -c executes
+ok   unwraps the argument zsh -c executes
+ok   unwraps the argument eval executes
+ok   leaves a non-wrapper argument stripped — echo does not execute its argument
+ok   recognizes a wrapper only at command position
+ok   recognizes a wrapper after a separator
+ok   tolerates a path-qualified wrapper and a short-option cluster
+ok   resolves escaped quotes so a nested wrapper unwraps to a real command
+ok   stops recursing at the depth cap instead of running away
+ok   falls back to the raw text when a quote is unterminated
+ok   yields no wrapper segment when -c has no following word
+ok   returns the unquoted argument of a bash -c invocation
+ok   returns the unquoted argument of a sh -c invocation
+ok   returns the unquoted argument of a eval invocation
+ok   recognizes a wrapper only at command position
+ok   does not let a leading env-assignment hide the wrapper behind it
+ok   skips more than one leading assignment before the wrapper
+ok   wrapped_command_strings: returns a trap action
+ok   wrapped_command_strings: returns a trap action after --
+ok   wrapped_command_strings: reads trap -p as a listing, not an action
+ok   wrapped_command_strings: reads trap -l as a listing, not an action
+ok   wrapped_command_strings: returns the - of a trap reset, which runs nothing
+ok   wrapped_command_strings: returns the empty action of an ignored signal
+ok   wrapped_command_strings: returns no trap action from a bare trap
+ok   wrapped_command_strings: recognizes trap only at command position
+ok   wrapped_command_strings: returns a trap action behind builtin
+ok   wrapped_command_strings: returns an eval string behind builtin
+ok   wrapped_command_strings: returns a quoted watch command
+ok   wrapped_command_strings: returns a watch command after -n
+ok   wrapped_command_strings: joins an unquoted watch command
+ok   wrapped_command_strings: reads watch -x as argv, not a string
+ok   wrapped_command_strings: reads watch --exec as argv, not a string
+ok   wrapped_command_strings: reads watch -tx as argv, not a string
+ok   simple_commands: a trap action is split as commands
+ok   simple_commands: an unquoted newline ends a command
+ok   simple_commands: every chain operator ends a command
+ok   simple_commands: a subshell paren ends a command
+ok   simple_commands: a newline inside quotes does not end a command
+ok   simple_commands: a backslash-newline continues the same command
+ok   simple_commands: quotes are removed from word values
+ok   simple_commands: leading reserved words are dropped
+ok   simple_commands: a heredoc body fed to cat is data
+ok   simple_commands: a heredoc body piped to bash is commands
+ok   simple_commands: a heredoc body redirected into sh is commands
+ok   simple_commands: a heredoc fed to a bash SCRIPT is that script's stdin, not commands
+ok   simple_commands: a bash --rcfile value is not the script: the heredoc body is commands
+ok   simple_commands: a bash --init-file value is not the script: the heredoc body is commands
+ok   simple_commands: bash --rcfile with a script operand still feeds the heredoc to that script
+ok   simple_commands: a bash -c string is split as commands
+ok   simple_commands: a quoted command is an argument, not a command
+ok   simple_commands: an unterminated quote ends the scan where it opens
+ok   simple_commands: a # starting a word begins a comment
+ok   simple_commands: a comment after a command
+ok   simple_commands: a # mid-word or in $# is not a comment
+ok   simple_commands: a quoted # is not a comment
+ok   simple_commands: $'…' is decoded
+ok   simple_commands: $"…" is a double-quoted string
+ok   simple_commands: the & of a redirection is not a separator
+ok   simple_commands: a background & still ends a command
+ok   simple_commands: a wrapper behind a runner
+ok   simple_commands: eval joins its arguments
+ok   simple_commands: a here-string fed to a shell
+ok   simple_commands: echo piped into a shell
+ok   simple_commands: echo into a shell running a script is data
+ok   simple_commands: text glued after $(…) is not a new command
+ok   simple_commands: a subshell paren is still a boundary
+ok   simple_commands: a quoted watch command is split as commands
+ok   simple_commands: watch -n 5 ls stays one command
+ok   simple_commands: after $(…), # is literal and does not swallow the next command
+ok   simple_commands: after <(…), # is literal and does not swallow the next command
+ok   simple_commands: after (…), # starts a comment to end of line
+ok   simple_commands: inside ${…}, # does not start a comment
+ok   simple_commands: inside ${#var}, # does not start a comment
+ok   simple_commands: a comment inside backticks ends at the closing backtick
+ok   simple_commands: a comment inside $(…) ends at the newline
+ok   simple_commands: arithmetic $((1<<2)) shift and base # literal do not swallow following commands
+ok   simple_commands: two heredoc openers on one line consume both bodies then see the next command
+ok   simple_commands: quoted <<x does not consume following commands
+ok   simple_commands: single-quoted arg before real <<x opener keeps command after body
+ok   simple_commands: comment-hidden <<x does not consume following commands
+ok   simple_commands: H1: stray quote inside "$(cat <<EOF …)" body does not hide following command
+ok   simple_commands: H2a: after ((…)), # starts a comment so an apostrophe cannot hide the next command
+ok   simple_commands: H2b: after a case pattern's ), # starts a comment
+ok   simple_commands: H3: an escaped backtick inside a backtick comment does not end the backtick span
+ok   simple_commands: M1: heredoc opener inside $(…) inside ${…} strips its body so quotes inside do not hide following commands
+ok   simple_commands: M2: heredoc opener inside backticks does not consume lines after the outer heredoc
+ok   simple_commands: M3: closing ) inside <(…) does not insert a placeholder before the command word
+ok   simple_commands: $${ does not open a ${…} parameter expansion
+ok   simple_commands: partially quoted <<E"OF" delimiter strips body so stray quote inside does not hide next command
+ok   simple_commands: space-indented line does not terminate <<-EOF early
+ok   simple_commands: terminator line with trailing space does not terminate <<EOF early
+ok   simple_commands: unterminated quote rewinds and exposes later commands
+ok   command_pipelines: pipes group, list operators split
+ok   unwrap_runners: assignments and sudo with a value
+ok   unwrap_runners: timeout duration
+ok   unwrap_runners: nice -n value
+ok   unwrap_runners: xargs short value
+ok   unwrap_runners: xargs long value
+ok   unwrap_runners: xargs unknown long option consumes a value
+ok   unwrap_runners: xargs known no-value long option
+ok   unwrap_runners: xargs -a is an arg file
+ok   unwrap_runners: env -C changes directory
+ok   unwrap_runners: env -C captures its directory
+ok   unwrap_runners: env --chdir= captures its directory
+ok   unwrap_runners: env -CDIR glued captures its directory
+ok   unwrap_runners: sudo -D captures its directory
+ok   unwrap_runners: sudo --chdir= changes directory
+ok   unwrap_runners: env -S splits its string
+ok   unwrap_runners: stdbuf value
+ok   unwrap_runners: setsid and coproc
+ok   unwrap_runners: distrobox enter NAME --
+ok   unwrap_runners: parallel inputs after :::
+ok   unwrap_runners: watch -n value
+ok   unwrap_runners: watch --interval value
+ok   unwrap_runners: watch -q value
+ok   unwrap_runners: watch --equexit value
+ok   unwrap_runners: watch without -x joins a string
+ok   unwrap_runners: watch -x runs argv
+ok   unwrap_runners: watch --exec runs argv
+ok   unwrap_runners: builtin prefix
+ok   unwrap_runners: pkexec --user value
+ok   unwrap_runners: unbuffer flag
+ok   unwrap_runners: not a runner
+ok   strip_redirections drops operators, their targets and glued forms
+ok   a double-quoted span becomes one placeholder carrying its value
+ok   a single-quoted span becomes one placeholder carrying its value
+ok   two spans resolve to values in TEXT order
+ok   a backslash-escaped space outside quotes becomes ESCAPED_BLANK
+ok   an escaped pipe outside quotes is still Q, same as strip_quoted
+ok   an unterminated quote returns null, same as strip_quoted
+ok   a literal QUOTED_SPAN codepoint outside quotes returns null
+ok   a literal ESCAPED_BLANK codepoint outside quotes returns null
+ok   a double-quoted span is filled, quotes included
+ok   an escaped \" does not end a double-quoted span
+ok   a multi-line double-quoted span is filled across its newline
+ok   a gh inside a quoted title stays filled
+ok   a single-quoted span and a # comment are filled
+ok   a heredoc body and its terminator are filled; the opener line stays
+ok   cat <<A <<B fills both bodies
+ok   a <<\EOF body is filled
+ok   a <<'END-X' body is filled
+ok   join_continuations turns a command-text backslash-newline into two spaces
+ok   without join_continuations a backslash-newline is kept as written
+ok   a heredoc body's trailing backslash stays inside the filled body while the opener line's continuation joins
+ok   an unterminated quote is left unfilled, as bash_words reads a stray quote
+ok   a backtick substitution inside a double-quoted span is filled with it
+ok   a $(...) substitution inside a double-quoted span is filled with it
+ok   an unquoted $(...) and backtick substitution stay visible
+ok   round-trips a token holding TWO placeholders, index advances by two
+ok   a token with no placeholder is returned unchanged, index unchanged
+ok   a surplus placeholder (more than remaining values) is left in place, index clamped at len(values)
+ok   ESCAPED_BLANK resolves to a real space
+ok   perf: command_pipelines on 40k $${ finishes in <2s and yields env
+ok   perf: command_pipelines and heredoc_openers on 16k unterminated <<A finishes in <2s
+ok   simple_commands: BT0: an apostrophe inside a backtick span does not pair past its closing backtick
+ok   simple_commands: BT1: a stray apostrophe in a heredoc body inside backticks stays inside the span
+ok   simple_commands: BT2: ...and a stray double quote
+ok   simple_commands: BT3: a case clause heredoc inside backticks
+ok   simple_commands: AR1: ((echo a) … is two subshells, so # starts a comment
+ok   simple_commands: AR2: ...with double quotes in the comments
+ok   simple_commands: ((1)+(2)) is subshell syntax, not arithmetic
+ok   simple_commands: (( (1) )) is still arithmetic, so # after it starts a comment
+ok   simple_commands: CS1: a case pattern ) inside "$(…)" does not close the substitution
+ok   simple_commands: CAP: 256 nested subshells do not skip the "$(" descent
+ok   simple_commands: M2: a heredoc opener inside backticks does not swallow the outer body
+ok   S1: a heredoc body starts after the newline ending the OUTER logical line, not one inside an open $()
+ok   S1 control: a single-line $() keeps the body where it always was
+ok   S3: a newline inside a backtick span does not cut the pipeline pairing
+ok   S6: a ) inside a $() comment never ends the span
+ok   S7: newlines inside nested substitution spans separate the interior commands
+ok   simple_commands: a newline inside $() separates the interior commands (recursive-rm shape)
+ok   simple_commands: ...and the env dump on the interior's second line (env-print shape)
+ok   simple_commands: ...the backtick twin: later interior lines surface beside the glued word
+ok   a plain ( subshell collects the heredoc body at its own newline
+ok   ...so the subshell interior's commands stay visible
+ok   a case frame does not defer the heredoc body either
+ok   ...case twin keeps the marker visible
+ok   a quoted # inside a $(…) span does not start a comment (span terminates)
+ok   a double-quoted word keeps the text before a backtick span
+ok   ...so a path guard sees the whole target, not the span alone
+ok   fenced code inside a heredoc body is not commands
+ok   a backtick nested inside $(…) surfaces its later lines again
+ok   a span deep inside a quoted -m word is data (env not a command)
+ok   ...and a same-line separator in the quoted prose keeps it data
+ok   a span opening its quoted word under bash -c stays code
+ok   perf: command_pipelines on '( ' * 40000 around echo a; env finishes in <2.0s and yields env
+ok   perf: command_pipelines on '$(' * 40000 around env finishes in <2.0s and yields env
+ok   perf: strip_heredoc_bodies on '"$(' * 256 + ')' * 256 + 'a' * 130000 finishes in <2.0s
+ok   perf: command_pipelines on '"$(' * 256 + ')' * 256 + 'a' * 130000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '"$(' * 20000 + 'a' * 60000 finishes in <2.0s
+ok   perf: command_pipelines on '"$(' * 20000 + 'a' * 60000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on "'" + 'a' * 130000 finishes in <2.0s
+ok   perf: command_pipelines on "'" + 'a' * 130000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '"' + '$(' * 10000 + 'a' * 100000 finishes in <2.0s
+ok   perf: command_pipelines on '"' + '$(' * 10000 + 'a' * 100000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '`' + 'a' * 130000 finishes in <2.0s
+ok   perf: command_pipelines on '`' + 'a' * 130000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on 'echo "a" $(cat <<E)\nE\n' * 6000 finishes in <2.0s
+ok   perf: command_pipelines on 'echo "a" $(cat <<E)\nE\n' * 6000 finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '"$(' * 256 + ')' * 256 + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on '"$(' * 256 + ')' * 256 + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '"$(' * 20000 + 'a' * 60000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on '"$(' * 20000 + 'a' * 60000 + ' <<E' finishes in <2.0s
+ok   perf: strip_heredoc_bodies on "'" + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on "'" + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '"' + '$(' * 10000 + 'a' * 100000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on '"' + '$(' * 10000 + 'a' * 100000 + ' <<E' finishes in <2.0s
+ok   perf: strip_heredoc_bodies on '`' + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on '`' + 'a' * 130000 + ' <<E' finishes in <2.0s
+ok   perf: strip_heredoc_bodies on 'echo "a" $(cat <<E)\nE\n' * 6000 + ' <<E' finishes in <2.0s
+ok   perf: command_pipelines on 'echo "a" $(cat <<E)\nE\n' * 6000 + ' <<E' finishes in <2.0s
+ok   perf canary: the perf bound stays under 2.5s
+ok   a (#N) commit body does not unterminate the span and drop later spans
+ok   a (closes #N) commit body keeps the span terminated at its real close
+ok   an eval span over a (#1) body terminates; its interior lines surface (over-arm)
+ok   a dead frame's pending heredoc body is collected at the next physical newline
+ok   a data span after a same-line separator inside quoted prose stays data
+ok   a data span after a quoted pipe character in an earlier argument stays data
+ok   simple_commands: a quoted eval of a heredoc span executes the body
+ok   simple_commands: a shell -c script behind a runner
+ok   simple_commands: an assignment prefix leaves a command-position backtick span executed
+ok   simple_commands == command_pipelines flat: a wrapper inside a backtick-line interior
+ok   simple_commands == command_pipelines flat: a wrapper inside an executed heredoc span
+ok   simple_commands_context: subshell parens (a) -> child True
+ok   simple_commands_context: command substitution $(a) -> inner command child True
+ok   simple_commands_context: backtick command substitution `a` -> child True
+ok   simple_commands_context: process substitution <(a) -> inner command child True
+ok   simple_commands_context: double-quoted command substitution "$(a)" -> child True
+ok   simple_commands_context: surfaced double-quoted substitution interior has child True
+ok   simple_commands_context: surfaced non-command-position backtick interior has child True
+ok   simple_commands_context: arithmetic expansion $((1)) -> child False
+ok   simple_commands_context: brace group { a; } -> child False
+ok   simple_commands_context: case arm case x in y) a;; esac -> child False
+ok   simple_commands_context: multi-command pipeline a | b -> each element child True
+ok   simple_commands_context: backgrounded command a & b -> a child True, b child False
+ok   simple_commands_context: trailing backgrounded command a & -> child True
+ok   simple_commands_context: backgrounded and-or list a && b & c -> a and b child True, c child False
+ok   simple_commands_context: sequential backgrounded commands a & b & c -> a and b child True, c child False
+ok   simple_commands_context: semicolon before backgrounded command a; b & c -> a child False, b child True, c child False
+ok   simple_commands_context: backgrounded brace group { a; } & b -> a child True, b child False
+ok   simple_commands_context: piped brace group { a; } | b; c -> a and b child True, c child False
+ok   simple_commands_context: piped if compound if true; then a; fi | b; c -> compound and pipe child True, c child False
+ok   simple_commands_context: bare brace group followed by command { a; }; b -> child False
+ok   simple_commands_context: bare if compound followed by command if true; then a; fi; b -> child False
+ok   simple_commands_context: foreground and-or list followed by command a && b; c -> child False
+ok   simple_commands_context: bare while compound followed by command while true; do a; break; done; b -> child False
+ok   simple_commands_context: bare for compound followed by command for i in 1; do a; done; b -> child False
+ok   simple_commands_context: bare case compound followed by command case x in x) a;; esac; b -> child False
+ok   a heredoc body inside a surfaced double-quoted span is not a command
+ok   a heredoc body inside a surfaced backtick span is not a command
+ok   command_pipelines matches strip_heredoc_bodies on double-quoted commit heredoc
+ok   command_pipelines matches strip_heredoc_bodies on backtick commit heredoc
+ok   unwrap_runners: glued single-word backtick
+ok   unwrap_runners: glued multi-word backtick
+ok   unwrap_runners: lone backtick delimiter
+ok   unwrap_runners: assignment before glued backtick
+ok   strip_backtick_glue: glued single-word backtick
+ok   strip_backtick_glue: assignment before glued backtick
+ok   strip_backtick_glue: plain argv unchanged
+ok   strip_backtick_glue: trailing backtick on last word
+ok   strip_backtick_glue: lone backtick delimiter
+ok   strip_backtick_glue: closed backtick span in wrapper string unchanged
+ok   strip_backtick_glue: lone trailing backtick word dropped
+ok   strip_backtick_glue: trailing backtick on last arg stripped
+ok   inline_command_count: surfaced backtick span not counted inline
+ok   inline_command_count: semicolon-separated inline commands counted
+ok   inline_command_count: wrapper string not unwrapped inline
+ok   simple_commands: a backtick span inside a comment is not surfaced
+ok   simple_commands: time -p before a backtick span does not double-count
+ok   simple_commands: function header before a backtick span does not double-count
+ok   simple_commands: case arm before a backtick span does not double-count
+ok   simple_commands: escaped backslash before ) before a backtick span does not double-count
+ok   simple_commands: heredoc fed to bash surfaces quoted span inside body
+ok   simple_commands: backtick inside double quotes unescapes \"
+ok   simple_commands: backtick unescapes \$
+ok   simple_commands: multi-line backtick span with \$ holds later-line merge once
+ok   simple_commands: multi-line backtick span with heredoc and \$ holds later-line merge once
+ok   simple_commands: multi-line backtick span with shell heredoc holds merge once
+ok   simple_commands: multi-line backtick span with nested escaped backtick holds merge once
+ok   simple_commands: multi-line backtick span with eval heredoc holds merge once
+ok   simple_commands: escaped-backtick pair across newline in backtick span holds merge at least once
+ok   simple_commands: x=`a\na` holds ['a'] twice
+ok   simple_commands: two backtick spans keep second span merge when first is in backtick_seen
+ok   simple_commands: two backtick spans keep second span merge when first has \$a
+ok   strip_comments: drops a comment with an apostrophe and keeps the newline
+ok   strip_comments: keeps a mid-word # (echo x#y)
+ok   strip_comments: keeps # inside single and double quotes
+ok   strip_comments: keeps a # in $(echo '#x')
+ok   strip_comments: text without a comment is unchanged
+433 passed, 0 failed
+=== baseline rc=0
+=== discard_exit
+mutation-canary: journal /tmp/tmp.MPrYR36uKw/discard_exit/.git/mutation-canary
+CAUGHT: bash -c rc=0; for p in plugins/seyag/hooks/discard-guard.probe.sh plugins/seyag/hooks/force-push-guard.probe.sh plugins/seyag/hooks/push-tree-guard.probe.sh plugins/seyag/hooks/worktree-branch-guard.probe.sh tests/shell_quotes.probe.sh; do bash $p || rc=1; done; exit $rc fails under the mutation (rc 1, 9 new failing lines)
+FAIL [apostrophe in a comment before a reset asks]: no ask JSON of the exact shape on stdout: 
+FAIL [apostrophe in a trailing comment asks]: no ask JSON of the exact shape on stdout: 
+FAIL [reset before a later open quote asks]: no ask JSON of the exact shape on stdout: 
+FAIL [reset after an open quote on its line asks]: no ask JSON of the exact shape on stdout: 
+FAIL [73 KB command with an open quote still asks]: no ask JSON of the exact shape on stdout: 
+FAIL [step-0 block with an apostrophe in a comment, dirty WT tree]: no deny JSON of the exact shape on stdout: 
+FAIL [step-0 block with an apostrophe in a comment and a second reset asks]: no ask JSON of the exact shape on stdout: 
+FAIL [step-0 block with an apostrophe in a comment and a cd before the reset asks]: no ask JSON of the exact shape on stdout: 
+FAIL [step-0 block with an open quote after it asks]: no ask JSON of the exact shape on stdout: 
+restore: byte-identical /tmp/tmp.MPrYR36uKw/discard_exit/plugins/seyag/hooks/lib/discard.py
+mutation-canary: caught
+=== discard_exit rc=0
+=== force_exit
+mutation-canary: journal /tmp/tmp.MPrYR36uKw/force_exit/.git/mutation-canary
+CAUGHT: bash -c rc=0; for p in plugins/seyag/hooks/discard-guard.probe.sh plugins/seyag/hooks/force-push-guard.probe.sh plugins/seyag/hooks/push-tree-guard.probe.sh plugins/seyag/hooks/worktree-branch-guard.probe.sh tests/shell_quotes.probe.sh; do bash $p || rc=1; done; exit $rc fails under the mutation (rc 1, 2 new failing lines)
+FAIL [6e apostrophe in a comment before a force push asks]: no exact ask JSON on stdout: 
+FAIL [6f force push before a later open quote asks]: no exact ask JSON on stdout: 
+restore: byte-identical /tmp/tmp.MPrYR36uKw/force_exit/plugins/seyag/hooks/lib/force_push.py
+mutation-canary: caught
+=== force_exit rc=0
+=== push_exit
+mutation-canary: journal /tmp/tmp.MPrYR36uKw/push_exit/.git/mutation-canary
+CAUGHT: bash -c rc=0; for p in plugins/seyag/hooks/discard-guard.probe.sh plugins/seyag/hooks/force-push-guard.probe.sh plugins/seyag/hooks/push-tree-guard.probe.sh plugins/seyag/hooks/worktree-branch-guard.probe.sh tests/shell_quotes.probe.sh; do bash $p || rc=1; done; exit $rc fails under the mutation (rc 1, 2 new failing lines)
+FAIL [oq1b apostrophe in a comment before a push in B blocks]: exit 0 (want 2) stderr: 
+FAIL [oq2b that commit is recorded, so a push in B blocks]: exit 0 (want 2) stderr: 
+restore: byte-identical /tmp/tmp.MPrYR36uKw/push_exit/plugins/seyag/hooks/lib/push_tree.py
+mutation-canary: caught
+=== push_exit rc=0
+=== branch_exit
+mutation-canary: journal /tmp/tmp.MPrYR36uKw/branch_exit/.git/mutation-canary
+CAUGHT: bash -c rc=0; for p in plugins/seyag/hooks/discard-guard.probe.sh plugins/seyag/hooks/force-push-guard.probe.sh plugins/seyag/hooks/push-tree-guard.probe.sh plugins/seyag/hooks/worktree-branch-guard.probe.sh tests/shell_quotes.probe.sh; do bash $p || rc=1; done; exit $rc fails under the mutation (rc 1, 4 new failing lines)
+FAIL [0≠2]: apostrophe in a comment before a bad add denies (stderr: )
+FAIL [msg]: apostrophe in a comment before a bad add denies missing 'branch bad for /tmp/tmp.tMJ56f1rMz/repo/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)' or 'name the branch worktree-agent-x' in stderr: 
+FAIL [0≠2]: bad add before a later open quote denies (stderr: )
+FAIL [msg]: bad add before a later open quote denies missing 'branch bad for /tmp/tmp.tMJ56f1rMz/repo/.claude/worktrees/x does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)' or 'name the branch worktree-agent-x' in stderr: 
+restore: byte-identical /tmp/tmp.MPrYR36uKw/branch_exit/plugins/seyag/hooks/lib/worktree_branch.py
+mutation-canary: caught
+=== branch_exit rc=0
+=== no_retry
+mutation-canary: journal /tmp/tmp.MPrYR36uKw/no_retry/.git/mutation-canary
+CAUGHT: bash -c rc=0; for p in plugins/seyag/hooks/discard-guard.probe.sh plugins/seyag/hooks/force-push-guard.probe.sh plugins/seyag/hooks/push-tree-guard.probe.sh plugins/seyag/hooks/worktree-branch-guard.probe.sh tests/shell_quotes.probe.sh; do bash $p || rc=1; done; exit $rc fails under the mutation (rc 1, 2 new failing lines)
+FAIL [step-0 block with an apostrophe in a comment, clean agent worktree]: rc=0 stdout={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"DISCARD GUARD — 'git reset --hard $REQ' can discard uncommitted work or move a branch in /tmp/tmp.tuEnrDoXZe/repo. Ask the owner before git reset/restore/clean/checkout of paths. If the owner already said yes, approve the prompt. Unstage-only (restore --staged) and reset --soft/--mixed pass; so do temp-dir fixture repos and the delegation step-0 heal. Off switch: SYG_DISABLE=discard."}} stderr= (want silent exit 0)
+FAIL [step-0 block with an apostrophe in a comment, dirty WT tree]: no deny JSON of the exact shape on stdout: {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"DISCARD GUARD — 'git reset --hard $REQ' can discard uncommitted work or move a branch in /tmp/tmp.tuEnrDoXZe/repo. Ask the owner before git reset/restore/clean/checkout of paths. If the owner already said yes, approve the prompt. Unstage-only (restore --staged) and reset --soft/--mixed pass; so do temp-dir fixture repos and the delegation step-0 heal. Off switch: SYG_DISABLE=discard."}}
+restore: byte-identical /tmp/tmp.MPrYR36uKw/no_retry/plugins/seyag/hooks/lib/discard.py
+mutation-canary: caught
+=== no_retry rc=0
+=== comments_kept
+mutation-canary: journal /tmp/tmp.MPrYR36uKw/comments_kept/.git/mutation-canary
+CAUGHT: bash -c rc=0; for p in plugins/seyag/hooks/discard-guard.probe.sh plugins/seyag/hooks/force-push-guard.probe.sh plugins/seyag/hooks/push-tree-guard.probe.sh plugins/seyag/hooks/worktree-branch-guard.probe.sh tests/shell_quotes.probe.sh; do bash $p || rc=1; done; exit $rc fails under the mutation (rc 1, 2 new failing lines)
+FAIL [step-0 block with an apostrophe in a comment, clean agent worktree]: rc=0 stdout={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"DISCARD GUARD — 'git reset --hard $REQ' can discard uncommitted work or move a branch in /tmp/tmp.3l6zlIIkjh/repo. Ask the owner before git reset/restore/clean/checkout of paths. If the owner already said yes, approve the prompt. Unstage-only (restore --staged) and reset --soft/--mixed pass; so do temp-dir fixture repos and the delegation step-0 heal. Off switch: SYG_DISABLE=discard."}} stderr= (want silent exit 0)
+FAIL [step-0 block with an apostrophe in a comment, dirty WT tree]: no deny JSON of the exact shape on stdout: {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"DISCARD GUARD — 'git reset --hard $REQ' can discard uncommitted work or move a branch in /tmp/tmp.3l6zlIIkjh/repo. Ask the owner before git reset/restore/clean/checkout of paths. If the owner already said yes, approve the prompt. Unstage-only (restore --staged) and reset --soft/--mixed pass; so do temp-dir fixture repos and the delegation step-0 heal. Off switch: SYG_DISABLE=discard."}}
+restore: byte-identical /tmp/tmp.MPrYR36uKw/comments_kept/plugins/seyag/hooks/lib/shell_quotes.py
+mutation-canary: caught
+=== comments_kept rc=0
+=== done
