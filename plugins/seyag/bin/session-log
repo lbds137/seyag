@@ -101,6 +101,7 @@ stats:    reads local transcripts only (--no-archive is accepted and has no effe
           sudo, nice, or xargs).
           --by slug|session splits each driver by project or session. Error text is never printed.
 asks:     owner-directed asks (auq, bang, deny, proseask) across local transcripts and the archive.
+          A deny row is a refusal by the classifier, a built-in safety check, a deny rule or the owner; a classifier that was unavailable or gave no verdict is not one, and neither is "Claude requested permissions to ..., but you haven't granted it yet", which headless runs print with no owner there to ask.
           --no-text blanks the text column (null in --json); project and short session id remain,
           privacy becomes structural. Categories: prod-deploy, worktree-removal, scratch-delete, force-push,
           and other. Hook blocks are corrections to the agent, not asks; stats counts the local ones
@@ -144,7 +145,7 @@ from session_common import (FAR_FUTURE, FAR_PAST, MINEABLE, REMINDER_RE, TYPE_RE
                             Reader, app_short, bounds, clean, cut, die, id8, is_owner_turn, iso_utc, kb,
                             log_ts, mask, parse_time, project, queued_list_enqueue, result_text, user_text,
                             utc_min, warn)
-from session_stats import parse_expected_exits, render_stats, stats_file  # noqa: E402
+from session_stats import parse_expected_exits, refusal, render_stats, stats_file  # noqa: E402
 from fork_pool import pool_map, worker_count  # noqa: E402
 
 # Intentional hard coupling to hooks/lib/agy_transcript; keep outside config_env's try/except.
@@ -1560,7 +1561,7 @@ DENY = re.compile(
 )
 # Retry noise, not an ask: only classifier/auto-mode availability wording (or the bare
 # "(rate limited)" paren form right after "temporarily unavailable") is excluded - a plain
-# "rate limited" inside a denial's command text stays a real denial.
+# "rate limited" inside a denial's command text stays a real denial. The no-verdict sentence is handled by refusal.
 DENY_AVAIL = re.compile(r"(classifier|auto-mode)[^.\n]{0,60}temporarily unavailable|temporarily unavailable[^.\n]{0,40}\(rate.?limited\)", re.I)
 # \b on both ends: ordinary verbs embedding the keywords ("confirm", "perform", "inform",
 # "emergency") must not match, and past-tense forms ("removed", "merged") deliberately do
@@ -1608,6 +1609,11 @@ def detect_ask(t, e, raw=False, skip_deny_ids=()):
                     continue  # rejected AskUserQuestion already emits an auq row
                 txt = result_text(c)
                 body = txt if raw else REMINDER_RE.sub("", txt)
+                kind = refusal(REMINDER_RE.sub("", txt))
+                if kind == "no-verdict":
+                    continue  # the classifier gave no verdict: harness retry noise, not owner-directed
+                if kind in ("classifier", "other"):
+                    return "deny", None, body  # a refusal whatever its reason says, even one naming an unavailable classifier
                 if DENY_AVAIL.search(body[:600]):
                     continue  # classifier unavailability is harness retry noise, not owner-directed
                 if DENY.search(body[:600]):

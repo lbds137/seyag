@@ -22,6 +22,11 @@ HOOK_BUNDLE_RE = re.compile(r"run\.sh[\"']?\s+--event\b")
 RULE_LINE_RE = re.compile(r"[─-╿\-=_\s]*")
 BYPASS_RE = re.compile(r"\b((?:SYG|HARNESS)_(?:ALLOW_[A-Z_]+|[A-Z_]+_CHECKED))=")
 CLASSIFIER_REASON_RE = re.compile(r"Reason: \[([^\]]*)\]")
+# How the harness opens a refusal. Matched at the start only: an error that quotes one of these
+# sentences (a grep, a log) is not a refusal.
+CLASSIFIER_DENIED_RE = re.compile(r"Permission (?:for this \w+ was )?denied by the Claude Code auto mode classifier")
+CLASSIFIER_NO_VERDICT_RE = re.compile(r"The server-side auto mode classifier gave no verdict")
+OTHER_DENIED_RE = re.compile(r"Permission for this \w+ was denied by a built-in Claude Code |Permission to read \S[^\n]* has been denied\.")
 ERROR_CLASSES = (("classifier-unavailable", re.compile(r"is temporarily unavailable")),
                  ("edit-miss", re.compile(r"String to replace not found")),
                  ("edit-multimatch", re.compile(r"Found \d+ matches of the string to replace")),
@@ -197,13 +202,28 @@ def hook_label(bracket, body):
     return hook_name(bracket)
 
 
+def refusal(text):
+    """The kind of refusal a tool error opens with: classifier, no-verdict, other, or None."""
+    text = text.strip()
+    if CLASSIFIER_DENIED_RE.match(text):
+        return "classifier"
+    if CLASSIFIER_NO_VERDICT_RE.match(text):
+        return "no-verdict"
+    if OTHER_DENIED_RE.match(text):
+        return "other"
+    return None
+
+
 def error_class(text):
     text = text.strip()
     if m := HOOK_ERR_RE.match(text):
         return "hook:" + mask(hook_label(m.group(1), text[m.end():]))
-    if "denied by the Claude Code auto mode classifier" in text or "server-side auto mode classifier" in text:
+    kind = refusal(text)
+    if kind == "classifier":
         r = CLASSIFIER_REASON_RE.search(text)
         return "classifier-denied:" + (mask(r.group(1))[:60] if r else "unbracketed")
+    if kind == "no-verdict":
+        return "classifier-unavailable"
     return next((name for name, rx in ERROR_CLASSES if rx.search(text)), "other")
 
 
