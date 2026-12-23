@@ -165,6 +165,16 @@ git -C "$R" push -q origin main >"$TMP/out" 2>&1
   && ok "a replace ref's clean stand-in does not hide the real commit" || bad "replace ref: $(cat "$TMP/out")"
 
 fresh public
+git -C "$R" commit -q --allow-empty -m "add zorbleflux"
+BASE=$(git -C "$R" rev-parse HEAD~1)
+git -C "$R" commit -q --allow-empty -m clean
+mkdir -p "$R/.git/info" && echo "$(git -C "$R" rev-parse HEAD) $BASE" >"$R/.git/info/grafts"
+[ "$(git -C "$R" rev-list "$BASE..HEAD" | wc -l | tr -d ' ')" = 1 ] || bad "graft control: rev-list BASE..HEAD does not print one line"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1
+[ $? -ne 0 ] && grep -qF "message of " "$TMP/out" \
+  && ok "a graft that hides a commit from the list does not excuse its term" || bad "graft: $(cat "$TMP/out")"
+
+fresh public
 printf '* -diff\n' >"$R/.gitattributes"
 printf 'see zorbleflux\n' >"$R/data.txt"
 git -C "$R" add -A && git -C "$R" commit -q -m ok
@@ -909,6 +919,26 @@ git -C "$R" push -q origin refs/tags/v-dup >"$TMP/out" 2>&1; rc=$?
   && grep -qF "task-8t - Dup A.md" "$TMP/out" && grep -qF "task-8t - Dup B.md" "$TMP/out" \
   && ok "backlog-lint: annotated tag pointing at duplicate IDs is refused" \
   || bad "backlog-lint annotated tag: rc=$rc $(cat "$TMP/out")"
+
+# A graft that makes the commit with the backlog change look like a copy of its
+# parent: the store lint must read the real tree, so it refuses the push anyway.
+fresh private
+init_backlog "$R"
+write_task "$R" "task-8g - Clean.md" "TASK-8G" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "clean store"
+git -C "$R" push -q origin main || bad "backlog-lint graft fixture: push of the clean store"
+BASE=$(git -C "$R" rev-parse HEAD)
+write_task "$R" "task-8h - No Priority.md" "TASK-8H" "To Do"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task with no priority"
+TIP=$(git -C "$R" rev-parse HEAD)
+SAME=$(git -C "$R" commit-tree -m same "$TIP^{tree}")
+mkdir -p "$R/.git/info" && printf '%s %s\n%s %s\n' "$TIP" "$SAME" "$BASE" "$SAME" >"$R/.git/info/grafts"
+# A new branch, not main: git's own fast-forward check rejects a grafted main before
+# the hook runs ("non-fast-forward"), so only a ref with no old tip reaches the hook.
+git -C "$R" push -q origin "$TIP:refs/heads/graft-probe" >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked: backlog-lint" "$TMP/out" \
+  && ok "backlog-lint: a graft that hides the backlog change does not excuse it" \
+  || bad "backlog-lint graft: rc=$rc $(cat "$TMP/out")"
 
 # B9: symlink inside backlog/tasks/ alongside a valid regular task file is
 # skipped safely; adding a real duplicate regular file still refuses the push.

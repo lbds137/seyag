@@ -133,6 +133,13 @@ fresh; FAKE_GH_MODE="pr"; commit code.txt; git -C "$R" rm -q code.txt && git -C 
 push origin main
 expect_block "revert-hiding: code added then removed in a later commit" "pull request"
 
+fresh; FAKE_GH_MODE="pr"; BASE=$(git -C "$R" rev-parse HEAD)
+commit code.txt; git -C "$R" rm -q code.txt && git -C "$R" commit -q -m undo
+commit backlog/tasks/g.md
+mkdir -p "$R/.git/info" && echo "$(git -C "$R" rev-parse HEAD) $BASE" >"$R/.git/info/grafts"
+push origin main
+expect_block "a graft that hides the code commits of a backlog tip" "pull request"
+
 fresh; FAKE_GH_MODE="pr"
 git -C "$R" checkout -q -b side; commit backlog/tasks/s.md; git -C "$R" checkout -q main; commit backlog/tasks/m.md
 git -C "$R" merge -q --no-ff side -m merge >/dev/null

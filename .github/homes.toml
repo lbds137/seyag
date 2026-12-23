@@ -50,3 +50,11 @@ pattern = "\"queued_command\""
 scope = ["plugins/seyag/**", "!**/*.probe.sh"]
 max = 4
 decided = "lib/session_common.py and bin/session-extract (jq) read the owner's list messages, bin/relay-ruling owner and peer messages, hooks/lib/handback_tasks.py task notifications; a new reader of owner messages calls session_common's queued_list_enqueue"
+
+# Every pre-push check reads the real objects: replace refs and grafts are off for all of them.
+[[count]]
+job = "prepush-git-env"
+pattern = "GIT_NO_REPLACE_OBJECTS=?[\"']"
+scope = ["plugins/seyag/hooks/lib/**"]
+max = 1
+decided = "lib/prepush_env.py is the one place that sets it, so every pre-push check ignores replace refs and grafts alike"

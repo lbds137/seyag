@@ -28,12 +28,6 @@ import subprocess
 import sys
 import tempfile
 
-# Before prepush_scan is imported (its GIT_ENV copies os.environ then): a grafts
-# file must not hide a commit from the rev-list or change a commit's diff. The
-# path cannot exist: git opens a plain /dev/null as a grafts file and prints a
-# deprecation hint on stderr, which _verdict takes for a failed scan.
-NO_GRAFTS = "/dev/null/none"
-os.environ["GIT_GRAFT_FILE"] = NO_GRAFTS
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 KNOB = "SYG_PRE_PUSH_SECRET_SCAN"
@@ -90,7 +84,9 @@ def _config(knob, files):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("[extend]\nuseDefault = true\n")
         return path
-    path = os.path.abspath(os.path.expanduser(knob))
+    path = os.path.expanduser(knob) if knob.startswith(("/", "~/")) else ""
+    if not os.path.isabs(path):
+        raise NotRun(f"{KNOB} is {_clean(knob)}, not 1, 0, an absolute path or a path that starts with ~/")
     if not os.path.isfile(path) or not os.access(path, os.R_OK):
         raise NotRun(f"the gitleaks config {_clean(path)} is missing or not readable")
     return path
@@ -116,9 +112,10 @@ class Runner:
         self.config = _config(knob, self.files)
         self.binary = _binary()
         self.runs = 0
-        self.env = {k: v for k, v in os.environ.items()
+        import prepush_env  # here, so a failure to load it is caught too (main's try)
+        self.env = {k: v for k, v in prepush_env.git_env().items()
                     if k not in DROP_ENV and not k.startswith(DROP_PREFIXES)}
-        self.env.update(GIT_DIR=git_dir, GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE=NO_GRAFTS)
+        self.env.update(GIT_DIR=git_dir)
 
     def run(self, mode, extra=(), stdin=None):
         """The findings of one gitleaks run, or NotRun."""

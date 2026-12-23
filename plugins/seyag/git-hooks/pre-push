@@ -8,12 +8,14 @@
 #      (hooks/private-term-guard.sh, hooks/session-url-gate.sh) keep every
 #      check they had; this hook adds the check on what git itself sends.
 #   2. Secret scan (opt-in, any repo): with SYG_PRE_PUSH_SECRET_SCAN set (1 =
-#      gitleaks' default rules, a path = your own gitleaks config; from the
-#      environment or the user's config.toml, never the project file), runs
-#      gitleaks over the pushed commits' added lines and the commit and tag
-#      objects via `lib/prepush_secrets.py`, and refuses the push on a hit. An
-#      in-repo `.gitleaks.toml`, `.gitleaksignore` or `gitleaks:allow` does
-#      not count.
+#      gitleaks' default rules, an absolute or ~/ path = your own gitleaks
+#      config; from the environment or the user's config.toml, never the
+#      project file), runs gitleaks over the pushed commits' added lines and
+#      the commit and tag objects via `lib/prepush_secrets.py`, and refuses
+#      the push on a hit. An in-repo `.gitleaks.toml`, `.gitleaksignore` or
+#      `gitleaks:allow` does not count. The path must be absolute or start
+#      with ~/; a user config.toml holding the word "secret" anywhere (any
+#      case) makes every push load that config, to look for the knob.
 #   3. Backlog store lint: in any repo (public or private), when a pushed
 #      range touches `backlog/**` and the pushed commit holds
 #      `backlog/config.yml`, runs `bin/backlog-lint` against that pushed
@@ -21,7 +23,7 @@
 #      working-tree dirt; never invokes `backlog doctor --fix`). Controlled by
 #      SYG_PRE_PUSH_BACKLOG_LINT (default 1 = on; 0 disables, from env or
 #      config.toml / .claude/seyag.toml). Non-backlog pushes on private repos
-#      never load config.toml.
+#      never load config.toml, except when it holds the word "secret" (item 2).
 #
 # INSTALL: `seyag-git-hooks install --global` points the global
 # `core.hooksPath` at a stable dispatcher dir,
@@ -52,8 +54,8 @@
 # lines (net-new per commit for session links), an annotated tag being
 # pushed, and the notes a pushed refs/notes/* adds; commits any
 # remote-tracking ref of the remote already reaches are skipped. Replace
-# refs are ignored, binary files are read as text, and a ref that peels
-# to a tree or blob is refused. Terms and masking come from
+# refs and grafts are ignored, binary files are read as text, and a ref
+# that peels to a tree or blob is refused. Terms and masking come from
 # lib/private_terms.py, the link pattern from lib/session_link.py (the
 # guards' own code).
 #
@@ -78,7 +80,7 @@
 #   - Secret scan: gitleaks' own rules decide what is a secret (the default ones
 #     skip whole paths such as *.bin, *.pdf and images); archives are not
 #     unpacked, and file names and Git LFS content are not scanned. git older
-#     than 2.35 has no remerge diff, so the scan refuses there. A merge of more
+#     than 2.36 has no remerge diff, so the scan refuses there. A merge of more
 #     than two parents that adds changes of its own, or has more than 32
 #     parents, is refused, because gitleaks cannot scan it. A repo-local
 #     core.hooksPath skips this layer like every other one here.

@@ -13,8 +13,8 @@ Two entrypoints (importable or runnable via CLI):
     `--lint <backlog_lint_bin> <project_dir>`:
     extracts each commit's backlog store and runs `backlog-lint`.
 
-Pure Python 3 stdlib, no top-level side effects, GIT_NO_REPLACE_OBJECTS=1 on
-every git call. Never invokes `backlog doctor --fix`.
+Pure Python 3 stdlib, no top-level side effects, prepush_env.git_env() on every
+git call (replace refs and grafts ignored). Never invokes `backlog doctor --fix`.
 """
 
 import os
@@ -24,18 +24,16 @@ import subprocess
 import sys
 import tempfile
 
+# Run as a script under `python3 -I`, which leaves this folder off sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import prepush_env  # noqa: E402
+
 ZERO = re.compile(r"^0+$")
 REGULAR_MODES = ("100644", "100755")
 
 
 class BacklogCheckError(Exception):
     """Raised on malformed pre-push input or unexpected git failures."""
-
-
-def _git_env():
-    env = dict(os.environ)
-    env["GIT_NO_REPLACE_OBJECTS"] = "1"
-    return env
 
 
 def _git_run(args, stdin=b""):
@@ -45,7 +43,7 @@ def _git_run(args, stdin=b""):
             input=stdin,
             capture_output=True,
             timeout=120,
-            env=_git_env(),
+            env=prepush_env.git_env(),
         )
     except (OSError, subprocess.SubprocessError) as e:
         raise BacklogCheckError(f"git {args[0]}: {e}") from e
@@ -62,7 +60,7 @@ def _git_exists(args):
             ["git", *args],
             capture_output=True,
             timeout=30,
-            env=_git_env(),
+            env=prepush_env.git_env(),
         )
     except (OSError, subprocess.SubprocessError) as e:
         raise BacklogCheckError(f"git {args[0]}: {e}") from e
@@ -75,7 +73,7 @@ def _git_verify_commit(sha):
             ["git", "rev-parse", "--verify", "-q", f"{sha}^{{commit}}"],
             capture_output=True,
             timeout=30,
-            env=_git_env(),
+            env=prepush_env.git_env(),
         )
     except (OSError, subprocess.SubprocessError) as e:
         raise BacklogCheckError(f"git rev-parse: {e}") from e
