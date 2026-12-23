@@ -477,8 +477,9 @@ case "${1:-}" in
         # One awk process reads every role file: its BEGIN block prints one JSON object per role, the
         # strings escaped by jstr, and the bullets as raw strings. One jq then builds the document and
         # splits each bullet with ITEM_JQ_DEF. No files: no awk (it would read stdin), the same jq gives []
-        # and the skip hint is never printed. An awk that fails
-        # ends the verb with exit 1 and no document: an empty roles list would read as "no roles".
+        # and the skip hint is never printed. An awk or jq that fails ends the verb with exit 1 and no
+        # document: an empty roles list would read as "no roles". A file whose read fails part-way is named
+        # and left out, so its lists are never cut short unseen.
         role_files
         docs=""
         if [ "${#files[@]}" -gt 0 ]; then
@@ -503,10 +504,10 @@ case "${1:-}" in
                 }
                 # The body after the frontmatter: the Next section (fence lines included) and the bullets of
                 # the deck and needs headings. Each heading sets the three flags afresh; a fenced line is
-                # neither a heading nor a bullet.
-                function read_body(path,    line, t, fz, deck_on, needs_on) {
+                # neither a heading nor a bullet. Returns -1 when a read fails, else 0.
+                function read_body(path,    rc, line, t, fz, deck_on, needs_on) {
                     f_run = ""; nxt = ""; ndeck = 0; nneed = 0; nxt_on = 0; deck_on = 0; needs_on = 0
-                    while ((getline line < path) > 0) {
+                    while ((rc = (getline line < path)) > 0) {
                         sub(/\r$/, "", line)
                         fz = fence_skip(line)
                         if (!fz && substr(line, 1, 3) == "## ") {
@@ -521,6 +522,7 @@ case "${1:-}" in
                         }
                     }
                     sub(/^\n+/, "", nxt); nxt = strip_nl(nxt)
+                    return rc < 0 ? -1 : 0
                 }
                 BEGIN {
                     for (i = 1; i <= 31; i++) CTL[sprintf("%c", i)] = sprintf("\\u%04x", i)
@@ -528,18 +530,17 @@ case "${1:-}" in
                     nskipped = 0
                     for (a = 1; a < ARGC; a++) {
                         cur = ARGV[a]
+                        nxt = ""; ndeck = 0; nneed = 0
                         rc = read_front(cur)
+                        if (rc == 1 && is_marked() && strip_nl(front_kv["role"]) != "") rc = read_body(cur)
+                        close(cur)
                         if (rc < 0) {
-                            close(cur)
                             print "claude-role: skipping " cur ": not a readable file" > "/dev/stderr"
                             continue
                         }
-                        if (!is_marked()) { nskipped++; close(cur); continue }
+                        if (!is_marked()) { nskipped++; continue }
                         role = strip_nl(front_kv["role"])
-                        if (role == "") { close(cur); continue }
-                        nxt = ""; ndeck = 0; nneed = 0
-                        if (rc == 1) read_body(cur)
-                        close(cur)
+                        if (role == "") continue
                         base = cur; sub(/.*\//, "", base)
                         printf "{\"role\":%s,\"file\":%s,\"status\":%s,\"holds\":%s,\"updated\":%s,\"status_at\":%s,\"privacy\":%s,\"route\":%s,\"next\":%s,\"deck\":%s,\"needs\":%s}\n", jstr(role), jstr(base), jstr(strip_nl(front_kv["status"])), jstr(strip_nl(front_kv["holds"])), jstr(strip_nl(front_kv["updated"])), jstr(strip_nl(front_kv["status_at"])), jstr(flat(front_kv["privacy"])), jstr(flat(front_kv["route"])), jstr(nxt), jarr(darr, ndeck), jarr(narr, nneed)
                     }
@@ -548,7 +549,8 @@ case "${1:-}" in
                 }
             ' "${files[@]}") || { echo "claude-role --json: awk failed, so no document is printed" >&2; exit 1; }
         fi
-        printf '%s' "$docs" | jq -s --arg synced "$(date '+%F %H:%M')" "$ITEM_JQ_DEF"'{syncedAt: $synced, roles: map(.deck |= map(item("deck")) | .needs |= map(item("needs")))}'
+        printf '%s' "$docs" | jq -s --arg synced "$(date '+%F %H:%M')" "$ITEM_JQ_DEF"'{syncedAt: $synced, roles: map(.deck |= map(item("deck")) | .needs |= map(item("needs")))}' \
+            || { echo "claude-role --json: jq failed, so no document is printed" >&2; exit 1; }
         exit 0 ;;
     --list)
         need_role_dir

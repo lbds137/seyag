@@ -3,6 +3,7 @@
 #   1. Its output, stderr and exit code on a directory of awkward role files match the text recorded
 #      from the per-file version it replaced (syncedAt left out).
 #   2. The number of processes it starts does not depend on the number of files, marked or not.
+#      A failing awk or jq, or a read that fails part-way, never passes for a whole document; a NUL byte is dropped.
 #   3. --size --all prints the per-file size line for every role --list names, one line each, from a
 #      fixed number of processes; the hook's output measures the same N; its refusals name the clash.
 CR_TMP_NAME=claude-role-json
@@ -325,6 +326,55 @@ bad_list_err=$(cat "$home/bad-list.err")
 [ "$bad_list_rc" = 1 ] && [ -z "$bad_list_out" ] && [ "$bad_list_err" = 'claude-role --list: awk failed, so the list is not complete' ] \
   && ok "--list: a failing awk exits 1 with a message" \
   || bad "--list failing awk: rc=$bad_list_rc out=[$bad_list_out] err=[$bad_list_err]"
+
+# A jq that fails is an error too: exit 1 with a message, never an empty document with exit 0.
+mkdir -p "$home/badjq"; printf '#!/bin/sh\nexit 5\n' > "$home/badjq/jq"; chmod +x "$home/badjq/jq"
+jq_out=$(SYG_ROLE_DIR="$badawk_roles" PATH="$home/badjq:$PATH" "$CR" --json 2>"$home/bad-jq.err"); jq_rc=$?
+jq_err=$(cat "$home/bad-jq.err")
+[ "$jq_rc" = 1 ] && [ -z "$jq_out" ] && [ "$jq_err" = 'claude-role --json: jq failed, so no document is printed' ] \
+  && ok "--json: a failing jq exits 1 with a message" \
+  || bad "--json failing jq: rc=$jq_rc out=[$jq_out] err=[$jq_err]"
+
+# A read that fails part-way through a body: the file is named and left out, never printed with its lists cut
+# short. No plain file fails that way on demand, so an awk wrapper makes read_body's second getline return -1.
+# The first role has no body to read (its frontmatter never closes), so it must still be printed.
+cut_roles="$home/cut-roles"; mkdir -p "$cut_roles" "$home/cutawk"
+printf -- '---\nrole: "Kept"\nsyg_role: true\n' > "$cut_roles/a.md"
+printf -- '---\nrole: "Cut"\nsyg_role: true\n---\n## Next\n- one\n- two\n' > "$cut_roles/b.md"
+cat > "$home/cutawk/awk" <<EOF_AWK
+#!/bin/bash
+args=(); hit=0
+for a in "\$@"; do
+    if [[ \$a == *'function read_body('*'(getline line < path)'* ]]; then
+        head=\${a%%'function read_body('*}; tail=\${a#"\$head"}
+        a=\$head\${tail/'(getline line < path)'/'(++cut_reads > 1 ? -1 : (getline line < path))'}; hit=1
+    fi
+    args+=("\$a")
+done
+[ "\$hit" = 0 ] || echo hit >> "$home/cutawk/hits"
+exec "$(command -v awk)" "\${args[@]}"
+EOF_AWK
+chmod +x "$home/cutawk/awk"
+cut_out=$(SYG_ROLE_DIR="$cut_roles" PATH="$home/cutawk:$PATH" "$CR" --json 2>"$home/cut.err" | jq -c '[.roles[].role]')
+cut_err=$(cat "$home/cut.err")
+[ -s "$home/cutawk/hits" ] && [ "$cut_out" = '["Kept"]' ] && [ "$cut_err" = "claude-role: skipping $cut_roles/b.md: not a readable file" ] \
+  && ok "--json: a file whose read fails part-way is named and left out" \
+  || bad "--json read failing part-way: out=[$cut_out] err=[$cut_err] wrapper hits=[$(cat "$home/cutawk/hits" 2>/dev/null)]"
+
+# A NUL byte in a bullet is dropped and the text around it kept, under each awk this machine has.
+nul_roles="$home/nul-roles"; mkdir -p "$nul_roles"
+printf -- '---\nrole: "Nul"\nsyg_role: true\n---\n## Next\n- be\0fore\n## Needs Owner\n- ask\0ed — unblocks it\n' > "$nul_roles/n.md"
+nul_ran=0
+for nul_awk in gawk mawk; do
+    nul_bin=$(command -v "$nul_awk") || { echo "note: $nul_awk is not installed, so its NUL row did not run"; continue; }
+    nul_ran=$((nul_ran + 1))
+    mkdir -p "$home/nul-$nul_awk"; ln -s "$nul_bin" "$home/nul-$nul_awk/awk"
+    nul_out=$(SYG_ROLE_DIR="$nul_roles" PATH="$home/nul-$nul_awk:$PATH" "$CR" --json 2>/dev/null | jq -c '.roles[0] | [.next, .needs[0].what, .needs[0].unblocks]')
+    [ "$nul_out" = '["- before","asked","unblocks it"]' ] \
+      && ok "--json: a NUL byte in a bullet is dropped ($nul_awk)" \
+      || bad "--json NUL byte under $nul_awk: [$nul_out]"
+done
+[ "$nul_ran" -gt 0 ] || bad "--json NUL byte: neither gawk nor mawk is installed"
 
 # --- 3. --size --all: one line per role, the per-file line, from a fixed number of processes ---------
 # o=equals.md gets a due item, so the due lines are measured too; the context line and the preamble
