@@ -1200,8 +1200,8 @@ pc e1 2026-09-24T11:00:00Z 5000 0 0 0 glm-5.3 > "$PR/slugP/e.jsonl"
 pc sa1 2026-09-24T10:30:00Z 1000 100 0 0 > "$PR/slugP/a/subagents/agent-x.jsonl"
 
 pj=$(run_in "$PR" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process --json)
-W='{"count":4,"auto":3,"manual":1,"unmeasured":1,"open":1,"closed":2,"paid_off":1,"old_context_median":104000,"new_context_median":50000,"summary_median":20000,"write_median":50000,"break_even_median":12,"calls_after_median":1.5,"rebuild_write_weighted":280000,"growth_per_call":1333.3}'
-jq -e --argjson want "$W" '.process.compactions | {count,auto,manual,unmeasured,open,closed,paid_off,old_context_median,new_context_median,summary_median,write_median,break_even_median,calls_after_median,rebuild_write_weighted,growth_per_call} == $want' <<<"$pj" >/dev/null \
+W='{"count":4,"auto":3,"manual":1,"unmeasured":1,"open":1,"judged":2,"paid_off":1,"never":0,"old_context_median":104000,"new_context_median":50000,"summary_median":20000,"write_median":50000,"break_even_median":12,"calls_after_median":1.5,"rebuild_write_weighted":280000,"growth_per_call":1333.3}'
+jq -e --argjson want "$W" '.process.compactions | {count,auto,manual,unmeasured,open,judged,paid_off,never,old_context_median,new_context_median,summary_median,write_median,break_even_median,calls_after_median,rebuild_write_weighted,growth_per_call} == $want' <<<"$pj" >/dev/null \
   && ok "--process: compactions match the hand count" || bad "--process: compactions $(jq -c '.process.compactions' <<<"$pj")"
 K='{"kinds":{"input":{"tokens":1200,"weighted":1200},"output":{"tokens":1410,"weighted":7050},"cache_read":{"tokens":480000,"weighted":24000},"cache_write":{"tokens":534000,"weighted":1068000}},"billed_weighted":1100250,"unbilled_weighted":5000,"main_weighted":1098750,"subagent_weighted":1500}'
 jq -e --argjson want "$K" '(.process | {kinds,billed_weighted,unbilled_weighted,main_weighted,subagent_weighted}) == $want and .total_weighted == 1105250' <<<"$pj" >/dev/null \
@@ -1212,8 +1212,8 @@ jq -e '.process.rewrites == {idle:{count:1, write_weighted:120000}, other:{count
   && ok "--process: rewrites match the hand count" || bad "--process: rewrites $(jq -c '.process.rewrites' <<<"$pj")"
 
 pu=$(run_in "$PR" --since 2026-09-24T01:00Z --until 2026-09-24T10:05:30Z --process --json)
-jq -e '.process.compactions | .closed == 0 and .paid_off == 0 and .open == 1' <<<"$pu" >/dev/null \
-  && ok "--process: an --until before b2 leaves b1's segment open (closed 0, paid_off 0, open 1)" || bad "--process: until 10:05:30 $(jq -c '.process.compactions' <<<"$pu")"
+jq -e '.process.compactions | .judged == 0 and .paid_off == 0 and .open == 1' <<<"$pu" >/dev/null \
+  && ok "--process: an --until before b2 leaves b1's segment open (judged 0, paid_off 0, open 1)" || bad "--process: until 10:05:30 $(jq -c '.process.compactions' <<<"$pu")"
 ps=$(run_in "$PR" --since 2026-09-24T10:01:30Z --until 2026-09-25T00:00Z --process --json)
 jq -e '.process.compactions.old_context_median == 104000 and .process.starts.count == 0 and .process.calls.count == 10' <<<"$ps" >/dev/null \
   && ok "--process: a --since after c2 still measures b1 against c2 (old-context median 104000) and drops the a.jsonl start" || bad "--process: since 10:01:30 $(jq -c '.process | {compactions: .compactions.old_context_median, starts, calls: .calls.count}' <<<"$ps")"
@@ -1258,5 +1258,79 @@ CP="$T/copy-projects"; mkdir -p "$CP/slugC"
 pcp=$(run_in "$CP" --since 2026-09-24T09:00Z --until 2026-09-25T00:00Z --process --json)
 jq -e '.process.rewrites == {idle:{count:1, write_weighted:160000}, other:{count:0, write_weighted:0}} and .process.starts.count == 1 and .process.compactions.count == 1' <<<"$pcp" >/dev/null \
   && ok "--process: a copied call resolves a waiting boundary (idle 1 / 160000, starts 1, compactions 1)" || bad "--process: copy resolves boundary $(jq -c '{rewrites: .process.rewrites, starts: .process.starts.count, compactions: .process.compactions.count}' <<<"$pcp")"
+
+# a. An open segment past its break-even is judged and paid off before the segment ends. The rebuild
+# writes 10000 and reads 10000 against 50000 before: break-even 12 calls. Twelve calls follow, the
+# 12th at 10:14; cut at 10:13:30, the 11 calls before it leave the segment open.
+PG="$T/open-paid-projects"; mkdir -p "$PG/slugG"
+{ pc g0 2026-09-24T10:00:00Z 0 100 0 50000
+  pb g1 2026-09-24T10:01:00Z auto 10000
+  pc g2 2026-09-24T10:02:00Z 0 100 10000 10000
+  for m in $(seq 3 14); do pc "g$m" "2026-09-24T10:$(printf %02d "$m"):00Z" 0 100 20000 0; done
+} > "$PG/slugG/g.jsonl"
+pgj=$(run_in "$PG" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process --json)
+jq -e '.process.compactions | .paid_off == 1 and .judged == 1 and .open == 0' <<<"$pgj" >/dev/null \
+  && ok "--process: an open segment past its break-even counts (paid_off 1, judged 1, open 0)" || bad "--process: open past break-even $(jq -c '.process.compactions' <<<"$pgj")"
+pgc=$(run_in "$PG" --since 2026-09-24T01:00Z --until 2026-09-24T10:13:30Z --process --json)
+jq -e '.process.compactions | .paid_off == 0 and .judged == 0 and .open == 1' <<<"$pgc" >/dev/null \
+  && ok "--process: the same segment cut before its break-even call stays open (paid_off 0, judged 0, open 1)" || bad "--process: cut before break-even $(jq -c '.process.compactions' <<<"$pgc")"
+
+# b. A compaction whose first call carries more context than the old one never repays: its
+# break-even is never. Beside a compaction that repays at once (break-even 0.0), the median of the
+# two is inf, so it is null; the never-repaid one is judged when the next boundary closes it.
+NV="$T/never-projects"; mkdir -p "$NV/slugV"
+{ pc v0 2026-09-24T10:00:00Z 0 100 0 50000
+  pb v1 2026-09-24T10:01:00Z auto 10000
+  pc v2 2026-09-24T10:02:00Z 0 100 50000 0
+  pb v3 2026-09-24T10:03:00Z manual 10000
+  pc v4 2026-09-24T10:04:00Z 0 100 0 60000
+  pb v5 2026-09-24T10:05:00Z manual 10000
+} > "$NV/slugV/v.jsonl"
+pnv=$(run_in "$NV" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process --json)
+jq -e '.process.compactions | .never == 1 and .judged == 2 and .paid_off == 1 and .break_even_median == null' <<<"$pnv" >/dev/null \
+  && ok "--process: a compaction that can never repay counts as never 1 and makes the break-even median null" || bad "--process: never $(jq -c '.process.compactions' <<<"$pnv")"
+pnt=$(run_in "$NV" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process)
+grep -qF "median break-even never calls vs median 0 calls after; 1 of 2 judged ones paid off (1 can never repay); 0 still open" <<<"$pnt" \
+  && ok "--process text prints 'median break-even never' for a never-repaid compaction" || bad "--process text never line"
+
+# c. A non-Claude call with context in the middle of a segment ends it (judged 1, not paid: 1 call
+# after against a break-even of 12). A compaction whose next call is non-Claude is unmeasured.
+NC="$T/nonclaude-projects"; mkdir -p "$NC/slugN"
+{ pc n0 2026-09-24T10:00:00Z 0 100 0 50000
+  pb n1 2026-09-24T10:01:00Z auto 10000
+  pc n2 2026-09-24T10:02:00Z 0 100 10000 10000
+  pc n3 2026-09-24T10:03:00Z 0 100 20000 0
+  pc n4 2026-09-24T10:04:00Z 5000 0 0 0 glm-5.3
+  pb n5 2026-09-24T10:05:00Z manual 10000
+  pc n6 2026-09-24T10:06:00Z 5000 0 0 0 glm-5.3
+} > "$NC/slugN/n.jsonl"
+pnc=$(run_in "$NC" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process --json)
+jq -e '.process.compactions | .count == 2 and .judged == 1 and .paid_off == 0 and .open == 0 and .unmeasured == 1' <<<"$pnc" >/dev/null \
+  && ok "--process: a non-Claude call ends a segment (judged 1, open 0) and a compaction followed by one is unmeasured 1" || bad "--process: non-Claude ends $(jq -c '.process.compactions' <<<"$pnc")"
+
+# d. --by-session with --process: the session's calls, compactions, paid-off and open counts.
+# slugP/a: calls c1..c8 (8), compactions b1..b3 (3), b2 paid off, b3 still open.
+pbs=$(run_in "$PR" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process --by-session --json)
+jq -e '.process.by_session["slugP/a"] | .calls == 8 and .compactions == 3 and .paid_off == 1 and .open == 1' <<<"$pbs" >/dev/null \
+  && ok "--process --by-session: slugP/a has calls 8, compactions 3, paid_off 1, open 1" || bad "--process --by-session json $(jq -c '.process.by_session["slugP/a"]' <<<"$pbs")"
+pbt=$(run_in "$PR" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process --by-session)
+grep -qE '^    slugP/a +.*main-loop calls +8 .*compactions 3 \(1 paid off, 1 still open\)$' <<<"$pbt" \
+  && ok "--process --by-session text line says main-loop calls and still open" || bad "--process --by-session text line"
+
+# e. A compact_boundary line that is not JSON, and one with a bad timestamp, are not unparseable
+# lines: the count is the same with and without --process (the usage line cut off is the one count).
+UL="$T/unparse-projects"; mkdir -p "$UL/slugU"
+{ printf '{"type":"system","subtype":"compact_boundary","uuid":"u1",\n'
+  printf '{"type":"system","subtype":"compact_boundary","uuid":"u2","timestamp":"not-a-time","compactMetadata":{"trigger":"auto"}}\n'
+  printf '{"type":"assistant","timestamp":"2026-09-24T10:00:00Z","message":{"usage"\n'
+} > "$UL/slugU/u.jsonl"
+ule=$(run_in "$UL" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --json | jq -c '.unparseable_lines')
+ulp=$(run_in "$UL" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z --process --json | jq -c '.unparseable_lines')
+[ "$ule" = 1 ] && [ "$ulp" = 1 ] && ok "unparseable_lines is 1 with and without --process (compact_boundary lines are not counted)" || bad "unparseable_lines without process $ule, with process $ulp"
+
+# f. The text output says how many old files were not opened.
+ot=$(run_in "$OF" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z)
+grep -qF "note: 1 file(s) last written before the window were not opened" <<<"$ot" \
+  && ok "the text output notes the old file that was not opened" || bad "text output lacks the not-opened note"
 
 exit $fail

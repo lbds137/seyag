@@ -3,10 +3,15 @@
 usage-sweep feeds each main-scope log through ProcessTracker in file order, with the top-level
 usage of every reply (never the advisor iterations). The tracker finds each compaction (a
 compact_boundary line) and the first call after it, and whether that call's cache rebuild paid
-for itself; it also counts the calls that started a cache and the calls that wrote the context again
-without a compaction, after an idle gap or not. kinds_report splits the billed weight into its four token kinds. Nothing
-here reads a file or knows a weight: the caller passes weigh_kinds(usage, model) and family(model).
+for itself; it also counts the calls that started a cache and the calls that wrote the context
+again without a compaction, after an idle gap or not. kinds_report splits the billed weight into
+its four token kinds. Nothing here reads a file or knows a weight: the caller passes
+weigh_kinds(usage, model) and family(model). Copied history (a forked log) counts where it is
+read first, so a fork read before its original owns the shared calls and compactions in the
+per-session numbers; the totals do not change.
 """
+
+import math
 
 LIFETIME_1H = 3600  # seconds a one-hour cache write lives
 LIFETIME_5M = 300  # seconds a five-minute cache write lives
@@ -45,8 +50,13 @@ def context_of(usage):
 
 
 def _paid(r):
-    # A closed compaction paid for itself when its break-even was reached by the calls after it.
-    return r["closed"] and r["break_even"] is not None and r["calls_after"] >= r["break_even"]
+    # A compaction paid for itself once the calls after it reached its break-even: later calls cannot undo that.
+    return r["break_even"] is not None and r["calls_after"] >= r["break_even"]
+
+
+def _judged(r):
+    # The outcome is known: the segment ended, or it has already paid off.
+    return r["closed"] or _paid(r)
 
 
 class ProcessTracker:
@@ -219,25 +229,37 @@ def kinds_report(rows, weigh_kinds, family):
     }
 
 
+def _break_even_median(recs):
+    # A never-repaid compaction (break_even None) counts as infinite, so it pulls the median up; the
+    # median is None when it lands on one. The middle one or two values are taken directly, because
+    # percentile() would interpolate inf * 0.0, which is nan.
+    vals = sorted(float("inf") if r["break_even"] is None else r["break_even"] for r in recs)
+    if not vals:
+        return None
+    mid = (vals[(len(vals) - 1) // 2] + vals[len(vals) // 2]) / 2
+    return round(mid, 1) if math.isfinite(mid) else None
+
+
 def compaction_stats(recs):
     # The compaction keys shared by the whole report and each model. recs are the counted compactions.
     measured = [r for r in recs if r["measured"]]
-    closed = [r for r in measured if r["closed"]]
+    judged = [r for r in measured if _judged(r)]
     grown = [r for r in measured if r["calls_after"] > 0]
     growth = None
     if grown:
         growth = round(sum(r["last"] - r["first"] for r in grown) / sum(r["calls_after"] for r in grown), 1)
     return {
         "count": len(recs),
-        "open": len(measured) - len(closed),
-        "closed": len(closed),
-        "paid_off": sum(1 for r in closed if _paid(r)),
+        "open": len(measured) - len(judged),
+        "judged": len(judged),
+        "paid_off": sum(1 for r in judged if _paid(r)),
+        "never": sum(1 for r in measured if r["break_even"] is None),
         "old_context_median": _median([r["old"] for r in measured]),
         "new_context_median": _median([r["new"] for r in measured]),
         "summary_median": _median([r["post"] for r in recs if r["post"] is not None]),
         "write_median": _median([r["write"] for r in measured]),
-        "break_even_median": _median([r["break_even"] for r in measured if r["break_even"] is not None]),
-        "calls_after_median": _median([r["calls_after"] for r in closed]),
+        "break_even_median": _break_even_median(measured),
+        "calls_after_median": _median([r["calls_after"] for r in judged]),
         "rebuild_write_weighted": round(sum(r["write_w"] for r in measured)),
         "growth_per_call": growth,
     }
@@ -271,22 +293,34 @@ def process_report(tracker, kind_rows, weigh_kinds, family):
 
 
 def session_block(tracker):
-    # Per session key: the counted calls' mean context, and its compactions and paid-off ones.
+    # Per session key: the counted calls' mean context, and its compactions, paid-off and still-open ones.
+    def fresh():
+        return {"ctxs": [], "compactions": 0, "paid_off": 0, "open": 0}
+
     acc = {}
     for sess, ctx, _ in tracker.calls:
-        acc.setdefault(sess, {"ctxs": [], "compactions": 0, "paid_off": 0})["ctxs"].append(ctx)
+        acc.setdefault(sess, fresh())["ctxs"].append(ctx)
     for r in tracker.compactions:
-        e = acc.setdefault(r["session"], {"ctxs": [], "compactions": 0, "paid_off": 0})
+        e = acc.setdefault(r["session"], fresh())
         e["compactions"] += 1
         if r["measured"] and _paid(r):
             e["paid_off"] += 1
+        if r["measured"] and not _judged(r):
+            e["open"] += 1
     return {s: {"calls": len(v["ctxs"]), "context_mean": _mean(v["ctxs"]),
-                "compactions": v["compactions"], "paid_off": v["paid_off"]}
+                "compactions": v["compactions"], "paid_off": v["paid_off"], "open": v["open"]}
             for s, v in acc.items()}
 
 
 def _fmt(x):
     return "-" if x is None else f"{x:,.0f}"
+
+
+def _fmt_break_even(x):
+    # never for a None; one decimal under ten, so 0.4 does not print as 0.
+    if x is None:
+        return "never"
+    return f"{x:.1f}" if x < 10 else _fmt(x)
 
 
 def process_text(proc, by_session=False):
@@ -307,26 +341,27 @@ def process_text(proc, by_session=False):
     p = proc["compactions"]
     lines.append(f"  compactions: {p['count']} ({p['auto']} auto, {p['manual']} manual, {p['unmeasured']} unmeasured);"
                  f" context {_fmt(p['old_context_median'])} -> {_fmt(p['new_context_median'])} (old -> new, medians)")
-    if p["closed"]:
-        lines.append(f"    median break-even {_fmt(p['break_even_median'])} calls vs median"
+    if p["judged"]:
+        lines.append(f"    median break-even {_fmt_break_even(p['break_even_median'])} calls vs median"
                      f" {_fmt(p['calls_after_median'])} calls after; {p['paid_off']} of"
-                     f" {p['closed']} closed ones paid off; {p['open']} open")
+                     f" {p['judged']} judged ones paid off ({p['never']} can never repay);"
+                     f" {p['open']} still open")
     else:
-        lines.append(f"    no closed ones; {p['open']} open")
+        lines.append(f"    none judged yet; {p['open']} still open")
     r = proc["rewrites"]
     lines.append(f"  rewrites: idle {r['idle']['count']} ({r['idle']['write_weighted'] / 1e6:.2f}M weighted),"
                  f" other {r['other']['count']} ({r['other']['write_weighted'] / 1e6:.2f}M weighted)")
     lines.append("  break-even: the later calls it takes to repay a compaction's extra cache write"
-                 " (0 means repaid at once; none means never repaid)")
+                 " (0.0 means repaid at once; never means the context did not shrink)")
     lines.append("note: the call that writes a compaction's summary is not in the logs, so its cost is not counted")
     if proc["unbilled_weighted"] > 0:
         lines.append(f"note: {proc['unbilled_weighted'] / 1e6:.2f}M weighted of unbilled-family tokens is"
                      " excluded from this block")
     if by_session and proc.get("by_session"):
-        lines.append("  heaviest sessions (billed weighted):")
+        lines.append("  heaviest sessions (weight includes their subagents, calls and context do not):")
         top = sorted(proc["by_session"].items(), key=lambda kv: -kv[1]["weighted"])[:10]
         for key, v in top:
-            lines.append(f"    {key:<56} {v['weighted'] / 1e6:8.2f}M  calls {v['calls']:5d}"
+            lines.append(f"    {key:<56} {v['weighted'] / 1e6:8.2f}M  main-loop calls {v['calls']:5d}"
                          f"  context {_fmt(v['context_mean'])}  compactions {v['compactions']}"
-                         f" ({v['paid_off']} paid off)")
+                         f" ({v['paid_off']} paid off, {v['open']} still open)")
     return lines
