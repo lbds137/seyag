@@ -2,11 +2,28 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.11.0 - 2026-12-23
+
+### Features
+- **local-suite-guard:** `held` is a third mode word, for `SYG_LOCAL_SUITE_MODE` and for what `SYG_LOCAL_SUITE_MODE_CMD` prints: full suites are on hold on every route. The refusal says so and names no other route. Single test files and partial shards stay allowed (TASK-562, #908)
+
+### Bug Fixes
+- **guards:** the shell reader finds the real end of a `$'…'` string that holds `\'`, and reads `$$` as the process id. Before, a command in a quoted substitution after such a string was missed, and so was a plain command after `$$'a\'` (TASK-556, #909)
+- **cwd-drift-guard:** a command of several lines with a `cd` at the start of a line no longer passes unread. The guard judges the git steps up to a later `cd` (TASK-559, #906)
+- **driver-retire:** also refuses while a process runs a program inside the clone or names a path inside it in its arguments; before, it looked only at working folders (TASK-308, #911)
+- **driver-retire, safe-worktree-clean:** a process scan that fails, runs past 30 seconds or ends early is a refusal or a hold, never "no process" (TASK-308, #911)
+
+### Improvements
+- **core rules:** turn things off with a toggle that keeps the config, unless they are certainly gone for good, and name the flip-back. Neighbouring lines are shorter to make room (TASK-452, #907)
+
+### Chores
+- **cloud hooks:** this repo's own cloud-gate and cloud-guard are refreshed from their upstream; they are not part of the plugin (#910)
+
 ## 0.10.0 - 2026-12-23
 
 ### Features
 - **pre-push secret scan:** opt-in `SYG_PRE_PUSH_SECRET_SCAN` (user setting; 1 = gitleaks' default rules, an absolute or `~/` path = your own gitleaks config). The global pre-push hook runs gitleaks over the pushed commits and tags, in public and private repos. A hit refuses the push, and so does a scan that cannot run. Needs gitleaks installed (TASK-538, #900; TASK-560, #904)
-- **compact-streak:** on a compact start, a session whose last three compactions were each followed by fewer than 10 calls gets one line, once per session, telling it to name /clear at its next boundary. A new component, on by default and off in headless runs (TASK-550, #901)
+- **compact-streak:** on a compact start, a session whose last three compactions were each followed by fewer than 10 calls gets one line, once per session, telling it to name /clear at its next boundary. A short run of calls counts only if an automatic compaction ended it, not your own /compact. A new component, on by default and off in headless runs (TASK-550, #901)
 - **claude-usage:** when a gate helper (plan reserve, z.ai reserve, week stop) fails or times out, its last good value is reused if it is at most 6 hours old, from the same command and lane, and saved in the same plan week. The note names its age (TASK-555, #902)
 
 ### Bug Fixes
