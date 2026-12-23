@@ -1,0 +1,85 @@
+=== no_age_limit
+baseline: green
+mutation-canary: journal /tmp/tmp.jGTzgVdml9/no_age_limit/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: plan reserve 6h1m: rc=1 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); reusing its value from 361m ago (61)
+restore: byte-identical /tmp/tmp.jGTzgVdml9/no_age_limit/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== no_age_limit rc=0
+=== future_ok
+baseline: green
+mutation-canary: journal /tmp/tmp.jGTzgVdml9/future_ok/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: plan reserve clock back: rc=1 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); reusing its value from -10m ago (61)
+restore: byte-identical /tmp/tmp.jGTzgVdml9/future_ok/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== future_ok rc=0
+=== any_command
+baseline: green
+mutation-canary: journal /tmp/tmp.jGTzgVdml9/any_command/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 17 new failing lines)
+FAIL: plan CMD invalid (echo x): rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 0); reusing its value from 0m ago (99)
+FAIL: plan CMD invalid (true): rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 0); reusing its value from 0m ago (99)
+FAIL: plan CMD invalid (echo 0): rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 0); reusing its value from 0m ago (99)
+FAIL: plan CMD invalid (echo 100): rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 0); reusing its value from 0m ago (99)
+FAIL: plan CMD 30 digits: rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 0); reusing its value from 0m ago (99)
+FAIL: plan CMD exit 3: rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 3); reusing its value from 0m ago (99)
+FAIL: plan CMD timeout: rc=0 elapsed=5069ms err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 124); reusing its value from 0m ago (99)
+FAIL: plan CMD TERM trap: rc=0 elapsed=2088ms err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 137); reusing its value from 0m ago (99)
+FAIL: plan CMD fallback to static 90: rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 0); reusing its value from 0m ago (99)
+FAIL: --posture CMD fail: rc=0 out=[week posture: wind-down 60% (no new units) · stop 80% (checkpoint, wake at reset) · now 50%] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 3); reusing its value from 0m ago (60)]
+FAIL: gates stop CMD note: rc=0 out=[week posture: wind-down 75% (no new units) · stop 98% (checkpoint, wake at reset) · now 50%] err=[claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit 1); reusing its value from 0m ago (98) (from the gates file)]
+FAIL: gates CMD false: rc=0 out=[week posture: wind-down 93% (no new units) · stop 80% (checkpoint, wake at reset) · now 50%] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 1); reusing its value from 0m ago (93) (from the gates file)]
+FAIL: WEEK_STOP_CMD 0: rc=0 out=[week posture: wind-down 75% (no new units) · stop 97% (checkpoint, wake at reset) · now 50%] err=[claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit 0); reusing its value from 0m ago (97)]
+FAIL: WEEK_STOP timeout: rc=0 elapsed=1079ms out=[week posture: wind-down 75% (no new units) · stop 97% (checkpoint, wake at reset) · now 50%] err=[claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit 124); reusing its value from 0m ago (97)]
+FAIL: plan reserve other command: rc=1 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); reusing its value from 12m ago (61)
+FAIL: gates CMD exit 7: rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); reusing its value from 0m ago (93) (from the gates file)
+FAIL: gates pairing: rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); reusing its value from 0m ago (93) (from the gates file)
+restore: byte-identical /tmp/tmp.jGTzgVdml9/any_command/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== any_command rc=0
+=== reset_moved
+baseline: green
+mutation-canary: journal /tmp/tmp.jGTzgVdml9/reset_moved/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: plan reserve reset moved: rc=1 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); reusing its value from 12m ago (61)
+restore: byte-identical /tmp/tmp.jGTzgVdml9/reset_moved/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== reset_moved rc=0
+=== reset_passed
+baseline: green
+mutation-canary: journal /tmp/tmp.jGTzgVdml9/reset_passed/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: plan reserve reset passed, none now: rc=1 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); reusing its value from 120m ago (61)
+restore: byte-identical /tmp/tmp.jGTzgVdml9/reset_passed/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== reset_passed rc=0
+=== never_save
+baseline: green
+mutation-canary: journal /tmp/tmp.jGTzgVdml9/never_save/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 5 new failing lines)
+FAIL: plan reserve reuse 12m: rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); plan week reserve falls back to week_reserve (75)
+FAIL: plan reserve reset ahead, none now: rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); plan week reserve falls back to week_reserve (75)
+FAIL: z.ai reserve reuse: rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD gave no usable reserve (exit 7); z.ai week reserve falls back to week_reserve (75)
+FAIL: week stop reuse: rc=0 out=[week posture: wind-down 75% (no new units) · stop 80% (checkpoint, wake at reset) · now 65%] err=[claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit 7); week stop falls back to week_stop (80)]
+FAIL: gates-file reuse note: rc=0 out=[] err=[claude-usage: CLAUDE_USAGE_WEEK_RESERVE_CMD gave no usable reserve (exit 7); plan week reserve falls back to week_reserve (75) (from the gates file)
+restore: byte-identical /tmp/tmp.jGTzgVdml9/never_save/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== never_save rc=0
+=== one_stop_slot
+baseline: green
+mutation-canary: journal /tmp/tmp.jGTzgVdml9/one_stop_slot/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: week stop plan-to-zai: rc=0 out=[z.ai week posture: wind-down 75% (no new units) · stop 61% (checkpoint, wake at reset) · now 65%] err=[claude-usage: CLAUDE_USAGE_WEEK_STOP_CMD gave no usable stop (exit 7); reusing its value from 12m ago (61)]
+restore: byte-identical /tmp/tmp.jGTzgVdml9/one_stop_slot/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== one_stop_slot rc=0
+=== unchecked_file
+baseline: green
+mutation-canary: journal /tmp/tmp.jGTzgVdml9/unchecked_file/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: plan reserve damaged file: rc=0 out=[] err=[/tmp/tmp.jGTzgVdml9/unchecked_file/plugins/seyag/bin/claude-usage: line 244: [: y: integer expression expected
+restore: byte-identical /tmp/tmp.jGTzgVdml9/unchecked_file/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== unchecked_file rc=0
+=== done
