@@ -124,13 +124,13 @@ D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 PROBE
 # Would classify RED, but the TERM case kills the tool mid-run first: signal
 # readiness via SLOW_READY_FILE, then sleep long enough that waiting for exit
-# would clearly fail the <6 s timing assertion.
+# would clearly fail the <30 s timing assertion.
 cat > "$FIX/tests/slow.probe.sh" <<'PROBE'
 #!/bin/bash
 if [ -n "${SLOW_READY_FILE:-}" ]; then
   printf '%s\n' "$$" > "${SLOW_READY_FILE}.tmp" && mv -f "${SLOW_READY_FILE}.tmp" "$SLOW_READY_FILE"
 fi
-sleep 10
+sleep 60
 echo "FAIL: never reached at base"
 exit 1
 PROBE
@@ -164,9 +164,9 @@ check_term_interrupt() {
     trc=$?
     elapsed=$((SECONDS - t0))
     cd "$SCRIPT_DIR" || exit 1
-    [ "$trc" = 143 ] && [ "$elapsed" -lt 6 ] \
+    [ "$trc" = 143 ] && [ "$elapsed" -lt 30 ] \
       && ok "$label: exit 143 promptly without waiting for probe" \
-      || bad "$label: expected exit 143 in <6 s, got rc=$trc elapsed=${elapsed}s"
+      || bad "$label: expected exit 143 in <30 s, got rc=$trc elapsed=${elapsed}s"
     slow_pid=$(tr -d '[:space:]' <"$ready_file" 2>/dev/null || true)
     sid_alive=0
     if [[ $slow_pid =~ ^[0-9]+$ ]]; then

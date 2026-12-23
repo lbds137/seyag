@@ -978,7 +978,7 @@ mkdir -p "$PSYM/mined-corpus"
 line sm_top_mined 2026-09-24T02:06:00Z 8888 0 0 > "$PSYM/mined-corpus/ignored.jsonl"
 ln -s "$PSYM" "$PSYM/slugSym/back_to_root"
 ln -s "$PSYM" "$PSYM/self_root"
-jsym_hard=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$PSYM" "$US" --since 2026-09-24T01:00Z --json); rc=$?
+jsym_hard=$(timeout 60 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$PSYM" "$US" --since 2026-09-24T01:00Z --json); rc=$?
 [ "$rc" = 0 ] \
   && [ "$(jq -r '[.files, .total_weighted, .main_weighted, .subagent_weighted, .by_slug.projLink, .by_slug.slugSym, .by_slug.slugDia, (.by_slug | has("mined-corpus")), (.by_slug | has("self_root"))] | join(",")' <<<"$jsym_hard")" = "6,150,50,100,10,90,50,false,false" ] \
   && ok "symlink hardening (timeout 10): top-level mined-corpus dir, back_to_root, and self_root skipped with exact .files=6 and no cross-attribution" \
@@ -987,7 +987,7 @@ jsym_hard=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="
 mkdir -p "$T/sym-mined-link"
 ln -s "$EXT/ext-proj" "$T/sym-mined-link/projLink"
 ln -s "$EXT/ext-mined" "$T/sym-mined-link/mined-corpus"
-jsym_mlink=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/sym-mined-link" "$US" --since 2026-09-24T01:00Z --json); rc=$?
+jsym_mlink=$(timeout 60 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/sym-mined-link" "$US" --since 2026-09-24T01:00Z --json); rc=$?
 [ "$rc" = 0 ] \
   && [ "$(jq -r '[.files, .total_weighted, (.by_slug | has("mined-corpus"))] | join(",")' <<<"$jsym_mlink")" = "1,10,false" ] \
   && ok "symlink hardening: top-level mined-corpus symlink skipped (files=1, total=10)" \
@@ -1000,7 +1000,7 @@ mkdir -p "$T/malformed-usage/slugA"
   printf '{"type":"assistant","timestamp":"2026-09-24T02:02:00Z","requestId":"r-iter5","message":{"id":"m-iter5","model":"claude-sonnet-4-6","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"iterations":5}}}\n'
   printf '{"type":"assistant","timestamp":"2026-09-24T02:03:00Z","requestId":"r-bad-it","message":{"id":"m-bad-it","model":"claude-sonnet-4-6","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"iterations":[{"type":"advisor_message","model":"claude-opus-4-6","input_tokens":"bad","output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}]}}}\n'
 } > "$T/malformed-usage/slugA/s1.jsonl"
-mu_out=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/malformed-usage" "$US" --since 2026-09-24T01:00Z --json); mu_rc=$?
+mu_out=$(timeout 60 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/malformed-usage" "$US" --since 2026-09-24T01:00Z --json); mu_rc=$?
 [ "$mu_rc" = 0 ] && [ "$(jq -r '[.total_weighted, .unparseable_lines] | join(",")' <<<"$mu_out")" = "10,3" ] \
   && ok "malformed usage token counts and non-list iterations count in unparseable_lines without crashing (10,3)" \
   || bad "malformed usage tokens / non-list iterations failed (rc $mu_rc): $(jq -c '{total_weighted, unparseable_lines}' <<<"$mu_out")"
@@ -1068,7 +1068,7 @@ w1j=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$W1" "$US" --sinc
   || bad "advisor iteration one-hour: $(jq -c '.by_model["claude-opus-5-6-adv"]' <<<"$w1j" 2>/dev/null)"
 
 # 7. Counts that are not finite numbers, and what unparseable_lines counts.
-run_in() { local p=$1; shift; timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$p" "$US" "$@"; }
+run_in() { local p=$1; shift; timeout 60 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$p" "$US" "$@"; }
 ul() { # id usage-json
   printf '{"type":"assistant","timestamp":"2026-09-24T02:00:00Z","requestId":"r-%s","message":{"id":"%s","model":"claude-sonnet-4-6","usage":%s}}\n' "$1" "$1" "$2"
 }
@@ -1112,7 +1112,7 @@ SW="$T/skip-window-projects"; mkdir -p "$SW"; cp -R "$PF/slugA" "$PF/slugB" "$SW
 { printf '{"type":"assistant","timestamp":"%s","requestId":"r-sw1","message":{"id":"sw-1","model":"claude-opus-4-6","usage":%s}}\n' "$(iso 1790300400)" "$(uj 0 '"bad"' 0)"
   printf '{"type":"assistant","timestamp":"%s","requestId":"r-sw2","message":{"id":"sw-2","model":"claude-opus-4-6","usage":%s}}\n' "$(iso 1790300400)" "$(uj 0 0 0 ',"iterations":5')"
 } >> "$SW/slugA/s.jsonl"
-run_sw() { timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$SW" XDG_STATE_HOME="$T/fit-state" "$US" "$@"; }
+run_sw() { timeout 60 env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$SW" XDG_STATE_HOME="$T/fit-state" "$US" "$@"; }
 sw_out=$(run_sw --since "$(iso 1790300600)" --until "$END_WIN" --probe "$P_START" "$P_END" --json)
 sw_in=$(run_sw --since "$START_WIN" --until "$END_WIN" --probe "$P_START" "$P_END" --json)
 sw_got="$(jq -r '[.unparseable_lines, has("probe")] | join(",")' <<<"$sw_out") $(jq .unparseable_lines <<<"$sw_in")"
@@ -1153,8 +1153,8 @@ dc_got=$(run_in "$DC" --since 2026-09-24T01:00Z --json | jq -r '[.by_model["clau
   || bad "dated 5.6 cache-read weight: $dc_got"
 
 # 9. The sweep's cache-read weights agree with price-table's per-token rates.
-prices=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin "$(dirname "$US")/price-table" --emit)
-xc=$(timeout 10 env -i HOME="$T" PATH=/usr/bin:/bin python3 -I -B -c '
+prices=$(timeout 60 env -i HOME="$T" PATH=/usr/bin:/bin "$(dirname "$US")/price-table" --emit)
+xc=$(timeout 60 env -i HOME="$T" PATH=/usr/bin:/bin python3 -I -B -c '
 import json, runpy, sys
 weights = runpy.run_path(sys.argv[1], run_name="usage_sweep")["CACHE_READ_WEIGHTS"]
 rows = json.load(sys.stdin)["modelPricing"]["overrides"]

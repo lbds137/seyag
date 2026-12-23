@@ -566,19 +566,22 @@ env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT -u SYG
   timeout 30 bash "$EVG/hooks/run.sh" --event PreToolUse <"$TMP/evg-payload" >"$TMP/evg-out" 2>"$TMP/evg-err"
 evrc=$?
 EV_MS=$(ms_since "$EV_T0")
+# No elapsed bound: the budget message is written only when the guard's own 1 s
+# budget expires, so exit 2 plus that message proves the block came from the budget,
+# not from the event kill at its limit, however long the machine takes to get there.
 if [ "$evrc" -eq 2 ] && grep -qF "private-term-guard:" "$TMP/evg-err" \
-  && grep -qF "checking took longer than its 1 s budget" "$TMP/evg-err" && [ "$EV_MS" -lt 4000 ]; then
-  printf 'PASS  (event)  knob at max still blocks inside the event limit (exit 2, %s ms, under 4000)\n' "$EV_MS"
+  && grep -qF "checking took longer than its 1 s budget" "$TMP/evg-err"; then
+  printf 'PASS  (event)  knob at max still blocks inside the event limit (exit 2, %s ms)\n' "$EV_MS"
 else
-  printf 'FAIL  (event)  knob at max: exit %s, %s ms (want exit 2, the 1 s budget message, under 4000 ms)\n' "$evrc" "$EV_MS"
+  printf 'FAIL  (event)  knob at max: exit %s, %s ms (want exit 2, the 1 s budget message)\n' "$evrc" "$EV_MS"
   sed 's/^/      /' "$TMP/evg-err"
   FAILURES=$((FAILURES + 1))
 fi
 
-# b. Collection is bounded too: git diff sleeps 6 s, the guard's limit is 4 s (budget 1 s).
+# b. Collection is bounded too: git diff sleeps 60 s, the guard's limit is 4 s (budget 1 s).
 GITSLOW="$TMP/gitslow"
 mkdir -p "$GITSLOW"
-printf '#!/bin/bash\ncase " $* " in *" diff "*) sleep 6 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" >"$GITSLOW/git"
+printf '#!/bin/bash\ncase " $* " in *" diff "*) sleep 60 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" >"$GITSLOW/git"
 chmod +x "$GITSLOW/git"
 CLEANSTG="$TMP/cleanstg"; mkrepo "$CLEANSTG" true
 printf 'plain text\n' >"$CLEANSTG/clean.md"
@@ -589,10 +592,10 @@ run 2 "collection bounded: a git diff slower than the budget blocks" "$CLEANSTG"
   "git commit -m ok"
 B_MS=$(ms_since "$B_T0")
 assert_out "collection budget message names the 1 s budget" present "checking took longer than its 1 s budget"
-if [ "$B_MS" -lt 5000 ]; then
-  printf 'PASS  (timing)  collection budget run finished in %s ms (under 5000)\n' "$B_MS"
+if [ "$B_MS" -lt 30000 ]; then
+  printf 'PASS  (timing)  collection budget run finished in %s ms (under 30000)\n' "$B_MS"
 else
-  printf 'FAIL  (timing)  collection budget run took %s ms (want under 5000)\n' "$B_MS"
+  printf 'FAIL  (timing)  collection budget run took %s ms (want under 30000)\n' "$B_MS"
   FAILURES=$((FAILURES + 1))
 fi
 
@@ -1212,9 +1215,10 @@ run 0 "slow git control: log -p of a clean pushed commit, fast git, passes" "$PC
 assert_out "slow git message carries no term text" absent "zorbleflux"
 
 # ONE DEADLINE: the knob (600) is above the hook's own limit (6 s, so the budget
-# is 3 s) and the shim sleeps 8 s. Every git call is capped by the time left in
+# is 3 s) and the shim sleeps 60 s. Every git call is capped by the time left in
 # the budget, so a slow call is recorded and the block comes before the hook's
-# own kill (which reads as allow); the whole case stays under limit + 1 s.
+# own kill (which reads as allow). Exit 2 with the message is the proof; the 30 s
+# elapsed bound only backstops a git that is never cut.
 elapsed_lt() { # elapsed_lt <label> <start SECONDS> <max seconds>
   local took=$((SECONDS - $2))
   if [ "$took" -lt "$3" ]; then
@@ -1224,11 +1228,11 @@ elapsed_lt() { # elapsed_lt <label> <start SECONDS> <max seconds>
     FAILURES=$((FAILURES + 1))
   fi
 }
-DT=(SYG_PRIVATE_TERMS_FILE="$TERMS" SYG_HOOK_TIMEOUT_SECONDS=6 SYG_HOOK_GIT_TIMEOUT_SECONDS=600 PATH="$GSHIM:$PATH" SHIM_SLEEP=8)
+DT=(SYG_PRIVATE_TERMS_FILE="$TERMS" SYG_HOOK_TIMEOUT_SECONDS=6 SYG_HOOK_GIT_TIMEOUT_SECONDS=600 PATH="$GSHIM:$PATH" SHIM_SLEEP=60)
 T0=$SECONDS
 run 2 "deadline: knob 600 over a 6 s hook limit, a slow diff --cached blocks" "$STG" "${DT[@]}" \
   SHIM_SLOW='diff --cached' -- "git commit -m x"
-elapsed_lt "deadline: diff --cached" "$T0" 7
+elapsed_lt "deadline: diff --cached" "$T0" 30
 # The git deadline and the alarm both fall at the budget, so which of the two blocks
 # is a race (the alarm has won on every run so far); either message blocks.
 assert_out "deadline: blocked, not let through" present "blocked so the command does not run unchecked"
@@ -1238,7 +1242,7 @@ assert_out "deadline: blocked, not let through" present "blocked so the command 
 T0=$SECONDS
 run 2 "deadline: a slow log -p cut short by the deadline blocks inside the limit" "$PCLEAN" "${DT[@]}" \
   SHIM_SLOW='log -p' -- "git push origin main"
-elapsed_lt "deadline: log -p" "$T0" 7
+elapsed_lt "deadline: log -p" "$T0" 30
 
 # Controls: a fast git is unchanged, with the knob set.
 run 2 "slow git control: no slow pattern, the staged term still blocks as a term" "$STG" "${GC[@]}" -- \

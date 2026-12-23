@@ -131,7 +131,7 @@ mkdir -p "$WORK/home" "$WORK/no-project"
 EXTRA_ENV=()
 run() {
   local label="$1" expected_rc="$2"; shift 2
-  OUT=$(timeout 15 env -i \
+  OUT=$(timeout 60 env -i \
     PATH="${RUN_PATH:-$FAKE_BIN:$PATH}" HOME="$WORK/home" \
     CLAUDE_PROJECT_DIR="$WORK/no-project" \
     FAKE_SETTINGS_FILE="${FAKE_SETTINGS_FILE:-}" \

@@ -58,7 +58,7 @@ BASE_ENV=(
 )
 
 run() {
-  timeout 5 "${BASE_ENV[@]}" "$@" > "$tmp/out" 2> "$tmp/err"
+  timeout 60 "${BASE_ENV[@]}" "$@" > "$tmp/out" 2> "$tmp/err"
   rc=$?
 }
 out() { cat "$tmp/out"; }

@@ -413,24 +413,16 @@ assert_out "control: names the staged path" present "staged notes.md"
 # The circuit breaker: this hook has no deadline of its own, so after one call
 # does not answer the later git calls are skipped. A push reads the pushed
 # messages first (`log --format`), then `log -p`; two slow patterns (both logs)
-# would each cost the 1 s limit. The shim log shows the `log -p` call never ran
-# and the whole hook stays near one limit.
+# would each cost the 1 s limit. The shim log shows the `log -p` call never ran,
+# which is the proof; no wall-clock bound is needed for it.
 BLOG="$TMP/breaker.log"
 : >"$BLOG"
-T0=$SECONDS
 run 2 "breaker: a slow first call blocks and later git calls are skipped" "$WORK" "${GT[@]}" \
   SHIM_SLOW='log --format|log -p' SHIM_LOG="$BLOG" -- "git push origin clean"
-ELAPSED=$((SECONDS - T0))
 assert_out "breaker: names git not answering" present "$GMSG"
 # A skipped call is not recorded: the message names the call that did not
 # answer (log) once, and no skipped subcommand.
 assert_out "breaker: names log once and no skipped subcommand" present "signal; log); blocked"
-if [ "$ELAPSED" -lt 6 ]; then
-  printf 'PASS  (elapsed)  breaker: hook wall time %ds, under 6 s\n' "$ELAPSED"
-else
-  printf 'FAIL  (elapsed)  breaker: hook wall time %ds, expected under 6 s\n' "$ELAPSED"
-  FAILURES=$((FAILURES + 1))
-fi
 if grep -qF ' log -p ' "$BLOG"; then
   printf 'FAIL  (breaker)  a later git call (log -p) still ran:\n'
   sed 's/^/      /' "$BLOG"
@@ -453,7 +445,7 @@ run 2 "slow git: log -p of a pushed commit times out and blocks" "$WORK" "${GT[@
 assert_out "slow log -p: names git not answering" present "$GMSG"
 
 # ONE DEADLINE: the knob (600) is above the hook's own limit (5 s here, so the
-# git budget is 2 s) and the shim sleeps 8 s. Without a deadline the call would
+# git budget is 2 s) and the shim sleeps 60 s. Without a deadline the call would
 # wait out the sleep and the hook would be killed at its limit (rc 124 = allow);
 # the budget caps each call, so the block comes first and well inside the limit.
 elapsed_lt() { # elapsed_lt <label> <start SECONDS> <max seconds>
@@ -465,17 +457,17 @@ elapsed_lt() { # elapsed_lt <label> <start SECONDS> <max seconds>
     FAILURES=$((FAILURES + 1))
   fi
 }
-DT=(SYG_HOOK_TIMEOUT_SECONDS=5 SYG_HOOK_GIT_TIMEOUT_SECONDS=600 PATH="$GSHIM:$PATH" SHIM_SLEEP=8)
+DT=(SYG_HOOK_TIMEOUT_SECONDS=5 SYG_HOOK_GIT_TIMEOUT_SECONDS=600 PATH="$GSHIM:$PATH" SHIM_SLEEP=60)
 T0=$SECONDS
 run 2 "deadline: knob 600 over a 5 s hook limit, a slow diff --cached blocks" "$CLEANSTG" "${DT[@]}" \
   SHIM_SLOW='diff --cached' -- "git commit -m clean"
-elapsed_lt "deadline: diff --cached" "$T0" 7
+elapsed_lt "deadline: diff --cached" "$T0" 30
 assert_out "deadline: names git not answering" present "session-url-gate: $GMSG"
 assert_out "deadline: names the hook limit cap" present "also capped by the hook's own time limit"
 T0=$SECONDS
 run 2 "deadline: knob 600 over a 5 s hook limit, a slow log -p of a pushed commit blocks" "$WORK" "${DT[@]}" \
   SHIM_SLOW='log -p' -- "git push origin clean"
-elapsed_lt "deadline: log -p" "$T0" 7
+elapsed_lt "deadline: log -p" "$T0" 30
 assert_out "deadline log -p: names git not answering" present "$GMSG"
 # A limit at or under the 3 s headroom leaves no budget and blocks.
 run 2 "degenerate budget: SYG_HOOK_TIMEOUT_SECONDS=2 blocks before any check" "$CLEANSTG" \

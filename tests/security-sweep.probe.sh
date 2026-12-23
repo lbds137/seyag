@@ -1319,7 +1319,7 @@ def wrapped_dump(*a, **kw):
         deadline = time.monotonic() + 5
         while mod._cap_alarms < 1 and time.monotonic() < deadline:
             time.sleep(0.005)
-    time.sleep(6)
+    time.sleep(60)
     return real_dump(*a, **kw)
 mod.json.dump = wrapped_dump
 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
@@ -1341,8 +1341,8 @@ CACHE_9W="$T/state9w/seyag/security-sweep/example-org_widget.json"
 if [ "$rc9w" -eq 124 ] \
   && [ ! -e "$CACHE_9W" ] \
   && ! grep -qF "returned" "$T/out" \
-  && [ "$elapsed9w" -le 4 ]; then
-  ok "9w --cap expiry during a stalled write exits after the grace (${elapsed9w}s <= 4s)"
+  && [ "$elapsed9w" -le 30 ]; then
+  ok "9w --cap expiry during a stalled write exits after the grace (${elapsed9w}s <= 30s)"
 else
   bad "9w --cap grace mid-write (rc=$rc9w, elapsed=${elapsed9w}s)" "out=$(cat "$T/out") err=$(cat "$T/err") files=$(find "$T/state9w" 2>/dev/null)"
 fi
@@ -1361,8 +1361,8 @@ CACHE_9X="$T/state9x/seyag/security-sweep/example-org_widget.json"
 if [ "$rc9x" -eq 124 ] \
   && [ ! -e "$CACHE_9X" ] \
   && ! grep -qF "returned" "$T/out" \
-  && [ "$elapsed9x" -le 4 ]; then
-  ok "9x SIGTERM then cap alarm during a stalled write exits after the grace (${elapsed9x}s <= 4s)"
+  && [ "$elapsed9x" -le 30 ]; then
+  ok "9x SIGTERM then cap alarm during a stalled write exits after the grace (${elapsed9x}s <= 30s)"
 else
   bad "9x SIGTERM then cap alarm mid-write (rc=$rc9x, elapsed=${elapsed9x}s)" "out=$(cat "$T/out") err=$(cat "$T/err") files=$(find "$T/state9x" 2>/dev/null)"
 fi

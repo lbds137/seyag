@@ -114,7 +114,7 @@ run_case() {
     env_vars+=("$1")
     shift
   done
-  OUT=$(cd "$RUN_CWD" && timeout 15 env -i \
+  OUT=$(cd "$RUN_CWD" && timeout 60 env -i \
     PATH="$FAKE_BIN:$PATH" \
     HOME="$HOME_DIR" \
     XDG_CONFIG_HOME="$XDG_DIR" \

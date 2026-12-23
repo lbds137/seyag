@@ -48,6 +48,20 @@ chmod +x "$TMPDIR_PROBE/bin/session-pick"
 export PATH="$TMPDIR_PROBE/bin:$PATH"
 pick_calls() { [ -f "$PICK_LOG" ] && wc -l <"$PICK_LOG" || echo 0; }
 
+# A recording sleep, put first on PATH for the calls that must not poll: it logs its
+# argv to $SLEEP_LOG, then runs the real sleep. An empty log proves no poll ran.
+REAL_SLEEP=$(command -v sleep)
+export REAL_SLEEP SLEEP_LOG="$TMPDIR_PROBE/sleep.log"
+mkdir "$TMPDIR_PROBE/sleepbin"
+cat >"$TMPDIR_PROBE/sleepbin/sleep" <<'SHIM'
+#!/bin/sh
+printf '%s\n' "$*" >>"$SLEEP_LOG"
+exec "$REAL_SLEEP" "$@"
+SHIM
+chmod +x "$TMPDIR_PROBE/sleepbin/sleep"
+SLEEP_SHIM_PATH="$TMPDIR_PROBE/sleepbin:$PATH"
+sleep_calls() { [ -f "$SLEEP_LOG" ] && wc -l <"$SLEEP_LOG" || echo 0; }
+
 cleanup() {
     rm -rf "$TMPDIR_PROBE"
     rm -f "$STATE_DIR/context-block-$SESSION_PREFIX"-* 2>/dev/null
@@ -455,13 +469,12 @@ assert_armed_marker "self-arm output counted" arm2 255001
 
 # Row 3: far below the threshold − 40000 → allow, no marker, no poll wait.
 T12C=$({ user_row; asst 1 100000 500; } | mk_transcript low)
-t0=$(date +%s%N)
-RG_TRANSCRIPT="$T12C" RG_TUID="toolu_probe3" run_gate arm3 Bash "$RMJSON"
-ms=$((($(date +%s%N) - t0) / 1000000))
+: >"$SLEEP_LOG"
+PATH="$SLEEP_SHIM_PATH" RG_TRANSCRIPT="$T12C" RG_TUID="toolu_probe3" run_gate arm3 Bash "$RMJSON"
 assert_allow "self-arm: total far below the threshold: rm passes"
 assert_no_armed "self-arm far below" arm3
-[ "$ms" -lt 1000 ] && echo "ok: far-below call paid no poll wait (${ms} ms)" || {
-    echo "FAIL: far-below call took ${ms} ms (a poll must not run there)"
+[ ! -s "$SLEEP_LOG" ] && echo "ok: far-below call ran no poll sleep" || {
+    echo "FAIL: far-below call ran a poll sleep ($(sleep_calls) calls; a poll must not run there)"
     fail=1
 }
 
@@ -480,9 +493,15 @@ assert_armed_marker "self-arm poll" arm4 255001
 # Row 5 (the ONE timeout row, ~3 s): stale total in the margin, the tool_use_id
 # never appears → allow after the poll gives up, no marker.
 T12E=$({ user_row; asst 1 230000 500; } | mk_transcript timeout)
-RG_TRANSCRIPT="$T12E" RG_TUID="toolu_probe5_never" run_gate arm5 Bash "$RMJSON"
+: >"$SLEEP_LOG"
+PATH="$SLEEP_SHIM_PATH" RG_TRANSCRIPT="$T12E" RG_TUID="toolu_probe5_never" run_gate arm5 Bash "$RMJSON"
 assert_allow "self-arm: stale total in the margin, tool_use_id never appears: allowed after the poll"
 assert_no_armed "poll timeout" arm5
+# Positive control for the shim: the poll that gives up here must have logged its sleeps.
+[ -s "$SLEEP_LOG" ] && echo "ok: the timeout row's poll went through the recording sleep ($(sleep_calls) calls)" || {
+    echo "FAIL: the recording sleep logged nothing on the timeout row (the no-poll rows prove nothing)"
+    fail=1
+}
 # Row 5b: after one timeout the session carries a poll-miss note, and the next
 # in-margin call skips the poll (no second ~3 s wait).
 [ -f "$STATE_DIR/context-block-pollmiss-$SESSION_PREFIX-arm5" ] \
@@ -490,23 +509,21 @@ assert_no_armed "poll timeout" arm5
     echo "FAIL: the poll timeout left no poll-miss note"
     fail=1
 }
-t0=$(date +%s%N)
-RG_TRANSCRIPT="$T12E" RG_TUID="toolu_probe5b_never" run_gate arm5 Bash "$RMJSON"
-ms=$((($(date +%s%N) - t0) / 1000000))
+: >"$SLEEP_LOG"
+PATH="$SLEEP_SHIM_PATH" RG_TRANSCRIPT="$T12E" RG_TUID="toolu_probe5b_never" run_gate arm5 Bash "$RMJSON"
 assert_allow "self-arm: in-margin call after a poll miss: allowed"
-[ "$ms" -lt 1000 ] && echo "ok: in-margin call after a poll miss paid no wait (${ms} ms)" || {
-    echo "FAIL: in-margin call after a poll miss took ${ms} ms (the poll must be skipped)"
+[ ! -s "$SLEEP_LOG" ] && echo "ok: in-margin call after a poll miss ran no poll sleep" || {
+    echo "FAIL: in-margin call after a poll miss ran $(sleep_calls) poll sleeps (the poll must be skipped)"
     fail=1
 }
 # Row 5c: a subagent's call (agent_id set) in the margin: its tool_use_id lives
 # in the subagent's own transcript, so no poll runs and no poll-miss note is
 # written (the parent's own calls keep their poll).
-t0=$(date +%s%N)
-RG_TRANSCRIPT="$T12E" RG_TUID="toolu_probe5c_sub" RG_AGENT="a1b2c3" run_gate arm5c Bash "$RMJSON"
-ms=$((($(date +%s%N) - t0) / 1000000))
+: >"$SLEEP_LOG"
+PATH="$SLEEP_SHIM_PATH" RG_TRANSCRIPT="$T12E" RG_TUID="toolu_probe5c_sub" RG_AGENT="a1b2c3" run_gate arm5c Bash "$RMJSON"
 assert_allow "self-arm: subagent call in the margin: allowed"
-[ "$ms" -lt 1000 ] && echo "ok: subagent call in the margin paid no poll wait (${ms} ms)" || {
-    echo "FAIL: subagent call in the margin took ${ms} ms (no poll for agent_id calls)"
+[ ! -s "$SLEEP_LOG" ] && echo "ok: subagent call in the margin ran no poll sleep" || {
+    echo "FAIL: subagent call in the margin ran $(sleep_calls) poll sleeps (no poll for agent_id calls)"
     fail=1
 }
 [ ! -e "$STATE_DIR/context-block-pollmiss-$SESSION_PREFIX-arm5c" ] \

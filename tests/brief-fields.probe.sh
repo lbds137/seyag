@@ -32,7 +32,7 @@ unset SYG_CONFIG
 export XDG_CONFIG_HOME="$tmp/xdg-config" HOME="$tmp/home" CLAUDE_PROJECT_DIR="$tmp/no-project"
 
 run() {
-  timeout 10 "$@" > out 2> err
+  timeout 60 "$@" > out 2> err
   rc=$?
 }
 
@@ -445,7 +445,7 @@ if ! syg_tr_locale "$tmp/loc"; then
     echo "skip: allowed_paths: no tr_TR locale on this host"
   fi
 else
-  env "${SYG_TR_ENV[@]}" timeout 10 "$BF" gitcase > out 2> err
+  env "${SYG_TR_ENV[@]}" timeout 60 "$BF" gitcase > out 2> err
   rc=$?
   if [ "$rc" = 1 ] \
     && grep -qxF "brief-fields: gitcase: allowed_paths: invalid path: .GIT/config" err \

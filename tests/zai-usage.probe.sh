@@ -143,7 +143,13 @@ printf '#!/bin/sh\nexit 0\n' > "$tmp/keys-empty"
 printf '#!/bin/sh\nsleep 5\necho fixture-late\n' > "$tmp/keys-slow"
 printf '#!/bin/sh\n[ -n "$SYG_KEYS_LOCK_WAIT_S" ] && [ -n "$SYG_KEYS_TIMEOUT_S" ] && echo fixture-budgeted && exit 0\nexit 1\n' > "$tmp/keys-budget"
 printf '#!/bin/sh\ntouch "%s/keys-called"\necho fixture-store\n' "$tmp" > "$tmp/keys-mark"
-chmod +x "$tmp/keys-empty" "$tmp/keys-slow" "$tmp/keys-budget" "$tmp/keys-mark"
+# Gated keys stores for the --bg rows (2a): each blocks until its release file exists (give up after 60 s),
+# then records that it finished, so a row can tell a call that returned while the store was still blocked.
+for g in bg bg2; do
+    printf '#!/bin/sh\nw=0\nwhile [ ! -e "%s/release-%s" ] && [ "$w" -lt 600 ]; do sleep 0.1; w=$((w + 1)); done\ntouch "%s/keys-gate-%s.done"\necho fixture-late\n' \
+        "$tmp" "$g" "$tmp" "$g" > "$tmp/keys-gate-$g"
+done
+chmod +x "$tmp/keys-empty" "$tmp/keys-slow" "$tmp/keys-budget" "$tmp/keys-mark" "$tmp/keys-gate-bg" "$tmp/keys-gate-bg2"
 key_case "a keys store answering exit 0 with nothing falls through" fixture-env SEYAG_KEYS_BIN="$tmp/keys-empty" "${ZENV[@]}"
 key_case "a stalled keys store is killed and falls through" fixture-env SEYAG_KEYS_BIN="$tmp/keys-slow" ZAI_USAGE_KEYS_KILL_S=1 "${ZENV[@]}"
 # A stalled keys whose own child (systemd-creds stand-in) outlives it: the kill must take the group.
@@ -215,23 +221,26 @@ seed_stale() { # seed_stale <case dir>: an api-source cache aged ten minutes
 }
 seed_stale bg
 t0=$(date +%s%N)
-out=$(zs bg ZAI_SPEND_QUOTA_URL="$QOK" SEYAG_KEYS_BIN="$tmp/keys-slow" -- --json --bg); rc=$?
+out=$(zs bg ZAI_SPEND_QUOTA_URL="$QOK" SEYAG_KEYS_BIN="$tmp/keys-gate-bg" -- --json --bg); rc=$?
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
-[ $rc = 0 ] && [ "$ms" -lt 2000 ] && jq -e '.five_hour_pct == 77' <<< "$out" >/dev/null \
-    && ok "--json --bg: a stale cache prints at once (${ms} ms), not waiting on a slow keys store" \
+# The proof: the answer came while the keys store was still blocked (no release file, store not yet finished).
+[ $rc = 0 ] && [ ! -e "$tmp/release-bg" ] && [ ! -e "$tmp/keys-gate-bg.done" ] && jq -e '.five_hour_pct == 77' <<< "$out" >/dev/null \
+    && ok "--json --bg: a stale cache prints while the keys store is still blocked (${ms} ms)" \
     || bad "--json --bg (rc $rc, ${ms} ms): $out"
-# Reap the detached sweep (it finishes the slow keys call, then writes the cache) before $tmp goes.
+# Release the store, then reap the detached sweep (it finishes the keys call, then writes the cache) before $tmp goes.
+touch "$tmp/release-bg"
 for _ in $(seq 1 100); do [ "$(cache bg | jq -r '.five_hour_pct')" = 43 ] && break; sleep 0.1; done
 flock -w 5 "$tmp/bg/state/zai-spend/.sweep.lock" true
 [ "$(cache bg | jq -r '.five_hour_pct')" = 43 ] && ok "--json --bg: the detached sweep refreshed the cache after printing" \
     || bad "--json --bg: the detached sweep never refreshed: $(cache bg)"
 seed_stale bg2
 t0=$(date +%s%N)
-out=$(zs bg2 ZAI_SPEND_QUOTA_URL="$QOK" SEYAG_KEYS_BIN="$tmp/keys-slow" -- --bg --json); rc=$?
+out=$(zs bg2 ZAI_SPEND_QUOTA_URL="$QOK" SEYAG_KEYS_BIN="$tmp/keys-gate-bg2" -- --bg --json); rc=$?
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
-[ $rc = 0 ] && [ "$ms" -lt 2000 ] && jq -e '.five_hour_pct == 77' <<< "$out" >/dev/null \
-    && ok "--bg --json: the flag works in either order (${ms} ms)" \
+[ $rc = 0 ] && [ ! -e "$tmp/release-bg2" ] && [ ! -e "$tmp/keys-gate-bg2.done" ] && jq -e '.five_hour_pct == 77' <<< "$out" >/dev/null \
+    && ok "--bg --json: the flag works in either order, printed while the keys store was still blocked (${ms} ms)" \
     || bad "--bg --json (rc $rc, ${ms} ms): $out"
+touch "$tmp/release-bg2"
 for _ in $(seq 1 100); do [ "$(cache bg2 | jq -r '.five_hour_pct')" = 43 ] && break; sleep 0.1; done
 flock -w 5 "$tmp/bg2/state/zai-spend/.sweep.lock" true
 seed_stale fg
