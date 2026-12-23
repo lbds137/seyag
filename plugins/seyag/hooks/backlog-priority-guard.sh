@@ -41,8 +41,10 @@
 # command's effective cwd (state.cwd) to the first directory holding
 # backlog/config.yml (stop at /). A `$(…)`/backtick span opening inside single
 # quotes is prose and is not walked when `prose_skip.prose_skip_safe` holds,
-# decided once per command. Its rule: a shell word or `<<` inside a quoted
-# argument of a `backlog … task create|edit` or `draft promote` command (the
+# decided once per command. When the gate is closed and the command names a
+# shell, a create nested in any span at any depth is walked. Its rule: a shell
+# word or `<<` inside a quoted argument of a `backlog … task create|edit`
+# or `draft promote` command (the
 # command running up to the next unquoted `;`, `&`, `|`, `)` or newline) no
 # longer sends the scan to extract-everything; every other occurrence is
 # honoured as before. A command that defines a function or alias, or

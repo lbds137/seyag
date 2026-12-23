@@ -1208,9 +1208,8 @@ def single_quoted_regions(text):
 #
 # Deliberately generous: a false match only turns the skip off, which returns
 # the extract-everything behaviour the guards had before the skip existed.
-_SKIP_UNSAFE_TEXT = re.compile(
-    r"(?<!<)<<(?!<)" r"|(?<![\w.-])(?:eval|bash|sh|zsh|dash|ksh)(?![\w.-])"
-)
+_SHELL_WORD = re.compile(r"(?<![\w.-])(?:eval|bash|sh|zsh|dash|ksh)(?![\w.-])")
+_SKIP_UNSAFE_TEXT = re.compile(r"(?<!<)<<(?!<)|" + _SHELL_WORD.pattern)
 
 # A `case` word inside a span can end it early at a pattern's bare `)`.
 _CASE_WORD = re.compile(r"(?<![\w.-])case(?![\w.-])")

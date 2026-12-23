@@ -86,10 +86,10 @@ from shell_quotes import (
     strip_heredoc_bodies,
     strip_quoted_indexed,
     strip_redirections,
-    substitution_spans,
     unwrap_runners,
     wrapped_command_strings,
 )
+from prose_skip import executed_spans, names_shell
 from shell_state import (
     State,
     apply_dir_builtin,
@@ -550,7 +550,12 @@ def _step0_structure_matches(raw):
     return _step0_span_clean(view, fi.end(), len(view))
 
 
-def _scan_reset_hard(text):
+def _bare(text):
+    """`text` without quotes and backslashes: a span keeps the quotes the tokenizer dropped from its word."""
+    return re.sub(r"[\"'\\]", "", text)
+
+
+def _scan_reset_hard(text, shell_fed=None):
     """The `reset-hard` git occurrences `text` carries, counted occurrence-
     exactly over the same decomposition the judgment walk applies (its
     `_tokens_of` tokenizer, per-stage commands, `wrapped_command_strings`
@@ -566,7 +571,11 @@ def _scan_reset_hard(text):
     every wrapper argument and span content is strictly shorter than its
     text, so no cap is needed (and none may exist: the judgment walk's
     leftover replay judges spans past MAX_WRAPPER_DEPTH too, so capping here
-    would under-count and could excuse a deeply wrapped second reset)."""
+    would under-count and could excuse a deeply wrapped second reset).
+    `shell_fed` (None: decided here by `names_shell(text)`) is carried down
+    the recursion, so a span nested in text a shell runs is counted too."""
+    if shell_fed is None:
+        shell_fed = names_shell(text)
     total = 0
     pipelines, scan_text = pipelines_of(text)
     stage_words = []
@@ -582,18 +591,21 @@ def _scan_reset_hard(text):
                 total += 1
             joined = shlex.join(argv)
             for inner in wrapped_command_strings(joined):
-                total += _scan_reset_hard(inner)
-    for span in substitution_spans(scan_text):
+                total += _scan_reset_hard(inner, shell_fed)
+    for span in executed_spans(scan_text, shell_fed):
         # A span glued into a stage word (`X="$(git reset --hard)"`) is judged
         # through its content, like the walk's matched-span recursion; a span
         # the tokenizer SPLIT (`X=$(git reset --hard)` unquoted) is already
         # counted above as this level's own commands — recursing into it too
-        # would count one occurrence twice.
+        # would count one occurrence twice. Compared without quotes, since the
+        # tokenizer drops the quotes a span keeps; a false match only over-counts, which asks.
         glued = any(
-            f"$({span})" in w or f"`{span}`" in w for argv, joined in stage_words for w in argv + [joined]
+            _bare(f"$({span})") in _bare(w) or _bare(f"`{span}`") in _bare(w)
+            for argv, joined in stage_words
+            for w in argv + [joined]
         )
         if glued:
-            total += _scan_reset_hard(span)
+            total += _scan_reset_hard(span, shell_fed)
     return total
 
 

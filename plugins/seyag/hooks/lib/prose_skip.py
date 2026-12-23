@@ -1,8 +1,18 @@
 """The prose-skip gate: whether `shell_state.walk` may drop single-quoted spans as prose.
-Moved out of shell_quotes.py to keep that module under its line ceiling; it only reads its scanner."""
+Moved out of shell_quotes.py to keep that module under its line ceiling; it only reads its scanner.
+It also decides, once per outermost text, whether a shell runs the text (`names_shell`),
+and which spans of a text to judge (`executed_spans`)."""
 import re
 
-from shell_quotes import _scan, _SKIP_UNSAFE_TEXT, single_quoted_regions, substitution_span_offsets
+from shell_quotes import (
+    _extract_spans,
+    _scan,
+    _SHELL_WORD,
+    _SKIP_UNSAFE_TEXT,
+    single_quoted_regions,
+    substitution_span_offsets,
+    substitution_spans,
+)
 
 
 _BACKLOG_ZONE = re.compile(
@@ -91,3 +101,18 @@ def prose_skip_safe(text):
         return not _SKIP_UNSAFE_TEXT.search("".join(blanked))
     except Exception:
         return False
+
+
+def names_shell(text):
+    """True when a shell word (`bash`, `sh`, ... or `eval`) appears anywhere in `text`."""
+    return _SHELL_WORD.search(text) is not None
+
+
+def executed_spans(text, shell_fed):
+    """The spans of `text` to judge. With `shell_fed` (an enclosing text names a shell, see
+    `names_shell`) single quotes hide nothing: a shell may run what this text prints. A recursion
+    decides `shell_fed` once, on its outermost text, since a span's own text no longer shows
+    the shell around it. Otherwise this is `substitution_spans`."""
+    if shell_fed:
+        return [text[s:e] for s, e, _ in _extract_spans(text, skip_single_quoted=False)]
+    return substitution_spans(text)

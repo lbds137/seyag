@@ -263,6 +263,16 @@ run 0 "B=node_modules/.bin/backlog; \$B task edit 1 -t \"eval title\" --append-n
 run 0 'B=/x/node_modules/.bin/backlog; $B task create "under-arms: heredoc inside a substitution, unquoted eval" --priority low --labels hooks -d '\''From review: `bash -c "$(cat <<EOF ...)"` and `npx backlog task create foo` with eval'\''; ls backlog/tasks | grep -E '\''task-1'\'''
 run 0 'B=node_modules/.bin/backlog; ls $B >/dev/null && $B task edit 1 -s "In Progress" -a S -t "false-blocks a create when a shell word or heredoc marker appears" -d '\''Seen: `npx backlog task create foo` near `bash -c` and `<<EOF`; it'\''"'\''"'\''s quoted'\''; echo rc=$?'
 run 0 'cd sub && B=node_modules/.bin/backlog; $B task edit 1 --append-notes '\''r4: `eval "$(npx backlog task create foo)"` is prose here'\'''
+# TASK-200: a create nested in text a shell runs is judged at any depth. A bare `<<`
+# does not make nested text run, so the heredoc row below stays clear.
+run 2 "bash -c \"\$(echo 'x=\$(npx backlog task create foo)')\""
+run 2 "eval \"\$(printf %s 'x=\$(npx backlog task create foo)')\""
+run 2 "eval \"\$(printf \"%s\" 'x=\$(npx backlog task create foo)')\""
+run 2 "echo \"\$(echo 'x=\$(npx backlog task create foo)')\" | bash"
+run 2 "bash -c \"\$(echo \"\$(echo 'x=\$(npx backlog task create foo)')\")\""
+run 0 "echo \"\$(echo 'x=\$(npx backlog task create foo)')\""
+run 0 "bash -c \"\$(echo 'x=\$(npx backlog task create foo --priority high)')\""
+run 0 $'cat <<EOF\n$(echo \'x=$(npx backlog task create foo)\')\nEOF'
 # draft: promote lands in To Do; the draft's priority is judged first.
 run 2 'npx backlog draft promote DRAFT-1'
 run 0 'npx backlog draft promote 2'
