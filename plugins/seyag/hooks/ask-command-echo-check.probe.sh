@@ -193,6 +193,10 @@ check 2 "command ending the question, not echoed, fires without the ?" "$TMP/17b
 mktx "$TMP/18.jsonl" "Suggested shape: refuse !guild_id unless recipient. OK?" "Done."
 check 0 "bang with no following space (code negation) is not a command" "$TMP/18.jsonl"
 
+# A bang followed by a backtick is not detected (pin).
+mktx "$TMP/18b.jsonl" "Run ! ${TICK}git push${TICK} now" "Done."
+check 0 "bang followed by a backtick is not detected (pin)" "$TMP/18b.jsonl"
+
 # URL echoed inside a fenced block, not alone on its line.
 PURL='https://github.com/o/r/pull/1'
 mktx "$TMP/19a.jsonl" "Open $PURL and tell me." "Run:
@@ -214,6 +218,35 @@ mktx "$TMP/20a.jsonl" "Try https://user@example.com:8443/x ok?" "Done."
 check 0 "example host with userinfo and port is skipped" "$TMP/20a.jsonl"
 mktx "$TMP/20b.jsonl" "Try https://user@github.com:443/o/r ok?" "Done."
 check 2 "real host with userinfo and port fires" "$TMP/20b.jsonl" "" 'github\.com:443/o/r'
+
+# Markdown emphasis around a link: the key keeps no `*` or `_` marks.
+mktx "$TMP/emph1.jsonl" "Open **$PURL** and tell me." "Link:
+
+$PURL"
+check 0 "bold ask link, plain URL alone on its line passes" "$TMP/emph1.jsonl"
+mktx "$TMP/emph2.jsonl" "Open __${PURL}__ and tell me." "Link:
+
+$PURL"
+check 0 "double-underscore ask link, plain URL alone on its line passes" "$TMP/emph2.jsonl"
+mktx "$TMP/emph3.jsonl" "Open **$PURL** and tell me." "Done."
+check 2 "bold ask link, closing Done. fires with the URL at line end, no star" "$TMP/emph3.jsonl" "" "${PURL}"'$' '!\*'
+mktx "$TMP/emph4.jsonl" "Open __${PURL}__ and tell me." "Done."
+check 2 "double-underscore ask link, closing Done. fires with the URL at line end, no underscore" "$TMP/emph4.jsonl" "" "${PURL}"'$' '!1_'
+PUNDER='https://github.com/o/r/wiki/Foo_'
+mktx "$TMP/emph5.jsonl" "Open $PUNDER and tell me." "Done."
+check 2 "plain URL ending in underscore keeps the underscore" "$TMP/emph5.jsonl" "" "${PUNDER}"'$'
+mktx "$TMP/emph6.jsonl" "Open $PURL and tell me." "Link:
+**$PURL**"
+check 0 "closing line '**url**' passes a plain ask link" "$TMP/emph6.jsonl"
+mktx "$TMP/emph7.jsonl" "Open $PURL and tell me." "Link:
+<$PURL>"
+check 0 "closing line '<url>' passes a plain ask link" "$TMP/emph7.jsonl"
+mktx "$TMP/emph8.jsonl" "Open $PURL and tell me." "Link:
+- **$PURL**"
+check 0 "closing line '- **url**' passes a plain ask link" "$TMP/emph8.jsonl"
+mktx "$TMP/emph9.jsonl" "Open $PURL and tell me." "Link:
+**$PURL** when ready"
+check 2 "closing line '**url** when ready' is prose, not the bare link" "$TMP/emph9.jsonl" "" "${PURL}"
 
 # Two asks in one turn: text written before the second ask must not satisfy it.
 OUT="$TMP/21.jsonl" CMD="$CMD" FENCE="$FENCE" python3 -I -B - << 'PY'
@@ -374,6 +407,27 @@ PY
   done
   echo "ok   [$got]: $2"
 }
+
+# Pre-ask closing text: text written before the last ask never counts as the closing.
+PRE="Here it is:
+${FENCE}
+! $CMD
+${FENCE}"
+mkseq "$TMP/pre1.jsonl" "u:go" "a:$PRE" "ask:$Q1"
+check_lam 2 "envelope field equal to the pre-ask text does not close a turn with nothing after the ask" \
+  "$TMP/pre1.jsonl" "$PRE" false "ASK-DIALOG COMMAND" "$CMD"
+mkseq "$TMP/pre2.jsonl" "u:go" "a:$PRE" "ask:$Q1" "est"
+check_lam 0 "envelope field equal to the pre-ask text, then a signed-empty closing, passes" \
+  "$TMP/pre2.jsonl" "$PRE" false
+mkseq "$TMP/pre3.jsonl" "u:go" "a:Checking the branch first." "ask:$Q1"
+check_lam 0 "envelope field that differs from the pre-ask text is judged as the closing" \
+  "$TMP/pre3.jsonl" "Run this:
+${FENCE}
+! $CMD
+${FENCE}" false
+mkseq "$TMP/pre4.jsonl" "u:go" "ask:$Q1" "a:$PRE" "a:Done."
+check_lam 2 "blank envelope field: a repeat in the first of two text blocks after the ask does not count" \
+  "$TMP/pre4.jsonl" "" false "ASK-DIALOG COMMAND" "$CMD"
 
 # 24a. LAM together with a transcript blocks on `!` handoff in LAM
 mkplain "$TMP/bang-clean.jsonl" "All done."

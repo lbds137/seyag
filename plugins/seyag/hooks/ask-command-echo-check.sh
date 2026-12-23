@@ -15,7 +15,7 @@
 #     backtick, then at least one space (`!flag` is code negation), then a
 #     first token that is not prose ("the one ! line"). Inside
 #     a backtick span the command ends at the closing backtick, else at the end
-#     of the line.
+#     of the line. A `!` followed by a backtick (`! `cmd``) is not detected.
 #   - a URL (http/https), unless it is a placeholder (`/i/<code>`), an RFC 2606
 #     example/test host, localhost or 127.0.0.1.
 # Multi-word backtick spans are NOT a trigger: measured, they are mostly command
@@ -25,7 +25,12 @@
 # last_assistant_message when non-blank, else the last text block after the last
 # AskUserQuestion): a fenced code block line carrying the command (after
 # dropping a leading `!` or `$ `), or for a URL a fenced line holding it or a
-# line that is the URL alone. Inline backticks and prose mentions do not count.
+# line that is the URL alone (list bullet and wrapping `` ` ``, `<`, `>`, `*`, `_`
+# allowed). Inline backticks and prose mentions do not count. A fenced line
+# satisfies a URL when it contains it as a substring, so a longer URL that starts
+# with the key also passes. Only the last text block is the closing message: a
+# repeat in an earlier block after the ask does not count. An envelope field that
+# only repeats the text written before the ask is blank.
 # The command match is loose: a fenced line that CONTAINS the key satisfies it,
 # and so does a fenced line of at least 6 chars that is a whole-word prefix of
 # the key (the ask's unbackticked line can run on into prose), so a shorter echo
@@ -115,6 +120,7 @@ def judge():
     last_ask_id = ""
     text_after_ask = ""
     last_text = ""
+    pre_ask_text = ""
     turn_id = "lam"
     closing_any = ""
 
@@ -188,7 +194,8 @@ def judge():
                 turn = [rec for rec, _ in records[turn_start:] if not rec.get("isSidechain")]
 
                 # Walk the turn's assistant blocks in order: asks, the last text after
-                # the last ask, and the last text block in the turn overall.
+                # the last ask, the text just before the last ask, and the last text
+                # block in the turn overall.
                 for entry in turn:
                     if entry.get("type") != "assistant":
                         continue
@@ -202,11 +209,16 @@ def judge():
                             ask_inputs.append(block.get("input") or {})
                             last_ask_id = block.get("id") if isinstance(block.get("id"), str) else ""
                             text_after_ask = ""
+                            pre_ask_text = last_text
                         elif block.get("type") == "text":
                             t = block.get("text", "") or ""
                             text_after_ask = t
                             last_text = t
 
+                # An envelope field that only repeats the text written before the ask
+                # is not a closing: blank it, so the turn is judged as having none.
+                if ask_inputs and not text_after_ask and lam.strip() and lam.strip() == pre_ask_text.strip():
+                    lam = ""
                 # Empty-closing disposition (TASK-262): blank LAM and a turn ending on a
                 # signed-empty thinking entry means a closing exists that the transcript
                 # does not carry, so pass (fail open) rather than demand a repeat that
@@ -245,7 +257,9 @@ def judge():
         for m in url_re.finditer(text):
             if text[m.end():m.end() + 1] == "<":
                 continue
-            url = m.group(0).rstrip(".,;:!?")
+            url = m.group(0).rstrip(".,;:!?*")
+            if text[:m.start()].endswith("_"):
+                url = url.rstrip("_")
             host = re.split(r"[/?#]", url.split("://", 1)[1], maxsplit=1)[0]
             host = host.rsplit("@", 1)[-1]
             host = re.sub(r":\d*$", "", host).lower()
@@ -284,10 +298,6 @@ def judge():
             norm = re.sub(r"^(?:!|\$ )\s*", "", s)
             fenced.append(re.sub(r"\s+", " ", norm).strip())
 
-    def bare_url_line(ln):
-        s = re.sub(r"^[-*]\s+", "", ln.strip()).strip()
-        return s.strip("`").strip("<>").strip("`")
-
     def satisfied(kind, key):
         if kind == "C":
             for L in fenced:
@@ -300,7 +310,11 @@ def judge():
             return False
         if any(key in L for L in fenced):
             return True
-        return any(bare_url_line(ln) == key for ln in closing_lines)
+        return any(
+            re.fullmatch(r"[`<>*_]*" + re.escape(key) + r"[`<>*_]*",
+                         re.sub(r"^[-*]\s+", "", ln.strip()).strip())
+            for ln in closing_lines
+        )
 
     missing = [(k, key) for k, key in keys if not satisfied(k, key)]
     if not missing:
