@@ -308,7 +308,9 @@ def _lane(argv):
                         margin_min=args.margin_min, cap=cap, read_at=read_at,
                         stale_s=args.stale_min * 60)
     except ValueError as e:
-        parser.error(str(e))
+        # burn_state's messages open with the parameter (margin_min=...); the user typed the flag, so name that.
+        name, _, rest = str(e).partition("=")
+        parser.error(f"--{name.replace('_', '-')}={rest}")
     line = f"{_fmt(st.cap)} {'burning' if st.burning else 'hold'}"
     if args.times:
         line += f" {_fmt(st.start)} {_fmt(st.lift)}"
