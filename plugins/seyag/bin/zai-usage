@@ -20,7 +20,8 @@ confused with account truth.
   zai-usage --sweep        force a refresh; silent
   zai-usage --models       per-model token totals for the last 7 days (monitor API)
   zai-usage --calibrate W [F] [--reset "YYYY-MM-DD HH:MM"]
-                           offline mode: anchor the LOCAL scan to console readings (refuses while the API answers)
+                           offline mode: anchor the LOCAL scan to console readings (refuses while the API answers;
+                           each anchor keeps the weight table it was taken under)
 
 Scope: machine-local by design — usage figures stay off every repo. The token comes from the
 lane key file, the encrypted `keys` store, or a z.ai-routed env or settings.json (zai_token has
@@ -64,10 +65,16 @@ ROUTING_EPOCH = 1789900000  # the z.ai routing flip: readings before this stay l
 TOK_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 # Weight table (main = glm-5.3 family, glm54 = glm-5.4, flash = glm-5.3-flash): the legacy plan
 # rates from https://docs.z.ai/devpack/notice/usage-revision.md. Ids with no
-# rate of their own weigh as glm-5.3. The peak window is matched in UTC+8 (hour and weekday both
+# rate of their own weigh as glm-5.3. Every id starting glm-5.4 takes the glm-5.4 weight.
+# The peak window is matched in UTC+8 (hour and weekday both
 # Beijing-side); it is overridable for tests (test mode skips the weekday gate).
 W = {"main": (1.0, 3.0), "glm54": (0.67, 2.0), "flash": (0.4, 1.2)}  # (off-peak, peak)
 PEAK_UTC = os.environ.get("ZAI_SPEND_PEAK_UTC", "14-18")  # hours in UTC+8 (Beijing), despite the name
+
+
+def weight_table():
+    """W as JSON writes and reads it back (lists), the form an anchor stores as `weights`."""
+    return {k: list(v) for k, v in W.items()}
 
 
 def is_peak(epoch):
@@ -157,7 +164,7 @@ def sweep(state):
     """Bring state up to date with the transcripts on disk; write cache + state; return cache."""
     if state.get("v") != STATE_VERSION:  # older bucket shapes: wipe and rescan (~15 s cold)
         old, state = state, {"v": STATE_VERSION, "files": {}}
-        for k in ("calW", "cal5", "reset_at"):  # calibration survives format bumps (weights don't)
+        for k in ("calW", "cal5", "reset_at"):  # calibration survives format bumps; each anchor's weights travel with it
             if old.get(k):
                 state[k] = old[k]
         try:
@@ -209,13 +216,18 @@ def sweep(state):
         out[f"{name}_wtok"] = round(win[name]["t"] / 1e6, 1)
         out[f"{name}_inv"] = win[name]["i"]
         out[f"{name}_prompts"] = win[name]["p"]
+    # An anchor's winv is a sum under the weight table in force when it was taken. One taken under
+    # another table (or with none) gives no percentage and stays out of anchors; its state entry is kept.
+    stale_anchors = [k for k in ("calW", "cal5") if state.get(k) and state[k].get("weights") != weight_table()]
+    anchors = {k: state[k] for k in ("calW", "cal5") if state.get(k) and k not in stale_anchors}
     # Percentages: the console anchor converts weighted invocations into an implied cap.
     for cal_key, win_key, out_key in (("calW", "week", "week_pct"), ("cal5", "five_hour", "five_hour_pct")):
-        cal = state.get(cal_key)
+        cal = anchors.get(cal_key)
         if cal and cal.get("winv") and cal.get("pct"):
             out[out_key] = round(win[win_key]["w"] * 100 / (cal["winv"] * 100.0 / cal["pct"]))
-    out["anchors"] = {k: {"pct": state[k]["pct"], "at": state[k]["at"]}
-                      for k in ("calW", "cal5") if state.get(k)}
+    out["anchors"] = {k: {"pct": cal["pct"], "at": cal["at"]} for k, cal in anchors.items()}
+    if stale_anchors:
+        out["stale_anchors"] = stale_anchors
     write_json(CACHE, out)
     write_json(STATE, state)
     return out
@@ -451,9 +463,10 @@ def calibrate(args):
         state = load(STATE, {})
         cache = load(CACHE, {})
         now = int(time.time())
-        state["calW"] = {"pct": nums[0], "at": now, "winv": cache.get("week_winv", 0)}
+        state["calW"] = {"pct": nums[0], "at": now, "winv": cache.get("week_winv", 0), "weights": weight_table()}
         if len(nums) > 1:
-            state["cal5"] = {"pct": nums[1], "at": now, "winv": cache.get("five_hour_winv", 0)}
+            state["cal5"] = {"pct": nums[1], "at": now, "winv": cache.get("five_hour_winv", 0),
+                             "weights": weight_table()}
         if reset:
             state["reset_at"] = int(reset)
         write_json(STATE, state)
@@ -501,6 +514,8 @@ def report(mode):
                 f"wk uncal ({c['week_winv']}w/{c['week_inv']} inv, {c['week_wtok']}M tok) · local est")
     if age > TTL * 2:
         line += f" (+{age}s)"
+    if c.get("stale_anchors") and c.get("source") != "api":
+        line += " · weights changed since --calibrate: recalibrate"
     print(line)
     return 0
 
