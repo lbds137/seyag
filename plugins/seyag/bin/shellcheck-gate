@@ -11,7 +11,8 @@
 # Knobs: SYG_SHELLCHECK_CHUNK (default 20), SYG_SHELLCHECK_BIN (default shellcheck, uvx fallback
 # pinned to shellcheck-py 0.12.0.1 = shellcheck 0.12.0; the pin string lives only in the fallback
 # below so the parity probe finds exactly one distinct pin),
-# SYG_SHELLCHECK_PEAK_MB (default 981, passed as SYG_GATE_LOCK_PEAK_MB).
+# SYG_SHELLCHECK_PEAK_MB (default 2048, passed as SYG_GATE_LOCK_PEAK_MB; a run whose xargs peak
+# RSS is over it prints one note on stderr; 0 turns that check off).
 # Exit: 0 clean; 1 findings or an invocation that died (the pipeline's xargs 123/125 mapped to 1);
 # 128+N on a forwarded TERM/INT/HUP; other codes propagate; 125 for own errors (bad knob, no
 # binary, a missing or failing file enumerator, gate-lock not found).
@@ -59,6 +60,7 @@ if ! [[ $chunk =~ ^[1-9][0-9]*$ ]]; then
   echo "shellcheck-gate: invalid SYG_SHELLCHECK_CHUNK '$chunk' (must be a positive integer)" >&2
   exit 125
 fi
+peak=${SYG_SHELLCHECK_PEAK_MB:-2048}
 
 sc_bin=${SYG_SHELLCHECK_BIN:-shellcheck}
 sc_cmd=()
@@ -103,7 +105,7 @@ else
     exit 125
   fi
   export SYG_GATE_LOCK_CLASS=light SYG_GATE_LOCK_LABEL=shellcheck-gate \
-    SYG_GATE_LOCK_PEAK_MB=${SYG_SHELLCHECK_PEAK_MB:-981}
+    SYG_GATE_LOCK_PEAK_MB=$peak
   exec "$gl" bash "$0" "--inner=$$" "$@"
 fi
 
@@ -150,9 +152,29 @@ trap 'fwd 15' TERM
 trap 'fwd 2' INT
 trap 'fwd 1' HUP
 set -m
+# The python parent reads xargs' peak RSS (ru_maxrss of its waited children), so no GNU time is
+# needed. It gets a handler, not SIG_IGN: exec resets a handler to the default but passes an ignore
+# on. The group signal can land before xargs exists, hence the killpg.
+peak_py='import os, resource, signal, subprocess, sys
+got = []
+for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(s, lambda n, f: got.append(n))
+p = subprocess.Popen(sys.argv[2:])
+if got:
+    os.killpg(0, signal.SIGTERM)
+rc = p.wait()
+mb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
+if mb > int(sys.argv[1]) and not got:
+    print(f"shellcheck-gate: peak memory {mb} MB is over the declared {sys.argv[1]} MB; raise SYG_SHELLCHECK_PEAK_MB", file=sys.stderr)
+sys.exit(rc if rc >= 0 else 128 - rc)
+'
 # Pass -x on every chunk: a sourced file can land in another chunk, and without -x shellcheck only
 # follows a source= target that is named in the same invocation.
-xargs -r -n "$chunk" -P 1 "${sc_cmd[@]}" -x "$@" <"$list" &
+if command -v python3 >/dev/null 2>&1 && [[ $peak =~ ^[1-9][0-9]*$ ]]; then
+  python3 -I -B -c "$peak_py" "$peak" xargs -r -n "$chunk" -P 1 "${sc_cmd[@]}" -x "$@" <"$list" &
+else
+  xargs -r -n "$chunk" -P 1 "${sc_cmd[@]}" -x "$@" <"$list" &
+fi
 child=$!
 [ "$sig" = 0 ] || kill -TERM -- "-$child" 2>/dev/null   # a signal that landed before $child was known
 while :; do

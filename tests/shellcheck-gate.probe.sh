@@ -404,7 +404,7 @@ fi
 
 # (18) shellcheck-gate takes the light lock (with label=shellcheck-gate; the shared env runs the
 # first half at SYG_SHELLCHECK_PEAK_MB=0 while the heavy lock is held, and the second half clears
-# SYG_SHELLCHECK_PEAK_MB='' to pin the 981 default on the floor + SYG_SHELLCHECK_PEAK_MB bar)
+# SYG_SHELLCHECK_PEAK_MB='' to pin the 2048 default on the floor + SYG_SHELLCHECK_PEAK_MB bar)
 lock18="$t/case18.lock"
 mkfifo "$t/release18"
 ( exec 8>>"$lock18"; flock 8; : >"$t/held18"; read -r _ <"$t/release18" ) &
@@ -427,8 +427,8 @@ EOF
   echo go >"$t/release18"
   wait "$holder18" 2>/dev/null
   wait "$sg18"; rc18=$?
-  # Default peak 981 + floor 2048 = 3029 MB; at 3028 MB (3100672 kB) it waits and names floor 2048 + peak 981
-  printf 'MemTotal: 8388608 kB\nMemAvailable: 3100672 kB\n' >"$t/meminfo-18"
+  # Default peak 2048 + floor 2048 = 4096 MB; at 4095 MB (4193280 kB) it waits and names floor 2048 + peak 2048
+  printf 'MemTotal: 8388608 kB\nMemAvailable: 4193280 kB\n' >"$t/meminfo-18"
   out18_peak=$(SYG_GATE_LOCK_FILE="$lock18" SYG_MEM_GATE_MEMINFO="$t/meminfo-18" SYG_MEM_GATE_MIN_MB=2048 \
     SYG_SHELLCHECK_PEAK_MB='' SYG_GATE_LOCK_MEM_WAIT_S=1 SYG_GATE_LOCK_MEM_POLL_S=1 SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$STUB" \
     "$SG" -S warning 2>&1)
@@ -436,8 +436,8 @@ EOF
   if [ "$ran18" = 1 ] && [ "$rc18" = 0 ] && [ ! -s "$t/case18.err" ] \
     && grep -qxF "label=shellcheck-gate" "$t/case18.rec" 2>/dev/null \
     && [ "$rc18_peak" = 125 ] \
-    && [[ $out18_peak == *"need 3029 MB (floor 2048 + peak 981)"* ]]; then
-    ok "light lock: shellcheck-gate runs while heavy lock is held (label=shellcheck-gate, default peak 981 MB)"
+    && [[ $out18_peak == *"need 4096 MB (floor 2048 + peak 2048)"* ]]; then
+    ok "light lock: shellcheck-gate runs while heavy lock is held (label=shellcheck-gate, default peak 2048 MB)"
   else
     bad "light lock (ran=$ran18 rc=$rc18 err=[$(cat "$t/case18.err" 2>/dev/null)] rec=[$(cat "$t/case18.rec" 2>/dev/null)] peak_rc=$rc18_peak peak_out=[$out18_peak])"
   fi
@@ -523,6 +523,91 @@ if [ "$rc18" = 0 ] && [ "${#lines18[@]}" = 1 ] && [[ ${lines18[0]} == "nargs=7 a
   ok "SYG_SHELL_FILES_ROOT in the caller env does not redirect the enumerator: stub gets the run root's 7 files"
 else
   bad "stray SYG_SHELL_FILES_ROOT (rc=$rc18 lines=${#lines18[@]} got='${lines18[0]:-}')"
+fi
+
+# (peak) the gate measures its own xargs peak (ru_maxrss of waited children) against the declared
+# SYG_SHELLCHECK_PEAK_MB. MEM_STUB_MB makes the stub hold that many MB resident (bytearray zero-fills,
+# and the python child's RSS is what the peak reports); the fixture meminfo clears the memory bar.
+MEMINFO_BIG="$t/meminfo-big"
+printf 'MemTotal: 8388608 kB\nMemAvailable: 8388608 kB\n' >"$MEMINFO_BIG"
+MEMSTUB="$t/stub-mem"
+cat >"$MEMSTUB" <<'EOF'
+#!/usr/bin/env bash
+if [ -n "${MEM_STUB_MB:-}" ]; then
+  python3 -I -B -c "b = bytearray(${MEM_STUB_MB} * 1024 * 1024)"
+fi
+[ -z "${STUB_LOG:-}" ] || printf 'ran\n' >>"$STUB_LOG"
+exit "${MEM_STUB_RC:-0}"
+EOF
+chmod +x "$MEMSTUB"
+PEAK_RE='peak memory ([0-9]+) MB'
+# (peak a) a chunk over the declared peak: one note line, exit 0 kept
+SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$MEMSTUB" SYG_SHELLCHECK_PEAK_MB=20 SYG_MEM_GATE_MEMINFO="$MEMINFO_BIG" \
+  MEM_STUB_MB=80 "$SG" -S warning >/dev/null 2>"$t/peak-a.err"; rc_pa=$?
+mapfile -t err_pa <"$t/peak-a.err"
+if [ "$rc_pa" = 0 ] && [ "${#err_pa[@]}" = 1 ] && [[ ${err_pa[0]} =~ $PEAK_RE ]] \
+  && [ "${BASH_REMATCH[1]}" -ge 80 ] && [[ ${err_pa[0]} == *"declared 20 MB"* ]] \
+  && [[ ${err_pa[0]} == *SYG_SHELLCHECK_PEAK_MB* ]]; then
+  ok "peak check: a chunk over the declared peak prints one line and keeps exit 0"
+else
+  bad "peak check: a chunk over the declared peak prints one line and keeps exit 0 (rc=$rc_pa err=[$(cat "$t/peak-a.err" 2>/dev/null)])"
+fi
+# (peak b) same stub exiting 1: findings keep exit 1 beside the note
+SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$MEMSTUB" SYG_SHELLCHECK_PEAK_MB=20 SYG_MEM_GATE_MEMINFO="$MEMINFO_BIG" \
+  MEM_STUB_MB=80 MEM_STUB_RC=1 "$SG" -S warning >/dev/null 2>"$t/peak-b.err"; rc_pb=$?
+mapfile -t err_pb <"$t/peak-b.err"
+if [ "$rc_pb" = 1 ] && [ "${#err_pb[@]}" = 1 ] && [[ ${err_pb[0]} =~ $PEAK_RE ]] \
+  && [ "${BASH_REMATCH[1]}" -ge 80 ] && [[ ${err_pb[0]} == *"declared 20 MB"* ]]; then
+  ok "peak check: findings keep exit 1 beside the note"
+else
+  bad "peak check: findings keep exit 1 beside the note (rc=$rc_pb err=[$(cat "$t/peak-b.err" 2>/dev/null)])"
+fi
+# (peak c) same stub under a declared peak it stays under: no note
+SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$MEMSTUB" SYG_SHELLCHECK_PEAK_MB=4000 SYG_MEM_GATE_MEMINFO="$MEMINFO_BIG" \
+  MEM_STUB_MB=80 "$SG" -S warning >/dev/null 2>"$t/peak-c.err"; rc_pc=$?
+if [ "$rc_pc" = 0 ] && [ ! -s "$t/peak-c.err" ]; then
+  ok "peak check: a run under the declared peak prints nothing"
+else
+  bad "peak check: a run under the declared peak prints nothing (rc=$rc_pc err=[$(cat "$t/peak-c.err" 2>/dev/null)])"
+fi
+# (peak d) no python3 on PATH: the gate still runs the stub with no parent, no note, no error
+log_pd="$t/peak-d.log"
+PATH="$t/minbin" SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$MEMSTUB" SYG_SHELLCHECK_PEAK_MB=20 \
+  SYG_MEM_GATE_MEMINFO="$MEMINFO_BIG" STUB_LOG="$log_pd" "$SG" -S warning >/dev/null 2>"$t/peak-d.err"; rc_pd=$?
+if [ "$rc_pd" = 0 ] && [ ! -s "$t/peak-d.err" ] && [ -s "$log_pd" ]; then
+  ok "peak check: without python3 the gate still runs"
+else
+  bad "peak check: without python3 the gate still runs (rc=$rc_pd err=[$(cat "$t/peak-d.err" 2>/dev/null)] log=[$(cat "$log_pd" 2>/dev/null)])"
+fi
+# (peak e) TERM with the python parent active: the stub records its pid and sleeps; TERM to the gate
+# exits 143 and the stub's pid is gone (polled up to 20 s, the same ps shape as the signal case above)
+PIDSTUB="$t/stub-pid"
+cat >"$PIDSTUB" <<'EOF'
+#!/usr/bin/env bash
+echo $$ >"$PEAK_PID_FILE"
+sleep 30
+exit 0
+EOF
+chmod +x "$PIDSTUB"
+pid_e="$t/peak-e.pid"
+rm -f "$pid_e"
+PEAK_PID_FILE="$pid_e" SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$PIDSTUB" SYG_SHELLCHECK_PEAK_MB=4000 \
+  SYG_MEM_GATE_MEMINFO="$MEMINFO_BIG" SYG_GATE_LOCK_FILE="$t/peak-e.lock" "$SG" -S warning >/dev/null 2>"$t/peak-e.err" &
+sg_e=$!; bg+=("$sg_e")
+wait_for_20s() { for _ in $(seq 200); do "$@" && return 0; sleep 0.1; done; return 1; }
+if wait_for_20s test -s "$pid_e"; then
+  stub_e=$(cat "$pid_e"); bg+=("$stub_e")
+  kill -TERM "$sg_e" 2>/dev/null
+  wait "$sg_e" 2>/dev/null; rc_pe=$?
+  gone_e=0; wait_for_20s dead "$stub_e" && gone_e=1
+  if [ "$rc_pe" = 143 ] && [ "$gone_e" = 1 ]; then
+    ok "peak check: TERM reaches shellcheck through the python parent"
+  else
+    bad "peak check: TERM reaches shellcheck through the python parent (rc=$rc_pe stub_gone=$gone_e err=[$(cat "$t/peak-e.err" 2>/dev/null)])"
+  fi
+else
+  kill -TERM "$sg_e" 2>/dev/null; wait "$sg_e" 2>/dev/null
+  bad "peak check: TERM reaches shellcheck through the python parent (stub never recorded its pid within 20 s)"
 fi
 
 # (pin) the gate's uvx fallback is pinned to one shellcheck-py wheel (TASK-455): exactly one
