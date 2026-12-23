@@ -1,11 +1,11 @@
 ---
 id: TASK-538
 title: 'pre-push: opt-in secret scan of the pushed commits with gitleaks'
-status: In Progress
+status: Done
 assignee:
   - seyag
 created_date: '2026-12-22T14:17:00Z'
-updated_date: '2026-12-23T12:17:00Z'
+updated_date: '2026-12-23T13:34:00Z'
 labels:
   - hooks
   - probes
@@ -36,10 +36,16 @@ Reported by the requester with gitleaks 8.30.1, not re-measured here: 1.5 to 1.8
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With the knob unset the hook runs no gitleaks and its output is unchanged
-- [ ] #2 With the knob set, a planted fake key in a pushed commit refuses the push in a public and in a private repo; the message names commit, file, line and rule and never the value
-- [ ] #3 Only commits the push sends are scanned; a secret already on the remote does not block
-- [ ] #4 Knob set and gitleaks missing, its config unreadable or a scan error: the push is refused with that reason, told apart from a hit
-- [ ] #5 A project .claude/seyag.toml cannot turn the scan off or change its config
-- [ ] #6 This repo's own test fixtures pass the scan, and a probe row covers each case above
+- [x] #1 With the knob unset the hook runs no gitleaks and its output is unchanged
+- [x] #2 With the knob set, a planted fake key in a pushed commit refuses the push in a public and in a private repo; the message names commit, file, line and rule and never the value
+- [x] #3 Only commits the push sends are scanned; a secret already on the remote does not block
+- [x] #4 Knob set and gitleaks missing, its config unreadable or a scan error: the push is refused with that reason, told apart from a hit
+- [x] #5 A project .claude/seyag.toml cannot turn the scan off or change its config
+- [x] #6 This repo's own test fixtures pass the scan, and a probe row covers each case above
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped in #900 (8acf5d67). Follow-up: TASK-560 (the public-repo scan still honours a grafts file).
+<!-- SECTION:NOTES:END -->
