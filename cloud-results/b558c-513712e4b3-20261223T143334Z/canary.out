@@ -1,0 +1,85 @@
+=== no_exe
+baseline: green
+mutation-canary: journal /tmp/tmp.9xyGed4cch/no_exe/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: liveexe: got 'SAFE', want 'HOLD:live-process' (criterion 2, a program run from inside the tree (exe))
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.9xyGed4cch/no_exe/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== no_exe rc=0
+=== no_arg
+baseline: green
+mutation-canary: journal /tmp/tmp.9xyGed4cch/no_arg/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 7 new failing lines)
+FAIL: livescript: got 'SAFE', want 'HOLD:live-process' (criterion 2, a script path inside the tree in arguments)
+FAIL: liverel: got 'SAFE', want 'HOLD:live-process' (criterion 2, the same script by a path relative to the cwd)
+FAIL: liveopt: got 'SAFE', want 'HOLD:live-process' (criterion 2, --root=<tree> in arguments)
+FAIL: livelink: got 'SAFE', want 'HOLD:live-process' (criterion 2, a path outside that is a symlink into the tree)
+FAIL: livelinkin: got 'SAFE', want 'HOLD:live-process' (criterion 2, a path inside the tree that is a symlink out of it)
+FAIL: livescript: detail text lacks the pid
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.9xyGed4cch/no_arg/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== no_arg rc=0
+=== ancestors_count
+baseline: green
+mutation-canary: journal /tmp/tmp.9xyGed4cch/ancestors_count/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: safe: got 'HOLD:live-process', want 'SAFE' (criterion 2, the cleaner's own ancestor names the tree in its arguments)
+restore: byte-identical /tmp/tmp.9xyGed4cch/ancestors_count/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== ancestors_count rc=0
+=== newline_counts
+baseline: green
+mutation-canary: journal /tmp/tmp.9xyGed4cch/newline_counts/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: livetext: got 'HOLD:live-process', want 'SAFE' (criterion 2, an argument with a newline is skipped)
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.9xyGed4cch/newline_counts/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== newline_counts rc=0
+=== options_skipped
+baseline: green
+mutation-canary: journal /tmp/tmp.9xyGed4cch/options_skipped/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: liveopt: got 'SAFE', want 'HOLD:live-process' (criterion 2, --root=<tree> in arguments)
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.9xyGed4cch/options_skipped/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== options_skipped rc=0
+=== no_realpath
+baseline: green
+mutation-canary: journal /tmp/tmp.9xyGed4cch/no_realpath/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: livelink: got 'SAFE', want 'HOLD:live-process' (criterion 2, a path outside that is a symlink into the tree)
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.9xyGed4cch/no_realpath/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== no_realpath rc=0
+=== no_normpath
+baseline: green
+mutation-canary: journal /tmp/tmp.9xyGed4cch/no_normpath/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: livelinkin: got 'SAFE', want 'HOLD:live-process' (criterion 2, a path inside the tree that is a symlink out of it)
+FAIL: text dry run
+restore: byte-identical /tmp/tmp.9xyGed4cch/no_normpath/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== no_normpath rc=0
+=== first_match_wins
+baseline: green
+mutation-canary: journal /tmp/tmp.9xyGed4cch/first_match_wins/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: livecwdarg: got 'HOLD:live-process', want 'HOLD:live-cwd' (criterion 2, cwd and argument inside one tree: cwd wins)
+restore: byte-identical /tmp/tmp.9xyGed4cch/first_match_wins/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== first_match_wins rc=0
+=== recheck_cwd_only
+baseline: green
+mutation-canary: journal /tmp/tmp.9xyGed4cch/recheck_cwd_only/.git/mutation-canary
+CAUGHT: bash tests/safe-worktree-clean-hold-refs.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: P27: cwd during backup (rc=0, action='backed up to /tmp/tmp.fVeXuy1ips/bk27/2026-12-23T143456/sweepcwdrace--wcr--285d6944; removed, branch worktree-agent-wcr deleted')
+FAIL: P27b: argument process during backup (rc=0, action='backed up to /tmp/tmp.fVeXuy1ips/bk27b/2026-12-23T143457/sweepargrace--wca--4cdb4218; removed, branch worktree-agent-wca deleted')
+restore: byte-identical /tmp/tmp.9xyGed4cch/recheck_cwd_only/plugins/seyag/bin/safe-worktree-clean
+mutation-canary: caught
+=== recheck_cwd_only rc=0
+=== done
