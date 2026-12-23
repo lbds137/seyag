@@ -18,7 +18,7 @@ ordinal: 550000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Some sessions compact again within a few calls, because the context right after a compaction (rules, the summary, the skills invoked so far) already sits close to the trigger. Measured with `usage-sweep --process --by-session` over 2026-12-20 06:00Z to 2026-12-23 05:50Z: two sessions compacted 289 times, one of those paid off, and together they were about 17% of the weighted Claude bill. Nothing tells such a session what is happening.
 
-Deck measured the same thing on its own over five sessions (inference on its side, not a test): the number that matters is the room between the first call after a compaction and the trigger. The worst session had about 23k tokens of room, the healthy ones about 90k. In it a compaction left about 187k tokens where a fresh start was about 114k, so `/clear` frees far more than `/compact`.
+A second, separate measurement over five sessions agrees (an inference, not a test): the number that matters is the room between the first call after a compaction and the trigger. The worst session had about 23k tokens of room, the healthy ones about 90k. In it a compaction left about 187k tokens where a fresh start was about 114k, so `/clear` frees far more than `/compact`.
 
 Ask: when the last few compactions of a session each bought fewer than about 10 calls, say so once, with the room left, and tell the session to name `/clear` with a handoff at its next boundary. `context-size-reminder` or the post-compaction text of `session-start.sh` can carry it; both already read the log or know that a compaction just ran. The compaction arithmetic lives in `plugins/seyag/lib/usage_process.py`: no second copy.
 
