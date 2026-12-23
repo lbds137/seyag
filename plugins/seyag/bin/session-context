@@ -277,7 +277,9 @@ def has_pending_ask_question(steps):
         if t == "GENERIC":
             if obj.get("status") == "DONE":
                 done_generic_after += 1
-                for key in ("call_id", "tool_call_id", "id"):
+                # agy's GENERIC rows have carried none of the three keys (call_id, tool_call_id, id), so
+                # the count below normally decides. `id` is left out: on a GENERIC row it may name the step.
+                for key in ("call_id", "tool_call_id"):
                     val = obj.get(key)
                     if isinstance(val, str) and val:
                         done_with_id += 1

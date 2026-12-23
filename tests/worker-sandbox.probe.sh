@@ -275,13 +275,14 @@ out=$(PATH=$T/oldbwrap SYG_GATE_SANDBOX_PROFILE=worker SYG_GATE_SANDBOX_SCRATCH=
 # (stubs: pasta records that it ran; the fixture ip host; SYG_GATE_SANDBOX_TUN points at the case)
 mkdir -p "$T/tunstub" "$T/tun-dir"
 ln -s "$T/no-such-tun-target" "$T/tun-dangling"
+ln -s "$T/tun-loop" "$T/tun-loop"
 printf '#!/bin/sh\n: >"$TUN_PASTA_RAN"\nexit 0\n' >"$T/tunstub/pasta"; chmod +x "$T/tunstub/pasta"
-for tc in missing dangling dir; do
-  case $tc in missing) tunp=$T/no-such-tun ;; dangling) tunp=$T/tun-dangling ;; dir) tunp=$T/tun-dir ;; esac
+for tc in missing dangling dir loop; do
+  case $tc in missing) tunp=$T/no-such-tun ;; dangling) tunp=$T/tun-dangling ;; dir) tunp=$T/tun-dir ;; loop) tunp=$T/tun-loop ;; esac
   rm -f "$T/tun-ran"
   out=$(PATH=$T/tunstub:$SB:$T/ipstub:$PATH TUN_PASTA_RAN=$T/tun-ran SYG_GATE_SANDBOX_TUN=$tunp SYG_GATE_SANDBOX_PROFILE=worker SYG_GATE_SANDBOX_SCRATCH=$SYG_WORKER_SANDBOX_SCRATCH "$B/gate-sandbox" "$W" -- /usr/bin/true 2>&1); rc=$?
   want="cannot be opened read-write"
-  case $tc in missing|dangling) want="is missing or a dangling link" ;; esac
+  case $tc in missing|dangling|loop) want="is missing, a dangling or looping link, or not reachable" ;; esac
   [ "$rc" = 125 ] && [[ $out == *"$tunp $want"* ]] && [ ! -e "$T/tun-ran" ] && [ ! -e "$T/no-such-tun" ] && [ ! -e "$T/no-such-tun-target" ] \
     && ok "tun $tc: the worker profile refuses (125) before pasta runs" \
     || bad "tun $tc: rc=$rc ran=$([ -e "$T/tun-ran" ] && echo y) out=[$out]"

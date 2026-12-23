@@ -758,5 +758,72 @@ jq -e '(.[] | select(.sessionId == "agy-pr-can")) | .status == "idle"' <<< "$jso
     && ok "PLANNER_RESPONSE with tool_calls and status CANCELED -> idle" \
     || bad "agy-pr-can: $json"
 
+# GENERIC rows: a row's own id names the step, not the call; call_id and tool_call_id name the call
+AGY_ID="$TMP/agy-ids"
+for cid in agy-ask-stepid agy-ask-mixed agy-ask-toolid; do
+    mkdir -p "$AGY_ID/brain/$cid/.system_generated/logs"
+done
+mkdir -p "$AGY_ID/presence"
+cat > "$AGY_ID/brain/agy-ask-stepid/.system_generated/logs/transcript.jsonl" <<'J'
+{"type":"USER_INPUT","content":"go"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":1000,"cache_read_tokens":4000,"tool_calls":[{"id":"c1","name":"ask_question"},{"id":"c2","name":"read_file"}],"status":"DONE"}
+{"type":"GENERIC","id":"s1","status":"DONE"}
+{"type":"GENERIC","id":"s2","status":"DONE"}
+J
+cat > "$AGY_ID/brain/agy-ask-mixed/.system_generated/logs/transcript.jsonl" <<'J'
+{"type":"USER_INPUT","content":"go"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":1000,"cache_read_tokens":4000,"tool_calls":[{"id":"c1","name":"ask_question"},{"id":"c2","name":"read_file"}],"status":"DONE"}
+{"type":"GENERIC","call_id":"c2","status":"DONE"}
+{"type":"GENERIC","status":"DONE"}
+J
+cat > "$AGY_ID/brain/agy-ask-toolid/.system_generated/logs/transcript.jsonl" <<'J'
+{"type":"USER_INPUT","content":"go"}
+{"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":1000,"cache_read_tokens":4000,"tool_calls":[{"call_id":"c1","name":"ask_question"},{"id":"c2","name":"read_file"}],"status":"DONE"}
+{"type":"GENERIC","tool_call_id":"c2","status":"DONE"}
+J
+hold_lock "$AGY_ID/presence/agy-ask-stepid.lock"
+hold_lock "$AGY_ID/presence/agy-ask-mixed.lock"
+hold_lock "$AGY_ID/presence/agy-ask-toolid.lock"
+idj=$(SYG_AGY_PRESENCE_DIR="$AGY_ID/presence" SYG_AGY_BRAIN_DIR="$AGY_ID/brain" SYG_AGY_SUMMARIES_DB="$TMP/no-ids.db" "$BIN/session-context" --json 2>"$TMP/ids.err"); rc=$?
+[ "$rc" = 0 ] && jq -e '(.[] | select(.sessionId == "agy-ask-stepid")) | .status == "busy"' <<< "$idj" >/dev/null \
+    && ok "a GENERIC row's own id is not a call id: an answered ask_question -> busy" \
+    || bad "agy-ask-stepid: rc $rc, err '$(cat "$TMP/ids.err")', json $idj"
+[ "$rc" = 0 ] && jq -e '(.[] | select(.sessionId == "agy-ask-mixed")) | .status == "busy"' <<< "$idj" >/dev/null \
+    && ok "mixed GENERIC rows with and without call ids fall back to the count -> busy" \
+    || bad "agy-ask-mixed: rc $rc, json $idj"
+[ "$rc" = 0 ] && jq -e '(.[] | select(.sessionId == "agy-ask-toolid")) | .status == "idle"' <<< "$idj" >/dev/null \
+    && ok "ask_question by call_id with a sibling's tool_call_id DONE -> idle" \
+    || bad "agy-ask-toolid: rc $rc, json $idj"
+
+# agy_discovery: a summary row that raises is skipped; the other session stays listed
+AGY_DEEP="$TMP/agy-deep"
+mkdir -p "$AGY_DEEP/presence" "$AGY_DEEP/brain/agy-deep-bad/.system_generated/logs" "$AGY_DEEP/brain/agy-deep-ok/.system_generated/logs"
+printf '{"type":"USER_INPUT","content":"go"}\n' > "$AGY_DEEP/brain/agy-deep-bad/.system_generated/logs/transcript.jsonl"
+printf '{"type":"USER_INPUT","content":"go"}\n' > "$AGY_DEEP/brain/agy-deep-ok/.system_generated/logs/transcript.jsonl"
+python3 -I -B - "$AGY_DEEP/conversation_summaries.db" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("""CREATE TABLE conversation_summaries (
+    conversation_id TEXT PRIMARY KEY,
+    workspace_uris TEXT,
+    status TEXT,
+    parent_conversation_id TEXT,
+    nesting_depth INTEGER,
+    killed INTEGER
+)""")
+con.executemany("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?)", [
+    ("agy-deep-bad", "[" * 200000, "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+    ("agy-deep-ok", '["file:///nowhere/Projects/deep-ok"]', "CASCADE_RUN_STATUS_IDLE", "", 0, 0),
+])
+con.commit()
+PY
+hold_lock "$AGY_DEEP/presence/agy-deep-bad.lock"
+hold_lock "$AGY_DEEP/presence/agy-deep-ok.lock"
+deepj=$(SYG_AGY_PRESENCE_DIR="$AGY_DEEP/presence" SYG_AGY_BRAIN_DIR="$AGY_DEEP/brain" SYG_AGY_SUMMARIES_DB="$AGY_DEEP/conversation_summaries.db" "$BIN/session-context" --json 2>"$TMP/deep.err"); rc=$?
+[ "$rc" = 0 ] && jq -e 'any(.[]; .sessionId == "agy-deep-ok")' <<< "$deepj" >/dev/null \
+    && grep -qF 'agy_discovery: skipping session agy-deep-bad:' "$TMP/deep.err" \
+    && ok "agy_discovery: one session that raises is skipped, the others stay listed" \
+    || bad "agy deep: rc $rc, err '$(cat "$TMP/deep.err")', json $deepj"
+
 [ $fail = 0 ] && echo "all ok" || echo "FAILURES above"
 exit $fail

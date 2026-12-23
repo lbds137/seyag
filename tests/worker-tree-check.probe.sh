@@ -174,7 +174,7 @@ echo ../.. >"$T/main/.git/worktrees/nul/commondir"
 printf '%s\0/../nul/.git\n' "$T/nowhere" >"$T/main/.git/worktrees/nul/gitdir"
 out=$("$C" --linked --repo "$T/main" "$T/nul" 2>&1); rc=$?
 [ "$rc" = 1 ] && [[ $out == *"the entry's gitdir holds a NUL byte"* ]] && ok || bad "T2 NUL in the entry's gitdir: rc $rc: $out"
-git -C "$T/main" worktree repair "$T/nul" >/dev/null 2>&1
+printf '%s\n' "$T/nul/.git" >"$T/main/.git/worktrees/nul/gitdir"
 # mode-000 cases mean nothing to root, who reads through them
 if [ "$(id -u)" != 0 ]; then
 chmod 000 "$T/main/.git/worktrees/nul/gitdir"
@@ -192,8 +192,9 @@ echo ../.. >"$T/main/.git/worktrees/nul/commondir"
 [ "$rc" = 1 ] && [[ $out == *"the entry's commondir is over 4096 bytes"* ]] && ok || bad "T4 oversized entry commondir with late NUL: rc $rc: $out"
 { printf '.'; head -c 4969 /dev/zero | tr '\0' /; printf '%s\0/../nul/.git\n' "$T/nowhere"; } >"$T/main/.git/worktrees/nul/gitdir"
 out=$("$C" --linked --repo "$T/main" "$T/nul" 2>&1); rc=$?
-git -C "$T/main" worktree repair "$T/nul" >/dev/null 2>&1
+printf '%s\n' "$T/nul/.git" >"$T/main/.git/worktrees/nul/gitdir"
 [ "$rc" = 1 ] && [[ $out == *"the entry's gitdir is over 4096 bytes"* ]] && ok || bad "T4b oversized entry gitdir with late NUL: rc $rc: $out"
+expect 0 "the nul tree passes once its entry is restored" "$C" --linked --repo "$T/main" "$T/nul"
 # Each back-pointer alone, in a gitdir outside the location rule's reach: only that pointer can refuse
 newtree ptr
 mkdir -p "$T/ptrcommon/worktrees/x"
