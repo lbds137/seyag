@@ -30,7 +30,9 @@
 #     applies to any write the log records, whatever its text); a write it
 #     does not record (a `>|` redirect, a write through a program it does not
 #     know, `cp`/`mv` into a directory) is still linted from the file's
-#     current contents;
+#     current contents. A PR create reached only inside text a shell runs (a
+#     left-over span) is judged after the whole command has been walked, so a
+#     write that comes after it also counts as a skip;
 #   - the base is read from the local `origin/*` refs, which may lag the remote:
 #     a lagging `origin/<base>` moves the merge-base back, so files changed by
 #     already-merged PRs count as impacted and can block (`git fetch origin`

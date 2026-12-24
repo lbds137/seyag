@@ -279,5 +279,91 @@ EOF
 gh pr create --base main --title t --body-file b.md"
 check_row "a dirty heredoc fed to tee blocks" 2 "$BLOCK" ""
 
+# 25. a read after the create does not reset the file: a dirty old b.md, then
+#     the create (it reads the dirty file), then a write and a gh pr view: blocks.
+set_old dirty b.md
+run_row "" "gh pr create --base main --title t --body-file b.md && printf done > b.md && gh pr view --web"
+check_row "a later write and gh pr view do not change the create's read of a dirty file" 2 "$BLOCK" ""
+
+# 26. a clean top-level b.md and a dirty sub/b.md: cd sub, then the create, then a
+#     cd back and a gh pr view. The create reads the dirty sub/b.md: blocks.
+set_old clean b.md
+set_old dirty sub/b.md
+run_row "" "cd sub && gh pr create --base main --title t --body-file b.md && cd .. && gh pr view"
+check_row "a create in sub reads sub/b.md even when a later cd moves back" 2 "$BLOCK" ""
+
+# 27. a gh pr comment whose --body names b.md does not make b.md the body file:
+#     the dirty heredoc written after it is not what the create reads.
+set_old clean b.md
+run_row "" "gh pr comment 5 --body 'See b.md.' && cat > b.md <<'EOF'
+This fixes all 4 call sites.
+EOF
+gh pr create --base main --title t --body-file b.md"
+check_row "a gh pr comment naming b.md does not hide a dirty heredoc written before the create" 2 "$BLOCK" ""
+
+# 28. a dirty old file, then the create, then a write and a gh pr edit: blocks.
+set_old dirty b.md
+run_row "" "gh pr create --base main --title t --body-file b.md && printf x > b.md && gh pr edit 5 --body-file b.md"
+check_row "a write after the create does not clear the old dirty judgment on a later gh pr edit" 2 "$BLOCK" ""
+
+# 29. <<- with a tab-indented dirty body and a tab-indented EOF, then the create: blocks.
+set_old clean b.md
+run_row "" $'cat > b.md <<-\'EOF\'\n\tThis fixes all 4 call sites.\n\tEOF\ngh pr create --base main --title t --body-file b.md'
+check_row "a tab-indented <<- heredoc with a dirty body blocks" 2 "$BLOCK" ""
+
+# 30. two heredocs, the create reads b.md (clean body): passes, output empty.
+set_old dirty b.md
+run_row "" "cat > a.md <<'A'
+This fixes all 4 call sites.
+A
+cat > b.md <<'B'
+Clean.
+B
+gh pr create --base main --title t --body-file b.md"
+check_row "two heredocs: the create reads the clean one for its own file" 0 "" "" empty
+
+# 31. the same two with the bodies swapped: the create reads the dirty b.md: blocks.
+set_old clean b.md
+run_row "" "cat > a.md <<'A'
+Clean.
+A
+cat > b.md <<'B'
+This fixes all 4 call sites.
+B
+gh pr create --base main --title t --body-file b.md"
+check_row "two heredocs with the bodies swapped: the dirty one for b.md blocks" 2 "$BLOCK" ""
+
+# 32. a heredoc fed to cat, piped into tee: tee has no body of its own, so the
+#     write is skipped with a note (not judged by the cat text).
+set_old dirty b.md
+run_row "" "cat <<'EOF' | tee b.md
+Clean.
+EOF
+gh pr create --base main --title t --body-file b.md"
+check_row "a heredoc piped into tee is skipped with a note" 0 "$NOTE" "$BLOCK"
+
+# 33. a clean quoted heredoc into b.md in a command that also holds echo SYGHEREDOC:
+#     the heredoc is not renamed there, so the write is skipped with a note.
+set_old dirty b.md
+run_row "" "cat > b.md <<'EOF'
+Clean.
+EOF
+echo SYGHEREDOC && gh pr create --base main --title t --body-file b.md"
+check_row "a write in a command that also holds SYGHEREDOC is skipped with a note" 0 "$NOTE" "$BLOCK"
+
+# 34. gh takes -R before the subcommand: the write is still seen.
+set_old clean b.md
+run_row "" "cat > b.md <<'EOF'
+This fixes all 4 call sites.
+EOF
+gh -R o/r pr create --base main --title t --body-file b.md"
+check_row "gh -R o/r pr create over a dirty heredoc blocks" 2 "$BLOCK" ""
+
+# 35. a piped body names no file in the gh command: a read after a later write
+#     still does not count as a PR write.
+set_old dirty b.md
+run_row "" "cat b.md | gh pr create --base main --title t --body-file - && printf x > b.md && gh pr view --web"
+check_row "a dirty body piped into the create blocks despite a later write and gh pr view" 2 "$BLOCK" ""
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail
