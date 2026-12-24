@@ -86,7 +86,7 @@ grep -q "SessionStart output measured from .*$SLUG/new.jsonl" <<<"$S" && ok "nam
 grep -q 'SECRET-TOKEN-XYZ' <<<"$S" && bad "printed hook content" "$S" || ok "never prints hook content"
 total_of() { grep -E '^ +[0-9]+ B .*TOTAL' <<<"$1" | awk '{print $1}'; }
 N=$(run_env CLAUDE_PROJECTS_DIR="$T/emptyprojects" -- weigh "$T/work/proj")
-grep -q 'no session transcript found for this folder; SessionStart hook output not counted' <<<"$N" && ok "notes a missing transcript" || bad "no-transcript note" "$N"
+grep -q 'no session transcript with SessionStart output for this folder; SessionStart hook output not counted' <<<"$N" && ok "notes a missing transcript" || bad "no-transcript note" "$N"
 TOT=$(total_of "$S"); BASE=$(total_of "$N")
 [ -n "$TOT" ] && [ -n "$BASE" ] && [ $((TOT - BASE)) = 308 ] && ok "TOTAL includes the SessionStart rows (+308 B)" || bad "TOTAL delta (got $TOT vs $BASE)" "$S"
 B=$(run_env CLAUDE_PROJECTS_DIR="$T/.claude/projects" -- weigh "$T/work/proj" --budget "$TOT"); rc=$?
@@ -236,7 +236,7 @@ EOF
 mkdir -p "$T/work/ccc"
 mk_cap "$(slug_under "$T/pd1" "$T/work/ccc")" 20
 S=$(run_env CLAUDE_PROJECTS_DIR="$T/pd1" -- weigh "$T/work/ccc")
-! grep -Eq '^ +[0-9]+ B .*SessionStart hook ' <<<"$S" && grep -q 'no session transcript found for this folder; SessionStart hook output not counted' <<<"$S" \
+! grep -Eq '^ +[0-9]+ B .*SessionStart hook ' <<<"$S" && grep -q 'no session transcript with SessionStart output for this folder; SessionStart hook output not counted' <<<"$S" \
   && ok "the 21st, oldest transcript is not counted past the cap of 20, and the not-counted note prints" \
   || bad "cap of 20 transcripts" "$S"
 mk_cap "$(slug_under "$T/pd2" "$T/work/ccc")" 19
@@ -263,7 +263,81 @@ cat > "$FM/s.jsonl" <<EOF
 EOF
 printf 'remote: %s fuse.rclone rw 0 0\n' "$T/rmnt" > "$T/mounts-f"
 F=$(run_env CONTEXT_AUDIT_MOUNTS="$T/mounts-f" CLAUDE_PROJECTS_DIR="$T/rmnt" -- weigh "$MF")
-! grep -Eq '^ +[0-9]+ B .*SessionStart hook ' <<<"$F" && grep -q 'no session transcript found for this folder; SessionStart hook output not counted' <<<"$F" \
+! grep -Eq '^ +[0-9]+ B .*SessionStart hook ' <<<"$F" && grep -q 'no session transcript with SessionStart output for this folder; SessionStart hook output not counted' <<<"$F" \
   && ok "a projects folder under a mount is not read: not counted, and the not-counted note prints" \
   || bad "a projects folder under a mount is not read" "$F"
+
+# 26-31. Mount-safe reads in weigh and refs. Each folder here is READABLE and listed as fuse.rclone in
+# its own mounts table (not chmod 000, which would hide the difference).
+mount_table() { printf 'remote: %s fuse.rclone rw 0 0\n' "$1" > "$2"; }
+
+# 26. weigh: a memory folder under a mount is not read; the not-counted note says why.
+MA="$T/mount-a"; mkdir -p "$MA/memory" "$T/cfg-a"; mount_table "$MA" "$T/mounts-a"
+printf -- '- [Fixture note](fixture-note.md): invented\n' > "$MA/memory/MEMORY.md"
+printf '{"autoMemoryDirectory": "%s"}\n' "$MA/memory" > "$T/cfg-a/settings.json"
+W=$(run_env CONTEXT_AUDIT_MOUNTS="$T/mounts-a" CLAUDE_CONFIG_DIR="$T/cfg-a" -- weigh "$T/work/proj")
+! grep -Eq '^ +[0-9]+ B .*memory index ' <<<"$W" && grep -q "note: memory index not counted: $MA/memory is under a mount, which is never read" <<<"$W" \
+  && ok "weigh does not read a memory index under a mount, and says so" || bad "weigh memory index under a mount" "$W"
+
+# 27. refs on that folder: refused with the mount message.
+R=$(run_env CONTEXT_AUDIT_MOUNTS="$T/mounts-a" CLAUDE_CONFIG_DIR="$T/cfg-a" -- refs "$MA/memory"); rc=$?
+[ $rc != 0 ] && grep -q "context-audit: $MA/memory is under a mount, which is never read" <<<"$R" \
+  && ok "refs refuses a memory folder under a mount" || bad "refs on a memory folder under a mount (rc $rc)" "$R"
+
+# 28. weigh: an import that leads under a mount is not read; the import beside it is still counted.
+MC="$T/mount-c"; mkdir -p "$MC" "$T/work/imp"; mount_table "$MC" "$T/mounts-c"
+printf 'mounted import\n' > "$MC/inside.md"; printf 'outside import\n' > "$T/work/imp/outside.md"
+printf 'see @%s and @outside.md\n' "$MC/inside.md" > "$T/work/imp/CLAUDE.md"
+C=$(run_env CONTEXT_AUDIT_MOUNTS="$T/mounts-c" -- weigh "$T/work/imp")
+! grep -q 'mount-c/inside.md' <<<"$C" && grep -Eq '@import +.*outside\.md' <<<"$C" \
+  && ok "weigh skips an import that leads under a mount and counts the one beside it" || bad "import under a mount" "$C"
+
+# 29. weigh on a folder inside a mount: refused with the mount message before anything is read.
+MD="$T/mount-d"; mkdir -p "$MD/sub"; mount_table "$MD" "$T/mounts-d"
+D=$(run_env CONTEXT_AUDIT_MOUNTS="$T/mounts-d" -- weigh "$MD/sub"); rc=$?
+[ $rc != 0 ] && grep -q "context-audit: $MD/sub is under a mount, which is never read" <<<"$D" \
+  && ok "weigh refuses a folder under a mount" || bad "weigh on a folder under a mount (rc $rc)" "$D"
+
+# 30. refs with a relative folder argument outside any mount still runs (from the parent folder).
+E=$(cd "$T" && run refs mem)
+grep -q 'dangling link .*\[\[no-such-memory\]\]' <<<"$E" && grep -q 'memory files,' <<<"$E" \
+  && ok "refs with a relative folder outside a mount still runs" || bad "refs with a relative folder" "$E"
+
+# 31. refs: an index target that leads under a mount to a file missing there is not reported.
+MF2="$T/mount-f"; mkdir -p "$MF2" "$T/memf"; mount_table "$MF2" "$T/mounts-f2"
+printf -- '- [Gone](../mount-f/nothing.md)\n' > "$T/memf/MEMORY.md"
+FR=$(run_env CONTEXT_AUDIT_MOUNTS="$T/mounts-f2" -- refs "$T/memf")
+! grep -q 'index → missing file' <<<"$FR" && grep -q '0 memory files, 0 finding' <<<"$FR" \
+  && ok "refs does not report an index target under a mount" || bad "index target under a mount" "$FR"
+
+# 32. A mount nested inside a rules folder is never listed: weigh runs in-process with an audit hook
+# that records every folder it lists. The rule beside the mount is still counted.
+MG="$T/work/nest/.claude/rules/mounted"; mkdir -p "$MG"; mount_table "$MG" "$T/mounts-g"
+printf 'beside\n' > "$T/work/nest/.claude/rules/beside.md"; printf 'inside\n' > "$MG/inside.md"
+G=$(env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts-g" python3 -I -B - "$CA" "$T/work/nest" 2>&1 <<'PY'
+import importlib.machinery
+import importlib.util
+import sys
+from pathlib import Path
+
+loader = importlib.machinery.SourceFileLoader("context_audit", sys.argv[1])
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("context_audit", loader))
+loader.exec_module(mod)
+listed = []
+sys.addaudithook(lambda ev, a: listed.append(str(a[0])) if ev in ("os.scandir", "os.listdir") else None)
+mod.weigh(Path(sys.argv[2]))
+for d in listed:
+    print("LISTED", d)
+PY
+)
+grep -q "^LISTED .*/nest/.claude/rules$" <<<"$G" && grep -q 'project rule .*beside.md' <<<"$G" \
+  && ! grep -q '^LISTED .*/rules/mounted' <<<"$G" && ! grep -q 'inside.md' <<<"$G" \
+  && ok "weigh does not list a mount nested inside a rules folder, and counts the rule beside it" \
+  || bad "mount nested inside a rules folder" "$G"
+
+# 33. A skills folder that cannot be listed is skipped, not an error.
+mkdir -p "$T/work/noskill/.claude/skills"; chmod 000 "$T/work/noskill/.claude/skills"
+K=$(run weigh "$T/work/noskill"); rc=$?
+[ $rc = 0 ] && grep -q 'TOTAL' <<<"$K" \
+  && ok "a skills folder that cannot be listed is skipped" || bad "unlistable skills folder (rc $rc)" "$K"
 exit $fail

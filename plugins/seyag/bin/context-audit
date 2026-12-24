@@ -76,7 +76,8 @@ def under_mount(p):
 
 def safe_exists(raw):
     """True/False, or None when the path leads into a mount (never stat-ed)."""
-    path = os.path.normpath(expand(raw))
+    # Not normpath'd first: a `..` after a symlink must resolve as the OS does, so the walk folds it.
+    path = expand(raw)
     if not path.startswith("/"):
         return None
     cur, parts, hops = "/", [p for p in path.split("/") if p], 0
@@ -101,10 +102,34 @@ def safe_exists(raw):
     return True
 
 
+def readable(p):
+    """True only when p exists and no part of it leads under a mount (a folder argument is relative to the cwd)."""
+    return safe_exists(os.path.join(os.getcwd(), p)) is True
+
+
+def md_files(folder):
+    """The *.md files under folder at any depth, sorted; a mount nested inside it is never entered."""
+    if not readable(folder):
+        return []
+    found = []
+    for cur, subs, names in os.walk(folder):
+        subs[:] = [s for s in subs if readable(os.path.join(cur, s))]
+        found += [Path(cur) / n for n in names if n.endswith(".md")]
+    return sorted(found)
+
+
+def refuse_mount(raw):
+    """Exit when a folder argument (or the current folder, given by its path) leads under a mount."""
+    if safe_exists(os.path.join(os.getcwd(), raw)) is None:
+        sys.exit(f"context-audit: {raw} is under a mount, which is never read")
+
+
 # --- weigh ---------------------------------------------------------------------------------------
 
 def settings_value(start, key):
     for f in (start / ".claude" / "settings.local.json", start / ".claude" / "settings.json", CONF / "settings.json"):
+        if not readable(f):
+            continue
         try:
             v = json.loads(f.read_text()).get(key)
         except (OSError, ValueError, RecursionError):
@@ -166,9 +191,9 @@ def session_start_rows(start):
     for cand in (start, repo_root(start)):
         # A folder name that Claude Code has shortened (very long paths) does not match; weigh then prints the not-counted note.
         d = projects / slug_of(cand.resolve())
-        if safe_exists(os.path.abspath(d)) and d.is_dir() and d not in folders:
+        if readable(d) and d.is_dir() and d not in folders:
             folders.append(d)
-    none_note = "no session transcript found for this folder; SessionStart hook output not counted"
+    none_note = "no session transcript with SessionStart output for this folder; SessionStart hook output not counted"
     dated = []
     for d in folders:
         try:
@@ -176,6 +201,8 @@ def session_start_rows(start):
         except OSError:
             continue
         for f in candidates:
+            if not readable(f):
+                continue
             try:
                 dated.append((f.stat().st_mtime, f))
             except OSError:
@@ -242,6 +269,8 @@ def weigh(start, budget=None):
     notes = []
 
     def add(label, p, size=None, depth=0):
+        if not readable(p):
+            return
         try:
             rp = p.resolve()
         except OSError:
@@ -261,19 +290,20 @@ def weigh(start, budget=None):
 
     add("managed CLAUDE.md", MANAGED)
     add("user CLAUDE.md", CONF / "CLAUDE.md")
-    if (CONF / "rules").is_dir():
-        for p in sorted((CONF / "rules").rglob("*.md")):
-            add("user rule", p)
+    for p in md_files(CONF / "rules"):
+        add("user rule", p)
     for parent in [start, *start.parents]:
         add("project CLAUDE.md", parent / "CLAUDE.md")
         add("project CLAUDE.md", parent / ".claude" / "CLAUDE.md")
         add("project CLAUDE.local.md", parent / "CLAUDE.local.md")
-    if (start / ".claude" / "rules").is_dir():
-        for p in sorted((start / ".claude" / "rules").rglob("*.md")):
-            add("project rule", p)
+    for p in md_files(start / ".claude" / "rules"):
+        add("project rule", p)
 
-    idx = memory_dir(start) / "MEMORY.md"
-    if idx.is_file():
+    mem_dir = memory_dir(start)
+    idx = mem_dir / "MEMORY.md"
+    if safe_exists(os.path.join(os.getcwd(), str(mem_dir))) is None:
+        notes.append(f"memory index not counted: {mem_dir} is under a mount, which is never read")
+    elif readable(idx) and idx.is_file():
         data = idx.read_bytes()
         lines = data.split(b"\n")
         loaded = b"\n".join(lines[:MEMORY_CAP_LINES])[:MEMORY_CAP_BYTES]
@@ -285,7 +315,8 @@ def weigh(start, budget=None):
     # Skill descriptions: each skill's name + description loads up front.
     skill_dirs = [CONF / "skills", start / ".claude" / "skills"]
     try:
-        inst = json.loads((CONF / "plugins" / "installed_plugins.json").read_text()).get("plugins", {})
+        ip = CONF / "plugins" / "installed_plugins.json"
+        inst = json.loads(ip.read_text()).get("plugins", {}) if readable(ip) else {}
         for entries in inst.values():
             for e in entries or []:
                 if e.get("installPath"):
@@ -294,8 +325,11 @@ def weigh(start, budget=None):
         pass
     n, sz = 0, 0
     for d in skill_dirs:
-        if d.is_dir():
-            for s in sorted(d.glob("*/SKILL.md")):
+        if readable(d) and d.is_dir() and os.access(d, os.R_OK | os.X_OK):
+            for sd in sorted(d.iterdir()):
+                s = sd / "SKILL.md"
+                if not (readable(sd) and readable(s) and s.is_file()):
+                    continue
                 fm = frontmatter(s.read_text(errors="replace"))
                 sz += len(fm.encode())
                 n += 1
@@ -307,7 +341,7 @@ def weigh(start, budget=None):
         try:
             r = subprocess.run(["claude-role", "--path"], cwd=start, capture_output=True, text=True, timeout=5)
             rp = Path(r.stdout.strip()) if r.returncode == 0 else None
-            if rp and rp.is_file():
+            if rp and readable(rp) and rp.is_file():
                 add("role file (claude-role hook)", rp)
         except (OSError, subprocess.SubprocessError):
             pass
@@ -349,10 +383,12 @@ def norm(s):
 
 
 def refs(mem):
-    if not mem.is_dir():
+    refuse_mount(str(mem))
+    if not (readable(mem) and mem.is_dir()):
         sys.exit(f"context-audit: no memory directory at {mem}")
-    files = sorted(p for p in mem.glob("*.md") if p.name != "MEMORY.md")
+    files = sorted(p for p in mem.glob("*.md") if p.name != "MEMORY.md" and readable(p))
     index = mem / "MEMORY.md"
+    index_ok = readable(index) and index.is_file()
     names, by_norm, problems = {}, {}, 0
     for p in files:
         m = re.search(r"^name:\s*(.+)$", frontmatter(p.read_text(errors="replace")), re.M)
@@ -365,7 +401,7 @@ def refs(mem):
         if SLUG_RE.fullmatch(name):
             by_norm.setdefault(norm(name), name)
             by_norm.setdefault(norm(p.stem), name)
-    for p in files + ([index] if index.is_file() else []):
+    for p in files + ([index] if index_ok else []):
         text = p.read_text(errors="replace")
         for raw in sorted(set(PATH_RE.findall(text))):
             ok = safe_exists(raw)
@@ -380,10 +416,13 @@ def refs(mem):
                 print(f"dangling link    {p.name}: [[{link}]]" + (f"  (did you mean [[{hint}]]?)" if hint else ""))
                 problems += 1
     listed = set()
-    if index.is_file():
+    if index_ok:
         for target in INDEX_RE.findall(index.read_text(errors="replace")):
             listed.add(Path(target).name)
-            if not (mem / target).is_file():
+            t = mem / target
+            if safe_exists(os.path.join(os.getcwd(), str(t))) is None:
+                continue  # under a mount: never read, so not reported as missing
+            if not (readable(t) and t.is_file()):
                 print(f"index → missing file: {target}")
                 problems += 1
     for p in files:
@@ -815,8 +854,11 @@ def main():
             budget = parse_budget(budget_raw, explicit=True)
         else:
             budget = parse_budget(os.environ.get("CONTEXT_AUDIT_BUDGET"))
+        refuse_mount(dirs[0] if dirs else os.getcwd())
         weigh(Path(dirs[0]) if dirs else Path.cwd(), budget)
     elif cmd == "refs":
+        if not rest:
+            refuse_mount(os.getcwd())
         refs(Path(rest[0]) if rest else memory_dir(Path.cwd()))
     elif cmd == "measure":
         measure(_parse_measure_root(rest))
