@@ -2600,6 +2600,22 @@ grep -qF "Pre${_long_63:0:61}" <<< "$out" && ! grep -qF $'\001' <<< "$out" \
     && ok "host label: control characters are stripped and over-length labels capped" \
     || bad "host label cleaning: $out"
 
+# 63y-63aa. Review pins: the nothing-readable fallback under a set table, the override label
+# surviving a host-less base URL, and a table name for a path display name beating local model.
+mn_table '{"claude-opus-5-5":"Dawn"}'
+txt=$(mn_show '{"cwd":"/tmp"}' "$MN")
+grep -qF 'local model' <<< "$txt" && ! grep -qF 'unknown' <<< "$txt" \
+    && ok "model names: a render with no model in the input shows local model under a table" \
+    || bad "model names no model in input: $txt"
+out=$(strip <<< "$(lane SYG_STATUSLINE_HOST_LABEL='Lab Gateway' ANTHROPIC_BASE_URL='http://')")
+grep -qF 'Lab Gateway' <<< "$out" \
+    && ok "host label: a host-less base URL still shows the override label" || bad "host label host-less: $out"
+mn_table '{"/srv/m.gguf":"Mine"}'
+txt=$(mn_show "$(mn_in "/srv/m.gguf" "feedface1234beef")" "$MN")
+grep -qF 'Mine' <<< "$txt" && ! grep -qF 'local model' <<< "$txt" && ! grep -qF '/srv/m.gguf' <<< "$txt" \
+    && ok "model names: a table name for a path display name wins over local model" \
+    || bad "model names path display name listed: $txt"
+
 unset TZ LC_ALL
 
 exit $fail

@@ -361,7 +361,7 @@ def f5: try ((.version // empty) | @sh "syg_repo=\(text)") catch empty;
 # f6: the model-name table (SYG_STATUSLINE_MODEL_NAMES). A JSON object sets names_ok;
 # its non-empty string for the exact id, else for the id without its bracket tags, else for the
 # display name, sets name_shown with the characters `clean` drops (its definition is above the
-# first jq pass).
+# first jq pass). $name arrives already cleaned from pass 1; $id is matched raw.
 # Anything else (a list, a number, an empty string) is not listed.
 def f6: try (if type != "object" then empty else . as $t
     | ($id | sub("(\\[[^\\[\\]]+\\])+$"; "")) as $no_br
@@ -755,11 +755,14 @@ model_pathish() {
 # The shown name (SYG_STATUSLINE_MODEL_NAMES): a table name for the id wins, then a table name
 # for a display name that is itself a listed id; else the display name stands unless it is empty
 # or path-like, and then `local model` stands in — the id being a path or hash alone never
-# replaces a readable name. model_id is never shown.
+# replaces a readable name. The nothing-readable test is `unknown` (pass 1's last resort, also
+# the no-jq fallback), not emptiness: under a set table, a render with neither display_name nor
+# id shows `local model`. (A table key "unknown" would match through f6 first — harmless,
+# name_shown wins.) model_id is never shown.
 model_renamed=""
 if [ -n "$name_shown" ]; then
     model=$name_shown model_renamed=1
-elif [ -n "$names_ok" ] && { [ -z "$model" ] || model_pathish "$model"; }; then
+elif [ -n "$names_ok" ] && { [ "$model" = unknown ] || model_pathish "$model"; }; then
     model="local model" model_renamed=1
 fi
 # Folded in the C locale: under tr_TR, ${x,,} turns I into a dotless i (GEMINI, KIMI).
@@ -881,11 +884,13 @@ if [ -r "$syg_lanes" ] && source "$syg_lanes" 2>/dev/null && declare -F plan_seg
 if [ "$vendor_lane" = unknown ]; then
     # Unknown third vendor: label the lane from the base_url host so the
     # segment stays honest — no z.ai branding, no borrowed quota data. A
-    # malformed base_url has no host to label, so it renders no label. An
-    # explicit SYG_STATUSLINE_HOST_LABEL wins; else an exact loopback host
-    # (127.0.0.1 or [::1], any port) reads localhost; else the host shows as
-    # it is. Only this label is mapped: detection and quota reads keep the
-    # raw address, and a localhost base URL stays as it is.
+    # malformed base_url has no host to label, so it renders no label; the
+    # override label still shows for a host-less base_url, on purpose — it
+    # is the name the launcher chose. An explicit SYG_STATUSLINE_HOST_LABEL
+    # wins; else an exact loopback host (127.0.0.1 or [::1], any port) reads
+    # localhost; else the host shows as it is. Only this label is mapped:
+    # detection and quota reads keep the raw address, and a localhost base
+    # URL stays as it is.
     lane_label=$vendor
     case $vendor_host in
         127.0.0.1|'[::1]') lane_label=localhost ;;
