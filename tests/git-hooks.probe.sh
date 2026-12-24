@@ -975,8 +975,25 @@ git -C "$R" push -q origin same >"$TMP/out" 2>&1 \
   && ok "reused id R4: the same id and file name already on main passes" \
   || bad "reused id R4 same name: $(cat "$TMP/out")"
 
-# R5: merged and retitled on main, equal created_date with a time: passes.
-# R5b: the same with different created_date values: refused.
+# R5: main commits task-5 - Mine.md, then a second commit renames it to
+# task-5 - Theirs.md; the branch adds task-5 - Mine.md: passes (main held this file name).
+fresh private
+seed_store "$R"
+git -C "$R" checkout -q -b retitle
+write_task "$R" "task-5 - Mine.md" "TASK-5" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 5 on branch"
+git -C "$R" checkout -q main
+write_task "$R" "task-5 - Mine.md" "TASK-5" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 5 added on main" \
+  && git -C "$R" mv "backlog/tasks/task-5 - Mine.md" "backlog/tasks/task-5 - Theirs.md" \
+  && git -C "$R" commit -q -m "task 5 renamed on main" && git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  || bad "reused id R5 fixture: the main push failed: $(cat "$TMP/out")"
+git -C "$R" push -q origin retitle >"$TMP/out" 2>&1 \
+  && ok "reused id R5: a task merged and renamed on main, whose file name the branch re-adds, passes" \
+  || bad "reused id R5 renamed on main: $(cat "$TMP/out")"
+
+# R5b: two different tasks with one id and the SAME created_date with a time: refused,
+# both names named (equal dates do not prove one task).
 fresh private
 seed_store "$R"
 git -C "$R" checkout -q -b retitle
@@ -984,24 +1001,31 @@ write_dated "$R" "task-5 - Mine.md" "TASK-5" "2026-12-20 10:00"
 git -C "$R" add backlog && git -C "$R" commit -q -m "task 5 on branch"
 git -C "$R" checkout -q main
 write_dated "$R" "task-5 - Theirs.md" "TASK-5" "2026-12-20 10:00"
-git -C "$R" add backlog && git -C "$R" commit -q -m "task 5 retitled on main" && git -C "$R" push -q origin main
-git -C "$R" push -q origin retitle >"$TMP/out" 2>&1 \
-  && ok "reused id R5: merged and retitled with an equal created_date (with a time) passes" \
-  || bad "reused id R5 equal dates: $(cat "$TMP/out")"
-
-fresh private
-seed_store "$R"
-git -C "$R" checkout -q -b retitle
-write_dated "$R" "task-5 - Mine.md" "TASK-5" "2026-12-20 10:00"
-git -C "$R" add backlog && git -C "$R" commit -q -m "task 5 on branch"
-git -C "$R" checkout -q main
-write_dated "$R" "task-5 - Theirs.md" "TASK-5" "2026-12-21 09:00"
-git -C "$R" add backlog && git -C "$R" commit -q -m "task 5 retitled on main with another date" && git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 5 on main with the same date" && git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
   || bad "reused id R5b fixture: the main push failed: $(cat "$TMP/out")"
 git -C "$R" push -q origin retitle >"$TMP/out" 2>&1; rc=$?
 [ "$rc" -ne 0 ] && grep -qF "task-5 - Mine.md" "$TMP/out" && grep -qF "task-5 - Theirs.md" "$TMP/out" \
-  && ok "reused id R5b: merged and retitled with different created_dates is refused" \
-  || bad "reused id R5b different dates: rc=$rc $(cat "$TMP/out")"
+  && ok "reused id R5b: two different tasks with an equal created_date (with a time) are refused" \
+  || bad "reused id R5b equal dates: rc=$rc $(cat "$TMP/out")"
+
+# R5c: as R5, but main gets the add and the rename on a side branch merged with --no-ff:
+# passes. Canary: it must fail when `--full-history` is dropped from _was_on_branch.
+fresh private
+seed_store "$R"
+git -C "$R" checkout -q -b retitle
+write_task "$R" "task-5 - Mine.md" "TASK-5" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 5 on branch"
+git -C "$R" checkout -q main && git -C "$R" checkout -q -b side5
+write_task "$R" "task-5 - Mine.md" "TASK-5" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 5 added on side" \
+  && git -C "$R" mv "backlog/tasks/task-5 - Mine.md" "backlog/tasks/task-5 - Theirs.md" \
+  && git -C "$R" commit -q -m "task 5 renamed on side" \
+  && git -C "$R" checkout -q main && git -C "$R" merge -q --no-ff -m "merge task 5 side" side5 \
+  && git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  || bad "reused id R5c fixture: the merge or main push failed: $(cat "$TMP/out")"
+git -C "$R" push -q origin retitle >"$TMP/out" 2>&1 \
+  && ok "reused id R5c: a task added and renamed on a merged side branch passes" \
+  || bad "reused id R5c no-ff merge: $(cat "$TMP/out")"
 
 # R6: a new id that main holds only under completed/ is refused.
 fresh private
@@ -1011,13 +1035,31 @@ write_task "$R" "task-6 - Mine.md" "TASK-6" "To Do" "medium"
 git -C "$R" add backlog && git -C "$R" commit -q -m "task 6 on branch"
 git -C "$R" checkout -q main
 write_task "$R" "task-6 - Done.md" "TASK-6" "To Do" "medium"
-mkdir -p "$R/backlog/completed" && git -C "$R" mv "backlog/tasks/task-6 - Done.md" "backlog/completed/task-6 - Done.md"
-git -C "$R" add backlog && git -C "$R" commit -q -m "task 6 completed on main" && git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 6 on main" \
+  && mkdir -p "$R/backlog/completed" && git -C "$R" mv "backlog/tasks/task-6 - Done.md" "backlog/completed/task-6 - Done.md" \
+  && git -C "$R" commit -q -m "task 6 completed on main" && git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
   || bad "reused id R6 fixture: the main push failed: $(cat "$TMP/out")"
 git -C "$R" push -q origin cmp >"$TMP/out" 2>&1; rc=$?
-[ "$rc" -ne 0 ] && grep -qF "task-6 - Mine.md" "$TMP/out" && grep -qF "task-6 - Done.md" "$TMP/out" \
+[ "$rc" -ne 0 ] && grep -qF "task-6 - Mine.md" "$TMP/out" && grep -qF "backlog/completed/task-6 - Done.md" "$TMP/out" \
   && ok "reused id R6: a new id main holds only under completed/ is refused" \
   || bad "reused id R6 completed: rc=$rc $(cat "$TMP/out")"
+
+# R6b: as R6, with main holding the id under backlog/archive/tasks/: refused.
+fresh private
+seed_store "$R"
+git -C "$R" checkout -q -b cmp6b
+write_task "$R" "task-6 - Mine.md" "TASK-6" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 6 on branch"
+git -C "$R" checkout -q main
+write_task "$R" "task-6 - Old.md" "TASK-6" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 6 on main" \
+  && mkdir -p "$R/backlog/archive/tasks" && git -C "$R" mv "backlog/tasks/task-6 - Old.md" "backlog/archive/tasks/task-6 - Old.md" \
+  && git -C "$R" commit -q -m "task 6 archived on main" && git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  || bad "reused id R6b fixture: the main push failed: $(cat "$TMP/out")"
+git -C "$R" push -q origin cmp6b >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "task-6 - Mine.md" "$TMP/out" && grep -qF "backlog/archive/tasks/task-6 - Old.md" "$TMP/out" \
+  && ok "reused id R6b: a new id main holds only under archive/tasks/ is refused" \
+  || bad "reused id R6b archive: rc=$rc $(cat "$TMP/out")"
 
 # R7: the id compares without case: TASK-7 - x.md against main's task-7 - Theirs.md is refused.
 fresh private
@@ -1033,6 +1075,70 @@ git -C "$R" push -q origin upper >"$TMP/out" 2>&1; rc=$?
 [ "$rc" -ne 0 ] && grep -qF "TASK-7 - x.md" "$TMP/out" && grep -qF "task-7 - Theirs.md" "$TMP/out" \
   && ok "reused id R7: an id differing only in case is refused" \
   || bad "reused id R7 case: rc=$rc $(cat "$TMP/out")"
+
+# R12: origin/HEAD names trunk, trunk holds the clash, main does not: refused, and the
+# message names origin/trunk.
+fresh private
+seed_store "$R"
+git -C "$R" checkout -q -b trunk
+write_task "$R" "task-12 - Theirs.md" "TASK-12" "To Do" "low"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 12 on trunk" && git -C "$R" push -q origin trunk >"$TMP/out" 2>&1 \
+  || bad "reused id R12 fixture: the trunk push failed: $(cat "$TMP/out")"
+git -C "$R" remote set-head origin trunk
+git -C "$R" checkout -q main && git -C "$R" checkout -q -b mine12
+write_task "$R" "task-12 - Mine.md" "TASK-12" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 12 on branch"
+git -C "$R" push -q origin mine12 >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "adds a task id that origin/trunk already uses" "$TMP/out" \
+  && grep -qF "task-12 - Mine.md" "$TMP/out" && grep -qF "task-12 - Theirs.md" "$TMP/out" \
+  && ok "reused id R12: origin/HEAD names trunk, which holds the clash: refused, origin/trunk named" \
+  || bad "reused id R12 origin/HEAD: rc=$rc $(cat "$TMP/out")"
+
+# R12b: only master exists on the remote and holds the clash: refused, origin/master named.
+n=$((n + 1)); R="$TMP/r$n"
+git init -q -b master "$R" && git init -q --bare "$R.git" && git -C "$R" remote add origin "$R.git" \
+  && git -C "$R" config seyag.publicRepo false
+init_backlog "$R"
+git -C "$R" add backlog && git -C "$R" commit -q -m "seed master" && git -C "$R" push -q origin master
+git -C "$R" checkout -q -b mine12b
+write_task "$R" "task-12 - Mine.md" "TASK-12" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 12 on branch"
+git -C "$R" checkout -q master
+write_task "$R" "task-12 - Theirs.md" "TASK-12" "To Do" "low"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 12 on master" && git -C "$R" push -q origin master >"$TMP/out" 2>&1 \
+  || bad "reused id R12b fixture: the master push failed: $(cat "$TMP/out")"
+git -C "$R" push -q origin mine12b >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "adds a task id that origin/master already uses" "$TMP/out" \
+  && ok "reused id R12b: with only master on the remote, a clash on master is refused, origin/master named" \
+  || bad "reused id R12b master only: rc=$rc $(cat "$TMP/out")"
+
+# R13: one push that fails both checks (a task without a priority, which the lint
+# refuses, under a reused id): both messages appear.
+fresh private
+seed_store "$R"
+git -C "$R" checkout -q -b bad13
+write_task "$R" "task-13 - Mine.md" "TASK-13" "To Do"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 13 without priority on branch"
+git -C "$R" checkout -q main
+write_task "$R" "task-13 - Theirs.md" "TASK-13" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "task 13 on main" && git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  || bad "reused id R13 fixture: the main push failed: $(cat "$TMP/out")"
+git -C "$R" push -q origin bad13 >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked: backlog-lint" "$TMP/out" \
+  && grep -qF "adds a task id that origin/main already uses" "$TMP/out" \
+  && ok "reused id R13: a push failing the lint and the id check shows both messages" \
+  || bad "reused id R13 both checks: rc=$rc $(cat "$TMP/out")"
+
+# R14: an error inside the id check refuses the push and names SYG_PRE_PUSH_TASK_ID_CHECK=0.
+# Reached by calling the helper directly with a commit that does not exist: the merge base
+# lookup fails inside check_reused_ids.
+fresh private
+seed_store "$R"
+printf 'refs/heads/probe 0123456789012345678901234567890123456789\n' \
+  | (cd "$R" && python3 -I -B "$REPO/plugins/seyag/hooks/lib/prepush_backlog.py" --reused-ids origin) >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -eq 1 ] && grep -qF "internal error" "$TMP/out" && grep -qF "SYG_PRE_PUSH_TASK_ID_CHECK=0" "$TMP/out" \
+  && ok "reused id R14: an error inside the id check refuses the push and names SYG_PRE_PUSH_TASK_ID_CHECK=0" \
+  || bad "reused id R14 internal error: rc=$rc $(cat "$TMP/out")"
 
 # R8: SYG_PRE_PUSH_TASK_ID_CHECK=0 in the environment, and in .claude/seyag.toml,
 # passes R1's push; with SYG_PRE_PUSH_BACKLOG_LINT=0 alone R1 is still refused.

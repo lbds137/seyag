@@ -238,9 +238,12 @@ _FETCH_OUTCOME = {}
 
 
 def _task_records(rev):
-    """Task files of `rev` as `(key, id, name, path, blob_sha)`, read by
-    `ls-tree -z`. The id is the name up to the first " - "; the key is the id
-    without case. Non-UTF-8 names are decoded with surrogateescape."""
+    """Task files of `rev` as `(key, id, name, path)`, read by
+    `ls-tree -z`. The id is read from the file name (the name up to the first
+    " - "), so the tree listing is enough and no file is opened; the key is the id
+    without case. A file whose `id:` line differs from its name is judged by its
+    name here and by its `id:` line in `backlog-lint`. Non-UTF-8 names are decoded
+    with surrogateescape."""
     raw = _git_run(["ls-tree", "-r", "-z", "--full-tree", rev, "--", *TASK_DIRS])
     recs = []
     for rec in raw.split(b"\x00"):
@@ -252,7 +255,7 @@ def _task_records(rev):
         meta_parts = meta.decode("ascii", "replace").split()
         if len(meta_parts) != 3:
             raise BacklogCheckError(f"git ls-tree: malformed header for {rev[:12]}")
-        mode, obj_type, sha = meta_parts
+        mode, obj_type, _sha = meta_parts
         if mode not in REGULAR_MODES or obj_type != "blob":
             continue
         path = path_bytes.decode("utf-8", "surrogateescape")
@@ -262,28 +265,20 @@ def _task_records(rev):
         tid, sep, _rest = name.partition(" - ")
         if not sep or not tid:
             continue
-        recs.append((tid.lower(), tid, name, path, sha))
+        recs.append((tid.lower(), tid, name, path))
     return recs
 
 
-def _created_date(blob_sha):
-    """The `created_date` of a task file's frontmatter, quotes stripped, or None."""
-    lines = _git_run(["cat-file", "blob", blob_sha]).decode("utf-8", "replace").splitlines()
-    if not lines or lines[0].strip() != "---":
-        return None
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        m = re.match(r"created_date:\s*(.*)$", line.strip())
-        if m:
-            return m.group(1).strip().strip("'\"")
-    return None
-
-
-def _same_dated_task(mine_sha, theirs_sha):
-    """True when both files carry the same created_date and it has a time (a ':')."""
-    date = _created_date(mine_sha)
-    return bool(date) and date == _created_date(theirs_sha) and ":" in date
+def _was_on_branch(base_sha, tip_sha, name):
+    """True when a commit in `base_sha..tip_sha` touched the file `name` in one of
+    the task directories: the integration branch held this file and renamed or
+    moved it. `--full-history` keeps a file added and renamed inside the range
+    behind a merge commit, which the default history simplification would hide."""
+    pathspecs = [f":(top,literal){directory}/{name}" for directory in TASK_DIRS]
+    out = _git_run(
+        ["log", "--full-history", "-1", "--format=%H", f"{base_sha}..{tip_sha}", "--", *pathspecs]
+    )
+    return bool(out.strip())
 
 
 def _merge_base(commit, tip_sha):
@@ -304,22 +299,23 @@ def _merge_base(commit, tip_sha):
 
 
 def _integration_tip(remote):
-    """`(ref, branch, sha)` of `refs/remotes/<remote>/HEAD` when it resolves, else
-    `.../main`, else `.../master`; None when none does."""
-    for name in ("HEAD", "main", "master"):
+    """`(ref, branch, sha)` of the branch that `refs/remotes/<remote>/HEAD` names
+    when that is a symbolic ref which resolves, else `.../main`, else `.../master`;
+    None when none does. The branch is never "HEAD", so the fetch refreshes the
+    ref that is read."""
+    for name in (_default_branch(remote), "main", "master"):
+        if name is None:
+            continue
         ref = f"refs/remotes/{remote}/{name}"
         sha = _git_verify_commit(ref)
         if sha is None:
             continue
-        branch = name
-        if name == "HEAD":
-            branch = _default_branch(remote)
-        return ref, branch, sha
+        return ref, name, sha
     return None
 
 
 def _default_branch(remote):
-    """The branch origin/HEAD names, or "HEAD" when it is not a symbolic ref."""
+    """The branch `refs/remotes/<remote>/HEAD` names, or None when it is not a symbolic ref."""
     try:
         r = subprocess.run(
             ["git", "symbolic-ref", "-q", f"refs/remotes/{remote}/HEAD"],
@@ -333,17 +329,23 @@ def _default_branch(remote):
     target = r.stdout.decode("utf-8", "replace").strip()
     if r.returncode == 0 and target.startswith(prefix):
         return target[len(prefix):]
-    return "HEAD"
+    return None
 
 
 def _fetch_outcome(remote, branch):
+    """Whether `git fetch` of the branch worked, run once per (remote, branch) per
+    push. git itself never asks for a password (`GIT_TERMINAL_PROMPT=0`); ssh may
+    still ask on the terminal, inside the 20 second limit."""
     key = (remote, branch)
     if key not in _FETCH_OUTCOME:
         env = prepush_env.git_env()
         env["GIT_TERMINAL_PROMPT"] = "0"
         try:
             r = subprocess.run(
-                ["git", "fetch", "-q", "--no-tags", remote, branch],
+                [
+                    "git", "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+                    "--no-auto-gc", "--no-recurse-submodules", remote, branch,
+                ],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=FETCH_SECONDS,
@@ -363,34 +365,40 @@ def _fetch_outcome(remote, branch):
 
 
 def _new_task_records(commit, tip_sha):
-    """The commit's task files whose id the merge base with the tip does not hold."""
+    """`(base, records)`: the merge base of the commit and the tip, and the commit's
+    task files whose id that base does not hold. `base` is None when there is no
+    common ancestor, and then the records are []."""
     base = _merge_base(commit, tip_sha)
     if base is None:
-        return []
+        return None, []
     base_keys = {rec[0] for rec in _task_records(base)}
-    return [rec for rec in _task_records(commit) if rec[0] not in base_keys]
+    return base, [rec for rec in _task_records(commit) if rec[0] not in base_keys]
 
 
 def check_reused_ids(commit, remote):
     """`(branch, clashes)`: each clash is `(id, mine_path, theirs_path)`, a new id
     the remote's integration tip holds under another file name. The tip is
-    refreshed by a fetch only when the commit adds a task id to it."""
+    refreshed by a fetch only when the commit adds a task id to it, and the tip
+    is read again only when that fetch moved it."""
     if not remote:
         return None, []
     tip = _integration_tip(remote)
     if tip is None:
         return None, []
     _ref, branch, tip_sha = tip
-    if not _new_task_records(commit, tip_sha):
+    base, new = _new_task_records(commit, tip_sha)
+    if not new:
         return branch, []
     if _fetch_outcome(remote, branch):
         tip = _integration_tip(remote)
         if tip is None:
             return None, []
-        _ref, branch, tip_sha = tip
-    new = _new_task_records(commit, tip_sha)
-    if not new:
-        return branch, []
+        _ref, branch, fetched_sha = tip
+        if fetched_sha != tip_sha:
+            tip_sha = fetched_sha
+            base, new = _new_task_records(commit, tip_sha)
+            if not new:
+                return branch, []
     tip_recs = _task_records(tip_sha)
     clashes = []
     for key in dict.fromkeys(rec[0] for rec in new):
@@ -402,9 +410,9 @@ def check_reused_ids(commit, remote):
         if any(rec[2] in mine_names for rec in theirs):
             continue  # the tip holds this branch's own file name: the same task
         for m in mine:
+            if _was_on_branch(base, tip_sha, m[2]):
+                continue  # the tip's history held this file name and renamed it: the same task
             for t in theirs:
-                if _same_dated_task(m[4], t[4]):
-                    continue  # merged and retitled: equal created_date with a time
                 clashes.append((m[1], m[3], t[3]))
     return branch, clashes
 

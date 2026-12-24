@@ -26,9 +26,11 @@
 #      never load config.toml, except when it holds the word "secret" (item 2).
 #      The task-id check (TASK-570) runs beside the lint on the same pushed
 #      ranges, under its own switch: it refuses a push that adds a backlog task
-#      id the remote's integration tip (origin/HEAD, else main, else master)
-#      already uses under another file name. The tip is fetched first, when the
-#      push adds an id (a failed fetch is a note: the last fetch is used).
+#      id the remote's integration tip (origin/HEAD when it names a branch, else
+#      main, else master) already uses under another file name. The tip is
+#      fetched first, when the push adds an id (a failed fetch is a note: the
+#      last fetch is used). A task the tip's history merged and renamed is not
+#      a clash.
 #      SYG_PRE_PUSH_TASK_ID_CHECK (default 1; 0 disables, from the same sources
 #      as the lint's switch) controls it. Both run even when the first refuses.
 #
@@ -85,8 +87,9 @@
 #
 # KNOWN GAPS (accepted):
 #   - Task ids (TASK-570): an id reused only on another unmerged branch passes,
-#     because the check reads the integration tip alone; a merged and retitled
-#     task whose created_date has no time is refused.
+#     because the check reads the integration tip alone; a task merged and
+#     renamed inside one squash commit is refused, because no commit on the
+#     integration branch ever held the branch's file name.
 #   - Secret scan: gitleaks' own rules decide what is a secret (the default ones
 #     skip whole paths such as *.bin, *.pdf and images); archives are not
 #     unpacked, and file names and Git LFS content are not scanned. git older
