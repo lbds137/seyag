@@ -1,9 +1,10 @@
 ---
 id: TASK-568
 title: private-term-guard misses a body file named three substitution levels deep
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T22:46:00Z'
+updated_date: '2026-12-24T02:29:00Z'
 labels:
   - hooks
   - false-negative
@@ -25,7 +26,13 @@ The cap is older than #925. A span is strictly shorter than the text around it, 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A private term that sits only in the body file blocks at three and at five levels; red before the fix
-- [ ] #2 The same text printed by echo is still not read
-- [ ] #3 Time on a long, deeply nested command is measured and stated
+- [x] #1 A private term that sits only in the body file blocks at three and at five levels; red before the fix
+- [x] #2 The same text printed by echo is still not read
+- [x] #3 Time on a long, deeply nested command is measured and stated
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped in #933 (7703cd22). The cap is a named constant of 8, not removed: reading every level is quadratic in depth. CPU of the reader, cap 2 / cap 8: 400 nested levels (4 KB) 112 / 383 ms; 4,000 unclosed openers (8 KB) 140 / 543 ms; 200 commands side by side unchanged. Past eight levels the text is still skipped: TASK-577.
+<!-- SECTION:NOTES:END -->
