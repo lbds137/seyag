@@ -205,7 +205,7 @@ def collect_agy_sessions(folder_slug, raw_slug, session_prefixes, since, until, 
                     child_ids.add(ccid)
         except sqlite3.Error:
             pass
-        # Root-row spelling 2 of 2 (homes.toml job "root-row"; the Python spelling lives in bin/session-log).
+        # Root-row spelling 3 of 3, the SQL push-down (= '' drops NULL- and whitespace-parent rows and keeps killed ones, unlike the home _is_root_row in lib/agy_discovery.py; homes.toml job "root-row"; spelling 2 is inline in bin/session-log).
         rows = con.execute(
             "SELECT conversation_id, workspace_uris FROM conversation_summaries "
             "WHERE nesting_depth = 0 AND parent_conversation_id = '' "

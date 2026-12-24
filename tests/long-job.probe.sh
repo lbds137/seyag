@@ -634,12 +634,17 @@ elapsed=$((SECONDS - s))
 [ "$rc" = 0 ] && [ "$elapsed" -le 30 ] && ok "run --wait-mem 60 returns 0 at once (${elapsed}s <= 30s)" || bad "run --wait-mem 60 start (rc $rc in ${elapsed}s)"
 out=$(timeout 60 "$LJ" status "$p-wa")
 grep -q "running" <<<"$out" && ok "status right after shows running while the gate waits" || bad "status wa right after ($out)"
+lj_pre=$(systemctl --user show -p ActiveState --value "long-job-$p-wa.service" 2>/dev/null)
 timeout 60 systemctl --user stop "long-job-$p-wa.service"
 lj_state=$(systemctl --user show -p ActiveState --value "long-job-$p-wa.service" 2>/dev/null)
 case $lj_state in
   active|activating) bad "wait-mem 60 job still active after stop (state $lj_state)" ;;
-  inactive|failed) ok "wait-mem 60 job is gone after stop" ;;
-  *) bad "wait-mem 60 job state is '$lj_state', not a stopped state (a never-ran unit would land here)" ;;
+  inactive|failed)
+    case $lj_pre in
+      active|activating) ok "wait-mem 60 job ran and is gone after stop" ;;
+      *) bad "wait-mem 60 job was '$lj_pre' before the stop (never ran): 'gone after stop' proves nothing" ;;
+    esac ;;
+  *) bad "wait-mem 60 job state is '$lj_state', not a stopped state (empty or unknown: systemctl itself failed)" ;;
 esac
 out=$(timeout 25 "$LJ" wait "$p-wq" --interval 1 --timeout 20 --owner ""); rc=$?
 [ "$rc" = 1 ] && grep -q "failed, exit 1" <<<"$out" && ok "wait exits 1 on gate timeout" || bad "wait wq timeout (rc $rc: $out)"
