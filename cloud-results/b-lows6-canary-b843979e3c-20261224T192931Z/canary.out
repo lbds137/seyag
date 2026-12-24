@@ -1,0 +1,32 @@
+=== procscan_trailer
+baseline: green
+mutation-canary: journal /tmp/tmp.ZPIDB7z9Qx/procscan_trailer/.git/mutation-canary
+CAUGHT: bash tests/proc-scan.probe.sh fails under the mutation (rc 1, 8 new failing lines)
+FAIL: safe: got 'HOLD:proc-unreadable', want 'SAFE' (1 positive control: the shimmed PATH without SHIM)
+FAIL: 2a detail 'cannot scan /proc for processes inside the tree (no exit status)'
+FAIL: 2b detail 'cannot scan /proc for processes inside the tree (no exit status)'
+FAIL: 4 setup: no hold plan
+FAIL: 4 re-check (rc=2, scans=, action='')
+FAIL: 5 control without SHIM
+FAIL: 7 deadline (rc 0, 1 s, detail 'cannot scan /proc for processes inside the tree (no exit status)')
+FAIL: 9b good trailer
+restore: byte-identical /tmp/tmp.ZPIDB7z9Qx/procscan_trailer/plugins/seyag/lib/proc_scan.sh
+mutation-canary: caught
+=== procscan_trailer rc=0
+=== procscan_digits
+baseline: green
+mutation-canary: journal /tmp/tmp.ZPIDB7z9Qx/procscan_digits/.git/mutation-canary
+CAUGHT: bash tests/proc-scan.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: 9a garbled trailer
+restore: byte-identical /tmp/tmp.ZPIDB7z9Qx/procscan_digits/plugins/seyag/lib/proc_scan.sh
+mutation-canary: caught
+=== procscan_digits rc=0
+=== agy_bidi
+baseline: green
+mutation-canary: journal /tmp/tmp.ZPIDB7z9Qx/agy_bidi/.git/mutation-canary
+CAUGHT: bash tests/session-context.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: agy bidi folder scrub: rc 0 out '['bad\u202ename\u2066x']' err ''
+restore: byte-identical /tmp/tmp.ZPIDB7z9Qx/agy_bidi/plugins/seyag/lib/agy_discovery.py
+mutation-canary: caught
+=== agy_bidi rc=0
+=== done
