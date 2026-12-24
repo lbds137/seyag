@@ -7,7 +7,7 @@ status: To Do
 assignee:
   - seyag
 blocked_on:
-  - event:"another model family's weekly limit resets 2026-12-24 11:46 local; its review of #860 is the last step"
+  - event:"another model family's weekly limit resets 2026-12-24 11:46 local; its review of PR 860 is the last step"
 created_date: '2026-12-21T01:25:00Z'
 updated_date: '2026-12-23T19:01:43Z'
 labels:
