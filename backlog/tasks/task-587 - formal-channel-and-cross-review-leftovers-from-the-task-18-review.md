@@ -8,7 +8,7 @@ labels:
   - hooks
   - review-lows
 dependencies: []
-priority: low
+priority: medium
 ordinal: 587000
 ---
 
@@ -28,7 +28,7 @@ Leftovers from the 2026-12-24 cross-family pass (TASK-18). All read from code, n
 From #967's own review (PASS with five lows), all on the same `core.md` bullets; take them with the decided wording above:
 
 - [ ] The no-RC sentence names only the ask tool; the hook banner says PushNotification is unseen there too ("the formal channel is invisible").
-- [ ] The next bullet ("use it ... retry it hard") reads against the no-RC sentence; qualify it for those lanes.
+- [ ] The next bullet ("use it ... retry it hard") reads against the no-RC sentence; qualify it for those lanes. That sentence is the owner's own and the ruling above did not cover lanes: ask before changing it.
 - [ ] "(`blocking-question-channel-check` enforces)" overstates the hook, which only blocks a question-ending turn with neither tool.
 - [ ] "requested work" is broader than the old "work the owner explicitly asked for"; say owner-requested.
 - [ ] The no-RC sentence names `SendMessage` with no other-harness equivalent; decide whether it needs one.
