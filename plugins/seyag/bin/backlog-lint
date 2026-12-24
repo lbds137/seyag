@@ -327,17 +327,18 @@ def follow_merged(ident, merged_into, known):
 
 
 def merged_findings(store, live, default_status):
-    """Finding lines for Merged cards without a usable parent, and for live Merged
-    cards with no id: field. `live` is [(name, info)] for the files in tasks/. The
-    finished folders are read only when a live card with an id is Merged."""
+    """Returns (no_id, broken): the finding lines for live Merged cards with no id: field,
+    and the finding lines for Merged cards without a usable parent (a missing, looping or
+    unset merged_into:). `live` is [(name, info)] for the files in tasks/. The finished
+    folders are read only when a live card with an id is Merged."""
     def is_merged(info):
         return info["status"].strip().casefold() == "merged"
 
-    findings = [f"backlog-lint: backlog/tasks/{name}: Merged with no id: field"
-                for name, info in live if is_merged(info) and not info["id"]]
+    no_id = [f"backlog-lint: backlog/tasks/{name}: Merged with no id: field"
+             for name, info in live if is_merged(info) and not info["id"]]
     live = [(name, info) for name, info in live if info["id"]]
     if not any(is_merged(info) for _, info in live):
-        return findings
+        return no_id, []
     live_ids = {info["id"].casefold() for _, info in live}
     known = set(live_ids)
     links = {}
@@ -368,7 +369,7 @@ def merged_findings(store, live, default_status):
             known.add(key)
             link(info)
 
-    reported = set()
+    reported, broken = set(), []
     for name, info in live:
         if not is_merged(info):
             continue
@@ -377,8 +378,8 @@ def merged_findings(store, live, default_status):
         # A broken LIVE card elsewhere reports itself.
         if why and (card == key or card not in live_ids) and card not in reported:
             reported.add(card)
-            findings.append(f"backlog-lint: backlog/tasks/{name}: {why}")
-    return findings
+            broken.append(f"backlog-lint: backlog/tasks/{name}: {why}")
+    return no_id, broken
 
 
 def done_open_tasks_for_ids(store, wanted_ids):
@@ -466,8 +467,8 @@ def main(argv):
     # The project config (.claude/seyag.toml) is read from CLAUDE_PROJECT_DIR, else from
     # the store root.
     load_store_config(store)
-    urgent_max = urgent_cap_from_env()
     urgent_listed = "urgent" in declared_list(store, "priorities")
+    urgent_max = urgent_cap_from_env() if urgent_listed else None
 
     required = {
         w.strip().casefold()
@@ -556,13 +557,13 @@ def main(argv):
                 "add the open criterion."
             )
 
-    unparented = []
+    no_id, unparented = [], []
     if "merged" in declared_list(store, "statuses"):
-        unparented = merged_findings(store, live, default_status)
-        findings += unparented
+        no_id, unparented = merged_findings(store, live, default_status)
+        findings += no_id + unparented
 
     # The open-urgent cap: one line per open urgent task when there are more than the cap.
-    urgent_over = urgent_listed and urgent_max is not None and len(open_urgent) > urgent_max
+    urgent_over = urgent_max is not None and len(open_urgent) > urgent_max
     urgent_lines = [
         f"backlog-lint: backlog/tasks/{name}: {label}: urgent and open: {title}"
         for name, label, title in open_urgent
@@ -604,6 +605,11 @@ def main(argv):
             f"backlog-lint: {done_open} task file(s) have every acceptance "
             "criterion checked while still open: "
             "backlog task edit <ID> -s Done (or add the open criterion)"
+        )
+    if no_id:
+        print(
+            f"backlog-lint: {len(no_id)} Merged task file(s) with no id: field: "
+            "add its id: line (the id in the file name)"
         )
     if unparented:
         print(

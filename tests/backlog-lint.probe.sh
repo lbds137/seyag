@@ -1142,9 +1142,25 @@ s="$t/m-q"; merged_store "$s" block
 card "$s" tasks 1 "To Do"
 printf -- '---\ntitle: No id\nstatus: Merged\nmerged_into: TASK-1\n---\n' >"$s/backlog/tasks/task-9 - noid.md"
 lint_m "$s"
-only 1 && has "$P/task-9 - noid.md: Merged with no id: field" \
-  && ok "case 18q: a Merged card with no id: field is a finding" \
+[ "$rc" = 1 ] && [ "$(grep -c "^$P/" <<<"$out")" = 1 ] && has "$P/task-9 - noid.md: Merged with no id: field" \
+  && has "backlog-lint: 1 Merged task file(s) with no id: field: add its id: line (the id in the file name)" \
+  && ! grep -q 'without a usable parent' <<<"$out" \
+  && ok "case 18q: a Merged card with no id: field is a finding, with its own summary" \
   || bad "case 18q: Merged with no id (rc=$rc out=$out)"
+
+# 18r. One Merged card with no id: field and one Merged card whose merged_into names no task: each
+#      summary counts its own kind, 1 each.
+s="$t/m-r"; merged_store "$s" block
+card "$s" tasks 1 "To Do"
+printf -- '---\ntitle: No id\nstatus: Merged\nmerged_into: TASK-1\n---\n' >"$s/backlog/tasks/task-9 - noid.md"
+card "$s" tasks 2 Merged " TASK-99"
+lint_m "$s"
+[ "$rc" = 1 ] && has "$P/task-9 - noid.md: Merged with no id: field" \
+  && has "$P/task-2 - c.md: TASK-2 is merged into TASK-99, which is not in this backlog" \
+  && has "backlog-lint: 1 Merged task file(s) with no id: field: add its id: line (the id in the file name)" \
+  && has "$(count_line 1)" \
+  && ok "case 18r: a no-id card and a broken parent each have their own summary, counting 1" \
+  || bad "case 18r: no-id and broken parent (rc=$rc out=$out)"
 
 s="$t/m-q2"; merged_store "$s" without
 printf -- '---\ntitle: No id\nstatus: Merged\n---\n' >"$s/backlog/tasks/task-9 - noid.md"
@@ -1283,5 +1299,57 @@ lint_m "$s"
   && has "backlog-lint: 6 open urgent task(s), over the cap of 5 (SYG_BACKLOG_URGENT_MAX): the owner picks which moves down: backlog task edit <ID> --priority high" \
   && ok "case 19e: urgent counted from a block list, in any case and quoted" \
   || bad "case 19e: block list and quoted urgent (rc=$rc out=$out)"
+
+# 19f. A bad SYG_BACKLOG_URGENT_MAX is read only when urgent is listed: on a store whose priorities:
+#      list lacks urgent, and on one with no list, the lint is silent on stdout and stderr.
+s="$t/u-f1"; urgent_store "$s" lacks; ucard "$s" 1 "To Do" medium
+SYG_BACKLOG_URGENT_MAX=abc "$LINT" --store "$s" >"$t/u-f1.out" 2>"$t/u-f1.err"; rc=$?
+f1="rc=$rc out=$(cat "$t/u-f1.out") err=$(cat "$t/u-f1.err")"
+s="$t/u-f2"; urgent_store "$s" none; ucard "$s" 1 "To Do" medium
+SYG_BACKLOG_URGENT_MAX=abc "$LINT" --store "$s" >"$t/u-f2.out" 2>"$t/u-f2.err"; rc=$?
+f2="rc=$rc out=$(cat "$t/u-f2.out") err=$(cat "$t/u-f2.err")"
+[ "$f1" = "rc=0 out= err=" ] && [ "$f2" = "rc=0 out= err=" ] \
+  && ok "case 19f: a bad urgent cap is not read when urgent is not listed: silent" \
+  || bad "case 19f: bad cap without urgent listed ($f1; $f2)"
+
+# 19g. Cap 0 and an open urgent task with no id: and no title: line: the id falls back to the file name,
+#      and the title to (no title).
+s="$t/u-g"; urgent_store "$s" inline
+printf -- '---\nstatus: To Do\npriority: urgent\n---\n\nBody.\n' >"$s/backlog/tasks/task-1 - notitle.md"
+out=$(SYG_BACKLOG_URGENT_MAX=0 "$LINT" --store "$s" 2>&1); rc=$?
+[ "$rc" = 1 ] \
+  && has "backlog-lint: backlog/tasks/task-1 - notitle.md: task-1 - notitle.md: urgent and open: (no title)" \
+  && ok "case 19g: an urgent task with no id and no title is labelled by its file name, with (no title)" \
+  || bad "case 19g: no id and no title (rc=$rc out=$out)"
+
+# 19h. SYG_BACKLOG_PRIORITY_STATUSES="Review" with cap 0: only the open urgent Review task is counted,
+#      not the urgent To Do one (To Do is not a priority-required status).
+s="$t/u-h"; urgent_store "$s" inline
+ucard "$s" 1 Review urgent "Review card"
+ucard "$s" 2 "To Do" urgent "To Do card"
+out=$(SYG_BACKLOG_PRIORITY_STATUSES=Review SYG_BACKLOG_URGENT_MAX=0 "$LINT" --store "$s" 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$(urgent_lines)" = 1 ] \
+  && has "backlog-lint: backlog/tasks/task-1 - u.md: TASK-1: urgent and open: Review card" \
+  && ! grep -q 'TASK-2: urgent and open' <<<"$out" \
+  && ok "case 19h: only the open urgent task in a priority-required status is counted" \
+  || bad "case 19h: priority statuses knob with urgent (rc=$rc out=$out)"
+
+# 19i. syg_backlog_urgent_max = "1" in the project's .claude/seyag.toml (style of case 7b): two open
+#      urgent tasks are refused over the cap of 1, directly and through the pre-push lint, which runs
+#      backlog-lint on the pushed commit's backlog/ tree in a scratch repo.
+s="$t/u-i"; urgent_store "$s" inline
+ucard "$s" 1 "To Do" urgent; ucard "$s" 2 "To Do" urgent
+mkdir -p "$t/proj19i/.claude"; printf 'syg_backlog_urgent_max = "1"\n' >"$t/proj19i/.claude/seyag.toml"
+out19i=$(CLAUDE_PROJECT_DIR="$t/proj19i" "$LINT" --store "$s" 2>&1); rc19i=$?
+R="$t/repo19i"; mkdir -p "$R/backlog"; cp -R "$s/backlog/." "$R/backlog/"
+git -C "$R" init -q && git -C "$R" add backlog \
+  && git -C "$R" -c user.name=probe -c user.email=probe@example.invalid commit -q -m store
+sha19i=$(git -C "$R" rev-parse HEAD)
+out19p=$(printf 'refs/heads/main %s\n' "$sha19i" \
+  | (cd "$R" && python3 -I -B "$REPO/plugins/seyag/hooks/lib/prepush_backlog.py" --lint "$LINT" "$t/proj19i" 2>&1)); rc19p=$?
+[ "$rc19i" = 1 ] && grep -q 'over the cap of 1' <<<"$out19i" \
+  && [ "$rc19p" = 1 ] && grep -q 'over the cap of 1' <<<"$out19p" \
+  && ok "case 19i: the cap from the project seyag.toml refuses two open urgent tasks, directly and at pre-push" \
+  || bad "case 19i: project cap of 1 (direct rc=$rc19i out=$out19i; pre-push rc=$rc19p out=$out19p)"
 
 exit "$fail"
