@@ -359,12 +359,13 @@ def f4: try ([.plugins // {} | to_entries[] | select(.key | startswith("seyag@")
     | @sh "syg_installed=\(text)") catch empty;
 def f5: try ((.version // empty) | @sh "syg_repo=\(text)") catch empty;
 # f6: the model-name table (SYG_STATUSLINE_MODEL_NAMES). A JSON object sets names_ok;
-# its non-empty string for the exact id, else for the id without its bracket tags, sets name_shown
-# with the characters `clean` drops (its definition is above the first jq pass).
+# its non-empty string for the exact id, else for the id without its bracket tags, else for the
+# display name, sets name_shown with the characters `clean` drops (its definition is above the
+# first jq pass).
 # Anything else (a list, a number, an empty string) is not listed.
 def f6: try (if type != "object" then empty else . as $t
     | ($id | sub("(\\[[^\\[\\]]+\\])+$"; "")) as $no_br
-    | (first(([$id, $no_br][] | select(length > 0)) as $k | $t[$k] | select(type == "string")
+    | (first(([$id, $no_br, $name][] | select(length > 0)) as $k | $t[$k] | select(type == "string")
         | clean | select(length > 0)) // "") as $v
     | @sh "names_ok=1 name_shown=\($v)" end) catch empty;'
 # p2_files[N] is read by group fN. A 0x1e byte, never legal inside JSON, separates the files
@@ -380,7 +381,7 @@ for p2_i in "${!p2_files[@]}"; do
     fi
     p2_in+="$p2_text"$'\x1e'
 done
-eval "$(jq -Rrs --arg id "$model_id" "$p2_defs"'
+eval "$(jq -Rrs --arg id "$model_id" --arg name "$model" "$p2_defs"'
     [split("\u001e")[] | if . == "" then [null, false] else (try [fromjson, false] catch [null, true]) end] as $s
     | ($s[0][0] | f0), ($s[1][0] | f1), ($s[2][0] | f2), ($s[3][0] | f3), ($s[4][0] | f4), ($s[5][0] | f5),
       ($s[6][0] | f6),
@@ -741,12 +742,14 @@ model_pathish() {
     esac
     [[ $_mp_t =~ ^(sha256[:-])?[0-9a-fA-F]{12,}$ ]]
 }
-# The shown name (SYG_STATUSLINE_MODEL_NAMES): a table name wins; else a path or bare-hash id
-# (or shown name) reads `local model`; else nothing changes. model_id is never changed.
+# The shown name (SYG_STATUSLINE_MODEL_NAMES): a table name for the id wins, then a table name
+# for a display name that is itself a listed id; else the display name stands unless it is empty
+# or path-like, and then `local model` stands in — the id being a path or hash alone never
+# replaces a readable name. model_id is never shown.
 model_renamed=""
 if [ -n "$name_shown" ]; then
     model=$name_shown model_renamed=1
-elif [ -n "$names_ok" ] && { model_pathish "$model_id" || model_pathish "$model"; }; then
+elif [ -n "$names_ok" ] && { [ -z "$model" ] || model_pathish "$model"; }; then
     model="local model" model_renamed=1
 fi
 # Folded in the C locale: under tr_TR, ${x,,} turns I into a dotless i (GEMINI, KIMI).

@@ -2452,6 +2452,54 @@ else
     bad "model names C1/bidi in a table name: $txt"
 fi
 
+# 63m. A hash id with a readable display name shows the display name: the id looking like a hash
+# alone never replaces it, and no part of the hash reaches the line.
+mn_table '{}'
+_hex_63m=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+p=$(mn_in "Qwen 4 35B" "sha256-$_hex_63m")
+txt=$(mn_show "$p" "$MN")
+if grep -qF 'Qwen 4 35B' <<< "$txt" && ! grep -qF 'local model' <<< "$txt" \
+    && ! grep -qF '0123456789ab' <<< "$txt" && ! grep -qF 'cdef01234567' <<< "$txt"; then
+    ok "model names: a hash id with a readable display name shows the display name"
+else
+    bad "model names hash id readable name: $txt"
+fi
+
+# 63n. A display name that is itself a listed id shows its entry: the table is keyed by the
+# display name too, and the entry replaces the name on the line.
+mn_table '{"qwen4-35b":"Qwen 4 35B"}'
+p=$(mn_in "qwen4-35b" "sha256-$_hex_63m")
+txt=$(mn_show "$p" "$MN")
+grep -qF 'Qwen 4 35B' <<< "$txt" && ! grep -qF 'qwen4-35b' <<< "$txt" \
+    && ok "model names: a display name that is itself a listed id shows its entry" \
+    || bad "model names listed display name: $txt"
+
+# 63o. A listed id wins over a listed display name: both are keyed, the id's entry shows.
+mn_table '{"listed-id":"FromId","qwen4-35b":"FromName"}'
+p=$(mn_in "qwen4-35b" "listed-id")
+txt=$(mn_show "$p" "$MN")
+grep -qF 'FromId' <<< "$txt" && ! grep -qF 'FromName' <<< "$txt" \
+    && ok "model names: a listed id wins over a listed display name" \
+    || bad "model names id beats display name: $txt"
+
+# 63p. A bare-hash id (no sha256- prefix) with a path display name shows local model. Green at
+# base too: a regression guard for the readable-name precedence.
+mn_table '{}'
+_hash_63p=feedface1234beef
+p=$(mn_in "/srv/models/qwen-example.gguf" "$_hash_63p")
+txt=$(mn_show "$p" "$MN")
+grep -qF 'local model' <<< "$txt" && ! grep -qE 'srv|models|qwen-example|feedface' <<< "$txt" \
+    && ok "model names: a bare-hash id with a path display name shows local model" \
+    || bad "model names bare hash path name: $txt"
+
+# 63q. A path id with a readable display name shows the display name.
+mn_table '{}'
+p=$(mn_in "Readable Name" "a/b/c")
+txt=$(mn_show "$p" "$MN")
+grep -qF 'Readable Name' <<< "$txt" && ! grep -qF 'local model' <<< "$txt" && ! grep -qF 'a/b' <<< "$txt" \
+    && ok "model names: a path id with a readable display name shows the display name" \
+    || bad "model names path id readable name: $txt"
+
 # 63g. Table name with the range ends U+0080, U+009F, U+202A and U+2069: dropped, the letters show.
 jq -cn '{"claude-opus-5-5": "\u0080Ka\u009fi\u202ad\u2069"}' > "$mn_dir/t.json"
 p=$(mn_in "Opus 5.5" claude-opus-5-5)
