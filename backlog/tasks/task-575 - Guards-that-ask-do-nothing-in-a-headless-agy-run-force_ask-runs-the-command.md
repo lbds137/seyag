@@ -1,9 +1,10 @@
 ---
 id: TASK-575
-title: 'Guards that ask do nothing in a headless agy run: force_ask runs the command'
-status: To Do
+title: 'Guards that ask do nothing under agy: force_ask runs the command'
+status: Done
 assignee: []
 created_date: '2026-12-24T02:23:00Z'
+updated_date: '2026-12-24T03:49:00Z'
 labels:
   - hooks
   - agy
@@ -26,8 +27,14 @@ Fix: answer `deny` with the same reason when the run is headless, and keep `forc
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A guard's ask answers deny in a headless agy run, with a row that was red first
-- [ ] #2 An interactive agy run still gets force_ask
-- [ ] #3 When the headless check cannot tell, the answer is deny
-- [ ] #4 Checked once against a real agy -p run: the command does not run
+- [x] #1 A guard's ask answers deny under agy by default, headless and interactive, with a row that was red first
+- [x] #2 A user whose agy prompts (request-review) can switch force_ask back on; a project file cannot
+- [x] #3 An unset, empty or unknown value of the setting is deny
+- [x] #4 Checked once against a real agy -p run: the command does not run
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped in #936 (920a4ea4). The premise was too narrow: with `toolPermission` `always-proceed`, an interactive session ran a `force_ask` command without a prompt too, in Auto and in accept-edits mode. Only `request-review` prompted. So the planned check for `-p` would have left interactive sessions open; criteria 2 and 3 were rewritten for that. An ask is now a deny under agy, and `SYG_AGY_ASK=ask` (environment or user config, not a project file) sends the prompt. The adapter does not read `toolPermission`, because `--settings` can override it for one session. Live with agy 1.6.3: the old adapter ran the command, the new one refused it with the guard's reason, and the switch with `request-review` prompted.
+<!-- SECTION:NOTES:END -->

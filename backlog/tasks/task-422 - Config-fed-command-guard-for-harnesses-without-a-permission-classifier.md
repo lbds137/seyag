@@ -4,7 +4,7 @@ title: Config-fed command guard for harnesses without a permission classifier
 status: To Do
 assignee: []
 created_date: '2026-12-13T22:50:00Z'
-updated_date: '2026-12-24T02:23:00Z'
+updated_date: '2026-12-24T03:49:00Z'
 labels:
   - hooks
   - agy
@@ -27,7 +27,7 @@ Weekly fleet mining (2026-12-13 run) shows a blocked action re-done through a ha
 <!-- AC:BEGIN -->
 - [ ] #1 Inventory: each settings ask/deny entry is listed with its hook twin or none, positive-controlled
 - [ ] #2 An opt-in guard family reads a generic config list (SYG_* knob or seyag.toml) of command patterns with ask or deny per entry, with its components.tsv toggle and probe
-- [ ] #3 force_ask behaviour in a headless agy worker is measured once and recorded; if it hangs or auto-allows, the guard denies there instead
+- [x] #3 force_ask behaviour in a headless agy worker is measured once and recorded; if it hangs or auto-allows, the guard denies there instead
 - [ ] #4 Classifier free-form judgment recorded Ruled Out (depends on the host's model-based permission classifier)
 <!-- AC:END -->
 
@@ -36,5 +36,5 @@ Weekly fleet mining (2026-12-13 run) shows a blocked action re-done through a ha
 <!-- SECTION:NOTES:BEGIN -->
 AC 1, measured 2026-12-23 by sending example commands through run.sh --event PreToolUse. Guard answers ask: git push --force and -f; control: git clean -fd asks, git status passes. No guard: git stash pop, drop and clear; git log, diff and show with --output; git -c core.hooksPath=...; a project tool's own --force flag. git checkout -- PATH gives no answer on a clean path; a dirty path was not run. Path-scoped Edit denies were not run.
 
-AC 3, measured the same day with agy 1.6.3 and toolPermission always-proceed: in agy -p, force_ask runs the command; only deny stops it. So an ask entry must deny there. The guards already shipped have the same gap, filed as its own task, which goes first.
+AC 3, measured the same day with agy 1.6.3: under toolPermission always-proceed, force_ask runs the command without a prompt, in agy -p and in an interactive session; under request-review an interactive session prompts. The adapter now turns every ask into a deny unless SYG_AGY_ASK=ask (TASK-575, #936), so an ask entry of this guard gets that for free.
 <!-- SECTION:NOTES:END -->
