@@ -359,7 +359,7 @@ def agy_ask_calls(e):
         if isinstance(qs, str):
             try:
                 qs = json.loads(qs)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
         if not isinstance(qs, list):
             continue
@@ -407,7 +407,7 @@ def matches(path, want_kind, quote):
         for line in fh:
             try:
                 e = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(e, dict):
                 continue

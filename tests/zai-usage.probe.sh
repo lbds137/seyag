@@ -597,4 +597,41 @@ leftover=$(find "$tmp/err-replace/cache/claude-statusline" -maxdepth 1 -name '.z
     && ok "write_json: failed os.replace unlinks .zai-usage.*.tmp (no residue)" \
     || bad "write_json unlink (rc=$rc): leftover=[$leftover] out=[$out]"
 
+# 11. A line nested too deep (RecursionError, not ValueError) is skipped like a broken line; the good
+# lines around it count. How deep is too deep follows the stack size, so the stack is pinned here.
+deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+mkdir -p "$tmp/deep-projects/slugD"
+{
+    jq -cn --arg t "$ts" '{type: "assistant", timestamp: $t, message: {model: "glm-5.3", usage: {input_tokens: 100, output_tokens: 50}}}'
+    printf '{"type":"assistant","timestamp":"%s","message":{"model":"glm-5.3","usage":{"input_tokens":7,"output_tokens":3}},"x":%s}\n' "$ts" "$deep"
+    jq -cn --arg t "$ts" '{type: "assistant", timestamp: $t, message: {model: "glm-5.3", usage: {input_tokens: 100, output_tokens: 50}}}'
+} > "$tmp/deep-projects/slugD/s.jsonl"
+DEEP=(ZAI_SPEND_PROJECTS="$tmp/deep-projects" ZAI_SPEND_QUOTA_URL="$QDOWN")
+out=$( (ulimit -Ss 8192; zs deep "${DEEP[@]}" ZAI_SPEND_PEAK_UTC=0-24 -- --sweep 2>&1) ); rc=$?
+[ $rc = 0 ] && ! grep -qF Traceback <<< "$out" \
+    && jq -e '[.files[].hours[]] | (map(.i5) | add) == 2 and (map(.t5) | add) == 300' <<< "$(state deep)" >/dev/null \
+    && ok "zai-usage: a line nested too deep is skipped; the good lines around it count" \
+    || bad "zai-usage deep line (rc $rc): out=[$out] state=[$(state deep)]"
+
+# 12. Wrong-typed lines read as empty or 0 and never raise: a non-object line, a non-object message,
+# usage or output_tokens_details, a non-string model, a token value that is no number (a bool too).
+mkdir -p "$tmp/types-projects/slugT"
+{
+    printf '5\n'
+    printf '"just a string"\n'
+    printf '[1,2]\n'
+    jq -cn --arg t "$ts" '{type: "assistant", timestamp: $t, message: "not an object"}'
+    jq -cn --arg t "$ts" '{type: "assistant", timestamp: $t, message: {model: 5, usage: {input_tokens: 9}}}'
+    jq -cn --arg t "$ts" '{type: "assistant", timestamp: $t, message: {model: "glm-5.3", usage: "not an object"}}'
+    jq -cn --arg t "$ts" '{type: "assistant", timestamp: $t, message: {model: "glm-5.3", usage: {input_tokens: "12", output_tokens: true, output_tokens_details: "no"}}}'
+    jq -cn --arg t "$ts" '{type: "assistant", timestamp: $t, message: {model: "glm-5.3", usage: {input_tokens: 100, output_tokens: 50}}}'
+    jq -cn --arg t "$ts" '{type: "user", timestamp: $t, message: "not an object"}'
+} > "$tmp/types-projects/slugT/s.jsonl"
+TYP=(ZAI_SPEND_PROJECTS="$tmp/types-projects" ZAI_SPEND_QUOTA_URL="$QDOWN")
+out=$(zs types "${TYP[@]}" ZAI_SPEND_PEAK_UTC=0-24 -- --sweep 2>&1); rc=$?
+[ $rc = 0 ] && ! grep -qF Traceback <<< "$out" \
+    && jq -e '[.files[].hours[]] | (map(.i5) | add) == 3 and (map(.t5) | add) == 150 and (map(.p) | add) == 0' <<< "$(state types)" >/dev/null \
+    && ok "zai-usage: wrong-typed lines, messages, usage, models and token values read as empty or 0" \
+    || bad "zai-usage wrong types (rc $rc): out=[$out] state=[$(state types)]"
+
 exit $fail

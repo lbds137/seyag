@@ -515,4 +515,16 @@ if [ "$np_rc" = 1 ] && [ -z "$np_out" ] && [ "$np_err" = "week-burn-window: pyth
   ok "a missing python3 is exit 1 with a named reason, in both modes"
 else bad "missing python3: log rc=$np_rc out=[$np_out] err=[$np_err] caller rc=$npc_rc out=[$npc_out] err=[$npc_err]"; fi
 
+# A readings line nested too deep (RecursionError, not ValueError) is skipped like a broken line: the
+# burn decision is the one the good rows give. The deep row would be the latest reading (100 %) if it
+# were read, which holds; the stack is pinned because how deep is too deep follows the stack size.
+deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+{ rd $((T - 7200)) 80 $((T + 5400)); rd $((T - 3600)) 85 $((T + 5400))
+  printf '{"epoch":%s,"five_hour_pct":0,"weekly_pct":100,"weekly_resets_at":%s,"x":%s}\n' "$((T + 1))" "$((T + 5400))" "$deep"
+  rd "$T" 90 $((T + 5400)); } > "$log"
+deepw=$( (ulimit -Ss 8192; env XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW") 2>"$tmp/deep.err" ); rcw=$?
+[ "$rcw" = 0 ] && [ "$deepw" = 99 ] && [ ! -s "$tmp/deep.err" ] \
+    && ok "a readings line nested too deep is skipped; the good rows still burn (got 99)" \
+    || bad "deep readings line: rc=$rcw out=[$deepw] err=$(cat "$tmp/deep.err")"
+
 exit $fail

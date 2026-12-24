@@ -189,7 +189,7 @@ def session_start_rows(start):
                 for line in fh:
                     try:
                         rec = json.loads(line)
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         continue
                     if not isinstance(rec, dict):
                         continue

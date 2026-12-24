@@ -85,4 +85,17 @@ for args in "--since" "--since abc" "--since nan" "--bogus" "--detail extra"; do
     && ok "usage error exits 2: $args" || bad "usage error for '$args': rc $rc, $out"
 done
 
+# A line nested too deep (RecursionError, not ValueError) is skipped like a broken line; the denials
+# either side still count. The stack is pinned: how deep is too deep follows the stack size.
+deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+dproj="$tmp/deep-projects"; mkdir -p "$dproj/${hs}-Projects-deepdemo"
+df="$dproj/${hs}-Projects-deepdemo/dddddddd4444.jsonl"
+mk "[Git Destructive]" > "$df"
+printf '{"type":"user","toolDenialKind":"automode-blocked","timestamp":"%s","message":{"content":[{"type":"tool_result","content":"Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Deep Row]. If you have other tasks that dont depend on this action, continue."}]},"x":%s}\n' "$now" "$deep" >> "$df"
+mk "[PII Data Handling]" >> "$df"
+out=$( (ulimit -Ss 8192; HOME="$fakehome" CLAUDE_PROJECTS_DIR="$dproj" "$B" --since 1 2>&1) ); rc=$?
+[ $rc = 0 ] && ! grep -q Traceback <<< "$out" && grep -q "A(policy)=2 " <<< "$out" \
+  && ok "a denial line nested too deep is skipped; the denials either side still count" \
+  || bad "deep denial line (rc $rc): $out"
+
 exit $fail

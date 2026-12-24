@@ -64,7 +64,7 @@ for path in glob.glob(os.path.join(glob.escape(root), "*", "*.jsonl")):
             for line in fh:
                 if not any(n in line for n in NEEDLES): continue
                 try: d = json.loads(line)
-                except ValueError: continue
+                except (ValueError, RecursionError): continue
                 if not isinstance(d, dict): continue  # a bare JSON string or list that quotes the text
                 if d.get("type") != "user" or not d.get("toolDenialKind"): continue  # a quotation of the text has no denial key
                 ts = d.get("timestamp", "")

@@ -99,7 +99,7 @@ def reserve_from_log(log, hold, now, margin_s, rate, last_fetch):
                     raise ValueError  # NaN or an out-of-range float (1e999): drop the row, untrusted
                 rows.append({"epoch": int(e["epoch"]), "week": week,
                              "reset": _parse_reset(e.get("weekly_resets_at"))})
-            except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
                 continue  # a malformed line, or a JSON-valid one with wrong-typed/out-of-range values
 
     if not rows:

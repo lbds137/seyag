@@ -97,6 +97,11 @@ def new_bucket():
     return {"i5": 0, "i54": 0, "if": 0, "t5": 0, "t54": 0, "tf": 0, "p": 0}
 
 
+def token_count(v):
+    """A token value as a number: an int or float (never a bool); anything else counts as 0."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+
 def scan_file(path, offset, hours, glm_seen):
     """Read transcript lines from byte `offset`; fold glm usage into `hours` (hour -> bucket);
     return (new_offset, glm_seen). Buckets: {"i5","i54","if","t5","t54","tf","p"} — invocations
@@ -113,7 +118,9 @@ def scan_file(path, offset, hours, glm_seen):
         pos += len(raw) + 1
         try:
             ev = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(ev, dict):
             continue
         ts = ev.get("timestamp")
         if not isinstance(ts, str) or len(ts) < 19:
@@ -122,18 +129,24 @@ def scan_file(path, offset, hours, glm_seen):
             epoch = calendar.timegm(time.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S"))
         except ValueError:
             continue
-        msg = ev.get("message") or {}
+        msg = ev.get("message")
+        if not isinstance(msg, dict):
+            msg = {}
         if ev.get("type") == "assistant":
-            model = msg.get("model") or ""
+            model = msg.get("model")
+            model = model if isinstance(model, str) else ""
             if not model.startswith("glm"):
                 continue
             glm_seen = True
-            u = msg.get("usage") or {}
-            toks = sum(u.get(k) or 0 for k in TOK_FIELDS)
+            u = msg.get("usage")
+            u = u if isinstance(u, dict) else {}
+            toks = sum(token_count(u.get(k)) for k in TOK_FIELDS)
             # thinking_tokens reads 0 while thinking arrives as blocks on this endpoint: output
             # may exclude it. Add only when it cannot already be inside output_tokens.
-            th = (u.get("output_tokens_details") or {}).get("thinking_tokens") or 0
-            if th > (u.get("output_tokens") or 0):
+            details = u.get("output_tokens_details")
+            details = details if isinstance(details, dict) else {}
+            th = token_count(details.get("thinking_tokens"))
+            if th > token_count(u.get("output_tokens")):
                 toks += th
             b = hours.setdefault(epoch // 3600, new_bucket())
             if model.startswith("glm-5.3-flash"):

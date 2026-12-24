@@ -167,4 +167,22 @@ for args in "--agents" "--projects" "--json --agents" "--bogus" "--json extra"; 
     && ok "usage error exits 2: $args" || bad "usage error for '$args': rc $rc, $out"
 done
 
+# A line nested too deep (RecursionError, not ValueError) is skipped like a broken line, in the Chrome
+# delta scan and in the n/a scan; the good lines either side still decide. The stack is pinned: how
+# deep is too deep follows the stack size.
+deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+{ delta T1 "$C1" ""
+  printf '{"type":"attachment","timestamp":"T2","attachment":{"type":"deferred_tools_delta","addedNames":[],"removedNames":["%s"]},"x":%s}\n' "$C1" "$deep"
+  delta T3 "$C2" ""; } > "$P/-a/s-deep.jsonl"
+{ ent cli; mdl claude-opus-5-5
+  printf '{"type":"assistant","entrypoint":"sdk-cli","message":{"model":"glm-5.3"},"x":%s}\n' "$deep"
+  delta T1 "Read" ""; } > "$P/-a/s-nadeep.jsonl"
+agents s-deep s-nadeep
+rawd=$( (ulimit -Ss 8192; "$CLS" --agents "$t/agents.json" --projects "$P" --json) 2>"$t/deep.err" ); rcd=$?
+gotd=$(python3 -c 'import json,sys
+for r in json.load(sys.stdin): print(r["id"]+"="+r["state"]+"|"+str(r["reason"]))' <<< "$rawd")
+[ "$rcd" = 1 ] && grep -qxF 's-deep=on|None' <<< "$gotd" && grep -qxF 's-nadeep=off|None' <<< "$gotd" && ! grep -q Traceback "$t/deep.err" \
+  && ok "a line nested too deep is skipped in the Chrome scan and the n/a scan; the lines either side still decide" \
+  || bad "deep lines (rc $rcd): got=[$gotd] err=$(cat "$t/deep.err")"
+
 exit $fail

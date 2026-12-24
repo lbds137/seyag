@@ -876,4 +876,36 @@ run --peer --to alpha --quote "sell the shed now" --transcript "$lp"
   && ok "a task-notification, a peer handback or a tool result with the same text is never quoted, with or without --peer" \
   || bad "sell-the-shed rows (plain rc $rc_plain, peer rc $rc: $out $err)"
 
+# 17. A line nested too deep (RecursionError, not ValueError) is skipped like a broken line: the turns
+# either side still match, and the deep line's own turn does not. The stack is pinned: how deep is too
+# deep follows the stack size.
+deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+DT="$t/deep-session.jsonl"
+{ echo '{"type":"user","timestamp":"2026-11-02T10:00:00.000Z","sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"deep fixture first turn"}}'
+  printf '{"type":"user","timestamp":"2026-11-02T10:30:00.000Z","sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"deep fixture hidden turn"},"x":%s}\n' "$deep"
+  echo '{"type":"user","timestamp":"2026-11-02T11:00:00.000Z","sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"deep fixture last turn"}}'; } > "$DT"
+rr_deep() { (ulimit -Ss 8192; "$RR" --to alpha --quote "$1" --transcript "$DT" 2>"$t/deep.err"); }
+o_last=$(rr_deep "deep fixture last turn"); rc_last=$?
+o_first=$(rr_deep "deep fixture first turn"); rc_first=$?
+o_hidden=$(rr_deep "deep fixture hidden turn"); rc_hidden=$?
+[ "$rc_last" = 0 ] && [ -n "$o_last" ] && [ "$rc_first" = 0 ] && [ -n "$o_first" ] \
+  && [ "$rc_hidden" != 0 ] && [ -z "$o_hidden" ] && ! grep -q Traceback "$t/deep.err" \
+  && ok "a transcript line nested too deep is skipped; the turns either side still match, its own turn does not" \
+  || bad "deep transcript line: rc last=$rc_last first=$rc_first hidden=$rc_hidden out_hidden=[$o_hidden] err=$(cat "$t/deep.err")"
+
+# 18. An agy ask_question whose questions string is nested too deep is skipped; the answered questions
+# either side still count.
+DQ="$AGY_BRAIN/agycid33-eeee-ffff/.system_generated/logs"; mkdir -p "$DQ"
+{ echo '{"type":"PLANNER_RESPONSE","created_at":"2026-11-05T14:05:00.000Z","tool_calls":[{"name":"ask_question","args":{"questions":[{"question":"Before the deep line?","options":["Alpha pick","Beta pick"]}]}}]}'
+  echo '{"type":"GENERIC","created_at":"2026-11-05T14:06:00.000Z","content":"Created At: 2026-11-05T14:05:05Z\nCompleted At: 2026-11-05T14:07:00Z\n\nA1: Alpha pick"}'
+  printf '{"type":"PLANNER_RESPONSE","created_at":"2026-11-05T14:10:00.000Z","tool_calls":[{"name":"ask_question","args":{"questions":"%s"}}]}\n' "$deep"
+  echo '{"type":"PLANNER_RESPONSE","created_at":"2026-11-05T14:20:00.000Z","tool_calls":[{"name":"ask_question","args":{"questions":[{"question":"After the deep line?","options":["Gamma pick","Delta pick"]}]}}]}'
+  echo '{"type":"GENERIC","created_at":"2026-11-05T14:21:00.000Z","content":"Created At: 2026-11-05T14:20:05Z\nCompleted At: 2026-11-05T14:22:00Z\n\nA1: Gamma pick"}'; } > "$DQ/transcript.jsonl"
+o_gamma=$( (ulimit -Ss 8192; "$RR" --to alpha --quote "Gamma pick" --transcript "$DQ/transcript.jsonl" 2>"$t/agy-deep.err") ); rc_gamma=$?
+o_alpha=$( (ulimit -Ss 8192; "$RR" --to alpha --quote "Alpha pick" --transcript "$DQ/transcript.jsonl" 2>>"$t/agy-deep.err") ); rc_alpha=$?
+[ "$rc_gamma" = 0 ] && grep -qF 'After the deep line?' <<< "$o_gamma" && [ "$rc_alpha" = 0 ] && grep -qF 'Before the deep line?' <<< "$o_alpha" \
+  && ! grep -q Traceback "$t/agy-deep.err" \
+  && ok "agy: a questions string nested too deep is skipped; the answered questions either side still count" \
+  || bad "agy deep questions: rc gamma=$rc_gamma alpha=$rc_alpha out=[$o_gamma] err=$(cat "$t/agy-deep.err")"
+
 exit $fail
