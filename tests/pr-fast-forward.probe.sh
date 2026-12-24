@@ -22,7 +22,8 @@
 #   - rows 12-16: an allow variable inherited from the caller does not pass the
 #     rule; the rules come from the repository origin pushes to (row 13), from a
 #     second rules page (row 14) and from the host origin pushes to (row 15); an
-#     origin that names no host is stopped (row 16).
+#     origin that names no host is stopped (row 16), and so are an origin with
+#     several push URLs (row 17) and one whose push URL cannot be read (row 18).
 # Usage: tests/pr-fast-forward.probe.sh   (from anywhere)
 set -uo pipefail
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -479,6 +480,41 @@ if [ "$RC" != 0 ] && grep -qF 'STOP: origin names no host' "$TMP/r16.out" && [ "
 else
   bad "ff: an origin that names no host is stopped (rc=$RC)"
   cat "$TMP/r16.out"
+fi
+
+# row 17: an origin with several push URLs is stopped, even when only the second carries the rule
+linear_pr_fixture r17
+set_rules 'deletion' 0
+mkdir -p "$FF_REMOTES/fork" "$TMP/rules/github.com/fork"
+git init -q --bare -b main "$FF_REMOTES/fork/r.git"
+git -C "$CLONE" push -q git@github.com:fork/r.git "$BASE_BEFORE:refs/heads/main"
+FORK_BEFORE=$(git -C "$FF_REMOTES/fork/r.git" rev-parse refs/heads/main)
+git -C "$CLONE" remote set-url --push origin git@github.com:o/r.git
+git -C "$CLONE" remote set-url --add --push origin git@github.com:fork/r.git
+printf 'pull_request\n' > "$TMP/rules/github.com/fork/r.1"
+make_script "$HEAD_SHA"
+run_block "$TMP/r17.out"
+if [ "$RC" != 0 ] && grep -qF 'STOP: origin has several push URLs' "$TMP/r17.out" \
+   && [ "$(base_sha)" = "$BASE_BEFORE" ] \
+   && [ "$(git -C "$FF_REMOTES/fork/r.git" rev-parse refs/heads/main)" = "$FORK_BEFORE" ]; then
+  ok "ff: an origin with several push URLs is stopped"
+else
+  bad "ff: an origin with several push URLs is stopped (rc=$RC)"
+  cat "$TMP/r17.out"
+fi
+
+# row 18: an origin whose push URL cannot be read is stopped on its own line. The remote is
+# removed and a folder named origin in the clone holds the bare, so the fetch still works.
+linear_pr_fixture r18
+git -C "$CLONE" remote remove origin
+ln -s "$BARE" "$CLONE/origin"
+make_script "$HEAD_SHA"
+run_block "$TMP/r18.out"
+if [ "$RC" != 0 ] && grep -qF 'STOP: origin push URL unreadable' "$TMP/r18.out" && [ "$(base_sha)" = "$BASE_BEFORE" ]; then
+  ok "ff: an origin whose push URL cannot be read is stopped on its own line"
+else
+  bad "ff: an origin whose push URL cannot be read is stopped on its own line (rc=$RC)"
+  cat "$TMP/r18.out"
 fi
 
 exit $fail

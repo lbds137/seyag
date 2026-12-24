@@ -318,7 +318,8 @@ def _lane(argv):
                         stale_s=stale_min * 60)
     except ValueError as e:
         # burn_state's messages open with its parameter (margin_min=...) and its rule ("must be ...");
-        # a known parameter is re-stated with the flag and the typed text, any other message is passed on.
+        # a known parameter is re-stated with its flag and the typed text, quoted as the not-a-number
+        # refusals quote it, and the rule's None or not known reads "- or empty"; any other message is passed on.
         name, _, rest = str(e).partition("=")
         flag, text = typed.get(name, (None, None))
         rule = rest.partition(" must be ")[2]
@@ -326,7 +327,9 @@ def _lane(argv):
             parser.error(str(e))
         if rule.startswith("None or "):
             rule = "- or empty, or " + rule[len("None or "):]
-        parser.error(f"{flag}={text} must be {rule}")
+        elif rule.endswith(", or not known"):
+            rule = "- or empty, or " + rule[:-len(", or not known")]
+        parser.error(f"{flag}={text!r} must be {rule}")
     line = f"{_fmt(st.cap)} {'burning' if st.burning else 'hold'}"
     if args.times:
         line += f" {_fmt(st.start)} {_fmt(st.lift)}"

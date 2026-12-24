@@ -414,11 +414,12 @@ lane_err "--cap=" --ceiling 98 --rate 4 --read-at "$T" --week 80 --cap 101 --res
 lane_err "--week=" "${B[@]}" --week -1 --cap 90 --reset $((T+20000))
 lane_end "lane: a refused value is named by its flag"
 
-lane_msg "--rate=-1 must be a finite number > 0" --ceiling 98 --rate -1 "${L2[@]}"
-lane_msg "--cap=101 must be - or empty, or a finite number 0-100" --ceiling 98 --rate 4 --read-at "$T" --week 80 --cap 101 --reset $((T+20000))
-lane_msg "--stale-min=1e307 must be a finite number >= 0" --ceiling 98 --rate 4 --stale-min 1e307 "${L2[@]}"
+lane_msg "--rate='-1' must be a finite number > 0" --ceiling 98 --rate -1 "${L2[@]}"
+lane_msg "--cap='101' must be - or empty, or a finite number 0-100" --ceiling 98 --rate 4 --read-at "$T" --week 80 --cap 101 --reset $((T+20000))
+lane_msg "--stale-min='1e307' must be a finite number >= 0" --ceiling 98 --rate 4 --stale-min 1e307 "${L2[@]}"
 lane_msg "--rate='abc' is not a number" --ceiling 98 --rate abc "${L2[@]}"
 lane_msg "--rate='-' is not a number" --ceiling 98 --rate - "${L2[@]}"
+lane_msg "--week='-1' must be - or empty, or a finite number >= 0" "${B[@]}" --week -1 --cap 90 --reset $((T+20000))
 lane_end "lane: a refused value is echoed as it was typed"
 
 # The function and the command agree on a grid: every decided state from burn_state (imported
@@ -429,6 +430,7 @@ import io
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 lib, ww, T = sys.argv[1], sys.argv[2], int(sys.argv[3])
 sys.path.insert(0, lib)
@@ -458,26 +460,36 @@ def fmt(v):
 
 
 env = dict(os.environ, SYG_WEEK_BURN_NOW=str(T))
-fails = []
-n = 0
+cases = []
 for week in [0, 80, 90, 97.5, 98]:
     for cap in [None, 0, 90, 99]:
         for reset in [T - 1, T + 500, T + 9000, T + 18000, T + 90000]:
             for read in [None, T]:
                 if read is None and cap not in (None, 90):
                     continue
-                n += 1
-                st = burn_state(week, reset, T, ceiling=98, rate=4, margin_min=30, cap=cap, read_at=read)
-                want = f"{fmt(st.cap)} {'burning' if st.burning else 'hold'} {fmt(st.start)} {fmt(st.lift)}"
-                args = [ww, "--ceiling", "98", "--rate", "4", "--margin-min", "30",
-                        "--week", str(week), "--reset", str(reset), "--times"]
-                if cap is not None:
-                    args += ["--cap", str(cap)]
-                if read is not None:
-                    args += ["--read-at", str(read)]
-                got = subprocess.run(args, env=env, capture_output=True, text=True)
-                if got.returncode != 0 or got.stderr or got.stdout != want + "\n":
-                    fails.append((args, want, got.returncode, got.stdout, got.stderr))
+                cases.append((week, cap, reset, read))
+
+
+def check(case):
+    week, cap, reset, read = case
+    st = burn_state(week, reset, T, ceiling=98, rate=4, margin_min=30, cap=cap, read_at=read)
+    want = f"{fmt(st.cap)} {'burning' if st.burning else 'hold'} {fmt(st.start)} {fmt(st.lift)}"
+    args = [ww, "--ceiling", "98", "--rate", "4", "--margin-min", "30",
+            "--week", str(week), "--reset", str(reset), "--times"]
+    if cap is not None:
+        args += ["--cap", str(cap)]
+    if read is not None:
+        args += ["--read-at", str(read)]
+    got = subprocess.run(args, env=env, capture_output=True, text=True)
+    if got.returncode != 0 or got.stderr or got.stdout != want + "\n":
+        return (args, want, got.returncode, got.stdout, got.stderr)
+    return None
+
+
+# Each case starts the command once; four at a time, since one at a time was over half the probe's run.
+with ThreadPoolExecutor(max_workers=4) as pool:
+    fails = [f for f in pool.map(check, cases) if f is not None]
+n = len(cases)
 for f in fails[:5]:
     print("mismatch:", f)
 print("agree" if not fails else f"{len(fails)} of {n} disagree")
@@ -492,7 +504,7 @@ lane_end "lane: a tiny rate burns without a traceback"
 lane_check "98 burning 0 0" --ceiling 98 --rate 1e-320 --margin-min 30 --read-at "$T" --week 80 --cap 90 --reset $((T+20000)) --times
 lane_end "lane: a tiny rate prints start 0"
 
-lane_err "--week=-1 must be" "${B[@]}" --week -1 --cap 90 --reset $((T+20000))
+lane_err "--week='-1' must be" "${B[@]}" --week -1 --cap 90 --reset $((T+20000))
 lane_check "90 hold - -" "${B[@]}" --week nan --cap 90 --reset $((T+20000)) --times
 lane_end "lane: a negative week is refused, an unreadable one holds"
 

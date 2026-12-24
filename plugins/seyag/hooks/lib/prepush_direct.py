@@ -68,6 +68,7 @@ MAX_COMMITS = 200
 DEFAULT_SKIP = "cloud-test/*"
 DEFAULT_EXEMPT = "backlog/**"
 DEFAULT_TTL = 600
+# Bounds each gh api subprocess whole; all pages of a --paginate run share this one clock.
 GH_TIMEOUT = 8
 HTTPS = re.compile(
     r"^(?:https?|ssh|git)://(?:[^@/\s]+@)?(?:www\.)?github\.com(?::\d+)?/([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", re.I

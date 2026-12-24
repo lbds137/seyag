@@ -1051,7 +1051,7 @@ out=$( (cd "$FIX" && NEG_LINE="$neg" bash "$TOOL" --file tools/subject.sh --old 
   && grep -q '^mutation-canary: caught$' <<<"$out" \
   && ok "46c. default --fail-pattern: one-space FAIL line caught exit 0" \
   || bad "46c. default --fail-pattern one-space: rc=$rc (out: $out)"
-check_intact "46. default --fail-pattern negatives"
+check_intact "46. default --fail-pattern shapes"
 
 # 47. live no-op patch does not bump target mtime when mutation was never applied
 MFIX3="$T/mtime-noop"
