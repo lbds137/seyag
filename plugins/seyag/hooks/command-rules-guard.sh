@@ -11,12 +11,14 @@
 #
 # THE FILE (SYG_COMMAND_RULES_FILE; default ${XDG_CONFIG_HOME:-$HOME/.config}/seyag/command-rules):
 #   One rule per line: `ask PATTERN` or `deny PATTERN`, optionally followed by
-#   ` # reason`. Blank lines and lines starting with `#` are skipped. A bad line
-#   (first word not exactly ask or deny, or no pattern) is named in a notice; the
-#   good lines still apply.
+#   a reason. A reason starts at the first whitespace followed by `#`, so a
+#   pattern cannot hold that; write `*` in its place. Blank lines and lines
+#   starting with `#` are skipped. A bad line (first word not exactly ask or
+#   deny, or no pattern) is named in a notice; the good lines still apply.
 #   PATTERN: `*` matches any run of characters, newlines included; every other
 #   character (`?` and `[` too) is literal. It must match the whole command form,
-#   case-sensitively. Example, git only:
+#   case-sensitively. Runs of whitespace count as one space, in the pattern and
+#   in the command. Example, git only:
 #     ask git stash pop* # a pop can conflict with work in progress
 #     deny git push --force*
 #   Each simple command is judged in two forms: its words with runners unwrapped,
@@ -32,6 +34,11 @@
 #   deny: exit 2, plain text on stderr. Ask: a permission prompt
 #   (permissionDecision "ask") on stdout, exit 0. The text names the matched rule,
 #   FILE:LINE and the reason; it never echoes the command.
+#   A config problem notice with no match is context only. It shows once per
+#   session (and per subagent) for each distinct problem, with a marker under
+#   ${XDG_STATE_HOME:-~/.local/state}/seyag/command-rules-guard; without a usable
+#   session id or folder it shows every time. A notice on an ask or a deny always
+#   shows.
 #
 # KNOWN BOUNDS:
 #   - A command a script file runs is not seen; only the command text is judged.
@@ -43,11 +50,16 @@
 #   - git config keys are matched case-sensitively.
 #   - A config problem notice is context, which agy does not show before a tool
 #     call.
-#   - An internal error allows.
+#   - An internal error in the check allows, with a notice; a check that cannot
+#     start at all (no python3, a module that does not load) allows silently.
+#   - A project's `.claude/settings.json` `env` block can point
+#     SYG_COMMAND_RULES_FILE elsewhere or set SYG_DISABLE; the knob's user-only
+#     scope covers `config.toml` files.
 #
 # FAIL-OPEN:
-#   Malformed JSON, missing python3, or any internal error -> exit 0 with nothing
-#   on stdout or stderr.
+#   Malformed JSON, missing python3, or a check that cannot start -> exit 0 with
+#   nothing on stdout or stderr. An internal error in the check -> exit 0 with a
+#   notice on stdout (see KNOWN BOUNDS).
 #
 # Fixture check: run hooks/command-rules-guard.probe.sh after ANY edit.
 
@@ -56,7 +68,10 @@ set -uo pipefail
 syg_drain_stdin() { IFS= read -r -d '' _ || true; }
 
 RULES_KNOB="${SYG_COMMAND_RULES_FILE:-}"
-DEFAULT_RULES="${XDG_CONFIG_HOME:-${HOME:-}/.config}/seyag/command-rules"
+CONFIG_HOME="${XDG_CONFIG_HOME:-}"
+# ~ and Python's expanduser agree when HOME is unset; $HOME would not.
+[ -n "$CONFIG_HOME" ] || CONFIG_HOME=~/.config
+DEFAULT_RULES="$CONFIG_HOME/seyag/command-rules"
 
 # Inert without a rules file: no python fork. A set knob always goes on to
 # check(), so a missing file gets its notice.
