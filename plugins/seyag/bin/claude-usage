@@ -742,7 +742,9 @@ cache_mtime0=$(stat -c %Y "$cache" 2>/dev/null) || cache_mtime0=
 # not exactly one whole JSON document (-s reads to its end) empties all three. The caps come
 # last and raw: @tsv would double a backslash in a name, and a name can hold a newline.
 # resets_at looks like 2026-09-25T06:09:59.682848+00:00; fromdateiso8601 wants ...:59Z
-five='' five_reset='' week='' week_reset='' no_five='' week_num=0 scoped=''
+# week_num starts empty: empty and 0 both mean no weekly figure (jq prints nothing for a bad cache,
+# and `read` then empties it).
+five='' five_reset='' week='' week_reset='' no_five='' week_num='' scoped=''
 {
     read -r five five_reset week week_reset no_five
     read -r week_num
@@ -769,7 +771,8 @@ to_reset=$(( five_reset > now ? five_reset - now : 0 ))
 
 # Reading log for usage-sweep --points (2026-09-27): one JSON line per distinct reading, ts = when
 # the cache was fetched, raw (unrounded) percentages, per-model weekly caps as an object. A reading
-# identical to the previous line (same numbers) is skipped. Machine-local by design: usage figures
+# identical to the previous line (same numbers) is skipped. A cache that is not exactly one JSON
+# document logs nothing, as the meter reads it. Machine-local by design: usage figures
 # stay off every repo (usage-audit's privacy boundary). Never fails, blocks or prints to the
 # caller: all its stderr is dropped, and a busy lock skips this reading (the next call logs).
 log_reading() {
@@ -781,7 +784,7 @@ log_reading() {
     [ "${five_reset:-0}" -gt 0 ] 2>/dev/null && r_five=$(( (five_reset + 30) / 60 * 60 ))
     [ "${week_reset:-0}" -gt 0 ] 2>/dev/null && r_week=$(( (week_reset + 30) / 60 * 60 ))
     # -S sorts keys, so the dedup string comparison can't be fooled by the API's scope order.
-    line=$(jq -cS --argjson fetched "$fetched" --argjson five_resets_at "$r_five" --argjson weekly_resets_at "$r_week" '{
+    line=$(jq -cSs --argjson fetched "$fetched" --argjson five_resets_at "$r_five" --argjson weekly_resets_at "$r_week" 'if length == 1 then .[0] else empty end | {
         ts: ($fetched | todate), epoch: $fetched,
         five_hour_pct: (.five_hour.utilization // null),
         five_hour_resets_at: $five_resets_at,

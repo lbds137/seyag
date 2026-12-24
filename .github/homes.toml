@@ -82,3 +82,11 @@ pattern = "listdir\\(\"/proc\"\\)"
 scope = ["plugins/seyag/**", "!**/*.probe.sh"]
 max = 1
 decided = "lib/proc_scan.py is the one walk; both tools call it"
+
+# The vendor host's split, one home: bin/statusline's split_host; bin/claude-usage keeps a copy because neither script sources the other.
+[[count]]
+job = "base-url-host"
+pattern = "vendor_host\\+="
+scope = ["plugins/seyag/**", "!**/*.probe.sh"]
+max = 2
+decided = "the home is split_host in bin/statusline; bin/claude-usage keeps a copy because neither script sources the other"
