@@ -98,6 +98,8 @@ def safe_exists(raw):
             parts = [p for p in target.split("/") if p] + parts
             cur = base
             continue
+        if parts and not stat.S_ISDIR(st.st_mode):
+            return False  # a file has no entries: the OS gives ENOTDIR for `file/..`
         cur = nxt
     return True
 
@@ -111,10 +113,22 @@ def md_files(folder):
     """The *.md files under folder at any depth, sorted; a mount nested inside it is never entered."""
     if not readable(folder):
         return []
-    found = []
-    for cur, subs, names in os.walk(folder):
-        subs[:] = [s for s in subs if readable(os.path.join(cur, s))]
-        found += [Path(cur) / n for n in names if n.endswith(".md")]
+    found, stack = [], [Path(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            # Before is_dir: is_dir() follows a symlink, so a symlink into a mount would be stat-ed first.
+            if not readable(entry.path):
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                stack.append(Path(entry.path))
+            elif entry.name.endswith(".md"):
+                found.append(Path(entry.path))
     return sorted(found)
 
 
@@ -277,8 +291,11 @@ def weigh(start, budget=None):
             return
         if rp in seen or not p.is_file():
             return
+        try:
+            text = p.read_text(errors="replace")
+        except OSError:
+            return  # unreadable: Claude Code cannot load it either
         seen.add(rp)
-        text = p.read_text(errors="replace")
         if label.endswith("rule") and re.search(r"^paths\s*:", frontmatter(text), re.M):
             on_demand.append((p.stat().st_size, label, p))
             return
@@ -303,7 +320,7 @@ def weigh(start, budget=None):
     idx = mem_dir / "MEMORY.md"
     if safe_exists(os.path.join(os.getcwd(), str(mem_dir))) is None:
         notes.append(f"memory index not counted: {mem_dir} is under a mount, which is never read")
-    elif readable(idx) and idx.is_file():
+    elif readable(idx) and idx.is_file() and os.access(idx, os.R_OK):
         data = idx.read_bytes()
         lines = data.split(b"\n")
         loaded = b"\n".join(lines[:MEMORY_CAP_LINES])[:MEMORY_CAP_BYTES]
@@ -330,7 +347,10 @@ def weigh(start, budget=None):
                 s = sd / "SKILL.md"
                 if not (readable(sd) and readable(s) and s.is_file()):
                     continue
-                fm = frontmatter(s.read_text(errors="replace"))
+                try:
+                    fm = frontmatter(s.read_text(errors="replace"))
+                except OSError:
+                    continue  # unreadable: Claude Code cannot load it either
                 sz += len(fm.encode())
                 n += 1
     if n:
@@ -389,7 +409,13 @@ def refs(mem):
     files = sorted(p for p in mem.glob("*.md") if p.name != "MEMORY.md" and readable(p))
     index = mem / "MEMORY.md"
     index_ok = readable(index) and index.is_file()
-    names, by_norm, problems = {}, {}, 0
+    names, by_norm = {}, {}
+    locked = [p for p in files + ([index] if index_ok else []) if not os.access(p, os.R_OK)]
+    for p in locked:
+        print(f"cannot read      {p.name}")
+    problems = len(locked)
+    files = [p for p in files if p not in locked]
+    index_ok = index_ok and index not in locked
     for p in files:
         m = re.search(r"^name:\s*(.+)$", frontmatter(p.read_text(errors="replace")), re.M)
         name = m.group(1).strip().strip("\"'") if m else ""
