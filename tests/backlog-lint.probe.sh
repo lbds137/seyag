@@ -938,4 +938,199 @@ out17h_unpaired=$("$LINT" --store "$s17h_unpaired" 2>&1); rc17h_unpaired=$?
   && ok "case 17h: paired quotes strip cleanly while unpaired leading quote is not stripped" \
   || bad "case 17h: quote stripping (paired=$rc17h_paired/$out17h_paired unpaired=$rc17h_unpaired/$out17h_unpaired)"
 
+# 18. A task folded into another: status Merged plus merged_into:, checked when the store's
+#     statuses list declares Merged.
+merged_store() { # merged_store <dir> block|inline|without|nolist
+  local dir=$1 form=$2
+  mkdir -p "$dir/backlog/tasks"
+  printf 'project: fixture-app\ndefault_status: "To Do"\n' >"$dir/backlog/config.yml"
+  case $form in
+    block) printf 'statuses:\n  - To Do\n  - Done\n  - "Merged" # folded into another\nlabels: []\n' ;;
+    inline) printf "statuses: [\"To Do\", Done, 'Merged'] # folded into another\n" ;;
+    without) printf 'statuses:\n  - To Do\n  - Done\nlabels:\n  - Merged\n' ;;
+    nolist) : ;;
+  esac >>"$dir/backlog/config.yml"
+}
+card() { # card <store> <tasks|completed|archive/tasks> <n> <status> [text after merged_into:]
+  mkdir -p "$1/backlog/$2"
+  {
+    printf '%s\n' '---' "id: TASK-$3" "title: Card $3" "status: $4" 'priority: medium'
+    [ "$#" -ge 5 ] && printf 'merged_into:%s\n' "$5"
+    printf '%s\n' '---'
+  } >"$1/backlog/$2/task-$3 - c.md"
+}
+lint_m() { out=$("$LINT" --store "$1" 2>&1); rc=$?; }
+silent() { [ "$rc" = 0 ] && [ -z "$out" ]; }
+has() { grep -qxF -- "$1" <<<"$out"; }
+P='backlog-lint: backlog/tasks'
+count_line() { echo "backlog-lint: $1 Merged task file(s) without a usable parent: set merged_into: <ID> to a task in this store (tasks, completed or archive)"; }
+only() { # only <n>: exit 1, n per-file findings and the matching summary count
+  [ "$rc" = 1 ] && [ "$(grep -c "^$P/" <<<"$out")" = "$1" ] && has "$(count_line "$1")"
+}
+
+pass18=1
+for form in block inline; do
+  s="$t/m-a-$form"; merged_store "$s" "$form"
+  card "$s" tasks 1 "To Do"
+  card "$s" tasks 2 Merged " TASK-1"
+  lint_m "$s"; silent || { pass18=0; detail="$form rc=$rc out=$out"; }
+done
+[ "$pass18" = 1 ] \
+  && ok "case 18a: a Merged card whose parent is open passes, in block and inline lists" \
+  || bad "case 18a: open parent ($detail)"
+
+s="$t/m-b"; merged_store "$s" block
+card "$s" completed 1 Done
+card "$s" tasks 2 Merged " TASK-1"
+lint_m "$s"
+silent && ok "case 18b: a parent in completed/ passes" || bad "case 18b: completed parent (rc=$rc out=$out)"
+
+s="$t/m-c"; merged_store "$s" block
+card "$s" archive/tasks 1 "To Do"
+card "$s" tasks 2 Merged " TASK-1"
+lint_m "$s"
+silent && ok "case 18c: a parent in archive/tasks/ passes" || bad "case 18c: archived parent (rc=$rc out=$out)"
+
+s="$t/m-d"; merged_store "$s" block
+card "$s" tasks 7 Merged
+card "$s" tasks 8 Merged "   # none yet"
+lint_m "$s"
+only 2 && has "$P/task-7 - c.md: TASK-7 is Merged with no merged_into: field" \
+  && has "$P/task-8 - c.md: TASK-8 is Merged with no merged_into: field" \
+  && ok "case 18d: no merged_into: field and an empty one are findings" \
+  || bad "case 18d: missing field (rc=$rc out=$out)"
+
+s="$t/m-e"; merged_store "$s" block
+card "$s" tasks 9 Merged " TASK-99"
+lint_m "$s"
+only 1 && has "$P/task-9 - c.md: TASK-9 is merged into TASK-99, which is not in this backlog" \
+  && ok "case 18e: an unknown parent is a finding" || bad "case 18e: unknown parent (rc=$rc out=$out)"
+
+s="$t/m-f"; merged_store "$s" block
+card "$s" tasks 6 Merged " TASK-6"
+lint_m "$s"
+only 1 && has "$P/task-6 - c.md: TASK-6 is merged into TASK-6, which leads back to itself" \
+  && ok "case 18f: a self link is a finding" || bad "case 18f: self link (rc=$rc out=$out)"
+
+s="$t/m-g"; merged_store "$s" block
+card "$s" tasks 1 Merged " TASK-2"
+card "$s" tasks 2 Merged " TASK-1"
+card "$s" tasks 3 Merged " TASK-1"
+lint_m "$s"
+only 2 && has "$P/task-1 - c.md: TASK-1 is merged into TASK-2, which leads back to itself" \
+  && has "$P/task-2 - c.md: TASK-2 is merged into TASK-1, which leads back to itself" \
+  && ok "case 18g: a two-card loop reports both cards, not a third card pointing into it" \
+  || bad "case 18g: loop (rc=$rc out=$out)"
+
+s="$t/m-h"; merged_store "$s" block
+card "$s" tasks 1 Merged " TASK-2"
+card "$s" tasks 2 Merged
+lint_m "$s"
+only 1 && has "$P/task-2 - c.md: TASK-2 is Merged with no merged_into: field" \
+  && ok "case 18h: a chain ending on a broken live card reports only that card" \
+  || bad "case 18h: broken live parent (rc=$rc out=$out)"
+
+s="$t/m-i"; merged_store "$s" block
+card "$s" tasks 1 Merged " TASK-2"
+card "$s" archive/tasks 2 Merged " TASK-3"
+card "$s" tasks 3 "To Do"
+lint_m "$s"
+silent && ok "case 18i: an archived Merged parent whose link goes on to a live card passes" \
+  || bad "case 18i: chain through archive (rc=$rc out=$out)"
+
+# 18j. A broken link on a finished card is reported once, on the first live card reaching it;
+#      a loop among finished cards is reported on the live card leading into it.
+s="$t/m-j"; merged_store "$s" block
+card "$s" tasks 1 Merged " TASK-2"
+card "$s" archive/tasks 2 Merged " TASK-99"
+card "$s" tasks 3 Merged " TASK-2"
+lint_m "$s"
+only 1 && has "$P/task-1 - c.md: TASK-2 is merged into TASK-99, which is not in this backlog" \
+  && ok "case 18j: a broken link on an archived card is reported once on a live card, naming the archived one" \
+  || bad "case 18j: broken archived parent (rc=$rc out=$out)"
+
+s="$t/m-j2"; merged_store "$s" block
+card "$s" tasks 1 Merged " TASK-2"
+card "$s" completed 2 Merged " TASK-3"
+card "$s" completed 3 Merged " TASK-2"
+lint_m "$s"
+only 1 && has "$P/task-1 - c.md: TASK-2 is merged into TASK-3, which leads back to itself" \
+  && ok "case 18j2: a loop among finished cards is reported on the live card leading into it" \
+  || bad "case 18j2: finished loop (rc=$rc out=$out)"
+
+# 18k. A live card wins over a finished copy with the same id, whatever the live card's status.
+pass18=1
+s="$t/m-k"; merged_store "$s" block
+card "$s" tasks 1 Merged " TASK-2"
+card "$s" tasks 2 "To Do"
+card "$s" completed 2 Merged " TASK-99"
+lint_m "$s"; silent || { pass18=0; detail="open live card: rc=$rc out=$out"; }
+s="$t/m-k2"; merged_store "$s" block
+card "$s" tasks 1 Merged " TASK-2"
+card "$s" tasks 2 Merged " TASK-3"
+card "$s" tasks 3 "To Do"
+card "$s" completed 2 Merged " TASK-99"
+lint_m "$s"; silent || { pass18=0; detail="merged live card: rc=$rc out=$out"; }
+[ "$pass18" = 1 ] \
+  && ok "case 18k: a live card wins over a finished copy with the same id" \
+  || bad "case 18k: live over finished ($detail)"
+
+pass18=1
+s="$t/m-l"; merged_store "$s" block
+card "$s" completed 2 Done
+printf -- '---\nid: task-1\ntitle: Lower\nstatus: merged\nmerged_into: "task-2" # folded\n---\n' >"$s/backlog/tasks/task-1 - c.md"
+lint_m "$s"; silent || { pass18=0; detail="good link: rc=$rc out=$out"; }
+printf -- '---\nid: task-4\ntitle: Lower broken\nstatus: MERGED\nmerged_into: task-99\n---\n' >"$s/backlog/tasks/task-4 - c.md"
+lint_m "$s"
+only 1 && has "$P/task-4 - c.md: TASK-4 is merged into TASK-99, which is not in this backlog" \
+  || { pass18=0; detail="broken link: rc=$rc out=$out"; }
+[ "$pass18" = 1 ] \
+  && ok "case 18l: ids and the Merged status match without case, with a quoted, commented parent" \
+  || bad "case 18l: case-insensitive ($detail)"
+
+pass18=1
+for form in without nolist; do
+  s="$t/m-m-$form"; merged_store "$s" "$form"
+  card "$s" tasks 1 Merged " TASK-99"
+  lint_m "$s"; silent || { pass18=0; detail="$form rc=$rc out=$out"; }
+done
+[ "$pass18" = 1 ] \
+  && ok "case 18m: a statuses list without Merged, and no list, are silent on a broken Merged card" \
+  || bad "case 18m: undeclared status ($detail)"
+
+s="$t/m-n"; merged_store "$s" block
+card "$s" tasks 1 "To Do" " TASK-99"
+card "$s" tasks 2 Merged " TASK-1"
+card "$s" completed 3 Done " TASK-99"
+card "$s" tasks 4 Merged " TASK-3"
+mkdir -p "$s/backlog/completed/task-5 - dir.md"
+printf 'not a directory\n' >"$t/m-n/backlog/archive"
+lint_m "$s"
+silent && ok "case 18n: merged_into: on a card with another status is ignored; unreadable and missing finished entries are skipped" \
+  || bad "case 18n: ignored field (rc=$rc out=$out)"
+
+s="$t/m-o"; merged_store "$s" inline
+card "$s" tasks 1 Merged
+card "$s" tasks 2 Merged " TASK-98"
+card "$s" tasks 3 Merged " TASK-3"
+lint_m "$s"
+only 3 && ok "case 18o: the summary line counts the Merged findings" || bad "case 18o: summary count (rc=$rc out=$out)"
+
+out=$(python3 -I -B -c '
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("backlog_lint", sys.argv[1])
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("backlog_lint", loader))
+loader.exec_module(mod)
+f = mod.follow_merged
+known = {"task-1", "task-2", "task-3"}
+chain = {"task-1": "task-2", "task-2": "task-3"}
+print(f("TASK-1", chain, known) == ("task-3", ""), f("task-3", chain, known) == ("task-3", ""))
+missing = f("task-1", {"task-1": "task-9"}, known)
+loop = f("task-1", {"task-1": "task-2", "task-2": "task-1"}, known)
+print(missing[0] == "task-1" and bool(missing[1]), loop[0] == "task-1" and bool(loop[1]))
+' "$LINT" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = $'True True\nTrue True' ] \
+  && ok "case 18p: follow_merged returns the end of a chain, and a why for a missing parent and a loop" \
+  || bad "case 18p: follow_merged (rc=$rc out=$out)"
+
 exit "$fail"

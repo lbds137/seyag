@@ -1322,6 +1322,46 @@ PATH="$NOPY_B11" "$GIT_BIN" -C "$R" push -q origin main >"$TMP/out" 2>&1 \
   && ok "backlog-lint: private repo without python3 on PATH skips check and chains to repo pre-push" \
   || bad "backlog-lint no-python3 private: $(cat "$TMP/out") marker $(cat "$TMP/marker-b11" 2>/dev/null)"
 
+# B12-B14: a store declaring Merged; the pushed tree's finished folders are linted too.
+init_merged() { # init_merged <repo>: a store whose statuses list declares Merged
+  init_backlog "$1"
+  printf 'statuses:\n  - To Do\n  - Done\n  - Merged\n' >>"$1/backlog/config.yml"
+}
+write_merged() { # write_merged <repo> <parent-id>: TASK-2, folded into the parent
+  printf -- '---\nid: TASK-2\ntitle: Folded\nstatus: Merged\nmerged_into: %s\n---\n\nBody.\n' "$2" \
+    >"$1/backlog/tasks/task-2 - Folded.md"
+}
+fresh private
+init_merged "$R"
+write_task "$R" "task-1 - Parent.md" "TASK-1" "Done"
+mkdir -p "$R/backlog/completed" && mv "$R/backlog/tasks/task-1 - Parent.md" "$R/backlog/completed/"
+write_merged "$R" TASK-1
+git -C "$R" add backlog && git -C "$R" commit -q -m "merged into a completed task"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && ok "backlog-lint B12: a Merged card whose parent is in backlog/completed/ pushes clean" \
+  || bad "backlog-lint B12 completed parent: $(cat "$TMP/out")"
+
+fresh private
+init_merged "$R"
+write_merged "$R" TASK-99
+git -C "$R" add backlog && git -C "$R" commit -q -m "merged into no task"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "seyag pre-push: blocked: backlog-lint" "$TMP/out" \
+  && grep -qF "TASK-2 is merged into TASK-99, which is not in this backlog" "$TMP/out" \
+  && ok "backlog-lint B13: a Merged card whose parent does not exist is refused" \
+  || bad "backlog-lint B13 missing parent: rc=$rc $(cat "$TMP/out")"
+
+fresh private
+init_merged "$R"
+write_task "$R" "task-1 - Parent.md" "TASK-1" "To Do" "medium"
+write_merged "$R" TASK-1
+printf 'not a directory\n' >"$R/backlog/completed"
+mkdir -p "$R/backlog/archive" && printf 'not a directory\n' >"$R/backlog/archive/tasks"
+git -C "$R" add backlog && git -C "$R" commit -q -m "finished folders committed as files"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && ok "backlog-lint B14: backlog/completed committed as a plain file does not break a clean push" \
+  || bad "backlog-lint B14 completed is a file: $(cat "$TMP/out")"
+
 # python3 -I ignores PYTHONDONTWRITEBYTECODE, so the hook must pass -B itself.
 if [ "$PYC_BEFORE" = absent ] && [ -e "$REPO/plugins/seyag/hooks/lib/__pycache__" ]; then
   bad "the pre-push left a __pycache__ beside hooks/lib"
