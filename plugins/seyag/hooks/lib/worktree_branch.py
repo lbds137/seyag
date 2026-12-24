@@ -3,9 +3,11 @@
 Walks the command text in execution order via `shell_state.walk` and lists each
 `git worktree add` under `.claude/worktrees/<x>` (or strictly under an agent root
 named by `SYG_WORKTREE_ROOTS`, read from `bin/safe-worktree-clean --print-roots`)
-that creates a new local branch (either explicitly via `-b`/`-B` or implicitly
+that creates a new local branch (either explicitly via `-b`/`-B`, implicitly
 from the directory basename when neither `-b`/`-B`, `-d`/`--detach`, nor
-`<commit-ish>` is given and no local branch of that name already exists).
+`<commit-ish>` is given and no local branch of that name already exists, or
+from a remote's branch when `<commit-ish>` names only a remote-tracking ref, in
+which case git ignores `-b`/`-B`).
 
 With `SYG_WORKTREE_STEER=1` it also lists every `git worktree add` (any form)
 whose target is not strictly under `<main>/.claude/worktrees/`.
@@ -17,10 +19,14 @@ Contract:
   - input: command text on fd 3; env `CWD` (the payload cwd).
   - output: one line per judged add, deduplicated in order:
       `<kind>\\t<branch>\\t<resolved path>`
-    where `<kind>` is `explicit` or `implied`. A steer line (only with
+    where `<kind>` is `explicit`, `implied` or `remote`. A `remote` line always
+    has five fields: the fourth is empty when the add is not steered, and the
+    fifth is the start point (`<remote>/<name>`, or the literal `<remote>/<name>`
+    when several remotes have the name). A steer line (only with
     `SYG_WORKTREE_STEER=1`) appends two fields: `<main checkout>\\t<base>`
-    (`<base>` is the add's commit-ish or the literal `<base>`); its `<kind>`
-    is `none` and `<branch>` is `-` when no branch is judged for that add.
+    (`<base>` is the start point, else the add's commit-ish, else the literal
+    `<base>`); its `<kind>` is `none` and `<branch>` is `-` when no branch is
+    judged for that add.
 """
 
 import os
@@ -177,8 +183,47 @@ def local_branch_exists(eff_dir, branch):
         return False
 
 
-def judged_branch(parsed, resolved, eff_dir, state):
+def remote_start_point(eff_dir, name):
+    """Tracking ref that git would create local branch `name` from, or None.
+
+    git does this for `worktree add [-b X] <path> <name>` when `name` resolves to no commit and a
+    remote has it; `-b X` is then ignored. None unless both were observed (fail open). Several
+    remotes with the name: git refuses or `checkout.defaultRemote` picks one, and the branch name
+    is the same either way, so the result is `<remote>/<name>`.
+    """
+    if not name or name == "HEAD" or any(c in name for c in "*?[\\"):
+        return None
+    if not eff_dir or not posixpath.isdir(eff_dir):
+        return None
+    try:
+        known = subprocess.run(
+            ["git", "-C", eff_dir, "rev-parse", "--verify", "-q", "--end-of-options", f"{name}^{{commit}}"],
+            capture_output=True,
+            env=_git_env(),
+            timeout=5,
+        )
+        if known.returncode != 1:
+            return None
+        found = subprocess.run(
+            ["git", "-C", eff_dir, "for-each-ref", "--format=%(refname:short)", f"refs/remotes/*/{name}"],
+            capture_output=True,
+            env=_git_env(),
+            timeout=5,
+        )
+        if found.returncode != 0:
+            return None
+        refs = os.fsdecode(found.stdout).split()
+    except Exception:
+        return None
+    if not refs:
+        return None
+    return refs[0] if len(refs) == 1 else f"<remote>/{name}"
+
+
+def judged_branch(parsed, resolved, eff_dir, state, remote_name):
     """(kind, branch) of the new branch this add creates, or (None, "") when none is judged."""
+    if remote_name:
+        return "remote", remote_name
     if parsed["new_branch"]:
         branch = expand_home(expand_vars(parsed["new_branch"], state))
         if not branch or unresolvable_cd_target(branch):
@@ -225,14 +270,24 @@ def judge_git(unwrapped, state, ctx, payload_cwd):
     if not in_roots and main is None:
         return
 
+    remote_name, start = "", None
+    if parsed["commitish"] is not None and not parsed["detach"] and not parsed["orphan"]:
+        name = expand_vars(parsed["commitish"], state)
+        if not unresolvable_cd_target(name):
+            start = remote_start_point(eff_dir, name)
+        if start:
+            remote_name = name
+
     kind, branch = None, ""
     if in_roots:
-        kind, branch = judged_branch(parsed, resolved, eff_dir, state)
+        kind, branch = judged_branch(parsed, resolved, eff_dir, state, remote_name)
     if kind is None and main is None:
         return
 
     if main is not None:
-        item = (kind or "none", branch or "-", resolved, main, parsed["commitish"] or "<base>")
+        item = (kind or "none", branch or "-", resolved, main, start or parsed["commitish"] or "<base>")
+    elif kind == "remote":
+        item = (kind, branch, resolved, "", start)
     else:
         item = (kind, branch, resolved)
     if item not in ctx.seen_hits:

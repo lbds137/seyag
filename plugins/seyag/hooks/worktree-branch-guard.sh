@@ -26,15 +26,24 @@
 #       `bin/safe-worktree-clean --print-roots --repo <effdir>`, made only when
 #       `SYG_WORKTREE_ROOTS` is set and non-empty (unset: no subprocess); a
 #       failing or timed-out call (5 s) means no extra roots.
+#     - Remote-only name (`git worktree add <path> <name>` where `<name>` resolves
+#       to no commit and a remote-tracking ref `refs/remotes/<remote>/<name>`
+#       exists; observed on git 2.55.0): git creates local branch `<name>` from
+#       that ref and ignores any `-b`/`-B`, so `<name>` is judged (`remote`),
+#       ahead of the `-b` rule. Several remotes with the name: judged the same,
+#       with the start point printed as `<remote>/<name>`. Tags, commits,
+#       `origin/<name>` and existing local branches resolve and stay allowed;
+#       `--detach` and `--orphan` with such a name fail in git and are not judged.
 #     - Explicit branch (`-b <name>` or `-B <name>`, separate, attached as
 #       `-b<name>`, or inside a short cluster such as `-qb <name>` / `-qb<name>`,
-#       last flag wins): `<name>` is judged (`explicit`).
+#       last flag wins): `<name>` is judged (`explicit`), unless the name is a
+#       remote-only name (above).
 #     - Detached (`-d` or `--detach`, including `d` in a short cluster):
 #       creates no branch; allowed.
 #     - No `-b`/`-B`, no `-d`/`--detach`, and a `<commit-ish>` positional is
 #       given (`git worktree add <path> <commit-ish>`): checks out an existing
-#       branch or detaches at the commit-ish; allowed (see KNOWN BOUNDS for
-#       remote DWIM).
+#       branch or detaches at the commit-ish; allowed, unless the commit-ish is
+#       a remote-only name (above), which git turns into a new local branch.
 #     - Implied branch (`git worktree add <path>` with no `-b`/`-B`, no
 #       `-d`/`--detach`, and no `<commit-ish>`, including `--orphan` without
 #       `-b`): git names the new branch after `basename(<path>)`. When
@@ -73,11 +82,11 @@
 #   `SYG_WORKTREE_BRANCH_RE` to the pattern your branches use.
 #
 # KNOWN BOUNDS:
-#   - Remote DWIM branch creation: `git worktree add <path> <name>` without
-#     `-b`/`-B` where `<name>` is not a local branch but exists on a remote can
-#     DWIM-create a local branch `<name>`. Because `<commit-ish>` is present,
-#     this guard treats it as checking out `<commit-ish>` and allows it
-#     (tracked as TASK-64).
+#   - Refs are read before the command runs, so a name that an earlier
+#     `git fetch` in the same command brings in is allowed.
+#   - A remote whose name holds a `/`, or whose fetch refspec writes outside
+#     `refs/remotes/<one segment>/`, is not seen (the ref lookup is
+#     `refs/remotes/*/<name>`, where `*` does not cross a slash).
 #   - Unexpanded `$VAR`, backticks, or globs in the target path or effective
 #     directory after `shell_state` expansion cannot be resolved statically and
 #     are allowed.
