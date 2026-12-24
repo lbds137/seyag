@@ -486,7 +486,7 @@ def read_ledger(path):
                     continue
                 try:
                     e = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     garbage.append(line)
                     continue
                 if valid_entry(e):
@@ -602,7 +602,7 @@ def extract(paths):
                     continue
                 try:
                     e = json.loads(raw)
-                except ValueError:
+                except (ValueError, RecursionError):
                     skipped += 1
                     continue
                 r = request_of(e)

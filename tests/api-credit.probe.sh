@@ -3538,4 +3538,41 @@ else bad "calibrate --at out-of-range: rc=$rc49d err=$(cat "$T/cal-oor.err")"; f
 unset -f kb no_unc ck pvk lbal
 }
 phase_107
+
+# 50. A line nested too deep (RecursionError, not ValueError) is skipped like a broken line. The stack is
+# pinned: how deep is too deep follows the stack size.
+deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+DL="$T/deep-ledger"; mkdir -p "$DL"
+# 50a. The ledger read: a too-deep entry-shaped line (cost 100) between two good entries (1.5 + 2.0) is garbage.
+printf '{"session_id":"DEEP","day":"2026-10-05","first_ts":"2026-10-05T11:00:00Z","last_ts":"2026-10-05T11:00:00Z","cost_usd":100,"x":%s}\n' "$deep" > "$DL/deepline.txt"
+L="$DL/l.jsonl"
+{ entry GOOD1 2026-10-05 2026-10-05T10:00:00Z 1.5; cat "$DL/deepline.txt"; entry GOOD2 2026-10-05 2026-10-05T12:00:00Z 2.0; } > "$L"
+b=$( (ulimit -Ss 8192; ac SYG_CREDIT_LEDGER="$L" -- balance --json) 2> "$DL/read.err" ); rcb=$?
+if [ "$rcb" = 0 ] && ! grep -q Traceback "$DL/read.err" && near "$(jq .spent_usd <<< "$b")" 3.5; then
+  ok "a too-deep ledger line is garbage; the entries either side still sum (3.50)"
+else bad "too-deep ledger line: rc=$rcb out=$b err=$(cat "$DL/read.err")"; fi
+
+# 50b. The ledger write: the hook rewrites the ledger; the too-deep line is kept byte for byte.
+mkdir -p "$P"; uline m-d1 r-d1 claude-a 2026-10-05T13:00:00Z 100 50 > "$P/DEEPR.jsonl"
+(ulimit -Ss 8192; hk DEEPR "$L") > /dev/null 2> "$DL/write.err"; rcw=$?
+if [ "$rcw" = 0 ] && ! grep -q 'hook failed' "$DL/write.err" && ! grep -q Traceback "$DL/write.err" \
+  && grep -qxF -f "$DL/deepline.txt" "$L" && grep -q '"session_id": "DEEPR"' "$L"; then
+  ok "the ledger rewrite keeps the too-deep line byte for byte and books the session beside it"
+else bad "too-deep ledger write: rc=$rcw err=$(cat "$DL/write.err") ledger_has_deep=$(grep -cxF -f "$DL/deepline.txt" "$L")"; fi
+
+# 50c. The transcript read: a usage line nested too deep is skipped; the same session with that line
+# left out books the same cost.
+uline m-x1 r-x1 claude-a 2026-10-05T14:00:00Z 100 50 > "$P/DEEPX.jsonl"
+uline m-x2 r-x2 claude-a 2026-10-05T14:10:00Z 200 80 >> "$P/DEEPX.jsonl"
+{ uline m-y1 r-y1 claude-a 2026-10-05T14:00:00Z 100 50
+  printf '{"type":"assistant","timestamp":"2026-10-05T14:05:00Z","requestId":"r-y2","message":{"id":"m-y2","model":"claude-a","usage":{"input_tokens":999,"output_tokens":999}},"x":%s}\n' "$deep"
+  uline m-y3 r-y3 claude-a 2026-10-05T14:10:00Z 200 80; } > "$P/DEEPY.jsonl"
+(ulimit -Ss 8192; hk DEEPX "$DL/lx.jsonl") > /dev/null 2> "$DL/x.err"; rcx=$?
+(ulimit -Ss 8192; hk DEEPY "$DL/ly.jsonl") > /dev/null 2> "$DL/y.err"; rcy=$?
+cx=$(grep -F '"session_id": "DEEPX"' "$DL/lx.jsonl" | jq .cost_usd); cy=$(grep -F '"session_id": "DEEPY"' "$DL/ly.jsonl" | jq .cost_usd)
+if [ "$rcx" = 0 ] && [ "$rcy" = 0 ] && ! grep -q 'hook failed' "$DL/y.err" && ! grep -q Traceback "$DL/y.err" \
+  && [ -n "$cx" ] && [ "$cx" != 0 ] && [ "$cx" = "$cy" ]; then
+  ok "a transcript usage line nested too deep is skipped; the session books the same cost without it"
+else bad "too-deep transcript line: rc=$rcx/$rcy cost x=$cx y=$cy err=$(cat "$DL/y.err")"; fi
+
 exit $fail

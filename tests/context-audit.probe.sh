@@ -157,4 +157,21 @@ grep -q "name not a slug .*under_score.md" <<<"$R" && ok "reports an underscore 
 grep -q 'index → missing file: gone.md' <<<"$R" && ok "reports an index line with no file" || bad "index missing" "$R"
 grep -q 'not in index .*orphan.md' <<<"$R" && ok "reports a memory missing from the index" || bad "orphan" "$R"
 run refs "$T/nowhere" >/dev/null; [ $? != 0 ] && ok "refs on a missing dir exits non-zero" || bad "missing dir exit"
+
+# 19. A SessionStart record nested too deep (RecursionError, not ValueError) is skipped like a broken line;
+# the records either side are counted. The stack is pinned: how deep is too deep follows the stack size.
+mkdir -p "$T/work/deep"
+SLUGD=$(cd "$T/work/deep" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')
+PDD="$T/.claude/projects/$SLUGD"; mkdir -p "$PDD"
+deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+{ echo '{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","command":"first-hook","content":"f"}}'
+  printf '{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","command":"deep-hook","content":"dddddddddddddddddddd"},"x":%s}\n' "$deep"
+  echo '{"type":"attachment","attachment":{"type":"hook_additional_context","hookEvent":"SessionStart","content":["abc","defg"]}}'
+  echo '{"type":"user"}'; } > "$PDD/s.jsonl"
+touch -d '1 hour ago' "$PDD/s.jsonl"
+S=$( (ulimit -Ss 8192; run_env CLAUDE_PROJECTS_DIR="$T/.claude/projects" -- weigh "$T/work/deep") ); rc=$?
+[ $rc = 0 ] && grep -Eq '^ +1 B .*SessionStart hook ' <<<"$S" && grep -Eq '^ +8 B .*SessionStart additionalContext ' <<<"$S" \
+  && ! grep -Eq '^ +(20|21) B ' <<<"$S" && ! grep -q Traceback <<<"$S" \
+  && ok "a SessionStart record nested too deep is skipped; the records either side are still counted" \
+  || bad "deep SessionStart record (rc $rc)" "$S"
 exit $fail

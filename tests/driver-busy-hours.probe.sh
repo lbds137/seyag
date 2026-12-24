@@ -197,4 +197,51 @@ for s in 'odd/' '-home-user-Projects-odd/' 'a..b' '../odd'; do
     && ok "--slug '$s' is a usage error naming the rule" || bad "--slug '$s': rc=$rc out=$(cat "$tmp/out") err=$(cat "$tmp/err")"
 done
 
+# A line nested too deep (RecursionError, not ValueError) is skipped like a broken line; the stack is
+# pinned because how deep is too deep follows the stack size.
+deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deepdir="$CLAUDE_PROJECTS_DIR/-home-user-Projects-deepdemo"
+mkdir -p "$deepdir"
+{ echo '{"type":"assistant","timestamp":"2026-10-26T10:00:00Z","message":{"id":"g1","model":"claude-sonnet-5-5"}}'
+  printf '{"type":"assistant","timestamp":"2026-10-26T10:01:00Z","message":{"id":"d1","model":"claude-opus-5-5"},"x":%s}\n' "$deep"
+  echo '{"type":"assistant","timestamp":"2026-10-26T10:02:00Z","message":{"id":"g2","model":"claude-sonnet-5-5"}}'; } > "$deepdir/s.jsonl"
+out=$( (ulimit -Ss 8192; "$BIN" --slug deepdemo --since 2026-10-26T00:00Z --until 2026-10-26T23:59Z --json 2> "$tmp/err") ); rc=$?
+[ $rc = 0 ] && ! grep -q Traceback "$tmp/err" && [ "$(jq -r .busy_seconds <<< "$out")" = 120 ] \
+  && [ "$(jq -c '.sessions[0].replies_by_model' <<< "$out")" = '{"claude-sonnet-5-5":2}' ] \
+  && ok "a Claude transcript line nested too deep is skipped; the replies either side still count" \
+  || bad "deep Claude line: rc=$rc err=$(cat "$tmp/err") out=$(jq -c . <<< "$out")"
+
+# Antigravity: a workspace_uris value nested too deep reads as no slug; a file:// URI that urlparse
+# refuses (file://[bad) is skipped and the next URI still names the folder; a PLANNER_RESPONSE line
+# nested too deep is skipped while the replies either side count.
+rb_db="$tmp/agy-robust.db"; rb_brain="$tmp/agy-robust-brain"
+rb_uri="$tmp/deep-uri.txt"; printf '%s' "$deep" > "$rb_uri"
+mkdir -p "$rb_brain/agydeepuri/.system_generated/logs" "$rb_brain/agybad/.system_generated/logs" "$rb_brain/agyrobust1/.system_generated/logs"
+python3 -I - "$rb_db" "$rb_uri" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("CREATE TABLE conversation_summaries (conversation_id text primary key, workspace_uris text, nesting_depth int, parent_conversation_id text)")
+rows = [("agydeepuri", open(sys.argv[2]).read()),
+        ("agybad", '["file://[bad", "file:///home/user/Projects/robust"]'),
+        ("agyrobust1", '["file:///home/user/Projects/robust"]')]
+for cid, uris in rows:
+    c.execute("INSERT INTO conversation_summaries VALUES (?, ?, 0, '')", (cid, uris))
+c.commit()
+PY
+cat > "$rb_brain/agydeepuri/.system_generated/logs/transcript.jsonl" <<'EOF'
+{"type":"PLANNER_RESPONSE","created_at":"2026-10-26T14:00:00Z"}
+EOF
+cat > "$rb_brain/agybad/.system_generated/logs/transcript.jsonl" <<'EOF'
+{"type":"USER_INPUT","created_at":"2026-10-26T13:00:00Z"}
+{"type":"PLANNER_RESPONSE","created_at":"2026-10-26T13:02:00Z"}
+EOF
+{ echo '{"type":"USER_INPUT","created_at":"2026-10-26T10:10:00Z"}'
+  printf '{"type":"PLANNER_RESPONSE","created_at":"2026-10-26T10:11:00Z","x":%s}\n' "$deep"
+  echo '{"type":"PLANNER_RESPONSE","created_at":"2026-10-26T10:12:00Z"}'; } > "$rb_brain/agyrobust1/.system_generated/logs/transcript.jsonl"
+out=$( (ulimit -Ss 8192; SYG_AGY_SUMMARIES_DB="$rb_db" SYG_AGY_BRAIN_DIR="$rb_brain" "$BIN" --slug robust --since 2026-10-26T00:00Z --until 2026-10-26T23:59Z --json 2> "$tmp/err") ); rc=$?
+[ $rc = 0 ] && ! grep -q Traceback "$tmp/err" && [ "$(jq -r .busy_seconds <<< "$out")" = 240 ] \
+  && jq -e '(.sessions | any(.session == "agyrobust1" and .busy_seconds == 120 and .replies_by_model.agy == 1)) and (.sessions | any(.session == "agybad" and .busy_seconds == 120)) and ((.sessions | any(.session == "agydeepuri")) | not)' <<< "$out" >/dev/null \
+  && ok "agy: a too-deep workspace_uris, a urlparse-refused URI and a too-deep PLANNER_RESPONSE are skipped; the rest counts" \
+  || bad "agy robust rows: rc=$rc err=$(cat "$tmp/err") out=$(jq -c . <<< "$out")"
+
 exit $fail

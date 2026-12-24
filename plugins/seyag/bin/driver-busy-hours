@@ -124,7 +124,7 @@ def session_stats(path, since, until, gap):
         for line in fh:
             try:
                 row = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(row, dict) or row.get("type") == "api-request-blob":
                 continue
@@ -154,7 +154,7 @@ def agy_slug_of_uris(workspace_uris_raw):
         return ""
     try:
         uris = json.loads(workspace_uris_raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return ""
     if not isinstance(uris, list):
         return ""
@@ -162,7 +162,10 @@ def agy_slug_of_uris(workspace_uris_raw):
         if not isinstance(u, str):
             continue
         if u.startswith("file://"):
-            p = urllib.parse.unquote(urllib.parse.urlparse(u).path)
+            try:
+                p = urllib.parse.unquote(urllib.parse.urlparse(u).path)
+            except ValueError:
+                continue  # a URI urlparse refuses (an unclosed "[" in the host): the next URI may still name the folder
         elif u.startswith("/"):
             p = u
         else:
@@ -182,7 +185,7 @@ def agy_session_stats(path, since, until, gap):
         for line in fh:
             try:
                 row = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(row, dict):
                 continue

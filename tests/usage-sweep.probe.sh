@@ -1349,4 +1349,33 @@ ot=$(run_in "$OF" --since 2026-09-24T01:00Z --until 2026-09-25T00:00Z)
 grep -qF "note: 1 file(s) last written before the window were not opened" <<<"$ot" \
   && ok "the text output notes the old file that was not opened" || bad "text output lacks the not-opened note"
 
+# A line nested too deep (RecursionError, not ValueError) is skipped like a broken line, in a transcript
+# and in the readings log, and the good lines around it still count. The stack is pinned: how deep is
+# too deep follows the stack size.
+deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+mkdir -p "$T/plain-projects/slugP" "$T/deep-projects/slugD"
+{ line g1 2026-09-24T02:00:00Z 10 2 0 text; line g2 2026-09-24T02:10:00Z 20 4 0 text; } > "$T/plain-projects/slugP/s.jsonl"
+{ line g1 2026-09-24T02:00:00Z 10 2 0 text
+  printf '{"type":"assistant","timestamp":"2026-09-24T02:05:00Z","requestId":"r-d1","message":{"id":"d1","model":"claude-sonnet-4-6","content":[{"type":"text"}],"usage":{"input_tokens":99,"output_tokens":9,"cache_read_input_tokens":0}},"x":%s}\n' "$deep"
+  line g2 2026-09-24T02:10:00Z 20 4 0 text; } > "$T/deep-projects/slugD/s.jsonl"
+tp=$(env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/plain-projects" "$US" --since 2026-09-24T01:00Z --until 2026-09-24T05:00Z --json); rp=$?
+td=$( (ulimit -Ss 8192; env -i HOME="$T" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/deep-projects" "$US" --since 2026-09-24T01:00Z --until 2026-09-24T05:00Z --json 2> "$T/deep-t.err") ); rd_t=$?
+[ $rp = 0 ] && [ $rd_t = 0 ] && ! grep -q Traceback "$T/deep-t.err" \
+  && jq -e '.total_weighted > 0' <<<"$tp" >/dev/null \
+  && [ "$(jq .total_weighted <<<"$td")" = "$(jq .total_weighted <<<"$tp")" ] \
+  && ok "a transcript line nested too deep is skipped; the usage lines either side still count" \
+  || bad "deep transcript line: rc=$rp/$rd_t total plain=$(jq -c .total_weighted <<<"$tp") deep=$(jq -c .total_weighted <<<"$td") err=$(cat "$T/deep-t.err")"
+
+RH="$T/deep-home"; RL_DEEP="$RH/.local/state/claude-usage/readings.jsonl"; mkdir -p "$(dirname "$RL_DEEP")"
+{ rd 40.0 1790208000 30.0
+  rd 40.0 1790215200 55.0
+  printf '{"weekly_pct":40.0,"epoch":1790216000,"five_hour_pct":56.0,"x":%s}\n' "$deep"
+  rd 65.0 1790226000 40.0
+  rd 65.0 1790229600 70.0; } > "$RL_DEEP"
+rj=$( (ulimit -Ss 8192; env -i HOME="$RH" PATH=/usr/bin:/bin CLAUDE_PROJECTS_DIR="$T/plain-projects" "$US" --since 2026-09-24T01:15Z --until 2026-09-24T05:30Z --points --json 2> "$T/deep-r.err") ); rr=$?
+[ $rr = 0 ] && ! grep -q Traceback "$T/deep-r.err" \
+  && jq -e '.points.readings_used == 4 and .points.readings_skipped == 1' <<<"$rj" >/dev/null \
+  && ok "a readings line nested too deep is skipped and counted as skipped; the readings either side are used" \
+  || bad "deep readings line: rc=$rr used=$(jq -c .points.readings_used <<<"$rj") skipped=$(jq -c .points.readings_skipped <<<"$rj") err=$(cat "$T/deep-r.err")"
+
 exit $fail

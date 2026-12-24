@@ -225,7 +225,7 @@ def read_readings(path):
                                  "prev_epoch": prev_epoch,
                                  "five_hour_resets_at": fh_reset,
                                  "weekly_resets_at": wk_reset})
-            except (AttributeError, KeyError, TypeError, ValueError):
+            except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
                 skipped += 1  # a malformed line, or a JSON-valid one with wrong-typed values
                 continue
     readings.sort(key=lambda r: r["epoch"])
@@ -761,7 +761,7 @@ def main():
                     continue
                 try:
                     e = json.loads(raw)
-                except ValueError:
+                except (ValueError, RecursionError):
                     # The '"usage"' test is a heuristic: a broken line counts only when its text names usage.
                     if is_report_target and '"usage"' in raw:
                         skipped += 1  # a live session's half-written last line
