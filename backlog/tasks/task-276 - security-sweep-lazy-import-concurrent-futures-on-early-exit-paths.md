@@ -1,9 +1,10 @@
 ---
 id: TASK-276
 title: 'security-sweep: lazy-import concurrent.futures on early-exit paths'
-status: To Do
+status: Ruled Out
 assignee: []
 created_date: '2026-11-28T16:35:00Z'
+updated_date: '2026-12-24T12:15:00Z'
 labels:
   - bin
   - faster-tests
@@ -28,3 +29,8 @@ Promote when: the security-sweep probe is again in the suite's top 5 after 5/N l
 - [ ] #2 A/B with at least 5 runs per arm recorded in the PR, with mean and spread
 - [ ] #3 security-sweep probe green; output parity on every row
 <!-- AC:END -->
+
+- Ruled out on measurement (a3af6088). 80 interleaved calls per arm on an early exit (a usage error): mean 170.4 ms with the import at the top, 156.4 ms with it moved, spread about 21 ms, on a loaded host. So about 14 ms per early exit.
+- Only refusals and `--help` can gain. A cache hit goes through the thread pool too, so it still pays the import; the description above is wrong on that.
+- By reading `tests/security-sweep.probe.sh`, about six of its calls exit early: under 0.1 s of a 58.7 s probe. The 11 s projected above came from three noisy runs per arm.
+- Reopen if cache hits stop using the pool: then every session start would gain.

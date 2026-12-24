@@ -1,9 +1,10 @@
 ---
 id: TASK-293
 title: 'claude-usage: cut per-call forks (jq reads, date) — probe per-invocation cost'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-29T07:25:00Z'
+updated_date: '2026-12-24T12:21:00Z'
 labels:
   - bin
   - faster-tests
@@ -27,7 +28,12 @@ Promote when: the claude-usage probe is in the suite's top 5 after 7/N lands, or
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 execs per call measured before/after with the same hermetic command, recorded in the PR
-- [ ] #2 claude-usage probe green; origin/main probe green against the new bin
-- [ ] #3 probe A/B with at least 5 runs per arm, mean and spread, load stated
+- [x] #1 execs per call measured before/after with the same hermetic command, recorded in the PR
+- [x] #2 claude-usage probe green; origin/main probe green against the new bin
+- [x] #3 probe A/B with at least 5 runs per arm, mean and spread, load stated
 <!-- AC:END -->
+
+- Shipped in #957 (d60a6d87). The clock and dirname/readlink forks had already gone with TASK-414; this folded the three jq reads of the cache into one, the host `sed` into bash, and skips `mkdir` when the log folder exists.
+- Measured: `--ok` median 86 to 65 ms (50 interleaved calls, loaded host); base probe 53.6 to 48.8 s mean, 5 runs per arm on the cloud VM at load under 1.
+- A cache that is not one whole JSON document now reads as no data in every mode.
+- The review lows from #957 are carried in the lows file.
