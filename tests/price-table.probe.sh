@@ -29,6 +29,8 @@
 
 set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/deep-line-row.sh
+. "$REPO/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 PT="$REPO/plugins/seyag/bin/price-table"
 [ -f "$PT" ] || { echo "price-table.probe: no price-table at $PT"; exit 2; }
 fail=0
@@ -238,7 +240,7 @@ chmod 600 "$T/noperm.json" 2>/dev/null || true
 # must match. The stack is pinned for the audit runs only (in subshells, status checked): how
 # deep is too deep follows the stack size.
 mkdir -p "$T/deep/p"
-deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deep=$(deep_json)
 g1="{\"type\":\"assistant\",\"message\":{\"model\":\"deep-good-one\"},\"timestamp\":\"$recent\"}"
 g2="{\"type\":\"assistant\",\"message\":{\"model\":\"deep-good-two\"},\"timestamp\":\"$recent\"}"
 printf '%s\n%s\n' "$g1" "$g2" >"$T/deep/p/a.jsonl"

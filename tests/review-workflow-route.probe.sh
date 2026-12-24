@@ -9,7 +9,9 @@
 #  - the pull request's tree is kept as data, for the reviewed commit only (RT11);
 #  - triggers, conditions, permissions, prompts and concurrency are wired to match (RT12);
 #  - automerge and post-merge run only when they may, by evaluating their conditions (RT13);
-#  - which claude-review steps run per event, route and lane, evaluated the same way (RT14).
+#  - which claude-review steps run per event, route and lane, evaluated the same way (RT14);
+#  - the readers in tests/workflow-steps.sh read a field header with a trailing comment or
+#    spaces and digits in a key, and name a step that has no `run: |` script (RT15).
 # Scripts are cut from the workflow and run under `bash -e` with stub gh and sleep.
 # Usage: tests/review-workflow-route.probe.sh   (writes only in a temp dir)
 
@@ -631,6 +633,42 @@ while IFS= read -r name; do
 done <<<"$(step_names claude-review)" >"$tmp/steps.tsv"
 is "RT14a: every claude-review step has a name, used once" "$(job_block claude-review | grep -c '^      - ')" "$(cut -f 1 "$tmp/steps.tsv" | sort -u | grep -c .)"
 table "RT14b" steps "$tmp/steps.tsv"
+
+# --- RT15. the readers on a fixture: a field header with a trailing comment or spaces, a key
+# with digits, and steps with no `run: |` script. Each reader is called in a subshell with WF set.
+FX="$tmp/fixture.yml"
+printf '%s\n' 'jobs:' '  build:' '    permissions:  # why' '      contents: read' '    env:' \
+  '      A1: one' '      b2_x: two' '    steps:' '      - name: Good step' '        run: |' \
+  '          echo good' '      - name: One line' '        run: echo one' '      - name: Folded' \
+  '        run: >' '          echo folded' '      - name: No run' '        id: x' \
+  '  spaced:' '    permissions:   ' '      actions: write' >"$FX"
+is "RT15a: a field header with a trailing comment is read" "contents: read" \
+  "$(WF="$FX"; job_map build permissions)"
+is "RT15b: a field header with trailing spaces is read" "actions: write" \
+  "$(WF="$FX"; job_map spaced permissions)"
+is "RT15c: entry keys with digits are read" "A1: one;b2_x: two" "$(WF="$FX"; job_map build env)"
+is "RT15d: the field name is a fixed string, not a pattern" "" "$(WF="$FX"; job_map build 'perm.*')"
+# step_probe JOB STEP: runs step_run on the fixture; sets sp_rc, and the files $tmp/so and $tmp/se.
+step_probe() {
+  (WF="$FX"; step_run "$1" "$2" >"$tmp/so" 2>"$tmp/se"); sp_rc=$?
+}
+step_probe build "Good step"
+is "RT15n: a good step early in a long job returns 0" 0 "$(step_run claude-review "Require a decided route" >/dev/null; echo $?)"
+is "RT15e: a good step returns 0" 0 "$sp_rc"
+is "RT15f: a good step prints its script" "echo good" "$(cat "$tmp/so")"
+step_probe build "One line"
+is "RT15g: a one-line run: step returns 1" 1 "$sp_rc"
+is "RT15h: and prints nothing on stdout" "" "$(cat "$tmp/so")"
+is "RT15i: and names the job and the step on stderr" \
+  "step_run: job build, step One line: no run: | script" "$(cat "$tmp/se")"
+step_probe build "Folded"
+is "RT15j: a run: > step returns 1" 1 "$sp_rc"
+step_probe build "No run"
+is "RT15k: a step with no run: returns 1" 1 "$sp_rc"
+step_probe build "Missing"
+is "RT15l: a step that does not exist returns 1" 1 "$sp_rc"
+is "RT15m: and names the job and the step on stderr" \
+  "step_run: job build, step Missing: no run: | script" "$(cat "$tmp/se")"
 
 [ "$fail" = 0 ] && echo "review-workflow-route: all checks passed"
 exit "$fail"

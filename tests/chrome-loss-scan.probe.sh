@@ -5,6 +5,8 @@
 
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/deep-line-row.sh
+. "$ROOT/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 CLS="$ROOT/plugins/seyag/bin/chrome-loss-scan"
 [ -x "$CLS" ] || { echo "FAIL: $CLS is not executable (chmod +x it)"; exit 1; }
 export SYG_CONFIG=0
@@ -170,7 +172,7 @@ done
 # A line nested too deep (RecursionError, not ValueError) is skipped like a broken line, in the Chrome
 # delta scan and in the n/a scan; the good lines either side still decide. The stack is pinned: how
 # deep is too deep follows the stack size.
-deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deep=$(deep_json)
 { delta T1 "$C1" ""
   printf '{"type":"attachment","timestamp":"T2","attachment":{"type":"deferred_tools_delta","addedNames":[],"removedNames":["%s"]},"x":%s}\n' "$C1" "$deep"
   delta T3 "$C2" ""; } > "$P/-a/s-deep.jsonl"

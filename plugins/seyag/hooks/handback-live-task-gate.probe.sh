@@ -19,6 +19,8 @@ unset SYG_DISABLE SYG_ENABLE SYG_PROFILE SYG_HANDBACK_GATE_MAX_DENIES
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/handback-live-task-gate.sh"
 RUN="$SCRIPT_DIR/run.sh"
+# shellcheck source=tests/deep-line-row.sh
+. "$SCRIPT_DIR/../../../tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 
 TMP=$(mktemp -d) || { echo "FAIL [setup]: mktemp"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
@@ -125,7 +127,7 @@ expect "1 one owned live task blocks" 2 "bfake0001  Watch build log" "Refusal 1 
 # transcript with a deep line between its two records must refuse the same way. Two sessions
 # keep the refusal counts apart. The stack is pinned for the hook run only (how deep is too
 # deep follows the stack size).
-DL_LINE=$(printf '{"type":"x","usage":%s}' "$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})")
+DL_LINE=$(printf '{"type":"x","usage":%s}' "$(deep_json)")
 dl_bl=$(bash_launch tudl bfakedl01 'Watch deep line')
 agent_t dl-base a1 "$dl_bl"
 agent_t dl-deep a1 "$(head -n 1 <<<"$dl_bl")" "$DL_LINE" "$(tail -n +2 <<<"$dl_bl")"

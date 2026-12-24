@@ -16,6 +16,8 @@ ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 # shellcheck source=tests/pid-gone.sh
 . "$REPO/tests/pid-gone.sh"
+# shellcheck source=tests/deep-line-row.sh
+. "$REPO/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 
 tmp=$(mktemp -d)
 SRV_PID=""
@@ -599,7 +601,7 @@ leftover=$(find "$tmp/err-replace/cache/claude-statusline" -maxdepth 1 -name '.z
 
 # 11. A line nested too deep (RecursionError, not ValueError) is skipped like a broken line; the good
 # lines around it count. How deep is too deep follows the stack size, so the stack is pinned here.
-deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deep=$(deep_json)
 mkdir -p "$tmp/deep-projects/slugD"
 {
     jq -cn --arg t "$ts" '{type: "assistant", timestamp: $t, message: {model: "glm-5.3", usage: {input_tokens: 100, output_tokens: 50}}}'

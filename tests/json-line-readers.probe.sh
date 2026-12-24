@@ -3,16 +3,18 @@
 # RecursionError. json.loads raises RecursionError (not ValueError) on text nested too deep,
 # so a reader that catches only ValueError stops on that one line instead of skipping it.
 #
-# Rule, over every tracked Python under plugins/seyag (a .py file, a python shebang, or a
-# <<'PY…' heredoc in a shell file; *.probe.sh excluded): a json.loads that sits in a loop or
+# Rule, over every tracked Python under plugins/seyag (a .py file, a python shebang, or a quoted
+# heredoc in a shell file that has a PY marker or whose line holds python; *.probe.sh excluded;
+# a here-string is not a heredoc): a json.loads that sits in a loop or
 # comprehension, or whose argument names line, ln or raw_line, passes when the innermost try
 # that catches ValueError, JSONDecodeError or a wider class also catches RecursionError. An
 # enclosing `except Exception` does not rescue an inner handler that catches ValueError only.
 # A block that does not parse is reported, never skipped.
 #
-# Cannot see: a json.loads outside a loop whose argument has another name; json.load on a file;
-# `from json import loads`; Python in a `python3 -c` string or an unquoted heredoc; readers
-# written in jq (`fromjson?` skips such a line already).
+# Cannot see: a json.loads outside a loop whose argument has another name, `raw` included (it
+# mostly names a program's whole output, not one transcript line, so it stays out of the name
+# set the rule reads); json.load on a file; `from json import loads`; Python in a `python3 -c`
+# string or an unquoted heredoc; readers written in jq (`fromjson?` skips such a line already).
 #
 # Rows: the tree is clean (at least 20 sites judged), then one self-test row per fixture.
 #
@@ -33,11 +35,13 @@ REPO = sys.argv[1]
 failed = 0
 WIDE = {"*", "RecursionError", "RuntimeError", "Exception", "BaseException"}
 TARGET = {"ValueError", "JSONDecodeError"}
+# `raw` is left out on purpose: it mostly names a program's whole output (see the header).
 ARG_NAMES = {"line", "ln", "raw_line"}
 LOOPS = (ast.For, ast.AsyncFor, ast.While, ast.ListComp, ast.GeneratorExp, ast.SetComp, ast.DictComp)
 TRIES = tuple(t for t in (ast.Try, getattr(ast, "TryStar", None)) if t is not None)
 FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
-HEREDOC = re.compile(r"<<-?\s*'(\w*PY\w*)'[^\n]*\n(.*?)\n\1\b", re.S)
+# A quoted heredoc marker (not a here-string, `<<<`): read when the marker has PY or the line has python.
+HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"])(\w+)\1([^\n]*)\n(.*?)\n\2\b", re.S)
 FIX = "write except (ValueError, RecursionError): on the try that parses it"
 
 
@@ -56,7 +60,9 @@ def blocks(path, text):
         yield 0, text
         return
     for m in HEREDOC.finditer(text):
-        yield text[: m.start(2)].count("\n"), m.group(2)
+        line = text[text.rfind("\n", 0, m.start()) + 1 : m.end(3)]
+        if "PY" in m.group(2) or "python" in line:
+            yield text[: m.start(4)].count("\n"), m.group(4)
 
 
 def names(handler):
@@ -110,15 +116,29 @@ def scan(path, text):
 
 
 # ---- the tree -------------------------------------------------------------------------------
+def read_tracked(path):
+    """(text, error): text is None for a directory or a file that is not UTF-8 (skipped); error
+    is the exception name when the path cannot be opened (missing, broken symlink)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read(), None
+    except (IsADirectoryError, UnicodeDecodeError):
+        return None, None
+    except OSError as e:
+        return None, type(e).__name__
+
+
 listed = subprocess.run(["git", "-C", REPO, "ls-files", "--", "plugins/seyag"],
                         capture_output=True, text=True, check=True).stdout.split("\n")
 judged, problems = 0, []
 for rel in listed:
     if not rel or rel.endswith(".probe.sh"):
         continue
-    try:
-        text = open(os.path.join(REPO, rel), encoding="utf-8").read()
-    except (UnicodeDecodeError, IsADirectoryError):
+    text, err = read_tracked(os.path.join(REPO, rel))
+    if err:
+        problems.append(f"{rel}: cannot be read ({err})")
+        continue
+    if text is None:
         continue
     sites, errors = scan(rel, text)
     for ln, msg in errors:
@@ -220,6 +240,62 @@ selftest("json-line-readers: self-test: a parse of a whole file outside a loop i
              """), clean=True)
 selftest("json-line-readers: self-test: a python block that does not parse is reported, not skipped",
          "fixture.py", "def broken(:\n    pass\n", want_line=1)
+selftest("json-line-readers: self-test: the <<\"PYEOF\" heredoc's gap is reported at its file line",
+         "fixture.sh",
+         textwrap.dedent("""\
+             #!/bin/bash
+             x=1
+             python3 -I -B - <<"PYEOF"
+             import json
+             for raw in ["{}"]:
+                 try:
+                     json.loads(raw)
+                 except ValueError:
+                     pass
+             PYEOF
+             """), want_line=7)
+selftest("json-line-readers: self-test: a quoted marker without PY is reported when its line holds python",
+         "fixture.sh",
+         textwrap.dedent("""\
+             #!/bin/bash
+             x=1
+             python3 -I -B - <<'EOF'
+             import json
+             for raw in ["{}"]:
+                 try:
+                     json.loads(raw)
+                 except ValueError:
+                     pass
+             EOF
+             """), want_line=7)
+selftest("json-line-readers: self-test: a here-string is not a heredoc", "fixture.sh",
+         textwrap.dedent("""\
+             #!/bin/bash
+             python3 -I -B - <<< 'PYEOF'
+             import json
+             for raw in ["{}"]:
+                 try:
+                     json.loads(raw)
+                 except ValueError:
+                     pass
+             PYEOF
+             """), clean=True)
+selftest("json-line-readers: self-test: a quoted heredoc fed to cat whose body is not Python is not parsed",
+         "fixture.sh",
+         textwrap.dedent("""\
+             #!/bin/bash
+             cat <<'EOF'
+             this is not python at all ((
+             EOF
+             """), clean=True)
+# A tracked path that cannot be opened is a problem line, not a traceback; a directory is skipped.
+read_result = read_tracked(os.path.join(REPO, "tests", "no-such-file.sh"))
+row(read_result == (None, "FileNotFoundError"),
+    "json-line-readers: self-test: a missing tracked path is a read error, not a traceback",
+    f"got {read_result}")
+row(read_tracked(os.path.join(REPO, "tests")) == (None, None),
+    "json-line-readers: self-test: a directory is skipped, not an error",
+    "a directory did not come back as skipped")
 
 sys.exit(failed)
 PYLINT

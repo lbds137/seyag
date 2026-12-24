@@ -246,7 +246,8 @@ t1=$(date +%s%N)
 rm -f "$LOG.generic1"
 # The retry cap is read from the recorded time.sleep argument, not from a stopwatch: this row loads keys
 # as a module in a Python child, started through run() like the CLI rows, so it gets the same clean
-# environment.
+# environment. A contended TpmLock poll also records its time.sleep(0.1) calls in the same list;
+# the assertion and the printed line count only the sleeps other than that 0.1 s poll.
 py_out=$(run MOCK_MODE=generic1 SYG_KEYS_TIMEOUT_S=40 SYG_KEYS_RETRY_S=60 python3 -I -B - "$K" "$S" <<'PYEOF' 2>&1
 import importlib.machinery
 import importlib.util
@@ -275,9 +276,10 @@ class Clock:
 keys_mod.time = Clock()
 with keys_mod.TpmLock() as tpm:
     out = tpm.decrypt(store_path)
-assert sleeps == [20.0], sleeps
+retry = [s for s in sleeps if s != 0.1]
+assert retry == [20.0], sleeps
 assert out, out
-print("slept", sleeps)
+print("slept", retry)
 PYEOF
 ); rc=$?
 [ $rc = 0 ] && [ "$py_out" = "slept [20.0]" ] \

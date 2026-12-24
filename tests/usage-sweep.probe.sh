@@ -3,6 +3,9 @@
 # Usage: tests/usage-sweep.probe.sh   (from anywhere)
 
 set -uo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/deep-line-row.sh
+. "$REPO/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 US="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/seyag/bin/usage-sweep"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail=0
@@ -1352,7 +1355,7 @@ grep -qF "note: 1 file(s) last written before the window were not opened" <<<"$o
 # A line nested too deep (RecursionError, not ValueError) is skipped like a broken line, in a transcript
 # and in the readings log, and the good lines around it still count. The stack is pinned: how deep is
 # too deep follows the stack size.
-deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deep=$(deep_json)
 mkdir -p "$T/plain-projects/slugP" "$T/deep-projects/slugD"
 { line g1 2026-09-24T02:00:00Z 10 2 0 text; line g2 2026-09-24T02:10:00Z 20 4 0 text; } > "$T/plain-projects/slugP/s.jsonl"
 { line g1 2026-09-24T02:00:00Z 10 2 0 text

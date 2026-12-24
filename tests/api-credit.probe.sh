@@ -22,6 +22,8 @@ ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 # shellcheck source=tests/pid-gone.sh
 . "$REPO/tests/pid-gone.sh"
+# shellcheck source=tests/deep-line-row.sh
+. "$REPO/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 
 export PYTHONDONTWRITEBYTECODE=1
 G="$T/grants.json"
@@ -3541,7 +3543,7 @@ phase_107
 
 # 50. A line nested too deep (RecursionError, not ValueError) is skipped like a broken line. The stack is
 # pinned: how deep is too deep follows the stack size.
-deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deep=$(deep_json)
 DL="$T/deep-ledger"; mkdir -p "$DL"
 # 50a. The ledger read: a too-deep entry-shaped line (cost 100) between two good entries (1.5 + 2.0) is garbage.
 printf '{"session_id":"DEEP","day":"2026-10-05","first_ts":"2026-10-05T11:00:00Z","last_ts":"2026-10-05T11:00:00Z","cost_usd":100,"x":%s}\n' "$deep" > "$DL/deepline.txt"
