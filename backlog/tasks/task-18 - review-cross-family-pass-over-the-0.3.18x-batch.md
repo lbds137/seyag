@@ -27,4 +27,7 @@ vs its own hook on no-RC lanes; a clause that lost its verb) as fix PRs with byt
 cuts (file sits exactly at the 24000 cap; reviewer names a 42-byte cut), F3-F8 (low) as
 follow-ups, F9-F11 (low, keys bin + probe) to the B lane per the lane split; reviewer's
 D1-D5 carry recommended answers for the wording calls.
+
+ROUTED 2026-12-24: F1/F2 go in a core.md fix PR; F3-F8 and the F1 hook gap are TASK-587;
+F9-F11 are TASK-588.
 <!-- SECTION:DESCRIPTION:END -->
