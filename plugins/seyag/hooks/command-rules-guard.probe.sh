@@ -21,7 +21,7 @@ cd "$TMP" || exit 1
 
 # Hermetic: the machine's own rules file and config must not leak in. Every
 # call unsets the knob and the XDG home; a row that needs one passes it back.
-export HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg"
+export HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg" XDG_STATE_HOME="$TMP/state"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME"
 RULES="$TMP/rules"
 
@@ -261,6 +261,124 @@ run_raw "$(jq -nc '{tool_name: "Edit", tool_input: {command: "git stash pop"}, c
 expect_verdict allow "non-Bash tool: silent allow"
 run_raw '{not json' SYG_COMMAND_RULES_FILE="$RULES"
 expect_verdict allow "bad JSON: silent allow"
+
+# --- reason split, whitespace in patterns ---
+# bash_payload_as CMD SID [AID]: bash_payload with a session id and an optional agent id.
+bash_payload_as() {
+  jq -nc --arg c "$1" --arg d "$TMP" --arg s "$2" --arg a "${3:-}" \
+    '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d, session_id: $s, agent_id: $a}'
+}
+
+set_rules 'deny git stash pop*\t# why\n'
+rules_case deny "reason split: a TAB before # starts the reason (deny)" 'git stash pop'
+text_has "reason split: the TAB form shows the reason" "why"
+set_rules 'deny git stash pop*  #why\n'
+rules_case deny "reason split: two spaces before #why (deny)" 'git stash pop'
+text_has "reason split: the two-space form shows the reason" "why"
+set_rules 'deny git stash pop* #\n'
+rules_case deny "reason split: a bare # after the pattern (deny)" 'git stash pop'
+set_rules 'deny echo a #b\n'
+rules_case deny "reason split: deny echo a #b denies echo a" 'echo a'
+
+set_rules 'deny git\tstash  pop*\n'
+rules_case deny "whitespace: a TAB and a double space in the pattern still match" 'git stash pop'
+set_rules 'deny echo a b\n'
+rules_case deny "whitespace: deny echo a b denies echo 'a  b'" "echo 'a  b'"
+
+# --- once per session: the context-only notice shows once per session and agent ---
+set_rules 'bogus git status\n'
+run_raw "$(bash_payload_as 'git log' once-a)" SYG_COMMAND_RULES_FILE="$RULES"
+expect_verdict notice "once: the first context-only call in a session shows the notice"
+run_raw "$(bash_payload_as 'git log' once-a)" SYG_COMMAND_RULES_FILE="$RULES"
+expect_verdict allow "once: the second call in the same session is silent"
+run_raw "$(bash_payload_as 'git log' once-b)" SYG_COMMAND_RULES_FILE="$RULES"
+expect_verdict notice "once: another session gets the notice"
+run_raw "$(bash_payload_as 'git log' once-a sub-1)" SYG_COMMAND_RULES_FILE="$RULES"
+expect_verdict notice "once: the same session with an agent id gets the notice"
+set_rules 'bogus git status\nbogus git push\n'
+run_raw "$(bash_payload_as 'git log' once-a)" SYG_COMMAND_RULES_FILE="$RULES"
+expect_verdict notice "once: the same session after the file gets another bad line: notice"
+
+set_rules 'deny git stash pop*\nbogus git status\n'
+run_raw "$(bash_payload_as 'git stash pop' once-c)" SYG_COMMAND_RULES_FILE="$RULES"
+expect_verdict deny "once: a deny carrying the notice still denies"
+text_has "once: the deny text carries the notice" "bad line(s) 2"
+run_raw "$(bash_payload_as 'git log' once-c)" SYG_COMMAND_RULES_FILE="$RULES"
+expect_verdict notice "once: after a deny carrying the notice, the first context-only call still shows it"
+
+set_rules 'bogus git status\n'
+run_raw "$(bash_payload_as 'git log' '')" SYG_COMMAND_RULES_FILE="$RULES"
+expect_verdict notice "once: an empty session id gets the notice"
+run_raw "$(bash_payload_as 'git log' '')" SYG_COMMAND_RULES_FILE="$RULES"
+expect_verdict notice "once: an empty session id gets the notice again (no marker kept)"
+
+# A session id of ../x is invalid: no marker, and nothing created in its state dir.
+# Positive control first: a valid id in its own state dir does create a file.
+mkdir -p "$TMP/state-pc" "$TMP/state-dd"
+run_raw "$(bash_payload_as 'git log' once-pc)" SYG_COMMAND_RULES_FILE="$RULES" XDG_STATE_HOME="$TMP/state-pc"
+if [ -n "$(find "$TMP/state-pc" -type f)" ]; then pass "once: positive control, a valid id leaves a marker"; else fail_row "once: positive control, a valid id leaves no marker"; fi
+run_raw "$(bash_payload_as 'git log' '../x')" SYG_COMMAND_RULES_FILE="$RULES" XDG_STATE_HOME="$TMP/state-dd"
+expect_verdict notice "once: a session id of ../x gets the notice"
+run_raw "$(bash_payload_as 'git log' '../x')" SYG_COMMAND_RULES_FILE="$RULES" XDG_STATE_HOME="$TMP/state-dd"
+expect_verdict notice "once: a session id of ../x gets the notice again"
+if [ -z "$(find "$TMP/state-dd" -type f)" ]; then pass "once: ../x creates nothing in its state dir"; else fail_row "once: ../x created a file"; fi
+
+# XDG_STATE_HOME naming a regular file: no folder can exist, so every call shows.
+printf 'x' >"$TMP/state-file"
+run_raw "$(bash_payload_as 'git log' once-d)" SYG_COMMAND_RULES_FILE="$RULES" XDG_STATE_HOME="$TMP/state-file"
+expect_verdict notice "once: XDG_STATE_HOME naming a regular file: the notice"
+run_raw "$(bash_payload_as 'git log' once-d)" SYG_COMMAND_RULES_FILE="$RULES" XDG_STATE_HOME="$TMP/state-file"
+expect_verdict notice "once: XDG_STATE_HOME naming a regular file: the notice again"
+
+# --- prune: a marker 40 days old goes once a new marker is made; a fresh one stays ---
+PRUNE="$TMP/state-prune/seyag/command-rules-guard"
+mkdir -p "$PRUNE"
+: >"$PRUNE/old-sid.0123456789abcdef"
+touch -d '40 days ago' "$PRUNE/old-sid.0123456789abcdef"
+: >"$PRUNE/new-sid.0123456789abcdef"
+run_raw "$(bash_payload_as 'git log' once-p)" SYG_COMMAND_RULES_FILE="$RULES" XDG_STATE_HOME="$TMP/state-prune"
+expect_verdict notice "prune: a new session's first call shows the notice (a marker is made)"
+if [ ! -e "$PRUNE/old-sid.0123456789abcdef" ]; then pass "prune: the 40-day-old marker is gone"; else fail_row "prune: the 40-day-old marker stayed"; fi
+if [ -e "$PRUNE/new-sid.0123456789abcdef" ]; then pass "prune: the fresh marker stays"; else fail_row "prune: the fresh marker was pruned"; fi
+
+# --- internal error: the check's own failure is named by type only, never by message ---
+mkdir -p "$TMP/broken"
+cp "$SCRIPT_DIR/command-rules-guard.sh" "$TMP/broken/"
+cp -R "$SCRIPT_DIR/lib" "$TMP/broken/lib"
+printf '\ndef simple_commands(command):\n    raise RuntimeError("fixture-secret-word")\n' >>"$TMP/broken/lib/shell_quotes.py"
+set_rules 'deny git stash pop*\n'
+saved_hook=$HOOK
+HOOK="$TMP/broken/command-rules-guard.sh"
+run_raw "$(bash_payload_as 'git stash pop' once-e)" SYG_COMMAND_RULES_FILE="$RULES"
+expect_verdict notice "internal error: a notice on a denied command"
+text_has "internal error: the notice names the exception type" "RuntimeError"
+text_has "internal error: the notice says the check failed" "check failed"
+text_lacks "internal error: the exception message is not echoed" "fixture-secret-word"
+run_raw "$(bash_payload_as 'git stash pop' once-e)" SYG_COMMAND_RULES_FILE="$RULES"
+expect_verdict notice "internal error: a second run in the same session still gives it"
+HOOK=$saved_hook
+
+# --- spellings (pins: they pass before the fix too) ---
+set_rules 'ask git stash pop*\n'
+rules_case ask "spelling pin: eval 'git stash pop'" "eval 'git stash pop'"
+rules_case ask "spelling pin: a heredoc fed to bash" "bash <<'EOF'
+git stash pop
+EOF"
+rules_case ask "spelling pin: timeout 5 git stash pop" 'timeout 5 git stash pop'
+rules_case ask "spelling pin: env A=1 git stash pop" 'env A=1 git stash pop'
+
+# --- HOME unset: the wrapper's default path agrees with Python's expanduser ---
+home_trace="$TMP/home-trace.err"
+expected_rules=$(env -u HOME python3 -I -c 'import os; print(os.path.join(os.path.expanduser("~"), ".config", "seyag", "command-rules"))')
+env -u HOME -u XDG_CONFIG_HOME -u SYG_COMMAND_RULES_FILE bash -x "$HOOK" </dev/null >/dev/null 2>"$home_trace"
+trace_line=$(grep -m1 '^+* DEFAULT_RULES=' "$home_trace")
+if [ -z "$trace_line" ]; then
+  fail_row "HOME unset: no DEFAULT_RULES trace line"
+elif [ -n "$expected_rules" ] && [ "${trace_line#*DEFAULT_RULES=}" = "$expected_rules" ]; then
+  pass "HOME unset: the default path matches expanduser"
+else
+  fail_row "HOME unset: default path differs from expanduser [trace='$trace_line' expected='$expected_rules']"
+fi
 
 echo "---"
 echo "$count cases"
