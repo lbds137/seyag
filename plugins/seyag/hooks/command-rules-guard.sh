@@ -18,7 +18,8 @@
 #   PATTERN: `*` matches any run of characters, newlines included; every other
 #   character (`?` and `[` too) is literal. It must match the whole command form,
 #   case-sensitively. Runs of whitespace count as one space, in the pattern and
-#   in the command. Example, git only:
+#   in the command; Unicode spaces (a pasted no-break space) are whitespace here,
+#   unlike in bash. Example, git only:
 #     ask git stash pop* # a pop can conflict with work in progress
 #     deny git push --force*
 #   Each simple command is judged in two forms: its words with runners unwrapped,
@@ -50,6 +51,8 @@
 #   - git config keys are matched case-sensitively.
 #   - A config problem notice is context, which agy does not show before a tool
 #     call.
+#   - The once-per-session marker is written before the harness shows the notice,
+#     so a notice the harness drops does not come back in that session.
 #   - An internal error in the check allows, with a notice; a check that cannot
 #     start at all (no python3, a module that does not load) allows silently.
 #   - A project's `.claude/settings.json` `env` block can point
