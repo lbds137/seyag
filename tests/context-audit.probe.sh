@@ -159,6 +159,16 @@ grep -q "name not a slug .*stale_file.md: name: 'Not A Slug'" <<<"$R" && ok "rep
 grep -q "name not a slug .*under_score.md" <<<"$R" && ok "reports an underscore name" || bad "underscore name" "$R"
 grep -q 'index → missing file: gone.md' <<<"$R" && ok "reports an index line with no file" || bad "index missing" "$R"
 grep -q 'not in index .*orphan.md' <<<"$R" && ok "reports a memory missing from the index" || bad "orphan" "$R"
+# A stdout that cannot encode an output character (the arrow, under a non-UTF-8 locale) shows ? for
+# it and the run finishes. The shebang's -I ignores PYTHONIOENCODING, so the row swaps stdout itself.
+AR=$(env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts" python3 -I -B -c 'import io, runpy, sys
+p = sys.argv[1]
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="ascii")
+sys.argv = [p] + sys.argv[2:]
+runpy.run_path(p, run_name="__main__")' "$CA" refs "$T/mem" 2>&1); arc=$?
+[ "$arc" = 0 ] && grep -q 'index ? missing file: gone.md' <<<"$AR" \
+  && ok "an output character stdout cannot encode prints as ? and the run finishes" \
+  || bad "unencodable output character (rc=$arc)" "$AR"
 run refs "$T/nowhere" >/dev/null; [ $? != 0 ] && ok "refs on a missing dir exits non-zero" || bad "missing dir exit"
 
 # 19. A SessionStart record nested too deep (RecursionError, not ValueError) is skipped like a broken line;

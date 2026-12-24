@@ -245,8 +245,9 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
     shell never counts as the yes; the seyag pre-push hook reads the same
     variable. Never set it on your own word.
   - The rules are read from the repository `origin` pushes to; an origin behind
-    an SSH host alias, or with several push URLs, stops as `rules unreadable`:
-    ask the owner.
+    an SSH host alias stops as `rules unreadable`, and one with several push
+    URLs, or a push URL that cannot be read, stops on its own line: ask the
+    owner.
   - A push the server, a hook or a permission check refuses is final: ask the
     owner, and never add force or bypass a rule. Classic branch protection is
     not in the rules list the block reads, so when the push prints
@@ -262,7 +263,10 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
   [ "$(git rev-parse "refs/remotes/origin/pr-$PR")" = "$SHA" ] || { echo "STOP: head moved: PR $PR is no longer at $SHA"; exit 1; }
   merges=$(git rev-list --merges --count "refs/remotes/origin/$BASE..$SHA") && [ "$merges" = 0 ] || { echo 'STOP: merge commit in the head (or the count failed)'; exit 1; }
   git merge-base --is-ancestor "refs/remotes/origin/$BASE" "$SHA" || { echo "STOP: base moved: $BASE is not an ancestor of the head"; exit 1; }
-  url=$(git remote get-url --push --all origin | sed -E 's#//[^@/]*@#//#')
+  urls=$(git remote get-url --push --all origin) || { echo 'STOP: origin push URL unreadable'; exit 1; }
+  case "$urls" in *$'\n'*) echo 'STOP: origin has several push URLs'; exit 1 ;; esac
+  url=$(printf '%s\n' "$urls" | sed -E 's#//[^@/]*@#//#')
+  # the seyag pre-push hook parses origin with github_repo() in hooks/lib/prepush_direct.py (github.com only)
   host=$(printf '%s\n' "$url" | sed -E 's#^[A-Za-z+]+://##; s#^[^@/]*@##; s#[:/].*##')
   [ -n "$host" ] || { echo 'STOP: origin names no host'; exit 1; }
   rules=$(GH_REPO="$url" gh api --hostname "$host" --paginate "repos/{owner}/{repo}/rules/branches/$BASE?per_page=100" --jq '.[].type') || { echo "STOP: rules unreadable for $BASE"; exit 1; }

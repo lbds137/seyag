@@ -60,6 +60,8 @@ cat > "$FIX/tests/notfail.probe.sh" <<'PROBE'
 #!/bin/bash
 echo "  FAIL: indented colon form"
 echo "FAILED not a fail line"
+printf 'FAIL\ttab form\n'
+echo "FAIL"
 exit 1
 PROBE
 cat > "$FIX/tests/green.probe.sh" <<'PROBE'
@@ -252,11 +254,18 @@ out=$( (cd "$FIX" && bash "$TOOL" --expect 'no such text' tests/red2sp.probe.sh 
   && ok "--expect miss on two-space FAIL line: exit 3" \
   || bad "--expect miss two-space (rc $rc; out: $out)"
 
-# Not FAIL lines: indented, FAILED; rc 1 without a FAIL line is INCONCLUSIVE.
+# Not FAIL lines: indented, FAILED, a tab after FAIL, a bare FAIL; rc 1 without a FAIL line is INCONCLUSIVE.
 out=$( (cd "$FIX" && bash "$TOOL" tests/notfail.probe.sh main) 2>&1 ); rc=$?
 [ $rc = 2 ] && grep -qF "INCONCLUSIVE: tests/notfail.probe.sh" <<<"$out" \
-  && ok "non-FAIL lines (indented, FAILED): exit 2 INCONCLUSIVE" \
+  && ok "non-FAIL lines (indented, FAILED, tab, bare FAIL): exit 2 INCONCLUSIVE" \
   || bad "non-FAIL lines (rc $rc; out: $out)"
+
+# The FAIL-line pattern is spelled in this tool (FAIL_RE) and in mutation-canary (FAIL_PATTERN); they must agree.
+mc_pat=$(sed -n "s/^FAIL_PATTERN='\([^']*\)'.*/\1/p" "$SCRIPT_DIR/../plugins/seyag/bin/mutation-canary")
+prc_pat=$(sed -n "s/^FAIL_RE='\([^']*\)'.*/\1/p" "$TOOL")
+[ -n "$prc_pat" ] && [ "$mc_pat" = "$prc_pat" ] \
+  && ok "the FAIL-line pattern is the same in probe-red-check and mutation-canary" \
+  || bad "the FAIL-line pattern differs: probe-red-check [$prc_pat], mutation-canary [$mc_pat]"
 
 # NOT RED: an already-green probe at base; exit 1.
 out=$( (cd "$FIX" && bash "$TOOL" tests/green.probe.sh main) 2>&1 ); rc=$?

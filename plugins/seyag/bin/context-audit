@@ -124,7 +124,7 @@ def printable(text):
 
 
 def say(text):
-    """Print one line of weigh or refs output through printable, so a name never breaks or crashes a row."""
+    """Print one line of weigh or refs output through printable, so a name never breaks a row (main sets stdout to replace what it cannot encode)."""
     print(printable(text))
 
 
@@ -913,6 +913,8 @@ def _parse_measure_root(rest):
 
 
 def main():
+    # A character the locale cannot encode (an arrow, a CJK file name) prints as ? instead of ending the run.
+    sys.stdout.reconfigure(errors="replace")
     args = sys.argv[1:]
     if not args or args[0] in ("-h", "--help"):
         print(__doc__.strip())
