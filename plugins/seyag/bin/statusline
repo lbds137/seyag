@@ -577,6 +577,16 @@ if is_hex6 "${SYG_STATUSLINE_LABEL_COLOR:-}"; then
     label_c="\033[38;2;$((16#${_lc:0:2}));$((16#${_lc:2:2}));$((16#${_lc:4:2}))m"
 fi
 
+# Host label override (opt-in, SYG_STATUSLINE_HOST_LABEL): a non-empty value
+# names an unknown lane's host on the line (known lanes keep their names).
+# Cleaned with the same control-character strip the table names get (clean,
+# above) and capped at 64 characters; empty after cleaning = unset. Read only
+# when set, so the common render runs no extra jq.
+host_label=""
+if [ -n "${SYG_STATUSLINE_HOST_LABEL:-}" ] && command -v jq &> /dev/null; then
+    host_label=$(jq -rn --arg v "$SYG_STATUSLINE_HOST_LABEL" "$clean_def"'$v | clean | .[0:64]')
+fi
+
 # The red threshold: pct_color's red and the critical mark both start here.
 crit_pct=80
 
@@ -871,8 +881,17 @@ if [ -r "$syg_lanes" ] && source "$syg_lanes" 2>/dev/null && declare -F plan_seg
 if [ "$vendor_lane" = unknown ]; then
     # Unknown third vendor: label the lane from the base_url host so the
     # segment stays honest — no z.ai branding, no borrowed quota data. A
-    # malformed base_url has no host to label, so it renders no label.
-    [ -n "$vendor" ] && output="$output${sep}${gray}${vendor}${reset}"
+    # malformed base_url has no host to label, so it renders no label. An
+    # explicit SYG_STATUSLINE_HOST_LABEL wins; else an exact loopback host
+    # (127.0.0.1 or [::1], any port) reads localhost; else the host shows as
+    # it is. Only this label is mapped: detection and quota reads keep the
+    # raw address, and a localhost base URL stays as it is.
+    lane_label=$vendor
+    case $vendor_host in
+        127.0.0.1|'[::1]') lane_label=localhost ;;
+    esac
+    [ -n "$host_label" ] && lane_label=$host_label
+    [ -n "$lane_label" ] && output="$output${sep}${gray}${lane_label}${reset}"
 elif [ "$vendor_lane" = anthropic ] && [ -z "$rl_5h" ] && [ -z "$rl_7d" ]; then
     # Plan lane without rate limits in the input: the label alone. It stays alone
     # even when a fresh usage cache holds a week figure, because no plan reading
