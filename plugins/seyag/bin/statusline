@@ -354,11 +354,13 @@ def f4: try ([.plugins // {} | to_entries[] | select(.key | startswith("seyag@")
 def f5: try ((.version // empty) | @sh "syg_repo=\(text)") catch empty;
 # f6: the model-name table (SYG_STATUSLINE_MODEL_NAMES). A JSON object sets names_ok;
 # its non-empty string for the exact id, else for the id without its bracket tags, sets name_shown
-# with control characters removed. Anything else (a list, a number, an empty string) is not listed.
+# with control characters removed: C0, DEL, the C1 controls (U+0080-U+009F) and the bidi
+# embedding, override and isolate characters (U+202A-U+202E, U+2066-U+2069).
+# Anything else (a list, a number, an empty string) is not listed.
 def f6: try (if type != "object" then empty else . as $t
     | ($id | sub("(\\[[^\\[\\]]+\\])+$"; "")) as $no_br
     | (first(([$id, $no_br][] | select(length > 0)) as $k | $t[$k] | select(type == "string")
-        | gsub("[\\x00-\\x1f\\x7f]"; "") | select(length > 0)) // "") as $v
+        | gsub("[\\x00-\\x1f\\x7f\u0080-\u009f\u202a-\u202e\u2066-\u2069]"; "") | select(length > 0)) // "") as $v
     | @sh "names_ok=1 name_shown=\($v)" end) catch empty;'
 # p2_files[N] is read by group fN. A 0x1e byte, never legal inside JSON, separates the files
 # in the one input, so a file that holds one is left out of it.
@@ -599,6 +601,7 @@ pct_color() {
 # the locale assignment's setlocale warning is silenced and the count falls
 # back to the inherited locale. Split once at each \033[ (0x1f stands for it), so the cost
 # stays linear. A marker without the rest of a color code is text and counts.
+# A backslash pair (gradient's doubled backslash, which echo -e prints as one) counts as one column.
 visible_width() {
     local LC_ALL=C.UTF-8 2>/dev/null
     local _vw_text=${2//$'\x1f'/x} _vw_out _vw_p _vw_rest _vw_parts=()
@@ -610,6 +613,7 @@ visible_width() {
         if [[ $_vw_rest == m* ]]; then _vw_out+=${_vw_rest#m}; else _vw_out+="\\033[$_vw_p"; fi
     done
     trim_nl _vw_out
+    _vw_out=${_vw_out//'\\'/x}
     printf -v "$1" '%s' "${#_vw_out}"
 }
 
