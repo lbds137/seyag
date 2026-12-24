@@ -16,6 +16,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # hook-wired, bin-probe, probe-hook. An entry needs a reason.
 EXEMPT=(
   "bin-probe:zai-spend  alias symlink to zai-usage, kept for PATH callers; tests/zai-usage.probe.sh pins both"
+  "probe-hook:pr-body-ref-gate-written  the files-the-command-writes half of the pr-body-ref-gate probe: one hook, two probe files, balanced probe shards"
   "probe-hook:pr-merge-review-check-review  second half of the pr-merge-review-check probe split (perf13a): one hook, two probe files, balanced probe shards"
 )
 

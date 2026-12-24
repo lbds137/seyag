@@ -90,17 +90,28 @@
 #     or `--body-file "\$F"`), the hook BLOCKS (fail-closed, exit 2) with the
 #     `PR BODY REF GATE — --body-file path not resolvable` banner rather than
 #     passing the file unscanned. A path a command-set name supplies must
-#     already exist when the hook runs, so a file the same command writes
-#     (a heredoc) blocks too; one that exists and is rewritten by the same
-#     command is read as it stood before. `eval` and `source` are not followed.
+#     already exist when the hook runs, unless this command writes it (below).
+#     `eval` and `source` are not followed.
+#     A body file this command writes is judged by what the write leaves in it
+#     (lib/written_files.py): a `cat > F` or `tee F` fed by one heredoc with a
+#     quoted delimiter, or an unquoted one whose body holds no `$`, backtick or
+#     backslash, is scanned as that text.
+#     Any other write (`sed -i`, `printf >`, an append, a second stdout
+#     redirect, a write through another program) is skipped with a note on
+#     stderr, `pr-body-ref-gate: skipped (body file written in this command: F)`,
+#     and the file is not read from disk. Why skip and not block: about one
+#     body-file use in ten writes its file in a way the hook cannot read, mostly
+#     `sed -i`. Not seen: a `>|` redirect, a write through a program the hook
+#     does not know, and `cp`/`mv` into a directory.
 #     A resolved-but-missing literal path (a typo'd or
 #     nonexistent file after expansion) stays fail-open and is intentionally
 #     out of scope (rule 1's command-text scan and any inline `--body` in the
 #     same command still run; `python3`-missing shapes also stay fail-open as
 #     documented in the next bullet). A resolved path is not guaranteed to
-#     name the same file the live shell opens: a relative path after an
-#     in-command cd resolves against the payload cwd, so it reads the stale
-#     view. A word that starts bare stops at its first quote
+#     name the same file the live shell opens: a relative path resolves against
+#     the directory the PR write runs in, which an in-command cd moves (so
+#     `cd sub && gh pr create --body-file b.md` reads sub/b.md). A word that
+#     starts bare stops at its first quote
 #     (`$D/"sub"/x.md` reads `$D/`), so a wrapper's closing quote is never
 #     taken into the path; that word degrades.
 #   - When `python3` is missing or fails, the hook itself still runs — only its
@@ -157,13 +168,14 @@
 #     from a literal to `$N`. A command family registered via
 #     SYG_PR_BODY_EXTRA_COMMANDS is matched by name and needs no `pulls/N`
 #     at all.
-#   - A RELATIVE --body-file path resolves against this hook's own cwd (it
-#     inherits the harness's working directory; nothing cds on its behalf), not
-#     the wrapped command's
-#     cwd — `cd sub/dir && gh pr create --body-file ./x.md` therefore fails
-#     the readability check, and only that FILE's content is lost; rule 1's
-#     command text scan and extract_pr_body's inline-value attempts both
-#     still run.
+#   - A RELATIVE --body-file path resolves against the directory the PR write
+#     runs in: the module walks an in-command `cd`, so `cd sub/dir && gh pr
+#     create --body-file ./x.md` reads sub/dir/x.md. The bash judgment body that
+#     runs only when python3 is missing or broken still resolves it against the
+#     hook's own cwd (nothing cds on its behalf there), so `cd sub/dir && gh pr
+#     create --body-file ./x.md` fails its readability check, and only that
+#     FILE's content is lost; rule 1's command text scan and extract_pr_body's
+#     inline-value attempts both still run.
 #   - `gh pr create --fill` sources the body from commit messages with no
 #     --body flag at all, so the pre-filter passes it through unscanned.
 #     Closing it would mean reconstructing the body from git log (or
@@ -911,9 +923,11 @@ else
       echo
       echo "This hook reads a literal path, a variable from its environment, or a"
       echo "variable this command sets to a literal path. It does not run command"
-      echo "substitutions, and a variable path must name a file that already exists."
+      echo "substitutions, and a variable path must name a file that already exists"
+      echo "or one this command writes with a quoted heredoc."
       echo
-      echo "Fix: write the body file in an earlier call, then pass its literal path."
+      echo "Fix: write the body file in an earlier call, then pass its literal path,"
+      echo "or pass the text itself with --body."
       echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     } >&2
     exit 2

@@ -164,6 +164,13 @@ run "body file written by > in the same command: skipped" 0 'body file written i
   "printf 'x' > miss.md && gh pr create --base main --body-file miss.md"
 run "body file written by tee in the same command: skipped" 0 'body file written in this command' \
   "printf 'x' | tee miss.md && gh pr create --base main --body-file miss.md"
+run "quoted heredoc with a ## heading written in the same command: skipped" 0 'body file written in this command' \
+  "cat > miss.md <<'EOF'
+## heading
+EOF
+gh pr create --base main --body-file miss.md"
+run "a write AFTER the PR create still blocks" 2 "$BANNER" \
+  "gh pr create --base main --body-file miss.md && printf 'x' > miss.md"
 run "a write to another file does not skip" 2 "$BANNER" \
   "printf 'x' > other.md && gh pr create --base main --body-file miss.md"
 run "glued short flags -Bmain -Fmiss.md" 2 "$BANNER" \

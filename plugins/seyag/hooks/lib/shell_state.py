@@ -51,7 +51,7 @@ MAX_WORLDS = 64
 # and read from a gh command's own prefix.
 TRACKED_ENV = ("GH_REPO", "GIT_DIR", "GIT_WORK_TREE")
 CD_OPTION_RE = re.compile(r"^-[LPe@]+$")
-_VAR_REF_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
+VAR_REF_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
 _ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)$", re.S)
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _BUILTIN_RUNNERS = {"builtin", "command"}
@@ -137,7 +137,7 @@ def expand_vars(word, state):
             val = os.environ.get(name)
         return val if val else m.group(0)
 
-    return _VAR_REF_RE.sub(_sub, word)
+    return VAR_REF_RE.sub(_sub, word)
 
 
 def expand_home(word):

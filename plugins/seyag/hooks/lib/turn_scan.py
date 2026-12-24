@@ -13,6 +13,8 @@ Public functions:
     strip_code(text)            strip fenced code blocks, then inline code spans
     tool_uses(turn)             yield assistant tool_use blocks in the turn
     bash_write_targets(cmd)     strict list of paths a Bash command writes
+    command_write_targets(argv) paths one walked command (argv, quoting gone) writes
+    script_write_targets(text)  paths Python/Node/Perl/Ruby code text writes
     command_argvs(cmd)          argv of each simple command, runners unwrapped
     tail_command_argvs(cmd)     argv of the LAST statement of an ambiguous cmd
     has_tracker_filing(cmd)     True when cmd holds a tracker CLI filing call
@@ -255,6 +257,176 @@ def _interpreter_heredoc_bodies(cmd):
     return bodies
 
 
+def _command_writes(raw, values, add):
+    """Add to `add` every path the one simple command `raw` writes, in command order.
+
+    `raw` holds the command's words and `values` is the `_tagged` value table of the
+    text it came from (None when the words are already unquoted, as `command_write_targets`
+    passes them)."""
+    if not raw:
+        return
+
+    # 1. Output redirections, read from the tagged words: a quoted `>` carries a
+    # tag, so it never equals the operator.
+    i = 0
+    while i < len(raw):
+        w = raw[i]
+        if _WRITE_REDIR_OP.match(w):
+            if i + 1 < len(raw):
+                t = _resolve(raw[i + 1], values)
+                if t and not t.startswith("&"):
+                    add(t)
+            i += 2
+            continue
+        m = _WRITE_REDIR_GLUED.match(w)
+        if m:
+            # A blank in the target is allowed only when it came from a quoted span
+            # (`>'a b.md'`): an unquoted blank would have split the word.
+            quoted = values is not None and any(
+                _TAG_BASE <= ord(c) < _TAG_BASE + len(values) for c in m.group(1)
+            )
+            t = _resolve(m.group(1), values)
+            if t and not t.startswith("&") and (quoted or not any(c.isspace() for c in t)):
+                add(t)
+        i += 1
+
+    argv_t, _ = unwrap_runners(raw)
+    argv_t = strip_redirections(argv_t)
+    if not argv_t:
+        return
+    argv = [_resolve(w, values) for w in argv_t]
+    prog = os.path.basename(argv[0])
+
+    # 2. Inline code of an interpreter: `python3 -c "..."`, `node -e "..."`.
+    if _INTERPRETER_RE.match(prog):
+        for j in range(1, len(argv) - 1):
+            if argv[j] in ("-c", "-e"):
+                _extract_script_writes(argv[j + 1], add)
+
+    # 3. `tee`: every non-option operand in the simple command.
+    if prog == "tee":
+        opts_done = False
+        for a in argv[1:]:
+            if not opts_done and a == "--":
+                opts_done = True
+                continue
+            if not opts_done and a.startswith("-"):
+                continue
+            if a:
+                add(a)
+        return
+
+    # 4. `sed -i` and `perl -i...`: file operands after the script, or all
+    # non-option operands when `-e` or `-f` is present.
+    if prog in ("sed", "perl"):
+        in_place = False
+        has_script_opt = False
+        operands = []
+        opts_done = False
+        args = argv[1:]
+        j = 0
+        while j < len(args):
+            a = args[j]
+            if opts_done:
+                if a:
+                    operands.append(a)
+                j += 1
+                continue
+            if a == "--":
+                opts_done = True
+                j += 1
+                continue
+            if a.startswith("--") and prog == "sed":
+                if a == "--in-place" or a.startswith("--in-place="):
+                    in_place = True
+                elif a in ("--expression", "--file"):
+                    has_script_opt = True
+                    j += 2
+                    continue
+                elif a.startswith(("--expression=", "--file=")):
+                    has_script_opt = True
+                j += 1
+                continue
+            if a.startswith("-") and a != "-":
+                flags = a[1:]
+                if "i" in flags:
+                    in_place = True
+                    if prog == "sed" and flags == "i" and j + 1 < len(args) and args[j + 1] == "":
+                        j += 2
+                        continue
+                pre_i, sep, post_i = flags.partition("i")
+                active_flags = pre_i + ("i" if sep else "")
+                if sep and post_i[:1] in ("p", "n", "e", "E", "f", "r", "s", "z", "u"):
+                    active_flags += post_i
+                script_chars = ("e", "f", "E") if prog == "perl" else ("e", "f")
+                if any(c in active_flags for c in script_chars):
+                    has_script_opt = True
+                    if active_flags[-1:] in script_chars and (
+                        not sep or post_i == active_flags[len(pre_i) + 1 :]
+                    ):
+                        j += 2
+                        continue
+                j += 1
+                continue
+            if a:
+                operands.append(a)
+            j += 1
+        if in_place:
+            file_ops = operands if has_script_opt else operands[1:]
+            for f in file_ops:
+                add(f)
+        return
+
+    # 5. `cp`, `mv` and `install`: the target is the `-t DIR` / `--target-directory`
+    # value when given (the operands are then sources), else the last operand.
+    if prog in ("cp", "mv", "install"):
+        target_dir = None
+        operands = []
+        opts_done = False
+        args = argv[1:]
+        j = 0
+        while j < len(args):
+            a = args[j]
+            j += 1
+            if opts_done:
+                if a:
+                    operands.append(a)
+            elif a == "--":
+                opts_done = True
+            elif a.startswith("--target-directory="):
+                target_dir = a.split("=", 1)[1]
+            elif a == "--target-directory":
+                target_dir = args[j] if j < len(args) else None
+                j += 1
+            elif a.startswith("--"):
+                continue
+            elif a.startswith("-") and a != "-":
+                # A short cluster: `-t DIR`, `-tDIR`, `-rt DIR`; `-S SUFFIX` takes a value too.
+                for k in range(1, len(a)):
+                    if a[k] not in "St":
+                        continue
+                    rest = a[k + 1 :]
+                    if rest:
+                        value = rest
+                    else:
+                        value = args[j] if j < len(args) else None
+                        j += 1
+                    if a[k] == "t":
+                        target_dir = value
+                    break
+            elif a.startswith("-"):
+                continue
+            elif a:
+                operands.append(a)
+        if target_dir:
+            add(target_dir if target_dir.endswith("/") else target_dir + "/")
+            return
+        min_ops = 1 if prog == "install" else 2
+        if len(operands) >= min_ops:
+            add(operands[-1])
+        return
+
+
 def _collect(cmd, sink):
     """Add to `sink` every path `cmd` writes, in command order."""
     # Heredoc bodies are data here; the interpreter ones are scanned separately.
@@ -262,171 +434,32 @@ def _collect(cmd, sink):
     text, values = _tagged(scan_text)
 
     for raw in simple_commands(text):
-        if not raw:
-            continue
-
-        # 1. Output redirections, read from the tagged words: a quoted `>` carries a
-        # tag, so it never equals the operator.
-        i = 0
-        while i < len(raw):
-            w = raw[i]
-            if _WRITE_REDIR_OP.match(w):
-                if i + 1 < len(raw):
-                    t = _resolve(raw[i + 1], values)
-                    if t and not t.startswith("&"):
-                        sink.add(t)
-                i += 2
-                continue
-            m = _WRITE_REDIR_GLUED.match(w)
-            if m:
-                # A blank in the target is allowed only when it came from a quoted span
-                # (`>'a b.md'`): an unquoted blank would have split the word.
-                quoted = values is not None and any(
-                    _TAG_BASE <= ord(c) < _TAG_BASE + len(values) for c in m.group(1)
-                )
-                t = _resolve(m.group(1), values)
-                if t and not t.startswith("&") and (quoted or not any(c.isspace() for c in t)):
-                    sink.add(t)
-            i += 1
-
-        argv_t, _ = unwrap_runners(raw)
-        argv_t = strip_redirections(argv_t)
-        if not argv_t:
-            continue
-        argv = [_resolve(w, values) for w in argv_t]
-        prog = os.path.basename(argv[0])
-
-        # 2. Inline code of an interpreter: `python3 -c "..."`, `node -e "..."`.
-        if _INTERPRETER_RE.match(prog):
-            for j in range(1, len(argv) - 1):
-                if argv[j] in ("-c", "-e"):
-                    _extract_script_writes(argv[j + 1], sink.add)
-
-        # 3. `tee`: every non-option operand in the simple command.
-        if prog == "tee":
-            opts_done = False
-            for a in argv[1:]:
-                if not opts_done and a == "--":
-                    opts_done = True
-                    continue
-                if not opts_done and a.startswith("-"):
-                    continue
-                if a:
-                    sink.add(a)
-            continue
-
-        # 4. `sed -i` and `perl -i...`: file operands after the script, or all
-        # non-option operands when `-e` or `-f` is present.
-        if prog in ("sed", "perl"):
-            in_place = False
-            has_script_opt = False
-            operands = []
-            opts_done = False
-            args = argv[1:]
-            j = 0
-            while j < len(args):
-                a = args[j]
-                if opts_done:
-                    if a:
-                        operands.append(a)
-                    j += 1
-                    continue
-                if a == "--":
-                    opts_done = True
-                    j += 1
-                    continue
-                if a.startswith("--") and prog == "sed":
-                    if a == "--in-place" or a.startswith("--in-place="):
-                        in_place = True
-                    elif a in ("--expression", "--file"):
-                        has_script_opt = True
-                        j += 2
-                        continue
-                    elif a.startswith(("--expression=", "--file=")):
-                        has_script_opt = True
-                    j += 1
-                    continue
-                if a.startswith("-") and a != "-":
-                    flags = a[1:]
-                    if "i" in flags:
-                        in_place = True
-                        if prog == "sed" and flags == "i" and j + 1 < len(args) and args[j + 1] == "":
-                            j += 2
-                            continue
-                    pre_i, sep, post_i = flags.partition("i")
-                    active_flags = pre_i + ("i" if sep else "")
-                    if sep and post_i[:1] in ("p", "n", "e", "E", "f", "r", "s", "z", "u"):
-                        active_flags += post_i
-                    script_chars = ("e", "f", "E") if prog == "perl" else ("e", "f")
-                    if any(c in active_flags for c in script_chars):
-                        has_script_opt = True
-                        if active_flags[-1:] in script_chars and (
-                            not sep or post_i == active_flags[len(pre_i) + 1 :]
-                        ):
-                            j += 2
-                            continue
-                    j += 1
-                    continue
-                if a:
-                    operands.append(a)
-                j += 1
-            if in_place:
-                file_ops = operands if has_script_opt else operands[1:]
-                for f in file_ops:
-                    sink.add(f)
-            continue
-
-        # 5. `cp`, `mv` and `install`: the target is the `-t DIR` / `--target-directory`
-        # value when given (the operands are then sources), else the last operand.
-        if prog in ("cp", "mv", "install"):
-            target_dir = None
-            operands = []
-            opts_done = False
-            args = argv[1:]
-            j = 0
-            while j < len(args):
-                a = args[j]
-                j += 1
-                if opts_done:
-                    if a:
-                        operands.append(a)
-                elif a == "--":
-                    opts_done = True
-                elif a.startswith("--target-directory="):
-                    target_dir = a.split("=", 1)[1]
-                elif a == "--target-directory":
-                    target_dir = args[j] if j < len(args) else None
-                    j += 1
-                elif a.startswith("--"):
-                    continue
-                elif a.startswith("-") and a != "-":
-                    # A short cluster: `-t DIR`, `-tDIR`, `-rt DIR`; `-S SUFFIX` takes a value too.
-                    for k in range(1, len(a)):
-                        if a[k] not in "St":
-                            continue
-                        rest = a[k + 1 :]
-                        if rest:
-                            value = rest
-                        else:
-                            value = args[j] if j < len(args) else None
-                            j += 1
-                        if a[k] == "t":
-                            target_dir = value
-                        break
-                elif a.startswith("-"):
-                    continue
-                elif a:
-                    operands.append(a)
-            if target_dir:
-                sink.add(target_dir if target_dir.endswith("/") else target_dir + "/")
-                continue
-            min_ops = 1 if prog == "install" else 2
-            if len(operands) >= min_ops:
-                sink.add(operands[-1])
-            continue
-
+        _command_writes(raw, values, sink.add)
     for body in _interpreter_heredoc_bodies(cmd):
         _extract_script_writes(body, sink.add)
+
+
+def command_write_targets(argv):
+    """The ordered, de-duplicated paths one simple command writes, from its argv.
+
+    `argv` is a command as `shell_state.walk` hands it over: quoting already gone, so a
+    quoted `'>x'` argument reads as a write. Redirection words stay in it, as the walk
+    keeps them. `[]` for an empty argv. Otherwise the same targets `bash_write_targets`
+    reads from the same command's text, with the same recognised shapes."""
+    if not argv:
+        return []
+    sink = _Sink([], set())
+    _command_writes(argv, None, sink.add)
+    return sink.items
+
+
+def script_write_targets(text):
+    """The literal file targets of Python, Node, Perl or Ruby code `text` writes (the
+    `open(..., 'w')`, `Path(...).write_text`, `writeFileSync` shapes `bash_write_targets`
+    reads from an interpreter's `-c`/`-e` argument or heredoc body)."""
+    sink = _Sink([], set())
+    _extract_script_writes(text, sink.add)
+    return sink.items
 
 
 _AMBIGUOUS_HASH = re.compile(r"(?:^|\s)#")
