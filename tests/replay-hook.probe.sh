@@ -456,6 +456,62 @@ grep -qxF "ask: Proceed with turn 1?" <<<"$out_ask_post" \
   && ok "AskUserQuestion PostToolUse replay: same-message command ask triggered reminder, pointer-only ask stayed silent" \
   || bad "AskUserQuestion PostToolUse replay hit set wrong: $out_ask_post"
 
+# Ask replay streams the log (TASK-69 item 5): each prefix is the log cut at the
+# ask's line (PreToolUse: before its message's first line), grown from one pass;
+# the hook never inherits the log's descriptor 4; the non-Bash branch never
+# slurps the log with [inputs.
+GT="$T/grow"
+mkdir -p "$GT/tests" "$GT/plugins/seyag/hooks" "$GT/ask-grow"
+cp "$RH" "$GT/tests/replay-hook.sh"
+GT_RH="$GT/tests/replay-hook.sh"
+cat > "$GT/plugins/seyag/hooks/fixture-grow.sh" <<'EOF'
+#!/bin/bash
+# Reports the line count, cksum and fd-4 presence of the transcript prefix it is handed; always blocks.
+tp=$(jq -r '.transcript_path')
+fd4=N
+[ -e /proc/self/fd/4 ] && fd4=Y
+echo "stub: lines=$(wc -l < "$tp") sum=$(cksum < "$tp") fd4=$fd4" >&2
+exit 2
+EOF
+GL="$GT/ask-grow/grow-session.jsonl"
+cat > "$GL" <<'EOF'
+{"type":"user","uuid":"u-grow-1","isMeta":null,"message":{"content":"start"}}
+{"type":"assistant","cwd":"/tmp/fixture-project","message":{"id":"m1","content":[{"type":"text","text":"FIRST"}]}}
+{"type":"assistant","cwd":"/tmp/fixture-project","message":{"id":"m1","content":[{"type":"tool_use","id":"tu-grow-1","name":"AskUserQuestion","input":{"questions":[{"question":"Ask one?","options":[]}]}}]}}
+this line is not JSON at all
+{"type":"user","uuid":"u-grow-2","isMeta":null,"message":{"content":"next"}}
+{"type":"assistant","cwd":"/tmp/fixture-project","message":{"id":"m2","content":[{"type":"text","text":"SECOND"}]}}
+{"type":"assistant","cwd":"/tmp/fixture-project","message":{"id":"m2","content":[{"type":"tool_use","id":"tu-grow-2","name":"AskUserQuestion","input":{"questions":[{"question":"Ask two?","options":[]}]}}]}}
+{"type":"assistant","cwd":"/tmp/fixture-project","message":{"id":"m1","content":[{"type":"tool_use","id":"tu-grow-3","name":"AskUserQuestion","input":{"questions":[{"question":"Ask three?","options":[]}]}}]}}
+EOF
+# Reference for the stub's line: the same count and cksum as head -n N of the log.
+grow_ref() { printf 'stub: lines=%s sum=%s\n' "$(head -n "$1" "$GL" | wc -l)" "$(head -n "$1" "$GL" | cksum)"; }
+grow_ref_pre=$({ grow_ref 1; grow_ref 5; grow_ref 1; })
+grow_ref_post=$({ grow_ref 3; grow_ref 7; grow_ref 8; })
+
+out_grow_pre=$("$GT_RH" fixture-grow --tool AskUserQuestion --event PreToolUse --since 1 --slug ask-grow --projects-dir "$GT" 2>&1)
+[ "$(grep '^stub: ' <<<"$out_grow_pre" | sed 's/ fd4=.*//')" = "$grow_ref_pre" ] \
+  && ok "ask replay: each prefix is the log cut before the ask's message" \
+  || bad "ask replay PreToolUse prefixes differ from head -n CUT: $(grep '^stub: ' <<<"$out_grow_pre" | tr '\n' '|')"
+
+out_grow_post=$("$GT_RH" fixture-grow --tool AskUserQuestion --event PostToolUse --since 1 --slug ask-grow --projects-dir "$GT" 2>&1)
+[ "$(grep '^stub: ' <<<"$out_grow_post" | sed 's/ fd4=.*//')" = "$grow_ref_post" ] \
+  && ok "ask replay: PostToolUse prefix runs to the ask's own line" \
+  || bad "ask replay PostToolUse prefixes differ from head -n CUT: $(grep '^stub: ' <<<"$out_grow_post" | tr '\n' '|')"
+
+if [ -d /proc/self/fd ]; then
+  [ "$(grep -c '^stub: .* fd4=N$' <<<"$out_grow_pre")" -eq 3 ] \
+    && ok "ask replay: the hook does not inherit the log's descriptor" \
+    || bad "ask replay: the hook inherited descriptor 4: $(grep '^stub: ' <<<"$out_grow_pre" | tr '\n' '|')"
+else
+  ok "ask replay: the hook does not inherit the log's descriptor (no /proc)"
+fi
+
+_grow_body=$(sed -n '/PREFIX_FILE=/,$p' "$RH")
+[ -n "$_grow_body" ] && ! grep -qF '[inputs' <<<"$_grow_body" \
+  && ok "ask replay streams the log: the non-Bash branch holds no [inputs" \
+  || bad "ask replay streams the log: the non-Bash branch still holds [inputs (or its range was empty)"
+
 # Large-payload early-exit regression (TASK-38): a hook that exits 0 without
 # reading stdin must never be counted as blocked via SIGPIPE (rc 141) under
 # set -uo pipefail across all four Bash/AskUserQuestion x PreToolUse/PostToolUse
