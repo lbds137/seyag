@@ -21,7 +21,8 @@ directory are not built (no file read, diff or log run).
 
 Commands are found with the shared splitter (lib/shell_quotes.py): top-level
 pipelines, wrapper strings such as `bash -c '…'`, and command substitutions
-(two levels deep). A command whose own prefix holds `bypass_assignment` (e.g.
+(up to `MAX_SUBSTITUTION_DEPTH` levels deep).
+A command whose own prefix holds `bypass_assignment` (e.g.
 `SYG_ALLOW_SESSION_URL=1 git commit …`, `env SYG_ALLOW_SESSION_URL=1 gh …`)
 yields nothing; a mention elsewhere in the text does not count. When
 `SYG_GH_WRAPPERS` (a whitespace-separated token list; opt-in, empty by default;
@@ -717,14 +718,20 @@ def pushed_messages(sources, directory):
     return out
 
 
+# How many substitution levels all_pipelines reads: reading every level costs time
+# quadratic in the nesting depth, so the cap bounds that.
+MAX_SUBSTITUTION_DEPTH = 8
+
+
 def all_pipelines(text, depth=0, shell_fed=None):
-    """The pipelines of `text` and of its command-substitution spans, two levels
-    deep. `shell_fed` (None: `names_shell(text)`, decided on the outermost text)
-    is carried down, so a span nested in text a shell runs is read too."""
+    """The pipelines of `text` and of its command-substitution spans, up to
+    `MAX_SUBSTITUTION_DEPTH` levels deep. `shell_fed` (None: `names_shell(text)`,
+    decided on the outermost text) is carried down, so a span nested in text a
+    shell runs is read too."""
     if shell_fed is None:
         shell_fed = names_shell(text)
     result = list(command_pipelines(text))
-    if depth < 2:
+    if depth < MAX_SUBSTITUTION_DEPTH:
         for span in executed_spans(text, shell_fed):
             result.extend(all_pipelines(span, depth + 1, shell_fed))
     return result
