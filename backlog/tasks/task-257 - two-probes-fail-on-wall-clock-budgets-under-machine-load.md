@@ -1,9 +1,10 @@
 ---
 id: TASK-257
 title: 'probes: wall-clock budgets fail under machine load (turn-end-shape-gate, mutation-canary, lossy-pipe-guard)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-26T17:22:00Z'
+updated_date: '2026-12-24T00:12:00Z'
 labels:
   - tests
   - lane-a
@@ -24,3 +25,15 @@ A full `bash tests/run-probes.sh -j 4` run on 2026-11-26 (load average about 30â
 
 All three assert a wall-clock budget, so a loaded machine turns them red with no defect, and a red gate on unrelated code costs a re-run. Fix shape: sweep the probes for every wall-clock bound (this list is a sample, not an inventory), and keep each budget's intent (catching a quadratic regex, catching a restore that never runs) without the wall clock. For example, measure the child's CPU time instead of elapsed time, scale the budget by a measured baseline, or retry once only on a timeout exit. Pin it by re-running the probes under artificial load (N busy loops) before and after.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done in #923 and #926. The probes were swept for elapsed-time bounds, the three named here included.
+
+- Rows that catch slow code now measure the CPU time of the code, through the new `tests/cpu-time.sh`.
+- Rows that catch a hang or a lost kill keep a wall clock with a wide gap (a 60 s hang against a 30 s bound), or check a marker file the held process leaves behind.
+- Wait and kill rows no longer depend on a window of a few seconds.
+
+Shown by mutation: the broken code turned its row red for the rows listed in both PRs. Not shown: the pr-merge "deep" row was not reached by its canary, and no original failure was reproduced by load alone, so there is no before/after run under artificial load.
+<!-- SECTION:FINAL_SUMMARY:END -->
