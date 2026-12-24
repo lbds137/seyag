@@ -1,7 +1,8 @@
 """Shared native Antigravity (agy) presence-lock discovery and metadata lookup.
 
 Standard library only; no side effects on import. Used by session-context and
-session-stalled via `python3 -I -B`.
+session-stalled via `python3 -I -B`, and by session-log and driver-busy-hours for
+`cwd_of_uris` and `slug_of_cwd`.
 """
 
 import fcntl
@@ -19,6 +20,7 @@ from pathlib import Path
 
 CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")  # C0, DEL, C1, and the line and paragraph separators
+WORKTREE_RE = re.compile(r"/\.claude/worktrees/[^/]+/?$")  # a trailing worktree folder of a workspace path
 HEADLESS_SUBCMDS = {
     "usage", "models", "agents", "agent", "conversations", "mcp",
     "plugin", "plugins", "acp", "help", "update", "install",
@@ -265,6 +267,14 @@ def cwd_of_uris(raw_uris):
     return fallback_git
 
 
+def slug_of_cwd(cwd):
+    """The project-folder slug of a workspace path: a trailing worktree folder is dropped, then every character
+    other than an ASCII letter or digit becomes "-". "" for an empty cwd."""
+    if not cwd:
+        return ""
+    return re.sub(r"[^A-Za-z0-9]", "-", WORKTREE_RE.sub("", cwd))
+
+
 def folder_of(cwd, cache=None):
     """Resolve main-checkout folder name for cwd (mapping worktrees to their repo)."""
     if not cwd:
@@ -272,7 +282,7 @@ def folder_of(cwd, cache=None):
     store = {} if cache is None else cache
     if cwd in store:
         return store[cwd]
-    stripped = re.sub(r"/\.claude/worktrees/[^/]+/?$", "", cwd)
+    stripped = WORKTREE_RE.sub("", cwd)
     result = None
     if os.path.isdir(cwd):
         try:
