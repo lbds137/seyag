@@ -1,9 +1,10 @@
 ---
 id: TASK-573
 title: One transcript line nested too deep switches Stop hooks off
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-24T00:56:00Z'
+updated_date: '2026-12-24T02:23:00Z'
 labels:
   - hooks
 dependencies: []
@@ -35,7 +36,13 @@ Fix shape: `except (ValueError, RecursionError)` at each site, as #927 and #930 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each hook above gives the same answer with and without a deep line in the transcript, with a row that was red first and pins the stack at 8 MB
-- [ ] #2 `price-table` skips the line and still counts the good ones around it
-- [ ] #3 A new transcript reader that catches only `ValueError` is caught by a check, or the reason for not adding one is recorded here
+- [x] #1 Each hook above gives the same answer with and without a deep line in the transcript, with a row that was red first and pins the stack at 8 MB
+- [x] #2 `price-table` skips the line and still counts the good ones around it
+- [x] #3 A new transcript reader that catches only `ValueError` is caught by a check, or the reason for not adding one is recorded here
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Done in #932 (3cd07d0b). Every listed site gave a different answer with a deep line before the fix and the same one after. tests/json-line-readers.probe.sh is the check for new readers; its header lists what it cannot see. Parses of a hook's own input are a separate task.
+<!-- SECTION:NOTES:END -->
