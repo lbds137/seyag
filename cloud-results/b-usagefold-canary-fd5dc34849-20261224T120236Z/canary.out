@@ -1,0 +1,102 @@
+=== ab nproc=4
+=== ab run=1 arm=a ms=53842 rc=0 ok=458 fail=0 load=0.75
+=== ab run=1 arm=b ms=47122 rc=0 ok=458 fail=0 load=0.82
+=== ab run=2 arm=b ms=48056 rc=0 ok=458 fail=0 load=0.56
+=== ab run=2 arm=a ms=51354 rc=0 ok=458 fail=0 load=0.56
+=== ab run=3 arm=a ms=53440 rc=0 ok=458 fail=0 load=0.69
+=== ab run=3 arm=b ms=46023 rc=0 ok=458 fail=0 load=0.58
+=== ab run=4 arm=b ms=48408 rc=0 ok=458 fail=0 load=0.74
+=== ab run=4 arm=a ms=52767 rc=0 ok=458 fail=0 load=0.67
+=== ab run=5 arm=a ms=56463 rc=0 ok=458 fail=0 load=0.64
+=== ab run=5 arm=b ms=54257 rc=0 ok=458 fail=0 load=0.66
+=== two_docs
+baseline: green
+mutation-canary: journal /tmp/tmp.4bvDNuiNEf/two_docs/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: cache with two JSON documents: rc=0 out=[] err=[claude-usage: --ok pass lane=anthropic meter=5h 5h=10%<90% week=50%<75% source=api]
+restore: byte-identical /tmp/tmp.4bvDNuiNEf/two_docs/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== two_docs rc=0
+=== ok_no_check
+baseline: green
+mutation-canary: journal /tmp/tmp.4bvDNuiNEf/ok_no_check/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 5 new failing lines)
+FAIL: gate cache no weekly figure (limits-only): rc=0 out=[] err=[claude-usage: --ok pass lane=anthropic meter=week week=0%<75% source=api]
+FAIL: gate cache no weekly figure (null-util): rc=0 out=[] err=[claude-usage: --ok pass lane=anthropic meter=5h 5h=10%<90% week=0%<75% source=api]
+FAIL: gate cache no weekly figure (str-util): rc=1 out=[] err=[claude-usage: --ok FAIL lane=anthropic meter=5h 5h=%>=90% week=%>=75% source=api]
+FAIL: cache JSON then garbage: rc=1 out=[] err=[claude-usage: --ok FAIL lane=anthropic meter=5h 5h=%>=90% week=%>=75% source=api] json=[{"five_hour_pct":0,"five_hour_resets_at":0,"seconds_to_reset":0,"weekly_pct":0,"weekly_resets_at":0,"scoped":"","routed":0,"lane":"anthropic","as_of":1798114446,"source":"none"}]
+FAIL: cache with two JSON documents: rc=1 out=[] err=[claude-usage: --ok FAIL lane=anthropic meter=5h 5h=%>=90% week=%>=75% source=api]
+restore: byte-identical /tmp/tmp.4bvDNuiNEf/ok_no_check/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== ok_no_check rc=0
+=== json_no_check
+baseline: green
+mutation-canary: journal /tmp/tmp.4bvDNuiNEf/json_no_check/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL: --json malformed cache (rc 0): {"five_hour_pct":0,"five_hour_resets_at":0,"seconds_to_reset":0,"weekly_pct":0,"weekly_resets_at":0,"scoped":"","routed":0,"lane":"anthropic","as_of":1798114438,"source":"api"}
+FAIL: cache JSON then garbage: rc=1 out=[] err=[claude-usage: --ok FAIL lane=anthropic meter=cache source=none: the usage cache holds no weekly figure] json=[{"five_hour_pct":0,"five_hour_resets_at":0,"seconds_to_reset":0,"weekly_pct":0,"weekly_resets_at":0,"scoped":"","routed":0,"lane":"anthropic","as_of":1798114451,"source":"api"}]
+FAIL: --json source no weekly figure: {"five_hour_pct":10,"five_hour_resets_at":4070908800,"seconds_to_reset":2272794328,"weekly_pct":0,"weekly_resets_at":0,"scoped":"","routed":0,"lane":"anthropic","as_of":1798114472,"source":"api"}
+restore: byte-identical /tmp/tmp.4bvDNuiNEf/json_no_check/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== json_no_check rc=0
+=== posture_no_check
+baseline: green
+mutation-canary: journal /tmp/tmp.4bvDNuiNEf/posture_no_check/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: --posture null weekly: out=[week posture: wind-down 75% (no new units) · stop 80% (checkpoint, wake at reset) · now 0%]
+FAIL: --posture null weekly after reset: out=[week posture: wind-down 75% (no new units) · stop 80% (checkpoint, wake at reset) · now 0% (cache 10m old) (week reset since cache)]
+restore: byte-identical /tmp/tmp.4bvDNuiNEf/posture_no_check/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== posture_no_check rc=0
+=== keep_userinfo
+baseline: green
+mutation-canary: journal /tmp/tmp.4bvDNuiNEf/keep_userinfo/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: equiv: userinfo on z.ai: claude-usage 'unknown:probeuser:s3cr3t-probe@z.ai', statusline 'zai', want 'zai' / 'zai' (cu: probeuser:s3cr3t-probe@z.ai-routed (gate passes; Anthropic plan idle) · 5h 10% (resets 00:00, in 631331h 46m) · week 50% (resets Wed Jan 7 00:00, in 26311d 11h) · Fable 0% of its own weekly cap | sl: 0% (1k) · X · z.ai 5h: 10% wk: 20% · session $0.00 · /tmp/ · ▲0/▼0)
+FAIL: userinfo: a credential reached the output: probeuser:s3cr3t-probe@z.ai-routed (gate passes; Anthropic plan idle) · 5h 10% (resets 00:00, in 631331h 46m) · week 50% (resets Wed Jan 7 00:00, in 26311d 11h) · Fable 0% of its own weekly cap0% (1k) · X · z.ai 5h: 10% wk: 20% · session $0.00 · /tmp/ · ▲0/▼0
+restore: byte-identical /tmp/tmp.4bvDNuiNEf/keep_userinfo/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== keep_userinfo rc=0
+=== keep_port
+baseline: green
+mutation-canary: journal /tmp/tmp.4bvDNuiNEf/keep_port/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: credentialed base URL: rc=0 all=[ claude-usage: --ok pass lane=unknown gate=pass-through source=none (provider enforces its own cap) api.z.ai:443-routed (gate passes; Anthropic plan idle) · 5h 10% (resets 00:00, in 631331h 46m) · week 99% (resets Wed Jan 7 00:00, in 26311d 11h) · Fable 100% of its own weekly cap {"five_hour_pct":10,"five_hour_resets_at":4070908800,"seconds_to_reset":2272794374,"weekly_pct":99,"weekly_resets_at":4071427200,"scoped":"Fable 100%","routed":1,"lane":"unknown","as_of":1798114423,"source":"api"}]
+restore: byte-identical /tmp/tmp.4bvDNuiNEf/keep_port/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== keep_port rc=0
+=== fold_ambient
+baseline: green
+mutation-canary: journal /tmp/tmp.4bvDNuiNEf/fold_ambient/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 3 new failing lines)
+FAIL: uppercase z.ai host tr_TR: rc=0 out=[] err=[claude-usage: --ok pass lane=unknown gate=pass-through source=none (provider enforces its own cap)]
+FAIL: uppercase OpenRouter host tr_TR: rc=0 out=[] err=[claude-usage: --ok pass lane=unknown gate=pass-through source=none (provider enforces its own cap)]
+FAIL: uppercase Anthropic host tr_TR: rc=0 out=[] err=[claude-usage: --ok pass lane=unknown gate=pass-through source=none (provider enforces its own cap)]
+restore: byte-identical /tmp/tmp.4bvDNuiNEf/fold_ambient/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== fold_ambient rc=0
+=== scoped_newline
+baseline: green
+mutation-canary: journal /tmp/tmp.4bvDNuiNEf/scoped_newline/.git/mutation-canary
+CAUGHT: bash tests/claude-usage.probe.sh fails under the mutation (rc 1, 17 new failing lines)
+FAIL: plain line scoped name: 5h 10% · week 50% · Q"B\x y 7%
+FAIL: plain line scoped name with backslash and newline: 5h 10% · week 50% · a\b
+FAIL: --all plan line (rc 0): Anthropic plan: 5h 10% (resets 00:00, in 631331h 46m) · week 50% (resets Wed Jan 7 00:00, in 26311d 11h) · Fable 0%
+FAIL: --all z.ai line: got [ of its own weekly cap], want [z.ai: 5h 42% (resets 13:16, in 1h 2m) · week 17% (resets 18:16, in 30h 2m)]
+FAIL: --all credit line: z.ai: 5h 42% (resets 13:16, in 1h 2m) · week 17% (resets 18:16, in 30h 2m)
+FAIL: --all z.ai no resets:  of its own weekly cap
+FAIL: --all z.ai local:  of its own weekly cap
+FAIL: --all z.ai silent:  of its own weekly cap
+FAIL: --all z.ai ellipsis:  of its own weekly cap
+FAIL: --all credit spent: z.ai: no data
+FAIL: --all credit zero: z.ai: no data
+FAIL: --all credit no expiry: z.ai: no data
+FAIL: --all credit exact: z.ai: no data
+FAIL: --all credit fail: z.ai: no data
+FAIL: no 5h plain line: week 50% (resets Wed Jan 7 00:00, in 26311d 11h) · Fable 7%
+FAIL: no 5h --all: Anthropic plan: week 50% (resets Wed Jan 7 00:00, in 26311d 11h) · Fable 7%
+FAIL: no 5h --json: {"five_hour_pct":0,"five_hour_resets_at":0,"seconds_to_reset":0,"weekly_pct":50,"weekly_resets_at":4071427200,"scoped":"Fable 0%\n","routed":0,"lane":"anthropic","five_hour_absent":true,"as_of":1798114450,"source":"api"}
+restore: byte-identical /tmp/tmp.4bvDNuiNEf/scoped_newline/plugins/seyag/bin/claude-usage
+mutation-canary: caught
+=== scoped_newline rc=0
+=== done
