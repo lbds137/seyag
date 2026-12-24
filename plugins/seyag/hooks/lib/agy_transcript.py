@@ -36,8 +36,8 @@ handoff-pick-check treats a stored offset only as "a write at or before this
 offset already fired" (`newest_write_off <= stored`), so a stale offset can
 only suppress one re-fire, never crash or block.
 
-Shared by `plugins/seyag/bin/session-log`, `plugins/seyag/bin/relay-ruling`, and
-`plugins/seyag/bin/session-stalled` via explicit imports of these helpers/constants.
+`plugins/seyag/bin/session-log` and `plugins/seyag/bin/relay-ruling` import these helpers;
+`plugins/seyag/bin/session-stalled` imports only AGY_STEP_TYPES.
 """
 
 import contextlib
@@ -63,7 +63,7 @@ _ANS_LINE_RE = re.compile(r"^A(\d+):\s*(.*)")
 def user_body(raw):
     """Return the user's text from an agy USER_INPUT content string.
 
-    Shared by `plugins/seyag/bin/session-log` and `plugins/seyag/bin/relay-ruling`."""
+    Used by `convert_records` here, `plugins/seyag/bin/session-log` and `plugins/seyag/bin/relay-ruling`."""
     start = raw.find("<USER_REQUEST>")
     if start != -1:
         end = raw.rfind("</USER_REQUEST>")
@@ -264,7 +264,7 @@ def _load_state(state_path):
 def _parse(line):
     try:
         obj = json.loads(line.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None
     return obj if isinstance(obj, dict) else None
 

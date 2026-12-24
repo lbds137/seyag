@@ -121,6 +121,19 @@ agent_t s1 a1 "$(bash_launch tu1 bfake0001 'Watch build log')"
 hook s1 a1
 expect "1 one owned live task blocks" 2 "bfake0001  Watch build log" "Refusal 1 of 3"
 
+# 1-deep. A transcript line nested too deep is skipped like a broken one: the same agent
+# transcript with a deep line between its two records must refuse the same way. Two sessions
+# keep the refusal counts apart. The stack is pinned for the hook run only (how deep is too
+# deep follows the stack size).
+DL_LINE=$(printf '{"type":"x","usage":%s}' "$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})")
+dl_bl=$(bash_launch tudl bfakedl01 'Watch deep line')
+agent_t dl-base a1 "$dl_bl"
+agent_t dl-deep a1 "$(head -n 1 <<<"$dl_bl")" "$DL_LINE" "$(tail -n +2 <<<"$dl_bl")"
+for dl_sid in dl-base dl-deep; do
+  ERR=$(payload "$dl_sid" a1 SubagentHandback | (ulimit -Ss 8192 || exit 99; XDG_STATE_HOME="$STATE" bash "$HOOK" 2>&1 >/dev/null)); RC=$?
+  expect "1-deep $dl_sid: deep line between good records still refuses" 2 "bfakedl01  Watch deep line" "Refusal 1 of 3"
+done
+
 # 2. only text: nothing owned, nothing blocks.
 agent_t s2 a1 "$(text_turn 'Report ready.')"
 hook s2 a1

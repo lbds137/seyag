@@ -109,6 +109,10 @@ check 2 "Bash handoff write + no pick token blocks" "$TMP/bash-nopick.jsonl" "" 
   '!SYG_HANDOFF_PATHS' \
   '!SYG_HANDOFF_CMDS'
 
+# shellcheck source=tests/deep-line-row.sh
+. "$SCRIPT_DIR/../../../tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
+deep_row "Bash handoff + no pick: deep line between good lines still blocks" 2 "$TMP/bash-nopick.jsonl" '{"stop_hook_active":false,"transcript_path":"TX"}'
+
 # --- 2. Same Bash handoff write + each pick token → exit 0 --------------------
 mktx_bash "$TMP/bash-keep.jsonl" "myrole --set widget --handoff 'unit 3 done'" \
   "Handoff on disk. Pick: keep (reply due within the hour)."

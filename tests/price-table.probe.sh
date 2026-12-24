@@ -232,6 +232,27 @@ else
 fi
 chmod 600 "$T/noperm.json" 2>/dev/null || true
 
+# Deep-line row: a transcript line nested too deep is skipped like a broken one, so the two
+# uncovered ids on the good lines around it are reported exactly as without it. The same file
+# is audited twice (good lines only, then with the deep line between them) and the outputs
+# must match. The stack is pinned for the audit runs only (in subshells, status checked): how
+# deep is too deep follows the stack size.
+mkdir -p "$T/deep/p"
+deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+g1="{\"type\":\"assistant\",\"message\":{\"model\":\"deep-good-one\"},\"timestamp\":\"$recent\"}"
+g2="{\"type\":\"assistant\",\"message\":{\"model\":\"deep-good-two\"},\"timestamp\":\"$recent\"}"
+printf '%s\n%s\n' "$g1" "$g2" >"$T/deep/p/a.jsonl"
+dbase=$( (ulimit -Ss 8192 || exit 99; CLAUDE_PROJECTS_DIR="$T/deep" "$PT" --audit 2>&1; echo "rc=$?") ); pin1=$?
+{ printf '%s\n' "$g1"; printf '{"type":"assistant","message":{"model":"deep-deep-id"},"z":%s}\n' "$deep"; printf '%s\n' "$g2"; } >"$T/deep/p/a.jsonl"
+ddeep=$( (ulimit -Ss 8192 || exit 99; CLAUDE_PROJECTS_DIR="$T/deep" "$PT" --audit 2>&1; echo "rc=$?") ); pin2=$?
+if [ "$pin1" = 0 ] && [ "$pin2" = 0 ] && [ "$dbase" = "$ddeep" ] \
+  && grep -q 'uncovered: deep-good-one' <<<"$ddeep" && grep -q 'uncovered: deep-good-two' <<<"$ddeep"; then
+  ok "--audit: a deep line between good lines leaves the report unchanged (both good ids reported)"
+else
+  bad "--audit with a deep line: pin=$pin1/$pin2, outputs equal=$([ "$dbase" = "$ddeep" ] && echo yes || echo no): $ddeep"
+fi
+rm -rf "$T/deep" # later rows audit $T itself
+
 # --audit: fixture corpus, timestamps relative to now.
 # main: covered ids only. subagent: an uncovered id (recent), a <synthetic>
 # marker, and an uncovered id on a garbage-timestamp line. extra: an uncovered

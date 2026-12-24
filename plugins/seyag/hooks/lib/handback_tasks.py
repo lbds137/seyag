@@ -171,7 +171,7 @@ def _parsed_lines(fh):
     for raw in fh:
         try:
             yield json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
 
 

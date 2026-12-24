@@ -1346,6 +1346,21 @@ runlog streak-a "$SL"
 [ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] && [ -e "$TMP/state/compact-streak-streak-a" ] \
   && ok "compact-streak: 5 3 8 gives the line and leaves the once-per-session marker" \
   || bad "compact-streak 5 3 8: expected the line and a marker" "$OUT"
+# Deep-line row: a transcript line nested too deep is skipped like a broken one, so the streak
+# still prints. The good transcript and the same file with a deep line after its first line
+# must both give the line; two session ids keep the once-per-session markers apart. The stack
+# is pinned for the hook run only (in a subshell, status checked): how deep is too deep follows
+# the stack size.
+DEEP_LINE=$(printf '{"type":"x","usage":%s}' "$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})")
+{ head -n 1 "$SL"; printf '%s\n' "$DEEP_LINE"; tail -n +2 "$SL"; } >"$TMP/streak-538-deep.jsonl"
+for dv in "streak-deep-base:$SL" "streak-deep-deep:$TMP/streak-538-deep.jsonl"; do
+  dsid=${dv%%:*} dlog=${dv#*:}
+  dres=$( (ulimit -Ss 8192 || exit 99; runlog "$dsid" "$dlog"; printf '%s %s' "$RC" "$OUT") ); pin=$?
+  RC=${dres%% *}; OUT=${dres#* }
+  [ "$pin" = 0 ] && [ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] \
+    && ok "compact-streak: 5 3 8 still gives the line when the transcript has a deep line (${dsid#streak-deep-})" \
+    || bad "compact-streak 5 3 8 with a deep line (${dsid#streak-deep-}): expected the line (pin=$pin rc=$RC)" "$OUT"
+done
 runlog streak-a "$SL"
 [ "$RC" = 0 ] && [ -z "$OUT" ] && ok "compact-streak: the same session again gives nothing" || bad "compact-streak repeat: expected empty output" "$OUT"
 SL2="$TMP/streak-538-nolast.jsonl"

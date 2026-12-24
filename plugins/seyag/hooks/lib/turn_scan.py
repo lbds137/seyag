@@ -77,7 +77,7 @@ def tail_lines(path, tail_bytes=TAIL_BYTES):
 
 def load_records(path):
     """Read up to TAIL_BYTES from the end of `path` and return parsed JSON records,
-    or None on OSError. Skips lines that are not JSON."""
+    or None on OSError. Skips lines that are not JSON or are nested too deep to parse."""
     try:
         lines = tail_lines(path)
     except OSError:
@@ -89,7 +89,7 @@ def load_records(path):
             continue
         try:
             records.append(json.loads(ln))
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             continue
     return records
 

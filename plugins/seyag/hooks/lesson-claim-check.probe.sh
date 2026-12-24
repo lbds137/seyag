@@ -65,11 +65,15 @@ check_lam() { # $1=expected_exit $2=label $3=transcript $4=lam $5=stop_active
   if [ "$got" != "$1" ]; then echo "FAIL [$got≠$1]: $2"; fail=1; else echo "ok   [$got]: $2"; fi
 }
 
+# shellcheck source=tests/deep-line-row.sh
+. "$SCRIPT_DIR/../../../tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
+
 CLAIM="One lesson, now in my notes: next time I'll name the branch worktree-x."
 
 # ── Block (2) cases ──────────────────────────────────────────────────────────
 mktx "$TMP/b1.jsonl" "$CLAIM" "$TMP/proj/notes/roles/me.md"
 check 2 "block: claim + Edit of role-file-shaped notes path" "$TMP/b1.jsonl"
+deep_row "block: deep line between good lines still blocks" 2 "$TMP/b1.jsonl" '{"stop_hook_active":false,"transcript_path":"TX"}'
 
 mktx "$TMP/b2.jsonl" "$CLAIM"
 check 2 "block: claim + no tool use" "$TMP/b2.jsonl"

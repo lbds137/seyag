@@ -366,7 +366,7 @@ for off, ln in zip(offsets, lines):
         continue
     try:
         records.append((off, json.loads(ln)))
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         continue
 
 turn_start = None

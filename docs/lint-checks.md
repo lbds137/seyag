@@ -6,7 +6,7 @@ Each check reads the whole repo or a whole file set, so it can fail on a change 
 |---|---|
 | any shell file | `tests/shell-syntax.probe.sh`; the driver also runs `plugins/seyag/bin/shellcheck-gate -S warning` |
 | a file in `tests/`, or a hook probe | `tests/pipe-early-exit.probe.sh` |
-| a Python file | `tests/shell-syntax.probe.sh` |
+| a Python file | `tests/shell-syntax.probe.sh`, `tests/json-line-readers.probe.sh` |
 | Python started from a file under `plugins/` | `tests/python-isolation.probe.sh` |
 | an environment setting, or the files that read one | `python3 tests/config-reference.py --check`, `tests/config-env.probe.sh` |
 | a probe that runs a tool from `plugins/seyag/bin/`, or a hook through `run.sh` | `tests/config-hermeticity.probe.sh` |

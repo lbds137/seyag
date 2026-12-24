@@ -73,12 +73,16 @@ check() { # $1=expected_exit $2=label $3=transcript $4=stop_active $5+=stderr re
   echo "ok   [$got]: $2"
 }
 
+# shellcheck source=tests/deep-line-row.sh
+. "$SCRIPT_DIR/../../../tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
+
 CMD='gh pr merge 1 --rebase'
 Q1="Merge it? Run: ! $CMD"
 
 # 1. command only in the question → fires, banner names it
 mktx "$TMP/1.jsonl" "$Q1" "Done. Run the line when ready."
 check 2 "command only in the question fires" "$TMP/1.jsonl" "" 'ASK-DIALOG COMMAND' "$CMD"
+deep_row "command only in the question: deep line between good lines still fires" 2 "$TMP/1.jsonl" '{"stop_hook_active":false,"transcript_path":"TX"}'
 
 # 2. fenced in the closing → silent
 mktx "$TMP/2.jsonl" "$Q1" "Run this:

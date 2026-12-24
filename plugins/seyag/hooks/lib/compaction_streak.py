@@ -57,7 +57,7 @@ def main(path):
             continue
         try:
             e = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(e, dict):
             continue

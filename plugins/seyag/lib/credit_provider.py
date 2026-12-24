@@ -162,7 +162,7 @@ def fetch_usage_report(key, start, end):
             return None   # transport failure, timeout or HTTP >= 400 (-f)
         try:
             spent, unp, more, page = parse_usage_page(json.loads(res.stdout), prices)
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         total += spent
         unpriced |= unp
@@ -200,7 +200,7 @@ def fetch_cost_report(key, start, end):
             return None   # transport failure, timeout or HTTP >= 400 (-f)
         try:
             spent, last, more, page, page_days = parse_cost_page(json.loads(res.stdout))
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         total += spent
         for day, amount in page_days.items():
