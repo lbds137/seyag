@@ -49,8 +49,8 @@ decided = "the home is lib/session_common.py slug_of; the one exception is bin/c
 job = "shown-text-control-set"
 pattern = "\\\\u2066-\\\\u2069"
 scope = ["plugins/seyag/**", "!**/*.probe.sh"]
-max = 2
-decided = "the home is _MARKED in hooks/lib/pr_claim_diff.py; bin/statusline keeps a jq copy because jq cannot import it"
+max = 3
+decided = "the home is _MARKED in hooks/lib/pr_claim_diff.py; bin/statusline keeps a jq copy because jq cannot import it; lib/agy_discovery.py joins deliberately (low #954), its comment cites _MARKED; a fourth copy should share a helper instead"
 
 # One pool for the plugin: lib/fork_pool.py makes it, and session-log and price-table call it.
 [[count]]
@@ -87,10 +87,19 @@ decided = "NO_GRAFTS in lib/prepush_env.py is the home; bin/fixup-push (bash) ke
 
 [[count]]
 job = "proc-walk"
-pattern = "listdir\\(\"/proc\"\\)"
+pattern = "listdir\\(\"/proc\"\\)|scandir\\(\"/proc\"\\)"
 scope = ["plugins/seyag/**", "!**/*.probe.sh"]
 max = 1
-decided = "lib/proc_scan.py is the one walk; both tools call it"
+decided = "lib/proc_scan.py is the one walk; both tools call it (a pattern check misses other spellings: a glob walk, a bash /proc/[0-9]*)"
+
+# The root-row rule, spelled twice: session-log filters in Python, driver-busy-hours pushes it into SQL.
+[[count]]
+job = "root-row"
+pattern = "depth > 0\\) or \\(|nesting_depth = 0 AND parent_conversation_id"
+scope = ["plugins/seyag/**", "!**/*.probe.sh"]
+unit = "files"
+max = 2
+decided = "one root-row rule, two spellings (session-log filters in Python, driver-busy-hours pushes it into SQL); a third copy should share a helper instead"
 
 # The vendor host's split, one home: bin/statusline's split_host; bin/claude-usage keeps a copy because neither script sources the other.
 [[count]]

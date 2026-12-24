@@ -322,12 +322,26 @@ def count_lines(path: str) -> int | None:
     last = b""
     with open(path, "rb") as fh:
         chunk = fh.read(READ_CHUNK)
-        if b"\x00" in chunk[:8192]:
+        head = chunk
+        newlines += chunk.count(b"\n")
+        last = chunk[-1:]
+        # A short first read must not shorten the NUL check: keep filling head to 8192 bytes (or EOF),
+        # counting the continuation reads with the rest.
+        while len(head) < 8192:
+            more = fh.read(READ_CHUNK)
+            if not more:
+                break
+            newlines += more.count(b"\n")
+            last = more[-1:]
+            head += more
+        if b"\x00" in head[:8192]:
             return None
-        while chunk:
+        while True:
+            chunk = fh.read(READ_CHUNK)
+            if not chunk:
+                break
             newlines += chunk.count(b"\n")
             last = chunk[-1:]
-            chunk = fh.read(READ_CHUNK)
     return newlines + (1 if last and last != b"\n" else 0)
 
 

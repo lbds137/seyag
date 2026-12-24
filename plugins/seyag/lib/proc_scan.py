@@ -8,7 +8,8 @@ Usage: python3 -I -B proc_scan.py MODE CALLER_PID PATH...
   git     "pid NUL" for each git process whose cwd or argument lies inside a path.
 The last record is END: output without it is a scan that did not finish, whatever the exit status. Processes
 of other users that cannot be read are skipped. Exit 3: /proc cannot be read. A path on a hung mount can block
-realpath, so SIGALRM kills the scan after DEADLINE seconds (exit 142) and the caller fails closed.
+realpath, so SIGALRM kills the scan after DEADLINE seconds (exit 142) and the caller fails closed — though a
+hang stuck in uninterruptible I/O does not take the signal and is not bounded by the deadline.
 """
 import os
 import signal

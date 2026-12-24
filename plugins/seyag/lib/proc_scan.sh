@@ -8,12 +8,20 @@ PROC_SCAN_ERR=""
 proc_scan() {
   local -n _ps_out=$1
   shift
-  local _ps_rc=""
+  local _ps_rc="" _ps_last _ps_pfx
   PROC_SCAN_ERR=""
   mapfile -d '' _ps_out < <(python3 -I -B "$_proc_scan_py" "$@"; printf '\001rc=%d\0' "$?")
-  if [ ${#_ps_out[@]} -gt 0 ] && [[ ${_ps_out[-1]} =~ ^$'\001'rc=([0-9]+)$ ]]; then
-    _ps_rc=${BASH_REMATCH[1]}
-    unset '_ps_out[-1]'
+  # Trailer parse by string compare, as in z_list (bin/safe-worktree-clean): older bash mishandles a literal \001 byte inside a =~ regex.
+  _ps_pfx=$'\001'rc=
+  if [ ${#_ps_out[@]} -gt 0 ]; then
+    _ps_last=${_ps_out[-1]}
+    case $_ps_last in
+      "$_ps_pfx"[0-9]*)
+        _ps_rc=${_ps_last#"$_ps_pfx"}
+        case $_ps_rc in ''|*[!0-9]*) _ps_rc="" ;; esac
+        ;;
+    esac
+    [ -n "$_ps_rc" ] && unset '_ps_out[-1]'
   fi
   if [ -z "$_ps_rc" ]; then PROC_SCAN_ERR="no exit status"
   elif [ "$_ps_rc" -ne 0 ]; then PROC_SCAN_ERR="exit $_ps_rc"
