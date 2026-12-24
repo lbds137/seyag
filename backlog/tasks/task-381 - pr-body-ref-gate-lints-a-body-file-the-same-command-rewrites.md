@@ -1,10 +1,10 @@
 ---
 id: TASK-381
 title: pr-body-ref-gate lints a body file the same command rewrites
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-08T23:55:00Z'
-updated_date: '2026-12-08T23:55:00Z'
+updated_date: '2026-12-24T00:49:00Z'
 labels:
   - hooks
   - pr-body
@@ -27,3 +27,16 @@ Acceptance:
 - Probe rows cover a redirect write and a `tee` write, plus a negative control (a write to another file still scans).
 - The header gap bullet is rewritten to match.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done in #928. The gate now follows the command's own writes to the body file, in order, up to the first PR command that names the file.
+
+- A heredoc whose text the hook can read is judged by that text. Any other write is skipped with a note on stderr. A file the command does not write first is read from disk, as before.
+- A relative body path resolves in the directory the PR command runs in, so a `cd` before it counts.
+- pr-parity-gate uses the same write log (`plugins/seyag/hooks/lib/written_files.py`).
+- 35 probe rows in `pr-body-ref-gate-written.probe.sh`, the redirect write, the `tee` write and the control included. The header passage is rewritten.
+
+Known gap: when the body is piped in (`cat F | gh pr create --body-file -`), a later write followed by another PR command with a body can still turn a block into a skip. It and four smaller review lows are on the carried-lows list for the next change to this hook.
+<!-- SECTION:FINAL_SUMMARY:END -->
