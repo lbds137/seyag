@@ -102,7 +102,7 @@ def judge(payload):
                 continue
             try:
                 rec = json.loads(ln)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(rec, dict):
                 records.append((rec, ln))

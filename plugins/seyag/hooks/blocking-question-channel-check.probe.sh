@@ -57,6 +57,9 @@ unset SYG_BQ_NO_RC_LANES ANTHROPIC_BASE_URL SYG_BQ_PENDING_MARKERS
 # --- 1. the core fire case ---------------------------------------------------
 mktx "$TMP/a.jsonl" "Both approaches work here. Should I use X or Y?"
 check 2 "closing question, no formal channel this turn" "$TMP/a.jsonl"
+# shellcheck source=tests/deep-line-row.sh
+. "$SCRIPT_DIR/../../../tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
+deep_row "closing question: deep line between good lines still fires" 2 "$TMP/a.jsonl" '{"stop_hook_active":false,"transcript_path":"TX"}'
 
 # --- 2/3. the formal channels clear it ---------------------------------------
 mktx "$TMP/b.jsonl" "Both approaches work here. Should I use X or Y?" "AskUserQuestion"
