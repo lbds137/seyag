@@ -31,6 +31,7 @@ plugins/seyag/hooks/local-suite-guard.probe.sh	10.3
 plugins/seyag/hooks/long-job-chain-guard.probe.sh	0.4
 plugins/seyag/hooks/lossy-pipe-guard.probe.sh	16.3
 plugins/seyag/hooks/memory-route-gate.probe.sh	2.6
+plugins/seyag/hooks/pr-body-ref-gate-written.probe.sh	10.0
 plugins/seyag/hooks/pr-body-ref-gate.probe.sh	25.9
 plugins/seyag/hooks/pr-merge-review-check-review.probe.sh	15.1
 plugins/seyag/hooks/pr-merge-review-check.probe.sh	19.7

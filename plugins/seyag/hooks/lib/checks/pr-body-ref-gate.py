@@ -40,11 +40,13 @@ old wrapper's process ran) and the process cwd otherwise.
 
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections import namedtuple
 
 _LIB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _LIB not in sys.path:
@@ -59,6 +61,7 @@ from shell_quotes import (
     unwrap_runners,
     wrapped_command_strings,
 )
+from shell_state import VAR_REF_RE
 
 _SEP = "━" * 67
 
@@ -297,51 +300,77 @@ _RESOLVE_BARE_RE = (
 )
 
 
-_BODY_NAME_RE = re.compile(
-    r"""\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))"""
-)
 _ABSENT = object()
 
 
 def _body_word_names(word):
-    return [m.group(1) or m.group(2) for m in _BODY_NAME_RE.finditer(word)]
+    return [m.group(1) or m.group(2) for m in VAR_REF_RE.finditer(word)]
 
 
-def _same_command_names(cmd, cwd):
-    """Name -> value for each $NAME a --body-file / -F word names, as the
-    command itself sets it: the walk from cwd records each flag word's names
-    in every state it runs in. A name no state holds is left out (the hook
-    environment decides); a name every state holds as one non-empty literal
-    maps to that value; any other name maps to "" (unresolvable). {} when the
-    walk or its import raises, so the environment decides every name."""
+_View = namedtuple("_View", "names cwd snapshots")
+
+
+def _is_pr_write(argv):
+    """True when `argv` is a PR write the gate judges: a `gh` command naming
+    `pr` or `api`, or a command of a family registered through
+    SYG_PR_BODY_EXTRA_COMMANDS (matched against the space-joined argv)."""
+    plain, _ = unwrap_runners(argv)
+    if plain and os.path.basename(plain[0]) == "gh" and ("pr" in plain or "api" in plain):
+        return True
+    extra = os.environ.get("SYG_PR_BODY_EXTRA_COMMANDS") or ""
+    return bool(extra) and _grep(["-iE", extra], _enc(" ".join(argv)))[0] == 0
+
+
+def _command_view(cmd, cwd):
+    """What the PR write(s) of `cmd` read, as the walk reaches them.
+
+    `names`: name -> value for each $NAME a PR write's --body-file / -F word
+    names, as the command itself sets it: the walk from cwd records each such
+    word's names in every state it runs in. A name no state holds is left out
+    (the hook environment decides); a name every state holds as one non-empty
+    literal maps to that value; any other name maps to "" (unresolvable).
+    `cwd`: the one directory every PR write runs in, else the payload cwd.
+    `snapshots`: one `(cwd, unknown, written)` per PR write, the directory it
+    runs in, whether the walk lost track of that directory, and the files the
+    command has written before it (`WriteLog.written`).
+
+    A walk or import that raises gives names {}, no snapshots and the payload
+    cwd, so the environment decides every name and nothing is written."""
     recorded = {}
-
-    def run_command(argv, state, ctx):
-        for i, word in enumerate(argv):
-            if not word.startswith(("--body-file", "-F")):
-                continue
-            scanned = [word]
-            if word in ("--body-file", "-F") and i + 1 < len(argv):
-                scanned.append(argv[i + 1])
-            for text in scanned:
-                for name in _body_word_names(text):
-                    recorded.setdefault(name, []).append(
-                        state.vars.get(name, _ABSENT))
-        apply_dir_builtin(argv, state)
+    snapshots = []
 
     try:
         from prose_skip import prose_skip_safe
         from shell_state import State, apply_dir_builtin, expand_home, walk
+        from written_files import WriteLog
+
+        log = WriteLog(cmd)
+
+        def run_command(argv, state, ctx):
+            if _is_pr_write(argv):
+                for i, word in enumerate(argv):
+                    if not word.startswith(("--body-file", "-F")):
+                        continue
+                    scanned = [word]
+                    if word in ("--body-file", "-F") and i + 1 < len(argv):
+                        scanned.append(argv[i + 1])
+                    for text in scanned:
+                        for name in _body_word_names(text):
+                            recorded.setdefault(name, []).append(
+                                state.vars.get(name, _ABSENT))
+                snapshots.append((state.cwd, state.unknown, dict(log.written)))
+            log.record(argv, state)
+            apply_dir_builtin(argv, state)
 
         class _Ctx:
             def __init__(self):
                 self.visited = set()
                 self.leftovers = []
 
-        walk(cmd, 0, State(cwd, payload_cwd=cwd), _Ctx(), run_command,
+        walk(log.text, 0, State(cwd, payload_cwd=cwd), _Ctx(), run_command,
              skip_single_quoted_spans=prose_skip_safe(cmd))
     except Exception:
-        return {}
+        return _View({}, cwd, [])
     names = {}
     for name, values in recorded.items():
         if all(v is _ABSENT for v in values):
@@ -353,17 +382,44 @@ def _same_command_names(cmd, cwd):
             names[name] = first
         else:
             names[name] = ""
-    return names
+    cwds = {snap[0] for snap in snapshots}
+    if snapshots and len(cwds) == 1 and not any(snap[1] for snap in snapshots):
+        view_cwd = snapshots[0][0]
+    else:
+        view_cwd = cwd
+    return _View(names, view_cwd, snapshots)
+
+
+def _resolved(path, cwd):
+    return path if path.startswith("/") else cwd + "/" + path
 
 
 def _is_readable_file(path, cwd):
-    resolved = path if path.startswith("/") else cwd + "/" + path
+    resolved = _resolved(path, cwd)
     return os.path.isfile(resolved) and os.access(resolved, os.R_OK)
+
+
+def _written(view, path):
+    """(written, text) for the body file `path` as the PR write's snapshots
+    see it. `written` is False when no write of this command reaches the file
+    before the PR write; `text` is what those writes leave in it, None when one
+    of them leaves it unknown (the joined distinct texts otherwise)."""
+    texts = []
+    for snap_cwd, _unknown, written in view.snapshots:
+        key = posixpath.normpath(posixpath.join(snap_cwd, path))
+        if key not in written:
+            continue
+        if written[key] is None:
+            return (True, None)
+        texts.append(written[key])
+    if not texts:
+        return (False, None)
+    return (True, "\n".join(dict.fromkeys(texts)))
 
 
 def _resolve_body_word(raw, tilde_ok, names):
     """The shell word's path, or None when it names none this hook can read.
-    `names` maps the names the command itself sets (see _same_command_names);
+    `names` maps the names the command itself sets (see _command_view);
     a name in it resolves there, never from the hook environment."""
     if not any(ch in raw for ch in "$\\\"'") and not raw.startswith("~/"):
         return raw
@@ -409,15 +465,33 @@ def _resolve_body_word(raw, tilde_ok, names):
 def _read_body_path(word, cwd):
     """(read, text): a regular readable file only, cat'd whole. The wrapper's
     BODY_TEXT=$(cat …) strips trailing newlines; that is kept."""
-    resolved = word if word.startswith("/") else cwd + "/" + word
-    if not (os.path.isfile(resolved) and os.access(resolved, os.R_OK)):
+    if not _is_readable_file(word, cwd):
         return (False, "")
     try:
-        with open(resolved, "rb") as f:
+        with open(_resolved(word, cwd), "rb") as f:
             data = f.read()
     except OSError:
         data = b""
     return (True, data.decode("utf-8", "surrogateescape").rstrip("\n"))
+
+
+def _body_file_result(view, path, notes):
+    """The body a PR write reads from the file `path`, settled here as
+    `(rc, text, from_file, unresolved)`, or None to fall through to the next
+    form. A file this command writes with a known text is judged by that text,
+    not by its old contents on disk. One it writes with an unknown text is
+    skipped with a note, as an unreadable file is."""
+    written, text = _written(view, path)
+    if written and text is not None:
+        return (0, text.rstrip("\n"), False, "")
+    if written:
+        notes.append("pr-body-ref-gate: skipped (body file written in this "
+                     "command: %s)" % path)
+        return None
+    read, text = _read_body_path(path, view.cwd)
+    if read:
+        return (0, text, True, "")
+    return None
 
 
 _VALUE_FLAGS = frozenset((
@@ -477,10 +551,13 @@ def _has_gh_pr_short_flag(cmd, cmd_joined):
 # extract_pr_body: returns (rc, BODY_TEXT, BODY_FROM_FILE, UNRESOLVED_WORD)
 # ---------------------------------------------------------------------------
 
-def _extract_pr_body(cmd, cmd_joined, gh_write, cwd):
+def _extract_pr_body(cmd, cmd_joined, gh_write, cwd, notes):
+    """(rc, BODY_TEXT, BODY_FROM_FILE, UNRESOLVED_WORD). `notes` collects the
+    skip notes a body file the command writes with an unknown text adds."""
     body_text = ""
     body_from_file = False
     body_file = ""
+    view = _command_view(cmd, cwd)
     found = _find_body_file_flag(cmd, gh_write)
     if found is not None:
         tilde_ok, raw_word = found
@@ -488,16 +565,18 @@ def _extract_pr_body(cmd, cmd_joined, gh_write, cwd):
             names = {}
             if "$" in raw_word:
                 raw_names = set(_body_word_names(raw_word))
-                names = {k: v for k, v in _same_command_names(cmd, cwd).items()
-                         if k in raw_names}
+                names = {k: v for k, v in view.names.items() if k in raw_names}
             path = _resolve_body_word(raw_word, tilde_ok, names)
             if path is None:
                 return (2, "", False, raw_word)
             # A path the command itself names may be written later in the
             # same command, so an unreadable one blocks rather than passing
-            # the file unscanned. A literal path to a missing file still
-            # fails open.
-            if names and not _is_readable_file(path, cwd):
+            # the file unscanned: unless this command writes it with a known
+            # text, which is judged as written. A literal path to a missing
+            # file still fails open.
+            written, text = _written(view, path)
+            known_text = written and text is not None
+            if names and not known_text and not _is_readable_file(path, view.cwd):
                 return (2, "", False, raw_word)
             body_file = path
     if body_file == "-":
@@ -520,9 +599,9 @@ def _extract_pr_body(cmd, cmd_joined, gh_write, cwd):
         if rc > 1:
             return (3, "", False, "")
     if body_file:
-        read, text = _read_body_path(body_file, cwd)
-        if read:
-            return (0, text, True, "")
+        settled = _body_file_result(view, body_file, notes)
+        if settled is not None:
+            return settled
 
     rc, sub_file = _grep_out(["-oP", "--", _SUB_FILE_RE], cmd)
     if rc > 1:
@@ -532,9 +611,9 @@ def _extract_pr_body(cmd, cmd_joined, gh_write, cwd):
         if rc > 1:
             return (3, "", False, "")
     if sub_file:
-        read, text = _read_body_path(sub_file, cwd)
-        if read:
-            return (0, text, True, "")
+        settled = _body_file_result(view, sub_file, notes)
+        if settled is not None:
+            return settled
 
     body = _grep_z_first(["-zoP", "--", _INLINE_HEREDOC_RE], cmd)
     if body:
@@ -992,8 +1071,26 @@ def check(payload_text):
     if shapes is None:
         return allow
 
+    notes = []
     rc, body_text, body_from_file, unresolved = _extract_pr_body(
-        cmd, cmd_joined, is_gh_write, cwd)
+        cmd, cmd_joined, is_gh_write, cwd, notes)
+    return _with_notes(
+        _verdict(cmd, cwd, rc, body_text, body_from_file, unresolved, shapes),
+        notes)
+
+
+def _with_notes(result, notes):
+    """`result` with `notes` first on its stderr, one per line; the verdict and
+    the exit code are unchanged."""
+    if not notes:
+        return result
+    rc, out, err = result
+    return (rc, out, "".join(note + "\n" for note in notes) + err)
+
+
+def _verdict(cmd, cwd, rc, body_text, body_from_file, unresolved, shapes):
+    """The verdict once the body is extracted: (rc, stdout, stderr)."""
+    allow = (0, "", "")
     if rc == 3:
         return allow
     if rc == 2:
@@ -1007,9 +1104,11 @@ def check(payload_text):
             "\n"
             "This hook reads a literal path, a variable from its environment, or a\n"
             "variable this command sets to a literal path. It does not run command\n"
-            "substitutions, and a variable path must name a file that already exists.\n"
+            "substitutions, and a variable path must name a file that already exists\n"
+            "or one this command writes with a quoted heredoc.\n"
             "\n"
-            "Fix: write the body file in an earlier call, then pass its literal path.\n"
+            "Fix: write the body file in an earlier call, then pass its literal path,\n"
+            "or pass the text itself with --body.\n"
             + _SEP + "\n"
         )
         return (2, "", banner)

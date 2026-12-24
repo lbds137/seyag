@@ -66,7 +66,7 @@ def check(payload_text):
         from prose_skip import prose_skip_safe
         from shell_quotes import strip_redirections, unwrap_runners
         from shell_state import State, apply_dir_builtin, walk
-        from turn_scan import bash_write_targets
+        from written_files import WriteLog
     except Exception:
         return allow
 
@@ -80,7 +80,7 @@ def check(payload_text):
         "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer",
         "-b", "--body", "-F", "--body-file",
     ))
-    write_targets = bash_write_targets(cmd)
+    log = WriteLog(cmd)
     payload_cwd = cwd
 
     class Context:
@@ -95,16 +95,6 @@ def check(payload_text):
             if line not in self.seen:
                 self.seen.add(line)
                 self.lines.append(line)
-
-    def written_here(body_file, state):
-        for t in write_targets:
-            if t.startswith("/"):
-                cands = (t,)
-            else:
-                cands = (posixpath.join(payload_cwd, t), posixpath.join(state.cwd, t))
-            if any(posixpath.normpath(c) == body_file for c in cands):
-                return True
-        return False
 
     def judge(argv, state, ctx):
         stripped = strip_redirections(argv)
@@ -163,19 +153,21 @@ def check(payload_text):
                 or "\t" in head or "\n" in head \
                 or "\t" in state.cwd or "\n" in state.cwd:
             return
-        if written_here(body_file, state):
+        if body_file in log.written:
             ctx.add(f"#skip\t-\t-\t{body_file}")
             return
         ctx.add(f"{state.cwd}\t{base or '-'}\t{head}\t{body_file}")
 
     def run_command(argv, state, ctx):
+        # A directory move is neither judged nor recorded (apply_dir_builtin returns early).
         if apply_dir_builtin(argv, state):
             return
         judge(list(argv), state, ctx)
+        log.record(argv, state)
 
     ctx = Context()
     prose_gate = prose_skip_safe(cmd)
-    walk(cmd, 0, State(payload_cwd, payload_cwd=payload_cwd), ctx, run_command,
+    walk(log.text, 0, State(payload_cwd, payload_cwd=payload_cwd), ctx, run_command,
          skip_single_quoted_spans=prose_gate)
     ctx.leftover_mode = True
     states = sorted(ctx.visited)

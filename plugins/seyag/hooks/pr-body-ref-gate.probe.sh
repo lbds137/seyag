@@ -623,7 +623,10 @@ run_hook "$T487REPO" 'T487_F=t487/missing.txt; gh pr create --base develop --bod
 assert_blocks "T487_F=<missing file> blocks naming the raw word" '"$T487_F"'
 # shellcheck disable=SC2016
 run_hook "$T487REPO" 'T487_F=t487/later.txt; cat >"$T487_F" <<EOF'$'\n''Adds a thing.'$'\n''EOF'$'\n''gh pr create --base develop --body-file "$T487_F"'
-assert_blocks "T487_F=<missing> written by a heredoc in the same command blocks naming the raw word" '"$T487_F"'
+assert_pass "T487_F=<missing> written by a heredoc the hook can read in the same command passes"
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'T487_F=t487/later.txt; printf "Adds a thing." >"$T487_F"; gh pr create --base develop --body-file "$T487_F"'
+assert_blocks "T487_F=<missing> written with a text the hook cannot read blocks naming the raw word" '"$T487_F"'
 unset T487REPO
 
 # ---- Case 6: resolving doc ref → pass ----------------------------------------

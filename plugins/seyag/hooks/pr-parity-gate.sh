@@ -25,9 +25,12 @@
 #     `owner:` part is not compared with any remote);
 #   - a body file the command itself writes (`> b.md`, `tee b.md`, `cat > b.md
 #     <<EOF`, `sed -i`, `cp`/`mv`) is skipped with a note where
-#     `turn_scan.bash_write_targets` recognises the write; a write it cannot see
-#     (ambiguous text, a write inside `bash -c` or `$(...)`) is still linted from
-#     the file's current contents;
+#     `written_files.WriteLog` records the write before the PR create runs (a
+#     heredoc with a quoted delimiter is read as the file's text; the skip
+#     applies to any write the log records, whatever its text); a write it
+#     does not record (a `>|` redirect, a write through a program it does not
+#     know, `cp`/`mv` into a directory) is still linted from the file's
+#     current contents;
 #   - the base is read from the local `origin/*` refs, which may lag the remote:
 #     a lagging `origin/<base>` moves the merge-base back, so files changed by
 #     already-merged PRs count as impacted and can block (`git fetch origin`
