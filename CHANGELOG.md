@@ -2,6 +2,51 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.0 - 2026-12-24
+
+### Breaking Changes
+- **guards:** under agy, a guard's ask is now a deny. On agy 1.6.3 a force_ask runs the command without a prompt when toolPermission is always-proceed, so what read as a question let the command through unseen. SYG_AGY_ASK=ask, in the environment or user config, restores the prompt for an agy set to request-review (TASK-575, #936)
+- **pre-push:** a push that reuses a task id is refused; the check is on by default, and SYG_PRE_PUSH_TASK_ID_CHECK=0 turns it off. A renamed task is told from a reused id by history, not by date, and SYG_TASK_NEW_CMD (new, unset) names a project's own create-a-task command (TASK-570, #937)
+- **backlog-lint:** a store whose priorities list holds urgent refuses more than SYG_BACKLOG_URGENT_MAX open urgent tasks (default 5); a live Merged card with no id is a finding with its own summary line, and SYG_BACKLOG_URGENT_MAX is read only when the store lists urgent; the pre-push lint sees completed/ and archive/tasks/, and reads them only when the config mentions merged; the backlog-md skill gains a filing rule for urgent tasks. A Merged status with merged_into names the task it folded into, and a Merged card must name its parent in stores that declare Merged (TASK-542, #956; TASK-578, #939; #958)
+- **shellcheck-gate:** the declared peak SYG_SHELLCHECK_PEAK_MB defaults to 2048 instead of 981, the measured run's peak, and a run that passes the peak says so; the gate then wants 4096 MB available, not 3029 (TASK-567, #919)
+- **claude-usage:** a usage cache that is not exactly one JSON document reads as no data in every mode, so --ok fails with meter=cache; two concatenated documents used to pass on the first one's figures (TASK-293, #957)
+
+### Features
+- **command-rules-guard:** asks about or denies commands from the user's own list: one `ask PATTERN` or `deny PATTERN` per line in SYG_COMMAND_RULES_FILE (default ~/.config/seyag/command-rules). It does nothing until the file exists. A reason that comes after a tab or as `#why` is kept, and a pattern holding a tab or double space matches; a reason starts at the first whitespace followed by `#`, so a pattern can no longer hold one; `deny rm -rf *` matches `rm -rf ""` again, and an exact rule matches when empty arguments trail; the config notice shows once per session, and an error inside the check gives a notice instead of silence. New component `command-rules` (TASK-422, #938, #940, #943, #949)
+- **checkout-hold:** a live checkout can be held, with the reason named, so a pull of it is refused (TASK-475, #922)
+- **statusline:** SYG_STATUSLINE_MODEL_NAMES, a path to a JSON object, names models on the statusline: exact id first, then the id without `[1m]`-style tags; `local model` shows only with a valid table (`{}` is enough), and an id with two or more slashes counts as a path until listed. Environment or user config only (TASK-581, #947)
+- **hooks:** say when a subagent's model alias leads to a non-Claude model. New component `subagent-alias`, on by default in `full` (TASK-571, #931)
+- **pre-push:** warn when the pushed branch's PR is already merged or closed; it never blocks, one gh call per pushed branch, and SYG_PRE_PUSH_PR_STATE=0 turns it off (TASK-84, #953)
+
+### Bug Fixes
+- **guards:** a command nested in text a shell runs is judged at any depth; a PR body file is judged by what the command writes into it, as of the PR command that names it; worktree-branch-guard judges the branch git creates when only a remote has the name — git makes a local branch of that name and ignores -b and -B, so a compliant -b used to pass and still left a misnamed branch, and the fix starts from the remote ref; private-term-guard and session-url-gate read a command nested up to eight substitutions deep (TASK-200, #925; TASK-381, #928; TASK-64, #942; TASK-568, #933)
+- **ask-pretext-guard:** no longer blocks an ask for "see below" or "shown below" (they mean the dialog's own options), for somebody else's "last message", or for a pointer phrase inside an option preview; a `!` line inside a fenced block is listed once, as the block (TASK-69, #945)
+- **hooks:** a transcript line nested too deep no longer switches a hook's check off, and the launch record counts every form of a Claude id as Claude (TASK-573, #932; TASK-574, #935)
+- **session-log:** a transcript line nested too deep costs one record, not the run, and a wrong-typed text or content field costs its line (TASK-572, #927)
+- **session-log, driver-busy-hours, zai-usage:** an agy session whose only workspace is a .git folder keeps its project, and a URI naming another host gives none; list, stats and asks no longer crash on a text or content of the wrong type; an error opening with "[Destructive" is no longer listed as a denial; zai-usage counts NaN, Infinity and negative token values as 0. zai-usage and driver-busy-hours need the plugin's lib/ folder beside bin/: a symlink works, a lone copy of the script fails at once (#941)
+- **claude-usage, context-audit:** a transcript line nested too deep no longer stops the readers, and a two-document cache is no longer logged (#930, #959)
+- **context-audit:** finds the right memory folder and startup transcript, one slug rule; weigh and refs never read under a mount and no longer crash on unreadable files; weigh counts rules reached through a symlinked folder, so TOTAL can go up and a --budget gate may trip; weigh no longer walks a whole project or home through a rules link that holds it, and names the link in a note; a rules or memory file with an undecodable or multi-line name no longer ends weigh or refs or splits a row, and a .claude/rules that itself links to the project is named in a note instead of walked (TASK-50, #952; #954; #958; #959; #960)
+- **statusline:** the model name got from the harness is cleaned before it is shown; a backslash counts once when wrapping, and bidi marks are dropped from names (#954, #950)
+- **shellcheck-gate:** a declared peak with leading zeros is checked instead of skipped in silence (#960)
+- **week-burn-window:** a refused value is named by its real flag and echoed as typed (#960)
+- **fixup-push:** the help says the printed manual commands run with your replace refs and grafts, and how to turn them off (#960)
+
+### Improvements
+- **claude-usage:** reads its usage cache in one jq pass: the --ok median on a loaded host went from 86 to 65 ms (TASK-293, #957)
+- **rules, skills:** a project's settings.json is documented as trusted with the repo; the backlog-md skill says how a task waiting on the owner is written and keeps colons and quote marks out of wait text; the delegation skill makes a unit's new files visible to tracked-file checks before the gates (TASK-78, #955; TASK-569, #934; TASK-507, #952)
+
+### Chores
+- **session-tools:** one slug_of_cwd for workspace paths, one lib insert per tool (#948)
+- **homes-check:** a count row base-url-host, max 2 (#959)
+
+### Tests
+- **probes:** unreadable-file rows are guarded by their effect, three more `.git` aliases are covered, and probe notes are updated; wait and kill rows no longer race a busy machine, and rows that catch slow code measure CPU time, not elapsed time (#920, #923)
+- **review-workflow probes:** their lane, fallback and outcome scripts are run, and they share one reader for the workflow's steps (#924, #929)
+- **probes:** the last tight wall-clock bounds are replaced, and helpers fail loudly on an unreadable step and build the deep line once (#926, #944)
+- **replay-hook:** reads a large log for ask replays without holding it in memory (TASK-69, #946)
+- **process-baseline:** a watched path explained by an optional item (TASK-394, #951)
+- **probe-durations:** two rows re-timed on the cloud VM (#960)
+
 ## 0.11.1 - 2026-12-23
 
 ### Bug Fixes
