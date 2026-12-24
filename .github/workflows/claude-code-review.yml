@@ -10,6 +10,7 @@ name: Claude Code Review
 #  - `review`: the default branch's copy of this workflow reviews it, and that verdict sets
 #    the check. The PR is still merged by hand.
 #  - `merge`: the same review, and its verdict counts like any other.
+#    (This merge path was live-proved by the comment-only PR #966, 2026-12-24.)
 # `review` and `merge` apply only to PRs from this repository into the default branch; any
 # other PR that edits this file is skipped as with `off`. The automerge job below merges the
 # owner's other non-draft PRs once the review passes and every other check is green, and
