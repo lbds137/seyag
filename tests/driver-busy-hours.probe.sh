@@ -266,17 +266,19 @@ out=$(SYG_AGY_SUMMARIES_DB="$gd_db" SYG_AGY_BRAIN_DIR="$gd_brain" "$BIN" --slug 
   || bad "agy .git and other-host rows: rc=$rc err=$(cat "$tmp/err") out=$(jq -c . <<< "$out")"
 
 # slug_of_cwd (agy_discovery): a trailing worktree folder is dropped with or without a final slash, a folder
-# below the worktree is not dropped, and an empty path gives an empty slug.
-want_slugs='["-home-user-Projects-odd", "-home-user-Projects-odd", "-home-user-Projects-odd", "-home-user-Projects-odd--claude-worktrees-feat-x-sub", ""]'
+# below the worktree is not dropped, an empty path gives an empty slug, and a path that is only a worktree
+# suffix (/.claude/worktrees/feat-x) is dropped whole, so it gives an empty slug too.
+want_slugs='["-home-user-Projects-odd", "-home-user-Projects-odd", "-home-user-Projects-odd", "-home-user-Projects-odd--claude-worktrees-feat-x-sub", "", ""]'
 got_slugs=$(python3 -I -B -c '
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from agy_discovery import slug_of_cwd
 paths = ["/home/user/Projects/odd", "/home/user/Projects/odd/.claude/worktrees/feat-x",
-         "/home/user/Projects/odd/.claude/worktrees/feat-x/", "/home/user/Projects/odd/.claude/worktrees/feat-x/sub", ""]
+         "/home/user/Projects/odd/.claude/worktrees/feat-x/", "/home/user/Projects/odd/.claude/worktrees/feat-x/sub", "",
+         "/.claude/worktrees/feat-x"]
 print(json.dumps([slug_of_cwd(p) for p in paths]))' "$ROOT/plugins/seyag/lib" 2> "$tmp/err"); rc=$?
 [ $rc = 0 ] && [ "$got_slugs" = "$want_slugs" ] \
-  && ok "slug_of_cwd: plain path, worktree with and without a final slash, a deeper folder below a worktree, and empty" \
+  && ok "slug_of_cwd: plain path, worktree with and without a final slash, a deeper folder below a worktree, empty, and a path that is only a worktree suffix (empty slug)" \
   || bad "slug_of_cwd: rc=$rc got=$got_slugs err=$(cat "$tmp/err")"
 
 exit $fail

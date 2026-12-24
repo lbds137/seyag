@@ -40,6 +40,8 @@ try:
 except Exception:
     pass
 
+from session_common import slug_of  # noqa: E402
+
 HOME = Path(os.environ.get("HOME", str(Path.home())))
 CONF = Path(os.environ.get("CLAUDE_CONFIG_DIR", HOME / ".claude"))
 MANAGED = Path("/etc/claude-code/CLAUDE.md")
@@ -122,12 +124,15 @@ def repo_root(start):
     return start
 
 
+def projects_dir():
+    return Path(os.environ.get("CLAUDE_PROJECTS_DIR") or CONF / "projects")
+
+
 def memory_dir(start):
     auto = settings_value(start, "autoMemoryDirectory")
     if auto:
         return Path(expand(auto))
-    slug = str(repo_root(start).resolve()).replace("/", "-")
-    return CONF / "projects" / slug / "memory"
+    return projects_dir() / slug_of(repo_root(start).resolve()) / "memory"
 
 
 def frontmatter(text):
@@ -150,21 +155,18 @@ def parse_budget(raw, explicit=False):
     return int(raw)
 
 
-def slug_of(path):
-    return re.sub(r"[^A-Za-z0-9]", "-", str(path))
-
-
 def session_start_rows(start):
     """(rows, note): SessionStart hook output sizes from the newest transcript for the folder.
 
     Only the startup batch counts (records before the first user/assistant turn); sizes and
     command strings are returned, never hook content.
     """
-    projects = Path(os.environ.get("CLAUDE_PROJECTS_DIR") or CONF / "projects")
+    projects = projects_dir()
     folders = []
     for cand in (start, repo_root(start)):
+        # A folder name that Claude Code has shortened (very long paths) does not match; weigh then prints the not-counted note.
         d = projects / slug_of(cand.resolve())
-        if d.is_dir() and d not in folders:
+        if safe_exists(os.path.abspath(d)) and d.is_dir() and d not in folders:
             folders.append(d)
     none_note = "no session transcript found for this folder; SessionStart hook output not counted"
     dated = []
@@ -202,9 +204,9 @@ def session_start_rows(start):
                         continue
                     content = att.get("content")
                     if att.get("type") == "hook_success":
-                        found = True
                         size = len(content.encode("utf-8", errors="replace")) if isinstance(content, str) else 0
                         if size:
+                            found = True
                             cmd = str(att.get("command", ""))
                             if cmd.startswith(home):
                                 cmd = "~" + cmd[len(home) - 1:]
@@ -213,15 +215,16 @@ def session_start_rows(start):
                                 cmd = cmd[:69] + "…"
                             rows.append((size, "SessionStart hook", cmd))
                     elif att.get("type") == "hook_additional_context":
-                        found = True
                         if isinstance(content, list):
                             text = "\n".join(c for c in content if isinstance(c, str))
                         elif isinstance(content, str):
                             text = content
                         else:
                             text = ""
-                        rows.append((len(text.encode("utf-8", errors="replace")), "SessionStart additionalContext",
-                                     "(hookSpecificOutput.additionalContext)"))
+                        size = len(text.encode("utf-8", errors="replace"))
+                        if size:
+                            found = True
+                            rows.append((size, "SessionStart additionalContext", "(hookSpecificOutput.additionalContext)"))
         except OSError:
             continue
         if found:

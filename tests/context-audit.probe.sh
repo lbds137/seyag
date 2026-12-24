@@ -177,4 +177,93 @@ S=$( (ulimit -Ss 8192; run_env CLAUDE_PROJECTS_DIR="$T/.claude/projects" -- weig
   && ! grep -Eq '^ +(20|21) B ' <<<"$S" && ! grep -q Traceback <<<"$S" \
   && ok "a SessionStart record nested too deep is skipped; the records either side are still counted" \
   || bad "deep SessionStart record (rc $rc)" "$S"
+
+# 20-25. SessionStart rows and the memory folder. Each case has its own projects folder under $T.
+# The fixtures spell the project slug with sed; the code under test uses the shared slug rule.
+X40=$(printf 'x%.0s' {1..40})   # a 40-byte hook content
+slug_under() { local d; d="$1/$(cd "$2" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"; mkdir -p "$d"; printf '%s' "$d"; }
+
+# 20. The newest transcript's startup batch is all empty, so it must not hide the older one with output.
+mkdir -p "$T/work/aaa"; A=$(slug_under "$T/pa" "$T/work/aaa")
+cat > "$A/newest.jsonl" <<'EOF'
+{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","command":"empty-hook","content":""}}
+{"type":"attachment","attachment":{"type":"hook_additional_context","hookEvent":"SessionStart","content":[]}}
+EOF
+cat > "$A/older.jsonl" <<EOF
+{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","command":"older-hook","content":"$X40"}}
+EOF
+touch -d '1 hour ago' "$A/newest.jsonl"; touch -d '2 hours ago' "$A/older.jsonl"
+S=$(run_env CLAUDE_PROJECTS_DIR="$T/pa" -- weigh "$T/work/aaa")
+grep -Eq '^ +40 B .*SessionStart hook ' <<<"$S" && grep -q 'SessionStart output measured from .*older.jsonl' <<<"$S" \
+  && ok "an all-empty startup batch does not hide an older transcript with output (counts 40 B, names the older file)" \
+  || bad "an all-empty startup batch does not hide an older transcript" "$S"
+
+# 21. The newest transcript has no SessionStart record at all: the older one with output is counted.
+mkdir -p "$T/work/bbb"; B_=$(slug_under "$T/pb" "$T/work/bbb")
+printf '%s\n' '{"type":"user"}' > "$B_/newest.jsonl"
+cat > "$B_/older.jsonl" <<EOF
+{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","command":"older-hook","content":"$X40"}}
+EOF
+touch -d '1 hour ago' "$B_/newest.jsonl"; touch -d '2 hours ago' "$B_/older.jsonl"
+S=$(run_env CLAUDE_PROJECTS_DIR="$T/pb" -- weigh "$T/work/bbb")
+grep -Eq '^ +40 B .*SessionStart hook ' <<<"$S" && grep -q 'SessionStart output measured from .*older.jsonl' <<<"$S" \
+  && ok "a newest transcript with no SessionStart record does not hide an older one with output" \
+  || bad "no SessionStart record in the newest transcript" "$S"
+
+# 22. Repo root fallback: a subfolder of a git repo finds the transcripts under the root's slug.
+mkdir -p "$T/work/repo/sub"; git -C "$T/work/repo" init -q
+C=$(slug_under "$T/pc" "$T/work/repo")
+cat > "$C/root.jsonl" <<EOF
+{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","command":"root-hook","content":"$X40"}}
+EOF
+S=$(run_env CLAUDE_PROJECTS_DIR="$T/pc" -- weigh "$T/work/repo/sub")
+grep -Eq '^ +40 B .*SessionStart hook ' <<<"$S" \
+  && ok "a subfolder of a git repo is counted from the repo root's transcripts" \
+  || bad "repo root fallback" "$S"
+
+# 23. The cap: 20 newest transcripts without startup records hide the 21st, oldest one with output;
+# with one of the 20 gone (19 + the oldest) it is counted. The mtimes are set explicitly.
+mk_cap() {  # mk_cap FOLDER N: N newer transcripts with no startup record, then the oldest one with output
+  local now; now=$(date +%s); local i
+  for i in $(seq 1 "$2"); do
+    printf '%s\n' '{"type":"user"}' > "$1/n$i.jsonl"; touch -d "@$((now - 3600 - i * 60))" "$1/n$i.jsonl"
+  done
+  cat > "$1/old.jsonl" <<EOF
+{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","command":"old-hook","content":"$X40"}}
+EOF
+  touch -d "@$((now - 86400))" "$1/old.jsonl"
+}
+mkdir -p "$T/work/ccc"
+mk_cap "$(slug_under "$T/pd1" "$T/work/ccc")" 20
+S=$(run_env CLAUDE_PROJECTS_DIR="$T/pd1" -- weigh "$T/work/ccc")
+! grep -Eq '^ +[0-9]+ B .*SessionStart hook ' <<<"$S" && grep -q 'no session transcript found for this folder; SessionStart hook output not counted' <<<"$S" \
+  && ok "the 21st, oldest transcript is not counted past the cap of 20, and the not-counted note prints" \
+  || bad "cap of 20 transcripts" "$S"
+mk_cap "$(slug_under "$T/pd2" "$T/work/ccc")" 19
+S=$(run_env CLAUDE_PROJECTS_DIR="$T/pd2" -- weigh "$T/work/ccc")
+grep -Eq '^ +40 B .*SessionStart hook ' <<<"$S" \
+  && ok "with 19 newer transcripts the oldest one is within the cap and is counted" \
+  || bad "20 transcripts in all" "$S"
+
+# 24. The memory folder: a project name with an underscore and a dot, no autoMemoryDirectory, and the
+# index under CLAUDE_PROJECTS_DIR.
+ME="$T/work/my_app.v2"; mkdir -p "$ME" "$T/cfg-bare"
+MEM="$(slug_under "$T/pe" "$ME")/memory"; mkdir -p "$MEM"
+printf '%s\n' '- [Fixture note](fixture-note.md): invented' > "$MEM/MEMORY.md"
+E=$(run_env CLAUDE_PROJECTS_DIR="$T/pe" CLAUDE_CONFIG_DIR="$T/cfg-bare" -- weigh "$ME")
+grep -q 'memory index .*memory/MEMORY.md' <<<"$E" \
+  && ok "the memory folder uses the full slug rule and CLAUDE_PROJECTS_DIR" \
+  || bad "memory index under CLAUDE_PROJECTS_DIR" "$E"
+
+# 25. A projects folder listed as fuse.rclone in its own mounts table is not read.
+MF="$T/work/fmt"; mkdir -p "$MF" "$T/rmnt"
+FM="$(slug_under "$T/rmnt" "$MF")"
+cat > "$FM/s.jsonl" <<EOF
+{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","command":"mount-hook","content":"$X40"}}
+EOF
+printf 'remote: %s fuse.rclone rw 0 0\n' "$T/rmnt" > "$T/mounts-f"
+F=$(run_env CONTEXT_AUDIT_MOUNTS="$T/mounts-f" CLAUDE_PROJECTS_DIR="$T/rmnt" -- weigh "$MF")
+! grep -Eq '^ +[0-9]+ B .*SessionStart hook ' <<<"$F" && grep -q 'no session transcript found for this folder; SessionStart hook output not counted' <<<"$F" \
+  && ok "a projects folder under a mount is not read: not counted, and the not-counted note prints" \
+  || bad "a projects folder under a mount is not read" "$F"
 exit $fail

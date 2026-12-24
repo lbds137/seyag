@@ -832,9 +832,11 @@ SKIP_ERR="$TMP/skip.err"
 python3 -I -B - "$BIN/../lib/agy_discovery.py" "$AGY_DEEP/presence" "$AGY_DEEP/conversation_summaries.db" 2>"$SKIP_ERR" <<'PY'
 import importlib.machinery
 import importlib.util
+import os
 import sys
 
 path, presence, db = sys.argv[1:4]
+sys.path.insert(0, os.path.dirname(path))
 loader = importlib.machinery.SourceFileLoader("agy_discovery_mod", path)
 spec = importlib.util.spec_from_loader(loader.name, loader)
 mod = importlib.util.module_from_spec(spec)
@@ -862,9 +864,11 @@ scrub_run() { # scrub_run folder|raise
 python3 -I -B - "$BIN/../lib/agy_discovery.py" "$AGY_DEEP/presence" "$AGY_DEEP/conversation_summaries.db" "$1" <<'PY'
 import importlib.machinery
 import importlib.util
+import os
 import sys
 
 path, presence, db, mode = sys.argv[1:5]
+sys.path.insert(0, os.path.dirname(path))
 loader = importlib.machinery.SourceFileLoader("agy_discovery_mod", path)
 spec = importlib.util.spec_from_loader(loader.name, loader)
 mod = importlib.util.module_from_spec(spec)
