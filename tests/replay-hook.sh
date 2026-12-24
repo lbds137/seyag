@@ -102,7 +102,9 @@
 # 10+ MB session logs are normal. ~20ms/command observed (one hook spawn per
 # command) — a 7-day all-slug run is ~10-12 min (subagent logs roughly double
 # the commands; ~17 ms/command measured), not the ~14 min a
-# three-jq-spawns-per-command version cost.
+# three-jq-spawns-per-command version cost. Both modes stream: an ask replay
+# keeps only message ids in memory and appends to its transcript prefix from
+# ask to ask instead of copying the log from line 1 each time.
 
 set -uo pipefail
 
@@ -221,14 +223,14 @@ run_hook() {
   rewrite=""
   printf '%s' "$1" > "$REPLAY_STATE/payload.json" || { echo "replay-hook: cannot write payload file" >&2; exit 2; }
   if [ "$EVENT" = "PostToolUse" ]; then
-    hout=$("${HOOK_CMD[@]}" < "$REPLAY_STATE/payload.json" 2>"$REPLAY_STATE/hook.err")
+    hout=$("${HOOK_CMD[@]}" 4<&- < "$REPLAY_STATE/payload.json" 2>"$REPLAY_STATE/hook.err")
     rc=$?
     herr=$(cat "$REPLAY_STATE/hook.err" 2>/dev/null || true)
     out="${herr}${herr:+${hout:+$'\n'}}${hout}"
     hit=0
     if [ "$rc" -ne 0 ] || [ -n "$hout" ]; then hit=1; fi
   else
-    "${HOOK_CMD[@]}" < "$REPLAY_STATE/payload.json" >"$REPLAY_STATE/hook.out" 2>"$REPLAY_STATE/hook.err"
+    "${HOOK_CMD[@]}" 4<&- < "$REPLAY_STATE/payload.json" >"$REPLAY_STATE/hook.out" 2>"$REPLAY_STATE/hook.err"
     rc=$?
     hit=0
     if [ "$rc" -ne 0 ]; then hit=1; fi
@@ -244,6 +246,21 @@ run_hook() {
       && jq -e 'select(type == "object") | .hookSpecificOutput.permissionDecision | IN("ask", "deny")' >/dev/null 2>&1 <<<"$out"; then
       hit=1
     fi
+  fi
+}
+
+# grow_prefix CUT — make $PREFIX_FILE the first CUT lines of $f. Descriptor 4 is
+# open on $f and keeps its place between calls: GNU head puts a seekable input
+# back to just after the last line it printed, which is why the next call continues there.
+grow_prefix() {
+  local cut=$1
+  if [ "$cut" -lt "$PREFIX_LINES" ]; then
+    exec 4< "$f" && : > "$PREFIX_FILE" || { echo "replay-hook: cannot write prefix file" >&2; exit 2; }
+    PREFIX_LINES=0
+  fi
+  if [ "$cut" -gt "$PREFIX_LINES" ]; then
+    head -n $((cut - PREFIX_LINES)) <&4 >> "$PREFIX_FILE" || { echo "replay-hook: cannot write prefix file" >&2; exit 2; }
+    PREFIX_LINES=$cut
   fi
 }
 
@@ -356,6 +373,9 @@ for f in ${ELIGIBLE_FILES[@]+"${ELIGIBLE_FILES[@]}"}; do
       ' "$f")
   else
     PREFIX_FILE="$REPLAY_STATE/state/prefix.jsonl"
+    : > "$PREFIX_FILE" || { echo "replay-hook: cannot write prefix file" >&2; exit 2; }
+    exec 4< "$f" || { echo "replay-hook: cannot read log" >&2; exit 2; }
+    PREFIX_LINES=0
     while IFS=$'\t' read -r cut payload; do
       [ -z "$payload" ] && continue
       if [ "$MAX_CALLS" -gt 0 ] && [ "$TOTAL" -ge "$MAX_CALLS" ]; then
@@ -364,11 +384,7 @@ for f in ${ELIGIBLE_FILES[@]+"${ELIGIBLE_FILES[@]}"}; do
       fi
       TOTAL=$((TOTAL + 1))
 
-      if [ "${cut:-0}" -gt 0 ]; then
-        head -n "$cut" "$f" > "$PREFIX_FILE" || { echo "replay-hook: cannot write prefix file" >&2; exit 2; }
-      else
-        : > "$PREFIX_FILE" || { echo "replay-hook: cannot write prefix file" >&2; exit 2; }
-      fi
+      grow_prefix "${cut:-0}"
 
       run_hook "$payload"
 
@@ -388,23 +404,23 @@ for f in ${ELIGIBLE_FILES[@]+"${ELIGIBLE_FILES[@]}"}; do
       fi
       maybe_progress
     done < <(jq -Rnr --arg home "$HOME" --arg sid "$sess_id" --arg tool "$TOOL" --arg ev "$EVENT" --arg pfx "$PREFIX_FILE" '
-        [inputs | {line: input_line_number, rec: (fromjson? // null)} | select(.rec != null and (.rec | type) == "object")] as $rows
-        | (reduce $rows[] as $r ({};
-            (($r.rec.message.id? // "") | tostring) as $mid
-            | if $mid != "" and (has($mid) | not) then .[$mid] = $r.line else . end)) as $first_line
-        | $rows[]
-        | .line as $ln
-        | .rec
-        | select((.isSidechain // false) | not)
-        | (.cwd // $home) as $cwd
-        | ((.message.id? // "") | tostring) as $mid
-        | (if $ev == "PreToolUse" then ((if $mid != "" then $first_line[$mid] else $ln end) - 1) else $ln end) as $cut
-        | (.message.content // [])[]?
-        | select((type == "object") and .type == "tool_use" and .name == $tool and (.input != null))
-        | ({tool_name: $tool, tool_input: .input, tool_use_id: (.id // ""), cwd: $cwd, hook_event_name: $ev, session_id: $sid, transcript_path: $pfx}
-           + (if $ev == "PostToolUse" then {tool_response: null} else {} end)) as $p
-        | "\($cut)\t\($p | tojson)"
+        foreach (inputs | {line: input_line_number, rec: (fromjson? // null)} | select((.rec | type) == "object")) as $r
+          ({first: {}};
+           (($r.rec.message.id? // "") | tostring) as $mid
+           | .row = $r | .mid = $mid
+           | if $mid != "" and (.first | has($mid) | not) then .first[$mid] = $r.line else . end;
+           . as $s
+           | $s.row.rec
+           | select((.isSidechain // false) | not)
+           | (.cwd // $home) as $cwd
+           | (if $ev == "PreToolUse" then ((if $s.mid != "" then $s.first[$s.mid] else $s.row.line end) - 1) else $s.row.line end) as $cut
+           | (.message.content // [])[]?
+           | select((type == "object") and .type == "tool_use" and .name == $tool and (.input != null))
+           | ({tool_name: $tool, tool_input: .input, tool_use_id: (.id // ""), cwd: $cwd, hook_event_name: $ev, session_id: $sid, transcript_path: $pfx}
+              + (if $ev == "PostToolUse" then {tool_response: null} else {} end)) as $p
+           | "\($cut)\t\($p | tojson)")
       ' "$f")
+    exec 4<&-
   fi
 done
 
