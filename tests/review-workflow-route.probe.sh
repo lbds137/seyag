@@ -653,7 +653,6 @@ step_probe() {
   (WF="$FX"; step_run "$1" "$2" >"$tmp/so" 2>"$tmp/se"); sp_rc=$?
 }
 step_probe build "Good step"
-is "RT15n: a good step early in a long job returns 0" 0 "$(step_run claude-review "Require a decided route" >/dev/null; echo $?)"
 is "RT15e: a good step returns 0" 0 "$sp_rc"
 is "RT15f: a good step prints its script" "echo good" "$(cat "$tmp/so")"
 step_probe build "One line"
@@ -663,12 +662,20 @@ is "RT15i: and names the job and the step on stderr" \
   "step_run: job build, step One line: no run: | script" "$(cat "$tmp/se")"
 step_probe build "Folded"
 is "RT15j: a run: > step returns 1" 1 "$sp_rc"
+folded_err=$(cat "$tmp/se")
 step_probe build "No run"
 is "RT15k: a step with no run: returns 1" 1 "$sp_rc"
+no_run_err=$(cat "$tmp/se")
 step_probe build "Missing"
 is "RT15l: a step that does not exist returns 1" 1 "$sp_rc"
 is "RT15m: and names the job and the step on stderr" \
   "step_run: job build, step Missing: no run: | script" "$(cat "$tmp/se")"
+# RT15n runs on the live job: its text is larger than a pipe buffer and the step sits early in it, so a reader that stops early kills the writer.
+is "RT15n: a good step early in a long job returns 0" 0 "$(step_run claude-review "Require a decided route" >/dev/null; echo $?)"
+is "RT15o: a run: > step names its job and step on stderr" \
+  "step_run: job build, step Folded: no run: | script" "$folded_err"
+is "RT15p: a step with no run: names its job and step on stderr" \
+  "step_run: job build, step No run: no run: | script" "$no_run_err"
 
 [ "$fail" = 0 ] && echo "review-workflow-route: all checks passed"
 exit "$fail"
