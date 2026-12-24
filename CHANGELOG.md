@@ -11,9 +11,21 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ### Bug Fixes
 - **statusline:** a readable display name shows whatever the id looks like: a path-like or bare-hash id alone no longer replaces it with `local model`, and the table can also key a display name that is itself a listed id, after the exact id and the id without its bracket tags (#964)
 - **week-burn-window, context-audit, pr-monitoring, pre-push:** a refused value is quoted as typed, an unencodable stdout survives, and several or unreadable push URLs stop the push; GH_TIMEOUT now covers every `--paginate` page, closing the carried lows of #960, #895 and #892 and the prepush_direct.py comment half (#963)
+- **proc-scan:** trailer parse by string compare (z_list style) plus deadline and ancestor-args documentation, carrying the lows of #911 (#965)
+- **split-scout:** count_lines covers the full 8192-byte binary window, carrying the low of #915 (#965)
+- **homes-check:** proc-walk row widened and a new root-row count row added, carrying the lows of #911 and #917 (#965)
+- **driver-busy-hours:** the long-job stop row reads the unit state, carrying the low of #926 (#965)
+- **agy:** the transcript-conversion scrub gains the bidi character set, with a red-first probe row, carrying the low of #954 (#965)
+
+### Improvements
+- **gate-sandbox:** the toolchain walk documented in README (TASK-459 L188.4) (#965)
 
 ### Tests
 - **probe-durations:** week-burn-window re-timed after the agreement grid went parallel: 13.6 s → 7.8 s median on the VM (#963)
+- **worker-tree-check:** mode-000 probe guards re-phrased to effects and a new sub7 directory probe (TASK-459 L188.4), carrying the low of #920 (#965)
+- **security-sweep:** setup rows split (#965)
+- **process-baseline:** row 23's skip word corrected, carrying the low of #951 (#965)
+- **homes-check:** the shown-text-control-set row counts the deliberate third spelling (#965)
 
 ## 0.12.0 - 2026-12-24
 
