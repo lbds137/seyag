@@ -2,7 +2,8 @@
 
 When any pushed ref updates a range touching `backlog/**` and the pushed commit
 contains `backlog/config.yml`, extracts that commit's `backlog/config.yml` and
-regular files under `backlog/tasks/` into a temporary directory and runs
+regular files under `backlog/tasks/`, `backlog/completed/` and
+`backlog/archive/tasks/` into a temporary directory and runs
 `plugins/seyag/bin/backlog-lint --store <tmpdir>`.
 
 Two entrypoints (importable or runnable via CLI):
@@ -34,6 +35,9 @@ import prepush_env  # noqa: E402
 
 ZERO = re.compile(r"^0+$")
 REGULAR_MODES = ("100644", "100755")
+# Where task files live: what the lint is handed, and what the id check reads
+# (`.md` names directly in these directories).
+TASK_DIRS = ("backlog/tasks", "backlog/completed", "backlog/archive/tasks")
 
 
 class BacklogCheckError(Exception):
@@ -145,17 +149,17 @@ def _safe_rel_path(rel_path):
     parts = rel_path.split("/")
     if any(p in ("", ".", "..") for p in parts):
         return False
-    return rel_path == "backlog/config.yml" or (
-        len(parts) >= 3 and parts[0] == "backlog" and parts[1] == "tasks"
+    return rel_path == "backlog/config.yml" or any(
+        rel_path.startswith(f"{directory}/") for directory in TASK_DIRS
     )
 
 
 def _extract_backlog_tree(commit, dest_dir):
-    """Extract `<commit>:backlog/config.yml` and regular files under
-    `<commit>:backlog/tasks/` into `dest_dir`. Returns True if a regular
+    """Extract `<commit>:backlog/config.yml` and regular files under the
+    `TASK_DIRS` of `<commit>` into `dest_dir`. Returns True if a regular
     `backlog/config.yml` was extracted, else False."""
     raw = _git_run(
-        ["ls-tree", "-r", "-z", "--full-tree", commit, "--", "backlog/config.yml", "backlog/tasks"]
+        ["ls-tree", "-r", "-z", "--full-tree", commit, "--", "backlog/config.yml", *TASK_DIRS]
     )
     entries = []
     has_config_blob = False
@@ -175,6 +179,8 @@ def _extract_backlog_tree(commit, dest_dir):
         if rel_path == "backlog/tasks":
             tasks_is_non_dir = True
             continue
+        if rel_path in TASK_DIRS:
+            continue  # a finished folder that is a file: the lint reads it as missing
         # Safely skip symlinks (120000), gitlinks (160000), and non-blob entries.
         if mode not in REGULAR_MODES or obj_type != "blob":
             if rel_path == "backlog/config.yml":
@@ -230,8 +236,6 @@ def _extract_backlog_tree(commit, dest_dir):
     return True
 
 
-# Task files the id check reads: `.md` names directly in these directories.
-TASK_DIRS = ("backlog/tasks", "backlog/completed", "backlog/archive/tasks")
 FETCH_SECONDS = 20
 # (remote, branch) -> whether its fetch worked: one push fetches and notes once.
 _FETCH_OUTCOME = {}

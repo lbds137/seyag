@@ -1,14 +1,14 @@
 #!/usr/bin/env -S python3 -I -B
 """backlog-lint: scan a backlog.md store and refuse priority-required tasks without a priority,
 deferred tasks carrying priority high or urgent, open tasks whose acceptance criteria are all checked,
-and two task files sharing an id.
+two task files sharing an id, and Merged tasks without a usable parent.
 
 Usage:
   backlog-lint [--store DIR]
   backlog-lint -h | --help
 
-Scans <store>/backlog/tasks/*.md (sorted by name; completed/ and archive/ are
-unscanned) and checks that every task whose frontmatter status (defaulting to
+Scans <store>/backlog/tasks/*.md (sorted by name; completed/ and archive/tasks/ are
+read only for the Merged check below) and checks that every task whose frontmatter status (defaulting to
 backlog/config.yml default_status, else "To Do") is in the required set
 (SYG_BACKLOG_PRIORITY_STATUSES, comma-separated, case-insensitive; default
 "To Do,In Progress") carries a non-empty priority: key in its YAML frontmatter
@@ -26,6 +26,13 @@ criterion with zero unchecked criteria is refused: set it Done or add the open c
 checked but status is <status>: set it Done or add the open criterion.").
 Two task files whose frontmatter id: values match (case-insensitively, any status)
 are refused, each duplicated id printed with every file carrying it.
+When the statuses: list in backlog/config.yml holds Merged (case-insensitive), a task
+with status Merged was folded into another task of the same store, named by its
+frontmatter merged_into: <ID> line. The parent must exist in tasks/, completed/ or
+archive/tasks/ and the links must not loop; a live file wins over a finished one with
+the same id. Each card to fix is reported once, as "backlog-lint: backlog/tasks/<name>:
+<why>" on a live file (the why names a finished card when the broken link is there).
+Without Merged in the list nothing is checked.
 Files without YAML frontmatter are skipped; unreadable task files are reported
 as findings. The project config (.claude/seyag.toml) is read from CLAUDE_PROJECT_DIR,
 else from the store root.
@@ -40,7 +47,8 @@ Exit codes:
   0  No findings (stdout is empty).
   1  One or more task files in a required status lack a priority (or cannot be
      read), a task in a deferred status carries priority high or urgent, an open task has
-     every acceptance criterion checked, or two task files share an id; findings
+     every acceptance criterion checked, two task files share an id, or a Merged
+     task has no usable parent; findings
      and summary lines are printed to stdout.
   2  Usage error, no backlog/config.yml found, or backlog/tasks/ is missing or
      unreadable (message on stderr).
@@ -61,9 +69,8 @@ def _unquote(val):
     return s
 
 
-def config_value(store, key):
-    """One `key: value` line of the store's backlog/config.yml, unquoted; None
-    when the file or the key is missing (or the value is empty)."""
+def config_lines(store):
+    """The lines of the store's backlog/config.yml ([] when unreadable), cached."""
     if store not in CONFIG_CACHE:
         try:
             with open(posixpath.join(store, "backlog", "config.yml"),
@@ -71,11 +78,51 @@ def config_value(store, key):
                 CONFIG_CACHE[store] = f.read().splitlines()
         except OSError:
             CONFIG_CACHE[store] = []
-    for line in CONFIG_CACHE[store]:
+    return CONFIG_CACHE[store]
+
+
+def config_value(store, key):
+    """One `key: value` line of the store's backlog/config.yml, unquoted; None
+    when the file or the key is missing (or the value is empty)."""
+    for line in config_lines(store):
         m = re.match(r"^\s*[A-Za-z0-9_]+:\s*(.*?)\s*$", line)
         if m and line.split(":", 1)[0].strip() == key:
             return _unquote(m.group(1)) or None
     return None
+
+
+def _strip_comment(val):
+    """Drop a trailing ` # comment` (or a value that is only a comment)."""
+    return re.sub(r"(^|\s)#.*$", "", val).strip()
+
+
+def declared_statuses(store):
+    """The casefolded statuses of the config's statuses: list, inline
+    (`[a, "b"]`) or block (`- a` lines); set() when there is no list."""
+    lines = config_lines(store)
+    for idx, line in enumerate(lines):
+        m = re.match(r"^statuses\s*:\s*(.*?)\s*$", line)
+        if not m:
+            continue
+        rest = m.group(1)
+        inline = re.match(r"^\[(.*?)\]\s*(?:#.*)?$", rest)
+        if inline:
+            items = inline.group(1).split(",")
+        elif _strip_comment(rest):
+            return set()
+        else:
+            items = []
+            for follow in lines[idx + 1:]:
+                if not _strip_comment(follow):
+                    continue
+                item = re.match(r"^\s*-\s+(.*)$", follow)
+                if not item:
+                    break
+                items.append(_strip_comment(item.group(1)))
+        names = {_unquote(i).strip().casefold() for i in items}
+        names.discard("")
+        return names
+    return set()
 
 
 def find_store(cwd):
@@ -172,12 +219,13 @@ def acceptance_criteria(lines, body_start=None):
 
 
 def parse_task_lines(lines, default_status):
-    """Extract frontmatter id, status, priority, and body AC counts, or None."""
+    """Extract frontmatter id, status, priority, merged_into, and body AC counts, or None."""
     if not lines or lines[0].strip() != "---":
         return None
     ident = None
     status = None
     priority = None
+    merged_into = None
     body_start = None
     for idx, line in enumerate(lines[1:], start=1):
         if line.strip() == "---":
@@ -197,6 +245,11 @@ def parse_task_lines(lines, default_status):
             m = re.match(r"^priority:\s*(.*?)\s*$", line)
             if m:
                 priority = _unquote(m.group(1))
+                continue
+        if merged_into is None:
+            m = re.match(r"^merged_into:\s*(.*?)\s*$", line)
+            if m:
+                merged_into = _unquote(_strip_comment(m.group(1)))
     if not status:
         status = default_status
     # Unclosed frontmatter (body_start is None) has no body; calling acceptance_criteria
@@ -206,9 +259,92 @@ def parse_task_lines(lines, default_status):
         "id": ident,
         "status": status,
         "priority": priority,
+        "merged_into": merged_into or None,
         "checked": checked,
         "unchecked": unchecked,
     }
+
+
+def follow_merged(ident, merged_into, known):
+    """Walk merged_into: links from `ident` to the card that now carries the work.
+
+    `merged_into` maps the casefolded id of every Merged card (live or finished)
+    to its parent's casefolded id or ""; `known` is the set of casefolded ids in
+    the store. Returns (end_id, "") for that card (a card that is not Merged
+    returns itself), else (card_id, why) naming the card whose link is unusable.
+    The walk always ends. A missing parent or a loop is never "finished", so a
+    caller must not clear a blocker on a non-empty why.
+    """
+    card = ident.casefold()
+    seen = set()
+    while card in merged_into:
+        seen.add(card)
+        parent = merged_into[card]
+        if not parent:
+            return card, f"{card.upper()} is Merged with no merged_into: field"
+        if parent not in known:
+            return card, (f"{card.upper()} is merged into {parent.upper()}, "
+                          "which is not in this backlog")
+        if parent in seen:
+            # `parent` is where the walk entered the loop: name that card.
+            return parent, (f"{parent.upper()} is merged into {merged_into[parent].upper()}, "
+                            "which leads back to itself")
+        card = parent
+    return card, ""
+
+
+def merged_findings(store, live, default_status):
+    """Finding lines for Merged cards without a usable parent. `live` is
+    [(name, info)] for the files in tasks/. The finished folders are read only
+    when a live card is Merged."""
+    def is_merged(info):
+        return info["status"].strip().casefold() == "merged"
+
+    live = [(name, info) for name, info in live if info["id"]]
+    if not any(is_merged(info) for _, info in live):
+        return []
+    live_ids = {info["id"].casefold() for _, info in live}
+    known = set(live_ids)
+    links = {}
+
+    def link(info):
+        if is_merged(info):
+            links.setdefault(info["id"].casefold(), (info["merged_into"] or "").casefold())
+
+    for _, info in live:
+        link(info)
+    for sub in ("completed", "archive/tasks"):
+        folder = posixpath.join(store, "backlog", sub)
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.endswith(".md"))
+        except OSError:
+            continue
+        for name in names:
+            try:
+                with open(posixpath.join(folder, name), encoding="utf-8", errors="replace") as f:
+                    info = parse_task_lines(f.read().splitlines(), default_status)
+            except OSError:
+                continue
+            if info is None or not info["id"]:
+                continue
+            key = info["id"].casefold()
+            if key in known:
+                continue  # a live card wins, then the first finished one
+            known.add(key)
+            link(info)
+
+    findings = []
+    reported = set()
+    for name, info in live:
+        if not is_merged(info):
+            continue
+        key = info["id"].casefold()
+        card, why = follow_merged(key, links, known)
+        # A broken LIVE card elsewhere reports itself.
+        if why and (card == key or card not in live_ids) and card not in reported:
+            reported.add(card)
+            findings.append(f"backlog-lint: backlog/tasks/{name}: {why}")
+    return findings
 
 
 def done_open_tasks_for_ids(store, wanted_ids):
@@ -325,6 +461,7 @@ def main(argv):
     unreadable = 0
     # casefolded id -> [(first-seen spelling, name), ...] in sorted file-name order
     ids = {}
+    live = []
 
     for name in names:
         path = posixpath.join(tasks_dir, name)
@@ -339,6 +476,7 @@ def main(argv):
         info = parse_task_lines(lines, default_status)
         if info is None:
             continue
+        live.append((name, info))
 
         ident = info["id"]
         status = info["status"]
@@ -375,6 +513,11 @@ def main(argv):
                 "add the open criterion."
             )
 
+    unparented = []
+    if "merged" in declared_statuses(store):
+        unparented = merged_findings(store, live, default_status)
+        findings += unparented
+
     # Duplicate ids are their own list: they hold for every status, not only the
     # priority-required ones, and each kind keeps its own count.
     dupes = [
@@ -408,6 +551,11 @@ def main(argv):
             f"backlog-lint: {done_open} task file(s) have every acceptance "
             "criterion checked while still open: "
             "backlog task edit <ID> -s Done (or add the open criterion)"
+        )
+    if unparented:
+        print(
+            f"backlog-lint: {len(unparented)} Merged task file(s) without a usable parent: "
+            "set merged_into: <ID> to a task in this store (tasks, completed or archive)"
         )
     if unreadable:
         print(f"backlog-lint: {unreadable} task file(s) could not be read")

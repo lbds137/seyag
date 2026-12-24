@@ -56,9 +56,9 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - A deliberate design choice you decline to refactor needs no entry. Any unfixed known defect needs one (except review lows, carried above). Unsure: file it.
 
 ### Everything not done gets a disposition when you decide
-- "Not doing this" has four honest states: **shipped**, **obsolete** (checked against the code, not assumed), **ruled out** (reason recorded where the next session will look), or **deferred** (with a trigger that promotes it).
-- Record dispositions on the tracking surface in the same session, not as a code comment (review lows: carried-lows file; `promise-ledger-check` catches unrecorded deferral promises).
-- Rule items out on merit, never on cost: "it would take a while" means schedule, not drop. Anything with user-visible, taste, security or data impact is the owner's call. If you aren't sure something is a nit, it isn't one.
+- "Not doing this" has five honest states: **shipped**, **obsolete** (checked against the code, not assumed), **ruled out** (reason recorded where the next session looks), **merged** (into the task its `merged_into:` names) or **deferred** (with a trigger that promotes it).
+- Record them on the tracking surface the same session, not a code comment (review lows: carried-lows file; `promise-ledger-check` catches unrecorded deferral promises).
+- Rule items out on merit, never on cost: "it would take a while" means schedule, not drop. User-visible, taste, security or data impact is the owner's call. If unsure something is a nit, it isn't one.
 - Nothing leaves a backlog for its age: stale items get a conscious decision, not deletion.
 - Turn things off with a toggle that keeps the config, unless certainly permanent; name the flip-back.
 
