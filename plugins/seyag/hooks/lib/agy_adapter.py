@@ -278,6 +278,13 @@ def _read_optional_file(path):
         return ""
 
 
+_AGY_ASK_DENY_NOTE = (
+    "Denied, not asked: agy can run a command without showing this prompt. "
+    "Ask the owner; if they agree, they run it themselves. "
+    "(SYG_AGY_ASK=ask sends a prompt instead, for an agy whose toolPermission is request-review.)"
+)
+
+
 def translate_out(event, rc, out_text, err_text):
     j = None
     if isinstance(out_text, str) and out_text.strip():
@@ -312,7 +319,12 @@ def translate_out(event, rc, out_text, err_text):
                 )
                 or "confirmation required by seyag hook"
             )
-            return {"decision": "force_ask", "reason": reason}
+            # agy runs a command with no prompt under toolPermission always-proceed,
+            # and this adapter cannot read that setting, so an ask is a deny unless
+            # the user opts in with SYG_AGY_ASK=ask.
+            if os.environ.get("SYG_AGY_ASK", "").strip().lower() == "ask":
+                return {"decision": "force_ask", "reason": reason}
+            return {"decision": "deny", "reason": reason + "\n\n" + _AGY_ASK_DENY_NOTE}
         return {"decision": "allow"}
 
     if event in ("SessionStart", "UserPromptSubmit"):

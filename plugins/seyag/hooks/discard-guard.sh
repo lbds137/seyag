@@ -18,7 +18,8 @@
 # order). The hook never exits 2: a hit prints one JSON object on stdout,
 # `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":
 # "ask" or "deny","permissionDecisionReason":"..."}}`, and exits 0. A headless run denies
-# the prompt. Only the first hit of a command is reported. A hit is a `git`
+# the prompt; under agy an ask is a deny unless SYG_AGY_ASK=ask. Only the first hit of
+# a command is reported. A hit is a `git`
 # occurrence of:
 #   - `reset` with `--hard` or `--merge` (`--soft`, `--mixed`, `--keep` and a
 #     bare `reset` pass);

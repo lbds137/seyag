@@ -6,8 +6,8 @@ safe route it could follow itself; named in one line) or `must-stay-ask`
 (genuine owner judgment). Found by grep over the hooks and their judge libs:
 the emitters are `discard-guard.sh` (via `hooks/lib/discard.py`) and
 `force-push-guard.sh` (via `hooks/lib/force_push.py`). `run.sh` only forwards a
-child guard's ask and `lib/agy_adapter.py` only re-shapes one for another
-harness; neither decides anything. As of TASK-402 (owner decision 2026-12-10)
+child guard's ask; `lib/agy_adapter.py` re-shapes one for another harness, and
+under agy it turns an ask into a deny unless `SYG_AGY_ASK=ask`. As of TASK-402 (owner decision 2026-12-10)
 the switch is applied: rows 1 and 3 switched to `deny`; row 2 stays ask (its
 verdict row unchanged); row 4 stays ask pending conscious supersession of the
 ask-before-force-push rule.

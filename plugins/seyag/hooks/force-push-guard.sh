@@ -14,7 +14,8 @@
 # `lib/shell_state.py`, so `cd` and `git -C` are followed in execution order):
 #   - The hook never exits 2. A hit prints one JSON object on stdout,
 #     `permissionDecision: "ask"` with the reason, and exits 0: a real permission
-#     prompt to the owner. Several hits in one command name the first only.
+#     prompt to the owner (under agy, a deny unless SYG_AGY_ASK=ask). Several hits in
+#     one command name the first only.
 #   - An empty-source hit prints `permissionDecision: "deny"` and exits 0: a block,
 #     not a prompt. A refspec whose source is only shell expansions, none of them
 #     guaranteed non-empty (`"$C:refs/heads/b"`), is one: with C empty, git reads

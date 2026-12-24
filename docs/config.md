@@ -37,6 +37,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 
 | Name | Default | What it does | Found in | Config |
 | --- | --- | --- | --- | --- |
+| `SYG_AGY_ASK` | `deny` | `deny` (default) blocks a guard's ask under agy, because always-proceed runs the command with no prompt. Set `ask` only for an agy whose toolPermission is request-review, where it prompts. | `hooks/discard-guard.sh`, `hooks/force-push-guard.sh`, `hooks/lib/agy_adapter.py` | user only |
 | `SYG_ALLOW_DIRECT_PUSH` | unset | Set to 1 in the environment of a git push, on the owner's word, to bypass the pre-push direct-push check (a hook cannot tell a command prefix from an export). Environment only (not config.toml). | `git-hooks/pre-push`, `hooks/lib/prepush_direct.py` | env only |
 | `SYG_ALLOW_LIVE_CHECKOUT` | unset | Set to 1 in the command text (git prefix or export) or in the environment to bypass live-checkout-guard. Environment only (not config.toml). | `bin/checkout-hold`, `hooks/lib/checks/live-checkout-guard.py`, `hooks/lib/live_checkout.py`, `hooks/live-checkout-guard.sh` | env only |
 | `SYG_ALLOW_QUOTED_CMDSUB` | unset | Set to 1 in a command prefix or in the environment to allow intentional backtick or $() command substitution inside a double-quoted message argument past quoted-cmdsub-guard. Environment only (not config.toml). | `hooks/lib/checks/quoted-cmdsub-guard.py`, `hooks/quoted-cmdsub-guard.sh` | env only |

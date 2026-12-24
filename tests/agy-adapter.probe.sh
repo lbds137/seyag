@@ -38,7 +38,7 @@ run_stub() {
     -u SYG_FAIL_CLOSED_HOOKS -u SYG_EVENT_HOOK_TIMEOUT -u SYG_CONFIG \
     -u SYG_CLOCK_STAMP_PATHS_FILE -u SYG_HARNESS_SHELL_ESCAPE \
     -u SYG_SESSION_ID -u ANTIGRAVITY_CONVERSATION_ID -u CLAUDE_CODE_SESSION_ID \
-    -u PYTHONPYCACHEPREFIX -u PYTHONDONTWRITEBYTECODE \
+    -u PYTHONPYCACHEPREFIX -u PYTHONDONTWRITEBYTECODE -u SYG_AGY_ASK \
     HOME="$TMP/home" XDG_CACHE_HOME="$TMP/xdg-cache" \
     XDG_CONFIG_HOME="$TMP/xdg-config" XDG_STATE_HOME="$TMP/xdg-state" \
     "${extra[@]+"${extra[@]}"}" bash "$RUN" "$@"
@@ -52,7 +52,7 @@ run_real() {
     -u SYG_FAIL_CLOSED_HOOKS -u SYG_EVENT_HOOK_TIMEOUT -u SYG_CONFIG \
     -u SYG_CLOCK_STAMP_PATHS_FILE -u SYG_HARNESS_SHELL_ESCAPE \
     -u SYG_SESSION_ID -u ANTIGRAVITY_CONVERSATION_ID -u CLAUDE_CODE_SESSION_ID \
-    -u PYTHONPYCACHEPREFIX -u PYTHONDONTWRITEBYTECODE \
+    -u PYTHONPYCACHEPREFIX -u PYTHONDONTWRITEBYTECODE -u SYG_AGY_ASK \
     HOME="$TMP/home" XDG_CACHE_HOME="$TMP/xdg-cache" \
     XDG_CONFIG_HOME="$TMP/xdg-config" XDG_STATE_HOME="$TMP/xdg-state" \
     "${extra[@]+"${extra[@]}"}" bash "$REAL_HOOKS/run.sh" "$@"
@@ -280,17 +280,79 @@ else
   fail_msg "2. PreToolUse run_command allow (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
 fi
 
-# --- 3. PreToolUse permissionDecision ask -> rc 0 + force_ask -----------------
+# --- 3. PreToolUse permissionDecision ask, SYG_AGY_ASK unset -> rc 0 + deny ---
 OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c1","cwd":"'"$TMP/proj"'","toolCall":{"id":"id3","name":"run_command","args":{"CommandLine":"ask-cmd"}}}' \
   | run_stub --event PreToolUse --harness agy --only stub-bash-ask 2>"$TMP/err")
 RC=$?
+REASON=$(printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null)
 if [ "$RC" -eq 0 ] \
-  && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "force_ask" ] \
-  && [ "$(printf '%s' "$OUT" | jq -r '.reason // ""' 2>/dev/null)" = "confirm ask-cmd" ]; then
-  pass_msg "3. PreToolUse ask -> rc 0 + decision=force_ask + reason"
+  && [ "$(printf '%s' "$OUT" | jq -r '.decision // ""' 2>/dev/null)" = "deny" ] \
+  && [[ "$REASON" == "confirm ask-cmd"* ]] && [[ "$REASON" == *"Denied, not asked"* ]]; then
+  pass_msg "3. PreToolUse ask -> rc 0 + decision=deny (SYG_AGY_ASK unset) + reason"
 else
-  fail_msg "3. PreToolUse ask (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
+  fail_msg "3. PreToolUse ask, unset (rc=$RC out='$OUT' err='$(cat "$TMP/err")')"
 fi
+
+# SYG_AGY_ASK values: only ask (trimmed, case-folded) sends the prompt.
+ask_value_row() { # ask_value_row <value> <want: force_ask|deny>
+  local value="$1" want="$2" out rc reason
+  out=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c3v","cwd":"'"$TMP/proj"'","toolCall":{"id":"id3v","name":"run_command","args":{"CommandLine":"ask-cmd"}}}' \
+    | run_stub "SYG_AGY_ASK=$value" --event PreToolUse --harness agy --only stub-bash-ask 2>"$TMP/err")
+  rc=$?
+  reason=$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)
+  if [ "$rc" -eq 0 ] && [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = "$want" ]; then
+    if [ "$want" = force_ask ] && [ "$reason" = "confirm ask-cmd" ]; then
+      pass_msg "3a. SYG_AGY_ASK=[$value] -> rc 0 + force_ask, reason exactly confirm ask-cmd"
+      return
+    fi
+    if [ "$want" = deny ] && [[ "$reason" == "confirm ask-cmd"* ]] && [[ "$reason" == *"Denied, not asked"* ]]; then
+      pass_msg "3a. SYG_AGY_ASK=[$value] -> rc 0 + deny with the not-asked note"
+      return
+    fi
+  fi
+  fail_msg "3a. SYG_AGY_ASK=[$value] want $want (rc=$rc out='$out' err='$(cat "$TMP/err")')"
+}
+ask_value_row ask force_ask
+ask_value_row " ASK " force_ask
+for v in deny "" yes; do
+  ask_value_row "$v" deny
+done
+
+# Real guard end to end: force-push-guard asks about a hand-typed force push.
+# The command text is only data in the hook's JSON, never run by this shell.
+# The scratch repo lives under $TMP (a temp root), so the temp-root exemption is
+# pointed at a path that does not contain it.
+mkdir -p "$TMP/fp-repo" && git init -q "$TMP/fp-repo"
+FP_JSON='{"hookEventName":"PreToolUse","conversationId":"fp1","cwd":"'"$TMP/fp-repo"'","toolCall":{"id":"fp1","name":"run_command","args":{"CommandLine":"git push --force origin main"}}}'
+fp_run() { printf '%s' "$FP_JSON" | run_real SYG_FP_TEMP_ROOTS_OVERRIDE="$TMP/no-temp-root" "$@" --event PreToolUse --harness agy --only force-push-guard 2>"$TMP/err"; }
+fp_check() { # fp_check <label> <want decision> <rc> <out>
+  if [ "$3" -eq 0 ] && [ "$(printf '%s' "$4" | jq -r '.decision // ""' 2>/dev/null)" = "$2" ]; then
+    pass_msg "$1"
+  else
+    fail_msg "$1 (rc=$3 out='$4' err='$(cat "$TMP/err")')"
+  fi
+}
+OUT_FP=$(fp_run); RC_FP=$?
+fp_check "3b. real force-push-guard, SYG_AGY_ASK unset -> deny" deny "$RC_FP" "$OUT_FP"
+OUT_FPA=$(fp_run SYG_AGY_ASK=ask); RC_FPA=$?
+fp_check "3c. real force-push-guard, SYG_AGY_ASK=ask -> force_ask" force_ask "$RC_FPA" "$OUT_FPA"
+# The workspace (the payload cwd) is the project here, so its file is the one read;
+# the stderr check proves the loader met the key and refused it.
+mkdir -p "$TMP/fp-repo/.claude"
+printf '%s\n' 'syg_agy_ask = "ask"' >"$TMP/fp-repo/.claude/seyag.toml"
+OUT_FPP=$(fp_run); RC_FPP=$?
+rm -f "$TMP/fp-repo/.claude/seyag.toml"
+fp_check "3d. real force-push-guard, project seyag.toml syg_agy_ask=ask is refused -> deny" deny "$RC_FPP" "$OUT_FPP"
+if grep -q "SYG_AGY_ASK.*cannot be set from project scope" "$TMP/err"; then
+  pass_msg "3d. the loader read the project file and refused the key"
+else
+  fail_msg "3d. no project-scope refusal on stderr (err='$(cat "$TMP/err")')"
+fi
+mkdir -p "$TMP/xdg-config/seyag"
+printf '%s\n' 'syg_agy_ask = "ask"' >"$TMP/xdg-config/seyag/config.toml"
+OUT_FPU=$(fp_run); RC_FPU=$?
+rm -f "$TMP/xdg-config/seyag/config.toml"
+fp_check "3e. real force-push-guard, user config syg_agy_ask=ask -> force_ask" force_ask "$RC_FPU" "$OUT_FPU"
 
 # --- 4a. edit_file (single Target/Replacement -> Edit) ------------------------
 REC="$TMP/rec-edit.json"
