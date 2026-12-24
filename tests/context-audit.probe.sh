@@ -340,4 +340,147 @@ mkdir -p "$T/work/noskill/.claude/skills"; chmod 000 "$T/work/noskill/.claude/sk
 K=$(run weigh "$T/work/noskill"); rc=$?
 [ $rc = 0 ] && grep -q 'TOTAL' <<<"$K" \
   && ok "a skills folder that cannot be listed is skipped" || bad "unlistable skills folder (rc $rc)" "$K"
+
+# 34. No entry of a rules folder is followed into a mount: a symlinked .md file and a symlinked folder
+# that point into a listed mount are never stat-ed. The wrapper records every is_dir/is_file/stat that
+# follows a symlink. The judged part ends at MARKER; after it, a direct is_dir() on the symlinked
+# folder's entry proves the wrapper works.
+SY="$T/work/sym"; SYR="$SY/.claude/rules"; MS="$T/mount-sym"; mkdir -p "$SYR" "$MS/dir"
+mount_table "$MS" "$T/mounts-sym"
+printf 'beside\n' > "$SYR/beside2.md"; printf 'inside\n' > "$MS/inside.md"; printf 'deep\n' > "$MS/dir/deep.md"
+ln -s "$MS/inside.md" "$SYR/into.md"; ln -s "$MS/dir" "$SYR/intodir"
+J=$(env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts-sym" python3 -I -B - "$CA" "$SY" "$SYR" 2>&1 <<'PY'
+import importlib.machinery
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+real_scandir = os.scandir
+
+
+class Proxy:
+    def __init__(self, e):
+        self._e = e
+
+    def __getattr__(self, name):
+        return getattr(self._e, name)
+
+    def _note(self, kw):
+        if self._e.is_symlink() and kw.get("follow_symlinks", True) is not False:
+            print("FOLLOWED", self._e.path)
+
+    def is_dir(self, **kw):
+        self._note(kw)
+        return self._e.is_dir(**kw)
+
+    def is_file(self, **kw):
+        self._note(kw)
+        return self._e.is_file(**kw)
+
+    def stat(self, **kw):
+        self._note(kw)
+        return self._e.stat(**kw)
+
+
+class Wrapped:
+    def __init__(self, it):
+        self._it = it
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._it.close()
+        return False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return Proxy(next(self._it))
+
+    def close(self):
+        self._it.close()
+
+
+def scandir(path="."):
+    return Wrapped(real_scandir(path))
+
+
+os.scandir = scandir
+loader = importlib.machinery.SourceFileLoader("context_audit", sys.argv[1])
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("context_audit", loader))
+loader.exec_module(mod)
+mod.weigh(Path(sys.argv[2]))
+print("MARKER")
+with scandir(sys.argv[3]) as it:
+    for e in it:
+        if e.name == "intodir":
+            e.is_dir()
+PY
+)
+judged=$(sed '/^MARKER$/,$d' <<<"$J"); control=$(sed -n '/^MARKER$/,$p' <<<"$J")
+! grep -q 'FOLLOWED' <<<"$judged" && grep -q 'project rule .*beside2.md' <<<"$judged" \
+  && grep -q 'FOLLOWED .*intodir' <<<"$control" \
+  && ok "weigh never follows a rules-folder symlink into a mount" || bad "a rules-folder symlink into a mount was followed" "$J"
+
+# 35. weigh with CLAUDE_CONFIG_DIR under a mount: its CLAUDE.md, skills and settings are not read, so the
+# memory folder that its settings name (outside the mount) is not read through them either.
+MB="$T/mount-b"; mkdir -p "$MB/cfg/skills/x"; mount_table "$MB" "$T/mounts-b"
+printf 'user claude\n' > "$MB/cfg/CLAUDE.md"
+printf -- '---\nname: x\ndescription: x\n---\nx\n' > "$MB/cfg/skills/x/SKILL.md"
+MOUT="$T/memout"; mkdir -p "$MOUT"; printf -- '- [O](o.md)\n' > "$MOUT/MEMORY.md"
+printf '{"autoMemoryDirectory": "%s"}\n' "$MOUT" > "$MB/cfg/settings.json"
+B=$(run_env CONTEXT_AUDIT_MOUNTS="$T/mounts-b" CLAUDE_CONFIG_DIR="$MB/cfg" -- weigh "$T/work/proj")
+! grep -Eq '^ +[0-9]+ B .*(user CLAUDE|skill descriptions|memory index)' <<<"$B" && ! grep -q 'memout' <<<"$B" \
+  && ok "weigh reads nothing from a config folder under a mount" || bad "config folder under a mount" "$B"
+
+# 36. installed_plugins.json names two installPaths: the one under a mount is skipped, the other counted.
+MP="$T/mount-pc"; mkdir -p "$MP/plug/skills/s1" "$T/pl-out/skills/s2" "$T/cfg-c/plugins"; mount_table "$MP" "$T/mounts-pc"
+printf -- '---\nname: s1\ndescription: one\n---\n' > "$MP/plug/skills/s1/SKILL.md"
+printf -- '---\nname: s2\ndescription: two\n---\n' > "$T/pl-out/skills/s2/SKILL.md"
+printf '{"plugins":{"p1@m":[{"installPath":"%s"}],"p2@m":[{"installPath":"%s"}]}}\n' "$MP/plug" "$T/pl-out" > "$T/cfg-c/plugins/installed_plugins.json"
+C=$(run_env CONTEXT_AUDIT_MOUNTS="$T/mounts-pc" CLAUDE_CONFIG_DIR="$T/cfg-c" -- weigh "$T/work/proj")
+grep -q 'skill descriptions (1)' <<<"$C" && ! grep -q 'skill descriptions (2)' <<<"$C" \
+  && ok "an installPath under a mount is skipped, the one outside is counted" || bad "installPath under a mount" "$C"
+
+# 37. The claude-role hook prints a role file: under a mount it is not read; outside one it is.
+MRD="$T/mount-d2"; mkdir -p "$MRD" "$T/stub-d"; mount_table "$MRD" "$T/mounts-d2"
+printf 'role\n' > "$MRD/role.md"; printf 'role out\n' > "$T/role-out.md"
+printf '%s\n' '#!/bin/sh' 'echo "$ROLE_PATH"' > "$T/stub-d/claude-role"; chmod +x "$T/stub-d/claude-role"
+D1=$(run_env PATH="$T/stub-d:/usr/bin:/bin" ROLE_PATH="$MRD/role.md" CONTEXT_AUDIT_MOUNTS="$T/mounts-d2" -- weigh "$T/work/proj")
+D2=$(run_env PATH="$T/stub-d:/usr/bin:/bin" ROLE_PATH="$T/role-out.md" CONTEXT_AUDIT_MOUNTS="$T/mounts-d2" -- weigh "$T/work/proj")
+! grep -q 'role file' <<<"$D1" && grep -q 'role file (claude-role hook)' <<<"$D2" \
+  && ok "a role file under a mount is not read, one outside is" || bad "role file under a mount" "$D1"
+
+# 38. An unreadable (chmod 000) SKILL.md beside a readable one, and an unreadable CLAUDE.md: both skipped.
+EU="$T/work/unr"; mkdir -p "$EU/.claude/skills/good" "$EU/.claude/skills/bad"
+printf -- '---\nname: good\ndescription: good\n---\n' > "$EU/.claude/skills/good/SKILL.md"
+printf -- '---\nname: bad\ndescription: bad\n---\n' > "$EU/.claude/skills/bad/SKILL.md"; chmod 000 "$EU/.claude/skills/bad/SKILL.md"
+U=$(run weigh "$EU"); rc=$?
+EC="$T/work/unc"; mkdir -p "$EC"; printf 'unreadable\n' > "$EC/CLAUDE.md"; chmod 000 "$EC/CLAUDE.md"
+UC=$(run weigh "$EC"); rc2=$?
+[ $rc = 0 ] && [ $rc2 = 0 ] && grep -q 'skill descriptions (1)' <<<"$U" && ! grep -q 'unc/CLAUDE.md' <<<"$UC" \
+  && ok "an unreadable SKILL.md or CLAUDE.md is skipped, not an error" \
+  || bad "unreadable SKILL.md or CLAUDE.md (rc $rc, $rc2)" "$U$UC"
+
+# 39. refs: a path that steps up out of a plain file is not the folder it names, so it is reported missing.
+FX="$T/memf2"; mkdir -p "$FX"; printf 'x\n' > "$T/exists-file"
+printf -- '---\nname: step\n---\nsee ~/exists-file/../exists\n' > "$FX/step.md"
+F2=$(run refs "$FX")
+grep -q 'missing path .*step.md: ~/exists-file/../exists' <<<"$F2" \
+  && ok "refs reports a path that steps up out of a plain file as missing" || bad "a path that steps up out of a file" "$F2"
+
+# 40. An unreadable memory index or memory file: weigh leaves the index out, refs names each one.
+LK="$T/memlock"; mkdir -p "$LK" "$T/cfg-lock"; printf '{"autoMemoryDirectory": "%s"}\n' "$LK" > "$T/cfg-lock/settings.json"
+printf -- '- [Open](open.md)\n' > "$LK/MEMORY.md"; printf 'locked\n' > "$LK/locked.md"
+printf -- '---\nname: open\n---\nopen\n' > "$LK/open.md"; chmod 000 "$LK/MEMORY.md" "$LK/locked.md"
+LW=$(run_env CLAUDE_CONFIG_DIR="$T/cfg-lock" -- weigh "$T/work/proj"); rc=$?
+LR=$(run refs "$LK"); rc2=$?
+[ $rc = 0 ] && [ $rc2 = 0 ] && grep -q 'TOTAL' <<<"$LW" && ! grep -Eq '^ +[0-9]+ B .*memory index ' <<<"$LW" \
+  && grep -q '^cannot read  *MEMORY.md$' <<<"$LR" && grep -q '^cannot read  *locked.md$' <<<"$LR" \
+  && grep -q '^1 memory files, 3 finding' <<<"$LR" \
+  && ok "an unreadable memory index or file is left out by weigh and named by refs" \
+  || bad "unreadable memory index or file (rc $rc, $rc2)" "$LW$LR"
 exit $fail

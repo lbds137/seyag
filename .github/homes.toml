@@ -44,6 +44,14 @@ scope = ["plugins/seyag/**", "!**/*.probe.sh"]
 max = 2
 decided = "the home is lib/session_common.py slug_of; the one exception is bin/classifier-denials, whose Python is inline in a bash script with no lib path"
 
+# The control and bidi set, written as the \u2066-\u2069 range spelling: _MARKED is the home; bin/statusline keeps a jq copy.
+[[count]]
+job = "shown-text-control-set"
+pattern = "\\\\u2066-\\\\u2069"
+scope = ["plugins/seyag/**", "!**/*.probe.sh"]
+max = 2
+decided = "the home is _MARKED in hooks/lib/pr_claim_diff.py; bin/statusline keeps a jq copy because jq cannot import it"
+
 # One pool for the plugin: lib/fork_pool.py makes it, and session-log and price-table call it.
 [[count]]
 job = "fork-pool"
