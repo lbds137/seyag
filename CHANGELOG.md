@@ -2,6 +2,15 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.1 - 2026-12-24
+
+### Bug Fixes
+- **statusline:** a readable display name shows whatever the id looks like: a path-like or bare-hash id alone no longer replaces it with `local model`, and the table can also key a display name that is itself a listed id, after the exact id and the id without its bracket tags (#964)
+- **week-burn-window, context-audit, pr-monitoring, pre-push:** a refused value is quoted as typed, an unencodable stdout survives, and several or unreadable push URLs stop the push; GH_TIMEOUT now covers every `--paginate` page, closing the carried lows of #960, #895 and #892 and the prepush_direct.py comment half (#963)
+
+### Tests
+- **probe-durations:** week-burn-window re-timed after the agreement grid went parallel: 13.6 s → 7.8 s median on the VM (#963)
+
 ## 0.12.0 - 2026-12-24
 
 ### Breaking Changes
