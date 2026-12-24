@@ -1,11 +1,14 @@
 #!/bin/bash
 # Fixture check for ask-pretext-guard.sh — run after ANY edit to the hook.
-# Pins rule (a) pointer blocking (question, header, option label/description/preview,
-# threshold "above 95%" and first-person narration non-matches, missing transcript)
+# Pins rule (a) pointer blocking (question, header, option label/description,
+# threshold "above 95%" and first-person narration non-matches, missing transcript;
+# option previews are not judged, and "see below", "shown below" and "your last
+# message" pass while "my last message" and "see the previous message" block)
 # and rule (b) readable earlier-message `!` commands and fenced code blocks in the
 # current turn (block once per turn via XDG_STATE_HOME, carried command/fence pass,
-# pre-ask prose without code pass, prior-turn code ignored, unwritable state dir
-# fail-open), plus headless and SYG_DISABLE=ask-pretext via run.sh.
+# a `!` line inside a fenced block listed once as its block, pre-ask prose without
+# code pass, prior-turn code ignored, unwritable state dir fail-open), plus headless
+# and SYG_DISABLE=ask-pretext via run.sh.
 #
 # Usage: plugins/seyag/hooks/ask-pretext-guard.probe.sh   (from anywhere)
 
@@ -113,9 +116,8 @@ check 2 "pointer in an option description blocks" "$TMP/clean.jsonl" \
 check 2 "pointer in question header blocks" "$TMP/clean.jsonl" \
   "Pick one" '[]' "See above" \
   'ASK POINTS OUTSIDE ITSELF — blocked' '\("See above"\)'
-check 2 "pointer in option preview blocks" "$TMP/clean.jsonl" \
-  "Pick one" '[{"label":"A","preview":"As I mentioned earlier, run the check"}]' "" \
-  'ASK POINTS OUTSIDE ITSELF — blocked' '\("As I mentioned"\)'
+check 0 "pointer phrase in option preview passes" "$TMP/clean.jsonl" \
+  "Pick one" '[{"label":"A","preview":"As I mentioned earlier, run the check"}]' ""
 
 # 3. threshold "stop above 95%" -> pass
 check 0 "'stop above 95%' threshold passes" "$TMP/clean.jsonl" \
@@ -135,6 +137,25 @@ check 2 "question 'the command above is ready; run it?' still blocks" "$TMP/clea
 # 4c. an option prompt offering options "listed below" -> pass
 check 0 "option prompt that says listed below is not a pointer" "$TMP/clean.jsonl" \
   "Which mode should we use? The options are listed below."
+
+# 4d. "below" and "last message" are not pointers unless the author's own message is named
+check 0 "question that says see below for its options passes" "$TMP/clean.jsonl" \
+  "Which mode? See below for the options."
+check 0 "option that says shown below passes" "$TMP/clean.jsonl" \
+  "Which layout should we use?" '[{"label":"A","description":"The layout shown below, in blue"}]'
+check 0 "question about somebody's last message passes" "$TMP/clean.jsonl" \
+  "I only caught the start of your last message; send it again?"
+check 0 "option about a message topic passes" "$TMP/clean.jsonl" \
+  "Which edit should we make?" '[{"label":"A","description":"Edit its last message in place"}]'
+check 2 "question pointing at my last message blocks" "$TMP/clean.jsonl" \
+  "Push the corrected command from my last message?" "[]" "" \
+  'ASK POINTS OUTSIDE ITSELF — blocked' '\("my last message"\)'
+check 2 "question pointing at see the previous message blocks" "$TMP/clean.jsonl" \
+  "See the previous message for the plan. Go?" "[]" "" \
+  'ASK POINTS OUTSIDE ITSELF — blocked' '\("See the previous message"\)'
+check 2 "pointer beside a preview still blocks" "$TMP/clean.jsonl" \
+  "Use the table above?" '[{"label":"A","preview":"| a | b |"}]' "" \
+  'ASK POINTS OUTSIDE ITSELF — blocked' '\("the table above"\)'
 
 # 5. readable earlier-message `!` line not in the ask -> block once, then identical retry passes
 CMD="gh pr merge 12 --rebase"
@@ -181,6 +202,28 @@ check 0 "earlier-message fenced block carried in ask fields passes" "$TMP/fence.
   "Run pnpm --filter app test and pnpm --filter app typecheck?"
 
 deep_row "ask after hidden code: deep line between good lines still blocks" 2 "$TMP/fence.jsonl" '{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which suite should we run first?","options":[]}]},"session_id":"deep-row","transcript_path":"TX"}'
+
+# 7c. a `!` line inside a fenced block -> listed once, as its block
+mktx "$TMP/fenced-bang.jsonl" "Run in the app:
+${FENCE}bash
+cd app
+! pnpm run fix-all
+${FENCE}"
+check 2 "a ! line inside a fenced block is reported once" "$TMP/fenced-bang.jsonl" \
+  "Which fix should we run first?" "[]" "" \
+  'ASK AFTER HIDDEN CODE — blocked once' '  fenced block: ! pnpm run fix-all' '!^  ! pnpm run fix-all'
+check 2 "a fenced ! line carried alone still blocks on its block" "$TMP/fenced-bang.jsonl" \
+  "Run ${TICK}! pnpm run fix-all${TICK}?" "[]" "" \
+  'ASK AFTER HIDDEN CODE — blocked once' '  fenced block: '
+mktx "$TMP/fenced-bang-prose.jsonl" "Run in the app:
+${FENCE}bash
+cd app
+! pnpm run fix-all
+${FENCE}
+Then run: ! pnpm run lint-all"
+check 2 "a ! line outside the block is still listed beside it" "$TMP/fenced-bang-prose.jsonl" \
+  "Which fix should we run first?" "[]" "" \
+  'ASK AFTER HIDDEN CODE — blocked once' '^  ! pnpm run lint-all' '  fenced block: ! pnpm run fix-all'
 
 # 8. pre-ask prose without code -> pass
 mktx "$TMP/prose.jsonl" "I inspected the three modules and verified the config loader."
