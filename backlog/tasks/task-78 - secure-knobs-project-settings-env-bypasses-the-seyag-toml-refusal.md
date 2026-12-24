@@ -3,10 +3,10 @@ id: TASK-78
 title: >-
   secure knobs: a project .claude/settings.json env block bypasses the
   seyag.toml project-scope refusal
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-22T07:10:00Z'
-updated_date: '2026-12-17T20:08:00Z'
+updated_date: '2026-12-24T11:25:00Z'
 labels:
   - config
   - security
@@ -34,4 +34,7 @@ Measure first which secure knobs any project settings file sets today.
 <!-- SECTION:NOTES:BEGIN -->
 Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
 - L111.1 local-suite-guard: Cover the *_CMD settings-env leak under TASK-78 (header note or settings-env guard). [entry item 1: project .claude/settings.json env reaches *_CMD knobs; TASK-78 (open) owns exactly this settings-env bypass class]
+- Settled 2026-12-24 in #955 (8fe88717): the owner chose to document a project's settings.json as trusted with the repo, and to add no check. The loader headers, docs/config.md, the README and the local-suite-guard header (L111.1) say so.
+- Measured first: none of 38 project settings files on one machine set a command-execution or security-material knob. On Claude Code 2.1.358 a project's settings env value replaced one exported in the shell.
+- The review lows are carried in the lows file.
 <!-- SECTION:NOTES:END -->
