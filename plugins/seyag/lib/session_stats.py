@@ -28,6 +28,7 @@ CLASSIFIER_REASON_RE = re.compile(r"Reason: \[([^\]]*)\]")
 CLASSIFIER_DENIED_RE = re.compile(r"Permission (?:for this \w+ was )?denied by the Claude Code auto mode classifier")
 # The openers of a refusal the owner declined or a hook or classifier denied, for asks. Matched at the
 # start of the text after reminders are stripped; "Permission to use" ... "denied" stays on one line.
+# No opener for "[Destructive": a classifier puts that tag inside its "Reason: [...]", after an opener CLASSIFIER_DENIED_RE reads.
 DENY = re.compile(
     r"(Permission to use [^\n]*?denied|Permission for this tool use was denied|"
     r"Permission denied by (?:the )?(?:auto-mode )?classifier|The user doesn't want to proceed|"
@@ -211,24 +212,18 @@ def hook_label(bracket, body):
     return hook_name(bracket)
 
 
-def is_deny(text):
-    """True when a tool error opens with one of the DENY refusal openers.
-
-    text is already stripped of reminders and whitespace; this does not strip it.
-    """
-    return DENY.match(text[:600]) is not None
+def is_deny(stripped):
+    """True when a tool error opens with one of the DENY refusal openers. stripped: the text without reminders or outer whitespace."""
+    return DENY.match(stripped[:600]) is not None
 
 
-def refusal(text):
-    """The kind of refusal a tool error opens with: classifier, no-verdict, other, or None.
-
-    text is already stripped of reminders and whitespace; this does not strip it.
-    """
-    if CLASSIFIER_DENIED_RE.match(text):
+def refusal(stripped):
+    """The kind of refusal a tool error opens with: classifier, no-verdict, other, or None. stripped: as for is_deny."""
+    if CLASSIFIER_DENIED_RE.match(stripped):
         return "classifier"
-    if CLASSIFIER_NO_VERDICT_RE.match(text):
+    if CLASSIFIER_NO_VERDICT_RE.match(stripped):
         return "no-verdict"
-    if OTHER_DENIED_RE.match(text):
+    if OTHER_DENIED_RE.match(stripped):
         return "other"
     return None
 

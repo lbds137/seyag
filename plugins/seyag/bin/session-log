@@ -134,8 +134,8 @@ _CALLER_AGY_DB = os.environ.get("SYG_AGY_SUMMARIES_DB") or ""
 
 # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
 _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
 try:
-    sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
     import config_env
 
     config_env.syg_config_env(_SYG_ROOT)
@@ -143,7 +143,6 @@ except Exception:
     pass
 
 # The shared time, display and transcript-reading helpers, and the stats block; kept outside config_env's try/except.
-sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
 from session_common import (FAR_FUTURE, FAR_PAST, MINEABLE, REMINDER_RE, TYPE_RE, UTC,  # noqa: E402
                             Reader, app_short, block_text, bounds, clean, cut, die, id8, is_owner_turn, iso_utc, kb,
                             load_json, log_ts, mask, message_content, parse_time, project, queued_list_enqueue,
@@ -521,9 +520,6 @@ def parts(e, t):
                 yield "agent", block_text(p)
             elif p.get("type") == "tool_use":
                 yield "tool", f'{p.get("name", "")} {json.dumps(p.get("input"), ensure_ascii=False)}'
-
-
-AGY_WORKTREE_RE = re.compile(r"/\.claude/worktrees/[^/]+/?$")
 
 
 # Delegates to agy_transcript.parse_ask_answers (shape-only header heuristic).
@@ -975,7 +971,7 @@ def _agy_workspace_map(brain_dir):
     if not db_path.is_file():
         return {}, set()
     import sqlite3
-    from agy_discovery import cwd_of_uris
+    from agy_discovery import cwd_of_uris, slug_of_cwd
 
     try:
         con, tmp = _open_agy_db(db_path, sqlite3)
@@ -1005,8 +1001,8 @@ def _agy_workspace_map(brain_dir):
                     cid = r["conversation_id"]
                     if not isinstance(cid, str) or not cid:
                         continue
-                    cwd = AGY_WORKTREE_RE.sub("", cwd_of_uris(r["workspace_uris"]))
-                    proj = project(re.sub(r"[^A-Za-z0-9]", "-", cwd)) if cwd else ""
+                    slug = slug_of_cwd(cwd_of_uris(r["workspace_uris"]))
+                    proj = project(slug) if slug else ""
                     if proj:
                         proj_by_cid[cid] = proj
                     depth = r["nesting_depth"] if has_depth else 0

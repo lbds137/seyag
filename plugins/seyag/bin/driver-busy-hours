@@ -50,21 +50,19 @@ from collections import Counter
 
 # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
 _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
 try:
-    sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
     import config_env
 
     config_env.syg_config_env(_SYG_ROOT)
 except Exception:
     pass
 
-# The one workspace-URI reader; kept outside config_env's try/except so a missing reader fails loudly.
-sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
-from agy_discovery import cwd_of_uris  # noqa: E402
+# The one workspace-URI reader and slug; kept outside config_env's try/except so a missing reader fails loudly.
+from agy_discovery import cwd_of_uris, slug_of_cwd  # noqa: E402
 
 sys.dont_write_bytecode = True
 SAFE_CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
-WORKTREE_RE = re.compile(r"/\.claude/worktrees/[^/]+/?$")
 
 
 def usage_error(msg):
@@ -154,8 +152,7 @@ def session_stats(path, since, until, gap):
 
 
 def agy_slug_of_uris(workspace_uris_raw):
-    cwd = WORKTREE_RE.sub("", cwd_of_uris(workspace_uris_raw))
-    return re.sub(r"[^A-Za-z0-9]", "-", cwd) if cwd else ""
+    return slug_of_cwd(cwd_of_uris(workspace_uris_raw))
 
 
 def agy_session_stats(path, since, until, gap):

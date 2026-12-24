@@ -40,8 +40,8 @@ from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
 
 # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
 _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
 try:
-    sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
     import config_env
 
     config_env.syg_config_env(_SYG_ROOT)
@@ -49,7 +49,6 @@ except Exception:
     pass
 
 # The one count check (credit_common.is_count); kept outside config_env's try/except so a missing module fails loudly.
-sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
 from credit_common import is_count  # noqa: E402
 
 # The state dir keeps the tool's old name (zai-spend): it holds the --calibrate anchors, which a

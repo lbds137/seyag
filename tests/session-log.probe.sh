@@ -1848,8 +1848,9 @@ CLAUDE_PROJECTS_DIR="$WT_PROJ" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" run stats --s
 [ $r = 0 ] && ! grep -q Traceback "$T/err" \
   && ok "stats over wrong-typed text and content exits 0 with no traceback" \
   || bad "stats wrong types: rc=$r $(cat "$T/err")"
+# asks exits 1 here: this fixture holds no ask rows, and asks exits 1 when it finds none (0 when it finds one).
 CLAUDE_PROJECTS_DIR="$WT_PROJ" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" run asks --since 2026-09-24 --until 2026-09-24; r=$?
-{ [ "$r" = 0 ] || [ "$r" = 1 ]; } && ! grep -q Traceback "$T/err" \
+[ "$r" = 1 ] && ! grep -q Traceback "$T/err" \
   && ok "asks over wrong-typed tool_result content exits without a traceback" \
   || bad "asks wrong types: rc=$r $(cat "$T/err")"
 
