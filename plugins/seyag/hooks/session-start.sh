@@ -26,7 +26,8 @@
 # - startup / clear / compact: appends the memory-gate (SYG_MEM_GATE_CMD),
 #   long-job runner (SYG_LONG_JOB_CMD), cross-family reviewer route
 #   (SYG_CROSS_REVIEW_CMD), model/usage posture (SYG_POSTURE_CMD),
-#   task-claim command (SYG_TASK_CLAIM_CMD), carried-lows file
+#   new-task command (SYG_TASK_NEW_CMD), task-claim command (SYG_TASK_CLAIM_CMD),
+#   carried-lows file
 #   (SYG_CARRIED_LOWS_FILE) and boundary-pick command (SYG_PICK_CMD) lines
 #   when set (single-line values only; not gated by `rules`). The
 #   `driver-lines` component gates the memory-gate, long-job, cross-family review
@@ -345,6 +346,13 @@ case "$SOURCE" in
       *[![:space:]]*)
         TEXT="${TEXT:+$TEXT
 }Model posture: run \`$SYG_POSTURE_CMD\` for machine-local model roles, budgets and spend thresholds."
+        ;;
+    esac
+    case "${SYG_TASK_NEW_CMD:-}" in
+      '' | *$'\n'* | *$'\r'*) ;;
+      *[![:space:]]*)
+        TEXT="${TEXT:+$TEXT
+}New tasks: file a backlog task by running \`$SYG_TASK_NEW_CMD \"<title>\" [create options]\` from the repository instead of \`backlog task create\`; it prints the new id and the file."
         ;;
     esac
     case "${SYG_TASK_CLAIM_CMD:-}" in

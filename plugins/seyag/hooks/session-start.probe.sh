@@ -13,7 +13,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # Hermetic: the fixtures below set the SYG_ knobs explicitly, so an ambient
 # SYG_ variable must not override them.
-unset SYG_STATE_DIR SYG_STATE_MAX_DAYS SYG_USER_RULES_DIR SYG_INSTALLED_PLUGINS SYG_PROFILE SYG_ENABLE SYG_DISABLE SYG_MEM_GATE_CMD SYG_LONG_JOB_CMD SYG_CROSS_REVIEW_CMD SYG_POSTURE_CMD SYG_TASK_CLAIM_CMD SYG_CARRIED_LOWS_FILE SYG_PICK_CMD SYG_BROAD_WALK_MOUNT_DIR SYG_SECURITY_SWEEP SYG_SECURITY_SWEEP_REPOS SYG_STABLE_PROMPT SECURITY_SWEEP_GH CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
+unset SYG_STATE_DIR SYG_STATE_MAX_DAYS SYG_USER_RULES_DIR SYG_INSTALLED_PLUGINS SYG_PROFILE SYG_ENABLE SYG_DISABLE SYG_MEM_GATE_CMD SYG_LONG_JOB_CMD SYG_CROSS_REVIEW_CMD SYG_POSTURE_CMD SYG_TASK_CLAIM_CMD SYG_TASK_NEW_CMD SYG_CARRIED_LOWS_FILE SYG_PICK_CMD SYG_BROAD_WALK_MOUNT_DIR SYG_SECURITY_SWEEP SYG_SECURITY_SWEEP_REPOS SYG_STABLE_PROMPT SECURITY_SWEEP_GH CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
 # The git-hooks relink acts on ${XDG_DATA_HOME}/seyag/git-hooks: a scratch one,
 # so a run with the real plugin root never re-points a real install.
 export XDG_DATA_HOME="$TMP/xdg"
@@ -36,7 +36,7 @@ bad() { echo "FAIL: $1"; [ -n "${2:-}" ] && printf '      got: %s\n' "$2"; fail=
 
 run() { # $1 source, $2 user rules dir, $3 plugin root (default $TMP/root) → sets OUT, RC
   OUT=$(jq -nc --arg s "$1" '{session_id: "probe", source: $s}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
       CLAUDE_PLUGIN_ROOT="${3:-$TMP/root}" SYG_USER_RULES_DIR="$2" SYG_STATE_DIR="$TMP/state" bash "$HOOK" 2>/dev/null)
   RC=$?
 }
@@ -129,7 +129,7 @@ runenv() { # $1 source, $2 user rules dir, rest = NAME=value env → sets OUT, R
   local src=$1 dir=$2
   shift 2
   OUT=$(jq -nc --arg s "$src" '{session_id: "probe", source: $s}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
       CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$dir" SYG_STATE_DIR="$TMP/state" "$@" bash "$HOOK" 2>/dev/null)
   RC=$?
 }
@@ -431,6 +431,52 @@ else
   bad "SYG_TASK_CLAIM_CMD empty: expected version line only" "$OUT"
 fi
 
+# SYG_TASK_NEW_CMD (the project's own create-a-task command) appends before SYG_TASK_CLAIM_CMD, on startup and compact.
+NEW_LINE='New tasks: file a backlog task by running `new-task "<title>" [create options]` from the repository instead of `backlog task create`; it prints the new id and the file.'
+runenv startup "$TMP/rules-linked" SYG_TASK_NEW_CMD="new-task"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$NEW_LINE")" ]; then
+  ok "startup with SYG_TASK_NEW_CMD set: version line, then the new-task line"
+else
+  bad "startup with SYG_TASK_NEW_CMD set: expected version line + new-task line" "$OUT"
+fi
+runenv compact "$TMP/rules-linked" SYG_TASK_NEW_CMD="new-task"
+if [ "$RC" = 0 ] && valid && grep -q '^POST-COMPACTION RECOVERY' <<<"$(ctx)" \
+  && [ "$(ctx | tail -1)" = "$NEW_LINE" ]; then
+  ok "compact with SYG_TASK_NEW_CMD set: checklist then the new-task line last"
+else
+  bad "compact with SYG_TASK_NEW_CMD set: expected checklist + new-task line last" "$OUT"
+fi
+runenv startup "$TMP/rules-linked" SYG_TASK_NEW_CMD="new-task" SYG_TASK_CLAIM_CMD="claim-task"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s\n%s' "$NEW_LINE" "$CLAIM_LINE")" ]; then
+  ok "startup with SYG_TASK_NEW_CMD and SYG_TASK_CLAIM_CMD set: new-task line first, claim line last"
+else
+  bad "startup with SYG_TASK_NEW_CMD and SYG_TASK_CLAIM_CMD set: expected version + new-task + claim lines" "$OUT"
+fi
+runenv startup "$TMP/rules-linked" SYG_TASK_NEW_CMD="new-task${NL}evil"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "SYG_TASK_NEW_CMD with an embedded newline: ignored (no new-task line)"
+else
+  bad "SYG_TASK_NEW_CMD with an embedded newline: expected no new-task line" "$OUT"
+fi
+runenv startup "$TMP/rules-linked" SYG_TASK_NEW_CMD="new-task"$'\r'
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "SYG_TASK_NEW_CMD with a carriage return: ignored (no new-task line)"
+else
+  bad "SYG_TASK_NEW_CMD with a carriage return: expected no new-task line" "$OUT"
+fi
+runenv startup "$TMP/rules-linked" SYG_TASK_NEW_CMD="   "
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "whitespace-only SYG_TASK_NEW_CMD: ignored (no new-task line)"
+else
+  bad "whitespace-only SYG_TASK_NEW_CMD: expected no new-task line" "$OUT"
+fi
+runenv startup "$TMP/rules-linked" SYG_TASK_NEW_CMD=""
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "SYG_TASK_NEW_CMD set to empty: no new-task line"
+else
+  bad "SYG_TASK_NEW_CMD empty: expected version line only" "$OUT"
+fi
+
 # SYG_POSTURE_CMD (the machine-local model/usage posture command) appends after
 # SYG_CROSS_REVIEW_CMD and before SYG_TASK_CLAIM_CMD / SYG_PICK_CMD, on startup,
 # clear and compact, and is not gated by `rules`.
@@ -585,7 +631,7 @@ else
   bad "SYG_CARRIED_LOWS_FILE in linked worktree (CLAUDE_PROJECT_DIR): expected main checkout path" "$OUT"
 fi
 OUT=$(jq -nc --arg cwd "$TMP/lows-wt" '{session_id: "probe", source: "startup", cwd: $cwd}' \
-  | env -u CLAUDE_PROJECT_DIR -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_PICK_CMD \
+  | env -u CLAUDE_PROJECT_DIR -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_PICK_CMD \
     CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
     SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md" bash "$HOOK" 2>/dev/null)
 RC=$?
@@ -1335,7 +1381,7 @@ runlog() { # SESSION LOG [NAME=value env…] → sets OUT, RC; a compact start w
   local sid=$1 log=$2
   shift 2
   OUT=$(jq -nc --arg s "$sid" --arg t "$log" '{session_id: $s, source: "compact", transcript_path: $t}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
       CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" SYG_DISABLE=rules "$@" bash "$HOOK" 2>/dev/null)
   RC=$?
 }
@@ -1440,7 +1486,7 @@ printf '%s' '{"type":"assistant","timestamp":"2026-09-24T09:00:00Z","requestId":
 runlog streak-n "$SLT"
 [ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] && ok "compact-streak: a log whose last line is cut in half still gives the line" || bad "compact-streak cut last line: expected the line" "$OUT"
 OUT=$(jq -nc --arg t "$SL" '{session_id: "streak-p", source: "startup", transcript_path: $t}' \
-  | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
+  | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
     CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" SYG_DISABLE=rules bash "$HOOK" 2>/dev/null)
 [ "$?" = 0 ] && ! grep -q 'Compaction streak:' <<<"$OUT" && ok "compact-streak: a startup source gets no streak line" || bad "compact-streak on startup: expected no streak line" "$OUT"
 
