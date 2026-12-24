@@ -99,7 +99,9 @@
 #     Any other write (`sed -i`, `printf >`, an append, a second stdout
 #     redirect, a write through another program) is skipped with a note on
 #     stderr, `pr-body-ref-gate: skipped (body file written in this command: F)`,
-#     and the file is not read from disk. Why skip and not block: about one
+#     and the file is not read from disk. The file is judged as it stands when
+#     the first PR command that names it runs, so a later write or a later
+#     `gh pr view` changes nothing. Why skip and not block: about one
 #     body-file use in ten writes its file in a way the hook cannot read, mostly
 #     `sed -i`. Not seen: a `>|` redirect, a write through a program the hook
 #     does not know, and `cp`/`mv` into a directory.
@@ -924,7 +926,8 @@ else
       echo "This hook reads a literal path, a variable from its environment, or a"
       echo "variable this command sets to a literal path. It does not run command"
       echo "substitutions, and a variable path must name a file that already exists"
-      echo "or one this command writes with a quoted heredoc."
+      echo "or one this command writes with a heredoc whose text this hook"
+      echo "can read."
       echo
       echo "Fix: write the body file in an earlier call, then pass its literal path,"
       echo "or pass the text itself with --body."
