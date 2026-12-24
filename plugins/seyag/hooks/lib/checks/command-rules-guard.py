@@ -4,7 +4,8 @@ against the user's own command-rules file.
 The file is SYG_COMMAND_RULES_FILE, else ${XDG_CONFIG_HOME:-$HOME/.config}/seyag/command-rules.
 Each line is `ask PATTERN` or `deny PATTERN`, optionally followed by a reason: the
 reason starts at the first whitespace run followed by `#`, so a PATTERN cannot
-hold that. Runs of whitespace count as one space, in the pattern and in the form.
+hold that. Runs of whitespace count as one space, in the pattern and in the form;
+Unicode spaces (a pasted no-break space) are whitespace here, unlike in bash.
 PATTERN is a glob over the WHOLE command form: `*` matches any run of characters
 (newlines too); every other character, `?` and `[` included, is literal. Matching
 is case-sensitive (fnmatch.fnmatchcase after escaping `[` and `?`).
@@ -84,7 +85,8 @@ def _load(path, knob_set):
     numbers = ", ".join(str(n) for n in bad)
     notice = (
         "command-rules: " + path + " has bad line(s) " + numbers + "; those rules are not enforced. "
-        "Each line is 'ask PATTERN' or 'deny PATTERN', with an optional ' # reason'."
+        "Each line is 'ask PATTERN' or 'deny PATTERN', with an optional ' # reason'. "
+        "A pattern cannot hold whitespace followed by '#'; write '*' there."
     )
     return rules, notice
 
@@ -105,7 +107,8 @@ def _forms(argv):
         _dir, sub, rest = commit_diff.parse_git(words[1:], "/")
         if sub is not None:
             forms.append(" ".join(["git", sub] + rest))
-    return [" ".join(form.split()) for form in forms]
+    # Collapsed, not trimmed: the end space of `rm -rf ""` is what `rm -rf *` matches.
+    return [re.sub(r"\s+", " ", form) for form in forms]
 
 
 def _judge(command, rules):

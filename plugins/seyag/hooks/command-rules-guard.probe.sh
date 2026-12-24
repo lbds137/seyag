@@ -242,6 +242,7 @@ text_has "bad lines: the notice names the bad line numbers" "bad line(s) 2, 3, 4
 text_has "bad lines: the notice says the rules are not enforced" "not enforced"
 rules_case notice "bad lines: no match gives a context notice naming the numbers" 'git log'
 text_has "bad lines: the context notice names the file" "$RULES"
+text_has "bad lines: the context notice says what a pattern cannot hold" "cannot hold whitespace followed by '#'"
 text_has "bad lines: the context notice names the numbers" "bad line(s) 2, 3, 4"
 
 # --- a set knob naming a missing or unreadable file gives the notice ---
@@ -284,6 +285,10 @@ set_rules 'deny git\tstash  pop*\n'
 rules_case deny "whitespace: a TAB and a double space in the pattern still match" 'git stash pop'
 set_rules 'deny echo a b\n'
 rules_case deny "whitespace: deny echo a b denies echo 'a  b'" "echo 'a  b'"
+set_rules 'deny rm -rf *\n'
+rules_case deny "whitespace: deny rm -rf * denies rm -rf with an empty argument" 'rm -rf ""'
+set_rules 'deny echo a\u00a0b\n'
+rules_case deny "whitespace: a no-break space in the pattern counts as a space" 'echo a b'
 
 # --- once per session: the context-only notice shows once per session and agent ---
 set_rules 'bogus git status\n'
