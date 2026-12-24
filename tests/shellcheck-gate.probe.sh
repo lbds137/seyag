@@ -3,7 +3,8 @@
 # sequential chunking via xargs over tests/shell-files.sh (with a SYG_SHELLCHECK_ROOT run root), -x and flag
 # passthrough (including a source/sourcer pair split across chunks with SYG_SHELLCHECK_CHUNK=1),
 # exit-code mapping (123 -> 1), gate-lock light-lock serialization (running while the heavy lock
-# is held, with label=shellcheck-gate), empty file list, and clean env -i execution.
+# is held, with label=shellcheck-gate), empty file list, clean env -i execution, and the peak-memory
+# check (its note, a declared peak with leading zeros, 00 as off, and a TERM that lands before xargs).
 # Usage: tests/shellcheck-gate.probe.sh   (from anywhere)
 set -u
 export SYG_CONFIG=0
@@ -526,15 +527,16 @@ else
 fi
 
 # (peak) the gate measures its own xargs peak (ru_maxrss of waited children) against the declared
-# SYG_SHELLCHECK_PEAK_MB. MEM_STUB_MB makes the stub hold that many MB resident (bytearray zero-fills,
-# and the python child's RSS is what the peak reports); the fixture meminfo clears the memory bar.
+# SYG_SHELLCHECK_PEAK_MB. MEM_STUB_MB makes the stub hold that many MB resident: the stub writes every
+# byte (a bytearray may be zero-filled without its pages being touched, so it would not count), and the
+# python child's RSS is what the peak reports; the fixture meminfo clears the memory bar.
 MEMINFO_BIG="$t/meminfo-big"
 printf 'MemTotal: 8388608 kB\nMemAvailable: 8388608 kB\n' >"$MEMINFO_BIG"
 MEMSTUB="$t/stub-mem"
 cat >"$MEMSTUB" <<'EOF'
 #!/usr/bin/env bash
 if [ -n "${MEM_STUB_MB:-}" ]; then
-  python3 -I -B -c "b = bytearray(${MEM_STUB_MB} * 1024 * 1024)"
+  python3 -I -B -c "b = b'\x01' * (${MEM_STUB_MB} * 1024 * 1024)"
 fi
 [ -z "${STUB_LOG:-}" ] || printf 'ran\n' >>"$STUB_LOG"
 exit "${MEM_STUB_RC:-0}"
@@ -551,6 +553,24 @@ if [ "$rc_pa" = 0 ] && [ "${#err_pa[@]}" = 1 ] && [[ ${err_pa[0]} =~ $PEAK_RE ]]
   ok "peak check: a chunk over the declared peak prints one line and keeps exit 0"
 else
   bad "peak check: a chunk over the declared peak prints one line and keeps exit 0 (rc=$rc_pa err=[$(cat "$t/peak-a.err" 2>/dev/null)])"
+fi
+# (peak a0) a declared peak with leading zeros is still checked: gate-lock reads 020 as 20 MB, so the note says 20
+SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$MEMSTUB" SYG_SHELLCHECK_PEAK_MB=020 SYG_MEM_GATE_MEMINFO="$MEMINFO_BIG" \
+  MEM_STUB_MB=80 "$SG" -S warning >/dev/null 2>"$t/peak-a0.err"; rc_pa0=$?
+mapfile -t err_pa0 <"$t/peak-a0.err"
+if [ "$rc_pa0" = 0 ] && [ "${#err_pa0[@]}" = 1 ] && [[ ${err_pa0[0]} =~ $PEAK_RE ]] \
+  && [ "${BASH_REMATCH[1]}" -ge 80 ] && [[ ${err_pa0[0]} == *"declared 20 MB"* ]]; then
+  ok "peak check: a declared peak with leading zeros is still checked"
+else
+  bad "peak check: a declared peak with leading zeros is still checked (rc=$rc_pa0 err=[$(cat "$t/peak-a0.err" 2>/dev/null)])"
+fi
+# (peak a00) a declared peak of 00 is the off value: the same over-peak stub prints nothing
+SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$MEMSTUB" SYG_SHELLCHECK_PEAK_MB=00 SYG_MEM_GATE_MEMINFO="$MEMINFO_BIG" \
+  MEM_STUB_MB=80 "$SG" -S warning >/dev/null 2>"$t/peak-a00.err"; rc_pa00=$?
+if [ "$rc_pa00" = 0 ] && [ ! -s "$t/peak-a00.err" ]; then
+  ok "peak check: a declared peak of 00 is off and prints nothing"
+else
+  bad "peak check: a declared peak of 00 is off and prints nothing (rc=$rc_pa00 err=[$(cat "$t/peak-a00.err" 2>/dev/null)])"
 fi
 # (peak b) same stub exiting 1: findings keep exit 1 beside the note
 SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$MEMSTUB" SYG_SHELLCHECK_PEAK_MB=20 SYG_MEM_GATE_MEMINFO="$MEMINFO_BIG" \
@@ -608,6 +628,43 @@ if wait_for_20s test -s "$pid_e"; then
 else
   kill -TERM "$sg_e" 2>/dev/null; wait "$sg_e" 2>/dev/null
   bad "peak check: TERM reaches shellcheck through the python parent (stub never recorded its pid within 20 s)"
+fi
+# (peak f) a TERM that lands after the python parent has set its handlers and before it starts xargs
+# still stops the run. A python3 stand-in on PATH sends the TERM to the parent just before its Popen
+# line (the marker proves the wrapper ran); the gate must exit 143 within 20 s, and the stub pid, if
+# the stub got as far as recording one, must be gone.
+REAL_PY_F=$(command -v python3)
+mkdir -p "$t/wrapbin"
+cat >"$t/wrapbin/python3" <<'EOF'
+#!/usr/bin/env bash
+# Stand-in python3: an argument holding the Popen line gets a TERM to this process just before it.
+hit=0 args=()
+new='os.kill(os.getpid(), signal.SIGTERM)'$'\n''p = subprocess.Popen'
+for a in "$@"; do
+  case $a in *'p = subprocess.Popen'*) hit=1 ;; esac
+  args+=("${a//'p = subprocess.Popen'/$new}")
+done
+if [ "$hit" = 1 ]; then
+  : >"$PEAK_F_MARKER"
+  exec "$PEAK_F_REAL_PY" "${args[@]}"
+fi
+exec "$PEAK_F_REAL_PY" "$@"
+EOF
+chmod +x "$t/wrapbin/python3"
+marker_f="$t/peak-f.marker"; pid_f="$t/peak-f.pid"
+rm -f "$marker_f" "$pid_f"
+start_f=$SECONDS
+PEAK_F_MARKER="$marker_f" PEAK_F_REAL_PY="$REAL_PY_F" PEAK_PID_FILE="$pid_f" \
+  PATH="$t/wrapbin:$PATH" SYG_SHELLCHECK_ROOT="$t/fx" SYG_SHELLCHECK_BIN="$PIDSTUB" SYG_SHELLCHECK_PEAK_MB=4000 \
+  SYG_MEM_GATE_MEMINFO="$MEMINFO_BIG" SYG_GATE_LOCK_FILE="$t/peak-f.lock" timeout -s KILL 20 "$SG" -S warning \
+  >/dev/null 2>"$t/peak-f.err"; rc_pf=$?
+elapsed_f=$((SECONDS - start_f))
+gone_f=1
+if [ -s "$pid_f" ]; then stub_f=$(cat "$pid_f"); bg+=("$stub_f"); wait_for_20s dead "$stub_f" || gone_f=0; fi
+if [ "$rc_pf" = 143 ] && [ -e "$marker_f" ] && [ "$elapsed_f" -lt 20 ] && [ "$gone_f" = 1 ]; then
+  ok "peak check: a TERM after the parent sets its handlers and before xargs still stops the run"
+else
+  bad "peak check: a TERM after the parent sets its handlers and before xargs still stops the run (rc=$rc_pf marker=$([ -e "$marker_f" ] && echo yes || echo no) elapsed=${elapsed_f}s stub_gone=$gone_f err=[$(cat "$t/peak-f.err" 2>/dev/null)])"
 fi
 
 # (pin) the gate's uvx fallback is pinned to one shellcheck-py wheel (TASK-455): exactly one

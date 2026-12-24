@@ -590,4 +590,54 @@ W48=$(timeout 20 env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mo
 [ $rc48 = 0 ] && [ "$(grep -c 'side48.md' <<<"$W48")" = 1 ] && ! grep -q 'rules link not followed' <<<"$W48" \
   && ok "a rules link to an unrelated folder is still walked" \
   || bad "a rules link to an unrelated folder (rc $rc48)" "$W48"
+
+# 49. A project whose .claude/rules is itself a link to '..' (the project), which also holds docs/stray49.md.
+# The rules folder leads back to the project: it is not walked, and it is named.
+P49="$T/p49"; mkdir -p "$P49/.claude" "$P49/docs"
+printf 'stray49\n' > "$P49/docs/stray49.md"; ln -s .. "$P49/.claude/rules"
+W49=$(timeout 20 env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts" "$CA" weigh "$P49" 2>&1); rc49=$?
+[ $rc49 = 0 ] && ! grep -q 'stray49.md' <<<"$W49" \
+  && [ "$(grep -c 'rules link not followed: ' <<<"$W49")" = 1 ] && grep -q 'rules link not followed: .*\.claude/rules' <<<"$W49" \
+  && ok "a rules folder that is itself a link to the project is not walked, and is named" \
+  || bad "a rules folder that is itself a link to the project (rc $rc49)" "$W49"
+
+# 50. A rules file, a memory file and a rules link, each named with a newline or a raw \xff byte: weigh and
+# refs exit 0 with no traceback, each name is on one line with ? for the bad character, and the link note is one line.
+P50="$T/p50"; M50="$T/mem50"; mkdir -p "$P50/.claude/rules" "$M50"
+printf 'nl50\n' > "$P50/.claude/rules/"$'nl\nrule50.md'
+printf 'bad50\n' > "$P50/.claude/rules/"$'bad\xffrule50.md'
+ln -s .. "$P50/.claude/rules/"$'lk\nlink50'
+printf -- '---\nname: m50\n---\nnl\n' > "$M50/"$'nl\nmem50.md'
+printf -- '---\nname: m50\n---\nbad\n' > "$M50/"$'bad\xffmem50.md'
+W50=$(timeout 20 env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts" "$CA" weigh "$P50" 2>&1); rc50=$?
+R50=$(timeout 20 env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts" "$CA" refs "$M50" 2>&1); rrc50=$?
+if [ $rc50 = 0 ] && [ $rrc50 = 0 ] && ! grep -q Traceback <<<"$W50$R50" \
+  && grep -qF 'nl?rule50.md' <<<"$W50" && grep -qF 'bad?rule50.md' <<<"$W50" \
+  && [ "$(grep -c 'rules link not followed' <<<"$W50")" = 1 ] && grep -q 'rules link not followed: .*lk?link50' <<<"$W50" \
+  && grep -qF 'nl?mem50.md' <<<"$R50" && grep -qF 'bad?mem50.md' <<<"$R50"; then
+  ok "weigh and refs print a file name with a newline or a bad byte on one line"
+else
+  bad "weigh and refs print a file name with a newline or a bad byte on one line (weigh rc $rc50, refs rc $rrc50)" "$W50$R50"
+fi
+
+# 51. The same folders under a Turkish UTF-8 locale, where the base crashed: the same exit codes, no traceback, the same names.
+# shellcheck source=tests/tr-locale.sh
+. "$REPO/tests/tr-locale.sh"
+if ! syg_tr_locale "$T/tr-loc"; then
+  if syg_tr_required; then
+    bad "name bytes under a Turkish locale: no tr_TR locale on this host, and SYG_PROBE_REQUIRE_SANDBOX=1 requires the row"
+  else
+    echo "skip: name bytes under a Turkish locale: no tr_TR locale on this host"
+  fi
+else
+  W51=$(run_env "${SYG_TR_ENV[@]}" -- weigh "$P50"); rc51=$?
+  R51=$(run_env "${SYG_TR_ENV[@]}" -- refs "$M50"); rrc51=$?
+  if [ $rc51 = 0 ] && [ $rrc51 = 0 ] && ! grep -q Traceback <<<"$W51$R51" \
+    && grep -qF 'nl?rule50.md' <<<"$W51" && grep -qF 'bad?rule50.md' <<<"$W51" \
+    && grep -qF 'nl?mem50.md' <<<"$R51" && grep -qF 'bad?mem50.md' <<<"$R51"; then
+    ok "weigh and refs print odd file names under a Turkish UTF-8 locale"
+  else
+    bad "weigh and refs print odd file names under a Turkish UTF-8 locale (weigh rc $rc51, refs rc $rrc51)" "$W51$R51"
+  fi
+fi
 exit $fail

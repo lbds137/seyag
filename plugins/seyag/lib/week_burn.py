@@ -253,17 +253,17 @@ def _lane_parser():
                "known) or a UTC stamp such as 2026-12-26T22:51:16Z. Exit 0 on a decided state; "
                "exit 2 with the reason on stderr for a bad flag value; exit 1 for a failure that is "
                "not a flag value (a missing python3 or lib file, an invalid test clock).")
-    parser.add_argument("--ceiling", type=float, required=True, help="the cap the week burns to, 1-100")
-    parser.add_argument("--rate", type=float, required=True, help="burn capacity in percent per hour, > 0")
+    parser.add_argument("--ceiling", required=True, help="the cap the week burns to, 1-100")
+    parser.add_argument("--rate", required=True, help="burn capacity in percent per hour, > 0")
     parser.add_argument("--week", help="the week's used percent now, >= 0 (- or empty: not known)")
     parser.add_argument("--reset", help="the weekly reset as T (- or empty: not known)")
     parser.add_argument("--read-at", dest="read_at",
                         help="when the week was read, as T (- or empty: not known); a call without "
                              "--read-at never burns")
     parser.add_argument("--cap", help="the normal cap in force, 0-100 (- or empty: none)")
-    parser.add_argument("--margin-min", dest="margin_min", type=float, default=30,
+    parser.add_argument("--margin-min", dest="margin_min", default="30",
                         help="minutes added to the window (default 30)")
-    parser.add_argument("--stale-min", dest="stale_min", type=float, default=120,
+    parser.add_argument("--stale-min", dest="stale_min", default="120",
                         help="minutes after which a reading is stale (default 120)")
     parser.add_argument("--times", action="store_true", help="also print the start and lift epochs")
     return parser
@@ -277,13 +277,16 @@ def _lane(argv):
     now = int(argv[0])
     args = parser.parse_args(argv[1:])
 
-    def opt_number(flag, text):
-        if text in (None, "", "-"):
-            return None
+    def number(flag, text):
         try:
             return float(text)
         except ValueError:
             parser.error(f"{flag}={text!r} is not a number")
+
+    def opt_number(flag, text):
+        if text in (None, "", "-"):
+            return None
+        return number(flag, text)
 
     def opt_epoch(flag, text):
         if text in (None, "", "-"):
@@ -301,16 +304,29 @@ def _lane(argv):
     cap = opt_number("--cap", args.cap)
     reset = opt_epoch("--reset", args.reset)
     read_at = opt_epoch("--read-at", args.read_at)
-    if not 0 <= args.stale_min < math.inf:
-        parser.error(f"--stale-min={args.stale_min!r} must be a finite number >= 0")
+    ceiling = number("--ceiling", args.ceiling)
+    rate = number("--rate", args.rate)
+    margin_min = number("--margin-min", args.margin_min)
+    stale_min = number("--stale-min", args.stale_min)
+    # burn_state's parameter name -> (flag, the text the user typed), so a refusal echoes what was typed
+    typed = {"ceiling": ("--ceiling", args.ceiling), "rate": ("--rate", args.rate),
+             "margin_min": ("--margin-min", args.margin_min), "stale_s": ("--stale-min", args.stale_min),
+             "week": ("--week", args.week), "cap": ("--cap", args.cap)}
     try:
-        st = burn_state(week, reset, now, ceiling=args.ceiling, rate=args.rate,
-                        margin_min=args.margin_min, cap=cap, read_at=read_at,
-                        stale_s=args.stale_min * 60)
+        st = burn_state(week, reset, now, ceiling=ceiling, rate=rate,
+                        margin_min=margin_min, cap=cap, read_at=read_at,
+                        stale_s=stale_min * 60)
     except ValueError as e:
-        # burn_state's messages open with the parameter (margin_min=...); the user typed the flag, so name that.
+        # burn_state's messages open with its parameter (margin_min=...) and its rule ("must be ...");
+        # a known parameter is re-stated with the flag and the typed text, any other message is passed on.
         name, _, rest = str(e).partition("=")
-        parser.error(f"--{name.replace('_', '-')}={rest}")
+        flag, text = typed.get(name, (None, None))
+        rule = rest.partition(" must be ")[2]
+        if flag is None or not rule:
+            parser.error(str(e))
+        if rule.startswith("None or "):
+            rule = "- or empty, or " + rule[len("None or "):]
+        parser.error(f"{flag}={text} must be {rule}")
     line = f"{_fmt(st.cap)} {'burning' if st.burning else 'hold'}"
     if args.times:
         line += f" {_fmt(st.start)} {_fmt(st.lift)}"

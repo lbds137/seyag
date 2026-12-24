@@ -58,6 +58,7 @@
 #   manual: hints for conflicting autosquashes or rewritten-base `--onto` rebases pin `GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true`; hints for `squash!`/bodyless `amend!` pin `GIT_SEQUENCE_EDITOR=true` and leave `GIT_EDITOR` for the caller to supply.
 #   manual: hints on `ahead > 0` (non-diverged) push to the verified URL (`HEAD:refs/heads/<branch>`), publishing local-only commits so the follow-up `fixup-push` can verify against them; on an already-diverged branch, they end in a pinned-lease push to the verified URL (skipping step-13 re-checks of branch protection and child PRs, and on rewritten-base --onto conflicts also skipping any content proof because the moved base precludes git diff --quiet).
 #   manual: lines for `--resolved` (conflicting autosquash or rewritten-base `--onto`) contain a `; # ...` comment explaining the interactive conflict-resolution step: run only the command before `; #`, resolve conflicts and run `GIT_EDITOR=true git rebase --continue`, then run the command after `then:`.
+#   manual: the printed commands run in your shell, where git replace refs and grafts still apply; in a repo that has either, first run `export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none`.
 #   --resolved proves where the change can be, not what the resolution is: re-review the listed files in each rewritten commit.
 #   --resolved checks against the local merge-base; with --onto-base, files the base changed after the local merge-base are covered only by the onto-base patch-id proof.
 #   the --onto-base local move (`checkout -B`) has no compare-and-swap; HEAD is re-read just before it, and a commit made in that window stays in the reflog.
@@ -101,7 +102,7 @@ done
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_REPLACE_REF_BASE GIT_DIFF_OPTS GIT_EXTERNAL_DIFF
 # Read the real objects and parents. The path cannot exist: git opens a plain /dev/null as a
-# grafts file and prints a deprecation hint.
+# grafts file and prints a deprecation hint. The same path is NO_GRAFTS in hooks/lib/prepush_env.py.
 export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none
 
 refuse() {
