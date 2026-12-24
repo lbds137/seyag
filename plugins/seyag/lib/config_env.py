@@ -13,6 +13,10 @@ Adopt in a bin, before its first knob read:
 syg_config_env never raises and never blocks: a bad config file warns on stderr
 and its bad lines are skipped.
 
+The project-file refusals are not a security boundary against the repo: its
+`.claude/settings.json` `env` block can set the same names (see TRUST in
+hooks/lib/config-env.sh).
+
 Known divergence limits from the shell loader: whitespace trimming is ASCII-only
 (the shell's [[:space:]] follows the locale), and the 40-character name bound
 counts code points here but bytes in the shell under a single-byte locale.

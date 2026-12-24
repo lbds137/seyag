@@ -47,6 +47,12 @@
 # rows carrying `host` in knobs.tsv's 6th `flags` column cannot be set from the
 # project file (host-level settings belong to the environment or user config).
 # SYG_CONFIG=0 disables the loader entirely.
+#
+# TRUST: the project-file refusals above are not a security boundary against
+# the repo. The same project's `.claude/settings.json` can set any of these
+# names in its `env` block, and they arrive here as environment values, which
+# win over both files. Trusting a repo trusts that file. The refusals keep a
+# seyag.toml to settings that make sense per project.
 
 # Harness-owned names (see the header): never settable from a config file. Kept
 # equal to the user-scope rows of SCAN_EXACT_NAMES in tests/config-reference.py

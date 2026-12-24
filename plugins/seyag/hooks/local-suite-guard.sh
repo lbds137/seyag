@@ -104,6 +104,8 @@
 #     allows; `held` refuses with a message that suites are on hold, naming no
 #     other route; `cloud` blocks quietly; other output, non-zero exit, or timeout
 #     enforces `cloud` with a stderr note.
+#     A project's `.claude/settings.json` `env` block can still set it, as it
+#     can any `_CMD` knob: that file is trusted with the repo.
 #   - SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT (internal, default 5; ASCII integer
 #     1..600 of at most 8 digits, else 5): timeout in seconds for the mode probe.
 #
