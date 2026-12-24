@@ -18,6 +18,7 @@ import urllib.parse
 from pathlib import Path
 
 CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")  # C0, DEL, C1, and the line and paragraph separators
 HEADLESS_SUBCMDS = {
     "usage", "models", "agents", "agent", "conversations", "mcp",
     "plugin", "plugins", "acp", "help", "update", "install",
@@ -29,6 +30,11 @@ VALUE_FLAGS = {
     "--log-file", "--mode", "--model", "--output-format", "--print-timeout",
     "--project", "--settings",
 }
+
+
+def _scrub(text):
+    """text with each control character replaced by "_", so a folder or an error prints on one line."""
+    return CONTROL_RE.sub("_", text)
 
 
 class PresenceDirUnreadableError(OSError):
@@ -385,7 +391,7 @@ def discover_agy_sessions(presence_dir, summaries_db, *, proc_locks_path="/proc/
                     cwd = os.readlink(os.path.join(proc_root, str(pid), "cwd"))
                 except OSError:
                     cwd = ""
-            folder = re.sub(r"[\x00-\x1f\x7f]", "_", folder_of(cwd, cache=folder_cache))
+            folder = _scrub(folder_of(cwd, cache=folder_cache))
             name = f"agy:{folder}" if folder else f"agy:{cid[:8]}"
             sessions.append({
                 "cid": cid,
@@ -397,6 +403,6 @@ def discover_agy_sessions(presence_dir, summaries_db, *, proc_locks_path="/proc/
                 "name": name,
             })
         except Exception as exc:
-            skipped = re.sub(r"[\x00-\x1f\x7f]", "_", f"{cid}: {exc}")
+            skipped = _scrub(f"{cid}: {exc}")
             print(f"agy_discovery: skipping session {skipped}", file=sys.stderr)
     return sessions

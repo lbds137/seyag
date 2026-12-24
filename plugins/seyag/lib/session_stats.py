@@ -31,7 +31,7 @@ CLASSIFIER_DENIED_RE = re.compile(r"Permission (?:for this \w+ was )?denied by t
 DENY = re.compile(
     r"(Permission to use [^\n]*?denied|Permission for this tool use was denied|"
     r"Permission denied by (?:the )?(?:auto-mode )?classifier|The user doesn't want to proceed|"
-    r"user rejected|\[Destructive|The tool use was rejected)",
+    r"user rejected|The tool use was rejected)",
     re.I,
 )
 CLASSIFIER_NO_VERDICT_RE = re.compile(r"The server-side auto mode classifier gave no verdict")
@@ -212,13 +212,18 @@ def hook_label(bracket, body):
 
 
 def is_deny(text):
-    """True when a tool error opens with one of the DENY refusal openers, reminders stripped."""
-    return DENY.match(REMINDER_RE.sub("", text).strip()[:600]) is not None
+    """True when a tool error opens with one of the DENY refusal openers.
+
+    text is already stripped of reminders and whitespace; this does not strip it.
+    """
+    return DENY.match(text[:600]) is not None
 
 
 def refusal(text):
-    """The kind of refusal a tool error opens with: classifier, no-verdict, other, or None."""
-    text = REMINDER_RE.sub("", text).strip()
+    """The kind of refusal a tool error opens with: classifier, no-verdict, other, or None.
+
+    text is already stripped of reminders and whitespace; this does not strip it.
+    """
     if CLASSIFIER_DENIED_RE.match(text):
         return "classifier"
     if CLASSIFIER_NO_VERDICT_RE.match(text):

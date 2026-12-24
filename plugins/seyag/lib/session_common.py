@@ -132,6 +132,18 @@ def load_json(text):
         raise ValueError("nested too deep") from None
 
 
+def message_content(e):
+    """The content of an entry's message, or None when the message is not an object."""
+    m = e.get("message")
+    return m.get("content") if isinstance(m, dict) else None
+
+
+def block_text(p):
+    """The text of a content block, "" when it is not a string."""
+    s = p.get("text")
+    return s if isinstance(s, str) else ""
+
+
 class Reader:
     """Raw lines of one transcript; parse() decodes a line and counts failures for one warning."""
 
@@ -188,7 +200,7 @@ def queued_list_enqueue(e):
     origin, prompt = a.get("origin"), a.get("prompt")
     if not isinstance(origin, dict) or origin.get("kind") != "human" or not isinstance(prompt, list):
         return e
-    text = "\n".join(p.get("text", "") for p in prompt if isinstance(p, dict) and p.get("type") == "text")
+    text = "\n".join(block_text(p) for p in prompt if isinstance(p, dict) and p.get("type") == "text")
     if not text.strip():
         return e
     return {**e, "type": "queue-operation", "operation": "enqueue", "content": text}
@@ -200,13 +212,18 @@ def user_text(e):
     if isinstance(c, str):
         return c
     if isinstance(c, list):
-        return "\n".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
+        return "\n".join(block_text(p) for p in c if isinstance(p, dict) and p.get("type") == "text")
     return ""
 
 
 def result_text(p):
+    """The text of a tool result: its string content, or its text blocks joined; "" for any other content."""
     c = p.get("content")
-    return c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict))
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return " ".join(block_text(x) for x in c if isinstance(x, dict))
+    return ""
 
 
 def is_owner_turn(t, e, sub=False, enqueue=False):
