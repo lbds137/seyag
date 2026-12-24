@@ -758,7 +758,9 @@ model_pathish() {
 # replaces a readable name. The nothing-readable test is `unknown` (pass 1's last resort, also
 # the no-jq fallback), not emptiness: under a set table, a render with neither display_name nor
 # id shows `local model`. (A table key "unknown" would match through f6 first — harmless,
-# name_shown wins.) model_id is never shown.
+# name_shown wins. A real display name that is literally `unknown` is indistinguishable from
+# pass 1's sentinel and also reads `local model` here — display-only corner, accepted.)
+# model_id is never shown.
 model_renamed=""
 if [ -n "$name_shown" ]; then
     model=$name_shown model_renamed=1
@@ -896,6 +898,9 @@ if [ "$vendor_lane" = unknown ]; then
         127.0.0.1|'[::1]') lane_label=localhost ;;
     esac
     [ -n "$host_label" ] && lane_label=$host_label
+    # echo -e below would render escape-looking label text as a real escape; every bare
+    # backslash doubles, as gradient does for the shown model name (same reason).
+    lane_label=${lane_label//\\/\\\\}
     [ -n "$lane_label" ] && output="$output${sep}${gray}${lane_label}${reset}"
 elif [ "$vendor_lane" = anthropic ] && [ -z "$rl_5h" ] && [ -z "$rl_7d" ]; then
     # Plan lane without rate limits in the input: the label alone. It stays alone
