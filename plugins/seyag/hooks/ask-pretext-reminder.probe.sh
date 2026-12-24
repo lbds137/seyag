@@ -135,12 +135,17 @@ TEXT_250=$(python3 -I -B -c 'print("a" * 250, end="")')
 TEXT_300=$(python3 -I -B -c 'print("c" * 300, end="")')
 TEXT_50=$(python3 -I -B -c 'print("b" * 50, end="")')
 
+# shellcheck source=tests/deep-line-row.sh
+. "$SCRIPT_DIR/../../../tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
+
 # 1. same-message text of 250 chars -> fires, and N is right
 mktx "$TMP/250.jsonl" "$TEXT_250"
 OUT=$(run_reminder "$TMP/250.jsonl" "tu-1")
 check_fires "same-message text of 250 chars fires with exact N" "$OUT" "$?" \
   "ask-pretext-reminder: you wrote 250 characters in the same message before this AskUserQuestion. Some clients hide that text behind the ask dialog" \
   "!including"
+
+deep_row "same-message text of 250 chars: deep line between good lines still fires" 0 "$TMP/250.jsonl" '{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which option?","options":[]}]},"tool_use_id":"tu-1","hook_event_name":"PostToolUse","session_id":"sess-rem","transcript_path":"TX","tool_response":{"answers":{}}}'
 
 # 2. 50 chars without code -> silent
 mktx "$TMP/50.jsonl" "$TEXT_50"

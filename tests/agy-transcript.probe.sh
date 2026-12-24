@@ -441,6 +441,34 @@ sys.exit(failed)
 PYEOF
 rc=$?
 
+# Deep-line row: a step line nested too deep is skipped like a broken one, so both good steps
+# still convert and a second convert adds nothing. The stack is pinned for this short python
+# call only (in a subshell, status checked): how deep is too deep follows the stack size.
+cat >"$TMP/deep_row.py" <<'PYEOF'
+import json, os, sys
+sys.path.insert(0, os.environ["LIB"])
+import agy_transcript as at  # noqa: E402
+src, out, state = sys.argv[1:4]
+at.convert_file(src, out, state)
+first = open(out, "rb").read()
+at.convert_file(src, out, state)
+steps = [json.loads(line).get("agyStep") for line in first.decode("utf-8").splitlines() if line.strip()]
+print(json.dumps({"steps": steps, "again_adds_nothing": open(out, "rb").read() == first}))
+PYEOF
+U0='{"step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>go</USER_REQUEST>"}'
+P1='{"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "done"}'
+deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+printf '%s\n%s\n' "$U0" "$P1" >"$TMP/deep-base.jsonl"
+{ printf '%s\n' "$U0"; printf '{"type":"x","usage":%s}\n' "$deep"; printf '%s\n' "$P1"; } >"$TMP/deep-deep.jsonl"
+for v in base deep; do
+  res=$( (ulimit -Ss 8192 || exit 99; LIB="$LIB" python3 -I -B "$TMP/deep_row.py" "$TMP/deep-$v.jsonl" "$TMP/deep-$v.out" "$TMP/deep-$v.st") 2>&1 ); pin=$?
+  if [ "$pin" = 0 ] && [ "$res" = '{"steps": [0, 1], "again_adds_nothing": true}' ]; then
+    echo "ok   deep step line between good steps: both convert, a second convert adds nothing ($v)" >>"$OUT"
+  else
+    echo "FAIL deep step line ($v): pin=$pin got: $res" >>"$OUT"; rc=1
+  fi
+done
+
 cat "$OUT"
 if [ "$rc" -ne 0 ] || grep -q '^FAIL' "$OUT"; then
   echo "agy-transcript probe: FAILED (rc=$rc)"

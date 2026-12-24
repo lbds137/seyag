@@ -118,7 +118,7 @@ for ln in lines:
         continue
     try:
         records.append(json.loads(ln))
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         continue
 
 turn_start = None

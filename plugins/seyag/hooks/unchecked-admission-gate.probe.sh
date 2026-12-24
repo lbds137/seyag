@@ -49,7 +49,13 @@ ask() { # $1=question $2=option_description
 ADM="I haven't checked what happens to memories made from a deleted message."
 
 # ── Stop: admissions block ───────────────────────────────────────────────────
+# shellcheck source=tests/deep-line-row.sh
+. "$SCRIPT_DIR/../../../tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
+
 stop 2 "the reported admission blocks" "$ADM"
+ADMTX="$TMP/adm.jsonl"
+{ cat "$TX"; jq -nc '{type:"assistant",message:{content:[{type:"text",text:"I have not checked the callers."}]}}'; } >"$ADMTX"
+deep_row "Stop: deep line between good lines still blocks" 2 "$ADMTX" '{"hook_event_name":"Stop","stop_hook_active":false,"transcript_path":"TX"}'
 both_stop 2 "I have not verified the server side."
 both_stop 2 "I didn't read the changelog."
 both_stop 2 "I did not look into the retry path."

@@ -55,8 +55,12 @@ check() { # $1=expected_exit $2=label $3=transcript $4=stop_active
   if [ "$got" != "$1" ]; then echo "FAIL [$got≠$1]: $2"; fail=1; else echo "ok   [$got]: $2"; fi
 }
 
+# shellcheck source=tests/deep-line-row.sh
+. "$SCRIPT_DIR/../../../tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
+
 mktx "$TMP/a.jsonl" "Filed the export nit. I'll add the sync gate later once the schema settles."
 check 2 "promise + unrelated 'Filed' word, no write" "$TMP/a.jsonl"
+deep_row "promise + no write: deep line between good lines still blocks" 2 "$TMP/a.jsonl" '{"stop_hook_active":false,"transcript_path":"TX"}'
 
 mktx "$TMP/b.jsonl" "I'll add the sync gate later once the schema settles." "$PROJ/backlog/now.md"
 check 0 "promise + same-turn backlog write" "$TMP/b.jsonl"

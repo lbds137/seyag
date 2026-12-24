@@ -508,7 +508,7 @@ def confirmed_line(raw_line, model, since):
     missing timestamp keeps it)."""
     try:
         e = json.loads(raw_line.decode("utf-8", errors="replace"))
-    except ValueError:
+    except (ValueError, RecursionError):
         return False
     if not isinstance(e, dict) or e.get("type") != "assistant":
         return False

@@ -105,7 +105,7 @@ def settings_value(start, key):
     for f in (start / ".claude" / "settings.local.json", start / ".claude" / "settings.json", CONF / "settings.json"):
         try:
             v = json.loads(f.read_text()).get(key)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if v:
             return v

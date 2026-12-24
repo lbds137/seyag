@@ -96,6 +96,9 @@ PY
 
 mktx "$TMP/clean.jsonl" ""
 
+# shellcheck source=tests/deep-line-row.sh
+. "$SCRIPT_DIR/../../../tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
+
 # 1. pointer in the question -> block, message quotes the phrase
 check 2 "pointer in the question blocks and quotes the phrase" "$TMP/clean.jsonl" \
   "Should I run the command in my message above?" "[]" "" \
@@ -176,6 +179,8 @@ check 2 "earlier-message fenced block not in the ask blocks" "$TMP/fence.jsonl" 
 # 7b. earlier-message fenced block carried across ask fields -> pass
 check 0 "earlier-message fenced block carried in ask fields passes" "$TMP/fence.jsonl" \
   "Run pnpm --filter app test and pnpm --filter app typecheck?"
+
+deep_row "ask after hidden code: deep line between good lines still blocks" 2 "$TMP/fence.jsonl" '{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which suite should we run first?","options":[]}]},"session_id":"deep-row","transcript_path":"TX"}'
 
 # 8. pre-ask prose without code -> pass
 mktx "$TMP/prose.jsonl" "I inspected the three modules and verified the config loader."
