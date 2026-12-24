@@ -28,7 +28,7 @@ fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 # The one env scrub: render, lane, nr, grender and drender all expand it (env -u ...).
-scrub_env=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_WHEN -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE -u SYG_STATUSLINE_REUSE_MAX_AGE -u SYG_STATUSLINE_MODEL_NAMES)
+scrub_env=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_WHEN -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE -u SYG_STATUSLINE_REUSE_MAX_AGE -u SYG_STATUSLINE_MODEL_NAMES -u SYG_STATUSLINE_HOST_LABEL)
 # Requires a C.UTF-8 locale on the host (present on glibc/Ubuntu) so ${#1} counts codepoints.
 char_len() { local -x LC_ALL=C.UTF-8; printf '%s' "${#1}"; }
 if [ "$(char_len 'é')" != 1 ]; then
@@ -2569,6 +2569,36 @@ bs_rows=$(nr "$p" "$MN" COLUMNS=$wrap_c SYG_STATUSLINE_WRAP_COLUMNS=$wrap_c | gr
 [ "$bs_rows" = 1 ] && [ "$plain_rows" = 1 ] \
     && ok "model names: a name with backslashes wraps at the same width as one without (1 row each)" \
     || bad "model names wrap width: backslash name $bs_rows rows, plain name $plain_rows rows"
+
+# 63r-63x. The lane-spot host label: an exact loopback host (any port) reads
+# localhost, and an explicit SYG_STATUSLINE_HOST_LABEL names an unknown lane's
+# host. Detection and quota data keep the raw address; known lanes are never
+# relabelled.
+out=$(strip <<< "$(lane ANTHROPIC_BASE_URL=http://127.0.0.1:8080)")
+grep -qF 'localhost' <<< "$out" && ! grep -qF '127.0.0.1' <<< "$out" \
+    && ok "host label: a loopback IPv4 base URL shows localhost" || bad "host label loopback v4: $out"
+out=$(strip <<< "$(lane "ANTHROPIC_BASE_URL=http://[::1]:8080")")
+grep -qF 'localhost' <<< "$out" && ! grep -qF '[::1]' <<< "$out" \
+    && ok "host label: a loopback IPv6 base URL shows localhost" || bad "host label loopback v6: $out"
+out=$(strip <<< "$(lane ANTHROPIC_BASE_URL=http://localhost:8080)")
+grep -qF 'localhost' <<< "$out" \
+    && ok "host label: a localhost base URL shows localhost" || bad "host label localhost: $out"
+out=$(strip <<< "$(lane ANTHROPIC_BASE_URL=http://127.0.0.1.example.com:8080)")
+grep -qF '127.0.0.1.example.com' <<< "$out" && ! grep -qF 'localhost' <<< "$out" \
+    && ok "host label: a loopback lookalike host shows in full" || bad "host label lookalike: $out"
+out=$(strip <<< "$(lane SYG_STATUSLINE_HOST_LABEL='Lab Gateway' ANTHROPIC_BASE_URL=http://relay.example.net:8999)")
+grep -qF 'Lab Gateway' <<< "$out" && ! grep -qF 'relay.example.net' <<< "$out" \
+    && ok "host label: an override label replaces an unknown host" || bad "host label override: $out"
+out=$(strip <<< "$(lane SYG_STATUSLINE_HOST_LABEL='Lab Gateway' ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic)")
+grep -q 'z\.ai 5h:' <<< "$out" && ! grep -qF 'Lab Gateway' <<< "$out" \
+    && ok "host label: a known lane keeps its name under an override" || bad "host label known lane: $out"
+_long_63=$(printf 'x%.0s' {1..100})
+_lab_63=$(printf 'Pre\001%s' "$_long_63")
+out=$(strip <<< "$(lane SYG_STATUSLINE_HOST_LABEL="$_lab_63" ANTHROPIC_BASE_URL=http://relay.example.net:8999)")
+grep -qF "Pre${_long_63:0:61}" <<< "$out" && ! grep -qF $'\001' <<< "$out" \
+    && ! grep -qF "Pre${_long_63:0:61}x" <<< "$out" \
+    && ok "host label: control characters are stripped and over-length labels capped" \
+    || bad "host label cleaning: $out"
 
 unset TZ LC_ALL
 

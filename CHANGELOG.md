@@ -4,6 +4,10 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ## 0.12.1 - 2026-12-24
 
+### Features
+- **statusline:** a loopback base URL (`127.0.0.1` or `[::1]`, any port) shows as `localhost` in the lane spot — display only; lane detection and quota reads keep the raw address, `localhost` itself and loopback lookalike hosts (`127.0.0.1.example.com`) show unchanged (#964)
+- **statusline:** new opt-in `SYG_STATUSLINE_HOST_LABEL` shows a chosen label in place of an unknown lane's host; known lanes (Anthropic, z.ai, OpenRouter) keep their names, control characters are stripped and the value is capped at 64 characters (#964)
+
 ### Bug Fixes
 - **statusline:** a readable display name shows whatever the id looks like: a path-like or bare-hash id alone no longer replaces it with `local model`, and the table can also key a display name that is itself a listed id, after the exact id and the id without its bracket tags (#964)
 - **week-burn-window, context-audit, pr-monitoring, pre-push:** a refused value is quoted as typed, an unencodable stdout survives, and several or unreadable push URLs stop the push; GH_TIMEOUT now covers every `--paginate` page, closing the carried lows of #960, #895 and #892 and the prepush_direct.py comment half (#963)
