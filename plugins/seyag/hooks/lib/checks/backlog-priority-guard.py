@@ -360,7 +360,7 @@ def check(payload_text):
         return allow
 
     body = "".join("  - " + line + "\n" for line in ctx.lines)
-    body += "add --priority high|medium|low (backlog.md's configured priorities)\n"
+    body += "add --priority high|medium|low (or another priority backlog/config.yml lists)\n"
     for ident in ctx.promotes:
         body += "set it first: backlog draft edit " + ident \
             + " --priority <p>\n"

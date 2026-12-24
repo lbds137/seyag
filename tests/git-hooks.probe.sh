@@ -1362,6 +1362,39 @@ git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
   && ok "backlog-lint B14: backlog/completed committed as a plain file does not break a clean push" \
   || bad "backlog-lint B14 completed is a file: $(cat "$TMP/out")"
 
+# B15-B16: finished folders are extracted only for a store that declares Merged, and a symlink under
+# them is never extracted. Observed by importing _extract_backlog_tree on the pushed commit.
+extract_b() { # extract_b <repo> <dest>: run the extraction of HEAD into dest; sets xrc
+  rm -rf "$2"; mkdir -p "$2"
+  (cd "$1" && python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import prepush_backlog as p; p._extract_backlog_tree("HEAD", sys.argv[2])' \
+    "$REPO/plugins/seyag/hooks/lib" "$2") >"$TMP/extract.out" 2>&1; xrc=$?
+}
+fresh private
+init_backlog "$R"
+write_task "$R" "task-1 - Parent.md" "TASK-1" "Done"
+mkdir -p "$R/backlog/completed" && mv "$R/backlog/tasks/task-1 - Parent.md" "$R/backlog/completed/"
+git -C "$R" add backlog && git -C "$R" commit -q -m "a finished card in a store without Merged"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+extract_b "$R" "$TMP/b15-dest"
+if [ "$rc" = 0 ] && [ "$xrc" = 0 ] && [ ! -e "$TMP/b15-dest/backlog/completed" ]; then
+  ok "backlog-lint B15: a store without Merged pushes clean and its finished folder is not extracted"
+else
+  bad "backlog-lint B15 finished folder extracted: rc=$rc xrc=$xrc $(cat "$TMP/out" "$TMP/extract.out") $(cd "$TMP/b15-dest" && find . | sort | tr '\n' ' ')"
+fi
+
+fresh private
+init_merged "$R"
+write_task "$R" "task-1 - Parent.md" "TASK-1" "To Do" "medium"
+mkdir -p "$R/backlog/completed" && ln -s "../tasks/task-1 - Parent.md" "$R/backlog/completed/link.md"
+git -C "$R" add backlog && git -C "$R" commit -q -m "a symlink under the finished folder"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+extract_b "$R" "$TMP/b16-dest"
+if [ "$rc" = 0 ] && [ "$xrc" = 0 ] && [ ! -e "$TMP/b16-dest/backlog/completed/link.md" ] && [ ! -L "$TMP/b16-dest/backlog/completed/link.md" ]; then
+  ok "backlog-lint B16: a symlink under backlog/completed/ pushes clean and is not extracted"
+else
+  bad "backlog-lint B16 symlink: rc=$rc xrc=$xrc $(cat "$TMP/out" "$TMP/extract.out")"
+fi
+
 # python3 -I ignores PYTHONDONTWRITEBYTECODE, so the hook must pass -B itself.
 if [ "$PYC_BEFORE" = absent ] && [ -e "$REPO/plugins/seyag/hooks/lib/__pycache__" ]; then
   bad "the pre-push left a __pycache__ beside hooks/lib"
