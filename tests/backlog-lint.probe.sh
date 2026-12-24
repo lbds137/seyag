@@ -550,6 +550,36 @@ out16b=$("$LINT" --store "$s16b" 2>&1); rc16b=$?
   && ok "case 16b: Deferred + medium and Deferred + low exit 0 with empty stdout" \
   || bad "case 16b: deferred medium/low (rc=$rc16b out=$out16b)"
 
+# 16b2. The wait fields the backlog-md skill documents are clean: trigger: on a Deferred task,
+#       blocked_on: on an open one.
+s16w="$t/store-wait-fields"
+make_store "$s16w"
+cat >"$s16w/backlog/tasks/task-1 - deferred-wait.md" <<'EOF'
+---
+id: TASK-1
+title: Deferred until the owner answers
+status: Deferred
+priority: medium
+trigger: 'owner:pick the export format'
+---
+EOF
+cat >"$s16w/backlog/tasks/task-2 - open-wait.md" <<'EOF'
+---
+id: TASK-2
+title: Open and waiting
+status: To Do
+priority: medium
+blocked_on:
+  - owner:"pick the export format"
+  - event:"the vendor ships the fix"
+  - example-app:TASK-12
+---
+EOF
+out16w=$("$LINT" --store "$s16w" 2>&1); rc16w=$?
+[ "$rc16w" = 0 ] && [ -z "$out16w" ] \
+  && ok "case 16b2: trigger: and blocked_on: wait entries exit 0 with empty stdout" \
+  || bad "case 16b2: wait fields (rc=$rc16w out=$out16w)"
+
 # 16c. SYG_BACKLOG_DEFERRED_STATUSES="someday" replaces the default set: a status: Someday +
 #      high file fires (named with its actual spelling) while a status: Deferred + high file
 #      in the same store is clean.
