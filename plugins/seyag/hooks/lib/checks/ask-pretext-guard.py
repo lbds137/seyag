@@ -5,8 +5,8 @@ printed and exited before its python judge and verdict rendering moved here.
 The payload ARRIVES as the argument (the old fd-3 whole-payload read dies with
 the wrapper): check() parses it with plain json.loads, the old judge's read.
 `judge()` below is the old heredoc judge moved verbatim — the judged fields
-(lib/ask_detect.py's ask_fields, one by one, never joined), rule (a) the
-pointer regex, rule (a2) the unsupported `!` handoff under
+(lib/ask_detect.py's ask_fields, one by one, never joined; rule (a) leaves out
+`preview`), rule (a) the pointer regex, rule (a2) the unsupported `!` handoff under
 SYG_HARNESS_SHELL_ESCAPE=0 (read via os.environ), and rule (b) the readable
 earlier-message `!` commands and fenced code blocks of the current turn, with
 the state write ported from write_state: the state dir
@@ -40,9 +40,7 @@ POINTER_RE = re.compile(
     r"|above\s+(?:message|reply|response)"
     r"|the\s+(?:line|command|commands|table|list|plan|summary|diff|output|details|options?|block|snippet|link|url|text|steps?)\s+above"
     r"|in\s+my\s+(?:last\s+|previous\s+|earlier\s+|prior\s+)?(?:message|reply|response|turn|note|text)"
-    r"|(?:previous|earlier|prior|last)\s+message"
-    r"|see\s+below"
-    r"|shown\s+below"
+    r"|(?:my|see\s+the)\s+(?:previous|earlier|prior|last)\s+message"
     r"|as\s+I\s+(?:said|mentioned|noted|wrote|explained|described)"
     r"|scroll\s+up)\b",
     re.IGNORECASE,
@@ -67,7 +65,8 @@ def judge(payload):
             return "ok"
 
         # Rule (a): pointer phrase in any judged field blocks every time, no state.
-        for field in raw_fields:
+        # Option previews are left out: they often hold quoted code whose comments say "see above".
+        for field in ask_fields(tool_input, include_header=True, include_preview=False):
             m = POINTER_RE.search(field)
             if m:
                 phrase = re.sub(r"\s+", " ", m.group(0)).strip()
@@ -158,22 +157,31 @@ def judge(payload):
                     return False
             return True
 
-        uncarried = []  # (kind, display_text, hash_key)
         seen = set()
+        block_rows = []  # ("F", shown, hk): an uncarried block, listed once
+        fenced_cmds = set()  # commands inside a listed block: their block row carries them
+        for t in texts:
+            for blk in fenced_blocks(t):
+                if fence_carried(blk):
+                    continue
+                hk = "F:" + "\n".join(blk)
+                if hk in seen:
+                    continue
+                seen.add(hk)
+                shown_ln = next((ln for ln in blk if commands_in(ln)), blk[0])
+                shown = re.sub(r"[\r\n\t]+", " ", shown_ln)[:80]
+                block_rows.append(("F", shown, hk))
+                fenced_cmds.update(commands_in("\n".join(blk)))
+        cmd_rows = []  # ("C", key, hk): an uncarried `!` command outside a listed block
         for t in texts:
             for key in commands_in(t):
-                if not cmd_carried(key):
-                    hk = "C:" + key
-                    if hk not in seen:
-                        seen.add(hk)
-                        uncarried.append(("C", key, hk))
-            for blk in fenced_blocks(t):
-                if not fence_carried(blk):
-                    hk = "F:" + "\n".join(blk)
-                    if hk not in seen:
-                        seen.add(hk)
-                        first_ln = re.sub(r"[\r\n\t]+", " ", blk[0])[:80]
-                        uncarried.append(("F", first_ln, hk))
+                if cmd_carried(key) or key in fenced_cmds:
+                    continue
+                hk = "C:" + key
+                if hk not in seen:
+                    seen.add(hk)
+                    cmd_rows.append(("C", key, hk))
+        uncarried = cmd_rows + block_rows
 
         if not uncarried:
             return "ok"

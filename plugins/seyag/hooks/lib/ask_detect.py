@@ -17,7 +17,7 @@ prose_tokens = {"line", "lines", "command", "commands", "prefix", "prefixed"}
 cmd_re = re.compile(r"(?:^|(?<=[\s(`]))!\s+([A-Za-z0-9~./$_-][^\s`]*)")
 
 
-def ask_fields(inp, include_header=False):
+def ask_fields(inp, include_header=False, include_preview=True):
     if not isinstance(inp, dict):
         return
     for q in inp.get("questions") or []:
@@ -30,7 +30,8 @@ def ask_fields(inp, include_header=False):
         for opt in q.get("options") or []:
             if not isinstance(opt, dict):
                 continue
-            for k in ("label", "description", "preview"):
+            keys = ("label", "description", "preview") if include_preview else ("label", "description")
+            for k in keys:
                 if isinstance(opt.get(k), str):
                     yield opt[k]
 

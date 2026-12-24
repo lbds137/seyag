@@ -21,10 +21,16 @@
 # Judged fields (scanned one by one, never joined via lib/ask_detect.py):
 #   each question's `question` and `header`, and each option's `label`,
 #   `description` and `preview` (`ask_fields(inp, include_header=True)`).
+#   `preview` is read by rules (a2) and (b), not by rule (a), because it often
+#   holds quoted code whose comments say "see above".
 #
 # Rules:
-#   (a) Pointer: any judged field matching the calibrated case-insensitive
-#       pointer regex blocks EVERY time (exit 2, stderr), with no state.
+#   (a) Pointer: any judged field except `preview` matching the calibrated
+#       case-insensitive pointer regex blocks EVERY time (exit 2, stderr), with
+#       no state. The phrases point at text before the ask. "below" is not one:
+#       below a question the dialog shows its own options. "last message" counts
+#       only as the author's own ("my last message", "see the last message"),
+#       since an ask may be about somebody else's message.
 #   (a2) Unsupported `!` shell-escape: when `SYG_HARNESS_SHELL_ESCAPE=0`, any
 #       judged field carrying a `!` command handoff (`bang_handoffs_in`) blocks
 #       EVERY time (exit 2, stderr), with no state, even when no transcript is
@@ -35,7 +41,8 @@
 #       entry is not a boundary), skips sidechain records, and collects every
 #       `text` block of main-lane assistant entries since the turn start.
 #       Finds `!` commands (`commands_in`) and fenced code blocks
-#       (`fenced_blocks`). A command is carried when its key appears as a
+#       (`fenced_blocks`). A command inside an uncarried block is listed once,
+#       as the block. A command is carried when its key appears as a
 #       substring of some judged ask field after whitespace normalization
 #       (runs collapsed to one space); a fenced block is carried when every one
 #       of its content lines appears in some field. Any uncarried item blocks
@@ -51,6 +58,10 @@
 #   - Same-message pre-ask text is not yet on disk at PreToolUse and is
 #     invisible to this guard; `ask-pretext-reminder.sh` covers it at
 #     PostToolUse.
+#   - Rule (b) treats all text of earlier messages in the turn as hidden. Text
+#     written before an intervening tool call may have been on screen before the
+#     ask, so this blocks more than it must, on purpose: the transcript does not
+#     say what a client showed, and it blocks once.
 #   - Assistant prose recorded in the transcript as a `thinking` block with an
 #     empty `thinking` field and a signature (and no `text` block) is
 #     unreadable to any transcript-reading hook (TASK-67).
