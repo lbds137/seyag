@@ -2,6 +2,14 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.2 - 2026-12-24
+
+### Bug Fixes
+- **core rules:** a non-blocking owner decision now says to end the turn at the ask, and lanes listed in `SYG_BQ_NO_RC_LANES` are told to message the coordinating session, as the stop hook's banner already does (#967)
+
+### Chores
+- **review workflow:** a comment marking the live proof of the merge mode (#966)
+
 ## 0.12.1 - 2026-12-24
 
 ### Features
