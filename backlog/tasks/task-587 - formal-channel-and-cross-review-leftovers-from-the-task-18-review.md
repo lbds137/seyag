@@ -24,4 +24,12 @@ Leftovers from the 2026-12-24 cross-family pass (TASK-18). All read from code, n
 - [ ] session-start.sh cross-family review line: "when a review is due" predates the rule that an automated PR review satisfies the gate; scope it to a local review (the probe pins the text).
 - [ ] session-start.sh: SYG_CROSS_REVIEW_CMD is skipped only when empty or multi-line; also skip whitespace-only and carriage-return values as SYG_POSTURE_CMD does, with probe rows for both and for the `clear` source.
 - [ ] claude-code-review.yml, DECIDED by the owner 2026-12-24 (ask tool): the same-family-risk label stays advisory and never holds a merge; make its text say so and name who queues the cross-family pass.
+
+From #967's own review (PASS with five lows), all on the same `core.md` bullets; take them with the decided wording above:
+
+- [ ] The no-RC sentence names only the ask tool; the hook banner says PushNotification is unseen there too ("the formal channel is invisible").
+- [ ] The next bullet ("use it ... retry it hard") reads against the no-RC sentence; qualify it for those lanes.
+- [ ] "(`blocking-question-channel-check` enforces)" overstates the hook, which only blocks a question-ending turn with neither tool.
+- [ ] "requested work" is broader than the old "work the owner explicitly asked for"; say owner-requested.
+- [ ] The no-RC sentence names `SendMessage` with no other-harness equivalent; decide whether it needs one.
 <!-- SECTION:DESCRIPTION:END -->

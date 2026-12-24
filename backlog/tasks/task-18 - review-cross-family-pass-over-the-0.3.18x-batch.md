@@ -1,7 +1,7 @@
 ---
 id: TASK-18
 title: 'review: cross-family pass over the 0.3.18x batch'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-19T14:23:00Z'
 updated_date: '2026-12-24T21:20:00Z'
@@ -30,4 +30,5 @@ D1-D5 carry recommended answers for the wording calls.
 
 ROUTED 2026-12-24: F1/F2 go in a core.md fix PR; F3-F8 and the F1 hook gap are TASK-587;
 F9-F11 are TASK-588.
+DONE 2026-12-24: F1/F2 merged via #967 (aa5faeaf); everything else is carried on those two tasks.
 <!-- SECTION:DESCRIPTION:END -->
