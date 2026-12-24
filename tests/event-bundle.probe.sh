@@ -28,7 +28,8 @@ COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-pari
   quoted-cmdsub-guard pr-merge-review-check local-suite-guard backlog-priority-guard
   grep-escaped-dollar-guard long-job-chain-guard live-checkout-guard
   python-heredoc-edit-guard upstream-submission-guard lossy-pipe-guard
-  env-print-guard pr-body-ref-gate pipe-status-guard repo-declaration-guard)
+  env-print-guard pr-body-ref-gate pipe-status-guard repo-declaration-guard
+  subagent-alias-notice)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -337,6 +338,33 @@ eq_handback() {
   fi
 }
 eq_handback hb-eq-clean hb-eq-live
+
+# subagent-alias-notice: a remapped fable alias on an Agent payload. Same
+# three-channel comparison; each mode gets its own state home, and the output
+# must not be empty (a silent pass on both sides would prove nothing).
+SA_PAYLOAD=$(jq -cn --arg c "$PROJ" \
+  '{tool_name: "Agent", tool_input: {model: "fable", prompt: "fixture"}, cwd: $c, session_id: "sa-eq-fixture"}')
+sa_rc_a=0; sa_rc_b=0
+sa_tree="$TMP/eq-subagent"; make_tree "$sa_tree"
+cp "$HOOKS/events.json" "$sa_tree/hooks/events.json"
+printf '%s\n' "$SA_PAYLOAD" | CLAUDE_PROJECT_DIR="$PROJ" env -u CLAUDE_CODE_SUBAGENT_MODEL_FORCE ANTHROPIC_DEFAULT_FABLE_MODEL=vendor-x/model-y \
+  XDG_STATE_HOME="$TMP/eq-sa-state-a" \
+  bash "$sa_tree/hooks/run.sh" --event PreToolUse --only subagent-alias-notice \
+  >"$TMP/eq-sa-a.out" 2>"$TMP/eq-sa-a.err" || sa_rc_a=$?
+printf '%s\n' "$SA_PAYLOAD" | CLAUDE_PROJECT_DIR="$PROJ" env -u CLAUDE_CODE_SUBAGENT_MODEL_FORCE ANTHROPIC_DEFAULT_FABLE_MODEL=vendor-x/model-y \
+  SYG_EVENT_BUNDLE=0 XDG_STATE_HOME="$TMP/eq-sa-state-b" \
+  bash "$sa_tree/hooks/run.sh" --event PreToolUse --only subagent-alias-notice \
+  >"$TMP/eq-sa-b.out" 2>"$TMP/eq-sa-b.err" || sa_rc_b=$?
+sa_div=""
+[ "$sa_rc_a" = "$sa_rc_b" ] || sa_div+="rc($sa_rc_a/$sa_rc_b) "
+cmp -s "$TMP/eq-sa-a.out" "$TMP/eq-sa-b.out" || sa_div+="out "
+cmp -s "$TMP/eq-sa-a.err" "$TMP/eq-sa-b.err" || sa_div+="err "
+[ -s "$TMP/eq-sa-a.out" ] || sa_div+="empty-output "
+if [ -z "$sa_div" ]; then
+  ok "bundle equivalence subagent-alias-notice"
+else
+  bad "bundle equivalence subagent-alias-notice: $sa_div"
+fi
 
 # --- TASK-438 cohort-2: session-url-gate, worktree-branch-guard,
 # temporal-marker-guard, ask-pretext-guard ---

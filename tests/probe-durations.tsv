@@ -52,6 +52,7 @@ plugins/seyag/hooks/self-matching-pattern-guard.probe.sh	2.6
 plugins/seyag/hooks/session-start.probe.sh	18.0
 plugins/seyag/hooks/session-url-gate.probe.sh	23.0
 plugins/seyag/hooks/status-claim-cite.probe.sh	8.2
+plugins/seyag/hooks/subagent-alias-notice.probe.sh	8.7
 plugins/seyag/hooks/temporal-marker-guard.probe.sh	7.2
 plugins/seyag/hooks/turn-end-shape-gate.probe.sh	18.6
 plugins/seyag/hooks/upstream-submission-guard.probe.sh	11.6
