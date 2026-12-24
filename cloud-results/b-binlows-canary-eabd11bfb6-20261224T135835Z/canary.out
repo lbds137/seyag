@@ -1,0 +1,58 @@
+=== time nproc=4
+=== time run=1 probe=tests/week-burn-window.probe.sh ms=14799 rc=0 load=0.37
+=== time run=1 probe=plugins/seyag/hooks/command-rules-guard.probe.sh ms=7326 rc=0 load=0.39
+=== time run=2 probe=tests/week-burn-window.probe.sh ms=14930 rc=0 load=0.53
+=== time run=2 probe=plugins/seyag/hooks/command-rules-guard.probe.sh ms=7661 rc=0 load=0.56
+=== time run=3 probe=tests/week-burn-window.probe.sh ms=14813 rc=0 load=0.66
+=== time run=3 probe=plugins/seyag/hooks/command-rules-guard.probe.sh ms=7728 rc=0 load=0.79
+=== no_stale_entry
+baseline: green
+mutation-canary: journal /tmp/tmp.PHgtQsOosQ/no_stale_entry/.git/mutation-canary
+CAUGHT: bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: lane: a bad value is exit 2, named on stderr, nothing on stdout
+FAIL: lane: a refused value is echoed as it was typed
+restore: byte-identical /tmp/tmp.PHgtQsOosQ/no_stale_entry/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== no_stale_entry rc=0
+=== no_none_rewrite
+baseline: green
+mutation-canary: journal /tmp/tmp.PHgtQsOosQ/no_none_rewrite/.git/mutation-canary
+CAUGHT: bash tests/week-burn-window.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: lane: a refused value is echoed as it was typed
+restore: byte-identical /tmp/tmp.PHgtQsOosQ/no_none_rewrite/plugins/seyag/lib/week_burn.py
+mutation-canary: caught
+=== no_none_rewrite rc=0
+=== old_peak_regex
+baseline: green
+mutation-canary: journal /tmp/tmp.PHgtQsOosQ/old_peak_regex/.git/mutation-canary
+CAUGHT: bash tests/shellcheck-gate.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: peak check: a declared peak with leading zeros is still checked (rc=0 err=[])
+restore: byte-identical /tmp/tmp.PHgtQsOosQ/old_peak_regex/plugins/seyag/bin/shellcheck-gate
+mutation-canary: caught
+=== old_peak_regex rc=0
+=== no_killpg
+baseline: green
+mutation-canary: journal /tmp/tmp.PHgtQsOosQ/no_killpg/.git/mutation-canary
+CAUGHT: bash tests/shellcheck-gate.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: peak check: a TERM after the parent sets its handlers and before xargs still stops the run (rc=137 marker=yes elapsed=20s stub_gone=1 err=[])
+restore: byte-identical /tmp/tmp.PHgtQsOosQ/no_killpg/plugins/seyag/bin/shellcheck-gate
+mutation-canary: caught
+=== no_killpg rc=0
+=== no_islink
+baseline: green
+mutation-canary: journal /tmp/tmp.PHgtQsOosQ/no_islink/.git/mutation-canary
+CAUGHT: bash tests/context-audit.probe.sh fails under the mutation (rc 1, 1 new failing lines)
+FAIL: a rules folder that is itself a link to the project (rc 0)
+restore: byte-identical /tmp/tmp.PHgtQsOosQ/no_islink/plugins/seyag/bin/context-audit
+mutation-canary: caught
+=== no_islink rc=0
+=== raw_print
+baseline: green
+mutation-canary: journal /tmp/tmp.PHgtQsOosQ/raw_print/.git/mutation-canary
+CAUGHT: bash tests/context-audit.probe.sh fails under the mutation (rc 1, 2 new failing lines)
+FAIL: weigh and refs print a file name with a newline or a bad byte on one line (weigh rc 0, refs rc 0)
+FAIL: weigh and refs print odd file names under a Turkish UTF-8 locale (weigh rc 1, refs rc 1)
+restore: byte-identical /tmp/tmp.PHgtQsOosQ/raw_print/plugins/seyag/bin/context-audit
+mutation-canary: caught
+=== raw_print rc=0
+=== done
