@@ -551,7 +551,8 @@ out16b=$("$LINT" --store "$s16b" 2>&1); rc16b=$?
   || bad "case 16b: deferred medium/low (rc=$rc16b out=$out16b)"
 
 # 16b2. The wait fields the backlog-md skill documents are clean: trigger: on a Deferred task,
-#       blocked_on: on an open one.
+#       blocked_on: on an open one. The lint does not read these fields yet, so this row does not
+#       check that they are valid YAML.
 s16w="$t/store-wait-fields"
 make_store "$s16w"
 cat >"$s16w/backlog/tasks/task-1 - deferred-wait.md" <<'EOF'
