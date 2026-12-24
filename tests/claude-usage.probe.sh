@@ -607,6 +607,15 @@ s=$(run --json | jq -re '.scoped'); rc=$?
 line=$(run)
 [[ $line == *"· $want of its own weekly cap"* ]] \
     && ok "plain line: the scoped name renders with a single backslash" || bad "plain line scoped name: $line"
+jq -n --arg n $'a\\b\nc' '{five_hour: {utilization: 10}, seven_day: {utilization: 50},
+        limits: [{kind: "weekly_scoped", percent: 8, scope: {model: {display_name: $n}}}]}' \
+    > "$tmp/claude-statusline/usage.json"
+want=$'a\\b\nc 8%'
+line=$(run)
+[[ $line == *"· $want of its own weekly cap"* ]] \
+    && ok "plain line: a scoped name with a backslash and a newline prints both unchanged" \
+    || bad "plain line scoped name with backslash and newline: $line"
+fixture 10 50 0
 
 # Routing: while settings.json points sessions at z.ai, the Anthropic plan's numbers don't gate;
 # z.ai's own quota does (a stub zai-usage stands in for the live API), and the line says so.
@@ -624,7 +633,7 @@ out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 0 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=74%<75% source=api" ] \
     && ok "z.ai week 74% (api): --ok passes with capped-at-80 verdict" || bad "z.ai week 74%: rc=$rc out=[$out] err=[$err]"
 # An uppercase vendor host (z.ai, OpenRouter, Anthropic) routes to its lane under tr_TR too: the
-# host folds in the C locale once for all vendors (fold_host).
+# host folds in the C locale once for all vendors (split_host).
 if syg_tr_locale "$tmp/loc"; then
     route_url https://API.Z.AI/api/anthropic
     out=$(env "${SYG_TR_ENV[@]}" CLAUDE_USAGE_MODEL=claude-opus-5-5 HOME="$tmp" XDG_CACHE_HOME="$tmp" "$CU" --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
@@ -644,6 +653,16 @@ elif syg_tr_required; then
 else
     echo "SKIP  uppercase vendor host under tr_TR: no tr_TR locale on this host"
 fi
+# An uppercase scheme, credentials and a port are stripped before the host is classified, and
+# the credentials are never printed.
+route_url 'HTTPS://user:pw@API.Z.AI:443/x'
+out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+all="$out $err $(run 2>&1) $(run --json 2>&1)"
+[ $rc = 0 ] && [ "$err" = "claude-usage: --ok pass lane=zai meter=zai-5h 5h=10%<80% week=74%<75% source=api" ] \
+    && [[ $all != *user* ]] && [[ $all != *pw* ]] \
+    && ok "base URL with uppercase scheme, credentials and port: zai lane, credentials not printed" \
+    || bad "credentialed base URL: rc=$rc all=[$all]"
+route_zai
 zai_stub api 10 75
 out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok FAIL lane=zai meter=week 5h=10%<80% week=75%>=75% source=api" ] \
@@ -1835,6 +1854,36 @@ for nw_pair in 'limits-only:{"limits":[]}' \
         && ok "gate cache no weekly figure ($nw_label): FAILs meter=cache" \
         || bad "gate cache no weekly figure ($nw_label): rc=$rc out=[$out] err=[$err]"
 done
+# A cache that is not exactly one whole JSON document holds no figure, even when its first
+# document alone would pass.
+fixture 10 50 0; printf 'garbage\n' >> "$tmp/claude-statusline/usage.json"
+out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+j=$(run --json 2>/dev/null)
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "$no_week_line" ] && [[ $j == *'"source":"none"'* ]] \
+    && ok "cache with JSON then a garbage line: --ok FAILs no weekly figure, --json source none" \
+    || bad "cache JSON then garbage: rc=$rc out=[$out] err=[$err] json=[$j]"
+fixture 10 50 0; doc=$(cat "$tmp/claude-statusline/usage.json")
+printf '%s\n%s\n' "$doc" "$doc" > "$tmp/claude-statusline/usage.json"
+out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "$no_week_line" ] \
+    && ok "cache with two JSON documents: --ok FAILs no weekly figure" \
+    || bad "cache with two JSON documents: rc=$rc out=[$out] err=[$err]"
+# Each extra read of the cache is a fork on a gate every session runs, so one --ok hands jq the
+# cache path exactly twice: the parse and the readings-log line.
+REAL_JQ=$(command -v jq)
+jqstub="$tmp/jqstub"; mkdir -p "$jqstub"
+cat > "$jqstub/jq" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$@" >> "$JQ_MARK"
+exec "$REAL_JQ" "$@"
+EOF
+chmod +x "$jqstub/jq"
+fixture 10 50 0; rm -f "$tmp/jq-mark"
+PATH="$jqstub:$PATH" JQ_MARK="$tmp/jq-mark" REAL_JQ="$REAL_JQ" run --ok 90 2>/dev/null; rc=$?
+reads=$(grep -cxF -- "$tmp/claude-statusline/usage.json" "$tmp/jq-mark")
+[ $rc = 0 ] && [ "$reads" = 2 ] \
+    && ok "one --ok passes the cache path to jq exactly twice (parse, readings log)" \
+    || bad "jq cache reads per --ok: rc=$rc reads=$reads, want 2"
 
 now_r=$(date +%s)
 jq -n --arg wr "$(iso $((now_r - 30)))" '{

@@ -515,11 +515,21 @@ if [ -n "${ANTHROPIC_BASE_URL+x}" ]; then
 else
     base_url=$(jq -r '.env.ANTHROPIC_BASE_URL // empty' "$HOME/.claude/settings.json" 2>/dev/null)
 fi
-vendor_host=$(printf '%s' "$base_url" \
-    | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#^.*@##; s#:[0-9]*$##')
-# Folded in the C locale: under tr_TR, ${x,,} turns I into a dotless i, and API.Z.AI would miss z.ai.
-fold_host() { local LC_ALL=C; vendor_host=${vendor_host,,}; }
-fold_host
+# Folded in the C locale: under tr_TR, ${x,,} turns I into a dotless i, and API.Z.AI would miss
+# z.ai. A line at a time, as the statusline's split_host does it. The call is quiet: under a
+# locale that is missing, restoring LC_ALL prints a warning.
+split_host() {
+    local LC_ALL=C l
+    vendor_host=""
+    while IFS= read -r l; do
+        [[ $l =~ ^[a-zA-Z]+:// ]] && l=${l#*://}
+        l=${l%%/*} l=${l##*@}
+        [[ $l =~ ^(.*):[0-9]*$ ]] && l=${BASH_REMATCH[1]}
+        vendor_host+=${l,,}$'\n'
+    done <<< "$base_url"
+    while [[ $vendor_host == *$'\n' ]]; do vendor_host=${vendor_host%$'\n'}; done
+}
+split_host 2>/dev/null
 vendor_lane=unknown
 case "$vendor_host" in
     z.ai|*.z.ai)                       vendor_lane=zai ;;
@@ -726,15 +736,27 @@ fi
 # can't be stat'ed.
 cache_mtime0=$(stat -c %Y "$cache" 2>/dev/null) || cache_mtime0=
 
+# One jq pass over one snapshot of the cache, three outputs: the five meter fields, whether the
+# weekly figure is a number (week_num, the gate's predicate), and the per-model weekly caps
+# ("Fable 8%"). Each is caught on its own, so a malformed part empties only itself; a cache that is
+# not exactly one whole JSON document (-s reads to its end) empties all three. The caps come
+# last and raw: @tsv would double a backslash in a name, and a name can hold a newline.
 # resets_at looks like 2026-09-25T06:09:59.682848+00:00; fromdateiso8601 wants ...:59Z
-read -r five five_reset week week_reset no_five < <(jq -r '
+five='' five_reset='' week='' week_reset='' no_five='' week_num=0 scoped=''
+{
+    read -r five five_reset week week_reset no_five
+    read -r week_num
+    IFS= read -r -d '' scoped
+} < <(jq -rs '
     def epoch: (. // "") | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z")
         | if . == "" then 0 else (fromdateiso8601? // 0) end;
-    [ (.five_hour.utilization // 0 | round), (if .five_hour.utilization == null then 0 else (.five_hour.resets_at | epoch) end),
+    if length == 1 then .[0] else empty end |
+    (try ([ (.five_hour.utilization // 0 | round), (if .five_hour.utilization == null then 0 else (.five_hour.resets_at | epoch) end),
       (.seven_day.utilization // 0 | round), (.seven_day.resets_at | epoch),
-      (if .five_hour.utilization == null then 1 else 0 end) ] | @tsv' "$cache" 2>/dev/null)
-# Per-model weekly caps ("Fable 8%"), read on their own: @tsv would double a backslash in a name.
-scoped=$(jq -r '[ .limits[]? | select(.kind == "weekly_scoped" and .scope.model.display_name != null) | "\(.scope.model.display_name) \(.percent)%" ] | join(", ")' "$cache" 2>/dev/null)
+      (if .five_hour.utilization == null then 1 else 0 end) ] | @tsv) catch ""),
+    (try (if (.seven_day.utilization | type) == "number" then 1 else 0 end) catch 0),
+    (try ([ .limits[]? | select(.kind == "weekly_scoped" and .scope.model.display_name != null) | "\(.scope.model.display_name) \(.percent)%" ] | join(", ")) catch "")' "$cache" 2>/dev/null)
+while [[ $scoped == *$'\n' ]]; do scoped=${scoped%$'\n'}; done
 
 # CLAUDE_USAGE_NOW_EPOCH (test hook): pin the wall clock this path reads, so retention-boundary
 # tests are deterministic (the probe writes its boundary fixtures against the same second).
@@ -753,7 +775,7 @@ to_reset=$(( five_reset > now ? five_reset - now : 0 ))
 log_reading() {
     local log="${XDG_STATE_HOME:-$HOME/.local/state}/claude-usage/readings.jsonl" line last fetched
     local prev_raw prev tmp kept r_five="null" r_week="null"
-    mkdir -p "${log%/*}" || return 0
+    [ -d "${log%/*}" ] || mkdir -p "${log%/*}" || return 0
     [ -n "$cache_mtime0" ] || return 0
     fetched=$cache_mtime0
     [ "${five_reset:-0}" -gt 0 ] 2>/dev/null && r_five=$(( (five_reset + 30) / 60 * 60 ))
@@ -1070,7 +1092,7 @@ case "${1:-}" in
             echo "claude-usage: --ok FAIL lane=anthropic meter=cache cache=$((cache_age / 60))m>$((gate_max_age / 60))m source=none: the usage refresh keeps failing" >&2
             exit 1
         fi
-        if ! jq -e '(.seven_day.utilization | type) == "number"' "$cache" >/dev/null 2>&1; then
+        if [ "$week_num" != 1 ]; then
             echo "claude-usage: --ok FAIL lane=anthropic meter=cache source=none: the usage cache holds no weekly figure" >&2
             exit 1
         fi
@@ -1161,7 +1183,7 @@ case "${1:-}" in
         # and order: source=none past the gate's max age or with no weekly figure, else api.
         cache_clock
         src=api
-        if [ "$cache_age" -gt "$gate_max_age" ] || ! jq -e '(.seven_day.utilization | type) == "number"' "$cache" >/dev/null 2>&1; then
+        if [ "$cache_age" -gt "$gate_max_age" ] || [ "$week_num" != 1 ]; then
             src=none
         fi
         printf '{"five_hour_pct":%d,"five_hour_resets_at":%d,"seconds_to_reset":%d,"weekly_pct":%d,"weekly_resets_at":%d,"scoped":%s,"routed":%d,%s,"as_of":%d,"source":"%s"}\n' \
@@ -1190,7 +1212,7 @@ case "${1:-}" in
         if [ -s "$cache" ]; then
             cache_clock
             cache_week_stale
-            if [ "$cache_age" -le "$gate_max_age" ] && jq -e '(.seven_day.utilization | type) == "number"' "$cache" >/dev/null 2>&1; then
+            if [ "$cache_age" -le "$gate_max_age" ] && [ "$week_num" = 1 ]; then
                 pnow="${week}%"
             else
                 stale_note=${stale_note%" (week reset since cache)"}
