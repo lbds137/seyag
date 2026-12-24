@@ -108,7 +108,17 @@ def _forms(argv):
         if sub is not None:
             forms.append(" ".join(["git", sub] + rest))
     # Collapsed, not trimmed: the end space of `rm -rf ""` is what `rm -rf *` matches.
-    return [re.sub(r"\s+", " ", form) for form in forms]
+    # Each collapsed form also gets its trimmed twin, so an exact pattern still meets
+    # `rm -rf / ""`; no duplicates, and no empty twin.
+    out = []
+    for form in forms:
+        collapsed = re.sub(r"\s+", " ", form)
+        if collapsed not in out:
+            out.append(collapsed)
+        twin = collapsed.strip()
+        if twin and twin not in out:
+            out.append(twin)
+    return out
 
 
 def _judge(command, rules):

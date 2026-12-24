@@ -6,7 +6,7 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=tests/deep-line-row.sh
 . "$REPO/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
-RR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/seyag/bin/relay-ruling"
+RR="$REPO/plugins/seyag/bin/relay-ruling"
 [ -x "$RR" ] || { echo "FAIL: $RR is not executable (chmod +x it)"; exit 1; }
 unset SYG_OWNER_NAME SYG_NEEDS_OWNER_SECTION CLAUDE_PROJECTS_DIR CLAUDE_CONFIG_DIR \
   SYG_SESSION_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_APP_DATA_DIR SYG_AGY_BRAIN_DIR

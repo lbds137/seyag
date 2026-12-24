@@ -287,7 +287,12 @@ set_rules 'deny echo a b\n'
 rules_case deny "whitespace: deny echo a b denies echo 'a  b'" "echo 'a  b'"
 set_rules 'deny rm -rf *\n'
 rules_case deny "whitespace: deny rm -rf * denies rm -rf with an empty argument" 'rm -rf ""'
-set_rules 'deny echo a\u00a0b\n'
+set_rules 'deny echo a b\n'
+rules_case deny "exact: deny echo a b denies echo a b with an empty argument" 'echo a b ""'
+rules_case allow "exact: deny echo a b still allows echo a b c" 'echo a b c'
+set_rules 'ask echo a b\n'
+rules_case ask "exact: ask echo a b asks on echo a b with an empty argument" 'echo a b ""'
+set_rules 'deny echo a\xc2\xa0b\n'
 rules_case deny "whitespace: a no-break space in the pattern counts as a space" 'echo a b'
 
 # --- once per session: the context-only notice shows once per session and agent ---
