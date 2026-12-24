@@ -29,7 +29,7 @@ COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-pari
   grep-escaped-dollar-guard long-job-chain-guard live-checkout-guard
   python-heredoc-edit-guard upstream-submission-guard lossy-pipe-guard
   env-print-guard pr-body-ref-gate pipe-status-guard repo-declaration-guard
-  subagent-alias-notice)
+  subagent-alias-notice command-rules-guard)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -232,6 +232,25 @@ eq_hook force-push-guard -- \
   "$PROJ|git status --short" \
   "$REPO|git push -f origin no-such-fixture-branch" \
   "$REPO|git push origin main:main --quiet"
+
+# command-rules-guard: the knob names a rules file of the fixture's own (the
+# probe's HOME is the machine's, so no default file is read). The ask output
+# must not be empty in bundle mode either: an empty result on both sides would
+# prove nothing.
+CR_RULES="$TMP/cr-rules"
+printf 'ask git stash pop*\ndeny git push --force*\n' >"$CR_RULES"
+eq_hook command-rules-guard "SYG_COMMAND_RULES_FILE=$CR_RULES" -- \
+  "$PROJ|git status --short" \
+  "$PROJ|git stash pop" \
+  "$PROJ|git push --force origin main"
+cr_out=$(payload Bash 'git stash pop' "$PROJ" | env SYG_COMMAND_RULES_FILE="$CR_RULES" \
+  CLAUDE_PROJECT_DIR="$PROJ" XDG_STATE_HOME="$TMP/eq-state-cr" \
+  bash "$TMP/eq-command-rules-guard/hooks/run.sh" --event PreToolUse --only command-rules-guard 2>/dev/null)
+if [ -n "$cr_out" ] && jq -e '.hookSpecificOutput.permissionDecision == "ask"' >/dev/null 2>&1 <<<"$cr_out"; then
+  ok "bundle ask output command-rules-guard"
+else
+  bad "bundle ask output command-rules-guard: empty or not an ask ('$cr_out')"
+fi
 
 eq_hook discard-guard -- \
   "$PROJ|git status --short" \

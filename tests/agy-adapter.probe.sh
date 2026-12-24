@@ -354,6 +354,17 @@ OUT_FPU=$(fp_run); RC_FPU=$?
 rm -f "$TMP/xdg-config/seyag/config.toml"
 fp_check "3e. real force-push-guard, user config syg_agy_ask=ask -> force_ask" force_ask "$RC_FPU" "$OUT_FPU"
 
+# Real command-rules-guard end to end: its ask (a rule the user wrote) is a deny
+# under agy unless SYG_AGY_ASK=ask, the same as 3b and 3c.
+CR_AGY_RULES="$TMP/cr-agy-rules"
+printf 'ask git stash pop*\n' >"$CR_AGY_RULES"
+CR_JSON='{"hookEventName":"PreToolUse","conversationId":"cr1","cwd":"'"$TMP/fp-repo"'","toolCall":{"id":"cr1","name":"run_command","args":{"CommandLine":"git stash pop"}}}'
+cr_run() { printf '%s' "$CR_JSON" | run_real SYG_COMMAND_RULES_FILE="$CR_AGY_RULES" "$@" --event PreToolUse --harness agy --only command-rules-guard 2>"$TMP/err"; }
+OUT_CR=$(cr_run); RC_CR=$?
+fp_check "3f. real command-rules-guard ask, SYG_AGY_ASK unset -> deny" deny "$RC_CR" "$OUT_CR"
+OUT_CRA=$(cr_run SYG_AGY_ASK=ask); RC_CRA=$?
+fp_check "3g. real command-rules-guard ask, SYG_AGY_ASK=ask -> force_ask" force_ask "$RC_CRA" "$OUT_CRA"
+
 # --- 4a. edit_file (single Target/Replacement -> Edit) ------------------------
 REC="$TMP/rec-edit.json"
 OUT=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"c4","cwd":"'"$TMP/proj"'","toolCall":{"id":"id4a","name":"edit_file","args":{"Path":"/tmp/foo.txt","Target":"old","Replacement":"new"}}}' \
