@@ -196,6 +196,25 @@ triple head "$(payload sess-head 40 56 Opus high 125000)" "$(payload sess-head 4
 RUN_SL="$h/tree/bin/statusline"
 triple script "$(payload sess-script 40 56 Opus high 125000)" "$(payload sess-script 40 56 Opus high 125000)" mut_script
 RUN_SL=""
+# ---- Model-name table (SYG_STATUSLINE_MODEL_NAMES): an edit to the table redraws, and a full
+# render starts the same processes with the table set as without it.
+mkdir -p "$h/names"
+printf '%s\n' '{"claude-opus-5-5":"Dawn"}' > "$h/names/model-names.json"
+mut_names() { printf '{"claude-opus-5-5":"Changed"}\n' > "$h/names/model-names.json"; }
+TB=(SYG_STATUSLINE_MODEL_NAMES="$h/names/model-names.json"); TC=(SYG_STATUSLINE_MODEL_NAMES="$h/names/model-names.json")
+triple names "$(payload sess-names 40 56 Opus high 125000)" "$(payload sess-names 40 56 Opus high 125000)" mut_names
+names_txt=$(sed 's/\x1b\[[0-9;]*m//g' "$h/run/names.change.out")
+grep -qF 'Changed' <<< "$names_txt" && ok "names: an edit to the table shows in the redraw" \
+    || bad "names: the edited table is not in the changed line"
+TB=(); TC=()
+run names-off "$(payload sess-names-off 40 56 Opus high 125000)"
+run names-on "$(payload sess-names-on 40 56 Opus high 125000)" SYG_STATUSLINE_MODEL_NAMES="$h/names/model-names.json"
+if full_ok names-off && full_ok names-on && cmp -s "$h/run/names-off.starts" "$h/run/names-on.starts"; then
+    ok "names: a full render with the table set starts the same processes as without it"
+else
+    bad "names: starts differ (off: $(tr '\n' ' ' < "$h/run/names-off.starts"); on: $(tr '\n' ' ' < "$h/run/names-on.starts"))"
+fi
+
 # The lane lib (TASK-547): a change to it redraws (C1). A copy with no lib, or one cut in the
 # middle of a function, shows the vendor lanes as their label alone (C2).
 mut_lib() { printf '# changed\n' >> "$h/tree/lib/statusline_lanes.sh"; }
