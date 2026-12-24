@@ -1,9 +1,10 @@
 ---
 id: TASK-572
 title: Transcript readers stop on a line nested too deep
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-24T00:12:00Z'
+updated_date: '2026-12-24T00:50:00Z'
 labels:
   - usage
 dependencies: []
@@ -34,6 +35,18 @@ Notes for the build:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each reader above skips such a line and still counts the good lines around it, with a row that was red first
-- [ ] #2 The readers that report skipped lines count it there
+- [x] #1 Each reader above skips such a line and still counts the good lines around it, with a row that was red first
+- [x] #2 The readers that report skipped lines count it there
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done in #930. Every reader listed here, and two more spots in the same files (the readings log in `usage-sweep`, the questions string in `relay-ruling`), now catches `RecursionError` beside `ValueError`, so the line is skipped and counted as any broken line is. Each has a row that failed first, with the stack pinned at 8 MB.
+
+No shared helper: one `except` per site is smaller than a new module.
+
+Not covered: `bin/price-table` and the hooks, which the review of #930 named. They are TASK-573.
+
+Only `zai-usage` used fields without checking their type; it now reads wrong-typed ones as empty or 0. `driver-busy-hours` also skips a workspace URI that `urlparse` refuses.
+<!-- SECTION:FINAL_SUMMARY:END -->
