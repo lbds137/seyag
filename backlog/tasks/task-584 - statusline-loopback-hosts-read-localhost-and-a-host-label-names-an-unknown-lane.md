@@ -1,10 +1,10 @@
 ---
 id: TASK-584
 title: 'statusline: loopback hosts read localhost; a host label names an unknown lane'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-24T20:13:40Z'
-updated_date: '2026-12-24T20:13:40Z'
+updated_date: '2026-12-24T20:40:00Z'
 labels:
   - bin
   - statusline
@@ -26,7 +26,7 @@ Deck-reported statusline gaps on an unknown lane. First: an ANTHROPIC_BASE_URL p
 - [x] #2 The label setting names an unknown lane's host instead; known lanes keep their names; control characters are stripped and the value capped at 64 characters
 - [x] #3 A host-less base URL still shows the label (the launcher's chosen name is the point), and no escape sequence in the value can reach the terminal through the echo -e render (backslashes escaped at the label site, as the model-name path already does)
 - [x] #4 Probe rows cover the four host cases, the label, the known-lane pass-through, the cleaning and cap, and the escape path; knobs.tsv and docs/config.md mirror the setting
-- [ ] #5 On main (merged via #964); the status flips Done at that merge
+- [x] #5 On main (merged via #964); the status flips Done at that merge
 <!-- AC:END -->
 
 ## Implementation Notes
