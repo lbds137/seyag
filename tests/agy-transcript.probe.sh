@@ -9,6 +9,8 @@ set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 LIB="$REPO/plugins/seyag/hooks/lib"
+# shellcheck source=tests/deep-line-row.sh
+. "$REPO/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 
 TMP=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$TMP"' EXIT
@@ -457,7 +459,7 @@ print(json.dumps({"steps": steps, "again_adds_nothing": open(out, "rb").read() =
 PYEOF
 U0='{"step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>go</USER_REQUEST>"}'
 P1='{"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "done"}'
-deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deep=$(deep_json)
 printf '%s\n%s\n' "$U0" "$P1" >"$TMP/deep-base.jsonl"
 { printf '%s\n' "$U0"; printf '{"type":"x","usage":%s}\n' "$deep"; printf '%s\n' "$P1"; } >"$TMP/deep-deep.jsonl"
 for v in base deep; do

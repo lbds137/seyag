@@ -3,6 +3,9 @@
 # Usage: tests/relay-ruling.probe.sh   (from anywhere)
 
 set -uo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/deep-line-row.sh
+. "$REPO/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 RR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/seyag/bin/relay-ruling"
 [ -x "$RR" ] || { echo "FAIL: $RR is not executable (chmod +x it)"; exit 1; }
 unset SYG_OWNER_NAME SYG_NEEDS_OWNER_SECTION CLAUDE_PROJECTS_DIR CLAUDE_CONFIG_DIR \
@@ -879,7 +882,7 @@ run --peer --to alpha --quote "sell the shed now" --transcript "$lp"
 # 17. A line nested too deep (RecursionError, not ValueError) is skipped like a broken line: the turns
 # either side still match, and the deep line's own turn does not. The stack is pinned: how deep is too
 # deep follows the stack size.
-deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deep=$(deep_json)
 DT="$t/deep-session.jsonl"
 { echo '{"type":"user","timestamp":"2026-11-02T10:00:00.000Z","sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"deep fixture first turn"}}'
   printf '{"type":"user","timestamp":"2026-11-02T10:30:00.000Z","sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"deep fixture hidden turn"},"x":%s}\n' "$deep"

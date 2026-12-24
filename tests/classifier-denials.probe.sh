@@ -5,6 +5,8 @@
 # Usage: tests/classifier-denials.probe.sh   (from anywhere)
 set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/deep-line-row.sh
+. "$REPO/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 B="$REPO/plugins/seyag/bin/classifier-denials"
 [ -x "$B" ] || { echo "FAIL: $B is not executable (chmod +x it)"; exit 1; }
 export SYG_CONFIG=0
@@ -87,7 +89,7 @@ done
 
 # A line nested too deep (RecursionError, not ValueError) is skipped like a broken line; the denials
 # either side still count. The stack is pinned: how deep is too deep follows the stack size.
-deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deep=$(deep_json)
 dproj="$tmp/deep-projects"; mkdir -p "$dproj/${hs}-Projects-deepdemo"
 df="$dproj/${hs}-Projects-deepdemo/dddddddd4444.jsonl"
 mk "[Git Destructive]" > "$df"

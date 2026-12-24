@@ -28,6 +28,8 @@ export SYG_CONFIG=0
 # the wrong stderr message (the binary validates NOW first).
 unset SYG_WEEK_BURN_NOW SYG_WEEK_BURN_RATE SYG_WEEK_BURN_MARGIN_MIN CLAUDE_USAGE_WEEK_RESERVE
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/deep-line-row.sh
+. "$REPO/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 WW=${WW_BIN:-"$REPO/plugins/seyag/bin/week-burn-window"}
 fail=0
 ok() { echo "ok:   $1"; }
@@ -518,7 +520,7 @@ else bad "missing python3: log rc=$np_rc out=[$np_out] err=[$np_err] caller rc=$
 # A readings line nested too deep (RecursionError, not ValueError) is skipped like a broken line: the
 # burn decision is the one the good rows give. The deep row would be the latest reading (100 %) if it
 # were read, which holds; the stack is pinned because how deep is too deep follows the stack size.
-deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deep=$(deep_json)
 { rd $((T - 7200)) 80 $((T + 5400)); rd $((T - 3600)) 85 $((T + 5400))
   printf '{"epoch":%s,"five_hour_pct":0,"weekly_pct":100,"weekly_resets_at":%s,"x":%s}\n' "$((T + 1))" "$((T + 5400))" "$deep"
   rd "$T" 90 $((T + 5400)); } > "$log"

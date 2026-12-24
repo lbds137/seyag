@@ -3,6 +3,9 @@
 # Usage: tests/context-audit.probe.sh   (from anywhere)
 
 set -uo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/deep-line-row.sh
+. "$REPO/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 CA="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/seyag/bin/context-audit"
 T=$(mktemp -d); trap 'chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
 fail=0
@@ -163,7 +166,7 @@ run refs "$T/nowhere" >/dev/null; [ $? != 0 ] && ok "refs on a missing dir exits
 mkdir -p "$T/work/deep"
 SLUGD=$(cd "$T/work/deep" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')
 PDD="$T/.claude/projects/$SLUGD"; mkdir -p "$PDD"
-deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deep=$(deep_json)
 { echo '{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","command":"first-hook","content":"f"}}'
   printf '{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","command":"deep-hook","content":"dddddddddddddddddddd"},"x":%s}\n' "$deep"
   echo '{"type":"attachment","attachment":{"type":"hook_additional_context","hookEvent":"SessionStart","content":["abc","defg"]}}'

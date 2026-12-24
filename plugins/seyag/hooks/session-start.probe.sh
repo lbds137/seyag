@@ -8,6 +8,8 @@ set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/session-start.sh"
+# shellcheck source=tests/deep-line-row.sh
+. "$SCRIPT_DIR/../../../tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -1397,7 +1399,7 @@ runlog streak-a "$SL"
 # must both give the line; two session ids keep the once-per-session markers apart. The stack
 # is pinned for the hook run only (in a subshell, status checked): how deep is too deep follows
 # the stack size.
-DEEP_LINE=$(printf '{"type":"x","usage":%s}' "$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})")
+DEEP_LINE=$(printf '{"type":"x","usage":%s}' "$(deep_json)")
 { head -n 1 "$SL"; printf '%s\n' "$DEEP_LINE"; tail -n +2 "$SL"; } >"$TMP/streak-538-deep.jsonl"
 for dv in "streak-deep-base:$SL" "streak-deep-deep:$TMP/streak-538-deep.jsonl"; do
   dsid=${dv%%:*} dlog=${dv#*:}

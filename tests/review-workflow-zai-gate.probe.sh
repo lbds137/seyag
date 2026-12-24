@@ -242,7 +242,7 @@ fallback_rows() {
   fallback_case "$f" "Z10i: quota text only in an earlier result entry: not falling back" "" "not quota-shaped" EXEC_FILE="$tmp/exec-earlier.json" ZAI_TOKEN=fixture-token
   fallback_case "$f" "Z10j: valid JSON with no result entry: not falling back" "" "not quota-shaped" EXEC_FILE="$tmp/exec-noresult.json" ZAI_TOKEN=fixture-token
   fallback_case "$f" "Z10k: an empty JSON object: not falling back" "" "not quota-shaped" EXEC_FILE="$tmp/exec-object-empty.json" ZAI_TOKEN=fixture-token
-  fallback_case "$f" "Z10l: a JSON object (not an array) holding quota text: not falling back" "" "not the expected JSON" EXEC_FILE="$tmp/exec-object.json" ZAI_TOKEN=fixture-token
+  fallback_case "$f" "Z10l: a JSON object whose value is a string holding quota text: not falling back" "" "not the expected JSON" EXEC_FILE="$tmp/exec-object.json" ZAI_TOKEN=fixture-token
 }
 
 # outcome_rows FILE: the Z11 table over the full product, and the green count.

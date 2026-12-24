@@ -5,6 +5,8 @@
 
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/deep-line-row.sh
+. "$ROOT/tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 BIN="$ROOT/plugins/seyag/bin/driver-busy-hours"
 [ -x "$BIN" ] || { echo "FAIL: $BIN is not executable (chmod +x it)"; exit 1; }
 export SYG_CONFIG=0
@@ -199,7 +201,7 @@ done
 
 # A line nested too deep (RecursionError, not ValueError) is skipped like a broken line; the stack is
 # pinned because how deep is too deep follows the stack size.
-deep=$(printf '[%.0s' {1..100000})$(printf ']%.0s' {1..100000})
+deep=$(deep_json)
 deepdir="$CLAUDE_PROJECTS_DIR/-home-user-Projects-deepdemo"
 mkdir -p "$deepdir"
 { echo '{"type":"assistant","timestamp":"2026-10-26T10:00:00Z","message":{"id":"g1","model":"claude-sonnet-5-5"}}'
