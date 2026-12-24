@@ -13,6 +13,7 @@
 
 set -uo pipefail
 export SYG_CONFIG=0   # the host's config.toml must not leak into the fixtures
+export SYG_PRE_PUSH_PR_STATE=0   # the PR-state check (TASK-84) calls gh too; its rows count this file's gh calls
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOKS="$REPO/plugins/seyag/git-hooks"
 export PYTHONDONTWRITEBYTECODE=1
