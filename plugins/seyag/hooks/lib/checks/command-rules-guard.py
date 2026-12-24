@@ -1,0 +1,175 @@
+"""command-rules-guard check module: check(payload_text) judges a Bash command
+against the user's own command-rules file.
+
+The file is SYG_COMMAND_RULES_FILE, else ${XDG_CONFIG_HOME:-$HOME/.config}/seyag/command-rules.
+Each line is `ask PATTERN` or `deny PATTERN`, optionally followed by ` # reason`.
+PATTERN is a glob over the WHOLE command form: `*` matches any run of characters
+(newlines too); every other character, `?` and `[` included, is literal. Matching
+is case-sensitive (fnmatch.fnmatchcase after escaping `[` and `?`).
+
+Forms: each simple command bash would run (shell_quotes.simple_commands) is judged
+in two spellings. The first is its words with runners unwrapped, redirections
+stripped and words[0] reduced to its basename, joined by spaces. For git, the
+second drops git's global options (commit_diff.parse_git), so `git -C /x stash pop`
+meets `git stash pop*`.
+
+Verdict: any deny match anywhere in the command wins over every ask match;
+otherwise the first match in command order, then file order. A deny is
+(2, "", text) on stderr; an ask is (0, JSON, "") with permissionDecision ask. No
+match but a config problem (a set knob naming a missing or unreadable file, bad
+lines) is (0, JSON, "") with additionalContext naming the file and the bad lines.
+A missing default file is silent. Anything else, including a tool other than
+Bash, bad JSON or an internal error, is a silent allow.
+"""
+
+import fnmatch
+import json
+import os
+
+import commit_diff
+import json_fields
+import shell_quotes
+
+allow = (0, "", "")
+_VERBS = ("ask", "deny")
+
+
+def _rules_path():
+    """(path, knob_set): the knob when non-empty, else the default location."""
+    knob = os.environ.get("SYG_COMMAND_RULES_FILE", "")
+    if knob:
+        return knob, True
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(config, "seyag", "command-rules"), False
+
+
+def _load(path, knob_set):
+    """(rules, notice): rules as (verb, pattern, reason, lineno) in file order;
+    notice is the config-problem line, or None when the file is clean."""
+    try:
+        with open(path, "rb") as handle:
+            text = handle.read().decode("utf-8", "replace")
+    except FileNotFoundError:
+        if not knob_set:
+            return [], None
+        return [], "command-rules: " + path + " cannot be read; its rules are not enforced."
+    except OSError:
+        return [], "command-rules: " + path + " cannot be read; its rules are not enforced."
+    rules = []
+    bad = []
+    for lineno, raw in enumerate(text.split("\n"), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        rule, sep, reason = line.partition(" # ")
+        parts = rule.strip().split(None, 1)
+        if len(parts) != 2 or parts[0] not in _VERBS:
+            bad.append(lineno)
+            continue
+        rules.append((parts[0], parts[1].strip(), reason.strip() if sep else "", lineno))
+    if not bad:
+        return rules, None
+    numbers = ", ".join(str(n) for n in bad)
+    notice = (
+        "command-rules: " + path + " has bad line(s) " + numbers + "; those rules are not enforced. "
+        "Each line is 'ask PATTERN' or 'deny PATTERN', with an optional ' # reason'."
+    )
+    return rules, notice
+
+
+def _glob(pattern):
+    """fnmatch pattern with `[` and `?` made literal; `*` keeps its meaning."""
+    return pattern.replace("[", "[[]").replace("?", "[?]")
+
+
+def _forms(argv):
+    """The spellings a simple command is matched under (see the module docstring)."""
+    words = shell_quotes.strip_redirections(shell_quotes.unwrap_runners(argv)[0])
+    if not words:
+        return []
+    words[0] = os.path.basename(words[0])
+    forms = [" ".join(words)]
+    if words[0] == "git":
+        _dir, sub, rest = commit_diff.parse_git(words[1:], "/")
+        if sub is not None:
+            forms.append(" ".join(["git", sub] + rest))
+    return forms
+
+
+def _judge(command, rules):
+    """The winning (verb, pattern, reason, lineno), or None when nothing matches."""
+    hits = []
+    for argv in shell_quotes.simple_commands(command):
+        forms = _forms(argv)
+        if not forms:
+            continue
+        for rule in rules:
+            if any(fnmatch.fnmatchcase(form, _glob(rule[1])) for form in forms):
+                hits.append(rule)
+    for rule in hits:
+        if rule[0] == "deny":
+            return rule
+    return hits[0] if hits else None
+
+
+def _fields(payload_text):
+    """(tool_name, command), or None for bad JSON or a non-object payload."""
+    try:
+        payload = json.loads(payload_text)
+    except ValueError:
+        return None
+    payload = json_fields.normalize_surrogates(payload)
+    if not isinstance(payload, dict):
+        return None
+    tool_input = payload.get("tool_input")
+    if tool_input is not None and not isinstance(tool_input, dict):
+        return None
+    if not isinstance(tool_input, dict):
+        tool_input = {}
+    return json_fields.s(payload.get("tool_name")), json_fields.s(tool_input.get("command"))
+
+
+def _text(rule, path, notice):
+    verb, pattern, reason, lineno = rule
+    head = "blocked" if verb == "deny" else "asks first"
+    lines = [
+        "COMMAND-RULES GUARD — " + head + ": the command matches a rule in your command-rules file.",
+        "Rule: " + verb + " " + pattern + " (" + path + ":" + str(lineno) + ")",
+    ]
+    if reason:
+        lines.append("Reason: " + reason)
+    lines.append("The owner wrote this rule. Do not reword the command to get past it; if it is needed, ask the owner.")
+    if notice:
+        lines.append(notice)
+    return "\n".join(lines) + "\n"
+
+
+def check(payload_text):
+    try:
+        path, knob_set = _rules_path()
+        rules, notice = _load(path, knob_set)
+        if not rules and notice is None:
+            return allow
+        fields = _fields(payload_text)
+        if fields is None:
+            return allow
+        tool_name, command = fields
+        if tool_name != "Bash" or not command:
+            return allow
+        hit = _judge(command, rules)
+        if hit is None:
+            if notice is None:
+                return allow
+            context = {"hookEventName": "PreToolUse", "additionalContext": notice}
+            return (0, json.dumps({"hookSpecificOutput": context}) + "\n", "")
+        text = _text(hit, path, notice)
+        if hit[0] == "deny":
+            return (2, "", text)
+        verdict = {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": text,
+        }
+        return (0, json.dumps({"hookSpecificOutput": verdict}) + "\n", "")
+    except Exception:
+        return allow
