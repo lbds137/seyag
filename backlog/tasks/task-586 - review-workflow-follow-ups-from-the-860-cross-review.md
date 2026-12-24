@@ -34,4 +34,6 @@ Follow-ups from the 2026-12-24 cross-family review of #860 (glm-5.4, findings fi
 <!-- SECTION:NOTES:BEGIN -->
 - Source: TASK-511's cross-family review (2026-12-24). Filed at medium per the reviewer's D3 (file now, bind later; the flip added no exposure).
 - The extra-mutants script the reviewer left (scratch reviewer/ev/) covers the route-table's uncovered cell if a probe round wants it.
+- Carried low from #966's own claude-review PASS (2026-12-24): the header line "This merge path was live-proved by the comment-only PR #966" is a dated history note in an operational header — reviewer suggests dropping it after the proof or moving it to the backlog entry. Rider for the F2 header edit (same file, `claude-code-review.yml`).
+- Proof update 2026-12-24 20:56Z: #966 merged as 40c0c946 through its own pipeline (ROUTE=main-copy, MODE=merge, claude-review PASS, automerge job) — the merge-mode proof is live; the history-note rider above stays for the F2 pass to weigh.
 <!-- SECTION:NOTES:END -->
