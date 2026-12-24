@@ -81,7 +81,8 @@ never an interpreter rewrite script.>
 - <PROJECT: the lint checks for the kinds of change this unit makes, from the project's
   table (kind of change -> single-file check). A repo-wide lint reads files no feature test
   covers, so without this line the first full run is what finds it. The worker runs each
-  one; the full suite stays the driver's>
+  one; the full suite stays the driver's. When the unit adds files, run `git add -N <new paths>`
+  first: probes and lints that list tracked files do not see an untracked one>
 - <Gates that run over a few minutes: marked "driver runs after the report".
   The harness can background a long foreground call (seen at 180 s), which
   ends a worker's turn mid-gate>
