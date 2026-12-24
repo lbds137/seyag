@@ -12,7 +12,7 @@ plugins/seyag/hooks/cache-rm-redirect.probe.sh	2.6
 plugins/seyag/hooks/claim-shape-guard.probe.sh	4.3
 plugins/seyag/hooks/classifier-ledger.probe.sh	0.2
 plugins/seyag/hooks/clock-stamp-guard.probe.sh	3.8
-plugins/seyag/hooks/command-rules-guard.probe.sh	8.0
+plugins/seyag/hooks/command-rules-guard.probe.sh	7.7
 plugins/seyag/hooks/compact-trigger.probe.sh	0.7
 plugins/seyag/hooks/context-block-gate.probe.sh	6.6
 plugins/seyag/hooks/context-size-reminder.probe.sh	0.8
@@ -176,7 +176,7 @@ tests/suite-time.probe.sh	4.2
 tests/test-tiers.probe.sh	1.0
 tests/tr-locale.probe.sh	4.1
 tests/usage-sweep.probe.sh	7.5
-tests/week-burn-window.probe.sh	1.6
+tests/week-burn-window.probe.sh	14.8
 tests/whitespace-only-diff.probe.sh	4.8
 tests/worker-sandbox.probe.sh	14.0
 tests/worker-tree-check.probe.sh	6.9
