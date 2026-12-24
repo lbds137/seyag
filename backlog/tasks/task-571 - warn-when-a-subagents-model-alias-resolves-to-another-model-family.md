@@ -1,9 +1,10 @@
 ---
 id: TASK-571
 title: Warn when a subagent's model alias resolves to another model family
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T23:19:00Z'
+updated_date: '2026-12-24T01:49:00Z'
 labels:
   - hooks
 dependencies: []
@@ -35,8 +36,21 @@ Notes for the build:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A remapped alias in the call warns once, naming the alias and the real model; the same alias again in that session is silent; another remapped alias warns
-- [ ] #2 The same for an alias from an agent definition and from `CLAUDE_CODE_SUBAGENT_MODEL`, with one row for FORCE
-- [ ] #3 Silent: no remap, a full `claude-…` id, a provider-prefixed Claude id, `inherit`, broken input (exit 0)
-- [ ] #4 It has its own toggle, and launch-record's probe passes unchanged
+- [x] #1 A remapped alias in the call warns once, naming the alias and the real model; the same alias again in that session is silent; another remapped alias warns
+- [x] #2 The same for an alias from an agent definition and from `CLAUDE_CODE_SUBAGENT_MODEL`, with one row for FORCE
+- [x] #3 Silent: no remap, a full `claude-…` id, a provider-prefixed Claude id, `inherit`, broken input (exit 0)
+- [x] #4 It has its own toggle, and launch-record's probe passes unchanged
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done in #931 (b3b13547). New hook `subagent-alias-notice`, component `subagent-alias`, `full` profile. It adds context to an Agent call whose model setting leads to an id that is not a Claude id, once per caller and alias, and never blocks.
+
+- "Once per session" is per caller: a subagent that starts its own subagents gets its own notice.
+- `family_of` was not shared. The hook only needs "is this a Claude id", which is in the new `hooks/lib/model_id.py`; `launch-record.sh` is unchanged, and its false warning on `us.anthropic.claude-…` ids is TASK-574.
+- Read: the call, project and user definitions, this plugin's own agents, the built-in agents with a default of their own, and `CLAUDE_CODE_SUBAGENT_MODEL` with FORCE. The gaps are listed in the hook's header.
+- 55 probe cases; eight broken copies each fail the row written for them.
+
+Not done: a live run on a remapped lane. The eight review lows are on the carried-lows list.
+<!-- SECTION:FINAL_SUMMARY:END -->
