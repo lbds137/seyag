@@ -1,11 +1,12 @@
 ---
 id: TASK-343
 title: >-
-  backlog-md: blockers as data — a cross-repo blocked_on field in the skill
-  and the store lint
+  backlog-md: blockers as data — a cross-repo blocked_on field in the skill and
+  the store lint
 status: To Do
 assignee: []
 created_date: '2026-12-03T12:58:00Z'
+updated_date: '2026-12-24T02:27:00Z'
 labels:
   - skills
   - tests
@@ -48,3 +49,9 @@ not a new gate).
 - [ ] #2 backlog-lint validates `blocked_on:` entry shapes and rejects malformed ones (empty entry, missing repo prefix on a TASK-N form, unquoted spaces in an `owner:` line), red-first with probe coverage
 - [ ] #3 Legal entries for all three forms pass the lint, including a foreign-repo prefix, on a fixture carrying both valid and invalid stores
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The skill half landed with TASK-569 (#934): it documents blocked_on with its three entry forms, and trigger for a Deferred task. AC 1 also asks for an example of each form; the skill gives templates and one example text, so AC 1 stays open. The lint half (AC 2 and 3) is not started: backlog-lint passes these fields without judging their shape.
+<!-- SECTION:NOTES:END -->

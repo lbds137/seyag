@@ -1,9 +1,10 @@
 ---
 id: TASK-569
 title: 'backlog-md skill: say how a task waiting on the owner is written'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T22:46:00Z'
+updated_date: '2026-12-24T02:27:00Z'
 labels:
   - docs
 dependencies: []
@@ -26,6 +27,12 @@ First check which trigger forms `plugins/seyag/bin/backlog-lint` accepts: the sk
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The skill states the owner: form for a Deferred task and for one that is not Deferred
-- [ ] #2 backlog-lint passes a store holding each documented form
+- [x] #1 The skill states the owner: form for a Deferred task and for one that is not Deferred
+- [x] #2 backlog-lint passes a store holding each documented form
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Done in #934. backlog-lint passes a store with every documented form (tests/backlog-lint.probe.sh, case 16b2), and an edit with the pinned CLI (1.55.3) keeps both fields.
+<!-- SECTION:NOTES:END -->

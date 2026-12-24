@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 blocked_on:
-  - event:"runtime proof: a local gemma4/qwen4 session's status line shows the list-equivalent price (AC#1)"
+  - event:"runtime proof that a local gemma4/qwen4 session's status line shows the list-equivalent price (AC#1)"
 created_date: '2026-12-12T06:26:00Z'
 labels:
   - bin
