@@ -33,6 +33,12 @@
 #      a clash.
 #      SYG_PRE_PUSH_TASK_ID_CHECK (default 1; 0 disables, from the same sources
 #      as the lint's switch) controls it. Both run even when the first refuses.
+#   4. PR-state warning (TASK-84): a push that continues a pull request already
+#      MERGED or CLOSED prints one warning on stderr, naming the PR and its state.
+#      It never blocks. It asks gh for the pushed branch's pull requests (one call
+#      per pushed branch, at most five per push, github.com remotes only; see
+#      lib/prepush_pr_state.py). SYG_PRE_PUSH_PR_STATE (default 1; 0 disables, from
+#      the same sources as the lint's switch) controls it.
 #
 # INSTALL: `seyag-git-hooks install --global` points the global
 # `core.hooksPath` at a stable dispatcher dir,
@@ -248,13 +254,14 @@ fi
 
 # Fast path: private repo with the secret scan off AND backlog-lint disabled in
 # env (or no python3 on PATH) AND the task-id check disabled in env (or no python3
-# on PATH, TASK-570) AND the direct-push check off (SYG_DIRECT_PUSH=0)
+# on PATH, TASK-570) AND the direct-push check off (SYG_DIRECT_PUSH=0) AND the
+# PR-state check off (SYG_PRE_PUSH_PR_STATE=0, TASK-84)
 # chains straight to the repo's own pre-push without buffering stdin or loading
 # config. The direct-push check (TASK-292) is on by default, so this path is rare.
 if [ "$PUBLIC" != "true" ]; then
   if [ -z "$_syg_secret" ] && { [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; } \
     && { [ "${SYG_PRE_PUSH_TASK_ID_CHECK:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; } \
-    && [ "${SYG_DIRECT_PUSH:-1}" = "0" ]; then
+    && [ "${SYG_DIRECT_PUSH:-1}" = "0" ] && [ "${SYG_PRE_PUSH_PR_STATE:-1}" = "0" ]; then
     own=$(own_hook) || exit 0
     exec "$own" "$@"
   fi
@@ -395,6 +402,19 @@ if [ "${SYG_DIRECT_PUSH:-1}" != "0" ] && [[ ${_syg_url,,} == *github.com* ]]; th
     fi
   fi
   [ "$rc" -eq 0 ] || exit 1
+fi
+
+# PR-state warning (TASK-84): a push that continues a merged or closed pull request
+# prints one warning on stderr. It never blocks: the subshell's status is never read
+# (|| true). SYG_PRE_PUSH_PR_STATE=0 turns it off, from the environment or config.toml.
+# github.com remotes only; python3 must be on PATH. See lib/prepush_pr_state.py.
+if [ "${SYG_PRE_PUSH_PR_STATE:-1}" != "0" ] && [[ ${_syg_url,,} == *github.com* ]] \
+  && command -v python3 >/dev/null 2>&1; then
+  (
+    _syg_load_config
+    [ "${SYG_PRE_PUSH_PR_STATE:-1}" != "0" ] || exit 0
+    python3 -I -B "$LIB/prepush_pr_state.py" "$BUF" "${1:-}" "${2:-}"
+  ) || true
 fi
 
 own=$(own_hook) || exit 0

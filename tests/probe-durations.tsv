@@ -126,6 +126,7 @@ tests/pr-closeout.probe.sh	3.7
 tests/pr-open.probe.sh	8.0
 tests/pr-state.probe.sh	1.5
 tests/prepush-direct.probe.sh	13.3
+tests/prepush-pr-state.probe.sh	18.4
 tests/price-table.probe.sh	2.4
 tests/probe-red-check.probe.sh	3.4
 tests/probe-timeout.probe.sh	2.5
