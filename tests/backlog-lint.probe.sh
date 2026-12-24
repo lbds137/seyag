@@ -33,6 +33,7 @@ unset SYG_CONFIG
 unset SYG_BACKLOG_PRIORITY_STATUSES
 unset SYG_BACKLOG_DEFERRED_STATUSES
 unset SYG_BACKLOG_DONE_OPEN_STATUSES
+unset SYG_BACKLOG_URGENT_MAX
 
 make_store() {
   local dir=$1
@@ -314,9 +315,9 @@ out8b=$(cd "$s5/backlog/tasks" && "$LINT"); rc8b=$?
 finding_lines4=$(grep -c '^backlog-lint: backlog/tasks/' <<<"$out4")
 finding_lines5=$(grep -c '^backlog-lint: backlog/tasks/' <<<"$out5")
 [ "$finding_lines4" = 6 ] \
-  && grep -qF "backlog-lint: 6 task file(s) need a priority: backlog task edit <ID> --priority high|medium|low" <<<"$out4" \
+  && grep -qF "backlog-lint: 6 task file(s) need a priority: backlog task edit <ID> --priority high|medium|low (or another priority backlog/config.yml lists)" <<<"$out4" \
   && [ "$finding_lines5" = 3 ] \
-  && grep -qF "backlog-lint: 3 task file(s) need a priority: backlog task edit <ID> --priority high|medium|low" <<<"$out5" \
+  && grep -qF "backlog-lint: 3 task file(s) need a priority: backlog task edit <ID> --priority high|medium|low (or another priority backlog/config.yml lists)" <<<"$out5" \
   && ok "case 9: final summary line count N matches the number of finding lines (6 and 3)" \
   || bad "case 9: summary count mismatch (c4=$finding_lines4 c5=$finding_lines5)"
 
@@ -614,6 +615,25 @@ out16c=$(SYG_BACKLOG_DEFERRED_STATUSES="someday" "$LINT" --store "$s16c"); rc16c
   && ! grep -qF 'task-2 - deferred-high.md' <<<"$out16c" \
   && ok "case 16c: the knob replaces the default set (Someday fires, Deferred is clean)" \
   || bad "case 16c: custom deferred statuses (rc=$rc16c out=$out16c)"
+
+# 16c2. The same knob with urgent: a Someday + urgent task fires the deferred finding; the open-urgent
+#       cap (case 19) does not count it, since Someday is not in the scheduled set.
+s16c2="$t/store-deferred-urgent-knob"
+make_store "$s16c2"
+cat >"$s16c2/backlog/tasks/task-1 - someday-urgent.md" <<'EOF'
+---
+id: TASK-1
+title: Someday with urgent priority
+status: Someday
+priority: urgent
+---
+EOF
+out16c2=$(SYG_BACKLOG_DEFERRED_STATUSES="someday" "$LINT" --store "$s16c2" 2>&1); rc16c2=$?
+[ "$rc16c2" = 1 ] \
+  && grep -qF 'backlog-lint: backlog/tasks/task-1 - someday-urgent.md: status "Someday" must not carry priority "urgent"' <<<"$out16c2" \
+  && ! grep -qF 'urgent and open' <<<"$out16c2" \
+  && ok "case 16c2: a Someday task with priority urgent under the deferred knob gives the deferred finding" \
+  || bad "case 16c2: deferred urgent under the knob (rc=$rc16c2 out=$out16c2)"
 
 # 16d. A lowercase deferred status spelling fires (case-insensitive), named with its own spelling.
 s16d="$t/store-deferred-lower"
@@ -1116,6 +1136,32 @@ card "$s" tasks 3 Merged " TASK-3"
 lint_m "$s"
 only 3 && ok "case 18o: the summary line counts the Merged findings" || bad "case 18o: summary count (rc=$rc out=$out)"
 
+# 18q. A Merged card with no id: field is a finding (counted in the summary); without Merged in the
+#      statuses list it is silent. Two live files sharing one id, one of them Merged, give the duplicate line.
+s="$t/m-q"; merged_store "$s" block
+card "$s" tasks 1 "To Do"
+printf -- '---\ntitle: No id\nstatus: Merged\nmerged_into: TASK-1\n---\n' >"$s/backlog/tasks/task-9 - noid.md"
+lint_m "$s"
+only 1 && has "$P/task-9 - noid.md: Merged with no id: field" \
+  && ok "case 18q: a Merged card with no id: field is a finding" \
+  || bad "case 18q: Merged with no id (rc=$rc out=$out)"
+
+s="$t/m-q2"; merged_store "$s" without
+printf -- '---\ntitle: No id\nstatus: Merged\n---\n' >"$s/backlog/tasks/task-9 - noid.md"
+lint_m "$s"
+silent && ok "case 18q2: without Merged in the statuses list, a Merged card with no id is silent" \
+  || bad "case 18q2: undeclared Merged without id (rc=$rc out=$out)"
+
+s="$t/m-q3"; merged_store "$s" block
+printf -- '---\nid: TASK-5\ntitle: Open\nstatus: To Do\npriority: medium\n---\n' >"$s/backlog/tasks/task-5 - open.md"
+printf -- '---\nid: TASK-5\ntitle: Folded\nstatus: Merged\nmerged_into: TASK-1\npriority: medium\n---\n' >"$s/backlog/tasks/task-5 - folded.md"
+card "$s" tasks 1 "To Do"
+lint_m "$s"
+[ "$rc" = 1 ] && has "backlog-lint: duplicate id TASK-5: backlog/tasks/task-5 - folded.md, backlog/tasks/task-5 - open.md" \
+  && has "backlog-lint: 1 id(s) carried by more than one task file: keep one, give each other file a new id (its id: line and file name)" \
+  && ok "case 18q3: two live files with one id, one of them Merged, give the duplicate-id finding" \
+  || bad "case 18q3: duplicate with a Merged card (rc=$rc out=$out)"
+
 out=$(python3 -I -B -c '
 import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("backlog_lint", sys.argv[1])
@@ -1132,5 +1178,110 @@ print(missing[0] == "task-1" and bool(missing[1]), loop[0] == "task-1" and bool(
 [ "$rc" = 0 ] && [ "$out" = $'True True\nTrue True' ] \
   && ok "case 18p: follow_merged returns the end of a chain, and a why for a missing parent and a loop" \
   || bad "case 18p: follow_merged (rc=$rc out=$out)"
+
+# 19. The open-urgent cap: a store whose priorities: list holds urgent refuses more than
+#     SYG_BACKLOG_URGENT_MAX (default 5) open urgent tasks, one line each, and names the cap.
+urgent_store() { # urgent_store <dir> inline|block|lacks|none: the config's priorities: list
+  local dir=$1 form=$2
+  mkdir -p "$dir/backlog/tasks"
+  printf 'project: fixture-app\ndefault_status: "To Do"\n' >"$dir/backlog/config.yml"
+  case $form in
+    inline) printf 'priorities: ["Urgent", "High", "Medium", "Low"]\n' ;;
+    block) printf 'priorities:\n  - Urgent\n  - High\n  - Medium\n  - Low\n' ;;
+    lacks) printf 'priorities: ["High", "Low"]\n' ;;
+    none) : ;;
+  esac >>"$dir/backlog/config.yml"
+}
+ucard() { # ucard <store> <n> <status> <priority> [title]: task-<n> - u.md
+  mkdir -p "$1/backlog/tasks"
+  printf -- '---\nid: TASK-%s\ntitle: %s\nstatus: %s\npriority: %s\n---\n\nBody.\n' \
+    "$2" "${5:-Card $2}" "$3" "$4" >"$1/backlog/tasks/task-$2 - u.md"
+}
+urgent_lines() { grep -c 'urgent and open: ' <<<"$out"; }
+
+# 19a. Five open urgent tasks (To Do and In Progress) are silent; a sixth is refused, with each open
+#      urgent task listed by id and title, and the summary counts 6 against the cap of 5.
+s="$t/u-a"; urgent_store "$s" inline
+for n in 1 2 3; do ucard "$s" $n "To Do" urgent; done
+for n in 4 5; do ucard "$s" $n "In Progress" urgent; done
+lint_m "$s"
+silent && ok "case 19a: five open urgent tasks are at the cap and pass" \
+  || bad "case 19a: five open urgent (rc=$rc out=$out)"
+ucard "$s" 6 "In Progress" urgent "Sixth card"
+lint_m "$s"
+[ "$rc" = 1 ] && [ "$(urgent_lines)" = 6 ] \
+  && has "backlog-lint: backlog/tasks/task-1 - u.md: TASK-1: urgent and open: Card 1" \
+  && has "backlog-lint: backlog/tasks/task-6 - u.md: TASK-6: urgent and open: Sixth card" \
+  && has "backlog-lint: 6 open urgent task(s), over the cap of 5 (SYG_BACKLOG_URGENT_MAX): the owner picks which moves down: backlog task edit <ID> --priority high" \
+  && ok "case 19a: six open urgent tasks are refused, each listed by id and title, with the summary" \
+  || bad "case 19a: six open urgent (rc=$rc out=$out)"
+
+# 19b. Five open urgent tasks (at the cap) beside a Done and a Deferred one, so counting either is over
+#      it: the Done one is not open; the Deferred one gives only its existing deferred finding.
+s="$t/u-b"; urgent_store "$s" block
+for n in 1 2 3 7; do ucard "$s" $n "To Do" urgent; done
+ucard "$s" 4 "In Progress" urgent
+ucard "$s" 5 Done urgent
+ucard "$s" 6 Deferred urgent
+lint_m "$s"
+[ "$rc" = 1 ] && [ "$(urgent_lines)" = 0 ] \
+  && has 'backlog-lint: backlog/tasks/task-6 - u.md: status "Deferred" must not carry priority "urgent" — drop to medium (or lower), or schedule the task' \
+  && ok "case 19b: a Done and a Deferred urgent task are not counted as open" \
+  || bad "case 19b: Done and Deferred urgent (rc=$rc out=$out)"
+
+# 19c. Six open urgent tasks are silent when the config has no priorities: list, and when its
+#      priorities: list has no urgent.
+s="$t/u-c1"; urgent_store "$s" none
+for n in 1 2 3 4 5 6; do ucard "$s" $n "To Do" urgent; done
+lint_m "$s"; c1="rc=$rc out=$out"; c1_ok=0; silent && c1_ok=1
+s="$t/u-c2"; urgent_store "$s" lacks
+for n in 1 2 3 4 5 6; do ucard "$s" $n "To Do" urgent; done
+lint_m "$s"; c2="rc=$rc out=$out"; c2_ok=0; silent && c2_ok=1
+[ "$c1_ok" = 1 ] && [ "$c2_ok" = 1 ] \
+  && ok "case 19c: no priorities list, or one without urgent, is silent" \
+  || bad "case 19c: no urgent in the list (no list: $c1; lacks urgent: $c2)"
+
+# 19d. SYG_BACKLOG_URGENT_MAX: a number is the cap; off (any case) disables it; 0 allows none; a bad
+#      value reads as 5 with one stderr line.
+s="$t/u-d"; urgent_store "$s" inline
+for n in 1 2 3; do ucard "$s" $n "To Do" urgent; done
+lint_env() { out=$(SYG_BACKLOG_URGENT_MAX="$1" "$LINT" --store "$2" 2>&1); rc=$?; }
+lint_env 2 "$s"
+[ "$rc" = 1 ] && [ "$(urgent_lines)" = 3 ] \
+  && has "backlog-lint: 3 open urgent task(s), over the cap of 2 (SYG_BACKLOG_URGENT_MAX): the owner picks which moves down: backlog task edit <ID> --priority high" \
+  && ok "case 19d: SYG_BACKLOG_URGENT_MAX=2 refuses three open urgent tasks" \
+  || bad "case 19d: cap 2 (rc=$rc out=$out)"
+
+s="$t/u-d2"; urgent_store "$s" inline
+for n in 1 2 3 4 5 6; do ucard "$s" $n "To Do" urgent; done
+lint_env OFF "$s"
+silent && ok "case 19d: SYG_BACKLOG_URGENT_MAX=OFF with six open urgent tasks is silent" \
+  || bad "case 19d: off with six (rc=$rc out=$out)"
+
+s="$t/u-d3"; urgent_store "$s" inline
+ucard "$s" 1 "To Do" urgent
+lint_env 0 "$s"
+[ "$rc" = 1 ] && [ "$(urgent_lines)" = 1 ] \
+  && has "backlog-lint: 1 open urgent task(s), over the cap of 0 (SYG_BACKLOG_URGENT_MAX): the owner picks which moves down: backlog task edit <ID> --priority high" \
+  && ok "case 19d: SYG_BACKLOG_URGENT_MAX=0 refuses one open urgent task" \
+  || bad "case 19d: cap 0 (rc=$rc out=$out)"
+
+s="$t/u-d4"; urgent_store "$s" inline
+for n in 1 2 3 4 5; do ucard "$s" $n "To Do" urgent; done
+SYG_BACKLOG_URGENT_MAX=abc "$LINT" --store "$s" >"$t/u-d4.out" 2>"$t/u-d4.err"; rc=$?
+[ "$rc" = 0 ] && [ ! -s "$t/u-d4.out" ] \
+  && [ "$(cat "$t/u-d4.err")" = 'backlog-lint: SYG_BACKLOG_URGENT_MAX="abc" is not a number or off; using 5' ] \
+  && ok "case 19d: a bad SYG_BACKLOG_URGENT_MAX reads as 5: silent on stdout, one stderr line" \
+  || bad "case 19d: bad value (rc=$rc out=$(cat "$t/u-d4.out") err=$(cat "$t/u-d4.err"))"
+
+# 19e. Urgent is counted from a block list and in any case or quotes: 'URGENT' and "Urgent".
+s="$t/u-e"; urgent_store "$s" block
+for n in 1 2 3; do ucard "$s" $n "To Do" "'URGENT'"; done
+for n in 4 5 6; do ucard "$s" $n "In Progress" "\"Urgent\""; done
+lint_m "$s"
+[ "$rc" = 1 ] && [ "$(urgent_lines)" = 6 ] \
+  && has "backlog-lint: 6 open urgent task(s), over the cap of 5 (SYG_BACKLOG_URGENT_MAX): the owner picks which moves down: backlog task edit <ID> --priority high" \
+  && ok "case 19e: urgent counted from a block list, in any case and quoted" \
+  || bad "case 19e: block list and quoted urgent (rc=$rc out=$out)"
 
 exit "$fail"

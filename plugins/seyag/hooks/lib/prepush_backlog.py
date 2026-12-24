@@ -2,8 +2,10 @@
 
 When any pushed ref updates a range touching `backlog/**` and the pushed commit
 contains `backlog/config.yml`, extracts that commit's `backlog/config.yml` and
-regular files under `backlog/tasks/`, `backlog/completed/` and
-`backlog/archive/tasks/` into a temporary directory and runs
+regular files under `backlog/tasks/` into a temporary directory, adds the regular
+files under `backlog/completed/` and `backlog/archive/tasks/` only when that
+config text mentions `merged` (any case; a superset of "declares Merged", so
+every store the lint checks for Merged is covered), and runs
 `plugins/seyag/bin/backlog-lint --store <tmpdir>`.
 
 Two entrypoints (importable or runnable via CLI):
@@ -154,14 +156,53 @@ def _safe_rel_path(rel_path):
     )
 
 
+def _read_blobs(shas):
+    """`{sha: bytes}` for the blobs in `shas`, read by one `git cat-file --batch`; an
+    empty list reads nothing and runs no git."""
+    unique_shas = list(dict.fromkeys(shas))
+    if not unique_shas:
+        return {}
+    batch_in = ("\n".join(unique_shas) + "\n").encode("ascii")
+    data = _git_run(["cat-file", "--batch"], stdin=batch_in)
+
+    blobs = {}
+    pos = 0
+    for sha in unique_shas:
+        nl = data.find(b"\n", pos)
+        if nl == -1:
+            raise BacklogCheckError(f"git cat-file --batch: truncated header for {sha}")
+        head = data[pos:nl].decode("utf-8", "replace").split()
+        if len(head) != 3 or head[1] != "blob":
+            raise BacklogCheckError(f"git cat-file --batch: unexpected header for {sha}")
+        try:
+            size = int(head[2])
+        except ValueError as e:
+            raise BacklogCheckError(f"git cat-file --batch: bad size for {sha}") from e
+        body_start = nl + 1
+        body_end = body_start + size
+        if body_end > len(data):
+            raise BacklogCheckError(f"git cat-file --batch: truncated body for {sha}")
+        blobs[sha] = data[body_start:body_end]
+        pos = body_end + 1
+    return blobs
+
+
+# The finished folders: read only when the commit's config mentions merged.
+FINISHED_DIRS = ("backlog/completed", "backlog/archive/tasks")
+
+
 def _extract_backlog_tree(commit, dest_dir):
-    """Extract `<commit>:backlog/config.yml` and regular files under the
-    `TASK_DIRS` of `<commit>` into `dest_dir`. Returns True if a regular
-    `backlog/config.yml` was extracted, else False."""
+    """Extract `<commit>:backlog/config.yml` and the regular files under
+    `backlog/tasks/` of `<commit>` into `dest_dir`; the regular files under the
+    finished folders (`FINISHED_DIRS`) too, but only when the config text mentions
+    `merged` (any case). Returns True if a regular `backlog/config.yml` was
+    extracted, else False."""
     raw = _git_run(
         ["ls-tree", "-r", "-z", "--full-tree", commit, "--", "backlog/config.yml", *TASK_DIRS]
     )
     entries = []
+    finished = []
+    config_sha = None
     has_config_blob = False
     tasks_is_non_dir = False
 
@@ -194,34 +235,22 @@ def _extract_backlog_tree(commit, dest_dir):
             raise BacklogCheckError(f"git ls-tree: unsafe path {rel_path!r} in {commit[:12]}")
         if rel_path == "backlog/config.yml":
             has_config_blob = True
-        entries.append((sha, rel_path))
+            config_sha = sha
+        if any(rel_path.startswith(f"{directory}/") for directory in FINISHED_DIRS):
+            finished.append((sha, rel_path))
+        else:
+            entries.append((sha, rel_path))
 
     if not has_config_blob:
         return False
 
-    unique_shas = list(dict.fromkeys(sha for sha, _ in entries))
-    batch_in = ("\n".join(unique_shas) + "\n").encode("ascii")
-    data = _git_run(["cat-file", "--batch"], stdin=batch_in)
-
-    blobs = {}
-    pos = 0
-    for sha in unique_shas:
-        nl = data.find(b"\n", pos)
-        if nl == -1:
-            raise BacklogCheckError(f"git cat-file --batch: truncated header for {sha}")
-        head = data[pos:nl].decode("utf-8", "replace").split()
-        if len(head) != 3 or head[1] != "blob":
-            raise BacklogCheckError(f"git cat-file --batch: unexpected header for {sha}")
-        try:
-            size = int(head[2])
-        except ValueError as e:
-            raise BacklogCheckError(f"git cat-file --batch: bad size for {sha}") from e
-        body_start = nl + 1
-        body_end = body_start + size
-        if body_end > len(data):
-            raise BacklogCheckError(f"git cat-file --batch: truncated body for {sha}")
-        blobs[sha] = data[body_start:body_end]
-        pos = body_end + 1
+    blobs = _read_blobs(sha for sha, _ in entries)
+    # The finished folders are read only when the config text mentions merged (any
+    # case): a superset of "declares Merged", so nothing the lint needs is missed. With
+    # no finished file there is no second git call.
+    if finished and "merged" in blobs[config_sha].decode("utf-8", "replace").casefold():
+        blobs.update(_read_blobs(sha for sha, _ in finished))
+        entries += finished
 
     os.makedirs(os.path.join(dest_dir, "backlog"), exist_ok=True)
     if not tasks_is_non_dir:

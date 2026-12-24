@@ -18,6 +18,11 @@ comma-separated, case-insensitive; default "Deferred") and whose priority: value
 high or urgent (paired quotes stripped, case-insensitive) is also refused: high and urgent
 both mean scheduled for work now, so a deferred task drops to medium or lower, or is
 scheduled instead.
+When the priorities: list in backlog/config.yml holds urgent (case-insensitive), the open urgent
+tasks are counted: open means a status in the priority-required set and not in the deferred set,
+and urgent is the priority: value (quotes stripped, any case). More than SYG_BACKLOG_URGENT_MAX
+(default 5; "off" disables the check; 0 allows none) is refused: one line per open urgent task,
+then a summary naming the cap. The owner picks which moves down; no line suggests one.
 A task whose frontmatter status is in the done-open set (SYG_BACKLOG_DONE_OPEN_STATUSES,
 comma-separated, case-insensitive; default "In Progress", or "off" to disable) and
 whose body contains at least one closed <!-- AC:BEGIN --> ... <!-- AC:END --> acceptance
@@ -30,9 +35,11 @@ When the statuses: list in backlog/config.yml holds Merged (case-insensitive), a
 with status Merged was folded into another task of the same store, named by its
 frontmatter merged_into: <ID> line. The parent must exist in tasks/, completed/ or
 archive/tasks/ and the links must not loop; a live file wins over a finished one with
-the same id. Each card to fix is reported once, as "backlog-lint: backlog/tasks/<name>:
-<why>" on a live file (the why names a finished card when the broken link is there).
-Without Merged in the list nothing is checked.
+the same id. A live Merged card with no id: field is a finding too. Each card to fix is
+reported once per broken link, as "backlog-lint: backlog/tasks/<name>: <why>" on a live file
+(the why names a finished card when the broken link is there); a loop running through live and
+finished cards can be reported on more than one live card. Without Merged in the list nothing
+is checked, and the finished folders are not read.
 Files without YAML frontmatter are skipped; unreadable task files are reported
 as findings. The project config (.claude/seyag.toml) is read from CLAUDE_PROJECT_DIR,
 else from the store root.
@@ -47,9 +54,9 @@ Exit codes:
   0  No findings (stdout is empty).
   1  One or more task files in a required status lack a priority (or cannot be
      read), a task in a deferred status carries priority high or urgent, an open task has
-     every acceptance criterion checked, two task files share an id, or a Merged
-     task has no usable parent; findings
-     and summary lines are printed to stdout.
+     every acceptance criterion checked, two task files share an id, a Merged
+     task has no usable parent or no id, or more open urgent tasks than the cap
+     (SYG_BACKLOG_URGENT_MAX); findings and summary lines are printed to stdout.
   2  Usage error, no backlog/config.yml found, or backlog/tasks/ is missing or
      unreadable (message on stderr).
 """
@@ -92,16 +99,18 @@ def config_value(store, key):
 
 
 def _strip_comment(val):
-    """Drop a trailing ` # comment` (or a value that is only a comment)."""
+    """Drop a trailing ` # comment` (or a value that is only a comment); a ` #` inside
+    quotes is cut too."""
     return re.sub(r"(^|\s)#.*$", "", val).strip()
 
 
-def declared_statuses(store):
-    """The casefolded statuses of the config's statuses: list, inline
-    (`[a, "b"]`) or block (`- a` lines); set() when there is no list."""
+def declared_list(store, key):
+    """The casefolded items of the config's `key:` list (statuses, priorities), inline
+    (`[a, "b"]`) or block (`- a` lines); set() when there is no list. Any top-level
+    list key reads the same way."""
     lines = config_lines(store)
     for idx, line in enumerate(lines):
-        m = re.match(r"^statuses\s*:\s*(.*?)\s*$", line)
+        m = re.match(rf"^{re.escape(key)}\s*:\s*(.*?)\s*$", line)
         if not m:
             continue
         rest = m.group(1)
@@ -184,6 +193,23 @@ def done_open_statuses_from_env():
     return {w.strip().casefold() for w in raw.split(",") if w.strip()}
 
 
+def urgent_cap_from_env():
+    """The open-urgent cap from SYG_BACKLOG_URGENT_MAX: 5 when unset or empty, None when
+    "off" (any case), else the number of plain ASCII digits. Anything else is 5, with one
+    stderr line."""
+    raw = os.environ.get("SYG_BACKLOG_URGENT_MAX")
+    if raw is None or not raw.strip():
+        return 5
+    value = raw.strip()
+    if value.casefold() == "off":
+        return None
+    if re.fullmatch(r"[0-9]+", value):
+        return int(value)
+    print(f'backlog-lint: SYG_BACKLOG_URGENT_MAX="{raw}" is not a number or off; using 5',
+          file=sys.stderr)
+    return 5
+
+
 def acceptance_criteria(lines, body_start=None):
     """Count (checked, unchecked) items across closed AC:BEGIN..AC:END body blocks."""
     if body_start is None:
@@ -219,10 +245,11 @@ def acceptance_criteria(lines, body_start=None):
 
 
 def parse_task_lines(lines, default_status):
-    """Extract frontmatter id, status, priority, merged_into, and body AC counts, or None."""
+    """Extract frontmatter id, title, status, priority, merged_into, and body AC counts, or None."""
     if not lines or lines[0].strip() != "---":
         return None
     ident = None
+    title = None
     status = None
     priority = None
     merged_into = None
@@ -235,6 +262,11 @@ def parse_task_lines(lines, default_status):
             m = re.match(r"^id:\s*(.*?)\s*$", line)
             if m:
                 ident = _unquote(m.group(1))
+                continue
+        if title is None:
+            m = re.match(r"^title:\s*(.*?)\s*$", line)
+            if m:
+                title = _unquote(m.group(1))
                 continue
         if status is None:
             m = re.match(r"^status:\s*(.*?)\s*$", line)
@@ -257,6 +289,7 @@ def parse_task_lines(lines, default_status):
     checked, unchecked = acceptance_criteria(lines, body_start=body_start) if body_start is not None else (0, 0)
     return {
         "id": ident,
+        "title": title,
         "status": status,
         "priority": priority,
         "merged_into": merged_into or None,
@@ -294,15 +327,17 @@ def follow_merged(ident, merged_into, known):
 
 
 def merged_findings(store, live, default_status):
-    """Finding lines for Merged cards without a usable parent. `live` is
-    [(name, info)] for the files in tasks/. The finished folders are read only
-    when a live card is Merged."""
+    """Finding lines for Merged cards without a usable parent, and for live Merged
+    cards with no id: field. `live` is [(name, info)] for the files in tasks/. The
+    finished folders are read only when a live card with an id is Merged."""
     def is_merged(info):
         return info["status"].strip().casefold() == "merged"
 
+    findings = [f"backlog-lint: backlog/tasks/{name}: Merged with no id: field"
+                for name, info in live if is_merged(info) and not info["id"]]
     live = [(name, info) for name, info in live if info["id"]]
     if not any(is_merged(info) for _, info in live):
-        return []
+        return findings
     live_ids = {info["id"].casefold() for _, info in live}
     known = set(live_ids)
     links = {}
@@ -333,7 +368,6 @@ def merged_findings(store, live, default_status):
             known.add(key)
             link(info)
 
-    findings = []
     reported = set()
     for name, info in live:
         if not is_merged(info):
@@ -432,6 +466,8 @@ def main(argv):
     # The project config (.claude/seyag.toml) is read from CLAUDE_PROJECT_DIR, else from
     # the store root.
     load_store_config(store)
+    urgent_max = urgent_cap_from_env()
+    urgent_listed = "urgent" in declared_list(store, "priorities")
 
     required = {
         w.strip().casefold()
@@ -462,6 +498,8 @@ def main(argv):
     # casefolded id -> [(first-seen spelling, name), ...] in sorted file-name order
     ids = {}
     live = []
+    # (name, id or file name, title) of each open urgent task, in file order
+    open_urgent = []
 
     for name in names:
         path = posixpath.join(tasks_dir, name)
@@ -503,6 +541,11 @@ def main(argv):
                 "the task"
             )
 
+        if urgent_listed and status.strip().casefold() in required \
+                and status.strip().casefold() not in deferred \
+                and priority and priority.casefold() == "urgent":
+            open_urgent.append((name, ident or name, info["title"] or "(no title)"))
+
         if status.strip().casefold() in done_open_statuses \
                 and checked > 0 and unchecked == 0:
             done_open += 1
@@ -514,9 +557,16 @@ def main(argv):
             )
 
     unparented = []
-    if "merged" in declared_statuses(store):
+    if "merged" in declared_list(store, "statuses"):
         unparented = merged_findings(store, live, default_status)
         findings += unparented
+
+    # The open-urgent cap: one line per open urgent task when there are more than the cap.
+    urgent_over = urgent_listed and urgent_max is not None and len(open_urgent) > urgent_max
+    urgent_lines = [
+        f"backlog-lint: backlog/tasks/{name}: {label}: urgent and open: {title}"
+        for name, label, title in open_urgent
+    ] if urgent_over else []
 
     # Duplicate ids are their own list: they hold for every status, not only the
     # priority-required ones, and each kind keeps its own count.
@@ -527,7 +577,7 @@ def main(argv):
         if len(group) > 1
     ]
 
-    if not findings and not dupes:
+    if not findings and not dupes and not urgent_lines:
         return 0
 
     # A non-UTF-8 filename must not turn a finding into a traceback.
@@ -536,10 +586,13 @@ def main(argv):
         print(line)
     for line in dupes:
         print(line)
+    for line in urgent_lines:
+        print(line)
     if unprioritized:
         print(
             f"backlog-lint: {unprioritized} task file(s) need a priority: "
-            "backlog task edit <ID> --priority high|medium|low"
+            "backlog task edit <ID> --priority high|medium|low (or another priority "
+            "backlog/config.yml lists)"
         )
     if deferred_scheduled:
         print(
@@ -563,6 +616,12 @@ def main(argv):
         print(
             f"backlog-lint: {len(dupes)} id(s) carried by more than one task file: "
             "keep one, give each other file a new id (its id: line and file name)"
+        )
+    if urgent_over:
+        print(
+            f"backlog-lint: {len(open_urgent)} open urgent task(s), over the cap of {urgent_max} "
+            "(SYG_BACKLOG_URGENT_MAX): the owner picks which moves down: "
+            "backlog task edit <ID> --priority high"
         )
     return 1
 
