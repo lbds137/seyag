@@ -9,6 +9,8 @@
                                 .claude/rules/**, every @import they pull in (4 hops), skill
                                 descriptions, and the role file the claude-role hook injects.
                                 Rules with `paths:` frontmatter load on demand and are listed apart.
+                                A rules folder or file reached through a symlink is counted, even a
+                                project one that Claude Code loads only after you approve external imports.
   context-audit refs [MEMDIR]   memory hygiene, MEMORY.md included: paths a memory names that no
                                 longer exist, [[links]] to no memory, non-slug `name:` fields,
                                 index lines whose file is missing, memory files the index skips
@@ -110,23 +112,28 @@ def readable(p):
 
 
 def md_files(folder):
-    """The *.md files under folder at any depth, sorted; a mount nested inside it is never entered."""
+    """The *.md files under folder at any depth, sorted; a mount nested inside it is never entered.
+    A linked folder is walked too, each real folder once."""
     if not readable(folder):
         return []
-    found, stack = [], [Path(folder)]
-    while stack:
-        cur = stack.pop()
+    found, stack, links, seen = [], [Path(folder)], [], set()
+    while stack or links:
+        cur = stack.pop() if stack else links.pop(0)
+        real = os.path.realpath(cur)
+        if real in seen:
+            continue
+        seen.add(real)
         try:
             with os.scandir(cur) as it:
-                entries = list(it)
+                entries = sorted(it, key=lambda e: e.name)
         except OSError:
             continue
         for entry in entries:
             # Before is_dir: is_dir() follows a symlink, so a symlink into a mount would be stat-ed first.
             if not readable(entry.path):
                 continue
-            if entry.is_dir(follow_symlinks=False):
-                stack.append(Path(entry.path))
+            if entry.is_dir():
+                (links if entry.is_symlink() else stack).append(Path(entry.path))
             elif entry.name.endswith(".md"):
                 found.append(Path(entry.path))
     return sorted(found)
@@ -320,14 +327,18 @@ def weigh(start, budget=None):
     idx = mem_dir / "MEMORY.md"
     if safe_exists(os.path.join(os.getcwd(), str(mem_dir))) is None:
         notes.append(f"memory index not counted: {mem_dir} is under a mount, which is never read")
-    elif readable(idx) and idx.is_file() and os.access(idx, os.R_OK):
-        data = idx.read_bytes()
-        lines = data.split(b"\n")
-        loaded = b"\n".join(lines[:MEMORY_CAP_LINES])[:MEMORY_CAP_BYTES]
-        add("memory index", idx, size=len(loaded))
-        if len(loaded) < len(data):
-            notes.append(f"MEMORY.md is {len(lines)} lines / {len(data)} B; only the first "
-                         f"{len(loaded)} B load (cap {MEMORY_CAP_LINES} lines / {MEMORY_CAP_BYTES} B)")
+    elif readable(idx) and idx.is_file():
+        try:
+            data = idx.read_bytes()
+        except OSError:
+            data = None  # unreadable: left out, as Claude Code cannot load it either
+        if data is not None:
+            lines = data.split(b"\n")
+            loaded = b"\n".join(lines[:MEMORY_CAP_LINES])[:MEMORY_CAP_BYTES]
+            add("memory index", idx, size=len(loaded))
+            if len(loaded) < len(data):
+                notes.append(f"MEMORY.md is {len(lines)} lines / {len(data)} B; only the first "
+                             f"{len(loaded)} B load (cap {MEMORY_CAP_LINES} lines / {MEMORY_CAP_BYTES} B)")
 
     # Skill descriptions: each skill's name + description loads up front.
     skill_dirs = [CONF / "skills", start / ".claude" / "skills"]
@@ -406,18 +417,24 @@ def refs(mem):
     refuse_mount(str(mem))
     if not (readable(mem) and mem.is_dir()):
         sys.exit(f"context-audit: no memory directory at {mem}")
-    files = sorted(p for p in mem.glob("*.md") if p.name != "MEMORY.md" and readable(p))
+    files = sorted(p for p in mem.glob("*.md") if p.name != "MEMORY.md" and readable(p) and p.is_file())
     index = mem / "MEMORY.md"
     index_ok = readable(index) and index.is_file()
     names, by_norm = {}, {}
-    locked = [p for p in files + ([index] if index_ok else []) if not os.access(p, os.R_OK)]
+    # Each memory file and the index is read once, here; one that cannot be read is locked.
+    texts, locked = {}, []
+    for p in files + ([index] if index_ok else []):
+        try:
+            texts[p] = p.read_text(errors="replace")
+        except OSError:
+            locked.append(p)
     for p in locked:
         print(f"cannot read      {p.name}")
     problems = len(locked)
     files = [p for p in files if p not in locked]
     index_ok = index_ok and index not in locked
     for p in files:
-        m = re.search(r"^name:\s*(.+)$", frontmatter(p.read_text(errors="replace")), re.M)
+        m = re.search(r"^name:\s*(.+)$", frontmatter(texts[p]), re.M)
         name = m.group(1).strip().strip("\"'") if m else ""
         if not SLUG_RE.fullmatch(name):
             print(f"name not a slug  {p.name}: name: {name!r}")
@@ -428,7 +445,7 @@ def refs(mem):
             by_norm.setdefault(norm(name), name)
             by_norm.setdefault(norm(p.stem), name)
     for p in files + ([index] if index_ok else []):
-        text = p.read_text(errors="replace")
+        text = texts[p]
         for raw in sorted(set(PATH_RE.findall(text))):
             ok = safe_exists(raw)
             if ok is False:
@@ -443,7 +460,7 @@ def refs(mem):
                 problems += 1
     listed = set()
     if index_ok:
-        for target in INDEX_RE.findall(index.read_text(errors="replace")):
+        for target in INDEX_RE.findall(texts[index]):
             listed.add(Path(target).name)
             t = mem / target
             if safe_exists(os.path.join(os.getcwd(), str(t))) is None:

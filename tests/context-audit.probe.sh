@@ -335,11 +335,21 @@ grep -q "^LISTED .*/nest/.claude/rules$" <<<"$G" && grep -q 'project rule .*besi
   && ok "weigh does not list a mount nested inside a rules folder, and counts the rule beside it" \
   || bad "mount nested inside a rules folder" "$G"
 
+# The mode-000 rows (33, 38, 40) need a file that cannot be read. A reader that reads mode-000 files
+# (root, or CAP_DAC_OVERRIDE) would fail them, so they are skipped where a mode-000 file reads.
+M0="$T/mode000-probe"; echo x > "$M0"; chmod 000 "$M0"
+if cat "$M0" >/dev/null 2>&1; then mode000_ok=0; else mode000_ok=1; fi
+chmod 644 "$M0"
+
 # 33. A skills folder that cannot be listed is skipped, not an error.
+if [ "$mode000_ok" = 1 ]; then
 mkdir -p "$T/work/noskill/.claude/skills"; chmod 000 "$T/work/noskill/.claude/skills"
 K=$(run weigh "$T/work/noskill"); rc=$?
 [ $rc = 0 ] && grep -q 'TOTAL' <<<"$K" \
   && ok "a skills folder that cannot be listed is skipped" || bad "unlistable skills folder (rc $rc)" "$K"
+else
+  echo "skip: a skills folder that cannot be listed is skipped: this reader reads mode-000 files (root or CAP_DAC_OVERRIDE)"
+fi
 
 # 34. No entry of a rules folder is followed into a mount: a symlinked .md file and a symlinked folder
 # that point into a listed mount are never stat-ed. The wrapper records every is_dir/is_file/stat that
@@ -455,6 +465,7 @@ D2=$(run_env PATH="$T/stub-d:/usr/bin:/bin" ROLE_PATH="$T/role-out.md" CONTEXT_A
   && ok "a role file under a mount is not read, one outside is" || bad "role file under a mount" "$D1"
 
 # 38. An unreadable (chmod 000) SKILL.md beside a readable one, and an unreadable CLAUDE.md: both skipped.
+if [ "$mode000_ok" = 1 ]; then
 EU="$T/work/unr"; mkdir -p "$EU/.claude/skills/good" "$EU/.claude/skills/bad"
 printf -- '---\nname: good\ndescription: good\n---\n' > "$EU/.claude/skills/good/SKILL.md"
 printf -- '---\nname: bad\ndescription: bad\n---\n' > "$EU/.claude/skills/bad/SKILL.md"; chmod 000 "$EU/.claude/skills/bad/SKILL.md"
@@ -464,6 +475,9 @@ UC=$(run weigh "$EC"); rc2=$?
 [ $rc = 0 ] && [ $rc2 = 0 ] && grep -q 'skill descriptions (1)' <<<"$U" && ! grep -q 'unc/CLAUDE.md' <<<"$UC" \
   && ok "an unreadable SKILL.md or CLAUDE.md is skipped, not an error" \
   || bad "unreadable SKILL.md or CLAUDE.md (rc $rc, $rc2)" "$U$UC"
+else
+  echo "skip: an unreadable SKILL.md or CLAUDE.md is skipped, not an error: this reader reads mode-000 files (root or CAP_DAC_OVERRIDE)"
+fi
 
 # 39. refs: a path that steps up out of a plain file is not the folder it names, so it is reported missing.
 FX="$T/memf2"; mkdir -p "$FX"; printf 'x\n' > "$T/exists-file"
@@ -473,6 +487,7 @@ grep -q 'missing path .*step.md: ~/exists-file/../exists' <<<"$F2" \
   && ok "refs reports a path that steps up out of a plain file as missing" || bad "a path that steps up out of a file" "$F2"
 
 # 40. An unreadable memory index or memory file: weigh leaves the index out, refs names each one.
+if [ "$mode000_ok" = 1 ]; then
 LK="$T/memlock"; mkdir -p "$LK" "$T/cfg-lock"; printf '{"autoMemoryDirectory": "%s"}\n' "$LK" > "$T/cfg-lock/settings.json"
 printf -- '- [Open](open.md)\n' > "$LK/MEMORY.md"; printf 'locked\n' > "$LK/locked.md"
 printf -- '---\nname: open\n---\nopen\n' > "$LK/open.md"; chmod 000 "$LK/MEMORY.md" "$LK/locked.md"
@@ -483,4 +498,45 @@ LR=$(run refs "$LK"); rc2=$?
   && grep -q '^1 memory files, 3 finding' <<<"$LR" \
   && ok "an unreadable memory index or file is left out by weigh and named by refs" \
   || bad "unreadable memory index or file (rc $rc, $rc2)" "$LW$LR"
+else
+  echo "skip: an unreadable memory index or file is left out by weigh and named by refs: this reader reads mode-000 files (root or CAP_DAC_OVERRIDE)"
+fi
+
+# 41. refs on a memory folder that holds a folder named x.md and one good memory listed in the index:
+# the folder is not a memory file, so the count is 1 and nothing is a finding.
+M41="$T/m41"; mkdir -p "$M41/x.md"
+printf -- '---\nname: good41\n---\ngood\n' > "$M41/good41.md"; printf -- '- [Good](good41.md)\n' > "$M41/MEMORY.md"
+E41=$(run refs "$M41"); rc41=$?
+[ $rc41 = 0 ] && grep -q '1 memory files, 0 finding' <<<"$E41" \
+  && ok "refs skips a folder named like a memory file" || bad "refs with a folder named x.md (rc $rc41)" "$E41"
+
+# 42. refs where MEMORY.md is a symlink to /proc/self/mem: it opens, and the read fails with EIO (for
+# root too), so the index is named as unreadable beside the good memory file, and refs does not crash.
+M42="$T/m42"; mkdir -p "$M42"; ln -s /proc/self/mem "$M42/MEMORY.md"
+printf -- '---\nname: good42\n---\ngood\n' > "$M42/good42.md"
+E42=$(run refs "$M42"); rc42=$?
+[ $rc42 = 0 ] && grep -q 'cannot read  *MEMORY.md' <<<"$E42" \
+  && ok "a memory index whose read fails is left out, not an error" || bad "refs with an unreadable index (rc $rc42)" "$E42"
+
+# 43. weigh with a config folder whose settings name the memory folder of row 42: the index that cannot be
+# read is left out (no memory index row), and weigh still prints its TOTAL.
+mkdir -p "$T/cfg43"; printf '{"autoMemoryDirectory": "%s"}\n' "$M42" > "$T/cfg43/settings.json"
+W43=$(run_env CLAUDE_CONFIG_DIR="$T/cfg43" -- weigh "$T/work/proj"); rc43=$?
+[ $rc43 = 0 ] && grep -q 'TOTAL' <<<"$W43" && ! grep -q 'memory index' <<<"$W43" \
+  && ok "weigh leaves out a memory index whose read fails" || bad "weigh with an unreadable index (rc $rc43)" "$W43"
+
+# 44. A project whose .claude/rules holds a real rule, a symlink to a folder outside the project (one rule
+# and a subfolder with another), a second symlink to that folder, and a symlink back to .claude/rules.
+# weigh counts each of the three rules once, and the loop ends.
+P44="$T/work/linked"; mkdir -p "$P44/.claude/rules" "$T/outside44/sub"
+printf 'real44\n' > "$P44/.claude/rules/real.md"
+printf 'outrule44\n' > "$T/outside44/out.md"; printf 'subrule44\n' > "$T/outside44/sub/deep.md"
+ln -s "$T/outside44" "$P44/.claude/rules/ext1"; ln -s "$T/outside44" "$P44/.claude/rules/ext2"
+ln -s "$P44/.claude/rules" "$P44/.claude/rules/back"
+W44=$(timeout 20 env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts" "$CA" weigh "$P44" 2>&1); rc44=$?
+[ $rc44 = 0 ] && [ "$(grep -c 'project rule ' <<<"$W44")" = 3 ] \
+  && [ "$(grep -c 'real.md' <<<"$W44")" = 1 ] && [ "$(grep -c 'out.md' <<<"$W44")" = 1 ] \
+  && [ "$(grep -c 'deep.md' <<<"$W44")" = 1 ] \
+  && ok "a symlinked rules folder is walked once, and each rule is counted once" \
+  || bad "symlinked rules folder (rc $rc44)" "$W44"
 exit $fail
