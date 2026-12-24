@@ -201,4 +201,42 @@ FILE="$RDIR/probe-session.json"
   && ok "13. default endpoint, ANTHROPIC_MODEL=mystery-model -> family unknown, hybrid true" \
   || bad "13. default endpoint, ANTHROPIC_MODEL=mystery-model" "$OUT"
 
+# 14. every form of a Claude id, one per slot, default endpoint -> every family anthropic, hybrid false, no output
+RDIR="$TMP/records14"
+run SYG_LAUNCH_RECORD_DIR="$RDIR" \
+  ANTHROPIC_MODEL="us.anthropic.claude-x-v1:0" \
+  ANTHROPIC_DEFAULT_OPUS_MODEL="anthropic/claude-x" \
+  ANTHROPIC_DEFAULT_SONNET_MODEL="~anthropic/claude-x" \
+  ANTHROPIC_DEFAULT_HAIKU_MODEL="claude-x@20250101" \
+  ANTHROPIC_DEFAULT_FABLE_MODEL="vendor-gw/claude-x" \
+  CLAUDE_CODE_SUBAGENT_MODEL="arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/abc123" \
+  ANTHROPIC_SMALL_FAST_MODEL="us.anthropic.claude-x[1m]"
+FILE="$RDIR/probe-session.json"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ -f "$FILE" ] \
+  && jq -e '.hybrid == false and .hybrid_why == []' "$FILE" >/dev/null 2>&1 \
+  && jq -e '[.families[]] | all(. == "anthropic") and length == 7' "$FILE" >/dev/null 2>&1 \
+  && ok "14. every form of a Claude id, one per slot, default endpoint -> every family anthropic, hybrid false, no output" \
+  || bad "14. every form of a Claude id per slot" "$OUT"
+
+# 15. one Claude id and one other-vendor id on the default endpoint -> warns, hybrid_why names only the second slot
+RDIR="$TMP/records15"
+run SYG_LAUNCH_RECORD_DIR="$RDIR" \
+  ANTHROPIC_MODEL="us.anthropic.claude-x" ANTHROPIC_DEFAULT_SONNET_MODEL="us.vendor-a.model-x"
+FILE="$RDIR/probe-session.json"
+[ "$RC" = 0 ] && [ -f "$FILE" ] \
+  && jq -e '.hybrid == true and .hybrid_why == ["sonnet"]' "$FILE" >/dev/null 2>&1 \
+  && grep -q "sonnet (unknown)" <<<"$OUT" && ! grep -q "model (unknown)" <<<"$OUT" \
+  && ok "15. one Claude id and one other-vendor id on the default endpoint -> warns, hybrid_why names only the second slot" \
+  || bad "15. Claude id beside other-vendor id" "$OUT"
+
+# 16. opus alias resolving to a dotted Claude id (us.anthropic.claude-x) -> family anthropic, no output
+RDIR="$TMP/records16"
+run SYG_LAUNCH_RECORD_DIR="$RDIR" \
+  ANTHROPIC_MODEL="opus" ANTHROPIC_DEFAULT_OPUS_MODEL="us.anthropic.claude-x"
+FILE="$RDIR/probe-session.json"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ -f "$FILE" ] \
+  && jq -e '.families.model == "anthropic" and .hybrid == false' "$FILE" >/dev/null 2>&1 \
+  && ok "16. opus alias resolving to a dotted Claude id (us.anthropic.claude-x) -> family anthropic, no output" \
+  || bad "16. opus alias resolving to dotted Claude id" "$OUT"
+
 exit $fail

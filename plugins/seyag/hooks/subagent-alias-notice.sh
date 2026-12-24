@@ -27,7 +27,9 @@
 #      ${XDG_STATE_HOME:-$HOME/.local/state}/seyag/subagent-alias-notice/<session>[.<agent>]/<alias>
 #      (or subagent-variable), created with O_EXCL. An existing marker is silent.
 #      No marker can be kept (ids missing or invalid, unwritable state): the
-#      notice is shown without one.
+#      notice is shown without one. A new caller folder prunes the sibling
+#      caller folders whose mtime is over 14 days old (their regular files,
+#      then the folder; links are not followed).
 #
 # WHY: a subagent that runs on a remapped alias (a gateway or a third-party
 # model behind ANTHROPIC_DEFAULT_*_MODEL) can silently run on a model the

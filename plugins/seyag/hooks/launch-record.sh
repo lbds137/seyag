@@ -19,6 +19,9 @@
 #   endpoint) without SYG_LAUNCH_RECORD_HYBRID_OK=1, outputs a JSON warning
 #   object with systemMessage and hookSpecificOutput.additionalContext.
 #   Model aliases (opus, sonnet, haiku, fable, opusplan, default, best) resolve to slot family or anthropic.
+#   A family is anthropic for any id that names a Claude model (`claude-x`, `us.anthropic.claude-x`,
+#   `vendor/claude-x`, `claude-x@date`, `claude-x[1m]`), and for an opaque ARN (inference profile,
+#   provisioned model), which does not say which model it names.
 #   Never blocks the session: internal errors exit 0.
 
 set -uo pipefail
@@ -29,7 +32,8 @@ command -v python3 >/dev/null 2>&1 || exit 0
 
 INPUT=$(cat)
 
-HOOK_PPID="$PPID" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$INPUT" << 'PYEOF' || exit 0
+HOOKS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+HOOK_PPID="$PPID" HOOK_LIB="$HOOKS_DIR/lib" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$INPUT" << 'PYEOF' || exit 0
 import json
 import os
 import re
@@ -40,6 +44,9 @@ from collections import Counter
 from datetime import datetime
 
 try:
+    sys.path.insert(0, os.environ["HOOK_LIB"])
+    from model_id import names_claude  # noqa: E402
+
     try:
         with open(3, "r", encoding="utf-8", errors="replace") as f:
             raw_input = f.read()
@@ -158,14 +165,14 @@ try:
         model_id = slots.get(slot_name, "")
         if not model_id:
             return "unknown"
+        if names_claude(model_id):
+            return "anthropic"
         if "/" in model_id:
             part = model_id.split("/", 1)[0]
             if part.startswith("~"):
                 part = part[1:]
             return part
         clean = re.sub(r"\[[^\]]*\]$", "", model_id)
-        if clean.startswith("claude-"):
-            return "anthropic"
         low = clean.lower()
         if _allow_alias:
             target_slot = "opus" if low == "opusplan" else low

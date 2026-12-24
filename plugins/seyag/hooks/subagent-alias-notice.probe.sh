@@ -175,8 +175,15 @@ run_hook "$(payload s7d "" dup-agent "" "$TMP/mono/pkg")" "$OPUS"
 expect_silent "7d nearest project folder (sonnet, unmapped) wins over the parent (opus, mapped)"
 run_hook "$(payload s7e "" dup-agent "" "$TMP/mono")" "$OPUS"
 expect_warn "7e the parent folder alone: its opus definition warns" "opus" "vendor-x/model-y"
-run_hook "$(payload s7f "" seyag:implementer "")" "$OPUS"
-expect_warn "7f seyag:implementer through the real plugin root, opus remapped: warns" "opus" "vendor-x/model-y" "the agent definition"
+# fixture plugin root: its own name, its agents folder, a model that is an alias
+mkdir -p "$TMP/fixture-plugin/.claude-plugin" "$TMP/fixture-plugin/agents"
+printf '%s\n' '{"name": "fixture-plugin"}' >"$TMP/fixture-plugin/.claude-plugin/plugin.json"
+printf '%s\n' '---' 'name: fixture-agent' 'model: opus' '---' 'Body.' >"$TMP/fixture-plugin/agents/fixture-file.md"
+run_hook "$(payload s7f "" fixture-plugin:fixture-agent "")" "CLAUDE_PLUGIN_ROOT=$TMP/fixture-plugin" "$OPUS"
+expect_warn "7f fixture plugin root: fixture-plugin:fixture-agent found, opus remapped: warns" "opus" "vendor-x/model-y" "the agent definition"
+# the real root: only that seyag:implementer is found; all four aliases remapped
+run_hook "$(payload s7g "" seyag:implementer "")" "$OPUS" "$FABLE" "$HAIKU" ANTHROPIC_DEFAULT_SONNET_MODEL=vendor-x/model-s
+expect_warn "7g seyag:implementer through the real plugin root, all four aliases remapped: warns" "opus" "vendor-x/model-y" "the agent definition"
 
 # ---- 8. no alias remapped (variables unset; and set to Claude ids): silent ----
 run_hook "$(payload s8 "" "" fable)"
@@ -287,6 +294,71 @@ RC=$?
 OUT=$(cat "$TMP/out")
 ERR=$(cat "$TMP/err")
 expect_silent "19b SYG_DISABLE=subagent-alias through run.sh: silent"
+
+# ---- 20. definition and call values: quoted model with a trailing comment; best; built-in defaults; type claude; a definition with no model; CLAUDE_CONFIG_DIR; fable[1m]; a non-Claude id in the fable variable; the wording ----
+printf '%s\n' '---' 'name: quoted-agent' 'model: "fable" # note' '---' >"$PROJ/.claude/agents/quoted.md"
+printf '%s\n' '---' 'name: nomodel-agent' '---' >"$PROJ/.claude/agents/nomodel.md"
+mkdir -p "$TMP/cfg/agents"
+printf '%s\n' '---' 'name: cfg-agent' 'model: fable' '---' >"$TMP/cfg/agents/cfg.md"
+run_hook "$(payload s20a "" quoted-agent "")" "$FABLE"
+expect_warn "20a quoted model with a trailing comment: warns with fable" "fable" "vendor-x/model-y" "the agent definition"
+run_hook "$(payload s20b "" "" best)" "$OPUS"
+expect_warn "20b best, opus remapped: warns with opus" "opus" "vendor-x/model-y" 'Shown once to each caller for "opus".'
+run_hook "$(payload s20c "" web-fetch "")" "$HAIKU"
+expect_warn "20c web-fetch, no model, haiku remapped: warns" "haiku" "vendor-x/model-z" "the built-in agent's own default"
+run_hook "$(payload s20d "" statusline-setup "")" "$OPUS" ANTHROPIC_DEFAULT_SONNET_MODEL=vendor-x/model-s
+expect_warn "20d statusline-setup, no model, sonnet remapped: warns" "sonnet" "vendor-x/model-s" "the built-in agent's own default"
+run_hook "$(payload s20e "" claude "")" CLAUDE_CODE_SUBAGENT_MODEL=vendor-x/model-y
+expect_warn "20e type claude, subagent variable remapped: warns" "CLAUDE_CODE_SUBAGENT_MODEL" "vendor-x/model-y"
+run_hook "$(payload s20f "" nomodel-agent "")" CLAUDE_CODE_SUBAGENT_MODEL=vendor-x/model-y
+expect_warn "20f definition with no model takes the subagent variable: warns" "CLAUDE_CODE_SUBAGENT_MODEL" "vendor-x/model-y"
+run_hook "$(payload s20g "" cfg-agent "")" "$FABLE" CLAUDE_CONFIG_DIR="$TMP/cfg"
+expect_warn "20g definition under CLAUDE_CONFIG_DIR: warns" "fable" "vendor-x/model-y" "the agent definition"
+run_hook "$(payload s20h "" "" 'fable[1m]')" "$FABLE"
+expect_warn "20h fable[1m] in the call: warns" "fable" "vendor-x/model-y" "the call"
+run_hook "$(payload s20i "" "" fable)" "ANTHROPIC_DEFAULT_FABLE_MODEL=arn:aws:bedrock:us-east-1::foundation-model/vendor-x.model-y"
+expect_warn "20i foundation-model ARN of another vendor in the fable variable: warns" "foundation-model/vendor-x.model-y"
+run_hook "$(payload s20j "" general-purpose "")" CLAUDE_CODE_SUBAGENT_MODEL=vendor-x/model-y
+expect_warn "20j subagent variable notice: Shown once to each caller." "Shown once to each caller."
+
+# ---- 21. prune: a caller folder 15 days old goes when a new caller folder is made; 13 days stays; a link out of the state folder and its target stay ----
+STATE_SA="$STATE/seyag/subagent-alias-notice"
+mkdir -p "$STATE_SA/old-caller" "$STATE_SA/recent-caller" "$TMP/outside-target"
+printf 'x' >"$STATE_SA/old-caller/alias-fable"
+printf 'x' >"$STATE_SA/recent-caller/alias-fable"
+printf 'keep' >"$TMP/outside-target/keep.md"
+ln -s "$TMP/outside-target" "$STATE_SA/link-caller"
+python3 -c '
+import os, sys, time
+now = time.time()
+for path, days in ((sys.argv[1], 15), (sys.argv[2], 13), (sys.argv[3], 15)):
+    t = now - days * 86400
+    os.utime(path, (t, t))
+t = now - 15 * 86400
+os.utime(sys.argv[4], (t, t), follow_symlinks=False)
+' "$STATE_SA/old-caller" "$STATE_SA/recent-caller" "$TMP/outside-target" "$STATE_SA/link-caller"
+run_hook "$(payload s21 "" "" fable)" "$FABLE"
+expect_warn "21a new caller folder: warns" "vendor-x/model-y"
+count=$((count + 1))
+if [ ! -e "$STATE_SA/old-caller" ] && [ -f "$STATE_SA/recent-caller/alias-fable" ] \
+  && [ -L "$STATE_SA/link-caller" ] && [ -f "$TMP/outside-target/keep.md" ]; then
+  echo "PASS [21b prune: the 15-day folder goes, the 13-day folder, the link and its target stay]"
+else
+  echo "FAIL [21b prune]: old-caller=$(ls -A "$STATE_SA" 2>/dev/null | tr '\n' ' ')"
+  fail=1
+fi
+
+# ---- 22. definition budget: one 500-file budget over the project folder and the user folder ----
+BP="$TMP/budget/proj"
+BP2="$TMP/budget/proj2"
+mkdir -p "$BP/.git" "$BP/.claude/agents" "$BP2/.git" "$BP2/.claude/agents"
+for i in $(seq 1 500); do printf 'filler\n' >"$BP/.claude/agents/filler-$i.md"; done
+for i in $(seq 1 10); do printf 'filler\n' >"$BP2/.claude/agents/filler-$i.md"; done
+printf '%s\n' '---' 'name: budget-agent' 'model: fable' '---' >"$HOME_DIR/.claude/agents/budget-user.md"
+run_hook "$(payload s22a "" budget-agent "" "$BP")" "$FABLE"
+expect_silent "22a 500 files in the project folder, the definition in the user folder: silent"
+run_hook "$(payload s22b "" budget-agent "" "$BP2")" "$FABLE"
+expect_warn "22b twin with 10 files in the project folder: warns" "fable" "vendor-x/model-y" "the agent definition"
 
 echo "---"
 echo "$count cases"
