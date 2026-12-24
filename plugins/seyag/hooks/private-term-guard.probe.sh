@@ -435,6 +435,14 @@ run 2 "TASK-200: a body file named in text fed to bash is read" "$PUB" "${T[@]}"
   "bash -c \"\$(echo 'x=\$(gh pr create --title t --body-file body.txt)')\""
 run 0 "TASK-200: a body file named in printed text is not read" "$PUB" "${T[@]}" -- \
   "echo \"\$(echo 'x=\$(gh pr create --title t --body-file body.txt)')\""
+# TASK-568: a command nested up to eight substitution levels deep is read, so the body
+# file at three and five levels is judged too; the same five-level text printed runs nothing.
+run 2 "TASK-568: a body file named three levels deep in text fed to bash is read" "$PUB" "${T[@]}" -- \
+  "bash -c \"\$(echo \"\$(echo 'x=\$(gh pr create --title t --body-file body.txt)')\")\""
+run 2 "TASK-568: a body file named five levels deep in text fed to bash is read" "$PUB" "${T[@]}" -- \
+  "bash -c \"\$(echo \"\$(echo \"\$(echo \"\$(echo 'x=\$(gh pr create --title t --body-file body.txt)')\")\")\")\""
+run 0 "TASK-568: a body file named five levels deep in printed text is not read" "$PUB" "${T[@]}" -- \
+  "echo \"\$(echo \"\$(echo \"\$(echo \"\$(echo 'x=\$(gh pr create --title t --body-file body.txt)')\")\")\")\""
 run 2 "unknown dir: staged file holding a term in public cwd" "$STG" -u UNSETVAR "${T[@]}" -- \
   'cd $UNSETVAR && git commit -m ok'
 run 2 "unknown dir: unpushed commit message holding a term in public cwd" "$PMSG" -u UNSETVAR "${T[@]}" -- \
