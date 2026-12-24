@@ -217,6 +217,7 @@ reuse_in=("$_syg_self" "$syg_lanes" "$_syg_root/hooks/lib/config-env.sh" "$_syg_
     "$HOME/.claude/settings.json" "$reuse_cache_dir/usage.json" "$reuse_cache_dir/zai-usage.json"
     "$reuse_cache_dir/or-credits.json" "$reuse_cache_dir/api-credit-balance.json"
     "${SYG_CREDIT_GRANTS:-}" "${SYG_CREDIT_ANCHOR:-}" "${SYG_EXTRA_USAGE_TOML:-}"
+    "${SYG_STATUSLINE_MODEL_NAMES:-}"
     "$syg_reg" "$syg_manifest" "${CLAUDE_VERSIONS_DIR:-$HOME/.local/share/claude/versions}")
 if [ -n "${SYG_CREDIT_LEDGER:-}" ]; then
     reuse_in+=("$SYG_CREDIT_LEDGER" "${SYG_CREDIT_ANCHOR:-$SYG_CREDIT_LEDGER.anchor.json}")
@@ -350,12 +351,20 @@ def f3: try (.data | if type == "object" and (.total_credits|type) == "number" a
     | @sh "or_remaining=\(.)") catch empty;
 def f4: try ([.plugins // {} | to_entries[] | select(.key | startswith("seyag@")) | (.value[0].installPath // empty)] | map(select(length > 0)) | last // empty
     | @sh "syg_installed=\(text)") catch empty;
-def f5: try ((.version // empty) | @sh "syg_repo=\(text)") catch empty;'
+def f5: try ((.version // empty) | @sh "syg_repo=\(text)") catch empty;
+# f6: the model-name table (SYG_STATUSLINE_MODEL_NAMES). A JSON object sets names_ok;
+# its non-empty string for the exact id, else for the id without its bracket tags, sets name_shown
+# with control characters removed. Anything else (a list, a number, an empty string) is not listed.
+def f6: try (if type != "object" then empty else . as $t
+    | ($id | sub("(\\[[^\\[\\]]+\\])+$"; "")) as $no_br
+    | (first(([$id, $no_br][] | select(length > 0)) as $k | $t[$k] | select(type == "string")
+        | gsub("[\\x00-\\x1f\\x7f]"; "") | select(length > 0)) // "") as $v
+    | @sh "names_ok=1 name_shown=\($v)" end) catch empty;'
 # p2_files[N] is read by group fN. A 0x1e byte, never legal inside JSON, separates the files
 # in the one input, so a file that holds one is left out of it.
 p2_files=("$HOME/.claude/settings.json" "$reuse_cache_dir/usage.json" "$reuse_cache_dir/zai-usage.json"
-    "$reuse_cache_dir/or-credits.json" "$syg_reg" "$syg_manifest")
-p2_in="" p2_odd=()
+    "$reuse_cache_dir/or-credits.json" "$syg_reg" "$syg_manifest" "${SYG_STATUSLINE_MODEL_NAMES:-}")
+p2_in="" p2_odd=() names_ok="" name_shown=""
 for p2_i in "${!p2_files[@]}"; do
     p2_text=""
     # read succeeds only at a NUL byte, so success means text that is not JSON.
@@ -367,10 +376,13 @@ done
 eval "$(jq -Rrs --arg id "$model_id" "$p2_defs"'
     [split("\u001e")[] | if . == "" then [null, false] else (try [fromjson, false] catch [null, true]) end] as $s
     | ($s[0][0] | f0), ($s[1][0] | f1), ($s[2][0] | f2), ($s[3][0] | f3), ($s[4][0] | f4), ($s[5][0] | f5),
-      ($s[:6] | to_entries[] | select(.value[1]) | "p2_odd+=(\(.key))")
+      ($s[6][0] | f6),
+      ($s[:7] | to_entries[] | select(.value[1]) | "p2_odd+=(\(.key))")
 ' <<< "$p2_in" 2>/dev/null)"
 # A file that is not one JSON text gets a jq of its own, which reads up to the damage.
+# The model-name table (index 6) is skipped: a damaged table counts as no table.
 for p2_i in "${p2_odd[@]}"; do
+    [ "$p2_i" = 6 ] && continue
     eval "$(jq -r --arg id "$model_id" "$p2_defs f$p2_i" "${p2_files[p2_i]}" 2>/dev/null)"
 done
 for p2_i in set_base_url effort_want syg_repo syg_installed; do trim_nl "$p2_i"; done
@@ -688,19 +700,51 @@ output="${ctx_color}${percent}%${reset} ${gray}(${tokens_display})${reset}"
 # gradient VAR TEXT R1 G1 B1 R2 G2 B2
 gradient() {
     local _gr_text=$2 _gr_r1=$3 _gr_g1=$4 _gr_b1=$5 _gr_r2=$6 _gr_g2=$7 _gr_b2=$8
-    local _gr_len=${#_gr_text} _gr_out="" _gr_i _gr_r _gr_g _gr_b
+    local _gr_len=${#_gr_text} _gr_out="" _gr_i _gr_r _gr_g _gr_b _gr_c
     local _gr_d=$(( _gr_len > 1 ? _gr_len - 1 : 1 ))
     for (( _gr_i=0; _gr_i<_gr_len; _gr_i++ )); do
         _gr_r=$(( _gr_r1 + (_gr_r2 - _gr_r1) * _gr_i / _gr_d ))
         _gr_g=$(( _gr_g1 + (_gr_g2 - _gr_g1) * _gr_i / _gr_d ))
         _gr_b=$(( _gr_b1 + (_gr_b2 - _gr_b1) * _gr_i / _gr_d ))
-        _gr_out+="\033[38;2;${_gr_r};${_gr_g};${_gr_b}m${_gr_text:_gr_i:1}"
+        _gr_c=${_gr_text:_gr_i:1}
+        # echo -e would join a bare backslash with the colour code that follows it.
+        [ "$_gr_c" = "\\" ] && _gr_c="\\\\"
+        _gr_out+="\033[38;2;${_gr_r};${_gr_g};${_gr_b}m${_gr_c}"
     done
     trim_nl _gr_out
     printf -v "$1" '%s' "$_gr_out"
 }
+# model_pathish TEXT: succeeds when TEXT, without its trailing bracket tags, looks like a path
+# (a leading /, ~/, ./, ../ or file:; a backslash; a drive letter and :/; two or more /; or a /
+# and a .gguf, .safetensors or .bin ending, any case) or a bare hash (12 or more hex digits, or
+# the same after sha256: or sha256-). Builtins only, judged in the C locale.
+model_pathish() {
+    local LC_ALL=C _mp_t=$1 _mp_re='(\[[^][]+\])$' _mp_lc
+    while [[ $_mp_t =~ $_mp_re ]]; do _mp_t=${_mp_t%"${BASH_REMATCH[1]}"}; done
+    case $_mp_t in
+        /*|\~/*|./*|../*|file:*) return 0 ;;
+    esac
+    [[ $_mp_t == *\\* || $_mp_t =~ ^[A-Za-z]:/ || $_mp_t == */*/* ]] && return 0
+    _mp_lc=${_mp_t,,}
+    case $_mp_lc in
+        */*.gguf|*/*.safetensors|*/*.bin) return 0 ;;
+    esac
+    [[ $_mp_t =~ ^(sha256[:-])?[0-9a-fA-F]{12,}$ ]]
+}
+# The shown name (SYG_STATUSLINE_MODEL_NAMES): a table name wins; else a path or bare-hash id
+# (or shown name) reads `local model`; else nothing changes. model_id is never changed.
+model_renamed=""
+if [ -n "$name_shown" ]; then
+    model=$name_shown model_renamed=1
+elif [ -n "$names_ok" ] && { model_pathish "$model_id" || model_pathish "$model"; }; then
+    model="local model" model_renamed=1
+fi
 # Folded in the C locale: under tr_TR, ${x,,} turns I into a dotless i (GEMINI, KIMI).
-fold_model() { local LC_ALL=C; model_lc=${model,,}; }
+# A replaced name folds the id (the family colour the id gives), when the id is not empty.
+fold_model() {
+    local LC_ALL=C
+    if [ -n "$model_renamed" ] && [ -n "$model_id" ]; then model_lc=${model_id,,}; else model_lc=${model,,}; fi
+}
 fold_model
 case "$model_lc" in
     *fable*) gradient model_display "$model" 255 95 215 175 95 255 ;;  # hot pink → violet

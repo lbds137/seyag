@@ -28,7 +28,7 @@ fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 # The one env scrub: render, lane, nr, grender and drender all expand it (env -u ...).
-scrub_env=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_WHEN -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE -u SYG_STATUSLINE_REUSE_MAX_AGE)
+scrub_env=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_WHEN -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE -u SYG_STATUSLINE_REUSE_MAX_AGE -u SYG_STATUSLINE_MODEL_NAMES)
 # Requires a C.UTF-8 locale on the host (present on glibc/Ubuntu) so ${#1} counts codepoints.
 char_len() { local -x LC_ALL=C.UTF-8; printf '%s' "${#1}"; }
 if [ "$(char_len 'é')" != 1 ]; then
@@ -2312,6 +2312,114 @@ kill -KILL "$_foreign_62j" 2>/dev/null || true
 [ "$_rc_62j" = 0 ] && [ "$_alive_62j" = y ] \
     && ok "--cache-tmp: _k_wait_dead returns 0 for a PID that is not this run's, and leaves it alive" \
     || bad "--cache-tmp _k_wait_dead foreign PID: rc=$_rc_62j alive=$_alive_62j"
+
+# 63. Model-name table (SYG_STATUSLINE_MODEL_NAMES). Invented names and made-up paths only.
+mn_dir="$h/names"; mkdir -p "$mn_dir"
+MN="SYG_STATUSLINE_MODEL_NAMES=$mn_dir/t.json"
+mn_in() { # display-name id [effort]: a payload with the model pair, cwd outside any repo
+    jq -cn --arg d "$1" --arg i "$2" --arg e "${3:-}" \
+        '{model:{display_name:$d,id:$i},cwd:"/tmp"} | if $e == "" then . else .effort = {level:$e} end'
+}
+mn_show() { nr "$1" "${@:2}" | sed 's/\x1b\[[0-9;]*m//g'; } # payload [VAR=value ...]: visible text
+mn_table() { printf '%s' "$1" > "$mn_dir/t.json"; }
+
+# 63a. A table name shows for the exact id, and for the id with [1m]; the colour is the id's family
+# (opus cyan, first letter 95 215 255) even though the name has no family word.
+mn_table '{"claude-opus-5-5":"Dawn"}'
+p=$(mn_in "Opus 5.5" claude-opus-5-5)
+mn_raw=$(nr "$p" "$MN"); txt=$(mn_show "$p" "$MN")
+grep -qF 'Dawn' <<< "$txt" && ! grep -qF 'Opus' <<< "$txt" && grep -qF "${esc}[38;2;95;215;255mD" <<< "$mn_raw" \
+    && ok "model names: a table name shows for the exact id, in the colour the id gives" || bad "model names exact id: $txt"
+p=$(mn_in "Opus 5.5 (1M)" "claude-opus-5-5[1m]")
+txt=$(mn_show "$p" "$MN")
+grep -qF 'Dawn' <<< "$txt" && ! grep -qF '1M' <<< "$txt" \
+    && ok "model names: the id with [1m] shows the table name of its base id" || bad "model names [1m]: $txt"
+mn_table '{"claude-opus-5-5[1m]":"Exact","claude-opus-5-5":"Base"}'
+txt=$(mn_show "$p" "$MN")
+grep -qF 'Exact' <<< "$txt" && ! grep -qF 'Base' <<< "$txt" \
+    && ok "model names: the exact id is looked up before the id without its bracket tags" || bad "model names exact-first: $txt"
+
+# 63b. An unlisted ordinary id, and vendor/model, render exactly as without the table.
+mn_table '{"claude-opus-5-5":"Dawn"}'
+for id in claude-sonnet-5 vendor/model; do
+    p=$(mn_in "Shown $id" "$id")
+    [ "$(nr "$p" "$MN")" = "$(nr "$p")" ] \
+        && ok "model names: unlisted id [$id] renders as before" || bad "model names unlisted [$id] changed"
+done
+
+# 63c. Path and hash ids show `local model`; no part of the path or hash reaches the output.
+for id in /srv/models/example.gguf '~'/models/example.gguf 'C:\models\example.gguf' 'D:/models/x' \
+    'a/b/c' 'sub/example.gguf' 'deadbeef1234' 'sha256:0123456789abcdef'; do
+    p=$(mn_in "$id" "$id")
+    txt=$(mn_show "$p" "$MN")
+    if grep -qF 'local model' <<< "$txt" && ! grep -qF "$id" <<< "$txt" \
+        && ! grep -qE 'srv|models|example|deadbeef|0123456789|a/b|sub/|C:|D:|~/' <<< "$txt"; then
+        ok "model names: path or hash id [$id] shows local model"
+    else
+        bad "model names path/hash [$id]: $txt"
+    fi
+done
+
+# 63d. An 11-digit hex id and a name such as deadbeef-chat are not hashes: they render as before.
+for id in 12345678901 deadbeef-chat; do
+    p=$(mn_in "Shown $id" "$id")
+    [ "$(nr "$p" "$MN")" = "$(nr "$p")" ] && grep -qF "$id" <<< "$(mn_show "$p" "$MN")" \
+        && ok "model names: [$id] is not a hash and shows as before" || bad "model names hash boundary [$id]"
+done
+
+# 63e. The effort drift hint still follows the exact id when a table name is shown.
+mn_table '{"claude-opus-5-5":"Dawn"}'
+p=$(mn_in "Opus 5.5" claude-opus-5-5 low)
+txt=$(mn_show "$p" "$MN")
+grep -qF 'Dawn' <<< "$txt" && grep -qF '⚡low→high' <<< "$txt" \
+    && ok "model names: the effort drift hint follows the exact id under a table name" || bad "model names effort hint: $txt"
+
+# 63f. Unset, a missing file, damaged JSON, a JSON list and an object followed by more text:
+# byte-identical to the render without the setting, for a path id too (which then shows as before).
+p=$(mn_in /srv/models/example.gguf /srv/models/example.gguf)
+ref=$(nr "$p")
+grep -qF '/srv/models/example.gguf' <<< "$(mn_show "$p")" \
+    && ok "model names: a path id shows as before with no table (baseline)" || bad "model names baseline path: $ref"
+printf '%s' '{"/srv/models/example.gguf":"X"' > "$mn_dir/damaged.json"
+printf '%s' '["claude-opus-5-5"]' > "$mn_dir/list.json"
+printf '%s' '{"claude-opus-5-5":"Dawn"} trailing' > "$mn_dir/more.json"
+bad_mn=0
+for f in "$mn_dir/absent.json" "$mn_dir/damaged.json" "$mn_dir/list.json" "$mn_dir/more.json"; do
+    [ "$(nr "$p" "SYG_STATUSLINE_MODEL_NAMES=$f")" = "$ref" ] || { bad_mn=1; echo "  table [$f] changed the bytes"; }
+done
+[ "$bad_mn" = 0 ] && ok "model names: missing, damaged, list and trailing-text tables change nothing, path id included" \
+    || bad "model names no-table bytes"
+mn_table '{"claude-opus-5-5":"Dawn"}'
+[ "$(nr "$(mn_in "Sonnet 5" claude-sonnet-5)" "$MN")" = "$(nr "$(mn_in "Sonnet 5" claude-sonnet-5)")" ] \
+    && ok "model names: a valid table leaves other ids alone" || bad "model names valid table, other id"
+
+# 63g. A table value that is a number, a list or empty counts as not listed.
+p=$(mn_in "Opus 5.5" claude-opus-5-5)
+ref=$(nr "$p")
+bad_mv=0
+for v in '{"claude-opus-5-5":5}' '{"claude-opus-5-5":["Dawn"]}' '{"claude-opus-5-5":""}'; do
+    mn_table "$v"
+    [ "$(nr "$p" "$MN")" = "$ref" ] || { bad_mv=1; echo "  value [$v] changed the bytes"; }
+done
+[ "$bad_mv" = 0 ] && ok "model names: a number, a list or an empty value counts as not listed" || bad "model names value types"
+
+# 63h. A value that holds $(...), a quote and a control character runs nothing and shows without
+# the control character. The made-up file path is what a command would create.
+inj="A\$(touch $h/pwned)\"B"$'\001'"C"
+jq -cn --arg v "$inj" '{"claude-opus-5-5":$v}' > "$mn_dir/t.json"
+p=$(mn_in "Opus 5.5" claude-opus-5-5)
+mn_raw=$(nr "$p" "$MN"); txt=$(mn_show "$p" "$MN")
+if [ ! -e "$h/pwned" ] && grep -qF "A\$(touch $h/pwned)\"BC" <<< "$txt" && ! grep -q $'\001' <<< "$mn_raw"; then
+    ok "model names: a value with \$(...), a quote and a control character runs nothing and drops the control character"
+else
+    bad "model names value safety: $txt"
+fi
+
+# 63i. A backslash in a shown name shows as itself, with the colour codes around it intact.
+mn_table '{"claude-opus-5-5":"A\\B\\"}'
+txt=$(mn_show "$(mn_in "Opus 5.5" claude-opus-5-5)" "$MN")
+grep -qF 'A\B\' <<< "$txt" && ! grep -qF '033[' <<< "$txt" \
+    && ok "model names: a backslash in a name shows as itself" || bad "model names backslash: $txt"
 
 unset TZ LC_ALL
 
