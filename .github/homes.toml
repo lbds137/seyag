@@ -36,6 +36,7 @@ max = 11
 decided = "seeded 2026-12-20 from homes-check --report; probe files are out of scope"
 
 # One slug rule: lib/session_common.py slug_of. bin/classifier-denials keeps its copy: its Python is inline in a bash script with no lib path.
+# The pattern does not see a single-quoted replacement, a `[^a-zA-Z0-9]` class, or a shell spelling (sed, tr, `${x//}`).
 [[count]]
 job = "project-slug"
 pattern = "\\[\\^A-Za-z0-9\\]\", \"-\""

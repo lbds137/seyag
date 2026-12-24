@@ -123,11 +123,17 @@ if (( reuse_max > 0 )) && reuse_sid_ok "$reuse_sid"; then
 fi
 # <<< reuse-check
 
+# clean: the jq definition that makes a shown name safe to print, put in front of the first pass
+# and of p2_defs. It drops the set plugins/seyag/hooks/lib/pr_claim_diff.py's _MARKED marks (C0,
+# DEL, the C1 controls, U+061C, U+200E, U+200F, U+2028 to U+202E, U+2066 to U+2069), plus tab and
+# newline, which are C0 too.
+clean_def='def clean: tostring | gsub("[\\x00-\\x1f\\x7f\u0080-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]"; "");'
+
 # Extract values using jq
 if command -v jq &> /dev/null; then
     # One jq pass for all scalar fields (statusline runs often; keep it cheap).
     # Fallbacks: percent prefers the native used_percentage, else computed below.
-    eval "$(jq -r '
+    eval "$(jq -r "$clean_def"'
         def n(x): x // 0;
         @sh "current_tokens=\(
             (.context_window.current_usage // {}) as $u
@@ -135,7 +141,7 @@ if command -v jq &> /dev/null; then
         )",
         @sh "native_percent=\(.context_window.used_percentage // "")",
         @sh "context_max=\(.context_window.context_window_size // 200000)",
-        @sh "model=\(.model.display_name // .model.id // "unknown")",
+        @sh "model=\(first([.model.display_name, .model.id][] | select(. != null and . != false) | clean | select(length > 0)) // "unknown")",
         @sh "model_id=\(.model.id // "")",
         @sh "cwd=\(.cwd // "")",
         @sh "cost_usd=\(.cost.total_cost_usd // 0)",
@@ -307,7 +313,7 @@ zai_fields='[.five_hour_pct // "", .week_pct // "", .five_hour_reset_at // 0, .w
 # tags and letter-initial colon tags such as `:nitro`) — never arbitrary prefixes, so
 # glm-5.3-flash-x never inherits the effortLevel of glm-5.3 or glm-5.3-flash, nor a dated id
 # (claude-opus-5-5-20261101) that of its alias: key modelSettings by the exact reported id.
-p2_defs='
+p2_defs="$clean_def"'
 def text: if type == "array" or type == "object" then tojson else . end;
 def iso_epoch:
     capture("^(?<t>[12][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})([.][0-9]+)?(Z|(?<s>[+-])(?<h>0[0-9]|1[0-4]):(?<m>[0-5][0-9]))\\z")
@@ -354,13 +360,12 @@ def f4: try ([.plugins // {} | to_entries[] | select(.key | startswith("seyag@")
 def f5: try ((.version // empty) | @sh "syg_repo=\(text)") catch empty;
 # f6: the model-name table (SYG_STATUSLINE_MODEL_NAMES). A JSON object sets names_ok;
 # its non-empty string for the exact id, else for the id without its bracket tags, sets name_shown
-# with control characters removed: C0, DEL, the C1 controls (U+0080-U+009F) and the bidi
-# embedding, override and isolate characters (U+202A-U+202E, U+2066-U+2069).
+# with the characters `clean` drops (its definition is above the first jq pass).
 # Anything else (a list, a number, an empty string) is not listed.
 def f6: try (if type != "object" then empty else . as $t
     | ($id | sub("(\\[[^\\[\\]]+\\])+$"; "")) as $no_br
     | (first(([$id, $no_br][] | select(length > 0)) as $k | $t[$k] | select(type == "string")
-        | gsub("[\\x00-\\x1f\\x7f\u0080-\u009f\u202a-\u202e\u2066-\u2069]"; "") | select(length > 0)) // "") as $v
+        | clean | select(length > 0)) // "") as $v
     | @sh "names_ok=1 name_shown=\($v)" end) catch empty;'
 # p2_files[N] is read by group fN. A 0x1e byte, never legal inside JSON, separates the files
 # in the one input, so a file that holds one is left out of it.
@@ -601,7 +606,8 @@ pct_color() {
 # the locale assignment's setlocale warning is silenced and the count falls
 # back to the inherited locale. Split once at each \033[ (0x1f stands for it), so the cost
 # stays linear. A marker without the rest of a color code is text and counts.
-# A backslash pair (gradient's doubled backslash, which echo -e prints as one) counts as one column.
+# Every doubled backslash in the line counts as one column (echo -e prints one), not only the ones
+# gradient doubles.
 visible_width() {
     local LC_ALL=C.UTF-8 2>/dev/null
     local _vw_text=${2//$'\x1f'/x} _vw_out _vw_p _vw_rest _vw_parts=()

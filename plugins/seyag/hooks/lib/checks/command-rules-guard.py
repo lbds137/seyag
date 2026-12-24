@@ -14,7 +14,9 @@ Forms: each simple command bash would run (shell_quotes.simple_commands) is judg
 in two spellings. The first is its words with runners unwrapped, redirections
 stripped and words[0] reduced to its basename, joined by spaces. For git, the
 second drops git's global options (commit_diff.parse_git), so `git -C /x stash pop`
-meets `git stash pop*`.
+meets `git stash pop*`. Each spelling is matched twice: with its whitespace collapsed, and with
+its ends trimmed as well, so a trailing empty argument or a quoted last word that ends in a
+space still meets an exact pattern.
 
 Verdict: any deny match anywhere in the command wins over every ask match;
 otherwise the first match in command order, then file order. A deny is
@@ -107,9 +109,10 @@ def _forms(argv):
         _dir, sub, rest = commit_diff.parse_git(words[1:], "/")
         if sub is not None:
             forms.append(" ".join(["git", sub] + rest))
-    # Collapsed, not trimmed: the end space of `rm -rf ""` is what `rm -rf *` matches.
-    # Each collapsed form also gets its trimmed twin, so an exact pattern still meets
-    # `rm -rf / ""`; no duplicates, and no empty twin.
+    # Both spellings are kept for two reasons. The collapsed one keeps the end space that an
+    # empty last argument leaves (`rm -rf ""` ends in a space, which `rm -rf *` must meet); the
+    # trimmed twin lets an exact pattern meet a form with a trailing empty argument or a quoted
+    # word that ends in a space (`rm -rf / ""` meets `rm -rf /`). No duplicates, and no empty twin.
     out = []
     for form in forms:
         collapsed = re.sub(r"\s+", " ", form)

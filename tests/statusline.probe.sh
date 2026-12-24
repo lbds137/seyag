@@ -2452,6 +2452,58 @@ else
     bad "model names C1/bidi in a table name: $txt"
 fi
 
+# 63g. Table name with the range ends U+0080, U+009F, U+202A and U+2069: dropped, the letters show.
+jq -cn '{"claude-opus-5-5": "\u0080Ka\u009fi\u202ad\u2069"}' > "$mn_dir/t.json"
+p=$(mn_in "Opus 5.5" claude-opus-5-5)
+mn_raw=$(nr "$p" "$MN"); txt=$(mn_show "$p" "$MN")
+if grep -qF 'Kaid' <<< "$txt" && ! grep -qF $'\xc2\x80' <<< "$mn_raw" && ! grep -qF $'\xc2\x9f' <<< "$mn_raw" \
+    && ! grep -qF $'\xe2\x80\xaa' <<< "$mn_raw" && ! grep -qF $'\xe2\x81\xa9' <<< "$mn_raw"; then
+    ok "model names: range-end controls in a table name are dropped, the letters show"
+else
+    bad "model names range-end controls in a table name: $txt"
+fi
+
+# 63h. Table name with U+061C, U+200E, U+200F, U+2028 and U+2029: dropped, the letters show.
+jq -cn '{"claude-opus-5-5": "Ka\u061c\u200ei\u200f\u2028d\u2029"}' > "$mn_dir/t.json"
+p=$(mn_in "Opus 5.5" claude-opus-5-5)
+mn_raw=$(nr "$p" "$MN"); txt=$(mn_show "$p" "$MN")
+if grep -qF 'Kaid' <<< "$txt" && ! grep -qF $'\xd8\x9c' <<< "$mn_raw" && ! grep -qF $'\xe2\x80\x8e' <<< "$mn_raw" \
+    && ! grep -qF $'\xe2\x80\x8f' <<< "$mn_raw" && ! grep -qF $'\xe2\x80\xa8' <<< "$mn_raw" \
+    && ! grep -qF $'\xe2\x80\xa9' <<< "$mn_raw"; then
+    ok "model names: direction marks and line separators in a table name are dropped"
+else
+    bad "model names direction marks and line separators in a table name: $txt"
+fi
+
+# 63i. Stdin display name with U+009B, U+202E and U+200F, and no table: dropped, the letters show.
+mn_table '{}'
+p=$(jq -cn '{model:{display_name:"Ka\u009bi\u202ed\u200f",id:"claude-opus-5-5"},cwd:"/tmp"}')
+mn_raw=$(nr "$p" "$MN"); txt=$(mn_show "$p" "$MN")
+if grep -qF 'Kaid' <<< "$txt" && ! grep -qF $'\xc2\x9b' <<< "$mn_raw" && ! grep -qF $'\xe2\x80\xae' <<< "$mn_raw" \
+    && ! grep -qF $'\xe2\x80\x8f' <<< "$mn_raw"; then
+    ok "model names: control and bidi characters in the stdin name are dropped"
+else
+    bad "model names control and bidi characters in the stdin name: $txt"
+fi
+
+# 63j. Stdin display name of control characters only: the id shows in its place.
+p=$(jq -cn '{model:{display_name:"\u0001\u009b\u202e\u200f",id:"claude-opus-5-5"},cwd:"/tmp"}')
+mn_raw=$(nr "$p" "$MN"); txt=$(mn_show "$p" "$MN")
+if grep -qF 'claude-opus-5-5' <<< "$txt" && ! grep -qF $'\xc2\x9b' <<< "$mn_raw" && ! grep -qF $'\xe2\x80\xae' <<< "$mn_raw"; then
+    ok "model names: a stdin name of control characters only shows the id"
+else
+    bad "model names a stdin name of control characters only: $txt"
+fi
+
+# 63k. A numeric display name (5) shows, and the rest of the line still renders.
+p=$(jq -cn '{model:{display_name:5,id:"claude-opus-5-5"},cwd:"/tmp"}')
+txt=$(mn_show "$p" "$MN")
+if grep -qF '· 5 ·' <<< "$txt" && grep -qF 'session' <<< "$txt"; then
+    ok "model names: a numeric display name shows, and the rest of the line renders"
+else
+    bad "model names numeric display name: $txt"
+fi
+
 # 63m. Wrap width counts a backslash once. The route is pinned to Anthropic first: earlier rows
 # leave a z.ai route whose reset arrows change with the clock. The name has seven backslashes; its
 # equal-length control has x in their place, so both are the same width on screen. The width is

@@ -15,7 +15,9 @@
 # mostly names a program's whole output, not one transcript line, so it stays out of the name
 # set the rule reads); json.load on a file; `from json import loads`; Python in a `python3 -c`
 # string, an unquoted heredoc, or a Python heredoc nested inside another quoted heredoc; readers
-# written in jq (`fromjson?` skips such a line already).
+# written in jq (`fromjson?` skips such a line already). A heredoc whose python is a variable
+# (`"${PY:-python3}" -`) and whose marker has no PY is not read; the word python elsewhere on the
+# heredoc's line makes it read as Python.
 #
 # Rows: the tree is clean (at least 20 sites judged), then one self-test row per fixture.
 #
