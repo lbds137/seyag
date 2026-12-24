@@ -15,6 +15,7 @@ No top-level side effects: importing this module runs nothing.
 import json
 import os
 import re
+import time
 
 import json_fields
 import model_id
@@ -35,6 +36,7 @@ BUILTIN_MODEL = {
 SILENT = (0, "", "")
 MAX_FILES = 500
 MAX_FRONTMATTER_BYTES = 65536
+PRUNE_AFTER_SECS = 14 * 86400
 
 
 def _valid_id(value):
@@ -43,10 +45,19 @@ def _valid_id(value):
     return bool(re.fullmatch(r"[A-Za-z0-9._-]+", value)) and value not in (".", "..")
 
 
+_QUOTED_END_RE = re.compile(r"(?:[ \t]*|[ \t]+#.*)\Z")
+
+
 def _scalar(value):
-    """A frontmatter value: one pair of quotes stripped, or for an unquoted
-    value a trailing ` #comment` cut."""
+    """A frontmatter value: a quoted value ends at the next same quote when
+    only whitespace or a ` #comment` follows; otherwise one pair of matching
+    outer quotes is stripped, or for an unquoted value a trailing ` #comment`
+    is cut."""
     v = value.strip()
+    if v[:1] in ("\"", "'"):
+        end = v.find(v[0], 1)
+        if end != -1 and _QUOTED_END_RE.match(v, end + 1):
+            return v[1:end]
     if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
         return v[1:-1]
     return v.split(" #", 1)[0].strip()
@@ -88,13 +99,14 @@ def _frontmatter(path):
     return name, model or ""
 
 
-def _md_files(folder):
+def _md_files(folder, budget):
     """(path, subfolder parts) for each *.md under `folder`, sorted, links to
-    directories not followed, at most MAX_FILES files."""
-    count = [0]
+    directories not followed. `budget` is a one-item list holding the files
+    still allowed; it is shared across folders and drawn down as files are
+    yielded."""
 
     def walk(d, parts):
-        if count[0] >= MAX_FILES:
+        if budget[0] <= 0:
             return
         try:
             entries = sorted(os.listdir(d))
@@ -107,19 +119,23 @@ def _md_files(folder):
             if os.path.isdir(p):
                 yield from walk(p, parts + [entry])
             elif entry.endswith(".md") and os.path.isfile(p):
-                if count[0] >= MAX_FILES:
+                if budget[0] <= 0:
                     return
-                count[0] += 1
+                budget[0] -= 1
                 yield p, parts
 
     yield from walk(folder, [])
 
 
-def _find_in(folder, wanted, plugin=None):
+def _find_in(folder, wanted, plugin=None, budget=None):
     """(True, model) for the first file under `folder` whose id is `wanted`,
     else None. Plain match: the frontmatter name. Plugin match: the plugin
-    name, the subfolders, then the frontmatter name, joined with ':'."""
-    for path, parts in _md_files(folder):
+    name, the subfolders, then the frontmatter name, joined with ':'. A
+    `budget` list is shared with the caller; None gives this folder its own
+    MAX_FILES."""
+    if budget is None:
+        budget = [MAX_FILES]
+    for path, parts in _md_files(folder, budget):
         fm = _frontmatter(path)
         if fm is None or fm[0] is None:
             continue
@@ -175,8 +191,9 @@ def _definition(subagent_type, cwd):
         hit = _plugin_definition(subagent_type)
     else:
         hit = None
+        budget = [MAX_FILES]
         for d in _project_chain(cwd):
-            hit = _find_in(os.path.join(d, ".claude", "agents"), subagent_type)
+            hit = _find_in(os.path.join(d, ".claude", "agents"), subagent_type, budget=budget)
             if hit is not None:
                 break
         if hit is None:
@@ -185,7 +202,7 @@ def _definition(subagent_type, cwd):
                 home = os.environ.get("HOME", "")
                 config_dir = os.path.join(home, ".claude") if home else ""
             if config_dir:
-                hit = _find_in(os.path.join(config_dir, "agents"), subagent_type)
+                hit = _find_in(os.path.join(config_dir, "agents"), subagent_type, budget=budget)
     if hit is None:
         return False, ""
     return hit
@@ -201,21 +218,57 @@ def _emit(text):
     return (0, out + "\n", "")
 
 
+def _prune_callers(parent, keep):
+    """Remove the sibling caller folders under `parent` (not `keep`) whose
+    mtime is over PRUNE_AFTER_SECS old: their regular files, then the folder.
+    Links are never followed, and every error is ignored."""
+    cutoff = time.time() - PRUNE_AFTER_SECS
+    try:
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                try:
+                    if entry.name == keep or not entry.is_dir(follow_symlinks=False):
+                        continue
+                    if entry.stat(follow_symlinks=False).st_mtime >= cutoff:
+                        continue
+                    with os.scandir(entry.path) as inner:
+                        for f in inner:
+                            try:
+                                if f.is_file(follow_symlinks=False):
+                                    os.unlink(f.path)
+                            except OSError:
+                                pass
+                    os.rmdir(entry.path)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
 def _claim(sid, aid, key):
     """The once-per-caller marker. True when this call should warn, False when
     an earlier call already warned for this caller and alias, None when no
     marker can be kept (an id missing or invalid, or the state folder cannot
-    be written): warn without one."""
+    be written): warn without one. A new caller folder prunes the old ones."""
     if not _valid_id(sid) or (aid and not _valid_id(aid)):
         return None
     caller = sid + ("." + aid if aid else "")
     state_base = os.environ.get("XDG_STATE_HOME") or os.path.join(
         os.environ.get("HOME", ""), ".local", "state")
-    state_dir = os.path.join(state_base, "seyag", "subagent-alias-notice", caller)
+    parent = os.path.join(state_base, "seyag", "subagent-alias-notice")
+    state_dir = os.path.join(parent, caller)
     try:
-        os.makedirs(state_dir, exist_ok=True)
+        os.makedirs(parent, exist_ok=True)
     except OSError:
         return None
+    try:
+        os.makedirs(state_dir)
+    except FileExistsError:
+        pass
+    except OSError:
+        return None
+    else:
+        _prune_callers(parent, caller)
     try:
         fd = os.open(os.path.join(state_dir, key), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
@@ -292,14 +345,14 @@ def _check(payload_text):
                 + '" (from ' + source + '), and in this session "' + resolved
                 + '" maps to "' + real + '" through ' + var
                 + ', which is not a Claude model id. If the work needs a Claude model, do not send it this way. '
-                + 'If the mapping is intended, carry on. Shown once per session for "' + resolved + '".')
+                + 'If the mapping is intended, carry on. Shown once to each caller for "' + resolved + '".')
     else:
         if source != SUBAGENT_VAR or not model_id.is_other_model(value):
             return SILENT
         key = "subagent-variable"
         text = ('subagent-alias-notice: this subagent takes its model from CLAUDE_CODE_SUBAGENT_MODEL, which is "'
                 + value + '", not a Claude model id. If the work needs a Claude model, do not send it this way. '
-                + 'If the setting is intended, carry on. Shown once per session.')
+                + 'If the setting is intended, carry on. Shown once to each caller.')
     text += force_note
 
     sid = json_fields.s(payload.get("session_id"))
