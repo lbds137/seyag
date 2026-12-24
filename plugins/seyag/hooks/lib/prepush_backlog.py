@@ -12,6 +12,10 @@ Two entrypoints (importable or runnable via CLI):
   - `lint_commits(commits, backlog_lint_bin, project_dir)` /
     `--lint <backlog_lint_bin> <project_dir>`:
     extracts each commit's backlog store and runs `backlog-lint`.
+  - `reused_ids(commit, remote)` / `--reused-ids <remote>` (stdin: the
+    `--touched` lines): refuses a push that adds a task id the remote's
+    integration tip already uses under another file name (TASK-570). The tip
+    is refreshed by a fetch only when the commit adds an id.
 
 Pure Python 3 stdlib, no top-level side effects, prepush_env.git_env() on every
 git call (replace refs and grafts ignored). Never invokes `backlog doctor --fix`.
@@ -226,6 +230,190 @@ def _extract_backlog_tree(commit, dest_dir):
     return True
 
 
+# Task files the id check reads: `.md` names directly in these directories.
+TASK_DIRS = ("backlog/tasks", "backlog/completed", "backlog/archive/tasks")
+FETCH_SECONDS = 20
+# (remote, branch) -> whether its fetch worked: one push fetches and notes once.
+_FETCH_OUTCOME = {}
+
+
+def _task_records(rev):
+    """Task files of `rev` as `(key, id, name, path, blob_sha)`, read by
+    `ls-tree -z`. The id is the name up to the first " - "; the key is the id
+    without case. Non-UTF-8 names are decoded with surrogateescape."""
+    raw = _git_run(["ls-tree", "-r", "-z", "--full-tree", rev, "--", *TASK_DIRS])
+    recs = []
+    for rec in raw.split(b"\x00"):
+        if not rec:
+            continue
+        if b"\t" not in rec:
+            raise BacklogCheckError(f"git ls-tree: malformed record for {rev[:12]}")
+        meta, path_bytes = rec.split(b"\t", 1)
+        meta_parts = meta.decode("ascii", "replace").split()
+        if len(meta_parts) != 3:
+            raise BacklogCheckError(f"git ls-tree: malformed header for {rev[:12]}")
+        mode, obj_type, sha = meta_parts
+        if mode not in REGULAR_MODES or obj_type != "blob":
+            continue
+        path = path_bytes.decode("utf-8", "surrogateescape")
+        directory, _, name = path.rpartition("/")
+        if directory not in TASK_DIRS or not name.endswith(".md"):
+            continue
+        tid, sep, _rest = name.partition(" - ")
+        if not sep or not tid:
+            continue
+        recs.append((tid.lower(), tid, name, path, sha))
+    return recs
+
+
+def _created_date(blob_sha):
+    """The `created_date` of a task file's frontmatter, quotes stripped, or None."""
+    lines = _git_run(["cat-file", "blob", blob_sha]).decode("utf-8", "replace").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        m = re.match(r"created_date:\s*(.*)$", line.strip())
+        if m:
+            return m.group(1).strip().strip("'\"")
+    return None
+
+
+def _same_dated_task(mine_sha, theirs_sha):
+    """True when both files carry the same created_date and it has a time (a ':')."""
+    date = _created_date(mine_sha)
+    return bool(date) and date == _created_date(theirs_sha) and ":" in date
+
+
+def _merge_base(commit, tip_sha):
+    try:
+        r = subprocess.run(
+            ["git", "merge-base", commit, tip_sha],
+            capture_output=True,
+            timeout=120,
+            env=prepush_env.git_env(),
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        raise BacklogCheckError(f"git merge-base: {e}") from e
+    if r.returncode == 1:
+        return None  # no common ancestor
+    if r.returncode != 0:
+        raise BacklogCheckError("git merge-base failed")
+    return r.stdout.decode("ascii", "replace").strip() or None
+
+
+def _integration_tip(remote):
+    """`(ref, branch, sha)` of `refs/remotes/<remote>/HEAD` when it resolves, else
+    `.../main`, else `.../master`; None when none does."""
+    for name in ("HEAD", "main", "master"):
+        ref = f"refs/remotes/{remote}/{name}"
+        sha = _git_verify_commit(ref)
+        if sha is None:
+            continue
+        branch = name
+        if name == "HEAD":
+            branch = _default_branch(remote)
+        return ref, branch, sha
+    return None
+
+
+def _default_branch(remote):
+    """The branch origin/HEAD names, or "HEAD" when it is not a symbolic ref."""
+    try:
+        r = subprocess.run(
+            ["git", "symbolic-ref", "-q", f"refs/remotes/{remote}/HEAD"],
+            capture_output=True,
+            timeout=30,
+            env=prepush_env.git_env(),
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        raise BacklogCheckError(f"git symbolic-ref: {e}") from e
+    prefix = f"refs/remotes/{remote}/"
+    target = r.stdout.decode("utf-8", "replace").strip()
+    if r.returncode == 0 and target.startswith(prefix):
+        return target[len(prefix):]
+    return "HEAD"
+
+
+def _fetch_outcome(remote, branch):
+    key = (remote, branch)
+    if key not in _FETCH_OUTCOME:
+        env = prepush_env.git_env()
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        try:
+            r = subprocess.run(
+                ["git", "fetch", "-q", "--no-tags", remote, branch],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=FETCH_SECONDS,
+                env=env,
+            )
+            ok = r.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if not ok:
+            print(
+                f"seyag pre-push: note: could not fetch {remote}; task ids are checked "
+                "against the last fetch.",
+                file=sys.stderr,
+            )
+        _FETCH_OUTCOME[key] = ok
+    return _FETCH_OUTCOME[key]
+
+
+def _new_task_records(commit, tip_sha):
+    """The commit's task files whose id the merge base with the tip does not hold."""
+    base = _merge_base(commit, tip_sha)
+    if base is None:
+        return []
+    base_keys = {rec[0] for rec in _task_records(base)}
+    return [rec for rec in _task_records(commit) if rec[0] not in base_keys]
+
+
+def check_reused_ids(commit, remote):
+    """`(branch, clashes)`: each clash is `(id, mine_path, theirs_path)`, a new id
+    the remote's integration tip holds under another file name. The tip is
+    refreshed by a fetch only when the commit adds a task id to it."""
+    if not remote:
+        return None, []
+    tip = _integration_tip(remote)
+    if tip is None:
+        return None, []
+    _ref, branch, tip_sha = tip
+    if not _new_task_records(commit, tip_sha):
+        return branch, []
+    if _fetch_outcome(remote, branch):
+        tip = _integration_tip(remote)
+        if tip is None:
+            return None, []
+        _ref, branch, tip_sha = tip
+    new = _new_task_records(commit, tip_sha)
+    if not new:
+        return branch, []
+    tip_recs = _task_records(tip_sha)
+    clashes = []
+    for key in dict.fromkeys(rec[0] for rec in new):
+        mine = [rec for rec in new if rec[0] == key]
+        theirs = [rec for rec in tip_recs if rec[0] == key]
+        if not theirs:
+            continue
+        mine_names = {rec[2] for rec in mine}
+        if any(rec[2] in mine_names for rec in theirs):
+            continue  # the tip holds this branch's own file name: the same task
+        for m in mine:
+            for t in theirs:
+                if _same_dated_task(m[4], t[4]):
+                    continue  # merged and retitled: equal created_date with a time
+                clashes.append((m[1], m[3], t[3]))
+    return branch, clashes
+
+
+def reused_ids(commit, remote):
+    """`(id, mine, theirs)` file paths for each reused task id; [] when none."""
+    return check_reused_ids(commit, remote)[1]
+
+
 def lint_commits(commits, backlog_lint_bin, project_dir):
     """Run `backlog-lint --store <tmpdir>` for each `(local_ref, commit)`.
     Returns 0 when all pass, 1 when any fail or error."""
@@ -339,8 +527,55 @@ def _main(argv):
             commits.append((parts[0], parts[1]))
         return lint_commits(commits, backlog_lint_bin, project_dir)
 
+    if len(argv) >= 1 and argv[0] == "--reused-ids":
+        remote = argv[1] if len(argv) >= 2 else ""
+        commits = []
+        for raw in sys.stdin.read().split("\n"):
+            if raw.endswith("\r"):
+                raw = raw[:-1]
+            if not raw:
+                continue
+            parts = raw.split(" ")
+            if len(parts) != 2 or not all(parts):
+                print(
+                    f"seyag pre-push: internal error (unexpected touched line: {raw[:80]!r}); "
+                    "refusing the push (set SYG_PRE_PUSH_TASK_ID_CHECK=0 to bypass this check).",
+                    file=sys.stderr,
+                )
+                return 1
+            commits.append((parts[0], parts[1]))
+        refused = False
+        for local_ref, commit in commits:
+            try:
+                branch, clashes = check_reused_ids(commit, remote)
+            except (OSError, BacklogCheckError) as e:
+                print(
+                    f"seyag pre-push: internal error ({e}); refusing the push "
+                    "(set SYG_PRE_PUSH_TASK_ID_CHECK=0 to bypass this check).",
+                    file=sys.stderr,
+                )
+                return 1
+            if clashes:
+                refused = True
+                print(
+                    f"seyag pre-push: blocked: {local_ref} adds a task id that {remote}/{branch} "
+                    "already uses:",
+                    file=sys.stderr,
+                )
+                for tid, mine, theirs in clashes:
+                    print(f"  {tid}: {mine} and {theirs}", file=sys.stderr)
+        if refused:
+            print(
+                "Give your file a free id (its file name, its `id:` line and any references to it), "
+                "commit, and push again. SYG_PRE_PUSH_TASK_ID_CHECK=0 turns this check off.",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
+
     print(
-        "usage: prepush_backlog.py --touched <buf> [remote] | --lint <backlog-lint> [project_dir]",
+        "usage: prepush_backlog.py --touched <buf> [remote] | --lint <backlog-lint> [project_dir] "
+        "| --reused-ids <remote>",
         file=sys.stderr,
     )
     return 2
