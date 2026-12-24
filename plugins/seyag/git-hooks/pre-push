@@ -24,6 +24,13 @@
 #      SYG_PRE_PUSH_BACKLOG_LINT (default 1 = on; 0 disables, from env or
 #      config.toml / .claude/seyag.toml). Non-backlog pushes on private repos
 #      never load config.toml, except when it holds the word "secret" (item 2).
+#      The task-id check (TASK-570) runs beside the lint on the same pushed
+#      ranges, under its own switch: it refuses a push that adds a backlog task
+#      id the remote's integration tip (origin/HEAD, else main, else master)
+#      already uses under another file name. The tip is fetched first, when the
+#      push adds an id (a failed fetch is a note: the last fetch is used).
+#      SYG_PRE_PUSH_TASK_ID_CHECK (default 1; 0 disables, from the same sources
+#      as the lint's switch) controls it. Both run even when the first refuses.
 #
 # INSTALL: `seyag-git-hooks install --global` points the global
 # `core.hooksPath` at a stable dispatcher dir,
@@ -77,6 +84,9 @@
 # not run.
 #
 # KNOWN GAPS (accepted):
+#   - Task ids (TASK-570): an id reused only on another unmerged branch passes,
+#     because the check reads the integration tip alone; a merged and retitled
+#     task whose created_date has no time is refused.
 #   - Secret scan: gitleaks' own rules decide what is a secret (the default ones
 #     skip whole paths such as *.bin, *.pdf and images); archives are not
 #     unpacked, and file names and Git LFS content are not scanned. git older
@@ -234,11 +244,13 @@ if [ -n "$_syg_secret" ] && ! command -v python3 >/dev/null 2>&1; then
 fi
 
 # Fast path: private repo with the secret scan off AND backlog-lint disabled in
-# env (or no python3 on PATH) AND the direct-push check off (SYG_DIRECT_PUSH=0)
+# env (or no python3 on PATH) AND the task-id check disabled in env (or no python3
+# on PATH, TASK-570) AND the direct-push check off (SYG_DIRECT_PUSH=0)
 # chains straight to the repo's own pre-push without buffering stdin or loading
 # config. The direct-push check (TASK-292) is on by default, so this path is rare.
 if [ "$PUBLIC" != "true" ]; then
   if [ -z "$_syg_secret" ] && { [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; } \
+    && { [ "${SYG_PRE_PUSH_TASK_ID_CHECK:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; } \
     && [ "${SYG_DIRECT_PUSH:-1}" = "0" ]; then
     own=$(own_hook) || exit 0
     exec "$own" "$@"
@@ -322,19 +334,27 @@ if [ -n "$_syg_secret" ]; then
   python3 -I -B "$LIB/prepush_secrets.py" "$BUF" "${1:-}" "$_syg_secret" || exit 1
 fi
 
-# Backlog-lint check (public or private): probe for pushed ranges touching
-# backlog/** BEFORE loading config.toml so non-backlog pushes on private repos
-# never invoke syg_config_env.
-if [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ] && command -v python3 >/dev/null 2>&1; then
+# Backlog-lint and task-id check (public or private): probe for pushed ranges
+# touching backlog/** BEFORE loading config.toml so non-backlog pushes on private
+# repos never invoke syg_config_env. The probe runs when either switch is on in
+# env; each switch is read again after the config loads. Both checks run in one
+# subshell, and both run even when the first refuses (TASK-570).
+if { [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ] || [ "${SYG_PRE_PUSH_TASK_ID_CHECK:-1}" != "0" ]; } \
+  && command -v python3 >/dev/null 2>&1; then
   TOUCHED=$(python3 -I -B "$LIB/prepush_backlog.py" --touched "$BUF" "${1:-}")
   rc=$?
   [ "$rc" -eq 0 ] || exit 1
   if [ -n "$TOUCHED" ]; then
     (
       _syg_load_config
+      _syg_rc=0
       if [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ]; then
-        printf '%s\n' "$TOUCHED" | python3 -I -B "$LIB/prepush_backlog.py" --lint "$BIN/backlog-lint" "$_syg_pdir"
+        printf '%s\n' "$TOUCHED" | python3 -I -B "$LIB/prepush_backlog.py" --lint "$BIN/backlog-lint" "$_syg_pdir" || _syg_rc=1
       fi
+      if [ "${SYG_PRE_PUSH_TASK_ID_CHECK:-1}" != "0" ]; then
+        printf '%s\n' "$TOUCHED" | python3 -I -B "$LIB/prepush_backlog.py" --reused-ids "${1:-}" || _syg_rc=1
+      fi
+      exit "$_syg_rc"
     )
     rc=$?
     [ "$rc" -eq 0 ] || exit 1
