@@ -6,7 +6,8 @@
 # on invalid SYG_WORKTREE_BRANCH_RE (exit 0 + additionalContext JSON on stdout),
 # adds under SYG_WORKTREE_ROOTS roots, the opt-in SYG_WORKTREE_STEER=1 deny,
 # and default-pattern parity across safe-worktree-clean, worktree-transfer,
-# worktree-branch-guard.sh, and knobs.tsv.
+# worktree-branch-guard.sh, and knobs.tsv, and a name only a remote has (git
+# creates that local branch from the remote ref, with or without -b/-B).
 #
 # Usage: hooks/worktree-branch-guard.probe.sh   (from anywhere)
 
@@ -548,6 +549,73 @@ export SYG_WORKTREE_STEER=true
 check_pass "steer=true (any value but 1): add outside .claude/worktrees allows" \
   "git worktree add -b worktree-agent-s $OTHER/s HEAD" "$REPO"
 unset SYG_WORKTREE_STEER TMPDIR
+
+# --- 8. A name only a remote has: git creates that branch, -b or not ----------
+# Refs are written straight into the fixture (no fetch): all at HEAD.
+for ref in refs/remotes/origin/rfeat refs/remotes/origin/a/rdeep refs/remotes/origin/rboth \
+  refs/remotes/second/rboth refs/remotes/origin/worktree-agent-r refs/remotes/origin/rlocal \
+  refs/remotes/origin/rtag; do
+  git -C "$REPO" update-ref "$ref" HEAD
+done
+git -C "$REPO" branch rlocal HEAD
+git -C "$REPO" tag rtag HEAD
+
+check_deny "remote-only name without -b denies" \
+  "git worktree add .claude/worktrees/r1 rfeat" "$REPO" \
+  "branch rfeat for " "only a remote has rfeat"
+fix_cmd=$(sed -n 's/^Fix: .*remote ref: //p' <<<"$LAST_ERR")
+count=$((count + 1))
+if (cd "$REPO" && bash -c "$fix_cmd") >/dev/null 2>&1 \
+  && [ "$(git -C "$REPO/.claude/worktrees/r1" branch --show-current)" = "worktree-agent-r1" ]; then
+  echo "ok   [fix]: the printed Fix line creates the compliant branch"
+else
+  echo "FAIL [fix]: the printed Fix line does not create worktree-agent-r1 (fix: $fix_cmd)"
+  fail=1
+fi
+check_deny "remote-only name denies although -b is compliant" \
+  "git worktree add -b worktree-agent-r2 .claude/worktrees/r2 rfeat" "$REPO" \
+  "branch rfeat for " "only a remote has rfeat"
+check_deny "remote-only name with -B denies" \
+  "git worktree add -B worktree-agent-r8 .claude/worktrees/r8 rfeat" "$REPO" \
+  "branch rfeat for " "only a remote has rfeat"
+check_deny "remote-only name with a slash denies" \
+  "git worktree add .claude/worktrees/r9 a/rdeep" "$REPO" \
+  "branch a/rdeep for " "origin/a/rdeep"
+check_deny "name two remotes have denies with a placeholder start point" \
+  "git worktree add .claude/worktrees/r10 rboth" "$REPO" \
+  "branch rboth for " "<remote>/rboth"
+check_deny "tracked variable as the remote-only name denies" \
+  'B=rfeat; git worktree add .claude/worktrees/r3 "$B"' "$REPO" \
+  "branch rfeat for " "only a remote has rfeat"
+check_deny "non-prefix regex on a remote-only name keeps the start point" \
+  "git worktree add .claude/worktrees/r7 rfeat" "$REPO" \
+  "use a branch name matching " " origin/rfeat)" '^[a-z]+-[0-9]+$'
+export TMPDIR="$HOOK_TMP"
+export SYG_WORKTREE_STEER=1
+check_deny "steer=1: remote-only name outside steers to the remote ref" \
+  "git worktree add $OTHER/r4 rfeat" "$REPO" \
+  "is outside " " origin/rfeat"
+unset SYG_WORKTREE_STEER TMPDIR
+check_pass "remote-only name that matches the pattern passes" \
+  "git worktree add .claude/worktrees/worktree-agent-r worktree-agent-r" "$REPO"
+check_pass "remote-only name that matches passes although -b is not compliant" \
+  "git worktree add -b bad .claude/worktrees/worktree-agent-r worktree-agent-r" "$REPO"
+check_pass "name with a local branch as well passes" \
+  "git worktree add .claude/worktrees/rlocal rlocal" "$REPO"
+check_pass "name that is a tag as well passes" \
+  "git worktree add .claude/worktrees/rtag rtag" "$REPO"
+check_pass "origin/<name> with a compliant -b passes" \
+  "git worktree add -b worktree-agent-r5 .claude/worktrees/r5 origin/rfeat" "$REPO"
+check_pass "origin/<name> without -b passes" \
+  "git worktree add .claude/worktrees/r11 origin/rfeat" "$REPO"
+check_pass "--detach with a remote-only name passes" \
+  "git worktree add --detach .claude/worktrees/r12 rfeat" "$REPO"
+check_pass "name nothing has passes" \
+  "git worktree add .claude/worktrees/r14 rnone" "$REPO"
+check_pass "fetch then add from origin/<name> not fetched yet passes" \
+  "git fetch origin && git worktree add -b worktree-agent-r6 .claude/worktrees/r6 origin/rnew" "$REPO"
+check_pass "unresolvable variable as the name passes" \
+  'git worktree add .claude/worktrees/r13 "$UNSET_R"' "$REPO"
 
 echo "---"
 echo "$count cases"

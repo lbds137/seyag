@@ -15,6 +15,11 @@ to the old `jq -Rsc '{hookSpecificOutput: ...}'`: insertion key order, raw
 UTF-8, DEL-escaped) on stdout and allows. Fail-open like the old wrapper:
 malformed JSON, missing jq/python3/git, an unreadable verdict, or any internal
 error -> (0, "", "").
+
+The one departure from the old wrapper is kind `remote` (a name only a remote
+has, judged by lib/worktree_branch.py): its Fix line is new text, not a copy of
+an old wrapper line, and it prints the start point (field 5) where the other
+kinds print `<base>`.
 """
 
 import fnmatch
@@ -260,7 +265,16 @@ def check(payload_text):
                 cand = slug if slug.startswith(pfx) else pfx + slug
 
         if branch_bad:
-            if cand and _valid_ref(cand) and _ere_match(cand, branch_re, ere_cache) == 0:
+            if kind == "remote":
+                if cand and _valid_ref(cand) and _ere_match(cand, branch_re, ere_cache) == 0:
+                    fix = ("only a remote has " + branch + ", so git creates that branch and ignores any -b; "
+                           "name the branch " + cand + " and start from the remote ref: git worktree add -b "
+                           + cand + " " + wt_path + " " + steer_base)
+                else:
+                    fix = ("only a remote has " + branch + ", so git creates that branch and ignores any -b; "
+                           "use a branch name matching " + branch_re
+                           + " (git worktree add -b <branch> " + wt_path + " " + steer_base + ")")
+            elif cand and _valid_ref(cand) and _ere_match(cand, branch_re, ere_cache) == 0:
                 fix = "name the branch " + cand + ": git worktree add -b " + cand + " " + wt_path + " <base>"
             else:
                 fix = "use a branch name matching " + branch_re
