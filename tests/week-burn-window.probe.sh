@@ -316,6 +316,14 @@ lane_err() {  # <needle> <flags...>: exit 2, nothing on stdout, the error line (
     lane_fail=1
     echo "  detail: [$*] rc=$rc out=[$out] needle=[$needle] err=[$(cat "$tmp/err")]"
 }
+lane_msg() {  # <message> <flags...>: exit 2, nothing on stdout, and stderr holds the line "week-burn-window: error: <message>" whole
+    local want=$1 out rc
+    shift
+    out=$(env XDG_STATE_HOME="$tmp/state" SYG_WEEK_BURN_NOW="$T" "$WW" "$@" 2>"$tmp/err"); rc=$?
+    if [ "$rc" = 2 ] && [ -z "$out" ] && grep -qxF -- "week-burn-window: error: $want" "$tmp/err"; then return 0; fi
+    lane_fail=1
+    echo "  detail: [$*] rc=$rc out=[$out] want=[$want] err=[$(cat "$tmp/err")]"
+}
 lane_end() {  # <label>: the row's one line
     if [ "$lane_fail" = 0 ]; then ok "$1"; else bad "$1"; fi
     lane_fail=0
@@ -406,6 +414,13 @@ lane_err "--cap=" --ceiling 98 --rate 4 --read-at "$T" --week 80 --cap 101 --res
 lane_err "--week=" "${B[@]}" --week -1 --cap 90 --reset $((T+20000))
 lane_end "lane: a refused value is named by its flag"
 
+lane_msg "--rate=-1 must be a finite number > 0" --ceiling 98 --rate -1 "${L2[@]}"
+lane_msg "--cap=101 must be - or empty, or a finite number 0-100" --ceiling 98 --rate 4 --read-at "$T" --week 80 --cap 101 --reset $((T+20000))
+lane_msg "--stale-min=1e307 must be a finite number >= 0" --ceiling 98 --rate 4 --stale-min 1e307 "${L2[@]}"
+lane_msg "--rate='abc' is not a number" --ceiling 98 --rate abc "${L2[@]}"
+lane_msg "--rate='-' is not a number" --ceiling 98 --rate - "${L2[@]}"
+lane_end "lane: a refused value is echoed as it was typed"
+
 # The function and the command agree on a grid: every decided state from burn_state (imported
 # with the lib dir on sys.path, which must print nothing) equals the command's line.
 cat > "$tmp/agree.py" <<'PY'
@@ -477,7 +492,7 @@ lane_end "lane: a tiny rate burns without a traceback"
 lane_check "98 burning 0 0" --ceiling 98 --rate 1e-320 --margin-min 30 --read-at "$T" --week 80 --cap 90 --reset $((T+20000)) --times
 lane_end "lane: a tiny rate prints start 0"
 
-lane_err "week=" "${B[@]}" --week -1 --cap 90 --reset $((T+20000))
+lane_err "--week=-1 must be" "${B[@]}" --week -1 --cap 90 --reset $((T+20000))
 lane_check "90 hold - -" "${B[@]}" --week nan --cap 90 --reset $((T+20000)) --times
 lane_end "lane: a negative week is refused, an unreadable one holds"
 

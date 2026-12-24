@@ -76,6 +76,15 @@ scope = ["plugins/seyag/hooks/lib/**"]
 max = 1
 decided = "lib/prepush_env.py is the one place that sets it, so every pre-push check ignores replace refs and grafts alike"
 
+# The grafts path is set in two places: the Python hooks and the bash fixup-push.
+[[count]]
+job = "no-grafts-path"
+pattern = "/dev/null/none"
+scope = ["plugins/seyag/**", "!**/*.probe.sh"]
+unit = "files"
+max = 2
+decided = "NO_GRAFTS in lib/prepush_env.py is the home; bin/fixup-push (bash) keeps a copy"
+
 [[count]]
 job = "proc-walk"
 pattern = "listdir\\(\"/proc\"\\)"

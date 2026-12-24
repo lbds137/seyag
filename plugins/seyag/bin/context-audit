@@ -118,13 +118,28 @@ def readable(p):
     return safe_exists(os.path.join(os.getcwd(), p)) is True
 
 
+def printable(text):
+    """text with each character that is not printable (a newline, a raw byte from a file name) shown as ?."""
+    return "".join(ch if ch.isprintable() else "?" for ch in text)
+
+
+def say(text):
+    """Print one line of weigh or refs output through printable, so a name never breaks or crashes a row."""
+    print(printable(text))
+
+
 def md_files(folder, roots=(), stopped=None):
     """The *.md files under folder at any depth, sorted; a mount nested inside it is never entered.
     A linked folder is walked too, each real folder once, except one that holds the folder the link
-    is in or one of `roots`: following it would walk a whole project or home; such links go into `stopped`."""
+    is in or one of `roots`: following it would walk a whole project or home; such links go into `stopped`.
+    The folder itself may be such a link: then it is not walked, it goes into `stopped`, and the result is []."""
     if not readable(folder):
         return []
     keep = [os.path.realpath(r) for r in roots if readable(r)]
+    if os.path.islink(folder) and any(holds(os.path.realpath(folder), k) for k in keep):
+        if stopped is not None:
+            stopped.append(folder)
+        return []
     found, stack, links, seen = [], [Path(folder)], [], set()
     while stack or links:
         cur = stack.pop() if stack else links.pop(0)
@@ -277,7 +292,7 @@ def session_start_rows(start):
                             cmd = str(att.get("command", ""))
                             if cmd.startswith(home):
                                 cmd = "~" + cmd[len(home) - 1:]
-                            cmd = "".join(ch if ch.isprintable() else "?" for ch in cmd)
+                            cmd = printable(cmd)
                             if len(cmd) > 70:
                                 cmd = cmd[:69] + "…"
                             rows.append((size, "SessionStart hook", cmd))
@@ -410,20 +425,20 @@ def weigh(start, budget=None):
     notes.append(ss_note)
 
     total = sum(r[0] for r in rows)
-    print(f"loaded up front for a session in {start}:")
+    say(f"loaded up front for a session in {start}:")
     for size, label, p in sorted(rows, key=lambda r: -r[0]):
-        print(f"  {size:>7} B  ~{size // 4:>5} tok  {label:<28} {str(p).replace(str(HOME), '~', 1)}")
-    print(f"  {total:>7} B  ~{total // 4:>5} tok  TOTAL ({len(rows)} entries)")
+        say(f"  {size:>7} B  ~{size // 4:>5} tok  {label:<28} {str(p).replace(str(HOME), '~', 1)}")
+    say(f"  {total:>7} B  ~{total // 4:>5} tok  TOTAL ({len(rows)} entries)")
     for size, label, p in on_demand:
-        print(f"  on demand (paths: rule) {size:>7} B  {str(p).replace(str(HOME), '~', 1)}")
+        say(f"  on demand (paths: rule) {size:>7} B  {str(p).replace(str(HOME), '~', 1)}")
     for n_ in notes:
-        print(f"  note: {n_}")
+        say(f"  note: {n_}")
     if budget is not None:
         if total <= budget:
-            print(f"  budget: TOTAL {total} B <= {budget} B (gap {budget - total} B)")
+            say(f"  budget: TOTAL {total} B <= {budget} B (gap {budget - total} B)")
         else:
-            print(f"  OVER BUDGET: TOTAL {total} B > {budget} B by {total - budget} B; cut "
-                  "always-loaded text or hook output before adding (doc-audit skill)")
+            say(f"  OVER BUDGET: TOTAL {total} B > {budget} B by {total - budget} B; cut "
+                "always-loaded text or hook output before adding (doc-audit skill)")
             sys.exit(1)
 
 
@@ -457,7 +472,7 @@ def refs(mem):
         except OSError:
             locked.append(p)
     for p in locked:
-        print(f"cannot read      {p.name}")
+        say(f"cannot read      {p.name}")
     problems = len(locked)
     files = [p for p in files if p not in locked]
     index_ok = index_ok and index not in locked
@@ -465,7 +480,7 @@ def refs(mem):
         m = re.search(r"^name:\s*(.+)$", frontmatter(texts[p]), re.M)
         name = m.group(1).strip().strip("\"'") if m else ""
         if not SLUG_RE.fullmatch(name):
-            print(f"name not a slug  {p.name}: name: {name!r}")
+            say(f"name not a slug  {p.name}: name: {name!r}")
             problems += 1
         names[name or p.stem] = p
         names.setdefault(p.stem, p)
@@ -477,14 +492,14 @@ def refs(mem):
         for raw in sorted(set(PATH_RE.findall(text))):
             ok = safe_exists(raw)
             if ok is False:
-                print(f"missing path     {p.name}: {raw}")
+                say(f"missing path     {p.name}: {raw}")
                 problems += 1
         for link in sorted(set(LINK_RE.findall(text))):
             if not re.fullmatch(r"[\w .-]+", link):
                 continue  # regex or code inside a sample, not a link
             if link not in names:
                 hint = by_norm.get(norm(link))
-                print(f"dangling link    {p.name}: [[{link}]]" + (f"  (did you mean [[{hint}]]?)" if hint else ""))
+                say(f"dangling link    {p.name}: [[{link}]]" + (f"  (did you mean [[{hint}]]?)" if hint else ""))
                 problems += 1
     listed = set()
     if index_ok:
@@ -494,15 +509,15 @@ def refs(mem):
             if safe_exists(os.path.join(os.getcwd(), str(t))) is None:
                 continue  # under a mount: never read, so not reported as missing
             if not (readable(t) and t.is_file()):
-                print(f"index → missing file: {target}")
+                say(f"index → missing file: {target}")
                 problems += 1
     for p in files:
         if p.name not in listed:
-            print(f"not in index     {p.name}")
+            say(f"not in index     {p.name}")
             problems += 1
-    print(f"{len(files)} memory files, {problems} finding(s). Triage each one: a missing path can be a "
-          "fact that something is gone, and a dangling [[link]] can mark a memory worth writing. "
-          "Paths with spaces are cut at the space, and ~/gdrive is never checked.")
+    say(f"{len(files)} memory files, {problems} finding(s). Triage each one: a missing path can be a "
+        "fact that something is gone, and a dangling [[link]] can mark a memory worth writing. "
+        "Paths with spaces are cut at the space, and ~/gdrive is never checked.")
 
 
 # --- measure -------------------------------------------------------------------------------------

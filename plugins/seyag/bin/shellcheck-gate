@@ -12,7 +12,8 @@
 # pinned to shellcheck-py 0.12.0.1 = shellcheck 0.12.0; the pin string lives only in the fallback
 # below so the parity probe finds exactly one distinct pin),
 # SYG_SHELLCHECK_PEAK_MB (default 2048, passed as SYG_GATE_LOCK_PEAK_MB; a run whose xargs peak
-# RSS is over it prints one note on stderr; 0 turns that check off).
+# RSS is over it prints one note on stderr; 0 turns that check off; the check needs python3 on PATH,
+# else the gate runs with no check).
 # Exit: 0 clean; 1 findings or an invocation that died (the pipeline's xargs 123/125 mapped to 1);
 # 128+N on a forwarded TERM/INT/HUP; other codes propagate; 125 for own errors (bad knob, no
 # binary, a missing or failing file enumerator, gate-lock not found).
@@ -156,6 +157,7 @@ set -m
 # needed. It gets a handler, not SIG_IGN: exec resets a handler to the default but passes an ignore
 # on. The group signal can land before xargs exists, hence the killpg.
 peak_py='import os, resource, signal, subprocess, sys
+declared = int(sys.argv[1])
 got = []
 for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
     signal.signal(s, lambda n, f: got.append(n))
@@ -163,14 +165,14 @@ p = subprocess.Popen(sys.argv[2:])
 if got:
     os.killpg(0, signal.SIGTERM)
 rc = p.wait()
-mb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
-if mb > int(sys.argv[1]) and not got:
-    print(f"shellcheck-gate: peak memory {mb} MB is over the declared {sys.argv[1]} MB; raise SYG_SHELLCHECK_PEAK_MB", file=sys.stderr)
+mb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024  # Linux gives KiB here (macOS gives bytes)
+if mb > declared and not got:
+    print(f"shellcheck-gate: peak memory {mb} MB is over the declared {declared} MB; raise SYG_SHELLCHECK_PEAK_MB", file=sys.stderr)
 sys.exit(rc if rc >= 0 else 128 - rc)
 '
 # Pass -x on every chunk: a sourced file can land in another chunk, and without -x shellcheck only
 # follows a source= target that is named in the same invocation.
-if command -v python3 >/dev/null 2>&1 && [[ $peak =~ ^[1-9][0-9]*$ ]]; then
+if command -v python3 >/dev/null 2>&1 && [[ $peak =~ ^[0-9]*[1-9][0-9]*$ ]]; then
   python3 -I -B -c "$peak_py" "$peak" xargs -r -n "$chunk" -P 1 "${sc_cmd[@]}" -x "$@" <"$list" &
 else
   xargs -r -n "$chunk" -P 1 "${sc_cmd[@]}" -x "$@" <"$list" &
