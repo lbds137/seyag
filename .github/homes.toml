@@ -35,6 +35,14 @@ scope = ["plugins/seyag/**", "!**/*.probe.sh"]
 max = 11
 decided = "seeded 2026-12-20 from homes-check --report; probe files are out of scope"
 
+# One slug rule: lib/session_common.py slug_of. bin/classifier-denials keeps its copy: its Python is inline in a bash script with no lib path.
+[[count]]
+job = "project-slug"
+pattern = "\\[\\^A-Za-z0-9\\]\", \"-\""
+scope = ["plugins/seyag/**", "!**/*.probe.sh"]
+max = 2
+decided = "the home is lib/session_common.py slug_of; the one exception is bin/classifier-denials, whose Python is inline in a bash script with no lib path"
+
 # One pool for the plugin: lib/fork_pool.py makes it, and session-log and price-table call it.
 [[count]]
 job = "fork-pool"

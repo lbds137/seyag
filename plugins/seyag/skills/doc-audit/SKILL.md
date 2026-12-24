@@ -35,7 +35,7 @@ Run `weigh` for each project with an active session (the up-front set differs pe
 - a dangling `[[link]]` is a misspelling (the hint suggests the target), or a memory worth writing;
 - a non-slug `name:` gets rewritten as kebab-case, and every `[[link]]` to the old name updated in the same change.
 
-**Trigger:** after any change that adds to the up-front set (a rule, CLAUDE.md, the memory index, a skill description, a SessionStart hook's output), run `context-audit weigh <project> --budget <bytes>` (or set `CONTEXT_AUDIT_BUDGET`) before the PR; exit 1 means the set grew past the budget, so cut before adding.
+**Trigger:** after any change that adds to the up-front set (a rule, CLAUDE.md, the memory index, a skill description, a SessionStart hook's output), run `context-audit weigh <project> --budget <bytes>` (or set `CONTEXT_AUDIT_BUDGET`) before the PR; exit 1 means the set grew past the budget, so cut before adding. After a SessionStart hook change, start a fresh session in the project first, because the hook output is measured from the newest transcript.
 
 ## Step 2: memory audit
 

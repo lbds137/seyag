@@ -1,6 +1,6 @@
 """Shared native Antigravity (agy) presence-lock discovery and metadata lookup.
 
-Standard library only; no side effects on import. Used by session-context and
+Standard library and session_common only; no side effects on import. Used by session-context and
 session-stalled via `python3 -I -B`, and by session-log and driver-busy-hours for
 `cwd_of_uris` and `slug_of_cwd`.
 """
@@ -17,6 +17,8 @@ import sys
 import tempfile
 import urllib.parse
 from pathlib import Path
+
+from session_common import slug_of
 
 CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")  # C0, DEL, C1, and the line and paragraph separators
@@ -272,7 +274,7 @@ def slug_of_cwd(cwd):
     other than an ASCII letter or digit becomes "-". "" for an empty cwd."""
     if not cwd:
         return ""
-    return re.sub(r"[^A-Za-z0-9]", "-", WORKTREE_RE.sub("", cwd))
+    return slug_of(WORKTREE_RE.sub("", cwd))
 
 
 def folder_of(cwd, cache=None):

@@ -1,6 +1,7 @@
 """The time, display and transcript-reading helpers shared by bin/session-log and
 lib/session_stats.py: die and warn, the time values, the display helpers, Reader,
-user_text, result_text and is_owner_turn, with the constants they read.
+user_text, result_text and is_owner_turn, with the constants they read. slug_of is
+also shared by bin/context-audit, bin/session-log and lib/agy_discovery.py.
 """
 import json
 import re
@@ -98,6 +99,11 @@ def project(slug):
     if slug == "-":
         return "-"
     return "~" if slug == "-home-deck" else slug.removeprefix("-home-deck-")
+
+
+def slug_of(path):
+    """How Claude Code names a project's folder: every character of the path other than an ASCII letter or digit is "-"."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(path))
 
 
 def kb(path):

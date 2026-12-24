@@ -146,7 +146,7 @@ except Exception:
 from session_common import (FAR_FUTURE, FAR_PAST, MINEABLE, REMINDER_RE, TYPE_RE, UTC,  # noqa: E402
                             Reader, app_short, block_text, bounds, clean, cut, die, id8, is_owner_turn, iso_utc, kb,
                             load_json, log_ts, mask, message_content, parse_time, project, queued_list_enqueue,
-                            result_text, user_text, utc_min, warn)
+                            result_text, slug_of, user_text, utc_min, warn)
 from session_stats import is_deny, parse_expected_exits, refusal, render_stats, stats_file  # noqa: E402
 from fork_pool import pool_map, worker_count  # noqa: E402
 
@@ -682,7 +682,7 @@ def _history_hits(e, n, q, rx, info, res):
         ts = None
     if not ts or not (q["since"] <= ts < q["until"]):
         return
-    slug = re.sub(r"[^A-Za-z0-9]", "-", e["project"] if isinstance(e.get("project"), str) else "")
+    slug = slug_of(e["project"] if isinstance(e.get("project"), str) else "")
     if q["project"] and q["project"].lower() not in slug.lower():
         return
     sid = e["sessionId"] if isinstance(e.get("sessionId"), str) else ""
@@ -1578,9 +1578,9 @@ def detect_ask(t, e, raw=False, skip_deny_ids=()):
                 if c.get("tool_use_id") in skip_deny_ids:
                     continue  # rejected AskUserQuestion already emits an auq row
                 txt = result_text(c)
-                stripped = REMINDER_RE.sub("", txt)  # reminders out once; the checks below read this text
-                body = txt if raw else stripped
-                text = stripped.strip()
+                no_reminders = REMINDER_RE.sub("", txt)  # reminders out once; the checks below read this text
+                body = txt if raw else no_reminders
+                text = no_reminders.strip()
                 kind = refusal(text)
                 if kind == "no-verdict":
                     continue  # the classifier gave no verdict: harness retry noise, not owner-directed
