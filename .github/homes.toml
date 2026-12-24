@@ -44,13 +44,13 @@ scope = ["plugins/seyag/**", "!**/*.probe.sh"]
 max = 2
 decided = "the home is lib/session_common.py slug_of; the one exception is bin/classifier-denials, whose Python is inline in a bash script with no lib path"
 
-# The control and bidi set, written as the \u2066-\u2069 range spelling: _MARKED is the home; bin/statusline keeps a jq copy.
+# The control and bidi set, written as the \u2066-\u2069 range spelling: _MARKED is the home; bin/statusline keeps a jq copy, lib/agy_discovery.py a scrub-all Python copy.
 [[count]]
 job = "shown-text-control-set"
 pattern = "\\\\u2066-\\\\u2069"
 scope = ["plugins/seyag/**", "!**/*.probe.sh"]
 max = 3
-decided = "the home is _MARKED in hooks/lib/pr_claim_diff.py; bin/statusline keeps a jq copy because jq cannot import it; lib/agy_discovery.py joins deliberately (low #954), its comment cites _MARKED; a fourth copy should share a helper instead"
+decided = "the home is _MARKED in hooks/lib/pr_claim_diff.py; bin/statusline keeps a jq copy because jq cannot import it; lib/agy_discovery.py keeps a Python copy because the sets differ (it scrubs all C0 including tab and newline from untrusted titles and paths, _MARKED must keep tab and newline visible), so sharing means a keep-tab-newline variant, not an import; a parameterized helper is carried from the #965 review"
 
 # One pool for the plugin: lib/fork_pool.py makes it, and session-log and price-table call it.
 [[count]]
@@ -87,19 +87,19 @@ decided = "NO_GRAFTS in lib/prepush_env.py is the home; bin/fixup-push (bash) ke
 
 [[count]]
 job = "proc-walk"
-pattern = "listdir\\(\"/proc\"\\)|scandir\\(\"/proc\"\\)"
+pattern = "listdir\\([\"']/proc[\"']\\)|scandir\\([\"']/proc[\"']\\)|Path\\([\"']/proc[\"']\\)"
 scope = ["plugins/seyag/**", "!**/*.probe.sh"]
 max = 1
 decided = "lib/proc_scan.py is the one walk; both tools call it (a pattern check misses other spellings: a glob walk, a bash /proc/[0-9]*)"
 
-# The root-row rule, spelled twice: session-log filters in Python, driver-busy-hours pushes it into SQL.
+# The root-row rule, three spellings: lib/agy_discovery._is_root_row is the home, session-log filters inline, driver-busy-hours pushes it into SQL.
 [[count]]
 job = "root-row"
-pattern = "depth > 0\\) or \\(|nesting_depth = 0 AND parent_conversation_id"
+pattern = "depth > 0\\) or \\(|nesting_depth = 0 AND parent_conversation_id|depth_num <= 0 and parent_str"
 scope = ["plugins/seyag/**", "!**/*.probe.sh"]
 unit = "files"
-max = 2
-decided = "one root-row rule, two spellings (session-log filters in Python, driver-busy-hours pushes it into SQL); a third copy should share a helper instead"
+max = 3
+decided = "the home is _is_root_row in lib/agy_discovery.py (it also drops killed rows); bin/session-log keeps an inline spelling and bin/driver-busy-hours a SQL push-down - they disagree with the helper on killed rows, and the SQL = '' also drops NULL- and whitespace-parent rows the Python spellings treat differently; converging onto the helper is carried from the #965 review"
 
 # The vendor host's split, one home: bin/statusline's split_host; bin/claude-usage keeps a copy because neither script sources the other.
 [[count]]
