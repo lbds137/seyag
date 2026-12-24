@@ -2421,6 +2421,55 @@ txt=$(mn_show "$(mn_in "Opus 5.5" claude-opus-5-5)" "$MN")
 grep -qF 'A\B\' <<< "$txt" && ! grep -qF '033[' <<< "$txt" \
     && ok "model names: a backslash in a name shows as itself" || bad "model names backslash: $txt"
 
+# 63j. An ordinary id whose display name is a path shows `local model`: the shown name is checked
+# as well as the id, so a path cannot reach the line through the display name.
+mn_table '{}'
+txt=$(mn_show "$(mn_in /srv/models/example.gguf claude-opus-5-5)" "$MN")
+grep -qF 'local model' <<< "$txt" && ! grep -qE 'srv|models|example' <<< "$txt" \
+    && ok "model names: an ordinary id with a path display name shows local model" \
+    || bad "model names path display name: $txt"
+
+# 63k. A path-like id with no table entry shows `local model`, in the violet of the family word the
+# id holds (qwen); the colour follows the id once the name is replaced.
+mn_table '{}'
+id=/srv/models/qwen-example.gguf
+p=$(mn_in "$id" "$id")
+mn_raw=$(nr "$p" "$MN"); txt=$(mn_show "$p" "$MN")
+grep -qF 'local model' <<< "$txt" && ! grep -qF 'srv' <<< "$txt" \
+    && grep -qF "${esc}[38;2;120;100;250ml" <<< "$mn_raw" \
+    && ok "model names: a path id with no entry shows local model in the id's family colour" \
+    || bad "model names qwen path colour: $txt"
+
+# 63l. C1 and bidi control characters in a table name are dropped, as the control characters are;
+# the letters and the e-acute around them show. Built with jq so the escapes are exact.
+jq -cn '{"claude-opus-5-5": "Ka\u009bi\u202ed\u2066é"}' > "$mn_dir/t.json"
+p=$(mn_in "Opus 5.5" claude-opus-5-5)
+mn_raw=$(nr "$p" "$MN"); txt=$(mn_show "$p" "$MN")
+if grep -qF 'Kaidé' <<< "$txt" && ! grep -qF $'\xc2\x9b' <<< "$mn_raw" \
+    && ! grep -qF $'\xe2\x80\xae' <<< "$mn_raw" && ! grep -qF $'\xe2\x81\xa6' <<< "$mn_raw"; then
+    ok "model names: C1 and bidi controls in a table name are dropped, the letters and e-acute show"
+else
+    bad "model names C1/bidi in a table name: $txt"
+fi
+
+# 63m. Wrap width counts a backslash once. The route is pinned to Anthropic first: earlier rows
+# leave a z.ai route whose reset arrows change with the clock. The name has seven backslashes; its
+# equal-length control has x in their place, so both are the same width on screen. The width is
+# read from the control's own line (WRAP and COLUMNS far above it, so no wrap): with C = that
+# width + 8, the fit budget (C less the 5-column fit margin) holds the control with 3 columns to
+# spare and falls 4 short of the old count (width + 7), so only the old count wraps.
+route_anthropic
+mn_table '{"claude-opus-5-5":"Qxwxexrxtxyxuxi"}'
+p=$(mn_in "Opus 5.5" claude-opus-5-5)
+plain_w=$(char_len "$(nr "$p" "$MN" COLUMNS=500 SYG_STATUSLINE_WRAP_COLUMNS=500 | strip)")
+wrap_c=$((plain_w + 8))
+plain_rows=$(nr "$p" "$MN" COLUMNS=$wrap_c SYG_STATUSLINE_WRAP_COLUMNS=$wrap_c | grep -c '')
+mn_table '{"claude-opus-5-5":"Q\\w\\e\\r\\t\\y\\u\\i"}'
+bs_rows=$(nr "$p" "$MN" COLUMNS=$wrap_c SYG_STATUSLINE_WRAP_COLUMNS=$wrap_c | grep -c '')
+[ "$bs_rows" = 1 ] && [ "$plain_rows" = 1 ] \
+    && ok "model names: a name with backslashes wraps at the same width as one without (1 row each)" \
+    || bad "model names wrap width: backslash name $bs_rows rows, plain name $plain_rows rows"
+
 unset TZ LC_ALL
 
 exit $fail
