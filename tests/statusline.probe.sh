@@ -2616,6 +2616,24 @@ grep -qF 'Mine' <<< "$txt" && ! grep -qF 'local model' <<< "$txt" && ! grep -qF 
     && ok "model names: a table name for a path display name wins over local model" \
     || bad "model names path display name listed: $txt"
 
+# 63ab-63ac. Echo -e would render escape-looking label text as real escapes mid-line (an OSC
+# write, a hidden hyperlink, a screen clear, a truncation); the label doubles bare backslashes
+# instead, so the bytes show as the text that was set. The line's own marks can hold ESC[31m
+# (the ▼ git mark is red unconditionally), so the escape check counts the sequence against a
+# no-label render of the same payload: the label must add none.
+p=$(mn_in "X" "relay-host")
+ref_raw=$(nr "$p" ANTHROPIC_BASE_URL=http://relay.example.net:8999)
+out_raw=$(nr "$p" SYG_STATUSLINE_HOST_LABEL='A\e[31mB' ANTHROPIC_BASE_URL=http://relay.example.net:8999)
+out=$(strip <<< "$out_raw")
+ref_esc=$(grep -o $'\x1b\[31m' <<< "$ref_raw" | wc -l)
+out_esc=$(grep -o $'\x1b\[31m' <<< "$out_raw" | wc -l)
+[ "$out_esc" = "$ref_esc" ] && grep -qF 'A\e[31mB' <<< "$out" && grep -qF 'SYG:' <<< "$out" \
+    && ok "host label: an escape-sequence-looking label renders as literal text" \
+    || bad "host label esc text: esc $out_esc vs ref $ref_esc: $out"
+out=$(strip <<< "$(nr "$p" SYG_STATUSLINE_HOST_LABEL='X\cY' ANTHROPIC_BASE_URL=http://relay.example.net:8999)")
+grep -qF 'X\cY' <<< "$out" && grep -qF 'SYG:' <<< "$out" \
+    && ok "host label: a label holding \c does not truncate the line" || bad "host label \\c: $out"
+
 unset TZ LC_ALL
 
 exit $fail
