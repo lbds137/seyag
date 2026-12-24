@@ -20,8 +20,8 @@ fail=0
 # (a presence-only canary needs nothing past its named FAIL rows).
 # SECURITY_SWEEP_ONLY: |-separated row ids (exact, as in ok/bad text: 1a, 5d, 9i, H8, 3f-strict); only those base rows run and canaries are skipped.
 # Callers must also list each row's setup rows (the rows it reads state from); a row run without them can fail for want of setup.
-# Setup rows, as "setup row: rows that need it": 1a: 1b 2 5a 5d 5e 5f 5g; 3c: 3d; 4d: 4g; 4e: 4f; 6f: 6h; 9b: 9c; 9d: 9e; 9d and 9e: 9f; 10: 10b; H6: H9; H10: H12.
-# Every other row passes alone (row 11 was not tried). Re-derive: run each row by itself with SECURITY_SWEEP_ONLY=<id> SECURITY_SWEEP_SKIP_CANARIES=1.
+# Setup rows, as "setup row: rows that need it": 1a: 1b 2 5a 5d 5e 5f 5g; 3c: 3d; 4d: 4g; 4e: 4f; 6f: 6h; 9b: 9c; 9d: 9f; 9e: 9f; 10: 10b; H6: H9; H10: H12.
+# Every other row passes alone (row 11 was not tried). Re-derive: run each row by itself with SECURITY_SWEEP_ONLY=<id>.
 # Empty/unset runs every row. A listed id that matches no row fails, so a typo cannot make a canary vacuous.
 stop_after_env="${SECURITY_SWEEP_STOP_AFTER:-}"
 stop_pending="${stop_after_env//|/$'\n'}"

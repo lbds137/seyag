@@ -880,6 +880,8 @@ def folder_of(cwd, cache=None):
         if "deep-ok" in cwd:
             raise RuntimeError("bad\u0085line\u2028end")
         return "x"
+    if mode == "bidi":
+        return "bad\u202ename\u2066x"
     return "f\u0085o\u2028o"
 
 
@@ -895,6 +897,10 @@ scrub_run raise >/dev/null 2>"$TMP/scrub.err"; scrub_rc=$?
 [ "$scrub_rc" = 0 ] && [ "$(cat "$TMP/scrub.err")" = "agy_discovery: skipping session agy-deep-ok: bad_line_end" ] \
     && ok "agy_discovery: U+0085 and U+2028 in a skipped session's message print as _" \
     || bad "agy exception scrub: rc $scrub_rc err '$(cat "$TMP/scrub.err")'"
+scrub_out=$(scrub_run bidi 2>"$TMP/scrub.err"); scrub_rc=$?
+[ "$scrub_rc" = 0 ] && [ "$scrub_out" = "['bad_name_x']" ] \
+    && ok "agy_discovery: a bidi override and U+2066 in a folder name print as _" \
+    || bad "agy bidi folder scrub: rc $scrub_rc out '$scrub_out' err '$(cat "$TMP/scrub.err")'"
 
 [ $fail = 0 ] && echo "all ok" || echo "FAILURES above"
 exit $fail

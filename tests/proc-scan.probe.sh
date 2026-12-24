@@ -164,4 +164,29 @@ else
   bad "8b use"; printf '%s\n' "$out8u"
 fi
 
+# 9 the trailer parse, straight through copies of lib/proc_scan.sh: a garbled rc trailer (non-digit junk after
+# rc=, what a broken producer prints) is not read as an rc ("no exit status", element kept); a digits-only
+# trailer still parses (positive control). The helper prints its own trailer, so the garbled one comes from a
+# copy whose printf is garbled.
+mkdir "$T/lib9" && cp "$ROOT/plugins/seyag/lib/proc_scan.sh" "$T/lib9/" || bad "9 setup: copy the helper"
+mkdir "$T/lib9b" && cp "$ROOT/plugins/seyag/lib/proc_scan.sh" "$T/lib9b/" || bad "9 setup: copy the helper (pristine)"
+sed -i 's/rc=%d/rc=5x/' "$T/lib9/proc_scan.sh" || bad "9 setup: garble the printf"
+cat > "$T/lib9/proc_scan.py" <<'PY'
+import sys
+sys.stdout.write("\001end\0")
+PY
+cp "$T/lib9/proc_scan.py" "$T/lib9b/proc_scan.py"
+out9=$(bash -c '. "$1" || exit 9; proc_scan got others m "$2"; printf "rc=%s err=%s n=%d" "$?" "$PROC_SCAN_ERR" "${#got[@]}"' _ "$T/lib9/proc_scan.sh" "$T/lib9")
+if [ "$out9" = "rc=1 err=no exit status n=2" ]; then
+  ok "9a a garbled rc trailer is not an rc: no exit status, element kept"
+else
+  bad "9a garbled trailer"; printf '%s\n' "$out9"
+fi
+out9b=$(bash -c '. "$1" || exit 9; proc_scan got others m "$2"; printf "rc=%s err=%s n=%d" "$?" "$PROC_SCAN_ERR" "${#got[@]}"' _ "$T/lib9b/proc_scan.sh" "$T/lib9b")
+if [ "$out9b" = "rc=0 err= n=0" ]; then
+  ok "9b a digits-only trailer still parses: both elements stripped, no error"
+else
+  bad "9b good trailer"; printf '%s\n' "$out9b"
+fi
+
 exit $fail

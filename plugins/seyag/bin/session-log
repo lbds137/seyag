@@ -1007,6 +1007,7 @@ def _agy_workspace_map(brain_dir):
                         proj_by_cid[cid] = proj
                     depth = r["nesting_depth"] if has_depth else 0
                     parent_cid = r["parent_conversation_id"] if has_parent else ""
+                    # Root-row spelling 1 of 2 (homes.toml job "root-row"; the SQL spelling lives in bin/driver-busy-hours).
                     if (isinstance(depth, (int, float)) and not isinstance(depth, bool) and depth > 0) or (
                         isinstance(parent_cid, str) and parent_cid.strip()
                     ):

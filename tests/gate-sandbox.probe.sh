@@ -11,8 +11,9 @@ pass=0; fail=0
 ok() { pass=$((pass+1)); echo "ok:   $1"; }
 bad() { fail=$((fail+1)); echo "FAIL: $1"; }
 T=$(realpath "$(mktemp -d)"); trap 'rm -rf "$T"' EXIT
-# G6g's unsearchable directory is tested with ls. Root, and a non-root user with CAP_DAC_OVERRIDE,
-# search through mode 000 and would fail that row, so the row runs only where ls in a 000 dir fails.
+# G6g's unsearchable directory is tested with ls. A reader that bypasses mode 000 (root, or a
+# non-root user with CAP_DAC_OVERRIDE) searches through it and would fail that row, so the row runs
+# only where ls in a 000 dir fails.
 g6g_probe="$T/unsearchable-probe"; mkdir "$g6g_probe"; chmod 000 "$g6g_probe"
 if ! ls "$g6g_probe" >/dev/null 2>&1; then tc_locked_ok=1; else tc_locked_ok=0; fi
 chmod 755 "$g6g_probe"; rmdir "$g6g_probe"
@@ -247,7 +248,7 @@ if [ "$tc_locked_ok" = 1 ]; then
     && ok "G6g (unsearchable dir): SYG_GATE_SANDBOX_TOOLCHAIN unsearchable directory middle component refuses as unreadable (exit 125)" \
     || bad "G6g unsearchable dir: rc=$rc_lk out=[$out_lk]"
 else
-  echo "skip: G6g (unsearchable dir): this reader searches mode-000 directories (root or CAP_DAC_OVERRIDE)"
+  echo "skip: G6g (unsearchable dir): this reader bypasses mode-000 directory permissions"
 fi
 
 # G4. A pre-launch 125 after vite_tmp mktemp cleans up gate-sandbox-vitetemp.*

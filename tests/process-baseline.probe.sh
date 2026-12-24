@@ -385,8 +385,8 @@ template = "tpl.md"
 EOF
 chmod 000 "$T/beta-repo/docs/tpl.md"
 if cat "$T/beta-repo/docs/tpl.md" >/dev/null 2>&1; then
-  # root, and a user with CAP_DAC_OVERRIDE, reads through chmod 000, so the fixture cannot reproduce EACCES there: skip.
-  ok "unreadable item file is a drift finding (skipped: mode 000 is readable here)"
+  # root, and a user with CAP_DAC_OVERRIDE, read through chmod 000, so the fixture cannot reproduce EACCES there: skip.
+  echo "skip: unreadable item file row: this reader bypasses mode 000"
 else
   expect "unreadable item file is a drift finding" 1 "cannot read docs/tpl.md" \
     env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-read.toml" "$PB" --repo "$T/beta-repo"
