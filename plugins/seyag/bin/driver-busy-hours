@@ -49,14 +49,18 @@ import urllib.parse
 from collections import Counter
 
 # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
+_SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 try:
-    _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
     import config_env
 
     config_env.syg_config_env(_SYG_ROOT)
 except Exception:
     pass
+
+# The one workspace-URI reader; kept outside config_env's try/except so a missing reader fails loudly.
+sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
+from agy_discovery import cwd_of_uris  # noqa: E402
 
 sys.dont_write_bytecode = True
 SAFE_CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
@@ -150,32 +154,8 @@ def session_stats(path, since, until, gap):
 
 
 def agy_slug_of_uris(workspace_uris_raw):
-    if not isinstance(workspace_uris_raw, str) or not workspace_uris_raw.strip():
-        return ""
-    try:
-        uris = json.loads(workspace_uris_raw)
-    except (ValueError, RecursionError):
-        return ""
-    if not isinstance(uris, list):
-        return ""
-    for u in uris:
-        if not isinstance(u, str):
-            continue
-        if u.startswith("file://"):
-            try:
-                p = urllib.parse.unquote(urllib.parse.urlparse(u).path)
-            except ValueError:
-                continue  # a URI urlparse refuses (an unclosed "[" in the host): the next URI may still name the folder
-        elif u.startswith("/"):
-            p = u
-        else:
-            continue
-        if p.endswith("/.git"):
-            continue
-        p = WORKTREE_RE.sub("", p.rstrip("/"))
-        if p:
-            return re.sub(r"[^A-Za-z0-9]", "-", p)
-    return ""
+    cwd = WORKTREE_RE.sub("", cwd_of_uris(workspace_uris_raw))
+    return re.sub(r"[^A-Za-z0-9]", "-", cwd) if cwd else ""
 
 
 def agy_session_stats(path, since, until, gap):

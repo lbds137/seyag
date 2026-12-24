@@ -244,4 +244,23 @@ out=$( (ulimit -Ss 8192; SYG_AGY_SUMMARIES_DB="$rb_db" SYG_AGY_BRAIN_DIR="$rb_br
   && ok "agy: a too-deep workspace_uris, a urlparse-refused URI and a too-deep PLANNER_RESPONSE are skipped; the rest counts" \
   || bad "agy robust rows: rc=$rc err=$(cat "$tmp/err") out=$(jq -c . <<< "$out")"
 
+# Antigravity: a URI that is only a .git folder counts for its parent's slug; a URI naming another host does not count for the local slug.
+gd_db="$tmp/agy-gitrow.db"; gd_brain="$tmp/agy-gitrow-brain"
+mkdir -p "$gd_brain/agygitrow/.system_generated/logs" "$gd_brain/agyhostrow/.system_generated/logs" "$CLAUDE_PROJECTS_DIR/-home-user-Projects-gitrow"
+python3 -I - "$gd_db" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("CREATE TABLE conversation_summaries (conversation_id text primary key, workspace_uris text, nesting_depth int, parent_conversation_id text)")
+for cid, uris in (("agygitrow", '["file:///home/user/Projects/gitrow/.git"]'),
+                  ("agyhostrow", '["file://otherhost/home/user/Projects/gitrow"]')):
+    c.execute("INSERT INTO conversation_summaries VALUES (?, ?, 0, '')", (cid, uris))
+c.commit()
+PY
+printf '%s\n' '{"type":"USER_INPUT","created_at":"2026-10-26T10:00:00Z"}' '{"type":"PLANNER_RESPONSE","created_at":"2026-10-26T10:01:00Z"}' > "$gd_brain/agygitrow/.system_generated/logs/transcript.jsonl"
+printf '%s\n' '{"type":"USER_INPUT","created_at":"2026-10-26T11:00:00Z"}' '{"type":"PLANNER_RESPONSE","created_at":"2026-10-26T11:01:00Z"}' > "$gd_brain/agyhostrow/.system_generated/logs/transcript.jsonl"
+out=$(SYG_AGY_SUMMARIES_DB="$gd_db" SYG_AGY_BRAIN_DIR="$gd_brain" "$BIN" --slug gitrow --since 2026-10-26T00:00Z --until 2026-10-26T23:59Z --json 2> "$tmp/err"); rc=$?
+[ $rc = 0 ] && ! grep -q Traceback "$tmp/err" && jq -e '[.sessions[].session] == ["agygitrow"]' <<< "$out" >/dev/null && [ "$(jq -r .busy_seconds <<< "$out")" = 60 ] \
+  && ok "agy: a URI that is only a .git folder counts for its parent's slug; a URI naming another host does not count for the local slug" \
+  || bad "agy .git and other-host rows: rc=$rc err=$(cat "$tmp/err") out=$(jq -c . <<< "$out")"
+
 exit $fail

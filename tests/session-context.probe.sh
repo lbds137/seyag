@@ -797,7 +797,6 @@ idj=$(SYG_AGY_PRESENCE_DIR="$AGY_ID/presence" SYG_AGY_BRAIN_DIR="$AGY_ID/brain" 
 
 # agy_discovery: a summary row that raises is skipped; the other session stays listed
 # How deep is too deep for json.loads follows the stack size, so pin it: with 16 MB the same text parses.
-ulimit -Ss 8192
 AGY_DEEP="$TMP/agy-deep"
 mkdir -p "$AGY_DEEP/presence" "$AGY_DEEP/brain/agy-deep-bad/.system_generated/logs" "$AGY_DEEP/brain/agy-deep-ok/.system_generated/logs"
 printf '{"type":"USER_INPUT","content":"go"}\n' > "$AGY_DEEP/brain/agy-deep-bad/.system_generated/logs/transcript.jsonl"
@@ -821,7 +820,7 @@ con.commit()
 PY
 hold_lock "$AGY_DEEP/presence/agy-deep-bad.lock"
 hold_lock "$AGY_DEEP/presence/agy-deep-ok.lock"
-deepj=$(SYG_AGY_PRESENCE_DIR="$AGY_DEEP/presence" SYG_AGY_BRAIN_DIR="$AGY_DEEP/brain" SYG_AGY_SUMMARIES_DB="$AGY_DEEP/conversation_summaries.db" "$BIN/session-context" --json 2>"$TMP/deep.err"); rc=$?
+deepj=$( (ulimit -Ss 8192; SYG_AGY_PRESENCE_DIR="$AGY_DEEP/presence" SYG_AGY_BRAIN_DIR="$AGY_DEEP/brain" SYG_AGY_SUMMARIES_DB="$AGY_DEEP/conversation_summaries.db" "$BIN/session-context" --json) 2>"$TMP/deep.err"); rc=$?
 # A deep workspace_uris row is not a failure: its session is listed with no folder from the row, beside the good one.
 [ "$rc" = 0 ] && jq -e 'any(.[]; .sessionId == "agy-deep-ok") and any(.[]; .sessionId == "agy-deep-bad")' <<< "$deepj" >/dev/null \
     && [ ! -s "$TMP/deep.err" ] \
@@ -857,6 +856,41 @@ skip_rc=$?
 [ "$skip_rc" = 0 ] && [ "$(wc -l < "$SKIP_ERR")" = 1 ] && grep -qxF 'agy_discovery: skipping session agy-deep-ok: bad_line_end' "$SKIP_ERR" \
     && ok "agy_discovery: a skipped session's message has its control characters replaced" \
     || bad "agy skip message: rc $skip_rc err '$(cat "$SKIP_ERR")'"
+
+# U+0085 and U+2028 count as control characters: in a folder name, or in a skipped session's message, each prints as "_".
+scrub_run() { # scrub_run folder|raise
+python3 -I -B - "$BIN/../lib/agy_discovery.py" "$AGY_DEEP/presence" "$AGY_DEEP/conversation_summaries.db" "$1" <<'PY'
+import importlib.machinery
+import importlib.util
+import sys
+
+path, presence, db, mode = sys.argv[1:5]
+loader = importlib.machinery.SourceFileLoader("agy_discovery_mod", path)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+
+
+def folder_of(cwd, cache=None):
+    if mode == "raise":
+        if "deep-ok" in cwd:
+            raise RuntimeError("bad\u0085line\u2028end")
+        return "x"
+    return "f\u0085o\u2028o"
+
+
+mod.folder_of = folder_of
+print(sorted({s["folder"] for s in mod.discover_agy_sessions(presence, db)}))
+PY
+}
+scrub_out=$(scrub_run folder 2>"$TMP/scrub.err"); scrub_rc=$?
+[ "$scrub_rc" = 0 ] && [ "$scrub_out" = "['f_o_o']" ] && [ ! -s "$TMP/scrub.err" ] \
+    && ok "agy_discovery: U+0085 and U+2028 in a folder name print as _" \
+    || bad "agy folder scrub: rc $scrub_rc out '$scrub_out' err '$(cat "$TMP/scrub.err")'"
+scrub_run raise >/dev/null 2>"$TMP/scrub.err"; scrub_rc=$?
+[ "$scrub_rc" = 0 ] && [ "$(cat "$TMP/scrub.err")" = "agy_discovery: skipping session agy-deep-ok: bad_line_end" ] \
+    && ok "agy_discovery: U+0085 and U+2028 in a skipped session's message print as _" \
+    || bad "agy exception scrub: rc $scrub_rc err '$(cat "$TMP/scrub.err")'"
 
 [ $fail = 0 ] && echo "all ok" || echo "FAILURES above"
 exit $fail

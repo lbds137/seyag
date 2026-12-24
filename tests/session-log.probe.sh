@@ -1358,7 +1358,7 @@ fi
   && ok "asks proseask row: an ask followed only by a compaction summary never resolves (empty wait_s, expired=1)" \
   || bad "asks row 15: $(sed -n 15p "$T/out")"
 ! grep -q -e "scratch-thinking" -e "delete thinking" -e "past 600 chars" -e "subagent worktree" -e "non-error result" "$T/out" \
-  && ok "asks ignores thinking blocks, >600-char deny tail, non-error tool_result, and subagent files" \
+  && ok "asks ignores thinking blocks, a deny sentence that does not open an error, non-error tool_result, and subagent files" \
   || bad "asks false positive: $(cat "$T/out")"
 arun asks && ! grep -q "reword the paragraph" "$T/out" \
   && ok "asks proseask needs a destructive/cleanup/merge keyword: 'Shall I reword the paragraph?' is an ordinary question and emits no row" \
@@ -1736,7 +1736,9 @@ else bad "list out-of-range entry: rc=$oor_rc out=$(cat "$T/out") err=$(cat "$T/
 
 # Deep lines: json.loads raises RecursionError on text nested too deep. That costs one record, never the run.
 # How deep is too deep follows the stack size, so pin it: with 16 MB the same text parses.
-ulimit -Ss 8192
+OLD_SS=$(ulimit -Ss)  # the deep rows need 8 MB of stack; the old soft limit comes back after the last one
+ulimit -Ss 8192 || bad "could not set the stack soft limit to 8192"
+[ "$(ulimit -Ss)" = 8192 ] || bad "stack soft limit is $(ulimit -Ss), not 8192"
 DEEP_PROJ="$T/deep-projects"; DEEP_ARCH="$T/deep-archive"
 mkdir -p "$DEEP_PROJ/-home-deck-Projects-deep" "$DEEP_ARCH"
 python3 -I -B - "$DEEP_PROJ/-home-deck-Projects-deep/dddddddd-0014-4000-8000-000000000014.jsonl" <<'PY'
@@ -1813,6 +1815,65 @@ agyrun SYG_AGY_BRAIN_DIR="$AGY_D_BRAIN" SYG_AGY_SUMMARIES_DB="$AGY_BAD_DB" -- gr
 [ $r = 0 ] && grep -q 'gamma  77779999  user  agydeeprowgood96$' "$T/out" && grep -q 'agy  77778888  user  agydeeprowdeep97$' "$T/out" && ! grep -q Traceback "$T/err" \
   && ok "agy: a workspace_uris URI urlparse refuses is skipped; the good row keeps its project" \
   || bad "agy bad uri: rc=$r $(cat "$T/out" "$T/err")"
+ulimit -Ss "$OLD_SS" || bad "could not restore the stack soft limit"
+
+# A URI that is only a .git folder keeps its parent as the project; a URI naming another host names none.
+G_AGY_DB="$T/agy-git.db"; G_AGY_BRAIN="$T/agy-git-brain"; G_GIT_CID=77776666-6666-4000-8000-000000000066; G_HOST_CID=77775555-5555-4000-8000-000000000055
+mkdir -p "$G_AGY_BRAIN/$G_GIT_CID/.system_generated/logs" "$G_AGY_BRAIN/$G_HOST_CID/.system_generated/logs"
+printf '%s\n' '{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T18:00:00Z","content":"<USER_REQUEST>\ngitonlyrowneedle71\n</USER_REQUEST>"}' > "$G_AGY_BRAIN/$G_GIT_CID/.system_generated/logs/transcript.jsonl"
+printf '%s\n' '{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-09-24T18:01:00Z","content":"<USER_REQUEST>\nhostonlyrowneedle72\n</USER_REQUEST>"}' > "$G_AGY_BRAIN/$G_HOST_CID/.system_generated/logs/transcript.jsonl"
+python3 -I -B - "$G_AGY_DB" "$G_GIT_CID" "$G_HOST_CID" <<'PY'
+import sqlite3, sys
+db, git_cid, host_cid = sys.argv[1:4]
+con = sqlite3.connect(db)
+con.execute("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, nesting_depth INTEGER, parent_conversation_id TEXT)")
+con.execute("INSERT INTO conversation_summaries VALUES (?, ?, 0, '')", (git_cid, '["file:///srv/work/delta/.git"]'))
+con.execute("INSERT INTO conversation_summaries VALUES (?, ?, 0, '')", (host_cid, '["file://otherhost/srv/work/eps"]'))
+con.commit()
+PY
+agyrun SYG_AGY_BRAIN_DIR="$G_AGY_BRAIN" SYG_AGY_SUMMARIES_DB="$G_AGY_DB" -- grep 'gitonlyrowneedle71|hostonlyrowneedle72'; r=$?
+[ $r = 0 ] && grep -q ' -srv-work-delta  77776666  user  gitonlyrowneedle71$' "$T/out" && ! grep -q Traceback "$T/err" \
+  && ok "agy: a session whose only URI is a .git folder keeps its project" \
+  || bad "agy .git only URI: rc=$r $(cat "$T/out" "$T/err")"
+[ $r = 0 ] && grep -q ' agy  77775555  user  hostonlyrowneedle72$' "$T/out" && ! grep -q 'srv-work-eps' "$T/out" \
+  && ok "agy: a URI that names another host gives its session no project" \
+  || bad "agy other-host URI: rc=$r $(cat "$T/out" "$T/err")"
+
+# wrong-typed text and content: a text that is a number or null, a content that is a number, cost nothing and never raise
+CLAUDE_PROJECTS_DIR="$WT_PROJ" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" run list --since 2026-09-24 --until 2026-09-24; r=$?
+[ $r = 0 ] && ! grep -q Traceback "$T/err" \
+  && ok "list over wrong-typed text and content exits 0 with no traceback" \
+  || bad "list wrong types: rc=$r $(cat "$T/err")"
+CLAUDE_PROJECTS_DIR="$WT_PROJ" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" run stats --since 2026-09-24 --until 2026-09-24; r=$?
+[ $r = 0 ] && ! grep -q Traceback "$T/err" \
+  && ok "stats over wrong-typed text and content exits 0 with no traceback" \
+  || bad "stats wrong types: rc=$r $(cat "$T/err")"
+CLAUDE_PROJECTS_DIR="$WT_PROJ" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" run asks --since 2026-09-24 --until 2026-09-24; r=$?
+{ [ "$r" = 0 ] || [ "$r" = 1 ]; } && ! grep -q Traceback "$T/err" \
+  && ok "asks over wrong-typed tool_result content exits without a traceback" \
+  || bad "asks wrong types: rc=$r $(cat "$T/err")"
+
+# A hook error with a reminder block in front is still that hook's error.
+RM_P="$T/reminder-projects"; RM_DIR="$RM_P/-home-deck-Projects-remhook"; mkdir -p "$RM_DIR"
+cat > "$RM_DIR/eeeeeeee-0016-4000-8000-000000000016.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-09-24T19:00:00Z","requestId":"rq1","message":{"id":"msg_rh1","model":"claude-opus-5-5","usage":{"input_tokens":1},"content":[{"type":"tool_use","id":"tu_rh1","name":"Bash","input":{"command":"x"}}]}}
+{"type":"user","timestamp":"2026-09-24T19:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_rh1","is_error":true,"content":"<system-reminder>reminder block first</system-reminder>PreToolUse:Bash hook error: [bash \"/h/run.sh\" reminder-guard]: blocked"}]}}
+EOF
+CLAUDE_PROJECTS_DIR="$RM_P" run stats --since 2026-09-24 --until 2026-09-24 --json; r=$?
+[ $r = 0 ] && [ "$(jq 'g["anthropic:claude-opus-5-5"]["error_classes"]')" = "{'hook:reminder-guard': 1}" ] \
+  && ok "stats: a hook error with a system-reminder block in front is classed hook:<label>" \
+  || bad "reminder hook class: rc=$r $(jq 'g["anthropic:claude-opus-5-5"]["error_classes"]' 2>&1) $(cat "$T/err")"
+
+# An error that opens with [Destructive is not a deny; a genuine deny beside it is the only deny row.
+DS_P="$T/destructive-projects"; DS_DIR="$DS_P/-home-deck-Projects-destr"; mkdir -p "$DS_DIR"
+cat > "$DS_DIR/eeeeeeee-0017-4000-8000-000000000017.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-09-24T20:00:00Z","uuid":"dddddddd-0017-4000-8000-000000000017","message":{"content":[{"type":"tool_result","tool_use_id":"tu_ds1","is_error":true,"content":"[Destructive] rm of the scratch folder was refused by the guard"}]}}
+{"type":"user","timestamp":"2026-09-24T20:01:00Z","uuid":"dddddddd-0018-4000-8000-000000000018","message":{"content":[{"type":"tool_result","tool_use_id":"tu_ds2","is_error":true,"content":"Permission to use Bash was denied by the owner"}]}}
+EOF
+CLAUDE_PROJECTS_DIR="$DS_P" CLAUDE_SESSION_ARCHIVE="$DEEP_ARCH" run asks --kinds deny; r=$?
+[ $r = 0 ] && [ "$(wc -l < "$T/out")" = 1 ] && grep -q 'Permission to use Bash was denied' "$T/out" && ! grep -q 'Destructive' "$T/out" \
+  && ok "asks: an error opening with [Destructive is not a deny row; the genuine denial is the only one" \
+  || bad "asks [Destructive: rc=$r out=$(cat "$T/out") err=$(cat "$T/err")"
 
 # 6. no full ids anywhere
 grep -q -e "$A_ID" -e "$B_ID" -e "$C_ID" -e "$D_ID" -e "$UNKNOWN" -e "$BRIDGE" -e "$CLOUD" -e "$ARCH_CLOUD" -e "$SKEW" "$ALL" \

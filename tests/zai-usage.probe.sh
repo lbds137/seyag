@@ -188,8 +188,8 @@ key_case "key file present: the store is not asked" fixture-keyfile CC_ROUTE_KEY
 [ ! -e "$tmp/keys-called" ] && ok "key: the key file path never runs keys" || bad "key: keys ran although the key file answered"
 # Default resolution: with SEYAG_KEYS_BIN unset, zai-usage runs the `keys` beside its real path,
 # also when called through a symlink.
-mkdir -p "$tmp/plug" "$tmp/link"
-cp "$ZS" "$tmp/plug/zai-usage"; cp "$tmp/keys-ok" "$tmp/plug/keys"; ln -s "$tmp/plug/zai-usage" "$tmp/link/zai-usage"
+mkdir -p "$tmp/plug/bin" "$tmp/link"; cp -R "$REPO/plugins/seyag/lib" "$tmp/plug/lib" # the plugin layout: bin/ beside lib/
+cp "$ZS" "$tmp/plug/bin/zai-usage"; cp "$tmp/keys-ok" "$tmp/plug/bin/keys"; ln -s "$tmp/plug/bin/zai-usage" "$tmp/link/zai-usage"
 : > "$tmp/req.log"
 env HOME="$tmp/home" XDG_CACHE_HOME="$tmp/kd/cache" XDG_STATE_HOME="$tmp/kd/state" ZAI_SPEND_PROJECTS="$tmp/empty" \
     CC_ROUTE_KEYS="$nokeys" SEYAG_KEYS_BIN="" "ZAI_SPEND_QUOTA_URL=$QSRV" "$tmp/link/zai-usage" --sweep
@@ -633,5 +633,19 @@ out=$(zs types "${TYP[@]}" ZAI_SPEND_PEAK_UTC=0-24 -- --sweep 2>&1); rc=$?
     && jq -e '[.files[].hours[]] | (map(.i5) | add) == 3 and (map(.t5) | add) == 150 and (map(.p) | add) == 0' <<< "$(state types)" >/dev/null \
     && ok "zai-usage: wrong-typed lines, messages, usage, models and token values read as empty or 0" \
     || bad "zai-usage wrong types (rc $rc): out=[$out] state=[$(state types)]"
+
+# 13. Token values that are not counts: NaN, Infinity, 1e999 and a negative read as 0; the state file stays valid JSON.
+# The raw JSON comes from printf: jq cannot print NaN, and only the tool's own reader has to take it.
+mkdir -p "$tmp/nan-projects/slugN"
+nan_ts=$(date -u -d "@$((now - 3600))" +%Y-%m-%dT%H:%M:%S.000Z)
+{
+    printf '{"type":"assistant","timestamp":"%s","message":{"model":"glm-5.3","usage":{"input_tokens":NaN,"output_tokens":Infinity,"cache_read_input_tokens":1e999,"cache_creation_input_tokens":-5}}}\n' "$nan_ts"
+    printf '{"type":"assistant","timestamp":"%s","message":{"model":"glm-5.3","usage":{"input_tokens":100,"output_tokens":50}}}\n' "$nan_ts"
+} > "$tmp/nan-projects/slugN/s.jsonl"
+zs nan ZAI_SPEND_PROJECTS="$tmp/nan-projects" ZAI_SPEND_QUOTA_URL="$QDOWN" -- --sweep; nan_rc=$?
+[ $nan_rc = 0 ] && jq -e '[.files[].hours[]] | (map(.i5) | add) == 2 and (map(.t5) | add) == 150' <<< "$(state nan)" >/dev/null \
+    && state nan | jq -e . >/dev/null \
+    && ok "zai-usage: NaN, Infinity, 1e999 and a negative token value read as 0; the state file stays valid JSON" \
+    || bad "zai-usage non-count tokens (rc $nan_rc): state=[$(state nan)]"
 
 exit $fail

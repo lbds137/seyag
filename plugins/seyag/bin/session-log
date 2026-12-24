@@ -145,9 +145,9 @@ except Exception:
 # The shared time, display and transcript-reading helpers, and the stats block; kept outside config_env's try/except.
 sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
 from session_common import (FAR_FUTURE, FAR_PAST, MINEABLE, REMINDER_RE, TYPE_RE, UTC,  # noqa: E402
-                            Reader, app_short, bounds, clean, cut, die, id8, is_owner_turn, iso_utc, kb,
-                            load_json, log_ts, mask, parse_time, project, queued_list_enqueue, result_text,
-                            user_text, utc_min, warn)
+                            Reader, app_short, block_text, bounds, clean, cut, die, id8, is_owner_turn, iso_utc, kb,
+                            load_json, log_ts, mask, message_content, parse_time, project, queued_list_enqueue,
+                            result_text, user_text, utc_min, warn)
 from session_stats import is_deny, parse_expected_exits, refusal, render_stats, stats_file  # noqa: E402
 from fork_pool import pool_map, worker_count  # noqa: E402
 
@@ -492,25 +492,13 @@ WANT_TYPES = {"user": {"user", "queue-operation"}, "agent": {"assistant"}, "tool
               "all": set(MINEABLE)}
 
 
-def _content(e):
-    """The content of an entry's message, or None when the message is not an object."""
-    m = e.get("message")
-    return m.get("content") if isinstance(m, dict) else None
-
-
-def _block_text(p):
-    """The text of a content block, "" when it is not a string."""
-    s = p.get("text")
-    return s if isinstance(s, str) else ""
-
-
 def parts(e, t):
     """(role, text) pairs of one parsed entry that grep can search; thinking is never included."""
     if t == "queue-operation":
         if e.get("operation") == "enqueue" and isinstance(e.get("content"), str):
             yield "user[mid-turn]", e["content"]
     elif t == "user":
-        c = _content(e)
+        c = message_content(e)
         if isinstance(c, str):
             if not e.get("isMeta"):
                 yield "user", c
@@ -519,18 +507,18 @@ def parts(e, t):
                 if not isinstance(p, dict):
                     continue
                 if p.get("type") == "text" and not e.get("isMeta"):
-                    yield "user", _block_text(p)
+                    yield "user", block_text(p)
                 elif p.get("type") == "tool_result" and p.get("is_error"):
                     cc = p.get("content")
                     yield "tool", cc if isinstance(cc, str) else " ".join(
-                        _block_text(x) for x in (cc if isinstance(cc, list) else []) if isinstance(x, dict))
+                        block_text(x) for x in (cc if isinstance(cc, list) else []) if isinstance(x, dict))
     elif t == "assistant":
-        c = _content(e)
+        c = message_content(e)
         for p in c if isinstance(c, list) else []:
             if not isinstance(p, dict):
                 continue
             if p.get("type") == "text":
-                yield "agent", _block_text(p)
+                yield "agent", block_text(p)
             elif p.get("type") == "tool_use":
                 yield "tool", f'{p.get("name", "")} {json.dumps(p.get("input"), ensure_ascii=False)}'
 
@@ -957,36 +945,6 @@ def corpus_files(root):
     return sorted(rels, key=lambda r: r.split(os.sep))
 
 
-def _agy_proj_of_uris(workspace_uris_raw, unquote, urlparse):
-    if not isinstance(workspace_uris_raw, str) or not workspace_uris_raw.strip():
-        return ""
-    try:
-        uris = load_json(workspace_uris_raw)
-    except ValueError:
-        return ""
-    if not isinstance(uris, list):
-        return ""
-    for u in uris:
-        if not isinstance(u, str):
-            continue
-        if u.startswith("file://"):
-            try:
-                p = unquote(urlparse(u).path)
-            except ValueError:
-                continue  # a URI urlparse refuses is skipped, as agy_discovery's cwd_of_uris skips it
-        elif u.startswith("/"):
-            p = u
-        else:
-            continue
-        p = p.rstrip("/")
-        if p.endswith("/.git"):
-            continue
-        p = AGY_WORKTREE_RE.sub("", p)
-        if p:
-            return project(re.sub(r"[^A-Za-z0-9]", "-", p))
-    return ""
-
-
 def _open_agy_db(db_path, sqlite3):
     """(connection, TemporaryDirectory or None); read-only, never writes sidecars next to db_path."""
     # Best-effort snapshot: a concurrent writer checkpointing during WAL copy or mutating pages under
@@ -1017,7 +975,7 @@ def _agy_workspace_map(brain_dir):
     if not db_path.is_file():
         return {}, set()
     import sqlite3
-    import urllib.parse
+    from agy_discovery import cwd_of_uris
 
     try:
         con, tmp = _open_agy_db(db_path, sqlite3)
@@ -1047,7 +1005,8 @@ def _agy_workspace_map(brain_dir):
                     cid = r["conversation_id"]
                     if not isinstance(cid, str) or not cid:
                         continue
-                    proj = _agy_proj_of_uris(r["workspace_uris"], urllib.parse.unquote, urllib.parse.urlparse)
+                    cwd = AGY_WORKTREE_RE.sub("", cwd_of_uris(r["workspace_uris"]))
+                    proj = project(re.sub(r"[^A-Za-z0-9]", "-", cwd)) if cwd else ""
                     if proj:
                         proj_by_cid[cid] = proj
                     depth = r["nesting_depth"] if has_depth else 0
@@ -1611,7 +1570,7 @@ def detect_ask(t, e, raw=False, skip_deny_ids=()):
                 return "auq", c.get("id"), " | ".join(qtexts)
         for c in content:
             if isinstance(c, dict) and c.get("type") == "text":
-                txt = c.get("text") or ""
+                txt = block_text(c)
                 body = txt if raw else REMINDER_RE.sub("", txt)
                 if BANG.search(body):
                     return "bang", None, body
@@ -1623,15 +1582,17 @@ def detect_ask(t, e, raw=False, skip_deny_ids=()):
                 if c.get("tool_use_id") in skip_deny_ids:
                     continue  # rejected AskUserQuestion already emits an auq row
                 txt = result_text(c)
-                body = txt if raw else REMINDER_RE.sub("", txt)
-                kind = refusal(txt)  # strips reminders itself
+                stripped = REMINDER_RE.sub("", txt)  # reminders out once; the checks below read this text
+                body = txt if raw else stripped
+                text = stripped.strip()
+                kind = refusal(text)
                 if kind == "no-verdict":
                     continue  # the classifier gave no verdict: harness retry noise, not owner-directed
                 if kind in ("classifier", "other"):
                     return "deny", None, body  # a refusal whatever its reason says, even one naming an unavailable classifier
-                if DENY_AVAIL.search(body[:600]):
+                if DENY_AVAIL.search(text[:600]):
                     continue  # classifier unavailability is harness retry noise, not owner-directed
-                if is_deny(txt):
+                if is_deny(text):
                     return "deny", None, body
     return None, None, None
 

@@ -39,14 +39,18 @@ import time
 from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
 
 # config.toml knobs (config_env, the Python twin of hooks/lib/config-env.sh); a wiring error proceeds env-only.
+_SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 try:
-    _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
     import config_env
 
     config_env.syg_config_env(_SYG_ROOT)
 except Exception:
     pass
+
+# The one count check (credit_common.is_count); kept outside config_env's try/except so a missing module fails loudly.
+sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
+from credit_common import is_count  # noqa: E402
 
 # The state dir keeps the tool's old name (zai-spend): it holds the --calibrate anchors, which a
 # rename would drop. The cache is regenerable, so it follows the new name.
@@ -98,8 +102,11 @@ def new_bucket():
 
 
 def token_count(v):
-    """A token value as a number: an int or float (never a bool); anything else counts as 0."""
-    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+    """A token value as a count: what is_count accepts (an int or float from 0 below 10**15, never a bool).
+
+    Anything else counts as 0: NaN, Infinity, 1e999 and a negative value included.
+    """
+    return v if is_count(v) else 0
 
 
 def scan_file(path, offset, hours, glm_seen):
