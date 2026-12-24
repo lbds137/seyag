@@ -10,7 +10,9 @@
                                 descriptions, and the role file the claude-role hook injects.
                                 Rules with `paths:` frontmatter load on demand and are listed apart.
                                 A rules folder or file reached through a symlink is counted, even a
-                                project one that Claude Code loads only after you approve external imports.
+                                project one that Claude Code loads only after you approve external imports;
+                                a rules link that leads to the project, the config folder or the folder it
+                                sits in is not followed, and is named in a note.
   context-audit refs [MEMDIR]   memory hygiene, MEMORY.md included: paths a memory names that no
                                 longer exist, [[links]] to no memory, non-slug `name:` fields,
                                 index lines whose file is missing, memory files the index skips
@@ -76,6 +78,11 @@ def under_mount(p):
     return any(p == m or p.startswith(m.rstrip("/") + "/") for m in MOUNTS)
 
 
+def holds(outer, inner):
+    """True when inner is outer or lies below it (both real paths)."""
+    return inner == outer or inner.startswith(outer.rstrip("/") + "/")
+
+
 def safe_exists(raw):
     """True/False, or None when the path leads into a mount (never stat-ed)."""
     # Not normpath'd first: a `..` after a symlink must resolve as the OS does, so the walk folds it.
@@ -111,11 +118,13 @@ def readable(p):
     return safe_exists(os.path.join(os.getcwd(), p)) is True
 
 
-def md_files(folder):
+def md_files(folder, roots=(), stopped=None):
     """The *.md files under folder at any depth, sorted; a mount nested inside it is never entered.
-    A linked folder is walked too, each real folder once."""
+    A linked folder is walked too, each real folder once, except one that holds the folder the link
+    is in or one of `roots`: following it would walk a whole project or home; such links go into `stopped`."""
     if not readable(folder):
         return []
+    keep = [os.path.realpath(r) for r in roots if readable(r)]
     found, stack, links, seen = [], [Path(folder)], [], set()
     while stack or links:
         cur = stack.pop() if stack else links.pop(0)
@@ -133,7 +142,17 @@ def md_files(folder):
             if not readable(entry.path):
                 continue
             if entry.is_dir():
-                (links if entry.is_symlink() else stack).append(Path(entry.path))
+                if not entry.is_symlink():
+                    stack.append(Path(entry.path))
+                    continue
+                target = os.path.realpath(entry.path)
+                if target in seen:
+                    continue
+                if any(holds(target, k) for k in [real, *keep]):
+                    if stopped is not None:
+                        stopped.append(entry.path)
+                    continue
+                links.append(Path(entry.path))
             elif entry.name.endswith(".md"):
                 found.append(Path(entry.path))
     return sorted(found)
@@ -289,7 +308,7 @@ def weigh(start, budget=None):
     rows, on_demand, seen = [], [], set()
     notes = []
 
-    def add(label, p, size=None, depth=0):
+    def add(label, p, size=None, depth=0, data=None):
         if not readable(p):
             return
         try:
@@ -299,7 +318,7 @@ def weigh(start, budget=None):
         if rp in seen or not p.is_file():
             return
         try:
-            text = p.read_text(errors="replace")
+            text = data.decode("utf-8", errors="replace") if data is not None else p.read_text(errors="replace")
         except OSError:
             return  # unreadable: Claude Code cannot load it either
         seen.add(rp)
@@ -314,14 +333,23 @@ def weigh(start, budget=None):
 
     add("managed CLAUDE.md", MANAGED)
     add("user CLAUDE.md", CONF / "CLAUDE.md")
-    for p in md_files(CONF / "rules"):
+    roots = (start, start / ".claude", CONF)
+    stopped = []
+    for p in md_files(CONF / "rules", roots, stopped):
         add("user rule", p)
     for parent in [start, *start.parents]:
         add("project CLAUDE.md", parent / "CLAUDE.md")
         add("project CLAUDE.md", parent / ".claude" / "CLAUDE.md")
         add("project CLAUDE.local.md", parent / "CLAUDE.local.md")
-    for p in md_files(start / ".claude" / "rules"):
+    for p in md_files(start / ".claude" / "rules", roots, stopped):
         add("project rule", p)
+    home = str(HOME) + "/"
+    for link in dict.fromkeys(stopped):
+        shown = str(link)
+        if shown.startswith(home):
+            shown = "~" + shown[len(home) - 1:]
+        notes.append(f"rules link not followed: {shown} holds the project, the config folder or the folder "
+                     "it is in; its files are not counted")
 
     mem_dir = memory_dir(start)
     idx = mem_dir / "MEMORY.md"
@@ -335,7 +363,7 @@ def weigh(start, budget=None):
         if data is not None:
             lines = data.split(b"\n")
             loaded = b"\n".join(lines[:MEMORY_CAP_LINES])[:MEMORY_CAP_BYTES]
-            add("memory index", idx, size=len(loaded))
+            add("memory index", idx, size=len(loaded), data=data)
             if len(loaded) < len(data):
                 notes.append(f"MEMORY.md is {len(lines)} lines / {len(data)} B; only the first "
                              f"{len(loaded)} B load (cap {MEMORY_CAP_LINES} lines / {MEMORY_CAP_BYTES} B)")

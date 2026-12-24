@@ -512,18 +512,27 @@ E41=$(run refs "$M41"); rc41=$?
 
 # 42. refs where MEMORY.md is a symlink to /proc/self/mem: it opens, and the read fails with EIO (for
 # root too), so the index is named as unreadable beside the good memory file, and refs does not crash.
+# Needs /proc/self/mem; where it is absent the row is skipped.
+if [ -e /proc/self/mem ]; then
 M42="$T/m42"; mkdir -p "$M42"; ln -s /proc/self/mem "$M42/MEMORY.md"
 printf -- '---\nname: good42\n---\ngood\n' > "$M42/good42.md"
 E42=$(run refs "$M42"); rc42=$?
 [ $rc42 = 0 ] && grep -q 'cannot read  *MEMORY.md' <<<"$E42" \
   && ok "a memory index whose read fails is left out, not an error" || bad "refs with an unreadable index (rc $rc42)" "$E42"
+else
+  echo "skip: a memory index whose read fails is left out, not an error: this host has no /proc/self/mem"
+fi
 
 # 43. weigh with a config folder whose settings name the memory folder of row 42: the index that cannot be
-# read is left out (no memory index row), and weigh still prints its TOTAL.
+# read is left out (no memory index row), and weigh still prints its TOTAL. Needs /proc/self/mem as row 42.
+if [ -e /proc/self/mem ]; then
 mkdir -p "$T/cfg43"; printf '{"autoMemoryDirectory": "%s"}\n' "$M42" > "$T/cfg43/settings.json"
 W43=$(run_env CLAUDE_CONFIG_DIR="$T/cfg43" -- weigh "$T/work/proj"); rc43=$?
 [ $rc43 = 0 ] && grep -q 'TOTAL' <<<"$W43" && ! grep -q 'memory index' <<<"$W43" \
   && ok "weigh leaves out a memory index whose read fails" || bad "weigh with an unreadable index (rc $rc43)" "$W43"
+else
+  echo "skip: weigh leaves out a memory index whose read fails: this host has no /proc/self/mem"
+fi
 
 # 44. A project whose .claude/rules holds a real rule, a symlink to a folder outside the project (one rule
 # and a subfolder with another), a second symlink to that folder, and a symlink back to .claude/rules.
@@ -539,4 +548,46 @@ W44=$(timeout 20 env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mo
   && [ "$(grep -c 'deep.md' <<<"$W44")" = 1 ] \
   && ok "a symlinked rules folder is walked once, and each rule is counted once" \
   || bad "symlinked rules folder (rc $rc44)" "$W44"
+
+# 45. A project whose .claude/rules holds real45.md and a link up to the project root, which also holds
+# docs/stray45.md. The link leads back to the project walked: it is not followed, and it is named.
+P45="$T/p45"; mkdir -p "$P45/.claude/rules" "$P45/docs"
+printf 'real45\n' > "$P45/.claude/rules/real45.md"; printf 'stray45\n' > "$P45/docs/stray45.md"
+ln -s "$P45" "$P45/.claude/rules/up"
+W45=$(timeout 20 env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts" "$CA" weigh "$P45" 2>&1); rc45=$?
+[ $rc45 = 0 ] && [ "$(grep -c 'real45.md' <<<"$W45")" = 1 ] && ! grep -q 'stray45.md' <<<"$W45" \
+  && [ "$(grep -c 'rules link not followed' <<<"$W45")" = 1 ] && grep -q 'rules link not followed: .*rules/up holds' <<<"$W45" \
+  && ok "a rules link to the project root is not walked, and is named" \
+  || bad "a rules link to the project root (rc $rc45)" "$W45"
+
+# 46. A project whose .claude/rules is itself a link to a folder outside it; that folder holds real46.md and
+# a link proj to the project, which holds docs/stray46.md. The link leads back to the project: not followed.
+P46="$T/p46"; O46="$T/outside46/rules46"; mkdir -p "$P46/.claude" "$P46/docs" "$O46"
+printf 'real46\n' > "$O46/real46.md"; printf 'stray46\n' > "$P46/docs/stray46.md"
+ln -s "$P46" "$O46/proj"; ln -s "$O46" "$P46/.claude/rules"
+W46=$(timeout 20 env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts" "$CA" weigh "$P46" 2>&1); rc46=$?
+[ $rc46 = 0 ] && [ "$(grep -c 'real46.md' <<<"$W46")" = 1 ] && ! grep -q 'stray46.md' <<<"$W46" \
+  && [ "$(grep -c 'rules link not followed' <<<"$W46")" = 1 ] && grep -q 'rules link not followed: .*rules/proj holds' <<<"$W46" \
+  && ok "a linked rules folder that links back to the project does not walk the project" \
+  || bad "a linked rules folder that links back to the project (rc $rc46)" "$W46"
+
+# 47. A project whose .claude/rules/ext links to $T/outside47/rules, which holds real47.md and a link parent to
+# $T/outside47, which also holds stray47.md. The parent holds the folder ext leads to: not followed.
+P47="$T/p47"; mkdir -p "$P47/.claude/rules" "$T/outside47/rules"
+printf 'real47\n' > "$T/outside47/rules/real47.md"; printf 'stray47\n' > "$T/outside47/stray47.md"
+ln -s "$T/outside47/rules" "$P47/.claude/rules/ext"; ln -s "$T/outside47" "$T/outside47/rules/parent"
+W47=$(timeout 20 env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts" "$CA" weigh "$P47" 2>&1); rc47=$?
+[ $rc47 = 0 ] && [ "$(grep -c 'real47.md' <<<"$W47")" = 1 ] && ! grep -q 'stray47.md' <<<"$W47" \
+  && [ "$(grep -c 'rules link not followed' <<<"$W47")" = 1 ] && grep -q 'rules link not followed: .*rules/ext/parent holds' <<<"$W47" \
+  && ok "a link to the parent of the linked folder it is in is not walked" \
+  || bad "a link to the parent of the linked folder (rc $rc47)" "$W47"
+
+# 48. A project whose .claude/rules/side links to a sibling folder outside it holding side48.md: counted,
+# and no not-followed note.
+P48="$T/p48"; mkdir -p "$P48/.claude/rules" "$T/sibling48"
+printf 'side48\n' > "$T/sibling48/side48.md"; ln -s "$T/sibling48" "$P48/.claude/rules/side"
+W48=$(timeout 20 env -i HOME="$T" PATH=/usr/bin:/bin CONTEXT_AUDIT_MOUNTS="$T/mounts" "$CA" weigh "$P48" 2>&1); rc48=$?
+[ $rc48 = 0 ] && [ "$(grep -c 'side48.md' <<<"$W48")" = 1 ] && ! grep -q 'rules link not followed' <<<"$W48" \
+  && ok "a rules link to an unrelated folder is still walked" \
+  || bad "a rules link to an unrelated folder (rc $rc48)" "$W48"
 exit $fail

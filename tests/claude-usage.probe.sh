@@ -663,6 +663,14 @@ all="$out $err $(run 2>&1) $(run --json 2>&1)"
     && ok "base URL with uppercase scheme, credentials and port: zai lane, credentials not printed" \
     || bad "credentialed base URL: rc=$rc all=[$all]"
 route_zai
+# On an unknown lane the host is printed and the credentials are not.
+route_url 'HTTPS://probe-user:PwINVENTED9@proxy.example.test:443/x'
+out=$(run --ok 90 2>"$tmp/err"); err=$(cat "$tmp/err")
+all="$out $err $(run 2>&1) $(run --json 2>&1)"
+[[ $all == *proxy.example.test* ]] && [[ $all != *probe-user* ]] && [[ $all != *PwINVENTED9* ]] \
+    && ok "credentialed base URL on an unknown lane: the host is printed, the credentials are not" \
+    || bad "credentialed base URL on an unknown lane: all=[$all]"
+route_zai
 zai_stub api 10 75
 out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok FAIL lane=zai meter=week 5h=10%<80% week=75%>=75% source=api" ] \
@@ -1868,8 +1876,21 @@ out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "$no_week_line" ] \
     && ok "cache with two JSON documents: --ok FAILs no weekly figure" \
     || bad "cache with two JSON documents: rc=$rc out=[$out] err=[$err]"
+# A cache the meter reads as no figure is not logged either. The log is cleared first, since the
+# dedup would hide a second write of the same reading.
+rm -f "$log" "$log.last"
+printf '%s\n%s\n' "$doc" "$doc" > "$tmp/claude-statusline/usage.json"
+run --ok 90 >/dev/null 2>&1
+two_log=$(cat "$log" "$log.last" 2>/dev/null)
+printf '%s\n' "$doc" > "$tmp/claude-statusline/usage.json"
+run --ok 90 >/dev/null 2>&1
+one_lines=$(cat "$log" 2>/dev/null | wc -l)
+[ -z "$two_log" ] && [ "$one_lines" = 1 ] \
+    && ok "cache with two JSON documents: nothing is logged, and the single document logs one line" \
+    || bad "cache with two JSON documents: logged after two docs=[$two_log] lines after one doc=[$one_lines]"
 # Each extra read of the cache is a fork on a gate every session runs, so one --ok hands jq the
-# cache path exactly twice: the parse and the readings-log line.
+# cache path exactly twice: the parse and the readings-log line. The row counts path arguments,
+# so a read through a redirect or cat is not seen.
 REAL_JQ=$(command -v jq)
 jqstub="$tmp/jqstub"; mkdir -p "$jqstub"
 cat > "$jqstub/jq" <<'EOF'
