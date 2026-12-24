@@ -167,6 +167,18 @@ reason = "watch-only file, not adopted here"
 EOF
 EXFILE="$T/ex-watch.toml" expect "watch difference explained by an exemption is clean" 0 "clean" \
   pbrun --repo "$T/alpha-repo" --repo "$T/beta-repo"
+
+# 6c. ...explained by a declared optional item for that path (no exemption needed).
+cat >"$T/baseline-watch-item.toml" <<'EOF'
+[[item]]
+path = ".github/change-class.toml"
+required = false
+
+[[watch]]
+path = ".github/change-class.toml"
+EOF
+expect "watch difference explained by an item is clean" 0 "clean" \
+  env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-watch-item.toml" "$PB" --repo "$T/alpha-repo" --repo "$T/beta-repo"
 rm "$T/alpha-repo/.github/change-class.toml"
 
 # 7. A stale exemption (its path now exists in the repo) is a warning and exits 0.
@@ -371,15 +383,15 @@ cat >"$T/baseline-read.toml" <<'EOF'
 path = "docs/tpl.md"
 template = "tpl.md"
 EOF
-if [ "$(id -u)" -eq 0 ]; then
-  # root reads through chmod 000, so the fixture cannot reproduce EACCES there: skip.
-  ok "unreadable item file is a drift finding (skipped: running as root)"
+chmod 000 "$T/beta-repo/docs/tpl.md"
+if cat "$T/beta-repo/docs/tpl.md" >/dev/null 2>&1; then
+  # root, and a user with CAP_DAC_OVERRIDE, reads through chmod 000, so the fixture cannot reproduce EACCES there: skip.
+  ok "unreadable item file is a drift finding (skipped: mode 000 is readable here)"
 else
-  chmod 000 "$T/beta-repo/docs/tpl.md"
   expect "unreadable item file is a drift finding" 1 "cannot read docs/tpl.md" \
     env -u SYG_PROCESS_EXEMPTIONS SYG_PROCESS_BASELINE="$T/baseline-read.toml" "$PB" --repo "$T/beta-repo"
-  chmod 644 "$T/beta-repo/docs/tpl.md"
 fi
+chmod 644 "$T/beta-repo/docs/tpl.md"
 
 # 24. An item file that is not a regular file is a drift finding, not a hang.
 mkfifo "$T/beta-repo/pipe.md"
