@@ -52,9 +52,11 @@
 # formal channel is AskUserQuestion ONLY — a PushNotification would reach the
 # owner's phone at night, and the ask hook's deny text forbids it — a closing
 # that says a question is written down until the window's exact end time
-# passes before the verdicts, and a firing banner appends one quiet-hours
-# block (both lane variants) telling the session to write the question down,
-# carry on, and end with that closing.
+# passes before the verdicts. In-window, a refused ask (an errored or
+# deny-marked `tool_result` for the ask's `tool_use`) does not credit the
+# formal channel — the gate judges the closing instead. A firing banner
+# appends one quiet-hours block (both lane variants) telling the session to
+# write the question down, carry on, and end with that closing.
 #
 # Pending-marker pass: when the closing line does not end in "?", the final
 # paragraph of the final assistant text (after stripping fenced ```...``` code
@@ -186,8 +188,63 @@ QUIET = quiet_window_state()
 
 FORMAL_TOOLS = {"AskUserQuestion"} if QUIET is not None else {"AskUserQuestion", "PushNotification"}
 
+# Quiet hours: a refused ask is not a formal-channel credit (the TASK-587
+# "refused != failed" wording's Stop-gate twin). In-window, an
+# AskUserQuestion tool_use whose tool_result is an error, or whose content
+# carries the ask hook's deny marker, never showed the owner a live dialog,
+# so it does not count and the gate judges the closing instead.
+# Out-of-window behaviour is unchanged.
+denied_ask_ids = set()
+if QUIET is not None:
+    ask_use_ids = set()
+    for entry in turn:
+        if entry.get("type") != "assistant":
+            continue
+        for block in entry.get("message", {}).get("content", []) or []:
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "tool_use"
+                and block.get("name") == "AskUserQuestion"
+                and isinstance(block.get("id"), str)
+                and block["id"]
+            ):
+                ask_use_ids.add(block["id"])
+    for entry in turn:
+        if entry.get("type") != "user":
+            continue
+        for block in entry.get("message", {}).get("content", []) or []:
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            tid = block.get("tool_use_id")
+            if tid not in ask_use_ids:
+                continue
+            if block.get("is_error") is True:
+                denied_ask_ids.add(tid)
+                continue
+            rc = block.get("content")
+            if isinstance(rc, str):
+                if "QUIET HOURS (ask-quiet-hours" in rc:
+                    denied_ask_ids.add(tid)
+            elif isinstance(rc, list):
+                joined = "".join(
+                    b.get("text", "")
+                    for b in rc
+                    if isinstance(b, dict)
+                    and b.get("type") == "text"
+                    and isinstance(b.get("text"), str)
+                )
+                if "QUIET HOURS (ask-quiet-hours" in joined:
+                    denied_ask_ids.add(tid)
+
 used_formal_channel = any(
-    block.get("type") == "tool_use" and block.get("name") in FORMAL_TOOLS
+    block.get("type") == "tool_use"
+    and block.get("name") in FORMAL_TOOLS
+    and not (
+        QUIET is not None
+        and block.get("name") == "AskUserQuestion"
+        and isinstance(block.get("id"), str)
+        and block["id"] in denied_ask_ids
+    )
     for entry in turn
     if entry.get("type") == "assistant"
     for block in (entry.get("message", {}).get("content", []) or [])
