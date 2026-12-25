@@ -1,0 +1,37 @@
+---
+id: TASK-593
+title: >-
+  push-tree leftover replay records replay-sourced commits as real; needs the
+  deferral-state tag from shell_state (and its argv-dedup can drop a real
+  recurrence)
+status: To Do
+assignee: []
+created_date: '2026-12-25T04:30:00Z'
+labels:
+  - hooks
+dependencies: []
+priority: high
+ordinal: 593000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+From review round 1 on PR #970 (claude-review medium finding, adversarially checked by the strong-lane advisor, who provided counter-shapes). push_tree's judge() treats every commit event as real: `sim` is set by the LAST commit event's tree (lib/push_tree.py:292-296), and leftover-replay events arrive after real events. Leftover spans replay against every visited state in lexical sort order, and since every argv change starts a new group, a replay walk in a world the command never runs in can become the last commit event — the persistent state record is rewritten to a phantom world's HEAD (fail-open + record corruption), or, sort-order depending, a false block with a stale record.
+
+The reviewer's shape: a real `git commit -m x` in wt-a, then a cap-depth span repeating the identical argv with no cd; replayed from a lexically later state (wt-b), the fresh event sets sim=wt-b, and a later `git push` in wt-b is excused while the record is rewritten to wt-b's HEAD. PR #970's judgment-exact dedup made this reachable; the pre-fix argv-only dedup had its own defect (member below).
+
+Fix direction (advisor-recommended, order-independent, right on all seven checked shapes): tag each leftover span's replay walks with whether they start from the span's DEFERRAL state — the State in hand where the walk stopped descending. Deferral-state walks are real (set sim, may rewrite); other walks are hypothetical (may flag, never excuse, never rewrite). Requirements from the advisor's analysis:
+
+- ctx.leftovers currently carries `(span, depth)` only — the deferral State must be recorded at defer time (a shared lib/shell_state.py walk change; all seven walkers' probes re-run after).
+- Drop tagged (hypothetical) candidates BEFORE resolve(), not in judge(); a group emptied by the drop must be skipped, not reduced (reducing it yields `("commit", None)` → sim="" → every later push excused).
+- Probe rows with the stored-record assertion, not only the decision: the reviewer's shape, its mirrored sort order, a different-argv variant, a legitimate-event shape (false-block check), a multi-command span (wrong-tree check), a phantom replay push, and PR #970's existing rows kept.
+
+Member defects:
+
+- [ ] Deferral-state tag (the fix above).
+- [ ] Pre-existing (present before #970, found by the advisor): the argv-only dedup drops a real recurrence — same-argv commit in wt-a, a commit in wt-b, the same argv again inside a span; the dedup hit drops the real last commit and a push from wt-b is excused.
+- [ ] Advisor falsification checks 6-7 if touched: self-relocating wrappers (env -C, make -C) that change directory at a walked depth should mark the state unknown; if the tag lands in the shared replay loop, run the other six walkers' probes — keep it push_tree-local if any depends on phantom-world detections.
+
+Promote trigger: the owner's ruling on the PR #970 ask (accept residual vs fail-closed stopgap vs fix here) — the unit starts after that answer; #970's residual is documented and held as draft until it.
+<!-- SECTION:DESCRIPTION:END -->
