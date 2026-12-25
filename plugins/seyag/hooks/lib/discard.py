@@ -884,13 +884,24 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw=""):
     words = " ".join(["git"] + args)
     if len(words) > LABEL_MAX:
         words = words[:LABEL_MAX]
+    # The verdict is known before the text: a deny has no confirmation prompt,
+    # so it must not tell the session to "approve the prompt" (TASK-411).
+    is_deny = wt_v == "deny" or pv == "dirty"
     sentences = [
         f"DISCARD GUARD — '{words}' can discard uncommitted work or move a branch in {info[0]}.",
-        "Ask the owner before git reset/restore/clean/checkout of paths.",
-        "If the owner already said yes, approve the prompt.",
-        "Unstage-only (restore --staged) and reset --soft/--mixed pass; "
-        "so do temp-dir fixture repos and the delegation step-0 heal.",
     ]
+    if is_deny:
+        sentences.append(
+            "This is a refusal, not a prompt: an owner's yes cannot clear it. "
+            "Take the route named below when there is one; otherwise the owner can switch the guard off."
+        )
+    else:
+        sentences.append("Ask the owner before git reset/restore/clean/checkout of paths.")
+        sentences.append("If the owner already said yes, approve the prompt.")
+    sentences.append(
+        "Unstage-only (restore --staged) and reset --soft/--mixed pass; "
+        "so do temp-dir fixture repos and the delegation step-0 heal."
+    )
     if wt_v == "deny" and wt_cause:
         sentences.append(wt_cause)
     sentences.append("Off switch: SYG_DISABLE=discard.")

@@ -390,6 +390,23 @@ else
   echo "FAIL [reason text]: $reason"
   fail=1
 fi
+# TASK-411: the ask reason keeps the prompt wording; the deny reasons (a dirty
+# path verdict and a step-0 WT verdict) say it is a refusal, never "approve the prompt".
+reason_of() { run_hook "$1" "$2"; jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$LAST_OUT" 2>/dev/null; }
+count=$((count + 1))
+r=$(reason_of "$REPO" "git reset --hard HEAD~1")
+if [[ "$r" == *"approve the prompt"* && "$r" != *"refusal, not a prompt"* ]]; then
+  echo "ok   [TASK-411: ask reason keeps the prompt-approval wording]"
+else
+  echo "FAIL [TASK-411 ask reason]: $r"; fail=1
+fi
+count=$((count + 1))
+r=$(reason_of "$WT_DIRTY" "git restore f")
+if [[ "$r" == *"refusal, not a prompt"* && "$r" != *"approve the prompt"* && "$r" == *"Off switch: SYG_DISABLE=discard."* ]]; then
+  echo "ok   [TASK-411: dirty-path deny says refusal, no 'approve the prompt']"
+else
+  echo "FAIL [TASK-411 dirty-path deny reason]: $r"; fail=1
+fi
 count=$((count + 1))
 long=$(printf 'x%.0s' $(seq 1 300))
 # a non-literal path word keeps the ask, so the reason is produced at all
@@ -490,6 +507,13 @@ deny_line "skill step-0 block with a dirty WT tree names the dirty count and rou
   "route: commit or clean the unit worktree (4 path(s) dirty), then rerun the step-0 block - the block's reset is unreachable while the tree is dirty"
 deny_line "checkout HEAD -- an unstaged path denies with the commit-or-snapshot route" "$WT_DIRTY" \
   "git checkout HEAD -- f" "route: commit or snapshot the named paths first, then retry"
+count=$((count + 1))
+r=$(reason_of "$REPO" "$(skill_cmd "$WT_DIRTY")")
+if [[ "$r" == *"refusal, not a prompt"* && "$r" != *"approve the prompt"* ]]; then
+  echo "ok   [TASK-411: step-0 WT deny says refusal, no 'approve the prompt']"
+else
+  echo "FAIL [TASK-411 step-0 deny reason]: $r"; fail=1
+fi
 
 # --- an odd quote anywhere in the command does not switch the guard off: the
 # --- walk handles comments and open quotes, so a git form is judged wherever

@@ -2,6 +2,14 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.9 - 2026-12-25
+
+### Bug Fixes
+- **hooks:** discard-guard (TASK-411): a deny verdict no longer tells the session to "approve the prompt" where no prompt exists; deny reasons now say the verdict is a refusal an owner's yes cannot clear and point at the named route or the off switch, while ask reasons keep the prompt wording (#974)
+
+### Chores
+- **changelog:** the 0.12.6 bullet now also names the shared `_take_matched` heredoc skip that defers an argv substitution sharing a heredoc span's exact text, in every walker (fail-closed) (#974)
+
 ## 0.12.8 - 2026-12-25
 
 ### Bug Fixes
@@ -15,7 +23,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.12.6 - 2026-12-25
 
 ### Bug Fixes
-- **hooks:** `shell_state.walk` now records each deferred substitution span's deferral-state anchor snapshots (word-spelled cap-depth spans, unplaced spans by containment, and walked-piece union fallback, preserving `unknown`). `push-tree-guard` and `upstream-submission-guard` replay leftover spans only from their recorded anchor states with replay-time dedup removed, so real cap-depth recurrences are never skipped and phantom worlds cannot corrupt the recorded commit tree or over-block unquoted captures followed by `cd`. Both guards also honor runner directory changes (`env -C`, `sudo -D`) via shared `effective_state` (#971)
+- **hooks:** `shell_state.walk` now records each deferred substitution span's deferral-state anchor snapshots (word-spelled cap-depth spans, unplaced spans by containment, and walked-piece union fallback, preserving `unknown`). `push-tree-guard` and `upstream-submission-guard` replay leftover spans only from their recorded anchor states with replay-time dedup removed, so real cap-depth recurrences are never skipped and phantom worlds cannot corrupt the recorded commit tree or over-block unquoted captures followed by `cd`. The shared `_take_matched` heredoc skip also defers an argv substitution that shares a heredoc span's exact text, in every walker (fail-closed). Both guards also honor runner directory changes (`env -C`, `sudo -D`) via shared `effective_state` (#971)
 - **hooks:** heredoc-body spans anchor fail-closed to the full world union (containment matches for them are coincidence), and a multi-anchor replay of a multi-command span folds disagreement into one unknown-tree commit (#971)
 
 ## 0.12.5 - 2026-12-25
