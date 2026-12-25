@@ -380,7 +380,7 @@ class Context:
     def __init__(self):
         self.blocking = []  # (kind, {display owner/repo}, unverifiable?)
         self.visited = set()  # State snapshots the text passes through
-        self.judged = set()  # argv tuples judged in execution order
+        self.judged = set()  # (argv, cwd, env-snapshot) tuples judged in execution order
         self.leftovers = []  # (span, depth) not placed at a command
         self.leftover_mode = False
 
@@ -469,7 +469,7 @@ def run_command(argv, state, ctx, own_owners):
             return
     if name.rsplit("/", 1)[-1] != "gh":
         return
-    key = tuple(argv)
+    key = (tuple(argv),) + state.snapshot()
     if ctx.leftover_mode:
         if key in ctx.judged:
             return  # already judged at its real position

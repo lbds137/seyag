@@ -408,7 +408,10 @@ run 2 "r3: quoted assign capture" "$OWN" -- 'url="$(gh pr create -R other/x --fi
 run 2 "r3: backtick capture" "$OWN" -- 'x=`gh pr create -R other/x --fill`'
 run 2 "r3: echo quoted subst" "$OWN" -- 'echo "$(gh pr create -R other/x --fill)"'
 run 2 "r3: eval string" "$OWN" -- 'eval "gh pr create -R other/x --fill"'
-run 0 "r3: unquoted capture, then cd into the fork (in order)" "$OWN" -- \
+# The capture span is judged in every visited state: the replayed
+# occurrence in ../fork is judged too, even though the real call runs in OWN
+# first — the same state-exact dedup that lets the nested-wrapper shapes below fire.
+run 2 "r3: unquoted capture, then cd into the fork (in order)" "$OWN" -- \
   'PR=$(gh pr create --fill); cd ../fork'
 run 2 "r3: cd inside a quoted substitution applies within it" "$OWN" -- \
   'echo "$(cd ../fork && gh pr create --fill)"'
@@ -421,6 +424,14 @@ run 2 "substitution under two bash -c wrappers, cd fork (below-cap control)" "$O
   'bash -c "bash -c \"echo \\\"\\\$(cd ../fork; gh pr create --fill)\\\"\""'
 run 2 "substitution under three bash -c wrappers (at the cap), cd fork" "$OWN" -- \
   'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd ../fork; gh pr create --fill)\\\\\\\"\\\"\""'
+# The same argv judged at a real position, then a
+# cap-depth leftover span repeating it after a cd. The argv-only dedup
+# skipped the span occurrence; keyed on (argv, cwd, env) it is judged in
+# OTHERORG, whose non-own origin blocks.
+run 2 "issue-69 shape: real-position gh pr create, cap-depth span repeats it in otherorg" "$OWN" -- \
+  "gh pr create --fill; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd ../otherorg; gh pr create --fill)\\\\\\\"\\\"\""'
+run 0 "issue-69 dedup pin: same argv in the same dir is still deduped" "$OWN" -- \
+  "gh pr create --fill; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(gh pr create --fill)\\\\\\\"\\\"\""'
 
 # --- URL operand spellings gh accepts ----------------------------------------
 run 2 "r3: http://www. URL" "$OWN" -- "gh pr comment http://www.github.com/other/x/pull/3 -b hi"

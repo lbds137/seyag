@@ -1070,7 +1070,7 @@ def run_command(argv, state, ctx):
         frozenset(ctx.new_worktrees),
     )
     if ctx.leftover_mode:
-        if any(k[0] == tuple(argv) for k in ctx.judged):
+        if key in ctx.judged:
             return
     else:
         ctx.judged.add(key)

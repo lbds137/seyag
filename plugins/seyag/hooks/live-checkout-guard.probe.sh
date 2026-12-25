@@ -689,6 +689,18 @@ run_hook 2 "a trailing JSON newline in cwd still judges the live root (blocks)" 
 #    live-checkout block that declared mode would not judge at all.
 check_bash 2 "an inherited DECLARED_REPO_IDS does not switch off live-root judging (git stash blocks)" "git stash" "$LIVE" DECLARED_REPO_IDS=/nonexistent
 
+# h. The same argv judged at a real position, then a
+# cap-depth leftover span repeating it after a cd. The argv-only dedup skipped
+# the span occurrence; keyed on the stored (argv, cwd, unknown, env, worktrees)
+# key it is judged in the LIVE checkout and blocks. NOREPO is not a repo, so
+# the real position passes.
+LC_SPAN="git switch -c feat-x; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd '"$LIVE"'; git switch -c feat-x)\\\\\\\"\\\"\""'
+LC_PIN="git switch -c feat-x; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git switch -c feat-x)\\\\\\\"\\\"\""'
+check_bash 2 "issue-69 shape: real-position switch in a non-repo, cap-depth span repeats it in the live checkout" \
+  "$LC_SPAN" "$NOREPO"
+check_bash 0 "issue-69 dedup pin: same argv in the same dir is still deduped" \
+  "$LC_PIN" "$NOREPO"
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

@@ -187,7 +187,7 @@ def _main():
             tuple(sorted(state.env.items())),
         )
         if ctx.leftover_mode:
-            if any(k[0] == tuple(argv) for k in ctx.judged):
+            if wkey in ctx.judged:
                 return
         else:
             ctx.judged.add(wkey)

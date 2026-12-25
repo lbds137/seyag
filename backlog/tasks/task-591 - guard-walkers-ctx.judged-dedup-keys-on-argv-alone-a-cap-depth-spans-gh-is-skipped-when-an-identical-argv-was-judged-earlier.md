@@ -3,7 +3,7 @@ id: TASK-591
 title: >-
   guard walkers: ctx.judged dedup keys on argv alone - a cap-depth span's gh is
   skipped when an identical argv was judged earlier
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-25T05:21:00Z'
 labels:
@@ -20,6 +20,8 @@ From GitHub issue #69 (outside reporter, 7c step-2 review of PR #68; the issue c
 
 Runtime-confirmed shape from the issue: gh pr create --fill; then a triple-nested bash -c containing the same gh pr create --fill after cd ../other-repo - the nested occurrence is not judged. Code reading confirms the same suppression can hit below-cap leftover spans (inner-quote shapes); runtime-confirmed only for the at-cap shape.
 
+Class sweep (TASK-591 unit, 2026-12-25): the same argv-only lookup `any(k[0] == tuple(argv) for k in ctx.judged)` against already-rich stored keys sits in five more leftover-replay walkers - lib/force_push.py:436, lib/discard.py:928, lib/live_checkout.py:1073, lib/worktree_branch.py:322, lib/push_tree.py:190 (git log -S shows key and lookup landed together in the TASK-380-cohort commits; no later narrowing decision). `state.unknown` stays a stored key component: replay states always have unknown=False, so the judgment-exact lookup only adds judgments, never skips one. The other three leftover_mode walkers (lib/checks/pr-parity-gate.py, lib/checks/backlog-priority-guard.py, lib/checks/local-suite-guard.py) carry no ctx.judged dedup and are out of scope.
+
 Fix shape (from the issue, for the unit that takes this): key the dedup on (argv, directory) instead of argv alone, or judge leftover-replayed occurrences unconditionally (the replay exists because the position is uncertain). Either changes guard behavior: probe-pinned unit, old-red cases first at BOTH sites, dual replay against session logs after. Fail-open direction: a skipped judgment is an ungated gh command, which for publish-gate means an ungated publish.
 
 Acceptance sketch:
@@ -27,4 +29,6 @@ Acceptance sketch:
 - [ ] #1 Red-first rows at both sites: the issue's runtime shape (identical gh argv judged at a real position, then a cap-depth leftover span repeating it after a cd) fails before the fix and fires/passes correctly after, pinned in both probes
 - [ ] #2 The chosen dedup key change is pinned by probe rows for the same-argv-same-directory case (dedup still applies) and the same-argv-different-directory case (judged again)
 - [ ] #3 Dual replay against session logs shows no new firings on ordinary traffic (the number goes in the PR body)
+- [ ] #4 Five lib sites fixed with the same one-line judgment-exact lookup (force-push, discard, live-checkout, worktree-branch, push-tree), red-first rows where a discriminating shape exists (all five got one: upstream-allowed/denying second repo for force-push, clean/dirty worktree for discard, non-repo/live checkout for live-checkout, branch-exists/missing for worktree-branch, real-vs-span commit tree for push-tree; each also pins the same-dir dedup non-regression)
+- [ ] #5 Replay across all seven hooks (both card sites plus the five lib guards) before/after, with numbers in the PR body
 <!-- SECTION:DESCRIPTION:END -->

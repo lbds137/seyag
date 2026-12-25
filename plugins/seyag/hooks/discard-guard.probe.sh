@@ -959,6 +959,15 @@ else
   fail=1
 fi
 
+# --- The same argv judged at a real position, then a
+# cap-depth leftover span repeating it after a cd. The argv-only dedup skipped
+# the span occurrence; keyed on the stored (argv, cwd, unknown, env) key it is
+# judged in the DIRTY worktree and denies.
+deny "issue-69 shape: real-position checkout of a clean tree, cap-depth span repeats it in the dirty worktree" "$WTA" \
+  "git checkout -- .; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd '"$WT_DIRTY"'; git checkout -- .)\\\\\\\"\\\"\""'
+pass "issue-69 dedup pin: same argv in the same dir is still deduped" "$WTA" \
+  "git checkout -- .; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git checkout -- .)\\\\\\\"\\\"\""'
+
 # --- the fixture repo is untouched: nothing destructive ever ran ---
 count=$((count + 1))
 if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 2 ] \

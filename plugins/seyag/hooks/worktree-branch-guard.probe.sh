@@ -617,6 +617,18 @@ check_pass "fetch then add from origin/<name> not fetched yet passes" \
 check_pass "unresolvable variable as the name passes" \
   'git worktree add .claude/worktrees/r13 "$UNSET_R"' "$REPO"
 
+# The same argv judged at a real position, then a
+# cap-depth leftover span repeating it after a cd. The argv-only dedup skipped
+# the span occurrence; keyed on the stored (argv, cwd, unknown, env) key it is
+# judged in OTHER, where local branch foo does not exist, and denies. In REPO,
+# where foo exists, the real position passes.
+check_deny "issue-69 shape: real-position implied add passes (foo exists), cap-depth span repeats it in OTHER" \
+  "git worktree add .claude/worktrees/foo; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd ../other; git worktree add .claude/worktrees/foo)\\\\\\\"\\\"\""' "$REPO" \
+  "without -b, git names the new branch after the directory (foo)" \
+  "does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)"
+check_pass "issue-69 dedup pin: same argv in the same dir is still deduped" \
+  "git worktree add .claude/worktrees/foo; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git worktree add .claude/worktrees/foo)\\\\\\\"\\\"\""' "$REPO"
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

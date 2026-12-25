@@ -260,6 +260,19 @@ hook 2 "oq1b apostrophe in a comment before a push in B blocks" "$WT_B" $'# it\'
 hook 0 "oq2 commit A behind a comment with an apostrophe" "$WT_A" $'# it\'s\ngit commit -m x' oq2
 hook 2 "oq2b that commit is recorded, so a push in B blocks" "$WT_B" "git push" oq2
 
+# The same argv judged at a real position, then a
+# cap-depth leftover span repeating it after a cd. The argv-only dedup skipped
+# the span occurrence, so the session's recorded commit stayed in wt-b; keyed
+# on the stored (argv, cwd, unknown, env) key the span occurrence is judged in
+# wt-a too, and the span's commit — chronologically the LAST one — becomes the
+# recorded tree. A later push in wt-b is then correctly a cross-tree push.
+hook 0 "t591 commit B; cap-depth span repeats the commit in ../wt-a" "$WT_B" \
+  "git commit -m x; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd ../wt-a; git commit -m x)\\\\\\\"\\\"\""' t591
+hook 2 "t591b issue-69 shape: the recorded tree is the span's, so a push in wt-b blocks (pre-fix it passed)" "$WT_B" "git push" t591
+hook 0 "t591 dedup pin: same argv in the same dir is still deduped" "$WT_B" \
+  "git commit -m x; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git commit -m x)\\\\\\\"\\\"\""' t591pin
+hook 0 "t591pinb the pin's commit is the recorded tree, so a push in wt-b passes" "$WT_B" "git push" t591pin
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
