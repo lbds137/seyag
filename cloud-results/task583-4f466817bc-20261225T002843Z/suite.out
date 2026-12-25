@@ -1,0 +1,257 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  ask-quiet-hours
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-bash-guard
+PASS  clock-stamp-guard
+PASS  command-rules-guard
+PASS  compact-trigger
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pipe-status-guard
+PASS  pr-body-ref-gate-written
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  repo-declaration-guard
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  subagent-alias-notice
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  unchecked-admission-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  change-class
+PASS  changelog-format
+PASS  checkout-hold
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role-json
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+FAIL  coupling-lint (exit 1)
+      FAIL: NEW COUPLING: deck-sessions in plugins/seyag/hooks/ask-quiet-hours.probe.sh (1 hits)
+PASS  cpu-time
+PASS  delegation-hang-canary
+PASS  delegation-step0
+FAIL  doc-lint (exit 1)
+      ok:   R1: narration fixture exits 1 with path:line:word findings and the summary count (self-forms matched whole)
+      ok:   R1: --verbose prints the whitespace-trimmed matched line after the finding
+      ok:   R2: clean fixture exits 0 with no findings and the zero summary
+      ok:   R3: CHANGELOG*, *.probe.sh, backlog/**, tests/** and CLAUDE.md are skipped
+      ok:   R3: SYG_DOC_LINT_EXCLUDES adds a glob on top of the built-ins (docs/private/* and CHANGELOG* both skipped)
+      ok:   R3: without the knob the same file is a finding and CHANGELOG* stays skipped (knob is additive, not replacing)
+      ok:   R8: corrupt-index listing failure exits 2 with the note and no clean summary
+      ok:   R9: NUL-bearing md exits 2 with the binary-skip note and no findings or summary
+      ok:   R4: SYG_DOC_LINT=0 exits 0 with the exact one-line stderr note
+      ok:   R5: generated marker in the first 5 lines skips the file; a line-6 marker does not
+      ok:   R-sh1: narration in a tracked .sh is scanned like .md (echo line and comment line both flagged)
+      ok:   R-sh2: clean .sh control exits 0 (this/head/shift/history/audit note not matched)
+      ok:   R-self: the running doc-lint copy is not flagged while both narration files are
+      ok:   R-bin9: NUL-bearing .sh exits 2 with the binary-skip note and no findings or summary
+      ok:   R-ext1: extensionless #! scripts (100755 and 100644) flagged while non-script, ELF binary, dotfile, and symlink are skipped
+      ok:   R-ext2: clean extensionless #! script exits 0 across 1 file
+      ok:   R-ext-self: extensionless tracked doc-lint copy is self-excluded while sibling script is flagged
+      ok:   R-ext-bin: NUL-bearing extensionless #! script exits 2 with the binary-skip note and no findings or summary
+      ok:   R-subdir: --root on a subdirectory scans DIR-relative, self-excludes sub/doc-lint, and skips parent files
+      ok:   R-symlink-root: symlinked --root preserves self-exclusion via physical and symlink invocations
+      ok:   R-symlink-root: listing error preserves caller-supplied symlinked --root path
+      ok:   R-sym: tracked *.md and *.sh symlinks are skipped and not counted
+      ok:   R-mem1: private-memory-ref sub-patterns flagged across .md, .sh, and extensionless #! scripts
+      ok:   R-mem1: --verbose echoes the trimmed matched line for memory-ref findings
+      ok:   R-mem2: clean negative controls produce zero memory-ref findings
+      ok:   R-mem3: built-in memory-tooling excludes skip memory-ref while still flagging owner narration
+      ok:   R-mem3: subdir --root also honors root-relative built-in memory-tooling excludes
+      ok:   R-mem4: SYG_DOC_LINT_MEMORY_EXCLUDES skips memory-ref while narration still runs and built-ins stay exempt
+      ok:   R-mem4: without SYG_DOC_LINT_MEMORY_EXCLUDES the file's memory-ref is flagged while built-ins stay exempt
+      ok:   R-mem4: SYG_DOC_LINT_EXCLUDES skips both narration and memory-ref checks
+      ok:   R-mem5: combined narration + memory-ref findings report exact split counts
+      ok:   R-mem5: SYG_DOC_LINT=0 disables both narration and memory-ref checks
+      FAIL: R6: repo scan (rc=1 scanned=202 floor=200 md_sh=128 bin=72 out=plugins/seyag/hooks/ask-quiet-hours.sh:4: her
+      plugins/seyag/hooks/ask-quiet-hours.sh:8: her
+      doc-lint: 2 finding(s) (2 narration, 0 memory-ref) across 202 file(s))
+      ok:   R7: unknown option exits 2 with usage on stderr
+      ok:   R7: --root with no value exits 2 with usage on stderr
+      ok:   R7: --root on a missing directory exits 2
+      ok:   R7: --root on an existing non-git directory exits 2
+      ok:   R7: -h exits 0 and prints usage
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  event-bundle
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  homes-check
+PASS  hook-wiring
+PASS  json-line-readers
+PASS  keep-tail
+PASS  keys
+PASS  lines-check
+PASS  lint-checks-doc
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-body-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-fast-forward
+PASS  pr-open
+PASS  pr-state
+PASS  prepush-direct
+PASS  prepush-pr-state
+PASS  prepush-secrets
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  proc-scan
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-diff-fetch
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-postmerge
+PASS  review-workflow-reviewer-guard
+PASS  review-workflow-route
+PASS  review-workflow-zai-gate
+PASS  reviewer-agent
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline-reuse
+PASS  statusline
+FAIL  store-lint (exit 1)
+      ok:   case a: clean store exits 0 with no output
+      ok:   case b: coupling token fails with coupling-lint output and the task path
+      ok:   case c: priority-less task fails with backlog-lint output
+      ok:   case e: empty allowlist, no hits: exits 0 with no output
+      ok:   case f: licensed vendored path exits 0 with no output
+      ok:   case f: unlicensed second-token hit fails with NEW COUPLING
+      ok:   case f: spaced-form hit (any case) fails with NEW COUPLING
+      ok:   case f: licensed spaced-form path exits 0 with no output
+      ok:   case g: untracked non-ignored files fail with NEW COUPLING and gitignored file is skipped
+      ok:   case g: gitignored file with coupling token exits 0 with no output
+      FAIL: case d: live repo store (rc=1 out=store-lint: coupling-lint failed (rc 1)
+      FAIL: NEW COUPLING: deck-sessions in plugins/seyag/hooks/ask-quiet-hours.probe.sh (1 hits))
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-backup-prune
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+198 passed, 3 failed (of 201)
