@@ -44,7 +44,7 @@ from shell_quotes import (
 from shell_state import (
     State,
     apply_dir_builtin,
-    chdir,
+    effective_state,
     expand_home,
     expand_vars,
     unresolvable_cd_target,
@@ -66,11 +66,8 @@ class Context:
         self.groups = []  # one list of per-world candidate events per occurrence
         self.last_key = None
         self.visited = set()
-        self.subst_states = set()
         self.deferral_states = {}
         self.leftovers = []
-        self.leftover_mode = False
-        self.replay_real = False
 
 
 def top_info(d):
@@ -134,18 +131,6 @@ def push_tree_dependent(rest):
     return not (flags & REFLESS_FLAGS)
 
 
-def _effective_state(state, info):
-    """Apply a runner chdir (`env -C`, `sudo -D`) to a copy of `state`."""
-    if not info.get("chdir"):
-        return state
-    copy = state.copy()
-    if info.get("chdir_dir") is None:
-        copy.unknown = True
-    else:
-        chdir(copy, info["chdir_dir"])
-    return copy
-
-
 def judge_git(unwrapped, state, payload_cwd):
     base = payload_cwd if state.unknown else state.cwd
     eff_dir, subcmd, rest = commit_diff.parse_git(strip_redirections(unwrapped[1:]), base)
@@ -187,27 +172,21 @@ def _main():
         if not unwrapped:
             return
         if apply_dir_builtin(argv, state):
-            if any("$" in a or "`" in a for a in argv):
-                ctx.subst_states.add(state.snapshot())
             return
-        ctx.subst_states.add(state.snapshot())
         name = unwrapped[0].rsplit("/", 1)[-1].lower()
         if name not in ("git", "gh"):
             return
-        eff_state = _effective_state(state, info)
+        eff_state = effective_state(state, info)
         if name == "git":
             ev = judge_git(unwrapped, eff_state, payload_cwd)
         else:
             ev = judge_gh(unwrapped, eff_state)
         if ev is not None:
-            is_real = (not ctx.leftover_mode) or ctx.replay_real
-            ctx.groups[-1].append((*ev, is_real))
+            ctx.groups[-1].append(ev)
 
     ctx = Context()
     walk(cmd, 0, State(payload_cwd, payload_cwd=payload_cwd), ctx, run_command)
 
-    ctx.leftover_mode = True
-    states = sorted(ctx.subst_states or ctx.visited)
     done = set()
     while ctx.leftovers:
         span, depth = ctx.leftovers.pop(0)
@@ -216,25 +195,20 @@ def _main():
         done.add((span, depth))
         ctx.last_key = None
         anchors = ctx.deferral_states.get((span, depth), set())
-        for snap in sorted(set(states) | anchors):
-            ctx.replay_real = snap in anchors
-            if not ctx.replay_real:
-                continue
-            cwd, env = snap
-            walk(span, depth, State(cwd, dict(env), payload_cwd), ctx, run_command)
+        for cwd, env, unknown in sorted(anchors):
+            st = State(cwd, dict(env), payload_cwd)
+            st.unknown = unknown
+            walk(span, depth, st, ctx, run_command)
 
     if ctx.groups and state_path:
         judge(ctx.groups, state_path, payload_cwd)
 
 
 def resolve(groups):
-    """One event per occurrence, in order: hypothetical candidates are dropped
-    before resolution (an emptied group is skipped, never reduced); real
-    worlds that agree on the directory collapse; disagreeing real worlds make
-    a commit unknown-tree and drop a push."""
+    """One event per occurrence, in order: worlds that agree on the directory
+    collapse; disagreeing worlds make a commit unknown-tree and drop a push."""
     events = []
-    for raw_cands in groups:
-        cands = [(k, d, lbl) for k, d, lbl, is_real in raw_cands if is_real]
+    for cands in groups:
         if not cands:
             continue
         dirs = {d for _, d, _ in cands}

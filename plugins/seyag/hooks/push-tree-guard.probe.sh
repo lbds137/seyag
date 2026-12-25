@@ -325,7 +325,7 @@ expect_record "t593 at-cap-only commit records" t593caponly "$WT_A"
 
 hook 0 "t593 multi-cmd span command" "$WT_A" \
   'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd ../wt-b && git commit -m x)\\\\\\\"\\\"\""' t593multi
-expect_record "t593 multi-cmd span wrong-tree record" t593multi "$WT_B"
+expect_record "t593 multi-cmd span records span tree" t593multi "$WT_B"
 
 hook 0 "t593 legit single-tree command" "$WT_A" \
   "git commit -m x; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git commit -m y)\\\\\\\"\\\"\""' t593legit
@@ -338,6 +338,17 @@ hook 0 "t593 check6 env -C in cap span command" "$WT_A" \
   'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(env -C ../wt-b git commit -m x)\\\\\\\"\\\"\""' t593c6
 expect_record "t593 check6 env -C in cap span record" t593c6 "$WT_B"
 hook 2 "t593 check6 push A blocks" "$WT_A" "git push" t593c6
+
+# Round 1: unplaced heredoc spans after cd or unresolvable cd ($X) must fall
+# back to the union of walked piece worlds (with unknown preserved) so neither
+# drops the moved/unknown world into a stale concrete-tree record.
+hook 0 "t593 heredoc+cd prior commit A" "$WT_A" "git commit -m x" t593hd
+hook 0 "t593 heredoc+cd command" "$WT_A" $'cd ../wt-b && cat <<EOF\n$(git commit -m x)\nEOF' t593hd
+expect_record "t593 heredoc+cd records unknown-tree" t593hd ""
+
+hook 0 "t593 unknown heredoc prior commit A" "$WT_A" "git commit -m x" t593unk
+hook 0 "t593 unknown heredoc command" "$WT_B" $'cd "$X" && cat <<EOF\n$(git commit -m x)\nEOF' t593unk
+expect_record "t593 unknown heredoc records unknown-tree" t593unk ""
 
 echo "---"
 echo "$count cases"
