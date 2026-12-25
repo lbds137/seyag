@@ -40,6 +40,7 @@ import time
 
 import commit_diff
 import json_fields
+import quiet_window
 import shell_quotes
 
 allow = (0, "", "")
@@ -243,6 +244,15 @@ def check(payload_text):
         text = _text(hit, path, notice)
         if hit[0] == "deny":
             return (2, "", text)
+        # Quiet hours (TASK-583): an ask during the window warns that the owner
+        # prompt it triggers will sit until the window ends (a deny never
+        # warns; outside the window or unset/malformed, no line).
+        end_str = quiet_window.active_end_str()
+        if end_str is not None:
+            text += (
+                "quiet hours: the owner prompt this ask triggers will sit until "
+                + end_str + " local — defer the command if it can wait.\n"
+            )
         verdict = {
             "hookEventName": "PreToolUse",
             "permissionDecision": "ask",

@@ -51,8 +51,10 @@ check() { # $1=expected_exit $2=label $3=transcript $4=stop_active $5+=stderr re
   echo "ok   [$got]: $2"
 }
 
-# Hermetic: ambient lane vars must not flip the legacy cases' advice.
-unset SYG_BQ_NO_RC_LANES ANTHROPIC_BASE_URL SYG_BQ_PENDING_MARKERS
+# Hermetic: ambient lane vars must not flip the legacy cases' advice, and the
+# ambient quiet-hours knobs must not arm the window cases below.
+unset SYG_BQ_NO_RC_LANES ANTHROPIC_BASE_URL SYG_BQ_PENDING_MARKERS \
+  SYG_ASK_QUIET_WINDOW SYG_ASK_QUIET_NOW SYG_ASK_QUIET_OWNER_ACTIVE_MIN
 
 # --- 1. the core fire case ---------------------------------------------------
 mktx "$TMP/a.jsonl" "Both approaches work here. Should I use X or Y?"
@@ -393,5 +395,52 @@ mkseq "$TMP/t262b.jsonl" "u:go" "a:$BQQ" "tool" "est"
 check 0 "LAM-absent: a question in mid-turn narration before the last tool call is not the closing" "$TMP/t262b.jsonl"
 mkseq "$TMP/t262c.jsonl" "u:go" "tool" "a:$BQQ" "est"
 check 2 "LAM-absent: visible closing question after the last tool call still blocks" "$TMP/t262c.jsonl"
+
+# --- 14. quiet hours (TASK-583): SYG_ASK_QUIET_WINDOW changes the verdicts -----
+mktx "$TMP/q-wd-unset.jsonl" "The baseline question is written down until 06:00; shall I start the queue meanwhile?"
+check 2 "unset window: a written-down closing is not accepted" "$TMP/q-wd-unset.jsonl"
+
+export SYG_ASK_QUIET_WINDOW="22:00-06:00" SYG_ASK_QUIET_NOW="23:30"
+
+mktx "$TMP/q-wd-ok.jsonl" "The baseline question is written down until 06:00; shall I start the queue meanwhile?"
+check 0 "in-window written-down closing with correct end time passes" "$TMP/q-wd-ok.jsonl"
+
+mktx "$TMP/q-wt-ok.jsonl" "The baseline question is written to the backlog until 06:00; shall I start the queue meanwhile?"
+check 0 "in-window 'written to' closing with correct end time passes" "$TMP/q-wt-ok.jsonl"
+
+mktx "$TMP/q-wd-wrong.jsonl" "The baseline question is written down until 08:00; shall I start the queue meanwhile?"
+check 2 "wrong end time rejected" "$TMP/q-wd-wrong.jsonl" "" \
+  'Your closing message ends with:' 'QUIET HOURS \(window 22:00-06:00\)' 'until 06:00'
+
+mktx "$TMP/q-push.jsonl" "Both approaches work here. Should I use X or Y?" "PushNotification"
+check 2 "PushNotification no longer clears the formal-channel pass in-window" "$TMP/q-push.jsonl" "" \
+  'QUIET HOURS \(window 22:00-06:00\)' 'the ask tool will deny non-urgent questions until 06:00'
+
+mktx "$TMP/q-ask.jsonl" "Both approaches work here. Should I use X or Y?" "AskUserQuestion"
+check 0 "in-window AskUserQuestion still clears the formal-channel pass" "$TMP/q-ask.jsonl"
+
+mktx "$TMP/q-plain.jsonl" "Both approaches work here. Should I use X or Y?"
+check 2 "in-window closing question fires with the quiet-hours block" "$TMP/q-plain.jsonl" "" \
+  'QUIET HOURS \(window 22:00-06:00\)' 'Do not PushNotification' "it reaches the owner's phone"
+
+# On a no-RC lane the same quiet-hours block appends to the SendMessage advice.
+export SYG_BQ_NO_RC_LANES='z\.ai' ANTHROPIC_BASE_URL='https://api.z.ai/api/anthropic'
+check 2 "no-RC lane in-window: SendMessage advice with the quiet-hours block" "$TMP/q-plain.jsonl" "" \
+  'SendMessage' 'QUIET HOURS \(window 22:00-06:00\)'
+unset SYG_BQ_NO_RC_LANES ANTHROPIC_BASE_URL
+
+# Out of the window: today's verdicts unchanged.
+SYG_ASK_QUIET_NOW="09:00" check 2 "out-of-window behavior unchanged: written-down closing question still fires" "$TMP/q-wd-unset.jsonl" "" \
+  '!QUIET HOURS'
+mktx "$TMP/q-push2.jsonl" "Both approaches work here. Should I use X or Y?" "PushNotification"
+SYG_ASK_QUIET_NOW="09:00" check 0 "out-of-window: PushNotification still clears the formal-channel pass" "$TMP/q-push2.jsonl"
+
+# A malformed or zero-length window behaves as unset (no quiet block).
+SYG_ASK_QUIET_WINDOW="bogus" check 2 "malformed window behaves as unset (no quiet block)" "$TMP/q-plain.jsonl" "" \
+  '!QUIET HOURS'
+SYG_ASK_QUIET_WINDOW="08:00-08:00" check 2 "zero-length window behaves as unset (no quiet block)" "$TMP/q-plain.jsonl" "" \
+  '!QUIET HOURS'
+
+unset SYG_ASK_QUIET_WINDOW SYG_ASK_QUIET_NOW
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
