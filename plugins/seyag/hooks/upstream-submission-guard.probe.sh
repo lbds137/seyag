@@ -408,9 +408,10 @@ run 2 "r3: quoted assign capture" "$OWN" -- 'url="$(gh pr create -R other/x --fi
 run 2 "r3: backtick capture" "$OWN" -- 'x=`gh pr create -R other/x --fill`'
 run 2 "r3: echo quoted subst" "$OWN" -- 'echo "$(gh pr create -R other/x --fill)"'
 run 2 "r3: eval string" "$OWN" -- 'eval "gh pr create -R other/x --fill"'
-# The capture span is judged in every visited state: the replayed
-# occurrence in ../fork is judged too, even though the real call runs in OWN
-# first — the same state-exact dedup that lets the nested-wrapper shapes below fire.
+# The real call runs in OWN, never in ../fork — this row is a known
+# over-block: the block comes from the span's replayed occurrence in the
+# ../fork state, judged by the replay-every-state design even though the
+# command cannot run there. Errs closed.
 run 2 "r3: unquoted capture, then cd into the fork (in order)" "$OWN" -- \
   'PR=$(gh pr create --fill); cd ../fork'
 run 2 "r3: cd inside a quoted substitution applies within it" "$OWN" -- \
