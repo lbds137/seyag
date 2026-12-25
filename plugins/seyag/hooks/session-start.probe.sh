@@ -332,13 +332,17 @@ fi
 # _syg_driver-gated lines too (the class sweep); one row per var on clear.
 for _dvar in SYG_MEM_GATE_CMD SYG_LONG_JOB_CMD SYG_CROSS_REVIEW_CMD; do
   runenv clear "$TMP/rules-linked" "$_dvar=xfam-route"$'\r'
-  [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ] \
-    && ok "$_dvar with a carriage return: ignored (clear source)" \
-    || bad "$_dvar with a carriage return: expected version line only" "$OUT"
+  if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+    ok "$_dvar with a carriage return: ignored (clear source)"
+  else
+    bad "$_dvar with a carriage return: expected version line only" "$OUT"
+  fi
   runenv startup "$TMP/rules-linked" "$_dvar=   "
-  [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ] \
-    && ok "whitespace-only $_dvar: ignored" \
-    || bad "whitespace-only $_dvar: expected version line only" "$OUT"
+  if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+    ok "whitespace-only $_dvar: ignored"
+  else
+    bad "whitespace-only $_dvar: expected version line only" "$OUT"
+  fi
 done
 
 # SYG_PICK_CMD (the boundary-pick command) appends last, on startup and compact.
