@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.8 - 2026-12-25
+
+### Bug Fixes
+- **hooks:** blocking-question-channel-check (TASK-451): a closing status line like "no questions are waiting on you" was read as a pending ask because the negator walk stopped at the subject noun; "no" now negates through up to two subject words, while a comma, "but" or a longer gap still fires (#973)
+
 ## 0.12.7 - 2026-12-25
 
 ### Improvements
