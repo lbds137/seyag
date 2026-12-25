@@ -409,7 +409,7 @@ run 2 "r3: backtick capture" "$OWN" -- 'x=`gh pr create -R other/x --fill`'
 run 2 "r3: echo quoted subst" "$OWN" -- 'echo "$(gh pr create -R other/x --fill)"'
 run 2 "r3: eval string" "$OWN" -- 'eval "gh pr create -R other/x --fill"'
 # Deferral-state replay: the real call runs in OWN (anchored before the later
-# `cd ../fork`), so the ../fork replay walk is hypothetical and dropped.
+# `cd ../fork`), so hypothetical worlds are never walked.
 run 0 "r3: unquoted capture, then cd into the fork (in order)" "$OWN" -- \
   'PR=$(gh pr create --fill); cd ../fork'
 run 2 "t593 post-cd capture blocks" "$OWN" -- \
@@ -418,6 +418,8 @@ run 2 "t593 heredoc after cd blocks" "$OWN" -- \
   "cd ../fork && cat <<EOF${NL}\$(gh pr create --fill)${NL}EOF"
 run 2 "t593r2 heredoc piece-match" "$OWN" -- \
   "echo gh pr create --fill; cd ../fork && cat <<EOF${NL}\$(gh pr create --fill)${NL}EOF"
+run 2 "t593r3 heredoc literal capture blocks" "$OWN" -- \
+  "echo '\$(gh pr create --fill)'; cd ../fork && cat <<EOF${NL}\$(gh pr create --fill)${NL}EOF"
 run 2 "t593 env -C into fork blocks" "$OWN" -- \
   "env -C ../fork gh pr create --fill"
 run 2 "r3: cd inside a quoted substitution applies within it" "$OWN" -- \
