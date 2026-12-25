@@ -167,7 +167,7 @@ _pipe_out=$(strip <<< "$out") && grep -Eq 'z\.ai 5h: 95%! \(→[0-9:]+\) wk: 59%
     && ok "routed: z.ai segment renders api pcts + reset arrows" || bad "routed text: $(strip <<< "$out" | grep -o 'z.ai.*')"
 grep -q $'\x1b\\[31m\x1b\\[1m95%!' <<< "$out" && ok "routed: 5h pct is red at 95" || bad "routed red: $out"
 grep -q $'\x1b\\[33m59%' <<< "$out" && ok "routed: wk pct is yellow at 59" || bad "routed yellow: $out"
-grep -qF $'\x1b[38;2;11;127;255mz.ai' <<< "$out" \
+grep -qF $'\x1b[38;2;16;130;255mz.ai' <<< "$out" \
     && ok "routed: z.ai label wears the brand blue (#0B7FFF)" || bad "routed z.ai brand: $out"
 
 # 3. Routed, API dead: the gray local-est fallback, never silent. Drop the fresh cache first —
@@ -610,8 +610,8 @@ cr_render() { # ledger-name now [grants-path [VAR=value ...]]; stdin: the cost o
         SYG_CREDIT_LEDGER="$h/credit/$1.jsonl" SYG_CREDIT_NOW="$2" ${3:+SYG_CREDIT_GRANTS="$3"} "${@:4}" \
         bash "$SL" <<< "{\"session_id\":\"cr-$1\",\"cost\":{\"total_cost_usd\":$cost},\"rate_limits\":{\"five_hour\":{\"used_percentage\":83,\"resets_at\":1790790548}},\"context_window\":{\"current_usage\":{\"input_tokens\":1000}},\"model\":{\"id\":\"m\",\"display_name\":\"X\"},\"cwd\":\"/tmp\"}"
 }
-anth_label=$'\x1b[38;2;240;238;230mplatform.claude.com\x1b[0m'
-plan_label=$'\x1b[38;2;240;238;230mclaude.ai\x1b[0m'
+anth_label=$'\x1b[38;2;217;119;87mplatform.claude.com\x1b[0m'
+plan_label=$'\x1b[38;2;217;119;87mclaude.ai\x1b[0m'
 # 35. Ledger var unset on the API-key lane: the label alone, no credit text, no ledger, no meters.
 raw=$(env -u SYG_CREDIT_LEDGER -u ANTHROPIC_BASE_URL -u SYG_CREDIT_FORCE -u SYG_CREDIT_SETTLE_DAYS ANTHROPIC_API_KEY=sk-probe SYG_CREDIT_GRANTS="$h/credit/grants.json" \
     bash "$SL" <<< '{"session_id":"cr-off","cost":{"total_cost_usd":1},"model":{"display_name":"X"},"cwd":"/tmp"}')
@@ -624,7 +624,7 @@ raw=$(cr_render ok 2026-10-08T00:00:00Z "$h/credit/grants.json" <<< 1.00)
 out=$(strip <<< "$raw")
 grep -qF 'platform.claude.com $199.00 est (exp 10-21, 13d)' <<< "$out" && grep -qF "$anth_label"$' \x1b[32m$199.00 est\x1b[0m' <<< "$raw" \
     && ! grep -qE '5h:|wk:|px|~' <<< "$out" && [ "$(grep -o 'platform\.claude\.com' <<< "$out" | wc -l)" = 1 ] \
-    && ok "api-key lane: grants -> ivory label, green '\$199.00 est (exp 10-21, 13d)', no px, no meters, one credit figure" || bad "api-key credit: $out"
+    && ok "api-key lane: grants -> coral label, green '\$199.00 est (exp 10-21, 13d)', no px, no meters, one credit figure" || bad "api-key credit: $out"
 # 37. Two days or fewer: the Nd part turns red.
 raw=$(cr_render soon 2026-10-19T12:00:00Z "$h/credit/grants.json" <<< 1.00)
 grep -qF $'\x1b[31m1d\x1b[0m' <<< "$raw" && grep -qF '(exp 10-21, 1d)' <<< "$(strip <<< "$raw")" \
@@ -673,10 +673,10 @@ route_anthropic
 jq 'del(.env.ANTHROPIC_BASE_URL)' "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"
 raw=$(lane ANTHROPIC_API_KEY=sk-probe); out=$(strip <<< "$raw")
 grep -qF "$anth_label" <<< "$raw" && ! grep -qE '5h:|wk:' <<< "$out" \
-    && ok "lane: API key, no base URL -> ivory 'platform.claude.com', no plan meters" || bad "lane api-key: $out"
+    && ok "lane: API key, no base URL -> coral 'platform.claude.com', no plan meters" || bad "lane api-key: $out"
 raw=$(lane); out=$(strip <<< "$raw")
 grep -qF "$plan_label 5h:" <<< "$raw" && grep -qF 'claude.ai 5h:' <<< "$out" && ! grep -q 'platform.claude.com' <<< "$out" \
-    && ok "lane: no API key -> ivory 'claude.ai' label then plan meters" || bad "lane plan: $out"
+    && ok "lane: no API key -> coral 'claude.ai' label then plan meters" || bad "lane plan: $out"
 lane_in_save=$lane_in
 lane_in='{"context_window":{"current_usage":{"input_tokens":1000}},"model":{"display_name":"X"},"cwd":"/tmp"}'
 raw=$(lane); out=$(strip <<< "$raw")
@@ -701,7 +701,7 @@ printf '#!/bin/bash\nexit 0\n' > "$h/.local/bin/zai-usage"; chmod +x "$h/.local/
 route_zai
 rm -f "$h/cache/claude-statusline/zai-usage.json"
 raw=$(render "$lane_in"); out=$(strip <<< "$raw")
-grep -qF $'\x1b[38;2;11;127;255mz.ai\x1b[0m' <<< "$raw" && ! grep -qE '5h:|claude' <<< "$out" \
+grep -qF $'\x1b[38;2;16;130;255mz.ai\x1b[0m' <<< "$raw" && ! grep -qE '5h:|claude' <<< "$out" \
     && ok "z.ai lane: zai-usage silent -> the z.ai label alone" || bad "zai silent: $out"
 mv "$h/.local/bin/zai-usage.keep" "$h/.local/bin/zai-usage"
 route_anthropic
@@ -717,7 +717,7 @@ unset SYG_STATUSLINE_ZAI_USAGE
 route_zai
 "$(dirname "$(readlink -f "$SL")")/zai-usage" --sweep # warm the cache: the render's --json --bg never waits on a cold one
 raw=$(render "$lane_in"); out=$(strip <<< "$raw")
-grep -qF $'\x1b[38;2;11;127;255mz.ai\x1b[0m' <<< "$raw" && grep -q 'z\.ai 5h: 95%.* wk: 59%' <<< "$out" \
+grep -qF $'\x1b[38;2;16;130;255mz.ai\x1b[0m' <<< "$raw" && grep -q 'z\.ai 5h: 95%.* wk: 59%' <<< "$out" \
     && ! grep -q 'HOME-PATH-STUB' <<< "$out" \
     && ok "z.ai lane, no override: the sibling zai-usage runs, not \$HOME/.local/bin's" || bad "zai sibling default: $out"
 export SYG_STATUSLINE_ZAI_USAGE="$h/.local/bin/zai-usage"

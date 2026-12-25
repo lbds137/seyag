@@ -551,13 +551,13 @@ syg_brand="\033[38;2;167;139;250m"
 # OpenRouter wears its own brand yellow-and-black (truecolor, NOT the ANSI-33
 # escalation yellow — that one means "update pending").
 or_brand="\033[38;2;252;187;60m"
-# z.ai wears its own dark-mode accent (measured token blue #0B7FFF) — NOT the
-# ANSI-33 escalation yellow, which means "update pending".
-zai_brand="\033[38;2;11;127;255m"
-# Anthropic's wordmark ivory, measured from anthropic.com's brand stylesheet
-# (--swatch--ivory-medium:#f0eee6). Its accent/clay swatches (#c6613f, #d97757)
-# are rejected: they read as cc_brand's Claude coral.
-anth_brand="\033[38;2;240;238;230m"
+# z.ai wears its own dark-mode accent (token blue #0B7FFF nudged to #1082FF so
+# it clears WCAG AA, 4.59:1 on #1c1c1c) — NOT the ANSI-33 escalation yellow,
+# which means "update pending".
+zai_brand="\033[38;2;16;130;255m"
+# One colour per company on every surface: the claude.ai plan label and the
+# platform.claude.com API label wear the same Claude coral as the CC label.
+anth_brand="$cc_brand"
 # The vendor label always renders; one constant per Anthropic label, so a
 # rename is one line.
 anth_api_label="platform.claude.com"
