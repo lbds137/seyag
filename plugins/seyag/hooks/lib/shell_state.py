@@ -619,8 +619,11 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
         pending = list(executed_spans(scan_text, ctx.shell_fed))
     heredoc_spans = set()
     if scan_text != text:
-        heredoc_spans = set(heredoc_body_spans(text))
-        pending.extend(heredoc_spans)
+        # `pending` order is the replay order (push-tree's record follows it),
+        # so extend with the producer's ordered list; the set is for `in` only.
+        hd = heredoc_body_spans(text)
+        heredoc_spans = set(hd)
+        pending.extend(hd)
     merged = []
     t_idx = 0
     while t_idx < len(tokens):

@@ -364,6 +364,12 @@ expect_record "t593r2 heredoc aligned anchors stay concrete" t593r2al "$WT_B"
 hook 0 "t593r3 heredoc literal capture command" "$WT_A" $'echo \'$(git commit -m x)\'; cd ../wt-b && cat <<EOF\n$(git commit -m x)\nEOF' t593r3lit
 expect_record "t593r3 heredoc literal capture" t593r3lit ""
 
+hook 0 "t593r4 two-span heredoc order command" "$WT_A" $'cat <<EOF\n$(git commit -m a)\n$(cd ../wt-b && git commit -m b)\nEOF' t593r4order
+expect_record "t593r4 two-span heredoc order" t593r4order "$WT_B"
+
+hook 0 "t593r4 argv-heredoc same text defers command" "$WT_A" $'cd ../wt-b && echo "$(git commit -m x)"; cat <<EOF\n$(git commit -m x)\nEOF' t593r4same
+expect_record "t593r4 argv-heredoc same text defers" t593r4same ""
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
