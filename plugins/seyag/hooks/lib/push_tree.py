@@ -195,7 +195,12 @@ def _main():
             ev = judge_git(unwrapped, state, payload_cwd)
         else:
             ev = judge_gh(unwrapped, state)
-        if ev is not None:
+        # Replay-sourced events never reach the record: they can be phantom
+        # worlds the command never runs in, and judge() trusts the last commit
+        # event's tree. Dropping them keeps every decision fail-closed; the
+        # deferral-state tag that records deferral-walk commits for real is
+        # filed in the backlog.
+        if ev is not None and not ctx.leftover_mode:
             ctx.groups[-1].append(ev)
 
     ctx = Context()
