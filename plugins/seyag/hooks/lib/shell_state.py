@@ -720,6 +720,13 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
         if pending:
             joined = " ".join(argv)
             for span in list(pending):
+                if span in heredoc_spans:
+                    # A heredoc body has no legitimate argv spelling; a match here
+                    # is the same coincidence the ladder was, so it always defers
+                    # to the union replay. (An argv substitution sharing the span's
+                    # exact text defers too — fail-closed: it is judged in the
+                    # union's worlds instead of inline.)
+                    continue
                 forms = (f"$({span})", f"`{span}`")
                 if any(f in w for f in forms for w in argv + [joined]):
                     if depth < MAX_WRAPPER_DEPTH:
@@ -924,5 +931,8 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
             anchors = anchored_word.get(span) or _unplaced_anchor(
                 span, piece_records, entry_snapshots
             )
+        # Identical span text deferred at the same depth shares one anchor set
+        # across positions; disagreeing pushes of such spans drop as ambiguous
+        # (commits stay fail-closed unknown-tree).
         ctx.deferral_states.setdefault((span, depth + 1), set()).update(anchors)
         ctx.leftovers.append((span, depth + 1))

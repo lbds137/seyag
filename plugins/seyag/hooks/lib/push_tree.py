@@ -206,6 +206,9 @@ def _main():
             # Per-anchor walks split argv-key groups across anchors, so
             # disagreement folds to one unknown-tree commit (the replay-side
             # equivalent of the main walk's grouping); identical slices stay concrete.
+            # A push inside a heredoc body after any cd is dropped as ambiguous
+            # when the anchor worlds disagree (the documented resolve() push rule
+            # showing through; TASK-595's opener-piece anchoring closes it).
             slices = []
             for cwd, env, unknown in anchors:
                 start = len(ctx.groups)

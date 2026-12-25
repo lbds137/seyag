@@ -291,8 +291,8 @@ hook 0 "t591 dedup pin: same argv in the same dir is still deduped" "$WT_B" \
 hook 0 "t591pinb the pin's commit is the recorded tree, so a push in wt-b passes" "$WT_B" "git push" t591pin
 
 # TASK-593: deferral-state tag on leftover replay. Only replay walks starting
-# from the span's deferral state count as real; hypothetical worlds are dropped
-# before resolve(), and real replay walks are not argv- or key-deduped.
+# from the span's deferral states happen; hypothetical worlds are never walked,
+# and real replay walks are not argv- or key-deduped.
 hook 0 "t593 phantom A-B command" "$WT_B" \
   'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git commit -m x)\\\\\\\"\\\"\"" ; cd ../wt-a && ls' t593ab
 expect_record "t593 phantom A-B record" t593ab "$WT_B"
@@ -360,6 +360,9 @@ expect_record "t593r2 heredoc multi-anchor multi-cmd" t593r2ma ""
 
 hook 0 "t593r2 heredoc aligned anchors stay concrete command" "$WT_A" $'cd ../wt-c && cat <<EOF\n$(cd ../wt-b && git commit -m x)\nEOF' t593r2al
 expect_record "t593r2 heredoc aligned anchors stay concrete" t593r2al "$WT_B"
+
+hook 0 "t593r3 heredoc literal capture command" "$WT_A" $'echo \'$(git commit -m x)\'; cd ../wt-b && cat <<EOF\n$(git commit -m x)\nEOF' t593r3lit
+expect_record "t593r3 heredoc literal capture" t593r3lit ""
 
 echo "---"
 echo "$count cases"
