@@ -2,6 +2,19 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.9 - 2026-12-25
+
+### Bug Fixes
+- **hooks:** blocking-question-channel-check (TASK-587): on a `SYG_BQ_NO_RC_LANES` lane the formal channel is SendMessage to the coordinating session — the ask tool and PushNotification never credit there; the no-RC fire banner names the lane's formal channel instead of a false "used neither AskUserQuestion nor PushNotification", the in-window start-it advice names SendMessage there, and the probe pins the formal-tool × lane credit matrix (#974)
+- **hooks:** session-start skips whitespace-only and carriage-return values of the driver-line knobs (MEM_GATE, LONG_JOB, CROSS_REVIEW) the way SYG_POSTURE_CMD already does, and its cross-family review line scopes itself to a local review — an automated PR review satisfies the gate (#974)
+- **cloud hooks:** the vendored cloud-gate re-copies deck-platform's current body (`3e8972d6`, digest `11841805391ef023`), which resolves a `--session-start` run's class from git state — a `cloud-test/*` branch or a `cloud-test/base-<sha10>` ref on origin judges test-only, anything else judges implementation — so suite sessions no longer refuse at startup when the week sits past the implementation verdict's stop; the probe pins the new digest and ports the upstream class-resolution rows R1-R12 (#975)
+
+### Improvements
+- **core rules:** the formal-channel paragraph covers no-RC lanes and one notification per turn; the ask-retry line keeps its "at least" wording; the toggle line names where a flip-back is recorded; the hedge line reads "an instruction, not a spec" (#974)
+
+### Chores
+- **changelog:** 0.9.0 gains a pointer to the moved zai-usage recalibration note (#896 low); the 0.10.0 compact-streak item now says the streak counts automatic compactions — a manual last or second-last compaction gives no line (#905 low) (#975)
+
 ## 0.12.8 - 2026-12-25
 
 ### Bug Fixes
@@ -162,7 +175,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Features
 - **pre-push secret scan:** opt-in `SYG_PRE_PUSH_SECRET_SCAN` (user setting; 1 = gitleaks' default rules, an absolute or `~/` path = your own gitleaks config). The global pre-push hook runs gitleaks over the pushed commits and tags, in public and private repos. A hit refuses the push, and so does a scan that cannot run. Needs gitleaks installed (TASK-538, #900; TASK-560, #904)
-- **compact-streak:** on a compact start, a session whose last three compactions were each followed by fewer than 10 calls gets one line, once per session, telling it to name /clear at its next boundary. A short run of calls counts only if an automatic compaction ended it, not your own /compact. A new component, on by default and off in headless runs (TASK-550, #901)
+- **compact-streak:** on a compact start, a session whose last three compactions were each followed by fewer than 10 calls gets one line, once per session, telling it to name /clear at its next boundary. A short run of calls counts only if an automatic compaction ended it, not your own /compact; the streak counts automatic compactions only, so a manual last or second-last compaction gives no line. A new component, on by default and off in headless runs (TASK-550, #901)
 - **claude-usage:** when a gate helper (plan reserve, z.ai reserve, week stop) fails or times out, its last good value is reused if it is at most 6 hours old, from the same command and lane, and saved in the same plan week. The note names its age (TASK-555, #902)
 
 ### Bug Fixes
@@ -200,6 +213,9 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Improvements
 - **usage-sweep:** every run skips log files last written before the window; the JSON output counts them in `files_skipped_old` (TASK-46, #889)
+
+### Chores
+- **changelog:** the zai-usage recalibration note moved from 0.8.0's Features to its Breaking Changes — recorded here so the section move is visible (#896 low, #975)
 
 ## 0.8.0 - 2026-12-23
 
