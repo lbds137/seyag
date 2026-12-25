@@ -95,6 +95,23 @@ expect_paths() {
   echo "ok   [$label]: stderr names both trees"
 }
 
+# expect_record <label> <session> <want-top>: line 1 of the session state file
+# equals <want-top>. Pass lines carry no dynamic content (fixture paths are mktemp).
+expect_record() {
+  local label=$1 sid=$2 want=$3 got="" f
+  f="$STATE/seyag/push-tree-guard/$sid"
+  count=$((count + 1))
+  if [ -f "$f" ]; then
+    IFS= read -r got < "$f" || true
+  fi
+  if [ "$got" = "$want" ]; then
+    echo "ok   [$label]"
+  else
+    echo "FAIL [$label]: record got '$got' (want '$want')"
+    fail=1
+  fi
+}
+
 # 1. commit in A, push in B blocks once; the identical re-run passes.
 hook 0 "1a commit A" "$WT_A" "git commit -m x" c1
 hook 2 "1b push B blocks" "$WT_B" "git push" c1
@@ -259,6 +276,68 @@ hook 0 "oq1 commit A" "$WT_A" "git commit -m x" oq1
 hook 2 "oq1b apostrophe in a comment before a push in B blocks" "$WT_B" $'# it\'s\ngit push' oq1
 hook 0 "oq2 commit A behind a comment with an apostrophe" "$WT_A" $'# it\'s\ngit commit -m x' oq2
 hook 2 "oq2b that commit is recorded, so a push in B blocks" "$WT_B" "git push" oq2
+
+# The same argv judged at a real position, then a
+# cap-depth leftover span repeating it after a cd. The argv-only dedup skipped
+# the span occurrence, so the session's recorded commit stayed in wt-b; with
+# deferral-state replay the span occurrence is judged in wt-a too, and the
+# span's commit — chronologically the LAST one — becomes the recorded tree.
+# A later push in wt-b is then correctly a cross-tree push.
+hook 0 "t591 commit B; cap-depth span repeats the commit in ../wt-a" "$WT_B" \
+  "git commit -m x; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd ../wt-a; git commit -m x)\\\\\\\"\\\"\""' t591
+hook 2 "t591b issue-69 shape: the recorded tree is the span's, so a push in wt-b blocks (pre-fix it passed)" "$WT_B" "git push" t591
+hook 0 "t591 dedup pin: same argv in the same dir is still deduped" "$WT_B" \
+  "git commit -m x; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git commit -m x)\\\\\\\"\\\"\""' t591pin
+hook 0 "t591pinb the pin's commit is the recorded tree, so a push in wt-b passes" "$WT_B" "git push" t591pin
+
+# TASK-593: deferral-state tag on leftover replay. Only replay walks starting
+# from the span's deferral state count as real; hypothetical worlds are dropped
+# before resolve(), and real replay walks are not argv- or key-deduped.
+hook 0 "t593 phantom A-B command" "$WT_B" \
+  'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git commit -m x)\\\\\\\"\\\"\"" ; cd ../wt-a && ls' t593ab
+expect_record "t593 phantom A-B record" t593ab "$WT_B"
+hook 2 "t593 phantom A-B push A blocks" "$WT_A" "git push" t593ab
+
+hook 0 "t593 phantom B-A command" "$WT_A" \
+  'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(true; git commit -m x)\\\\\\\"\\\"\"" ; cd ../wt-b && ls' t593ba
+expect_record "t593 phantom B-A record" t593ba "$WT_A"
+hook 2 "t593 phantom B-A push B blocks" "$WT_B" "git push" t593ba
+
+hook 0 "t593 different-argv command" "$WT_A" \
+  "git commit -m real; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(true; git commit -m span)\\\\\\\"\\\"\"" ; cd ../wt-b && ls' t593diff
+expect_record "t593 different-argv record" t593diff "$WT_A"
+
+hook 0 "t593 member defect command" "$WT_A" \
+  "git commit -m x; cd ../wt-b && git commit -m y; cd ../wt-a && "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git commit -m x)\\\\\\\"\\\"\""' t593mem
+expect_record "t593 member defect record" t593mem "$WT_A"
+hook 2 "t593 member defect push B blocks" "$WT_B" "git push" t593mem
+
+hook 2 "t593 at-cap push after cross-tree commit blocks" "$WT_B" \
+  "cd ../wt-a && git commit -m x && cd ../wt-b && "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git push)\\\\\\\"\\\"\""' t593r2push
+
+hook 0 "t593 round2 prior commit A" "$WT_A" "git commit -m x" t593r2b
+hook 2 "t593 at-cap push after prior cross-tree commit blocks" "$WT_B" \
+  'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git push)\\\\\\\"\\\"\""' t593r2b
+
+hook 0 "t593 at-cap-only commit command" "$WT_A" \
+  'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git commit -m x)\\\\\\\"\\\"\""' t593caponly
+expect_record "t593 at-cap-only commit records" t593caponly "$WT_A"
+
+hook 0 "t593 multi-cmd span command" "$WT_A" \
+  'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd ../wt-b && git commit -m x)\\\\\\\"\\\"\""' t593multi
+expect_record "t593 multi-cmd span wrong-tree record" t593multi "$WT_B"
+
+hook 0 "t593 legit single-tree command" "$WT_A" \
+  "git commit -m x; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git commit -m y)\\\\\\\"\\\"\""' t593legit
+expect_record "t593 legit single-tree record" t593legit "$WT_A"
+hook 0 "t593 legit single-tree push A passes" "$WT_A" "git push" t593legit
+
+# Check 6: self-relocating runner (env -C) inside a cap-depth span records the
+# target tree, not the outer cwd.
+hook 0 "t593 check6 env -C in cap span command" "$WT_A" \
+  'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(env -C ../wt-b git commit -m x)\\\\\\\"\\\"\""' t593c6
+expect_record "t593 check6 env -C in cap span record" t593c6 "$WT_B"
+hook 2 "t593 check6 push A blocks" "$WT_A" "git push" t593c6
 
 echo "---"
 echo "$count cases"

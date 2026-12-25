@@ -2,10 +2,15 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.6 - 2026-12-25
+
+### Bug Fixes
+- **hooks:** `shell_state.walk` now records each deferred substitution span's deferral-state anchor snapshots (both word-spelled cap-depth spans and unplaced spans), and `push-tree-guard` and `upstream-submission-guard` replay leftover spans only from their recorded anchor states — dropping hypothetical-world candidates before resolution/judgment and removing replay-time dedup so a real recurrence in a cap-depth span is never skipped and phantom worlds can no longer corrupt or wipe the recorded commit tree. `push-tree-guard` also honors runner directory changes (`env -C`, `sudo -D`) when judging `git`/`gh` commands, and `upstream-submission-guard` no longer over-blocks an unquoted capture followed by `cd` into a non-own repo
+
 ## 0.12.5 - 2026-12-25
 
 ### Bug Fixes
-- **hooks:** the leftover-replay dedup of every substitution-span walker keyed on argv alone, so a cap-depth span repeating an already-judged command after a `cd` (or in a changed environment) was skipped as already judged — an ungated command for the submission guards, an ungated publish for publish-gate (issue #69). The dedup now compares the full judgment-exact key (argv, directory, environment) at six of the seven walkers: upstream-submission-guard, publish-gate, force-push, discard, live-checkout and worktree-branch — push-tree is excluded (its replay also writes the recorded commit tree; its fix is TASK-593's deferral-state tag); same argv in the same directory stays deduped (#970)
+- **hooks:** the leftover-replay dedup of six substitution-span walkers stored rich keys but matched only the argv part, so a cap-depth span repeating an already-judged command after a `cd` (or in a changed environment) was skipped as already judged — an ungated command for the submission guards, an ungated publish for publish-gate (issue #69). The dedup now compares the full judgment-exact key (argv, directory, environment) at six of the seven walkers: upstream-submission-guard, publish-gate, force-push, discard, live-checkout and worktree-branch — push-tree is excluded and fixed separately because its replay also writes the recorded commit tree; same argv in the same directory stays deduped (#970)
 
 ## 0.12.4 - 2026-12-25
 

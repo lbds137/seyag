@@ -408,12 +408,12 @@ run 2 "r3: quoted assign capture" "$OWN" -- 'url="$(gh pr create -R other/x --fi
 run 2 "r3: backtick capture" "$OWN" -- 'x=`gh pr create -R other/x --fill`'
 run 2 "r3: echo quoted subst" "$OWN" -- 'echo "$(gh pr create -R other/x --fill)"'
 run 2 "r3: eval string" "$OWN" -- 'eval "gh pr create -R other/x --fill"'
-# The real call runs in OWN, never in ../fork — this row is a known
-# over-block: the block comes from the span's replayed occurrence in the
-# ../fork state, judged by the replay-every-state design even though the
-# command cannot run there. Errs closed.
-run 2 "r3: unquoted capture, then cd into the fork (in order)" "$OWN" -- \
+# Deferral-state replay: the real call runs in OWN (anchored before the later
+# `cd ../fork`), so the ../fork replay walk is hypothetical and dropped.
+run 0 "r3: unquoted capture, then cd into the fork (in order)" "$OWN" -- \
   'PR=$(gh pr create --fill); cd ../fork'
+run 2 "t593 post-cd capture blocks" "$OWN" -- \
+  'cd ../fork; PR=$(gh pr create --fill)'
 run 2 "r3: cd inside a quoted substitution applies within it" "$OWN" -- \
   'echo "$(cd ../fork && gh pr create --fill)"'
 run 0 "r3: cd inside a substitution doesn't leak out" "$OWN" -- \
