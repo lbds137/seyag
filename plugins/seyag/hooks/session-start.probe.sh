@@ -285,7 +285,7 @@ else
 fi
 
 # SYG_CROSS_REVIEW_CMD (the cross-family reviewer route) appends after the other gate lines.
-XFAM_LINE='Cross-family review: run `xfam-route --for review` for the reviewer route when a review is due; same-family fresh context is a labelled fallback only when that route is closed.'
+XFAM_LINE='Cross-family review: run `xfam-route --for review` for the reviewer route when a local review is due (an automated PR review satisfies the gate); same-family fresh context is a labelled fallback only when that route is closed.'
 runenv startup "$TMP/rules-linked" SYG_MEM_GATE_CMD="mem-gate --ok" SYG_LONG_JOB_CMD="long-job-run" SYG_CROSS_REVIEW_CMD="xfam-route --for review"
 if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s\n%s\n%s' "$MEM_LINE" "$JOB_LINE" "$XFAM_LINE")" ]; then
   ok "startup with all three gate vars set: version line, then the MEM, JOB and XFAM lines in order"
@@ -314,7 +314,7 @@ fi
 
 # The value is printed, never evaluated: command substitution, backticks, $VAR and quotes stay literal.
 TRICKY='x $(echo PWNED) `echo PWNED2` $HOME "q"'
-TRICKY_LINE='Cross-family review: run `'"$TRICKY"'` for the reviewer route when a review is due; same-family fresh context is a labelled fallback only when that route is closed.'
+TRICKY_LINE='Cross-family review: run `'"$TRICKY"'` for the reviewer route when a local review is due (an automated PR review satisfies the gate); same-family fresh context is a labelled fallback only when that route is closed.'
 runenv startup "$TMP/rules-linked" SYG_CROSS_REVIEW_CMD="$TRICKY"
 if [ "$RC" = 0 ] && valid && [ "$(ctx | tail -1)" = "$TRICKY_LINE" ] && ! grep -qxE 'PWNED|PWNED2' <<<"$(ctx)"; then
   ok "SYG_CROSS_REVIEW_CMD with substitution, backticks, \$VAR and quotes: printed literally, never evaluated"
@@ -327,6 +327,19 @@ if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
 else
   bad "SYG_CROSS_REVIEW_CMD empty: expected version line only" "$OUT"
 fi
+
+# CR and whitespace-only values skip like POSTURE/TASK_*/PICK for the three
+# _syg_driver-gated lines too (the class sweep); one row per var on clear.
+for _dvar in SYG_MEM_GATE_CMD SYG_LONG_JOB_CMD SYG_CROSS_REVIEW_CMD; do
+  runenv clear "$TMP/rules-linked" "$_dvar=xfam-route"$'\r'
+  [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ] \
+    && ok "$_dvar with a carriage return: ignored (clear source)" \
+    || bad "$_dvar with a carriage return: expected version line only" "$OUT"
+  runenv startup "$TMP/rules-linked" "$_dvar=   "
+  [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ] \
+    && ok "whitespace-only $_dvar: ignored" \
+    || bad "whitespace-only $_dvar: expected version line only" "$OUT"
+done
 
 # SYG_PICK_CMD (the boundary-pick command) appends last, on startup and compact.
 PICK_LINE='Pick command: at a finished unit, once the handoff is on disk, run `pick-note clear|compact|keep` as the last Bash call and leave the pick out of the reply (mention it only if the command fails).'

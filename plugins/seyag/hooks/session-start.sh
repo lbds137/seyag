@@ -321,24 +321,24 @@ case "$SOURCE" in
     _syg_driver=1
     syg_enabled driver-lines || _syg_driver=""
     case "${SYG_MEM_GATE_CMD:-}" in
-      '' | *$'\n'*) ;;
-      *)
+      '' | *$'\n'* | *$'\r'*) ;;
+      *[![:space:]]*)
         [ -z "$_syg_driver" ] || TEXT="${TEXT:+$TEXT
 }Memory gate: run \`$SYG_MEM_GATE_CMD\` before launching a worker, a test suite or a fan-out (exit 0 = go)."
         ;;
     esac
     case "${SYG_LONG_JOB_CMD:-}" in
-      '' | *$'\n'*) ;;
-      *)
+      '' | *$'\n'* | *$'\r'*) ;;
+      *[![:space:]]*)
         [ -z "$_syg_driver" ] || TEXT="${TEXT:+$TEXT
 }Long jobs (over ~10 min): run them as \`$SYG_LONG_JOB_CMD NAME -- CMD\` so a low-memory reaper can't kill them."
         ;;
     esac
     case "${SYG_CROSS_REVIEW_CMD:-}" in
-      '' | *$'\n'*) ;;
-      *)
+      '' | *$'\n'* | *$'\r'*) ;;
+      *[![:space:]]*)
         [ -z "$_syg_driver" ] || TEXT="${TEXT:+$TEXT
-}Cross-family review: run \`$SYG_CROSS_REVIEW_CMD\` for the reviewer route when a review is due; same-family fresh context is a labelled fallback only when that route is closed."
+}Cross-family review: run \`$SYG_CROSS_REVIEW_CMD\` for the reviewer route when a local review is due (an automated PR review satisfies the gate); same-family fresh context is a labelled fallback only when that route is closed."
         ;;
     esac
     case "${SYG_POSTURE_CMD:-}" in

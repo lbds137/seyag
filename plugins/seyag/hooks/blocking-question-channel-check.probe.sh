@@ -622,6 +622,60 @@ check 2 "NO_RC lane answered-ask-then-work fires with SendMessage advice" "$TMP/
   'SendMessage'
 check 2 "NO_RC lane errored-ask fires with SendMessage advice" "$TMP/t589-err-ask.jsonl" "" \
   'SendMessage'
+# TASK-587: on a no-RC lane the RC tools never credit; SendMessage is the
+# formal channel there, with the same credit shape as push.
+mktx "$TMP/norc-ask-last.jsonl" "Both approaches work here. Should I use X or Y?" "AskUserQuestion"
+check 2 "NO_RC lane answered ask as last tool does not credit" "$TMP/norc-ask-last.jsonl"
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"S1","name":"SendMessage","input":{"message":"Both approaches work here. Should I use X or Y?"}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"S1","is_error":false,"content":"relayed"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/norc-send-same.jsonl"
+check 0 "NO_RC lane SendMessage with the question credits" "$TMP/norc-send-same.jsonl"
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"S1","name":"SendMessage","input":{"message":"Build finished."}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"S1","is_error":false,"content":"relayed"}]}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"R1","name":"Read","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"R1","is_error":false,"content":"ok"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/norc-send-diff-work.jsonl"
+check 2 "NO_RC lane SendMessage with a different question before work fires" "$TMP/norc-send-diff-work.jsonl"
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"S1","name":"SendMessage","input":{"message":"Should I use X or Y?"}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"S1","is_error":true,"content":"send failed"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/norc-send-err.jsonl"
+check 2 "NO_RC lane errored SendMessage fires" "$TMP/norc-send-err.jsonl"
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"S1","name":"SendMessage","input":{"message":"Should I use X or Y?"}}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/norc-send-missing.jsonl"
+check 0 "NO_RC lane missing result on the turn's last SendMessage still credits" "$TMP/norc-send-missing.jsonl"
+{
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"S1","name":"SendMessage","input":{"message":"Should I use X or Y?"}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"S1","is_error":false,"content":"relayed"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/norc-send-nobound.jsonl"
+check 0 "NO_RC lane boundary-less transcript with SendMessage credits" "$TMP/norc-send-nobound.jsonl"
+{
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"A1","name":"AskUserQuestion","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"A1","is_error":false,"content":"option 1"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/norc-ask-nobound.jsonl"
+check 2 "NO_RC lane boundary-less transcript with only the ask tool fires" "$TMP/norc-ask-nobound.jsonl"
+SYG_ASK_QUIET_WINDOW="22:00-06:00" SYG_ASK_QUIET_NOW="23:30" check 0 "NO_RC lane in-window: SendMessage still credits (no-RC routing wins over quiet hours)" "$TMP/norc-send-same.jsonl"
+check 2 "NO_RC lane start-it closing keeps start-it precedence with SendMessage advice" "$TMP/t589-start-it.jsonl" "" \
+  'Momentum rule' 'SendMessage'
 unset SYG_BQ_NO_RC_LANES ANTHROPIC_BASE_URL
 
 {

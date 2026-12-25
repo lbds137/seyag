@@ -1,7 +1,9 @@
 #!/bin/bash
 # Stop hook: when the agent ends a turn on a question addressed to the user but
-# never routed that ask through a formal decision surface (AskUserQuestion or
-# PushNotification), block the stop once and remind.
+# never routed that ask through the lane's formal decision surface
+# (AskUserQuestion or PushNotification; on SYG_BQ_NO_RC_LANES lanes,
+# SendMessage to the coordinating session — the RC tools are invisible there),
+# block the stop once and remind.
 #
 # Why it matters: remote control surfaces only formal tool decision points. A
 # prose-only question is invisible on the phone, so the session silently stalls
@@ -26,6 +28,9 @@
 # and a quoted mention of a pending marker with one quote of its pair missing,
 # or two stray quotes pairing as a false "mention" (inch marks silence a real
 # ask) — the marker pass strips only line-local balanced quoted spans.
+# The start-it advice ERE relies on GNU grep's `\b` inside -E (the only such
+# use under hooks/); on a grep without it the start-it specialization is
+# simply missed — the standard banner still shows, the fail-open direction.
 #
 # With the Stop envelope's last_assistant_message as the closing text: the
 # harness truncates long values (they end "… [+N chars]"), and a closing
@@ -44,8 +49,10 @@
 #
 # Lane routing: on lanes whose ANTHROPIC_BASE_URL matches SYG_BQ_NO_RC_LANES
 # (an ERE; a broken regex fails open to the default advice, with a note on
-# stderr), there is no Remote Control, so the banner routes the ask through
-# SendMessage to the coordinating session instead of the formal channel tools.
+# stderr), there is no Remote Control: the RC tools never credit the formal
+# channel there (TASK-587), SendMessage to the coordinating session is the
+# formal channel (same credit shape as PushNotification), and the banner
+# routes the ask through it.
 #
 # Quiet hours (TASK-583): when SYG_ASK_QUIET_WINDOW is set, valid and `now`
 # (local; SYG_ASK_QUIET_NOW overrides for probes only) is inside it, the
@@ -65,7 +72,11 @@
 # after the last answered ask's result (or none exists), and either it is the
 # turn's last tool_use or its input.message carries the same question
 # (casefold + alphanumeric-only substring match in either direction, >= 12
-# chars on both sides). Bounds: a push as the turn's last tool_use credits a
+# chars on both sides).
+# On no-RC lanes the same credit shape covers SendMessage (the lane's formal
+# channel); answered AskUserQuestions set no answered-ask bar there, since the
+# owner never saw one.
+# Bounds: a push as the turn's last tool_use credits a
 # closing question even when its text differs (the owner ruling's literal
 # timing rule), and an answered ask followed only by the closing still credits
 # (no-work-after-answer lenient shape: the owner answered seconds ago). A
@@ -111,7 +122,19 @@ TRANSCRIPT=$(jq -r '.transcript_path // empty' <<<"$INPUT" 2>/dev/null || echo "
 # Stop envelope's last_assistant_message: closing text before the async transcript catches up.
 LAM=$(jq -r '.last_assistant_message // empty' <<<"$INPUT" 2>/dev/null || echo "")
 
-VERDICT=$(TRANSCRIPT="$TRANSCRIPT" LAM="$LAM" python3 -I "${SYG_PY_CACHE_ARG:--B}" << 'PYEOF'
+# Lane routing (TASK-587): detect the no-RC lane BEFORE the verdict python —
+# there the RC tools never credit, and SendMessage is the formal channel.
+LANE_NO_RC=0
+LANE_BAD=0
+if [ -n "${SYG_BQ_NO_RC_LANES:-}" ] && [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
+  if grep -qE "$SYG_BQ_NO_RC_LANES" < <(printf '%s' "$ANTHROPIC_BASE_URL") 2>/dev/null; then
+    LANE_NO_RC=1
+  elif [ "$?" -eq 2 ]; then
+    LANE_BAD=1  # grep rejected the pattern: invalid ERE, not just no match
+  fi
+fi
+
+VERDICT=$(TRANSCRIPT="$TRANSCRIPT" LAM="$LAM" NO_RC="$LANE_NO_RC" python3 -I "${SYG_PY_CACHE_ARG:--B}" << 'PYEOF'
 import json, os, re, sys
 from datetime import datetime
 
@@ -163,10 +186,13 @@ for i in range(len(records) - 1, -1, -1):
         break
 
 # Boundary not found → scan the WHOLE transcript for the formal channel. That is
-# the lenient direction (an older AskUserQuestion can clear the turn), chosen
+# the lenient direction (an older formal-channel use can clear the turn), chosen
 # deliberately: this hook's cost model is the inverse of the promise ledger's —
 # a stale credit costs one missed reminder, while firing on every malformed
 # transcript trains reflexive acknowledgement.
+# The leniency is about turn boundaries only: inside a turn the TASK-589
+# credit rules are near-strict (errored/denied results never credit; work
+# after an answered ask voids it).
 # A turn longer than the tail window: lenient, like the no-boundary case below.
 if turn_start is None and truncated:
     print("ok"); sys.exit()
@@ -209,15 +235,24 @@ def quiet_window_state():
 
 QUIET = quiet_window_state()
 
-FORMAL_TOOLS = {"AskUserQuestion"} if QUIET is not None else {"AskUserQuestion", "PushNotification"}
+NO_RC = os.environ.get("NO_RC") == "1"
+# The lane's formal channel (TASK-587): on a no-RC lane only SendMessage
+# credits — the RC tools are invisible to the owner there, and no-RC routing
+# wins over quiet hours (SendMessage is not a phone ping). Quiet hours
+# otherwise restrict the channel to AskUserQuestion alone.
+FORMAL_TOOLS = {"SendMessage"} if NO_RC else (
+    {"AskUserQuestion"} if QUIET is not None else {"AskUserQuestion", "PushNotification"}
+)
 
 # Formal-channel credit (TASK-589): one pass over `turn` collects every
 # assistant tool_use (index, name, id, PushNotification message) and every
 # user tool_result (index, is_error, deny-marked). Errored and deny-marked
 # asks never credit in either window; an answered ask credits only when no
 # tool_use of any name sits after its result; a non-errored PushNotification
-# (out-of-window only) credits only after the last answered ask's result and
-# when it is the turn's last tool_use or carries the same question.
+# (out-of-window only) or SendMessage (no-RC lanes only, TASK-587) credits
+# only after the last answered ask's result and when it is the turn's last
+# tool_use or carries the same question. On no-RC lanes an answered
+# AskUserQuestion sets no answered-ask bar: the owner never saw it.
 def _has_deny_marker(rc):
     if isinstance(rc, str):
         return "QUIET HOURS (ask-quiet-hours" in rc
@@ -233,7 +268,7 @@ def _has_deny_marker(rc):
     return False
 
 
-tool_uses = []     # (idx, name, id, push_msg)
+tool_uses = []     # (idx, name, id, msg)
 tool_results = {}  # tool_use_id -> (idx, is_error, deny_marked)
 seq = 0
 for entry in turn:
@@ -256,12 +291,12 @@ for entry in turn:
             tid = block.get("id")
             tid = tid if isinstance(tid, str) and tid else None
             name = block.get("name")
-            push_msg = None
-            if name == "PushNotification":
+            msg = None
+            if name in ("PushNotification", "SendMessage"):
                 inp = block.get("input")
                 if isinstance(inp, dict) and isinstance(inp.get("message"), str) and inp["message"]:
-                    push_msg = inp["message"]
-            tool_uses.append((seq, name, tid, push_msg))
+                    msg = inp["message"]
+            tool_uses.append((seq, name, tid, msg))
             seq += 1
         elif etype == "user" and btype == "tool_result":
             tid = block.get("tool_use_id")
@@ -278,6 +313,7 @@ answered_ask_result_idx = max(
         tool_results[tid][0]
         for _, name, tid, _ in tool_uses
         if name == "AskUserQuestion"
+        and "AskUserQuestion" in FORMAL_TOOLS  # no-RC lanes: never saw the ask
         and tid is not None
         and tid in tool_results
         and not tool_results[tid][1]
@@ -292,42 +328,49 @@ def _norm_question(text):
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
-def _same_question(push_msg, closing_q):
-    if not push_msg or not closing_q:
+def _same_question(msg, closing_q):
+    if not msg or not closing_q:
         return False
-    np = _norm_question(push_msg)
+    np = _norm_question(msg)
     nc = _norm_question(closing_q)
     # Require >= 12 normalized chars on both sides so short closings ("Ready?") cannot falsely match a containing push.
     return len(np) >= 12 and len(nc) >= 12 and (np in nc or nc in np)
 
 
+def _ok_result(tid):
+    """A recorded, non-errored, non-denied result for this tool_use id."""
+    return (
+        tid is not None
+        and tid in tool_results
+        and not tool_results[tid][1]
+        and not tool_results[tid][2]
+    )
+
+
+def _lag_credit(u_idx, tid):
+    """A missing result credits only on the turn's last tool_use (transcript lag)."""
+    return tid not in tool_results and u_idx == last_tool_idx
+
+
 def used_formal_channel(closing_q):
-    if any(
-        (
-            tid is not None
-            and tid in tool_results
-            and not tool_results[tid][1]
-            and not tool_results[tid][2]
-            and last_tool_idx < tool_results[tid][0]
-        )
-        or (tid not in tool_results and u_idx == last_tool_idx)
+    if "AskUserQuestion" in FORMAL_TOOLS and any(
+        (_ok_result(tid) and last_tool_idx < tool_results[tid][0]) or _lag_credit(u_idx, tid)
         for u_idx, name, tid, _ in tool_uses
         if name == "AskUserQuestion"
     ):
         return True
-    if "PushNotification" in FORMAL_TOOLS and any(
-        (answered_ask_result_idx is None or u_idx > answered_ask_result_idx)
+    if any(
+        name in FORMAL_TOOLS
+        and (answered_ask_result_idx is None or u_idx > answered_ask_result_idx)
         and (
             (
-                tid is not None
-                and tid in tool_results
-                and not tool_results[tid][1]
-                and (u_idx == last_tool_idx or _same_question(push_msg, closing_q))
+                _ok_result(tid)
+                and (u_idx == last_tool_idx or _same_question(msg, closing_q))
             )
-            or (tid not in tool_results and u_idx == last_tool_idx)
+            or _lag_credit(u_idx, tid)
         )
-        for u_idx, name, tid, push_msg in tool_uses
-        if name == "PushNotification"
+        for u_idx, name, tid, msg in tool_uses
+        if name in ("PushNotification", "SendMessage")
     ):
         return True
     return False
@@ -513,16 +556,6 @@ case $VERDICT in
     ;;
   *) exit 0 ;;
 esac
-
-LANE_NO_RC=0
-LANE_BAD=0
-if [ -n "${SYG_BQ_NO_RC_LANES:-}" ] && [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
-  if grep -qE "$SYG_BQ_NO_RC_LANES" < <(printf '%s' "$ANTHROPIC_BASE_URL") 2>/dev/null; then
-    LANE_NO_RC=1
-  elif [ "$?" -eq 2 ]; then
-    LANE_BAD=1  # grep rejected the pattern: invalid ERE, not just no match
-  fi
-fi
 
 START_IT=0
 # grep matches per line, so [^?.] needs no \n exclusion (a bracket \n would
