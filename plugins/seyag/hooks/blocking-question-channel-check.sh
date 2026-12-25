@@ -89,7 +89,10 @@
 # set to empty disables the pass; a broken regex fails open). A match directly
 # preceded in its own clause by a negator (nothing, no, not, none, nobody,
 # never, …n't, with only filler words like "is" between, up to three words
-# back) is ignored, so "nothing is waiting on you" does not fire. The first
+# back) is ignored, so "nothing is waiting on you" does not fire; "no" also
+# negates through its subject noun ("no questions are waiting on you", "no
+# open questions are waiting on you": at most two words between "no" and the
+# filler before the marker, TASK-451). The first
 # matching line is quoted in the banner. A paragraph left holding only
 # whitespace, dots and stripped-span placeholders does not become the scan
 # scope (the previous paragraph is scanned, as before); a tripped line quotes
@@ -429,6 +432,11 @@ if raw_markers:
                         break
                     if w in NEGATORS or w.endswith("n't"):
                         negated = not (w == "not" and i > 0 and words[i - 1] in STOP)
+                    elif any(p == "no" for p in words[max(0, i - 2):i]):
+                        # "no questions are waiting on you": the subject noun
+                        # (up to two words, "no open questions") is the one
+                        # non-filler word allowed between "no" and the verb.
+                        negated = True
                     break
                 if not negated:
                     return m

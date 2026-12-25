@@ -329,6 +329,18 @@ check 2 "negator separated by 'left but' does not suppress pending marker" "$TMP
 mktx "$TMP/m10m.jsonl" "Don't forget for you to test"
 check 2 "negator before non-filler verb ('Don't forget') does not suppress pending marker" "$TMP/m10m.jsonl"
 
+mktx "$TMP/m10n.jsonl" "All merged, no questions are waiting on you."
+check 0 "TASK-451: 'no questions are waiting on you' does not fire" "$TMP/m10n.jsonl"
+
+mktx "$TMP/m10o.jsonl" "All merged, no open questions are waiting on you."
+check 0 "TASK-451: 'no open questions are waiting on you' (two-word subject) does not fire" "$TMP/m10o.jsonl"
+
+mktx "$TMP/m10p.jsonl" "No rush, but questions are waiting on you."
+check 2 "TASK-451: 'no' before a comma boundary still does not reach 'questions are waiting on you'" "$TMP/m10p.jsonl"
+
+mktx "$TMP/m10q.jsonl" "No big deal but a few questions are waiting on you."
+check 2 "TASK-451: 'no' more than two words before the subject, with 'but' between, still fires" "$TMP/m10q.jsonl"
+
 export SYG_BQ_PENDING_MARKERS='green light'
 mktx "$TMP/m10.jsonl" "Once the build finishes, consider it a green light from me"
 check 2 "custom SYG_BQ_PENDING_MARKERS trips on its own pattern" "$TMP/m10.jsonl" "" \
