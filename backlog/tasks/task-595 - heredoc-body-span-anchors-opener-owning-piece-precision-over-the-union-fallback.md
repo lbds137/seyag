@@ -29,4 +29,6 @@ Deferred. Trigger: replay cost from fallback-heavy spans shows up in probe timin
 
 <!-- SECTION:NOTES:BEGIN -->
 TASK-593 review round 3 (#971): a push inside a heredoc body after any cd drops as ambiguous when the anchor worlds disagree (resolve()'s documented push rule showing through the union anchors). This task's opener-piece anchoring closes it.
+
+TASK-593 review round 5 (#971, PASS lows carried here): repeat the `t593r4 two-span heredoc order` row under 2–3 fixed `PYTHONHASHSEED` values (CI runs the row under the hook's random seed, so a reintroduced set-order span list fails unreliably; the red-first evidence used seeds 2/3 at 388c9cd8, recorded in the #971 body). Rides this task's PR — it touches the same probe.
 <!-- SECTION:NOTES:END -->

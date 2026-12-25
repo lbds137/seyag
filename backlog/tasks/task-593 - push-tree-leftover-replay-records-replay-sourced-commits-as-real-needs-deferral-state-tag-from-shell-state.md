@@ -4,9 +4,10 @@ title: >-
   push-tree leftover replay records replay-sourced commits as real; needs the
   deferral-state tag from shell_state (and its argv-dedup can drop a real
   recurrence)
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-25T04:30:00Z'
+updated_date: '2026-12-25T19:18:23Z'
 labels:
   - hooks
 dependencies: []
@@ -29,15 +30,17 @@ Fix direction (advisor-recommended, order-independent, right on all seven checke
 
 Member defects:
 
-- [ ] Deferral-state tag (the fix above).
-- [ ] Pre-existing (present before #970, found by the advisor): the argv-only dedup drops a real recurrence — same-argv commit in wt-a, a commit in wt-b, the same argv again inside a span; the dedup hit drops the real last commit and a push from wt-b is excused.
-- [ ] Advisor falsification checks 6-7 if touched: self-relocating wrappers (env -C, make -C) that change directory at a walked depth should mark the state unknown; if the tag lands in the shared replay loop, run the other six walkers' probes — keep it push_tree-local if any depends on phantom-world detections.
+- [x] Deferral-state tag (the fix above). (#971: rounds r0-r4; merged as `9324996c` shipping 0.12.6 — `ctx.deferral_states` recorded at defer time, both consumers replay only deferral-state walks, multi-anchor disagreement folds; round ledger with cites in the PR body)
+- [x] Pre-existing (present before #970, found by the advisor): the argv-only dedup drops a real recurrence — same-argv commit in wt-a, a commit in wt-b, the same argv again inside a span; the dedup hit drops the real last commit and a push from wt-b is excused. (#971: replay-time dedup removed entirely; a real recurrence is re-judged, outcome-identical, and the member-defect rows pin it red-first)
+- [x] Advisor falsification checks 6-7 if touched: self-relocating wrappers (env -C, make -C) that change directory at a walked depth should mark the state unknown; if the tag lands in the shared replay loop, run the other six walkers' probes — keep it push_tree-local if any depends on phantom-world detections. (#971: check 6 landed — `env -C`/`sudo -D` honored via shared `effective_state`; `make -C` verified NOT a runner in `unwrap_runners` (PR body hazard note) and moved to TASK-594; the tag landed in the shared walk and all seven walkers' probes ran green per round)
 
 Riders from #970's merge review (round 3, all low, none blocking):
 
-- [ ] Flip the upstream-submission-guard r3 known-over-block row back to exit 0 once the deferral-state/span-identity design lands: `PR=$(gh pr create --fill); cd ../fork` pins exit 2 though the real call runs in OWN (documented in the probe as erring closed; the 3000-call replay found no real-traffic hits).
-- [ ] CHANGELOG 0.12.5 wording, rides this unit's PR (it edits the file for its own bullet): drop "every" (only six of seven walkers are fixed), stop describing the lib walkers as "keyed on argv alone" (they stored rich keys and matched only the argv part), and drop the internal TASK-593 reference from the user-facing entry.
+- [x] Flip the upstream-submission-guard r3 known-over-block row back to exit 0 once the deferral-state/span-identity design lands: `PR=$(gh pr create --fill); cd ../fork` pins exit 2 though the real call runs in OWN (documented in the probe as erring closed; the 3000-call replay found no real-traffic hits). (#971 round 0: row flipped)
+- [x] CHANGELOG 0.12.5 wording, rides this unit's PR (it edits the file for its own bullet): drop "every" (only six of seven walkers are fixed), stop describing the lib walkers as "keyed on argv alone" (they stored rich keys and matched only the argv part), and drop the internal TASK-593 reference from the user-facing entry. (#971 round 0)
 - [ ] Shared judgment-key helper next to `State.snapshot()` — four lib sites still hand-build `(argv, cwd, unknown, sorted env[, worktrees])`, and stored-key/lookup drift is the #970 bug class; rides the next PR touching those four files, not necessarily this one.
+
+Done by PR #971 (review rounds r0-r5: r1 entry-only fallback, r2 containment-coincidence + multi-anchor grouping, r3 same class below-cap, r4 order-determinism regression in the r3 fix fixed by the ordered-list extend, r5 PASS; merged `9324996c`, shipping 0.12.6; the full round ledger with cites is in the PR body). The dual replay over session logs (`--since 7`, uncapped) was still in flight in a supervised background run on the authoring machine at close: pass criteria and the tick-back this card awaits are in the seyag role handoff (2026-12-25); the post-move session amends this paragraph with the replay numbers when it judges them.
 
 Promote trigger: FIRED 2026-12-25 (coordinating session's ruling: the residual choice is an engineering call, decided as the fail-closed stopgap; review round 2 then found that stopgap fail-open for span-only events - an at-cap push after a cross-tree commit passes where main blocks, an at-cap-only commit loses its record - and #970 reverted push_tree entirely, back to main's exact bytes). This is the promoted next unit: push_tree meanwhile carries only the pre-existing argv-dedup defect below, and the deferral-state tag resolves every replay-recording shape including the round-2 ones.
 <!-- SECTION:DESCRIPTION:END -->
