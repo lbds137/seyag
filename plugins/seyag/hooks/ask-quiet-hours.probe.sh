@@ -37,7 +37,7 @@ NCASE=0
 # mkfix OUT KIND AGO_MIN: a synthetic transcript whose record(s) sit AGO_MIN
 # minutes before the REAL now. KIND: owner | oldowner | enqueue | answer |
 # agent | peer | task | meta | stale_user | stop_feedback | compact_summary |
-# transcript_only | sidechain_answer.
+# transcript_only | sidechain_answer | refused_answer | agent_enqueue.
 mkfix() {
   FIX="$1" KIND="$2" AGO="$3" python3 -I -B - << 'PY'
 import datetime, json, os
@@ -102,6 +102,19 @@ elif kind == "sidechain_answer":
     rows.append({"type": "user", "isSidechain": True, "toolUseResult": "picked option 1",
                  "message": {"content": [{"type": "tool_result", "tool_use_id": "tu_q2",
                                           "content": "option 1"}]},
+                 "timestamp": ts(ago)})
+elif kind == "refused_answer":
+    rows.append({"type": "assistant", "timestamp": ts(ago + 1),
+                 "message": {"content": [{"type": "tool_use", "name": "AskUserQuestion",
+                                          "id": "tu_q3", "input": {}}]}})
+    rows.append({"type": "user",
+                 "message": {"content": [{"type": "tool_result", "tool_use_id": "tu_q3",
+                                          "is_error": True,
+                                          "content": "QUIET HOURS (ask-quiet-hours, window 22:00-06:00): this question waits until 06:00 local."}]},
+                 "timestamp": ts(ago)})
+elif kind == "agent_enqueue":
+    rows.append({"type": "queue-operation", "operation": "enqueue",
+                 "content": "[agent-typed by fleet-launcher] You are the worker, run the queue",
                  "timestamp": ts(ago)})
 with open(out, "w") as f:
     for r in rows:
@@ -200,6 +213,8 @@ mkfix "$TMP/stop_feedback.jsonl" stop_feedback 2
 mkfix "$TMP/compact_summary.jsonl" compact_summary 2
 mkfix "$TMP/transcript_only.jsonl" transcript_only 2
 mkfix "$TMP/sidechain_answer.jsonl" sidechain_answer 3
+mkfix "$TMP/refused_answer.jsonl" refused_answer 1
+mkfix "$TMP/agent_enqueue.jsonl" agent_enqueue 2
 # The claim canary: the owner-prompt fixture with its content flipped to the
 # agent-typed launch shape — the row must flip from pass to deny.
 mkfix "$TMP/owner-flipped.jsonl" agent 10
@@ -292,6 +307,10 @@ run_hook "$TMP/transcript_only.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
 expect_rc 2 "isVisibleInTranscriptOnly record does NOT open the bypass"
 run_hook "$TMP/sidechain_answer.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
 expect_rc 2 "isSidechain ask answer does NOT open the bypass"
+run_hook "$TMP/refused_answer.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
+expect_rc 2 "refused ask (is_error tool_result) does NOT open the bypass"
+run_hook "$TMP/agent_enqueue.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
+expect_rc 2 "agent-typed enqueue does NOT open the bypass"
 run_hook "$TMP/owner-flipped.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
 expect_rc 2 "claim canary: the owner prompt flipped to [agent-typed flips to deny"
 run_hook "$TMP/oldowner.jsonl" "" SYG_ASK_QUIET_NOW="23:30"

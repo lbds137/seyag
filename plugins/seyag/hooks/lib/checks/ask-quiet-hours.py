@@ -32,13 +32,14 @@ the block text) unless an escape applies:
   `<task-notification>`, `<local-command-stdout>`, `<local-command-stderr>`,
   `<local-command-caveat>`, `[agent-typed`, `<cross-session-message` or
   `Stop hook feedback:`; a `queue-operation` enqueue with string content not
-  starting `<cross-session-message` or `<task-notification>`; and an ask ANSWER
-  (a user entry carrying a `tool_result` whose `tool_use_id` matches an
-  `AskUserQuestion` `tool_use` id collected from the tail's assistant
-  entries): the owner just made a dialog decision, so the next ask goes
-  through. A sidechain ask answer does not count. The classifier is
-  self-contained here: repo-root `lib/session_common.py` is NOT importable from
-  `hooks/lib`.
+  starting with any of those prefixes (`[agent-typed`-typed launches do not
+  count); and an ask ANSWER (a user entry carrying a `tool_result` whose
+  `tool_use_id` matches an `AskUserQuestion` `tool_use` id collected from the
+  tail's assistant entries): the owner just made a dialog decision, so the
+  next ask goes through. An errored result (a hook's refusal, an owner
+  dismissal) is not an answer and does not credit presence. A sidechain ask
+  answer does not count. The classifier is self-contained here: repo-root
+  `lib/session_common.py` is NOT importable from `hooks/lib`.
 
 Fail-open everywhere: a payload that does not parse, an unreadable or
 unparseable transcript, or any internal error -> (0, "", ""). Pinned by
@@ -127,7 +128,10 @@ def _is_recent(entry, cutoff):
 
 def _user_text(entry):
     """The entry's owner-visible text, or "" when it cannot be one."""
-    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain") or entry.get("isCompactSummary") or entry.get("isVisibleInTranscriptOnly"):
+    if entry.get("type") != "user" or any(
+        entry.get(k)
+        for k in ("isMeta", "isSidechain", "isCompactSummary", "isVisibleInTranscriptOnly")
+    ):
         return ""
     content = entry.get("message", {}).get("content")
     if isinstance(content, str):
@@ -156,8 +160,9 @@ def _enqueue_text(entry):
     content = entry.get("content")
     if not isinstance(content, str) or not content.strip():
         return ""
-    if content.startswith("<cross-session-message") or content.startswith("<task-notification>"):
-        return ""
+    for prefix in _SKIP_PREFIXES:
+        if content.startswith(prefix):
+            return ""
     return content
 
 
@@ -172,6 +177,7 @@ def _ask_answer(entry, ask_ids):
         isinstance(b, dict)
         and b.get("type") == "tool_result"
         and b.get("tool_use_id") in ask_ids
+        and not b.get("is_error")
         for b in content
     )
 

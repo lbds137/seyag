@@ -56,7 +56,10 @@
 # deny-marked `tool_result` for the ask's `tool_use`) does not credit the
 # formal channel — the gate judges the closing instead. A firing banner
 # appends one quiet-hours block (both lane variants) telling the session to
-# write the question down, carry on, and end with that closing.
+# write the question down, carry on, and end with that closing. Bound: an ask
+# refused just before the window ends credits the formal channel once the turn
+# ends out-of-window (QUIET None then) — accepted; the owner is reachable
+# again at that point.
 #
 # Pending-marker pass: when the closing line does not end in "?", the final
 # paragraph of the final assistant text (after stripping fenced ```...``` code
@@ -396,7 +399,7 @@ if [[ $VERDICT == QUIET$'\t'* ]]; then
   QUIET_WIN=${QUIET_WIN%%$'\t'*}
   VERDICT=${VERDICT#*$'\n'}
   [ -n "$VERDICT" ] || exit 0
-  QBLOCK=$(printf 'QUIET HOURS (window %s): the ask tool will deny non-urgent questions until %s.\nWrite the question down now (tracking surface or status file), carry on, and end\nwith a closing line saying it is written down until %s. Do not PushNotification\nthe question: it reaches the owner'"'"'s phone.' "$QUIET_WIN" "$QUIET_END" "$QUIET_END")
+  QBLOCK=$(printf 'QUIET HOURS (window %s): the ask tool will deny non-urgent questions until %s unless the owner is active.\nWrite the question down now (tracking surface or status file), carry on, and end\nwith a closing line saying it is written down until %s. Do not PushNotification\nthe question: it reaches the owner'"'"'s phone.' "$QUIET_WIN" "$QUIET_END" "$QUIET_END")
 fi
 
 LEAD_IN="Your closing message ends with:"
