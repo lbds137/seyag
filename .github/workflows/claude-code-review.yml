@@ -20,7 +20,7 @@ name: Claude Code Review
 # The review lane comes from the CLAUDE_REVIEW_LANE Actions variable: auto (the
 # default) reviews on Anthropic and falls back to z.ai (glm-5.4) only when the
 # Anthropic run failed with a quota-shaped error and ZAI_AUTH_TOKEN is set (a Claude-authored
-# PR's z.ai review is labelled same-family-risk; the repo owner's 12-15 ruling, TASK-900);
+# PR's z.ai review is labelled same-family-risk: advisory only, it never holds a merge — the session driving the merge queues the cross-family pass (the repo owner's 12-15 ruling, TASK-900));
 # anthropic never falls back; zai never touches Anthropic. The variable is
 # repo-admin-writable, so PR authors cannot flip it.
 
@@ -886,7 +886,8 @@ jobs:
 
       # The repo owner's 12-15 ruling (TASK-900, option C; reverses TASK-199 for CI reviews only): the z.ai fallback
       # stays on a Claude-authored PR, but its review comment is labelled same-family-risk so a
-      # cross-family pass can be queued. The commits' Co-Authored-By trailers are the author
+      # cross-family pass can be queued; the label is advisory — it never holds a merge, and the
+      # session driving the merge queues that pass. The commits' Co-Authored-By trailers are the author
       # signal; if they cannot be read the label is applied anyway (the safe side).
       - name: Check the PR author family for the z.ai review label
         id: author-family
@@ -967,7 +968,7 @@ jobs:
 
             LANE NOTE: This review is running on the z.ai fallback lane (model glm-5.4), the lane this repo keeps so a review still lands when the Anthropic lane is out of quota. The FIRST line of the comment you post must be exactly:
             _This review ran on the z.ai fallback lane (glm-5.4)._
-            ${{ steps.author-family.outputs.same_family == 'true' && 'SAME-FAMILY NOTE: this PR is Claude-authored, and glm-5.4 may share its blind spots. The SECOND line of the comment must be exactly: _Same-family risk: this PR is Claude-authored, so this z.ai review is not cross-family; queue a cross-family review._' || '' }}
+            ${{ steps.author-family.outputs.same_family == 'true' && 'SAME-FAMILY NOTE: this PR is Claude-authored, and glm-5.4 may share its blind spots. The SECOND line of the comment must be exactly: _Same-family risk: this PR is Claude-authored, so this z.ai review is not cross-family; the label is advisory and never holds a merge — the session driving the merge queues the cross-family review._' || '' }}
 
           # Every tool call passes the review guard. The command wrapper turns any failure, timeout
           # or output other than `ok` into exit 2, which refuses the call.
