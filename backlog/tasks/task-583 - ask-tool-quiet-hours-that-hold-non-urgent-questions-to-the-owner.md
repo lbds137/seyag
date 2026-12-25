@@ -1,9 +1,10 @@
 ---
 id: TASK-583
 title: 'ask tool: quiet hours that hold non-urgent questions to the owner'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-24T14:00:00Z'
+updated_date: '2026-12-25T04:52:00Z'
 labels:
   - hooks
 dependencies: []
@@ -31,9 +32,9 @@ If it can be done simply: inside the window, warn about a command that matches a
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With the window unset, no ask is denied and no turn-end check changes
-- [ ] #2 Inside the window a non-urgent ask is denied with the end time and the write-it-down instruction; outside it passes; a window across midnight works
-- [ ] #3 An ask with a stated urgent reason passes, and so does any ask when the owner typed in the session recently
-- [ ] #4 A turn that ends inside the window with the question written down passes every turn-end check, pinned by a probe
-- [ ] #5 The ask-permission warning ships, or is filed separately with the reason
+- [x] #1 With the window unset, no ask is denied and no turn-end check changes (#968: replay 421/9841/802, trip rate flat at ~4.2%, 0 live blocks)
+- [x] #2 Inside the window a non-urgent ask is denied with the end time and the write-it-down instruction; outside it passes; a window across midnight works (#968, ask-quiet-hours.probe.sh 42 rows)
+- [x] #3 An ask with a stated urgent reason passes, and so does any ask when the owner typed in the session recently (#968: urgent-prefix + bypass-minutes knob rows)
+- [x] #4 A turn that ends inside the window with the question written down passes every turn-end check, pinned by a probe (#968, blocking-question-channel-check.probe.sh 108 rows incl. 11 parser-parity rows)
+- [x] #5 The ask-permission warning ships, or is filed separately with the reason (#968: command-rules-guard appends the in-window warning line on an ask verdict; deny verdicts never warn)
 <!-- AC:END -->
