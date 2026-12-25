@@ -6,6 +6,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Bug Fixes
 - **hooks:** `shell_state.walk` now records each deferred substitution span's deferral-state anchor snapshots (word-spelled cap-depth spans, unplaced spans by containment, and walked-piece union fallback, preserving `unknown`). `push-tree-guard` and `upstream-submission-guard` replay leftover spans only from their recorded anchor states with replay-time dedup removed, so real cap-depth recurrences are never skipped and phantom worlds cannot corrupt the recorded commit tree or over-block unquoted captures followed by `cd`. Both guards also honor runner directory changes (`env -C`, `sudo -D`) via shared `_effective_state` (#971)
+- **hooks:** heredoc-body spans anchor fail-closed to the full world union (containment matches for them are coincidence), and a multi-anchor replay of a multi-command span folds disagreement into one unknown-tree commit (#971)
 
 ## 0.12.5 - 2026-12-25
 

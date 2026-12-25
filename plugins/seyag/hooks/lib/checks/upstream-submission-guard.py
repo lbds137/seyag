@@ -379,7 +379,9 @@ def usable_git_path(value):
 class Context:
     def __init__(self):
         self.blocking = []  # (kind, {display owner/repo}, unverifiable?)
-        self.visited = set()  # State snapshots the text passes through
+        # Populated by walk() (shell_state.py) and must exist for it; this
+        # guard no longer reads it (replay walks anchor states only).
+        self.visited = set()
         self.deferral_states = {}  # (span, depth) -> {(cwd, env, unknown)} at anchor
         self.leftovers = []  # (span, depth) not placed at a command
 

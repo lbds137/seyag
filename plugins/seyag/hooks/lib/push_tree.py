@@ -65,6 +65,8 @@ class Context:
     def __init__(self):
         self.groups = []  # one list of per-world candidate events per occurrence
         self.last_key = None
+        # Populated by walk() (shell_state.py) and must exist for it; push_tree
+        # no longer reads it (replay walks anchor states only).
         self.visited = set()
         self.deferral_states = {}
         self.leftovers = []
@@ -193,12 +195,30 @@ def _main():
         if (span, depth) in done:
             continue
         done.add((span, depth))
-        ctx.last_key = None
-        anchors = ctx.deferral_states.get((span, depth), set())
-        for cwd, env, unknown in sorted(anchors):
-            st = State(cwd, dict(env), payload_cwd)
-            st.unknown = unknown
-            walk(span, depth, st, ctx, run_command)
+        anchors = sorted(ctx.deferral_states.get((span, depth), set()))
+        if len(anchors) <= 1:
+            for cwd, env, unknown in anchors:
+                st = State(cwd, dict(env), payload_cwd)
+                st.unknown = unknown
+                ctx.last_key = None
+                walk(span, depth, st, ctx, run_command)
+        else:
+            # Per-anchor walks split argv-key groups across anchors, so
+            # disagreement folds to one unknown-tree commit (the replay-side
+            # equivalent of the main walk's grouping); identical slices stay concrete.
+            slices = []
+            for cwd, env, unknown in anchors:
+                start = len(ctx.groups)
+                ctx.last_key = None
+                st = State(cwd, dict(env), payload_cwd)
+                st.unknown = unknown
+                walk(span, depth, st, ctx, run_command)
+                slices.append(ctx.groups[start:])
+                del ctx.groups[start:]
+            if slices and all(s == slices[0] for s in slices[1:]):
+                ctx.groups.extend(slices[0])
+            elif any(e[0] == "commit" for s in slices for g in s for e in g):
+                ctx.groups.append([("commit", None, "git commit")])
 
     if ctx.groups and state_path:
         judge(ctx.groups, state_path, payload_cwd)

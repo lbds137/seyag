@@ -629,6 +629,75 @@ check(
     True,
 )
 
+# Direct unit rows for _subseq_indices and _unplaced_anchor tiers.
+from shell_state import _Op, _subseq_indices, _unplaced_anchor
+
+check(
+    "_subseq_indices: contiguous match found",
+    _subseq_indices(["a", "b", "c", "d"], ["b", "c"]),
+    [1],
+)
+check(
+    "_subseq_indices: _Op vs plain string does not match",
+    (
+        _subseq_indices(["a", ";", "b"], ["a", _Op(";"), "b"]),
+        _subseq_indices(["a", _Op(";"), "b"], ["a", ";", "b"]),
+    ),
+    ([], []),
+)
+check(
+    "_subseq_indices: empty sub returns []",
+    _subseq_indices(["a", "b"], []),
+    [],
+)
+check(
+    "_subseq_indices: sub longer than seq returns []",
+    _subseq_indices(["a"], ["a", "b"]),
+    [],
+)
+
+_w0 = {(BASE, (), False)}
+_w1 = {(BASE + "/a", (), False)}
+_w2 = {(BASE + "/b", (), False)}
+_pieces_t1 = [
+    (["cd", "a"], _Op(";"), list(_w0)),
+    (["PR=$", _Op("("), "gh", "pr", "create", _Op(")")], _Op(";"), list(_w1)),
+    (["cd", "b"], _Op(";"), list(_w2)),
+]
+check(
+    "_unplaced_anchor tier 1: single-piece containment",
+    _unplaced_anchor("gh pr create", _pieces_t1, _w0),
+    _w1,
+)
+_pieces_t2 = [
+    (["cd", "a"], _Op(";"), list(_w0)),
+    (["PR=$", _Op("("), "true"], _Op(";"), list(_w1)),
+    (["gh", "pr", "create", _Op(")")], _Op(";"), list(_w2)),
+]
+check(
+    "_unplaced_anchor tier 2: multi-piece flattened stream",
+    _unplaced_anchor("true; gh pr create", _pieces_t2, _w0),
+    _w1,
+)
+_pieces_t3 = [
+    (["cd", "a"], _Op(";"), list(_w0)),
+    (["echo", "$(gh pr create --title a", "b)"], _Op(";"), list(_w1)),
+    (["x=`echo", "hello world`"], _Op(";"), list(_w2)),
+]
+check(
+    "_unplaced_anchor tier 3: joined-words (inner quotes and backticks)",
+    (
+        _unplaced_anchor('gh pr create --title "a b"', _pieces_t3, _w0),
+        _unplaced_anchor('echo "hello world"', _pieces_t3, _w0),
+    ),
+    (_w1, _w2),
+)
+check(
+    "_unplaced_anchor fallback: no match returns entry union all piece worlds",
+    _unplaced_anchor("unrelated cmd", _pieces_t1, _w0),
+    _w0 | _w1 | _w2,
+)
+
 print("---")
 if failures:
     print(f"{failures} shell-state case(s) failed")
