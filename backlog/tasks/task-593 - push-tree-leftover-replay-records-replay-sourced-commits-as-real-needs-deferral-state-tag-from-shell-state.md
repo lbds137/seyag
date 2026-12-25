@@ -25,7 +25,7 @@ Fix direction (advisor-recommended, order-independent, right on all seven checke
 
 - ctx.leftovers currently carries `(span, depth)` only — the deferral State must be recorded at defer time (a shared lib/shell_state.py walk change; all seven walkers' probes re-run after).
 - Drop tagged (hypothetical) candidates BEFORE resolve(), not in judge(); a group emptied by the drop must be skipped, not reduced (reducing it yields `("commit", None)` → sim="" → every later push excused).
-- Probe rows with the stored-record assertion, not only the decision: the reviewer's shape, its mirrored sort order, a different-argv variant, a legitimate-event shape (false-block check), a multi-command span (wrong-tree check), a phantom replay push, and PR #970's existing rows kept.
+- Probe rows with the stored-record assertion, not only the decision: the reviewer's shape, its mirrored sort order, a different-argv variant, a legitimate-event shape (false-block check), a multi-command span (wrong-tree check), a phantom replay push, the round-2 span-only shapes (an at-cap push after a cross-tree commit must block; an at-cap-only commit must be recorded), and #970's reverted rows re-landed (the round-2 revert removed them).
 
 Member defects:
 
@@ -33,5 +33,5 @@ Member defects:
 - [ ] Pre-existing (present before #970, found by the advisor): the argv-only dedup drops a real recurrence — same-argv commit in wt-a, a commit in wt-b, the same argv again inside a span; the dedup hit drops the real last commit and a push from wt-b is excused.
 - [ ] Advisor falsification checks 6-7 if touched: self-relocating wrappers (env -C, make -C) that change directory at a walked depth should mark the state unknown; if the tag lands in the shared replay loop, run the other six walkers' probes — keep it push_tree-local if any depends on phantom-world detections.
 
-Promote trigger: the owner's ruling on the PR #970 ask (accept residual vs fail-closed stopgap vs fix here) — the unit starts after that answer; #970's residual is documented and held as draft until it.
+Promote trigger: FIRED 2026-12-25 (coordinating session's ruling: the residual choice is an engineering call, decided as the fail-closed stopgap; review round 2 then found that stopgap fail-open for span-only events - an at-cap push after a cross-tree commit passes where main blocks, an at-cap-only commit loses its record - and #970 reverted push_tree entirely, back to main's exact bytes). This is the promoted next unit: push_tree meanwhile carries only the pre-existing argv-dedup defect below, and the deferral-state tag resolves every replay-recording shape including the round-2 ones.
 <!-- SECTION:DESCRIPTION:END -->
